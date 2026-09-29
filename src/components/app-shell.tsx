@@ -1,0 +1,121 @@
+"use client";
+
+import { AlertTriangle, Inbox, LayoutDashboard, Radar, Users } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { ago } from "@/lib/format";
+import { useStats } from "@/lib/hooks";
+import { cn } from "@/lib/utils";
+
+const NAV = [
+  { href: "/", label: "Accueil", icon: LayoutDashboard },
+  { href: "/inbox", label: "Boîte globale", icon: Inbox },
+  { href: "/accounts", label: "Comptes", icon: Users },
+] as const;
+
+/** Une synchro plus vieille que ça (sur un compte actif) suggère que le worker est arrêté. */
+const STALE_MS = 5 * 60_000;
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { data: stats } = useStats();
+  // « Maintenant » vit dans un état (rendu pur) et est rafraîchi toutes les 30 s.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Les comptes de démo n'ont pas de vraie synchro : ils ne déclenchent pas l'alerte « worker arrêté ».
+  const active = (stats?.accounts ?? []).filter((a) => a.enabled && !a.demo);
+  const lastSync = active.map((a) => a.lastSyncAt).filter((d): d is string => !!d).sort().pop() ?? null;
+  const stale = active.length > 0 && (!lastSync || now - new Date(lastSync).getTime() > STALE_MS);
+
+  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const unread = stats?.totalUnread ?? 0;
+
+  return (
+    <div className="flex min-h-dvh">
+      {/* ── Barre latérale (≥ md) ── */}
+      <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex">
+        <div className="flex items-center gap-2.5 px-4 py-4">
+          <span className="flex size-8 items-center justify-center rounded-lg bg-primary/15 text-primary ring-1 ring-primary/30">
+            <Radar className="size-4.5" />
+          </span>
+          <div className="leading-tight">
+            <p className="text-sm font-semibold tracking-tight">Mission Control</p>
+            <p className="text-[11px] text-muted-foreground">Centre de pilotage</p>
+          </div>
+        </div>
+
+        <nav className="flex flex-col gap-0.5 px-2 pt-2" aria-label="Navigation principale">
+          {NAV.map(({ href, label, icon: Icon }) => (
+            <Link
+              key={href}
+              href={href}
+              aria-current={isActive(href) ? "page" : undefined}
+              className={cn(
+                "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
+                isActive(href) && "bg-sidebar-accent font-medium text-foreground",
+              )}
+            >
+              <Icon className="size-4" />
+              <span className="flex-1">{label}</span>
+              {href === "/inbox" && unread > 0 && (
+                <span className="rounded-full bg-primary/20 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
+                  {unread > 999 ? "999+" : unread}
+                </span>
+              )}
+            </Link>
+          ))}
+        </nav>
+
+        <div className="mt-auto space-y-2 p-3 text-xs">
+          {stale ? (
+            <div className="flex gap-2 rounded-lg bg-high/10 p-2.5 text-high ring-1 ring-high/25">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <p>
+                Synchronisation à l&apos;arrêt ({ago(lastSync)}). Lance <code className="font-mono">npm run worker</code>.
+              </p>
+            </div>
+          ) : (
+            active.length > 0 && (
+              <p className="flex items-center gap-1.5 px-1 text-muted-foreground">
+                <span className="size-1.5 rounded-full bg-ok" /> Synchro {ago(lastSync)}
+              </p>
+            )
+          )}
+        </div>
+      </aside>
+
+      <main className="min-w-0 flex-1 pb-16 md:pb-0">{children}</main>
+
+      {/* ── Barre du bas (< md) ── */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-sidebar-border bg-sidebar/95 backdrop-blur md:hidden"
+        aria-label="Navigation principale"
+      >
+        {NAV.map(({ href, label, icon: Icon }) => (
+          <Link
+            key={href}
+            href={href}
+            aria-current={isActive(href) ? "page" : undefined}
+            className={cn(
+              "relative flex flex-col items-center gap-0.5 py-2 text-[11px] text-muted-foreground",
+              isActive(href) && "font-medium text-primary",
+            )}
+          >
+            <Icon className="size-5" />
+            {label}
+            {href === "/inbox" && unread > 0 && (
+              <span className="absolute top-1 left-1/2 ml-2 rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground tabular-nums">
+                {unread > 99 ? "99+" : unread}
+              </span>
+            )}
+          </Link>
+        ))}
+      </nav>
+    </div>
+  );
+}

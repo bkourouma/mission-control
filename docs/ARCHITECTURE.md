@@ -1,0 +1,142 @@
+# Architecture
+
+## Vue d'ensemble
+
+```mermaid
+flowchart LR
+  subgraph Sources
+    G[Gmail API<br/>OAuth2]
+    I[Boîtes IMAP<br/>+ IDLE]
+    O[OpenClaw / VPS]
+    W[Passerelle WhatsApp]
+  end
+
+  subgraph Worker["Worker (npm run worker)"]
+    S[Sondage 60 s<br/>listDueAccounts]
+    L[IMAP IDLE<br/>1 connexion / compte]
+    SY[syncAccount<br/>verrou · analyse · écriture]
+  end
+
+  subgraph Web["Site Next.js"]
+    API[Route Handlers<br/>/api/*]
+    UI[Pages React<br/>Accueil · Boîte globale · Comptes]
+    PX[proxy.ts<br/>mot de passe + CSRF]
+  end
+
+  DB[(SQLite · WAL<br/>data/mission-control.db)]
+
+  G --> SY
+  I --> SY
+  L -- événement --> SY
+  S --> SY
+  SY --> DB
+  O -- "POST /api/ingest/openclaw" --> API
+  W -- "POST /api/ingest/whatsapp" --> API
+  API <--> DB
+  UI -- "fetch + polling 15-20 s" --> API
+  PX -.protège.-> API
+  PX -.protège.-> UI
+```
+
+**Principe directeur : le site lit, le worker écrit.** Le worker est un processus séparé qui garde les connexions longues (IDLE) et synchronise ; le site ne fait que lire la base et exécuter les actions de l'utilisateur. Ils ne se parlent qu'à travers la base SQLite (mode WAL : lecteurs et écrivain ne se bloquent pas). Avantages : le site peut redémarrer/recompiler sans couper l'écoute IMAP, et le worker peut tomber sans casser l'interface.
+
+## Découpage des dossiers
+
+```
+prisma/
+  schema.prisma            Modèles (voir plus bas)     · migrations/  historique SQL
+prisma.config.ts           URL de la base pour la CLI Prisma 7
+scripts/seed-demo.ts       Données de démonstration (db:seed / db:unseed)
+docs/                      Ce dossier
+src/
+  proxy.ts                 Garde d'entrée : Basic Auth (DASHBOARD_PASSWORD) + refus des écritures cross-site
+  worker/index.ts          Processus de synchro : sondage + IDLE + purge
+  app/
+    page.tsx               Accueil (4 blocs, rendu serveur)
+    inbox/  accounts/      Pages client
+    api/
+      accounts/…           CRUD comptes, test de connexion, « synchroniser maintenant »
+      emails/…             Liste filtrée (pagination par curseur), détail, PATCH (lu · archive · workflow)
+      stats/               Compteurs (non-lus par compte, urgents, à traiter)
+      oauth/google/…       start + callback (flux OAuth2, cookie anti-forgery)
+      ingest/openclaw|whatsapp   Webhooks entrants (jeton Bearer)
+  lib/
+    db.ts  env.ts  crypto.ts  auth.ts  http.ts  schemas.ts  types.ts
+    email/
+      types.ts             Contrat MailProvider + message normalisé
+      gmail.ts             Connecteur Gmail (synchro incrémentale par historyId)
+      imap.ts              Connecteur IMAP (UID/UIDVALIDITY, flags, IDLE)
+      smtp.ts              Vérification SMTP (nodemailer)
+      analyze.ts           Score d'urgence + résumé une ligne (pur, testé)
+      sync.ts              SEUL endroit qui écrit les emails (verrou, upserts, erreurs, backoff)
+      accounts.ts          Création de comptes, fabrique de connecteurs, DTO
+      actions.ts           Actions utilisateur (distant d'abord, puis base)
+      queries.ts           Lecture : filtres, pagination, stats
+    hooks.ts               React Query : stats, mises à jour optimistes, synchro
+    dashboard.ts           Données de l'accueil (santé VPS, tâches, WhatsApp, projets)
+  components/
+    email/  accounts/  dashboard/  ui/ (shadcn · Base UI)
+```
+
+## Modèle de données
+
+| Modèle | Rôle | Points clés |
+|---|---|---|
+| `Account` | Un compte email connecté | `provider` GMAIL/IMAP · `settings` (hôtes, **non secret**) · `credentialsEnc` (**AES-256-GCM**) · `syncCursor` (historyId Gmail, ou `{uidValidity,lastUid}` IMAP) · `unreadCount` (valeur du serveur) · `syncLeaseUntil` (verrou) · `failCount` (backoff) |
+| `Email` | Un message de la boîte de réception | Unique `[accountId, folder, remoteId]` · `summary`, `priority`, `urgencyScore`, `urgencyReasons` (analyse) · `isRead`/`isStarred`/`isArchived` (miroir du serveur) · **`workflow`** (NONE / NEEDS_ACTION / WAITING) = choix utilisateur, **jamais écrasé** par la synchro |
+| `OpenClawTask` | Tâche/cron/script du VPS | `externalId` unique → upsert QUEUED → RUNNING → SUCCESS/ERROR |
+| `SystemHeartbeat` | Santé du VPS | Dernier battement > 5 min ⇒ « Hors ligne » (7 jours conservés) |
+| `WhatsAppMessage` | Alertes et échanges | `isAlert`, `direction`, `externalId` unique (anti-doublon) |
+| `Project` · `Milestone` | Suivi de projets | Progression, jalons (TODO/DOING/BLOCKED/DONE) + bloqueur |
+
+## Flux de synchronisation
+
+1. **Déclencheurs** : sondage du worker (toutes les 10 s il regarde quels comptes sont « dus » selon `SYNC_INTERVAL_SECONDS`), événement IMAP IDLE (regroupé sur 2 s), bouton *Synchroniser*, ajout d'un compte.
+2. `syncAccount(id)` prend un **verrou en base** (5 min) : jamais deux synchros du même compte en parallèle, même entre le site et le worker.
+3. Le connecteur reçoit `{ cursor, known }` (curseur + 300 derniers messages connus) et renvoie un `SyncOutcome` **normalisé** : `upserts`, `flagUpdates`, `removedRemoteIds`, nouveau `cursor`, `unreadCount`.
+4. `sync.ts` analyse chaque nouveau message (`analyzeEmail`), écrit **tout en une transaction**, met à jour le compte (curseur, compteur, `status=ACTIVE`).
+5. En cas d'erreur : `describeMailError` (message en français), `failCount++`. Attente doublée à chaque échec (plafond ×30). Un refus d'authentification définitif passe le compte en **`NEEDS_REAUTH`** : le worker cesse d'insister jusqu'à ce que tu reconnectes.
+
+| | Gmail | IMAP |
+|---|---|---|
+| Incrémental | `history.list` depuis `historyId` ; nouveaux messages en `full`, statuts en `minimal` | UID > `lastUid` ; statuts par `FETCH flags` sur la fenêtre connue |
+| Reset | 404 (historique périmé ~1 semaine) ⇒ resynchro complète + vérification des messages connus | `UIDVALIDITY` changé ⇒ resynchro complète |
+| Temps réel | Sondage 60 s (Pub/Sub prévu, voir feuille de route) | IDLE : ~2 s |
+| Compteur non-lus | `labels.get(INBOX).messagesUnread` | `STATUS UNSEEN` |
+| Contenu | `format=full` (texte, pièces jointes non téléchargées) | Un lot pour les messages normaux ; troncature à 150 Ko pour les gros |
+
+## Analyse d'urgence
+
+`analyzeEmail` (pur, sans réseau) combine : mots-clés FR/EN dans l'**objet** (fort) ou le **corps** (faible) — urgence, échéance, sécurité, paiement, incident, demande de réponse —, contexte (expéditeur VIP via `VIP_SENDERS`, label Gmail *Important*, favori, message direct, réponse `Re:`), et détection d'**envois automatiques** (`List-Unsubscribe`, `noreply@`, catégories Gmail Promotions/Social) qui plafonne le score. Score 0-100 → `LOW < 15 ≤ NORMAL < 45 ≤ HIGH < 70 ≤ URGENT`. Les **raisons** sont stockées et affichées dans le volet de lecture (transparence).
+
+Le type `EmailAnalyzer` est l'unique point d'extension : un analyseur LLM (Claude) pourrait le remplacer sans toucher à la synchro ni à l'interface (voir feuille de route).
+
+## Sécurité
+
+| Sujet | Mesure |
+|---|---|
+| Secrets au repos | AES-256-GCM, IV aléatoire, préfixe de version `v1.` (rotation de clé possible plus tard) |
+| Accès au dashboard | Basic Auth via `DASHBOARD_PASSWORD` (comparaison en temps constant) — à servir en HTTPS |
+| CSRF | Refus des requêtes modifiantes dont `Origin` ≠ `Host` |
+| Webhooks | `Authorization: Bearer INGEST_TOKEN`, comparaison en temps constant |
+| OAuth | `state` aléatoire dans un cookie httpOnly/SameSite=Lax de 10 min ; `access_type=offline` + `prompt=consent` |
+| Contenu des mails | Rendu en texte brut (aucun HTML), liens `noopener noreferrer nofollow` |
+| Droits Gmail | `gmail.modify` uniquement |
+
+## Choix techniques (et écarts avec le cahier des charges)
+
+- **`imapflow` à la place de `imap-simple` / `node-imap`** : ces deux dernières ne sont plus maintenues ; `imapflow` (même auteur que nodemailer) est promise-based, gère IDLE, STARTTLS et les erreurs proprement.
+- **`@googleapis/gmail` + `google-auth-library`** au lieu du paquet `googleapis` complet (plusieurs centaines de Mo pour une seule API).
+- **Prisma 7.10 figé** : le CLI « latest » est une version 8 en pré-version ; le client stable est en 7.10 (driver adapter `better-sqlite3`, client généré dans `src/generated/`).
+- **SQLite** : suffisant pour un usage personnel/petite équipe, zéro administration. Le schéma est compatible PostgreSQL (changer le `provider` et l'adaptateur) si le volume grandit.
+- **Worker séparé plutôt que tâches dans Next.js** : les connexions IDLE de longue durée n'ont pas leur place dans un serveur web qui recompile/redémarre.
+- **Mots de passe d'application acceptés** : pratique pour démarrer ; OAuth reste recommandé pour Gmail, et sera nécessaire pour Microsoft 365 (voir feuille de route).
+
+## Limites connues (Phase 1)
+
+- Seule la boîte de réception (`INBOX`) est synchronisée ; pas de dossiers personnalisés.
+- Corps des messages en **texte brut** ; les pièces jointes ne sont pas téléchargeables depuis le dashboard.
+- Pas de réponse/envoi depuis l'interface (le SMTP est déjà vérifié à l'ajout du compte).
+- L'archivage IMAP déplace vers le dossier `\Archive` (ou `\All`) **s'il existe** ; sinon le message n'est masqué que dans Mission Control.
+- Gmail : environ 1 min de latence (sondage), pas encore de push.
+- Fenêtre initiale : `INITIAL_SYNC_DAYS` jours et `INITIAL_SYNC_MAX_MESSAGES` messages par compte ; le compteur de non-lus, lui, reflète toute la boîte.

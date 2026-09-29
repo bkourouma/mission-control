@@ -1,0 +1,59 @@
+import type { ServerSettings } from "@/lib/email/types";
+
+/** Réglages usuels des fournisseurs IMAP/SMTP, pour préremplir le formulaire d'ajout de compte. */
+export interface ImapPreset {
+  id: string;
+  label: string;
+  imap?: ServerSettings;
+  smtp?: ServerSettings;
+  /** Conseil affiché sous le sélecteur (mot de passe d'application, limites…). */
+  hint?: string;
+}
+
+export const IMAP_PRESETS: ImapPreset[] = [
+  {
+    id: "gmail",
+    label: "Gmail (mot de passe d'application)",
+    imap: { host: "imap.gmail.com", port: 993, secure: true },
+    smtp: { host: "smtp.gmail.com", port: 465, secure: true },
+    hint: "Active la validation en 2 étapes, puis crée un « mot de passe d'application » sur myaccount.google.com/apppasswords. Ton mot de passe Google habituel sera refusé.",
+  },
+  {
+    id: "outlook",
+    label: "Outlook / Hotmail / Microsoft 365",
+    imap: { host: "outlook.office365.com", port: 993, secure: true },
+    smtp: { host: "smtp.office365.com", port: 587, secure: false },
+    hint: "Microsoft désactive de plus en plus l'accès par mot de passe (OAuth exigé) : la connexion peut être refusée selon le compte.",
+  },
+  {
+    id: "yahoo",
+    label: "Yahoo Mail",
+    imap: { host: "imap.mail.yahoo.com", port: 993, secure: true },
+    smtp: { host: "smtp.mail.yahoo.com", port: 465, secure: true },
+    hint: "Crée un mot de passe d'application dans la sécurité de ton compte Yahoo.",
+  },
+  {
+    id: "icloud",
+    label: "iCloud Mail",
+    imap: { host: "imap.mail.me.com", port: 993, secure: true },
+    smtp: { host: "smtp.mail.me.com", port: 587, secure: false },
+    hint: "Utilise un mot de passe spécifique à l'app (appleid.apple.com).",
+  },
+  {
+    id: "zoho",
+    label: "Zoho Mail",
+    imap: { host: "imap.zoho.com", port: 993, secure: true },
+    smtp: { host: "smtp.zoho.com", port: 465, secure: true },
+  },
+  {
+    id: "infomaniak",
+    label: "Infomaniak",
+    imap: { host: "mail.infomaniak.com", port: 993, secure: true },
+    smtp: { host: "mail.infomaniak.com", port: 465, secure: true },
+  },
+  {
+    id: "custom",
+    label: "Autre (serveur d'entreprise, hébergeur…)",
+    hint: "Les réglages IMAP/SMTP figurent dans l'aide de ton hébergeur. En général : port 993 avec SSL/TLS pour l'IMAP, 465 (SSL/TLS) ou 587 (STARTTLS) pour le SMTP.",
+  },
+];

@@ -30,8 +30,14 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (secrets) — seul l'exemple est versionné
 .env*
+!.env.example
+
+# base SQLite locale + client Prisma généré (recréé par `npm install` / `npm run db:migrate`)
+/data/*
+!/data/.gitkeep
+/src/generated
 
 # vercel
 .vercel

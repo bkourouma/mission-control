@@ -1,0 +1,29 @@
+import { format, formatDistanceToNowStrict, isThisYear, isToday, isYesterday } from "date-fns";
+import { fr } from "date-fns/locale";
+
+/** Heure courte façon messagerie : « 14:32 », « hier », « lun. », « 12 mars », « 12/03/24 ». */
+export function shortDate(iso: string): string {
+  const d = new Date(iso);
+  const now = Date.now();
+  if (isToday(d)) return format(d, "HH:mm");
+  if (isYesterday(d)) return "hier";
+  if (now - d.getTime() < 6 * 86_400_000) return format(d, "EEE", { locale: fr });
+  return isThisYear(d) ? format(d, "d MMM", { locale: fr }) : format(d, "dd/MM/yy");
+}
+
+export const fullDate = (iso: string) => format(new Date(iso), "EEEE d MMMM yyyy 'à' HH:mm", { locale: fr });
+
+/** « il y a 3 min » */
+export function ago(iso: string | null | undefined): string {
+  if (!iso) return "jamais";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (ms < 45_000) return "à l'instant";
+  return formatDistanceToNowStrict(new Date(iso), { locale: fr, addSuffix: true });
+}
+
+export const senderLabel = (e: { fromName: string | null; fromAddress: string }) => e.fromName || e.fromAddress;
+
+export function initials(name: string): string {
+  const parts = name.replace(/[<>"@].*$/, "").trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}

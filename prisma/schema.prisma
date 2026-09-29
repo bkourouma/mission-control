@@ -1,0 +1,221 @@
+// Mission Control — schéma de données (SQLite via Prisma 7 + driver adapter better-sqlite3).
+// La connexion (DATABASE_URL) est déclarée dans prisma.config.ts, pas ici.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ─────────────────────────────────────────────────────────────
+// PHASE 1 — Hub emails
+// ─────────────────────────────────────────────────────────────
+
+enum AccountProvider {
+  GMAIL // OAuth2 + Gmail API
+  IMAP // IMAP générique (+ SMTP optionnel pour l'envoi)
+}
+
+enum AccountStatus {
+  ACTIVE
+  ERROR // erreur temporaire, on réessaie avec un backoff
+  NEEDS_REAUTH // mot de passe / token refusé : intervention humaine requise
+  PAUSED
+}
+
+enum EmailPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+// Statut de traitement choisi par l'utilisateur (indépendant de lu / non lu).
+enum EmailWorkflow {
+  NONE
+  NEEDS_ACTION // « Nécessite action »
+  WAITING // « En attente » (j'attends une réponse / un tiers)
+}
+
+model Account {
+  id    String          @id @default(cuid())
+  label String // « Gmail Pro », « IMAP Entreprise 1 »…
+  email String
+  provider AccountProvider
+  color String @default("#6366f1")
+
+  enabled Boolean       @default(true)
+  status  AccountStatus @default(ACTIVE)
+
+  // Paramètres NON secrets (hôtes, ports…). Ex. IMAP : { imap: {host, port, secure}, smtp?: {...}, username }
+  settings Json
+  // Secrets chiffrés en AES-256-GCM (mot de passe IMAP ou refresh token OAuth). Voir src/lib/crypto.ts.
+  credentialsEnc String
+
+  // ── État de synchronisation ──
+  syncCursor     String? // Gmail : historyId — IMAP : JSON { uidValidity, lastUid }
+  lastSyncAt     DateTime?
+  lastAttemptAt  DateTime?
+  lastError      String?
+  failCount      Int       @default(0)
+  syncLeaseUntil DateTime? // verrou souple : évite deux syncs simultanées du même compte
+  unreadCount    Int       @default(0) // compteur autoritatif renvoyé par le serveur distant
+
+  emails    Email[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, email])
+}
+
+model Email {
+  id        String  @id @default(cuid())
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  remoteId  String // Gmail : id du message — IMAP : UID
+  folder    String  @default("INBOX")
+  threadId  String?
+  messageId String? // en-tête RFC 5322 Message-ID
+
+  fromName    String?
+  fromAddress String
+  toAddresses Json? // string[]
+  subject     String
+  snippet     String @default("") // aperçu brut court
+  summary     String @default("") // résumé une ligne (analyse)
+  bodyText    String? // corps texte, tronqué
+  hasAttachments Boolean @default(false)
+  labels      Json? // string[] (labels Gmail / flags IMAP utiles)
+
+  receivedAt DateTime
+  isRead     Boolean  @default(false)
+  isStarred  Boolean  @default(false)
+  isArchived Boolean  @default(false)
+
+  // ── Analyse ──
+  priority       EmailPriority @default(NORMAL)
+  urgencyScore   Int           @default(0)
+  urgencyReasons Json? // string[] : pourquoi cette priorité
+
+  // ── Choix utilisateur (jamais écrasé par la synchro) ──
+  workflow EmailWorkflow @default(NONE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([accountId, folder, remoteId])
+  @@index([receivedAt])
+  @@index([accountId, isRead, isArchived])
+  @@index([priority, isArchived])
+  @@index([workflow])
+}
+
+// ─────────────────────────────────────────────────────────────
+// PHASE 2 — OpenClaw / VPS, WhatsApp, Projets
+// ─────────────────────────────────────────────────────────────
+
+enum TaskStatus {
+  QUEUED
+  RUNNING
+  SUCCESS
+  ERROR
+}
+
+model OpenClawTask {
+  id         String     @id @default(cuid())
+  externalId String?    @unique // id côté OpenClaw → permet l'upsert (queued → running → success)
+  name       String
+  kind       String     @default("task") // cron | script | agent | task…
+  status     TaskStatus @default(QUEUED)
+  message    String? // résumé lisible du résultat
+  logTail    String? // dernières lignes de log
+  exitCode   Int?
+  durationMs Int?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([createdAt])
+  @@index([status])
+}
+
+enum SystemHealth {
+  ONLINE
+  BUSY
+  ERROR
+}
+
+// Battement de cœur envoyé par le VPS / OpenClaw. Sans battement récent, le dashboard affiche « Hors ligne ».
+model SystemHeartbeat {
+  id         String       @id @default(cuid())
+  source     String       @default("openclaw")
+  status     SystemHealth @default(ONLINE)
+  cpuPercent Float?
+  memPercent Float?
+  diskPercent Float?
+  message    String?
+  receivedAt DateTime     @default(now())
+
+  @@index([source, receivedAt])
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+model WhatsAppMessage {
+  id         String           @id @default(cuid())
+  externalId String?          @unique
+  direction  MessageDirection @default(INBOUND)
+  contact    String // nom ou numéro
+  body       String
+  isAlert    Boolean          @default(false) // alerte envoyée par l'assistant vs échange normal
+  handled    Boolean          @default(false)
+  receivedAt DateTime         @default(now())
+
+  @@index([receivedAt])
+}
+
+enum ProjectStatus {
+  ACTIVE
+  PAUSED
+  DONE
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  name        String
+  description String?
+  status      ProjectStatus @default(ACTIVE)
+  progress    Int           @default(0) // 0-100
+  color       String        @default("#22c55e")
+  milestones  Milestone[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+enum MilestoneStatus {
+  TODO
+  DOING
+  BLOCKED
+  DONE
+}
+
+model Milestone {
+  id        String          @id @default(cuid())
+  projectId String
+  project   Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title     String
+  status    MilestoneStatus @default(TODO)
+  blocker   String? // pourquoi c'est bloqué
+  dueDate   DateTime?
+  position  Int             @default(0)
+
+  @@index([projectId, position])
+}

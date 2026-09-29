@@ -1,0 +1,79 @@
+# Feuille de route
+
+Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais comptes · ⬜ à faire — effort **S** (≤ ½ j) · **M** (1-2 j) · **L** (3 j+).
+
+## Ce qui existe déjà
+
+### Phase 0 — Fondations ✅
+- Next.js 16 + Tailwind 4 + shadcn/ui (thème sombre), Prisma 7 + SQLite (WAL), migrations, `.env` validé.
+- Chiffrement AES-256-GCM des secrets, mot de passe du dashboard, protection CSRF, jeton des webhooks.
+- 60 tests automatiques, dont le connecteur IMAP contre un vrai serveur IMAP local (`npm test`).
+
+### Phase 1 — Hub emails multi-comptes
+| | |
+|---|---|
+| ✅ | N comptes : Gmail (OAuth2) + IMAP/SMTP, test de connexion avant enregistrement, présélections (Gmail, Outlook, Yahoo, iCloud, Zoho, Infomaniak) |
+| ✅ | Boîte globale : tous comptes mélangés, filtres compte / priorité / statut (Lu · Non lu · Nécessite action · En attente), recherche plein texte, tri récents / urgents d'abord, pagination infinie |
+| ✅ | Badge d'urgence + score expliqué (« pourquoi ? »), résumé d'une ligne, VIP configurables (`VIP_SENDERS`) |
+| ✅ | Actions : lu/non lu, archiver (répercutés sur Gmail/IMAP), « nécessite action », « en attente » ; raccourcis clavier `j k u e` |
+| ✅ | Worker : sondage + **IMAP IDLE** (nouveau mail en ~2 s), Gmail incrémental (historyId), verrou anti-doublon, backoff, « reconnexion requise » |
+| ✅ | Compteurs de non-lus par compte (valeur du serveur), rafraîchis toutes les 15 s |
+| 🟡 | **Gmail OAuth réel** : le code est testé contre une fausse API Gmail, mais il n'a pas pu être exercé avec un vrai compte Google (il faut tes identifiants Google Cloud — [GMAIL_SETUP.md](GMAIL_SETUP.md)) |
+
+### Phase 2 — Écran d'accueil
+| | |
+|---|---|
+| ✅ | 4 blocs : bandeau de statut, emails importants (10 derniers), journal OpenClaw & VPS, projets + WhatsApp |
+| ✅ | Webhooks `POST /api/ingest/openclaw` (tâches + battement de cœur) et `/api/ingest/whatsapp` |
+| ⬜ S | **Brancher OpenClaw pour de vrai** : script/cron côté VPS qui envoie un battement de cœur toutes les minutes et rapporte chaque tâche (exemples `curl` dans le README) |
+| ⬜ S | Brancher ta passerelle WhatsApp (Evolution API / Baileys / Twilio) sur le webhook |
+
+## Étapes pour démarrer la Phase 1 en conditions réelles
+
+1. **Regarder** : `npm run dev:all`, ouvre <http://localhost:3000> — les données de démonstration montrent le résultat attendu (`npm run db:unseed` pour les retirer).
+2. **Premier vrai compte, sans configuration** : Comptes → *IMAP / SMTP* → ton fournisseur (Gmail avec un *mot de passe d'application*). Vérifie que les non-lus correspondent à ta boîte.
+3. **Gmail en OAuth** : suis [GMAIL_SETUP.md](GMAIL_SETUP.md) (10 min), publie l'app Google (sinon reconnexion tous les 7 jours), reconnecte le compte.
+4. **Régler l'urgence** : laisse tourner 2-3 jours, note les faux positifs/négatifs, ajoute tes contacts clés dans `VIP_SENDERS`, ajuste les mots-clés dans `src/lib/email/analyze.ts` (les tests `analyze.test.ts` protègent contre les régressions).
+5. **Mettre en ligne** (optionnel) : VPS + HTTPS + `DASHBOARD_PASSWORD` + pm2 (voir README) — jamais sans mot de passe.
+
+## Prochaines étapes
+
+### Phase 1.5 — Confort quotidien
+| | Effort | Détail |
+|---|---|---|
+| ⬜ | M | **Répondre depuis le dashboard** : formulaire + `nodemailer` (SMTP déjà vérifié à l'ajout) et `gmail.send` pour Gmail (nouveau consentement OAuth) |
+| ⬜ | M | **Corps HTML lisible et sûr** : nettoyage (DOMPurify côté serveur) + `<iframe sandbox>` sans scripts ni images distantes par défaut |
+| ⬜ | M | **Triage au doigt** : balayage pour archiver / marquer sur mobile (actuellement les actions sont dans le volet de lecture), et annulation d'un archivage |
+| ⬜ | S | Pièces jointes : téléchargement à la demande (flux direct depuis Gmail/IMAP, jamais stockées) |
+| ⬜ | S | Désarchiver, corbeille, spam ; compteur total « N messages » selon les filtres |
+| ⬜ | M | **Alerte WhatsApp sur email URGENT** : quand `urgentCreated > 0` (déjà calculé par `syncAccount`), envoyer un message via la passerelle |
+| ⬜ | L | **Analyse par IA (Claude)** : implémenter `EmailAnalyzer` avec l'API Anthropic (résumé + priorité plus fins), en option et avec plafond de coût ; l'heuristique reste le repli gratuit |
+
+### Phase 1.6 — Couverture des fournisseurs
+| | Effort | Détail |
+|---|---|---|
+| ⬜ | L | **Microsoft 365 / Outlook en OAuth2** (XOAUTH2 sur IMAP) : nécessaire car Microsoft coupe l'accès par mot de passe |
+| ⬜ | M | **Gmail temps réel** : `users.watch` + Pub/Sub (URL publique HTTPS requise) au lieu du sondage à 60 s |
+| ⬜ | M | Dossiers IMAP multiples (Envoyés, dossiers personnalisés), fils de conversation |
+
+### Phase 3 — Projets & OpenClaw approfondi
+| | Effort | Détail |
+|---|---|---|
+| ⬜ | L | **Kanban** : CRUD des projets et jalons dans l'interface (le modèle `Project`/`Milestone` existe déjà), glisser-déposer, bloqueurs |
+| ⬜ | M | Lier emails ⇄ projets (un email « nécessite action » devient une tâche de projet) |
+| ⬜ | M | Page OpenClaw dédiée : historique complet, logs (`logTail`), filtres, relance d'une tâche |
+| ⬜ | S | Graphiques de ressources VPS (CPU/RAM/disque) à partir des battements de cœur déjà stockés |
+
+### Phase 4 — Durcissement
+| | Effort | Détail |
+|---|---|---|
+| ⬜ | M | Vraie page de connexion (session signée, verrouillage après échecs) à la place de la Basic Auth ; passkey/2FA |
+| ⬜ | S | Limitation de débit sur `/api/*` et `/api/ingest/*` |
+| ⬜ | S | **Sauvegarde automatique** de la base + procédure de **rotation de `ENCRYPTION_KEY`** (le préfixe `v1.` du format la prévoit) |
+| ⬜ | M | Tests de bout en bout (Playwright) : ajout de compte, filtres, actions |
+| ⬜ | M | Migration PostgreSQL si plusieurs utilisateurs / gros volumes (schéma compatible) |
+| ⬜ | S | Journal d'audit (qui a archivé / supprimé quoi) et page « état du système » (dernier passage du worker, erreurs) |
+
+## Décisions à prendre plus tard
+- **Usage multi-utilisateur ?** Aujourd'hui : un seul propriétaire. Plusieurs personnes ⇒ modèle `User`, comptes rattachés, sessions (Phase 4).
+- **IA sur le contenu des emails ?** Envoyer le texte des mails à un service externe est un choix de confidentialité : à activer compte par compte, jamais par défaut.

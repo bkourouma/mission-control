@@ -7,6 +7,7 @@ Tableau de bord centralisé pour piloter tes activités : **emails multi-comptes
 | **1 · Hub emails** | Multi-comptes, boîte globale, filtres, badge d'urgence, résumé 1 ligne, synchro en arrière-plan + temps réel IMAP | ✅ prêt à tester |
 | **2 · Accueil** | Bandeau de statut, flux d'emails importants, journal OpenClaw, WhatsApp, projets + webhooks d'entrée | ✅ écran + webhooks (données à brancher) |
 | **3 · Projets** | Kanban glisser-déposer, bloqueurs, échéances, tâches créées depuis un email | ✅ |
+| Alertes | Alertes WhatsApp (emails urgents, tâches bloquées / en retard, échecs OpenClaw, VPS hors ligne) | ✅ |
 
 En plus, dans le hub emails : **répondre avec signature** par compte, **affichage HTML sécurisé** et **pièces jointes** téléchargeables à la demande.
 
@@ -90,6 +91,34 @@ curl -X POST http://localhost:3000/api/ingest/whatsapp \
   -H "Authorization: Bearer $INGEST_TOKEN" -H "Content-Type: application/json" \
   -d '{"contact":"Assistant","body":"Sauvegarde terminée","isAlert":true}'
 ```
+
+## Alertes WhatsApp
+
+Le menu **Alertes** te prévient sur WhatsApp de ce qui ne peut pas attendre :
+
+| Alerte | Déclencheur |
+|---|---|
+| 🔴 Email urgent (ou 🟠 important) | Un email non lu dépasse le seuil de priorité choisi |
+| 🚧 Tâche bloquée | Une carte du Kanban passe en « Bloqué » (avec le motif) |
+| ⏰ Tâche en retard | Le lendemain de l'échéance d'une tâche non terminée |
+| ❌ Échec OpenClaw | OpenClaw signale une tâche en erreur |
+| 📴 VPS hors ligne | Plus de battement de cœur depuis 5 minutes |
+
+**Mise en place (une fois)**
+1. Choisis ta passerelle dans `.env` (le détail de chaque variable est dans `.env.example`) :
+   - `WHATSAPP_PROVIDER=evolution` + `WHATSAPP_URL`, `WHATSAPP_TOKEN` (clé API), `WHATSAPP_INSTANCE` ;
+   - `WHATSAPP_PROVIDER=twilio` + `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` ;
+   - `WHATSAPP_PROVIDER=webhook` + `WHATSAPP_URL` (ton endpoint Baileys ou script, il reçoit `{ "to": "+224…", "message": "…", "source": "mission-control" }`), `WHATSAPP_TOKEN` facultatif (envoyé en `Bearer`).
+2. Redémarre le site et le worker.
+3. Page **Alertes** : saisis ton numéro (format international, ex. `+224620000000`), clique *Envoyer un test*, puis active les alertes et choisis les règles.
+
+**Comportement pensé pour ne pas te harceler**
+- À l'activation, **rien n'est renvoyé sur l'existant** : seules les situations apparues ensuite comptent (et de moins de 12 h).
+- **Un seul message par passage** (toutes les 30 s) : plusieurs alertes sont regroupées, avec un lien vers l'appli.
+- **Jamais deux fois** la même alerte ; si l'envoi échoue, il est retenté 3 fois (5 min d'écart), et l'échec est visible dans l'historique.
+- **Heures calmes** (22:00 → 07:00 par défaut, heure du serveur) : ce qui arrive la nuit t'est envoyé, regroupé, au réveil.
+- **6 messages par heure maximum.** Les comptes et projets de démonstration n'alertent jamais.
+- Le worker doit tourner (`npm run worker`) : c'est lui qui envoie.
 
 ## Commandes
 

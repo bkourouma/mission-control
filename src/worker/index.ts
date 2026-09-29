@@ -3,6 +3,7 @@ import type { Account } from "@/generated/prisma/client";
 import { mapLimit } from "@/lib/async";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
+import { runAlerts } from "@/lib/alerts/engine";
 import { imapConnectionFor, readSettings } from "@/lib/email/accounts";
 import { watchInbox } from "@/lib/email/imap";
 import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
@@ -126,6 +127,23 @@ async function reconcileWatchers() {
   }
 }
 
+// ── 2 bis. Alertes WhatsApp ──────────────────────────────────
+
+let alerting = false;
+async function alertsTick() {
+  if (alerting) return;
+  alerting = true;
+  try {
+    const r = await runAlerts();
+    if (r.status === "sent") log(`📲 Alerte WhatsApp envoyée (${r.count} situation${(r.count ?? 0) > 1 ? "s" : ""})`);
+    else if (r.status === "failed") log(`✗ Alerte WhatsApp non envoyée : ${r.error}`);
+  } catch (err) {
+    log(`✗ alertes : ${(err as Error).message}`);
+  } finally {
+    alerting = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -138,6 +156,7 @@ async function main() {
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
     setInterval(() => void reconcileWatchers(), 60_000),
+    setInterval(() => void alertsTick(), 30_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),
       3_600_000,

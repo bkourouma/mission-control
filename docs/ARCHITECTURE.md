@@ -66,6 +66,7 @@ src/
       types.ts             Contrat MailProvider + message normalisé (HTML nettoyé, pièces jointes)
       html.ts              Nettoyage du HTML des emails avant stockage
       compose.ts           Réponse : sujet, citation, MIME (pur, testé)  ·  reply-text.ts : partie utilisable côté navigateur
+      ../alerts/           Alertes WhatsApp : whatsapp.ts (3 passerelles), rules.ts (heures calmes, messages), engine.ts (repérage, dédoublonnage, envoi), settings.ts
       send.ts              Envoi d'une réponse (API Gmail ou SMTP + copie dans « Envoyés »)
       gmail.ts             Connecteur Gmail (synchro incrémentale par historyId)
       imap.ts              Connecteur IMAP (UID/UIDVALIDITY, flags, IDLE)
@@ -88,6 +89,7 @@ src/
 | `Account` | Un compte email connecté | `provider` GMAIL/IMAP · `settings` (hôtes, **non secret**) · `credentialsEnc` (**AES-256-GCM**) · `syncCursor` (historyId Gmail, ou `{uidValidity,lastUid}` IMAP) · `unreadCount` (valeur du serveur) · `syncLeaseUntil` (verrou) · `failCount` (backoff) |
 | `Email` | Un message de la boîte de réception | Unique `[accountId, folder, remoteId]` · `summary`, `priority`, `urgencyScore`, `urgencyReasons` (analyse) · `isRead`/`isStarred`/`isArchived` (miroir du serveur) · **`workflow`** (NONE / NEEDS_ACTION / WAITING) = choix utilisateur, **jamais écrasé** par la synchro |
 | `Milestone` (= carte Kanban) | Tâche d'un projet | `status` (colonne), `position` (rang dans la colonne), `priority`, `dueDate`, `blocker`, `emailId` (email d'origine, `SetNull` à la suppression) |
+| `AlertSettings` · `AlertLog` | Alertes WhatsApp | Réglages uniques (règles, destinataire, heures calmes, `enabledSince`) ; journal avec `dedupKey` unique → jamais deux fois la même alerte, réessais (`attempts`) |
 | `OpenClawTask` | Tâche/cron/script du VPS | `externalId` unique → upsert QUEUED → RUNNING → SUCCESS/ERROR |
 | `SystemHeartbeat` | Santé du VPS | Dernier battement > 5 min ⇒ « Hors ligne » (7 jours conservés) |
 | `WhatsAppMessage` | Alertes et échanges | `isAlert`, `direction`, `externalId` unique (anti-doublon) |
@@ -108,6 +110,10 @@ src/
 | Temps réel | Sondage 60 s (Pub/Sub prévu, voir feuille de route) | IDLE : ~2 s |
 | Compteur non-lus | `labels.get(INBOX).messagesUnread` | `STATUS UNSEEN` |
 | Contenu | `format=full` (texte, pièces jointes non téléchargées) | Un lot pour les messages normaux ; troncature à 150 Ko pour les gros |
+
+## Alertes sortantes
+
+Le worker appelle `runAlerts()` toutes les 30 s : il collecte les situations vraies (`collectAlerts`), retire celles déjà journalisées, puis envoie **un message** (`composeDigest`) via la passerelle choisie dans `.env`. Garde-fous : désactivé par défaut, fenêtre « depuis l'activation » et 12 h maximum, heures calmes (les alertes attendent), 6 messages/heure, 3 tentatives espacées de 5 min. Les envois réussis sont aussi enregistrés comme messages WhatsApp sortants (visibles à l'accueil). Les secrets de la passerelle ne sont que dans `.env` ; seul le numéro destinataire est réglable dans l'interface.
 
 ## Analyse d'urgence
 

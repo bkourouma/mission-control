@@ -16,6 +16,15 @@ const schema = z.object({
   INITIAL_SYNC_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   INITIAL_SYNC_MAX_MESSAGES: z.coerce.number().int().min(10).max(2000).default(200),
   VIP_SENDERS: z.string().optional(),
+  // Alertes WhatsApp sortantes
+  WHATSAPP_PROVIDER: z.enum(["evolution", "twilio", "webhook"]).optional(),
+  WHATSAPP_URL: z.string().optional(),
+  WHATSAPP_TOKEN: z.string().optional(),
+  WHATSAPP_INSTANCE: z.string().optional(),
+  WHATSAPP_TO: z.string().optional(),
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  TWILIO_WHATSAPP_FROM: z.string().optional(),
 });
 
 export type Env = z.infer<typeof schema>;

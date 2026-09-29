@@ -47,7 +47,8 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 | ✅ | S | Pièces jointes : liste + téléchargement à la demande (jamais stockées) |
 | ⬜ | S | Brouillons de réponse enregistrés, réponse rapide par modèles, images intégrées (`cid:`), Cc d'origine conservés |
 | ⬜ | S | Désarchiver, corbeille, spam ; compteur total « N messages » selon les filtres |
-| ⬜ | M | **Alerte WhatsApp sur email URGENT** : quand `urgentCreated > 0` (déjà calculé par `syncAccount`), envoyer un message via la passerelle |
+| ✅ | M | **Alertes WhatsApp** : emails urgents, tâches bloquées / en retard, échecs OpenClaw, VPS hors ligne (regroupées, heures calmes, sans doublon) |
+| ⬜ | S | Alertes : répondre « OK » sur WhatsApp pour marquer traité, résumé quotidien du matin, alertes par projet ou par compte |
 | ⬜ | L | **Analyse par IA (Claude)** : implémenter `EmailAnalyzer` avec l'API Anthropic (résumé + priorité plus fins), en option et avec plafond de coût ; l'heuristique reste le repli gratuit |
 
 ### Phase 1.6 — Couverture des fournisseurs
@@ -63,7 +64,7 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 | ✅ | L | **Kanban** : projets et tâches, glisser-déposer accessible, bloqueurs, échéances, avancement automatique |
 | ✅ | M | Lier emails ⇄ projets (« Créer une tâche » depuis un message, lien retour depuis la carte) |
 | ⬜ | M | Kanban avancé : sous-tâches, checklists, assignation, commentaires, étiquettes, vue calendrier des échéances |
-| ⬜ | S | Alerte WhatsApp quand une tâche approche de son échéance ou passe en « Bloqué » |
+| ⬜ | S | Rappel WhatsApp la veille de l'échéance d'une tâche (aujourd'hui : alerte le lendemain, quand elle est en retard) |
 | ⬜ | M | Page OpenClaw dédiée : historique complet, logs (`logTail`), filtres, relance d'une tâche |
 | ⬜ | S | Graphiques de ressources VPS (CPU/RAM/disque) à partir des battements de cœur déjà stockés |
 

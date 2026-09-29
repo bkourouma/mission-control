@@ -235,3 +235,42 @@ model Milestone {
   @@index([projectId, status, position])
   @@index([emailId])
 }
+
+// ─────────────────────────────────────────────────────────────
+// Alertes WhatsApp sortantes
+// ─────────────────────────────────────────────────────────────
+
+// Réglages uniques (une seule ligne, id = "default"). Les secrets de la passerelle restent dans .env.
+model AlertSettings {
+  id             String    @id @default("default")
+  enabled        Boolean   @default(false)
+  recipient      String? // numéro international (ex. +224620000000) ; sinon WHATSAPP_TO
+  // À l'activation on repart de zéro : seules les situations NOUVELLES déclenchent une alerte.
+  enabledSince   DateTime?
+  alertEmail     Boolean   @default(true)
+  emailMinPriority EmailPriority @default(URGENT)
+  alertBlocked   Boolean   @default(true) // carte Kanban passée en « Bloqué »
+  alertOverdue   Boolean   @default(true) // carte Kanban devenue en retard
+  alertTaskError Boolean   @default(true) // tâche OpenClaw en échec
+  alertVpsOffline Boolean  @default(true)
+  quietEnabled   Boolean   @default(true)
+  quietStart     String    @default("22:00") // HH:MM, heure du serveur
+  quietEnd       String    @default("07:00")
+  updatedAt      DateTime  @updatedAt
+}
+
+// Journal des alertes : évite les doublons (dedupKey unique) et permet les réessais.
+model AlertLog {
+  id        String   @id @default(cuid())
+  dedupKey  String   @unique // ex. « email:<id> », « card-blocked:<id>:<motif> »
+  kind      String // email | card-blocked | card-overdue | task-error | vps-offline
+  text      String
+  status    String // SENT | FAILED
+  attempts  Int      @default(1)
+  error     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+  @@index([status, updatedAt])
+}

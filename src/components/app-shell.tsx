@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, FolderKanban, Inbox, LayoutDashboard, Radar, Users } from "lucide-react";
+import { AlertTriangle, Bell, FolderKanban, Inbox, LayoutDashboard, Radar, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -12,6 +12,7 @@ const NAV = [
   { href: "/", label: "Accueil", icon: LayoutDashboard },
   { href: "/inbox", label: "Boîte globale", icon: Inbox },
   { href: "/projects", label: "Projets", icon: FolderKanban },
+  { href: "/alerts", label: "Alertes", icon: Bell },
   { href: "/accounts", label: "Comptes", icon: Users },
 ] as const;
 
@@ -94,7 +95,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* ── Barre du bas (< md) ── */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-sidebar-border bg-sidebar/95 backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-sidebar-border bg-sidebar/95 backdrop-blur md:hidden"
         aria-label="Navigation principale"
       >
         {NAV.map(({ href, label, icon: Icon }) => (

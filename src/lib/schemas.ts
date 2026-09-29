@@ -169,3 +169,24 @@ export const cardPatchSchema = z
 export type CardPatch = z.infer<typeof cardPatchSchema>;
 
 export const cardMoveSchema = z.object({ status: cardStatus, index: z.number().int().min(0).max(10_000) });
+
+// ── Alertes WhatsApp ──
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Heure invalide (HH:MM)");
+
+export const alertSettingsPatchSchema = z
+  .object({
+    enabled: z.boolean(),
+    recipient: z.string().max(40).nullable(),
+    alertEmail: z.boolean(),
+    emailMinPriority: z.enum(["HIGH", "URGENT"]),
+    alertBlocked: z.boolean(),
+    alertOverdue: z.boolean(),
+    alertTaskError: z.boolean(),
+    alertVpsOffline: z.boolean(),
+    quietEnabled: z.boolean(),
+    quietStart: hhmm,
+    quietEnd: hhmm,
+  })
+  .partial();
+export type AlertSettingsPatch = z.infer<typeof alertSettingsPatchSchema>;

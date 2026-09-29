@@ -8,11 +8,14 @@ export interface ImapPreset {
   smtp?: ServerSettings;
   /** Conseil affiché sous le sélecteur (mot de passe d'application, limites…). */
   hint?: string;
+  /** Le fournisseur range lui-même les messages envoyés par SMTP dans « Envoyés » : inutile d'en ajouter une copie. */
+  savesSent?: boolean;
 }
 
 export const IMAP_PRESETS: ImapPreset[] = [
   {
     id: "gmail",
+    savesSent: true,
     label: "Gmail (mot de passe d'application)",
     imap: { host: "imap.gmail.com", port: 993, secure: true },
     smtp: { host: "smtp.gmail.com", port: 465, secure: true },
@@ -20,6 +23,7 @@ export const IMAP_PRESETS: ImapPreset[] = [
   },
   {
     id: "outlook",
+    savesSent: true,
     label: "Outlook / Hotmail / Microsoft 365",
     imap: { host: "outlook.office365.com", port: 993, secure: true },
     smtp: { host: "smtp.office365.com", port: 587, secure: false },
@@ -27,6 +31,7 @@ export const IMAP_PRESETS: ImapPreset[] = [
   },
   {
     id: "yahoo",
+    savesSent: true,
     label: "Yahoo Mail",
     imap: { host: "imap.mail.yahoo.com", port: 993, secure: true },
     smtp: { host: "smtp.mail.yahoo.com", port: 465, secure: true },

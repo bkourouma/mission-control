@@ -63,7 +63,10 @@ src/
   lib/
     db.ts  env.ts  crypto.ts  auth.ts  http.ts  schemas.ts  types.ts
     email/
-      types.ts             Contrat MailProvider + message normalisé
+      types.ts             Contrat MailProvider + message normalisé (HTML nettoyé, pièces jointes)
+      html.ts              Nettoyage du HTML des emails avant stockage
+      compose.ts           Réponse : sujet, citation, MIME (pur, testé)  ·  reply-text.ts : partie utilisable côté navigateur
+      send.ts              Envoi d'une réponse (API Gmail ou SMTP + copie dans « Envoyés »)
       gmail.ts             Connecteur Gmail (synchro incrémentale par historyId)
       imap.ts              Connecteur IMAP (UID/UIDVALIDITY, flags, IDLE)
       smtp.ts              Vérification SMTP (nodemailer)
@@ -84,6 +87,7 @@ src/
 |---|---|---|
 | `Account` | Un compte email connecté | `provider` GMAIL/IMAP · `settings` (hôtes, **non secret**) · `credentialsEnc` (**AES-256-GCM**) · `syncCursor` (historyId Gmail, ou `{uidValidity,lastUid}` IMAP) · `unreadCount` (valeur du serveur) · `syncLeaseUntil` (verrou) · `failCount` (backoff) |
 | `Email` | Un message de la boîte de réception | Unique `[accountId, folder, remoteId]` · `summary`, `priority`, `urgencyScore`, `urgencyReasons` (analyse) · `isRead`/`isStarred`/`isArchived` (miroir du serveur) · **`workflow`** (NONE / NEEDS_ACTION / WAITING) = choix utilisateur, **jamais écrasé** par la synchro |
+| `Milestone` (= carte Kanban) | Tâche d'un projet | `status` (colonne), `position` (rang dans la colonne), `priority`, `dueDate`, `blocker`, `emailId` (email d'origine, `SetNull` à la suppression) |
 | `OpenClawTask` | Tâche/cron/script du VPS | `externalId` unique → upsert QUEUED → RUNNING → SUCCESS/ERROR |
 | `SystemHeartbeat` | Santé du VPS | Dernier battement > 5 min ⇒ « Hors ligne » (7 jours conservés) |
 | `WhatsAppMessage` | Alertes et échanges | `isAlert`, `direction`, `externalId` unique (anti-doublon) |
@@ -120,8 +124,10 @@ Le type `EmailAnalyzer` est l'unique point d'extension : un analyseur LLM (Claud
 | CSRF | Refus des requêtes modifiantes dont `Origin` ≠ `Host` |
 | Webhooks | `Authorization: Bearer INGEST_TOKEN`, comparaison en temps constant |
 | OAuth | `state` aléatoire dans un cookie httpOnly/SameSite=Lax de 10 min ; `access_type=offline` + `prompt=consent` |
-| Contenu des mails | Rendu en texte brut (aucun HTML), liens `noopener noreferrer nofollow` |
-| Droits Gmail | `gmail.modify` uniquement |
+| Contenu des mails | HTML nettoyé (`sanitize-html`, liste blanche de balises et de propriétés CSS) puis `<iframe sandbox>` sans scripts + CSP `default-src 'none'` ; images distantes bloquées jusqu'à autorisation ; liens `noopener noreferrer nofollow` |
+| Pièces jointes | Téléchargées à la demande, plafonnées à 25 Mo, servies en `attachment` + `nosniff` + CSP `sandbox` |
+| Envoi | Destinataires validés (zod), MIME construit côté serveur, `In-Reply-To` pour le fil ; identifiants SMTP chiffrés comme les autres secrets |
+| Droits Gmail | `gmail.modify` (lecture/statuts/archive) + `gmail.send` (réponses) |
 
 ## Choix techniques (et écarts avec le cahier des charges)
 
@@ -135,8 +141,11 @@ Le type `EmailAnalyzer` est l'unique point d'extension : un analyseur LLM (Claud
 ## Limites connues (Phase 1)
 
 - Seule la boîte de réception (`INBOX`) est synchronisée ; pas de dossiers personnalisés.
-- Corps des messages en **texte brut** ; les pièces jointes ne sont pas téléchargeables depuis le dashboard.
-- Pas de réponse/envoi depuis l'interface (le SMTP est déjà vérifié à l'ajout du compte).
+- Les emails synchronisés **avant** la mise à jour HTML/pièces jointes s'affichent en texte brut (leur version HTML n'a pas été conservée) ; les nouveaux messages sont complets.
+- Les images intégrées au message (`cid:`) ne s'affichent pas ; les images distantes nécessitent ton accord.
+- « Répondre à tous » reprend les destinataires du champ « À » ; les copies (Cc) du message d'origine ne sont pas conservées.
+- Le brouillon d'une réponse n'est pas sauvegardé si tu fermes le volet.
+- Le Kanban est mono-utilisateur : pas d'assignation, pas de sous-tâches ni de commentaires.
 - L'archivage IMAP déplace vers le dossier `\Archive` (ou `\All`) **s'il existe** ; sinon le message n'est masqué que dans Mission Control.
 - Gmail : environ 1 min de latence (sondage), pas encore de push.
 - Fenêtre initiale : `INITIAL_SYNC_DAYS` jours et `INITIAL_SYNC_MAX_MESSAGES` messages par compte ; le compteur de non-lus, lui, reflète toute la boîte.

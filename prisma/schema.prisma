@@ -47,6 +47,10 @@ model Account {
   provider AccountProvider
   color String @default("#6366f1")
 
+  // ── Identité d'envoi (réponses) ──
+  senderName String? // nom affiché dans « De : » (sinon l'adresse seule)
+  signature  String? // texte ajouté sous chaque réponse envoyée depuis ce compte
+
   enabled Boolean       @default(true)
   status  AccountStatus @default(ACTIVE)
 
@@ -89,7 +93,10 @@ model Email {
   summary     String @default("") // résumé une ligne (analyse)
   bodyText    String? // corps texte, tronqué
   hasAttachments Boolean @default(false)
+  attachments Json? // [{ id, filename, mimeType, size }] — le contenu n'est jamais stocké, téléchargé à la demande
   labels      Json? // string[] (labels Gmail / flags IMAP utiles)
+  bodyHtml    String? // HTML NETTOYÉ (sanitize-html) : affiché dans une iframe isolée, images distantes bloquées
+  tasks       Milestone[]
 
   receivedAt DateTime
   isRead     Boolean  @default(false)
@@ -207,15 +214,24 @@ enum MilestoneStatus {
   DONE
 }
 
+// Une « carte » du Kanban (tâche ou jalon d'un projet). `position` = rang dans la colonne (projet + statut).
 model Milestone {
-  id        String          @id @default(cuid())
-  projectId String
-  project   Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  title     String
-  status    MilestoneStatus @default(TODO)
-  blocker   String? // pourquoi c'est bloqué
-  dueDate   DateTime?
-  position  Int             @default(0)
+  id          String          @id @default(cuid())
+  projectId   String
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  status      MilestoneStatus @default(TODO)
+  priority    EmailPriority   @default(NORMAL)
+  blocker     String? // pourquoi c'est bloqué
+  dueDate     DateTime?
+  position    Int             @default(0)
+  // Email à l'origine de la tâche (« Créer une tâche depuis ce message »).
+  emailId     String?
+  email       Email?          @relation(fields: [emailId], references: [id], onDelete: SetNull)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @default(now()) @updatedAt
 
-  @@index([projectId, position])
+  @@index([projectId, status, position])
+  @@index([emailId])
 }

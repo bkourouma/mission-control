@@ -1,7 +1,8 @@
 import { ImapFlow, type FetchMessageObject, type MailboxObject, type MessageStructureObject } from "imapflow";
 import { simpleParser } from "mailparser";
-import { MailAuthError } from "@/lib/email/types";
+import { MailAuthError, MAX_ATTACHMENT_BYTES } from "@/lib/email/types";
 import type {
+  AttachmentMeta,
   FlagUpdate,
   MailProvider,
   NormalizedMessage,
@@ -10,6 +11,7 @@ import type {
   SyncOutcome,
 } from "@/lib/email/types";
 import { isAuthFailure } from "@/lib/email/errors";
+import { sanitizeEmailHtml } from "@/lib/email/html";
 import { htmlToText, MAX_BODY_CHARS, normalizeWhitespace, truncate } from "@/lib/email/text";
 
 const INBOX = "INBOX";
@@ -96,8 +98,18 @@ export function toUidSet(uids: readonly number[]): string {
   return parts.join(",");
 }
 
-const hasAttachmentPart = (node?: MessageStructureObject): boolean =>
-  !!node && (node.disposition?.toLowerCase() === "attachment" || (node.childNodes ?? []).some(hasAttachmentPart));
+/** Parcourt l'arbre MIME et liste les pièces jointes (parties « attachment », ou fichiers nommés non textuels). */
+export function collectAttachments(node?: MessageStructureObject, out: AttachmentMeta[] = []): AttachmentMeta[] {
+  if (!node) return out;
+  const filename = node.dispositionParameters?.filename ?? node.parameters?.name;
+  const disposition = node.disposition?.toLowerCase();
+  const isAttachment = disposition === "attachment" || (!!filename && disposition === "inline" && !node.type.startsWith("text/"));
+  if (isAttachment && node.part && !node.childNodes?.length) {
+    out.push({ id: node.part, filename: filename ?? "pièce-jointe", mimeType: node.type, size: node.size ?? 0 });
+  }
+  for (const child of node.childNodes ?? []) collectAttachments(child, out);
+  return out;
+}
 
 async function normalize(msg: FetchMessageObject): Promise<NormalizedMessage> {
   const parsed = msg.source ? await simpleParser(msg.source) : null;
@@ -107,6 +119,7 @@ async function normalize(msg: FetchMessageObject): Promise<NormalizedMessage> {
   const rawText =
     parsed?.text?.trim() || (typeof parsed?.html === "string" ? htmlToText(parsed.html) : "") || "";
   const bodyText = normalizeWhitespace(rawText).slice(0, MAX_BODY_CHARS);
+  const attachments = collectAttachments(msg.bodyStructure);
 
   const headers = parsed?.headers;
   const precedence = String(headers?.get("precedence") ?? "").toLowerCase();
@@ -132,7 +145,9 @@ async function normalize(msg: FetchMessageObject): Promise<NormalizedMessage> {
     subject: (env?.subject ?? parsed?.subject ?? "").trim() || "(sans objet)",
     snippet: truncate(bodyText.replace(/\s+/g, " "), 200),
     bodyText,
-    hasAttachments: hasAttachmentPart(msg.bodyStructure) || (parsed?.attachments ?? []).some((a) => !a.related),
+    bodyHtml: sanitizeEmailHtml(parsed?.html),
+    hasAttachments: attachments.length > 0,
+    attachments,
     labels: [],
     receivedAt: internal && !isNaN(+internal) ? internal : envDate && !isNaN(+envDate) ? envDate : new Date(),
     isRead: flags.has("\\Seen"),
@@ -247,6 +262,38 @@ export class ImapProvider implements MailProvider {
       } finally {
         lock.release();
       }
+    });
+  }
+
+  async downloadAttachment(remoteId: string, attachment: AttachmentMeta): Promise<Buffer> {
+    if (attachment.size > MAX_ATTACHMENT_BYTES) throw new Error("Pièce jointe trop volumineuse pour être téléchargée ici.");
+    return withClient(this.conn, async (client) => {
+      const lock = await client.getMailboxLock(INBOX, { readOnly: true });
+      try {
+        const { content } = await client.download(remoteId, attachment.id, { uid: true });
+        if (!content) throw new Error("Pièce jointe introuvable sur le serveur.");
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of content) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.length;
+          if (total > MAX_ATTACHMENT_BYTES) throw new Error("Pièce jointe trop volumineuse pour être téléchargée ici.");
+          chunks.push(buf);
+        }
+        return Buffer.concat(chunks);
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  /** Range une copie du message envoyé dans le dossier « Envoyés » (\\Sent) s'il existe. Renvoie false sinon. */
+  async saveToSent(raw: Buffer): Promise<boolean> {
+    return withClient(this.conn, async (client) => {
+      const sent = (await client.list()).find((b) => b.specialUse === "\\Sent");
+      if (!sent) return false;
+      await client.append(sent.path, raw, ["\\Seen"]);
+      return true;
     });
   }
 

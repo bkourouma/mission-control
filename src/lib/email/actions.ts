@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { createProviderFor } from "@/lib/email/accounts";
 import { describeMailError } from "@/lib/email/errors";
-import { toDetail } from "@/lib/email/queries";
+import { accountSelect, toDetail } from "@/lib/email/queries";
 import type { MailProvider } from "@/lib/email/types";
 import { HttpError, notFound } from "@/lib/http";
 import type { EmailDetail, EmailPatch } from "@/lib/types";
@@ -52,7 +52,7 @@ export async function patchEmail(id: string, patch: EmailPatch): Promise<EmailDe
 
   const fresh = await prisma.email.findUniqueOrThrow({
     where: { id },
-    include: { account: { select: { label: true, color: true, provider: true, email: true } } },
+    include: { account: { select: accountSelect } },
   });
   return toDetail(fresh);
 }

@@ -34,7 +34,7 @@ const server = hoodiecrow({
         { raw: raw("Promo", "Offre -50%", "List-Unsubscribe: <mailto:u@x.com>\r\n"), flags: [] },
       ],
     },
-    "": { separator: "/", folders: { Archive: { "special-use": "\\Archive" } } },
+    "": { separator: "/", folders: { Archive: { "special-use": "\\Archive" }, Sent: { "special-use": "\\Sent" } } },
   },
 });
 
@@ -131,6 +131,58 @@ describe("connecteur IMAP contre un vrai serveur", () => {
     await provider.archive("2");
     const archive = await phone.status("Archive", { messages: true });
     expect(archive && archive.messages).toBe(1);
+  });
+
+  it("message HTML avec pièce jointe : HTML nettoyé, pièce listée, téléchargement à la demande", async () => {
+    const multipart = [
+      "From: Awa <awa@client.com>",
+      "To: moi@exemple.com",
+      "Subject: Devis avec pièce jointe",
+      "Message-ID: <pj@lab>",
+      "Date: Tue, 29 Sep 2026 10:00:00 +0000",
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="B1"',
+      "",
+      "--B1",
+      'Content-Type: multipart/alternative; boundary="B2"',
+      "",
+      "--B2",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Bonjour en texte.",
+      "--B2",
+      "Content-Type: text/html; charset=utf-8",
+      "",
+      '<p onclick="x()">Bonjour <b>en HTML</b></p><script>alert(1)</script><img src="https://track.example/p.gif">',
+      "--B2--",
+      "--B1",
+      'Content-Type: text/plain; name="notes.txt"',
+      'Content-Disposition: attachment; filename="notes.txt"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from("contenu de la pièce jointe", "utf8").toString("base64"),
+      "--B1--",
+      "",
+    ].join("\r\n");
+    await phone.append("INBOX", multipart, []);
+    const out = await provider.sync({ cursor, known, ...base });
+    const msg = out.upserts.find((m) => m.subject === "Devis avec pièce jointe");
+    expect(msg).toBeTruthy();
+    expect(msg!.bodyText).toContain("Bonjour en texte.");
+    expect(msg!.bodyHtml).toContain("<b>en HTML</b>");
+    expect(msg!.bodyHtml).not.toMatch(/script|onclick/);
+    expect(msg!.hasAttachments).toBe(true);
+    expect(msg!.attachments).toEqual([{ id: "2", filename: "notes.txt", mimeType: "text/plain", size: expect.any(Number) }]);
+
+    const data = await provider.downloadAttachment(msg!.remoteId, msg!.attachments[0]);
+    expect(data.toString("utf8")).toBe("contenu de la pièce jointe");
+  });
+
+  it("copie d'un message envoyé rangée dans « Envoyés »", async () => {
+    const sentMail = "From: moi@exemple.com\r\nTo: awa@client.com\r\nSubject: Re: Devis\r\n\r\nMerci.\r\n";
+    expect(await provider.saveToSent(Buffer.from(sentMail))).toBe(true);
+    const sent = await phone.status("Sent", { messages: true });
+    expect(sent && sent.messages).toBe(1);
   });
 
   it("temps réel : un nouveau message est signalé par IDLE", async () => {

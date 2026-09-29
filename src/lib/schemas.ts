@@ -23,6 +23,7 @@ export const imapAccountSchema = z.object({
     .extend({
       username: z.string().trim().min(1).max(200).optional(),
       password: z.string().min(1).max(500).optional(),
+      saveToSent: z.boolean().optional(),
     })
     .optional(),
 });
@@ -33,8 +34,31 @@ export const accountPatchSchema = z
     label: z.string().trim().min(1).max(60),
     color: z.string().regex(/^#[0-9a-f]{6}$/i),
     enabled: z.boolean(),
+    /** Nom affiché dans « De : » — null pour l'effacer. */
+    senderName: z.string().trim().max(80).nullable(),
+    /** Signature ajoutée aux réponses — null ou vide pour la retirer. */
+    signature: z.string().max(2000).nullable(),
+    /** Serveur d'envoi (comptes IMAP). Le mot de passe est facultatif : absent = on garde l'actuel. null = retirer l'envoi. */
+    smtp: serverSchema
+      .extend({
+        username: z.string().trim().min(1).max(200).optional(),
+        password: z.string().min(1).max(500).optional(),
+        saveToSent: z.boolean().optional(),
+      })
+      .nullable(),
   })
   .partial();
+export type AccountPatch = z.infer<typeof accountPatchSchema>;
+
+export const replySchema = z.object({
+  to: z.array(z.email("Adresse de destinataire invalide")).min(1, "Indique au moins un destinataire").max(20),
+  cc: z.array(z.email("Adresse en copie invalide")).max(20).default([]),
+  subject: z.string().trim().min(1, "L'objet est vide").max(300),
+  text: z.string().trim().min(1, "Le message est vide").max(50_000),
+  includeQuote: z.boolean().default(true),
+  markWaiting: z.boolean().default(false),
+});
+export type ReplyInput = z.infer<typeof replySchema>;
 
 export const emailPatchSchema = z
   .object({
@@ -95,3 +119,53 @@ export const whatsappIngestSchema = z.object({
   isAlert: z.boolean().default(false),
   receivedAt: z.coerce.date().optional(),
 });
+
+// ── Kanban ──
+
+const color = z.string().regex(/^#[0-9a-f]{6}$/i, "Couleur invalide");
+const cardStatus = z.enum(["TODO", "DOING", "BLOCKED", "DONE"]);
+const priority = z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]);
+/** Une date (« 2026-10-15 » d'un champ date, ou ISO) ; null = pas d'échéance. */
+const dueDate = z.union([z.coerce.date(), z.null()]);
+
+export const projectCreateSchema = z.object({
+  name: z.string().trim().min(1, "Donne un nom au projet").max(80),
+  description: z.string().trim().max(500).optional(),
+  color: color.optional(),
+});
+export type ProjectCreate = z.infer<typeof projectCreateSchema>;
+
+export const projectPatchSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    description: z.string().max(500).nullable(),
+    color,
+    status: z.enum(["ACTIVE", "PAUSED", "DONE"]),
+  })
+  .partial();
+export type ProjectPatch = z.infer<typeof projectPatchSchema>;
+
+export const cardCreateSchema = z.object({
+  title: z.string().trim().min(1, "Donne un titre à la tâche").max(200),
+  description: z.string().max(4000).nullish(),
+  status: cardStatus.optional(),
+  priority: priority.optional(),
+  blocker: z.string().max(500).nullish(),
+  dueDate: dueDate.optional(),
+  emailId: z.string().optional(),
+});
+export type CardCreate = z.infer<typeof cardCreateSchema>;
+
+export const cardPatchSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    description: z.string().max(4000).nullable(),
+    status: cardStatus,
+    priority,
+    blocker: z.string().max(500).nullable(),
+    dueDate,
+  })
+  .partial();
+export type CardPatch = z.infer<typeof cardPatchSchema>;
+
+export const cardMoveSchema = z.object({ status: cardStatus, index: z.number().int().min(0).max(10_000) });

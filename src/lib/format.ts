@@ -21,6 +21,19 @@ export function ago(iso: string | null | undefined): string {
   return formatDistanceToNowStrict(new Date(iso), { locale: fr, addSuffix: true });
 }
 
+/** 184320 → « 180 Ko » (unités françaises : o, Ko, Mo, Go). */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} o`;
+  const units = ["Ko", "Mo", "Go"];
+  let value = bytes / 1024;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return `${value >= 10 || Number.isInteger(value) ? Math.round(value) : value.toFixed(1).replace(".", ",")} ${units[i]}`;
+}
+
 export const senderLabel = (e: { fromName: string | null; fromAddress: string }) => e.fromName || e.fromAddress;
 
 export function initials(name: string): string {

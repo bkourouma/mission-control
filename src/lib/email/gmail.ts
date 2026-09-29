@@ -12,14 +12,16 @@ import {
   parseAddress,
   parseAddressList,
 } from "@/lib/email/text";
-import { MailAuthError } from "@/lib/email/types";
-import type { FlagUpdate, MailProvider, NormalizedMessage, SyncContext, SyncOutcome } from "@/lib/email/types";
+import { sanitizeEmailHtml } from "@/lib/email/html";
+import { MailAuthError, MAX_ATTACHMENT_BYTES } from "@/lib/email/types";
+import type { AttachmentMeta, FlagUpdate, MailProvider, NormalizedMessage, SyncContext, SyncOutcome } from "@/lib/email/types";
 
 const CONCURRENCY = 5; // messages.get coûte 5 unités de quota ; 5 en parallèle reste très en dessous de la limite
 /** Labels Gmail purement techniques : déjà représentés par isRead / isStarred / la boîte de réception. */
 const HIDDEN_LABELS = new Set(["UNREAD", "INBOX", "STARRED"]);
 
-export const GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.modify"];
+/** modify = lire / marquer lu / archiver — send = répondre depuis le dashboard. */
+export const GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.send"];
 /** Cookie temporaire (10 min) qui porte le jeton anti-forgery de la connexion OAuth en cours. */
 export const OAUTH_COOKIE = "mc_oauth";
 
@@ -63,13 +65,17 @@ function decodePartData(part: gmail_v1.Schema$MessagePart): string {
 interface Collected {
   plain: string[];
   html: string[];
-  hasAttachments: boolean;
+  attachments: AttachmentMeta[];
 }
 
 function collectParts(part: gmail_v1.Schema$MessagePart | undefined, out: Collected): Collected {
   if (!part) return out;
-  if (part.filename) out.hasAttachments = true;
-  else if (part.mimeType === "text/plain") out.plain.push(decodePartData(part));
+  if (part.filename) {
+    // Pièce jointe (ou image incorporée) : on ne garde que ses métadonnées.
+    if (part.body?.attachmentId) {
+      out.attachments.push({ id: part.body.attachmentId, filename: part.filename, mimeType: part.mimeType ?? "application/octet-stream", size: part.body.size ?? 0 });
+    }
+  } else if (part.mimeType === "text/plain") out.plain.push(decodePartData(part));
   else if (part.mimeType === "text/html") out.html.push(decodePartData(part));
   for (const child of part.parts ?? []) collectParts(child, out);
   return out;
@@ -80,8 +86,9 @@ export function normalizeGmailMessage(m: gmail_v1.Schema$Message): NormalizedMes
   const headers = new Map<string, string>();
   for (const h of m.payload?.headers ?? []) if (h.name) headers.set(h.name.toLowerCase(), h.value ?? "");
 
-  const parts = collectParts(m.payload ?? undefined, { plain: [], html: [], hasAttachments: false });
-  const rawBody = parts.plain.join("\n").trim() || htmlToText(parts.html.join("\n"));
+  const parts = collectParts(m.payload ?? undefined, { plain: [], html: [], attachments: [] });
+  const htmlSource = parts.html.join("\n");
+  const rawBody = parts.plain.join("\n").trim() || htmlToText(htmlSource);
   const bodyText = normalizeWhitespace(rawBody).slice(0, MAX_BODY_CHARS);
 
   const labelIds = m.labelIds ?? [];
@@ -100,7 +107,9 @@ export function normalizeGmailMessage(m: gmail_v1.Schema$Message): NormalizedMes
     subject: decodeMimeWords(headers.get("subject") ?? "").trim() || "(sans objet)",
     snippet: decodeEntities(m.snippet ?? "").trim(),
     bodyText,
-    hasAttachments: parts.hasAttachments,
+    bodyHtml: sanitizeEmailHtml(htmlSource),
+    hasAttachments: parts.attachments.length > 0,
+    attachments: parts.attachments,
     labels: labelIds.filter((l) => !HIDDEN_LABELS.has(l)),
     receivedAt: m.internalDate ? new Date(Number(m.internalDate)) : new Date(),
     isRead: !labelIds.includes("UNREAD"),
@@ -289,6 +298,29 @@ export class GmailProvider implements MailProvider {
     await this.call(() =>
       this.api.users.messages.modify({ userId: "me", id: remoteId, requestBody: { removeLabelIds: ["INBOX"] } }),
     );
+  }
+
+  async downloadAttachment(remoteId: string, attachment: AttachmentMeta): Promise<Buffer> {
+    if (attachment.size > MAX_ATTACHMENT_BYTES) throw new Error("Pièce jointe trop volumineuse pour être téléchargée ici.");
+    const res = await this.call(() =>
+      this.api.users.messages.attachments.get({ userId: "me", messageId: remoteId, id: attachment.id }),
+    );
+    if (!res.data.data) throw new Error("Pièce jointe introuvable chez Gmail.");
+    return Buffer.from(res.data.data, "base64url");
+  }
+
+  /** Envoie un message MIME complet via l'API Gmail (il est rangé automatiquement dans « Envoyés »). */
+  async sendRaw(raw: Buffer, threadId?: string): Promise<void> {
+    try {
+      await this.call(() =>
+        this.api.users.messages.send({ userId: "me", requestBody: { raw: raw.toString("base64url"), threadId } }),
+      );
+    } catch (err) {
+      if (statusOf(err) === 403 || /insufficient/i.test((err as Error).message)) {
+        throw new Error("Ce compte Gmail n'a pas encore l'autorisation d'envoyer. Clique sur « Reconnecter avec Google » dans Comptes pour l'accorder.");
+      }
+      throw err;
+    }
   }
 }
 

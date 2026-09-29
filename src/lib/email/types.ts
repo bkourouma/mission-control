@@ -25,7 +25,8 @@ export interface AccountSettings {
   /** Identifiant de connexion (souvent l'adresse email complète). */
   username?: string;
   imap?: ServerSettings;
-  smtp?: ServerSettings & { username?: string };
+  /** `saveToSent` : ranger une copie dans « Envoyés » (inutile chez Gmail/Outlook, qui le font seuls). */
+  smtp?: ServerSettings & { username?: string; saveToSent?: boolean };
 }
 
 /** Partie secrète, chiffrée dans `Account.credentialsEnc`. */
@@ -34,6 +35,15 @@ export type AccountSecrets =
   | { kind: "GMAIL"; refreshToken: string };
 
 // ── Message normalisé ────────────────────────────────────────
+
+/** Pièce jointe (métadonnées seulement : le contenu est récupéré à la demande, jamais stocké). */
+export interface AttachmentMeta {
+  /** Gmail : attachmentId — IMAP : numéro de partie MIME (« 2.1 »). */
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+}
 
 export interface NormalizedMessage {
   remoteId: string;
@@ -46,7 +56,10 @@ export interface NormalizedMessage {
   subject: string;
   snippet: string;
   bodyText: string;
+  /** HTML déjà nettoyé (voir html.ts), s'il existe. */
+  bodyHtml?: string | null;
   hasAttachments: boolean;
+  attachments: AttachmentMeta[];
   labels: string[];
   receivedAt: Date;
   isRead: boolean;
@@ -97,7 +110,12 @@ export interface MailProvider {
   sync(ctx: SyncContext): Promise<SyncOutcome>;
   setRead(remoteId: string, read: boolean): Promise<void>;
   archive(remoteId: string): Promise<void>;
+  /** Télécharge une pièce jointe à la demande (plafonnée à MAX_ATTACHMENT_BYTES). */
+  downloadAttachment(remoteId: string, attachment: AttachmentMeta): Promise<Buffer>;
 }
+
+/** Au-delà, on refuse de télécharger (mémoire du serveur). */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 /**
  * Erreur d'authentification définitive (mot de passe changé, accès révoqué…).

@@ -7,7 +7,7 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 ### Phase 0 — Fondations ✅
 - Next.js 16 + Tailwind 4 + shadcn/ui (thème sombre), Prisma 7 + SQLite (WAL), migrations, `.env` validé.
 - Chiffrement AES-256-GCM des secrets, mot de passe du dashboard, protection CSRF, jeton des webhooks.
-- 60 tests automatiques, dont le connecteur IMAP contre un vrai serveur IMAP local (`npm test`).
+- 100+ tests automatiques, dont les connecteurs IMAP et SMTP contre de vrais serveurs locaux (`npm test`).
 
 ### Phase 1 — Hub emails multi-comptes
 | | |
@@ -41,10 +41,11 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 ### Phase 1.5 — Confort quotidien
 | | Effort | Détail |
 |---|---|---|
-| ⬜ | M | **Répondre depuis le dashboard** : formulaire + `nodemailer` (SMTP déjà vérifié à l'ajout) et `gmail.send` pour Gmail (nouveau consentement OAuth) |
-| ⬜ | M | **Corps HTML lisible et sûr** : nettoyage (DOMPurify côté serveur) + `<iframe sandbox>` sans scripts ni images distantes par défaut |
+| ✅ | M | **Répondre depuis le dashboard** avec **signature par compte** (SMTP pour l'IMAP, API Gmail pour Gmail, fil de conversation, copie dans « Envoyés ») |
+| ✅ | M | **Corps HTML lisible et sûr** : nettoyage + `<iframe sandbox>` sans scripts, images distantes bloquées par défaut |
 | ⬜ | M | **Triage au doigt** : balayage pour archiver / marquer sur mobile (actuellement les actions sont dans le volet de lecture), et annulation d'un archivage |
-| ⬜ | S | Pièces jointes : téléchargement à la demande (flux direct depuis Gmail/IMAP, jamais stockées) |
+| ✅ | S | Pièces jointes : liste + téléchargement à la demande (jamais stockées) |
+| ⬜ | S | Brouillons de réponse enregistrés, réponse rapide par modèles, images intégrées (`cid:`), Cc d'origine conservés |
 | ⬜ | S | Désarchiver, corbeille, spam ; compteur total « N messages » selon les filtres |
 | ⬜ | M | **Alerte WhatsApp sur email URGENT** : quand `urgentCreated > 0` (déjà calculé par `syncAccount`), envoyer un message via la passerelle |
 | ⬜ | L | **Analyse par IA (Claude)** : implémenter `EmailAnalyzer` avec l'API Anthropic (résumé + priorité plus fins), en option et avec plafond de coût ; l'heuristique reste le repli gratuit |
@@ -59,8 +60,10 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 ### Phase 3 — Projets & OpenClaw approfondi
 | | Effort | Détail |
 |---|---|---|
-| ⬜ | L | **Kanban** : CRUD des projets et jalons dans l'interface (le modèle `Project`/`Milestone` existe déjà), glisser-déposer, bloqueurs |
-| ⬜ | M | Lier emails ⇄ projets (un email « nécessite action » devient une tâche de projet) |
+| ✅ | L | **Kanban** : projets et tâches, glisser-déposer accessible, bloqueurs, échéances, avancement automatique |
+| ✅ | M | Lier emails ⇄ projets (« Créer une tâche » depuis un message, lien retour depuis la carte) |
+| ⬜ | M | Kanban avancé : sous-tâches, checklists, assignation, commentaires, étiquettes, vue calendrier des échéances |
+| ⬜ | S | Alerte WhatsApp quand une tâche approche de son échéance ou passe en « Bloqué » |
 | ⬜ | M | Page OpenClaw dédiée : historique complet, logs (`logTail`), filtres, relance d'une tâche |
 | ⬜ | S | Graphiques de ressources VPS (CPU/RAM/disque) à partir des battements de cœur déjà stockés |
 

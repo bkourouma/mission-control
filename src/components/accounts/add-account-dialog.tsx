@@ -29,6 +29,7 @@ interface FormState {
   smtpHost: string;
   smtpPort: string;
   smtpSecure: boolean;
+  smtpSaveToSent: boolean;
 }
 
 const EMPTY: FormState = {
@@ -44,6 +45,7 @@ const EMPTY: FormState = {
   smtpHost: "",
   smtpPort: "465",
   smtpSecure: true,
+  smtpSaveToSent: true,
 };
 
 function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: React.ReactNode }) {
@@ -112,6 +114,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
       smtpHost: p?.smtp?.host ?? cur.smtpHost,
       smtpPort: String(p?.smtp?.port ?? cur.smtpPort),
       smtpSecure: p?.smtp?.secure ?? cur.smtpSecure,
+      smtpSaveToSent: p ? !p.savesSent : cur.smtpSaveToSent,
     }));
     setTest({ kind: "idle" });
   };
@@ -123,7 +126,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
       username: f.username.trim() || undefined,
       password: f.password,
       imap: { host: f.imapHost, port: f.imapPort, secure: f.imapSecure },
-      smtp: f.smtpEnabled ? { host: f.smtpHost, port: f.smtpPort, secure: f.smtpSecure } : undefined,
+      smtp: f.smtpEnabled ? { host: f.smtpHost, port: f.smtpPort, secure: f.smtpSecure, saveToSent: f.smtpSaveToSent } : undefined,
     });
 
   const runTest = async () => {
@@ -260,6 +263,12 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
                     <Switch id="s-secure" size="sm" checked={f.smtpSecure} onCheckedChange={(v) => set("smtpSecure", v)} />
                     <Label htmlFor="s-secure" className="text-xs font-normal">
                       SSL/TLS direct (465) — désactivé = STARTTLS (587)
+                    </Label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Switch id="s-sent" size="sm" checked={f.smtpSaveToSent} onCheckedChange={(v) => set("smtpSaveToSent", v)} />
+                    <Label htmlFor="s-sent" className="text-xs font-normal">
+                      Ranger une copie dans « Envoyés » (inutile chez Gmail, Outlook, Yahoo)
                     </Label>
                   </div>
                 </>

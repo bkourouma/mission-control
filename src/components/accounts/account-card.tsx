@@ -1,10 +1,11 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Loader2, Mail, RefreshCw, Server, Trash2 } from "lucide-react";
+import { AlertTriangle, Loader2, Mail, RefreshCw, Send, Server, Settings, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { AccountSettingsDialog } from "@/components/accounts/account-settings-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
@@ -25,6 +26,7 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
   const qc = useQueryClient();
   const sync = useSyncAccounts();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const st = STATUS[account.status];
   const broken = account.status === "ERROR" || account.status === "NEEDS_REAUTH";
@@ -76,6 +78,10 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
               <strong className="font-semibold tabular-nums text-foreground">{account.unreadCount}</strong> non lu{account.unreadCount > 1 ? "s" : ""}
             </span>
             <span>Synchro : {ago(account.lastSyncAt)}</span>
+            <span className={cn("inline-flex items-center gap-1", !account.canSend && "text-high")}>
+              <Send className="size-3.5" />
+              {account.canSend ? (account.signature ? "Envoi prêt · signature définie" : "Envoi prêt · sans signature") : "Envoi non configuré"}
+            </span>
           </p>
         </div>
 
@@ -89,6 +95,9 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
             onClick={() => sync.mutate([account.id])}
           >
             <RefreshCw className={cn(sync.isPending && "animate-spin")} />
+          </Button>
+          <Button variant="ghost" size="icon-sm" aria-label={`Réglages de ${account.label}`} title="Réglages : signature, envoi" onClick={() => setSettingsOpen(true)}>
+            <Settings />
           </Button>
           <Button variant="ghost" size="icon-sm" aria-label={`Supprimer ${account.label}`} title="Supprimer" className="hover:text-urgent" onClick={() => setConfirmDelete(true)}>
             <Trash2 />
@@ -127,6 +136,8 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
           Synchronisation {account.enabled ? "active" : "désactivée"}
         </label>
       </div>
+
+      <AccountSettingsDialog account={account} open={settingsOpen} onOpenChange={setSettingsOpen} />
 
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <DialogContent>

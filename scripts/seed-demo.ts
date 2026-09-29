@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { encryptJson } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { ACCOUNT_COLORS, readSettings } from "@/lib/email/accounts";
+import { sanitizeEmailHtml } from "@/lib/email/html";
 import { emailFieldsFor } from "@/lib/email/sync";
 import type { AccountSecrets, AccountSettings, NormalizedMessage } from "@/lib/email/types";
 
@@ -30,7 +31,7 @@ async function clear() {
 }
 
 type Seed = Pick<NormalizedMessage, "fromAddress" | "subject" | "bodyText"> &
-  Partial<Omit<NormalizedMessage, "fromAddress" | "subject" | "bodyText">> & { ago: number; workflow?: "NEEDS_ACTION" | "WAITING" };
+  Partial<Omit<NormalizedMessage, "fromAddress" | "subject" | "bodyText" | "bodyHtml">> & { bodyHtml?: string } & { ago: number; workflow?: "NEEDS_ACTION" | "WAITING" };
 
 const EMAILS: Record<"pro" | "perso" | "ent", Seed[]> = {
   pro: [
@@ -53,6 +54,13 @@ const EMAILS: Record<"pro" | "perso" | "ent", Seed[]> = {
       ago: 180, fromName: "Stripe", fromAddress: "billing@stripe.com", isBulk: true,
       subject: "Échec du paiement de votre abonnement",
       bodyText: "Nous n'avons pas pu prélever le paiement de 29,00 € pour votre abonnement. Merci de mettre à jour votre moyen de paiement avant vendredi pour éviter une suspension.",
+      bodyHtml: `<table width="100%" cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif"><tr><td style="background:#635bff;color:#fff;padding:18px 24px;font-size:20px;font-weight:bold">Stripe</td></tr>
+        <tr><td style="padding:24px;color:#32325d"><h2 style="margin:0 0 12px">Échec du paiement</h2>
+        <p>Nous n'avons pas pu prélever <b>29,00 €</b> pour votre abonnement <i>Pro</i>.</p>
+        <p>Merci de mettre à jour votre moyen de paiement <b>avant vendredi</b> pour éviter une suspension.</p>
+        <p style="margin:24px 0"><a href="https://dashboard.stripe.com/settings/billing" style="background:#635bff;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block">Mettre à jour le paiement</a></p>
+        <img src="https://pixel.exemple.invalid/open.gif" width="1" height="1" alt="">
+        <p style="color:#8898aa;font-size:12px">Vous recevez ce message car vous avez un compte Stripe.</p></td></tr></table>`,
     },
     {
       ago: 300, fromName: "Fatoumata Camara", fromAddress: "fatou.camara@gmail.com", isRead: true, workflow: "WAITING",
@@ -75,6 +83,12 @@ const EMAILS: Record<"pro" | "perso" | "ent", Seed[]> = {
       ago: 130, fromName: "Orange Guinée", fromAddress: "factures@orange-guinee.com", isBulk: true,
       subject: "Votre facture du mois est disponible",
       bodyText: "Votre facture de mars d'un montant de 150 000 GNF est disponible dans votre espace client.",
+      bodyHtml: `<div style="font-family:Georgia,serif;max-width:560px;color:#222"><h2 style="color:#ff7900;margin:0 0 8px">Votre facture est disponible</h2>
+        <p>Bonjour,</p><p>Votre facture de <b>mars</b> est prête :</p>
+        <table border="1" cellpadding="8" cellspacing="0" style="border-collapse:collapse;border-color:#ddd;width:100%"><tr><th align="left">Détail</th><th align="right">Montant</th></tr>
+        <tr><td>Forfait mobile</td><td align="right">120 000 GNF</td></tr><tr><td>Data supplémentaire</td><td align="right">30 000 GNF</td></tr>
+        <tr><td><b>Total</b></td><td align="right"><b>150 000 GNF</b></td></tr></table>
+        <p><a href="https://espace-client.exemple.invalid/factures">Consulter dans mon espace client</a></p></div>`,
     },
     {
       ago: 640, fromName: "Amazon", fromAddress: "ship-confirm@amazon.fr", isBulk: true, isRead: true,
@@ -149,13 +163,18 @@ async function seed() {
         snippet: e.bodyText.replace(/\s+/g, " ").slice(0, 160),
         hasAttachments: n % 4 === 1,
         labels: [],
+        attachments: [],
         isRead: false,
         isStarred: false,
         isBulk: false,
         ...e,
+        bodyHtml: sanitizeEmailHtml(e.bodyHtml),
         receivedAt: minutesAgo(e.ago),
       };
       if (!msg.isRead) unread++;
+      if (msg.hasAttachments && !msg.attachments.length) {
+        msg.attachments = [{ id: "demo", filename: n % 2 ? "devis-2026-118.pdf" : "maquette-accueil.png", mimeType: n % 2 ? "application/pdf" : "image/png", size: 184_320 }];
+      }
       await prisma.email.create({
         data: { accountId: account.id, folder: "INBOX", remoteId: msg.remoteId, workflow: e.workflow ?? "NONE", ...emailFieldsFor(msg, account) },
       });
@@ -198,43 +217,64 @@ async function seed() {
     });
   }
 
-  const projects = [
+  const inDays = (n: number) => {
+    const d = new Date();
+    return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() + n)); // échéances = jours calendaires (minuit UTC)
+  };
+  const devisMail = await prisma.email.findFirst({ where: { remoteId: "demo-pro-0" }, select: { id: true } });
+
+  type Card = { title: string; status: "TODO" | "DOING" | "BLOCKED" | "DONE"; description?: string; priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT"; blocker?: string; due?: number; email?: boolean };
+  const projects: { name: string; color: string; description: string; cards: Card[] }[] = [
     {
-      name: `Lancement boutique en ligne${DEMO_TAG}`, progress: 65, color: "#6366f1", description: "Site + paiement mobile + catalogue wax",
-      milestones: [
-        { title: "Maquettes validées", status: "DONE" as const },
-        { title: "Catalogue produits en ligne", status: "DOING" as const },
-        { title: "Paiement Orange Money", status: "BLOCKED" as const, blocker: "En attente de l'accès API de l'opérateur" },
-        { title: "Campagne de lancement", status: "TODO" as const },
+      name: `Lancement boutique en ligne${DEMO_TAG}`, color: "#6366f1", description: "Site + paiement mobile + catalogue wax",
+      cards: [
+        { title: "Maquettes validées", status: "DONE", description: "Page d'accueil, fiche produit, panier." },
+        { title: "Photos des nouveaux pagnes", status: "DONE" },
+        { title: "Catalogue produits en ligne", status: "DOING", priority: "HIGH", due: 3, description: "Importer les 40 références avec prix en GNF." },
+        { title: "Valider le devis 2026-118", status: "DOING", priority: "URGENT", due: 1, email: true, description: "Le client attend notre retour avant demain midi." },
+        { title: "Paiement Orange Money", status: "BLOCKED", priority: "HIGH", blocker: "En attente de l'accès API de l'opérateur", due: -2 },
+        { title: "Rédiger les conditions de livraison", status: "TODO", due: 7 },
+        { title: "Campagne de lancement", status: "TODO", priority: "NORMAL", due: 14 },
       ],
     },
     {
-      name: `Automatisation OpenClaw${DEMO_TAG}`, progress: 40, color: "#22c55e", description: "Tâches planifiées sur le VPS",
-      milestones: [
-        { title: "Sauvegardes quotidiennes", status: "DONE" as const },
-        { title: "Relances clients automatiques", status: "DOING" as const },
-        { title: "Rapport hebdomadaire", status: "TODO" as const },
+      name: `Automatisation OpenClaw${DEMO_TAG}`, color: "#22c55e", description: "Tâches planifiées sur le VPS",
+      cards: [
+        { title: "Sauvegardes quotidiennes", status: "DONE" },
+        { title: "Relances clients automatiques", status: "DOING", priority: "HIGH", description: "Corriger l'erreur 429 de l'API de messagerie (limiter le débit)." },
+        { title: "Rapport hebdomadaire", status: "TODO", due: 5 },
+        { title: "Alerte WhatsApp sur email urgent", status: "TODO", priority: "NORMAL" },
       ],
     },
     {
-      name: `Formation IA MasterClass${DEMO_TAG}`, progress: 85, color: "#f59e0b", description: "Session de juin",
-      milestones: [
-        { title: "Programme finalisé", status: "DONE" as const },
-        { title: "Supports de cours", status: "DONE" as const },
-        { title: "Ouverture des inscriptions", status: "DOING" as const },
+      name: `Formation IA MasterClass${DEMO_TAG}`, color: "#f59e0b", description: "Session de juin",
+      cards: [
+        { title: "Programme finalisé", status: "DONE" },
+        { title: "Supports de cours", status: "DONE" },
+        { title: "Ouverture des inscriptions", status: "DOING", due: 2 },
       ],
     },
   ];
   for (const p of projects) {
+    const total = p.cards.length;
+    const done = p.cards.filter((c) => c.status === "DONE").length;
+    const rank: Record<string, number> = {};
     await prisma.project.create({
       data: {
-        name: p.name, progress: p.progress, color: p.color, description: p.description,
-        milestones: { create: p.milestones.map((m, position) => ({ position, ...m })) },
+        name: p.name, color: p.color, description: p.description, progress: Math.round((done / total) * 100),
+        milestones: {
+          create: p.cards.map((c) => ({
+            title: c.title, status: c.status, description: c.description, priority: c.priority ?? "NORMAL", blocker: c.blocker,
+            dueDate: c.due === undefined ? undefined : inDays(c.due),
+            emailId: c.email ? devisMail?.id : undefined,
+            position: (rank[c.status] = (rank[c.status] ?? -1) + 1),
+          })),
+        },
       },
     });
   }
 
-  console.log("Démo créée : 3 comptes, 15 emails, 6 tâches OpenClaw, 4 messages WhatsApp, 3 projets. Supprimer : npm run db:unseed");
+  console.log("Démo créée : 3 comptes, 15 emails, 6 tâches OpenClaw, 4 messages WhatsApp, 3 projets Kanban. Supprimer : npm run db:unseed");
 }
 
 const run = process.argv.includes("--clear") ? clear : seed;

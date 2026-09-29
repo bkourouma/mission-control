@@ -4,9 +4,11 @@ import { prisma } from "@/lib/db";
 import { GmailProvider } from "@/lib/email/gmail";
 import { ImapProvider, testImapConnection, type ImapConnection } from "@/lib/email/imap";
 import { verifySmtp } from "@/lib/email/smtp";
-import type { AccountSecrets, AccountSettings, MailProvider } from "@/lib/email/types";
+import { describeMailError } from "@/lib/email/errors";
+import { HttpError, notFound } from "@/lib/http";
+import type { AccountSecrets, AccountSettings, MailProvider, ServerSettings } from "@/lib/email/types";
 import type { AccountDto } from "@/lib/types";
-import type { ImapAccountInput } from "@/lib/schemas";
+import type { AccountPatch, ImapAccountInput } from "@/lib/schemas";
 
 /** Couleurs attribuées tour à tour aux comptes (repérage visuel dans la boîte globale). */
 export const ACCOUNT_COLORS = ["#6366f1", "#22c55e", "#f59e0b", "#ec4899", "#06b6d4", "#a855f7", "#ef4444", "#84cc16"];
@@ -43,6 +45,9 @@ class DemoProvider implements MailProvider {
   }
   async setRead() {}
   async archive() {}
+  async downloadAttachment(_remoteId: string, attachment: { filename: string }): Promise<Buffer> {
+    return Buffer.from(`Pièce jointe de démonstration : ${attachment.filename}\n\nCe compte est fictif, ce fichier est généré à la volée.\n`, "utf8");
+  }
 }
 
 /** Construit le bon connecteur (Gmail ou IMAP) pour un compte. */
@@ -54,6 +59,27 @@ export function createProviderFor(account: Account): MailProvider {
     return new GmailProvider(secrets.refreshToken);
   }
   return new ImapProvider(imapConnectionFor(account));
+}
+
+/** Réglages d'envoi (SMTP) d'un compte IMAP : hôte + identifiants déchiffrés, ou null s'il n'y en a pas. */
+export function smtpConfigFor(account: Account): { server: ServerSettings; username: string; password: string; saveToSent: boolean } | null {
+  const settings = readSettings(account);
+  const secrets = readSecrets(account);
+  if (account.provider !== "IMAP" || secrets.kind !== "IMAP" || !settings.smtp) return null;
+  const { username, saveToSent, ...server } = settings.smtp;
+  return {
+    server,
+    username: username ?? settings.username ?? account.email,
+    password: secrets.smtpPassword ?? secrets.password,
+    saveToSent: saveToSent ?? true,
+  };
+}
+
+/** Peut-on répondre depuis ce compte, et sinon pourquoi ? */
+export function replyAbility(account: Pick<Account, "provider" | "settings">): { canReply: boolean; blockedReason: string | null } {
+  const settings = readSettings(account);
+  if (settings.demo || account.provider === "GMAIL" || settings.smtp) return { canReply: true, blockedReason: null };
+  return { canReply: false, blockedReason: "Aucun serveur d'envoi (SMTP) n'est configuré pour ce compte. Ajoute-le dans Comptes → Réglages." };
 }
 
 export function toAccountDto(a: Account): AccountDto {
@@ -72,6 +98,13 @@ export function toAccountDto(a: Account): AccountDto {
     imap: a.provider === "IMAP" ? settings.imap : undefined,
     username: a.provider === "IMAP" ? settings.username : undefined,
     demo: settings.demo || undefined,
+    senderName: a.senderName,
+    signature: a.signature,
+    canSend: replyAbility(a).canReply,
+    smtp:
+      a.provider === "IMAP" && settings.smtp
+        ? { host: settings.smtp.host, port: settings.smtp.port, secure: settings.smtp.secure, username: settings.smtp.username, saveToSent: settings.smtp.saveToSent ?? true }
+        : undefined,
   };
 }
 
@@ -92,7 +125,9 @@ export async function createImapAccount(input: ImapAccountInput): Promise<Accoun
   const settings: AccountSettings = {
     username,
     imap: input.imap,
-    smtp: input.smtp ? { host: input.smtp.host, port: input.smtp.port, secure: input.smtp.secure, username: input.smtp.username } : undefined,
+    smtp: input.smtp
+      ? { host: input.smtp.host, port: input.smtp.port, secure: input.smtp.secure, username: input.smtp.username, saveToSent: input.smtp.saveToSent ?? true }
+      : undefined,
   };
   const secrets: AccountSecrets = { kind: "IMAP", password: input.password, smtpPassword: input.smtp?.password };
 
@@ -131,4 +166,50 @@ export async function upsertGmailAccount(input: { label: string; email: string; 
     create: { ...data, provider: "GMAIL", email: input.email, color: await nextColor() },
     update: data,
   });
+}
+
+/**
+ * Modifie un compte : nom, couleur, activation, identité d'envoi (nom + signature) et serveur SMTP.
+ * Un nouveau SMTP est TESTÉ avant d'être enregistré ; son mot de passe est chiffré comme les autres secrets.
+ */
+export async function updateAccount(id: string, patch: AccountPatch): Promise<Account> {
+  const account = await prisma.account.findUnique({ where: { id } });
+  if (!account) throw notFound("Compte");
+
+  const data: Prisma.AccountUpdateInput = {};
+  if (patch.label !== undefined) data.label = patch.label;
+  if (patch.color !== undefined) data.color = patch.color;
+  if (patch.senderName !== undefined) data.senderName = patch.senderName?.trim() || null;
+  if (patch.signature !== undefined) data.signature = patch.signature?.trim() || null;
+  if (patch.enabled !== undefined) {
+    data.enabled = patch.enabled;
+    // Suspendre / reprendre : « En pause » tant que désactivé ; à la réactivation on repart d'un état sain.
+    if (!patch.enabled) data.status = "PAUSED";
+    else if (account.status === "PAUSED") Object.assign(data, { status: "ACTIVE", failCount: 0 });
+  }
+
+  if (patch.smtp !== undefined) {
+    const secrets = readSecrets(account);
+    if (account.provider !== "IMAP" || secrets.kind !== "IMAP") throw new HttpError(400, "Le serveur d'envoi ne se règle que sur les comptes IMAP (Gmail envoie via son API).");
+    const settings = { ...readSettings(account) };
+    if (patch.smtp === null) {
+      delete settings.smtp;
+      delete secrets.smtpPassword;
+    } else {
+      const { password, ...server } = patch.smtp;
+      const username = server.username ?? settings.username ?? account.email;
+      const effectivePassword = password ?? secrets.smtpPassword ?? secrets.password;
+      try {
+        await verifySmtp({ host: server.host, port: server.port, secure: server.secure }, username, effectivePassword);
+      } catch (err) {
+        throw new HttpError(422, describeMailError(err));
+      }
+      settings.smtp = server;
+      if (password) secrets.smtpPassword = password;
+    }
+    data.settings = settings as unknown as Prisma.InputJsonValue;
+    data.credentialsEnc = encryptJson(secrets);
+  }
+
+  return prisma.account.update({ where: { id }, data });
 }

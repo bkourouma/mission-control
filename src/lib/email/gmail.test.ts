@@ -65,6 +65,7 @@ function fakeApi(o: FakeOpts) {
         list: vi.fn(async () => ({ data: { messages: (o.listIds ?? []).map((id) => ({ id })) } })),
         get,
         modify: vi.fn(async () => ({ data: {} })),
+        send: vi.fn(async () => ({ data: {} })),
       },
       history: { list: historyList },
     },
@@ -189,6 +190,48 @@ describe("GmailProvider.sync — incrémental", () => {
   it("autorisation révoquée → MailAuthError (le worker cesse de réessayer)", async () => {
     const { api } = fakeApi({ history: "auth-error" });
     await expect(new GmailProvider("rt", api).sync(ctx({ cursor: "150" }))).rejects.toBeInstanceOf(MailAuthError);
+  });
+});
+
+describe("GmailProvider — HTML, pièces jointes, envoi", () => {
+  it("nettoie le HTML et liste les pièces jointes sans les télécharger", () => {
+    const n = normalizeGmailMessage(msg("h1", { text: "texte", html: '<p onclick="x()">Salut <b>toi</b></p><script>1</script>', attachment: true }));
+    expect(n?.bodyHtml).toContain("<b>toi</b>");
+    expect(n?.bodyHtml).not.toMatch(/script|onclick/);
+    expect(n?.attachments).toEqual([{ id: "att1", filename: "devis.pdf", mimeType: "application/pdf", size: 0 }]);
+    expect(n?.hasAttachments).toBe(true);
+  });
+
+  it("télécharge une pièce jointe à la demande (base64url → octets)", async () => {
+    const { api } = fakeApi({});
+    (api.users.messages as unknown as { attachments: unknown }).attachments = {
+      get: vi.fn(async () => ({ data: { data: Buffer.from("bonjour").toString("base64url") } })),
+    };
+    const buf = await new GmailProvider("rt", api).downloadAttachment("m1", { id: "att1", filename: "a.txt", mimeType: "text/plain", size: 7 });
+    expect(buf.toString()).toBe("bonjour");
+  });
+
+  it("refuse les pièces jointes démesurées", async () => {
+    const { api } = fakeApi({});
+    await expect(
+      new GmailProvider("rt", api).downloadAttachment("m1", { id: "x", filename: "gros.bin", mimeType: "application/zip", size: 30 * 1024 * 1024 }),
+    ).rejects.toThrow(/volumineuse/);
+  });
+
+  it("envoie un message MIME rattaché au fil de conversation", async () => {
+    const { api } = fakeApi({});
+    await new GmailProvider("rt", api).sendRaw(Buffer.from("Subject: x\r\n\r\nhi"), "thread-9");
+    const body = (api.users.messages.send as ReturnType<typeof vi.fn>).mock.calls[0][0].requestBody;
+    expect(body.threadId).toBe("thread-9");
+    expect(Buffer.from(body.raw, "base64url").toString()).toContain("Subject: x");
+  });
+
+  it("explique quand l'autorisation d'envoi manque (403)", async () => {
+    const { api } = fakeApi({});
+    (api.users.messages as unknown as { send: unknown }).send = vi.fn(async () => {
+      throw Object.assign(new Error("Insufficient Permission"), { code: 403 });
+    });
+    await expect(new GmailProvider("rt", api).sendRaw(Buffer.from("x"))).rejects.toThrow(/Reconnecter avec Google/);
   });
 });
 

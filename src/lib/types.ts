@@ -25,6 +25,12 @@ export interface AccountDto {
   username?: string;
   /** Compte fictif du jeu de données de démo. */
   demo?: boolean;
+  /** Identité d'envoi. */
+  senderName: string | null;
+  signature: string | null;
+  /** Peut-on répondre depuis ce compte ? (IMAP : seulement si un serveur SMTP est configuré) */
+  canSend: boolean;
+  smtp?: { host: string; port: number; secure: boolean; username?: string; saveToSent: boolean };
 }
 
 export interface EmailListItem {
@@ -45,8 +51,22 @@ export interface EmailListItem {
   workflow: Workflow;
 }
 
+export interface AttachmentDto {
+  /** Rang dans la liste (sert à l'URL de téléchargement). */
+  index: number;
+  filename: string;
+  mimeType: string;
+  size: number;
+}
+
 export interface EmailDetail extends EmailListItem {
   bodyText: string | null;
+  /** HTML déjà nettoyé côté serveur (à afficher dans une iframe isolée). */
+  bodyHtml: string | null;
+  attachments: AttachmentDto[];
+  cc: string[];
+  /** Contexte de réponse : identité d'envoi du compte et possibilité d'envoyer. */
+  reply: { canReply: boolean; blockedReason: string | null; signature: string | null; senderName: string | null; accountEmail: string };
   to: string[];
   urgencyScore: number;
   urgencyReasons: string[];
@@ -71,4 +91,42 @@ export interface EmailPatch {
   isRead?: boolean;
   workflow?: Workflow;
   archived?: boolean;
+}
+
+// ── Kanban ──
+
+export type CardStatus = "TODO" | "DOING" | "BLOCKED" | "DONE";
+
+export interface CardDto {
+  id: string;
+  projectId: string;
+  title: string;
+  description: string | null;
+  status: CardStatus;
+  priority: Priority;
+  blocker: string | null;
+  dueDate: string | null;
+  position: number;
+  /** Email à l'origine de la tâche, s'il y en a un. */
+  email: { id: string; subject: string } | null;
+  createdAt: string;
+}
+
+export interface ProjectSummaryDto {
+  id: string;
+  name: string;
+  description: string | null;
+  status: "ACTIVE" | "PAUSED" | "DONE";
+  color: string;
+  /** 0-100 : part des cartes terminées. */
+  progress: number;
+  counts: Record<CardStatus, number>;
+  /** Cartes non terminées dont l'échéance est dépassée. */
+  overdue: number;
+  blockers: { id: string; title: string; blocker: string | null }[];
+  updatedAt: string;
+}
+
+export interface ProjectDetailDto extends ProjectSummaryDto {
+  cards: CardDto[];
 }

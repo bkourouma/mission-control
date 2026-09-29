@@ -1,6 +1,7 @@
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { AlertTriangle, Bell, CheckCircle2, Clock, FolderKanban, Loader2, MessageCircle, Server, XCircle } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { EmptyPanel, Panel } from "@/components/dashboard/panel";
 import type { DashboardData, HealthState } from "@/lib/dashboard";
@@ -136,10 +137,10 @@ const MILESTONE_DOT = { DONE: "bg-ok", DOING: "bg-info", BLOCKED: "bg-urgent", T
 
 export function ProjectsPanel({ projects }: { projects: DashboardData["projects"] }) {
   return (
-    <Panel title="Projets actifs" icon={<FolderKanban />}>
+    <Panel title="Projets actifs" icon={<FolderKanban />} href="/projects" hrefLabel="Ouvrir le Kanban">
       {projects.length === 0 ? (
         <EmptyPanel title="Aucun projet suivi">
-          La gestion des projets (Kanban, jalons, bloqueurs) arrive en phase 3. En attendant, tu peux en créer avec <code className="font-mono">npx prisma studio</code>.
+          Crée ton premier projet dans <Link href="/projects" className="text-primary underline-offset-2 hover:underline">Projets</Link> : chaque projet a son tableau Kanban.
         </EmptyPanel>
       ) : (
         <ul className="divide-y divide-border/60">
@@ -149,9 +150,11 @@ export function ProjectsPanel({ projects }: { projects: DashboardData["projects"
             return (
               <li key={p.id} className="space-y-2 px-4 py-3">
                 <div className="flex items-baseline justify-between gap-3">
-                  <p className="min-w-0 truncate text-[13px] font-medium">{p.name}</p>
+                  <Link href={`/projects/${p.id}`} className="min-w-0 truncate text-[13px] font-medium underline-offset-2 hover:text-primary hover:underline">
+                    {p.name}
+                  </Link>
                   <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {done}/{p.milestones.length} jalons · <span className="font-semibold text-foreground">{p.progress}%</span>
+                    {done}/{p.milestones.length} tâches · <span className="font-semibold text-foreground">{p.progress}%</span>
                   </p>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={p.progress} aria-valuemin={0} aria-valuemax={100} aria-label={`Avancement de ${p.name}`}>

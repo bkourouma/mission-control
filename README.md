@@ -6,7 +6,9 @@ Tableau de bord centralisé pour piloter tes activités : **emails multi-comptes
 |---|---|---|
 | **1 · Hub emails** | Multi-comptes, boîte globale, filtres, badge d'urgence, résumé 1 ligne, synchro en arrière-plan + temps réel IMAP | ✅ prêt à tester |
 | **2 · Accueil** | Bandeau de statut, flux d'emails importants, journal OpenClaw, WhatsApp, projets + webhooks d'entrée | ✅ écran + webhooks (données à brancher) |
-| 3 · Projets | Kanban, jalons, bloqueurs | ⬜ voir [docs/ROADMAP.md](docs/ROADMAP.md) |
+| **3 · Projets** | Kanban glisser-déposer, bloqueurs, échéances, tâches créées depuis un email | ✅ |
+
+En plus, dans le hub emails : **répondre avec signature** par compte, **affichage HTML sécurisé** et **pièces jointes** téléchargeables à la demande.
 
 Stack : Next.js 16 (App Router) · Tailwind 4 · shadcn/ui · Prisma 7 + SQLite · imapflow · Gmail API.
 Documentation : [Architecture](docs/ARCHITECTURE.md) · [Feuille de route](docs/ROADMAP.md) · [Brancher Gmail](docs/GMAIL_SETUP.md).
@@ -44,8 +46,28 @@ Page **Comptes** → *Ajouter un compte*.
 La synchronisation continue est faite par le **worker** (`npm run dev:all`, ou `npm run worker` à côté du site) :
 sondage toutes les `SYNC_INTERVAL_SECONDS` (60 s) + écoute temps réel **IMAP IDLE** (un nouveau mail apparaît en ~2 s).
 
+### Répondre, avec une signature par compte
+Ouvre un message → **Répondre** (ou **Répondre à tous**, raccourci `r`). La **signature du compte** est préremplie sous ton texte : tu peux la modifier ou la supprimer pour ce message seulement.
+
+- **Régler la signature** : Comptes → icône ⚙ *Réglages* du compte → *Identité d'envoi* (nom affiché dans « De : » + signature multi-lignes, avec aperçu).
+- **Comptes IMAP** : il faut un serveur d'envoi (SMTP). Ajoute-le à la création du compte ou dans *Réglages → Serveur d'envoi* (la connexion est testée avant enregistrement). Une copie est rangée dans « Envoyés » — décoche l'option chez Gmail/Outlook/Yahoo, qui le font déjà.
+- **Comptes Gmail (OAuth)** : l'envoi passe par l'API Gmail et demande une autorisation supplémentaire. Si tu avais connecté le compte avant cette version, clique *Reconnecter avec Google*.
+- Le message est envoyé dans le même fil de conversation (`In-Reply-To`), avec le message d'origine cité si tu le souhaites. Les comptes de démo *simulent* l'envoi.
+
+### Lire les mails
+- **Mise en forme d'origine** (tableaux, couleurs, boutons) ou **texte brut** au choix.
+- Le HTML est **nettoyé** à la synchronisation puis affiché dans une **iframe isolée sans scripts**. Les **images distantes sont bloquées** par défaut (pixels espions) : bouton *Afficher les images*.
+- Les **pièces jointes** sont listées (nom, taille) et téléchargées **au clic** depuis Gmail / le serveur IMAP ; rien n'est stocké ici. Limite : 25 Mo.
+
+### Kanban (Projets)
+Menu **Projets** : vue d'ensemble (avancement, retards, bloqueurs) puis un tableau par projet à 4 colonnes **À faire · En cours · Bloqué · Terminé**.
+- **Glisser-déposer** par la poignée ⋮⋮ de chaque carte (souris, doigt, ou clavier : `Espace` pour saisir, flèches, `Espace` pour déposer). L'ordre est enregistré.
+- **Ajout rapide** en bas de colonne (Entrée pour enchaîner), ou *Nouvelle tâche* pour tous les détails : description, priorité, échéance, **motif du blocage**.
+- L'**avancement** du projet est calculé automatiquement (tâches terminées / total). Une échéance passée met la tâche « en retard ».
+- **Depuis un email** : bouton *Créer une tâche* dans le volet de lecture → la tâche garde un lien vers le message (et peut marquer l'email « Nécessite action »).
+
 ### Raccourcis dans la boîte globale
-`j` / `k` message suivant / précédent · `u` lu / non lu · `e` archiver · `Échap` fermer.
+`j` / `k` message suivant / précédent · `r` répondre · `u` lu / non lu · `e` archiver · `Échap` fermer.
 Ouvrir un message le marque comme lu (après ~1 s).
 
 ## Brancher OpenClaw et WhatsApp
@@ -79,7 +101,7 @@ curl -X POST http://localhost:3000/api/ingest/whatsapp \
 | `npm run db:migrate` · `db:deploy` | Migrations (dev / production) |
 | `npm run db:seed` · `db:unseed` | Données de démonstration |
 | `npm run db:studio` | Explorer la base dans le navigateur |
-| `npm test` | 60 tests (chiffrement, analyse, Gmail simulé, **IMAP réel contre un serveur local**) |
+| `npm test` | 100+ tests (chiffrement, analyse, HTML, Kanban, Gmail simulé, **IMAP et SMTP réels contre des serveurs locaux**) |
 | `npm run typecheck` · `npm run lint` | Contrôles de qualité |
 
 ## Sécurité
@@ -88,8 +110,9 @@ curl -X POST http://localhost:3000/api/ingest/whatsapp \
 - **Mot de passe du dashboard** : définis `DASHBOARD_PASSWORD` dans `.env` (Basic Auth). **Obligatoire dès que l'app est accessible depuis Internet**, et toujours derrière **HTTPS** (sinon le mot de passe circule en clair).
 - **Protection CSRF** : toute écriture venue d'un autre site est refusée (`src/proxy.ts`).
 - Les webhooks `/api/ingest/*` exigent le jeton Bearer (comparaison en temps constant).
-- Le texte des emails est affiché en **texte brut** (aucun HTML injecté) : pas de risque XSS via un mail piégé.
-- Permission Gmail demandée : `gmail.modify` (lire, marquer lu, archiver). Aucun envoi, aucune suppression définitive.
+- **HTML des emails** : nettoyé (scripts, formulaires, `<style>`, CSS chargeant des ressources, protocoles `javascript:` retirés), puis affiché dans une `<iframe sandbox>` **sans scripts**, avec une politique CSP qui bloque toute requête (images distantes comprises) tant que tu ne l'autorises pas.
+- **Pièces jointes** : servies en téléchargement forcé (`attachment`, `nosniff`, CSP `sandbox`), jamais affichées ni exécutées dans le navigateur.
+- Permissions Gmail demandées : `gmail.modify` (lire, marquer lu, archiver) et `gmail.send` (répondre). Aucune suppression définitive.
 
 ## Déploiement sur un VPS
 

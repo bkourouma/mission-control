@@ -1,13 +1,22 @@
 import type { Account, Email, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { toAccountDto } from "@/lib/email/accounts";
+import { replyAbility, toAccountDto } from "@/lib/email/accounts";
 import type { Priority } from "@/lib/email/types";
-import type { EmailDetail, EmailListItem, EmailPage, EmailSort, EmailStatusFilter, StatsDto } from "@/lib/types";
+import type { AttachmentDto, EmailDetail, EmailListItem, EmailPage, EmailSort, EmailStatusFilter, StatsDto } from "@/lib/types";
 
-type EmailWithAccount = Email & { account: Pick<Account, "label" | "color" | "provider" | "email"> };
+type EmailWithAccount = Email & { account: Pick<Account, "label" | "color" | "provider" | "email" | "signature" | "senderName" | "settings"> };
 
-const accountSelect = { label: true, color: true, provider: true, email: true } as const;
+export const accountSelect = { label: true, color: true, provider: true, email: true, signature: true, senderName: true, settings: true } as const;
 const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+function asAttachments(v: unknown): AttachmentDto[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((a, index) =>
+    a && typeof a === "object" && typeof (a as { filename?: unknown }).filename === "string"
+      ? [{ index, filename: (a as AttachmentDto).filename, mimeType: String((a as AttachmentDto).mimeType ?? "application/octet-stream"), size: Number((a as AttachmentDto).size) || 0 }]
+      : [],
+  );
+}
 
 export function toListItem(e: EmailWithAccount): EmailListItem {
   return {
@@ -39,6 +48,10 @@ export function toDetail(e: EmailWithAccount): EmailDetail {
   return {
     ...toListItem(e),
     bodyText: e.bodyText,
+    bodyHtml: e.bodyHtml,
+    attachments: asAttachments(e.attachments),
+    cc: [],
+    reply: { ...replyAbility(e.account), signature: e.account.signature, senderName: e.account.senderName, accountEmail: e.account.email },
     to: asStrings(e.toAddresses),
     urgencyScore: e.urgencyScore,
     urgencyReasons: asStrings(e.urgencyReasons),

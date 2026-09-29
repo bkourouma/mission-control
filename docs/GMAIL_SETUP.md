@@ -15,7 +15,7 @@ Une seule fois, ~10 minutes. Google exige que **tu** crées une « application �
 
 1. Type d'utilisateur : **Externe**.
 2. Nom de l'application, ton email d'assistance et de contact.
-3. **Accès aux données / Scopes** : ajoute `https://www.googleapis.com/auth/gmail.modify`.
+3. **Accès aux données / Scopes** : ajoute `https://www.googleapis.com/auth/gmail.modify` **et** `https://www.googleapis.com/auth/gmail.send` (ce dernier permet de répondre depuis le dashboard).
 4. **Utilisateurs tests** : ajoute chaque adresse Gmail que tu veux connecter (jusqu'à 100).
 
 ## 3. Créer les identifiants
@@ -54,4 +54,6 @@ Dans l'écran de consentement, clique **Publier l'application** (statut *En prod
 
 ## Ce que Mission Control fait avec l'accès
 
-Permission `gmail.modify` : **lire** les messages de la boîte de réception, les **marquer lus/non lus** et les **archiver** (retirer le label INBOX). Aucun envoi, aucune suppression définitive. Tu peux révoquer l'accès à tout moment sur <https://myaccount.google.com/permissions>.
+Permission `gmail.modify` : **lire** les messages de la boîte de réception, les **marquer lus/non lus** et les **archiver** (retirer le label INBOX). Permission `gmail.send` : **envoyer** les réponses que tu rédiges toi-même dans le dashboard (jamais de message automatique). Aucune suppression définitive. Tu peux révoquer l'accès à tout moment sur <https://myaccount.google.com/permissions>.
+
+> **Compte déjà connecté avant l'ajout de la réponse ?** Il n'a pas encore l'autorisation d'envoi : dans *Comptes*, ouvre ⚙ *Réglages* du compte et clique *reconnecter avec Google*.

@@ -1,0 +1,180 @@
+"use client";
+
+import { Loader2, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
+import { api } from "@/lib/api-client";
+import { PROJECT_COLORS, useInvalidateProjects } from "@/lib/kanban-hooks";
+import type { ProjectSummaryDto } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+const COLOR_NAMES: Record<string, string> = { "#6366f1": "Indigo", "#22c55e": "Vert", "#f59e0b": "Orange", "#ec4899": "Rose", "#06b6d4": "Turquoise", "#a855f7": "Violet", "#ef4444": "Rouge", "#84cc16": "Citron vert" };
+
+export function ProjectColorPicker({ value, onChange }: { value: string; onChange: (c: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Couleur du projet">
+      {PROJECT_COLORS.map((c) => (
+        <button
+          key={c}
+          type="button"
+          role="radio"
+          aria-checked={value === c}
+          aria-label={COLOR_NAMES[c] ?? c}
+          title={COLOR_NAMES[c]}
+          onClick={() => onChange(c)}
+          style={{ backgroundColor: c }}
+          className={cn("size-7 rounded-full outline-none ring-offset-2 ring-offset-popover focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-9", value === c && "ring-2 ring-foreground")}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Création (sans `project`) ou modification / suppression d'un projet. */
+export function ProjectDialog({
+  open,
+  onOpenChange,
+  project,
+  onSaved,
+  onDeleted,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  project?: ProjectSummaryDto | null;
+  onSaved?: (p: ProjectSummaryDto) => void;
+  onDeleted?: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        {/* Contenu démonté à la fermeture : le formulaire repart d'un état propre à chaque ouverture. */}
+        <ProjectForm project={project ?? null} onClose={() => onOpenChange(false)} onSaved={onSaved} onDeleted={onDeleted} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: ProjectSummaryDto | null; onClose: () => void; onSaved?: (p: ProjectSummaryDto) => void; onDeleted?: () => void }) {
+  const invalidate = useInvalidateProjects();
+  const [name, setName] = useState(project?.name ?? "");
+  const [description, setDescription] = useState(project?.description ?? "");
+  const [color, setColor] = useState(project?.color ?? PROJECT_COLORS[0]);
+  const [status, setStatus] = useState(project?.status ?? "ACTIVE");
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    if (!name.trim()) return setError("Donne un nom au projet");
+    setBusy(true);
+    setError(null);
+    try {
+      const body = { name, description: description.trim() || (project ? null : undefined), color, ...(project ? { status } : {}) };
+      const saved = project
+        ? await api<ProjectSummaryDto>(`/api/projects/${project.id}`, { method: "PATCH", body })
+        : await api<ProjectSummaryDto>("/api/projects", { method: "POST", body });
+      invalidate(saved.id);
+      toast.success(project ? "Projet mis à jour" : `Projet « ${saved.name} » créé`);
+      onSaved?.(saved);
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!project) return;
+    setBusy(true);
+    try {
+      await api(`/api/projects/${project.id}`, { method: "DELETE" });
+      invalidate();
+      toast.success(`Projet « ${project.name} » supprimé`);
+      onDeleted?.();
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{project ? "Modifier le projet" : "Nouveau projet"}</DialogTitle>
+        <DialogDescription>{project ? "Le nom, la couleur et l'état du projet." : "Un projet regroupe des tâches dans un tableau Kanban."}</DialogDescription>
+      </DialogHeader>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <div className="space-y-1.5">
+          <Label htmlFor="p-name">Nom</Label>
+          <Input id="p-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Lancement boutique en ligne" autoFocus />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="p-desc">Description (facultatif)</Label>
+          <Textarea id="p-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} rows={2} />
+        </div>
+        <div className="space-y-1.5">
+          <Label>Couleur</Label>
+          <ProjectColorPicker value={color} onChange={setColor} />
+        </div>
+        {project && (
+          <div className="space-y-1.5">
+            <Label htmlFor="p-status">État</Label>
+            <NativeSelect id="p-status" value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>
+              <option value="ACTIVE">Actif</option>
+              <option value="PAUSED">En pause</option>
+              <option value="DONE">Terminé (archivé)</option>
+            </NativeSelect>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+            {error}
+          </p>
+        )}
+        <DialogFooter className="items-center sm:justify-between">
+          {project ? (
+            confirmDelete ? (
+              <span className="flex items-center gap-2 text-sm">
+                Supprimer avec toutes ses tâches ?
+                <Button type="button" variant="destructive" size="sm" onClick={remove} disabled={busy}>
+                  Oui, supprimer
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
+                  Non
+                </Button>
+              </span>
+            ) : (
+              <Button type="button" variant="ghost" className="text-muted-foreground hover:text-urgent" onClick={() => setConfirmDelete(true)}>
+                <Trash2 data-icon="inline-start" /> Supprimer
+              </Button>
+            )
+          ) : (
+            <span />
+          )}
+          <span className="flex gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Annuler
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {project ? "Enregistrer" : "Créer le projet"}
+            </Button>
+          </span>
+        </DialogFooter>
+      </form>
+    </>
+  );
+}

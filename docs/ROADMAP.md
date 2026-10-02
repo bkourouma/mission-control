@@ -58,6 +58,18 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 | ⬜ | M | **Gmail temps réel** : `users.watch` + Pub/Sub (URL publique HTTPS requise) au lieu du sondage à 60 s |
 | ⬜ | M | Dossiers IMAP multiples (Envoyés, dossiers personnalisés), fils de conversation |
 
+### Phase 3.5 — Visites des sites marketing
+| | Effort | Détail |
+|---|---|---|
+| ✅ | M | **Page « Sites » (Umami auto-hébergé)** : visiteurs, pages vues, évolution vs période précédente de même durée, courbe (24 h · 7 · 30 · 90 jours), pages les plus vues, origines, pays, appareils, navigateurs, visiteurs en ce moment ; Umami + PostgreSQL dans `docker-compose.yml`, mot de passe par défaut remplacé au déploiement, sauvegarde quotidienne. Mise en route : [ANALYTICS.md](ANALYTICS.md) |
+| 🟡 | S | **À faire par toi** : adresse publique HTTPS pour Umami (DNS + nginx), un site par domaine dans Umami, le `<Script>` dans chaque site Next.js — jamais exercés sur ton VPS |
+| ✅ | M | **Mots-clés et positions Google** : section « Recherche Google » de la page d'un site (API Search Console, compte de service) — clics, affichages, CTR, position moyenne et leur évolution, mots-clés et pages les plus trouvés (tri), position d'un mot-clé jour après jour. Propriété retrouvée d'après le domaine du site dans Umami. Mise en route : [ANALYTICS.md](ANALYTICS.md) §8 |
+| 🟡 | S | **À faire par toi** : projet Google Cloud + API activée, compte de service + clé JSON, l'ajouter dans Search Console pour chaque site, `GSC_CREDENTIALS` dans le `.env` du VPS. Fait le 2026-10-02 : projet `mission-control-510307`, compte de service ajouté (« Restreint ») à `allianceconsultants.net` et `immotopia.cloud`, lecture réelle vérifiée en local (propriétés trouvées, vraies données). Clé installée sur le VPS et lecture vérifiée depuis le serveur (2026-10-02). Reste : créer les sites dans Umami (domaines exacts) pour que la section apparaisse |
+| ⬜ | S | Search Console : filtre par pays / appareil, requêtes « presque en page 1 » (positions 8-20, à travailler en priorité), comparaison de deux périodes au choix |
+| ⬜ | S | Relier un site Umami à un projet du Kanban (carte « visites » dans la page projet) |
+| ⬜ | S | Alertes WhatsApp : trafic en chute (≥ 50 % sous la semaine précédente), site qui ne reçoit plus rien, résumé hebdomadaire des visites |
+| ⬜ | M | Conversions : clics « Contact » / WhatsApp, envois de formulaire (événements Umami `data-umami-event`) et taux par origine |
+
 ### Phase 3 — Projets & OpenClaw approfondi
 | | Effort | Détail |
 |---|---|---|

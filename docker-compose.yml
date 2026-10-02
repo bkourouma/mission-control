@@ -4,6 +4,9 @@
 #     ssh -N -L 3200:127.0.0.1:3200 CGCI   puis   http://localhost:3200
 # - Le conteneur rejoint aussi le réseau d'OpenClaw : l'agent le joint sur http://mission-control:3000
 # - La base SQLite vit dans le volume « mission-control-data » (sauvegardes : deploy/backup.sh).
+# - Umami (statistiques de visites des sites marketing) tourne à côté, avec sa propre base PostgreSQL.
+#   Le dashboard le lit en interne sur http://umami:3000. Pour que les sites marketing y envoient leurs visites,
+#   Umami doit avoir une adresse publique en HTTPS (nginx → 127.0.0.1:3300) : docs/ANALYTICS.md.
 name: mission-control
 
 services:
@@ -35,6 +38,50 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
+  # ── Statistiques de visites (Umami) ─────────────────────────────────────────────────────────────
+  # Secrets dans .env.umami (généré par deploy.sh, jamais versionné) : le conteneur du dashboard ne les reçoit pas.
+  umami:
+    image: ghcr.io/umami-software/umami:3.4.0 # version testée ; ne monte de version qu'après avoir relu les notes de version
+    container_name: umami
+    restart: unless-stopped
+    init: true
+    env_file: .env.umami
+    environment:
+      TZ: Africa/Abidjan
+    depends_on:
+      umami-db:
+        condition: service_healthy
+    # Local uniquement : l'accès public (script de suivi des sites) passe par nginx + HTTPS, voir docs/ANALYTICS.md.
+    ports:
+      - "127.0.0.1:3300:3000"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/heartbeat || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  umami-db:
+    image: postgres:15-alpine
+    container_name: umami-db
+    restart: unless-stopped
+    env_file: .env.umami
+    volumes:
+      - umami-db-data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
 networks:
   openclaw:
     external: true
@@ -42,3 +89,4 @@ networks:
 
 volumes:
   mission-control-data:
+  umami-db-data:

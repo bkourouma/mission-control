@@ -16,7 +16,7 @@ import { sanitizeEmailHtml } from "@/lib/email/html";
 import { MailAuthError, MAX_ATTACHMENT_BYTES } from "@/lib/email/types";
 import type { AttachmentMeta, FlagUpdate, MailProvider, NormalizedMessage, SyncContext, SyncOutcome } from "@/lib/email/types";
 
-const CONCURRENCY = 5; // messages.get coûte 5 unités de quota ; 5 en parallèle reste très en dessous de la limite
+const CONCURRENCY = 3; // messages.get coûte 5 unités de quota : 3 en parallèle ménage le quota « par minute » des projets Google récents
 /** Labels Gmail purement techniques : déjà représentés par isRead / isStarred / la boîte de réception. */
 const HIDDEN_LABELS = new Set(["UNREAD", "INBOX", "STARRED"]);
 
@@ -42,9 +42,15 @@ const statusOf = (err: unknown): number | undefined => {
   const c = Number(e?.response?.status ?? e?.status ?? e?.code);
   return Number.isFinite(c) ? c : undefined;
 };
+/** Gmail signale parfois un dépassement de quota par un 403 (« rateLimitExceeded ») plutôt qu'un 429. */
+const isRateLimited = (err: unknown) => {
+  const e = err as { message?: string; response?: { data?: { error?: { errors?: { reason?: string }[] } } } };
+  const reason = e?.response?.data?.error?.errors?.[0]?.reason ?? "";
+  return /ratelimitexceeded|quotaexceeded/i.test(reason) || /quota exceeded|rate limit/i.test(e?.message ?? "");
+};
 const isRetryable = (err: unknown) => {
   const s = statusOf(err);
-  return s === 429 || (s !== undefined && s >= 500);
+  return s === 429 || (s !== undefined && s >= 500) || (s === 403 && isRateLimited(err));
 };
 const isNotFound = (err: unknown) => statusOf(err) === 404;
 
@@ -140,7 +146,8 @@ export class GmailProvider implements MailProvider {
   /** Enveloppe chaque appel API : réessais sur quota, et échec d'autorisation → MailAuthError. */
   private async call<T>(fn: () => Promise<T>): Promise<T> {
     try {
-      return await withRetry(fn, isRetryable);
+      // Le quota Gmail se compte « par minute » : on laisse jusqu'à ~1 min de recul avant d'abandonner.
+      return await withRetry(fn, isRetryable, { attempts: 6, baseDelayMs: 2000 });
     } catch (err) {
       if (statusOf(err) === 401 || isAuthFailure(err)) throw new MailAuthError((err as Error).message);
       throw err;

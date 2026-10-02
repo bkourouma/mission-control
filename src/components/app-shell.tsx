@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Bell, FolderKanban, Inbox, LayoutDashboard, Radar, Users } from "lucide-react";
+import { AlertTriangle, Bell, FolderKanban, Globe, Inbox, LayoutDashboard, Radar, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -9,11 +9,13 @@ import { useStats } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
 const NAV = [
-  { href: "/", label: "Accueil", icon: LayoutDashboard },
-  { href: "/inbox", label: "Boîte globale", icon: Inbox },
-  { href: "/projects", label: "Projets", icon: FolderKanban },
-  { href: "/alerts", label: "Alertes", icon: Bell },
-  { href: "/accounts", label: "Comptes", icon: Users },
+  // `short` : libellé de la barre du bas (6 colonnes sur mobile, pas la place d'écrire « Boîte globale »).
+  { href: "/", label: "Accueil", short: "Accueil", icon: LayoutDashboard },
+  { href: "/inbox", label: "Boîte globale", short: "Boîte", icon: Inbox },
+  { href: "/projects", label: "Projets", short: "Projets", icon: FolderKanban },
+  { href: "/sites", label: "Sites", short: "Sites", icon: Globe },
+  { href: "/alerts", label: "Alertes", short: "Alertes", icon: Bell },
+  { href: "/accounts", label: "Comptes", short: "Comptes", icon: Users },
 ] as const;
 
 /** Une synchro plus vieille que ça (sur un compte actif) suggère que le worker est arrêté. */
@@ -95,10 +97,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* ── Barre du bas (< md) ── */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-sidebar-border bg-sidebar/95 backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-sidebar-border bg-sidebar/95 backdrop-blur md:hidden"
         aria-label="Navigation principale"
       >
-        {NAV.map(({ href, label, icon: Icon }) => (
+        {NAV.map(({ href, short, icon: Icon }) => (
           <Link
             key={href}
             href={href}
@@ -109,7 +111,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           >
             <Icon className="size-5" />
-            {label}
+            {short}
             {href === "/inbox" && unread > 0 && (
               <span className="absolute top-1 left-1/2 ml-2 rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground tabular-nums">
                 {unread > 99 ? "99+" : unread}

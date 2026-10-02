@@ -119,6 +119,16 @@ src/
 
 Le worker appelle `runAlerts()` toutes les 30 s : il collecte les situations vraies (`collectAlerts`), retire celles déjà journalisées, puis envoie **un message** (`composeDigest`) via la passerelle choisie dans `.env`. Garde-fous : désactivé par défaut, fenêtre « depuis l'activation » et 12 h maximum, heures calmes (les alertes attendent), 6 messages/heure, 3 tentatives espacées de 5 min. Les envois réussis sont aussi enregistrés comme messages WhatsApp sortants (visibles à l'accueil). Les secrets de la passerelle ne sont que dans `.env` ; seul le numéro destinataire est réglable dans l'interface.
 
+## Statistiques de visites
+
+La page **Sites** n'a **aucune table** dans SQLite : Umami (conteneur à côté du dashboard, base PostgreSQL à part) est la source de vérité, et le dashboard ne fait que lire.
+
+`src/lib/umami.ts` (serveur) se connecte avec un compte (`UMAMI_URL/USERNAME/PASSWORD` : Umami auto-hébergé n'a pas de clé d'API), garde le jeton en mémoire et se reconnecte une fois sur 401. `src/lib/analytics.ts` (pur, partagé avec le navigateur) porte les types et les calculs : périodes alignées sur des jours entiers dans le fuseau du serveur, période précédente de **même durée** pour l'évolution, comblement des jours sans visite (Umami ne renvoie que les créneaux non vides), part « Direct ». Les routes `GET /api/analytics` (tous les sites) et `GET /api/analytics/[id]` (détail) mettent le résultat en cache 60 s ; l'identifiant d'un site n'est jamais recopié dans une URL Umami sans avoir été reconnu dans la liste des sites d'Umami. Umami injoignable ou refusé → message clair (502), jamais d'écran cassé ; le reste du dashboard ne dépend pas d'Umami (`app` ne l'attend pas au démarrage).
+
+**Mots-clés (Search Console).** `src/lib/gsc.ts` lit l'API `searchAnalytics.query` avec un **compte de service** (`GSC_CREDENTIALS`, JSON ou base64 ; bibliothèque `google-auth-library`, portée `webmasters.readonly`) : pas de fenêtre de connexion, pas de jeton à renouveler. La propriété (`sc-domain:…` ou préfixe d'URL) est retrouvée d'après le **domaine du site dans Umami** (`matchProperty`, `src/lib/search.ts`). Les routes `GET /api/analytics/[id]/search` (totaux, mots-clés, pages, chacun avec la période précédente) et `…/search/keyword?q=` (position jour par jour) sont séparées de celles du trafic : un refus de Google n'affecte donc pas les chiffres d'Umami. Les dates sont celles du fuseau du Pacifique (comme Google) et la période finit avant-hier (délai de Google). Les erreurs de Google sont traduites en consignes (`explainGoogleError`) sans jamais exposer la clé ni la réponse brute ; cache de 15 min (`ttl-cache.ts`, partagé avec Umami).
+
+Exposition : Umami n'écoute que sur `127.0.0.1:3300`. Pour les visites, nginx ne publie que `/script.js` et `/api/send` (voir [ANALYTICS.md](ANALYTICS.md)) ; l'interface et l'API de lecture d'Umami restent privées. Les secrets d'Umami (`.env.umami`) sont séparés de ceux du dashboard.
+
 ## Analyse d'urgence
 
 `analyzeEmail` (pur, sans réseau) combine : mots-clés FR/EN dans l'**objet** (fort) ou le **corps** (faible) — urgence, échéance, sécurité, paiement, incident, demande de réponse —, contexte (expéditeur VIP via `VIP_SENDERS`, label Gmail *Important*, favori, message direct, réponse `Re:`), et détection d'**envois automatiques** (`List-Unsubscribe`, `noreply@`, catégories Gmail Promotions/Social) qui plafonne le score. Score 0-100 → `LOW < 15 ≤ NORMAL < 45 ≤ HIGH < 70 ≤ URGENT`. Les **raisons** sont stockées et affichées dans le volet de lecture (transparence).
@@ -133,6 +143,8 @@ Le type `EmailAnalyzer` est l'unique point d'extension : un analyseur LLM (Claud
 | Accès au dashboard | Basic Auth via `DASHBOARD_PASSWORD` (comparaison en temps constant) — à servir en HTTPS |
 | CSRF | Refus des requêtes modifiantes dont `Origin` ≠ `Host` |
 | Webhooks | `Authorization: Bearer INGEST_TOKEN`, comparaison en temps constant |
+| Search Console | Clé de compte de service dans `.env` uniquement, accès **Restreint** (lecture seule) par propriété, jamais renvoyée au navigateur ni journalisée ; seul le détail technique d'une erreur Google va dans les logs serveur |
+| Umami | Mot de passe par défaut (`admin`/`umami`) remplacé au déploiement par `deploy/umami-bootstrap.sh` ; seuls `/script.js` et `/api/send` sont publics ; le mot de passe de lecture reste côté serveur ; image épinglée (`3.4.0`) |
 | OAuth | `state` aléatoire dans un cookie httpOnly/SameSite=Lax de 10 min ; `access_type=offline` + `prompt=consent` |
 | Contenu des mails | HTML nettoyé (`sanitize-html`, liste blanche de balises et de propriétés CSS) puis `<iframe sandbox>` sans scripts + CSP `default-src 'none'` ; images distantes bloquées jusqu'à autorisation ; liens `noopener noreferrer nofollow` |
 | Pièces jointes | Téléchargées à la demande, plafonnées à 25 Mo, servies en `attachment` + `nosniff` + CSP `sandbox` |

@@ -8,7 +8,8 @@ export function describeMailError(err: unknown): string {
     authenticationFailed?: boolean;
   };
   const code = e?.code ?? "";
-  const raw = (e?.responseText || e?.response || e?.message || String(err)).toString();
+  // `response` n'est un texte que pour IMAP/SMTP ; pour Google c'est un objet (d'où « [object Response] » sinon).
+  const raw = (e?.responseText || (typeof e?.response === "string" ? e.response : "") || e?.message || String(err)).toString();
 
   if (e?.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|EAUTH|Username and Password not accepted/i.test(raw + code)) {
     return "Identifiants refusés. Avec Gmail, iCloud ou Yahoo, il faut un « mot de passe d'application » (validation en 2 étapes activée), pas ton mot de passe habituel.";
@@ -20,6 +21,9 @@ export function describeMailError(err: unknown): string {
   }
   if (/self.signed|certificate|CERT_|UNABLE_TO_VERIFY/i.test(raw + code)) {
     return "Certificat du serveur non valide (connexion refusée par sécurité).";
+  }
+  if (/quota exceeded|rateLimitExceeded|userRateLimitExceeded/i.test(raw)) {
+    return "Google limite temporairement le débit de cette boîte (quota par minute dépassé). La synchronisation reprend toute seule.";
   }
   if (/invalid_grant/i.test(raw)) {
     return "L'autorisation Google a expiré ou a été révoquée : reconnecte le compte.";

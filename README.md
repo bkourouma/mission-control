@@ -7,6 +7,7 @@ Tableau de bord centralisé pour piloter tes activités : **emails multi-comptes
 | **1 · Hub emails** | Multi-comptes, boîte globale, filtres, badge d'urgence, résumé 1 ligne, synchro en arrière-plan + temps réel IMAP | ✅ prêt à tester |
 | **2 · Accueil** | Bandeau de statut, flux d'emails importants, journal OpenClaw, WhatsApp, projets + webhooks d'entrée | ✅ écran + webhooks (données à brancher) |
 | **3 · Projets** | Kanban glisser-déposer, bloqueurs, échéances, tâches créées depuis un email, suivi des dépôts GitHub (commits, PR, CI) | ✅ (relevé automatique à brancher) |
+| Sites | Visites des sites marketing (Umami auto-hébergé) : visiteurs, pages vues, origines, pays, appareils | ✅ (à brancher : [docs/ANALYTICS.md](docs/ANALYTICS.md)) |
 | Alertes | Alertes WhatsApp (emails urgents, tâches bloquées / en retard, CI en échec, projets sans activité, veille d'échéance, échecs OpenClaw, VPS hors ligne) + résumé du matin | ✅ |
 | **Pilotage par OpenClaw** | Relevé GitHub automatique, API Kanban pour l'agent (skill WhatsApp), envoi des alertes via OpenClaw, déploiement Docker sur le VPS | ✅ (voir « Déploiement sur le VPS ») |
 
@@ -150,6 +151,15 @@ Le menu **Alertes** te prévient sur WhatsApp de ce qui ne peut pas attendre :
 - **Heures calmes** : le résumé du matin réglé dans la plage calme part à 07:00 s'il est encore dans sa fenêtre de 12 h ; un résumé manqué n'est jamais rattrapé le lendemain.
 - Clés de dédoublonnage : `repo-ci:<dépôt>:<exécution CI>`, `project-stale:<projet>:<semaine ISO>`, `card-due-soon:<carte>:<jour>`, `digest:<jour>`.
 
+## Statistiques de visites des sites marketing
+
+Page **Sites** : visiteurs, pages vues, évolution, pages les plus vues, origines, pays, appareils et visiteurs présents en ce moment, pour chaque site marketing. Les chiffres viennent d'**Umami**, auto-hébergé sur le VPS (sans cookie, ni bandeau de consentement). Section **Recherche Google** : les mots-clés qui amènent des visiteurs et ta position dans Google (clics, affichages, position moyenne, évolution, et la position d'un mot-clé jour après jour), via l'API **Google Search Console**.
+
+- Le dashboard le lit avec 3 variables du `.env` : `UMAMI_URL`, `UMAMI_USERNAME`, `UMAMI_PASSWORD`. Le script `deploy/deploy.sh` démarre Umami, remplace son mot de passe par défaut et les renseigne tout seul.
+- Chaque site marketing (Next.js) y envoie ses visites avec un `<Script>` à une ligne ; Umami a besoin pour cela d'une **adresse publique en HTTPS**.
+- Les mots-clés demandent une clé de compte de service Google dans `GSC_CREDENTIALS` (`.env`), ajoutée comme utilisateur de chaque propriété dans Search Console.
+- Pas à pas (VPS, nginx, brancher un site, Search Console, essai en local, dépannage, sauvegarde) : **[docs/ANALYTICS.md](docs/ANALYTICS.md)**.
+
 ## Commandes
 
 | Commande | Rôle |
@@ -185,6 +195,18 @@ pm2 save
 Place un reverse proxy HTTPS devant (Caddy ou nginx), mets `APP_URL=https://ton-domaine` dans `.env`, et ajoute `https://ton-domaine/api/oauth/google/callback` comme URI de redirection dans Google Cloud si tu utilises Gmail OAuth.
 Sauvegarde régulièrement `data/mission-control.db` **et** ta `ENCRYPTION_KEY` (séparément).
 
+## Déploiement automatique (CI/CD)
+
+Chaque `git push` sur `master` lance `.github/workflows/deploy.yml` : lint, types et tests, puis — seulement s'ils passent — `deploy/deploy.sh` vers le VPS, et vérification que le conteneur est sain. Les pull requests ne passent que les contrôles. Onglet **Actions** de GitHub pour suivre ; *Run workflow* pour redéployer sans commit.
+
+Secrets du dépôt (déjà créés) : `VPS_SSH_KEY` (clé dédiée `mission_control_ci`, révocable en retirant sa ligne de `~/.ssh/authorized_keys` sur le VPS), `VPS_KNOWN_HOSTS`, `VPS_HOST`, `VPS_USER`. Le `.env` et les données restent sur le VPS : le CI n'y touche pas.
+
+## Déploiement automatique (CI/CD)
+
+Chaque `git push` sur `master` lance `.github/workflows/deploy.yml` : lint, types et tests, puis — seulement s'ils passent — `deploy/deploy.sh` vers le VPS, et vérification que le conteneur est sain. Les pull requests ne passent que les contrôles. Onglet **Actions** de GitHub pour suivre ; *Run workflow* pour redéployer sans commit.
+
+Secrets du dépôt (déjà créés) : `VPS_SSH_KEY` (clé dédiée `mission_control_ci`, révocable en retirant sa ligne de `~/.ssh/authorized_keys` sur le VPS), `VPS_KNOWN_HOSTS`, `VPS_HOST`, `VPS_USER`. Le `.env` et les données restent sur le VPS : le CI n'y touche pas.
+
 ## Dépannage
 
 | Symptôme | Cause / solution |
@@ -192,6 +214,7 @@ Sauvegarde régulièrement `data/mission-control.db` **et** ta `ENCRYPTION_KEY` 
 | Bandeau orange « Synchronisation à l'arrêt » | Le worker ne tourne pas : `npm run dev:all` ou `npm run worker`. |
 | « Identifiants refusés » (Gmail/Yahoo/iCloud) | Utilise un **mot de passe d'application**, pas le mot de passe du compte. |
 | Outlook / Microsoft 365 refuse la connexion | Microsoft désactive l'accès par mot de passe sur beaucoup de comptes (OAuth requis) : voir la feuille de route. |
+| Page « Sites » : « Umami n'est pas encore relié » ou « injoignable » | Voir le tableau de dépannage de [docs/ANALYTICS.md](docs/ANALYTICS.md). |
 | Compte « Reconnexion requise » | Mot de passe changé ou accès Google révoqué : bouton *Reconnecter* sur la carte du compte. |
 | Gmail : le compte se déconnecte après 7 jours | Application Google en mode *Test* : voir [docs/GMAIL_SETUP.md](docs/GMAIL_SETUP.md). |
 | `Déchiffrement impossible` | `ENCRYPTION_KEY` différente de celle utilisée lors de l'ajout du compte. |

@@ -12,6 +12,12 @@ const schema = z.object({
   // Jeton Bearer DISTINCT, réservé à l'agent OpenClaw (/api/agent/*) : lister les projets, créer / déplacer des cartes. Aucun droit de suppression.
   AGENT_TOKEN: z.string().optional(),
   APP_URL: z.string().default("http://localhost:3000"),
+  // Statistiques de visites : instance Umami (auto-hébergée) lue côté serveur ; l'identifiant ne quitte jamais le serveur.
+  UMAMI_URL: z.string().optional(),
+  UMAMI_USERNAME: z.string().optional(),
+  UMAMI_PASSWORD: z.string().optional(),
+  // Mots-clés et positions Google (Search Console) : clé JSON d'un compte de service, telle quelle ou encodée en base64 (une seule ligne).
+  GSC_CREDENTIALS: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   SYNC_INTERVAL_SECONDS: z.coerce.number().int().min(15).default(60),

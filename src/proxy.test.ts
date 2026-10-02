@@ -1,0 +1,89 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { proxy } from "@/proxy";
+import { newClaims, SESSION_COOKIE, sessionSecret, signSession } from "@/lib/session";
+
+const env = { DASHBOARD_PASSWORD: "mot-de-passe", ENCRYPTION_KEY: "cle" };
+const secret = sessionSecret(env)!;
+const cookieFor = (mfa: boolean) => `${SESSION_COOKIE}=${signSession(newClaims(mfa), secret)}`;
+
+const req = (path: string, init: { method?: string; cookie?: string; headers?: Record<string, string> } = {}) =>
+  new NextRequest(`http://dashboard.test${path}`, { method: init.method, headers: { ...(init.cookie ? { cookie: init.cookie } : {}), ...init.headers } });
+
+const passes = (res: Response) => res.headers.get("x-middleware-next") === "1";
+
+beforeEach(() => {
+  vi.stubEnv("DASHBOARD_PASSWORD", env.DASHBOARD_PASSWORD);
+  vi.stubEnv("ENCRYPTION_KEY", env.ENCRYPTION_KEY);
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe("proxy : garde d'entrée", () => {
+  it("renvoie un visiteur anonyme vers la connexion (avec retour)", () => {
+    const res = proxy(req("/inbox?x=1"));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("http://dashboard.test/login?next=%2Finbox%3Fx%3D1");
+    expect(proxy(req("/")).headers.get("location")).toBe("http://dashboard.test/login");
+  });
+
+  it("derrière nginx, redirige vers l'adresse publique en HTTPS (pas vers le conteneur)", () => {
+    const res = proxy(req("/inbox", { headers: { host: "dashboard.exemple.net", "x-forwarded-proto": "https" } }));
+    expect(res.headers.get("location")).toBe("https://dashboard.exemple.net/login?next=%2Finbox");
+  });
+
+  it("répond 401 JSON (pas de redirection) aux appels d'API sans session", async () => {
+    const res = proxy(req("/api/stats"));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "Non authentifié." });
+  });
+
+  it("laisse passer la connexion, le manifeste et les icônes sans session", () => {
+    for (const p of ["/login", "/api/auth/login", "/api/auth/2fa/begin", "/manifest.webmanifest", "/pwa-icon/192"]) expect(passes(proxy(req(p)))).toBe(true);
+  });
+
+  it("ne laisse pas passer des chemins qui ressemblent seulement à une page publique", () => {
+    for (const p of ["/loginx", "/api/authx/secret", "/pwa-iconx/1", "/api/stats?/login"]) expect(passes(proxy(req(p)))).toBe(false);
+  });
+
+  it("laisse passer une session complète (mot de passe + code)", () => {
+    expect(passes(proxy(req("/inbox", { cookie: cookieFor(true) })))).toBe(true);
+    expect(passes(proxy(req("/api/stats", { cookie: cookieFor(true) })))).toBe(true);
+  });
+
+  it("session « mot de passe seul » : uniquement l'enrôlement de la double authentification", async () => {
+    const c = cookieFor(false);
+    expect(passes(proxy(req("/setup/2fa", { cookie: c })))).toBe(true);
+    const page = proxy(req("/inbox", { cookie: c }));
+    expect(page.status).toBe(307);
+    expect(page.headers.get("location")).toBe("http://dashboard.test/setup/2fa");
+    expect(proxy(req("/api/stats", { cookie: c })).status).toBe(401);
+  });
+
+  it("rejette un cookie falsifié ou signé avec un autre mot de passe", () => {
+    const otherSecret = sessionSecret({ DASHBOARD_PASSWORD: "autre", ENCRYPTION_KEY: "cle" })!;
+    const forged = `${SESSION_COOKIE}=${signSession(newClaims(true), otherSecret)}`;
+    expect(proxy(req("/inbox", { cookie: forged })).status).toBe(307);
+    expect(proxy(req("/inbox", { cookie: `${SESSION_COOKIE}=n-importe-quoi` })).status).toBe(307);
+  });
+
+  it("les webhooks et l'API agent gardent leur contrôle par jeton Bearer", () => {
+    expect(passes(proxy(req("/api/ingest/whatsapp", { method: "POST" })))).toBe(true);
+    expect(passes(proxy(req("/api/agent/projects")))).toBe(true);
+  });
+
+  it("refuse les écritures venues d'un autre site (CSRF), même avec une session", () => {
+    const res = proxy(req("/api/accounts", { method: "POST", cookie: cookieFor(true), headers: { origin: "https://evil.example" } }));
+    expect(res.status).toBe(403);
+    const ok = proxy(req("/api/accounts", { method: "POST", cookie: cookieFor(true), headers: { origin: "http://dashboard.test", host: "dashboard.test" } }));
+    expect(passes(ok)).toBe(true);
+  });
+
+  it("sans mot de passe : ouvert en développement, fermé en production", () => {
+    vi.stubEnv("DASHBOARD_PASSWORD", "");
+    vi.stubEnv("NODE_ENV", "development");
+    expect(passes(proxy(req("/inbox")))).toBe(true);
+    vi.stubEnv("NODE_ENV", "production");
+    expect(proxy(req("/inbox")).status).toBe(503);
+    expect(proxy(req("/login")).status).toBe(503);
+  });
+});

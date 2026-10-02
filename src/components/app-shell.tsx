@@ -4,6 +4,7 @@ import { AlertTriangle, Bell, FolderKanban, Globe, Inbox, LayoutDashboard, Radar
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { LogoutButton } from "@/components/auth/logout-button";
 import { ago } from "@/lib/format";
 import { useStats } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -21,8 +22,16 @@ const NAV = [
 /** Une synchro plus vieille que ça (sur un compte actif) suggère que le worker est arrêté. */
 const STALE_MS = 5 * 60_000;
 
+/** Pages sans barre de navigation : l'utilisateur n'est pas (encore) connecté. */
+const BARE = ["/login", "/setup"];
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  if (BARE.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return <>{children}</>;
+  return <ShellInner pathname={pathname}>{children}</ShellInner>;
+}
+
+function ShellInner({ pathname, children }: { pathname: string; children: ReactNode }) {
   const { data: stats } = useStats();
   // « Maintenant » vit dans un état (rendu pur) et est rafraîchi toutes les 30 s.
   const [now, setNow] = useState(() => Date.now());
@@ -90,14 +99,15 @@ export function AppShell({ children }: { children: ReactNode }) {
               </p>
             )
           )}
+          <LogoutButton className="w-full text-muted-foreground" />
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 pb-16 md:pb-0">{children}</main>
+      <main className="min-w-0 flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
 
       {/* ── Barre du bas (< md) ── */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-sidebar-border bg-sidebar/95 backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-sidebar-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
         aria-label="Navigation principale"
       >
         {NAV.map(({ href, short, icon: Icon }) => (

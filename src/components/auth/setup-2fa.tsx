@@ -1,0 +1,160 @@
+"use client";
+
+import { hardNavigate } from "@/lib/navigate";
+import { Check, Copy, Loader2, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+type Begin = { secret: string; qr: string };
+
+export function Setup2fa() {
+  const [begin, setBegin] = useState<Begin | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<string[] | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const started = useRef(false);
+
+  const start = useCallback(async () => {
+    setError(null);
+    const res = await fetch("/api/auth/2fa/begin", { method: "POST" });
+    const data = (await res.json().catch(() => ({}))) as Partial<Begin> & { error?: string };
+    if (res.status === 401) {
+      hardNavigate("/login");
+      return;
+    }
+    if (res.status === 409) {
+      hardNavigate("/");
+      return;
+    }
+    if (!res.ok || !data.secret || !data.qr) return setError(data.error ?? "Impossible de préparer l'activation.");
+    setBegin({ secret: data.secret, qr: data.qr });
+  }, []);
+
+  useEffect(() => {
+    // Un seul démarrage : chaque appel génère un nouveau secret (le mode strict de React exécute les effets deux fois en développement).
+    if (started.current) return;
+    started.current = true;
+    void start();
+  }, [start]);
+
+  async function confirm(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/2fa/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+      const data = (await res.json().catch(() => ({}))) as { recoveryCodes?: string[]; error?: string };
+      if (!res.ok || !data.recoveryCodes) {
+        setError(data.error ?? `Erreur ${res.status}`);
+        setCode("");
+        return;
+      }
+      setRecovery(data.recoveryCodes);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (recovery) {
+    return (
+      <div className="space-y-4">
+        <p className="flex items-center gap-2 text-sm font-medium text-ok">
+          <ShieldCheck className="size-4" /> Double authentification activée
+        </p>
+        <p className="text-sm text-muted-foreground">
+          Voici tes <strong className="text-foreground">codes de secours</strong>. Chacun sert une seule fois si tu perds ton téléphone. Ils ne seront{" "}
+          <strong className="text-foreground">plus jamais affichés</strong> : range-les dans ton gestionnaire de mots de passe.
+        </p>
+        <ul className="grid grid-cols-2 gap-2 rounded-lg bg-muted/40 p-3 font-mono text-sm" aria-label="Codes de secours">
+          {recovery.map((c) => (
+            <li key={c} className="text-center tracking-wider">
+              {c}
+            </li>
+          ))}
+        </ul>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-10 w-full"
+          onClick={() => {
+            void navigator.clipboard?.writeText(recovery.join("\n")).then(() => setCopied(true));
+          }}
+        >
+          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {copied ? "Copiés" : "Copier les codes"}
+        </Button>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5 size-4" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+          <span>J&apos;ai enregistré ces codes en lieu sûr.</span>
+        </label>
+        <Button type="button" className="h-10 w-full" disabled={!saved} onClick={() => {
+            hardNavigate("/");
+          }}>
+          Ouvrir le dashboard
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={confirm} className="space-y-4" noValidate>
+      <ol className="space-y-1 text-sm text-muted-foreground">
+        <li>
+          <strong className="text-foreground">1.</strong> Installe une application d&apos;authentification (Google Authenticator, Microsoft Authenticator, Authy, 1Password…).
+        </li>
+        <li>
+          <strong className="text-foreground">2.</strong> Scanne ce QR code (ou saisis la clé ci-dessous).
+        </li>
+        <li>
+          <strong className="text-foreground">3.</strong> Saisis le code à 6 chiffres affiché.
+        </li>
+      </ol>
+
+      <div className="flex min-h-56 items-center justify-center rounded-lg bg-white p-2">
+        {begin ? (
+          <div role="img" aria-label="QR code à scanner" className="size-56 [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: begin.qr }} />
+        ) : (
+          <Loader2 className="size-6 animate-spin text-black/50" />
+        )}
+      </div>
+
+      {begin && (
+        <p className="text-center text-xs text-muted-foreground">
+          Sur ce téléphone, saisis la clé à la main :<br />
+          <code className="font-mono text-[13px] break-all text-foreground select-all">{begin.secret.match(/.{1,4}/g)?.join(" ")}</code>
+        </p>
+      )}
+
+      <div className="space-y-1.5">
+        <Label htmlFor="code">Code à 6 chiffres</Label>
+        <Input
+          id="code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          placeholder="123456"
+          value={code}
+          onChange={(e) => setCode(e.target.value.replace(/[^\d\s]/g, ""))}
+          maxLength={7}
+          className="h-10 text-center font-mono text-lg tracking-widest"
+        />
+      </div>
+
+      {error && (
+        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive ring-1 ring-destructive/25">
+          {error}
+        </p>
+      )}
+
+      <Button type="submit" className="h-10 w-full" disabled={busy || !begin || code.replace(/\s/g, "").length !== 6}>
+        {busy ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
+        Activer la double authentification
+      </Button>
+    </form>
+  );
+}

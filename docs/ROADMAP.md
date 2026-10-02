@@ -90,7 +90,8 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 ### Phase 4 — Durcissement
 | | Effort | Détail |
 |---|---|---|
-| ⬜ | M | Vraie page de connexion (session signée, verrouillage après échecs) à la place de la Basic Auth ; passkey/2FA |
+| ✅ | M | Vraie page de connexion (session signée, verrouillage après échecs) + double authentification TOTP et codes de secours — [ACCES_MOBILE.md](ACCES_MOBILE.md) |
+| ⬜ | S | Passkey (WebAuthn) en plus du code à 6 chiffres ; écran « Sécurité » (régénérer les codes de secours, voir les sessions) |
 | ⬜ | S | Limitation de débit sur `/api/*` et `/api/ingest/*` |
 | ⬜ | S | **Sauvegarde automatique** de la base + procédure de **rotation de `ENCRYPTION_KEY`** (le préfixe `v1.` du format la prévoit) |
 | ⬜ | M | Tests de bout en bout (Playwright) : ajout de compte, filtres, actions |

@@ -1,6 +1,7 @@
 # CI/CD : à chaque push sur master → contrôles (lint, types, tests) → déploiement sur le VPS.
 # Le déploiement réutilise deploy/deploy.sh (idempotent : ne touche ni .env, ni données, ni autres conteneurs).
-# Secrets du dépôt : VPS_SSH_KEY (clé dédiée au CI), VPS_KNOWN_HOSTS (empreinte du serveur), VPS_HOST, VPS_USER.
+# Secrets du dépôt : VPS_SSH_KEY (clé dédiée au CI), VPS_KNOWN_HOSTS (empreinte du serveur), VPS_HOST, VPS_USER,
+# et (comptes Gmail) GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET.
 name: CI/CD
 
 on:
@@ -60,6 +61,9 @@ jobs:
       - name: Déployer
         env:
           MC_HOST: vps
+          # Client OAuth Google (comptes Gmail), copié dans le .env du VPS ; vides = on garde ce qui y est déjà.
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: bash deploy/deploy.sh
       - name: Vérifier que le conteneur est sain
         run: ssh -o BatchMode=yes vps "docker inspect --format '{{.State.Health.Status}}' mission-control | grep -qx healthy"

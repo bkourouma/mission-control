@@ -9,21 +9,9 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ha, hb);
 }
 
-/** Vérifie un en-tête `Authorization: Basic …` : l'identifiant est libre, seul le mot de passe compte. */
-export function checkBasicAuth(header: string | null, password: string): boolean {
-  if (!header?.startsWith("Basic ")) return false;
-  try {
-    const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
-    const idx = decoded.indexOf(":");
-    return idx >= 0 && safeEqual(decoded.slice(idx + 1), password);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Protection CSRF : une requête qui MODIFIE des données et vient d'un autre site (Origin ≠ Host)
- * est refusée — les navigateurs joignent automatiquement les identifiants Basic, on ne peut donc pas s'y fier seul.
+ * est refusée — les navigateurs joignent automatiquement le cookie de session, on ne peut donc pas s'y fier seul (le cookie est aussi SameSite=Lax).
  */
 export function isSameOrigin(headers: Headers): boolean {
   const origin = headers.get("origin");

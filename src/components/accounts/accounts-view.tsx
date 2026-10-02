@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoutButton } from "@/components/auth/logout-button";
 import { Mail, Plus, Server, ShieldCheck } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -86,9 +87,14 @@ export function AccountsView() {
       <p className="flex items-start gap-2 text-xs text-muted-foreground">
         <Server className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          La synchronisation continue (et l&apos;écoute temps réel IMAP) est assurée par le worker : <code className="font-mono">npm run worker</code> (ou <code className="font-mono">npm run dev:all</code>).
+          La synchronisation continue (et l&apos;écoute temps réel IMAP) est assurée par le worker, qui tourne en permanence avec le dashboard (en local : <code className="font-mono">npm run dev:all</code>).
         </span>
       </p>
+
+      {/* Sur téléphone la barre latérale (et son bouton de déconnexion) est masquée. */}
+      <div className="md:hidden">
+        <LogoutButton variant="outline" className="w-full justify-center" />
+      </div>
 
       <AddAccountDialog open={dialogOpen} onOpenChange={setDialogOpen} reconnect={reconnect} />
     </div>

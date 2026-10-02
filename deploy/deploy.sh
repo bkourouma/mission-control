@@ -18,7 +18,9 @@ tar --exclude=./node_modules --exclude=./.next --exclude=./data --exclude=./.git
   | "${SSH[@]}" "tar -xf - -C '$DIR'"
 
 echo "→ [2/4] Configuration (.env) et construction du conteneur"
-"${SSH[@]}" "DIR='$DIR' bash -s" <<'REMOTE'
+# Réglages transmis au serveur par l'entrée standard (jamais dans la ligne de commande, visible dans la liste des processus).
+PREAMBLE="$(printf 'export MC_PUBLIC_URL=%q GOOGLE_CLIENT_ID=%q GOOGLE_CLIENT_SECRET=%q' "${MC_PUBLIC_URL:-https://dashboard.allianceconsultants.net}" "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}")"
+{ printf '%s\n' "$PREAMBLE"; cat <<'REMOTE'
 set -euo pipefail
 cd "$DIR"
 chmod +x deploy/*.sh
@@ -30,7 +32,13 @@ ensure ENCRYPTION_KEY "$(openssl rand -base64 32)"
 ensure INGEST_TOKEN "$(openssl rand -hex 24)"
 ensure AGENT_TOKEN "$(openssl rand -hex 24)"
 ensure DASHBOARD_PASSWORD "$(openssl rand -hex 12)"
-ensure APP_URL "http://localhost:3200"
+# Réglages « de configuration » (pas des secrets générés) : la valeur du déploiement fait foi.
+put() { { grep -v "^$1=" .env || true; echo "$1=$2"; } > .env.tmp && mv .env.tmp .env; }
+# Adresse publique : liens des alertes WhatsApp, retour de la connexion Google (OAuth). Voir docs/ACCES_MOBILE.md.
+put APP_URL "$MC_PUBLIC_URL"
+# Client OAuth Google (comptes Gmail) : renseigné seulement si le déploiement le fournit (secrets GitHub), sinon l'existant est conservé.
+[ -z "$GOOGLE_CLIENT_ID" ] || put GOOGLE_CLIENT_ID "$GOOGLE_CLIENT_ID"
+[ -z "$GOOGLE_CLIENT_SECRET" ] || put GOOGLE_CLIENT_SECRET "$GOOGLE_CLIENT_SECRET"
 ensure WHATSAPP_PROVIDER "openclaw"
 ensure SYNC_INTERVAL_SECONDS "60"
 chmod 600 .env
@@ -72,6 +80,7 @@ echo "   ✗ le conteneur n'est pas devenu sain : docker logs mission-control" >
 docker logs --tail 40 mission-control >&2 || true
 exit 1
 REMOTE
+} | "${SSH[@]}" "DIR='$DIR' bash -s"
 
 echo "→ [3/4] Tâches planifiées de l'hôte (relevé GitHub, relais WhatsApp, sauvegarde)"
 "${SSH[@]}" "DIR='$DIR' bash -s" <<'REMOTE'

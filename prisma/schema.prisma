@@ -317,3 +317,13 @@ model AlertLog {
   @@index([createdAt])
   @@index([status, updatedAt])
 }
+
+// Double authentification du dashboard (une seule ligne, id = "default"). Le mot de passe reste dans .env (DASHBOARD_PASSWORD).
+model AuthConfig {
+  id             String    @id @default("default")
+  totpSecretEnc  String? // secret TOTP chiffré (AES-256-GCM) ; en attente tant que totpEnrolledAt est vide
+  totpEnrolledAt DateTime? // renseigné quand l'utilisateur a confirmé un premier code
+  lastTotpStep   Int? // dernier pas de 30 s accepté : un code ne sert qu'une fois
+  recoveryHashes String? // JSON : empreintes SHA-256 des codes de secours non utilisés
+  updatedAt      DateTime  @updatedAt
+}

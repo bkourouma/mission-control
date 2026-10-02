@@ -1,3 +1,5 @@
+import { hardNavigate } from "@/lib/navigate";
+
 /** Petit client d'API côté navigateur : JSON in / JSON out, erreurs avec le message renvoyé par le serveur. */
 export class ApiError extends Error {
   constructor(
@@ -17,6 +19,10 @@ export async function api<T>(url: string, init?: Omit<RequestInit, "body"> & { b
     headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...headers },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+  if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+    // Session expirée : retour à la connexion, puis retour ici.
+    hardNavigate(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  }
   if (!res.ok) {
     let message = `Erreur ${res.status}`;
     try {

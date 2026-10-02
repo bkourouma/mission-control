@@ -1,26 +1,60 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { checkBasicAuth, isSameOrigin } from "@/lib/auth";
+import { isSameOrigin } from "@/lib/auth";
+import { SESSION_COOKIE, sessionSecret, verifySession } from "@/lib/session";
 
 /**
  * Garde d'entrée de tout le dashboard (Next.js 16 : « proxy », ex-« middleware »).
  *  1. CSRF : refuse les écritures venues d'un autre site.
- *  2. Mot de passe : si DASHBOARD_PASSWORD est défini, exige une authentification Basic (à servir en HTTPS !).
+ *  2. Connexion : mot de passe + code à 6 chiffres (double authentification), session par cookie signé (src/lib/session.ts).
+ *     En production, sans DASHBOARD_PASSWORD, tout est refusé (jamais de dashboard ouvert par oubli de configuration).
  * Les webhooks /api/ingest/* et l'API agent /api/agent/* ont leur propre contrôle par jeton Bearer.
  */
+
+/** Accessibles sans session : la connexion elle-même et les fichiers d'installation de l'appli (manifeste, icônes, sans donnée sensible). */
+const PUBLIC_PREFIXES = ["/login", "/api/auth/", "/manifest.webmanifest", "/pwa-icon/"];
+const BEARER_PREFIXES = ["/api/ingest/", "/api/agent/"];
+/** Avec une session « mot de passe seul » (pas encore de code), seul l'enrôlement de la double authentification est permis. */
+const SETUP_PREFIXES = ["/setup/2fa"];
+
+/** « /x/ » = tout ce qui est dessous ; « /x » = cette page exactement (et ses sous-chemins). */
+const startsWithAny = (path: string, prefixes: string[]) => prefixes.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p || path.startsWith(`${p}/`)));
+
 export function proxy(req: NextRequest) {
   const unsafe = !["GET", "HEAD", "OPTIONS"].includes(req.method);
   if (unsafe && !isSameOrigin(req.headers)) {
     return NextResponse.json({ error: "Origine non autorisée." }, { status: 403 });
   }
 
-  const password = process.env.DASHBOARD_PASSWORD;
-  if (!password || req.nextUrl.pathname.startsWith("/api/ingest/") || req.nextUrl.pathname.startsWith("/api/agent/")) return NextResponse.next();
+  const path = req.nextUrl.pathname;
+  if (startsWithAny(path, BEARER_PREFIXES)) return NextResponse.next();
 
-  if (checkBasicAuth(req.headers.get("authorization"), password)) return NextResponse.next();
-  return new NextResponse("Authentification requise.", {
-    status: 401,
-    headers: { "WWW-Authenticate": 'Basic realm="Mission Control", charset="UTF-8"' },
-  });
+  const secret = sessionSecret();
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      return new NextResponse("DASHBOARD_PASSWORD n'est pas configuré : accès refusé.", { status: 503 });
+    }
+    return NextResponse.next(); // développement local sans mot de passe
+  }
+
+  if (startsWithAny(path, PUBLIC_PREFIXES)) return NextResponse.next();
+
+  const session = verifySession(req.cookies.get(SESSION_COOKIE)?.value, secret);
+  if (session?.mfa) return NextResponse.next();
+  if (session && startsWithAny(path, SETUP_PREFIXES)) return NextResponse.next();
+
+  if (path.startsWith("/api/")) return NextResponse.json({ error: "Non authentifié." }, { status: 401 });
+
+  const target = session ? "/setup/2fa" : `/login${path === "/" ? "" : `?next=${encodeURIComponent(path + req.nextUrl.search)}`}`;
+  const res = NextResponse.redirect(publicUrl(req, target));
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+/** Adresse vue par le navigateur (nginx transmet l'hôte et le protocole d'origine) : Next exige une adresse absolue pour rediriger. */
+function publicUrl(req: NextRequest, target: string): URL {
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || req.nextUrl.protocol.replace(":", "");
+  const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host") || req.nextUrl.host;
+  return new URL(target, `${proto}://${host}`);
 }
 
 export const config = {

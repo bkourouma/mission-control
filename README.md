@@ -14,7 +14,7 @@ Tableau de bord centralisé pour piloter tes activités : **emails multi-comptes
 En plus, dans le hub emails : **répondre avec signature** par compte, **affichage HTML sécurisé** et **pièces jointes** téléchargeables à la demande.
 
 Stack : Next.js 16 (App Router) · Tailwind 4 · shadcn/ui · Prisma 7 + SQLite · imapflow · Gmail API.
-Documentation : [Architecture](docs/ARCHITECTURE.md) · [Feuille de route](docs/ROADMAP.md) · [Brancher Gmail](docs/GMAIL_SETUP.md).
+Documentation : [Accès mobile](docs/ACCES_MOBILE.md) · [Architecture](docs/ARCHITECTURE.md) · [Feuille de route](docs/ROADMAP.md) · [Brancher Gmail](docs/GMAIL_SETUP.md).
 
 ---
 
@@ -177,7 +177,7 @@ Page **Sites** : visiteurs, pages vues, évolution, pages les plus vues, origine
 ## Sécurité
 
 - **Secrets chiffrés au repos** : mots de passe IMAP et refresh tokens Gmail en AES-256-GCM (`src/lib/crypto.ts`). Ils ne sont jamais renvoyés par l'API ni affichés.
-- **Mot de passe du dashboard** : définis `DASHBOARD_PASSWORD` dans `.env` (Basic Auth). **Obligatoire dès que l'app est accessible depuis Internet**, et toujours derrière **HTTPS** (sinon le mot de passe circule en clair).
+- **Connexion + double authentification** : page de connexion (mot de passe `DASHBOARD_PASSWORD` du `.env`) puis code à 6 chiffres (appli d'authentification), session par cookie signé de 30 jours, verrouillage après 5 échecs, codes de secours. En production, sans mot de passe, tout est refusé. Accès depuis le téléphone : **[docs/ACCES_MOBILE.md](docs/ACCES_MOBILE.md)**.
 - **Protection CSRF** : toute écriture venue d'un autre site est refusée (`src/proxy.ts`).
 - Les webhooks `/api/ingest/*` exigent le jeton Bearer (comparaison en temps constant).
 - **HTML des emails** : nettoyé (scripts, formulaires, `<style>`, CSS chargeant des ressources, protocoles `javascript:` retirés), puis affiché dans une `<iframe sandbox>` **sans scripts**, avec une politique CSP qui bloque toute requête (images distantes comprises) tant que tu ne l'autorises pas.
@@ -195,17 +195,21 @@ pm2 save
 Place un reverse proxy HTTPS devant (Caddy ou nginx), mets `APP_URL=https://ton-domaine` dans `.env`, et ajoute `https://ton-domaine/api/oauth/google/callback` comme URI de redirection dans Google Cloud si tu utilises Gmail OAuth.
 Sauvegarde régulièrement `data/mission-control.db` **et** ta `ENCRYPTION_KEY` (séparément).
 
-## Déploiement automatique (CI/CD)
+## Accès depuis le téléphone
 
-Chaque `git push` sur `master` lance `.github/workflows/deploy.yml` : lint, types et tests, puis — seulement s'ils passent — `deploy/deploy.sh` vers le VPS, et vérification que le conteneur est sain. Les pull requests ne passent que les contrôles. Onglet **Actions** de GitHub pour suivre ; *Run workflow* pour redéployer sans commit.
-
-Secrets du dépôt (déjà créés) : `VPS_SSH_KEY` (clé dédiée `mission_control_ci`, révocable en retirant sa ligne de `~/.ssh/authorized_keys` sur le VPS), `VPS_KNOWN_HOSTS`, `VPS_HOST`, `VPS_USER`. Le `.env` et les données restent sur le VPS : le CI n'y touche pas.
+Le dashboard est en ligne sur **https://dashboard.allianceconsultants.net** (nginx + HTTPS, mot de passe + code à 6 chiffres) et s'installe comme une appli sur l'écran d'accueil. Mise en place, double authentification, téléphone perdu : [docs/ACCES_MOBILE.md](docs/ACCES_MOBILE.md).
 
 ## Déploiement automatique (CI/CD)
 
 Chaque `git push` sur `master` lance `.github/workflows/deploy.yml` : lint, types et tests, puis — seulement s'ils passent — `deploy/deploy.sh` vers le VPS, et vérification que le conteneur est sain. Les pull requests ne passent que les contrôles. Onglet **Actions** de GitHub pour suivre ; *Run workflow* pour redéployer sans commit.
 
-Secrets du dépôt (déjà créés) : `VPS_SSH_KEY` (clé dédiée `mission_control_ci`, révocable en retirant sa ligne de `~/.ssh/authorized_keys` sur le VPS), `VPS_KNOWN_HOSTS`, `VPS_HOST`, `VPS_USER`. Le `.env` et les données restent sur le VPS : le CI n'y touche pas.
+Secrets du dépôt (déjà créés) : `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (comptes Gmail, copiés dans le `.env` du VPS), `VPS_SSH_KEY` (clé dédiée `mission_control_ci`, révocable en retirant sa ligne de `~/.ssh/authorized_keys` sur le VPS), `VPS_KNOWN_HOSTS`, `VPS_HOST`, `VPS_USER`. Le `.env` et les données restent sur le VPS : le CI n'y touche pas.
+
+## Déploiement automatique (CI/CD)
+
+Chaque `git push` sur `master` lance `.github/workflows/deploy.yml` : lint, types et tests, puis — seulement s'ils passent — `deploy/deploy.sh` vers le VPS, et vérification que le conteneur est sain. Les pull requests ne passent que les contrôles. Onglet **Actions** de GitHub pour suivre ; *Run workflow* pour redéployer sans commit.
+
+Secrets du dépôt (déjà créés) : `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (comptes Gmail, copiés dans le `.env` du VPS), `VPS_SSH_KEY` (clé dédiée `mission_control_ci`, révocable en retirant sa ligne de `~/.ssh/authorized_keys` sur le VPS), `VPS_KNOWN_HOSTS`, `VPS_HOST`, `VPS_USER`. Le `.env` et les données restent sur le VPS : le CI n'y touche pas.
 
 ## Dépannage
 

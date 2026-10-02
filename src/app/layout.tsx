@@ -11,9 +11,14 @@ export const metadata: Metadata = {
   title: { default: "Mission Control", template: "%s · Mission Control" },
   description: "Tableau de bord centralisé : emails multi-comptes, OpenClaw, WhatsApp et projets.",
   robots: { index: false, follow: false }, // outil privé : jamais indexé
+  applicationName: "Mission Control",
+  icons: { apple: "/pwa-icon/180" },
+  // « Ajouter à l'écran d'accueil » : s'ouvre en plein écran, comme une appli (iPhone : via ces métadonnées ; Android : via manifest.ts).
+  appleWebApp: { capable: true, title: "Mission Control", statusBarStyle: "black-translucent" },
+  formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = { themeColor: "#14161f", colorScheme: "dark" };
+export const viewport: Viewport = { themeColor: "#14161f", colorScheme: "dark", viewportFit: "cover" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

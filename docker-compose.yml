@@ -1,7 +1,8 @@
 # Mission Control sur le VPS.  Déploiement : voir deploy/deploy.sh
 #
-# - Le site n'est publié que sur 127.0.0.1:3200 (rien d'exposé sur Internet) : on y accède par tunnel SSH
-#     ssh -N -L 3200:127.0.0.1:3200 CGCI   puis   http://localhost:3200
+# - Le site n'est publié que sur 127.0.0.1:3200 : c'est nginx (HTTPS, deploy/nginx-dashboard.conf) qui le met en ligne sur
+#   https://dashboard.allianceconsultants.net, avec connexion + double authentification (docs/ACCES_MOBILE.md).
+#   Accès de secours sans nginx : ssh -N -L 3200:127.0.0.1:3200 CGCI   puis   http://localhost:3200
 # - Le conteneur rejoint aussi le réseau d'OpenClaw : l'agent le joint sur http://mission-control:3000
 # - La base SQLite vit dans le volume « mission-control-data » (sauvegardes : deploy/backup.sh).
 # - Umami (statistiques de visites des sites marketing) tourne à côté, avec sa propre base PostgreSQL.

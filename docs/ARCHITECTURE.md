@@ -49,7 +49,7 @@ prisma.config.ts           URL de la base pour la CLI Prisma 7
 scripts/seed-demo.ts       Données de démonstration (db:seed / db:unseed)
 docs/                      Ce dossier
 src/
-  proxy.ts                 Garde d'entrée : Basic Auth (DASHBOARD_PASSWORD) + refus des écritures cross-site
+  proxy.ts                 Garde d'entrée : session signée (mot de passe + TOTP, voir lib/session.ts) + refus des écritures cross-site
   worker/index.ts          Processus de synchro : sondage + IDLE + purge
   app/
     page.tsx               Accueil (4 blocs, rendu serveur)
@@ -140,7 +140,7 @@ Le type `EmailAnalyzer` est l'unique point d'extension : un analyseur LLM (Claud
 | Sujet | Mesure |
 |---|---|
 | Secrets au repos | AES-256-GCM, IV aléatoire, préfixe de version `v1.` (rotation de clé possible plus tard) |
-| Accès au dashboard | Basic Auth via `DASHBOARD_PASSWORD` (comparaison en temps constant) — à servir en HTTPS |
+| Accès au dashboard | Connexion : mot de passe `DASHBOARD_PASSWORD` (temps constant) + code TOTP à 6 chiffres (secret chiffré en base, codes de secours hachés), cookie de session signé `HttpOnly` / `Secure` / `SameSite=Lax`, verrouillage après échecs ; fermé par défaut en production — voir [ACCES_MOBILE.md](ACCES_MOBILE.md) |
 | CSRF | Refus des requêtes modifiantes dont `Origin` ≠ `Host` |
 | Webhooks | `Authorization: Bearer INGEST_TOKEN`, comparaison en temps constant |
 | Search Console | Clé de compte de service dans `.env` uniquement, accès **Restreint** (lecture seule) par propriété, jamais renvoyée au navigateur ni journalisée ; seul le détail technique d'une erreur Google va dans les logs serveur |

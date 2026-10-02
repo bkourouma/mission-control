@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { commitTitle, normalizeRepoName } from "@/lib/repos";
 
 /** Schémas de validation partagés entre les routes API et les formulaires (zod fonctionne aussi côté navigateur). */
 
@@ -128,10 +129,18 @@ const priority = z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]);
 /** Une date (« 2026-10-15 » d'un champ date, ou ISO) ; null = pas d'échéance. */
 const dueDate = z.union([z.coerce.date(), z.null()]);
 
+/** Un dépôt GitHub saisi librement (« proprietaire/depot » ou adresse GitHub) → « proprietaire/depot ». */
+const repoName = z
+  .string()
+  .refine((s) => normalizeRepoName(s) !== null, { error: (iss) => `Dépôt invalide : « ${String(iss.input)} » (attendu : proprietaire/depot ou adresse GitHub).` })
+  .transform((s) => normalizeRepoName(s) as string);
+
 export const projectCreateSchema = z.object({
   name: z.string().trim().min(1, "Donne un nom au projet").max(80),
   description: z.string().trim().max(500).optional(),
   color: color.optional(),
+  /** Dépôts GitHub suivis pour ce projet. */
+  repos: z.array(repoName).max(20, "20 dépôts au maximum par projet").optional(),
 });
 export type ProjectCreate = z.infer<typeof projectCreateSchema>;
 
@@ -141,9 +150,47 @@ export const projectPatchSchema = z
     description: z.string().max(500).nullable(),
     color,
     status: z.enum(["ACTIVE", "PAUSED", "DONE"]),
+    /** Remplace la liste des dépôts du projet (absent = inchangée). */
+    repos: z.array(repoName).max(20, "20 dépôts au maximum par projet"),
   })
   .partial();
 export type ProjectPatch = z.infer<typeof projectPatchSchema>;
+
+/**
+ * Rapport d'OpenClaw sur l'état de dépôts GitHub (POST /api/ingest/repos).
+ * Champ absent = valeur inchangée ; `null` = inconnu (efface la valeur précédente).
+ */
+const count = z.number().int().min(0).max(1_000_000);
+export const repoIngestSchema = z.object({
+  repos: z
+    .array(
+      z.object({
+        fullName: repoName,
+        defaultBranch: z.string().max(200).nullish(),
+        lastCommit: z
+          .object({
+            sha: z.string().min(1).max(64),
+            /** Seule la première ligne est conservée. */
+            message: z.string().max(20_000).transform((m) => commitTitle(m)),
+            author: z.string().max(200).nullish(),
+            date: z.coerce.date({ error: "Date du commit invalide (format ISO 8601 attendu, ex. 2026-10-01T09:30:00Z)" }),
+          })
+          .nullish(),
+        commits7d: count.nullish(),
+        openPrs: count.nullish(),
+        ci: z
+          .object({
+            status: z.enum(["SUCCESS", "FAILURE", "PENDING", "NONE"]),
+            /** Affiché comme lien : http(s) uniquement. */
+            url: z.string().max(500).regex(/^https?:\/\//i, "Adresse http(s) attendue").nullish(),
+          })
+          .nullish(),
+      }),
+    )
+    .min(1, "Aucun dépôt dans le rapport")
+    .max(100, "100 dépôts au maximum par rapport"),
+});
+export type RepoIngest = z.infer<typeof repoIngestSchema>;
 
 export const cardCreateSchema = z.object({
   title: z.string().trim().min(1, "Donne un titre à la tâche").max(200),
@@ -184,9 +231,32 @@ export const alertSettingsPatchSchema = z
     alertOverdue: z.boolean(),
     alertTaskError: z.boolean(),
     alertVpsOffline: z.boolean(),
+    alertCiFailed: z.boolean(),
+    alertStale: z.boolean(),
+    alertDueSoon: z.boolean(),
+    morningDigest: z.boolean(),
+    digestTime: hhmm,
     quietEnabled: z.boolean(),
     quietStart: hhmm,
     quietEnd: hhmm,
   })
   .partial();
 export type AlertSettingsPatch = z.infer<typeof alertSettingsPatchSchema>;
+
+/**
+ * Accusé de la file d'envoi OpenClaw (POST /api/ingest/outbox) : `ok:true` = envoyé ;
+ * `ok:false` = échec (le message reste en attente, la tentative est comptée).
+ */
+export const outboxAckSchema = z.discriminatedUnion("ok", [
+  z.object({ id: z.string().min(1).max(100), ok: z.literal(true) }),
+  z.object({
+    id: z.string().min(1).max(100),
+    ok: z.literal(false),
+    error: z
+      .string()
+      .trim()
+      .transform((s) => s.slice(0, 500) || "Échec non précisé.")
+      .default("Échec non précisé."),
+  }),
+]);
+export type OutboxAck = z.infer<typeof outboxAckSchema>;

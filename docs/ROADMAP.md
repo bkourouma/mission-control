@@ -63,6 +63,13 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 |---|---|---|
 | ✅ | L | **Kanban** : projets et tâches, glisser-déposer accessible, bloqueurs, échéances, avancement automatique |
 | ✅ | M | Lier emails ⇄ projets (« Créer une tâche » depuis un message, lien retour depuis la carte) |
+| ✅ | S | **Suivi du code — étape 1** : dépôts GitHub reliés aux projets (plusieurs par projet), état (dernier commit, commits 7 j, PR, CI) affiché sur la vue d'ensemble et la page projet, webhook `GET/POST /api/ingest/repos`, import `db:seed-repos` |
+| ✅ | S | **Suivi du code — étape 2** : relevé automatique `scripts/collect-github.mjs` (CLI `gh`, décomptes exacts paginés, cron 30 min) |
+| ✅ | M | **Suivi du code — étape 3** : API agent `/api/agent/*` (jeton dédié, aucune suppression) + skill OpenClaw `docs/openclaw/skills/mission-control` ; reste à vérifier `allowFrom` côté OpenClaw |
+| ✅ | M | **Suivi du code — étape 4** : alertes CI en échec / projet inactif / veille d'échéance, résumé du matin, envoi via OpenClaw (file d'attente + relais) |
+| ✅ | S | Déploiement Docker sur le VPS (`deploy/deploy.sh`), sauvegarde quotidienne de la base |
+| ⬜ | S | Réponses du type « OK » sur WhatsApp pour acquitter une alerte ; modifier le statut / les dépôts d'un projet depuis l'agent |
+| ⬜ | S | Historique de l'activité par dépôt (graphique de commits par semaine) |
 | ⬜ | M | Kanban avancé : sous-tâches, checklists, assignation, commentaires, étiquettes, vue calendrier des échéances |
 | ⬜ | S | Rappel WhatsApp la veille de l'échéance d'une tâche (aujourd'hui : alerte le lendemain, quand elle est en retard) |
 | ⬜ | M | Page OpenClaw dédiée : historique complet, logs (`logTail`), filtres, relance d'une tâche |

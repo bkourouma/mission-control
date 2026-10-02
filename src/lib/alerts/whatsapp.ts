@@ -1,19 +1,24 @@
 import { getEnv } from "@/lib/env";
 
 /**
- * Envoi d'un message WhatsApp SORTANT via ta passerelle. Trois modes (WHATSAPP_PROVIDER dans .env) :
+ * Envoi d'un message WhatsApp SORTANT via ta passerelle. Quatre modes (WHATSAPP_PROVIDER dans .env) :
  *  - evolution : Evolution API  (POST {URL}/message/sendText/{INSTANCE}, en-tête `apikey`)
  *  - twilio    : Twilio WhatsApp (API Messages, authentification Basic)
  *  - webhook   : ton propre endpoint (Baileys, script maison…) : POST JSON { to, message, source }
+ *  - openclaw  : aucun appel sortant — le message est mis en FILE D'ATTENTE (WhatsAppMessage OUTBOUND, handled=false)
+ *                et c'est le script hôte d'OpenClaw qui le vide (GET puis POST /api/ingest/outbox, jeton INGEST_TOKEN)
  * Les secrets ne quittent jamais .env.
  */
 
-export type GatewayProvider = "evolution" | "twilio" | "webhook";
+export type GatewayProvider = "evolution" | "twilio" | "webhook" | "openclaw";
 
-export type GatewayConfig =
+/** Fournisseurs joints par HTTP (tous sauf « openclaw », qui passe par la file d'attente). */
+export type HttpGatewayConfig =
   | { provider: "evolution"; url: string; apiKey: string; instance: string }
   | { provider: "twilio"; accountSid: string; authToken: string; from: string }
   | { provider: "webhook"; url: string; token?: string };
+
+export type GatewayConfig = HttpGatewayConfig | { provider: "openclaw" };
 
 export interface GatewayStatus {
   configured: boolean;
@@ -32,14 +37,17 @@ export function normalizeRecipient(input: string | null | undefined): string | n
 /** Lit la configuration de la passerelle dans .env ; renvoie aussi ce qui manque pour l'aider à corriger. */
 export function readGatewayConfig(env = getEnv()): { config: GatewayConfig | null; status: GatewayStatus } {
   const provider = env.WHATSAPP_PROVIDER;
-  if (!provider) return { config: null, status: { configured: false, provider: null, missing: ["WHATSAPP_PROVIDER (evolution, twilio ou webhook)"] } };
+  if (!provider) return { config: null, status: { configured: false, provider: null, missing: ["WHATSAPP_PROVIDER (evolution, twilio, webhook ou openclaw)"] } };
+
+  // OpenClaw : rien à configurer, c'est le script hôte qui vient chercher les messages.
+  if (provider === "openclaw") return { config: { provider }, status: { configured: true, provider, missing: [] } };
 
   const missing: string[] = [];
   const need = (name: string, value: string | undefined) => {
     if (!value) missing.push(name);
     return value ?? "";
   };
-  let config: GatewayConfig;
+  let config: HttpGatewayConfig;
   if (provider === "evolution") {
     config = { provider, url: need("WHATSAPP_URL", env.WHATSAPP_URL).replace(/\/+$/, ""), apiKey: need("WHATSAPP_TOKEN", env.WHATSAPP_TOKEN), instance: need("WHATSAPP_INSTANCE", env.WHATSAPP_INSTANCE) };
   } else if (provider === "twilio") {
@@ -56,7 +64,7 @@ export interface PreparedRequest {
 }
 
 /** Construit la requête HTTP pour ce fournisseur (pure : aucun réseau, donc testable). `to` est au format « +chiffres ». */
-export function buildGatewayRequest(config: GatewayConfig, to: string, message: string): PreparedRequest {
+export function buildGatewayRequest(config: HttpGatewayConfig, to: string, message: string): PreparedRequest {
   switch (config.provider) {
     case "evolution":
       return {
@@ -91,11 +99,21 @@ export function buildGatewayRequest(config: GatewayConfig, to: string, message: 
 
 export class WhatsAppError extends Error {}
 
-/** Envoie le message. Lève WhatsAppError avec une explication lisible en cas d'échec. */
+/**
+ * Envoie le message (ou, avec le fournisseur « openclaw », l'ajoute à la file d'attente : l'envoi réel est fait plus tard
+ * par le script hôte). Lève WhatsAppError avec une explication lisible en cas d'échec.
+ */
 export async function sendWhatsApp(to: string, message: string, config = readGatewayConfig().config): Promise<void> {
   if (!config) throw new WhatsAppError("Passerelle WhatsApp non configurée dans .env.");
   const recipient = normalizeRecipient(to);
   if (!recipient) throw new WhatsAppError("Numéro de destinataire invalide (format international attendu, ex. +224620000000).");
+
+  if (config.provider === "openclaw") {
+    // Import différé : la file d'attente a besoin de la base, pas les autres fournisseurs (ni les tests de requêtes).
+    const { enqueueOutbox } = await import("@/lib/alerts/outbox");
+    await enqueueOutbox(recipient, message);
+    return;
+  }
 
   const { url, init } = buildGatewayRequest(config, recipient, message);
   let res: Response;

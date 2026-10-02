@@ -1,0 +1,16 @@
+.git
+.github
+.claude
+.next
+node_modules
+data
+src/generated
+tsconfig.tsbuildinfo
+# secrets : jamais dans l'image (le .env est fourni à l'exécution par docker compose)
+.env
+.env.*
+!.env.example
+*.log
+Dockerfile
+docker-compose.yml
+.dockerignore

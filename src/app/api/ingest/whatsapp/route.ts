@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
 export const POST = apiHandler(async (req: Request) => {
   requireIngestToken(req);
   const { externalId, receivedAt, ...rest } = whatsappIngestSchema.parse(await readJson(req));
-  const data = { ...rest, receivedAt: receivedAt ?? new Date() };
+  // Un message SORTANT qui arrive ici est un simple journal : il ne doit jamais entrer dans la file d'envoi (/api/ingest/outbox).
+  const data = { ...rest, ...(rest.direction === "OUTBOUND" ? { handled: true } : {}), receivedAt: receivedAt ?? new Date() };
   const msg = externalId
     ? await prisma.whatsAppMessage.upsert({ where: { externalId }, create: { externalId, ...data }, update: data })
     : await prisma.whatsAppMessage.create({ data });

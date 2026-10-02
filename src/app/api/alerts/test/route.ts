@@ -5,7 +5,10 @@ import { apiHandler, HttpError } from "@/lib/http";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-/** « Envoyer un message de test » : vérifie la passerelle et le numéro, sans attendre une vraie alerte. */
+/**
+ * « Envoyer un message de test » : vérifie la passerelle et le numéro, sans attendre une vraie alerte.
+ * Avec le fournisseur openclaw, le test est mis en file d'attente (`queued: true`) : il part quand le script hôte passe.
+ */
 export const POST = apiHandler(async () => {
   const { config, status } = readGatewayConfig();
   if (!config) throw new HttpError(400, `Passerelle non configurée. Il manque dans .env : ${status.missing.join(", ")}.`);
@@ -16,5 +19,5 @@ export const POST = apiHandler(async () => {
   } catch (err) {
     throw new HttpError(502, err instanceof WhatsAppError ? err.message : `Envoi impossible : ${(err as Error).message}`);
   }
-  return Response.json({ ok: true, to });
+  return Response.json({ ok: true, to, queued: config.provider === "openclaw" });
 });

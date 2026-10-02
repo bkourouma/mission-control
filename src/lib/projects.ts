@@ -1,13 +1,16 @@
-import type { Milestone, Prisma, Project } from "@/generated/prisma/client";
+import type { Milestone, Prisma, Project, ProjectRepo } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { notFound } from "@/lib/http";
+import { HttpError, notFound } from "@/lib/http";
 import { isOverdue, reorderIds } from "@/lib/kanban";
+import { repoKey, repoUrl } from "@/lib/repos";
 import type { CardStatus } from "@/lib/types";
 import type { CardCreate, CardPatch, ProjectCreate, ProjectPatch } from "@/lib/schemas";
-import type { CardDto, ProjectDetailDto, ProjectSummaryDto } from "@/lib/types";
+import type { CardDto, ProjectDetailDto, ProjectSummaryDto, RepoDto } from "@/lib/types";
 
 type CardRow = Milestone & { email: { id: string; subject: string } | null };
 const cardInclude = { email: { select: { id: true, subject: true } } } as const;
+const repoInclude = { orderBy: [{ createdAt: "asc" }, { fullName: "asc" }] } satisfies Prisma.Project$reposArgs;
+const projectInclude = { milestones: true, repos: repoInclude } satisfies Prisma.ProjectInclude;
 
 export function toCardDto(c: CardRow): CardDto {
   return {
@@ -25,10 +28,28 @@ export function toCardDto(c: CardRow): CardDto {
   };
 }
 
-function summarize(p: Project & { milestones: Milestone[] }): ProjectSummaryDto {
+export function toRepoDto(r: ProjectRepo): RepoDto {
+  return {
+    id: r.id,
+    fullName: r.fullName,
+    url: repoUrl(r.fullName),
+    defaultBranch: r.defaultBranch,
+    lastCommit:
+      r.lastCommitSha && r.lastCommitAt
+        ? { sha: r.lastCommitSha, message: r.lastCommitMessage ?? "", author: r.lastCommitAuthor, at: r.lastCommitAt.toISOString() }
+        : null,
+    commits7d: r.commits7d,
+    openPrs: r.openPrs,
+    ci: r.ciStatus ? { status: r.ciStatus, url: r.ciUrl } : null,
+    syncedAt: r.syncedAt?.toISOString() ?? null,
+  };
+}
+
+function summarize(p: Project & { milestones: Milestone[]; repos: ProjectRepo[] }): ProjectSummaryDto {
   const now = new Date();
   const counts: Record<CardStatus, number> = { TODO: 0, DOING: 0, BLOCKED: 0, DONE: 0 };
   for (const c of p.milestones) counts[c.status]++;
+  const lastCommit = p.repos.reduce<Date | null>((best, r) => (r.lastCommitAt && (!best || r.lastCommitAt > best) ? r.lastCommitAt : best), null);
   return {
     id: p.id,
     name: p.name,
@@ -39,6 +60,8 @@ function summarize(p: Project & { milestones: Milestone[] }): ProjectSummaryDto 
     counts,
     overdue: p.milestones.filter((c) => isOverdue({ status: c.status, dueDate: c.dueDate?.toISOString() ?? null }, now)).length,
     blockers: p.milestones.filter((c) => c.status === "BLOCKED").map((c) => ({ id: c.id, title: c.title, blocker: c.blocker })),
+    repos: p.repos.map(toRepoDto),
+    lastCommitAt: lastCommit?.toISOString() ?? null,
     updatedAt: p.updatedAt.toISOString(),
   };
 }
@@ -55,34 +78,83 @@ export async function recomputeProgress(projectId: string, tx: Prisma.Transactio
 // ── Projets ───────────────────────────────────────────────────
 
 export async function listProjects(): Promise<ProjectSummaryDto[]> {
-  const projects = await prisma.project.findMany({ include: { milestones: true }, orderBy: { updatedAt: "desc" } });
+  const projects = await prisma.project.findMany({ include: projectInclude, orderBy: { updatedAt: "desc" } });
   return projects.map(summarize);
 }
 
 export async function getProject(id: string): Promise<ProjectDetailDto> {
   const p = await prisma.project.findUnique({
     where: { id },
-    include: { milestones: { orderBy: [{ position: "asc" }, { createdAt: "asc" }], include: cardInclude } },
+    include: { milestones: { orderBy: [{ position: "asc" }, { createdAt: "asc" }], include: cardInclude }, repos: repoInclude },
   });
   if (!p) throw notFound("Projet");
   return { ...summarize(p), cards: p.milestones.map(toCardDto) };
 }
 
+/** Retire les doublons (sans tenir compte de la casse) en gardant la première écriture. */
+function uniqueRepos(names: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return names.filter((n) => {
+    const key = repoKey(n);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Un dépôt n'appartient qu'à un seul projet : refuse proprement de le « voler » à un autre. */
+async function assertReposFree(tx: Prisma.TransactionClient, names: readonly string[], exceptProjectId?: string): Promise<void> {
+  if (!names.length) return;
+  const taken = new Map(
+    (await tx.projectRepo.findMany({ include: { project: { select: { name: true } } } }))
+      .filter((r) => r.projectId !== exceptProjectId)
+      .map((r) => [repoKey(r.fullName), r.project.name]),
+  );
+  for (const name of names) {
+    const owner = taken.get(repoKey(name));
+    if (owner) throw new HttpError(409, `Le dépôt « ${name} » est déjà suivi par le projet « ${owner} ».`);
+  }
+}
+
 export async function createProject(input: ProjectCreate): Promise<ProjectSummaryDto> {
-  const p = await prisma.project.create({
-    data: { name: input.name, description: input.description || null, color: input.color ?? "#6366f1" },
-    include: { milestones: true },
+  const repos = uniqueRepos(input.repos ?? []);
+  const p = await prisma.$transaction(async (tx) => {
+    await assertReposFree(tx, repos);
+    return tx.project.create({
+      data: {
+        name: input.name,
+        description: input.description || null,
+        color: input.color ?? "#6366f1",
+        repos: { create: repos.map((fullName) => ({ fullName })) },
+      },
+      include: projectInclude,
+    });
   });
   return summarize(p);
 }
 
 export async function updateProject(id: string, patch: ProjectPatch): Promise<ProjectSummaryDto> {
-  const exists = await prisma.project.findUnique({ where: { id }, select: { id: true } });
-  if (!exists) throw notFound("Projet");
-  const p = await prisma.project.update({
-    where: { id },
-    data: { ...patch, description: patch.description === undefined ? undefined : patch.description?.trim() || null },
-    include: { milestones: true },
+  const { repos, ...fields } = patch;
+  const p = await prisma.$transaction(async (tx) => {
+    if (!(await tx.project.findUnique({ where: { id }, select: { id: true } }))) throw notFound("Projet");
+
+    if (repos) {
+      // On remplace la LISTE, pas les lignes : un dépôt conservé garde son état (dernier commit, CI…).
+      const wanted = uniqueRepos(repos);
+      const current = await tx.projectRepo.findMany({ where: { projectId: id } });
+      const wantedKeys = new Set(wanted.map(repoKey));
+      const currentKeys = new Set(current.map((r) => repoKey(r.fullName)));
+      const toAdd = wanted.filter((n) => !currentKeys.has(repoKey(n)));
+      await assertReposFree(tx, toAdd, id);
+      await tx.projectRepo.deleteMany({ where: { id: { in: current.filter((r) => !wantedKeys.has(repoKey(r.fullName))).map((r) => r.id) } } });
+      await tx.projectRepo.createMany({ data: toAdd.map((fullName) => ({ projectId: id, fullName })) });
+    }
+
+    return tx.project.update({
+      where: { id },
+      data: { ...fields, description: fields.description === undefined ? undefined : fields.description?.trim() || null },
+      include: projectInclude,
+    });
   });
   return summarize(p);
 }

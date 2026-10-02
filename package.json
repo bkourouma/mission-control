@@ -17,7 +17,8 @@
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "db:seed": "tsx scripts/seed-demo.ts",
-    "db:unseed": "tsx scripts/seed-demo.ts --clear"
+    "db:unseed": "tsx scripts/seed-demo.ts --clear",
+    "db:seed-repos": "tsx scripts/seed-github-projects.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

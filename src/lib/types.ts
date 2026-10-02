@@ -112,6 +112,24 @@ export interface CardDto {
   createdAt: string;
 }
 
+export type CiStatus = "SUCCESS" | "FAILURE" | "PENDING" | "NONE";
+
+/** Un dépôt GitHub relié à un projet, avec l'état rapporté par OpenClaw (null = jamais reçu). */
+export interface RepoDto {
+  id: string;
+  /** « proprietaire/depot » */
+  fullName: string;
+  url: string;
+  defaultBranch: string | null;
+  lastCommit: { sha: string; message: string; author: string | null; at: string } | null;
+  /** Commits des 7 derniers jours. */
+  commits7d: number | null;
+  openPrs: number | null;
+  ci: { status: CiStatus; url: string | null } | null;
+  /** Dernier rapport reçu d'OpenClaw. */
+  syncedAt: string | null;
+}
+
 export interface ProjectSummaryDto {
   id: string;
   name: string;
@@ -124,6 +142,9 @@ export interface ProjectSummaryDto {
   /** Cartes non terminées dont l'échéance est dépassée. */
   overdue: number;
   blockers: { id: string; title: string; blocker: string | null }[];
+  repos: RepoDto[];
+  /** Commit le plus récent parmi les dépôts du projet (null si aucun rapport reçu). */
+  lastCommitAt: string | null;
   updatedAt: string;
 }
 

@@ -3,12 +3,18 @@ import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { readSettings } from "@/lib/email/accounts";
 import { ymd } from "@/lib/kanban";
+import { listProjects } from "@/lib/projects";
+import { DEMO_TAG } from "@/lib/digest";
 import {
   cardBlockedAlert,
   cardOverdueAlert,
+  ciFailedAlerts,
   composeDigest,
+  dueSoonAlerts,
   emailAlert,
   inQuietHours,
+  morningDigestAlert,
+  staleAlerts,
   taskErrorAlert,
   vpsOfflineAlert,
   type PendingAlert,
@@ -20,8 +26,10 @@ import { readGatewayConfig, sendWhatsApp, WhatsAppError } from "@/lib/alerts/wha
  * Moteur d'alertes, appelé par le worker toutes les 30 s.
  *  1. repère les situations NOUVELLES (postérieures à l'activation, de moins de 12 h) ;
  *  2. retire celles déjà envoyées (journal AlertLog, clé unique) ;
- *  3. envoie UN message (regroupé) — sauf heures calmes ou limite horaire, où tout attend ;
+ *  3. envoie UN message (regroupé par section) — sauf heures calmes ou limite horaire, où tout attend ;
  *  4. journalise ; en cas d'échec, réessaie jusqu'à 3 fois (5 min d'écart).
+ * Avec le fournisseur « openclaw », « envoyer » = mettre le message en file d'attente (voir outbox.ts) : c'est
+ * `sendWhatsApp` qui crée alors le message sortant, le moteur n'en ajoute pas un second.
  */
 
 const MAX_AGE_MS = 12 * 3_600_000; // une situation plus vieille que ça n'est plus une « alerte »
@@ -29,7 +37,6 @@ const RETRY_DELAY_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 3;
 const MAX_MESSAGES_PER_HOUR = 6;
 const VPS_TIMEOUT_MS = 5 * 60_000;
-const DEMO_TAG = " (démo)";
 
 export type RunStatus = "disabled" | "no-gateway" | "no-recipient" | "quiet" | "rate-limited" | "idle" | "sent" | "failed";
 export interface RunResult {
@@ -101,6 +108,32 @@ export async function collectAlerts(settings: AlertSettings, now = new Date()): 
       out.push(vpsOfflineAlert({ heartbeatId: hb.id, silentMinutes: Math.round((now.getTime() - hb.receivedAt.getTime()) / 60_000) }));
     }
   }
+
+  // Règles « code » et résumé : un seul chargement des projets (dépôts, CI, dernier commit) pour les trois.
+  const digestWanted = settings.morningDigest;
+  if (settings.alertCiFailed || settings.alertStale || digestWanted) {
+    const projects = await listProjects();
+    if (settings.alertCiFailed) out.push(...ciFailedAlerts(projects, { since, appUrl }));
+    if (settings.alertStale) out.push(...staleAlerts(projects, { now, enabledSince: settings.enabledSince, appUrl }));
+    if (digestWanted) {
+      const digest = morningDigestAlert(projects, { now, appUrl, digestTime: settings.digestTime, enabledSince: settings.enabledSince });
+      if (digest) out.push(digest);
+    }
+  }
+
+  if (settings.alertDueSoon) {
+    // Le dueDate est enregistré à minuit UTC : on prend large (± 1 jour) et la règle pure tranche sur le jour calendaire.
+    const cards = await prisma.milestone.findMany({
+      where: {
+        status: { not: "DONE" },
+        dueDate: { gte: new Date(now.getTime() - 86_400_000), lte: new Date(now.getTime() + 3 * 86_400_000) },
+        project: { status: "ACTIVE", NOT: { name: { endsWith: DEMO_TAG } } },
+      },
+      include: { project: { select: { name: true } } },
+      take: 100,
+    });
+    out.push(...dueSoonAlerts(cards.map((c) => ({ id: c.id, title: c.title, status: c.status, dueDate: c.dueDate, projectId: c.projectId, project: c.project.name })), { now, appUrl }));
+  }
   return out;
 }
 
@@ -159,7 +192,8 @@ export async function runAlerts(now = new Date()): Promise<RunResult> {
       }),
     ),
     // Visible dans le bloc « Alertes & échanges WhatsApp » de l'accueil.
-    prisma.whatsAppMessage.create({ data: { direction: "OUTBOUND", contact: to, body: text, isAlert: true, handled: true } }),
+    // (Avec « openclaw », `sendWhatsApp` l'a déjà créé — en attente d'envoi : pas de doublon.)
+    ...(config.provider === "openclaw" ? [] : [prisma.whatsAppMessage.create({ data: { direction: "OUTBOUND", contact: to, body: text, isAlert: true, handled: true } })]),
   ]);
   return { status: "sent", count: pending.length };
 }

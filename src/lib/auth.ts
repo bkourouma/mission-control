@@ -36,6 +36,15 @@ export function isSameOrigin(headers: Headers): boolean {
   }
 }
 
+/** Exige `Authorization: Bearer <AGENT_TOKEN>` (agent OpenClaw : /api/agent/*). Jeton distinct de INGEST_TOKEN. */
+export function requireAgentToken(req: Request): void {
+  const expected = getEnv().AGENT_TOKEN;
+  if (!expected) throw new HttpError(503, "AGENT_TOKEN n'est pas configuré côté serveur.");
+  const header = req.headers.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!token || !safeEqual(token, expected)) throw new HttpError(401, "Jeton d'agent invalide.");
+}
+
 /** Exige `Authorization: Bearer <INGEST_TOKEN>` (webhooks entrants : OpenClaw, WhatsApp). */
 export function requireIngestToken(req: Request): void {
   const expected = getEnv().INGEST_TOKEN;

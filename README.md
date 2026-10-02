@@ -6,8 +6,9 @@ Tableau de bord centralisé pour piloter tes activités : **emails multi-comptes
 |---|---|---|
 | **1 · Hub emails** | Multi-comptes, boîte globale, filtres, badge d'urgence, résumé 1 ligne, synchro en arrière-plan + temps réel IMAP | ✅ prêt à tester |
 | **2 · Accueil** | Bandeau de statut, flux d'emails importants, journal OpenClaw, WhatsApp, projets + webhooks d'entrée | ✅ écran + webhooks (données à brancher) |
-| **3 · Projets** | Kanban glisser-déposer, bloqueurs, échéances, tâches créées depuis un email | ✅ |
-| Alertes | Alertes WhatsApp (emails urgents, tâches bloquées / en retard, échecs OpenClaw, VPS hors ligne) | ✅ |
+| **3 · Projets** | Kanban glisser-déposer, bloqueurs, échéances, tâches créées depuis un email, suivi des dépôts GitHub (commits, PR, CI) | ✅ (relevé automatique à brancher) |
+| Alertes | Alertes WhatsApp (emails urgents, tâches bloquées / en retard, CI en échec, projets sans activité, veille d'échéance, échecs OpenClaw, VPS hors ligne) + résumé du matin | ✅ |
+| **Pilotage par OpenClaw** | Relevé GitHub automatique, API Kanban pour l'agent (skill WhatsApp), envoi des alertes via OpenClaw, déploiement Docker sur le VPS | ✅ (voir « Déploiement sur le VPS ») |
 
 En plus, dans le hub emails : **répondre avec signature** par compte, **affichage HTML sécurisé** et **pièces jointes** téléchargeables à la demande.
 
@@ -67,6 +68,28 @@ Menu **Projets** : vue d'ensemble (avancement, retards, bloqueurs) puis un table
 - L'**avancement** du projet est calculé automatiquement (tâches terminées / total). Une échéance passée met la tâche « en retard ».
 - **Depuis un email** : bouton *Créer une tâche* dans le volet de lecture → la tâche garde un lien vers le message (et peut marquer l'email « Nécessite action »).
 
+### Suivre le code : dépôts GitHub reliés aux projets
+Chaque projet peut suivre un ou plusieurs **dépôts GitHub** : *Modifier* le projet → champ **Dépôts GitHub** (un par ligne, `proprietaire/depot` ou l'adresse GitHub). Un dépôt n'appartient qu'à un seul projet ; pour regrouper deux dépôts, ajoute le second au projet voulu puis supprime l'autre projet.
+
+- **Vue d'ensemble** : sur chaque carte, la CI (verte / en échec / en cours), l'âge du dernier commit et les PR ouvertes ; l'en-tête compte les projets « CI en échec » et « sans commit depuis 7 j ». Les projets en pause ne comptent pas.
+- **Page du projet** : par dépôt, la branche, le dernier commit (message, auteur, date), les commits des 7 jours, les PR ouvertes, un lien vers GitHub et vers l'exécution de CI en échec.
+- **Import des projets de dev** : `npm run db:seed-repos` crée un projet par dépôt de la liste `scripts/seed-github-projects.ts` (modifie-la à ta guise ; relançable sans doublon, utile sur le VPS dont la base est neuve).
+- **L'état est rapporté par OpenClaw**, jamais lu directement par le dashboard (aucun jeton GitHub ici). Tant qu'aucun rapport n'est arrivé, la carte affiche « Pas encore relevé par OpenClaw ».
+
+```bash
+# Quels dépôts relever ? (projets non terminés) → {"repos":["bkourouma/immotopia", …]}
+curl http://localhost:3000/api/ingest/repos -H "Authorization: Bearer $INGEST_TOKEN"
+
+# Rapport d'état (un ou plusieurs dépôts, 100 max). Champ absent = inchangé ; null = inconnu.
+curl -X POST http://localhost:3000/api/ingest/repos \
+  -H "Authorization: Bearer $INGEST_TOKEN" -H "Content-Type: application/json" \
+  -d '{"repos":[{"fullName":"bkourouma/immotopia","defaultBranch":"main",
+        "lastCommit":{"sha":"a1b2c3d","message":"Corrige le login","author":"Baba","date":"2026-10-01T09:30:00Z"},
+        "commits7d":12,"openPrs":2,"ci":{"status":"SUCCESS","url":"https://github.com/bkourouma/immotopia/actions/runs/1"}}]}'
+# → {"ok":true,"updated":1,"unmatched":[]}   (« unmatched » : dépôts rapportés mais reliés à aucun projet, ignorés)
+```
+`ci.status` : `SUCCESS` · `FAILURE` · `PENDING` · `NONE` (pas de CI). Le message de commit est réduit à sa première ligne.
+
 ### Raccourcis dans la boîte globale
 `j` / `k` message suivant / précédent · `r` répondre · `u` lu / non lu · `e` archiver · `Échap` fermer.
 Ouvrir un message le marque comme lu (après ~1 s).
@@ -101,6 +124,10 @@ Le menu **Alertes** te prévient sur WhatsApp de ce qui ne peut pas attendre :
 | 🔴 Email urgent (ou 🟠 important) | Un email non lu dépasse le seuil de priorité choisi |
 | 🚧 Tâche bloquée | Une carte du Kanban passe en « Bloqué » (avec le motif) |
 | ⏰ Tâche en retard | Le lendemain de l'échéance d'une tâche non terminée |
+| 🔴 CI en échec | La CI d'un dépôt d'un projet actif passe au rouge (une alerte par échec, avec le lien) |
+| 💤 Projet sans activité | Un projet actif n'a plus de commit depuis 7 jours (au plus une fois par semaine et par projet) |
+| 📅 Veille d'échéance | Rappel la veille de l'échéance d'une tâche non terminée |
+| ☀️ Résumé du matin | Chaque jour à l'heure choisie (08:00 par défaut) : projets actifs, bloqués, CI, retards, inactivité |
 | ❌ Échec OpenClaw | OpenClaw signale une tâche en erreur |
 | 📴 VPS hors ligne | Plus de battement de cœur depuis 5 minutes |
 
@@ -108,6 +135,7 @@ Le menu **Alertes** te prévient sur WhatsApp de ce qui ne peut pas attendre :
 1. Choisis ta passerelle dans `.env` (le détail de chaque variable est dans `.env.example`) :
    - `WHATSAPP_PROVIDER=evolution` + `WHATSAPP_URL`, `WHATSAPP_TOKEN` (clé API), `WHATSAPP_INSTANCE` ;
    - `WHATSAPP_PROVIDER=twilio` + `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` ;
+   - `WHATSAPP_PROVIDER=openclaw` (rien d'autre) : **recommandé si OpenClaw est déjà relié à WhatsApp**. Le dashboard n'envoie pas lui-même : il met les messages en file d'attente (`GET/POST /api/ingest/outbox`) et le script `scripts/relay-outbox.mjs` (cron, chaque minute) les envoie via `openclaw message send --channel whatsapp`. Les messages apparaissent à l'accueil dès qu'ils sont mis en file ;
    - `WHATSAPP_PROVIDER=webhook` + `WHATSAPP_URL` (ton endpoint Baileys ou script, il reçoit `{ "to": "+224…", "message": "…", "source": "mission-control" }`), `WHATSAPP_TOKEN` facultatif (envoyé en `Bearer`).
 2. Redémarre le site et le worker.
 3. Page **Alertes** : saisis ton numéro (format international, ex. `+224620000000`), clique *Envoyer un test*, puis active les alertes et choisis les règles.
@@ -118,7 +146,9 @@ Le menu **Alertes** te prévient sur WhatsApp de ce qui ne peut pas attendre :
 - **Jamais deux fois** la même alerte ; si l'envoi échoue, il est retenté 3 fois (5 min d'écart), et l'échec est visible dans l'historique.
 - **Heures calmes** (22:00 → 07:00 par défaut, heure du serveur) : ce qui arrive la nuit t'est envoyé, regroupé, au réveil.
 - **6 messages par heure maximum.** Les comptes et projets de démonstration n'alertent jamais.
-- Le worker doit tourner (`npm run worker`) : c'est lui qui envoie.
+- Le worker doit tourner (`npm run worker`) : c'est lui qui repère les situations et met les messages en file (mode `openclaw`) ou les envoie (autres modes).
+- **Heures calmes** : le résumé du matin réglé dans la plage calme part à 07:00 s'il est encore dans sa fenêtre de 12 h ; un résumé manqué n'est jamais rattrapé le lendemain.
+- Clés de dédoublonnage : `repo-ci:<dépôt>:<exécution CI>`, `project-stale:<projet>:<semaine ISO>`, `card-due-soon:<carte>:<jour>`, `digest:<jour>`.
 
 ## Commandes
 
@@ -129,6 +159,7 @@ Le menu **Alertes** te prévient sur WhatsApp de ce qui ne peut pas attendre :
 | `npm run build` · `npm start` · `npm run start:all` | Production (site seul / site + worker) |
 | `npm run db:migrate` · `db:deploy` | Migrations (dev / production) |
 | `npm run db:seed` · `db:unseed` | Données de démonstration |
+| `npm run db:seed-repos` | Crée un projet par dépôt GitHub à suivre (liste dans `scripts/seed-github-projects.ts`) |
 | `npm run db:studio` | Explorer la base dans le navigateur |
 | `npm test` | 100+ tests (chiffrement, analyse, HTML, Kanban, Gmail simulé, **IMAP et SMTP réels contre des serveurs locaux**) |
 | `npm run typecheck` · `npm run lint` | Contrôles de qualité |

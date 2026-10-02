@@ -9,6 +9,8 @@ const schema = z.object({
   ENCRYPTION_KEY: z.string().optional(),
   DASHBOARD_PASSWORD: z.string().optional(),
   INGEST_TOKEN: z.string().optional(),
+  // Jeton Bearer DISTINCT, réservé à l'agent OpenClaw (/api/agent/*) : lister les projets, créer / déplacer des cartes. Aucun droit de suppression.
+  AGENT_TOKEN: z.string().optional(),
   APP_URL: z.string().default("http://localhost:3000"),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
@@ -17,7 +19,7 @@ const schema = z.object({
   INITIAL_SYNC_MAX_MESSAGES: z.coerce.number().int().min(10).max(2000).default(200),
   VIP_SENDERS: z.string().optional(),
   // Alertes WhatsApp sortantes
-  WHATSAPP_PROVIDER: z.enum(["evolution", "twilio", "webhook"]).optional(),
+  WHATSAPP_PROVIDER: z.enum(["evolution", "twilio", "webhook", "openclaw"]).optional(),
   WHATSAPP_URL: z.string().optional(),
   WHATSAPP_TOKEN: z.string().optional(),
   WHATSAPP_INSTANCE: z.string().optional(),

@@ -66,6 +66,7 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
   const [description, setDescription] = useState(project?.description ?? "");
   const [color, setColor] = useState(project?.color ?? PROJECT_COLORS[0]);
   const [status, setStatus] = useState(project?.status ?? "ACTIVE");
+  const [reposText, setReposText] = useState(project?.repos.map((r) => r.fullName).join("\n") ?? "");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +76,9 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
     setBusy(true);
     setError(null);
     try {
-      const body = { name, description: description.trim() || (project ? null : undefined), color, ...(project ? { status } : {}) };
+      // Un dépôt par ligne (les espaces, virgules et points-virgules séparent aussi) ; le serveur valide et normalise.
+      const repos = reposText.split(/[\s,;]+/).filter(Boolean);
+      const body = { name, description: description.trim() || (project ? null : undefined), color, ...(project ? { status, repos } : repos.length ? { repos } : {}) };
       const saved = project
         ? await api<ProjectSummaryDto>(`/api/projects/${project.id}`, { method: "PATCH", body })
         : await api<ProjectSummaryDto>("/api/projects", { method: "POST", body });
@@ -109,7 +112,7 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
     <>
       <DialogHeader>
         <DialogTitle>{project ? "Modifier le projet" : "Nouveau projet"}</DialogTitle>
-        <DialogDescription>{project ? "Le nom, la couleur et l'état du projet." : "Un projet regroupe des tâches dans un tableau Kanban."}</DialogDescription>
+        <DialogDescription>{project ? "Le nom, les dépôts, la couleur et l'état du projet." : "Un projet regroupe des tâches dans un tableau Kanban."}</DialogDescription>
       </DialogHeader>
       <form
         className="space-y-4"
@@ -125,6 +128,11 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
         <div className="space-y-1.5">
           <Label htmlFor="p-desc">Description (facultatif)</Label>
           <Textarea id="p-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} rows={2} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="p-repos">Dépôts GitHub (facultatif)</Label>
+          <Textarea id="p-repos" value={reposText} onChange={(e) => setReposText(e.target.value)} rows={2} placeholder="bkourouma/immotopia" spellCheck={false} autoCapitalize="none" className="font-mono text-xs" />
+          <p className="text-xs text-muted-foreground">Un par ligne (nom ou adresse GitHub). OpenClaw en relève les commits, les PR et la CI.</p>
         </div>
         <div className="space-y-1.5">
           <Label>Couleur</Label>

@@ -1,0 +1,4 @@
+# Les scripts shell et le Dockerfile doivent garder des fins de ligne LF (ils s'exécutent sous Linux).
+*.sh text eol=lf
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf

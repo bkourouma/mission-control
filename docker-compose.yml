@@ -1,0 +1,44 @@
+# Mission Control sur le VPS.  Déploiement : voir deploy/deploy.sh
+#
+# - Le site n'est publié que sur 127.0.0.1:3200 (rien d'exposé sur Internet) : on y accède par tunnel SSH
+#     ssh -N -L 3200:127.0.0.1:3200 CGCI   puis   http://localhost:3200
+# - Le conteneur rejoint aussi le réseau d'OpenClaw : l'agent le joint sur http://mission-control:3000
+# - La base SQLite vit dans le volume « mission-control-data » (sauvegardes : deploy/backup.sh).
+name: mission-control
+
+services:
+  app:
+    build: .
+    image: mission-control:latest
+    container_name: mission-control
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Africa/Abidjan
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:3200:3000"
+    volumes:
+      - mission-control-data:/app/data
+    networks:
+      - default
+      - openclaw
+    mem_limit: 1g
+    healthcheck:
+      # Une réponse HTTP (même 401 : le mot de passe est actif) prouve que le site tourne.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  openclaw:
+    external: true
+    name: openclaw_default
+
+volumes:
+  mission-control-data:

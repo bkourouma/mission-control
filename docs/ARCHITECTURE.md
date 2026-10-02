@@ -59,7 +59,8 @@ src/
       emails/…             Liste filtrée (pagination par curseur), détail, PATCH (lu · archive · workflow)
       stats/               Compteurs (non-lus par compte, urgents, à traiter)
       oauth/google/…       start + callback (flux OAuth2, cookie anti-forgery)
-      ingest/openclaw|whatsapp   Webhooks entrants (jeton Bearer)
+      agent/…                    API de l'agent OpenClaw (jeton AGENT_TOKEN, sans suppression) : projets, cartes, résumé
+      ingest/openclaw|whatsapp|repos|outbox   Webhooks entrants (jeton Bearer) ; `repos` : GET = dépôts à relever, POST = état relevé
   lib/
     db.ts  env.ts  crypto.ts  auth.ts  http.ts  schemas.ts  types.ts
     email/
@@ -94,6 +95,7 @@ src/
 | `SystemHeartbeat` | Santé du VPS | Dernier battement > 5 min ⇒ « Hors ligne » (7 jours conservés) |
 | `WhatsAppMessage` | Alertes et échanges | `isAlert`, `direction`, `externalId` unique (anti-doublon) |
 | `Project` · `Milestone` | Suivi de projets | Progression, jalons (TODO/DOING/BLOCKED/DONE) + bloqueur |
+| `ProjectRepo` | Dépôt GitHub d'un projet | `fullName` unique (un dépôt = un seul projet, comparé sans tenir compte de la casse) · liste gérée dans l'interface · état (`lastCommit*`, `commits7d`, `openPrs`, `ciStatus`, `syncedAt`) **poussé par OpenClaw** via `POST /api/ingest/repos` — NULL = jamais reçu. Modifier la liste d'un projet conserve l'état des dépôts gardés |
 
 ## Flux de synchronisation
 
@@ -112,6 +114,8 @@ src/
 | Contenu | `format=full` (texte, pièces jointes non téléchargées) | Un lot pour les messages normaux ; troncature à 150 Ko pour les gros |
 
 ## Alertes sortantes
+
+**Mode `openclaw`** : le dashboard ne parle pas à WhatsApp. `sendWhatsApp` met le message en file (`WhatsAppMessage` OUTBOUND, `handled=false`) ; `scripts/relay-outbox.mjs` (cron hôte, chaque minute) lit `GET /api/ingest/outbox`, envoie via `openclaw message send`, puis acquitte (`POST` : `ok:true` → traité ; `ok:false` → nouvelle tentative, abandon à la 5ᵉ). Règles supplémentaires : CI en échec, projet inactif (> 7 j), veille d'échéance, résumé du matin (`src/lib/digest.ts`).
 
 Le worker appelle `runAlerts()` toutes les 30 s : il collecte les situations vraies (`collectAlerts`), retire celles déjà journalisées, puis envoie **un message** (`composeDigest`) via la passerelle choisie dans `.env`. Garde-fous : désactivé par défaut, fenêtre « depuis l'activation » et 12 h maximum, heures calmes (les alertes attendent), 6 messages/heure, 3 tentatives espacées de 5 min. Les envois réussis sont aussi enregistrés comme messages WhatsApp sortants (visibles à l'accueil). Les secrets de la passerelle ne sont que dans `.env` ; seul le numéro destinataire est réglable dans l'interface.
 

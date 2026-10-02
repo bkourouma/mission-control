@@ -29,6 +29,7 @@ import { toast } from "sonner";
 import { PriorityBadge } from "@/components/email/priority-badge";
 import { CardDialog } from "@/components/projects/card-dialog";
 import { ProjectDialog } from "@/components/projects/project-dialog";
+import { RepoPanel } from "@/components/projects/repo-status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -419,6 +420,7 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
             )}
           </div>
         </div>
+        <RepoPanel repos={project.repos} />
         {filtering && <p className="text-xs text-muted-foreground">Filtre actif : le déplacement des tâches est désactivé (efface le filtre pour réorganiser).</p>}
       </header>
 

@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api-client";
 import { ago } from "@/lib/format";
+import { STALE_AFTER_DAYS } from "@/lib/repos";
 import { cn } from "@/lib/utils";
 
 interface AlertsData {
@@ -24,17 +25,32 @@ interface AlertsData {
     alertOverdue: boolean;
     alertTaskError: boolean;
     alertVpsOffline: boolean;
+    alertCiFailed: boolean;
+    alertStale: boolean;
+    alertDueSoon: boolean;
+    morningDigest: boolean;
+    digestTime: string;
     quietEnabled: boolean;
     quietStart: string;
     quietEnd: string;
   };
-  gateway: { configured: boolean; provider: "evolution" | "twilio" | "webhook" | null; missing: string[] };
+  gateway: { configured: boolean; provider: "evolution" | "twilio" | "webhook" | "openclaw" | null; missing: string[] };
   effectiveRecipient: string | null;
   log: { id: string; kind: string; text: string; status: "SENT" | "FAILED"; attempts: number; error: string | null; at: string }[];
 }
 
-const PROVIDER_LABEL = { evolution: "Evolution API", twilio: "Twilio", webhook: "Webhook personnalisé" } as const;
-const KIND_LABEL: Record<string, string> = { email: "Email", "card-blocked": "Tâche bloquée", "card-overdue": "Tâche en retard", "task-error": "Échec OpenClaw", "vps-offline": "VPS hors ligne" };
+const PROVIDER_LABEL = { evolution: "Evolution API", twilio: "Twilio", webhook: "Webhook personnalisé", openclaw: "OpenClaw (file d'attente)" } as const;
+const KIND_LABEL: Record<string, string> = {
+  email: "Email",
+  "card-blocked": "Tâche bloquée",
+  "card-overdue": "Tâche en retard",
+  "task-error": "Échec OpenClaw",
+  "vps-offline": "VPS hors ligne",
+  "repo-ci": "CI en échec",
+  "project-stale": "Projet sans activité",
+  "card-due-soon": "Échéance demain",
+  digest: "Résumé du matin",
+};
 
 const ALERTS_KEY = ["alerts"] as const;
 
@@ -45,7 +61,7 @@ export function AlertsView() {
     <div className="mx-auto max-w-3xl space-y-6 p-4 md:p-8">
       <header>
         <h1 className="text-xl font-semibold tracking-tight">Alertes WhatsApp</h1>
-        <p className="text-sm text-muted-foreground">Reçois sur WhatsApp ce qui ne peut pas attendre : emails urgents, tâches bloquées ou en retard, pannes du VPS.</p>
+        <p className="text-sm text-muted-foreground">Reçois sur WhatsApp ce qui ne peut pas attendre : emails urgents, tâches bloquées ou en retard, CI en échec, pannes du VPS — et un résumé de tes projets chaque matin.</p>
       </header>
       {isLoading ? (
         <div className="space-y-3">
@@ -87,8 +103,8 @@ function AlertsForm({ data }: { data: AlertsData }) {
     onSettled: () => qc.invalidateQueries({ queryKey: ALERTS_KEY }),
   });
   const test = useMutation({
-    mutationFn: () => api<{ to: string }>("/api/alerts/test", { method: "POST" }),
-    onSuccess: (r) => toast.success(`Message de test envoyé à ${r.to}`),
+    mutationFn: () => api<{ to: string; queued?: boolean }>("/api/alerts/test", { method: "POST" }),
+    onSuccess: (r) => toast.success(r.queued ? `Message de test mis en file d'attente pour ${r.to} : OpenClaw l'enverra dans un instant.` : `Message de test envoyé à ${r.to}`),
     onError: (err) => toast.error(err.message, { duration: 10_000 }),
     onSettled: () => qc.invalidateQueries({ queryKey: ALERTS_KEY }),
   });
@@ -110,6 +126,7 @@ function AlertsForm({ data }: { data: AlertsData }) {
             {data.gateway.configured ? (
               <p className="text-sm text-muted-foreground">
                 Connectée via <strong className="text-foreground">{data.gateway.provider ? PROVIDER_LABEL[data.gateway.provider] : ""}</strong> (réglée dans le fichier <code className="font-mono">.env</code>).
+                {data.gateway.provider === "openclaw" && " Les messages sont déposés dans une file d'attente : c'est le script d'OpenClaw sur le VPS qui les envoie."}
               </p>
             ) : (
               <div className="text-sm text-muted-foreground">
@@ -178,6 +195,30 @@ function AlertsForm({ data }: { data: AlertsData }) {
           <Rule id="r-overdue" title="Une tâche devient en retard" hint="Le lendemain de son échéance, si elle n'est pas terminée." checked={s.alertOverdue} onChange={(v) => set({ alertOverdue: v })} />
           <Rule id="r-task" title="Une tâche OpenClaw échoue" hint="Quand OpenClaw signale une tâche en erreur." checked={s.alertTaskError} onChange={(v) => set({ alertTaskError: v })} />
           <Rule id="r-vps" title="Le VPS ne donne plus signe de vie" hint="Aucun battement de cœur depuis plus de 5 minutes." checked={s.alertVpsOffline} onChange={(v) => set({ alertVpsOffline: v })} />
+          <Rule id="r-ci" title="La CI d'un dépôt échoue" hint="Projets actifs, d'après les relevés d'OpenClaw : une alerte par échec, avec le commit et le lien de l'exécution." checked={s.alertCiFailed} onChange={(v) => set({ alertCiFailed: v })} />
+          <Rule
+            id="r-stale"
+            title="Un projet n'avance plus"
+            hint={`Aucun commit depuis plus de ${STALE_AFTER_DAYS} jours sur un projet actif (au plus un message par semaine et par projet). Seuls les projets devenus inactifs après l'activation sont signalés.`}
+            checked={s.alertStale}
+            onChange={(v) => set({ alertStale: v })}
+          />
+          <Rule id="r-due" title="Une échéance approche" hint="La veille de l'échéance d'une tâche non terminée." checked={s.alertDueSoon} onChange={(v) => set({ alertDueSoon: v })} />
+          <Rule
+            id="r-digest"
+            title="Résumé du matin"
+            hint="Un message par jour : projets actifs, blocages, CI en échec, retards, projets sans activité. Envoyé même si rien d'urgent ; respecte les heures calmes."
+            checked={s.morningDigest}
+            onChange={(v) => set({ morningDigest: v })}
+          >
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+              <Label htmlFor="r-digest-time" className="text-xs font-normal text-muted-foreground">
+                Envoyé à
+              </Label>
+              <Input id="r-digest-time" type="time" value={s.digestTime} onChange={(e) => e.target.value && set({ digestTime: e.target.value })} className="w-28" />
+              <span className="text-xs text-muted-foreground">(heure du serveur)</span>
+            </div>
+          </Rule>
         </ul>
       </section>
 
@@ -192,7 +233,7 @@ function AlertsForm({ data }: { data: AlertsData }) {
                 Heures calmes
               </Label>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">Pas de message pendant cette plage. Ce qui arrive entre-temps t&apos;est envoyé, regroupé, à la fin de la plage.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Pas de message pendant cette plage. Ce qui arrive entre-temps t&apos;est envoyé, regroupé, à la fin de la plage (le résumé du matin, lui, n&apos;est pas rattrapé le lendemain).</p>
             {s.quietEnabled && (
               <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
                 <Label htmlFor="q-start" className="font-normal">

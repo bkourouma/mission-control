@@ -5,11 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ProjectDialog } from "@/components/projects/project-dialog";
+import { RepoSummary } from "@/components/projects/repo-status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CARD_STATUSES, STATUS_META } from "@/lib/kanban";
 import { useProjects } from "@/lib/kanban-hooks";
 import { ago } from "@/lib/format";
+import { activityOf, STALE_AFTER_DAYS, worstCi } from "@/lib/repos";
 import type { ProjectSummaryDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -63,6 +65,8 @@ function ProjectCard({ p }: { p: ProjectSummaryDto }) {
           ))}
         </ul>
 
+        {p.repos.length > 0 && <RepoSummary projectName={p.name} repos={p.repos} lastCommitAt={p.lastCommitAt} />}
+
         {(p.blockers.length > 0 || p.overdue > 0) && (
           <div className="space-y-1 text-xs text-urgent">
             {p.overdue > 0 && (
@@ -98,6 +102,10 @@ export function ProjectsOverview() {
   const done = (projects ?? []).filter((p) => p.status === "DONE");
   const blockedTotal = active.reduce((n, p) => n + p.blockers.length, 0);
   const lateTotal = active.reduce((n, p) => n + p.overdue, 0);
+  // Les projets en pause sont volontairement au repos : seuls les projets actifs comptent pour le code.
+  const running = active.filter((p) => p.status === "ACTIVE");
+  const ciFailing = running.filter((p) => worstCi(p.repos) === "FAILURE").length;
+  const stale = running.filter((p) => activityOf(p.lastCommitAt) === "stale").length;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-8">
@@ -108,6 +116,13 @@ export function ProjectsOverview() {
             {isLoading ? "Chargement…" : `${active.length} projet${active.length > 1 ? "s" : ""} en cours`}
             {blockedTotal > 0 && <span className="text-urgent"> · {blockedTotal} bloqueur{blockedTotal > 1 ? "s" : ""}</span>}
             {lateTotal > 0 && <span className="text-urgent"> · {lateTotal} tâche{lateTotal > 1 ? "s" : ""} en retard</span>}
+            {ciFailing > 0 && <span className="text-urgent"> · {ciFailing} CI en échec</span>}
+            {stale > 0 && (
+              <span className="text-high">
+                {" "}
+                · {stale} sans commit depuis {STALE_AFTER_DAYS} j
+              </span>
+            )}
           </p>
         </div>
         <Button onClick={() => setCreating(true)}>

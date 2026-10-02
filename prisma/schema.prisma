@@ -185,8 +185,13 @@ model WhatsAppMessage {
   isAlert    Boolean          @default(false) // alerte envoyée par l'assistant vs échange normal
   handled    Boolean          @default(false)
   receivedAt DateTime         @default(now())
+  // File d'envoi OpenClaw (WHATSAPP_PROVIDER=openclaw) : un message OUTBOUND avec handled=false attend d'être envoyé
+  // par le script hôte (GET/POST /api/ingest/outbox). Échecs comptés ; abandon (handled=true) au-delà de 5.
+  attempts   Int              @default(0)
+  lastError  String?
 
   @@index([receivedAt])
+  @@index([direction, handled, receivedAt])
 }
 
 enum ProjectStatus {
@@ -203,8 +208,41 @@ model Project {
   progress    Int           @default(0) // 0-100
   color       String        @default("#22c55e")
   milestones  Milestone[]
+  repos       ProjectRepo[]
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
+}
+
+enum CiStatus {
+  SUCCESS
+  FAILURE
+  PENDING
+  NONE // le dépôt n'a pas de CI
+}
+
+// Dépôt GitHub relié à un projet (un projet peut en avoir plusieurs). La liste est saisie dans l'interface ;
+// l'état (dernier commit, PR, CI) est poussé par OpenClaw via POST /api/ingest/repos et reste vide tant que rien n'est reçu.
+model ProjectRepo {
+  id        String  @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  fullName  String  @unique // « proprietaire/depot » ; un dépôt n'appartient qu'à un seul projet
+
+  // ── État reçu d'OpenClaw (NULL = inconnu) ──
+  defaultBranch     String?
+  lastCommitSha     String?
+  lastCommitMessage String?
+  lastCommitAuthor  String?
+  lastCommitAt      DateTime?
+  commits7d         Int? // commits des 7 derniers jours
+  openPrs           Int?
+  ciStatus          CiStatus?
+  ciUrl             String? // lien vers l'exécution de CI concernée
+  syncedAt          DateTime? // dernier rapport reçu
+
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
 }
 
 enum MilestoneStatus {
@@ -253,6 +291,11 @@ model AlertSettings {
   alertOverdue   Boolean   @default(true) // carte Kanban devenue en retard
   alertTaskError Boolean   @default(true) // tâche OpenClaw en échec
   alertVpsOffline Boolean  @default(true)
+  alertCiFailed  Boolean   @default(true) // CI en échec sur un dépôt d'un projet actif
+  alertStale     Boolean   @default(true) // projet actif sans commit depuis STALE_AFTER_DAYS jours
+  alertDueSoon   Boolean   @default(true) // veille de l'échéance d'une carte non terminée
+  morningDigest  Boolean   @default(true) // résumé du matin (un par jour)
+  digestTime     String    @default("08:00") // HH:MM, heure du serveur
   quietEnabled   Boolean   @default(true)
   quietStart     String    @default("22:00") // HH:MM, heure du serveur
   quietEnd       String    @default("07:00")
@@ -263,7 +306,7 @@ model AlertSettings {
 model AlertLog {
   id        String   @id @default(cuid())
   dedupKey  String   @unique // ex. « email:<id> », « card-blocked:<id>:<motif> »
-  kind      String // email | card-blocked | card-overdue | task-error | vps-offline
+  kind      String // email | card-blocked | card-overdue | task-error | vps-offline | repo-ci | project-stale | card-due-soon | digest
   text      String
   status    String // SENT | FAILED
   attempts  Int      @default(1)

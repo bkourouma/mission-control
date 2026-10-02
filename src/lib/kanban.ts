@@ -7,6 +7,9 @@ import type { CardDto, CardStatus } from "@/lib/types";
 
 export const CARD_STATUSES: CardStatus[] = ["TODO", "DOING", "BLOCKED", "DONE"];
 
+/** Palette des projets : sélecteur de couleur de l'interface et couleurs attribuées par les scripts d'import. */
+export const PROJECT_COLORS = ["#6366f1", "#22c55e", "#f59e0b", "#ec4899", "#06b6d4", "#a855f7", "#ef4444", "#84cc16"];
+
 export const STATUS_META: Record<CardStatus, { label: string; hint: string; dot: string; ring: string }> = {
   TODO: { label: "À faire", hint: "Pas encore commencé", dot: "bg-muted-foreground", ring: "ring-border" },
   DOING: { label: "En cours", hint: "On y travaille", dot: "bg-info", ring: "ring-info/30" },

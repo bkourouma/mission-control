@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildGatewayRequest, normalizeRecipient, readGatewayConfig, sendWhatsApp, WhatsAppError, type GatewayConfig } from "@/lib/alerts/whatsapp";
+import { buildGatewayRequest, normalizeRecipient, readGatewayConfig, sendWhatsApp, WhatsAppError, type HttpGatewayConfig } from "@/lib/alerts/whatsapp";
 
 describe("normalizeRecipient", () => {
   it("accepte les écritures usuelles", () => {
@@ -19,6 +19,14 @@ describe("readGatewayConfig", () => {
     expect(readGatewayConfig(env({})).status).toMatchObject({ configured: false, provider: null });
     expect(readGatewayConfig(env({ WHATSAPP_PROVIDER: "evolution", WHATSAPP_URL: "https://evo" })).status.missing).toEqual(["WHATSAPP_TOKEN", "WHATSAPP_INSTANCE"]);
     expect(readGatewayConfig(env({ WHATSAPP_PROVIDER: "twilio" })).status.missing).toEqual(["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM"]);
+  });
+  it("openclaw : aucune URL ni jeton requis, toujours configuré", () => {
+    const { config, status } = readGatewayConfig(env({ WHATSAPP_PROVIDER: "openclaw" }));
+    expect(config).toEqual({ provider: "openclaw" });
+    expect(status).toEqual({ configured: true, provider: "openclaw", missing: [] });
+  });
+  it("la liste des fournisseurs possibles cite openclaw quand rien n'est réglé", () => {
+    expect(readGatewayConfig(env({})).status.missing[0]).toContain("openclaw");
   });
   it("renvoie la configuration quand tout est présent (slash final retiré)", () => {
     const { config, status } = readGatewayConfig(env({ WHATSAPP_PROVIDER: "evolution", WHATSAPP_URL: "https://evo.exemple.com/", WHATSAPP_TOKEN: "k", WHATSAPP_INSTANCE: "main" }));
@@ -75,7 +83,7 @@ describe("sendWhatsApp (contre un vrai serveur HTTP local)", () => {
   });
   afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
-  const evo = (): GatewayConfig => ({ provider: "evolution", url: base, apiKey: "K", instance: "main" });
+  const evo = (): HttpGatewayConfig => ({ provider: "evolution", url: base, apiKey: "K", instance: "main" });
 
   it("envoie réellement la requête attendue", async () => {
     respond = { status: 201, body: "{}" };
@@ -94,6 +102,12 @@ describe("sendWhatsApp (contre un vrai serveur HTTP local)", () => {
     await expect(sendWhatsApp("+224620000000", "x", evo())).rejects.toThrow(/introuvable \(404\)/);
     respond = { status: 500, body: "boom interne" };
     await expect(sendWhatsApp("+224620000000", "x", evo())).rejects.toThrow(/répondu 500 : boom interne/);
+  });
+
+  it("openclaw : n'appelle aucun serveur (file d'attente) et refuse un numéro invalide avant d'enfiler", async () => {
+    seen.length = 0;
+    await expect(sendWhatsApp("pas un numéro", "x", { provider: "openclaw" })).rejects.toThrow(/Numéro de destinataire invalide/);
+    expect(seen).toHaveLength(0);
   });
 
   it("passerelle injoignable, numéro invalide, pas de configuration", async () => {

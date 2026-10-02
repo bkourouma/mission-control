@@ -1,0 +1,64 @@
+# CI/CD : à chaque push sur master → contrôles (lint, types, tests) → déploiement sur le VPS.
+# Le déploiement réutilise deploy/deploy.sh (idempotent : ne touche ni .env, ni données, ni autres conteneurs).
+# Secrets du dépôt : VPS_SSH_KEY (clé dédiée au CI), VPS_KNOWN_HOSTS (empreinte du serveur), VPS_HOST, VPS_USER.
+name: CI/CD
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch: # bouton « Run workflow » : redéployer sans nouveau commit
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+
+  deploy:
+    needs: checks
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Un seul déploiement à la fois ; un nouveau push attend la fin du précédent (jamais d'interruption en plein déploiement).
+    concurrency:
+      group: deploy-vps
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Préparer l'accès SSH au VPS
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONF
+          Host vps
+            HostName $VPS_HOST
+            User $VPS_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          CONF
+      - name: Déployer
+        env:
+          MC_HOST: vps
+        run: bash deploy/deploy.sh
+      - name: Vérifier que le conteneur est sain
+        run: ssh -o BatchMode=yes vps "docker inspect --format '{{.State.Health.Status}}' mission-control | grep -qx healthy"

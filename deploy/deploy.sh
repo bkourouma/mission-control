@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 echo "→ [1/4] Envoi du code vers $HOST:$DIR"
 # On repart d'un dossier source propre (sans toucher à .env, aux logs ni aux données, qui vivent dans un volume Docker).
 "${SSH[@]}" "mkdir -p '$DIR/logs' && cd '$DIR' && rm -rf src scripts prisma deploy public docs"
-tar --exclude=./node_modules --exclude=./.next --exclude=./data --exclude=./.git --exclude=./.claude \
+tar --exclude=./node_modules --exclude=./.next --exclude=./data --exclude=./.git --exclude=./.claude --exclude=./.github \
     --exclude='./.env*' --exclude=./src/generated --exclude=./tsconfig.tsbuildinfo -cf - . \
   | "${SSH[@]}" "tar -xf - -C '$DIR'"
 
@@ -35,8 +35,34 @@ ensure WHATSAPP_PROVIDER "openclaw"
 ensure SYNC_INTERVAL_SECONDS "60"
 chmod 600 .env
 
+# Umami (statistiques de visites) : ses secrets vivent dans .env.umami, générés une seule fois.
+if [ ! -f .env.umami ]; then
+  dbpw="$(openssl rand -hex 24)"
+  cat > .env.umami <<UMAMI_ENV
+POSTGRES_USER=umami
+POSTGRES_DB=umami
+POSTGRES_PASSWORD=$dbpw
+DATABASE_URL=postgresql://umami:$dbpw@umami-db:5432/umami
+APP_SECRET=$(openssl rand -hex 32)
+TWO_FACTOR_ENCRYPTION_KEY=$(openssl rand -hex 32)
+UMAMI_ENV
+fi
+chmod 600 .env.umami
+# Umami est un « plus » : s'il ne démarre pas, on prévient mais on déploie quand même le dashboard.
+# Images publiques : on les télécharge SANS les identifiants ghcr.io enregistrés sur le serveur (un jeton périmé suffit à faire
+# répondre « denied » pour une image qui n'en demande aucun). On ne touche pas à ces identifiants : d'autres services peuvent s'en servir.
+for img in ghcr.io/umami-software/umami:3.4.0; do
+  docker image inspect "$img" >/dev/null 2>&1 || DOCKER_CONFIG="$(mktemp -d)" docker pull "$img" 2>&1 | tail -n 2 || true
+done
+if docker compose up -d umami umami-db 2>&1 | tail -n 5 && ./deploy/umami-bootstrap.sh .env; then
+  :
+else
+  echo "   ⚠ Umami n'a pas pu être mis en route (voir ci-dessus) : le dashboard est déployé, la page « Sites » restera vide. docker logs umami" >&2
+fi
+
 docker compose build 2>&1 | tail -n 25
-docker compose up -d
+# Seulement le dashboard : l'état d'Umami (traité plus haut, avec avertissement) ne doit jamais bloquer son déploiement.
+docker compose up -d app
 for i in $(seq 1 60); do
   s=$(docker inspect --format '{{.State.Health.Status}}' mission-control 2>/dev/null || echo absent)
   [ "$s" = healthy ] && { echo "   conteneur en bonne santé"; exit 0; }
@@ -73,3 +99,4 @@ echo "✓ Déployé. Accès depuis ton PC :"
 echo "    ssh -N -L 3200:127.0.0.1:3200 $HOST      puis      http://localhost:3200"
 echo "  Mot de passe du dashboard :  ssh $HOST \"grep DASHBOARD_PASSWORD $DIR/.env\""
 echo "  ⚠ Sauvegarde ENCRYPTION_KEY (dans $DIR/.env) ailleurs que sur ce serveur."
+echo "  Statistiques de visites : Umami écoute sur 127.0.0.1:3300 (tunnel SSH ou nginx + HTTPS) — voir docs/ANALYTICS.md."

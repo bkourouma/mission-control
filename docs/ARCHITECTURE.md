@@ -158,6 +158,10 @@ Navigateur ── POST /api/runs/:id/stop ──────► arrêt (immédia
 
 **États** : QUEUED → RUNNING → SUCCESS | FAILED | STOPPED. Un état final ne change plus. Arrêt demandé + échec rapporté = STOPPED. Tests : `claude-run-events.test.ts` (pur) et `claude-runs.integration.test.ts` (vraie base SQLite temporaire : prise atomique, un run par dépôt, arrêt, états finaux).
 
+## Sessions Claude (PC et cloud)
+
+Page `/sessions` : les sessions Claude ouvertes **sur le PC** (suivi en direct) et celles **du web** (déduites de GitHub). Deux tables (`ClaudeSession`, `ClaudeSessionEvent`), une colonne `source` (`LOCAL` | `CLOUD`). Le dashboard ne lit jamais les fichiers du PC : un **agent** (`scripts/sync-claude-sessions.mjs`) lit `~/.claude/sessions` et les transcripts, réduit chaque ligne **sur le PC** (messages et titres d'outils ; jamais le contenu des fichiers ni la sortie des commandes ; secrets masqués) et pousse vers `POST /api/ingest/sessions`. La reprise est exacte : le serveur garde l'octet atteint par transcript (`cursor`) et refuse tout envoi qui n'en part pas. L'état « Travaille / Ouverte / Fermée » se déduit côté serveur (`claude-session-state.ts`) ; sans rapport de l'agent depuis 90 s, il devient « État inconnu ». Les sessions web viennent du relevé GitHub existant (champ `claudeSessions` de `POST /api/ingest/repos`) : branches `claude/*` et PR portant un lien `claude.ai/code/session_…`. Détail, installation de l'agent et garanties : [SESSIONS.md](SESSIONS.md).
+
 ## Statistiques de visites
 
 La page **Sites** n'a **aucune table** dans SQLite : Umami (conteneur à côté du dashboard, base PostgreSQL à part) est la source de vérité, et le dashboard ne fait que lire.

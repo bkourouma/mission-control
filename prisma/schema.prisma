@@ -210,6 +210,7 @@ model Project {
   milestones  Milestone[]
   repos       ProjectRepo[]
   runs        ClaudeRun[]
+  sessions    ClaudeSession[]
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 }
@@ -333,6 +334,71 @@ model ClaudeRunEvent {
   createdAt DateTime  @default(now())
 
   @@unique([runId, seq])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Sessions Claude : celles qui tournent sur le PC (LOCAL, lues par l'agent scripts/sync-claude-sessions.mjs)
+// et celles de claude.ai/code (CLOUD, déduites de GitHub : branches claude/* et PR portant un lien de session)
+// ─────────────────────────────────────────────────────────────
+
+enum SessionSource {
+  LOCAL
+  CLOUD
+}
+
+model ClaudeSession {
+  id         String        @id @default(cuid())
+  source     SessionSource
+  externalId String // LOCAL : identifiant de session de Claude Code — CLOUD : « depot#branche » (en minuscules)
+  projectId  String?
+  project    Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  repo       String? // « proprietaire/depot » quand on le connaît
+  title      String
+  branch     String?
+
+  // ── LOCAL ──
+  cwd        String? // dossier de travail sur le PC
+  host       String? // nom de la machine
+  entrypoint String? // claude-desktop, cli…
+  model      String?
+  live       Boolean   @default(false) // le processus Claude tourne encore
+  cursor     Int       @default(0) // octets du transcript déjà lus par l'agent (reprise sans doublon)
+  eventCount Int       @default(0) // = numéro du dernier événement (seq)
+  lastText   String? // dernier message de Claude (aperçu dans la liste)
+  startedAt  DateTime?
+  lastSeenAt DateTime? // dernier rapport de l'agent (sans lui, l'état « en cours » ne veut plus rien dire)
+
+  // ── CLOUD ──
+  prNumber   Int?
+  prState    String? // OPEN | MERGED | CLOSED (NULL = branche sans PR)
+  prUrl      String?
+  sessionUrl String? // https://claude.ai/code/session_…
+
+  lastActivityAt DateTime?
+  events         ClaudeSessionEvent[]
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@unique([source, externalId])
+  @@index([source, lastActivityAt])
+  @@index([projectId])
+}
+
+// Un événement du transcript d'une session locale, déjà réduit par l'agent (le contenu brut des fichiers lus ne quitte pas le PC).
+model ClaudeSessionEvent {
+  id        String        @id @default(cuid())
+  sessionId String
+  session   ClaudeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  seq       Int
+  kind      String // init | prompt | text | tool_use | tool_result
+  tool      String?
+  toolUseId String?
+  title     String
+  detail    String?
+  isError   Boolean       @default(false)
+  at        DateTime
+
+  @@unique([sessionId, seq])
 }
 
 // ─────────────────────────────────────────────────────────────

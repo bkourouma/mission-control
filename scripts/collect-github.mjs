@@ -111,10 +111,54 @@ export function parseRecentPages(stdout) {
 }
 
 /** Assemble l'entrée du rapport. `ci` : valeur de mapCi() ; `undefined` → champ omis (inchangé). */
-export function buildRepoReport({ fullName, defaultBranch, lastCommit, commits7d, openPrs, ci }) {
+export function buildRepoReport({ fullName, defaultBranch, lastCommit, commits7d, openPrs, ci, claudeSessions }) {
   const report = { fullName, defaultBranch, lastCommit, commits7d, openPrs };
+  if (claudeSessions?.length) report.claudeSessions = claudeSessions;
   if (ci !== undefined) report.ci = ci.url ? { status: ci.status, url: ci.url } : { status: ci.status };
   return report;
+}
+
+// ── Sessions claude.ai/code ──
+// Une session web finit toujours sur une branche `claude/…` et une PR dont le corps porte un lien « claude.ai/code/session_… ».
+// (Miroir de src/lib/claude-session-state.ts.) Les branches du relais du VPS (`claude/issue-N`) sont suivies comme des runs.
+const SESSION_URL_RE = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+/;
+const CLOUD_WINDOW_MS = 14 * 24 * 3600 * 1000;
+export const isRelayBranch = (branch) => /^claude\/issue-\d+$/.test(branch);
+
+/**
+ * PR (API « pulls ») + branches `claude/*` (nom + date du dernier commit) → sessions à rapporter, plus récentes d'abord.
+ * Une PR compte si elle porte un lien de session ou vient d'une branche `claude/*` ; une branche sans PR compte si elle a bougé
+ * dans les 14 derniers jours. Au plus 60 entrées (limite du schéma côté dashboard).
+ */
+export function mapClaudeSessions({ prs = [], branches = [], now = Date.now() }) {
+  const out = new Map();
+  const fresh = (iso) => {
+    const t = Date.parse(iso ?? "");
+    return Number.isFinite(t) && now - t < CLOUD_WINDOW_MS;
+  };
+  const httpUrl = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : null);
+  for (const pr of prs) {
+    const ref = pr?.head?.ref;
+    if (typeof ref !== "string" || !ref || isRelayBranch(ref) || !fresh(pr.updated_at)) continue;
+    const sessionUrl = SESSION_URL_RE.exec(String(pr.body ?? ""))?.[0] ?? null;
+    if (!sessionUrl && !ref.startsWith("claude/")) continue;
+    if (out.has(ref)) continue; // la liste est triée : la plus récente d'abord
+    out.set(ref, {
+      branch: ref,
+      title: String(pr.title ?? ref).trim().slice(0, 300) || ref,
+      prNumber: Number.isInteger(pr.number) ? pr.number : null,
+      prState: pr.merged_at ? "MERGED" : pr.state === "open" ? "OPEN" : "CLOSED",
+      prUrl: httpUrl(pr.html_url),
+      sessionUrl,
+      updatedAt: new Date(pr.updated_at).toISOString(),
+    });
+  }
+  for (const b of branches) {
+    const name = b?.name;
+    if (typeof name !== "string" || !name.startsWith("claude/") || isRelayBranch(name) || out.has(name) || !fresh(b.committedDate)) continue;
+    out.set(name, { branch: name, title: name, prNumber: null, prState: null, prUrl: null, sessionUrl: null, updatedAt: new Date(b.committedDate).toISOString() });
+  }
+  return [...out.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 60);
 }
 
 /** Le dépôt est vide (GitHub répond 409 « Git Repository is empty »). */
@@ -191,7 +235,30 @@ export async function collectRepo(fullName, gh) {
     ci = undefined;
   }
 
-  return buildRepoReport({ fullName, defaultBranch, lastCommit: mapCommit(lastRaw), commits7d, openPrs, ci });
+  // Sessions claude.ai/code : un plus, comme la CI (si l'API ne répond pas, on n'envoie rien plutôt que d'abandonner le dépôt).
+  let claudeSessions;
+  try {
+    claudeSessions = await collectClaudeSessions(fullName, gh);
+  } catch {
+    claudeSessions = undefined;
+  }
+
+  return buildRepoReport({ fullName, defaultBranch, lastCommit: mapCommit(lastRaw), commits7d, openPrs, ci, claudeSessions });
+}
+
+/** PR récentes + branches `claude/*` d'un dépôt (3 appels gh au plus). */
+export async function collectClaudeSessions(fullName, gh) {
+  const [owner, name] = fullName.split("/");
+  const prs = JSON.parse(await gh(["api", `repos/${fullName}/pulls?state=all&sort=updated&direction=desc&per_page=30`]));
+  let branches = [];
+  try {
+    const query = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){refs(refPrefix:\"refs/heads/claude/\",first:50){nodes{name target{... on Commit{committedDate}}}}}}";
+    const data = JSON.parse(await gh(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`]));
+    branches = (data?.data?.repository?.refs?.nodes ?? []).map((n) => ({ name: `claude/${n.name}`, committedDate: n.target?.committedDate }));
+  } catch {
+    /* les branches seules sont un plus : les PR suffisent à voir l'essentiel */
+  }
+  return mapClaudeSessions({ prs: Array.isArray(prs) ? prs : [], branches });
 }
 
 async function dashboardFetch(base, token, method, body) {
@@ -266,7 +333,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, lo
       const r = await collectRepo(name, gh);
       reports.push(r);
       const sha = r.lastCommit ? r.lastCommit.sha : "aucun commit";
-      log(`${name} : ok (${r.defaultBranch}, ${sha}, ${r.commits7d} commits/7 j, ${r.openPrs} PR, CI ${r.ci ? r.ci.status : "inchangée"})`);
+      log(`${name} : ok (${r.defaultBranch}, ${sha}, ${r.commits7d} commits/7 j, ${r.openPrs} PR, CI ${r.ci ? r.ci.status : "inchangée"}, ${r.claudeSessions?.length ?? 0} session(s) Claude)`);
     } catch (e) {
       skipped++;
       log(`${name} : ignoré (${redact(e.message)})`);

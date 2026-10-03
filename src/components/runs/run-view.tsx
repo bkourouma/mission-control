@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowLeft, CircleAlert, CircleCheck, CircleX, ExternalLink, FileText, Flag, GitBranch, GitPullRequest, Globe, Loader2, Pencil, Search, Sparkles, SquareTerminal, Wrench } from "lucide-react";
+import { ArrowDown, ArrowLeft, CircleAlert, CircleCheck, CircleX, ExternalLink, FileText, Flag, GitBranch, GitPullRequest, Globe, Loader2, Pencil, Search, Sparkles, SquareTerminal, User, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -66,8 +66,16 @@ function ToolRow({ item, live }: { item: TimelineItem; live: boolean }) {
   );
 }
 
-function TimelineRow({ item, live }: { item: TimelineItem; live: boolean }) {
+/** Une ligne du déroulé (partagée avec la page d'une session Claude du PC). */
+export function TimelineRow({ item, live }: { item: TimelineItem; live: boolean }) {
   switch (item.kind) {
+    case "prompt":
+      return (
+        <div className="flex gap-2.5 rounded-lg bg-muted/60 px-3 py-2">
+          <User className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <p className="min-w-0 text-sm leading-relaxed break-words whitespace-pre-wrap">{item.detail ?? item.title}</p>
+        </div>
+      );
     case "text":
       return (
         <div className="flex gap-2.5">

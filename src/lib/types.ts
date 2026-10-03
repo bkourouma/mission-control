@@ -183,7 +183,7 @@ export interface RunDto {
 
 export interface RunEventDto {
   seq: number;
-  kind: "init" | "text" | "tool_use" | "tool_result" | "result" | "log" | "status";
+  kind: "init" | "prompt" | "text" | "tool_use" | "tool_result" | "result" | "log" | "status";
   tool: string | null;
   toolUseId: string | null;
   title: string;
@@ -195,5 +195,50 @@ export interface RunEventDto {
 /** Un run et les événements qui suivent `after` (le navigateur ne relit jamais l'historique). */
 export interface RunDetailDto {
   run: RunDto;
+  events: RunEventDto[];
+}
+
+// ── Sessions Claude (PC et cloud) ──
+
+export type SessionSourceDto = "LOCAL" | "CLOUD";
+
+export interface SessionDto {
+  id: string;
+  source: SessionSourceDto;
+  projectId: string | null;
+  projectName: string | null;
+  /** « proprietaire/depot » quand on le connaît */
+  repo: string | null;
+  title: string;
+  branch: string | null;
+  lastActivityAt: string | null;
+  // ── LOCAL ──
+  /** Déduit des rapports de l'agent du PC (voir claude-session-state.ts). */
+  localState: "WORKING" | "IDLE" | "ENDED" | "OFFLINE" | null;
+  cwd: string | null;
+  host: string | null;
+  entrypoint: string | null;
+  model: string | null;
+  eventCount: number;
+  lastText: string | null;
+  startedAt: string | null;
+  lastSeenAt: string | null;
+  // ── CLOUD ──
+  cloudState: "RECENT" | "OPEN_PR" | "MERGED" | "CLOSED" | "BRANCH" | null;
+  prNumber: number | null;
+  prUrl: string | null;
+  sessionUrl: string | null;
+}
+
+export interface SessionsListDto {
+  local: SessionDto[];
+  cloud: SessionDto[];
+  /** Dernier rapport reçu de l'agent du PC, tous projets confondus (null = jamais). */
+  agentLastSeenAt: string | null;
+}
+
+/** Une session et les événements qui suivent `after` (même principe que les runs). */
+export interface SessionDetailDto {
+  session: SessionDto;
   events: RunEventDto[];
 }

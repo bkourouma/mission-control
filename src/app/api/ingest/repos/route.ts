@@ -1,4 +1,5 @@
 import { requireIngestToken } from "@/lib/auth";
+import { recordCloudSessions } from "@/lib/claude-sessions";
 import { prisma } from "@/lib/db";
 import { apiHandler, readJson } from "@/lib/http";
 import { matchReported } from "@/lib/repos";
@@ -17,6 +18,9 @@ export const dynamic = "force-dynamic";
  *                    "commits7d":12,"openPrs":2,"ci":{"status":"SUCCESS","url":"https://github.com/…/actions/runs/1"}}]}
  *         Champ absent = inchangé ; null = inconnu. Un dépôt qui n'est relié à aucun projet est ignoré
  *         et listé dans `unmatched` (jamais créé automatiquement).
+ *         Facultatif, par dépôt : `claudeSessions` = les sessions claude.ai/code repérées (branches `claude/*`, PR portant un
+ *         lien de session) : [{"branch":"claude/x-ab12","title":"…","prNumber":7,"prState":"OPEN","prUrl":"https://…",
+ *         "sessionUrl":"https://claude.ai/code/session_…","updatedAt":"2026-10-03T08:00:00Z"}]
  */
 export const GET = apiHandler(async (req: Request) => {
   requireIngestToken(req);
@@ -28,7 +32,7 @@ export const POST = apiHandler(async (req: Request) => {
   requireIngestToken(req);
   const { repos: reports } = repoIngestSchema.parse(await readJson(req));
 
-  const tracked = await prisma.projectRepo.findMany({ select: { id: true, fullName: true } });
+  const tracked = await prisma.projectRepo.findMany({ select: { id: true, fullName: true, projectId: true } });
   const { matched, unmatched } = matchReported(tracked, reports);
 
   const now = new Date();
@@ -55,5 +59,10 @@ export const POST = apiHandler(async (req: Request) => {
       }),
     ),
   );
+
+  // Sessions claude.ai/code repérées sur GitHub (branches claude/*, PR avec lien de session).
+  for (const { repo, report } of matched) {
+    if (report.claudeSessions?.length) await recordCloudSessions({ fullName: repo.fullName, projectId: repo.projectId }, report.claudeSessions);
+  }
   return Response.json({ ok: true, updated: matched.length, unmatched });
 });

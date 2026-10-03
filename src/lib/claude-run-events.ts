@@ -7,7 +7,7 @@ import { shortRepoName } from "@/lib/repos";
  */
 
 export type RunStatus = "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "STOPPED";
-export type RunEventKind = "init" | "text" | "tool_use" | "tool_result" | "result" | "log" | "status";
+export type RunEventKind = "init" | "prompt" | "text" | "tool_use" | "tool_result" | "result" | "log" | "status";
 
 export interface EventRow {
   kind: RunEventKind;

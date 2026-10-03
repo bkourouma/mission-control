@@ -185,6 +185,24 @@ export const repoIngestSchema = z.object({
             url: z.string().max(500).regex(/^https?:\/\//i, "Adresse http(s) attendue").nullish(),
           })
           .nullish(),
+        /**
+         * Sessions claude.ai/code repérées sur GitHub (branches `claude/*`, PR portant un lien de session).
+         * La liste est celle de l'instant : absente = on ne touche à rien.
+         */
+        claudeSessions: z
+          .array(
+            z.object({
+              branch: z.string().min(1).max(200),
+              title: z.string().trim().max(300),
+              prNumber: z.number().int().min(1).nullish(),
+              prState: z.enum(["OPEN", "MERGED", "CLOSED"]).nullish(),
+              prUrl: z.string().max(500).regex(/^https?:\/\//i, "Adresse http(s) attendue").nullish(),
+              sessionUrl: z.string().max(500).regex(/^https:\/\/claude\.ai\//i, "Adresse claude.ai attendue").nullish(),
+              updatedAt: z.coerce.date({ error: "Date d'activité invalide (format ISO 8601 attendu)" }),
+            }),
+          )
+          .max(60)
+          .optional(),
       }),
     )
     .min(1, "Aucun dépôt dans le rapport")
@@ -289,3 +307,49 @@ export const runReportSchema = z.object({
   error: z.string().max(2000).nullish(),
 });
 export type RunReport = z.infer<typeof runReportSchema>;
+
+// ── Sessions Claude du PC (POST /api/ingest/sessions) ──
+
+/** Un événement DÉJÀ réduit par l'agent du PC : jamais le contenu brut d'un fichier lu. */
+const sessionEventSchema = z.object({
+  kind: z.enum(["init", "prompt", "text", "tool_use", "tool_result"]),
+  tool: z.string().max(80).nullish(),
+  toolUseId: z.string().max(200).nullish(),
+  title: z.string().max(400),
+  detail: z.string().max(8000).nullish(),
+  isError: z.boolean().default(false),
+  at: z.coerce.date().optional(),
+});
+export type SessionEventIn = z.infer<typeof sessionEventSchema>;
+
+const sessionIdSchema = z.string().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/, "Identifiant de session invalide");
+
+export const sessionReportSchema = z.object({
+  host: z.string().trim().max(100).nullish(),
+  sessions: z
+    .array(
+      z.object({
+        sessionId: sessionIdSchema,
+        cwd: z.string().max(500).nullish(),
+        /** Dépôt déduit du `git remote` du dossier ; absent → rapproché par le nom du dossier. */
+        repo: z.string().max(200).nullish(),
+        title: z.string().trim().max(200).nullish(),
+        branch: z.string().max(200).nullish(),
+        entrypoint: z.string().max(60).nullish(),
+        model: z.string().max(100).nullish(),
+        live: z.boolean(),
+        startedAt: z.coerce.date().nullish(),
+        lastActivityAt: z.coerce.date().nullish(),
+        /** Octet du transcript d'où partent les `events` ; si le serveur en est ailleurs, l'envoi est ignoré (pas de doublon). */
+        fromCursor: z.number().int().min(0).max(2_000_000_000).optional(),
+        /** Octet du transcript atteint après les `events`. */
+        cursor: z.number().int().min(0).max(2_000_000_000).optional(),
+        /** Le transcript a été réécrit : on repart de zéro. */
+        reset: z.boolean().optional(),
+        events: z.array(sessionEventSchema).max(200, "200 événements au maximum par session et par envoi").default([]),
+      }),
+    )
+    .min(1, "Aucune session dans le rapport")
+    .max(40, "40 sessions au maximum par rapport"),
+});
+export type SessionReport = z.infer<typeof sessionReportSchema>;

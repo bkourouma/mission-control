@@ -209,6 +209,7 @@ model Project {
   color       String        @default("#22c55e")
   milestones  Milestone[]
   repos       ProjectRepo[]
+  runs        ClaudeRun[]
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 }
@@ -272,6 +273,66 @@ model Milestone {
 
   @@index([projectId, status, position])
   @@index([emailId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Claude sur les dépôts : un « run » = une demande confiée à Claude (issue GitHub → branche → PR)
+// ─────────────────────────────────────────────────────────────
+
+enum RunStatus {
+  QUEUED // en attente : le relais du VPS ne l'a pas encore pris
+  RUNNING
+  SUCCESS // terminé sans erreur (une PR est ouverte si Claude a modifié du code)
+  FAILED
+  STOPPED // arrêté depuis le dashboard
+}
+
+// Le dashboard dépose la demande ; le relais du VPS (OpenClaw) la prend, lance Claude Code, puis renvoie chaque événement.
+model ClaudeRun {
+  id        String      @id @default(cuid())
+  projectId String
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  repo      String // « proprietaire/depot »
+  title     String // titre de l'issue (créée par le relais si issueNumber est vide)
+  body      String? // description / consigne
+  issueNumber Int?
+  issueUrl    String?
+  status      RunStatus @default(QUEUED)
+  stopRequested Boolean @default(false) // le relais l'apprend à chaque envoi d'événements et tue Claude
+  branch      String?
+  prUrl       String?
+  summary     String? // dernier message de Claude (résultat final)
+  error       String?
+  costUsd     Float?
+  turns       Int?
+  model       String?
+  eventCount  Int       @default(0) // = numéro du dernier événement (seq)
+  events      ClaudeRunEvent[]
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([projectId, createdAt])
+  @@index([status, createdAt])
+}
+
+// Un événement du flux de Claude Code (stream-json), normalisé. `seq` croît de 1 en 1 dans un run : le navigateur
+// demande « tout ce qui suit seq N » et n'a jamais à relire l'historique.
+model ClaudeRunEvent {
+  id        String    @id @default(cuid())
+  runId     String
+  run       ClaudeRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  seq       Int
+  kind      String // init | text | tool_use | tool_result | result | log | status
+  tool      String? // nom de l'outil (Read, Edit, Bash…)
+  toolUseId String? // relie un tool_result à son tool_use
+  title     String // une ligne lisible : « Edit src/app.ts », « bash: npm test »…
+  detail    String? // texte complet borné : message de Claude, entrée de l'outil, sortie…
+  isError   Boolean   @default(false)
+  createdAt DateTime  @default(now())
+
+  @@unique([runId, seq])
 }
 
 // ─────────────────────────────────────────────────────────────

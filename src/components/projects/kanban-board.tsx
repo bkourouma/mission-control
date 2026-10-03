@@ -28,6 +28,7 @@ import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PriorityBadge } from "@/components/email/priority-badge";
 import { CardDialog } from "@/components/projects/card-dialog";
+import { ClaudePanel } from "@/components/projects/claude-panel";
 import { ProjectDialog } from "@/components/projects/project-dialog";
 import { RepoPanel } from "@/components/projects/repo-status";
 import { Button } from "@/components/ui/button";
@@ -421,6 +422,7 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
           </div>
         </div>
         <RepoPanel repos={project.repos} />
+        <ClaudePanel project={project} />
         {filtering && <p className="text-xs text-muted-foreground">Filtre actif : le déplacement des tâches est désactivé (efface le filtre pour réorganiser).</p>}
       </header>
 

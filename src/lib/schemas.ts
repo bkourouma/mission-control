@@ -260,3 +260,32 @@ export const outboxAckSchema = z.discriminatedUnion("ok", [
   }),
 ]);
 export type OutboxAck = z.infer<typeof outboxAckSchema>;
+
+// ── Claude sur les dépôts (runs) ──
+
+/** Création d'un run depuis le dashboard : une issue existante (numéro) OU une nouvelle issue (titre) — le relais la crée avec `gh`. */
+export const runCreateSchema = z
+  .object({
+    repo: repoName,
+    issueNumber: z.coerce.number().int().min(1).max(10_000_000).optional(),
+    title: z.string().trim().max(200).optional(),
+    body: z.string().trim().max(10_000).optional(),
+  })
+  .refine((v) => v.issueNumber !== undefined || !!v.title, { error: "Indique le numéro d'une issue existante, ou le titre d'une nouvelle issue.", path: ["title"] });
+export type RunCreate = z.infer<typeof runCreateSchema>;
+
+const httpUrl = z.string().max(500).regex(/^https?:\/\//i, "Adresse http(s) attendue");
+
+/** Rapport du relais sur un run (POST /api/ingest/runs/:id) : événements bruts du flux + statut et informations de suivi. */
+export const runReportSchema = z.object({
+  events: z.array(z.unknown()).max(200, "200 événements au maximum par envoi").default([]),
+  status: z.enum(["RUNNING", "SUCCESS", "FAILED", "STOPPED"]).optional(),
+  /** Titre réel de l'issue (la demande n'avait que « Issue n°12 »). */
+  title: z.string().trim().min(1).max(200).optional(),
+  issueNumber: z.number().int().min(1).nullish(),
+  issueUrl: httpUrl.nullish(),
+  branch: z.string().max(200).nullish(),
+  prUrl: httpUrl.nullish(),
+  error: z.string().max(2000).nullish(),
+});
+export type RunReport = z.infer<typeof runReportSchema>;

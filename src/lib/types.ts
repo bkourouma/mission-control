@@ -151,3 +151,49 @@ export interface ProjectSummaryDto {
 export interface ProjectDetailDto extends ProjectSummaryDto {
   cards: CardDto[];
 }
+
+// ── Claude sur les dépôts (runs) ──
+
+export type RunStatusDto = "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "STOPPED";
+
+export interface RunDto {
+  id: string;
+  projectId: string;
+  projectName: string;
+  /** « proprietaire/depot » */
+  repo: string;
+  title: string;
+  body: string | null;
+  issueNumber: number | null;
+  issueUrl: string | null;
+  status: RunStatusDto;
+  stopRequested: boolean;
+  branch: string | null;
+  prUrl: string | null;
+  summary: string | null;
+  error: string | null;
+  costUsd: number | null;
+  turns: number | null;
+  model: string | null;
+  eventCount: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
+export interface RunEventDto {
+  seq: number;
+  kind: "init" | "text" | "tool_use" | "tool_result" | "result" | "log" | "status";
+  tool: string | null;
+  toolUseId: string | null;
+  title: string;
+  detail: string | null;
+  isError: boolean;
+  at: string;
+}
+
+/** Un run et les événements qui suivent `after` (le navigateur ne relit jamais l'historique). */
+export interface RunDetailDto {
+  run: RunDto;
+  events: RunEventDto[];
+}

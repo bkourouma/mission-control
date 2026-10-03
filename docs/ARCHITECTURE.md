@@ -95,6 +95,7 @@ src/
 | `SystemHeartbeat` | Santé du VPS | Dernier battement > 5 min ⇒ « Hors ligne » (7 jours conservés) |
 | `WhatsAppMessage` | Alertes et échanges | `isAlert`, `direction`, `externalId` unique (anti-doublon) |
 | `Project` · `Milestone` | Suivi de projets | Progression, jalons (TODO/DOING/BLOCKED/DONE) + bloqueur |
+| `ClaudeRun` · `ClaudeRunEvent` | Demande confiée à Claude et son journal | `status` QUEUED/RUNNING/SUCCESS/FAILED/STOPPED · `issueNumber`, `branch`, `prUrl`, `costUsd`, `turns` · `stopRequested` · événements numérotés (`seq`, unique par run) : voir [Claude sur les dépôts](#claude-sur-les-dépôts) |
 | `ProjectRepo` | Dépôt GitHub d'un projet | `fullName` unique (un dépôt = un seul projet, comparé sans tenir compte de la casse) · liste gérée dans l'interface · état (`lastCommit*`, `commits7d`, `openPrs`, `ciStatus`, `syncedAt`) **poussé par OpenClaw** via `POST /api/ingest/repos` — NULL = jamais reçu. Modifier la liste d'un projet conserve l'état des dépôts gardés |
 
 ## Flux de synchronisation
@@ -118,6 +119,44 @@ src/
 **Mode `openclaw`** : le dashboard ne parle pas à WhatsApp. `sendWhatsApp` met le message en file (`WhatsAppMessage` OUTBOUND, `handled=false`) ; `scripts/relay-outbox.mjs` (cron hôte, chaque minute) lit `GET /api/ingest/outbox`, envoie via `openclaw message send`, puis acquitte (`POST` : `ok:true` → traité ; `ok:false` → nouvelle tentative, abandon à la 5ᵉ). Règles supplémentaires : CI en échec, projet inactif (> 7 j), veille d'échéance, résumé du matin (`src/lib/digest.ts`).
 
 Le worker appelle `runAlerts()` toutes les 30 s : il collecte les situations vraies (`collectAlerts`), retire celles déjà journalisées, puis envoie **un message** (`composeDigest`) via la passerelle choisie dans `.env`. Garde-fous : désactivé par défaut, fenêtre « depuis l'activation » et 12 h maximum, heures calmes (les alertes attendent), 6 messages/heure, 3 tentatives espacées de 5 min. Les envois réussis sont aussi enregistrés comme messages WhatsApp sortants (visibles à l'accueil). Les secrets de la passerelle ne sont que dans `.env` ; seul le numéro destinataire est réglable dans l'interface.
+
+## Claude sur les dépôts
+
+Un **run** (`ClaudeRun`) = une demande confiée à Claude sur un dépôt d'un projet : issue GitHub → branche `claude/issue-N` → pull request. Le dashboard ne lance jamais Claude lui-même (il tourne dans un conteneur sans `gh` ni accès aux dépôts) : il dépose la demande, le **relais du VPS** (OpenClaw, qui a `claude` et `gh`) la prend, exécute Claude Code et **renvoie chaque événement** ; le navigateur les lit au fil de l'eau.
+
+```
+Navigateur ── POST /api/projects/:id/runs ──► ClaudeRun (QUEUED)
+Relais VPS ── POST /api/ingest/runs/claim ──► prend la plus ancienne demande (RUNNING), un seul run par dépôt
+Relais VPS ── POST /api/ingest/runs/:id ────► événements bruts + statut + liens ; répond {stop}
+Navigateur ── GET /api/runs/:id?after=N ────► événements suivants (toutes les 1,5 s tant que le run est actif)
+Navigateur ── POST /api/runs/:id/stop ──────► arrêt (immédiat si en attente ; sinon {stop:true} au prochain envoi du relais)
+```
+
+**Contrat du relais** (Bearer `INGEST_TOKEN`, comme les autres webhooks) :
+1. `POST /api/ingest/runs/claim` → `{"run":null}` ou `{"run":{id, repo, title, body, issueNumber|null, defaultBranch|null}}`. Si `issueNumber` est nul, le relais crée l'issue (`gh issue create`).
+2. Travailler dans un dossier à part (jamais les dossiers de production), sur la branche `claude/issue-N`, **jamais sur `master`/`main`** (un merge sur `master` déclenche le déploiement en production : c'est l'utilisateur qui fusionne).
+3. Lancer `claude -p … --output-format stream-json --verbose` et envoyer **chaque ligne JSON telle quelle** dans `events` (lots de 200 au plus, toutes les ~2 s) ; les étapes du relais lui-même (clone, issue créée, push, PR) s'envoient en `{"type":"log","message":"…","level":"error"?}`.
+4. `POST /api/ingest/runs/:id` avec `{}` au moins toutes les **30 s** même sans événement (un build de 5 min est silencieux) : au-delà de 3 min de silence, le dashboard peut déclarer le run abandonné. Le relais livré envoie les événements par lots toutes les 2 s et un battement toutes les 5 s (délai maximal avant qu'il apprenne un arrêt).
+5. Si la réponse contient `"stop":true` : tuer Claude, puis rapporter `status:"STOPPED"` (ou `FAILED`, converti en « arrêté »).
+6. À la fin : `status:"SUCCESS"|"FAILED"` avec `prUrl`, `branch`, `issueNumber/issueUrl`, `error` éventuel. Le coût, le nombre de tours et le message final sont lus dans l'événement `result` du flux.
+
+**Ce que le serveur fait des événements** (`src/lib/claude-run-events.ts`, pur et testé) : le format du flux n'étant pas figé, les types inconnus sont ignorés sans erreur ; `assistant` → messages et appels d'outils (titre lisible : `Edit src/app.ts`, `bash: npm test`), `user/tool_result` → sortie fusionnée avec son appel, `result` → fin + coût. **Les secrets courants sont masqués avant stockage** (jetons GitHub/Anthropic/Bearer, clés privées, `MOT_DE_PASSE=…`), titres bornés à 200 caractères, détails à 6 000, 5 000 événements par run. La numérotation (`seq`) est faite côté serveur, sans trou.
+
+**Le relais livré** (`scripts/relay-claude.mjs`, Node sans dépendance, testé avec un vrai dépôt git : `relay-claude.test.mjs`) tourne **dans le conteneur OpenClaw**, où `claude`, `gh` et `git` sont déjà connectés. `deploy.sh` l'y installe (`deploy/install-claude-relay.sh`, dans `/home/node/mc-claude/`) et pose un cron chaque minute (`deploy/run-job.sh claude`, un seul run à la fois, verrou hôte). Déroulé d'un run : lecture (ou création avec `gh issue create`) de l'issue → clone dans `/home/node/mc-claude/work/` la 1ʳᵉ fois, `fetch`, remise à zéro, branche `claude/issue-N` depuis la branche par défaut (suffixe si elle existe déjà) → `claude -p --output-format stream-json`, la consigne passée sur l'entrée standard → événements renvoyés tels quels → commit de ce qui reste, push **de cette branche seulement** (`HEAD:refs/heads/claude/…`), `gh pr create` (« Résout #N », résumé de Claude, lien vers le run). Sans modification : pas de PR, la réponse de Claude est publiée en commentaire de l'issue. Contrôle sans rien prendre : `./deploy/run-job.sh claude-check`.
+
+| Garde-fou | Mesure |
+|---|---|
+| Branche par défaut | Jamais poussée : refspec explicite `HEAD:refs/heads/claude/…`, branche refusée si elle ne commence pas par `claude/`. Un merge sur `master` déclenche un déploiement : c'est l'utilisateur qui fusionne |
+| Texte de l'issue | Entrée non fiable : seules les issues de comptes approuvés sont traitées (par défaut le compte `gh`, ou `MC_TRUSTED_AUTHORS`), issue ouverte uniquement ; le texte est encadré et présenté à Claude comme donnée, la précision saisie dans le dashboard à part |
+| Outils de Claude | Liste blanche : lecture/écriture de fichiers, `git status/diff/log/show/add/commit`, `npm/npx/node/pnpm/yarn`, `ls`, `mkdir`. Interdits : `WebFetch`, `WebSearch`, `git push`, `gh`, `curl`, `wget`, et **lecture/écriture de `/home/node/.openclaw`** (jetons WhatsApp, identifiants GitHub et Claude). Vérifié sur le vrai VPS le 2026-10-03 |
+| Environnement de Claude | Liste blanche (`PATH`, `HOME`, `CLAUDE_CONFIG_DIR`…) : ni `INGEST_TOKEN`, ni jeton de la passerelle, ni cookies de session, ni `GH_CONFIG_DIR` |
+| Secrets dans le code | Fichiers `.env*` (sauf `.env.example`), clés, `credentials.json`, `.npmrc`… écartés du commit ; si Claude en a commité lui-même : échec, rien n'est poussé |
+| Coût et durée | Modèle **Sonnet** par défaut (`MC_CLAUDE_MODEL=opus` pour une issue difficile ; Opus coûte nettement plus), `--max-budget-usd` (5 $ par défaut) et 45 min maximum (`MC_CLAUDE_MAX_MINUTES`), puis arrêt de Claude et de tout son groupe de processus |
+| Arrêt | Depuis le dashboard : le relais l'apprend au battement suivant (≤ 5 s), tue Claude, rapporte STOPPED, ne pousse rien |
+
+**Limite connue** : Claude s'exécute dans le même conteneur qu'OpenClaw. Les interdictions ci-dessus s'appliquent à ses outils ; mais `npm`/`node` lancent du code du dépôt (nécessaire pour les tests), qui lui n'est pas confiné et pourrait lire `/home/node/.openclaw` ou accéder au réseau. La protection repose donc sur l'approbation des auteurs d'issues et sur la relecture de la PR. Un durcissement possible : un conteneur dédié, sans le volume d'OpenClaw.
+
+**États** : QUEUED → RUNNING → SUCCESS | FAILED | STOPPED. Un état final ne change plus. Arrêt demandé + échec rapporté = STOPPED. Tests : `claude-run-events.test.ts` (pur) et `claude-runs.integration.test.ts` (vraie base SQLite temporaire : prise atomique, un run par dépôt, arrêt, états finaux).
 
 ## Statistiques de visites
 

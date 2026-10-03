@@ -92,6 +92,7 @@ START="# >>> mission-control >>>"; END="# <<< mission-control <<<"
 $START
 */30 * * * * cd $DIR && ./deploy/run-job.sh collect >> logs/collect.log 2>&1
 * * * * * cd $DIR && ./deploy/run-job.sh relay >> logs/relay.log 2>&1
+* * * * * cd $DIR && ./deploy/run-job.sh claude >> logs/claude.log 2>&1
 17 3 * * * cd $DIR && ./deploy/backup.sh >> logs/backup.log 2>&1
 5 4 * * 0 cd $DIR && for f in logs/*.log; do tail -n 2000 "\$f" > "\$f.tmp" && mv "\$f.tmp" "\$f"; done
 $END
@@ -100,8 +101,9 @@ CRON
 crontab -l | sed -n "/$START/,/$END/p"
 REMOTE
 
-echo "→ [4/4] Skill OpenClaw (pilotage depuis WhatsApp)"
+echo "→ [4/4] Skill OpenClaw (pilotage depuis WhatsApp) et relais Claude (issues → pull requests)"
 "${SSH[@]}" "cd '$DIR' && ./deploy/install-skill.sh"
+"${SSH[@]}" "cd '$DIR' && ./deploy/install-claude-relay.sh"
 
 echo
 echo "✓ Déployé. Accès depuis ton PC :"

@@ -19,7 +19,7 @@
  *   WORK_ROOT                  dossier de travail (défaut ~/mc-claude/work) — hors de ~/.openclaw, interdit à Claude
  *   MC_CLAUDE_MAX_MINUTES      durée maximale d'un run (défaut 45)
  *   MC_CLAUDE_MAX_BUDGET_USD   plafond de dépense transmis à Claude (défaut 5)
- *   MC_CLAUDE_MODEL            modèle (défaut : sonnet ; ex. opus pour une issue difficile)
+ *   MC_CLAUDE_MODEL            modèle (défaut : claude-sonnet-5-5 ; ex. opus pour une issue difficile)
  *   MC_TRUSTED_AUTHORS         auteurs d'issues acceptés, séparés par des virgules (défaut : le compte `gh` connecté)
  *
  * Options : --check (vérifie gh, git, claude et le dashboard sans rien prendre ni modifier).
@@ -34,8 +34,8 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const DEFAULT_URL = "http://127.0.0.1:3200";
-/** Sonnet par défaut : le modèle par défaut du compte (Opus) coûte nettement plus cher pour un travail courant. */
-const DEFAULT_MODEL = "sonnet";
+/** Sonnet 5.5 par défaut (identifiant exact, pas l'alias « sonnet » qui change de version) : le modèle par défaut du compte (Opus) coûte nettement plus cher pour un travail courant. */
+const DEFAULT_MODEL = "claude-sonnet-5-5";
 const HTTP_TIMEOUT_MS = 30_000;
 const FLUSH_MS = 2_000;
 const HEARTBEAT_MS = 5_000;
@@ -252,6 +252,9 @@ export function createLineSplitter(onLine) {
     },
   };
 }
+
+/** Avertissement sans conséquence de claude (version un peu plus ancienne que le modèle) : inutile de l'afficher dans chaque run. */
+export const isHarmlessStderr = (line) => line.startsWith("[claude-code:unrecognized_model]");
 
 /** Ligne du flux de Claude → événement à envoyer ; une ligne qui n'est pas du JSON devient un événement `log`. */
 export function lineToEvent(line, prefix = "[claude] ") {
@@ -522,6 +525,7 @@ export async function processRun(run, cfg, call, log = console.log) {
       reporter.event(ev);
     });
     const onErr = createLineSplitter((line) => {
+      if (isHarmlessStderr(line)) return;
       lastStderr = line;
       reporter.event(lineToEvent(line, "[claude stderr] "));
     });

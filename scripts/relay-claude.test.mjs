@@ -16,6 +16,7 @@ import {
   createLineSplitter,
   createReporter,
   DISALLOWED_TOOLS,
+  isHarmlessStderr,
   isTrustedAuthor,
   lineToEvent,
   parseArgs,
@@ -111,6 +112,10 @@ describe("logique pure", () => {
     expect(got).toEqual(['{"a":1}', '{"b":2}']);
     s.end();
     expect(got.at(-1)).toBe("fin sans saut");
+  });
+  it("l'avertissement « modèle non reconnu » de claude est ignoré, les vraies erreurs non", () => {
+    expect(isHarmlessStderr('[claude-code:unrecognized_model] {"model":"claude-sonnet-5-5","query_source":"sdk"}')).toBe(true);
+    expect(isHarmlessStderr("Error: not logged in")).toBe(false);
   });
   it("clipStrings tronque les très longues chaînes, même imbriquées", () => {
     const out = clipStrings({ a: "x".repeat(20_000), b: [{ c: "y".repeat(50) }], n: 3 }, 100);
@@ -373,7 +378,7 @@ describe("relay-claude (intégration)", () => {
       expect(claude.cwd.replace(/\\/g, "/")).toContain("/work/bkourouma__abracodabra");
       expect(claude.prompt).toContain("Ajouter une page À propos");
       expect(claude.prompt).toContain("branche « claude/issue-7 »");
-      expect(claude.args).toEqual(expect.arrayContaining(["--output-format", "stream-json", "--verbose", "--allowedTools", "--disallowedTools", "--max-budget-usd", "5", "--model", "sonnet"]));
+      expect(claude.args).toEqual(expect.arrayContaining(["--output-format", "stream-json", "--verbose", "--allowedTools", "--disallowedTools", "--max-budget-usd", "5", "--model", "claude-sonnet-5-5"]));
       expect(claude.envKeys.join(",")).not.toMatch(/INGEST_TOKEN|FAKE_|OPENCLAW|GH_|CLAUDE_WEB/);
 
       // Dashboard : le flux est transmis tel quel, plus les étapes du relais ; le jeton ne fuit pas.

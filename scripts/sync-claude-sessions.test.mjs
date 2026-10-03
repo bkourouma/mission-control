@@ -267,7 +267,7 @@ describe("agent", () => {
     expect(first.sent).toBe(1);
     expect(posts()[0].body.sessions[0].fromCursor).toBe(0);
     // Le serveur répond « j'en suis à 10 » (envoi ignoré de son côté) : l'agent s'aligne au relevé suivant.
-    respond = (init) => new Response(JSON.stringify({ ok: true, cursors: { [SID]: 10 } }), { status: 200 });
+    respond = () => new Response(JSON.stringify({ ok: true, cursors: { [SID]: 10 } }), { status: 200 });
     const agent = makeAgent();
     serverCursors[SID] = 10;
     await agent.cycle();

@@ -15,6 +15,8 @@ export type AlertKind =
   | "repo-ci"
   | "project-stale"
   | "card-due-soon"
+  | "youtube"
+  | "youtube-weekly"
   | "digest";
 
 export interface PendingAlert {
@@ -238,6 +240,7 @@ const MAX_CHARS_WITH_DIGEST = 3500;
 const SECTIONS: { title: string; kinds: readonly AlertKind[] }[] = [
   { title: "🚨 Urgent", kinds: ["email", "card-blocked", "card-overdue", "task-error", "vps-offline"] },
   { title: "💻 Code", kinds: ["repo-ci", "project-stale"] },
+  { title: "📺 YouTube", kinds: ["youtube"] },
   { title: "📅 À venir", kinds: ["card-due-soon"] },
 ];
 
@@ -270,11 +273,13 @@ function groupedLines(alerts: readonly PendingAlert[]): string[] {
  * alertes suivent sous « À signaler aussi ».
  */
 export function composeDigest(alerts: readonly PendingAlert[], appUrl: string): string {
-  const morning = alerts.find((a) => a.kind === "digest");
-  const rest = alerts.filter((a) => a !== morning);
-  if (morning) {
-    if (!rest.length) return morning.text;
-    const text = [morning.text, "", "⚠️ À signaler aussi :", ...groupedLines(rest)].join("\n");
+  // Les résumés (matin, point YouTube du lundi) s'affichent en entier, en tête ; les alertes ponctuelles suivent.
+  const leads = alerts.filter((a) => a.kind === "digest" || a.kind === "youtube-weekly").sort((a, b) => (a.kind === "digest" ? -1 : b.kind === "digest" ? 1 : 0));
+  const rest = alerts.filter((a) => !leads.includes(a));
+  if (leads.length) {
+    const head = leads.map((a) => a.text).join("\n\n");
+    if (!rest.length) return head;
+    const text = [head, "", "⚠️ À signaler aussi :", ...groupedLines(rest)].join("\n");
     return text.length > MAX_CHARS_WITH_DIGEST ? `${text.slice(0, MAX_CHARS_WITH_DIGEST - 1)}…` : text;
   }
 

@@ -29,6 +29,8 @@ interface AlertsData {
     alertStale: boolean;
     alertDueSoon: boolean;
     morningDigest: boolean;
+    alertYoutube: boolean;
+    youtubeWeekly: boolean;
     digestTime: string;
     quietEnabled: boolean;
     quietStart: string;
@@ -204,6 +206,20 @@ function AlertsForm({ data }: { data: AlertsData }) {
             onChange={(v) => set({ alertStale: v })}
           />
           <Rule id="r-due" title="Une échéance approche" hint="La veille de l'échéance d'une tâche non terminée." checked={s.alertDueSoon} onChange={(v) => set({ alertDueSoon: v })} />
+          <Rule
+            id="r-youtube"
+            title="Une de tes vidéos YouTube décolle ou cale"
+            hint="À 1 h (seulement si elle décolle), 6 h, 24 h et 48 h après sa sortie, comparée à tes 10 vidéos précédentes au même âge. Aussi : une vidéo d'un concurrent qui fait ×3 en 24 h."
+            checked={s.alertYoutube}
+            onChange={(v) => set({ alertYoutube: v })}
+          />
+          <Rule
+            id="r-youtube-weekly"
+            title="Point YouTube du lundi"
+            hint="Abonnés, vues et heures de la semaine, meilleure vidéo et 3 actions à faire. Envoyé le lundi à l'heure du résumé du matin."
+            checked={s.youtubeWeekly}
+            onChange={(v) => set({ youtubeWeekly: v })}
+          />
           <Rule
             id="r-digest"
             title="Résumé du matin"

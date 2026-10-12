@@ -7,6 +7,7 @@ import { runAlerts } from "@/lib/alerts/engine";
 import { imapConnectionFor, readSettings } from "@/lib/email/accounts";
 import { watchInbox } from "@/lib/email/imap";
 import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
+import { channelLabel, listDueChannels, pruneVideoSnapshots, syncChannel } from "@/lib/youtube/sync";
 
 /**
  * Worker de synchronisation — à lancer À CÔTÉ du site (`npm run dev:all` en dev, un 2ᵉ processus pm2 en prod).
@@ -144,6 +145,25 @@ async function alertsTick() {
   }
 }
 
+// ── 2 ter. YouTube ───────────────────────────────────────────
+
+let youtubeBusy = false;
+/** Chaînes « dues » (toutes les heures) : chiffres publics, nouvelles vidéos, relevés de lancement ; statistiques détaillées toutes les 6 h. */
+async function youtubeTick() {
+  if (youtubeBusy) return;
+  youtubeBusy = true;
+  try {
+    for (const c of await listDueChannels()) {
+      const r = await syncChannel(c.id);
+      if (!r.ok) log(`✗ YouTube ${channelLabel(c)} — ${r.error}`);
+    }
+  } catch (err) {
+    log(`✗ YouTube : ${(err as Error).message}`);
+  } finally {
+    youtubeBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -152,11 +172,14 @@ async function main() {
 
   await reconcileWatchers();
   await poll();
+  void youtubeTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
     setInterval(() => void reconcileWatchers(), 60_000),
     setInterval(() => void alertsTick(), 30_000),
+    setInterval(() => void youtubeTick(), 5 * 60_000),
+    setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),
       3_600_000,

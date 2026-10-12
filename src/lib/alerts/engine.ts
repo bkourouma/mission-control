@@ -21,6 +21,7 @@ import {
 } from "@/lib/alerts/rules";
 import { effectiveRecipient, getAlertSettings } from "@/lib/alerts/settings";
 import { readGatewayConfig, sendWhatsApp, WhatsAppError } from "@/lib/alerts/whatsapp";
+import { collectYoutubeAlerts } from "@/lib/youtube/alerts";
 
 /**
  * Moteur d'alertes, appelé par le worker toutes les 30 s.
@@ -133,6 +134,11 @@ export async function collectAlerts(settings: AlertSettings, now = new Date()): 
       take: 100,
     });
     out.push(...dueSoonAlerts(cards.map((c) => ({ id: c.id, title: c.title, status: c.status, dueDate: c.dueDate, projectId: c.projectId, project: c.project.name })), { now, appUrl }));
+  }
+
+  if (settings.alertYoutube || settings.youtubeWeekly) {
+    // Une panne côté YouTube ne doit pas empêcher les autres alertes de partir.
+    out.push(...(await collectYoutubeAlerts(settings, { now, since, appUrl }).catch((err) => (console.error("[alertes] YouTube :", (err as Error).message), []))));
   }
   return out;
 }

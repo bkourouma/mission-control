@@ -422,6 +422,8 @@ model AlertSettings {
   alertStale     Boolean   @default(true) // projet actif sans commit depuis STALE_AFTER_DAYS jours
   alertDueSoon   Boolean   @default(true) // veille de l'échéance d'une carte non terminée
   morningDigest  Boolean   @default(true) // résumé du matin (un par jour)
+  alertYoutube   Boolean   @default(true) // vidéo qui décolle / qui cale (1 h, 6 h, 24 h, 48 h), vidéo d'un concurrent qui explose
+  youtubeWeekly  Boolean   @default(true) // point YouTube du lundi (à l'heure du résumé du matin)
   digestTime     String    @default("08:00") // HH:MM, heure du serveur
   quietEnabled   Boolean   @default(true)
   quietStart     String    @default("22:00") // HH:MM, heure du serveur
@@ -453,4 +455,172 @@ model AuthConfig {
   lastTotpStep   Int? // dernier pas de 30 s accepté : un code ne sert qu'une fois
   recoveryHashes String? // JSON : empreintes SHA-256 des codes de secours non utilisés
   updatedAt      DateTime  @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────
+// YouTube — chaînes suivies (les tiennes + la veille concurrents), vidéos, relevés
+// ─────────────────────────────────────────────────────────────
+
+enum YoutubeChannelKind {
+  OWNED // reliée par OAuth : statistiques complètes (YouTube Analytics + rapports d'impressions)
+  COMPETITOR // veille : uniquement les chiffres publics (abonnés arrondis, vues, likes)
+}
+
+enum YoutubeChannelStatus {
+  ACTIVE
+  ERROR // erreur temporaire, on réessaie
+  NEEDS_REAUTH // jeton refusé par Google : reconnecter la chaîne
+}
+
+model YoutubeChannel {
+  id                String               @id @default(cuid())
+  kind              YoutubeChannelKind
+  channelId         String // « UC… »
+  title             String
+  handle            String? // « @machaine »
+  thumbnailUrl      String?
+  country           String?
+  publishedAt       DateTime?
+  uploadsPlaylistId String?
+  subscriberCount   Int                  @default(0)
+  viewCount         BigInt               @default(0)
+  videoCount        Int                  @default(0)
+  // OWNED : refresh token chiffré (AES-256-GCM, voir src/lib/crypto.ts) et droits accordés (séparés par des espaces)
+  credentialsEnc    String?
+  scopes            String?
+  reportingJobId    String? // tâche « channel_reach_basic_a1 » de la Reporting API (impressions + taux de clic)
+  // COMPETITOR : la chaîne à laquelle on la compare (facultatif)
+  competitorOfId    String?
+  isDemo            Boolean              @default(false)
+
+  status         YoutubeChannelStatus @default(ACTIVE)
+  lastError      String?
+  failCount      Int                  @default(0)
+  lastSyncAt     DateTime? // chiffres publics + nouvelles vidéos
+  lastAnalyticsAt DateTime? // statistiques détaillées (OWNED)
+  lastReachAt    DateTime? // rapports d'impressions (OWNED)
+  syncLeaseUntil DateTime?
+
+  videos    YoutubeVideo[]
+  days      YoutubeChannelDay[]
+  snapshots YoutubeChannelSnapshot[]
+  reach     YoutubeReachDay[]
+  ideas     YoutubeIdea[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([kind, channelId])
+}
+
+// Statistiques quotidiennes d'une chaîne reliée (YouTube Analytics). contentType : ALL (total), SHORTS, VIDEO_ON_DEMAND, LIVE_STREAM…
+model YoutubeChannelDay {
+  channelRef        String
+  channel           YoutubeChannel @relation(fields: [channelRef], references: [id], onDelete: Cascade)
+  day               String // AAAA-MM-JJ (fuseau du Pacifique, celui de YouTube)
+  contentType       String
+  views             Int            @default(0)
+  minutesWatched    Int            @default(0)
+  subscribersGained Int            @default(0)
+  subscribersLost   Int            @default(0)
+  likes             Int            @default(0)
+  comments          Int            @default(0)
+  shares            Int            @default(0)
+
+  @@id([channelRef, day, contentType])
+}
+
+// Chiffres publics relevés une fois par jour (toutes les chaînes) : permet la courbe des abonnés d'un concurrent.
+model YoutubeChannelSnapshot {
+  channelRef  String
+  channel     YoutubeChannel @relation(fields: [channelRef], references: [id], onDelete: Cascade)
+  day         String // AAAA-MM-JJ
+  subscribers Int
+  views       BigInt
+  videos      Int
+
+  @@id([channelRef, day])
+}
+
+model YoutubeVideo {
+  id           String         @id @default(cuid())
+  videoId      String         @unique
+  channelRef   String
+  channel      YoutubeChannel @relation(fields: [channelRef], references: [id], onDelete: Cascade)
+  title        String
+  description  String?
+  publishedAt  DateTime
+  durationSec  Int            @default(0)
+  format       String         @default("VIDEO") // SHORT | VIDEO | LIVE
+  thumbnailUrl String?
+  views        BigInt         @default(0)
+  likes        Int            @default(0)
+  comments     Int            @default(0)
+  statsAt      DateTime?
+
+  // ── OWNED : cumul sur la vie de la vidéo (YouTube Analytics) ──
+  minutesWatched     Int?
+  avgViewDurationSec Float?
+  avgViewPercent     Float?
+  subscribersGained  Int?
+  shares             Int?
+  analyticsAt        DateTime?
+  retentionJson      String? // [[part de la vidéo (0-1), part du public encore là, performance relative], …]
+  retentionAt        DateTime?
+
+  // ── Outils ──
+  transcript        String? // sous-titres SRT (export Descript) : relie les décrochages aux paroles
+  dubbedLanguages   String? // langues doublées, ex. « en,es,hi »
+  defaultLanguage   String?
+  localizationsJson String? // { "en": { "title": "…", "description": "…" }, … } tel que lu sur YouTube
+
+  snapshots YoutubeVideoSnapshot[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([channelRef, publishedAt])
+}
+
+// Relevés des vues pendant la première semaine (toutes les heures) : courbe de lancement et alertes 1 h / 6 h / 24 h / 48 h.
+model YoutubeVideoSnapshot {
+  id       String       @id @default(cuid())
+  videoRef String
+  video    YoutubeVideo @relation(fields: [videoRef], references: [id], onDelete: Cascade)
+  at       DateTime
+  views    BigInt
+  likes    Int
+  comments Int
+
+  @@index([videoRef, at])
+}
+
+// Impressions de la miniature et taux de clic, par vidéo et par jour (Reporting API). Conservés ici : Google les efface après 60 jours.
+model YoutubeReachDay {
+  channelRef  String
+  channel     YoutubeChannel @relation(fields: [channelRef], references: [id], onDelete: Cascade)
+  videoId     String
+  day         String // AAAA-MM-JJ
+  impressions Int
+  ctr         Float // 0-1
+
+  @@id([channelRef, videoId, day])
+  @@index([videoId])
+}
+
+// Réserve d'idées de vidéos : sujets qui marchent chez les concurrents, questions des commentaires, recherches YouTube, ajouts manuels.
+model YoutubeIdea {
+  id         String          @id @default(cuid())
+  channelRef String? // chaîne (à toi) pour laquelle l'idée est retenue
+  channel    YoutubeChannel? @relation(fields: [channelRef], references: [id], onDelete: SetNull)
+  dedupKey   String          @unique // ex. « competitor:<videoId> », « search:<terme> »
+  source     String // COMPETITOR | COMMENT | SEARCH | MANUAL
+  title      String
+  detail     String?
+  url        String?
+  score      Float           @default(0) // 0-100 : intérêt estimé
+  status     String          @default("NEW") // NEW | PLANNED | DISMISSED
+  cardId     String? // carte Kanban créée depuis l'idée
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@index([status, score])
 }

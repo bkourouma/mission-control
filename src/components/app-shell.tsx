@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Bell, Bot, FolderKanban, Globe, Inbox, LayoutDashboard, Radar, Users } from "lucide-react";
+import { AlertTriangle, Bell, Bot, FolderKanban, Globe, Inbox, LayoutDashboard, Radar, Users, MonitorPlay } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -10,12 +10,13 @@ import { useStats } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
 const NAV = [
-  // `short` : libellé de la barre du bas (7 colonnes sur mobile, pas la place d'écrire « Boîte globale »).
+  // `short` : libellé de la barre du bas (8 colonnes sur mobile, pas la place d'écrire « Boîte globale »).
   { href: "/", label: "Accueil", short: "Accueil", icon: LayoutDashboard },
   { href: "/inbox", label: "Boîte globale", short: "Boîte", icon: Inbox },
   { href: "/projects", label: "Projets", short: "Projets", icon: FolderKanban },
   { href: "/sessions", label: "Sessions Claude", short: "Claude", icon: Bot },
   { href: "/sites", label: "Sites", short: "Sites", icon: Globe },
+  { href: "/youtube", label: "YouTube", short: "YouTube", icon: MonitorPlay },
   { href: "/alerts", label: "Alertes", short: "Alertes", icon: Bell },
   { href: "/accounts", label: "Comptes", short: "Comptes", icon: Users },
 ] as const;
@@ -108,7 +109,7 @@ function ShellInner({ pathname, children }: { pathname: string; children: ReactN
 
       {/* ── Barre du bas (< md) ── */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-sidebar-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-8 border-t border-sidebar-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
         aria-label="Navigation principale"
       >
         {NAV.map(({ href, short, icon: Icon }) => (

@@ -20,6 +20,8 @@ const schema = z.object({
   GSC_CREDENTIALS: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  // YouTube : clé d'API (facultative) pour lire les chaînes CONCURRENTES sans passer par le jeton d'une de tes chaînes.
+  YOUTUBE_API_KEY: z.string().optional(),
   SYNC_INTERVAL_SECONDS: z.coerce.number().int().min(15).default(60),
   INITIAL_SYNC_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   INITIAL_SYNC_MAX_MESSAGES: z.coerce.number().int().min(10).max(2000).default(200),

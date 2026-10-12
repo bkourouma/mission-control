@@ -26,6 +26,8 @@ export const GET = apiHandler(async () => {
       alertStale: settings.alertStale,
       alertDueSoon: settings.alertDueSoon,
       morningDigest: settings.morningDigest,
+      alertYoutube: settings.alertYoutube,
+      youtubeWeekly: settings.youtubeWeekly,
       digestTime: settings.digestTime,
       quietEnabled: settings.quietEnabled,
       quietStart: settings.quietStart,

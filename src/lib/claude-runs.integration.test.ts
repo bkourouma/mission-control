@@ -103,7 +103,7 @@ describe("prise par le relais", () => {
   it("rend le dépôt par défaut quand OpenClaw l'a relevé", async () => {
     await db.prisma.projectRepo.update({ where: { fullName: REPO_A }, data: { defaultBranch: "main" } });
     const run = await runs.createRun(projectId, { repo: REPO_A, title: "branche" });
-    expect((await runs.claimNextRun())?.defaultBranch).toBe("main");
+    expect(await runs.claimNextRun()).toMatchObject({ kind: "ISSUE", defaultBranch: "main" });
     await runs.recordReport(run.id, { events: [], status: "SUCCESS" });
   });
 });

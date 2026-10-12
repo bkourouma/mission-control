@@ -192,6 +192,55 @@ export async function keywordHistory(client: GscClient, domain: string, query: s
   });
 }
 
+export interface SeoSearchData {
+  property: string;
+  period: { start: string; end: string };
+  previousPeriod: { start: string; end: string };
+  totals: SearchTotals;
+  previous: SearchTotals;
+  queries: (SearchTotals & { key: string })[];
+  queriesBefore: (SearchTotals & { key: string })[];
+  pages: (SearchTotals & { key: string })[];
+  pagesBefore: (SearchTotals & { key: string })[];
+  /** Couples mot-clé × page : quelle page porte quel mot-clé. */
+  pairs: (SearchTotals & { query: string; page: string })[];
+  pairsBefore: (SearchTotals & { query: string; page: string })[];
+}
+
+/** Lecture large pour l'agent SEO : bien plus de lignes que l'écran, et les couples mot-clé × page. Pas de cache (rare). */
+export async function seoSearchData(client: GscClient, domain: string, range: SearchRange, now: number, cache = defaultCache): Promise<SeoSearchData | SearchUnavailableDto> {
+  const resolved = await resolveProperty(client, domain, cache);
+  if (!("property" in resolved)) return resolved;
+  const { property } = resolved;
+  const w = searchWindow(range, now);
+  const period = { startDate: w.start, endDate: w.end };
+  const before = { startDate: w.prevStart, endDate: w.prevEnd };
+  const pairsOf = (rows: ApiRow[]) => rows.map((r) => ({ query: r.keys?.[0] ?? "", page: r.keys?.[1] ?? "", ...totalsOf(r) }));
+  const [totals, previous, queries, queriesBefore, pages, pagesBefore, pairs, pairsBefore] = await Promise.all([
+    analytics(client, property, period),
+    analytics(client, property, before),
+    analytics(client, property, { ...period, dimensions: ["query"], rowLimit: 500 }),
+    analytics(client, property, { ...before, dimensions: ["query"], rowLimit: PREVIOUS_ROWS }),
+    analytics(client, property, { ...period, dimensions: ["page"], rowLimit: 200 }),
+    analytics(client, property, { ...before, dimensions: ["page"], rowLimit: PREVIOUS_ROWS }),
+    analytics(client, property, { ...period, dimensions: ["query", "page"], rowLimit: 2000 }),
+    analytics(client, property, { ...before, dimensions: ["query", "page"], rowLimit: 2000 }),
+  ]);
+  return {
+    property,
+    period: { start: w.start, end: w.end },
+    previousPeriod: { start: w.prevStart, end: w.prevEnd },
+    totals: totalsOf(totals[0]),
+    previous: totalsOf(previous[0]),
+    queries: keyed(queries),
+    queriesBefore: keyed(queriesBefore),
+    pages: keyed(pages),
+    pagesBefore: keyed(pagesBefore),
+    pairs: pairsOf(pairs),
+    pairsBefore: pairsOf(pairsBefore),
+  };
+}
+
 // ─────────────────────────────────────────────────────────────
 // Point d'entrée des routes
 // ─────────────────────────────────────────────────────────────

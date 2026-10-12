@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
 import { isActive } from "@/lib/claude-run-events";
+import type { SeoReport } from "@/lib/seo";
 import type { RunDetailDto, RunDto, RunEventDto } from "@/lib/types";
 
 export const runsKey = (projectId: string) => ["runs", projectId] as const;
@@ -30,6 +31,8 @@ const PAGE = 500;
 export interface RunStream {
   run: RunDto | null;
   events: RunEventDto[];
+  /** Analyse SEO terminée : le rapport de Claude. */
+  report: SeoReport | null;
   /** Dernière erreur de lecture (réseau, session expirée) ; le suivi continue de réessayer. */
   error: string | null;
   notFound: boolean;
@@ -40,7 +43,7 @@ export interface RunStream {
  * et accumule les nouveaux. S'arrête de lui-même quand le run est terminé (et que tout est lu).
  */
 export function useRunStream(id: string): RunStream {
-  const [state, setState] = useState<RunStream>({ run: null, events: [], error: null, notFound: false });
+  const [state, setState] = useState<RunStream>({ run: null, events: [], report: null, error: null, notFound: false });
   const lastSeq = useRef(0);
 
   useEffect(() => {
@@ -59,7 +62,7 @@ export function useRunStream(id: string): RunStream {
         // Si le serveur a (re)numéroté autrement que prévu, on ne ré-ajoute jamais deux fois la même ligne.
         const fresh = d.events.filter((e) => e.seq > lastSeq.current);
         if (fresh.length) lastSeq.current = fresh[fresh.length - 1].seq;
-        setState((prev) => ({ run: d.run, events: fresh.length ? [...prev.events, ...fresh] : prev.events, error: null, notFound: false }));
+        setState((prev) => ({ run: d.run, events: fresh.length ? [...prev.events, ...fresh] : prev.events, report: d.report ?? prev.report, error: null, notFound: false }));
         schedule(d.events.length >= PAGE ? 0 : isActive(d.run.status) ? FAST_MS : null);
       } catch (err) {
         if (cancelled) return;

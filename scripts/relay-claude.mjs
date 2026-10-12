@@ -11,6 +11,10 @@
  *   POST {DASHBOARD_URL}/api/ingest/runs/:id        → événements + statut (toutes les 2 s, battement au moins toutes les 5 s)
  *   git push origin claude/issue-N · gh pr create   → la pull request (jamais la branche par défaut)
  *
+ * Analyse SEO (run de type SEO_AUDIT) : pas de dépôt. Le relais écrit les fichiers préparés par le dashboard (dossier.json,
+ * pages/NN.md) dans un dossier vide, lance Claude en lecture seule + recherche web (pour regarder les concurrents),
+ * et renvoie son dernier message — le rapport en JSON — dans `report`. Rien n'est modifié nulle part.
+ *
  * Variables d'environnement :
  *   DASHBOARD_URL              adresse du dashboard (défaut http://127.0.0.1:3200 ; dans le conteneur : http://mission-control:3000)
  *   INGEST_TOKEN               jeton du webhook (obligatoire, jamais affiché, JAMAIS transmis à Claude)
@@ -21,6 +25,7 @@
  *   MC_CLAUDE_MAX_BUDGET_USD   plafond de dépense transmis à Claude (défaut 5)
  *   MC_CLAUDE_MODEL            modèle (défaut : claude-sonnet-5-5 ; ex. opus pour une issue difficile)
  *   MC_TRUSTED_AUTHORS         auteurs d'issues acceptés, séparés par des virgules (défaut : le compte `gh` connecté)
+ *   MC_SEO_MAX_MINUTES         durée maximale d'une analyse SEO (défaut 30)
  *
  * Options : --check (vérifie gh, git, claude et le dashboard sans rien prendre ni modifier).
  * Code de sortie : 0 = rien à faire ou runs traités (un run en échec est rapporté au dashboard, ce n'est pas une panne du relais) ;
@@ -28,9 +33,9 @@
  * Node >= 20, aucune dépendance, appels sans shell. Un run à la fois (le verrou est posé par deploy/run-job.sh).
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const DEFAULT_URL = "http://127.0.0.1:3200";
@@ -188,6 +193,52 @@ export function claudeArgs({ model, budget }) {
     ...(budget ? ["--max-budget-usd", String(budget)] : []),
     ...(model ? ["--model", model] : []),
   ];
+}
+
+/**
+ * Analyse SEO : lecture des fichiers du dossier de travail et recherche web (concurrents), RIEN d'autre —
+ * ni commande, ni écriture de fichier. Le rapport est le dernier message de Claude.
+ */
+export const SEO_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "TodoWrite", "WebSearch", "WebFetch"];
+export const SEO_DISALLOWED_TOOLS = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read(//home/node/.openclaw/**)", "Glob(//home/node/.openclaw/**)", "Grep(//home/node/.openclaw/**)"];
+
+export function seoClaudeArgs({ model, budget }) {
+  return [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    "default",
+    "--allowedTools",
+    ...SEO_ALLOWED_TOOLS,
+    "--disallowedTools",
+    ...SEO_DISALLOWED_TOOLS,
+    ...(budget ? ["--max-budget-usd", String(budget)] : []),
+    ...(model ? ["--model", model] : []),
+  ];
+}
+
+/** Dossier de travail d'une analyse SEO (le dashboard rend les chemins relatifs à « seo-<id> »). */
+export const seoDirName = (runId) => `seo-${String(runId).replace(/[^A-Za-z0-9_-]/g, "")}`;
+
+/** Chemin de fichier remis par le dashboard : relatif, simple, sans remontée (« pages/01.md », « dossier.json »). */
+export const isSafeRelativePath = (p) => typeof p === "string" && /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\.(json|md|txt)$/.test(p) && p.length <= 120;
+
+/** Le rapport dans le dernier message de Claude : le JSON seul, ou entouré d'un bloc ``` ou de texte malgré la consigne. */
+export function extractReportJson(message) {
+  const text = String(message ?? "");
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1];
+  for (const candidate of [text, fenced, text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
+    if (!candidate?.trim()) continue;
+    try {
+      const v = JSON.parse(candidate.trim());
+      if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    } catch {
+      /* forme suivante */
+    }
+  }
+  return null;
 }
 
 /**
@@ -409,6 +460,7 @@ function readConfig(env) {
     claude: splitCommand(env.CLAUDE_CMD || "claude"),
     workRoot: env.WORK_ROOT || join(homedir(), "mc-claude", "work"),
     maxMs: num(env.MC_CLAUDE_MAX_MINUTES, 45) * 60_000,
+    seoMaxMs: num(env.MC_SEO_MAX_MINUTES, 30) * 60_000,
     budget: num(env.MC_CLAUDE_MAX_BUDGET_USD, 5),
     model: (env.MC_CLAUDE_MODEL ?? "").trim() || DEFAULT_MODEL,
     trusted: parseTrusted(env.MC_TRUSTED_AUTHORS),
@@ -418,6 +470,148 @@ function readConfig(env) {
 // ───────────────────────── un run ─────────────────────────
 
 class RunFailure extends Error {}
+
+/**
+ * Lance Claude dans `cwd`, consigne sur l'entrée standard, et renvoie chaque ligne de son flux au dashboard.
+ * S'arrête sur ordre du dashboard (≤ 5 s), au-delà de `maxMs`, ou sur signal du relais — Claude ET ses sous-processus.
+ * Ne lève jamais : { lastResult, exitCode, spawnError, lastStderr, stopped, timedOut }.
+ */
+async function runClaude({ cfg, cwd, args, prompt, reporter, say, maxMs }) {
+  const [exe, ...pre] = cfg.claude;
+  const child = spawn(exe, [...pre, ...args], {
+    cwd,
+    env: claudeEnv(process.env),
+    detached: process.platform !== "win32",
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  let lastResult = null;
+  let lastStderr = "";
+  const onOut = createLineSplitter((line) => {
+    const ev = lineToEvent(line);
+    if (ev.type === "result") lastResult = ev;
+    reporter.event(ev);
+  });
+  const onErr = createLineSplitter((line) => {
+    if (isHarmlessStderr(line)) return;
+    lastStderr = line;
+    reporter.event(lineToEvent(line, "[claude stderr] "));
+  });
+  child.stdout.setEncoding("utf8").on("data", (d) => onOut.push(d));
+  child.stderr.setEncoding("utf8").on("data", (d) => onErr.push(d));
+  child.stdin.on("error", () => {});
+  child.stdin.end(prompt);
+  say("Claude démarré");
+
+  let spawnError = null;
+  const closed = new Promise((res) => {
+    child.on("error", (e) => {
+      spawnError = e;
+      res(null);
+    });
+    child.on("close", (code) => res(code));
+  });
+  let stopping = false;
+  const requestStop = (reason, level) => {
+    if (stopping) return;
+    stopping = true;
+    say(reason, level);
+    killTree(child);
+    setTimeout(() => killTree(child, "SIGKILL"), KILL_GRACE_MS).unref();
+  };
+  const sigHandler = () => requestStop("Relais interrompu (signal) : Claude est arrêté.", "error");
+  process.once("SIGTERM", sigHandler);
+  process.once("SIGINT", sigHandler);
+
+  let timedOut = false;
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    requestStop(`Durée maximale atteinte (${Math.round(maxMs / 60_000)} min) : Claude est arrêté.`, "error");
+  }, maxMs);
+  let lastAttempt = Date.now();
+  let busy = null;
+  const ticker = setInterval(() => {
+    const idle = Date.now() - lastAttempt;
+    const due = reporter.pending >= BATCH || (reporter.pending > 0 && idle >= FLUSH_MS) || idle >= HEARTBEAT_MS;
+    if (busy || !due) return;
+    lastAttempt = Date.now();
+    busy = reporter.flush().then(() => {
+      if (reporter.stop) requestStop("Arrêt demandé depuis le dashboard : Claude est interrompu.");
+      busy = null;
+    });
+  }, 250);
+
+  const exitCode = await closed;
+  clearTimeout(deadline);
+  clearInterval(ticker);
+  await busy;
+  onOut.end();
+  onErr.end();
+  process.off("SIGTERM", sigHandler);
+  process.off("SIGINT", sigHandler);
+  if (spawnError) spawnError = spawnError.code === "ENOENT" ? `commande introuvable : ${exe}` : spawnError.message;
+  return { lastResult, exitCode, spawnError, lastStderr, stopped: reporter.stop || (stopping && !timedOut), timedOut, maxMs };
+}
+
+/** Résultat final de Claude, ou échec du run expliqué (pas démarré, délai, erreur, pas de résultat). */
+function claudeResultOrFail(outcome, fail) {
+  const { lastResult, exitCode, spawnError, lastStderr, timedOut, maxMs } = outcome;
+  if (spawnError) fail(`Claude n'a pas pu démarrer : ${shortError(spawnError)}`);
+  if (timedOut) fail(`délai de ${Math.round(maxMs / 60_000)} min dépassé`);
+  const failed = !lastResult || lastResult.is_error === true || (typeof lastResult.subtype === "string" && lastResult.subtype !== "success");
+  if (failed) fail(lastResult ? `Claude a terminé en erreur (${lastResult.subtype ?? "erreur"})` : `Claude s'est arrêté sans résultat (code ${exitCode})${lastStderr ? ` : ${shortError(lastStderr)}` : ""}`);
+  return lastResult;
+}
+
+/**
+ * Analyse SEO : fichiers du dashboard écrits dans un dossier neuf, Claude en lecture + recherche web, rapport renvoyé.
+ * Ne lève jamais (comme processRun). Le dossier de travail est supprimé à la fin.
+ */
+export async function processSeoRun(run, cfg, call, log = console.log) {
+  const reporter = createReporter({ send: (body) => call(`/api/ingest/runs/${run.id}`, "POST", body) });
+  const say = (m, level) => {
+    reporter.log(m, level);
+    log(`[${run.id}] ${m}`);
+  };
+  const fail = (m) => {
+    throw new RunFailure(m);
+  };
+  const dir = join(cfg.workRoot, seoDirName(run.id));
+  try {
+    const files = run.files && typeof run.files === "object" ? Object.entries(run.files) : [];
+    if (!files.length || !files.some(([p]) => p === "dossier.json")) fail("dossier de l'analyse vide (dossier.json manquant)");
+    const unsafe = files.filter(([p, c]) => !isSafeRelativePath(p) || typeof c !== "string");
+    if (unsafe.length) fail(`chemins refusés dans le dossier : ${unsafe.map(([p]) => String(p).slice(0, 60)).join(", ")}`);
+    rmSync(dir, { recursive: true, force: true });
+    for (const [p, content] of files) {
+      const target = join(dir, ...p.split("/"));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content, "utf8");
+    }
+    say(`Dossier préparé : ${files.length} fichier(s) pour ${run.siteDomain ?? "le site"}`);
+    await reporter.flush();
+
+    const outcome = await runClaude({ cfg, cwd: dir, args: seoClaudeArgs({ model: cfg.model, budget: cfg.budget }), prompt: String(run.prompt ?? ""), reporter, say, maxMs: cfg.seoMaxMs });
+    if (outcome.stopped) {
+      say("Analyse arrêtée.");
+      await reporter.drain("STOPPED");
+      return;
+    }
+    const lastResult = claudeResultOrFail(outcome, fail);
+    const report = extractReportJson(lastResult.result);
+    if (!report) fail("le dernier message de Claude n'est pas un rapport JSON lisible");
+    reporter.set({ report });
+    say("Rapport reçu.");
+    await reporter.drain("SUCCESS");
+  } catch (e) {
+    const message = shortError(e?.message ?? e, cfg.token);
+    say(`Échec : ${message}`, "error");
+    reporter.set({ error: message });
+    if (!(await reporter.drain("FAILED"))) log(`[${run.id}] le rapport final n'a pas pu être envoyé (${shortError(reporter.lastError?.message, cfg.token)}).`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 /** Exécute un run de bout en bout. Ne lève jamais : le résultat (même un échec) est rapporté au dashboard. */
 export async function processRun(run, cfg, call, log = console.log) {
@@ -443,15 +637,6 @@ export async function processRun(run, cfg, call, log = console.log) {
     return;
   }
   const dir = join(cfg.workRoot, repoDirName(run.repo));
-  let child = null;
-  let stopping = false;
-  let sigHandler;
-  const removeSignals = () => {
-    if (!sigHandler) return;
-    process.off("SIGTERM", sigHandler);
-    process.off("SIGINT", sigHandler);
-    sigHandler = undefined;
-  };
 
   try {
     // 1 · L'issue : créée ici si la demande n'en a pas, sinon relue et vérifiée.
@@ -509,86 +694,13 @@ export async function processRun(run, cfg, call, log = console.log) {
 
     // 3 · Claude.
     const prompt = buildPrompt({ repo: run.repo, branch, base, number, title, body, extra });
-    const [exe, ...pre] = cfg.claude;
-    child = spawn(exe, [...pre, ...claudeArgs({ model: cfg.model, budget: cfg.budget })], {
-      cwd: dir,
-      env: claudeEnv(process.env),
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    let lastResult = null;
-    let lastStderr = "";
-    const onOut = createLineSplitter((line) => {
-      const ev = lineToEvent(line);
-      if (ev.type === "result") lastResult = ev;
-      reporter.event(ev);
-    });
-    const onErr = createLineSplitter((line) => {
-      if (isHarmlessStderr(line)) return;
-      lastStderr = line;
-      reporter.event(lineToEvent(line, "[claude stderr] "));
-    });
-    child.stdout.setEncoding("utf8").on("data", (d) => onOut.push(d));
-    child.stderr.setEncoding("utf8").on("data", (d) => onErr.push(d));
-    child.stdin.on("error", () => {});
-    child.stdin.end(prompt);
-    say("Claude démarré");
-
-    let spawnError = null;
-    const closed = new Promise((res) => {
-      child.on("error", (e) => {
-        spawnError = e;
-        res(null);
-      });
-      child.on("close", (code) => res(code));
-    });
-    const requestStop = (reason, level) => {
-      if (stopping) return;
-      stopping = true;
-      say(reason, level);
-      killTree(child);
-      setTimeout(() => killTree(child, "SIGKILL"), KILL_GRACE_MS).unref();
-    };
-    sigHandler = () => requestStop("Relais interrompu (signal) : Claude est arrêté.", "error");
-    process.once("SIGTERM", sigHandler);
-    process.once("SIGINT", sigHandler);
-
-    let timedOut = false;
-    const deadline = setTimeout(() => {
-      timedOut = true;
-      requestStop(`Durée maximale atteinte (${Math.round(cfg.maxMs / 60_000)} min) : Claude est arrêté.`, "error");
-    }, cfg.maxMs);
-    let lastAttempt = Date.now();
-    let busy = null;
-    const ticker = setInterval(() => {
-      const idle = Date.now() - lastAttempt;
-      const due = reporter.pending >= BATCH || (reporter.pending > 0 && idle >= FLUSH_MS) || idle >= HEARTBEAT_MS;
-      if (busy || !due) return;
-      lastAttempt = Date.now();
-      busy = reporter.flush().then(() => {
-        if (reporter.stop) requestStop("Arrêt demandé depuis le dashboard : Claude est interrompu.");
-        busy = null;
-      });
-    }, 250);
-
-    const exitCode = await closed;
-    clearTimeout(deadline);
-    clearInterval(ticker);
-    await busy;
-    onOut.end();
-    onErr.end();
-    removeSignals();
-
-    if (spawnError) fail(`Claude n'a pas pu démarrer : ${shortError(spawnError.code === "ENOENT" ? `commande introuvable : ${exe}` : spawnError.message)}`);
-    if (reporter.stop || (stopping && !timedOut)) {
+    const outcome = await runClaude({ cfg, cwd: dir, args: claudeArgs({ model: cfg.model, budget: cfg.budget }), prompt, reporter, say, maxMs: cfg.maxMs });
+    if (outcome.stopped) {
       say("Run arrêté : rien n'est poussé sur GitHub.");
       await reporter.drain("STOPPED");
       return;
     }
-    if (timedOut) fail(`délai de ${Math.round(cfg.maxMs / 60_000)} min dépassé`);
-    const resultFailed = !lastResult || lastResult.is_error === true || (typeof lastResult.subtype === "string" && lastResult.subtype !== "success");
-    if (resultFailed) fail(lastResult ? `Claude a terminé en erreur (${lastResult.subtype ?? "erreur"})` : `Claude s'est arrêté sans résultat (code ${exitCode})${lastStderr ? ` : ${shortError(lastStderr)}` : ""}`);
+    const lastResult = claudeResultOrFail(outcome, fail);
 
     // 4 · Résultat : commit de ce qui reste, contrôle des secrets, push de la branche, pull request.
     if ((await need(git(["status", "--porcelain"]), "git status")).trim()) {
@@ -623,8 +735,6 @@ export async function processRun(run, cfg, call, log = console.log) {
     say(`Pull request ouverte : ${prUrl}`);
     await reporter.drain("SUCCESS");
   } catch (e) {
-    if (child && child.exitCode === null) killTree(child, "SIGKILL");
-    removeSignals();
     const message = shortError(e?.message ?? e, cfg.token);
     say(`Échec : ${message}`, "error");
     reporter.set({ error: message });
@@ -697,8 +807,9 @@ export async function main({ argv = process.argv.slice(2), env = process.env, lo
       return 1;
     }
     if (!run) return 0; // rien à faire : silence
-    log(`Run ${run.id} pris : ${run.repo} — ${run.title}`);
-    await processRun(run, cfg, call, log);
+    log(`Run ${run.id} pris : ${run.repo ?? run.siteDomain ?? "?"} — ${run.title}`);
+    if (run.kind === "SEO_AUDIT") await processSeoRun(run, cfg, call, log);
+    else await processRun(run, cfg, call, log);
   }
   return 0;
 }

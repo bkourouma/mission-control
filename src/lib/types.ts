@@ -3,6 +3,7 @@
  * utilisable côté navigateur. Les dates voyagent en chaînes ISO.
  */
 import type { Priority, ProviderKind, Workflow } from "@/lib/email/types";
+import type { SeoReport } from "@/lib/seo";
 
 export type AccountStatusDto = "ACTIVE" | "ERROR" | "NEEDS_REAUTH" | "PAUSED";
 export type EmailStatusFilter = "all" | "unread" | "read" | "needs_action" | "waiting";
@@ -156,12 +157,20 @@ export interface ProjectDetailDto extends ProjectSummaryDto {
 
 export type RunStatusDto = "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "STOPPED";
 
+export type RunKindDto = "ISSUE" | "SEO_AUDIT";
+
 export interface RunDto {
   id: string;
-  projectId: string;
-  projectName: string;
+  /** ISSUE : travail sur un dépôt (issue → PR) ; SEO_AUDIT : analyse SEO d'un site (rapport, rien n'est modifié). */
+  kind: RunKindDto;
+  /** Toujours renseignés pour ISSUE, null pour SEO_AUDIT. */
+  projectId: string | null;
+  projectName: string | null;
   /** « proprietaire/depot » */
-  repo: string;
+  repo: string | null;
+  /** SEO_AUDIT : site (identifiant Umami) et son domaine. */
+  siteId: string | null;
+  siteDomain: string | null;
   title: string;
   body: string | null;
   issueNumber: number | null;
@@ -196,6 +205,16 @@ export interface RunEventDto {
 export interface RunDetailDto {
   run: RunDto;
   events: RunEventDto[];
+  /** SEO_AUDIT terminé : le rapport de Claude (null tant qu'il n'est pas rendu). */
+  report: SeoReport | null;
+}
+
+/** Dépôt GitHub qui contient le code d'un site (page Sites → agent SEO). */
+export interface SiteRepoDto {
+  /** Dépôt relié à ce site, s'il y en a un. */
+  linked: { id: string; fullName: string; projectId: string; projectName: string } | null;
+  /** Tous les dépôts des projets (pour choisir). */
+  options: { id: string; fullName: string; projectName: string; siteId: string | null }[];
 }
 
 // ── Sessions Claude (PC et cloud) ──

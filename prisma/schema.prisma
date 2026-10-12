@@ -229,6 +229,7 @@ model ProjectRepo {
   projectId String
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   fullName  String  @unique // « proprietaire/depot » ; un dépôt n'appartient qu'à un seul projet
+  siteId    String? @unique // site (Umami) dont ce dépôt contient le code : les recommandations SEO peuvent lui être confiées
 
   // ── État reçu d'OpenClaw (NULL = inconnu) ──
   defaultBranch     String?
@@ -288,12 +289,23 @@ enum RunStatus {
   STOPPED // arrêté depuis le dashboard
 }
 
+enum RunKind {
+  ISSUE // travail sur un dépôt : issue → branche → pull request
+  SEO_AUDIT // analyse SEO d'un site (Search Console + pages + concurrents) → rapport de recommandations, rien n'est modifié
+}
+
 // Le dashboard dépose la demande ; le relais du VPS (OpenClaw) la prend, lance Claude Code, puis renvoie chaque événement.
 model ClaudeRun {
   id        String      @id @default(cuid())
-  projectId String
-  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  repo      String // « proprietaire/depot »
+  kind      RunKind     @default(ISSUE)
+  projectId String? // toujours renseigné pour ISSUE ; vide pour une analyse SEO
+  project   Project?    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  repo      String? // « proprietaire/depot » (ISSUE) ; vide pour une analyse SEO
+  // ── SEO_AUDIT ──
+  siteId     String? // identifiant du site dans Umami
+  siteDomain String?
+  dossier    String? // JSON préparé par le dashboard (Search Console, pages lues, robots/sitemap) et remis à Claude
+  report     String? // JSON du rapport rendu par Claude (validé par seoReportSchema)
   title     String // titre de l'issue (créée par le relais si issueNumber est vide)
   body      String? // description / consigne
   issueNumber Int?
@@ -315,6 +327,7 @@ model ClaudeRun {
   updatedAt   DateTime  @updatedAt
 
   @@index([projectId, createdAt])
+  @@index([siteId, createdAt])
   @@index([status, createdAt])
 }
 

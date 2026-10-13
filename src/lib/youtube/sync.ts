@@ -8,6 +8,7 @@ import {
   competitorIdeaScore,
   isQuestion,
   LAUNCH_DAYS,
+  normalizeContentType,
   outlierScores,
   pacificDay,
   parseReachCsv,
@@ -220,7 +221,7 @@ async function syncAnalytics(channel: YoutubeChannel, client: YoutubeClient, now
 
   const rows = [
     ...totals.map((r) => ({ day: String(r.day), contentType: "ALL", views: num(r.views), minutesWatched: num(r.estimatedMinutesWatched), subscribersGained: num(r.subscribersGained), subscribersLost: num(r.subscribersLost), likes: num(r.likes), comments: num(r.comments), shares: num(r.shares) })),
-    ...byType.map((r) => ({ day: String(r.day), contentType: String(r.creatorContentType ?? "UNSPECIFIED").toUpperCase(), views: num(r.views), minutesWatched: num(r.estimatedMinutesWatched), subscribersGained: num(r.subscribersGained), subscribersLost: num(r.subscribersLost), likes: 0, comments: 0, shares: 0 })),
+    ...byType.map((r) => ({ day: String(r.day), contentType: normalizeContentType(r.creatorContentType), views: num(r.views), minutesWatched: num(r.estimatedMinutesWatched), subscribersGained: num(r.subscribersGained), subscribersLost: num(r.subscribersLost), likes: 0, comments: 0, shares: 0 })),
   ].map((r) => ({ ...r, channelRef: channel.id }));
 
   if (rows.length) {
@@ -236,7 +237,7 @@ async function syncAnalytics(channel: YoutubeChannel, client: YoutubeClient, now
   const formats = await analyticsQuery(client, { startDate: since, endDate: today, dimensions: "video,creatorContentType", metrics: "views", sort: "-views", maxResults: 200 })
     .then(tableObjects)
     .catch(() => []);
-  const formatOf = new Map(formats.map((r) => [String(r.video), String(r.creatorContentType ?? "").toUpperCase()]));
+  const formatOf = new Map(formats.map((r) => [String(r.video), normalizeContentType(r.creatorContentType)]));
   for (const r of perVideo) {
     const type = formatOf.get(String(r.video));
     const format = type === "SHORTS" ? "SHORT" : type === "LIVE_STREAM" ? "LIVE" : type === "VIDEO_ON_DEMAND" ? "VIDEO" : undefined;

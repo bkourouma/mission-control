@@ -15,6 +15,7 @@ import {
   launchBaseline,
   launchCheckpoint,
   monetizationTiers,
+  normalizeContentType,
   outlierScores,
   pacificDay,
   parseIsoDuration,
@@ -263,5 +264,15 @@ describe("message WhatsApp groupé", () => {
     );
     expect(text.startsWith("📺 @moi — semaine\n• Abonnés : +12")).toBe(true);
     expect(text).toContain("• 🚀 « A » décolle");
+  });
+});
+
+describe("formats renvoyés par YouTube Analytics", () => {
+  it("ramène le camelCase de l'API à nos constantes", () => {
+    expect(normalizeContentType("videoOnDemand")).toBe("VIDEO_ON_DEMAND");
+    expect(normalizeContentType("liveStream")).toBe("LIVE_STREAM");
+    expect(normalizeContentType("shorts")).toBe("SHORTS");
+    expect(normalizeContentType("SHORTS")).toBe("SHORTS");
+    expect(normalizeContentType(undefined)).toBe("UNSPECIFIED");
   });
 });

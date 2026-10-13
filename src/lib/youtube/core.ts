@@ -115,6 +115,12 @@ export function dailySeries(rows: readonly DayRow[], start: string, end: string)
 }
 
 export const CONTENT_TYPES = ["VIDEO_ON_DEMAND", "SHORTS", "LIVE_STREAM"] as const;
+
+/** YouTube Analytics écrit les formats en camelCase (« videoOnDemand », « liveStream », « shorts », « story ») : on les ramène à nos constantes. */
+export function normalizeContentType(value: unknown): string {
+  const key = String(value ?? "").replace(/[_\s-]/g, "").toLowerCase();
+  return ({ shorts: "SHORTS", videoondemand: "VIDEO_ON_DEMAND", livestream: "LIVE_STREAM", story: "STORY" } as Record<string, string>)[key] ?? "UNSPECIFIED";
+}
 export type ContentType = (typeof CONTENT_TYPES)[number];
 export const CONTENT_TYPE_LABEL: Record<ContentType, string> = { VIDEO_ON_DEMAND: "Vidéos longues", SHORTS: "Shorts", LIVE_STREAM: "Lives" };
 

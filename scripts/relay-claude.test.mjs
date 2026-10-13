@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,12 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ALLOWED_TOOLS,
+  extractReportJson,
+  isSafeRelativePath,
+  SEO_ALLOWED_TOOLS,
+  SEO_DISALLOWED_TOOLS,
+  seoClaudeArgs,
+  seoDirName,
   branchFor,
   buildPrompt,
   claudeArgs,
@@ -186,6 +192,34 @@ describe("file d'envoi (reporter)", () => {
   });
 });
 
+describe("analyse SEO (logique pure)", () => {
+  it("Claude ne peut que lire et chercher sur le web : ni commande, ni écriture, ni le dossier d'OpenClaw", () => {
+    expect(SEO_ALLOWED_TOOLS).toEqual(expect.arrayContaining(["Read", "WebSearch", "WebFetch"]));
+    for (const t of ["Bash", "Edit", "Write", "MultiEdit"]) {
+      expect(SEO_ALLOWED_TOOLS).not.toContain(t);
+      expect(SEO_DISALLOWED_TOOLS).toContain(t);
+    }
+    expect(SEO_DISALLOWED_TOOLS).toContain("Read(//home/node/.openclaw/**)");
+    const args = seoClaudeArgs({ model: "m", budget: 3 });
+    expect(args).toEqual(expect.arrayContaining(["--permission-mode", "default", "--max-budget-usd", "3", "--model", "m"]));
+    expect(args).not.toContain("acceptEdits");
+  });
+  it("chemins du dossier : relatifs et simples uniquement", () => {
+    for (const ok of ["dossier.json", "pages/01.md", "a/b-c_d/e.txt"]) expect(isSafeRelativePath(ok)).toBe(true);
+    for (const bad of ["../x.json", "/etc/passwd.txt", "pages/../../x.md", "C:\\x.json", "a\\b.md", "x.sh", "", "pages//a.md", "~/.openclaw/a.json"]) expect(isSafeRelativePath(bad)).toBe(false);
+    expect(seoDirName("cm../x")).toBe("seo-cmx");
+  });
+  it("retrouve le rapport JSON dans le dernier message, même entouré", () => {
+    const fence = "```";
+    expect(extractReportJson('{"summary":"a"}')).toEqual({ summary: "a" });
+    expect(extractReportJson(`Voici :\n${fence}json\n{"summary":"b"}\n${fence}\nFin.`)).toEqual({ summary: "b" });
+    expect(extractReportJson('Bla {"summary":"c"} bla')).toEqual({ summary: "c" });
+    expect(extractReportJson("pas de JSON")).toBeNull();
+    expect(extractReportJson("[1,2]")).toBeNull();
+    expect(extractReportJson(undefined)).toBeNull();
+  });
+});
+
 // ───────────────────────── intégration : vrai git, faux gh / claude / dashboard ─────────────────────────
 
 const FAKE_GH = String.raw`
@@ -225,6 +259,19 @@ if (mode === "slow") {
   process.exit(0);
 }
 if (mode === "crash") { console.error("Boom : non connecté"); process.exit(3); }
+if (mode.startsWith("seo")) {
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const dossier = JSON.parse(readFileSync("dossier.json", "utf8"));
+  const pages = readdirSync("pages");
+  emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "s1", name: "WebSearch", input: { query: "audit seo" } }] } });
+  emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "s1", content: "résultats" }] } });
+  if (mode === "seo-slow") { await new Promise((r) => setTimeout(r, 60_000)); process.exit(0); }
+  const report = { summary: "Analyse de " + dossier.site.domain + " (" + pages.length + " page)", pages: [], site: { diagnosis: "ok", recommendations: [] }, competitors: [] };
+  const fence = String.fromCharCode(96).repeat(3);
+  const text = mode === "seo-prose" ? "Voici le rapport :\n" + fence + "json\n" + JSON.stringify(report) + "\n" + fence : mode === "seo-garbage" ? "Je n'ai pas pu conclure." : JSON.stringify(report);
+  emit({ type: "result", subtype: "success", is_error: false, result: text, total_cost_usd: 0.4, num_turns: 9 });
+  process.exit(0);
+}
 emit({ type: "assistant", message: { content: [{ type: "text", text: "Je crée la page." }, { type: "tool_use", id: "t1", name: "Write", input: { file_path: process.cwd() + "/a-propos.txt", content: "À propos" } }] } });
 if (mode !== "nochange" && mode !== "error") writeFileSync("a-propos.txt", "À propos\n");
 if (mode === "secret" || mode === "leak") writeFileSync(".env", "TOKEN=abcdef123456\n");
@@ -345,6 +392,14 @@ function relay(c, dash, { mode = "ok", args = [], env = {} } = {}) {
 
 const NEW_RUN = { id: "cmusNEW0001", repo: "bkourouma/abracodabra", title: "Ajouter une page À propos", body: "Une page simple.", issueNumber: null, defaultBranch: "main" };
 const OLD_RUN = { id: "cmusOLD0002", repo: "bkourouma/abracodabra", title: "Issue n°5", body: "Regarde surtout le fichier src/a.ts", issueNumber: 5, defaultBranch: "main" };
+const SEO_RUN = {
+  id: "cmusSEO0003",
+  kind: "SEO_AUDIT",
+  title: "Analyse SEO · exemple.com",
+  siteDomain: "exemple.com",
+  prompt: "Analyse ce site.",
+  files: { "dossier.json": JSON.stringify({ site: { domain: "exemple.com" } }), "pages/01.md": "# Accueil" },
+};
 
 describe("relay-claude (intégration)", () => {
   it("nouvelle issue : issue créée, Claude travaille, branche poussée, PR ouverte, main intact", async () => {
@@ -602,6 +657,79 @@ describe("relay-claude (intégration)", () => {
       await dash.close();
     }
   }, 120_000);
+
+  it("analyse SEO : fichiers écrits, Claude en lecture + web dans un dossier à part, rapport renvoyé, dossier supprimé, aucun appel gh", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [SEO_RUN] });
+    try {
+      const r = await relay(c, dash, { mode: "seo" });
+      expect(r.code, r.stderr).toBe(0);
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(merged(dash.reports).report).toEqual({ summary: "Analyse de exemple.com (1 page)", pages: [], site: { diagnosis: "ok", recommendations: [] }, competitors: [] });
+      const calls = c.calls();
+      expect(calls.some((x) => x.gh)).toBe(false);
+      const claude = calls.find((x) => x.claude).claude;
+      expect(claude.cwd.replace(/\\/g, "/")).toMatch(/\/work\/seo-cmusSEO0003$/);
+      expect(claude.prompt).toBe("Analyse ce site.");
+      expect(claude.args).toEqual(expect.arrayContaining(["--allowedTools", "WebSearch", "WebFetch", "--disallowedTools", "Bash", "Write"]));
+      expect(claude.envKeys.join(",")).not.toMatch(/INGEST_TOKEN|FAKE_|OPENCLAW|GH_|CLAUDE_WEB/);
+      expect(existsSync(join(c.work, "seo-cmusSEO0003"))).toBe(false);
+      expect(events(dash.reports).filter((e) => e.type === "log").map((e) => e.message)).toEqual(expect.arrayContaining(["Dossier préparé : 2 fichier(s) pour exemple.com", "Rapport reçu."]));
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
+
+  it("analyse SEO : rapport entouré de texte malgré la consigne → retrouvé quand même", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [SEO_RUN] });
+    try {
+      await relay(c, dash, { mode: "seo-prose" });
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(merged(dash.reports).report.summary).toBe("Analyse de exemple.com (1 page)");
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
+
+  it("analyse SEO : dernier message sans JSON → échec expliqué", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [SEO_RUN] });
+    try {
+      await relay(c, dash, { mode: "seo-garbage" });
+      expect(finalStatus(dash.reports)).toBe("FAILED");
+      expect(merged(dash.reports).error).toMatch(/pas un rapport JSON/);
+      expect(merged(dash.reports).report).toBeUndefined();
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
+
+  it("analyse SEO : chemin de fichier dangereux → refus, Claude n'est jamais lancé, rien n'est écrit hors du dossier", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [{ ...SEO_RUN, files: { "dossier.json": "{}", "../evade.md": "x" } }] });
+    try {
+      await relay(c, dash, { mode: "seo" });
+      expect(finalStatus(dash.reports)).toBe("FAILED");
+      expect(merged(dash.reports).error).toMatch(/chemins refusés.*evade/);
+      expect(c.calls().some((x) => x.claude)).toBe(false);
+      expect(existsSync(join(c.work, "evade.md"))).toBe(false);
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
+
+  it("analyse SEO : arrêt demandé par le dashboard → STOPPED, dossier supprimé", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [SEO_RUN], stopWhen: (_b, all) => events(all).some((e) => e.type === "user") });
+    try {
+      await relay(c, dash, { mode: "seo-slow" });
+      expect(finalStatus(dash.reports)).toBe("STOPPED");
+      expect(existsSync(join(c.work, "seo-cmusSEO0003"))).toBe(false);
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
 
   it("aucune demande : sortie silencieuse, code 0", async () => {
     const c = fresh();

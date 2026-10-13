@@ -54,7 +54,7 @@ export function ClaudePanel({ project }: { project: ProjectDetailDto }) {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium group-hover:underline">{r.title}</span>
                     <span className="block truncate text-xs text-muted-foreground">
-                      {shortRepoName(r.repo)}
+                      {shortRepoName(r.repo ?? "")}
                       {r.issueNumber ? ` · issue n°${r.issueNumber}` : ""}
                       {r.prUrl ? " · PR ouverte" : ""} · {ago(r.createdAt)}
                     </span>

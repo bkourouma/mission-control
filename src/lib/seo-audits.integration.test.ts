@@ -1,0 +1,185 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createGscClient, type GscTransport } from "@/lib/gsc";
+import type { SeoDossier } from "@/lib/seo";
+
+/**
+ * Agent SEO contre une VRAIE base SQLite temporaire (migrations réelles) : faux Google, faux site web.
+ * Préparation du dossier (sans sortir du site), dépôt dans la file, prise par le relais, rapport validé, dépôt du code d'un site.
+ */
+
+let dir: string;
+let audits: typeof import("@/lib/seo-audits");
+let runs: typeof import("@/lib/claude-runs");
+let db: typeof import("@/lib/db");
+
+const SITE = { id: "site-1", name: "Exemple", domain: "exemple.com" };
+const OTHER = { id: "site-2", name: "Autre", domain: "autre.com" };
+/** Période de 30 j : 11 sept. → 10 oct. 2026 ; précédente : 12 août → 10 sept. */
+const NOW = Date.UTC(2026, 9, 12, 12);
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "mc-seo-"));
+  const url = `file:${join(dir, "test.db").replace(/\\/g, "/")}`;
+  process.env.DATABASE_URL = url;
+  execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
+  db = await import("@/lib/db");
+  runs = await import("@/lib/claude-runs");
+  audits = await import("@/lib/seo-audits");
+}, 60_000);
+
+afterAll(async () => {
+  await db?.prisma.$disconnect();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** Faux Google : un mot-clé en baisse, un en hausse, un nouveau, un perdu ; chaque domaine a sa propriété. */
+function fakeGoogle(empty = false) {
+  const transport: GscTransport = async (_method, url, body) => {
+    if (url.endsWith("/sites")) return { siteEntry: [{ siteUrl: "sc-domain:exemple.com", permissionLevel: "siteOwner" }, { siteUrl: "sc-domain:autre.com", permissionLevel: "siteOwner" }] };
+    const host = decodeURIComponent(url).includes("autre.com") ? "autre.com" : "exemple.com";
+    const b = body as { startDate: string; endDate: string; dimensions?: string[] };
+    // La période précédente finit la veille du début de la période courante : on la reconnaît à sa date de fin plus ancienne.
+    const previous = b.endDate < "2026-09-20";
+    const dims = b.dimensions?.join(",") ?? "";
+    const r = (keys: string[], position: number, impressions: number, clicks = 1) => ({ keys, position, impressions, clicks, ctr: clicks / impressions });
+    if (empty && dims) return { rows: [] };
+    if (!dims) return { rows: [previous ? r([], 9, 500, 10) : r([], 8, 700, 20)] };
+    if (dims === "query") return { rows: previous ? [r(["audit seo"], 4, 100), r(["agence web"], 15, 50), r(["ancien"], 6, 40)] : [r(["audit seo"], 11, 120), r(["agence web"], 6, 60), r(["nouveau mot"], 14, 30)] };
+    if (dims === "page") return { rows: previous ? [r([`https://${host}/audit`], 5, 140)] : [r([`https://${host}/audit`], 9, 150), r([`https://${host}/agence`], 6, 60)] };
+    if (dims === "query,page")
+      return {
+        rows: previous
+          ? [r(["audit seo", `https://${host}/audit`], 4, 100), r(["ancien", `https://${host}/vieux`], 6, 40)]
+          : [r(["audit seo", `https://${host}/audit`], 11, 120), r(["agence web", `https://${host}/agence`], 6, 60), r(["nouveau mot", "https://ailleurs.com/x"], 14, 30)],
+      };
+    return {};
+  };
+  return createGscClient({ clientEmail: "sa@projet.iam.gserviceaccount.com", privateKey: "k" }, transport);
+}
+
+/** Faux site : pages HTML, une redirection interne, une redirection vers l'extérieur, robots.txt, sitemap. */
+function fakeWeb() {
+  const seen: string[] = [];
+  const page = (title: string, h1: string) => `<html lang="fr"><head><title>${title}</title><meta name="description" content="Desc ${title}"></head><body><main><h1>${h1}</h1><p>Texte de ${title}.</p></main></body></html>`;
+  const res = (body: string, status = 200, headers: Record<string, string> = { "content-type": "text/html; charset=utf-8" }) => new Response(body, { status, headers });
+  const fetchImpl = async (url: string) => {
+    seen.push(url);
+    const { pathname } = new URL(url);
+    if (pathname === "/audit") return res(page("Audit", "Audit SEO"));
+    if (pathname === "/agence") return res("", 301, { location: "/agence-web" });
+    if (pathname === "/agence-web") return res(page("Agence", "Agence web"));
+    if (pathname === "/vieux") return res("", 302, { location: "https://pirate.example/vol" });
+    if (pathname === "/") return res(page("Accueil", "Bienvenue"));
+    if (pathname === "/robots.txt") return res("User-agent: *\nSitemap: https://exemple.com/plan.xml", 200, { "content-type": "text/plain" });
+    if (pathname === "/plan.xml") return res("<urlset><url><loc>https://exemple.com/audit</loc></url><url><loc>https://exemple.com/agence-web</loc></url></urlset>", 200, { "content-type": "application/xml" });
+    return res("introuvable", 404);
+  };
+  return { seen, fetchImpl: fetchImpl as unknown as typeof fetch };
+}
+
+const assistantText = (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
+const REPORT = {
+  summary: "La page Audit perd 7 places.",
+  pages: [{ url: "https://exemple.com/audit", diagnosis: "Le mot-clé manque dans le H1.", keywords: [{ query: "audit seo", trend: "down", position: 11, previousPosition: 4 }], recommendations: [{ title: "Réécrire le H1", action: "rewrite", priority: "high", details: "H1 : « Audit SEO complet »", keywords: ["audit seo"] }] }],
+  site: { diagnosis: "Peu de pages.", recommendations: [] },
+  competitors: [],
+};
+
+describe("préparation et dépôt d'une analyse", () => {
+  let auditId: string;
+
+  it("lit Search Console, ne lit que des pages du site (redirections comprises), dépose l'analyse en attente", async () => {
+    const web = fakeWeb();
+    const run = await audits.createAudit(fakeGoogle(), SITE, "30d", web.fetchImpl, NOW);
+    auditId = run.id;
+    expect(run).toMatchObject({ kind: "SEO_AUDIT", status: "QUEUED", siteId: "site-1", siteDomain: "exemple.com", projectId: null, repo: null, title: "Analyse SEO · exemple.com" });
+    expect(web.seen.some((u) => u.includes("pirate.example") || u.includes("ailleurs.com"))).toBe(false);
+
+    const stored = await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: run.id } });
+    const dossier = JSON.parse(stored.dossier ?? "") as SeoDossier;
+    expect(dossier.site).toEqual({ name: "Exemple", domain: "exemple.com", property: "sc-domain:exemple.com" });
+    expect(dossier.movers.down.map((m) => m.query)).toEqual(["audit seo"]);
+    expect(dossier.movers.up.map((m) => m.query)).toEqual(["agence web"]);
+    expect(dossier.movers.lost.map((m) => m.query)).toEqual(["ancien"]);
+    expect(dossier.movers.new.map((m) => m.query)).toEqual(["nouveau mot"]);
+
+    const byUrl = Object.fromEntries(dossier.pages.map((p) => [p.url, p]));
+    expect(byUrl["https://exemple.com/audit"]).toMatchObject({ facts: { title: "Audit", h1: ["Audit SEO"] }, fetchError: null, totals: { position: 9 }, prev: { position: 5 } });
+    expect(byUrl["https://exemple.com/audit"].reasons[0]).toBe("en baisse : « audit seo »");
+    expect(byUrl["https://exemple.com/agence"]).toMatchObject({ facts: { finalUrl: "https://exemple.com/agence-web", h1: ["Agence web"] } });
+    expect(byUrl["https://exemple.com/vieux"]).toMatchObject({ facts: null, fetchError: expect.stringMatching(/hors du site refusée/) });
+    expect(dossier.pages.some((p) => p.url.includes("ailleurs.com"))).toBe(false);
+    expect(dossier.sitemap).toMatchObject({ url: "https://exemple.com/plan.xml", count: 2 });
+    expect(dossier.robots.text).toContain("Sitemap:");
+  });
+
+  it("une seule analyse à la fois par site ; un autre site peut en lancer une", async () => {
+    await expect(audits.createAudit(fakeGoogle(), SITE, "30d", fakeWeb().fetchImpl, NOW)).rejects.toMatchObject({ status: 409 });
+    const other = await audits.createAudit(fakeGoogle(), OTHER, "30d", fakeWeb().fetchImpl, NOW);
+    await runs.requestStop(other.id);
+  });
+
+  it("refuse un site sans mot-clé, ou inconnu de Search Console", async () => {
+    await expect(audits.createAudit(fakeGoogle(true), { ...SITE, id: "vide" }, "30d", fakeWeb().fetchImpl, NOW)).rejects.toMatchObject({ status: 400 });
+    await expect(audits.createAudit(fakeGoogle(), { id: "x", name: "X", domain: "inconnu.com" }, "30d", fakeWeb().fetchImpl, NOW)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/ne connaît pas/) });
+  });
+
+  it("le relais reçoit la consigne et les fichiers ; le rapport validé est enregistré, sa synthèse devient le message final", async () => {
+    const claimed = await runs.claimNextRun();
+    expect(claimed).toMatchObject({ id: auditId, kind: "SEO_AUDIT", siteDomain: "exemple.com" });
+    if (claimed?.kind !== "SEO_AUDIT") throw new Error("analyse attendue");
+    expect(claimed.prompt).toContain("exemple.com");
+    expect(Object.keys(claimed.files)).toEqual(expect.arrayContaining(["dossier.json", "pages/01.md"]));
+
+    await runs.recordReport(auditId, {
+      events: [{ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: `/home/node/mc-claude/work/seo-${auditId}/dossier.json` } }] } }, assistantText("J'analyse.")],
+    });
+    const end = await runs.recordReport(auditId, { events: [{ type: "result", subtype: "success", is_error: false, result: JSON.stringify(REPORT), total_cost_usd: 0.5, num_turns: 12 }], status: "SUCCESS", report: REPORT });
+    expect(end.status).toBe("SUCCESS");
+
+    const detail = await runs.getRun(auditId);
+    expect(detail.run).toMatchObject({ status: "SUCCESS", summary: "La page Audit perd 7 places.", costUsd: 0.5 });
+    expect(detail.report?.pages[0].recommendations[0]).toMatchObject({ title: "Réécrire le H1", action: "rewrite", priority: "high" });
+    expect(detail.events.find((e) => e.tool === "Read")?.title).toBe("Read dossier.json");
+    expect((await audits.listAudits("site-1")).map((r) => r.id)).toContain(auditId);
+    expect(await audits.listAudits("personne")).toEqual([]);
+  });
+
+  it("rapport illisible, ou succès sans rapport : échec expliqué", async () => {
+    const bad = await db.prisma.claudeRun.create({ data: { kind: "SEO_AUDIT", siteId: "site-9", siteDomain: "neuf.com", title: "A", dossier: "{}", status: "RUNNING" } });
+    const r1 = await runs.recordReport(bad.id, { events: [], status: "SUCCESS", report: { pages: [] } });
+    expect(r1.status).toBe("FAILED");
+    expect((await runs.getRun(bad.id)).run.error).toMatch(/Rapport de Claude illisible/);
+
+    const none = await db.prisma.claudeRun.create({ data: { kind: "SEO_AUDIT", siteId: "site-9", siteDomain: "neuf.com", title: "B", dossier: "{}", status: "RUNNING" } });
+    expect((await runs.recordReport(none.id, { events: [], status: "SUCCESS" })).status).toBe("FAILED");
+    expect((await runs.getRun(none.id)).run.error).toMatch(/pas rendu de rapport/);
+  });
+
+  it("dossier illisible au moment de la prise : échec, le relais reçoit la demande suivante", async () => {
+    const broken = await db.prisma.claudeRun.create({ data: { kind: "SEO_AUDIT", siteId: "site-8", siteDomain: "casse.com", title: "C", dossier: "pas du json" } });
+    expect(await runs.claimNextRun()).toBeNull();
+    expect((await runs.getRun(broken.id)).run).toMatchObject({ status: "FAILED", error: "Dossier de l'analyse illisible." });
+  });
+});
+
+describe("dépôt du code d'un site", () => {
+  it("relie, change et délie ; un dépôt ne sert qu'un site", async () => {
+    const p = await db.prisma.project.create({ data: { name: "Sites", repos: { create: [{ fullName: "bkourouma/site-a" }, { fullName: "bkourouma/site-b" }] } } });
+    const [a, b] = await db.prisma.projectRepo.findMany({ where: { projectId: p.id }, orderBy: { fullName: "asc" } });
+
+    expect((await audits.getSiteRepo("site-1")).linked).toBeNull();
+    expect((await audits.setSiteRepo("site-1", a.id)).linked).toEqual({ id: a.id, fullName: "bkourouma/site-a", projectId: p.id, projectName: "Sites" });
+    expect((await audits.setSiteRepo("site-1", b.id)).linked?.fullName).toBe("bkourouma/site-b");
+    expect((await db.prisma.projectRepo.findUniqueOrThrow({ where: { id: a.id } })).siteId).toBeNull();
+
+    await expect(audits.setSiteRepo("site-2", b.id)).rejects.toMatchObject({ status: 409 });
+    await expect(audits.setSiteRepo("site-2", "inconnu")).rejects.toMatchObject({ status: 404 });
+    expect((await audits.setSiteRepo("site-1", null)).linked).toBeNull();
+    expect((await audits.getSiteRepo("site-1")).options.map((o) => o.fullName)).toEqual(["bkourouma/site-a", "bkourouma/site-b"]);
+  });
+});

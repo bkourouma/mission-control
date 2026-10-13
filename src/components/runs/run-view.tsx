@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { RunStatusBadge } from "@/components/runs/run-status-badge";
+import { SeoReportView } from "@/components/sites/seo-report";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
@@ -12,8 +13,11 @@ import { buildTimeline, formatDuration, isActive, touchedFiles, type TimelineIte
 import { ago } from "@/lib/format";
 import { repoUrl } from "@/lib/repos";
 import { useInvalidateRuns, useRunStream } from "@/lib/run-hooks";
+import { useInvalidateSeo } from "@/lib/seo-hooks";
 import type { RunDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+const DAY = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 
 const TOOL_ICON: Record<string, typeof Wrench> = { Read: FileText, Edit: Pencil, Write: Pencil, MultiEdit: Pencil, NotebookEdit: Pencil, Bash: SquareTerminal, Grep: Search, Glob: Search, WebFetch: Globe, WebSearch: Globe };
 
@@ -108,10 +112,18 @@ function Meta({ run, now }: { run: RunDto; now: number }) {
   const end = run.finishedAt ? new Date(run.finishedAt).getTime() : now;
   return (
     <dl className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-      <a href={repoUrl(run.repo)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
-        {run.repo} <ExternalLink className="size-3 text-muted-foreground" aria-hidden />
-        <span className="sr-only">(ouvre GitHub)</span>
-      </a>
+      {run.repo && (
+        <a href={repoUrl(run.repo)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
+          {run.repo} <ExternalLink className="size-3 text-muted-foreground" aria-hidden />
+          <span className="sr-only">(ouvre GitHub)</span>
+        </a>
+      )}
+      {run.kind === "SEO_AUDIT" && run.siteDomain && (
+        <a href={`https://${run.siteDomain}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
+          {run.siteDomain} <ExternalLink className="size-3 text-muted-foreground" aria-hidden />
+          <span className="sr-only">(ouvre le site)</span>
+        </a>
+      )}
       {run.issueUrl && run.issueNumber && (
         <a href={run.issueUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline">
           Issue n°{run.issueNumber} <ExternalLink className="size-3" aria-hidden />
@@ -133,8 +145,9 @@ function Meta({ run, now }: { run: RunDto; now: number }) {
 }
 
 export function RunView({ id }: { id: string }) {
-  const { run, events, error, notFound } = useRunStream(id);
+  const { run, events, report, error, notFound } = useRunStream(id);
   const invalidate = useInvalidateRuns();
+  const invalidateSeo = useInvalidateSeo();
   const items = useMemo(() => buildTimeline(events), [events]);
   const files = useMemo(() => touchedFiles(events), [events]);
   const active = !!run && isActive(run.status);
@@ -159,7 +172,8 @@ export function RunView({ id }: { id: string }) {
     try {
       const updated = await api<RunDto>(`/api/runs/${id}/stop`, { method: "POST" });
       toast.success(updated.status === "STOPPED" ? "Run arrêté" : "Arrêt demandé : Claude s'interrompt dans quelques secondes");
-      invalidate(updated.projectId);
+      if (updated.projectId) invalidate(updated.projectId);
+      if (updated.siteId) invalidateSeo(updated.siteId);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -190,12 +204,40 @@ export function RunView({ id }: { id: string }) {
     );
   }
 
+  const seo = run.kind === "SEO_AUDIT";
+  const timeline = (
+    <>
+      {items.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">{active ? "Rien à afficher pour l'instant…" : "Aucun événement enregistré."}</p>
+      ) : (
+        <ol className="space-y-2.5">
+          {items.map((item) => (
+            <li key={item.seq}>
+              <TimelineRow item={item} live={active} />
+            </li>
+          ))}
+        </ol>
+      )}
+      {active && items.length > 0 && (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin" aria-hidden /> Claude travaille…
+        </p>
+      )}
+    </>
+  );
+
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-4 md:p-6">
       <header className="space-y-3">
-        <Link href={`/projects/${run.projectId}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-3.5" /> {run.projectName}
-        </Link>
+        {seo ? (
+          <Link href={run.siteId ? `/sites/${run.siteId}` : "/sites"} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <ArrowLeft className="size-3.5" /> {run.siteDomain ?? "Sites"}
+          </Link>
+        ) : (
+          <Link href={`/projects/${run.projectId}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <ArrowLeft className="size-3.5" /> {run.projectName}
+          </Link>
+        )}
         <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
           <h1 className="min-w-0 flex-1 basis-64 text-xl font-semibold tracking-tight break-words">{run.title}</h1>
           <div className="flex items-center gap-2">
@@ -222,7 +264,7 @@ export function RunView({ id }: { id: string }) {
         <Meta run={run} now={now} />
         {run.body && (
           <details className="rounded-lg border border-border bg-card/60 text-sm">
-            <summary className="cursor-pointer rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">Consigne donnée à Claude</summary>
+            <summary className="cursor-pointer rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">{seo ? "Données remises à Claude" : "Consigne donnée à Claude"}</summary>
             <p className="border-t border-border/60 p-3 leading-relaxed break-words whitespace-pre-wrap">{run.body}</p>
           </details>
         )}
@@ -270,27 +312,25 @@ export function RunView({ id }: { id: string }) {
         </section>
       )}
 
-      <section aria-label="Déroulé" className="space-y-2.5">
-        <h2 className="text-xs font-medium text-muted-foreground">Déroulé · {events.length} événement{events.length > 1 ? "s" : ""}</h2>
-        {items.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">{active ? "Rien à afficher pour l'instant…" : "Aucun événement enregistré."}</p>
-        ) : (
-          <ol className="space-y-2.5">
-            {items.map((item) => (
-              <li key={item.seq}>
-                <TimelineRow item={item} live={active} />
-              </li>
-            ))}
-          </ol>
-        )}
-        {active && items.length > 0 && (
-          <p className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin" aria-hidden /> Claude travaille…
-          </p>
-        )}
-      </section>
+      {seo && report ? (
+        <>
+          <SeoReportView report={report} siteId={run.siteId} domain={run.siteDomain ?? ""} auditUrl={typeof window === "undefined" ? null : window.location.href} date={DAY.format(new Date(run.finishedAt ?? run.createdAt))} />
+          {/* Analyse terminée : le rapport passe d'abord, le déroulé reste consultable. */}
+          <details className="group space-y-2.5 rounded-lg border border-border bg-card/60 p-3">
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              Déroulé de l&apos;analyse · {events.length} événement{events.length > 1 ? "s" : ""}
+            </summary>
+            <div className="space-y-2.5 pt-2.5">{timeline}</div>
+          </details>
+        </>
+      ) : (
+        <section aria-label="Déroulé" className="space-y-2.5">
+          <h2 className="text-xs font-medium text-muted-foreground">Déroulé · {events.length} événement{events.length > 1 ? "s" : ""}</h2>
+          {timeline}
+        </section>
+      )}
 
-      {run.summary && !active && (
+      {run.summary && !active && !(seo && report) && (
         <section aria-label="Résultat" className="space-y-1.5 rounded-lg border border-border bg-card p-3">
           <h2 className="text-xs font-medium text-muted-foreground">Dernier message de Claude</h2>
           <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{run.summary}</p>

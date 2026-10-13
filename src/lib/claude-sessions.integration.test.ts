@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AGENT_STALE_MS, cloudKey, cloudSessionState, extractSessionUrl, isRelayBranch, localSessionState, WORKING_MS } from "@/lib/claude-session-state";
 import { repoIngestSchema, sessionReportSchema } from "@/lib/schemas";
 
@@ -99,7 +99,9 @@ describe("rapport de l'agent du PC", () => {
       NOW,
     );
     expect(cur).toEqual({ [SID]: 500 });
-    const { session, events } = await sessions.getSession((await db.prisma.claudeSession.findFirstOrThrow()).id);
+    // L'état « Travaille » se calcule à l'heure de la lecture : on la fige sur NOW (sinon le test vieillit avec le calendrier).
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const { session, events } = await sessions.getSession((await db.prisma.claudeSession.findFirstOrThrow()).id).finally(() => vi.useRealTimers());
     expect(events.map((e) => [e.seq, e.kind, e.title])).toEqual([
       [1, "prompt", "Fais le menu"],
       [2, "text", "D'accord, je commence."],

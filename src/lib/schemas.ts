@@ -307,6 +307,8 @@ export const runReportSchema = z.object({
   branch: z.string().max(200).nullish(),
   prUrl: httpUrl.nullish(),
   error: z.string().max(2000).nullish(),
+  /** Analyse SEO : contenu de rapport.json (validé par seoReportSchema à l'enregistrement). */
+  report: z.unknown().optional(),
 });
 export type RunReport = z.infer<typeof runReportSchema>;
 

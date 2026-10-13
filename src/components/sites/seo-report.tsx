@@ -1,0 +1,165 @@
+"use client";
+
+import { Bot, ExternalLink, FilePlus2, Globe, Minus, PencilLine, Plus, Swords, Wrench } from "lucide-react";
+import { useState } from "react";
+import { DelegateForm } from "@/components/sites/seo-delegate";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { formatPosition, pagePath } from "@/lib/search";
+import { ACTION_LABEL, PRIORITY_LABEL, TREND_LABEL, allRecommendations, recommendationIssue, type SeoRecommendation, type SeoReport } from "@/lib/seo";
+import { cn } from "@/lib/utils";
+
+const ACTION_ICON: Record<SeoRecommendation["action"], typeof Plus> = { add: Plus, remove: Minus, rewrite: PencilLine, new_page: FilePlus2, technical: Wrench };
+const PRIORITY_CLS: Record<SeoRecommendation["priority"], string> = {
+  high: "bg-urgent/10 text-urgent ring-urgent/25",
+  medium: "bg-high/10 text-high ring-high/25",
+  low: "bg-muted text-muted-foreground ring-border",
+};
+const TREND_CLS: Record<string, string> = { up: "text-ok", near: "text-ok", new: "text-ok", down: "text-high", lost: "text-urgent", stable: "text-muted-foreground" };
+const EFFORT_LABEL = { small: "effort léger", medium: "effort moyen", large: "gros effort" } as const;
+const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
+const byPriority = (a: SeoRecommendation, b: SeoRecommendation) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
+
+const pathOf = (url: string | null | undefined) => (url ? pagePath(url) : null);
+
+type Delegate = (rec: SeoRecommendation) => void;
+
+function Recommendation({ rec, onDelegate }: { rec: SeoRecommendation; onDelegate: Delegate | null }) {
+  const Icon = ACTION_ICON[rec.action];
+  return (
+    <li className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className={cn("rounded-md px-1.5 py-0.5 font-medium ring-1", PRIORITY_CLS[rec.priority])}>{PRIORITY_LABEL[rec.priority]}</span>
+        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground">
+          <Icon className="size-3" aria-hidden /> {ACTION_LABEL[rec.action]}
+        </span>
+        {rec.effort && <span className="text-muted-foreground">{EFFORT_LABEL[rec.effort]}</span>}
+      </div>
+      <p className="text-sm font-medium break-words">{rec.title}</p>
+      <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">{rec.details}</p>
+      {(rec.keywords.length > 0 || rec.page) && (
+        <p className="text-xs text-muted-foreground">
+          {rec.page && <span className="font-mono">{pathOf(rec.page)}</span>}
+          {rec.page && rec.keywords.length > 0 && " · "}
+          {rec.keywords.length > 0 && <>mots-clés : {rec.keywords.join(", ")}</>}
+        </p>
+      )}
+      {onDelegate && (
+        <Button size="sm" variant="outline" onClick={() => onDelegate(rec)}>
+          <Bot data-icon="inline-start" /> Confier à Claude
+        </Button>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Rapport de l'agent SEO : synthèse, puis page par page (constat, mots-clés, recommandations), le site entier,
+ * et ce que font les concurrents. Chaque recommandation peut être confiée à Claude (issue → pull request sur le dépôt du site).
+ */
+export function SeoReportView({ report, siteId, domain, auditUrl, date }: { report: SeoReport; siteId: string | null; domain: string; auditUrl: string | null; date: string }) {
+  const [delegating, setDelegating] = useState<SeoRecommendation | null>(null);
+  const all = allRecommendations(report);
+  const high = all.filter((r) => r.priority === "high").length;
+  const onDelegate: Delegate | null = siteId ? setDelegating : null;
+
+  return (
+    <div className="space-y-5">
+      <section aria-labelledby="seo-summary" className="space-y-2 rounded-xl border border-border bg-card p-4">
+        <h2 id="seo-summary" className="text-sm font-semibold">
+          Synthèse
+        </h2>
+        <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{report.summary}</p>
+        <p className="text-xs text-muted-foreground">
+          {all.length} recommandation{all.length > 1 ? "s" : ""}
+          {high > 0 && ` dont ${high} prioritaire${high > 1 ? "s" : ""}`} · {report.pages.length} page{report.pages.length > 1 ? "s" : ""} examinée{report.pages.length > 1 ? "s" : ""}
+          {report.competitors.length > 0 && ` · ${report.competitors.length} recherche${report.competitors.length > 1 ? "s" : ""} de concurrents`}
+        </p>
+      </section>
+
+      {report.pages.length > 0 && (
+        <section aria-labelledby="seo-pages" className="space-y-3">
+          <h2 id="seo-pages" className="text-sm font-semibold">
+            Page par page
+          </h2>
+          {report.pages.map((p, i) => (
+            <article key={`${p.url}-${i}`} className="space-y-3 rounded-xl border border-border bg-card p-4">
+              <header className="space-y-1">
+                <a href={p.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 font-mono text-sm font-medium break-all underline-offset-2 hover:underline">
+                  {pathOf(p.url)} <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="sr-only">(ouvre la page)</span>
+                </a>
+                {p.keywords.length > 0 && (
+                  <ul className="flex flex-wrap gap-1.5" aria-label="Mots-clés de la page">
+                    {p.keywords.map((k, j) => (
+                      <li key={`${k.query}-${j}`} className="rounded-md bg-muted px-1.5 py-0.5 text-xs">
+                        {k.query}{" "}
+                        <span className={cn("font-medium", TREND_CLS[k.trend])}>
+                          {TREND_LABEL[k.trend]}
+                          {k.position ? ` · ${formatPosition(k.position)}` : ""}
+                          {k.previousPosition ? ` (avant ${formatPosition(k.previousPosition)})` : ""}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </header>
+              {p.diagnosis && <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{p.diagnosis}</p>}
+              {p.recommendations.length > 0 && (
+                <ol className="space-y-2">
+                  {[...p.recommendations].sort(byPriority).map((r, j) => (
+                    <Recommendation key={j} rec={{ ...r, page: r.page || p.url }} onDelegate={onDelegate} />
+                  ))}
+                </ol>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
+
+      {(report.site.diagnosis || report.site.recommendations.length > 0) && (
+        <section aria-labelledby="seo-site" className="space-y-3 rounded-xl border border-border bg-card p-4">
+          <h2 id="seo-site" className="flex items-center gap-2 text-sm font-semibold">
+            <Globe className="size-4 text-muted-foreground" aria-hidden /> Le site entier
+          </h2>
+          {report.site.diagnosis && <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{report.site.diagnosis}</p>}
+          {report.site.recommendations.length > 0 && (
+            <ol className="space-y-2">
+              {[...report.site.recommendations].sort(byPriority).map((r, j) => (
+                <Recommendation key={j} rec={r} onDelegate={onDelegate} />
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+
+      {report.competitors.length > 0 && (
+        <section aria-labelledby="seo-competitors" className="space-y-3 rounded-xl border border-border bg-card p-4">
+          <h2 id="seo-competitors" className="flex items-center gap-2 text-sm font-semibold">
+            <Swords className="size-4 text-muted-foreground" aria-hidden /> Ce que font les concurrents
+          </h2>
+          {report.competitors.map((c, i) => (
+            <div key={`${c.query}-${i}`} className="space-y-1.5">
+              <p className="text-sm font-medium">« {c.query} »</p>
+              <ul className="space-y-1">
+                {c.leaders.map((l, j) => (
+                  <li key={j} className="text-xs text-muted-foreground">
+                    <a href={l.url} target="_blank" rel="noopener noreferrer nofollow" className="font-medium text-foreground break-all underline-offset-2 hover:underline">
+                      {l.title || l.url}
+                    </a>{" "}
+                    — {l.strengths}
+                  </li>
+                ))}
+              </ul>
+              {c.takeaways && <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{c.takeaways}</p>}
+            </div>
+          ))}
+        </section>
+      )}
+
+      <Dialog open={!!delegating} onOpenChange={(open) => !open && setDelegating(null)}>
+        <DialogContent>{delegating && siteId && <DelegateForm siteId={siteId} initial={recommendationIssue(delegating, { domain, auditUrl, date })} onClose={() => setDelegating(null)} />}</DialogContent>
+      </Dialog>
+    </div>
+  );
+}

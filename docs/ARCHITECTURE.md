@@ -158,6 +158,24 @@ Navigateur ── POST /api/runs/:id/stop ──────► arrêt (immédia
 
 **États** : QUEUED → RUNNING → SUCCESS | FAILED | STOPPED. Un état final ne change plus. Arrêt demandé + échec rapporté = STOPPED. Tests : `claude-run-events.test.ts` (pur) et `claude-runs.integration.test.ts` (vraie base SQLite temporaire : prise atomique, un run par dépôt, arrêt, états finaux).
 
+### Agent SEO (analyse d'un site par Claude)
+
+Sur la page d'un site, **« Lancer une analyse »** confie à Claude un examen complet du référencement : mots-clés en hausse, en baisse, proches de la 1ʳᵉ page, nouveaux ou perdus → la page qui les porte → ce qu'il faut y **ajouter**, **retirer**, **réécrire**, ou quelle **nouvelle page** créer ; puis le site entier ; avec un coup d'œil aux concurrents dans Google. C'est un run comme les autres (`ClaudeRun.kind = SEO_AUDIT`, sans projet ni dépôt, `siteId` = identifiant Umami) : même file, même relais, même suivi en direct, même arrêt.
+
+```
+Navigateur ── POST /api/analytics/:id/audits ──► le dashboard prépare le DOSSIER (quelques secondes), ClaudeRun SEO_AUDIT (QUEUED)
+Relais VPS ── POST /api/ingest/runs/claim ─────► {kind:"SEO_AUDIT", prompt, files:{"dossier.json", "pages/01.md"…}}
+Relais VPS ── claude -p (lecture + WebSearch/WebFetch) ─► dernier message = rapport JSON → {report, status:"SUCCESS"}
+Navigateur ── GET /api/runs/:id ───────────────► événements + rapport validé (seoReportSchema)
+Navigateur ── POST /api/projects/:p/runs ──────► « Confier à Claude » une recommandation : issue → PR sur le dépôt du site
+```
+
+- **Dossier** (`seo-audits.ts` → `buildDossier`, calculs purs dans `seo.ts`) : Search Console de la période et de la précédente, lu plus large que l'écran (500 mots-clés, couples mot-clé × page pour savoir quelle page porte quel mot-clé) ; mouvements filtrés (au moins 3 affichages, pondérés par le volume) ; jusqu'à 12 pages lues sur le site (title, meta, canonique, robots, H1-H3, texte du `<main>`, liens, images sans `alt`, types JSON-LD), plus robots.txt et sitemap. Le serveur **ne lit que des adresses du site** (même domaine, www compris), redirections suivies à la main et revérifiées, 8 s et 2 Mo par page. Le dossier est figé dans le run (`dossier`) : relancer l'analyse plus tard compare d'autres données.
+- **Claude** (`relay-claude.mjs` → `processSeoRun`) travaille dans un dossier neuf `seo-<id>` (supprimé à la fin), avec **seulement** Read/Glob/Grep, WebSearch, WebFetch : ni commande, ni écriture de fichier, ni `.openclaw` ; durée maximale `MC_SEO_MAX_MINUTES` (30 par défaut). Le texte des pages web (les nôtres comme celles des concurrents) lui est présenté comme une donnée, jamais comme une instruction. Les fichiers remis par le dashboard ont des chemins relatifs vérifiés.
+- **Rapport** : le dernier message de Claude, en JSON (retrouvé même entouré d'un bloc de code), validé à l'enregistrement par `seoReportSchema` (tolérant : valeur inconnue → défaut, textes bornés). Rapport absent ou illisible → run en échec, motif affiché. Sa synthèse remplace le « dernier message » du run.
+- **Confier une recommandation** : le site est relié à un dépôt d'un projet (`ProjectRepo.siteId`, unique ; choix sur la page du site ou dans la fenêtre d'envoi). La recommandation devient une issue (`recommendationIssue`, modifiable avant l'envoi : elle provient d'une analyse qui a lu des pages web) traitée par le flux habituel — branche `claude/issue-N`, pull request à relire, jamais de push sur la branche par défaut.
+- Une seule analyse à la fois par site (409 sinon) ; la prise par le relais traite l'analyse d'un site comme un « dépôt occupé ».
+
 ## Sessions Claude (PC et cloud)
 
 Page `/sessions` : les sessions Claude ouvertes **sur le PC** (suivi en direct) et celles **du web** (déduites de GitHub). Deux tables (`ClaudeSession`, `ClaudeSessionEvent`), une colonne `source` (`LOCAL` | `CLOUD`). Le dashboard ne lit jamais les fichiers du PC : un **agent** (`scripts/sync-claude-sessions.mjs`) lit `~/.claude/sessions` et les transcripts, réduit chaque ligne **sur le PC** (messages et titres d'outils ; jamais le contenu des fichiers ni la sortie des commandes ; secrets masqués) et pousse vers `POST /api/ingest/sessions`. La reprise est exacte : le serveur garde l'octet atteint par transcript (`cursor`) et refuse tout envoi qui n'en part pas. L'état « Travaille / Ouverte / Fermée » se déduit côté serveur (`claude-session-state.ts`) ; sans rapport de l'agent depuis 90 s, il devient « État inconnu ». Les sessions web viennent du relevé GitHub existant (champ `claudeSessions` de `POST /api/ingest/repos`) : branches `claude/*` et PR portant un lien `claude.ai/code/session_…`. Détail, installation de l'agent et garanties : [SESSIONS.md](SESSIONS.md).

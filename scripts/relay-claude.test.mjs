@@ -266,7 +266,7 @@ if (mode.startsWith("seo")) {
   emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "s1", name: "WebSearch", input: { query: "audit seo" } }] } });
   emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "s1", content: "résultats" }] } });
   if (mode === "seo-slow") { await new Promise((r) => setTimeout(r, 60_000)); process.exit(0); }
-  const report = { summary: "Analyse de " + dossier.site.domain + " (" + pages.length + " page)", pages: [], site: { diagnosis: "ok", recommendations: [] }, competitors: [] };
+  const report = { summary: "Analyse de " + dossier.site.domain + " (" + pages.length + " page)", pages: [], site: { diagnosis: mode === "seo-big" ? "x".repeat(30000) : "ok", recommendations: [] }, competitors: [] };
   const fence = String.fromCharCode(96).repeat(3);
   const text = mode === "seo-prose" ? "Voici le rapport :\n" + fence + "json\n" + JSON.stringify(report) + "\n" + fence : mode === "seo-garbage" ? "Je n'ai pas pu conclure." : JSON.stringify(report);
   emit({ type: "result", subtype: "success", is_error: false, result: text, total_cost_usd: 0.4, num_turns: 9 });
@@ -675,6 +675,20 @@ describe("relay-claude (intégration)", () => {
       expect(claude.envKeys.join(",")).not.toMatch(/INGEST_TOKEN|FAKE_|OPENCLAW|GH_|CLAUDE_WEB/);
       expect(existsSync(join(c.work, "seo-cmusSEO0003"))).toBe(false);
       expect(events(dash.reports).filter((e) => e.type === "log").map((e) => e.message)).toEqual(expect.arrayContaining(["Dossier préparé : 2 fichier(s) pour exemple.com", "Rapport reçu."]));
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
+
+  it("analyse SEO : rapport plus long que la limite d'un événement → lu en entier", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [SEO_RUN] });
+    try {
+      await relay(c, dash, { mode: "seo-big" });
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(merged(dash.reports).report.site.diagnosis).toHaveLength(30000);
+      // L'événement « result » envoyé pour l'affichage, lui, reste raccourci.
+      expect(events(dash.reports).find((e) => e.type === "result").result.length).toBeLessThan(13000);
     } finally {
       await dash.close();
     }

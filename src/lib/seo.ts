@@ -339,7 +339,8 @@ export function robotsSitemaps(robots: string): string[] {
 // Rapport rendu par Claude
 // ─────────────────────────────────────────────────────────────
 
-const text = (max: number) => z.string().trim().max(max * 2).transform((s) => s.slice(0, max));
+// Trop long : raccourci, jamais refusé (un rapport entier ne doit pas échouer pour un paragraphe bavard).
+const text = (max: number) => z.string().trim().transform((s) => s.slice(0, max));
 const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).catch([]).transform((a) => a.slice(0, max));
 
 export const SEO_ACTIONS = ["add", "remove", "rewrite", "new_page", "technical"] as const;

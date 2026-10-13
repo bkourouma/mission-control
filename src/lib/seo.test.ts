@@ -172,7 +172,7 @@ describe("rapport de Claude", () => {
   });
 
   it("est tolérant : valeurs inconnues ramenées à un défaut, listes absentes vides, textes trop longs coupés", () => {
-    const report = seoReportSchema.parse({ summary: "x".repeat(3500), pages: "pas une liste", site: { diagnosis: "d", recommendations: [{ title: "T", action: "supprimer", priority: "urgent", details: "D" }] } });
+    const report = seoReportSchema.parse({ summary: "x".repeat(50_000), pages: "pas une liste", site: { diagnosis: "d", recommendations: [{ title: "T", action: "supprimer", priority: "urgent", details: "D" }] } });
     expect(report.summary).toHaveLength(3000);
     expect(report.pages).toEqual([]);
     expect(report.competitors).toEqual([]);

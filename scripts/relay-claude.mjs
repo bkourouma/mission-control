@@ -307,6 +307,16 @@ export function createLineSplitter(onLine) {
 /** Avertissement sans conséquence de claude (version un peu plus ancienne que le modèle) : inutile de l'afficher dans chaque run. */
 export const isHarmlessStderr = (line) => line.startsWith("[claude-code:unrecognized_model]");
 
+/** La ligne JSON telle quelle, sans troncature (null si illisible). */
+export function parseUnclipped(line) {
+  try {
+    const v = JSON.parse(line);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Ligne du flux de Claude → événement à envoyer ; une ligne qui n'est pas du JSON devient un événement `log`. */
 export function lineToEvent(line, prefix = "[claude] ") {
   try {
@@ -489,7 +499,8 @@ async function runClaude({ cfg, cwd, args, prompt, reporter, say, maxMs }) {
   let lastStderr = "";
   const onOut = createLineSplitter((line) => {
     const ev = lineToEvent(line);
-    if (ev.type === "result") lastResult = ev;
+    // Le résultat est gardé ENTIER (le rapport SEO dépasse souvent 12 000 caractères) ; seul l'événement envoyé est raccourci.
+    if (ev.type === "result") lastResult = parseUnclipped(line) ?? ev;
     reporter.event(ev);
   });
   const onErr = createLineSplitter((line) => {

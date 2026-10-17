@@ -183,3 +183,35 @@ describe("dépôt du code d'un site", () => {
     expect((await audits.getSiteRepo("site-1")).options.map((o) => o.fullName)).toEqual(["bkourouma/site-a", "bkourouma/site-b"]);
   });
 });
+
+describe("rapport en Markdown", () => {
+  it("téléchargeable une fois le rapport rendu ; versé dans le dépôt seulement si le site en a un ; la PR arrive après la fin", async () => {
+    const done = await db.prisma.claudeRun.findFirstOrThrow({ where: { kind: "SEO_AUDIT", siteId: "site-1", status: "SUCCESS" } });
+    const md = await audits.reportMarkdown(done.id);
+    expect(md.fileName).toMatch(/^\d{4}-\d{2}-\d{2}-analyse-seo\.md$/);
+    expect(md.markdown).toContain("# Rapport SEO · exemple.com");
+    expect(md.markdown).toContain("#### R1 · Réécrire le H1");
+    expect(md.markdown).toContain("| Clics | 20 | 10 | +100 % |"); // chiffres du dossier figé
+    expect(md.markdown).toContain(`/runs/${done.id}`);
+
+    const pending = await db.prisma.claudeRun.create({ data: { kind: "SEO_AUDIT", siteId: "site-7", siteDomain: "attente.com", title: "D", dossier: "{}", status: "RUNNING" } });
+    await expect(audits.reportMarkdown(pending.id)).rejects.toMatchObject({ status: 409 });
+    await expect(audits.reportMarkdown("inconnu")).rejects.toMatchObject({ status: 404 });
+
+    // Site sans dépôt : rien à verser.
+    expect(await audits.reportPublication(done.id)).toBeNull();
+
+    const p = await db.prisma.project.create({ data: { name: "Site Exemple", repos: { create: [{ fullName: "bkourouma/exemple_site", defaultBranch: "main", siteId: "site-1" }] } } });
+    const pub = await audits.reportPublication(done.id);
+    expect(pub).toMatchObject({ repo: "bkourouma/exemple_site", defaultBranch: "main", dir: "docs/seo/rapports", fileName: md.fileName, markdown: md.markdown });
+    expect(pub?.title).toMatch(/^Rapport SEO du \d{4}-\d{2}-\d{2} · exemple\.com$/);
+    expect(pub?.body).toContain("La page Audit perd 7 places.");
+    expect(pub?.readme).toContain("# Rapports SEO");
+
+    // Le relais rapporte la pull request après le statut final : acceptée une fois, jamais remplacée.
+    await runs.recordReport(done.id, { events: [{ type: "log", message: "Rapport versé" }], prUrl: "https://github.com/bkourouma/exemple_site/pull/3", branch: "claude/seo-rapport-x" });
+    await runs.recordReport(done.id, { events: [], prUrl: "https://github.com/bkourouma/exemple_site/pull/99" });
+    expect((await runs.getRun(done.id)).run).toMatchObject({ status: "SUCCESS", prUrl: "https://github.com/bkourouma/exemple_site/pull/3", branch: "claude/seo-rapport-x" });
+    await db.prisma.project.delete({ where: { id: p.id } });
+  });
+});

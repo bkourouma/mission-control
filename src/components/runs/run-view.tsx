@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowLeft, CircleAlert, CircleCheck, CircleX, ExternalLink, FileText, Flag, GitBranch, GitPullRequest, Globe, Loader2, Pencil, Search, Sparkles, SquareTerminal, User, Wrench } from "lucide-react";
+import { ArrowDown, ArrowLeft, CircleAlert, CircleCheck, CircleX, Download, ExternalLink, FileText, Flag, GitBranch, GitPullRequest, Globe, Loader2, Pencil, Search, Sparkles, SquareTerminal, User, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -275,9 +275,14 @@ export function RunView({ id }: { id: string }) {
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm font-medium text-ok underline-offset-2 hover:underline"
           >
-            <GitPullRequest className="size-4" aria-hidden /> Pull request à relire et fusionner
+            <GitPullRequest className="size-4" aria-hidden /> {seo ? `Rapport .md versé dans ${run.prUrl.split("/")[4] ?? "le dépôt"} : pull request à fusionner` : "Pull request à relire et fusionner"}
             <ExternalLink className="size-3.5" aria-hidden />
           </a>
+        )}
+        {seo && report && (
+          <Button variant="outline" size="sm" nativeButton={false} render={<a href={`/api/runs/${run.id}/markdown`} download />}>
+            <Download data-icon="inline-start" aria-hidden /> Télécharger le rapport (.md)
+          </Button>
         )}
       </header>
 

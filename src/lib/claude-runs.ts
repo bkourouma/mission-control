@@ -257,7 +257,10 @@ export async function recordReport(id: string, report: RunReport): Promise<Repor
         eventCount: run.eventCount + rows.length,
         // Les liens, le coût et le message final se corrigent tant que le run n'est pas terminé.
         ...(final
-          ? {}
+          ? // Analyse SEO réussie : la pull request du rapport (versé dans le dépôt du site) arrive après la fin.
+            run.kind === "SEO_AUDIT" && run.status === "SUCCESS" && !run.prUrl && report.prUrl
+            ? { prUrl: report.prUrl, branch: report.branch ?? undefined }
+            : {}
           : {
               title: report.title,
               issueNumber: report.issueNumber ?? undefined,

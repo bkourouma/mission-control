@@ -8,7 +8,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ALLOWED_TOOLS,
   extractReportJson,
+  freeFileName,
   isSafeRelativePath,
+  isSafeReportDir,
+  isSafeReportName,
+  seoReportBranch,
   SEO_ALLOWED_TOOLS,
   SEO_DISALLOWED_TOOLS,
   seoClaudeArgs,
@@ -218,6 +222,16 @@ describe("analyse SEO (logique pure)", () => {
     expect(extractReportJson("[1,2]")).toBeNull();
     expect(extractReportJson(undefined)).toBeNull();
   });
+  it("rapport versé dans le dépôt : emplacement simple, branche claude/…, aucun rapport écrasé", () => {
+    expect(isSafeReportDir("docs/seo/rapports")).toBe(true);
+    for (const bad of ["../docs", "/etc", "docs/../x", "docs\\x", "", ".github/workflows"]) expect(isSafeReportDir(bad)).toBe(false);
+    expect(isSafeReportName("2026-10-17-analyse-seo.md")).toBe(true);
+    for (const bad of ["../x.md", "a/b.md", ".x.md", "x.sh", "x..md", "deploy.yml"]) expect(isSafeReportName(bad)).toBe(false);
+    expect(seoReportBranch("2026-10-17-analyse-seo.md", "cmv6bj1ft000b21p7")).toBe("claude/seo-rapport-2026-10-17-0b21p7");
+    const taken = new Set(["a.md", "a-2.md"]);
+    expect(freeFileName("a.md", (n) => taken.has(n))).toBe("a-3.md");
+    expect(freeFileName("b.md", (n) => taken.has(n))).toBe("b.md");
+  });
 });
 
 // ───────────────────────── intégration : vrai git, faux gh / claude / dashboard ─────────────────────────
@@ -321,7 +335,7 @@ function fresh() {
   };
 }
 
-async function startDashboard({ runs, stopWhen }) {
+async function startDashboard({ runs, stopWhen, publication = null }) {
   const reports = [];
   const seen = { claims: 0, auth: new Set() };
   const queue = [...runs];
@@ -343,6 +357,7 @@ async function startDashboard({ runs, stopWhen }) {
         return void res.end(JSON.stringify({ ok: true, status: "RUNNING", stop: !!stopWhen?.(parsed, reports) }));
       }
       if (req.method === "GET" && req.url === "/api/ingest/repos") return void res.end(JSON.stringify({ repos: [] }));
+      if (req.method === "GET" && /^\/api\/ingest\/runs\/[^/]+\/publication$/.test(req.url ?? "")) return void res.end(JSON.stringify({ publication }));
       res.writeHead(404).end("{}");
     });
   });
@@ -675,6 +690,76 @@ describe("relay-claude (intégration)", () => {
       expect(claude.envKeys.join(",")).not.toMatch(/INGEST_TOKEN|FAKE_|OPENCLAW|GH_|CLAUDE_WEB/);
       expect(existsSync(join(c.work, "seo-cmusSEO0003"))).toBe(false);
       expect(events(dash.reports).filter((e) => e.type === "log").map((e) => e.message)).toEqual(expect.arrayContaining(["Dossier préparé : 2 fichier(s) pour exemple.com", "Rapport reçu."]));
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
+
+  const PUBLICATION = {
+    repo: "bkourouma/abracodabra",
+    defaultBranch: "main",
+    dir: "docs/seo/rapports",
+    fileName: "2026-10-17-analyse-seo.md",
+    markdown: "---\ntype: rapport-seo\n---\n\n# Rapport SEO\n",
+    readme: "# Rapports SEO\n",
+    title: "Rapport SEO du 2026-10-17 · exemple.com",
+    body: "Synthèse…",
+  };
+
+  it("analyse SEO + site relié à un dépôt : rapport .md versé dans docs/seo/rapports par pull request, main intact", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [SEO_RUN], publication: PUBLICATION });
+    try {
+      const r = await relay(c, dash, { mode: "seo" });
+      expect(r.code, r.stderr).toBe(0);
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      const branch = "claude/seo-rapport-2026-10-17-EO0003";
+      expect(merged(dash.reports)).toMatchObject({ prUrl: "https://github.com/bkourouma/abracodabra/pull/8", branch });
+      expect(c.branches()).toEqual([branch]);
+      expect(git(c.origin, "rev-parse", "main")).toBe(c.mainSha);
+      expect(git(c.origin, "ls-tree", "-r", "--name-only", branch).split("\n")).toEqual(["README.md", "docs/seo/rapports/2026-10-17-analyse-seo.md", "docs/seo/rapports/README.md"]);
+      expect(git(c.origin, "show", `${branch}:docs/seo/rapports/2026-10-17-analyse-seo.md`)).toBe(PUBLICATION.markdown.trim());
+      const pr = c.calls().find((x) => x.gh?.[0] === "pr").gh;
+      expect(pr).toEqual(expect.arrayContaining(["--base", "main", "--head", branch, "--title", PUBLICATION.title]));
+      // Le rapport du dépôt n'est publié qu'APRÈS le statut final.
+      const iStatus = dash.reports.findIndex((x) => x.status === "SUCCESS");
+      const iPr = dash.reports.findIndex((x) => x.prUrl);
+      expect(iPr).toBeGreaterThan(iStatus);
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
+
+  it("analyse SEO : un rapport du même jour existe déjà → nouveau fichier -2, l'ancien est intact ; README existant gardé", async () => {
+    const c = fresh();
+    const seed = join(c.dir, "seed");
+    mkdirSync(join(seed, "docs", "seo", "rapports"), { recursive: true });
+    writeFileSync(join(seed, "docs", "seo", "rapports", "2026-10-17-analyse-seo.md"), "ancien\n");
+    writeFileSync(join(seed, "docs", "seo", "rapports", "README.md"), "notre README\n");
+    git(seed, "add", "-A");
+    git(seed, "-c", "user.name=Seed", "-c", "user.email=seed@example.com", "commit", "-q", "-m", "Ancien rapport");
+    git(seed, "push", "-q", "origin", "HEAD:refs/heads/main");
+    const dash = await startDashboard({ runs: [SEO_RUN], publication: PUBLICATION });
+    try {
+      await relay(c, dash, { mode: "seo" });
+      const branch = "claude/seo-rapport-2026-10-17-EO0003";
+      expect(git(c.origin, "show", `${branch}:docs/seo/rapports/2026-10-17-analyse-seo.md`)).toBe("ancien");
+      expect(git(c.origin, "show", `${branch}:docs/seo/rapports/README.md`)).toBe("notre README");
+      expect(git(c.origin, "show", `${branch}:docs/seo/rapports/2026-10-17-analyse-seo-2.md`)).toBe(PUBLICATION.markdown.trim());
+    } finally {
+      await dash.close();
+    }
+  }, 90_000);
+
+  it("analyse SEO : emplacement du rapport refusé → rien n'est poussé, l'analyse reste réussie", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [SEO_RUN], publication: { ...PUBLICATION, dir: "../../etc" } });
+    try {
+      await relay(c, dash, { mode: "seo" });
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(c.branches()).toEqual([]);
+      expect(c.calls().some((x) => x.gh)).toBe(false);
+      expect(events(dash.reports).map((e) => e.message).join("\n")).toMatch(/non versé.*emplacement du rapport refusé/);
     } finally {
       await dash.close();
     }

@@ -1,5 +1,6 @@
-import { toRunDto } from "@/lib/claude-runs";
+import { readReport, toRunDto } from "@/lib/claude-runs";
 import { prisma } from "@/lib/db";
+import { getEnv } from "@/lib/env";
 import { seoSearchData, type GscClient, type SeoSearchData } from "@/lib/gsc";
 import { HttpError } from "@/lib/http";
 import type { SiteInfo } from "@/lib/analytics";
@@ -19,6 +20,7 @@ import {
   type SeoDossier,
 } from "@/lib/seo";
 import { prepareTargets } from "@/lib/seo-keywords";
+import { reportDay, SEO_REPORTS_DIR, SEO_REPORTS_README, seoReportFileName, seoReportMarkdown } from "@/lib/seo-markdown";
 import { normalizeQuery } from "@/lib/serp";
 import type { SerpFetch } from "@/lib/serper";
 import type { RunDto, SiteRepoDto } from "@/lib/types";
@@ -253,4 +255,76 @@ export async function setSiteRepo(siteId: string, repoId: string | null): Promis
     }
   });
   return getSiteRepo(siteId);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Rapport en Markdown (téléchargement, et dépôt du site)
+// ─────────────────────────────────────────────────────────────
+
+const runLink = (id: string) => `${getEnv().APP_URL.replace(/\/+$/, "")}/runs/${id}`;
+
+export interface ReportMarkdown {
+  fileName: string;
+  day: string;
+  markdown: string;
+  siteId: string | null;
+  siteDomain: string | null;
+  summary: string;
+}
+
+/** Le rapport d'une analyse en Markdown (404 si ce n'est pas une analyse SEO, 409 tant qu'il n'y a pas de rapport). */
+export async function reportMarkdown(runId: string): Promise<ReportMarkdown> {
+  const run = await prisma.claudeRun.findUnique({ where: { id: runId } });
+  if (!run || run.kind !== "SEO_AUDIT") throw new HttpError(404, "Analyse SEO introuvable.");
+  const report = readReport(run.report);
+  if (!report) throw new HttpError(409, "Cette analyse n'a pas (encore) de rapport.");
+  let dossier: SeoDossier | null = null;
+  try {
+    dossier = run.dossier ? (JSON.parse(run.dossier) as SeoDossier) : null;
+  } catch {
+    dossier = null;
+  }
+  const day = reportDay(run);
+  return { fileName: seoReportFileName(day), day, markdown: seoReportMarkdown({ report, dossier, run, runUrl: runLink(run.id) }), siteId: run.siteId, siteDomain: run.siteDomain, summary: report.summary };
+}
+
+/** Ce que le relais verse dans le dépôt du site après une analyse réussie (par pull request). */
+export interface ReportPublication {
+  repo: string;
+  defaultBranch: string | null;
+  dir: string;
+  fileName: string;
+  markdown: string;
+  /** Écrit seulement si le dossier n'a pas encore de README. */
+  readme: string;
+  title: string;
+  body: string;
+}
+
+/** `null` : le site n'est relié à aucun dépôt (le rapport reste téléchargeable depuis le dashboard). */
+export async function reportPublication(runId: string): Promise<ReportPublication | null> {
+  const md = await reportMarkdown(runId);
+  if (!md.siteId) return null;
+  const repo = await prisma.projectRepo.findFirst({ where: { siteId: md.siteId }, select: { fullName: true, defaultBranch: true } });
+  if (!repo) return null;
+  return {
+    repo: repo.fullName,
+    defaultBranch: repo.defaultBranch,
+    dir: SEO_REPORTS_DIR,
+    fileName: md.fileName,
+    markdown: md.markdown,
+    readme: SEO_REPORTS_README,
+    title: `Rapport SEO du ${md.day}${md.siteDomain ? ` · ${md.siteDomain}` : ""}`,
+    body: [
+      `Rapport de l'analyse SEO du ${md.day}, versé dans \`${SEO_REPORTS_DIR}/\` pour l'équipe et les agents qui travaillent sur ce dépôt.`,
+      "",
+      "## Synthèse",
+      md.summary.trim().slice(0, 3000) || "(pas de synthèse)",
+      "",
+      "Documentation seulement : aucun changement du site. Une fois fusionné, les agents le trouvent sur la branche principale.",
+      "",
+      "---",
+      `🤖 Généré par Claude Code via Mission Control · [analyse dans le dashboard](${runLink(runId)}).`,
+    ].join("\n"),
+  };
 }

@@ -13,7 +13,9 @@
  *
  * Analyse SEO (run de type SEO_AUDIT) : pas de dépôt. Le relais écrit les fichiers préparés par le dashboard (dossier.json,
  * pages/NN.md) dans un dossier vide, lance Claude en lecture seule + recherche web (pour regarder les concurrents),
- * et renvoie son dernier message — le rapport en JSON — dans `report`. Rien n'est modifié nulle part.
+ * et renvoie son dernier message — le rapport en JSON — dans `report`. Claude ne modifie rien. Ensuite, si le site est
+ * relié à un dépôt (GET /api/ingest/runs/:id/publication), le relais verse le rapport en Markdown dans
+ * `docs/seo/rapports/` du dépôt, sur une branche claude/seo-rapport-…, et ouvre une pull request (prUrl rapporté).
  *
  * Variables d'environnement :
  *   DASHBOARD_URL              adresse du dashboard (défaut http://127.0.0.1:3200 ; dans le conteneur : http://mission-control:3000)
@@ -239,6 +241,23 @@ export function extractReportJson(message) {
     }
   }
   return null;
+}
+
+/** Rapport versé dans le dépôt du site : dossier (« docs/seo/rapports ») et nom de fichier (« 2026-10-17-analyse-seo.md ») simples. */
+export const isSafeReportDir = (d) => typeof d === "string" && d.length <= 100 && /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(d);
+export const isSafeReportName = (n) => typeof n === "string" && n.length <= 100 && /^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.md$/.test(n) && !n.includes("..");
+
+/** Branche du rapport : claude/seo-rapport-<jour>-<fin de l'identifiant du run> (jamais la branche par défaut). */
+export const seoReportBranch = (fileName, runId) => `claude/seo-rapport-${String(fileName).slice(0, 10).replace(/[^0-9-]/g, "")}-${String(runId).replace(/[^A-Za-z0-9]/g, "").slice(-6)}`;
+
+/** Nom libre dans le dossier : le nom proposé, sinon « …-2.md », « …-3.md »… (un rapport existant n'est jamais écrasé). */
+export function freeFileName(name, exists) {
+  if (!exists(name)) return name;
+  for (let i = 2; i < 100; i++) {
+    const candidate = name.replace(/\.md$/, `-${i}.md`);
+    if (!exists(candidate)) return candidate;
+  }
+  throw new Error(`trop de rapports nommés ${name}`);
 }
 
 /**
@@ -613,7 +632,7 @@ export async function processSeoRun(run, cfg, call, log = console.log) {
     if (!report) fail("le dernier message de Claude n'est pas un rapport JSON lisible");
     reporter.set({ report });
     say("Rapport reçu.");
-    await reporter.drain("SUCCESS");
+    if (await reporter.drain("SUCCESS")) await publishSeoReport(run, cfg, call, reporter, say);
   } catch (e) {
     const message = shortError(e?.message ?? e, cfg.token);
     say(`Échec : ${message}`, "error");
@@ -622,6 +641,65 @@ export async function processSeoRun(run, cfg, call, log = console.log) {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Après une analyse réussie : le rapport en Markdown (préparé par le dashboard) est versé dans le dépôt du site
+ * (`docs/seo/rapports/`), sur une branche claude/seo-rapport-…, par pull request — jamais sur la branche par défaut.
+ * Site relié à aucun dépôt → rien à faire. Ne lève jamais : un échec ici n'enlève rien à l'analyse (déjà réussie).
+ */
+async function publishSeoReport(run, cfg, call, reporter, say) {
+  const fail = (m) => {
+    throw new RunFailure(m);
+  };
+  try {
+    const pub = (await call(`/api/ingest/runs/${run.id}/publication`, "GET"))?.publication;
+    if (!pub) {
+      say("Site relié à aucun dépôt : le rapport .md reste téléchargeable depuis le dashboard.");
+      await reporter.drain();
+      return;
+    }
+    if (!REPO_RE.test(pub.repo ?? "")) fail(`nom de dépôt invalide : ${shortError(pub.repo)}`);
+    if (!isSafeReportDir(pub.dir) || !isSafeReportName(pub.fileName) || typeof pub.markdown !== "string") fail("emplacement du rapport refusé");
+    const dir = join(cfg.workRoot, repoDirName(pub.repo));
+    const git = (args) => exec(cfg.git, args, { cwd: dir });
+    const gh = (args) => exec(cfg.gh, args);
+    const need = async (promise, what) => {
+      const r = await promise;
+      if (r.code !== 0) fail(`${what} : ${shortError(r.stderr || r.stdout, cfg.token)}`);
+      return r.stdout;
+    };
+
+    mkdirSync(cfg.workRoot, { recursive: true });
+    if (!existsSync(join(dir, ".git"))) await need(gh(["repo", "clone", pub.repo, dir]), "clonage du dépôt");
+    await need(git(["config", "user.name", "Claude (Mission Control)"]), "configuration git");
+    await need(git(["config", "user.email", "noreply@anthropic.com"]), "configuration git");
+    await need(git(["fetch", "origin", "--prune"]), "git fetch");
+    const viewed = await gh(["repo", "view", pub.repo, "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"]);
+    const base = viewed.code === 0 && viewed.stdout.trim() ? viewed.stdout.trim() : pub.defaultBranch || "main";
+    const branch = seoReportBranch(pub.fileName, run.id);
+    if (!branch.startsWith("claude/") || branch === base) fail(`branche refusée : ${branch}`);
+    await need(git(["reset", "--hard"]), "git reset");
+    await need(git(["clean", "-fd"]), "git clean");
+    await need(git(["checkout", "-f", "-B", branch, `origin/${base}`]), `création de la branche ${branch}`);
+
+    const target = join(dir, ...pub.dir.split("/"));
+    mkdirSync(target, { recursive: true });
+    if (!existsSync(join(target, "README.md")) && typeof pub.readme === "string") writeFileSync(join(target, "README.md"), pub.readme, "utf8");
+    const name = freeFileName(pub.fileName, (n) => existsSync(join(target, n)));
+    writeFileSync(join(target, name), pub.markdown, "utf8");
+    await need(git(["add", "--", pub.dir]), "git add");
+    await need(git(["commit", "-q", "-m", `${oneLine(pub.title).slice(0, 100) || "Rapport SEO"}\n\n${pub.dir}/${name}\n\n${TRAILER}`]), "git commit");
+    await need(git(["push", "origin", `HEAD:refs/heads/${branch}`]), "git push");
+    const pr = await need(gh(["pr", "create", "--repo", pub.repo, "--base", base, "--head", branch, "--title", prTitle(pub.title), "--body", String(pub.body ?? "").slice(0, 10_000)]), "création de la pull request");
+    const prUrl = parsePrUrl(pr);
+    if (!prUrl) fail(`adresse de la pull request introuvable : ${shortError(pr)}`);
+    reporter.set({ prUrl, branch });
+    say(`Rapport versé dans ${pub.repo} (${pub.dir}/${name}) : ${prUrl}`);
+  } catch (e) {
+    say(`Rapport .md non versé dans le dépôt du site : ${shortError(e?.message ?? e, cfg.token)}`, "error");
+  }
+  await reporter.drain();
 }
 
 /** Exécute un run de bout en bout. Ne lève jamais : le résultat (même un échec) est rapporté au dashboard. */

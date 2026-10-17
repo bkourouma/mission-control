@@ -166,6 +166,7 @@ Sur la page d'un site, **« Lancer une analyse »** confie à Claude un examen c
 Navigateur ── POST /api/analytics/:id/audits ──► le dashboard prépare le DOSSIER (quelques secondes), ClaudeRun SEO_AUDIT (QUEUED)
 Relais VPS ── POST /api/ingest/runs/claim ─────► {kind:"SEO_AUDIT", prompt, files:{"dossier.json", "pages/01.md"…}}
 Relais VPS ── claude -p (lecture + WebSearch/WebFetch) ─► dernier message = rapport JSON → {report, status:"SUCCESS"}
+Relais VPS ── GET /api/ingest/runs/:id/publication ─► rapport .md → branche claude/seo-rapport-… → PR (docs/seo/rapports/)
 Navigateur ── GET /api/runs/:id ───────────────► événements + rapport validé (seoReportSchema)
 Navigateur ── POST /api/projects/:p/runs ──────► « Confier à Claude » une recommandation : issue → PR sur le dépôt du site
 ```
@@ -175,6 +176,8 @@ Navigateur ── POST /api/projects/:p/runs ──────► « Confier à
 - **Rapport** : le dernier message de Claude, en JSON (retrouvé même entouré d'un bloc de code), validé à l'enregistrement par `seoReportSchema` (tolérant : valeur inconnue → défaut, textes bornés). Rapport absent ou illisible → run en échec, motif affiché. Sa synthèse remplace le « dernier message » du run.
 - **Confier une recommandation** : le site est relié à un dépôt d'un projet (`ProjectRepo.siteId`, unique ; choix sur la page du site ou dans la fenêtre d'envoi). La recommandation devient une issue (`recommendationIssue`, modifiable avant l'envoi : elle provient d'une analyse qui a lu des pages web) traitée par le flux habituel — branche `claude/issue-N`, pull request à relire, jamais de push sur la branche par défaut.
 - Une seule analyse à la fois par site (409 sinon) ; la prise par le relais traite l'analyse d'un site comme un « dépôt occupé ».
+- **Rapport en Markdown** (`seo-markdown.ts`, pur) : chaque rapport réussi existe aussi en fichier `.md` daté, détaillé et structuré pour les agents et pour nous — en-tête YAML (`type: rapport-seo`, `site`, `date`, `periode`, nombre de recommandations par priorité, lien du run), puis 1. Synthèse · 2. Chiffres clés (Search Console, mots-clés qui bougent) · 3. Plan d'action (toutes les recommandations numérotées **R1, R2…**, triées par priorité) · 4. Page par page · 5. Site entier · 6. Concurrence et objectifs (part de visibilité, objectifs, 1res pages Google) · 7. Mots-clés proposés · 8. Annexes (pages lues, robots.txt, sitemap, 30 mots-clés les plus affichés) · 9. Méthode et limites. Bouton **« Télécharger le rapport (.md) »** sur la page de l'analyse (`GET /api/runs/:id/markdown`).
+- **Versé dans le dépôt du site** : si le site est relié à un dépôt, le relais, après le statut final, lit `GET /api/ingest/runs/:id/publication` puis écrit `docs/seo/rapports/AAAA-MM-JJ-analyse-seo.md` (jamais d'écrasement : `-2`, `-3`… ; `README.md` de convention ajouté s'il manque) sur une branche `claude/seo-rapport-<jour>-<run>` et ouvre une **pull request** (`prUrl` du run, accepté une seule fois après la fin). Un échec ici est seulement journalisé : l'analyse reste réussie. Le même dossier et la même convention (README, `SEO_REPORTS_README`) servent aux audits faits par les agents des chantiers SEO (`AAAA-MM-JJ-audit-<sujet>.md`, `source: audit-chantier`).
 
 ### Mots-clés objectifs et concurrents
 

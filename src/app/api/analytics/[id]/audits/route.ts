@@ -5,6 +5,7 @@ import { sharedGscClient } from "@/lib/gsc";
 import { apiHandler, HttpError, notFound, readJson } from "@/lib/http";
 import { searchRangeOf } from "@/lib/search";
 import { createAudit, listAudits } from "@/lib/seo-audits";
+import { sharedSerper } from "@/lib/serper";
 import { findSite, sharedClient } from "@/lib/umami";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +20,7 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: RouteContext<"/api/
 
 /**
  * Lance une analyse SEO : le dashboard prépare le dossier (Search Console de la période et de la précédente, pages
- * concernées lues sur le site, robots.txt, sitemap), puis le relais du VPS le confie à Claude. Une seule à la fois par site.
+ * concernées lues sur le site, robots.txt, sitemap, 1res pages Google des mots-clés objectifs), puis le relais du VPS le confie à Claude. Une seule à la fois par site.
  */
 export const POST = apiHandler(async (req: NextRequest, ctx: RouteContext<"/api/analytics/[id]/audits">) => {
   const gsc = sharedGscClient();
@@ -30,5 +31,5 @@ export const POST = apiHandler(async (req: NextRequest, ctx: RouteContext<"/api/
   const { range } = bodySchema.parse(raw ?? {});
   const site = await findSite(umami, id);
   if (!site) throw notFound("Site");
-  return Response.json(await createAudit(gsc, site, searchRangeOf(range)), { status: 201 });
+  return Response.json(await createAudit(gsc, site, searchRangeOf(range), fetch, Date.now(), sharedSerper()), { status: 201 });
 });

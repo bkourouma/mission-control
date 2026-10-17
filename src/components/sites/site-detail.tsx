@@ -3,6 +3,7 @@
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { ActiveNow, BarList, Delta, RangeTabs, SetupPanel, StatTile } from "@/components/sites/parts";
+import { KeywordsSection } from "@/components/sites/keywords-section";
 import { SearchSection } from "@/components/sites/search-section";
 import { SeoAgentSection } from "@/components/sites/seo-agent-section";
 import { TrafficChart } from "@/components/sites/traffic-chart";
@@ -102,6 +103,7 @@ function Body({ detail, range, id, dimmed }: { detail: DetailDto; range: Range; 
       </div>
 
       <SearchSection id={id} range={range} />
+      <KeywordsSection id={id} />
       <SeoAgentSection id={id} range={range} />
     </>
   );

@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import { normalizeHost, positionGain, type SearchTotals } from "@/lib/search";
+import type { CompetitorStat, SerpResult } from "@/lib/serp";
 
 // ─────────────────────────────────────────────────────────────
 // Dossier remis à Claude
@@ -70,7 +71,42 @@ export interface SeoDossier {
   pages: DossierPage[];
   robots: { status: number | null; text: string | null };
   sitemap: { url: string | null; count: number; urls: string[] };
+  /** Mots-clés objectifs et 1res pages Google (absent des dossiers préparés avant cette fonction). */
+  targets?: DossierTargets;
   generatedAt: string;
+}
+
+/** Une 1re page Google relevée pour l'analyse (top 10 naturel). */
+export interface DossierSerp {
+  query: string;
+  /** Mot-clé objectif suivi chaque semaine (sinon : un mot-clé important de Search Console, relevé pour l'analyse). */
+  tracked: boolean;
+  checkedAt: string;
+  /** Position du site dans ce top 10 ; null = absent de la 1re page. */
+  ownPosition: number | null;
+  results: SerpResult[];
+}
+
+export interface DossierTargets {
+  country: string;
+  maxTracked: number;
+  /** Les objectifs validés, avec leurs positions Google relevées et ce qu'en dit Search Console. */
+  tracked: {
+    query: string;
+    page: string | null;
+    reason: string | null;
+    googlePosition: number | null;
+    history: { date: string; position: number | null }[];
+    searchConsole: { position: number; impressions: number; clicks: number } | null;
+  }[];
+  /** Déjà proposés (en attente de décision) et écartés : ne pas les reproposer. */
+  proposed: string[];
+  rejected: string[];
+  /** Domaines qui occupent les 1res pages des mots-clés objectifs (part de visibilité, tendance depuis le relevé précédent). */
+  competitors: CompetitorStat[];
+  serp: DossierSerp[];
+  /** Relevé Google indisponible (pas de clé, crédits épuisés…) : Claude se rabat sur sa recherche web. */
+  serpError: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -390,6 +426,12 @@ export const seoReportSchema = z.object({
     }),
     10,
   ).default([]),
+  /** Qui occupe la 1re page des mots-clés objectifs, qui monte, et pourquoi. */
+  competition: text(3_000).catch(""),
+  /** Pour chaque mot-clé objectif suivi : où en est le site et quoi faire pour entrer dans le top 3. */
+  objectives: list(z.object({ query: z.string().trim().max(200), diagnosis: text(1_500) }), 10).default([]),
+  /** Nouveaux mots-clés objectifs proposés par Claude (validés ou écartés ensuite sur la page du site). */
+  keywordTargets: list(z.object({ query: z.string().trim().max(120), reason: text(600), page: z.string().trim().max(500).nullish().catch(null) }), 10).default([]),
 });
 
 export type SeoRecommendation = z.infer<typeof seoRecommendationSchema>;
@@ -437,22 +479,47 @@ export const REPORT_EXAMPLE = {
   ],
   site: { diagnosis: "Constat global du site.", recommendations: [{ title: "Créer une page « … »", action: "new_page", priority: "medium", details: "Adresse proposée, title, H1, plan des sections, mots-clés visés, liens internes à ajouter.", keywords: [], page: null, effort: "medium" }] },
   competitors: [{ query: "mot-clé", leaders: [{ url: "https://concurrent.com/…", title: "Titre du résultat", strengths: "Ce que cette page a de plus." }], takeaways: "Ce qu'il faut en retenir pour le site." }],
+  competition: "Qui domine la 1re page Google des mots-clés objectifs (part de visibilité), qui monte ou baisse depuis le relevé précédent, et pourquoi (type de pages, contenus, preuves, autorité).",
+  objectives: [{ query: "mot-clé objectif suivi", diagnosis: "Où en est le site (position Google relevée, Search Console), qui est devant et pourquoi, ce qu'il faut faire pour entrer dans le top 3 (renvoie aux recommandations)." }],
+  keywordTargets: [{ query: "nouveau mot-clé objectif", reason: "Pourquoi c'est un objectif rentable : intention d'achat, lien avec une offre du site, concurrence observée, chances réalistes.", page: "https://exemple.com/page-qui-le-portera (null s'il faut créer la page)" }],
 };
 
-export function buildSeoPrompt(d: Pick<SeoDossier, "site" | "period" | "previousPeriod">): string {
+export function buildSeoPrompt(d: Pick<SeoDossier, "site" | "period" | "previousPeriod" | "targets">): string {
+  const t = d.targets;
+  const room = t ? Math.max(0, t.maxTracked - t.tracked.length) : 0;
+  const hasSerp = !!t && t.serp.length > 0;
   return [
     `Tu es consultant SEO. Analyse le référencement Google du site ${d.site.domain} (« ${d.site.name} ») et rends des recommandations concrètes.`,
     "",
     `Le dossier courant contient les données préparées pour toi (Search Console du ${d.period.start} au ${d.period.end}, comparées au ${d.previousPeriod.start} → ${d.previousPeriod.end}) :`,
     "- dossier.json : totaux, mots-clés qui montent, baissent, sont proches de la 1re page, nouveaux ou perdus (`movers`), tous les mots-clés avec leur page (`keywords`), les pages lues (`pages` : title, meta, titres, liens, images, données structurées), le robots.txt et le sitemap ;",
+    ...(t
+      ? [
+          `- dossier.json → \`targets\` : les mots-clés OBJECTIFS du site (${t.tracked.length} suivis sur ${t.maxTracked}), relevés chaque semaine dans Google (pays : ${t.country}) avec leur historique et leur position Search Console ;`,
+          "  `targets.serp` = la VRAIE 1re page Google (top 10 naturel : position, domaine, adresse, titre) de ces objectifs et de quelques mots-clés importants de Search Console ; `ownPosition` = place du site, null = absent de la 1re page ;",
+          "  `targets.competitors` = les domaines qui occupent ces 1res pages : part de visibilité en % (100 = 1er sur tous les objectifs), mots-clés en 1re page, position moyenne, `change` = écart en points depuis le relevé précédent (positif = il monte) ;",
+          ...(t.serpError ? [`  ⚠ relevé Google incomplet : ${t.serpError}`] : []),
+        ]
+      : []),
     "- pages/NN.md : le texte visible de chaque page lue (le chemin est dans `pages[].textFile`).",
     "Lis dossier.json en entier avec l'outil Read avant de commencer (par morceaux avec offset/limit s'il est long), puis les pages/NN.md utiles.",
     "",
     "Démarche :",
     "1. Pour chaque mot-clé qui bouge (hausse, baisse, perdu, proche de la 1re page) : regarde la page qui le porte. Le mot-clé et ses variantes sont-ils dans le title, le H1, la meta description, les H2, le texte ? La page répond-elle vraiment à l'intention de la recherche ? Est-elle assez fournie ? Plusieurs pages se disputent-elles le même mot-clé ?",
-    "2. Concurrents : pour les 3 à 6 mots-clés les plus importants (grosses baisses, proches de la 1re page, plus d'affichages), cherche le mot-clé avec WebSearch (résultats en français) puis lis 1 ou 2 des premiers résultats avec WebFetch : structure, longueur, sections, FAQ, preuves, ce qu'ils ont de plus. 6 recherches et 10 lectures au maximum.",
+    hasSerp
+      ? "2. Concurrents : pars des 1res pages Google de `targets.serp` (ne les recherche pas à nouveau) : qui est devant le site, quels domaines reviennent partout, qui monte (`change`). Lis avec WebFetch les pages des premiers résultats pour les mots-clés les plus importants (12 lectures au maximum) : structure, longueur, sections, FAQ, preuves, offres, ce qu'ils ont de plus. Résume tout cela dans `competition`, et détaille par mot-clé dans `competitors`."
+      : "2. Concurrents : pour les 3 à 6 mots-clés les plus importants (grosses baisses, proches de la 1re page, plus d'affichages), cherche le mot-clé avec WebSearch (résultats en français) puis lis 1 ou 2 des premiers résultats avec WebFetch : structure, longueur, sections, FAQ, preuves, ce qu'ils ont de plus. 6 recherches et 10 lectures au maximum. Résume dans `competition`.",
     "   Si une page du site manque dans le dossier ou doit être relue, tu peux la lire avec WebFetch.",
     "3. Site entier : titles et meta descriptions manquants, trop longs ou en double, H1 absents ou multiples, pages trop minces, maillage interne, pages du sitemap absentes de Google, robots.txt, données structurées, mots-clés qui ont des affichages mais pas de page dédiée (→ nouvelle page).",
+    ...(t
+      ? [
+          `4. Objectifs : pour chacun des ${t.tracked.length} mots-clés objectifs suivis, un diagnostic dans \`objectives\` (position Google, qui est devant et pourquoi, quoi faire pour entrer dans le top 3 — avec les recommandations correspondantes, qui citent ce mot-clé dans \`keywords\`).`,
+          room > 0
+            ? `   Puis propose dans \`keywordTargets\` jusqu'à ${room} NOUVEAUX mots-clés objectifs pour atteindre ${t.maxTracked}. Ne te limite PAS aux mots-clés de Search Console : cherche aussi les recherches où le site est absent aujourd'hui mais qui comptent pour son activité (intention d'achat, lien direct avec une offre du site, clientèle du pays visé), et réalistes face à la concurrence observée. Tu peux les vérifier avec WebSearch (6 recherches de plus au maximum). Pour chacun : la raison, et la page du site qui le portera (null s'il faut la créer — ajoute alors une recommandation « new_page »).`
+            : `   Les ${t.maxTracked} objectifs sont pris : ne propose un mot-clé dans \`keywordTargets\` que si un objectif actuel devrait être remplacé (dis lequel dans la raison).`,
+          "   Ne propose ni un objectif déjà suivi, ni un mot-clé écarté (`targets.rejected`). Ceux de `targets.proposed` attendent une décision : reprends-les s'ils restent pertinents (les autres seront retirés).",
+        ]
+      : []),
     "",
     "Pour chaque page concernée, dis s'il faut AJOUTER du contenu (quoi, avec les titres proposés), en RETIRER (quoi et pourquoi), RÉÉCRIRE (title, meta, H1, paragraphes : propose le texte), ou créer une NOUVELLE PAGE (adresse, title, H1, plan, mots-clés, liens internes).",
     "Sois précis et actionnable : quelqu'un doit pouvoir appliquer la recommandation sans refaire l'analyse. Classe par priorité (gain attendu / effort). N'invente aucun chiffre : appuie-toi sur le dossier.",

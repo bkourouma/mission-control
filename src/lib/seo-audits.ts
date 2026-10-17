@@ -15,8 +15,12 @@ import {
   robotsSitemaps,
   sitemapUrls,
   type DossierPage,
+  type DossierTargets,
   type SeoDossier,
 } from "@/lib/seo";
+import { prepareTargets } from "@/lib/seo-keywords";
+import { normalizeQuery } from "@/lib/serp";
+import type { SerpFetch } from "@/lib/serper";
 import type { RunDto, SiteRepoDto } from "@/lib/types";
 
 /**
@@ -97,8 +101,8 @@ const describeError = (e: unknown) => {
   return String(err?.cause?.code ?? err?.message ?? e).slice(0, 200);
 };
 
-/** Assemble le dossier : mots-clés qui bougent, pages concernées lues sur le site, robots.txt et sitemap. */
-export async function buildDossier(site: SiteInfo, data: SeoSearchData, fetchImpl: FetchLike = fetch, now = new Date()): Promise<SeoDossier> {
+/** Assemble le dossier : mots-clés qui bougent, pages concernées lues sur le site, robots.txt, sitemap, et les objectifs (1res pages Google). */
+export async function buildDossier(site: SiteInfo, data: SeoSearchData, fetchImpl: FetchLike = fetch, now = new Date(), targets?: DossierTargets): Promise<SeoDossier> {
   const pages = mainPages(data.pairs);
   const previousPages = mainPages(data.pairsBefore);
   const moves = keywordMoves(data.queries, data.queriesBefore, pages);
@@ -163,6 +167,7 @@ export async function buildDossier(site: SiteInfo, data: SeoSearchData, fetchImp
     pages: dossierPages,
     robots,
     sitemap,
+    ...(targets ? { targets: withSearchConsole(targets, moves) } : {}),
     generatedAt: now.toISOString(),
   };
   // Garde-fou de taille : on raccourcit le texte des pages plutôt que de perdre des données Search Console.
@@ -170,6 +175,18 @@ export async function buildDossier(site: SiteInfo, data: SeoSearchData, fetchImp
     for (const p of dossier.pages) if (p.facts && p.facts.text.length > max) p.facts.text = `${p.facts.text.slice(0, max)}… [tronqué]`;
   }
   return dossier;
+}
+
+/** Rattache à chaque objectif ce qu'en dit Search Console sur la période (position moyenne, affichages, clics). */
+function withSearchConsole(targets: DossierTargets, moves: { query: string; position: number; impressions: number; clicks: number }[]): DossierTargets {
+  const byQuery = new Map(moves.map((m) => [normalizeQuery(m.query), m]));
+  return {
+    ...targets,
+    tracked: targets.tracked.map((t) => {
+      const m = byQuery.get(t.query);
+      return { ...t, searchConsole: m ? { position: m.position, impressions: m.impressions, clicks: m.clicks } : null };
+    }),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -180,7 +197,7 @@ export const AUDITS_LIST_SIZE = 10;
 const runInclude = { project: { select: { name: true } } } as const;
 
 /** Dépose une analyse SEO : le dossier est préparé maintenant (quelques secondes), Claude la prend dès que le relais est libre. */
-export async function createAudit(gsc: GscClient, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now()): Promise<RunDto> {
+export async function createAudit(gsc: GscClient, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now(), serp: SerpFetch | null = null): Promise<RunDto> {
   const pending = await prisma.claudeRun.findFirst({ where: { kind: "SEO_AUDIT", siteId: site.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
   if (pending) throw new HttpError(409, "Une analyse de ce site est déjà en cours : attends qu'elle se termine (ou arrête-la).");
 
@@ -188,14 +205,17 @@ export async function createAudit(gsc: GscClient, site: SiteInfo, range: SearchR
   if (!("property" in data)) throw new HttpError(400, data.status === "no-domain" ? "Ce site n'a pas de domaine dans Umami : impossible de le retrouver dans Search Console." : `Search Console ne connaît pas « ${site.domain} » pour ce compte : l'analyse a besoin de ses données.`);
   if (data.queries.length === 0) throw new HttpError(400, "Search Console n'a aucun mot-clé pour ce site sur la période : rien à analyser pour l'instant.");
 
-  const dossier = await buildDossier(site, data, fetchImpl, new Date(now));
+  // 1res pages Google : les objectifs du site, puis les mots-clés de Search Console les plus affichés.
+  const candidates = [...data.queries].sort((a, b) => b.impressions - a.impressions).map((q) => q.key);
+  const targets = await prepareTargets(serp, site.id, site.domain, candidates, now);
+  const dossier = await buildDossier(site, data, fetchImpl, new Date(now), targets);
   const run = await prisma.claudeRun.create({
     data: {
       kind: "SEO_AUDIT",
       siteId: site.id,
       siteDomain: site.domain,
       title: `Analyse SEO · ${site.domain}`,
-      body: `Search Console du ${data.period.start} au ${data.period.end} comparé au ${data.previousPeriod.start} → ${data.previousPeriod.end} · ${dossier.keywords.length} mots-clés · ${dossier.pages.length} pages lues · concurrents sur les mots-clés clés.`,
+      body: `Search Console du ${data.period.start} au ${data.period.end} comparé au ${data.previousPeriod.start} → ${data.previousPeriod.end} · ${dossier.keywords.length} mots-clés · ${dossier.pages.length} pages lues · objectifs : ${targets.tracked.length}/${targets.maxTracked} · 1res pages Google relevées : ${targets.serp.length}${targets.serpError ? " (relevé Google indisponible)" : ""}.`,
       dossier: JSON.stringify(dossier),
     },
     include: runInclude,

@@ -1,12 +1,17 @@
 "use client";
 
-import { Bot, ExternalLink, FilePlus2, Globe, Minus, PencilLine, Plus, Swords, Wrench } from "lucide-react";
+import { Bot, Check, ExternalLink, FilePlus2, Globe, Loader2, Minus, PencilLine, Plus, Swords, Target, Wrench } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
+import { toast } from "sonner";
 import { DelegateForm } from "@/components/sites/seo-delegate";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { api } from "@/lib/api-client";
 import { formatPosition, pagePath } from "@/lib/search";
 import { ACTION_LABEL, PRIORITY_LABEL, TREND_LABEL, allRecommendations, recommendationIssue, type SeoRecommendation, type SeoReport } from "@/lib/seo";
+import { useInvalidateSeo, useKeywords } from "@/lib/seo-hooks";
+import { normalizeQuery, type KeywordStatus } from "@/lib/serp";
 import { cn } from "@/lib/utils";
 
 const ACTION_ICON: Record<SeoRecommendation["action"], typeof Plus> = { add: Plus, remove: Minus, rewrite: PencilLine, new_page: FilePlus2, technical: Wrench };
@@ -76,6 +81,8 @@ export function SeoReportView({ report, siteId, domain, auditUrl, date }: { repo
           {report.competitors.length > 0 && ` · ${report.competitors.length} recherche${report.competitors.length > 1 ? "s" : ""} de concurrents`}
         </p>
       </section>
+
+      {(report.competition || report.objectives.length > 0 || report.keywordTargets.length > 0) && <TargetsReport report={report} siteId={siteId} />}
 
       {report.pages.length > 0 && (
         <section aria-labelledby="seo-pages" className="space-y-3">
@@ -161,5 +168,96 @@ export function SeoReportView({ report, siteId, domain, auditUrl, date }: { repo
         <DialogContent>{delegating && siteId && <DelegateForm siteId={siteId} initial={recommendationIssue(delegating, { domain, auditUrl, date })} onClose={() => setDelegating(null)} />}</DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+const STATUS_LABEL: Record<KeywordStatus, string> = { TRACKED: "suivi", REJECTED: "écarté", PROPOSED: "proposé" };
+
+/** Concurrence, diagnostic de chaque objectif suivi, et mots-clés que Claude propose comme nouveaux objectifs (à valider ici ou sur la page du site). */
+function TargetsReport({ report, siteId }: { report: SeoReport; siteId: string | null }) {
+  const { data } = useKeywords(siteId);
+  const invalidate = useInvalidateSeo();
+  const [busy, setBusy] = useState<string | null>(null);
+  const byQuery = new Map([...(data?.tracked ?? []), ...(data?.proposed ?? []), ...(data?.rejected ?? []).map((r) => ({ ...r, status: "REJECTED" as const }))].map((k) => [k.query, k]));
+  const full = !!data && data.tracked.length >= data.maxTracked;
+
+  const decide = async (kw: { id: string; query: string }, status: KeywordStatus) => {
+    if (!siteId) return;
+    setBusy(kw.id);
+    try {
+      await api(`/api/analytics/${siteId}/keywords/${kw.id}`, { method: "PATCH", body: { status } });
+      invalidate(siteId);
+      toast.success(status === "TRACKED" ? `« ${kw.query} » est maintenant un objectif` : `« ${kw.query} » est écarté`);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section aria-labelledby="seo-targets" className="space-y-4 rounded-xl border border-border bg-card p-4">
+      <h2 id="seo-targets" className="flex items-center gap-2 text-sm font-semibold">
+        <Target className="size-4 text-muted-foreground" aria-hidden /> Objectifs et concurrence
+      </h2>
+
+      {report.competition && (
+        <div className="space-y-1">
+          <h3 className="text-xs font-medium text-muted-foreground">Qui occupe la 1re page</h3>
+          <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{report.competition}</p>
+        </div>
+      )}
+
+      {report.objectives.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-xs font-medium text-muted-foreground">Mots-clés objectifs suivis</h3>
+          <ul className="space-y-2">
+            {report.objectives.map((o, i) => (
+              <li key={`${o.query}-${i}`} className="space-y-0.5">
+                <p className="text-sm font-medium">« {o.query} »</p>
+                <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">{o.diagnosis}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {report.keywordTargets.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-xs font-medium text-muted-foreground">Nouveaux objectifs proposés</h3>
+          <ul className="space-y-2">
+            {report.keywordTargets.map((t, i) => {
+              const kw = byQuery.get(normalizeQuery(t.query));
+              return (
+                <li key={`${t.query}-${i}`} className="flex flex-wrap items-start gap-3 rounded-lg border border-border bg-background/60 p-3">
+                  <div className="min-w-0 flex-1 basis-60 space-y-1">
+                    <p className="text-sm font-medium break-words">{t.query}</p>
+                    {t.reason && <p className="text-xs leading-relaxed text-muted-foreground">{t.reason}</p>}
+                    <p className="text-xs text-muted-foreground">{t.page ? <>Page : <span className="font-mono">{pathOf(t.page)}</span></> : "Page à créer"}</p>
+                  </div>
+                  {kw?.status === "PROPOSED" ? (
+                    <div className="flex shrink-0 gap-2">
+                      <Button size="sm" disabled={full || busy === kw.id} onClick={() => decide(kw, "TRACKED")} title={full ? "Déjà 10 objectifs : retires-en un sur la page du site" : undefined}>
+                        {busy === kw.id ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Check data-icon="inline-start" />} Suivre
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={busy === kw.id} onClick={() => decide(kw, "REJECTED")}>
+                        Écarter
+                      </Button>
+                    </div>
+                  ) : kw ? (
+                    <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{STATUS_LABEL[kw.status]}</span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          {siteId && (
+            <Link href={`/sites/${siteId}#keywords-title`} className="inline-block text-xs text-primary underline-offset-2 hover:underline">
+              Voir les objectifs et les concurrents du site
+            </Link>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

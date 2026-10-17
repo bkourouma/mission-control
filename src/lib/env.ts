@@ -18,6 +18,8 @@ const schema = z.object({
   UMAMI_PASSWORD: z.string().optional(),
   // Mots-clés et positions Google (Search Console) : clé JSON d'un compte de service, telle quelle ou encodée en base64 (une seule ligne).
   GSC_CREDENTIALS: z.string().optional(),
+  // Positions Google des concurrents sur les mots-clés objectifs (Serper.dev) : vide = pas de relevé, la section explique quoi faire.
+  SERPER_API_KEY: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   // YouTube : clé d'API (facultative) pour lire les chaînes CONCURRENTES sans passer par le jeton d'une de tes chaînes.

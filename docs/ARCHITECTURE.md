@@ -160,7 +160,7 @@ Navigateur ── POST /api/runs/:id/stop ──────► arrêt (immédia
 
 ### Agent SEO (analyse d'un site par Claude)
 
-Sur la page d'un site, **« Lancer une analyse »** confie à Claude un examen complet du référencement : mots-clés en hausse, en baisse, proches de la 1ʳᵉ page, nouveaux ou perdus → la page qui les porte → ce qu'il faut y **ajouter**, **retirer**, **réécrire**, ou quelle **nouvelle page** créer ; puis le site entier ; avec un coup d'œil aux concurrents dans Google. C'est un run comme les autres (`ClaudeRun.kind = SEO_AUDIT`, sans projet ni dépôt, `siteId` = identifiant Umami) : même file, même relais, même suivi en direct, même arrêt.
+Sur la page d'un site, **« Lancer une analyse »** confie à Claude un examen complet du référencement : mots-clés en hausse, en baisse, proches de la 1ʳᵉ page, nouveaux ou perdus → la page qui les porte → ce qu'il faut y **ajouter**, **retirer**, **réécrire**, ou quelle **nouvelle page** créer ; puis le site entier ; avec les concurrents dans Google (vraies 1res pages relevées, voir « Mots-clés objectifs et concurrents »). C'est un run comme les autres (`ClaudeRun.kind = SEO_AUDIT`, sans projet ni dépôt, `siteId` = identifiant Umami) : même file, même relais, même suivi en direct, même arrêt.
 
 ```
 Navigateur ── POST /api/analytics/:id/audits ──► le dashboard prépare le DOSSIER (quelques secondes), ClaudeRun SEO_AUDIT (QUEUED)
@@ -175,6 +175,15 @@ Navigateur ── POST /api/projects/:p/runs ──────► « Confier à
 - **Rapport** : le dernier message de Claude, en JSON (retrouvé même entouré d'un bloc de code), validé à l'enregistrement par `seoReportSchema` (tolérant : valeur inconnue → défaut, textes bornés). Rapport absent ou illisible → run en échec, motif affiché. Sa synthèse remplace le « dernier message » du run.
 - **Confier une recommandation** : le site est relié à un dépôt d'un projet (`ProjectRepo.siteId`, unique ; choix sur la page du site ou dans la fenêtre d'envoi). La recommandation devient une issue (`recommendationIssue`, modifiable avant l'envoi : elle provient d'une analyse qui a lu des pages web) traitée par le flux habituel — branche `claude/issue-N`, pull request à relire, jamais de push sur la branche par défaut.
 - Une seule analyse à la fois par site (409 sinon) ; la prise par le relais traite l'analyse d'un site comme un « dépôt occupé ».
+
+### Mots-clés objectifs et concurrents
+
+Search Console ne donne que **nos** positions. Pour savoir qui occupe la 1ʳᵉ page, chaque site a jusqu'à **10 mots-clés objectifs** (`SeoKeyword`, statut `PROPOSED` → `TRACKED` ou `REJECTED`) dont la 1ʳᵉ page Google (Côte d'Ivoire, en français, top 10 naturel) est relevée **chaque semaine** via Serper.dev (`SERPER_API_KEY`, 1 crédit par recherche) et gardée (`SerpCheck`).
+
+- **Qui les choisit** : Claude en propose dans chaque analyse (`keywordTargets` du rapport → propositions, `saveProposals` dans `recordReport`, y compris des recherches où le site est absent), on les valide ou les écarte sur la page du site (ou dans le rapport) ; on peut aussi en ajouter à la main. Un mot-clé écarté n'est plus reproposé ; une proposition restée sans réponse est remplacée à l'analyse suivante.
+- **Relevés** : le worker (`serpTick`, toutes les 15 min) relève les objectifs jamais relevés ou dont le dernier relevé a 7 jours (`runDueChecks`, une erreur Serper arrête le tour). Un objectif tout juste validé est relevé tout de suite par la route. Une analyse SEO réutilise un relevé de moins de 3 jours, relève les autres, et cherche en plus les 6 mots-clés Search Console les plus affichés (non enregistrés) : Claude part de ces vraies pages Google au lieu de sa recherche web.
+- **Statistiques** (`serp.ts`, pur) : **part de visibilité** d'un domaine = somme des taux de clic moyens de ses positions (1er ≈ 28 %, 10e ≈ 2 %) rapportée à « 1er partout » ; un domaine présent deux fois sur une page compte une fois ; la tendance compare deux relevés sur les **mêmes** mots-clés ; courbe hebdomadaire du site + 4 premiers concurrents. Le site est reconnu par son domaine Umami (sous-domaines compris), recalculé à l'affichage.
+- Routes : `GET/POST /api/analytics/:id/keywords`, `PATCH /api/analytics/:id/keywords/:keywordId` (`{status}`). Sans clé Serper, tout fonctionne sauf les relevés : la section l'explique et le dossier de l'analyse le dit à Claude.
 
 ## Sessions Claude (PC et cloud)
 

@@ -123,9 +123,33 @@ describe("préparation et dépôt d'une analyse", () => {
     await runs.requestStop(other.id);
   });
 
-  it("refuse un site sans mot-clé, ou inconnu de Search Console", async () => {
-    await expect(audits.createAudit(fakeGoogle(true), { ...SITE, id: "vide" }, "30d", fakeWeb().fetchImpl, NOW)).rejects.toMatchObject({ status: 400 });
-    await expect(audits.createAudit(fakeGoogle(), { id: "x", name: "X", domain: "inconnu.com" }, "30d", fakeWeb().fetchImpl, NOW)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/ne connaît pas/) });
+  it("site sans mot-clé dans Search Console : analyse quand même, sur l'accueil et les pages du sitemap", async () => {
+    const web = fakeWeb();
+    const run = await audits.createAudit(fakeGoogle(true), { ...SITE, id: "vide" }, "30d", web.fetchImpl, NOW);
+    expect(run.body).toMatch(/^Sans Search Console \(aucun mot-clé/);
+    const dossier = JSON.parse((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: run.id } })).dossier ?? "") as SeoDossier;
+    expect(dossier.searchConsole).toEqual({ available: false, reason: expect.stringMatching(/aucun mot-clé/) });
+    expect(dossier.pages.map((p) => [p.url, p.reasons[0]])).toEqual([
+      ["https://exemple.com/", "page d'accueil"],
+      ["https://exemple.com/audit", "page du sitemap"],
+      ["https://exemple.com/agence-web", "page du sitemap"],
+    ]);
+    expect(dossier.pages[1].facts?.h1).toEqual(["Audit SEO"]);
+    expect(dossier.keywords).toEqual([]);
+    const { buildSeoPrompt } = await import("@/lib/seo");
+    expect(buildSeoPrompt(dossier)).toContain("Search Console n'a PAS de données pour ce site");
+    await runs.requestStop(run.id);
+  });
+
+  it("site inconnu de Search Console : analyse sans Search Console, sans jamais lire hors du site ; site sans domaine : refus", async () => {
+    const web = fakeWeb();
+    const run = await audits.createAudit(fakeGoogle(), { id: "x", name: "X", domain: "inconnu.com" }, "30d", web.fetchImpl, NOW);
+    const dossier = JSON.parse((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: run.id } })).dossier ?? "") as SeoDossier;
+    expect(dossier.searchConsole?.reason).toMatch(/ne connaît pas « inconnu.com »/);
+    expect(dossier.pages.map((p) => p.url)).toEqual(["https://inconnu.com/"]); // le sitemap annoncé est sur un autre domaine : ignoré
+    expect(web.seen.every((u) => new URL(u).hostname === "inconnu.com")).toBe(true);
+    await runs.requestStop(run.id);
+    await expect(audits.createAudit(fakeGoogle(), { id: "y", name: "Y", domain: "" }, "30d", fakeWeb().fetchImpl, NOW)).rejects.toMatchObject({ status: 400 });
   });
 
   it("le relais reçoit la consigne et les fichiers ; le rapport validé est enregistré, sa synthèse devient le message final", async () => {

@@ -73,6 +73,8 @@ export interface SeoDossier {
   sitemap: { url: string | null; count: number; urls: string[] };
   /** Mots-clés objectifs et 1res pages Google (absent des dossiers préparés avant cette fonction). */
   targets?: DossierTargets;
+  /** Search Console sans données (site trop récent, propriété absente) : analyse faite sur les pages, le sitemap et Google. Absent = données présentes. */
+  searchConsole?: { available: false; reason: string };
   generatedAt: string;
 }
 
@@ -240,6 +242,29 @@ export function choosePages(movers: SeoDossier["movers"], topPages: Row[], domai
       /* adresse illisible */
     }
   }
+  return [...chosen.values()];
+}
+
+/**
+ * Pages à lire quand Search Console n'a rien : l'accueil, puis les adresses du sitemap les moins profondes
+ * (pages d'offre et de rubrique avant les articles), sans sortir du site.
+ */
+export function sitemapPages(urls: string[], origin: string, domain: string, max = 12): { url: string; reasons: string[] }[] {
+  const chosen = new Map<string, { url: string; reasons: string[] }>();
+  const add = (url: string, reason: string) => {
+    if (chosen.size >= max || !isSiteUrl(url, domain)) return;
+    const key = canonicalUrl(url);
+    if (!chosen.has(key)) chosen.set(key, { url, reasons: [reason] });
+  };
+  add(`${origin}/`, "page d'accueil");
+  const depth = (u: string) => {
+    try {
+      return new URL(u).pathname.split("/").filter(Boolean).length;
+    } catch {
+      return 99;
+    }
+  };
+  for (const u of [...urls].sort((a, b) => depth(a) - depth(b) || a.length - b.length)) add(u, "page du sitemap");
   return [...chosen.values()];
 }
 
@@ -484,15 +509,25 @@ export const REPORT_EXAMPLE = {
   keywordTargets: [{ query: "nouveau mot-clé objectif", reason: "Pourquoi c'est un objectif rentable : intention d'achat, lien avec une offre du site, concurrence observée, chances réalistes.", page: "https://exemple.com/page-qui-le-portera (null s'il faut créer la page)" }],
 };
 
-export function buildSeoPrompt(d: Pick<SeoDossier, "site" | "period" | "previousPeriod" | "targets">): string {
+export function buildSeoPrompt(d: Pick<SeoDossier, "site" | "period" | "previousPeriod" | "targets" | "searchConsole">): string {
   const t = d.targets;
+  const noGsc = d.searchConsole?.available === false;
   const room = t ? Math.max(0, t.maxTracked - t.tracked.length) : 0;
   const hasSerp = !!t && t.serp.length > 0;
   return [
     `Tu es consultant SEO. Analyse le référencement Google du site ${d.site.domain} (« ${d.site.name} ») et rends des recommandations concrètes.`,
     "",
-    `Le dossier courant contient les données préparées pour toi (Search Console du ${d.period.start} au ${d.period.end}, comparées au ${d.previousPeriod.start} → ${d.previousPeriod.end}) :`,
-    "- dossier.json : totaux, mots-clés qui montent, baissent, sont proches de la 1re page, nouveaux ou perdus (`movers`), tous les mots-clés avec leur page (`keywords`), les pages lues (`pages` : title, meta, titres, liens, images, données structurées), le robots.txt et le sitemap ;",
+    ...(noGsc
+      ? [
+          `⚠ Search Console n'a PAS de données pour ce site (${d.searchConsole?.reason}) : pas de mots-clés, de positions ni de tendances. Analyse le site à partir de ses pages, de son sitemap et de Google (1res pages relevées, recherche web). N'annonce aucune position du site que tu n'as pas vue dans Google.`,
+          "",
+          "Le dossier courant contient les données préparées pour toi :",
+          "- dossier.json : les pages lues (`pages` : l'accueil et les pages principales du sitemap — title, meta, titres, liens, images, données structurées), le robots.txt et le sitemap (`movers` et `keywords` sont vides) ;",
+        ]
+      : [
+          `Le dossier courant contient les données préparées pour toi (Search Console du ${d.period.start} au ${d.period.end}, comparées au ${d.previousPeriod.start} → ${d.previousPeriod.end}) :`,
+          "- dossier.json : totaux, mots-clés qui montent, baissent, sont proches de la 1re page, nouveaux ou perdus (`movers`), tous les mots-clés avec leur page (`keywords`), les pages lues (`pages` : title, meta, titres, liens, images, données structurées), le robots.txt et le sitemap ;",
+        ]),
     ...(t
       ? [
           `- dossier.json → \`targets\` : les mots-clés OBJECTIFS du site (${t.tracked.length} suivis sur ${t.maxTracked}), relevés chaque semaine dans Google (pays : ${t.country}) avec leur historique et leur position Search Console ;`,
@@ -505,10 +540,14 @@ export function buildSeoPrompt(d: Pick<SeoDossier, "site" | "period" | "previous
     "Lis dossier.json en entier avec l'outil Read avant de commencer (par morceaux avec offset/limit s'il est long), puis les pages/NN.md utiles.",
     "",
     "Démarche :",
-    "1. Pour chaque mot-clé qui bouge (hausse, baisse, perdu, proche de la 1re page) : regarde la page qui le porte. Le mot-clé et ses variantes sont-ils dans le title, le H1, la meta description, les H2, le texte ? La page répond-elle vraiment à l'intention de la recherche ? Est-elle assez fournie ? Plusieurs pages se disputent-elles le même mot-clé ?",
+    noGsc
+      ? "1. Pour chaque page lue : quelle recherche Google doit-elle gagner (offre, besoin du client, ville ou pays) ? Cette recherche et ses variantes sont-elles dans le title, le H1, la meta description, les H2, le texte ? La page répond-elle vraiment à l'intention ? Est-elle assez fournie, avec des preuves ? Plusieurs pages visent-elles la même recherche ? Chaque offre importante du site a-t-elle sa page ?"
+      : "1. Pour chaque mot-clé qui bouge (hausse, baisse, perdu, proche de la 1re page) : regarde la page qui le porte. Le mot-clé et ses variantes sont-ils dans le title, le H1, la meta description, les H2, le texte ? La page répond-elle vraiment à l'intention de la recherche ? Est-elle assez fournie ? Plusieurs pages se disputent-elles le même mot-clé ?",
     hasSerp
       ? "2. Concurrents : pars des 1res pages Google de `targets.serp` (ne les recherche pas à nouveau) : qui est devant le site, quels domaines reviennent partout, qui monte (`change`). Lis avec WebFetch les pages des premiers résultats pour les mots-clés les plus importants (12 lectures au maximum) : structure, longueur, sections, FAQ, preuves, offres, ce qu'ils ont de plus. Résume tout cela dans `competition`, et détaille par mot-clé dans `competitors`."
-      : "2. Concurrents : pour les 3 à 6 mots-clés les plus importants (grosses baisses, proches de la 1re page, plus d'affichages), cherche le mot-clé avec WebSearch (résultats en français) puis lis 1 ou 2 des premiers résultats avec WebFetch : structure, longueur, sections, FAQ, preuves, ce qu'ils ont de plus. 6 recherches et 10 lectures au maximum. Résume dans `competition`.",
+      : noGsc
+        ? "2. Concurrents : pour les 4 à 6 recherches les plus importantes pour l'activité du site (celles de l'étape 1), cherche-les avec WebSearch (résultats en français, pays visé par le site) puis lis 1 ou 2 des premiers résultats avec WebFetch : qui est devant, structure, longueur, sections, FAQ, preuves, ce qu'ils ont de plus. Dis si le site apparaît. 8 recherches et 10 lectures au maximum. Résume dans `competition`, et détaille par recherche dans `competitors`."
+        : "2. Concurrents : pour les 3 à 6 mots-clés les plus importants (grosses baisses, proches de la 1re page, plus d'affichages), cherche le mot-clé avec WebSearch (résultats en français) puis lis 1 ou 2 des premiers résultats avec WebFetch : structure, longueur, sections, FAQ, preuves, ce qu'ils ont de plus. 6 recherches et 10 lectures au maximum. Résume dans `competition`.",
     "   Si une page du site manque dans le dossier ou doit être relue, tu peux la lire avec WebFetch.",
     "3. Site entier : titles et meta descriptions manquants, trop longs ou en double, H1 absents ou multiples, pages trop minces, maillage interne, pages du sitemap absentes de Google, robots.txt, données structurées, mots-clés qui ont des affichages mais pas de page dédiée (→ nouvelle page).",
     ...(t

@@ -235,3 +235,13 @@ describe("dossier remis à Claude", () => {
     expect(wrapText("a\n\nb")).toBe("a\nb");
   });
 });
+
+describe("pages à lire sans Search Console", () => {
+  it("l'accueil, puis les pages du sitemap les moins profondes, sans sortir du site, 12 au plus", async () => {
+    const { sitemapPages } = await import("@/lib/seo");
+    const urls = ["https://exemple.com/blog/article-long", "https://exemple.com/tarifs", "https://pirate.example/x", "https://exemple.com/", "https://www.exemple.com/offres"];
+    expect(sitemapPages(urls, "https://exemple.com", "exemple.com").map((p) => p.url)).toEqual(["https://exemple.com/", "https://exemple.com/tarifs", "https://www.exemple.com/offres", "https://exemple.com/blog/article-long"]);
+    const many = Array.from({ length: 30 }, (_, i) => `https://exemple.com/p${i}`);
+    expect(sitemapPages(many, "https://exemple.com", "exemple.com")).toHaveLength(12);
+  });
+});

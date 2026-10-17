@@ -142,3 +142,15 @@ describe("rapport SEO en Markdown", () => {
     expect(SEO_REPORTS_README).toContain("Ne jamais modifier un rapport existant");
   });
 });
+
+describe("rapport SEO sans Search Console", () => {
+  it("le dit en tête et à la place des chiffres, sans période", () => {
+    const md = seoReportMarkdown({ report, dossier: { ...dossier, searchConsole: { available: false, reason: "aucun mot-clé" }, movers: { up: [], down: [], nearFirstPage: [], new: [], lost: [] }, keywords: [] }, run });
+    const front = md.slice(0, md.indexOf("\n---\n", 4));
+    expect(front).toContain("search_console: false");
+    expect(front).not.toContain("periode");
+    expect(md).toContain("à partir de Google (sans données Search Console)");
+    expect(md).toContain("**Search Console n'avait pas de données pour ce site** (aucun mot-clé)");
+    expect(md).not.toContain("| Clics |");
+  });
+});

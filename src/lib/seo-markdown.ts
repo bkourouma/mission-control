@@ -209,6 +209,7 @@ export function seoReportMarkdown(input: { report: SeoReport; dossier: SeoDossie
   const name = input.siteName ?? d?.site.name ?? domain;
   const recs = numberRecommendations(report);
   const count = (p: SeoRecommendation["priority"]) => recs.all.filter((r) => r.priority === p).length;
+  const noGsc = d?.searchConsole?.available === false;
   const plan = [...recs.all].sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
 
   const front = [
@@ -219,7 +220,8 @@ export function seoReportMarkdown(input: { report: SeoReport; dossier: SeoDossie
     `date: ${day}`,
     "source: agent-seo-dashboard",
     `auteur: ${yaml(`Claude${run.model ? ` (${run.model})` : ""} via Mission Control`)}`,
-    ...(d ? [`periode: ${yaml(`${d.period.start} → ${d.period.end}`)}`, `periode_precedente: ${yaml(`${d.previousPeriod.start} → ${d.previousPeriod.end}`)}`] : []),
+    ...(d && !noGsc ? [`periode: ${yaml(`${d.period.start} → ${d.period.end}`)}`, `periode_precedente: ${yaml(`${d.previousPeriod.start} → ${d.previousPeriod.end}`)}`] : []),
+    ...(noGsc ? ["search_console: false"] : []),
     `recommandations: ${recs.all.length}`,
     ...SEO_PRIORITIES.map((p) => `priorite_${p === "high" ? "haute" : p === "medium" ? "moyenne" : "basse"}: ${count(p)}`),
     `run: ${yaml(input.runUrl ?? run.id)}`,
@@ -229,7 +231,7 @@ export function seoReportMarkdown(input: { report: SeoReport; dossier: SeoDossie
   const body: string[] = [
     `# Rapport SEO · ${domain} · ${longDay(day)}`,
     "",
-    `> Analyse du référencement Google de **${name}** produite par l'Agent SEO du dashboard (Claude), à partir de Search Console${d?.targets ? ", des 1res pages Google relevées" : ""} et des pages du site lues le ${d ? d.generatedAt.slice(0, 10) : day}.`,
+    `> Analyse du référencement Google de **${name}** produite par l'Agent SEO du dashboard (Claude), à partir ${noGsc ? "de Google (sans données Search Console)" : `de Search Console${d?.targets ? ", des 1res pages Google relevées" : ""}`} et des pages du site lues le ${d ? d.generatedAt.slice(0, 10) : day}.`,
     "> Rapport figé à cette date : ne pas le modifier ; une nouvelle analyse donne un nouveau fichier. Pour appliquer une recommandation, citer son numéro (ex. « SEO R3 ») dans le commit et la pull request.",
     "",
     "## Sommaire",
@@ -254,7 +256,9 @@ export function seoReportMarkdown(input: { report: SeoReport; dossier: SeoDossie
     "",
   ];
 
-  if (d) {
+  if (d && noGsc) {
+    body.push(`**Search Console n'avait pas de données pour ce site** (${d.searchConsole?.reason}) : ni clics, ni affichages, ni positions. L'analyse s'appuie sur les pages du site (accueil et pages principales du sitemap), sur les 1res pages Google relevées et sur la recherche web de Claude. Les chiffres apparaîtront dans les prochaines analyses, une fois que Google aura des données.`);
+  } else if (d) {
     body.push(
       `Search Console du ${d.period.start} au ${d.period.end}, comparé au ${d.previousPeriod.start} → ${d.previousPeriod.end} (propriété \`${d.site.property}\`).`,
       "",

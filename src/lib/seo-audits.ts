@@ -211,20 +211,19 @@ function withSearchConsole(targets: DossierTargets, moves: { query: string; posi
 export const AUDITS_LIST_SIZE = 10;
 const runInclude = { project: { select: { name: true } } } as const;
 
-/** Dépose une analyse SEO : le dossier est préparé maintenant (quelques secondes), Claude la prend dès que le relais est libre. */
-export async function createAudit(gsc: GscClient, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now(), serp: SerpFetch | null = null): Promise<RunDto> {
+/** Dépose une analyse SEO : Search Console enrichit le dossier si elle est configurée, sans être obligatoire. */
+export async function createAudit(gsc: GscClient | null, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now(), serp: SerpFetch | null = null): Promise<RunDto> {
   const pending = await prisma.claudeRun.findFirst({ where: { kind: "SEO_AUDIT", siteId: site.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
   if (pending) throw new HttpError(409, "Une analyse de ce site est déjà en cours : attends qu'elle se termine (ou arrête-la).");
 
-  const found = await seoSearchData(gsc, site.domain, range, now);
-  if (!("property" in found) && found.status === "no-domain") throw new HttpError(400, "Ce site n'a pas de domaine dans Umami : impossible de lire ses pages.");
-  // Site trop récent ou absent de Search Console : l'analyse se fait quand même, sur les pages, le sitemap et Google.
-  const noSearchConsole = !("property" in found)
-    ? `Search Console ne connaît pas « ${site.domain} » pour ce compte`
-    : found.queries.length === 0
-      ? "aucun mot-clé dans Search Console sur la période (site ou propriété trop récents, ou trop peu d'affichages)"
-      : undefined;
-  const data = "property" in found ? found : emptySearchData(range, now);
+  if (!site.domain.trim()) throw new HttpError(400, "Ce site n'a pas de domaine dans Umami : impossible de lire ses pages.");
+  const found = gsc ? await seoSearchData(gsc, site.domain, range, now) : null;
+  // Configuration absente, site trop récent ou propriété absente : l'analyse se fait sur les pages, le sitemap et Google.
+  let noSearchConsole: string | undefined;
+  if (!gsc) noSearchConsole = "Aucun accès Search Console configuré (GSC_CREDENTIALS absent)";
+  else if (found && !("property" in found)) noSearchConsole = `Search Console ne connaît pas « ${site.domain} » pour ce compte`;
+  else if (found && found.queries.length === 0) noSearchConsole = "aucun mot-clé dans Search Console sur la période (site ou propriété trop récents, ou trop peu d'affichages)";
+  const data = found && "property" in found ? found : emptySearchData(range, now);
 
   // 1res pages Google : les objectifs du site, puis les mots-clés de Search Console les plus affichés.
   const candidates = [...data.queries].sort((a, b) => b.impressions - a.impressions).map((q) => q.key);

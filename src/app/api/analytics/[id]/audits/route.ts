@@ -19,13 +19,13 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: RouteContext<"/api/
 });
 
 /**
- * Lance une analyse SEO : le dashboard prépare le dossier (Search Console de la période et de la précédente, pages
+ * Lance une analyse SEO : le dashboard prépare le dossier (Search Console si disponible, pages
  * concernées lues sur le site, robots.txt, sitemap, 1res pages Google des mots-clés objectifs), puis le relais du VPS le confie à Claude. Une seule à la fois par site.
  */
 export const POST = apiHandler(async (req: NextRequest, ctx: RouteContext<"/api/analytics/[id]/audits">) => {
   const gsc = sharedGscClient();
   const umami = sharedClient();
-  if (!gsc || !umami) throw new HttpError(400, "Search Console et Umami doivent être reliés pour lancer une analyse.");
+  if (!umami) throw new HttpError(400, "Umami doit être relié pour retrouver le site à analyser.");
   const { id } = await ctx.params;
   const raw = await readJson(req).catch(() => ({}));
   const { range } = bodySchema.parse(raw ?? {});

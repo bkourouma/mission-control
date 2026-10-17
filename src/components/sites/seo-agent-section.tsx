@@ -73,7 +73,7 @@ export function SeoAgentSection({ id, range }: { id: string; range: Range }) {
       </header>
 
       <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-        {starting && <p className="text-xs text-muted-foreground">Lecture de Search Console ({SEARCH_RANGE_DAYS[searchRange]} jours et la période d&apos;avant) et des pages concernées du site : quelques secondes. Sans données Search Console, l&apos;analyse part de l&apos;accueil et des pages du sitemap.</p>}
+        {starting && <p className="text-xs text-muted-foreground">Lecture des pages du site et, si Search Console est relié, de ses données ({SEARCH_RANGE_DAYS[searchRange]} jours et la période d&apos;avant) : quelques secondes. Sans données Search Console, l&apos;analyse part de l&apos;accueil et des pages du sitemap.</p>}
 
         {lastDone?.summary && (
           <div className="space-y-1.5">

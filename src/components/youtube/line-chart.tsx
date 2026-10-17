@@ -116,7 +116,7 @@ export function LineChart({
             <span className="h-0.5 w-4 rounded-full" style={{ background: MAIN }} aria-hidden /> {valueLabel}
           </li>
           <li className="flex items-center gap-1.5">
-            <span className="h-0.5 w-4 rounded-full border-t-2 border-dashed" style={{ borderColor: CONTEXT }} aria-hidden /> {compareLabel}
+            <span className="w-4 border-t-2 border-dashed" style={{ borderColor: CONTEXT }} aria-hidden /> {compareLabel}
           </li>
         </ul>
       )}

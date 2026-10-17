@@ -637,3 +637,44 @@ model YoutubeIdea {
 
   @@index([status, score])
 }
+
+// ─────────────────────────────────────────────────────────────
+// Mots-clés objectifs d'un site et positions Google des concurrents (Serper.dev, relevé chaque semaine)
+// ─────────────────────────────────────────────────────────────
+
+enum SeoKeywordStatus {
+  PROPOSED // proposé par Claude dans une analyse, en attente de ta décision
+  TRACKED // objectif validé : sa page de résultats Google est relevée chaque semaine
+  REJECTED // écarté : Claude ne le repropose plus
+}
+
+model SeoKeyword {
+  id         String           @id @default(cuid())
+  siteId     String // identifiant du site dans Umami
+  siteDomain String // domaine du site (pour reconnaître ses résultats dans Google), remis à jour à chaque affichage
+  query      String // en minuscules, espaces normalisés
+  status     SeoKeywordStatus @default(PROPOSED)
+  reason     String? // pourquoi Claude le propose (ou note libre)
+  page       String? // page du site qui doit le porter ; vide = page à créer
+  auditId    String? // analyse qui l'a proposé
+  checks     SerpCheck[]
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@unique([siteId, query])
+  @@index([siteId, status])
+}
+
+// Un relevé de la 1re page Google pour un mot-clé (top 10 naturel).
+model SerpCheck {
+  id          String     @id @default(cuid())
+  keywordId   String
+  keyword     SeoKeyword @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  country     String // « ci »
+  ownPosition Int? // position du site dans le top 10 ; vide = absent de la 1re page
+  ownUrl      String?
+  results     String // JSON : [{ position, domain, url, title }]
+  checkedAt   DateTime   @default(now())
+
+  @@index([keywordId, checkedAt])
+}

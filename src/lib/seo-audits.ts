@@ -1,5 +1,6 @@
-import { toRunDto } from "@/lib/claude-runs";
+import { readReport, toRunDto } from "@/lib/claude-runs";
 import { prisma } from "@/lib/db";
+import { getEnv } from "@/lib/env";
 import { seoSearchData, type GscClient, type SeoSearchData } from "@/lib/gsc";
 import { HttpError } from "@/lib/http";
 import type { SiteInfo } from "@/lib/analytics";
@@ -15,8 +16,13 @@ import {
   robotsSitemaps,
   sitemapUrls,
   type DossierPage,
+  type DossierTargets,
   type SeoDossier,
 } from "@/lib/seo";
+import { prepareTargets } from "@/lib/seo-keywords";
+import { reportDay, SEO_REPORTS_DIR, SEO_REPORTS_README, seoReportFileName, seoReportMarkdown } from "@/lib/seo-markdown";
+import { normalizeQuery } from "@/lib/serp";
+import type { SerpFetch } from "@/lib/serper";
 import type { RunDto, SiteRepoDto } from "@/lib/types";
 
 /**
@@ -97,8 +103,8 @@ const describeError = (e: unknown) => {
   return String(err?.cause?.code ?? err?.message ?? e).slice(0, 200);
 };
 
-/** Assemble le dossier : mots-clés qui bougent, pages concernées lues sur le site, robots.txt et sitemap. */
-export async function buildDossier(site: SiteInfo, data: SeoSearchData, fetchImpl: FetchLike = fetch, now = new Date()): Promise<SeoDossier> {
+/** Assemble le dossier : mots-clés qui bougent, pages concernées lues sur le site, robots.txt, sitemap, et les objectifs (1res pages Google). */
+export async function buildDossier(site: SiteInfo, data: SeoSearchData, fetchImpl: FetchLike = fetch, now = new Date(), targets?: DossierTargets): Promise<SeoDossier> {
   const pages = mainPages(data.pairs);
   const previousPages = mainPages(data.pairsBefore);
   const moves = keywordMoves(data.queries, data.queriesBefore, pages);
@@ -163,6 +169,7 @@ export async function buildDossier(site: SiteInfo, data: SeoSearchData, fetchImp
     pages: dossierPages,
     robots,
     sitemap,
+    ...(targets ? { targets: withSearchConsole(targets, moves) } : {}),
     generatedAt: now.toISOString(),
   };
   // Garde-fou de taille : on raccourcit le texte des pages plutôt que de perdre des données Search Console.
@@ -170,6 +177,18 @@ export async function buildDossier(site: SiteInfo, data: SeoSearchData, fetchImp
     for (const p of dossier.pages) if (p.facts && p.facts.text.length > max) p.facts.text = `${p.facts.text.slice(0, max)}… [tronqué]`;
   }
   return dossier;
+}
+
+/** Rattache à chaque objectif ce qu'en dit Search Console sur la période (position moyenne, affichages, clics). */
+function withSearchConsole(targets: DossierTargets, moves: { query: string; position: number; impressions: number; clicks: number }[]): DossierTargets {
+  const byQuery = new Map(moves.map((m) => [normalizeQuery(m.query), m]));
+  return {
+    ...targets,
+    tracked: targets.tracked.map((t) => {
+      const m = byQuery.get(t.query);
+      return { ...t, searchConsole: m ? { position: m.position, impressions: m.impressions, clicks: m.clicks } : null };
+    }),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -180,7 +199,7 @@ export const AUDITS_LIST_SIZE = 10;
 const runInclude = { project: { select: { name: true } } } as const;
 
 /** Dépose une analyse SEO : le dossier est préparé maintenant (quelques secondes), Claude la prend dès que le relais est libre. */
-export async function createAudit(gsc: GscClient, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now()): Promise<RunDto> {
+export async function createAudit(gsc: GscClient, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now(), serp: SerpFetch | null = null): Promise<RunDto> {
   const pending = await prisma.claudeRun.findFirst({ where: { kind: "SEO_AUDIT", siteId: site.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
   if (pending) throw new HttpError(409, "Une analyse de ce site est déjà en cours : attends qu'elle se termine (ou arrête-la).");
 
@@ -188,14 +207,17 @@ export async function createAudit(gsc: GscClient, site: SiteInfo, range: SearchR
   if (!("property" in data)) throw new HttpError(400, data.status === "no-domain" ? "Ce site n'a pas de domaine dans Umami : impossible de le retrouver dans Search Console." : `Search Console ne connaît pas « ${site.domain} » pour ce compte : l'analyse a besoin de ses données.`);
   if (data.queries.length === 0) throw new HttpError(400, "Search Console n'a aucun mot-clé pour ce site sur la période : rien à analyser pour l'instant.");
 
-  const dossier = await buildDossier(site, data, fetchImpl, new Date(now));
+  // 1res pages Google : les objectifs du site, puis les mots-clés de Search Console les plus affichés.
+  const candidates = [...data.queries].sort((a, b) => b.impressions - a.impressions).map((q) => q.key);
+  const targets = await prepareTargets(serp, site.id, site.domain, candidates, now);
+  const dossier = await buildDossier(site, data, fetchImpl, new Date(now), targets);
   const run = await prisma.claudeRun.create({
     data: {
       kind: "SEO_AUDIT",
       siteId: site.id,
       siteDomain: site.domain,
       title: `Analyse SEO · ${site.domain}`,
-      body: `Search Console du ${data.period.start} au ${data.period.end} comparé au ${data.previousPeriod.start} → ${data.previousPeriod.end} · ${dossier.keywords.length} mots-clés · ${dossier.pages.length} pages lues · concurrents sur les mots-clés clés.`,
+      body: `Search Console du ${data.period.start} au ${data.period.end} comparé au ${data.previousPeriod.start} → ${data.previousPeriod.end} · ${dossier.keywords.length} mots-clés · ${dossier.pages.length} pages lues · objectifs : ${targets.tracked.length}/${targets.maxTracked} · 1res pages Google relevées : ${targets.serp.length}${targets.serpError ? " (relevé Google indisponible)" : ""}.`,
       dossier: JSON.stringify(dossier),
     },
     include: runInclude,
@@ -233,4 +255,76 @@ export async function setSiteRepo(siteId: string, repoId: string | null): Promis
     }
   });
   return getSiteRepo(siteId);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Rapport en Markdown (téléchargement, et dépôt du site)
+// ─────────────────────────────────────────────────────────────
+
+const runLink = (id: string) => `${getEnv().APP_URL.replace(/\/+$/, "")}/runs/${id}`;
+
+export interface ReportMarkdown {
+  fileName: string;
+  day: string;
+  markdown: string;
+  siteId: string | null;
+  siteDomain: string | null;
+  summary: string;
+}
+
+/** Le rapport d'une analyse en Markdown (404 si ce n'est pas une analyse SEO, 409 tant qu'il n'y a pas de rapport). */
+export async function reportMarkdown(runId: string): Promise<ReportMarkdown> {
+  const run = await prisma.claudeRun.findUnique({ where: { id: runId } });
+  if (!run || run.kind !== "SEO_AUDIT") throw new HttpError(404, "Analyse SEO introuvable.");
+  const report = readReport(run.report);
+  if (!report) throw new HttpError(409, "Cette analyse n'a pas (encore) de rapport.");
+  let dossier: SeoDossier | null = null;
+  try {
+    dossier = run.dossier ? (JSON.parse(run.dossier) as SeoDossier) : null;
+  } catch {
+    dossier = null;
+  }
+  const day = reportDay(run);
+  return { fileName: seoReportFileName(day), day, markdown: seoReportMarkdown({ report, dossier, run, runUrl: runLink(run.id) }), siteId: run.siteId, siteDomain: run.siteDomain, summary: report.summary };
+}
+
+/** Ce que le relais verse dans le dépôt du site après une analyse réussie (par pull request). */
+export interface ReportPublication {
+  repo: string;
+  defaultBranch: string | null;
+  dir: string;
+  fileName: string;
+  markdown: string;
+  /** Écrit seulement si le dossier n'a pas encore de README. */
+  readme: string;
+  title: string;
+  body: string;
+}
+
+/** `null` : le site n'est relié à aucun dépôt (le rapport reste téléchargeable depuis le dashboard). */
+export async function reportPublication(runId: string): Promise<ReportPublication | null> {
+  const md = await reportMarkdown(runId);
+  if (!md.siteId) return null;
+  const repo = await prisma.projectRepo.findFirst({ where: { siteId: md.siteId }, select: { fullName: true, defaultBranch: true } });
+  if (!repo) return null;
+  return {
+    repo: repo.fullName,
+    defaultBranch: repo.defaultBranch,
+    dir: SEO_REPORTS_DIR,
+    fileName: md.fileName,
+    markdown: md.markdown,
+    readme: SEO_REPORTS_README,
+    title: `Rapport SEO du ${md.day}${md.siteDomain ? ` · ${md.siteDomain}` : ""}`,
+    body: [
+      `Rapport de l'analyse SEO du ${md.day}, versé dans \`${SEO_REPORTS_DIR}/\` pour l'équipe et les agents qui travaillent sur ce dépôt.`,
+      "",
+      "## Synthèse",
+      md.summary.trim().slice(0, 3000) || "(pas de synthèse)",
+      "",
+      "Documentation seulement : aucun changement du site. Une fois fusionné, les agents le trouvent sur la branche principale.",
+      "",
+      "---",
+      `🤖 Généré par Claude Code via Mission Control · [analyse dans le dashboard](${runLink(runId)}).`,
+    ].join("\n"),
+  };
 }

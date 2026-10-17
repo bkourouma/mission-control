@@ -3,10 +3,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { isActive } from "@/lib/claude-run-events";
+import type { KeywordsDto } from "@/lib/serp";
 import type { RunDto, SiteRepoDto } from "@/lib/types";
 
 export const auditsKey = (siteId: string) => ["seo-audits", siteId] as const;
 export const siteRepoKey = (siteId: string) => ["site-repo", siteId] as const;
+export const keywordsKey = (siteId: string) => ["seo-keywords", siteId] as const;
 
 /** Les dernières analyses SEO d'un site : rafraîchies vite tant que l'une d'elles est en cours. */
 export function useAudits(siteId: string) {
@@ -26,10 +28,21 @@ export function useSiteRepo(siteId: string | null) {
   });
 }
 
+/** Mots-clés objectifs, propositions de Claude, concurrents et part de visibilité (relevés une fois par semaine). */
+export function useKeywords(siteId: string | null) {
+  return useQuery({
+    queryKey: keywordsKey(siteId ?? ""),
+    queryFn: () => api<KeywordsDto>(`/api/analytics/${siteId}/keywords`),
+    enabled: !!siteId,
+    staleTime: 60_000,
+  });
+}
+
 export function useInvalidateSeo() {
   const qc = useQueryClient();
   return (siteId: string) => {
     void qc.invalidateQueries({ queryKey: auditsKey(siteId) });
     void qc.invalidateQueries({ queryKey: siteRepoKey(siteId) });
+    void qc.invalidateQueries({ queryKey: keywordsKey(siteId) });
   };
 }

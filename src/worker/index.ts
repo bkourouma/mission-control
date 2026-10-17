@@ -7,6 +7,8 @@ import { runAlerts } from "@/lib/alerts/engine";
 import { imapConnectionFor, readSettings } from "@/lib/email/accounts";
 import { watchInbox } from "@/lib/email/imap";
 import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
+import { runDueChecks } from "@/lib/seo-keywords";
+import { sharedSerper } from "@/lib/serper";
 import { channelLabel, listDueChannels, pruneVideoSnapshots, syncChannel } from "@/lib/youtube/sync";
 
 /**
@@ -164,6 +166,25 @@ async function youtubeTick() {
   }
 }
 
+// ── 2 quater. Mots-clés objectifs (1re page Google, chaque semaine) ──
+
+let serpBusy = false;
+/** Relève la 1re page Google des mots-clés objectifs dont le dernier relevé date d'une semaine (rien sans clé Serper). */
+async function serpTick() {
+  const serp = sharedSerper();
+  if (!serp || serpBusy) return;
+  serpBusy = true;
+  try {
+    const r = await runDueChecks(serp);
+    if (r.checked) log(`🔎 ${r.checked} mot(s)-clé(s) objectif(s) relevé(s) dans Google`);
+    if (r.error) log(`✗ relevé Google : ${r.error}`);
+  } catch (err) {
+    log(`✗ relevé Google : ${(err as Error).message}`);
+  } finally {
+    serpBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -173,12 +194,14 @@ async function main() {
   await reconcileWatchers();
   await poll();
   void youtubeTick();
+  void serpTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
     setInterval(() => void reconcileWatchers(), 60_000),
     setInterval(() => void alertsTick(), 30_000),
     setInterval(() => void youtubeTick(), 5 * 60_000),
+    setInterval(() => void serpTick(), 15 * 60_000),
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

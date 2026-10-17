@@ -14,6 +14,7 @@ import { HttpError, notFound } from "@/lib/http";
 import { repoKey } from "@/lib/repos";
 import type { RunCreate, RunReport } from "@/lib/schemas";
 import { buildSeoPrompt, dossierFiles, seoReportSchema, type SeoDossier, type SeoReport } from "@/lib/seo";
+import { saveProposals } from "@/lib/seo-keywords";
 import type { RunDetailDto, RunDto, RunEventDto } from "@/lib/types";
 
 /** Événements rendus par requête au navigateur (il rappelle avec `after` tant qu'il en reste). */
@@ -236,6 +237,8 @@ export async function recordReport(id: string, report: RunReport): Promise<Repor
       if (parsed.success) {
         seoReport = JSON.stringify(parsed.data);
         seoSummary = parsed.data.summary;
+        // Les mots-clés objectifs proposés par Claude attendent ta décision sur la page du site (une seule fois par run).
+        if (!run.report && (run.status === "QUEUED" || run.status === "RUNNING") && run.siteId && run.siteDomain) await saveProposals(tx, { id: run.id, siteId: run.siteId, siteDomain: run.siteDomain }, parsed.data.keywordTargets);
       }
       else reportError = `Rapport de Claude illisible (${parsed.error.issues[0]?.path.join(".") || "format"} : ${parsed.error.issues[0]?.message ?? "invalide"}).`.slice(0, 500);
     }
@@ -254,7 +257,10 @@ export async function recordReport(id: string, report: RunReport): Promise<Repor
         eventCount: run.eventCount + rows.length,
         // Les liens, le coût et le message final se corrigent tant que le run n'est pas terminé.
         ...(final
-          ? {}
+          ? // Analyse SEO réussie : la pull request du rapport (versé dans le dépôt du site) arrive après la fin.
+            run.kind === "SEO_AUDIT" && run.status === "SUCCESS" && !run.prUrl && report.prUrl
+            ? { prUrl: report.prUrl, branch: report.branch ?? undefined }
+            : {}
           : {
               title: report.title,
               issueNumber: report.issueNumber ?? undefined,

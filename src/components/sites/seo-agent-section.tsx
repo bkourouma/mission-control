@@ -57,7 +57,7 @@ export function SeoAgentSection({ id, range }: { id: string; range: Range }) {
             <Bot className="size-4 text-muted-foreground" aria-hidden /> Analyse SEO par Claude
           </h2>
           <p className="text-sm text-muted-foreground">
-            Claude examine les mots-clés en hausse et en baisse, relit les pages concernées, regarde les concurrents dans Google, puis dit quoi ajouter, retirer ou créer — page par page et pour tout le site.
+            Claude examine les mots-clés en hausse et en baisse, relit les pages concernées, étudie qui occupe la 1re page Google, propose des mots-clés objectifs, puis dit quoi ajouter, retirer ou créer — page par page et pour tout le site.
           </p>
         </div>
         {running ? (

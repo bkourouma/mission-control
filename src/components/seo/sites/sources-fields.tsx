@@ -149,7 +149,7 @@ export function UmamiWebsiteField({
   else if (data && !listUsable) explanation = "Aucun site trouvé dans Umami : saisissez l'identifiant à la main.";
 
   return (
-    <Field id={id} label="Site Umami lié" optional hint={explanation ?? "Relie les visites mesurées par Umami à ce site."} error={error}>
+    <Field id={id} label="Site Umami lié" optional hint={explanation ?? "Permet de relier les visites mesurées par Umami à ce site."} error={error}>
       {q.isLoading ? (
         <Skeleton className="h-8 w-full pointer-coarse:h-10" aria-label="Chargement des sites Umami" />
       ) : listUsable ? (

@@ -163,7 +163,7 @@ export function DimensionTabs({ active, children }: { active: Onglet; children: 
         {...tabPanelProps(base, active)}
         aria-busy={pending}
         className={cn(
-          "relative min-w-0 space-y-2 overflow-x-clip rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+          "min-w-0 space-y-2 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
           pending && "opacity-70 transition-opacity",
         )}
       >

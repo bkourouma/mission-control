@@ -18,8 +18,11 @@ export interface AxisScale {
   ticks: number[];
 }
 
-/** Échelle d'axe ronde englobant [min, max]. Plage nulle : on ouvre autour de la valeur. */
-export function niceScale(min: number, max: number, targetTicks = 4, opts: { includeZero?: boolean } = {}): AxisScale {
+/**
+ * Échelle d'axe ronde englobant [min, max]. Plage nulle : on ouvre autour de la valeur.
+ * `integer` : pas entier d'au moins 1 (comptes : jamais de graduation 0,5 ou 1,5).
+ */
+export function niceScale(min: number, max: number, targetTicks = 4, opts: { includeZero?: boolean; integer?: boolean } = {}): AxisScale {
   let lo = Number.isFinite(min) ? min : 0;
   let hi = Number.isFinite(max) ? max : 1;
   if (opts.includeZero) {
@@ -35,7 +38,7 @@ export function niceScale(min: number, max: number, targetTicks = 4, opts: { inc
       hi += pad;
     }
   }
-  const step = niceStep(hi - lo, targetTicks);
+  const step = opts.integer ? Math.max(1, niceStep(hi - lo, targetTicks)) : niceStep(hi - lo, targetTicks);
   const start = Math.floor(lo / step + 1e-9) * step;
   const end = Math.ceil(hi / step - 1e-9) * step;
   const ticks: number[] = [];
@@ -130,4 +133,15 @@ export function seriesExtent(series: Array<ReadonlyArray<number | null | undefin
       if (v > max) max = v;
     }
   return min === Infinity ? null : { min, max };
+}
+
+/** Vrai si toutes les valeurs finies sont entières (au moins une) : série de comptes. */
+export function allIntegers(values: Array<number | null | undefined>): boolean {
+  let seen = false;
+  for (const v of values) {
+    if (v === null || v === undefined || !Number.isFinite(v)) continue;
+    if (!Number.isInteger(v)) return false;
+    seen = true;
+  }
+  return seen;
 }

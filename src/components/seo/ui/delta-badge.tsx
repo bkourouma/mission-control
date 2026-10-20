@@ -23,6 +23,7 @@ export function DeltaBadge({
   mode = "relative",
   absolute,
   unit,
+  decimals = 1,
   className,
   showArrow = true,
 }: {
@@ -31,6 +32,8 @@ export function DeltaBadge({
   mode?: "relative" | "absolute";
   absolute?: number | null;
   unit?: string;
+  /** Nombre de décimales du mode absolu (défaut 1). */
+  decimals?: number;
   className?: string;
   showArrow?: boolean;
 }) {
@@ -47,8 +50,8 @@ export function DeltaBadge({
   const basis = mode === "absolute" ? (change ?? shown) : shown;
   const direction = deltaDirection(basis);
   const tone = deltaTone(basis, { invert });
-  const text = mode === "absolute" ? formatDelta(shown, 1, unit ?? "") : formatSignedPercent(shown);
-  const magnitude = (mode === "absolute" ? formatDelta(Math.abs(shown), 1, unit ?? "") : formatSignedPercent(Math.abs(shown))).replace(/^\+/, "");
+  const text = mode === "absolute" ? formatDelta(shown, decimals, unit ?? "") : formatSignedPercent(shown);
+  const magnitude = (mode === "absolute" ? formatDelta(Math.abs(shown), decimals, unit ?? "") : formatSignedPercent(Math.abs(shown))).replace(/^\+/, "");
   const sentence = direction === "flat" ? `stable (${magnitude})` : `en ${direction === "up" ? "hausse" : "baisse"} de ${magnitude}`;
   const Icon = direction === "up" ? ArrowUpRight : direction === "down" ? ArrowDownRight : Minus;
 

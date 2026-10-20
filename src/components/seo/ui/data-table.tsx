@@ -182,7 +182,7 @@ export function DataTable<T>({
         </div>
       ) : null}
 
-      <div className="max-h-[70vh] max-w-full overflow-auto rounded-lg border border-border bg-card">
+      <div className="relative max-h-[70vh] max-w-full overflow-auto rounded-lg border border-border bg-card">
         <table className="w-full border-collapse text-sm" aria-busy={loading || undefined}>
           {caption ? <caption className="sr-only">{caption}</caption> : null}
           <thead className="sticky top-0 z-10 bg-card shadow-[0_1px_0_var(--border)]">
@@ -208,7 +208,7 @@ export function DataTable<T>({
                         type="button"
                         onClick={() => toggleSort(c)}
                         className={cn(
-                          "inline-flex items-center gap-1 rounded-sm outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+                          "-my-2 inline-flex items-center gap-1 rounded-sm py-2 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
                           c.numeric && "flex-row-reverse",
                           active && "text-foreground",
                         )}

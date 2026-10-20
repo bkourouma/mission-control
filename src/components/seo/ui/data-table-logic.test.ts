@@ -142,6 +142,6 @@ describe("export CSV", () => {
     expect(blob.type).toContain("text/csv");
     const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
     expect(bytes.slice(0, 3)).toEqual([0xef, 0xbb, 0xbf]);
-    expect(CSV_BOM).toBe("﻿");
+    expect(CSV_BOM).toBe("\uFEFF");
   });
 });

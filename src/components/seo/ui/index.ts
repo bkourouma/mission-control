@@ -10,6 +10,7 @@ export { KpiCard } from "./kpi-card";
 export { PeriodPicker, type PeriodPickerProps } from "./period-picker";
 export { SectionHeader } from "./section-header";
 export { Sparkline } from "./sparkline";
+export { Tabs, panelId, tabId, tabPanelProps, useTabIds, type TabItem } from "./tabs";
 export { TrendChart } from "./trend-chart";
 
 // Logique pure (utilisable partout, testée)

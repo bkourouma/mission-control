@@ -67,7 +67,7 @@ describe("resolveSiteScope", () => {
 
   it("SUBFOLDER : chemin vide, « / » ou hôte étranger refusés", () => {
     for (const v of ["", "/", "exemple.com", "https://exemple.com/"]) {
-      expect(message(() => resolveSiteScope({ domain: "exemple.com", scope: "SUBFOLDER", scopeValue: v }))).toBe("Indique le sous-dossier suivi, par ex. /blog.");
+      expect(message(() => resolveSiteScope({ domain: "exemple.com", scope: "SUBFOLDER", scopeValue: v }))).toBe("Indiquez le sous-dossier suivi, par ex. /blog.");
     }
     expect(message(() => resolveSiteScope({ domain: "exemple.com", scope: "SUBFOLDER", scopeValue: "autre.com/blog" }))).toMatch(/appartenir au domaine/);
   });
@@ -168,7 +168,7 @@ describe("siteCreateSchema", () => {
     const cases: [Record<string, unknown>, string, string][] = [
       [{ domain: "nimporte quoi" }, "domain", "Le domaine est invalide (ex. exemple.com)."],
       [{}, "domain", "Le domaine est invalide (ex. exemple.com)."],
-      [{ domain: "exemple.com", scope: "SUBFOLDER" }, "scopeValue", "Indique le sous-dossier suivi, par ex. /blog."],
+      [{ domain: "exemple.com", scope: "SUBFOLDER" }, "scopeValue", "Indiquez le sous-dossier suivi, par ex. /blog."],
       [{ domain: "exemple.com", scope: "SUBDOMAIN", scopeValue: "???" }, "scopeValue", "Le sous-domaine est invalide (ex. blog.exemple.com)."],
       [{ domain: "exemple.com", scope: "PLANETE" }, "scope", "La portée est invalide."],
       [{ domain: "exemple.com", country: "côte" }, "country", "Le pays est un code à 2 lettres (ex. ci)."],
@@ -230,7 +230,7 @@ describe("concurrents, dossiers, archivage", () => {
 
   it("dossier : nom rogné de 1 à 60 caractères", () => {
     expect(folderNameSchema.parse({ name: "  Clients " })).toEqual({ name: "Clients" });
-    expect(firstIssue(folderNameSchema.safeParse({ name: "  " }))?.message).toBe("Donne un nom au dossier.");
+    expect(firstIssue(folderNameSchema.safeParse({ name: "  " }))?.message).toBe("Donnez un nom au dossier.");
     expect(folderNameSchema.safeParse({ name: "x".repeat(61) }).success).toBe(false);
   });
 

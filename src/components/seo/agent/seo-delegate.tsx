@@ -37,7 +37,7 @@ export function SiteRepoSelect({ siteId, id = "site-repo", onLinked }: { siteId:
 
   if (isPending) return <NativeSelect id={id} disabled><option>Chargement…</option></NativeSelect>;
   const options = data?.options ?? [];
-  if (options.length === 0) return <p className="text-xs text-muted-foreground">Aucun dépôt GitHub n&apos;est relié à un projet : ajoute celui du site dans Projets → Modifier.</p>;
+  if (options.length === 0) return <p className="text-xs text-muted-foreground">Aucun dépôt GitHub n&apos;est relié à un projet : ajoutez celui du site dans Projets → Modifier.</p>;
   return (
     <NativeSelect id={id} value={data?.linked?.id ?? ""} onChange={(e) => void change(e.target.value)} disabled={saving}>
       <option value="">— Aucun dépôt —</option>
@@ -65,8 +65,8 @@ export function DelegateForm({ siteId, initial, onClose }: { siteId: string; ini
   const linked = repo?.linked ?? null;
 
   const submit = async () => {
-    if (!linked) return setError("Choisis d'abord le dépôt qui contient le code du site.");
-    if (!title.trim()) return setError("Donne un titre à l'issue.");
+    if (!linked) return setError("Choisissez d'abord le dépôt qui contient le code du site.");
+    if (!title.trim()) return setError("Donnez un titre à l'issue.");
     setError(null);
     setBusy(true);
     try {
@@ -85,7 +85,7 @@ export function DelegateForm({ siteId, initial, onClose }: { siteId: string; ini
     <>
       <DialogHeader>
         <DialogTitle>Confier à Claude</DialogTitle>
-        <DialogDescription>Claude modifie le code du site sur une branche à part et ouvre une pull request. Rien n&apos;est mis en ligne sans ta relecture.</DialogDescription>
+        <DialogDescription>Claude modifie le code du site sur une branche à part et ouvre une pull request. Rien n&apos;est mis en ligne sans votre relecture.</DialogDescription>
       </DialogHeader>
       <form
         className="space-y-4"
@@ -105,7 +105,7 @@ export function DelegateForm({ siteId, initial, onClose }: { siteId: string; ini
         <div className="space-y-1.5">
           <Label htmlFor="delegate-body">Consigne</Label>
           <Textarea id="delegate-body" value={body} onChange={(e) => setBody(e.target.value)} maxLength={10_000} rows={9} className="max-h-[45vh]" />
-          <p className="text-xs text-muted-foreground">Relis-la : elle vient d&apos;une analyse qui a lu des pages web, dont celles de concurrents.</p>
+          <p className="text-xs text-muted-foreground">Relisez-la : elle vient d&apos;une analyse qui a lu des pages web, dont celles de concurrents.</p>
         </div>
         {error && (
           <p role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">

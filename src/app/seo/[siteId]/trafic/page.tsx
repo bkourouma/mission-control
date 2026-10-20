@@ -102,22 +102,18 @@ export default async function SeoTraficPage({
         aria-label="Indicateurs"
         className="grid grid-cols-2 gap-3 lg:grid-cols-4"
       >
-        <div
-          title={ORGANIC_SESSIONS_HELP}
-          className="flex min-w-0 [&>*]:flex-1"
-        >
-          <KpiCard
-            label="Sessions organiques"
-            value={kpis.sessions ? formatCount(kpis.sessions.current) : DASH}
-            change={kpis.sessions && compare ? kpis.sessions.change : undefined}
-            sparkline={values(trends.sessions)}
-            previousSparkline={
-              compare ? previousValues(trends.sessions) : undefined
-            }
-            hint={sessionsHint}
-            href={ga4Href}
-          />
-        </div>
+        <KpiCard
+          label="Sessions organiques"
+          value={kpis.sessions ? formatCount(kpis.sessions.current) : DASH}
+          change={kpis.sessions && compare ? kpis.sessions.change : undefined}
+          sparkline={values(trends.sessions)}
+          previousSparkline={
+            compare ? previousValues(trends.sessions) : undefined
+          }
+          hint={sessionsHint}
+          href={ga4Href}
+          help={ORGANIC_SESSIONS_HELP}
+        />
         <KpiCard
           label="Conversions"
           value={

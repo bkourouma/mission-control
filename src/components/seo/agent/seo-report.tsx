@@ -4,7 +4,7 @@ import { Bot, Check, ExternalLink, FilePlus2, Globe, Loader2, Minus, PencilLine,
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
-import { DelegateForm } from "@/components/sites/seo-delegate";
+import { DelegateForm } from "@/components/seo/agent/seo-delegate";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { api } from "@/lib/api-client";
@@ -62,7 +62,22 @@ function Recommendation({ rec, onDelegate }: { rec: SeoRecommendation; onDelegat
  * Rapport de l'agent SEO : synthèse, puis page par page (constat, mots-clés, recommandations), le site entier,
  * et ce que font les concurrents. Chaque recommandation peut être confiée à Claude (issue → pull request sur le dépôt du site).
  */
-export function SeoReportView({ report, siteId, domain, auditUrl, date }: { report: SeoReport; siteId: string | null; domain: string; auditUrl: string | null; date: string }) {
+export function SeoReportView({
+  report,
+  siteId,
+  domain,
+  auditUrl,
+  date,
+  positionsHref,
+}: {
+  report: SeoReport;
+  siteId: string | null;
+  domain: string;
+  auditUrl: string | null;
+  date: string;
+  /** Adresse de l'écran « Positions » du site (/seo/<id>/positions) : le lien vers les objectifs n'apparaît que si elle est connue. */
+  positionsHref?: string | null;
+}) {
   const [delegating, setDelegating] = useState<SeoRecommendation | null>(null);
   const all = allRecommendations(report);
   const high = all.filter((r) => r.priority === "high").length;
@@ -82,7 +97,7 @@ export function SeoReportView({ report, siteId, domain, auditUrl, date }: { repo
         </p>
       </section>
 
-      {(report.competition || report.objectives.length > 0 || report.keywordTargets.length > 0) && <TargetsReport report={report} siteId={siteId} />}
+      {(report.competition || report.objectives.length > 0 || report.keywordTargets.length > 0) && <TargetsReport report={report} siteId={siteId} positionsHref={positionsHref ?? null} />}
 
       {report.pages.length > 0 && (
         <section aria-labelledby="seo-pages" className="space-y-3">
@@ -174,7 +189,7 @@ export function SeoReportView({ report, siteId, domain, auditUrl, date }: { repo
 const STATUS_LABEL: Record<KeywordStatus, string> = { TRACKED: "suivi", REJECTED: "écarté", PROPOSED: "proposé" };
 
 /** Concurrence, diagnostic de chaque objectif suivi, et mots-clés que Claude propose comme nouveaux objectifs (à valider ici ou sur la page du site). */
-function TargetsReport({ report, siteId }: { report: SeoReport; siteId: string | null }) {
+function TargetsReport({ report, siteId, positionsHref }: { report: SeoReport; siteId: string | null; positionsHref: string | null }) {
   const { data } = useKeywords(siteId);
   const invalidate = useInvalidateSeo();
   const [busy, setBusy] = useState<string | null>(null);
@@ -237,7 +252,7 @@ function TargetsReport({ report, siteId }: { report: SeoReport; siteId: string |
                   </div>
                   {kw?.status === "PROPOSED" ? (
                     <div className="flex shrink-0 gap-2">
-                      <Button size="sm" disabled={full || busy === kw.id} onClick={() => decide(kw, "TRACKED")} title={full ? "Déjà 10 objectifs : retires-en un sur la page du site" : undefined}>
+                      <Button size="sm" disabled={full || busy === kw.id} onClick={() => decide(kw, "TRACKED")} title={full ? "Déjà 10 objectifs : retirez-en un dans l’onglet Positions" : undefined}>
                         {busy === kw.id ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Check data-icon="inline-start" />} Suivre
                       </Button>
                       <Button size="sm" variant="ghost" disabled={busy === kw.id} onClick={() => decide(kw, "REJECTED")}>
@@ -251,8 +266,8 @@ function TargetsReport({ report, siteId }: { report: SeoReport; siteId: string |
               );
             })}
           </ul>
-          {siteId && (
-            <Link href={`/sites/${siteId}#keywords-title`} className="inline-block text-xs text-primary underline-offset-2 hover:underline">
+          {positionsHref && (
+            <Link href={positionsHref} className="inline-block text-xs text-primary underline-offset-2 hover:underline">
               Voir les objectifs et les concurrents du site
             </Link>
           )}

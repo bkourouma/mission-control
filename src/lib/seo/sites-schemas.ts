@@ -106,7 +106,7 @@ function tryResolveSiteScope(values: ScopeInput): Resolution {
       }
     }
     const path = normalizePath(rest);
-    if (!path) return fail("scopeValue", "Indique le sous-dossier suivi, par ex. /blog.");
+    if (!path) return fail("scopeValue", "Indiquez le sous-dossier suivi, par ex. /blog.");
     return { ok: true, value: { domain, scope: "SUBFOLDER", scopeValue: `${domain}${path}` } };
   }
 
@@ -263,9 +263,9 @@ export const competitorCreateSchema = z.object({
 
 export const folderNameSchema = z.object({
   name: z
-    .string({ error: "Donne un nom au dossier." })
+    .string({ error: "Donnez un nom au dossier." })
     .trim()
-    .min(1, "Donne un nom au dossier.")
+    .min(1, "Donnez un nom au dossier.")
     .max(60, "Le nom du dossier est trop long (60 caractères au plus)."),
 });
 
@@ -274,7 +274,7 @@ export const folderOrderSchema = z.object({
 });
 
 export const archiveSchema = z.object({
-  archived: z.boolean({ error: "Indique si le site est archivé (true ou false)." }),
+  archived: z.boolean({ error: "Indiquez si le site est archivé (true ou false)." }),
 });
 
 export type CompetitorCreate = z.output<typeof competitorCreateSchema>;

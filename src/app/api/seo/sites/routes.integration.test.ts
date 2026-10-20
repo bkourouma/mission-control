@@ -155,7 +155,7 @@ describe("routes /api/seo/sites", () => {
 
     const emptyFolder = await foldersRoute.POST(req("POST", "/folders", { name: "   " }));
     expect(emptyFolder.status).toBe(400);
-    expect((await json<{ error: string }>(emptyFolder)).error).toBe("Donne un nom au dossier.");
+    expect((await json<{ error: string }>(emptyFolder)).error).toBe("Donnez un nom au dossier.");
 
     const badArchive = await archiveRoute.POST(req("POST", `/${site.id}/archive`, { archived: "oui" }), ctx({ siteId: site.id }));
     expect(badArchive.status).toBe(400);

@@ -1,0 +1,168 @@
+import Link from "next/link";
+import { Archive } from "lucide-react";
+import type { ReactNode } from "react";
+import { DeltaBadge } from "@/components/seo/ui/delta-badge";
+import { formatCount, formatPercent, pointsUnit } from "@/components/seo/ui/format";
+import { Sparkline } from "@/components/seo/ui/sparkline";
+import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
+import type { ProjectCard as ProjectCardData, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import { cn } from "@/lib/utils";
+
+/** Lien d'un bloc : posé AU-DESSUS du lien étiré de la carte (z-10), cible tactile d'au moins 40 px. */
+const BLOCK_LINK = "relative z-10 inline-flex min-h-10 items-center rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
+const LABEL_LINK = "relative z-10 -my-2 inline-flex min-h-10 items-center rounded-md outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
+
+/** Un bloc de la carte : libellé (éventuellement lien vers l'onglet utile) puis contenu. */
+function Block({ label, href, children }: { label: string; href?: string; children: ReactNode }) {
+  return (
+    <section aria-label={label} className="min-w-0 border-t border-border px-3 pb-2.5 pt-2 first:border-t-0">
+      <h4 className="text-xs font-medium text-muted-foreground">{href ? <Link href={href} className={LABEL_LINK}>{label}</Link> : label}</h4>
+      {children}
+    </section>
+  );
+}
+
+/** Valeur en grand à gauche, mini-courbe à droite. */
+function Metric({ children, spark, sparkLabel }: { children: ReactNode; spark?: number[]; sparkLabel?: string }) {
+  return (
+    <div className="flex items-end justify-between gap-3">
+      <div className="min-w-0 space-y-0.5">{children}</div>
+      {spark && spark.length > 0 && (
+        <div className="w-24 shrink-0 pb-0.5 sm:w-28" role="img" aria-label={sparkLabel}>
+          <Sparkline values={spark} height={32} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Soon({ text }: { text: string }) {
+  return (
+    <p className="py-1 text-sm text-muted-foreground">
+      <span className="mr-2 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium">Bientôt</span>
+      {text}
+    </p>
+  );
+}
+
+function TrafficContent({ traffic, siteId }: { traffic: TrafficBlock; siteId: string }) {
+  if (traffic.state === "NO_PROPERTY") {
+    return (
+      <div className="space-y-0.5">
+        <p className="text-sm text-muted-foreground">Aucune propriété Search Console</p>
+        <Link href={`/seo/${siteId}/parametres`} className={BLOCK_LINK}>
+          Ajouter la propriété
+        </Link>
+      </div>
+    );
+  }
+  if (traffic.state === "NO_DATA") {
+    return (
+      <div className="space-y-0.5">
+        <p className="text-sm font-medium">Collecte en attente</p>
+        <p className="text-xs text-muted-foreground">Les premiers clics apparaîtront après la prochaine collecte.</p>
+      </div>
+    );
+  }
+  return (
+    <Metric spark={traffic.sparkline} sparkLabel="Clics par jour sur 28 jours">
+      <p className="text-2xl font-semibold leading-none tracking-tight tabular-nums">{formatCount(traffic.clicks, { compact: true })}</p>
+      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-1 text-xs text-muted-foreground">
+        <span>clics, 28 j</span>
+        <DeltaBadge change={traffic.change} />
+      </p>
+    </Metric>
+  );
+}
+
+function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock; siteId: string }) {
+  switch (visibility.state) {
+    case "NO_UMAMI":
+      return (
+        <div className="space-y-0.5">
+          <p className="text-sm text-muted-foreground">Site non relié à Umami</p>
+          <Link href={`/seo/${siteId}/parametres`} className={BLOCK_LINK}>
+            Relier à Umami
+          </Link>
+        </div>
+      );
+    case "NO_KEYWORDS":
+      return (
+        <div className="space-y-0.5">
+          <p className="text-sm text-muted-foreground">Aucun mot-clé suivi</p>
+          <Link href={`/seo/${siteId}/positions`} className={BLOCK_LINK}>
+            Choisir des mots-clés
+          </Link>
+        </div>
+      );
+    case "NO_CHECK":
+      return (
+        <div className="space-y-0.5">
+          <p className="text-sm font-medium">Premier relevé en attente</p>
+          <p className="text-xs text-muted-foreground">
+            {visibility.tracked} {visibility.tracked > 1 ? "mots-clés suivis" : "mot-clé suivi"}, relevé sous peu.
+          </p>
+        </div>
+      );
+    case "OK":
+      return (
+        <Metric spark={visibility.sparkline} sparkLabel="Part de visibilité par semaine">
+          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-2xl font-semibold leading-none tracking-tight tabular-nums">{formatPercent(visibility.visibility / 100, 1)}</span>
+            <DeltaBadge change={visibility.change} mode="absolute" absolute={visibility.change} unit={pointsUnit(visibility.change)} />
+          </p>
+          <p className="pt-1 text-xs tabular-nums text-muted-foreground">
+            {visibility.tracked} {visibility.tracked > 1 ? "mots-clés" : "mot-clé"} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
+          </p>
+        </Metric>
+      );
+  }
+}
+
+/**
+ * Carte d'un site (page « Projets »). Toute la carte mène à la vue d'ensemble par un lien étiré posé sur le NOM
+ * (pas de lien imbriqué : les liens des blocs sont superposés avec z-10, jamais à l'intérieur du lien étiré).
+ */
+export function ProjectCard({ card }: { card: ProjectCardData }) {
+  return (
+    <article
+      className={cn(
+        SEO_CHART_VARS,
+        "relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground transition-colors hover:bg-muted/30 has-[a[data-stretch]:focus-visible]:ring-3 has-[a[data-stretch]:focus-visible]:ring-ring/50",
+        card.archived ? "border-dashed border-border opacity-80" : "border-border",
+      )}
+    >
+      <header className="flex items-start justify-between gap-2 px-3 pb-2 pt-2.5">
+        <div className="min-w-0">
+          <h3 className="truncate text-sm font-semibold">
+            <Link href={`/seo/${card.id}`} data-stretch className="outline-none after:absolute after:inset-0 after:rounded-xl" title={card.name}>
+              {card.name}
+            </Link>
+          </h3>
+          <p className="truncate text-xs text-muted-foreground">{card.domain}</p>
+        </div>
+        {card.archived && (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+            <Archive className="size-3" aria-hidden />
+            Archivé
+          </span>
+        )}
+      </header>
+
+      <div className="border-t border-border">
+        <Block label="Santé du site">
+          <Soon text="Audit à venir" />
+        </Block>
+        <Block label="Trafic organique" href={`/seo/${card.id}/search-console`}>
+          <TrafficContent traffic={card.traffic} siteId={card.id} />
+        </Block>
+        <Block label="Visibilité et positions" href={`/seo/${card.id}/positions`}>
+          <VisibilityContent visibility={card.visibility} siteId={card.id} />
+        </Block>
+        <Block label="Vitesse">
+          <Soon text="Mesure à venir" />
+        </Block>
+      </div>
+    </article>
+  );
+}

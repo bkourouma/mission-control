@@ -3,6 +3,7 @@ import { SEO_CHART_VARS } from "./palette";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { DeltaBadge } from "./delta-badge";
+import { InfoTip } from "./info-tip";
 import { Sparkline } from "./sparkline";
 
 /** Carte d'indicateur façon Semrush : libellé, grande valeur, variation, mini-courbe. Utilisable côté serveur et client. */
@@ -14,6 +15,9 @@ export function KpiCard({
   deltaMode,
   deltaAbsolute,
   deltaUnit,
+  deltaDecimals,
+  comparisonLabel = "vs période préc.",
+  help,
   sparkline,
   previousSparkline,
   hint,
@@ -28,6 +32,12 @@ export function KpiCard({
   deltaMode?: "relative" | "absolute";
   deltaAbsolute?: number | null;
   deltaUnit?: string;
+  /** Décimales de la variation en mode absolu (défaut 1). */
+  deltaDecimals?: number;
+  /** Libellé de comparaison affiché après la variation (défaut « vs période préc. »). */
+  comparisonLabel?: string;
+  /** Texte d'aide : infobulle accessible (bouton « i », clic ou toucher, Échap). */
+  help?: string;
   sparkline?: number[];
   previousSparkline?: number[];
   hint?: string;
@@ -56,21 +66,24 @@ export function KpiCard({
 
   return (
     <div className={base}>
-      <p className="truncate text-xs text-muted-foreground">
-        {href ? (
-          // Le lien étend sa zone cliquable à toute la carte (after:inset-0) sans envelopper le contenu.
-          <Link href={href} className="outline-none after:absolute after:inset-0 after:rounded-xl">
-            {label}
-          </Link>
-        ) : (
-          label
-        )}
-      </p>
+      <div className="flex min-w-0 items-start gap-1">
+        <p className="min-w-0 text-xs leading-snug text-muted-foreground">
+          {href ? (
+            // Le lien étend sa zone cliquable à toute la carte (after:inset-0) sans envelopper le contenu.
+            <Link href={href} className="outline-none after:absolute after:inset-0 after:rounded-xl">
+              {label}
+            </Link>
+          ) : (
+            label
+          )}
+        </p>
+        {help && <InfoTip label={label} text={help} />}
+      </div>
       <p className="text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
       {showDelta && (
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-          <DeltaBadge change={change ?? null} invert={invertDelta} mode={deltaMode} absolute={deltaAbsolute} unit={deltaUnit} />
-          <span>vs période préc.</span>
+          <DeltaBadge change={change ?? null} invert={invertDelta} mode={deltaMode} absolute={deltaAbsolute} unit={deltaUnit} decimals={deltaDecimals} />
+          <span>{comparisonLabel}</span>
         </p>
       )}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}

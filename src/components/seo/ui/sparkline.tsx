@@ -1,10 +1,12 @@
 import { useId } from "react";
 import { cn } from "@/lib/utils";
 import { areaPath, linePath, seriesExtent, type XY } from "./chart-math";
+import { SEO_CHART_VARS, seoChartColor } from "./palette";
 
 /**
  * Mini-courbe SVG sans axes. Responsive : largeur 100 % par défaut (le viewBox fixe les proportions, le trait
  * garde une épaisseur constante). `previous` = courbe de comparaison pointillée, discrète.
+ * Couleur par défaut : palette du kit (lisible en clair comme en sombre) ; le SVG porte lui-même les variables --seo-chart-N.
  * `label` rend la courbe accessible ; sans lui elle est masquée aux lecteurs d'écran.
  */
 export function Sparkline({
@@ -12,7 +14,7 @@ export function Sparkline({
   previous,
   width,
   height = 36,
-  color = "var(--seo-chart-1, var(--chart-1))",
+  color = seoChartColor(0),
   fill = true,
   className,
   label,
@@ -34,7 +36,7 @@ export function Sparkline({
 
   if (values.length < 2) {
     return (
-      <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className={cn("block", className)} style={style} {...a11y}>
+      <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className={cn("block", SEO_CHART_VARS, className)} style={style} {...a11y}>
         <line x1={0} x2={W} y1={height / 2} y2={height / 2} stroke="var(--border)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
       </svg>
     );
@@ -52,7 +54,7 @@ export function Sparkline({
   const prev = previous && previous.length > 1 ? toXY(previous) : null;
 
   return (
-    <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className={cn("block overflow-visible", className)} style={style} {...a11y}>
+    <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className={cn("block overflow-visible", SEO_CHART_VARS, className)} style={style} {...a11y}>
       <defs>
         <linearGradient id={`${uid}-g`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity={0.25} />

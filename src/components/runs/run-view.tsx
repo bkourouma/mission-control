@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { RunStatusBadge } from "@/components/runs/run-status-badge";
-import { SeoReportView } from "@/components/sites/seo-report";
+import { SeoReportView } from "@/components/seo/agent/seo-report";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
@@ -144,7 +144,8 @@ function Meta({ run, now }: { run: RunDto; now: number }) {
   );
 }
 
-export function RunView({ id }: { id: string }) {
+/** `seoSiteId` : identifiant du site dans le module SEO (/seo/<id>), connu côté serveur pour une analyse SEO ; null sinon. */
+export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: string | null }) {
   const { run, events, report, error, notFound } = useRunStream(id);
   const invalidate = useInvalidateRuns();
   const invalidateSeo = useInvalidateSeo();
@@ -230,8 +231,8 @@ export function RunView({ id }: { id: string }) {
     <div className="mx-auto max-w-4xl space-y-5 p-4 md:p-6">
       <header className="space-y-3">
         {seo ? (
-          <Link href={run.siteId ? `/sites/${run.siteId}` : "/sites"} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="size-3.5" /> {run.siteDomain ?? "Sites"}
+          <Link href={seoSiteId ? `/seo/${encodeURIComponent(seoSiteId)}` : "/seo"} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <ArrowLeft className="size-3.5" /> {run.siteDomain ?? "Module SEO"}
           </Link>
         ) : (
           <Link href={`/projects/${run.projectId}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
@@ -319,7 +320,7 @@ export function RunView({ id }: { id: string }) {
 
       {seo && report ? (
         <>
-          <SeoReportView report={report} siteId={run.siteId} domain={run.siteDomain ?? ""} auditUrl={typeof window === "undefined" ? null : window.location.href} date={DAY.format(new Date(run.finishedAt ?? run.createdAt))} />
+          <SeoReportView report={report} siteId={run.siteId} domain={run.siteDomain ?? ""} positionsHref={seoSiteId ? `/seo/${encodeURIComponent(seoSiteId)}/positions` : null} auditUrl={typeof window === "undefined" ? null : window.location.href} date={DAY.format(new Date(run.finishedAt ?? run.createdAt))} />
           {/* Analyse terminée : le rapport passe d'abord, le déroulé reste consultable. */}
           <details className="group space-y-2.5 rounded-lg border border-border bg-card/60 p-3">
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">

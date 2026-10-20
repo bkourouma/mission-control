@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { TrendSeries } from "@/lib/seo/types";
 import { cn } from "@/lib/utils";
-import { alignPrevious, areaPath, linePath, nearestIndex, niceScale, seriesExtent, tickCountForWidth, tickIndices, type XY } from "./chart-math";
+import { allIntegers, alignPrevious, areaPath, linePath, nearestIndex, niceScale, seriesExtent, tickCountForWidth, tickIndices, type XY } from "./chart-math";
 import { relativeChange } from "./delta";
 import { DeltaBadge } from "./delta-badge";
 import { DASH, formatCount, formatLongDate, formatShortDate } from "./format";
@@ -98,7 +98,9 @@ export function TrendChart({
   const innerH = height - M.top - M.bottom;
   const ext = seriesExtent(visible.flatMap((s) => (withPrevious && s.previous ? [s.values, s.previous] : [s.values])));
   const hasData = ext !== null;
-  const scale = niceScale(ext?.min ?? 0, ext?.max ?? 1, 4, { includeZero: !invertY });
+  // Comptes (valeurs entières) et petit maximum : graduations entières (0, 1, 2, 3), jamais 0,5 ni 1,5.
+  const integerAxis = !invertY && (ext?.max ?? 1) < 4 && allIntegers(visible.flatMap((s) => (withPrevious && s.previous ? [...s.values, ...s.previous] : s.values)));
+  const scale = niceScale(ext?.min ?? 0, ext?.max ?? 1, 4, { includeZero: !invertY, integer: integerAxis });
   const xAt = (i: number) => M.left + (n < 2 ? innerW / 2 : (i * innerW) / (n - 1));
   const yAt = (v: number) => {
     const t = (v - scale.min) / (scale.max - scale.min || 1);

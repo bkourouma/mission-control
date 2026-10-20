@@ -107,7 +107,7 @@ describe("sites", () => {
 
     expect(await status(sites.updateSite(site.id, sitePatchSchema.parse({ scope: "SUBFOLDER", scopeValue: "" })))).toEqual({
       status: 400,
-      message: "Indique le sous-dossier suivi, par ex. /blog.",
+      message: "Indiquez le sous-dossier suivi, par ex. /blog.",
     });
 
     up = await sites.updateSite(site.id, sitePatchSchema.parse({ scope: "SUBDOMAIN", scopeValue: "app.nouveau.org" }));

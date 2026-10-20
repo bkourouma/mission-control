@@ -189,13 +189,71 @@ Search Console ne donne que **nos** positions. Pour savoir qui occupe la 1ʳᵉ 
 - **Statistiques** (`serp.ts`, pur) : **part de visibilité** d'un domaine = somme des taux de clic moyens de ses positions (1er ≈ 28 %, 10e ≈ 2 %) rapportée à « 1er partout » ; un domaine présent deux fois sur une page compte une fois ; la tendance compare deux relevés sur les **mêmes** mots-clés ; courbe hebdomadaire du site + 4 premiers concurrents. Le site est reconnu par son domaine Umami (sous-domaines compris), recalculé à l'affichage.
 - Routes : `GET/POST /api/analytics/:id/keywords`, `PATCH /api/analytics/:id/keywords/:keywordId` (`{status}`). Sans clé Serper, tout fonctionne sauf les relevés : la section l'explique et le dossier de l'analyse le dit à Claude.
 
+## Module SEO
+
+Le module « Sites » est devenu le module **SEO** (`/seo`), calqué sur les écrans de Semrush (Projects, barre d'outils) et d'Ahrefs (Dashboard, Organic Traffic Insights). Spécification du chantier : `.orchestration/2026-10-20-seo-socle/spec.md`. Le socle (lot 0) pose le schéma, la coquille, le kit d'interface et les jobs ; les lots 1 à 4 remplissent les pages sans se partager aucun fichier.
+
+### Modèle de données
+
+Un **site** (`Site`) est l'unité du module : nom, domaine, portée (`scope` DOMAIN / SUBDOMAIN / SUBFOLDER / URL + `scopeValue`), pays (`ci`) et langue (`fr`) cibles, ville facultative, propriété Search Console (`gscProperty`), propriété GA4 (`ga4PropertyId`), site Umami lié (`umamiWebsiteId`, **unique**), dossier (`SiteFolder`), archivage (`archivedAt` : historique gardé, plus aucune mise à jour). `SiteCompetitor` : 10 concurrents au plus par site (limite appliquée côté logique), unique `[siteId, domain]`.
+
+**Rien d'existant n'est cassé.** `SeoKeyword.siteId`, `SerpCheck` (via le mot-clé), `ClaudeRun.siteId` et `ProjectRepo.siteId` gardent l'**UUID Umami** ; la correspondance avec le nouveau site est `Site.umamiWebsiteId`. C'est ainsi que `/sites/<uuid Umami>` redirige vers `/seo/<id du site>`. Aucune donnée n'est migrée automatiquement : l'import des sites depuis Umami (lot 1) crée les `Site` correspondants.
+
+**Dates.** Toutes les dates « jour » du module (`date` des tables ci-dessous) sont des textes `AAAA-MM-JJ`, sans fuseau : jour Search Console (fuseau du Pacifique) ou GA4. Elles se comparent et se trient comme du texte, donc aucune dérive d'heure ; les plages se lisent par `date >= from AND date <= to`.
+
+| Modèle | Granularité | Index et lectures |
+|---|---|---|
+| `GscRow` (Search Console, table fine) | une ligne par **jour × requête × page × pays × appareil** (les dimensions de l'API) ; `ctr` = fraction 0..1, `position` = position moyenne ; les requêtes anonymisées par Google en sont absentes | unique `[siteId, date, query, page, country, device]` (import idempotent, et lecture par site + jour grâce au préfixe) · `[siteId, query, date]` · `[siteId, page, date]`. Sert aux tableaux (requêtes, pages, pays, appareils) |
+| `GscDay` (agrégats journaliers) | une ligne par **jour × appareil**, plus une ligne `device = 'ALL'` (tous appareils) ; issues d'appels distincts de l'API (dimension `date`, puis `date`+`device`), donc **exactes** même pour les requêtes anonymisées | unique `[siteId, date, device]`. Un graphique sur 12 mois lit ≤ 365 lignes (≤ 4 × 365 avec les appareils) : réponse en quelques millisecondes, sans balayer `GscRow` ; c'est ce qui tient la cible « tableau de bord en moins de 2 s » |
+| `Ga4DailyPage` | une ligne par **jour × page d'arrivée** : `sessions` venues de la recherche organique Google, `conversions` (événements clés, décimal) | unique `[siteId, date, landingPage]` · `[siteId, landingPage, date]` |
+| `SeoSyncRun` | une ligne par collecte (`source` GSC/GA4, `kind` BACKFILL/DAILY) : `status` RUNNING → SUCCESS, ou RETRYING (3 tentatives au plus, `attempts`) puis FAILED ; `rowCount`, plage importée (`rangeFrom`/`rangeTo`), `error` en français sans clé ni réponse brute | `[siteId, source, startedAt]` · `[status]`. C'est le « journal des collectes » visible dans l'interface |
+
+Les suppressions d'un site sont en cascade (concurrents, Search Console, GA4, journal) ; l'usage normal est l'**archivage**, pas la suppression.
+
+### Jobs du worker
+
+`seoTick` (`src/worker/index.ts`) tourne **au démarrage puis toutes les heures** : il appelle `runGscImports()` (`src/lib/seo/gsc-import.ts`) puis `runGa4Imports()` (`src/lib/seo/ga4-import.ts`), chacun renvoyant un `ImportSummary { sites, rows, failures }`. Les deux sont indépendants (l'échec de l'un n'arrête pas l'autre), ne traitent que les sites non archivés qui ont la propriété voulue, doivent être idempotents et quasi instantanés quand il n'y a rien à faire, et consignent leurs collectes dans `SeoSyncRun`. Au lot 0 ce sont des **stubs** qui ne font rien ; le lot 2 (Search Console : reprise de 16 mois puis import incrémental réimportant les 4 derniers jours) et le lot 3 (GA4) les remplissent.
+
+### Routes et pages
+
+| Route | Contenu final | Lot |
+|---|---|---|
+| `/seo` | Projets : une carte par site, rangée par dossier (santé, trafic organique, visibilité, vitesse) | 4 |
+| `/seo/nouveau` | Création d'un site, import depuis Umami | 1 |
+| `/seo/[siteId]` | Vue d'ensemble : clics, impressions, CTR, position, meilleures pages et requêtes, hausses et baisses | 4 |
+| `/seo/[siteId]/search-console` | Requêtes, pages, pays, appareils, courbe du CTR par position, journal des collectes | 2 |
+| `/seo/[siteId]/trafic` | Trafic organique : Umami, GA4, tableau croisé Search Console + GA4 par page d'arrivée | 3 |
+| `/seo/[siteId]/positions` | Positions Google et concurrents (reprise de l'existant Serper) | 4 |
+| `/seo/[siteId]/agent` | Agent SEO (reprise de l'existant) | 4 |
+| `/seo/[siteId]/parametres` | Portée, pays, langue, propriétés, concurrents, dépôt lié, archivage | 1 |
+
+`/sites` et `/sites/[id]` ne sont plus que des redirections (307) vers `/seo` et `/seo/<site lié à cet UUID Umami>` ; sans site correspondant, vers `/seo`. Les anciens composants `src/components/sites/` restent en place jusqu'à leur reprise par le lot 4.
+
+**Coquille** (`src/components/seo/shell/`) : `src/app/seo/layout.tsx` pose la navigation secondaire (colonne à gauche ≥ md, onglets défilants sur téléphone) ; ses entrées et la logique « entrée active » / « changer de site sans perdre la sous-page » sont dans `nav-items.ts` (pur, testé). Pour un site : Vue d'ensemble, Search Console, Trafic organique, Positions, Agent SEO, Paramètres ; Audit, Mots-clés, Concurrents et Rapports sont des emplacements désactivés « Bientôt ». `src/app/seo/[siteId]/layout.tsx` charge le site (404 s'il n'existe pas) et affiche l'en-tête avec le sélecteur de site.
+
+### Kit d'interface (`src/components/seo/ui/`)
+
+Dense, sobre, sombre et clair (jetons du thème uniquement), lisible sur téléphone, sans bibliothèque de graphiques (SVG maison, comme le reste de l'app) : `KpiCard` (valeur, variation colorée vs période précédente, mini-courbe), `DeltaBadge`, `Sparkline`, `TrendChart` (multi-séries, comparaison pointillée, infobulle, clavier), `DataTable` (tri, filtre texte, pagination, export CSV `;` + BOM + virgule décimale, protégé contre l'injection de formule), `PeriodPicker` (7 j, 28 j, 3 mois, 12 mois, tout + « comparer » ; **état dans l'URL** : `?periode=28d&comparer=1`), `ComingSoon`, `SectionHeader`. La logique pure est séparée et testée (`format.ts`, `delta.ts`, `chart-math.ts`, `data-table-logic.ts`, `src/lib/seo/period.ts`) ; `palette.ts` fournit des couleurs de courbes lisibles en clair comme en sombre (les `--chart-*` du thème clair sont des gris). Le tout s'importe depuis `@/components/seo/ui` (`index.ts`). `PeriodPicker` embarque son propre `Suspense` (exigé par `useSearchParams`), retire les valeurs par défaut de l'URL (28 j, comparaison active : la page serveur doit utiliser les mêmes défauts via `parsePeriodParams`) et masque la case de comparaison pour « Tout ». `resolvePeriod` prend un décalage (`lagDays`, `GSC_LAG_DAYS = 2` pour Search Console) ; la période de comparaison a la même durée et précède immédiatement la période courante. Types partagés : `src/lib/seo/types.ts`. `DataTable` est un composant client : ses fonctions `accessor`/`render` se définissent dans un composant client de la page, pas dans un composant serveur.
+
+### Découpage en lots (fichiers possédés)
+
+| Lot | Périmètre | Fichiers |
+|---|---|---|
+| 0 | Socle : schéma + migration, coquille, kit UI, périodes, stubs d'import, jobs, redirections | `prisma/**`, `src/worker/index.ts`, `src/app/seo/layout.tsx`, `src/app/seo/[siteId]/layout.tsx`, pages squelettes, `src/components/seo/shell/**`, `src/components/seo/ui/**`, `src/lib/seo/{period,types}.ts`, stubs d'import |
+| 1 | Sites (fiches, dossiers, concurrents, import Umami, paramètres) | `src/lib/seo/sites*.ts`, `src/app/api/seo/sites/**`, `src/app/seo/nouveau/**`, `src/app/seo/[siteId]/parametres/**`, `src/components/seo/sites/**` |
+| 2 | Search Console | `src/lib/seo/gsc-import*.ts`, `gsc-queries*.ts`, `src/app/api/seo/[siteId]/search-console/**`, `src/app/seo/[siteId]/search-console/**`, `src/components/seo/search-console/**` |
+| 3 | Trafic (GA4, Umami, croisement) | `src/lib/seo/ga4*.ts`, `traffic*.ts`, `src/app/api/seo/[siteId]/trafic/**`, `src/app/seo/[siteId]/trafic/**`, `src/components/seo/trafic/**` |
+| 4 | Tableau de bord, reprise Positions et Agent SEO | `src/lib/seo/dashboard*.ts`, `src/app/seo/page.tsx`, `src/app/seo/[siteId]/{page,positions,agent}`, `src/components/seo/dashboard/**`, `src/components/sites/**` (reprise puis retrait), `src/app/sites/**` |
+
+Un besoin de schéma dans les lots 1 à 3 remonte au lot 0 (seul propriétaire de `prisma/`).
+
 ## Sessions Claude (PC et cloud)
 
 Page `/sessions` : les sessions Claude ouvertes **sur le PC** (suivi en direct) et celles **du web** (déduites de GitHub). Deux tables (`ClaudeSession`, `ClaudeSessionEvent`), une colonne `source` (`LOCAL` | `CLOUD`). Le dashboard ne lit jamais les fichiers du PC : un **agent** (`scripts/sync-claude-sessions.mjs`) lit `~/.claude/sessions` et les transcripts, réduit chaque ligne **sur le PC** (messages et titres d'outils ; jamais le contenu des fichiers ni la sortie des commandes ; secrets masqués) et pousse vers `POST /api/ingest/sessions`. La reprise est exacte : le serveur garde l'octet atteint par transcript (`cursor`) et refuse tout envoi qui n'en part pas. L'état « Travaille / Ouverte / Fermée » se déduit côté serveur (`claude-session-state.ts`) ; sans rapport de l'agent depuis 90 s, il devient « État inconnu ». Les sessions web viennent du relevé GitHub existant (champ `claudeSessions` de `POST /api/ingest/repos`) : branches `claude/*` et PR portant un lien `claude.ai/code/session_…`. Détail, installation de l'agent et garanties : [SESSIONS.md](SESSIONS.md).
 
 ## Statistiques de visites
 
-La page **Sites** n'a **aucune table** dans SQLite : Umami (conteneur à côté du dashboard, base PostgreSQL à part) est la source de vérité, et le dashboard ne fait que lire.
+La partie **trafic** (Umami) du module SEO, anciennement la page « Sites », n'a **aucune table** dans SQLite : Umami (conteneur à côté du dashboard, base PostgreSQL à part) est la source de vérité, et le dashboard ne fait que lire.
 
 `src/lib/umami.ts` (serveur) se connecte avec un compte (`UMAMI_URL/USERNAME/PASSWORD` : Umami auto-hébergé n'a pas de clé d'API), garde le jeton en mémoire et se reconnecte une fois sur 401. `src/lib/analytics.ts` (pur, partagé avec le navigateur) porte les types et les calculs : périodes alignées sur des jours entiers dans le fuseau du serveur, période précédente de **même durée** pour l'évolution, comblement des jours sans visite (Umami ne renvoie que les créneaux non vides), part « Direct ». Les routes `GET /api/analytics` (tous les sites) et `GET /api/analytics/[id]` (détail) mettent le résultat en cache 60 s ; l'identifiant d'un site n'est jamais recopié dans une URL Umami sans avoir été reconnu dans la liste des sites d'Umami. Umami injoignable ou refusé → message clair (502), jamais d'écran cassé ; le reste du dashboard ne dépend pas d'Umami (`app` ne l'attend pas au démarrage).
 

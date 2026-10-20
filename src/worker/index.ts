@@ -7,6 +7,8 @@ import { runAlerts } from "@/lib/alerts/engine";
 import { imapConnectionFor, readSettings } from "@/lib/email/accounts";
 import { watchInbox } from "@/lib/email/imap";
 import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
+import { runGa4Imports } from "@/lib/seo/ga4-import";
+import { runGscImports } from "@/lib/seo/gsc-import";
 import { runDueChecks } from "@/lib/seo-keywords";
 import { sharedSerper } from "@/lib/serper";
 import { channelLabel, listDueChannels, pruneVideoSnapshots, syncChannel } from "@/lib/youtube/sync";
@@ -185,6 +187,35 @@ async function serpTick() {
   }
 }
 
+// ── 2 quinquies. Module SEO : imports Search Console et GA4 ──
+
+let seoBusy = false;
+/**
+ * Imports du module SEO, toutes les heures : Search Console (clics, impressions, CTR, position) puis GA4 (sessions et
+ * conversions organiques). Les deux sont indépendants : l'échec de l'un n'empêche pas l'autre. Ils sont idempotents et
+ * rapides quand il n'y a rien à faire ; leurs collectes sont tracées dans `SeoSyncRun` (3 tentatives, puis FAILED).
+ */
+async function seoTick() {
+  if (seoBusy) return;
+  seoBusy = true;
+  try {
+    for (const [label, run] of [
+      ["Search Console", runGscImports],
+      ["GA4", runGa4Imports],
+    ] as const) {
+      try {
+        const r = await run();
+        if (r.rows) log(`📈 ${label} : ${r.rows} ligne(s) importée(s) sur ${r.sites} site(s)`);
+        if (r.failures) log(`✗ ${label} : ${r.failures} site(s) en échec`);
+      } catch (err) {
+        log(`✗ ${label} : ${(err as Error).message}`);
+      }
+    }
+  } finally {
+    seoBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -195,6 +226,7 @@ async function main() {
   await poll();
   void youtubeTick();
   void serpTick();
+  void seoTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -202,6 +234,7 @@ async function main() {
     setInterval(() => void alertsTick(), 30_000),
     setInterval(() => void youtubeTick(), 5 * 60_000),
     setInterval(() => void serpTick(), 15 * 60_000),
+    setInterval(() => void seoTick(), 3_600_000), // imports SEO (Search Console, GA4) : toutes les heures
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

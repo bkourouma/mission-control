@@ -62,7 +62,7 @@ export function Ga4StatusBanner({
       title = "GA4 n'est pas relié à ce site";
       body = (
         <>
-          Renseigne l&apos;identifiant de propriété GA4 dans les Paramètres pour
+          Renseignez l&apos;identifiant de propriété GA4 dans les Paramètres pour
           voir les sessions organiques (tous moteurs de recherche) et les
           conversions. Le reste de l&apos;écran (Search Console et Umami)
           fonctionne sans. {settings}
@@ -112,8 +112,8 @@ export function Ga4StatusBanner({
       title = "La collecte GA4 est en échec";
       body = (
         <>
-          {run?.error ? `${run.error} ` : ""}Les {MAX_ATTEMPTS} tentatives ont
-          échoué : vérifie l&apos;identifiant de propriété et l&apos;accès du
+          {run?.error ? `${run.error} ` : ""}Les {run?.attempts ?? MAX_ATTEMPTS} tentatives ont
+          échoué : vérifiez l&apos;identifiant de propriété et l&apos;accès du
           compte Google dans les Paramètres, puis la collecte reprendra à la
           prochaine heure. {settings}
         </>

@@ -1,14 +1,224 @@
-import type { ImportSummary } from "@/lib/seo/types";
+import { prisma } from "@/lib/db";
+import { HttpError } from "@/lib/http";
+import { fetchOrganicLandingPages, sharedGa4Client, type Ga4Client, type Ga4PageDay } from "@/lib/seo/ga4";
+import { shiftDays, shiftMonths, todayIso } from "@/lib/seo/period";
+import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
 
 /**
  * Import quotidien GA4 de tous les sites actifs qui ont un identifiant de propriété (`ga4PropertyId`) :
- * sessions venues de la recherche organique Google et conversions, par page d'arrivée et par jour
+ * sessions venues de la recherche organique (tous moteurs) et conversions, par page d'arrivée et par jour
  * (table `Ga4DailyPage`). Appelé par le worker toutes les heures (`seoTick`, src/worker/index.ts), même contrat
  * que `runGscImports()` : idempotent, rapide s'il n'y a rien à faire, collectes tracées dans `SeoSyncRun`.
  *
- * STUB du lot 0 : ne fait rien pour l'instant. Le lot 3 remplit cette fonction (fichier `ga4*.ts`).
- * Ne doit jamais lever d'exception pour un site en échec : l'échec est consigné et compté dans `failures`.
+ * Règles :
+ *  - une collecte réussie par site et par jour ; un échec du jour (3 tentatives) fait attendre le lendemain ;
+ *  - premier passage : BACKFILL de 16 mois par tranches d'un mois, progression gardée dans le SeoSyncRun
+ *    (rangeFrom = début demandé, rangeTo = dernière date importée, rowCount cumulé) pour reprendre là où on s'est arrêté ;
+ *  - ensuite DAILY : les 4 derniers jours sont réimportés (GA4 révise ses chiffres pendant environ 48 h) ;
+ *  - écriture idempotente : la plage importée est remplacée en une transaction.
+ * Ne lève jamais d'exception pour un site en échec : l'échec est consigné et compté dans `failures`. Même chose si
+ * GSC_CREDENTIALS est illisible : un FAILED par site et par jour au plus, avec le message qui dit quoi corriger.
  */
-export async function runGa4Imports(): Promise<ImportSummary> {
-  return { sites: 0, rows: 0, failures: 0 };
+
+export const BACKFILL_MONTHS = 16;
+export const DAILY_DAYS = 4;
+/** Une collecte « en cours » depuis plus longtemps est considérée comme abandonnée (worker arrêté) et reprise. */
+export const STALE_RUN_MS = 30 * 60_000;
+export const MAX_ATTEMPTS = 3;
+/** Pause avant la 2e puis la 3e tentative. */
+const RETRY_PAUSES_MS = [2_000, 5_000];
+/** Taille des paquets d'insertion (limite de variables de SQLite). */
+const INSERT_CHUNK = 500;
+/** Nombre de collectes récentes relues pour décider de la suite (une série par jour au plus). */
+const RECENT_RUNS = 100;
+
+export interface Ga4ImportOptions {
+  /** Client GA4 ; `null` = pas de clé (rien à faire) ; absent = client partagé (GSC_CREDENTIALS). */
+  client?: Ga4Client | null;
+  now?: Date;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+type SeoSyncRunRow = Awaited<ReturnType<typeof prisma.seoSyncRun.findMany>>[number];
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Message pour le journal des collectes : en français, sans secret ni réponse brute. */
+function messageOf(err: unknown): string {
+  if (err instanceof HttpError) return err.message;
+  return "Erreur interne pendant la collecte GA4 (détail dans les journaux du serveur).";
+}
+
+/** Remplace, pour le site, toutes les lignes de la plage par celles reçues (une seule transaction). */
+async function replaceRange(siteId: string, range: DateRange, rows: Ga4PageDay[]): Promise<number> {
+  const inRange = rows.filter((r) => r.date >= range.from && r.date <= range.to);
+  await prisma.$transaction(async (tx) => {
+    await tx.ga4DailyPage.deleteMany({ where: { siteId, date: { gte: range.from, lte: range.to } } });
+    for (let i = 0; i < inRange.length; i += INSERT_CHUNK) {
+      await tx.ga4DailyPage.createMany({ data: inRange.slice(i, i + INSERT_CHUNK).map((r) => ({ siteId, ...r })) });
+    }
+  });
+  return inRange.length;
+}
+
+/** Fin de la tranche qui commence à `from` : un mois calendaire (ou la fin demandée). */
+function sliceEnd(from: IsoDate, end: IsoDate, kind: "BACKFILL" | "DAILY"): IsoDate {
+  if (kind === "DAILY") return end;
+  const monthEnd = shiftDays(shiftMonths(from, 1), -1);
+  return monthEnd < end ? monthEnd : end;
+}
+
+async function hasSuccessfulBackfill(siteId: string): Promise<boolean> {
+  const done = await prisma.seoSyncRun.findFirst({ where: { siteId, source: "GA4", kind: "BACKFILL", status: "SUCCESS" }, select: { id: true } });
+  return done !== null;
+}
+
+/**
+ * Clé du compte de service illisible : l'import ne peut démarrer pour aucun site. On le consigne (un FAILED par site
+ * et par jour au plus, sans doublon aux tours suivants) pour que l'écran de suivi l'affiche. Renvoie true si une
+ * ligne a été consignée (donc un échec à compter).
+ */
+async function recordConfigFailure(siteId: string, message: string, now: Date): Promise<boolean> {
+  const today = todayIso(now);
+  const recent = await prisma.seoSyncRun.findMany({ where: { siteId, source: "GA4" }, orderBy: { startedAt: "desc" }, take: RECENT_RUNS, select: { startedAt: true } });
+  if (recent.some((r) => todayIso(r.startedAt) === today)) return false;
+  const kind = (await hasSuccessfulBackfill(siteId)) ? "DAILY" : "BACKFILL";
+  const yesterday = shiftDays(today, -1);
+  await prisma.seoSyncRun.create({
+    data: {
+      siteId,
+      source: "GA4",
+      kind,
+      status: "FAILED",
+      attempts: 1,
+      error: message,
+      startedAt: now,
+      finishedAt: now,
+      rangeFrom: kind === "DAILY" ? shiftDays(yesterday, -(DAILY_DAYS - 1)) : shiftMonths(yesterday, -BACKFILL_MONTHS),
+      rowCount: 0,
+    },
+  });
+  return true;
+}
+
+interface SiteResult {
+  attempted: boolean;
+  rows: number;
+  failed: boolean;
+}
+
+async function importSite(site: { id: string; ga4PropertyId: string }, client: Ga4Client, now: Date, sleep: (ms: number) => Promise<void>): Promise<SiteResult> {
+  const today = todayIso(now);
+  const yesterday = shiftDays(today, -1);
+  // Les collectes récentes suffisent pour « déjà fait aujourd'hui », « en cours » et « à reprendre » (au plus une série par jour).
+  const runs = await prisma.seoSyncRun.findMany({ where: { siteId: site.id, source: "GA4" }, orderBy: { startedAt: "desc" }, take: RECENT_RUNS });
+
+  // Rien à faire : collecte déjà réussie aujourd'hui, ou échec du jour (on attend demain), ou collecte encore en cours.
+  const finishedToday = runs.some((r) => (r.status === "SUCCESS" || r.status === "FAILED") && todayIso(r.startedAt) === today);
+  const runningNow = runs.some((r) => (r.status === "RUNNING" || r.status === "RETRYING") && now.getTime() - r.startedAt.getTime() < STALE_RUN_MS);
+  if (finishedToday || runningNow) return { attempted: false, rows: 0, failed: false };
+
+  // Requête dédiée : le BACKFILL réussi peut être plus ancien que les collectes récentes ci-dessus.
+  const backfillDone = await hasSuccessfulBackfill(site.id);
+  const kind = backfillDone ? "DAILY" : "BACKFILL";
+  // Un BACKFILL interrompu ou échoué est repris ; un DAILY abandonné aussi, mais pas un ancien DAILY en échec (on recommence).
+  const reusable: SeoSyncRunRow | undefined = runs.find((r) => r.kind === kind && (r.status === "RUNNING" || r.status === "RETRYING" || (kind === "BACKFILL" && r.status === "FAILED")));
+
+  const end = yesterday;
+  const dailyFrom = shiftDays(yesterday, -(DAILY_DAYS - 1));
+  // startedAt = début de CETTE série de tentatives (sert à savoir ce qui a déjà été fait aujourd'hui).
+  const fresh = { status: "RUNNING" as const, attempts: 1, error: null, finishedAt: null, startedAt: now };
+  let run: SeoSyncRunRow;
+  if (reusable) {
+    run = await prisma.seoSyncRun.update({
+      where: { id: reusable.id },
+      data: kind === "DAILY" ? { ...fresh, rangeFrom: dailyFrom, rangeTo: null, rowCount: 0 } : fresh,
+    });
+  } else {
+    run = await prisma.seoSyncRun.create({
+      data: { siteId: site.id, source: "GA4", kind, ...fresh, rangeFrom: kind === "DAILY" ? dailyFrom : shiftMonths(yesterday, -BACKFILL_MONTHS), rowCount: 0 },
+    });
+  }
+
+  // Curseur : prochaine date à importer (en mémoire, et gardé dans la base par rangeTo).
+  let cursor: IsoDate = run.rangeTo ? shiftDays(run.rangeTo, 1) : (run.rangeFrom as IsoDate);
+  let rows = run.rowCount;
+  let attempt = 1;
+
+  for (;;) {
+    try {
+      while (cursor <= end) {
+        const to = sliceEnd(cursor, end, kind);
+        const range = { from: cursor, to };
+        const pages = await fetchOrganicLandingPages(client, site.ga4PropertyId, range);
+        const written = await replaceRange(site.id, range, pages);
+        rows += written;
+        await prisma.seoSyncRun.update({ where: { id: run.id }, data: { rangeTo: to, rowCount: rows } });
+        cursor = shiftDays(to, 1);
+      }
+      await prisma.seoSyncRun.update({ where: { id: run.id }, data: { status: "SUCCESS", error: null, finishedAt: new Date() } });
+      return { attempted: true, rows: rows - run.rowCount, failed: false };
+    } catch (err) {
+      const message = messageOf(err);
+      if (!(err instanceof HttpError)) console.error("[ga4-import]", site.id, (err as Error)?.message ?? err);
+      if (attempt >= MAX_ATTEMPTS) {
+        await prisma.seoSyncRun.update({ where: { id: run.id }, data: { status: "FAILED", attempts: attempt, error: message, finishedAt: new Date() } });
+        return { attempted: true, rows: rows - run.rowCount, failed: true };
+      }
+      attempt++;
+      await prisma.seoSyncRun.update({ where: { id: run.id }, data: { status: "RETRYING", attempts: attempt, error: message } });
+      await sleep(RETRY_PAUSES_MS[attempt - 2] ?? 5_000);
+    }
+  }
+}
+
+export async function runGa4Imports(options: Ga4ImportOptions = {}): Promise<ImportSummary> {
+  const summary: ImportSummary = { sites: 0, rows: 0, failures: 0 };
+  const now = options.now ?? new Date();
+  const sleep = options.sleep ?? defaultSleep;
+
+  let client: Ga4Client | null = null;
+  let configError: string | null = null;
+  if (options.client === undefined) {
+    try {
+      client = sharedGa4Client();
+    } catch (err) {
+      // GSC_CREDENTIALS présent mais illisible : message clair (HttpError), jamais la valeur de la variable.
+      configError = messageOf(err);
+      console.error("[ga4-import]", configError);
+    }
+  } else {
+    client = options.client;
+  }
+  if (!client && configError === null) return summary; // pas de GSC_CREDENTIALS : GA4 n'est pas configuré, ce n'est pas un échec
+
+  const sites = await prisma.site.findMany({ where: { archivedAt: null, ga4PropertyId: { not: null } }, orderBy: { createdAt: "asc" } });
+
+  for (const site of sites) {
+    const ga4PropertyId = site.ga4PropertyId?.trim();
+    if (!ga4PropertyId) continue;
+    if (!client) {
+      try {
+        if (await recordConfigFailure(site.id, configError as string, now)) {
+          summary.sites++;
+          summary.failures++;
+        }
+      } catch (err) {
+        console.error("[ga4-import]", site.id, (err as Error)?.message ?? err);
+      }
+      continue;
+    }
+    try {
+      const result = await importSite({ id: site.id, ga4PropertyId }, client, now, sleep);
+      if (result.attempted) summary.sites++;
+      summary.rows += result.rows;
+      if (result.failed) summary.failures++;
+    } catch (err) {
+      // Même la consignation a échoué (base indisponible, par exemple) : on compte l'échec sans arrêter les autres sites.
+      console.error("[ga4-import]", site.id, (err as Error)?.message ?? err);
+      summary.sites++;
+      summary.failures++;
+    }
+  }
+  return summary;
 }

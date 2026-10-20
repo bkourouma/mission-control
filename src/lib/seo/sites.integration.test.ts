@@ -368,3 +368,95 @@ describe("import des sites Umami", () => {
     expect(await db.prisma.site.count()).toBe(0);
   });
 });
+
+describe("changement de source : purge des données importées", () => {
+  const seed = async (siteId: string) => {
+    const p = db.prisma;
+    await p.gscRow.create({ data: { siteId, date: "2026-10-01", query: "q", page: "https://exemple.com/", country: "civ", device: "MOBILE", clicks: 1, impressions: 2, ctr: 0.5, position: 3 } });
+    await p.gscDay.create({ data: { siteId, date: "2026-10-01", device: "ALL", clicks: 1, impressions: 2, ctr: 0.5, position: 3 } });
+    await p.gscQueryDay.create({ data: { siteId, date: "2026-10-01", query: "q", clicks: 1, impressions: 2, positionSum: 6 } });
+    await p.gscPageDay.create({ data: { siteId, date: "2026-10-01", page: "https://exemple.com/", clicks: 1, impressions: 2, positionSum: 6 } });
+    await p.gscCountryDay.create({ data: { siteId, date: "2026-10-01", country: "civ", clicks: 1, impressions: 2, positionSum: 6 } });
+    await p.ga4DailyPage.create({ data: { siteId, date: "2026-10-01", landingPage: "/", sessions: 4, conversions: 1 } });
+    await p.seoSyncRun.create({ data: { siteId, source: "GSC", kind: "BACKFILL", status: "SUCCESS" } });
+    await p.seoSyncRun.create({ data: { siteId, source: "GA4", kind: "BACKFILL", status: "SUCCESS" } });
+  };
+  const counts = async (siteId: string) => {
+    const p = db.prisma;
+    const w = { where: { siteId } };
+    return {
+      gsc: [await p.gscRow.count(w), await p.gscDay.count(w), await p.gscQueryDay.count(w), await p.gscPageDay.count(w), await p.gscCountryDay.count(w)],
+      ga4: await p.ga4DailyPage.count(w),
+      runGsc: await p.seoSyncRun.count({ where: { siteId, source: "GSC" } }),
+      runGa4: await p.seoSyncRun.count({ where: { siteId, source: "GA4" } }),
+    };
+  };
+  const FULL = { gsc: [1, 1, 1, 1, 1], ga4: 1, runGsc: 1, runGa4: 1 };
+  const NO_GSC = { gsc: [0, 0, 0, 0, 0], ga4: 1, runGsc: 0, runGa4: 1 };
+  const NO_GA4 = { gsc: [1, 1, 1, 1, 1], ga4: 0, runGsc: 1, runGa4: 0 };
+
+  it("changement de gscProperty : purge GSC seule, avertissement présent", async () => {
+    const site = await make({ domain: "exemple.com", gscProperty: "sc-domain:exemple.com", ga4PropertyId: "424242" });
+    const other = await make({ domain: "autre.com" });
+    await seed(site.id);
+    await seed(other.id);
+    const up = await sites.updateSite(site.id, sitePatchSchema.parse({ gscProperty: "sc-domain:nouveau.com" }));
+    expect(await counts(site.id)).toEqual(NO_GSC);
+    expect(await counts(other.id)).toEqual(FULL);
+    expect(up.gscProperty).toBe("sc-domain:nouveau.com");
+    expect(up.warnings).toHaveLength(1);
+    expect(up.warnings![0]).toContain("Search Console");
+  });
+
+  it("changement de ga4PropertyId : purge GA4 seule", async () => {
+    const site = await make({ domain: "exemple.com", gscProperty: "sc-domain:exemple.com", ga4PropertyId: "424242" });
+    await seed(site.id);
+    const up = await sites.updateSite(site.id, sitePatchSchema.parse({ ga4PropertyId: "properties/515151" }));
+    expect(await counts(site.id)).toEqual(NO_GA4);
+    expect(up.warnings).toHaveLength(1);
+    expect(up.warnings![0]).toContain("GA4");
+  });
+
+  it("les deux sources changent : deux avertissements, tout est purgé", async () => {
+    const site = await make({ domain: "exemple.com", gscProperty: "sc-domain:exemple.com", ga4PropertyId: "424242" });
+    await seed(site.id);
+    const up = await sites.updateSite(site.id, sitePatchSchema.parse({ gscProperty: "sc-domain:nouveau.com", ga4PropertyId: "515151" }));
+    expect(await counts(site.id)).toEqual({ gsc: [0, 0, 0, 0, 0], ga4: 0, runGsc: 0, runGa4: 0 });
+    expect(up.warnings).toHaveLength(2);
+  });
+
+  it("valeur identique (même avec des espaces) : aucune purge, aucun avertissement", async () => {
+    const site = await make({ domain: "exemple.com", gscProperty: "sc-domain:exemple.com", ga4PropertyId: "424242" });
+    await seed(site.id);
+    const up = await sites.updateSite(site.id, sitePatchSchema.parse({ gscProperty: "  sc-domain:exemple.com  ", ga4PropertyId: "properties/424242", city: "Abidjan" }));
+    expect(await counts(site.id)).toEqual(FULL);
+    expect(up.warnings).toBeUndefined();
+    expect(up.city).toBe("Abidjan");
+  });
+
+  it("vidage = purge ; renseigner après vide = purge ; champ absent = rien", async () => {
+    const site = await make({ domain: "exemple.com", gscProperty: "sc-domain:exemple.com" });
+    await seed(site.id);
+    const none = await sites.updateSite(site.id, sitePatchSchema.parse({ city: "Abidjan" }));
+    expect(none.warnings).toBeUndefined();
+    expect(await counts(site.id)).toEqual(FULL);
+
+    const cleared = await sites.updateSite(site.id, sitePatchSchema.parse({ gscProperty: "" }));
+    expect(cleared.gscProperty).toBeNull();
+    expect(cleared.warnings).toHaveLength(1);
+    expect(await counts(site.id)).toEqual(NO_GSC);
+
+    // GA4 était vide : le renseigner est un changement (rien à purger côté lignes, mais le journal GA4 l'est).
+    const filled = await sites.updateSite(site.id, sitePatchSchema.parse({ ga4PropertyId: "424242" }));
+    expect(filled.warnings).toHaveLength(1);
+    expect(await counts(site.id)).toEqual({ gsc: [0, 0, 0, 0, 0], ga4: 0, runGsc: 0, runGa4: 0 });
+  });
+
+  it("les concurrents et les autres champs sont intacts", async () => {
+    const site = await make({ domain: "exemple.com", gscProperty: "sc-domain:exemple.com" });
+    await sites.addCompetitor(site.id, { domain: "rival.com", name: null } as never);
+    await seed(site.id);
+    const up = await sites.updateSite(site.id, sitePatchSchema.parse({ gscProperty: "sc-domain:nouveau.com" }));
+    expect(up.competitors.map((c) => c.domain)).toEqual(["rival.com"]);
+  });
+});

@@ -41,6 +41,11 @@ export interface GscOverview {
    * (pas de donnée : 0 se lirait « mieux que 1 » sur un axe de position). Idem pour la période précédente.
    */
   series: Record<GscMetricKey, GscTrendSeries>;
+  /**
+   * Portée du site restreinte (SUBFOLDER ou URL) : les chiffres ne portent que sur les pages de la portée et n'incluent PAS les
+   * requêtes anonymisées par Google (absentes de GscRow, donc impossibles à rattacher à une page). Absent = false (propriété entière).
+   */
+  scopeRestricted?: boolean;
 }
 
 /** Valeur d'un indicateur et son évolution (voir `GscOverview.totals` pour les règles de null et la variation de position). */
@@ -86,6 +91,11 @@ export interface GscDimensionResult {
   /** Nombre de clés distinctes dans la période (avant limite). */
   total: number;
   truncated: boolean;
+  /**
+   * Portée du site restreinte (SUBFOLDER ou URL) : les chiffres ne portent que sur les pages de la portée et n'incluent PAS les
+   * requêtes anonymisées par Google (absentes de GscRow, donc impossibles à rattacher à une page). Absent = false (propriété entière).
+   */
+  scopeRestricted?: boolean;
 }
 
 /** Un point de la courbe « CTR par position » : lignes dont la position moyenne arrondie vaut `position` (1..20 ; 20 = « 20 et plus »). */
@@ -116,6 +126,11 @@ export interface GscMovers {
   gains: GscMover[];
   /** Plus fortes baisses (delta < 0, la plus forte baisse d'abord). */
   losses: GscMover[];
+  /**
+   * Portée du site restreinte (SUBFOLDER ou URL) : les chiffres ne portent que sur les pages de la portée et n'incluent PAS les
+   * requêtes anonymisées par Google (absentes de GscRow, donc impossibles à rattacher à une page). Absent = false (propriété entière).
+   */
+  scopeRestricted?: boolean;
 }
 
 /** Une collecte (ligne `SeoSyncRun`) telle qu'affichée. Dates en ISO. */
@@ -131,6 +146,8 @@ export interface GscSyncRunInfo {
   error: string | null;
   startedAt: string;
   finishedAt: string | null;
+  /** Dernier signe de vie de la collecte (ISO) ; null si jamais renseigné (lignes antérieures à la colonne). Sert à juger si elle est vivante. */
+  heartbeatAt?: string | null;
 }
 
 /** Dernier état de collecte Search Console d'un site. */
@@ -139,7 +156,10 @@ export interface GscSyncState {
   latest: GscSyncRunInfo | null;
   /** Dernière collecte réussie. */
   lastSuccess: GscSyncRunInfo | null;
-  /** Une collecte est en cours (RUNNING) ou en attente de nouvelle tentative (RETRYING). */
+  /**
+   * Une collecte VIVANTE est en cours (RUNNING) ou en attente de nouvelle tentative (RETRYING) : dernier signe de vie
+   * (`heartbeatAt`, à défaut `startedAt`) de moins de 30 minutes. Une collecte périmée n'est pas « en cours ».
+   */
   running: boolean;
   /** La reprise de l'historique (16 mois) est terminée (une collecte BACKFILL a réussi). */
   backfillDone: boolean;

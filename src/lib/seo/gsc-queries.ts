@@ -8,14 +8,24 @@
  * - Variations relatives = (courant - précédent) / précédent, null si le précédent est absent ou nul ;
  *   la position utilise une différence absolue (négatif = amélioration).
  * - Période précédente sans aucun jour de données : `previous` et `change` valent null (jamais 0).
- * - `getGscOverview` ne lit QUE `GscDay` (device = 'ALL') : jamais `GscRow` (au plus 365 lignes pour 12 mois).
+ * - `getGscOverview` d'une propriété entière ne lit QUE `GscDay` (device = 'ALL') : jamais `GscRow` (au plus 365 lignes pour 12 mois).
  * - Les tableaux par dimension agrègent en SQL en UNE passe (sommes conditionnelles courant / précédent, total par fenêtre,
- *   LIMIT), sans charger les lignes en mémoire ; la dimension « device » lit `GscDay` (totaux exacts, instantanés).
+ *   LIMIT), sans charger les lignes en mémoire. Requête, page et pays lisent les agrégats par jour (`GscQueryDay`, `GscPageDay`,
+ *   `GscCountryDay`, positionSum = Σ position × impressions) quand le site en a ; SANS agrégat pour le site (pas encore
+ *   reconstruits, tests qui ne remplissent que `GscRow`), ils lisent `GscRow` : résultats identiques. La dimension « device »
+ *   lit `GscDay` (totaux exacts, instantanés). Le CTR par position reste sur `GscRow` (répartition par ligne).
+ * - Portée du site (`Site.scope`, `scope-filter.ts`) : DOMAIN / SUBDOMAIN, aucun filtre. SUBFOLDER / URL : requête, pays, appareil,
+ *   CTR par position et mouvements de requêtes lisent `GscRow` filtrée par page ; page et mouvements de pages lisent `GscPageDay`
+ *   filtré ; la vue d'ensemble somme `GscPageDay` filtré par date. HYPOTHÈSE MÉTIER : pour une portée restreinte, les totaux
+ *   n'incluent PAS les requêtes anonymisées par Google (absentes de `GscRow`, donc rattachables à aucune page) ; les résultats
+ *   portent `scopeRestricted: true` pour que l'écran l'indique. La règle est lue une fois par appel public (option `scopeRule`).
  * - Départage des égalités en SQL : ordre binaire de la clé (et non l'ordre linguistique).
  */
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { computeDelta, eachDay } from "@/lib/seo/period";
+import { gscPageScopeSql, loadPageScopeRule, type PageScopeRule } from "@/lib/seo/scope-filter";
+import { isRunAlive } from "@/lib/seo/sync-liveness";
 import type { DateRange, GscTotals, IsoDate, ResolvedPeriod } from "@/lib/seo/types";
 import type {
   GscCtrPoint,
@@ -133,6 +143,103 @@ export function computeRowChanges(
 
 const num = (v: unknown): number => (v == null ? 0 : Number(v));
 
+/** Options communes des lectures : la règle de portée peut être fournie (déjà lue) pour éviter une lecture du site par appel. */
+export interface GscReadOptions {
+  /**
+   * Règle de portée du site (`pageScopeRule`). `undefined` : lue en base (`loadPageScopeRule`, une lecture par appel public) ;
+   * `null` : propriété entière, aucun filtre.
+   */
+  scopeRule?: PageScopeRule | null;
+}
+
+async function resolveScopeRule(siteId: string, opts: GscReadOptions | undefined): Promise<PageScopeRule | null> {
+  return opts?.scopeRule !== undefined ? opts.scopeRule : loadPageScopeRule(siteId);
+}
+
+/** Le site a-t-il une portée restreinte (SUBFOLDER / URL) ? Même lecture que celle des tableaux : à afficher avec les chiffres du CTR par position. */
+export async function getGscScopeRestricted(siteId: string, opts: GscReadOptions = {}): Promise<boolean> {
+  return (await resolveScopeRule(siteId, opts)) !== null;
+}
+
+/**
+ * Source d'une lecture : `from` = table et condition de site (et de portée), à compléter par `AND "date" ...` ; `pw` = expression
+ * de la somme de (position × impressions) pour UNE ligne de la table (le produit pour GscRow / GscDay, `positionSum` pour un agrégat).
+ */
+interface Source {
+  from: Prisma.Sql;
+  pw: Prisma.Sql;
+  /**
+   * La table a un index COUVRANT ordonné par clé (siteId, clé, date, clicks, impressions, positionSum) : le regroupement suit alors
+   * l'ordre de l'index (sans table temporaire ni accès à la table), on groupe sur la colonne nue au lieu de `col || ''`.
+   */
+  keyCovered?: boolean;
+}
+
+const PW_ROW = Prisma.sql`"position" * "impressions"`;
+const PW_AGG = Prisma.sql`"positionSum"`;
+
+/** Tables d'agrégats par jour, par dimension (jamais d'identifiant venu de l'extérieur dans le SQL). */
+const AGGREGATE_TABLE: Record<"query" | "page" | "country", Prisma.Sql> = {
+  query: Prisma.sql`"GscQueryDay"`,
+  page: Prisma.sql`"GscPageDay"`,
+  country: Prisma.sql`"GscCountryDay"`,
+};
+
+/**
+ * Le site a-t-il au moins une ligne dans l'agrégat de cette dimension ? Recherche d'index par site (LIMIT 1), bon marché.
+ * Sinon (agrégats pas encore reconstruits, bases de test qui ne remplissent que GscRow), les lectures se replient sur GscRow.
+ */
+async function hasAggregates(siteId: string, dimension: "query" | "page" | "country"): Promise<boolean> {
+  const where = { siteId };
+  const select = { id: true };
+  const row =
+    dimension === "query"
+      ? await prisma.gscQueryDay.findFirst({ where, select })
+      : dimension === "page"
+        ? await prisma.gscPageDay.findFirst({ where, select })
+        : await prisma.gscCountryDay.findFirst({ where, select });
+  return row !== null;
+}
+
+/** Condition de portée sur la colonne « page » (vide sans règle). */
+function scopeAnd(rule: PageScopeRule | null): Prisma.Sql {
+  return rule ? Prisma.sql` AND ${gscPageScopeSql(Prisma.sql`"page"`, rule)}` : Prisma.empty;
+}
+
+/** GscRow du site, filtrée par la portée : seule source qui porte à la fois la page, la requête, le pays et l'appareil. */
+function rowSource(siteId: string, rule: PageScopeRule | null): Source {
+  return { from: Prisma.sql`"GscRow" WHERE "siteId" = ${siteId}${scopeAnd(rule)}`, pw: PW_ROW };
+}
+
+/**
+ * La table d'agrégat a-t-elle un index couvrant ordonné par clé (un index qui contient `positionSum`) ? Recommandé pour les 12 mois
+ * (voir le banc `gsc-queries.perf.test.ts`, SEO_PERF_COVER=agg) : sans lui on garde l'index (siteId, date, clé) et `col || ''`.
+ * Lecture du catalogue SQLite (instantanée) ; le nom de la table vient du code, jamais de l'extérieur.
+ */
+async function hasKeyCoveringIndex(table: "GscQueryDay" | "GscPageDay"): Promise<boolean> {
+  const rows = await prisma.$queryRawUnsafe<unknown[]>(
+    `SELECT 1 AS x FROM pragma_index_list('${table}') il, pragma_index_info(il.name) ii WHERE ii.name = 'positionSum' LIMIT 1`,
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Source d'un tableau par dimension.
+ * - Propriété entière : l'agrégat de la dimension (requête, page, pays) s'il existe pour le site, sinon GscRow ; appareil : GscDay.
+ * - Portée restreinte : page → GscPageDay filtré (GscRow si l'agrégat manque) ; requête, pays, appareil → GscRow filtrée
+ *   (les agrégats par requête / pays / jour n'ont pas de page, GscDay non plus).
+ */
+async function dimensionSource(siteId: string, dimension: GscDimension, rule: PageScopeRule | null): Promise<Source> {
+  if (dimension === "device") {
+    return rule ? rowSource(siteId, rule) : { from: Prisma.sql`"GscDay" WHERE "siteId" = ${siteId} AND "device" <> 'ALL'`, pw: PW_ROW };
+  }
+  if ((dimension === "page" || !rule) && (await hasAggregates(siteId, dimension))) {
+    const keyCovered = dimension === "country" ? false : await hasKeyCoveringIndex(dimension === "query" ? "GscQueryDay" : "GscPageDay");
+    return { from: Prisma.sql`${AGGREGATE_TABLE[dimension]} WHERE "siteId" = ${siteId}${scopeAnd(dimension === "page" ? rule : null)}`, pw: PW_AGG, keyCovered };
+  }
+  return rowSource(siteId, rule);
+}
+
 /** Colonnes autorisées par dimension (jamais d'identifiant venu de l'extérieur dans le SQL). */
 const DIMENSION_COLUMN: Record<GscDimension, Prisma.Sql> = {
   query: Prisma.sql`"query"`,
@@ -156,15 +263,35 @@ async function loadDays(siteId: string, range: DateRange): Promise<Map<IsoDate, 
 }
 
 /**
- * Vue d'ensemble : totaux (avec variation) et une série par indicateur. Lit uniquement `GscDay` (device = 'ALL').
- * Séries : un point par jour (jours manquants : 0 pour clics / impressions, null pour ctr / position) ; `previous` aligné par rang, présent seulement avec comparaison.
+ * Journées d'un site à portée restreinte : GscDay n'a pas de page, on somme donc les pages de la portée (GscPageDay filtré,
+ * à défaut GscRow filtrée) par date. HYPOTHÈSE MÉTIER : ces totaux n'incluent pas les requêtes anonymisées (absentes de GscRow),
+ * contrairement à ceux d'un site à propriété entière (GscDay).
  */
-export async function getGscOverview(siteId: string, period: ResolvedPeriod): Promise<GscOverview> {
-  const [bounds, cur, prev] = await Promise.all([
-    getGscBounds(siteId),
-    loadDays(siteId, period.current),
-    period.previous ? loadDays(siteId, period.previous) : Promise.resolve(null),
-  ]);
+async function loadScopedDays(siteId: string, range: DateRange, rule: PageScopeRule): Promise<Map<IsoDate, DayMetrics>> {
+  const useAgg = await hasAggregates(siteId, "page");
+  const from = useAgg ? Prisma.sql`"GscPageDay" WHERE "siteId" = ${siteId}${scopeAnd(rule)}` : rowSource(siteId, rule).from;
+  const rows = await prisma.$queryRaw<Array<{ d: string; c: unknown; i: unknown; pw: unknown }>>`
+    SELECT "date" AS d, SUM("clicks") AS c, SUM("impressions") AS i, SUM(${useAgg ? PW_AGG : PW_ROW}) AS pw
+    FROM ${from} AND "date" >= ${range.from} AND "date" <= ${range.to}
+    GROUP BY "date"`;
+  return new Map(
+    rows.map((r) => {
+      const impressions = num(r.i);
+      return [r.d, { date: r.d, clicks: num(r.c), impressions, position: impressions > 0 ? num(r.pw) / impressions : 0 }];
+    }),
+  );
+}
+
+/**
+ * Vue d'ensemble : totaux (avec variation) et une série par indicateur. Propriété entière : lit uniquement `GscDay` (device = 'ALL').
+ * Portée restreinte (SUBFOLDER / URL) : `GscDay` n'est pas filtrable par page, les totaux et séries viennent de `GscPageDay` filtré
+ * (voir `loadScopedDays`) et `scopeRestricted` vaut true. Séries : un point par jour (jours manquants : 0 pour clics / impressions,
+ * null pour ctr / position) ; `previous` aligné par rang, présent seulement avec comparaison. `bounds` reste celui de `GscDay`.
+ */
+export async function getGscOverview(siteId: string, period: ResolvedPeriod, opts: GscReadOptions = {}): Promise<GscOverview> {
+  const rule = await resolveScopeRule(siteId, opts);
+  const load = (range: DateRange) => (rule ? loadScopedDays(siteId, range, rule) : loadDays(siteId, range));
+  const [bounds, cur, prev] = await Promise.all([getGscBounds(siteId), load(period.current), period.previous ? load(period.previous) : Promise.resolve(null)]);
   const totals = overviewTotals(aggregateDays([...cur.values()]), prev && prev.size > 0 ? aggregateDays([...prev.values()]) : null);
 
   const series = {} as GscOverview["series"];
@@ -173,7 +300,7 @@ export async function getGscOverview(siteId: string, period: ResolvedPeriod): Pr
     if (prev && period.previous) s.previous = fillDays(period.previous, prev, m);
     series[m] = s;
   }
-  return { hasData: cur.size > 0, bounds, totals, series };
+  return { hasData: cur.size > 0, bounds, totals, series, scopeRestricted: rule !== null };
 }
 
 /** Somme conditionnelle sur une période (colonne ou produit de colonnes), 0 hors période. */
@@ -182,13 +309,11 @@ function sumIn(range: DateRange, expr: Prisma.Sql): Prisma.Sql {
 }
 
 /**
- * La période a-t-elle au moins une ligne (GscRow, ou GscDay hors 'ALL' pour les appareils) ? Recherche d'index (LIMIT 1), instantanée.
+ * La période a-t-elle au moins une ligne dans la source ? Recherche d'index (LIMIT 1), instantanée.
  * Sert à ne pas payer les sommes de la période précédente quand elle est vide (cas courant : 12 mois sur un historique de 12 mois).
  */
-async function hasRows(siteId: string, range: DateRange, onDays: boolean): Promise<boolean> {
-  const rows = onDays
-    ? await prisma.$queryRaw<unknown[]>`SELECT 1 AS x FROM "GscDay" WHERE "siteId" = ${siteId} AND "date" >= ${range.from} AND "date" <= ${range.to} AND "device" <> 'ALL' LIMIT 1`
-    : await prisma.$queryRaw<unknown[]>`SELECT 1 AS x FROM "GscRow" WHERE "siteId" = ${siteId} AND "date" >= ${range.from} AND "date" <= ${range.to} LIMIT 1`;
+async function hasRows(source: Source, range: DateRange): Promise<boolean> {
+  const rows = await prisma.$queryRaw<unknown[]>`SELECT 1 AS x FROM ${source.from} AND "date" >= ${range.from} AND "date" <= ${range.to} LIMIT 1`;
   return rows.length > 0;
 }
 
@@ -206,50 +331,59 @@ interface PassRow {
 
 /**
  * Expression de regroupement : `col || ''` empêche SQLite de choisir l'index (siteId, page|query, date) pour éviter le tri, ce qui
- * lui faisait parcourir TOUT l'index en accès aléatoire sur de longues périodes (18 s pour 1,46 M lignes au lieu de 4 s) ;
- * on garde ainsi l'index (siteId, date, ...) borné par la période.
+ * lui faisait parcourir TOUT l'index en accès aléatoire sur de longues périodes ; on garde ainsi l'index (siteId, date, ...)
+ * borné par la période.
  */
 function groupExpr(col: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`${col} || ''`;
 }
 
+/**
+ * Regroupement d'une lecture : sur une plage LARGE (plus de 120 jours) et une table à index couvrant ordonné par clé, la colonne nue
+ * (le regroupement suit l'index couvrant : environ 0,6 à 0,9 s pour 12 mois de 1,46 M lignes au lieu de 2 à 3 s) ; sinon `col || ''`
+ * (plage courte : l'index par date borne la lecture, alors que l'index couvrant par clé parcourrait tout l'historique).
+ */
+function groupFor(source: Source, col: Prisma.Sql, lo: string, hi: string): Prisma.Sql {
+  const spanDays = (Date.parse(hi) - Date.parse(lo)) / 86_400_000;
+  return source.keyCovered && spanDays > 120 ? col : groupExpr(col);
+}
+
 const COL_CLICKS = Prisma.sql`"clicks"`;
 const COL_IMPR = Prisma.sql`"impressions"`;
-const COL_PW = Prisma.sql`"position" * "impressions"`;
 const ONE = Prisma.sql`1`;
 
 /**
  * Tableau par requête / page / pays / appareil sur la période courante, avec la période précédente attachée.
  * UNE passe SQL : sommes conditionnelles (courant, précédent), `total` par fenêtre `COUNT(*) OVER ()` (clés ayant des impressions
- * sur la période courante), tri clics, impressions, clé. `device` lit `GscDay` (lignes ≠ 'ALL').
+ * sur la période courante), tri clics, impressions, clé. Requête, page et pays lisent l'agrégat par jour correspondant
+ * (`positionSum` à la place de position × impressions) quand le site en a, sinon `GscRow` : mêmes résultats. `device` lit `GscDay`
+ * (lignes ≠ 'ALL'). Portée restreinte : voir `dimensionSource`.
  */
 export async function getGscDimension(
   siteId: string,
   period: ResolvedPeriod,
   dimension: GscDimension,
-  opts: { limit?: number } = {},
+  opts: { limit?: number } & GscReadOptions = {},
 ): Promise<GscDimensionResult> {
   const limit = Math.max(1, Math.floor(opts.limit ?? DEFAULT_DIMENSION_LIMIT));
+  const rule = await resolveScopeRule(siteId, opts);
+  const source = await dimensionSource(siteId, dimension, rule);
   const col = DIMENSION_COLUMN[dimension];
-  const groupBy = groupExpr(col);
   const cur = period.current;
-  const prev = period.previous && (await hasRows(siteId, period.previous, dimension === "device")) ? period.previous : null;
+  const prev = period.previous && (await hasRows(source, period.previous)) ? period.previous : null;
   const lo = prev && prev.from < cur.from ? prev.from : cur.from;
   const hi = prev && prev.to > cur.to ? prev.to : cur.to;
+  const groupBy = groupFor(source, col, lo, hi);
   const zero = Prisma.sql`0`;
   // Sans période précédente le WHERE borne déjà la période courante : SUM simple (environ 25 % plus rapide que SUM(CASE ...)).
   const curSum = (expr: Prisma.Sql) => (prev ? sumIn(cur, expr) : Prisma.sql`SUM(${expr})`);
-  const source =
-    dimension === "device"
-      ? Prisma.sql`"GscDay" WHERE "siteId" = ${siteId} AND "device" <> 'ALL'`
-      : Prisma.sql`"GscRow" WHERE "siteId" = ${siteId}`;
   const rows = await prisma.$queryRaw<PassRow[]>`
     SELECT ${col} AS k,
-      ${curSum(COL_CLICKS)} AS c, ${curSum(COL_IMPR)} AS i, ${curSum(COL_PW)} AS pw,
+      ${curSum(COL_CLICKS)} AS c, ${curSum(COL_IMPR)} AS i, ${curSum(source.pw)} AS pw,
       ${prev ? sumIn(prev, COL_CLICKS) : zero} AS pc, ${prev ? sumIn(prev, COL_IMPR) : zero} AS pi,
-      ${prev ? sumIn(prev, COL_PW) : zero} AS ppw, ${prev ? sumIn(prev, ONE) : zero} AS pn,
+      ${prev ? sumIn(prev, source.pw) : zero} AS ppw, ${prev ? sumIn(prev, ONE) : zero} AS pn,
       COUNT(*) OVER () AS total
-    FROM ${source} AND "date" >= ${lo} AND "date" <= ${hi}
+    FROM ${source.from} AND "date" >= ${lo} AND "date" <= ${hi}
     GROUP BY ${groupBy}
     HAVING i > 0
     ORDER BY c DESC, i DESC, k ASC
@@ -260,19 +394,20 @@ export async function getGscDimension(
     const previous = prev && num(r.pn) > 0 ? totalsFromSums(num(r.pc), num(r.pi), num(r.ppw)) : null;
     return { key: String(r.k), ...current, previous, ...computeRowChanges(current, previous) };
   });
-  return { dimension, rows: out, total, truncated: total > out.length };
+  return { dimension, rows: out, total, truncated: total > out.length, scopeRestricted: rule !== null };
 }
 
 /**
  * CTR par position : chaque ligne `GscRow` est rangée selon sa position moyenne arrondie (bornée à 1..20 ; 20 = « 20 et plus »).
- * Un seul GROUP BY. Ne renvoie que les positions ayant des impressions, triées par position.
+ * Un seul GROUP BY. Ne renvoie que les positions ayant des impressions, triées par position. Reste sur `GscRow` (la répartition se
+ * fait par ligne) ; portée restreinte : lignes filtrées par page. Le caractère restreint se lit par `getGscScopeRestricted`.
  */
-export async function getGscCtrByPosition(siteId: string, period: ResolvedPeriod): Promise<GscCtrPoint[]> {
+export async function getGscCtrByPosition(siteId: string, period: ResolvedPeriod, opts: GscReadOptions = {}): Promise<GscCtrPoint[]> {
   const { from, to } = period.current;
+  const source = rowSource(siteId, await resolveScopeRule(siteId, opts));
   const rows = await prisma.$queryRaw<Array<{ p: unknown; c: unknown; i: unknown }>>`
     SELECT MIN(20, MAX(1, CAST(ROUND("position") AS INTEGER))) AS p, SUM("clicks") AS c, SUM("impressions") AS i
-    FROM "GscRow"
-    WHERE "siteId" = ${siteId} AND "date" >= ${from} AND "date" <= ${to}
+    FROM ${source.from} AND "date" >= ${from} AND "date" <= ${to}
     GROUP BY p
     HAVING i > 0
     ORDER BY p ASC`;
@@ -294,30 +429,32 @@ interface MoverRow {
 
 /**
  * Requêtes ou pages en plus forte hausse / baisse de clics entre la période précédente et la courante
- * (union des clés des deux périodes). Vides sans période précédente.
+ * (union des clés des deux périodes). Vides sans période précédente. Mêmes sources que `getGscDimension` (agrégat par jour, à défaut GscRow).
  * UNE agrégation SQL (sommes conditionnelles) puis deux top-N (hausses, baisses) dans la même requête : seules `2 x limit` lignes remontent.
  */
 export async function getGscMovers(
   siteId: string,
   period: ResolvedPeriod,
   dimension: "query" | "page",
-  opts: { limit?: number } = {},
+  opts: { limit?: number } & GscReadOptions = {},
 ): Promise<GscMovers> {
+  const rule = await resolveScopeRule(siteId, opts);
+  const scopeRestricted = rule !== null;
+  const source = await dimensionSource(siteId, dimension, rule);
   // Sans période précédente (ou sans aucune donnée dessus) : pas de comparaison possible, donc ni hausses ni baisses.
-  if (!period.previous || !(await hasRows(siteId, period.previous, false))) return { dimension, gains: [], losses: [] };
+  if (!period.previous || !(await hasRows(source, period.previous))) return { dimension, gains: [], losses: [], scopeRestricted };
   const limit = Math.max(1, Math.floor(opts.limit ?? DEFAULT_MOVERS_LIMIT));
   const col = DIMENSION_COLUMN[dimension];
-  const groupBy = groupExpr(col);
   const cur = period.current;
   const prev = period.previous;
   const lo = prev.from < cur.from ? prev.from : cur.from;
   const hi = prev.to > cur.to ? prev.to : cur.to;
+  const groupBy = groupFor(source, col, lo, hi);
   const rows = await prisma.$queryRaw<MoverRow[]>`
     WITH a AS MATERIALIZED (
       SELECT ${col} AS k, ${sumIn(cur, COL_CLICKS)} AS c, ${sumIn(prev, COL_CLICKS)} AS pc,
-        ${sumIn(cur, COL_IMPR)} AS i, ${sumIn(cur, COL_PW)} AS pw
-      FROM "GscRow"
-      WHERE "siteId" = ${siteId} AND "date" >= ${lo} AND "date" <= ${hi}
+        ${sumIn(cur, COL_IMPR)} AS i, ${sumIn(cur, source.pw)} AS pw
+      FROM ${source.from} AND "date" >= ${lo} AND "date" <= ${hi}
       GROUP BY ${groupBy}
       HAVING c <> pc
     )
@@ -339,7 +476,7 @@ export async function getGscMovers(
     };
   };
   const side = (n: number) => rows.filter((r) => num(r.side) === n).map(toMover);
-  return { dimension, gains: side(1), losses: side(2) };
+  return { dimension, gains: side(1), losses: side(2), scopeRestricted };
 }
 
 function toRunInfo(r: {
@@ -353,6 +490,7 @@ function toRunInfo(r: {
   error: string | null;
   startedAt: Date;
   finishedAt: Date | null;
+  heartbeatAt: Date | null;
 }): GscSyncRunInfo {
   return {
     id: r.id,
@@ -365,23 +503,28 @@ function toRunInfo(r: {
     error: r.error,
     startedAt: r.startedAt.toISOString(),
     finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+    heartbeatAt: r.heartbeatAt ? r.heartbeatAt.toISOString() : null,
   };
 }
 
-/** État de la collecte Search Console : dernière collecte, dernière réussie, en cours ?, historique repris ? */
-export async function getGscSyncState(siteId: string): Promise<GscSyncState> {
+/**
+ * État de la collecte Search Console : dernière collecte, dernière réussie, en cours ?, historique repris ?
+ * `running` : une collecte RUNNING / RETRYING VIVANTE (dernier signe de vie `heartbeatAt`, à défaut `startedAt`, de moins de
+ * 30 minutes, voir `sync-liveness.ts`) ; une collecte périmée (processus mort) n'est pas « en cours ». `now` : pour les tests.
+ */
+export async function getGscSyncState(siteId: string, now: Date = new Date()): Promise<GscSyncState> {
   const base = { siteId, source: "GSC" as const };
   const order = [{ startedAt: "desc" as const }, { id: "desc" as const }];
-  const [latest, lastSuccess, running, backfill] = await Promise.all([
+  const [latest, lastSuccess, active, backfill] = await Promise.all([
     prisma.seoSyncRun.findFirst({ where: base, orderBy: order }),
     prisma.seoSyncRun.findFirst({ where: { ...base, status: "SUCCESS" }, orderBy: order }),
-    prisma.seoSyncRun.findFirst({ where: { ...base, status: { in: ["RUNNING", "RETRYING"] } }, select: { id: true } }),
+    prisma.seoSyncRun.findMany({ where: { ...base, status: { in: ["RUNNING", "RETRYING"] } }, select: { startedAt: true, heartbeatAt: true } }),
     prisma.seoSyncRun.findFirst({ where: { ...base, kind: "BACKFILL", status: "SUCCESS" }, select: { id: true } }),
   ]);
   return {
     latest: latest ? toRunInfo(latest) : null,
     lastSuccess: lastSuccess ? toRunInfo(lastSuccess) : null,
-    running: running != null,
+    running: active.some((r) => isRunAlive(r, now)),
     backfillDone: backfill != null,
   };
 }

@@ -108,11 +108,11 @@ function withDirect(referrers: MetricRow[], visitors: number): MetricRow[] {
   return (direct > 0 ? [...named, { label: "", value: direct }] : named).sort((a, b) => b.value - a.value);
 }
 
-const FAILURE_MESSAGE = "Umami n'a pas pu être lu pour le moment. Réessaie dans un instant.";
+const FAILURE_MESSAGE = "Umami n'a pas pu être lu pour le moment. Réessayez dans un instant.";
 
 async function load(client: UmamiClient, id: string, period: ResolvedPeriod, timeZone: string, now: number): Promise<UmamiSectionDto> {
   const site = await findSite(client, id);
-  if (!site) throw new HttpError(404, "Umami ne connaît pas le site relié : vérifie le site Umami choisi dans les paramètres.");
+  if (!site) throw new HttpError(404, "Umami ne connaît pas le site relié : vérifiez le site Umami choisi dans les paramètres.");
 
   const cur = dayRangeToBounds(period.current, timeZone, now);
   const prevRange = period.compare ? period.previous : null;

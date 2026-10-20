@@ -130,6 +130,12 @@ export interface TrafficReport {
    * 0 si GA4 n'est pas disponible.
    */
   ga4NotSetSessions: number;
+  /**
+   * Vrai quand la portée du site (sous-dossier ou page) filtre Search Console et GA4 : les clics ne contiennent alors PAS les
+   * requêtes anonymisées par Google (aucune page ne leur est rattachée), et les sessions « (not set) » sont exclues.
+   * Faux pour un domaine ou un sous-domaine (aucun filtre).
+   */
+  scopeRestricted: boolean;
   kpis: TrafficKpis;
   trends: TrafficTrends;
   rows: LandingPageRow[];

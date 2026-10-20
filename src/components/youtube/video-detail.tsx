@@ -4,7 +4,7 @@ import { ArrowLeft, ExternalLink, FileText, Languages, Upload } from "lucide-rea
 import Link from "next/link";
 import { useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
-import { BarList, StatTile } from "@/components/sites/parts";
+import { BarList, StatTile } from "@/components/seo/ui/stat-parts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

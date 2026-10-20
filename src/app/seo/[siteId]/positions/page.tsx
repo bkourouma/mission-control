@@ -1,15 +1,57 @@
 import type { Metadata } from "next";
-import { LineChart } from "lucide-react";
-import { ComingSoon } from "@/components/seo/ui/coming-soon";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Link2Off } from "lucide-react";
+import { KeywordsSection } from "@/components/seo/positions/keywords-section";
+import { Notice } from "@/components/seo/positions/notice";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { buttonVariants } from "@/components/ui/button";
+import { prisma } from "@/lib/db";
+import { getKeywords } from "@/lib/seo-keywords";
+import type { KeywordsDto } from "@/lib/serp";
+import { sharedSerper } from "@/lib/serper";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Positions" };
+// Les relevés changent chaque semaine et les décisions à chaque clic : jamais de mise en cache de la page.
+export const dynamic = "force-dynamic";
 
-export default function SeoPositionsPage() {
+export default async function SeoPositionsPage({ params }: PageProps<"/seo/[siteId]/positions">) {
+  const { siteId } = await params;
+  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, name: true, domain: true, umamiWebsiteId: true, archivedAt: true } });
+  if (!site) notFound();
+
+  const header = <SectionHeader title="Positions" description={`Où ${site.domain} apparaît dans Google sur ses mots-clés objectifs, et qui occupe la 1re page à sa place.`} />;
+  const note = <p className="text-xs text-muted-foreground">Les positions sont relevées chaque semaine via Serper. Le relevé passera à DataForSEO dans un prochain chantier.</p>;
+
+  if (!site.umamiWebsiteId) {
+    return (
+      <div className="min-w-0 space-y-6 p-4 md:p-6">
+        {header}
+        {note}
+        <Notice icon={Link2Off} title="Reliez ce site à Umami pour suivre ses positions">
+          <p>Les mots-clés objectifs et leurs relevés sont rattachés au site Umami. Choisissez le site Umami correspondant dans les paramètres : les positions apparaîtront ici.</p>
+          <Link href={`/seo/${site.id}/parametres`} className={cn(buttonVariants({ variant: "default", size: "default" }))}>
+            Ouvrir les paramètres
+          </Link>
+        </Notice>
+      </div>
+    );
+  }
+
+  // Premier affichage lu en base, sans Umami ni appel réseau ; si la lecture échoue, le composant client réessaie par l'API.
+  let initial: KeywordsDto | null = null;
+  try {
+    initial = await getKeywords(site.umamiWebsiteId, site.domain, !!sharedSerper());
+  } catch (err) {
+    console.error("[positions]", (err as Error).message);
+  }
+
   return (
-    <div className="space-y-6 p-4 md:p-6">
-      <SectionHeader title="Positions" description="Où le site apparaît dans Google." />
-      <ComingSoon title="Les positions arrivent bientôt" description="Vous suivrez ici les positions du site sur Google, et celles de vos concurrents, mot-clé par mot-clé." icon={LineChart} />
+    <div className="min-w-0 space-y-6 p-4 md:p-6">
+      {header}
+      {note}
+      <KeywordsSection umamiId={site.umamiWebsiteId} initialData={initial} archived={site.archivedAt !== null} />
     </div>
   );
 }

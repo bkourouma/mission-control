@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCount, formatDelta, formatLongDate, formatPercent, formatPosition, formatShortDate, formatSignedNumber, formatSignedPercent } from "./format";
+import { formatCount, formatDelta, formatLongDate, formatPercent, formatPosition, pointsUnit, formatShortDate, formatSignedNumber, formatSignedPercent } from "./format";
 
 // Intl fr-FR utilise des espaces insécables (fines) : on normalise pour comparer.
 const n = (s: string) => s.replace(/[  ]/g, " ");
@@ -15,6 +15,9 @@ describe("formatCount", () => {
     expect(n(formatCount(12345, { compact: true }))).toBe("12,3 k");
     expect(n(formatCount(9999, { compact: true }))).toBe("9 999");
     expect(n(formatCount(2_500_000, { compact: true }))).toBe("2,5 M");
+    expect(n(formatCount(999_950, { compact: true }))).toBe("1 M");
+    expect(n(formatCount(999_949, { compact: true }))).toBe("999,9 k");
+    expect(n(formatCount(-999_950, { compact: true }))).toBe("−1 M");
     expect(n(formatCount(12345))).toBe("12 345");
   });
   it("gère les négatifs avec le vrai signe moins", () => expect(n(formatCount(-1234))).toBe("−1 234"));
@@ -92,5 +95,22 @@ describe("dates", () => {
   it("renvoie un tiret pour une date invalide", () => {
     expect(formatShortDate("nope")).toBe("—");
     expect(formatLongDate("")).toBe("—");
+  });
+});
+
+describe("pointsUnit", () => {
+  it("singulier de 0 à 1,9", () => {
+    expect(pointsUnit(0)).toBe(" pt");
+    expect(pointsUnit(1)).toBe(" pt");
+    expect(pointsUnit(-1.9)).toBe(" pt");
+    expect(pointsUnit(1.96)).toBe(" pts");
+  });
+  it("pluriel à partir de 2, quel que soit le signe", () => {
+    expect(pointsUnit(2)).toBe(" pts");
+    expect(pointsUnit(-4.2)).toBe(" pts");
+  });
+  it("valeur absente : singulier", () => {
+    expect(pointsUnit(null)).toBe(" pt");
+    expect(pointsUnit(NaN)).toBe(" pt");
   });
 });

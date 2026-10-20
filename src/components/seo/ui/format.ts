@@ -20,7 +20,8 @@ export function formatCount(value: number | null | undefined, opts: { compact?: 
   if (!ok(value)) return DASH;
   const abs = Math.abs(value);
   if (opts.compact && abs >= 10_000) {
-    const [div, suffix] = abs >= 1_000_000 ? [1_000_000, "M"] : [1_000, "k"];
+    // Le seuil tient compte de l'arrondi : 999 950 s'arrondit à « 1000 k », qui doit devenir « 1 M ».
+    const [div, suffix] = Math.round(abs / 100) / 10 >= 1000 ? [1_000_000, "M"] : [1_000, "k"];
     const scaled = Math.round((value / div) * 10) / 10;
     return `${fixMinus(nf(0, 1).format(scaled))}\u00a0${suffix}`;
   }
@@ -59,6 +60,15 @@ export function formatSignedPercent(fraction: number | null | undefined, digits 
   const pct = Number((fraction * 100).toFixed(digits));
   if (pct === 0) return `${nf(digits, digits).format(0)}\u00a0%`;
   return `${pct > 0 ? "+" : MINUS}${nf(digits, digits).format(Math.abs(pct))}\u00a0%`;
+}
+
+/**
+ * Unité des points de visibilité, accordée en français : « pt » de 0 à 1,9 (valeur arrondie à 1 décimale, comme affichée),
+ * « pts » à partir de 2. Avec l'espace initial attendu par `formatDelta` : pointsUnit(4.2) → « pts ».
+ */
+export function pointsUnit(value: number | null | undefined): string {
+  const abs = typeof value === "number" && Number.isFinite(value) ? Math.round(Math.abs(value) * 10) / 10 : 0;
+  return abs >= 2 ? " pts" : " pt";
 }
 
 /** Variation absolue avec unité facultative : formatDelta(−1.2, " pt") → « −1,2 pt ». */

@@ -3,13 +3,13 @@ import { activeItemId, navItems, switchSitePath } from "./nav-items";
 
 describe("navItems", () => {
   it("hors site : Projets et Nouveau site", () => {
-    expect(navItems(null).map((i) => i.id)).toEqual(["projets", "nouveau"]);
+    expect(navItems(null).map((i) => i.id)).toEqual(["projets", "dossiers", "nouveau"]);
   });
 
   it("dans un site : retour aux projets, pages du site, puis entrées « Bientôt » sans lien", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
-      "projets", "vue-ensemble", "search-console", "trafic", "positions", "agent", "parametres",
+      "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "agent", "parametres",
       "audit", "mots-cles", "concurrents", "rapports",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
@@ -35,6 +35,15 @@ describe("activeItemId", () => {
   });
   it("Projets n'est jamais actif dans un site", () => {
     expect(activeItemId(items, "/seo/abc")).not.toBe("projets");
+  });
+  it("Dossiers : /seo/dossiers active l'entrée dossiers, jamais Projets", () => {
+    expect(activeItemId(items, "/seo/dossiers")).toBe("dossiers");
+    expect(activeItemId(items, "/seo/dossiers/")).toBe("dossiers");
+    expect(activeItemId(navItems(null), "/seo/dossiers")).toBe("dossiers");
+    expect(navItems(null).find((i) => i.id === "dossiers")).toMatchObject({ href: "/seo/dossiers", section: "global", label: "Dossiers" });
+  });
+  it("Dossiers vient juste après Projets", () => {
+    expect(navItems("abc").slice(0, 2).map((i) => i.id)).toEqual(["projets", "dossiers"]);
   });
   it("hors site : chemins exacts", () => {
     const out = navItems(null);

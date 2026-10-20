@@ -1,16 +1,18 @@
 "use client";
 
 import {
-  Bot, FileText, FolderKanban, Gauge, LayoutDashboard, LineChart, Plus, Search, Settings, ShieldCheck, Swords, Tags, TrendingUp,
+  Bot, FileText, FolderKanban, Folders, Gauge, LayoutDashboard, LineChart, Plus, Search, Settings, ShieldCheck, Swords, Tags, TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { activeItemId, navItems, type NavItem } from "./nav-items";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<string, LucideIcon> = {
   projets: FolderKanban,
+  dossiers: Folders,
   nouveau: Plus,
   "vue-ensemble": LayoutDashboard,
   "search-console": Search,
@@ -36,13 +38,20 @@ export function SeoNav({ variant }: { variant: "side" | "tabs" }) {
   const siteId = typeof params.siteId === "string" ? params.siteId : null;
   const items = navItems(siteId);
   const active = activeItemId(items, pathname);
+  const tabsRef = useRef<HTMLUListElement>(null);
+
+  // Téléphone : l'onglet actif est ramené dans la rangée défilante, sans faire défiler la page.
+  useEffect(() => {
+    if (variant !== "tabs") return;
+    tabsRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [variant, active]);
 
   if (variant === "tabs") {
     return (
       <nav aria-label="Navigation SEO (onglets)" className="sticky top-0 z-20 border-b border-sidebar-border bg-sidebar/95 backdrop-blur md:hidden">
-        <ul className="flex gap-1 overflow-x-auto px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <ul ref={tabsRef} className="relative flex gap-1 overflow-x-auto px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {items.map((item) => (
-            <li key={item.id} className="shrink-0">
+            <li key={item.id} className="shrink-0 scroll-mx-3">
               <NavEntry item={item} active={active === item.id} compact />
             </li>
           ))}
@@ -81,12 +90,12 @@ function NavEntry({ item, active, compact = false }: { item: NavItem; active: bo
     compact ? "min-h-10 py-2" : "py-2",
   );
   if (item.disabled || !item.href) {
-    // Pas un lien : jamais focalisable, annoncé comme indisponible.
+    // Pas un lien réel : sans href, donc jamais focalisable ; annoncé comme lien indisponible.
     return (
-      <span aria-disabled="true" className={cn(base, "cursor-not-allowed text-muted-foreground/60")}>
+      <span role="link" aria-disabled="true" className={cn(base, "cursor-not-allowed text-muted-foreground/60")}>
         <Icon className="size-4 shrink-0" />
         <span className={cn(!compact && "flex-1")}>{item.label}</span>
-        <span className={SOON_BADGE}>Bientôt</span>
+        <span className={SOON_BADGE}>Bientôt<span className="sr-only"> disponible</span></span>
       </span>
     );
   }

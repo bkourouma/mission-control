@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignPrevious, areaPath, linePath, nearestIndex, niceScale, niceStep, seriesExtent, tickCountForWidth, tickIndices } from "./chart-math";
+import { allIntegers, alignPrevious, areaPath, linePath, nearestIndex, niceScale, niceStep, seriesExtent, tickCountForWidth, tickIndices } from "./chart-math";
 
 describe("niceStep", () => {
   it("choisit 1, 2, 5 fois une puissance de 10", () => {
@@ -36,6 +36,16 @@ describe("niceScale", () => {
     expect(flat.max).toBeGreaterThan(5);
     expect(niceScale(0, 0).ticks.length).toBeGreaterThan(1);
   });
+  it("graduations entières pour des comptes (integer)", () => {
+    const s = niceScale(0, 2, 4, { integer: true });
+    expect(s.step).toBe(1);
+    expect(s.ticks).toEqual([0, 1, 2]);
+    expect(niceScale(0, 1, 4, { includeZero: true, integer: true }).ticks).toEqual([0, 1]);
+    expect(niceScale(0, 0, 4, { integer: true }).ticks.every(Number.isInteger)).toBe(true);
+    // sans l'option, le pas reste fractionnaire
+    expect(niceScale(0, 2).step).toBe(0.5);
+  });
+  it("garde les pas ronds habituels avec integer au-delà de 4", () => expect(niceScale(0, 87, 4, { integer: true }).step).toBe(niceScale(0, 87).step));
   it("évite les artefacts flottants", () => expect(niceScale(0, 0.3).ticks).toContain(0.3));
   it("accepte des bornes inversées ou invalides", () => {
     expect(niceScale(10, 0).max).toBeGreaterThanOrEqual(10);
@@ -115,5 +125,14 @@ describe("seriesExtent", () => {
   it("renvoie null sans valeur", () => {
     expect(seriesExtent([])).toBeNull();
     expect(seriesExtent([[null, NaN]])).toBeNull();
+  });
+});
+
+describe("allIntegers", () => {
+  it("reconnaît une série de comptes", () => {
+    expect(allIntegers([0, 1, null, 3])).toBe(true);
+    expect(allIntegers([0, 0.5])).toBe(false);
+    expect(allIntegers([])).toBe(false);
+    expect(allIntegers([null, NaN])).toBe(false);
   });
 });

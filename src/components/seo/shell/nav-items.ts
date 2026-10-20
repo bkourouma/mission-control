@@ -19,14 +19,16 @@ export const SEO_ROOT = "/seo";
 /** Entrées à afficher : hors site (siteId nul) ou dans un site. */
 export function navItems(siteId: string | null): NavItem[] {
   const projets: NavItem = { id: "projets", label: "Projets", href: SEO_ROOT, section: "global", disabled: false };
+  const dossiers: NavItem = { id: "dossiers", label: "Dossiers", href: `${SEO_ROOT}/dossiers`, section: "global", disabled: false };
   if (!siteId) {
-    return [projets, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
+    return [projets, dossiers, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
   }
   const base = `${SEO_ROOT}/${encodeURIComponent(siteId)}`;
   const site = (id: string, label: string, suffix: string): NavItem => ({ id, label, href: `${base}${suffix}`, section: "site", disabled: false });
   const soon = (id: string, label: string): NavItem => ({ id, label, href: null, section: "soon", disabled: true });
   return [
     projets,
+    dossiers,
     site("vue-ensemble", "Vue d'ensemble", ""),
     site("search-console", "Search Console", "/search-console"),
     site("trafic", "Trafic organique", "/trafic"),
@@ -44,7 +46,7 @@ const normalise = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
 
 /**
  * Identifiant de l'entrée active pour un chemin, ou null.
- * - « Projets » et « Nouveau site » : chemin exact.
+ * - « Projets » et « Nouveau site » : chemin exact ; « Dossiers » : préfixe (« /seo/dossiers » n'active jamais « Projets »).
  * - « Vue d'ensemble » : chemin exact, ou sous-chemin qu'aucune entrée plus précise ne revendique.
  * - Les autres : préfixe (le chemin lui-même ou un sous-chemin).
  */

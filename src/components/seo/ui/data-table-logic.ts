@@ -104,7 +104,7 @@ export function paginate(total: number, page: number, pageSize: number): PageInf
 // ── Export CSV ───────────────────────────────────────────────
 
 /** Marque d'ordre des octets UTF-8 : sans elle, Excel lit mal les accents. Ajoutée par `csvBlob`, pas par `toCsv`. */
-export const CSV_BOM = "﻿";
+export const CSV_BOM = "\uFEFF";
 const CSV_SEPARATOR = ";";
 const CSV_EOL = "\r\n";
 

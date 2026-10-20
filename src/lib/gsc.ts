@@ -242,6 +242,64 @@ export async function seoSearchData(client: GscClient, domain: string, range: Se
 }
 
 // ─────────────────────────────────────────────────────────────
+// Lecture paginée pour l'import quotidien (module SEO)
+// ─────────────────────────────────────────────────────────────
+
+/** Maximum de lignes par réponse de l'API searchAnalytics. */
+export const GSC_PAGE_SIZE = 25_000;
+/** Garde-fou : jamais plus de pages que cela pour une seule lecture (5 millions de lignes). */
+const MAX_PAGES = 200;
+
+export interface GscAnalyticsRow {
+  keys: string[];
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+export interface GscAnalyticsQuery {
+  /** AAAA-MM-JJ, jour Search Console (fuseau du Pacifique). */
+  startDate: string;
+  endDate: string;
+  dimensions: string[];
+  /** Taille d'une page (25 000 par défaut, le maximum de l'API) ; paramétrable pour les tests. */
+  pageSize?: number;
+  /** Type de recherche ; l'API prend « web » quand il est absent. */
+  searchType?: string;
+  /** « final » pour ne lire que des données définitives ; absent = comportement par défaut de l'API. */
+  dataState?: "final" | "all";
+  /** Appelé avant CHAQUE requête (pause de politesse pour les quotas). */
+  beforeRequest?: () => Promise<void>;
+  /** Plafond de pages (défaut 200) ; paramétrable pour les tests. */
+  maxPages?: number;
+}
+
+/** Lit toutes les lignes d'une requête searchAnalytics, page après page (startRow += taille) tant qu'une page est pleine. */
+export async function searchAnalyticsPaged(client: GscClient, property: string, query: GscAnalyticsQuery): Promise<GscAnalyticsRow[]> {
+  const pageSize = Math.max(1, Math.floor(query.pageSize ?? GSC_PAGE_SIZE));
+  const out: GscAnalyticsRow[] = [];
+  const maxPages = Math.max(1, Math.floor(query.maxPages ?? MAX_PAGES));
+  for (let page = 0; page < maxPages; page++) {
+    await query.beforeRequest?.();
+    const body: Record<string, unknown> = {
+      startDate: query.startDate,
+      endDate: query.endDate,
+      dimensions: query.dimensions,
+      rowLimit: pageSize,
+      startRow: page * pageSize,
+    };
+    if (query.searchType) body.type = query.searchType;
+    if (query.dataState) body.dataState = query.dataState;
+    const rows = await analytics(client, property, body);
+    for (const r of rows) out.push({ keys: r.keys ?? [], ...totalsOf(r) });
+    if (rows.length < pageSize) return out;
+  }
+  // Plafond atteint avec une dernière page encore pleine : mieux vaut échouer que livrer des données tronquées.
+  throw new HttpError(502, `Search Console renvoie plus de lignes que la limite de lecture (${maxPages} pages de ${pageSize} lignes) : réduisez la plage de dates demandée.`);
+}
+
+// ─────────────────────────────────────────────────────────────
 // Point d'entrée des routes
 // ─────────────────────────────────────────────────────────────
 

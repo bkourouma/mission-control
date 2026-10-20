@@ -35,7 +35,7 @@ export interface GscCredentials {
 export function parseCredentials(raw: string | undefined): GscCredentials | null {
   const text = raw?.trim();
   if (!text) return null;
-  const unreadable = new HttpError(500, "GSC_CREDENTIALS est illisible : colle la clé JSON du compte de service Google (ou son encodage base64).");
+  const unreadable = new HttpError(500, "GSC_CREDENTIALS est illisible : collez la clé JSON du compte de service Google (ou son encodage base64).");
   let json: { client_email?: unknown; private_key?: unknown };
   try {
     json = JSON.parse(text.startsWith("{") ? text : Buffer.from(text, "base64").toString("utf8"));
@@ -57,15 +57,15 @@ export function explainGoogleError(err: unknown, serviceAccount: string): string
   const text = `${e?.message ?? ""} ${typeof data === "string" ? data : ""}`;
 
   if (/invalid_grant|invalid_client|invalid jwt|unauthorized_client|error:0[0-9a-f]+:|asn1|pem/i.test(text) || status === 401) {
-    return "Google a refusé la clé du compte de service (clé supprimée, illisible, ou horloge du serveur décalée). Crée une nouvelle clé JSON et mets-la dans GSC_CREDENTIALS.";
+    return "Google a refusé la clé du compte de service (clé supprimée, illisible, ou horloge du serveur décalée). Créez une nouvelle clé JSON et mettez-la dans GSC_CREDENTIALS.";
   }
   if (status === 403 && /accessnotconfigured|service_disabled|has not been used|is disabled/i.test(reason)) {
     return "L'API « Google Search Console » n'est pas activée dans le projet Google Cloud du compte de service : APIs et services → Bibliothèque → Google Search Console API → Activer.";
   }
   if (status === 403) {
-    return `Google refuse l'accès à cette propriété : dans Search Console, Paramètres → Utilisateurs et autorisations, ajoute ${serviceAccount} (accès « Restreint » suffit).`;
+    return `Google refuse l'accès à cette propriété : dans Search Console, Paramètres → Utilisateurs et autorisations, ajoutez ${serviceAccount} (accès « Restreint » suffit).`;
   }
-  if (status === 429 || /quota|rate ?limit/i.test(reason)) return "Google limite le nombre de requêtes : réessaie dans une minute.";
+  if (status === 429 || /quota|rate ?limit/i.test(reason)) return "Google limite le nombre de requêtes : réessayez dans une minute.";
   if (!Number.isFinite(status) && /enotfound|etimedout|econnrefused|econnreset|network|timeout|socket/i.test(`${e?.code ?? ""} ${text}`)) {
     return "Google est injoignable depuis le serveur (réseau coupé ou délai dépassé).";
   }

@@ -53,10 +53,10 @@ export function explainGa4Error(err: unknown, serviceAccount: string): string {
     return "L'API « Google Analytics Data API » n'est pas activée dans le projet Google Cloud du compte de service : APIs et services → Bibliothèque → Google Analytics Data API → Activer.";
   }
   if (status === 403) {
-    return `Google refuse l'accès à cette propriété GA4 : dans Google Analytics, Admin → Gestion des accès à la propriété, ajoute ${serviceAccount} avec le rôle « Lecteur ».`;
+    return `Google refuse l'accès à cette propriété GA4 : dans Google Analytics, Admin → Gestion des accès à la propriété, ajoutez ${serviceAccount} avec le rôle « Lecteur ».`;
   }
   if (status === 400 || status === 404) {
-    return `GA4 n'a pas accepté la demande (HTTP ${status}) : vérifie l'identifiant de propriété GA4 du site (numérique, sans « G- »).`;
+    return `GA4 n'a pas accepté la demande (HTTP ${status}) : vérifiez l'identifiant de propriété GA4 du site (numérique, sans « G- »).`;
   }
   return explainGoogleError(err, serviceAccount);
 }

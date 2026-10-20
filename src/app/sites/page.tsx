@@ -1,10 +1,6 @@
-import type { Metadata } from "next";
-import { SitesOverview } from "@/components/sites/sites-overview";
-import { parseRange } from "@/lib/analytics";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Sites" };
-
-export default async function SitesPage(props: PageProps<"/sites">) {
-  const range = parseRange((await props.searchParams).range);
-  return <SitesOverview range={range} />;
+/** L'ancien module « Sites » est devenu « SEO ». */
+export default function SitesPage() {
+  redirect("/seo");
 }

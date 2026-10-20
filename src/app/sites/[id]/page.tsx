@@ -1,10 +1,17 @@
-import type { Metadata } from "next";
-import { SiteDetail } from "@/components/sites/site-detail";
-import { parseRange } from "@/lib/analytics";
+import { redirect } from "next/navigation";
+import { prisma } from "@/lib/db";
 
-export const metadata: Metadata = { title: "Statistiques du site" };
-
+/** Ancien lien /sites/<id Umami> (ex. depuis une exécution Claude) : renvoie vers le projet SEO correspondant. */
 export default async function SitePage(props: PageProps<"/sites/[id]">) {
-  const [{ id }, search] = await Promise.all([props.params, props.searchParams]);
-  return <SiteDetail id={id} range={parseRange(search.range)} />;
+  const { id } = await props.params;
+  const site = await prisma.site.findUnique({ where: { umamiWebsiteId: safeDecode(id) }, select: { id: true } });
+  redirect(site ? `/seo/${encodeURIComponent(site.id)}` : "/seo");
+}
+
+function safeDecode(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
 }

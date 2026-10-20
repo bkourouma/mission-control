@@ -1,6 +1,6 @@
 # Statistiques de visites (Umami) et mots-clés Google (Search Console)
 
-La page **Sites** du dashboard affiche le trafic de tes sites marketing : visiteurs, pages vues, évolution, pages les plus vues, origines (Google, LinkedIn, accès direct…), pays, appareils, navigateurs, et les visiteurs présents en ce moment. Les chiffres viennent d'**[Umami](https://umami.is)**, un outil libre que tu héberges toi-même sur le VPS : sans cookie, sans bandeau de consentement, et tes données restent chez toi.
+L'onglet **Trafic organique** du module **SEO** du dashboard (il a remplacé l'ancienne page « Sites ») affiche le trafic de tes sites marketing : visiteurs, pages vues, évolution, pages les plus vues, origines (Google, LinkedIn, accès direct…), pays, appareils, navigateurs, et les visiteurs présents en ce moment. Les chiffres viennent d'**[Umami](https://umami.is)**, un outil libre que tu héberges toi-même sur le VPS : sans cookie, sans bandeau de consentement, et tes données restent chez toi.
 
 Sous ces chiffres, la section **Recherche Google** montre les mots-clés qui amènent des visiteurs et ta position dans Google, grâce à l'API **Google Search Console** → [section 8](#8-mots-clés-et-positions-google-search-console).
 
@@ -10,7 +10,7 @@ Sous ces chiffres, la section **Recherche Google** montre les mots-clés qui am�
   │ <Script src=…/script.js│ ────────▶ │ nginx ─▶ Umami (3300) ─▶ PostgreSQL        │
   │   data-website-id=…>  │  (visites)  │              ▲                            │
   └──────────────────────┘            │              │ http://umami:3000 (interne) │
-                                       │      Mission Control (page « Sites »)      │
+                                       │      Mission Control (module SEO)          │
                                        └──────────────────────────────────────────┘
 ```
 
@@ -72,7 +72,7 @@ Adresse choisie : **`analytics.allianceconsultants.net`**, enregistrement DNS `A
    ```
 
    `data-domains` limite le comptage au vrai domaine : tes tests en local et les aperçus de déploiement ne gonflent pas les chiffres.
-3. Redéploie le site, ouvre-le, puis regarde la page **Sites** du dashboard : ta visite apparaît en « en ce moment » en quelques secondes.
+3. Redéploie le site, ouvre-le, puis regarde l'onglet **Trafic organique** du module SEO : ta visite apparaît en « en ce moment » en quelques secondes.
 
 Un site par domaine (ou par projet) : chacun a sa carte dans le dashboard.
 
@@ -113,7 +113,7 @@ Les périodes sont alignées sur des **jours entiers** (« 7 jours » = les 6 jo
 
 ## 6. Si quelque chose ne va pas
 
-| Message sur la page « Sites » | Cause probable |
+| Message sur l'onglet Trafic organique | Cause probable |
 |---|---|
 | « Umami n'est pas encore relié au dashboard » | `UMAMI_URL`, `UMAMI_USERNAME` ou `UMAMI_PASSWORD` manque dans `.env` (puis redémarrer le dashboard). |
 | « Umami est injoignable » | Le conteneur est arrêté (`docker ps`, `docker logs umami`) ou `UMAMI_URL` est fausse. |

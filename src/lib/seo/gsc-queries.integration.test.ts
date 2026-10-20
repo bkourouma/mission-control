@@ -13,6 +13,7 @@ import { resolvePeriod } from "@/lib/seo/period";
 let dir: string;
 let db: typeof import("@/lib/db");
 let q: typeof import("@/lib/seo/gsc-queries");
+let agg: typeof import("@/lib/seo/gsc-aggregates");
 
 const TODAY = "2026-10-12";
 const period = (compare = true) => resolvePeriod({ key: "7d", compare, today: TODAY });
@@ -24,6 +25,7 @@ beforeAll(async () => {
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
   db = await import("@/lib/db");
   q = await import("@/lib/seo/gsc-queries");
+  agg = await import("@/lib/seo/gsc-aggregates");
 }, 60_000);
 
 afterAll(async () => {
@@ -204,7 +206,7 @@ describe("tableaux par dimension (GscRow)", () => {
     const r = await q.getGscDimension("nop", period(), "query");
     expect(r.rows).toHaveLength(1);
     expect(r.rows[0]).toMatchObject({ previous: null, clicksChange: null, positionDiff: null });
-    expect(await q.getGscMovers("nop", period(), "query")).toEqual({ dimension: "query", gains: [], losses: [] });
+    expect(await q.getGscMovers("nop", period(), "query")).toEqual({ dimension: "query", gains: [], losses: [], scopeRestricted: false });
   });
 
   it("clé sans impression sur la période courante : exclue du tableau et du total", async () => {
@@ -294,7 +296,7 @@ describe("movers", () => {
   });
 
   it("sans comparaison : vides", async () => {
-    expect(await q.getGscMovers("mv", period(false), "query")).toEqual({ dimension: "query", gains: [], losses: [] });
+    expect(await q.getGscMovers("mv", period(false), "query")).toEqual({ dimension: "query", gains: [], losses: [], scopeRestricted: false });
   });
 });
 
@@ -312,19 +314,20 @@ describe("état de la collecte", () => {
     });
     // une collecte GA4 plus récente ne doit pas compter
     await db.prisma.seoSyncRun.create({ data: { siteId: "sy1", source: "GA4", kind: "DAILY", status: "FAILED", startedAt: new Date("2026-10-12T00:00:00Z") } });
-    let s = await q.getGscSyncState("sy1");
+    const now = new Date("2026-10-11T08:10:00Z");
+    let s = await q.getGscSyncState("sy1", now);
     expect(s).toMatchObject({ running: false, backfillDone: true });
     expect(s.latest).toMatchObject({ kind: "BACKFILL", status: "SUCCESS", rowCount: 120, rangeFrom: "2025-06-01", finishedAt: "2026-10-10T08:05:00.000Z", startedAt: "2026-10-10T08:00:00.000Z" });
     expect(s.lastSuccess?.id).toBe(s.latest?.id);
 
     await db.prisma.seoSyncRun.create({ data: { ...base, kind: "DAILY", status: "RETRYING", attempts: 2, error: "Quota dépassé", startedAt: new Date("2026-10-11T08:00:00Z") } });
-    s = await q.getGscSyncState("sy1");
+    s = await q.getGscSyncState("sy1", now);
     expect(s.running).toBe(true);
     expect(s.latest).toMatchObject({ status: "RETRYING", attempts: 2, error: "Quota dépassé", finishedAt: null });
     expect(s.lastSuccess?.kind).toBe("BACKFILL");
 
     await db.prisma.seoSyncRun.updateMany({ where: { siteId: "sy1", status: "RETRYING" }, data: { status: "FAILED", attempts: 3 } });
-    s = await q.getGscSyncState("sy1");
+    s = await q.getGscSyncState("sy1", now);
     expect(s).toMatchObject({ running: false, backfillDone: true });
     expect(s.latest?.status).toBe("FAILED");
   });
@@ -336,5 +339,319 @@ describe("état de la collecte", () => {
     const s = await q.getGscSyncState("sy2");
     expect(s).toMatchObject({ backfillDone: false, running: true });
     expect(s.lastSuccess?.kind).toBe("DAILY");
+  });
+});
+
+// ── Agrégats par jour ou repli sur GscRow : mêmes résultats ──────────────────
+
+/** Arrondit tous les nombres à 9 décimales : la somme des produits par jour ne s'additionne pas dans le même ordre que celle des lignes. */
+function round9<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value, (_k, v) => (typeof v === "number" ? Math.round(v * 1e9) / 1e9 : v)));
+}
+
+describe("agrégats par jour : mêmes résultats que le repli sur GscRow", () => {
+  // Clés volontairement piégeuses : ordre binaire (majuscules avant minuscules, accents après), égalités de clics et d'impressions.
+  const QUERIES = ["alpha", "Alpha", "beta", "Zèbre", "zebre", "été", "Eté", "gamma", "delta", "x", "y", "z"];
+  const PAGES = ["https://eq.com/a", "https://eq.com/B", "https://eq.com/é", "https://eq.com/c?x=1"];
+  const COUNTRIES = ["civ", "fra", "sen"];
+  const DEVICES = ["DESKTOP", "MOBILE", "TABLET"];
+  const DAYS = ["2026-09-29", "2026-10-01", "2026-10-03", "2026-10-05", "2026-10-06", "2026-10-08", "2026-10-10", "2026-10-12"];
+
+  beforeAll(async () => {
+    await makeSite("eq");
+    const rows: RowInput[] = [];
+    let n = 0;
+    for (const date of DAYS) {
+      for (let qi = 0; qi < QUERIES.length; qi++) {
+        for (let k = 0; k < 2; k++) {
+          n++;
+          rows.push({
+            date,
+            query: QUERIES[qi],
+            page: PAGES[(qi + k + n) % PAGES.length],
+            country: COUNTRIES[(qi + k) % COUNTRIES.length],
+            device: DEVICES[(qi * 2 + k) % DEVICES.length],
+            clicks: (qi * 3 + k * 5 + n) % 4, // beaucoup d'égalités (0 à 3)
+            impressions: qi === 11 ? 0 : 10 + ((qi * 7 + n) % 5) * 10,
+            position: 1 + ((qi * 13 + n * 7) % 300) / 10,
+          });
+        }
+      }
+    }
+    // Clé uniquement dans la période précédente, clé uniquement dans la courante.
+    rows.push({ date: "2026-10-02", query: "seulement-avant", page: "https://eq.com/avant", clicks: 9, impressions: 30, position: 3 });
+    rows.push({ date: "2026-10-09", query: "seulement-apres", page: "https://eq.com/apres", clicks: 9, impressions: 30, position: 3 });
+    // Unicité (date, requête, page, pays, appareil) : on ne garde que la première occurrence.
+    const seen = new Set<string>();
+    const unique = rows.filter((r) => {
+      const key = [r.date, r.query, r.page, r.country, r.device].join("|");
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    await addRows("eq", unique);
+    await addDays("eq", DAYS.flatMap((date) => DEVICES.map((device, i) => ({ date, device, clicks: 10 + i, impressions: 100 + i, position: 2 + i }))));
+  });
+
+  /** Toutes les lectures publiques sur le jeu, pour plusieurs périodes, comparaisons et limites. */
+  async function snapshot() {
+    const out: Record<string, unknown> = {};
+    for (const compare of [true, false]) {
+      const p = period(compare);
+      for (const dim of ["query", "page", "country", "device"] as const) {
+        for (const limit of [undefined, 1, 3, 5]) out[`dim ${dim} ${compare} ${limit}`] = await q.getGscDimension("eq", p, dim, { limit });
+      }
+      for (const dim of ["query", "page"] as const) {
+        for (const limit of [undefined, 1, 2]) out[`movers ${dim} ${compare} ${limit}`] = await q.getGscMovers("eq", p, dim, { limit });
+      }
+      out[`overview ${compare}`] = await q.getGscOverview("eq", p);
+      out[`ctr ${compare}`] = await q.getGscCtrByPosition("eq", p);
+    }
+    out["dim query 28d"] = await q.getGscDimension("eq", resolvePeriod({ key: "28d", compare: true, today: TODAY }), "query");
+    return round9(out);
+  }
+
+  let viaRows: Record<string, unknown>;
+
+  it("repli : sans agrégat, les lectures viennent de GscRow", async () => {
+    viaRows = await snapshot();
+    const query = viaRows["dim query true undefined"] as { rows: Array<{ key: string; clicks: number }>; total: number };
+    expect(query.total).toBeGreaterThan(8);
+    expect(query.rows.length).toBe(query.total);
+    // égalités de clics bien présentes dans le jeu
+    const clicks = query.rows.map((r) => r.clicks);
+    expect(new Set(clicks).size).toBeLessThan(clicks.length);
+    // les clés piégeuses sont là
+    const keys = query.rows.map((r) => r.key);
+    expect(keys.includes("Zèbre") && keys.includes("zebre")).toBe(true);
+    // comparaison : au moins une clé avec et une sans période précédente
+    const withPrev = (viaRows["dim query true undefined"] as { rows: Array<{ previous: unknown }> }).rows.map((r) => r.previous !== null);
+    expect(withPrev.includes(true) && withPrev.includes(false)).toBe(true);
+  });
+
+  it("les agrégats reconstruits donnent exactement les mêmes résultats", async () => {
+    await agg.rebuildGscAggregates("eq");
+    expect(await snapshot()).toEqual(viaRows);
+  });
+
+  it("avec des index couvrants par clé sur de longues périodes : mêmes résultats", async () => {
+    const wide = resolvePeriod({ key: "12m", compare: true, today: TODAY });
+    const read = async () =>
+      round9([await q.getGscDimension("eq", wide, "query"), await q.getGscDimension("eq", wide, "page"), await q.getGscMovers("eq", wide, "query"), await q.getGscMovers("eq", wide, "page")]);
+    const sans = await read();
+    await db.prisma.$executeRawUnsafe(`CREATE INDEX "t_cov_q" ON "GscQueryDay" ("siteId", "query", "date", "clicks", "impressions", "positionSum")`);
+    await db.prisma.$executeRawUnsafe(`CREATE INDEX "t_cov_p" ON "GscPageDay" ("siteId", "page", "date", "clicks", "impressions", "positionSum")`);
+    expect(await read()).toEqual(sans);
+    await db.prisma.$executeRawUnsafe(`DROP INDEX "t_cov_q"`);
+    await db.prisma.$executeRawUnsafe(`DROP INDEX "t_cov_p"`);
+  });
+
+  it("requête, page, pays et mouvements ne lisent plus GscRow dès que les agrégats existent", async () => {
+    await db.prisma.gscRow.deleteMany({ where: { siteId: "eq" } });
+    const after = await snapshot();
+    for (const key of Object.keys(viaRows)) {
+      // appareil et vue d'ensemble (GscDay) ne passent pas par les agrégats ; le CTR par position lit encore GscRow
+      if (key.startsWith("ctr") || key.startsWith("dim device") || key.startsWith("overview")) continue;
+      expect(after[key], key).toEqual(viaRows[key]);
+    }
+    expect(after["ctr true"]).toEqual([]);
+  });
+});
+
+// ── Portée du site ───────────────────────────────────────────
+
+describe("portée du site (SUBFOLDER et URL)", () => {
+  async function makeScoped(id: string, scope: "SUBFOLDER" | "URL" | "SUBDOMAIN", scopeValue: string) {
+    await db.prisma.site.create({ data: { id, name: id, domain: "sc.com", scope, scopeValue } });
+  }
+
+  beforeAll(async () => {
+    // Dossier « sc.com/blog » : /blog, /blog/a, www + paramètres sont dedans ; /blogger/x et /other sont dehors.
+    await makeScoped("sc", "SUBFOLDER", "sc.com/blog");
+    await addRows("sc", [
+      { date: "2026-10-07", query: "alpha", page: "https://sc.com/blog/a", country: "civ", device: "MOBILE", clicks: 10, impressions: 100, position: 2 },
+      { date: "2026-10-08", query: "alpha", page: "https://sc.com/blog", country: "fra", device: "DESKTOP", clicks: 5, impressions: 100, position: 4 },
+      { date: "2026-10-08", query: "beta", page: "https://www.sc.com/blog/b?x=1", country: "civ", device: "MOBILE", clicks: 7, impressions: 70, position: 6 },
+      { date: "2026-10-09", query: "gamma", page: "https://sc.com/blogger/x", country: "civ", device: "MOBILE", clicks: 100, impressions: 1000, position: 1 },
+      { date: "2026-10-09", query: "delta", page: "https://sc.com/other", country: "civ", device: "DESKTOP", clicks: 50, impressions: 500, position: 1 },
+      { date: "2026-10-01", query: "alpha", page: "https://sc.com/blog/a", country: "civ", device: "MOBILE", clicks: 4, impressions: 80, position: 5 },
+      { date: "2026-10-02", query: "zeta", page: "https://sc.com/blog/z", country: "civ", device: "DESKTOP", clicks: 3, impressions: 30, position: 9 },
+      { date: "2026-10-02", query: "gamma", page: "https://sc.com/blogger/x", country: "civ", device: "MOBILE", clicks: 9, impressions: 90, position: 2 },
+    ]);
+    // GscDay (propriété entière, requêtes anonymisées comprises) : bien plus gros ; il ne doit PAS servir à un site à portée restreinte.
+    await addDays("sc", [
+      { date: "2026-10-07", clicks: 500, impressions: 5000, position: 3 },
+      { date: "2026-10-01", clicks: 400, impressions: 4000, position: 3 },
+      { date: "2026-10-07", device: "MOBILE", clicks: 999, impressions: 999, position: 1 },
+    ]);
+
+    // URL « https://su.com/blog/a » : cette page seule (avec ou sans barre finale), pas les pages en dessous.
+    await makeScoped("su", "URL", "https://su.com/blog/a");
+    await addRows("su", [
+      { date: "2026-10-07", query: "q1", page: "https://su.com/blog/a", country: "civ", device: "MOBILE", clicks: 3, impressions: 30, position: 2 },
+      { date: "2026-10-08", query: "q2", page: "https://su.com/blog/a/", country: "fra", device: "DESKTOP", clicks: 2, impressions: 20, position: 4 },
+      { date: "2026-10-08", query: "q3", page: "https://su.com/blog/ab", country: "civ", device: "MOBILE", clicks: 90, impressions: 900, position: 1 },
+      { date: "2026-10-08", query: "q4", page: "https://su.com/blog/a/sub", country: "civ", device: "MOBILE", clicks: 80, impressions: 800, position: 1 },
+    ]);
+    await addDays("su", [{ date: "2026-10-07", clicks: 1000, impressions: 10000, position: 1 }]);
+
+    // Site SUBDOMAIN : aucun filtre.
+    await makeScoped("sd", "SUBDOMAIN", "blog.sc.com");
+    await addRows("sd", [
+      { date: "2026-10-07", query: "m", page: "https://blog.sc.com/x", clicks: 4, impressions: 40, position: 2 },
+      { date: "2026-10-07", query: "n", page: "https://autre.sc.com/y", clicks: 6, impressions: 60, position: 2 },
+    ]);
+  });
+
+  /** Vérifications communes (mêmes attentes avec GscRow seul puis avec les agrégats). */
+  async function checkSubfolder() {
+    const p = period();
+    const query = await q.getGscDimension("sc", p, "query");
+    expect(query.scopeRestricted).toBe(true);
+    expect(query.rows.map((r) => [r.key, r.clicks, r.impressions])).toEqual([["alpha", 15, 200], ["beta", 7, 70]]);
+    expect(query.total).toBe(2);
+    expect(query.rows[0].position).toBeCloseTo(3); // (2 x 100 + 4 x 100) / 200
+    expect(query.rows[0].previous).toMatchObject({ clicks: 4, impressions: 80, position: 5 });
+    expect(query.rows[1].previous).toBeNull();
+
+    const pages = await q.getGscDimension("sc", p, "page");
+    expect(pages.rows.map((r) => [r.key, r.clicks])).toEqual([["https://sc.com/blog/a", 10], ["https://www.sc.com/blog/b?x=1", 7], ["https://sc.com/blog", 5]]);
+    expect(pages.rows[0].previous).toMatchObject({ clicks: 4 });
+    expect(pages.scopeRestricted).toBe(true);
+
+    const countries = await q.getGscDimension("sc", p, "country");
+    expect(countries.rows.map((r) => [r.key, r.clicks, r.impressions])).toEqual([["civ", 17, 170], ["fra", 5, 100]]);
+    expect(countries.rows[0].previous).toMatchObject({ clicks: 7, impressions: 110 });
+
+    // appareil : GscRow filtrée (GscDay est ignoré, sa ligne MOBILE à 999 clics ne compte pas)
+    const devices = await q.getGscDimension("sc", p, "device");
+    expect(devices.rows.map((r) => [r.key, r.clicks])).toEqual([["MOBILE", 17], ["DESKTOP", 5]]);
+    expect(devices.rows[0].previous).toMatchObject({ clicks: 4 });
+    expect(devices.scopeRestricted).toBe(true);
+
+    const mq = await q.getGscMovers("sc", p, "query");
+    expect(mq.scopeRestricted).toBe(true);
+    expect(mq.gains.map((g) => [g.key, g.delta])).toEqual([["alpha", 11], ["beta", 7]]);
+    expect(mq.losses.map((l) => [l.key, l.delta])).toEqual([["zeta", -3]]);
+    const mp = await q.getGscMovers("sc", p, "page");
+    expect(mp.gains.map((g) => [g.key, g.delta])).toEqual([["https://www.sc.com/blog/b?x=1", 7], ["https://sc.com/blog/a", 6], ["https://sc.com/blog", 5]]);
+    expect(mp.losses.map((l) => [l.key, l.delta])).toEqual([["https://sc.com/blog/z", -3]]);
+
+    const ctr = await q.getGscCtrByPosition("sc", p);
+    expect(ctr.map((c) => [c.position, c.clicks, c.impressions])).toEqual([[2, 10, 100], [4, 5, 100], [6, 7, 70]]);
+
+    // vue d'ensemble : somme des pages de la portée (pas GscDay, donc sans les requêtes anonymisées)
+    const o = await q.getGscOverview("sc", p);
+    expect(o.scopeRestricted).toBe(true);
+    expect(o.hasData).toBe(true);
+    expect(o.totals.clicks).toMatchObject({ current: 22, previous: 7 });
+    expect(o.totals.clicks.change).toBeCloseTo(15 / 7);
+    expect(o.totals.impressions).toMatchObject({ current: 270, previous: 110 });
+    expect(o.totals.position.current).toBeCloseTo((2 * 100 + 4 * 100 + 6 * 70) / 270);
+    expect(o.totals.position.previous).toBeCloseTo((5 * 80 + 9 * 30) / 110);
+    expect(o.series.clicks.points.map((x) => x.value)).toEqual([0, 10, 12, 0, 0, 0, 0]);
+    expect(o.series.position.points[0].value).toBeNull();
+    expect(o.series.position.points[1].value).toBeCloseTo(2);
+    expect(o.series.clicks.previous!.map((x) => x.value)).toEqual([0, 0, 4, 3, 0, 0, 0]);
+    // mêmes bornes que la propriété entière (GscDay)
+    expect(o.bounds).toEqual({ earliest: "2026-10-01", latest: "2026-10-07" });
+  }
+
+  it("SUBFOLDER : repli sur GscRow pour toutes les lectures", async () => {
+    await checkSubfolder();
+  });
+
+  it("SUBFOLDER : mêmes résultats avec les agrégats", async () => {
+    await agg.rebuildGscAggregates("sc");
+    await checkSubfolder();
+  });
+
+  async function checkUrl() {
+    const p = period();
+    const pages = await q.getGscDimension("su", p, "page");
+    expect(pages.rows.map((r) => [r.key, r.clicks])).toEqual([["https://su.com/blog/a", 3], ["https://su.com/blog/a/", 2]]);
+    const queries = await q.getGscDimension("su", p, "query");
+    expect(queries.rows.map((r) => [r.key, r.clicks])).toEqual([["q1", 3], ["q2", 2]]);
+    const countries = await q.getGscDimension("su", p, "country");
+    expect(countries.rows.map((r) => [r.key, r.clicks])).toEqual([["civ", 3], ["fra", 2]]);
+    const devices = await q.getGscDimension("su", p, "device");
+    expect(devices.rows.map((r) => [r.key, r.clicks])).toEqual([["MOBILE", 3], ["DESKTOP", 2]]);
+    expect((await q.getGscCtrByPosition("su", p)).map((c) => [c.position, c.clicks])).toEqual([[2, 3], [4, 2]]);
+    const o = await q.getGscOverview("su", p);
+    expect(o.scopeRestricted).toBe(true);
+    expect(o.totals.clicks.current).toBe(5);
+    expect(o.totals.impressions.current).toBe(50);
+    expect(o.totals.clicks.previous).toBeNull(); // période précédente sans donnée de la page
+    // sans comparaison : pas de mouvement
+    expect(await q.getGscMovers("su", period(false), "query")).toEqual({ dimension: "query", gains: [], losses: [], scopeRestricted: true });
+  }
+
+  it("URL : cette page seule (repli, puis agrégats)", async () => {
+    await checkUrl();
+    await agg.rebuildGscAggregates("su");
+    await checkUrl();
+  });
+
+  it("DOMAIN et SUBDOMAIN : aucun filtre, scopeRestricted false", async () => {
+    const r = await q.getGscDimension("sd", period(), "query");
+    expect(r.scopeRestricted).toBe(false);
+    expect(r.rows.map((x) => x.key)).toEqual(["n", "m"]);
+    expect((await q.getGscMovers("sd", period(), "query")).scopeRestricted).toBe(false);
+    expect(await q.getGscScopeRestricted("sd")).toBe(false);
+    expect(await q.getGscScopeRestricted("sc")).toBe(true);
+    expect(await q.getGscScopeRestricted("inconnu")).toBe(false); // site inconnu : pas de filtre
+    expect((await q.getGscOverview("dim", period())).scopeRestricted).toBe(false);
+  });
+
+  it("la règle fournie par l'appelant remplace la lecture du site (null = propriété entière)", async () => {
+    const all = await q.getGscDimension("sc", period(), "query", { scopeRule: null });
+    expect(all.scopeRestricted).toBe(false);
+    expect(all.rows.map((r) => r.key)).toContain("gamma");
+    expect(await q.getGscScopeRestricted("sc", { scopeRule: null })).toBe(false);
+    const overviewAll = await q.getGscOverview("sc", period(), { scopeRule: null });
+    expect(overviewAll.totals.clicks.current).toBe(500); // GscDay : propriété entière
+  });
+});
+
+// ── Collecte vivante ou périmée ──────────────────────────────
+
+describe("état de la collecte : running seulement si la collecte est vivante", () => {
+  const NOW = new Date("2026-10-12T12:00:00Z");
+  const ago = (min: number) => new Date(NOW.getTime() - min * 60_000);
+
+  it("RUNNING sans battement ni démarrage récent : périmée, pas « en cours »", async () => {
+    await makeSite("lv1");
+    await db.prisma.seoSyncRun.create({ data: { siteId: "lv1", source: "GSC", kind: "DAILY", status: "RUNNING", startedAt: ago(120) } });
+    const s = await q.getGscSyncState("lv1", NOW);
+    expect(s.running).toBe(false);
+    expect(s.latest).toMatchObject({ status: "RUNNING", heartbeatAt: null });
+  });
+
+  it("RETRYING sans battement mais démarrée il y a moins de 30 min : vivante (repli startedAt)", async () => {
+    await makeSite("lv2");
+    await db.prisma.seoSyncRun.create({ data: { siteId: "lv2", source: "GSC", kind: "DAILY", status: "RETRYING", startedAt: ago(10) } });
+    expect((await q.getGscSyncState("lv2", NOW)).running).toBe(true);
+  });
+
+  it("longue reprise démarrée il y a 2 h mais avec battement récent : vivante, heartbeatAt exposé", async () => {
+    await makeSite("lv3");
+    await db.prisma.seoSyncRun.create({ data: { siteId: "lv3", source: "GSC", kind: "BACKFILL", status: "RUNNING", startedAt: ago(120), heartbeatAt: ago(5) } });
+    const s = await q.getGscSyncState("lv3", NOW);
+    expect(s.running).toBe(true);
+    expect(s.latest?.heartbeatAt).toBe(ago(5).toISOString());
+  });
+
+  it("battement vieux de plus de 30 min : périmée ; une autre collecte vivante suffit", async () => {
+    await makeSite("lv4");
+    await db.prisma.seoSyncRun.create({ data: { siteId: "lv4", source: "GSC", kind: "BACKFILL", status: "RUNNING", startedAt: ago(300), heartbeatAt: ago(45) } });
+    expect((await q.getGscSyncState("lv4", NOW)).running).toBe(false);
+    await db.prisma.seoSyncRun.create({ data: { siteId: "lv4", source: "GSC", kind: "DAILY", status: "RUNNING", startedAt: ago(20) } });
+    expect((await q.getGscSyncState("lv4", NOW)).running).toBe(true);
+  });
+
+  it("une collecte terminée n'est jamais en cours, même récente", async () => {
+    await makeSite("lv5");
+    await db.prisma.seoSyncRun.create({ data: { siteId: "lv5", source: "GSC", kind: "DAILY", status: "SUCCESS", startedAt: ago(1), heartbeatAt: ago(1) } });
+    expect((await q.getGscSyncState("lv5", NOW)).running).toBe(false);
   });
 });

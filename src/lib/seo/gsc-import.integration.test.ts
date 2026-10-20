@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGscClient, type GscTransport } from "@/lib/gsc";
 import { eachDay, shiftDays } from "@/lib/seo/period";
 
@@ -474,5 +474,230 @@ describe("requestGscSync", () => {
     await run.whenIdle();
     const done = await db.prisma.seoSyncRun.findUniqueOrThrow({ where: { id: result.runId! } });
     expect(done).toMatchObject({ status: "SUCCESS", rowCount: 8, rangeFrom: "2026-10-15", rangeTo: END });
+  });
+});
+
+// ── Agrégats par dimension ───────────────────────────────────
+
+type AggDim = "query" | "page" | "country";
+interface AggLine {
+  date: string;
+  key: string;
+  clicks: number;
+  impressions: number;
+  positionSum: number;
+}
+const byDateKey = (a: AggLine, b: AggLine) => `${a.date}|${a.key}`.localeCompare(`${b.date}|${b.key}`);
+
+/** Agrégats attendus, calculés ici indépendamment du moteur (en JavaScript) depuis les lignes GscRow réellement écrites. */
+async function expectedAggregates(siteId: string, dim: AggDim): Promise<AggLine[]> {
+  const rows = await db.prisma.gscRow.findMany({ where: { siteId } });
+  const map = new Map<string, AggLine>();
+  for (const x of rows) {
+    const k = `${x.date}|${x[dim]}`;
+    const cur = map.get(k) ?? { date: x.date, key: x[dim], clicks: 0, impressions: 0, positionSum: 0 };
+    cur.clicks += x.clicks;
+    cur.impressions += x.impressions;
+    cur.positionSum += x.position * x.impressions;
+    map.set(k, cur);
+  }
+  return [...map.values()].sort(byDateKey);
+}
+
+async function storedAggregates(siteId: string, dim: AggDim): Promise<AggLine[]> {
+  const where = { siteId };
+  const list = dim === "query" ? await db.prisma.gscQueryDay.findMany({ where }) : dim === "page" ? await db.prisma.gscPageDay.findMany({ where }) : await db.prisma.gscCountryDay.findMany({ where });
+  return list.map((x) => ({ date: x.date, key: (x as unknown as Record<AggDim, string>)[dim], clicks: x.clicks, impressions: x.impressions, positionSum: x.positionSum })).sort(byDateKey);
+}
+
+const storedAll = async (siteId: string) => ({ query: await storedAggregates(siteId, "query"), page: await storedAggregates(siteId, "page"), country: await storedAggregates(siteId, "country") });
+const aggregateCount = async (siteId: string) => (await db.prisma.gscQueryDay.count({ where: { siteId } })) + (await db.prisma.gscPageDay.count({ where: { siteId } })) + (await db.prisma.gscCountryDay.count({ where: { siteId } }));
+const clearAggregates = async (siteId?: string) => {
+  const where = siteId ? { siteId } : {};
+  await db.prisma.gscQueryDay.deleteMany({ where });
+  await db.prisma.gscPageDay.deleteMany({ where });
+  await db.prisma.gscCountryDay.deleteMany({ where });
+};
+
+async function expectAggregatesMatchRows(siteId: string) {
+  for (const dim of ["query", "page", "country"] as const) {
+    const exp = await expectedAggregates(siteId, dim);
+    const got = await storedAggregates(siteId, dim);
+    expect(got).toHaveLength(exp.length);
+    got.forEach((g, i) => {
+      expect(g).toMatchObject({ date: exp[i].date, key: exp[i].key, clicks: exp[i].clicks, impressions: exp[i].impressions });
+      expect(g.positionSum).toBeCloseTo(exp[i].positionSum, 9);
+    });
+  }
+}
+
+/** Importe un site (DAILY, 4 jours) avec `perDay` lignes par jour. Un site déjà importé aujourd'hui est sauté par le tick. */
+async function importedSite(perDay = 4) {
+  const site = await makeSite();
+  await markSuccessfulBackfill(site.id, new Date("2026-10-09T12:00:00Z"));
+  await importer(fakeGoogle({ perDay })).runGscImports();
+  return site;
+}
+
+describe("agrégats écrits avec l'import", () => {
+  it("égaux à un calcul indépendant (clics, impressions, positionSum) pour requêtes, pages et pays", async () => {
+    const site = await importedSite(4);
+    expect(await db.prisma.gscRow.count({ where: { siteId: site.id } })).toBe(16);
+    await expectAggregatesMatchRows(site.id);
+    // 4 jours : 4 requêtes, 4 pages, mais seulement 2 pays par jour (les lignes d'un même pays sont additionnées).
+    expect(await db.prisma.gscQueryDay.count({ where: { siteId: site.id } })).toBe(16);
+    expect(await db.prisma.gscCountryDay.count({ where: { siteId: site.id } })).toBe(8);
+    const civ = await db.prisma.gscCountryDay.findFirstOrThrow({ where: { siteId: site.id, country: "civ", date: END } });
+    expect(civ).toMatchObject({ clicks: 4, impressions: 40 });
+    expect(civ.positionSum).toBeCloseTo(5 * 20 + 7 * 20, 9);
+  });
+
+  it("rejouer les mêmes jours ne double rien : mêmes lignes, mêmes valeurs", async () => {
+    const site = await importedSite(4);
+    const before = await storedAll(site.id);
+    const run = importer(fakeGoogle({ perDay: 4 }));
+    await run.requestGscSync(site.id);
+    await run.whenIdle();
+    await run.requestGscSync(site.id);
+    await run.whenIdle();
+    expect(await storedAll(site.id)).toEqual(before);
+    await expectAggregatesMatchRows(site.id);
+  });
+
+  it("un jour qui n'a plus de lignes voit ses agrégats vidés, sans toucher aux autres sites", async () => {
+    const site = await importedSite(4);
+    const other = await importedSite(2);
+    const otherBefore = await storedAll(other.id);
+    expect(await aggregateCount(site.id)).toBeGreaterThan(0);
+
+    const run = importer(fakeGoogle({ perDay: 0 })); // Google ne détaille plus rien, mais renvoie encore les totaux du jour
+    await run.requestGscSync(site.id);
+    await run.whenIdle();
+    expect(await db.prisma.gscRow.count({ where: { siteId: site.id } })).toBe(0);
+    expect(await aggregateCount(site.id)).toBe(0);
+    expect(await storedAll(other.id)).toEqual(otherBefore);
+  });
+
+  it("la reconstruction depuis GscRow redonne exactement les lignes écrites par l'import", async () => {
+    const site = await importedSite(4);
+    const written = await storedAll(site.id);
+    const { rebuildGscAggregates } = await import("@/lib/seo/gsc-aggregates");
+    await rebuildGscAggregates(site.id);
+    expect(await storedAll(site.id)).toEqual(written);
+  });
+});
+
+describe("reconstruction automatique des agrégats", () => {
+  it("runGscImports reconstruit avant de résoudre le client (même sans GSC_CREDENTIALS), une seule fois", async () => {
+    const site = await importedSite(4);
+    const written = await storedAll(site.id);
+    await clearAggregates();
+
+    expect(await importer(null).runGscImports()).toEqual({ sites: 0, rows: 0, failures: 0 });
+    expect(await storedAll(site.id)).toEqual(written);
+
+    // Une 2e passe ne reconstruit plus : une valeur modifiée à la main reste telle quelle.
+    await db.prisma.gscQueryDay.updateMany({ where: { siteId: site.id }, data: { clicks: 999 } });
+    await importer(null).runGscImports();
+    expect((await storedAggregates(site.id, "query")).every((x) => x.clicks === 999)).toBe(true);
+  });
+
+  it("reconstruit même quand la lecture des clés Google échoue", async () => {
+    const site = await importedSite(2);
+    await clearAggregates();
+    const previous = process.env.GSC_CREDENTIALS;
+    process.env.GSC_CREDENTIALS = "{pas du json";
+    try {
+      await imp.createGscImporter({ sleep: async () => {}, now: () => NOW, log: quiet }).runGscImports();
+    } finally {
+      if (previous === undefined) delete process.env.GSC_CREDENTIALS;
+      else process.env.GSC_CREDENTIALS = previous;
+    }
+    expect(await aggregateCount(site.id)).toBeGreaterThan(0);
+    await expectAggregatesMatchRows(site.id);
+  });
+
+  it("requestGscSync reconstruit le site visé seulement, avant de résoudre le client", async () => {
+    const target = await importedSite(2);
+    const other = await importedSite(2);
+    await clearAggregates();
+    expect(await importer(null).requestGscSync(target.id)).toMatchObject({ started: false, reason: "not-configured" });
+    expect(await aggregateCount(target.id)).toBeGreaterThan(0);
+    await expectAggregatesMatchRows(target.id);
+    expect(await aggregateCount(other.id)).toBe(0);
+  });
+});
+
+// ── Battement de vie ─────────────────────────────────────────
+
+describe("battement de vie des collectes", () => {
+  it("heartbeatAt est posé à la création de la collecte", async () => {
+    const site = await makeSite();
+    await markSuccessfulBackfill(site.id, new Date("2026-10-09T12:00:00Z"));
+    const run = importer(fakeGoogle());
+    const result = await run.requestGscSync(site.id);
+    const created = await db.prisma.seoSyncRun.findUniqueOrThrow({ where: { id: result.runId! } });
+    expect(created.heartbeatAt).not.toBeNull();
+    await run.whenIdle();
+  });
+
+  it("heartbeatAt avance à chaque jour écrit (horloge injectée)", async () => {
+    const site = await makeSite();
+    await markSuccessfulBackfill(site.id, new Date("2026-10-09T12:00:00Z"));
+    let tick = 0;
+    const clock = () => new Date(NOW.getTime() + ++tick * 1000);
+    const beats: number[] = [];
+    const original = db.prisma.seoSyncRun.update.bind(db.prisma.seoSyncRun);
+    const spy = vi.spyOn(db.prisma.seoSyncRun, "update").mockImplementation(((args: { data: Record<string, unknown> }) => {
+      const keys = Object.keys(args.data);
+      if (keys.length === 1 && keys[0] === "heartbeatAt") beats.push((args.data.heartbeatAt as Date).getTime());
+      return original(args as never);
+    }) as never);
+    try {
+      await importer(fakeGoogle(), { now: clock }).runGscImports();
+    } finally {
+      spy.mockRestore();
+    }
+    // Battements « purs » : début de tranche (1) + 4 jours de la plage DAILY écrits (4).
+    expect(beats).toHaveLength(5);
+    expect(beats).toEqual([...beats].sort((a, b) => a - b));
+    expect(new Set(beats).size).toBe(5);
+    const done = await db.prisma.seoSyncRun.findFirstOrThrow({ where: { siteId: site.id, kind: "DAILY" } });
+    expect(done.heartbeatAt!.getTime()).toBeGreaterThan(beats[4]);
+  });
+
+  it("une collecte vivante grâce au battement (démarrée il y a 2 h) n'est pas abandonnée", async () => {
+    const site = await makeSite();
+    await markSuccessfulBackfill(site.id, new Date("2026-10-09T12:00:00Z"));
+    const live = await db.prisma.seoSyncRun.create({
+      data: { siteId: site.id, source: "GSC", kind: "DAILY", status: "RUNNING", startedAt: new Date(NOW.getTime() - 120 * 60_000), heartbeatAt: new Date(NOW.getTime() - 5 * 60_000) },
+    });
+    const google = fakeGoogle();
+    expect(await importer(google).runGscImports()).toEqual({ sites: 0, rows: 0, failures: 0 });
+    expect(await importer(google).requestGscSync(site.id)).toMatchObject({ started: false, reason: "already-running" });
+    expect(google.calls).toHaveLength(0);
+    expect((await db.prisma.seoSyncRun.findUniqueOrThrow({ where: { id: live.id } })).status).toBe("RUNNING");
+  });
+
+  it("une collecte sans battement dont startedAt a plus de 30 min est abandonnée (repli sur startedAt)", async () => {
+    const site = await makeSite();
+    await markSuccessfulBackfill(site.id, new Date("2026-10-09T12:00:00Z"));
+    const stuck = await db.prisma.seoSyncRun.create({ data: { siteId: site.id, source: "GSC", kind: "DAILY", status: "RUNNING", startedAt: new Date(NOW.getTime() - 31 * 60_000) } });
+    expect(await importer(fakeGoogle()).runGscImports()).toMatchObject({ sites: 1, failures: 0 });
+    expect(await db.prisma.seoSyncRun.findUniqueOrThrow({ where: { id: stuck.id } })).toMatchObject({ status: "FAILED", error: imp.INTERRUPTED_MESSAGE });
+  });
+
+  it("un battement ancien (40 min) l'emporte sur un démarrage récent : abandonnée", async () => {
+    const site = await makeSite();
+    await markSuccessfulBackfill(site.id, new Date("2026-10-09T12:00:00Z"));
+    const stuck = await db.prisma.seoSyncRun.create({
+      data: { siteId: site.id, source: "GSC", kind: "DAILY", status: "RETRYING", startedAt: new Date(NOW.getTime() - 5 * 60_000), heartbeatAt: new Date(NOW.getTime() - 40 * 60_000) },
+    });
+    expect(await importer(fakeGoogle()).runGscImports()).toMatchObject({ sites: 1 });
+    expect((await db.prisma.seoSyncRun.findUniqueOrThrow({ where: { id: stuck.id } })).status).toBe("FAILED");
+  });
+
+  it("l'alias ACTIVE_RUN_MAX_AGE_MS reste exporté (30 min)", () => {
+    expect(imp.ACTIVE_RUN_MAX_AGE_MS).toBe(30 * 60_000);
   });
 });

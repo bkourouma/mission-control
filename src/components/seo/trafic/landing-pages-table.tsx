@@ -266,8 +266,8 @@ export function LandingPagesTable({
           {hasGscProperty ? (
             <>
               La propriété Search Console est reliée, mais aucune donnée
-              n&apos;est arrivée pour ces dates. Essaie une période plus longue
-              ou consulte le{" "}
+              n&apos;est arrivée pour ces dates. Essayez une période plus longue
+              ou consultez le{" "}
               <Link
                 href={`/seo/${siteId}/search-console`}
                 className="underline underline-offset-2 hover:no-underline"

@@ -55,6 +55,8 @@ export interface SiteDetailDto extends SiteDto {
   folder: { id: string; name: string } | null;
   /** Null si le site n'est pas lié à Umami ou si aucun dépôt n'est relié à son UUID Umami. */
   repo: LinkedRepoDto | null;
+  /** Avertissements en français après une modification (ex. données purgées au changement de propriété) ; absent s'il n'y en a pas. */
+  warnings?: string[];
 }
 
 /** Tous les sites et tous les dossiers (liste pour les écrans « Projets » et « Dossiers »). */

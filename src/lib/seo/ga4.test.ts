@@ -134,11 +134,13 @@ describe("erreurs de Google", () => {
     expect(msg).toMatch(/Google Analytics Data API.*Activer/);
   });
 
-  it("accès refusé à la propriété → donne l'adresse à ajouter comme lecteur", () => {
+  it("accès refusé à la propriété → donne l'adresse à ajouter comme lecteur (vouvoiement)", () => {
     const msg = explainGa4Error(http(403, { errors: [{ reason: "forbidden" }], message: "User does not have sufficient permissions for this property." }), SA);
     expect(msg).toContain(SA);
     expect(msg).toMatch(/Gestion des accès à la propriété/);
     expect(msg).toMatch(/Lecteur/);
+    expect(msg).toMatch(/ajoutez/);
+    expect(msg).not.toMatch(/ajoute /);
   });
 
   it("propriété inconnue, clé refusée, quota, réseau", () => {

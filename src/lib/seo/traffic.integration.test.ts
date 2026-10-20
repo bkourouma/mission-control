@@ -352,3 +352,187 @@ describe("essai de volume", () => {
     expect(ms).toBeLessThan(4000);
   }, 120_000);
 });
+
+// ── Agrégat GscPageDay, repli GscRow et portée du site ───────────────────────────────────────────────
+
+/**
+ * Jeu commun : adresses multiples par clé (www / sans www / barre finale / paramètre), plusieurs requêtes le même jour sur la même
+ * page, dossier « /blog » et ses voisins (« /blogger », « /tarifs »), période précédente, et des chemins GA4 correspondants.
+ * Positions entières : les sommes sont exactes, quel que soit l'ordre d'addition (ligne par ligne ou via l'agrégat).
+ */
+async function seedScopeData(siteId: string): Promise<void> {
+  await db.prisma.gscRow.createMany({
+    data: [
+      gscRow(siteId, "2026-10-01", "q1", "https://www.exemple.com/blog/article-a", 5, 50, 2),
+      gscRow(siteId, "2026-10-01", "q2", "https://www.exemple.com/blog/article-a", 1, 10, 4),
+      gscRow(siteId, "2026-10-02", "q1", "https://exemple.com/blog/article-a/", 2, 20, 3),
+      gscRow(siteId, "2026-10-03", "q3", "https://www.exemple.com/blog", 3, 30, 5),
+      gscRow(siteId, "2026-10-03", "q4", "https://www.exemple.com/blogger", 50, 500, 1),
+      gscRow(siteId, "2026-10-04", "q5", "https://www.exemple.com/tarifs", 7, 70, 2),
+      gscRow(siteId, "2026-10-05", "q1", "https://www.exemple.com/blog/article-b?x=1", 4, 40, 6),
+      gscRow(siteId, "2026-10-06", "q6", "https://www.exemple.com/tarifs/promo", 11, 110, 3),
+      gscRow(siteId, "2026-09-10", "q1", "https://www.exemple.com/blog/article-a", 6, 60, 3),
+      gscRow(siteId, "2026-09-11", "q9", "https://www.exemple.com/tarifs", 9, 90, 2),
+      gscRow(siteId, "2026-09-12", "q9", "https://www.exemple.com/blog/vieille", 2, 20, 4),
+    ],
+  });
+  // Le même jour et la même page, sur un autre appareil : deux lignes GscRow pour une seule ligne d'agrégat.
+  await db.prisma.gscRow.create({ data: { ...gscRow(siteId, "2026-10-01", "q1", "https://www.exemple.com/blog/article-a", 2, 20, 4), device: "DESKTOP" } });
+  const day = (date: string, clicks: number) => ({ siteId, date, device: "ALL", clicks, impressions: clicks * 10, ctr: 0.1, position: 4 });
+  await db.prisma.gscDay.createMany({ data: [day("2026-10-01", 100), day("2026-10-02", 100), day("2026-09-10", 100)] });
+  const ga = (date: string, landingPage: string, sessions: number, conversions: number) => ({ siteId, date, landingPage, sessions, conversions });
+  await db.prisma.ga4DailyPage.createMany({
+    data: [
+      ga("2026-10-01", "/blog/article-a", 10, 1),
+      ga("2026-10-03", "/blog", 4, 0),
+      ga("2026-10-03", "/blogger", 99, 9),
+      ga("2026-10-04", "/tarifs", 20, 2),
+      ga("2026-10-05", "/blog/article-b?x=1", 3, 0),
+      ga("2026-10-06", "/tarifs/promo", 40, 4),
+      ga("2026-10-04", "(not set)", 5, 0),
+      ga("2026-09-10", "/blog/article-a", 8, 1),
+      ga("2026-09-11", "/tarifs", 30, 3),
+    ],
+  });
+}
+
+const period28 = (compare = true) => resolvePeriod({ key: "28d", compare, today: "2026-10-20", lagDays: 2 });
+
+/** Site avec ses données ; `aggregated` = true : agrégats GscPageDay reconstruits (sinon repli sur GscRow). */
+async function makeScopeSite(id: string, scope: "DOMAIN" | "SUBFOLDER" | "URL", scopeValue: string, aggregated: boolean): Promise<void> {
+  await db.prisma.site.create({ data: { id, name: id, domain: "exemple.com", scope, scopeValue, gscProperty: "sc-domain:exemple.com", ga4PropertyId: "123" } });
+  await seedScopeData(id);
+  if (aggregated) await (await import("@/lib/seo/gsc-aggregates")).rebuildGscAggregates(id);
+}
+
+describe("agrégat GscPageDay et repli GscRow : résultats identiques", () => {
+  beforeAll(async () => {
+    await makeScopeSite("site-repli", "DOMAIN", "exemple.com", false);
+    await makeScopeSite("site-agregat", "DOMAIN", "exemple.com", true);
+  });
+
+  const asComparable = (r: NonNullable<Awaited<ReturnType<typeof traffic.loadTrafficReport>>>) => JSON.parse(JSON.stringify({ ...r, siteId: "x" }));
+
+  it("les agrégats existent pour un site et pas pour l'autre", async () => {
+    expect(await db.prisma.gscPageDay.count({ where: { siteId: "site-agregat" } })).toBeGreaterThan(0);
+    expect(await db.prisma.gscPageDay.count({ where: { siteId: "site-repli" } })).toBe(0);
+  });
+
+  it.each([
+    ["avec comparaison", { compare: true, maxRows: undefined }],
+    ["sans comparaison", { compare: false, maxRows: undefined }],
+    ["plafond de 3 lignes", { compare: true, maxRows: 3 }],
+    ["plafond de 1 ligne", { compare: true, maxRows: 1 }],
+  ])("rapport complet identique (%s)", async (_nom, { compare, maxRows }) => {
+    const options = { now: NOW, ...(maxRows ? { maxRows } : {}) };
+    const viaRows = (await traffic.loadTrafficReport("site-repli", period28(compare), options))!;
+    const viaAgg = (await traffic.loadTrafficReport("site-agregat", period28(compare), options))!;
+    expect(asComparable(viaAgg)).toEqual(asComparable(viaRows));
+    expect(viaAgg.rows.length).toBeGreaterThan(0);
+    expect(viaAgg.scopeRestricted).toBe(false);
+    // Le jeu n'est pas trivial : adresses multiples pour une clé, requêtes distinctes comptées une fois, période précédente.
+    if (!maxRows || maxRows >= 3) {
+      const a = viaAgg.rows.find((x) => x.key === "/blog/article-a")!;
+      expect(a).toMatchObject({ clicks: 10, impressions: 100, queryCount: 2 });
+      if (compare) expect(a.previous).toMatchObject({ clicks: 6, impressions: 60 });
+      expect(a.position).toBeCloseTo((2 * 50 + 4 * 10 + 3 * 20 + 4 * 20) / 100, 10);
+    }
+  });
+
+  it("l'agrégat est bien la source lue quand il existe (une valeur modifiée à la main se retrouve dans le rapport)", async () => {
+    const where = { siteId: "site-agregat", page: "https://www.exemple.com/blog", date: "2026-10-03" };
+    await db.prisma.gscPageDay.updateMany({ where, data: { clicks: 1003 } });
+    try {
+      const r = (await traffic.loadTrafficReport("site-agregat", period28(false), { now: NOW }))!;
+      expect(r.rows.find((x) => x.key === "/blog")!.clicks).toBe(1003);
+      const rows = (await traffic.loadTrafficReport("site-repli", period28(false), { now: NOW }))!;
+      expect(rows.rows.find((x) => x.key === "/blog")!.clicks).toBe(3);
+    } finally {
+      await db.prisma.gscPageDay.updateMany({ where, data: { clicks: 3 } });
+    }
+  });
+
+  it("sans ligne d'agrégat pour le site, le repli GscRow donne le même rapport que l'agrégat complet", async () => {
+    const agg = await import("@/lib/seo/gsc-aggregates");
+    await db.prisma.gscPageDay.deleteMany({ where: { siteId: "site-agregat" } });
+    try {
+      const r = (await traffic.loadTrafficReport("site-agregat", period28(), { now: NOW }))!;
+      const reference = (await traffic.loadTrafficReport("site-repli", period28(), { now: NOW }))!;
+      expect(asComparable(r)).toEqual(asComparable(reference));
+    } finally {
+      await agg.rebuildGscAggregates("site-agregat");
+    }
+  });
+});
+
+describe.each([
+  ["repli GscRow", false],
+  ["agrégat GscPageDay", true],
+])("portée du site (%s)", (_nom, aggregated) => {
+  const tag = aggregated ? "a" : "r";
+
+  it("DOMAIN : aucun filtre, scopeRestricted faux, GscDay pour les clics", async () => {
+    const id = `portee-domaine-${tag}`;
+    await makeScopeSite(id, "DOMAIN", "exemple.com", aggregated);
+    const r = (await traffic.loadTrafficReport(id, period28(), { now: NOW }))!;
+    expect(r.scopeRestricted).toBe(false);
+    expect(r.totalPages).toBe(7); // article-a, article-b, blog, blogger, tarifs, tarifs/promo + vieille (période précédente)
+    expect(r.kpis.clicks).toEqual({ current: 200, previous: 100, change: 1 }); // GscDay « tous appareils » : requêtes anonymisées comprises
+    expect(r.ga4NotSetSessions).toBe(5);
+  });
+
+  it("SUBFOLDER « exemple.com/blog » : pages, GA4, courbes, hasGscData et totalPages restreints au dossier", async () => {
+    const id = `portee-dossier-${tag}`;
+    await makeScopeSite(id, "SUBFOLDER", "exemple.com/blog", aggregated);
+    const r = (await traffic.loadTrafficReport(id, period28(), { now: NOW }))!;
+    expect(r.scopeRestricted).toBe(true);
+    expect(r.hasGscData).toBe(true);
+    // « /blogger » et « /tarifs » sont exclus ; « /blog/vieille » n'existe qu'à la période précédente mais compte (comme avant).
+    expect(r.rows.map((x) => x.key).sort()).toEqual(["/blog", "/blog/article-a", "/blog/article-b", "/blog/vieille"]);
+    expect(r.totalPages).toBe(4);
+    expect(r.truncated).toBe(false);
+    const a = r.rows.find((x) => x.key === "/blog/article-a")!;
+    expect(a).toMatchObject({ clicks: 10, impressions: 100, queryCount: 2, sessions: 10, previous: { clicks: 6, impressions: 60, sessions: 8, conversions: 1 } });
+    expect(r.rows.find((x) => x.key === "/blog")).toMatchObject({ clicks: 3, sessions: 4 });
+    // GA4 : « /blogger », « /tarifs », « /tarifs/promo » et « (not set) » sont hors portée.
+    expect(r.kpis.sessions).toEqual({ current: 17, previous: 8, change: (17 - 8) / 8 });
+    expect(r.ga4NotSetSessions).toBe(0);
+    expect(r.rows.reduce((s, x) => s + (x.sessions ?? 0), 0)).toBe(17);
+    // Courbe de clics : somme des pages du dossier par jour (pas la ligne GscDay de 100 clics).
+    expect(r.kpis.clicks).toEqual({ current: 17, previous: 8, change: (17 - 8) / 8 });
+    expect(r.trends.clicks!.points.find((p) => p.date === "2026-10-01")!.value).toBe(8); // 5 + 1 + 2 (appareil DESKTOP)
+    expect(r.trends.clicks!.points.find((p) => p.date === "2026-10-04")!.value).toBe(0); // /tarifs exclu
+    expect(r.trends.sessions!.points.find((p) => p.date === "2026-10-03")!.value).toBe(4); // /blogger (99) exclu
+  });
+
+  it("URL « https://www.exemple.com/tarifs » : cette page seule, pas les pages en dessous", async () => {
+    const id = `portee-url-${tag}`;
+    await makeScopeSite(id, "URL", "https://www.exemple.com/tarifs", aggregated);
+    const r = (await traffic.loadTrafficReport(id, period28(), { now: NOW }))!;
+    expect(r.scopeRestricted).toBe(true);
+    expect(r.rows.map((x) => x.key)).toEqual(["/tarifs"]);
+    expect(r.totalPages).toBe(1);
+    expect(r.rows[0]).toMatchObject({ clicks: 7, impressions: 70, sessions: 20, previous: { clicks: 9, impressions: 90, sessions: 30, conversions: 3 } });
+    expect(r.kpis.sessions).toEqual({ current: 20, previous: 30, change: (20 - 30) / 30 });
+    expect(r.kpis.clicks).toEqual({ current: 7, previous: 9, change: (7 - 9) / 9 });
+    expect(r.trends.clicks!.points.find((p) => p.date === "2026-10-06")!.value).toBe(0); // /tarifs/promo exclu
+  });
+
+  it("portée sans aucune donnée : pas de données Search Console, courbe de clics absente, aucune ligne", async () => {
+    const id = `portee-vide-${tag}`;
+    await makeScopeSite(id, "SUBFOLDER", "exemple.com/inexistant", aggregated);
+    const r = (await traffic.loadTrafficReport(id, period28(), { now: NOW }))!;
+    expect(r).toMatchObject({ scopeRestricted: true, hasGscData: false, rows: [], totalPages: 0, truncated: false });
+    expect(r.kpis.clicks).toBeNull(); // GscDay (100 clics/jour) n'est pas utilisé quand la portée est restreinte
+    expect(r.trends.clicks).toBeNull();
+    expect(r.kpis.sessions).toEqual({ current: 0, previous: 0, change: null });
+  });
+
+  it("valeur de portée inexploitable : aucun filtre (comme DOMAIN)", async () => {
+    const id = `portee-invalide-${tag}`;
+    await makeScopeSite(id, "SUBFOLDER", "exemple.com", aggregated); // pas de chemin : règle nulle
+    const r = (await traffic.loadTrafficReport(id, period28(), { now: NOW }))!;
+    expect(r.scopeRestricted).toBe(false);
+    expect(r.totalPages).toBe(7);
+  });
+});

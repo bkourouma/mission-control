@@ -332,3 +332,95 @@ describe("import GA4", () => {
     expect(new HttpError(400, "x").status).toBe(400); // garde l'import utile : l'erreur est bien une HttpError
   });
 });
+
+describe("battement de vie des collectes GA4", () => {
+  it("heartbeatAt est posé à la création, puis avance après chaque tranche écrite (horloge injectée)", async () => {
+    await makeSite("s1", "111");
+    const created: unknown[] = [];
+    const beats: number[] = [];
+    const originalCreate = db.prisma.seoSyncRun.create.bind(db.prisma.seoSyncRun);
+    const originalUpdate = db.prisma.seoSyncRun.update.bind(db.prisma.seoSyncRun);
+    const createSpy = vi.spyOn(db.prisma.seoSyncRun, "create").mockImplementation(((args: { data: { heartbeatAt?: Date } }) => {
+      created.push(args.data.heartbeatAt);
+      return originalCreate(args as never);
+    }) as never);
+    const updateSpy = vi.spyOn(db.prisma.seoSyncRun, "update").mockImplementation(((args: { data: Record<string, unknown> }) => {
+      if ("rangeTo" in args.data && args.data.heartbeatAt instanceof Date) beats.push(args.data.heartbeatAt.getTime());
+      return originalUpdate(args as never);
+    }) as never);
+    let tick = 0;
+    const google = fakeGoogle();
+    try {
+      await imp.runGa4Imports({ client: google.client, now: DAY1, sleep, clock: () => new Date(DAY1.getTime() + ++tick * 1000) });
+    } finally {
+      createSpy.mockRestore();
+      updateSpy.mockRestore();
+    }
+    expect(created).toEqual([DAY1]);
+    expect(beats.length).toBe(google.calls.length); // une tranche écrite = un battement
+    expect(beats.length).toBeGreaterThan(10);
+    expect(beats).toEqual([...beats].sort((a, b) => a - b));
+    expect(new Set(beats).size).toBe(beats.length);
+    const run = await db.prisma.seoSyncRun.findFirstOrThrow();
+    expect(run.status).toBe("SUCCESS");
+    expect(run.heartbeatAt!.getTime()).toBeGreaterThan(beats[beats.length - 1]);
+  });
+
+  it("une collecte vivante grâce au battement (démarrée il y a 2 h) n'est pas reprise", async () => {
+    await makeSite("s1", "111");
+    const live = await db.prisma.seoSyncRun.create({
+      data: {
+        siteId: "s1",
+        source: "GA4",
+        kind: "BACKFILL",
+        status: "RUNNING",
+        rangeFrom: BACKFILL_FROM,
+        rangeTo: "2025-12-31",
+        rowCount: 0,
+        startedAt: new Date(DAY1.getTime() - 120 * 60_000),
+        heartbeatAt: new Date(DAY1.getTime() - 5 * 60_000),
+      },
+    });
+    const google = fakeGoogle();
+    expect(await imp.runGa4Imports({ client: google.client, now: DAY1, sleep })).toEqual({ sites: 0, rows: 0, failures: 0 });
+    expect(google.calls).toHaveLength(0);
+    expect((await db.prisma.seoSyncRun.findUniqueOrThrow({ where: { id: live.id } })).status).toBe("RUNNING");
+  });
+
+  it("sans battement, un startedAt de plus de 30 min est abandonné (repli) : la collecte est reprise à son curseur", async () => {
+    await makeSite("s1", "111");
+    await db.prisma.seoSyncRun.create({
+      data: { siteId: "s1", source: "GA4", kind: "BACKFILL", status: "RUNNING", rangeFrom: BACKFILL_FROM, rangeTo: "2025-12-31", rowCount: 0, startedAt: new Date(DAY1.getTime() - 31 * 60_000) },
+    });
+    const google = fakeGoogle();
+    await imp.runGa4Imports({ client: google.client, now: DAY1, sleep });
+    expect(google.calls[0].from).toBe("2026-01-01");
+    expect(await db.prisma.seoSyncRun.count()).toBe(1);
+    expect(await db.prisma.seoSyncRun.findFirstOrThrow()).toMatchObject({ status: "SUCCESS", startedAt: DAY1 });
+  });
+
+  it("un battement ancien (40 min) l'emporte sur un démarrage récent : la collecte est reprise", async () => {
+    await makeSite("s1", "111");
+    await db.prisma.seoSyncRun.create({
+      data: {
+        siteId: "s1",
+        source: "GA4",
+        kind: "BACKFILL",
+        status: "RETRYING",
+        rangeFrom: BACKFILL_FROM,
+        rangeTo: "2025-12-31",
+        rowCount: 0,
+        startedAt: new Date(DAY1.getTime() - 5 * 60_000),
+        heartbeatAt: new Date(DAY1.getTime() - 40 * 60_000),
+      },
+    });
+    const google = fakeGoogle();
+    await imp.runGa4Imports({ client: google.client, now: DAY1, sleep });
+    expect(google.calls[0].from).toBe("2026-01-01");
+    expect((await db.prisma.seoSyncRun.findFirstOrThrow()).status).toBe("SUCCESS");
+  });
+
+  it("l'alias STALE_RUN_MS reste exporté (30 min)", () => {
+    expect(imp.STALE_RUN_MS).toBe(30 * 60_000);
+  });
+});

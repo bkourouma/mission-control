@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/db";
 import { searchAnalyticsPaged, sharedGscClient, type GscAnalyticsRow, type GscClient } from "@/lib/gsc";
 import { HttpError } from "@/lib/http";
+import { ensureGscAggregates, replaceDayAggregates } from "@/lib/seo/gsc-aggregates";
 import { GSC_LAG_DAYS, shiftDays, shiftMonths, todayIso } from "@/lib/seo/period";
+import { ABANDON_AFTER_MS, isRunAlive } from "@/lib/seo/sync-liveness";
 import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
 
 /**
@@ -10,11 +12,14 @@ import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
  * instantané quand il n'y a rien à faire.
  *
  * - Premier passage (aucun BACKFILL réussi) : reprise de 16 mois, du plus ancien au plus récent, par tranches de dates.
- *   Un jour terminé = ses `GscRow` remplacés PUIS ses `GscDay` écrits dans la même transaction ; la date max des `GscDay`
- *   « ALL » est donc le marqueur de reprise : après un échec, la collecte repart du lendemain de cette date.
+ *   Un jour terminé = ses `GscRow` remplacés, PUIS ses agrégats (`GscQueryDay`, `GscPageDay`, `GscCountryDay`), PUIS ses
+ *   `GscDay` écrits dans la même transaction ; la date max des `GscDay` « ALL » (écrit en dernier) est donc le marqueur de
+ *   reprise : après un échec, la collecte repart du lendemain de cette date.
  * - Ensuite (DAILY) : réimport des 4 derniers jours disponibles (Google révise ses chiffres pendant quelques jours).
  * - Une seule collecte RÉUSSIE par site et par jour (jour Europe/Paris) ; après un échec, pas de relance avant 6 h ;
- *   une collecte en cours depuis moins de 30 min est respectée (un autre processus travaille), au-delà elle est abandonnée.
+ *   une collecte dont le dernier signe de vie (`heartbeatAt`, à défaut `startedAt`) date de moins de 30 min est respectée
+ *   (un autre processus travaille), au-delà elle est abandonnée (voir sync-liveness.ts, qui compare aussi les règles GA4).
+ * - Au démarrage, les agrégats vides d'un site qui a des `GscRow` sont reconstruits une fois (données antérieures aux agrégats).
  * - Chaque collecte est tracée dans `SeoSyncRun` : 3 tentatives (attente de 30 s puis 2 min), puis FAILED avec un message
  *   en français, jamais de clé ni de réponse brute de Google.
  *
@@ -35,8 +40,8 @@ export const MAX_ATTEMPTS = 3;
 export const DEFAULT_BACKOFF_MS = [30_000, 120_000];
 /** Pause entre deux requêtes à Google (quotas). */
 export const DEFAULT_THROTTLE_MS = 200;
-/** Une collecte RUNNING/RETRYING plus ancienne que cela est considérée comme abandonnée. */
-export const ACTIVE_RUN_MAX_AGE_MS = 30 * 60_000;
+/** Silence au-delà duquel une collecte RUNNING/RETRYING est considérée comme abandonnée (alias de `ABANDON_AFTER_MS`). */
+export const ACTIVE_RUN_MAX_AGE_MS = ABANDON_AFTER_MS;
 /** Délai minimal avant de relancer un site dont la dernière collecte a échoué. */
 export const FAILED_COOLDOWN_MS = 6 * 3_600_000;
 /** Lignes par `createMany` (10 colonnes × 90 = 900 variables, sous la limite historique de SQLite). */
@@ -192,6 +197,29 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   const resolveClient = (): GscClient | null => (deps.client !== undefined ? deps.client : sharedGscClient());
   const pause = () => (throttleMs > 0 ? sleep(throttleMs) : Promise.resolve());
 
+  /** Marque un signe de vie sur la collecte (best effort : un échec d'écriture ne doit pas faire échouer l'import). */
+  const beat = (runId: string, data: Record<string, unknown> = {}) =>
+    prisma.seoSyncRun.update({ where: { id: runId }, data: { ...data, heartbeatAt: now() } }).catch(() => undefined);
+
+  /** Reconstruit une fois les agrégats d'un site s'ils sont vides alors que `GscRow` ne l'est pas. Une erreur est journalisée, jamais propagée. */
+  async function ensureAggregates(siteId: string): Promise<void> {
+    try {
+      if (await ensureGscAggregates(siteId)) log(`site ${siteId} : agrégats reconstruits depuis les lignes détaillées`);
+    } catch (err) {
+      log(`site ${siteId} : reconstruction des agrégats impossible (${err instanceof Error ? err.name : "inconnue"})`);
+    }
+  }
+
+  /** Reconstruction automatique des agrégats manquants, site par site (deux lectures indexées par site : aucun balayage de GscRow). */
+  async function ensureAllAggregates(): Promise<void> {
+    try {
+      const sites = await prisma.site.findMany({ select: { id: true } });
+      for (const s of sites) await ensureAggregates(s.id);
+    } catch (err) {
+      log(`reconstruction des agrégats ignorée (${err instanceof Error ? err.name : "inconnue"})`);
+    }
+  }
+
   /** Dernier jour entièrement importé du site (GscDay « ALL » écrit en dernier dans la transaction du jour). */
   async function lastImportedDay(siteId: string): Promise<IsoDate | null> {
     const row = await prisma.gscDay.findFirst({ where: { siteId, device: "ALL" }, orderBy: { date: "desc" }, select: { date: true } });
@@ -216,8 +244,8 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   /** Décide si le site doit être traité maintenant. Abandonne au passage les collectes périmées. */
   async function gate(siteId: string, manual: boolean): Promise<"ok" | "already-running" | "done-today" | "cooldown"> {
     const t = now();
-    const active = await prisma.seoSyncRun.findMany({ where: { siteId, source: "GSC", status: { in: ["RUNNING", "RETRYING"] } }, select: { id: true, startedAt: true } });
-    if (active.some((r) => t.getTime() - r.startedAt.getTime() < ACTIVE_RUN_MAX_AGE_MS)) return "already-running";
+    const active = await prisma.seoSyncRun.findMany({ where: { siteId, source: "GSC", status: { in: ["RUNNING", "RETRYING"] } }, select: { id: true, startedAt: true, heartbeatAt: true } });
+    if (active.some((r) => isRunAlive(r, t))) return "already-running";
 
     if (!manual) {
       const lastSuccess = await prisma.seoSyncRun.findFirst({ where: { siteId, source: "GSC", status: "SUCCESS" }, orderBy: { startedAt: "desc" }, select: { startedAt: true } });
@@ -236,13 +264,14 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   async function createRun(siteId: string) {
     const kind = await chooseKind(siteId);
     const plan = await planRange(siteId, kind);
+    const t0 = now();
     return prisma.seoSyncRun.create({
-      data: { siteId, source: "GSC", kind, status: "RUNNING", attempts: 1, rangeFrom: plan.from, rangeTo: kind === "DAILY" ? plan.to : null, startedAt: now() },
+      data: { siteId, source: "GSC", kind, status: "RUNNING", attempts: 1, rangeFrom: plan.from, rangeTo: kind === "DAILY" ? plan.to : null, startedAt: t0, heartbeatAt: t0 },
     });
   }
 
-  /** Importe une tranche. Chaque jour est écrit dans sa propre transaction : lignes remplacées, puis GscDay en dernier. */
-  async function importChunk(client: GscClient, site: ReadySite, range: DateRange, state: { rows: number }): Promise<number> {
+  /** Importe une tranche. Chaque jour est écrit dans sa propre transaction : lignes remplacées, puis agrégats, puis GscDay en dernier. */
+  async function importChunk(client: GscClient, site: ReadySite, runId: string, range: DateRange, state: { rows: number }): Promise<number> {
     const read = (dimensions: string[]) =>
       searchAnalyticsPaged(client, site.gscProperty, { startDate: range.from, endDate: range.to, dimensions, pageSize: deps.pageSize, beforeRequest: pause });
     const rows = toGscRows(site.id, await read(ROW_DIMENSIONS));
@@ -264,6 +293,8 @@ export function createGscImporter(deps: GscImportDeps = {}) {
         async (tx) => {
           await tx.gscRow.deleteMany({ where: { siteId: site.id, date } });
           for (let i = 0; i < dayRows.length; i += ROW_INSERT_BATCH) await tx.gscRow.createMany({ data: dayRows.slice(i, i + ROW_INSERT_BATCH) });
+          // Agrégats du jour recalculés depuis les lignes qui viennent d'être écrites (vidés si le jour n'a plus de lignes).
+          await replaceDayAggregates(tx, site.id, date);
           // Totaux du jour remplacés en bloc (un appareil disparu est supprimé) ; « ALL » écrit en dernier = marqueur de reprise.
           const dayTotals = totals.get(date) ?? [];
           if (dayTotals.length > 0) {
@@ -276,6 +307,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
         },
         { timeout: 120_000, maxWait: 30_000 },
       );
+      await beat(runId); // un jour de plus d'écrit : la collecte est vivante
       written += dayRows.length;
       state.rows += dayRows.length;
     }
@@ -287,12 +319,13 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   async function attempt(client: GscClient, site: ReadySite, runId: string, kind: RunKind, state: { rows: number }): Promise<void> {
     const plan = await planRange(site.id, kind);
     const chunks = plan.empty ? [] : kind === "BACKFILL" ? splitRange(plan.from, plan.to, chunkDays) : [{ from: plan.from, to: plan.to }];
-    await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeFrom: plan.from, ...(kind === "DAILY" ? { rangeTo: plan.to } : {}) } });
+    await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeFrom: plan.from, ...(kind === "DAILY" ? { rangeTo: plan.to } : {}), heartbeatAt: now() } });
     for (const chunk of chunks) {
-      await importChunk(client, site, chunk, state);
-      await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeTo: chunk.to, rowCount: state.rows } });
+      await beat(runId); // début de tranche
+      await importChunk(client, site, runId, chunk, state);
+      await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeTo: chunk.to, rowCount: state.rows, heartbeatAt: now() } });
     }
-    if (plan.empty) await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeTo: plan.to } });
+    if (plan.empty) await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeTo: plan.to, heartbeatAt: now() } });
   }
 
   /** Les tentatives d'une collecte (3 au plus), jusqu'à SUCCESS ou FAILED. Ne lève pas pour une erreur d'import. */
@@ -301,18 +334,18 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     for (let n = 1; n <= MAX_ATTEMPTS; n++) {
       try {
         await attempt(client, site, runId, kind, state);
-        await prisma.seoSyncRun.update({ where: { id: runId }, data: { status: "SUCCESS", error: null, rowCount: state.rows, finishedAt: now() } });
+        await prisma.seoSyncRun.update({ where: { id: runId }, data: { status: "SUCCESS", error: null, rowCount: state.rows, finishedAt: now(), heartbeatAt: now() } });
         return { rows: state.rows, ok: true };
       } catch (err) {
         const message = safeErrorMessage(err);
         log(`site ${site.id} tentative ${n}/${MAX_ATTEMPTS} en échec : ${message}`);
         if (n >= MAX_ATTEMPTS) {
-          await prisma.seoSyncRun.update({ where: { id: runId }, data: { status: "FAILED", error: message, rowCount: state.rows, finishedAt: now() } }).catch(() => {});
+          await prisma.seoSyncRun.update({ where: { id: runId }, data: { status: "FAILED", error: message, rowCount: state.rows, finishedAt: now(), heartbeatAt: now() } }).catch(() => {});
           return { rows: state.rows, ok: false };
         }
-        await prisma.seoSyncRun.update({ where: { id: runId }, data: { status: "RETRYING", attempts: n + 1, error: message, rowCount: state.rows } }).catch(() => {});
+        await prisma.seoSyncRun.update({ where: { id: runId }, data: { status: "RETRYING", attempts: n + 1, error: message, rowCount: state.rows, heartbeatAt: now() } }).catch(() => {});
         await sleep(backoff[Math.min(n - 1, backoff.length - 1)] ?? 0);
-        await prisma.seoSyncRun.update({ where: { id: runId }, data: { status: "RUNNING" } }).catch(() => {});
+        await beat(runId, { status: "RUNNING" });
       }
     }
     return { rows: state.rows, ok: false };
@@ -321,6 +354,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   /** Import de tous les sites actifs, l'un après l'autre. */
   async function runGscImports(): Promise<ImportSummary> {
     const summary: ImportSummary = { sites: 0, rows: 0, failures: 0 };
+    await ensureAllAggregates(); // avant de résoudre le client : fonctionne même sans GSC_CREDENTIALS
     let client: GscClient | null;
     try {
       client = resolveClient();
@@ -368,6 +402,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
       if (site.archivedAt) return refuse("archived");
       const property = site.gscProperty?.trim();
       if (!property) return refuse("no-property");
+      await ensureAggregates(siteId);
       const client = resolveClient();
       if (!client) return refuse("not-configured");
       if ((await gate(siteId, true)) !== "ok") return refuse("already-running");

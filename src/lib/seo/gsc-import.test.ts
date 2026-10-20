@@ -33,7 +33,7 @@ describe("tranches de dates", () => {
 
 describe("message d'échec", () => {
   it("reprend le message déjà traduit d'une HttpError", () => {
-    expect(safeErrorMessage(new HttpError(502, "Google limite le nombre de requêtes : réessaie dans une minute."))).toBe("Google limite le nombre de requêtes : réessaie dans une minute.");
+    expect(safeErrorMessage(new HttpError(502, "Google limite le nombre de requêtes : réessayez dans une minute."))).toBe("Google limite le nombre de requêtes : réessayez dans une minute.");
   });
   it("reste générique pour toute autre erreur, sans recopier son contenu", () => {
     const message = safeErrorMessage(new Error("clé privée -----BEGIN PRIVATE KEY----- SECRET"));

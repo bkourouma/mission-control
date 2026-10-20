@@ -133,6 +133,9 @@ export async function createSite(input: SiteCreate): Promise<SiteDto> {
   }
 }
 
+const GSC_PURGE_WARNING = "La propriété Search Console a changé : les données Search Console de ce site ont été supprimées et seront réimportées depuis Google.";
+const GA4_PURGE_WARNING = "La propriété GA4 a changé : les données GA4 de ce site ont été supprimées et seront réimportées depuis Google.";
+
 export async function updateSite(id: string, patch: SitePatch): Promise<SiteDetailDto> {
   const current = await prisma.site.findUnique({ where: { id } });
   if (!current) throw new HttpError(404, "Site introuvable.");
@@ -163,13 +166,40 @@ export async function updateSite(id: string, patch: SitePatch): Promise<SiteDeta
   if (patch.umamiWebsiteId !== undefined) await assertUmamiFree(prisma, patch.umamiWebsiteId, id);
   if (patch.folderId !== undefined) await assertFolderExists(prisma, patch.folderId);
 
+  // Changement de source : seule une valeur différente de l'actuelle (après rognage) déclenche la purge. Les données
+  // importées de l'ancienne propriété ne décrivent plus ce site ; on les retire pour qu'un nouveau BACKFILL reparte propre.
+  const norm = (v: string | null | undefined) => (v ?? "").trim() || null;
+  const gscChanged = patch.gscProperty !== undefined && norm(patch.gscProperty) !== norm(current.gscProperty);
+  const ga4Changed = patch.ga4PropertyId !== undefined && norm(patch.ga4PropertyId) !== norm(current.ga4PropertyId);
+  const warnings: string[] = [];
+  if (gscChanged) warnings.push(GSC_PURGE_WARNING);
+  if (ga4Changed) warnings.push(GA4_PURGE_WARNING);
+
   try {
-    await prisma.site.update({ where: { id }, data });
+    // Mise à jour et purge dans la MÊME transaction : tout passe ou rien. Si une collecte tournait pendant la purge,
+    // ses écritures suivantes échouent ou ne retrouvent plus leur journal : l'import se termine alors en erreur
+    // propre dans le journal des collectes et sera repris par la collecte suivante, sans corrompre la base.
+    await prisma.$transaction(async (tx) => {
+      await tx.site.update({ where: { id }, data });
+      if (gscChanged) {
+        await tx.gscRow.deleteMany({ where: { siteId: id } });
+        await tx.gscDay.deleteMany({ where: { siteId: id } });
+        await tx.gscQueryDay.deleteMany({ where: { siteId: id } });
+        await tx.gscPageDay.deleteMany({ where: { siteId: id } });
+        await tx.gscCountryDay.deleteMany({ where: { siteId: id } });
+        await tx.seoSyncRun.deleteMany({ where: { siteId: id, source: "GSC" } });
+      }
+      if (ga4Changed) {
+        await tx.ga4DailyPage.deleteMany({ where: { siteId: id } });
+        await tx.seoSyncRun.deleteMany({ where: { siteId: id, source: "GA4" } });
+      }
+    });
   } catch (err) {
     if (isUniqueViolation(err)) throw new HttpError(409, "Ce site Umami est déjà lié à un autre site.");
     throw err;
   }
-  return getSite(id);
+  const detail = await getSite(id);
+  return warnings.length > 0 ? { ...detail, warnings } : detail;
 }
 
 export async function setSiteArchived(id: string, archived: boolean): Promise<SiteDto> {

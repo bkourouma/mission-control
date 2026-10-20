@@ -21,7 +21,8 @@ import {
 } from "@/lib/seo/traffic-types";
 import { isNotSetPage, normalizePageKey, pageDisplayPath } from "@/lib/seo/traffic-url";
 import type { Prisma } from "@/generated/prisma/client";
-import type { DateRange, IsoDate, ResolvedPeriod, SeoSyncKind, SeoSyncStatus, TrendPoint, TrendSeries } from "@/lib/seo/types";
+import type { PageScopeRule } from "@/lib/seo/scope-filter";
+import type { DateRange, IsoDate, ResolvedPeriod, SeoSyncKind, SiteScope, SeoSyncStatus, TrendPoint, TrendSeries } from "@/lib/seo/types";
 
 // ── Croisement (pur) ─────────────────────────────────────────
 
@@ -370,16 +371,48 @@ export async function resolveTrafficPeriod(siteId: string, state: PeriodState, n
 }
 
 /**
- * Index [siteId, page, date] de GscRow. Sans indication, SQLite choisit l'index unique [siteId, date, …] pour une plage de dates
- * puis lit chaque ligne au hasard (mesuré : ~5,6 s pour 500 000 lignes contre ~1 s avec cet index). Si l'index disparaissait
- * (schéma modifié), `withPageIndex` rejoue la requête sans l'indication : plus lent, mais jamais en erreur.
+ * Source des lignes « par page » de Search Console. Les écrans lisent l'agrégat `GscPageDay` (une ligne par page et par jour :
+ * une centaine de fois moins de lignes que `GscRow`) ; un site qui n'a AUCUNE ligne d'agrégat (données importées avant leur
+ * introduction, agrégats pas encore reconstruits) retombe sur `GscRow` : mêmes résultats, plus lent.
  */
-const GSC_PAGE_INDEX = "GscRow_siteId_page_date_idx";
+interface GscSource {
+  /** Table lue (identifiant écrit par le code, jamais une valeur extérieure). */
+  table: Prisma.Sql;
+  /** Agrégat de position : Σ (position × impressions), la position moyenne se recompose avec les impressions. */
+  positionSum: Prisma.Sql;
+  aggregated: boolean;
+  /** Index [siteId, page, date] de la table lue (voir `withPageIndex`). */
+  pageIndex: string;
+  /** Condition de portée (`AND …`) sur les URL complètes, vide quand le site n'est pas restreint. */
+  scope: Prisma.Sql;
+}
 
-async function withPageIndex<T>(run: (hint: Prisma.Sql) => Promise<T>): Promise<T> {
+async function resolveGscSource(siteId: string, rule: PageScopeRule | null): Promise<GscSource> {
+  const { Prisma } = await import("@/generated/prisma/client");
+  const { gscPageScopeSql } = await import("@/lib/seo/scope-filter");
+  const prisma = await getPrisma();
+  const aggregated = (await prisma.gscPageDay.findFirst({ where: { siteId }, select: { id: true } })) !== null;
+  return {
+    table: Prisma.raw(aggregated ? '"GscPageDay"' : '"GscRow"'),
+    positionSum: Prisma.raw(aggregated ? 'SUM("positionSum")' : 'SUM("position" * "impressions")'),
+    aggregated,
+    pageIndex: aggregated ? "GscPageDay_siteId_page_date_clicks_impressions_positionSum_idx" : "GscRow_siteId_page_date_idx",
+    scope: rule ? Prisma.sql`AND ${gscPageScopeSql(Prisma.sql`"page"`, rule)}` : Prisma.empty,
+  };
+}
+
+/**
+ * Index [siteId, page, date] de la table lue (GscPageDay, ou GscRow en repli). Sans indication, SQLite choisit l'index unique
+ * [siteId, date, …] pour une plage de dates, puis regroupe les lignes dans un arbre temporaire et lit les lignes au hasard.
+ * Mesuré au banc (1 M de lignes), GROUP BY page sur 12 mois : GscPageDay ~7 s sans indication contre ~0,8 s avec ; GscRow ~5,6 s
+ * contre ~1 s pour 500 000 lignes. L'indication reste donc nécessaire sur les deux tables. Si l'index disparaissait (schéma
+ * modifié), `withPageIndex` rejoue la requête sans l'indication : plus lent, mais jamais en erreur (test automatique pour les deux
+ * index : `traffic.index.integration.test.ts`).
+ */
+async function withPageIndex<T>(source: GscSource, run: (hint: Prisma.Sql) => Promise<T>): Promise<T> {
   const { Prisma } = await import("@/generated/prisma/client");
   try {
-    return await run(Prisma.raw(`INDEXED BY ${GSC_PAGE_INDEX}`));
+    return await run(Prisma.raw(`INDEXED BY ${source.pageIndex}`));
   } catch (error) {
     if (!/no such index/i.test(String((error as Error)?.message ?? error))) throw error;
     return run(Prisma.empty);
@@ -396,15 +429,15 @@ const chunks = <T>(list: T[], size: number): T[][] => {
 
 /**
  * ÉTAPE 1 (période courante) : agrégat par PAGE SEULE sur [from, to] : clics, impressions, somme position × impressions.
- * Un seul GROUP BY page (index [siteId, page, date]) ; aucune requête n'est lue ici (voir `attachQueries`).
+ * Un seul GROUP BY page ; aucune requête n'est lue ici (voir `attachQueries`). Filtré par la portée du site.
  */
-async function queryGscPageTotals(siteId: string, range: DateRange): Promise<GscPageAgg[]> {
+async function queryGscPageTotals(siteId: string, range: DateRange, source: GscSource): Promise<GscPageAgg[]> {
   const prisma = await getPrisma();
-  const rows = await withPageIndex((hint) =>
+  const rows = await withPageIndex(source, (hint) =>
     prisma.$queryRaw<Array<{ page: string; c: unknown; i: unknown; p: unknown }>>`
-      SELECT page, SUM(clicks) AS c, SUM(impressions) AS i, SUM(position * impressions) AS p
-      FROM GscRow ${hint}
-      WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to}
+      SELECT page, SUM(clicks) AS c, SUM(impressions) AS i, ${source.positionSum} AS p
+      FROM ${source.table} ${hint}
+      WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to} ${source.scope}
       GROUP BY page`,
   );
   return rows.map((r) => ({ page: r.page, clicks: num(r.c), impressions: num(r.i), positionSum: num(r.p), queryCount: 0, topQueries: [] }));
@@ -412,20 +445,23 @@ async function queryGscPageTotals(siteId: string, range: DateRange): Promise<Gsc
 
 /**
  * Période précédente, ÉTAPE 1 : seulement la liste des adresses présentes (lecture de l'index seule, sans toucher aux lignes).
- * Les clics et impressions ne sont lus qu'ensuite, pour les pages retenues (`fillPreviousTotals`).
+ * Les clics et impressions ne sont lus qu'ensuite, pour les pages retenues (`fillPreviousTotals`). Filtrée par la portée du site.
  */
-async function queryGscPageList(siteId: string, range: DateRange): Promise<GscPageAgg[]> {
+async function queryGscPageList(siteId: string, range: DateRange, source: GscSource): Promise<GscPageAgg[]> {
   const prisma = await getPrisma();
-  const rows = await withPageIndex((hint) =>
+  const rows = await withPageIndex(source, (hint) =>
     prisma.$queryRaw<Array<{ page: string }>>`
-      SELECT DISTINCT page FROM GscRow ${hint}
-      WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to}`,
+      SELECT DISTINCT page FROM ${source.table} ${hint}
+      WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to} ${source.scope}`,
   );
   return rows.map((r) => ({ page: r.page, clicks: 0, impressions: 0, positionSum: 0, queryCount: 0, topQueries: [] }));
 }
 
-/** Période précédente, ÉTAPE 3 : clics et impressions des SEULES adresses retenues (par paquets, requête ciblée page IN (…)). */
-async function fillPreviousTotals(siteId: string, range: DateRange, items: GscPageAgg[]): Promise<void> {
+/**
+ * Période précédente, ÉTAPE 3 : clics et impressions des SEULES adresses retenues (par paquets, requête ciblée page IN (…)).
+ * Ces adresses viennent de `queryGscPageList`, déjà filtrée par la portée : inutile de la répéter ici.
+ */
+async function fillPreviousTotals(siteId: string, range: DateRange, items: GscPageAgg[], source: GscSource): Promise<void> {
   if (!items.length) return;
   const { Prisma } = await import("@/generated/prisma/client");
   const prisma = await getPrisma();
@@ -433,7 +469,7 @@ async function fillPreviousTotals(siteId: string, range: DateRange, items: GscPa
   for (const chunk of chunks([...byPage.keys()], ID_CHUNK)) {
     const rows = await prisma.$queryRaw<Array<{ page: string; c: unknown; i: unknown }>>`
       SELECT page, SUM(clicks) AS c, SUM(impressions) AS i
-      FROM GscRow
+      FROM ${source.table}
       WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to} AND page IN (${Prisma.join(chunk)})
       GROUP BY page`;
     for (const r of rows) {
@@ -453,6 +489,9 @@ async function fillPreviousTotals(siteId: string, range: DateRange, items: GscPa
  *  - clé regroupant PLUSIEURS adresses brutes (http/https, www, barre finale…) : liste complète des requêtes de ces adresses,
  *    afin que le nombre de requêtes distinctes reste exact (voir `mergeGsc`). `shared` désigne ces adresses.
  * Aucune approximation : les résultats sont identiques à ceux d'une agrégation (page, requête) sur tout le site.
+ * Lit TOUJOURS GscRow (il n'y a pas d'agrégat page × requête). Les adresses retenues viennent des requêtes déjà filtrées par la
+ * portée du site : inutile de la répéter ici. C'est l'étape la plus longue du rapport (lectures aléatoires dans GscRow : ~1,8 s
+ * pour 5000 pages sur le banc de 1 M de lignes ; ~0,6 s avec un index couvrant, voir le banc `traffic.bench.integration.test.ts`).
  */
 async function attachQueries(siteId: string, range: DateRange, retained: GscPageAgg[], shared: Set<GscPageAgg>): Promise<void> {
   const { Prisma } = await import("@/generated/prisma/client");
@@ -512,23 +551,33 @@ function groupByKey(list: GscPageAgg[]): Map<string, GscPageAgg[]> {
   return byKey;
 }
 
-async function queryGa4Pages(siteId: string, range: DateRange): Promise<Ga4PageAgg[]> {
+/** Condition de portée (`AND …`) sur les chemins d'arrivée GA4 ; vide quand le site n'est pas restreint. */
+async function ga4ScopeSql(rule: PageScopeRule | null): Promise<Prisma.Sql> {
+  const { Prisma } = await import("@/generated/prisma/client");
+  if (!rule) return Prisma.empty;
+  const { landingPathScopeSql } = await import("@/lib/seo/scope-filter");
+  return Prisma.sql`AND ${landingPathScopeSql(Prisma.sql`"landingPage"`, rule)}`;
+}
+
+async function queryGa4Pages(siteId: string, range: DateRange, rule: PageScopeRule | null): Promise<Ga4PageAgg[]> {
   const prisma = await getPrisma();
+  const scope = await ga4ScopeSql(rule);
   const rows = await prisma.$queryRaw<Array<{ landingPage: string; s: unknown; cv: unknown }>>`
     SELECT landingPage, SUM(sessions) AS s, SUM(conversions) AS cv
     FROM Ga4DailyPage
-    WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to}
+    WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to} ${scope}
     GROUP BY landingPage`;
   return rows.map((r) => ({ landingPage: r.landingPage, sessions: num(r.s), conversions: clean(num(r.cv)) }));
 }
 
 /** Sessions et conversions par jour sur [from, to] (période courante + précédente en une requête). */
-async function queryGa4Days(siteId: string, range: DateRange) {
+async function queryGa4Days(siteId: string, range: DateRange, rule: PageScopeRule | null) {
   const prisma = await getPrisma();
+  const scope = await ga4ScopeSql(rule);
   const rows = await prisma.$queryRaw<Array<{ date: string; s: unknown; cv: unknown }>>`
     SELECT date, SUM(sessions) AS s, SUM(conversions) AS cv
     FROM Ga4DailyPage
-    WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to}
+    WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to} ${scope}
     GROUP BY date`;
   const sessions = new Map<IsoDate, number>();
   const conversions = new Map<IsoDate, number>();
@@ -540,20 +589,35 @@ async function queryGa4Days(siteId: string, range: DateRange) {
 }
 
 /**
- * Clics par jour : agrégats journaliers (GscDay, device = 'ALL', exacts même pour les requêtes anonymisées) ; à défaut,
- * somme de GscRow par jour. null si aucune des deux sources n'a de donnée sur l'intervalle.
+ * Clics par jour. Site sans restriction de portée : agrégats journaliers (GscDay, device = 'ALL', exacts même pour les requêtes
+ * anonymisées) ; à défaut, somme des pages par jour (GscPageDay, ou GscRow en repli). Site à portée restreinte (sous-dossier,
+ * page) : GscDay n'est pas filtrable par page, la courbe est donc la somme des pages DE LA PORTÉE par jour. Hypothèse métier :
+ * elle n'inclut pas les requêtes anonymisées par Google, qui n'ont pas de page (voir `TrafficReport.scopeRestricted`).
+ * null si aucune source n'a de donnée sur l'intervalle.
  */
-async function queryClickDays(siteId: string, range: DateRange): Promise<Map<IsoDate, number> | null> {
+async function queryClickDays(siteId: string, range: DateRange, source: GscSource, restricted: boolean): Promise<Map<IsoDate, number> | null> {
   const prisma = await getPrisma();
-  const days = await prisma.$queryRaw<Array<{ date: string; c: unknown }>>`
-    SELECT date, clicks AS c FROM GscDay
-    WHERE siteId = ${siteId} AND device = 'ALL' AND date >= ${range.from} AND date <= ${range.to}`;
-  if (days.length) return new Map(days.map((d) => [d.date, num(d.c)]));
+  if (!restricted) {
+    const days = await prisma.$queryRaw<Array<{ date: string; c: unknown }>>`
+      SELECT date, clicks AS c FROM GscDay
+      WHERE siteId = ${siteId} AND device = 'ALL' AND date >= ${range.from} AND date <= ${range.to}`;
+    if (days.length) return new Map(days.map((d) => [d.date, num(d.c)]));
+  }
   const rows = await prisma.$queryRaw<Array<{ date: string; c: unknown }>>`
-    SELECT date, SUM(clicks) AS c FROM GscRow
-    WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to}
+    SELECT date, SUM(clicks) AS c FROM ${source.table}
+    WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to} ${source.scope}
     GROUP BY date`;
   return rows.length ? new Map(rows.map((d) => [d.date, num(d.c)])) : null;
+}
+
+/** Y a-t-il au moins une ligne Search Console (dans la portée du site) sur l'intervalle ? */
+async function queryHasGscData(siteId: string, range: DateRange, source: GscSource): Promise<boolean> {
+  const prisma = await getPrisma();
+  const rows = await prisma.$queryRaw<Array<{ x: unknown }>>`
+    SELECT 1 AS x FROM ${source.table}
+    WHERE siteId = ${siteId} AND date >= ${range.from} AND date <= ${range.to} ${source.scope}
+    LIMIT 1`;
+  return rows.length > 0;
 }
 
 function hasGscCredentials(getEnv: () => { GSC_CREDENTIALS?: string }): boolean {
@@ -619,19 +683,24 @@ export async function loadTrafficReport(
   const ga4 = await loadGa4Status(siteId, propertyId, cover._min.date, cover._max.date);
 
   const hasGscProperty = !!site.gscProperty?.trim();
-  const hasGscData = !!(await prisma.gscRow.findFirst({ where: { siteId, date: { gte: cur.from, lte: cur.to } }, select: { id: true } }));
+
+  // Portée du site : sous-dossier ou page = Search Console et GA4 filtrés ; domaine / sous-domaine (ou valeur inexploitable) = rien.
+  const { pageScopeRule } = await import("@/lib/seo/scope-filter");
+  const rule = pageScopeRule(site.scope as SiteScope, site.scopeValue);
+  const source = await resolveGscSource(siteId, rule);
+  const hasGscData = await queryHasGscData(siteId, cur, source);
 
   // Intervalle qui couvre période courante + précédente pour les courbes (une seule requête par source).
   const span: DateRange = { from: prev ? prev.from : cur.from, to: cur.to };
 
   // 1. Agrégats PAR PAGE (courante : totaux ; précédente : liste des adresses), GA4 et courbes.
   const [gsc, previousGsc, ga4Cur, ga4Prev, ga4Days, clickDays] = await Promise.all([
-    queryGscPageTotals(siteId, cur),
-    prev ? queryGscPageList(siteId, prev) : Promise.resolve(null),
-    ga4Available ? queryGa4Pages(siteId, cur) : Promise.resolve(null),
-    ga4Available && prev ? queryGa4Pages(siteId, prev) : Promise.resolve(null),
-    ga4Available ? queryGa4Days(siteId, span) : Promise.resolve(null),
-    queryClickDays(siteId, span),
+    queryGscPageTotals(siteId, cur, source),
+    prev ? queryGscPageList(siteId, prev, source) : Promise.resolve(null),
+    ga4Available ? queryGa4Pages(siteId, cur, rule) : Promise.resolve(null),
+    ga4Available && prev ? queryGa4Pages(siteId, prev, rule) : Promise.resolve(null),
+    ga4Available ? queryGa4Days(siteId, span, rule) : Promise.resolve(null),
+    queryClickDays(siteId, span, source, rule !== null),
   ]);
 
   // 2. Classement APRÈS fusion des clés normalisées (le tri ne dépend que des clics, sessions et clé) : on retient les `maxRows`
@@ -642,7 +711,7 @@ export async function loadTrafficReport(
   const retainedCur = keep(gsc);
   const shared = new Set<GscPageAgg>();
   for (const group of groupByKey(retainedCur).values()) if (group.length > 1) for (const it of group) shared.add(it);
-  await Promise.all([attachQueries(siteId, cur, retainedCur, shared), prev && previousGsc ? fillPreviousTotals(siteId, prev, keep(previousGsc)) : Promise.resolve()]);
+  await Promise.all([attachQueries(siteId, cur, retainedCur, shared), prev && previousGsc ? fillPreviousTotals(siteId, prev, keep(previousGsc), source) : Promise.resolve()]);
 
   // 3. Fusion finale, limitée aux clés retenues (mêmes lignes, même ordre : le tri ne dépend ni des requêtes ni de la période
   //    précédente). Les sessions « (not set) » viennent du premier croisement, qui a vu toutes les lignes GA4.
@@ -688,5 +757,6 @@ export async function loadTrafficReport(
     totalPages: ranking.keys.length,
     truncated: ranking.keys.length > maxRows,
     ga4NotSetSessions: ga4Available ? ranking.ga4NotSetSessions : 0,
+    scopeRestricted: rule !== null,
   };
 }

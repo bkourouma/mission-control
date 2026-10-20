@@ -95,7 +95,7 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <p className="text-sm font-medium">Supprimer le site</p>
-          <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">Supprime définitivement le site et les données de suivi qui lui sont rattachées. Préférez l&apos;archivage si vous voulez garder l&apos;historique.</p>
+          <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">Cette action supprime définitivement le site et les données de suivi qui lui sont rattachées. Préférez l&apos;archivage si vous voulez garder l&apos;historique.</p>
         </div>
         <Button type="button" variant="destructive" className="shrink-0" onClick={() => setOpen(true)}>
           <Trash2 aria-hidden />

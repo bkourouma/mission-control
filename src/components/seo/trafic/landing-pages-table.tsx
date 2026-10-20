@@ -116,7 +116,7 @@ export function LandingPagesTable({
                     href={href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="shrink-0 rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+                    className="-m-2.5 shrink-0 rounded-sm p-2.5 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
                   >
                     <ExternalLink className="size-3.5" aria-hidden />
                     <span className="sr-only">

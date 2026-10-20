@@ -81,7 +81,7 @@ export function UmamiSection({ siteId, periodQuery }: { siteId: string; periodQu
       ) : data.state === "NOT_LINKED" ? (
         <Notice
           title="Ce site n'est pas relié à Umami"
-          text="Choisis le site Umami correspondant dans les paramètres pour afficher ses visites ici."
+          text="Choisissez le site Umami correspondant dans les paramètres pour afficher ses visites ici."
           action={
             <Link href={`/seo/${siteId}/parametres`} className={buttonVariants({ variant: "outline", size: "sm" })}>
               Ouvrir les paramètres

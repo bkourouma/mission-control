@@ -78,7 +78,7 @@ export function SiteSourcesSection({ site, repo }: { site: SiteDto; repo: Linked
         void save();
       }}
     >
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid gap-3 2xl:grid-cols-3">
         <SourceCard icon={Search} title="Search Console" connected={sourceIsSet(baseline.gscProperty)}>
           <GscPropertyField id="source-gsc" value={values.gscProperty} onChange={(v) => set("gscProperty", v)} domain={site.domain} error={fieldError("gscProperty")} disabled={busy} />
         </SourceCard>

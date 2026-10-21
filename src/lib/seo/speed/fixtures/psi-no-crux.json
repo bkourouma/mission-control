@@ -1,0 +1,110 @@
+{
+  "kind": "pagespeedonline#result",
+  "id": "https://www.exemple.test/",
+  "lighthouseResult": {
+    "requestedUrl": "https://www.exemple.test/",
+    "finalUrl": "https://www.exemple.test/",
+    "lighthouseVersion": "12.2.1",
+    "fetchTime": "2026-10-20T08:15:00.000Z",
+    "audits": {
+      "largest-contentful-paint": {
+        "title": "Largest Contentful Paint",
+        "score": 0.4,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 3300
+      },
+      "cumulative-layout-shift": {
+        "title": "Cumulative Layout Shift",
+        "score": 0.9,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 0.12
+      },
+      "total-blocking-time": {
+        "title": "Total Blocking Time",
+        "score": 0.5,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 340
+      },
+      "unused-javascript": {
+        "title": "Reduce unused JavaScript",
+        "score": 0.4,
+        "scoreDisplayMode": "metricSavings",
+        "numericValue": 700,
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 700,
+          "overallSavingsBytes": 150000,
+          "items": []
+        },
+        "metricSavings": {
+          "LCP": 700,
+          "FCP": 700
+        }
+      },
+      "uses-long-cache-ttl": {
+        "title": "Serve static assets with an efficient cache policy",
+        "score": 0.5,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 12,
+        "details": {
+          "type": "table",
+          "items": []
+        }
+      }
+    },
+    "categories": {
+      "performance": {
+        "id": "performance",
+        "title": "Performance",
+        "score": 0.62,
+        "auditRefs": [
+          {
+            "id": "largest-contentful-paint",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "cumulative-layout-shift",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "total-blocking-time",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "unused-javascript",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "uses-long-cache-ttl",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "screenshot-thumbnails",
+            "weight": 0,
+            "group": "hidden"
+          }
+        ]
+      },
+      "seo": {
+        "id": "seo",
+        "title": "SEO",
+        "score": 0.9,
+        "auditRefs": [
+          {
+            "id": "meta-description",
+            "weight": 0
+          },
+          {
+            "id": "image-alt",
+            "weight": 0
+          }
+        ]
+      }
+    }
+  }
+}

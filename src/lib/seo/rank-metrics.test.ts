@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CTR_TOTAL, ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrAt } from "@/lib/seo/rank-ctr";
 import { computeIndicators, isRelativeTarget, keywordWeights, normalizeUrl, pathKey, referenceWeekFor, urlMatchesTarget } from "@/lib/seo/rank-metrics-core";
 import {
   buildCannibalizationView,
@@ -8,6 +8,7 @@ import {
   buildOverviewView,
   buildPagesView,
   buildSerpFeaturesView,
+  shareOfVoiceWeeks,
   viewWeek,
   weeklyIndicators,
 } from "@/lib/seo/rank-metrics";
@@ -47,7 +48,7 @@ describe("computeIndicators", () => {
     expect(r.visibilityPct).toBe(27.3); // 1000 x 0,30 / 1100
     expect(r.estimatedTraffic).toBe(300);
     expect(r.averagePosition).toBe(50.5);
-    expect(r.shareOfVoicePct).toBe(Math.round(((300 / (1100 * CTR_TOTAL)) * 100) * 10) / 10);
+    expect(r.shareOfVoicePct).toBeNull(); // dépend des concurrents : renseignée par les vues
     expect([r.ranked, r.top3, r.top10]).toEqual([1, 1, 1]);
   });
 
@@ -109,7 +110,8 @@ describe("buildLandscapeView", () => {
     expect(view.visibility).toEqual({ value: 8.6, previous: 3.1, sparkline: [0.8, 8.8, 8.6], previousSparkline: [3.1] });
     expect(view.estimatedTraffic).toMatchObject({ value: 165, previous: 50 });
     expect(view.averagePosition).toMatchObject({ value: 28.5, previous: 52.5 });
-    expect(view.shareOfVoice.value).not.toBeNull();
+    expect(view.shareOfVoice).toBeNull(); // aucun concurrent suivi : indicateur masqué
+    expect(view.shareOfVoiceCompetitors).toBe(0);
   });
 
   it("répartition par tranche + non classés", () => {
@@ -366,6 +368,90 @@ describe("buildSerpFeaturesView", () => {
   });
 });
 
+describe("buildSerpFeaturesView : occupants", () => {
+  const W = "2026-10-19";
+  it("occupants connus : top 5 hors site, concurrents suivis marqués, tri par mots-clés puis domaine", () => {
+    const v = buildSerpFeaturesView(
+      makeDataset({
+        keywords: [{ id: "k1" }, { id: "k2" }, { id: "k3" }],
+        competitors: [{ domain: "rival.com", name: null }],
+        points: [
+          ["k1", W, 3, undefined, ["images"], ["images"], { images: ["exemple.com", "zeta.com", "blog.rival.com", "alpha.com"] }],
+          ["k2", W, 5, undefined, ["images"], [], { images: ["zeta.com", "rival.com", "sous.exemple.com"] }],
+          ["k3", W, 8, undefined, ["images"], [], { images: ["zeta.com"] }],
+        ],
+      }),
+    );
+    const images = v.features.find((f) => f.feature === "images")!;
+    // zeta : 3 mots-clés ; blog.rival.com et rival.com : 1 chacun ; alpha : 1 ; le site et son sous-domaine sont exclus.
+    expect(images.topHolders).toEqual([
+      { domain: "zeta.com", keywords: 3, isCompetitor: false },
+      { domain: "alpha.com", keywords: 1, isCompetitor: false },
+      { domain: "blog.rival.com", keywords: 1, isCompetitor: true },
+      { domain: "rival.com", keywords: 1, isCompetitor: true },
+    ]);
+    expect(v.competitorDomains).toEqual(["rival.com"]);
+    expect(v.holdersMissing).toBe(false);
+    const k2 = images.keywords.find((k) => k.keywordId === "k2")!;
+    expect(k2).toMatchObject({ holdersKnown: true, holders: ["zeta.com", "rival.com"] });
+    expect(images.keywords.find((k) => k.keywordId === "k1")).toMatchObject({ owned: true, holders: ["zeta.com", "blog.rival.com", "alpha.com"] });
+    const row = v.matrix.find((m) => m.keywordId === "k2")!;
+    expect(row).toMatchObject({ holdersKnown: true, holders: { images: ["zeta.com", "rival.com"] }, unidentified: [] });
+  });
+
+  it("limite de 5 occupants par élément", () => {
+    const holders = ["a.com", "b.com", "c.com", "d.com", "e.com", "f.com", "g.com"];
+    const v = buildSerpFeaturesView(makeDataset({ keywords: [{ id: "k1" }], points: [["k1", W, 2, undefined, ["video"], [], { video: holders }]] }));
+    expect(v.features.find((f) => f.feature === "video")!.topHolders.map((h) => h.domain)).toEqual(["a.com", "b.com", "c.com", "d.com", "e.com"]);
+  });
+
+  it("relevé ancien : occupants inconnus (jamais « non identifié »), avertissement demandé", () => {
+    const v = buildSerpFeaturesView(makeDataset({ keywords: [{ id: "k1" }], points: [["k1", W, 2, undefined, ["images", "video"], ["video"]]] }));
+    expect(v.holdersMissing).toBe(true);
+    expect(v.matrix[0]).toMatchObject({ holdersKnown: false, holders: {}, unidentified: [] });
+    const images = v.features.find((f) => f.feature === "images")!;
+    expect(images.topHolders).toEqual([]);
+    expect(images.keywords[0]).toMatchObject({ holdersKnown: false, holders: [] });
+  });
+
+  it("relevé récent sans occupant pour un élément : « non identifié » ; relevé sans élément : pas d'avertissement", () => {
+    const v = buildSerpFeaturesView(
+      makeDataset({
+        keywords: [{ id: "k1" }, { id: "k2" }],
+        points: [
+          ["k1", W, 2, undefined, ["images", "video"], [], { images: ["a.com"] }],
+          ["k2", W, 4, undefined, [], []],
+        ],
+      }),
+    );
+    expect(v.holdersMissing).toBe(false);
+    const k1 = v.matrix.find((m) => m.keywordId === "k1")!;
+    expect(k1).toMatchObject({ holdersKnown: true, holders: { images: ["a.com"] }, unidentified: ["video"] });
+    expect(v.matrix.find((m) => m.keywordId === "k2")).toMatchObject({ holdersKnown: true, unidentified: [] });
+  });
+
+  it("mélange ancien et récent : avertissement, et seuls les relevés connus comptent dans le top", () => {
+    const v = buildSerpFeaturesView(
+      makeDataset({
+        keywords: [{ id: "k1" }, { id: "k2" }],
+        points: [
+          ["k1", W, 2, undefined, ["images"], [], { images: ["a.com"] }],
+          ["k2", W, 3, undefined, ["images"], []],
+        ],
+      }),
+    );
+    expect(v.holdersMissing).toBe(true);
+    expect(v.features.find((f) => f.feature === "images")!.topHolders).toEqual([{ domain: "a.com", keywords: 1, isCompetitor: false }]);
+  });
+
+  it("seul le domaine du site occupe : aucun autre occupant, ni concurrent", () => {
+    const v = buildSerpFeaturesView(makeDataset({ keywords: [{ id: "k1" }], points: [["k1", W, 1, undefined, ["images"], ["images"], { images: ["exemple.com"] }]] }));
+    expect(v.features.find((f) => f.feature === "images")!.topHolders).toEqual([]);
+    expect(v.matrix[0].holders).toEqual({});
+    expect(v.matrix[0].unidentified).toEqual([]);
+  });
+});
+
 describe("buildOverviewView", () => {
   it("une ligne par mot-clé suivi, concurrents et extras", () => {
     const ds = makeDataset({
@@ -373,7 +459,7 @@ describe("buildOverviewView", () => {
       points: POINTS,
       competitors: [{ domain: "concurrent-a.com", name: "A" }, { domain: "concurrent-b.com", name: null }],
     });
-    const v = buildOverviewView(ds, new Map([["a", { "concurrent-a.com": 1 }]]), { proposals: [{ id: "p", query: "q", reason: null, page: null }], rejected: [{ id: "r", query: "rr" }] });
+    const v = buildOverviewView(ds, new Map([["a", { "concurrent-a.com": 1 }]]), { proposals: [{ id: "p", query: "q", reason: null, page: null }] });
     expect(v.week).toBe("2026-10-19");
     expect(v.series.map((w) => w.week)).toEqual(["2026-10-05", "2026-10-12", "2026-10-19"]);
     expect(v.previousSeries.map((w) => w.week)).toEqual(["2026-09-21"]);
@@ -387,7 +473,6 @@ describe("buildOverviewView", () => {
     expect(v.rows.find((r) => r.keywordId === "e")).toMatchObject({ checked: false, position: null, kind: null, week: null, competitorPositions: { "concurrent-a.com": null, "concurrent-b.com": null } });
     expect(v.competitors).toHaveLength(2);
     expect(v.proposals).toHaveLength(1);
-    expect(v.rejected).toEqual([{ id: "r", query: "rr" }]);
   });
 });
 
@@ -423,5 +508,121 @@ describe("briques : adresses et semaines de référence", () => {
 
   it("ctrAt reste cohérent avec les poids : volume 0 sans effet", () => {
     expect(ctrAt(3)).toBe(0.1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// Part de voix (site + concurrents suivis)
+// ─────────────────────────────────────────────────────────────
+
+describe("part de voix : vues Paysage et Vue d'ensemble", () => {
+  const COMPETITORS = [{ domain: "concurrent-a.com", name: "A" }, { domain: "concurrent-b.com", name: null }];
+  const KW: TestKeyword[] = [{ id: "a", volume: 1000 }, { id: "b", volume: 1000 }];
+  // Période courante : lundis 10-05, 10-12, 10-19 ; précédente : 09-21 (période 28 j au 2026-10-21 avec comparaison).
+  const PTS: TestPoint[] = [
+    ["a", "2026-09-21", 1],
+    ["a", "2026-10-12", 1],
+    ["b", "2026-10-12", null],
+    ["a", "2026-10-19", 1],
+    ["b", "2026-10-19", 2],
+  ];
+  const ranks = (keywordId: string, weekStart: string, a: number | null, b: number | null, hasResults = true) => ({
+    keywordId,
+    weekStart,
+    ranks: { "concurrent-a.com": a, "concurrent-b.com": b },
+    hasResults,
+  });
+  const RANKS = [
+    ranks("a", "2026-09-21", 2, null), // site 0,30 ÷ (0,30 + 0,15) = 66,7
+    ranks("a", "2026-10-12", 1, null), // 0,30 ÷ 0,60 ; b non classé du site, concurrent absent : 0 clic → 50
+    ranks("b", "2026-10-12", null, null),
+    ranks("a", "2026-10-19", 3, 2), // 0,30 ÷ (0,30 + 0,10 + 0,15) ; b : 0,15 ÷ (0,15 + 0,30) → total 0,45 ÷ 1,0
+    ranks("b", "2026-10-19", 1, null),
+  ];
+
+  it("Paysage : valeur, valeur précédente et courbe issues de la même formule semaine par semaine", () => {
+    const v = buildLandscapeView(makeDataset({ keywords: KW, points: PTS, competitors: COMPETITORS }), RANKS);
+    expect(v.shareOfVoiceCompetitors).toBe(2);
+    // 10-19 : site 1000×0,30 + 1000×0,15 = 450 ; concurrents 1000×(0,10+0,15) + 1000×0,30 = 550 → 45,0
+    expect(v.shareOfVoice?.value).toBe(45);
+    expect(v.shareOfVoice?.previous).toBe(66.7);
+    // 10-12 : site 300 ; concurrent a (1er) 300 → 50,0
+    expect(v.shareOfVoice?.sparkline).toEqual([50, 45]);
+    expect(v.shareOfVoice?.previousSparkline).toEqual([66.7]);
+  });
+
+  it("Paysage : aucune donnée de concurrents (aucun résultat) : part de voix inconnue, jamais 100 %", () => {
+    const v = buildLandscapeView(makeDataset({ keywords: KW, points: PTS, competitors: COMPETITORS }), []);
+    expect(v.shareOfVoice).not.toBeNull();
+    expect(v.shareOfVoice?.value).toBeNull();
+    expect(v.shareOfVoice?.previous).toBeNull();
+    expect(v.shareOfVoice?.sparkline).toEqual([]);
+  });
+
+  it("Paysage : semaines sans résultats = trou dans la courbe ; valeur précédente inconnue, pas de variation fictive", () => {
+    const sparse = [
+      ranks("a", "2026-09-21", null, null, false),
+      ranks("a", "2026-10-12", null, null, false),
+      ranks("b", "2026-10-12", null, null, false),
+      ranks("a", "2026-10-19", 3, 2),
+      ranks("b", "2026-10-19", 1, null),
+    ];
+    const v = buildLandscapeView(makeDataset({ keywords: KW, points: PTS, competitors: COMPETITORS }), sparse);
+    expect(v.shareOfVoice?.value).toBe(45);
+    expect(v.shareOfVoice?.previous).toBeNull();
+    expect(v.shareOfVoice?.sparkline).toEqual([45]);
+    expect(v.shareOfVoice?.previousSparkline).toEqual([]);
+  });
+
+  it("une semaine où au moins un relevé a des résultats garde la formule (les autres mots-clés comptent 0 clic)", () => {
+    const partial = [ranks("a", "2026-10-19", 1, null), ranks("b", "2026-10-19", null, null, false)];
+    const v = buildLandscapeView(makeDataset({ keywords: KW, points: PTS, competitors: COMPETITORS }), partial);
+    // site 450 (1er et 2e) ; concurrent A 1er sur k1 : 300 → 450 ÷ 750 = 60
+    expect(v.shareOfVoice?.value).toBe(60);
+  });
+
+  it("Paysage : personne n'est classé la semaine affichée : valeur null (affichée « — »), pas de point dans la courbe", () => {
+    const v = buildLandscapeView(makeDataset({ keywords: [{ id: "a", volume: 10 }], points: [["a", "2026-10-19", null]], competitors: COMPETITORS }), []);
+    expect(v.shareOfVoice).not.toBeNull();
+    expect(v.shareOfVoice?.value).toBeNull();
+    expect(v.shareOfVoice?.sparkline).toEqual([]);
+  });
+
+  it("Paysage : aucun concurrent suivi, l'indicateur est masqué même si des positions de concurrents sont fournies", () => {
+    const v = buildLandscapeView(makeDataset({ keywords: KW, points: PTS }), RANKS);
+    expect(v.shareOfVoice).toBeNull();
+    expect(v.shareOfVoiceCompetitors).toBe(0);
+  });
+
+  it("Paysage : sans comparaison, pas de valeur précédente", () => {
+    const v = buildLandscapeView(makeDataset({ keywords: KW, points: PTS, competitors: COMPETITORS, compare: false }), RANKS);
+    expect(v.shareOfVoice?.previous).toBeNull();
+    expect(v.shareOfVoice?.previousSparkline).toEqual([]);
+  });
+
+  it("Vue d'ensemble : séries avec la part de voix et indicateur disponible", () => {
+    const extras = { proposals: [] };
+    const v = buildOverviewView(makeDataset({ keywords: KW, points: PTS, competitors: COMPETITORS }), new Map(), extras, RANKS);
+    expect(v.shareOfVoice).toEqual({ available: true, competitors: 2 });
+    expect(v.series.map((w) => w.shareOfVoicePct)).toEqual([50, 45]); // une valeur par semaine relevée
+    expect(v.previousSeries.map((w) => w.shareOfVoicePct)).toEqual([66.7]);
+  });
+
+  it("Vue d'ensemble : sans concurrent suivi, indicateur indisponible et courbe vide", () => {
+    const v = buildOverviewView(makeDataset({ keywords: KW, points: PTS }), new Map(), { proposals: [] }, RANKS);
+    expect(v.shareOfVoice).toEqual({ available: false, competitors: 0 });
+    expect(v.series.every((w) => w.shareOfVoicePct === null)).toBe(true);
+  });
+
+  it("shareOfVoiceWeeks : semaines des périodes courante et précédente seulement", () => {
+    const ds = makeDataset({ keywords: KW, points: [...PTS, ["a", "2026-08-03", 4]] });
+    expect(shareOfVoiceWeeks(ds)).toEqual(["2026-09-21", "2026-10-12", "2026-10-19"]);
+    expect(shareOfVoiceWeeks(makeDataset({ keywords: KW, points: [] }))).toEqual([]);
+  });
+
+  it("weeklyIndicators : part de voix renseignée avec les positions des concurrents", () => {
+    const ds = makeDataset({ keywords: KW, points: PTS, competitors: COMPETITORS });
+    expect(weeklyIndicators(ds, RANKS).map((w) => [w.week, w.shareOfVoicePct])).toEqual([["2026-09-21", 66.7], ["2026-10-12", 50], ["2026-10-19", 45]]);
+    expect(weeklyIndicators(ds).every((w) => w.shareOfVoicePct === null)).toBe(true); // aucune donnée de concurrents
   });
 });

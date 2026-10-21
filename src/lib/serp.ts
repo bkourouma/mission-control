@@ -7,6 +7,7 @@
  * résultats Google de chaque mot-clé suivi, et on en tire la « part de visibilité » de chaque domaine.
  */
 import { normalizeHost } from "@/lib/search";
+import { ctrAt } from "@/lib/seo/rank-ctr";
 
 export const SERP_COUNTRY = "ci";
 export const SERP_LANGUAGE = "fr";
@@ -54,11 +55,10 @@ export function ownResult(results: SerpResult[], siteDomain: string): SerpResult
 }
 
 /**
- * Part des clics qu'obtient en moyenne chaque position de la 1re page (ordre de grandeur des études de taux de clic).
- * Être 1er rapporte bien plus qu'être 8e : la visibilité en tient compte au lieu de compter les présences.
+ * Part des clics qu'obtient une position de la 1re page : la courbe UNIQUE de `seo/rank-ctr.ts` (la même que Positions et
+ * Concurrents). Être 1er rapporte bien plus qu'être 8e : la visibilité en tient compte au lieu de compter les présences.
  */
-const CTR = [0.28, 0.15, 0.11, 0.08, 0.06, 0.05, 0.04, 0.03, 0.025, 0.02];
-export const ctrOf = (position: number | null | undefined): number => (position && position >= 1 && position <= CTR.length ? CTR[Math.round(position) - 1] : 0);
+export const ctrOf = (position: number | null | undefined): number => ctrAt(position);
 
 /** Un relevé d'un mot-clé, tel que les calculs le voient. */
 export interface Snapshot {
@@ -85,7 +85,7 @@ function bestByDomain(results: SerpResult[], siteDomain: string): Map<string, nu
 export function visibility(positions: (number | null)[], keywordCount: number): number {
   if (keywordCount <= 0) return 0;
   const sum = positions.reduce<number>((s, p) => s + ctrOf(p), 0);
-  return Math.round((sum / (keywordCount * CTR[0])) * 1000) / 10;
+  return Math.round((sum / (keywordCount * ctrAt(1))) * 1000) / 10;
 }
 
 export interface CompetitorStat {
@@ -242,7 +242,3 @@ export function checkTrend(latest: number | null | undefined, previous: number |
   return latest < previous ? "up" : latest > previous ? "down" : "same";
 }
 
-/** Le relevé d'un mot-clé est-il dû ? (jamais relevé, ou dernier relevé plus vieux que la période, à une heure près) */
-export function isDue(lastCheckedAt: Date | null, now: number, everyDays = CHECK_EVERY_DAYS): boolean {
-  return !lastCheckedAt || now - lastCheckedAt.getTime() >= everyDays * 86_400_000 - 3_600_000;
-}

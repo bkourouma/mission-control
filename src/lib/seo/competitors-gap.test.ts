@@ -44,6 +44,33 @@ const item = (keyword: string, volume: number | null, positions: Record<string, 
   ...extra,
 });
 
+describe("écart à 6 domaines (site + 5 concurrents)", () => {
+  const six = ["a.com", "b.com", "c.com", "d.com", "e.com"];
+  it.each([
+    ["site devant les cinq", 3, [8, 9, 10, 11, 12], ["shared", "strong"]],
+    ["site derrière les cinq", 30, [8, 9, 10, 11, 12], ["shared", "weak"]],
+    ["site au milieu : ni fort ni faible", 10, [3, 4, 20, 30, 40], ["shared"]],
+    ["site non classé, un seul concurrent classé sur cinq", null, [null, null, 7, null, null], ["untapped"]],
+    ["site non classé, les cinq classés", null, [1, 2, 3, 4, 5], ["missing", "untapped"]],
+    ["site seul classé face à cinq", 12, [null, null, null, null, null], ["unique"]],
+    ["aucun classé", null, [null, null, null, null, null], []],
+  ] as Array<[string, number | null, Array<number | null>, string[]]>)("%s", (_nom, site, concurrents, attendu) => {
+    expect(categorizeGap(site, concurrents)).toEqual(attendu);
+  });
+
+  it("buildGapData : six colonnes de position, compteurs cohérents", () => {
+    const positions = (site: number | null, ...others: Array<number | null>) =>
+      Object.fromEntries([["site.com", site], ...six.map((d, i) => [d, others[i] ?? null])]) as Record<string, number | null>;
+    const data = buildGapData(
+      [item("un", 500, positions(2, 5, 6, 7, 8, 9)), item("deux", 400, positions(null, 3, null, null, null, null)), item("trois", 300, positions(4, null, null, null, null, null))],
+      { site: "site.com", competitors: six, limit: 500, total: 3 },
+    );
+    expect(data.competitors).toEqual(six);
+    expect(Object.keys(data.rows[0]!.positions)).toEqual(["site.com", ...six]);
+    expect(data.counts).toEqual({ shared: 1, missing: 0, weak: 0, strong: 1, untapped: 1, unique: 1 });
+  });
+});
+
 describe("buildGapData", () => {
   const opts = { site: "https://WWW.Site.com", competitors: ["a.com", "B.com"], limit: 500, total: 1234 };
 

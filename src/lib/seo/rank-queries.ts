@@ -3,7 +3,8 @@
  *
  * Règles de lecture :
  * - jamais de N+1 : un nombre FIXE de requêtes, quel que soit le nombre de mots-clés ou de sites ;
- * - la colonne `results` (gros JSON) n'est JAMAIS lue sauf par `loadCompetitorPositions`, pour UNE semaine, et seulement si le site
+ * - la colonne `results` (gros JSON) n'est JAMAIS lue sauf par `loadCompetitorRanks` (part de voix des vues Paysage et Vue d'ensemble :
+ *   une seule requête pour les semaines des périodes affichées) et `loadCompetitorPositions` (une semaine), et seulement si le site
  *   a des concurrents suivis (tous les autres `select` sont explicites et l'excluent) ;
  * - les `loadXView` renvoient toujours une vue valide (vide si besoin) et ne lèvent pas quand le jeu de données est vide.
  */
@@ -11,9 +12,11 @@ import { prisma } from "@/lib/db";
 import { COUNTRY_LOCATION_CODES, createPrismaSpendLedger, getSpendStatus, languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo";
 import { resolvePeriod, shiftDays, todayIso } from "@/lib/seo/period";
 import { weeklySeries } from "@/lib/seo/rank-metrics-core";
-import { buildCannibalizationView, buildLandscapeView, buildOverviewView, buildPagesView, buildSerpFeaturesView, viewWeek } from "@/lib/seo/rank-metrics";
+import { buildCannibalizationView, buildLandscapeView, buildOverviewView, buildPagesView, buildSerpFeaturesView, shareOfVoiceWeeks, viewWeek } from "@/lib/seo/rank-metrics";
+import { bestRanksByDomain } from "@/lib/seo/rank-share-of-voice";
 import type {
   CannibalizationView,
+  CompetitorRanks,
   LandscapeView,
   OverviewView,
   PagesView,
@@ -34,6 +37,7 @@ import {
   UNKNOWN_LOCATION_CODE,
   isKeywordIntent,
   parseRankResults,
+  parseFeatureHolders,
   parseSerpFeatures,
   parseTags,
   type IsoDay,
@@ -259,7 +263,7 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
           where: { siteId: site.id, device: settings.device, locationCode: settings.locationCode, weekStart: { gte: from } },
-          select: { keywordId: true, weekStart: true, position: true, url: true, features: true, ownFeatures: true },
+          select: { keywordId: true, weekStart: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true },
           orderBy: [{ weekStart: "asc" }, { keywordId: "asc" }],
         }),
     keywords.length === 0
@@ -282,6 +286,7 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
       url: c.url,
       features: c.features === "[]" ? [] : parseSerpFeatures(c.features),
       ownFeatures: c.ownFeatures === "[]" ? [] : parseSerpFeatures(c.ownFeatures),
+      featureHolders: c.featureHolders === "{}" ? {} : parseFeatureHolders(c.featureHolders),
     });
   }
 
@@ -326,14 +331,39 @@ export async function loadCompetitorPositions(ctx: RankContext, keywordIds: stri
   });
   for (const row of rows) {
     if (!wanted.has(row.keywordId)) continue;
-    const best: Record<string, number | null> = Object.fromEntries(domains.map((d) => [d, null]));
-    for (const [rank, domain] of parseRankResults(row.results)) {
-      for (const d of domains) {
-        if ((domain === d || domain.endsWith(`.${d}`)) && (best[d] === null || rank < (best[d] ?? Infinity))) best[d] = rank;
-      }
-    }
-    out.set(row.keywordId, best);
+    out.set(row.keywordId, bestRanksByDomain(parseRankResults(row.results), domains));
   }
+  return out;
+}
+
+/**
+ * Positions des concurrents suivis (meilleur rang, sous-domaines compris) pour chaque relevé des semaines données : base de la part de
+ * voix, semaine par semaine. UNE requête, limitée au site, à l'appareil et au lieu des réglages et aux colonnes `keywordId, weekStart,
+ * results` (la position du site vient du jeu de données). Sans concurrent suivi ou sans semaine : aucune lecture. Un relevé sans
+ * concurrent dans `results` renvoie quand même une entrée (tous à null ; `hasResults` dit si `results` est vide) ; un relevé absent n'en renvoie pas (= 0 clic pour chacun).
+ */
+export async function loadCompetitorRanks(ctx: RankContext, keywordIds: readonly string[], weeks: readonly IsoDay[]): Promise<CompetitorRanks[]> {
+  const domains = ctx.site.competitors.map((c) => c.domain);
+  if (domains.length === 0 || weeks.length === 0 || keywordIds.length === 0) return [];
+  const wanted = new Set(keywordIds);
+  const rows = await prisma.seoRankCheck.findMany({
+    where: { siteId: ctx.site.id, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: { in: [...weeks] } },
+    select: { keywordId: true, weekStart: true, results: true },
+  });
+  const out: CompetitorRanks[] = [];
+  for (const row of rows) {
+    if (!wanted.has(row.keywordId)) continue;
+    const results = parseRankResults(row.results);
+    out.push({ keywordId: row.keywordId, weekStart: row.weekStart, ranks: bestRanksByDomain(results, domains), hasResults: results.length > 0 });
+  }
+  return out;
+}
+
+/** Positions des concurrents d'une semaine, extraites de `loadCompetitorRanks` (même forme que `loadCompetitorPositions`). */
+function positionsOfWeek(ranks: readonly CompetitorRanks[], week: IsoDay | null): Map<string, Record<string, number | null>> {
+  const out = new Map<string, Record<string, number | null>>();
+  if (week === null) return out;
+  for (const r of ranks) if (r.weekStart === week) out.set(r.keywordId, r.ranks);
   return out;
 }
 
@@ -342,26 +372,24 @@ export async function loadCompetitorPositions(ctx: RankContext, keywordIds: stri
 // ─────────────────────────────────────────────────────────────
 
 export async function loadLandscapeView(ctx: RankContext): Promise<LandscapeView> {
-  return buildLandscapeView(await loadRankDataset(ctx));
+  const ds = await loadRankDataset(ctx);
+  const ranks = await loadCompetitorRanks(ctx, ds.keywords.map((k) => k.id), shareOfVoiceWeeks(ds));
+  return buildLandscapeView(ds, ranks);
 }
 
 export async function loadOverviewView(ctx: RankContext): Promise<OverviewView> {
   const ds = await loadRankDataset(ctx);
-  const [competitors, proposals, rejected] = await Promise.all([
-    loadCompetitorPositions(ctx, ds.keywords.map((k) => k.id), viewWeek(ds)),
+  const [ranks, proposals] = await Promise.all([
+    loadCompetitorRanks(ctx, ds.keywords.map((k) => k.id), shareOfVoiceWeeks(ds)),
     prisma.seoKeyword.findMany({
       where: { seoSiteId: ctx.site.id, status: "PROPOSED" },
       select: { id: true, query: true, reason: true, page: true },
       orderBy: [{ createdAt: "desc" }, { query: "asc" }],
     }),
-    prisma.seoKeyword.findMany({
-      where: { seoSiteId: ctx.site.id, status: "REJECTED" },
-      select: { id: true, query: true },
-      orderBy: { query: "asc" },
-    }),
   ]);
   const proposed: ProposedKeyword[] = proposals.map((p) => ({ id: p.id, query: p.query, reason: p.reason, page: p.page }));
-  return buildOverviewView(ds, competitors, { proposals: proposed, rejected });
+  // La table des mots-clés montre les positions des concurrents de la dernière semaine : extraites de la même lecture.
+  return buildOverviewView(ds, positionsOfWeek(ranks, viewWeek(ds)), { proposals: proposed }, ranks);
 }
 
 export async function loadPagesView(ctx: RankContext): Promise<PagesView> {
@@ -421,7 +449,8 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
     prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids } }, _max: { weekStart: true } }),
   ]);
   const siteById = new Map(sites.map((s) => [s.id, s]));
-  const lastWeekBySite = new Map(lastWeeks.map((g) => [g.siteId, g._max.weekStart]));
+  // Les relevés orphelins (siteId nul, site supprimé) ne sont jamais comptés pour un site.
+  const lastWeekBySite = new Map(lastWeeks.flatMap((g) => (g.siteId ? [[g.siteId, g._max.weekStart] as const] : [])));
 
   const startBySite = new Map<string, IsoDay>();
   for (const [siteId, last] of lastWeekBySite) if (last) startBySite.set(siteId, shiftDays(last, -7 * (BLOCK_WEEKS - 1)));
@@ -453,6 +482,7 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
   }
   const checksBySite = new Map<string, typeof checks>();
   for (const c of checks) {
+    if (!c.siteId) continue;
     const list = checksBySite.get(c.siteId) ?? [];
     list.push(c);
     checksBySite.set(c.siteId, list);

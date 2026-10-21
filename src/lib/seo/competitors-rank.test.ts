@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CTR_BY_POSITION,
   GENERIC_DOMAINS,
   addDays,
   aggregateWeek,
@@ -9,7 +8,6 @@ import {
   computeDomainMetrics,
   computeVariations,
   computeWeights,
-  ctrForPosition,
   dedupeByKeyword,
   isGenericDomain,
   metricsForDomain,
@@ -21,6 +19,7 @@ import {
   visibilityOf,
 } from "./competitors-rank";
 import type { CheckInput } from "./competitors-rank";
+import { ctrAt } from "./rank-ctr";
 import { parseRankResults } from "./rank-types";
 import type { RankResult } from "./rank-types";
 
@@ -34,29 +33,19 @@ const check = (id: string, over: Partial<CheckInput> = {}): CheckInput => ({
   ...over,
 });
 
-describe("CTR par position", () => {
-  it("suit le barème de la spec", () => {
-    expect(ctrForPosition(1)).toBe(0.3);
-    expect(ctrForPosition(2)).toBe(0.15);
-    expect(ctrForPosition(10)).toBe(0.018);
-    expect(ctrForPosition(11)).toBe(0.01);
-    expect(ctrForPosition(20)).toBeCloseTo(0.006, 6);
-    expect(ctrForPosition(15)).toBeLessThan(ctrForPosition(14));
-    expect(ctrForPosition(21)).toBe(0.003);
-    expect(ctrForPosition(50)).toBe(0.003);
-    expect(ctrForPosition(51)).toBe(0.001);
-    expect(ctrForPosition(100)).toBe(0.001);
+describe("CTR par position (courbe unique de rank-ctr)", () => {
+  it("la visibilité et le trafic utilisent la courbe de rank-ctr, y compris pour les positions 11 à 20", () => {
+    for (const position of [1, 10, 11, 15, 20, 21, 50, 51, 100]) {
+      expect(visibilityOf([{ weight: 1, position }])).toBeCloseTo(100 * ctrAt(position), 9);
+      const m = computeDomainMetrics([check("a", { volume: 1000, position })], computeWeights([check("a", { volume: 1000 })]), (c) => c.position);
+      expect(m.estimatedTraffic).toBe(Math.round(1000 * ctrAt(position)));
+    }
+    // 20e position : 0,5 % (courbe de rank-ctr), et non 0,6 % comme l'ancienne copie.
+    expect(visibilityOf([{ weight: 1, position: 20 }])).toBeCloseTo(0.5, 6);
   });
-  it("null, 0 ou hors top 100 : 0", () => {
-    expect(ctrForPosition(null)).toBe(0);
-    expect(ctrForPosition(undefined)).toBe(0);
-    expect(ctrForPosition(0)).toBe(0);
-    expect(ctrForPosition(101)).toBe(0);
-    expect(ctrForPosition(Number.NaN)).toBe(0);
-  });
-  it("le tableau exporté a 100 entrées décroissantes", () => {
-    expect(CTR_BY_POSITION).toHaveLength(100);
-    for (let i = 1; i < 100; i++) expect(CTR_BY_POSITION[i]).toBeLessThanOrEqual(CTR_BY_POSITION[i - 1]);
+  it("non classé ou hors top 100 : aucun clic", () => {
+    expect(visibilityOf([{ weight: 1, position: null }])).toBe(0);
+    expect(visibilityOf([{ weight: 1, position: 101 }])).toBe(0);
   });
 });
 
@@ -82,10 +71,10 @@ describe("poids et indicateurs", () => {
   it("métriques du site : pondérées par le volume, non classé = 100", () => {
     const checks = [check("a", { volume: 1000, position: 1 }), check("b", { volume: 3000, position: 20 }), check("c", { volume: 500 })];
     const m = metricsForDomain(checks, computeWeights(checks), { domain: "site.com", isSite: true });
-    // (1000×0,3 + 3000×0,006 + 500×0) ÷ 4500 × 100
-    expect(m.visibilityPct).toBeCloseTo(((300 + 18) / 4500) * 100, 2);
+    // (1000×0,3 + 3000×0,005 + 500×0) ÷ 4500 × 100 (position 20 : 0,005 selon la courbe unique de rank-ctr)
+    expect(m.visibilityPct).toBeCloseTo(((300 + 15) / 4500) * 100, 2);
     expect(m.averagePosition).toBeCloseTo((1 + 20 + 100) / 3, 2);
-    expect(m.estimatedTraffic).toBe(318);
+    expect(m.estimatedTraffic).toBe(315);
     expect(m).toMatchObject({ top3: 1, top10: 1, ranked: 2, keywords: 3 });
   });
   it("sans volume : indicateurs non pondérés et trafic 0", () => {

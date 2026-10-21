@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Écart de mots-clés (Labs, payant à la demande) : choix de 1 à 4 concurrents et de la taille, estimation du coût
+ * Écart de mots-clés (Labs, payant à la demande) : choix de 1 à 5 concurrents et de la taille, estimation du coût
  * AVANT le lancement (GET, jamais facturé), puis résultat filtrable par catégorie.
  */
 import { Check, Plus, X } from "lucide-react";

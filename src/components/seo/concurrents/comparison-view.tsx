@@ -11,14 +11,15 @@ import { SERP_FEATURE_LABELS, RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
 import { ComparisonTable } from "./comparison-table";
 import { InsufficientHistory, InlineNote, NoCompetitors } from "./empty-states";
-import { diff, formatVisibility, topCompetitorDomains, toTrendSeries } from "./format";
+import { competitorsSentence, diff, formatVisibility, topCompetitorDomains, toTrendSeries } from "./format";
 
 const HELP = {
   visibility: "Part des clics possibles que le site capte sur vos mots-clés suivis (la position 1 seule vaut environ 30 %), pondérée par le volume de recherche.",
   position: "Moyenne des positions sur les mots-clés suivis. Un mot-clé non classé compte pour 100. Plus la valeur est petite, mieux c'est.",
   traffic: "Visites mensuelles estimées : somme, sur les mots-clés suivis, du volume de recherche multiplié par le taux de clic de la position.",
   top10: "Nombre de mots-clés suivis pour lesquels le site est dans les 10 premiers résultats.",
-  serp: "Le relevé ne garde pas quel domaine occupe les éléments de la page de résultats : cette information n'est connue que pour votre site.",
+  serp: "Nombre de couples (mot-clé × élément de la page de résultats : extrait optimisé, images, vidéos…) occupés par le domaine, cette semaine.",
+  serpMissing: "Ce relevé date d'avant l'enregistrement des occupants ; les prochains relevés les afficheront.",
 } as const;
 
 const MAX_COMPETITOR_LINES = 3;
@@ -42,6 +43,9 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
   const posDelta = diff(cur?.averagePosition, prev?.averagePosition);
   const topDelta = diff(cur?.top10, prev?.top10);
   const noPrevious = report.previousWeek === null;
+  // Occupants inconnus pour au moins un concurrent : relevés d'avant leur enregistrement.
+  const unknownHolders = report.rows.some((r) => !r.isSite && r.occupiedFeatures === null);
+  const competitorCount = report.rows.filter((r) => !r.isSite).length;
 
   return (
     <div className="space-y-6">
@@ -150,7 +154,9 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
           <InfoTip label="éléments de la page de résultats occupés" text={HELP.serp} />
         </div>
         <ComparisonTable rows={report.rows} siteDomain={context.site.domain} />
-        <InlineNote>Éléments SERP occupés : « n/d » pour un concurrent. {HELP.serp}</InlineNote>
+        <InlineNote>
+          {unknownHolders ? `Éléments SERP occupés : « n/d » pour les concurrents. ${HELP.serpMissing}` : HELP.serp}
+        </InlineNote>
       </section>
 
       <section aria-labelledby="cmp-serp" className="space-y-3">
@@ -166,6 +172,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
                 <span className="min-w-0 font-medium">{SERP_FEATURE_LABELS[f.feature]}</span>
                 <span className="text-xs text-muted-foreground tabular-nums">
                   présent sur {formatCount(f.present)} mot{f.present > 1 ? "s" : ""}-clé{f.present > 1 ? "s" : ""} · occupé par votre site sur {formatCount(f.owned)}
+                  {competitorCount > 0 && ` · ${competitorsSentence(f.competitors, competitorCount)}`}
                 </span>
               </li>
             ))}

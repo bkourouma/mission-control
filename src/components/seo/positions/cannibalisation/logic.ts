@@ -28,8 +28,8 @@ export function healthText(pct: number | null): string {
 /** Phrase sous le score. */
 export function healthSentence(pct: number | null, rankedKeywords: number, cannibalized: number): string {
   if (pct === null || rankedKeywords === 0) return "Aucun mot-clé n'a encore été classé : le score sera calculé dès le premier classement.";
-  if (cannibalized === 0) return `Aucune de vos ${rankedKeywords} pages classées ne se fait concurrence : chaque mot-clé est servi par une seule page.`;
-  return `${cannibalized} mot${cannibalized > 1 ? "s" : ""}-clé${cannibalized > 1 ? "s" : ""} sur ${rankedKeywords} classé${rankedKeywords > 1 ? "s" : ""} ${cannibalized > 1 ? "voient" : "voit"} plusieurs pages de votre site se disputer la même place.`;
+  if (cannibalized === 0) return `Sur vos ${rankedKeywords} mots-clés classés, aucun n'a vu plusieurs pages de votre site se succéder dans Google sur la période.`;
+  return `${cannibalized} mot${cannibalized > 1 ? "s" : ""}-clé${cannibalized > 1 ? "s" : ""} sur ${rankedKeywords} classé${rankedKeywords > 1 ? "s" : ""} ${cannibalized > 1 ? "ont vu" : "a vu"} plusieurs pages de votre site se succéder dans Google sur la période.`;
 }
 
 /** Du plus fort trafic en jeu au plus faible (inconnu en dernier), puis volume, puis ordre alphabétique. */

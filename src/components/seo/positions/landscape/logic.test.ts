@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KeywordMove, KpiSeries, VariationSummary } from "@/lib/seo/rank-metrics-types";
-import { distributionRows, impactText, kpiAbsolute, kpiRelative, moveItems, moveSentence, onlyGains, onlyLosses, previousCurve, variationNotice, volumeText } from "./logic";
+import { SHARE_OF_VOICE_INVITE, competitorsSettingsHref, shareOfVoiceHelp, distributionRows, impactText, kpiAbsolute, kpiRelative, moveItems, moveSentence, onlyGains, onlyLosses, previousCurve, variationNotice, volumeText } from "./logic";
 
 const serie = (value: number | null, previous: number | null): KpiSeries => ({ value, previous, sparkline: [1, 2], previousSparkline: previous === null ? [] : [1] });
 
@@ -98,4 +98,16 @@ describe("phrases", () => {
     expect(onlyLosses(list)).toHaveLength(1);
   });
   it("volume inconnu", () => expect(volumeText(null)).toBe("—"));
+});
+
+describe("part de voix", () => {
+  it("invitation et lien vers la section des concurrents des paramètres", () => {
+    expect(SHARE_OF_VOICE_INVITE).toBe("Ajoutez des concurrents pour mesurer votre part de voix");
+    expect(competitorsSettingsHref("s 1")).toBe("/seo/s%201/parametres#concurrents");
+  });
+  it("aide : estimation, nombre de concurrents suivis, accord au singulier", () => {
+    expect(shareOfVoiceHelp(3)).toMatch(/vos 3 concurrents suivis/);
+    expect(shareOfVoiceHelp(1)).toMatch(/votre concurrent suivi/);
+    expect(shareOfVoiceHelp(2)).toMatch(/estimation/);
+  });
 });

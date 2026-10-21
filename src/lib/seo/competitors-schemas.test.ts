@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ZodError } from "zod";
 import { domainParamsFromSearch, gapParamsFromSearch, parseDomainViewRequest, parseGapRequest } from "./competitors-schemas";
+import { MAX_GAP_DOMAINS } from "./competitors-types";
 
 const message = (fn: () => unknown): string => {
   try {
@@ -50,11 +51,20 @@ describe("parseGapRequest", () => {
     expect(get("concurrents=a.com, b.com ,")).toEqual({ concurrents: ["a.com", "b.com"], limite: 500 });
   });
 
-  it("1 à 4 concurrents", () => {
-    expect(message(() => parseGapRequest({ concurrents: [], limite: 500 }, "site.com"))).toContain("1 à 4 concurrents");
-    expect(message(() => parseGapRequest({}, "site.com"))).toContain("1 à 4 concurrents");
-    expect(message(() => parseGapRequest({ concurrents: ["a.com", "b.com", "c.com", "d.com", "e.com"], limite: 500 }, "site.com"))).toContain("1 à 4 concurrents");
-    expect(parseGapRequest({ concurrents: ["a.com", "b.com", "c.com", "d.com"], limite: 500 }, "site.com").concurrents).toHaveLength(4);
+  it("1 à 5 concurrents (6 domaines avec le site), message dérivé de la constante", () => {
+    const max = MAX_GAP_DOMAINS - 1;
+    expect(max).toBe(5);
+    expect(message(() => parseGapRequest({ concurrents: [], limite: 500 }, "site.com"))).toContain(`1 à ${max} concurrents`);
+    expect(message(() => parseGapRequest({}, "site.com"))).toContain(`1 à ${max} concurrents`);
+    const six = ["a.com", "b.com", "c.com", "d.com", "e.com", "f.com"];
+    expect(message(() => parseGapRequest({ concurrents: six, limite: 500 }, "site.com"))).toContain(`1 à ${max} concurrents`);
+    expect(parseGapRequest({ concurrents: six.slice(0, 5), limite: 500 }, "site.com").concurrents).toHaveLength(5);
+    expect(parseGapRequest({ concurrents: six.slice(0, 4), limite: 500 }, "site.com").concurrents).toHaveLength(4);
+    expect(parseGapRequest({ concurrents: ["a.com"], limite: 500 }, "site.com").concurrents).toHaveLength(1);
+  });
+
+  it("doublons à 5 concurrents : refusés même si le total reste dans la limite", () => {
+    expect(message(() => parseGapRequest({ concurrents: ["a.com", "b.com", "c.com", "d.com", "A.com"], limite: 500 }, "site.com"))).toContain("qu'une fois");
   });
 
   it("refuse les doublons (après normalisation) et le site lui-même", () => {

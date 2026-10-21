@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeUrl } from "@/lib/seo/rank-metrics-core";
-import { buildDemoRankData, DEMO_COMPETITOR_DOMAINS } from "@/lib/seo/rank-demo-data";
-import { parseRankResults, weekStartOf } from "@/lib/seo/rank-types";
+import { buildDemoRankData, DEMO_COMPETITOR_DOMAINS, DEMO_HOLDER_WEEKS } from "@/lib/seo/rank-demo-data";
+import { parseFeatureHolders, parseRankResults, parseSerpFeatures, weekStartOf } from "@/lib/seo/rank-types";
 
 describe("buildDemoRankData", () => {
   const data = buildDemoRankData();
@@ -52,6 +52,29 @@ describe("buildDemoRankData", () => {
     }
     for (const d of DEMO_COMPETITOR_DOMAINS) expect(domains.has(d)).toBe(true);
     expect(data.competitors.map((c) => c.domain)).toEqual([...DEMO_COMPETITOR_DOMAINS]);
+  });
+
+  it("featureHolders : cohérents avec features et ownFeatures, seulement pour les dernières semaines", () => {
+    const recent = new Set(data.weeks.slice(-DEMO_HOLDER_WEEKS));
+    for (const c of data.checks) {
+      if (!recent.has(c.weekStart)) {
+        expect(c.featureHolders).toBe("{}");
+        continue;
+      }
+      const features = parseSerpFeatures(c.features);
+      const own = parseSerpFeatures(c.ownFeatures);
+      const holders = parseFeatureHolders(c.featureHolders);
+      for (const feature of Object.keys(holders)) expect(features).toContain(feature);
+      for (const feature of features) {
+        const owned = (holders[feature] ?? []).includes("exemple.com");
+        expect(owned).toBe(own.includes(feature));
+      }
+    }
+    const recentHolders = data.checks.filter((c) => recent.has(c.weekStart)).map((c) => parseFeatureHolders(c.featureHolders));
+    expect(recentHolders.some((h) => Object.values(h).some((d) => d.some((x) => (DEMO_COMPETITOR_DOMAINS as readonly string[]).includes(x))))).toBe(true);
+    // Certains éléments présents n'ont pas d'occupant identifié.
+    const unidentified = data.checks.some((c) => recent.has(c.weekStart) && parseSerpFeatures(c.features).some((f) => !parseFeatureHolders(c.featureHolders)[f]));
+    expect(unidentified).toBe(true);
   });
 
   it("options : nombre de mots-clés et de semaines", () => {

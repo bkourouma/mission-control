@@ -66,3 +66,10 @@ export function toTrendSeries(series: VisibilitySeries[], selected: string[]): T
 
 /** Note affichée quand les relevés sont réduits au top 20. */
 export const DEPTH_NOTE = "Comparaison limitée au top 20 : les relevés anciens sont réduits, les positions au-delà ne sont pas connues.";
+
+/** « occupé par 2 concurrents sur 4 » ; « occupants des concurrents : n/d » si les relevés n'ont pas enregistré les occupants. */
+export function competitorsSentence(competitors: number | null, total: number): string {
+  if (competitors === null) return "occupants des concurrents : n/d";
+  if (competitors === 0) return "aucun concurrent suivi ne l'occupe";
+  return `occupé par ${competitors} concurrent${competitors > 1 ? "s" : ""} sur ${total}`;
+}

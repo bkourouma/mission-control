@@ -14,9 +14,11 @@ import {
   orderFeatures,
   OWNER_UNKNOWN_NOTICE,
   pctText,
+  showOwnerNotice,
   sortFeatureKeywords,
   type FeatureStatus,
 } from "./logic";
+import { HolderDomain, HolderList } from "./holders";
 import { SerpMatrix } from "./serp-matrix";
 
 const STATUS_TONE: Record<FeatureStatus, string> = {
@@ -36,28 +38,30 @@ export function SerpFeaturesScreen({ view }: { view: SerpFeaturesView }) {
         title="Éléments de la page de résultats"
         description={`Sur les ${formatCount(view.checkedKeywords)} mots-clés relevés (${weekLabel(view.week)}), quels éléments Google affiche-t-il, et lesquels occupe votre site ? Cliquez sur « Voir les mots-clés » pour le détail.`}
       >
-        <p className="flex items-start gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-          <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          <span>{OWNER_UNKNOWN_NOTICE}</span>
-        </p>
+        {showOwnerNotice(view) && (
+          <p className="flex items-start gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span>{OWNER_UNKNOWN_NOTICE}</span>
+          </p>
+        )}
         {noFeaturesAtAll(view) && <p className="text-sm text-muted-foreground">Aucun élément particulier n&apos;apparaît dans les résultats de vos mots-clés pour le moment.</p>}
         <ul className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {features.map((f) => (
             <li key={f.feature}>
-              <FeatureCard row={f} checked={view.checkedKeywords} />
+              <FeatureCard row={f} checked={view.checkedKeywords} competitorDomains={view.competitorDomains} />
             </li>
           ))}
         </ul>
       </Panel>
 
       <Panel title="Détail par mot-clé" description="Pour chaque mot-clé, les éléments présents et ceux que votre site occupe.">
-        <SerpMatrix matrix={view.matrix} />
+        <SerpMatrix matrix={view.matrix} competitorDomains={view.competitorDomains} />
       </Panel>
     </div>
   );
 }
 
-function FeatureCard({ row, checked }: { row: SerpFeatureRow; checked: number }) {
+function FeatureCard({ row, checked, competitorDomains }: { row: SerpFeatureRow; checked: number; competitorDomains: readonly string[] }) {
   const status = featureStatus(row);
   const bar = featureBar(row, checked);
   const keywords = sortFeatureKeywords(row.keywords);
@@ -95,6 +99,18 @@ function FeatureCard({ row, checked }: { row: SerpFeatureRow; checked: number })
           <dd className="text-base font-semibold tabular-nums">{formatCount(row.opportunities)}</dd>
         </div>
       </dl>
+      {row.topHolders.length > 0 && (
+        <div className="min-w-0 text-xs">
+          <p className="text-muted-foreground">Occupé surtout par :</p>
+          <ul className="mt-1 space-y-1">
+            {row.topHolders.map((h) => (
+              <li key={h.domain} className="min-w-0">
+                <HolderDomain domain={h.domain} competitor={h.isCompetitor} count={h.keywords} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {keywords.length > 0 && (
         <details className="group">
           <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 rounded-sm text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden">
@@ -110,9 +126,17 @@ function FeatureCard({ row, checked }: { row: SerpFeatureRow; checked: number })
                 <span className="text-muted-foreground">
                   Position <PositionValue position={k.position} className="text-foreground" />
                 </span>
-                <span className={k.owned ? "font-medium text-ok" : "text-muted-foreground"}>
+                <span className={cn("min-w-0", k.owned ? "font-medium text-ok" : "text-muted-foreground")}>
                   <span aria-hidden>{k.owned ? "✓ " : "• "}</span>
-                  {k.owned ? "Occupé par votre site" : "Présent, occupé par un autre site"}
+                  {k.owned ? (
+                    "Occupé par votre site"
+                  ) : k.holdersKnown ? (
+                    <>
+                      Occupé par <HolderList holders={k.holders} known competitorDomains={competitorDomains} />
+                    </>
+                  ) : (
+                    "Présent, occupé par un autre site"
+                  )}
                 </span>
               </li>
             ))}

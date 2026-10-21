@@ -1,7 +1,8 @@
+import { hostMatchesDomain, normalizeDomain } from "@/lib/dataforseo/domain";
 import { findOwnRank, ownedFeatures, toRankResults, type ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { matchesGscPage, pageScopeRule } from "@/lib/seo/scope-filter";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
-import { RANK_DEVICES, type IsoDay, type RankDevice } from "@/lib/seo/rank-types";
+import { MAX_HOLDERS_PER_FEATURE, RANK_DEVICES, type FeatureHolders, type IsoDay, type RankDevice } from "@/lib/seo/rank-types";
 import type { SiteScope } from "@/lib/seo/types";
 
 /**
@@ -71,11 +72,33 @@ export interface RankCheckData {
   url: string | null;
   features: string;
   ownFeatures: string;
+  /** JSON compact : { <élément>: [domaines occupants] }, éléments présents avec au moins un domaine seulement. */
+  featureHolders: string;
   results: string;
   checkedAt: Date;
   languageCode: string;
   source: "dataforseo";
   taskId: string;
+}
+
+/**
+ * Occupants des éléments de la page : uniquement les éléments présents avec au moins un domaine, domaines normalisés (minuscules,
+ * sans www.), sans doublon, dans l'ordre d'apparition, `MAX_HOLDERS_PER_FEATURE` au plus. Si la coupe écartait le domaine du site,
+ * il remplace le dernier retenu : l'occupation du site reste cohérente avec `ownFeatures`.
+ */
+export function buildFeatureHolders(parsed: ParsedSerp, siteDomain: string): FeatureHolders {
+  const out: FeatureHolders = {};
+  for (const feature of parsed.features) {
+    const domains = [...new Set((parsed.featureDomains[feature] ?? []).map(normalizeDomain).filter(Boolean))];
+    if (domains.length === 0) continue;
+    const kept = domains.slice(0, MAX_HOLDERS_PER_FEATURE);
+    if (!kept.some((d) => hostMatchesDomain(d, siteDomain))) {
+      const own = domains.find((d) => hostMatchesDomain(d, siteDomain));
+      if (own) kept[kept.length - 1] = own;
+    }
+    out[feature] = kept;
+  }
+  return out;
 }
 
 export function buildRankData(parsed: ParsedSerp, site: RankSite, taskId: string, fallbackLanguage: string): RankCheckData {
@@ -85,6 +108,7 @@ export function buildRankData(parsed: ParsedSerp, site: RankSite, taskId: string
     url: own ? own.url : null,
     features: JSON.stringify(parsed.features),
     ownFeatures: JSON.stringify(ownedFeatures(parsed, site.domain)),
+    featureHolders: JSON.stringify(buildFeatureHolders(parsed, site.domain)),
     results: JSON.stringify(toRankResults(parsed)),
     checkedAt: parsed.checkedAt,
     languageCode: parsed.languageCode || fallbackLanguage,

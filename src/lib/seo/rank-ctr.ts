@@ -1,5 +1,6 @@
 /**
- * Courbe de taux de clic (CTR) par position, utilisée par tous les indicateurs de positions (F4).
+ * Courbe de taux de clic (CTR) par position : SOURCE UNIQUE de l'application (indicateurs de positions F4, part de voix,
+ * écran Concurrents via `competitors-rank.ts`). Ne dupliquez jamais cette courbe ailleurs.
  * PUR : aucun import de Prisma ni de Node. Les valeurs sont une estimation moyenne du marché, pas une mesure du site.
  *
  * - positions 1 à 10 : valeurs fixes (0,30 en première position) ;
@@ -27,6 +28,3 @@ export function ctrAt(position: number | null | undefined): number {
   if (p < 1 || p > RANK_DEPTH) return 0;
   return TABLE[p - 1];
 }
-
-/** Somme des taux de clic des positions 1 à 100 (clics de toute la page de résultats pour 1 recherche). */
-export const CTR_TOTAL: number = TABLE.reduce((sum, v) => sum + v, 0);

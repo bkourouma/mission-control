@@ -35,7 +35,7 @@ export const domainViewSchema = z.object({
 /** Liste de concurrents : tableau, ou texte séparé par des virgules (paramètre d'URL). */
 const competitorList = z.preprocess(
   (v) => (typeof v === "string" ? v.split(",").map((s) => s.trim()).filter(Boolean) : v),
-  z.array(domainField(), { error: "Indiquez 1 à 4 concurrents (ex. concurrent.com)." }),
+  z.array(domainField(), { error: `Indiquez 1 à ${MAX_COMPETITORS} concurrents (ex. concurrent.com).` }),
 );
 
 const limitField = z.preprocess(

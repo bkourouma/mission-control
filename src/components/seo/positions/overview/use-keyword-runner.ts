@@ -5,29 +5,36 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { keywordsErrorMessage } from "./keywords-api";
 
+export type RunResult<T> = { ok: true; value: T } | { ok: false };
+
 /**
  * Exécute une action de gestion des mots-clés : suivi de l'état « en cours » (par clé), toast de succès ou d'erreur
- * (404/405 = fonction pas encore disponible), puis `router.refresh()` pour relire la page serveur.
+ * (message français du serveur ; 405 = fonction indisponible), puis `router.refresh()` pour relire la page serveur.
  */
 export function useKeywordRunner() {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
 
-  /** Renvoie true si l'action a réussi. */
-  async function run(key: string, action: () => Promise<unknown>, successMessage: string): Promise<boolean> {
+  /** Comme `run`, mais renvoie aussi le résultat de l'action (rapport du serveur) ; le message peut en dépendre. */
+  async function exec<T>(key: string, action: () => Promise<T>, success: string | ((result: T) => string)): Promise<RunResult<T>> {
     setBusy(key);
     try {
-      await action();
-      toast.success(successMessage);
+      const value = await action();
+      toast.success(typeof success === "function" ? success(value) : success);
       router.refresh();
-      return true;
+      return { ok: true, value };
     } catch (err) {
       toast.error(keywordsErrorMessage(err));
-      return false;
+      return { ok: false };
     } finally {
       setBusy(null);
     }
   }
 
-  return { busy, run };
+  /** Renvoie true si l'action a réussi. */
+  async function run<T>(key: string, action: () => Promise<T>, success: string | ((result: T) => string)): Promise<boolean> {
+    return (await exec(key, action, success)).ok;
+  }
+
+  return { busy, run, exec };
 }

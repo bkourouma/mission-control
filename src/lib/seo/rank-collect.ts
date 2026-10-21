@@ -132,6 +132,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
     string,
     {
       id: string;
+      siteDomain: string;
       locationCode: number | null;
       languageCode: string | null;
       seoSite: { id: string; domain: string; scope: "DOMAIN" | "SUBDOMAIN" | "SUBFOLDER" | "URL"; scopeValue: string; country: string; language: string } | null;
@@ -142,6 +143,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       where: { id: { in: part } },
       select: {
         id: true,
+        siteDomain: true,
         locationCode: true,
         languageCode: true,
         seoSite: { select: { id: true, domain: true, scope: true, scopeValue: true, country: true, language: true } },
@@ -156,12 +158,15 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       const task = todo[next++]!;
       const key = parseRankTag(task.tag)!;
       const keyword = keywords.get(key.keywordId);
-      const site = keyword?.seoSite;
-      if (!keyword || !site) {
-        // Mot-clé supprimé (ou sans site) : rien à écrire.
+      if (!keyword) {
+        // Mot-clé supprimé : rien à écrire.
         await deleteMarkers(db, [task.tag]);
         continue;
       }
+      // Le mot-clé existe mais son site a disparu (orphelin) : le relevé est déjà payé, on l'écrit avec siteId NULL (il revient
+      // avec le mot-clé si le site est recréé, voir adoptOrphans). Portée = domaine mémorisé sur le mot-clé, lieu de la tâche.
+      const site = keyword.seoSite ?? null;
+      const rankSite = site ?? { domain: keyword.siteDomain, scope: "DOMAIN" as const, scopeValue: keyword.siteDomain };
       let parsed;
       try {
         parsed = await client.serp.getTask(task.id);
@@ -170,13 +175,13 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
         report.ingestErrors++;
         continue;
       }
-      const place = resolveKeywordPlace(keyword, site);
-      const fallbackLanguage = place?.languageCode ?? (keyword.languageCode?.trim().toLowerCase() || languageCodeFor(site.language));
-      const { languageCode, ...rest } = buildRankData(parsed, site, task.id, fallbackLanguage);
+      const place = site ? resolveKeywordPlace(keyword, site) : null;
+      const fallbackLanguage = place?.languageCode ?? (keyword.languageCode?.trim().toLowerCase() || (site ? languageCodeFor(site.language) : "fr"));
+      const { languageCode, ...rest } = buildRankData(parsed, rankSite, task.id, fallbackLanguage);
       await db.seoRankCheck.upsert({
         where: { keywordId_device_locationCode_weekStart: { keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart } },
-        create: { siteId: site.id, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart, languageCode, ...rest },
-        update: { siteId: site.id, languageCode, ...rest },
+        create: { siteId: site?.id ?? null, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart, languageCode, ...rest },
+        update: { siteId: site?.id ?? null, languageCode, ...rest },
       });
       await deleteMarkers(db, [task.tag]);
       report.ingested++;

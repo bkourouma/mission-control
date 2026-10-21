@@ -94,10 +94,20 @@ export const keywordItemSchema = z.object({
   languageCode: optionalNullableString,
 });
 
-export const keywordAddSchema = z.union([
-  z.object({ items: z.array(keywordItemSchema).min(1, "Aucun mot-clé fourni.").max(5000, "5 000 mots-clés au plus par envoi.") }),
-  keywordItemSchema,
-]);
+export const keywordAddSchema = z.union(
+  [
+    z.object({ items: z.array(keywordItemSchema).min(1, "Aucun mot-clé fourni.").max(5000, "5 000 mots-clés au plus par envoi.") }),
+    keywordItemSchema,
+  ],
+  {
+    // Message en français (zod : « Invalid input ») : celui de la branche concernée si le corps a l'une des deux formes.
+    error: (issue) => {
+      const input = issue.input as Record<string, unknown> | null | undefined;
+      const branch = input && typeof input === "object" ? ("items" in input ? 0 : "query" in input ? 1 : -1) : -1;
+      return (issue.code === "invalid_union" ? issue.errors[branch]?.[0]?.message : undefined) ?? "Indiquez un mot-clé (« query ») ou une liste de mots-clés (« items »).";
+    },
+  },
+);
 
 export const keywordPatchSchema = z
   .object({
@@ -273,6 +283,10 @@ const keywordSiteKey = (site: Pick<SiteRow, "id" | "umamiWebsiteId">): string =>
 
 const attachKeys = (site: Pick<SiteRow, "id" | "umamiWebsiteId">): string[] => [...new Set([site.umamiWebsiteId, site.id].filter((x): x is string => !!x))];
 
+/** Orphelins (sans Site) que ce site peut reprendre : leur `siteId` est son UUID Umami ou son identifiant. */
+export const countAttachableOrphans = (site: Pick<SiteRow, "id" | "umamiWebsiteId">) =>
+  prisma.seoKeyword.count({ where: { seoSiteId: null, siteId: { in: attachKeys(site) } } });
+
 const countTracked = (siteId: string) => prisma.seoKeyword.count({ where: { seoSiteId: siteId, status: "TRACKED" } });
 
 // ─────────────────────────────────────────────────────────────
@@ -291,7 +305,7 @@ export async function listSiteKeywords(siteId: string, filter: { status?: Keywor
     prisma.seoKeyword.findMany({ where, orderBy: [{ createdAt: "desc" }, { query: "asc" }] }),
     prisma.seoKeyword.groupBy({ by: ["status"], where: { seoSiteId: siteId }, _count: { _all: true } }),
     countOrphanKeywords(),
-    prisma.seoKeyword.count({ where: { seoSiteId: null, siteId: { in: attachKeys(site) } } }),
+    countAttachableOrphans(site),
     prisma.seoRankCheck.findFirst({ where: { siteId }, orderBy: { weekStart: "desc" }, select: { weekStart: true } }),
   ]);
   const keywords = tag ? rows.filter((r) => parseTags(r.tags).includes(tag)) : rows;
@@ -452,7 +466,11 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
         tags: JSON.stringify(mergeTags(parseTags(current.tags), entry.tags)),
         siteDomain: site.domain,
       };
-      if (current.seoSiteId !== site.id) data.seoSite = { connect: { id: site.id } };
+      if (current.seoSiteId !== site.id) {
+        data.seoSite = { connect: { id: site.id } };
+        // Mot-clé hérité (orphelin) rattaché ici : ses relevés orphelins suivent (voir adoptOrphans).
+        ops.push(prisma.seoRankCheck.updateMany({ where: { keywordId: current.id, siteId: null }, data: { siteId: site.id } }));
+      }
       if (entry.hasPage) data.page = entry.page;
       if (entry.hasPlace) {
         data.locationCode = entry.locationCode;
@@ -609,7 +627,8 @@ export async function listOrphanKeywords(): Promise<{ count: number; keywords: O
 }
 
 /**
- * Rattache au site les orphelins dont `siteId` vaut son UUID Umami ou son identifiant (leur `siteId` n'est pas modifié).
+ * Rattache au site les orphelins dont `siteId` vaut son UUID Umami ou son identifiant (leur `siteId` n'est pas modifié) ;
+ * les relevés de positions de ces mots-clés (`SeoRankCheck.siteId` nul depuis la suppression de l'ancien site) sont repointés vers ce site.
  * Ceux dont la requête existe déjà pour le site sont sautés ; les suivis qui dépasseraient 500 restent orphelins.
  */
 export async function adoptOrphans(siteId: string): Promise<AdoptReport> {
@@ -623,6 +642,7 @@ export async function adoptOrphans(siteId: string): Promise<AdoptReport> {
   let room = MAX_SITE_KEYWORDS - tracked;
   const report: AdoptReport = { adopted: 0, skipped: 0, overLimit: 0 };
   const ops: Prisma.PrismaPromise<unknown>[] = [];
+  const adoptedIds: string[] = [];
   for (const orphan of orphans) {
     if (taken.has(orphan.query)) {
       report.skipped++;
@@ -637,8 +657,11 @@ export async function adoptOrphans(siteId: string): Promise<AdoptReport> {
     }
     taken.add(orphan.query);
     ops.push(prisma.seoKeyword.update({ where: { id: orphan.id }, data: { seoSiteId: site.id } }));
+    adoptedIds.push(orphan.id);
     report.adopted++;
   }
+  // Les relevés de positions des mots-clés rattachés (orphelins eux aussi depuis la suppression de l'ancien site) suivent leur mot-clé.
+  if (adoptedIds.length) ops.push(prisma.seoRankCheck.updateMany({ where: { keywordId: { in: adoptedIds } }, data: { siteId: site.id } }));
   if (ops.length) await prisma.$transaction(ops);
   return report;
 }

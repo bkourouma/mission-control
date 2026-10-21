@@ -14,7 +14,7 @@ import { formatCount, formatPosition } from "@/components/seo/ui/format";
 import { KEYWORD_GAP_LABELS, KEYWORD_INTENT_LABELS } from "@/lib/seo/rank-types";
 import type { GapRow } from "@/lib/seo/competitors-types";
 import { buildGapColumnSpecs, normalizeQuery, trackedSet } from "./gap-logic";
-import { trackKeyword } from "./track-keyword";
+import { trackKeyword, trackOutcomeMessage } from "./track-keyword";
 
 function PositionCell({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined) {
@@ -52,9 +52,9 @@ export function GapTable({
       if (pending.has(key)) return;
       setPending((s) => new Set(s).add(key));
       try {
-        await trackKeyword(siteId, keyword);
+        const outcome = await trackKeyword(siteId, keyword);
         setAdded((s) => new Set(s).add(key));
-        toast.success(`« ${keyword} » est maintenant suivi.`);
+        toast.success(trackOutcomeMessage(keyword, outcome));
       } catch (error) {
         toast.error((error as Error).message);
       } finally {

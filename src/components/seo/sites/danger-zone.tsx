@@ -40,8 +40,8 @@ export function SiteArchiveSection({ site }: { site: SiteRef }) {
         <p className="text-sm font-medium">{site.archived ? "Désarchiver le site" : "Archiver le site"}</p>
         <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">
           {site.archived
-            ? "Le site est archivé : son historique est conservé mais plus aucune mise à jour n'a lieu. Désarchivez-le pour relancer les collectes."
-            : "L'historique est conservé, mais plus aucune mise à jour n'a lieu (Search Console, GA4). Vous pourrez le désarchiver à tout moment."}
+            ? "Le site est archivé : son historique est conservé mais plus aucune mise à jour n'a lieu (Search Console, GA4, relevés de positions). Désarchivez-le pour relancer les collectes."
+            : "L'historique est conservé, mais plus aucune mise à jour n'a lieu (Search Console, GA4, relevés de positions). Vous pourrez le désarchiver à tout moment."}
         </p>
         {error && (
           <p role="alert" className="mt-1 text-sm text-destructive">
@@ -95,7 +95,7 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <p className="text-sm font-medium">Supprimer le site</p>
-          <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">Cette action supprime définitivement le site et les données de suivi qui lui sont rattachées. Préférez l&apos;archivage si vous voulez garder l&apos;historique.</p>
+          <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">Cette action supprime définitivement le site, ses concurrents et ses données Search Console et GA4 ; ses mots-clés et leurs positions sont conservés. Préférez l&apos;archivage si vous voulez garder tout l&apos;historique.</p>
         </div>
         <Button type="button" variant="destructive" className="shrink-0" onClick={() => setOpen(true)}>
           <Trash2 aria-hidden />
@@ -123,7 +123,10 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
                 <li>les concurrents du site ;</li>
                 <li>le journal des collectes.</li>
               </ul>
-              <p className="text-muted-foreground">Ne sont pas supprimés : les positions Serper, les analyses de l&apos;Agent SEO et les visites enregistrées par Umami.</p>
+              <p className="text-muted-foreground">
+                Ne sont pas supprimés : les mots-clés suivis et leurs relevés de positions (ils redeviennent des mots-clés hérités et se rattachent de nouveau si vous recréez le site avec le même site Umami), les analyses de
+                l&apos;Agent SEO et les visites enregistrées par Umami.
+              </p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="suppression-domaine">

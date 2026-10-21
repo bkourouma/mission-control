@@ -12,7 +12,8 @@ import { buildLandscapeView } from "@/lib/seo/rank-metrics";
  *
  * NON exécuté par défaut (l'insertion des 52 000 relevés prend une vingtaine de secondes) :
  *   SEO_PERF=1 npx vitest run src/lib/seo/rank-queries.perf.test.ts
- * Mesures de référence : lecture + calcul en moins de 0,2 s (28 jours) et 0,25 s (12 mois), vue d'ensemble 0,1 s, bloc 0,12 s.
+ * Mesures de référence : lecture + calcul en moins de 0,2 s (28 jours) et 0,25 s (12 mois), vue d'ensemble 0,1 s, bloc 0,12 s ;
+ * le Paysage et la vue d'ensemble lisent en plus `results` des semaines affichées pour la part de voix (voir le test dédié).
  *   SEO_PERF_MAX_MS  seuil de chaque mesure (défaut 4000 ms, volontairement large : machine chargée, disque lent).
  * Les temps sont AFFICHÉS (console.info, autorisé ici seulement).
  */
@@ -79,7 +80,7 @@ describe.skipIf(!ENABLED)("volume des lectures Positions", () => {
     await measure("12 mois", "periode=12m", 500 * 50);
   });
 
-  it("vue d'ensemble avec concurrents : `results` d'une semaine seulement", async () => {
+  it("vue d'ensemble avec concurrents : `results` des semaines affichées", async () => {
     const ctx = await q.loadRankContext(siteId, new URLSearchParams(), NOW);
     const t0 = performance.now();
     const view = await q.loadOverviewView(ctx!);
@@ -87,6 +88,20 @@ describe.skipIf(!ENABLED)("volume des lectures Positions", () => {
     console.info(`[perf positions] vue d'ensemble : ${Math.round(ms)} ms`);
     expect(view.rows).toHaveLength(KEYWORDS);
     expect(ms).toBeLessThan(LIMIT_MS);
+  });
+
+  it("Paysage avec concurrents : part de voix = lecture de `results` des semaines des périodes (28 j : 8 semaines ; 12 mois : 52 semaines)", async () => {
+    for (const [label, search] of [["28 j", ""], ["12 mois", "periode=12m"]] as const) {
+      const ctx = await q.loadRankContext(siteId, new URLSearchParams(search), NOW);
+      expect(ctx?.site.competitors.length).toBeGreaterThan(0);
+      const t0 = performance.now();
+      const view = await q.loadLandscapeView(ctx!);
+      const ms = performance.now() - t0;
+      console.info(`[perf positions] Paysage avec part de voix (${label}) : ${Math.round(ms)} ms, part de voix ${view.shareOfVoice?.value ?? "—"} %`);
+      expect(view.shareOfVoice).not.toBeNull();
+      expect(view.checkedKeywords).toBe(KEYWORDS);
+      expect(ms).toBeLessThan(LIMIT_MS);
+    }
   });
 
   it("bloc du tableau de bord", async () => {

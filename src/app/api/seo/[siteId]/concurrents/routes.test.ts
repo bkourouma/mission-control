@@ -121,11 +121,11 @@ describe("/concurrents/ecart", () => {
     expect(t.calls).toHaveLength(1);
   });
 
-  it("validation : 400 pour 0 ou 5 concurrents, le site lui-même, une limite hors liste", async () => {
+  it("validation : 400 pour 0 ou 6 concurrents, le site lui-même, une limite hors liste", async () => {
     const { t } = setup();
     for (const body of [
       { concurrents: [], limite: 500 },
-      { concurrents: ["a.com", "b.com", "c.com", "d.com", "e.com"], limite: 500 },
+      { concurrents: ["a.com", "b.com", "c.com", "d.com", "e.com", "f.com"], limite: 500 },
       { concurrents: ["site.com"], limite: 500 },
       { concurrents: ["a.com"], limite: 250 },
     ]) {

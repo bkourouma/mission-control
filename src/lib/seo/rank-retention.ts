@@ -6,7 +6,8 @@ import { weekStartOf, type IsoDay, type RankResult } from "@/lib/seo/rank-types"
  * Rétention des relevés de positions : `SeoRankCheck.results` (top 100, environ 3 Ko par relevé) est le plus gros champ.
  * Le top 100 complet est gardé pour les 2 dernières semaines (courante et précédente) ; au-delà, `results` est réduit,
  * par UPDATE, au top 20 PLUS les entrées des domaines des concurrents suivis du site (quel que soit leur rang).
- * Aucune ligne n'est jamais supprimée : position, url, features, ownFeatures, taskId... restent intacts.
+ * Aucune ligne n'est jamais supprimée : position, url, features, ownFeatures, featureHolders, taskId... restent intacts
+ * (`featureHolders`, petit, est volontairement conservé tel quel : l'UPDATE ne réécrit que `results`).
  */
 
 /** Rang maximal conservé pour tous les domaines dans un relevé ancien. */
@@ -55,7 +56,8 @@ export interface PruneRankResultsReport {
 
 interface CandidateRow {
   id: number | bigint;
-  siteId: string;
+  /** null = relevé orphelin (site supprimé) : réduit au top 20 seulement, ses concurrents ne sont plus connus. */
+  siteId: string | null;
   results: string;
 }
 
@@ -91,7 +93,7 @@ export async function pruneRankResults(options: PruneRankResultsOptions): Promis
     if (rows.length === 0) break;
     lastId = Number(rows[rows.length - 1]!.id);
     scanned += rows.length;
-    await loadCompetitors(rows.map((r) => r.siteId));
+    await loadCompetitors(rows.flatMap((r) => (r.siteId ? [r.siteId] : [])));
 
     const writes: Array<{ id: number; results: string }> = [];
     for (const row of rows) {
@@ -102,7 +104,7 @@ export async function pruneRankResults(options: PruneRankResultsOptions): Promis
         continue;
       }
       if (!Array.isArray(parsed)) continue;
-      const reduced = reduceRankResults(parsed as RankResult[], competitorsBySite.get(row.siteId) ?? []);
+      const reduced = reduceRankResults(parsed as RankResult[], (row.siteId ? competitorsBySite.get(row.siteId) : undefined) ?? []);
       if (reduced.length === parsed.length) continue;
       writes.push({ id: Number(row.id), results: JSON.stringify(reduced) });
     }

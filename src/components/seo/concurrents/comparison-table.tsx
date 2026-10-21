@@ -71,7 +71,7 @@ export function ComparisonTable({ rows, siteDomain }: { rows: ComparisonRow[]; s
         header: "Éléments SERP occupés",
         numeric: true,
         hideOnMobile: true,
-        title: "Éléments de la page de résultats occupés (connu pour votre site seulement)",
+        title: "Éléments de la page de résultats occupés (n/d tant que les relevés ne gardent pas les occupants)",
         accessor: (r) => r.occupiedFeatures,
         render: (r) => (r.occupiedFeatures === null ? <span className="text-muted-foreground">n/d</span> : formatCount(r.occupiedFeatures)),
         csv: (r) => r.occupiedFeatures ?? "n/d",

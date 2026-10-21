@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CTR_TOTAL, ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrAt } from "@/lib/seo/rank-ctr";
 
 describe("ctrAt", () => {
   it("position 1 = 0,30 et valeurs fixes du top 10", () => {
@@ -36,11 +36,15 @@ describe("ctrAt", () => {
     expect(ctrAt(100.4)).toBe(0.001);
   });
 
-  it("CTR_TOTAL est la somme réelle des taux de 1 à 100", () => {
-    let sum = 0;
-    for (let p = 1; p <= 100; p++) sum += ctrAt(p);
-    expect(CTR_TOTAL).toBeCloseTo(sum, 10);
-    expect(CTR_TOTAL).toBeGreaterThan(0.9);
-    expect(CTR_TOTAL).toBeLessThan(1.2);
+  it("valeurs de référence aux bornes de chaque palier", () => {
+    const expected: [number, number][] = [[1, 0.3], [2, 0.15], [10, 0.018], [11, 0.01], [15, 0.00778], [20, 0.005], [21, 0.003], [50, 0.003], [51, 0.001], [100, 0.001]];
+    for (const [position, rate] of expected) expect(ctrAt(position)).toBeCloseTo(rate, 5);
+  });
+
+  it("courbe unique : monotone décroissante et strictement positive sur tout le top 100", () => {
+    const values = Array.from({ length: 100 }, (_, i) => ctrAt(i + 1));
+    for (let i = 1; i < values.length; i++) expect(values[i]).toBeLessThanOrEqual(values[i - 1]);
+    expect(values.every((v) => v > 0)).toBe(true);
+    expect(values[0]).toBe(0.3); // position 1 = 30 %
   });
 });

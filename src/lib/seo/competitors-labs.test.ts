@@ -129,6 +129,38 @@ describe("estimation avant appel", () => {
   });
 });
 
+describe("écart à 6 domaines", () => {
+  const FIVE = ["a.com", "b.com", "c.com", "d.com", "e.com"];
+
+  it("accepte 5 concurrents : un seul appel, clé de cache triée, coût indépendant du nombre de cibles", async () => {
+    const { deps, t, cache } = setup();
+    const quote = await getKeywordGap(deps, { site: SITE, request: { concurrents: FIVE, limite: 500 }, execute: false });
+    // Le coût d'un domain_intersection ne dépend que du nombre de résultats demandés, pas du nombre de cibles.
+    expect(quote.estimateUsd).toBe(0.072);
+    expect(quote.estimateParts).toHaveLength(1);
+    const env = await getKeywordGap(deps, { site: SITE, request: { concurrents: [...FIVE].reverse(), limite: 500 }, execute: true });
+    expect(env.status).toBe("ready");
+    expect(t.calls).toHaveLength(1);
+    expect([...(cache as ReturnType<typeof createMemoryLabsCache>).rows.keys()].map((k) => k.split("\u0000")[1])).toEqual(["a.com|b.com|c.com|d.com|e.com|site.com"]);
+    expect(env.data?.competitors).toEqual([...FIVE].reverse());
+  });
+
+  it("refuse 6 concurrents (7 domaines) avec un message dérivé de la constante", async () => {
+    const { deps, t } = setup();
+    await expect(getKeywordGap(deps, { site: SITE, request: { concurrents: [...FIVE, "f.com"], limite: 500 }, execute: false })).rejects.toMatchObject({
+      status: 400,
+      message: "L'écart compare le site à 1 à 5 concurrents.",
+    });
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it("les doublons et le site lui-même sont retirés avant le décompte", async () => {
+    const { deps } = setup();
+    const env = await getKeywordGap(deps, { site: SITE, request: { concurrents: [...FIVE, "A.com", "www.site.com"], limite: 500 }, execute: false });
+    expect(env.status).toBe("needs_call");
+  });
+});
+
 describe("cache", () => {
   it("cache frais : aucun appel, état prêt, estimation = coût d'un rappel complet", async () => {
     const { deps, cache, t } = setup();
@@ -459,12 +491,12 @@ describe("erreurs d'API", () => {
 });
 
 describe("garde-fous de la demande", () => {
-  it("refuse 0 concurrent, 5 concurrents ou une limite hors liste", async () => {
+  it("refuse 0 concurrent, 6 concurrents ou une limite hors liste", async () => {
     const { deps, t } = setup();
     for (const request of [
       { concurrents: [], limite: 500 },
       { concurrents: ["site.com"], limite: 500 },
-      { concurrents: ["a.com", "b.com", "c.com", "d.com", "e.com"], limite: 500 },
+      { concurrents: ["a.com", "b.com", "c.com", "d.com", "e.com", "f.com"], limite: 500 },
       { concurrents: ["a.com"], limite: 300 },
     ]) {
       await expect(getKeywordGap(deps, { site: SITE, request, execute: true })).rejects.toMatchObject({ status: 400 });

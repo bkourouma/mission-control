@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { OverviewRow, WeeklyIndicators } from "@/lib/seo/rank-metrics-types";
-import { competitorPosition, featuresText, filteredCountLabel, formatIndicator, hasEnoughWeeks, indicatorSeries, intentLabel, positionCsv, tagsText, trackedCountLabel } from "./logic";
+import { OVERVIEW_INDICATORS, type OverviewRow, type WeeklyIndicators } from "@/lib/seo/rank-metrics-types";
+import { availableIndicators, competitorPosition, effectiveIndicator, featuresText, filteredCountLabel, formatIndicator, hasEnoughWeeks, indicatorSeries, intentLabel, positionCsv, tagsText, trackedCountLabel } from "./logic";
 
 const week = (w: string, over: Partial<WeeklyIndicators> = {}): WeeklyIndicators => ({
   week: w,
@@ -84,5 +84,24 @@ describe("valeurs du tableau", () => {
     expect(trackedCountLabel(12)).toBe("12 / 500 mots-clés suivis");
     expect(filteredCountLabel(1, 5)).toBe("1 mot-clé sur 5");
     expect(filteredCountLabel(3, 5)).toBe("3 mots-clés sur 5");
+  });
+});
+
+describe("part de voix : disponibilité de l'indicateur", () => {
+  it("sans concurrent suivi, la part de voix est retirée de la liste de choix", () => {
+    expect(availableIndicators(OVERVIEW_INDICATORS, false)).not.toContain("shareOfVoice");
+    expect(availableIndicators(OVERVIEW_INDICATORS, false)).toHaveLength(OVERVIEW_INDICATORS.length - 1);
+    expect(availableIndicators(OVERVIEW_INDICATORS, true)).toEqual([...OVERVIEW_INDICATORS]);
+  });
+  it("un emplacement sur « Part de voix » retombe sur la visibilité quand elle est masquée", () => {
+    expect(effectiveIndicator("shareOfVoice", false)).toBe("visibility");
+    expect(effectiveIndicator("shareOfVoice", true)).toBe("shareOfVoice");
+    expect(effectiveIndicator("top3", false)).toBe("top3");
+  });
+  it("le libellé d'aide dit que c'est une estimation entre le site et ses concurrents suivis", async () => {
+    const { INDICATOR_DEFS } = await import("./logic");
+    expect(INDICATOR_DEFS.shareOfVoice.hint).toMatch(/concurrents suivis/);
+    expect(INDICATOR_DEFS.shareOfVoice.hint).toMatch(/estimation/);
+    expect(INDICATOR_DEFS.shareOfVoice.hint).not.toMatch(/toute la page de résultats/);
   });
 });

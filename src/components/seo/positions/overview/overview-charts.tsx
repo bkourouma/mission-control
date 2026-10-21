@@ -6,7 +6,8 @@ import { SectionHeader } from "@/components/seo/ui/section-header";
 import { TrendChart } from "@/components/seo/ui/trend-chart";
 import { NativeSelect } from "@/components/ui/native-select";
 import { OVERVIEW_INDICATORS, type OverviewIndicator, type WeeklyIndicators } from "@/lib/seo/rank-metrics-types";
-import { DEFAULT_INDICATORS, INDICATOR_DEFS, formatIndicator, hasEnoughWeeks, indicatorSeries } from "./logic";
+import { ShareOfVoiceInvite } from "../landscape/share-of-voice-invite";
+import { DEFAULT_INDICATORS, INDICATOR_DEFS, availableIndicators, effectiveIndicator, formatIndicator, hasEnoughWeeks, indicatorSeries } from "./logic";
 
 /** Une courbe : liste de choix de l'indicateur, dernière valeur et graphique (une unité par graphique). */
 function ChartSlot({
@@ -16,6 +17,7 @@ function ChartSlot({
   series,
   previousSeries,
   compare,
+  shareOfVoiceAvailable,
 }: {
   index: number;
   indicator: OverviewIndicator;
@@ -23,6 +25,7 @@ function ChartSlot({
   series: WeeklyIndicators[];
   previousSeries: WeeklyIndicators[];
   compare: boolean;
+  shareOfVoiceAvailable: boolean;
 }) {
   const selectId = useId();
   const def = INDICATOR_DEFS[indicator];
@@ -35,7 +38,7 @@ function ChartSlot({
           Indicateur de la courbe n°{index + 1}
         </label>
         <NativeSelect id={selectId} value={indicator} onChange={(e) => onChange(e.target.value as OverviewIndicator)} className="min-w-0 flex-1">
-          {OVERVIEW_INDICATORS.map((id) => (
+          {availableIndicators(OVERVIEW_INDICATORS, shareOfVoiceAvailable).map((id) => (
             <option key={id} value={id}>
               {INDICATOR_DEFS[id].label}
             </option>
@@ -60,9 +63,21 @@ function ChartSlot({
 }
 
 /** Courbes de l'écran : trois indicateurs au choix, un graphique chacun (les unités diffèrent). */
-export function OverviewCharts({ series, previousSeries, compare }: { series: WeeklyIndicators[]; previousSeries: WeeklyIndicators[]; compare: boolean }) {
+export function OverviewCharts({
+  series,
+  previousSeries,
+  compare,
+  shareOfVoice,
+}: {
+  series: WeeklyIndicators[];
+  previousSeries: WeeklyIndicators[];
+  compare: boolean;
+  /** `view.shareOfVoice` et l'identifiant du site (lien d'invitation). Absent : la part de voix est proposée si une semaine a une valeur. */
+  shareOfVoice?: { available: boolean; competitors: number; siteId: string };
+}) {
   const [chosen, setChosen] = useState<OverviewIndicator[]>([...DEFAULT_INDICATORS]);
   const enough = hasEnoughWeeks(series);
+  const shareOfVoiceAvailable = shareOfVoice ? shareOfVoice.available : series.some((w) => w.shareOfVoicePct !== null);
   return (
     <section aria-label="Évolution des indicateurs" className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-3 sm:p-4">
       <SectionHeader as="h2" title="Évolution, semaine par semaine" description="Choisissez jusqu'à trois indicateurs. La période précédente est tracée en pointillé quand la comparaison est active." />
@@ -72,7 +87,8 @@ export function OverviewCharts({ series, previousSeries, compare }: { series: We
             <ChartSlot
               key={i}
               index={i}
-              indicator={indicator}
+              indicator={effectiveIndicator(indicator, shareOfVoiceAvailable)}
+              shareOfVoiceAvailable={shareOfVoiceAvailable}
               onChange={(next) => setChosen((cur) => cur.map((c, j) => (j === i ? next : c)))}
               series={series}
               previousSeries={previousSeries}
@@ -83,6 +99,7 @@ export function OverviewCharts({ series, previousSeries, compare }: { series: We
       ) : (
         <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">La courbe apparaîtra après le deuxième relevé.</p>
       )}
+      {shareOfVoice && !shareOfVoice.available ? <ShareOfVoiceInvite siteId={shareOfVoice.siteId} /> : null}
     </section>
   );
 }

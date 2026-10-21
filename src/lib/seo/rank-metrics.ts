@@ -10,8 +10,15 @@
  *
  * La valeur « précédente » d'un indicateur est calculée comme la valeur courante, mais sur la période précédente (dernier relevé de
  * chaque mot-clé dans cette période) : si tous les mots-clés sont relevés chaque semaine, c'est l'indicateur de sa dernière semaine.
+ *
+ * Part de voix : estimation des clics du site parmi lui et les concurrents suivis (voir `rank-share-of-voice.ts`). Les vues Paysage et
+ * Vue d'ensemble reçoivent en plus les positions des concurrents (`CompetitorRanks`, lues par `rank-queries.ts`) ; sans concurrent
+ * suivi, l'indicateur est masqué (`null` / `available: false`).
  */
+import { hostMatchesDomain } from "@/lib/dataforseo/domain";
 import { ctrAt } from "@/lib/seo/rank-ctr";
+import { holdersKnown, holdersOf, topHoldersByFeature, type HoldersCheck } from "@/lib/seo/rank-feature-holders";
+import { shareOfVoicePct, type ShareOfVoiceRow } from "@/lib/seo/rank-share-of-voice";
 import {
   buildIndex,
   computeIndicators,
@@ -52,10 +59,14 @@ import type {
   PagesView,
   PositionDistribution,
   ProposedKeyword,
+  CompetitorRanks,
   RankDataset,
   RankIndicators,
+  RankPoint,
   SerpFeatureKeyword,
   SerpFeaturesView,
+  SerpHolder,
+  SerpMatrixRow,
   TargetRow,
   TargetState,
   WeeklyIndicators,
@@ -73,12 +84,77 @@ export type { OverviewRow };
  * Indicateurs de CHAQUE semaine du jeu de données (croissant). Chaque semaine ne compte que les mots-clés relevés cette
  * semaine-là ; les métriques (volume…) sont celles de `ds.metrics`, non datées.
  */
-export function weeklyIndicators(ds: RankDataset): WeeklyIndicators[] {
+export function weeklyIndicators(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): WeeklyIndicators[] {
   const idx = buildIndex(ds);
-  return weeklySeries(
-    ds.points.filter((p) => idx.keywords.has(p.keywordId)),
-    idx.volumeOf,
-  );
+  const points = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  return withShareOfVoice(weeklySeries(points, idx.volumeOf), points, idx, ds, competitorRanks);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Part de voix
+// ─────────────────────────────────────────────────────────────
+
+/** Meilleur rang de chaque concurrent suivi (ordre de `ds.site.competitors`) pour un mot-clé et une semaine ; null = absent ou pas de ligne. */
+type RanksLookup = (keywordId: string, week: IsoDay) => (number | null)[];
+
+function ranksLookup(ds: RankDataset, competitorRanks: readonly CompetitorRanks[]): RanksLookup {
+  const domains = ds.site.competitors.map((c) => c.domain);
+  const byKey = new Map<string, Record<string, number | null>>();
+  for (const r of competitorRanks) byKey.set(`${r.weekStart}|${r.keywordId}`, r.ranks);
+  return (keywordId, week) => {
+    const ranks = byKey.get(`${week}|${keywordId}`);
+    return domains.map((d) => ranks?.[d] ?? null);
+  };
+}
+
+/**
+ * Semaines pour lesquelles on connaît les concurrents : au moins un relevé de la semaine a des `results` non vides. Sinon (relevés
+ * repris de l'ancien système, anciens relevés sans résultats) la part de voix de la semaine est INCONNUE (null), jamais 100 %.
+ */
+function weeksWithCompetitorData(competitorRanks: readonly CompetitorRanks[]): Set<IsoDay> {
+  const out = new Set<IsoDay>();
+  for (const r of competitorRanks) if (r.hasResults) out.add(r.weekStart);
+  return out;
+}
+
+/** Ajoute la part de voix à chaque semaine d'une série (null sans concurrent suivi). Même formule, semaine par semaine. */
+function withShareOfVoice(
+  series: WeeklyIndicators[],
+  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position">[],
+  idx: RankIndex,
+  ds: RankDataset,
+  competitorRanks: readonly CompetitorRanks[],
+): WeeklyIndicators[] {
+  if (ds.site.competitors.length === 0) return series;
+  const lookup = ranksLookup(ds, competitorRanks);
+  const known = weeksWithCompetitorData(competitorRanks);
+  const byWeek = new Map<IsoDay, ShareOfVoiceRow[]>();
+  for (const p of points) {
+    const row = { position: p.position, volume: idx.volumeOf(p.keywordId), competitorRanks: lookup(p.keywordId, p.weekStart) };
+    const list = byWeek.get(p.weekStart);
+    if (list) list.push(row);
+    else byWeek.set(p.weekStart, [row]);
+  }
+  return series.map((w) => ({ ...w, shareOfVoicePct: known.has(w.week) ? shareOfVoicePct(byWeek.get(w.week) ?? []) : null }));
+}
+
+/** Part de voix d'une sélection de derniers relevés (valeur « maintenant » ou « précédente » d'une vue). */
+function selectionShare(sel: readonly Selected[], ds: RankDataset, competitorRanks: readonly CompetitorRanks[]): number | null {
+  if (ds.site.competitors.length === 0 || sel.length === 0) return null;
+  // Valeur basée sur la semaine du relevé le plus récent de la sélection : sans données de concurrents cette semaine-là, inconnue.
+  const latest = sel.reduce((max, s) => (s.point.weekStart > max ? s.point.weekStart : max), "");
+  if (!weeksWithCompetitorData(competitorRanks).has(latest)) return null;
+  const lookup = ranksLookup(ds, competitorRanks);
+  return shareOfVoicePct(sel.map((s) => ({ position: s.point.position, volume: s.volume, competitorRanks: lookup(s.keyword.id, s.point.weekStart) })));
+}
+
+/**
+ * Semaines dont il faut lire les positions des concurrents pour calculer les vues : celles de la période courante et de la période
+ * précédente (comparaison). Liste vide s'il n'y a aucune semaine de relevé.
+ */
+export function shareOfVoiceWeeks(ds: RankDataset): IsoDay[] {
+  const win = resolveWindow(ds, buildIndex(ds));
+  return [...new Set([...win.weeks, ...win.previousWeeks])].sort();
 }
 
 /** Semaine des chiffres d'une vue (dernière semaine de la période courante avec données) ; null si aucune. Sert à lire les concurrents. */
@@ -234,27 +310,31 @@ function bestKeywordsOf(sel: readonly Selected[], moveById: Map<string, KeywordM
     }));
 }
 
-export function buildLandscapeView(ds: RankDataset): LandscapeView {
+/**
+ * `competitorRanks` : positions des concurrents suivis pour les semaines de `shareOfVoiceWeeks(ds)` (voir `loadCompetitorRanks`). Sans
+ * concurrent suivi, `shareOfVoice` vaut null (indicateur masqué) ; avec des concurrents mais sans ligne, ils comptent 0 clic.
+ */
+export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): LandscapeView {
   const { idx, win, sel } = frame(ds);
-  const all = weeklySeries(
-    ds.points.filter((p) => idx.keywords.has(p.keywordId)),
-    idx.volumeOf,
-  );
+  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf), knownPoints, idx, ds, competitorRanks);
   const series = all.filter((w) => win.weeks.includes(w.week));
   const previousSeries = all.filter((w) => win.previousWeeks.includes(w.week));
 
-  const current = computeIndicators(toIndicatorInputs(sel));
+  const current: RankIndicators = { ...computeIndicators(toIndicatorInputs(sel)), shareOfVoicePct: selectionShare(sel, ds, competitorRanks) };
   let previous: RankIndicators | null = null;
   if (win.previousWeeks.length > 0) {
     const prevSel = selectLatest(idx, win.previousWeeks[win.previousWeeks.length - 1], win.previousWeeks[0]);
-    previous = prevSel.length > 0 ? computeIndicators(toIndicatorInputs(prevSel)) : null;
+    previous = prevSel.length > 0 ? { ...computeIndicators(toIndicatorInputs(prevSel)), shareOfVoicePct: selectionShare(prevSel, ds, competitorRanks) } : null;
   }
+  const competitors = ds.site.competitors.length;
 
   const moves = sel.map(moveOf);
   const moveById = new Map(moves.map((m) => [m.keywordId, m]));
   const { gains, losses } = topMovers(moves);
 
   const view: LandscapeView = {
+    siteId: ds.site.id,
     week: win.endWeek,
     weeksInPeriod: win.weeks.length,
     trackedKeywords: ds.keywords.length,
@@ -262,7 +342,8 @@ export function buildLandscapeView(ds: RankDataset): LandscapeView {
     visibility: kpi("visibilityPct", current, previous, series, previousSeries),
     estimatedTraffic: kpi("estimatedTraffic", current, previous, series, previousSeries),
     averagePosition: kpi("averagePosition", current, previous, series, previousSeries),
-    shareOfVoice: kpi("shareOfVoicePct", current, previous, series, previousSeries),
+    shareOfVoice: competitors > 0 ? kpi("shareOfVoicePct", current, previous, series, previousSeries) : null,
+    shareOfVoiceCompetitors: competitors,
     distribution: distributionOf(sel),
     moves: sel.length > 0 ? summarizeMoves(moves) : emptyMoves(),
     variations: ([7, 30, 90] as const).map((d) => computeVariation(idx, win.endWeek, d)),
@@ -360,13 +441,12 @@ export function buildLandscapeSummary(view: LandscapeView): string[] {
 export function buildOverviewView(
   ds: RankDataset,
   competitorPositions: Map<string, Record<string, number | null>>,
-  extras: { proposals: ProposedKeyword[]; rejected: { id: string; query: string }[] },
+  extras: { proposals: ProposedKeyword[] },
+  competitorRanks: readonly CompetitorRanks[] = [],
 ): OverviewView {
   const { idx, win, sel } = frame(ds);
-  const all = weeklySeries(
-    ds.points.filter((p) => idx.keywords.has(p.keywordId)),
-    idx.volumeOf,
-  );
+  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf), knownPoints, idx, ds, competitorRanks);
   const selById = new Map(sel.map((s) => [s.keyword.id, s]));
   const blankCompetitors = (): Record<string, number | null> => Object.fromEntries(ds.site.competitors.map((c) => [c.domain, null]));
 
@@ -408,10 +488,10 @@ export function buildOverviewView(
     week: win.endWeek,
     series: all.filter((w) => win.weeks.includes(w.week)),
     previousSeries: all.filter((w) => win.previousWeeks.includes(w.week)),
+    shareOfVoice: { available: ds.site.competitors.length > 0, competitors: ds.site.competitors.length },
     rows,
     competitors: ds.site.competitors,
     proposals: extras.proposals,
-    rejected: extras.rejected,
   };
 }
 
@@ -524,26 +604,46 @@ export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
 // Vue « Éléments SERP »
 // ─────────────────────────────────────────────────────────────
 
+/** Nombre maximal d'occupants listés par élément dans la carte. */
+const MAX_TOP_HOLDERS = 5;
+
 /**
- * Éléments de la page de résultats au dernier relevé de chaque mot-clé. La base ne conserve que les éléments présents
- * (`features`) et ceux que le site occupe (`ownFeatures`) : l'occupant des autres n'est PAS connu et n'est pas inventé.
+ * Éléments de la page de résultats au dernier relevé de chaque mot-clé. `featureHolders` donne les occupants des relevés récents ;
+ * pour un relevé ancien (occupants jamais enregistrés), l'occupant des éléments non occupés par le site reste INCONNU et n'est pas
+ * inventé. Le domaine du site (et ses sous-domaines) est exclu des listes d'occupants : il a sa propre colonne « occupé par votre site ».
  */
 export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
   const { win, sel } = frame(ds);
   const presentOf = (s: Selected): SerpFeature[] => SERP_FEATURES.filter((f) => s.point.features.includes(f) || s.point.ownFeatures.includes(f));
+  const siteDomain = ds.site.domain;
+  const competitorDomains = ds.site.competitors.map((c) => c.domain);
+  const isCompetitor = (domain: string): boolean => competitorDomains.some((c) => hostMatchesDomain(domain, c));
+  const checks: HoldersCheck[] = sel.map((s) => ({ keywordId: s.keyword.id, features: presentOf(s), featureHolders: s.point.featureHolders ?? {} }));
+  const known = checks.map((c) => holdersKnown(c));
+  /** Occupants d'un élément pour un relevé, hors votre site. */
+  const othersOf = (check: HoldersCheck, feature: SerpFeature): string[] => holdersOf(check.featureHolders, feature).filter((d) => !hostMatchesDomain(d, siteDomain));
 
   const features = SERP_FEATURES.map((feature) => {
-    const keywords: SerpFeatureKeyword[] = sel
-      .filter((s) => presentOf(s).includes(feature))
-      .map((s) => ({
+    const keywords: SerpFeatureKeyword[] = [];
+    sel.forEach((s, i) => {
+      if (!presentOf(s).includes(feature)) return;
+      keywords.push({
         keywordId: s.keyword.id,
         query: s.keyword.query,
         position: s.point.position,
         volume: s.volume,
         owned: s.point.ownFeatures.includes(feature),
-      }))
-      .sort((a, b) => Number(b.owned) - Number(a.owned) || (b.volume ?? -1) - (a.volume ?? -1) || byQuery(a, b));
+        holders: known[i] ? othersOf(checks[i], feature) : [],
+        holdersKnown: known[i],
+      });
+    });
+    keywords.sort((a, b) => Number(b.owned) - Number(a.owned) || (b.volume ?? -1) - (a.volume ?? -1) || byQuery(a, b));
     const owned = keywords.filter((k) => k.owned).length;
+    // On retire d'abord le site (sous-domaines compris), puis on coupe à 5.
+    const topHolders: SerpHolder[] = topHoldersByFeature(checks, feature, Number.MAX_SAFE_INTEGER)
+      .filter((h) => !hostMatchesDomain(h.domain, siteDomain))
+      .slice(0, MAX_TOP_HOLDERS)
+      .map((h) => ({ domain: h.domain, keywords: h.keywords, isCompetitor: isCompetitor(h.domain) }));
     return {
       feature,
       label: SERP_FEATURE_LABELS[feature],
@@ -552,19 +652,37 @@ export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
       opportunities: keywords.length - owned,
       presentPct: sel.length === 0 ? null : round1((keywords.length / sel.length) * 100),
       keywords,
+      topHolders,
     };
   });
 
-  const matrix = sel
-    .map((s) => ({
-      keywordId: s.keyword.id,
-      query: s.keyword.query,
-      position: s.point.position,
-      volume: s.volume,
-      features: presentOf(s),
-      ownFeatures: SERP_FEATURES.filter((f) => s.point.ownFeatures.includes(f)),
-    }))
+  const matrix: SerpMatrixRow[] = sel
+    .map((s, i) => {
+      const holders: Partial<Record<SerpFeature, string[]>> = {};
+      const unidentified: SerpFeature[] = [];
+      if (known[i]) {
+        for (const f of checks[i].features) {
+          const others = othersOf(checks[i], f);
+          if (others.length > 0) holders[f] = others;
+          else if (!s.point.ownFeatures.includes(f)) unidentified.push(f);
+        }
+      }
+      return {
+        keywordId: s.keyword.id,
+        query: s.keyword.query,
+        position: s.point.position,
+        volume: s.volume,
+        features: presentOf(s),
+        ownFeatures: SERP_FEATURES.filter((f) => s.point.ownFeatures.includes(f)),
+        holders,
+        holdersKnown: known[i],
+        unidentified,
+      };
+    })
     .sort(byQuery);
 
-  return { week: win.endWeek, checkedKeywords: sel.length, features, matrix };
+  // L'avertissement ne concerne que les relevés qui ont des éléments à attribuer.
+  const holdersMissing = checks.some((c, i) => c.features.length > 0 && !known[i]);
+
+  return { week: win.endWeek, checkedKeywords: sel.length, features, matrix, competitorDomains, holdersMissing };
 }

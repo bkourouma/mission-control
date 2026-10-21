@@ -1,21 +1,19 @@
 /**
- * Seul point d'appel des routes de gestion des mots-clés (lot 1) pour l'écran « Vue d'ensemble ».
+ * Seul point d'appel des routes de gestion des mots-clés pour l'écran « Vue d'ensemble » (et le bouton « Suivre » de
+ * l'écart). Contrat réel du serveur (`src/app/api/seo/[siteId]/mots-cles/**`) :
  *
- * CONTRAT SUPPOSÉ (écrit en parallèle par le lot 1, non documenté au moment de l'écriture) : si les routes réelles
- * diffèrent, ne corriger QUE ce fichier.
+ *   POST   …/mots-cles                        { query, tags?, page? } ou { items } -> 201 AddReport
+ *   POST   …/mots-cles/import                 { content, filename?, tags? } (analyse faite par le serveur) -> ImportReport
+ *   POST   …/mots-cles/import-search-console  { days?, limit?, minImpressions?, tags? } -> { candidates, selected, report }
+ *   POST   …/mots-cles/rattacher              rattache les mots-clés hérités -> AdoptReport
+ *   PATCH  …/mots-cles/<keywordId>            { status?, tags?, page? }
+ *   DELETE …/mots-cles/<keywordId>            retrait (statut REJECTED, historique conservé)
  *
- *   POST   /api/seo/<siteId>/mots-cles            corps { query, tags?: string[], page?: string | null }
- *          ajoute le mot-clé et le suit (statut TRACKED) ; réponse JSON libre.
- *   POST   /api/seo/<siteId>/mots-cles/import     corps { rows: { query, tags?: string[], page?: string | null }[] }
- *          ajoute et suit plusieurs mots-clés ; réponse JSON libre (le plafond est vérifié aussi côté serveur).
- *   PATCH  /api/seo/<siteId>/mots-cles/<keywordId> corps { status?: "TRACKED" | "PROPOSED" | "REJECTED", tags?: string[], page?: string | null }
- *   DELETE /api/seo/<siteId>/mots-cles/<keywordId>
- *          retire le mot-clé du suivi.
- *
- * Une réponse 404 ou 405 signifie « route absente » : on affiche un message clair au lieu de planter.
+ * Les erreurs sont des JSON { error } en français (400/404/409), relayées par `ApiError.message`.
  */
 import { ApiError, api } from "@/lib/api-client";
-import type { ImportRow } from "@/lib/seo/rank-keywords-import";
+import type { AddReport, AdoptReport, GscImportReport, ImportReport } from "@/lib/seo/site-keywords";
+import { buildImportBody, type GscBody } from "./keywords-report";
 
 export type KeywordStatus = "TRACKED" | "PROPOSED" | "REJECTED";
 
@@ -26,21 +24,34 @@ export interface KeywordPatch {
 }
 
 export const UNAVAILABLE_MESSAGE = "La gestion des mots-clés n'est pas encore disponible sur ce serveur.";
+export const GENERIC_ERROR_MESSAGE = "L'opération a échoué. Réessayez dans un instant.";
 
 const base = (siteId: string) => `/api/seo/${encodeURIComponent(siteId)}/mots-cles`;
 
-/** Message d'erreur lisible : 404/405 = route absente. */
+/**
+ * Message d'erreur lisible : celui du serveur (déjà en français). Seul un 405 (méthode absente) signale une fonction
+ * indisponible ; un 404 porte un message métier (« Site introuvable. », « Mot-clé introuvable. »).
+ */
 export function keywordsErrorMessage(err: unknown): string {
-  if (err instanceof ApiError && (err.status === 404 || err.status === 405)) return UNAVAILABLE_MESSAGE;
-  return err instanceof Error && err.message ? err.message : "L'opération a échoué. Réessayez dans un instant.";
+  if (err instanceof ApiError && err.status === 405) return UNAVAILABLE_MESSAGE;
+  return err instanceof Error && err.message ? err.message : GENERIC_ERROR_MESSAGE;
 }
 
-export function addKeyword(siteId: string, body: { query: string; tags?: string[]; page?: string | null }): Promise<unknown> {
-  return api(base(siteId), { method: "POST", body });
+export function addKeyword(siteId: string, body: { query: string; tags?: string[]; page?: string | null }): Promise<AddReport> {
+  return api<AddReport>(base(siteId), { method: "POST", body });
 }
 
-export function importKeywords(siteId: string, rows: ImportRow[]): Promise<unknown> {
-  return api(`${base(siteId)}/import`, { method: "POST", body: { rows } });
+/** Envoie le contenu brut du fichier : le serveur l'analyse (CSV/TXT) et répond par son rapport. */
+export function importKeywordsFile(siteId: string, content: string, filename: string | undefined, tagsText: string): Promise<ImportReport> {
+  return api<ImportReport>(`${base(siteId)}/import`, { method: "POST", body: buildImportBody(content, filename, tagsText) });
+}
+
+export function importFromSearchConsole(siteId: string, body: GscBody): Promise<GscImportReport> {
+  return api<GscImportReport>(`${base(siteId)}/import-search-console`, { method: "POST", body });
+}
+
+export function adoptOrphans(siteId: string): Promise<AdoptReport> {
+  return api<AdoptReport>(`${base(siteId)}/rattacher`, { method: "POST" });
 }
 
 export function patchKeyword(siteId: string, keywordId: string, patch: KeywordPatch): Promise<unknown> {

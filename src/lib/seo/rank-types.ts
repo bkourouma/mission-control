@@ -54,6 +54,12 @@ export const SERP_FEATURE_LABELS: Record<SerpFeature, string> = {
   video: "Vidéos",
 };
 
+/** Occupants des éléments de la page de résultats : `{ <élément>: [domaines] }` (SeoRankCheck.featureHolders). */
+export type FeatureHolders = Partial<Record<SerpFeature, string[]>>;
+
+/** Nombre maximal de domaines enregistrés par élément et par relevé. */
+export const MAX_HOLDERS_PER_FEATURE = 10;
+
 export function isSerpFeature(value: unknown): value is SerpFeature {
   return typeof value === "string" && (SERP_FEATURES as readonly string[]).includes(value);
 }
@@ -118,7 +124,8 @@ export type RankResult = [rank: number, domain: string, url?: string];
 /** Une ligne SeoRankCheck lue, JSON déjà décodé. */
 export interface RankCheck {
   id: number;
-  siteId: string;
+  /** null = relevé orphelin (le Site a été supprimé ; il reste lié à son mot-clé et revient avec lui, voir `adoptOrphans`). */
+  siteId: string | null;
   keywordId: string;
   device: RankDevice;
   locationCode: number;
@@ -133,6 +140,12 @@ export interface RankCheck {
   features: SerpFeature[];
   /** Éléments occupés par le site (sous-ensemble de `features`). */
   ownFeatures: SerpFeature[];
+  /**
+   * Domaines occupant chaque élément (minuscules, sans www., 10 au plus par élément, ordre d'apparition). `{}` pour un relevé
+   * d'avant l'enregistrement des occupants : voir `holdersKnown` (rank-feature-holders.ts) pour distinguer « donnée absente »
+   * de « occupant non identifié ».
+   */
+  featureHolders: FeatureHolders;
   results: RankResult[];
   /** « dataforseo », ou « serper » pour l'historique repris (top 10 seulement, appareil desktop). */
   source: string;
@@ -208,7 +221,7 @@ export const KEYWORD_GAP_LABELS: Record<KeywordGapCategory, string> = {
 
 /** Nombre maximal de concurrents suivis par site et de domaines dans un écart de mots-clés. */
 export const MAX_TRACKED_COMPETITORS = 10;
-export const MAX_GAP_COMPETITORS = 5;
+export const MAX_GAP_COMPETITORS = 6;
 
 // ─────────────────────────────────────────────────────────────
 // Résumé pour le tableau de bord (lot 2 l'écrit, lot 4 l'affiche)
@@ -256,6 +269,30 @@ export function parseJsonArray(text: string | null | undefined): unknown[] {
 /** Décode SeoRankCheck.features / ownFeatures : ne garde que les éléments connus, sans doublon. */
 export function parseSerpFeatures(text: string | null | undefined): SerpFeature[] {
   return [...new Set(parseJsonArray(text).filter(isSerpFeature))];
+}
+
+/**
+ * Décode SeoRankCheck.featureHolders : JSON invalide -> {} ; ne garde que les éléments connus et des chaînes non vides
+ * (sans doublon, ordre conservé) ; un élément sans domaine valide est omis.
+ */
+export function parseFeatureHolders(text: string | null | undefined): FeatureHolders {
+  if (!text) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const record = value as Record<string, unknown>;
+  const out: FeatureHolders = {};
+  for (const feature of SERP_FEATURES) {
+    const raw = record[feature];
+    if (!Array.isArray(raw)) continue;
+    const domains = [...new Set(raw.filter((d): d is string => typeof d === "string" && d.trim() !== "").map((d) => d.trim().toLowerCase()))];
+    if (domains.length > 0) out[feature] = domains;
+  }
+  return out;
 }
 
 /** Décode SeoRankCheck.results : ignore les entrées mal formées. */

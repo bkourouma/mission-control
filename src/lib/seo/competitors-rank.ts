@@ -5,33 +5,9 @@
 import { hostMatchesDomain, normalizeDomain } from "@/lib/dataforseo/domain";
 import type { DiscoveryRow, DomainMetrics, SerpFeatureStat, VariationKind, VariationRow } from "./competitors-types";
 import { VARIATION_KINDS } from "./competitors-types";
+import { ctrAt } from "./rank-ctr";
 import { NOT_RANKED_POSITION, SERP_FEATURES } from "./rank-types";
 import type { IsoDay, RankResult, SerpFeature } from "./rank-types";
-
-// ─────────────────────────────────────────────────────────────
-// CTR par position
-// ─────────────────────────────────────────────────────────────
-
-const CTR_TOP10 = [0.3, 0.15, 0.1, 0.07, 0.05, 0.04, 0.03, 0.025, 0.02, 0.018] as const;
-
-function ctrOfRank(rank: number): number {
-  if (rank < 1) return 0;
-  if (rank <= 10) return CTR_TOP10[rank - 1];
-  // 11 à 20 : 0,010 décroissant jusqu'à 0,006 (pas linéaire).
-  if (rank <= 20) return Math.round((0.01 - ((rank - 11) * 0.004) / 9) * 1e6) / 1e6;
-  if (rank <= 50) return 0.003;
-  if (rank <= 100) return 0.001;
-  return 0;
-}
-
-/** CTR par position, index = position − 1 (100 entrées). */
-export const CTR_BY_POSITION: readonly number[] = Array.from({ length: 100 }, (_, i) => ctrOfRank(i + 1));
-
-/** Part des clics captée par une position ; 0 si non classé (null) ou hors top 100. */
-export function ctrForPosition(position: number | null | undefined): number {
-  if (position == null || !Number.isFinite(position)) return 0;
-  return ctrOfRank(Math.round(position));
-}
 
 // ─────────────────────────────────────────────────────────────
 // Domaines génériques
@@ -191,7 +167,7 @@ export function visibilityOf(items: readonly { weight: number; position: number 
   let num = 0;
   let den = 0;
   for (const it of items) {
-    num += it.weight * ctrForPosition(it.position);
+    num += it.weight * ctrAt(it.position);
     den += it.weight;
   }
   return den > 0 ? (100 * num) / den : 0;
@@ -209,7 +185,7 @@ export function computeDomainMetrics(checks: readonly CheckInput[], weights: Wei
     const p = positionFor(c);
     items.push({ weight: weights.weights.get(c.keywordId) ?? 0, position: p });
     sumPos += p ?? NOT_RANKED_POSITION;
-    traffic += Math.max(0, c.volume ?? 0) * ctrForPosition(p);
+    traffic += Math.max(0, c.volume ?? 0) * ctrAt(p);
     if (p != null) {
       ranked += 1;
       if (p <= 3) top3 += 1;
@@ -299,7 +275,7 @@ export function aggregateWeek(checks: readonly CheckInput[], siteDomain: string,
 function aggregateVisibility(week: WeekAggregate, domain: string, depth: number): number {
   const per = week.domains.get(domain);
   let num = 0;
-  for (const [kw, rank] of per ?? []) num += (week.weights.weights.get(kw) ?? 0) * ctrForPosition(withinDepth(rank, depth));
+  for (const [kw, rank] of per ?? []) num += (week.weights.weights.get(kw) ?? 0) * ctrAt(withinDepth(rank, depth));
   return week.weights.totalWeight > 0 ? (100 * num) / week.weights.totalWeight : 0;
 }
 

@@ -36,6 +36,16 @@ describe("schémas", () => {
     expect(keywordAddSchema.safeParse({ items: [] }).success).toBe(false);
     expect(keywordAddSchema.safeParse({}).success).toBe(false);
   });
+  it("ajout : messages d'erreur en français (jamais « Invalid input »)", () => {
+    const message = (body: unknown) => {
+      const r = keywordAddSchema.safeParse(body);
+      return r.success ? null : r.error.issues[0].message;
+    };
+    expect(message({})).toBe("Indiquez un mot-clé (« query ») ou une liste de mots-clés (« items »).");
+    expect(message("texte")).toBe("Indiquez un mot-clé (« query ») ou une liste de mots-clés (« items »).");
+    expect(message({ items: [] })).toBe("Aucun mot-clé fourni.");
+    expect(message({ query: 5 })).toBe("Le mot-clé est obligatoire.");
+  });
   it("modification : au moins un champ", () => {
     expect(keywordPatchSchema.safeParse({}).success).toBe(false);
     expect(keywordPatchSchema.safeParse({ page: null }).success).toBe(true);

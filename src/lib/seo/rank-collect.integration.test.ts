@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDataForSeoClient } from "@/lib/dataforseo/client";
 import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend-prisma";
 import { createFakeDataForSeo, TEST_NOW, type FakeDataForSeo, type FakeDataForSeoOptions } from "@/lib/seo/rank-collect-testkit";
-import { parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
+import { parseFeatureHolders, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
 
 /**
  * Collecte hebdomadaire des positions contre une VRAIE base SQLite temporaire (migrations réelles), le VRAI client DataForSEO
@@ -181,6 +181,7 @@ describe("collectRanks", () => {
       expect(r.checkedAt).toEqual(new Date("2026-10-21T10:00:00Z"));
       expect(parseSerpFeatures(r.features)).toEqual(["ai_overview", "people_also_ask"]);
       expect(parseSerpFeatures(r.ownFeatures)).toEqual(["people_also_ask"]);
+      expect(parseFeatureHolders(r.featureHolders)).toEqual({ ai_overview: ["source.example.org"], people_also_ask: ["exemple.com"] });
       const results = parseRankResults(r.results);
       expect(results).toHaveLength(100);
       expect(results.filter((x) => x[2] !== undefined)).toHaveLength(10);
@@ -379,6 +380,21 @@ describe("collectRanks", () => {
     expect(report.ingested).toBe(2);
     expect(fake.tasks.find((t) => t.id === "etrangere")!.read).toBe(false);
     expect(await checks()).toHaveLength(2);
+    expect(await markers()).toHaveLength(0);
+  });
+
+  it("mot-clé orphelin (site disparu) : le relevé payé est écrit avec siteId NULL, domaine mémorisé sur le mot-clé", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    fake.setReady(false);
+    await pass(fake);
+    await db.prisma.site.delete({ where: { id: "siteA" } });
+    fake.setReady(true);
+    const report = await pass(fake);
+    expect(report.ingested).toBeGreaterThan(0);
+    const rows = await db.prisma.seoRankCheck.findMany();
+    expect(rows.length).toBe(report.ingested);
+    expect(rows.every((r) => r.siteId === null)).toBe(true);
     expect(await markers()).toHaveLength(0);
   });
 

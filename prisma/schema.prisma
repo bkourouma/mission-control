@@ -639,7 +639,7 @@ model YoutubeIdea {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Mots-clés objectifs d'un site et positions Google des concurrents (Serper.dev, relevé chaque semaine)
+// Mots-clés objectifs d'un site et positions Google des concurrents (relevés hebdomadaires DataForSEO)
 // ─────────────────────────────────────────────────────────────
 
 enum SeoKeywordStatus {
@@ -659,7 +659,7 @@ model SeoKeyword {
   auditId    String? // analyse qui l'a proposé
   checks     SerpCheck[]
   seoSiteId  String? // rattachement au Site (null = mot-clé hérité sans Site correspondant, lisible par l'ancien code)
-  seoSite    Site?            @relation(fields: [seoSiteId], references: [id], onDelete: Cascade)
+  seoSite    Site?            @relation(fields: [seoSiteId], references: [id], onDelete: SetNull)
   tags         String         @default("[]") // JSON : tableau d'étiquettes en minuscules
   locationCode  Int? // lieu propre au mot-clé (code DataForSEO) ; null = lieu du site
   locationLabel String? // libellé du lieu, pour l'affichage
@@ -694,8 +694,8 @@ model SerpCheck {
 // `results` (gros JSON) est la DERNIÈRE colonne : les lectures qui ne la demandent pas ne la chargent pas.
 model SeoRankCheck {
   id           Int        @id @default(autoincrement())
-  siteId       String
-  site         Site       @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  siteId       String? // null = relevé orphelin (le Site a été supprimé) ; repointé par adoptOrphans si le site est recréé
+  site         Site?      @relation(fields: [siteId], references: [id], onDelete: SetNull)
   keywordId    String
   keyword      SeoKeyword @relation(fields: [keywordId], references: [id], onDelete: Cascade)
   device       String // « desktop » | « mobile »
@@ -707,6 +707,7 @@ model SeoRankCheck {
   url          String? // page du site classée
   features     String     @default("[]") // JSON : éléments présents sur la page de résultats
   ownFeatures  String     @default("[]") // JSON : éléments occupés par le site
+  featureHolders String   @default("{}") // JSON : { <élément>: [domaines occupants] } (minuscules, sans www.) ; "{}" = relevé d'avant l'enregistrement des occupants
   source       String     @default("dataforseo") // « dataforseo » | « serper » (historique repris)
   taskId       String? // identifiant de tâche DataForSEO
   results      String     @default("[]") // JSON compact : [[rang, domaine, url?], …] (voir RankResult)

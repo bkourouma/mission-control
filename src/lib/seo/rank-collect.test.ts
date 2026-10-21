@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { buildRankData, buildRankTag, expandCombinations, parseRankTag } from "@/lib/seo/rank-collect-logic";
-import { parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
+import { parseFeatureHolders, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
 
 function serp(overrides: Partial<ParsedSerp> = {}, ownAt?: Record<number, { domain: string; url: string }>): ParsedSerp {
   const organic = Array.from({ length: 100 }, (_, i) => {
@@ -114,6 +114,38 @@ describe("relevé depuis une réponse SERP", () => {
     const data = buildRankData(parsed, site, "t1", "fr");
     expect(parseSerpFeatures(data.features)).toEqual(["ai_overview", "people_also_ask", "images"]);
     expect(parseSerpFeatures(data.ownFeatures)).toEqual(["people_also_ask"]);
+  });
+
+  it("featureHolders : éléments présents avec domaines, normalisés, sans doublon, 10 au plus", () => {
+    const many = Array.from({ length: 14 }, (_, i) => `site-${i}.org`);
+    const parsed = serp({
+      features: ["ai_overview", "people_also_ask", "images", "video"],
+      featureDomains: {
+        ai_overview: ["Autre.org", "www.autre.org", "https://B.net/page"],
+        people_also_ask: many,
+        images: [],
+        // « video » absent de featureDomains : élément présent sans occupant connu
+      },
+    });
+    const data = buildRankData(parsed, site, "t1", "fr");
+    const holders = parseFeatureHolders(data.featureHolders);
+    expect(holders.ai_overview).toEqual(["autre.org", "b.net"]);
+    expect(holders.people_also_ask).toEqual(many.slice(0, 10));
+    expect(Object.keys(holders)).toEqual(["ai_overview", "people_also_ask"]);
+    expect(data.featureHolders).toBe(JSON.stringify(holders));
+  });
+
+  it("featureHolders : le domaine du site reste présent si la coupe l'écartait", () => {
+    const many = [...Array.from({ length: 12 }, (_, i) => `site-${i}.org`), "blog.exemple.com"];
+    const data = buildRankData(serp({ features: ["images"], featureDomains: { images: many } }), site, "t1", "fr");
+    const holders = parseFeatureHolders(data.featureHolders);
+    expect(holders.images).toHaveLength(10);
+    expect(holders.images).toContain("blog.exemple.com");
+    expect(parseSerpFeatures(data.ownFeatures)).toEqual(["images"]);
+  });
+
+  it("featureHolders : aucun élément -> {}", () => {
+    expect(buildRankData(serp(), site, "t1", "fr").featureHolders).toBe("{}");
   });
 
   it("results : 100 au plus, URL seulement pour le top 10", () => {

@@ -94,6 +94,23 @@ describe("pruneRankResults", () => {
     expect(await db.prisma.seoRankCheck.count()).toBe(4);
   });
 
+  it("featureHolders conservé tel quel après réduction (relevé ancien, relevé courant, relevé sans occupant)", async () => {
+    await addSite("s1");
+    const full = JSON.stringify(top100());
+    const holders = JSON.stringify({ images: ["a.com", "youtube.com"], video: ["youtube.com"] });
+    const old = await addCheck("s1", OLD_WEEK, full, { featureHolders: holders });
+    const legacy = await addCheck("s1", OLD_WEEK, full); // relevé d'avant l'enregistrement des occupants : valeur par défaut
+    const current = await addCheck("s1", "2026-10-19", full, { featureHolders: holders });
+    expect((await read(legacy.id)).featureHolders).toBe("{}");
+
+    const report = await retention.pruneRankResults({ now: NOW });
+    expect(report.updated).toBe(2);
+    expect(JSON.parse((await read(old.id)).results)).toHaveLength(20);
+    expect((await read(old.id)).featureHolders).toBe(holders);
+    expect((await read(legacy.id)).featureHolders).toBe("{}");
+    expect((await read(current.id)).featureHolders).toBe(holders);
+  });
+
   it("garde les concurrents et leurs sous-domaines au-delà du rang 20, par site", async () => {
     await addSite("s1", ["site50.com", "autre.org"]);
     await addSite("s2", []);

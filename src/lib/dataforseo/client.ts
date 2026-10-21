@@ -1,0 +1,467 @@
+/**
+ * Client DataForSEO : relevés SERP (file standard, task_post / tasks_ready / task_get), Labs (domaines, mots-clés classés,
+ * intersections), métriques de mots-clés, lieux.
+ *
+ * Choix des métriques de mots-clés : DataForSEO Labs « keyword_overview/live » (volume, difficulté, intention, CPC,
+ * densité concurrentielle, tendance mensuelle ; ~0,012 $ + 0,00012 $ par mot-clé) est retenu, car Keywords Data
+ * « search_volume » ne donne ni difficulté ni intention.
+ *
+ * Plafond mensuel : avant chaque appel facturé, la dépense du mois + l'estimation ne doit pas dépasser le plafond, sinon
+ * DataForSeoCapReachedError est levée sans rien envoyer. Après chaque appel, le coût RÉEL (champ `cost`) est enregistré.
+ * Les appels gratuits (tasks_ready, task_get, locations) ne sont ni bloqués ni enregistrés.
+ */
+import {
+  DEFAULT_MONTHLY_CAP_USD,
+  KEYWORD_OVERVIEW_MAX_KEYWORDS,
+  SERP_DEFAULT_DEPTH,
+  SERP_MAX_TASKS_PER_POST,
+  SERP_STANDARD_PRIORITY,
+  estimateLabsCost,
+  estimateSerpTasksCost,
+  loadCredentials,
+  roundUsd,
+  type EnvLike,
+} from "./config";
+import { normalizeDomain } from "./domain";
+import {
+  DataForSeoApiError,
+  DataForSeoCapReachedError,
+  DataForSeoNotConfiguredError,
+  translateApiError,
+  unexpectedResponseError,
+} from "./errors";
+import {
+  parseDomainIntersection,
+  parseDomainRankOverview,
+  parseKeywordOverview,
+  parseRankedKeywords,
+  type DomainRankOverview,
+  type IntersectionItem,
+  type KeywordMetricResult,
+  type RankedKeywordItem,
+} from "./labs-parse";
+import type { DataForSeoLocation } from "./locations";
+import { parseSerpTask, type ParsedSerp } from "./serp-parse";
+import { monthKey, type SpendLedger } from "./spend";
+import { createFetchTransport, type Transport } from "./transport";
+import { asArray, asRecord, chunk, num, str } from "./util";
+import type { RankDevice } from "@/lib/seo/rank-types";
+
+// ─────────────────────────────────────────────────────────────
+// Types publics
+// ─────────────────────────────────────────────────────────────
+
+export interface SerpTaskInput {
+  keyword: string;
+  locationCode: number;
+  languageCode: string;
+  device: RankDevice;
+  /** Profondeur (défaut 100). */
+  depth?: number;
+  tag?: string;
+}
+
+export interface PostedSerpTask {
+  id: string;
+  keyword: string;
+  device: RankDevice;
+  locationCode: number;
+  languageCode: string;
+  tag: string | null;
+  costUsd: number;
+}
+
+export interface FailedSerpTask {
+  task: SerpTaskInput;
+  /** Message français, sans identifiant. */
+  message: string;
+}
+
+export interface PostTasksResult {
+  posted: PostedSerpTask[];
+  /** Tâches non envoyées faute de budget (plafond mensuel). */
+  notPosted: SerpTaskInput[];
+  capReached: boolean;
+  /** Tâches refusées individuellement par DataForSEO. */
+  failed: FailedSerpTask[];
+  /**
+   * Tâches dont la création est INCERTAINE : la requête a échoué (réseau, délai, écriture du compteur) sans réponse exploitable,
+   * donc DataForSEO a peut-être créé et facturé ces tâches. À retrouver via `listReady()` grâce à leur `tag` (donnez-en toujours un).
+   */
+  uncertain: SerpTaskInput[];
+  /** Présent quand l'envoi a été interrompu par une erreur après des envois déjà facturés : `posted` est alors un résultat PARTIEL, rien n'est perdu. */
+  interruption?: { message: string; retryable: boolean };
+}
+
+export interface ReadySerpTask {
+  id: string;
+  tag: string | null;
+  datePosted: Date | null;
+}
+
+export interface DataForSeoClientOptions {
+  env?: EnvLike;
+  transport?: Transport;
+  ledger: SpendLedger;
+  monthlyCapUsd?: number;
+  now?: () => Date;
+}
+
+export interface DataForSeoClient {
+  serp: {
+    postTasks(tasks: SerpTaskInput[]): Promise<PostTasksResult>;
+    listReady(): Promise<ReadySerpTask[]>;
+    getTask(id: string): Promise<ParsedSerp>;
+  };
+  labs: {
+    domainRankOverview(p: { target: string; locationCode: number; languageCode: string }): Promise<DomainRankOverview>;
+    rankedKeywords(p: {
+      target: string;
+      locationCode: number;
+      languageCode: string;
+      limit?: number;
+      offset?: number;
+      orderBy?: string[];
+    }): Promise<{ total: number; items: RankedKeywordItem[] }>;
+    domainIntersection(p: {
+      targets: string[];
+      locationCode: number;
+      languageCode: string;
+      limit?: number;
+      offset?: number;
+      mode?: "intersect" | "union";
+    }): Promise<{ total: number; items: IntersectionItem[] }>;
+  };
+  keywords: {
+    overview(p: { keywords: string[]; locationCode: number; languageCode: string }): Promise<KeywordMetricResult[]>;
+  };
+  locations: {
+    list(countryIsoCode?: string): Promise<DataForSeoLocation[]>;
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Lecture des enveloppes
+// ─────────────────────────────────────────────────────────────
+
+interface TaskEnvelope {
+  id: string | null;
+  statusCode: number | null;
+  cost: number | null;
+  result: unknown[];
+  data: Record<string, unknown> | null;
+}
+
+/** Vérifie le statut HTTP et le code racine (20000) ; renvoie les tâches. */
+function readEnvelope(res: { status: number; json: unknown }): TaskEnvelope[] {
+  const root = asRecord(res.json);
+  const rootCode = num(root?.status_code);
+  if (res.status < 200 || res.status >= 300) throw translateApiError(res.status, rootCode);
+  if (!root) throw unexpectedResponseError();
+  if (rootCode !== 20000) {
+    if (rootCode === null) throw unexpectedResponseError();
+    throw translateApiError(null, rootCode);
+  }
+  if (!Array.isArray(root.tasks)) throw unexpectedResponseError();
+  return root.tasks.map((raw) => {
+    const t = asRecord(raw);
+    return {
+      id: str(t?.id),
+      statusCode: num(t?.status_code),
+      cost: num(t?.cost),
+      result: asArray(t?.result),
+      data: asRecord(t?.data),
+    };
+  });
+}
+
+function requireOk(task: TaskEnvelope | undefined, okCodes: number[]): TaskEnvelope {
+  if (!task || task.statusCode === null) throw unexpectedResponseError();
+  if (!okCodes.includes(task.statusCode)) throw translateApiError(null, task.statusCode);
+  return task;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Fabrique
+// ─────────────────────────────────────────────────────────────
+
+/** Comme createDataForSeoClient, mais renvoie null si les identifiants manquent (et qu'aucun transport n'est injecté). */
+export function tryCreateDataForSeoClient(options: DataForSeoClientOptions): DataForSeoClient | null {
+  try {
+    return createDataForSeoClient(options);
+  } catch (err) {
+    if (err instanceof DataForSeoNotConfiguredError) return null;
+    throw err;
+  }
+}
+
+export function createDataForSeoClient(options: DataForSeoClientOptions): DataForSeoClient {
+  let transport = options.transport;
+  if (!transport) {
+    const credentials = loadCredentials(options.env);
+    if (!credentials) throw new DataForSeoNotConfiguredError();
+    transport = createFetchTransport(credentials);
+  }
+  const send = transport;
+  const { ledger } = options;
+  const capUsd = options.monthlyCapUsd ?? DEFAULT_MONTHLY_CAP_USD;
+  const now = options.now ?? (() => new Date());
+
+  async function request(method: "GET" | "POST", path: string, body?: unknown) {
+    try {
+      return await send({ method, path, body });
+    } catch (err) {
+      if (err instanceof DataForSeoApiError) throw err;
+      throw new DataForSeoApiError("network", "DataForSEO est injoignable depuis le serveur (réseau coupé).", { retryable: true });
+    }
+  }
+
+  /** Dépense du mois + marge restante. */
+  async function budget() {
+    const month = monthKey(now());
+    const spentUsd = roundUsd(await ledger.monthSpentUsd(month));
+    return { month, spentUsd, remainingUsd: roundUsd(capUsd - spentUsd) };
+  }
+
+  async function assertBudget(estimatedUsd: number): Promise<void> {
+    const b = await budget();
+    if (roundUsd(b.spentUsd + estimatedUsd) > capUsd) {
+      throw new DataForSeoCapReachedError({ spentUsd: b.spentUsd, capUsd, estimatedUsd, month: b.month });
+    }
+  }
+
+  /** Appel Labs / métriques facturé : plafond, envoi, coût réel enregistré, résultat de la tâche. */
+  async function billedLive(service: string, path: string, item: unknown, estimatedUsd: number): Promise<unknown> {
+    await assertBudget(estimatedUsd);
+    const tasks = readEnvelope(await request("POST", path, [item]));
+    const task = tasks[0];
+    const cost = task?.cost ?? 0;
+    if (cost > 0) await ledger.record({ service, costUsd: cost, taskId: task?.id ?? null, at: now() });
+    const ok = requireOk(task, [20000]);
+    // Sans coût dans la réponse d'une requête réussie, on compte l'estimation (prudent).
+    if (!(cost > 0)) await ledger.record({ service, costUsd: estimatedUsd, taskId: ok.id, at: now() });
+    return ok.result[0];
+  }
+
+  // ───────────── SERP ─────────────
+
+  function describeInterruption(err: unknown): { message: string; retryable: boolean } {
+    if (err instanceof DataForSeoApiError) return { message: err.message, retryable: err.retryable };
+    return { message: "L'envoi des relevés a été interrompu avant la fin.", retryable: true };
+  }
+
+  async function postTasks(tasks: SerpTaskInput[]): Promise<PostTasksResult> {
+    const out: PostTasksResult = { posted: [], notPosted: [], capReached: false, failed: [], uncertain: [] };
+    let attempted = 0;
+    const batches = chunk(tasks, SERP_MAX_TASKS_PER_POST);
+    for (let bi = 0; bi < batches.length; bi++) {
+      const batch = batches[bi]!;
+      if (out.capReached || out.interruption) {
+        out.notPosted.push(...batch);
+        continue;
+      }
+      const b = await budget();
+      let fit = 0;
+      let cumulative = 0;
+      for (const t of batch) {
+        const c = estimateSerpTasksCost(1, t.depth ?? SERP_DEFAULT_DEPTH);
+        if (roundUsd(cumulative + c) > b.remainingUsd) break;
+        cumulative = roundUsd(cumulative + c);
+        fit++;
+      }
+      if (fit === 0) {
+        if (attempted === 0) {
+          throw new DataForSeoCapReachedError({
+            spentUsd: b.spentUsd,
+            capUsd,
+            estimatedUsd: estimateSerpTasksCost(1, batch[0]?.depth ?? SERP_DEFAULT_DEPTH),
+            month: b.month,
+          });
+        }
+        out.capReached = true;
+        out.notPosted.push(...batch);
+        continue;
+      }
+      if (fit < batch.length) {
+        out.capReached = true;
+        out.notPosted.push(...batch.slice(fit));
+      }
+      const sent = batch.slice(0, fit);
+      attempted += sent.length;
+
+      const body = sent.map((t) => ({
+        keyword: t.keyword,
+        location_code: t.locationCode,
+        language_code: t.languageCode,
+        device: t.device,
+        os: t.device === "mobile" ? "android" : "windows",
+        depth: t.depth ?? SERP_DEFAULT_DEPTH,
+        priority: SERP_STANDARD_PRIORITY,
+        ...(t.tag ? { tag: t.tag } : {}),
+      }));
+      let created: ReturnType<typeof readEnvelope>;
+      try {
+        created = readEnvelope(await request("POST", "/serp/google/organic/task_post", body));
+      } catch (err) {
+        // Erreur sans réponse exploitable : si des tâches ont déjà été envoyées (et facturées), on les rend au lieu de les perdre.
+        if (err instanceof DataForSeoCapReachedError || (out.posted.length === 0 && out.failed.length === 0)) throw err;
+        out.uncertain.push(...sent);
+        out.interruption = describeInterruption(err);
+        continue;
+      }
+      for (let i = 0; i < sent.length; i++) {
+        const input = sent[i]!;
+        const task = created[i];
+        if (!task || task.statusCode === null) {
+          out.failed.push({ task: input, message: "DataForSEO n'a pas confirmé la création de cette tâche." });
+          continue;
+        }
+        if (task.statusCode !== 20100 && task.statusCode !== 20000) {
+          out.failed.push({ task: input, message: translateApiError(null, task.statusCode).message });
+          continue;
+        }
+        if (!task.id) {
+          out.failed.push({ task: input, message: unexpectedResponseError().message });
+          continue;
+        }
+        const costUsd = task.cost ?? estimateSerpTasksCost(1, input.depth ?? SERP_DEFAULT_DEPTH);
+        // La tâche existe déjà chez DataForSEO : on la garde dans le résultat AVANT d'écrire le compteur.
+        out.posted.push({
+          id: task.id,
+          keyword: input.keyword,
+          device: input.device,
+          locationCode: input.locationCode,
+          languageCode: input.languageCode,
+          tag: input.tag ?? null,
+          costUsd,
+        });
+        try {
+          await ledger.record({ service: "serp_task_post", costUsd, taskId: task.id, at: now() });
+        } catch (err) {
+          out.interruption = describeInterruption(err);
+          out.uncertain.push(...sent.slice(i + 1));
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  async function listReady(): Promise<ReadySerpTask[]> {
+    const tasks = readEnvelope(await request("GET", "/serp/google/organic/tasks_ready"));
+    const ok = requireOk(tasks[0], [20000]);
+    const ready: ReadySerpTask[] = [];
+    for (const raw of ok.result) {
+      const r = asRecord(raw);
+      const id = str(r?.id);
+      if (!id) continue;
+      const posted = str(r?.date_posted);
+      const date = posted ? new Date(posted.replace(" +00:00", "Z").replace(" ", "T")) : null;
+      ready.push({ id, tag: str(r?.tag), datePosted: date && !Number.isNaN(date.getTime()) ? date : null });
+    }
+    return ready;
+  }
+
+  async function getTask(id: string): Promise<ParsedSerp> {
+    const tasks = readEnvelope(await request("GET", `/serp/google/organic/task_get/advanced/${encodeURIComponent(id)}`));
+    const ok = requireOk(tasks[0], [20000]);
+    const parsed = parseSerpTask({ id: ok.id ?? id, result: ok.result, data: ok.data }, now());
+    if (!parsed) throw unexpectedResponseError();
+    return { ...parsed, taskId: parsed.taskId || id };
+  }
+
+  // ───────────── Labs ─────────────
+
+  const DEFAULT_LIMIT = 100;
+
+  return {
+    serp: { postTasks, listReady, getTask },
+    labs: {
+      async domainRankOverview({ target, locationCode, languageCode }) {
+        const t = normalizeDomain(target);
+        const result = await billedLive(
+          "labs_domain_rank_overview",
+          "/dataforseo_labs/google/domain_rank_overview/live",
+          { target: t, location_code: locationCode, language_code: languageCode },
+          estimateLabsCost(1),
+        );
+        const parsed = parseDomainRankOverview(result, t);
+        if (!parsed) throw unexpectedResponseError();
+        return parsed;
+      },
+      async rankedKeywords({ target, locationCode, languageCode, limit = DEFAULT_LIMIT, offset = 0, orderBy }) {
+        const result = await billedLive(
+          "labs_ranked_keywords",
+          "/dataforseo_labs/google/ranked_keywords/live",
+          {
+            target: normalizeDomain(target),
+            location_code: locationCode,
+            language_code: languageCode,
+            limit,
+            offset,
+            ...(orderBy && orderBy.length > 0 ? { order_by: orderBy } : {}),
+          },
+          estimateLabsCost(limit),
+        );
+        const parsed = parseRankedKeywords(result);
+        if (!parsed) throw unexpectedResponseError();
+        return parsed;
+      },
+      async domainIntersection({ targets, locationCode, languageCode, limit = DEFAULT_LIMIT, offset = 0, mode = "intersect" }) {
+        const domains = targets.map(normalizeDomain).filter(Boolean);
+        if (domains.length < 2 || domains.length > 6) {
+          throw new DataForSeoApiError("invalid_param", "L'écart de mots-clés compare 2 à 6 domaines : le site et jusqu'à 5 concurrents.");
+        }
+        const result = await billedLive(
+          "labs_domain_intersection",
+          "/dataforseo_labs/google/domain_intersection/live",
+          {
+            targets: Object.fromEntries(domains.map((d, i) => [String(i + 1), d])),
+            location_code: locationCode,
+            language_code: languageCode,
+            limit,
+            offset,
+            intersection_mode: mode,
+          },
+          estimateLabsCost(limit),
+        );
+        const parsed = parseDomainIntersection(result, domains);
+        if (!parsed) throw unexpectedResponseError();
+        return parsed;
+      },
+    },
+    keywords: {
+      /** Une requête Labs par lot de 700 mots-clés au plus. Au-delà de ce nombre, passez plusieurs appels. */
+      async overview({ keywords, locationCode, languageCode }) {
+        const results: KeywordMetricResult[] = [];
+        for (const batch of chunk(keywords, KEYWORD_OVERVIEW_MAX_KEYWORDS)) {
+          const result = await billedLive(
+            "labs_keyword_overview",
+            "/dataforseo_labs/google/keyword_overview/live",
+            { keywords: batch, location_code: locationCode, language_code: languageCode },
+            estimateLabsCost(batch.length),
+          );
+          if (!asRecord(result)) throw unexpectedResponseError();
+          results.push(...parseKeywordOverview(result, batch));
+        }
+        return results;
+      },
+    },
+    locations: {
+      async list(countryIsoCode) {
+        const suffix = countryIsoCode ? `/${encodeURIComponent(countryIsoCode.trim().toLowerCase())}` : "";
+        const tasks = readEnvelope(await request("GET", `/serp/google/locations${suffix}`));
+        const ok = requireOk(tasks[0], [20000]);
+        const out: DataForSeoLocation[] = [];
+        for (const raw of ok.result) {
+          const r = asRecord(raw);
+          const code = num(r?.location_code);
+          const name = str(r?.location_name);
+          if (code === null || !name) continue;
+          out.push({ code, name, countryIso: str(r?.country_iso_code), type: str(r?.location_type) });
+        }
+        return out;
+      },
+    },
+  };
+}

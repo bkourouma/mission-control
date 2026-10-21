@@ -9,13 +9,21 @@ describe("navItems", () => {
   it("dans un site : retour aux projets, pages du site, puis entrées « Bientôt » sans lien", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
-      "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "agent", "parametres",
-      "audit", "mots-cles", "concurrents", "rapports",
+      "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "parametres",
+      "audit", "mots-cles", "rapports",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
     const soon = items.filter((i) => i.section === "soon");
-    expect(soon).toHaveLength(4);
+    expect(soon).toHaveLength(3);
     expect(soon.every((i) => i.disabled && i.href === null)).toBe(true);
+    expect(soon.map((i) => i.id)).toEqual(["audit", "mots-cles", "rapports"]);
+  });
+
+  it("Concurrents : entrée de site activée, juste après Positions", () => {
+    const items = navItems("abc");
+    const ids = items.map((i) => i.id);
+    expect(ids.indexOf("concurrents")).toBe(ids.indexOf("positions") + 1);
+    expect(items.find((i) => i.id === "concurrents")).toMatchObject({ href: "/seo/abc/concurrents", section: "site", disabled: false, label: "Concurrents" });
   });
 });
 
@@ -32,6 +40,9 @@ describe("activeItemId", () => {
     expect(activeItemId(items, "/seo/abc/search-console")).toBe("search-console");
     expect(activeItemId(items, "/seo/abc/positions/detail")).toBe("positions");
     expect(activeItemId(items, "/seo/abc/parametres")).toBe("parametres");
+    expect(activeItemId(items, "/seo/abc/positions/vue-ensemble")).toBe("positions");
+    expect(activeItemId(items, "/seo/abc/concurrents")).toBe("concurrents");
+    expect(activeItemId(items, "/seo/abc/concurrents/exemple.fr")).toBe("concurrents");
   });
   it("Projets n'est jamais actif dans un site", () => {
     expect(activeItemId(items, "/seo/abc")).not.toBe("projets");

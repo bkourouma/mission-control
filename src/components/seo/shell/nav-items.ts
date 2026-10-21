@@ -33,11 +33,11 @@ export function navItems(siteId: string | null): NavItem[] {
     site("search-console", "Search Console", "/search-console"),
     site("trafic", "Trafic organique", "/trafic"),
     site("positions", "Positions", "/positions"),
+    site("concurrents", "Concurrents", "/concurrents"),
     site("agent", "Agent SEO", "/agent"),
     site("parametres", "Paramètres", "/parametres"),
     soon("audit", "Audit"),
     soon("mots-cles", "Mots-clés"),
-    soon("concurrents", "Concurrents"),
     soon("rapports", "Rapports"),
   ];
 }

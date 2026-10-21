@@ -1,0 +1,63 @@
+import { DATAFORSEO_MONTHLY_CAP_USD } from "@/lib/seo/rank-types";
+
+/** Configuration, tarifs d'estimation et lecture des identifiants DataForSEO. */
+
+export const DATAFORSEO_BASE_URL = "https://api.dataforseo.com/v3";
+
+/** Délai d'attente d'une requête HTTP (ms). */
+export const DATAFORSEO_TIMEOUT_MS = 60_000;
+
+/** Plafond mensuel par défaut (dollars) ; le client l'accepte en paramètre (`monthlyCapUsd`). */
+export const DEFAULT_MONTHLY_CAP_USD = DATAFORSEO_MONTHLY_CAP_USD;
+
+/** SERP, file standard : 0,0006 $ par page de 10 résultats (profondeur facturée par tranches de 10). */
+export const SERP_STANDARD_COST_PER_PAGE_USD = 0.0006;
+/** Résultats par page facturée. */
+export const SERP_PAGE_SIZE = 10;
+/** Profondeur par défaut d'un relevé : le top 100 (0,006 $ par tâche). */
+export const SERP_DEFAULT_DEPTH = 100;
+/** Nombre maximal de tâches par requête task_post (limite DataForSEO). */
+export const SERP_MAX_TASKS_PER_POST = 100;
+/** Priorité des tâches SERP : 1 = file standard (0,0006 $ la page). 2 serait la file PRIORITAIRE, facturée le double : jamais utilisée. */
+export const SERP_STANDARD_PRIORITY = 1;
+
+/** Labs : 0,012 $ par requête + 0,00012 $ par résultat demandé. */
+export const LABS_COST_PER_REQUEST_USD = 0.012;
+export const LABS_COST_PER_RESULT_USD = 0.00012;
+/** Mots-clés par requête keyword_overview (limite DataForSEO Labs). */
+export const KEYWORD_OVERVIEW_MAX_KEYWORDS = 700;
+
+/** Arrondi à 6 décimales : évite les dérives des sommes de petits montants. */
+export function roundUsd(value: number): number {
+  return Math.round(value * 1e6) / 1e6;
+}
+
+/** Coût estimé de `taskCount` tâches SERP en file standard à la profondeur `depth`. */
+export function estimateSerpTasksCost(taskCount: number, depth: number = SERP_DEFAULT_DEPTH): number {
+  const pages = Math.max(1, Math.ceil(Math.max(1, depth) / SERP_PAGE_SIZE));
+  return roundUsd(Math.max(0, taskCount) * pages * SERP_STANDARD_COST_PER_PAGE_USD);
+}
+
+/** Coût estimé d'une requête Labs demandant `resultsRequested` résultats. */
+export function estimateLabsCost(resultsRequested: number): number {
+  return roundUsd(LABS_COST_PER_REQUEST_USD + Math.max(0, resultsRequested) * LABS_COST_PER_RESULT_USD);
+}
+
+export type EnvLike = Record<string, string | undefined>;
+
+export interface DataForSeoCredentials {
+  login: string;
+  password: string;
+}
+
+/** Identifiants lus à l'exécution ; null si l'un manque ou est vide. Jamais journalisés. */
+export function loadCredentials(env: EnvLike = process.env): DataForSeoCredentials | null {
+  const login = env.DATAFORSEO_LOGIN?.trim();
+  const password = env.DATAFORSEO_PASSWORD?.trim();
+  if (!login || !password) return null;
+  return { login, password };
+}
+
+export function isDataForSeoConfigured(env: EnvLike = process.env): boolean {
+  return loadCredentials(env) !== null;
+}

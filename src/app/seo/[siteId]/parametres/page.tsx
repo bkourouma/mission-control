@@ -3,9 +3,11 @@ import { Archive } from "lucide-react";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { DangerZone, PurgeNotice, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
+import { SpendCounter } from "@/components/seo/spend/spend-counter";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { HttpError } from "@/lib/http";
 import { getSite, listFolders } from "@/lib/seo/sites";
+import { loadSpendSummary } from "@/lib/seo/spend-summary";
 import type { SiteDetailDto } from "@/lib/seo/sites-types";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +18,7 @@ const SECTIONS = [
   { id: "general", label: "Général" },
   { id: "sources", label: "Sources de données" },
   { id: "concurrents", label: "Concurrents" },
+  { id: "releves", label: "Relevés de positions" },
   { id: "dossier", label: "Dossier" },
   { id: "zone-sensible", label: "Zone sensible" },
 ] as const;
@@ -47,7 +50,11 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
     if (err instanceof HttpError && err.status === 404) notFound();
     throw err;
   }
-  const folders = await listFolders();
+  const [folders, spend] = await Promise.all([
+    listFolders(),
+    // Le compteur ne doit jamais empêcher d'ouvrir les paramètres : en cas d'erreur de lecture, la section l'indique.
+    loadSpendSummary({ siteId: site.id, includeBreakdown: true }).catch(() => null),
+  ]);
   const ref = { id: site.id, name: site.name, domain: site.domain, archived: site.archived };
 
   return (
@@ -98,6 +105,22 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
           <Section id="concurrents" title="Concurrents" description="Jusqu'à 10 sites à comparer au vôtre.">
             <Card>
               <SiteCompetitors siteId={site.id} initial={site.competitors} />
+            </Card>
+          </Section>
+
+          <Section
+            id="releves"
+            title="Relevés de positions (DataForSEO)"
+            description="La dépense du mois, le plafond et l'état des relevés hebdomadaires. Le plafond est commun à tous vos sites."
+          >
+            <Card>
+              {spend ? (
+                <SpendCounter summary={spend} archived={site.archived} />
+              ) : (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Le compteur de dépense est momentanément indisponible. Rechargez la page dans un instant.
+                </p>
+              )}
             </Card>
           </Section>
 

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 import { FolderCog, Plus } from "lucide-react";
 import { ProjectsBoard } from "@/components/seo/dashboard";
 import { UmamiImportButton } from "@/components/seo/sites";
+import { SpendSummarySection } from "@/components/seo/spend/spend-summary-section";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
 import { loadProjectsDashboard } from "@/lib/seo/dashboard";
@@ -42,6 +44,10 @@ export default async function SeoProjetsPage() {
           </>
         }
       />
+      {/* Résumé de la dépense DataForSEO : chargé à part, une erreur de lecture n'affecte pas la page. */}
+      <Suspense fallback={<div aria-hidden className="h-[4.25rem] animate-pulse rounded-xl border border-border bg-muted/30" />}>
+        <SpendSummarySection />
+      </Suspense>
       <ProjectsBoard dashboard={dashboard} />
     </div>
   );

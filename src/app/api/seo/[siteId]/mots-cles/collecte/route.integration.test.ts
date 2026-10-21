@@ -48,6 +48,9 @@ describe("GET /api/seo/[siteId]/mots-cles/collecte", () => {
     expect(body.estimate.positionsUsd).toBeCloseTo(5.196, 3);
     expect(body.estimate.totalUsd).toBeGreaterThan(body.estimate.positionsUsd);
     expect(body.estimate.withinCap).toBe(true);
+    expect(body.spend).toMatchObject({ capUsd: 50, spentUsd: 0, alertLevel: "ok", configured: false });
+    expect(body.spend.collection.state).toBe("not_configured");
+    expect(JSON.stringify(body)).not.toMatch(/mdp|password":/i);
     expect(body.estimate.perSite[0]).toMatchObject({ siteId: site.id, trackedKeywords: 100 });
   });
 });

@@ -1,10 +1,17 @@
 /**
  * Mesures de vitesse PageSpeed d'un site (chantier « seo-audit »).
  *
- * Propriétaire : lot 3. BOUCHON posé par le lot 0 : appelée par le job d'audit après finalizeAudit, cette fonction
- * ne bloque jamais l'audit. Le corps sera réécrit par le lot 3, pas la signature.
+ * Appelée par le job d'audit après finalizeAudit : mesure les pages du site (mobile et ordinateur) via
+ * `runSpeedSeries` et rattache les lignes à l'audit. Ne bloque jamais l'audit : ne lève aucune exception.
  */
+import { runSpeedSeries } from "../speed/measure";
+
 export async function runSpeedMeasures(siteId: string, opts?: { auditId?: string }): Promise<void> {
-  void siteId;
-  void opts;
+  try {
+    const summary = await runSpeedSeries(siteId, { auditId: opts?.auditId });
+    // Message en français, clé déjà masquée par runSpeedSeries : utile au journal quand la série s'arrête (quota, délai).
+    if (summary.message) console.warn(`[vitesse] ${summary.message}`);
+  } catch {
+    // runSpeedSeries ne lève pas ; garde-fou pour que l'audit ne soit jamais bloqué.
+  }
 }

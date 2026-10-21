@@ -1,0 +1,34 @@
+{
+  "kind": "pagespeedonline#result",
+  "id": "https://www.exemple.test/",
+  "loadingExperience": {
+    "id": "https://www.exemple.test/",
+    "metrics": {},
+    "initial_url": "https://www.exemple.test/"
+  },
+  "lighthouseResult": {
+    "requestedUrl": "https://www.exemple.test/",
+    "finalUrl": "https://www.exemple.test/",
+    "lighthouseVersion": "12.2.1",
+    "runtimeError": {
+      "code": "FAILED_DOCUMENT_REQUEST",
+      "message": "Lighthouse was unable to reliably load the page you requested. Make sure you are testing the correct URL and that the server is properly responding to all requests. (Details: net::ERR_CONNECTION_FAILED https://www.exemple.test/?key=SECRET123)"
+    },
+    "audits": {
+      "largest-contentful-paint": {
+        "title": "Largest Contentful Paint",
+        "score": null,
+        "scoreDisplayMode": "error",
+        "errorMessage": "Erreur"
+      }
+    },
+    "categories": {
+      "performance": {
+        "id": "performance",
+        "title": "Performance",
+        "score": null,
+        "auditRefs": []
+      }
+    }
+  }
+}

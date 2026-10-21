@@ -1,53 +1,33 @@
 /**
  * Page « Projets » (`/seo`) et résumé de visibilité d'un site : lectures GROUPÉES pour tous les sites en un nombre
  * FIXE de requêtes (aucun N+1). Les calculs sont dans `dashboard-logic.ts` (purs, testés sans base).
- * Chaque bloc a ses états (aucune propriété, aucune donnée, pas d'Umami…) : une source absente ne casse jamais l'écran.
+ * Chaque bloc a ses états (aucune propriété, aucune donnée, aucun mot-clé…) : une source absente ne casse jamais l'écran.
  */
 import { prisma } from "@/lib/db";
-import { buildTrafficBlock, buildVisibilityBlock, groupByFolder, trafficRanges, type ClickDay, type TrackedKeyword } from "@/lib/seo/dashboard-logic";
+import { buildTrafficBlock, groupByFolder, trafficRanges, visibilityBlockFromRank, type ClickDay } from "@/lib/seo/dashboard-logic";
 import type { ProjectCard, ProjectsDashboard, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import { loadSiteRankBlocks } from "@/lib/seo/rank-queries";
 import { GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
 
 export * from "@/lib/seo/dashboard-logic";
 export { cardMatches, countCards, filterCards, hideArchived, normalizeSearch } from "@/lib/seo/dashboard-filter";
 
 /**
- * Bloc de visibilité de chaque UUID Umami demandé (clé = UUID), en 2 requêtes quel que soit le nombre de sites :
- * les mots-clés TRACKED puis leurs relevés (position, date, mot-clé : jamais la colonne JSON `results`).
- * Un UUID sans mot-clé suivi donne `NO_KEYWORDS`. Les relevés postérieurs à `now` sont ignorés.
+ * Bloc de visibilité de chaque `Site.id` demandé (clé = Site.id), en une lecture groupée (`loadSiteRankBlocks`,
+ * nombre fixe de requêtes quel que soit le nombre de sites). Un site sans mot-clé suivi donne `NO_KEYWORDS`.
  */
-export async function loadVisibilityBlocks(umamiWebsiteIds: string[], now: Date = new Date()): Promise<Map<string, VisibilityBlock>> {
-  const ids = [...new Set(umamiWebsiteIds.filter(Boolean))];
+export async function loadVisibilityBlocks(siteIds: string[], now: Date = new Date()): Promise<Map<string, VisibilityBlock>> {
+  const ids = [...new Set(siteIds.filter(Boolean))];
   const out = new Map<string, VisibilityBlock>(ids.map((id) => [id, { state: "NO_KEYWORDS" }]));
   if (ids.length === 0) return out;
-
-  const keywords = await prisma.seoKeyword.findMany({ where: { siteId: { in: ids }, status: "TRACKED" }, select: { id: true, siteId: true } });
-  if (keywords.length === 0) return out;
-  const checks = await prisma.serpCheck.findMany({
-    where: { keywordId: { in: keywords.map((k) => k.id) }, checkedAt: { lte: now } },
-    select: { keywordId: true, ownPosition: true, checkedAt: true },
-    orderBy: { checkedAt: "asc" },
-  });
-
-  const checksOf = new Map<string, TrackedKeyword["checks"]>();
-  for (const c of checks) {
-    const list = checksOf.get(c.keywordId) ?? [];
-    list.push({ checkedAt: c.checkedAt.toISOString(), ownPosition: c.ownPosition });
-    checksOf.set(c.keywordId, list);
-  }
-  const bySite = new Map<string, TrackedKeyword[]>();
-  for (const k of keywords) {
-    const list = bySite.get(k.siteId) ?? [];
-    list.push({ checks: checksOf.get(k.id) ?? [] });
-    bySite.set(k.siteId, list);
-  }
-  for (const [siteId, list] of bySite) out.set(siteId, buildVisibilityBlock(list));
+  const blocks = await loadSiteRankBlocks(ids, now);
+  for (const id of ids) out.set(id, visibilityBlockFromRank(blocks.get(id)));
   return out;
 }
 
 /**
- * Toutes les cartes de la page « Projets », rangées par dossier. Requêtes : sites, dossiers, GscDay, mots-clés, relevés
- * (5 au plus, quel que soit le nombre de sites). Sites archivés exclus sauf `includeArchived`.
+ * Toutes les cartes de la page « Projets », rangées par dossier. Requêtes : sites, dossiers, GscDay, puis la lecture groupée des positions
+ * (8 au plus, quel que soit le nombre de sites). Sites archivés exclus sauf `includeArchived`.
  */
 export async function loadProjectsDashboard(opts: { includeArchived?: boolean; now?: Date } = {}): Promise<ProjectsDashboard> {
   const now = opts.now ?? new Date();
@@ -80,7 +60,7 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
 
   let visibilityOf = new Map<string, VisibilityBlock>();
   try {
-    visibilityOf = await loadVisibilityBlocks(sites.flatMap((s) => (s.umamiWebsiteId ? [s.umamiWebsiteId] : [])), now);
+    visibilityOf = await loadVisibilityBlocks(sites.map((s) => s.id), now);
   } catch (err) {
     // Des relevés illisibles ne doivent pas casser la page : les blocs retombent sur « Aucun mot-clé suivi ».
     console.error("[seo/dashboard] visibilité", err);
@@ -96,7 +76,7 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
     hasUmami: !!s.umamiWebsiteId,
     health: { state: "SOON" },
     traffic: buildTrafficBlock(!!s.gscProperty, daysOf.get(s.id) ?? [], to),
-    visibility: s.umamiWebsiteId ? (visibilityOf.get(s.umamiWebsiteId) ?? { state: "NO_KEYWORDS" }) : { state: "NO_UMAMI" },
+    visibility: visibilityOf.get(s.id) ?? { state: "NO_KEYWORDS" },
     speed: { state: "SOON" },
   }));
 

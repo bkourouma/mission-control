@@ -639,7 +639,7 @@ model YoutubeIdea {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Mots-clés objectifs d'un site et positions Google des concurrents (Serper.dev, relevé chaque semaine)
+// Mots-clés objectifs d'un site et positions Google des concurrents (relevés hebdomadaires DataForSEO)
 // ─────────────────────────────────────────────────────────────
 
 enum SeoKeywordStatus {
@@ -650,7 +650,7 @@ enum SeoKeywordStatus {
 
 model SeoKeyword {
   id         String           @id @default(cuid())
-  siteId     String // identifiant du site dans Umami
+  siteId     String // UUID Umami, ou Site.id pour un mot-clé créé sans Umami
   siteDomain String // domaine du site (pour reconnaître ses résultats dans Google), remis à jour à chaque affichage
   query      String // en minuscules, espaces normalisés
   status     SeoKeywordStatus @default(PROPOSED)
@@ -658,11 +658,21 @@ model SeoKeyword {
   page       String? // page du site qui doit le porter ; vide = page à créer
   auditId    String? // analyse qui l'a proposé
   checks     SerpCheck[]
+  seoSiteId  String? // rattachement au Site (null = mot-clé hérité sans Site correspondant, lisible par l'ancien code)
+  seoSite    Site?            @relation(fields: [seoSiteId], references: [id], onDelete: SetNull)
+  tags         String         @default("[]") // JSON : tableau d'étiquettes en minuscules
+  locationCode  Int? // lieu propre au mot-clé (code DataForSEO) ; null = lieu du site
+  locationLabel String? // libellé du lieu, pour l'affichage
+  languageCode  String? // langue propre au mot-clé ; null = langue du site
+  source     String           @default("manual") // manual | csv | gsc | agent | serper
+  rankChecks SeoRankCheck[]
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
 
   @@unique([siteId, query])
   @@index([siteId, status])
+  @@unique([seoSiteId, query])
+  @@index([seoSiteId, status])
 }
 
 // Un relevé de la 1re page Google pour un mot-clé (top 10 naturel).
@@ -677,6 +687,82 @@ model SerpCheck {
   checkedAt   DateTime   @default(now())
 
   @@index([keywordId, checkedAt])
+}
+
+// Un relevé DataForSEO : position naturelle (top 100) d'un mot-clé, pour un appareil et un lieu, une semaine donnée.
+// Un seul relevé par (mot-clé, appareil, lieu, semaine) : refaire un relevé la même semaine remplace le précédent.
+// `results` (gros JSON) est la DERNIÈRE colonne : les lectures qui ne la demandent pas ne la chargent pas.
+model SeoRankCheck {
+  id           Int        @id @default(autoincrement())
+  siteId       String? // null = relevé orphelin (le Site a été supprimé) ; repointé par adoptOrphans si le site est recréé
+  site         Site?      @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  keywordId    String
+  keyword      SeoKeyword @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  device       String // « desktop » | « mobile »
+  locationCode Int // code lieu DataForSEO (0 = inconnu, pour l'historique Serper repris)
+  languageCode String // « fr »
+  weekStart    String // lundi de la semaine, AAAA-MM-JJ
+  checkedAt    DateTime   @default(now())
+  position     Int? // position naturelle du site (1-100) ; null = non classé dans le top 100
+  url          String? // page du site classée
+  features     String     @default("[]") // JSON : éléments présents sur la page de résultats
+  ownFeatures  String     @default("[]") // JSON : éléments occupés par le site
+  featureHolders String   @default("{}") // JSON : { <élément>: [domaines occupants] } (minuscules, sans www.) ; "{}" = relevé d'avant l'enregistrement des occupants
+  source       String     @default("dataforseo") // « dataforseo » | « serper » (historique repris)
+  taskId       String? // identifiant de tâche DataForSEO
+  results      String     @default("[]") // JSON compact : [[rang, domaine, url?], …] (voir RankResult)
+
+  @@unique([keywordId, device, locationCode, weekStart])
+  @@index([siteId, weekStart, device])
+  // Index COUVRANT (précédent : GscRow) : les agrégats par site / appareil / semaine (visibilité, position moyenne,
+  // répartition) se lisent dans l'index seul, sans toucher à la table ni au gros JSON `results`.
+  @@index([siteId, device, weekStart, keywordId, position])
+}
+
+// Métriques d'un mot-clé (volume, difficulté, intention, CPC), en cache par requête × lieu × langue.
+model SeoKeywordMetric {
+  id           Int      @id @default(autoincrement())
+  query        String // en minuscules, espaces normalisés
+  locationCode Int
+  languageCode String
+  volume       Int? // recherches mensuelles
+  difficulty   Int? // 0-100
+  intent       String? // informational | navigational | commercial | transactional
+  cpc          Float? // coût par clic, en dollars
+  competition  Float? // 0-1 (Google Ads)
+  trend        String   @default("[]") // JSON : volumes des 12 derniers mois
+  collectedAt  DateTime @default(now())
+
+  @@unique([query, locationCode, languageCode])
+  @@index([collectedAt])
+}
+
+// Dépense DataForSEO : une ligne par appel facturé. Le total du mois sert au plafond mensuel.
+model DataForSeoSpend {
+  id        Int      @id @default(autoincrement())
+  month     String // AAAA-MM (UTC)
+  createdAt DateTime @default(now())
+  service   String // ex. « serp », « keyword_overview », « labs_ranked_keywords »
+  costUsd   Float
+  taskId    String?
+
+  @@index([month])
+  @@index([createdAt])
+}
+
+// Cache des réponses DataForSEO Labs (concurrents), valable 30 jours.
+model SeoLabsCache {
+  id           Int      @id @default(autoincrement())
+  kind         String // domain_overview | ranked_keywords | domain_intersection
+  target       String // domaine normalisé ; pour l'intersection, domaines triés joints par « | »
+  locationCode Int
+  languageCode String
+  payload      String // JSON de la réponse parsée
+  itemCount    Int      @default(0)
+  collectedAt  DateTime @default(now())
+
+  @@unique([kind, target, locationCode, languageCode])
+  @@index([collectedAt])
 }
 
 
@@ -744,6 +830,8 @@ model Site {
   gscCountryDays GscCountryDay[]
   ga4Pages       Ga4DailyPage[]
   syncRuns       SeoSyncRun[]
+  keywords       SeoKeyword[]
+  rankChecks     SeoRankCheck[]
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 

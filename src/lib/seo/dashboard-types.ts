@@ -3,6 +3,7 @@
  * « Projets » (`/seo`), la vue d'ensemble d'un site (`/seo/[siteId]`) et les composants `src/components/seo/dashboard/**`.
  * PUR : aucun import de Prisma ni de Node, utilisable côté navigateur. Dates « jour » = textes AAAA-MM-JJ.
  */
+import type { RankDevice } from "@/lib/seo/rank-types";
 import type { IsoDate } from "@/lib/seo/types";
 
 /** Bloc « Trafic organique » d'une carte : clics Search Console sur 28 jours et variation vs les 28 jours d'avant. */
@@ -24,32 +25,36 @@ export type TrafficBlock =
     };
 
 /**
- * Bloc « Visibilité et positions » (données SerpCheck / SeoKeyword, rattachées au site par `Site.umamiWebsiteId`).
+ * Bloc « Visibilité et positions » (relevés hebdomadaires SeoRankCheck, rattachés au site par `Site.id` / `SeoKeyword.seoSiteId`).
  * Le résumé d'un site est le même sur la page « Projets » et dans la vue d'ensemble.
  */
 export type VisibilityBlock =
-  /** Le site n'est pas relié à Umami : aucun mot-clé ne peut lui être rattaché. */
-  | { state: "NO_UMAMI" }
-  /** Aucun mot-clé objectif suivi (statut TRACKED). */
+  /** Aucun mot-clé suivi (statut TRACKED). */
   | { state: "NO_KEYWORDS" }
-  /** Des mots-clés suivis, mais aucun relevé de la 1re page Google n'a encore eu lieu. */
+  /** Des mots-clés suivis, mais aucun relevé n'a encore eu lieu. */
   | { state: "NO_CHECK"; tracked: number }
   | {
       state: "OK";
-      /** Mots-clés objectifs suivis. */
+      /** Mots-clés suivis. */
       tracked: number;
-      /** Parmi eux, ceux qui ont déjà au moins un relevé. */
+      /** Parmi eux, ceux qui ont déjà au moins un relevé (appareil du résumé). */
       checked: number;
-      /** Part de visibilité en % (0..100, une décimale), sur les derniers relevés (`visibility()` de src/lib/serp.ts). */
+      /** Part de visibilité en % (0..100, une décimale) à la dernière semaine relevée. */
       visibility: number;
-      /** Écart de visibilité en points vs le relevé précédent, sur les mêmes mots-clés ; null si pas encore de relevé précédent. */
+      /** Écart de visibilité en points vs la semaine précédente ; null si pas de semaine précédente. */
       change: number | null;
-      /** Mots-clés dont la dernière position du site est dans le top 3 / dans le top 10 (la 1re page Google). */
+      /** Mots-clés dont la dernière position du site est dans le top 3 / dans le top 10. */
       top3: number;
       top10: number;
+      /** Position moyenne (non classé = 100) ; null si inconnue. */
+      averagePosition: number | null;
+      /** Trafic estimé mensuel (visites) ; null si inconnu. */
+      estimatedTraffic: number | null;
       /** Part de visibilité semaine par semaine (12 semaines au plus), du plus ancien au plus récent. */
       sparkline: number[];
-      /** Dernier relevé (ISO complet). */
+      /** Appareil sur lequel le résumé est calculé. */
+      device: RankDevice | null;
+      /** Lundi de la dernière semaine relevée (ISO complet, minuit UTC). */
       lastCheckAt: string;
     };
 
@@ -92,8 +97,8 @@ export interface ProjectsDashboard {
 }
 
 /**
- * Signature attendue de `dashboard.ts` pour la vue d'ensemble d'un site :
- * `loadVisibilityBlocks(umamiWebsiteIds, now?)` renvoie le bloc de chaque UUID Umami demandé (clé = UUID) en un nombre
- * FIXE de requêtes, quel que soit le nombre de sites. Un UUID inconnu donne `{ state: "NO_KEYWORDS" }`.
+ * Signature de `dashboard.ts` pour la vue d'ensemble d'un site :
+ * `loadVisibilityBlocks(siteIds, now?)` renvoie le bloc de chaque `Site.id` demandé (clé = Site.id) en un nombre
+ * FIXE de requêtes, quel que soit le nombre de sites. Un identifiant inconnu donne `{ state: "NO_KEYWORDS" }`.
  */
-export type LoadVisibilityBlocks = (umamiWebsiteIds: string[], now?: Date) => Promise<Map<string, VisibilityBlock>>;
+export type LoadVisibilityBlocks = (siteIds: string[], now?: Date) => Promise<Map<string, VisibilityBlock>>;

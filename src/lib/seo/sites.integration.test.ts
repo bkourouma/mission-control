@@ -148,20 +148,29 @@ describe("sites", () => {
     expect((await sites.listSites()).sites.map((s) => s.name)).toEqual(["Alpha", "école", "zèbre", "Zoo"]);
   });
 
-  it("suppression en cascade : concurrents supprimés, mots-clés et dépôts intouchés", async () => {
+  it("suppression : concurrents supprimés ; mots-clés rattachés et relevés CONSERVÉS (orphelins), dépôts intouchés ; recréation : ils reviennent", async () => {
     const site = await make({ domain: "exemple.com", umamiWebsiteId: U1 });
     await sites.addCompetitor(site.id, { domain: "rival.com", name: null });
     const project = await db.prisma.project.create({ data: { name: "Projet" } });
     await db.prisma.projectRepo.create({ data: { projectId: project.id, fullName: "acme/exemple", siteId: U1 } });
-    await db.prisma.seoKeyword.create({ data: { siteId: U1, siteDomain: "exemple.com", query: "audit seo" } });
+    const kw = await db.prisma.seoKeyword.create({ data: { siteId: U1, siteDomain: "exemple.com", query: "audit seo", status: "TRACKED", seoSiteId: site.id } });
+    await db.prisma.seoRankCheck.create({ data: { siteId: site.id, keywordId: kw.id, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: "2026-10-19", position: 4 } });
 
     await sites.deleteSite(site.id);
 
     expect(await db.prisma.site.count()).toBe(0);
     expect(await db.prisma.siteCompetitor.count()).toBe(0);
-    expect(await db.prisma.seoKeyword.count({ where: { siteId: U1 } })).toBe(1);
+    // mot-clé et relevé conservés, devenus orphelins
+    expect(await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: kw.id } })).toMatchObject({ siteId: U1, seoSiteId: null, status: "TRACKED" });
+    expect(await db.prisma.seoRankCheck.findMany({ where: { keywordId: kw.id } })).toMatchObject([{ siteId: null, position: 4 }]);
     expect(await db.prisma.projectRepo.count({ where: { siteId: U1 } })).toBe(1);
     expect(await status(sites.deleteSite(site.id))).toEqual({ status: 404, message: "Site introuvable." });
+
+    // site recréé avec le même UUID Umami : mot-clé et relevé reviennent, repointés vers le nouveau Site.id
+    const back = await make({ domain: "exemple.com", umamiWebsiteId: U1 });
+    expect(back.id).not.toBe(site.id);
+    expect((await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: kw.id } })).seoSiteId).toBe(back.id);
+    expect(await db.prisma.seoRankCheck.findMany({ where: { keywordId: kw.id } })).toMatchObject([{ siteId: back.id, position: 4 }]);
   });
 
   it("dépôt lié : retrouvé par l'UUID Umami du site", async () => {
@@ -180,6 +189,44 @@ describe("sites", () => {
     });
     expect((await sites.getSite(other.id)).repo).toBeNull();
     expect((await sites.getSite(manual.id)).repo).toBeNull();
+  });
+});
+
+describe("rattachement des mots-clés hérités", () => {
+  const orphan = (siteId: string, query: string) =>
+    db.prisma.seoKeyword.create({ data: { siteId, siteDomain: "exemple.com", query, status: "TRACKED", source: "serper" } });
+  const seoSiteOf = async (query: string) => (await db.prisma.seoKeyword.findFirstOrThrow({ where: { query } })).seoSiteId;
+
+  it("création avec un site Umami : les orphelins de cet UUID sont rattachés, les autres restent orphelins", async () => {
+    await orphan(U1, "mot un");
+    await orphan(U2, "mot deux");
+    const site = await make({ domain: "exemple.com", umamiWebsiteId: U1 });
+    expect(await seoSiteOf("mot un")).toBe(site.id);
+    expect(await seoSiteOf("mot deux")).toBeNull();
+  });
+
+  it("changement de site Umami : rattache les orphelins du nouvel UUID", async () => {
+    const site = await make({ domain: "exemple.com" });
+    await orphan(U2, "mot tardif");
+    expect(await seoSiteOf("mot tardif")).toBeNull();
+    await sites.updateSite(site.id, sitePatchSchema.parse({ umamiWebsiteId: U2 }));
+    expect(await seoSiteOf("mot tardif")).toBe(site.id);
+  });
+
+  it("une mise à jour sans effet sur le rattachement (nom) ne rattache rien", async () => {
+    const site = await make({ domain: "exemple.com" });
+    await db.prisma.seoKeyword.create({ data: { siteId: site.id, siteDomain: "exemple.com", query: "orphelin du site", status: "TRACKED" } });
+    await sites.updateSite(site.id, sitePatchSchema.parse({ name: "Nouveau nom" }));
+    expect(await seoSiteOf("orphelin du site")).toBeNull();
+  });
+
+  it("site archivé : la mise à jour réussit sans rattacher (jamais bloquée)", async () => {
+    const site = await make({ domain: "exemple.com" });
+    await sites.setSiteArchived(site.id, true);
+    await orphan(U3, "mot archive");
+    const detail = await sites.updateSite(site.id, sitePatchSchema.parse({ umamiWebsiteId: U3 }));
+    expect(detail.umamiWebsiteId).toBe(U3);
+    expect(await seoSiteOf("mot archive")).toBeNull();
   });
 });
 
@@ -332,6 +379,28 @@ describe("import des sites Umami", () => {
     const again = await sites.importUmamiSites(fakeUmami([{ id: U1, name: "Exemple (Umami)", domain: "exemple.com" }]));
     expect(again).toMatchObject({ linked: [], created: [], existing: 1 });
     expect(await snapshot()).toEqual(before);
+  });
+
+  it("suppression → import Umami : mots-clés ET relevés reviennent (site créé), y compris sur un site manuel lié", async () => {
+    const old = await make({ domain: "exemple.com", umamiWebsiteId: U1 });
+    const kw = await db.prisma.seoKeyword.create({ data: { siteId: U1, siteDomain: "exemple.com", query: "audit seo", status: "TRACKED", seoSiteId: old.id } });
+    await db.prisma.seoRankCheck.create({ data: { siteId: old.id, keywordId: kw.id, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: "2026-10-19", position: 4 } });
+    await sites.deleteSite(old.id);
+    expect(await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: kw.id } })).toMatchObject({ seoSiteId: null });
+
+    const res = await sites.importUmamiSites(fakeUmami([{ id: U1, name: "Exemple", domain: "exemple.com" }]));
+    expect(res.created).toHaveLength(1);
+    const id = res.created[0]!.id;
+    expect((await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: kw.id } })).seoSiteId).toBe(id);
+    expect(await db.prisma.seoRankCheck.findMany({ where: { keywordId: kw.id } })).toMatchObject([{ siteId: id, position: 4 }]);
+  });
+
+  it("import Umami qui lie un site manuel : les orphelins de cet UUID sont rattachés", async () => {
+    const manual = await make({ domain: "exemple.com" });
+    const kw = await db.prisma.seoKeyword.create({ data: { siteId: U1, siteDomain: "exemple.com", query: "ancien mot", status: "TRACKED" } });
+    const res = await sites.importUmamiSites(fakeUmami([{ id: U1, name: "Exemple", domain: "exemple.com" }]));
+    expect(res.linked).toHaveLength(1);
+    expect((await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: kw.id } })).seoSiteId).toBe(manual.id);
   });
 
   it("n'accroche pas un site manuel de portée différente ou déjà lié ailleurs", async () => {

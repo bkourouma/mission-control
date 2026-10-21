@@ -1,0 +1,387 @@
+import { Panel, PageUrl, ToneText } from "@/components/seo/rank/panel";
+import { PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { weekLabel } from "@/components/seo/rank/logic";
+import { formatCount, formatPercent, formatPosition, formatSignedNumber, pointsUnit } from "@/components/seo/ui/format";
+import { KpiCard } from "@/components/seo/ui/kpi-card";
+import type { KeywordMove, LandscapeView } from "@/lib/seo/rank-metrics-types";
+import { cn } from "@/lib/utils";
+import { ShareOfVoiceInvite } from "./share-of-voice-invite";
+import {
+  distributionRows,
+  impactText,
+  kpiAbsolute,
+  kpiRelative,
+  moveItems,
+  moveSentence,
+  MOVE_SYMBOL,
+  MOVE_TONE,
+  movesTotal,
+  onlyGains,
+  onlyLosses,
+  placesUnit,
+  previousCurve,
+  shareOfVoiceHelp,
+  signedWithUnit,
+  variationLabel,
+  variationNotice,
+  volumeText,
+} from "./logic";
+
+const TH = "px-2 py-2 text-left text-xs font-medium whitespace-nowrap text-muted-foreground sm:px-3";
+const TD = "px-2 py-2 align-top sm:px-3";
+const TABLE_WRAP = "relative max-w-full overflow-x-auto rounded-lg border border-border";
+
+const TONE_CLASS = { good: "text-ok", bad: "text-urgent", neutral: "text-muted-foreground" } as const;
+
+/** Écran Paysage : indicateurs, répartition, gains et pertes, variations, meilleurs mots-clés, impacts, pages d'arrivée. */
+export function LandscapeScreen({ view }: { view: LandscapeView }) {
+  return (
+    <div className="space-y-6">
+      <Kpis view={view} />
+      <Summary view={view} />
+      <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+        <Distribution view={view} />
+        <Moves view={view} />
+      </div>
+      <Variations view={view} />
+      <BestKeywords view={view} />
+      <Impacts view={view} />
+      <LandingPages view={view} />
+    </div>
+  );
+}
+
+function Kpis({ view }: { view: LandscapeView }) {
+  const v = view.visibility;
+  const t = view.estimatedTraffic;
+  const p = view.averagePosition;
+  const s = view.shareOfVoice;
+  const vAbs = kpiAbsolute(v);
+  const sAbs = s ? kpiAbsolute(s) : undefined;
+  const pAbs = kpiAbsolute(p);
+  return (
+    <section aria-label="Indicateurs clés" className="space-y-2">
+      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+        <KpiCard
+          label="Visibilité"
+          value={v.value === null ? "—" : formatPercent(v.value / 100)}
+          help="Part des clics que votre site capterait sur l'ensemble de vos mots-clés suivis, d'après sa position et le volume de recherche de chacun. Plus elle est haute, plus votre site est visible."
+          change={kpiRelative(v)}
+          deltaMode="absolute"
+          deltaAbsolute={vAbs}
+          deltaUnit={pointsUnit(vAbs)}
+          sparkline={v.sparkline}
+          previousSparkline={previousCurve(v)}
+        />
+        <KpiCard
+          label="Trafic estimé"
+          value={t.value === null ? "—" : `${formatCount(t.value, { compact: true })} / mois`}
+          help="Nombre de visites mensuelles que vos positions devraient apporter (volume de recherche × taux de clic de la position). C'est une estimation, pas une mesure."
+          change={kpiRelative(t)}
+          sparkline={t.sparkline}
+          previousSparkline={previousCurve(t)}
+        />
+        <KpiCard
+          label="Position moyenne"
+          value={formatPosition(p.value, 1)}
+          help="Moyenne des positions de vos mots-clés dans Google. Un mot-clé non classé dans les 100 premiers résultats compte pour 100. Plus le nombre est petit, mieux c'est."
+          change={kpiRelative(p)}
+          invertDelta
+          deltaMode="absolute"
+          deltaAbsolute={pAbs}
+          deltaUnit={` ${placesUnit(pAbs ?? null)}`}
+          hint="Plus petit = mieux classé"
+          sparkline={p.sparkline}
+          previousSparkline={previousCurve(p)}
+        />
+        {s ? (
+          <KpiCard
+            label="Part de voix"
+            value={s.value === null ? "—" : formatPercent(s.value / 100)}
+            help={shareOfVoiceHelp(view.shareOfVoiceCompetitors)}
+            hint="Estimation, vous et vos concurrents suivis"
+            change={kpiRelative(s)}
+            deltaMode="absolute"
+            deltaAbsolute={sAbs}
+            deltaUnit={pointsUnit(sAbs)}
+            sparkline={s.sparkline}
+            previousSparkline={previousCurve(s)}
+          />
+        ) : (
+          <ShareOfVoiceInvite siteId={view.siteId} />
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Chiffres de la {weekLabel(view.week)} · {formatCount(view.checkedKeywords)} mot{view.checkedKeywords > 1 ? "s" : ""}-clé{view.checkedKeywords > 1 ? "s" : ""} relevé
+        {view.checkedKeywords > 1 ? "s" : ""} sur {formatCount(view.trackedKeywords)} suivi{view.trackedKeywords > 1 ? "s" : ""} · {view.weeksInPeriod} relevé
+        {view.weeksInPeriod > 1 ? "s" : ""} hebdomadaire{view.weeksInPeriod > 1 ? "s" : ""} dans la période.
+      </p>
+    </section>
+  );
+}
+
+function Summary({ view }: { view: LandscapeView }) {
+  if (view.summary.length === 0) return null;
+  return (
+    <Panel title="En bref" description="Ce qu'il faut retenir de la période, en quelques phrases.">
+      <ul className="list-disc space-y-1.5 pl-5 text-sm marker:text-muted-foreground">
+        {view.summary.map((sentence, i) => (
+          <li key={i}>{sentence}</li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+function Distribution({ view }: { view: LandscapeView }) {
+  const rows = distributionRows(view.distribution);
+  return (
+    <Panel title="Répartition des positions" description={`Où se classent les ${formatCount(view.distribution.checked)} mots-clés relevés dans Google.`}>
+      <ul className="space-y-2.5">
+        {rows.map((r) => (
+          <li key={r.id} className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-x-3 text-sm">
+            <span className="text-muted-foreground">{r.label}</span>
+            <span className="h-3 overflow-hidden rounded-full bg-muted" aria-hidden>
+              <span className={cn("block h-full rounded-full", r.id === "unranked" ? "bg-muted-foreground/40" : "bg-primary")} style={{ width: `${r.width}%` }} />
+            </span>
+            <span className="min-w-14 text-right tabular-nums">
+              <span className="font-medium">{formatCount(r.count)}</span>
+              <span className="ml-1 text-xs text-muted-foreground">
+                <span className="sr-only">, </span>
+                {r.share}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+function Moves({ view }: { view: LandscapeView }) {
+  const items = moveItems(view.moves);
+  const total = movesTotal(view.moves);
+  return (
+    <Panel title="Gains et pertes depuis le relevé précédent" description="Comment ont bougé vos mots-clés entre les deux derniers relevés.">
+      {total === 0 ? (
+        <p className="text-sm text-muted-foreground">Aucun mouvement à comparer pour le moment.</p>
+      ) : (
+        <ul className="grid grid-cols-2 gap-2 min-[420px]:grid-cols-3">
+          {items.map((m) => (
+            <li key={m.kind} className="rounded-lg bg-muted/40 px-3 py-2">
+              <p className={cn("text-xl font-semibold tabular-nums", m.count > 0 ? TONE_CLASS[MOVE_TONE[m.kind]] : "text-muted-foreground")}>
+                <span aria-hidden className="mr-1 text-sm">
+                  {MOVE_SYMBOL[m.kind]}
+                </span>
+                {formatCount(m.count)}
+              </p>
+              <p className="text-xs text-muted-foreground">{m.label}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function Variations({ view }: { view: LandscapeView }) {
+  const notice = variationNotice(view.variations);
+  return (
+    <Panel title="Variations" description="La dernière semaine comparée à celle d'il y a 7, 30 et 90 jours.">
+      <div className={TABLE_WRAP}>
+        <table className="w-full border-collapse text-sm">
+          <caption className="sr-only">Variations de la visibilité, du trafic estimé et de la position moyenne sur 7, 30 et 90 jours</caption>
+          <thead>
+            <tr>
+              <th scope="col" className={TH}>
+                Il y a
+              </th>
+              <th scope="col" className={TH}>
+                Visibilité
+              </th>
+              <th scope="col" className={cn(TH, "hidden sm:table-cell")}>
+                Trafic estimé
+              </th>
+              <th scope="col" className={TH}>
+                Position moy.
+              </th>
+              <th scope="col" className={TH}>
+                Hausses / baisses
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {view.variations.map((v) => {
+              const known = v.referenceWeek !== null;
+              return (
+                <tr key={v.days} className="border-t border-border">
+                  <th scope="row" className={cn(TD, "text-left font-medium whitespace-nowrap")}>
+                    {variationLabel(v.days)}
+                    {known && <span className="block text-xs font-normal text-muted-foreground">{weekLabel(v.referenceWeek)}</span>}
+                  </th>
+                  <td className={TD}>
+                    <ToneText value={v.visibilityPoints}>{signedWithUnit(v.visibilityPoints, 1, pointsUnit(v.visibilityPoints).trim())}</ToneText>
+                  </td>
+                  <td className={cn(TD, "hidden sm:table-cell")}>
+                    <ToneText value={v.trafficChange}>{v.trafficChange === null ? "—" : `${formatSignedNumber(Math.round(v.trafficChange))} visites`}</ToneText>
+                  </td>
+                  <td className={TD}>
+                    <ToneText value={v.averagePositionPlaces}>{signedWithUnit(v.averagePositionPlaces, 1, placesUnit(v.averagePositionPlaces))}</ToneText>
+                  </td>
+                  <td className={cn(TD, "tabular-nums")}>
+                    {known ? (
+                      <>
+                        <span className="text-ok">▲ {v.up}</span> <span className="text-urgent">▼ {v.down}</span>
+                        <span className="sr-only"> ({v.up} en hausse, {v.down} en baisse, {v.same} stables)</span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
+    </Panel>
+  );
+}
+
+function BestKeywords({ view }: { view: LandscapeView }) {
+  return (
+    <Panel title="Meilleurs mots-clés" description="Les mots-clés classés qui rapportent le plus de visites estimées.">
+      {view.bestKeywords.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Aucun mot-clé classé pour le moment.</p>
+      ) : (
+        <div className={TABLE_WRAP}>
+          <table className="w-full border-collapse text-sm">
+            <caption className="sr-only">Meilleurs mots-clés par trafic estimé</caption>
+            <thead>
+              <tr>
+                <th scope="col" className={TH}>
+                  Mot-clé
+                </th>
+                <th scope="col" className={cn(TH, "text-right")}>
+                  Position
+                </th>
+                <th scope="col" className={TH}>
+                  Variation
+                </th>
+                <th scope="col" className={cn(TH, "hidden text-right sm:table-cell")}>
+                  Volume
+                </th>
+                <th scope="col" className={cn(TH, "hidden text-right sm:table-cell")}>
+                  Trafic estimé
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.bestKeywords.map((k) => (
+                <tr key={k.keywordId} className="border-t border-border">
+                  <th scope="row" className={cn(TD, "text-left font-medium break-words")}>
+                    {k.query}
+                  </th>
+                  <td className={cn(TD, "text-right")}>
+                    <PositionValue position={k.position} />
+                  </td>
+                  <td className={TD}>
+                    <PlacesChange places={k.places} />
+                  </td>
+                  <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>{volumeText(k.volume)}</td>
+                  <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>{k.estimatedTraffic === null ? "—" : formatCount(k.estimatedTraffic)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function MoveList({ moves, empty }: { moves: KeywordMove[]; empty: string }) {
+  if (moves.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>;
+  return (
+    <ul className="divide-y divide-border">
+      {moves.map((m) => (
+        <li key={m.keywordId} className="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+          <div className="flex min-w-0 items-baseline justify-between gap-3">
+            <span className="min-w-0 font-medium break-words">{m.query}</span>
+            <ToneText value={m.trafficImpact} className="shrink-0 text-sm font-medium">
+              {impactText(m.trafficImpact)}
+            </ToneText>
+          </div>
+          <p className="text-xs text-muted-foreground">{moveSentence(m)}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Impacts({ view }: { view: LandscapeView }) {
+  return (
+    <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+      <Panel title="Plus forts gains" description="Les mots-clés qui vous ont rapporté le plus de visites mensuelles depuis le relevé précédent.">
+        <MoveList moves={onlyGains(view.topGains)} empty="Aucun gain de trafic estimé depuis le relevé précédent." />
+      </Panel>
+      <Panel title="Plus fortes pertes" description="Les mots-clés qui vous ont fait perdre le plus de visites mensuelles.">
+        <MoveList moves={onlyLosses(view.topLosses)} empty="Aucune perte de trafic estimé depuis le relevé précédent." />
+      </Panel>
+    </div>
+  );
+}
+
+function LandingPages({ view }: { view: LandscapeView }) {
+  return (
+    <Panel title="Pages d'arrivée" description="Les pages de votre site qui se classent, avec leur meilleur mot-clé.">
+      {view.landingPages.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Aucune page de votre site n&apos;est classée pour le moment.</p>
+      ) : (
+        <div className={TABLE_WRAP}>
+          <table className="w-full border-collapse text-sm">
+            <caption className="sr-only">Pages d&apos;arrivée classées</caption>
+            <thead>
+              <tr>
+                <th scope="col" className={TH}>
+                  Page
+                </th>
+                <th scope="col" className={cn(TH, "text-right")}>
+                  Mots-clés
+                </th>
+                <th scope="col" className={cn(TH, "text-right")}>
+                  Position moy.
+                </th>
+                <th scope="col" className={cn(TH, "hidden text-right sm:table-cell")}>
+                  Trafic estimé
+                </th>
+                <th scope="col" className={cn(TH, "hidden md:table-cell")}>
+                  Meilleur mot-clé
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.landingPages.map((p) => (
+                <tr key={p.url} className="border-t border-border">
+                  <th scope="row" className={cn(TD, "text-left font-medium")}>
+                    <PageUrl url={p.url} />
+                    <span className="mt-0.5 block text-xs font-normal text-muted-foreground md:hidden">
+                      {p.bestKeyword.query} (position {p.bestKeyword.position})
+                    </span>
+                  </th>
+                  <td className={cn(TD, "text-right tabular-nums")}>{formatCount(p.keywords)}</td>
+                  <td className={cn(TD, "text-right tabular-nums")}>{formatPosition(p.averagePosition, 1)}</td>
+                  <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>{formatCount(p.estimatedTraffic)}</td>
+                  <td className={cn(TD, "hidden md:table-cell")}>
+                    <span className="break-words">{p.bestKeyword.query}</span> <span className="text-xs text-muted-foreground">(position {p.bestKeyword.position})</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}

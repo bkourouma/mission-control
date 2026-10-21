@@ -2,6 +2,7 @@ import type { Prisma, Site, SiteCompetitor, SiteFolder } from "@/generated/prism
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { repoUrl } from "@/lib/repos";
+import { adoptOrphans } from "@/lib/seo/site-keywords";
 import { getPurgeState, REAL_RUNS, schedulePurge, startPurgeInBackground, type PurgeSource } from "@/lib/seo/purge";
 import { normalizeDomain, resolveSiteScope, type CompetitorCreate, type SiteCreate, type SitePatch } from "@/lib/seo/sites-schemas";
 import {
@@ -19,8 +20,22 @@ import { listSites as listUmamiSites, type UmamiClient } from "@/lib/umami";
 /**
  * Sites (projets SEO), dossiers et concurrents (F1). Côté serveur uniquement.
  * Le lien avec les anciennes données (SeoKeyword, ClaudeRun, ProjectRepo…) est `Site.umamiWebsiteId` : ce module
- * ne les lit que pour afficher le dépôt lié et ne les modifie ni ne les supprime jamais.
+ * ne les lit que pour afficher le dépôt lié. Seule exception : le rattachement des mots-clés hérités sans site
+ * (`adoptOrphans`, à la création d'un site et au changement de son site Umami), qui repointe `seoSiteId` et le `siteId` des
+ * relevés de ces mots-clés. Le rapprochement se fait sur `SeoKeyword.siteId` (UUID Umami du site ou `Site.id`), jamais sur le domaine.
  */
+
+/**
+ * Rattache au site les mots-clés hérités qui lui correspondent. Ne bloque JAMAIS l'opération appelante : toute erreur
+ * (site archivé, base occupée…) est avalée, le worker retentera de toute façon (`orphansCheck`).
+ */
+async function adoptOrphansQuietly(siteId: string): Promise<void> {
+  try {
+    await adoptOrphans(siteId);
+  } catch {
+    // volontairement silencieux
+  }
+}
 
 // ─────────────────────────────────────────────────────────────
 // Conversions
@@ -129,6 +144,7 @@ export async function createSite(input: SiteCreate): Promise<SiteDto> {
         folderId: input.folderId,
       },
     });
+    await adoptOrphansQuietly(site.id);
     return toSiteDto(site);
   } catch (err) {
     if (isUniqueViolation(err)) throw new HttpError(409, "Ce site Umami est déjà lié à un autre site.");
@@ -200,6 +216,10 @@ export async function updateSite(id: string, patch: SitePatch): Promise<SiteDeta
     if (isUniqueViolation(err)) throw new HttpError(409, "Ce site Umami est déjà lié à un autre site.");
     throw err;
   }
+  // Le site Umami a changé : des mots-clés hérités (même UUID) peuvent maintenant correspondre à ce site. Le domaine ne compte pas
+  // dans le rapprochement (`siteId` seulement) : le changer ne rattache rien.
+  const matchChanged = data.umamiWebsiteId !== undefined && data.umamiWebsiteId !== current.umamiWebsiteId;
+  if (matchChanged && current.archivedAt === null) await adoptOrphansQuietly(id);
   const sources: PurgeSource[] = [];
   if (gscChanged) sources.push("GSC");
   if (ga4Changed) sources.push("GA4");
@@ -216,7 +236,11 @@ export async function setSiteArchived(id: string, archived: boolean): Promise<Si
   return toSiteDto(await prisma.site.update({ where: { id }, data: { archivedAt: archived ? new Date() : null } }));
 }
 
-/** Supprime le site et, en cascade (schéma), ses concurrents et ses données Search Console / GA4. Rien d'autre. */
+/**
+ * Supprime le site et, en cascade (schéma), ses concurrents, ses données Search Console / GA4 et son journal. Ses mots-clés
+ * et leurs relevés de positions sont CONSERVÉS (`seoSiteId` et `SeoRankCheck.siteId` passent à null : orphelins) ; ils
+ * reviennent si un site de même UUID Umami est recréé (`adoptOrphans`).
+ */
 export async function deleteSite(id: string): Promise<void> {
   const { count } = await prisma.site.deleteMany({ where: { id } });
   if (count === 0) throw new HttpError(404, "Site introuvable.");
@@ -332,7 +356,7 @@ export async function importUmamiSites(client: UmamiClient | null): Promise<Umam
 
   const umamiSites = await listUmamiSites(client); // appel réseau hors transaction
 
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const created: SiteDto[] = [];
     const linked: SiteDto[] = [];
     const skipped: string[] = [];
@@ -370,4 +394,7 @@ export async function importUmamiSites(client: UmamiClient | null): Promise<Umam
 
     return { configured: true, created, existing, linked, skipped, redirectSiteId: created[0]?.id ?? linked[0]?.id ?? firstExistingId };
   });
+  // Hors transaction, comme createSite : les mots-clés hérités (et leurs relevés) de chaque site créé ou lié reviennent.
+  for (const site of [...result.created, ...result.linked]) await adoptOrphansQuietly(site.id);
+  return result;
 }

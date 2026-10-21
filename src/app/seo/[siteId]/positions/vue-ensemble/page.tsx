@@ -1,0 +1,32 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { OverviewScreen } from "@/components/seo/positions/overview/overview-screen";
+import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
+import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
+import { SectionHeader } from "@/components/seo/ui/section-header";
+import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
+import { loadOverviewView, loadRankContext } from "@/lib/seo/rank-queries";
+
+export const metadata: Metadata = { title: "Positions — Vue d'ensemble" };
+// Les relevés changent chaque semaine et les décisions à chaque clic : jamais de mise en cache de la page.
+export const dynamic = "force-dynamic";
+
+// L'en-tête « Positions » et la barre de sous-onglets viennent de positions/layout.tsx.
+export default async function SeoPositionsOverviewPage({ params, searchParams }: PageProps<"/seo/[siteId]/positions/vue-ensemble">) {
+  const { siteId } = await params;
+  const search = await searchParams;
+  const ctx = await loadRankContext(siteId, search);
+  if (!ctx) notFound();
+  // La vue est lue même quand un écran vide s'affiche : les lignes « pas encore relevé », les propositions et la gestion restent utiles.
+  const [view, admin] = await Promise.all([loadOverviewView(ctx), loadKeywordAdmin(ctx.site.id)]);
+
+  return (
+    <div className="min-w-0 space-y-6">
+      <SectionHeader as="h2" title="Vue d'ensemble" description={`Où ${ctx.site.domain} apparaît dans Google sur ses mots-clés suivis, et qui est classé à sa place.`} />
+      <RankBanners context={ctx} />
+      <RankSettingsBar context={ctx} />
+      <RankEmptyState context={ctx} onOverview />
+      <OverviewScreen context={ctx} view={view} admin={admin} />
+    </div>
+  );
+}

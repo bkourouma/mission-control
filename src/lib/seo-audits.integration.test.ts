@@ -115,6 +115,9 @@ describe("préparation et dépôt d'une analyse", () => {
     expect(dossier.pages.some((p) => p.url.includes("ailleurs.com"))).toBe(false);
     expect(dossier.sitemap).toMatchObject({ url: "https://exemple.com/plan.xml", count: 2 });
     expect(dossier.robots.text).toContain("Sitemap:");
+    // Aucun mot-clé suivi ni relevé : le dossier le dit, sans appel à Google (le relevé est hebdomadaire et asynchrone).
+    expect(dossier.targets).toMatchObject({ trackedTotal: 0, maxTracked: 500, tracked: [], serp: [], serpError: expect.stringMatching(/DataForSEO|relevé/) });
+    expect(run.body).toContain("mots-clés suivis : 0/500");
   });
 
   it("une seule analyse à la fois par site ; un autre site peut en lancer une", async () => {

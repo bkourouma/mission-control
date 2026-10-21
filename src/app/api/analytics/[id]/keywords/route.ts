@@ -1,32 +1,28 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiHandler, readJson } from "@/lib/http";
-import { addKeyword, checkKeyword, getKeywords, resolveLegacySite } from "@/lib/seo-keywords";
+import { addKeyword, getKeywords, resolveLegacySite } from "@/lib/seo-keywords";
 import { QUERY_MAX } from "@/lib/serp";
-import { sharedSerper } from "@/lib/serper";
 
 export const dynamic = "force-dynamic";
 
-/** Mots-clés objectifs du site, propositions de Claude, concurrents et part de visibilité. */
+/** Mots-clés suivis du site, propositions de Claude, concurrents et part de visibilité (positions du dernier relevé DataForSEO). */
 export const GET = apiHandler(async (_req: NextRequest, ctx: RouteContext<"/api/analytics/[id]/keywords">) => {
   const { id } = await ctx.params;
   const site = await resolveLegacySite(id);
-  return Response.json(await getKeywords(id, site.domain, !!sharedSerper()));
+  return Response.json(await getKeywords(id, site.domain, true)); // `configured` est recalculé : il dit si DataForSEO est configuré
 });
 
 const bodySchema = z.object({ query: z.string().trim().min(2, "Mot-clé trop court.").max(QUERY_MAX, "Mot-clé trop long.") });
 
 /**
- * Ajoute un mot-clé objectif à la main ({"query":"…"}) et relève tout de suite sa 1re page Google si Serper est relié.
- * Refusé (400) pour un site archivé.
+ * Ajoute un mot-clé suivi à la main ({"query":"…"}). Aucun relevé immédiat : sa position est relevée au prochain passage
+ * hebdomadaire du worker. Refusé (400) pour un site archivé, (409) au-delà de 500 mots-clés suivis.
  */
 export const POST = apiHandler(async (req: NextRequest, ctx: RouteContext<"/api/analytics/[id]/keywords">) => {
   const { id } = await ctx.params;
   const { query } = bodySchema.parse(await readJson(req));
   const site = await resolveLegacySite(id, { write: true });
   const kw = await addKeyword(id, site.domain, query);
-  const serp = sharedSerper();
-  // Le 1er relevé est immédiat ; s'il échoue, le worker le refera à son prochain passage.
-  if (serp) await checkKeyword(serp, kw).catch((err) => console.error("[keywords]", (err as Error).message));
   return Response.json({ id: kw.id }, { status: 201 });
 });

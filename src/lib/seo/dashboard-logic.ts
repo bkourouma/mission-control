@@ -1,11 +1,11 @@
 /**
  * Calculs PURS de la page « Projets » (aucun accès à la base) : agrégation des clics 28 j / 28 j précédents,
- * bloc de visibilité à partir des relevés, regroupement par dossier. La lecture de la base est dans `dashboard.ts`.
+ * bloc de visibilité à partir du résumé des relevés, regroupement par dossier. La lecture de la base est dans `dashboard.ts`.
  */
 import { shiftDays } from "@/lib/seo/period";
 import type { ProjectCard, ProjectGroup, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import type { IsoDate } from "@/lib/seo/types";
-import { visibility, weekOf } from "@/lib/serp";
+import type { SiteRankBlockData } from "@/lib/seo/rank-metrics-types";
 
 /** Nombre de jours de la période de trafic (comparée aux mêmes jours juste avant). */
 export const TRAFFIC_DAYS = 28;
@@ -64,61 +64,28 @@ export function buildTrafficBlock(hasProperty: boolean, days: ClickDay[], to: Is
 
 // ── Visibilité ───────────────────────────────────────────────
 
-/** Un relevé d'un mot-clé : position du site (null = absent de la 1re page) et date ISO. */
-export interface KeywordCheck {
-  checkedAt: string;
-  ownPosition: number | null;
-}
-
-/** Un mot-clé objectif suivi, avec ses relevés (dans n'importe quel ordre). */
-export interface TrackedKeyword {
-  checks: KeywordCheck[];
-}
-
-const byCheckedAt = (a: KeywordCheck, b: KeywordCheck) => (a.checkedAt < b.checkedAt ? -1 : a.checkedAt > b.checkedAt ? 1 : 0);
-
 /**
- * Bloc « Visibilité et positions » d'un site à partir de ses mots-clés suivis.
- * - part de visibilité : `visibility()` sur la dernière position de chaque mot-clé RELEVÉ (un mot-clé jamais relevé
- *   ne compte pas, comme sur l'écran Positions) ;
- * - écart : même calcul sur le relevé précédent, restreint aux mots-clés qui en ont un (comparaison à périmètre égal) ;
- * - courbe : une valeur par semaine (dernier relevé de la semaine par mot-clé), 12 semaines au plus, semaines avec relevé seulement.
+ * Bloc « Visibilité et positions » d'un site à partir de son résumé hebdomadaire (`loadSiteRankBlocks`).
+ * - aucun résumé ou aucun mot-clé suivi : NO_KEYWORDS ; des mots-clés mais aucun relevé : NO_CHECK ;
+ * - écart : visibilité de la dernière semaine moins celle de la semaine précédente (points, 1 décimale), null sans précédent.
  */
-export function buildVisibilityBlock(keywords: TrackedKeyword[]): VisibilityBlock {
-  if (keywords.length === 0) return { state: "NO_KEYWORDS" };
-  const sorted = keywords.map((k) => [...k.checks].sort(byCheckedAt)).filter((c) => c.length > 0);
-  if (sorted.length === 0) return { state: "NO_CHECK", tracked: keywords.length };
-
-  const latest = sorted.map((c) => c[c.length - 1].ownPosition);
-  const now = visibility(latest, sorted.length);
-
-  const withPrevious = sorted.filter((c) => c.length >= 2);
-  let change: number | null = null;
-  if (withPrevious.length > 0) {
-    const a = visibility(withPrevious.map((c) => c[c.length - 1].ownPosition), withPrevious.length);
-    const b = visibility(withPrevious.map((c) => c[c.length - 2].ownPosition), withPrevious.length);
-    change = round1(a - b);
-  }
-
-  const inTop = (max: number) => latest.filter((p) => p !== null && p >= 1 && p <= max).length;
-
-  // Semaine → positions (une par mot-clé : son dernier relevé de la semaine).
-  const weeks = new Map<string, (number | null)[]>();
-  for (const checks of sorted) {
-    const lastOfWeek = new Map<string, number | null>();
-    for (const c of checks) lastOfWeek.set(weekOf(c.checkedAt), c.ownPosition); // trié : le dernier écrase
-    for (const [week, pos] of lastOfWeek) {
-      if (!weeks.has(week)) weeks.set(week, []);
-      weeks.get(week)!.push(pos);
-    }
-  }
-  const sparkline = [...weeks]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .slice(-VISIBILITY_WEEKS)
-    .map(([, positions]) => visibility(positions, positions.length));
-
-  const lastCheckAt = sorted.reduce((max, c) => (c[c.length - 1].checkedAt > max ? c[c.length - 1].checkedAt : max), "");
-  return { state: "OK", tracked: keywords.length, checked: sorted.length, visibility: now, change, top3: inTop(3), top10: inTop(10), sparkline, lastCheckAt };
+export function visibilityBlockFromRank(data: SiteRankBlockData | undefined): VisibilityBlock {
+  if (!data || data.trackedKeywords <= 0) return { state: "NO_KEYWORDS" };
+  if (!data.hasData || data.visibilityPct === null || data.lastWeek === null) return { state: "NO_CHECK", tracked: data.trackedKeywords };
+  return {
+    state: "OK",
+    tracked: data.trackedKeywords,
+    checked: data.checkedKeywords,
+    visibility: data.visibilityPct,
+    change: data.previousVisibilityPct === null ? null : round1(data.visibilityPct - data.previousVisibilityPct),
+    top3: data.top3,
+    top10: data.top10,
+    averagePosition: data.averagePosition,
+    estimatedTraffic: data.estimatedTraffic,
+    sparkline: data.sparkline.slice(-VISIBILITY_WEEKS),
+    device: data.device,
+    lastCheckAt: `${data.lastWeek}T00:00:00.000Z`,
+  };
 }
 
 // ── Regroupement par dossier ─────────────────────────────────

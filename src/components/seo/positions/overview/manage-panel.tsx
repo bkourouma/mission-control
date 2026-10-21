@@ -1,0 +1,390 @@
+"use client";
+
+import { FileUp, Loader2, Plus, Search } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { InfoTip } from "@/components/seo/ui/info-tip";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { MAX_KEYWORDS_PER_SITE, MAX_QUERY_LENGTH, normalizePage, normalizeQuery, normalizeTags } from "@/lib/seo/rank-keywords-import";
+import type { AddReport, GscImportReport, ImportReport } from "@/lib/seo/site-keywords";
+import { addKeyword, importFromSearchConsole, importKeywordsFile } from "./keywords-api";
+import {
+  addKeywordMessage,
+  buildGscBody,
+  GSC_BOUNDS,
+  GSC_DEFAULTS,
+  gscHeadline,
+  gscToast,
+  IGNORED_SHOWN,
+  ignoredLabel,
+  importReadLine,
+  OVER_LIMIT_SHOWN,
+  preview,
+  reportHeadline,
+  reportStats,
+} from "./keywords-report";
+import { trackedCountLabel } from "./logic";
+import { useKeywordRunner } from "./use-keyword-runner";
+
+const MAX_FILE_BYTES = 1_000_000;
+
+/** Liste repliée des premières requêtes d'une catégorie du rapport. */
+function QueryList({ title, queries }: { title: string; queries: string[] }) {
+  const { shown, more } = preview(queries, OVER_LIMIT_SHOWN);
+  if (shown.length === 0) return null;
+  return (
+    <details className="text-xs">
+      <summary className="cursor-pointer py-1 text-muted-foreground pointer-coarse:py-2.5">{title}</summary>
+      <ul className="mt-1 space-y-0.5">
+        {shown.map((q) => (
+          <li key={q} className="break-words">
+            {q}
+          </li>
+        ))}
+        {more > 0 ? <li className="text-muted-foreground">… et {more} autres.</li> : null}
+      </ul>
+    </details>
+  );
+}
+
+/** Rapport d'un ajout (serveur) : une ligne par compteur, et les premières requêtes refusées ou au-delà du plafond. */
+function AddReportView({ report }: { report: AddReport }) {
+  const stats = reportStats(report);
+  if (stats.length === 0) return <p className="text-sm text-muted-foreground">Rien à ajouter.</p>;
+  return (
+    <div className="space-y-2">
+      <ul className="space-y-0.5 text-sm">
+        {stats.map((s) => (
+          <li key={s.key} className={s.warning ? "text-urgent" : undefined}>
+            {s.text}
+          </li>
+        ))}
+      </ul>
+      <QueryList title="Voir les premières requêtes non ajoutées (plafond)" queries={report.overLimit} />
+      <QueryList title="Voir les premières requêtes refusées" queries={report.invalid} />
+    </div>
+  );
+}
+
+/** Formulaire d'ajout d'un mot-clé (champ, étiquettes, page cible facultative). */
+function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: number; knownQueries: string[] }) {
+  const queryId = useId();
+  const tagsId = useId();
+  const pageId = useId();
+  const { busy, exec } = useKeywordRunner();
+  const [query, setQuery] = useState("");
+  const [tags, setTags] = useState("");
+  const [page, setPage] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [last, setLast] = useState<string | null>(null);
+  const full = tracked >= MAX_KEYWORDS_PER_SITE;
+
+  async function submit() {
+    const q = normalizeQuery(query);
+    const p = normalizePage(page);
+    setLast(null);
+    if (q === "") return setError("Saisissez un mot-clé.");
+    if (q.length > MAX_QUERY_LENGTH) return setError(`Un mot-clé compte ${MAX_QUERY_LENGTH} caractères au plus.`);
+    if (p === "invalid") return setError("La page cible doit être une adresse complète (https://…) ou un chemin commençant par « / ».");
+    if (knownQueries.includes(q)) return setError("Ce mot-clé est déjà suivi.");
+    if (full) return setError(`Le plafond de ${MAX_KEYWORDS_PER_SITE} mots-clés est atteint.`);
+    setError(null);
+    const result = await exec(
+      "add",
+      () => addKeyword(siteId, { query: q, tags: normalizeTags(tags), page: p }),
+      (report) => addKeywordMessage(q, report),
+    );
+    if (result.ok) {
+      setLast(addKeywordMessage(q, result.value));
+      setQuery("");
+      setTags("");
+      setPage("");
+    }
+  }
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <h3 className="text-sm font-medium">Ajouter un mot-clé</h3>
+      <div className="space-y-1">
+        <label htmlFor={queryId} className="text-xs text-muted-foreground">
+          Mot-clé
+        </label>
+        <Input id={queryId} value={query} onChange={(e) => setQuery(e.target.value)} maxLength={MAX_QUERY_LENGTH + 20} disabled={full} className="pointer-coarse:h-10" />
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <label htmlFor={tagsId} className="text-xs text-muted-foreground">
+            Étiquettes (séparées par des virgules, facultatif)
+          </label>
+          <Input id={tagsId} value={tags} onChange={(e) => setTags(e.target.value)} disabled={full} className="pointer-coarse:h-10" />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={pageId} className="text-xs text-muted-foreground">
+            Page cible (facultatif)
+          </label>
+          <Input id={pageId} value={page} onChange={(e) => setPage(e.target.value)} placeholder="/ma-page ou https://…" disabled={full} className="pointer-coarse:h-10" />
+        </div>
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs text-urgent">
+          {error}
+        </p>
+      ) : null}
+      {last ? (
+        <p className="text-xs text-muted-foreground" aria-live="polite">
+          {last}.
+        </p>
+      ) : null}
+      <Button type="submit" disabled={busy !== null || full}>
+        {busy === "add" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Plus data-icon="inline-start" />} Ajouter et suivre
+      </Button>
+    </form>
+  );
+}
+
+/** Import d'un fichier CSV ou TXT : lu dans le navigateur, envoyé tel quel ; le serveur l'analyse et rend son rapport. */
+function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
+  const fileId = useId();
+  const tagsId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const { busy, exec } = useKeywordRunner();
+  const [file, setFile] = useState<{ name: string; content: string } | null>(null);
+  const [tags, setTags] = useState("");
+  const [report, setReport] = useState<{ name: string; value: ImportReport } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const full = tracked >= MAX_KEYWORDS_PER_SITE;
+
+  function reset() {
+    setFile(null);
+    setTags("");
+    setError(null);
+    if (inputRef.current) inputRef.current.value = "";
+  }
+
+  async function onFile(chosen: File | undefined) {
+    setFile(null);
+    setReport(null);
+    setError(null);
+    if (!chosen) return;
+    if (chosen.size > MAX_FILE_BYTES) {
+      setError("Ce fichier est trop volumineux (1 Mo au plus). Découpez-le en plusieurs fichiers.");
+      return;
+    }
+    try {
+      setFile({ name: chosen.name, content: await chosen.text() });
+    } catch {
+      setError("Ce fichier n'a pas pu être lu.");
+    }
+  }
+
+  async function send() {
+    if (!file) return;
+    const sent = file;
+    const result = await exec(
+      "import",
+      () => importKeywordsFile(siteId, sent.content, sent.name, tags),
+      (r) => `${sent.name} : ${reportHeadline(r)}`,
+    );
+    if (result.ok) {
+      setReport({ name: sent.name, value: result.value });
+      reset();
+    }
+  }
+
+  const ignored = report ? preview(report.value.ignored.map(ignoredLabel), IGNORED_SHOWN) : null;
+
+  return (
+    <div className="space-y-3">
+      <h3 className="flex items-center gap-1.5 text-sm font-medium">
+        Importer un fichier
+        <InfoTip
+          label="Format du fichier"
+          text="CSV (séparateur ; , ou tabulation) ou TXT. Colonnes : mot-clé, étiquettes (facultatif, séparées par | ), page cible (facultatif). Un TXT contient un mot-clé par ligne. Le fichier est analysé par le serveur, qui vous renvoie le détail après l'envoi."
+        />
+      </h3>
+      <div className="space-y-1">
+        <label htmlFor={fileId} className="text-xs text-muted-foreground">
+          Fichier .csv ou .txt (1 Mo au plus)
+        </label>
+        <Input
+          ref={inputRef}
+          id={fileId}
+          type="file"
+          accept=".csv,.txt,text/csv,text/plain"
+          disabled={full}
+          onChange={(e) => void onFile(e.target.files?.[0])}
+          className="h-auto py-1.5 pointer-coarse:h-auto"
+        />
+      </div>
+      <div className="space-y-1">
+        <label htmlFor={tagsId} className="text-xs text-muted-foreground">
+          Étiquettes communes à tous les mots-clés du fichier (facultatif)
+        </label>
+        <Input id={tagsId} value={tags} onChange={(e) => setTags(e.target.value)} disabled={full} className="pointer-coarse:h-10" />
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs text-urgent">
+          {error}
+        </p>
+      ) : null}
+      <Button type="button" onClick={() => void send()} disabled={busy !== null || !file || full}>
+        {busy === "import" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <FileUp data-icon="inline-start" />} Importer {file ? `« ${file.name} »` : "le fichier"}
+      </Button>
+      {report && ignored ? (
+        <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3" aria-live="polite">
+          <p className="text-sm font-medium break-words">
+            {report.name} : {importReadLine(report.value)}
+          </p>
+          <AddReportView report={report.value} />
+          {ignored.shown.length > 0 ? (
+            <details className="text-xs">
+              <summary className="cursor-pointer py-1 text-muted-foreground pointer-coarse:py-2.5">Voir les lignes ignorées ({report.value.ignored.length})</summary>
+              <ul className="mt-1 space-y-0.5">
+                {ignored.shown.map((label) => (
+                  <li key={label} className="break-words">
+                    {label}
+                  </li>
+                ))}
+                {ignored.more > 0 ? <li className="text-muted-foreground">… et {ignored.more} autres.</li> : null}
+              </ul>
+            </details>
+          ) : null}
+          <Button type="button" variant="ghost" size="sm" onClick={() => setReport(null)}>
+            Fermer le rapport
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Import des requêtes les plus vues de Search Console ; réglages repliés, pré-remplis des valeurs par défaut du serveur. */
+function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
+  const daysId = useId();
+  const limitId = useId();
+  const minId = useId();
+  const tagsId = useId();
+  const { busy, exec } = useKeywordRunner();
+  const [days, setDays] = useState(String(GSC_DEFAULTS.days));
+  const [limit, setLimit] = useState(String(GSC_DEFAULTS.limit));
+  const [minImpressions, setMinImpressions] = useState(String(GSC_DEFAULTS.minImpressions));
+  const [tags, setTags] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<GscImportReport | null>(null);
+  const full = tracked >= MAX_KEYWORDS_PER_SITE;
+
+  async function send() {
+    const built = buildGscBody({ days, limit, minImpressions, tags });
+    if (!built.ok) return setError(built.error);
+    setError(null);
+    setResult(null);
+    const run = await exec("gsc", () => importFromSearchConsole(siteId, built.body), gscToast);
+    if (run.ok) setResult(run.value);
+  }
+
+  return (
+    <div className="space-y-3 border-t border-border pt-4 lg:col-span-2">
+      <h3 className="flex items-center gap-1.5 text-sm font-medium">
+        Importer depuis Search Console
+        <InfoTip
+          label="Import Search Console"
+          text={`Ajoute au suivi les requêtes les plus vues dans Google (impressions cumulées) qui ne sont pas encore des mots-clés du site. Par défaut : les ${GSC_DEFAULTS.limit} premières des ${GSC_DEFAULTS.days} derniers jours, avec au moins ${GSC_DEFAULTS.minImpressions} impressions. Chaque mot-clé suivi est relevé chaque semaine.`}
+        />
+      </h3>
+      <p className="text-xs text-muted-foreground">Ajoute au suivi les requêtes que Google montre déjà pour votre site.</p>
+      <details className="text-sm">
+        <summary className="cursor-pointer py-1 text-muted-foreground pointer-coarse:py-2.5">Réglages</summary>
+        <div className="mt-2 grid gap-3 sm:grid-cols-3">
+          <div className="space-y-1">
+            <label htmlFor={daysId} className="text-xs text-muted-foreground">
+              Période (jours)
+            </label>
+            <Input id={daysId} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} placeholder={String(GSC_DEFAULTS.days)} className="pointer-coarse:h-10" />
+            <p className="text-xs text-muted-foreground">
+              De {GSC_BOUNDS.days.min} à {GSC_BOUNDS.days.max}.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={limitId} className="text-xs text-muted-foreground">
+              Nombre de mots-clés
+            </label>
+            <Input id={limitId} inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder={String(GSC_DEFAULTS.limit)} className="pointer-coarse:h-10" />
+            <p className="text-xs text-muted-foreground">
+              De {GSC_BOUNDS.limit.min} à {GSC_BOUNDS.limit.max}.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={minId} className="text-xs text-muted-foreground">
+              Impressions minimales
+            </label>
+            <Input
+              id={minId}
+              inputMode="numeric"
+              value={minImpressions}
+              onChange={(e) => setMinImpressions(e.target.value)}
+              placeholder={String(GSC_DEFAULTS.minImpressions)}
+              className="pointer-coarse:h-10"
+            />
+            <p className="text-xs text-muted-foreground">Au moins {GSC_BOUNDS.minImpressions.min}.</p>
+          </div>
+          <div className="space-y-1 sm:col-span-3">
+            <label htmlFor={tagsId} className="text-xs text-muted-foreground">
+              Étiquettes à ajouter aux mots-clés importés (facultatif)
+            </label>
+            <Input id={tagsId} value={tags} onChange={(e) => setTags(e.target.value)} className="pointer-coarse:h-10" />
+          </div>
+        </div>
+      </details>
+      {error ? (
+        <p role="alert" className="text-xs text-urgent">
+          {error}
+        </p>
+      ) : null}
+      <Button type="button" variant="outline" onClick={() => void send()} disabled={busy !== null || full}>
+        {busy === "gsc" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Search data-icon="inline-start" />} Importer depuis Search Console
+      </Button>
+      {full ? <p className="text-xs text-muted-foreground">Le plafond de {MAX_KEYWORDS_PER_SITE} mots-clés est atteint : retirez-en avant d&apos;en importer.</p> : null}
+      {result ? (
+        <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3" aria-live="polite">
+          <p className="text-sm font-medium">{result.candidates === 0 ? gscHeadline(result) : `${result.candidates} requêtes candidates, ${result.selected} retenues.`}</p>
+          {result.candidates > 0 ? <AddReportView report={result.report} /> : null}
+          <Button type="button" variant="ghost" size="sm" onClick={() => setResult(null)}>
+            Fermer le rapport
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Panneau « Gérer les mots-clés » : compteur, ajout, import de fichier, import Search Console. À ne pas afficher sur un site archivé. */
+export function ManagePanel({ siteId, tracked, knownQueries, defaultOpen }: { siteId: string; tracked: number; knownQueries: string[]; defaultOpen: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const panelId = useId();
+  return (
+    <section aria-label="Gérer les mots-clés" className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-3 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight">Gérer les mots-clés</h2>
+          <p className="text-sm text-muted-foreground tabular-nums">{trackedCountLabel(tracked)}</p>
+        </div>
+        <Button type="button" variant="outline" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
+          {open ? "Replier" : "Ajouter ou importer"}
+        </Button>
+      </div>
+      {open ? (
+        <div id={panelId} className="grid gap-6 lg:grid-cols-2">
+          <AddForm siteId={siteId} tracked={tracked} knownQueries={knownQueries} />
+          <ImportForm siteId={siteId} tracked={tracked} />
+          <GscImport siteId={siteId} tracked={tracked} />
+        </div>
+      ) : null}
+    </section>
+  );
+}

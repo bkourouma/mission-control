@@ -25,8 +25,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-legacy-routes-"));
   const url = `file:${join(dir, "test.db").replace(/\\/g, "/")}`;
   process.env.DATABASE_URL = url;
-  // Ni Umami, ni Serper, ni Search Console : seul le Site du module SEO fournit le domaine.
-  for (const k of ["UMAMI_URL", "UMAMI_USERNAME", "UMAMI_PASSWORD", "SERPER_API_KEY", "GSC_CREDENTIALS"]) delete process.env[k];
+  // Ni Umami, ni DataForSEO, ni Search Console : seul le Site du module SEO fournit le domaine.
+  for (const k of ["UMAMI_URL", "UMAMI_USERNAME", "UMAMI_PASSWORD", "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD", "GSC_CREDENTIALS"]) delete process.env[k];
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
   db = await import("@/lib/db");
   keywordsRoute = await import("./route");
@@ -45,11 +45,23 @@ describe("routes rattachées au Site", () => {
     const res = await keywordsRoute.POST(post({ query: "audit seo" }), ctx({ id: ID }));
     expect(res.status).toBe(201);
     const { id } = await res.json();
-    expect((await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id } })).siteDomain).toBe("route.com");
+    const row = await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id } });
+    const site = await db.prisma.site.findUniqueOrThrow({ where: { umamiWebsiteId: ID } });
+    expect(row).toMatchObject({ siteDomain: "route.com", siteId: ID, seoSiteId: site.id, source: "manual", status: "TRACKED" });
+    // Aucun relevé immédiat : la position est relevée au prochain passage hebdomadaire du worker.
+    expect(await db.prisma.seoRankCheck.count()).toBe(0);
+    expect(await db.prisma.serpCheck.count()).toBe(0);
     const list = await (await keywordsRoute.GET(new NextRequest("http://localhost/x"), ctx({ id: ID }))).json();
-    expect(list.domain).toBe("route.com");
+    expect(list).toMatchObject({ domain: "route.com", configured: false, maxTracked: 500, country: "ci" });
+    expect(list.tracked.map((t: { query: string }) => t.query)).toEqual(["audit seo"]);
     const upd = await keywordRoute.PATCH(patch({ status: "REJECTED" }), ctx({ id: ID, keywordId: id }));
     expect(upd.status).toBe(200);
+    expect(await upd.json()).toEqual({ id, status: "REJECTED" });
+    // Même mot-clé ajouté deux fois : 409 ; mot-clé trop court : 400.
+    expect((await keywordsRoute.POST(post({ query: "audit seo" }), ctx({ id: ID }))).status).toBe(201); // écarté : il redevient suivi
+    expect((await keywordsRoute.POST(post({ query: "audit seo" }), ctx({ id: ID }))).status).toBe(409);
+    expect((await keywordsRoute.POST(post({ query: "a" }), ctx({ id: ID }))).status).toBe(400);
+    await keywordRoute.PATCH(patch({ status: "REJECTED" }), ctx({ id: ID, keywordId: id }));
   });
 
   it("site archivé : lecture permise, ajout, décision et analyse refusés en 400", async () => {

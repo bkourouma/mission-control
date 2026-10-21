@@ -1,57 +1,24 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Link2Off } from "lucide-react";
-import { KeywordsSection } from "@/components/seo/positions/keywords-section";
-import { Notice } from "@/components/seo/positions/notice";
-import { SectionHeader } from "@/components/seo/ui/section-header";
-import { buttonVariants } from "@/components/ui/button";
-import { prisma } from "@/lib/db";
-import { getKeywords } from "@/lib/seo-keywords";
-import type { KeywordsDto } from "@/lib/serp";
-import { sharedSerper } from "@/lib/serper";
-import { cn } from "@/lib/utils";
+import { LandscapeScreen } from "@/components/seo/positions/landscape/landscape-screen";
+import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
+import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
+import { loadLandscapeView, loadRankContext } from "@/lib/seo/rank-queries";
 
-export const metadata: Metadata = { title: "Positions" };
-// Les relevés changent chaque semaine et les décisions à chaque clic : jamais de mise en cache de la page.
+export const metadata: Metadata = { title: "Paysage" };
+// Les relevés changent chaque semaine : jamais de mise en cache de la page.
 export const dynamic = "force-dynamic";
 
-export default async function SeoPositionsPage({ params }: PageProps<"/seo/[siteId]/positions">) {
-  const { siteId } = await params;
-  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, name: true, domain: true, umamiWebsiteId: true, archivedAt: true } });
-  if (!site) notFound();
-
-  const header = <SectionHeader title="Positions" description={`Où ${site.domain} apparaît dans Google sur ses mots-clés objectifs, et qui occupe la 1re page à sa place.`} />;
-  const note = <p className="text-xs text-muted-foreground">Les positions sont relevées chaque semaine via Serper. Le relevé passera à DataForSEO dans un prochain chantier.</p>;
-
-  if (!site.umamiWebsiteId) {
-    return (
-      <div className="min-w-0 space-y-6 p-4 md:p-6">
-        {header}
-        {note}
-        <Notice icon={Link2Off} title="Reliez ce site à Umami pour suivre ses positions">
-          <p>Les mots-clés objectifs et leurs relevés sont rattachés au site Umami. Choisissez le site Umami correspondant dans les paramètres : les positions apparaîtront ici.</p>
-          <Link href={`/seo/${site.id}/parametres`} className={cn(buttonVariants({ variant: "default", size: "default" }))}>
-            Ouvrir les paramètres
-          </Link>
-        </Notice>
-      </div>
-    );
-  }
-
-  // Premier affichage lu en base, sans Umami ni appel réseau ; si la lecture échoue, le composant client réessaie par l'API.
-  let initial: KeywordsDto | null = null;
-  try {
-    initial = await getKeywords(site.umamiWebsiteId, site.domain, !!sharedSerper());
-  } catch (err) {
-    console.error("[positions]", (err as Error).message);
-  }
+export default async function SeoPositionsLandscapePage({ params, searchParams }: PageProps<"/seo/[siteId]/positions">) {
+  const [{ siteId }, search] = await Promise.all([params, searchParams]);
+  const context = await loadRankContext(siteId, search);
+  if (!context) notFound();
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6">
-      {header}
-      {note}
-      <KeywordsSection umamiId={site.umamiWebsiteId} initialData={initial} archived={site.archivedAt !== null} />
+    <div className="min-w-0 space-y-6">
+      <RankBanners context={context} />
+      <RankSettingsBar context={context} />
+      {context.empty ? <RankEmptyState context={context} /> : <LandscapeScreen view={await loadLandscapeView(context)} />}
     </div>
   );
 }

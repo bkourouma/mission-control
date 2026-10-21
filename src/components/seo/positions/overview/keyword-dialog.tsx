@@ -1,0 +1,175 @@
+"use client";
+
+import { Loader2, Trash2 } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { PlacesChange, PositionValue, FeatureChips } from "@/components/seo/rank/cells";
+import { weekLabel } from "@/components/seo/rank/logic";
+import { pageLabel } from "@/components/seo/rank/url-text";
+import { formatCount } from "@/components/seo/ui/format";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import type { OverviewRow } from "@/lib/seo/rank-metrics-types";
+import { VARIATION_LABELS } from "@/lib/seo/rank-filters";
+import { normalizePage, normalizeTags } from "@/lib/seo/rank-keywords-import";
+import { deleteKeyword, patchKeyword } from "./keywords-api";
+import { competitorPosition, intentLabel } from "./logic";
+import { useKeywordRunner } from "./use-keyword-runner";
+
+const CPC = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 text-sm break-words">{children}</dd>
+    </div>
+  );
+}
+
+const dash = <span className="text-muted-foreground">—</span>;
+
+/** Fiche d'un mot-clé : toutes les colonnes (utile sur téléphone), et, hors site archivé, modification des étiquettes et de la page cible, retrait. */
+export function KeywordDialog({
+  row,
+  siteId,
+  competitors,
+  readOnly,
+  onClose,
+}: {
+  row: OverviewRow | null;
+  siteId: string;
+  competitors: { domain: string; name: string | null }[];
+  readOnly: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open={row !== null} onOpenChange={(open) => (!open ? onClose() : undefined)}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+        {row ? <Body key={row.keywordId} row={row} siteId={siteId} competitors={competitors} readOnly={readOnly} onClose={onClose} /> : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Body({ row, siteId, competitors, readOnly, onClose }: { row: OverviewRow; siteId: string; competitors: { domain: string; name: string | null }[]; readOnly: boolean; onClose: () => void }) {
+  const tagsId = useId();
+  const pageId = useId();
+  const { busy, run } = useKeywordRunner();
+  const [tags, setTags] = useState(row.tags.join(", "));
+  const [page, setPage] = useState(row.targetPage ?? "");
+  const [confirming, setConfirming] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  async function save() {
+    const normalizedPage = normalizePage(page);
+    if (normalizedPage === "invalid") {
+      setFormError("La page cible doit être une adresse complète (https://…) ou un chemin commençant par « / ».");
+      return;
+    }
+    setFormError(null);
+    const ok = await run("save", () => patchKeyword(siteId, row.keywordId, { tags: normalizeTags(tags), page: normalizedPage }), "Mot-clé mis à jour");
+    if (ok) onClose();
+  }
+
+  async function remove() {
+    const ok = await run("delete", () => deleteKeyword(siteId, row.keywordId), "Mot-clé retiré");
+    if (ok) onClose();
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle className="text-base break-words">{row.query}</DialogTitle>
+        <DialogDescription>{row.checked ? `Dernier relevé : ${weekLabel(row.week)}.` : "Ce mot-clé n'a pas encore été relevé."}</DialogDescription>
+      </DialogHeader>
+
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+        <Detail label="Position">
+          <PositionValue position={row.position} checked={row.checked} />
+        </Detail>
+        <Detail label="Variation">
+          {row.places === null && row.kind !== null && row.kind !== "same" ? <span>{VARIATION_LABELS[row.kind]}</span> : <PlacesChange places={row.places} />}
+        </Detail>
+        <Detail label="Volume mensuel">{row.volume === null ? dash : formatCount(row.volume)}</Detail>
+        <Detail label="Difficulté (0-100)">{row.difficulty === null ? dash : formatCount(row.difficulty)}</Detail>
+        <Detail label="Intention">{intentLabel(row) ?? dash}</Detail>
+        <Detail label="CPC">{row.cpc === null ? dash : `${CPC.format(row.cpc)} $`}</Detail>
+        <Detail label="Page classée">{row.url ? <span className="font-mono text-xs break-all">{pageLabel(row.url)}</span> : dash}</Detail>
+        <Detail label="Page cible">{row.targetPage ? <span className="font-mono text-xs break-all">{pageLabel(row.targetPage)}</span> : "Page à créer"}</Detail>
+        <div className="col-span-2">
+          <Detail label="Éléments de la page de résultats">
+            <FeatureChips features={row.features} own={row.ownFeatures} />
+          </Detail>
+        </div>
+        {competitors.length > 0 ? (
+          <div className="col-span-2">
+            <Detail label="Concurrents suivis">
+              <ul className="space-y-0.5">
+                {competitors.map((c) => {
+                  const p = competitorPosition(row, c.domain);
+                  return (
+                    <li key={c.domain} className="flex justify-between gap-3 text-sm">
+                      <span className="break-all">{c.domain}</span>
+                      <span className="shrink-0 tabular-nums">{p ?? "—"}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Detail>
+          </div>
+        ) : null}
+      </dl>
+
+      {readOnly ? (
+        <p className="text-xs text-muted-foreground">Ce site est archivé : aucune modification n&apos;est possible.</p>
+      ) : (
+        <form
+          className="space-y-3 border-t border-border pt-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <div className="space-y-1">
+            <label htmlFor={tagsId} className="text-xs text-muted-foreground">
+              Étiquettes (séparées par des virgules)
+            </label>
+            <Input id={tagsId} value={tags} onChange={(e) => setTags(e.target.value)} className="pointer-coarse:h-10" />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={pageId} className="text-xs text-muted-foreground">
+              Page cible (facultative)
+            </label>
+            <Input id={pageId} value={page} onChange={(e) => setPage(e.target.value)} placeholder="/ma-page ou https://…" aria-invalid={formError ? true : undefined} className="pointer-coarse:h-10" />
+          </div>
+          {formError ? (
+            <p role="alert" className="text-xs text-urgent">
+              {formError}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={busy !== null}>
+              {busy === "save" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null} Enregistrer
+            </Button>
+            {confirming ? (
+              <>
+                <Button type="button" variant="destructive" disabled={busy !== null} onClick={() => void remove()}>
+                  {busy === "delete" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Trash2 data-icon="inline-start" />} Confirmer le retrait
+                </Button>
+                <Button type="button" variant="ghost" disabled={busy !== null} onClick={() => setConfirming(false)}>
+                  Annuler
+                </Button>
+              </>
+            ) : (
+              <Button type="button" variant="ghost" className="ml-auto" disabled={busy !== null} onClick={() => setConfirming(true)}>
+                <Trash2 data-icon="inline-start" /> Retirer ce mot-clé
+              </Button>
+            )}
+          </div>
+          {confirming ? <p className="text-xs text-muted-foreground">Le mot-clé ne sera plus suivi ni relevé chaque semaine.</p> : null}
+        </form>
+      )}
+    </>
+  );
+}

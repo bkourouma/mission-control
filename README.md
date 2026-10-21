@@ -158,6 +158,7 @@ Module **SEO** (`/seo`, qui a remplacé l'ancienne page « Sites ») : une page 
 - Le dashboard le lit avec 3 variables du `.env` : `UMAMI_URL`, `UMAMI_USERNAME`, `UMAMI_PASSWORD`. Le script `deploy/deploy.sh` démarre Umami, remplace son mot de passe par défaut et les renseigne tout seul.
 - Chaque site marketing (Next.js) y envoie ses visites avec un `<Script>` à une ligne ; Umami a besoin pour cela d'une **adresse publique en HTTPS**.
 - Search Console et GA4 demandent une clé de compte de service Google dans `GSC_CREDENTIALS` (`.env`), ajoutée comme utilisateur de chaque propriété Search Console et comme « Lecteur » de chaque propriété GA4 ; la propriété de chaque site se choisit dans ses Paramètres.
+- Les **positions Google** (relevé hebdomadaire, top 100, ordinateur et mobile) viennent de **DataForSEO**. Renseigne `DATAFORSEO_LOGIN` et `DATAFORSEO_PASSWORD` (identifiants API de https://app.dataforseo.com/api-access, distincts de ceux du compte) dans le `.env` du poste et dans celui du VPS, puis redémarre l'app et le worker. Ce sont des secrets : ne les commite jamais. Sans eux, les écrans fonctionnent et expliquent quoi faire, mais aucun relevé n'a lieu. Le dashboard plafonne la dépense à **50 $ par mois**, tous sites confondus (compteur dans Paramètres du site › Relevés de positions, résumé sur la page Projets).
 - Pas à pas (VPS, nginx, brancher un site, Search Console, essai en local, dépannage, sauvegarde) : **[docs/ANALYTICS.md](docs/ANALYTICS.md)**.
 
 ## Commandes

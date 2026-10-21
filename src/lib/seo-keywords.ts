@@ -1,15 +1,17 @@
 import type { Prisma, SeoKeyword, SerpCheck } from "@/generated/prisma/client";
-import { mapLimit } from "@/lib/async";
 import type { SiteInfo } from "@/lib/analytics";
+import { isDataForSeoConfigured } from "@/lib/dataforseo/config";
 import { prisma } from "@/lib/db";
-import { repoKey } from "@/lib/repos";
 import { HttpError, notFound } from "@/lib/http";
+import { repoKey } from "@/lib/repos";
 import type { DossierSerp, DossierTargets } from "@/lib/seo";
-import type { SerpFetch } from "@/lib/serper";
+import { resolveKeywordPlace } from "@/lib/seo/rank-place";
+import { parseRankResults, UNKNOWN_LOCATION_CODE, weekStartOf, type RankDevice } from "@/lib/seo/rank-types";
+import { addSiteKeyword, updateSiteKeyword } from "@/lib/seo/site-keywords";
 import {
+  AGENT_PROPOSALS_MAX,
   CHECK_EVERY_DAYS,
   competitorStats,
-  isDue,
   MAX_TRACKED,
   normalizeQuery,
   ownResult,
@@ -26,23 +28,110 @@ import {
 import { findSite, sharedClient, type UmamiClient } from "@/lib/umami";
 
 /**
- * Mots-clés objectifs d'un site, côté serveur : liste et statistiques (concurrents, part de visibilité), décisions
- * (suivre / écarter), relevé de la 1re page Google (chaque semaine par le worker, et pour chaque analyse SEO), et
- * propositions de Claude reçues avec le rapport d'une analyse.
+ * Mots-clés suivis d'un site pour les anciennes routes (`/api/analytics/[id]/…`, où `id` est l'identifiant Umami), l'ancien
+ * écran Positions, l'Agent SEO et le rapport d'analyse.
+ *
+ * Schéma de rattachement : un mot-clé appartient à un Site du module SEO par `seoSiteId` (= `Site.id`). Son `siteId` est
+ * l'identifiant Umami du site s'il en a un, sinon `Site.id` (règle `siteId = umamiWebsiteId ?? id`). Un mot-clé hérité n'a
+ * pas de `seoSiteId` (« orphelin ») : il reste lisible ici, via son `siteId`, et se rattache depuis l'écran des mots-clés.
+ * Sans Site (repli Umami seul), l'ancien comportement est conservé : le mot-clé est écrit en orphelin (`siteId` = Umami).
+ *
+ * Les fonctions prennent toujours l'identifiant UMAMI du site en 1er argument. Il n'y a plus de relevé à la demande : les
+ * positions sont relevées chaque semaine par `seo/rank-collect.ts` (DataForSEO) dans `SeoRankCheck`, et seulement lues ici.
  */
 
 /** Relevés gardés à l'écran par mot-clé (≈ 6 mois à raison d'un par semaine). */
 const HISTORY = 26;
-/** Pour une analyse, un relevé de moins de 3 jours est assez frais : pas de nouvelle recherche payante. */
-const FRESH_FOR_AUDIT_MS = 3 * 86_400_000;
-/** Mots-clés de Search Console relevés en plus des objectifs pour une analyse (les plus affichés). */
-const AUDIT_EXTRA_QUERIES = 6;
 /** Domaines tracés dans la courbe de visibilité : le site + les principaux concurrents. */
 const SERIES_COMPETITORS = 4;
+/** Mots-clés suivis détaillés dans le dossier d'une analyse (les plus importants) : au-delà, le dossier serait trop gros. */
+export const AUDIT_TRACKED_DETAIL = 60;
+/** Sommet de page retenu pour ce DTO et le dossier (le relevé en garde 100). */
+const TOP = 10;
 
-type KeywordWithChecks = SeoKeyword & { checks: SerpCheck[] };
+// ─────────────────────────────────────────────────────────────
+// Site et mots-clés d'un identifiant Umami
+// ─────────────────────────────────────────────────────────────
 
-function readResults(raw: string): SerpResult[] {
+interface SiteRef {
+  id: string;
+  umamiWebsiteId: string | null;
+  country: string;
+  language: string;
+}
+
+/** Le Site du module SEO relié à cet identifiant Umami ; null = site connu d'Umami seulement (repli). */
+async function siteOfUmami(umamiId: string): Promise<SiteRef | null> {
+  return prisma.site.findUnique({ where: { umamiWebsiteId: umamiId }, select: { id: true, umamiWebsiteId: true, country: true, language: true } });
+}
+
+/** Mots-clés du site : rattachés au Site, ou hérités qui portent son identifiant Umami. */
+const keywordWhere = (umamiId: string, site: SiteRef | null): Prisma.SeoKeywordWhereInput =>
+  site ? { OR: [{ seoSiteId: site.id }, { siteId: umamiId }] } : { siteId: umamiId };
+
+// ─────────────────────────────────────────────────────────────
+// Lecture des relevés
+// ─────────────────────────────────────────────────────────────
+
+/** Un relevé tel que les écrans le voient : sommet de page seulement, titres vides. */
+interface Check {
+  checkedAt: Date;
+  ownPosition: number | null;
+  ownUrl: string | null;
+  results: SerpResult[];
+}
+
+interface RankCheck extends Check {
+  device: RankDevice;
+  /** Position réelle du site (1-100) ; null = non classé. `ownPosition` n'en garde que la 1re page. */
+  position: number | null;
+}
+
+/** Résultats compacts [[rang, domaine, url?]] -> top 10 au format de l'ancien écran (`title` vide). */
+function topResults(raw: string): SerpResult[] {
+  return parseRankResults(raw)
+    .filter(([rank]) => rank >= 1 && rank <= TOP)
+    .map(([rank, domain, url]) => ({ position: rank, domain, url: url ?? "", title: "" }))
+    .sort((a, b) => a.position - b.position);
+}
+
+/**
+ * Relevés SeoRankCheck de mots-clés d'un site, en UNE requête : appareils demandés, lieu du mot-clé (les relevés repris de
+ * Serper, sans lieu connu, comptent aussi), 26 dernières semaines. Du plus récent au plus ancien, au plus HISTORY par
+ * (mot-clé, appareil). Lit `results` (nécessaire aux concurrents) mais aucune autre colonne inutile.
+ */
+async function loadRankChecks(site: SiteRef, keywords: readonly SeoKeyword[], devices: readonly RankDevice[], now: number): Promise<Map<string, RankCheck[]>> {
+  const out = new Map<string, RankCheck[]>();
+  if (!keywords.length) return out;
+  const wanted = new Map(keywords.map((k) => [k.id, resolveKeywordPlace(k, site)?.locationCode ?? null]));
+  const rows = await prisma.seoRankCheck.findMany({
+    where: { siteId: site.id, keywordId: { in: [...wanted.keys()] }, device: { in: [...devices] }, weekStart: { gte: weekStartOf(new Date(now - HISTORY * 7 * 86_400_000)) } },
+    select: { keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true, results: true },
+    orderBy: { checkedAt: "desc" },
+  });
+  // Une seule ligne par (mot-clé, appareil, semaine) : le lieu du mot-clé l'emporte sur un lieu inconnu.
+  const kept = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    const code = wanted.get(r.keywordId);
+    if (r.locationCode !== code && r.locationCode !== UNKNOWN_LOCATION_CODE) continue;
+    const key = `${r.keywordId}|${r.device}|${r.weekStart}`;
+    const cur = kept.get(key);
+    if (!cur || (cur.locationCode === UNKNOWN_LOCATION_CODE && r.locationCode === code)) kept.set(key, r);
+  }
+  const perDevice = new Map<string, number>();
+  for (const r of [...kept.values()].sort((a, b) => b.checkedAt.getTime() - a.checkedAt.getTime())) {
+    const count = perDevice.get(`${r.keywordId}|${r.device}`) ?? 0;
+    if (count >= HISTORY) continue;
+    perDevice.set(`${r.keywordId}|${r.device}`, count + 1);
+    const inTop = r.position !== null && r.position >= 1 && r.position <= TOP;
+    const list = out.get(r.keywordId) ?? [];
+    list.push({ checkedAt: r.checkedAt, device: r.device as RankDevice, position: r.position, ownPosition: inTop ? r.position : null, ownUrl: inTop ? r.url : null, results: topResults(r.results) });
+    out.set(r.keywordId, list);
+  }
+  return out;
+}
+
+function readSerpResults(raw: string): SerpResult[] {
   try {
     const v = JSON.parse(raw);
     return Array.isArray(v) ? (v as SerpResult[]) : [];
@@ -51,16 +140,29 @@ function readResults(raw: string): SerpResult[] {
   }
 }
 
-/** La position du site est recalculée avec le domaine actuel (il a pu changer dans Umami depuis le relevé). */
-function checkDto(c: SerpCheck, domain: string): KeywordCheckDto & { results: SerpResult[] } {
-  const results = readResults(c.results);
-  const own = ownResult(results, domain);
-  return { checkedAt: c.checkedAt.toISOString(), ownPosition: own?.position ?? null, ownUrl: own?.url ?? null, results };
+/** Mots-clés hérités sans relevé SeoRankCheck : l'ancien historique SerpCheck. La position est recalculée avec le domaine actuel. */
+async function loadLegacyChecks(ids: readonly string[], domain: string, now: number): Promise<Map<string, Check[]>> {
+  const out = new Map<string, Check[]>();
+  if (!ids.length) return out;
+  const rows: SerpCheck[] = await prisma.serpCheck.findMany({
+    where: { keywordId: { in: [...ids] }, checkedAt: { gte: new Date(now - HISTORY * 7 * 86_400_000) } },
+    orderBy: { checkedAt: "desc" },
+  });
+  for (const c of rows) {
+    const list = out.get(c.keywordId) ?? [];
+    if (list.length >= HISTORY) continue;
+    const results = readSerpResults(c.results);
+    const own = ownResult(results, domain);
+    list.push({ checkedAt: c.checkedAt, ownPosition: own?.position ?? null, ownUrl: own?.url ?? null, results });
+    out.set(c.keywordId, list);
+  }
+  return out;
 }
 
-function toDto(k: KeywordWithChecks, domain: string): KeywordTargetDto {
-  const checks = k.checks.map((c) => checkDto(c, domain)); // du plus récent au plus ancien
-  const strip = (c: KeywordCheckDto): KeywordCheckDto => ({ checkedAt: c.checkedAt, ownPosition: c.ownPosition, ownUrl: c.ownUrl });
+const checkDto = (c: Check): KeywordCheckDto => ({ checkedAt: c.checkedAt.toISOString(), ownPosition: c.ownPosition, ownUrl: c.ownUrl });
+
+function toDto(k: SeoKeyword, checks: readonly Check[]): KeywordTargetDto {
+  // `checks` : du plus récent au plus ancien.
   return {
     id: k.id,
     query: k.query,
@@ -68,26 +170,23 @@ function toDto(k: KeywordWithChecks, domain: string): KeywordTargetDto {
     reason: k.reason,
     page: k.page,
     createdAt: k.createdAt.toISOString(),
-    latest: checks[0] ?? null,
-    previous: checks[1] ? strip(checks[1]) : null,
-    history: checks.map(strip).reverse(),
+    latest: checks[0] ? { ...checkDto(checks[0]), results: checks[0].results } : null,
+    previous: checks[1] ? checkDto(checks[1]) : null,
+    history: checks.map(checkDto).reverse(),
   };
 }
 
-const snapshot = (query: string, c: { checkedAt: string; results: SerpResult[] }): Snapshot => ({ query, checkedAt: c.checkedAt, results: c.results });
-
-async function loadKeywords(siteId: string, where: Prisma.SeoKeywordWhereInput = {}): Promise<KeywordWithChecks[]> {
-  return prisma.seoKeyword.findMany({ where: { siteId, ...where }, include: { checks: { orderBy: { checkedAt: "desc" }, take: HISTORY } }, orderBy: { createdAt: "asc" } });
-}
+const snapshot = (query: string, c: Check): Snapshot => ({ query, checkedAt: c.checkedAt.toISOString(), results: c.results });
 
 /**
  * Aligne le domaine mémorisé sur les mots-clés du site (`SeoKeyword.siteDomain`) sur le domaine actuel. Le domaine a pu changer
- * (réglage du site) depuis le relevé : il sert au calcul de la position au prochain relevé. C'est une écriture : jamais appelée
- * en lecture, seulement par les chemins d'écriture (ajout, analyse SEO, relevé hebdomadaire). Renvoie le nombre de mots-clés mis à jour.
+ * (réglage du site) depuis le relevé. C'est une écriture : jamais appelée en lecture, seulement par les chemins d'écriture
+ * (ajout, analyse SEO). Renvoie le nombre de mots-clés mis à jour.
  */
 export async function syncKeywordDomain(siteId: string, domain: string): Promise<number> {
   if (!domain) return 0;
-  const { count } = await prisma.seoKeyword.updateMany({ where: { siteId, siteDomain: { not: domain } }, data: { siteDomain: domain } });
+  const site = await siteOfUmami(siteId);
+  const { count } = await prisma.seoKeyword.updateMany({ where: { AND: [keywordWhere(siteId, site), { siteDomain: { not: domain } }] }, data: { siteDomain: domain } });
   return count;
 }
 
@@ -127,161 +226,180 @@ export async function resolveLegacySite(id: string, opts: { write?: boolean; wha
   return found;
 }
 
-/** Tout ce que montre la section « Mots-clés objectifs » de la page d'un site. */
+/**
+ * Tout ce que montre l'ancien écran des mots-clés d'un site. `configured` n'est conservé que pour la signature : la valeur
+ * renvoyée dit si DataForSEO est configuré. Les relevés viennent de SeoRankCheck (ordinateur, lieu du mot-clé, 26 semaines) ;
+ * un mot-clé hérité sans rattachement ni relevé garde son historique SerpCheck.
+ */
 export async function getKeywords(siteId: string, domain: string, configured: boolean): Promise<KeywordsDto> {
-  // Lecture seule : le domaine mémorisé sur les mots-clés est mis à jour par `syncKeywordDomain`, lors d'une écriture.
-  const rows = await loadKeywords(siteId);
-  const tracked = rows.filter((k) => k.status === "TRACKED");
+  void configured;
+  const now = Date.now();
+  const site = await siteOfUmami(siteId);
+  const rows = await prisma.seoKeyword.findMany({ where: keywordWhere(siteId, site), orderBy: { createdAt: "asc" } });
+  const live = rows.filter((k) => k.status !== "REJECTED");
 
-  const fullChecks = new Map(tracked.map((k) => [k.id, k.checks.map((c) => checkDto(c, domain))]));
-  const latest = tracked.flatMap((k) => (fullChecks.get(k.id)![0] ? [snapshot(k.query, fullChecks.get(k.id)![0])] : []));
-  const previous = tracked.flatMap((k) => (fullChecks.get(k.id)![1] ? [snapshot(k.query, fullChecks.get(k.id)![1])] : []));
+  const ranks = site ? await loadRankChecks(site, live, ["desktop"], now) : new Map<string, RankCheck[]>();
+  const legacy = await loadLegacyChecks(
+    live.filter((k) => !k.seoSiteId && !ranks.get(k.id)?.length).map((k) => k.id),
+    domain,
+    now,
+  );
+  const checksOf = (k: SeoKeyword): readonly Check[] => ranks.get(k.id) ?? legacy.get(k.id) ?? [];
+
+  const tracked = rows.filter((k) => k.status === "TRACKED");
+  const latest = tracked.flatMap((k) => (checksOf(k)[0] ? [snapshot(k.query, checksOf(k)[0])] : []));
+  const previous = tracked.flatMap((k) => (checksOf(k)[1] ? [snapshot(k.query, checksOf(k)[1])] : []));
   const competitors = competitorStats(latest, previous, domain);
   const seriesDomains = [...competitors.filter((c) => c.self), ...competitors.filter((c) => !c.self).slice(0, SERIES_COMPETITORS)].map((c) => c.domain);
-  const all = tracked.flatMap((k) => fullChecks.get(k.id)!.map((c) => snapshot(k.query, c)));
+  const all = tracked.flatMap((k) => checksOf(k).map((c) => snapshot(k.query, c)));
   const lastCheckAt = all.reduce<string | null>((max, s) => (!max || s.checkedAt > max ? s.checkedAt : max), null);
 
   return {
-    configured,
+    configured: isDataForSeoConfigured(),
     country: SERP_COUNTRY,
     countryLabel: SERP_COUNTRY_LABEL,
     maxTracked: MAX_TRACKED,
     checkEveryDays: CHECK_EVERY_DAYS,
     domain,
-    tracked: tracked.map((k) => toDto(k, domain)),
-    proposed: rows.filter((k) => k.status === "PROPOSED").map((k) => toDto(k, domain)),
+    tracked: tracked.map((k) => toDto(k, checksOf(k))),
+    proposed: rows.filter((k) => k.status === "PROPOSED").map((k) => toDto(k, checksOf(k))),
     rejected: rows.filter((k) => k.status === "REJECTED").map((k) => ({ id: k.id, query: k.query })),
     competitors,
     series: visibilitySeries(all, seriesDomains, domain),
     seriesDomains,
     lastCheckAt,
+    orphans: rows.filter((k) => !k.seoSiteId).length,
   };
 }
 
-async function assertRoom(siteId: string, exceptId?: string): Promise<void> {
-  const count = await prisma.seoKeyword.count({ where: { siteId, status: "TRACKED", ...(exceptId ? { id: { not: exceptId } } : {}) } });
-  if (count >= MAX_TRACKED) throw new HttpError(409, `Déjà ${MAX_TRACKED} mots-clés objectifs : retirez-en un avant d'en suivre un autre.`);
+// ─────────────────────────────────────────────────────────────
+// Ajout et décision
+// ─────────────────────────────────────────────────────────────
+
+/** Place restante parmi les 500 mots-clés suivis du site (repli sans Site : mots-clés hérités de cet identifiant Umami). */
+async function assertRoom(umamiId: string, site: SiteRef | null, exceptId?: string): Promise<void> {
+  const count = await prisma.seoKeyword.count({ where: { AND: [keywordWhere(umamiId, site), { status: "TRACKED" }, ...(exceptId ? [{ id: { not: exceptId } }] : [])] } });
+  if (count >= MAX_TRACKED) throw new HttpError(409, `Déjà ${MAX_TRACKED} mots-clés suivis : retirez-en un avant d'en suivre un autre.`);
 }
 
-/** Ajout à la main : le mot-clé devient tout de suite un objectif suivi. */
+/**
+ * Ajout à la main : le mot-clé devient tout de suite un mot-clé suivi (relevé au prochain tour du worker, jamais tout de suite).
+ * Avec un Site : délégué à `addSiteKeyword` (source « manual »). Sans Site : mot-clé hérité (orphelin), limite 500.
+ */
 export async function addKeyword(siteId: string, domain: string, query: string): Promise<SeoKeyword> {
   const q = normalizeQuery(query);
   if (q.length < 2) throw new HttpError(400, "Mot-clé trop court.");
+  const site = await siteOfUmami(siteId);
+  if (site) {
+    const report = await addSiteKeyword(site.id, { query: q }, { source: "manual" });
+    if (report.alreadyTracked > 0 && report.added === 0 && report.reactivated === 0) throw new HttpError(409, `« ${q} » est déjà suivi.`);
+    return prisma.seoKeyword.findFirstOrThrow({ where: { seoSiteId: site.id, query: q } });
+  }
   await syncKeywordDomain(siteId, domain);
   const existing = await prisma.seoKeyword.findUnique({ where: { siteId_query: { siteId, query: q } } });
   if (existing?.status === "TRACKED") throw new HttpError(409, `« ${q} » est déjà suivi.`);
-  await assertRoom(siteId);
+  await assertRoom(siteId, null);
   return existing
     ? prisma.seoKeyword.update({ where: { id: existing.id }, data: { status: "TRACKED" } })
-    : prisma.seoKeyword.create({ data: { siteId, siteDomain: domain, query: q, status: "TRACKED" } });
+    : prisma.seoKeyword.create({ data: { siteId, siteDomain: domain, query: q, status: "TRACKED", source: "manual" } });
 }
 
-/** Suivre (objectif), écarter (Claude ne le repropose plus) ou remettre en proposition. */
+/** Suivre, écarter (retrait : l'historique est gardé, Claude ne le repropose plus) ou remettre en proposition. */
 export async function setKeywordStatus(siteId: string, id: string, status: KeywordStatus): Promise<SeoKeyword> {
-  const kw = await prisma.seoKeyword.findFirst({ where: { id, siteId } });
+  const site = await siteOfUmami(siteId);
+  const kw = await prisma.seoKeyword.findFirst({ where: { AND: [{ id }, keywordWhere(siteId, site)] } });
   if (!kw) throw notFound("Mot-clé");
-  if (status === "TRACKED" && kw.status !== "TRACKED") await assertRoom(siteId, id);
+  if (site && kw.seoSiteId === site.id) {
+    await updateSiteKeyword(site.id, id, { status });
+    return prisma.seoKeyword.findUniqueOrThrow({ where: { id } });
+  }
+  // Mot-clé hérité sans rattachement (ou site sans Site) : l'ancien chemin, qui ne change que le statut.
+  await assertSiteWritable(siteId);
+  if (status === "TRACKED" && kw.status !== "TRACKED") await assertRoom(siteId, site, id);
   return prisma.seoKeyword.update({ where: { id }, data: { status } });
 }
 
 // ─────────────────────────────────────────────────────────────
-// Relevés de la 1re page Google
+// Dossier d'une analyse SEO
 // ─────────────────────────────────────────────────────────────
 
-/** Relève la 1re page Google d'un mot-clé et l'enregistre. */
-export async function checkKeyword(serp: SerpFetch, kw: Pick<SeoKeyword, "id" | "query" | "siteDomain">, now = new Date()): Promise<DossierSerp> {
-  const results = await serp(kw.query);
-  const own = ownResult(results, kw.siteDomain);
-  await prisma.serpCheck.create({ data: { keywordId: kw.id, country: SERP_COUNTRY, ownPosition: own?.position ?? null, ownUrl: own?.url ?? null, results: JSON.stringify(results), checkedAt: now } });
-  return { query: kw.query, tracked: true, checkedAt: now.toISOString(), ownPosition: own?.position ?? null, results };
-}
+export const NO_CREDENTIALS_MESSAGE = "Pas d'identifiants DataForSEO (DATAFORSEO_LOGIN, DATAFORSEO_PASSWORD) : aucune 1re page Google relevée, la recherche web les remplace.";
+export const NO_RANK_YET_MESSAGE = "Aucun relevé de positions pour l'instant : la collecte est hebdomadaire, le premier relevé arrivera au prochain passage du worker. La recherche web remplace la 1re page Google.";
 
-/**
- * Worker : relève les objectifs dont le dernier relevé date d'une semaine (ou jamais relevés : un objectif tout juste
- * validé est relevé au tour suivant). Une recherche après l'autre ; une erreur Serper (clé, crédits) arrête le tour.
- */
-export async function runDueChecks(serp: SerpFetch, now = Date.now(), max = 40): Promise<{ checked: number; error: string | null }> {
-  const tracked = await prisma.seoKeyword.findMany({ where: { status: "TRACKED" }, include: { checks: { orderBy: { checkedAt: "desc" }, take: 1, select: { checkedAt: true } } }, orderBy: { createdAt: "asc" } });
-  const due = tracked.filter((k) => isDue(k.checks[0]?.checkedAt ?? null, now)).slice(0, max);
-  // Le domaine du site a pu changer depuis le dernier relevé : on repart du domaine actuel (c'est ici, en écriture, pas à la lecture).
-  const siteIds = [...new Set(due.map((k) => k.siteId))];
-  const sites = siteIds.length ? await prisma.site.findMany({ where: { umamiWebsiteId: { in: siteIds } }, select: { umamiWebsiteId: true, domain: true } }) : [];
-  for (const s of sites) if (s.umamiWebsiteId) await syncKeywordDomain(s.umamiWebsiteId, s.domain);
-  const domainOf = new Map(sites.map((s) => [s.umamiWebsiteId, s.domain]));
-  let checked = 0;
-  for (const kw of due) {
-    try {
-      await checkKeyword(serp, { ...kw, siteDomain: domainOf.get(kw.siteId)?.trim() || kw.siteDomain }, new Date(now));
-      checked++;
-    } catch (err) {
-      return { checked, error: (err as Error).message };
+/** Les mots-clés suivis les plus importants : volume de recherche décroissant (SeoKeywordMetric), puis les plus anciens. */
+async function topTracked(site: SiteRef | null, tracked: readonly SeoKeyword[], max: number): Promise<SeoKeyword[]> {
+  const volumes = new Map<string, number>();
+  if (site && tracked.length) {
+    const metrics = await prisma.seoKeywordMetric.findMany({
+      where: { query: { in: [...new Set(tracked.map((k) => k.query))] }, volume: { not: null } },
+      select: { query: true, locationCode: true, languageCode: true, volume: true },
+    });
+    const byKey = new Map(metrics.map((m) => [`${m.query}|${m.locationCode}|${m.languageCode}`, m.volume ?? 0]));
+    for (const k of tracked) {
+      const place = resolveKeywordPlace(k, site);
+      const v = place ? byKey.get(`${k.query}|${place.locationCode}|${place.languageCode}`) : undefined;
+      if (v !== undefined) volumes.set(k.id, v);
     }
   }
-  return { checked, error: null };
+  const volumeOf = (k: SeoKeyword) => volumes.get(k.id) ?? -1;
+  return [...tracked]
+    .sort((a, b) => volumeOf(b) - volumeOf(a) || a.createdAt.getTime() - b.createdAt.getTime() || a.query.localeCompare(b.query))
+    .slice(0, max);
 }
 
 /**
- * Pour une analyse SEO : les objectifs (relevé frais réutilisé, sinon relevé maintenant et enregistré) et quelques
- * mots-clés importants de Search Console (relevés pour l'analyse seulement), puis le classement des concurrents.
- * Sans clé Serper, ou si Serper échoue, le dossier le dit et Claude se rabat sur sa recherche web.
+ * Pour une analyse SEO : les mots-clés suivis les plus importants (60 au plus, le total est renseigné), leurs dernières
+ * positions et 1res pages (SeoRankCheck : ordinateur, à défaut mobile), puis le classement des concurrents. Aucun relevé
+ * en direct : la collecte est hebdomadaire et asynchrone. Sans identifiants DataForSEO ou sans relevé, le dossier le dit et
+ * Claude se rabat sur sa recherche web.
  */
-export async function prepareTargets(serp: SerpFetch | null, siteId: string, domain: string, searchConsoleQueries: string[], now = Date.now()): Promise<DossierTargets> {
+export async function prepareTargets(siteId: string, domain: string, now = Date.now()): Promise<DossierTargets> {
   await syncKeywordDomain(siteId, domain);
-  const rows = await loadKeywords(siteId);
+  const site = await siteOfUmami(siteId);
+  const rows = await prisma.seoKeyword.findMany({ where: keywordWhere(siteId, site), orderBy: { createdAt: "asc" } });
   const tracked = rows.filter((k) => k.status === "TRACKED");
-  let serpError: string | null = serp ? null : "Pas de clé Serper (SERPER_API_KEY) : aucune 1re page Google relevée, la recherche web les remplace.";
-  const guard = async <T>(fn: () => Promise<T>): Promise<T | null> => {
-    if (serpError && serp) return null; // Serper a déjà échoué (clé, crédits) : on n'insiste pas
-    try {
-      return await fn();
-    } catch (err) {
-      serpError = (err as Error).message;
-      return null;
-    }
+  const top = await topTracked(site, tracked, AUDIT_TRACKED_DETAIL);
+  const ranks = site ? await loadRankChecks(site, top, ["desktop", "mobile"], now) : new Map<string, RankCheck[]>();
+
+  // Par mot-clé : l'historique de l'ordinateur, à défaut celui du mobile.
+  const seriesOf = (k: SeoKeyword): RankCheck[] => {
+    const all = ranks.get(k.id) ?? [];
+    const desktop = all.filter((c) => c.device === "desktop");
+    return desktop.length ? desktop : all.filter((c) => c.device === "mobile");
   };
 
-  const serpTracked: (DossierSerp | null)[] = await mapLimit(tracked, 3, async (k) => {
-    const last = k.checks[0];
-    if (last && now - last.checkedAt.getTime() < FRESH_FOR_AUDIT_MS) {
-      const c = checkDto(last, domain);
-      return { query: k.query, tracked: true, checkedAt: c.checkedAt, ownPosition: c.ownPosition, results: c.results };
-    }
-    return serp ? guard(() => checkKeyword(serp, { ...k, siteDomain: domain }, new Date(now))) : null;
-  });
+  const serp: DossierSerp[] = [];
+  const latest: Snapshot[] = [];
+  const previous: Snapshot[] = [];
+  for (const k of top) {
+    const series = seriesOf(k);
+    if (!series[0]) continue;
+    serp.push({ query: k.query, tracked: true, checkedAt: series[0].checkedAt.toISOString(), ownPosition: series[0].ownPosition, results: series[0].results });
+    latest.push(snapshot(k.query, series[0]));
+    if (series[1]) previous.push(snapshot(k.query, series[1]));
+  }
 
-  const known = new Set(tracked.map((k) => k.query));
-  const extras = [...new Set(searchConsoleQueries.map(normalizeQuery))].filter((q) => q && !known.has(q)).slice(0, AUDIT_EXTRA_QUERIES);
-  const serpExtra: (DossierSerp | null)[] = serp
-    ? await mapLimit(extras, 3, (query) =>
-        guard(async () => {
-          const results = await serp(query);
-          return { query, tracked: false, checkedAt: new Date(now).toISOString(), ownPosition: ownResult(results, domain)?.position ?? null, results };
-        }),
-      )
-    : [];
-
-  // Concurrents : dernier relevé de chaque objectif (y compris celui qu'on vient de faire) contre le précédent.
-  const latestByQuery = new Map(serpTracked.filter((s): s is DossierSerp => !!s).map((s) => [s.query, s]));
-  const latest = tracked.flatMap((k) => (latestByQuery.has(k.query) ? [snapshot(k.query, latestByQuery.get(k.query)!)] : []));
-  const previous = tracked.flatMap((k) => {
-    const cur = latestByQuery.get(k.query);
-    const before = k.checks.map((c) => checkDto(c, domain)).find((c) => cur && c.checkedAt < cur.checkedAt);
-    return before ? [snapshot(k.query, before)] : [];
-  });
+  const serpError = serp.length > 0 ? null : isDataForSeoConfigured() ? NO_RANK_YET_MESSAGE : NO_CREDENTIALS_MESSAGE;
 
   return {
-    country: SERP_COUNTRY,
+    country: site?.country?.trim() || SERP_COUNTRY,
     maxTracked: MAX_TRACKED,
-    tracked: tracked.map((k) => {
-      const history = k.checks.map((c) => checkDto(c, domain)).reverse();
-      const cur = latestByQuery.get(k.query);
-      if (cur && !history.some((h) => h.checkedAt === cur.checkedAt)) history.push({ ...cur, ownUrl: null });
-      return { query: k.query, page: k.page, reason: k.reason, googlePosition: cur?.ownPosition ?? null, history: history.map((h) => ({ date: h.checkedAt.slice(0, 10), position: h.ownPosition })), searchConsole: null };
+    trackedTotal: tracked.length,
+    tracked: top.map((k) => {
+      const series = seriesOf(k);
+      return {
+        query: k.query,
+        page: k.page,
+        reason: k.reason,
+        googlePosition: series[0]?.position ?? null,
+        history: [...series].reverse().map((c) => ({ date: c.checkedAt.toISOString().slice(0, 10), position: c.position })),
+        searchConsole: null,
+      };
     }),
     proposed: rows.filter((k) => k.status === "PROPOSED").map((k) => k.query),
     rejected: rows.filter((k) => k.status === "REJECTED").map((k) => k.query),
     competitors: competitorStats(latest, previous, domain),
-    serp: [...serpTracked, ...serpExtra].filter((s): s is DossierSerp => !!s),
+    serp,
     serpError,
   };
 }
@@ -297,25 +415,31 @@ export interface ProposedTarget {
 }
 
 /**
- * Les mots-clés que Claude propose comme objectifs deviennent des propositions à valider. Celles d'une analyse
- * précédente restées sans réponse sont remplacées ; un mot-clé déjà suivi ou écarté n'est jamais touché.
+ * Les mots-clés que Claude propose deviennent des propositions à valider (source « agent », rattachées au Site quand il existe),
+ * AGENT_PROPOSALS_MAX au plus. Celles d'une analyse précédente restées sans réponse sont remplacées ; un mot-clé déjà suivi ou
+ * écarté n'est jamais touché. `run.siteId` est l'identifiant Umami du site.
  */
 export async function saveProposals(tx: Prisma.TransactionClient, run: { id: string; siteId: string; siteDomain: string }, targets: ProposedTarget[]): Promise<number> {
   const wanted = new Map<string, ProposedTarget>();
   for (const t of targets) {
     const q = normalizeQuery(t.query);
-    if (q.length >= 2 && !wanted.has(q) && wanted.size < MAX_TRACKED) wanted.set(q, t);
+    if (q.length >= 2 && !wanted.has(q) && wanted.size < AGENT_PROPOSALS_MAX) wanted.set(q, t);
   }
-  const existing = await tx.seoKeyword.findMany({ where: { siteId: run.siteId }, select: { id: true, query: true, status: true } });
+  const site = await tx.site.findUnique({ where: { umamiWebsiteId: run.siteId }, select: { id: true } });
+  const existing = await tx.seoKeyword.findMany({
+    where: site ? { OR: [{ seoSiteId: site.id }, { siteId: run.siteId }] } : { siteId: run.siteId },
+    select: { id: true, query: true, status: true, seoSiteId: true },
+  });
   const stale = existing.filter((k) => k.status === "PROPOSED" && !wanted.has(k.query)).map((k) => k.id);
   if (stale.length) await tx.seoKeyword.deleteMany({ where: { id: { in: stale } } });
-  const byQuery = new Map(existing.map((k) => [k.query, k]));
+  const byQuery = new Map<string, (typeof existing)[number]>();
+  for (const k of existing) if (!byQuery.has(k.query) || k.seoSiteId === site?.id) byQuery.set(k.query, k);
   let saved = 0;
   for (const [query, t] of wanted) {
     const cur = byQuery.get(query);
     const data = { reason: t.reason || null, page: t.page || null, auditId: run.id, siteDomain: run.siteDomain };
-    if (!cur) await tx.seoKeyword.create({ data: { siteId: run.siteId, query, status: "PROPOSED", ...data } });
-    else if (cur.status === "PROPOSED") await tx.seoKeyword.update({ where: { id: cur.id }, data });
+    if (!cur) await tx.seoKeyword.create({ data: { siteId: run.siteId, seoSiteId: site?.id ?? null, query, status: "PROPOSED", source: "agent", ...data } });
+    else if (cur.status === "PROPOSED") await tx.seoKeyword.update({ where: { id: cur.id }, data: { ...data, ...(site && !cur.seoSiteId ? { seoSiteId: site.id } : {}) } });
     else continue;
     saved++;
   }

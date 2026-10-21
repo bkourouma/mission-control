@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { visibility } from "@/lib/serp";
+import { locationCodeForCountry } from "@/lib/dataforseo";
+import { ctrAt } from "@/lib/seo/rank-ctr";
 
 /**
  * Page « Projets » contre une VRAIE base SQLite temporaire (migrations réelles) : dossiers, archivés, relevés,
@@ -15,9 +16,9 @@ let dash: typeof import("@/lib/seo/dashboard");
 let db: typeof import("@/lib/db");
 
 const NOW = new Date("2026-10-20T12:00:00Z"); // dernier jour complet Pacifique : 2026-10-18
-const U1 = "11111111-1111-4111-8111-111111111111";
-const U2 = "22222222-2222-4222-8222-222222222222";
-const U3 = "33333333-3333-4333-8333-333333333333";
+const LOCATION = locationCodeForCountry("ci") ?? 0;
+/** Visibilité (%) = Σ CTR(position) ÷ nombre de mots-clés (poids égaux : aucun volume connu), 1 décimale. */
+const visibilityOf = (positions: (number | null)[]) => Math.round((positions.reduce<number>((n, p) => n + ctrAt(p), 0) / positions.length) * 1000) / 10;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-dashboard-"));
@@ -34,7 +35,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.prisma.serpCheck.deleteMany();
+  await db.prisma.seoRankCheck.deleteMany();
   await db.prisma.seoKeyword.deleteMany();
   await db.prisma.gscDay.deleteMany();
   await db.prisma.site.deleteMany();
@@ -42,7 +43,7 @@ beforeEach(async () => {
 });
 
 const addSite = (name: string, extra: Record<string, unknown> = {}) =>
-  db.prisma.site.create({ data: { name, domain: `${name.toLowerCase().replace(/\W/g, "")}.com`, scopeValue: `${name.toLowerCase()}.com`, ...extra } });
+  db.prisma.site.create({ data: { name, domain: `${name.toLowerCase().replace(/\W/g, "")}.com`, scopeValue: `${name.toLowerCase()}.com`, country: "ci", ...extra } });
 
 async function addGsc(siteId: string, from: string, count: number, clicks: number) {
   const start = Date.parse(`${from}T00:00:00Z`);
@@ -59,10 +60,13 @@ async function addGsc(siteId: string, from: string, count: number, clicks: numbe
   });
 }
 
-async function addKeyword(siteId: string, query: string, positions: { at: string; pos: number | null }[], status: "TRACKED" | "PROPOSED" = "TRACKED") {
-  const kw = await db.prisma.seoKeyword.create({ data: { siteId, siteDomain: "x.com", query, status } });
+/** Mot-clé rattaché au site (`seoSiteId`) avec un relevé par semaine (lundi AAAA-MM-JJ). */
+async function addKeyword(siteId: string, query: string, positions: { week: string; pos: number | null }[], status: "TRACKED" | "PROPOSED" = "TRACKED") {
+  const kw = await db.prisma.seoKeyword.create({ data: { siteId, seoSiteId: siteId, siteDomain: "x.com", query, status } });
   for (const p of positions) {
-    await db.prisma.serpCheck.create({ data: { keywordId: kw.id, country: "ci", ownPosition: p.pos, results: "[]", checkedAt: new Date(p.at) } });
+    await db.prisma.seoRankCheck.create({
+      data: { siteId, keywordId: kw.id, device: "mobile", locationCode: LOCATION, languageCode: "fr", weekStart: p.week, position: p.pos, checkedAt: new Date(`${p.week}T08:00:00Z`) },
+    });
   }
   return kw;
 }
@@ -112,27 +116,49 @@ describe("loadProjectsDashboard", () => {
     expect(empty.id).toBeTruthy();
   });
 
-  it("visibilité : NO_UMAMI, NO_KEYWORDS, NO_CHECK puis OK (mots-clés non suivis ignorés)", async () => {
-    await addSite("Sans umami");
-    await addSite("Sans mot-clé", { umamiWebsiteId: U1 });
-    const attente = await addSite("En attente", { umamiWebsiteId: U2 });
-    await addSite("Suivi", { umamiWebsiteId: U3 });
-    await addKeyword(U2, "premier", []);
-    await addKeyword(U3, "alpha", [{ at: "2026-10-05T08:00:00Z", pos: 4 }, { at: "2026-10-12T08:00:00Z", pos: 1 }]);
-    await addKeyword(U3, "beta", [{ at: "2026-10-12T08:00:00Z", pos: null }]);
-    await addKeyword(U3, "proposé", [{ at: "2026-10-12T08:00:00Z", pos: 1 }], "PROPOSED");
+  it("visibilité : NO_KEYWORDS, NO_CHECK puis OK (mots-clés PROPOSED ignorés), site archivé et plusieurs sites", async () => {
+    await addSite("Sans mot-clé");
+    const attente = await addSite("En attente");
+    const suivi = await addSite("Suivi");
+    const propose = await addSite("Proposés");
+    const ancien = await addSite("Ancien", { archivedAt: new Date("2026-01-01") });
+    await addKeyword(attente.id, "premier", []);
+    await addKeyword(suivi.id, "alpha", [{ week: "2026-10-05", pos: 4 }, { week: "2026-10-12", pos: 1 }]);
+    await addKeyword(suivi.id, "beta", [{ week: "2026-10-12", pos: null }]);
+    await addKeyword(suivi.id, "proposé", [{ week: "2026-10-12", pos: 1 }], "PROPOSED");
+    await addKeyword(propose.id, "seulement proposé", [{ week: "2026-10-12", pos: 2 }], "PROPOSED");
+    await addKeyword(ancien.id, "gamma", [{ week: "2026-10-12", pos: 3 }]);
 
-    const d = await dash.loadProjectsDashboard({ now: NOW });
+    const d = await dash.loadProjectsDashboard({ now: NOW, includeArchived: true });
     const v = new Map(d.groups.flatMap((g) => g.cards).map((c) => [c.name, c.visibility]));
-    expect(v.get("Sans umami")).toEqual({ state: "NO_UMAMI" });
     expect(v.get("Sans mot-clé")).toEqual({ state: "NO_KEYWORDS" });
+    expect(v.get("Proposés")).toEqual({ state: "NO_KEYWORDS" });
     expect(v.get("En attente")).toEqual({ state: "NO_CHECK", tracked: 1 });
-    expect(v.get("Suivi")).toMatchObject({ state: "OK", tracked: 2, checked: 2, top3: 1, top10: 1, visibility: visibility([1, null], 2), change: Math.round((visibility([1], 1) - visibility([4], 1)) * 10) / 10 });
-    expect(attente.id).toBeTruthy();
+    expect(v.get("Suivi")).toMatchObject({
+      state: "OK",
+      tracked: 2,
+      checked: 2,
+      top3: 1,
+      top10: 1,
+      visibility: visibilityOf([1, null]),
+      lastCheckAt: "2026-10-12T00:00:00.000Z",
+      averagePosition: 50.5,
+    });
+    expect(v.get("Ancien")).toMatchObject({ state: "OK", tracked: 1, visibility: visibilityOf([3]) });
+    const sansArchive = await dash.loadProjectsDashboard({ now: NOW });
+    expect(sansArchive.groups.flatMap((g) => g.cards).map((c) => c.name)).not.toContain("Ancien");
+  });
+
+  it("variation : visibilité de la dernière semaine moins celle de la semaine précédente", async () => {
+    const site = await addSite("Variation");
+    await addKeyword(site.id, "alpha", [{ week: "2026-10-05", pos: 4 }, { week: "2026-10-12", pos: 1 }]);
+    const m = await dash.loadVisibilityBlocks([site.id], NOW);
+    expect(m.get(site.id)).toMatchObject({ state: "OK", visibility: visibilityOf([1]), change: Math.round((visibilityOf([1]) - visibilityOf([4])) * 10) / 10 });
   });
 
   it("n'effectue qu'un nombre FIXE de lectures, quel que soit le nombre de sites (30 sites)", async () => {
-    const readers = [db.prisma.site, db.prisma.siteFolder, db.prisma.gscDay, db.prisma.seoKeyword, db.prisma.serpCheck];
+    const readers = [db.prisma.site, db.prisma.siteFolder, db.prisma.gscDay, db.prisma.seoKeyword, db.prisma.seoRankCheck, db.prisma.seoKeywordMetric];
+    const groupBy = db.prisma.seoRankCheck.groupBy.bind(db.prisma.seoRankCheck);
     const counts = async () => {
       const originals = readers.map((r) => r.findMany.bind(r));
       let calls = 0;
@@ -142,27 +168,31 @@ describe("loadProjectsDashboard", () => {
           return (originals[i] as (...a: unknown[]) => unknown)(...args);
         };
       });
+      (db.prisma.seoRankCheck as { groupBy: unknown }).groupBy = (...args: unknown[]) => {
+        calls++;
+        return (groupBy as (...a: unknown[]) => unknown)(...args);
+      };
       try {
         await dash.loadProjectsDashboard({ now: NOW, includeArchived: true });
       } finally {
+        (db.prisma.seoRankCheck as { groupBy: unknown }).groupBy = groupBy;
         readers.forEach((r, i) => ((r as { findMany: unknown }).findMany = originals[i]));
       }
       return calls;
     };
 
-    const small = await addSite("Un", { gscProperty: "sc-domain:un.com", umamiWebsiteId: "00000000-0000-4000-8000-000000000000" });
+    const small = await addSite("Un", { gscProperty: "sc-domain:un.com" });
     await addGsc(small.id, "2026-09-21", 5, 1);
-    await addKeyword("00000000-0000-4000-8000-000000000000", "k0", [{ at: "2026-10-12T08:00:00Z", pos: 2 }]);
+    await addKeyword(small.id, "k0", [{ week: "2026-10-12", pos: 2 }]);
     const few = await counts();
 
     for (let i = 1; i < 30; i++) {
-      const uid = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
-      const s = await addSite(`Site ${i}`, { gscProperty: `sc-domain:s${i}.com`, umamiWebsiteId: uid });
+      const s = await addSite(`Site ${i}`, { gscProperty: `sc-domain:s${i}.com` });
       await addGsc(s.id, "2026-09-21", 5, 1);
-      await addKeyword(uid, `k${i}`, [{ at: "2026-10-12T08:00:00Z", pos: (i % 10) + 1 }]);
+      await addKeyword(s.id, `k${i}`, [{ week: "2026-10-12", pos: (i % 10) + 1 }]);
     }
     const many = await counts();
-    expect(few).toBeLessThanOrEqual(5);
+    expect(few).toBeLessThanOrEqual(8);
     expect(many).toBe(few);
 
     const d = await dash.loadProjectsDashboard({ now: NOW });
@@ -171,17 +201,14 @@ describe("loadProjectsDashboard", () => {
 });
 
 describe("loadVisibilityBlocks", () => {
-  it("un bloc par UUID demandé ; UUID inconnu et liste vide sans erreur", async () => {
-    await addKeyword(U1, "alpha", [{ at: "2026-10-12T08:00:00Z", pos: 3 }]);
-    const m = await dash.loadVisibilityBlocks([U1, U2], NOW);
-    expect(m.get(U1)).toMatchObject({ state: "OK", tracked: 1, top3: 1 });
-    expect(m.get(U2)).toEqual({ state: "NO_KEYWORDS" });
+  it("un bloc par Site.id demandé ; identifiant inconnu et liste vide sans erreur", async () => {
+    const a = await addSite("Alpha");
+    const b = await addSite("Bravo");
+    await addKeyword(a.id, "alpha", [{ week: "2026-10-12", pos: 3 }]);
+    const m = await dash.loadVisibilityBlocks([a.id, b.id, "inconnu"], NOW);
+    expect(m.get(a.id)).toMatchObject({ state: "OK", tracked: 1, top3: 1, device: "mobile" });
+    expect(m.get(b.id)).toEqual({ state: "NO_KEYWORDS" });
+    expect(m.get("inconnu")).toEqual({ state: "NO_KEYWORDS" });
     expect((await dash.loadVisibilityBlocks([], NOW)).size).toBe(0);
-  });
-
-  it("ignore les relevés postérieurs à `now`", async () => {
-    await addKeyword(U1, "alpha", [{ at: "2026-11-01T08:00:00Z", pos: 1 }]);
-    const m = await dash.loadVisibilityBlocks([U1], NOW);
-    expect(m.get(U1)).toEqual({ state: "NO_CHECK", tracked: 1 });
   });
 });

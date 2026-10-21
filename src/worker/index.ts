@@ -7,11 +7,14 @@ import { runAlerts } from "@/lib/alerts/engine";
 import { imapConnectionFor, readSettings } from "@/lib/email/accounts";
 import { watchInbox } from "@/lib/email/imap";
 import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
+import { createPrismaSpendLedger, tryCreateDataForSeoClient } from "@/lib/dataforseo";
 import { runGa4Imports } from "@/lib/seo/ga4-import";
 import { runGscImports } from "@/lib/seo/gsc-import";
+import { refreshKeywordMetrics } from "@/lib/seo/keyword-metrics";
 import { runPendingPurges } from "@/lib/seo/purge";
-import { runDueChecks } from "@/lib/seo-keywords";
-import { sharedSerper } from "@/lib/serper";
+import { collectRanks } from "@/lib/seo/rank-collect";
+import { pruneRankResults } from "@/lib/seo/rank-retention";
+import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
 import { channelLabel, listDueChannels, pruneVideoSnapshots, syncChannel } from "@/lib/youtube/sync";
 
 /**
@@ -169,22 +172,84 @@ async function youtubeTick() {
   }
 }
 
-// ── 2 quater. Mots-clés objectifs (1re page Google, chaque semaine) ──
+// ── 2 quater. Positions Google (DataForSEO, chaque semaine) ──
 
-let serpBusy = false;
-/** Relève la 1re page Google des mots-clés objectifs dont le dernier relevé date d'une semaine (rien sans clé Serper). */
-async function serpTick() {
-  const serp = sharedSerper();
-  if (!serp || serpBusy) return;
-  serpBusy = true;
+/** Client DataForSEO du worker ; null sans identifiants (DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD) : alors rien n'est appelé. */
+function dataForSeoClient() {
+  return tryCreateDataForSeoClient({ ledger: createPrismaSpendLedger() });
+}
+
+let rankBusy = false;
+/**
+ * Relevé des positions (file standard DataForSEO, top 100, mobile + ordinateur), toutes les 10 minutes : récupère les relevés
+ * prêts (gratuit) puis envoie ceux de la semaine (lundi UTC) qui manquent. Une seule collecte par mot-clé, appareil, lieu et
+ * semaine ; reprenable après un redémarrage ; en pause quand le plafond mensuel est atteint ; sans identifiants : rien n'est appelé.
+ */
+async function rankTick() {
+  if (rankBusy) return;
+  rankBusy = true;
   try {
-    const r = await runDueChecks(serp);
-    if (r.checked) log(`🔎 ${r.checked} mot(s)-clé(s) objectif(s) relevé(s) dans Google`);
-    if (r.error) log(`✗ relevé Google : ${r.error}`);
+    const r = await collectRanks({ client: dataForSeoClient() });
+    if (r.ingested) log(`🔎 ${r.ingested} relevé(s) de position enregistré(s)`);
+    if (r.posted) log(`📤 ${r.posted} relevé(s) de position demandé(s) à DataForSEO (semaine du ${r.weekStart})`);
+    if (r.uncertain) log(`⚠ ${r.uncertain} relevé(s) de position à la création incertaine : retrouvés au prochain passage`);
+    if (r.failed) log(`✗ ${r.failed} relevé(s) de position refusé(s) par DataForSEO`);
+    if (r.state === "paused") log("⏸ Relevés de position en pause : plafond mensuel DataForSEO atteint");
+    if (r.error && r.state !== "not_configured") log(`✗ relevé de position : ${r.error}`);
   } catch (err) {
-    log(`✗ relevé Google : ${(err as Error).message}`);
+    log(`✗ relevé de position : ${(err as Error).message}`);
   } finally {
-    serpBusy = false;
+    rankBusy = false;
+  }
+}
+
+let metricsBusy = false;
+/** Métriques des mots-clés (volume, difficulté, intention, CPC) : au plus une fois par mois et par mot-clé, par lots de 700. */
+async function metricsTick() {
+  if (metricsBusy) return;
+  metricsBusy = true;
+  try {
+    const r = await refreshKeywordMetrics({ client: dataForSeoClient() });
+    if (r.updated) log(`📊 ${r.updated} métrique(s) de mot-clé rafraîchie(s) (${r.batches} lot(s))`);
+    if (r.capReached) log("⏸ Métriques de mots-clés interrompues : plafond mensuel DataForSEO atteint");
+    if (r.error) log(`✗ métriques de mots-clés : ${r.error}`);
+  } catch (err) {
+    log(`✗ métriques de mots-clés : ${(err as Error).message}`);
+  } finally {
+    metricsBusy = false;
+  }
+}
+
+let retentionBusy = false;
+/** Rétention : top 100 complet pour les 2 dernières semaines, puis top 20 + domaines des concurrents suivis (UPDATE de `results`). */
+async function retentionTick() {
+  if (retentionBusy) return;
+  retentionBusy = true;
+  try {
+    const r = await pruneRankResults({ now: new Date() });
+    if (r.updated) log(`🧹 ${r.updated} relevé(s) de position ancien(s) réduit(s) au top 20 et aux concurrents`);
+  } catch (err) {
+    log(`✗ rétention des relevés : ${(err as Error).message}`);
+  } finally {
+    retentionBusy = false;
+  }
+}
+
+/**
+ * Mots-clés hérités sans rattachement au Site (seoSiteId nul) : ceux dont l'identifiant correspond à un site du module sont
+ * rattachés ; les autres sont comptés et signalés (jamais supprimés), visibles par GET /api/seo/mots-cles-orphelins.
+ */
+async function orphansCheck() {
+  try {
+    if (!(await countOrphanKeywords())) return;
+    const sites = await prisma.site.findMany({ where: { archivedAt: null }, select: { id: true } });
+    let adopted = 0;
+    for (const s of sites) adopted += (await adoptOrphans(s.id).catch(() => ({ adopted: 0 }))).adopted;
+    if (adopted) log(`🔗 ${adopted} mot(s)-clé(s) hérité(s) rattaché(s) à leur site`);
+    const left = await countOrphanKeywords();
+    if (left) log(`⚠ ${left} mot(s)-clé(s) sans site rattaché (conservés, voir /api/seo/mots-cles-orphelins)`);
+  } catch (err) {
+    log(`✗ mots-clés orphelins : ${(err as Error).message}`);
   }
 }
 
@@ -245,7 +310,9 @@ async function main() {
   await reconcileWatchers();
   await poll();
   void youtubeTick();
-  void serpTick();
+  void orphansCheck().then(() => rankTick());
+  void metricsTick();
+  void retentionTick();
   void seoTick();
 
   const timers = [
@@ -253,7 +320,9 @@ async function main() {
     setInterval(() => void reconcileWatchers(), 60_000),
     setInterval(() => void alertsTick(), 30_000),
     setInterval(() => void youtubeTick(), 5 * 60_000),
-    setInterval(() => void serpTick(), 15 * 60_000),
+    setInterval(() => void rankTick(), 10 * 60_000), // positions DataForSEO : récupération et envoi, toutes les 10 min
+    setInterval(() => void metricsTick(), 6 * 3_600_000), // métriques : au plus une fois par mois et par mot-clé (le contrôle est dans le calcul)
+    setInterval(() => void retentionTick(), 24 * 3_600_000), // rétention des relevés : une fois par jour
     setInterval(() => void seoTick(), 3_600_000), // imports SEO (Search Console, GA4) : toutes les heures
     setInterval(() => void purgeTick(), 60_000), // reprise des purges interrompues : toutes les minutes
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),

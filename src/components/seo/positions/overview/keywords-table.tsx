@@ -1,0 +1,182 @@
+"use client";
+
+import { ListFilter } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import { FeatureChips, PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { pageLabel } from "@/components/seo/rank/url-text";
+import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
+import { formatCount } from "@/components/seo/ui/format";
+import { Button } from "@/components/ui/button";
+import type { OverviewRow } from "@/lib/seo/rank-metrics-types";
+import { EMPTY_FILTERS, VARIATION_LABELS, activeRules, applyRankFilters, type RankFilterSet } from "@/lib/seo/rank-filters";
+import { FilterPills, FiltersPanel } from "./filters-panel";
+import { KeywordDialog } from "./keyword-dialog";
+import { competitorPosition, featuresText, filteredCountLabel, intentLabel, positionCsv, tagsText } from "./logic";
+
+const CPC = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dash = <span className="text-muted-foreground">—</span>;
+
+function buildColumns(competitors: { domain: string; name: string | null }[], onOpen: (row: OverviewRow) => void): DataColumn<OverviewRow>[] {
+  return [
+    {
+      key: "query",
+      header: "Mot-clé",
+      accessor: (r) => r.query,
+      className: "max-w-[14rem] sm:max-w-xs",
+      render: (r) => (
+        <div className="min-w-0">
+          <button
+            type="button"
+            onClick={() => onOpen(r)}
+            aria-label={`Détails du mot-clé « ${r.query} »`}
+            className="-my-1 inline-flex min-h-8 max-w-full items-center rounded-sm py-1 text-left font-medium break-words underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+          >
+            {r.query}
+          </button>
+          {r.tags.length > 0 ? <p className="text-[11px] leading-tight text-muted-foreground md:hidden">{tagsText(r)}</p> : null}
+        </div>
+      ),
+    },
+    {
+      key: "position",
+      header: "Position",
+      numeric: true,
+      accessor: (r) => (r.checked ? r.position : null),
+      render: (r) => <PositionValue position={r.position} checked={r.checked} />,
+      csv: positionCsv,
+    },
+    {
+      key: "places",
+      header: "Variation",
+      numeric: true,
+      title: "Places gagnées depuis le relevé précédent (positif = vous montez)",
+      accessor: (r) => r.places,
+      render: (r) =>
+        r.places === null && r.kind !== null && r.kind !== "same" ? <span className="text-xs text-muted-foreground">{VARIATION_LABELS[r.kind]}</span> : <PlacesChange places={r.places} />,
+      csv: (r) => r.places ?? (r.kind ? VARIATION_LABELS[r.kind] : null),
+    },
+    ...competitors.map<DataColumn<OverviewRow>>((c) => ({
+      key: `competitor:${c.domain}`,
+      header: c.domain,
+      title: c.name ? `${c.name} : position dans le top 100` : "Position dans le top 100",
+      numeric: true,
+      hideOnMobile: true,
+      accessor: (r) => competitorPosition(r, c.domain),
+      render: (r) => competitorPosition(r, c.domain) ?? dash,
+      csv: (r) => competitorPosition(r, c.domain),
+    })),
+    {
+      key: "volume",
+      header: "Volume",
+      numeric: true,
+      title: "Recherches par mois",
+      accessor: (r) => r.volume,
+      render: (r) => (r.volume === null ? dash : formatCount(r.volume)),
+    },
+    {
+      key: "difficulty",
+      header: "Difficulté",
+      numeric: true,
+      hideOnMobile: true,
+      title: "De 0 (facile) à 100 (très difficile)",
+      accessor: (r) => r.difficulty,
+      render: (r) => (r.difficulty === null ? dash : formatCount(r.difficulty)),
+    },
+    {
+      key: "intent",
+      header: "Intention",
+      hideOnMobile: true,
+      accessor: (r) => intentLabel(r),
+      render: (r) => intentLabel(r) ?? dash,
+    },
+    {
+      key: "cpc",
+      header: "CPC",
+      numeric: true,
+      hideOnMobile: true,
+      title: "Coût par clic moyen, en dollars",
+      accessor: (r) => r.cpc,
+      render: (r) => (r.cpc === null ? dash : `${CPC.format(r.cpc)} $`),
+    },
+    {
+      key: "features",
+      header: "Éléments SERP",
+      hideOnMobile: true,
+      sortable: false,
+      accessor: (r) => featuresText(r),
+      render: (r) => <FeatureChips features={r.features} own={r.ownFeatures} />,
+      csv: (r) => featuresText(r),
+    },
+    {
+      key: "tags",
+      header: "Étiquettes",
+      hideOnMobile: true,
+      accessor: (r) => tagsText(r),
+      render: (r) => (r.tags.length === 0 ? dash : tagsText(r)),
+    },
+    {
+      key: "url",
+      header: "Page classée",
+      hideOnMobile: true,
+      className: "max-w-[16rem]",
+      accessor: (r) => (r.url ? pageLabel(r.url) : null),
+      render: (r) => (r.url ? <span className="font-mono text-xs break-all">{pageLabel(r.url)}</span> : dash),
+    },
+  ];
+}
+
+/**
+ * Tableau des mots-clés avec filtres combinés ET / OU. Les lignes filtrées alimentent le tableau, donc l'export CSV.
+ * Sur téléphone, seules 4 colonnes restent affichées ; le reste est dans la fiche (clic sur le mot-clé).
+ */
+export function KeywordsTable({
+  rows,
+  competitors,
+  siteId,
+  tagOptions,
+  readOnly,
+  domain,
+}: {
+  rows: OverviewRow[];
+  competitors: { domain: string; name: string | null }[];
+  siteId: string;
+  tagOptions: string[];
+  readOnly: boolean;
+  domain: string;
+}) {
+  const panelId = useId();
+  const [filters, setFilters] = useState<RankFilterSet>(EMPTY_FILTERS);
+  const [open, setOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const filtered = useMemo(() => applyRankFilters(rows, filters), [rows, filters]);
+  const columns = useMemo(() => buildColumns(competitors, (r) => setSelectedId(r.keywordId)), [competitors]);
+  const selected = rows.find((r) => r.keywordId === selectedId) ?? null;
+  const count = activeRules(filters).length;
+
+  return (
+    <div className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
+          <ListFilter data-icon="inline-start" aria-hidden /> Filtres{count > 0 ? ` (${count})` : ""}
+        </Button>
+        <p aria-live="polite" className="text-xs text-muted-foreground tabular-nums">
+          {filteredCountLabel(filtered.length, rows.length)}
+        </p>
+      </div>
+      {open ? <FiltersPanel id={panelId} filters={filters} onChange={setFilters} tagOptions={tagOptions} /> : null}
+      <FilterPills filters={filters} onChange={setFilters} />
+      <DataTable
+        columns={columns}
+        rows={filtered}
+        getRowId={(r) => r.keywordId}
+        defaultSort={{ key: "volume", direction: "desc" }}
+        searchable={{ placeholder: "Rechercher un mot-clé ou une étiquette", keys: ["query", "tags"] }}
+        exportFileName={`positions-${domain.replace(/[^a-z0-9.-]+/gi, "-")}`}
+        caption="Mots-clés suivis : position, variation, volume et indicateurs"
+        emptyLabel={count > 0 ? "Aucun mot-clé ne correspond à ces filtres." : "Aucun mot-clé suivi pour ces réglages."}
+      />
+      <KeywordDialog row={selected} siteId={siteId} competitors={competitors} readOnly={readOnly} onClose={() => setSelectedId(null)} />
+    </div>
+  );
+}

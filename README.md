@@ -7,7 +7,7 @@ Tableau de bord centralisé pour piloter tes activités : **emails multi-comptes
 | **1 · Hub emails** | Multi-comptes, boîte globale, filtres, badge d'urgence, résumé 1 ligne, synchro en arrière-plan + temps réel IMAP | ✅ prêt à tester |
 | **2 · Accueil** | Bandeau de statut, flux d'emails importants, journal OpenClaw, WhatsApp, projets + webhooks d'entrée | ✅ écran + webhooks (données à brancher) |
 | **3 · Projets** | Kanban glisser-déposer, bloqueurs, échéances, tâches créées depuis un email, suivi des dépôts GitHub (commits, PR, CI) | ✅ (relevé automatique à brancher) |
-| Sites | Visites des sites marketing (Umami auto-hébergé) : visiteurs, pages vues, origines, pays, appareils | ✅ (à brancher : [docs/ANALYTICS.md](docs/ANALYTICS.md)) |
+| Module SEO | Projets (sites rangés en dossiers), Search Console et GA4 importés chaque jour en base, visites Umami, positions Google, agent SEO | ✅ (à brancher : [docs/ANALYTICS.md](docs/ANALYTICS.md)) |
 | Alertes | Alertes WhatsApp (emails urgents, tâches bloquées / en retard, CI en échec, projets sans activité, veille d'échéance, échecs OpenClaw, VPS hors ligne) + résumé du matin | ✅ |
 | **Pilotage par OpenClaw** | Relevé GitHub automatique, API Kanban pour l'agent (skill WhatsApp), envoi des alertes via OpenClaw, déploiement Docker sur le VPS | ✅ (voir « Déploiement sur le VPS ») |
 
@@ -153,11 +153,11 @@ Le menu **Alertes** te prévient sur WhatsApp de ce qui ne peut pas attendre :
 
 ## Statistiques de visites des sites marketing
 
-Page **Sites** : visiteurs, pages vues, évolution, pages les plus vues, origines, pays, appareils et visiteurs présents en ce moment, pour chaque site marketing. Les chiffres viennent d'**Umami**, auto-hébergé sur le VPS (sans cookie, ni bandeau de consentement). Section **Recherche Google** : les mots-clés qui amènent des visiteurs et ta position dans Google (clics, affichages, position moyenne, évolution, et la position d'un mot-clé jour après jour), via l'API **Google Search Console**.
+Module **SEO** (`/seo`, qui a remplacé l'ancienne page « Sites ») : une page **Projets** (les sites, rangés en dossiers) et, pour chaque site, les onglets **Vue d'ensemble**, **Search Console**, **Trafic organique**, **Positions**, **Agent SEO** et **Paramètres**. Search Console (clics, affichages, mots-clés, positions) et GA4 (trafic organique) sont **importés chaque jour en base par le worker** ; les visites viennent d'**Umami**, auto-hébergé sur le VPS (sans cookie, ni bandeau de consentement). Architecture : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (section « Module SEO »).
 
 - Le dashboard le lit avec 3 variables du `.env` : `UMAMI_URL`, `UMAMI_USERNAME`, `UMAMI_PASSWORD`. Le script `deploy/deploy.sh` démarre Umami, remplace son mot de passe par défaut et les renseigne tout seul.
 - Chaque site marketing (Next.js) y envoie ses visites avec un `<Script>` à une ligne ; Umami a besoin pour cela d'une **adresse publique en HTTPS**.
-- Les mots-clés demandent une clé de compte de service Google dans `GSC_CREDENTIALS` (`.env`), ajoutée comme utilisateur de chaque propriété dans Search Console.
+- Search Console et GA4 demandent une clé de compte de service Google dans `GSC_CREDENTIALS` (`.env`), ajoutée comme utilisateur de chaque propriété Search Console et comme « Lecteur » de chaque propriété GA4 ; la propriété de chaque site se choisit dans ses Paramètres.
 - Pas à pas (VPS, nginx, brancher un site, Search Console, essai en local, dépannage, sauvegarde) : **[docs/ANALYTICS.md](docs/ANALYTICS.md)**.
 
 ## Commandes
@@ -218,7 +218,7 @@ Secrets du dépôt (déjà créés) : `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET
 | Bandeau orange « Synchronisation à l'arrêt » | Le worker ne tourne pas : `npm run dev:all` ou `npm run worker`. |
 | « Identifiants refusés » (Gmail/Yahoo/iCloud) | Utilise un **mot de passe d'application**, pas le mot de passe du compte. |
 | Outlook / Microsoft 365 refuse la connexion | Microsoft désactive l'accès par mot de passe sur beaucoup de comptes (OAuth requis) : voir la feuille de route. |
-| Page « Sites » : « Umami n'est pas encore relié » ou « injoignable » | Voir le tableau de dépannage de [docs/ANALYTICS.md](docs/ANALYTICS.md). |
+| Module SEO, onglet « Trafic organique » : « Umami n'est pas encore relié » ou « injoignable » | Voir le tableau de dépannage de [docs/ANALYTICS.md](docs/ANALYTICS.md). |
 | Compte « Reconnexion requise » | Mot de passe changé ou accès Google révoqué : bouton *Reconnecter* sur la carte du compte. |
 | Gmail : le compte se déconnecte après 7 jours | Application Google en mode *Test* : voir [docs/GMAIL_SETUP.md](docs/GMAIL_SETUP.md). |
 | `Déchiffrement impossible` | `ENCRYPTION_KEY` différente de celle utilisée lors de l'ajout du compte. |

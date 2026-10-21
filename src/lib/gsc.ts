@@ -35,7 +35,7 @@ export interface GscCredentials {
 export function parseCredentials(raw: string | undefined): GscCredentials | null {
   const text = raw?.trim();
   if (!text) return null;
-  const unreadable = new HttpError(500, "GSC_CREDENTIALS est illisible : colle la clé JSON du compte de service Google (ou son encodage base64).");
+  const unreadable = new HttpError(500, "GSC_CREDENTIALS est illisible : collez la clé JSON du compte de service Google (ou son encodage base64).");
   let json: { client_email?: unknown; private_key?: unknown };
   try {
     json = JSON.parse(text.startsWith("{") ? text : Buffer.from(text, "base64").toString("utf8"));
@@ -57,15 +57,15 @@ export function explainGoogleError(err: unknown, serviceAccount: string): string
   const text = `${e?.message ?? ""} ${typeof data === "string" ? data : ""}`;
 
   if (/invalid_grant|invalid_client|invalid jwt|unauthorized_client|error:0[0-9a-f]+:|asn1|pem/i.test(text) || status === 401) {
-    return "Google a refusé la clé du compte de service (clé supprimée, illisible, ou horloge du serveur décalée). Crée une nouvelle clé JSON et mets-la dans GSC_CREDENTIALS.";
+    return "Google a refusé la clé du compte de service (clé supprimée, illisible, ou horloge du serveur décalée). Créez une nouvelle clé JSON et mettez-la dans GSC_CREDENTIALS.";
   }
   if (status === 403 && /accessnotconfigured|service_disabled|has not been used|is disabled/i.test(reason)) {
     return "L'API « Google Search Console » n'est pas activée dans le projet Google Cloud du compte de service : APIs et services → Bibliothèque → Google Search Console API → Activer.";
   }
   if (status === 403) {
-    return `Google refuse l'accès à cette propriété : dans Search Console, Paramètres → Utilisateurs et autorisations, ajoute ${serviceAccount} (accès « Restreint » suffit).`;
+    return `Google refuse l'accès à cette propriété : dans Search Console, Paramètres → Utilisateurs et autorisations, ajoutez ${serviceAccount} (accès « Restreint » suffit).`;
   }
-  if (status === 429 || /quota|rate ?limit/i.test(reason)) return "Google limite le nombre de requêtes : réessaie dans une minute.";
+  if (status === 429 || /quota|rate ?limit/i.test(reason)) return "Google limite le nombre de requêtes : réessayez dans une minute.";
   if (!Number.isFinite(status) && /enotfound|etimedout|econnrefused|econnreset|network|timeout|socket/i.test(`${e?.code ?? ""} ${text}`)) {
     return "Google est injoignable depuis le serveur (réseau coupé ou délai dépassé).";
   }
@@ -239,6 +239,64 @@ export async function seoSearchData(client: GscClient, domain: string, range: Se
     pairs: pairsOf(pairs),
     pairsBefore: pairsOf(pairsBefore),
   };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Lecture paginée pour l'import quotidien (module SEO)
+// ─────────────────────────────────────────────────────────────
+
+/** Maximum de lignes par réponse de l'API searchAnalytics. */
+export const GSC_PAGE_SIZE = 25_000;
+/** Garde-fou : jamais plus de pages que cela pour une seule lecture (5 millions de lignes). */
+const MAX_PAGES = 200;
+
+export interface GscAnalyticsRow {
+  keys: string[];
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+export interface GscAnalyticsQuery {
+  /** AAAA-MM-JJ, jour Search Console (fuseau du Pacifique). */
+  startDate: string;
+  endDate: string;
+  dimensions: string[];
+  /** Taille d'une page (25 000 par défaut, le maximum de l'API) ; paramétrable pour les tests. */
+  pageSize?: number;
+  /** Type de recherche ; l'API prend « web » quand il est absent. */
+  searchType?: string;
+  /** « final » pour ne lire que des données définitives ; absent = comportement par défaut de l'API. */
+  dataState?: "final" | "all";
+  /** Appelé avant CHAQUE requête (pause de politesse pour les quotas). */
+  beforeRequest?: () => Promise<void>;
+  /** Plafond de pages (défaut 200) ; paramétrable pour les tests. */
+  maxPages?: number;
+}
+
+/** Lit toutes les lignes d'une requête searchAnalytics, page après page (startRow += taille) tant qu'une page est pleine. */
+export async function searchAnalyticsPaged(client: GscClient, property: string, query: GscAnalyticsQuery): Promise<GscAnalyticsRow[]> {
+  const pageSize = Math.max(1, Math.floor(query.pageSize ?? GSC_PAGE_SIZE));
+  const out: GscAnalyticsRow[] = [];
+  const maxPages = Math.max(1, Math.floor(query.maxPages ?? MAX_PAGES));
+  for (let page = 0; page < maxPages; page++) {
+    await query.beforeRequest?.();
+    const body: Record<string, unknown> = {
+      startDate: query.startDate,
+      endDate: query.endDate,
+      dimensions: query.dimensions,
+      rowLimit: pageSize,
+      startRow: page * pageSize,
+    };
+    if (query.searchType) body.type = query.searchType;
+    if (query.dataState) body.dataState = query.dataState;
+    const rows = await analytics(client, property, body);
+    for (const r of rows) out.push({ keys: r.keys ?? [], ...totalsOf(r) });
+    if (rows.length < pageSize) return out;
+  }
+  // Plafond atteint avec une dernière page encore pleine : mieux vaut échouer que livrer des données tronquées.
+  throw new HttpError(502, `Search Console renvoie plus de lignes que la limite de lecture (${maxPages} pages de ${pageSize} lignes) : réduisez la plage de dates demandée.`);
 }
 
 // ─────────────────────────────────────────────────────────────

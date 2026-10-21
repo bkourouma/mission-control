@@ -678,3 +678,210 @@ model SerpCheck {
 
   @@index([keywordId, checkedAt])
 }
+
+
+// ─────────────────────────────────────────────────────────────
+// Module SEO — sites (projets), concurrents, Search Console et GA4 stockés, journal des collectes
+// Les dates « jour » sont des textes AAAA-MM-JJ (jour Search Console / GA4, sans fuseau) : elles se comparent
+// et se trie comme du texte, sans aucun décalage d'heure. Les anciens `siteId` Umami (SeoKeyword, SerpCheck,
+// ClaudeRun, ProjectRepo) restent valides : la correspondance est `Site.umamiWebsiteId`.
+// ─────────────────────────────────────────────────────────────
+
+enum SiteScope {
+  DOMAIN // tout le domaine (www et sous-domaines compris)
+  SUBDOMAIN // un sous-domaine précis
+  SUBFOLDER // un sous-dossier (préfixe d'URL)
+  URL // une seule page
+}
+
+enum SeoSyncSource {
+  GSC
+  GA4
+}
+
+enum SeoSyncKind {
+  BACKFILL // reprise de l'historique (premier import)
+  DAILY // import quotidien incrémental
+}
+
+enum SeoSyncStatus {
+  RUNNING // en cours
+  SUCCESS // terminée
+  RETRYING // échec, une nouvelle tentative est prévue (3 tentatives au plus)
+  FAILED // abandonnée après 3 tentatives : à signaler
+}
+
+// Dossier de projets (par activité ou marque), comme le Dashboard d'Ahrefs.
+model SiteFolder {
+  id        String   @id @default(cuid())
+  name      String
+  position  Int      @default(0) // rang d'affichage
+  sites     Site[]
+  createdAt DateTime @default(now())
+}
+
+// Un projet SEO = un site.
+model Site {
+  id             String           @id @default(cuid())
+  name           String
+  domain         String // « exemple.com », sans protocole ni « www. »
+  scope          SiteScope        @default(DOMAIN)
+  scopeValue     String // la portée suivie : le domaine, le sous-domaine, le sous-dossier ou l'URL
+  country        String           @default("ci") // pays cible (code ISO en minuscules)
+  language       String           @default("fr")
+  city           String? // ville cible facultative
+  gscProperty    String? // propriété Search Console (« sc-domain:… » ou préfixe d'URL)
+  ga4PropertyId  String? // identifiant de propriété GA4 (numérique), facultatif
+  umamiWebsiteId String?          @unique // site Umami lié : fait le lien avec SeoKeyword.siteId, ClaudeRun.siteId, ProjectRepo.siteId
+  folderId       String?
+  folder         SiteFolder?      @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  archivedAt     DateTime? // archivé : historique gardé, plus aucune mise à jour
+  competitors    SiteCompetitor[] // 10 au plus (limite appliquée côté logique)
+  gscRows        GscRow[]
+  gscDays        GscDay[]
+  gscQueryDays   GscQueryDay[]
+  gscPageDays    GscPageDay[]
+  gscCountryDays GscCountryDay[]
+  ga4Pages       Ga4DailyPage[]
+  syncRuns       SeoSyncRun[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([folderId])
+  @@index([archivedAt])
+}
+
+model SiteCompetitor {
+  id        String   @id @default(cuid())
+  siteId    String
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  domain    String // « concurrent.com », sans protocole ni « www. »
+  name      String?
+  createdAt DateTime @default(now())
+
+  @@unique([siteId, domain])
+}
+
+// Search Console, table FINE : une ligne par (jour, requête, page, pays, appareil) — les dimensions de l'API.
+// Les requêtes anonymisées par Google n'y figurent pas : les totaux exacts viennent de GscDay.
+// Volume attendu : quelques milliers de lignes par jour et par site. Lectures par site+jour (préfixe de l'index
+// unique), site+requête et site+page.
+model GscRow {
+  id          Int    @id @default(autoincrement())
+  siteId      String
+  site        Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date        String // AAAA-MM-JJ (jour Search Console, fuseau du Pacifique)
+  query       String // en minuscules, tel que renvoyé par Google
+  page        String // URL complète
+  country     String // code ISO 3 lettres en minuscules renvoyé par Google (« civ »)
+  device      String // DESKTOP | MOBILE | TABLET
+  clicks      Int
+  impressions Int
+  ctr         Float // fraction 0..1
+  position    Float // position moyenne
+
+  @@unique([siteId, date, query, page, country, device])
+  @@index([siteId, query, date])
+  @@index([siteId, page, date])
+  // Index COUVRANT pour « CTR par position » (groupe par position arrondie sur une plage de dates) : 12 mois 2,3 s → 1,5 s, 28 jours 220 → 70 ms.
+  @@index([siteId, date, position, clicks, impressions])
+}
+
+// Search Console, AGRÉGATS PAR DIMENSION (requête, page, pays) et par jour, calculés depuis GscRow et écrits dans la même
+// transaction qu'elle. Les onglets « Requêtes / Pages / Pays » lisent ces tables, bien plus petites que GscRow.
+// positionSum = Σ (position × impressions) : la position moyenne d'une période est donc Σ positionSum / Σ impressions.
+model GscQueryDay {
+  id          Int    @id @default(autoincrement())
+  siteId      String
+  site        Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date        String // AAAA-MM-JJ
+  query       String
+  clicks      Int
+  impressions Int
+  positionSum Float
+
+  @@unique([siteId, date, query])
+  // Index COUVRANT (préfixe siteId, query, date) : les lectures sur 12 mois groupent par requête sans toucher la table.
+  @@index([siteId, query, date, clicks, impressions, positionSum])
+}
+
+model GscPageDay {
+  id          Int    @id @default(autoincrement())
+  siteId      String
+  site        Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date        String // AAAA-MM-JJ
+  page        String // URL complète
+  clicks      Int
+  impressions Int
+  positionSum Float
+
+  @@unique([siteId, date, page])
+  // Index COUVRANT (préfixe siteId, page, date) : voir GscQueryDay.
+  @@index([siteId, page, date, clicks, impressions, positionSum])
+}
+
+model GscCountryDay {
+  id          Int    @id @default(autoincrement())
+  siteId      String
+  site        Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date        String // AAAA-MM-JJ
+  country     String // code ISO 3 lettres en minuscules
+  clicks      Int
+  impressions Int
+  positionSum Float
+
+  @@unique([siteId, date, country])
+  @@index([siteId, country, date])
+}
+
+// Search Console, AGRÉGATS JOURNALIERS : une ligne par (jour, appareil) + une ligne « tous appareils » (device = 'ALL'),
+// issues d'appels distincts de l'API (dimension date seule, puis date + appareil), donc exacts même pour les requêtes
+// anonymisées. Un graphique sur 12 mois ne lit que ≤ 4 × 365 lignes : réponse bien sous 2 s sans toucher GscRow.
+model GscDay {
+  id          Int    @id @default(autoincrement())
+  siteId      String
+  site        Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date        String // AAAA-MM-JJ
+  device      String @default("ALL") // ALL | DESKTOP | MOBILE | TABLET (jamais NULL : l'unicité fonctionne)
+  clicks      Int
+  impressions Int
+  ctr         Float
+  position    Float
+
+  @@unique([siteId, date, device])
+}
+
+// GA4 : sessions venues de la recherche organique (tous moteurs : Google, Bing, etc.) et conversions (événements clés), par page d'arrivée et par jour.
+model Ga4DailyPage {
+  id          Int    @id @default(autoincrement())
+  siteId      String
+  site        Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date        String // AAAA-MM-JJ
+  landingPage String // chemin de la page d'arrivée (« /tarifs »), tel que renvoyé par GA4
+  sessions    Int
+  conversions Float // GA4 peut renvoyer des valeurs décimales
+
+  @@unique([siteId, date, landingPage])
+  @@index([siteId, landingPage, date])
+}
+
+// Journal des collectes : une ligne par tentative-série (une collecte en échec est relancée 3 fois puis signalée).
+model SeoSyncRun {
+  id          String        @id @default(cuid())
+  siteId      String
+  site        Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  source      SeoSyncSource
+  kind        SeoSyncKind
+  status      SeoSyncStatus @default(RUNNING)
+  attempts    Int           @default(1)
+  rowCount    Int           @default(0)
+  rangeFrom   String? // première date importée (AAAA-MM-JJ)
+  rangeTo     String? // dernière date importée
+  error       String? // message en français, jamais de clé ni de réponse brute
+  startedAt   DateTime      @default(now())
+  heartbeatAt DateTime? // dernier signe de vie de la collecte (mis à jour à chaque jour écrit) : sert au seuil d'abandon
+  finishedAt  DateTime?
+
+  @@index([siteId, source, startedAt])
+  @@index([status])
+}

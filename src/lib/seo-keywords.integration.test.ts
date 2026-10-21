@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGscClient, type GscTransport } from "@/lib/gsc";
 import type { SeoDossier } from "@/lib/seo";
 import { HttpError } from "@/lib/http";
@@ -96,11 +96,55 @@ describe("objectifs d'un site", () => {
     expect(dto.lastCheckAt).toBe(new Date(NOW).toISOString());
   });
 
-  it("un changement de domaine dans Umami est repris, et la position recalculée", async () => {
+  it("un changement de domaine est repris à l'affichage (position recalculée) sans aucune écriture en lecture", async () => {
+    const before = await kw.getKeywords(SITE.id, SITE.domain, true);
+    const spies = (["updateMany", "update", "create", "createMany", "upsert", "delete", "deleteMany"] as const).map((m) => vi.spyOn(db.prisma.seoKeyword, m));
     const dto = await kw.getKeywords(SITE.id, "nouveau.com", true);
-    expect(dto.tracked[0].latest?.ownPosition).toBeNull();
-    expect(await db.prisma.seoKeyword.count({ where: { siteId: SITE.id, siteDomain: "nouveau.com" } })).toBe(10);
-    await kw.getKeywords(SITE.id, SITE.domain, true);
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    expect(dto.tracked[0].latest?.ownPosition).toBeNull(); // recalculée avec le domaine donné
+    expect(dto.tracked.map((t) => t.query)).toEqual(before.tracked.map((t) => t.query)); // même contenu visible
+    // La base n'a pas bougé : le domaine mémorisé reste l'ancien.
+    expect(await db.prisma.seoKeyword.count({ where: { siteId: SITE.id, siteDomain: "nouveau.com" } })).toBe(0);
+    // La mise à jour du domaine mémorisé est une écriture explicite.
+    expect(await kw.syncKeywordDomain(SITE.id, "nouveau.com")).toBe(10);
+    expect(await kw.syncKeywordDomain(SITE.id, "nouveau.com")).toBe(0);
+    expect(await kw.syncKeywordDomain(SITE.id, "")).toBe(0);
+    await kw.syncKeywordDomain(SITE.id, SITE.domain);
+    expect((await kw.getKeywords(SITE.id, SITE.domain, true)).tracked[0].latest?.ownPosition).toBe(before.tracked[0].latest?.ownPosition);
+  });
+
+  describe("sites des anciennes routes : domaine du module SEO d'abord, écritures refusées si archivé", () => {
+    const UMAMI_ID = "umami-legacy";
+    const umami = { fake: true } as never;
+
+    it("sans Site : repli sur Umami, et message clair si Umami n'est pas relié", async () => {
+      await expect(kw.resolveLegacySite("inconnu", { umami: null })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/Umami n'est pas relié/) });
+    });
+
+    it("le Site du module SEO donne le domaine sans appeler Umami", async () => {
+      await db.prisma.site.create({ data: { name: "Legacy", domain: "legacy.com", scopeValue: "legacy.com", umamiWebsiteId: UMAMI_ID } });
+      expect(await kw.resolveLegacySite(UMAMI_ID, { umami })).toEqual({ id: UMAMI_ID, name: "Legacy", domain: "legacy.com" });
+      expect(await kw.resolveLegacySite(UMAMI_ID, { umami: null, write: true })).toMatchObject({ domain: "legacy.com" });
+    });
+
+    it("site archivé : lecture permise, écriture refusée en 400 (vouvoiement), réactivé : de nouveau permise", async () => {
+      await db.prisma.site.update({ where: { umamiWebsiteId: UMAMI_ID }, data: { archivedAt: new Date(NOW) } });
+      await expect(kw.resolveLegacySite(UMAMI_ID, { umami: null })).resolves.toMatchObject({ domain: "legacy.com" });
+      await expect(kw.resolveLegacySite(UMAMI_ID, { write: true, umami: null })).rejects.toMatchObject({ status: 400, message: "Ce site est archivé : réactivez-le pour modifier ses mots-clés." });
+      await expect(kw.resolveLegacySite(UMAMI_ID, { write: true, what: "lancer une analyse", umami: null })).rejects.toMatchObject({ status: 400, message: "Ce site est archivé : réactivez-le pour lancer une analyse." });
+      await expect(kw.assertSiteWritable(UMAMI_ID)).rejects.toMatchObject({ status: 400 });
+      await db.prisma.site.update({ where: { umamiWebsiteId: UMAMI_ID }, data: { archivedAt: null } });
+      await expect(kw.assertSiteWritable(UMAMI_ID)).resolves.toBeUndefined();
+      await expect(kw.assertSiteWritable("sans-site")).resolves.toBeUndefined();
+    });
+
+    it("le relevé hebdomadaire reprend le domaine actuel du Site avant de relever", async () => {
+      const k = await db.prisma.seoKeyword.create({ data: { siteId: UMAMI_ID, siteDomain: "ancien.com", query: "mot legacy", status: "TRACKED" } });
+      const google = fakeSerp();
+      await kw.runDueChecks(google.serp, NOW);
+      expect((await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: k.id } })).siteDomain).toBe("legacy.com");
+    });
   });
 
   it("Serper en panne (crédits) : le tour s'arrête net avec l'explication", async () => {

@@ -6,6 +6,7 @@
  * pages lues, 1res pages Google). Chaque recommandation reçoit un numéro stable dans le fichier (R1, R2…) que les
  * agents citent dans leurs commits et pull requests.
  */
+import { pointsUnit } from "@/components/seo/ui/format";
 import {
   ACTION_LABEL,
   PRIORITY_LABEL,
@@ -136,7 +137,7 @@ function competitionSection(report: SeoReport, d: SeoDossier | null): string {
       "",
       table(
         ["Domaine", "Visibilité", "Évolution", "Mots-clés en 1re page", "Top 3", "Position moyenne", "Meilleure page"],
-        t.competitors.slice(0, 15).map((c) => [c.self ? `**${c.domain}** (le site)` : c.domain, `${pos(c.visibility)} %`, c.change == null ? "—" : `${signed(c.change)} pt`, c.keywords, c.top3, pos(c.avgPosition), c.bestUrl]),
+        t.competitors.slice(0, 15).map((c) => [c.self ? `**${c.domain}** (le site)` : c.domain, `${pos(c.visibility)} %`, c.change == null ? "—" : `${signed(c.change)}${pointsUnit(c.change)}`, c.keywords, c.top3, pos(c.avgPosition), c.bestUrl]),
       ),
     );
   }
@@ -267,7 +268,7 @@ export function seoReportMarkdown(input: { report: SeoReport; dossier: SeoDossie
         [
           ["Clics", num(d.totals.clicks), num(d.previous.clicks), evolution(d.totals.clicks, d.previous.clicks)],
           ["Affichages", num(d.totals.impressions), num(d.previous.impressions), evolution(d.totals.impressions, d.previous.impressions)],
-          ["Taux de clic", pct(d.totals.ctr), pct(d.previous.ctr), d.previous.ctr ? `${signed((d.totals.ctr - d.previous.ctr) * 100)} pt` : "—"],
+          ["Taux de clic", pct(d.totals.ctr), pct(d.previous.ctr), d.previous.ctr ? `${signed((d.totals.ctr - d.previous.ctr) * 100)}${pointsUnit((d.totals.ctr - d.previous.ctr) * 100)}` : "—"],
           ["Position moyenne", pos(d.totals.position), pos(d.previous.position), positionChange(d.totals.position, d.previous.position)],
         ],
       ),

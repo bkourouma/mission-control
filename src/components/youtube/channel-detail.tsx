@@ -4,7 +4,7 @@ import { ArrowLeft, KeyRound, MessageCircleQuestion, RefreshCw } from "lucide-re
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { BarList, Delta, StatTile } from "@/components/sites/parts";
+import { BarList, Delta, StatTile } from "@/components/seo/ui/stat-parts";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";

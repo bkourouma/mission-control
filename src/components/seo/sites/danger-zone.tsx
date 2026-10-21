@@ -1,0 +1,176 @@
+"use client";
+
+import { Archive, ArchiveRestore, Loader2, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { api } from "@/lib/api-client";
+import type { SiteDto } from "@/lib/seo/sites-types";
+import { isDeleteConfirmed } from "./site-form-logic";
+
+type SiteRef = Pick<SiteDto, "id" | "name" | "domain" | "archived">;
+
+/** Archivage : l'historique est conservé, plus aucune mise à jour. Le bouton devient « Désarchiver » si le site est archivé. */
+export function SiteArchiveSection({ site }: { site: SiteRef }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const toggle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api<SiteDto>(`/api/seo/sites/${site.id}/archive`, { method: "POST", body: { archived: !site.archived } });
+      toast.success(site.archived ? "Site désarchivé" : "Site archivé");
+      router.refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-sm font-medium">{site.archived ? "Désarchiver le site" : "Archiver le site"}</p>
+        <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">
+          {site.archived
+            ? "Le site est archivé : son historique est conservé mais plus aucune mise à jour n'a lieu. Désarchivez-le pour relancer les collectes."
+            : "L'historique est conservé, mais plus aucune mise à jour n'a lieu (Search Console, GA4). Vous pourrez le désarchiver à tout moment."}
+        </p>
+        {error && (
+          <p role="alert" className="mt-1 text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+      <Button type="button" variant="outline" className="shrink-0" disabled={busy} onClick={() => void toggle()}>
+        {busy ? <Loader2 className="animate-spin" aria-hidden /> : site.archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
+        {site.archived ? "Désarchiver" : "Archiver"}
+      </Button>
+    </div>
+  );
+}
+
+/** Suppression définitive, derrière une confirmation forte : retaper le domaine du site. */
+export function SiteDeleteSection({ site }: { site: SiteRef }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const confirmed = isDeleteConfirmed(typed, site.domain);
+
+  const onOpenChange = (next: boolean) => {
+    if (busy) return;
+    setOpen(next);
+    if (!next) {
+      setTyped("");
+      setError(null);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirmed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/seo/sites/${site.id}`, { method: "DELETE" });
+      toast.success(`Site ${site.domain} supprimé`);
+      router.push("/seo");
+      router.refresh();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Supprimer le site</p>
+          <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">Cette action supprime définitivement le site et les données de suivi qui lui sont rattachées. Préférez l&apos;archivage si vous voulez garder l&apos;historique.</p>
+        </div>
+        <Button type="button" variant="destructive" className="shrink-0" onClick={() => setOpen(true)}>
+          <Trash2 aria-hidden />
+          Supprimer le site
+        </Button>
+      </div>
+
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Supprimer {site.domain} ?</DialogTitle>
+            <DialogDescription>Cette action est définitive et ne peut pas être annulée.</DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void remove();
+            }}
+          >
+            <div className="space-y-2 text-sm">
+              <p className="font-medium">Seront perdus :</p>
+              <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+                <li>les données Search Console et GA4 importées ;</li>
+                <li>les concurrents du site ;</li>
+                <li>le journal des collectes.</li>
+              </ul>
+              <p className="text-muted-foreground">Ne sont pas supprimés : les positions Serper, les analyses de l&apos;Agent SEO et les visites enregistrées par Umami.</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="suppression-domaine">
+                Pour confirmer, saisissez <span className="font-mono">{site.domain}</span>
+              </Label>
+              <Input
+                id="suppression-domaine"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder={site.domain}
+                spellCheck={false}
+                autoCapitalize="none"
+                autoComplete="off"
+                disabled={busy}
+              />
+            </div>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+                Annuler
+              </Button>
+              <Button type="submit" variant="destructive" disabled={!confirmed || busy}>
+                {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
+                Supprimer définitivement
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** « Zone sensible » : archivage puis suppression, dans un cadre à la teinte destructive. */
+export function DangerZone({ site }: { site: SiteRef }) {
+  return (
+    <div className="divide-y divide-destructive/20 rounded-xl border border-destructive/40 bg-destructive/5">
+      <div className="p-4 md:p-5">
+        <SiteArchiveSection site={site} />
+      </div>
+      <div className="p-4 md:p-5">
+        <SiteDeleteSection site={site} />
+      </div>
+    </div>
+  );
+}

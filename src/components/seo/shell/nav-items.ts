@@ -1,0 +1,75 @@
+/**
+ * Entrées de la navigation du module SEO (logique pure, sans React : testée dans nav-items.test.ts).
+ */
+
+export type NavSection = "global" | "site" | "soon";
+
+export interface NavItem {
+  id: string;
+  label: string;
+  /** Null pour une entrée « Bientôt » : pas de lien. */
+  href: string | null;
+  section: NavSection;
+  disabled: boolean;
+}
+
+/** Préfixe de toutes les pages du module. */
+export const SEO_ROOT = "/seo";
+
+/** Entrées à afficher : hors site (siteId nul) ou dans un site. */
+export function navItems(siteId: string | null): NavItem[] {
+  const projets: NavItem = { id: "projets", label: "Projets", href: SEO_ROOT, section: "global", disabled: false };
+  const dossiers: NavItem = { id: "dossiers", label: "Dossiers", href: `${SEO_ROOT}/dossiers`, section: "global", disabled: false };
+  if (!siteId) {
+    return [projets, dossiers, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
+  }
+  const base = `${SEO_ROOT}/${encodeURIComponent(siteId)}`;
+  const site = (id: string, label: string, suffix: string): NavItem => ({ id, label, href: `${base}${suffix}`, section: "site", disabled: false });
+  const soon = (id: string, label: string): NavItem => ({ id, label, href: null, section: "soon", disabled: true });
+  return [
+    projets,
+    dossiers,
+    site("vue-ensemble", "Vue d'ensemble", ""),
+    site("search-console", "Search Console", "/search-console"),
+    site("trafic", "Trafic organique", "/trafic"),
+    site("positions", "Positions", "/positions"),
+    site("agent", "Agent SEO", "/agent"),
+    site("parametres", "Paramètres", "/parametres"),
+    soon("audit", "Audit"),
+    soon("mots-cles", "Mots-clés"),
+    soon("concurrents", "Concurrents"),
+    soon("rapports", "Rapports"),
+  ];
+}
+
+const normalise = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
+
+/**
+ * Identifiant de l'entrée active pour un chemin, ou null.
+ * - « Projets » et « Nouveau site » : chemin exact ; « Dossiers » : préfixe (« /seo/dossiers » n'active jamais « Projets »).
+ * - « Vue d'ensemble » : chemin exact, ou sous-chemin qu'aucune entrée plus précise ne revendique.
+ * - Les autres : préfixe (le chemin lui-même ou un sous-chemin).
+ */
+export function activeItemId(items: NavItem[], pathname: string): string | null {
+  const path = normalise(pathname);
+  const links = items.filter((i): i is NavItem & { href: string } => i.href !== null);
+  const overview = links.find((i) => i.id === "vue-ensemble");
+  for (const item of links) {
+    if (item.id === "vue-ensemble" || item.id === "projets") continue;
+    if (path === item.href || path.startsWith(`${item.href}/`)) return item.id;
+  }
+  if (overview && (path === overview.href || path.startsWith(`${overview.href}/`))) return overview.id;
+  const exact = links.find((i) => normalise(i.href) === path);
+  return exact ? exact.id : null;
+}
+
+/** Remplace le segment siteId du chemin par un autre site, en gardant le reste ; sans site dans le chemin, renvoie la vue d'ensemble du nouveau site. */
+export function switchSitePath(pathname: string, newSiteId: string): string {
+  const target = encodeURIComponent(newSiteId);
+  const segments = normalise(pathname).split("/"); // ["", "seo", id, ...reste]
+  if (segments[1] === "seo" && segments[2] && segments[2] !== "nouveau") {
+    segments[2] = target;
+    return segments.join("/");
+  }
+  return `${SEO_ROOT}/${target}`;
+}

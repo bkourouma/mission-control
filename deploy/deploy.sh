@@ -65,7 +65,7 @@ done
 if docker compose up -d umami umami-db 2>&1 | tail -n 5 && ./deploy/umami-bootstrap.sh .env; then
   :
 else
-  echo "   ⚠ Umami n'a pas pu être mis en route (voir ci-dessus) : le dashboard est déployé, la page « Sites » restera vide. docker logs umami" >&2
+  echo "   ⚠ Umami n'a pas pu être mis en route (voir ci-dessus) : le dashboard est déployé, l'onglet Trafic organique du module SEO restera vide. docker logs umami" >&2
 fi
 
 docker compose build 2>&1 | tail -n 25

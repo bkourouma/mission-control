@@ -141,6 +141,34 @@ describe("préparation et dépôt d'une analyse", () => {
     await runs.requestStop(run.id);
   });
 
+  it("la période demandée (range) est transmise : le dossier couvre 7 puis 90 jours, avec la période d'avant de même durée", async () => {
+    const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000) + 1;
+    for (const [range, n] of [["7d", 7], ["90d", 90]] as const) {
+      const run = await audits.createAudit(null, { ...SITE, id: `periode-${range}` }, range, fakeWeb().fetchImpl, NOW);
+      const dossier = JSON.parse((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: run.id } })).dossier ?? "") as SeoDossier;
+      expect(days(dossier.period.start, dossier.period.end), range).toBe(n);
+      expect(days(dossier.previousPeriod.start, dossier.previousPeriod.end), range).toBe(n);
+      await runs.requestStop(run.id);
+    }
+  });
+
+  it("Search Console non configuré : prépare une analyse à partir du site et du sitemap", async () => {
+    const web = fakeWeb();
+    const run = await audits.createAudit(null, { ...SITE, id: "sans-gsc" }, "30d", web.fetchImpl, NOW);
+    expect(run.body).toMatch(/^Sans Search Console \(Aucun accès Search Console configuré/);
+    const dossier = JSON.parse((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: run.id } })).dossier ?? "") as SeoDossier;
+    expect(dossier.searchConsole).toEqual({ available: false, reason: "Aucun accès Search Console configuré (GSC_CREDENTIALS absent)" });
+    expect(dossier.site.property).toBe("");
+    expect(dossier.pages.map((p) => p.url)).toEqual([
+      "https://exemple.com/",
+      "https://exemple.com/audit",
+      "https://exemple.com/agence-web",
+    ]);
+    expect(dossier.keywords).toEqual([]);
+    expect(web.seen.every((url) => new URL(url).hostname === "exemple.com")).toBe(true);
+    await runs.requestStop(run.id);
+  });
+
   it("site inconnu de Search Console : analyse sans Search Console, sans jamais lire hors du site ; site sans domaine : refus", async () => {
     const web = fakeWeb();
     const run = await audits.createAudit(fakeGoogle(), { id: "x", name: "X", domain: "inconnu.com" }, "30d", web.fetchImpl, NOW);

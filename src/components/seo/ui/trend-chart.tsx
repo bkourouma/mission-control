@@ -1,0 +1,308 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { TrendSeries } from "@/lib/seo/types";
+import { cn } from "@/lib/utils";
+import { allIntegers, alignPrevious, areaPath, linePath, nearestIndex, niceScale, seriesExtent, tickCountForWidth, tickIndices, type XY } from "./chart-math";
+import { relativeChange } from "./delta";
+import { DeltaBadge } from "./delta-badge";
+import { DASH, formatCount, formatLongDate, formatShortDate } from "./format";
+
+const M = { top: 12, right: 12, bottom: 26, left: 44 };
+import { SEO_CHART_VARS, seoChartColor } from "./palette";
+const MAX_SERIES = 4;
+
+/** Une série prête à tracer : valeurs courantes et précédentes alignées sur l'axe des dates commun. */
+interface Prepared {
+  id: string;
+  label: string;
+  color: string;
+  values: Array<number | null>;
+  previous: Array<number | null> | null;
+  previousDates: Array<string | null>;
+}
+
+/**
+ * Courbes de tendance multi-séries (jusqu'à 4), avec comparaison pointillée à la période précédente,
+ * infobulle (souris, toucher, flèches du clavier), légende cliquable et tableau pour lecteurs d'écran.
+ */
+export function TrendChart({
+  series,
+  formatValue = (v) => formatCount(v),
+  height = 260,
+  showPrevious = true,
+  invertY = false,
+  emptyLabel = "Aucune donnée sur cette période.",
+  dimmed,
+  className,
+}: {
+  series: TrendSeries[];
+  formatValue?: (v: number) => string;
+  height?: number;
+  showPrevious?: boolean;
+  invertY?: boolean;
+  emptyLabel?: string;
+  dimmed?: boolean;
+  className?: string;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(640);
+  const [hoverRaw, setHover] = useState<number | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, Math.floor(entry.contentRect.width))));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Axe des dates commun (union triée) ; chaque série est ramenée dessus, la période précédente l'est par rang.
+  const { dates, prepared } = useMemo(() => {
+    const used = series.slice(0, MAX_SERIES);
+    const dateSet = new Set<string>();
+    for (const s of used) for (const p of s.points) dateSet.add(p.date);
+    const dates = [...dateSet].sort();
+    const prepared: Prepared[] = used.map((s, i) => {
+      const byDate = new Map(s.points.map((p) => [p.date, p.value] as const));
+      const values = dates.map((d) => {
+        const v = byDate.get(d);
+        return typeof v === "number" && Number.isFinite(v) ? v : null;
+      });
+      // Rang = position du point dans la série elle-même, pas dans l'axe commun.
+      const rank = s.points.map((p) => p.date);
+      const prevAligned = s.previous ? alignPrevious(s.previous, rank.length) : null;
+      const previous = prevAligned ? dates.map(() => null as number | null) : null;
+      const previousDates = dates.map(() => null as string | null);
+      if (prevAligned && previous)
+        rank.forEach((d, r) => {
+          const idx = dates.indexOf(d);
+          const pv = prevAligned[r];
+          if (idx >= 0 && pv && Number.isFinite(pv.value)) {
+            previous[idx] = pv.value;
+            previousDates[idx] = pv.date;
+          }
+        });
+      return { id: s.id, label: s.label, color: s.color ?? seoChartColor(i), values, previous, previousDates };
+    });
+    return { dates, prepared };
+  }, [series]);
+
+  const n = dates.length;
+  const hover = hoverRaw !== null && hoverRaw < n ? hoverRaw : null;
+  const visible = prepared.filter((s) => !hidden.has(s.id));
+  const withPrevious = showPrevious !== false;
+
+  const innerW = width - M.left - M.right;
+  const innerH = height - M.top - M.bottom;
+  const ext = seriesExtent(visible.flatMap((s) => (withPrevious && s.previous ? [s.values, s.previous] : [s.values])));
+  const hasData = ext !== null;
+  // Comptes (valeurs entières) et petit maximum : graduations entières (0, 1, 2, 3), jamais 0,5 ni 1,5.
+  const integerAxis = !invertY && (ext?.max ?? 1) < 4 && allIntegers(visible.flatMap((s) => (withPrevious && s.previous ? [...s.values, ...s.previous] : s.values)));
+  const scale = niceScale(ext?.min ?? 0, ext?.max ?? 1, 4, { includeZero: !invertY, integer: integerAxis });
+  const xAt = (i: number) => M.left + (n < 2 ? innerW / 2 : (i * innerW) / (n - 1));
+  const yAt = (v: number) => {
+    const t = (v - scale.min) / (scale.max - scale.min || 1);
+    return M.top + (invertY ? t : 1 - t) * innerH;
+  };
+  const toXY = (vals: Array<number | null>): XY[] => vals.map((v, i) => ({ x: xAt(i), y: v === null ? null : yAt(v) }));
+  const baseY = M.top + innerH;
+
+  const labelAt = tickIndices(n, tickCountForWidth(innerW));
+
+  const move = (e: PointerEvent<SVGSVGElement>) => {
+    if (n === 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setHover(nearestIndex(e.clientX - rect.left - M.left, innerW, n));
+  };
+  const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (n === 0) return;
+    if (e.key === "Escape") return setHover(null);
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "Home" ? -Infinity : e.key === "End" ? Infinity : 0;
+    if (!step) return;
+    e.preventDefault();
+    setHover((h) => Math.min(n - 1, Math.max(0, Number.isFinite(step) ? (h ?? n - 1) + step : step < 0 ? 0 : n - 1)));
+  };
+
+  const toggle = (id: string) =>
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else if (prepared.length - next.size > 1) next.add(id); // on garde toujours au moins une courbe affichée
+      return next;
+    });
+
+  const tipX = hover === null ? 0 : xAt(hover);
+  const tipW = Math.min(224, width - 8);
+  const tipLeft = Math.min(width - tipW - 4, Math.max(4, tipX > width / 2 ? tipX - 12 - tipW : tipX + 12));
+  const noData = n === 0 || !hasData;
+
+  return (
+    <div className={cn(SEO_CHART_VARS, "transition-opacity", dimmed && "opacity-60", className)}>
+      {prepared.length > 0 && (
+        <ul className="mb-2 flex flex-wrap gap-x-1 gap-y-1 text-xs" aria-label="Légende (cliquer pour masquer ou afficher une courbe)">
+          {prepared.map((s) => {
+            const off = hidden.has(s.id);
+            return (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  aria-pressed={!off}
+                  onClick={() => toggle(s.id)}
+                  className={cn(
+                    "flex min-h-8 items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                    off && "opacity-50",
+                  )}
+                >
+                  <span className="h-0.5 w-4 rounded-full" style={{ background: off ? "var(--muted-foreground)" : s.color }} aria-hidden />
+                  <span className={cn(off && "line-through")}>{s.label}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <div ref={wrapRef} className="relative">
+        <svg
+          width={width}
+          height={height}
+          role="img"
+          tabIndex={noData ? -1 : 0}
+          aria-label={`${prepared.map((s) => s.label).join(", ") || "Tendance"} par jour. Flèches gauche et droite pour parcourir les valeurs, Début et Fin pour aller aux extrémités.`}
+          className="block max-w-full touch-pan-y rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          onPointerMove={move}
+          onPointerDown={move}
+          onPointerLeave={() => setHover(null)}
+          onFocus={() => setHover((h) => h ?? (n > 0 ? n - 1 : null))}
+          onBlur={() => setHover(null)}
+          onKeyDown={onKey}
+        >
+          {/* Quadrillage discret et axe Y à valeurs rondes */}
+          {(noData ? [] : scale.ticks).map((t) => (
+            <g key={t}>
+              <line x1={M.left} x2={width - M.right} y1={yAt(t)} y2={yAt(t)} stroke="var(--border)" strokeWidth={1} />
+              <text x={M.left - 8} y={yAt(t)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
+                {formatValue(t)}
+              </text>
+            </g>
+          ))}
+          {labelAt.map((i, k) => (
+            <text
+              key={i}
+              x={xAt(i)}
+              y={height - 8}
+              textAnchor={k === 0 ? "start" : k === labelAt.length - 1 ? "end" : "middle"}
+              className="fill-muted-foreground text-[11px]"
+            >
+              {formatShortDate(dates[i])}
+            </text>
+          ))}
+
+          {!noData && withPrevious &&
+            visible.map(
+              (s) =>
+                s.previous && (
+                  <path key={`${s.id}-prev`} d={linePath(toXY(s.previous))} fill="none" stroke={s.color} strokeOpacity={0.45} strokeWidth={1.5} strokeDasharray="4 4" strokeLinecap="round" strokeLinejoin="round" />
+                ),
+            )}
+          {!noData && visible.length === 1 && n > 1 && <path d={areaPath(toXY(visible[0].values), baseY)} fill={visible[0].color} opacity={0.08} />}
+          {!noData &&
+            visible.map((s) => <path key={s.id} d={linePath(toXY(s.values))} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />)}
+
+          {hover !== null && !noData && (
+            <g pointerEvents="none">
+              <line x1={tipX} x2={tipX} y1={M.top} y2={baseY} stroke="var(--muted-foreground)" strokeWidth={1} opacity={0.5} />
+              {visible.map((s) => {
+                const v = s.values[hover];
+                return v === null ? null : <circle key={s.id} cx={tipX} cy={yAt(v)} r={4} fill={s.color} stroke="var(--card)" strokeWidth={2} />;
+              })}
+            </g>
+          )}
+        </svg>
+
+        {hover !== null && !noData && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute z-10 rounded-lg border border-border bg-popover px-3 py-2 text-xs shadow-lg"
+            style={{ top: M.top, width: tipW, left: tipLeft }}
+          >
+            <p className="mb-1.5 text-muted-foreground first-letter:uppercase">{formatLongDate(dates[hover])}</p>
+            <ul className="space-y-1.5">
+              {visible.map((s) => {
+                const v = s.values[hover];
+                const pv = s.previous ? s.previous[hover] : null;
+                const showCompare = withPrevious && pv !== null;
+                return (
+                  <li key={s.id}>
+                    <p className="flex items-center gap-2">
+                      <span className="h-0.5 w-3 shrink-0 rounded-full" style={{ background: s.color }} aria-hidden />
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">{s.label}</span>
+                      <span className="font-semibold tabular-nums text-foreground">{v === null ? DASH : formatValue(v)}</span>
+                    </p>
+                    {showCompare && (
+                      <p className="mt-0.5 flex items-center gap-2 pl-5 text-muted-foreground">
+                        <span className="min-w-0 flex-1 truncate">
+                          {s.previousDates[hover] ? formatShortDate(s.previousDates[hover] as string) : "Période préc."}
+                          {" : "}
+                          <span className="tabular-nums">{formatValue(pv)}</span>
+                        </span>
+                        <DeltaBadge change={v === null ? null : relativeChange(v, pv)} invert={invertY} className="px-1 py-0" />
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {noData && <p className="pointer-events-none absolute inset-x-0 top-1/3 px-4 text-center text-sm text-muted-foreground">{emptyLabel}</p>}
+      </div>
+
+      {/* Les mêmes chiffres, en tableau, pour les lecteurs d'écran (le survol n'est jamais la seule voie d'accès aux valeurs). */}
+      {!noData && (
+        <div className="sr-only">
+          <table>
+            <caption>{prepared.map((s) => s.label).join(", ")} par jour</caption>
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                {prepared.map((s) => (
+                  <th key={s.id} scope="col">
+                    {s.label}
+                  </th>
+                ))}
+                {withPrevious &&
+                  prepared
+                    .filter((s) => s.previous)
+                    .map((s) => (
+                      <th key={`${s.id}-p`} scope="col">
+                        {s.label} (période précédente)
+                      </th>
+                    ))}
+              </tr>
+            </thead>
+            <tbody>
+              {dates.map((d, i) => (
+                <tr key={d}>
+                  <th scope="row">{formatLongDate(d)}</th>
+                  {prepared.map((s) => (
+                    <td key={s.id}>{s.values[i] === null ? DASH : formatValue(s.values[i] as number)}</td>
+                  ))}
+                  {withPrevious &&
+                    prepared
+                      .filter((s) => s.previous)
+                      .map((s) => (
+                        <td key={`${s.id}-p`}>{s.previous?.[i] == null ? DASH : formatValue(s.previous[i] as number)}</td>
+                      ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

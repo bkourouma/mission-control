@@ -23,7 +23,7 @@ describe("clé du compte de service", () => {
     expect(parseCredentials(undefined)).toBeNull();
     expect(parseCredentials("   ")).toBeNull();
     for (const bad of ["{pas du json", "bm9uLWpzb24=", JSON.stringify({ client_email: SA })]) {
-      expect(() => parseCredentials(bad)).toThrowError(/GSC_CREDENTIALS est illisible/);
+      expect(() => parseCredentials(bad)).toThrowError(/GSC_CREDENTIALS est illisible : collez la clé JSON/);
     }
     try {
       parseCredentials('{"private_key": "SECRET-DO-NOT-LEAK"');
@@ -44,13 +44,13 @@ describe("messages d'erreur de Google", () => {
   it("accès refusé à la propriété → donne l'adresse à ajouter", () => {
     const msg = explainGoogleError(http(403, { errors: [{ reason: "forbidden" }], message: "User does not have sufficient permission" }), SA);
     expect(msg).toContain(SA);
-    expect(msg).toMatch(/Utilisateurs et autorisations/);
+    expect(msg).toMatch(/Utilisateurs et autorisations, ajoutez /);
   });
 
   it("clé refusée, quota, réseau", () => {
-    expect(explainGoogleError({ message: "invalid_grant: Invalid JWT Signature." }, SA)).toMatch(/clé du compte de service/);
+    expect(explainGoogleError({ message: "invalid_grant: Invalid JWT Signature." }, SA)).toMatch(/clé du compte de service.*Créez.*mettez-la/);
     expect(explainGoogleError(http(401), SA)).toMatch(/clé du compte de service/);
-    expect(explainGoogleError(http(429, { errors: [{ reason: "rateLimitExceeded" }] }), SA)).toMatch(/limite le nombre/);
+    expect(explainGoogleError(http(429, { errors: [{ reason: "rateLimitExceeded" }] }), SA)).toMatch(/limite le nombre.*réessayez dans une minute/);
     expect(explainGoogleError({ code: "ENOTFOUND", message: "getaddrinfo ENOTFOUND www.googleapis.com" }, SA)).toMatch(/injoignable/);
     expect(explainGoogleError(http(500), SA)).toBe("Google a répondu une erreur (HTTP 500).");
   });

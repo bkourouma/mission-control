@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Bell, Bot, FolderKanban, Globe, Inbox, LayoutDashboard, Radar, Users, MonitorPlay } from "lucide-react";
+import { AlertTriangle, Bell, Bot, FolderKanban, Inbox, LayoutDashboard, Radar, SearchCheck, Users, MonitorPlay } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -15,7 +15,7 @@ const NAV = [
   { href: "/inbox", label: "Boîte globale", short: "Boîte", icon: Inbox },
   { href: "/projects", label: "Projets", short: "Projets", icon: FolderKanban },
   { href: "/sessions", label: "Sessions Claude", short: "Claude", icon: Bot },
-  { href: "/sites", label: "Sites", short: "Sites", icon: Globe },
+  { href: "/seo", label: "SEO", short: "SEO", icon: SearchCheck },
   { href: "/youtube", label: "YouTube", short: "YouTube", icon: MonitorPlay },
   { href: "/alerts", label: "Alertes", short: "Alertes", icon: Bell },
   { href: "/accounts", label: "Comptes", short: "Comptes", icon: Users },

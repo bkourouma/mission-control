@@ -15,6 +15,7 @@ import type {
   CompetitorsContext,
   DiscoveryReport,
   DomainMetrics,
+  SerpFeatureRow,
   VariationsReport,
   VisibilitySeries,
 } from "./competitors-types";
@@ -32,8 +33,9 @@ import {
   variationDepth,
 } from "./competitors-rank";
 import type { CheckInput } from "./competitors-rank";
-import { MAX_TRACKED_COMPETITORS, RANK_DEVICES, parseRankResults, parseSerpFeatures } from "./rank-types";
-import type { IsoDay, RankDevice, SerpFeature, VariationWindow } from "./rank-types";
+import { competitorsHoldingFeature, occupiedFeatureTotal } from "./rank-feature-holders";
+import { MAX_TRACKED_COMPETITORS, RANK_DEVICES, parseFeatureHolders, parseRankResults, parseSerpFeatures } from "./rank-types";
+import type { FeatureHolders, IsoDay, RankDevice, SerpFeature, VariationWindow } from "./rank-types";
 
 // ─────────────────────────────────────────────────────────────
 // Préparation commune
@@ -120,6 +122,8 @@ class VolumeCache {
 interface WeekCheck extends CheckInput {
   features: SerpFeature[];
   ownFeatures: SerpFeature[];
+  /** Occupants des éléments ("{}" pour un relevé d'avant leur enregistrement : voir rank-feature-holders.ts). */
+  featureHolders: FeatureHolders;
 }
 
 /**
@@ -139,6 +143,7 @@ async function loadWeek(site: SiteScope, device: RankDevice, week: IsoDay, volum
       results: true,
       features: withFeatures,
       ownFeatures: withFeatures,
+      featureHolders: withFeatures,
       keyword: { select: { query: true } },
     },
   });
@@ -160,6 +165,7 @@ async function loadWeek(site: SiteScope, device: RankDevice, week: IsoDay, volum
     results: parseRankResults(row.results),
     features: withFeatures ? parseSerpFeatures(row.features) : [],
     ownFeatures: withFeatures ? parseSerpFeatures(row.ownFeatures) : [],
+    featureHolders: withFeatures ? parseFeatureHolders(row.featureHolders) : {},
   }));
 }
 
@@ -255,7 +261,9 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     isSite: t.isSite,
     current: latestWeek ? (metricsByWeek.get(latestWeek)?.get(t.domain) ?? null) : null,
     previous: previousWeek ? (metricsByWeek.get(previousWeek)?.get(t.domain) ?? null) : null,
-    occupiedFeatures: t.isSite ? occupiedFeatureCount(latestChecks) : null,
+    // Site : ownFeatures (cohérent avec featureHolders). Concurrent : lu dans featureHolders ; null si aucun relevé de la semaine
+    // n'a enregistré les occupants (relevés anciens : donnée absente, pas zéro).
+    occupiedFeatures: t.isSite ? occupiedFeatureCount(latestChecks) : occupiedFeatureTotal(latestChecks, t.domain),
   }));
   const series: VisibilitySeries[] = targets.map((t) => ({
     domain: t.domain,
@@ -273,7 +281,9 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     keywordsWithVolume: latestWeights.keywordsWithVolume,
     rows,
     series,
-    serpFeatures: serpFeatureStats(latestChecks),
+    serpFeatures: serpFeatureStats(latestChecks).map(
+      (stat): SerpFeatureRow => ({ ...stat, competitors: competitorsHoldingFeature(latestChecks, stat.feature, site.competitors.map((c) => c.domain)) }),
+    ),
   };
 }
 

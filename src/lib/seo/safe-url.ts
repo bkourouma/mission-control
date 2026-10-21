@@ -1,5 +1,5 @@
 /**
- * Liens externes issus de sources non maîtrisées (résultats Serper, rapports de l'Agent SEO) : seules les adresses
+ * Liens externes issus de sources non maîtrisées (résultats DataForSEO, rapports de l'Agent SEO) : seules les adresses
  * http(s) sont des liens. `javascript:`, `data:`, `file:` et les adresses relatives ou illisibles sont refusés.
  * PUR : utilisable côté navigateur comme côté serveur.
  */

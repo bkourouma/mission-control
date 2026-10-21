@@ -5,6 +5,7 @@ import { formatCount, formatPercent, formatPosition, formatSignedNumber, pointsU
 import { KpiCard } from "@/components/seo/ui/kpi-card";
 import type { KeywordMove, LandscapeView } from "@/lib/seo/rank-metrics-types";
 import { cn } from "@/lib/utils";
+import { ShareOfVoiceInvite } from "./share-of-voice-invite";
 import {
   distributionRows,
   impactText,
@@ -19,6 +20,7 @@ import {
   onlyLosses,
   placesUnit,
   previousCurve,
+  shareOfVoiceHelp,
   signedWithUnit,
   variationLabel,
   variationNotice,
@@ -55,7 +57,7 @@ function Kpis({ view }: { view: LandscapeView }) {
   const p = view.averagePosition;
   const s = view.shareOfVoice;
   const vAbs = kpiAbsolute(v);
-  const sAbs = kpiAbsolute(s);
+  const sAbs = s ? kpiAbsolute(s) : undefined;
   const pAbs = kpiAbsolute(p);
   return (
     <section aria-label="Indicateurs clés" className="space-y-2">
@@ -92,17 +94,22 @@ function Kpis({ view }: { view: LandscapeView }) {
           sparkline={p.sparkline}
           previousSparkline={previousCurve(p)}
         />
-        <KpiCard
-          label="Part de voix"
-          value={s.value === null ? "—" : formatPercent(s.value / 100)}
-          help="Clics de votre site rapportés aux clics de toute la page de résultats, en tenant compte du volume de chaque mot-clé. Elle monte quand vous gagnez des places sur des mots-clés très recherchés."
-          change={kpiRelative(s)}
-          deltaMode="absolute"
-          deltaAbsolute={sAbs}
-          deltaUnit={pointsUnit(sAbs)}
-          sparkline={s.sparkline}
-          previousSparkline={previousCurve(s)}
-        />
+        {s ? (
+          <KpiCard
+            label="Part de voix"
+            value={s.value === null ? "—" : formatPercent(s.value / 100)}
+            help={shareOfVoiceHelp(view.shareOfVoiceCompetitors)}
+            hint="Estimation, vous et vos concurrents suivis"
+            change={kpiRelative(s)}
+            deltaMode="absolute"
+            deltaAbsolute={sAbs}
+            deltaUnit={pointsUnit(sAbs)}
+            sparkline={s.sparkline}
+            previousSparkline={previousCurve(s)}
+          />
+        ) : (
+          <ShareOfVoiceInvite siteId={view.siteId} />
+        )}
       </div>
       <p className="text-xs text-muted-foreground">
         Chiffres de la {weekLabel(view.week)} · {formatCount(view.checkedKeywords)} mot{view.checkedKeywords > 1 ? "s" : ""}-clé{view.checkedKeywords > 1 ? "s" : ""} relevé

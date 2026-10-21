@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { VariationRow, VisibilitySeries } from "@/lib/seo/competitors-types";
-import { diff, filterVariations, formatPointsChange, formatRankChange, formatVisibility, topCompetitorDomains, toTrendSeries } from "./format";
+import { competitorsSentence, diff, filterVariations, formatPointsChange, formatRankChange, formatVisibility, topCompetitorDomains, toTrendSeries } from "./format";
 
 const series = (domain: string, isSite: boolean, values: Array<number | null>): VisibilitySeries => ({
   domain,
   isSite,
   points: values.map((value, i) => ({ week: `2026-09-${String(7 + i * 7).padStart(2, "0")}`, value })),
+});
+
+describe("competitorsSentence", () => {
+  it("occupants connus ou non", () => {
+    expect(competitorsSentence(null, 3)).toBe("occupants des concurrents : n/d");
+    expect(competitorsSentence(0, 3)).toBe("aucun concurrent suivi ne l'occupe");
+    expect(competitorsSentence(1, 3)).toBe("occupé par 1 concurrent sur 3");
+    expect(competitorsSentence(2, 3)).toBe("occupé par 2 concurrents sur 3");
+  });
 });
 
 describe("formats", () => {

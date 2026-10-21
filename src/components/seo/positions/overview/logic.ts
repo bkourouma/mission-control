@@ -23,7 +23,7 @@ export const INDICATOR_DEFS: Record<OverviewIndicator, IndicatorDef> = {
   visibility: { label: "Visibilité (%)", hint: "Part des clics possibles que capte votre site (1er partout ≈ 30 %), selon le volume de chaque mot-clé.", unit: "percent", invertY: false, pick: (w) => w.visibilityPct },
   traffic: { label: "Trafic estimé", hint: "Visites mensuelles estimées d'après le volume et la position.", unit: "count", invertY: false, pick: (w) => w.estimatedTraffic },
   position: { label: "Position moyenne", hint: "Plus petit = mieux classé ; un mot-clé non classé compte pour 100.", unit: "position", invertY: true, pick: (w) => w.averagePosition },
-  shareOfVoice: { label: "Part de voix (%)", hint: "Clics de votre site rapportés aux clics de toute la page de résultats.", unit: "percent", invertY: false, pick: (w) => w.shareOfVoicePct },
+  shareOfVoice: { label: "Part de voix (%)", hint: "Part des clics estimés que capte votre site parmi vous et vos concurrents suivis, sur les mots-clés suivis (volume × taux de clic de la position). C'est une estimation.", unit: "percent", invertY: false, pick: (w) => w.shareOfVoicePct },
   top3: { label: "Mots-clés en top 3", hint: "Nombre de mots-clés classés de 1 à 3.", unit: "count", invertY: false, pick: (w) => w.top3 },
   top10: { label: "Mots-clés en top 10", hint: "Nombre de mots-clés sur la première page.", unit: "count", invertY: false, pick: (w) => w.top10 },
   ranked: { label: "Mots-clés classés", hint: "Nombre de mots-clés présents dans les 100 premiers résultats.", unit: "count", invertY: false, pick: (w) => w.ranked },
@@ -31,6 +31,16 @@ export const INDICATOR_DEFS: Record<OverviewIndicator, IndicatorDef> = {
 
 /** Trois emplacements de courbe, valeurs par défaut. */
 export const DEFAULT_INDICATORS: [OverviewIndicator, OverviewIndicator, OverviewIndicator] = ["visibility", "traffic", "position"];
+
+/** Indicateurs proposés dans la liste de choix : sans concurrent suivi, la « Part de voix » n'a pas de sens et est masquée. */
+export function availableIndicators(all: readonly OverviewIndicator[], shareOfVoiceAvailable: boolean): OverviewIndicator[] {
+  return all.filter((id) => shareOfVoiceAvailable || id !== "shareOfVoice");
+}
+
+/** Indicateur effectivement tracé : la « Part de voix » devient la visibilité quand elle est masquée. */
+export function effectiveIndicator(indicator: OverviewIndicator, shareOfVoiceAvailable: boolean): OverviewIndicator {
+  return indicator === "shareOfVoice" && !shareOfVoiceAvailable ? "visibility" : indicator;
+}
 
 /** Valeur d'un indicateur, lisible (« 12,5 % », « 1 234 », « 7,4 »). */
 export function formatIndicator(indicator: OverviewIndicator, value: number | null | undefined): string {

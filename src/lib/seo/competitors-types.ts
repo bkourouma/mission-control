@@ -11,8 +11,8 @@ import type { IsoDay, KeywordGapCategory, KeywordIntent, PositionBucketId, RankD
 // Constantes
 // ─────────────────────────────────────────────────────────────
 
-/** Écart de mots-clés : 5 domaines au plus, le site compris (site + 4 concurrents) — spec F12. */
-export const MAX_GAP_DOMAINS = 5;
+/** Écart de mots-clés : 6 domaines au plus, le site compris (site + 5 concurrents) — décision de l'utilisateur (spec F12 : 5). */
+export const MAX_GAP_DOMAINS = 6;
 /** Nombre de mots-clés demandés à Labs pour l'écart (le coût dépend de ce nombre) ; défaut 500. */
 export const GAP_LIMITS = [200, 500, 1000] as const;
 export const DEFAULT_GAP_LIMIT = 500;
@@ -89,8 +89,9 @@ export interface ComparisonRow {
   current: DomainMetrics | null;
   previous: DomainMetrics | null;
   /**
-   * Nombre de (mot-clé × élément de la page de résultats) occupés par le domaine. Connu pour le site seulement
-   * (`SeoRankCheck.ownFeatures`) ; null pour un concurrent : le relevé ne garde pas qui occupe les éléments.
+   * Nombre de (mot-clé × élément de la page de résultats) occupés par le domaine. Pour le site : `SeoRankCheck.ownFeatures` ;
+   * pour un concurrent : `SeoRankCheck.featureHolders`. null = inconnu (aucun relevé de la semaine n'a enregistré les occupants,
+   * c'est-à-dire des relevés d'avant leur enregistrement) : à afficher « n/d », jamais 0.
    */
   occupiedFeatures: number | null;
 }
@@ -114,6 +115,12 @@ export interface SerpFeatureStat {
   owned: number;
 }
 
+/** Un élément de la page de résultats avec, quand c'est connu, le nombre de concurrents suivis qui l'occupent. */
+export interface SerpFeatureRow extends SerpFeatureStat {
+  /** Concurrents suivis occupant l'élément sur au moins un mot-clé de la semaine ; null = occupants non enregistrés (relevés anciens). */
+  competitors: number | null;
+}
+
 export interface ComparisonReport {
   device: RankDevice;
   /** Semaines (lundis) affichées par la courbe, ordre croissant. */
@@ -129,7 +136,7 @@ export interface ComparisonReport {
   rows: ComparisonRow[];
   series: VisibilitySeries[];
   /** Éléments de la page de résultats vus sur la dernière semaine, pour le site. */
-  serpFeatures: SerpFeatureStat[];
+  serpFeatures: SerpFeatureRow[];
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -352,7 +359,7 @@ export interface GapData {
 
 export type GapEnvelope = LabsEnvelope<GapData>;
 
-/** Corps de POST et paramètres de GET de la route de l'écart (`concurrents` = domaines des concurrents, 1 à 4). */
+/** Corps de POST et paramètres de GET de la route de l'écart (`concurrents` = domaines des concurrents, 1 à `MAX_GAP_DOMAINS - 1`). */
 export interface GapRequest {
   concurrents: string[];
   limite: number;

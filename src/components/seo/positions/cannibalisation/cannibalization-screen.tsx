@@ -27,7 +27,7 @@ export function CannibalizationScreen({ view }: { view: CannibalizationView }) {
             <h2 className="text-xs text-muted-foreground">Score de santé</h2>
             <InfoTip
               label="Score de santé"
-              text="Pourcentage de vos mots-clés classés pour lesquels une seule page de votre site apparaît dans Google. 100 % : aucune cannibalisation. Plus le score baisse, plus vos pages se font concurrence."
+              text="Pourcentage de vos mots-clés classés sur la période pour lesquels une seule page de votre site a été classée dans Google. Un mot-clé est cannibalisé quand plusieurs pages différentes de votre site ont été classées tour à tour sur la période. 100 % : aucune cannibalisation."
             />
           </div>
           <p className={cn("text-5xl font-semibold tracking-tight tabular-nums", LEVEL_TEXT[level])}>{healthText(view.healthPct)}</p>

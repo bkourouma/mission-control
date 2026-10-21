@@ -138,3 +138,19 @@ export function onlyLosses(moves: KeywordMove[]): KeywordMove[] {
 export function volumeText(volume: number | null): string {
   return volume === null ? "—" : formatCount(volume);
 }
+
+// ── Part de voix ─────────────────────────────────────────────
+
+/** Invitation affichée à la place de l'indicateur « Part de voix » quand aucun concurrent n'est suivi. */
+export const SHARE_OF_VOICE_INVITE = "Ajoutez des concurrents pour mesurer votre part de voix";
+
+/** Page des paramètres du site, sur la section des concurrents. */
+export function competitorsSettingsHref(siteId: string): string {
+  return `/seo/${encodeURIComponent(siteId)}/parametres#concurrents`;
+}
+
+/** Aide de l'indicateur « Part de voix » : définition honnête (estimation) avec le nombre de concurrents suivis. */
+export function shareOfVoiceHelp(competitors: number): string {
+  const rivals = competitors > 1 ? `vos ${competitors} concurrents suivis` : "votre concurrent suivi";
+  return `Part des clics estimés que capte votre site parmi vous et ${rivals}, sur les mots-clés suivis (volume de recherche × taux de clic de la position). C'est une estimation, pas une mesure : elle monte quand vous gagnez des places ou que vos concurrents en perdent. Elle reste « — » tant que les concurrents n'ont pas été relevés sur la période.`;
+}

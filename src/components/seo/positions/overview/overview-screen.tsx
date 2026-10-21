@@ -1,17 +1,22 @@
 "use client";
 
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import type { KeywordAdminView } from "@/lib/seo/rank-keyword-admin";
 import type { OverviewView, RankContext } from "@/lib/seo/rank-metrics-types";
 import { KeywordsTable } from "./keywords-table";
 import { ManagePanel } from "./manage-panel";
+import { OrphansPanel } from "./orphans-panel";
 import { OverviewCharts } from "./overview-charts";
 import { ProposalsPanel } from "./proposals-panel";
+import { RetiredPanel } from "./retired-panel";
 
 /**
  * Corps de l'écran « Vue d'ensemble » (sous les bandeaux, la barre de réglages et l'éventuel écran vide) :
- * courbes, propositions de l'Agent SEO, tableau des mots-clés et gestion. Site archivé : tout est en lecture seule.
+ * courbes, propositions de l'Agent SEO, tableau des mots-clés, mots-clés retirés, gestion et mots-clés hérités.
+ * `admin` vient de `loadKeywordAdmin` (retirés / propositions refusées / orphelins).
+ * Site archivé : tout est en lecture seule.
  */
-export function OverviewScreen({ context, view }: { context: RankContext; view: OverviewView }) {
+export function OverviewScreen({ context, view, admin }: { context: RankContext; view: OverviewView; admin: KeywordAdminView }) {
   const readOnly = context.site.archived;
   const noKeywords = context.empty === "no-keywords";
   const showCharts = context.empty === null;
@@ -19,10 +24,15 @@ export function OverviewScreen({ context, view }: { context: RankContext; view: 
 
   return (
     <div className="min-w-0 space-y-6">
-      {showCharts ? <OverviewCharts series={view.series} previousSeries={view.previousSeries} compare={context.settings.period.compare && view.previousSeries.length > 0} /> : null}
+      {showCharts ? <OverviewCharts
+          series={view.series}
+          previousSeries={view.previousSeries}
+          compare={context.settings.period.compare && view.previousSeries.length > 0}
+          shareOfVoice={{ ...view.shareOfVoice, siteId: context.site.id }}
+        /> : null}
 
-      {!readOnly || view.proposals.length > 0 || view.rejected.length > 0 ? (
-        <ProposalsPanel siteId={context.site.id} proposals={view.proposals} rejected={view.rejected} tracked={context.trackedKeywords} readOnly={readOnly} />
+      {!readOnly || view.proposals.length > 0 || admin.refusedProposals.length > 0 ? (
+        <ProposalsPanel siteId={context.site.id} proposals={view.proposals} rejected={admin.refusedProposals} tracked={context.trackedKeywords} readOnly={readOnly} />
       ) : null}
 
       {showTable ? (
@@ -38,6 +48,10 @@ export function OverviewScreen({ context, view }: { context: RankContext; view: 
           />
         </section>
       ) : null}
+
+      <RetiredPanel siteId={context.site.id} retired={admin.retired} tracked={context.trackedKeywords} readOnly={readOnly} />
+
+      {!readOnly ? <OrphansPanel siteId={context.site.id} orphans={admin.orphans} /> : null}
 
       {!readOnly ? <ManagePanel siteId={context.site.id} tracked={context.trackedKeywords} knownQueries={view.rows.map((r) => r.query)} defaultOpen={noKeywords} /> : null}
     </div>

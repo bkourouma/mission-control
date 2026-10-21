@@ -1,6 +1,7 @@
 /** Logique pure de l'écran Éléments SERP (statuts, barres, libellés) — testée dans logic.test.ts. */
 import { barPercent } from "@/components/seo/rank/logic";
-import type { SerpFeatureKeyword, SerpFeatureRow, SerpFeaturesView } from "@/lib/seo/rank-metrics-types";
+import { hostMatchesDomain } from "@/lib/dataforseo/domain";
+import type { SerpFeatureKeyword, SerpFeatureRow, SerpFeaturesView, SerpMatrixRow } from "@/lib/seo/rank-metrics-types";
 import type { SerpFeature } from "@/lib/seo/rank-types";
 
 /** Statut d'un élément pour un mot-clé : occupé par votre site, présent mais occupé par un autre site, absent. */
@@ -12,8 +13,22 @@ export const FEATURE_CELL_LABELS: Record<FeatureCellState, string> = {
   none: "—",
 };
 
-/** Avertissement honnête : la base ne conserve pas quel site occupe un élément. */
-export const OWNER_UNKNOWN_NOTICE = "Le nom du site qui occupe l'élément n'est pas conservé : « occupé par un autre site » signifie seulement que ce n'est pas le vôtre.";
+/**
+ * Avertissement honnête, affiché seulement si au moins un relevé affiché n'a pas ses occupants (voir `view.holdersMissing`) :
+ * les relevés d'avant l'enregistrement des occupants ne disent pas qui occupe l'élément.
+ */
+export const OWNER_UNKNOWN_NOTICE =
+  "Pour les relevés antérieurs à l'enregistrement des occupants, le nom du site qui occupe l'élément n'est pas conservé : « occupé par un autre site » signifie seulement que ce n'est pas le vôtre.";
+
+/** Faut-il afficher l'avertissement ci-dessus ? */
+export function showOwnerNotice(view: Pick<SerpFeaturesView, "holdersMissing">): boolean {
+  return view.holdersMissing;
+}
+
+/** Libellé d'un occupant non identifié par le fournisseur (relevé récent). */
+export const HOLDER_UNIDENTIFIED_LABEL = "occupant non identifié";
+/** Libellé quand l'occupant n'a jamais été enregistré (relevé ancien). */
+export const HOLDER_UNKNOWN_LABEL = "occupé par un autre site";
 
 export function featureCellState(features: readonly SerpFeature[], ownFeatures: readonly SerpFeature[], feature: SerpFeature): FeatureCellState {
   if (ownFeatures.includes(feature)) return "owned";
@@ -78,4 +93,28 @@ export function orderFeatures(rows: SerpFeatureRow[]): SerpFeatureRow[] {
 /** Aucun élément présent sur aucun mot-clé relevé. */
 export function noFeaturesAtAll(view: Pick<SerpFeaturesView, "features">): boolean {
   return view.features.every((f) => f.present === 0);
+}
+
+/** Ce domaine est-il un concurrent suivi (ou un de ses sous-domaines) ? */
+export function isTrackedCompetitor(domain: string, competitorDomains: readonly string[]): boolean {
+  return competitorDomains.some((c) => hostMatchesDomain(domain, c));
+}
+
+/**
+ * Texte de l'occupant d'un élément autre que le vôtre, pour une cellule ou un mot-clé :
+ * domaines connus > « occupant non identifié » (relevé récent) > « occupé par un autre site » (relevé ancien).
+ */
+export function otherHoldersText(holders: readonly string[], known: boolean): string {
+  if (holders.length > 0) return holders.join(", ");
+  return known ? HOLDER_UNIDENTIFIED_LABEL : HOLDER_UNKNOWN_LABEL;
+}
+
+/** Colonne « Occupants » de l'export CSV : domaines distincts de la ligne séparés par « | » ; vide si aucun occupant connu. */
+export function holdersCsv(row: Pick<SerpMatrixRow, "holders">): string {
+  return [...new Set(Object.values(row.holders).flat())].join(" | ");
+}
+
+/** « 12 mots-clés » ou « 1 mot-clé » pour les occupants. */
+export function holderCountText(n: number): string {
+  return `${n} mot${n > 1 ? "s" : ""}-clé${n > 1 ? "s" : ""}`;
 }

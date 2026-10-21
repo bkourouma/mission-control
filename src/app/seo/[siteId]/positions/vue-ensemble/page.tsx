@@ -4,6 +4,7 @@ import { OverviewScreen } from "@/components/seo/positions/overview/overview-scr
 import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
 import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
 import { loadOverviewView, loadRankContext } from "@/lib/seo/rank-queries";
 
 export const metadata: Metadata = { title: "Positions — Vue d'ensemble" };
@@ -17,7 +18,7 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
   const ctx = await loadRankContext(siteId, search);
   if (!ctx) notFound();
   // La vue est lue même quand un écran vide s'affiche : les lignes « pas encore relevé », les propositions et la gestion restent utiles.
-  const view = await loadOverviewView(ctx);
+  const [view, admin] = await Promise.all([loadOverviewView(ctx), loadKeywordAdmin(ctx.site.id)]);
 
   return (
     <div className="min-w-0 space-y-6">
@@ -25,7 +26,7 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
       <RankBanners context={ctx} />
       <RankSettingsBar context={ctx} />
       <RankEmptyState context={ctx} onOverview />
-      <OverviewScreen context={ctx} view={view} />
+      <OverviewScreen context={ctx} view={view} admin={admin} />
     </div>
   );
 }

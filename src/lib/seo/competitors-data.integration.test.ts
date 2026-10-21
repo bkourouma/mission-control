@@ -49,6 +49,8 @@ type Spec = {
   results: RankResult[] | string;
   features?: string[];
   own?: string[];
+  /** Occupants des éléments (absent = relevé d'avant leur enregistrement : "{}"). */
+  holders?: Record<string, string[]>;
   locationCode?: number;
   checkedAt?: string;
 };
@@ -84,6 +86,7 @@ async function addKeyword(siteId: string, query: string, volume: number | null, 
         url: c.url ?? null,
         features: JSON.stringify(c.features ?? []),
         ownFeatures: JSON.stringify(c.own ?? []),
+        featureHolders: JSON.stringify(c.holders ?? {}),
         results: typeof c.results === "string" ? c.results : JSON.stringify(c.results),
       },
     });
@@ -185,14 +188,46 @@ describe("loadComparison", () => {
     expect(suivi.current?.visibilityPct).toBeCloseTo(12, 2);
   });
 
-  it("éléments de la page de résultats : occupés connus pour le site seulement", async () => {
+  it("éléments de la page de résultats : relevés anciens (sans occupants) -> n/d pour les concurrents, site via ownFeatures", async () => {
     const r = await data.loadComparison(main.id, { device: "mobile", weeks: 12 });
     expect(r.rows[0].occupiedFeatures).toBe(1);
     expect(r.rows[1].occupiedFeatures).toBeNull();
+    expect(r.rows[2].occupiedFeatures).toBeNull();
     expect(r.serpFeatures).toEqual([
-      { feature: "ai_overview", present: 1, owned: 0 },
-      { feature: "local_pack", present: 2, owned: 1 },
+      { feature: "ai_overview", present: 1, owned: 0, competitors: null },
+      { feature: "local_pack", present: 2, owned: 1, competitors: null },
     ]);
+  });
+
+  it("éléments de la page de résultats : occupants enregistrés -> compte par concurrent et par élément", async () => {
+    const site = await addSite("Occupants", "occ.com", [
+      { domain: "rival-a.com", createdAt: "2026-09-01T00:00:00Z" },
+      { domain: "rival-b.com", createdAt: "2026-09-01T00:00:00Z" },
+      { domain: "rival-c.com", createdAt: "2026-09-01T00:00:00Z" },
+    ]);
+    // k1 : deux éléments occupés par rival-a (dont un via un sous-domaine), un par le site.
+    await addKeyword(site.id, "occ un", null, [
+      {
+        week: W4,
+        position: 3,
+        features: ["images", "video", "local_pack"],
+        own: ["local_pack"],
+        holders: { images: ["rival-a.com", "autre.org"], video: ["www.youtube.com", "blog.rival-a.com"], local_pack: ["occ.com", "rival-b.com"] },
+        results: [[1, "rival-a.com"], [3, "occ.com"]],
+      },
+    ]);
+    // k2 : un élément présent dont l'occupant n'est pas identifié (entrée absente) ; rival-b occupe images.
+    await addKeyword(site.id, "occ deux", null, [
+      { week: W4, position: null, features: ["images", "knowledge_graph"], holders: { images: ["rival-b.com"] }, results: [[1, "rival-b.com"]] },
+    ]);
+    const r = await data.loadComparison(site.id, { device: "mobile", weeks: 4 });
+    const byDomain = Object.fromEntries(r.rows.map((x) => [x.domain, x.occupiedFeatures]));
+    expect(byDomain).toEqual({ "occ.com": 1, "rival-a.com": 2, "rival-b.com": 2, "rival-c.com": 0 });
+    const stat = (f: string) => r.serpFeatures.find((s) => s.feature === f);
+    expect(stat("images")).toMatchObject({ present: 2, competitors: 2 }); // rival-a et rival-b
+    expect(stat("video")).toMatchObject({ present: 1, competitors: 1 });
+    expect(stat("local_pack")).toMatchObject({ present: 1, owned: 1, competitors: 1 });
+    expect(stat("knowledge_graph")).toMatchObject({ present: 1, competitors: 0 }); // occupant non identifié
   });
 
   it("courbes : une valeur par semaine disponible, ordre croissant, limitées à `weeks`", async () => {

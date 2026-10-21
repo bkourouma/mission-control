@@ -32,10 +32,10 @@ describe("healthText / healthSentence", () => {
     expect(healthText(null)).toBe("—");
   });
   it("aucun mot-clé classé", () => expect(healthSentence(null, 0, 0)).toContain("Aucun mot-clé"));
-  it("aucune cannibalisation", () => expect(healthSentence(100, 12, 0)).toContain("une seule page"));
+  it("aucune cannibalisation", () => expect(healthSentence(100, 12, 0)).toContain("aucun n'a vu plusieurs pages"));
   it("accord singulier / pluriel", () => {
-    expect(healthSentence(90, 10, 1)).toContain("1 mot-clé sur 10 classés voit");
-    expect(healthSentence(80, 10, 2)).toContain("2 mots-clés sur 10 classés voient");
+    expect(healthSentence(90, 10, 1)).toContain("1 mot-clé sur 10 classés a vu");
+    expect(healthSentence(80, 10, 2)).toContain("2 mots-clés sur 10 classés ont vu");
   });
 });
 

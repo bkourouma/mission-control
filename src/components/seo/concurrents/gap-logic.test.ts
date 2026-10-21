@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GapRow } from "@/lib/seo/competitors-types";
-import { addFreeDomain, buildGapColumnSpecs, coverageSentence, filterGapRows, gapQueryString, normalizeQuery, parseDomainInput, toggleDomain, trackedSet } from "./gap-logic";
+import { addFreeDomain, buildGapColumnSpecs, coverageSentence, filterGapRows, gapQueryString, normalizeQuery, parseDomainInput, toggleDomain, trackedSet, MAX_GAP_COMPETITORS_PICK } from "./gap-logic";
 
 const row = (keyword: string, categories: GapRow["categories"]): GapRow => ({ keyword, volume: 10, difficulty: 20, intent: null, cpc: null, positions: {}, categories });
 
@@ -38,19 +38,32 @@ describe("toggleDomain / addFreeDomain", () => {
     expect(a.list).toEqual(["a.com"]);
     expect(toggleDomain(a.list, "a.com").list).toEqual([]);
   });
-  it("refuse au-delà du maximum (4 par défaut)", () => {
-    const full = ["a.com", "b.com", "c.com", "d.com"];
-    const r = toggleDomain(full, "e.com");
+  it("refuse au-delà du maximum (5 par défaut, soit 6 domaines avec le site)", () => {
+    expect(MAX_GAP_COMPETITORS_PICK).toBe(5);
+    const four = ["a.com", "b.com", "c.com", "d.com"];
+    expect(toggleDomain(four, "e.com").list).toHaveLength(5);
+    const full = [...four, "e.com"];
+    const r = toggleDomain(full, "f.com");
     expect(r.list).toEqual(full);
-    expect(r.error).toMatch(/4 concurrents/);
-    expect(toggleDomain(full, "a.com").list).toHaveLength(3);
+    expect(r.error).toMatch(/5 concurrents/);
+    expect(toggleDomain(full, "a.com").list).toHaveLength(4);
   });
   it("saisie libre : valide, doublon, site, invalide", () => {
     expect(addFreeDomain([], "https://www.X.com/", "site.com").list).toEqual(["x.com"]);
     expect(addFreeDomain(["x.com"], "x.com", "site.com").error).toBeDefined();
     expect(addFreeDomain([], "www.site.com", "site.com").error).toMatch(/votre site/);
     expect(addFreeDomain([], "nimporte quoi", "site.com").error).toBeDefined();
-    expect(addFreeDomain(["a.com", "b.com", "c.com", "d.com"], "e.com", "site.com").error).toBeDefined();
+    expect(addFreeDomain(["a.com", "b.com", "c.com", "d.com"], "e.com", "site.com").error).toBeUndefined();
+    expect(addFreeDomain(["a.com", "b.com", "c.com", "d.com", "e.com"], "f.com", "site.com").error).toMatch(/5 concurrents/);
+  });
+});
+
+describe("buildGapColumnSpecs à 6 domaines", () => {
+  it("une colonne de position par domaine, le site d'abord", () => {
+    const specs = buildGapColumnSpecs("site.com", ["a.com", "b.com", "c.com", "d.com", "e.com"]);
+    const positions = specs.filter((s) => s.kind === "position");
+    expect(positions.map((s) => s.domain)).toEqual(["site.com", "a.com", "b.com", "c.com", "d.com", "e.com"]);
+    expect(positions.filter((s) => s.isSite)).toHaveLength(1);
   });
 });
 

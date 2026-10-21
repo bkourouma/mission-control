@@ -1,0 +1,154 @@
+import type { RankDevice, RankResult, SerpFeature } from "@/lib/seo/rank-types";
+import { hostMatchesDomain, normalizeDomain } from "./domain";
+import { asArray, asRecord, num, str } from "./util";
+
+/** Lecture d'une réponse SERP « advanced » de DataForSEO, défensive : jamais d'exception de parsing. */
+
+export interface ParsedOrganic {
+  /** Position naturelle (rank_group). */
+  rank: number;
+  absoluteRank: number | null;
+  /** Minuscules, sans « www. ». */
+  domain: string;
+  url: string | null;
+  title: string | null;
+}
+
+export interface ParsedSerp {
+  taskId: string;
+  keyword: string;
+  locationCode: number;
+  languageCode: string;
+  device: RankDevice;
+  checkedAt: Date;
+  /** 100 résultats naturels au plus, triés par rang. */
+  organic: ParsedOrganic[];
+  features: SerpFeature[];
+  featureDomains: Partial<Record<SerpFeature, string[]>>;
+  totalResults?: number;
+}
+
+const MAX_ORGANIC = 100;
+const TOP_WITH_URL = 10;
+
+/** Types d'éléments bruts de DataForSEO -> éléments suivis. Les autres types sont ignorés. */
+const FEATURE_BY_TYPE: Record<string, SerpFeature> = {
+  ai_overview: "ai_overview",
+  featured_snippet: "featured_snippet",
+  local_pack: "local_pack",
+  people_also_ask: "people_also_ask",
+  knowledge_graph: "knowledge_graph",
+  images: "images",
+  video: "video",
+  video_carousel: "video",
+};
+
+/** Clés d'éléments enfants parcourues pour trouver les domaines occupant un élément. */
+const CHILD_KEYS = ["items", "expanded_element", "references", "sources"];
+
+function hostOfUrl(url: string | null): string {
+  if (!url) return "";
+  try {
+    return normalizeDomain(new URL(url).hostname);
+  } catch {
+    return normalizeDomain(url);
+  }
+}
+
+function collectDomains(node: unknown, into: Set<string>, depth = 0): void {
+  const rec = asRecord(node);
+  if (!rec || depth > 4) return;
+  const domain = normalizeDomain(str(rec.domain)) || hostOfUrl(str(rec.url)) || hostOfUrl(str(rec.source_url));
+  if (domain) into.add(domain);
+  for (const key of CHILD_KEYS) for (const child of asArray(rec[key])) collectDomains(child, into, depth + 1);
+}
+
+/** Date « 2026-10-21 10:00:00 +00:00 » -> Date ; null si illisible. */
+function parseDatetime(value: unknown): Date | null {
+  const s = str(value);
+  if (!s) return null;
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/.exec(s.trim());
+  const iso = m ? `${m[1]}T${m[2]}${m[3] ? (m[3] === "Z" ? "Z" : m[3].replace(/^([+-]\d{2})(\d{2})$/, "$1:$2")) : "Z"}` : s;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Lit une tâche `task_get/advanced` (objet de `tasks[]`). `fallbackNow` sert de date de relevé si la réponse n'en donne pas.
+ */
+export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | null {
+  const t = asRecord(task);
+  if (!t) return null;
+  const result = asRecord(asArray(t.result)[0]);
+  if (!result) return null;
+  const data = asRecord(t.data);
+
+  const organic: ParsedOrganic[] = [];
+  const features = new Set<SerpFeature>();
+  const domainsByFeature = new Map<SerpFeature, Set<string>>();
+
+  for (const raw of asArray(result.items)) {
+    const item = asRecord(raw);
+    if (!item) continue;
+    const type = str(item.type);
+    if (!type) continue;
+    if (type === "organic") {
+      const rank = num(item.rank_group);
+      if (rank === null) continue;
+      const url = str(item.url);
+      const domain = normalizeDomain(str(item.domain)) || hostOfUrl(url);
+      organic.push({ rank, absoluteRank: num(item.rank_absolute), domain, url, title: str(item.title) });
+      continue;
+    }
+    const feature = FEATURE_BY_TYPE[type];
+    if (!feature) continue;
+    features.add(feature);
+    const set = domainsByFeature.get(feature) ?? new Set<string>();
+    collectDomains(item, set);
+    domainsByFeature.set(feature, set);
+  }
+
+  organic.sort((a, b) => a.rank - b.rank || (a.absoluteRank ?? 0) - (b.absoluteRank ?? 0));
+
+  const featureDomains: Partial<Record<SerpFeature, string[]>> = {};
+  for (const [feature, set] of domainsByFeature) if (set.size > 0) featureDomains[feature] = [...set];
+
+  const device = (str(data?.device) ?? "desktop").toLowerCase() === "mobile" ? "mobile" : "desktop";
+  const total = num(result.se_results_count);
+  const parsed: ParsedSerp = {
+    taskId: str(t.id) ?? "",
+    keyword: str(result.keyword) ?? str(data?.keyword) ?? "",
+    locationCode: num(result.location_code) ?? num(data?.location_code) ?? 0,
+    languageCode: str(result.language_code) ?? str(data?.language_code) ?? "",
+    device,
+    checkedAt: parseDatetime(result.datetime) ?? fallbackNow,
+    organic: organic.slice(0, MAX_ORGANIC),
+    features: [...features],
+    featureDomains,
+  };
+  if (total !== null) parsed.totalResults = total;
+  return parsed;
+}
+
+/** Premier résultat naturel du site (domaine ou sous-domaine) : rang et URL ; null si absent du top 100. */
+export function findOwnRank(parsed: ParsedSerp, siteDomain: string): { rank: number; url: string | null } | null {
+  for (const o of parsed.organic) {
+    if (hostMatchesDomain(o.domain, siteDomain)) return { rank: o.rank, url: o.url };
+  }
+  return null;
+}
+
+/** Éléments de la page de résultats occupés par le site. */
+export function ownedFeatures(parsed: ParsedSerp, siteDomain: string): SerpFeature[] {
+  return parsed.features.filter((f) => (parsed.featureDomains[f] ?? []).some((d) => hostMatchesDomain(d, siteDomain)));
+}
+
+/** Résultats compacts pour SeoRankCheck.results ; URL conservée pour le top 10 seulement. */
+export function toRankResults(parsed: ParsedSerp): RankResult[] {
+  const out: RankResult[] = [];
+  for (const o of parsed.organic) {
+    if (!o.domain) continue;
+    out.push(o.rank <= TOP_WITH_URL && o.url ? [o.rank, o.domain, o.url] : [o.rank, o.domain]);
+  }
+  return out;
+}

@@ -1,21 +1,24 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { UnderConstruction } from "@/components/seo/shell/under-construction";
-import { prisma } from "@/lib/db";
-
-// Squelette du lot 0 — rempli par le lot 2 ; fichiers du lot 2 : nouveaux fichiers sous src/components/seo/positions/landscape/.
-// Le lot 2 remplace le corps de cette page.
+import { LandscapeScreen } from "@/components/seo/positions/landscape/landscape-screen";
+import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
+import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
+import { loadLandscapeView, loadRankContext } from "@/lib/seo/rank-queries";
 
 export const metadata: Metadata = { title: "Paysage" };
 // Les relevés changent chaque semaine : jamais de mise en cache de la page.
 export const dynamic = "force-dynamic";
 
-export default async function SeoPositionsLandscapePage({ params }: PageProps<"/seo/[siteId]/positions">) {
-  const { siteId } = await params;
-  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, domain: true } });
-  if (!site) notFound();
+export default async function SeoPositionsLandscapePage({ params, searchParams }: PageProps<"/seo/[siteId]/positions">) {
+  const [{ siteId }, search] = await Promise.all([params, searchParams]);
+  const context = await loadRankContext(siteId, search);
+  if (!context) notFound();
 
   return (
-    <UnderConstruction description="Vous y trouverez ici la visibilité, le trafic estimé, la position moyenne, les meilleurs mots-clés et les pages d’arrivée de ce site." />
+    <div className="min-w-0 space-y-6">
+      <RankBanners context={context} />
+      <RankSettingsBar context={context} />
+      {context.empty ? <RankEmptyState context={context} /> : <LandscapeScreen view={await loadLandscapeView(context)} />}
+    </div>
   );
 }

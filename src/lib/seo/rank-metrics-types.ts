@@ -1,0 +1,517 @@
+/**
+ * Contrat des écrans Positions (F4) : types des réglages, du jeu de données lu en base et des vues calculées.
+ * PUR : aucun import de Prisma ni de Node, utilisable côté serveur ET navigateur (les vues traversent la frontière
+ * serveur → client : tout y est sérialisable, dates en texte AAAA-MM-JJ, aucun objet Date, aucune fonction).
+ *
+ * Qui fait quoi :
+ * - `rank-ctr.ts`, `rank-metrics.ts` (calculs purs) et `rank-queries.ts` (lectures) IMPLÉMENTENT ce contrat ;
+ * - les pages `src/app/seo/[siteId]/positions/**` appellent `loadRankContext` puis `loadRankDataset`, puis un
+ *   constructeur de vue (`buildLandscapeView`, `buildOverviewView`, `buildPagesView`, `buildCannibalizationView`,
+ *   `buildSerpFeaturesView`) et passent la vue aux composants.
+ *
+ * Conventions de lecture des positions :
+ * - une « position » est un entier 1..100 ; `null` = non classé dans le top 100 (compte pour 100 dans la moyenne) ;
+ * - « variation » / « gain » en places : POSITIF = le site monte (previousPosition − position) ;
+ * - l'unité d'un relevé est la semaine (`weekStart` = lundi) : une « période » est un ensemble de semaines.
+ */
+import type { KeywordIntent, IsoDay, PositionBucketId, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
+import type { PeriodState } from "@/lib/seo/period";
+import type { ResolvedPeriod } from "@/lib/seo/types";
+
+// ─────────────────────────────────────────────────────────────
+// Réglages communs (adresse de la page)
+// ─────────────────────────────────────────────────────────────
+
+/** Paramètres d'adresse des réglages communs. `periode` et `comparer` sont ceux du PeriodPicker du kit. */
+export const RANK_PARAMS = { device: "appareil", location: "lieu", tags: "etiquettes" } as const;
+
+/** Valeurs d'adresse de l'appareil (`?appareil=mobile|ordinateur`). */
+export const RANK_DEVICE_PARAM_VALUES: Record<RankDevice, string> = { desktop: "ordinateur", mobile: "mobile" };
+
+/** Réglages tels qu'écrits dans l'adresse (rien n'est résolu : `null` = « par défaut »). */
+export interface RankSettingsInput {
+  device: RankDevice | null;
+  locationCode: number | null;
+  period: PeriodState;
+  /** Étiquettes en minuscules, sans doublon. */
+  tags: string[];
+}
+
+/** Réglages résolus par `loadRankContext` (appareil et lieu toujours connus). */
+export interface RankSettings {
+  device: RankDevice;
+  locationCode: number;
+  /** Période résolue en dates (jour courant, sans retard) ; `previous` = null si comparaison absente ou « Tout ». */
+  period: ResolvedPeriod;
+  /** Étiquettes retenues : un mot-clé est gardé s'il porte AU MOINS UNE de ces étiquettes (liste vide = tous). */
+  tags: string[];
+}
+
+// ─────────────────────────────────────────────────────────────
+// Contexte d'un écran (états vides, options des réglages)
+// ─────────────────────────────────────────────────────────────
+
+/** Écran à afficher à la place des chiffres. `null` = afficher les chiffres. */
+export type RankEmptyKind =
+  | "no-keywords" // aucun mot-clé suivi (statut TRACKED)
+  | "not-configured" // des mots-clés mais pas d'identifiants DataForSEO et aucun relevé
+  | "cap-reached" // plafond mensuel atteint et aucun relevé
+  | "first-check-pending" // des mots-clés, relevés possibles, mais aucun relevé encore
+  | "no-data-for-settings"; // des relevés existent, mais pas pour cet appareil / ce lieu / ces étiquettes / cette période
+
+/** Bandeaux à afficher AU-DESSUS des chiffres (en plus des chiffres). */
+export type RankBanner = "cap-reached" | "not-configured" | "archived";
+
+export interface RankLocationOption {
+  code: number;
+  /** Libellé lisible : « Côte d'Ivoire », ou « Lieu inconnu (historique) » pour le code 0. */
+  label: string;
+}
+
+/** Ce que la barre de réglages propose, d'après les données de CE site. */
+export interface RankSettingsOptions {
+  /** Appareils proposés (toujours « mobile » et « ordinateur » ; ceux sans relevé sont signalés par `devicesWithData`). */
+  devices: RankDevice[];
+  devicesWithData: RankDevice[];
+  locations: RankLocationOption[];
+  /** Étiquettes existantes sur les mots-clés suivis, triées. */
+  tags: string[];
+}
+
+export interface RankSiteInfo {
+  id: string;
+  name: string;
+  domain: string;
+  /** Code pays ISO minuscule (« ci »). */
+  country: string;
+  /** Code langue DataForSEO (« fr »). */
+  language: string;
+  archived: boolean;
+  /** Domaines des concurrents suivis (`SiteCompetitor`), normalisés (sans « www. »), dans l'ordre de saisie. */
+  competitors: { domain: string; name: string | null }[];
+}
+
+/** Compteur de dépense DataForSEO (mêmes champs que `SpendStatus` du contrat du lot 0). */
+export interface RankSpend {
+  month: string;
+  spentUsd: number;
+  capUsd: number;
+  remainingUsd: number;
+  paused: boolean;
+  configured: boolean;
+}
+
+export interface RankContext {
+  site: RankSiteInfo;
+  settings: RankSettings;
+  options: RankSettingsOptions;
+  spend: RankSpend;
+  /** Mots-clés au statut TRACKED du site (tous lieux et étiquettes confondus). */
+  trackedKeywords: number;
+  /** Dernière semaine (lundi) ayant un relevé pour ce site, tous appareils ; null si aucun. */
+  latestWeekAny: IsoDay | null;
+  /** Écran vide à afficher à la place des chiffres, ou null. */
+  empty: RankEmptyKind | null;
+  banners: RankBanner[];
+}
+
+// ─────────────────────────────────────────────────────────────
+// Jeu de données (lecture en base, sans le gros JSON `results`)
+// ─────────────────────────────────────────────────────────────
+
+/** Un mot-clé SUIVI (TRACKED) retenu par les réglages (lieu et étiquettes). */
+export interface RankKeyword {
+  id: string;
+  query: string;
+  /** Étiquettes en minuscules. */
+  tags: string[];
+  /** Page cible prévue (SeoKeyword.page) ; null = « page à créer ». */
+  targetPage: string | null;
+  /** Lieu et langue EFFECTIFS (lieu du mot-clé, sinon celui du site). */
+  locationCode: number;
+  languageCode: string;
+  /** manual | csv | gsc | agent | serper */
+  source: string;
+}
+
+/** Un relevé hebdomadaire d'un mot-clé (appareil et lieu des réglages). Jamais `results`. */
+export interface RankPoint {
+  keywordId: string;
+  weekStart: IsoDay;
+  position: number | null;
+  url: string | null;
+  features: SerpFeature[];
+  ownFeatures: SerpFeature[];
+}
+
+/** Métriques d'un mot-clé (SeoKeywordMetric), champs inconnus = null. */
+export interface RankKeywordMetric {
+  volume: number | null;
+  difficulty: number | null;
+  intent: KeywordIntent | null;
+  cpc: number | null;
+}
+
+/**
+ * Tout ce qu'il faut pour calculer les vues, pour UN site, UN appareil, UN lieu et un jeu d'étiquettes.
+ * `points` couvre la période courante, la période précédente (si comparée) et au moins 98 jours avant la dernière
+ * semaine (pour les variations 7/30/90 j) ; trié par semaine croissante puis par mot-clé.
+ */
+export interface RankDataset {
+  site: RankSiteInfo;
+  settings: RankSettings;
+  keywords: RankKeyword[];
+  points: RankPoint[];
+  /** Clé = RankKeyword.id. Un mot-clé sans métrique est absent. */
+  metrics: Record<string, RankKeywordMetric>;
+  /** Semaines (lundis) ayant au moins un relevé dans `points`, croissant. */
+  weeks: IsoDay[];
+  /** Dernière semaine de `points` ; null si aucun relevé. */
+  latestWeek: IsoDay | null;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Indicateurs
+// ─────────────────────────────────────────────────────────────
+
+/** Les indicateurs d'une semaine (ou d'un instant). Un indicateur non calculable vaut null. */
+export interface RankIndicators {
+  /** Mots-clés relevés cette semaine (avec ou sans position). */
+  checked: number;
+  /** Visibilité en % (0-100, 1 décimale) : Σ(CTR de la position × poids) ÷ Σ poids, poids = volume (voir `rank-metrics.ts`). */
+  visibilityPct: number | null;
+  /** Trafic estimé mensuel = Σ volume × CTR ; mots-clés sans volume = 0. Entier. */
+  estimatedTraffic: number | null;
+  /** Position moyenne, non classé = 100 (1 décimale). */
+  averagePosition: number | null;
+  /** Part de voix en % (0-100, 1 décimale). */
+  shareOfVoicePct: number | null;
+  /** Mots-clés classés (position non nulle), en top 3, en top 10. */
+  ranked: number;
+  top3: number;
+  top10: number;
+}
+
+/** Un point de courbe : les indicateurs d'une semaine. */
+export interface WeeklyIndicators extends RankIndicators {
+  week: IsoDay;
+}
+
+export interface DistributionBucket {
+  id: PositionBucketId;
+  label: string;
+  count: number;
+}
+
+export interface PositionDistribution {
+  buckets: DistributionBucket[];
+  /** Mots-clés relevés mais non classés dans le top 100. */
+  unranked: number;
+  /** Mots-clés relevés (Σ buckets + unranked). */
+  checked: number;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Gains et pertes
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Mouvement d'un mot-clé entre son relevé précédent et le dernier :
+ * - entered : non classé (ou hors top 100) → classé ; left : classé → non classé ;
+ * - up / down : classé des deux côtés, position meilleure / moins bonne ; same : identique ;
+ * - new : premier relevé du mot-clé (pas de précédent) — jamais compté comme un gain.
+ */
+export type MoveKind = "entered" | "left" | "up" | "down" | "same" | "new";
+
+export interface KeywordMove {
+  keywordId: string;
+  query: string;
+  position: number | null;
+  previousPosition: number | null;
+  /** previousPosition − position quand les deux sont classés ; sinon null. Positif = le site monte. */
+  places: number | null;
+  kind: MoveKind;
+  /** Visites mensuelles gagnées (positif) ou perdues (négatif) = volume × (CTR(maintenant) − CTR(avant)) ; null si volume inconnu ou mot-clé `new`. */
+  trafficImpact: number | null;
+  volume: number | null;
+  url: string | null;
+  /** Semaine du dernier relevé et de celui d'avant. */
+  week: IsoDay;
+  previousWeek: IsoDay | null;
+}
+
+export type MovesSummary = Record<MoveKind, number>;
+
+// ─────────────────────────────────────────────────────────────
+// Variations 7 / 30 / 90 jours
+// ─────────────────────────────────────────────────────────────
+
+/** Comparaison de la dernière semaine avec la semaine la plus proche de (dernière semaine − N jours, tolérance 3 jours). */
+export interface VariationSummary {
+  days: 7 | 30 | 90;
+  /** Semaine de référence trouvée ; null si aucune → tous les écarts sont null et les compteurs 0. */
+  referenceWeek: IsoDay | null;
+  /** Écart de visibilité en points de pourcentage (maintenant − avant). */
+  visibilityPoints: number | null;
+  /** Écart de trafic estimé (visites mensuelles). */
+  trafficChange: number | null;
+  /** Gain de places moyen : ancienne position moyenne − nouvelle (positif = le site monte). */
+  averagePositionPlaces: number | null;
+  /** Mots-clés qui montent / descendent / stables / entrés / sortis, sur ceux relevés aux DEUX semaines. */
+  up: number;
+  down: number;
+  same: number;
+  entered: number;
+  left: number;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Paysage »
+// ─────────────────────────────────────────────────────────────
+
+export interface KpiSeries {
+  /** Valeur à la fin de la période courante (dernière semaine de la période). */
+  value: number | null;
+  /** Valeur à la fin de la période précédente (dernière semaine de la période précédente) ; null si pas de comparaison ou pas de donnée. */
+  previous: number | null;
+  /** Une valeur par semaine de la période courante (semaines sans relevé omises). */
+  sparkline: number[];
+  /** Idem pour la période précédente. */
+  previousSparkline: number[];
+}
+
+export interface BestKeyword {
+  keywordId: string;
+  query: string;
+  position: number;
+  places: number | null;
+  volume: number | null;
+  estimatedTraffic: number | null;
+  url: string | null;
+}
+
+/** Page d'arrivée : une URL du site qui se classe, d'après la dernière semaine. */
+export interface LandingPage {
+  url: string;
+  keywords: number;
+  averagePosition: number;
+  estimatedTraffic: number;
+  top3: number;
+  /** Meilleur mot-clé de la page (position la plus haute, puis volume). */
+  bestKeyword: { query: string; position: number };
+  /** Mots-clés qui visent cette page (page cible) mais dont une autre page est classée. */
+  mismatched: number;
+}
+
+export interface LandscapeView {
+  /** Dernière semaine de la période (celle des chiffres) ; null si aucune donnée. */
+  week: IsoDay | null;
+  /** Première et dernière semaine de la période courante qui ont des données. */
+  weeksInPeriod: number;
+  trackedKeywords: number;
+  checkedKeywords: number;
+  visibility: KpiSeries;
+  estimatedTraffic: KpiSeries;
+  averagePosition: KpiSeries;
+  shareOfVoice: KpiSeries;
+  distribution: PositionDistribution;
+  moves: MovesSummary;
+  variations: VariationSummary[];
+  /** Résumé écrit, 2 à 5 phrases au vouvoiement (voir `buildLandscapeSummary`). */
+  summary: string[];
+  /** 10 mots-clés au plus fort trafic estimé (classés seulement). */
+  bestKeywords: BestKeyword[];
+  /** 5 plus forts impacts positifs / négatifs (trafficImpact), `entered` et `left` inclus. */
+  topGains: KeywordMove[];
+  topLosses: KeywordMove[];
+  /** 10 pages d'arrivée au plus fort trafic estimé. */
+  landingPages: LandingPage[];
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Vue d'ensemble »
+// ─────────────────────────────────────────────────────────────
+
+/** Les indicateurs de la courbe, au choix de l'utilisateur. */
+export const OVERVIEW_INDICATORS = ["visibility", "traffic", "position", "shareOfVoice", "top3", "top10", "ranked"] as const;
+export type OverviewIndicator = (typeof OVERVIEW_INDICATORS)[number];
+
+export interface OverviewRow {
+  keywordId: string;
+  query: string;
+  tags: string[];
+  /** Position actuelle (dernière semaine) ; null = non classé OU jamais relevé (voir `checked`). */
+  position: number | null;
+  /** Le mot-clé a-t-il au moins un relevé ? Faux = « pas encore relevé ». */
+  checked: boolean;
+  previousPosition: number | null;
+  places: number | null;
+  kind: MoveKind | null;
+  /** Position de chaque concurrent suivi, par domaine (clé = domaine normalisé), dans le top 100 de la dernière semaine ; null = absent. */
+  competitorPositions: Record<string, number | null>;
+  volume: number | null;
+  difficulty: number | null;
+  intent: KeywordIntent | null;
+  cpc: number | null;
+  features: SerpFeature[];
+  ownFeatures: SerpFeature[];
+  url: string | null;
+  targetPage: string | null;
+  estimatedTraffic: number | null;
+  /** Semaine du dernier relevé de ce mot-clé. */
+  week: IsoDay | null;
+}
+
+export interface OverviewView {
+  week: IsoDay | null;
+  /** Une entrée par semaine de la période courante, croissant. */
+  series: WeeklyIndicators[];
+  /** Période précédente (comparaison), même format ; vide si pas de comparaison. */
+  previousSeries: WeeklyIndicators[];
+  rows: OverviewRow[];
+  competitors: { domain: string; name: string | null }[];
+  /** Propositions de l'Agent SEO (statut PROPOSED) et mots-clés écartés (REJECTED) du site, pour les valider ou les écarter. */
+  proposals: ProposedKeyword[];
+  rejected: { id: string; query: string }[];
+}
+
+export interface ProposedKeyword {
+  id: string;
+  query: string;
+  reason: string | null;
+  page: string | null;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Pages »
+// ─────────────────────────────────────────────────────────────
+
+/** Page cible prévue comparée à la page réellement classée. */
+export type TargetState =
+  | "match" // classé avec la page cible
+  | "mismatch" // classé, mais avec une autre page que la cible
+  | "no-target" // classé, aucune page cible prévue
+  | "unranked"; // non classé (ou jamais relevé) : rien à comparer
+
+export interface PageKeyword {
+  keywordId: string;
+  query: string;
+  position: number;
+  places: number | null;
+  volume: number | null;
+  estimatedTraffic: number | null;
+  /** Cette page est la page cible du mot-clé. */
+  isTarget: boolean;
+}
+
+export interface PageRow {
+  url: string;
+  keywords: PageKeyword[];
+  averagePosition: number;
+  estimatedTraffic: number;
+  top3: number;
+  top10: number;
+}
+
+export interface TargetRow {
+  keywordId: string;
+  query: string;
+  targetPage: string | null;
+  rankedUrl: string | null;
+  position: number | null;
+  state: TargetState;
+  volume: number | null;
+}
+
+export interface PagesView {
+  week: IsoDay | null;
+  /** Pages classées, du plus fort trafic estimé au plus faible. */
+  pages: PageRow[];
+  targets: TargetRow[];
+  /** Compteurs par état (mots-clés suivis relevés). */
+  states: Record<TargetState, number>;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Cannibalisation »
+// ─────────────────────────────────────────────────────────────
+
+export interface CannibalizingUrl {
+  url: string;
+  bestPosition: number;
+  /** Dernière semaine où cette URL a été la page classée ; nombre de semaines où elle l'a été. */
+  lastWeek: IsoDay;
+  weeks: number;
+  /** C'est la page classée à la dernière semaine. */
+  current: boolean;
+}
+
+export interface CannibalizedKeyword {
+  keywordId: string;
+  query: string;
+  volume: number | null;
+  position: number | null;
+  targetPage: string | null;
+  /** Au moins 2 URL, de la plus récente à la plus ancienne. */
+  urls: CannibalizingUrl[];
+  /** Trafic estimé mensuel concerné (volume × CTR de la meilleure position). */
+  estimatedTraffic: number | null;
+}
+
+export interface CannibalizationView {
+  /** Mots-clés relevés avec une position sur la période (base du score). */
+  rankedKeywords: number;
+  cannibalized: CannibalizedKeyword[];
+  /** Score de santé : % de mots-clés (classés au moins une fois sur la période) SANS cannibalisation ; null si aucun mot-clé classé. */
+  healthPct: number | null;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Éléments SERP »
+// ─────────────────────────────────────────────────────────────
+
+export interface SerpFeatureKeyword {
+  keywordId: string;
+  query: string;
+  position: number | null;
+  volume: number | null;
+  /** Le site occupe cet élément sur ce mot-clé. */
+  owned: boolean;
+}
+
+export interface SerpFeatureRow {
+  feature: SerpFeature;
+  label: string;
+  /** Mots-clés (dernier relevé) où l'élément est présent ; parmi eux, ceux où le site l'occupe ; les autres = occupé par un autre site. */
+  present: number;
+  owned: number;
+  /** present − owned : l'élément existe mais le site ne l'occupe pas. */
+  opportunities: number;
+  /** present ÷ mots-clés relevés, en % (1 décimale). */
+  presentPct: number | null;
+  keywords: SerpFeatureKeyword[];
+}
+
+export interface SerpFeaturesView {
+  week: IsoDay | null;
+  checkedKeywords: number;
+  features: SerpFeatureRow[];
+  /** Une ligne par mot-clé relevé : éléments présents / occupés (matrice du tableau). */
+  matrix: { keywordId: string; query: string; position: number | null; volume: number | null; features: SerpFeature[]; ownFeatures: SerpFeature[] }[];
+}
+
+// ─────────────────────────────────────────────────────────────
+// Bloc du tableau de bord (page Projets et vue d'ensemble d'un site)
+// ─────────────────────────────────────────────────────────────
+
+/** `SiteRankSummary` du lot 0 + ce qu'il faut au bloc « Visibilité et positions » (mêmes champs, plus de détail). */
+export interface SiteRankBlockData extends SiteRankSummary {
+  /** Mots-clés suivis qui ont au moins un relevé (appareil du résumé). */
+  checkedKeywords: number;
+  top3: number;
+  top10: number;
+  /** Visibilité (%) semaine par semaine, 12 semaines au plus, du plus ancien au plus récent. */
+  sparkline: number[];
+  /** Appareil sur lequel le résumé est calculé. */
+  device: RankDevice | null;
+}

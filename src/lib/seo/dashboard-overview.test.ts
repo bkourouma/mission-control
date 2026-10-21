@@ -88,10 +88,9 @@ describe("buildAgentBlock", () => {
 
 describe("états des blocs", () => {
   it("visibilityView suit l'état du bloc", () => {
-    expect(visibilityView({ state: "NO_UMAMI" })).toBe("link-umami");
     expect(visibilityView({ state: "NO_KEYWORDS" })).toBe("choose-keywords");
     expect(visibilityView({ state: "NO_CHECK", tracked: 3 })).toBe("pending-check");
-    expect(visibilityView({ state: "OK", tracked: 3, checked: 3, visibility: 12, change: null, top3: 1, top10: 2, sparkline: [], lastCheckAt: "2026-10-01T00:00:00.000Z" })).toBe("ready");
+    expect(visibilityView({ state: "OK", tracked: 3, checked: 3, visibility: 12, change: null, top3: 1, top10: 2, averagePosition: 5, estimatedTraffic: 10, sparkline: [], device: "desktop", lastCheckAt: "2026-10-01T00:00:00.000Z" })).toBe("ready");
   });
   it("ga4EmptyHint distingue relier, attendre et échec", () => {
     expect(ga4EmptyHint("NOT_CONFIGURED").needsSettings).toBe(true);

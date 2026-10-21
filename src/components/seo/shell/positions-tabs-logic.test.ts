@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activePositionsTab, POSITIONS_TABS } from "./positions-tabs-logic";
+import { activePositionsTab, carryRankQuery, POSITIONS_TABS } from "./positions-tabs-logic";
 
 describe("POSITIONS_TABS", () => {
   it("cinq sous-onglets dans l'ordre", () => {
@@ -43,5 +43,24 @@ describe("activePositionsTab", () => {
     expect(activePositionsTab("/seo/positions")).toBeNull();
     expect(activePositionsTab("/ailleurs/abc/positions")).toBeNull();
     expect(activePositionsTab("")).toBeNull();
+  });
+});
+
+describe("carryRankQuery", () => {
+  it("sans requête : lien inchangé", () => {
+    expect(carryRankQuery("/seo/a/positions/pages", "")).toBe("/seo/a/positions/pages");
+    expect(carryRankQuery("/seo/a/positions/pages", null)).toBe("/seo/a/positions/pages");
+  });
+  it("conserve les réglages communs, dans un ordre stable", () => {
+    expect(carryRankQuery("/x", "?etiquettes=blog&periode=3m&comparer=0&appareil=mobile&lieu=2384")).toBe(
+      "/x?periode=3m&comparer=0&appareil=mobile&lieu=2384&etiquettes=blog",
+    );
+  });
+  it("abandonne les paramètres propres à un onglet et les valeurs vides", () => {
+    expect(carryRankQuery("/x", "q=seo&page=2&periode=&appareil=mobile")).toBe("/x?appareil=mobile");
+    expect(carryRankQuery("/x", "q=seo")).toBe("/x");
+  });
+  it("accepte URLSearchParams", () => {
+    expect(carryRankQuery("/x", new URLSearchParams("periode=7d"))).toBe("/x?periode=7d");
   });
 });

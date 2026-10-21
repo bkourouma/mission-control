@@ -1,0 +1,570 @@
+/**
+ * Constructeurs de vues PURS des écrans Positions (F4) à partir d'un `RankDataset` : aucun accès à la base, que des tableaux en
+ * mémoire. Contrat : `rank-metrics-types.ts`. Définitions métier : voir les en-têtes de `rank-ctr.ts` et `rank-metrics-core.ts`.
+ *
+ * Règle de période commune à toutes les vues : les chiffres « maintenant » sont ceux de la DERNIÈRE SEMAINE de la période courante
+ * qui a des données (`week`). Pour chaque mot-clé on prend son dernier relevé dans la période, au plus tard cette semaine : un
+ * mot-clé non relevé cette semaine-là mais plus tôt dans la période garde son dernier relevé ; un mot-clé sans relevé dans la
+ * période est « pas encore relevé » (absent des comptes). Si aucune semaine ne tombe dans la période (période courte), on retombe
+ * sur la dernière semaine disponible avant la fin de période.
+ *
+ * La valeur « précédente » d'un indicateur est calculée comme la valeur courante, mais sur la période précédente (dernier relevé de
+ * chaque mot-clé dans cette période) : si tous les mots-clés sont relevés chaque semaine, c'est l'indicateur de sa dernière semaine.
+ */
+import { ctrAt } from "@/lib/seo/rank-ctr";
+import {
+  buildIndex,
+  computeIndicators,
+  computeVariation,
+  emptyMoves,
+  estimatedTrafficOf,
+  hasTarget,
+  isRelativeTarget,
+  moveOf,
+  normalizeUrl,
+  pathKey,
+  resolveWindow,
+  round1,
+  selectLatest,
+  summarizeMoves,
+  toIndicatorInputs,
+  topMovers,
+  urlMatchesTarget,
+  weeklySeries,
+  type RankIndex,
+  type Selected,
+  type ViewWindow,
+} from "@/lib/seo/rank-metrics-core";
+import type {
+  BestKeyword,
+  CannibalizationView,
+  CannibalizedKeyword,
+  CannibalizingUrl,
+  DistributionBucket,
+  KeywordMove,
+  KpiSeries,
+  LandingPage,
+  LandscapeView,
+  OverviewRow,
+  OverviewView,
+  PageKeyword,
+  PageRow,
+  PagesView,
+  PositionDistribution,
+  ProposedKeyword,
+  RankDataset,
+  RankIndicators,
+  SerpFeatureKeyword,
+  SerpFeaturesView,
+  TargetRow,
+  TargetState,
+  WeeklyIndicators,
+} from "@/lib/seo/rank-metrics-types";
+import { POSITION_BUCKETS, SERP_FEATURES, SERP_FEATURE_LABELS, bucketOf, type IsoDay, type SerpFeature } from "@/lib/seo/rank-types";
+
+export { normalizeUrl, urlMatchesTarget } from "@/lib/seo/rank-metrics-core";
+export type { OverviewRow };
+
+// ─────────────────────────────────────────────────────────────
+// Série hebdomadaire
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Indicateurs de CHAQUE semaine du jeu de données (croissant). Chaque semaine ne compte que les mots-clés relevés cette
+ * semaine-là ; les métriques (volume…) sont celles de `ds.metrics`, non datées.
+ */
+export function weeklyIndicators(ds: RankDataset): WeeklyIndicators[] {
+  const idx = buildIndex(ds);
+  return weeklySeries(
+    ds.points.filter((p) => idx.keywords.has(p.keywordId)),
+    idx.volumeOf,
+  );
+}
+
+/** Semaine des chiffres d'une vue (dernière semaine de la période courante avec données) ; null si aucune. Sert à lire les concurrents. */
+export function viewWeek(ds: RankDataset): IsoDay | null {
+  return resolveWindow(ds, buildIndex(ds)).endWeek;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Contexte commun d'une vue
+// ─────────────────────────────────────────────────────────────
+
+interface Frame {
+  idx: RankIndex;
+  win: ViewWindow;
+  /** Dernier relevé de chaque mot-clé relevé dans la période, au plus tard la semaine de fin. */
+  sel: Selected[];
+}
+
+function frame(ds: RankDataset): Frame {
+  const idx = buildIndex(ds);
+  const win = resolveWindow(ds, idx);
+  const sel = selectLatest(idx, win.endWeek, win.weeks[0] ?? null);
+  return { idx, win, sel };
+}
+
+type RankedSelected = Selected & { point: { position: number } };
+
+const ranked = (sel: readonly Selected[]): RankedSelected[] => sel.filter((s): s is RankedSelected => s.point.position !== null);
+
+const byQuery = (a: { query: string }, b: { query: string }): number => a.query.localeCompare(b.query, "fr");
+const trafficDesc = (a: number | null, b: number | null): number => (b ?? -1) - (a ?? -1);
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Paysage »
+// ─────────────────────────────────────────────────────────────
+
+function distributionOf(sel: readonly Selected[]): PositionDistribution {
+  const counts = new Map<string, number>();
+  let unranked = 0;
+  for (const s of sel) {
+    const bucket = bucketOf(s.point.position);
+    if (bucket === null) unranked++;
+    else counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+  }
+  const buckets: DistributionBucket[] = POSITION_BUCKETS.map((b) => ({ id: b.id, label: b.label, count: counts.get(b.id) ?? 0 }));
+  return { buckets, unranked, checked: sel.length };
+}
+
+type KpiField = "visibilityPct" | "estimatedTraffic" | "averagePosition" | "shareOfVoicePct";
+
+function kpi(
+  field: KpiField,
+  current: RankIndicators,
+  previous: RankIndicators | null,
+  series: WeeklyIndicators[],
+  previousSeries: WeeklyIndicators[],
+): KpiSeries {
+  const values = (list: WeeklyIndicators[]) => list.map((w) => w[field]).filter((v): v is number => v !== null);
+  return {
+    value: current[field],
+    previous: previous ? previous[field] : null,
+    sparkline: values(series),
+    previousSparkline: values(previousSeries),
+  };
+}
+
+interface Group {
+  key: string;
+  /** Adresse d'affichage : celle du mot-clé le mieux classé de la page. */
+  url: string;
+  items: RankedSelected[];
+}
+
+/** Regroupe les mots-clés classés par page (adresse normalisée) ; les relevés sans adresse sont ignorés. */
+function groupByPage(sel: readonly Selected[]): Group[] {
+  const groups = new Map<string, Group>();
+  for (const s of ranked(sel)) {
+    const key = normalizeUrl(s.point.url);
+    if (key === null || !s.point.url) continue;
+    const g = groups.get(key);
+    if (g) g.items.push(s);
+    else groups.set(key, { key, url: s.point.url, items: [s] });
+  }
+  for (const g of groups.values()) {
+    g.items.sort((a, b) => a.point.position - b.point.position || (b.volume ?? -1) - (a.volume ?? -1) || byQuery(a.keyword, b.keyword));
+    g.url = g.items[0].point.url ?? g.url;
+  }
+  return [...groups.values()];
+}
+
+function trafficOfItems(items: readonly Selected[]): number {
+  let total = 0;
+  for (const s of items) if (s.volume !== null) total += s.volume * ctrAt(s.point.position);
+  return Math.round(total);
+}
+
+/**
+ * « Mal ciblées » : pour chaque page d'arrivée, nombre de mots-clés dont la page CIBLE est cette page mais dont une AUTRE page
+ * est classée (mots-clés classés seulement, cible renseignée).
+ */
+function mismatchCounts(sel: readonly Selected[], groups: readonly Group[]): Map<Group, number> {
+  const byNorm = new Map<string, Group>();
+  const byPath = new Map<string, Group>();
+  for (const g of groups) {
+    byNorm.set(g.key, g);
+    const p = pathKey(g.url);
+    if (p !== null && !byPath.has(p)) byPath.set(p, g);
+  }
+  const out = new Map<Group, number>();
+  for (const s of ranked(sel)) {
+    const target = s.keyword.targetPage;
+    if (!hasTarget(target) || urlMatchesTarget(s.point.url, target)) continue;
+    const group = isRelativeTarget(target) ? byPath.get(pathKey(target) ?? "") : byNorm.get(normalizeUrl(target) ?? "");
+    if (group) out.set(group, (out.get(group) ?? 0) + 1);
+  }
+  return out;
+}
+
+function landingPagesOf(sel: readonly Selected[], limit = 10): LandingPage[] {
+  const groups = groupByPage(sel);
+  const mismatched = mismatchCounts(sel, groups);
+  return groups
+    .map((group) => ({ group, traffic: trafficOfItems(group.items) }))
+    .sort((a, b) => b.traffic - a.traffic || b.group.items.length - a.group.items.length || a.group.key.localeCompare(b.group.key))
+    .slice(0, limit)
+    .map(({ group: g, traffic }): LandingPage => {
+      const best = g.items[0];
+      return {
+        url: g.url,
+        keywords: g.items.length,
+        averagePosition: round1(g.items.reduce((sum, s) => sum + s.point.position, 0) / g.items.length),
+        estimatedTraffic: traffic,
+        top3: g.items.filter((s) => s.point.position <= 3).length,
+        bestKeyword: { query: best.keyword.query, position: best.point.position },
+        mismatched: mismatched.get(g) ?? 0,
+      };
+    });
+}
+
+function bestKeywordsOf(sel: readonly Selected[], moveById: Map<string, KeywordMove>, limit = 10): BestKeyword[] {
+  return ranked(sel)
+    .map((s) => ({ s, traffic: estimatedTrafficOf(s.point.position, s.volume) }))
+    .sort((a, b) => trafficDesc(a.traffic, b.traffic) || a.s.point.position - b.s.point.position || byQuery(a.s.keyword, b.s.keyword))
+    .slice(0, limit)
+    .map(({ s, traffic }) => ({
+      keywordId: s.keyword.id,
+      query: s.keyword.query,
+      position: s.point.position,
+      places: moveById.get(s.keyword.id)?.places ?? null,
+      volume: s.volume,
+      estimatedTraffic: traffic,
+      url: s.point.url,
+    }));
+}
+
+export function buildLandscapeView(ds: RankDataset): LandscapeView {
+  const { idx, win, sel } = frame(ds);
+  const all = weeklySeries(
+    ds.points.filter((p) => idx.keywords.has(p.keywordId)),
+    idx.volumeOf,
+  );
+  const series = all.filter((w) => win.weeks.includes(w.week));
+  const previousSeries = all.filter((w) => win.previousWeeks.includes(w.week));
+
+  const current = computeIndicators(toIndicatorInputs(sel));
+  let previous: RankIndicators | null = null;
+  if (win.previousWeeks.length > 0) {
+    const prevSel = selectLatest(idx, win.previousWeeks[win.previousWeeks.length - 1], win.previousWeeks[0]);
+    previous = prevSel.length > 0 ? computeIndicators(toIndicatorInputs(prevSel)) : null;
+  }
+
+  const moves = sel.map(moveOf);
+  const moveById = new Map(moves.map((m) => [m.keywordId, m]));
+  const { gains, losses } = topMovers(moves);
+
+  const view: LandscapeView = {
+    week: win.endWeek,
+    weeksInPeriod: win.weeks.length,
+    trackedKeywords: ds.keywords.length,
+    checkedKeywords: sel.length,
+    visibility: kpi("visibilityPct", current, previous, series, previousSeries),
+    estimatedTraffic: kpi("estimatedTraffic", current, previous, series, previousSeries),
+    averagePosition: kpi("averagePosition", current, previous, series, previousSeries),
+    shareOfVoice: kpi("shareOfVoicePct", current, previous, series, previousSeries),
+    distribution: distributionOf(sel),
+    moves: sel.length > 0 ? summarizeMoves(moves) : emptyMoves(),
+    variations: ([7, 30, 90] as const).map((d) => computeVariation(idx, win.endWeek, d)),
+    summary: [],
+    bestKeywords: bestKeywordsOf(sel, moveById),
+    topGains: gains,
+    topLosses: losses,
+    landingPages: landingPagesOf(sel),
+  };
+  view.summary = buildLandscapeSummary(view);
+  return view;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Résumé écrit
+// ─────────────────────────────────────────────────────────────
+
+const MINUS = "−";
+const NBSP = " ";
+
+function fr1(n: number): string {
+  return n.toFixed(1).replace(".", ",");
+}
+
+function frInt(n: number): string {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
+}
+
+const plural = (n: number, one: string, many: string): string => (n > 1 ? many : one);
+
+function signed(n: number, format: (v: number) => string): string {
+  return `${n > 0 ? "+" : n < 0 ? MINUS : ""}${format(Math.abs(n))}`;
+}
+
+function describeMove(m: KeywordMove): string {
+  const impact = m.trafficImpact ?? 0;
+  const visits = `${signed(impact, frInt)} ${plural(Math.abs(impact), "visite", "visites")} par mois`;
+  let path: string;
+  if (m.kind === "entered") path = `entré dans le top 100 en position ${m.position}`;
+  else if (m.kind === "left") path = `sorti du top 100 (position ${m.previousPosition} auparavant)`;
+  else path = `passé de la position ${m.previousPosition} à la position ${m.position}`;
+  return `« ${m.query} », ${path} (${visits})`;
+}
+
+/**
+ * Résumé écrit de la vue Paysage : 2 à 5 phrases au vouvoiement, sans phrase absurde quand des données manquent
+ * (aucun mot-clé, aucun relevé, pas de comparaison, pas de mouvement). Fonction pure.
+ */
+export function buildLandscapeSummary(view: LandscapeView): string[] {
+  if (view.trackedKeywords === 0) {
+    return ["Aucun mot-clé n'est suivi pour ces réglages.", "Ajoutez des mots-clés pour suivre la visibilité de votre site dans Google."];
+  }
+  const visibility = view.visibility.value;
+  if (view.checkedKeywords === 0 || visibility === null) {
+    return [
+      `${plural(view.trackedKeywords, "Votre mot-clé suivi n'a", `Vos ${view.trackedKeywords} mots-clés suivis n'ont`)} pas encore de relevé de position sur cette période.`,
+      "Les chiffres apparaîtront dès le premier relevé hebdomadaire.",
+    ];
+  }
+
+  const out: string[] = [];
+  const n = view.checkedKeywords;
+  let first = `Votre site est visible sur ${fr1(visibility)}${NBSP}% des clics possibles de ${plural(n, "son mot-clé suivi", `ses ${n} mots-clés suivis`)}`;
+  const prev = view.visibility.previous;
+  if (prev !== null) {
+    const delta = round1(visibility - prev);
+    first += delta === 0 ? " (stable par rapport à la période précédente)" : ` (${signed(delta, fr1)}${NBSP}pt depuis la période précédente)`;
+  }
+  out.push(`${first}.`);
+
+  const top3 = view.distribution.buckets.find((b) => b.id === "top3")?.count ?? 0;
+  const page1 = top3 + (view.distribution.buckets.find((b) => b.id === "4-10")?.count ?? 0);
+  if (page1 === 0) out.push("Aucun de vos mots-clés n'est encore en première page.");
+  else out.push(`${top3} ${plural(top3, "mot-clé est", "mots-clés sont")} en top 3 et ${page1} en première page.`);
+
+  const m = view.moves;
+  if (m.up + m.down + m.entered + m.left + m.same > 0) {
+    if (m.up + m.down + m.entered + m.left === 0) out.push("Depuis le relevé précédent : aucun mouvement de position.");
+    else
+      out.push(
+        `Depuis le relevé précédent : ${m.up} ${plural(m.up, "gagné", "gagnés")}, ${m.down} ${plural(m.down, "perdu", "perdus")}, ${m.entered} ${plural(m.entered, "entré", "entrés")} et ${m.left} ${plural(m.left, "sorti", "sortis")}.`,
+      );
+  }
+
+  if (view.topGains[0]) out.push(`Le plus fort gain : ${describeMove(view.topGains[0])}.`);
+  if (view.topLosses[0]) out.push(`La plus forte perte : ${describeMove(view.topLosses[0])}.`);
+  return out.slice(0, 5);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Vue d'ensemble »
+// ─────────────────────────────────────────────────────────────
+
+/** `competitorPositions` : clé = id de mot-clé, valeur = position par domaine concurrent (voir OverviewRow). */
+export function buildOverviewView(
+  ds: RankDataset,
+  competitorPositions: Map<string, Record<string, number | null>>,
+  extras: { proposals: ProposedKeyword[]; rejected: { id: string; query: string }[] },
+): OverviewView {
+  const { idx, win, sel } = frame(ds);
+  const all = weeklySeries(
+    ds.points.filter((p) => idx.keywords.has(p.keywordId)),
+    idx.volumeOf,
+  );
+  const selById = new Map(sel.map((s) => [s.keyword.id, s]));
+  const blankCompetitors = (): Record<string, number | null> => Object.fromEntries(ds.site.competitors.map((c) => [c.domain, null]));
+
+  const rows: OverviewRow[] = ds.keywords.map((keyword) => {
+    const metric = ds.metrics[keyword.id];
+    const volume = idx.volumeOf(keyword.id);
+    const s = selById.get(keyword.id);
+    const base = {
+      keywordId: keyword.id,
+      query: keyword.query,
+      tags: keyword.tags,
+      competitorPositions: { ...blankCompetitors(), ...(competitorPositions.get(keyword.id) ?? {}) },
+      volume,
+      difficulty: metric?.difficulty ?? null,
+      intent: metric?.intent ?? null,
+      cpc: metric?.cpc ?? null,
+      targetPage: keyword.targetPage,
+    };
+    if (!s) {
+      return { ...base, position: null, checked: false, previousPosition: null, places: null, kind: null, features: [], ownFeatures: [], url: null, estimatedTraffic: null, week: null };
+    }
+    const move = moveOf(s);
+    return {
+      ...base,
+      position: s.point.position,
+      checked: true,
+      previousPosition: move.previousPosition,
+      places: move.places,
+      kind: move.kind,
+      features: s.point.features,
+      ownFeatures: s.point.ownFeatures,
+      url: s.point.url,
+      estimatedTraffic: estimatedTrafficOf(s.point.position, volume),
+      week: s.point.weekStart,
+    };
+  });
+
+  return {
+    week: win.endWeek,
+    series: all.filter((w) => win.weeks.includes(w.week)),
+    previousSeries: all.filter((w) => win.previousWeeks.includes(w.week)),
+    rows,
+    competitors: ds.site.competitors,
+    proposals: extras.proposals,
+    rejected: extras.rejected,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Pages »
+// ─────────────────────────────────────────────────────────────
+
+export function buildPagesView(ds: RankDataset): PagesView {
+  const { win, sel } = frame(ds);
+  const moveById = new Map(sel.map(moveOf).map((m) => [m.keywordId, m]));
+
+  const pages: PageRow[] = groupByPage(sel)
+    .map((g) => {
+      const keywords: PageKeyword[] = g.items.map((s) => ({
+        keywordId: s.keyword.id,
+        query: s.keyword.query,
+        position: s.point.position,
+        places: moveById.get(s.keyword.id)?.places ?? null,
+        volume: s.volume,
+        estimatedTraffic: estimatedTrafficOf(s.point.position, s.volume),
+        isTarget: urlMatchesTarget(s.point.url, s.keyword.targetPage),
+      }));
+      return {
+        url: g.url,
+        keywords,
+        averagePosition: round1(g.items.reduce((sum, s) => sum + s.point.position, 0) / g.items.length),
+        estimatedTraffic: trafficOfItems(g.items),
+        top3: g.items.filter((s) => s.point.position <= 3).length,
+        top10: g.items.filter((s) => s.point.position <= 10).length,
+      };
+    })
+    .sort((a, b) => b.estimatedTraffic - a.estimatedTraffic || b.keywords.length - a.keywords.length || a.url.localeCompare(b.url));
+
+  const states: Record<TargetState, number> = { match: 0, mismatch: 0, "no-target": 0, unranked: 0 };
+  const targets: TargetRow[] = sel
+    .map((s): TargetRow => {
+      const target = hasTarget(s.keyword.targetPage) ? s.keyword.targetPage : null;
+      const position = s.point.position;
+      const url = s.point.url;
+      let state: TargetState;
+      if (position === null) state = "unranked";
+      else if (target === null) state = "no-target";
+      else if (!url) state = "unranked"; // classé sans adresse connue : rien à comparer
+      else state = urlMatchesTarget(url, target) ? "match" : "mismatch";
+      states[state]++;
+      return { keywordId: s.keyword.id, query: s.keyword.query, targetPage: target, rankedUrl: url, position, state, volume: s.volume };
+    })
+    .sort(byQuery);
+
+  return { week: win.endWeek, pages, targets, states };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Cannibalisation »
+// ─────────────────────────────────────────────────────────────
+
+export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
+  const idx = buildIndex(ds);
+  const win = resolveWindow(ds, idx);
+  const weeks = new Set(win.weeks);
+
+  let rankedKeywords = 0;
+  const cannibalized: CannibalizedKeyword[] = [];
+  for (const keyword of idx.keywords.values()) {
+    const points = (idx.byKeyword.get(keyword.id) ?? []).filter((p) => weeks.has(p.weekStart));
+    const rankedPoints = points.filter((p) => p.position !== null);
+    if (rankedPoints.length === 0) continue;
+    rankedKeywords++;
+
+    const latest = points[points.length - 1];
+    const latestKey = latest.position !== null ? normalizeUrl(latest.url) : null;
+    const urls = new Map<string, CannibalizingUrl>();
+    for (const p of rankedPoints) {
+      const key = normalizeUrl(p.url);
+      if (key === null || p.position === null) continue;
+      const u = urls.get(key);
+      if (u) {
+        u.bestPosition = Math.min(u.bestPosition, p.position);
+        u.weeks++;
+        if (p.weekStart > u.lastWeek) {
+          u.lastWeek = p.weekStart;
+          u.url = p.url ?? u.url; // adresse d'affichage : celle du relevé le plus récent
+        }
+      } else {
+        urls.set(key, { url: p.url ?? key, bestPosition: p.position, lastWeek: p.weekStart, weeks: 1, current: key === latestKey });
+      }
+    }
+    if (urls.size < 2) continue;
+    const bestPosition = Math.min(...rankedPoints.map((p) => p.position ?? 100));
+    cannibalized.push({
+      keywordId: keyword.id,
+      query: keyword.query,
+      volume: idx.volumeOf(keyword.id),
+      position: latest.position,
+      targetPage: keyword.targetPage,
+      urls: [...urls.values()].sort((a, b) => (a.lastWeek < b.lastWeek ? 1 : a.lastWeek > b.lastWeek ? -1 : a.bestPosition - b.bestPosition)),
+      estimatedTraffic: estimatedTrafficOf(bestPosition, idx.volumeOf(keyword.id)),
+    });
+  }
+  cannibalized.sort((a, b) => trafficDesc(a.estimatedTraffic, b.estimatedTraffic) || b.urls.length - a.urls.length || byQuery(a, b));
+
+  return {
+    rankedKeywords,
+    cannibalized,
+    healthPct: rankedKeywords === 0 ? null : round1(((rankedKeywords - cannibalized.length) / rankedKeywords) * 100),
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vue « Éléments SERP »
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Éléments de la page de résultats au dernier relevé de chaque mot-clé. La base ne conserve que les éléments présents
+ * (`features`) et ceux que le site occupe (`ownFeatures`) : l'occupant des autres n'est PAS connu et n'est pas inventé.
+ */
+export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
+  const { win, sel } = frame(ds);
+  const presentOf = (s: Selected): SerpFeature[] => SERP_FEATURES.filter((f) => s.point.features.includes(f) || s.point.ownFeatures.includes(f));
+
+  const features = SERP_FEATURES.map((feature) => {
+    const keywords: SerpFeatureKeyword[] = sel
+      .filter((s) => presentOf(s).includes(feature))
+      .map((s) => ({
+        keywordId: s.keyword.id,
+        query: s.keyword.query,
+        position: s.point.position,
+        volume: s.volume,
+        owned: s.point.ownFeatures.includes(feature),
+      }))
+      .sort((a, b) => Number(b.owned) - Number(a.owned) || (b.volume ?? -1) - (a.volume ?? -1) || byQuery(a, b));
+    const owned = keywords.filter((k) => k.owned).length;
+    return {
+      feature,
+      label: SERP_FEATURE_LABELS[feature],
+      present: keywords.length,
+      owned,
+      opportunities: keywords.length - owned,
+      presentPct: sel.length === 0 ? null : round1((keywords.length / sel.length) * 100),
+      keywords,
+    };
+  });
+
+  const matrix = sel
+    .map((s) => ({
+      keywordId: s.keyword.id,
+      query: s.keyword.query,
+      position: s.point.position,
+      volume: s.volume,
+      features: presentOf(s),
+      ownFeatures: SERP_FEATURES.filter((f) => s.point.ownFeatures.includes(f)),
+    }))
+    .sort(byQuery);
+
+  return { week: win.endWeek, checkedKeywords: sel.length, features, matrix };
+}

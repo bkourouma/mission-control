@@ -130,6 +130,7 @@ export interface DataForSeoClient {
       limit?: number;
       offset?: number;
       mode?: "intersect" | "union";
+      orderBy?: string[];
     }): Promise<{ total: number; items: IntersectionItem[] }>;
   };
   keywords: {
@@ -407,7 +408,7 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
         if (!parsed) throw unexpectedResponseError();
         return parsed;
       },
-      async domainIntersection({ targets, locationCode, languageCode, limit = DEFAULT_LIMIT, offset = 0, mode = "intersect" }) {
+      async domainIntersection({ targets, locationCode, languageCode, limit = DEFAULT_LIMIT, offset = 0, mode = "intersect", orderBy }) {
         const domains = targets.map(normalizeDomain).filter(Boolean);
         if (domains.length < 2 || domains.length > 6) {
           throw new DataForSeoApiError("invalid_param", "L'écart de mots-clés compare 2 à 6 domaines : le site et jusqu'à 5 concurrents.");
@@ -422,6 +423,7 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
             limit,
             offset,
             intersection_mode: mode,
+            ...(orderBy && orderBy.length > 0 ? { order_by: orderBy } : {}),
           },
           estimateLabsCost(limit),
         );

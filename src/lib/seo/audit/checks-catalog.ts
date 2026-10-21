@@ -139,6 +139,8 @@ export const AUDIT_CHECKS: readonly AuditCheckDef[] = [
   def("http-no-redirect-to-https", "https", E, "site", "HTTP ne redirige pas vers HTTPS", "Le site reste accessible en HTTP non sécurisé, avec deux versions concurrentes de chaque page.", "Redirigez tout le trafic HTTP vers HTTPS par une redirection permanente 301.", { needs: ["https"] }),
   // verifiable : la redirection de http:// vers https:// est temporaire (302, 307).
   def("http-redirect-temporary", "https", W, "site", "Redirection HTTP vers HTTPS temporaire", "Une redirection temporaire n'indique pas aux moteurs que HTTPS est la version définitive.", "Remplacez-la par une redirection permanente 301.", { needs: ["https"] }),
+  // verifiable : l'URL de départ du site est en http:// (accueil exploré en http) et http.redirectsToHttps n'est pas vrai.
+  def("site-not-https", "https", W, "site", "Le site n'est pas servi en HTTPS", "Le site est accessible uniquement en HTTP non sécurisé : les navigateurs le signalent « non sécurisé », ce qui freine les visiteurs et pénalise le référencement.", "Installez un certificat HTTPS, puis redirigez tout le trafic HTTP vers HTTPS par une redirection permanente 301.", { needs: ["https"] }),
   // verifiable : URL de la page en http:// alors que le site est en https://, ou redirectChain qui repasse de https à http.
   def("page-served-over-http", "https", E, "page", "Pages servies en HTTP", "Une page accessible en HTTP non sécurisé est signalée « non sécurisée » et se classe moins bien.", "Redirigez-la vers sa version HTTPS et corrigez les liens qui y mènent.", { needs: ["https"] }),
   // verifiable : mixedContentCount supérieur à 0.

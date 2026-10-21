@@ -1,0 +1,171 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { AddReport, AdoptReport, GscImportReport, ImportReport, SiteKeywordDto, SiteKeywordsDto } from "@/lib/seo/site-keywords";
+
+/** Routes /api/seo/[siteId]/mots-cles/** et /api/seo/mots-cles-orphelins contre une VRAIE base SQLite temporaire. */
+
+let dir: string;
+let db: typeof import("@/lib/db");
+let listRoute: typeof import("./route");
+let itemRoute: typeof import("./[keywordId]/route");
+let importRoute: typeof import("./import/route");
+let gscRoute: typeof import("./import-search-console/route");
+let adoptRoute: typeof import("./rattacher/route");
+let orphansRoute: typeof import("../../mots-cles-orphelins/route");
+
+const UMAMI = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "mc-kwroutes-"));
+  const url = `file:${join(dir, "test.db").replace(/\\/g, "/")}`;
+  process.env.DATABASE_URL = url;
+  execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
+  db = await import("@/lib/db");
+  listRoute = await import("./route");
+  itemRoute = await import("./[keywordId]/route");
+  importRoute = await import("./import/route");
+  gscRoute = await import("./import-search-console/route");
+  adoptRoute = await import("./rattacher/route");
+  orphansRoute = await import("../../mots-cles-orphelins/route");
+}, 60_000);
+
+afterAll(async () => {
+  await db?.prisma.$disconnect();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+beforeEach(async () => {
+  await db.prisma.seoRankCheck.deleteMany();
+  await db.prisma.gscQueryDay.deleteMany();
+  await db.prisma.seoKeyword.deleteMany();
+  await db.prisma.site.deleteMany();
+});
+
+const req = (method: string, path: string, body?: unknown) =>
+  new NextRequest(`http://localhost/api/seo${path}`, {
+    method,
+    ...(body !== undefined ? { headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) } : {}),
+  });
+const ctx = <T>(params: Record<string, string>) => ({ params: Promise.resolve(params) }) as unknown as T;
+const json = async <T>(res: Response) => (await res.json()) as T;
+const mkSite = (data: Record<string, unknown> = {}) => db.prisma.site.create({ data: { name: "Exemple", domain: "exemple.com", scopeValue: "exemple.com", ...data } });
+
+describe("routes mots-clés d'un site", () => {
+  it("POST unitaire (201 + rapport) puis GET avec compteurs et filtres", async () => {
+    const site = await mkSite({ umamiWebsiteId: UMAMI });
+    const c = ctx<Parameters<typeof listRoute.POST>[1]>({ siteId: site.id });
+    const res = await listRoute.POST(req("POST", `/${site.id}/mots-cles`, { query: "  Logiciel Immo ", tags: ["Blog"], page: "/logiciel" }), c);
+    expect(res.status).toBe(201);
+    expect(await json<AddReport>(res)).toMatchObject({ added: 1, overLimit: [] });
+    const bulk = await listRoute.POST(req("POST", `/${site.id}/mots-cles`, { items: [{ query: "agence web" }, { query: "x" }] }), c);
+    expect(bulk.status).toBe(201);
+    expect(await json<AddReport>(bulk)).toMatchObject({ added: 1, tooShort: 1 });
+
+    const list = await json<SiteKeywordsDto>(await listRoute.GET(req("GET", `/${site.id}/mots-cles`), ctx<Parameters<typeof listRoute.GET>[1]>({ siteId: site.id })));
+    expect(list.counts).toMatchObject({ tracked: 2, limit: 500, remaining: 498 });
+    expect(list.keywords.find((k) => k.query === "logiciel immo")).toMatchObject({ tags: ["blog"], page: "/logiciel" });
+    const filtered = await json<SiteKeywordsDto>(await listRoute.GET(req("GET", `/${site.id}/mots-cles?tag=blog&q=logi`), ctx<Parameters<typeof listRoute.GET>[1]>({ siteId: site.id })));
+    expect(filtered.keywords.map((k) => k.query)).toEqual(["logiciel immo"]);
+    const bad = await listRoute.GET(req("GET", `/${site.id}/mots-cles?status=NOPE`), ctx<Parameters<typeof listRoute.GET>[1]>({ siteId: site.id }));
+    expect(bad.status).toBe(400);
+    expect((await db.prisma.seoKeyword.findFirstOrThrow({ where: { query: "agence web" } })).siteId).toBe(UMAMI);
+  });
+
+  it("POST : corps invalide 400, plein 409, site inconnu 404", async () => {
+    const site = await mkSite();
+    const c = ctx<Parameters<typeof listRoute.POST>[1]>({ siteId: site.id });
+    expect((await listRoute.POST(req("POST", `/${site.id}/mots-cles`, "pas du json"), c)).status).toBe(400);
+    expect((await listRoute.POST(req("POST", `/${site.id}/mots-cles`, { nope: 1 }), c)).status).toBe(400);
+    expect((await listRoute.POST(req("POST", `/${site.id}/mots-cles`, { query: "a" }), c)).status).toBe(400);
+    await db.prisma.seoKeyword.createMany({ data: Array.from({ length: 500 }, (_, i) => ({ siteId: site.id, seoSiteId: site.id, siteDomain: "exemple.com", query: `plein ${i}`, status: "TRACKED" as const })) });
+    const full = await listRoute.POST(req("POST", `/${site.id}/mots-cles`, { query: "un de trop" }), c);
+    expect(full.status).toBe(409);
+    expect((await json<{ error: string }>(full)).error).toContain("500");
+    const unknown = await listRoute.POST(req("POST", "/inconnu/mots-cles", { query: "mot" }), ctx<Parameters<typeof listRoute.POST>[1]>({ siteId: "inconnu" }));
+    expect(unknown.status).toBe(404);
+  });
+
+  it("PATCH puis DELETE (retrait = REJECTED) ; autre site -> 404", async () => {
+    const site = await mkSite();
+    const other = await mkSite({ domain: "autre.com", scopeValue: "autre.com" });
+    await listRoute.POST(req("POST", `/${site.id}/mots-cles`, { query: "mot" }), ctx<Parameters<typeof listRoute.POST>[1]>({ siteId: site.id }));
+    const row = await db.prisma.seoKeyword.findFirstOrThrow({ where: { seoSiteId: site.id } });
+    const c = ctx<Parameters<typeof itemRoute.PATCH>[1]>({ siteId: site.id, keywordId: row.id });
+
+    const patched = await itemRoute.PATCH(req("PATCH", `/${site.id}/mots-cles/${row.id}`, { tags: ["A", "b"], page: "https://exemple.com/x", locationCode: 2384, locationLabel: "Côte d'Ivoire" }), c);
+    expect(patched.status).toBe(200);
+    expect(await json<SiteKeywordDto>(patched)).toMatchObject({ tags: ["a", "b"], page: "https://exemple.com/x", locationCode: 2384 });
+    expect((await itemRoute.PATCH(req("PATCH", `/${site.id}/mots-cles/${row.id}`, {}), c)).status).toBe(400);
+    expect((await itemRoute.PATCH(req("PATCH", `/${site.id}/mots-cles/${row.id}`, { page: "mauvais" }), c)).status).toBe(400);
+
+    const foreign = ctx<Parameters<typeof itemRoute.PATCH>[1]>({ siteId: other.id, keywordId: row.id });
+    expect((await itemRoute.PATCH(req("PATCH", `/${other.id}/mots-cles/${row.id}`, { tags: ["x"] }), foreign)).status).toBe(404);
+    expect((await itemRoute.DELETE(req("DELETE", `/${other.id}/mots-cles/${row.id}`), ctx<Parameters<typeof itemRoute.DELETE>[1]>({ siteId: other.id, keywordId: row.id }))).status).toBe(404);
+
+    const del = await itemRoute.DELETE(req("DELETE", `/${site.id}/mots-cles/${row.id}`), ctx<Parameters<typeof itemRoute.DELETE>[1]>({ siteId: site.id, keywordId: row.id }));
+    expect(del.status).toBe(200);
+    expect(await json<SiteKeywordDto>(del)).toMatchObject({ id: row.id, status: "REJECTED" });
+    expect(await db.prisma.seoKeyword.count({ where: { id: row.id } })).toBe(1);
+  });
+
+  it("import CSV puis import Search Console", async () => {
+    const site = await mkSite();
+    const c = ctx<Parameters<typeof importRoute.POST>[1]>({ siteId: site.id });
+    const res = await importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, { content: "keyword;tags\nmot un;a\nmot deux;b\n", filename: "x.csv", tags: ["lot"] }), c);
+    expect(res.status).toBe(201);
+    expect(await json<ImportReport>(res)).toMatchObject({ added: 2, read: 2 });
+    expect((await importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, { filename: "x.csv" }), c)).status).toBe(400);
+    expect((await importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, { content: "a".repeat(1_048_577) }), c)).status).toBe(400);
+
+    const today = new Date().toISOString().slice(0, 10);
+    await db.prisma.gscQueryDay.create({ data: { siteId: site.id, date: today, query: "requete gsc", clicks: 2, impressions: 80, positionSum: 9 } });
+    const g = ctx<Parameters<typeof gscRoute.POST>[1]>({ siteId: site.id });
+    const gres = await gscRoute.POST(req("POST", `/${site.id}/mots-cles/import-search-console`, { limit: 10 }), g);
+    expect(gres.status).toBe(201);
+    expect(await json<GscImportReport>(gres)).toMatchObject({ candidates: 1, selected: 1, report: { added: 1 } });
+    expect((await gscRoute.POST(req("POST", `/${site.id}/mots-cles/import-search-console`, { limit: 0 }), g)).status).toBe(400);
+    // Corps absent : valeurs par défaut.
+    expect((await gscRoute.POST(req("POST", `/${site.id}/mots-cles/import-search-console`), g)).status).toBe(201);
+  });
+
+  it("orphelins : liste, compteur, rattachement", async () => {
+    const site = await mkSite({ umamiWebsiteId: UMAMI });
+    await db.prisma.seoKeyword.createMany({
+      data: [
+        { siteId: UMAMI, siteDomain: "x.com", query: "herite", status: "TRACKED" },
+        { siteId: "ailleurs", siteDomain: "y.com", query: "perdu", status: "TRACKED" },
+      ],
+    });
+    const listed = await json<{ count: number; keywords: { query: string }[] }>(await orphansRoute.GET());
+    expect(listed.count).toBe(2);
+    const res = await adoptRoute.POST(req("POST", `/${site.id}/mots-cles/rattacher`), ctx<Parameters<typeof adoptRoute.POST>[1]>({ siteId: site.id }));
+    expect(res.status).toBe(200);
+    expect(await json<AdoptReport>(res)).toMatchObject({ adopted: 1, skipped: 0 });
+    const after = await json<{ count: number; keywords: { query: string }[] }>(await orphansRoute.GET());
+    expect(after.keywords.map((k) => k.query)).toEqual(["perdu"]);
+  });
+
+  it("site archivé : 400 sur toute écriture, lecture permise", async () => {
+    const site = await mkSite({ archivedAt: new Date() });
+    await db.prisma.seoKeyword.create({ data: { siteId: site.id, seoSiteId: site.id, siteDomain: "exemple.com", query: "mot", status: "TRACKED" } });
+    const row = await db.prisma.seoKeyword.findFirstOrThrow();
+    const p = { siteId: site.id };
+    const calls = [
+      listRoute.POST(req("POST", `/${site.id}/mots-cles`, { query: "autre mot" }), ctx<Parameters<typeof listRoute.POST>[1]>(p)),
+      itemRoute.PATCH(req("PATCH", `/${site.id}/mots-cles/${row.id}`, { tags: ["x"] }), ctx<Parameters<typeof itemRoute.PATCH>[1]>({ ...p, keywordId: row.id })),
+      itemRoute.DELETE(req("DELETE", `/${site.id}/mots-cles/${row.id}`), ctx<Parameters<typeof itemRoute.DELETE>[1]>({ ...p, keywordId: row.id })),
+      importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, { content: "mot trois" }), ctx<Parameters<typeof importRoute.POST>[1]>(p)),
+      gscRoute.POST(req("POST", `/${site.id}/mots-cles/import-search-console`, {}), ctx<Parameters<typeof gscRoute.POST>[1]>(p)),
+      adoptRoute.POST(req("POST", `/${site.id}/mots-cles/rattacher`), ctx<Parameters<typeof adoptRoute.POST>[1]>(p)),
+    ];
+    for (const res of await Promise.all(calls)) {
+      expect(res.status).toBe(400);
+      expect((await json<{ error: string }>(res)).error).toContain("archivé");
+    }
+    expect((await listRoute.GET(req("GET", `/${site.id}/mots-cles`), ctx<Parameters<typeof listRoute.GET>[1]>(p))).status).toBe(200);
+  });
+});

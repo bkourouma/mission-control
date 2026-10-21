@@ -1,0 +1,529 @@
+/**
+ * Lectures Prisma des écrans Positions (F4) — SERVEUR seulement. Les calculs sont dans `rank-metrics.ts` (purs).
+ *
+ * Règles de lecture :
+ * - jamais de N+1 : un nombre FIXE de requêtes, quel que soit le nombre de mots-clés ou de sites ;
+ * - la colonne `results` (gros JSON) n'est JAMAIS lue sauf par `loadCompetitorPositions`, pour UNE semaine, et seulement si le site
+ *   a des concurrents suivis (tous les autres `select` sont explicites et l'excluent) ;
+ * - les `loadXView` renvoient toujours une vue valide (vide si besoin) et ne lèvent pas quand le jeu de données est vide.
+ */
+import { prisma } from "@/lib/db";
+import { COUNTRY_LOCATION_CODES, createPrismaSpendLedger, getSpendStatus, languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo";
+import { resolvePeriod, shiftDays, todayIso } from "@/lib/seo/period";
+import { weeklySeries } from "@/lib/seo/rank-metrics-core";
+import { buildCannibalizationView, buildLandscapeView, buildOverviewView, buildPagesView, buildSerpFeaturesView, viewWeek } from "@/lib/seo/rank-metrics";
+import type {
+  CannibalizationView,
+  LandscapeView,
+  OverviewView,
+  PagesView,
+  ProposedKeyword,
+  RankBanner,
+  RankContext,
+  RankDataset,
+  RankEmptyKind,
+  RankKeyword,
+  RankKeywordMetric,
+  RankLocationOption,
+  RankPoint,
+  SerpFeaturesView,
+  SiteRankBlockData,
+} from "@/lib/seo/rank-metrics-types";
+import { parseRankSettingsInput } from "@/lib/seo/rank-settings";
+import {
+  UNKNOWN_LOCATION_CODE,
+  isKeywordIntent,
+  parseRankResults,
+  parseSerpFeatures,
+  parseTags,
+  type IsoDay,
+  type RankDevice,
+} from "@/lib/seo/rank-types";
+
+type SearchInput = URLSearchParams | Record<string, string | string[] | undefined>;
+
+const TIME_ZONE = "Europe/Paris";
+/** Fenêtre minimale avant la dernière semaine (variations 7/30/90 jours : 90 jours plus une semaine de marge). */
+const VARIATION_LOOKBACK_DAYS = 98;
+/** Semaines lues pour le bloc du tableau de bord, et points de sa courbe. */
+const BLOCK_WEEKS = 14;
+const BLOCK_SPARKLINE_WEEKS = 12;
+
+/** Noms français des pays dont le code de lieu est connu (libellés des lieux sans `locationLabel`). */
+const COUNTRY_NAMES_FR: Record<string, string> = {
+  ci: "Côte d'Ivoire",
+  fr: "France",
+  sn: "Sénégal",
+  ma: "Maroc",
+  tn: "Tunisie",
+  dz: "Algérie",
+  cm: "Cameroun",
+  be: "Belgique",
+  ch: "Suisse",
+  ca: "Canada",
+  us: "États-Unis",
+  gb: "Royaume-Uni",
+  de: "Allemagne",
+  es: "Espagne",
+  it: "Italie",
+};
+
+/** Libellé d'un lieu sans libellé enregistré. */
+export function locationLabelFor(code: number): string {
+  if (code === UNKNOWN_LOCATION_CODE) return "Lieu inconnu (historique)";
+  const iso = Object.entries(COUNTRY_LOCATION_CODES).find(([, c]) => c === code)?.[0];
+  return (iso && COUNTRY_NAMES_FR[iso]) || `Lieu ${code}`;
+}
+
+function normalizeDomain(domain: string): string {
+  return domain.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/^www\./, "").replace(/[/?#].*$/, "");
+}
+
+const siteLocationOf = (country: string): number => locationCodeForCountry(country) ?? UNKNOWN_LOCATION_CODE;
+
+function toKeyword(
+  row: { id: string; query: string; tags: string; page: string | null; locationCode: number | null; languageCode: string | null; source: string },
+  siteLocation: number,
+  siteLanguage: string,
+): RankKeyword {
+  return {
+    id: row.id,
+    query: row.query,
+    tags: parseTags(row.tags),
+    targetPage: row.page && row.page.trim() ? row.page.trim() : null,
+    locationCode: row.locationCode ?? siteLocation,
+    languageCode: row.languageCode ?? siteLanguage,
+    source: row.source,
+  };
+}
+
+const pickDevice = (a: RankDevice | null): RankDevice => a ?? "mobile";
+
+// ─────────────────────────────────────────────────────────────
+// Contexte
+// ─────────────────────────────────────────────────────────────
+
+/** Charge le site, résout les réglages (appareil, lieu, période, étiquettes), l'état des écrans vides. null si le site n'existe pas. */
+export async function loadRankContext(siteId: string, search: SearchInput, now: Date = new Date()): Promise<RankContext | null> {
+  const site = await prisma.site.findUnique({
+    where: { id: siteId },
+    include: { competitors: { orderBy: [{ createdAt: "asc" }, { domain: "asc" }] } },
+  });
+  if (!site) return null;
+  const input = parseRankSettingsInput(search);
+  const siteLocation = siteLocationOf(site.country);
+  const siteLanguage = languageCodeFor(site.language);
+
+  const [trackedRows, groups, spend] = await Promise.all([
+    prisma.seoKeyword.findMany({
+      where: { seoSiteId: site.id, status: "TRACKED" },
+      select: { tags: true, locationCode: true, locationLabel: true },
+    }),
+    prisma.seoRankCheck.groupBy({
+      by: ["device", "locationCode"],
+      where: { siteId: site.id },
+      _count: { _all: true },
+      _max: { weekStart: true },
+      _min: { weekStart: true },
+    }),
+    getSpendStatus({ ledger: createPrismaSpendLedger(), now: () => now }),
+  ]);
+
+  // Données par appareil / lieu.
+  let totalChecks = 0;
+  let latestWeekAny: IsoDay | null = null;
+  let earliestWeek: IsoDay | null = null;
+  const countByLocation = new Map<number, number>();
+  const latestByDevice: Record<RankDevice, IsoDay | null> = { mobile: null, desktop: null };
+  const devicesWithData = new Set<RankDevice>();
+  for (const g of groups) {
+    const device: RankDevice = g.device === "desktop" ? "desktop" : "mobile";
+    const count = g._count._all;
+    totalChecks += count;
+    countByLocation.set(g.locationCode, (countByLocation.get(g.locationCode) ?? 0) + count);
+    devicesWithData.add(device);
+    const max = g._max.weekStart;
+    const min = g._min.weekStart;
+    if (max && (latestWeekAny === null || max > latestWeekAny)) latestWeekAny = max;
+    if (max && (latestByDevice[device] === null || max > (latestByDevice[device] ?? ""))) latestByDevice[device] = max;
+    if (min && (earliestWeek === null || min < earliestWeek)) earliestWeek = min;
+  }
+
+  // Appareil par défaut : celui du relevé le plus récent ; égalité ou aucun relevé : mobile.
+  let defaultDevice: RankDevice | null = null;
+  if (latestByDevice.mobile && latestByDevice.desktop) {
+    defaultDevice = latestByDevice.desktop > latestByDevice.mobile ? "desktop" : "mobile";
+  } else if (latestByDevice.desktop) defaultDevice = "desktop";
+  const device = input.device ?? pickDevice(defaultDevice);
+
+  // Lieu par défaut : celui du pays du site s'il a des relevés (ou si aucun relevé n'existe), sinon le lieu le plus relevé.
+  let defaultLocation = siteLocation;
+  if (totalChecks > 0 && !countByLocation.has(siteLocation)) {
+    defaultLocation = [...countByLocation.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+  }
+  const locationCode = input.locationCode ?? defaultLocation;
+
+  const period = resolvePeriod({
+    key: input.period.key,
+    compare: input.period.compare,
+    today: todayIso(now, TIME_ZONE),
+    earliest: earliestWeek ?? undefined,
+  });
+
+  // Options de la barre de réglages.
+  const labels = new Map<number, string>();
+  const tagSet = new Set<string>();
+  const codes = new Set<number>([siteLocation, defaultLocation, locationCode, ...countByLocation.keys()]);
+  let keywordsForSettings = 0;
+  for (const row of trackedRows) {
+    const code = row.locationCode ?? siteLocation;
+    codes.add(code);
+    if (row.locationLabel && !labels.has(code)) labels.set(code, row.locationLabel);
+    const tags = parseTags(row.tags);
+    for (const t of tags) tagSet.add(t);
+    if (code === locationCode && (input.tags.length === 0 || tags.some((t) => input.tags.includes(t)))) keywordsForSettings++;
+  }
+  const locations: RankLocationOption[] = [...codes]
+    .map((code) => ({ code, label: labels.get(code) ?? locationLabelFor(code) }))
+    .sort((a, b) => (a.code === UNKNOWN_LOCATION_CODE ? 1 : b.code === UNKNOWN_LOCATION_CODE ? -1 : a.label.localeCompare(b.label, "fr") || a.code - b.code));
+
+  const dataForSettings = groups.some((g) => g.device === device && g.locationCode === locationCode);
+
+  // Écran vide.
+  let empty: RankEmptyKind | null = null;
+  if (trackedRows.length === 0) empty = "no-keywords";
+  else if (totalChecks === 0) empty = !spend.configured ? "not-configured" : spend.paused ? "cap-reached" : "first-check-pending";
+  else if (!dataForSettings || keywordsForSettings === 0) empty = "no-data-for-settings";
+
+  const banners: RankBanner[] = [];
+  if (spend.paused) banners.push("cap-reached");
+  if (!spend.configured) banners.push("not-configured");
+  if (site.archivedAt) banners.push("archived");
+
+  return {
+    site: {
+      id: site.id,
+      name: site.name,
+      domain: site.domain,
+      country: site.country,
+      language: siteLanguage,
+      archived: site.archivedAt !== null,
+      competitors: site.competitors.map((c) => ({ domain: normalizeDomain(c.domain), name: c.name })),
+    },
+    settings: { device, locationCode, period, tags: input.tags },
+    options: {
+      devices: ["mobile", "desktop"],
+      devicesWithData: (["mobile", "desktop"] as const).filter((d) => devicesWithData.has(d)),
+      locations,
+      tags: [...tagSet].sort((a, b) => a.localeCompare(b, "fr")),
+    },
+    spend: { month: spend.month, spentUsd: spend.spentUsd, capUsd: spend.capUsd, remainingUsd: spend.remainingUsd, paused: spend.paused, configured: spend.configured },
+    trackedKeywords: trackedRows.length,
+    latestWeekAny,
+    empty,
+    banners,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Jeu de données
+// ─────────────────────────────────────────────────────────────
+
+const metricKey = (query: string, languageCode: string): string => `${query}\u0000${languageCode}`;
+
+/**
+ * Lit le jeu de données d'un écran : mots-clés TRACKED du site (lieu et étiquettes des réglages), relevés de l'appareil et du lieu
+ * choisis SANS la colonne `results`, métriques. Fenêtre des relevés : de min(début de la période précédente ou courante, dernière
+ * semaine − 98 jours) jusqu'à aujourd'hui. Trois requêtes, quel que soit le nombre de mots-clés.
+ */
+export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
+  const { settings, site } = ctx;
+  const siteLocation = siteLocationOf(site.country);
+  const rows = await prisma.seoKeyword.findMany({
+    where: { seoSiteId: site.id, status: "TRACKED" },
+    select: { id: true, query: true, tags: true, page: true, locationCode: true, languageCode: true, source: true },
+    orderBy: { query: "asc" },
+  });
+  const wanted = settings.tags;
+  const keywords = rows
+    .map((r) => toKeyword(r, siteLocation, site.language))
+    .filter((k) => k.locationCode === settings.locationCode && (wanted.length === 0 || k.tags.some((t) => wanted.includes(t))));
+  const ids = new Set(keywords.map((k) => k.id));
+
+  const periodStart = (settings.period.previous ?? settings.period.current).from;
+  const lastWeek = ctx.latestWeekAny ?? settings.period.current.to;
+  const from = [periodStart, shiftDays(lastWeek, -VARIATION_LOOKBACK_DAYS)].sort()[0];
+
+  const [checks, metricRows] = await Promise.all([
+    keywords.length === 0
+      ? Promise.resolve([])
+      : prisma.seoRankCheck.findMany({
+          where: { siteId: site.id, device: settings.device, locationCode: settings.locationCode, weekStart: { gte: from } },
+          select: { keywordId: true, weekStart: true, position: true, url: true, features: true, ownFeatures: true },
+          orderBy: [{ weekStart: "asc" }, { keywordId: "asc" }],
+        }),
+    keywords.length === 0
+      ? Promise.resolve([])
+      : prisma.seoKeywordMetric.findMany({
+          where: { locationCode: settings.locationCode, query: { in: [...new Set(keywords.map((k) => k.query))] } },
+          select: { query: true, languageCode: true, volume: true, difficulty: true, intent: true, cpc: true },
+        }),
+  ]);
+
+  const points: RankPoint[] = [];
+  const weeks = new Set<IsoDay>();
+  for (const c of checks) {
+    if (!ids.has(c.keywordId)) continue;
+    weeks.add(c.weekStart);
+    points.push({
+      keywordId: c.keywordId,
+      weekStart: c.weekStart,
+      position: c.position,
+      url: c.url,
+      features: c.features === "[]" ? [] : parseSerpFeatures(c.features),
+      ownFeatures: c.ownFeatures === "[]" ? [] : parseSerpFeatures(c.ownFeatures),
+    });
+  }
+
+  const metricByKey = new Map(metricRows.map((m) => [metricKey(m.query, m.languageCode), m]));
+  const metrics: Record<string, RankKeywordMetric> = {};
+  for (const k of keywords) {
+    const m = metricByKey.get(metricKey(k.query, k.languageCode));
+    if (!m) continue;
+    metrics[k.id] = {
+      volume: m.volume,
+      difficulty: m.difficulty,
+      intent: isKeywordIntent(m.intent) ? m.intent : null,
+      cpc: m.cpc,
+    };
+  }
+
+  const sortedWeeks = [...weeks].sort();
+  return {
+    site,
+    settings,
+    keywords,
+    points,
+    metrics,
+    weeks: sortedWeeks,
+    latestWeek: sortedWeeks.length > 0 ? sortedWeeks[sortedWeeks.length - 1] : null,
+  };
+}
+
+/**
+ * Meilleure position de chaque concurrent suivi, par mot-clé, pour UNE semaine (rang du premier résultat dont le domaine est le
+ * concurrent ou l'un de ses sous-domaines ; null = absent du top 100 relevé). Seule lecture de `results`. Sans concurrent
+ * suivi (ou sans semaine) : aucune lecture. Clé = id de mot-clé ; tous les domaines concurrents figurent dans chaque entrée.
+ */
+export async function loadCompetitorPositions(ctx: RankContext, keywordIds: string[], week: IsoDay | null): Promise<Map<string, Record<string, number | null>>> {
+  const out = new Map<string, Record<string, number | null>>();
+  const domains = ctx.site.competitors.map((c) => c.domain);
+  if (domains.length === 0 || week === null || keywordIds.length === 0) return out;
+  const wanted = new Set(keywordIds);
+  const rows = await prisma.seoRankCheck.findMany({
+    where: { siteId: ctx.site.id, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: week },
+    select: { keywordId: true, results: true },
+  });
+  for (const row of rows) {
+    if (!wanted.has(row.keywordId)) continue;
+    const best: Record<string, number | null> = Object.fromEntries(domains.map((d) => [d, null]));
+    for (const [rank, domain] of parseRankResults(row.results)) {
+      for (const d of domains) {
+        if ((domain === d || domain.endsWith(`.${d}`)) && (best[d] === null || rank < (best[d] ?? Infinity))) best[d] = rank;
+      }
+    }
+    out.set(row.keywordId, best);
+  }
+  return out;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vues
+// ─────────────────────────────────────────────────────────────
+
+export async function loadLandscapeView(ctx: RankContext): Promise<LandscapeView> {
+  return buildLandscapeView(await loadRankDataset(ctx));
+}
+
+export async function loadOverviewView(ctx: RankContext): Promise<OverviewView> {
+  const ds = await loadRankDataset(ctx);
+  const [competitors, proposals, rejected] = await Promise.all([
+    loadCompetitorPositions(ctx, ds.keywords.map((k) => k.id), viewWeek(ds)),
+    prisma.seoKeyword.findMany({
+      where: { seoSiteId: ctx.site.id, status: "PROPOSED" },
+      select: { id: true, query: true, reason: true, page: true },
+      orderBy: [{ createdAt: "desc" }, { query: "asc" }],
+    }),
+    prisma.seoKeyword.findMany({
+      where: { seoSiteId: ctx.site.id, status: "REJECTED" },
+      select: { id: true, query: true },
+      orderBy: { query: "asc" },
+    }),
+  ]);
+  const proposed: ProposedKeyword[] = proposals.map((p) => ({ id: p.id, query: p.query, reason: p.reason, page: p.page }));
+  return buildOverviewView(ds, competitors, { proposals: proposed, rejected });
+}
+
+export async function loadPagesView(ctx: RankContext): Promise<PagesView> {
+  return buildPagesView(await loadRankDataset(ctx));
+}
+
+export async function loadCannibalizationView(ctx: RankContext): Promise<CannibalizationView> {
+  return buildCannibalizationView(await loadRankDataset(ctx));
+}
+
+export async function loadSerpFeaturesView(ctx: RankContext): Promise<SerpFeaturesView> {
+  return buildSerpFeaturesView(await loadRankDataset(ctx));
+}
+
+// ─────────────────────────────────────────────────────────────
+// Bloc du tableau de bord
+// ─────────────────────────────────────────────────────────────
+
+function emptyBlock(siteId: string, trackedKeywords: number, hasData: boolean): SiteRankBlockData {
+  return {
+    siteId,
+    hasData,
+    trackedKeywords,
+    lastWeek: null,
+    visibilityPct: null,
+    previousVisibilityPct: null,
+    averagePosition: null,
+    previousAveragePosition: null,
+    estimatedTraffic: null,
+    checkedKeywords: 0,
+    top3: 0,
+    top10: 0,
+    sparkline: [],
+    device: null,
+  };
+}
+
+/**
+ * Bloc « Visibilité et positions » pour plusieurs sites (clé = Site.id), en cinq requêtes quel que soit le nombre de sites :
+ * sites, mots-clés suivis, dernière semaine de relevé par site, relevés des 14 dernières semaines (sans `results`), métriques.
+ * Un site sans mot-clé suivi figure dans le résultat avec `hasData: false`. Appareil : celui du relevé le plus récent (égalité :
+ * mobile) ; lieu : celui du pays du site s'il a des relevés, sinon le plus fréquent.
+ * Les 14 semaines se comptent à partir de la dernière semaine de chaque site (un site sans relevé récent garde son dernier état).
+ */
+export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date()): Promise<Map<string, SiteRankBlockData>> {
+  void now; // la fenêtre se compte depuis la dernière semaine de chaque site, pas depuis aujourd'hui
+  const out = new Map<string, SiteRankBlockData>();
+  const ids = [...new Set(siteIds)];
+  if (ids.length === 0) return out;
+
+  const [sites, keywordRows, lastWeeks] = await Promise.all([
+    prisma.site.findMany({ where: { id: { in: ids } }, select: { id: true, country: true, language: true } }),
+    prisma.seoKeyword.findMany({
+      where: { seoSiteId: { in: ids }, status: "TRACKED" },
+      select: { id: true, seoSiteId: true, query: true, tags: true, page: true, locationCode: true, languageCode: true, source: true },
+    }),
+    prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids } }, _max: { weekStart: true } }),
+  ]);
+  const siteById = new Map(sites.map((s) => [s.id, s]));
+  const lastWeekBySite = new Map(lastWeeks.map((g) => [g.siteId, g._max.weekStart]));
+
+  const startBySite = new Map<string, IsoDay>();
+  for (const [siteId, last] of lastWeekBySite) if (last) startBySite.set(siteId, shiftDays(last, -7 * (BLOCK_WEEKS - 1)));
+  const globalStart = [...startBySite.values()].sort()[0];
+
+  const [checks, metricRows] = await Promise.all([
+    globalStart === undefined
+      ? Promise.resolve([])
+      : prisma.seoRankCheck.findMany({
+          where: { siteId: { in: [...startBySite.keys()] }, weekStart: { gte: globalStart } },
+          select: { siteId: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true },
+        }),
+    keywordRows.length === 0
+      ? Promise.resolve([])
+      : prisma.seoKeywordMetric.findMany({
+          where: { query: { in: [...new Set(keywordRows.map((k) => k.query))] } },
+          select: { query: true, locationCode: true, languageCode: true, volume: true },
+        }),
+  ]);
+
+  const volumeByKey = new Map(metricRows.map((m) => [`${m.query}\u0000${m.locationCode}\u0000${m.languageCode}`, m.volume]));
+  const keywordsBySite = new Map<string, RankKeyword[]>();
+  for (const row of keywordRows) {
+    const site = row.seoSiteId ? siteById.get(row.seoSiteId) : undefined;
+    if (!site || !row.seoSiteId) continue;
+    const list = keywordsBySite.get(row.seoSiteId) ?? [];
+    list.push(toKeyword(row, siteLocationOf(site.country), languageCodeFor(site.language)));
+    keywordsBySite.set(row.seoSiteId, list);
+  }
+  const checksBySite = new Map<string, typeof checks>();
+  for (const c of checks) {
+    const list = checksBySite.get(c.siteId) ?? [];
+    list.push(c);
+    checksBySite.set(c.siteId, list);
+  }
+
+  for (const siteId of ids) {
+    const site = siteById.get(siteId);
+    const keywords = keywordsBySite.get(siteId) ?? [];
+    const lastAny = lastWeekBySite.get(siteId) ?? null;
+    if (!site || keywords.length === 0) {
+      out.set(siteId, emptyBlock(siteId, keywords.length, false));
+      continue;
+    }
+    const block = emptyBlock(siteId, keywords.length, lastAny !== null);
+    out.set(siteId, block);
+    const start = startBySite.get(siteId);
+    if (!start) continue;
+
+    const byId = new Map(keywords.map((k) => [k.id, k]));
+    const rows = (checksBySite.get(siteId) ?? []).filter((c) => c.weekStart >= start && byId.has(c.keywordId));
+    if (rows.length === 0) continue;
+
+    // Appareil du relevé le plus récent ; égalité : mobile.
+    let latest = "";
+    const devicesAtLatest = new Set<string>();
+    for (const r of rows) {
+      if (r.weekStart > latest) {
+        latest = r.weekStart;
+        devicesAtLatest.clear();
+      }
+      if (r.weekStart === latest) devicesAtLatest.add(r.device);
+    }
+    const device: RankDevice = devicesAtLatest.size === 1 && devicesAtLatest.has("desktop") ? "desktop" : "mobile";
+    const deviceRows = rows.filter((r) => r.device === device);
+
+    // Lieu : celui du pays du site s'il a des relevés, sinon le plus fréquent.
+    const counts = new Map<number, number>();
+    for (const r of deviceRows) counts.set(r.locationCode, (counts.get(r.locationCode) ?? 0) + 1);
+    const siteLocation = siteLocationOf(site.country);
+    const locationCode = counts.has(siteLocation) ? siteLocation : ([...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? siteLocation);
+
+    const inScope = new Set(keywords.filter((k) => k.locationCode === locationCode).map((k) => k.id));
+    const points = deviceRows.filter((r) => r.locationCode === locationCode && inScope.has(r.keywordId));
+    const volumeOf = (id: string): number | null => {
+      const k = byId.get(id);
+      const v = k ? volumeByKey.get(`${k.query}\u0000${k.locationCode}\u0000${k.languageCode}`) : undefined;
+      return typeof v === "number" ? v : null;
+    };
+    const series = weeklySeries(points, volumeOf);
+    const last = series[series.length - 1];
+    if (!last) {
+      block.device = device;
+      continue;
+    }
+    const before = series.length > 1 ? series[series.length - 2] : null;
+    Object.assign(block, {
+      device,
+      lastWeek: last.week,
+      visibilityPct: last.visibilityPct,
+      previousVisibilityPct: before?.visibilityPct ?? null,
+      averagePosition: last.averagePosition,
+      previousAveragePosition: before?.averagePosition ?? null,
+      estimatedTraffic: last.estimatedTraffic,
+      checkedKeywords: last.checked,
+      top3: last.top3,
+      top10: last.top10,
+      sparkline: series
+        .slice(-BLOCK_SPARKLINE_WEEKS)
+        .map((w) => w.visibilityPct)
+        .filter((v): v is number => v !== null),
+    } satisfies Partial<SiteRankBlockData>);
+  }
+  return out;
+}

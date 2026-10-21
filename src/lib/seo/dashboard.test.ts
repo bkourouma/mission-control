@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildTrafficBlock, buildVisibilityBlock, groupByFolder, trafficRanges, type KeywordCheck } from "@/lib/seo/dashboard-logic";
+import { buildTrafficBlock, groupByFolder, trafficRanges, visibilityBlockFromRank } from "@/lib/seo/dashboard-logic";
 import { cardMatches, countCards, filterCards, hideArchived, normalizeSearch } from "@/lib/seo/dashboard-filter";
 import type { ProjectCard, ProjectGroup } from "@/lib/seo/dashboard-types";
 import { shiftDays } from "@/lib/seo/period";
-import { visibility } from "@/lib/serp";
+import type { SiteRankBlockData } from "@/lib/seo/rank-metrics-types";
 
 const TO = "2026-10-18";
 
@@ -73,63 +73,65 @@ describe("buildTrafficBlock", () => {
   });
 });
 
-const chk = (iso: string, ownPosition: number | null): KeywordCheck => ({ checkedAt: iso, ownPosition });
+const rank = (over: Partial<SiteRankBlockData> = {}): SiteRankBlockData => ({
+  siteId: "s1",
+  hasData: true,
+  trackedKeywords: 4,
+  lastWeek: "2026-10-12",
+  visibilityPct: 12.5,
+  previousVisibilityPct: null,
+  averagePosition: 7.4,
+  previousAveragePosition: null,
+  estimatedTraffic: 320,
+  checkedKeywords: 3,
+  top3: 1,
+  top10: 2,
+  sparkline: [12.5],
+  device: "mobile",
+  ...over,
+});
 
-describe("buildVisibilityBlock", () => {
-  it("aucun mot-clé : NO_KEYWORDS", () => {
-    expect(buildVisibilityBlock([])).toEqual({ state: "NO_KEYWORDS" });
+describe("visibilityBlockFromRank", () => {
+  it("aucun résumé ou aucun mot-clé suivi : NO_KEYWORDS", () => {
+    expect(visibilityBlockFromRank(undefined)).toEqual({ state: "NO_KEYWORDS" });
+    expect(visibilityBlockFromRank(rank({ trackedKeywords: 0, hasData: false, lastWeek: null, visibilityPct: null }))).toEqual({ state: "NO_KEYWORDS" });
   });
 
-  it("mots-clés sans relevé : NO_CHECK avec le nombre suivi", () => {
-    expect(buildVisibilityBlock([{ checks: [] }, { checks: [] }])).toEqual({ state: "NO_CHECK", tracked: 2 });
+  it("mots-clés suivis sans relevé : NO_CHECK avec le nombre suivi", () => {
+    expect(visibilityBlockFromRank(rank({ trackedKeywords: 2, hasData: false, lastWeek: null, visibilityPct: null }))).toEqual({ state: "NO_CHECK", tracked: 2 });
   });
 
-  it("un seul relevé : visibilité calculée, pas d'écart, top 3 / top 10", () => {
-    const b = buildVisibilityBlock([
-      { checks: [chk("2026-10-12T08:00:00Z", 1)] },
-      { checks: [chk("2026-10-12T08:00:00Z", 8)] },
-      { checks: [chk("2026-10-12T08:00:00Z", null)] },
-      { checks: [] },
-    ]);
+  it("premier relevé sans précédent : OK, écart null, lundi de la dernière semaine", () => {
+    const b = visibilityBlockFromRank(rank());
+    expect(b).toEqual({
+      state: "OK",
+      tracked: 4,
+      checked: 3,
+      visibility: 12.5,
+      change: null,
+      top3: 1,
+      top10: 2,
+      averagePosition: 7.4,
+      estimatedTraffic: 320,
+      sparkline: [12.5],
+      device: "mobile",
+      lastCheckAt: "2026-10-12T00:00:00.000Z",
+    });
+  });
+
+  it("variation : visibilité moins la semaine précédente, arrondie à 1 décimale (négative possible)", () => {
+    const up = visibilityBlockFromRank(rank({ visibilityPct: 12.5, previousVisibilityPct: 9.1 }));
+    const down = visibilityBlockFromRank(rank({ visibilityPct: 8, previousVisibilityPct: 8.3 }));
+    expect(up).toMatchObject({ state: "OK", change: 3.4 });
+    expect(down).toMatchObject({ state: "OK", change: -0.3 });
+  });
+
+  it("position moyenne et trafic estimé inconnus restent null ; courbe limitée à 12 semaines", () => {
+    const b = visibilityBlockFromRank(rank({ averagePosition: null, estimatedTraffic: null, sparkline: Array.from({ length: 14 }, (_, i) => i) }));
     if (b.state !== "OK") throw new Error("état inattendu");
-    expect(b.tracked).toBe(4);
-    expect(b.checked).toBe(3);
-    expect(b.visibility).toBe(visibility([1, 8, null], 3));
-    expect(b.change).toBeNull();
-    expect(b.top3).toBe(1);
-    expect(b.top10).toBe(2);
-    expect(b.sparkline).toEqual([b.visibility]);
-    expect(b.lastCheckAt).toBe("2026-10-12T08:00:00Z");
-  });
-
-  it("écart vs relevé précédent sur les mêmes mots-clés (un mot-clé neuf ne fausse pas l'écart)", () => {
-    const b = buildVisibilityBlock([
-      { checks: [chk("2026-10-19T08:00:00Z", 1), chk("2026-10-12T08:00:00Z", 5)] }, // ordre inversé : trié par la fonction
-      { checks: [chk("2026-10-19T08:00:00Z", 3)] }, // neuf : exclu de l'écart
-    ]);
-    if (b.state !== "OK") throw new Error("état inattendu");
-    expect(b.change).toBe(Math.round((visibility([1], 1) - visibility([5], 1)) * 10) / 10);
-    expect(b.visibility).toBe(visibility([1, 3], 2));
-  });
-
-  it("absent de la 1re page : visibilité 0, hors top 10", () => {
-    const b = buildVisibilityBlock([{ checks: [chk("2026-10-12T08:00:00Z", null)] }]);
-    expect(b).toMatchObject({ state: "OK", visibility: 0, top3: 0, top10: 0 });
-  });
-
-  it("courbe hebdomadaire : dernier relevé de la semaine, 12 semaines au plus, du plus ancien au plus récent", () => {
-    const checks: KeywordCheck[] = [];
-    for (let w = 0; w < 15; w++) {
-      const monday = new Date(Date.UTC(2026, 6, 6 + 7 * w, 9));
-      checks.push(chk(monday.toISOString(), 5));
-      // Même semaine, deux jours plus tard : c'est ce relevé qui compte.
-      checks.push(chk(new Date(monday.getTime() + 2 * 86_400_000).toISOString(), w === 14 ? 1 : 5));
-    }
-    const b = buildVisibilityBlock([{ checks }]);
-    if (b.state !== "OK") throw new Error("état inattendu");
-    expect(b.sparkline).toHaveLength(12);
-    expect(b.sparkline[11]).toBe(visibility([1], 1));
-    expect(b.sparkline[0]).toBe(visibility([5], 1));
+    expect(b.averagePosition).toBeNull();
+    expect(b.estimatedTraffic).toBeNull();
+    expect(b.sparkline).toEqual(Array.from({ length: 12 }, (_, i) => i + 2));
   });
 });
 

@@ -146,13 +146,11 @@ export function buildAgentBlock(finished: FinishedRunRow[], active: ActiveRunRow
 
 // ── États des blocs ──────────────────────────────────────────
 
-export type VisibilityView = "link-umami" | "choose-keywords" | "pending-check" | "ready";
+export type VisibilityView = "choose-keywords" | "pending-check" | "ready";
 
 /** Quel écran afficher pour le bloc « Positions » ? */
 export function visibilityView(block: VisibilityBlock): VisibilityView {
   switch (block.state) {
-    case "NO_UMAMI":
-      return "link-umami";
     case "NO_KEYWORDS":
       return "choose-keywords";
     case "NO_CHECK":

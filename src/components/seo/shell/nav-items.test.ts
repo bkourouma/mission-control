@@ -6,17 +6,17 @@ describe("navItems", () => {
     expect(navItems(null).map((i) => i.id)).toEqual(["projets", "dossiers", "nouveau"]);
   });
 
-  it("dans un site : retour aux projets, pages du site, puis entrées « Bientôt » sans lien", () => {
+  it("dans un site : retour aux projets, pages du site (dont Audit), puis entrées « Bientôt » sans lien", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
-      "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "parametres",
-      "audit", "mots-cles", "rapports",
+      "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit", "parametres",
+      "mots-cles", "rapports",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
     const soon = items.filter((i) => i.section === "soon");
-    expect(soon).toHaveLength(3);
+    expect(soon).toHaveLength(2);
     expect(soon.every((i) => i.disabled && i.href === null)).toBe(true);
-    expect(soon.map((i) => i.id)).toEqual(["audit", "mots-cles", "rapports"]);
+    expect(soon.map((i) => i.id)).toEqual(["mots-cles", "rapports"]);
   });
 
   it("Concurrents : entrée de site activée, juste après Positions", () => {
@@ -24,6 +24,15 @@ describe("navItems", () => {
     const ids = items.map((i) => i.id);
     expect(ids.indexOf("concurrents")).toBe(ids.indexOf("positions") + 1);
     expect(items.find((i) => i.id === "concurrents")).toMatchObject({ href: "/seo/abc/concurrents", section: "site", disabled: false, label: "Concurrents" });
+  });
+});
+
+describe("Audit", () => {
+  it("entrée de site active vers /audit, plus « Bientôt »", () => {
+    expect(navItems("abc").find((i) => i.id === "audit")).toMatchObject({ href: "/seo/abc/audit", section: "site", disabled: false, label: "Audit" });
+  });
+  it("encode l'identifiant du site", () => {
+    expect(navItems("a b").find((i) => i.id === "audit")?.href).toBe("/seo/a%20b/audit");
   });
 });
 
@@ -43,6 +52,14 @@ describe("activeItemId", () => {
     expect(activeItemId(items, "/seo/abc/positions/vue-ensemble")).toBe("positions");
     expect(activeItemId(items, "/seo/abc/concurrents")).toBe("concurrents");
     expect(activeItemId(items, "/seo/abc/concurrents/exemple.fr")).toBe("concurrents");
+  });
+  it("Audit : actif pour /audit et tous ses sous-chemins, jamais Vue d'ensemble", () => {
+    for (const path of ["/seo/abc/audit", "/seo/abc/audit/", "/seo/abc/audit/problemes", "/seo/abc/audit/pages/xyz", "/seo/abc/audit/vitesse"]) {
+      expect(activeItemId(items, path)).toBe("audit");
+    }
+  });
+  it("un segment qui commence comme « audit » n'active pas Audit", () => {
+    expect(activeItemId(items, "/seo/abc/auditeur")).toBe("vue-ensemble");
   });
   it("Projets n'est jamais actif dans un site", () => {
     expect(activeItemId(items, "/seo/abc")).not.toBe("projets");
@@ -73,6 +90,10 @@ describe("switchSitePath", () => {
   it("sans site dans le chemin, ouvre la vue d'ensemble", () => {
     expect(switchSitePath("/seo", "xyz")).toBe("/seo/xyz");
     expect(switchSitePath("/seo/nouveau", "xyz")).toBe("/seo/xyz");
+  });
+  it("conserve les sous-chemins d'Audit", () => {
+    expect(switchSitePath("/seo/abc/audit/problemes", "xyz")).toBe("/seo/xyz/audit/problemes");
+    expect(switchSitePath("/seo/abc/audit/pages/p1", "xyz")).toBe("/seo/xyz/audit/pages/p1");
   });
   it("encode l'identifiant", () => {
     expect(switchSitePath("/seo/abc/agent", "a b")).toBe("/seo/a%20b/agent");

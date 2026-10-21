@@ -808,19 +808,19 @@ model SiteFolder {
 
 // Un projet SEO = un site.
 model Site {
-  id             String           @id @default(cuid())
+  id             String              @id @default(cuid())
   name           String
   domain         String // « exemple.com », sans protocole ni « www. »
-  scope          SiteScope        @default(DOMAIN)
+  scope          SiteScope           @default(DOMAIN)
   scopeValue     String // la portée suivie : le domaine, le sous-domaine, le sous-dossier ou l'URL
-  country        String           @default("ci") // pays cible (code ISO en minuscules)
-  language       String           @default("fr")
+  country        String              @default("ci") // pays cible (code ISO en minuscules)
+  language       String              @default("fr")
   city           String? // ville cible facultative
   gscProperty    String? // propriété Search Console (« sc-domain:… » ou préfixe d'URL)
   ga4PropertyId  String? // identifiant de propriété GA4 (numérique), facultatif
-  umamiWebsiteId String?          @unique // site Umami lié : fait le lien avec SeoKeyword.siteId, ClaudeRun.siteId, ProjectRepo.siteId
+  umamiWebsiteId String?             @unique // site Umami lié : fait le lien avec SeoKeyword.siteId, ClaudeRun.siteId, ProjectRepo.siteId
   folderId       String?
-  folder         SiteFolder?      @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  folder         SiteFolder?         @relation(fields: [folderId], references: [id], onDelete: SetNull)
   archivedAt     DateTime? // archivé : historique gardé, plus aucune mise à jour
   competitors    SiteCompetitor[] // 10 au plus (limite appliquée côté logique)
   gscRows        GscRow[]
@@ -832,8 +832,13 @@ model Site {
   syncRuns       SeoSyncRun[]
   keywords       SeoKeyword[]
   rankChecks     SeoRankCheck[]
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  auditSettings  SiteAuditSettings?
+  audits         SiteAudit[]
+  checkOverrides SiteCheckOverride[]
+  customChecks   SiteCustomCheck[]
+  speedMeasures  PageSpeedMeasure[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
 
   @@index([folderId])
   @@index([archivedAt])
@@ -972,4 +977,260 @@ model SeoSyncRun {
 
   @@index([siteId, source, startedAt])
   @@index([status])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Audit technique et vitesse (chantier « seo-audit »). Le nom « SeoAudit » est pris par l'ancien audit Claude (src/lib/seo-audits.ts).
+// Toute suppression d'un Site emporte ses données d'audit (onDelete: Cascade partout).
+// ─────────────────────────────────────────────────────────────
+
+enum AuditFrequency {
+  DAILY // quotidienne (défaut)
+  WEEKLY // hebdomadaire : jour et heure au choix
+  MANUAL // à la demande seulement
+}
+
+enum AuditBot {
+  MOBILE
+  DESKTOP
+}
+
+enum AuditStatus {
+  QUEUED
+  RUNNING
+  SUCCESS
+  FAILED
+  CANCELED
+}
+
+enum AuditTrigger {
+  SCHEDULED
+  MANUAL
+}
+
+enum PageSpeedDevice {
+  MOBILE
+  DESKTOP
+}
+
+// Réglages d'audit d'un site : une ligne par site, créée à la demande par la logique (valeurs par défaut portées par la base).
+model SiteAuditSettings {
+  id                String         @id @default(cuid())
+  siteId            String         @unique
+  site              Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  frequency         AuditFrequency @default(DAILY)
+  hour              Int            @default(2) // heure de lancement, 0-23, fuseau Africa/Abidjan (UTC+0, sans heure d'été)
+  minute            Int            @default(0) // minute de lancement, 0-59 ; les sites sont échelonnés autour de l'heure (auditStartOffsetMinutes)
+  weekday           Int            @default(1) // 1 = lundi … 7 = dimanche (utilisé si WEEKLY)
+  bot               AuditBot       @default(MOBILE)
+  requestsPerSecond Int            @default(2) // plafond appliqué en logique (MAX_REQUESTS_PER_SECOND)
+  maxPages          Int            @default(5000) // ≤ 10 000 appliqué en logique
+  renderJs          Boolean        @default(false) // rendu JavaScript (Chromium), désactivé par défaut
+  sourceSite        Boolean        @default(true) // explorer le site en suivant les liens
+  sourceSitemap     Boolean        @default(true) // partir du sitemap
+  sourceUrlList     Boolean        @default(false) // partir d'une liste d'URL
+  urlList           String         @default("") // la liste d'URL, une par ligne
+  includeRules      String         @default("[]") // JSON : liste de règles d'inclusion
+  excludeRules      String         @default("[]") // JSON : liste de règles d'exclusion
+  stripParams       String         @default("[]") // JSON : paramètres d'URL à supprimer
+  httpCredentials   String? // sortie de encryptJson({ utilisateur, motDePasse }) ; jamais renvoyée aux écrans
+  respectRobots     Boolean        @default(true)
+  speedPages        String         @default("[]") // JSON : pages PageSpeed choisies (≤ 20, hors accueil) ; vide = accueil + les 20 plus visitées (Search Console)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+}
+
+// Une exécution d'audit. Au-delà des 10 derniers audits d'un site, le détail (pages, liens, problèmes) est purgé :
+// il ne reste que le score et les compteurs (detailsPurgedAt renseigné).
+model SiteAudit {
+  id               String             @id @default(cuid())
+  siteId           String
+  site             Site               @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  status           AuditStatus        @default(QUEUED)
+  trigger          AuditTrigger
+  queuedAt         DateTime           @default(now())
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  heartbeatAt      DateTime? // dernier signe de vie (même logique que SeoSyncRun, seuil de 30 min)
+  pagesDiscovered  Int                @default(0)
+  pagesCrawled     Int                @default(0)
+  errorCount       Int                @default(0)
+  warningCount     Int                @default(0)
+  noticeCount      Int                @default(0)
+  healthScore      Float? // 0-100 ; null tant qu'aucune page n'est explorée
+  settingsSnapshot String             @default("{}") // JSON : réglages utilisés pour cette exécution
+  siteFacts        String             @default("{}") // JSON d'AuditSiteFacts : robots.txt, sitemaps, HTTPS, certificat ; jamais d'identifiants
+  error            String? // message en français, sans secret
+  detailsPurgedAt  DateTime? // audit ancien réduit au score et aux compteurs
+  pages            AuditPage[]
+  links            AuditLink[]
+  issues           AuditIssue[]
+  speedMeasures    PageSpeedMeasure[]
+
+  // Historique d'un site, du plus récent au plus ancien.
+  @@index([siteId, startedAt])
+  // Recherche des audits en attente ou en cours (file d'attente, reprise des audits abandonnés).
+  @@index([status])
+}
+
+// Une page explorée : une ligne par URL et par audit (10 000 pages × 10 audits conservés = 100 000 lignes).
+model AuditPage {
+  id                    Int          @id @default(autoincrement())
+  auditId               String
+  audit                 SiteAudit    @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  url                   String // normalisée
+  finalUrl              String? // après redirections
+  statusCode            Int?
+  redirectChain         String       @default("[]") // JSON
+  depth                 Int? // clics depuis l'accueil
+  responseMs            Int?
+  htmlBytes             Int?
+  cssBytes              Int?
+  jsBytes               Int?
+  imageBytes            Int?
+  contentType           String?
+  title                 String?
+  titleLength           Int?
+  metaDescription       String?
+  metaDescriptionLength Int?
+  h1                    String? // premier H1
+  h1Count               Int          @default(0)
+  canonical             String?
+  robotsMeta            String?
+  xRobotsTag            String?
+  indexable             Boolean      @default(true)
+  blockedByRobots       Boolean      @default(false)
+  hreflang              String       @default("[]") // JSON
+  lang                  String?
+  internalLinksOut      Int          @default(0)
+  externalLinksOut      Int          @default(0)
+  brokenLinksOut        Int          @default(0)
+  inlinks               Int          @default(0)
+  imagesCount           Int          @default(0)
+  imagesWithoutAlt      Int          @default(0)
+  schemaTypes           String       @default("[]") // JSON
+  mixedContentCount     Int          @default(0)
+  schemaInvalidCount    Int          @default(0) // blocs JSON-LD illisibles
+  inSitemap             Boolean      @default(false)
+  linkRank              Float? // force interne
+  wordCount             Int?
+  contentHash           String? // détection des contenus en double
+  rendered              Boolean      @default(false) // page rendue avec JavaScript
+  fetchError            String?
+  crawledAt             DateTime     @default(now())
+  linksFrom             AuditLink[]  @relation("LienDepuis")
+  linksTo               AuditLink[]  @relation("LienVers")
+  issues                AuditIssue[]
+
+  @@unique([auditId, url])
+  // Explorateur de pages : filtres et tris par colonne, toujours bornés à un audit.
+  @@index([auditId, statusCode]) // codes HTTP, erreurs 4xx/5xx
+  @@index([auditId, depth]) // pages trop profondes
+  @@index([auditId, indexable]) // pages indexables ou non
+  @@index([auditId, responseMs]) // pages lentes, tranches de temps de chargement
+  @@index([auditId, linkRank]) // classement par force interne
+  @@index([auditId, wordCount]) // contenu faible
+  @@index([auditId, inSitemap]) // sitemap contre exploration
+  @@index([auditId, title]) // titres en double
+  @@index([auditId, contentHash]) // contenus en double
+  @@index([auditId, canonical]) // canoniques divergentes
+}
+
+// Un lien interne ou externe trouvé dans une page. Ligne mince : sert aux pages orphelines, aux liens cassés
+// (avec leurs pages sources), au LinkRank et au maillage.
+// Rétention (gérée par un autre lot) : les liens des audits au-delà des 10 derniers sont supprimés.
+model AuditLink {
+  id         Int        @id @default(autoincrement())
+  auditId    String
+  audit      SiteAudit  @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  fromPageId Int
+  fromPage   AuditPage  @relation("LienDepuis", fields: [fromPageId], references: [id], onDelete: Cascade)
+  toUrl      String
+  toPageId   Int? // null si externe ou non explorée
+  toPage     AuditPage? @relation("LienVers", fields: [toPageId], references: [id], onDelete: SetNull)
+  isInternal Boolean
+  nofollow   Boolean    @default(false)
+  anchor     String? // texte d'ancre court
+  toStatus   Int? // code HTTP de la cible, rempli en fin d'exploration
+
+  @@unique([fromPageId, toUrl])
+  @@index([auditId, toPageId]) // inlinks, pages orphelines, LinkRank
+  @@index([auditId, toStatus]) // liens cassés
+  @@index([auditId, isInternal]) // liens internes contre externes
+  // suppression d'une page : SetNull des liens entrants (sans cet index, un balayage complet de la table par page supprimée)
+  @@index([toPageId])
+}
+
+// Un problème : audit × contrôle × page. checkId sans clé étrangère (identifiant du catalogue ou « custom:<id> »).
+model AuditIssue {
+  id       Int        @id @default(autoincrement())
+  auditId  String
+  audit    SiteAudit  @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  checkId  String
+  pageId   Int? // null : problème de site (et non d'une page)
+  page     AuditPage? @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  severity String // ERROR | WARNING | NOTICE : niveau effectif au moment de l'audit
+  detail   String? // JSON court facultatif
+
+  @@index([auditId, checkId]) // pages d'un problème, compteurs par contrôle
+  @@index([auditId, pageId]) // problèmes d'une page
+  @@index([auditId, severity]) // compteurs et score de santé
+  // suppression d'une page : cascade des problèmes (sans cet index, un balayage complet de la table par page supprimée)
+  @@index([pageId])
+}
+
+// Surcharge par site d'un contrôle du catalogue : activation et niveau.
+model SiteCheckOverride {
+  id       String  @id @default(cuid())
+  siteId   String
+  site     Site    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  checkId  String
+  enabled  Boolean @default(true)
+  severity String? // ERROR | WARNING | NOTICE ; null = niveau par défaut du catalogue
+
+  @@unique([siteId, checkId])
+}
+
+// Contrôle personnalisé : un filtre de l'explorateur enregistré comme contrôle.
+model SiteCustomCheck {
+  id        String   @id @default(cuid())
+  siteId    String
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name      String
+  severity  String // ERROR | WARNING | NOTICE
+  report    String? // rapport thématique d'accueil (AuditReportId)
+  filter    String // JSON : filtre de l'explorateur (types-filter.ts)
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId])
+}
+
+// Mesure PageSpeed Insights : au plus une par page, appareil et jour.
+model PageSpeedMeasure {
+  id              Int             @id @default(autoincrement())
+  siteId          String
+  site            Site            @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  auditId         String?
+  audit           SiteAudit?      @relation(fields: [auditId], references: [id], onDelete: SetNull)
+  url             String
+  device          PageSpeedDevice
+  date            String // AAAA-MM-JJ
+  fetchedAt       DateTime        @default(now())
+  cruxLcpMs       Int? // données des vrais visiteurs (CrUX)
+  cruxInpMs       Int?
+  cruxCls         Float?
+  cruxScope       String? // URL | ORIGINE ; null si aucune donnée CrUX
+  labScore        Int? // 0-100 (Lighthouse)
+  labLcpMs        Int?
+  labCls          Float?
+  labTbtMs        Int?
+  recommendations String          @default("[]") // JSON
+  error           String?
+
+  @@unique([siteId, url, device, date])
+  @@index([siteId, date])
+  // suppression d'un audit : SetNull de auditId (sans cet index, un balayage complet de la table par audit supprimé)
+  @@index([auditId])
 }

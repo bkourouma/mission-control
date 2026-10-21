@@ -303,7 +303,7 @@ describe("movers", () => {
 describe("état de la collecte", () => {
   it("aucune collecte", async () => {
     await makeSite("sy0");
-    expect(await q.getGscSyncState("sy0")).toEqual({ latest: null, lastSuccess: null, running: false, backfillDone: false });
+    expect(await q.getGscSyncState("sy0")).toEqual({ latest: null, lastSuccess: null, running: false, backfillDone: false, purging: false });
   });
 
   it("reprise réussie, puis nouvelle tentative, puis échec", async () => {

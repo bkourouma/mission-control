@@ -106,12 +106,18 @@ describe("rapport SEO en Markdown", () => {
     expect(md).toContain("- **Page** : nouvelle page ou site entier");
   });
 
+  it("accorde l'unité des points : « pt » en dessous de 2, « pts » à partir de 2", () => {
+    const md2 = seoReportMarkdown({ report, dossier: { ...dossier, targets: { ...dossier.targets!, competitors: [{ ...dossier.targets!.competitors[0], change: 1.2 }] } }, run, runUrl: "https://dash.example.com/runs/cmrun123" });
+    expect(md2).toMatch(/\| concurrent\.ci \| 100 % \| \+1,2 pt \|/);
+    expect(md).toMatch(/\| Taux de clic \| [^|]+\| [^|]+\| [^|]*pts? \|/);
+  });
+
   it("reprend les chiffres Search Console, les mouvements, la concurrence et les annexes", () => {
     expect(md).toMatch(/\| Clics \| 40 \| 50 \| -20 % \|/);
     expect(md).toMatch(/\| Position moyenne \| 14,2 \| 12,9 \| -1,3 place\(s\) \|/);
     expect(md).toContain("#### En baisse (1)");
     expect(md).toMatch(/\| \*\*exemple\.com\*\* \(le site\) \| 0 % \|/);
-    expect(md).toMatch(/\| concurrent\.ci \| 100 % \| \+12,5 pt \|/);
+    expect(md).toMatch(/\| concurrent\.ci \| 100 % \| \+12,5 pts \|/);
     expect(md).toContain("| audit seo abidjan | absent du top 10 | 23,5 | 40 | — |");
     expect(md).toContain("**audit seo abidjan** — Absent du top 10.");
     expect(md).toContain("| agence seo abidjan | Intention d'achat. | à créer |");

@@ -17,6 +17,7 @@ import {
   formatPercent,
 } from "@/components/seo/ui";
 import { DASH } from "@/components/seo/ui/format";
+import { ScopeNote } from "@/components/seo/ui/scope-note";
 import {
   formatConversions,
   ORGANIC_SESSIONS_HELP,
@@ -84,6 +85,7 @@ export default async function SeoTraficPage({
             <> · vs {formatRangeFr(report.period.previous)}</>
           ) : null}
         </p>
+        <ScopeNote scopeRestricted={report.scopeRestricted} />
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
           <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span className="min-w-0 text-pretty">

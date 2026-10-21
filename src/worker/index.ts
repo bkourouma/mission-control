@@ -9,6 +9,7 @@ import { watchInbox } from "@/lib/email/imap";
 import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
 import { runGa4Imports } from "@/lib/seo/ga4-import";
 import { runGscImports } from "@/lib/seo/gsc-import";
+import { runPendingPurges } from "@/lib/seo/purge";
 import { runDueChecks } from "@/lib/seo-keywords";
 import { sharedSerper } from "@/lib/serper";
 import { channelLabel, listDueChannels, pruneVideoSnapshots, syncChannel } from "@/lib/youtube/sync";
@@ -189,6 +190,24 @@ async function serpTick() {
 
 // ── 2 quinquies. Module SEO : imports Search Console et GA4 ──
 
+let purgeBusy = false;
+/**
+ * Reprend les purges de données (changement de propriété Search Console / GA4) dont le processus s'est arrêté : marqueur au signe
+ * de vie périmé. Une requête indexée quand il n'y a rien à faire. Appelée au début de chaque tour SEO et toutes les minutes.
+ */
+async function purgeTick() {
+  if (purgeBusy) return;
+  purgeBusy = true;
+  try {
+    const n = await runPendingPurges();
+    if (n) log(`🧹 ${n} purge(s) de données SEO reprise(s) et terminée(s)`);
+  } catch (err) {
+    log(`✗ purge SEO : ${(err as Error).message}`);
+  } finally {
+    purgeBusy = false;
+  }
+}
+
 let seoBusy = false;
 /**
  * Imports du module SEO, toutes les heures : Search Console (clics, impressions, CTR, position) puis GA4 (sessions et
@@ -199,6 +218,7 @@ async function seoTick() {
   if (seoBusy) return;
   seoBusy = true;
   try {
+    void purgeTick(); // lance la reprise d'une purge interrompue AVANT les imports, sans les attendre (ils sautent les sites en cours de purge)
     for (const [label, run] of [
       ["Search Console", runGscImports],
       ["GA4", runGa4Imports],
@@ -235,6 +255,7 @@ async function main() {
     setInterval(() => void youtubeTick(), 5 * 60_000),
     setInterval(() => void serpTick(), 15 * 60_000),
     setInterval(() => void seoTick(), 3_600_000), // imports SEO (Search Console, GA4) : toutes les heures
+    setInterval(() => void purgeTick(), 60_000), // reprise des purges interrompues : toutes les minutes
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

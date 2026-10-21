@@ -38,6 +38,7 @@ export function SiteSourcesSection({ site, repo }: { site: SiteDto; repo: Linked
   const [baseline, setBaseline] = useState<SiteFormValues>(() => siteToFormValues(site));
   const [values, setValues] = useState<SiteFormValues>(baseline);
   const [busy, setBusy] = useState(false);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [problem, setProblem] = useState<{ field: SiteFormKey | null; message: string } | null>(null);
 
   const set = (key: (typeof SOURCE_KEYS)[number], value: string) => {
@@ -52,10 +53,11 @@ export function SiteSourcesSection({ site, repo }: { site: SiteDto; repo: Linked
     setBusy(true);
     setProblem(null);
     try {
-      const saved = await api<SiteDto>(`/api/seo/sites/${site.id}`, { method: "PATCH", body: patch });
+      const saved = await api<SiteDto & { warnings?: string[] }>(`/api/seo/sites/${site.id}`, { method: "PATCH", body: patch });
       const next = siteToFormValues(saved);
       setBaseline((b) => ({ ...b, gscProperty: next.gscProperty, ga4PropertyId: next.ga4PropertyId, umamiWebsiteId: next.umamiWebsiteId }));
       setValues((v) => ({ ...v, gscProperty: next.gscProperty, ga4PropertyId: next.ga4PropertyId, umamiWebsiteId: next.umamiWebsiteId }));
+      setWarnings(saved.warnings ?? []);
       toast.success("Modifications enregistrées");
       router.refresh();
     } catch (err) {
@@ -100,6 +102,13 @@ export function SiteSourcesSection({ site, repo }: { site: SiteDto; repo: Linked
 
       <LinkedRepo repo={repo} />
 
+      {warnings.length > 0 && (
+        <div role="status" className="space-y-1 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
+          {warnings.map((w) => (
+            <p key={w}>{w}</p>
+          ))}
+        </div>
+      )}
       {globalError && (
         <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {globalError}

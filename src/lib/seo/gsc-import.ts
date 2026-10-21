@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { searchAnalyticsPaged, sharedGscClient, type GscAnalyticsRow, type GscClient } from "@/lib/gsc";
 import { HttpError } from "@/lib/http";
 import { ensureGscAggregates, replaceDayAggregates } from "@/lib/seo/gsc-aggregates";
+import { assertCollectStillValid, CollectCancelledError, isPurgePending, REAL_RUNS } from "@/lib/seo/purge";
 import { GSC_LAG_DAYS, shiftDays, shiftMonths, todayIso } from "@/lib/seo/period";
 import { ABANDON_AFTER_MS, isRunAlive } from "@/lib/seo/sync-liveness";
 import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
@@ -22,6 +23,9 @@ import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
  * - Au démarrage, les agrégats vides d'un site qui a des `GscRow` sont reconstruits une fois (données antérieures aux agrégats).
  * - Chaque collecte est tracée dans `SeoSyncRun` : 3 tentatives (attente de 30 s puis 2 min), puis FAILED avec un message
  *   en français, jamais de clé ni de réponse brute de Google.
+ *
+ * - Purge en cours (changement de propriété, voir purge.ts) : aucune collecte ne démarre pour le site tant que le marqueur de purge
+ *   existe, et une collecte en vol dont le journal a été supprimé s'arrête sans rien écrire (CollectCancelledError).
  *
  * Ne lève jamais d'exception pour un site en échec : l'échec est consigné et compté dans `failures`.
  */
@@ -204,6 +208,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   /** Reconstruit une fois les agrégats d'un site s'ils sont vides alors que `GscRow` ne l'est pas. Une erreur est journalisée, jamais propagée. */
   async function ensureAggregates(siteId: string): Promise<void> {
     try {
+      if (await isPurgePending(siteId, "GSC")) return; // anciennes données en cours de suppression : rien à reconstruire
       if (await ensureGscAggregates(siteId)) log(`site ${siteId} : agrégats reconstruits depuis les lignes détaillées`);
     } catch (err) {
       log(`site ${siteId} : reconstruction des agrégats impossible (${err instanceof Error ? err.name : "inconnue"})`);
@@ -243,8 +248,10 @@ export function createGscImporter(deps: GscImportDeps = {}) {
 
   /** Décide si le site doit être traité maintenant. Abandonne au passage les collectes périmées. */
   async function gate(siteId: string, manual: boolean): Promise<"ok" | "already-running" | "done-today" | "cooldown"> {
+    // Purge des anciennes données en cours : rien ne démarre, avant toute autre règle.
+    if (await isPurgePending(siteId, "GSC")) return "already-running";
     const t = now();
-    const active = await prisma.seoSyncRun.findMany({ where: { siteId, source: "GSC", status: { in: ["RUNNING", "RETRYING"] } }, select: { id: true, startedAt: true, heartbeatAt: true } });
+    const active = await prisma.seoSyncRun.findMany({ where: { siteId, source: "GSC", ...REAL_RUNS, status: { in: ["RUNNING", "RETRYING"] } }, select: { id: true, startedAt: true, heartbeatAt: true } });
     if (active.some((r) => isRunAlive(r, t))) return "already-running";
 
     if (!manual) {
@@ -291,6 +298,8 @@ export function createGscImporter(deps: GscImportDeps = {}) {
       const dayRows = byDay.get(date) ?? [];
       await prisma.$transaction(
         async (tx) => {
+          // La collecte est-elle encore valide ? (journal supprimé ou purge annoncée = propriété changée : on n'écrit plus rien)
+          await assertCollectStillValid(tx, runId, site.id, "GSC");
           await tx.gscRow.deleteMany({ where: { siteId: site.id, date } });
           for (let i = 0; i < dayRows.length; i += ROW_INSERT_BATCH) await tx.gscRow.createMany({ data: dayRows.slice(i, i + ROW_INSERT_BATCH) });
           // Agrégats du jour recalculés depuis les lignes qui viennent d'être écrites (vidés si le jour n'a plus de lignes).
@@ -328,6 +337,19 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     if (plan.empty) await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeTo: plan.to, heartbeatAt: now() } });
   }
 
+  /** La collecte a-t-elle été annulée par un changement de propriété ? (erreur dédiée, ou journal disparu). Supprime alors sa ligne s'il en reste une. */
+  async function isCancelled(err: unknown, runId: string): Promise<boolean> {
+    if (err instanceof CollectCancelledError) {
+      await prisma.seoSyncRun.deleteMany({ where: { id: runId } }).catch(() => undefined); // collecte née après la pose du marqueur
+      return true;
+    }
+    try {
+      return (await prisma.seoSyncRun.count({ where: { id: runId } })) === 0;
+    } catch {
+      return false;
+    }
+  }
+
   /** Les tentatives d'une collecte (3 au plus), jusqu'à SUCCESS ou FAILED. Ne lève pas pour une erreur d'import. */
   async function runSeries(client: GscClient, site: ReadySite, runId: string, kind: RunKind): Promise<{ rows: number; ok: boolean }> {
     const state = { rows: 0 };
@@ -337,6 +359,11 @@ export function createGscImporter(deps: GscImportDeps = {}) {
         await prisma.seoSyncRun.update({ where: { id: runId }, data: { status: "SUCCESS", error: null, rowCount: state.rows, finishedAt: now(), heartbeatAt: now() } });
         return { rows: state.rows, ok: true };
       } catch (err) {
+        if (await isCancelled(err, runId)) {
+          // Journal supprimé par un changement de propriété : rien à consigner ni à relancer, la purge nettoie le reste.
+          log(`site ${site.id} : ${new CollectCancelledError().message}`);
+          return { rows: state.rows, ok: true };
+        }
         const message = safeErrorMessage(err);
         log(`site ${site.id} tentative ${n}/${MAX_ATTEMPTS} en échec : ${message}`);
         if (n >= MAX_ATTEMPTS) {
@@ -394,6 +421,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   async function requestGscSync(siteId: string): Promise<SyncRequestResult> {
     const refuse = (reason: SyncRefusal): SyncRequestResult => ({ started: false, runId: null, reason });
     if (inFlight.has(siteId)) return refuse("already-running");
+    if (await isPurgePending(siteId, "GSC")) return refuse("already-running"); // avant toute autre logique
     inFlight.add(siteId);
     let handedOver = false;
     try {

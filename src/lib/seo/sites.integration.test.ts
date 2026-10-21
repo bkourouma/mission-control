@@ -14,6 +14,7 @@ import type { UmamiClient } from "@/lib/umami";
 let dir: string;
 let sites: typeof import("@/lib/seo/sites");
 let db: typeof import("@/lib/db");
+let purge: typeof import("@/lib/seo/purge");
 
 const U1 = "11111111-1111-4111-8111-111111111111";
 const U2 = "22222222-2222-4222-8222-222222222222";
@@ -26,6 +27,7 @@ beforeAll(async () => {
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
   db = await import("@/lib/db");
   sites = await import("@/lib/seo/sites");
+  purge = await import("@/lib/seo/purge");
 }, 60_000);
 
 afterAll(async () => {
@@ -382,6 +384,7 @@ describe("changement de source : purge des données importées", () => {
     await p.seoSyncRun.create({ data: { siteId, source: "GA4", kind: "BACKFILL", status: "SUCCESS" } });
   };
   const counts = async (siteId: string) => {
+    await purge.whenPurgesIdle(); // la purge tourne en tâche de fond, par lots : on attend sa fin
     const p = db.prisma;
     const w = { where: { siteId } };
     return {

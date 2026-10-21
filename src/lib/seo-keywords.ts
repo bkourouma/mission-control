@@ -1,6 +1,8 @@
 import type { Prisma, SeoKeyword, SerpCheck } from "@/generated/prisma/client";
 import { mapLimit } from "@/lib/async";
+import type { SiteInfo } from "@/lib/analytics";
 import { prisma } from "@/lib/db";
+import { repoKey } from "@/lib/repos";
 import { HttpError, notFound } from "@/lib/http";
 import type { DossierSerp, DossierTargets } from "@/lib/seo";
 import type { SerpFetch } from "@/lib/serper";
@@ -21,6 +23,7 @@ import {
   type SerpResult,
   type Snapshot,
 } from "@/lib/serp";
+import { findSite, sharedClient, type UmamiClient } from "@/lib/umami";
 
 /**
  * Mots-clés objectifs d'un site, côté serveur : liste et statistiques (concurrents, part de visibilité), décisions
@@ -77,9 +80,56 @@ async function loadKeywords(siteId: string, where: Prisma.SeoKeywordWhereInput =
   return prisma.seoKeyword.findMany({ where: { siteId, ...where }, include: { checks: { orderBy: { checkedAt: "desc" }, take: HISTORY } }, orderBy: { createdAt: "asc" } });
 }
 
+/**
+ * Aligne le domaine mémorisé sur les mots-clés du site (`SeoKeyword.siteDomain`) sur le domaine actuel. Le domaine a pu changer
+ * (réglage du site) depuis le relevé : il sert au calcul de la position au prochain relevé. C'est une écriture : jamais appelée
+ * en lecture, seulement par les chemins d'écriture (ajout, analyse SEO, relevé hebdomadaire). Renvoie le nombre de mots-clés mis à jour.
+ */
+export async function syncKeywordDomain(siteId: string, domain: string): Promise<number> {
+  if (!domain) return 0;
+  const { count } = await prisma.seoKeyword.updateMany({ where: { siteId, siteDomain: { not: domain } }, data: { siteDomain: domain } });
+  return count;
+}
+
+const ARCHIVED_MESSAGE = (what: string) => `Ce site est archivé : réactivez-le pour ${what}.`;
+
+/** Refuse (400) toute écriture sur un site ARCHIVÉ du module SEO (`Site.archivedAt`). Site inconnu ou actif : rien. */
+export async function assertSiteWritable(siteId: string, what = "modifier ses mots-clés"): Promise<void> {
+  const site = await prisma.site.findUnique({ where: { umamiWebsiteId: siteId }, select: { archivedAt: true } });
+  if (site?.archivedAt) throw new HttpError(400, ARCHIVED_MESSAGE(what));
+}
+
+/**
+ * Refuse (400) une écriture confiée à un dépôt relié (`ProjectRepo.siteId`) à un site ARCHIVÉ du module SEO. Dépôt sans lien
+ * avec un site, ou site actif ou absent : rien (la route de délégation sert aussi aux projets sans SEO).
+ */
+export async function assertRepoSiteWritable(repoFullName: string, what = "lui confier une tâche"): Promise<void> {
+  const linked = await prisma.projectRepo.findMany({ where: { siteId: { not: null } }, select: { fullName: true, siteId: true } });
+  const repo = linked.find((r) => repoKey(r.fullName) === repoKey(repoFullName));
+  if (repo?.siteId) await assertSiteWritable(repo.siteId, what);
+}
+
+/**
+ * Site des anciennes routes (`/api/analytics/[id]/…`, où `id` est l'identifiant Umami). Le domaine vient d'abord du Site du module
+ * SEO (`Site.umamiWebsiteId = id`) ; Umami n'est qu'un repli pour un site pas encore créé dans le module. Avec `write`, un site
+ * archivé est refusé. L'`id` renvoyé reste celui d'Umami : c'est la clé des mots-clés et des analyses existants.
+ */
+export async function resolveLegacySite(id: string, opts: { write?: boolean; what?: string; umami?: UmamiClient | null } = {}): Promise<SiteInfo> {
+  const site = await prisma.site.findUnique({ where: { umamiWebsiteId: id }, select: { name: true, domain: true, archivedAt: true } });
+  if (site) {
+    if (opts.write && site.archivedAt) throw new HttpError(400, ARCHIVED_MESSAGE(opts.what ?? "modifier ses mots-clés"));
+    if (site.domain.trim()) return { id, name: site.name, domain: site.domain };
+  }
+  const umami = opts.umami === undefined ? sharedClient() : opts.umami;
+  if (!umami) throw new HttpError(400, site ? "Ce site n'a pas de domaine : renseignez-le dans les paramètres du site." : "Umami n'est pas relié : impossible de retrouver ce site.");
+  const found = await findSite(umami, id);
+  if (!found) throw notFound("Site");
+  return found;
+}
+
 /** Tout ce que montre la section « Mots-clés objectifs » de la page d'un site. */
 export async function getKeywords(siteId: string, domain: string, configured: boolean): Promise<KeywordsDto> {
-  if (domain) await prisma.seoKeyword.updateMany({ where: { siteId, siteDomain: { not: domain } }, data: { siteDomain: domain } });
+  // Lecture seule : le domaine mémorisé sur les mots-clés est mis à jour par `syncKeywordDomain`, lors d'une écriture.
   const rows = await loadKeywords(siteId);
   const tracked = rows.filter((k) => k.status === "TRACKED");
 
@@ -110,13 +160,14 @@ export async function getKeywords(siteId: string, domain: string, configured: bo
 
 async function assertRoom(siteId: string, exceptId?: string): Promise<void> {
   const count = await prisma.seoKeyword.count({ where: { siteId, status: "TRACKED", ...(exceptId ? { id: { not: exceptId } } : {}) } });
-  if (count >= MAX_TRACKED) throw new HttpError(409, `Déjà ${MAX_TRACKED} mots-clés objectifs : retires-en un avant d'en suivre un autre.`);
+  if (count >= MAX_TRACKED) throw new HttpError(409, `Déjà ${MAX_TRACKED} mots-clés objectifs : retirez-en un avant d'en suivre un autre.`);
 }
 
 /** Ajout à la main : le mot-clé devient tout de suite un objectif suivi. */
 export async function addKeyword(siteId: string, domain: string, query: string): Promise<SeoKeyword> {
   const q = normalizeQuery(query);
   if (q.length < 2) throw new HttpError(400, "Mot-clé trop court.");
+  await syncKeywordDomain(siteId, domain);
   const existing = await prisma.seoKeyword.findUnique({ where: { siteId_query: { siteId, query: q } } });
   if (existing?.status === "TRACKED") throw new HttpError(409, `« ${q} » est déjà suivi.`);
   await assertRoom(siteId);
@@ -152,10 +203,15 @@ export async function checkKeyword(serp: SerpFetch, kw: Pick<SeoKeyword, "id" | 
 export async function runDueChecks(serp: SerpFetch, now = Date.now(), max = 40): Promise<{ checked: number; error: string | null }> {
   const tracked = await prisma.seoKeyword.findMany({ where: { status: "TRACKED" }, include: { checks: { orderBy: { checkedAt: "desc" }, take: 1, select: { checkedAt: true } } }, orderBy: { createdAt: "asc" } });
   const due = tracked.filter((k) => isDue(k.checks[0]?.checkedAt ?? null, now)).slice(0, max);
+  // Le domaine du site a pu changer depuis le dernier relevé : on repart du domaine actuel (c'est ici, en écriture, pas à la lecture).
+  const siteIds = [...new Set(due.map((k) => k.siteId))];
+  const sites = siteIds.length ? await prisma.site.findMany({ where: { umamiWebsiteId: { in: siteIds } }, select: { umamiWebsiteId: true, domain: true } }) : [];
+  for (const s of sites) if (s.umamiWebsiteId) await syncKeywordDomain(s.umamiWebsiteId, s.domain);
+  const domainOf = new Map(sites.map((s) => [s.umamiWebsiteId, s.domain]));
   let checked = 0;
   for (const kw of due) {
     try {
-      await checkKeyword(serp, kw, new Date(now));
+      await checkKeyword(serp, { ...kw, siteDomain: domainOf.get(kw.siteId)?.trim() || kw.siteDomain }, new Date(now));
       checked++;
     } catch (err) {
       return { checked, error: (err as Error).message };
@@ -170,10 +226,10 @@ export async function runDueChecks(serp: SerpFetch, now = Date.now(), max = 40):
  * Sans clé Serper, ou si Serper échoue, le dossier le dit et Claude se rabat sur sa recherche web.
  */
 export async function prepareTargets(serp: SerpFetch | null, siteId: string, domain: string, searchConsoleQueries: string[], now = Date.now()): Promise<DossierTargets> {
-  if (domain) await prisma.seoKeyword.updateMany({ where: { siteId, siteDomain: { not: domain } }, data: { siteDomain: domain } });
+  await syncKeywordDomain(siteId, domain);
   const rows = await loadKeywords(siteId);
   const tracked = rows.filter((k) => k.status === "TRACKED");
-  let serpError: string | null = serp ? null : "Pas de clé Serper (SERPER_API_KEY) : aucune 1re page Google relevée, utilise ta recherche web.";
+  let serpError: string | null = serp ? null : "Pas de clé Serper (SERPER_API_KEY) : aucune 1re page Google relevée, la recherche web les remplace.";
   const guard = async <T>(fn: () => Promise<T>): Promise<T | null> => {
     if (serpError && serp) return null; // Serper a déjà échoué (clé, crédits) : on n'insiste pas
     try {

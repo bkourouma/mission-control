@@ -20,7 +20,7 @@ import {
   type DossierTargets,
   type SeoDossier,
 } from "@/lib/seo";
-import { prepareTargets } from "@/lib/seo-keywords";
+import { assertSiteWritable, prepareTargets } from "@/lib/seo-keywords";
 import { reportDay, SEO_REPORTS_DIR, SEO_REPORTS_README, seoReportFileName, seoReportMarkdown } from "@/lib/seo-markdown";
 import { normalizeQuery } from "@/lib/serp";
 import type { SerpFetch } from "@/lib/serper";
@@ -214,9 +214,9 @@ const runInclude = { project: { select: { name: true } } } as const;
 /** Dépose une analyse SEO : Search Console enrichit le dossier si elle est configurée, sans être obligatoire. */
 export async function createAudit(gsc: GscClient | null, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now(), serp: SerpFetch | null = null): Promise<RunDto> {
   const pending = await prisma.claudeRun.findFirst({ where: { kind: "SEO_AUDIT", siteId: site.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
-  if (pending) throw new HttpError(409, "Une analyse de ce site est déjà en cours : attends qu'elle se termine (ou arrête-la).");
+  if (pending) throw new HttpError(409, "Une analyse de ce site est déjà en cours : attendez qu'elle se termine (ou arrêtez-la).");
 
-  if (!site.domain.trim()) throw new HttpError(400, "Ce site n'a pas de domaine dans Umami : impossible de lire ses pages.");
+  if (!site.domain.trim()) throw new HttpError(400, "Ce site n'a pas de domaine : impossible de lire ses pages.");
   const found = gsc ? await seoSearchData(gsc, site.domain, range, now) : null;
   // Configuration absente, site trop récent ou propriété absente : l'analyse se fait sur les pages, le sitemap et Google.
   let noSearchConsole: string | undefined;
@@ -263,6 +263,7 @@ export async function getSiteRepo(siteId: string): Promise<SiteRepoDto> {
 
 /** Relie (ou délie, repoId null) un site à un dépôt. Un dépôt ne contient le code que d'un seul site, et inversement. */
 export async function setSiteRepo(siteId: string, repoId: string | null): Promise<SiteRepoDto> {
+  await assertSiteWritable(siteId, "modifier son dépôt");
   await prisma.$transaction(async (tx) => {
     await tx.projectRepo.updateMany({ where: { siteId }, data: { siteId: null } });
     if (repoId) {

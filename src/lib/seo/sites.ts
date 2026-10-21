@@ -2,6 +2,7 @@ import type { Prisma, Site, SiteCompetitor, SiteFolder } from "@/generated/prism
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { repoUrl } from "@/lib/repos";
+import { getPurgeState, REAL_RUNS, schedulePurge, startPurgeInBackground, type PurgeSource } from "@/lib/seo/purge";
 import { normalizeDomain, resolveSiteScope, type CompetitorCreate, type SiteCreate, type SitePatch } from "@/lib/seo/sites-schemas";
 import {
   MAX_COMPETITORS,
@@ -99,11 +100,13 @@ async function repoOf(umamiWebsiteId: string | null): Promise<LinkedRepoDto | nu
 export async function getSite(id: string): Promise<SiteDetailDto> {
   const site = await prisma.site.findUnique({ where: { id }, include: { competitors: true, folder: { select: { id: true, name: true } } } });
   if (!site) throw new HttpError(404, "Site introuvable.");
+  const purge = await getPurgeState(id);
   return {
     ...toSiteDto(site),
     competitors: site.competitors.map(toCompetitorDto).sort((a, b) => a.domain.localeCompare(b.domain)),
     folder: site.folder,
     repo: await repoOf(site.umamiWebsiteId),
+    ...(purge.gsc || purge.ga4 ? { purging: purge } : {}),
   };
 }
 
@@ -133,8 +136,10 @@ export async function createSite(input: SiteCreate): Promise<SiteDto> {
   }
 }
 
-const GSC_PURGE_WARNING = "La propriété Search Console a changé : les données Search Console de ce site ont été supprimées et seront réimportées depuis Google.";
-const GA4_PURGE_WARNING = "La propriété GA4 a changé : les données GA4 de ce site ont été supprimées et seront réimportées depuis Google.";
+const GSC_PURGE_WARNING =
+  "La propriété Search Console a changé : les anciennes données Search Console de ce site sont en cours de suppression, les imports reprendront ensuite depuis la nouvelle propriété.";
+const GA4_PURGE_WARNING =
+  "La propriété GA4 a changé : les anciennes données GA4 de ce site sont en cours de suppression, les imports reprendront ensuite depuis la nouvelle propriété.";
 
 export async function updateSite(id: string, patch: SitePatch): Promise<SiteDetailDto> {
   const current = await prisma.site.findUnique({ where: { id } });
@@ -176,28 +181,29 @@ export async function updateSite(id: string, patch: SitePatch): Promise<SiteDeta
   if (ga4Changed) warnings.push(GA4_PURGE_WARNING);
 
   try {
-    // Mise à jour et purge dans la MÊME transaction : tout passe ou rien. Si une collecte tournait pendant la purge,
-    // ses écritures suivantes échouent ou ne retrouvent plus leur journal : l'import se termine alors en erreur
-    // propre dans le journal des collectes et sera repris par la collecte suivante, sans corrompre la base.
+    // Transaction COURTE : mise à jour du site, suppression des journaux de collecte de la source (quelques lignes) et pose du
+    // marqueur de purge. Sans leur journal, les collectes de l'ancienne propriété encore en vol n'écrivent plus rien ; le marqueur
+    // interdit tout nouvel import de la source. Les gros tableaux sont vidés ensuite, hors transaction, par petits lots (purge.ts) :
+    // la mise à jour reste immédiate même pour un site de plus d'un million de lignes.
     await prisma.$transaction(async (tx) => {
       await tx.site.update({ where: { id }, data });
-      if (gscChanged) {
-        await tx.gscRow.deleteMany({ where: { siteId: id } });
-        await tx.gscDay.deleteMany({ where: { siteId: id } });
-        await tx.gscQueryDay.deleteMany({ where: { siteId: id } });
-        await tx.gscPageDay.deleteMany({ where: { siteId: id } });
-        await tx.gscCountryDay.deleteMany({ where: { siteId: id } });
-        await tx.seoSyncRun.deleteMany({ where: { siteId: id, source: "GSC" } });
-      }
-      if (ga4Changed) {
-        await tx.ga4DailyPage.deleteMany({ where: { siteId: id } });
-        await tx.seoSyncRun.deleteMany({ where: { siteId: id, source: "GA4" } });
+      for (const [changed, source] of [
+        [gscChanged, "GSC"],
+        [ga4Changed, "GA4"],
+      ] as const) {
+        if (!changed) continue;
+        await tx.seoSyncRun.deleteMany({ where: { siteId: id, source, ...REAL_RUNS } });
+        await schedulePurge(tx, id, source);
       }
     });
   } catch (err) {
     if (isUniqueViolation(err)) throw new HttpError(409, "Ce site Umami est déjà lié à un autre site.");
     throw err;
   }
+  const sources: PurgeSource[] = [];
+  if (gscChanged) sources.push("GSC");
+  if (ga4Changed) sources.push("GA4");
+  if (sources.length > 0) startPurgeInBackground(id, sources); // sans attendre
   const detail = await getSite(id);
   return warnings.length > 0 ? { ...detail, warnings } : detail;
 }

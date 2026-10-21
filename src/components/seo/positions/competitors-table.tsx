@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
+import { safeHttpUrl } from "@/lib/seo/safe-url";
 import { cn } from "@/lib/utils";
 import { averageLabel, changeLabel, competitorRows, gapLabel, percentLabel, type CompetitorRow } from "./logic";
 import type { CompetitorStat } from "@/lib/serp";
@@ -32,9 +33,15 @@ export function CompetitorsTable({ competitors, total }: { competitors: Competit
         header: "Domaine",
         accessor: (c) => c.domain,
         render: (c) =>
-          c.bestUrl && !c.self ? (
-            <a href={c.bestUrl} target="_blank" rel="noopener noreferrer nofollow" className="block max-w-48 truncate underline-offset-2 hover:underline" title={`Meilleure page : ${c.bestUrl}`}>
-              {c.domain}
+          safeHttpUrl(c.bestUrl) && !c.self ? (
+            <a
+              href={safeHttpUrl(c.bestUrl) as string}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="-my-2 inline-flex min-h-10 max-w-48 items-center py-2 underline-offset-2 hover:underline"
+              title={`Meilleure page : ${c.bestUrl}`}
+            >
+              <span className="truncate">{c.domain}</span>
             </a>
           ) : (
             <span className={cn("block max-w-48 truncate", c.self && "font-medium")}>{c.self ? `${c.domain} (ce site)` : c.domain}</span>

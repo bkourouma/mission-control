@@ -94,6 +94,8 @@ export interface Ga4Status {
   /** Première et dernière date présentes dans Ga4DailyPage (null si vide). */
   coveredFrom: IsoDate | null;
   coveredTo: IsoDate | null;
+  /** Les anciennes données GA4 sont en cours de suppression (changement de propriété) : aucune collecte ne démarre avant la fin. */
+  purging?: boolean;
 }
 
 /** Les indicateurs du haut de page ; chacun est null quand sa source n'est pas disponible. */

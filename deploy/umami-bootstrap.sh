@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Première mise en route d'Umami (appelé par deploy.sh, une seule fois) :
 #   1. remplace le mot de passe par défaut d'Umami (admin / umami, connu de tout le monde) par un mot de passe généré ;
-#   2. l'enregistre dans le .env du dashboard (UMAMI_URL / UMAMI_USERNAME / UMAMI_PASSWORD) pour que la page « Sites » puisse lire les chiffres.
+#   2. l'enregistre dans le .env du dashboard (UMAMI_URL / UMAMI_USERNAME / UMAMI_PASSWORD) pour que le module SEO (écran Paramètres du site) puisse lire les chiffres.
 # Idempotent : si UMAMI_PASSWORD est déjà dans le .env, il ne fait rien. Le mot de passe n'est JAMAIS affiché.
 #   usage : deploy/umami-bootstrap.sh [fichier .env]        (UMAMI_LOCAL_URL : adresse d'Umami vue de l'hôte, défaut http://127.0.0.1:3300)
 set -euo pipefail

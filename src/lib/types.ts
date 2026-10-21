@@ -209,7 +209,7 @@ export interface RunDetailDto {
   report: SeoReport | null;
 }
 
-/** Dépôt GitHub qui contient le code d'un site (page Sites → agent SEO). */
+/** Dépôt GitHub qui contient le code d'un site (module SEO, écran Paramètres du site → Agent SEO). */
 export interface SiteRepoDto {
   /** Dépôt relié à ce site, s'il y en a un. */
   linked: { id: string; fullName: string; projectId: string; projectName: string } | null;

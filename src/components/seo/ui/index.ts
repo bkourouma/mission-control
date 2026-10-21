@@ -27,3 +27,4 @@ export {
   formatSignedPercent,
 } from "./format";
 export { SEO_CHART_VARS, seoChartColor } from "./palette";
+export { SCOPE_NOTE_TEXT, ScopeNote, scopeNoteText } from "./scope-note";

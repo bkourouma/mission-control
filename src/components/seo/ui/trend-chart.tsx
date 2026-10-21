@@ -224,7 +224,7 @@ export function TrendChart({
 
         {hover !== null && !noData && (
           <div
-            role="status"
+            aria-hidden
             className="pointer-events-none absolute z-10 rounded-lg border border-border bg-popover px-3 py-2 text-xs shadow-lg"
             style={{ top: M.top, width: tipW, left: tipLeft }}
           >

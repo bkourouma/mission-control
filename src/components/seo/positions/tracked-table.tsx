@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { ago } from "@/lib/format";
 import { pagePath } from "@/lib/search";
 import { isOwnDomain, type KeywordsDto, type KeywordStatus, type KeywordTargetDto } from "@/lib/serp";
+import { safeHttpUrl } from "@/lib/seo/safe-url";
 import { cn } from "@/lib/utils";
 import { historyText, positionCell, positionPoints, positionSortValue, trendSortValue, trendView } from "./logic";
 import { PositionChart } from "./position-chart";
@@ -233,9 +234,13 @@ function SerpDetail({ k, domain }: { k: KeywordTargetDto; domain: string }) {
             <li key={`${r.position}-${r.url}`} className={cn("flex items-baseline gap-2 rounded-md px-2 py-1 text-xs", own && "bg-ok/10 ring-1 ring-ok/30")}>
               <span className="w-5 shrink-0 text-right font-medium tabular-nums text-muted-foreground">{r.position}</span>
               <span className={cn("shrink-0 font-medium", own ? "text-ok" : "text-foreground")}>{own ? `${r.domain} (ce site)` : r.domain}</span>
-              <a href={r.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 truncate text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-                {r.title || pagePath(r.url)}
-              </a>
+              {safeHttpUrl(r.url) ? (
+                <a href={safeHttpUrl(r.url) as string} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 truncate text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                  {r.title || pagePath(r.url)}
+                </a>
+              ) : (
+                <span className="min-w-0 truncate text-muted-foreground">{r.title || pagePath(r.url)}</span>
+              )}
             </li>
           );
         })}

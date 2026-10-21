@@ -3,16 +3,31 @@
  * Aucun import de React ni de Next : testée seule (logic.test.ts).
  */
 import { isActive } from "@/lib/claude-run-events";
-import { DEFAULT_RANGE, RANGE_LABEL } from "@/lib/analytics";
-import type { SearchRange } from "@/lib/search";
+import { DEFAULT_RANGE } from "@/lib/analytics";
+import { SEARCH_RANGE_DAYS, type SearchRange } from "@/lib/search";
 import type { RunDto } from "@/lib/types";
 
+/**
+ * Libellé d'une durée en jours, règle UNIQUE de l'Agent : « jour(s) » en toutes lettres (« 1 jour », « 28 jours »), jamais « j ».
+ * (« j » reste réservé aux espaces très contraints, graphiques et pastilles, qui n'existent pas dans l'Agent.)
+ */
+export function daysLabel(days: number): string {
+  return `${days} ${days === 1 ? "jour" : "jours"}`;
+}
+
 /** Périodes proposées pour une analyse (Search Console ne donne que des journées entières : pas de « 24 heures »). */
-export const ANALYSIS_RANGE_ITEMS: readonly { value: SearchRange; label: string }[] = [
-  { value: "7d", label: RANGE_LABEL["7d"].replace("jours", "j") },
-  { value: "30d", label: RANGE_LABEL["30d"].replace("jours", "j") },
-  { value: "90d", label: RANGE_LABEL["90d"].replace("jours", "j") },
-];
+export const ANALYSIS_RANGE_ITEMS: readonly { value: SearchRange; label: string }[] = (["7d", "30d", "90d"] as const).map((value) => ({ value, label: daysLabel(SEARCH_RANGE_DAYS[value]) }));
+
+/** Une période d'analyse valide (7, 30 ou 90 jours) ? */
+export const isAnalysisRange = (value: unknown): value is SearchRange => typeof value === "string" && ANALYSIS_RANGE_ITEMS.some((i) => i.value === value);
+
+/**
+ * Corps du POST /api/analytics/[id]/audits : la période choisie (`range`) part toujours, et valide ; une valeur inconnue
+ * retombe sur la période par défaut plutôt que d'être refusée par le serveur.
+ */
+export function buildAuditRequestBody(range: unknown): { range: SearchRange } {
+  return { range: isAnalysisRange(range) ? range : DEFAULT_ANALYSIS_RANGE };
+}
 
 /** Période par défaut : celle de l'ancien écran (7 jours). */
 export const DEFAULT_ANALYSIS_RANGE: SearchRange = DEFAULT_RANGE === "24h" ? "7d" : DEFAULT_RANGE;

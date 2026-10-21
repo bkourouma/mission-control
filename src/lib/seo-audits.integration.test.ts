@@ -141,6 +141,17 @@ describe("préparation et dépôt d'une analyse", () => {
     await runs.requestStop(run.id);
   });
 
+  it("la période demandée (range) est transmise : le dossier couvre 7 puis 90 jours, avec la période d'avant de même durée", async () => {
+    const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000) + 1;
+    for (const [range, n] of [["7d", 7], ["90d", 90]] as const) {
+      const run = await audits.createAudit(null, { ...SITE, id: `periode-${range}` }, range, fakeWeb().fetchImpl, NOW);
+      const dossier = JSON.parse((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: run.id } })).dossier ?? "") as SeoDossier;
+      expect(days(dossier.period.start, dossier.period.end), range).toBe(n);
+      expect(days(dossier.previousPeriod.start, dossier.previousPeriod.end), range).toBe(n);
+      await runs.requestStop(run.id);
+    }
+  });
+
   it("Search Console non configuré : prépare une analyse à partir du site et du sitemap", async () => {
     const web = fakeWeb();
     const run = await audits.createAudit(null, { ...SITE, id: "sans-gsc" }, "30d", web.fetchImpl, NOW);

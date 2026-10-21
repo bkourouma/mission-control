@@ -129,11 +129,14 @@ Les périodes sont alignées sur des **jours entiers** (« 7 jours » = les 6 jo
 gunzip -c umami-2026-10-01.sql.gz | docker exec -i umami-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
-## 8. Mots-clés et positions Google (Search Console)
+## 8. Search Console et GA4 (mots-clés, positions, trafic organique)
 
-Umami ne peut pas donner les mots-clés (Google les cache aux outils de mesure). Ils viennent de **Google Search Console**, et s'affichent dans la section **Recherche Google**, sous les chiffres de trafic de chaque site : clics, affichages, taux de clic et position moyenne (avec l'évolution), les mots-clés et les pages les plus trouvées, et — en cliquant sur un mot-clé — **sa position jour après jour**.
+Umami ne peut pas donner les mots-clés (Google les cache aux outils de mesure). Ils viennent de **Google Search Console**, et le trafic organique de **Google Analytics 4 (GA4)**. Ces deux sources ne sont plus lues à la demande : le **worker** les importe **chaque jour en base** (premier passage : reprise de 16 mois ; ensuite, réimport des 4 derniers jours, car Google révise ses chiffres), et le module SEO lit la base. Le worker doit donc tourner (`npm run worker`, déjà le cas sur le VPS).
 
-Le dashboard retrouve tout seul la propriété Search Console d'un site d'après son **domaine dans Umami** : il doit donc y être renseigné (ex. `allianceconsultants.net`).
+- **Onglet Search Console** du site : clics, affichages, taux de clic, position moyenne (avec l'évolution), requêtes, pages, pays, appareils, et la position d'un mot-clé jour après jour. Un bandeau d'état indique la dernière collecte (en cours, réussie, échouée) et propose **Relancer la collecte** pour ne pas attendre le passage du worker.
+- **Onglet Trafic organique** : sessions organiques et conversions (GA4) et pages d'atterrissage.
+- **La propriété Search Console se choisit par site**, dans **Paramètres** du site (champ `gscProperty`) : elle n'est plus déduite du domaine Umami. L'identifiant GA4 se saisit au même endroit.
+- **Changer de propriété Search Console** efface en arrière-plan les anciennes données du site, puis le worker reprend l'historique de la nouvelle propriété.
 
 ### Mise en route (une seule fois, ~15 min)
 
@@ -155,7 +158,17 @@ Le dashboard retrouve tout seul la propriété Search Console d'un site d'après
 
    (Le JSON tel quel est aussi accepté, mais sur une seule ligne ; l'encodage évite les soucis de guillemets.) Supprime ensuite le fichier téléchargé.
 
-Si le site n'a pas (encore) de propriété pour ce compte, la page le dit et affiche l'adresse exacte à ajouter.
+5. **Choisir la propriété du site** : dans le module SEO, ouvre le site → **Paramètres** → champ **Propriété Search Console**. Si le compte de service n'a accès à aucune propriété correspondante, la collecte échoue avec un message qui indique l'adresse à ajouter.
+
+### Brancher GA4 (trafic organique)
+
+Le même compte de service (celui de `GSC_CREDENTIALS`) sert à GA4 ; il n'y a **aucune nouvelle variable**.
+
+1. **Activer l'API** : dans le projet Google Cloud du compte de service → *APIs et services* → *Bibliothèque* → **Google Analytics Data API** → *Activer*.
+2. **Donner l'accès** : dans [Google Analytics](https://analytics.google.com), *Admin* → **Gestion des accès à la propriété** → ajoute l'adresse e-mail du compte de service (`client_email` du fichier JSON) avec le rôle **Lecteur**.
+3. **Saisir l'identifiant** : dans **Paramètres** du site, renseigne l'**identifiant numérique de la propriété GA4** (*Admin* → *Détails de la propriété*), **sans « G- »** : `G-XXXX` est l'identifiant d'un flux de mesure, pas celui de la propriété.
+
+Le trafic organique compte **tous les moteurs de recherche** (canal GA4 « Organic Search » : Google, Bing, DuckDuckGo…), pas seulement Google ; ses chiffres ne coïncident donc pas avec les clics de Search Console. La collecte suit le même rythme que Search Console (reprise puis import quotidien).
 
 ### À savoir
 
@@ -163,18 +176,26 @@ Si le site n'a pas (encore) de propriété pour ce compte, la page le dit et aff
 - **La position est une moyenne** sur tous les affichages de la période (appareils, pays et jours confondus), pas un classement exact. Un chiffre qui bouge de 0,1 n'a aucun sens ; une grosse variation, si.
 - **Google masque les requêtes rares** (confidentialité) : la somme des lignes est donc inférieure au total des clics. Un mot-clé tapé par très peu de monde n'apparaît pas.
 - **Évolution** : comparée à la période d'avant, de même durée. ▲ = places gagnées ; « nouveau » = le mot-clé n'apparaissait pas avant.
-- Les 50 premiers mots-clés et pages sont affichés ; les résultats sont mis en cache 15 min (l'API de Google a des quotas).
+- Les chiffres affichés viennent de la base (import quotidien), pas d'un appel à Google à chaque affichage : juste après le branchement, attends la fin de la reprise (bandeau « Collecte en cours… ») ou relance la collecte depuis l'onglet.
 
 ### Si Google refuse
 
-| Message dans la section « Recherche Google » | Cause probable |
+Les messages s'affichent dans le **bandeau d'état** de l'onglet **Search Console** (« La dernière collecte a échoué ») et de l'onglet **Trafic organique** (GA4).
+
+| Message ou symptôme | Cause probable |
 |---|---|
-| « Google Search Console n'est pas encore relié » | `GSC_CREDENTIALS` absent du `.env` (ou le conteneur n'a pas été recréé). |
+| « Google Search Console n'est pas encore relié » / collecte impossible | `GSC_CREDENTIALS` absent du `.env` (ou le conteneur n'a pas été recréé). |
 | « GSC_CREDENTIALS est illisible » | La valeur n'est ni le JSON, ni son encodage base64 complet (copie tronquée ?). |
 | « Google a refusé la clé du compte de service » | Clé supprimée dans Google Cloud, ou horloge du VPS décalée (`timedatectl`). Crée une nouvelle clé. |
 | « L'API Google Search Console n'est pas activée » | Étape 1 non faite pour le projet qui contient le compte de service. |
-| « Google refuse l'accès à cette propriété » | L'adresse du compte de service n'est pas ajoutée dans Search Console (étape 3). |
-| « Search Console ne connaît pas encore … » | Pas de propriété correspondant au domaine d'Umami (vérifie l'orthographe) ou propriété non vérifiée. |
+| « Google refuse l'accès à cette propriété » (Search Console) | L'adresse du compte de service n'est pas ajoutée dans Search Console (étape 3), ou la propriété choisie dans Paramètres n'est pas la bonne. |
+| Onglet Search Console : « Aucune collecte pour l'instant » | Aucune propriété choisie dans Paramètres, ou le worker ne tourne pas. Choisis la propriété puis clique sur **Relancer la collecte**. |
+| Onglet Trafic organique : « Renseignez l'identifiant de propriété GA4 » | Le champ GA4 est vide dans Paramètres du site. |
+| « L'API Google Analytics Data API n'est pas activée… » | Étape 1 de « Brancher GA4 » non faite pour le projet du compte de service. |
+| « Google refuse l'accès à cette propriété GA4 » | Le compte de service n'est pas **Lecteur** de la propriété (Admin → Gestion des accès à la propriété). |
+| « Identifiant de propriété GA4 invalide » ou « GA4 n'a pas accepté la demande » | L'identifiant n'est pas numérique (ou commence par « G- ») : prends celui de *Détails de la propriété*. |
+| Chiffres vides juste après le branchement | Normal : la reprise de 16 mois est en cours ; le bandeau passe à « Dernière collecte réussie » à la fin. |
+| Les données de l'ancienne propriété disparaissent après un changement | Normal : changer de propriété efface les anciennes données en arrière-plan avant la nouvelle reprise. |
 | Création de la clé impossible (« stratégie de l'organisation ») | Ton organisation Google Workspace interdit les clés de compte de service : un administrateur doit lever la règle `iam.disableServiceAccountKeyCreation`. |
 
 ## 9. Et ensuite

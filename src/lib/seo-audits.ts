@@ -23,7 +23,6 @@ import {
 import { assertSiteWritable, prepareTargets } from "@/lib/seo-keywords";
 import { reportDay, SEO_REPORTS_DIR, SEO_REPORTS_README, seoReportFileName, seoReportMarkdown } from "@/lib/seo-markdown";
 import { normalizeQuery } from "@/lib/serp";
-import type { SerpFetch } from "@/lib/serper";
 import type { RunDto, SiteRepoDto } from "@/lib/types";
 
 /**
@@ -212,7 +211,7 @@ export const AUDITS_LIST_SIZE = 10;
 const runInclude = { project: { select: { name: true } } } as const;
 
 /** Dépose une analyse SEO : Search Console enrichit le dossier si elle est configurée, sans être obligatoire. */
-export async function createAudit(gsc: GscClient | null, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now(), serp: SerpFetch | null = null): Promise<RunDto> {
+export async function createAudit(gsc: GscClient | null, site: SiteInfo, range: SearchRange, fetchImpl: FetchLike = fetch, now = Date.now()): Promise<RunDto> {
   const pending = await prisma.claudeRun.findFirst({ where: { kind: "SEO_AUDIT", siteId: site.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
   if (pending) throw new HttpError(409, "Une analyse de ce site est déjà en cours : attendez qu'elle se termine (ou arrêtez-la).");
 
@@ -225,9 +224,8 @@ export async function createAudit(gsc: GscClient | null, site: SiteInfo, range: 
   else if (found && found.queries.length === 0) noSearchConsole = "aucun mot-clé dans Search Console sur la période (site ou propriété trop récents, ou trop peu d'affichages)";
   const data = found && "property" in found ? found : emptySearchData(range, now);
 
-  // 1res pages Google : les objectifs du site, puis les mots-clés de Search Console les plus affichés.
-  const candidates = [...data.queries].sort((a, b) => b.impressions - a.impressions).map((q) => q.key);
-  const targets = await prepareTargets(serp, site.id, site.domain, candidates, now);
+  // Mots-clés suivis du site et leurs dernières 1res pages Google (relevé hebdomadaire de la collecte : aucune recherche à la demande).
+  const targets = await prepareTargets(site.id, site.domain, now);
   const dossier = await buildDossier(site, data, fetchImpl, new Date(now), targets, noSearchConsole);
   const run = await prisma.claudeRun.create({
     data: {
@@ -235,7 +233,7 @@ export async function createAudit(gsc: GscClient | null, site: SiteInfo, range: 
       siteId: site.id,
       siteDomain: site.domain,
       title: `Analyse SEO · ${site.domain}`,
-      body: `${noSearchConsole ? `Sans Search Console (${noSearchConsole}) : accueil et pages principales du sitemap` : `Search Console du ${data.period.start} au ${data.period.end} comparé au ${data.previousPeriod.start} → ${data.previousPeriod.end} · ${dossier.keywords.length} mots-clés`} · ${dossier.pages.length} pages lues · objectifs : ${targets.tracked.length}/${targets.maxTracked} · 1res pages Google relevées : ${targets.serp.length}${targets.serpError ? " (relevé Google indisponible)" : ""}.`,
+      body: `${noSearchConsole ? `Sans Search Console (${noSearchConsole}) : accueil et pages principales du sitemap` : `Search Console du ${data.period.start} au ${data.period.end} comparé au ${data.previousPeriod.start} → ${data.previousPeriod.end} · ${dossier.keywords.length} mots-clés`} · ${dossier.pages.length} pages lues · mots-clés suivis : ${targets.trackedTotal ?? targets.tracked.length}/${targets.maxTracked} · 1res pages Google (dernier relevé) : ${targets.serp.length}${targets.serpError ? " (relevé Google indisponible)" : ""}.`,
       dossier: JSON.stringify(dossier),
     },
     include: runInclude,

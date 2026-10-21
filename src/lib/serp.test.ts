@@ -1,27 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { checkTrend, competitorStats, ctrOf, isDue, isOwnDomain, normalizeQuery, ownResult, parseSerper, visibility, visibilitySeries, weekOf, type SerpResult, type Snapshot } from "@/lib/serp";
+import { checkTrend, competitorStats, ctrOf, isDue, isOwnDomain, normalizeQuery, ownResult, visibility, visibilitySeries, weekOf, type SerpResult, type Snapshot } from "@/lib/serp";
 
 const r = (position: number, url: string): SerpResult => ({ position, domain: new URL(url).hostname.replace(/^www\./, ""), url, title: "" });
 
 describe("lecture d'une page de résultats", () => {
-  it("garde les résultats naturels lisibles, dans l'ordre, au plus 10", () => {
-    const organic = [
-      { title: "B", link: "https://www.b.com/x", position: 2 },
-      { title: "A", link: "https://a.com/", position: 1 },
-      { title: "sans lien", position: 3 },
-      { title: "illisible", link: "pas une adresse", position: 4 },
-      ...Array.from({ length: 12 }, (_, i) => ({ title: `n${i}`, link: `https://n${i}.com/`, position: 5 + i })),
-    ];
-    const out = parseSerper({ organic, knowledgeGraph: {} });
-    expect(out).toHaveLength(10);
-    expect(out.slice(0, 2)).toEqual([
-      { position: 1, domain: "a.com", url: "https://a.com/", title: "A" },
-      { position: 2, domain: "b.com", url: "https://www.b.com/x", title: "B" },
-    ]);
-    expect(parseSerper({})).toEqual([]);
-    expect(parseSerper(null)).toEqual([]);
-  });
-
   it("reconnaît le site, avec ou sans www, et ses sous-domaines", () => {
     expect(isOwnDomain("blog.exemple.com", "exemple.com")).toBe(true);
     expect(isOwnDomain("exemple.com", "www.exemple.com")).toBe(true);

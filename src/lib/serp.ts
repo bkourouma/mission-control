@@ -1,18 +1,20 @@
 /**
  * Mots-clés objectifs et concurrents — types partagés et calculs purs (aucun réseau ni variable d'environnement :
- * importable côté navigateur). La lecture de Google (Serper.dev) est dans `serper.ts`, la base dans `seo-keywords.ts`.
+ * importable côté navigateur). Le relevé de Google (DataForSEO) est dans `src/lib/seo/rank-collect.ts`, la lecture
+ * pour l'ancien écran dans `seo-keywords.ts`.
  *
  * Search Console ne dit que NOS positions ; pour savoir qui occupe la 1re page, on relève chaque semaine la page de
- * résultats Google (Côte d'Ivoire, en français) de chaque mot-clé objectif, et on en tire la « part de visibilité » de
- * chaque domaine.
+ * résultats Google de chaque mot-clé suivi, et on en tire la « part de visibilité » de chaque domaine.
  */
 import { normalizeHost } from "@/lib/search";
 
 export const SERP_COUNTRY = "ci";
 export const SERP_LANGUAGE = "fr";
 export const SERP_COUNTRY_LABEL = "Côte d'Ivoire";
-/** L'objectif : 10 mots-clés sur lesquels être bien placé. */
-export const MAX_TRACKED = 10;
+/** Mots-clés suivis (relevés chaque semaine) au plus par site ; aligné sur MAX_SITE_KEYWORDS de `seo/site-keywords.ts`. */
+export const MAX_TRACKED = 500;
+/** Nouveaux mots-clés proposés au plus par l'Agent SEO à chaque analyse. */
+export const AGENT_PROPOSALS_MAX = 10;
 export const CHECK_EVERY_DAYS = 7;
 export const QUERY_MAX = 120;
 
@@ -37,22 +39,6 @@ export function domainOf(url: string): string {
   } catch {
     return "";
   }
-}
-
-/** Résultats naturels d'une réponse Serper (`organic`), dans l'ordre, au plus 10. Ce qui est illisible est ignoré. */
-export function parseSerper(json: unknown): SerpResult[] {
-  const organic = (json as { organic?: unknown })?.organic;
-  if (!Array.isArray(organic)) return [];
-  const out: SerpResult[] = [];
-  for (const raw of organic) {
-    const r = raw as { link?: unknown; title?: unknown; position?: unknown };
-    if (typeof r?.link !== "string") continue;
-    const domain = domainOf(r.link);
-    if (!domain) continue;
-    const position = typeof r.position === "number" && r.position > 0 ? Math.round(r.position) : out.length + 1;
-    out.push({ position, domain, url: r.link.slice(0, 500), title: typeof r.title === "string" ? r.title.slice(0, 300) : "" });
-  }
-  return out.sort((a, b) => a.position - b.position).slice(0, 10);
 }
 
 /** Le domaine est-il celui du site (ou l'un de ses sous-domaines : blog.exemple.com compte pour exemple.com) ? */
@@ -228,7 +214,7 @@ export interface KeywordTargetDto {
 }
 
 export interface KeywordsDto {
-  /** La clé Serper est-elle renseignée (sinon : pas de relevé, et on explique quoi faire) ? */
+  /** Les identifiants DataForSEO sont-ils renseignés (sinon : pas de relevé, et on explique quoi faire) ? */
   configured: boolean;
   country: string;
   countryLabel: string;
@@ -243,6 +229,8 @@ export interface KeywordsDto {
   /** Domaines tracés dans `series` (le site d'abord). */
   seriesDomains: string[];
   lastCheckAt: string | null;
+  /** Mots-clés du site sans rattachement au Site (hérités) : lus avec les autres, à rattacher depuis l'écran des mots-clés. */
+  orphans?: number;
 }
 
 /** Places gagnées entre deux relevés (positif = monté). Absent → présent compte comme une entrée en 1re page. */

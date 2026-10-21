@@ -313,7 +313,7 @@ export function seoReportMarkdown(input: { report: SeoReport; dossier: SeoDossie
 
   body.push("", "## 7. Nouveaux mots-clés objectifs proposés", "");
   if (report.keywordTargets.length) {
-    body.push("Propositions de Claude, à valider ou écarter sur la page du site dans le dashboard (10 objectifs suivis au maximum).", "", table(["Mot-clé", "Pourquoi", "Page qui le portera"], report.keywordTargets.map((k) => [k.query, k.reason, k.page ?? "à créer"])));
+    body.push("Propositions de Claude, à valider ou écarter sur la page du site dans le dashboard (10 propositions au plus par analyse, 500 mots-clés suivis par site).", "", table(["Mot-clé", "Pourquoi", "Page qui le portera"], report.keywordTargets.map((k) => [k.query, k.reason, k.page ?? "à créer"])));
   } else body.push("_Aucune proposition._");
 
   body.push("", "## 8. Annexes : pages lues, robots.txt, sitemap, mots-clés", "", d ? pagesReadSection(d) : "_Dossier non conservé._");
@@ -322,7 +322,7 @@ export function seoReportMarkdown(input: { report: SeoReport; dossier: SeoDossie
     "",
     "## 9. Méthode et limites",
     "",
-    "- **Données** : Search Console (positions moyennes, pas un classement en temps réel), pages du site lues par le dashboard (même domaine uniquement), 1res pages Google relevées via Serper.dev quand elles existent, pages concurrentes lues par Claude.",
+    "- **Données** : Search Console (positions moyennes, pas un classement en temps réel), pages du site lues par le dashboard (même domaine uniquement), 1res pages Google relevées chaque semaine via DataForSEO quand elles existent, pages concurrentes lues par Claude.",
     `- **Analyse** : Claude${run.model ? ` (${run.model})` : ""}, en lecture seule (aucune modification du site pendant l'analyse)${run.turns ? `, ${run.turns} tours` : ""}${run.costUsd != null ? `, coût ${run.costUsd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $` : ""}.`,
     "- **Limites** : les hypothèses sur les causes d'une hausse ou d'une baisse restent des hypothèses ; le texte des pages web (y compris des concurrents) est traité comme une donnée, jamais comme une consigne.",
     `- **Suivi** : ${input.runUrl ? `[analyse dans le dashboard](${input.runUrl})` : `run ${run.id}`}.`,

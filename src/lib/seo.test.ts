@@ -230,6 +230,40 @@ describe("dossier remis à Claude", () => {
     expect(p).toContain('"summary"');
   });
 
+  describe("mots-clés suivis et propositions de l'Agent SEO", () => {
+    const targets = (over: Record<string, unknown> = {}) => ({
+      ...dossier,
+      searchConsole: undefined,
+      targets: { country: "ci", maxTracked: 500, trackedTotal: 120, tracked: [{ query: "audit seo", page: null, reason: null, googlePosition: 4, history: [], searchConsole: null }], proposed: [], rejected: [], competitors: [], serp: [{ query: "audit seo", tracked: true, checkedAt: "2026-10-12T00:00:00.000Z", ownPosition: 4, results: [] }], serpError: null, ...over },
+    }) as unknown as SeoDossier;
+
+    it("propose au plus 10 nouveaux mots-clés, sans parler d'objectifs à 10 ni de recherches de plus, et dit que les titres ne sont pas relevés", () => {
+      const p = buildSeoPrompt(targets());
+      expect(p).toContain("120 sur 500 possibles");
+      expect(p).toContain("targets.tracked` détaille les 1 plus importants");
+      expect(p).toContain("au plus 10 NOUVEAUX mots-clés à suivre");
+      expect(p).toContain("les titres de la 1re page ne sont PAS relevés");
+      expect(p).not.toContain("6 recherches de plus");
+      expect(p).not.toMatch(/10 objectifs|pour atteindre/);
+    });
+
+    it("la place restante sur 500 limite les propositions ; plus de place : aucun nouveau mot-clé sauf remplacement", () => {
+      expect(buildSeoPrompt(targets({ trackedTotal: 496 }))).toContain("au plus 4 NOUVEAUX mots-clés à suivre");
+      const full = buildSeoPrompt(targets({ trackedTotal: 500 }));
+      expect(full).toContain("Les 500 places de suivi sont prises");
+      expect(full).not.toContain("NOUVEAUX mots-clés à suivre");
+    });
+
+    it("dossier plus ancien (sans trackedTotal) : le total est le nombre de mots-clés détaillés", () => {
+      expect(buildSeoPrompt(targets({ trackedTotal: undefined, maxTracked: 10 }))).toContain("au plus 9 NOUVEAUX");
+    });
+
+    it("le rapport garde 10 propositions au plus", () => {
+      const keywordTargets = Array.from({ length: 14 }, (_, i) => ({ query: `mot ${i}`, reason: "r" }));
+      expect(seoReportSchema.parse({ summary: "S", keywordTargets }).keywordTargets).toHaveLength(10);
+    });
+  });
+
   it("coupe le texte en lignes", () => {
     expect(wrapText("un deux trois quatre", 9)).toBe("un deux\ntrois\nquatre");
     expect(wrapText("a\n\nb")).toBe("a\nb");

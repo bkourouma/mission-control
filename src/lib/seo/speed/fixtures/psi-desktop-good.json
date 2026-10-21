@@ -1,0 +1,205 @@
+{
+  "kind": "pagespeedonline#result",
+  "id": "https://www.exemple.test/",
+  "loadingExperience": {
+    "id": "https://www.exemple.test/",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": {
+        "percentile": 1400,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "FAST"
+      },
+      "INTERACTION_TO_NEXT_PAINT": {
+        "percentile": 90,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "FAST"
+      },
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": {
+        "percentile": 1,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "FAST"
+      }
+    },
+    "overall_category": "FAST",
+    "initial_url": "https://www.exemple.test/"
+  },
+  "originLoadingExperience": {
+    "id": "https://www.exemple.test/",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": {
+        "percentile": 1500,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "FAST"
+      },
+      "INTERACTION_TO_NEXT_PAINT": {
+        "percentile": 100,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "FAST"
+      },
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": {
+        "percentile": 2,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "FAST"
+      }
+    },
+    "overall_category": "FAST",
+    "initial_url": "https://www.exemple.test/"
+  },
+  "lighthouseResult": {
+    "requestedUrl": "https://www.exemple.test/",
+    "finalUrl": "https://www.exemple.test/",
+    "lighthouseVersion": "12.2.1",
+    "fetchTime": "2026-10-20T08:15:00.000Z",
+    "audits": {
+      "largest-contentful-paint": {
+        "title": "Largest Contentful Paint",
+        "score": 0.4,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 820
+      },
+      "cumulative-layout-shift": {
+        "title": "Cumulative Layout Shift",
+        "score": 0.9,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 0.004
+      },
+      "total-blocking-time": {
+        "title": "Total Blocking Time",
+        "score": 0.5,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 0
+      },
+      "render-blocking-resources": {
+        "title": "Eliminate render-blocking resources",
+        "score": 1,
+        "scoreDisplayMode": "binary",
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 0,
+          "items": []
+        }
+      },
+      "unused-css-rules": {
+        "title": "Reduce unused CSS",
+        "score": 0.95,
+        "scoreDisplayMode": "metricSavings",
+        "numericValue": 40,
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 40,
+          "overallSavingsBytes": 6200,
+          "items": []
+        },
+        "metricSavings": {
+          "LCP": 40,
+          "FCP": 40
+        }
+      },
+      "dom-size": {
+        "title": "Avoid an excessive DOM size",
+        "score": 1,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 410,
+        "details": {
+          "type": "table",
+          "items": []
+        }
+      }
+    },
+    "categories": {
+      "performance": {
+        "id": "performance",
+        "title": "Performance",
+        "score": 0.99,
+        "auditRefs": [
+          {
+            "id": "largest-contentful-paint",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "cumulative-layout-shift",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "total-blocking-time",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "render-blocking-resources",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "unused-css-rules",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "dom-size",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "screenshot-thumbnails",
+            "weight": 0,
+            "group": "hidden"
+          }
+        ]
+      },
+      "seo": {
+        "id": "seo",
+        "title": "SEO",
+        "score": 0.9,
+        "auditRefs": [
+          {
+            "id": "meta-description",
+            "weight": 0
+          },
+          {
+            "id": "image-alt",
+            "weight": 0
+          }
+        ]
+      }
+    }
+  }
+}

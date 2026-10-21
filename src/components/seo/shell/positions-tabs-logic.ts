@@ -43,3 +43,22 @@ export function activePositionsTab(pathname: string): PositionsTabId | null {
   if (!segment) return "paysage";
   return POSITIONS_TABS.find((t) => t.segment === segment)?.id ?? "paysage";
 }
+
+/** Paramètres d'adresse conservés quand on change de sous-onglet : période, comparaison, appareil, lieu, étiquettes. */
+export const CARRIED_PARAMS = ["periode", "comparer", "appareil", "lieu", "etiquettes"] as const;
+
+/**
+ * Ajoute à `href` les réglages communs présents dans `search` (les autres paramètres, propres à un onglet, sont abandonnés).
+ * `search` : texte « a=1&b=2 » (avec ou sans « ? ») ou URLSearchParams. Les valeurs vides sont ignorées.
+ */
+export function carryRankQuery(href: string, search: string | URLSearchParams | null | undefined): string {
+  if (!search) return href;
+  const source = typeof search === "string" ? new URLSearchParams(search.replace(/^\?/, "")) : search;
+  const out = new URLSearchParams();
+  for (const key of CARRIED_PARAMS) {
+    const value = source.get(key);
+    if (value) out.set(key, value);
+  }
+  const query = out.toString();
+  return query ? `${href}?${query}` : href;
+}

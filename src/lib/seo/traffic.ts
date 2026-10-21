@@ -631,9 +631,12 @@ function hasGscCredentials(getEnv: () => { GSC_CREDENTIALS?: string }): boolean 
 async function loadGa4Status(siteId: string, propertyId: string | null, coveredFrom: IsoDate | null, coveredTo: IsoDate | null): Promise<Ga4Status> {
   const prisma = await getPrisma();
   const { getEnv } = await import("@/lib/env");
-  const [last, lastOk] = await Promise.all([
-    prisma.seoSyncRun.findFirst({ where: { siteId, source: "GA4" }, orderBy: { startedAt: "desc" } }),
+  const { isPurgePending, REAL_RUNS } = await import("@/lib/seo/purge"); // à la demande, comme la base : la logique pure reste testable sans elle
+  // Les marqueurs de purge (attempts = 0) ne sont pas des collectes : ils sont exclus du journal lu ici.
+  const [last, lastOk, purging] = await Promise.all([
+    prisma.seoSyncRun.findFirst({ where: { siteId, source: "GA4", ...REAL_RUNS }, orderBy: { startedAt: "desc" } }),
     prisma.seoSyncRun.findFirst({ where: { siteId, source: "GA4", status: "SUCCESS" }, orderBy: { startedAt: "desc" } }),
+    isPurgePending(siteId, "GA4"),
   ]);
   const lastSuccessAt = lastOk ? (lastOk.finishedAt ?? lastOk.startedAt).toISOString() : null;
   const lastRun: Ga4RunInfo | null = last
@@ -656,6 +659,7 @@ async function loadGa4Status(siteId: string, propertyId: string | null, coveredF
     lastRun,
     coveredFrom,
     coveredTo,
+    purging,
   };
 }
 

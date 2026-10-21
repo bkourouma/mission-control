@@ -163,4 +163,6 @@ export interface GscSyncState {
   running: boolean;
   /** La reprise de l'historique (16 mois) est terminée (une collecte BACKFILL a réussi). */
   backfillDone: boolean;
+  /** Les anciennes données sont en cours de suppression (changement de propriété) : aucune collecte ne démarre avant la fin. */
+  purging?: boolean;
 }

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Archive } from "lucide-react";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { DangerZone, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
+import { DangerZone, PurgeNotice, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { HttpError } from "@/lib/http";
 import { getSite, listFolders } from "@/lib/seo/sites";
@@ -63,6 +63,8 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
           </p>
         </div>
       )}
+
+      <PurgeNotice purging={site.purging} />
 
       <div className="grid items-start gap-6 md:grid-cols-[11rem_minmax(0,1fr)]">
         <nav aria-label="Sections des paramètres" className="md:sticky md:top-4">

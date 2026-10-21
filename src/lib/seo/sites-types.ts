@@ -49,6 +49,12 @@ export interface LinkedRepoDto {
   projectName: string;
 }
 
+/** Purge des anciennes données en cours (changement de propriété Search Console / GA4), source par source. */
+export interface SitePurgeState {
+  gsc: boolean;
+  ga4: boolean;
+}
+
 /** Fiche complète d'un site. */
 export interface SiteDetailDto extends SiteDto {
   competitors: CompetitorDto[];
@@ -57,6 +63,8 @@ export interface SiteDetailDto extends SiteDto {
   repo: LinkedRepoDto | null;
   /** Avertissements en français après une modification (ex. données purgées au changement de propriété) ; absent s'il n'y en a pas. */
   warnings?: string[];
+  /** Purge des anciennes données en cours ; absent quand rien n'est en cours de suppression. */
+  purging?: SitePurgeState;
 }
 
 /** Tous les sites et tous les dossiers (liste pour les écrans « Projets » et « Dossiers »). */

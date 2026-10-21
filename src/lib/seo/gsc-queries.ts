@@ -24,6 +24,7 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { computeDelta, eachDay } from "@/lib/seo/period";
+import { isPurgePending, REAL_RUNS } from "@/lib/seo/purge";
 import { gscPageScopeSql, loadPageScopeRule, type PageScopeRule } from "@/lib/seo/scope-filter";
 import { isRunAlive } from "@/lib/seo/sync-liveness";
 import type { DateRange, GscTotals, IsoDate, ResolvedPeriod } from "@/lib/seo/types";
@@ -513,18 +514,20 @@ function toRunInfo(r: {
  * 30 minutes, voir `sync-liveness.ts`) ; une collecte périmée (processus mort) n'est pas « en cours ». `now` : pour les tests.
  */
 export async function getGscSyncState(siteId: string, now: Date = new Date()): Promise<GscSyncState> {
-  const base = { siteId, source: "GSC" as const };
+  const base = { siteId, source: "GSC" as const, ...REAL_RUNS }; // sans les marqueurs de purge (purge.ts)
   const order = [{ startedAt: "desc" as const }, { id: "desc" as const }];
-  const [latest, lastSuccess, active, backfill] = await Promise.all([
+  const [latest, lastSuccess, active, backfill, purging] = await Promise.all([
     prisma.seoSyncRun.findFirst({ where: base, orderBy: order }),
     prisma.seoSyncRun.findFirst({ where: { ...base, status: "SUCCESS" }, orderBy: order }),
     prisma.seoSyncRun.findMany({ where: { ...base, status: { in: ["RUNNING", "RETRYING"] } }, select: { startedAt: true, heartbeatAt: true } }),
     prisma.seoSyncRun.findFirst({ where: { ...base, kind: "BACKFILL", status: "SUCCESS" }, select: { id: true } }),
+    isPurgePending(siteId, "GSC"),
   ]);
   return {
     latest: latest ? toRunInfo(latest) : null,
     lastSuccess: lastSuccess ? toRunInfo(lastSuccess) : null,
     running: active.some((r) => isRunAlive(r, now)),
     backfillDone: backfill != null,
+    purging,
   };
 }

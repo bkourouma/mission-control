@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { fetchOrganicLandingPages, sharedGa4Client, type Ga4Client, type Ga4PageDay } from "@/lib/seo/ga4";
+import { assertCollectStillValid, CollectCancelledError, isPurgePending, REAL_RUNS } from "@/lib/seo/purge";
 import { shiftDays, shiftMonths, todayIso } from "@/lib/seo/period";
 import { ABANDON_AFTER_MS, isRunAlive } from "@/lib/seo/sync-liveness";
 import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
@@ -20,6 +21,8 @@ import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
  *  - battement de vie : `heartbeatAt` est mis à jour à la création/reprise de la collecte, après chaque tranche écrite et à chaque
  *    changement d'état ; une collecte dont le dernier signe de vie (à défaut `startedAt`) date de moins de 30 min est respectée.
  * Les règles comparées avec l'import Search Console sont décrites dans sync-liveness.ts.
+ * Purge en cours (changement de propriété, voir purge.ts) : le site est sauté tant que le marqueur de purge existe, et une collecte
+ * en vol dont le journal a été supprimé s'arrête sans rien écrire (CollectCancelledError).
  * Ne lève jamais d'exception pour un site en échec : l'échec est consigné et compté dans `failures`. Même chose si
  * GSC_CREDENTIALS est illisible : un FAILED par site et par jour au plus, avec le message qui dit quoi corriger.
  */
@@ -56,9 +59,11 @@ function messageOf(err: unknown): string {
 }
 
 /** Remplace, pour le site, toutes les lignes de la plage par celles reçues (une seule transaction). */
-async function replaceRange(siteId: string, range: DateRange, rows: Ga4PageDay[]): Promise<number> {
+async function replaceRange(siteId: string, runId: string, range: DateRange, rows: Ga4PageDay[]): Promise<number> {
   const inRange = rows.filter((r) => r.date >= range.from && r.date <= range.to);
   await prisma.$transaction(async (tx) => {
+    // Journal supprimé ou purge annoncée = propriété changée : on n'écrit plus rien.
+    await assertCollectStillValid(tx, runId, siteId, "GA4");
     await tx.ga4DailyPage.deleteMany({ where: { siteId, date: { gte: range.from, lte: range.to } } });
     for (let i = 0; i < inRange.length; i += INSERT_CHUNK) {
       await tx.ga4DailyPage.createMany({ data: inRange.slice(i, i + INSERT_CHUNK).map((r) => ({ siteId, ...r })) });
@@ -86,7 +91,7 @@ async function hasSuccessfulBackfill(siteId: string): Promise<boolean> {
  */
 async function recordConfigFailure(siteId: string, message: string, now: Date): Promise<boolean> {
   const today = todayIso(now);
-  const recent = await prisma.seoSyncRun.findMany({ where: { siteId, source: "GA4" }, orderBy: { startedAt: "desc" }, take: RECENT_RUNS, select: { startedAt: true } });
+  const recent = await prisma.seoSyncRun.findMany({ where: { siteId, source: "GA4", ...REAL_RUNS }, orderBy: { startedAt: "desc" }, take: RECENT_RUNS, select: { startedAt: true } });
   if (recent.some((r) => todayIso(r.startedAt) === today)) return false;
   const kind = (await hasSuccessfulBackfill(siteId)) ? "DAILY" : "BACKFILL";
   const yesterday = shiftDays(today, -1);
@@ -107,6 +112,19 @@ async function recordConfigFailure(siteId: string, message: string, now: Date): 
   return true;
 }
 
+/** La collecte a-t-elle été annulée par un changement de propriété ? (erreur dédiée, ou journal disparu). Supprime alors sa ligne s'il en reste une. */
+async function isCancelled(err: unknown, runId: string): Promise<boolean> {
+  if (err instanceof CollectCancelledError) {
+    await prisma.seoSyncRun.deleteMany({ where: { id: runId } }).catch(() => undefined); // collecte née après la pose du marqueur
+    return true;
+  }
+  try {
+    return (await prisma.seoSyncRun.count({ where: { id: runId } })) === 0;
+  } catch {
+    return false;
+  }
+}
+
 interface SiteResult {
   attempted: boolean;
   rows: number;
@@ -117,7 +135,7 @@ async function importSite(site: { id: string; ga4PropertyId: string }, client: G
   const today = todayIso(now);
   const yesterday = shiftDays(today, -1);
   // Les collectes récentes suffisent pour « déjà fait aujourd'hui », « en cours » et « à reprendre » (au plus une série par jour).
-  const runs = await prisma.seoSyncRun.findMany({ where: { siteId: site.id, source: "GA4" }, orderBy: { startedAt: "desc" }, take: RECENT_RUNS });
+  const runs = await prisma.seoSyncRun.findMany({ where: { siteId: site.id, source: "GA4", ...REAL_RUNS }, orderBy: { startedAt: "desc" }, take: RECENT_RUNS });
 
   // Rien à faire : collecte déjà réussie aujourd'hui, ou échec du jour (on attend demain), ou collecte encore en cours.
   const finishedToday = runs.some((r) => (r.status === "SUCCESS" || r.status === "FAILED") && todayIso(r.startedAt) === today);
@@ -157,7 +175,7 @@ async function importSite(site: { id: string; ga4PropertyId: string }, client: G
         const to = sliceEnd(cursor, end, kind);
         const range = { from: cursor, to };
         const pages = await fetchOrganicLandingPages(client, site.ga4PropertyId, range);
-        const written = await replaceRange(site.id, range, pages);
+        const written = await replaceRange(site.id, run.id, range, pages);
         rows += written;
         await prisma.seoSyncRun.update({ where: { id: run.id }, data: { rangeTo: to, rowCount: rows, heartbeatAt: clock() } });
         cursor = shiftDays(to, 1);
@@ -165,6 +183,10 @@ async function importSite(site: { id: string; ga4PropertyId: string }, client: G
       await prisma.seoSyncRun.update({ where: { id: run.id }, data: { status: "SUCCESS", error: null, finishedAt: new Date(), heartbeatAt: clock() } });
       return { attempted: true, rows: rows - run.rowCount, failed: false };
     } catch (err) {
+      if (await isCancelled(err, run.id)) {
+        console.error("[ga4-import]", site.id, new CollectCancelledError().message);
+        return { attempted: false, rows: 0, failed: false };
+      }
       const message = messageOf(err);
       if (!(err instanceof HttpError)) console.error("[ga4-import]", site.id, (err as Error)?.message ?? err);
       if (attempt >= MAX_ATTEMPTS) {
@@ -206,6 +228,12 @@ export async function runGa4Imports(options: Ga4ImportOptions = {}): Promise<Imp
   for (const site of sites) {
     const ga4PropertyId = site.ga4PropertyId?.trim();
     if (!ga4PropertyId) continue;
+    try {
+      if (await isPurgePending(site.id, "GA4")) continue; // anciennes données en cours de suppression : rien ne démarre
+    } catch (err) {
+      console.error("[ga4-import]", site.id, (err as Error)?.message ?? err);
+      continue;
+    }
     if (!client) {
       try {
         if (await recordConfigFailure(site.id, configError as string, now)) {

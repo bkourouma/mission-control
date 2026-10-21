@@ -4,6 +4,7 @@
  */
 export { DangerZone, SiteArchiveSection, SiteDeleteSection } from "./danger-zone";
 export { LinkedRepo } from "./linked-repo";
+export { PurgeNotice } from "./purge-notice";
 export { SiteCompetitors } from "./site-competitors";
 export { SiteFolderField } from "./site-folder-field";
 export { SiteForm, type SiteFormProps } from "./site-form";

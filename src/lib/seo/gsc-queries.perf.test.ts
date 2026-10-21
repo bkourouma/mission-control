@@ -31,7 +31,8 @@ import type { PeriodKey, ResolvedPeriod } from "@/lib/seo/types";
  * puis les trois agrégats par jour (GscQueryDay, GscPageDay, GscCountryDay) via `rebuildGscAggregates`.
  * Mesure chaque lecture sur 12 mois avec comparaison et sur 28 jours avec comparaison (la vue par défaut), puis, EN DERNIER, les
  * lectures de repli (agrégats vidés → lecture de GscRow comme avant les agrégats).
- * Supprimée en fin de banc. Les temps sont AFFICHÉS (console.info, autorisé ici seulement) ; les assertions sont celles de
+ * Supprimée en fin de banc, SAUF si SEO_PERF_KEEP=1 ou si SEO_PERF_REUSE est défini : un dossier fourni par SEO_PERF_REUSE n'est JAMAIS supprimé
+ * (c'est la base de quelqu'un, longue à régénérer). Les temps sont AFFICHÉS (console.info, autorisé ici seulement) ; les assertions sont celles de
  * l'objectif : < 2 s sur 12 mois avec comparaison, < 1 s sur 28 jours avec comparaison, pour la propriété entière lue par les agrégats.
  * Les séries « repli sur GscRow » et « portée restreinte » sont INDICATIVES (aucune assertion de durée) : elles lisent GscRow, plus lente.
  *
@@ -55,6 +56,11 @@ let db: typeof import("@/lib/db");
 let q: typeof import("@/lib/seo/gsc-queries");
 let rebuildGscAggregates: typeof import("@/lib/seo/gsc-aggregates").rebuildGscAggregates;
 const timings: Array<[string, number]> = [];
+
+/** Le dossier de la base peut-il être supprimé en fin de banc ? Jamais si SEO_PERF_REUSE est défini ou si SEO_PERF_KEEP=1. */
+export function mayDeleteDir(env: Record<string, string | undefined> = process.env): boolean {
+  return !env.SEO_PERF_REUSE && env.SEO_PERF_KEEP !== "1";
+}
 
 async function timed<T>(label: string, fn: () => Promise<T>, limit = LIMIT_MS): Promise<T> {
   const t = performance.now();
@@ -192,7 +198,9 @@ describe.skipIf(!ENABLED)(`banc de volume GscRow (${DAYS} jours x ${PER_DAY})`, 
     // Base conservée : on rétablit les agrégats que la section « repli » a vidés, pour qu'elle serve à nouveau telle quelle.
     if (process.env.SEO_PERF_KEEP === "1" && db && !(await db.prisma.gscQueryDay.findFirst({ where: { siteId: SITE } }))) await buildAggregates(SITE);
     await db?.prisma.$disconnect();
-    if (dir && process.env.SEO_PERF_KEEP === "1") console.info(`[perf] base conservée : ${dir}`);
+    // RÈGLE : avec SEO_PERF_REUSE (même si le dossier n'existait pas encore) ou SEO_PERF_KEEP=1, on ne supprime JAMAIS le dossier de la base.
+    // Seule une base temporaire créée par ce banc, sans demande de conservation, est supprimée.
+    if (dir && !mayDeleteDir()) console.info(`[perf] base conservée : ${dir}`);
     else if (dir) rmSync(dir, { recursive: true, force: true });
     if (timings.length) console.info(`[perf] RÉCAPITULATIF${COVER.length ? ` (index ${COVER.join("+")})` : ""}\n${timings.map(([l, ms]) => `  ${l.padEnd(52)} ${ms.toFixed(0).padStart(6)} ms`).join("\n")}`);
   }, 900_000);
@@ -250,5 +258,15 @@ describe.skipIf(!ENABLED)(`banc de volume GscRow (${DAYS} jours x ${PER_DAY})`, 
       await db.prisma.$executeRawUnsafe(`DELETE FROM "GscCountryDay" WHERE "siteId" = '${SITE}'`);
     }, 600_000);
     for (const [name, key] of views) describe(name, () => suite(SITE, "repli ", key));
+  });
+});
+
+// Toujours exécuté (aucune base) : la règle de suppression du dossier du banc.
+describe("banc de volume : suppression du dossier", () => {
+  it("ne supprime jamais un dossier réutilisé ou conservé", () => {
+    expect(mayDeleteDir({})).toBe(true);
+    expect(mayDeleteDir({ SEO_PERF_REUSE: "C:/bases/perf" })).toBe(false);
+    expect(mayDeleteDir({ SEO_PERF_REUSE: "C:/bases/perf", SEO_PERF_KEEP: "1" })).toBe(false);
+    expect(mayDeleteDir({ SEO_PERF_KEEP: "1" })).toBe(false);
   });
 });

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { DangerZone, PurgeNotice, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
 import { SpendCounter } from "@/components/seo/spend/spend-counter";
+import { UnderConstruction } from "@/components/seo/shell/under-construction";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { HttpError } from "@/lib/http";
 import { getSite, listFolders } from "@/lib/seo/sites";
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: "sources", label: "Sources de données" },
   { id: "concurrents", label: "Concurrents" },
   { id: "releves", label: "Relevés de positions" },
+  { id: "audit", label: "Audit" },
   { id: "dossier", label: "Dossier" },
   { id: "zone-sensible", label: "Zone sensible" },
 ] as const;
@@ -122,6 +124,10 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
                 </p>
               )}
             </Card>
+          </Section>
+
+          <Section id="audit" title="Audit" description="Le contrôle technique du site : quand il est lancé et comment les pages sont explorées.">
+            <UnderConstruction description="Planification des audits, paramètres d'exploration (profondeur, vitesse, pages à exclure), rendu JavaScript, identifiants pour les pages protégées et niveau de chaque contrôle." />
           </Section>
 
           <Section id="dossier" title="Dossier" description="Rangez ce site dans un dossier de la page Projets.">

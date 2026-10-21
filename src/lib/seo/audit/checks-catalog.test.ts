@@ -99,6 +99,7 @@ const FROZEN_IDS: string[] = [
   "schema-jsonld-invalid",
   "schema-types-detected",
   "site-no-organization-schema",
+  "site-not-https",
   "sitemap-missing",
   "sitemap-url-blocked",
   "sitemap-url-error",
@@ -208,13 +209,25 @@ describe("catalogue des contrôles d'audit", () => {
     expect(getCheck("page-too-deep")?.params).toEqual({ maxDepth: 3 });
   });
 
-  it("ajoute h1-too-long (contenu, Avertissement, page, seuil 70) et compte 109 contrôles", () => {
+  it("ajoute h1-too-long (contenu, Avertissement, page, seuil 70) et compte 110 contrôles (23 Erreurs, 56 Avertissements, 31 Remarques)", () => {
     const c = getCheck("h1-too-long");
     expect(c?.report).toBe("contenu");
     expect(c?.defaultSeverity).toBe("WARNING");
     expect(c?.scope).toBe("page");
     expect(c?.params).toEqual({ maxLength: 70 });
-    expect(AUDIT_CHECKS).toHaveLength(109);
+    expect(AUDIT_CHECKS).toHaveLength(110);
+    const count = (sev: string) => AUDIT_CHECKS.filter((x) => x.defaultSeverity === sev).length;
+    expect([count("ERROR"), count("WARNING"), count("NOTICE")]).toEqual([23, 56, 31]);
+  });
+
+  it("ajoute site-not-https (HTTPS, Avertissement, site, aucun seuil)", () => {
+    const c = getCheck("site-not-https");
+    expect(c?.report).toBe("https");
+    expect(c?.defaultSeverity).toBe("WARNING");
+    expect(c?.scope).toBe("site");
+    expect(c?.label).toBe("Le site n'est pas servi en HTTPS");
+    expect(c?.needs).toEqual(["https"]);
+    expect(c?.params).toBeUndefined();
   });
 
   it("marque les contrôles informatifs, tous de niveau Remarque", () => {

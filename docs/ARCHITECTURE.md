@@ -345,6 +345,75 @@ Le stub `src/lib/serper.ts` et `isDue` sont supprimés ; `adoptOrphans` (mots-cl
 
 Les hypothèses de format de l'API DataForSEO sont à confirmer au premier appel réel ; la table des codes de lieu (`COUNTRY_LOCATION_CODES`) se vérifie avec `locations.list`.
 
+### Audit technique et vitesse
+
+Audit technique d'un site (score de santé, problèmes, explorateur de pages, rapports thématiques, comparaison d'audits) et mesure de la vitesse (Core Web Vitals), sur le modèle de Site Audit de Semrush et d'Ahrefs. Le robot d'exploration est interne (aucun service payant) ; la vitesse vient de l'API gratuite PageSpeed Insights. Les fondations décrites ici sont le schéma, le catalogue des contrôles, les types partagés, les coquilles d'écrans et Chromium dans l'image.
+
+#### Modèle de données
+
+Tout est rattaché à `Site` en cascade : supprimer un site supprime ses données d'audit (contrairement aux mots-clés, conservés). Migration additive `20261021165833_seo_audit` (8 tables, aucun `ALTER` ni `DROP`).
+
+| Modèle | Rôle |
+|---|---|
+| `SiteAuditSettings` | Une ligne par site (créée à la demande, valeurs par défaut en base) : fréquence (`DAILY` par défaut, `WEEKLY`, `MANUAL`), `hour` (**2**, fuseau Africa/Abidjan = UTC+0) et `minute`, `weekday` (1 lundi … 7 dimanche), robot `MOBILE`/`DESKTOP`, `requestsPerSecond` (2), `maxPages` (**5 000**, maximum 10 000), `renderJs` (désactivé), sources (site, sitemap, liste d'URL), règles d'inclusion/exclusion et paramètres d'URL à supprimer (listes JSON), `httpCredentials` (`encryptJson({ utilisateur, motDePasse })`, AES-256-GCM de `src/lib/crypto.ts` ; jamais renvoyé aux écrans), `respectRobots` (activé), `speedPages` (JSON ; vide = accueil + les 20 pages les plus visitées de Search Console) |
+| `SiteAudit` | Une exécution : `status` (`QUEUED` → `RUNNING` → `SUCCESS` / `FAILED` / `CANCELED`), `trigger` (`SCHEDULED` / `MANUAL`), dates, `heartbeatAt` (battement de vie, comme `SeoSyncRun`), `pagesDiscovered` / `pagesCrawled`, compteurs `errorCount` / `warningCount` / `noticeCount`, `healthScore`, `settingsSnapshot` (réglages utilisés), `siteFacts` (JSON d'`AuditSiteFacts` : robots.txt, sitemaps, HTTPS, certificat ; jamais d'identifiants), `error` (français, sans secret), `detailsPurgedAt` (audit ancien réduit au score et aux compteurs) |
+| `AuditPage` | Une ligne par **URL et par audit** (unique `[auditId, url]`) : code HTTP, chaîne de redirection, profondeur, temps, poids HTML/CSS/JS/images, balises (titre, description, H1, canonique, robots, hreflang, `lang`), liens (sortants internes/externes/cassés, entrants), images sans alt, types de données structurées (+ `schemaInvalidCount`), contenu mixte, présence dans le sitemap, `linkRank`, mots, `contentHash`, rendu JS ou non, erreur de récupération. Dix index, tous préfixés par `auditId`, calqués sur les filtres de l'explorateur |
+| `AuditLink` | Lien source → cible (interne/externe, `nofollow`, ancre courte, code HTTP de la cible rempli en fin d'exploration). **Nécessaire** : pages orphelines, liens cassés et leurs pages sources, LinkRank. Supprimés avec les audits au-delà des 10 derniers |
+| `AuditIssue` | Audit × contrôle × page (`pageId` nul = problème de site). `checkId` sans clé étrangère : identifiant du catalogue, ou `custom:<id>` pour un contrôle personnalisé. `severity` = niveau effectif au moment de l'audit |
+| `SiteCheckOverride` | Surcharge par site d'un contrôle du catalogue : activé ou non, niveau (nul = niveau par défaut). Unique `[siteId, checkId]` |
+| `SiteCustomCheck` | Contrôle personnalisé = filtre enregistré de l'explorateur (JSON, voir `types-filter.ts`), avec nom, niveau, rapport d'accueil |
+| `PageSpeedMeasure` | Au plus une mesure par site × URL × appareil × **jour** (`date` AAAA-MM-JJ) : champ CrUX (LCP, INP, CLS, portée URL/origine), laboratoire (note, LCP, CLS, TBT), recommandations (JSON), erreur |
+
+**Index des clés étrangères enfants.** Chaque clé étrangère qui subit une cascade ou un `SetNull` a un index dont elle est la première colonne : `AuditLink.toPageId` et `AuditIssue.pageId` (suppression d'une page), `PageSpeedMeasure.auditId` (suppression d'un audit) ; `AuditLink.fromPageId` est couvert par l'unique `[fromPageId, toUrl]` et `auditId` par les composites. Sans eux, supprimer des pages devient quadratique (19 s contre moins de 2 s pour 2 000 pages et 100 000 liens) ; un test de non-régression le vérifie.
+
+**Rétention** : les 10 derniers audits complets par site ; les plus anciens perdent leurs `AuditPage`, `AuditLink` et `AuditIssue` mais gardent la ligne `SiteAudit` (score et compteurs), `detailsPurgedAt` renseigné. La purge supprime **les liens et les problèmes avant les pages**, par lots.
+
+#### Catalogue et contrats partagés (`src/lib/seo/audit/`)
+
+- `checks-catalog.ts` : 109 contrôles (23 Erreurs, 55 Avertissements, 31 Remarques) répartis sur les huit rapports (Exploration, Robots.txt, HTTPS, International, Performance, Maillage interne, Contenu et balises, Balisage). Chaque contrôle : identifiant **stable** (stocké en base, un test fige la liste), rapport, niveau par défaut, libellé / explication / correction en français, portée (`page` ou `site`), seuils par défaut (`params`) et données nécessaires (`needs`). Un commentaire `// verifiable :` dit ce que la logique compare.
+- **Contrôles informatifs** (`informational: true` : `response-fast`, `response-correct`, `schema-types-detected`) : ils servent aux répartitions d'un rapport (tranches de temps de réponse, types de données détectés). Ils ne créent **aucun `AuditIssue` comptée** et n'entrent ni dans les compteurs, ni dans le score, ni dans le top 10 des problèmes. `isInformational(id)` et `reportableChecks()` les distinguent ; `response-slow` reste un vrai problème.
+- `types.ts` : `AuditPageData` (forme d'une page produite par le robot, 1-1 avec `AuditPage`, listes déjà décodées), `AuditLinkData`, `AuditIssueData`, `AuditRunSummary`, `AuditSiteFacts` (robots.txt, sitemaps, HTTPS, certificat), niveaux et rapports avec leurs libellés, `computeHealthScore` (pages internes sans problème de niveau Erreur ÷ pages internes explorées × 100 ; `null` sans page explorée ; jamais 100 tant qu'une page est en erreur) et `healthBand` (faible 0-30, moyen 31-70, bon 71-90, excellent 91-100).
+- `types-filter.ts` : filtres ET/OU de l'explorateur (arbre de conditions, champs filtrables, validation `parsePageFilter`), partagé entre les contrôles personnalisés / requêtes et les écrans.
+- `types-settings.ts` : `AuditSettingsDto`, `DEFAULT_AUDIT_SETTINGS`, bornes (`MAX_AUDIT_PAGES` 10 000, `MAX_SPEED_PAGES` 20, `MAX_REQUESTS_PER_SECOND` 5), schéma zod de mise à jour, `auditStartOffsetMinutes(siteId)` (décalage déterministe de 0 à 59 minutes après l'heure choisie, pour échelonner les sites).
+- `types-speed.ts` : contrat de lecture PageSpeed (`PageSpeedReading`, `SpeedOverview`), seuils Core Web Vitals et `rateVital`.
+
+**Valeurs par défaut** (toutes modifiables par site) : 5 000 pages par audit (maximum 10 000) ; audit quotidien vers 2 h (Africa/Abidjan), sites échelonnés ; PageSpeed sur l'accueil + 20 pages les plus visitées, mobile et ordinateur (≈ 42 mesures par site et par jour) ; robot à 2 requêtes par seconde.
+
+#### Points d'entrée entre les volets
+
+Trois fonctions sont des **coutures** à signature figée : chaque volet réécrit leur corps sans en changer la signature, ce qui permet de travailler en parallèle. Aujourd'hui ce sont des bouchons testés.
+
+```ts
+// src/lib/seo/audit/checks-run.ts (contrôles et score)
+export async function finalizeAudit(auditId: string): Promise<void>;
+export async function reevaluateAudit(auditId: string): Promise<void>;
+// src/lib/seo/audit/speed-run.ts (vitesse)
+export async function runSpeedMeasures(siteId: string, opts?: { auditId?: string }): Promise<void>;
+```
+
+- `finalizeAudit` lit pages, liens, `siteFacts` et réglages en base, écrit les `AuditIssue`, les compteurs, `healthScore` et le statut `SUCCESS`. Bouchon : statut `SUCCESS`, `finishedAt`, compteurs à 0 et score calculé sans erreur (`null` si aucune page explorée).
+- `reevaluateAudit` recalcule un audit après un changement de contrôle (activation, niveau, contrôle personnalisé) sans changer son statut. Même bouchon.
+- `runSpeedMeasures` mesure l'accueil et les pages choisies (mobile et ordinateur). Bouchon : ne fait rien.
+- **Enchaînement du job d'audit** (seul propriétaire : le robot et le worker) : à la fin de l'exploration il appelle `finalizeAudit`, puis `runSpeedMeasures` (jamais bloquant), puis applique la rétention.
+
+#### Répartition du développement
+
+À retravailler à la fin du chantier ; chaque fichier n'a qu'un propriétaire.
+
+| Lot | Périmètre | Fichiers |
+|---|---|---|
+| 0 (fondations) | Schéma, catalogue, types, coutures, coquilles, image | `prisma/**`, `src/lib/seo/audit/{types*,checks-catalog*,checks-run,speed-run}.ts` (signatures figées ; corps repris par les lots 2 et 3), `Dockerfile`, `package.json` (`puppeteer-core`), `.env.example`, `src/components/seo/shell/**`, coquilles `src/app/seo/[siteId]/audit/**`, section « Audit » (squelette) de `parametres/page.tsx` |
+| 1 | Robot d'exploration, planification, job d'audit | `src/lib/seo/audit/{crawl,fetch-guard,robots,sitemap,render,persist,retention,schedule}*.ts`, **`src/worker/index.ts`** (seul propriétaire), routes `src/app/api/seo/[siteId]/audit/{settings,runs}/**` (réglages, identifiants chiffrés, lancement et annulation à la demande, lecture des audits). Un seul audit à la fois ; protection SSRF calquée sur `fetchSiteUrl` |
+| 2 | Contrôles, score, comparaison | corps de `checks-run.ts` et `src/lib/seo/audit/{checks-logic,score,compare,custom-checks,page-query}*.ts`, routes `src/app/api/seo/[siteId]/audit/{issues,checks,custom-checks,pages,compare}/**` (problèmes, surcharges, contrôles personnalisés, explorateur, comparaison) |
+| 3 | Vitesse | corps de `speed-run.ts` et `src/lib/seo/speed/**` (client PageSpeed, mesures, recommandations en français), routes `src/app/api/seo/[siteId]/audit/speed/**` |
+| 4 | Écrans et intégration | `src/app/seo/[siteId]/audit/**` (pages réelles), `src/components/seo/audit/**`, section « Audit » des Paramètres, blocs « Santé du site » et « Vitesse » (`src/lib/seo/dashboard*.ts`, `src/components/seo/dashboard/**`), routes d'export `src/app/api/seo/[siteId]/audit/export/**` (PDF, CSV), documentation finale |
+
+Pour le plan d'actions (à venir) : prévoir l'emplacement d'un bouton « Créer une tâche » par problème, pas la fonction. Un besoin de schéma remonte au propriétaire de `prisma/` (lot 0).
+
+#### Coquilles
+
+`/seo/[siteId]/audit` (layout avec sous-onglets de vraies routes, `loading.tsx`, `error.tsx`) : Vue d'ensemble (`/audit`), Problèmes (`/audit/problemes`), Explorateur de pages (`/audit/pages`), Rapports thématiques (`/audit/rapports`), Comparaison (`/audit/comparaison`), Vitesse (`/audit/vitesse`). L'entrée « Audit » de la navigation est active (`nav-items.ts`, avant « Paramètres », toujours dernier du groupe du site) ; la barre est `audit-tabs.tsx` + `audit-tabs-logic.ts` (testée). Les pages sont des squelettes (`UnderConstruction`) à remplacer. La section « Audit » des Paramètres du site (`#audit`) est aussi un squelette. Chromium et `puppeteer-core` : voir « Chromium et rendu JavaScript » plus bas.
+
 ### Bon à savoir
 
 - **GA4 = sessions organiques de tous les moteurs** (Google, Bing, DuckDuckGo, etc.), pas seulement Google ; Search Console ne couvre que Google. Les deux sources ne se comparent donc pas terme à terme.
@@ -369,10 +438,11 @@ Les hypothèses de format de l'API DataForSEO sont à confirmer au premier appel
 | `/seo/[siteId]/concurrents` | Concurrents : comparaison, découverte, vue d'un domaine, variations, écart de mots-clés (site + 5 concurrents) | seo-positions 3, intégré au lot 4 |
 | `/seo/[siteId]/agent` | Agent SEO (reprise de l'existant) ; exige encore un site Umami lié (analyses indexées par l'UUID Umami) | 4 |
 | `/seo/[siteId]/parametres` | Portée, pays, langue, propriétés, concurrents, dépôt lié, archivage ; section « Relevés de positions (DataForSEO) » (`#releves`) avec le compteur de dépense | 1, seo-positions 4 |
+| `/seo/[siteId]/audit/{,problemes,pages,rapports,comparaison,vitesse}` | Audit technique : Vue d'ensemble, Problèmes, Explorateur de pages, Rapports thématiques, Comparaison, Vitesse (squelettes pour l'instant) | audit |
 
 `/sites` et `/sites/[id]` ne sont plus que des redirections (307) vers `/seo` et `/seo/<site lié à cet UUID Umami>` ; sans site correspondant, vers `/seo`. L'ancienne page Sites et ses composants (`src/components/sites/`) ont été retirés au lot 5 : tout vit dans `src/components/seo/`.
 
-**Coquille** (`src/components/seo/shell/`) : `src/app/seo/layout.tsx` pose la navigation secondaire (colonne à gauche ≥ md, onglets défilants sur téléphone) ; ses entrées et la logique « entrée active » / « changer de site sans perdre la sous-page » sont dans `nav-items.ts` (pur, testé). Pour un site : Vue d'ensemble, Search Console, Trafic organique, Positions, Concurrents, Agent SEO, Paramètres ; Audit, Mots-clés et Rapports sont des emplacements désactivés « Bientôt ». Les sous-onglets de Positions (Paysage, Vue d'ensemble, Pages, Cannibalisation, Éléments SERP) sont des **routes séparées**, une `page.tsx` chacune, sous un `positions/layout.tsx` qui pose l'en-tête et la barre `positions-tabs.tsx` (logique pure et testée dans `positions-tabs-logic.ts`) : chaque page a son dossier d'interface sous `src/components/seo/positions/`. `src/app/seo/[siteId]/layout.tsx` charge le site (404 s'il n'existe pas) et affiche l'en-tête avec le sélecteur de site.
+**Coquille** (`src/components/seo/shell/`) : `src/app/seo/layout.tsx` pose la navigation secondaire (colonne à gauche ≥ md, onglets défilants sur téléphone) ; ses entrées et la logique « entrée active » / « changer de site sans perdre la sous-page » sont dans `nav-items.ts` (pur, testé). Pour un site : Vue d'ensemble, Search Console, Trafic organique, Positions, Concurrents, Agent SEO, Paramètres ; Audit (voir « Audit technique et vitesse ») est actif ; Mots-clés et Rapports sont des emplacements désactivés « Bientôt ». Les sous-onglets de Positions (Paysage, Vue d'ensemble, Pages, Cannibalisation, Éléments SERP) sont des **routes séparées**, une `page.tsx` chacune, sous un `positions/layout.tsx` qui pose l'en-tête et la barre `positions-tabs.tsx` (logique pure et testée dans `positions-tabs-logic.ts`) : chaque page a son dossier d'interface sous `src/components/seo/positions/`. `src/app/seo/[siteId]/layout.tsx` charge le site (404 s'il n'existe pas) et affiche l'en-tête avec le sélecteur de site.
 
 ### Kit d'interface (`src/components/seo/ui/`)
 
@@ -443,6 +513,17 @@ Le type `EmailAnalyzer` est l'unique point d'extension : un analyseur LLM (Claud
 - **SQLite** : suffisant pour un usage personnel/petite équipe, zéro administration. Le schéma est compatible PostgreSQL (changer le `provider` et l'adaptateur) si le volume grandit.
 - **Worker séparé plutôt que tâches dans Next.js** : les connexions IDLE de longue durée n'ont pas leur place dans un serveur web qui recompile/redémarre.
 - **Mots de passe d'application acceptés** : pratique pour démarrer ; OAuth reste recommandé pour Gmail, et sera nécessaire pour Microsoft 365 (voir feuille de route).
+
+### Chromium et rendu JavaScript
+
+L'audit technique du module SEO peut, site par site, rendre les pages avec un navigateur sans tête pour voir ce que voit un visiteur quand le contenu est construit par JavaScript. L'option est désactivée par défaut.
+
+- **Paquet Debian `chromium` + `puppeteer-core`.** L'image installe Chromium par `apt` (bookworm, `--no-install-recommends`, plus `fonts-liberation` comme seule police), dans la même couche que les autres paquets système, et la dépendance d'exécution `puppeteer-core` le pilote. `puppeteer-core` ne télécharge aucun navigateur (ni à `npm ci`, ni au build). Le paquet `puppeteer` complet ajouterait ~170 Mo de navigateur redondant ; `playwright-core` est couplé aux builds de navigateur de Playwright et se pilote moins sûrement avec un Chromium système.
+- **`AUDIT_CHROMIUM_PATH`** : chemin de l'exécutable. Défini à `/usr/bin/chromium` dans l'image ; hors Docker, à renseigner dans `.env` (voir `.env.example`). Absente, ou fichier introuvable : le rendu JavaScript est refusé proprement, l'audit classique continue. Ne mettez pas de ligne `AUDIT_CHROMIUM_PATH=` vide dans le `.env` du conteneur : elle écraserait la valeur de l'image.
+- **`INSTALL_CHROMIUM`** (argument de construction, `1` par défaut). Image sans navigateur : `docker build --build-arg INSTALL_CHROMIUM=0 -t mission-control:sans-chromium .` Avec `docker compose`, ajoutez `args: { INSTALL_CHROMIUM: "0" }` sous `build:`.
+- **Options de lancement imposées au robot** (il tourne sous l'utilisateur `node`, sans capacités, dans un conteneur) : mode headless ; `--no-sandbox` (le bac à sable de Chromium exige des espaces de noms utilisateur que Docker n'accorde pas par défaut) ; `--disable-dev-shm-usage` (`/dev/shm` de Docker ne fait que 64 Mo, Chromium plante sinon sur les pages lourdes) ; `--disable-gpu`. Ne désactivez jamais le bac à sable hors conteneur.
+- **Mémoire.** Chromium n'est lancé que si le rendu JavaScript est activé pour le site audité, un seul navigateur à la fois (un audit à la fois), et il est fermé à la fin de l'audit, même en cas d'erreur (`finally`). Comptez 300 à 600 Mo de plus pendant un rendu. Le conteneur est plafonné à `mem_limit: 1g` dans `docker-compose.yml` : relevez-le (1,5 g à 2 g) avant d'activer le rendu JavaScript en production.
+- **Tester dans l'image.** `docker run --rm --entrypoint chromium mission-control:latest --headless --no-sandbox --disable-gpu --disable-dev-shm-usage --dump-dom about:blank` doit afficher `<html><head></head><body></body></html>`. Conteneur en cours : `docker exec mission-control sh -c 'test -x "$AUDIT_CHROMIUM_PATH" && echo ok'`.
 
 ## Limites connues (Phase 1)
 

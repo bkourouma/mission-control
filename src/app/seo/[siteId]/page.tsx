@@ -186,7 +186,7 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
 
       <div className="grid min-w-0 gap-6 lg:grid-cols-2">
         <Suspense fallback={<OverviewSkeleton className="h-56" />}>
-          <PositionsSection umamiWebsiteId={umamiWebsiteId} links={links} nowIso={nowIso} />
+          <PositionsSection siteId={site.id} links={links} nowIso={nowIso} />
         </Suspense>
         <Suspense fallback={<OverviewSkeleton className="h-56" />}>
           <AgentSection umamiWebsiteId={umamiWebsiteId} links={links} />

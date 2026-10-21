@@ -63,18 +63,14 @@ export async function MoversSection({ siteId, period }: { siteId: string; period
   return <Movers queries={data[0]} pages={data[1]} />;
 }
 
-/** Bloc « Positions » : résumé SerpCheck du site (rattaché par son UUID Umami). */
-export async function PositionsSection({ umamiWebsiteId, links, nowIso }: { umamiWebsiteId: string | null; links: OverviewLinks; nowIso: string }) {
+/** Bloc « Positions » : résumé des relevés hebdomadaires du site (rattaché par `Site.id`). */
+export async function PositionsSection({ siteId, links, nowIso }: { siteId: string; links: OverviewLinks; nowIso: string }) {
   let block: VisibilityBlock | null;
-  if (!umamiWebsiteId) {
-    block = { state: "NO_UMAMI" };
-  } else {
-    try {
-      block = (await loadVisibilityBlocks([umamiWebsiteId], new Date(nowIso))).get(umamiWebsiteId) ?? { state: "NO_KEYWORDS" };
-    } catch (error) {
-      console.error("[seo] vue d'ensemble : lecture des positions impossible", error);
-      block = null;
-    }
+  try {
+    block = (await loadVisibilityBlocks([siteId], new Date(nowIso))).get(siteId) ?? { state: "NO_KEYWORDS" };
+  } catch (error) {
+    console.error("[seo] vue d'ensemble : lecture des positions impossible", error);
+    block = null;
   }
   return <OverviewPositions block={block} links={links} nowIso={nowIso} />;
 }

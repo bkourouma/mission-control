@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Archive } from "lucide-react";
 import type { ReactNode } from "react";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
-import { formatCount, formatPercent, pointsUnit } from "@/components/seo/ui/format";
+import { formatCount, formatDecimal, formatPercent, pointsUnit } from "@/components/seo/ui/format";
 import { Sparkline } from "@/components/seo/ui/sparkline";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
 import type { ProjectCard as ProjectCardData, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
@@ -77,15 +77,6 @@ function TrafficContent({ traffic, siteId }: { traffic: TrafficBlock; siteId: st
 
 function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock; siteId: string }) {
   switch (visibility.state) {
-    case "NO_UMAMI":
-      return (
-        <div className="space-y-0.5">
-          <p className="text-sm text-muted-foreground">Site non relié à Umami</p>
-          <Link href={`/seo/${siteId}/parametres`} className={BLOCK_LINK}>
-            Relier à Umami
-          </Link>
-        </div>
-      );
     case "NO_KEYWORDS":
       return (
         <div className="space-y-0.5">
@@ -98,9 +89,9 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
     case "NO_CHECK":
       return (
         <div className="space-y-0.5">
-          <p className="text-sm font-medium">Premier relevé en attente</p>
+          <p className="text-sm font-medium">Premier relevé à venir</p>
           <p className="text-xs text-muted-foreground">
-            {visibility.tracked} {visibility.tracked > 1 ? "mots-clés suivis" : "mot-clé suivi"}, relevé sous peu.
+            {visibility.tracked} {visibility.tracked > 1 ? "mots-clés suivis" : "mot-clé suivi"}.
           </p>
         </div>
       );
@@ -112,7 +103,8 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
             <DeltaBadge change={visibility.change} mode="absolute" absolute={visibility.change} unit={pointsUnit(visibility.change)} />
           </p>
           <p className="pt-1 text-xs tabular-nums text-muted-foreground">
-            {visibility.tracked} {visibility.tracked > 1 ? "mots-clés" : "mot-clé"} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
+            {visibility.tracked} {visibility.tracked > 1 ? "mots-clés" : "mot-clé"}
+            {visibility.averagePosition !== null && ` · position moyenne ${formatDecimal(visibility.averagePosition, 1)}`} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
           </p>
         </Metric>
       );

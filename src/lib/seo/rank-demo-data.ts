@@ -7,9 +7,10 @@
  *                 `tags` (JSON), `locationCode`, `locationLabel`, `languageCode`, `source`.
  *                 Le script d'insertion ajoute `siteId`, `siteDomain` et `seoSiteId` (propres au site créé) ;
  * - `checks`    → `SeoRankCheck` : `keywordId` (= `keywords[].id`), `device` ("mobile" | "desktop"), `locationCode`, `languageCode`,
- *                 `weekStart` (lundi), `position` (null = non classé), `url`, `features` / `ownFeatures` (JSON), `source`,
+ *                 `weekStart` (lundi), `position` (null = non classé), `url`, `features` / `ownFeatures` / `featureHolders` (JSON), `source`,
  *                 `results` (JSON compact `[[rang, domaine, url?], …]`, top 20, UNIQUEMENT pour les deux dernières semaines ;
- *                 « [] » ailleurs). Le script d'insertion ajoute `siteId` ;
+ *                 « [] » ailleurs ; `featureHolders` = { élément: [domaines occupants] } seulement pour les
+ *                 `DEMO_HOLDER_WEEKS` dernières semaines, « {} » avant : relevés d'avant l'enregistrement des occupants). Le script d'insertion ajoute `siteId` ;
  * - `metrics`   → `SeoKeywordMetric` : `query`, `locationCode`, `languageCode`, `volume` (null = inconnu), `difficulty`, `intent`,
  *                 `cpc`, `competition`, `trend` (JSON). Quelques mots-clés n'ont AUCUNE ligne (métriques absentes) ;
  * - `competitors` → `SiteCompetitor` : `domain`, `name` (concurrent-a.com, concurrent-b.com, concurrent-c.com). Ajouter `siteId`.
@@ -45,6 +46,7 @@ export interface DemoCheckRow {
   url: string | null;
   features: string;
   ownFeatures: string;
+  featureHolders: string;
   source: string;
   results: string;
 }
@@ -93,6 +95,20 @@ export interface DemoRankOptions {
 /** Concurrents fixes du jeu de démonstration. */
 export const DEMO_COMPETITOR_DOMAINS = ["concurrent-a.com", "concurrent-b.com", "concurrent-c.com"] as const;
 
+/** Nombre de dernières semaines pour lesquelles les occupants des éléments sont enregistrés ; avant : « {} » (relevés anciens). */
+export const DEMO_HOLDER_WEEKS = 6;
+
+/** Tiers fréquemment présents dans les éléments de la page de résultats. */
+const THIRD_PARTY_HOLDERS: Record<SerpFeature, readonly string[]> = {
+  ai_overview: ["wikipedia.org", "service-public.fr", "lemonde.fr"],
+  featured_snippet: ["wikipedia.org", "service-public.fr", "commentcamarche.net"],
+  local_pack: ["pagesjaunes.fr", "facebook.com", "annuaire-local.net"],
+  people_also_ask: ["wikipedia.org", "commentcamarche.net", "lemonde.fr"],
+  knowledge_graph: ["wikipedia.org", "linkedin.com"],
+  images: ["pinterest.com", "unsplash.com", "wikipedia.org"],
+  video: ["youtube.com", "dailymotion.com", "facebook.com"],
+};
+
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -112,6 +128,26 @@ const PAGES = ["/", "/tarifs", "/services/assurance", "/services/credit", "/blog
 
 const addDays = (iso: string, n: number): string => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
+
+/**
+ * Occupants d'un relevé : cohérents avec `featureSet` / `ownSet` (le site y figure si et seulement si l'élément est dans `ownSet`),
+ * concurrents et tiers tirés dans un générateur DÉDIÉ (le flux principal reste inchangé). Un élément sur dix (hors éléments du site)
+ * reste « sans occupant identifié » : présent, sans entrée.
+ */
+function buildDemoHolders(rand: () => number, domain: string, featureSet: readonly SerpFeature[], ownSet: readonly SerpFeature[]): Partial<Record<SerpFeature, string[]>> {
+  const out: Partial<Record<SerpFeature, string[]>> = {};
+  for (const feature of featureSet) {
+    const own = ownSet.includes(feature);
+    if (!own && rand() < 0.1) continue; // occupant non identifié
+    const holders: string[] = [];
+    for (const competitor of DEMO_COMPETITOR_DOMAINS) if (rand() < 0.35) holders.push(competitor);
+    for (const third of THIRD_PARTY_HOLDERS[feature]) if (rand() < 0.5) holders.push(third);
+    if (own) holders.splice(Math.floor(rand() * (holders.length + 1)), 0, domain);
+    if (holders.length === 0) holders.push(THIRD_PARTY_HOLDERS[feature][0]!);
+    out[feature] = holders;
+  }
+  return out;
+}
 
 export function buildDemoRankData(options: DemoRankOptions = {}): DemoRankData {
   const keywordCount = options.keywordCount ?? 60;
@@ -207,6 +243,12 @@ export function buildDemoRankData(options: DemoRankOptions = {}): DemoRankData {
       for (const device of ["mobile", "desktop"] as const) {
         const position = device === "mobile" ? mobile : mobile === null ? null : clamp(mobile + Math.round((rand() - 0.4) * 6), 1, 100);
         const featureSet: SerpFeature[] = device === "mobile" ? features : features.filter(() => rand() < 0.8);
+        const ownSet = own.filter((f) => featureSet.includes(f) && position !== null);
+        // Générateur dédié par relevé : ajouter les occupants ne décale aucune autre valeur du jeu.
+        const holders =
+          w >= weekCount - DEMO_HOLDER_WEEKS
+            ? buildDemoHolders(mulberry32(((options.seed ?? 42) * 1_000_003 + i * 1009 + w * 17 + (device === "mobile" ? 1 : 2)) >>> 0), domain, featureSet, ownSet)
+            : {};
         checks.push({
           keywordId: id,
           device,
@@ -216,7 +258,8 @@ export function buildDemoRankData(options: DemoRankOptions = {}): DemoRankData {
           position,
           url: position === null ? null : formOf(path),
           features: JSON.stringify(featureSet),
-          ownFeatures: JSON.stringify(own.filter((f) => featureSet.includes(f) && position !== null)),
+          ownFeatures: JSON.stringify(ownSet),
+          featureHolders: JSON.stringify(holders),
           source: "dataforseo",
           results: withResults ? JSON.stringify(buildResults(rand, domain, position, formOf(path))) : "[]",
         });

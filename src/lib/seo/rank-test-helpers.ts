@@ -1,7 +1,7 @@
 /** Aides des tests des calculs de positions : fabrique de jeux de données en mémoire (aucun accès à la base). */
 import { resolvePeriod } from "@/lib/seo/period";
 import type { RankDataset, RankKeyword, RankKeywordMetric, RankPoint } from "@/lib/seo/rank-metrics-types";
-import type { SerpFeature } from "@/lib/seo/rank-types";
+import type { FeatureHolders, RankCheck, SerpFeature } from "@/lib/seo/rank-types";
 import type { PeriodKey } from "@/lib/seo/types";
 
 export interface TestKeyword {
@@ -13,8 +13,8 @@ export interface TestKeyword {
   tags?: string[];
 }
 
-/** Un relevé : [mot-clé, semaine (lundi), position, url?, éléments?, éléments occupés?]. */
-export type TestPoint = [keywordId: string, week: string, position: number | null, url?: string | null, features?: SerpFeature[], own?: SerpFeature[]];
+/** Un relevé : [mot-clé, semaine (lundi), position, url?, éléments?, éléments occupés?, occupants?]. */
+export type TestPoint = [keywordId: string, week: string, position: number | null, url?: string | null, features?: SerpFeature[], own?: SerpFeature[], holders?: FeatureHolders];
 
 export function makeDataset(options: {
   keywords: TestKeyword[];
@@ -39,13 +39,14 @@ export function makeDataset(options: {
     if (k.volume !== undefined) metrics[k.id] = { volume: k.volume, difficulty: null, intent: null, cpc: null };
   }
   const points: RankPoint[] = options.points
-    .map(([keywordId, weekStart, position, url, features, own]) => ({
+    .map(([keywordId, weekStart, position, url, features, own, holders]) => ({
       keywordId,
       weekStart,
       position,
       url: url === undefined ? (position === null ? null : "https://exemple.com/") : url,
       features: features ?? [],
       ownFeatures: own ?? [],
+      featureHolders: holders ?? {},
     }))
     .sort((a, b) => (a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : 0));
   const weeks = [...new Set(points.map((p) => p.weekStart))].sort();
@@ -57,5 +58,28 @@ export function makeDataset(options: {
     metrics,
     weeks,
     latestWeek: weeks.length > 0 ? weeks[weeks.length - 1] : null,
+  };
+}
+
+/** Un relevé complet (RankCheck) pour les tests des occupants : `featureHolders` vaut `{}` par défaut (= relevé ancien si `features` n'est pas vide). */
+export function makeRankCheck(overrides: Partial<RankCheck> = {}): RankCheck {
+  return {
+    id: 1,
+    siteId: "s1",
+    keywordId: "k1",
+    device: "mobile",
+    locationCode: 2384,
+    languageCode: "fr",
+    weekStart: "2026-10-19",
+    checkedAt: new Date("2026-10-21T10:00:00Z"),
+    position: null,
+    url: null,
+    features: [],
+    ownFeatures: [],
+    featureHolders: {},
+    results: [],
+    source: "dataforseo",
+    taskId: null,
+    ...overrides,
   };
 }

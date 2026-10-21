@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   bucketOf, isKeywordIntent, isLabsCacheFresh, isRankDevice, isSerpFeature, parseJsonArray, parseRankResults,
-  parseSerpFeatures, parseTags, parseTrend, weekStartOf,
+  parseFeatureHolders, parseSerpFeatures, parseTags, parseTrend, weekStartOf,
 } from "./rank-types";
 
 describe("weekStartOf", () => {
@@ -71,6 +71,19 @@ describe("parseSerpFeatures", () => {
   it("JSON invalide : vide", () => {
     expect(parseSerpFeatures("[images")).toEqual([]);
     expect(parseSerpFeatures(null)).toEqual([]);
+  });
+});
+
+describe("parseFeatureHolders", () => {
+  it("décode les éléments connus et leurs domaines", () => {
+    expect(parseFeatureHolders(JSON.stringify({ images: ["a.com", "B.com"], video: ["youtube.com"] }))).toEqual({ images: ["a.com", "b.com"], video: ["youtube.com"] });
+  });
+  it("JSON invalide, tableau, null ou texte vide -> {}", () => {
+    for (const raw of ["", null, undefined, "{pas du json", "[]", "null", "\"x\"", "12"]) expect(parseFeatureHolders(raw)).toEqual({});
+  });
+  it("ignore les éléments inconnus, les valeurs non chaînes, les doublons et les vides", () => {
+    const raw = JSON.stringify({ inconnu: ["a.com"], images: ["a.com", 3, null, "", "a.com"], local_pack: "a.com", video: [] });
+    expect(parseFeatureHolders(raw)).toEqual({ images: ["a.com"] });
   });
 });
 

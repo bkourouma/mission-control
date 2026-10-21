@@ -5,10 +5,12 @@
  *
  * Conventions (spec F4) :
  * - une position `null` = non classé : CTR 0, et compte pour 100 dans la position moyenne ;
- * - poids d'un mot-clé (visibilité, part de voix) : voir `keywordWeights`.
+ * - poids d'un mot-clé (visibilité, part de voix) : voir `keywordWeights` ;
+ * - la part de voix (clics estimés du site parmi lui et les concurrents suivis) n'est PAS calculée ici : elle exige les positions des
+ *   concurrents (voir `rank-share-of-voice.ts`). `computeIndicators` la laisse à null.
  */
 import { daysBetween, shiftDays } from "@/lib/seo/period";
-import { CTR_TOTAL, ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrAt } from "@/lib/seo/rank-ctr";
 import type {
   KeywordMove,
   MoveKind,
@@ -69,7 +71,7 @@ export function emptyIndicators(): RankIndicators {
   return { checked: 0, visibilityPct: null, estimatedTraffic: null, averagePosition: null, shareOfVoicePct: null, ranked: 0, top3: 0, top10: 0 };
 }
 
-/** Indicateurs d'un ensemble de mots-clés relevés (voir l'en-tête pour les définitions). Ensemble vide : tout à null / 0. */
+/** Indicateurs d'un ensemble de mots-clés relevés (voir l'en-tête pour les définitions). Ensemble vide : tout à null / 0. `shareOfVoicePct` reste null. */
 export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicators {
   const checked = rows.length;
   if (checked === 0) return emptyIndicators();
@@ -99,7 +101,7 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
     visibilityPct: round1((weightedCtr / weightSum) * 100),
     estimatedTraffic: Math.round(traffic),
     averagePosition: round1(positionSum / checked),
-    shareOfVoicePct: round1((weightedCtr / (weightSum * CTR_TOTAL)) * 100),
+    shareOfVoicePct: null,
     ranked,
     top3,
     top10,

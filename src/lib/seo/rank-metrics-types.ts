@@ -14,7 +14,7 @@
  * - « variation » / « gain » en places : POSITIF = le site monte (previousPosition − position) ;
  * - l'unité d'un relevé est la semaine (`weekStart` = lundi) : une « période » est un ensemble de semaines.
  */
-import type { KeywordIntent, IsoDay, PositionBucketId, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
+import type { FeatureHolders, KeywordIntent, IsoDay, PositionBucketId, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
 import type { PeriodState } from "@/lib/seo/period";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 
@@ -142,6 +142,11 @@ export interface RankPoint {
   url: string | null;
   features: SerpFeature[];
   ownFeatures: SerpFeature[];
+  /**
+   * Domaines occupant chaque élément (SeoRankCheck.featureHolders). Absent ou vide = relevé d'avant l'enregistrement des occupants
+   * (si `features` n'est pas vide) : voir `holdersKnown` dans rank-feature-holders.ts.
+   */
+  featureHolders?: FeatureHolders;
 }
 
 /** Métriques d'un mot-clé (SeoKeywordMetric), champs inconnus = null. */
@@ -184,12 +189,31 @@ export interface RankIndicators {
   estimatedTraffic: number | null;
   /** Position moyenne, non classé = 100 (1 décimale). */
   averagePosition: number | null;
-  /** Part de voix en % (0-100, 1 décimale). */
+  /**
+   * Part de voix en % (0-100, 1 décimale) : part des clics estimés du site parmi lui et les concurrents suivis (voir
+   * `rank-share-of-voice.ts`). `computeIndicators` la laisse à null : elle dépend des positions des concurrents, que seules
+   * les vues renseignent (`rank-metrics.ts`). Null aussi quand aucun concurrent n'est suivi ou que personne n'est classé.
+   */
   shareOfVoicePct: number | null;
   /** Mots-clés classés (position non nulle), en top 3, en top 10. */
   ranked: number;
   top3: number;
   top10: number;
+}
+
+/**
+ * Position des concurrents suivis pour un relevé (un mot-clé, une semaine) : meilleur rang de chaque domaine dans `results`
+ * (sous-domaines compris), null = absent. Clé = domaine concurrent normalisé. Seule dérivée de la colonne `results`.
+ */
+export interface CompetitorRanks {
+  keywordId: string;
+  weekStart: IsoDay;
+  ranks: Record<string, number | null>;
+  /**
+   * `results` de ce relevé n'est pas vide. Une semaine dont AUCUN relevé n'a de résultats (relevés repris de l'ancien système, ou
+   * anciens relevés sans résultats) n'a pas de données de concurrents : sa part de voix est inconnue (null), pas 100 %.
+   */
+  hasResults: boolean;
 }
 
 /** Un point de courbe : les indicateurs d'une semaine. */
@@ -304,6 +328,8 @@ export interface LandingPage {
 }
 
 export interface LandscapeView {
+  /** Site affiché (liens vers ses paramètres). */
+  siteId: string;
   /** Dernière semaine de la période (celle des chiffres) ; null si aucune donnée. */
   week: IsoDay | null;
   /** Première et dernière semaine de la période courante qui ont des données. */
@@ -313,7 +339,13 @@ export interface LandscapeView {
   visibility: KpiSeries;
   estimatedTraffic: KpiSeries;
   averagePosition: KpiSeries;
-  shareOfVoice: KpiSeries;
+  /**
+   * Part de voix parmi le site et les concurrents suivis (estimation). null = indicateur MASQUÉ : aucun concurrent suivi, l'écran
+   * invite à en ajouter. `value` est null quand personne n'est classé.
+   */
+  shareOfVoice: KpiSeries | null;
+  /** Nombre de concurrents suivis pris en compte dans la part de voix (0 = indicateur masqué). */
+  shareOfVoiceCompetitors: number;
   distribution: PositionDistribution;
   moves: MovesSummary;
   variations: VariationSummary[];
@@ -368,11 +400,15 @@ export interface OverviewView {
   series: WeeklyIndicators[];
   /** Période précédente (comparaison), même format ; vide si pas de comparaison. */
   previousSeries: WeeklyIndicators[];
+  /**
+   * Part de voix : `available` faux (aucun concurrent suivi) = indicateur à masquer et à remplacer par une invitation à ajouter
+   * des concurrents ; `shareOfVoicePct` des séries est alors null. `competitors` = nombre de concurrents suivis.
+   */
+  shareOfVoice: { available: boolean; competitors: number };
   rows: OverviewRow[];
   competitors: { domain: string; name: string | null }[];
-  /** Propositions de l'Agent SEO (statut PROPOSED) et mots-clés écartés (REJECTED) du site, pour les valider ou les écarter. */
+  /** Propositions de l'Agent SEO (statut PROPOSED) du site, pour les valider ou les écarter. Les mots-clés écartés ou retirés viennent de `rank-keyword-admin.ts`. */
   proposals: ProposedKeyword[];
-  rejected: { id: string; query: string }[];
 }
 
 export interface ProposedKeyword {
@@ -477,6 +513,18 @@ export interface SerpFeatureKeyword {
   volume: number | null;
   /** Le site occupe cet élément sur ce mot-clé. */
   owned: boolean;
+  /** Domaines occupant l'élément sur ce mot-clé, hors votre site ; vide si inconnus (`holdersKnown` faux) ou non identifiés. */
+  holders: string[];
+  /** Les occupants de ce relevé sont-ils connus ? Faux pour un relevé d'avant leur enregistrement. */
+  holdersKnown: boolean;
+}
+
+/** Un domaine qui occupe un élément, avec le nombre de mots-clés concernés. */
+export interface SerpHolder {
+  domain: string;
+  keywords: number;
+  /** C'est un concurrent suivi du site (ou l'un de ses sous-domaines). */
+  isCompetitor: boolean;
 }
 
 export interface SerpFeatureRow {
@@ -490,14 +538,35 @@ export interface SerpFeatureRow {
   /** present ÷ mots-clés relevés, en % (1 décimale). */
   presentPct: number | null;
   keywords: SerpFeatureKeyword[];
+  /** Domaines les plus fréquents sur cet élément (5 au plus, hors votre site), mots-clés décroissants. Vide si aucun occupant connu. */
+  topHolders: SerpHolder[];
+}
+
+export interface SerpMatrixRow {
+  keywordId: string;
+  query: string;
+  position: number | null;
+  volume: number | null;
+  features: SerpFeature[];
+  ownFeatures: SerpFeature[];
+  /** Occupants connus par élément, hors votre site. */
+  holders: Partial<Record<SerpFeature, string[]>>;
+  /** Faux : relevé d'avant l'enregistrement des occupants (donnée absente). */
+  holdersKnown: boolean;
+  /** Éléments présents, non occupés par le site, sans occupant identifié par le fournisseur (relevé récent uniquement). */
+  unidentified: SerpFeature[];
 }
 
 export interface SerpFeaturesView {
   week: IsoDay | null;
   checkedKeywords: number;
   features: SerpFeatureRow[];
-  /** Une ligne par mot-clé relevé : éléments présents / occupés (matrice du tableau). */
-  matrix: { keywordId: string; query: string; position: number | null; volume: number | null; features: SerpFeature[]; ownFeatures: SerpFeature[] }[];
+  /** Une ligne par mot-clé relevé : éléments présents / occupés / occupants (matrice du tableau). */
+  matrix: SerpMatrixRow[];
+  /** Domaines des concurrents suivis du site, pour les mettre en évidence dans les listes d'occupants. */
+  competitorDomains: string[];
+  /** Au moins un relevé affiché n'a pas ses occupants enregistrés (relevé ancien) : afficher l'avertissement. */
+  holdersMissing: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────

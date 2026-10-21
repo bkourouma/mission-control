@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkTrend, competitorStats, ctrOf, isDue, isOwnDomain, normalizeQuery, ownResult, visibility, visibilitySeries, weekOf, type SerpResult, type Snapshot } from "@/lib/serp";
+import { ctrAt } from "@/lib/seo/rank-ctr";
+import { checkTrend, competitorStats, ctrOf, isOwnDomain, normalizeQuery, ownResult, visibility, visibilitySeries, weekOf, type SerpResult, type Snapshot } from "@/lib/serp";
 
 const r = (position: number, url: string): SerpResult => ({ position, domain: new URL(url).hostname.replace(/^www\./, ""), url, title: "" });
 
@@ -23,7 +24,10 @@ describe("part de visibilité et concurrents", () => {
     expect(visibility([null, null], 2)).toBe(0);
     expect(visibility([], 0)).toBe(0);
     expect(ctrOf(1)).toBeGreaterThan(ctrOf(8) * 5);
-    expect(ctrOf(11)).toBe(0);
+    expect(ctrOf(null)).toBe(0);
+    // une seule courbe de taux de clic dans l'application : celle de seo/rank-ctr.ts
+    for (const p of [1, 2, 3, 8, 10, 11, 50]) expect(ctrOf(p)).toBe(ctrAt(p));
+    expect(visibility([3], 1)).toBe(Math.round((ctrAt(3) / ctrAt(1)) * 1000) / 10);
   });
 
   const site = "exemple.com";
@@ -44,8 +48,8 @@ describe("part de visibilité et concurrents", () => {
   it("la tendance compare les mêmes mots-clés (q2 n'a pas de relevé précédent)", () => {
     const stats = competitorStats(latest, previous, site);
     const mine = stats.find((s) => s.self)!;
-    // q1 seul : 3e (0,11) contre 5e (0,06) → +17,9 points sur une base de 0,28.
-    expect(mine.change).toBeCloseTo(17.9, 1);
+    // q1 seul : 3e (0,10) contre 5e (0,05) → +16,6 points (33,3 % contre 16,7 %, arrondis) sur une base de 0,30.
+    expect(mine.change).toBeCloseTo(16.6, 1);
     expect(stats.find((s) => s.domain === "lead.com")!.change).toBe(0);
     expect(competitorStats(latest, [], site)[0].change).toBeNull();
   });
@@ -75,12 +79,5 @@ describe("relevés", () => {
     expect(checkTrend(4, null)).toBe("entered");
     expect(checkTrend(null, 4)).toBe("left");
     expect(checkTrend(4, undefined)).toBeNull();
-  });
-
-  it("un objectif est relevé une fois par semaine (à une heure près), ou tout de suite s'il ne l'a jamais été", () => {
-    const now = Date.UTC(2026, 9, 17, 12);
-    expect(isDue(null, now)).toBe(true);
-    expect(isDue(new Date(now - 6 * 86_400_000), now)).toBe(false);
-    expect(isDue(new Date(now - 7 * 86_400_000 + 1_800_000), now)).toBe(true);
   });
 });

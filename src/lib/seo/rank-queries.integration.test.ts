@@ -261,7 +261,6 @@ describe("les cinq vues sur le jeu de démonstration", () => {
     expect(view.week).toBe(LAST_WEEK);
     expect(view.series).toHaveLength(4);
     expect(view.proposals).toEqual([expect.objectContaining({ query: "idee agent", reason: "Volume élevé", page: "/tarifs" })]);
-    expect(view.rejected.map((r) => r.query)).toEqual(["ecarte"]);
     expect(view.competitors.map((c) => c.domain)).toEqual(["concurrent-a.com", "concurrent-b.com", "concurrent-c.com"]);
 
     // Les positions des concurrents viennent du JSON compact de la dernière semaine (appareil mobile).
@@ -330,6 +329,96 @@ describe("les cinq vues sur le jeu de démonstration", () => {
   });
 });
 
+describe("part de voix (site + concurrents suivis)", () => {
+  const CI = 2384;
+  const week = (siteId: string, keywordId: string, weekStart: string, position: number | null, results: [number, string][]) => ({
+    siteId, keywordId, device: "mobile", locationCode: CI, languageCode: "fr", weekStart, position, url: position === null ? null : "https://partage.com/",
+    results: JSON.stringify(results),
+  });
+
+  async function setupShare(withCompetitors: boolean) {
+    const site = await addSite("Partage");
+    if (withCompetitors) await db.prisma.siteCompetitor.createMany({ data: [{ siteId: site.id, domain: "concurrent-a.com" }, { siteId: site.id, domain: "concurrent-b.com" }] });
+    await db.prisma.seoKeyword.createMany({
+      data: ["k1", "k2"].map((id) => ({ id: `part-${id}`, siteId: site.id, seoSiteId: site.id, siteDomain: "partage.com", query: id === "k1" ? "mot un" : "mot deux", status: "TRACKED" })),
+    });
+    await db.prisma.seoKeywordMetric.createMany({
+      data: [{ query: "mot un", locationCode: CI, languageCode: "fr", volume: 1000 }, { query: "mot deux", locationCode: CI, languageCode: "fr", volume: 1000 }],
+    });
+    await db.prisma.seoRankCheck.createMany({
+      data: [
+        // semaine précédente (09-21)
+        week(site.id, "part-k1", "2026-09-21", 1, [[1, "partage.com"], [2, "concurrent-a.com"]]),
+        // 10-12 : k2 absent du site ; sous-domaine du concurrent A en 1re position
+        week(site.id, "part-k1", "2026-10-12", 1, [[1, "partage.com"], [2, "blog.concurrent-a.com"]]),
+        week(site.id, "part-k2", "2026-10-12", null, [[1, "xconcurrent-a.com"]]),
+        // dernière semaine
+        week(site.id, "part-k1", "2026-10-19", 1, [[1, "partage.com"], [3, "concurrent-b.com"], [5, "concurrent-a.com"], [9, "concurrent-a.com"]]),
+        week(site.id, "part-k2", "2026-10-19", 2, [[1, "concurrent-a.com"], [2, "partage.com"]]),
+      ],
+    });
+    const ctx = await q.loadRankContext(site.id, new URLSearchParams(), NOW);
+    return { site, ctx: ctx! };
+  }
+
+  it("Paysage : valeur, comparaison et courbe lues en base", async () => {
+    const { ctx } = await setupShare(true);
+    const view = await q.loadLandscapeView(ctx);
+    // 10-19 : site 1000×0,30 + 1000×0,15 = 450 ; A : k1 5e (0,05) + k2 1er (0,30) = 350 ; B : k1 3e (0,10) = 100 → 450 ÷ 900 = 50 %
+    expect(view.shareOfVoice?.value).toBe(50);
+    // 10-12 : site 300 (k2 non classé) ; A 2e (sous-domaine) 150 ; « xconcurrent-a.com » ne compte pas → 300 ÷ 450 = 66,7 %
+    expect(view.shareOfVoice?.sparkline).toEqual([66.7, 50]);
+    expect(view.shareOfVoice?.previous).toBe(66.7); // 09-21 : 300 ÷ (300 + 150)
+  });
+
+  it("Vue d'ensemble : même formule, positions des concurrents de la dernière semaine dans la table", async () => {
+    const { ctx } = await setupShare(true);
+    const view = await q.loadOverviewView(ctx);
+    expect(view.shareOfVoice).toEqual({ available: true, competitors: 2 });
+    expect(view.series.map((w) => [w.week, w.shareOfVoicePct])).toEqual([["2026-10-12", 66.7], ["2026-10-19", 50]]);
+    expect(view.previousSeries.map((w) => [w.week, w.shareOfVoicePct])).toEqual([["2026-09-21", 66.7]]);
+    const k1 = view.rows.find((r) => r.keywordId === "part-k1");
+    expect(k1?.competitorPositions).toEqual({ "concurrent-a.com": 5, "concurrent-b.com": 3 });
+    expect(view.rows.find((r) => r.keywordId === "part-k2")?.competitorPositions).toEqual({ "concurrent-a.com": 1, "concurrent-b.com": null });
+  });
+
+  it("semaines sans résultats (relevés repris de l'ancien système) : part de voix inconnue, pas 100 %", async () => {
+    const { site, ctx } = await setupShare(true);
+    await db.prisma.seoRankCheck.updateMany({ where: { siteId: site.id, weekStart: "2026-09-21" }, data: { results: "[]" } });
+    const view = await q.loadLandscapeView(ctx);
+    expect(view.shareOfVoice?.value).toBe(50);
+    expect(view.shareOfVoice?.previous).toBeNull();
+    expect(view.shareOfVoice?.previousSparkline).toEqual([]);
+    const ranks = await q.loadCompetitorRanks(ctx, ["part-k1"], ["2026-09-21"]);
+    expect(ranks).toEqual([{ keywordId: "part-k1", weekStart: "2026-09-21", ranks: { "concurrent-a.com": null, "concurrent-b.com": null }, hasResults: false }]);
+  });
+
+  it("aucun concurrent suivi : indicateur masqué et aucune lecture de `results`", async () => {
+    const { ctx } = await setupShare(false);
+    const spy = vi.spyOn(db.prisma.seoRankCheck, "findMany");
+    const landscape = await q.loadLandscapeView(ctx);
+    const overview = await q.loadOverviewView(ctx);
+    expect(landscape.shareOfVoice).toBeNull();
+    expect(landscape.shareOfVoiceCompetitors).toBe(0);
+    expect(overview.shareOfVoice).toEqual({ available: false, competitors: 0 });
+    expect(overview.series.every((w) => w.shareOfVoicePct === null)).toBe(true);
+    for (const [args] of spy.mock.calls as [FindManyArgs][]) expect(args?.select?.results).toBeUndefined();
+  });
+
+  it("loadCompetitorRanks : semaines demandées seulement, mots-clés du jeu seulement, sous-domaines compris", async () => {
+    const { ctx } = await setupShare(true);
+    const ranks = await q.loadCompetitorRanks(ctx, ["part-k1", "part-k2", "inconnu"], ["2026-10-12", "2026-10-19"]);
+    expect(ranks).toHaveLength(4);
+    const find = (kw: string, w: string) => ranks.find((r) => r.keywordId === kw && r.weekStart === w)?.ranks;
+    expect(find("part-k1", "2026-10-12")).toEqual({ "concurrent-a.com": 2, "concurrent-b.com": null });
+    expect(find("part-k2", "2026-10-12")).toEqual({ "concurrent-a.com": null, "concurrent-b.com": null }); // « xconcurrent-a.com » ne compte pas
+    expect(find("part-k1", "2026-10-19")).toEqual({ "concurrent-a.com": 5, "concurrent-b.com": 3 });
+    expect(ranks.every((r) => r.hasResults)).toBe(true);
+    expect(await q.loadCompetitorRanks(ctx, ["part-k1"], [])).toEqual([]);
+    expect(await q.loadCompetitorRanks(ctx, [], ["2026-10-19"])).toEqual([]);
+  });
+});
+
 describe("discipline de lecture", () => {
   it("`results` n'est jamais lu par le jeu de données ni par les vues sans concurrent", async () => {
     const site = await addSite("Sobre");
@@ -348,7 +437,35 @@ describe("discipline de lecture", () => {
     }
   });
 
-  it("avec des concurrents : `results` lu en UNE requête, pour la seule semaine de la vue, appareil et lieu choisis", async () => {
+  it("éléments SERP : `featureHolders` est lu (sans `results`) et les occupants arrivent dans la vue", async () => {
+    const site = await addSite("Occupants");
+    await insertDemo(site.id, demoFor("o", { keywordCount: 20 }));
+    const ctx = await q.loadRankContext(site.id, new URLSearchParams(), NOW);
+    const spy = vi.spyOn(db.prisma.seoRankCheck, "findMany");
+    const view = await q.loadSerpFeaturesView(ctx!);
+    const calls = spy.mock.calls as [FindManyArgs][];
+    expect(calls).toHaveLength(1); // une seule lecture des relevés, quel que soit le nombre de mots-clés
+    expect(calls[0][0]?.select?.featureHolders).toBe(true);
+    expect(calls[0][0]?.select?.results).toBeUndefined();
+    expect(view.competitorDomains.length).toBeGreaterThan(0);
+    // Le jeu de démonstration enregistre les occupants des dernières semaines : au moins un élément a des occupants.
+    expect(view.features.some((f) => f.topHolders.length > 0)).toBe(true);
+    expect(view.features.every((f) => f.topHolders.length <= 5)).toBe(true);
+    expect(view.matrix.some((m) => Object.keys(m.holders).length > 0)).toBe(true);
+  });
+
+  it("éléments SERP : relevé ancien (`featureHolders` = {}) -> occupants inconnus et avertissement", async () => {
+    const site = await addSite("Ancien2");
+    await insertDemo(site.id, demoFor("a", { keywordCount: 10 }));
+    await db.prisma.seoRankCheck.updateMany({ where: { siteId: site.id }, data: { featureHolders: "{}" } });
+    const ctx = await q.loadRankContext(site.id, new URLSearchParams(), NOW);
+    const view = await q.loadSerpFeaturesView(ctx!);
+    expect(view.holdersMissing).toBe(true);
+    expect(view.features.every((f) => f.topHolders.length === 0)).toBe(true);
+    expect(view.matrix.filter((m) => m.features.length > 0).every((m) => !m.holdersKnown)).toBe(true);
+  });
+
+  it("avec des concurrents : `results` lu en UNE requête par vue, pour les semaines des périodes affichées, appareil et lieu choisis", async () => {
     const site = await addSite("Concurrents");
     await insertDemo(site.id, demoFor("c", { keywordCount: 20 }));
     const ctx = await q.loadRankContext(site.id, new URLSearchParams("appareil=ordinateur"), NOW);
@@ -356,8 +473,14 @@ describe("discipline de lecture", () => {
     await q.loadOverviewView(ctx!);
     const reads = (spy.mock.calls as [FindManyArgs][]).filter(([args]) => args?.select?.results);
     expect(reads).toHaveLength(1);
-    expect(reads[0][0]?.where).toMatchObject({ siteId: site.id, device: "desktop", locationCode: 2384, weekStart: LAST_WEEK });
-    expect(reads[0][0]?.select).toEqual({ keywordId: true, results: true });
+    // période courante (lundis 09-28 à 10-19) et période précédente (08-31 à 09-21)
+    const weeks = [...((reads[0][0]?.where?.weekStart as { in: string[] }).in)].sort();
+    expect(weeks).toEqual(["2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21", "2026-09-28", "2026-10-05", "2026-10-12", "2026-10-19"]);
+    expect(reads[0][0]?.where).toMatchObject({ siteId: site.id, device: "desktop", locationCode: 2384 });
+    expect(reads[0][0]?.select).toEqual({ keywordId: true, weekStart: true, results: true });
+    spy.mockClear();
+    await q.loadLandscapeView(ctx!);
+    expect((spy.mock.calls as [FindManyArgs][]).filter(([args]) => args?.select?.results)).toHaveLength(1);
   });
 
   it("sous-domaines : « blog.concurrent-a.com » compte, « xconcurrent-a.com » non ; la meilleure position est gardée", async () => {

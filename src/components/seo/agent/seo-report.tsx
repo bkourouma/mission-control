@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { api } from "@/lib/api-client";
 import { formatPosition, pagePath } from "@/lib/search";
+import { safeHttpUrl } from "@/lib/seo/safe-url";
 import { ACTION_LABEL, PRIORITY_LABEL, TREND_LABEL, allRecommendations, recommendationIssue, type SeoRecommendation, type SeoReport } from "@/lib/seo";
 import { useInvalidateSeo, useKeywords } from "@/lib/seo-hooks";
 import { normalizeQuery, type KeywordStatus } from "@/lib/serp";
@@ -107,10 +108,15 @@ export function SeoReportView({
           {report.pages.map((p, i) => (
             <article key={`${p.url}-${i}`} className="space-y-3 rounded-xl border border-border bg-card p-4">
               <header className="space-y-1">
-                <a href={p.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 font-mono text-sm font-medium break-all underline-offset-2 hover:underline">
-                  {pathOf(p.url)} <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="sr-only">(ouvre la page)</span>
-                </a>
+                {safeHttpUrl(p.url) ? (
+                  <a href={safeHttpUrl(p.url)!} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 font-mono text-sm font-medium break-all underline-offset-2 hover:underline">
+                    {pathOf(p.url)} <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="sr-only">(ouvre la page)</span>
+                  </a>
+                ) : (
+                  // Adresse non http(s) (rapport de l'Agent) : jamais un lien, juste le texte.
+                  <span className="inline-flex max-w-full font-mono text-sm font-medium break-all">{p.url}</span>
+                )}
                 {p.keywords.length > 0 && (
                   <ul className="flex flex-wrap gap-1.5" aria-label="Mots-clés de la page">
                     {p.keywords.map((k, j) => (
@@ -166,9 +172,13 @@ export function SeoReportView({
               <ul className="space-y-1">
                 {c.leaders.map((l, j) => (
                   <li key={j} className="text-xs text-muted-foreground">
-                    <a href={l.url} target="_blank" rel="noopener noreferrer nofollow" className="font-medium text-foreground break-all underline-offset-2 hover:underline">
-                      {l.title || l.url}
-                    </a>{" "}
+                    {safeHttpUrl(l.url) ? (
+                      <a href={safeHttpUrl(l.url)!} target="_blank" rel="noopener noreferrer nofollow" className="font-medium text-foreground break-all underline-offset-2 hover:underline">
+                        {l.title || l.url}
+                      </a>
+                    ) : (
+                      <span className="font-medium text-foreground break-all">{l.title || l.url}</span>
+                    )}{" "}
                     — {l.strengths}
                   </li>
                 ))}

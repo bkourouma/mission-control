@@ -98,7 +98,7 @@ export function PositionChart({ points }: { points: PositionPoint[] }) {
 
       {hovered && hover !== null && (
         <div
-          role="status"
+          aria-hidden
           className="pointer-events-none absolute top-2 z-10 w-48 max-w-[70%] rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg"
           style={tipX > width / 2 ? { right: width - tipX + 12 } : { left: tipX + 12 }}
         >

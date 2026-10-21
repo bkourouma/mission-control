@@ -11,6 +11,7 @@ import { MetricTrend } from "@/components/seo/search-console/metric-trend";
 import { SyncBanner } from "@/components/seo/search-console/sync-banner";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { PeriodPicker } from "@/components/seo/ui/period-picker";
+import { ScopeNote } from "@/components/seo/ui/scope-note";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
 import { prisma } from "@/lib/db";
@@ -98,6 +99,7 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
           <span className="font-medium text-foreground">{formatRangeFr(period.current)}</span> ({period.days} {period.days > 1 ? "jours" : "jour"})
           {period.previous ? <> · comparé à {formatRangeFr(period.previous)}</> : period.key === "all" ? " · pas de comparaison pour tout l'historique" : " · sans comparaison"}
         </p>
+        <ScopeNote scopeRestricted={overview?.scopeRestricted} />
       </div>
 
       {archived && <Banner icon={Archive}>Site archivé : historique conservé, plus de mise à jour.</Banner>}

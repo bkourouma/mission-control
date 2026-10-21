@@ -133,7 +133,7 @@ export function VisibilityChart({ series, domains, self }: { series: VisibilityP
 
       {point && hover !== null && (
         <div
-          role="status"
+          aria-hidden
           className="pointer-events-none absolute top-10 z-10 w-56 max-w-[70%] rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg"
           style={tipX > width / 2 ? { right: width - tipX + 12 } : { left: tipX + 12 }}
         >

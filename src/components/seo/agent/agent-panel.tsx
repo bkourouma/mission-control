@@ -18,7 +18,7 @@ import { SEARCH_RANGE_DAYS, type SearchRange } from "@/lib/search";
 import { auditsKey, useInvalidateSeo } from "@/lib/seo-hooks";
 import type { RunDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ANALYSIS_RANGE_ITEMS, DEFAULT_ANALYSIS_RANGE, agentMode, auditDate, auditErrorLabel, historyView, lastSuccessfulAudit, loadErrorMessage, runningAudit } from "./logic";
+import { ANALYSIS_RANGE_ITEMS, DEFAULT_ANALYSIS_RANGE, agentMode, auditDate, auditErrorLabel, buildAuditRequestBody, daysLabel, historyView, lastSuccessfulAudit, loadErrorMessage, runningAudit } from "./logic";
 import { SiteRepoSelect } from "./seo-delegate";
 
 function Card({ title, id, children }: { title: string; id: string; children: ReactNode }) {
@@ -58,7 +58,7 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
   const start = async () => {
     setStarting(true);
     try {
-      const run = await api<RunDto>(`/api/analytics/${umamiId}/audits`, { method: "POST", body: { range: analysisRange } });
+      const run = await api<RunDto>(`/api/analytics/${umamiId}/audits`, { method: "POST", body: buildAuditRequestBody(analysisRange) });
       invalidate(umamiId);
       toast.success("Analyse confiée à Claude : elle démarre dans la minute");
       router.push(`/runs/${run.id}`);
@@ -126,7 +126,7 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
         )}
         {starting && (
           <p className="text-xs text-muted-foreground">
-            Lecture des pages du site et, si Search Console est relié, de ses données ({SEARCH_RANGE_DAYS[analysisRange]} jours et la période d&apos;avant) : quelques secondes. Sans données Search Console, l&apos;analyse part de l&apos;accueil et des pages du sitemap.
+            Lecture des pages du site et, si Search Console est relié, de ses données ({daysLabel(SEARCH_RANGE_DAYS[analysisRange])} et la période d&apos;avant) : quelques secondes. Sans données Search Console, l&apos;analyse part de l&apos;accueil et des pages du sitemap.
           </p>
         )}
         {mode === "running" && running ? (

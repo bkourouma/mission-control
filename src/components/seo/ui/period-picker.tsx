@@ -108,7 +108,7 @@ function PickerView({
         })}
       </div>
       {showCompare && keyValue !== "all" ? (
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none pointer-coarse:py-1">
+        <label className="-my-1 flex min-h-10 cursor-pointer items-center gap-2 py-1 pr-2 text-xs text-muted-foreground select-none">
           <input
             type="checkbox"
             checked={compare}

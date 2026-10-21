@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANALYSIS_RANGE_ITEMS, DEFAULT_ANALYSIS_RANGE, agentMode, auditDate, auditErrorLabel, HISTORY_SHOWN, historyView, lastSuccessfulAudit, loadErrorMessage, runningAudit, sortAudits } from "./logic";
+import { ANALYSIS_RANGE_ITEMS, DEFAULT_ANALYSIS_RANGE, agentMode, auditDate, auditErrorLabel, buildAuditRequestBody, daysLabel, HISTORY_SHOWN, historyView, lastSuccessfulAudit, loadErrorMessage, runningAudit, sortAudits } from "./logic";
 
 type A = { id: string; status: "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "STOPPED"; createdAt: string };
 const a = (id: string, status: A["status"], day: number): A => ({ id, status, createdAt: `2026-10-${String(day).padStart(2, "0")}T10:00:00.000Z` });
@@ -67,7 +67,20 @@ describe("agentMode", () => {
 describe("période d'analyse", () => {
   it("propose 7, 30 et 90 jours, jamais 24 heures", () => {
     expect(ANALYSIS_RANGE_ITEMS.map((i) => i.value)).toEqual(["7d", "30d", "90d"]);
-    expect(ANALYSIS_RANGE_ITEMS.map((i) => i.label)).toEqual(["7 j", "30 j", "90 j"]);
+    expect(ANALYSIS_RANGE_ITEMS.map((i) => i.label)).toEqual(["7 jours", "30 jours", "90 jours"]);
+  });
+  it("écrit « jour(s) » en toutes lettres, jamais « j » (règle unique de l'Agent)", () => {
+    expect(daysLabel(1)).toBe("1 jour");
+    expect(daysLabel(28)).toBe("28 jours");
+    for (const i of ANALYSIS_RANGE_ITEMS) expect(i.label).toMatch(/^\d+ jours?$/);
+  });
+  it("le corps du POST de l'analyse contient la période choisie, valide", () => {
+    for (const item of ANALYSIS_RANGE_ITEMS) expect(buildAuditRequestBody(item.value)).toEqual({ range: item.value });
+    expect(buildAuditRequestBody("90d")).toEqual({ range: "90d" });
+    expect(Object.keys(buildAuditRequestBody("30d"))).toContain("range");
+  });
+  it("une période inconnue ou absente retombe sur la période par défaut", () => {
+    for (const bad of ["24h", "1y", "", undefined, null, 7]) expect(buildAuditRequestBody(bad)).toEqual({ range: DEFAULT_ANALYSIS_RANGE });
   });
   it("garde 7 jours par défaut, comme l'ancien écran", () => {
     expect(DEFAULT_ANALYSIS_RANGE).toBe("7d");

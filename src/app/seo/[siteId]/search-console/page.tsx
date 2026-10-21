@@ -10,6 +10,7 @@ import { SyncBanner } from "@/components/seo/search-console/sync-banner";
 import { formatCount, formatPercent, formatPosition } from "@/components/seo/ui/format";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { PeriodPicker } from "@/components/seo/ui/period-picker";
+import { ScopeNote } from "@/components/seo/ui/scope-note";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -173,6 +174,7 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
     <div className="min-w-0 space-y-6 p-4 md:p-6">
       {header}
       {periodLine}
+      <ScopeNote scopeRestricted={overview.scopeRestricted} className="-mt-3" />
       {banner}
 
       <Kpis overview={overview} period={period} />

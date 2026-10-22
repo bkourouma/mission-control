@@ -1,13 +1,215 @@
 /**
- * Collecte des alertes SEO à envoyer par WhatsApp : résultats déjà enregistrés comme SeoAlert et pas encore notifiés,
- * récapitulatif hebdomadaire, rappels de tâches du plan d'actions. Branché dans `collectAlerts` (moteur d'alertes) quand
- * `settings.alertSeo` est activé ; l'envoi, le dédoublonnage et les heures calmes restent ceux du moteur.
+ * Collecte des alertes SEO à envoyer par WhatsApp : alertes déjà enregistrées comme SeoAlert (OPEN) et pas encore
+ * notifiées. Branché dans `collectAlerts` (moteur d'alertes) quand `settings.alertSeo` est activé ; l'envoi, le
+ * dédoublonnage (AlertLog.dedupKey), les heures calmes et la limite horaire restent ceux du moteur.
+ *
+ * Mécanisme de notification : la collecte n'écrit PAS `notifiedAt`. Un envoi échoué serait perdu, car le moteur retente
+ * depuis AlertLog en recollectant. À la place, chaque collecte commence par une SYNCHRONISATION : les alertes dont le
+ * journal AlertLog est en statut SENT reçoivent `notifiedAt` (date du journal), ce qui les retire des collectes suivantes.
+ *  - alerte individuelle : AlertLog.dedupKey = SeoAlert.dedupKey ;
+ *  - débordement : AlertLog `seo:more:<n>:<id>.<id>…` envoyé => seules les alertes dont l'identifiant figure dans la clé
+ *    (100 au plus ; les suivantes restent non notifiées pour un cycle ultérieur) sont marquées notifiées. La clé porte donc
+ *    la liste exacte des alertes résumées : une nouvelle alerte qui change la clé ne peut jamais faire marquer, par erreur,
+ *    des alertes qui ne sont pas parties.
+ *
+ * Avant le tri et le découpage, la collecte écarte ce que le moteur supprimera de toute façon (journal FAILED récent ou
+ * après 3 essais) : ces alertes ne prennent pas la place de celles qui peuvent partir.
+ *
+ * Regroupement : au plus MAX_INDIVIDUAL alertes individuelles par cycle, les autres tiennent dans une seule ligne de
+ * débordement. Tri par gravité (critique, à surveiller, information) puis ancienneté.
+ *
+ * Branchés en fin de collecte, chacun dans son propre try/catch (une panne ne retire pas les autres alertes) :
+ *  - `collectTaskReminders()` : tâches du plan d'actions proches de l'échéance ou en retard ;
+ *  - `collectReportNotifications()` : rapports prêts, envoyés ou en échec.
  */
 import type { AlertSettings } from "@/generated/prisma/client";
+import { prisma } from "@/lib/db";
+import { collectTaskReminders } from "@/lib/seo/actions/reminders";
+import { collectReportNotifications } from "@/lib/seo/reports/notifications";
 import type { PendingAlert } from "@/lib/alerts/rules";
+import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
+import { MAX_OVERFLOW_IDS, MORE_PREFIX, overflowIds, overflowKey } from "./overflow-key";
+import { ALERT_KINDS, ALERT_KIND_SWITCH, DEFAULT_SITE_ALERT_SETTINGS, parseAlertDetail, type AlertDetail, type AlertDetailValue, type AlertSeverity, type AlertSwitchKey, type SeoAlertKind } from "./types";
 
-// Paramètres non utilisés tant que la collecte n'est pas écrite : la signature est déjà celle du moteur.
-/* eslint-disable-next-line @typescript-eslint/no-unused-vars */
-export async function collectSeoAlerts(_settings: AlertSettings, _ctx: { now: Date; appUrl: string; since?: Date }): Promise<PendingAlert[]> {
-  return [];
+/** Durée de vie d'une situation à notifier si le moteur ne donne pas de borne (même valeur que le moteur). */
+const DEFAULT_MAX_AGE_MS = 12 * 3_600_000;
+/** Alertes individuelles par cycle ; le reste passe dans la ligne de débordement. */
+const MAX_INDIVIDUAL = 5;
+/** Alertes lues par cycle. */
+const MAX_READ = 200;
+/** Alertes non notifiées examinées à la synchronisation. */
+const MAX_SYNC = 500;
+const MAX_TITLE = 140;
+/** Journaux FAILED examinés pour écarter les alertes supprimées par le moteur. */
+const MAX_FAILED_LOGS = 500;
+
+const SEVERITY_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2 };
+const SEVERITY_ICON: Record<AlertSeverity, string> = { critical: "🔴", warning: "🟠", info: "ℹ️" };
+
+const trimSlash = (url: string) => url.replace(/\/+$/, "");
+const alertsLink = (appUrl: string, siteId: string) => `${trimSlash(appUrl)}/seo/${siteId}/alertes`;
+
+function truncate(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
+}
+
+function formatValue(v: AlertDetailValue | undefined): string {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "boolean") return v ? "oui" : "non";
+  return String(v);
+}
+
+/** Ligne « avant → après » (avec l'unité) ; vide quand le détail n'en porte pas. */
+export function detailLine(detail: AlertDetail): string | null {
+  if (detail.before === undefined && detail.after === undefined) return null;
+  const unit = detail.unit ? ` ${truncate(detail.unit, 20)}` : "";
+  return truncate(`${formatValue(detail.before)} → ${formatValue(detail.after)}${unit}`, 200);
+}
+
+interface CollectedRow {
+  id: string;
+  siteId: string;
+  siteName: string;
+  dedupKey: string;
+  title: string;
+  severity: string;
+  detail: string;
+  firstSeenAt: Date;
+}
+
+/** Texte d'une alerte individuelle : 2 ou 3 lignes, sans secret. */
+export function alertText(row: Pick<CollectedRow, "siteId" | "siteName" | "title" | "severity" | "detail">, appUrl: string): string {
+  const icon = SEVERITY_ICON[row.severity as AlertSeverity] ?? SEVERITY_ICON.warning;
+  const lines = [`${icon} ${truncate(row.siteName, 60)} — ${truncate(row.title, MAX_TITLE)}`];
+  const detail = detailLine(parseAlertDetail(row.detail));
+  if (detail) lines.push(detail);
+  lines.push(alertsLink(appUrl, row.siteId));
+  return lines.join("\n");
+}
+
+/** Pose `notifiedAt` sur les alertes dont l'envoi est confirmé par le journal du moteur. */
+async function syncNotified(since: Date): Promise<void> {
+  const pending = await prisma.seoAlert.findMany({
+    where: { notifiedAt: null, firstSeenAt: { gte: since } },
+    select: { id: true, dedupKey: true },
+    take: MAX_SYNC,
+  });
+  const logs = await prisma.alertLog.findMany({
+    where: {
+      status: "SENT",
+      OR: [{ dedupKey: { in: pending.map((p) => p.dedupKey) } }, { dedupKey: { startsWith: MORE_PREFIX }, updatedAt: { gte: since } }],
+    },
+    select: { dedupKey: true, updatedAt: true },
+  });
+  if (!logs.length) return;
+
+  const sentAt = new Map(logs.map((l) => [l.dedupKey, l.updatedAt]));
+  const writes = [];
+  for (const p of pending) {
+    const at = sentAt.get(p.dedupKey);
+    if (at) writes.push(prisma.seoAlert.updateMany({ where: { id: p.id, notifiedAt: null }, data: { notifiedAt: at } }));
+  }
+  for (const log of logs) {
+    const ids = overflowIds(log.dedupKey);
+    if (!ids.length) continue;
+    writes.push(prisma.seoAlert.updateMany({ where: { id: { in: ids }, notifiedAt: null }, data: { notifiedAt: log.updatedAt } }));
+  }
+  if (writes.length) await prisma.$transaction(writes);
+}
+
+type SiteSwitches = Record<AlertSwitchKey | "enabled", boolean>;
+
+/** Vrai si l'interrupteur du site laisse passer ce type d'alerte. */
+function kindAllowed(kind: string, ruleEnabled: boolean | null, sw: SiteSwitches): boolean {
+  if (!sw.enabled) return false;
+  if (kind === "custom") return ruleEnabled !== false; // règle supprimée (null) : on laisse passer, la règle disparue ne coupe rien
+  const key = ALERT_KIND_SWITCH[kind as Exclude<SeoAlertKind, "custom">];
+  return key ? sw[key] : false;
+}
+
+export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date; appUrl: string; since?: Date }): Promise<PendingAlert[]> {
+  if (!settings.alertSeo) return [];
+  const since = ctx.since ?? new Date(ctx.now.getTime() - DEFAULT_MAX_AGE_MS);
+
+  await syncNotified(since);
+
+  // Alertes que le moteur supprimera : journal FAILED depuis moins de 5 minutes, ou FAILED après 3 essais.
+  const failedLogs = await prisma.alertLog.findMany({
+    where: {
+      status: "FAILED",
+      dedupKey: { startsWith: "seo:" },
+      updatedAt: { gte: since },
+      OR: [{ attempts: { gte: MAX_ATTEMPTS } }, { updatedAt: { gt: new Date(ctx.now.getTime() - RETRY_DELAY_MS) } }],
+    },
+    select: { dedupKey: true },
+    orderBy: { updatedAt: "desc" },
+    take: MAX_FAILED_LOGS,
+  });
+  const suppressed = new Set(failedLogs.map((l) => l.dedupKey));
+
+  const rows = await prisma.seoAlert.findMany({
+    where: {
+      status: "OPEN",
+      notifiedAt: null,
+      firstSeenAt: { gte: since },
+      kind: { in: [...ALERT_KINDS] },
+      site: { archivedAt: null },
+      ...(suppressed.size ? { dedupKey: { notIn: [...suppressed] } } : {}),
+    },
+    select: {
+      id: true,
+      siteId: true,
+      kind: true,
+      dedupKey: true,
+      title: true,
+      severity: true,
+      detail: true,
+      firstSeenAt: true,
+      site: { select: { name: true } },
+      rule: { select: { enabled: true } },
+    },
+    orderBy: { firstSeenAt: "asc" },
+    take: MAX_READ,
+  });
+
+  const siteIds = [...new Set(rows.map((r) => r.siteId))];
+  const switchRows = siteIds.length ? await prisma.seoSiteAlertSettings.findMany({ where: { siteId: { in: siteIds } } }) : [];
+  const switchesBySite = new Map<string, SiteSwitches>(switchRows.map((s) => [s.siteId, s]));
+  const defaults: SiteSwitches = DEFAULT_SITE_ALERT_SETTINGS;
+
+  const kept: CollectedRow[] = rows
+    .filter((r) => kindAllowed(r.kind, r.rule ? r.rule.enabled : null, switchesBySite.get(r.siteId) ?? defaults))
+    .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, dedupKey: r.dedupKey, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));
+
+  kept.sort(
+    (a, b) =>
+      (SEVERITY_RANK[a.severity] ?? 1) - (SEVERITY_RANK[b.severity] ?? 1) || a.firstSeenAt.getTime() - b.firstSeenAt.getTime() || a.dedupKey.localeCompare(b.dedupKey),
+  );
+
+  const out: PendingAlert[] = kept.slice(0, MAX_INDIVIDUAL).map((r) => ({ key: r.dedupKey, kind: "seo", text: alertText(r, ctx.appUrl) }));
+
+  const overflow = kept.slice(MAX_INDIVIDUAL);
+  if (overflow.length) {
+    const sites = new Set(overflow.map((r) => r.siteId));
+    const link = sites.size === 1 ? alertsLink(ctx.appUrl, overflow[0].siteId) : `${trimSlash(ctx.appUrl)}/seo`;
+    const n = Math.min(overflow.length, MAX_OVERFLOW_IDS); // la clé ne liste que ces alertes
+    out.push({ key: overflowKey(overflow.map((r) => r.id)), kind: "seo", text: `…et ${n} ${n > 1 ? "autres alertes" : "autre alerte"} SEO : ${link}` });
+  }
+
+  // Sources annexes : chacune dans son try/catch, une panne n'empêche ni l'autre ni les alertes ci-dessus. Leurs clés
+  // (seo:task_…, seo:report_…) sont distinctes de celles des SeoAlert ; le moteur les dédoublonne via AlertLog.
+  const sub = { now: ctx.now, appUrl: ctx.appUrl, since: ctx.since };
+  try {
+    out.push(...(await collectTaskReminders(sub)));
+  } catch (err) {
+    console.error("[alertes SEO] rappels :", (err as Error).message);
+  }
+  try {
+    out.push(...(await collectReportNotifications(sub)));
+  } catch (err) {
+    console.error("[alertes SEO] rapports :", (err as Error).message);
+  }
+
+  return out;
 }

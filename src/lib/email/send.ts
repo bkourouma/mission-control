@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { createProviderFor, readSettings, smtpConfigFor } from "@/lib/email/accounts";
-import { buildMime, buildReplyText, quoteOriginal } from "@/lib/email/compose";
+import { buildMime, buildReplyText, quoteOriginal, type OutgoingAttachment } from "@/lib/email/compose";
 import { describeMailError } from "@/lib/email/errors";
 import { GmailProvider } from "@/lib/email/gmail";
 import { ImapProvider } from "@/lib/email/imap";
@@ -14,6 +14,39 @@ export interface SendResult {
   simulated: boolean;
   /** Une copie a été rangée dans le dossier « Envoyés » (IMAP). Gmail le fait tout seul. */
   savedToSent: boolean;
+}
+
+type Account = NonNullable<Awaited<ReturnType<typeof prisma.account.findUnique>>>;
+
+/**
+ * Transport commun : remet un message MIME déjà construit au fournisseur du compte (démo, Gmail ou SMTP).
+ * `to` = tous les destinataires de l'enveloppe (à + cc). Les erreurs de transport sortent en HttpError 502 sans secret.
+ */
+async function transmit(account: Account, raw: Buffer, opts: { to: string[]; threadId?: string }): Promise<{ simulated: boolean; savedToSent: boolean }> {
+  let simulated = false;
+  let savedToSent = false;
+  const provider = createProviderFor(account);
+
+  try {
+    if (readSettings(account).demo) {
+      simulated = true;
+    } else if (provider instanceof GmailProvider) {
+      await provider.sendRaw(raw, opts.threadId);
+      savedToSent = true; // Gmail l'enregistre dans « Envoyés »
+    } else if (provider instanceof ImapProvider) {
+      const smtp = smtpConfigFor(account);
+      if (!smtp) throw new HttpError(400, "Aucun serveur d'envoi (SMTP) n'est configuré pour ce compte. Ajoutez-le dans Comptes → Réglages.");
+      await sendViaSmtp(smtp.server, smtp.username, smtp.password, raw, { from: account.email, to: opts.to });
+      if (smtp.saveToSent) {
+        // Le message est parti : un échec de rangement ne doit pas faire croire que l'envoi a échoué.
+        savedToSent = await provider.saveToSent(raw).catch(() => false);
+      }
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(502, `Envoi impossible : ${describeMailError(err)}`);
+  }
+  return { simulated, savedToSent };
 }
 
 /**
@@ -39,32 +72,50 @@ export async function sendReply(emailId: string, input: ReplyInput): Promise<Sen
     inReplyTo: email.messageId ?? undefined,
   });
 
-  let simulated = false;
-  let savedToSent = false;
-  const provider = createProviderFor(account);
-
-  try {
-    if (readSettings(account).demo) {
-      simulated = true;
-    } else if (provider instanceof GmailProvider) {
-      await provider.sendRaw(raw, email.threadId ?? undefined);
-      savedToSent = true; // Gmail l'enregistre dans « Envoyés »
-    } else if (provider instanceof ImapProvider) {
-      const smtp = smtpConfigFor(account);
-      if (!smtp) throw new HttpError(400, "Aucun serveur d'envoi (SMTP) n'est configuré pour ce compte. Ajoute-le dans Comptes → Réglages.");
-      await sendViaSmtp(smtp.server, smtp.username, smtp.password, raw, { from: account.email, to: [...input.to, ...input.cc] });
-      if (smtp.saveToSent) {
-        // Le message est parti : un échec de rangement ne doit pas faire croire que l'envoi a échoué.
-        savedToSent = await provider.saveToSent(raw).catch(() => false);
-      }
-    }
-  } catch (err) {
-    if (err instanceof HttpError) throw err;
-    throw new HttpError(502, `Envoi impossible : ${describeMailError(err)}`);
-  }
+  const { simulated, savedToSent } = await transmit(account, raw, { to: [...input.to, ...input.cc], threadId: email.threadId ?? undefined });
 
   if (input.markWaiting && email.workflow !== "WAITING") {
     await prisma.email.update({ where: { id: email.id }, data: { workflow: "WAITING" } });
   }
+  return { ok: true, simulated, savedToSent };
+}
+
+/** Forme d'adresse acceptée : sans espace, guillemet, chevron ni séparateur ; un @ et un domaine avec un point. */
+const SIMPLE_EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
+
+export interface SendFromAccountInput {
+  accountId: string;
+  to: string[];
+  subject: string;
+  text: string;
+  attachments?: OutgoingAttachment[];
+}
+
+/**
+ * Envoie un nouveau message (pas une réponse) depuis un compte choisi, avec d'éventuelles pièces jointes : rapports SEO en PDF.
+ * Même transport que `sendReply` : Gmail par l'API, IMAP par le serveur SMTP du compte, aucun envoi pour un compte de démonstration.
+ */
+export async function sendFromAccount(input: SendFromAccountInput): Promise<SendResult> {
+  // Défense en profondeur : aucun saut de ligne (injection d'en-têtes) et une forme d'adresse simple, même si l'appelant a déjà validé.
+  if (input.to.some((a) => /[\r\n]/.test(a))) throw new HttpError(400, "Une adresse de destinataire est invalide.");
+  const to = [...new Set(input.to.map((a) => a.trim()).filter(Boolean))];
+  if (to.length === 0) throw new HttpError(400, "Aucun destinataire pour ce message.");
+  if (to.some((a) => !SIMPLE_EMAIL.test(a))) throw new HttpError(400, "Une adresse de destinataire est invalide.");
+  const account = await prisma.account.findUnique({ where: { id: input.accountId } });
+  if (!account) throw notFound("Compte e-mail");
+
+  let raw: Buffer;
+  try {
+    raw = await buildMime({
+      from: { name: account.senderName ?? undefined, address: account.email },
+      to,
+      subject: input.subject,
+      text: input.text.endsWith("\n") ? input.text : `${input.text}\n`,
+      attachments: input.attachments,
+    });
+  } catch (err) {
+    throw new HttpError(400, err instanceof Error ? err.message : "Le message n'a pas pu être composé.");
+  }
+  const { simulated, savedToSent } = await transmit(account, raw, { to });
   return { ok: true, simulated, savedToSent };
 }

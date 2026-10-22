@@ -21,6 +21,7 @@ import {
 } from "@/lib/alerts/rules";
 import { effectiveRecipient, getAlertSettings } from "@/lib/alerts/settings";
 import { readGatewayConfig, sendWhatsApp, WhatsAppError } from "@/lib/alerts/whatsapp";
+import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
 import { collectSeoAlerts } from "@/lib/seo/alerts/collect";
 import { collectYoutubeAlerts } from "@/lib/youtube/alerts";
 
@@ -35,8 +36,6 @@ import { collectYoutubeAlerts } from "@/lib/youtube/alerts";
  */
 
 const MAX_AGE_MS = 12 * 3_600_000; // une situation plus vieille que ça n'est plus une « alerte »
-const RETRY_DELAY_MS = 5 * 60_000;
-const MAX_ATTEMPTS = 3;
 const MAX_MESSAGES_PER_HOUR = 6;
 const VPS_TIMEOUT_MS = 5 * 60_000;
 

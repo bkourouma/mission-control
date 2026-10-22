@@ -1,0 +1,237 @@
+"use client";
+
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import { formatCount } from "@/components/seo/ui/format";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { NativeSelect } from "@/components/ui/native-select";
+import type { KeywordIdea } from "@/lib/seo/keywords-research/types";
+import { cn } from "@/lib/utils";
+import { DifficultyBadge } from "./difficulty-badge";
+import { IntentBadge } from "./intent-badge";
+import {
+  PAGE_SIZE_OPTIONS,
+  SORT_LABELS,
+  ariaSortFor,
+  clampPage,
+  clearSelection,
+  countSelected,
+  nextSort,
+  pageCount,
+  pageRange,
+  pageSelectionState,
+  pageSlice,
+  selectAllIdeas,
+  selectedLabel,
+  sortIdeas,
+  toggleKeyword,
+  togglePageSelection,
+  type IdeaSort,
+  type IdeaSortKey,
+} from "./ideas-table-logic";
+import { formatCpcUsd, formatVolume } from "./keyword-format";
+import { SerpFeatureList } from "./serp-feature-list";
+import { TrendMini } from "./trend-mini";
+
+/** Colonnes secondaires : masquées sur mobile pour que la table tienne dans la largeur. */
+const SECONDARY = "hidden sm:table-cell";
+
+function SortHeader({
+  sortKey,
+  sort,
+  onSort,
+  align = "left",
+  className,
+}: {
+  sortKey: IdeaSortKey;
+  sort: IdeaSort | null;
+  onSort: (key: IdeaSortKey) => void;
+  align?: "left" | "right";
+  className?: string;
+}) {
+  const state = ariaSortFor(sort, sortKey);
+  const Icon = state === "ascending" ? ArrowUp : state === "descending" ? ArrowDown : ChevronsUpDown;
+  return (
+    <th scope="col" aria-sort={state} className={cn("px-2 py-2 font-medium", align === "right" ? "text-right" : "text-left", className)}>
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={cn(
+          "inline-flex items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
+          state !== "none" && "text-foreground",
+        )}
+      >
+        {SORT_LABELS[sortKey]}
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+      </button>
+    </th>
+  );
+}
+
+/**
+ * Table des idées de mots-clés : tri, pagination et sélection (sur la clé `idea.keyword`).
+ * Les valeurs inconnues s'affichent « — » et passent toujours en fin de tri.
+ */
+export function IdeasTable({
+  ideas,
+  selected,
+  onSelectionChange,
+  pageSize: initialPageSize = 25,
+  className,
+}: {
+  ideas: KeywordIdea[];
+  selected: ReadonlySet<string>;
+  onSelectionChange: (selected: Set<string>) => void;
+  pageSize?: number;
+  className?: string;
+}) {
+  const uid = useId();
+  const [sort, setSort] = useState<IdeaSort | null>(null);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(initialPageSize > 0 ? Math.floor(initialPageSize) : 25);
+  const [seenIdeas, setSeenIdeas] = useState(ideas);
+
+  // Nouvelle liste d'idées (filtre, groupe, autre recherche) : retour à la première page.
+  if (seenIdeas !== ideas) {
+    setSeenIdeas(ideas);
+    setPage(0);
+  }
+
+  const sorted = useMemo(() => sortIdeas(ideas, sort), [ideas, sort]);
+  const safePage = clampPage(page, sorted.length, pageSize);
+  const rows = useMemo(() => pageSlice(sorted, safePage, pageSize), [sorted, safePage, pageSize]);
+  const pageKeywords = useMemo(() => rows.map((idea) => idea.keyword), [rows]);
+  const pages = pageCount(sorted.length, pageSize);
+  const range = pageRange(safePage, sorted.length, pageSize);
+  const pageState = pageSelectionState(pageKeywords, selected);
+  const selectedCount = countSelected(ideas, selected);
+  const allSelected = ideas.length > 0 && selectedCount === ideas.length;
+  const pageSizeOptions = PAGE_SIZE_OPTIONS.includes(pageSize) ? PAGE_SIZE_OPTIONS : [...PAGE_SIZE_OPTIONS, pageSize].sort((a, b) => a - b);
+
+  if (ideas.length === 0) {
+    return (
+      <div role="status" className={cn("min-w-0 rounded-xl border border-dashed border-border p-6 text-center", className)}>
+        <p className="text-sm font-medium">Aucune idée ne correspond à vos filtres</p>
+        <p className="mt-1 text-sm text-muted-foreground">Élargissez ou réinitialisez les filtres, ou choisissez « Tous les mots-clés » dans les groupes.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className={cn("min-w-0 space-y-3", className)}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+        <p role="status" aria-live="polite" className="font-medium tabular-nums">
+          {selectedLabel(selectedCount)}
+        </p>
+        <Button type="button" variant="outline" size="sm" disabled={allSelected} onClick={() => onSelectionChange(selectAllIdeas(ideas))}>
+          Tout sélectionner ({formatCount(ideas.length)})
+        </Button>
+        <Button type="button" variant="ghost" size="sm" disabled={selectedCount === 0} onClick={() => onSelectionChange(clearSelection())}>
+          Désélectionner
+        </Button>
+      </div>
+
+      <div className="max-w-full overflow-x-auto rounded-xl border border-border">
+        <table className="w-full min-w-0 border-collapse text-sm">
+          <caption className="sr-only">Idées de mots-clés : sélection, mot-clé, volume, difficulté, intention, coût par clic, nombre de mots, éléments de page de résultats et tendance</caption>
+          <thead className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" className="w-10 px-2 py-2">
+                <Checkbox
+                  aria-label="Sélectionner les idées de cette page"
+                  checked={pageState === "checked"}
+                  indeterminate={pageState === "indeterminate"}
+                  onCheckedChange={() => onSelectionChange(togglePageSelection(selected, pageKeywords))}
+                />
+              </th>
+              <SortHeader sortKey="keyword" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
+              <SortHeader sortKey="volume" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" />
+              <SortHeader sortKey="difficulty" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
+              <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
+                Intention
+              </th>
+              <SortHeader sortKey="cpc" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" className={SECONDARY} />
+              <SortHeader sortKey="wordCount" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" className={SECONDARY} />
+              <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
+                Éléments SERP
+              </th>
+              <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
+                Tendance
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((idea) => {
+              const isSelected = selected.has(idea.keyword);
+              return (
+                <tr key={idea.keyword} className={cn("border-b border-border/60 last:border-0", isSelected && "bg-primary/10")}>
+                  <td className="px-2 py-2">
+                    <Checkbox
+                      aria-label={`Sélectionner « ${idea.keyword} »`}
+                      checked={isSelected}
+                      onCheckedChange={() => onSelectionChange(toggleKeyword(selected, idea.keyword))}
+                    />
+                  </td>
+                  <th scope="row" className="min-w-0 max-w-[16rem] px-2 py-2 text-left font-medium break-words">
+                    {idea.keyword}
+                  </th>
+                  <td className="px-2 py-2 text-right tabular-nums">{formatVolume(idea.volume)}</td>
+                  <td className="px-2 py-2">
+                    <DifficultyBadge value={idea.difficulty} />
+                  </td>
+                  <td className={cn("px-2 py-2", SECONDARY)}>
+                    <IntentBadge intent={idea.intent} />
+                  </td>
+                  <td className={cn("px-2 py-2 text-right tabular-nums", SECONDARY)}>{formatCpcUsd(idea.cpc)}</td>
+                  <td className={cn("px-2 py-2 text-right tabular-nums", SECONDARY)}>{formatCount(idea.wordCount)}</td>
+                  <td className={cn("px-2 py-2", SECONDARY)}>
+                    <SerpFeatureList features={idea.serpFeatures} max={2} />
+                  </td>
+                  <td className={cn("px-2 py-2", SECONDARY)}>{idea.trend ? <TrendMini values={idea.trend} /> : <span className="text-muted-foreground">—</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <nav aria-label="Pagination des idées" className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
+        <p role="status" aria-live="polite" className="tabular-nums text-muted-foreground">
+          {formatCount(range.from)}–{formatCount(range.to)} sur {formatCount(range.total)}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={`${uid}-size`} className="text-xs text-muted-foreground">
+            Lignes par page
+          </label>
+          <NativeSelect
+            id={`${uid}-size`}
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(0);
+            }}
+            className="w-20"
+          >
+            {pageSizeOptions.map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </NativeSelect>
+          <Button type="button" variant="outline" size="sm" disabled={safePage <= 0} onClick={() => setPage(safePage - 1)}>
+            <ChevronLeft aria-hidden />
+            Précédent
+          </Button>
+          <span className="text-xs tabular-nums text-muted-foreground">
+            Page {formatCount(safePage + 1)} sur {formatCount(pages)}
+          </span>
+          <Button type="button" variant="outline" size="sm" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>
+            Suivant
+            <ChevronRight aria-hidden />
+          </Button>
+        </div>
+      </nav>
+    </div>
+  );
+}

@@ -145,7 +145,7 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
             description="La rédaction assistée par IA : état de la clé, modèle utilisé et dépense du mois. Réglage commun à tous les sites."
           >
             <Card>
-              <AiSettingsSection state={aiState} spend={aiSpend} />
+              <AiSettingsSection siteId={site.id} state={aiState} spend={aiSpend} />
             </Card>
           </Section>
 

@@ -8,7 +8,8 @@ import {
   mostFrequentHeadings,
   quantile,
 } from "./brief-stats";
-import { DEFAULT_WORD_COUNT, countWords, readabilityLevel } from "./types";
+import { scoreContent } from "./scoring";
+import { DEFAULT_WORD_COUNT, countWords, emptyBrief, readabilityLevel } from "./types";
 
 /* Textes écrits à la main : deux extrêmes de lisibilité, puis quatre pages sur le référencement. */
 
@@ -378,5 +379,19 @@ describe("matchTopicsToPages", () => {
     const second = matchTopicsToPages(topics, [...pages].reverse());
     expect(first).toEqual(second);
     expect(first[0].urls).toEqual([...first[0].urls].sort());
+  });
+});
+
+describe("kandelMolesIndex : accord avec les notes en direct", () => {
+  it("donne le même indice que le calcul des notes pour un texte sans titre", () => {
+    const text = "Le référencement naturel demande de la patience. Nous publions des articles utiles chaque semaine, et nous mesurons les résultats avec soin. Les lecteurs reviennent quand le contenu répond à leurs questions.";
+    const score = scoreContent({ html: text, format: "text", brief: emptyBrief("référencement naturel") });
+    expect(kandelMolesIndex(text)).toBe(score.readability.index);
+  });
+
+  it("compte les phrases comme les notes : « M. » et les décimaux ne coupent pas", () => {
+    const text = "M. Dupont a mesuré une hausse de 3,5 points en un mois. Mme Martin confirme ce résultat sur toutes les pages suivies. Le suivi continue chaque semaine.";
+    const score = scoreContent({ html: text, format: "text", brief: emptyBrief("hausse") });
+    expect(kandelMolesIndex(text)).toBe(score.readability.index);
   });
 });

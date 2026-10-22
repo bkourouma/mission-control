@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiError } from "@/lib/seo/ai/errors";
-import { FetchGuardError } from "@/lib/seo/audit/fetch-guard";
 import type { ReadPage } from "@/lib/seo/writing/page-reader";
 import type { PageSuggestion, WritingDocumentDto } from "@/lib/seo/writing/types";
 
@@ -128,7 +127,7 @@ describe("POST /api/seo/[siteId]/redaction/optimiser", () => {
     expect(body.document.locationCode).toEqual(expect.any(Number));
     expect(body.document.content).toContain("<h2>Plombier à Lyon</h2>");
     expect(body.document.content).toContain("<p>Nous réparons tout.</p>");
-    expect(body.scores).toBeNull();
+    expect(body.scores).toMatchObject({ seo: { score: expect.any(Number) }, content: { score: expect.any(Number) }, readability: { index: expect.any(Number) } });
     expect(body.suggestions.map((s) => s.id)).toEqual(["s1", "s2"]);
     expect(body.costUsd).toBe(0.004);
     expect(reader.readSitePage).toHaveBeenCalledWith("https://exemple.com/plomberie", "exemple.com", {});
@@ -149,13 +148,38 @@ describe("POST /api/seo/[siteId]/redaction/optimiser", () => {
     expect(system).toContain("Plomberie artisanale");
   });
 
-  it("URL hors domaine : 400 et aucun document ni appel IA", async () => {
+  it("URL hors domaine : 400 avant toute lecture, sans document ni appel IA", async () => {
     const site = await mkSite();
-    reader.readSitePage.mockRejectedValue(new FetchGuardError("OUT_OF_SCOPE", "Cette adresse n'appartient pas au domaine du site."));
     const res = await call(site.id, { url: "https://autre.com/page" });
     expect(res.status).toBe(400);
+    expect((await readJson<{ error: string }>(res)).error).toContain("domaine du site");
+    expect(reader.readSitePage).not.toHaveBeenCalled();
     expect(ai.aiComplete).not.toHaveBeenCalled();
     expect(await db.prisma.seoWritingDocument.count()).toBe(0);
+  });
+
+  it("URL hors domaine sans clé IA : 400 avec le message du domaine, pas 503", async () => {
+    const site = await mkSite();
+    ai.getAiState.mockReturnValue({ configured: false, model: "m", message: "IA non configurée." });
+    const res = await call(site.id, { url: "https://autre.com/page" });
+    expect(res.status).toBe(400);
+    expect((await readJson<{ error: string }>(res)).error).toContain("domaine du site");
+    expect(reader.readSitePage).not.toHaveBeenCalled();
+  });
+
+  it("URL du site sans clé IA : 503 comme avant", async () => {
+    const site = await mkSite();
+    ai.getAiState.mockReturnValue({ configured: false, model: "m", message: "IA non configurée." });
+    const res = await call(site.id, { url: "https://exemple.com/plomberie" });
+    expect(res.status).toBe(503);
+  });
+
+  it("URL du site avec www : acceptée par le contrôle de domaine", async () => {
+    const site = await mkSite();
+    mockPage();
+    mockSuggestions();
+    const res = await call(site.id, { url: "https://www.exemple.com/plomberie" });
+    expect(res.status).toBe(201);
   });
 
   it("URL non http, absente ou corps invalide : 400 sans lecture", async () => {

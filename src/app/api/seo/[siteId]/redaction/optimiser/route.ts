@@ -1,5 +1,7 @@
 import type { NextRequest } from "next/server";
 import { languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { normalizeHost } from "@/lib/search";
+import { FetchGuardError } from "@/lib/seo/audit/fetch-guard";
 import { assertAiConfigured, defaultAiPort } from "@/lib/seo/writing/ai-port";
 import { createDocument } from "@/lib/seo/writing/documents";
 import { analyzePage } from "@/lib/seo/writing/optimize";
@@ -8,6 +10,19 @@ import { assertAiBudget, assertSiteActive, json, loadSite, readBody, writingHand
 import { MAX_TITLE_LENGTH, pageOptimizationRequestSchema } from "@/lib/seo/writing/types";
 
 export const dynamic = "force-dynamic";
+
+/** Refuse, avant tout contrôle de l'IA, une adresse qui n'appartient pas au domaine du site (la lecture elle-même revérifie chaque saut). */
+function assertUrlInSite(url: string, siteDomain: string): void {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    throw new FetchGuardError("BAD_URL", "Adresse illisible.");
+  }
+  if (normalizeHost(host) !== normalizeHost(siteDomain)) {
+    throw new FetchGuardError("OUT_OF_SCOPE", "Cette adresse n'appartient pas au domaine du site.");
+  }
+}
 
 /**
  * Optimise une page du site : lit la page (adresse limitée au domaine du site), calcule les notes si elles sont disponibles,
@@ -19,9 +34,11 @@ export const POST = writingHandler(async (req: NextRequest, ctx: RouteContext<"/
   const { siteId } = await ctx.params;
   const site = await loadSite(siteId);
   assertSiteActive(site);
+  const body = await readBody(req, pageOptimizationRequestSchema, { maxBytes: WRITING_BODY_MAX_BYTES });
+  // L'adresse est contrôlée avant l'IA : une page hors du site reçoit le bon message même sans clé IA ni budget.
+  assertUrlInSite(body.url, site.domain);
   assertAiConfigured(defaultAiPort);
   await assertAiBudget();
-  const body = await readBody(req, pageOptimizationRequestSchema, { maxBytes: WRITING_BODY_MAX_BYTES });
   const profile = await getSiteProfile(site.id);
 
   const result = await analyzePage({ site, url: body.url, keyword: body.keyword, profile });

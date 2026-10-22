@@ -147,6 +147,54 @@ describe("export des idées", () => {
     expect((await post({ source: "idees", q: "x", lieu: 2250, langue: "fr", colonnes: ["nope"] })).status).toBe(400);
   });
 
+  it("POST avec une sélection : CSV ne contenant que les mots-clés choisis (normalisés), après filtre, dans le tri demandé", async () => {
+    ideasMock.mockResolvedValue(envelope([idea("Alpha", 10), idea("beta", 500), idea("gamma", 300), idea("delta", 40)]));
+    const body = { source: "idees", q: "chaussures", lieu: 2250, langue: "fr", colonnes: ["keyword", "volume"], keywords: ["  GAMMA ", "alpha", "inconnu", "alpha", "delta"], filtre: { volumeMin: 20 } };
+    const res = await post(body);
+    expect(res.status).toBe(200);
+    expect(lines(await res.text())).toEqual(["Mot-clé;Volume mensuel", "gamma;300", "delta;40"]);
+    expect(ideasMock).toHaveBeenCalledWith(expect.objectContaining({ execute: false, refresh: false }));
+    const sorted = await post({ ...body, filtre: {}, tri: "keyword:asc" });
+    expect(lines(await sorted.text())).toEqual(["Mot-clé;Volume mensuel", "Alpha;10", "delta;40", "gamma;300"]);
+  });
+
+  it("POST avec une sélection : XLSX ne contenant que les mots-clés choisis", async () => {
+    ideasMock.mockResolvedValue(envelope([idea("alpha", 10), idea("beta", 500), idea("gamma", 300)]));
+    const res = await post({ source: "idees", q: "chaussures", lieu: 2250, langue: "fr", format: "xlsx", colonnes: ["keyword", "volume"], keywords: ["beta", "alpha", "absent"] });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await res.arrayBuffer());
+    const sheet = wb.worksheets[0];
+    expect(sheet.actualRowCount).toBe(3);
+    expect(sheet.getRow(2).getCell(1).value).toBe("beta");
+    expect(sheet.getRow(2).getCell(2).value).toBe(500);
+    expect(sheet.getRow(3).getCell(1).value).toBe("alpha");
+  });
+
+  it("sélection de mots-clés tous absents du cache : fichier avec en-têtes seulement ; sans cache : 409 ; sélection vide : 400", async () => {
+    ideasMock.mockResolvedValue(envelope([idea("alpha", 10)]));
+    const none = await post({ source: "idees", q: "chaussures", lieu: 2250, langue: "fr", colonnes: ["keyword"], keywords: ["autre"] });
+    expect(none.status).toBe(200);
+    expect(lines(await none.text())).toEqual(["Mot-clé"]);
+    expect((await post({ source: "idees", q: "chaussures", lieu: 2250, langue: "fr", keywords: [] })).status).toBe(400);
+    ideasMock.mockResolvedValue(envelope([], { status: "needs_call", data: null, fromCache: false, fresh: false }));
+    const res = await post({ source: "idees", q: "chaussures", lieu: 2250, langue: "fr", keywords: ["alpha"] });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "search_not_cached" });
+    expect(ideasMock).toHaveBeenCalledWith(expect.objectContaining({ execute: false }));
+  });
+
+  it("POST : une sélection de 5 000 mots-clés de 100 caractères tient dans la limite du corps", async () => {
+    ideasMock.mockResolvedValue(envelope([idea("alpha", 10)]));
+    const keywords = Array.from({ length: 5000 }, (_, i) => `${String(i).padStart(5, "0")}${"é".repeat(95)}`);
+    keywords.push("alpha");
+    const res = await post({ source: "idees", q: "chaussures", lieu: 2250, langue: "fr", colonnes: ["keyword"], keywords: keywords.slice(1) });
+    expect(res.status).toBe(200);
+    const tooMany = await post({ source: "idees", q: "chaussures", lieu: 2250, langue: "fr", keywords: [...keywords, "z"] });
+    expect(tooMany.status).toBe(400);
+  });
+
   it("colonne inconnue, format inconnu, source inconnue : 400 en français", async () => {
     ideasMock.mockResolvedValue(envelope([idea("a", 1)]));
     const col = await get(`${SEARCH}&colonnes=keyword,prix`);
@@ -227,6 +275,14 @@ describe("export d'une liste", () => {
     expect((await post({ source: "liste", liste: other.id }, siteA)).status).toBe(404);
     expect((await get("source=liste&liste=inconnue")).status).toBe(404);
     expect((await get(`source=liste&liste=${other.id}`, siteB)).status).toBe(200);
+  });
+
+  it("sélection sur une liste : seuls les éléments choisis, isolation par site conservée", async () => {
+    const list = await lists.createKeywordList(siteA, { name: "Sélection" });
+    await lists.addListItems(siteA, list.id, [item("petit", 5), item("moyen", 50), item("grand", 500)]);
+    const res = await post({ source: "liste", liste: list.id, colonnes: ["keyword"], keywords: ["GRAND", "petit", "ailleurs"], tri: "keyword:asc" });
+    expect(lines(await res.text())).toEqual(["Mot-clé", "grand", "petit"]);
+    expect((await post({ source: "liste", liste: list.id, keywords: ["grand"] }, siteB)).status).toBe(404);
   });
 
   it("nom de liste hostile : en-tête Content-Disposition sûr", async () => {

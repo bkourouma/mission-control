@@ -1,0 +1,67 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Download, FileText, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { ExportFormat, WritingApi } from "./api-types";
+import { EXPORT_FORMAT_LABELS, exportErrorMessage, safeFileName, triggerDownload } from "./export-logic";
+import { isAbortError } from "./service-error";
+
+export interface ExportMenuProps {
+  api: WritingApi;
+  documentId: string;
+  disabled?: boolean;
+  className?: string;
+}
+
+const FORMATS: readonly ExportFormat[] = ["docx", "html"];
+
+/** Boutons d'export du document (Word, HTML) : télécharge le fichier renvoyé par l'accès aux données. */
+export function ExportMenu({ api, documentId, disabled, className }: ExportMenuProps) {
+  const [busy, setBusy] = useState<ExportFormat | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const run = async (format: ExportFormat) => {
+    if (busy) return;
+    setBusy(format);
+    setError(null);
+    try {
+      const file = await api.exportDocument(documentId, format);
+      triggerDownload(file.blob, safeFileName(file.fileName, format));
+    } catch (e: unknown) {
+      if (mounted.current && !isAbortError(e)) setError(exportErrorMessage(e, format));
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  };
+
+  return (
+    <div className={cn("min-w-0 max-w-full space-y-2", className)}>
+      <div role="group" aria-label="Exporter le document" className="flex min-w-0 flex-wrap gap-2">
+        {FORMATS.map((format) => (
+          <Button key={format} type="button" variant="outline" disabled={disabled || busy !== null} onClick={() => run(format)}>
+            {busy === format ? <Loader2 className="animate-spin" aria-hidden /> : format === "docx" ? <FileText aria-hidden /> : <Download aria-hidden />}
+            {EXPORT_FORMAT_LABELS[format]}
+          </Button>
+        ))}
+      </div>
+      <div role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
+        {busy ? "Préparation du fichier…" : null}
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

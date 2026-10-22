@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
-import { UnderConstruction } from "@/components/seo/shell/under-construction";
+import { DocumentsScreen } from "@/components/seo/writing/documents-screen";
+import { loadWritingContext } from "./writing-context";
 
 export const metadata: Metadata = { title: "Documents de rédaction" };
 
-export default function SeoWritingDocumentsPage() {
-  return <UnderConstruction description="La liste des textes que vous avez enregistrés, à rouvrir, modifier ou poursuivre." />;
+export default async function SeoWritingDocumentsPage({ params }: { params: Promise<{ siteId: string }> }) {
+  const { siteId } = await params;
+  const context = await loadWritingContext(siteId);
+  return <DocumentsScreen context={context} />;
 }

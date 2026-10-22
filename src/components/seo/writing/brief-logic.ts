@@ -1,0 +1,278 @@
+/**
+ * Édition d'un brief de contenu (logique pure, sans React ni réseau).
+ *
+ * Chaque opération renvoie un NOUVEAU brief : `{ ok: true, brief }`. Une saisie invalide renvoie
+ * `{ ok: false, error }` (message français, à afficher sous le champ) et ne modifie rien.
+ */
+import {
+  BRIEF_AI_LIMITS,
+  READABILITY_LEVELS,
+  WORD_COUNT_BOUNDS,
+  isToneLevel,
+  type BriefOutlineItem,
+  type BriefTerm,
+  type ContentBrief,
+} from "@/lib/seo/writing/types";
+
+export type BriefEdit = { ok: true; brief: ContentBrief } | { ok: false; error: string };
+
+/** Longueurs maximales des textes saisis (alignées sur les sorties demandées au modèle). */
+export const BRIEF_TEXT_LIMITS = { term: 80, question: 300, outlineTitle: 200, topicLabel: 120 } as const;
+
+/** Nombre maximal de termes conseillés dans un brief. */
+export const MAX_BRIEF_TERMS = 60;
+
+/** Nombre d'occurrences maximal conseillé pour un terme. */
+export const MAX_TERM_OCCURRENCES = 100;
+
+export type WordCountField = "min" | "target" | "max";
+
+export const WORD_COUNT_FIELD_LABELS: Record<WordCountField, string> = {
+  min: "Longueur minimale",
+  target: "Longueur visée",
+  max: "Longueur maximale",
+};
+
+function fail(error: string): BriefEdit {
+  return { ok: false, error };
+}
+
+function done(brief: ContentBrief): BriefEdit {
+  return { ok: true, brief };
+}
+
+const nf = new Intl.NumberFormat("fr-FR");
+
+/** Forme de comparaison d'un terme : sans accents, sans casse, espaces réduits. */
+export function normalizeTermKey(text: string): string {
+  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function cleanText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Longueur                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/** Change la longueur minimale, visée ou maximale. Refuse toute valeur qui romprait min ≤ visée ≤ max. */
+export function setWordCount(brief: ContentBrief, field: WordCountField, value: number): BriefEdit {
+  const label = WORD_COUNT_FIELD_LABELS[field].toLowerCase();
+  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
+    return fail(`Saisissez un nombre entier de mots pour la ${label}.`);
+  }
+  const { min, max } = WORD_COUNT_BOUNDS;
+  if (value < min || value > max) {
+    return fail(`La ${label} doit être comprise entre ${nf.format(min)} et ${nf.format(max)} mots.`);
+  }
+  const next = { ...brief.wordCount, [field]: value };
+  if (next.min > next.target) {
+    return fail(field === "min" ? "La longueur minimale ne peut pas dépasser la longueur visée." : "La longueur visée ne peut pas être inférieure à la longueur minimale.");
+  }
+  if (next.target > next.max) {
+    return fail(field === "max" ? "La longueur maximale ne peut pas être inférieure à la longueur visée." : "La longueur visée ne peut pas dépasser la longueur maximale.");
+  }
+  return done({ ...brief, wordCount: next });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Termes                                                                      */
+/* -------------------------------------------------------------------------- */
+
+function checkWeight(weight: number): string | null {
+  if (typeof weight !== "number" || !Number.isFinite(weight) || weight < 0 || weight > 1) return "Le poids doit être compris entre 0 et 1.";
+  return null;
+}
+
+function checkOccurrences(occurrences: number): string | null {
+  if (typeof occurrences !== "number" || !Number.isInteger(occurrences) || occurrences < 0) return "Le nombre d'occurrences doit être un entier positif ou nul.";
+  if (occurrences > MAX_TERM_OCCURRENCES) return `Le nombre d'occurrences ne peut pas dépasser ${MAX_TERM_OCCURRENCES}.`;
+  return null;
+}
+
+function checkTermText(text: string): string | null {
+  if (!text) return "Saisissez un terme.";
+  if (text.length > BRIEF_TEXT_LIMITS.term) return `Un terme ne peut pas dépasser ${BRIEF_TEXT_LIMITS.term} caractères.`;
+  return null;
+}
+
+/** Ajoute un terme (poids 0 à 1, occurrences ≥ 0). Un terme déjà présent (sans tenir compte de la casse ni des accents) est refusé. */
+export function addTerm(brief: ContentBrief, term: string, weight = 0.5, occurrences = 1): BriefEdit {
+  const text = cleanText(term);
+  const error = checkTermText(text) ?? checkWeight(weight) ?? checkOccurrences(occurrences);
+  if (error) return fail(error);
+  const key = normalizeTermKey(text);
+  if (brief.terms.some((t) => normalizeTermKey(t.term) === key)) return fail("Ce terme figure déjà dans la liste.");
+  if (brief.terms.length >= MAX_BRIEF_TERMS) return fail(`Le brief ne peut pas contenir plus de ${MAX_BRIEF_TERMS} termes.`);
+  return done({ ...brief, terms: [...brief.terms, { term: text, weight, occurrences }] });
+}
+
+/** Retire le terme situé à `index`. */
+export function removeTerm(brief: ContentBrief, index: number): BriefEdit {
+  if (!Number.isInteger(index) || index < 0 || index >= brief.terms.length) return fail("Ce terme n'existe plus.");
+  return done({ ...brief, terms: brief.terms.filter((_, i) => i !== index) });
+}
+
+/** Modifie le texte, le poids ou les occurrences du terme situé à `index`. */
+export function updateTerm(brief: ContentBrief, index: number, patch: Partial<BriefTerm>): BriefEdit {
+  if (!Number.isInteger(index) || index < 0 || index >= brief.terms.length) return fail("Ce terme n'existe plus.");
+  const current = brief.terms[index];
+  const text = patch.term === undefined ? current.term : cleanText(patch.term);
+  const weight = patch.weight === undefined ? current.weight : patch.weight;
+  const occurrences = patch.occurrences === undefined ? current.occurrences : patch.occurrences;
+  const error = checkTermText(text) ?? checkWeight(weight) ?? checkOccurrences(occurrences);
+  if (error) return fail(error);
+  const key = normalizeTermKey(text);
+  if (brief.terms.some((t, i) => i !== index && normalizeTermKey(t.term) === key)) return fail("Ce terme figure déjà dans la liste.");
+  return done({ ...brief, terms: brief.terms.map((t, i) => (i === index ? { term: text, weight, occurrences } : t)) });
+}
+
+/** Copie triée du plus lourd au plus léger (à poids égal : ordre alphabétique). Ne modifie pas la liste reçue. */
+export function sortTermsByWeight(terms: readonly BriefTerm[]): BriefTerm[] {
+  return [...terms].sort((a, b) => b.weight - a.weight || a.term.localeCompare(b.term, "fr"));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Questions                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export function addQuestion(brief: ContentBrief, question: string): BriefEdit {
+  const text = cleanText(question);
+  if (!text) return fail("Saisissez une question.");
+  if (text.length > BRIEF_TEXT_LIMITS.question) return fail(`Une question ne peut pas dépasser ${BRIEF_TEXT_LIMITS.question} caractères.`);
+  if (brief.questions.length >= BRIEF_AI_LIMITS.questions) return fail(`Le brief ne peut pas contenir plus de ${BRIEF_AI_LIMITS.questions} questions.`);
+  const key = normalizeTermKey(text);
+  if (brief.questions.some((q) => normalizeTermKey(q) === key)) return fail("Cette question figure déjà dans la liste.");
+  return done({ ...brief, questions: [...brief.questions, text] });
+}
+
+export function removeQuestion(brief: ContentBrief, index: number): BriefEdit {
+  if (!Number.isInteger(index) || index < 0 || index >= brief.questions.length) return fail("Cette question n'existe plus.");
+  return done({ ...brief, questions: brief.questions.filter((_, i) => i !== index) });
+}
+
+function moveInArray<T>(items: readonly T[], index: number, direction: -1 | 1): T[] | null {
+  const target = index + direction;
+  if (!Number.isInteger(index) || index < 0 || index >= items.length || target < 0 || target >= items.length) return null;
+  const next = [...items];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+/** Déplace une question d'un cran vers le haut (-1) ou vers le bas (1). */
+export function moveQuestion(brief: ContentBrief, index: number, direction: -1 | 1): BriefEdit {
+  const questions = moveInArray(brief.questions, index, direction);
+  if (!questions) return fail("Ce déplacement n'est pas possible.");
+  return done({ ...brief, questions });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Plan                                                                        */
+/* -------------------------------------------------------------------------- */
+
+export function addOutlineItem(brief: ContentBrief, level: 2 | 3, title: string): BriefEdit {
+  const text = cleanText(title);
+  if (level !== 2 && level !== 3) return fail("Le niveau d'un intertitre est H2 ou H3.");
+  if (!text) return fail("Saisissez un intertitre.");
+  if (text.length > BRIEF_TEXT_LIMITS.outlineTitle) return fail(`Un intertitre ne peut pas dépasser ${BRIEF_TEXT_LIMITS.outlineTitle} caractères.`);
+  if (brief.outline.length >= BRIEF_AI_LIMITS.outline) return fail(`Le plan ne peut pas contenir plus de ${BRIEF_AI_LIMITS.outline} intertitres.`);
+  return done({ ...brief, outline: [...brief.outline, { level, title: text }] });
+}
+
+export function removeOutlineItem(brief: ContentBrief, index: number): BriefEdit {
+  if (!Number.isInteger(index) || index < 0 || index >= brief.outline.length) return fail("Cet intertitre n'existe plus.");
+  return done({ ...brief, outline: brief.outline.filter((_, i) => i !== index) });
+}
+
+export function moveOutlineItem(brief: ContentBrief, index: number, direction: -1 | 1): BriefEdit {
+  const outline = moveInArray(brief.outline, index, direction);
+  if (!outline) return fail("Ce déplacement n'est pas possible.");
+  return done({ ...brief, outline });
+}
+
+/** Passe un intertitre de H2 à H3 (ou l'inverse). */
+export function setOutlineLevel(brief: ContentBrief, index: number, level: 2 | 3): BriefEdit {
+  if (level !== 2 && level !== 3) return fail("Le niveau d'un intertitre est H2 ou H3.");
+  if (!Number.isInteger(index) || index < 0 || index >= brief.outline.length) return fail("Cet intertitre n'existe plus.");
+  return done({ ...brief, outline: brief.outline.map((item, i): BriefOutlineItem => (i === index ? { ...item, level } : item)) });
+}
+
+export function renameOutlineItem(brief: ContentBrief, index: number, title: string): BriefEdit {
+  const text = cleanText(title);
+  if (!Number.isInteger(index) || index < 0 || index >= brief.outline.length) return fail("Cet intertitre n'existe plus.");
+  if (!text) return fail("Saisissez un intertitre.");
+  if (text.length > BRIEF_TEXT_LIMITS.outlineTitle) return fail(`Un intertitre ne peut pas dépasser ${BRIEF_TEXT_LIMITS.outlineTitle} caractères.`);
+  return done({ ...brief, outline: brief.outline.map((item, i) => (i === index ? { ...item, title: text } : item)) });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Ton et sujets                                                               */
+/* -------------------------------------------------------------------------- */
+
+export function setTone(brief: ContentBrief, tone: number): BriefEdit {
+  if (!isToneLevel(tone)) return fail("Le ton visé est un niveau de 1 à 5.");
+  return done({ ...brief, tone });
+}
+
+function topicIndex(brief: ContentBrief, topicId: string): number {
+  return brief.topics.findIndex((t) => t.id === topicId);
+}
+
+export function addTopicTerm(brief: ContentBrief, topicId: string, term: string): BriefEdit {
+  const i = topicIndex(brief, topicId);
+  if (i < 0) return fail("Ce sujet n'existe plus.");
+  const text = cleanText(term);
+  const error = checkTermText(text);
+  if (error) return fail(error);
+  const topic = brief.topics[i];
+  const key = normalizeTermKey(text);
+  if (topic.terms.some((t) => normalizeTermKey(t) === key)) return fail("Ce terme figure déjà dans le sujet.");
+  if (topic.terms.length >= BRIEF_AI_LIMITS.termsPerTopic) return fail(`Un sujet ne peut pas contenir plus de ${BRIEF_AI_LIMITS.termsPerTopic} termes.`);
+  return done({ ...brief, topics: brief.topics.map((t, k) => (k === i ? { ...t, terms: [...t.terms, text] } : t)) });
+}
+
+export function removeTopicTerm(brief: ContentBrief, topicId: string, termIndex: number): BriefEdit {
+  const i = topicIndex(brief, topicId);
+  if (i < 0) return fail("Ce sujet n'existe plus.");
+  if (!Number.isInteger(termIndex) || termIndex < 0 || termIndex >= brief.topics[i].terms.length) return fail("Ce terme n'existe plus.");
+  return done({ ...brief, topics: brief.topics.map((t, k) => (k === i ? { ...t, terms: t.terms.filter((_, n) => n !== termIndex) } : t)) });
+}
+
+export function renameTopic(brief: ContentBrief, topicId: string, label: string): BriefEdit {
+  const i = topicIndex(brief, topicId);
+  if (i < 0) return fail("Ce sujet n'existe plus.");
+  const text = cleanText(label);
+  if (!text) return fail("Saisissez un nom de sujet.");
+  if (text.length > BRIEF_TEXT_LIMITS.topicLabel) return fail(`Un nom de sujet ne peut pas dépasser ${BRIEF_TEXT_LIMITS.topicLabel} caractères.`);
+  return done({ ...brief, topics: brief.topics.map((t, k) => (k === i ? { ...t, label: text } : t)) });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Lecture                                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** Vrai quand le brief ne contient encore rien d'exploitable (ni terme, ni question, ni plan, ni sujet). */
+export function isBriefEmpty(brief: ContentBrief): boolean {
+  return brief.terms.length === 0 && brief.questions.length === 0 && brief.outline.length === 0 && brief.topics.length === 0;
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${nf.format(count)} ${count > 1 ? many : one}`;
+}
+
+/** « 12 termes, 6 questions, 9 intertitres » (accord au singulier à 0 ou 1). */
+export function briefSummary(brief: ContentBrief): string {
+  return [
+    plural(brief.terms.length, "terme", "termes"),
+    plural(brief.questions.length, "question", "questions"),
+    plural(brief.outline.length, "intertitre", "intertitres"),
+  ].join(", ");
+}
+
+/** Libellé de la lisibilité visée, avec l'indice : « Assez facile (indice 62) ». */
+export function readabilityTargetLabel(brief: ContentBrief): string {
+  const label = READABILITY_LEVELS.find((l) => l.id === brief.readability.level)?.label ?? "Très difficile";
+  const index = Number.isFinite(brief.readability.index) ? Math.round(brief.readability.index) : null;
+  return index === null ? label : `${label} (indice ${nf.format(index)})`;
+}

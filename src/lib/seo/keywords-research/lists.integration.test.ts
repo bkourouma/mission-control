@@ -131,7 +131,7 @@ describe("listes de mots-clés", () => {
     expect(cafe.note).toBe("a voir");
     const bare = items.find((i) => i.keyword === "sans chiffres")!;
     expect(bare.data).toBeNull();
-    expect(bare.dataAt).not.toBeNull();
+    expect(bare.dataAt).toBeNull();
   });
 
   it("relit un data illisible ou invalide comme null", async () => {

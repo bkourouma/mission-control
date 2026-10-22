@@ -7,8 +7,8 @@ import type { AiPort } from "./ai-port";
 import { analyzePage, buildOptimizeRequest, pageToEditorHtml, type OptimizeInput } from "./optimize";
 import type { ReadPage } from "./page-reader";
 import { DATA_TAG, UNTRUSTED_DATA_RULE } from "./prompt-kit";
-import type { ScoreContentFn, ScoreContentInput } from "./scoring-port";
-import { EMPTY_WRITING_PROFILE, pageSuggestionsAiSchema, type ContentScores, type PageSuggestionsAiOutput } from "./types";
+import { getContentScorer, type ScoreContentFn, type ScoreContentInput } from "./scoring-port";
+import { EMPTY_WRITING_PROFILE, pageSuggestionsAiSchema, emptyBrief, type ContentScores, type PageSuggestionsAiOutput } from "./types";
 
 const SITE = { id: "site-1", name: "Exemple", domain: "exemple.com", country: "FR", language: "fr" };
 
@@ -175,10 +175,36 @@ describe("analyzePage", () => {
     expect(aiComplete).toHaveBeenCalledTimes(1);
   });
 
-  it("sans fonction de notes (point d'injection non branché), scores null", async () => {
-    const { ai } = portReturning();
-    const out = await analyzePage(input(), { ai, readPage: readerOf(page()) });
-    expect(out.scores).toBeNull();
+  it("sans fonction injectée, les notes réelles sont calculées sur le texte français de la page", async () => {
+    const { ai, aiComplete } = portReturning();
+    const text = [
+      "Plombier à Lyon",
+      "Votre plombier intervient rapidement à Lyon pour toutes les fuites d'eau, les canalisations bouchées et les chauffe-eau en panne.",
+      "Nos services",
+      "Nous réparons les robinets, nous remplaçons les tuyaux et nous installons des chaudières neuves chez les particuliers.",
+      "Fuites",
+      "Appelez-nous dès que vous remarquez une fuite : un dépannage rapide évite des dégâts coûteux dans votre logement.",
+    ].join("\n");
+    const out = await analyzePage(input({ keyword: "plombier à Lyon" }), { ai, readPage: readerOf(page({ text, wordCount: 60 })) });
+    expect(out.scores).not.toBeNull();
+    const scores = out.scores!;
+    expect(scores.seo.score).toBeGreaterThanOrEqual(0);
+    expect(scores.seo.score).toBeLessThanOrEqual(100);
+    expect(scores.seo.checks.length).toBeGreaterThan(0);
+    expect(scores.content.score).toBeGreaterThanOrEqual(0);
+    expect(Number.isFinite(scores.readability.index)).toBe(true);
+    expect(scores.readability.index).toBeGreaterThan(0);
+    expect(scores.readability.index).toBeLessThan(100);
+    const prompt = aiComplete.mock.calls[0][0].user;
+    expect(prompt).toContain("Notes calculées sur la page");
+    expect(prompt).toContain("Note SEO : ");
+  });
+
+  it("getContentScorer renvoie le calcul réel des notes", () => {
+    const scorer = getContentScorer();
+    expect(scorer).toBeTypeOf("function");
+    const out = scorer!({ html: "<h1>Plombier à Lyon</h1><p>Un plombier à Lyon répare vos fuites.</p>", brief: emptyBrief("plombier à Lyon"), keyword: "plombier à Lyon", title: "Plombier à Lyon", siteDomain: "exemple.com" });
+    expect(out.seo.checks.length).toBeGreaterThan(0);
   });
 
   it("un seul appel structuré avec usage, effort, schéma et site", async () => {

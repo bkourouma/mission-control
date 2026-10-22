@@ -1,9 +1,10 @@
 /**
  * Point d'injection des notes en direct (calculées par `src/lib/seo/writing/scoring/**`, fonctions pures).
  *
- * Tant que le calcul n'est pas branché, `getContentScorer()` renvoie null et le moteur répond sans notes
- * (`scores: null`). Le branchement se fait ici, en un seul endroit.
+ * `getContentScorer()` renvoie le calcul réel des notes : les moteurs l'appellent ici, en un seul endroit,
+ * et les tests peuvent le remplacer par un faux calcul.
  */
+import { scoreContent } from "./scoring";
 import type { ContentBrief, ContentScores } from "./types";
 
 export interface ScoreContentInput {
@@ -21,5 +22,5 @@ export interface ScoreContentInput {
 export type ScoreContentFn = (input: ScoreContentInput) => ContentScores;
 
 export function getContentScorer(): ScoreContentFn | null {
-  return null;
+  return (input) => scoreContent(input);
 }

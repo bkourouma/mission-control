@@ -3,14 +3,14 @@
  *
  * GET : paramètres d'adresse ; POST : corps JSON avec les mêmes champs (filtre trop long pour une adresse) — voir export-params.ts.
  * L'export ne facture JAMAIS : les idées sont relues dans le cache (`execute: false`) ; sans recherche en cache, 409 `search_not_cached`.
- * Les idées ou éléments exportés sont ceux du filtre et du tri, toutes pages confondues, coupés à `EXPORT_MAX_ROWS`.
+ * Les idées ou éléments exportés sont ceux de la sélection éventuelle (POST), du filtre et du tri, toutes pages confondues, coupés à `EXPORT_MAX_ROWS`.
  */
 import { CodedHttpError, keywordRoute, loadKeywordSite } from "@/lib/seo/keywords-research/route-helpers";
 import { readBoundedJson } from "@/lib/seo/audit/score-route";
 import { getKeywordEngine } from "@/lib/seo/keywords-research/service-default";
 import { getKeywordList } from "@/lib/seo/keywords-research/lists";
 import { listItemToRow, sortRows } from "@/lib/seo/keywords-research/filters";
-import { applyKeywordFilter } from "@/lib/seo/keywords-research/types";
+import { applyKeywordFilter, normalizeKeyword } from "@/lib/seo/keywords-research/types";
 import {
   buildKeywordCsv,
   buildKeywordXlsx,
@@ -23,7 +23,7 @@ import {
   xlsxResponse,
   type ExportRow,
 } from "@/lib/seo/keywords-research/export";
-import { exportParamsFromBody, exportParamsFromSearchParams, type ExportParams } from "./export-params";
+import { EXPORT_BODY_MAX_BYTES, exportParamsFromBody, exportParamsFromSearchParams, type ExportParams } from "./export-params";
 
 export const dynamic = "force-dynamic";
 
@@ -52,7 +52,10 @@ async function ideasSource(params: ExportParams): Promise<Source> {
   const data = envelope.data;
   if (!data || envelope.status !== "ready") throw new CodedHttpError(409, NOT_CACHED, "search_not_cached");
   const place = { locationCode: search.locationCode, languageCode: search.languageCode };
-  const kept = sortRows(applyKeywordFilter(data.ideas, params.filter), params.sort);
+  const selection = params.keywords ? new Set(params.keywords) : null;
+  const filtered = applyKeywordFilter(data.ideas, params.filter);
+  const chosen = selection ? filtered.filter((idea) => selection.has(normalizeKeyword(idea.keyword))) : filtered;
+  const kept = sortRows(chosen, params.sort);
   return {
     label: search.query,
     sheetName: `Idées - ${search.query}`,
@@ -64,7 +67,10 @@ async function listSource(siteId: string, params: ExportParams): Promise<Source>
   if (!params.listId) throw new CodedHttpError(400, "La liste à exporter est incomplète.", "invalid_param");
   const { list, items } = await getKeywordList(siteId, params.listId);
   const filterable = items.map((item) => ({ item, ...listItemToRow(item) }));
-  const kept = sortRows(applyKeywordFilter(filterable, params.filter), params.sort);
+  const selection = params.keywords ? new Set(params.keywords) : null;
+  const filtered = applyKeywordFilter(filterable, params.filter);
+  const chosen = selection ? filtered.filter((row) => selection.has(normalizeKeyword(row.item.keyword))) : filtered;
+  const kept = sortRows(chosen, params.sort);
   return { label: list.name, sheetName: list.name, rows: kept.map((row) => listItemToExportRow(row.item)) };
 }
 
@@ -87,8 +93,12 @@ export const GET = keywordRoute(async (req: Request, ctx: Ctx) => {
   return exportKeywords(siteId, exportParamsFromSearchParams(new URL(req.url).searchParams));
 });
 
-/** Même export en corps JSON (mêmes champs ; `colonnes` en tableau ; filtre dans l'objet `filtre`). */
+/**
+ * Même export en corps JSON (mêmes champs ; `colonnes` en tableau ; filtre dans l'objet `filtre`).
+ * `keywords` (facultatif, 1 à 5 000 mots-clés) restreint l'export à cette sélection, après le filtre ; les mots-clés absents de la source
+ * sont ignorés.
+ */
 export const POST = keywordRoute(async (req: Request, ctx: Ctx) => {
   const { siteId } = await ctx.params;
-  return exportKeywords(siteId, exportParamsFromBody(await readBoundedJson(req)));
+  return exportKeywords(siteId, exportParamsFromBody(await readBoundedJson(req, { maxBytes: EXPORT_BODY_MAX_BYTES })));
 });

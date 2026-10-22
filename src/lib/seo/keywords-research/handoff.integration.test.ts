@@ -108,6 +108,22 @@ describe("envoi vers la rédaction", () => {
       sourceUrl: null,
     });
 
+    // Identique à ce que produit createDocument pour les mêmes valeurs (hors identifiant et dates).
+    const { createDocument } = await import("@/lib/seo/writing/documents");
+    const reference = await createDocument(
+      { id: site.id, domain: site.domain },
+      { keyword: "comment ouvrir un café", title: "Comment ouvrir un café", locationCode: 2250, languageCode: "fr" },
+    );
+    const refRow = await db.prisma.seoWritingDocument.findUniqueOrThrow({ where: { id: reference.id }, include: { versions: true } });
+    const docRow = await db.prisma.seoWritingDocument.findUniqueOrThrow({ where: { id: first.documentId }, include: { versions: true } });
+    const strip = (row: typeof docRow) => {
+      const { id, createdAt, updatedAt, ...rest } = row;
+      void [id, createdAt, updatedAt];
+      return rest;
+    };
+    expect(strip(docRow)).toEqual(strip(refRow));
+    await db.prisma.seoWritingDocument.delete({ where: { id: reference.id } });
+
     const second = await handoff.sendToWriting(site.id, h("comment ouvrir un café", "writing"));
     expect(second).toMatchObject({ created: false, documentId: first.documentId });
     expect(await db.prisma.seoWritingDocument.count({ where: { siteId: site.id } })).toBe(1);

@@ -2,6 +2,7 @@
  * Lecture et validation (pures) des paramètres de l'export des mots-clés : adresse (GET) ou corps JSON (POST), mêmes champs.
  *
  * Champs : `source` (idees | liste), `q`, `lieu`, `langue`, `mode`, `limite` (idées) ; `liste` (identifiant de liste) ;
+ * `keywords` (POST seulement : sélection de 1 à 5 000 mots-clés à exporter) ;
  * `format` (csv | xlsx), `colonnes` (ids séparés par des virgules, ou tableau en POST), `tri` (« volume:desc »), filtre.
  * Le filtre vient des paramètres d'adresse (`volMin`, `inclure`...) en GET et d'un objet `filtre` en POST.
  * Toute erreur de saisie est une `HttpError(400)` au message français.
@@ -13,6 +14,8 @@ import {
   IDEA_MODE_IDS,
   isIdeaMode,
   keywordSearchParamsSchema,
+  MAX_KEYWORD_LENGTH,
+  normalizeKeyword,
   parseKeywordFilter,
   type IdeaMode,
   type KeywordFilter,
@@ -27,6 +30,10 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 const MAX_COLUMNS = 50;
 const MAX_LIST_ID_LENGTH = 100;
+/** Nombre maximal de mots-clés dans une sélection à exporter. */
+export const MAX_EXPORT_KEYWORDS = 5000;
+/** Plafond du corps JSON de l'export (POST) : 5 000 mots-clés de 100 caractères accentués, plus filtre et colonnes, tiennent largement dans 2 Mio. */
+export const EXPORT_BODY_MAX_BYTES = 2 * 1024 * 1024;
 
 /** Noms français acceptés en plus des identifiants du mode de recherche. */
 const MODE_ALIASES: Record<string, IdeaMode> = { large: "broad", expression: "phrase", exacte: "exact" };
@@ -42,6 +49,8 @@ export interface ExportParams {
   search?: KeywordSearchParams & { mode: IdeaMode; limit: number };
   /** Source « liste » : identifiant de la liste. */
   listId?: string;
+  /** Sélection facultative (POST) : mots-clés normalisés, sans doublon ; seuls ces mots-clés sont exportés. */
+  keywords?: string[];
 }
 
 /** Valeurs brutes lues avant validation. */
@@ -57,6 +66,8 @@ export interface RawExport {
   colonnes: string[];
   tri?: string;
   filter: ParsedKeywordFilter;
+  /** Sélection brute (POST uniquement), validée par `parseExportParams`. */
+  keywords?: unknown;
 }
 
 function textOf(value: unknown, name: string): string | undefined {
@@ -114,7 +125,25 @@ export function rawFromBody(body: unknown): RawExport {
     colonnes: columnsOf(b.colonnes),
     tri: textOf(b.tri, "tri"),
     filter: parseKeywordFilter(b.filtre),
+    keywords: b.keywords,
   };
+}
+
+/** Sélection de mots-clés : tableau de 1 à 5 000 textes, normalisés et sans doublon. `undefined` si le champ est absent. */
+function keywordsOf(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new HttpError(400, "Le paramètre « keywords » doit être une liste de mots-clés.");
+  if (value.length > MAX_EXPORT_KEYWORDS) throw new HttpError(400, `La sélection compte trop de mots-clés (${MAX_EXPORT_KEYWORDS} au plus).`);
+  const kept = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== "string") throw new HttpError(400, "Le paramètre « keywords » doit être une liste de textes.");
+    const keyword = normalizeKeyword(entry);
+    if (keyword === "") continue;
+    if (keyword.length > MAX_KEYWORD_LENGTH) throw new HttpError(400, `Un mot-clé de la sélection dépasse ${MAX_KEYWORD_LENGTH} caractères.`);
+    kept.add(keyword);
+  }
+  if (kept.size === 0) throw new HttpError(400, "La sélection ne contient aucun mot-clé à exporter.");
+  return [...kept];
 }
 
 function modeOf(raw: string | undefined): IdeaMode {
@@ -158,7 +187,8 @@ export function parseExportParams(raw: RawExport): ExportParams {
     if (err instanceof FilterInputError) throw new HttpError(400, err.message);
     throw err;
   }
-  const common = { source, format, columns: raw.colonnes, filter: raw.filter.filter, sort };
+  const keywords = keywordsOf(raw.keywords);
+  const common = { source, format, columns: raw.colonnes, filter: raw.filter.filter, sort, ...(keywords ? { keywords } : {}) };
   if (source === "idees") return { ...common, search: searchOf(raw) };
   if (raw.liste === undefined) throw new HttpError(400, "Indiquez la liste à exporter (paramètre « liste »).");
   if (raw.liste.length > MAX_LIST_ID_LENGTH) throw new HttpError(400, "L'identifiant de liste est invalide.");

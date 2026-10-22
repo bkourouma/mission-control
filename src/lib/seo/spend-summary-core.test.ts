@@ -10,6 +10,7 @@ import {
   PENDING_SERVICE_NAME,
   progressText,
   serviceLabel,
+  KEYWORD_RESEARCH_SERVICES,
 } from "./spend-summary-core";
 import { PENDING_SERVICE } from "./rank-collect";
 
@@ -61,6 +62,17 @@ describe("ventilation par service", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ label: "Autre service DataForSEO", costUsd: 3, count: 4 });
     expect(serviceLabel("labs_domain_intersection")).toMatch(/Écart/);
+  });
+
+  it("chaque service de la recherche de mots-clés a un libellé français, jamais brut", () => {
+    for (const code of KEYWORD_RESEARCH_SERVICES) {
+      const label = serviceLabel(code);
+      expect(label, code).not.toBe("Autre service DataForSEO");
+      expect(label, code).not.toContain(code);
+      expect(label, code).not.toMatch(/_/);
+    }
+    expect(serviceLabel("kw_serp_top10")).toBe("10 premiers résultats");
+    expect(serviceLabel("serp_live_top10")).toBe("Relevé de la page de résultats pour un brief");
   });
 
   it("la constante locale reste alignée sur celle du moteur de collecte", () => {

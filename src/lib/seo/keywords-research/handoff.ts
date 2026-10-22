@@ -1,11 +1,12 @@
 /**
  * Envois en un clic d'un mot-clé de la recherche vers le suivi des positions ou vers la rédaction (F13).
  * Le suivi réutilise `addSiteKeywords` (plafond de 500 mots-clés suivis, rattachement au site, refus d'un site archivé) ;
- * la rédaction crée un brouillon vide, sans aucun appel payant.
+ * la rédaction crée un brouillon vide (via `createDocument`), sans aucun appel payant.
  */
 import { prisma } from "@/lib/db";
 import { CodedHttpError } from "./route-helpers";
 import { HttpError, notFound } from "@/lib/http";
+import { createDocument } from "@/lib/seo/writing/documents";
 import { MAX_SITE_KEYWORDS, addSiteKeywords, type AddReport } from "@/lib/seo/site-keywords";
 import { MAX_ITEMS_PER_REQUEST, normalizeKeyword, type HandoffTarget, type KeywordHandoff } from "./types";
 
@@ -67,9 +68,9 @@ function toTrackingItem(handoff: KeywordHandoff & { locationLabel?: string | nul
 const capitalize = (text: string) => (text ? text.charAt(0).toLocaleUpperCase("fr") + text.slice(1) : text);
 
 /**
- * Écriture directe en attendant la fonction du moteur de rédaction ; à remplacer par elle quand elle existe.
- * Crée un brouillon vide (format du modèle SeoWritingDocument). Un second clic sur le même mot-clé renvoie le brouillon
- * encore intact au lieu d'en créer un autre.
+ * Crée un brouillon vide avec la fonction du moteur de rédaction (auteur, version initiale et valeurs par défaut
+ * identiques à une création depuis l'écran). Un second clic sur le même mot-clé renvoie le brouillon encore intact
+ * au lieu d'en créer un autre.
  */
 export async function sendToWriting(siteId: string, handoff: KeywordHandoff): Promise<WritingHandoffResult> {
   const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, domain: true, archivedAt: true } });
@@ -88,23 +89,10 @@ export async function sendToWriting(siteId: string, handoff: KeywordHandoff): Pr
   });
   const doc =
     untouched ??
-    (await prisma.seoWritingDocument.create({
-      data: {
-        siteId: site.id,
-        siteDomain: site.domain,
-        keyword,
-        locationCode: handoff.locationCode,
-        languageCode,
-        title: capitalize(keyword),
-        type: "ARTICLE",
-        status: "DRAFT",
-        author: "vous",
-        brief: "{}",
-        content: "",
-        sourceUrl: null,
-      },
-      select: { id: true },
-    }));
+    (await createDocument(
+      { id: site.id, domain: site.domain },
+      { keyword, title: capitalize(keyword), locationCode: handoff.locationCode, languageCode },
+    ));
   const created = !untouched;
   return {
     to: "writing",

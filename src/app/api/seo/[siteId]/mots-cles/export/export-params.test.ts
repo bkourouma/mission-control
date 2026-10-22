@@ -71,3 +71,37 @@ describe("paramètres d'export (corps JSON)", () => {
     expect(status(() => exportParamsFromBody({ source: "liste", liste: { id: 1 } })).status).toBe(400);
   });
 });
+
+describe("paramètres d'export (sélection de mots-clés)", () => {
+  const base = { source: "idees", q: "x", lieu: 2250, langue: "fr" };
+
+  it("sans sélection, le champ est absent ; l'adresse (GET) ne lit jamais de sélection", () => {
+    expect(exportParamsFromBody(base).keywords).toBeUndefined();
+    expect(fromUrl("source=idees&q=x&lieu=2250&langue=fr&keywords=a").keywords).toBeUndefined();
+  });
+
+  it("normalise (casse, espaces, accents composés) et retire les doublons en gardant l'ordre", () => {
+    const p = exportParamsFromBody({ ...base, keywords: ["  Chaussures   Running ", "chaussures running", "Café", "café", "", "   ", "Sac"] });
+    expect(p.keywords).toEqual(["chaussures running", "café", "sac"]);
+  });
+
+  it("accepte 5 000 mots-clés de 100 caractères et refuse 5 001", () => {
+    const make = (n: number) => Array.from({ length: n }, (_, i) => `${String(i).padStart(5, "0")}${"x".repeat(95)}`);
+    expect(exportParamsFromBody({ ...base, keywords: make(5000) }).keywords).toHaveLength(5000);
+    const tooMany = status(() => exportParamsFromBody({ ...base, keywords: make(5001) }));
+    expect(tooMany.status).toBe(400);
+    expect(tooMany.message).toMatch(/trop de mots-clés/);
+  });
+
+  it("refuse une sélection vide, sans mot exploitable, mal formée ou avec un mot trop long", () => {
+    expect(status(() => exportParamsFromBody({ ...base, keywords: [] })).message).toMatch(/aucun mot-clé/);
+    expect(status(() => exportParamsFromBody({ ...base, keywords: ["", "  "] })).status).toBe(400);
+    expect(status(() => exportParamsFromBody({ ...base, keywords: "a" })).message).toMatch(/liste/);
+    expect(status(() => exportParamsFromBody({ ...base, keywords: ["a", 3] })).status).toBe(400);
+    expect(status(() => exportParamsFromBody({ ...base, keywords: ["x".repeat(101)] })).message).toMatch(/dépasse/);
+  });
+
+  it("se combine avec la source « liste »", () => {
+    expect(exportParamsFromBody({ source: "liste", liste: "abc", keywords: ["A"] }).keywords).toEqual(["a"]);
+  });
+});

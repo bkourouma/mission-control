@@ -217,7 +217,8 @@ export async function addListItems(
       locationLabel: item.locationLabel?.trim() || null,
       languageCode,
       data: parsed?.success ? JSON.stringify(parsed.data) : "{}",
-      dataAt: collected && !Number.isNaN(collected.getTime()) ? collected : new Date(),
+      // Sans chiffres joints, la date reste vide : elle n'est pas celle de l'ajout.
+      dataAt: parsed?.success && collected && !Number.isNaN(collected.getTime()) ? collected : null,
       tags: JSON.stringify(cleanTags(item.tags)),
       note: cleanNote(item.note),
     });

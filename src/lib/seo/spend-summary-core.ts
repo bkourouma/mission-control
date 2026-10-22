@@ -65,7 +65,27 @@ const SERVICE_LABELS: Record<string, string> = {
   labs_domain_rank_overview: "Aperçu des domaines concurrents",
   labs_ranked_keywords: "Mots-clés des concurrents",
   labs_domain_intersection: "Écart de mots-clés avec les concurrents",
+  // Recherche de mots-clés
+  kw_serp_top10: "10 premiers résultats",
+  kw_page_metrics: "Trafic estimé des pages",
+  kw_ranked_count: "Nombre de mots-clés par page",
+  kw_ideas: "Idées de mots-clés",
+  kw_related: "Termes associés",
+  kw_suggestions: "Suggestions de saisie",
+  serp_live_top10: "Relevé de la page de résultats pour un brief",
 };
+
+/** Codes de service de la recherche de mots-clés (tous libellés ci-dessus). */
+export const KEYWORD_RESEARCH_SERVICES = [
+  "labs_keyword_overview",
+  "kw_serp_top10",
+  "kw_page_metrics",
+  "kw_ranked_count",
+  "kw_ideas",
+  "kw_related",
+  "kw_suggestions",
+  "serp_live_top10",
+] as const;
 
 /** Nom français d'un service ; un service inconnu garde une étiquette générique (jamais l'identifiant brut). */
 export function serviceLabel(service: string): string {

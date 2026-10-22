@@ -4,9 +4,13 @@
  * Chaque bloc a ses états (aucune propriété, aucune donnée, aucun mot-clé…) : une source absente ne casse jamais l'écran.
  */
 import { prisma } from "@/lib/db";
-import { buildTrafficBlock, groupByFolder, trafficRanges, visibilityBlockFromRank, type ClickDay } from "@/lib/seo/dashboard-logic";
-import type { ProjectCard, ProjectsDashboard, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import { buildTrafficBlock, groupByFolder, speedBlockFromCompact, trafficRanges, visibilityBlockFromRank, type ClickDay } from "@/lib/seo/dashboard-logic";
+import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
+import type { HealthBlock, ProjectCard, ProjectsDashboard, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import { loadSiteRankBlocks } from "@/lib/seo/rank-queries";
+import { getPagespeedKeyState } from "@/lib/seo/speed/pagespeed-client";
+import { getHomeSpeedCompactBatch } from "@/lib/seo/speed/read";
+import type { HomeSpeedCompact } from "@/lib/seo/speed/read-types";
 import { GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
 
 export * from "@/lib/seo/dashboard-logic";
@@ -26,8 +30,8 @@ export async function loadVisibilityBlocks(siteIds: string[], now: Date = new Da
 }
 
 /**
- * Toutes les cartes de la page « Projets », rangées par dossier. Requêtes : sites, dossiers, GscDay, puis la lecture groupée des positions
- * (8 au plus, quel que soit le nombre de sites). Sites archivés exclus sauf `includeArchived`.
+ * Toutes les cartes de la page « Projets », rangées par dossier. Requêtes : sites, dossiers, GscDay, la lecture groupée des positions
+ * (8 au plus) celle de la vitesse (3 au plus) puis celle de la santé (3), quel que soit le nombre de sites. Sites archivés exclus sauf `includeArchived`.
  */
 export async function loadProjectsDashboard(opts: { includeArchived?: boolean; now?: Date } = {}): Promise<ProjectsDashboard> {
   const now = opts.now ?? new Date();
@@ -66,6 +70,27 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
     console.error("[seo/dashboard] visibilité", err);
   }
 
+  // Vitesse : UNE lecture groupée pour tous les sites (accueil sur mobile) ; l'état de la clé est lu une seule fois.
+  let keyConfigured = getPagespeedKeyState().configured;
+  let speedOf: Record<string, HomeSpeedCompact | null> = {};
+  try {
+    speedOf = await getHomeSpeedCompactBatch(sites.map((s) => s.id));
+  } catch (err) {
+    // Des mesures illisibles ne doivent pas casser la page : les blocs retombent sur « Pas encore mesuré ».
+    console.error("[seo/dashboard] vitesse", err);
+    speedOf = {};
+    keyConfigured = true; // lecture en échec : on ne prétend pas que la clé manque
+  }
+
+  // Santé : UNE lecture groupée (audits réussis, en cours, échoués) pour tous les sites.
+  let healthOf = new Map<string, HealthBlock>();
+  try {
+    healthOf = await loadHealthBlocks(sites.map((s) => s.id));
+  } catch (err) {
+    // Des audits illisibles ne doivent pas casser la page : les blocs retombent sur « Aucun audit ».
+    console.error("[seo/dashboard] santé", err);
+  }
+
   const cards: ProjectCard[] = sites.map((s) => ({
     id: s.id,
     name: s.name,
@@ -74,10 +99,10 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
     archived: s.archivedAt !== null,
     hasGsc: !!s.gscProperty,
     hasUmami: !!s.umamiWebsiteId,
-    health: { state: "SOON" },
+    health: healthOf.get(s.id) ?? { state: "NO_AUDIT" },
     traffic: buildTrafficBlock(!!s.gscProperty, daysOf.get(s.id) ?? [], to),
     visibility: visibilityOf.get(s.id) ?? { state: "NO_KEYWORDS" },
-    speed: { state: "SOON" },
+    speed: speedBlockFromCompact(speedOf[s.id] ?? null, keyConfigured),
   }));
 
   return { trafficRange: { from: current.from, to }, groups: groupByFolder(cards, folders), activeCount, archivedCount };

@@ -5,7 +5,7 @@ import { Suspense, type ReactNode } from "react";
 import { AlertTriangle, Archive, CalendarX, Hourglass, Search, type LucideIcon } from "lucide-react";
 import { GscKpiCards, VisitorsKpiCard } from "@/components/seo/dashboard/overview-kpis";
 import { OVERVIEW_LINK, OverviewNotice, OverviewPanel, OverviewSkeleton } from "@/components/seo/dashboard/overview-panel";
-import { AgentSection, MoversSection, PositionsSection, SessionsKpiSection, TopSection } from "@/components/seo/dashboard/overview-sections";
+import { AgentSection, HealthSection, MoversSection, PositionsSection, SessionsKpiSection, SpeedSection, TopSection } from "@/components/seo/dashboard/overview-sections";
 import { screenState } from "@/components/seo/search-console/logic";
 import { MetricTrend } from "@/components/seo/search-console/metric-trend";
 import { SyncBanner } from "@/components/seo/search-console/sync-banner";
@@ -190,6 +190,15 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
         </Suspense>
         <Suspense fallback={<OverviewSkeleton className="h-56" />}>
           <AgentSection umamiWebsiteId={umamiWebsiteId} links={links} />
+        </Suspense>
+      </div>
+
+      <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+        <Suspense fallback={<OverviewSkeleton className="h-44" />}>
+          <HealthSection siteId={site.id} links={links} />
+        </Suspense>
+        <Suspense fallback={<OverviewSkeleton className="h-44" />}>
+          <SpeedSection siteId={site.id} links={links} />
         </Suspense>
       </div>
 

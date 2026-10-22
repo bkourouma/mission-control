@@ -8,6 +8,7 @@ import { imapConnectionFor, readSettings } from "@/lib/email/accounts";
 import { watchInbox } from "@/lib/email/imap";
 import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
 import { createPrismaSpendLedger, tryCreateDataForSeoClient } from "@/lib/dataforseo";
+import { runReevaluationTick } from "@/lib/seo/audit/checks-logic-recalc-tick";
 import { interruptRunningAudit, runAuditQueue, scheduleAudits } from "@/lib/seo/audit/job-tick";
 import { runGa4Imports } from "@/lib/seo/ga4-import";
 import { runGscImports } from "@/lib/seo/gsc-import";
@@ -341,6 +342,25 @@ async function auditRunTick() {
   }
 }
 
+let auditReevaluating = false;
+/**
+ * Réévaluation des contrôles d'un audit terminé (toutes les 15 secondes, et au démarrage) : traite les demandes posées en base
+ * par les routes (SiteAudit.reevaluateRequestedAt). Le calcul se fait ICI, jamais dans le processus web. Quasi instantané quand
+ * il n'y a aucune demande ; ne chevauche jamais le tour précédent.
+ */
+async function auditReevaluateTick() {
+  if (auditReevaluating) return;
+  auditReevaluating = true;
+  try {
+    const n = await runReevaluationTick();
+    if (n) log(`🔁 ${n} audit(s) SEO réévalué(s)`);
+  } catch (err) {
+    log(`✗ réévaluation des audits SEO : ${(err as Error).name}`);
+  } finally {
+    auditReevaluating = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -355,6 +375,7 @@ async function main() {
   void retentionTick();
   void seoTick();
   void auditScheduleTick().then(() => auditRunTick());
+  void auditReevaluateTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -368,6 +389,7 @@ async function main() {
     setInterval(() => void purgeTick(), 60_000), // reprise des purges interrompues : toutes les minutes
     setInterval(() => void auditScheduleTick(), 5 * 60_000), // audits SEO : planification (mise en file des audits dus), toutes les 5 minutes
     setInterval(() => void auditRunTick(), 30_000), // audits SEO : exécution de la file (un audit à la fois), prise en charge sous 30 s
+    setInterval(() => void auditReevaluateTick(), 15_000), // audits SEO : réévaluation des contrôles demandée par les routes, prise en charge sous 15 s
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

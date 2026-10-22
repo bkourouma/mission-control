@@ -1062,6 +1062,7 @@ model SiteAudit {
   siteFacts        String             @default("{}") // JSON d'AuditSiteFacts : robots.txt, sitemaps, HTTPS, certificat ; jamais d'identifiants
   error            String? // message en français, sans secret
   detailsPurgedAt  DateTime? // audit ancien réduit au score et aux compteurs
+  reevaluateRequestedAt DateTime? // demande de réévaluation des contrôles (posée par les routes, traitée par le worker puis remise à nul)
   pages            AuditPage[]
   links            AuditLink[]
   issues           AuditIssue[]

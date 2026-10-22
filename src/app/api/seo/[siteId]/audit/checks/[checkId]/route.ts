@@ -1,7 +1,7 @@
-import { apiHandler, readJson } from "@/lib/http";
+import { apiHandler } from "@/lib/http";
 import { requestReevaluation } from "@/lib/seo/audit/checks-logic-recalc";
 import { patchCheck } from "@/lib/seo/audit/checks-logic-settings";
-import { jsonNoStore } from "@/lib/seo/audit/score-route";
+import { jsonNoStore, readBoundedJson } from "@/lib/seo/audit/score-route";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
  */
 export const PATCH = apiHandler(async (req: Request, ctx: RouteContext<"/api/seo/[siteId]/audit/checks/[checkId]">) => {
   const { siteId, checkId } = await ctx.params;
-  const check = await patchCheck(siteId, checkId, await readJson(req));
+  const check = await patchCheck(siteId, checkId, await readBoundedJson(req));
   const { recalculating } = await requestReevaluation(siteId);
   return jsonNoStore({ check, recalculating }, recalculating ? 202 : 200);
 });

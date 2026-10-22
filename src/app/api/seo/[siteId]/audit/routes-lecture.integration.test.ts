@@ -4,13 +4,20 @@ import { openTestDb, resetAuditTables, seedAudit, seedPages, seedSite, type Test
 
 /**
  * Routes /api/seo/[siteId]/audit/{issues,checks,custom-checks,pages,compare}/** contre une VRAIE base SQLite
- * temporaire. La réévaluation en tâche de fond (checks-logic-recalc.ts) est simulée : les routes d'écriture répondent
- * 202 sans attendre le calcul.
+ * temporaire. La demande de réévaluation (checks-logic-recalc.ts) est RÉELLE (simplement espionnée) ; le moteur
+ * (checks-run.ts) est remplacé par un espion qui doit rester muet : le processus web ne calcule jamais, il pose une
+ * demande en base (reevaluateRequestedAt) que le worker traite.
  */
 
 type Recalc = { auditId: string | null; recalculating: boolean };
 const requestReevaluation = vi.hoisted(() => vi.fn<(siteId: string) => Promise<Recalc>>());
-vi.mock("@/lib/seo/audit/checks-logic-recalc", () => ({ requestReevaluation, isRecalculating: () => false, waitForRecalculations: async () => {} }));
+const reevaluateAudit = vi.hoisted(() => vi.fn<(auditId: string) => Promise<void>>(async () => undefined));
+vi.mock("@/lib/seo/audit/checks-run", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/seo/audit/checks-run")>()), reevaluateAudit }));
+vi.mock("@/lib/seo/audit/checks-logic-recalc", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/seo/audit/checks-logic-recalc")>();
+  return { ...real, requestReevaluation: (siteId: string) => requestReevaluation(siteId) };
+});
+let realRequest: (siteId: string) => Promise<Recalc>;
 
 let t: TestDb;
 type Handler = (req: NextRequest, ctx: never) => Promise<Response> | Response;
@@ -18,6 +25,7 @@ const m: Record<string, Record<string, Handler | string>> = {};
 
 beforeAll(async () => {
   t = await openTestDb("mc-audit-routes-");
+  realRequest = (await vi.importActual<typeof import("@/lib/seo/audit/checks-logic-recalc")>("@/lib/seo/audit/checks-logic-recalc")).requestReevaluation;
   m.issues = await import("./issues/route") as never;
   m.top = await import("./issues/top/route") as never;
   m.issuePages = await import("./issues/pages/route") as never;
@@ -44,11 +52,9 @@ afterAll(async () => {
 beforeEach(async () => {
   await resetAuditTables(t);
   requestReevaluation.mockReset();
-  // Par défaut : un audit lisible (dernier SUCCESS non purgé) est réévalué en tâche de fond.
-  requestReevaluation.mockImplementation(async (siteId) => {
-    const a = await t.db.prisma.siteAudit.findFirst({ where: { siteId, status: "SUCCESS", detailsPurgedAt: null }, orderBy: [{ startedAt: "desc" }, { id: "desc" }] });
-    return { auditId: a?.id ?? null, recalculating: a !== null };
-  });
+  reevaluateAudit.mockClear();
+  // Par défaut : la vraie demande (colonne posée en base), simplement espionnée.
+  requestReevaluation.mockImplementation((siteId) => realRequest(siteId));
 });
 
 const DAY = 86_400_000;
@@ -482,5 +488,57 @@ describe("authentification et origine (proxy)", () => {
   ])("403 pour une écriture %s d'une autre origine sur /audit/%s", async (method, path) => {
     const res = await viaProxy(method, path, { origin: "https://evil.example", host: "dashboard.test" });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("le processus web ne calcule plus", () => {
+  const valid = { name: "Pages lentes", severity: "WARNING", report: "performance", filter: slow };
+  const requestedAt = async (auditId: string) => (await t.db.prisma.siteAudit.findUniqueOrThrow({ where: { id: auditId }, select: { reevaluateRequestedAt: true } })).reevaluateRequestedAt;
+
+  it("PATCH checks/[checkId], POST/PATCH/DELETE custom-checks : 202 recalculating, demande posée en base, reevaluateAudit jamais appelé", async () => {
+    const { site, a2: last } = await seedTwoAudits();
+    expect(await requestedAt(last.id)).toBeNull();
+    const before = Date.now();
+
+    const patched = await call("check", "PATCH", site.id, "checks/url-uppercase", { body: { enabled: false }, params: { checkId: "url-uppercase" } });
+    expect(patched.status).toBe(202);
+    expect(await json(patched)).toMatchObject({ recalculating: true });
+    const first = await requestedAt(last.id);
+    expect(first).not.toBeNull();
+    expect(first!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+
+    await new Promise((r) => setTimeout(r, 5));
+    const created = await call("customs", "POST", site.id, "custom-checks", { body: valid });
+    expect(created.status).toBe(202);
+    const createdBody = await json(created);
+    expect(createdBody).toMatchObject({ recalculating: true });
+    const second = await requestedAt(last.id);
+    expect(second!.getTime()).toBeGreaterThan(first!.getTime());
+    const { check } = createdBody;
+
+    const cp = await call("custom", "PATCH", site.id, `custom-checks/${check.id}`, { body: { enabled: false }, params: { checkId: check.id } });
+    expect(cp.status).toBe(202);
+    expect(await json(cp)).toMatchObject({ recalculating: true });
+    const del = await call("custom", "DELETE", site.id, `custom-checks/${check.id}`, { params: { checkId: check.id } });
+    expect(del.status).toBe(202);
+    expect(await json(del)).toEqual({ ok: true, recalculating: true });
+
+    expect(await requestedAt(last.id)).not.toBeNull();
+    // Preuve : aucun calcul dans le processus web.
+    expect(reevaluateAudit).not.toHaveBeenCalled();
+    // Seul le dernier audit lisible est demandé.
+    const others = await t.db.prisma.siteAudit.findMany({ where: { siteId: site.id, id: { not: last.id } }, select: { reevaluateRequestedAt: true } });
+    expect(others.every((o) => o.reevaluateRequestedAt === null)).toBe(true);
+  });
+
+  it("sans audit lisible : pas de 202, rien en base, reevaluateAudit jamais appelé", async () => {
+    const site = await seedSite(t);
+    await seedAudit(t, site.id, { status: "RUNNING" });
+    const patched = await call("check", "PATCH", site.id, "checks/url-uppercase", { body: { enabled: false }, params: { checkId: "url-uppercase" } });
+    expect(patched.status).toBe(200);
+    const created = await call("customs", "POST", site.id, "custom-checks", { body: valid });
+    expect(created.status).toBe(201);
+    expect(await t.db.prisma.siteAudit.count({ where: { reevaluateRequestedAt: { not: null } } })).toBe(0);
+    expect(reevaluateAudit).not.toHaveBeenCalled();
   });
 });

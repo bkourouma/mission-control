@@ -240,30 +240,13 @@ export async function compareAudits(siteId: string, opts: CompareOpts = {}): Pro
   };
 }
 
-/** Bornes du cache des nouveaux problèmes : 50 paires (audit récent, audit de référence), la plus ancienne est évincée. */
-const NEW_COUNTS_CACHE_MAX = 50;
-const newCountsCache = new Map<string, Map<string, number>>();
-let newCountsVersion = 0;
-const pairKey = (toId: string, fromId: string) => `${toId}|${fromId}`;
-
-/** Vide les paires du cache qui contiennent cet audit (appelé à la fin de chaque réévaluation). */
-export function invalidateNewIssueCounts(auditId: string): void {
-  newCountsVersion += 1;
-  for (const key of [...newCountsCache.keys()]) {
-    if (key.split("|").includes(auditId)) newCountsCache.delete(key);
-  }
-}
-
 /**
  * Problèmes nouveaux par contrôle (présents dans `toAuditId`, absents de `fromAuditId`), avec la même sémantique que
  * `compareAudits(...).checks[].newCount` mais en une seule requête groupée. Les contrôles sans problème nouveau sont
- * absents de la carte. Résultat mis en cache par paire (invalidé par invalidateNewIssueCounts) ; la carte renvoyée est une copie.
+ * absents de la carte. Aucun cache : la réévaluation se fait dans le worker (autre processus), le processus web ne pourrait
+ * pas l'invalider ; le calcul est rapide (environ 200 ms à 10 000 pages).
  */
 export async function newIssueCounts(toAuditId: string, fromAuditId: string): Promise<Map<string, number>> {
-  const key = pairKey(toAuditId, fromAuditId);
-  const hit = newCountsCache.get(key);
-  if (hit) return new Map(hit);
-  const version = newCountsVersion;
   const rows = await prisma.$queryRaw<{ checkId: string; n: bigint | number }[]>`
     SELECT i.checkId AS checkId, COUNT(DISTINCT p.url) AS n
     FROM AuditIssue i JOIN AuditPage p ON p.id = i.pageId
@@ -278,16 +261,7 @@ export async function newIssueCounts(toAuditId: string, fromAuditId: string): Pr
     GROUP BY i.checkId`;
   const counts = new Map<string, number>();
   for (const r of rows) counts.set(r.checkId, (counts.get(r.checkId) ?? 0) + Number(r.n));
-  // Une invalidation survenue pendant le calcul rend le résultat suspect : on le renvoie sans le mémoriser.
-  if (version === newCountsVersion) {
-    newCountsCache.set(key, counts);
-    while (newCountsCache.size > NEW_COUNTS_CACHE_MAX) {
-      const oldest = newCountsCache.keys().next().value;
-      if (oldest === undefined) break;
-      newCountsCache.delete(oldest);
-    }
-  }
-  return new Map(counts);
+  return counts;
 }
 
 /**

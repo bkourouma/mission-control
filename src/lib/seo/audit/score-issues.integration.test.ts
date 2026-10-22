@@ -4,10 +4,8 @@ import { openTestDb, resetAuditTables, seedAudit, seedPages, seedSite, type Test
 
 /** Lecture des problèmes pour les écrans, contre une VRAIE base SQLite temporaire. */
 
-/** Drapeaux de l'enveloppe : la réévaluation en cours et le plafond des liens sont simulés. */
-const isRecalculating = vi.hoisted(() => vi.fn<(auditId: string) => boolean>(() => false));
+/** Drapeaux de l'enveloppe : le plafond des liens est simulé ; `recalculating` se lit dans la colonne reevaluateRequestedAt. */
 const loadLinksTruncated = vi.hoisted(() => vi.fn<(auditId: string) => Promise<boolean>>(async () => false));
-vi.mock("./checks-logic-recalc", () => ({ isRecalculating }));
 vi.mock("./checks-logic-data", async (importOriginal) => ({ ...(await importOriginal<typeof import("./checks-logic-data")>()), loadLinksTruncated }));
 
 let t: TestDb;
@@ -24,7 +22,6 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetAuditTables(t);
-  isRecalculating.mockReset().mockReturnValue(false);
   loadLinksTruncated.mockReset().mockResolvedValue(false);
 });
 
@@ -306,14 +303,13 @@ describe("drapeaux recalculating et linksTruncated", () => {
     expect(await si.getAuditIssues(site.id)).toMatchObject(flags);
     expect(await si.getTopIssues(site.id)).toMatchObject(flags);
     expect(await si.getIssueCountsByReport(site.id)).toMatchObject(flags);
-    expect(isRecalculating).not.toHaveBeenCalled();
     expect(loadLinksTruncated).not.toHaveBeenCalled();
   });
 
-  it("reprennent la réévaluation en cours et le plafond des liens de l'audit lu, calculés une fois par appel", async () => {
+  it("reprennent la demande de réévaluation (colonne non nulle) et le plafond des liens de l'audit lu, calculés une fois par appel", async () => {
     const site = await seedSite(t);
     const { last } = await twoAudits(site.id);
-    isRecalculating.mockImplementation((id) => id === last.id);
+    await t.db.prisma.siteAudit.update({ where: { id: last.id }, data: { reevaluateRequestedAt: new Date() } });
     loadLinksTruncated.mockResolvedValue(true);
     for (const read of [() => si.getAuditIssues(site.id), () => si.getTopIssues(site.id), () => si.getIssueCountsByReport(site.id)]) {
       loadLinksTruncated.mockClear();
@@ -322,6 +318,18 @@ describe("drapeaux recalculating et linksTruncated", () => {
       expect(loadLinksTruncated).toHaveBeenCalledTimes(1);
       expect(loadLinksTruncated).toHaveBeenCalledWith(last.id);
     }
+  });
+
+  it("recalculating suit l'audit LU : la demande posée sur un autre audit n'y change rien, et redevient faux une fois la colonne remise à nul", async () => {
+    const site = await seedSite(t);
+    const { prev: first, last } = await twoAudits(site.id);
+    await t.db.prisma.siteAudit.update({ where: { id: first.id }, data: { reevaluateRequestedAt: new Date() } });
+    expect(await si.getAuditIssues(site.id)).toMatchObject({ recalculating: false });
+    expect(await si.getAuditIssues(site.id, { auditId: first.id })).toMatchObject({ recalculating: true });
+    await t.db.prisma.siteAudit.update({ where: { id: last.id }, data: { reevaluateRequestedAt: new Date() } });
+    expect(await si.getTopIssues(site.id)).toMatchObject({ recalculating: true });
+    await t.db.prisma.siteAudit.update({ where: { id: last.id }, data: { reevaluateRequestedAt: null } });
+    expect(await si.getIssueCountsByReport(site.id)).toMatchObject({ recalculating: false });
   });
 
   it("sont faux quand l'audit lu n'est ni recalculé ni plafonné", async () => {

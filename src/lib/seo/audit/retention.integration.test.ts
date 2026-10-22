@@ -55,7 +55,7 @@ describe("applyRetention", () => {
     expect(ret.FAILED_RETENTION_DAYS).toBe(7);
   });
 
-  it("12 audits réussis : les 2 plus anciens sont purgés, les 10 plus récents intacts ; score, compteurs et siteFacts conservés", async () => {
+  it("12 audits réussis : les 2 plus anciens sont purgés, les 7 intermédiaires perdent leurs liens, les 3 derniers sont intacts ; score, compteurs et siteFacts conservés", async () => {
     const siteId = await newSite("douze.test");
     const ids: string[] = [];
     for (let i = 0; i < 12; i++) ids.push(await makeAudit(siteId, "SUCCESS", daysAgo(i + 1))); // ids[0] : le plus récent
@@ -63,15 +63,19 @@ describe("applyRetention", () => {
 
     const r = await ret.applyRetention(siteId, { now: NOW });
     expect(r.purgedAudits).toBe(2);
-    expect(r.deleted).toEqual({ links: 8, issues: 8, pages: 8 });
+    expect(r.deleted).toEqual({ links: 8 + 28, issues: 8, pages: 8 });
     for (const id of ids.slice(10)) {
       expect(await counts(id)).toEqual({ pages: 0, links: 0, issues: 0 });
       const row = await db.prisma.siteAudit.findUniqueOrThrow({ where: { id } });
       expect(row.detailsPurgedAt).toEqual(NOW);
       expect([row.healthScore, row.errorCount, row.warningCount, row.noticeCount, row.pagesCrawled, row.siteFacts]).toEqual([77, 3, 2, 1, 4, '{"scopeDomain":"x"}']);
     }
-    for (const id of ids.slice(0, 10)) {
+    for (const id of ids.slice(0, 3)) {
       expect(await counts(id)).toEqual({ pages: 4, links: 4, issues: 4 });
+      expect(await purged(id)).toBe(false);
+    }
+    for (const id of ids.slice(3, 10)) {
+      expect(await counts(id)).toEqual({ pages: 4, links: 0, issues: 4 });
       expect(await purged(id)).toBe(false);
     }
     // Mesure PageSpeed conservée (le lien vers l'audit aussi : la ligne SiteAudit reste).

@@ -13,6 +13,9 @@
  * - Portée : le verrou « une série par site », la file du client et le compteur « forcer » valent PAR PROCESSUS. Le worker
  *   et le serveur web peuvent donc consommer le quota de l'API en parallèle ; l'unicité en base
  *   (site x URL x appareil x date) évite les doublons de lignes.
+ * - Le site est relu toutes les `SITE_RECHECK_EVERY` mesures : supprimé ou archivé en cours de série, la série s'arrête
+ *   proprement (`stoppedBy: "site"`), les mesures déjà écrites sont conservées. Une erreur de clé étrangère (P2003) à
+ *   l'écriture (site supprimé entre deux relectures) arrête la série de la même façon, avec une seule ligne de journal.
  * - Aucune exception pour une erreur métier ou d'écriture : le message est consigné SANS secret.
  */
 import { SPEED_DEVICES, type SpeedDevice } from "../audit/types-speed";
@@ -27,7 +30,7 @@ export type SpeedSeriesSummary = {
   measured: number; // mesures enregistrées sans erreur
   skipped: number; // déjà mesurées aujourd'hui (ou écrites entre-temps par un autre processus)
   failed: number; // enregistrées avec une erreur, ou non écrites
-  stoppedBy: "quota" | "deadline" | null;
+  stoppedBy: "quota" | "deadline" | "site" | null;
   message: string | null;
 };
 
@@ -41,6 +44,9 @@ export type SpeedSeriesOptions = {
 };
 
 const DEFAULT_DEADLINE_MS = 45 * 60 * 1000;
+/** Le site est relu (existence, non archivé) toutes les N mesures. */
+const SITE_RECHECK_EVERY = 10;
+const SITE_GONE_MESSAGE = "Le site a été supprimé ou archivé pendant la série : les mesures sont interrompues.";
 const ALREADY_RUNNING_MESSAGE = "Une mesure de vitesse est déjà en cours pour ce site.";
 /** Au plus 10 mesures (couples page x appareil) forcées par jour et par site. */
 export const MAX_FORCED_PER_DAY = 10;
@@ -68,6 +74,7 @@ function logError(context: string, err: unknown): void {
 }
 
 const isUniqueViolation = (err: unknown) => (err as { code?: string } | null)?.code === "P2002";
+const isForeignKeyViolation = (err: unknown) => (err as { code?: string } | null)?.code === "P2003";
 
 const todayUtc = (now: Date) => now.toISOString().slice(0, 10);
 
@@ -129,6 +136,12 @@ export async function runSpeedSeries(siteId: string, opts: SpeedSeriesOptions = 
       }
     };
 
+    let attempts = 0; // appels PageSpeed lancés
+    const stopSiteGone = () => {
+      summary.stoppedBy = "site";
+      summary.message = SITE_GONE_MESSAGE;
+    };
+
     outer: for (const url of urls) {
       for (const device of SPEED_DEVICES as readonly SpeedDevice[]) {
         if (!opts.force && good.has(`${device}|${url}`)) {
@@ -140,6 +153,14 @@ export async function runSpeedSeries(siteId: string, opts: SpeedSeriesOptions = 
           summary.message = "Le délai maximal de la série de mesures est dépassé : la série reprendra plus tard.";
           break outer;
         }
+        if (attempts > 0 && attempts % SITE_RECHECK_EVERY === 0) {
+          const current = await prisma.site.findUnique({ where: { id: siteId }, select: { archivedAt: true } });
+          if (!current || current.archivedAt) {
+            stopSiteGone();
+            break outer;
+          }
+        }
+        attempts++;
         let fields: MeasureRowFields;
         try {
           const result = await client.run(url, device);
@@ -169,6 +190,11 @@ export async function runSpeedSeries(siteId: string, opts: SpeedSeriesOptions = 
         } catch (err) {
           if (isUniqueViolation(err)) {
             summary.skipped++; // écrite entre-temps par un autre processus (worker / web)
+          } else if (isForeignKeyViolation(err)) {
+            // Site supprimé pendant la série : une seule ligne de journal, arrêt sans exception.
+            logError("site supprimé pendant la série, arrêt", err);
+            stopSiteGone();
+            break outer;
           } else {
             logError(`écriture impossible (${device})`, err);
             summary.failed++;

@@ -80,6 +80,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  await job?.waitForSpeedSeries();
   await db?.prisma.$disconnect();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -88,7 +89,8 @@ beforeEach(async () => {
   await db.prisma.siteAudit.deleteMany({});
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await job.waitForSpeedSeries();
   vi.restoreAllMocks();
 });
 
@@ -109,7 +111,8 @@ describe("runAudit : succès", () => {
       },
     });
     expect(await job.runAudit(a.id, deps)).toBe("SUCCESS");
-    expect(calls).toEqual(["crawl", "finalize(faits=true,pages=10/12)", "speed", "retention"]);
+    await job.waitForSpeedSeries(); // la série PageSpeed part détachée, après la rétention
+    expect(calls).toEqual(["crawl", "finalize(faits=true,pages=10/12)", "retention", "speed"]);
     const r = await reload(a.id);
     expect(r).toMatchObject({ status: "SUCCESS", pagesDiscovered: 12, pagesCrawled: 10, error: null });
     expect(r.finishedAt).not.toBeNull();
@@ -144,6 +147,7 @@ describe("runAudit : succès", () => {
       },
     });
     expect(await job.runAudit(a.id, deps)).toBe("SUCCESS");
+    await job.waitForSpeedSeries();
     expect(calls).toContain("retention");
     expect((await reload(a.id)).status).toBe("SUCCESS");
     expect(err).toHaveBeenCalled();
@@ -331,6 +335,56 @@ describe("runAudit : échecs et annulation", () => {
     expect(passedPath).toBe("/usr/bin/chromium-test");
   });
 
+  it("ferme le renderer une seule fois, AVANT finalizeAudit", async () => {
+    const a = await makeRunning(await makeSite({ renderJs: true }));
+    const order: string[] = [];
+    const renderer: PageRenderer = {
+      render: async () => {
+        throw new Error("inutilisé");
+      },
+      close: async () => {
+        order.push("close");
+      },
+    };
+    const deps = makeDeps([], {
+      createRenderer: () => renderer,
+      finalizeAudit: async (id) => {
+        order.push("finalize");
+        await db.prisma.siteAudit.updateMany({ where: { id, status: "RUNNING" }, data: { status: "SUCCESS", finishedAt: new Date() } });
+      },
+      applyRetention: async () => {
+        order.push("retention");
+      },
+    });
+    expect(await job.runAudit(a.id, deps)).toBe("SUCCESS");
+    expect(order).toEqual(["close", "finalize", "retention"]);
+  });
+
+  it("ferme le renderer avant le test d'annulation (audit annulé pendant l'exploration)", async () => {
+    const a = await makeRunning(await makeSite({ renderJs: true }));
+    let closed = 0;
+    const renderer: PageRenderer = { render: async () => { throw new Error("inutilisé"); }, close: async () => { closed++; } };
+    const deps = makeDeps([], {
+      createRenderer: () => renderer,
+      runCrawl: async () => {
+        await db.prisma.siteAudit.update({ where: { id: a.id }, data: { status: "CANCELED", finishedAt: new Date() } });
+        return result({ outcome: "canceled" });
+      },
+    });
+    expect(await job.runAudit(a.id, deps)).toBe("CANCELED");
+    expect(closed).toBe(1);
+  });
+
+  it("une fermeture du renderer qui lève ne casse pas l'audit et n'est pas retentée", async () => {
+    const a = await makeRunning(await makeSite({ renderJs: true }));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    let closed = 0;
+    const renderer: PageRenderer = { render: async () => { throw new Error("inutilisé"); }, close: async () => { closed++; throw new Error("déjà fermé"); } };
+    expect(await job.runAudit(a.id, makeDeps([], { createRenderer: () => renderer }))).toBe("SUCCESS");
+    expect(closed).toBe(1);
+    expect(err).toHaveBeenCalled();
+  });
+
   it("pas de renderer sans rendu JavaScript", async () => {
     const a = await makeRunning(await makeSite());
     const deps = makeDeps([], {
@@ -343,6 +397,100 @@ describe("runAudit : échecs et annulation", () => {
       },
     });
     expect(await job.runAudit(a.id, deps)).toBe("SUCCESS");
+  });
+});
+
+describe("runAudit : série PageSpeed hors file", () => {
+  /** Promesse à résoudre à la main. */
+  const gate = () => {
+    let open!: () => void;
+    const promise = new Promise<void>((r) => (open = r));
+    return { promise, open };
+  };
+  const waitUntil = async (cond: () => boolean) => {
+    for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(cond()).toBe(true);
+  };
+
+  it("l'audit suivant démarre et se termine alors que la série précédente est encore en cours", async () => {
+    const a1 = await makeRunning(await makeSite());
+    const a2 = await makeRunning(await makeSite());
+    const g = gate();
+    const events: string[] = [];
+    const deps = makeDeps([], {
+      runSpeedMeasures: async (_siteId, opts) => {
+        events.push(`debut:${opts?.auditId}`);
+        await g.promise;
+        events.push(`fin:${opts?.auditId}`);
+      },
+    });
+    expect(await job.runAudit(a1.id, deps)).toBe("SUCCESS"); // rend la main sans attendre la série
+    await waitUntil(() => events.includes(`debut:${a1.id}`));
+    expect(await job.runAudit(a2.id, deps)).toBe("SUCCESS"); // l'audit suivant passe pendant que la série 1 tourne
+    expect(events).toEqual([`debut:${a1.id}`]);
+    g.open();
+    await job.waitForSpeedSeries();
+    expect(events).toEqual([`debut:${a1.id}`, `fin:${a1.id}`, `debut:${a2.id}`, `fin:${a2.id}`]);
+  });
+
+  it("deux séries ne tournent jamais en même temps", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await makeRunning(await makeSite())).id);
+    let active = 0;
+    let maxActive = 0;
+    let done = 0;
+    const deps = makeDeps([], {
+      runSpeedMeasures: async () => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 30));
+        active--;
+        done++;
+      },
+    });
+    for (const id of ids) expect(await job.runAudit(id, deps)).toBe("SUCCESS");
+    await job.waitForSpeedSeries();
+    expect(done).toBe(3);
+    expect(maxActive).toBe(1);
+  });
+
+  it("une série qui lève n'interrompt pas la suivante ni le statut SUCCESS, et le journal est sans fuite", async () => {
+    const a1 = await makeRunning(await makeSite());
+    const a2 = await makeRunning(await makeSite());
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const started: string[] = [];
+    const deps = makeDeps([], {
+      runSpeedMeasures: async (_s, opts) => {
+        started.push(opts?.auditId ?? "");
+        if (opts?.auditId === a1.id) throw new Error(`échec https://exemple.test/secret?key=${PASS}`);
+      },
+    });
+    await job.runAudit(a1.id, deps);
+    await job.runAudit(a2.id, deps);
+    await job.waitForSpeedSeries();
+    expect(started).toEqual([a1.id, a2.id]);
+    expect((await reload(a1.id)).status).toBe("SUCCESS");
+    expect(JSON.stringify(err.mock.calls)).not.toContain("https://exemple.test");
+  });
+
+  it("dropPendingSpeedSeries abandonne les séries pas encore commencées (arrêt du worker)", async () => {
+    const a1 = await makeRunning(await makeSite());
+    const a2 = await makeRunning(await makeSite());
+    const g = gate();
+    const started: string[] = [];
+    const deps = makeDeps([], {
+      runSpeedMeasures: async (_s, opts) => {
+        started.push(opts?.auditId ?? "");
+        await g.promise;
+      },
+    });
+    await job.runAudit(a1.id, deps);
+    await waitUntil(() => started.length === 1);
+    await job.runAudit(a2.id, deps);
+    expect(job.dropPendingSpeedSeries()).toBe(1);
+    g.open();
+    await job.waitForSpeedSeries();
+    expect(started).toEqual([a1.id]);
   });
 });
 

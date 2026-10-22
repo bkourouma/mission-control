@@ -6,18 +6,36 @@ describe("navItems", () => {
     expect(navItems(null).map((i) => i.id)).toEqual(["projets", "dossiers", "nouveau"]);
   });
 
-  it("dans un site : pages du site (Mots-clés, Rédaction, Paramètres en dernier), puis « Rapports » en « Bientôt » sans lien", () => {
+  it("dans un site : ordre complet, Paramètres en dernier, plus aucune entrée « Bientôt »", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
       "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit",
-      "mots-cles", "redaction", "parametres", "rapports",
+      "mots-cles", "redaction", "alertes", "actions", "rapports", "parametres",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
-    const soon = items.filter((i) => i.section === "soon");
-    expect(soon.map((i) => i.id)).toEqual(["rapports"]);
-    expect(soon.every((i) => i.disabled && i.href === null)).toBe(true);
+    expect(items.filter((i) => i.section === "soon")).toEqual([]);
+    expect(items.every((i) => !i.disabled && i.href !== null)).toBe(true);
     const site = items.filter((i) => i.section === "site");
     expect(site[site.length - 1].id).toBe("parametres");
+  });
+
+  it("Alertes, Actions, Rapports : entrées de site actives, entre Rédaction et Paramètres", () => {
+    const items = navItems("abc");
+    const ids = items.map((i) => i.id);
+    expect(ids.indexOf("alertes")).toBe(ids.indexOf("redaction") + 1);
+    expect(ids.indexOf("actions")).toBe(ids.indexOf("alertes") + 1);
+    expect(ids.indexOf("rapports")).toBe(ids.indexOf("actions") + 1);
+    expect(ids.indexOf("parametres")).toBe(ids.indexOf("rapports") + 1);
+    expect(items.find((i) => i.id === "alertes")).toMatchObject({ href: "/seo/abc/alertes", section: "site", disabled: false, label: "Alertes" });
+    expect(items.find((i) => i.id === "actions")).toMatchObject({ href: "/seo/abc/actions", section: "site", disabled: false, label: "Actions" });
+    expect(items.find((i) => i.id === "rapports")).toMatchObject({ href: "/seo/abc/rapports", section: "site", disabled: false, label: "Rapports" });
+  });
+
+  it("Alertes, Actions, Rapports : identifiant encodé, absentes hors site", () => {
+    for (const id of ["alertes", "actions", "rapports"]) {
+      expect(navItems("a b").find((i) => i.id === id)?.href).toBe(`/seo/a%20b/${id}`);
+      expect(navItems(null).some((i) => i.id === id)).toBe(false);
+    }
   });
 
   it("Mots-clés et Rédaction : entrées de site actives, juste après Audit", () => {
@@ -91,6 +109,15 @@ describe("activeItemId", () => {
     expect(activeItemId(items, "/seo/abc/redactions")).toBe("vue-ensemble");
     expect(activeItemId(items, "/seo/abc/mots-cles-autres")).toBe("vue-ensemble");
   });
+  it("Alertes, Actions, Rapports : actifs pour la section et ses sous-chemins", () => {
+    for (const id of ["alertes", "actions", "rapports"]) {
+      for (const path of [`/seo/abc/${id}`, `/seo/abc/${id}/`, `/seo/abc/${id}/sous-page`]) expect(activeItemId(items, path)).toBe(id);
+    }
+    expect(activeItemId(items, "/seo/abc/rapports/rep1")).toBe("rapports");
+  });
+  it("un segment qui commence comme « alertes », « actions » ou « rapports » n'active pas l'entrée", () => {
+    for (const path of ["/seo/abc/alertes-x", "/seo/abc/actions-x", "/seo/abc/rapports-x"]) expect(activeItemId(items, path)).toBe("vue-ensemble");
+  });
   it("Projets n'est jamais actif dans un site", () => {
     expect(activeItemId(items, "/seo/abc")).not.toBe("projets");
   });
@@ -133,6 +160,17 @@ describe("switchSitePath", () => {
   it("depuis un document de rédaction, retombe sur la liste du nouveau site", () => {
     expect(switchSitePath("/seo/abc/redaction/doc1", "xyz")).toBe("/seo/xyz/redaction");
     expect(switchSitePath("/seo/abc/redaction/doc1/", "a b")).toBe("/seo/a%20b/redaction");
+  });
+  it("conserve les chemins d'Alertes, d'Actions et de Rapports", () => {
+    expect(switchSitePath("/seo/abc/alertes", "xyz")).toBe("/seo/xyz/alertes");
+    expect(switchSitePath("/seo/abc/alertes/sous", "xyz")).toBe("/seo/xyz/alertes/sous");
+    expect(switchSitePath("/seo/abc/actions", "xyz")).toBe("/seo/xyz/actions");
+    expect(switchSitePath("/seo/abc/actions/sous", "xyz")).toBe("/seo/xyz/actions/sous");
+    expect(switchSitePath("/seo/abc/rapports", "xyz")).toBe("/seo/xyz/rapports");
+  });
+  it("depuis un rapport précis, retombe sur la liste des rapports du nouveau site", () => {
+    expect(switchSitePath("/seo/abc/rapports/rep1", "xyz")).toBe("/seo/xyz/rapports");
+    expect(switchSitePath("/seo/abc/rapports/rep1/", "a b")).toBe("/seo/a%20b/rapports");
   });
   it("encode l'identifiant", () => {
     expect(switchSitePath("/seo/abc/agent", "a b")).toBe("/seo/a%20b/agent");

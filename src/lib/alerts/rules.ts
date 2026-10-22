@@ -17,6 +17,7 @@ export type AlertKind =
   | "card-due-soon"
   | "youtube"
   | "youtube-weekly"
+  | "seo"
   | "digest";
 
 export interface PendingAlert {
@@ -241,6 +242,7 @@ const SECTIONS: { title: string; kinds: readonly AlertKind[] }[] = [
   { title: "🚨 Urgent", kinds: ["email", "card-blocked", "card-overdue", "task-error", "vps-offline"] },
   { title: "💻 Code", kinds: ["repo-ci", "project-stale"] },
   { title: "📺 YouTube", kinds: ["youtube"] },
+  { title: "🔎 SEO", kinds: ["seo"] },
   { title: "📅 À venir", kinds: ["card-due-soon"] },
 ];
 

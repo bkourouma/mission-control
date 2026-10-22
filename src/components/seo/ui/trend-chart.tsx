@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { TrendSeries } from "@/lib/seo/types";
 import { cn } from "@/lib/utils";
-import { allIntegers, alignPrevious, areaPath, linePath, nearestIndex, niceScale, seriesExtent, tickCountForWidth, tickIndices, type XY } from "./chart-math";
+import { allIntegers, alignPrevious, areaPath, linePath, nearestIndex, niceScale, placeMarkers, seriesExtent, tickCountForWidth, tickIndices, type ChartMarker, type XY } from "./chart-math";
 import { relativeChange } from "./delta";
 import { DeltaBadge } from "./delta-badge";
 import { DASH, formatCount, formatLongDate, formatShortDate } from "./format";
@@ -34,6 +34,7 @@ export function TrendChart({
   invertY = false,
   emptyLabel = "Aucune donnée sur cette période.",
   dimmed,
+  markers,
   className,
 }: {
   series: TrendSeries[];
@@ -43,6 +44,8 @@ export function TrendChart({
   invertY?: boolean;
   emptyLabel?: string;
   dimmed?: boolean;
+  /** Repères de réalisation (traits verticaux discrets) ; ceux hors de la fenêtre affichée sont ignorés. */
+  markers?: ChartMarker[];
   className?: string;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -89,6 +92,8 @@ export function TrendChart({
     return { dates, prepared };
   }, [series]);
 
+  const placed = useMemo(() => placeMarkers(dates, markers ?? []), [dates, markers]);
+  const placedByIndex = useMemo(() => new Map(placed.map((p) => [p.index, p.labels] as const)), [placed]);
   const n = dates.length;
   const hover = hoverRaw !== null && hoverRaw < n ? hoverRaw : null;
   const visible = prepared.filter((s) => !hidden.has(s.id));
@@ -200,6 +205,20 @@ export function TrendChart({
             </text>
           ))}
 
+          {!noData && placed.length > 0 && (
+            <g aria-hidden pointerEvents="none">
+              {placed.map((p) => (
+                <g key={p.index}>
+                  <line x1={xAt(p.index)} x2={xAt(p.index)} y1={M.top} y2={baseY} stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={1} strokeDasharray="2 3" />
+                  <path
+                    d={`M${xAt(p.index).toFixed(1)} ${baseY - 4} L${(xAt(p.index) + 4).toFixed(1)} ${baseY} L${xAt(p.index).toFixed(1)} ${baseY + 4} L${(xAt(p.index) - 4).toFixed(1)} ${baseY} Z`}
+                    fill="var(--muted-foreground)"
+                    fillOpacity={0.7}
+                  />
+                </g>
+              ))}
+            </g>
+          )}
           {!noData && withPrevious &&
             visible.map(
               (s) =>
@@ -255,6 +274,19 @@ export function TrendChart({
                 );
               })}
             </ul>
+            {(placedByIndex.get(hover)?.length ?? 0) > 0 && (
+              <div className="mt-2 border-t border-border pt-1.5">
+                <p className="mb-1 text-[11px] uppercase tracking-wide text-muted-foreground">Réalisé</p>
+                <ul className="space-y-1">
+                  {(placedByIndex.get(hover) ?? []).map((label, k) => (
+                    <li key={k} className="flex items-center gap-2" title={label}>
+                      <span className="size-1.5 shrink-0 rotate-45 bg-muted-foreground" aria-hidden />
+                      <span className="min-w-0 flex-1 truncate text-foreground">{label}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 
@@ -282,6 +314,7 @@ export function TrendChart({
                         {s.label} (période précédente)
                       </th>
                     ))}
+                {placed.length > 0 && <th scope="col">Réalisations</th>}
               </tr>
             </thead>
             <tbody>
@@ -297,6 +330,7 @@ export function TrendChart({
                       .map((s) => (
                         <td key={`${s.id}-p`}>{s.previous?.[i] == null ? DASH : formatValue(s.previous[i] as number)}</td>
                       ))}
+                  {placed.length > 0 && <td>{placedByIndex.get(i)?.join(" ; ") ?? DASH}</td>}
                 </tr>
               ))}
             </tbody>

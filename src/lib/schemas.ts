@@ -254,6 +254,7 @@ export const alertSettingsPatchSchema = z
     alertDueSoon: z.boolean(),
     morningDigest: z.boolean(),
     alertYoutube: z.boolean(),
+    alertSeo: z.boolean(),
     youtubeWeekly: z.boolean(),
     digestTime: hhmm,
     quietEnabled: z.boolean(),

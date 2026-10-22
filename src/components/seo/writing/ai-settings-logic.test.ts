@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AI_USAGES } from "@/lib/seo/ai/types";
 import {
   callCountLabel,
   capSavedMessage,
@@ -14,6 +15,15 @@ import {
   usageLines,
 } from "./ai-settings-logic";
 
+describe("AI_USAGES", () => {
+  it("place report juste avant other et lui donne un libellé propre", () => {
+    const i = AI_USAGES.indexOf("report");
+    expect(i).toBeGreaterThan(-1);
+    expect(AI_USAGES[i + 1]).toBe("other");
+    for (const u of AI_USAGES) expect(usageLabel(u) === "Autre").toBe(u === "other");
+  });
+});
+
 describe("usageLabel", () => {
   it("traduit les usages connus", () => {
     expect(usageLabel("brief")).toBe("Brief");
@@ -22,6 +32,7 @@ describe("usageLabel", () => {
     expect(usageLabel("command")).toBe("Commandes");
     expect(usageLabel("titles")).toBe("Titres et descriptions");
     expect(usageLabel("optimize")).toBe("Optimisation de page");
+    expect(usageLabel("report")).toBe("Résumé de rapport");
     expect(usageLabel("other")).toBe("Autre");
   });
   it("renvoie « Autre » pour un usage inconnu", () => {
@@ -90,6 +101,9 @@ describe("usageLines", () => {
       ["Brief", 1],
       ["Autre", 0.75],
     ]);
+  });
+  it("reconnaît l'usage « report » (résumé de rapport)", () => {
+    expect(usageLines({ report: 2, mystere: 1 }).map((l) => [l.label, l.costUsd])).toEqual([["Résumé de rapport", 2], ["Autre", 1]]);
   });
   it("renvoie une liste vide sans dépense", () => {
     expect(usageLines({})).toEqual([]);

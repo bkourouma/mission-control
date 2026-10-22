@@ -10,6 +10,9 @@ import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
 import { createPrismaSpendLedger, tryCreateDataForSeoClient } from "@/lib/dataforseo";
 import { runReevaluationTick } from "@/lib/seo/audit/checks-logic-recalc-tick";
 import { interruptRunningAudit, runAuditQueue, scheduleAudits } from "@/lib/seo/audit/job-tick";
+import { seoPageProbeTick as probeSeoPages } from "@/lib/seo/alerts/probe-tick";
+import { seoAlertsTick as evaluateSeoAlerts } from "@/lib/seo/alerts/tick";
+import { seoReportsTick as produceSeoReports } from "@/lib/seo/reports/tick";
 import { runGa4Imports } from "@/lib/seo/ga4-import";
 import { runGscImports } from "@/lib/seo/gsc-import";
 import { refreshKeywordMetrics } from "@/lib/seo/keyword-metrics";
@@ -361,6 +364,53 @@ async function auditReevaluateTick() {
   }
 }
 
+// ── 2 septies. Module SEO : alertes, sonde des pages et rapports ──
+
+let seoAlertsBusy = false;
+/** Alertes SEO (toutes les 5 minutes) : évaluation des règles, enregistrement et résolution des alertes. */
+async function seoAlertsTick() {
+  if (seoAlertsBusy) return;
+  seoAlertsBusy = true;
+  try {
+    const n = await evaluateSeoAlerts();
+    if (n > 0) log(`🔎 ${n} alerte(s) SEO traitée(s)`);
+  } catch (err) {
+    log(`✗ alertes SEO : ${(err as Error).message}`);
+  } finally {
+    seoAlertsBusy = false;
+  }
+}
+
+let seoProbeBusy = false;
+/** Sonde des pages (toutes les 30 minutes) : accueil et pages cibles de chaque site. */
+async function seoPageProbeTick() {
+  if (seoProbeBusy) return;
+  seoProbeBusy = true;
+  try {
+    const n = await probeSeoPages();
+    if (n > 0) log(`🔎 ${n} page(s) SEO contrôlée(s)`);
+  } catch (err) {
+    log(`✗ sonde des pages SEO : ${(err as Error).message}`);
+  } finally {
+    seoProbeBusy = false;
+  }
+}
+
+let seoReportsBusy = false;
+/** Rapports SEO (toutes les 5 minutes) : production des rapports échus, puis envoi. */
+async function seoReportsTick() {
+  if (seoReportsBusy) return;
+  seoReportsBusy = true;
+  try {
+    const n = await produceSeoReports();
+    if (n > 0) log(`📑 ${n} rapport(s) SEO traité(s)`);
+  } catch (err) {
+    log(`✗ rapports SEO : ${(err as Error).message}`);
+  } finally {
+    seoReportsBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -376,6 +426,9 @@ async function main() {
   void seoTick();
   void auditScheduleTick().then(() => auditRunTick());
   void auditReevaluateTick();
+  void seoAlertsTick();
+  void seoPageProbeTick();
+  void seoReportsTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -390,6 +443,9 @@ async function main() {
     setInterval(() => void auditScheduleTick(), 5 * 60_000), // audits SEO : planification (mise en file des audits dus), toutes les 5 minutes
     setInterval(() => void auditRunTick(), 30_000), // audits SEO : exécution de la file (un audit à la fois), prise en charge sous 30 s
     setInterval(() => void auditReevaluateTick(), 15_000), // audits SEO : réévaluation des contrôles demandée par les routes, prise en charge sous 15 s
+    setInterval(() => void seoAlertsTick(), 5 * 60_000), // alertes SEO : évaluation des règles, toutes les 5 minutes
+    setInterval(() => void seoPageProbeTick(), 30 * 60_000), // sonde des pages SEO : accueil et pages cibles, toutes les 30 minutes
+    setInterval(() => void seoReportsTick(), 5 * 60_000), // rapports SEO : production et envoi des rapports échus, toutes les 5 minutes
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

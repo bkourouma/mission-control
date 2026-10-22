@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DeltaBadge } from "./delta-badge";
 import { KpiCard } from "./kpi-card";
 import { Sparkline } from "./sparkline";
+import { TrendChart } from "./trend-chart";
 
 const norm = (s: string) => s.replace(/[\u00a0\u202f]/g, " ");
 
@@ -50,5 +51,28 @@ describe("Sparkline", () => {
     const html = renderToStaticMarkup(createElement(Sparkline, { values: [1, 2, 3] }));
     expect(html).toContain("var(--seo-chart-1)");
     expect(html).toContain("--seo-chart-1:oklch");
+  });
+});
+
+describe("TrendChart : repères de réalisation", () => {
+  const series = [{ id: "c", label: "Clics", points: ["2026-03-01", "2026-03-02", "2026-03-03"].map((date, i) => ({ date, value: i + 1 })) }];
+  const render = (markers?: Array<{ date: string; label: string }>) => renderToStaticMarkup(createElement(TrendChart, { series, markers }));
+  const strokes = (html: string) => (html.match(/stroke-dasharray="2 3"/g) ?? []).length;
+  it("sans repère : aucune colonne ni trait", () => {
+    for (const html of [render(), render([])]) {
+      expect(html).not.toContain("Réalisations");
+      expect(strokes(html)).toBe(0);
+    }
+  });
+  it("avec repères dans la fenêtre : colonne, libellés échappés, un trait par point", () => {
+    const html = render([{ date: "2026-03-02", label: "Page <b>A</b>" }, { date: "2026-03-02", label: "Page B" }, { date: "2026-03-03", label: "C" }]);
+    expect(html).toContain('<th scope="col">Réalisations</th>');
+    expect(html).toContain("Page &lt;b&gt;A&lt;/b&gt; ; Page B");
+    expect(strokes(html)).toBe(2);
+  });
+  it("repère hors fenêtre : rien n'est ajouté", () => {
+    const html = render([{ date: "2026-04-01", label: "Loin" }]);
+    expect(html).not.toContain("Réalisations");
+    expect(strokes(html)).toBe(0);
   });
 });

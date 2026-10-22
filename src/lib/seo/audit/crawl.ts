@@ -1,5 +1,5 @@
 /**
- * Robot d'exploration de l'audit technique (lot 1 « seo-audit ») : orchestre la collecte des faits du site (robots.txt, sitemaps,
+ * Robot d'exploration de l'audit technique : orchestre la collecte des faits du site (robots.txt, sitemaps,
  * HTTPS), l'exploration page par page (maillage, sitemap, liste d'adresses), l'extraction, le poids des ressources, la sonde des
  * liens externes et l'écriture par lots dans le magasin.
  *

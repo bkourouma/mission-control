@@ -10,9 +10,9 @@ import { startPoller } from "./runs-logic";
 
 /**
  * Bandeau « Recalcul en cours » : rend null si aucun recalcul n'est en cours. Sinon interroge le serveur toutes les 5 s
- * jusqu'au retour à faux, puis recharge les données de la page. Arrêt de sécurité après 3 minutes.
+ * jusqu'au retour à faux (sur l'audit `auditId`, sinon le dernier audit lisible), puis recharge les données de la page. Arrêt de sécurité après 3 minutes.
  */
-export function RecalcWatcher({ siteId, recalculating }: { siteId: string; recalculating: boolean }) {
+export function RecalcWatcher({ siteId, auditId, recalculating }: { siteId: string; auditId?: string; recalculating: boolean }) {
   const router = useRouter();
   const [timedOut, setTimedOut] = useState(false);
 
@@ -23,7 +23,7 @@ export function RecalcWatcher({ siteId, recalculating }: { siteId: string; recal
       intervalMs: RECALC_POLL_MS,
       maxMs: RECALC_MAX_MS,
       step: async () => {
-        const encore = await fetchRecalculating(siteId);
+        const encore = await fetchRecalculating(siteId, auditId);
         if (!actif) return "stop";
         if (recalcDecision(encore) === "stop") {
           toast.success(RECALC_DONE_TOAST);
@@ -40,7 +40,7 @@ export function RecalcWatcher({ siteId, recalculating }: { siteId: string; recal
       actif = false;
       arreter();
     };
-  }, [siteId, recalculating, router]);
+  }, [siteId, auditId, recalculating, router]);
 
   if (!recalculating) return null;
   const Icone = timedOut ? TriangleAlert : Loader2;

@@ -1,5 +1,5 @@
 /**
- * Registre des contrôles et évaluation d'une page ou d'un site (lot 2).
+ * Registre des contrôles et évaluation d'une page ou d'un site.
  *
  * Fusionne les registres de logique (pages A, B, C et site), applique les surcharges par site (SiteCheckOverride) et
  * transforme les résultats des fonctions de contrôle en problèmes prêts à être écrits (IssueDraft).

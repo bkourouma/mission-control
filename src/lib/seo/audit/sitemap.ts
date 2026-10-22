@@ -1,5 +1,5 @@
 /**
- * Lecture des sitemaps (lot 1 « seo-audit ») : analyse XML en flux (htmlparser2), fichier texte, index récursifs, gzip.
+ * Lecture des sitemaps : analyse XML en flux (htmlparser2), fichier texte, index récursifs, gzip.
  * Passe par le GuardedFetcher ; les erreurs de récupération sont consignées dans le résultat, jamais levées.
  */
 import { gunzipSync, constants as zlibConstants } from "node:zlib";

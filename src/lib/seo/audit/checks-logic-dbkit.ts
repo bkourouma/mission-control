@@ -1,5 +1,5 @@
 /**
- * Aides de test à base SQLite temporaire pour le lot 2 (jamais importé hors des fichiers de test).
+ * Aides de test à base SQLite temporaire pour le moteur de contrôles (jamais importé hors des fichiers de test).
  * Même méthode que checks-run.integration.test.ts : migrations réelles dans un dossier temporaire.
  */
 import { execFileSync } from "node:child_process";

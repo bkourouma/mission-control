@@ -1,5 +1,5 @@
 /**
- * Totaux d'un audit après l'écriture des problèmes (chantier « seo-audit », lot 2).
+ * Totaux d'un audit après l'écriture des problèmes.
  *
  * Règles :
  * - Une page bloquée par robots.txt n'est pas une page explorée : absente du dénominateur ET du numérateur.

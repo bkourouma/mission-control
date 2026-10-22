@@ -1,5 +1,5 @@
 /**
- * Inspection du certificat HTTPS d'un site (lot 1 « seo-audit »). On ouvre une connexion TLS vers `<hôte>:443` pour LIRE le
+ * Inspection du certificat HTTPS d'un site. On ouvre une connexion TLS vers `<hôte>:443` pour LIRE le
  * certificat, même invalide (`rejectUnauthorized: false`) : aucune donnée n'est envoyée. La résolution DNS refuse les adresses
  * non publiques. Aucune erreur n'est levée : le résultat porte un champ `error` en français.
  */

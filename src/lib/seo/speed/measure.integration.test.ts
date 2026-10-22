@@ -448,3 +448,68 @@ describe("runSpeedSeries : site supprimé ou archivé en cours de série", () =>
     expect(measure.isSpeedSeriesRunning(siteId)).toBe(false);
   });
 });
+
+describe("requestSpeedMeasure : réévaluation du dernier audit", () => {
+  const summary = (measured: number) => ({ planned: 2, measured, skipped: 0, failed: 2 - measured, stoppedBy: null, message: null });
+  const audit = (extra: Record<string, unknown> = {}, site = siteId) =>
+    db.prisma.siteAudit.create({ data: { siteId: site, trigger: "MANUAL", status: "SUCCESS", startedAt: new Date("2026-10-10T00:00:00Z"), finishedAt: new Date("2026-10-10T00:05:00Z"), ...extra } });
+  const requested = async (id: string) => (await db.prisma.siteAudit.findUniqueOrThrow({ where: { id } })).reevaluateRequestedAt;
+  /** Attend la fin de la chaîne de fond (la série simulée et la demande). */
+  const settle = () => new Promise((r) => setTimeout(r, 150));
+
+  it("série réussie : seul le dernier audit SUCCESS non purgé du site est marqué", async () => {
+    const other = (await db.prisma.site.create({ data: { name: "Autre", domain: "autre.test", scopeValue: "autre.test" } })).id;
+    const old = await audit({ startedAt: new Date("2026-10-01T00:00:00Z") });
+    const latest = await audit({ startedAt: new Date("2026-10-15T00:00:00Z") });
+    const purged = await audit({ startedAt: new Date("2026-10-18T00:00:00Z"), detailsPurgedAt: NOW });
+    const failed = await audit({ startedAt: new Date("2026-10-19T00:00:00Z"), status: "FAILED" });
+    const foreign = await audit({ startedAt: new Date("2026-10-20T00:00:00Z") }, other);
+    const runSeries = vi.fn(async () => summary(1));
+    expect(await measure.requestSpeedMeasure(siteId, {}, { runSeries, now })).toMatchObject({ status: "started" });
+    await settle();
+    expect(await requested(latest.id)).toEqual(NOW);
+    for (const a of [old, purged, failed, foreign]) expect(await requested(a.id)).toBeNull();
+  });
+
+  it("série sans mesure réussie (tout en erreur, quota) : colonne restée nulle", async () => {
+    const a = await audit();
+    await measure.requestSpeedMeasure(siteId, {}, { runSeries: vi.fn(async () => summary(0)), now });
+    await settle();
+    expect(await requested(a.id)).toBeNull();
+    await measure.requestSpeedMeasure(siteId, { force: true }, { runSeries: vi.fn(async () => ({ ...summary(0), stoppedBy: "quota" as const })), now });
+    await settle();
+    expect(await requested(a.id)).toBeNull();
+  });
+
+  it("aucun audit lisible : pas d'exception, rien de journalisé", async () => {
+    await audit({ detailsPurgedAt: NOW });
+    expect(await measure.requestSpeedMeasure(siteId, {}, { runSeries: vi.fn(async () => summary(2)), now })).toMatchObject({ status: "started" });
+    await settle();
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(await db.prisma.siteAudit.count({ where: { siteId, reevaluateRequestedAt: { not: null } } })).toBe(0);
+  });
+
+  it("la réponse « started » n'attend ni la série ni la demande", async () => {
+    const a = await audit();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const runSeries = vi.fn(async () => {
+      await gate;
+      return summary(1);
+    });
+    expect(await measure.requestSpeedMeasure(siteId, {}, { runSeries, now })).toMatchObject({ status: "started" });
+    expect(await requested(a.id)).toBeNull();
+    release();
+    await settle();
+    expect(await requested(a.id)).toEqual(NOW);
+  });
+
+  it("une erreur de base pendant la demande est avalée : ni exception ni journal d'erreur", async () => {
+    await audit();
+    vi.spyOn(db.prisma.siteAudit, "findFirst").mockRejectedValue(new Error("base indisponible"));
+    expect(await measure.requestSpeedMeasure(siteId, {}, { runSeries: vi.fn(async () => summary(1)), now })).toMatchObject({ status: "started" });
+    await settle();
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(measure.isSpeedSeriesRunning(siteId)).toBe(false);
+  });
+});

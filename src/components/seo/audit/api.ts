@@ -1,7 +1,7 @@
 /**
  * Appels réseau de l'écran Audit : réglages et audits (lancer, lister, lire, annuler).
  *
- * Forme réelle des routes du lot 1 : GET et PATCH `/api/seo/${siteId}/audit/settings` répondent `{ settings }` ; le DTO nu
+ * Forme réelle des routes de réglages et d'audits : GET et PATCH `/api/seo/${siteId}/audit/settings` répondent `{ settings }` ; le DTO nu
  * est encore toléré par prudence. Le PATCH reçoit une mise à jour partielle (auditSettingsUpdateSchema) ; les identifiants
  * HTTP n'y figurent que s'ils sont remplacés (objet) ou effacés (null) et ne reviennent jamais dans la réponse.
  * Audits : GET `/audit/runs?limite=` → `{ runs }` ; POST `/audit/runs` → 201 `{ run }` ; GET `/audit/runs/:id` → `{ run }` ;
@@ -183,9 +183,9 @@ export async function startAuditRun(siteId: string): Promise<StartRunOutcome> {
   return { kind: "refused", message: message || MESSAGE_GENERAL };
 }
 
-/** Vrai tant que le serveur recalcule les chiffres de l'audit (lit `recalculating` de `issues/top`). */
-export async function fetchRecalculating(siteId: string): Promise<boolean> {
-  const raw = await api<unknown>(`/api/seo/${encodeURIComponent(siteId)}/audit/issues/top?limite=1`);
+/** Vrai tant que le serveur recalcule les chiffres de l'audit (route légère `audit/recalcul`). */
+export async function fetchRecalculating(siteId: string, auditId?: string): Promise<boolean> {
+  const raw = await api<unknown>(`/api/seo/${encodeURIComponent(siteId)}/audit/recalcul${auditId ? `?audit=${encodeURIComponent(auditId)}` : ""}`);
   if (!estObjet(raw) || typeof raw.recalculating !== "boolean") throw new Error(MESSAGE_AUDIT);
   return raw.recalculating;
 }

@@ -1,5 +1,5 @@
 /**
- * Contrat interne du moteur de contrôles (lot 2 du chantier « seo-audit »).
+ * Contrat interne du moteur de contrôles.
  *
  * Chaque contrôle du catalogue (checks-catalog.ts) est une fonction PURE : elle reçoit une page (ou les faits du site)
  * et un environnement déjà préparé par le chargeur (checks-logic-data.ts : requêtes SQL groupées, par lots), et renvoie

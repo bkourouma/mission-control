@@ -1,5 +1,5 @@
 /**
- * Demande de réévaluation d'un audit (lot 2). Ce module ne calcule RIEN et n'importe pas le moteur (checks-run) :
+ * Demande de réévaluation d'un audit. Ce module ne calcule RIEN et n'importe pas le moteur (checks-run) :
  * il est chargé par le processus web, qui ne doit jamais bloquer sa boucle d'événements sur ce travail.
  *
  * Flux :

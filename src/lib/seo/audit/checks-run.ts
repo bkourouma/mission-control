@@ -1,5 +1,5 @@
 /**
- * Évaluation des contrôles d'un audit technique (chantier « seo-audit », lot 2) : assemble le moteur.
+ * Évaluation des contrôles d'un audit technique : assemble le moteur.
  *
  * Écriture ATOMIQUE : tout est d'abord calculé en mémoire, puis écrit en UNE SEULE transaction tableau
  * (`prisma.$transaction([...])`, jamais interactive). Pendant le calcul (long), les lectures voient donc toujours l'ancien jeu

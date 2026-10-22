@@ -1,6 +1,6 @@
 /**
- * Petites fonctions pures partagées par les contrôles (lot 2). Convention de lecture d'une page :
- *  - CONVENTION DU ROBOT (lot 1) : une URL redirigée a SA PROPRE ligne ; `statusCode` = code de la PREMIÈRE réponse (301, 302…),
+ * Petites fonctions pures partagées par les contrôles. Convention de lecture d'une page :
+ *  - CONVENTION DU ROBOT D'EXPLORATION : une URL redirigée a SA PROPRE ligne ; `statusCode` = code de la PREMIÈRE réponse (301, 302…),
  *    `redirectChain` = les seuls sauts { url demandée, status 3xx } (le premier porte `url`), `finalUrl` = la destination, explorée comme
  *    une page distincte si elle est dans la portée : son code final se lit sur la ligne de la cible, retrouvée par URL (env.targets) ;
  *  - page bloquée par robots.txt : blockedByRobots vrai, statusCode et fetchError nuls, aucune requête (ce n'est pas une erreur) ;

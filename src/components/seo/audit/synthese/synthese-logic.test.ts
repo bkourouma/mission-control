@@ -113,6 +113,7 @@ describe("buildSyntheseView", () => {
     history: [hist("a2"), hist("a1")],
     speedDevices: null,
     linksTruncated: true,
+    partialAudit: null,
     now: new Date("2026-10-21T08:00:00Z"),
   };
 

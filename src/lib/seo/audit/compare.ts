@@ -1,5 +1,5 @@
 /**
- * Historique, évolution du score et comparaison de deux audits d'un site (lot 2, lecture seule).
+ * Historique, évolution du score et comparaison de deux audits d'un site.
  *
  * Identité d'un problème d'un audit à l'autre : (checkId, URL de la page), car les identifiants de pages changent à
  * chaque audit ; un problème de site (pageId nul) est identifié par (checkId, site). « Nouveau » = présent dans l'audit

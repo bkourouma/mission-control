@@ -1,5 +1,5 @@
 /**
- * Contrôles de site (lot 2, audit technique) : robots.txt, certificat, redirection HTTPS, sitemap, hreflang, balisage Organization.
+ * Contrôles de site (audit technique) : robots.txt, certificat, redirection HTTPS, sitemap, hreflang, balisage Organization.
  * Fonctions pures ; `null` = pas de problème (ou donnée non vérifiée : le plus prudent est de ne rien signaler).
  * Les champs étendus de site-facts.ts sont lus en priorité ; à défaut, repli sur l'analyse du texte de robots.txt.
  */
@@ -47,7 +47,7 @@ const robotsInvalid: SiteCheckFn = (facts) => {
     const parsed = parsedOf(facts);
     if (parsed.looksLikeHtml) detail.htmlRenvoye = true;
     if (r.valid === false) detail.rejeteParLeVerificateur = true;
-    // Le robot (lot 1) a déjà jugé la syntaxe : un tableau, même vide, fait foi. Notre analyseur ne sert que si le champ est absent.
+    // Le robot d'exploration a déjà jugé la syntaxe : un tableau, même vide, fait foi. Notre analyseur ne sert que si le champ est absent.
     const fromFacts = Array.isArray(r.syntaxErrors);
     const count = fromFacts ? (r.syntaxErrors?.length ?? 0) : parsed.invalidLines.length;
     if (count > 0) {

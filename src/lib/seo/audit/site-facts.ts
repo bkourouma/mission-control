@@ -1,10 +1,10 @@
 /**
  * Faits du site écrits par le robot dans `SiteAudit.siteFacts` (JSON), et leur lecture tolérante.
  *
- * `AuditSiteFacts` (types.ts, figé par le lot 0) ne suffit pas aux contrôles de portée « site » du catalogue. Ce fichier l'ÉTEND
+ * `AuditSiteFacts` (types.ts, figé) ne suffit pas aux contrôles de portée « site » du catalogue. Ce fichier l'ÉTEND
  * de champs additifs, tous OPTIONNELS : un audit ancien, partiel ou écrit par une autre version se lit sans erreur, et les champs
- * de base gardent leur sens. Fichier AUTONOME (il n'importe que types.ts) : le lot 1 (qui écrit les faits) et le lot 2 (qui les lit
- * pour les contrôles) en ont une copie identique.
+ * de base gardent leur sens. Fichier AUTONOME (il n'importe que types.ts) : l'exploration (qui écrit les faits) et les contrôles (qui les lisent)
+ * en ont une copie identique.
  *
  * Conventions :
  * - `robotsTxt.present` : robots.txt répond 2xx avec autre chose qu'une page HTML. `robotsTxt.valid` : présent et sans erreur de syntaxe.

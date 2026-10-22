@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AUDIT_CHECKS } from "@/lib/seo/audit/checks-catalog";
 import type { AuditReportId } from "@/lib/seo/audit/types";
 
@@ -10,13 +10,6 @@ import type { AuditReportId } from "@/lib/seo/audit/types";
  * Chargeur de l'écran « Rapports thématiques » contre une VRAIE base SQLite temporaire (migrations réelles) : états
  * vides, grille des huit rapports, détail d'un rapport (contrôles en problème, sains, désactivés), répartitions.
  */
-
-// Recalcul : état contrôlé par le test (le vrai module lance une réévaluation de fond).
-const recalculating = new Set<string>();
-vi.mock("@/lib/seo/audit/checks-logic-recalc", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@/lib/seo/audit/checks-logic-recalc")>();
-  return { ...original, isRecalculating: (auditId: string) => recalculating.has(auditId) };
-});
 
 let dir: string;
 let db: typeof import("@/lib/db");
@@ -37,7 +30,6 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  recalculating.clear();
   await db.prisma.siteAudit.deleteMany();
   await db.prisma.site.deleteMany();
 });
@@ -109,7 +101,8 @@ describe("loadReportsData : grille", () => {
     await addIssue(audit.id, "page-too-deep", "WARNING", p1.id);
     await addIssue(audit.id, "robots-missing", "WARNING", null);
     await db.prisma.siteCheckOverride.create({ data: { siteId: site.id, checkId: "url-uppercase", enabled: false } });
-    recalculating.add(audit.id);
+    // Recalcul demandé : colonne posée en base, traitée par le worker.
+    await db.prisma.siteAudit.update({ where: { id: audit.id }, data: { reevaluateRequestedAt: new Date() } });
 
     const r = await loader.loadReportsData(site.id, null);
     expect(r.status).toBe("ready");

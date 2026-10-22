@@ -4,21 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { OverviewLoad } from "./overview-data";
 import type { OverviewDataView } from "./overview-logic";
 
 /**
  * Chargeur serveur de la Vue d'ensemble contre une VRAIE base SQLite temporaire (aucun appel réseau).
- * Seul l'état « recalcul en cours » est simulé : le vrai module lancerait une réévaluation de l'audit.
+ * « Recalcul en cours » = `SiteAudit.reevaluateRequestedAt` non nul (posé en base, traité par le worker).
  */
-
-const recalcing = vi.hoisted(() => new Set<string>());
-vi.mock("@/lib/seo/audit/checks-logic-recalc", () => ({
-  isRecalculating: (auditId: string) => recalcing.has(auditId),
-  scheduleReevaluation: () => undefined,
-  requestReevaluation: async () => ({ auditId: null, recalculating: false }),
-}));
 
 let dir: string;
 let db: typeof import("@/lib/db");
@@ -41,7 +34,6 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  recalcing.clear();
   await db.prisma.site.deleteMany();
 });
 
@@ -187,7 +179,7 @@ describe("loadOverview (base temporaire)", () => {
   it("recalcul en cours : propagé", async () => {
     const siteId = await addSite();
     const id = await addAudit(siteId, { day: 12, score: 90, errors: 1, pages: PAGES_A, issues: [["title-missing", "ERROR", "https://x.test/a"]] });
-    recalcing.add(id);
+    await db.prisma.siteAudit.update({ where: { id }, data: { reevaluateRequestedAt: new Date() } });
     const load = await loader.loadOverview(siteId);
     expect(load.recalculating).toBe(true);
     expect(load.body.kind).toBe("data");
@@ -239,6 +231,16 @@ describe("loadOverview (base temporaire)", () => {
     expect(load.panel.truncatedPages).toBe(4);
     expect(load.panel.archived).toBe(true);
     expect(load.panel.scheduleText).toBeNull();
+  });
+
+  it("audit partiel : la notice vient de siteFacts ; absente si siteFacts est nul ou corrompu", async () => {
+    const siteId = await addSite();
+    const id = await addAudit(siteId, { day: 10, score: 88, pages: PAGES_A });
+    expect(dataOf(await loader.loadOverview(siteId)).partialAudit).toBeNull();
+    await db.prisma.siteAudit.update({ where: { id }, data: { siteFacts: JSON.stringify({ crawl: { stoppedByTimeBudget: true, pagesNotCrawled: 1234 } }) } });
+    expect(dataOf(await loader.loadOverview(siteId)).partialAudit).toEqual({ stoppedByTimeBudget: true, pagesNotCrawled: 1234, crawlDelayIncompatible: null });
+    await db.prisma.siteAudit.update({ where: { id }, data: { siteFacts: "{pas du json" } });
+    expect(dataOf(await loader.loadOverview(siteId)).partialAudit).toBeNull();
   });
 
   it("site inconnu : ne lève jamais, état d'erreur au message du 404", async () => {

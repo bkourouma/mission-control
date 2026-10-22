@@ -12,6 +12,7 @@ import {
   chooseOverviewState,
   elapsedText,
   expandGroups,
+  extractPartialAudit,
   extractTruncatedPages,
   pickActiveRun,
   pickLastRun,
@@ -20,6 +21,7 @@ import {
   scheduleLabel,
   type OverviewBody,
   type OverviewDataView,
+  type PartialAuditNotice,
 } from "./overview-logic";
 
 /** Chargeur serveur de la Vue d'ensemble : lit les données et renvoie des objets sérialisables (jamais de JSX, jamais d'exception). */
@@ -90,7 +92,7 @@ async function groupedValues(auditId: string, column: "depth" | "statusCode"): P
 }
 
 async function loadData(siteId: string, auditId: string, run: AuditRunApi): Promise<{ data: OverviewDataView; recalculating: boolean }> {
-  const [top, reports, points, history, responseTime, depths, codes] = await Promise.all([
+  const [top, reports, points, history, responseTime, depths, codes, facts] = await Promise.all([
     getTopIssues(siteId, { auditId, limit: TOP_ISSUES }),
     getIssueCountsByReport(siteId, { auditId }),
     scoreEvolution(siteId, { days: TREND_DAYS, limit: TREND_LIMIT }),
@@ -98,7 +100,9 @@ async function loadData(siteId: string, auditId: string, run: AuditRunApi): Prom
     loadResponseTimeDistribution(auditId),
     groupedValues(auditId, "depth"),
     groupedValues(auditId, "statusCode"),
+    prisma.siteAudit.findFirst({ where: { id: auditId, siteId }, select: { siteFacts: true } }),
   ]);
+  const partialAudit: PartialAuditNotice | null = extractPartialAudit(facts?.siteFacts);
   const ref = top.audit;
   const previousEntry = history.find((h) => h.id !== auditId) ?? null;
   const previous = previousEntry ? historyEntryToChoice(previousEntry) : null;
@@ -119,6 +123,7 @@ async function loadData(siteId: string, auditId: string, run: AuditRunApi): Prom
     distributions: [responseTimeToView(responseTime), buildDepthDistribution(depths), buildStatusDistribution(codes)],
     reports: reports.reports.map(reportCountsToView),
     linksTruncated: top.linksTruncated || reports.linksTruncated,
+    partialAudit,
   };
   return { data, recalculating: top.recalculating || reports.recalculating };
 }

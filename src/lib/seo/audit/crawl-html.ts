@@ -1,5 +1,5 @@
 /**
- * Extraction fidèle d'une page HTML pour le robot d'audit (lot 1 « seo-audit »).
+ * Extraction fidèle d'une page HTML pour le robot d'audit.
  *
  * `decodeHtml` transforme les octets reçus en texte (charset de l'en-tête, sinon de la page, sinon UTF-8).
  * `extractHtml` lit ce texte en flux avec htmlparser2 (gestionnaires d'événements, aucun arbre DOM) : la mémoire reste bornée

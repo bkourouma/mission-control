@@ -1,5 +1,5 @@
 /**
- * État et réglage des contrôles d'un site (lot 2) : activation et niveau par contrôle du catalogue.
+ * État et réglage des contrôles d'un site : activation et niveau par contrôle du catalogue.
  * Les routes appellent patchCheck puis requestReevaluation (checks-logic-recalc).
  */
 import { z } from "zod";

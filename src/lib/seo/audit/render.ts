@@ -1,5 +1,5 @@
 /**
- * Rendu JavaScript des pages pour le robot d'audit (lot 1) : un seul Chromium sans tête, lancé au premier rendu, piloté par
+ * Rendu JavaScript des pages pour le robot d'audit : un seul Chromium sans tête, lancé au premier rendu, piloté par
  * `puppeteer-core` (importé paresseusement : ce fichier ne coûte rien tant que le rendu est désactivé).
  *
  * Garanties :

@@ -1,5 +1,5 @@
 /**
- * Contrôles de page, famille C (lot 2) : balises (titre, description, h1, canonical, robots), contenu, images et PageSpeed.
+ * Contrôles de page, famille C : balises (titre, description, h1, canonical, robots), contenu, images et PageSpeed.
  * Fonctions PURES : (page, env, params) -> null (aucun problème) ou détail court.
  * Les contrôles de contenu exigent une page HTML lue (isHtmlPage) : une page 404 ou une redirection n'a rien à contrôler.
  */

@@ -1,5 +1,5 @@
 /**
- * Lecture de robots.txt (lot 1 « seo-audit »). Logique PURE (analyse, correspondance des règles à la manière de Google) et un
+ * Lecture de robots.txt. Logique PURE (analyse, correspondance des règles à la manière de Google) et un
  * chargeur qui passe par le GuardedFetcher. Aucune dépendance serveur.
  */
 import { AI_BOTS, AUDIT_BOT_TOKEN, type AiBotId, type GuardedFetcher, type RobotsAccess } from "./crawl-types";

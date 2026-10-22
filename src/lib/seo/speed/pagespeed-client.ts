@@ -1,5 +1,5 @@
 /**
- * Client PageSpeed Insights v5 (lot 3 « vitesse »).
+ * Client PageSpeed Insights v5 (volet vitesse).
  * - un seul appel à la fois (file interne) avec une pause entre deux appels ;
  * - nouvelles tentatives limitées sur 429 / 5xx / erreur réseau, en respectant Retry-After ;
  * - quota dépassé = arrêt de la série (`reason: "quota"`) ;

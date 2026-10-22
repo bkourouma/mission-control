@@ -1,9 +1,9 @@
 /**
- * Catalogue des contrôles de l'audit technique (chantier « seo-audit », lot 0).
+ * Catalogue des contrôles de l'audit technique.
  *
  * Les identifiants sont STABLES : ils sont stockés en base (problèmes, réglages par site). Ne jamais en renommer un ;
- * pour retirer un contrôle, le laisser ici et le désactiver côté logique. Le lot 2 écrit la logique de chaque contrôle,
- * le lot 4 affiche libellés et explications. Les textes sont au vouvoiement.
+ * pour retirer un contrôle, le laisser ici et le désactiver côté logique. Le moteur de contrôles écrit la logique de chaque contrôle,
+ * les écrans affichent libellés et explications. Les textes sont au vouvoiement.
  *
  * Niveaux par défaut : seules les Erreurs comptent dans le score de santé (modèle Ahrefs) ; on ne met donc en Erreur
  * que ce qui est objectivement cassé ou bloque l'indexation. Le subjectif reste en Avertissement ou en Remarque.

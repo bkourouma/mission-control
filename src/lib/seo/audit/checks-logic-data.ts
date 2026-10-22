@@ -1,5 +1,5 @@
 /**
- * Chargeurs SQL du moteur de contrôles (lot 2) : ils préparent, par lots et en requêtes groupées, ce que les contrôles PURS
+ * Chargeurs SQL du moteur de contrôles : ils préparent, par lots et en requêtes groupées, ce que les contrôles PURS
  * attendent (checks-logic-types.ts). Rien ne charge toutes les pages ni tous les liens en mémoire (10 000 pages, ~1 M de liens) :
  * les pages se lisent par curseur, les liens se comptent par groupBy, et seules les valeurs en double sont gardées en mémoire.
  * Requêtes Prisma uniquement, aucun SQL brut.
@@ -297,7 +297,7 @@ export function duplicateCountsFor(page: PageRow, idx: DuplicateIndex): Duplicat
 /* ---------- Faits sur les liens ---------- */
 
 /*
- * DÉFINITION UNIQUE du lien cassé (alignée sur le lot 1 : persist.ts, finalizeLinks et AuditPage.brokenLinksOut) :
+ * DÉFINITION UNIQUE du lien cassé (alignée sur le robot d'exploration : persist.ts, finalizeLinks et AuditPage.brokenLinksOut) :
  * - lien INTERNE cassé : la cible répond en 4xx/5xx (toStatus >= 400, rempli par le robot avec le statusCode de la page cible),
  *   OU la page cible n'a pas répondu (fetchError renseigné sur la page cible). Une cible bloquée par robots.txt n'est pas cassée.
  * - lien EXTERNE cassé : toStatus >= 400 seulement ; toStatus nul = pas de sonde = inconnu, jamais cassé.

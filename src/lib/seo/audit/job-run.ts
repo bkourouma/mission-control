@@ -13,7 +13,7 @@ import { buildSettingsSnapshot, getAuditSettings, loadCredentials } from "./sche
 import { requestReevaluationIfMeasured, runSpeedMeasures } from "./speed-run";
 
 /**
- * Job d'un audit (lot 1) : enchaîne exploration, contrôles, vitesse et rétention pour un audit DÉJÀ pris (RUNNING) par
+ * Job d'un audit : enchaîne exploration, contrôles, vitesse et rétention pour un audit DÉJÀ pris (RUNNING) par
  * `claimNextAudit`. Règles :
  * - tout passage d'état en échec est un `updateMany` conditionnel à RUNNING : on n'écrase jamais CANCELED ni SUCCESS ;
  * - les identifiants HTTP restent en mémoire : jamais dans un journal, un message, `settingsSnapshot` ni `siteFacts` ;

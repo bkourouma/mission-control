@@ -1,5 +1,5 @@
 /**
- * Proxy local de filtrage pour le rendu JavaScript (lot 1) : TOUT le trafic de Chromium (pages, sous-ressources, WebSocket,
+ * Proxy local de filtrage pour le rendu JavaScript : TOUT le trafic de Chromium (pages, sous-ressources, WebSocket,
  * service workers, workers, EventSource, balises…) passe par ce proxy, qui applique la même décision que `fetch-guard.ts`.
  *
  * Pourquoi : l'interception de requêtes de Puppeteer ne voit pas tout (WebSocket, service workers) et le verdict DNS pris hors

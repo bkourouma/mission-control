@@ -26,7 +26,20 @@ const VIEW: SyntheseView = {
   responseTime: FIXTURE_RESPONSE_TIME,
   speed: [{ device: "Mobile", measuredPages: 12, goodShare: 0.75, averageLabScore: 81.5 }],
   linksTruncated: false,
+  partialAudit: null,
 };
+
+describe("SyntheseSheet : audit partiel", () => {
+  const render = (view: SyntheseView) => norm(renderToStaticMarkup(createElement(SyntheseSheet, { view })));
+  it("absent si l'audit est complet", () => {
+    expect(render(VIEW)).not.toContain("Audit partiel");
+  });
+  it("présent, avec bordure pour l'impression", () => {
+    const h = render({ ...VIEW, partialAudit: { stoppedByTimeBudget: true, pagesNotCrawled: 5, crawlDelayIncompatible: null } });
+    expect(h).toContain("Audit partiel : exploration arrêtée après 3 h ; 5 pages connues n&#x27;ont pas été explorées");
+    expect(h).toMatch(/role="status" class="[^"]*\bborder\b/);
+  });
+});
 
 describe("SyntheseSheet", () => {
   const html = norm(renderToStaticMarkup(createElement(SyntheseSheet, { view: VIEW })));

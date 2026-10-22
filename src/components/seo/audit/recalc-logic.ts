@@ -6,7 +6,7 @@ export const RECALC_POLL_MS = 5000;
 export const RECALC_MAX_MS = 3 * 60 * 1000;
 
 export const RECALC_MESSAGE = "Recalcul de l'audit en cours : les chiffres vont se mettre à jour dans quelques secondes.";
-export const RECALC_TIMEOUT_MESSAGE = "Le recalcul prend plus de temps que prévu. Rechargez la page dans un instant.";
+export const RECALC_TIMEOUT_MESSAGE = "Le recalcul est confié au programme d'arrière-plan ; s'il ne se termine pas, vérifiez que le worker tourne.";
 export const RECALC_DONE_TOAST = "Chiffres mis à jour";
 
 /** Texte du bandeau selon que l'arrêt de sécurité est atteint ou non. */

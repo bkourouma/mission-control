@@ -1,5 +1,5 @@
 /**
- * Traitement des demandes de réévaluation (lot 2), exécuté par le WORKER (jamais par le processus web).
+ * Traitement des demandes de réévaluation, exécuté par le WORKER (jamais par le processus web).
  * Voir le flux en tête de checks-logic-recalc.ts.
  *
  * Journalisation sans fuite : identifiant de l'audit et nom de l'erreur seulement (jamais le message brut,

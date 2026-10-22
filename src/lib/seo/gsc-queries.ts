@@ -1,5 +1,5 @@
 /**
- * Lectures Search Console du module SEO (lots 2, 3 et 4). Contrat des types : `gsc-queries-types.ts` (ré-exporté ici).
+ * Lectures Search Console du module SEO (écrans Search Console). Contrat des types : `gsc-queries-types.ts` (ré-exporté ici).
  *
  * Règles communes :
  * - Les périodes viennent de `resolvePeriod` (`period.ts`) ; `period.previous` null = pas de comparaison.

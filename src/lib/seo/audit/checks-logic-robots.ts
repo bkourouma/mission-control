@@ -1,5 +1,5 @@
 /**
- * Analyseur PUR et tolérant de robots.txt (lot 2, audit technique). Aucune dépendance, aucune entrée-sortie.
+ * Analyseur PUR et tolérant de robots.txt (audit technique). Aucune dépendance, aucune entrée-sortie.
  * Tolère le BOM, les fins de ligne CRLF/CR, les commentaires (#), les lignes vides et la casse des directives.
  */
 

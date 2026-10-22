@@ -4,7 +4,7 @@ import { dropPendingSpeedSeries, requestInterrupt, runAudit, type JobDeps } from
 import { AUDIT_INTERRUPTED_PREFIX } from "./schedule";
 
 /**
- * Minuteurs du job d'audit (lot 1), appelés par le worker : planification (audits abandonnés, audits dus), exécution de la file
+ * Minuteurs du job d'audit, appelés par le worker : planification (audits abandonnés, audits dus), exécution de la file
  * (un audit à la fois) et interruption à l'arrêt du worker.
  */
 

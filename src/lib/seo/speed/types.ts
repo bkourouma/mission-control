@@ -1,5 +1,5 @@
 /**
- * Contrats internes du volet « vitesse » (lot 3 du chantier « seo-audit »), partagés entre le client PageSpeed Insights,
+ * Contrats internes du volet « vitesse », partagés entre le client PageSpeed Insights,
  * l'analyse de la réponse, les recommandations en français, le choix des pages et l'exécution des mesures.
  * TypeScript pur : aucune dépendance serveur. Le contrat de lecture destiné aux écrans reste dans `../audit/types-speed.ts`.
  */

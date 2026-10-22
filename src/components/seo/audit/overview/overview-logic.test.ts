@@ -5,11 +5,13 @@ import {
   chooseOverviewState,
   elapsedText,
   expandGroups,
+  extractPartialAudit,
   extractTruncatedPages,
   formatAuditDateTime,
   issueHref,
   nextScheduledRun,
   pickActiveRun,
+  partialAuditMessage,
   pickLastRun,
   reportHref,
   responseTimeToView,
@@ -179,6 +181,41 @@ describe("pages tronquées (JSON brut)", () => {
     for (const raw of [null, undefined, "", "{", "[]", "null", "{}", '{"crawl":null}', '{"crawl":{}}']) expect(extractTruncatedPages(raw)).toBe(0);
     for (const v of [-3, 2.5, "4", null, true, [], { count: "x" }]) expect(extractTruncatedPages(JSON.stringify({ crawl: { truncatedPages: v } }))).toBe(0);
     expect(extractTruncatedPages(JSON.stringify({ crawl: { truncatedPages: 0 } }))).toBe(0);
+  });
+});
+
+describe("audit partiel (JSON brut)", () => {
+  const raw = (crawl: unknown) => JSON.stringify({ crawl });
+  it("arrêt par budget de temps avec pages non explorées", () => {
+    expect(extractPartialAudit(raw({ stoppedByTimeBudget: true, pagesNotCrawled: 1234 }))).toEqual({ stoppedByTimeBudget: true, pagesNotCrawled: 1234, crawlDelayIncompatible: null });
+  });
+  it("Crawl-delay incompatible seul, message borné à 500 caractères", () => {
+    expect(extractPartialAudit(raw({ crawlDelayIncompatible: "  Crawl-delay trop long.  " }))).toEqual({ stoppedByTimeBudget: false, pagesNotCrawled: 0, crawlDelayIncompatible: "Crawl-delay trop long." });
+    const long = extractPartialAudit(raw({ crawlDelayIncompatible: "x".repeat(900) }));
+    expect(long?.crawlDelayIncompatible).toHaveLength(500);
+  });
+  it("rien à signaler : null", () => {
+    for (const r of [null, undefined, "", "{", "[]", "null", "{}", '{"crawl":null}', '{"crawl":[]}', '{"crawl":{}}']) expect(extractPartialAudit(r)).toBeNull();
+    expect(extractPartialAudit(raw({ stoppedByTimeBudget: false, pagesNotCrawled: 50 }))).toBeNull();
+    expect(extractPartialAudit(raw({ crawlDelayIncompatible: "   " }))).toBeNull();
+    expect(extractPartialAudit(raw({ crawlDelayIncompatible: 12 }))).toBeNull();
+    expect(extractPartialAudit(raw({ stoppedByTimeBudget: "true" }))).toBeNull();
+  });
+  it("types inattendus : valeurs sûres", () => {
+    for (const v of [-3, 2.5, Number.NaN, "7", null, true, [], {}]) {
+      expect(extractPartialAudit(raw({ stoppedByTimeBudget: true, pagesNotCrawled: v }))).toEqual({ stoppedByTimeBudget: true, pagesNotCrawled: 0, crawlDelayIncompatible: null });
+    }
+  });
+  it("texte : pluriel, singulier, sans nombre, séparateur de milliers", () => {
+    const n = (s: string) => s.replace(/[\u202f\u00a0]/g, " ");
+    expect(partialAuditMessage({ stoppedByTimeBudget: true, pagesNotCrawled: 12, crawlDelayIncompatible: null })).toEqual(["Audit partiel : exploration arrêtée après 3 h ; 12 pages connues n'ont pas été explorées"]);
+    expect(partialAuditMessage({ stoppedByTimeBudget: true, pagesNotCrawled: 1, crawlDelayIncompatible: null })).toEqual(["Audit partiel : exploration arrêtée après 3 h ; 1 page connue n'a pas été explorée"]);
+    expect(partialAuditMessage({ stoppedByTimeBudget: true, pagesNotCrawled: 0, crawlDelayIncompatible: null })).toEqual(["Audit partiel : exploration arrêtée après 3 h"]);
+    expect(partialAuditMessage({ stoppedByTimeBudget: true, pagesNotCrawled: 1234, crawlDelayIncompatible: null }).map(n)).toEqual(["Audit partiel : exploration arrêtée après 3 h ; 1 234 pages connues n'ont pas été explorées"]);
+  });
+  it("message du Crawl-delay repris tel quel, après la phrase du budget", () => {
+    expect(partialAuditMessage({ stoppedByTimeBudget: true, pagesNotCrawled: 0, crawlDelayIncompatible: "Message <exact>." })).toEqual(["Audit partiel : exploration arrêtée après 3 h", "Message <exact>."]);
+    expect(partialAuditMessage({ stoppedByTimeBudget: false, pagesNotCrawled: 0, crawlDelayIncompatible: "Seul." })).toEqual(["Seul."]);
   });
 });
 

@@ -2,7 +2,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { KEYWORD_OVERVIEW_MAX_KEYWORDS, estimateLabsCost, estimateSerpTasksCost, roundUsd } from "@/lib/dataforseo/config";
 import { DATAFORSEO_MONTHLY_CAP_USD } from "@/lib/seo/rank-types";
 
-/** Coût prévisionnel mensuel du suivi des positions (écran du lot 4). Estimation, pas facturation : le client applique le plafond. */
+/** Coût prévisionnel mensuel du suivi des positions (écran de suivi). Estimation, pas facturation : le client applique le plafond. */
 
 /** Semaines par mois moyen (spec). */
 export const WEEKS_PER_MONTH = 4.33;

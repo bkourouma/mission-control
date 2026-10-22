@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { SectionHeader } from "@/components/seo/ui";
 import { CheckExplainer } from "../check-explainer";
 import { ProblemsCsvLink } from "../export-links";
+import { CreateTaskButton } from "../create-task-button";
 import { IssuesTable } from "../issues-table";
 import { SeverityCounters } from "../severity-counters";
 import { CheckSettings, DisabledCheckRow } from "./check-settings";
@@ -44,6 +45,7 @@ function Detail({ data, checkId, onClose }: { data: ProblemsScreenData; checkId:
     <section id="detail-controle" aria-label={`Détail du contrôle : ${label}`} className="flex min-w-0 scroll-mt-4 flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-lg font-semibold tracking-tight">Détail du contrôle</h2>
+        {issue && <CreateTaskButton label={issue.label} className="ml-auto" />}
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>
           <X data-icon="inline-start" aria-hidden />
           Fermer
@@ -122,7 +124,17 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
         </p>
       )}
 
-      <IssuesTable issues={rows} onSelect={open} selectedCheckId={selected ?? undefined} exportFileName="audit-problemes" />
+      <IssuesTable
+        issues={rows}
+        rowAction={(row) => (
+          <span onClick={(e) => e.stopPropagation()}>
+            <CreateTaskButton label={row.label} compact />
+          </span>
+        )}
+        onSelect={open}
+        selectedCheckId={selected ?? undefined}
+        exportFileName="audit-problemes"
+      />
 
       <div ref={detailRef}>{selected && <Detail data={data} checkId={selected} onClose={() => open(null)} />}</div>
 

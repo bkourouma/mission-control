@@ -1,14 +1,12 @@
-import { CircleCheck, ListPlus } from "lucide-react";
+import { CircleCheck } from "lucide-react";
 import Link from "next/link";
-import { InfoTip } from "@/components/seo/ui";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { CREATE_TASK_TIP, CreateTaskButton } from "./create-task-button";
 import { newCountText, pagesText, topIssues } from "./issues-logic";
 import { SeverityBadge } from "./severity-badge";
 import type { IssueRowView } from "./types";
 
-/** Texte de l'infobulle du bouton « Créer une tâche » (fonction à venir). */
-export const CREATE_TASK_TIP = "Bientôt : plan d'actions";
+export { CREATE_TASK_TIP };
 
 /**
  * Liste « Principaux problèmes » : niveau, libellé du contrôle, pages concernées (ou « Site entier »), nouveaux depuis
@@ -79,12 +77,7 @@ export function TopIssues({
                   >
                     {row.newCount === null ? newCountText(row) : `${newCountText(row)} ${row.newCount > 1 ? "nouveaux" : "nouveau"}`}
                   </span>
-                  <span className="relative z-10 inline-flex items-center gap-0.5">
-                    <Button type="button" variant="outline" size="sm" disabled aria-disabled="true" aria-label={`Créer une tâche : ${row.label}`}>
-                      <ListPlus aria-hidden /> Créer une tâche
-                    </Button>
-                    <InfoTip label="Créer une tâche" text={CREATE_TASK_TIP} />
-                  </span>
+                  <CreateTaskButton label={row.label} />
                 </div>
               </li>
             );

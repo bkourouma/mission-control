@@ -6,6 +6,7 @@ import { DASH, formatCount } from "@/components/seo/ui/format";
 import { SPEED_DEVICE_LABELS, SPEED_DEVICES, type SpeedDevice } from "@/lib/seo/audit/types-speed";
 import { RESPONSE_TIME_BUCKETS } from "../distributions-logic";
 import { formatScore } from "../health-gauge-logic";
+import type { PartialAuditNotice } from "../overview/overview-logic";
 import type { DistributionView, IssueRowView, ReportSummaryView, SeverityCountsView } from "../types";
 
 /** Une ligne de la section vitesse : un appareil. */
@@ -32,6 +33,7 @@ export type SyntheseView = {
   responseTime: DistributionView;
   speed: SpeedRowView[]; // vide : section absente
   linksTruncated: boolean;
+  partialAudit: PartialAuditNotice | null; // null : audit complet
 };
 
 const DATE = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });

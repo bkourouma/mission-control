@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { callCountLabel, formatDollars, levelBarClass, levelLabel, progressValueText, spendPercent, usageLabel, usageLines } from "./ai-settings-logic";
+import {
+  callCountLabel,
+  capSavedMessage,
+  formatCapField,
+  formatDollars,
+  isCapUnchanged,
+  levelBarClass,
+  levelLabel,
+  parseCapInput,
+  progressValueText,
+  spendPercent,
+  usageLabel,
+  usageLines,
+} from "./ai-settings-logic";
 
 describe("usageLabel", () => {
   it("traduit les usages connus", () => {
@@ -80,5 +93,61 @@ describe("usageLines", () => {
   });
   it("renvoie une liste vide sans dépense", () => {
     expect(usageLines({})).toEqual([]);
+  });
+});
+
+describe("parseCapInput", () => {
+  const ok = (text: string) => {
+    const r = parseCapInput(text);
+    return r.ok ? r.value : r.error;
+  };
+  it("accepte virgule, point, espaces et symbole $", () => {
+    expect(ok("40")).toBe(40);
+    expect(ok("40,5")).toBe(40.5);
+    expect(ok("40.50")).toBe(40.5);
+    expect(ok(" 12,34 $ ")).toBe(12.34);
+    expect(ok("$25")).toBe(25);
+    expect(ok("1 000")).toBe(1000);
+  });
+  it("arrondit au centime", () => {
+    expect(ok("1,234")).toBe(1.23);
+    expect(ok("1,236")).toBe(1.24);
+  });
+  it("refuse 0 et ce qui arrondit à 0", () => {
+    expect(parseCapInput("0").ok).toBe(false);
+    expect(parseCapInput("0,001").ok).toBe(false);
+    expect(ok("0")).toContain("supérieur à 0");
+  });
+  it("accepte 0,01 et 1 000, refuse 1 000,01", () => {
+    expect(ok("0,01")).toBe(0.01);
+    expect(ok("1000")).toBe(1000);
+    expect(ok("1000,01")).toContain("dépasser");
+  });
+  it("refuse texte, vide, négatif et formats ambigus", () => {
+    expect(ok("")).toContain("Saisissez un montant");
+    expect(ok("   ")).toContain("Saisissez un montant");
+    expect(ok("abc")).toContain("en dollars");
+    expect(parseCapInput("-5").ok).toBe(false);
+    expect(parseCapInput("1,2,3").ok).toBe(false);
+    expect(parseCapInput("1e3").ok).toBe(false);
+  });
+});
+
+describe("saisie du plafond", () => {
+  it("formate le champ", () => {
+    expect(formatCapField(40)).toBe("40,00");
+    expect(formatCapField(12.5)).toBe("12,50");
+    expect(formatCapField(null)).toBe("");
+    expect(formatCapField(0)).toBe("");
+  });
+  it("détecte une saisie inchangée", () => {
+    expect(isCapUnchanged("40,00", 40)).toBe(true);
+    expect(isCapUnchanged("40", 40)).toBe(true);
+    expect(isCapUnchanged("41", 40)).toBe(false);
+    expect(isCapUnchanged("abc", 40)).toBe(false);
+    expect(isCapUnchanged("40", null)).toBe(false);
+  });
+  it("compose la confirmation", () => {
+    expect(capSavedMessage(40)).toBe("Plafond enregistré : 40,00 $");
   });
 });

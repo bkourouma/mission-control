@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
-import { UnderConstruction } from "@/components/seo/shell/under-construction";
+import { ProfileForm } from "@/components/seo/writing/profile-form";
+import { loadWritingContext } from "../writing-context";
 
 export const metadata: Metadata = { title: "Fiche du site" };
 
-export default function SeoWritingSiteProfilePage() {
-  return <UnderConstruction description="La fiche de votre site : activité, public visé, ton, mots à éviter et consignes que l'IA respectera dans chaque texte." />;
+export default async function SeoWritingSiteProfilePage({ params }: { params: Promise<{ siteId: string }> }) {
+  const { siteId } = await params;
+  const context = await loadWritingContext(siteId);
+  return <ProfileForm context={context} />;
 }

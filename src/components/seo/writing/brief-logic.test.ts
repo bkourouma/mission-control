@@ -1,0 +1,170 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_WORD_COUNT, emptyBrief, type ContentBrief } from "@/lib/seo/writing/types";
+import {
+  addOutlineItem, addQuestion, addTerm, addTopicTerm, briefSummary, isBriefEmpty, moveOutlineItem, moveQuestion, normalizeTermKey,
+  readabilityTargetLabel, removeOutlineItem, removeQuestion, removeTerm, removeTopicTerm, renameOutlineItem, renameTopic,
+  setOutlineLevel, setTone, setWordCount, sortTermsByWeight, updateTerm, type BriefEdit,
+} from "./brief-logic";
+
+function base(): ContentBrief {
+  return {
+    ...emptyBrief("audit seo"),
+    terms: [{ term: "Référencement", weight: 0.9, occurrences: 5 }, { term: "balise", weight: 0.4, occurrences: 2 }],
+    questions: ["Q1 ?", "Q2 ?", "Q3 ?"],
+    outline: [{ level: 2, title: "A" }, { level: 3, title: "B" }, { level: 2, title: "C" }],
+    topics: [{ id: "t1", label: "Technique", terms: ["crawl"], urls: [], pageCount: 4 }],
+  };
+}
+
+function ok(edit: BriefEdit): ContentBrief {
+  if (!edit.ok) throw new Error(edit.error);
+  return edit.brief;
+}
+function err(edit: BriefEdit): string {
+  if (edit.ok) throw new Error("erreur attendue");
+  return edit.error;
+}
+
+describe("setWordCount", () => {
+  it("change la valeur sans modifier l'original", () => {
+    const b = base();
+    const next = ok(setWordCount(b, "target", 1000));
+    expect(next.wordCount.target).toBe(1000);
+    expect(b.wordCount).toEqual(DEFAULT_WORD_COUNT);
+    expect(next).not.toBe(b);
+  });
+  it("refuse les incohérences et les bornes", () => {
+    const b = base();
+    expect(err(setWordCount(b, "min", 1000))).toMatch(/minimale/);
+    expect(err(setWordCount(b, "max", 800))).toMatch(/maximale/);
+    expect(err(setWordCount(b, "target", 1500))).toMatch(/maximale/);
+    expect(err(setWordCount(b, "target", 500))).toMatch(/minimale/);
+    expect(err(setWordCount(b, "min", 100))).toMatch(/entre 150 et 5\D000/);
+    expect(err(setWordCount(b, "max", 6000))).toMatch(/entre/);
+    expect(err(setWordCount(b, "min", 1.5))).toMatch(/entier/);
+    expect(err(setWordCount(b, "min", Number.NaN))).toMatch(/entier/);
+  });
+  it("accepte l'égalité min = visée = max", () => {
+    let b = ok(setWordCount(base(), "min", 900));
+    b = ok(setWordCount(b, "max", 900));
+    expect(b.wordCount).toEqual({ min: 900, target: 900, max: 900 });
+  });
+});
+
+describe("termes", () => {
+  it("ajoute un terme", () => {
+    const next = ok(addTerm(base(), "  maillage   interne ", 0.7, 3));
+    expect(next.terms[2]).toEqual({ term: "maillage interne", weight: 0.7, occurrences: 3 });
+  });
+  it("refuse les doublons insensibles à la casse et aux accents", () => {
+    expect(err(addTerm(base(), "REFERENCEMENT"))).toMatch(/déjà/);
+    expect(err(addTerm(base(), " référencement "))).toMatch(/déjà/);
+  });
+  it("refuse les saisies invalides", () => {
+    const b = base();
+    expect(err(addTerm(b, "   "))).toMatch(/Saisissez/);
+    expect(err(addTerm(b, "x".repeat(81)))).toMatch(/80/);
+    expect(err(addTerm(b, "ok", 1.2))).toMatch(/poids/);
+    expect(err(addTerm(b, "ok", -0.1))).toMatch(/poids/);
+    expect(err(addTerm(b, "ok", 0.5, -1))).toMatch(/occurrences/);
+    expect(err(addTerm(b, "ok", 0.5, 1.5))).toMatch(/occurrences/);
+    expect(ok(addTerm(b, "ok", 0, 0)).terms).toHaveLength(3);
+  });
+  it("retire et modifie", () => {
+    const b = base();
+    expect(ok(removeTerm(b, 0)).terms.map((t) => t.term)).toEqual(["balise"]);
+    expect(err(removeTerm(b, 5))).toMatch(/n'existe plus/);
+    const next = ok(updateTerm(b, 1, { weight: 0.1, occurrences: 7 }));
+    expect(next.terms[1]).toEqual({ term: "balise", weight: 0.1, occurrences: 7 });
+    expect(b.terms[1].weight).toBe(0.4);
+    expect(err(updateTerm(b, 1, { term: "référencement" }))).toMatch(/déjà/);
+    expect(ok(updateTerm(b, 0, { term: "RÉFÉRENCEMENT" })).terms[0].term).toBe("RÉFÉRENCEMENT");
+    expect(err(updateTerm(b, 0, { weight: 2 }))).toMatch(/poids/);
+  });
+  it("trie par poids sans modifier l'entrée", () => {
+    const terms = [{ term: "b", weight: 0.2, occurrences: 1 }, { term: "a", weight: 0.9, occurrences: 1 }, { term: "c", weight: 0.2, occurrences: 1 }];
+    expect(sortTermsByWeight(terms).map((t) => t.term)).toEqual(["a", "b", "c"]);
+    expect(terms[0].term).toBe("b");
+  });
+  it("normalise les clés", () => {
+    expect(normalizeTermKey("  Été  Chaud ")).toBe("ete chaud");
+  });
+});
+
+describe("questions", () => {
+  it("ajoute, retire, déplace", () => {
+    const b = base();
+    expect(ok(addQuestion(b, " Nouvelle ? ")).questions[3]).toBe("Nouvelle ?");
+    expect(err(addQuestion(b, "q1 ?"))).toMatch(/déjà/);
+    expect(err(addQuestion(b, ""))).toMatch(/Saisissez/);
+    expect(ok(removeQuestion(b, 1)).questions).toEqual(["Q1 ?", "Q3 ?"]);
+    expect(ok(moveQuestion(b, 0, 1)).questions).toEqual(["Q2 ?", "Q1 ?", "Q3 ?"]);
+    expect(ok(moveQuestion(b, 2, -1)).questions).toEqual(["Q1 ?", "Q3 ?", "Q2 ?"]);
+    expect(err(moveQuestion(b, 0, -1))).toMatch(/pas possible/);
+    expect(err(moveQuestion(b, 2, 1))).toMatch(/pas possible/);
+    expect(b.questions).toEqual(["Q1 ?", "Q2 ?", "Q3 ?"]);
+  });
+  it("limite le nombre de questions", () => {
+    let b = emptyBrief("x");
+    for (let i = 0; i < 10; i++) b = ok(addQuestion(b, `Question ${i} ?`));
+    expect(err(addQuestion(b, "Une de plus ?"))).toMatch(/plus de 10/);
+  });
+});
+
+describe("plan", () => {
+  it("ajoute, retire, déplace, change de niveau, renomme", () => {
+    const b = base();
+    expect(ok(addOutlineItem(b, 3, " D ")).outline[3]).toEqual({ level: 3, title: "D" });
+    expect(err(addOutlineItem(b, 2, " "))).toMatch(/Saisissez/);
+    expect(err(addOutlineItem(b, 4 as unknown as 2, "x"))).toMatch(/H2 ou H3/);
+    expect(ok(removeOutlineItem(b, 0)).outline.map((o) => o.title)).toEqual(["B", "C"]);
+    expect(ok(moveOutlineItem(b, 1, -1)).outline.map((o) => o.title)).toEqual(["B", "A", "C"]);
+    expect(err(moveOutlineItem(b, 0, -1))).toMatch(/pas possible/);
+    expect(ok(setOutlineLevel(b, 0, 3)).outline[0].level).toBe(3);
+    expect(b.outline[0].level).toBe(2);
+    expect(err(setOutlineLevel(b, 9, 3))).toMatch(/n'existe plus/);
+    expect(ok(renameOutlineItem(b, 2, "Z")).outline[2].title).toBe("Z");
+    expect(err(renameOutlineItem(b, 2, ""))).toMatch(/Saisissez/);
+  });
+  it("limite la taille du plan", () => {
+    let b = emptyBrief("x");
+    for (let i = 0; i < 24; i++) b = ok(addOutlineItem(b, 2, `Titre ${i}`));
+    expect(err(addOutlineItem(b, 2, "Encore"))).toMatch(/plus de 24/);
+  });
+});
+
+describe("ton et sujets", () => {
+  it("change le ton de 1 à 5 seulement", () => {
+    expect(ok(setTone(base(), 5)).tone).toBe(5);
+    expect(err(setTone(base(), 0))).toMatch(/1 à 5/);
+    expect(err(setTone(base(), 3.5))).toMatch(/1 à 5/);
+  });
+  it("ajoute et retire un terme de sujet, renomme", () => {
+    const b = base();
+    expect(ok(addTopicTerm(b, "t1", "Sitemap")).topics[0].terms).toEqual(["crawl", "Sitemap"]);
+    expect(err(addTopicTerm(b, "t1", "CRAWL"))).toMatch(/déjà/);
+    expect(err(addTopicTerm(b, "inconnu", "x"))).toMatch(/sujet/);
+    expect(ok(removeTopicTerm(b, "t1", 0)).topics[0].terms).toEqual([]);
+    expect(err(removeTopicTerm(b, "t1", 3))).toMatch(/n'existe plus/);
+    expect(ok(renameTopic(b, "t1", " Technique SEO ")).topics[0].label).toBe("Technique SEO");
+    expect(err(renameTopic(b, "t1", " "))).toMatch(/Saisissez/);
+    expect(b.topics[0].label).toBe("Technique");
+  });
+});
+
+describe("lecture", () => {
+  it("brief vide", () => {
+    expect(isBriefEmpty(emptyBrief("x"))).toBe(true);
+    expect(isBriefEmpty(base())).toBe(false);
+    expect(isBriefEmpty({ ...emptyBrief("x"), questions: ["?"] })).toBe(false);
+  });
+  it("résumé", () => {
+    expect(briefSummary(base())).toBe("2 termes, 3 questions, 3 intertitres");
+    expect(briefSummary(emptyBrief("x"))).toBe("0 terme, 0 question, 0 intertitre");
+    const one = { ...emptyBrief("x"), questions: ["?"] };
+    expect(briefSummary(one)).toBe("0 terme, 1 question, 0 intertitre");
+  });
+  it("lisibilité visée", () => {
+    expect(readabilityTargetLabel(emptyBrief("x"))).toBe("Assez facile (indice 60)");
+  });
+});

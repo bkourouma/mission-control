@@ -1,0 +1,480 @@
+"use client";
+
+import { ArrowLeft, Save } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, tabPanelProps, useTabIds } from "@/components/seo/ui/tabs";
+import {
+  MAX_TITLE_LENGTH,
+  WRITING_DOC_STATUS_LABELS,
+  type ContentBrief,
+  type ContentScores,
+  type SaveVersionRequest,
+  type WritingDocStatus,
+  type WritingDocumentDto,
+} from "@/lib/seo/writing/types";
+import { cn } from "@/lib/utils";
+import type { ComputeScores, EditorSelection, WritingApi, WritingScreenContext } from "./api-types";
+import { createWritingApi, defaultComputeScores } from "./api-source";
+import { ArticleEditor, type ArticleEditorHandle } from "./article-editor";
+import { BriefPanel } from "./brief-panel";
+import { DemoBanner } from "./demo-banner";
+import { wordCount } from "./editor-logic";
+import {
+  AUTOSAVE_DELAY_MS,
+  SCORES_DEBOUNCE_MS,
+  changedFields,
+  generationVersionLabel,
+  isBriefReady,
+  isDirty,
+  loadErrorMessage,
+  resolveGeneration,
+  saveStatusText,
+  saveTone,
+  selectHighlights,
+  shouldWarnBeforeUnload,
+  snapshotOf,
+  statusChoices,
+  wordCountLabel,
+  type DocumentSnapshot,
+  type GenerationOutcome,
+} from "./editor-screen-logic";
+import { ExportMenu } from "./export-menu";
+import { GenerationPanel } from "./generation-panel";
+import { ScoresPanel } from "./scores-panel";
+import { SelectionCommandBar } from "./selection-command-bar";
+import { TitlesPanel } from "./titles-panel";
+import { VersionsPanel } from "./versions-panel";
+
+type SideTab = "notes" | "brief" | "titles" | "versions";
+
+const SIDE_TABS: { value: SideTab; label: string }[] = [
+  { value: "notes", label: "Notes" },
+  { value: "brief", label: "Brief" },
+  { value: "titles", label: "Titres" },
+  { value: "versions", label: "Versions" },
+];
+
+export interface EditorScreenProps {
+  context: WritingScreenContext;
+  documentId: string;
+  api?: WritingApi;
+  computeScores?: ComputeScores;
+}
+
+type LoadState = { phase: "loading" } | { phase: "error"; id: string; error: unknown } | { phase: "ready"; id: string; document: WritingDocumentDto };
+
+/** Écran d'un document de rédaction : charge le document puis affiche l'espace de travail. */
+export function EditorScreen({ context, documentId, api, computeScores }: EditorScreenProps) {
+  const defaultApi = useMemo(() => createWritingApi(context.siteId), [context.siteId]);
+  const activeApi = api ?? defaultApi;
+  const [load, setLoad] = useState<LoadState>({ phase: "loading" });
+
+  useEffect(() => {
+    let cancelled = false;
+    activeApi
+      .getDocument(documentId)
+      .then((document) => {
+        if (!cancelled) setLoad({ phase: "ready", id: documentId, document });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setLoad({ phase: "error", id: documentId, error });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeApi, documentId]);
+
+  // Un résultat qui date d'un autre document ne s'affiche pas : squelette jusqu'à l'arrivée du bon.
+  if (load.phase === "loading" || load.id !== documentId) return <EditorSkeleton />;
+  if (load.phase === "error") {
+    return (
+      <div className="min-w-0 space-y-3">
+        <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm">
+          {loadErrorMessage(load.error)}
+        </p>
+        <Link
+          href={`/seo/${encodeURIComponent(context.siteId)}/redaction`}
+          className="inline-flex items-center gap-1.5 text-sm text-primary underline-offset-4 hover:underline"
+        >
+          <ArrowLeft className="size-4" aria-hidden />
+          Retour aux documents
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <EditorWorkspace
+      key={load.document.id}
+      context={context}
+      api={activeApi}
+      computeScores={computeScores ?? defaultComputeScores}
+      initial={load.document}
+    />
+  );
+}
+
+/** Squelette affiché pendant le chargement du document. */
+export function EditorSkeleton() {
+  return (
+    <div role="status" aria-busy="true" className="min-w-0 space-y-4">
+      <span className="sr-only">Chargement du document…</span>
+      <Skeleton className="h-9 w-full max-w-xl" />
+      <Skeleton className="h-5 w-64 max-w-full" />
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <Skeleton className="h-[28rem] w-full" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    </div>
+  );
+}
+
+const TONE_CLASSES = {
+  saving: "text-muted-foreground",
+  failed: "text-destructive",
+  dirty: "text-amber-500",
+  saved: "text-ok",
+  idle: "text-muted-foreground",
+} as const;
+
+function EditorWorkspace({
+  context,
+  api,
+  computeScores,
+  initial,
+}: {
+  context: WritingScreenContext;
+  api: WritingApi;
+  computeScores: ComputeScores;
+  initial: WritingDocumentDto;
+}) {
+  const documentId = initial.id;
+  const editorRef = useRef<ArticleEditorHandle>(null);
+  const tabBase = useTabIds();
+
+  // Ce que l'écran peut modifier, et la dernière version connue du serveur.
+  const [title, setTitle] = useState(initial.title);
+  const [content, setContent] = useState(initial.content);
+  const [status, setStatus] = useState<WritingDocStatus>(initial.status);
+  const [brief, setBrief] = useState<ContentBrief>(initial.brief);
+  const [saved, setSavedState] = useState<DocumentSnapshot>(() => snapshotOf(initial));
+  const savedRef = useRef(saved);
+  const setSaved = useCallback((snapshot: DocumentSnapshot) => {
+    savedRef.current = snapshot;
+    setSavedState(snapshot);
+  }, []);
+
+  const current = useMemo<DocumentSnapshot>(() => ({ title, content, status, brief }), [title, content, status, brief]);
+  const currentRef = useRef(current);
+  useEffect(() => {
+    currentRef.current = current;
+  }, [current]);
+
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const inflight = useRef<Promise<void> | null>(null);
+
+  const [generating, setGenerating] = useState(false);
+  const contentBeforeGeneration = useRef(initial.content);
+  const [selection, setSelection] = useState<EditorSelection | null>(null);
+  const [versionsKey, setVersionsKey] = useState(0);
+  const [tab, setTab] = useState<SideTab>("notes");
+  const [showTopics, setShowTopics] = useState(true);
+  const [validated, setValidated] = useState(() => isBriefReady(initial.brief));
+  const [building, setBuilding] = useState(false);
+  const [buildError, setBuildError] = useState<unknown>(undefined);
+
+  const [scores, setScores] = useState<ContentScores | null>(null);
+  // Texte pour lequel les notes affichées ont été calculées : différent du texte actuel = recalcul en attente.
+  const [scoredFor, setScoredFor] = useState<{ content: string; title: string; brief: ContentBrief } | null>(null);
+  const computeRef = useRef(computeScores);
+  useEffect(() => {
+    computeRef.current = computeScores;
+  }, [computeScores]);
+
+  const scoresPending = !scoredFor || scoredFor.content !== content || scoredFor.title !== title || scoredFor.brief !== brief;
+  const dirty = isDirty(saved, current);
+
+  /* ---- Enregistrement ---------------------------------------------------- */
+
+  /**
+   * Envoie ce qui a changé, puis crée une version si demandé. `override` sert quand l'état React n'est pas encore à jour
+   * (fin d'une génération). Les enregistrements se suivent : un seul à la fois.
+   */
+  const persist = useCallback(
+    async (override?: Partial<DocumentSnapshot>, version?: Pick<SaveVersionRequest, "kind" | "label">): Promise<boolean> => {
+      if (inflight.current) await inflight.current.catch(() => undefined);
+      const snapshot: DocumentSnapshot = { ...currentRef.current, ...override };
+      const changes = changedFields(savedRef.current, snapshot);
+      if (!changes && !version) return true;
+      setSaving(true);
+      const job = (async () => {
+        if (changes) {
+          await api.updateDocument(documentId, changes);
+          setSaved({ ...snapshot, status: changes.status ?? savedRef.current.status });
+        }
+        if (version) {
+          const request: SaveVersionRequest = { kind: version.kind, content: snapshot.content };
+          if (version.label) request.label = version.label;
+          if (version.kind === "MANUAL_SAVE") request.title = snapshot.title;
+          await api.saveVersion(documentId, request);
+          setVersionsKey((key) => key + 1);
+        }
+      })();
+      inflight.current = job;
+      try {
+        await job;
+        setSaveFailed(false);
+        setSavedAt(Date.now());
+        return true;
+      } catch {
+        setSaveFailed(true);
+        return false;
+      } finally {
+        if (inflight.current === job) inflight.current = null;
+        setSaving(false);
+      }
+    },
+    [api, documentId, setSaved],
+  );
+
+  // Enregistrement automatique : 30 s après la dernière modification, sans créer de version.
+  useEffect(() => {
+    if (!dirty || saving || generating) return;
+    const timer = window.setTimeout(() => {
+      void persist();
+    }, AUTOSAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [dirty, saving, generating, title, content, status, brief, persist]);
+
+  const warnBeforeUnload = shouldWarnBeforeUnload({ dirty, saving });
+  useEffect(() => {
+    if (!warnBeforeUnload) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [warnBeforeUnload]);
+
+  /* ---- Notes en direct --------------------------------------------------- */
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        setScores(computeRef.current({ html: content, title, keyword: initial.keyword, brief, siteDomain: context.siteDomain }));
+      } catch {
+        // Un calcul qui échoue ne doit pas bloquer l'écriture : les dernières notes restent affichées.
+      }
+      setScoredFor({ content, title, brief });
+    }, SCORES_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [content, title, brief, initial.keyword, context.siteDomain]);
+
+  const highlights = useMemo(() => selectHighlights(scores, brief), [scores, brief]);
+
+  /* ---- Actions ----------------------------------------------------------- */
+
+  function onSaveClick() {
+    void persist(undefined, { kind: "MANUAL_SAVE" });
+  }
+
+  function onBriefChange(next: ContentBrief) {
+    setBrief(next);
+    setValidated(false);
+  }
+
+  async function onBuildBrief() {
+    setBuilding(true);
+    setBuildError(undefined);
+    try {
+      const built = await api.buildBrief(documentId);
+      // Le brief construit est déjà enregistré dans le document par le serveur.
+      setBrief(built);
+      setSaved({ ...savedRef.current, brief: built });
+      setValidated(false);
+    } catch (error) {
+      setBuildError(error);
+    } finally {
+      setBuilding(false);
+    }
+  }
+
+  function onValidateBrief() {
+    setValidated(true);
+    void persist();
+  }
+
+  function onGenerationStart() {
+    contentBeforeGeneration.current = currentRef.current.content;
+    setGenerating(true);
+  }
+
+  function onGenerationFinish(html: string, outcome: GenerationOutcome) {
+    setGenerating(false);
+    const result = resolveGeneration(html, contentBeforeGeneration.current);
+    editorRef.current?.setContent(result.content);
+    setContent(result.content);
+    if (result.persist) {
+      void persist({ content: result.content }, { kind: "AI_GENERATION", label: generationVersionLabel(outcome) });
+    }
+  }
+
+  function onRestored(restored: WritingDocumentDto) {
+    editorRef.current?.setContent(restored.content);
+    setTitle(restored.title);
+    setContent(restored.content);
+    setSaved({ ...savedRef.current, title: restored.title, content: restored.content });
+    setVersionsKey((key) => key + 1);
+  }
+
+  function onAccept(text: string, how: "replace" | "insert_after") {
+    if (how === "replace") editorRef.current?.replaceSelection(text);
+    else editorRef.current?.insertAfterSelection(text);
+  }
+
+  const tone = saveTone({ dirty, saving, failed: saveFailed, savedAt });
+  const statusText = saveStatusText({ dirty, saving, failed: saveFailed, savedAt });
+  const words = useMemo(() => wordCount(content), [content]);
+
+  return (
+    <div className="min-w-0 space-y-4">
+      <div className="flex min-w-0 items-center">
+        <Link
+          href={`/seo/${encodeURIComponent(context.siteId)}/redaction`}
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          <ArrowLeft className="size-4" aria-hidden />
+          Tous les documents
+        </Link>
+      </div>
+
+      {api.demo && <DemoBanner what="Le document, les notes et les propositions de l'IA sont simulés : rien n'est enregistré sur le serveur." />}
+
+      <header className="min-w-0 space-y-3">
+        <div className="space-y-1">
+          <label htmlFor={`${tabBase}-title`} className="sr-only">
+            Titre du document
+          </label>
+          <Input
+            id={`${tabBase}-title`}
+            value={title}
+            maxLength={MAX_TITLE_LENGTH}
+            placeholder="Document sans titre"
+            autoComplete="off"
+            onChange={(e) => setTitle(e.target.value)}
+            className="h-10 text-lg font-semibold md:text-xl pointer-coarse:h-11"
+          />
+        </div>
+        <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2">
+          <div className="w-44 max-w-full space-y-1">
+            <label htmlFor={`${tabBase}-status`} className="block text-xs text-muted-foreground">
+              Statut
+            </label>
+            <NativeSelect id={`${tabBase}-status`} value={status} onChange={(e) => setStatus(e.target.value as WritingDocStatus)} disabled={generating}>
+              {statusChoices(status).map((value) => (
+                <option key={value} value={value} disabled={value === "GENERATING"}>
+                  {WRITING_DOC_STATUS_LABELS[value]}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+          <p className="min-w-0 text-sm">
+            <span className="text-muted-foreground">Mot-clé visé : </span>
+            <span className="font-medium break-words">{initial.keyword || "—"}</span>
+          </p>
+          <p className="text-sm tabular-nums text-muted-foreground">{wordCountLabel(words)}</p>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+            <p role="status" aria-live="polite" className={cn("min-w-0 text-sm", TONE_CLASSES[tone])}>
+              {statusText}
+            </p>
+            <Button type="button" onClick={onSaveClick} disabled={saving || generating}>
+              <Save aria-hidden />
+              Enregistrer
+            </Button>
+            <ExportMenu api={api} documentId={documentId} disabled={dirty || saving || generating} />
+          </div>
+        </div>
+        {dirty && <p className="text-xs text-muted-foreground">L&apos;export reprend la dernière version enregistrée : enregistrez d&apos;abord vos modifications.</p>}
+      </header>
+
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="min-w-0 space-y-3">
+          <GenerationPanel
+            api={api}
+            documentId={documentId}
+            siteId={context.siteId}
+            hasContent={wordCount(content) > 0}
+            briefReady={validated}
+            onStart={onGenerationStart}
+            onProgress={(html) => editorRef.current?.setContent(html)}
+            onFinish={onGenerationFinish}
+          />
+          <SelectionCommandBar
+            api={api}
+            documentId={documentId}
+            siteId={context.siteId}
+            selection={generating ? null : selection}
+            onAccept={onAccept}
+          />
+          {/* L'éditeur affiche lui-même sa barre d'outils de mise en forme. */}
+          <ArticleEditor
+            ref={editorRef}
+            content={initial.content}
+            onChange={setContent}
+            onSelectionChange={setSelection}
+            highlights={highlights}
+            showHighlights={showTopics}
+            editable={!generating}
+          />
+        </div>
+
+        <aside aria-label="Panneaux d'aide à la rédaction" className="min-w-0 space-y-3">
+          <Tabs base={tabBase} label="Panneaux d'aide à la rédaction" items={SIDE_TABS} value={tab} onChange={setTab} />
+          <div {...tabPanelProps(tabBase, "notes")} hidden={tab !== "notes"} className="min-w-0">
+            <ScoresPanel
+              scores={scores}
+              brief={brief}
+              showTopics={showTopics}
+              onShowTopicsChange={setShowTopics}
+              onFocusText={(text) => editorRef.current?.focusText(text)}
+              pending={scoresPending}
+            />
+          </div>
+          <div {...tabPanelProps(tabBase, "brief")} hidden={tab !== "brief"} className="min-w-0">
+            <BriefPanel
+              brief={brief}
+              onChange={onBriefChange}
+              onBuild={() => void onBuildBrief()}
+              building={building}
+              buildError={buildError}
+              validated={validated}
+              onValidate={onValidateBrief}
+              siteId={context.siteId}
+            />
+          </div>
+          <div {...tabPanelProps(tabBase, "titles")} hidden={tab !== "titles"} className="min-w-0">
+            <TitlesPanel
+              api={api}
+              documentId={documentId}
+              siteId={context.siteId}
+              keyword={initial.keyword}
+              title={title}
+              content={content}
+              onApplyTitle={setTitle}
+            />
+          </div>
+          <div {...tabPanelProps(tabBase, "versions")} hidden={tab !== "versions"} className="min-w-0">
+            <VersionsPanel api={api} documentId={documentId} refreshKey={versionsKey} onRestored={onRestored} />
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import type { AiSpendLevel } from "@/lib/seo/ai/types";
+import { MAX_AI_MONTHLY_CAP_USD, type AiSpendLevel } from "@/lib/seo/ai/types";
 
 /** Textes et choix visuels de la section « IA » des paramètres : logique pure, testée sans rendu. */
 
@@ -79,3 +79,50 @@ export function usageLines(byUsage: Record<string, number>): UsageLine[] {
     .map(([label, costUsd]) => ({ usage: label, label, costUsd }))
     .sort((a, b) => b.costUsd - a.costUsd || a.label.localeCompare(b.label, "fr"));
 }
+
+/** Plafond maximal accepté, en dollars (même borne que le serveur). */
+export const MAX_CAP_USD = MAX_AI_MONTHLY_CAP_USD;
+
+export type CapParseResult = { ok: true; value: number } | { ok: false; error: string };
+
+const CAP_ERROR_FORMAT = "Saisissez un montant en dollars, par exemple 40 ou 40,50.";
+const CAP_ERROR_MIN = "Le plafond doit être strictement supérieur à 0 $.";
+const CAP_ERROR_MAX = `Le plafond ne peut pas dépasser ${formatDollars(MAX_AI_MONTHLY_CAP_USD)}.`;
+
+/**
+ * Lit la saisie du plafond : virgule ou point décimal, espaces (y compris insécables) et symbole « $ » tolérés.
+ * Le montant est arrondi au centime puis borné : strictement supérieur à 0, au plus 1 000 $.
+ */
+export function parseCapInput(text: string): CapParseResult {
+  const cleaned = String(text ?? "")
+    .replace(/[\s\u00a0\u202f$]/g, "")
+    .replace(",", ".");
+  if (cleaned === "") return { ok: false, error: "Saisissez un montant pour le plafond." };
+  if (!/^\d+(\.\d*)?$|^\.\d+$/.test(cleaned)) return { ok: false, error: CAP_ERROR_FORMAT };
+  const raw = Number(cleaned);
+  if (!Number.isFinite(raw)) return { ok: false, error: CAP_ERROR_FORMAT };
+  const value = Math.round(raw * 100) / 100;
+  if (value <= 0) return { ok: false, error: CAP_ERROR_MIN };
+  if (value > MAX_AI_MONTHLY_CAP_USD) return { ok: false, error: CAP_ERROR_MAX };
+  return { ok: true, value };
+}
+
+/** Valeur affichée dans le champ : « 40,00 » (virgule, 2 décimales, sans symbole ni séparateur de milliers). Vide si inconnue. */
+export function formatCapField(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value) || value <= 0) return "";
+  return value.toFixed(2).replace(".", ",");
+}
+
+/** Vrai si la saisie vaut déjà le plafond enregistré (le bouton reste alors désactivé). */
+export function isCapUnchanged(text: string, savedCapUsd: number | null): boolean {
+  if (savedCapUsd == null) return false;
+  const parsed = parseCapInput(text);
+  return parsed.ok && parsed.value === Math.round(savedCapUsd * 100) / 100;
+}
+
+/** Confirmation affichée après l'enregistrement : « Plafond enregistré : 40,00 $ ». */
+export function capSavedMessage(capUsd: number): string {
+  return `Plafond enregistré : ${formatDollars(capUsd)}`;
+}
+
+export const CAP_SAVE_FALLBACK_ERROR = "Impossible d'enregistrer le plafond.";

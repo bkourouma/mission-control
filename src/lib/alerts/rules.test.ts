@@ -92,6 +92,29 @@ describe("composeDigest", () => {
     expect(t).not.toContain("suite");
     expect(t.endsWith("https://mc.exemple.com/")).toBe(true);
   });
+  it("une alerte SEO a sa section, après YouTube et avant « À venir », et n'est pas un résumé en tête", () => {
+    const t = composeDigest(
+      [
+        { key: "a", kind: "card-due-soon", text: "échéance" },
+        { key: "b", kind: "seo", text: "chute de position" },
+        { key: "c", kind: "youtube", text: "vidéo" },
+      ],
+      "http://l",
+    );
+    expect(t).toContain("🔎 SEO\n• chute de position");
+    expect(t.indexOf("📺 YouTube")).toBeLessThan(t.indexOf("🔎 SEO"));
+    expect(t.indexOf("🔎 SEO")).toBeLessThan(t.indexOf("📅 À venir"));
+    expect(composeDigest([{ key: "b", kind: "seo", text: "seule" }], "http://l")).toBe("seule");
+    const avecResume = composeDigest(
+      [
+        { key: "b", kind: "seo", text: "chute" },
+        { key: "d", kind: "digest", text: "Bonjour" },
+        { key: "e", kind: "card-due-soon", text: "échéance" },
+      ],
+      "http://l",
+    );
+    expect(avecResume.indexOf("Bonjour")).toBeLessThan(avecResume.indexOf("🔎 SEO"));
+  });
   it("au-delà de 8 : « … et N autres »", () => {
     const t = composeDigest(mk(11), "http://l");
     expect(t).toContain("• ligne 7");

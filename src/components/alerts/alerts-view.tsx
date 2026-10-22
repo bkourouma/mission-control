@@ -30,6 +30,7 @@ interface AlertsData {
     alertDueSoon: boolean;
     morningDigest: boolean;
     alertYoutube: boolean;
+    alertSeo: boolean;
     youtubeWeekly: boolean;
     digestTime: string;
     quietEnabled: boolean;
@@ -212,6 +213,13 @@ function AlertsForm({ data }: { data: AlertsData }) {
             hint="À 1 h (seulement si elle décolle), 6 h, 24 h et 48 h après sa sortie, comparée à tes 10 vidéos précédentes au même âge. Aussi : une vidéo d'un concurrent qui fait ×3 en 24 h."
             checked={s.alertYoutube}
             onChange={(v) => set({ alertYoutube: v })}
+          />
+          <Rule
+            id="r-seo"
+            title="Alertes SEO"
+            hint="Chutes de position, baisse de trafic, problèmes d'audit, pages en erreur et rappels du plan d'actions de vos sites."
+            checked={s.alertSeo}
+            onChange={(v) => set({ alertSeo: v })}
           />
           <Rule
             id="r-youtube-weekly"

@@ -21,6 +21,7 @@ import {
 } from "@/lib/alerts/rules";
 import { effectiveRecipient, getAlertSettings } from "@/lib/alerts/settings";
 import { readGatewayConfig, sendWhatsApp, WhatsAppError } from "@/lib/alerts/whatsapp";
+import { collectSeoAlerts } from "@/lib/seo/alerts/collect";
 import { collectYoutubeAlerts } from "@/lib/youtube/alerts";
 
 /**
@@ -139,6 +140,11 @@ export async function collectAlerts(settings: AlertSettings, now = new Date()): 
   if (settings.alertYoutube || settings.youtubeWeekly) {
     // Une panne côté YouTube ne doit pas empêcher les autres alertes de partir.
     out.push(...(await collectYoutubeAlerts(settings, { now, since, appUrl }).catch((err) => (console.error("[alertes] YouTube :", (err as Error).message), []))));
+  }
+
+  if (settings.alertSeo) {
+    // Même principe : une panne côté SEO n'empêche pas les autres alertes de partir.
+    out.push(...(await collectSeoAlerts(settings, { now, since, appUrl }).catch((err) => (console.error("[alertes] SEO :", (err as Error).message), []))));
   }
   return out;
 }

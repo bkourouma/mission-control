@@ -69,6 +69,7 @@ model Account {
   unreadCount    Int       @default(0) // compteur autoritatif renvoyé par le serveur distant
 
   emails    Email[]
+  seoReports SeoReport[] // rapports SEO envoyés depuis ce compte
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -442,6 +443,7 @@ model AlertSettings {
   quietStart     String    @default("22:00") // HH:MM, heure du serveur
   quietEnd       String    @default("07:00")
   updatedAt      DateTime  @updatedAt
+  alertSeo       Boolean   @default(true) // alertes SEO (positions, trafic, audit, pages en erreur, tâches du plan d'actions, rapports)
 }
 
 // Journal des alertes : évite les doublons (dedupKey unique) et permet les réessais.
@@ -842,6 +844,14 @@ model Site {
   writingProfile    SeoWritingProfile?
   writingDocuments  SeoWritingDocument[]
   aiSpends          SeoAiSpend[]
+  alerts            SeoAlert[]
+  alertRules        SeoAlertRule[]
+  alertSettings     SeoSiteAlertSettings?
+  pageProbes        SeoPageProbe[]
+  ideas             SeoIdea[]
+  tasks             SeoTask[]
+  reports           SeoReport[]
+  reportRuns        SeoReportRun[]
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
 
@@ -1387,7 +1397,7 @@ model SeoAiSpend {
   id           Int                 @id @default(autoincrement())
   month        String // AAAA-MM (UTC)
   createdAt    DateTime            @default(now())
-  usage        String // brief | topics | article | command | titles | optimize | other (voir src/lib/seo/ai/types.ts)
+  usage        String // brief | topics | article | command | titles | optimize | report | other (voir src/lib/seo/ai/types.ts)
   model        String
   inputTokens  Int                 @default(0) // jetons d'entrée (cache compris)
   outputTokens Int                 @default(0) // jetons de sortie (raisonnement compris)
@@ -1411,4 +1421,200 @@ model SeoAiSettings {
   id            Int      @id @default(1)
   monthlyCapUsd Float    @default(30) // plafond mensuel de dépense IA, en dollars
   updatedAt     DateTime @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────
+// Alertes SEO (F8), plan d'actions (F9) et rapports (F10)
+// Tout est rattaché à un site et part avec lui (Cascade), sauf le compte d'envoi d'un rapport (SetNull : supprimer un compte
+// e-mail ne supprime pas le rapport). Les dates « jour » sont des textes AAAA-MM-JJ ; les valeurs énumérées sont des textes
+// (comme SeoAiSpend.usage) dont la liste vit dans src/lib/seo/{alerts,actions,reports}/types.ts.
+// ─────────────────────────────────────────────────────────────
+
+// Alerte SEO enregistrée dans l'outil. Une même situation (dedupKey) n'existe qu'une fois : elle est remise à jour tant
+// qu'elle dure (lastSeenAt), résolue automatiquement quand la condition disparaît, ou à la main.
+model SeoAlert {
+  id           String        @id @default(cuid())
+  siteId       String
+  site         Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  kind         String // page_error | position_drop | leave_top10 | new_keywords | traffic_drop | new_blocking_issue | competitor_ahead | custom | digest
+  dedupKey     String        @unique // clé de la situation (voir src/lib/seo/alerts/types.ts, alertDedupKey)
+  subject      String // mot-clé, page ou contrôle concerné
+  title        String
+  detail       String        @default("{}") // JSON : valeurs avant / après (AlertDetail)
+  severity     String        @default("warning") // info | warning | critical
+  status       String        @default("OPEN") // OPEN | SEEN | RESOLVED
+  firstSeenAt  DateTime      @default(now())
+  lastSeenAt   DateTime      @default(now())
+  resolvedAt   DateTime?
+  notifiedAt   DateTime? // envoi WhatsApp confié au moteur d'alertes
+  autoResolved Boolean       @default(false) // résolue par le moteur (condition disparue) plutôt qu'à la main
+  ruleId       String? // règle personnalisée à l'origine de l'alerte
+  rule         SeoAlertRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+
+  @@index([siteId, status])
+  @@index([siteId, kind])
+  @@index([ruleId])
+}
+
+// Alerte de positions personnalisée. 10 règles par site au plus (contrôle applicatif, pas de contrainte en base).
+model SeoAlertRule {
+  id        String     @id @default(cuid())
+  siteId    String
+  site      Site       @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name      String
+  target    String // keyword | tag
+  keywordId String? // mot-clé visé (target = keyword) ; sans clé étrangère : une règle orpheline est ignorée par le moteur
+  tag       String? // étiquette visée (target = tag), en minuscules
+  condition String // drop | gain | enter_top | leave_top
+  threshold Int // nombre de places (drop, gain) ou taille du top (enter_top, leave_top)
+  device    String? // desktop | mobile ; null = les deux
+  enabled   Boolean    @default(true)
+  alerts    SeoAlert[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@index([siteId])
+}
+
+// Réglages des alertes d'un site : une ligne par site, créée à la demande (valeurs par défaut du cahier des charges).
+model SeoSiteAlertSettings {
+  id                       Int      @id @default(autoincrement())
+  siteId                   String   @unique
+  site                     Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  enabled                  Boolean  @default(true) // interrupteur général du site
+  pageError                Boolean  @default(true) // page importante en erreur (4xx, 5xx)
+  positionDrop             Boolean  @default(true) // chute de position d'un mot-clé du top 10
+  leaveTop10               Boolean  @default(true) // sortie du top 10 d'un mot-clé prioritaire
+  newKeywords              Boolean  @default(true) // nouveaux mots-clés dans le top 10 (hebdomadaire)
+  trafficDrop              Boolean  @default(true) // baisse du trafic (hebdomadaire)
+  newBlockingIssue         Boolean  @default(true) // nouveau problème bloquant après l'audit
+  competitorAhead          Boolean  @default(true) // concurrent passé devant sur un mot-clé prioritaire
+  weeklyDigest             Boolean  @default(true) // récapitulatif du lundi
+  taskReminders            Boolean  @default(true) // rappel la veille de l'échéance d'une tâche du plan d'actions, puis retard
+  positionDropPlaces       Int      @default(5)
+  trafficDropPct           Int      @default(30)
+  trafficMinClicks         Int      @default(20)
+  newKeywordMinImpressions Int      @default(10)
+  priorityTag              String   @default("prioritaire")
+  updatedAt                DateTime @updatedAt
+}
+
+// État de la sonde des pages importantes (accueil et pages cibles) : une ligne par site et par page. L'alerte « page en erreur »
+// part après 2 échecs consécutifs ; la ligne garde le compte entre deux passages (et un redémarrage du worker).
+model SeoPageProbe {
+  id            Int       @id @default(autoincrement())
+  siteId        String
+  site          Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  url           String
+  lastStatus    Int? // dernier code HTTP ; null = aucune réponse (délai dépassé, connexion refusée)
+  failures      Int       @default(0) // échecs consécutifs
+  lastCheckedAt DateTime?
+  lastError     String? // motif court, sans secret
+
+  @@unique([siteId, url])
+}
+
+// Idée du plan d'actions, calculée localement. dedupKey = site + règle + objet : relancer le calcul ne crée pas de doublon.
+model SeoIdea {
+  id         String   @id @default(cuid())
+  siteId     String
+  site       Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  type       String // strategy | content | semantic | technical | ux | serp_features | links
+  source     String // audit | ga4 | gsc | ranks | serp | writing
+  dedupKey   String   @unique
+  page       String?
+  keyword    String?
+  title      String
+  rationale  String   @default("{}") // JSON : chiffres qui justifient l'idée
+  priority   String   @default("medium") // high | medium | low
+  status     String   @default("NEW") // NEW | TASKED | DISMISSED
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  lastSeenAt DateTime @default(now())
+
+  @@index([siteId, status])
+  @@index([siteId, type])
+}
+
+// Tâche du plan d'actions SEO (propre au SEO, sans lien avec le Kanban). Échéance en texte AAAA-MM-JJ : jour calendaire
+// sans fuseau, comme les autres dates du module SEO (le Kanban, lui, stocke minuit UTC dans un DateTime).
+model SeoTask {
+  id          String    @id @default(cuid())
+  siteId      String
+  site        Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  type        String    @default("other") // les 7 types d'idée, ou other
+  assignee    String? // texte libre (l'application n'a qu'un utilisateur)
+  dueDate     String? // AAAA-MM-JJ
+  priority    String    @default("NORMAL") // LOW | NORMAL | HIGH | URGENT
+  status      String    @default("TODO") // TODO | DOING | DONE
+  completedAt DateTime? // posé au passage à DONE, retiré si la tâche est rouverte
+  sourceKind  String    @default("manual") // idea | audit_issue | alert | manual
+  sourceId    String? // identifiant de l'idée, du problème d'audit ou de l'alerte d'origine
+  page        String?
+  keyword     String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([siteId, status])
+  @@index([siteId, completedAt])
+}
+
+// Rapport : modèle et réglages d'envoi. Les rapports produits sont dans SeoReportRun.
+model SeoReport {
+  id              String         @id @default(cuid())
+  siteId          String
+  site            Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name            String
+  template        String         @default("custom") // monthly | gsc | ga4 | audit | competition | custom
+  blocks          String         @default("[]") // JSON : liste de blocs (voir src/lib/seo/reports/types.ts)
+  schedule        String         @default("none") // none | daily | weekly | monthly
+  recipients      String         @default("[]") // JSON : adresses e-mail
+  senderAccountId String? // compte e-mail de Mission Control qui envoie ; null = pas d'e-mail, seulement la notification WhatsApp
+  senderAccount   Account?       @relation(fields: [senderAccountId], references: [id], onDelete: SetNull)
+  autoSend        Boolean        @default(true) // false : le rapport attend en brouillon, modifiable, puis part à la main
+  periodPreset    String         @default("last_month") // last_month | last_week | last_day | last_28_days
+  runs            SeoReportRun[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([siteId])
+  @@index([schedule])
+  @@index([senderAccountId])
+}
+
+// Rapport produit pour une période. dedupKey (rapport + période) empêche le double envoi.
+model SeoReportRun {
+  id              String    @id @default(cuid())
+  reportId        String
+  report          SeoReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  siteId          String
+  site            Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  periodStart     String // AAAA-MM-JJ
+  periodEnd       String // AAAA-MM-JJ
+  status          String    @default("DRAFT") // DRAFT | READY | SENT | FAILED
+  summary         String? // résumé en 5 lignes rédigé par l'IA, modifiable
+  summaryEditedAt DateTime?
+  pdfPath         String? // fichier sous data/, jamais renvoyé tel quel aux écrans
+  pdfBytes        Int?
+  error           String? // motif en français, sans secret
+  sentAt          DateTime?
+  dedupKey        String    @unique
+  createdAt       DateTime  @default(now())
+
+  @@index([reportId, createdAt])
+  @@index([siteId, createdAt])
+}
+
+// Logo et couleurs de la structure : une seule ligne (id = 1), créée à la demande. Le logo (PNG, JPEG ou SVG nettoyé,
+// 300 Ko au plus, contrôlé dans le code) est stocké en base64.
+model SeoBranding {
+  id           Int      @id @default(1)
+  name         String   @default("")
+  logoMime     String?
+  logoData     String?
+  primaryColor String   @default("#1d4ed8")
+  accentColor  String   @default("#f59e0b")
+  updatedAt    DateTime @updatedAt
 }

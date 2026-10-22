@@ -1,0 +1,70 @@
+/**
+ * Types communs du moteur d'évaluation des alertes SEO : ce que produit chaque évaluateur (positions, Search Console, audit,
+ * sonde des pages) et ce que consomme l'enregistrement (`store.ts`). TypeScript pur : aucun import de Prisma ni de Node.
+ *
+ * Principe : chaque évaluateur calcule les situations VRAIES maintenant (`candidates`) et indique quelles alertes déjà
+ * ouvertes restent vraies sans changement (`keepKeys`). Tout le reste des alertes ouvertes du même type est résolu
+ * automatiquement par `reconcileAlerts` (store.ts). Un évaluateur ne touche jamais à la base en écriture.
+ */
+import type { AlertDetail, AlertSeverity, SeoAlertKind, SeoAlertRuleDto, SiteAlertSettings } from "./types";
+
+/** Situation vraie maintenant, prête à être enregistrée. `dedupKey` vient des fonctions `*Key` du contrat. */
+export interface AlertCandidate {
+  dedupKey: string;
+  kind: SeoAlertKind;
+  /** Mot-clé, page ou contrôle concerné (texte court, sans secret). */
+  subject: string;
+  /** Phrase française courte, sans secret ni donnée personnelle. */
+  title: string;
+  detail: AlertDetail;
+  severity: AlertSeverity;
+  /** Règle personnalisée à l'origine de l'alerte (kind « custom » seulement). */
+  ruleId?: string | null;
+}
+
+/** Résultat d'un évaluateur. */
+export interface EvaluationResult {
+  /** Situations à créer ou à remettre à jour (`lastSeenAt`, titre, détail). */
+  candidates: AlertCandidate[];
+  /**
+   * Clés d'alertes DÉJÀ ouvertes (OPEN ou SEEN) dont la situation est toujours vraie mais qui ne sont pas recréées par ce
+   * passage (ex. une chute de position de la semaine dernière qui n'est pas rattrapée). Elles restent ouvertes, intactes.
+   */
+  keepKeys: string[];
+}
+
+export const EMPTY_EVALUATION: EvaluationResult = { candidates: [], keepKeys: [] };
+
+/** Alerte ouverte (OPEN ou SEEN) telle que la voit un évaluateur. */
+export interface OpenAlertRef {
+  dedupKey: string;
+  kind: SeoAlertKind;
+  subject: string;
+  detail: AlertDetail;
+  ruleId: string | null;
+}
+
+/** Site évalué (site actif, c'est-à-dire non archivé). */
+export interface EvalSite {
+  id: string;
+  name: string;
+  /** Domaine sans protocole ni « www. ». */
+  domain: string;
+}
+
+/** Entrée commune des évaluateurs branchés dans le tick. */
+export interface EvalInput {
+  site: EvalSite;
+  settings: SiteAlertSettings;
+  /** Règles personnalisées du site, actives ou non (les évaluateurs ignorent les inactives). */
+  rules: SeoAlertRuleDto[];
+  /** Alertes ouvertes du site pour les types gérés par l'évaluateur. */
+  openAlerts: OpenAlertRef[];
+  now: Date;
+}
+
+/** Types gérés par chaque évaluateur (sert à `reconcileAlerts` : seuls ces types sont résolus automatiquement). */
+export const RANK_EVAL_KINDS = ["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"] as const satisfies readonly SeoAlertKind[];
+export const GSC_EVAL_KINDS = ["new_keywords", "traffic_drop"] as const satisfies readonly SeoAlertKind[];
+export const AUDIT_EVAL_KINDS = ["new_blocking_issue"] as const satisfies readonly SeoAlertKind[];
+export const PROBE_EVAL_KINDS = ["page_error"] as const satisfies readonly SeoAlertKind[];

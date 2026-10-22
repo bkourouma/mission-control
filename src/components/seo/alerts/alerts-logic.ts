@@ -1,0 +1,252 @@
+/**
+ * Logique pure de la liste des alertes : filtres de l'écran, liens vers l'objet concerné, libellés de dates relatives,
+ * compteurs, actions possibles selon le statut et mise en forme des valeurs « avant → après ».
+ */
+import {
+  ALERT_KINDS,
+  ALERT_KIND_LABELS,
+  ALERT_SEVERITIES,
+  ALERT_SEVERITY_LABELS,
+  ALERT_STATUSES,
+  type AlertDetailValue,
+  type AlertSeverity,
+  type AlertStatus,
+  type SeoAlertDto,
+  type SeoAlertKind,
+} from "@/lib/seo/alerts/types";
+import { safeHttpUrl } from "@/lib/seo/safe-url";
+import type { AlertsFilter } from "./api-types";
+
+// ─────────────────────────────────────────────────────────────
+// Filtres de l'écran
+// ─────────────────────────────────────────────────────────────
+
+export type StatusChoice = AlertStatus | "all";
+export type KindChoice = SeoAlertKind | "all";
+export type SeverityChoice = AlertSeverity | "all";
+export type PeriodChoice = "7" | "30" | "90" | "all";
+
+/** État des quatre listes déroulantes (« all » = pas de filtre). */
+export interface AlertsFilterState {
+  status: StatusChoice;
+  kind: KindChoice;
+  severity: SeverityChoice;
+  period: PeriodChoice;
+}
+
+export const DEFAULT_FILTER_STATE: AlertsFilterState = { status: "OPEN", kind: "all", severity: "all", period: "30" };
+
+export const STATUS_FILTER_OPTIONS: { value: StatusChoice; label: string }[] = [
+  { value: "all", label: "Toutes" },
+  { value: "OPEN", label: "Ouvertes" },
+  { value: "SEEN", label: "Vues" },
+  { value: "RESOLVED", label: "Résolues" },
+];
+
+export const KIND_FILTER_OPTIONS: { value: KindChoice; label: string }[] = [
+  { value: "all", label: "Tous" },
+  ...ALERT_KINDS.map((k) => ({ value: k as KindChoice, label: ALERT_KIND_LABELS[k] })),
+];
+
+export const SEVERITY_FILTER_OPTIONS: { value: SeverityChoice; label: string }[] = [
+  { value: "all", label: "Toutes" },
+  ...ALERT_SEVERITIES.map((s) => ({ value: s as SeverityChoice, label: ALERT_SEVERITY_LABELS[s] })),
+];
+
+export const PERIOD_FILTER_OPTIONS: { value: PeriodChoice; label: string }[] = [
+  { value: "7", label: "7 jours" },
+  { value: "30", label: "30 jours" },
+  { value: "90", label: "90 jours" },
+  { value: "all", label: "Toute la période" },
+];
+
+/** Valeur d'une liste déroulante retenue seulement si elle fait partie des choix (sinon la valeur par défaut). */
+export function pickChoice<T extends string>(value: string, options: readonly { value: T }[], fallback: T): T {
+  return options.find((o) => o.value === value)?.value ?? fallback;
+}
+
+/** Filtre transmis à l'accès aux données : « all » ne filtre pas ; toute la période = `sinceDays` nul. */
+export function toAlertsFilter(state: AlertsFilterState): AlertsFilter {
+  const filter: AlertsFilter = { sinceDays: state.period === "all" ? null : Number(state.period) };
+  if (state.status !== "all") filter.status = state.status;
+  if (state.kind !== "all") filter.kind = state.kind;
+  if (state.severity !== "all") filter.severity = state.severity;
+  return filter;
+}
+
+/** Une alerte qui vient de changer de statut reste-t-elle dans la liste affichée ? */
+export function matchesStatusFilter(alert: Pick<SeoAlertDto, "status">, status: StatusChoice): boolean {
+  return status === "all" || alert.status === status;
+}
+
+/** Message d'une liste vide, adapté au filtre : « Tout va bien » seulement pour les alertes ouvertes. */
+export function emptyMessage(state: AlertsFilterState): string {
+  const others = state.kind !== "all" || state.severity !== "all" || state.period !== "30";
+  if (state.status === "OPEN" && !others) return "Aucune alerte ouverte. Tout va bien.";
+  if (state.status === "OPEN") return "Aucune alerte ouverte ne correspond à ces filtres. Tout va bien de ce côté.";
+  return "Aucune alerte ne correspond à ces filtres. Élargissez la période ou changez de statut.";
+}
+
+// ─────────────────────────────────────────────────────────────
+// Compteurs
+// ─────────────────────────────────────────────────────────────
+
+export function countByStatus(alerts: readonly Pick<SeoAlertDto, "status">[]): Record<AlertStatus, number> {
+  const counts: Record<AlertStatus, number> = { OPEN: 0, SEEN: 0, RESOLVED: 0 };
+  for (const a of alerts) counts[a.status] += 1;
+  return counts;
+}
+
+const COUNT_WORDS: Record<AlertStatus, string> = { OPEN: "ouverte", SEEN: "vue", RESOLVED: "résolue" };
+
+/** « 3 ouvertes · 2 vues · 5 résolues » (accords au singulier) ; « Aucune alerte » si la liste est vide. */
+export function countsLabel(alerts: readonly Pick<SeoAlertDto, "status">[]): string {
+  if (alerts.length === 0) return "Aucune alerte";
+  const c = countByStatus(alerts);
+  return ALERT_STATUSES.map((s) => `${c[s]} ${COUNT_WORDS[s]}${c[s] > 1 ? "s" : ""}`).join(" · ");
+}
+
+// ─────────────────────────────────────────────────────────────
+// Actions selon le statut
+// ─────────────────────────────────────────────────────────────
+
+export interface AlertAction {
+  label: string;
+  target: AlertStatus;
+  /** Action principale (mise en avant) ou secondaire. */
+  primary: boolean;
+}
+
+/** Ouverte : marquer comme vue ou résoudre ; vue : résoudre ou rouvrir ; résolue : rouvrir. */
+export function alertActions(status: AlertStatus): AlertAction[] {
+  if (status === "OPEN") return [{ label: "Marquer comme vue", target: "SEEN", primary: false }, { label: "Résoudre", target: "RESOLVED", primary: true }];
+  if (status === "SEEN") return [{ label: "Résoudre", target: "RESOLVED", primary: true }, { label: "Rouvrir", target: "OPEN", primary: false }];
+  return [{ label: "Rouvrir", target: "OPEN", primary: false }];
+}
+
+// ─────────────────────────────────────────────────────────────
+// Lien vers l'objet concerné
+// ─────────────────────────────────────────────────────────────
+
+export interface AlertLink {
+  href: string;
+  label: string;
+  /** Lien vers un autre site : ouvert dans un nouvel onglet. */
+  external: boolean;
+}
+
+/** Où aller pour traiter l'alerte. Une page en erreur pointe vers la page elle-même si son adresse est un lien sûr. */
+export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, siteId: string): AlertLink {
+  const base = `/seo/${siteId}`;
+  switch (alert.kind) {
+    case "new_keywords":
+      return { href: `${base}/search-console`, label: "Voir la Search Console", external: false };
+    case "traffic_drop":
+      return { href: `${base}/trafic`, label: "Voir le trafic", external: false };
+    case "new_blocking_issue":
+      return { href: `${base}/audit/problemes`, label: "Voir les problèmes", external: false };
+    case "page_error": {
+      const page = safeHttpUrl(alert.detail.page);
+      if (page) return { href: page, label: "Ouvrir la page", external: true };
+      return { href: `${base}/audit`, label: "Ouvrir l'audit", external: false };
+    }
+    default:
+      return { href: `${base}/positions/vue-ensemble`, label: "Voir les positions", external: false };
+  }
+}
+
+/** Lien vers l'onglet des tâches du plan d'actions. */
+export function tasksLink(siteId: string): string {
+  return `/seo/${siteId}/actions?onglet=taches`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Dates
+// ─────────────────────────────────────────────────────────────
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
+
+/** « il y a 3 jours », « hier », « à l'instant ». `now` est injecté pour que le résultat soit reproductible. */
+export function relativeDateLabel(iso: string, now: Date): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "date inconnue";
+  const diff = now.getTime() - t;
+  if (diff < MINUTE) return "à l'instant";
+  if (diff < HOUR) return `il y a ${plural(Math.floor(diff / MINUTE), "minute", "minutes")}`;
+  if (diff < DAY) return `il y a ${plural(Math.floor(diff / HOUR), "heure", "heures")}`;
+  const days = Math.floor(diff / DAY);
+  if (days === 1) return "hier";
+  if (days < 14) return `il y a ${days} jours`;
+  if (days < 60) return `il y a ${Math.floor(days / 7)} semaines`;
+  return `il y a ${Math.floor(days / 30)} mois`;
+}
+
+const ABSOLUTE = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+
+/** « 12 octobre 2026 » (jour UTC de l'instant). */
+export function absoluteDateLabel(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : ABSOLUTE.format(d);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Avant / après
+// ─────────────────────────────────────────────────────────────
+
+const NUMBER = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
+
+/** Valeur lisible : nombre à la française, texte tel quel, oui/non, « — » si absente ; unité collée par une espace insécable. */
+export function formatDetailValue(value: AlertDetailValue | undefined, unit?: string): string {
+  if (value === undefined || value === null) return "—";
+  if (typeof value === "boolean") return value ? "oui" : "non";
+  const text = typeof value === "number" ? NUMBER.format(value) : value;
+  if (!unit) return text;
+  if (unit === "%") return `${text} %`;
+  // Accord de l'unité : « 1 place », « 5 places » (inchangée si elle finit déjà par s ou x).
+  const many = typeof value === "number" && Math.abs(value) >= 2 && !/[sx]$/.test(unit);
+  return `${text} ${many ? `${unit}s` : unit}`;
+}
+
+export interface BeforeAfter {
+  before: string;
+  after: string;
+}
+
+/** Texte des deux côtés d'un « avant → après » ; null s'il n'y a ni avant ni après à montrer. */
+export function beforeAfterText(d: { before?: AlertDetailValue; after?: AlertDetailValue; unit?: string }): BeforeAfter | null {
+  if (d.before === undefined && d.after === undefined) return null;
+  return { before: formatDetailValue(d.before, d.unit), after: formatDetailValue(d.after, d.unit) };
+}
+
+/** Y a-t-il quelque chose à déplier pour cette alerte ? */
+export function hasDetail(alert: Pick<SeoAlertDto, "detail">): boolean {
+  const d = alert.detail;
+  return beforeAfterText(d) !== null || !!d.device || !!d.page || !!d.keyword || !!d.note || (d.items?.length ?? 0) > 0;
+}
+
+export const DEVICE_LABELS = { desktop: "Ordinateur", mobile: "Mobile" } as const;
+
+// ─────────────────────────────────────────────────────────────
+// Liste locale (mises à jour optimistes)
+// ─────────────────────────────────────────────────────────────
+
+/** Remplace l'alerte de même identifiant, ou l'insère à sa place (plus récent d'abord) si elle n'est plus dans la liste. */
+export function upsertAlert(list: readonly SeoAlertDto[], alert: SeoAlertDto): SeoAlertDto[] {
+  if (list.some((a) => a.id === alert.id)) return list.map((a) => (a.id === alert.id ? alert : a));
+  const next = [...list, alert];
+  return next.sort((x, y) => Date.parse(y.lastSeenAt) - Date.parse(x.lastSeenAt));
+}
+
+/** Alerte après un changement de statut annoncé avant la réponse du serveur (même règle que le serveur pour `resolvedAt`). */
+export function withOptimisticStatus(alert: SeoAlertDto, status: AlertStatus, now: Date): SeoAlertDto {
+  return { ...alert, status, autoResolved: false, resolvedAt: status === "RESOLVED" ? now.toISOString() : null };
+}
+
+/** Phrase annoncée aux lecteurs d'écran après un changement de statut réussi. */
+export function statusChangeNotice(status: AlertStatus): string {
+  return status === "SEEN" ? "Alerte marquée comme vue." : status === "RESOLVED" ? "Alerte résolue." : "Alerte rouverte.";
+}

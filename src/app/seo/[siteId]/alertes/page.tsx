@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { Bell } from "lucide-react";
-import { ComingSoon } from "@/components/seo/ui/coming-soon";
+import { AlertsScreen, alertsTabFromParam } from "@/components/seo/alerts/alerts-screen";
 
 export const metadata: Metadata = { title: "Alertes" };
 
-export default function SeoAlertsPage() {
-  return <ComingSoon title="Écran en préparation" description="Vous pourrez ici définir des règles d'alerte et consulter les dégradations détectées sur votre site." icon={Bell} />;
+export default async function SeoAlertsPage({ params, searchParams }: PageProps<"/seo/[siteId]/alertes">) {
+  const [{ siteId }, search] = await Promise.all([params, searchParams]);
+  return <AlertsScreen context={{ siteId }} initialTab={alertsTabFromParam(search.onglet)} />;
 }

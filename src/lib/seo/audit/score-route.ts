@@ -78,22 +78,63 @@ export function requiredEnumParam<T extends string>(sp: URLSearchParams, name: s
   return v;
 }
 
-const BODY_TOO_BIG = `Le corps de la requête est trop volumineux (${BODY_MAX_CHARS} caractères au plus).`;
+/** Plafond d'un corps de requête, en OCTETS (même valeur numérique que BODY_MAX_CHARS). */
+export const BODY_MAX_BYTES = BODY_MAX_CHARS;
+/** Plafond du corps des réglages (liste d'adresses jusqu'à 10 000 entrées) : 2 Mio. */
+export const SETTINGS_BODY_MAX_BYTES = 2 * 1024 * 1024;
+const bodyTooBig = (max: number): string => `Le corps de la requête est trop volumineux (${max} octets au plus).`;
+const BODY_INVALID = "Corps de requête JSON invalide.";
 
-/** Lit un corps JSON borné à BODY_MAX_CHARS caractères (400 en français au-delà ; 400 aussi si le JSON est invalide). */
-export async function readBoundedJson(req: Request): Promise<unknown> {
+/**
+ * Lit le corps en flux avec un plafond d'octets (`maxBytes`, BODY_MAX_BYTES par défaut) : dès que le total le dépasse, la lecture est annulée et
+ * la requête refusée (400), sans jamais garder le corps entier en mémoire, même sans content-length (transfert par
+ * morceaux) ou avec un content-length trompeur.
+ */
+export async function readBoundedText(req: Request, opts: { maxBytes?: number } = {}): Promise<string> {
+  const maxBytes = opts.maxBytes ?? BODY_MAX_BYTES;
   const declared = Number(req.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > BODY_MAX_CHARS * 4) throw new HttpError(400, BODY_TOO_BIG);
-  let text: string;
-  try {
-    text = await req.text();
-  } catch {
-    throw new HttpError(400, "Corps de requête JSON invalide.");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await req.body?.cancel().catch(() => undefined);
+    throw new HttpError(400, bodyTooBig(maxBytes));
   }
-  if (text.length > BODY_MAX_CHARS) throw new HttpError(400, BODY_TOO_BIG);
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new HttpError(400, bodyTooBig(maxBytes));
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(400, BODY_INVALID);
+  }
+  const all = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    all.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
+/**
+ * Lit un corps JSON borné à BODY_MAX_BYTES octets (400 en français au-delà ; 400 aussi si le JSON est invalide ou vide,
+ * sauf avec `allowEmpty` : un corps vide donne alors `{}`).
+ */
+export async function readBoundedJson(req: Request, opts: { allowEmpty?: boolean; maxBytes?: number } = {}): Promise<unknown> {
+  const text = await readBoundedText(req, { maxBytes: opts.maxBytes });
+  if (opts.allowEmpty && text.trim() === "") return {};
   try {
     return JSON.parse(text);
   } catch {
-    throw new HttpError(400, "Corps de requête JSON invalide.");
+    throw new HttpError(400, BODY_INVALID);
   }
 }

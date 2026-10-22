@@ -35,8 +35,8 @@ export function navItems(siteId: string | null): NavItem[] {
     site("positions", "Positions", "/positions"),
     site("concurrents", "Concurrents", "/concurrents"),
     site("agent", "Agent SEO", "/agent"),
+    site("audit", "Audit", "/audit"),
     site("parametres", "Paramètres", "/parametres"),
-    soon("audit", "Audit"),
     soon("mots-cles", "Mots-clés"),
     soon("rapports", "Rapports"),
   ];

@@ -6,6 +6,7 @@
 export { ComingSoon } from "./coming-soon";
 export { DataTable, type DataColumn, type DataTableProps } from "./data-table";
 export { DeltaBadge } from "./delta-badge";
+export { InfoTip } from "./info-tip";
 export { KpiCard } from "./kpi-card";
 export { PeriodPicker, type PeriodPickerProps } from "./period-picker";
 export { SectionHeader } from "./section-header";
@@ -25,6 +26,7 @@ export {
   formatShortDate,
   formatSignedNumber,
   formatSignedPercent,
+  pointsUnit,
 } from "./format";
 export { SEO_CHART_VARS, seoChartColor } from "./palette";
 export { SCOPE_NOTE_TEXT, ScopeNote, scopeNoteText } from "./scope-note";

@@ -1,0 +1,396 @@
+{
+  "kind": "pagespeedonline#result",
+  "id": "https://www.exemple.test/",
+  "loadingExperience": {
+    "id": "https://www.exemple.test/",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": {
+        "percentile": 3200,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "AVERAGE"
+      },
+      "INTERACTION_TO_NEXT_PAINT": {
+        "percentile": 310,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "AVERAGE"
+      },
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": {
+        "percentile": 8,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "FAST"
+      },
+      "FIRST_CONTENTFUL_PAINT_MS": {
+        "percentile": 1900,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "AVERAGE"
+      }
+    },
+    "overall_category": "AVERAGE",
+    "initial_url": "https://www.exemple.test/"
+  },
+  "originLoadingExperience": {
+    "id": "https://www.exemple.test",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": {
+        "percentile": 2900,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "AVERAGE"
+      },
+      "INTERACTION_TO_NEXT_PAINT": {
+        "percentile": 260,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "AVERAGE"
+      },
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": {
+        "percentile": 12,
+        "distributions": [
+          {
+            "min": 0,
+            "max": 1,
+            "proportion": 0.7
+          }
+        ],
+        "category": "AVERAGE"
+      }
+    },
+    "overall_category": "AVERAGE",
+    "initial_url": "https://www.exemple.test"
+  },
+  "lighthouseResult": {
+    "requestedUrl": "https://www.exemple.test/",
+    "finalUrl": "https://www.exemple.test/",
+    "lighthouseVersion": "12.2.1",
+    "fetchTime": "2026-10-20T08:15:00.000Z",
+    "audits": {
+      "largest-contentful-paint": {
+        "title": "Largest Contentful Paint",
+        "score": 0.4,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 4120.6
+      },
+      "cumulative-layout-shift": {
+        "title": "Cumulative Layout Shift",
+        "score": 0.9,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 0.0834
+      },
+      "total-blocking-time": {
+        "title": "Total Blocking Time",
+        "score": 0.5,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 612.3
+      },
+      "render-blocking-resources": {
+        "title": "Eliminate render-blocking resources",
+        "score": 0.3,
+        "scoreDisplayMode": "metricSavings",
+        "numericValue": 1240,
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 1240,
+          "items": []
+        },
+        "metricSavings": {
+          "LCP": 1240,
+          "FCP": 1240
+        }
+      },
+      "unused-javascript": {
+        "title": "Reduce unused JavaScript",
+        "score": 0.3,
+        "scoreDisplayMode": "metricSavings",
+        "numericValue": 850,
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 850,
+          "overallSavingsBytes": 412300,
+          "items": []
+        },
+        "metricSavings": {
+          "LCP": 850,
+          "FCP": 850
+        }
+      },
+      "uses-optimized-images": {
+        "title": "Efficiently encode images",
+        "score": 0.3,
+        "scoreDisplayMode": "metricSavings",
+        "numericValue": 850,
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 850,
+          "overallSavingsBytes": 98200,
+          "items": []
+        },
+        "metricSavings": {
+          "LCP": 850,
+          "FCP": 850
+        }
+      },
+      "modern-image-formats": {
+        "title": "Serve images in next-gen formats",
+        "score": 0.5,
+        "scoreDisplayMode": "metricSavings",
+        "numericValue": 620,
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 620,
+          "overallSavingsBytes": 187400,
+          "items": []
+        },
+        "metricSavings": {
+          "LCP": 620,
+          "FCP": 620
+        }
+      },
+      "unused-css-rules": {
+        "title": "Reduce unused CSS",
+        "score": 0.6,
+        "scoreDisplayMode": "metricSavings",
+        "numericValue": 310,
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 310,
+          "overallSavingsBytes": 56700,
+          "items": []
+        },
+        "metricSavings": {
+          "LCP": 310,
+          "FCP": 310
+        }
+      },
+      "server-response-time": {
+        "title": "Initial server response time was short",
+        "score": 1,
+        "scoreDisplayMode": "binary",
+        "numericValue": 120,
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 0,
+          "items": []
+        }
+      },
+      "uses-text-compression": {
+        "title": "Enable text compression",
+        "score": 1,
+        "scoreDisplayMode": "binary",
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 0,
+          "items": []
+        }
+      },
+      "dom-size": {
+        "title": "Avoid an excessive DOM size",
+        "score": 0.4,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 2340,
+        "details": {
+          "type": "table",
+          "items": []
+        }
+      },
+      "third-party-summary": {
+        "title": "Reduce the impact of third-party code",
+        "score": 0.6,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 480,
+        "details": {
+          "type": "table",
+          "items": []
+        }
+      },
+      "bootup-time": {
+        "title": "Reduce JavaScript execution time",
+        "score": 0.85,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 2300,
+        "details": {
+          "type": "table",
+          "items": []
+        }
+      },
+      "mainthread-work-breakdown": {
+        "title": "Minimize main-thread work",
+        "score": 0.95,
+        "scoreDisplayMode": "numeric",
+        "numericValue": 3100,
+        "details": {
+          "type": "table",
+          "items": []
+        }
+      },
+      "font-display": {
+        "title": "All text remains visible during webfont loads",
+        "score": null,
+        "scoreDisplayMode": "informative"
+      },
+      "viewport": {
+        "title": "Has a viewport meta tag",
+        "score": null,
+        "scoreDisplayMode": "notApplicable"
+      },
+      "meta-description": {
+        "title": "Document has a meta description",
+        "score": 0,
+        "scoreDisplayMode": "binary"
+      },
+      "image-alt": {
+        "title": "Image elements have [alt] attributes",
+        "score": 0,
+        "scoreDisplayMode": "binary",
+        "details": {
+          "type": "opportunity",
+          "overallSavingsMs": 900,
+          "items": []
+        }
+      }
+    },
+    "categories": {
+      "performance": {
+        "id": "performance",
+        "title": "Performance",
+        "score": 0.47,
+        "auditRefs": [
+          {
+            "id": "largest-contentful-paint",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "cumulative-layout-shift",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "total-blocking-time",
+            "weight": 0,
+            "group": "metrics"
+          },
+          {
+            "id": "render-blocking-resources",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "unused-javascript",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "uses-optimized-images",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "modern-image-formats",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "unused-css-rules",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "server-response-time",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "uses-text-compression",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "dom-size",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "third-party-summary",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "bootup-time",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "mainthread-work-breakdown",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "font-display",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "viewport",
+            "weight": 0,
+            "group": "load-opportunities"
+          },
+          {
+            "id": "screenshot-thumbnails",
+            "weight": 0,
+            "group": "hidden"
+          }
+        ]
+      },
+      "seo": {
+        "id": "seo",
+        "title": "SEO",
+        "score": 0.9,
+        "auditRefs": [
+          {
+            "id": "meta-description",
+            "weight": 0
+          },
+          {
+            "id": "image-alt",
+            "weight": 0
+          }
+        ]
+      }
+    }
+  },
+  "analysisUTCTimestamp": "2026-10-20T08:15:20.000Z"
+}

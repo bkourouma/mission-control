@@ -5,6 +5,8 @@ import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { formatCount, formatDecimal, formatPercent, pointsUnit } from "@/components/seo/ui/format";
 import { Sparkline } from "@/components/seo/ui/sparkline";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
+import { HealthBlock } from "./health-block";
+import { SpeedBlock } from "./speed-block";
 import type { ProjectCard as ProjectCardData, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import { cn } from "@/lib/utils";
 
@@ -33,15 +35,6 @@ function Metric({ children, spark, sparkLabel }: { children: ReactNode; spark?: 
         </div>
       )}
     </div>
-  );
-}
-
-function Soon({ text }: { text: string }) {
-  return (
-    <p className="py-1 text-sm text-muted-foreground">
-      <span className="mr-2 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium">Bientôt</span>
-      {text}
-    </p>
   );
 }
 
@@ -142,8 +135,8 @@ export function ProjectCard({ card }: { card: ProjectCardData }) {
       </header>
 
       <div className="border-t border-border">
-        <Block label="Santé du site">
-          <Soon text="Audit à venir" />
+        <Block label="Santé du site" href={`/seo/${card.id}/audit`}>
+          <HealthBlock block={card.health} href={`/seo/${card.id}/audit`} />
         </Block>
         <Block label="Trafic organique" href={`/seo/${card.id}/search-console`}>
           <TrafficContent traffic={card.traffic} siteId={card.id} />
@@ -151,8 +144,8 @@ export function ProjectCard({ card }: { card: ProjectCardData }) {
         <Block label="Visibilité et positions" href={`/seo/${card.id}/positions`}>
           <VisibilityContent visibility={card.visibility} siteId={card.id} />
         </Block>
-        <Block label="Vitesse">
-          <Soon text="Mesure à venir" />
+        <Block label="Vitesse" href={`/seo/${card.id}/audit/vitesse`}>
+          <SpeedBlock block={card.speed} href={`/seo/${card.id}/audit/vitesse`} />
         </Block>
       </div>
     </article>

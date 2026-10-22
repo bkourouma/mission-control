@@ -1,9 +1,11 @@
 /**
  * Calculs PURS de la page « Projets » (aucun accès à la base) : agrégation des clics 28 j / 28 j précédents,
- * bloc de visibilité à partir du résumé des relevés, regroupement par dossier. La lecture de la base est dans `dashboard.ts`.
+ * bloc de visibilité à partir du résumé des relevés, bloc de vitesse, regroupement par dossier. La lecture de la base est dans `dashboard.ts`.
  */
 import { shiftDays } from "@/lib/seo/period";
-import type { ProjectCard, ProjectGroup, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import { healthBand } from "@/lib/seo/audit/types";
+import type { HealthBlock, ProjectCard, ProjectGroup, SpeedBlock, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import type { HomeSpeedCompact } from "@/lib/seo/speed/read-types";
 import type { IsoDate } from "@/lib/seo/types";
 import type { SiteRankBlockData } from "@/lib/seo/rank-metrics-types";
 
@@ -85,6 +87,90 @@ export function visibilityBlockFromRank(data: SiteRankBlockData | undefined): Vi
     sparkline: data.sparkline.slice(-VISIBILITY_WEEKS),
     device: data.device,
     lastCheckAt: `${data.lastWeek}T00:00:00.000Z`,
+  };
+}
+
+// ── Vitesse ──────────────────────────────────────────────────
+
+/** Message affiché quand la mesure a échoué sans en dire la raison. */
+export const SPEED_FAILED_FALLBACK = "La dernière mesure de vitesse a échoué.";
+
+/**
+ * Bloc « Vitesse » à partir de la dernière mesure de l'accueil sur mobile (`HomeSpeedCompact`).
+ * - aucune mesure : NO_KEY si la clé PageSpeed manque, sinon NO_DATA ;
+ * - dernière mesure en échec : FAILED avec son message ; sinon OK.
+ */
+export function speedBlockFromCompact(compact: HomeSpeedCompact | null, keyConfigured: boolean): SpeedBlock {
+  if (!compact) return keyConfigured ? { state: "NO_DATA" } : { state: "NO_KEY" };
+  if (compact.error !== null) return { state: "FAILED", message: compact.error.trim() || SPEED_FAILED_FALLBACK };
+  return {
+    state: "OK",
+    date: compact.date,
+    rating: compact.rating,
+    ratingSource: compact.ratingSource,
+    labScore: compact.labScore,
+    lcpMs: compact.lcpMs,
+    inpMs: compact.inpMs,
+    cls: compact.cls,
+    scope: compact.scope,
+  };
+}
+
+// ── Santé du site ────────────────────────────────────────────
+
+/** Message affiché quand le dernier audit a échoué sans en dire la raison. */
+export const HEALTH_FAILED_FALLBACK = "Le dernier audit a échoué.";
+
+/** Un audit réussi, réduit à ce que le bloc lit. */
+export interface HealthAuditRow {
+  finishedAt: Date | string | null;
+  healthScore: number | null;
+  errorCount: number;
+  warningCount: number;
+  noticeCount: number;
+  pagesCrawled: number;
+}
+
+export interface HealthInput {
+  /** Audits réussis, du plus récent au plus ancien (seuls les deux premiers servent). */
+  successes: HealthAuditRow[];
+  /** Un audit est en file ou en cours. */
+  running: boolean;
+  /** Cet audit n'est encore qu'en file (pas démarré). */
+  queued?: boolean;
+  /** Message du dernier audit en échec (null = pas d'échec ; "" = échec sans message). */
+  failedMessage: string | null;
+}
+
+const validScore = (n: number | null): number | null => (typeof n === "number" && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : null);
+
+/**
+ * Bloc « Santé du site » : le dernier audit RÉUSSI donne le score (même purgé : il garde score et compteurs),
+ * le précédent donne la variation. Sans audit réussi : en cours, en échec ou aucun audit.
+ * Un score absent n'est jamais transformé en 0.
+ */
+export function buildHealthBlock(input: HealthInput): HealthBlock {
+  const [last, before] = input.successes;
+  if (!last) {
+    if (input.running) return { state: "RUNNING", queued: input.queued ?? false };
+    if (input.failedMessage !== null) return { state: "FAILED", message: input.failedMessage.trim() || HEALTH_FAILED_FALLBACK };
+    return { state: "NO_AUDIT" };
+  }
+  const score = validScore(last.healthScore);
+  const previousScore = before ? validScore(before.healthScore) : null;
+  const finished = last.finishedAt instanceof Date ? last.finishedAt.toISOString() : (last.finishedAt ?? "");
+  return {
+    state: "OK",
+    score,
+    band: score === null ? null : healthBand(score),
+    previousScore,
+    change: score !== null && previousScore !== null ? round1(score - previousScore) : null,
+    errors: last.errorCount,
+    warnings: last.warningCount,
+    notices: last.noticeCount,
+    pagesCrawled: last.pagesCrawled,
+    finishedAt: finished,
+    running: input.running,
   };
 }
 

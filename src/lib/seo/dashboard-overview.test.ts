@@ -108,11 +108,14 @@ describe("overviewLinks", () => {
     expect(l.queries).toBe("/seo/s%201/search-console?periode=7d&comparer=0");
     expect(l.trafic).toBe("/seo/s%201/trafic?periode=7d&comparer=0");
     expect(l.positions).toBe("/seo/s%201/positions");
+    expect(l.speed).toBe("/seo/s%201/audit/vitesse");
+    expect(l.audit).toBe("/seo/s%201/audit");
   });
   it("sans période : pas de point d'interrogation superflu", () => {
     const l = overviewLinks("abc");
     expect(l.searchConsole).toBe("/seo/abc/search-console");
     expect(l.pages).toBe("/seo/abc/search-console?onglet=pages");
+    expect(l.speed).toBe("/seo/abc/audit/vitesse");
   });
 });
 

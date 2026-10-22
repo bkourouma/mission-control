@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Archive } from "lucide-react";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { AuditSettingsSection } from "@/components/seo/audit/settings-section";
 import { DangerZone, PurgeNotice, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
 import { SpendCounter } from "@/components/seo/spend/spend-counter";
 import { SectionHeader } from "@/components/seo/ui/section-header";
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: "sources", label: "Sources de données" },
   { id: "concurrents", label: "Concurrents" },
   { id: "releves", label: "Relevés de positions" },
+  { id: "audit", label: "Audit" },
   { id: "dossier", label: "Dossier" },
   { id: "zone-sensible", label: "Zone sensible" },
 ] as const;
@@ -121,6 +123,12 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
                   Le compteur de dépense est momentanément indisponible. Rechargez la page dans un instant.
                 </p>
               )}
+            </Card>
+          </Section>
+
+          <Section id="audit" title="Audit" description="Le contrôle technique du site : quand il est lancé et comment les pages sont explorées.">
+            <Card>
+              <AuditSettingsSection siteId={site.id} archived={site.archived} />
             </Card>
           </Section>
 

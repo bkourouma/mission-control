@@ -8,6 +8,8 @@ import { imapConnectionFor, readSettings } from "@/lib/email/accounts";
 import { watchInbox } from "@/lib/email/imap";
 import { listDueAccounts, pruneOldEmails, syncAccount } from "@/lib/email/sync";
 import { createPrismaSpendLedger, tryCreateDataForSeoClient } from "@/lib/dataforseo";
+import { runReevaluationTick } from "@/lib/seo/audit/checks-logic-recalc-tick";
+import { interruptRunningAudit, runAuditQueue, scheduleAudits } from "@/lib/seo/audit/job-tick";
 import { runGa4Imports } from "@/lib/seo/ga4-import";
 import { runGscImports } from "@/lib/seo/gsc-import";
 import { refreshKeywordMetrics } from "@/lib/seo/keyword-metrics";
@@ -301,6 +303,64 @@ async function seoTick() {
   }
 }
 
+// ── 2 sexies. Module SEO : audit technique ───────────────────
+
+let auditScheduling = false;
+/**
+ * Planification des audits (toutes les 5 minutes) : repère les audits sans signe de vie depuis 30 minutes (FAILED), puis met en
+ * file un audit pour chaque site non archivé dont l'heure est passée. Idempotent et quasi instantané quand il n'y a rien à faire.
+ */
+async function auditScheduleTick() {
+  if (auditScheduling) return;
+  auditScheduling = true;
+  try {
+    const r = await scheduleAudits();
+    if (r.failedStale) log(`⚠ ${r.failedStale} audit(s) SEO sans signe de vie depuis 30 min : arrêté(s)`);
+    if (r.enqueued) log(`🕷 ${r.enqueued} audit(s) SEO mis en file`);
+  } catch (err) {
+    log(`✗ planification des audits SEO : ${(err as Error).message}`);
+  } finally {
+    auditScheduling = false;
+  }
+}
+
+let auditRunning = false;
+/**
+ * Exécution des audits en file (toutes les 30 secondes, et au démarrage) : UN SEUL audit à la fois, qui enchaîne exploration,
+ * contrôles, vitesse et rétention. Un audit long ne bloque ni la planification (minuteur à part) ni les autres minuteurs.
+ */
+async function auditRunTick() {
+  if (auditRunning) return;
+  auditRunning = true;
+  try {
+    const n = await runAuditQueue();
+    if (n) log(`🕷 ${n} audit(s) SEO traité(s)`);
+  } catch (err) {
+    log(`✗ audit SEO : ${(err as Error).message}`);
+  } finally {
+    auditRunning = false;
+  }
+}
+
+let auditReevaluating = false;
+/**
+ * Réévaluation des contrôles d'un audit terminé (toutes les 15 secondes, et au démarrage) : traite les demandes posées en base
+ * par les routes (SiteAudit.reevaluateRequestedAt). Le calcul se fait ICI, jamais dans le processus web. Quasi instantané quand
+ * il n'y a aucune demande ; ne chevauche jamais le tour précédent.
+ */
+async function auditReevaluateTick() {
+  if (auditReevaluating) return;
+  auditReevaluating = true;
+  try {
+    const n = await runReevaluationTick();
+    if (n) log(`🔁 ${n} audit(s) SEO réévalué(s)`);
+  } catch (err) {
+    log(`✗ réévaluation des audits SEO : ${(err as Error).name}`);
+  } finally {
+    auditReevaluating = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -314,6 +374,8 @@ async function main() {
   void metricsTick();
   void retentionTick();
   void seoTick();
+  void auditScheduleTick().then(() => auditRunTick());
+  void auditReevaluateTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -325,6 +387,9 @@ async function main() {
     setInterval(() => void retentionTick(), 24 * 3_600_000), // rétention des relevés : une fois par jour
     setInterval(() => void seoTick(), 3_600_000), // imports SEO (Search Console, GA4) : toutes les heures
     setInterval(() => void purgeTick(), 60_000), // reprise des purges interrompues : toutes les minutes
+    setInterval(() => void auditScheduleTick(), 5 * 60_000), // audits SEO : planification (mise en file des audits dus), toutes les 5 minutes
+    setInterval(() => void auditRunTick(), 30_000), // audits SEO : exécution de la file (un audit à la fois), prise en charge sous 30 s
+    setInterval(() => void auditReevaluateTick(), 15_000), // audits SEO : réévaluation des contrôles demandée par les routes, prise en charge sous 15 s
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),
@@ -335,6 +400,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     log(`${signal} reçu — arrêt propre…`);
     timers.forEach(clearInterval);
+    await interruptRunningAudit().catch(() => {}); // un audit SEO en cours est marqué « interrompu » (sinon il resterait RUNNING jusqu'au seuil de 30 min)
     await Promise.allSettled([...watchers.values()].map((w) => w.stop()));
     await prisma.$disconnect();
     process.exit(0);

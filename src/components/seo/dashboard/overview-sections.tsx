@@ -1,16 +1,22 @@
 import { Movers } from "@/components/seo/search-console/movers";
 import { loadAgentBlock, type AgentBlock, type OverviewLinks } from "@/lib/seo/dashboard-overview";
 import { loadVisibilityBlocks } from "@/lib/seo/dashboard";
-import type { VisibilityBlock } from "@/lib/seo/dashboard-types";
+import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
+import { speedBlockFromCompact } from "@/lib/seo/dashboard-logic";
+import type { HealthBlock, SpeedBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import { getGscDimension, getGscMovers } from "@/lib/seo/gsc-queries";
+import { getPagespeedKeyState } from "@/lib/seo/speed/pagespeed-client";
+import { getHomeSpeedCompact } from "@/lib/seo/speed/read";
 import type { GscDimensionResult, GscMovers } from "@/lib/seo/gsc-queries-types";
 import { loadTrafficReport } from "@/lib/seo/traffic";
 import type { TrafficReport } from "@/lib/seo/traffic-types";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 import { OverviewAgent } from "./overview-agent";
+import { OverviewHealth } from "./overview-health";
 import { SessionsKpiCard } from "./overview-kpis";
 import { OverviewNotice } from "./overview-panel";
 import { OverviewPositions } from "./overview-positions";
+import { OverviewSpeed } from "./overview-speed";
 import { OverviewTopList } from "./overview-top-list";
 
 /**
@@ -84,4 +90,28 @@ export async function AgentSection({ umamiWebsiteId, links }: { umamiWebsiteId: 
     console.error("[seo] vue d'ensemble : lecture du dernier rapport impossible", error);
   }
   return <OverviewAgent block={block} links={links} />;
+}
+
+/** Bloc « Santé du site » : score du dernier audit réussi et compteurs de problèmes. */
+export async function HealthSection({ siteId, links }: { siteId: string; links: OverviewLinks }) {
+  let block: HealthBlock | null;
+  try {
+    block = (await loadHealthBlocks([siteId])).get(siteId) ?? { state: "NO_AUDIT" };
+  } catch (error) {
+    console.error("[seo] vue d'ensemble : lecture de la santé du site impossible", error);
+    block = null;
+  }
+  return <OverviewHealth block={block} links={links} />;
+}
+
+/** Bloc « Vitesse » : dernière mesure de l'accueil sur mobile (PageSpeed Insights) et état de la clé. */
+export async function SpeedSection({ siteId, links }: { siteId: string; links: OverviewLinks }) {
+  let block: SpeedBlock | null;
+  try {
+    block = speedBlockFromCompact(await getHomeSpeedCompact(siteId), getPagespeedKeyState().configured);
+  } catch (error) {
+    console.error("[seo] vue d'ensemble : lecture de la vitesse impossible", error);
+    block = null;
+  }
+  return <OverviewSpeed block={block} links={links} />;
 }

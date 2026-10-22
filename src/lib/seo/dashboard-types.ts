@@ -1,8 +1,10 @@
 /**
- * Contrat du lot « Tableaux de bord » (F7) : types partagés entre la logique serveur (`dashboard.ts`), la page
+ * Contrat des tableaux de bord (F7) : types partagés entre la logique serveur (`dashboard.ts`), la page
  * « Projets » (`/seo`), la vue d'ensemble d'un site (`/seo/[siteId]`) et les composants `src/components/seo/dashboard/**`.
  * PUR : aucun import de Prisma ni de Node, utilisable côté navigateur. Dates « jour » = textes AAAA-MM-JJ.
  */
+import type { HealthBand } from "@/lib/seo/audit/types";
+import type { CruxScope, VitalRating } from "@/lib/seo/audit/types-speed";
 import type { RankDevice } from "@/lib/seo/rank-types";
 import type { IsoDate } from "@/lib/seo/types";
 
@@ -58,10 +60,62 @@ export type VisibilityBlock =
       lastCheckAt: string;
     };
 
-/** Bloc « bientôt » (santé du site, vitesse) tant que l'audit et PageSpeed n'existent pas. */
-export interface ComingSoonBlock {
-  state: "SOON";
-}
+/**
+ * Bloc « Vitesse » : l'accueil du site mesuré avec PageSpeed Insights sur mobile (dernière mesure, même en échec).
+ * Source : `getHomeSpeedCompactBatch` (lecture groupée) et l'état de la clé PageSpeed.
+ */
+export type SpeedBlock =
+  /** Clé PageSpeed absente et aucune mesure. */
+  | { state: "NO_KEY" }
+  /** Pas encore mesuré. */
+  | { state: "NO_DATA" }
+  /** La dernière mesure de l'accueil a échoué (message en français, sans clé). */
+  | { state: "FAILED"; message: string }
+  | {
+      state: "OK";
+      /** Jour de la mesure (AAAA-MM-JJ). */
+      date: string;
+      /** Note résumée : pire note des vrais visiteurs (CrUX) ou, à défaut, note de laboratoire. */
+      rating: VitalRating | null;
+      ratingSource: "crux" | "lab" | null;
+      /** Note de performance du laboratoire (0-100). */
+      labScore: number | null;
+      lcpMs: number | null;
+      inpMs: number | null;
+      cls: number | null;
+      /** Portée des données CrUX : la page ou le site entier (origine). */
+      scope: CruxScope | null;
+    };
+
+/**
+ * Bloc « Santé du site » : score du dernier audit réussi (jamais 0 faute de page explorée : `score` est alors null).
+ * Source : `loadHealthBlocks` (lecture groupée des audits).
+ */
+export type HealthBlock =
+  /** Aucun audit pour ce site. */
+  | { state: "NO_AUDIT" }
+  /** Un premier audit est en file ou en cours, sans audit réussi à montrer. */
+  | { state: "RUNNING"; queued: boolean }
+  /** Aucun audit réussi et le dernier a échoué (message en français, sans secret). */
+  | { state: "FAILED"; message: string }
+  | {
+      state: "OK";
+      /** Score 0-100 du dernier audit réussi ; null si aucune page n'a été explorée. */
+      score: number | null;
+      band: HealthBand | null;
+      /** Score de l'audit réussi précédent ; null s'il n'y en a pas ou s'il est inconnu. */
+      previousScore: number | null;
+      /** Écart en points (1 décimale) ; null si l'un des deux scores manque. */
+      change: number | null;
+      errors: number;
+      warnings: number;
+      notices: number;
+      pagesCrawled: number;
+      /** Fin du dernier audit réussi (ISO complet). */
+      finishedAt: string;
+      /** Un nouvel audit est en file ou en cours. */
+      running: boolean;
+    };
 
 /** Une carte de la page « Projets ». */
 export interface ProjectCard {
@@ -73,10 +127,10 @@ export interface ProjectCard {
   /** Pour les filtres et l'accessibilité. */
   hasGsc: boolean;
   hasUmami: boolean;
-  health: ComingSoonBlock;
+  health: HealthBlock;
   traffic: TrafficBlock;
   visibility: VisibilityBlock;
-  speed: ComingSoonBlock;
+  speed: SpeedBlock;
 }
 
 /** Un dossier de la page « Projets » avec ses cartes (rang d'affichage du dossier respecté, « Sans dossier » en dernier). */

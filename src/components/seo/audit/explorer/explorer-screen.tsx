@@ -1,0 +1,186 @@
+"use client";
+
+import { SearchX } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useRef, useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { ApiError, api } from "@/lib/api-client";
+import type { FilterGroup } from "@/lib/seo/audit/types-filter";
+import { ColumnPicker } from "../column-picker";
+import { FilterBuilder } from "../filter-builder";
+import { filterFitsInUrl } from "../filter-url";
+import {
+  buildQueryBody,
+  buildViewHref,
+  buildViewSearch,
+  filterKey,
+  nextSort,
+  paginate,
+  resyncDraft,
+  summaryLabel,
+  toExplorerRow,
+  type DraftState,
+  type ExplorerRowView,
+  type ExplorerView,
+  type PagesQueryResponse,
+} from "./explorer-logic";
+import { ExplorerPagination, ExplorerTable } from "./explorer-table";
+import { ExportButton } from "./export-button";
+import { SaveCheckButton } from "./save-check-dialog";
+
+export type ExplorerScreenProps = {
+  siteId: string;
+  auditId: string;
+  /** Affichage appliqué par le serveur. */
+  view: ExplorerView;
+  total: number;
+  rows: ExplorerRowView[];
+  /** Remarques sur les paramètres d'adresse ignorés ou sur un filtre refusé. */
+  notices: string[];
+};
+
+/** Résultat obtenu par POST pour un filtre trop long pour l'adresse ; valable tant que l'adresse de la page n'a pas changé. */
+type LocalResult = { key: string; view: ExplorerView; total: number; rows: ExplorerRowView[] };
+
+/**
+ * Conteneur client de l'explorateur : constructeur de filtres, colonnes, tableau trié et paginé par le serveur.
+ * L'état de l'affichage vit dans l'adresse (partageable) ; seul un filtre trop long pour l'adresse est gardé localement.
+ */
+export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: ExplorerScreenProps) {
+  const router = useRouter();
+  const [navigating, startNavigation] = useTransition();
+  const [draftState, setDraftState] = useState<DraftState>({ key: filterKey(view.filter), draft: view.filter });
+  const [local, setLocal] = useState<LocalResult | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const requestId = useRef(0);
+
+  // Le filtre appliqué a changé de l'extérieur (bouton Précédent, filtre retiré ou corrigé par le serveur) : le brouillon suit.
+  const appliedKey = filterKey(view.filter);
+  const synced = resyncDraft(draftState, appliedKey, view.filter);
+  if (synced !== draftState) setDraftState(synced);
+  const draft = synced.draft;
+  const setDraft = (next: FilterGroup | null) => setDraftState({ key: appliedKey, draft: next });
+
+  const basePath = `/seo/${encodeURIComponent(siteId)}/audit/pages`;
+  const propsKey = buildViewSearch(view);
+  const shown = local && local.key === propsKey ? local : null;
+  const cur = shown?.view ?? view;
+  const curTotal = shown?.total ?? total;
+  const curRows = shown?.rows ?? rows;
+  const busy = navigating || fetching;
+  const info = paginate(curTotal, cur.page, cur.pageSize);
+  const longFilter = Boolean(shown && cur.filter && !filterFitsInUrl(cur.filter));
+
+  function go(next: ExplorerView) {
+    const mine = ++requestId.current;
+    setFetchError(null);
+    if (next.filter && !filterFitsInUrl(next.filter)) {
+      // Filtre trop long pour l'adresse : interrogation par POST, sans partage d'adresse.
+      setFetching(true);
+      api<PagesQueryResponse>(`/api/seo/${encodeURIComponent(siteId)}/audit/pages`, { method: "POST", body: buildQueryBody(auditId, next) })
+        .then((res) => {
+          if (mine !== requestId.current) return;
+          setLocal({ key: propsKey, view: { ...next, page: res.page }, total: res.total, rows: res.rows.map((r) => toExplorerRow(r, res.columns)) });
+        })
+        .catch((e: unknown) => {
+          if (mine !== requestId.current) return;
+          setFetchError(e instanceof ApiError ? e.message : "Les pages n'ont pas pu être lues pour le moment. Réessayez dans un instant.");
+        })
+        .finally(() => {
+          if (mine === requestId.current) setFetching(false);
+        });
+      return;
+    }
+    setFetching(false);
+    setLocal(null);
+    startNavigation(() => router.push(buildViewHref(basePath, next)));
+  }
+
+  function clearFilter() {
+    setDraft(null);
+    go({ ...cur, filter: null, page: 1 });
+  }
+
+  const hasFilter = cur.filter !== null;
+
+  return (
+    <div className="min-w-0 space-y-4">
+      {notices.length > 0 ? (
+        <ul role="status" className="space-y-1 rounded-xl border border-border bg-card p-3 text-sm text-muted-foreground">
+          {notices.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : null}
+
+      <FilterBuilder
+        value={draft}
+        onChange={(next) => {
+          setDraft(next);
+          if (next === null && cur.filter) go({ ...cur, filter: null, page: 1 });
+        }}
+        onApply={(f) => go({ ...cur, filter: f, page: 1 })}
+        allowLongFilter
+        disabled={busy}
+      />
+
+      {longFilter ? (
+        <p role="status" className="rounded-xl border border-border bg-card p-3 text-sm text-muted-foreground">
+          Ce filtre est trop long pour l&apos;adresse de la page : il est appliqué sans partage d&apos;adresse. Le lien de la page ne le contient pas ; l&apos;export CSV, lui, en tient compte.
+        </p>
+      ) : null}
+
+      {fetchError ? (
+        <p role="alert" className="rounded-xl border border-urgent/40 bg-urgent/5 p-3 text-sm">
+          {fetchError}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p aria-live="polite" className="text-sm font-medium">
+          {summaryLabel(curTotal, hasFilter)}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <ColumnPicker value={cur.columns} onChange={(columns) => go({ ...cur, columns })} disabled={busy} />
+          <SaveCheckButton siteId={siteId} filter={cur.filter} auditId={auditId} disabled={busy || !cur.filter} />
+          <ExportButton siteId={siteId} auditId={auditId} view={cur} />
+        </div>
+      </div>
+
+      {curTotal === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-6 py-12 text-center">
+          <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <SearchX className="size-5" aria-hidden />
+          </span>
+          <p className="text-sm font-medium">{hasFilter ? "Aucune page ne correspond à ce filtre" : "Aucune page dans cet audit"}</p>
+          {hasFilter ? (
+            <div className="mt-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={clearFilter}>
+                Effacer le filtre
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <ExplorerTable
+            columns={cur.columns}
+            rows={curRows}
+            sort={cur.sort}
+            dir={cur.dir}
+            loading={busy}
+            onSort={(key) => go({ ...cur, ...nextSort(cur, key), page: 1 })}
+          />
+          <ExplorerPagination
+            info={info}
+            pageSize={cur.pageSize}
+            disabled={busy}
+            onPage={(page) => go({ ...cur, page })}
+            onPageSize={(pageSize) => go({ ...cur, pageSize, page: 1 })}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

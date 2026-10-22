@@ -1,5 +1,5 @@
 /**
- * Types du module « Trafic organique » (lot 3), partagés entre le serveur et le navigateur :
+ * Types du module « Trafic organique », partagés entre le serveur et le navigateur :
  * AUCUN import de Prisma ni de Node ici. Dates « jour » = textes AAAA-MM-JJ (voir types.ts).
  */
 import type { MetricRow } from "@/lib/analytics";

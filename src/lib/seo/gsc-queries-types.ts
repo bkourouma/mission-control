@@ -1,5 +1,5 @@
 /**
- * CONTRAT des lectures Search Console (implémenté par `gsc-queries.ts`, consommé par l'écran du lot 2 et par les lots 3 et 4).
+ * CONTRAT des lectures Search Console (implémenté par `gsc-queries.ts`, consommé par les écrans Search Console).
  *
  * Types uniquement, sérialisables (dates en texte AAAA-MM-JJ ou ISO, aucun Date, aucun import Prisma) :
  * utilisables côté serveur ET côté navigateur.

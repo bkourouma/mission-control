@@ -15,6 +15,8 @@ export interface OverviewLinks {
   trafic: string;
   positions: string;
   agent: string;
+  speed: string;
+  audit: string;
   settings: string;
 }
 
@@ -33,6 +35,8 @@ export function overviewLinks(siteId: string, periodQuery = ""): OverviewLinks {
     trafic: `${base}/trafic${withParams("")}`,
     positions: `${base}/positions`,
     agent: `${base}/agent`,
+    speed: `${base}/audit/vitesse`,
+    audit: `${base}/audit`,
     settings: `${base}/parametres`,
   };
 }

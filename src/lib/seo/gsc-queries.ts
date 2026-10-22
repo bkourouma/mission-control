@@ -153,7 +153,8 @@ export interface GscReadOptions {
   scopeRule?: PageScopeRule | null;
 }
 
-async function resolveScopeRule(siteId: string, opts: GscReadOptions | undefined): Promise<PageScopeRule | null> {
+/** Règle de portée du site (lue en base ou fournie par l'appelant) ; null = propriété entière. */
+export async function resolveScopeRule(siteId: string, opts: GscReadOptions | undefined): Promise<PageScopeRule | null> {
   return opts?.scopeRule !== undefined ? opts.scopeRule : loadPageScopeRule(siteId);
 }
 

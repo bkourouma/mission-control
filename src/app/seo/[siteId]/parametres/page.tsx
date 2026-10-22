@@ -6,7 +6,10 @@ import { AuditSettingsSection } from "@/components/seo/audit/settings-section";
 import { DangerZone, PurgeNotice, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
 import { SpendCounter } from "@/components/seo/spend/spend-counter";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { AiSettingsSection } from "@/components/seo/writing/ai-settings-section";
 import { HttpError } from "@/lib/http";
+import { getAiState } from "@/lib/seo/ai/client";
+import { getAiSpend } from "@/lib/seo/ai/spend";
 import { getSite, listFolders } from "@/lib/seo/sites";
 import { loadSpendSummary } from "@/lib/seo/spend-summary";
 import type { SiteDetailDto } from "@/lib/seo/sites-types";
@@ -21,6 +24,7 @@ const SECTIONS = [
   { id: "concurrents", label: "Concurrents" },
   { id: "releves", label: "Relevés de positions" },
   { id: "audit", label: "Audit" },
+  { id: "ia", label: "IA" },
   { id: "dossier", label: "Dossier" },
   { id: "zone-sensible", label: "Zone sensible" },
 ] as const;
@@ -52,11 +56,14 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
     if (err instanceof HttpError && err.status === 404) notFound();
     throw err;
   }
-  const [folders, spend] = await Promise.all([
+  const [folders, spend, aiSpend] = await Promise.all([
     listFolders(),
     // Le compteur ne doit jamais empêcher d'ouvrir les paramètres : en cas d'erreur de lecture, la section l'indique.
     loadSpendSummary({ siteId: site.id, includeBreakdown: true }).catch(() => null),
+    // Même principe pour le compteur IA : jamais bloquant.
+    getAiSpend().catch(() => null),
   ]);
+  const aiState = getAiState();
   const ref = { id: site.id, name: site.name, domain: site.domain, archived: site.archived };
 
   return (
@@ -129,6 +136,16 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
           <Section id="audit" title="Audit" description="Le contrôle technique du site : quand il est lancé et comment les pages sont explorées.">
             <Card>
               <AuditSettingsSection siteId={site.id} archived={site.archived} />
+            </Card>
+          </Section>
+
+          <Section
+            id="ia"
+            title="IA"
+            description="La rédaction assistée par IA : état de la clé, modèle utilisé et dépense du mois. Réglage commun à tous les sites."
+          >
+            <Card>
+              <AiSettingsSection state={aiState} spend={aiSpend} />
             </Card>
           </Section>
 

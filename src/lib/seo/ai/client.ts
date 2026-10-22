@@ -1,0 +1,512 @@
+/**
+ * Client IA du dashboard : appels à OpenRouter (API compatible OpenAI) avec compteur de dépense et plafond mensuel.
+ *
+ * Formes de requête et de réponse = API compatible OpenAI d'OpenRouter, à confirmer au premier appel réel.
+ *
+ * Principes :
+ * - la clé `OPENROUTER_API_KEY` est lue dans l'environnement à chaque appel, jamais figée à l'import, et n'apparaît
+ *   dans aucun message d'erreur, journal, URL ni objet d'erreur ;
+ * - le plafond mensuel est vérifié AVANT l'envoi (dépense du mois + coût maximal estimé), la dépense réelle est
+ *   enregistrée APRÈS (coût rapporté par OpenRouter, sinon coût calculé d'après les jetons) ;
+ * - routage par défaut d'OpenRouter : aucun paramètre `provider` n'est envoyé ;
+ * - le message `system` place les blocs stables en tête, sans valeur variable : le cache automatique du fournisseur
+ *   repose sur un préfixe identique d'un appel à l'autre (aucun `cache_control`) ;
+ * - les schémas de sortie structurée utilisent `.nullable()` plutôt que `.optional()` : le mode strict du fournisseur
+ *   exige que toutes les propriétés soient requises (voir `assertStrictCompatible`).
+ */
+import { z } from "zod";
+import { AiError, aiErrorFromHttp, aiErrorFromStreamPayload, scrubSecrets } from "./errors";
+import { computeCostUsd, estimateInputTokens, estimateMaxCostUsd } from "./pricing";
+import { parseSse } from "./sse";
+import { createPrismaAiSpendLedger } from "./spend";
+import {
+  DEFAULT_AI_MODEL,
+  type AiCallOptions,
+  type AiCompleteOptions,
+  type AiCompleteResult,
+  type AiEffort,
+  type AiSpendEntry,
+  type AiSpendLedger,
+  type AiState,
+  type AiStreamResult,
+  type AiTextStream,
+  type AiUsageReport,
+} from "./types";
+
+export * from "./types";
+export { AiError } from "./errors";
+export { getAiSpend, setAiMonthlyCap } from "./spend";
+
+export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+
+const DEFAULT_COMPLETE_MAX_TOKENS = 8000;
+const DEFAULT_STREAM_MAX_TOKENS = 16000;
+const DEFAULT_COMPLETE_TIMEOUT_MS = 120_000;
+const DEFAULT_STREAM_TIMEOUT_MS = 300_000;
+const ERROR_BODY_MAX_BYTES = 64 * 1024;
+const RETRY_DELAYS_MS = [1000, 3000];
+const RETRY_AFTER_MAX_MS = 10_000;
+/** Caractères par jeton retenus pour estimer la sortie reçue d'un flux interrompu (prudent). */
+const STREAM_CHARS_PER_TOKEN = 3;
+
+const NOT_CONFIGURED_MESSAGE =
+  "L'IA n'est pas configurée : ajoutez la clé OPENROUTER_API_KEY dans le fichier .env du serveur, puis redémarrez l'application.";
+
+type EnvLike = Record<string, string | undefined>;
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface AiClientDeps {
+  fetch?: FetchLike;
+  env?: EnvLike;
+  ledger?: AiSpendLedger;
+  now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+  requestTimeoutMs?: { complete?: number; stream?: number };
+}
+
+/**
+ * Vérifie qu'un schéma JSON est compatible avec le mode strict : tout objet est fermé (`additionalProperties: false`)
+ * et toutes ses propriétés sont requises. Lève une erreur de développement claire sinon.
+ */
+export function assertStrictCompatible(schema: unknown, path = "#"): void {
+  if (!schema || typeof schema !== "object") return;
+  if (Array.isArray(schema)) {
+    schema.forEach((item, i) => assertStrictCompatible(item, `${path}/${i}`));
+    return;
+  }
+  const node = schema as Record<string, unknown>;
+  const props = node.properties;
+  if (props && typeof props === "object") {
+    const required = Array.isArray(node.required) ? (node.required as string[]) : [];
+    for (const name of Object.keys(props)) {
+      if (!required.includes(name)) {
+        throw new Error(
+          `Schéma IA incompatible avec le mode strict : la propriété « ${name} » (${path}) est facultative. Utilisez .nullable() à la place de .optional().`,
+        );
+      }
+    }
+    if (node.additionalProperties !== false) {
+      throw new Error(`Schéma IA incompatible avec le mode strict : l'objet ${path} doit refuser les propriétés supplémentaires (additionalProperties: false).`);
+    }
+    for (const [name, child] of Object.entries(props)) assertStrictCompatible(child, `${path}/properties/${name}`);
+  }
+  for (const [name, child] of Object.entries(node)) {
+    if (name === "properties") continue;
+    if (child && typeof child === "object") assertStrictCompatible(child, `${path}/${name}`);
+  }
+}
+
+/** Schéma JSON d'une sortie structurée (zod 4), sans `$schema`, vérifié pour le mode strict. */
+export function buildJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const json = { ...(z.toJSONSchema(schema) as Record<string, unknown>) };
+  delete json.$schema;
+  assertStrictCompatible(json);
+  return json;
+}
+
+function utcMonth(date: Date): string {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+/** Retire d'éventuelles clôtures de code autour d'un JSON. */
+export function stripJsonFences(text: string): string {
+  const match = /^\s*```(?:json)?[ \t]*\r?\n?([\s\S]*?)\r?\n?```\s*$/i.exec(text);
+  return (match ? match[1] : text).trim();
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const num = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);
+
+/** Lit au plus `maxBytes` octets du corps (le reste est abandonné). */
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // flux déjà fermé
+    }
+  }
+  const all = new Uint8Array(Math.min(total, maxBytes));
+  let offset = 0;
+  for (const chunk of chunks) {
+    const part = chunk.subarray(0, Math.max(0, all.length - offset));
+    all.set(part, offset);
+    offset += part.length;
+  }
+  return new TextDecoder().decode(all);
+}
+
+interface Prepared {
+  key: string;
+  model: string;
+  body: Record<string, unknown>;
+  inputChars: number;
+  maxTokens: number;
+}
+
+interface RequestSignals {
+  signal: AbortSignal;
+  timeout: AbortSignal;
+  caller?: AbortSignal;
+  controller: AbortController;
+}
+
+export function createAiClient(deps: AiClientDeps = {}) {
+  const fetchImpl: FetchLike = deps.fetch ?? ((input, init) => fetch(input, init));
+  const getEnv = (): EnvLike => deps.env ?? process.env;
+  const now = deps.now ?? (() => new Date());
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const completeTimeoutMs = deps.requestTimeoutMs?.complete ?? DEFAULT_COMPLETE_TIMEOUT_MS;
+  const streamTimeoutMs = deps.requestTimeoutMs?.stream ?? DEFAULT_STREAM_TIMEOUT_MS;
+  let lazyLedger: AiSpendLedger | undefined;
+  const getLedger = (): AiSpendLedger => deps.ledger ?? (lazyLedger ??= createPrismaAiSpendLedger());
+
+  function readKey(): string {
+    return (getEnv().OPENROUTER_API_KEY ?? "").trim();
+  }
+
+  function resolveModel(explicit?: string): string {
+    return explicit?.trim() || getEnv().SEO_AI_MODEL?.trim() || DEFAULT_AI_MODEL;
+  }
+
+  function getAiState(): AiState {
+    const configured = readKey().length > 0;
+    return { configured, model: resolveModel(), message: configured ? null : NOT_CONFIGURED_MESSAGE };
+  }
+
+  function buildBody(options: AiCallOptions, model: string, maxTokens: number): Record<string, unknown> {
+    const ordered = [...options.system.filter((b) => b.stable), ...options.system.filter((b) => !b.stable)];
+    const effort: AiEffort = options.effort ?? "medium";
+    return {
+      model,
+      messages: [
+        { role: "system", content: ordered.map((b) => b.text).join("\n\n") },
+        { role: "user", content: options.user },
+      ],
+      max_tokens: maxTokens,
+      reasoning: { effort, exclude: true },
+      usage: { include: true },
+    };
+  }
+
+  /** Étapes 1 et 2 : clé présente, puis plafond mensuel (aucune requête n'est envoyée en cas d'échec). */
+  async function prepare(options: AiCallOptions, defaultMaxTokens: number): Promise<Prepared> {
+    const key = readKey();
+    if (!key) throw new AiError("not_configured", NOT_CONFIGURED_MESSAGE);
+    const model = resolveModel(options.model);
+    const maxTokens = options.maxOutputTokens && options.maxOutputTokens > 0 ? Math.floor(options.maxOutputTokens) : defaultMaxTokens;
+    const body = buildBody(options, model, maxTokens);
+    const inputChars = options.system.reduce((sum, b) => sum + b.text.length, 0) + options.user.length;
+
+    const prepared = { key, model, body, inputChars, maxTokens };
+    await assertWithinCap(prepared);
+    return prepared;
+  }
+
+  /** Refuse l'appel si la dépense du mois, plus le coût maximal estimé de l'appel, dépasse le plafond. */
+  async function assertWithinCap(prepared: Pick<Prepared, "model" | "inputChars" | "maxTokens">): Promise<void> {
+    const ledger = getLedger();
+    const month = utcMonth(now());
+    const [spent, cap] = await Promise.all([ledger.monthTotal(month), ledger.getCap()]);
+    const estimated = estimateMaxCostUsd(prepared.model, { inputChars: prepared.inputChars, maxOutputTokens: prepared.maxTokens });
+    if (spent + estimated > cap) {
+      throw new AiError(
+        "cap_reached",
+        `Le plafond mensuel d'IA ne permet pas cet appel : ${spent.toFixed(2)} $ dépensés en ${month} sur un plafond de ${cap.toFixed(2)} $ (coût maximal estimé de l'appel : ${estimated.toFixed(2)} $). Relevez le plafond dans Paramètres › IA ou attendez le mois suivant.`,
+      );
+    }
+  }
+
+  function makeSignals(caller: AbortSignal | undefined, timeoutMs: number): RequestSignals {
+    const controller = new AbortController();
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signals = [controller.signal, timeout, ...(caller ? [caller] : [])];
+    return { signal: AbortSignal.any(signals), timeout, caller, controller };
+  }
+
+  /** Traduit une exception de `fetch` ou de lecture du corps, sans jamais reprendre son message ni sa cause. */
+  function translateTransportError(signals: RequestSignals): AiError {
+    if (signals.caller?.aborted || signals.controller.signal.aborted) {
+      return new AiError("aborted", "La requête à l'IA a été annulée.");
+    }
+    if (signals.timeout.aborted) {
+      return new AiError("timeout", "Le fournisseur d'IA n'a pas répondu à temps : réessayez dans un instant.");
+    }
+    return new AiError("network", "Le fournisseur d'IA est injoignable depuis le serveur (réseau coupé ou service indisponible).");
+  }
+
+  async function httpError(res: Response, key: string): Promise<AiError> {
+    let providerMessage: string | null = null;
+    try {
+      const text = await readBoundedText(res, ERROR_BODY_MAX_BYTES);
+      try {
+        const parsed: unknown = JSON.parse(text);
+        const message = isRecord(parsed) && isRecord(parsed.error) ? parsed.error.message : undefined;
+        providerMessage = typeof message === "string" ? message : null;
+      } catch {
+        providerMessage = text ? scrubSecrets(text, key).slice(0, 400) : null;
+      }
+    } catch {
+      providerMessage = null;
+    }
+    return aiErrorFromHttp(res.status, { retryAfter: res.headers.get("retry-after"), providerMessage, key });
+  }
+
+  /** Envoie la requête ; au plus 2 nouveaux essais (429, 5xx, réseau), jamais après réception d'un octet de flux. */
+  async function send(prepared: Prepared, signals: RequestSignals, extra: Record<string, unknown>): Promise<Response> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${prepared.key}`,
+      "Content-Type": "application/json",
+      "X-Title": "Mission Control",
+    };
+    const referer = getEnv().APP_URL?.trim();
+    if (referer) headers["HTTP-Referer"] = referer;
+    const payload = JSON.stringify({ ...prepared.body, ...extra });
+
+    for (let attempt = 0; ; attempt += 1) {
+      if (signals.signal.aborted) throw translateTransportError(signals);
+      let error: AiError;
+      try {
+        const res = await fetchImpl(OPENROUTER_URL, { method: "POST", headers, body: payload, signal: signals.signal });
+        if (res.ok) return res;
+        error = await httpError(res, prepared.key);
+      } catch (err) {
+        if (err instanceof AiError) throw err;
+        error = translateTransportError(signals);
+      }
+      const retryable = error.code === "rate_limited" || error.code === "server" || error.code === "network";
+      if (!retryable || attempt >= RETRY_DELAYS_MS.length) throw error;
+      const advised = error.retryAfterSeconds !== undefined ? Math.min(error.retryAfterSeconds * 1000, RETRY_AFTER_MAX_MS) : undefined;
+      await sleep(advised ?? RETRY_DELAYS_MS[attempt]);
+    }
+  }
+
+  async function recordSpend(entry: AiSpendEntry): Promise<void> {
+    try {
+      await getLedger().record(entry);
+    } catch {
+      console.error("[IA] La dépense de cet appel n'a pas pu être enregistrée dans le compteur.");
+    }
+  }
+
+  /** Jetons et coût d'une réponse : coût rapporté si fini, sinon calculé ; repli prudent si l'usage est absent. */
+  function buildUsage(model: string, usage: unknown, fallback: { inputTokens: number; outputTokens: number }): AiUsageReport {
+    const u = isRecord(usage) ? usage : {};
+    const details = isRecord(u.prompt_tokens_details) ? u.prompt_tokens_details : {};
+    const inputTokens = num(u.prompt_tokens) ?? fallback.inputTokens;
+    const outputTokens = num(u.completion_tokens) ?? fallback.outputTokens;
+    const cachedTokens = Math.min(num(details.cached_tokens) ?? 0, inputTokens);
+    const reported = num(u.cost);
+    if (reported !== undefined) return { inputTokens, outputTokens, cachedTokens, costUsd: reported, costSource: "reported" };
+    return { inputTokens, outputTokens, cachedTokens, costUsd: computeCostUsd(model, { inputTokens, outputTokens, cachedTokens }), costSource: "computed" };
+  }
+
+  function entryFor(options: AiCallOptions, model: string, usage: AiUsageReport, generationId: string | null): AiSpendEntry {
+    return {
+      month: utcMonth(now()),
+      usage: options.usage,
+      model,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cachedTokens: usage.cachedTokens,
+      costUsd: usage.costUsd,
+      costSource: usage.costSource,
+      generationId,
+      documentId: options.documentId ?? null,
+      siteId: options.siteId ?? null,
+    };
+  }
+
+  async function aiComplete<T>(options: AiCompleteOptions<T>): Promise<AiCompleteResult<T>> {
+    const prepared = await prepare(options, DEFAULT_COMPLETE_MAX_TOKENS);
+    const jsonSchema = buildJsonSchema(options.schema);
+    const extra = {
+      response_format: { type: "json_schema", json_schema: { name: options.schemaName, strict: true, schema: jsonSchema } },
+    };
+    let lastTruncated = false;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      // La première tentative a déjà passé le contrôle dans `prepare` ; la seconde (réponse invalide) est un nouvel appel payant,
+      // dont le coût de la première est désormais enregistré : le plafond est revérifié.
+      if (attempt > 0) await assertWithinCap(prepared);
+      const signals = makeSignals(options.signal, completeTimeoutMs);
+      const res = await send(prepared, signals, extra);
+      let json: unknown;
+      try {
+        json = await res.json();
+      } catch {
+        // Le corps est illisible mais l'appel a probablement été facturé : dépense estimée sur les jetons d'entrée, comme pour un flux sans bilan.
+        await recordSpend(
+          entryFor(options, prepared.model, buildUsage(prepared.model, undefined, { inputTokens: estimateInputTokens(prepared.inputChars), outputTokens: 0 }), null),
+        );
+        throw translateTransportError(signals);
+      }
+      const root = isRecord(json) ? json : {};
+      const choice = Array.isArray(root.choices) && isRecord(root.choices[0]) ? root.choices[0] : {};
+      const message = isRecord(choice.message) ? choice.message : {};
+      const content = typeof message.content === "string" ? message.content : "";
+
+      const usage = buildUsage(prepared.model, root.usage, {
+        inputTokens: estimateInputTokens(prepared.inputChars),
+        outputTokens: Math.ceil(content.length / STREAM_CHARS_PER_TOKEN),
+      });
+      await recordSpend(entryFor(options, prepared.model, usage, typeof root.id === "string" ? root.id : null));
+
+      const finish = typeof choice.finish_reason === "string" ? choice.finish_reason : null;
+      const refusal = typeof message.refusal === "string" && message.refusal.trim() !== "";
+      if (finish === "content_filter" || refusal) {
+        throw new AiError("refused", "Le modèle a refusé de répondre à cette demande (filtre de contenu) : reformulez-la ou modifiez le texte fourni.");
+      }
+      lastTruncated = finish === "length";
+
+      let parsed: z.ZodSafeParseResult<T> | null = null;
+      try {
+        parsed = options.schema.safeParse(JSON.parse(stripJsonFences(content)));
+      } catch {
+        parsed = null;
+      }
+      if (parsed?.success) {
+        return {
+          data: parsed.data,
+          usage,
+          model: typeof root.model === "string" ? root.model : prepared.model,
+          truncated: lastTruncated,
+        };
+      }
+      // Une réponse tronquée donnerait la même chose à l'identique : inutile de payer une seconde fois.
+      if (lastTruncated) break;
+    }
+
+    throw new AiError(
+      "invalid_output",
+      lastTruncated
+        ? "La réponse de l'IA a été tronquée (limite de longueur atteinte) et n'est pas exploitable : réduisez la demande ou réessayez."
+        : "La réponse de l'IA n'a pas le format attendu, même après une nouvelle tentative : réessayez dans un instant.",
+    );
+  }
+
+  function aiStream(options: AiCallOptions): AiTextStream {
+    let started = false;
+    let settle!: { resolve: (r: AiStreamResult) => void; reject: (e: unknown) => void };
+    const resultPromise = new Promise<AiStreamResult>((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    resultPromise.catch(() => undefined); // l'erreur est aussi levée à l'itération
+
+    async function* produce(): AsyncGenerator<string> {
+      let text = "";
+      let completed = false;
+      let sent = false;
+      let recorded = false;
+      let signals: RequestSignals | undefined;
+      let prepared: Prepared | undefined;
+      let finalUsage: unknown;
+      let generationId: string | null = null;
+      let model = "";
+      let finish: string | null = null;
+      let refused = false;
+      try {
+        prepared = await prepare(options, DEFAULT_STREAM_MAX_TOKENS);
+        model = prepared.model;
+        signals = makeSignals(options.signal, streamTimeoutMs);
+        const res = await send(prepared, signals, { stream: true });
+        sent = true;
+        if (!res.body) throw new AiError("network", "Le fournisseur d'IA n'a envoyé aucune réponse.");
+        try {
+          for await (const data of parseSse(res.body)) {
+            let payload: unknown;
+            try {
+              payload = JSON.parse(data);
+            } catch {
+              continue;
+            }
+            if (!isRecord(payload)) continue;
+            if (payload.error !== undefined) throw aiErrorFromStreamPayload(payload, prepared.key);
+            if (typeof payload.id === "string") generationId = payload.id;
+            if (typeof payload.model === "string") model = payload.model;
+            if (payload.usage !== undefined && payload.usage !== null) finalUsage = payload.usage;
+            const choice = Array.isArray(payload.choices) && isRecord(payload.choices[0]) ? payload.choices[0] : undefined;
+            if (!choice) continue;
+            if (typeof choice.finish_reason === "string") finish = choice.finish_reason;
+            const delta = isRecord(choice.delta) ? choice.delta : {};
+            if (typeof delta.refusal === "string" && delta.refusal) refused = true;
+            if (typeof delta.content === "string" && delta.content) {
+              text += delta.content;
+              yield delta.content;
+            }
+          }
+        } catch (err) {
+          if (err instanceof AiError) throw err;
+          throw translateTransportError(signals);
+        }
+        if (signals.signal.aborted) throw translateTransportError(signals);
+        if (finish === "content_filter" || refused) {
+          throw new AiError("refused", "Le modèle a refusé de répondre à cette demande (filtre de contenu) : reformulez-la ou modifiez le texte fourni.");
+        }
+        const usage = buildUsage(prepared.model, finalUsage, {
+          inputTokens: estimateInputTokens(prepared.inputChars),
+          outputTokens: Math.ceil(text.length / STREAM_CHARS_PER_TOKEN),
+        });
+        // Sans paquet d'usage (flux interrompu), buildUsage retombe sur l'estimation prudente (coût « calculé »).
+        recorded = true;
+        await recordSpend(entryFor(options, prepared.model, usage, generationId));
+        completed = true;
+        settle.resolve({ text, usage, model, truncated: finish === "length" });
+      } catch (err) {
+        settle.reject(err);
+        throw err;
+      } finally {
+        if (!completed) {
+          signals?.controller.abort();
+          if (sent && prepared && !recorded) {
+            recorded = true;
+            const usage = buildUsage(prepared.model, finalUsage, {
+              inputTokens: estimateInputTokens(prepared.inputChars),
+              outputTokens: Math.ceil(text.length / STREAM_CHARS_PER_TOKEN),
+            });
+            await recordSpend(entryFor(options, prepared.model, usage, generationId));
+          }
+          // Arrêt anticipé du consommateur : personne n'a encore réglé le bilan.
+          settle.reject(new AiError("aborted", "La requête à l'IA a été annulée."));
+        }
+      }
+    }
+
+    const iterator = produce();
+    return {
+      [Symbol.asyncIterator]() {
+        started = true;
+        return iterator;
+      },
+      async result(): Promise<AiStreamResult> {
+        if (!started) {
+          started = true;
+          try {
+            for await (const chunk of iterator) void chunk;
+          } catch {
+            // l'erreur est portée par resultPromise
+          }
+        }
+        return resultPromise;
+      },
+    };
+  }
+
+  return { getAiState, aiComplete, aiStream };
+}
+
+export const { getAiState, aiComplete, aiStream } = createAiClient();
+

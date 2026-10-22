@@ -79,7 +79,7 @@ export function smtpConfigFor(account: Account): { server: ServerSettings; usern
 export function replyAbility(account: Pick<Account, "provider" | "settings">): { canReply: boolean; blockedReason: string | null } {
   const settings = readSettings(account);
   if (settings.demo || account.provider === "GMAIL" || settings.smtp) return { canReply: true, blockedReason: null };
-  return { canReply: false, blockedReason: "Aucun serveur d'envoi (SMTP) n'est configuré pour ce compte. Ajoute-le dans Comptes → Réglages." };
+  return { canReply: false, blockedReason: "Aucun serveur d'envoi (SMTP) n'est configuré pour ce compte. Ajoutez-le dans Comptes → Réglages." };
 }
 
 export function toAccountDto(a: Account): AccountDto {

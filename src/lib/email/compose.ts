@@ -7,6 +7,13 @@ export { replySubject, withSignature } from "@/lib/email/reply-text";
 
 /** Composition d'une réponse : fonctions pures (sujet, citation, MIME) — testables sans réseau. */
 
+/** Pièce jointe d'un message sortant (contenu en mémoire : un PDF de rapport, par exemple). */
+export interface OutgoingAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+}
+
 export interface OutgoingMessage {
   from: { name?: string; address: string };
   to: string[];
@@ -16,6 +23,22 @@ export interface OutgoingMessage {
   /** Message-ID du message auquel on répond (fil de conversation). */
   inReplyTo?: string;
   references?: string[];
+  attachments?: OutgoingAttachment[];
+}
+
+/** Taille totale des pièces jointes d'un message (octets) : au-delà, la plupart des serveurs refusent le message. */
+export const MAX_ATTACHMENTS_BYTES = 20 * 1024 * 1024;
+const MAX_FILENAME_CHARS = 120;
+
+/** Nom de fichier sûr : sans séparateur de chemin, sans caractère de contrôle ni guillemet, 120 caractères au plus, jamais vide. */
+export function safeAttachmentName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? "";
+  const cleaned = base.replace(/[\u0000-\u001f\u007f"]/g, "").trim();
+  if (!cleaned || /^\.+$/.test(cleaned)) return "piece-jointe";
+  if (cleaned.length <= MAX_FILENAME_CHARS) return cleaned;
+  const dot = cleaned.lastIndexOf(".");
+  const ext = dot > 0 && cleaned.length - dot <= 10 ? cleaned.slice(dot) : "";
+  return `${cleaned.slice(0, MAX_FILENAME_CHARS - ext.length)}${ext}`;
 }
 
 const MAX_QUOTE_LINES = 60;
@@ -38,6 +61,9 @@ export function buildReplyText(userText: string, quote?: string): string {
 }
 
 export async function buildMime(msg: OutgoingMessage): Promise<Buffer> {
+  const attachments = msg.attachments ?? [];
+  const total = attachments.reduce((sum, a) => sum + a.content.byteLength, 0);
+  if (total > MAX_ATTACHMENTS_BYTES) throw new Error("Les pièces jointes dépassent 20 Mo : le message ne peut pas être envoyé.");
   const domain = msg.from.address.split("@")[1] ?? "localhost";
   const refs = [...(msg.references ?? []), ...(msg.inReplyTo && !msg.references?.includes(msg.inReplyTo) ? [msg.inReplyTo] : [])];
   return new MailComposer({
@@ -50,6 +76,9 @@ export async function buildMime(msg: OutgoingMessage): Promise<Buffer> {
     messageId: `<${randomUUID()}@${domain}>`,
     inReplyTo: msg.inReplyTo,
     references: refs.length ? refs : undefined,
+    attachments: attachments.length
+      ? attachments.map((a) => ({ filename: safeAttachmentName(a.filename), content: a.content, contentType: a.contentType }))
+      : undefined,
   })
     .compile()
     .build();

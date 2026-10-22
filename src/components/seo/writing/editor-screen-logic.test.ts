@@ -1,29 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
-import { emptyBrief, type ContentBrief, type ContentScores, type HighlightedSentence } from "@/lib/seo/writing/types";
+import { analyzeContent } from "@/lib/seo/writing/scoring";
+import { emptyBrief, type ContentBrief } from "@/lib/seo/writing/types";
+import type { ComputeAnalysis, ComputeScores } from "./api-types";
 import {
   AUTOSAVE_DELAY_MS,
   SCORES_DEBOUNCE_MS,
   changedFields,
-  documentAccess,
   documentHeading,
   formatClock,
-  generationVersionLabel,
+  highlightSourceOf,
   isBriefReady,
-  isDemoDocumentId,
   isDirty,
   loadErrorMessage,
+  resolveCompute,
   resolveGeneration,
+  sameLiveResult,
   saveStatusText,
   saveTone,
-  selectHighlights,
   shouldWarnBeforeUnload,
   snapshotOf,
   statusChoices,
   wordCountLabel,
   type DocumentSnapshot,
+  type LiveResult,
 } from "./editor-screen-logic";
-import { TOPIC_COLORS } from "./topic-colors";
 
 const norm = (s: string) => s.replace(/[  ]/g, " ");
 
@@ -33,29 +34,6 @@ function brief(overrides: Partial<ContentBrief> = {}): ContentBrief {
 function snap(overrides: Partial<DocumentSnapshot> = {}): DocumentSnapshot {
   return { title: "Titre", content: "<p>Texte</p>", status: "DRAFT", brief: brief(), ...overrides };
 }
-function scoresWith(sentences: HighlightedSentence[]): ContentScores {
-  return { topics: { sentences, missingTopicIds: [] } } as unknown as ContentScores;
-}
-
-describe("accès à la page", () => {
-  it("reconnaît les identifiants de démonstration", () => {
-    expect(isDemoDocumentId("demo-doc-1")).toBe(true);
-    expect(isDemoDocumentId("cm123")).toBe(false);
-    expect(isDemoDocumentId("Demo-doc")).toBe(false);
-  });
-  it("un document du site est affiché", () => {
-    expect(documentAccess({ documentId: "cm1", belongsToSite: true, demoActive: false })).toBe("allow");
-  });
-  it("un document d'un autre site ou inexistant : 404", () => {
-    expect(documentAccess({ documentId: "cm1", belongsToSite: false, demoActive: true })).toBe("not_found");
-    expect(documentAccess({ documentId: "cm1", belongsToSite: false, demoActive: false })).toBe("not_found");
-  });
-  it("un identifiant de démonstration n'est admis que tant que la démonstration est active", () => {
-    expect(documentAccess({ documentId: "demo-doc-1", belongsToSite: false, demoActive: true })).toBe("allow");
-    expect(documentAccess({ documentId: "demo-doc-1", belongsToSite: false, demoActive: false })).toBe("not_found");
-  });
-});
-
 describe("délais", () => {
   it("enregistrement automatique à 30 s, notes à 250 ms", () => {
     expect(AUTOSAVE_DELAY_MS).toBe(30_000);
@@ -147,31 +125,55 @@ describe("libellés", () => {
   });
 });
 
+describe("calcul des notes de l'écran", () => {
+  const input = { html: "<p>Une phrase simple.</p>", title: "T", keyword: "k", brief: brief(), siteDomain: "exemple.fr" };
+  const analysis = analyzeContent({ html: input.html, brief: input.brief });
+  const analyseur: ComputeAnalysis = () => analysis;
+  const defaut: ComputeAnalysis = () => {
+    throw new Error("ne doit pas être appelé");
+  };
+  it("le calcul avec détail est prioritaire", () => {
+    const seul: ComputeScores = () => {
+      throw new Error("ne doit pas être appelé");
+    };
+    expect(resolveCompute(defaut, seul, analyseur)(input)).toEqual({ scores: analysis.scores, details: analysis.details });
+  });
+  it("un calcul de notes seul donne des notes sans détail, donc sans surlignage", () => {
+    const result = resolveCompute(defaut, () => analysis.scores)(input);
+    expect(result.scores).toBe(analysis.scores);
+    expect(result.details).toBeNull();
+    expect(highlightSourceOf(result.details)).toBeNull();
+  });
+  it("sans fonction injectée, le calcul par défaut est utilisé", () => {
+    expect(resolveCompute(analyseur)(input).details).toBe(analysis.details);
+  });
+  it("le résultat identique est conservé tel quel (pas de nouveau rendu ni de nouveau surlignage)", () => {
+    const first: LiveResult = { scores: analysis.scores, details: analysis.details };
+    const same: LiveResult = { scores: analysis.scores, details: analysis.details };
+    expect(sameLiveResult(first, same)).toBe(first);
+    expect(sameLiveResult(null, same)).toBe(same);
+    const other = analyzeContent({ html: "<p>Autre texte.</p>", brief: brief() });
+    const changed: LiveResult = { scores: other.scores, details: other.details };
+    expect(sameLiveResult(first, changed)).toBe(changed);
+  });
+});
+
 describe("surlignages", () => {
   const withTopics = brief({
     topics: [
-      { id: "prix", label: "Prix", terms: [], urls: [], pageCount: 1 },
-      { id: "aides", label: "Aides", terms: [], urls: [], pageCount: 1 },
+      { id: "prix", label: "Prix", terms: ["tarif"], urls: [], pageCount: 1 },
+      { id: "aides", label: "Aides", terms: ["subvention"], urls: [], pageCount: 1 },
     ],
   });
-  it("aucune note : aucune phrase", () => {
-    expect(selectHighlights(null, withTopics)).toEqual([]);
+  it("aucun détail : aucune source de surlignage", () => {
+    expect(highlightSourceOf(null)).toBeNull();
   });
-  it("garde les phrases d'un sujet, avec la couleur du sujet, et écarte les autres", () => {
-    const result = selectHighlights(
-      scoresWith([
-        { start: 0, end: 5, text: "Un prix", topicId: "prix" },
-        { start: 6, end: 12, text: "Autre.", topicId: null },
-        { start: 13, end: 20, text: "Des aides", topicId: "aides" },
-        { start: 21, end: 28, text: "Inconnu.", topicId: "disparu" },
-      ]),
-      withTopics,
-    );
-    expect(result.map((r) => r.text)).toEqual(["Un prix", "Des aides", "Inconnu."]);
-    expect(result[0]).toEqual({ start: 0, end: 5, text: "Un prix", color: TOPIC_COLORS[0].highlight });
-    expect(result[1].color).toBe(TOPIC_COLORS[1].highlight);
-    // sujet retiré du brief entre-temps : couleur neutre, la phrase reste visible
-    expect(result[2].color).toBe(TOPIC_COLORS[TOPIC_COLORS.length - 1].highlight);
+  it("reprend les plages, le texte des blocs et l'ordre des sujets du moteur", () => {
+    const { details } = analyzeContent({ html: "<h2>Le tarif</h2><p>Une subvention existe.</p>", brief: withTopics });
+    const source = highlightSourceOf(details);
+    expect(source?.topicIds).toEqual(["prix", "aides"]);
+    expect(source?.blockTexts).toEqual(["Le tarif", "Une subvention existe."]);
+    expect(source?.ranges).toBe(details.highlights);
   });
 });
 
@@ -184,16 +186,11 @@ describe("brief prêt", () => {
 });
 
 describe("fin de génération", () => {
-  it("texte produit : gardé et enregistré, même si la génération est interrompue", () => {
-    expect(resolveGeneration("<p>Début</p>", "<p>Ancien</p>")).toEqual({ content: "<p>Début</p>", persist: true });
+  it("texte produit : gardé, même si la génération est interrompue", () => {
+    expect(resolveGeneration("<p>Début</p>", "<p>Ancien</p>")).toBe("<p>Début</p>");
   });
-  it("rien produit : l'ancien texte revient et rien n'est enregistré", () => {
-    expect(resolveGeneration("", "<p>Ancien</p>")).toEqual({ content: "<p>Ancien</p>", persist: false });
-    expect(resolveGeneration("<p></p>", "<p>Ancien</p>")).toEqual({ content: "<p>Ancien</p>", persist: false });
-  });
-  it("libellé de la version", () => {
-    expect(generationVersionLabel("done")).toBe("Génération de l'article");
-    expect(generationVersionLabel("stopped")).toContain("incomplète");
-    expect(generationVersionLabel("error")).toContain("incomplète");
+  it("rien produit : l'ancien texte revient", () => {
+    expect(resolveGeneration("", "<p>Ancien</p>")).toBe("<p>Ancien</p>");
+    expect(resolveGeneration("<p></p>", "<p>Ancien</p>")).toBe("<p>Ancien</p>");
   });
 });

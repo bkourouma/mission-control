@@ -2,18 +2,20 @@ import { Extension, type Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { buildPlainIndex, collectTextBlocks, highlightRanges, type HighlightInput } from "./editor-logic";
+import { collectTextblocks, topicEditorRanges, type HighlightSource } from "./editor-logic";
+import { topicColorByIndex } from "./topic-colors";
 
 /**
  * Surlignage des phrases liées aux sujets du brief.
  *
  * Le surlignage est une simple décoration d'affichage : il ne modifie jamais le contenu du document, ne crée aucune
- * entrée d'historique et n'apparaît pas dans le HTML enregistré. Les positions reçues sont des décalages dans le texte brut
- * `htmlToText(editor.getHTML())` ; `editor-logic.ts` les convertit en positions du document.
+ * entrée d'historique et n'apparaît pas dans le HTML enregistré. Les plages viennent de l'analyse des notes (numéro de bloc
+ * et position dans le bloc) ; `editor-logic.ts` les convertit en positions du document et écarte les blocs dont le texte
+ * ne correspond plus à l'analyse.
  */
 
 interface HighlightMeta {
-  highlights: readonly HighlightInput[];
+  source: HighlightSource | null;
   show: boolean;
 }
 
@@ -23,11 +25,13 @@ interface HighlightState extends HighlightMeta {
 
 export const highlightPluginKey = new PluginKey<HighlightState>("topicHighlights");
 
-function buildDecorations(doc: ProseMirrorNode, highlights: readonly HighlightInput[], show: boolean): DecorationSet {
-  if (!show || highlights.length === 0) return DecorationSet.empty;
-  const index = buildPlainIndex(collectTextBlocks(doc));
-  const decorations = highlightRanges(index, highlights).map((range) =>
-    Decoration.inline(range.from, range.to, { class: "topic-highlight", style: `background-color: ${range.color};` }),
+function buildDecorations(doc: ProseMirrorNode, source: HighlightSource | null, show: boolean): DecorationSet {
+  if (!show || !source || source.ranges.length === 0) return DecorationSet.empty;
+  const decorations = topicEditorRanges(source, collectTextblocks(doc)).map((range) =>
+    Decoration.inline(range.from, range.to, {
+      class: "topic-highlight",
+      style: `background-color: ${topicColorByIndex(range.colorIndex).highlight};`,
+    }),
   );
   return DecorationSet.create(doc, decorations);
 }
@@ -40,11 +44,11 @@ export const HighlightExtension = Extension.create({
       new Plugin<HighlightState>({
         key: highlightPluginKey,
         state: {
-          init: () => ({ highlights: [], show: false, decorations: DecorationSet.empty }),
+          init: () => ({ source: null, show: false, decorations: DecorationSet.empty }),
           apply(tr, value) {
             const meta = tr.getMeta(highlightPluginKey) as HighlightMeta | undefined;
             if (meta) {
-              return { ...meta, decorations: buildDecorations(tr.doc, meta.highlights, meta.show) };
+              return { ...meta, decorations: buildDecorations(tr.doc, meta.source, meta.show) };
             }
             if (tr.docChanged) {
               // Entre deux calculs de notes, les décorations suivent les modifications du texte.
@@ -63,9 +67,9 @@ export const HighlightExtension = Extension.create({
   },
 });
 
-/** Remplace la liste des surlignages (ou les masque avec `show: false`) sans toucher au contenu ni à l'historique. */
-export function setEditorHighlights(editor: Editor, highlights: readonly HighlightInput[], show: boolean): void {
+/** Remplace les surlignages (ou les masque avec `show: false`) sans toucher au contenu ni à l'historique. */
+export function setEditorHighlights(editor: Editor, source: HighlightSource | null, show: boolean): void {
   if (editor.isDestroyed || !editor.isInitialized) return;
-  const meta: HighlightMeta = { highlights, show };
+  const meta: HighlightMeta = { source, show };
   editor.view.dispatch(editor.state.tr.setMeta(highlightPluginKey, meta).setMeta("addToHistory", false));
 }

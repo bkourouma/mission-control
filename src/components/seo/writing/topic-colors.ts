@@ -5,6 +5,7 @@
  * distinctes entre elles pour les formes courantes de daltonisme, car elles varient en teinte
  * ET en luminosité. Une neuvième couleur, neutre, sert aux phrases sans sujet connu.
  */
+import { topicColorIndex } from "@/lib/seo/writing/scoring/editor-ranges";
 
 export interface TopicColor {
   index: number;
@@ -43,13 +44,23 @@ export const TOPIC_COLOR_COUNT = TOPIC_COLORS.length - 1;
 /** Couleur neutre : sujet inconnu ou phrase sans sujet. */
 export const NEUTRAL_TOPIC_COLOR: TopicColor = TOPIC_COLORS[TOPIC_COLOR_COUNT];
 
+/** Couleur de rang `index` (0 à 7) ; tout autre rang, notamment -1 (sujet inconnu), donne la couleur neutre. */
+export function topicColorByIndex(index: number): TopicColor {
+  return Number.isInteger(index) && index >= 0 && index < TOPIC_COLOR_COUNT ? TOPIC_COLORS[index] : NEUTRAL_TOPIC_COLOR;
+}
+
 /**
  * Couleur d'un sujet : celle de son rang dans `topics` (en repartant au début après huit sujets).
  * Un identifiant nul ou absent de la liste donne la couleur neutre.
+ * Le rang vient du moteur de notes (`topicColorIndex`), comme pour le surlignage de l'éditeur : un sujet a la même
+ * couleur dans la légende et dans le texte.
  */
 export function topicColorFor(topics: readonly { id: string }[], topicId: string | null): TopicColor {
-  if (topicId === null || topicId === undefined) return NEUTRAL_TOPIC_COLOR;
-  const position = topics.findIndex((t) => t.id === topicId);
-  if (position < 0) return NEUTRAL_TOPIC_COLOR;
-  return TOPIC_COLORS[position % TOPIC_COLOR_COUNT];
+  return topicColorByIndex(
+    topicColorIndex(
+      topics.map((t) => t.id),
+      topicId ?? null,
+      TOPIC_COLOR_COUNT,
+    ),
+  );
 }

@@ -11,11 +11,13 @@ import { ServiceNotice } from "./service-notice";
 import {
   acceptOptions,
   AI_MAY_BE_WRONG_NOTICE,
+  buildProposal,
   buildSelectionRequest,
   canRun,
   commandHelp,
   dismissLabel,
   NO_SELECTION_MESSAGE,
+  plainProposal,
   runButtonLabel,
   selectionChangedSince,
   SELECTION_CHANGED_MESSAGE,
@@ -31,7 +33,8 @@ export interface SelectionCommandBarProps {
   documentId: string;
   siteId: string;
   selection: EditorSelection | null;
-  onAccept: (text: string, how: AcceptMode) => void;
+  /** `html` : HTML nettoyé par le serveur, à insérer tel quel ; absent pour un texte brut. */
+  onAccept: (text: string, how: AcceptMode, html?: string) => void;
   className?: string;
   /** Commande choisie au départ (« Reformuler » par défaut). */
   initialCommand?: SelectionCommand;
@@ -52,11 +55,14 @@ export function SelectionCommandBar({ api, documentId, siteId, selection, onAcce
   // Commande et passage sur lesquels la proposition affichée a été demandée.
   const [launched, setLaunched] = useState<{ command: SelectionCommand; selection: EditorSelection } | null>(null);
   const requestRef = useRef<SelectionCommandRequest | null>(null);
+  // HTML final nettoyé par le serveur, reçu à la fin du flux.
+  const [finalHtml, setFinalHtml] = useState<string | null>(null);
 
   const stream = useTextStream((signal) => {
     const request = requestRef.current;
     if (!request) throw new Error("Aucune demande à envoyer.");
-    return api.runSelectionCommand(documentId, request, signal);
+    setFinalHtml(null);
+    return api.runSelectionCommand(documentId, request, signal, { onDone: setFinalHtml });
   });
   const { phase, text } = stream.state;
   const streaming = phase === "streaming";
@@ -94,14 +100,17 @@ export function SelectionCommandBar({ api, documentId, siteId, selection, onAcce
     setLaunched(null);
   }
 
+  // Pendant le flux, seul un aperçu en texte est affiché : jamais de balises en clair.
+  const finished = phase === "done";
+  const proposal = finished ? buildProposal(text, finalHtml) : { text: plainProposal(text), html: null };
+
   function accept(how: AcceptMode) {
-    const proposal = text;
-    if (!proposal.trim()) return;
-    onAccept(proposal, how);
+    if (!proposal.text.trim()) return;
+    onAccept(proposal.text, how, proposal.html ?? undefined);
     close();
   }
 
-  const paragraphs = splitParagraphs(text);
+  const paragraphs = splitParagraphs(proposal.text);
 
   return (
     <section aria-label="Commandes IA sur la sélection" className={cn("min-w-0 space-y-3 rounded-lg border border-border bg-card p-3", className)}>

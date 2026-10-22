@@ -9,7 +9,7 @@ function isSpendStatus(v: unknown): v is AiSpendStatus {
   return typeof o.capUsd === "number" && typeof o.spentUsd === "number" && typeof o.level === "string";
 }
 
-/** Déballage tolérant : `{ spend }`, `{ status }` ou un état de dépense nu. */
+/** Déballage de la réponse `{ state, spend }` (un état de dépense nu ou `{ status }` est accepté aussi). */
 export function unwrapSpendStatus(payload: unknown): AiSpendStatus {
   if (isSpendStatus(payload)) return payload;
   if (typeof payload === "object" && payload !== null) {
@@ -22,9 +22,10 @@ export function unwrapSpendStatus(payload: unknown): AiSpendStatus {
 
 /**
  * Enregistre le plafond mensuel de dépense IA (en dollars) et renvoie l'état de dépense à jour.
- * Chemin prévu : `PATCH /api/seo/ia/reglages`, à confirmer lors du branchement à la route réelle.
+ * Route : `PATCH /api/seo/{siteId}/ia` avec `{ capUsd }` ; la réponse est `{ state, spend }` (réglage commun à tous les sites,
+ * la route a seulement besoin du site pour contrôler l'accès).
  */
-export async function saveAiMonthlyCap(capUsd: number): Promise<AiSpendStatus> {
-  const payload = await api<unknown>("/api/seo/ia/reglages", { method: "PATCH", body: { monthlyCapUsd: capUsd } });
+export async function saveAiMonthlyCap(siteId: string, capUsd: number): Promise<AiSpendStatus> {
+  const payload = await api<unknown>(`/api/seo/${encodeURIComponent(siteId)}/ia`, { method: "PATCH", body: { capUsd } });
   return unwrapSpendStatus(payload);
 }

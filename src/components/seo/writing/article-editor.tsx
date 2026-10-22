@@ -1,7 +1,6 @@
 "use client";
 
 import type { Editor } from "@tiptap/core";
-import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -17,9 +16,8 @@ import {
   isAllowedLinkHref,
   locateText,
   plainRangeToPositions,
-  textToHtml,
-  textToInlineHtml,
-  type HighlightInput,
+  htmlForInsertion,
+  type HighlightSource,
 } from "./editor-logic";
 import { EditorToolbar } from "./editor-toolbar";
 import { HighlightExtension, setEditorHighlights } from "./highlight-extension";
@@ -29,10 +27,10 @@ export interface ArticleEditorHandle {
   getHTML(): string;
   /** Remplace tout le contenu, sans déclencher `onChange` (l'appelant connaît déjà le nouveau texte). */
   setContent(html: string): void;
-  /** Remplace la sélection par un texte brut (paragraphes séparés par une ligne vide). */
-  replaceSelection(text: string): void;
-  /** Insère un texte brut dans de nouveaux paragraphes, juste après le bloc qui contient la fin de la sélection. */
-  insertAfterSelection(text: string): void;
+  /** Remplace la sélection par un texte brut (paragraphes séparés par une ligne vide) ou, si `options.html` est fourni, par ce HTML. */
+  replaceSelection(text: string, options?: { html?: string }): void;
+  /** Insère un texte brut (ou `options.html`) dans de nouveaux blocs, juste après le bloc qui contient la fin de la sélection. */
+  insertAfterSelection(text: string, options?: { html?: string }): void;
   /** Sélectionne la première occurrence du texte, la fait défiler dans la vue ; faux si le texte est introuvable. */
   focusText(text: string): boolean;
 }
@@ -44,16 +42,14 @@ export interface ArticleEditorProps {
   onChange: (html: string) => void;
   /** `null` quand la sélection est vide. */
   onSelectionChange?: (selection: EditorSelection | null) => void;
-  /** Phrases à surligner : décalages dans `htmlToText(html)`. */
-  highlights?: ReadonlyArray<HighlightInput>;
+  /** Analyse des notes dont on tire les phrases à surligner ; `null` : aucun surlignage. */
+  highlights?: HighlightSource | null;
   showHighlights: boolean;
   /** Faux : lecture seule (pendant une génération). */
   editable?: boolean;
   placeholder?: string;
   className?: string;
 }
-
-const EMPTY_HIGHLIGHTS: ReadonlyArray<HighlightInput> = [];
 
 function createExtensions(placeholder: string) {
   return [
@@ -71,7 +67,6 @@ function createExtensions(placeholder: string) {
       },
     }),
     Placeholder.configure({ placeholder }),
-    Image.configure({ inline: false, allowBase64: false }),
     HighlightExtension,
   ];
 }
@@ -96,8 +91,6 @@ const CONTENT_CLASSES = cn(
   "[&_.ProseMirror_ol]:my-3 [&_.ProseMirror_ol]:list-decimal [&_.ProseMirror_ol]:pl-6",
   "[&_.ProseMirror_li_p]:my-1",
   "[&_.ProseMirror_a]:text-primary [&_.ProseMirror_a]:underline [&_.ProseMirror_a]:underline-offset-2",
-  "[&_.ProseMirror_img]:my-3 [&_.ProseMirror_img]:h-auto [&_.ProseMirror_img]:max-w-full [&_.ProseMirror_img]:rounded-md",
-  "[&_.ProseMirror_img.ProseMirror-selectednode]:outline-2 [&_.ProseMirror_img.ProseMirror-selectednode]:outline-ring",
   "[&_.ProseMirror_.topic-highlight]:rounded-sm [&_.ProseMirror_.topic-highlight]:text-foreground",
   "[&_.ProseMirror_p.is-editor-empty:first-child]:before:pointer-events-none [&_.ProseMirror_p.is-editor-empty:first-child]:before:float-left [&_.ProseMirror_p.is-editor-empty:first-child]:before:h-0 [&_.ProseMirror_p.is-editor-empty:first-child]:before:text-muted-foreground [&_.ProseMirror_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
 );
@@ -165,7 +158,7 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
   }, [editor, editable]);
 
   useEffect(() => {
-    if (editor) setEditorHighlights(editor, highlights ?? EMPTY_HIGHLIGHTS, showHighlights);
+    if (editor) setEditorHighlights(editor, highlights ?? null, showHighlights);
   }, [editor, highlights, showHighlights]);
 
   useImperativeHandle(
@@ -180,17 +173,16 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
         editor.commands.setContent(html, { emitUpdate: false });
         reportSelection(editor);
       },
-      replaceSelection: (text) => {
+      replaceSelection: (text, options) => {
         if (!editor || editor.isDestroyed) return;
-        const inline = textToInlineHtml(text);
-        const html = inline ?? textToHtml(text);
+        const html = htmlForInsertion(text, options?.html, true);
         if (!html) return;
         const { from, to } = editor.state.selection;
         editor.chain().focus().insertContentAt({ from, to }, html).run();
       },
-      insertAfterSelection: (text) => {
+      insertAfterSelection: (text, options) => {
         if (!editor || editor.isDestroyed) return;
-        const html = textToHtml(text);
+        const html = htmlForInsertion(text, options?.html, false);
         if (!html) return;
         const { to } = editor.state.selection;
         const $to = editor.state.doc.resolve(to);

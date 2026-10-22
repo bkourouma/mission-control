@@ -21,9 +21,11 @@ import {
  * la valeur renvoyée par le serveur remplace l'affichage (montants, barre, niveau).
  */
 export function AiSpendPanel({
+  siteId,
   spend: initialSpend,
   save,
 }: {
+  siteId: string;
   spend: AiSpendStatus | null;
   save?: (capUsd: number) => Promise<AiSpendStatus>;
 }) {
@@ -44,7 +46,7 @@ export function AiSpendPanel({
       <div className="space-y-2 border-t border-border pt-4">
         <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Plafond mensuel</h3>
         <p className="text-sm text-muted-foreground">Réglage commun à tous les sites</p>
-        <AiCapForm initialCapUsd={spend ? spend.capUsd : null} save={save} onSaved={setSpend} />
+        <AiCapForm siteId={siteId} initialCapUsd={spend ? spend.capUsd : null} save={save} onSaved={setSpend} />
         {spend?.level === "reached" && (
           <p role="status" className="rounded-lg border border-destructive/50 px-3 py-2 text-sm">
             <strong className="font-medium text-destructive">Plafond atteint.</strong> Les actions IA répondent par un refus tant que vous ne

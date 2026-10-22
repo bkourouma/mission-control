@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import { MAX_CONTEXT_LENGTH, MAX_QUESTION_LENGTH, MAX_SELECTION_LENGTH } from "@/lib/seo/writing/types";
 import {
   acceptOptions,
+  buildProposal,
   buildSelectionRequest,
   canRun,
   commandHelp,
   dismissLabel,
+  looksLikeHtml,
+  plainProposal,
   runButtonLabel,
   selectionChangedSince,
   selectionLengthLabel,
@@ -108,5 +111,39 @@ describe("acceptOptions", () => {
   it("les autres commandes proposent remplacer et insérer", () => {
     expect(acceptOptions("rephrase").map((o) => o.label)).toEqual(["Remplacer la sélection", "Insérer après"]);
     expect(dismissLabel("expand")).toBe("Refuser");
+  });
+});
+
+describe("proposition issue du flux", () => {
+  const STREAMED = "<p>Un texte <strong>reformulé</strong> avec soin.</p><p>Un second paragraphe.</p>";
+
+  it("looksLikeHtml : balises de proposition seulement", () => {
+    expect(looksLikeHtml(STREAMED)).toBe(true);
+    expect(looksLikeHtml("Un texte simple avec 3 < 5 et 5 > 3.")).toBe(false);
+    expect(looksLikeHtml("a <br> b")).toBe(true);
+  });
+
+  it("plainProposal : balises retirées, paragraphes séparés par une ligne vide, balise en cours masquée", () => {
+    expect(plainProposal(STREAMED)).toBe("Un texte reformulé avec soin.\n\nUn second paragraphe.");
+    expect(plainProposal("<p>Début <stro")).toBe("Début");
+    expect(plainProposal("Texte brut\n\nDeux")).toBe("Texte brut\n\nDeux");
+  });
+
+  it("le HTML final nettoyé par le serveur est retenu pour l'insertion, l'aperçu reste du texte", () => {
+    const proposal = buildProposal(STREAMED, "<p>Un texte <strong>reformulé</strong>.</p>");
+    expect(proposal.html).toBe("<p>Un texte <strong>reformulé</strong>.</p>");
+    expect(proposal.text).toBe("Un texte reformulé.");
+    expect(proposal.text).not.toContain("<");
+  });
+
+  it("sans HTML final, une réponse à balises est ramenée à du texte (jamais insérée comme HTML brut)", () => {
+    const proposal = buildProposal(STREAMED, null);
+    expect(proposal.html).toBeNull();
+    expect(proposal.text).toBe("Un texte reformulé avec soin.\n\nUn second paragraphe.");
+  });
+
+  it("réponse en texte brut : comportement inchangé", () => {
+    expect(buildProposal("Une phrase.\n\nUne autre.", null)).toEqual({ text: "Une phrase.\n\nUne autre.", html: null });
+    expect(buildProposal("Une phrase.", "")).toEqual({ text: "Une phrase.", html: null });
   });
 });

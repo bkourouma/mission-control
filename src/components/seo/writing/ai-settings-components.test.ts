@@ -21,7 +21,7 @@ const SPEND: AiSpendStatus = {
 };
 const REACHED: AiSpendStatus = { ...SPEND, spentUsd: 40, remainingUsd: 0, level: "reached" };
 
-const section = (state: AiState, spend: AiSpendStatus | null) => html(createElement(AiSettingsSection, { state, spend }));
+const section = (state: AiState, spend: AiSpendStatus | null) => html(createElement(AiSettingsSection, { siteId: "s1", state, spend }));
 
 describe("AiSettingsSection", () => {
   it("clé configurée : modèle, dépense, champ de plafond prérempli", () => {
@@ -59,14 +59,14 @@ describe("AiSettingsSection", () => {
 
 describe("AiCapForm", () => {
   it("avec plafond initial : valeur formatée, bouton désactivé, saisie décimale", () => {
-    const h = html(createElement(AiCapForm, { initialCapUsd: 30 }));
+    const h = html(createElement(AiCapForm, { siteId: "s1", initialCapUsd: 30 }));
     expect(h).toContain('value="30,00"');
     expect(h).toContain('inputMode="decimal"');
     expect(h).toContain("aria-describedby");
     expect(h).toMatch(/<button[^>]* disabled[=> ][^>]*>Enregistrer/);
   });
   it("sans plafond initial : champ vide, bouton actif", () => {
-    const h = html(createElement(AiCapForm, { initialCapUsd: null }));
+    const h = html(createElement(AiCapForm, { siteId: "s1", initialCapUsd: null }));
     expect(h).toContain('value=""');
     expect(h).not.toMatch(/<button[^>]* disabled[=> ]/);
   });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TopicScore } from "@/lib/seo/writing/types";
 import {
   GAUGE_THRESHOLDS,
+  MIN_WORDS_FOR_STYLE,
   arcLength,
   buildLegend,
   checkStatusLabel,
@@ -14,10 +15,13 @@ import {
   readabilityComparison,
   readabilityCursor,
   readabilityLevelIndex,
+  readabilityNotice,
+  resolveTextStats,
   resolveMissingTopics,
   sentenceCountLabel,
   sortTopicsByScore,
   toneGapText,
+  toneNotice,
   toneStepLabel,
   topicLabel,
 } from "./scores-logic";
@@ -161,5 +165,35 @@ describe("ton", () => {
     expect(toneStepLabel(1)).toBe("Très familier");
     expect(toneStepLabel(4)).toBe("Soutenu");
     expect(toneStepLabel(99)).toBe("Neutre");
+  });
+});
+
+describe("texte trop court pour la lisibilité et le ton", () => {
+  it("moins de 20 mots : message qui demande d'écrire davantage", () => {
+    expect(MIN_WORDS_FOR_STYLE).toBe(20);
+    expect(readabilityNotice({ wordCount: 0, bodySentenceCount: 0 })).toBe("Écrivez au moins 20 mots pour mesurer la lisibilité.");
+    expect(readabilityNotice({ wordCount: 19, bodySentenceCount: 2 })).toContain("Écrivez au moins 20 mots");
+    expect(toneNotice({ wordCount: 5, bodySentenceCount: 1 })).toBe("Écrivez au moins 20 mots pour estimer le ton.");
+  });
+  it("assez de mots mais seulement des titres : message dédié", () => {
+    expect(readabilityNotice({ wordCount: 40, bodySentenceCount: 0 })).toContain("hors titres");
+    expect(toneNotice({ wordCount: 40, bodySentenceCount: 0 })).toContain("hors titres");
+  });
+  it("texte suffisant : aucun message", () => {
+    expect(readabilityNotice({ wordCount: 20, bodySentenceCount: 1 })).toBeNull();
+    expect(toneNotice({ wordCount: 300, bodySentenceCount: 20 })).toBeNull();
+  });
+  it("statistiques du moteur prioritaires, sinon estimées à partir des phrases des notes", () => {
+    const scores = {
+      topics: {
+        sentences: [
+          { start: 0, end: 10, text: "Une phrase de cinq mots.", topicId: null },
+          { start: 11, end: 20, text: "Et une autre.", topicId: null },
+        ],
+        missingTopicIds: [],
+      },
+    };
+    expect(resolveTextStats(scores)).toEqual({ wordCount: 8, bodySentenceCount: 2 });
+    expect(resolveTextStats(scores, { wordCount: 100, bodySentenceCount: 7 })).toEqual({ wordCount: 100, bodySentenceCount: 7 });
   });
 });

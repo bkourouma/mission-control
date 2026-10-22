@@ -17,10 +17,12 @@ function errorMessage(e: unknown): string {
  * (supérieur à 0, au plus 1 000 $, arrondi au centime). Si le plafond actuel est inconnu, le champ est vide mais reste utilisable.
  */
 export function AiCapForm({
+  siteId,
   initialCapUsd,
-  save = saveAiMonthlyCap,
+  save,
   onSaved,
 }: {
+  siteId: string;
   initialCapUsd: number | null;
   save?: (capUsd: number) => Promise<AiSpendStatus>;
   onSaved?: (spend: AiSpendStatus) => void;
@@ -49,7 +51,7 @@ export function AiCapForm({
     setConfirmation(null);
     setBusy(true);
     try {
-      const spend = await save(parsed.value);
+      const spend = await (save ?? ((cap: number) => saveAiMonthlyCap(siteId, cap)))(parsed.value);
       setSavedCap(spend.capUsd);
       setText(formatCapField(spend.capUsd));
       setConfirmation(capSavedMessage(spend.capUsd));

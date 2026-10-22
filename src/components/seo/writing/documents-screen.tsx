@@ -397,7 +397,7 @@ export function DocumentsScreen({
           href={`${base}/fiche-site`}
           className="underline underline-offset-2 hover:text-foreground"
         >
-          compléter la fiche du site
+          complétez la fiche du site
         </Link>
         .
       </p>
@@ -700,7 +700,7 @@ function DeleteDocumentConfirm({
       <DialogHeader>
         <DialogTitle>Supprimer ce document ?</DialogTitle>
         <DialogDescription>
-          {`« ${documentDisplayTitle(doc)} » : `}
+          {`« ${documentDisplayTitle(doc)} ». `}
           Cette action est définitive ; les versions sont supprimées avec le
           document.
         </DialogDescription>

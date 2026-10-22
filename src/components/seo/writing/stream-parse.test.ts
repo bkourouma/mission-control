@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { ApiError } from "@/lib/api-client";
 import {
+  STREAM_CUT_ERROR,
   SseParser,
-  extractFragment,
   interpretSseBlock,
   normalizeNewlines,
   parseSseBlock,
@@ -21,6 +22,9 @@ function responseFromChunks(chunks: (string | Uint8Array)[], contentType: string
   });
   return new Response(stream, { headers: { "content-type": contentType } });
 }
+
+const sse = (events: unknown[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`);
+const SSE = "text/event-stream; charset=utf-8";
 
 async function collect(iterable: AsyncIterable<string>): Promise<string[]> {
   const out: string[] = [];
@@ -43,115 +47,176 @@ describe("analyse pure", () => {
     expect(parseSseBlock(": seulement un commentaire")).toEqual({ event: null, data: null });
   });
 
-  it("extrait le fragment d'un JSON ou d'un texte brut", () => {
-    expect(extractFragment('{"text":"Bonjour"}')).toBe("Bonjour");
-    expect(extractFragment('{"delta":"là"}')).toBe("là");
-    expect(extractFragment('{"content":"x"}')).toBe("x");
-    expect(extractFragment('{"usage":3}')).toBe("");
-    expect(extractFragment("{pas du json")).toBe("{pas du json");
-    expect(extractFragment("texte brut")).toBe("texte brut");
+  it("interprète start, delta, done et error du protocole", () => {
+    expect(interpretSseBlock('data: {"type":"start"}')).toEqual({ kind: "ignore" });
+    expect(interpretSseBlock('data: {"type":"delta","text":"Bon"}')).toEqual({ kind: "fragment", text: "Bon" });
+    expect(interpretSseBlock('data: {"type":"delta","text":""}')).toEqual({ kind: "ignore" });
+    expect(interpretSseBlock('data: {"type":"done","html":"<p>a</p>"}')).toEqual({ kind: "done", html: "<p>a</p>" });
+    expect(interpretSseBlock('data: {"type":"done","usage":{}}')).toEqual({ kind: "done", html: null });
+    expect(interpretSseBlock('data: {"type":"error","error":"Plafond atteint","status":402}')).toEqual({
+      kind: "error",
+      status: 402,
+      message: "Plafond atteint",
+    });
   });
 
-  it("interprète fragment, fin, erreur et événements ignorés", () => {
-    expect(interpretSseBlock('data: {"text":"a"}')).toEqual({ kind: "fragment", text: "a" });
-    expect(interpretSseBlock("data: [DONE]")).toEqual({ kind: "done" });
+  it("donne un statut 500 et un message par défaut à une erreur incomplète", () => {
+    expect(interpretSseBlock('data: {"type":"error"}')).toMatchObject({ kind: "error", status: 500 });
+    expect(interpretSseBlock('data: {"type":"error","error":"x","status":200}')).toMatchObject({ status: 500 });
+  });
+
+  it("ignore commentaires, types inconnus et données qui ne sont pas du JSON", () => {
     expect(interpretSseBlock(": ping")).toEqual({ kind: "ignore" });
-    expect(interpretSseBlock('event: error\ndata: {"error":"Plafond atteint"}')).toEqual({ kind: "error", message: "Plafond atteint" });
-    expect(interpretSseBlock("event: error\ndata: Panne")).toEqual({ kind: "error", message: "Panne" });
-    expect(interpretSseBlock("event: error")).toEqual({ kind: "error", message: "Le flux a été interrompu par le serveur." });
+    expect(interpretSseBlock('data: {"type":"autre"}')).toEqual({ kind: "ignore" });
+    expect(interpretSseBlock("data: texte brut")).toEqual({ kind: "ignore" });
+    expect(interpretSseBlock("data: [1,2]")).toEqual({ kind: "ignore" });
+  });
+});
+
+describe("SseParser", () => {
+  it("assemble un événement coupé en plusieurs morceaux", () => {
+    const parser = new SseParser();
+    expect(parser.push('data: {"type":"del')).toEqual([]);
+    expect(parser.push('ta","text":"a"}\n')).toEqual([]);
+    expect(parser.push("\n")).toEqual([{ kind: "fragment", text: "a" }]);
   });
 
-  it("recolle les événements coupés entre deux paquets, avec \r\n", () => {
+  it("gère un retour chariot séparé de son saut de ligne", () => {
     const parser = new SseParser();
-    expect(parser.push("data: Bon")).toEqual([]);
-    expect(parser.push("jour\r")).toEqual([]);
-    expect(parser.push("\n\r\ndata: suite\r\n\r\n")).toEqual([
-      { kind: "fragment", text: "Bonjour" },
-      { kind: "fragment", text: "suite" },
-    ]);
+    const out = [...parser.push('data: {"type":"delta","text":"a"}\r\n\r'), ...parser.push("\n")];
+    expect(out).toEqual([{ kind: "fragment", text: "a" }]);
   });
 
-  it("interprète le dernier événement non terminé à la fin du flux", () => {
+  it("interprète le dernier événement non terminé au flush", () => {
     const parser = new SseParser();
-    parser.push("data: fin");
-    expect(parser.flush()).toEqual([{ kind: "fragment", text: "fin" }]);
+    parser.push('data: {"type":"done"}');
+    expect(parser.flush()).toEqual([{ kind: "done", html: null }]);
     expect(parser.flush()).toEqual([]);
   });
 });
 
-describe("readTextStream", () => {
-  it("lit un flux SSE : JSON, brut, commentaires et [DONE]", async () => {
-    const response = responseFromChunks(
-      [': ok\n\ndata: {"text":"Bon"}\n\n', 'data: {"delta":"jour"}\n\ndata: brut\n\n', "data: [DONE]\n\ndata: ignoré\n\n"],
-      "text/event-stream; charset=utf-8",
+describe("readTextStream : SSE", () => {
+  it("rend les deltas et ignore start, ping et done", async () => {
+    const res = responseFromChunks(
+      [...sse([{ type: "start" }, { type: "delta", text: "<p>Bon" }]), ": ping\n\n", ...sse([{ type: "delta", text: "jour</p>" }, { type: "done" }])],
+      SSE,
     );
-    expect(await collect(readTextStream(response))).toEqual(["Bon", "jour", "brut"]);
+    expect(await collect(readTextStream(res))).toEqual(["<p>Bon", "jour</p>"]);
   });
 
-  it("gère un événement coupé en plein milieu et un octet multi-octets coupé", async () => {
-    const bytes = encoder.encode('data: {"text":"é"}\n\n');
-    const cut = bytes.indexOf(0xc3) + 1; // coupe entre les deux octets de « é »
-    const response = responseFromChunks([bytes.slice(0, cut), bytes.slice(cut)], "text/event-stream");
-    expect(await collect(readTextStream(response))).toEqual(["é"]);
+  it("recolle un événement et un caractère UTF-8 coupés entre deux paquets", async () => {
+    const bytes = encoder.encode('data: {"type":"delta","text":"é"}\n\ndata: {"type":"done"}\n\n');
+    const cut = bytes.indexOf(0xc3) + 1;
+    const res = responseFromChunks([bytes.slice(0, cut), bytes.slice(cut)], SSE);
+    expect(await collect(readTextStream(res))).toEqual(["é"]);
   });
 
-  it("lève l'erreur annoncée par le serveur après les fragments reçus", async () => {
-    const response = responseFromChunks(['data: {"text":"a"}\n\n', "event: error\ndata: Service indisponible\n\n"], "text/event-stream");
+  it("le html final de done complète les deltas quand il les prolonge", async () => {
+    const res = responseFromChunks(sse([{ type: "delta", text: "<p>Bon" }, { type: "done", html: "<p>Bonjour</p>" }]), SSE);
+    expect(await collect(readTextStream(res))).toEqual(["<p>Bon", "jour</p>"]);
+  });
+
+  it("le html final est rendu en entier quand aucun delta n'est arrivé", async () => {
+    const res = responseFromChunks(sse([{ type: "done", html: "<p>Texte</p>" }]), SSE);
+    expect(await collect(readTextStream(res))).toEqual(["<p>Texte</p>"]);
+  });
+
+  it("garde les deltas quand le html final est différent ou plus court", async () => {
+    const different = responseFromChunks(sse([{ type: "delta", text: "<p>A **b**</p>" }, { type: "done", html: "<p>A <strong>b</strong></p>" }]), SSE);
+    expect(await collect(readTextStream(different))).toEqual(["<p>A **b**</p>"]);
+    const shorter = responseFromChunks(sse([{ type: "delta", text: "<p>Long</p>" }, { type: "done", html: "<p>L</p>" }]), SSE);
+    expect(await collect(readTextStream(shorter))).toEqual(["<p>Long</p>"]);
+  });
+
+  it.each([402, 503, 500])("lève une ApiError(%i) pour un événement error, après les deltas déjà rendus", async (status) => {
+    const res = responseFromChunks(sse([{ type: "start" }, { type: "delta", text: "début" }, { type: "error", error: "Service refusé.", status }]), SSE);
     const seen: string[] = [];
-    await expect(
-      (async () => {
-        for await (const part of readTextStream(response)) seen.push(part);
-      })(),
-    ).rejects.toThrow("Service indisponible");
-    expect(seen).toEqual(["a"]);
+    const run = async () => {
+      for await (const part of readTextStream(res)) seen.push(part);
+    };
+    const error = await run().then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status, message: "Service refusé." });
+    expect(seen).toEqual(["début"]);
   });
 
-  it("lit un corps de texte brut en fragments, avec un caractère multi-octets coupé", async () => {
-    const bytes = encoder.encode("Été à Paris");
-    const response = responseFromChunks([bytes.slice(0, 1), bytes.slice(1, 5), bytes.slice(5)], "text/plain; charset=utf-8");
-    const parts = await collect(readTextStream(response));
-    expect(parts.join("")).toBe("Été à Paris");
-    expect(parts.every((p) => !p.includes("\ufffd"))).toBe(true);
+  it("un flux fermé sans done ni error est une coupure (502)", async () => {
+    const res = responseFromChunks(sse([{ type: "start" }, { type: "delta", text: "début" }]), SSE);
+    const seen: string[] = [];
+    const run = async () => {
+      for await (const part of readTextStream(res)) seen.push(part);
+    };
+    await expect(run()).rejects.toMatchObject({ status: 502, message: STREAM_CUT_ERROR });
+    expect(seen).toEqual(["début"]);
   });
 
-  it("lit le texte brut quand le type de contenu est absent", async () => {
-    const response = new Response("<p>Bonjour</p>");
-    expect((await collect(readTextStream(response))).join("")).toBe("<p>Bonjour</p>");
-  });
-
-  it("se termine sans erreur quand le signal est déjà annulé", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    expect(await collect(readTextStream(responseFromChunks(["a"], "text/plain"), controller.signal))).toEqual([]);
-  });
-
-  it("se termine sans erreur quand le signal est annulé en cours de lecture", async () => {
-    let push: (text: string) => void = () => undefined;
+  it("une rupture de connexion en cours de lecture est une coupure (502)", async () => {
     const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        push = (text) => controller.enqueue(encoder.encode(text));
+      start(c) {
+        c.enqueue(encoder.encode(sse([{ type: "delta", text: "a" }])[0]));
+        c.error(new TypeError("network error"));
       },
     });
-    const controller = new AbortController();
-    const response = new Response(stream, { headers: { "content-type": "text/plain" } });
-    const seen: string[] = [];
-    const done = (async () => {
-      for await (const part of readTextStream(response, controller.signal)) {
-        seen.push(part);
-        controller.abort();
-      }
-    })();
-    push("un");
-    await done;
-    expect(seen).toEqual(["un"]);
+    const res = new Response(stream, { headers: { "content-type": SSE } });
+    await expect(collect(readTextStream(res))).rejects.toMatchObject({ status: 502 });
   });
 
-  it("l'annulation interrompt une lecture en attente", async () => {
-    const stream = new ReadableStream<Uint8Array>({ start() {} });
+  it("termine sans erreur quand le signal est déjà annulé", async () => {
     const controller = new AbortController();
-    const response = new Response(stream, { headers: { "content-type": "text/event-stream" } });
-    const done = collect(readTextStream(response, controller.signal));
-    setTimeout(() => controller.abort(), 10);
-    expect(await done).toEqual([]);
+    controller.abort();
+    expect(await collect(readTextStream(responseFromChunks(sse([{ type: "delta", text: "a" }]), SSE), controller.signal))).toEqual([]);
+  });
+
+  it("termine sans erreur quand le signal est annulé pendant le flux (même sans done)", async () => {
+    const controller = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(encoder.encode(sse([{ type: "delta", text: "début" }])[0]));
+      },
+    });
+    const res = new Response(stream, { headers: { "content-type": SSE } });
+    const seen: string[] = [];
+    for await (const part of readTextStream(res, controller.signal)) {
+      seen.push(part);
+      controller.abort();
+    }
+    expect(seen).toEqual(["début"]);
+  });
+});
+
+describe("readTextStream : texte brut", () => {
+  it("rend le corps fragment par fragment sans couper un caractère multi-octets", async () => {
+    const bytes = encoder.encode("été");
+    const res = responseFromChunks([bytes.slice(0, 1), bytes.slice(1)], "text/plain; charset=utf-8");
+    expect((await collect(readTextStream(res))).join("")).toBe("été");
+  });
+
+  it("rend rien pour un corps vide", async () => {
+    expect(await collect(readTextStream(new Response(null)))).toEqual([]);
+  });
+});
+
+describe("readTextStream : HTML final", () => {
+  it("onDone reçoit le html final nettoyé du serveur, une seule fois, après les deltas", async () => {
+    const res = responseFromChunks(
+      sse([{ type: "start" }, { type: "delta", text: "<p>Un <strong>texte" }, { type: "delta", text: "</strong></p>" }, { type: "done", html: "<p>Un <strong>texte</strong></p>" }]),
+      SSE,
+    );
+    const finals: (string | null)[] = [];
+    const parts = await collect(readTextStream(res, undefined, { onDone: (html) => finals.push(html) }));
+    expect(parts.join("")).toBe("<p>Un <strong>texte</strong></p>");
+    expect(finals).toEqual(["<p>Un <strong>texte</strong></p>"]);
+  });
+
+  it("onDone reçoit null quand done n'a pas de html, et n'est pas appelé sur une coupure", async () => {
+    const finals: (string | null)[] = [];
+    await collect(readTextStream(responseFromChunks(sse([{ type: "delta", text: "a" }, { type: "done" }]), SSE), undefined, { onDone: (h) => finals.push(h) }));
+    expect(finals).toEqual([null]);
+    const cut = responseFromChunks(sse([{ type: "delta", text: "a" }]), SSE);
+    await expect(collect(readTextStream(cut, undefined, { onDone: (h) => finals.push(h) }))).rejects.toBeInstanceOf(ApiError);
+    expect(finals).toEqual([null]);
   });
 });

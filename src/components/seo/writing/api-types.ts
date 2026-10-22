@@ -7,6 +7,7 @@
  * Les échecs sont des `ApiError` de `@/lib/api-client` (402 : plafond de dépense IA atteint, 503 : IA non configurée,
  * 404, 409, 400 avec un message français).
  */
+import type { ContentAnalysis } from "@/lib/seo/writing/scoring";
 import type {
   ContentBrief,
   ContentScores,
@@ -17,6 +18,7 @@ import type {
   SelectionCommandRequest,
   SiteWritingProfile,
   TitleDescriptionProposals,
+  ToneLevel,
   TitleProposalsRequest,
   UpdateDocumentRequest,
   WritingDocumentDto,
@@ -50,6 +52,11 @@ export interface BriefRequest {
   keyword?: string;
 }
 
+/** Options d'un flux de commande sur la sélection. */
+export interface SelectionStreamOptions {
+  onDone?: (finalHtml: string | null) => void;
+}
+
 export interface WritingApi {
   /** `true` pour les données de démonstration : les écrans affichent un bandeau. */
   readonly demo: boolean;
@@ -79,7 +86,11 @@ export interface WritingApi {
   // Textes produits par l'IA, en flux : chaque valeur est un fragment de texte (HTML simple pour l'article).
   // Le flux se termine normalement à la fin du texte ; `signal` l'annule (l'itération s'arrête sans erreur).
   generateArticle(documentId: string, signal?: AbortSignal): AsyncIterable<string>;
-  runSelectionCommand(documentId: string, request: SelectionCommandRequest, signal?: AbortSignal): AsyncIterable<string>;
+  /**
+   * `options.onDone` est appelé une fois à la fin normale du flux avec le HTML final nettoyé par le serveur (nul s'il n'en
+   * envoie pas) : c'est lui, et non les fragments bruts, qui est inséré dans l'éditeur à l'acceptation.
+   */
+  runSelectionCommand(documentId: string, request: SelectionCommandRequest, signal?: AbortSignal, options?: SelectionStreamOptions): AsyncIterable<string>;
 
   // Titres, descriptions, optimisation d'une page
   proposeTitles(documentId: string, request: TitleProposalsRequest, signal?: AbortSignal): Promise<TitleDescriptionProposals>;
@@ -100,10 +111,18 @@ export interface ScoreInput {
   brief: ContentBrief;
   /** Domaine du site, pour reconnaître les liens internes. */
   siteDomain: string;
+  /** Ton visé ; absent : celui du brief. */
+  targetTone?: ToneLevel;
 }
 
 /** Calcul des notes (fonction pure, sans réseau) : injecté dans l'éditeur. */
 export type ComputeScores = (input: ScoreInput) => ContentScores;
+
+/**
+ * Calcul des notes avec le détail dont l'éditeur a besoin (positions des phrases pour le surlignage, nombre de mots,
+ * phrases éloignées du ton). Les objets renvoyés sont partagés avec le cache du calcul : ne jamais les modifier.
+ */
+export type ComputeAnalysis = (input: ScoreInput) => ContentAnalysis;
 
 /** Passage sélectionné dans l'éditeur, avec le texte qui l'entoure (borné) : envoyé aux commandes IA. */
 export interface EditorSelection {

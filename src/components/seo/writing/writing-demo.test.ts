@@ -8,8 +8,6 @@ import {
   htmlToText,
   type SelectionCommandRequest,
 } from "@/lib/seo/writing/types";
-import { defaultComputeScores } from "./api-source";
-import { computeDemoScores } from "./demo-scores";
 import {
   DEMO_BRIEF,
   DEMO_DOCUMENTS,
@@ -74,10 +72,6 @@ describe("jeux de données", () => {
   it("les versions de démonstration renvoient au premier et au dernier document relu", () => {
     expect(DEMO_VERSIONS.filter((v) => v.documentId === DEMO_DOCUMENT_IDS.article).length).toBeGreaterThanOrEqual(3);
     expect(DEMO_VERSIONS.at(3)?.content).toBe(DEMO_DOCUMENTS[0].content);
-  });
-
-  it("le calcul de notes par défaut est le calcul de démonstration", () => {
-    expect(defaultComputeScores).toBe(computeDemoScores);
   });
 });
 

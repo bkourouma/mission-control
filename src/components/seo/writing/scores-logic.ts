@@ -5,7 +5,9 @@
 import {
   READABILITY_LEVELS,
   TONE_LEVELS,
+  countWords,
   type ContentBrief,
+  type ContentScores,
   type HighlightedSentence,
   type ReadabilityLevelId,
   type SeoCheckStatus,
@@ -194,4 +196,42 @@ export function toneGapText(level: ToneLevel, target: ToneLevel): string {
 /** Libellé court d'un cran de ton (« Neutre »). */
 export function toneStepLabel(level: number): string {
   return TONE_LEVELS.find((t) => t.id === level)?.label ?? "Neutre";
+}
+
+/* -------------------------------------------------------------------------- */
+/* Texte trop court pour la lisibilité et le ton                               */
+/* -------------------------------------------------------------------------- */
+
+/** Nombre de mots en dessous duquel l'indice de lisibilité et le ton ne signifient rien. */
+export const MIN_WORDS_FOR_STYLE = 20;
+
+/** Statistiques du texte qui justifient (ou non) un calcul de lisibilité et de ton. */
+export interface TextStats {
+  wordCount: number;
+  /** Phrases du corps du texte (titres exclus). */
+  bodySentenceCount: number;
+}
+
+/**
+ * Statistiques à utiliser : celles du moteur de notes si on les a, sinon une estimation tirée des phrases des notes
+ * (titres compris, donc moins stricte sur les phrases du corps).
+ */
+export function resolveTextStats(scores: Pick<ContentScores, "topics">, stats?: TextStats | null): TextStats {
+  if (stats) return stats;
+  const sentences = scores.topics.sentences;
+  return { wordCount: sentences.reduce((sum, s) => sum + countWords(s.text), 0), bodySentenceCount: sentences.length };
+}
+
+/** Raison pour laquelle la lisibilité n'est pas affichée, ou `null` si le texte permet de la mesurer. */
+export function readabilityNotice(stats: TextStats): string | null {
+  if (stats.wordCount < MIN_WORDS_FOR_STYLE) return `Écrivez au moins ${MIN_WORDS_FOR_STYLE} mots pour mesurer la lisibilité.`;
+  if (stats.bodySentenceCount === 0) return "Ajoutez des phrases (hors titres) pour mesurer la lisibilité.";
+  return null;
+}
+
+/** Raison pour laquelle le ton n'est pas affiché, ou `null` si le texte permet de l'estimer. */
+export function toneNotice(stats: TextStats): string | null {
+  if (stats.wordCount < MIN_WORDS_FOR_STYLE) return `Écrivez au moins ${MIN_WORDS_FOR_STYLE} mots pour estimer le ton.`;
+  if (stats.bodySentenceCount === 0) return "Ajoutez des phrases (hors titres) pour estimer le ton.";
+  return null;
 }

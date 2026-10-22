@@ -1,4 +1,5 @@
 import {
+  htmlToText,
   MAX_CONTEXT_LENGTH,
   SELECTION_COMMANDS,
   selectionCommandRequestSchema,
@@ -105,6 +106,42 @@ const NUMBER = new Intl.NumberFormat("fr-FR");
 export function selectionLengthLabel(selection: EditorSelection | null): string {
   const n = selection?.text.length ?? 0;
   return `Passage sélectionné : ${NUMBER.format(n)} ${n > 1 ? "caractères" : "caractère"}`;
+}
+
+/** Balises que le modèle peut employer dans une proposition (HTML simple compatible avec l'éditeur). */
+const PROPOSAL_TAG = /<\/?(?:p|h[1-6]|ul|ol|li|strong|em|b|i|a|br|blockquote)(?:\s[^>]*)?\/?>/i;
+
+/** Vrai si le texte contient des balises HTML d'une proposition (et pas seulement un « < » isolé). */
+export function looksLikeHtml(text: string): boolean {
+  return PROPOSAL_TAG.test(text);
+}
+
+/** Proposition en texte lisible : balises retirées, paragraphes séparés par une ligne vide. Une balise en cours de réception est masquée. */
+export function plainProposal(source: string): string {
+  const complete = source.replace(/<[^>]*$/, "");
+  if (!looksLikeHtml(complete)) return complete;
+  return htmlToText(complete)
+    .split(/\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Proposition prête à être appliquée. */
+export interface Proposal {
+  /** Texte lisible (aperçu et repli). */
+  text: string;
+  /** HTML nettoyé par le serveur à insérer tel quel dans l'éditeur ; nul pour une réponse en texte brut. */
+  html: string | null;
+}
+
+/**
+ * Proposition finale d'un flux. Le HTML ne vient que du `html` final nettoyé par le serveur (jamais des fragments bruts) ;
+ * sans lui, une réponse qui contient des balises est ramenée à du texte lisible. Une réponse en texte brut reste telle quelle.
+ */
+export function buildProposal(streamedText: string, finalHtml: string | null): Proposal {
+  if (finalHtml && looksLikeHtml(finalHtml)) return { text: plainProposal(finalHtml), html: finalHtml };
+  return { text: plainProposal(finalHtml && finalHtml.trim() ? finalHtml : streamedText), html: null };
 }
 
 /** Découpe une proposition en paragraphes (séparés par une ligne vide) pour l'aperçu. */

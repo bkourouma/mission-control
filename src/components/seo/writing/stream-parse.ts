@@ -1,24 +1,30 @@
 /**
- * Lecture tolérante d'un flux HTTP de texte produit par l'IA.
+ * Lecture d'un flux HTTP de texte produit par l'IA.
  *
- * Deux formes sont acceptées :
- * - `text/event-stream` (SSE) : lignes `data:`, commentaires `:` ignorés, `event: error` qui lève une erreur,
- *   `[DONE]` qui termine le flux ; une donnée JSON `{ text | delta | content }` fournit le fragment,
- *   toute autre donnée est un fragment brut ;
- * - tout autre type : le corps est lu comme du texte brut, fragment par fragment (décodage UTF-8 en flux,
- *   caractères multi-octets coupés entre deux paquets gérés).
+ * Protocole du serveur (server-sent events) : chaque événement est une ligne `data: {JSON}` suivie d'une ligne vide,
+ * le champ `type` valant :
+ * - `start`  : le flux est ouvert (rien à afficher) ;
+ * - `delta`  : `{ text }`, un fragment à ajouter ;
+ * - `done`   : fin normale (pour une commande sur la sélection, `html` contient le texte final nettoyé) ;
+ * - `error`  : `{ error, status }`, échec en cours de flux : levé sous forme d'`ApiError(status, error)`.
+ * Les lignes de commentaire (`: ping`) sont ignorées.
+ *
+ * Un flux qui se ferme sans `done` ni `error` est une coupure de connexion : elle est levée comme une erreur.
+ * Toute autre réponse (pas de `text/event-stream`) est lue comme du texte brut, fragment par fragment.
  *
  * Les fonctions d'analyse sont pures (testées sur des chaînes) ; `readTextStream` les branche sur un `Response`.
  */
+import { ApiError } from "@/lib/api-client";
 
 /** Résultat de l'analyse d'un événement SSE complet. */
 export type SseOutcome =
   | { kind: "fragment"; text: string }
-  | { kind: "done" }
-  | { kind: "error"; message: string }
+  | { kind: "done"; html: string | null }
+  | { kind: "error"; status: number; message: string }
   | { kind: "ignore" };
 
-const DEFAULT_STREAM_ERROR = "Le flux a été interrompu par le serveur.";
+export const DEFAULT_STREAM_ERROR = "Le flux a été interrompu par le serveur.";
+export const STREAM_CUT_ERROR = "La connexion a été interrompue avant la fin du texte. Le texte déjà reçu est conservé.";
 
 /** Unifie les fins de ligne (`\r\n` et `\r` deviennent `\n`). */
 export function normalizeNewlines(text: string): string {
@@ -51,55 +57,34 @@ export function parseSseBlock(block: string): { event: string | null; data: stri
   return { event, data: data.length > 0 ? data.join("\n") : null };
 }
 
-/** Fragment contenu dans une donnée : champ `text`, `delta` ou `content` d'un objet JSON, sinon la donnée brute. */
-export function extractFragment(data: string): string {
-  const trimmed = data.trim();
-  if (trimmed.startsWith("{")) {
-    try {
-      const value: unknown = JSON.parse(trimmed);
-      if (value && typeof value === "object") {
-        const record = value as Record<string, unknown>;
-        for (const key of ["text", "delta", "content"]) {
-          if (typeof record[key] === "string") return record[key] as string;
-        }
-        return ""; // objet JSON sans texte (métadonnées, usage…) : rien à afficher
-      }
-    } catch {
-      /* pas du JSON : fragment brut */
-    }
+function asRecord(data: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(data);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
   }
-  return data;
 }
 
-function errorMessage(data: string | null): string {
-  if (!data) return DEFAULT_STREAM_ERROR;
-  const trimmed = data.trim();
-  if (trimmed.startsWith("{")) {
-    try {
-      const value: unknown = JSON.parse(trimmed);
-      if (value && typeof value === "object") {
-        const record = value as Record<string, unknown>;
-        for (const key of ["error", "message", "text"]) {
-          const v = record[key];
-          if (typeof v === "string" && v.trim()) return v.trim();
-        }
-        return DEFAULT_STREAM_ERROR;
-      }
-    } catch {
-      /* texte brut */
-    }
-  }
-  return trimmed || DEFAULT_STREAM_ERROR;
-}
-
-/** Interprète un événement SSE complet. */
+/** Interprète un événement SSE complet. Une donnée qui n'est pas du JSON du protocole est ignorée. */
 export function interpretSseBlock(block: string): SseOutcome {
-  const { event, data } = parseSseBlock(block);
-  if (event === "error") return { kind: "error", message: errorMessage(data) };
+  const { data } = parseSseBlock(block);
   if (data === null) return { kind: "ignore" };
-  if (data.trim() === "[DONE]") return { kind: "done" };
-  const text = extractFragment(data);
-  return text === "" ? { kind: "ignore" } : { kind: "fragment", text };
+  const event = asRecord(data.trim());
+  if (!event) return { kind: "ignore" };
+  switch (event.type) {
+    case "delta":
+      return typeof event.text === "string" && event.text !== "" ? { kind: "fragment", text: event.text } : { kind: "ignore" };
+    case "done":
+      return { kind: "done", html: typeof event.html === "string" ? event.html : null };
+    case "error": {
+      const message = typeof event.error === "string" && event.error.trim() ? event.error.trim() : DEFAULT_STREAM_ERROR;
+      const status = typeof event.status === "number" && Number.isInteger(event.status) && event.status >= 400 && event.status <= 599 ? event.status : 500;
+      return { kind: "error", status, message };
+    }
+    default:
+      return { kind: "ignore" };
+  }
 }
 
 /** Analyseur incrémental : reçoit des morceaux de texte quelconques et rend les résultats des événements complets. */
@@ -134,10 +119,16 @@ function isAbort(error: unknown): boolean {
 
 /**
  * Lit le corps d'une réponse comme un flux de fragments de texte.
- * L'annulation par `signal` met fin à l'itération SANS erreur. Une erreur annoncée par le serveur
- * (événement SSE `error`) est levée sous forme d'`Error` avec son message.
+ *
+ * - L'annulation par `signal` met fin à l'itération SANS erreur.
+ * - Un événement `error` du serveur est levé en `ApiError(status, message)` (402 plafond, 503 IA non configurée…).
+ * - À la fin (`done`), le `html` final prime s'il prolonge le texte déjà reçu : seul le complément manquant est rendu ;
+ *   s'il diffère (texte nettoyé par le serveur), les fragments déjà rendus sont conservés, car un flux ne peut que
+ *   compléter. Sans aucun fragment reçu, le `html` final est rendu en entier.
+ * - `options.onDone` reçoit le `html` final de `done` (nul s'il est absent), une seule fois, à la fin normale du flux.
+ * - Un flux fermé avant `done` est une coupure : `ApiError(502)`.
  */
-export async function* readTextStream(response: Response, signal?: AbortSignal): AsyncIterable<string> {
+export async function* readTextStream(response: Response, signal?: AbortSignal, options: { onDone?: (finalHtml: string | null) => void } = {}): AsyncIterable<string> {
   if (!response.body || signal?.aborted) return;
   const isSse = (response.headers.get("content-type") ?? "").toLowerCase().includes("text/event-stream");
   const reader = response.body.getReader();
@@ -147,6 +138,7 @@ export async function* readTextStream(response: Response, signal?: AbortSignal):
     reader.cancel().catch(() => undefined);
   };
   signal?.addEventListener("abort", onAbort, { once: true });
+  let received = "";
   let finished = false;
   try {
     while (true) {
@@ -156,23 +148,35 @@ export async function* readTextStream(response: Response, signal?: AbortSignal):
         result = await reader.read();
       } catch (error) {
         if (signal?.aborted || isAbort(error)) return;
-        throw error;
+        throw new ApiError(502, STREAM_CUT_ERROR);
       }
       if (signal?.aborted) return;
       const text = result.done ? decoder.decode() : decoder.decode(result.value, { stream: true });
       if (parser) {
         const outcomes = [...parser.push(text), ...(result.done ? parser.flush() : [])];
         for (const outcome of outcomes) {
-          if (outcome.kind === "error") throw new Error(outcome.message);
-          if (outcome.kind === "done") return; // le `finally` ferme le corps
-          if (outcome.kind === "fragment") yield outcome.text;
+          if (outcome.kind === "error") throw new ApiError(outcome.status, outcome.message);
+          if (outcome.kind === "done") {
+            const html = outcome.html;
+            if (html && html.length > received.length && (received === "" || html.startsWith(received))) {
+              yield html.slice(received.length);
+            }
+            finished = true;
+            options.onDone?.(html);
+            return;
+          }
+          if (outcome.kind === "fragment") {
+            received += outcome.text;
+            yield outcome.text;
+          }
         }
-      } else if (text !== "") {
-        yield text;
-      }
-      if (result.done) {
-        finished = true;
-        return;
+        if (result.done) throw new ApiError(502, STREAM_CUT_ERROR);
+      } else {
+        if (text !== "") yield text;
+        if (result.done) {
+          finished = true;
+          return;
+        }
       }
     }
   } finally {

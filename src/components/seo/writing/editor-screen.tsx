@@ -12,14 +12,13 @@ import {
   MAX_TITLE_LENGTH,
   WRITING_DOC_STATUS_LABELS,
   type ContentBrief,
-  type ContentScores,
   type SaveVersionRequest,
   type WritingDocStatus,
   type WritingDocumentDto,
 } from "@/lib/seo/writing/types";
 import { cn } from "@/lib/utils";
-import type { ComputeScores, EditorSelection, WritingApi, WritingScreenContext } from "./api-types";
-import { createWritingApi, defaultComputeScores } from "./api-source";
+import type { ComputeAnalysis, ComputeScores, EditorSelection, ScoreInput, WritingApi, WritingScreenContext } from "./api-types";
+import { createWritingApi } from "./api-source";
 import { ArticleEditor, type ArticleEditorHandle } from "./article-editor";
 import { BriefPanel } from "./brief-panel";
 import { DemoBanner } from "./demo-banner";
@@ -28,23 +27,25 @@ import {
   AUTOSAVE_DELAY_MS,
   SCORES_DEBOUNCE_MS,
   changedFields,
-  generationVersionLabel,
+  highlightSourceOf,
   isBriefReady,
   isDirty,
   loadErrorMessage,
+  resolveCompute,
   resolveGeneration,
+  sameLiveResult,
   saveStatusText,
   saveTone,
-  selectHighlights,
   shouldWarnBeforeUnload,
   snapshotOf,
   statusChoices,
   wordCountLabel,
   type DocumentSnapshot,
-  type GenerationOutcome,
+  type LiveResult,
 } from "./editor-screen-logic";
 import { ExportMenu } from "./export-menu";
 import { GenerationPanel } from "./generation-panel";
+import { computeLiveAnalysis } from "./live-scores";
 import { ScoresPanel } from "./scores-panel";
 import { SelectionCommandBar } from "./selection-command-bar";
 import { TitlesPanel } from "./titles-panel";
@@ -63,13 +64,16 @@ export interface EditorScreenProps {
   context: WritingScreenContext;
   documentId: string;
   api?: WritingApi;
+  /** Calcul des notes seul (sans détail, donc sans surlignage) ; par défaut, le calcul complet des notes en direct. */
   computeScores?: ComputeScores;
+  /** Calcul des notes avec détail : prioritaire sur `computeScores`. */
+  computeAnalysis?: ComputeAnalysis;
 }
 
 type LoadState = { phase: "loading" } | { phase: "error"; id: string; error: unknown } | { phase: "ready"; id: string; document: WritingDocumentDto };
 
 /** Écran d'un document de rédaction : charge le document puis affiche l'espace de travail. */
-export function EditorScreen({ context, documentId, api, computeScores }: EditorScreenProps) {
+export function EditorScreen({ context, documentId, api, computeScores, computeAnalysis }: EditorScreenProps) {
   const defaultApi = useMemo(() => createWritingApi(context.siteId), [context.siteId]);
   const activeApi = api ?? defaultApi;
   const [load, setLoad] = useState<LoadState>({ phase: "loading" });
@@ -88,6 +92,8 @@ export function EditorScreen({ context, documentId, api, computeScores }: Editor
       cancelled = true;
     };
   }, [activeApi, documentId]);
+
+  const compute = useMemo(() => resolveCompute(computeLiveAnalysis, computeScores, computeAnalysis), [computeScores, computeAnalysis]);
 
   // Un résultat qui date d'un autre document ne s'affiche pas : squelette jusqu'à l'arrivée du bon.
   if (load.phase === "loading" || load.id !== documentId) return <EditorSkeleton />;
@@ -112,7 +118,7 @@ export function EditorScreen({ context, documentId, api, computeScores }: Editor
       key={load.document.id}
       context={context}
       api={activeApi}
-      computeScores={computeScores ?? defaultComputeScores}
+      compute={compute}
       initial={load.document}
     />
   );
@@ -125,7 +131,7 @@ export function EditorSkeleton() {
       <span className="sr-only">Chargement du document…</span>
       <Skeleton className="h-9 w-full max-w-xl" />
       <Skeleton className="h-5 w-64 max-w-full" />
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1fr)_22rem]">
         <Skeleton className="h-[28rem] w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -144,12 +150,12 @@ const TONE_CLASSES = {
 function EditorWorkspace({
   context,
   api,
-  computeScores,
+  compute,
   initial,
 }: {
   context: WritingScreenContext;
   api: WritingApi;
-  computeScores: ComputeScores;
+  compute: (input: ScoreInput) => LiveResult;
   initial: WritingDocumentDto;
 }) {
   const documentId = initial.id;
@@ -189,13 +195,14 @@ function EditorWorkspace({
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState<unknown>(undefined);
 
-  const [scores, setScores] = useState<ContentScores | null>(null);
+  const [live, setLive] = useState<LiveResult | null>(null);
+  const scores = live?.scores ?? null;
   // Texte pour lequel les notes affichées ont été calculées : différent du texte actuel = recalcul en attente.
   const [scoredFor, setScoredFor] = useState<{ content: string; title: string; brief: ContentBrief } | null>(null);
-  const computeRef = useRef(computeScores);
+  const computeRef = useRef(compute);
   useEffect(() => {
-    computeRef.current = computeScores;
-  }, [computeScores]);
+    computeRef.current = compute;
+  }, [compute]);
 
   const scoresPending = !scoredFor || scoredFor.content !== content || scoredFor.title !== title || scoredFor.brief !== brief;
   const dirty = isDirty(saved, current);
@@ -268,7 +275,8 @@ function EditorWorkspace({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        setScores(computeRef.current({ html: content, title, keyword: initial.keyword, brief, siteDomain: context.siteDomain }));
+        const next = computeRef.current({ html: content, title, keyword: initial.keyword, brief, siteDomain: context.siteDomain });
+        setLive((previous) => sameLiveResult(previous, next));
       } catch {
         // Un calcul qui échoue ne doit pas bloquer l'écriture : les dernières notes restent affichées.
       }
@@ -277,7 +285,9 @@ function EditorWorkspace({
     return () => window.clearTimeout(timer);
   }, [content, title, brief, initial.keyword, context.siteDomain]);
 
-  const highlights = useMemo(() => selectHighlights(scores, brief), [scores, brief]);
+  // Recalculé seulement quand l'analyse change (le moteur renvoie le même objet pour un contenu inchangé).
+  const liveDetails = live?.details ?? null;
+  const highlights = useMemo(() => highlightSourceOf(liveDetails), [liveDetails]);
 
   /* ---- Actions ----------------------------------------------------------- */
 
@@ -316,14 +326,36 @@ function EditorWorkspace({
     setGenerating(true);
   }
 
-  function onGenerationFinish(html: string, outcome: GenerationOutcome) {
-    setGenerating(false);
-    const result = resolveGeneration(html, contentBeforeGeneration.current);
-    editorRef.current?.setContent(result.content);
-    setContent(result.content);
-    if (result.persist) {
-      void persist({ content: result.content }, { kind: "AI_GENERATION", label: generationVersionLabel(outcome) });
+  /**
+   * Après une génération, le serveur a déjà enregistré le texte dans le document et créé la version « génération »
+   * (texte complet, ou partiel si le flux a été arrêté ou interrompu) : l'écran ne renvoie rien, il relit le document.
+   * Si la relecture échoue, le texte affiché est conservé et l'enregistrement automatique s'en charge.
+   */
+  async function settleGeneration(shownContent: string) {
+    let fresh: WritingDocumentDto | null = null;
+    try {
+      fresh = await api.getDocument(documentId);
+    } catch {
+      fresh = null;
     }
+    setVersionsKey((key) => key + 1);
+    if (!fresh) return;
+    // Si l'utilisateur a déjà retouché le texte, on ne l'écrase pas : seul l'état du serveur sert de référence.
+    if (currentRef.current.content === shownContent && fresh.content !== shownContent) {
+      editorRef.current?.setContent(fresh.content);
+      setContent(fresh.content);
+    }
+    setStatus(fresh.status);
+    setSaved(snapshotOf(fresh));
+  }
+
+  function onGenerationFinish(html: string) {
+    setGenerating(false);
+    // Rien produit (erreur ou arrêt avant le premier mot) : le texte d'avant revient.
+    const shown = resolveGeneration(html, contentBeforeGeneration.current);
+    editorRef.current?.setContent(shown);
+    setContent(shown);
+    void settleGeneration(shown);
   }
 
   function onRestored(restored: WritingDocumentDto) {
@@ -334,9 +366,10 @@ function EditorWorkspace({
     setVersionsKey((key) => key + 1);
   }
 
-  function onAccept(text: string, how: "replace" | "insert_after") {
-    if (how === "replace") editorRef.current?.replaceSelection(text);
-    else editorRef.current?.insertAfterSelection(text);
+  function onAccept(text: string, how: "replace" | "insert_after", html?: string) {
+    const options = html ? { html } : undefined;
+    if (how === "replace") editorRef.current?.replaceSelection(text, options);
+    else editorRef.current?.insertAfterSelection(text, options);
   }
 
   const tone = saveTone({ dirty, saving, failed: saveFailed, savedAt });
@@ -404,7 +437,7 @@ function EditorWorkspace({
         {dirty && <p className="text-xs text-muted-foreground">L&apos;export reprend la dernière version enregistrée : enregistrez d&apos;abord vos modifications.</p>}
       </header>
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="min-w-0 space-y-3">
           <GenerationPanel
             api={api}
@@ -440,6 +473,7 @@ function EditorWorkspace({
           <div {...tabPanelProps(tabBase, "notes")} hidden={tab !== "notes"} className="min-w-0">
             <ScoresPanel
               scores={scores}
+              stats={liveDetails?.stats}
               brief={brief}
               showTopics={showTopics}
               onShowTopicsChange={setShowTopics}

@@ -1,21 +1,24 @@
 import { Schema, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, it } from "vitest";
-import { htmlToText } from "@/lib/seo/writing/types";
+import { analyzeContent } from "@/lib/seo/writing/scoring";
+import { emptyBrief, htmlToText, type ContentBrief } from "@/lib/seo/writing/types";
 import {
+  alignBlocks,
   buildPlainIndex,
   clampText,
   collectTextBlocks,
+  collectTextblocks,
   contextAround,
-  highlightRanges,
+  htmlForInsertion,
   isAllowedLinkHref,
-  isSafeCssColor,
   locateText,
   parseLinkInput,
   plainRangeToPositions,
   textToHtml,
   textToInlineHtml,
+  topicEditorRanges,
   wordCount,
-  type HighlightInput,
+  type HighlightSource,
   type TextBlock,
 } from "./editor-logic";
 
@@ -29,6 +32,8 @@ const schema = new Schema({
     list_item: { content: "paragraph block*" },
     text: { group: "inline" },
     hard_break: { group: "inline", inline: true },
+    image: { group: "block", atom: true },
+    code_block: { group: "block", content: "text*", code: true },
   },
   marks: { strong: {} },
 });
@@ -49,19 +54,6 @@ const docOf = (...blocks: ProseMirrorNode[]) => schema.node("doc", null, blocks)
 
 function indexOfDoc(doc: ProseMirrorNode) {
   return buildPlainIndex(collectTextBlocks(doc));
-}
-/** Texte du document entre deux positions, tel que l'éditeur l'affiche. */
-function slice(doc: ProseMirrorNode, from: number, to: number) {
-  return doc.textBetween(from, to, "\n");
-}
-function expectHighlight(doc: ProseMirrorNode, input: HighlightInput, expectedText: string | null) {
-  const ranges = highlightRanges(indexOfDoc(doc), [input]);
-  if (expectedText === null) {
-    expect(ranges).toEqual([]);
-    return;
-  }
-  expect(ranges).toHaveLength(1);
-  expect(slice(doc, ranges[0].from, ranges[0].to)).toBe(expectedText);
 }
 
 describe("textToHtml", () => {
@@ -113,13 +105,6 @@ describe("liens", () => {
     if (!bad.ok) expect(bad.error).toContain("http");
     expect(parseLinkInput("exemple.fr").ok).toBe(false);
   });
-  it("isSafeCssColor accepte les couleurs et refuse l'injection", () => {
-    expect(isSafeCssColor("rgba(86, 180, 233, 0.28)")).toBe(true);
-    expect(isSafeCssColor("#56b4e9")).toBe(true);
-    expect(isSafeCssColor("red; background:url(x)")).toBe(false);
-    expect(isSafeCssColor("url(javascript:x)")).toBe(false);
-    expect(isSafeCssColor("")).toBe(false);
-  });
 });
 
 describe("collectTextBlocks et buildPlainIndex", () => {
@@ -155,115 +140,150 @@ describe("collectTextBlocks et buildPlainIndex", () => {
   });
 });
 
-describe("highlightRanges : décalages du texte brut → positions ProseMirror", () => {
+/* Surlignage : les plages du moteur de notes, converties en positions du document. */
+
+const img = () => schema.node("image");
+const code = (text: string) => schema.node("code_block", null, text ? [schema.text(text)] : []);
+
+const BRIEF: ContentBrief = {
+  ...emptyBrief("chaudière"),
+  keyword: "chaudière",
+  topics: [
+    { id: "choix", label: "Choix", terms: ["chaudière", "condensation"], urls: [], pageCount: 5 },
+    { id: "aides", label: "Aides", terms: ["aide", "prime", "financement"], urls: [], pageCount: 3 },
+  ],
+};
+
+function sourceOf(html: string): HighlightSource {
+  const { details } = analyzeContent({ html, brief: BRIEF });
+  return { ranges: details.highlights, blockTexts: details.blocks.map((b) => b.text), topicIds: details.topicIds };
+}
+function highlightedTexts(doc: ProseMirrorNode, source: HighlightSource): string[] {
+  return topicEditorRanges(source, collectTextblocks(doc)).map((r) => doc.textBetween(r.from, r.to, "\n"));
+}
+
+describe("collectTextblocks", () => {
+  it("liste tous les blocs de texte, y compris les blocs vides, avec le saut de ligne forcé", () => {
+    const doc = docOf(h(2, "Titre"), p(), ul(["Un"], ["Deux"]), p("A", "BR", "B"), code("x = 1"));
+    expect(collectTextblocks(doc).map((b) => b.text)).toEqual(["Titre", "", "Un", "Deux", "A\nB", "x = 1"]);
+  });
+  it("la position est celle du nœud : le caractère k du bloc est à pos + 1 + k", () => {
+    const doc = docOf(p("Début"), p("Suite du texte"));
+    const [, second] = collectTextblocks(doc);
+    expect(doc.textBetween(second.pos + 1 + 6, second.pos + 1 + 8)).toBe("du");
+  });
+});
+
+describe("alignBlocks", () => {
+  const blocks = (...texts: string[]) => texts.map((text, i) => ({ pos: i * 10, text }));
+  it("blocs identiques : positions dans l'ordre", () => {
+    expect(alignBlocks(["a", "b", "c"], blocks("a", "b", "c"))).toEqual([0, 10, 20]);
+  });
+  it("espaces de fin de bloc dans l'éditeur (frappe en cours) : le bloc reste associé", () => {
+    expect(alignBlocks(["Un mot"], blocks("Un mot  "))).toEqual([0]);
+  });
+  it("texte modifié depuis l'analyse : bloc non associé, les autres le restent", () => {
+    const positions = alignBlocks(["a", "b", "c"], blocks("a", "b modifié", "c"));
+    expect(positions[0]).toBe(0);
+    expect(positions[1]).toBeUndefined();
+    expect(positions[2]).toBe(20);
+  });
+  it("espaces multiples ou de début de bloc (positions décalées) : bloc non associé", () => {
+    expect(alignBlocks(["Un texte"], blocks("Un   texte"))[0]).toBeUndefined();
+    expect(alignBlocks(["Un texte"], blocks(" Un texte"))[0]).toBeUndefined();
+  });
+  it("image seule comptée par les notes mais pas par l'éditeur : passée", () => {
+    const positions = alignBlocks(["a", "￼", "b"], blocks("a", "b"));
+    expect(positions[0]).toBe(0);
+    expect(positions[1]).toBeUndefined();
+    expect(positions[2]).toBe(10);
+  });
+  it("listes vides ou plus courtes : aucune erreur", () => {
+    expect(alignBlocks([], blocks("a"))).toEqual([]);
+    expect(alignBlocks(["a", "b"], blocks("a"))).toEqual([0]);
+  });
+});
+
+describe("topicEditorRanges avec le moteur de notes", () => {
+  const html =
+    "<h2>Choisir une chaudière</h2>" +
+    "<p>La chaudière à condensation est économe. Une aide financière existe pour la prime.</p>" +
+    "<ul><li><p>La prime couvre une partie du financement.</p></li><li><p>Chaudière à condensation recommandée.</p></li></ul>" +
+    "<p>Texte neutre sans rapport.</p>";
   const doc = docOf(
     h(2, "Choisir une chaudière"),
-    p("La chaudière à condensation est économe. Elle coûte plus cher à l'achat."),
-    ul(["Entretien annuel obligatoire"], ["Aide MaPrimeRénov' possible"]),
-    p("Été précoce : à vérifier avant l'hiver."),
+    p("La chaudière à condensation est économe. Une aide financière existe pour la prime."),
+    ul(["La prime couvre une partie du financement."], ["Chaudière à condensation recommandée."]),
+    p("Texte neutre sans rapport."),
   );
-  const index = indexOfDoc(doc);
-  const find = (phrase: string) => {
-    const start = index.text.indexOf(phrase);
-    expect(start).toBeGreaterThanOrEqual(0);
-    return { start, end: start + phrase.length, text: phrase, color: "rgba(1, 2, 3, 0.3)" };
-  };
 
-  it.each([
-    "Choisir une chaudière",
-    "La chaudière à condensation est économe.",
-    "Elle coûte plus cher à l'achat.",
-    "Entretien annuel obligatoire",
-    "Aide MaPrimeRénov' possible",
-    "Été précoce : à vérifier avant l'hiver.",
-  ])("phrase exacte : %s", (phrase) => {
-    expectHighlight(doc, find(phrase), phrase);
+  it("chaque phrase rattachée à un sujet est surlignée exactement, titres et listes compris", () => {
+    const texts = highlightedTexts(doc, sourceOf(html));
+    expect(texts).toContain("Choisir une chaudière");
+    expect(texts).toContain("La chaudière à condensation est économe.");
+    expect(texts).toContain("La prime couvre une partie du financement.");
+    expect(texts).toContain("Chaudière à condensation recommandée.");
+    expect(texts).not.toContain("Texte neutre sans rapport.");
   });
 
-  it("garde la couleur fournie", () => {
-    const [range] = highlightRanges(index, [find("Entretien annuel obligatoire")]);
-    expect(range.color).toBe("rgba(1, 2, 3, 0.3)");
+  it("deux sujets : deux couleurs différentes, selon le rang du sujet dans le brief", () => {
+    const ranges = topicEditorRanges(sourceOf(html), collectTextblocks(doc));
+    const byText = new Map(ranges.map((r) => [doc.textBetween(r.from, r.to), r.colorIndex]));
+    expect(byText.get("La chaudière à condensation est économe.")).toBe(0);
+    expect(byText.get("La prime couvre une partie du financement.")).toBe(1);
   });
 
-  it("phrase dans un paragraphe qui contient du gras", () => {
-    const withBold = docOf(p("Un ", { b: "mot important" }, " dans la phrase."));
-    const text = "Un mot important dans la phrase.";
-    expectHighlight(withBold, { start: 0, end: text.length, text, color: "#abc" }, text);
+  it("image seule, bloc vide, saut de ligne forcé et gras : les phrases restent bien placées", () => {
+    const html2 =
+      '<p>Intro neutre.</p><img src="/a.png" alt=""><p></p><p>Ligne A<br>La chaudière à condensation est économe.</p>' +
+      "<p>La prime couvre le <strong>financement</strong> en partie.</p>";
+    const doc2 = docOf(
+      p("Intro neutre."),
+      img(),
+      p(),
+      p("Ligne A", "BR", "La chaudière à condensation est économe."),
+      p("La prime couvre le ", { b: "financement" }, " en partie."),
+    );
+    const texts = highlightedTexts(doc2, sourceOf(html2));
+    // Une phrase est surlignée au bon endroit ou omise : jamais décalée.
+    for (const t of texts) expect(["La chaudière à condensation est économe.", "La prime couvre le financement en partie.", "Ligne A\nLa chaudière à condensation est économe."]).toContain(t);
+    expect(texts).toContain("La prime couvre le financement en partie.");
   });
 
-  it("phrase après un saut de ligne forcé", () => {
-    const d = docOf(p("Ligne A", "BR", "Ligne B suivante"));
-    const text = "Ligne B suivante";
-    const start = indexOfDoc(d).text.indexOf(text);
-    expectHighlight(d, { start, end: start + text.length, text, color: "#abc" }, text);
+  it("texte modifié depuis l'analyse : le bloc modifié n'est pas surligné, les autres le restent", () => {
+    const source = sourceOf(html);
+    const edited = docOf(
+      h(2, "Choisir une chaudière"),
+      p("La chaudière à condensation est économe. Une aide financière existe pour la prime. Et un ajout."),
+      ul(["La prime couvre une partie du financement."], ["Chaudière à condensation recommandée."]),
+      p("Texte neutre sans rapport."),
+    );
+    const texts = highlightedTexts(edited, source);
+    expect(texts).not.toContain("La chaudière à condensation est économe.");
+    expect(texts).toContain("Choisir une chaudière");
+    expect(texts).toContain("La prime couvre une partie du financement.");
   });
 
-  it("phrase déplacée : retrouvée par son texte, occurrence la plus proche du décalage", () => {
-    const d = docOf(p("Début. Cible unique. Fin."), p("Cible unique. Suite."));
-    const idx = indexOfDoc(d);
-    // décalage périmé : pointe vers le premier paragraphe alors que la phrase est répétée
-    const second = idx.text.lastIndexOf("Cible unique.");
-    const ranges = highlightRanges(idx, [{ start: second + 3, end: second + 3 + 13, text: "Cible unique.", color: "#abc" }]);
-    expect(ranges).toHaveLength(1);
-    expect(slice(d, ranges[0].from, ranges[0].to)).toBe("Cible unique.");
-    expect(ranges[0].from).toBeGreaterThan(14); // c'est la seconde occurrence
-    const early = highlightRanges(idx, [{ start: 0, end: 13, text: "Cible unique.", color: "#abc" }]);
-    expect(early[0].from).toBeLessThan(ranges[0].from); // la première, plus proche de 0
+  it("un espace tapé à la fin d'un bloc ne retire pas son surlignage", () => {
+    const typing = docOf(
+      h(2, "Choisir une chaudière"),
+      p("La chaudière à condensation est économe. Une aide financière existe pour la prime. "),
+      ul(["La prime couvre une partie du financement."], ["Chaudière à condensation recommandée."]),
+      p("Texte neutre sans rapport."),
+    );
+    expect(highlightedTexts(typing, sourceOf(html))).toContain("La chaudière à condensation est économe.");
   });
 
-  it("phrase supprimée : ignorée", () => {
-    expectHighlight(doc, { start: 5, end: 30, text: "Phrase qui n'existe plus", color: "#abc" }, null);
+  it("aucun sujet dans le brief ou document vide : aucune plage", () => {
+    const none = analyzeContent({ html, brief: emptyBrief("chaudière") }).details;
+    const source: HighlightSource = { ranges: none.highlights, blockTexts: none.blocks.map((b) => b.text), topicIds: none.topicIds };
+    expect(topicEditorRanges(source, collectTextblocks(doc))).toEqual([]);
+    expect(topicEditorRanges(sourceOf(""), collectTextblocks(docOf(p())))).toEqual([]);
   });
 
-  it("décalage hors du texte : retrouvée par son texte si elle existe encore", () => {
-    const phrase = "Elle coûte plus cher à l'achat.";
-    expectHighlight(doc, { start: 9000, end: 9000 + phrase.length, text: phrase, color: "#abc" }, phrase);
-  });
-
-  it("plages vides, inversées, négatives, non entières : ignorées", () => {
-    for (const bad of [
-      { start: 10, end: 10 },
-      { start: 20, end: 10 },
-      { start: -5, end: 4 },
-      { start: 1.5, end: 8 },
-      { start: Number.NaN, end: 8 },
-    ]) {
-      expect(highlightRanges(index, [{ ...bad, text: "Choisir", color: "#abc" }])).toEqual([]);
-    }
-  });
-
-  it("texte vide ou couleur dangereuse : ignoré", () => {
-    expect(highlightRanges(index, [{ start: 0, end: 5, text: "  ", color: "#abc" }])).toEqual([]);
-    expect(highlightRanges(index, [{ ...find("Choisir"), color: "red; x:y" }])).toEqual([]);
-  });
-
-  it("phrase qui chevauche deux paragraphes : plage continue sur les deux", () => {
-    const d = docOf(p("Fin du un."), p("Début du deux."));
-    const i2 = indexOfDoc(d);
-    const text = "un.\nDébut";
-    const s = i2.text.indexOf(text);
-    const [range] = highlightRanges(i2, [{ start: s, end: s + text.length, text, color: "#abc" }]);
-    expect(slice(d, range.from, range.to)).toBe("un.\nDébut");
-  });
-
-  it("trie par position et écarte les chevauchements", () => {
-    const a = find("Entretien annuel obligatoire");
-    const b = find("Choisir une chaudière");
-    const overlap = { ...find("annuel obligatoire"), color: "rgba(9, 9, 9, 0.5)" };
-    const ranges = highlightRanges(index, [a, overlap, b]);
-    expect(ranges.map((r) => slice(doc, r.from, r.to))).toEqual(["Choisir une chaudière", "Entretien annuel obligatoire"]);
-  });
-
-  it("espaces multiples dans le document : la position retombe sur les bons caractères", () => {
-    const d = docOf(p("Un   texte    espacé  ici."));
-    const idx = indexOfDoc(d);
-    expect(idx.text).toBe("Un texte espacé ici.");
-    const [range] = highlightRanges(idx, [{ start: 3, end: 8, text: "texte", color: "#abc" }]);
-    expect(slice(d, range.from, range.to)).toBe("texte");
-  });
-
-  it("document vide : aucune plage", () => {
-    expect(highlightRanges(indexOfDoc(docOf(p())), [{ start: 0, end: 3, text: "abc", color: "#abc" }])).toEqual([]);
+  it("les plages sont triées et ne se chevauchent pas", () => {
+    const ranges = topicEditorRanges(sourceOf(html), collectTextblocks(doc));
+    for (let i = 1; i < ranges.length; i += 1) expect(ranges[i].from).toBeGreaterThanOrEqual(ranges[i - 1].to);
   });
 });
 
@@ -340,5 +360,23 @@ describe("clampText et compteurs", () => {
     expect(wordCount("<h2>Titre simple</h2><p>Un <strong>texte</strong> de l'été.</p>")).toBe(6);
     expect(wordCount("")).toBe(0);
     expect(wordCount("<p></p>")).toBe(0);
+  });
+});
+
+describe("htmlForInsertion", () => {
+  it("HTML du serveur : inséré tel quel pour un ajout après un bloc", () => {
+    expect(htmlForInsertion("x", "<p>Un <strong>mot</strong>.</p><p>Deux.</p>", false)).toBe("<p>Un <strong>mot</strong>.</p><p>Deux.</p>");
+  });
+
+  it("HTML réduit à un paragraphe : sans balise <p> pour remplacer une partie de phrase, tel quel sinon", () => {
+    expect(htmlForInsertion("x", "<p>Un <strong>mot</strong>.</p>", true)).toBe("Un <strong>mot</strong>.");
+    expect(htmlForInsertion("x", "<p>Un.</p><p>Deux.</p>", true)).toBe("<p>Un.</p><p>Deux.</p>");
+    expect(htmlForInsertion("x", "<p>Un.</p>", false)).toBe("<p>Un.</p>");
+  });
+
+  it("sans HTML : le texte brut est échappé et mis en paragraphes (les balises ne sont jamais interprétées)", () => {
+    expect(htmlForInsertion("Une <b>fausse</b> balise", undefined, true)).toBe("Une &lt;b&gt;fausse&lt;/b&gt; balise");
+    expect(htmlForInsertion("Un.\n\nDeux.", undefined, false)).toBe("<p>Un.</p><p>Deux.</p>");
+    expect(htmlForInsertion("Texte", "   ", false)).toBe("<p>Texte</p>");
   });
 });

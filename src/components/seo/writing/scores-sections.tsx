@@ -23,11 +23,15 @@ import {
   readabilityComparison,
   readabilityCursor,
   readabilityLevelIndex,
+  readabilityNotice,
   resolveMissingTopics,
+  resolveTextStats,
   sentenceCountLabel,
   sortTopicsByScore,
   toneGapText,
+  toneNotice,
   toneStepLabel,
+  type TextStats,
 } from "./scores-logic";
 import { topicColorFor } from "./topic-colors";
 
@@ -222,7 +226,15 @@ export function SeoSection({ scores }: { scores: ContentScores }) {
 /* 3. Lisibilité                                                               */
 /* -------------------------------------------------------------------------- */
 
-export function ReadabilitySection({ scores }: { scores: ContentScores }) {
+export function ReadabilitySection({ scores, stats }: { scores: ContentScores; stats?: TextStats | null }) {
+  const notice = readabilityNotice(resolveTextStats(scores, stats));
+  if (notice) {
+    return (
+      <ScoreSection title="Lisibilité" summary="—">
+        <p className="text-sm text-muted-foreground">{notice}</p>
+      </ScoreSection>
+    );
+  }
   const r = scores.readability;
   const current = readabilityLevelIndex(r.level);
   const comparison = readabilityComparison(r.index, r.topAverage);
@@ -242,7 +254,11 @@ export function ReadabilitySection({ scores }: { scores: ContentScores }) {
           <dd className="font-medium tabular-nums text-foreground">{r.targetIndex === null ? "—" : formatIndex(r.targetIndex)}</dd>
         </div>
       </dl>
-      {comparison ? <p className="text-xs text-muted-foreground">{comparison}</p> : null}
+      {comparison ? (
+        <p className="text-xs text-muted-foreground">{comparison}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">Aucune comparaison possible : le brief ne contient aucune page de référence.</p>
+      )}
       <div>
         <p className="mb-1 text-xs text-muted-foreground">Échelle, du plus facile au plus difficile</p>
         <ol className="grid grid-cols-6 gap-0.5" aria-label="Niveaux de lisibilité">
@@ -279,7 +295,15 @@ export function ReadabilitySection({ scores }: { scores: ContentScores }) {
 /* 4. Ton                                                                      */
 /* -------------------------------------------------------------------------- */
 
-export function ToneSection({ scores, onFocusText }: { scores: ContentScores; onFocusText?: (text: string) => void }) {
+export function ToneSection({ scores, stats, onFocusText }: { scores: ContentScores; stats?: TextStats | null; onFocusText?: (text: string) => void }) {
+  const notice = toneNotice(resolveTextStats(scores, stats));
+  if (notice) {
+    return (
+      <ScoreSection title="Ton" summary="—">
+        <p className="text-sm text-muted-foreground">{notice}</p>
+      </ScoreSection>
+    );
+  }
   const t = scores.tone;
   const conforming = t.level === t.targetLevel;
   return (
@@ -398,7 +422,9 @@ export function MissingTopicsSection({ scores, brief }: { scores: ContentScores;
   const missing = resolveMissingTopics(brief, scores.topics.missingTopicIds);
   return (
     <ScoreSection title="Sujets manquants" summary={missing.length > 0 ? String(missing.length) : undefined}>
-      {missing.length === 0 ? (
+      {missing.length === 0 && brief.topics.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Aucun sujet dans le brief : il n&apos;y a donc aucun sujet à vérifier.</p>
+      ) : missing.length === 0 ? (
         <p className="text-sm text-ok">
           <span aria-hidden>✓ </span>Aucun sujet manquant
         </p>

@@ -15,29 +15,29 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("saveAiMonthlyCap", () => {
   it("envoie un PATCH avec le plafond en dollars", async () => {
-    const fn = stubFetch(200, { spend: SPEND });
-    await saveAiMonthlyCap(40);
+    const fn = stubFetch(200, { state: { configured: true, model: "m", message: null }, spend: SPEND });
+    await saveAiMonthlyCap("s 1", 40);
     const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/api/seo/ia/reglages");
+    expect(url).toBe("/api/seo/s%201/ia");
     expect(init.method).toBe("PATCH");
-    expect(JSON.parse(init.body as string)).toEqual({ monthlyCapUsd: 40 });
+    expect(JSON.parse(init.body as string)).toEqual({ capUsd: 40 });
   });
   it("déballe { spend }, { status } et un état nu", async () => {
     stubFetch(200, { spend: SPEND });
-    expect(await saveAiMonthlyCap(40)).toEqual(SPEND);
+    expect(await saveAiMonthlyCap("s 1", 40)).toEqual(SPEND);
     stubFetch(200, { status: SPEND });
-    expect(await saveAiMonthlyCap(40)).toEqual(SPEND);
+    expect(await saveAiMonthlyCap("s 1", 40)).toEqual(SPEND);
     stubFetch(200, SPEND);
-    expect(await saveAiMonthlyCap(40)).toEqual(SPEND);
+    expect(await saveAiMonthlyCap("s 1", 40)).toEqual(SPEND);
   });
   it("refuse une réponse inattendue", async () => {
     stubFetch(200, { ok: true });
-    await expect(saveAiMonthlyCap(40)).rejects.toThrow("Réponse inattendue du serveur.");
+    await expect(saveAiMonthlyCap("s 1", 40)).rejects.toThrow("Réponse inattendue du serveur.");
     expect(() => unwrapSpendStatus(null)).toThrow("Réponse inattendue du serveur.");
   });
   it("propage le message d'erreur du serveur", async () => {
     stubFetch(400, { error: "Plafond invalide." });
-    const err = await saveAiMonthlyCap(40).catch((e: unknown) => e);
+    const err = await saveAiMonthlyCap("s 1", 40).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).message).toBe("Plafond invalide.");
     expect((err as ApiError).status).toBe(400);

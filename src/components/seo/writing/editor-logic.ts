@@ -1,15 +1,16 @@
 /**
  * Logique pure de l'éditeur d'article (aucun accès à TipTap ni au navigateur) :
  * - conversion de texte brut en HTML, validation des adresses de lien ;
- * - correspondance entre les positions du « texte brut » des notes (`htmlToText`) et les positions du document ProseMirror ;
+ * - surlignage des sujets : mise en correspondance des blocs de texte de l'analyse des notes avec ceux du document
+ *   ProseMirror, puis conversion des plages en positions de l'éditeur ;
  * - contexte autour de la sélection, compteurs.
  *
- * Les notes calculent leurs surlignages sur `htmlToText(html)` : des décalages dans un texte où les blocs sont séparés
- * par « \n », où les espaces consécutifs sont réduits à un seul et où les blocs vides n'existent pas.
- * L'éditeur dessine ses décorations avec des positions ProseMirror : cette conversion se fait ici, à partir d'une
- * liste de blocs de texte lus dans le document (`collectTextBlocks`).
+ * Les notes décrivent chaque phrase par un numéro de bloc et une position dans le bloc. Avant d'afficher un surlignage,
+ * on vérifie que le bloc de l'éditeur contient exactement le texte analysé : en cas de doute, le bloc n'est pas surligné.
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { toEditorRanges, topicColorIndex, type EditorRange } from "@/lib/seo/writing/scoring/editor-ranges";
+import type { HighlightRange } from "@/lib/seo/writing/scoring/model";
 import { countWordsInHtml, isHttpUrl, HTTP_URL_ERROR } from "@/lib/seo/writing/types";
 
 /* -------------------------------------------------------------------------- */
@@ -44,6 +45,20 @@ export function textToInlineHtml(text: string): string | null {
   return html.slice(3, -4);
 }
 
+/**
+ * HTML à insérer dans l'éditeur pour une proposition de l'IA. Si le serveur a fourni un HTML nettoyé, il est inséré tel quel
+ * (TipTap le filtre ensuite avec son schéma) ; un HTML réduit à un seul paragraphe est inséré sans la balise `<p>` quand on
+ * remplace une partie de phrase (`inline`). Sans HTML, le texte brut est échappé et mis en paragraphes.
+ */
+export function htmlForInsertion(text: string, html: string | undefined, inline: boolean): string {
+  const source = html?.trim();
+  if (source) {
+    const single = /^<p>((?:(?!<\/?p[\s>]).)*)<\/p>$/is.exec(source);
+    return inline && single ? single[1] : source;
+  }
+  return (inline ? textToInlineHtml(text) : null) ?? textToHtml(text);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Liens                                                                       */
 /* -------------------------------------------------------------------------- */
@@ -68,11 +83,6 @@ export function parseLinkInput(input: string): LinkInputResult {
   if (!value) return { ok: false, error: "Saisissez l'adresse du lien." };
   if (!isHttpUrl(value)) return { ok: false, error: HTTP_URL_ERROR };
   return { ok: true, url: value };
-}
-
-/** Couleur CSS acceptée pour un surlignage (évite d'injecter autre chose qu'une couleur dans l'attribut `style`). */
-export function isSafeCssColor(color: string): boolean {
-  return /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?(\s*,\s*[\d.]+%?){2,3}\s*\)|hsla?\(\s*[\d.]+(deg)?(\s*,\s*[\d.]+%?){2,3}\s*\))$/i.test(color.trim());
 }
 
 /* -------------------------------------------------------------------------- */
@@ -201,52 +211,108 @@ export function locateText(index: PlainIndex, text: string, near = 0): { start: 
   return best < 0 ? null : { start: best, end: best + needle.length };
 }
 
-/** Phrase à surligner, positions dans le texte brut des notes. */
-export interface HighlightInput {
-  start: number;
-  end: number;
+/* -------------------------------------------------------------------------- */
+/* Surlignage des sujets                                                       */
+/* -------------------------------------------------------------------------- */
+
+/** Bloc de texte (« textblock ») du document, avec la position de son nœud et son texte tel que les notes le lisent. */
+export interface PositionedTextblock {
+  pos: number;
+  /** Texte du bloc : un saut de ligne forcé vaut « \n », une image en ligne vaut U+FFFC (une position chacun). */
   text: string;
-  color: string;
 }
 
-export interface HighlightRange extends PositionRange {
-  color: string;
+const OBJECT_REPLACEMENT = "￼";
+
+function leafText(leaf: ProseMirrorNode): string {
+  return leaf.type.name === "hardBreak" || leaf.type.name === "hard_break" ? "\n" : OBJECT_REPLACEMENT;
+}
+
+/** Tous les blocs de texte du document, y compris les blocs vides, dans l'ordre de `doc.descendants`. */
+export function collectTextblocks(doc: ProseMirrorNode): PositionedTextblock[] {
+  const blocks: PositionedTextblock[] = [];
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    blocks.push({ pos, text: node.textBetween(0, node.content.size, "", leafText) });
+    return false;
+  });
+  return blocks;
+}
+
+/** Ce que l'éditeur tire de l'analyse des notes pour surligner : plages, texte des blocs analysés, ordre des sujets. */
+export interface HighlightSource {
+  /** Une plage par phrase (`details.highlights`). */
+  ranges: readonly HighlightRange[];
+  /** Texte de chaque bloc analysé, par numéro de bloc (`details.blocks`). */
+  blockTexts: readonly string[];
+  /** Identifiants des sujets du brief, dans l'ordre (couleur stable par rang). */
+  topicIds: readonly string[];
+}
+
+const TRAILING_SPACES = /^[ \t\f\v\r ]*$/;
+
+/** Même bloc ? Les espaces de fin ne décalent aucune position : les notes les retirent, l'éditeur les garde. */
+function sameBlockText(analysed: string, actual: string): boolean {
+  if (analysed === actual) return true;
+  return actual.length > analysed.length && actual.startsWith(analysed) && TRAILING_SPACES.test(actual.slice(analysed.length));
 }
 
 /**
- * Convertit des surlignages exprimés en décalages du texte brut en plages ProseMirror.
- * - Plage vide, inversée ou non entière : ignorée.
- * - Le texte à `[start, end)` ne correspond plus à `text` (le texte a changé) : la phrase est cherchée par son texte,
- *   l'occurrence la plus proche de `start` est retenue ; absente, la phrase est ignorée.
- * - Les plages qui se chevauchent : la première (dans l'ordre du document) est conservée.
- * - Couleur inutilisable : phrase ignorée.
- * Le résultat est trié par position.
+ * Position ProseMirror de chaque bloc analysé, par numéro de bloc ; un bloc sans correspondance sûre n'a pas de position
+ * (case vide) et ne sera donc pas surligné. Les deux listes sont parcourues ensemble :
+ * - textes égaux : blocs associés ;
+ * - bloc analysé réduit à une image que l'éditeur ne compte pas comme bloc de texte : passé ;
+ * - textes différents (texte modifié depuis l'analyse, espaces multiples ou de début de bloc qui décalent les positions) :
+ *   le bloc n'est pas associé, mais les deux listes avancent.
  */
-export function highlightRanges(index: PlainIndex, highlights: readonly HighlightInput[]): HighlightRange[] {
-  const found: HighlightRange[] = [];
-  for (const h of highlights) {
-    if (!Number.isInteger(h.start) || !Number.isInteger(h.end) || h.end <= h.start || h.start < 0) continue;
-    if (!h.text.trim() || !isSafeCssColor(h.color)) continue;
-    let start = h.start;
-    let end = h.end;
-    if (end > index.text.length || index.text.slice(start, end) !== h.text) {
-      const located = locateText(index, h.text, h.start);
-      if (!located) continue;
-      start = located.start;
-      end = located.end;
+export function alignBlocks(analysedTexts: readonly string[], textblocks: readonly PositionedTextblock[]): number[] {
+  const positions: number[] = [];
+  let j = 0;
+  for (let i = 0; i < analysedTexts.length && j < textblocks.length; i += 1) {
+    const analysed = analysedTexts[i];
+    const actual = textblocks[j];
+    if (sameBlockText(analysed, actual.text)) {
+      positions[i] = actual.pos;
+      j += 1;
+    } else if (analysed === OBJECT_REPLACEMENT && actual.text !== OBJECT_REPLACEMENT) {
+      continue;
+    } else {
+      j += 1;
     }
-    const range = plainRangeToPositions(index, start, end);
-    if (range) found.push({ ...range, color: h.color });
   }
-  found.sort((a, b) => a.from - b.from || a.to - b.to);
-  const kept: HighlightRange[] = [];
-  for (const range of found) {
+  return positions;
+}
+
+/** Plage de surlignage d'un sujet, en positions ProseMirror. */
+export interface TopicEditorRange extends EditorRange {
+  /** Rang de la couleur du sujet (0 à 7). */
+  colorIndex: number;
+}
+
+/**
+ * Plages à surligner : les phrases rattachées à un sujet du brief, converties en positions du document. Les blocs dont le
+ * texte ne correspond plus à l'analyse sont laissés de côté. Résultat trié par position, sans chevauchement.
+ */
+export function topicEditorRanges(source: HighlightSource, textblocks: readonly PositionedTextblock[]): TopicEditorRange[] {
+  const withTopic = source.ranges.filter((range) => range.topicId !== null);
+  if (withTopic.length === 0) return [];
+  const positions = alignBlocks(source.blockTexts, textblocks);
+  const result: TopicEditorRange[] = [];
+  for (const range of toEditorRanges(withTopic, positions)) {
+    const colorIndex = topicColorIndex(source.topicIds, range.topicId);
+    if (colorIndex < 0) continue;
+    result.push({ ...range, colorIndex });
+  }
+  result.sort((a, b) => a.from - b.from || a.to - b.to);
+  const kept: TopicEditorRange[] = [];
+  for (const range of result) {
     const last = kept[kept.length - 1];
     if (last && range.from < last.to) continue;
     kept.push(range);
   }
   return kept;
 }
+
 
 /* -------------------------------------------------------------------------- */
 /* Sélection                                                                   */

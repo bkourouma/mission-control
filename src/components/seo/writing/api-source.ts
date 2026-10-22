@@ -1,20 +1,14 @@
 /**
- * Choix de la source de données de l'assistant de rédaction : démonstration ou routes d'API réelles.
- * Passer `USE_DEMO_DATA` à `false` suffit à brancher les écrans sur le serveur.
+ * Source de données de l'assistant de rédaction : routes d'API du site et calcul local des notes.
+ * Les données de démonstration (`writing-demo.ts`) ne servent qu'aux tests des écrans.
  */
 import type { ComputeScores, WritingApi } from "./api-types";
-import { computeDemoScores } from "./demo-scores";
-import { createDemoWritingApi } from "./writing-demo";
+import { computeLiveScores } from "./live-scores";
 import { createRemoteWritingApi } from "./writing-api";
 
-const USE_DEMO_DATA = true;
-
 export function createWritingApi(siteId: string): WritingApi {
-  return USE_DEMO_DATA ? createDemoWritingApi() : createRemoteWritingApi(siteId);
+  return createRemoteWritingApi(siteId);
 }
 
-/**
- * Calcul des notes utilisé par l'éditeur. En démonstration : calcul simplifié ; le branchement réel le remplace
- * par le calcul local définitif des notes.
- */
-export const defaultComputeScores: ComputeScores = computeDemoScores;
+/** Calcul des notes utilisé par l'éditeur : calcul local, sans réseau, à chaque modification du texte. */
+export const defaultComputeScores: ComputeScores = computeLiveScores;

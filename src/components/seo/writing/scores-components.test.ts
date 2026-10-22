@@ -58,6 +58,7 @@ function render(overrides: Partial<Parameters<typeof ScoresPanel>[0]> = {}) {
   return html(
     createElement(ScoresPanel, {
       scores: SCORES,
+      stats: { wordCount: 420, bodySentenceCount: 25 },
       brief: BRIEF,
       showTopics: true,
       onShowTopicsChange: () => undefined,

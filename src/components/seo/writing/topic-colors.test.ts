@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { NEUTRAL_TOPIC_COLOR, TOPIC_COLORS, TOPIC_COLOR_COUNT, topicColorFor } from "./topic-colors";
+import { topicColorIndex } from "@/lib/seo/writing/scoring";
+import { NEUTRAL_TOPIC_COLOR, TOPIC_COLORS, TOPIC_COLOR_COUNT, topicColorByIndex, topicColorFor } from "./topic-colors";
 
 const topics = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}` }));
 
@@ -33,5 +34,20 @@ describe("topicColorFor", () => {
     expect(topicColorFor(topics, null)).toBe(NEUTRAL_TOPIC_COLOR);
     expect(topicColorFor(topics, "inconnu")).toBe(NEUTRAL_TOPIC_COLOR);
     expect(topicColorFor([], "s0")).toBe(NEUTRAL_TOPIC_COLOR);
+  });
+});
+
+describe("cohérence avec le moteur de notes", () => {
+  it("la couleur d'un sujet est celle du rang donné par le moteur, pour la légende comme pour le surlignage", () => {
+    const ids = topics.map((t) => t.id);
+    for (const id of [...ids, "inconnu", null]) {
+      const index = topicColorIndex(ids, id, TOPIC_COLOR_COUNT);
+      expect(topicColorFor(topics, id)).toBe(topicColorByIndex(index));
+    }
+  });
+  it("topicColorByIndex : rang inconnu, négatif ou hors palette = couleur neutre", () => {
+    expect(topicColorByIndex(0)).toBe(TOPIC_COLORS[0]);
+    expect(topicColorByIndex(7)).toBe(TOPIC_COLORS[7]);
+    for (const bad of [-1, 8, 99, 1.5, Number.NaN]) expect(topicColorByIndex(bad)).toBe(NEUTRAL_TOPIC_COLOR);
   });
 });

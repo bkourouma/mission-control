@@ -1,28 +1,30 @@
 /**
- * Accès réel aux données de la rédaction : routes d'API du site.
+ * Accès réel aux données de la rédaction : routes d'API du site, base `/api/seo/{siteId}/redaction`.
  *
- * Routes prévues (à confirmer lors du branchement sur le serveur) ; base `/api/seo/{siteId}/redaction` :
- * - GET / PUT            `/profil`
- * - GET / POST           `/documents`
- * - GET / PATCH / DELETE `/documents/{id}`
- * - GET / POST           `/documents/{id}/versions`
- * - GET                  `/documents/{id}/versions/{versionId}`
- * - POST                 `/documents/{id}/versions/{versionId}/restaurer`
- * - POST                 `/documents/{id}/brief`
- * - POST (flux)          `/documents/{id}/generation` et `/documents/{id}/commande`
- * - POST                 `/documents/{id}/titres`
- * - POST                 `/optimisation`
+ * - GET / PUT            `/fiche-site`                          `{ profile, exists, updatedAt }`
+ * - GET / POST           `/documents`                           `{ documents }` ; `{ document }` (201)
+ * - GET / PATCH / DELETE `/documents/{id}`                      `{ document }` ; `{ ok }`
+ * - GET / POST           `/documents/{id}/versions`             `{ versions }` ; `{ document, version }` (201, version sans contenu)
+ * - GET                  `/documents/{id}/versions/{versionId}` `{ version }`
+ * - POST                 `/documents/{id}/versions/{versionId}/restaurer`   `{ document, version }`
+ * - POST                 `/documents/{id}/brief`                `{ brief, … }`
+ * - POST (flux SSE)      `/documents/{id}/generer` et `/documents/{id}/commande`
+ * - POST                 `/titres`                              `{ titles, descriptions, … }`
+ * - POST                 `/optimiser`                           `{ document, suggestions, … }` (201)
  * - GET (fichier)        `/documents/{id}/export?format=docx|html`
  *
- * Les réponses enveloppées (`{ document }`, `{ documents }`…) ou nues sont toutes acceptées.
- * Les erreurs sont des `ApiError` (le corps `{ error }` du serveur donne le message ; 402 et 503 sont conservés tels quels).
+ * Les erreurs sont des `ApiError` (le corps `{ error }` du serveur donne le message ; 402 et 503 sont conservés tels
+ * quels). Un serveur injoignable donne une `ApiError` de statut 0 avec un message français ; une session expirée (401)
+ * renvoie à la connexion, comme le client d'API commun.
  */
 import { ApiError, api } from "@/lib/api-client";
+import { hardNavigate } from "@/lib/navigate";
 import {
   EMPTY_WRITING_PROFILE,
   contentBriefSchema,
   siteWritingProfileSchema,
   type ContentBrief,
+  type LengthProposal,
   type PageSuggestion,
   type SiteWritingProfile,
   type TitleDescriptionProposals,
@@ -31,10 +33,11 @@ import {
   type WritingVersionDto,
   type WritingVersionSummary,
 } from "@/lib/seo/writing/types";
-import type { ExportFormat, PageOptimizationResult, WritingApi, WritingExportFile } from "./api-types";
+import type { ExportFormat, PageOptimizationResult, SelectionStreamOptions, WritingApi, WritingExportFile } from "./api-types";
 import { readTextStream } from "./stream-parse";
 
 const UNEXPECTED = "Réponse inattendue du serveur.";
+export const NETWORK_ERROR_MESSAGE = "Impossible de joindre le serveur. Vérifiez votre connexion, puis réessayez.";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -78,7 +81,16 @@ export function parseProfile(raw: unknown): SiteWritingProfile {
 export function parseBrief(raw: unknown): ContentBrief {
   const value = unwrap(raw, "brief");
   if (!isRecord(value)) throw new ApiError(502, UNEXPECTED);
-  return contentBriefSchema.parse(value) as ContentBrief;
+  const parsed = contentBriefSchema.safeParse(value);
+  if (!parsed.success) throw new ApiError(502, UNEXPECTED);
+  return parsed.data as ContentBrief;
+}
+
+/** Propositions de titres et de descriptions : `{ titles, descriptions }` (les autres champs de la réponse sont écartés). */
+export function parseProposals(raw: unknown): TitleDescriptionProposals {
+  const value = unwrapObject<Record<string, unknown>>(raw, "proposals", "propositions");
+  if (!Array.isArray(value.titles) || !Array.isArray(value.descriptions)) throw new ApiError(502, UNEXPECTED);
+  return { titles: value.titles as LengthProposal[], descriptions: value.descriptions as LengthProposal[] };
 }
 
 /** Erreur HTTP d'une réponse déjà reçue : message `{ error }` du serveur, sinon « Erreur 500 ». */
@@ -109,19 +121,57 @@ export function fileNameFromDisposition(header: string | null): string | null {
   return name || null;
 }
 
+/** Erreur d'un appel réseau : `ApiError` et annulations restent telles quelles, une panne de connexion devient une `ApiError` française. */
+function toApiError(error: unknown): unknown {
+  if (error instanceof ApiError || isAbort(error)) return error;
+  if (error instanceof SyntaxError) return new ApiError(502, UNEXPECTED);
+  if (error instanceof TypeError) return new ApiError(0, NETWORK_ERROR_MESSAGE);
+  return error;
+}
+
+/** Appel JSON du client d'API commun, avec les erreurs réseau converties. */
+async function call<T>(url: string, init?: Parameters<typeof api>[1]): Promise<T> {
+  try {
+    return await api<T>(url, init);
+  } catch (error) {
+    throw toApiError(error);
+  }
+}
+
+/** Session expirée : retour à la connexion, puis retour ici (même comportement que le client d'API commun). */
+function redirectIfUnauthorized(res: Response): void {
+  if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+    hardNavigate(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  }
+}
+
+/** `fetch` direct (flux, export, suppression) avec la redirection sur 401 et les erreurs réseau converties. */
+async function rawFetch(url: string, init: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, { cache: "no-store", ...init });
+  } catch (error) {
+    throw toApiError(error);
+  }
+  redirectIfUnauthorized(res);
+  return res;
+}
+
 export function createRemoteWritingApi(siteId: string): WritingApi {
   const base = `/api/seo/${encodeURIComponent(siteId)}/redaction`;
   const documentUrl = (id: string) => `${base}/documents/${encodeURIComponent(id)}`;
   const versionUrl = (id: string, versionId: string) => `${documentUrl(id)}/versions/${encodeURIComponent(versionId)}`;
 
-  /** Flux POST : l'erreur HTTP est levée avant le premier fragment ; l'annulation termine sans erreur. */
-  async function* postStream(url: string, body: unknown, signal?: AbortSignal): AsyncIterable<string> {
+  /**
+   * Flux POST : l'erreur HTTP (402 plafond, 503 IA non configurée, 409…) est levée avant le premier fragment ;
+   * celle d'un événement `error` est levée par `readTextStream` ; l'annulation termine sans erreur.
+   */
+  async function* postStream(url: string, body: unknown, signal?: AbortSignal, options?: SelectionStreamOptions): AsyncIterable<string> {
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await rawFetch(url, {
         method: "POST",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream, text/plain" },
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
         body: JSON.stringify(body ?? {}),
         signal,
       });
@@ -130,74 +180,80 @@ export function createRemoteWritingApi(siteId: string): WritingApi {
       throw error;
     }
     if (!res.ok) throw await errorFromResponse(res);
-    yield* readTextStream(res, signal);
+    yield* readTextStream(res, signal, options);
   }
 
   return {
     demo: false,
 
     async getProfile() {
-      return parseProfile(await api<unknown>(`${base}/profil`));
+      return parseProfile(await call<unknown>(`${base}/fiche-site`));
     },
     async saveProfile(profile) {
-      return parseProfile(await api<unknown>(`${base}/profil`, { method: "PUT", body: profile }));
+      return parseProfile(await call<unknown>(`${base}/fiche-site`, { method: "PUT", body: profile }));
     },
 
     async listDocuments() {
-      return unwrapList<WritingDocumentSummary>(await api<unknown>(`${base}/documents`), "documents");
+      return unwrapList<WritingDocumentSummary>(await call<unknown>(`${base}/documents`), "documents");
     },
     async createDocument(request) {
-      return unwrapObject<WritingDocumentDto>(await api<unknown>(`${base}/documents`, { method: "POST", body: request }), "document");
+      return unwrapObject<WritingDocumentDto>(await call<unknown>(`${base}/documents`, { method: "POST", body: request }), "document");
     },
     async getDocument(documentId) {
-      return unwrapObject<WritingDocumentDto>(await api<unknown>(documentUrl(documentId)), "document");
+      return unwrapObject<WritingDocumentDto>(await call<unknown>(documentUrl(documentId)), "document");
     },
     async updateDocument(documentId, request) {
-      return unwrapObject<WritingDocumentDto>(await api<unknown>(documentUrl(documentId), { method: "PATCH", body: request }), "document");
+      return unwrapObject<WritingDocumentDto>(await call<unknown>(documentUrl(documentId), { method: "PATCH", body: request }), "document");
     },
     async deleteDocument(documentId) {
-      await api<unknown>(documentUrl(documentId), { method: "DELETE" });
+      // Le serveur répond `{ ok }` ; un 200 ou un 204 à corps vide est accepté aussi.
+      const res = await rawFetch(documentUrl(documentId), { method: "DELETE" });
+      if (!res.ok) throw await errorFromResponse(res);
     },
 
     async listVersions(documentId) {
-      return unwrapList<WritingVersionSummary>(await api<unknown>(`${documentUrl(documentId)}/versions`), "versions");
+      return unwrapList<WritingVersionSummary>(await call<unknown>(`${documentUrl(documentId)}/versions`), "versions");
     },
     async saveVersion(documentId, request) {
-      return unwrapObject<WritingVersionDto>(
-        await api<unknown>(`${documentUrl(documentId)}/versions`, { method: "POST", body: request }),
-        "version",
-      );
+      // Le serveur renvoie le document et la version SANS contenu : le contenu enregistré est celui de la requête.
+      const raw = await call<unknown>(`${documentUrl(documentId)}/versions`, { method: "POST", body: request });
+      const summary = unwrapObject<WritingVersionSummary>(raw, "version");
+      const version: WritingVersionDto = {
+        id: summary.id,
+        documentId: summary.documentId,
+        kind: summary.kind,
+        label: summary.label,
+        title: summary.title,
+        content: request.content,
+        createdAt: summary.createdAt,
+      };
+      return version;
     },
     async getVersion(documentId, versionId) {
-      return unwrapObject<WritingVersionDto>(await api<unknown>(versionUrl(documentId, versionId)), "version");
+      return unwrapObject<WritingVersionDto>(await call<unknown>(versionUrl(documentId, versionId)), "version");
     },
     async restoreVersion(documentId, versionId) {
-      return unwrapObject<WritingDocumentDto>(
-        await api<unknown>(`${versionUrl(documentId, versionId)}/restaurer`, { method: "POST" }),
-        "document",
-      );
+      return unwrapObject<WritingDocumentDto>(await call<unknown>(`${versionUrl(documentId, versionId)}/restaurer`, { method: "POST" }), "document");
     },
 
-    async buildBrief(documentId, request, signal) {
-      return parseBrief(await api<unknown>(`${documentUrl(documentId)}/brief`, { method: "POST", body: request ?? {}, signal }));
+    async buildBrief(documentId, _request, signal) {
+      // La route construit le brief du mot-clé du document : seul `refresh` est accepté, pas de mot-clé à part.
+      return parseBrief(await call<unknown>(`${documentUrl(documentId)}/brief`, { method: "POST", body: {}, signal }));
     },
 
     generateArticle(documentId, signal) {
-      return postStream(`${documentUrl(documentId)}/generation`, {}, signal);
+      return postStream(`${documentUrl(documentId)}/generer`, {}, signal);
     },
-    runSelectionCommand(documentId, request, signal) {
-      return postStream(`${documentUrl(documentId)}/commande`, request, signal);
+    runSelectionCommand(documentId, request, signal, options) {
+      return postStream(`${documentUrl(documentId)}/commande`, request, signal, options);
     },
 
-    async proposeTitles(documentId, request, signal) {
-      return unwrapObject<TitleDescriptionProposals>(
-        await api<unknown>(`${documentUrl(documentId)}/titres`, { method: "POST", body: request, signal }),
-        "proposals",
-        "propositions",
-      );
+    async proposeTitles(_documentId, request, signal) {
+      // La route des titres est propre au site : le document n'intervient pas, tout est dans la requête.
+      return parseProposals(await call<unknown>(`${base}/titres`, { method: "POST", body: request, signal }));
     },
     async optimizePage(request, signal) {
-      const raw = await api<unknown>(`${base}/optimisation`, { method: "POST", body: request, signal });
+      const raw = await call<unknown>(`${base}/optimiser`, { method: "POST", body: request, signal });
       const document = unwrapObject<WritingDocumentDto>(isRecord(raw) ? raw.document : null);
       const suggestions = isRecord(raw) && Array.isArray(raw.suggestions) ? (raw.suggestions as PageSuggestion[]) : null;
       if (!suggestions) throw new ApiError(502, UNEXPECTED);
@@ -206,7 +262,7 @@ export function createRemoteWritingApi(siteId: string): WritingApi {
     },
 
     async exportDocument(documentId, format: ExportFormat): Promise<WritingExportFile> {
-      const res = await fetch(`${documentUrl(documentId)}/export?format=${encodeURIComponent(format)}`, { cache: "no-store" });
+      const res = await rawFetch(`${documentUrl(documentId)}/export?format=${encodeURIComponent(format)}`, {});
       if (!res.ok) throw await errorFromResponse(res);
       const blob = await res.blob();
       const fileName = fileNameFromDisposition(res.headers.get("content-disposition")) ?? `document.${format}`;

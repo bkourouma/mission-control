@@ -2,6 +2,7 @@
  * Logique pure de l'écran d'un document : enregistrement, état affiché, surlignages, état du brief, fin d'une génération.
  * Aucun accès au navigateur ni à l'API : tout est testé dans `editor-screen-logic.test.ts`.
  */
+import type { ScoringDetails } from "@/lib/seo/writing/scoring";
 import {
   htmlToText,
   type ContentBrief,
@@ -10,30 +11,9 @@ import {
   type WritingDocStatus,
   type WritingDocumentDto,
 } from "@/lib/seo/writing/types";
+import type { ComputeAnalysis, ComputeScores, ScoreInput } from "./api-types";
+import type { HighlightSource } from "./editor-logic";
 import { errorStatus } from "./service-error";
-import { topicColorFor } from "./topic-colors";
-import type { HighlightInput } from "./editor-logic";
-
-/* -------------------------------------------------------------------------- */
-/* Accès à la page                                                             */
-/* -------------------------------------------------------------------------- */
-
-/** Les identifiants des documents de démonstration commencent par ce préfixe. */
-export const DEMO_DOCUMENT_PREFIX = "demo-";
-
-export function isDemoDocumentId(documentId: string): boolean {
-  return documentId.startsWith(DEMO_DOCUMENT_PREFIX);
-}
-
-/**
- * Faut-il afficher le document ? Un document appartient au site ou n'existe pas pour lui (404).
- * Seule exception : un identifiant de démonstration (`demo-…`) tant que les données de démonstration sont actives,
- * puisqu'il n'existe pas en base. Une fois la démonstration retirée, ces identifiants redeviennent des 404.
- */
-export function documentAccess(input: { documentId: string; belongsToSite: boolean; demoActive: boolean }): "allow" | "not_found" {
-  if (input.belongsToSite) return "allow";
-  return input.demoActive && isDemoDocumentId(input.documentId) ? "allow" : "not_found";
-}
 
 /* -------------------------------------------------------------------------- */
 /* Enregistrement                                                              */
@@ -157,20 +137,38 @@ export function loadErrorMessage(error: unknown): string {
 /* Notes, brief, génération                                                    */
 /* -------------------------------------------------------------------------- */
 
-/** Phrases à surligner dans l'éditeur : celles qui se rattachent à un sujet, avec la couleur du sujet. */
-export function selectHighlights(scores: ContentScores | null, brief: ContentBrief): HighlightInput[] {
-  if (!scores) return [];
-  const result: HighlightInput[] = [];
-  for (const sentence of scores.topics.sentences) {
-    if (sentence.topicId === null) continue;
-    result.push({
-      start: sentence.start,
-      end: sentence.end,
-      text: sentence.text,
-      color: topicColorFor(brief.topics, sentence.topicId).highlight,
-    });
-  }
-  return result;
+/** Notes affichées par l'éditeur, avec le détail du calcul quand il existe (sans détail : pas de surlignage). */
+export interface LiveResult {
+  scores: ContentScores;
+  details: ScoringDetails | null;
+}
+
+/**
+ * Fonction de calcul des notes de l'éditeur. Par défaut le calcul complet (`defaultAnalysis`) ; une fonction de notes
+ * seule, injectée par un test ou un autre écran, donne des notes sans détail, donc sans surlignage.
+ */
+export function resolveCompute(
+  defaultAnalysis: ComputeAnalysis,
+  computeScores?: ComputeScores,
+  computeAnalysis?: ComputeAnalysis,
+): (input: ScoreInput) => LiveResult {
+  if (computeAnalysis) return (input) => computeAnalysis(input);
+  if (computeScores) return (input) => ({ scores: computeScores(input), details: null });
+  return (input) => defaultAnalysis(input);
+}
+
+/** Garde le résultat précédent s'il est identique (mêmes objets) : évite de recalculer le surlignage pour rien. */
+export function sameLiveResult(previous: LiveResult | null, next: LiveResult): LiveResult {
+  return previous && previous.scores === next.scores && previous.details === next.details ? previous : next;
+}
+
+/**
+ * Ce que l'éditeur tire du détail des notes pour surligner les phrases : plages, texte des blocs analysés, ordre des
+ * sujets (la couleur d'un sujet est celle de son rang, comme dans la légende du panneau des notes).
+ */
+export function highlightSourceOf(details: Pick<ScoringDetails, "highlights" | "blocks" | "topicIds"> | null): HighlightSource | null {
+  if (!details) return null;
+  return { ranges: details.highlights, blockTexts: details.blocks.map((b) => b.text), topicIds: details.topicIds };
 }
 
 /** Le brief a de quoi guider la rédaction : au moins un sujet ou un plan. */
@@ -178,27 +176,11 @@ export function isBriefReady(brief: ContentBrief): boolean {
   return brief.topics.length > 0 || brief.outline.length > 0;
 }
 
-export type GenerationOutcome = "done" | "stopped" | "error";
-
-export interface GenerationResult {
-  /** Contenu à garder dans l'éditeur. */
-  content: string;
-  /** Faut-il l'enregistrer (document + version « génération ») ? */
-  persist: boolean;
-}
-
 /**
- * Fin d'une génération. Si rien n'a été produit (erreur ou arrêt avant le premier mot), le texte d'avant est rétabli et
- * rien n'est enregistré : on ne remplace jamais un article par un texte vide. Sinon le texte produit est gardé et
- * enregistré, même s'il est incomplet (arrêt ou erreur en cours de route).
+ * Texte à afficher à la fin d'une génération. Si rien n'a été produit (erreur ou arrêt avant le premier mot), le texte
+ * d'avant est rétabli : on ne remplace jamais un article par un texte vide. Sinon le texte produit est gardé, même
+ * incomplet (arrêt ou erreur en cours de route). L'enregistrement est fait par le serveur.
  */
-export function resolveGeneration(html: string, previousContent: string): GenerationResult {
-  const produced = htmlToText(html).length > 0;
-  if (!produced) return { content: previousContent, persist: false };
-  return { content: html, persist: true };
-}
-
-/** Libellé de la version créée par une génération. */
-export function generationVersionLabel(outcome: GenerationOutcome): string {
-  return outcome === "done" ? "Génération de l'article" : "Génération de l'article (incomplète)";
+export function resolveGeneration(html: string, previousContent: string): string {
+  return htmlToText(html).length > 0 ? html : previousContent;
 }

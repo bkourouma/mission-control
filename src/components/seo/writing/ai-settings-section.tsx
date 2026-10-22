@@ -7,7 +7,7 @@ import { AiSpendPanel } from "./ai-spend-panel";
  * Section « IA » des paramètres du site : état de la clé et du modèle, dépense du mois, plafond mensuel modifiable.
  * Composant sans état, utilisable côté serveur : l'état et la dépense viennent de la page ; le bloc dépense et plafond est un composant client. Jamais de clé affichée.
  */
-export function AiSettingsSection({ state, spend, className }: { state: AiState; spend: AiSpendStatus | null; className?: string }) {
+export function AiSettingsSection({ siteId, state, spend, className }: { siteId: string; state: AiState; spend: AiSpendStatus | null; className?: string }) {
   return (
     <div className={cn("space-y-5", className)}>
       <div className="space-y-2">
@@ -27,7 +27,7 @@ export function AiSettingsSection({ state, spend, className }: { state: AiState;
             <KeyRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
             <div className="space-y-1">
               <p>
-                <strong className="font-medium">Non configurée.</strong> {state.message && <span className="text-muted-foreground">{state.message}</span>}
+                <strong className="font-medium">Non configurée.</strong>
               </p>
               <p className="text-muted-foreground">
                 Pour l&apos;activer, ajoutez la variable <code className="font-mono text-foreground">OPENROUTER_API_KEY</code> dans le fichier{" "}
@@ -38,7 +38,7 @@ export function AiSettingsSection({ state, spend, className }: { state: AiState;
         )}
       </div>
 
-      <AiSpendPanel spend={spend} />
+      <AiSpendPanel siteId={siteId} spend={spend} />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allIntegers, alignPrevious, areaPath, linePath, nearestIndex, niceScale, niceStep, seriesExtent, tickCountForWidth, tickIndices } from "./chart-math";
+import { allIntegers, alignPrevious, areaPath, linePath, nearestIndex, niceScale, niceStep, nearestDateIndex, placeMarkers, seriesExtent, tickCountForWidth, tickIndices } from "./chart-math";
 
 describe("niceStep", () => {
   it("choisit 1, 2, 5 fois une puissance de 10", () => {
@@ -134,5 +134,51 @@ describe("allIntegers", () => {
     expect(allIntegers([0, 0.5])).toBe(false);
     expect(allIntegers([])).toBe(false);
     expect(allIntegers([null, NaN])).toBe(false);
+  });
+});
+
+describe("placeMarkers", () => {
+  const axis = ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"];
+  it("place un repère sur une date de l'axe", () => {
+    expect(placeMarkers(axis, [{ date: "2026-03-03", label: "A" }])).toEqual([{ index: 2, date: "2026-03-03", labels: ["A"] }]);
+  });
+  it("entre deux dates : la plus proche, égalité -> la plus ancienne", () => {
+    const sparse = ["2026-03-01", "2026-03-04", "2026-03-05"];
+    expect(nearestDateIndex(sparse, "2026-03-02")).toBe(0);
+    expect(nearestDateIndex(sparse, "2026-03-03")).toBe(1);
+    expect(nearestDateIndex(["2026-03-01", "2026-03-03"], "2026-03-02")).toBe(0);
+  });
+  it("hors fenêtre : ignoré ; première et dernière dates : gardées", () => {
+    expect(placeMarkers(axis, [{ date: "2026-02-28", label: "avant" }, { date: "2026-03-05", label: "après" }])).toEqual([]);
+    expect(placeMarkers(axis, [{ date: "2026-03-01", label: "a" }, { date: "2026-03-04", label: "z" }]).map((p) => p.index)).toEqual([0, 3]);
+  });
+  it("axe vide, dates invalides : rien", () => {
+    expect(placeMarkers([], [{ date: "2026-03-01", label: "A" }])).toEqual([]);
+    expect(placeMarkers(axis, [{ date: "2026-02-30", label: "x" }, { date: "demain", label: "y" }, { date: "", label: "z" }])).toEqual([]);
+    expect(nearestDateIndex(axis, "2026-02-30")).toBe(-1);
+  });
+  it("regroupe les repères d'un même point, libellés dans l'ordre d'entrée", () => {
+    const r = placeMarkers(axis, [{ date: "2026-03-02", label: "premier" }, { date: "2026-03-04", label: "autre" }, { date: "2026-03-02", label: "second" }]);
+    expect(r).toEqual([
+      { index: 1, date: "2026-03-02", labels: ["premier", "second"] },
+      { index: 3, date: "2026-03-04", labels: ["autre"] },
+    ]);
+  });
+  it("axe hebdomadaire : un mercredi va au lundi le plus proche", () => {
+    const weekly = ["2026-03-02", "2026-03-09", "2026-03-16"]; // lundis
+    expect(nearestDateIndex(weekly, "2026-03-04")).toBe(0); // mercredi, 2 j du 02
+    expect(nearestDateIndex(weekly, "2026-03-11")).toBe(1);
+    expect(nearestDateIndex(weekly, "2026-03-13")).toBe(2); // vendredi, 3 j du 16
+  });
+  it("trie par index quel que soit l'ordre d'entrée", () => {
+    expect(placeMarkers(axis, [{ date: "2026-03-04", label: "d" }, { date: "2026-03-01", label: "a" }]).map((p) => p.index)).toEqual([0, 3]);
+  });
+  it("changement de mois et d'année dans les écarts", () => {
+    const a = ["2025-12-30", "2026-01-02"];
+    expect(nearestDateIndex(a, "2025-12-31")).toBe(0);
+    expect(nearestDateIndex(a, "2026-01-01")).toBe(1);
+    const feb = ["2026-02-27", "2026-03-02"]; // 2026 non bissextile : 28 fév = 1 j / 2 j
+    expect(nearestDateIndex(feb, "2026-02-28")).toBe(0);
+    expect(nearestDateIndex(feb, "2026-03-01")).toBe(1);
   });
 });

@@ -18,7 +18,7 @@ export const MAX_AI_MONTHLY_CAP_USD = 1000;
 export type AiEffort = "low" | "medium" | "high";
 
 /** Usage d'un appel : sert à la ventilation de la dépense (colonne `SeoAiSpend.usage`). */
-export const AI_USAGES = ["brief", "topics", "article", "command", "titles", "optimize", "other"] as const;
+export const AI_USAGES = ["brief", "topics", "article", "command", "titles", "optimize", "report", "other"] as const;
 export type AiUsage = (typeof AI_USAGES)[number];
 
 /**

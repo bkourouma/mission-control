@@ -18,14 +18,17 @@
  * Regroupement : au plus MAX_INDIVIDUAL alertes individuelles par cycle, les autres tiennent dans une seule ligne de
  * débordement. Tri par gravité (critique, à surveiller, information) puis ancienneté.
  *
- * À brancher ci-dessous, chacun dans son propre try/catch (une panne ne doit pas retirer les alertes de positions) :
- *  - `collectTaskReminders()` (module des rappels d'actions) : PendingAlert[] des tâches proches de l'échéance ou en retard ;
- *  - `collectReportNotifications()` (module des rapports) : PendingAlert[] des rapports prêts.
+ * Branchés en fin de collecte, chacun dans son propre try/catch (une panne ne retire pas les autres alertes) :
+ *  - `collectTaskReminders()` : tâches du plan d'actions proches de l'échéance ou en retard ;
+ *  - `collectReportNotifications()` : rapports prêts, envoyés ou en échec.
  */
 import type { AlertSettings } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { collectTaskReminders } from "@/lib/seo/actions/reminders";
+import { collectReportNotifications } from "@/lib/seo/reports/notifications";
 import type { PendingAlert } from "@/lib/alerts/rules";
-import { MORE_PREFIX, overflowIds, overflowKey } from "./overflow-key";
+import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
+import { MAX_OVERFLOW_IDS, MORE_PREFIX, overflowIds, overflowKey } from "./overflow-key";
 import { ALERT_KINDS, ALERT_KIND_SWITCH, DEFAULT_SITE_ALERT_SETTINGS, parseAlertDetail, type AlertDetail, type AlertDetailValue, type AlertSeverity, type AlertSwitchKey, type SeoAlertKind } from "./types";
 
 /** Durée de vie d'une situation à notifier si le moteur ne donne pas de borne (même valeur que le moteur). */
@@ -37,9 +40,6 @@ const MAX_READ = 200;
 /** Alertes non notifiées examinées à la synchronisation. */
 const MAX_SYNC = 500;
 const MAX_TITLE = 140;
-/** Mêmes valeurs que le moteur d'alertes (src/lib/alerts/engine.ts, non exportées) : essais espacés de 5 minutes, 3 au plus. */
-const RETRY_DELAY_MS = 5 * 60_000;
-const MAX_ATTEMPTS = 3;
 /** Journaux FAILED examinés pour écarter les alertes supprimées par le moteur. */
 const MAX_FAILED_LOGS = 500;
 
@@ -193,15 +193,23 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
   if (overflow.length) {
     const sites = new Set(overflow.map((r) => r.siteId));
     const link = sites.size === 1 ? alertsLink(ctx.appUrl, overflow[0].siteId) : `${trimSlash(ctx.appUrl)}/seo`;
-    const n = overflow.length;
+    const n = Math.min(overflow.length, MAX_OVERFLOW_IDS); // la clé ne liste que ces alertes
     out.push({ key: overflowKey(overflow.map((r) => r.id)), kind: "seo", text: `…et ${n} ${n > 1 ? "autres alertes" : "autre alerte"} SEO : ${link}` });
   }
 
-  // À brancher : rappels de tâches du plan d'actions.
-  // try { out.push(...(await collectTaskReminders())); } catch (err) { console.error("[alertes SEO] rappels :", (err as Error).message); }
-
-  // À brancher : notifications de rapports.
-  // try { out.push(...(await collectReportNotifications())); } catch (err) { console.error("[alertes SEO] rapports :", (err as Error).message); }
+  // Sources annexes : chacune dans son try/catch, une panne n'empêche ni l'autre ni les alertes ci-dessus. Leurs clés
+  // (seo:task_…, seo:report_…) sont distinctes de celles des SeoAlert ; le moteur les dédoublonne via AlertLog.
+  const sub = { now: ctx.now, appUrl: ctx.appUrl, since: ctx.since };
+  try {
+    out.push(...(await collectTaskReminders(sub)));
+  } catch (err) {
+    console.error("[alertes SEO] rappels :", (err as Error).message);
+  }
+  try {
+    out.push(...(await collectReportNotifications(sub)));
+  } catch (err) {
+    console.error("[alertes SEO] rapports :", (err as Error).message);
+  }
 
   return out;
 }

@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ymd } from "@/lib/kanban";
 import type { AlertSettings } from "@/generated/prisma/client";
 import { composeDigest } from "@/lib/alerts/rules";
 import { openTestDb, seedSite, type TestDb } from "@/lib/seo/audit/checks-logic-dbkit";
@@ -18,6 +19,10 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => {
   await t.close();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 beforeEach(async () => {
@@ -211,6 +216,26 @@ describe("collectSeoAlerts", () => {
     expect(out[5].text).toBe("…et 2 autres alertes SEO : http://app.local/seo");
   });
 
+  it("débordement au-delà de 100 : le texte compte les alertes que la clé liste (100), pas tout le reste", async () => {
+    const site = await seedSite(t);
+    await t.db.prisma.seoAlert.createMany({
+      data: Array.from({ length: 5 + 120 }, (_, i) => ({
+        siteId: site.id,
+        kind: "position_drop",
+        dedupKey: `seo:position_drop:${site.id}:bulk${i}:desktop:2026-10-19`,
+        subject: `mot ${i}`,
+        title: `Alerte ${i}`,
+        detail: "{}",
+        severity: "warning",
+        firstSeenAt: new Date(hoursAgo(10).getTime() + i * 1000),
+      })),
+    });
+    const out = await run();
+    const more = out[5];
+    expect(more.text).toContain("…et 100 autres alertes SEO");
+    expect(overflowIds(more.key)).toHaveLength(100);
+  });
+
   it("trie par gravité puis par ancienneté", async () => {
     const site = await seedSite(t);
     const info = await alert(site.id, { severity: "info", firstSeenAt: hoursAgo(5) });
@@ -258,5 +283,56 @@ describe("collectSeoAlerts", () => {
     expect(message).toContain("🔎 SEO");
     expect(message).toContain("• 🟠 Mon Site — Le mot");
     expect(message.indexOf("🚨 Urgent")).toBeLessThan(message.indexOf("🔎 SEO"));
+  });
+});
+
+describe("collectSeoAlerts : rappels de tâches et notifications de rapports", () => {
+  async function seedAll() {
+    const site = await seedSite(t, { name: "Mon Site" });
+    const a = await alert(site.id);
+    const tomorrow = ymd(new Date(NOW.getTime() + 86_400_000));
+    const task = await t.db.prisma.seoTask.create({ data: { siteId: site.id, title: "Réécrire la page", dueDate: tomorrow } });
+    const report = await t.db.prisma.seoReport.create({ data: { siteId: site.id, name: "Rapport mensuel", autoSend: false } });
+    const reportRun = await t.db.prisma.seoReportRun.create({
+      data: { reportId: report.id, siteId: site.id, periodStart: "2026-09-01", periodEnd: "2026-09-30", status: "READY", dedupKey: `auto:${report.id}:2026-09`, createdAt: hoursAgo(1) },
+    });
+    return { a, task, reportRun };
+  }
+
+  it("renvoie les trois sources, avec des clés distinctes (une seule fois chacune)", async () => {
+    const { a, task, reportRun } = await seedAll();
+    const keys = (await run()).map((p) => p.key);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(3);
+    expect(keys).toContain(a.dedupKey);
+    expect(keys.some((k) => k.startsWith("seo:task_due_soon:") && k.includes(task.id))).toBe(true);
+    expect(keys).toContain(`seo:report_ready:${reportRun.id}`);
+  });
+
+  it("une panne des rappels n'empêche ni les rapports ni les alertes", async () => {
+    const { a, reportRun } = await seedAll();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(t.db.prisma.seoTask, "findMany").mockRejectedValue(new Error("boom"));
+    const keys = (await run()).map((p) => p.key);
+    expect(keys).toContain(a.dedupKey);
+    expect(keys).toContain(`seo:report_ready:${reportRun.id}`);
+    expect(keys.some((k) => k.startsWith("seo:task_"))).toBe(false);
+  });
+
+  it("une panne des rapports n'empêche ni les rappels ni les alertes", async () => {
+    const { a } = await seedAll();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(t.db.prisma.seoReportRun, "findMany").mockRejectedValue(new Error("boom"));
+    const keys = (await run()).map((p) => p.key);
+    expect(keys).toContain(a.dedupKey);
+    expect(keys.some((k) => k.startsWith("seo:task_due_soon:"))).toBe(true);
+    expect(keys.some((k) => k.startsWith("seo:report_"))).toBe(false);
+  });
+
+  it("pas de double envoi : une clé déjà SENT dans le journal ne revient pas pour les rappels", async () => {
+    const { task } = await seedAll();
+    const first = (await run()).find((p) => p.key.startsWith("seo:task_due_soon:"))!;
+    await log(first.key, "SENT");
+    expect((await run()).some((p) => p.key.includes(task.id))).toBe(false);
   });
 });

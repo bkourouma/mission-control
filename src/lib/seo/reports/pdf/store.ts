@@ -7,7 +7,7 @@
  * (fichier temporaire puis renommage).
  */
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -66,6 +66,26 @@ async function safePath(path: string): Promise<{ target: string; exists: boolean
   return { target: realTarget, exists: true };
 }
 
+const RENAME_RETRIES = 5;
+const RENAME_PAUSE_MS = 40;
+
+/**
+ * Renommage avec quelques nouveaux essais : sous Windows, remplacer un fichier en cours de lecture par un autre processus
+ * ou thread échoue brièvement (EPERM, EBUSY, EACCES). Toute autre erreur est relancée tout de suite.
+ */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= RENAME_RETRIES || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RENAME_PAUSE_MS * (attempt + 1)));
+    }
+  }
+}
+
 /** Écrit le PDF (écriture atomique) et renvoie son chemin absolu et sa taille. */
 export async function writeReportPdf(siteId: string, runId: string, data: Buffer): Promise<{ path: string; bytes: number }> {
   const path = reportPdfPath(siteId, runId);
@@ -73,7 +93,7 @@ export async function writeReportPdf(siteId: string, runId: string, data: Buffer
   const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     await writeFile(temporary, data);
-    await rename(temporary, path);
+    await renameWithRetry(temporary, path);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
@@ -101,4 +121,27 @@ export async function deleteReportPdf(path: string): Promise<void> {
   if (!safe) throw new Error("Chemin de PDF refusé.");
   if (!safe.exists) return;
   await rm(safe.target, { force: true });
+}
+
+/**
+ * Supprime le dossier des PDF d'un site (`<base>/<siteId>`). L'identifiant est validé (aucune traversée de chemin) ; absent,
+ * le dossier est ignoré. Un lien symbolique n'est jamais suivi : seul le lien est retiré, et un dossier dont le chemin réel
+ * sort du dossier de base est refusé. Renvoie true si quelque chose a été supprimé.
+ */
+export async function deleteSiteReportsDir(siteId: string): Promise<boolean> {
+  assertId(siteId, "site");
+  const target = join(reportsBaseDir(), siteId);
+  let entry;
+  try {
+    entry = await lstat(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  if (!entry.isSymbolicLink()) {
+    const [realBase, realTarget] = await Promise.all([realpath(reportsBaseDir()), realpath(target)]);
+    if (!isInside(realBase, realTarget)) throw new Error("Dossier de rapports refusé.");
+  }
+  await rm(target, { recursive: true, force: true });
+  return true;
 }

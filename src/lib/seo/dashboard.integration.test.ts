@@ -35,6 +35,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  await db.prisma.siteAudit.deleteMany();
+  await db.prisma.pageSpeedMeasure.deleteMany();
   await db.prisma.seoRankCheck.deleteMany();
   await db.prisma.seoKeyword.deleteMany();
   await db.prisma.gscDay.deleteMany();
@@ -44,6 +46,14 @@ beforeEach(async () => {
 
 const addSite = (name: string, extra: Record<string, unknown> = {}) =>
   db.prisma.site.create({ data: { name, domain: `${name.toLowerCase().replace(/\W/g, "")}.com`, scopeValue: `${name.toLowerCase()}.com`, country: "ci", ...extra } });
+
+/** Mesure PageSpeed de l'accueil sur mobile (le domaine du site factice est `domain`). */
+const addSpeed = (siteId: string, domain: string, r: { date: string; labScore?: number | null; error?: string | null; cruxLcpMs?: number | null; cruxScope?: string | null }) =>
+  db.prisma.pageSpeedMeasure.create({ data: { siteId, url: `https://${domain}/`, device: "MOBILE", ...r } });
+
+/** Audit réussi (santé du site). */
+const addAudit = (siteId: string, finishedAt: string, healthScore: number | null) =>
+  db.prisma.siteAudit.create({ data: { siteId, status: "SUCCESS", trigger: "MANUAL", finishedAt: new Date(finishedAt), healthScore } });
 
 async function addGsc(siteId: string, from: string, count: number, clicks: number) {
   const start = Date.parse(`${from}T00:00:00Z`);
@@ -157,8 +167,9 @@ describe("loadProjectsDashboard", () => {
   });
 
   it("n'effectue qu'un nombre FIXE de lectures, quel que soit le nombre de sites (30 sites)", async () => {
-    const readers = [db.prisma.site, db.prisma.siteFolder, db.prisma.gscDay, db.prisma.seoKeyword, db.prisma.seoRankCheck, db.prisma.seoKeywordMetric];
+    const readers = [db.prisma.site, db.prisma.siteFolder, db.prisma.gscDay, db.prisma.seoKeyword, db.prisma.seoRankCheck, db.prisma.seoKeywordMetric, db.prisma.pageSpeedMeasure, db.prisma.siteAudit];
     const groupBy = db.prisma.seoRankCheck.groupBy.bind(db.prisma.seoRankCheck);
+    const speedGroupBy = db.prisma.pageSpeedMeasure.groupBy.bind(db.prisma.pageSpeedMeasure);
     const counts = async () => {
       const originals = readers.map((r) => r.findMany.bind(r));
       let calls = 0;
@@ -172,31 +183,85 @@ describe("loadProjectsDashboard", () => {
         calls++;
         return (groupBy as (...a: unknown[]) => unknown)(...args);
       };
+      (db.prisma.pageSpeedMeasure as { groupBy: unknown }).groupBy = (...args: unknown[]) => {
+        calls++;
+        return (speedGroupBy as (...a: unknown[]) => unknown)(...args);
+      };
       try {
         await dash.loadProjectsDashboard({ now: NOW, includeArchived: true });
       } finally {
         (db.prisma.seoRankCheck as { groupBy: unknown }).groupBy = groupBy;
+        (db.prisma.pageSpeedMeasure as { groupBy: unknown }).groupBy = speedGroupBy;
         readers.forEach((r, i) => ((r as { findMany: unknown }).findMany = originals[i]));
       }
       return calls;
     };
 
-    const small = await addSite("Un", { gscProperty: "sc-domain:un.com" });
+    const small = await addSite("Un", { gscProperty: "sc-domain:un.com", scopeValue: "small.com" });
     await addGsc(small.id, "2026-09-21", 5, 1);
     await addKeyword(small.id, "k0", [{ week: "2026-10-12", pos: 2 }]);
+    await addSpeed(small.id, "small.com", { date: "2026-10-17", labScore: 80 });
+    await addAudit(small.id, "2026-10-17T08:00:00Z", 80);
     const few = await counts();
 
     for (let i = 1; i < 30; i++) {
-      const s = await addSite(`Site ${i}`, { gscProperty: `sc-domain:s${i}.com` });
+      const s = await addSite(`Site ${i}`, { gscProperty: `sc-domain:s${i}.com`, scopeValue: `s${i}.com` });
       await addGsc(s.id, "2026-09-21", 5, 1);
       await addKeyword(s.id, `k${i}`, [{ week: "2026-10-12", pos: (i % 10) + 1 }]);
+      await addSpeed(s.id, `s${i}.com`, { date: "2026-10-17", labScore: 50 + i });
+      await addAudit(s.id, "2026-10-17T08:00:00Z", 40 + i);
     }
     const many = await counts();
-    expect(few).toBeLessThanOrEqual(8);
+    expect(few).toBeLessThanOrEqual(15); // positions (8 au plus) + vitesse (3 : sites, regroupement, mesures) + santé (3 : réussis par requête à rang, en cours, échoués)
     expect(many).toBe(few);
 
     const d = await dash.loadProjectsDashboard({ now: NOW });
     expect(dash.countCards(d.groups)).toBe(30);
+  });
+});
+
+describe("santé des cartes", () => {
+  it("NO_AUDIT sans audit, OK avec le dernier audit réussi et sa variation ; un échec n'efface pas le score", async () => {
+    const none = await addSite("Aucun");
+    const ok = await addSite("Mesure");
+    await addAudit(ok.id, "2026-10-01T08:00:00Z", 60);
+    await addAudit(ok.id, "2026-10-10T08:00:00Z", 75);
+    await db.prisma.siteAudit.create({ data: { siteId: ok.id, status: "FAILED", trigger: "MANUAL", finishedAt: new Date("2026-10-15T08:00:00Z"), error: "Échec." } });
+    const cards = (await dash.loadProjectsDashboard({ now: NOW })).groups.flatMap((g) => g.cards);
+    expect(cards.find((c) => c.id === none.id)?.health).toEqual({ state: "NO_AUDIT" });
+    expect(cards.find((c) => c.id === ok.id)?.health).toMatchObject({ state: "OK", score: 75, band: "bon", previousScore: 60, change: 15, running: false });
+  });
+});
+
+describe("vitesse des cartes", () => {
+  it("NO_DATA ou NO_KEY sans mesure, FAILED en échec, OK avec les indicateurs ; seule la dernière mesure de l'accueil sur mobile compte", async () => {
+    const original = process.env.PAGESPEED_API_KEY;
+    try {
+      const none = await addSite("Aucune");
+      const failed = await addSite("Echec");
+      const ok = await addSite("Mesure");
+      await addSpeed(failed.id, "echec.com", { date: "2026-10-10", labScore: 90 });
+      await addSpeed(failed.id, "echec.com", { date: "2026-10-17", error: "Mesure impossible." });
+      await addSpeed(ok.id, "mesure.com", { date: "2026-10-01", labScore: 40 });
+      await addSpeed(ok.id, "mesure.com", { date: "2026-10-17", labScore: 87, cruxLcpMs: 2400, cruxScope: "ORIGINE" });
+      await db.prisma.pageSpeedMeasure.create({ data: { siteId: ok.id, url: "https://mesure.com/", device: "DESKTOP", date: "2026-10-18", labScore: 10 } });
+      await db.prisma.pageSpeedMeasure.create({ data: { siteId: ok.id, url: "https://mesure.com/autre", device: "MOBILE", date: "2026-10-18", labScore: 5 } });
+
+      process.env.PAGESPEED_API_KEY = "cle-de-test";
+      const withKey = (await dash.loadProjectsDashboard({ now: NOW })).groups.flatMap((g) => g.cards);
+      const speedOf = (cards: typeof withKey, id: string) => cards.find((c) => c.id === id)?.speed;
+      expect(speedOf(withKey, none.id)).toEqual({ state: "NO_DATA" });
+      expect(speedOf(withKey, failed.id)).toEqual({ state: "FAILED", message: "Mesure impossible." });
+      expect(speedOf(withKey, ok.id)).toMatchObject({ state: "OK", date: "2026-10-17", labScore: 87, lcpMs: 2400, scope: "ORIGINE" });
+
+      delete process.env.PAGESPEED_API_KEY;
+      const withoutKey = (await dash.loadProjectsDashboard({ now: NOW })).groups.flatMap((g) => g.cards);
+      expect(speedOf(withoutKey, none.id)).toEqual({ state: "NO_KEY" });
+      expect(speedOf(withoutKey, ok.id)).toMatchObject({ state: "OK" });
+    } finally {
+      if (original === undefined) delete process.env.PAGESPEED_API_KEY;
+      else process.env.PAGESPEED_API_KEY = original;
+    }
   });
 });
 

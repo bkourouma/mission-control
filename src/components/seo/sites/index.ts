@@ -3,6 +3,7 @@
  * Chaque composant client porte sa propre directive "use client" ; LinkedRepo s'utilise aussi dans un composant serveur.
  */
 export { DangerZone, SiteArchiveSection, SiteDeleteSection } from "./danger-zone";
+export { Field, Panel } from "./field";
 export { LinkedRepo } from "./linked-repo";
 export { PurgeNotice } from "./purge-notice";
 export { SiteCompetitors } from "./site-competitors";

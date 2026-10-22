@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildTrafficBlock, groupByFolder, trafficRanges, visibilityBlockFromRank } from "@/lib/seo/dashboard-logic";
+import { buildTrafficBlock, groupByFolder, speedBlockFromCompact, trafficRanges, visibilityBlockFromRank } from "@/lib/seo/dashboard-logic";
 import { cardMatches, countCards, filterCards, hideArchived, normalizeSearch } from "@/lib/seo/dashboard-filter";
 import type { ProjectCard, ProjectGroup } from "@/lib/seo/dashboard-types";
 import { shiftDays } from "@/lib/seo/period";
+import type { HomeSpeedCompact } from "@/lib/seo/speed/read-types";
 import type { SiteRankBlockData } from "@/lib/seo/rank-metrics-types";
 
 const TO = "2026-10-18";
@@ -141,10 +142,10 @@ const card = (over: Partial<ProjectCard> & { id: string; name: string }): Projec
   archived: false,
   hasGsc: true,
   hasUmami: true,
-  health: { state: "SOON" },
+  health: { state: "NO_AUDIT" },
   traffic: { state: "NO_DATA" },
   visibility: { state: "NO_KEYWORDS" },
-  speed: { state: "SOON" },
+  speed: { state: "NO_DATA" },
   ...over,
 });
 
@@ -219,5 +220,39 @@ describe("filtre texte", () => {
     expect(countCards(hideArchived(groups))).toBe(2);
     const onlyArchived: ProjectGroup[] = [{ folderId: "x", name: "X", cards: [card({ id: "z", name: "Z", archived: true })] }];
     expect(hideArchived(onlyArchived)).toEqual([]);
+  });
+});
+
+const compact = (over: Partial<HomeSpeedCompact> = {}): HomeSpeedCompact => ({
+  siteId: "s1",
+  date: "2026-10-18",
+  lcpMs: 2400,
+  inpMs: 180,
+  cls: 0.08,
+  scope: "URL",
+  labScore: 87,
+  rating: "good",
+  ratingSource: "crux",
+  error: null,
+  ...over,
+});
+
+describe("speedBlockFromCompact", () => {
+  it("aucune mesure : NO_DATA si la clé est configurée, NO_KEY sinon", () => {
+    expect(speedBlockFromCompact(null, true)).toEqual({ state: "NO_DATA" });
+    expect(speedBlockFromCompact(null, false)).toEqual({ state: "NO_KEY" });
+  });
+  it("dernière mesure en échec : FAILED avec le message, même sans clé", () => {
+    expect(speedBlockFromCompact(compact({ error: "Google n'a pas répondu." }), true)).toEqual({ state: "FAILED", message: "Google n'a pas répondu." });
+    expect(speedBlockFromCompact(compact({ error: "  " }), false)).toEqual({ state: "FAILED", message: "La dernière mesure de vitesse a échoué." });
+  });
+  it("mesure réussie : OK avec les indicateurs, la note et sa source (même sans clé)", () => {
+    const expected = { state: "OK", date: "2026-10-18", rating: "good", ratingSource: "crux", labScore: 87, lcpMs: 2400, inpMs: 180, cls: 0.08, scope: "URL" };
+    expect(speedBlockFromCompact(compact(), true)).toEqual(expected);
+    expect(speedBlockFromCompact(compact(), false)).toEqual(expected);
+  });
+  it("sans CrUX : note de laboratoire, valeurs nulles conservées", () => {
+    const b = speedBlockFromCompact(compact({ lcpMs: null, inpMs: null, cls: null, scope: null, rating: "needs-improvement", ratingSource: "lab" }), true);
+    expect(b).toMatchObject({ state: "OK", rating: "needs-improvement", ratingSource: "lab", lcpMs: null, scope: null, labScore: 87 });
   });
 });

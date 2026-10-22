@@ -119,7 +119,7 @@ describe("export CSV", () => {
     expect(csvCell("l1\r\nl2")).toBe('"l1\r\nl2"');
   });
   it("neutralise l'injection de formule", () => {
-    for (const bad of ["=SOMME(A1)", "+1", "-1+2", "@cmd", "\tx"]) {
+    for (const bad of ["=SOMME(A1)", "+1", "-1+2", "@cmd", "\tx", "  =1+1", " +33", " -2", " @a", " \t=1"]) {
       expect(neutralizeFormula(bad)).toBe(`'${bad}`);
     }
     expect(csvCell("=1;2")).toBe("\"'=1;2\"");

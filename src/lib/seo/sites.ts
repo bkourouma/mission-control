@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { repoUrl } from "@/lib/repos";
 import { adoptOrphans } from "@/lib/seo/site-keywords";
-import { getPurgeState, REAL_RUNS, schedulePurge, startPurgeInBackground, type PurgeSource } from "@/lib/seo/purge";
+import { getPurgeState, PURGE_BATCH_ROWS, PURGE_PAUSE_MS, REAL_RUNS, schedulePurge, startPurgeInBackground, type PurgeSource } from "@/lib/seo/purge";
 import { normalizeDomain, resolveSiteScope, type CompetitorCreate, type SiteCreate, type SitePatch } from "@/lib/seo/sites-schemas";
 import {
   MAX_COMPETITORS,
@@ -236,14 +236,56 @@ export async function setSiteArchived(id: string, archived: boolean): Promise<Si
   return toSiteDto(await prisma.site.update({ where: { id }, data: { archivedAt: archived ? new Date() : null } }));
 }
 
+/** Tables d'audit vidées par lots avant la suppression du site, dans l'ordre : enfants avant parents. Liste blanche (jamais de saisie). */
+const VIA_AUDITS = 'auditId IN (SELECT id FROM "SiteAudit" WHERE siteId = ?)';
+const AUDIT_BATCH_TABLES: readonly { table: string; where: string }[] = [
+  { table: "AuditLink", where: VIA_AUDITS },
+  { table: "AuditIssue", where: VIA_AUDITS },
+  { table: "AuditPage", where: VIA_AUDITS },
+  { table: "PageSpeedMeasure", where: "siteId = ?" },
+  { table: "SiteAudit", where: "siteId = ?" },
+];
+
+export interface DeleteSiteOptions {
+  /** Lignes par lot (défaut `PURGE_BATCH_ROWS`). */
+  batchRows?: number;
+  /** Pause entre deux lots en ms (défaut `PURGE_PAUSE_MS`). */
+  pauseMs?: number;
+}
+
 /**
- * Supprime le site et, en cascade (schéma), ses concurrents, ses données Search Console / GA4 et son journal. Ses mots-clés
- * et leurs relevés de positions sont CONSERVÉS (`seoSiteId` et `SeoRankCheck.siteId` passent à null : orphelins) ; ils
- * reviennent si un site de même UUID Umami est recréé (`adoptOrphans`).
+ * Supprime les données d'audit d'un site par petits lots, hors transaction (SQLite est synchrone : une cascade de plusieurs
+ * millions de lignes figerait le processus). Ordre : liens, problèmes, pages, mesures PageSpeed, audits. Reprenable : chaque
+ * lot est indépendant, relancer continue là où l'on s'était arrêté.
  */
-export async function deleteSite(id: string): Promise<void> {
+async function deleteAuditDataInBatches(siteId: string, opts: DeleteSiteOptions): Promise<void> {
+  const batch = Math.max(1, Math.floor(opts.batchRows ?? PURGE_BATCH_ROWS));
+  const pauseMs = opts.pauseMs ?? PURGE_PAUSE_MS;
+  for (const { table, where } of AUDIT_BATCH_TABLES) {
+    for (;;) {
+      const n = await prisma.$executeRawUnsafe(`DELETE FROM "${table}" WHERE rowid IN (SELECT rowid FROM "${table}" WHERE ${where} LIMIT ?)`, siteId, batch);
+      if (n === 0) break;
+      if (pauseMs >= 0) await new Promise<void>((resolve) => setTimeout(resolve, pauseMs)); // rend la main à la boucle d'événements
+    }
+  }
+}
+
+/**
+ * Supprime le site. D'abord, hors transaction et par lots de `PURGE_BATCH_ROWS` lignes, ses données d'audit volumineuses :
+ * liens, problèmes, pages, mesures PageSpeed puis audits (enfants avant parents). Si un lot échoue, l'erreur remonte et le site
+ * n'est PAS supprimé : rappeler `deleteSite` reprend la suppression. Ensuite la suppression du site emporte en cascade (schéma)
+ * ses concurrents, ses données Search Console / GA4, son journal, ses réglages d'audit, ses surcharges de contrôles et ses
+ * contrôles personnalisés. Ses mots-clés et leurs relevés de positions sont CONSERVÉS (`seoSiteId` et `SeoRankCheck.siteId`
+ * passent à null : orphelins) ; ils reviennent si un site de même UUID Umami est recréé (`adoptOrphans`).
+ * Un audit en file ou en cours est d'abord passé en « annulé » : le robot s'arrête entre deux pages (il relit le statut) au lieu
+ * d'écrire dans des tables en cours de vidage ; s'il écrit encore une dernière page, la cascade finale l'emporte (quelques lignes).
+ */
+export async function deleteSite(id: string, opts: DeleteSiteOptions = {}): Promise<void> {
+  if (!(await prisma.site.findUnique({ where: { id }, select: { id: true } }))) throw new HttpError(404, "Site introuvable.");
+  await prisma.siteAudit.updateMany({ where: { siteId: id, status: { in: ["QUEUED", "RUNNING"] } }, data: { status: "CANCELED", finishedAt: new Date(), error: null } });
+  await deleteAuditDataInBatches(id, opts);
   const { count } = await prisma.site.deleteMany({ where: { id } });
-  if (count === 0) throw new HttpError(404, "Site introuvable.");
+  if (count === 0) throw new HttpError(404, "Site introuvable."); // supprimé entre-temps par un autre appel
 }
 
 // ─────────────────────────────────────────────────────────────

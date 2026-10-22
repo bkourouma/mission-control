@@ -6,17 +6,33 @@ describe("navItems", () => {
     expect(navItems(null).map((i) => i.id)).toEqual(["projets", "dossiers", "nouveau"]);
   });
 
-  it("dans un site : retour aux projets, pages du site (dont Audit), puis entrées « Bientôt » sans lien", () => {
+  it("dans un site : pages du site (Mots-clés, Rédaction, Paramètres en dernier), puis « Rapports » en « Bientôt » sans lien", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
-      "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit", "parametres",
-      "mots-cles", "rapports",
+      "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit",
+      "mots-cles", "redaction", "parametres", "rapports",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
     const soon = items.filter((i) => i.section === "soon");
-    expect(soon).toHaveLength(2);
+    expect(soon.map((i) => i.id)).toEqual(["rapports"]);
     expect(soon.every((i) => i.disabled && i.href === null)).toBe(true);
-    expect(soon.map((i) => i.id)).toEqual(["mots-cles", "rapports"]);
+    const site = items.filter((i) => i.section === "site");
+    expect(site[site.length - 1].id).toBe("parametres");
+  });
+
+  it("Mots-clés et Rédaction : entrées de site actives, juste après Audit", () => {
+    const items = navItems("abc");
+    const ids = items.map((i) => i.id);
+    expect(ids.indexOf("mots-cles")).toBe(ids.indexOf("audit") + 1);
+    expect(ids.indexOf("redaction")).toBe(ids.indexOf("mots-cles") + 1);
+    expect(items.find((i) => i.id === "mots-cles")).toMatchObject({ href: "/seo/abc/mots-cles", section: "site", disabled: false, label: "Mots-clés" });
+    expect(items.find((i) => i.id === "redaction")).toMatchObject({ href: "/seo/abc/redaction", section: "site", disabled: false, label: "Rédaction" });
+  });
+
+  it("Mots-clés et Rédaction : identifiant encodé, absentes hors site", () => {
+    expect(navItems("a b").find((i) => i.id === "mots-cles")?.href).toBe("/seo/a%20b/mots-cles");
+    expect(navItems("a b").find((i) => i.id === "redaction")?.href).toBe("/seo/a%20b/redaction");
+    expect(navItems(null).some((i) => i.id === "mots-cles" || i.id === "redaction")).toBe(false);
   });
 
   it("Concurrents : entrée de site activée, juste après Positions", () => {
@@ -61,6 +77,20 @@ describe("activeItemId", () => {
   it("un segment qui commence comme « audit » n'active pas Audit", () => {
     expect(activeItemId(items, "/seo/abc/auditeur")).toBe("vue-ensemble");
   });
+  it("Mots-clés : actif pour /mots-cles et ses sous-chemins", () => {
+    for (const path of ["/seo/abc/mots-cles", "/seo/abc/mots-cles/", "/seo/abc/mots-cles/idees", "/seo/abc/mots-cles/strategie", "/seo/abc/mots-cles/listes/l1"]) {
+      expect(activeItemId(items, path)).toBe("mots-cles");
+    }
+  });
+  it("Rédaction : active pour /redaction et ses sous-chemins, dont un document", () => {
+    for (const path of ["/seo/abc/redaction", "/seo/abc/redaction/", "/seo/abc/redaction/fiche-site", "/seo/abc/redaction/optimiser", "/seo/abc/redaction/doc1"]) {
+      expect(activeItemId(items, path)).toBe("redaction");
+    }
+  });
+  it("un segment qui commence comme « redaction » ou « mots-cles » n'active pas l'entrée", () => {
+    expect(activeItemId(items, "/seo/abc/redactions")).toBe("vue-ensemble");
+    expect(activeItemId(items, "/seo/abc/mots-cles-autres")).toBe("vue-ensemble");
+  });
   it("Projets n'est jamais actif dans un site", () => {
     expect(activeItemId(items, "/seo/abc")).not.toBe("projets");
   });
@@ -94,6 +124,15 @@ describe("switchSitePath", () => {
   it("conserve les sous-chemins d'Audit", () => {
     expect(switchSitePath("/seo/abc/audit/problemes", "xyz")).toBe("/seo/xyz/audit/problemes");
     expect(switchSitePath("/seo/abc/audit/pages/p1", "xyz")).toBe("/seo/xyz/audit/pages/p1");
+  });
+  it("conserve les sous-chemins de Mots-clés et les onglets de Rédaction", () => {
+    expect(switchSitePath("/seo/abc/mots-cles/idees", "xyz")).toBe("/seo/xyz/mots-cles/idees");
+    expect(switchSitePath("/seo/abc/redaction", "xyz")).toBe("/seo/xyz/redaction");
+    expect(switchSitePath("/seo/abc/redaction/fiche-site", "xyz")).toBe("/seo/xyz/redaction/fiche-site");
+  });
+  it("depuis un document de rédaction, retombe sur la liste du nouveau site", () => {
+    expect(switchSitePath("/seo/abc/redaction/doc1", "xyz")).toBe("/seo/xyz/redaction");
+    expect(switchSitePath("/seo/abc/redaction/doc1/", "a b")).toBe("/seo/a%20b/redaction");
   });
   it("encode l'identifiant", () => {
     expect(switchSitePath("/seo/abc/agent", "a b")).toBe("/seo/a%20b/agent");

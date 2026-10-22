@@ -37,6 +37,18 @@ describe("parseSiteFacts", () => {
     expect(f.crawl).toEqual({ limitReached: true, resourceProbes: 12 });
   });
 
+  it("lit les champs du budget de temps de l'exploration", () => {
+    const f = parseSiteFacts(
+      JSON.stringify({ scopeDomain: "exemple.com", crawl: { stoppedByTimeBudget: true, pagesNotCrawled: 120, crawlDelayIncompatible: "Message." } }),
+    );
+    expect(f.crawl).toEqual({ stoppedByTimeBudget: true, pagesNotCrawled: 120, crawlDelayIncompatible: "Message." });
+  });
+
+  it("ignore les champs du budget de temps de mauvais type", () => {
+    const f = parseSiteFacts(JSON.stringify({ scopeDomain: "exemple.com", crawl: { stoppedByTimeBudget: "oui", pagesNotCrawled: "12", crawlDelayIncompatible: 5 } }));
+    expect(f.crawl).toEqual({});
+  });
+
   it("ignore un champ de mauvais type et une date invalide", () => {
     const f = parseSiteFacts(JSON.stringify({ scopeDomain: 5, robotsTxt: "x", sitemaps: "x", certificate: { valid: true, validUntil: "pas une date" } }));
     expect(f.scopeDomain).toBe("");

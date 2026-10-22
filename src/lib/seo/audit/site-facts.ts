@@ -57,6 +57,9 @@ export type AuditSiteFactsExtended = Omit<AuditSiteFacts, "robotsTxt" | "sitemap
     resourceProbes?: number; // requêtes HEAD de poids de ressources
     robotsRespected?: boolean;
     renderJs?: boolean;
+    stoppedByTimeBudget?: boolean; // l'exploration s'est arrêtée faute de temps (budget global), pas faute de pages
+    pagesNotCrawled?: number; // pages connues mais non explorées à l'arrêt (budget de temps)
+    crawlDelayIncompatible?: string; // message français : le Crawl-delay rend l'exploration complète impossible dans le budget
   };
 };
 
@@ -177,6 +180,9 @@ export function parseSiteFacts(json: string | null | undefined): AuditSiteFactsE
     pick(out.crawl, "resourceProbes", asNumber(k.resourceProbes));
     pick(out.crawl, "robotsRespected", asBool(k.robotsRespected));
     pick(out.crawl, "renderJs", asBool(k.renderJs));
+    pick(out.crawl, "stoppedByTimeBudget", asBool(k.stoppedByTimeBudget));
+    pick(out.crawl, "pagesNotCrawled", asNumber(k.pagesNotCrawled));
+    pick(out.crawl, "crawlDelayIncompatible", asString(k.crawlDelayIncompatible));
   }
   return out;
 }

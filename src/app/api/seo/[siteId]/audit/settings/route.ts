@@ -1,4 +1,5 @@
-import { apiHandler, readJson } from "@/lib/http";
+import { apiHandler } from "@/lib/http";
+import { SETTINGS_BODY_MAX_BYTES, readBoundedJson } from "@/lib/seo/audit/score-route";
 import { getAuditSettings, updateAuditSettings } from "@/lib/seo/audit/schedule-settings";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,6 @@ export const GET = apiHandler(async (_req: Request, ctx: RouteContext<"/api/seo/
  */
 export const PATCH = apiHandler(async (req: Request, ctx: RouteContext<"/api/seo/[siteId]/audit/settings">) => {
   const { siteId } = await ctx.params;
-  const settings = await updateAuditSettings(siteId, await readJson(req));
+  const settings = await updateAuditSettings(siteId, await readBoundedJson(req, { maxBytes: SETTINGS_BODY_MAX_BYTES }));
   return Response.json({ settings }, { headers: NO_STORE });
 });

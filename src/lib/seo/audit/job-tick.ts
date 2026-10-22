@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { claimNextAudit, enqueueDueAudits, failStaleAudits } from "./job-queue";
-import { requestInterrupt, runAudit, type JobDeps } from "./job-run";
+import { dropPendingSpeedSeries, requestInterrupt, runAudit, type JobDeps } from "./job-run";
 import { AUDIT_INTERRUPTED_PREFIX } from "./schedule";
 
 /**
@@ -61,6 +61,7 @@ export async function runAuditQueue(deps?: Partial<JobDeps>): Promise<number> {
 
 /** Marque l'audit en cours comme interrompu (arrêt du worker). Sans effet s'il n'y en a pas ; ne lève jamais. */
 export async function interruptRunningAudit(): Promise<void> {
+  dropPendingSpeedSeries(); // séries PageSpeed pas encore commencées : abandonnées (celle en cours n'écrit que des mesures)
   try {
     const id = await requestInterrupt();
     if (!id) return;

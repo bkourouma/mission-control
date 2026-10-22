@@ -42,7 +42,7 @@ describe("createMemoryAuditStore", () => {
       { page: page("/", { depth: 0, inSitemap: true }), links: [link("/", "/a"), link("/", "/b"), link("/", "/d"), link("/", "/absente"), link("/", "https://autre.com/x")] },
       { page: page("/a", { inSitemap: true }), links: [link("/a", "/b"), link("/a", "/a"), link("/a", "/")] },
       { page: page("/b", { statusCode: 404 }), links: [] },
-      { page: page("/c", { depth: 2, inSitemap: true }), links: [link("/c", "/a")] },
+      { page: page("/c", { depth: null, inSitemap: true }), links: [link("/c", "/a")] },
       { page: page("/d", { statusCode: null, fetchError: "Délai dépassé" }), links: [] },
     ];
     await s.savePages(items);
@@ -57,5 +57,32 @@ describe("createMemoryAuditStore", () => {
     expect(s.links.find((l) => !l.isInternal)?.toStatus).toBeNull();
     // Relancer ne change rien.
     expect(await s.finalizeLinks()).toEqual(r);
+  });
+
+  it("orpheline = page HTML lue, dans le sitemap, de profondeur nulle (même définition que le contrôle)", async () => {
+    const s = createMemoryAuditStore();
+    const items: PageBatchItem[] = [
+      { page: page("/", { depth: 0, inSitemap: true }), links: [] }, // accueil : profondeur 0
+      { page: page("/vraie", { depth: null, inSitemap: true }), links: [] }, // orpheline
+      { page: page("/casse", { depth: null, inSitemap: true, contentType: "Text/HTML; charset=utf-8" }), links: [] }, // orpheline (type insensible à la casse)
+      { page: page("/sans-type", { depth: null, inSitemap: true, contentType: null }), links: [] }, // orpheline (type inconnu)
+      { page: page("/cible", { depth: 1, inSitemap: true }), links: [] }, // cible de redirection : profondeur, aucun lien entrant
+      { page: page("/au-dela", { depth: 3, inSitemap: true }), links: [] }, // lien au-delà du plafond : profondeur
+      { page: page("/hors-sitemap", { depth: null, inSitemap: false }), links: [] },
+      { page: page("/doc.pdf", { depth: null, inSitemap: true, contentType: "application/pdf" }), links: [] }, // non HTML
+      { page: page("/404", { depth: null, inSitemap: true, statusCode: 404 }), links: [] },
+      { page: page("/301", { depth: null, inSitemap: true, statusCode: 301 }), links: [] },
+      { page: page("/erreur", { depth: null, inSitemap: true, statusCode: null, fetchError: "Délai dépassé" }), links: [] },
+      { page: page("/bloquee", { depth: null, inSitemap: true, statusCode: null, blockedByRobots: true }), links: [] },
+    ];
+    await s.savePages(items);
+    const r = await s.finalizeLinks();
+    expect(r.orphanPages).toBe(3);
+  });
+
+  it("source « site » désactivée : aucune orpheline", async () => {
+    const s = createMemoryAuditStore({ followLinks: false });
+    await s.savePages([{ page: page("/depuis-sitemap", { depth: null, inSitemap: true }), links: [] }]);
+    expect((await s.finalizeLinks()).orphanPages).toBe(0);
   });
 });

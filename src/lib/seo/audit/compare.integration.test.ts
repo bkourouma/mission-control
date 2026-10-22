@@ -190,7 +190,7 @@ describe("pagination des pages comparées", () => {
   });
 });
 
-describe("newIssueCounts et son cache", () => {
+describe("newIssueCounts", () => {
   const specs = async (siteId: string) => {
     const from = await makeAudit(siteId, 5, {
       pages: [u("a"), u("b"), u("c")],
@@ -228,28 +228,15 @@ describe("newIssueCounts et son cache", () => {
     expect(await cmp.newIssueCountsSincePrevious(site.id, only.id)).toBeNull();
   });
 
-  it("sert le cache puis le recalcule après invalidateNewIssueCounts", async () => {
+  it("n'a aucun cache : une écriture dans la base est vue tout de suite (la réévaluation se fait dans un autre processus)", async () => {
     const site = await seedSite(t);
     const { from, to } = await specs(site.id);
     const first = await cmp.newIssueCounts(to.id, from.id);
     expect(first.get("title-missing")).toBe(1);
     const pageD = await t.db.prisma.auditPage.findFirst({ where: { auditId: to.id, url: u("d") }, select: { id: true } });
     await t.db.prisma.auditIssue.create({ data: { auditId: to.id, checkId: "brand-new-check", pageId: pageD!.id, severity: "WARNING" } });
-    expect((await cmp.newIssueCounts(to.id, from.id)).get("brand-new-check")).toBeUndefined();
-    first.set("mutation-locale", 9); // la carte renvoyée est une copie : le cache n'est pas touché
-    expect((await cmp.newIssueCounts(to.id, from.id)).has("mutation-locale")).toBe(false);
-    cmp.invalidateNewIssueCounts(from.id); // invalide toutes les paires qui contiennent l'audit
     expect((await cmp.newIssueCounts(to.id, from.id)).get("brand-new-check")).toBe(1);
-  });
-
-  it("borne le cache à 50 paires en évinçant la plus ancienne", async () => {
-    const site = await seedSite(t);
-    const { from, to } = await specs(site.id);
-    await cmp.newIssueCounts(to.id, from.id);
-    const pageD = await t.db.prisma.auditPage.findFirst({ where: { auditId: to.id, url: u("d") }, select: { id: true } });
-    await t.db.prisma.auditIssue.create({ data: { auditId: to.id, checkId: "ajout-apres-cache", pageId: pageD!.id, severity: "WARNING" } });
-    for (let i = 0; i < 50; i++) await cmp.newIssueCounts(`fantome-${i}`, from.id);
-    // la paire d'origine (la plus ancienne) a été évincée : elle est recalculée et voit l'ajout
-    expect((await cmp.newIssueCounts(to.id, from.id)).get("ajout-apres-cache")).toBe(1);
+    expect(first.has("brand-new-check")).toBe(false);
+    expect("invalidateNewIssueCounts" in cmp).toBe(false);
   });
 });

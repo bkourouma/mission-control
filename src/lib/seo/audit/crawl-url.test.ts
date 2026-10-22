@@ -136,4 +136,31 @@ describe("compileUrlRules", () => {
     expect(ok(u("/a"))).toBe(true);
     expect(compileUrlRules(["/a?x=1"], [])(u("/a?x=1&y=2"))).toBe(true);
   });
+
+  it("préfixe, joker au milieu, ancre et jokers consécutifs", () => {
+    expect(compileUrlRules(["/blog/"], [])(u("/blog/x"))).toBe(true);
+    expect(compileUrlRules(["/a*c"], [])(u("/abxc/d"))).toBe(true);
+    expect(compileUrlRules(["/a**c$"], [])(u("/abc"))).toBe(true);
+    expect(compileUrlRules(["/a**c$"], [])(u("/abc/d"))).toBe(false);
+  });
+
+  describe("motifs pathologiques (temps linéaire)", () => {
+    const longA = "a".repeat(2000);
+    const cases: { name: string; pattern: string; path: string }[] = [
+      { name: "/*a*a*a*a*b$ sur 1 500 « a »", pattern: "/*a*a*a*a*b$", path: `/${"a".repeat(1500)}` },
+      { name: "*a*a*a*a*a*a*a*a*b sur 2 000 « a »", pattern: "*a*a*a*a*a*a*a*a*b", path: `/${longA}` },
+      { name: "200 « * » puis b$", pattern: `/${"*".repeat(200)}b$`, path: `/${longA}` },
+      { name: "200 « * » seuls sur 2 000 « a »", pattern: "*".repeat(200), path: `/${longA}` },
+      { name: "alternance a* sur 2 000 « a »", pattern: `/${"a*".repeat(200)}b$`, path: `/${longA}` },
+    ];
+    it.each(cases)("$name en moins de 50 ms", ({ pattern, path }) => {
+      const url = u(path);
+      const t0 = performance.now();
+      const inc = compileUrlRules([pattern], [])(url);
+      const exc = compileUrlRules([], [pattern])(url);
+      const elapsed = performance.now() - t0;
+      expect(elapsed).toBeLessThan(50);
+      expect(inc).toBe(!exc);
+    });
+  });
 });

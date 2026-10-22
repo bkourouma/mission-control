@@ -1,127 +1,45 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/** Coalescence, état et journalisation de la réévaluation en tâche de fond (checks-run et compare simulés). */
+/** requestReevaluation : une simple écriture en base, sans calcul et sans charger le moteur (checks-run). */
 
-type Deferred = { promise: Promise<void>; resolve: () => void; reject: (e: unknown) => void };
-const defer = (): Deferred => {
-  let resolve!: () => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<void>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-};
+const findFirst = vi.hoisted(() => vi.fn());
+const update = vi.hoisted(() => vi.fn());
+const checksRunLoaded = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db", () => ({ prisma: { siteAudit: { findFirst, update } } }));
+vi.mock("./checks-run", () => {
+  checksRunLoaded();
+  return { reevaluateAudit: vi.fn(), finalizeAudit: vi.fn() };
+});
 
-const reevaluateAudit = vi.hoisted(() => vi.fn<(auditId: string) => Promise<void>>());
-const invalidateNewIssueCounts = vi.hoisted(() => vi.fn<(auditId: string) => void>());
-vi.mock("./checks-run", () => ({ reevaluateAudit, finalizeAudit: vi.fn() }));
-vi.mock("./compare", () => ({ invalidateNewIssueCounts }));
-vi.mock("@/lib/db", () => ({ prisma: {} }));
-
-import { isRecalculating, scheduleReevaluation, waitForRecalculations } from "./checks-logic-recalc";
-
-const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+import { requestReevaluation } from "./checks-logic-recalc";
 
 beforeEach(() => {
-  reevaluateAudit.mockReset();
-  invalidateNewIssueCounts.mockReset();
+  findFirst.mockReset();
+  update.mockReset();
 });
-afterEach(() => vi.restoreAllMocks());
 
-describe("scheduleReevaluation", () => {
-  it("coalesce : 5 demandes pendant un calcul = 2 exécutions au total", async () => {
-    const calls: Deferred[] = [];
-    reevaluateAudit.mockImplementation(() => {
-      const d = defer();
-      calls.push(d);
-      return d.promise;
-    });
-    scheduleReevaluation("a1");
-    await tick();
-    expect(reevaluateAudit).toHaveBeenCalledTimes(1);
-    for (let i = 0; i < 5; i++) scheduleReevaluation("a1");
-    await tick();
-    expect(reevaluateAudit).toHaveBeenCalledTimes(1);
-    calls[0].resolve();
-    await tick();
-    expect(reevaluateAudit).toHaveBeenCalledTimes(2);
-    expect(isRecalculating("a1")).toBe(true);
-    calls[1].resolve();
-    await waitForRecalculations();
-    expect(reevaluateAudit).toHaveBeenCalledTimes(2);
-    expect(isRecalculating("a1")).toBe(false);
-    expect(invalidateNewIssueCounts).toHaveBeenCalledTimes(2);
-    expect(invalidateNewIssueCounts).toHaveBeenCalledWith("a1");
+describe("requestReevaluation (module du processus web)", () => {
+  it("ne charge jamais le moteur de contrôles", () => {
+    expect(checksRunLoaded).not.toHaveBeenCalled();
   });
 
-  it("isRecalculating : faux au repos, vrai pendant le calcul, faux ensuite", async () => {
-    const d = defer();
-    reevaluateAudit.mockReturnValue(d.promise);
-    expect(isRecalculating("a2")).toBe(false);
-    scheduleReevaluation("a2");
-    expect(isRecalculating("a2")).toBe(true);
-    d.resolve();
-    await waitForRecalculations();
-    expect(isRecalculating("a2")).toBe(false);
+  it("sans audit lisible : rien n'est écrit", async () => {
+    findFirst.mockResolvedValue(null);
+    expect(await requestReevaluation("s1")).toEqual({ auditId: null, recalculating: false });
+    expect(update).not.toHaveBeenCalled();
   });
 
-  it("les audits sont indépendants", async () => {
-    const calls: Record<string, Deferred[]> = { x: [], y: [] };
-    reevaluateAudit.mockImplementation((id) => {
-      const d = defer();
-      calls[id].push(d);
-      return d.promise;
-    });
-    scheduleReevaluation("x");
-    scheduleReevaluation("y");
-    scheduleReevaluation("x");
-    await tick();
-    expect(calls.x).toHaveLength(1);
-    expect(calls.y).toHaveLength(1);
-    calls.y[0].resolve();
-    await tick();
-    expect(isRecalculating("y")).toBe(false);
-    expect(isRecalculating("x")).toBe(true);
-    calls.x[0].resolve();
-    await tick();
-    expect(calls.x).toHaveLength(2);
-    calls.x[1].resolve();
-    await waitForRecalculations();
-    expect(calls.y).toHaveLength(1);
-  });
-
-  it("journalise l'erreur sans fuite, nettoie l'état et relance quand même le recalcul à refaire", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const rejections: unknown[] = [];
-    const onRejection = (r: unknown) => rejections.push(r);
-    process.on("unhandledRejection", onRejection);
-    const first = defer();
-    reevaluateAudit.mockImplementationOnce(() => first.promise).mockResolvedValueOnce(undefined);
-    scheduleReevaluation("bad");
-    scheduleReevaluation("bad");
-    const secret = new Error("SQLITE_ERROR: no such table C:\\secret\\base.db\n    at pile (fichier.ts:1)");
-    secret.name = "PrismaClientKnownRequestError";
-    first.reject(secret);
-    await waitForRecalculations();
-    await tick();
-    process.off("unhandledRejection", onRejection);
-    expect(rejections).toEqual([]);
-    expect(reevaluateAudit).toHaveBeenCalledTimes(2);
-    expect(isRecalculating("bad")).toBe(false);
-    expect(spy).toHaveBeenCalledTimes(1);
-    const line = String(spy.mock.calls[0]?.join(" "));
-    expect(line).toContain("bad");
-    expect(line).toContain("PrismaClientKnownRequestError");
-    expect(line).not.toMatch(/SQLITE|secret|base\.db|pile|\n/);
-    expect(invalidateNewIssueCounts).toHaveBeenCalledTimes(2);
-  });
-
-  it("n'écrit jamais le texte brut d'une erreur qui n'est pas une Error", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    reevaluateAudit.mockRejectedValueOnce("texte brut /etc/passwd");
-    scheduleReevaluation("raw");
-    await waitForRecalculations();
-    expect(String(spy.mock.calls[0]?.join(" "))).not.toContain("passwd");
+  it("cherche le dernier SUCCESS non purgé puis pose la date de demande, et répond sans rien calculer", async () => {
+    findFirst.mockResolvedValue({ id: "a9" });
+    update.mockResolvedValue({});
+    const before = Date.now();
+    expect(await requestReevaluation("s1")).toEqual({ auditId: "a9", recalculating: true });
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { siteId: "s1", status: "SUCCESS", detailsPurgedAt: null } }));
+    expect(update).toHaveBeenCalledTimes(1);
+    const arg = update.mock.calls[0][0] as { where: { id: string }; data: { reevaluateRequestedAt: Date } };
+    expect(arg.where).toEqual({ id: "a9" });
+    expect(arg.data.reevaluateRequestedAt).toBeInstanceOf(Date);
+    expect(arg.data.reevaluateRequestedAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(checksRunLoaded).not.toHaveBeenCalled();
   });
 });

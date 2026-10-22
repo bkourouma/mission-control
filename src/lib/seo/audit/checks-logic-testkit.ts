@@ -71,7 +71,7 @@ export function makeEnv(over: Partial<Omit<PageCheckEnv, "site" | "links" | "dup
 } = {}): PageCheckEnv {
   const targets = over.targets instanceof Map ? over.targets : new Map((Array.isArray(over.targets) ? over.targets : []).map((t) => [t.url, t]));
   return {
-    site: { isHttps: true, hasSitemap: true, hasRobotsTxt: true, linksTruncated: false, ...over.site },
+    site: { isHttps: true, hasSitemap: true, hasRobotsTxt: true, linksTruncated: false, followLinks: true, ...over.site },
     links: { ...EMPTY_LINK_FACTS, ...over.links },
     targets,
     duplicates: { title: 1, description: 1, h1: 1, content: 1, ...over.duplicates },
@@ -98,7 +98,7 @@ export function makeFacts(over: Partial<AuditSiteFactsExtended> = {}): AuditSite
 
 export function makeSiteEnv(over: Partial<Omit<SiteCheckEnv, "site" | "stats">> & { site?: Partial<SiteCheckEnv["site"]>; stats?: Partial<SiteCheckEnv["stats"]> } = {}): SiteCheckEnv {
   return {
-    site: { isHttps: true, hasSitemap: true, hasRobotsTxt: true, linksTruncated: false, ...over.site },
+    site: { isHttps: true, hasSitemap: true, hasRobotsTxt: true, linksTruncated: false, followLinks: true, ...over.site },
     stats: { pagesCrawled: 10, distinctLangs: ["fr"], pagesWithHreflang: 0, pagesWithOrganizationSchema: 1, ...over.stats },
     now: over.now ?? new Date(),
   };

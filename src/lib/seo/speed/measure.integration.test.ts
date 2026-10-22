@@ -392,3 +392,59 @@ describe("requestSpeedMeasure", () => {
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(KEY);
   });
 });
+
+describe("runSpeedSeries : site supprimé ou archivé en cours de série", () => {
+  const pages = (n: number) => Array.from({ length: n }, (_, i) => `https://exemple.test/p${i}`);
+
+  it("site intact : série complète, le site est relu toutes les 10 mesures (1 lecture initiale + 1 par tranche de 10)", async () => {
+    const reads = vi.spyOn(db.prisma.site, "findUnique");
+    const { client, calls } = fake();
+    const summary = await measure.runSpeedSeries(siteId, { urls: pages(11), client, now });
+    expect(summary).toMatchObject({ planned: 22, measured: 22, failed: 0, stoppedBy: null, message: null });
+    expect(calls).toHaveLength(22);
+    expect(reads).toHaveBeenCalledTimes(3); // initiale + avant la 11e et la 21e mesure
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("site introuvable à la relecture (supprimé) : arrêt avant la 11e mesure, mesures écrites conservées sans exception", async () => {
+    const real = db.prisma.site.findUnique.bind(db.prisma.site);
+    let reads = 0;
+    vi.spyOn(db.prisma.site, "findUnique").mockImplementation(((args: never) => {
+      reads++;
+      return reads === 1 ? real(args) : Promise.resolve(null);
+    }) as never);
+    const { client, calls } = fake();
+    const summary = await measure.runSpeedSeries(siteId, { urls: pages(6), client, now });
+    expect(summary).toMatchObject({ stoppedBy: "site", measured: 10 });
+    expect(calls).toHaveLength(10);
+    expect(reads).toBe(2);
+    expect(await rows()).toHaveLength(10);
+  });
+
+  it("site archivé en cours de série : arrêt à la relecture suivante, mesures déjà écrites conservées", async () => {
+    const { client, calls } = fake(async (_u, _d, n) => {
+      if (n === 4) await db.prisma.site.update({ where: { id: siteId }, data: { archivedAt: NOW } });
+      return GOOD();
+    });
+    const summary = await measure.runSpeedSeries(siteId, { urls: pages(6), client, now });
+    expect(summary).toMatchObject({ stoppedBy: "site", measured: 10, planned: 12 });
+    expect(summary.message).toMatch(/supprimé ou archivé/);
+    expect(calls).toHaveLength(10);
+    expect(await rows()).toHaveLength(10);
+    expect(measure.isSpeedSeriesRunning(siteId)).toBe(false);
+  });
+
+  it("site supprimé entre deux relectures (clé étrangère P2003) : arrêt sans exception, aucun appel de plus, une seule ligne de journal", async () => {
+    const { client, calls } = fake(async (_u, _d, n) => {
+      if (n === 3) await db.prisma.site.delete({ where: { id: siteId } });
+      return GOOD();
+    });
+    const summary = await measure.runSpeedSeries(siteId, { urls: pages(6), client, now });
+    expect(summary.stoppedBy).toBe("site");
+    expect(summary.measured).toBe(2);
+    expect(calls).toHaveLength(3); // aucun appel PageSpeed après la détection
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(KEY);
+    expect(measure.isSpeedSeriesRunning(siteId)).toBe(false);
+  });
+});

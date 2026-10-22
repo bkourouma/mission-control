@@ -1,3 +1,4 @@
+import { isHtmlPage } from "./checks-logic-helpers";
 import type { AuditStore, FinalizeLinksResult, PageBatchItem } from "./crawl-types";
 import type { AuditLinkData, AuditPageData } from "./types";
 
@@ -12,7 +13,8 @@ export interface MemoryAuditStore extends AuditStore {
   readonly links: AuditLinkData[];
 }
 
-export function createMemoryAuditStore(): MemoryAuditStore {
+/** `followLinks` faux = source « site » désactivée dans les réglages : aucune orpheline (comme persist.ts et le contrôle page-orphan). */
+export function createMemoryAuditStore(opts: { followLinks?: boolean } = {}): MemoryAuditStore {
   const pages = new Map<string, AuditPageData>();
   const links: AuditLinkData[] = [];
 
@@ -73,7 +75,8 @@ export function createMemoryAuditStore(): MemoryAuditStore {
       for (const p of pages.values()) {
         p.inlinks = sources.get(p.url)?.size ?? 0;
         p.brokenLinksOut = broken.get(p.url) ?? 0;
-        if (p.inSitemap && p.inlinks === 0 && p.depth !== 0) orphanPages++;
+        // Même définition que `page-orphan` et que persist.ts : page HTML lue, dans le sitemap, jamais atteinte par un lien (profondeur nulle).
+        if (opts.followLinks !== false && p.inSitemap && p.depth == null && isHtmlPage(p)) orphanPages++;
       }
       return { storedLinks: links.length, internalLinks, brokenInternalLinks, orphanPages };
     },

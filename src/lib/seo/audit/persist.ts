@@ -1,5 +1,6 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { loadFollowLinks } from "./checks-logic-data";
 import type { AuditStore, FinalizeLinksResult, PageBatchItem } from "./crawl-types";
 import type { AuditPageData } from "./types";
 
@@ -210,15 +211,23 @@ export function createPrismaAuditStore(auditId: string, opts: PersistOptions = {
         WHERE auditId = ${auditId} AND id BETWEEN ${lo} AND ${hi}`;
     }
 
+    // Orpheline = même définition que le contrôle `page-orphan` (checks-logic-pages-b.ts) : page HTML lue (2xx, sans erreur de
+    // récupération, type vide ou html), présente dans le sitemap, que l'exploration n'a jamais atteinte par un lien (profondeur nulle).
+    // Une page bloquée par robots.txt n'a pas de statusCode : exclue.
+    // Source « site » désactivée dans les réglages de l'audit : aucune page n'est atteinte par un lien, donc aucune orpheline
+    // (même règle que le contrôle page-orphan, qui reste muet dans ce cas).
+    const followLinks = await loadFollowLinks(auditId);
     const [storedLinks, internalLinks, brokenInternalLinks, orphanPages] = await Promise.all([
       prisma.auditLink.count({ where: { auditId } }),
       prisma.auditLink.count({ where: { auditId, isInternal: true } }),
       countRaw(Prisma.sql`
         SELECT COUNT(*) AS n FROM "AuditLink" l JOIN "AuditPage" t ON t.id = l.toPageId
         WHERE l.auditId = ${auditId} AND l.isInternal = 1 AND (t.statusCode >= 400 OR t.fetchError IS NOT NULL)`),
-      countRaw(Prisma.sql`
+      !followLinks ? Promise.resolve(0) : countRaw(Prisma.sql`
         SELECT COUNT(*) AS n FROM "AuditPage"
-        WHERE auditId = ${auditId} AND inSitemap = 1 AND inlinks = 0 AND (depth IS NULL OR depth <> 0)`),
+        WHERE auditId = ${auditId} AND inSitemap = 1 AND depth IS NULL
+          AND statusCode >= 200 AND statusCode < 300 AND fetchError IS NULL
+          AND (contentType IS NULL OR contentType = '' OR LOWER(contentType) LIKE '%html%')`),
     ]);
     return { storedLinks, internalLinks, brokenInternalLinks, orphanPages };
   }

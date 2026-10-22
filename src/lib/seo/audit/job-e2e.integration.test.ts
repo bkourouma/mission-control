@@ -33,6 +33,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  await run?.waitForSpeedSeries(); // la série PageSpeed part détachée : on l'attend avant de fermer la base
   await db?.prisma.$disconnect();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -45,6 +46,7 @@ function e2eDeps(site: TestSite, extra: Partial<JobDeps> = {}): Partial<JobDeps>
     runCrawl: (ctx: CrawlContext) => crawl.runCrawl(ctx, { originUrl: `${site.url}/`, startUrl: `${site.url}/` }),
     createFetcher: (o) => (o.allowAnyHost ? testExternalFetcher() : testFetcher(TEST_DOMAIN, site.port)),
     sleep: noSleep,
+    runSpeedMeasures: async () => {}, // aucun appel réseau à PageSpeed
     ...extra,
   };
 }

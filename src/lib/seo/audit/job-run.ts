@@ -10,7 +10,7 @@ import type { PageRendererOptions } from "./render";
 import { CHROMIUM_MISSING_MESSAGE, resolveChromiumPath } from "./render-path";
 import { applyRetention } from "./retention";
 import { buildSettingsSnapshot, getAuditSettings, loadCredentials } from "./schedule-settings";
-import { runSpeedMeasures } from "./speed-run";
+import { requestReevaluationIfMeasured, runSpeedMeasures } from "./speed-run";
 
 /**
  * Job d'un audit (lot 1) : enchaîne exploration, contrôles, vitesse et rétention pour un audit DÉJÀ pris (RUNNING) par
@@ -18,6 +18,15 @@ import { runSpeedMeasures } from "./speed-run";
  * - tout passage d'état en échec est un `updateMany` conditionnel à RUNNING : on n'écrase jamais CANCELED ni SUCCESS ;
  * - les identifiants HTTP restent en mémoire : jamais dans un journal, un message, `settingsSnapshot` ni `siteFacts` ;
  * - la vitesse et la rétention ne bloquent jamais un audit réussi ;
+ * - Chromium est fermé juste après l'exploration (avant contrôles, vitesse, rétention) : il n'occupe pas la mémoire pendant les
+ *   longues étapes suivantes (le `finally` reste un filet : la fermeture est idempotente) ;
+ * - la série PageSpeed (jusqu'à 45 min) ne bloque pas la file : l'audit est SUCCESS après finalizeAudit, le job rend alors la
+ *   main et la série part DÉTACHÉE dans une file de module, une série à la fois pour tout le worker (`speedQueue`). Choix : c'est
+ *   le plus simple (aucun changement du worker ni de la file d'audits), sûr (la série n'écrit que des mesures, jamais l'état de
+ *   l'audit, et ne lève jamais) et économe (Chromium est fermé : un crawl suivant et une série coexistent, jamais deux séries).
+ *   À l'arrêt du worker, `interruptRunningAudit` vide les séries pas encore commencées (`dropPendingSpeedSeries`) ; celle en cours
+ *   ne fait qu'écrire des mesures et disparaît avec le processus (aucune écriture d'état d'audit en suspens). La rétention
+ *   (rapide) reste dans le job, avant la série ;
  * - arrêt brutal (`kill -9`, coupure de courant) du worker : rien ne passe l'audit en échec sur le moment, il reste RUNNING. Sans
  *   signe de vie (battement `touchAudit`) pendant 30 minutes, le prochain passage de la file le clôture en FAILED (« interrompu »)
  *   et la planification le relance à son échéance suivante. Un arrêt ordinaire (SIGTERM) passe par `requestInterrupt`.
@@ -66,6 +75,43 @@ export async function requestInterrupt(): Promise<string | null> {
   if (!currentRun) return null;
   currentRun.interrupted = true;
   return currentRun.id;
+}
+
+// ───────────── Séries PageSpeed détachées (une à la fois dans le worker) ─────────────
+
+type SpeedTask = { auditId: string; run: () => Promise<void> };
+const speedQueue: SpeedTask[] = [];
+let speedDrain: Promise<void> | null = null;
+
+async function drainSpeedQueue(): Promise<void> {
+  try {
+    for (let task = speedQueue.shift(); task; task = speedQueue.shift()) {
+      try {
+        await task.run();
+      } catch (err) {
+        // Une série qui lève n'interrompt pas la suivante ; message sans adresse ni chemin
+        console.error(`[audit] ${task.auditId} : mesures de vitesse impossibles (l'audit reste réussi).`);
+        logError(task.auditId, err, []);
+      }
+    }
+  } finally {
+    speedDrain = null; // synchrone avec la fin de la boucle : aucune série ajoutée entre-temps n'est perdue
+  }
+}
+
+function enqueueSpeedSeries(task: SpeedTask): void {
+  speedQueue.push(task);
+  if (!speedDrain) speedDrain = drainSpeedQueue().catch(() => {});
+}
+
+/** Abandonne les séries pas encore commencées (arrêt du worker) ; renvoie leur nombre. */
+export function dropPendingSpeedSeries(): number {
+  return speedQueue.splice(0).length;
+}
+
+/** Attend la fin des séries en cours et en attente (tests, arrêt propre). Ne lève jamais. */
+export async function waitForSpeedSeries(): Promise<void> {
+  while (speedDrain) await speedDrain.catch(() => {});
 }
 
 // ───────────── Messages sans secret ─────────────
@@ -127,6 +173,17 @@ export async function runAudit(auditId: string, overrides: Partial<JobDeps> = {}
   currentRun = run;
 
   let renderer: PageRenderer | null = null;
+  /** Fermeture idempotente : le renderer est détaché avant l'attente, donc jamais fermé deux fois. */
+  const closeRenderer = async (): Promise<void> => {
+    const r = renderer;
+    renderer = null;
+    if (!r) return;
+    try {
+      await r.close();
+    } catch {
+      console.error(`[audit] ${auditId} : fermeture du navigateur impossible.`);
+    }
+  };
   let heartbeat: NodeJS.Timeout | undefined;
   const secrets: string[] = [];
 
@@ -198,7 +255,13 @@ export async function runAudit(auditId: string, overrides: Partial<JobDeps> = {}
       if (!(await touchAudit(auditId, { pagesDiscovered: p.pagesDiscovered, pagesCrawled: p.pagesCrawled }, deps.now()))) lost = true;
     };
 
-    const result = await deps.runCrawl({ auditId, site, settings, store, fetcher, plainFetcher, renderer, externalFetcher, bot: settings.bot, onProgress, shouldCancel, sleep: deps.sleep });
+    let result: CrawlResult;
+    try {
+      result = await deps.runCrawl({ auditId, site, settings, store, fetcher, plainFetcher, renderer, externalFetcher, bot: settings.bot, onProgress, shouldCancel, sleep: deps.sleep });
+    } finally {
+      // Chromium n'a plus d'usage : fermé avant l'annulation, la finalisation, la vitesse et la rétention (y compris si le robot lève)
+      await closeRenderer();
+    }
 
     // 6. Annulation ou arrêt : le statut a déjà été posé par la route (CANCELED) ou par l'arrêt du worker (FAILED)
     if (result.outcome === "canceled" || lost || !(await isAuditRunning(auditId))) {
@@ -223,17 +286,21 @@ export async function runAudit(auditId: string, overrides: Partial<JobDeps> = {}
     if (final !== "SUCCESS") return final;
 
     try {
-      await deps.runSpeedMeasures(site.id, { auditId });
-    } catch (err) {
-      console.error(`[audit] ${auditId} : mesures de vitesse impossibles (l'audit reste réussi).`);
-      logError(auditId, err, secrets);
-    }
-    try {
       await deps.applyRetention(site.id);
     } catch (err) {
       console.error(`[audit] ${auditId} : rétention impossible (l'audit reste réussi).`);
       logError(auditId, err, secrets);
     }
+    // Série PageSpeed hors file : l'audit suivant peut démarrer avant sa fin. La demande de réévaluation (mesures vues par les
+    // contrôles `pagespeed-*`) est posée par `runSpeedMeasures` ; ici, filet si la dépendance injectée est une autre fonction.
+    const siteId = site.id;
+    enqueueSpeedSeries({
+      auditId,
+      run: async () => {
+        await deps.runSpeedMeasures(siteId, { auditId });
+        if (deps.runSpeedMeasures !== runSpeedMeasures) await requestReevaluationIfMeasured(auditId, deps.now());
+      },
+    });
     return "SUCCESS";
   } catch (err) {
     // 7. Échec : message français sans secret, détail technique au journal
@@ -248,13 +315,7 @@ export async function runAudit(auditId: string, overrides: Partial<JobDeps> = {}
   } finally {
     // 8. Nettoyage
     if (heartbeat) clearInterval(heartbeat);
-    if (renderer) {
-      try {
-        await renderer.close();
-      } catch {
-        console.error(`[audit] ${auditId} : fermeture du navigateur impossible.`);
-      }
-    }
+    await closeRenderer();
     if (currentRun === run) currentRun = null;
   }
 }

@@ -11,6 +11,7 @@ import { isGenericAnchor } from "./checks-logic-pages-b";
 import { isCanonicalElsewhere } from "./checks-logic-pages-c";
 import { RESPONSE_TIME_BANDS } from "./checks-logic-pages-a";
 import { isIndexableHtmlPage, isNoindex, primaryLang } from "./checks-logic-helpers";
+import { yieldToEventLoop } from "./linkrank";
 import {
   EMPTY_LINK_FACTS,
   type DuplicateCounts,
@@ -31,6 +32,42 @@ function chunks<T>(items: readonly T[], size = CHUNK): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
+}
+
+/**
+ * Nombre de pages sources par fenêtre des requêtes lourdes sur AuditLink (et des gros `count` sur AuditPage). Le pilote SQLite
+ * est synchrone : une instruction bloque la boucle d'événements pendant toute sa durée, donc on la découpe en tranches de
+ * pages (~100 liens par page) et on rend la main entre deux tranches. Les tests passent une valeur minuscule en argument.
+ */
+export const LINK_WINDOW_PAGES = 2000;
+
+/** Fenêtre d'identifiants de pages (bornes incluses). */
+type IdWindow = { gte: number; lte: number };
+
+/**
+ * Découpe les identifiants de pages de l'audit en fenêtres de `size` pages consécutives (bornes incluses), lus par curseur
+ * (identifiants seuls, par lots de 5 000) en rendant la main entre deux lots. Aucune fenêtre pour un audit sans page.
+ */
+async function pageIdWindows(auditId: string, size: number): Promise<IdWindow[]> {
+  if (!Number.isInteger(size) || size < 1) throw new Error("La taille de fenêtre doit être un entier positif.");
+  const windows: IdWindow[] = [];
+  let cursor = 0;
+  let pending: number[] = [];
+  for (;;) {
+    const rows = await prisma.auditPage.findMany({ where: { auditId, id: { gt: cursor } }, orderBy: { id: "asc" }, take: 5000, select: { id: true } });
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1].id;
+    for (const r of rows) {
+      pending.push(r.id);
+      if (pending.length === size) {
+        windows.push({ gte: pending[0], lte: pending[pending.length - 1] });
+        pending = [];
+      }
+    }
+    await yieldToEventLoop();
+  }
+  if (pending.length > 0) windows.push({ gte: pending[0], lte: pending[pending.length - 1] });
+  return windows;
 }
 
 /* ---------- Lecture des pages ---------- */
@@ -75,8 +112,28 @@ function hreflangLangs(raw: string): string[] {
   }
 }
 
+/**
+ * La source « site » (suivre les liens) était-elle active ? Lue dans `settingsSnapshot.sourceSite`.
+ * Lecture tolérante : JSON illisible, audit introuvable ou champ absent/non booléen = vrai ; seul `false` explicite donne faux.
+ */
+export async function loadFollowLinks(auditId: string): Promise<boolean> {
+  const row = await prisma.siteAudit.findUnique({ where: { id: auditId }, select: { settingsSnapshot: true } });
+  if (!row) return true;
+  try {
+    const parsed: unknown = JSON.parse(row.settingsSnapshot);
+    if (parsed && typeof parsed === "object" && (parsed as Record<string, unknown>).sourceSite === false) return false;
+  } catch {
+    // JSON illisible : comportement actuel (liens suivis).
+  }
+  return true;
+}
+
 /** Environnement du site (HTTPS, sitemap, robots.txt) et agrégats des pages, calculés en SQL. */
-export async function loadSiteEnv(auditId: string, facts: AuditSiteFactsExtended | null): Promise<{ site: SiteEnv; stats: SitePageStats }> {
+export async function loadSiteEnv(
+  auditId: string,
+  facts: AuditSiteFactsExtended | null,
+  windowSize = LINK_WINDOW_PAGES,
+): Promise<{ site: SiteEnv; stats: SitePageStats }> {
   // HTTPS : l'accueil (profondeur 0, sinon la moins profonde), à défaut la majorité des pages.
   const home = await prisma.auditPage.findFirst({
     where: { auditId, depth: { not: null } },
@@ -98,15 +155,27 @@ export async function loadSiteEnv(auditId: string, facts: AuditSiteFactsExtended
     isHttps,
     hasSitemap: !!facts && facts.sitemaps.some((s) => s.found),
     hasRobotsTxt: !!facts && facts.robotsTxt.present,
-    linksTruncated: await loadLinksTruncated(auditId),
+    linksTruncated: await loadLinksTruncated(auditId, windowSize),
+    followLinks: await loadFollowLinks(auditId),
   };
 
-  const [pagesCrawled, pagesWithHreflang, pagesWithOrganizationSchema, langGroups] = await Promise.all([
-    prisma.auditPage.count({ where: { auditId, blockedByRobots: false } }),
-    prisma.auditPage.count({ where: { auditId, hreflang: { not: "[]" } } }),
-    prisma.auditPage.count({ where: { auditId, OR: [{ schemaTypes: { contains: '"Organization"' } }, { schemaTypes: { contains: '"WebSite"' } }] } }),
-    prisma.auditPage.groupBy({ by: ["lang"], where: { auditId, lang: { not: null } } }),
-  ]);
+  // Gros décomptes sur AuditPage : par fenêtres d'identifiants, main rendue entre deux tranches.
+  const windows = await pageIdWindows(auditId, windowSize);
+  const countWindowed = async (where: Prisma.AuditPageWhereInput): Promise<number> => {
+    let n = 0;
+    for (const w of windows) {
+      n += await prisma.auditPage.count({ where: { auditId, id: { gte: w.gte, lte: w.lte }, ...where } });
+      await yieldToEventLoop();
+    }
+    return n;
+  };
+  const pagesCrawled = await countWindowed({ blockedByRobots: false });
+  const pagesWithHreflang = await countWindowed({ hreflang: { not: "[]" } });
+  const pagesWithOrganizationSchema = await countWindowed({
+    OR: [{ schemaTypes: { contains: '"Organization"' } }, { schemaTypes: { contains: '"WebSite"' } }],
+  });
+  const langGroups = await prisma.auditPage.groupBy({ by: ["lang"], where: { auditId, lang: { not: null } } });
+  await yieldToEventLoop();
 
   const langs = new Set<string>();
   for (const g of langGroups) {
@@ -125,6 +194,7 @@ export async function loadSiteEnv(auditId: string, facts: AuditSiteFactsExtended
     if (rows.length === 0) break;
     cursor = rows[rows.length - 1].id;
     for (const r of rows) for (const l of hreflangLangs(r.hreflang)) langs.add(l);
+    await yieldToEventLoop();
   }
 
   return { site, stats: { pagesCrawled, distinctLangs: Array.from(langs).sort(), pagesWithHreflang, pagesWithOrganizationSchema } };
@@ -263,36 +333,86 @@ async function loadNoindexPageIds(auditId: string): Promise<number[]> {
   return ids;
 }
 
-export async function loadLinkFacts(auditId: string): Promise<Map<number, PageLinkFacts>> {
+/** Nombre de lignes AuditLink lues par lot (une seule passe par curseur sur l'identifiant, puis calcul en mémoire). */
+export const LINK_BATCH_ROWS = 50_000;
+
+/** Identifiants des pages de l'audit dont la récupération a échoué (fetchError renseigné) : une cible en échec rend le lien cassé. */
+async function loadFailedFetchPageIds(auditId: string): Promise<Set<number>> {
+  const ids = new Set<number>();
+  let cursor = 0;
+  for (;;) {
+    const rows = await prisma.auditPage.findMany({
+      where: { auditId, id: { gt: cursor }, fetchError: { not: null } },
+      orderBy: { id: "asc" },
+      take: 5000,
+      select: { id: true },
+    });
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1].id;
+    for (const r of rows) ids.add(r.id);
+  }
+  return ids;
+}
+
+/**
+ * Faits sur les liens par page source, en UNE passe sur AuditLink : les lignes sont lues par lots de `batchRows` (curseur sur
+ * l'identifiant, colonnes utiles seulement), les neuf compteurs sont calculés en mémoire (ensembles de pages noindex et en
+ * échec chargés d'avance, ancres génériques reconnues par isGenericAnchor avec un cache par valeur distincte) et la main est
+ * rendue à la boucle d'événements entre deux lots. Les huit groupBy fenêtrés précédents coûtaient dix fois plus cher au total.
+ */
+export async function loadLinkFacts(auditId: string, batchRows = LINK_BATCH_ROWS): Promise<Map<number, PageLinkFacts>> {
+  if (!Number.isInteger(batchRows) || batchRows < 1) throw new Error("La taille de fenêtre (lot de lignes) doit être un entier positif.");
   const out = new Map<number, PageLinkFacts>();
-  const add = (pageId: number, key: LinkFactKey, n: number): void => {
-    if (n <= 0) return;
-    let facts = out.get(pageId);
-    if (!facts) {
-      facts = { ...EMPTY_LINK_FACTS };
-      out.set(pageId, facts);
+  const noindex = new Set(await loadNoindexPageIds(auditId));
+  const failed = await loadFailedFetchPageIds(auditId);
+  const genericCache = new Map<string, boolean>();
+  const isGeneric = (a: string): boolean => {
+    let v = genericCache.get(a);
+    if (v === undefined) {
+      v = isGenericAnchor(a);
+      genericCache.set(a, v);
     }
-    facts[key] += n;
+    return v;
   };
-  const count = async (key: LinkFactKey, where: Prisma.AuditLinkWhereInput): Promise<void> => {
-    const groups = await prisma.auditLink.groupBy({ by: ["fromPageId"], where: { auditId, ...where }, _count: { _all: true } });
-    for (const g of groups) add(g.fromPageId, key, g._count._all);
-  };
-
-  await count("internalToRedirect", { isInternal: true, toStatus: { gte: 300, lt: 400 } });
-  await count("internalBroken", { isInternal: true, OR: [{ toStatus: { gte: 400 } }, { toPage: { is: { fetchError: { not: null } } } }] });
-  // toStatus nul = inconnu : jamais cassé (la comparaison SQL exclut déjà les valeurs nulles).
-  await count("externalBroken", { isInternal: false, toStatus: { gte: 400 } });
-  await count("internalToHttp", { isInternal: true, toUrl: { startsWith: "http://" } });
-  await count("internalNofollow", { isInternal: true, nofollow: true });
-  await count("anchorEmpty", { isInternal: true, OR: [{ anchor: null }, { anchor: "" }] });
-  for (const part of chunks(await loadNoindexPageIds(auditId))) await count("internalToNoindex", { isInternal: true, toPageId: { in: part } });
-
-  // Ancres génériques : d'abord les valeurs brutes distinctes, on retient celles que isGenericAnchor reconnaît, puis un groupBy par paquets.
-  const distinct = await prisma.auditLink.groupBy({ by: ["anchor"], where: { auditId, isInternal: true, anchor: { not: null } } });
-  const generic = distinct.map((d) => d.anchor).filter((a): a is string => a !== null && isGenericAnchor(a));
-  for (const part of chunks(generic)) await count("anchorGeneric", { isInternal: true, anchor: { in: part } });
-
+  let cursor = 0;
+  for (;;) {
+    const rows = await prisma.auditLink.findMany({
+      where: { auditId, id: { gt: cursor } },
+      orderBy: { id: "asc" },
+      take: batchRows,
+      select: { id: true, fromPageId: true, toPageId: true, isInternal: true, nofollow: true, anchor: true, toUrl: true, toStatus: true },
+    });
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1].id;
+    for (const r of rows) {
+      let facts: PageLinkFacts | undefined;
+      const bump = (key: LinkFactKey): void => {
+        if (!facts) {
+          facts = out.get(r.fromPageId);
+          if (!facts) {
+            facts = { ...EMPTY_LINK_FACTS };
+            out.set(r.fromPageId, facts);
+          }
+        }
+        facts[key] += 1;
+      };
+      const status = r.toStatus;
+      if (!r.isInternal) {
+        // toStatus nul = inconnu : jamais cassé.
+        if (status !== null && status >= 400) bump("externalBroken");
+        continue;
+      }
+      if (status !== null && status >= 300 && status < 400) bump("internalToRedirect");
+      if ((status !== null && status >= 400) || (r.toPageId !== null && failed.has(r.toPageId))) bump("internalBroken");
+      if (r.toUrl.slice(0, 7).toLowerCase() === "http://") bump("internalToHttp");
+      if (r.nofollow) bump("internalNofollow");
+      if (r.anchor === null || r.anchor === "") bump("anchorEmpty");
+      else if (isGeneric(r.anchor)) bump("anchorGeneric");
+      if (r.toPageId !== null && noindex.has(r.toPageId)) bump("internalToNoindex");
+    }
+    await yieldToEventLoop();
+    if (rows.length < batchRows) break;
+  }
   return out;
 }
 
@@ -443,19 +563,32 @@ export async function loadSchemaTypeDistribution(auditId: string): Promise<{ typ
  * Vrai si le robot a plafonné les liens : au moins une page a `internalLinksOut` supérieur au nombre de ses liens internes
  * enregistrés (AuditLink). Comptes par groupBy, pages lues par lots, arrêt dès la première page en défaut.
  */
-export async function loadLinksTruncated(auditId: string): Promise<boolean> {
-  const groups = await prisma.auditLink.groupBy({ by: ["fromPageId"], where: { auditId, isInternal: true }, _count: { _all: true } });
-  const stored = new Map<number, number>(groups.map((g) => [g.fromPageId, g._count._all]));
-  let cursor = 0;
-  for (;;) {
-    const rows = await prisma.auditPage.findMany({
-      where: { auditId, id: { gt: cursor }, internalLinksOut: { gt: 0 } },
-      orderBy: { id: "asc" },
-      take: 1000,
-      select: { id: true, internalLinksOut: true },
+export async function loadLinksTruncated(auditId: string, windowSize = LINK_WINDOW_PAGES): Promise<boolean> {
+  // Aucun lien interne enregistré (liens supprimés par la rétention après 3 audits, ou audit sans lien) : rien à comparer, pas de plafonnement déduit.
+  const anyLink = await prisma.auditLink.findFirst({ where: { auditId, isInternal: true }, select: { id: true } });
+  if (!anyLink) return false;
+  // Par fenêtres de pages sources : comptes par groupBy de la fenêtre, puis pages de la fenêtre qui annoncent plus de liens.
+  for (const w of await pageIdWindows(auditId, windowSize)) {
+    const groups = await prisma.auditLink.groupBy({
+      by: ["fromPageId"],
+      where: { auditId, isInternal: true, fromPageId: { gte: w.gte, lte: w.lte } },
+      _count: { _all: true },
     });
-    if (rows.length === 0) return false;
-    cursor = rows[rows.length - 1].id;
-    for (const r of rows) if (r.internalLinksOut > (stored.get(r.id) ?? 0)) return true;
+    const stored = new Map<number, number>(groups.map((g) => [g.fromPageId, g._count._all]));
+    await yieldToEventLoop();
+    let cursor = w.gte - 1;
+    for (;;) {
+      const rows = await prisma.auditPage.findMany({
+        where: { auditId, id: { gt: cursor, lte: w.lte }, internalLinksOut: { gt: 0 } },
+        orderBy: { id: "asc" },
+        take: 1000,
+        select: { id: true, internalLinksOut: true },
+      });
+      if (rows.length === 0) break;
+      cursor = rows[rows.length - 1].id;
+      for (const r of rows) if (r.internalLinksOut > (stored.get(r.id) ?? 0)) return true;
+    }
+    await yieldToEventLoop();
   }
+  return false;
 }

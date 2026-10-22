@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { isIndexableHtmlPage } from "./checks-logic-helpers";
 import { openTestDb, resetAuditTables, seedAudit, seedLinks, seedPages, seedSite, seedSiteFacts, type TestDb } from "./checks-logic-dbkit";
@@ -101,6 +102,17 @@ describe("loadSiteEnv", () => {
       { url: "http://exemple.com/e", depth: null },
     ]);
     expect((await data.loadSiteEnv(auditId, null)).site.isHttps).toBe(false);
+  });
+
+  it.each([
+    ['{"sourceSite":false}', false],
+    ['{"sourceSite":true}', true],
+    ["{}", true],
+    ["pas du json", true],
+    ['{"sourceSite":"non"}', true],
+  ])("followLinks : settingsSnapshot %s -> %s", async (snapshot, expected) => {
+    const a = await seedAudit(t, siteId, { settingsSnapshot: snapshot });
+    expect((await data.loadSiteEnv(a.id, null)).site.followLinks).toBe(expected);
   });
 
   it("sitemap et robots.txt viennent des faits", async () => {
@@ -578,9 +590,157 @@ describe("loadLinksTruncated", () => {
 
   it("vrai pour une page qui déclare des liens internes sans en avoir d'enregistré ; isole les audits", async () => {
     const other = await seedAudit(t, siteId);
-    await seedPages(t, other.id, [{ url: from, internalLinksOut: 5 }]);
+    const otherIds = await seedPages(t, other.id, [{ url: from, internalLinksOut: 5 }, { url: `${H}/ok`, internalLinksOut: 1 }]);
+    await seedLinks(t, other.id, otherIds, [{ fromUrl: `${H}/ok`, toUrl: `${H}/a` }]);
     await seedPages(t, auditId, [{ url: from, internalLinksOut: 0 }]);
     expect(await data.loadLinksTruncated(auditId)).toBe(false);
     expect(await data.loadLinksTruncated(other.id)).toBe(true);
   });
+
+  it("faux quand aucun lien interne n'est enregistré (liens supprimés par la rétention) : rien à comparer", async () => {
+    await seedPages(t, auditId, [{ url: from, internalLinksOut: 5 }]);
+    expect(await data.loadLinksTruncated(auditId)).toBe(false);
+  });
+});
+
+describe("chargeurs de liens : équivalence fenêtré / une seule fenêtre", () => {
+  it("loadLinkFacts, loadLinksTruncated et loadSiteEnv donnent les mêmes résultats avec une fenêtre minuscule", async () => {
+    const pages: Partial<PageRow>[] = Array.from({ length: 23 }, (_, i) => ({ url: `${H}/e${i}`, internalLinksOut: 4 }));
+    pages[3] = { url: `${H}/e3`, indexable: false, robotsMeta: "noindex", hreflang: [{ lang: "fr", url: `${H}/e3` }], lang: "fr" };
+    pages[5] = { url: `${H}/e5`, indexable: false, xRobotsTag: "none", lang: "en-GB" };
+    pages[8] = { url: `${H}/e8`, statusCode: null, fetchError: "timeout" };
+    pages[11] = { url: `${H}/e11`, internalLinksOut: 9 };
+    const ids = await seedPages(t, auditId, pages);
+    const generic = ["cliquez ici", "en savoir plus", "ici"];
+    const links: Parameters<typeof seedLinks>[3] = [];
+    for (let i = 0; i < 23; i++) {
+      const fromUrl = `${H}/e${i}`;
+      const tgt = (k: number) => `${H}/e${(i * 7 + k * 5 + 1) % 23}`;
+      links.push(
+        { fromUrl, toUrl: `${tgt(0)}?a=${i}`, toPageUrl: tgt(0), toStatus: i % 3 === 0 ? 301 : 200, anchor: generic[i % 3] },
+        { fromUrl, toUrl: `${tgt(1)}?b=${i}`, toPageUrl: tgt(1), toStatus: i % 4 === 0 ? 404 : 200, anchor: i % 2 ? "" : null, nofollow: i % 5 === 0 },
+        { fromUrl, toUrl: `${tgt(2)}?c=${i}`, toPageUrl: tgt(2), toStatus: 200, anchor: "Présentation" },
+        { fromUrl, toUrl: `http://exemple.com/vieux${i}`, toStatus: 200, anchor: "vieux" },
+        { fromUrl, toUrl: `https://ailleurs.com/${i}`, isInternal: false, toStatus: i % 2 ? 500 : null },
+      );
+    }
+    await seedLinks(t, auditId, ids, links);
+    await seedSiteFacts(t, auditId, makeFacts());
+
+    const [oneWindow, tiny, tinyOdd] = [await data.loadLinkFacts(auditId, 100_000), await data.loadLinkFacts(auditId, 2), await data.loadLinkFacts(auditId, 7)];
+    expect(oneWindow.size).toBeGreaterThan(10);
+    const sum = (m: Map<number, unknown>) => JSON.stringify([...m].sort((a, b) => a[0] - b[0]));
+    expect(sum(tiny)).toBe(sum(oneWindow));
+    expect(sum(tinyOdd)).toBe(sum(oneWindow));
+    const totals = [...oneWindow.values()].reduce((acc, f) => ({ ...acc, internalBroken: acc.internalBroken + f.internalBroken, internalToNoindex: acc.internalToNoindex + f.internalToNoindex, anchorGeneric: acc.anchorGeneric + f.anchorGeneric }), { internalBroken: 0, internalToNoindex: 0, anchorGeneric: 0 });
+    expect(totals.internalBroken).toBeGreaterThan(0);
+    expect(totals.internalToNoindex).toBeGreaterThan(0);
+    expect(totals.anchorGeneric).toBeGreaterThan(0);
+
+    expect(await data.loadLinksTruncated(auditId, 2)).toBe(await data.loadLinksTruncated(auditId, 100_000));
+    expect(await data.loadLinksTruncated(auditId, 2)).toBe(true);
+    const env1 = await data.loadSiteEnv(auditId, null, 100_000);
+    const envN = await data.loadSiteEnv(auditId, null, 3);
+    expect(envN).toEqual(env1);
+    expect(env1.stats.pagesCrawled).toBe(23);
+    expect(env1.stats.distinctLangs).toEqual(["en", "fr"]);
+  });
+
+  it("refuse une taille de fenêtre invalide", async () => {
+    await expect(data.loadLinkFacts(auditId, 0)).rejects.toThrow("fenêtre");
+  });
+});
+
+/* ---------- Banc : blocages de la boucle d'événements des chargeurs de liens (SEO_PERF=1) ---------- */
+
+const PERF = process.env.SEO_PERF === "1";
+const PERF_PAGES = Number(process.env.SEO_PERF_PAGES ?? 5_000);
+const PERF_LINKS_PER_PAGE = Number(process.env.SEO_PERF_LINKS_PER_PAGE ?? 100);
+
+/** Affiche une ligne et l'ajoute à SEO_PERF_OUT si défini (la console de vitest peut taire console.info). */
+function perfInfo(line: string): void {
+  console.info(line);
+  if (process.env.SEO_PERF_OUT) appendFileSync(process.env.SEO_PERF_OUT, `${line}\n`);
+}
+
+type LinkRow = { auditId: string; fromPageId: number; toUrl: string; toPageId: number | null; isInternal: boolean; nofollow: boolean; anchor: string | null; toStatus: number | null };
+
+/** Exécute `fn` en mesurant, par un minuteur de 5 ms, le plus long blocage continu de la boucle d'événements. */
+async function measureBlocking<T>(fn: () => Promise<T>): Promise<{ value: T; maxBlockMs: number; totalMs: number }> {
+  let last = performance.now();
+  let maxBlock = 0;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    maxBlock = Math.max(maxBlock, now - last);
+    last = now;
+  }, 5);
+  const start = performance.now();
+  last = start;
+  try {
+    const value = await fn();
+    const end = performance.now();
+    maxBlock = Math.max(maxBlock, end - last);
+    return { value, maxBlockMs: maxBlock, totalMs: end - start };
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+describe("banc de volume des chargeurs de liens", () => {
+  it.skipIf(!PERF)(
+    "loadLinkFacts, loadLinksTruncated et loadSiteEnv : plus long blocage de la boucle d'événements",
+    async () => {
+      const p = t.db.prisma;
+      const generic = ["cliquez ici", "en savoir plus", "lire la suite"];
+      const pageRows = Array.from({ length: PERF_PAGES }, (_, i) => {
+        const url = `${H}/b${i}`;
+        const over: Partial<PageRow> = { url, canonical: url, contentHash: `h${i}`, depth: i === 0 ? 0 : 1 + (i % 5), internalLinksOut: Math.round(PERF_LINKS_PER_PAGE * 0.7) };
+        if (i % 50 === 7) Object.assign(over, { indexable: false, robotsMeta: "noindex" });
+        if (i % 100 === 9) Object.assign(over, { statusCode: null, fetchError: "timeout" });
+        return over;
+      });
+      const ids = await seedPages(t, auditId, pageRows);
+      const idList = pageRows.map((r) => ids.get(r.url!)!);
+      let batch: LinkRow[] = [];
+      let total = 0;
+      const flush = async () => {
+        if (batch.length > 0) {
+          await p.auditLink.createMany({ data: batch });
+          total += batch.length;
+        }
+        batch = [];
+      };
+      for (let i = 0; i < PERF_PAGES; i++) {
+        for (let k = 0; k < PERF_LINKS_PER_PAGE; k++) {
+          const internal = k % 10 < 7;
+          const target = (i * 31 + k * 17 + 1) % PERF_PAGES;
+          batch.push({
+            auditId,
+            fromPageId: idList[i],
+            toUrl: internal ? `${H}/b${target}?l=${i}-${k}` : `https://externe${k % 40}.com/p/${i}-${k}`,
+            toPageId: internal && k % 10 < 6 ? idList[target] : null,
+            isInternal: internal,
+            nofollow: k % 20 === 3,
+            anchor: k % 20 === 5 ? "" : k % 20 === 7 ? generic[k % 3] : `ancre ${k}`,
+            toStatus: internal ? (k % 50 === 9 ? 404 : k % 40 === 11 ? 301 : 200) : k % 3 === 0 ? null : k % 60 === 1 ? 500 : 200,
+          });
+          if (batch.length === 5000) await flush();
+        }
+      }
+      await flush();
+      await seedSiteFacts(t, auditId, makeFacts());
+      perfInfo(`banc chargeurs : ${PERF_PAGES} pages, ${total} liens`);
+
+      const facts = await measureBlocking(() => data.loadLinkFacts(auditId));
+      perfInfo(`loadLinkFacts : bloc max ${Math.round(facts.maxBlockMs)} ms, total ${Math.round(facts.totalMs)} ms, ${facts.value.size} pages`);
+      const trunc = await measureBlocking(() => data.loadLinksTruncated(auditId));
+      perfInfo(`loadLinksTruncated : bloc max ${Math.round(trunc.maxBlockMs)} ms, total ${Math.round(trunc.totalMs)} ms, résultat ${trunc.value}`);
+      const env = await measureBlocking(() => data.loadSiteEnv(auditId, null));
+      perfInfo(`loadSiteEnv : bloc max ${Math.round(env.maxBlockMs)} ms, total ${Math.round(env.totalMs)} ms`);
+      const dup = await measureBlocking(() => data.loadDuplicateIndex(auditId));
+      perfInfo(`loadDuplicateIndex : bloc max ${Math.round(dup.maxBlockMs)} ms, total ${Math.round(dup.totalMs)} ms`);
+      expect(facts.value.size).toBeGreaterThan(0);
+    },
+    600_000,
+  );
 });

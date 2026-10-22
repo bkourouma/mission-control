@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, resetAuditTables, seedAudit, seedLinks, seedPages, seedSite, seedSiteFacts, type TestDb } from "./checks-logic-dbkit";
 import { makeFacts } from "./checks-logic-testkit";
@@ -11,6 +12,8 @@ let siteId: string;
 let auditId: string;
 
 const H = "https://exemple.com";
+/** Seuil du plus long bloc continu de la boucle d'événements (ms) : large pour ne pas être fragile sur une machine chargée. */
+const MAX_BLOCK_MS = 1000;
 
 beforeAll(async () => {
   t = await openTestDb("mc-checks-run-");
@@ -268,6 +271,187 @@ describe("finalizeAudit : audit qui n'est plus RUNNING", () => {
     expect(a.finishedAt).toBeNull();
     expect(a.healthScore).toBeNull();
   });
+});
+
+describe("invariant : finalize et reevaluate jugent les mêmes nombres", () => {
+  const N = 40;
+  /**
+   * Graphe de 40 pages indexables HTML : l'accueil lie tout le monde ; la page i (i >= 1) lie la page i+1 et quelques pages
+   * "populaires" (multiples de 1 + i % 5). Les popularités sont étagées : des LinkRank tombent des deux côtés du seuil de 10.
+   * `truncated` : la page 3 déclare plus de liens internes que ceux enregistrés (plafonnement du robot).
+   */
+  async function seedGraph(truncated: boolean) {
+    const urls = Array.from({ length: N }, (_, i) => (i === 0 ? `${H}/` : `${H}/p${i}`));
+    const targetsOf = (i: number): number[] => {
+      if (i === 0) return urls.map((_, j) => j).filter((j) => j !== 0);
+      const set = new Set<number>([(i % (N - 1)) + 1, 0]);
+      for (let k = 1; k <= 1 + (i % 4); k++) set.add(1 + ((i * k * 7) % 12));
+      set.delete(i);
+      return [...set];
+    };
+    const ids = await seedPages(
+      t,
+      auditId,
+      urls.map((url, i) => ({
+        url,
+        depth: i === 0 ? 0 : 1 + (i % 3),
+        title: `Titre unique et suffisamment long de la page ${i}`,
+        titleLength: 52,
+        h1: `Titre principal ${i}`,
+        metaDescription: `Description unique et assez longue de la page numéro ${i} pour les résultats de recherche.`,
+        metaDescriptionLength: 90,
+        linkRank: null,
+        internalLinksOut: targetsOf(i).length + (truncated && i === 3 ? 25 : 0),
+        ...(i === 0 ? { schemaTypes: ["Organization"] } : {}),
+        ...(i % 9 === 4 ? { title: null, titleLength: 0 } : {}),
+        ...(i % 11 === 5 ? { statusCode: 404, indexable: false } : {}),
+      })),
+    );
+    await seedLinks(t, auditId, ids, urls.flatMap((from, i) => targetsOf(i).map((j) => ({ fromUrl: from, toUrl: urls[j], toPageUrl: urls[j] }))));
+    await seedSiteFacts(t, auditId, makeFacts());
+    return ids;
+  }
+
+  /** Photographie comparable : problèmes (triés), compteurs, score. */
+  const snapshot = async () => {
+    const rows = (await issues()).map(({ checkId, pageId, severity, detail }) => ({ checkId, pageId, severity, detail }));
+    rows.sort((a, b) => (a.checkId + (a.pageId ?? 0)).localeCompare(b.checkId + (b.pageId ?? 0)) || (a.detail ?? "").localeCompare(b.detail ?? ""));
+    const a = await getAudit();
+    return { rows, counts: [a.errorCount, a.warningCount, a.noticeCount], score: a.healthScore };
+  };
+
+  it("linksTruncated faux : même ensemble de problèmes, mêmes compteurs et score ; linkrank-very-low se déclenche réellement", async () => {
+    await seedGraph(false);
+    await run.finalizeAudit(auditId);
+    const afterFinalize = await snapshot();
+    const ranks = (await prisma().auditPage.findMany({ where: { auditId, indexable: true, statusCode: 200 } })).map((p) => p.linkRank as number);
+    // Le jeu prouve quelque chose : des pages sous le seuil, d'autres au-dessus, et des problèmes écrits.
+    const low = afterFinalize.rows.filter((r) => r.checkId === "linkrank-very-low");
+    expect(low.length).toBeGreaterThan(0);
+    expect(ranks.some((r) => r >= 10 && r < 25)).toBe(true);
+    expect(ranks.filter((r) => r < 10)).toHaveLength(low.length);
+    expect(low.length).toBeLessThan(ranks.length);
+
+    await run.reevaluateAudit(auditId);
+    expect(await snapshot()).toEqual(afterFinalize);
+  });
+
+  it("linksTruncated vrai : même ensemble de problèmes (linkrank-very-low muet dans les deux cas)", async () => {
+    await seedGraph(true);
+    await run.finalizeAudit(auditId);
+    const afterFinalize = await snapshot();
+    expect(afterFinalize.rows.some((r) => r.checkId === "linkrank-very-low")).toBe(false);
+    expect(afterFinalize.rows.length).toBeGreaterThan(0);
+    await run.reevaluateAudit(auditId);
+    expect(await snapshot()).toEqual(afterFinalize);
+  });
+
+  it("finalize, changement d'un contrôle sans rapport, reevaluate, retour au niveau par défaut, reevaluate : l'ensemble initial est restitué", async () => {
+    await seedGraph(false);
+    await run.finalizeAudit(auditId);
+    const initial = await snapshot();
+
+    await prisma().siteCheckOverride.create({ data: { siteId, checkId: "title-missing", enabled: true, severity: "NOTICE" } });
+    await run.reevaluateAudit(auditId);
+    const changed = await snapshot();
+    expect(changed).not.toEqual(initial);
+    expect(changed.rows.filter((r) => r.checkId === "linkrank-very-low")).toEqual(initial.rows.filter((r) => r.checkId === "linkrank-very-low"));
+
+    await prisma().siteCheckOverride.deleteMany({ where: { siteId, checkId: "title-missing" } });
+    await run.reevaluateAudit(auditId);
+    expect(await snapshot()).toEqual(initial);
+  });
+
+  it("le LinkRank enregistré est celui qui a servi à juger (aller-retour par la colonne sans perte)", async () => {
+    await seedGraph(false);
+    await run.finalizeAudit(auditId);
+    const stored = (await prisma().auditPage.findMany({ where: { auditId }, orderBy: { id: "asc" } })).map((p) => p.linkRank);
+    const { computeLinkRankValues } = await import("./linkrank");
+    const fresh = await computeLinkRankValues(auditId);
+    expect(stored).toEqual(Array.from(fresh.scores));
+  });
+});
+
+describe("finalizeAudit : état relu avant la transaction", () => {
+  /** Exécute `action` une fois, au moment où le calcul atteint l'étape « totaux » (comptage des pages), c'est-à-dire PENDANT le calcul. */
+  function duringComputation(action: () => Promise<unknown>) {
+    const delegate = prisma().auditPage as unknown as { count: (...a: unknown[]) => Promise<number> };
+    const orig = delegate.count.bind(delegate);
+    return vi.spyOn(delegate, "count").mockImplementationOnce(async (...a: unknown[]) => {
+      await action();
+      return orig(...a);
+    });
+  }
+
+  it("audit annulé PENDANT le calcul : rien n'est écrit, anciens problèmes et statut CANCELED conservés, sans exception", async () => {
+    await seedHealthy([{}, { statusCode: 404, indexable: false }]);
+    await run.reevaluateAudit(auditId);
+    const oldIssues = await plain();
+    expect(oldIssues.length).toBeGreaterThan(0);
+    const ranksBefore = (await prisma().auditPage.findMany({ where: { auditId }, orderBy: { id: "asc" } })).map((p) => p.linkRank);
+    await prisma().siteCheckOverride.create({ data: { siteId, checkId: "page-http-4xx", enabled: false } });
+    duringComputation(() => prisma().siteAudit.update({ where: { id: auditId }, data: { status: "CANCELED" } }));
+
+    await expect(run.finalizeAudit(auditId)).resolves.toBeUndefined();
+
+    const a = await getAudit();
+    expect(a.status).toBe("CANCELED");
+    expect(a.finishedAt).toBeNull();
+    expect(await plain()).toEqual(oldIssues);
+    expect((await prisma().auditPage.findMany({ where: { auditId }, orderBy: { id: "asc" } })).map((p) => p.linkRank)).toEqual(ranksBefore);
+  });
+
+  it("audit purgé PENDANT une réévaluation : même refus qu'au début, anciens problèmes intacts", async () => {
+    await seedHealthy([{}, { statusCode: 404, indexable: false }]);
+    await run.reevaluateAudit(auditId);
+    const oldIssues = await plain();
+    await prisma().siteCheckOverride.create({ data: { siteId, checkId: "page-http-4xx", enabled: false } });
+    duringComputation(() => prisma().siteAudit.update({ where: { id: auditId }, data: { detailsPurgedAt: new Date() } }));
+
+    await expect(run.reevaluateAudit(auditId)).rejects.toThrow("n'est plus conservé");
+
+    expect(await plain()).toEqual(oldIssues);
+  });
+
+  it("audit purgé avant la réévaluation : refus immédiat avec le même message", async () => {
+    await seedHealthy();
+    await prisma().siteAudit.update({ where: { id: auditId }, data: { detailsPurgedAt: new Date() } });
+    await expect(run.reevaluateAudit(auditId)).rejects.toThrow("Le détail de cet audit n'est plus conservé : il ne peut pas être réévalué.");
+  });
+});
+
+describe("finalizeAudit : la boucle d'événements n'est pas bloquée", () => {
+  it("3 000 pages : le plus long bloc continu entre deux tours reste court", async () => {
+    const H2 = "https://moyen.com";
+    const base = Array.from({ length: 3000 }, (_, i) => ({ url: i === 0 ? `${H2}/` : `${H2}/p${i}`, depth: i === 0 ? 0 : 1 + (i % 4), title: `Titre unique de la page ${i}`, titleLength: 30, h1: `H1 ${i}`, contentHash: `h${i}` }));
+    const { encodeAuditPage } = await import("./checks-logic-codec");
+    const { makePage } = await import("./checks-logic-testkit");
+    for (let i = 0; i < base.length; i += 500) {
+      await prisma().auditPage.createMany({ data: base.slice(i, i + 500).map((p) => encodeAuditPage(auditId, makePage(p))) });
+    }
+    await seedSiteFacts(t, auditId, makeFacts());
+
+    let last = performance.now();
+    let maxGap = 0;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      maxGap = Math.max(maxGap, now - last);
+      last = now;
+    }, 5);
+    try {
+      await run.finalizeAudit(auditId);
+    } finally {
+      clearInterval(timer);
+    }
+    const retained = Math.round(maxGap);
+    // Chiffre documenté : voir le banc de volume (checks-run.perf.test.ts) pour 10 000 pages.
+    const line = `plus long bloc de la boucle d'événements pendant finalizeAudit (3 000 pages) : ${retained} ms`;
+    console.info(line);
+    if (process.env.SEO_PERF_OUT) appendFileSync(process.env.SEO_PERF_OUT, `${line}
+`);
+    expect((await getAudit()).status).toBe("SUCCESS");
+    expect(maxGap).toBeLessThan(MAX_BLOCK_MS);
+  }, 120_000);
 });
 
 describe("écriture atomique", () => {

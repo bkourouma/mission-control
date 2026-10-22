@@ -9,10 +9,22 @@ import { prisma } from "@/lib/db";
  * (même esprit que purge.ts). Les liens et les problèmes partent AVANT les pages : supprimer d'abord les pages déclencherait une
  * cascade par page (voir « Index des clés étrangères » dans docs/ARCHITECTURE.md). `detailsPurgedAt` n'est posé qu'à la fin de la
  * purge de l'audit : une purge interrompue est reprise au passage suivant.
+ *
+ * Règle sur les liens (AuditLink, de loin la table la plus lourde : jusqu'à 1 000 liens internes par page) : seuls les
+ * `KEEP_LINK_AUDITS` (3) derniers audits réussis du site les conservent. Les audits réussis suivants, jusqu'au 10e, gardent leurs
+ * pages, problèmes, compteurs et score, mais perdent leurs liens ; `detailsPurgedAt` reste réservé à la purge complète (audits
+ * au-delà de `keep`). Pourquoi c'est sûr : les liens ne sont relus que par le calcul d'un audit (LinkRank à la fin, faits de
+ * liens de `reevaluateAudit`), et la réévaluation ne vise que le dernier audit réussi non purgé (requestReevaluation). Seul cas
+ * limite : une demande posée sur un audit qu'un nouvel audit rend 4e avant que le worker ne la traite (le minuteur prend tout
+ * audit dont `reevaluateRequestedAt` est non nul). Protection : on ne supprime PAS les liens d'un audit dont la demande de
+ * réévaluation est en attente ; ils partent au passage suivant, une fois la demande traitée. Idempotence sans marqueur : supprimer
+ * un ensemble vide est quasi gratuit (index sur auditId). Les audits échoués ou annulés ne comptent pas dans le classement.
  */
 
 /** Nombre d'audits réussis dont le détail est conservé, par site. */
 export const KEEP_AUDITS = 10;
+/** Nombre d'audits réussis dont les liens (AuditLink) sont conservés, par site (jamais plus que `keep`). */
+export const KEEP_LINK_AUDITS = 3;
 /** Âge (jours) au-delà duquel le détail d'un audit échoué ou annulé est supprimé. */
 export const FAILED_RETENTION_DAYS = 7;
 /** Lignes supprimées par lot (défaut). */
@@ -22,6 +34,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface RetentionOptions {
   keep?: number;
+  keepLinks?: number;
   batchSize?: number;
   now?: Date;
 }
@@ -54,6 +67,7 @@ async function deleteInBatches(table: "AuditLink" | "AuditIssue" | "AuditPage", 
 
 export async function applyRetention(siteId: string, opts: RetentionOptions = {}): Promise<RetentionResult> {
   const keep = Math.max(0, Math.floor(opts.keep ?? KEEP_AUDITS));
+  const keepLinks = Math.min(keep, Math.max(0, Math.floor(opts.keepLinks ?? KEEP_LINK_AUDITS)));
   const batchSize = Math.max(1, Math.floor(opts.batchSize ?? RETENTION_BATCH_SIZE));
   const now = opts.now ?? new Date();
   const limit = now.getTime() - FAILED_RETENTION_DAYS * DAY_MS;
@@ -61,10 +75,12 @@ export async function applyRetention(siteId: string, opts: RetentionOptions = {}
   // Audits réussis, du plus récent au plus ancien (début, à défaut mise en file). Les déjà purgés comptent dans le classement.
   const successes = await prisma.siteAudit.findMany({
     where: { siteId, status: "SUCCESS" },
-    select: { id: true, startedAt: true, queuedAt: true, detailsPurgedAt: true },
+    select: { id: true, startedAt: true, queuedAt: true, detailsPurgedAt: true, reevaluateRequestedAt: true },
   });
   successes.sort((a, b) => (b.startedAt ?? b.queuedAt).getTime() - (a.startedAt ?? a.queuedAt).getTime());
   const oldSuccess = successes.slice(keep).filter((a) => a.detailsPurgedAt === null);
+  // Audits conservés mais sans liens : rang keepLinks..keep-1, non purgés, sans demande de réévaluation en attente.
+  const linkless = successes.slice(keepLinks, keep).filter((a) => a.detailsPurgedAt === null && a.reevaluateRequestedAt === null);
 
   // Audits échoués ou annulés trop vieux (date de fin, à défaut de début, à défaut de mise en file).
   const failures = await prisma.siteAudit.findMany({
@@ -74,6 +90,12 @@ export async function applyRetention(siteId: string, opts: RetentionOptions = {}
   const oldFailures = failures.filter((a) => (a.finishedAt ?? a.startedAt ?? a.queuedAt).getTime() < limit);
 
   const result: RetentionResult = { purgedAudits: 0, deleted: { links: 0, issues: 0, pages: 0 } };
+  for (const audit of linkless) {
+    // Relecture juste avant la suppression : une demande posée entre-temps protège les liens.
+    const fresh = await prisma.siteAudit.findUnique({ where: { id: audit.id }, select: { reevaluateRequestedAt: true, detailsPurgedAt: true } });
+    if (!fresh || fresh.reevaluateRequestedAt !== null || fresh.detailsPurgedAt !== null) continue;
+    result.deleted.links += await deleteInBatches("AuditLink", audit.id, batchSize);
+  }
   for (const audit of [...oldSuccess, ...oldFailures]) {
     result.deleted.links += await deleteInBatches("AuditLink", audit.id, batchSize);
     result.deleted.issues += await deleteInBatches("AuditIssue", audit.id, batchSize);

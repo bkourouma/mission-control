@@ -32,7 +32,8 @@ import type { AuditLinkData, AuditPageData } from "./types";
 
 /** Plafonds techniques par défaut (surchargeables par `ctx.limits`). */
 export const DEFAULT_CRAWL_LIMITS: CrawlLimits = {
-  maxLinksPerPage: 300,
+  maxInternalLinksPerPage: 1_000,
+  maxExternalLinksPerPage: 100,
   batchSize: 50,
   htmlMaxBytes: 5 * 1024 * 1024,
   requestTimeoutMs: 15_000,
@@ -41,7 +42,11 @@ export const DEFAULT_CRAWL_LIMITS: CrawlLimits = {
   maxResourceProbes: 3_000,
   maxResourcesPerPage: 60,
   maxExternalProbes: 200,
+  timeBudgetMs: 3 * 60 * 60 * 1000,
 };
+
+/** Durée maximale par défaut d'une exploration : un seul audit tourne à la fois pour toute l'instance. */
+export const CRAWL_TIME_BUDGET_MS = 3 * 60 * 60 * 1000;
 
 /**
  * Points d'entrée pour les TESTS seulement (jamais alimentés par des réglages) : un site de test est servi en http sur un port local,
@@ -61,6 +66,20 @@ const RESOURCE_PROBE_TIMEOUT_MS = 8_000;
 const MAX_CRAWL_DELAY_SECONDS = 30; // un Crawl-delay démesuré ne doit pas figer l'audit
 const PROGRESS_EVERY_MS = 1_000;
 const MIN_KNOWN_URLS = 50_000;
+
+/** Nombre de pages lisible en français, séparateur de milliers compris (« 5 000 »). */
+export function formatPageCount(n: number): string {
+  return n.toLocaleString("fr-FR");
+}
+
+/** Durée lisible en français (« 3 h », « 1 h 30 », « 45 min »). */
+function formatDuration(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m}`;
+}
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -200,6 +219,8 @@ export async function runCrawl(ctx: CrawlContext, overrides: CrawlTestOverrides 
   const { settings, store } = ctx;
   const sleep = ctx.sleep ?? realSleep;
   const now = ctx.now ?? Date.now;
+  const startedAt = now();
+  const timeBudgetMs = Number.isFinite(limits.timeBudgetMs) && limits.timeBudgetMs > 0 ? limits.timeBudgetMs : CRAWL_TIME_BUDGET_MS;
   const maxPages = Math.max(1, Math.floor(settings.maxPages));
   const batchSize = Math.max(1, Math.floor(limits.batchSize));
   const knownCap = Math.max(maxPages * 20, MIN_KNOWN_URLS);
@@ -236,7 +257,9 @@ export async function runCrawl(ctx: CrawlContext, overrides: CrawlTestOverrides 
     ...(overrides.certificateInspector ? { certificateInspector: overrides.certificateInspector } : {}),
   });
   const { facts, robots, sitemapUrls } = collected;
+  let effectiveCrawlDelayS = 0; // Crawl-delay réellement appliqué (secondes, plafonné)
   if (settings.respectRobots && robots.crawlDelay !== null && robots.crawlDelay > 0) {
+    effectiveCrawlDelayS = Math.min(robots.crawlDelay, MAX_CRAWL_DELAY_SECONDS);
     pacer.setInterval(Math.max(baseIntervalMs, Math.min(robots.crawlDelay, MAX_CRAWL_DELAY_SECONDS) * 1000));
   }
 
@@ -246,6 +269,8 @@ export async function runCrawl(ctx: CrawlContext, overrides: CrawlTestOverrides 
   const known = new Map<string, 0 | 1>(); // 0 : connue (sitemap, liste) mais pas encore en file ; 1 : en file ou explorée
   const queue = new Fifo<QueueItem>();
   let limitReached = false;
+  let stoppedByTimeBudget = false;
+  let itemsTaken = 0; // adresses sorties de la file (explorées ou bloquées par robots.txt)
   let pagesCrawled = 0;
   let resourceProbes = 0;
   const truncated = { count: 0, urls: [] as string[] }; // pages au HTML coupé à htmlMaxBytes (20 adresses au plus : mémoire bornée)
@@ -375,7 +400,12 @@ export async function runCrawl(ctx: CrawlContext, overrides: CrawlTestOverrides 
   async function buildLinks(url: string, extracted: ExtractedHtml): Promise<AuditLinkData[]> {
     const internal = extracted.links.filter((l) => l.isInternal);
     const external = extracted.links.filter((l) => !l.isInternal);
-    const kept = [...internal, ...external].slice(0, Math.max(0, limits.maxLinksPerPage));
+    // Deux plafonds séparés ; internalLinksOut / externalLinksOut viennent de l'extraction, avant plafond (exacts).
+    // Les sondes de statut ne portent que sur les liens externes conservés.
+    const kept = [
+      ...internal.slice(0, Math.max(0, limits.maxInternalLinksPerPage)),
+      ...external.slice(0, Math.max(0, limits.maxExternalLinksPerPage)),
+    ];
     const out: AuditLinkData[] = [];
     for (const l of kept) {
       let toStatus: number | null = null;
@@ -504,8 +534,14 @@ export async function runCrawl(ctx: CrawlContext, overrides: CrawlTestOverrides 
         canceled = true;
         break;
       }
+      if (now() - startedAt >= timeBudgetMs) {
+        // Budget de temps épuisé : on ne lance plus de requête (la précédente est terminée) ; l'audit reste un succès partiel.
+        if (queue.size > 0 || known.size > itemsTaken) stoppedByTimeBudget = true;
+        break;
+      }
       const item = nextItem();
       if (!item) break;
+      itemsTaken++;
       if (pagesCrawled >= maxPages) {
         limitReached = true; // il restait au moins cette adresse
         break;
@@ -527,6 +563,18 @@ export async function runCrawl(ctx: CrawlContext, overrides: CrawlTestOverrides 
   // 4. Fin : liens (sauf annulation) et bilan.
   const links = canceled ? zeroLinks() : await store.finalizeLinks();
   facts.crawl = { limitReached, sitemapTruncated: collected.sitemapTruncated, resourceProbes, robotsRespected: settings.respectRobots, renderJs: settings.renderJs };
+  if (stoppedByTimeBudget) {
+    facts.crawl.stoppedByTimeBudget = true;
+    facts.crawl.pagesNotCrawled = Math.max(0, known.size - itemsTaken);
+    limitReached = true;
+    facts.crawl.limitReached = true;
+  }
+  // Le Crawl-delay appliqué rend-il l'exploration complète impossible dans le budget ?
+  const expectedPages = Math.min(maxPages, known.size);
+  if (effectiveCrawlDelayS > 0 && effectiveCrawlDelayS * 1000 * expectedPages > timeBudgetMs) {
+    const spaced = formatPageCount(expectedPages);
+    facts.crawl.crawlDelayIncompatible = `Le Crawl-delay du robots.txt (${effectiveCrawlDelayS} s) ne permet pas d'explorer ${spaced} pages en ${formatDuration(timeBudgetMs)} : l'exploration sera partielle.`;
+  }
 
   return {
     outcome: canceled ? "canceled" : "completed",

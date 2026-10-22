@@ -101,7 +101,7 @@ export interface GuardedFetcher {
 
 // ───────────── Magasin des résultats (persist.ts) ─────────────
 
-/** Une page et ses liens, tels que produits par le robot. `links` : au plus 300, dédoublonnés par URL cible, `fromUrl` = `page.url`. */
+/** Une page et ses liens, tels que produits par le robot. `links` : au plus 1 000 internes et 100 externes, dédoublonnés par URL cible, `fromUrl` = `page.url`. */
 export interface PageBatchItem {
   page: AuditPageData;
   links: AuditLinkData[];
@@ -173,7 +173,8 @@ export interface CrawlProgress {
 
 /** Plafonds techniques du robot (valeurs par défaut dans crawl.ts, surchargeables pour les tests). */
 export interface CrawlLimits {
-  maxLinksPerPage: number; // 300
+  maxInternalLinksPerPage: number; // liens internes enregistrés par page : 1 000
+  maxExternalLinksPerPage: number; // liens externes enregistrés par page : 100
   batchSize: number; // pages par lot d'écriture, 50
   htmlMaxBytes: number; // 5 Mio
   requestTimeoutMs: number; // 15 000
@@ -182,6 +183,7 @@ export interface CrawlLimits {
   maxResourceProbes: number; // HEAD de poids de ressources, par audit : 3 000
   maxResourcesPerPage: number; // 60
   maxExternalProbes: number; // cibles de liens externes distinctes sondées (HEAD) par audit : 200
+  timeBudgetMs: number; // durée maximale de l'exploration (facts + pages), 3 h : au-delà, arrêt propre (succès partiel)
 }
 
 export interface CrawlContext {

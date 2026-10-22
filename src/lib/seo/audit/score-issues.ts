@@ -11,7 +11,6 @@ import { HttpError, notFound } from "@/lib/http";
 import { getCheck } from "./checks-catalog";
 import { newIssueCountsSincePrevious, type AuditRef } from "./compare";
 import { loadLinksTruncated } from "./checks-logic-data";
-import { isRecalculating } from "./checks-logic-recalc";
 import { AUDIT_REPORT_IDS, AUDIT_REPORT_LABELS, AUDIT_SEVERITIES, type AuditReportId, type AuditSeverity } from "./types";
 
 export { loadResponseTimeDistribution, loadSchemaTypeDistribution } from "./checks-logic-data";
@@ -41,7 +40,7 @@ export type IssueTotals = {
   notice: number;
 };
 
-/** `recalculating` : une réévaluation de l'audit est en cours ; `linksTruncated` : le robot a plafonné les liens de certaines pages (contrôles de liens à lire avec prudence). */
+/** `recalculating` : une réévaluation de l'audit est demandée (reevaluateRequestedAt non nul, traitée par le worker) ; `linksTruncated` : le robot a plafonné les liens de certaines pages (contrôles de liens à lire avec prudence). */
 export type AuditFlags = { recalculating: boolean; linksTruncated: boolean };
 export type AuditIssuesResult = { audit: AuditRef | null; issues: IssueSummary[]; totals: IssueTotals } & AuditFlags;
 export type IssuesOpts = { auditId?: string; report?: AuditReportId; severity?: AuditSeverity };
@@ -72,10 +71,10 @@ async function assertSite(siteId: string): Promise<void> {
   if (!site) throw notFound("Site");
 }
 
-const AUDIT_SELECT = { id: true, siteId: true, status: true, startedAt: true, finishedAt: true, healthScore: true, errorCount: true, warningCount: true, noticeCount: true, pagesCrawled: true, detailsPurgedAt: true } as const;
+const AUDIT_SELECT = { id: true, siteId: true, status: true, startedAt: true, finishedAt: true, healthScore: true, errorCount: true, warningCount: true, noticeCount: true, pagesCrawled: true, detailsPurgedAt: true, reevaluateRequestedAt: true } as const;
 
 /** Audit à lire ; nul si le site n'a aucun audit terminé non purgé (et qu'aucun `auditId` n'est demandé). */
-async function resolveAudit(siteId: string, auditId?: string): Promise<AuditRef | null> {
+async function resolveAudit(siteId: string, auditId?: string): Promise<{ audit: AuditRef; recalculating: boolean } | null> {
   await assertSite(siteId);
   const row = auditId
     ? await prisma.siteAudit.findUnique({ where: { id: auditId }, select: AUDIT_SELECT })
@@ -88,14 +87,17 @@ async function resolveAudit(siteId: string, auditId?: string): Promise<AuditRef 
   if (row.status !== "SUCCESS") throw new HttpError(409, "Cet audit n'est pas terminé : ses problèmes ne sont pas encore disponibles.");
   if (row.detailsPurgedAt) throw new HttpError(409, "Le détail de cet audit n'est plus conservé (seuls son score et ses compteurs le sont).");
   return {
-    id: row.id,
-    startedAt: row.startedAt,
-    finishedAt: row.finishedAt,
-    healthScore: row.healthScore,
-    errorCount: row.errorCount,
-    warningCount: row.warningCount,
-    noticeCount: row.noticeCount,
-    pagesCrawled: row.pagesCrawled,
+    audit: {
+      id: row.id,
+      startedAt: row.startedAt,
+      finishedAt: row.finishedAt,
+      healthScore: row.healthScore,
+      errorCount: row.errorCount,
+      warningCount: row.warningCount,
+      noticeCount: row.noticeCount,
+      pagesCrawled: row.pagesCrawled,
+    },
+    recalculating: row.reevaluateRequestedAt !== null,
   };
 }
 
@@ -112,8 +114,9 @@ type Loaded = { audit: AuditRef; issues: IssueSummary[] } & AuditFlags;
 const NO_FLAGS: AuditFlags = { recalculating: false, linksTruncated: false };
 
 async function loadSummaries(siteId: string, auditId: string | undefined): Promise<Loaded | null> {
-  const audit = await resolveAudit(siteId, auditId);
-  if (!audit) return null;
+  const resolved = await resolveAudit(siteId, auditId);
+  if (!resolved) return null;
+  const { audit, recalculating } = resolved;
   const [groups, pageCounts, newCounts, linksTruncated] = await Promise.all([
     prisma.auditIssue.groupBy({ by: ["checkId", "severity"], where: { auditId: audit.id }, _count: { _all: true } }),
     pageCountsByCheck(audit.id),
@@ -174,7 +177,7 @@ async function loadSummaries(siteId: string, auditId: string | undefined): Promi
       name: null,
     });
   }
-  return { audit, issues, recalculating: isRecalculating(audit.id), linksTruncated };
+  return { audit, issues, recalculating, linksTruncated };
 }
 
 const byCount = (a: IssueSummary, b: IssueSummary) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || b.count - a.count || a.checkId.localeCompare(b.checkId);
@@ -228,8 +231,9 @@ export async function listIssuePages(siteId: string, opts: { auditId?: string; c
   const pageSize = Math.max(1, Math.min(Math.floor(Number.isFinite(opts.pageSize) ? (opts.pageSize as number) : 50), 200));
   const page = Math.max(1, Math.floor(Number.isFinite(opts.page) ? (opts.page as number) : 1));
   const siteLevel = def?.scope === "site";
-  const audit = await resolveAudit(siteId, opts.auditId);
-  if (!audit) return { total: 0, page, pageSize, rows: [], siteLevel };
+  const resolved = await resolveAudit(siteId, opts.auditId);
+  if (!resolved) return { total: 0, page, pageSize, rows: [], siteLevel };
+  const audit = resolved.audit;
 
   const sevOf = (s: string): AuditSeverity => (isSeverity(s) ? s : "NOTICE");
   if (siteLevel) {

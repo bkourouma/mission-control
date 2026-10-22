@@ -132,13 +132,15 @@ function linkCount(key: keyof PageCheckEnv["links"]) {
 
 /**
  * Page orpheline : page HTML présente dans le sitemap que l'exploration n'a JAMAIS atteinte par un lien (profondeur nulle).
- * Ce n'est pas `inlinks === 0` : la cible d'une redirection ou un lien au-delà du 300e a une profondeur. L'accueil (depth 0)
+ * Ce n'est pas `inlinks === 0` : la cible d'une redirection ou un lien au-delà du plafond de liens a une profondeur. L'accueil (depth 0)
  * et toute profondeur non nulle ne sont jamais orphelins ; une page hors sitemap n'est pas signalée (on ne sait pas si elle est voulue).
+ * Muet si la source « site » (suivre les liens) était désactivée : aucune page n'est alors atteinte par un lien, tout serait faux positif.
+ * Une seule définition de l'orpheline pour tout le projet (moteur de contrôles et statistiques du robot).
  */
-const pageOrphan = (page: PageRow): CheckDetail | null =>
-  isHtmlPage(page) && page.inSitemap && page.depth == null ? {} : null;
+const pageOrphan = (page: PageRow, env: PageCheckEnv): CheckDetail | null =>
+  env.site.followLinks && isHtmlPage(page) && page.inSitemap && page.depth == null ? {} : null;
 
-/** Muet si le robot a plafonné les liens (300 par page) : les liens entrants sont alors sous-estimés. */
+/** Muet si le robot a plafonné les liens (1 000 liens internes par page) : les liens entrants sont alors sous-estimés. */
 const pageOneInlink = (page: PageRow, env: PageCheckEnv): CheckDetail | null =>
   !env.site.linksTruncated && isIndexableHtmlPage(page) && page.inlinks === 1 && page.depth !== 0 ? { inlinks: 1 } : null;
 

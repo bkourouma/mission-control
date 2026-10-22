@@ -3,6 +3,7 @@
  */
 import { normalizeHost } from "@/lib/search";
 import { matchesGscPage, pageScopeRule } from "@/lib/seo/scope-filter";
+import { globMatch } from "./glob-match";
 import type { CrawlSite, ScopeMatcher, UrlNormalizer } from "./crawl-types";
 
 // ───────────── Portée ─────────────
@@ -115,19 +116,16 @@ export function createUrlNormalizer(opts: { stripParams: string[] }): UrlNormali
  * Renvoie vrai si l'adresse peut être explorée.
  */
 export function compileUrlRules(include: string[], exclude: string[]): (url: string) => boolean {
-  const compile = (pattern: string): RegExp | null => {
+  type Rule = { body: string; anchored: boolean };
+  const compile = (pattern: string): Rule | null => {
     const p = pattern.trim();
     if (!p) return null;
     const anchored = p.endsWith("$");
-    const body = anchored ? p.slice(0, -1) : p;
-    const source = body
-      .split("*")
-      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-      .join(".*");
-    return new RegExp(`^${source}${anchored ? "$" : ""}`, "s");
+    return { body: anchored ? p.slice(0, -1) : p, anchored };
   };
-  const inc = include.map(compile).filter((r): r is RegExp => r !== null);
-  const exc = exclude.map(compile).filter((r): r is RegExp => r !== null);
+  const inc = include.map(compile).filter((r): r is Rule => r !== null);
+  const exc = exclude.map(compile).filter((r): r is Rule => r !== null);
+  const test = (r: Rule, target: string) => globMatch(r.body, target, r.anchored);
 
   return (url) => {
     let target: string;
@@ -137,7 +135,7 @@ export function compileUrlRules(include: string[], exclude: string[]): (url: str
     } catch {
       return inc.length === 0 && exc.length === 0;
     }
-    if (inc.length > 0 && !inc.some((r) => r.test(target))) return false;
-    return !exc.some((r) => r.test(target));
+    if (inc.length > 0 && !inc.some((r) => test(r, target))) return false;
+    return !exc.some((r) => test(r, target));
   };
 }

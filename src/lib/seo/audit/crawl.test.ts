@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runCrawl, type CrawlTestOverrides } from "./crawl";
+import { CRAWL_TIME_BUDGET_MS, DEFAULT_CRAWL_LIMITS, formatPageCount, runCrawl, type CrawlTestOverrides } from "./crawl";
 import { htmlPage, startTestSite, testExternalFetcher, testFetcher, TEST_DOMAIN, type TestRoutes, type TestSite } from "./crawl-testkit";
 import type {
   AuditStore,
@@ -386,6 +386,70 @@ describe("runCrawl : limites et déroulement", () => {
     });
   });
 
+  it("budget de temps dépassé : arrêt propre, succès partiel, pages conservées", async () => {
+    const routes: TestRoutes = { "/": htmlPage({ links: ["/a", "/b", "/c", "/d", "/e"] }) };
+    for (const p of ["a", "b", "c", "d", "e"]) routes[`/${p}`] = htmlPage({ title: p });
+    await withSite(routes, async (site) => {
+      // 500 ms entre deux requêtes (horloge virtuelle) : 1 300 ms de budget ne laissent explorer que quelques pages.
+      const { result, mem, finalizeCalls } = await crawl(site, { settings: { sourceSitemap: false }, limits: { timeBudgetMs: 1_300 } });
+      expect(result.outcome).toBe("completed");
+      expect(result.pagesCrawled).toBeGreaterThan(0);
+      expect(result.pagesCrawled).toBeLessThan(6);
+      expect(mem.pages.size).toBe(result.pagesCrawled);
+      expect(result.facts.crawl?.stoppedByTimeBudget).toBe(true);
+      expect(result.facts.crawl?.pagesNotCrawled).toBeGreaterThan(0);
+      expect(result.facts.crawl?.pagesNotCrawled).toBe(result.pagesDiscovered - result.pagesCrawled);
+      expect(result.limitReached).toBe(true);
+      expect(finalizeCalls()).toBe(1);
+    });
+  });
+
+  it("budget de temps non atteint : aucun champ d'arrêt dans les faits", async () => {
+    await withSite({ "/": htmlPage({ links: ["/a"] }), "/a": htmlPage() }, async (site) => {
+      const { result } = await crawl(site, { settings: { sourceSitemap: false } });
+      expect(result.facts.crawl?.stoppedByTimeBudget).toBeUndefined();
+      expect(result.facts.crawl?.pagesNotCrawled).toBeUndefined();
+      expect(result.facts.crawl?.crawlDelayIncompatible).toBeUndefined();
+      expect(result.pagesCrawled).toBe(2);
+    });
+  });
+
+  it("budget de temps par défaut : 3 h", () => {
+    expect(CRAWL_TIME_BUDGET_MS).toBe(3 * 60 * 60 * 1000);
+    expect(DEFAULT_CRAWL_LIMITS.timeBudgetMs).toBe(CRAWL_TIME_BUDGET_MS);
+  });
+
+  it("signale un Crawl-delay incompatible avec le budget (message français)", async () => {
+    const routes: TestRoutes = {
+      "/": htmlPage({ links: ["/a", "/b"] }),
+      "/a": htmlPage(),
+      "/b": htmlPage(),
+      "/robots.txt": { type: "text/plain", body: "User-agent: *\nCrawl-delay: 100\n" },
+    };
+    await withSite(routes, async (site) => {
+      const { result } = await crawl(site, { settings: { sourceSitemap: false }, limits: { timeBudgetMs: 60_000 } });
+      // Le Crawl-delay effectif est plafonné à 30 s : 30 s x 3 pages > 1 min.
+      expect(result.facts.crawl?.crawlDelayIncompatible).toBe(
+        "Le Crawl-delay du robots.txt (30 s) ne permet pas d'explorer 3 pages en 1 min : l'exploration sera partielle.",
+      );
+      expect(result.facts.crawl?.stoppedByTimeBudget).toBe(true);
+    });
+  });
+
+  it("formate le nombre de pages avec le séparateur de milliers français", () => {
+    expect(formatPageCount(5000)).toBe("5\u202f000");
+    expect(formatPageCount(3)).toBe("3");
+    expect(formatPageCount(10000)).toBe("10\u202f000");
+  });
+
+  it("ne signale pas de Crawl-delay incompatible quand il tient dans le budget", async () => {
+    const routes: TestRoutes = { "/": htmlPage({ links: ["/a"] }), "/a": htmlPage(), "/robots.txt": { type: "text/plain", body: "User-agent: *\nCrawl-delay: 2\n" } };
+    await withSite(routes, async (site) => {
+      const { result } = await crawl(site, { settings: { sourceSitemap: false } });
+      expect(result.facts.crawl?.crawlDelayIncompatible).toBeUndefined();
+    });
+  });
+
   it("ne signale pas de limite quand tout le site tient dans le plafond", async () => {
     await withSite({ "/": htmlPage({ links: ["/a"] }), "/a": htmlPage() }, async (site) => {
       const { result } = await crawl(site, { settings: { maxPages: 2, sourceSitemap: false } });
@@ -582,17 +646,37 @@ describe("runCrawl : limites et déroulement", () => {
     });
   });
 
-  it("garde 300 liens au plus par page avec des compteurs exacts (internes d'abord)", async () => {
-    const external = Array.from({ length: 5 }, (_, i) => `https://autre.test/e${i}`);
+  it("plafonne à 1 000 liens internes par page, compteur exact", async () => {
+    const internal = Array.from({ length: 1200 }, (_, i) => `/m${i}`);
+    await withSite({ "/": htmlPage({ links: internal }) }, async (site) => {
+      const { mem } = await crawl(site, { settings: { sourceSite: false, sourceSitemap: false } });
+      const p = mem.pages.get(site.at("/"))!;
+      expect(p.internalLinksOut).toBe(1200);
+      expect(mem.links.filter((l) => l.fromUrl === p.url)).toHaveLength(1000);
+    });
+  });
+
+  it("plafonne à 100 liens externes par page, compteur exact", async () => {
+    const external = Array.from({ length: 150 }, (_, i) => `https://autre.test/e${i}`);
+    await withSite({ "/": htmlPage({ links: external }) }, async (site) => {
+      const { mem } = await crawl(site, { settings: { sourceSite: false, sourceSitemap: false } });
+      const p = mem.pages.get(site.at("/"))!;
+      expect(p.externalLinksOut).toBe(150);
+      expect(mem.links.filter((l) => l.fromUrl === p.url)).toHaveLength(100);
+    });
+  });
+
+  it("applique les deux plafonds séparément : 400 internes + 400 externes donnent 400 + 100", async () => {
+    const external = Array.from({ length: 400 }, (_, i) => `https://autre.test/e${i}`);
     const internal = Array.from({ length: 400 }, (_, i) => `/m${i}`);
     await withSite({ "/": htmlPage({ links: [...external, ...internal] }) }, async (site) => {
       const { mem } = await crawl(site, { settings: { sourceSite: false, sourceSitemap: false } });
       const p = mem.pages.get(site.at("/"))!;
       expect(p.internalLinksOut).toBe(400);
-      expect(p.externalLinksOut).toBe(5);
+      expect(p.externalLinksOut).toBe(400);
       const links = mem.links.filter((l) => l.fromUrl === p.url);
-      expect(links).toHaveLength(300);
-      expect(links.every((l) => l.isInternal)).toBe(true);
+      expect(links.filter((l) => l.isInternal)).toHaveLength(400);
+      expect(links.filter((l) => !l.isInternal)).toHaveLength(100);
     });
   });
 
@@ -626,7 +710,7 @@ describe("runCrawl : pages tronquées et vérification HTTP", () => {
     const routes: TestRoutes = { "/": htmlPage({ body: `${anchors}<p>${"x".repeat(5000)}</p>` }) };
     for (const path of paths) routes[path] = big;
     await withSite(routes, async (site) => {
-      const { result } = await crawl(site, { settings: { sourceSitemap: false, maxPages: 100 }, limits: { htmlMaxBytes: 2000, maxLinksPerPage: 300 } });
+      const { result } = await crawl(site, { settings: { sourceSitemap: false, maxPages: 100 }, limits: { htmlMaxBytes: 2000 } });
       expect(result.truncatedPages.count).toBe(26);
       expect(result.truncatedPages.urls).toHaveLength(20);
     });

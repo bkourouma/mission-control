@@ -371,3 +371,24 @@ describe("loadRobots", () => {
     expect(r.fetchError).toContain("autre domaine");
   });
 });
+
+describe("isAgentAllowed : motifs pathologiques (temps borné)", () => {
+  const longA = "a".repeat(2000);
+  const patterns = ["/*a*a*a*a*b$", "*a*a*a*a*a*a*a*a*b", `/${"*".repeat(200)}b$`, `/${"a*".repeat(200)}b$`, "*".repeat(200)];
+  it.each(patterns)("règle %# en moins de 50 ms sur une URL de 2 000 caractères", (pattern) => {
+    for (const path of [`/${longA}`, `/${"a".repeat(1500)}`]) {
+      const parsed = parseRobots(`User-agent: *\nDisallow: ${pattern}\nAllow: ${pattern}`);
+      const t0 = performance.now();
+      isAgentAllowed(parsed, "x", path);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+  });
+
+  it("jokers consécutifs, ancre et motif sans joker", () => {
+    const rules = "User-agent: *\nDisallow: /a**c$\nDisallow: /fixe";
+    expect(allowed(rules, "x", "/abc")).toBe(false);
+    expect(allowed(rules, "x", "/abc/d")).toBe(true);
+    expect(allowed(rules, "x", "/fixe/page")).toBe(false);
+    expect(allowed(rules, "x", "/autre")).toBe(true);
+  });
+});

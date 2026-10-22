@@ -51,7 +51,7 @@ const dataset = (): PageBatchItem[] => [
   { page: page("/", { depth: 0, inSitemap: true, hreflang: [{ lang: "fr", url: B + "/" }], schemaTypes: ["Organization"], redirectChain: [{ url: B + "/old", status: 301 }] }), links: [link("/", "/a", { anchor: "x".repeat(200) }), link("/", "/a"), link("/", "/b"), link("/", "/d"), link("/", "/absente"), link("/", "https://autre.com/x")] },
   { page: page("/a", { inSitemap: true }), links: [link("/a", "/b"), link("/a", "/a"), link("/a", "/")] },
   { page: page("/b", { statusCode: 404 }), links: [] },
-  { page: page("/c", { depth: 2, inSitemap: true }), links: [link("/c", "/a")] },
+  { page: page("/c", { depth: null, inSitemap: true }), links: [link("/c", "/a")] },
   { page: page("/d", { statusCode: null, fetchError: "Délai dépassé" }), links: [] },
 ];
 
@@ -107,6 +107,37 @@ describe("createPrismaAuditStore", () => {
     expect(await store.finalizeLinks()).toEqual(r);
     const again = await db.prisma.auditPage.findMany({ where: { auditId }, orderBy: { id: "asc" }, select: { inlinks: true, brokenLinksOut: true } });
     expect(again).toEqual(pages.sort((a, b) => a.id - b.id).map((p) => ({ inlinks: p.inlinks, brokenLinksOut: p.brokenLinksOut })));
+  });
+
+  it("orpheline = page HTML lue, dans le sitemap, de profondeur nulle (même définition que le contrôle)", async () => {
+    const auditId = await newAudit();
+    const store = persist.createPrismaAuditStore(auditId);
+    const items: PageBatchItem[] = [
+      { page: page("/", { depth: 0, inSitemap: true }), links: [] }, // accueil : profondeur 0
+      { page: page("/vraie", { depth: null, inSitemap: true }), links: [] }, // orpheline
+      { page: page("/casse", { depth: null, inSitemap: true, contentType: "Text/HTML; charset=utf-8" }), links: [] }, // orpheline (type insensible à la casse)
+      { page: page("/sans-type", { depth: null, inSitemap: true, contentType: null }), links: [] }, // orpheline (type inconnu)
+      { page: page("/cible", { depth: 1, inSitemap: true }), links: [] }, // cible de redirection : profondeur, aucun lien entrant
+      { page: page("/au-dela", { depth: 3, inSitemap: true }), links: [] }, // lien au-delà du plafond : profondeur
+      { page: page("/hors-sitemap", { depth: null, inSitemap: false }), links: [] },
+      { page: page("/doc.pdf", { depth: null, inSitemap: true, contentType: "application/pdf" }), links: [] }, // non HTML
+      { page: page("/404", { depth: null, inSitemap: true, statusCode: 404 }), links: [] },
+      { page: page("/301", { depth: null, inSitemap: true, statusCode: 301 }), links: [] },
+      { page: page("/erreur", { depth: null, inSitemap: true, statusCode: null, fetchError: "Délai dépassé" }), links: [] },
+      { page: page("/bloquee", { depth: null, inSitemap: true, statusCode: null, blockedByRobots: true }), links: [] },
+    ];
+    await store.savePages(items);
+    const r = await store.finalizeLinks();
+    expect(r.orphanPages).toBe(3);
+  });
+
+  it("source « site » désactivée dans les réglages de l'audit : aucune orpheline (même règle que le contrôle)", async () => {
+    const auditId = await newAudit();
+    await db.prisma.siteAudit.update({ where: { id: auditId }, data: { settingsSnapshot: JSON.stringify({ sourceSite: false, sourceSitemap: true }) } });
+    await persist.createPrismaAuditStore(auditId).savePages([{ page: page("/depuis-sitemap", { depth: null, inSitemap: true }), links: [] }]);
+    expect((await persist.createPrismaAuditStore(auditId).finalizeLinks()).orphanPages).toBe(0);
+    await db.prisma.siteAudit.update({ where: { id: auditId }, data: { settingsSnapshot: JSON.stringify({ sourceSite: true }) } });
+    expect((await persist.createPrismaAuditStore(auditId).finalizeLinks()).orphanPages).toBe(1);
   });
 
   it("ne mélange pas deux audits (mêmes URL)", async () => {

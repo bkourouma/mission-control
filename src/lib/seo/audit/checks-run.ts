@@ -10,19 +10,26 @@
  *     retourne sans erreur. Audit introuvable : erreur. Réévaluation : audit purgé refusé.
  *  1. LinkRank (finish seulement) : calculé en mémoire (scores par page), écrit dans la transaction finale.
  *  2. Contrôles effectifs du site (catalogue + surcharges SiteCheckOverride) et contrôles personnalisés actifs.
+ *     Ces valeurs sont aussi superposées aux lignes de pages lues pendant l'évaluation (qui portent l'ancien LinkRank) : finalize
+ *     et reevaluate jugent ainsi les mêmes nombres (un seul jeu de valeurs sert à l'évaluation et à l'écriture).
  *  3. Environnement global : faits du site, environnement HTTPS/sitemap/robots.txt, index des doublons, faits sur les
  *     liens (SQL groupé), mesures PageSpeed (rattachées à l'audit ou du jour de son démarrage, en UTC).
  *  4. Brouillons : pages par lots de 1 000 (cibles canonical/hreflang/redirections retrouvées par lot, contrôles de page),
  *     problèmes de site (faits non vides seulement), contrôles personnalisés. Un compteur d'exceptions de contrôle est
  *     créé par exécution ; UN avertissement récapitulatif est émis en fin d'évaluation.
  *  5. Totaux en mémoire (score.ts, totalsFromDrafts) : compteurs et score de santé.
- *  6. Transaction : deleteMany des AuditIssue, createMany par paquets, mises à jour de linkRank (finish), totaux ;
+ *  Entre chaque lot de pages, chaque grande requête de préparation et chaque paquet de brouillons, le calcul rend la main à la
+ *  boucle d'événements (`yieldToEventLoop`) : il tourne dans le worker, à côté d'autres minuteurs, et ne doit pas les bloquer.
+ *  6. Relecture de l'état puis transaction : deleteMany des AuditIssue, createMany par paquets, mises à jour de linkRank (finish), totaux ;
  *     finish ajoute { status SUCCESS, finishedAt } par un updateMany conditionnel `status: "RUNNING"`.
  *
- * Fenêtre résiduelle : une transaction tableau ne peut pas être annulée selon le résultat d'une de ses opérations. Le
- * statut est donc vérifié AVANT le calcul, et l'updateMany conditionnel protège le statut (jamais écrasé) ; mais si l'audit
- * passe à CANCELED/FAILED entre cette vérification et la transaction, celle-ci remplace quand même les problèmes et le
- * LinkRank (le statut, lui, reste celui de l'annulation). Fenêtre étroite (la durée du calcul), sans effet sur le statut.
+ * Fenêtre résiduelle : une transaction tableau ne peut pas être annulée selon le résultat d'une de ses opérations. Le calcul
+ * étant coupé par des cessions à la boucle d'événements (donc long en durée réelle), l'état est RELU juste avant la
+ * transaction : finish, statut encore RUNNING (sinon on n'écrit rien et on retourne sans erreur) ; réévaluation, détail non
+ * purgé (sinon même refus qu'au début). L'updateMany conditionnel `status: "RUNNING"` protège en plus le statut. Il ne reste
+ * que l'intervalle entre cette relecture et l'exécution de la transaction : si l'audit passe à CANCELED/FAILED ou est purgé
+ * dans cet intervalle, la transaction remplace quand même les problèmes et le LinkRank (le statut, lui, reste celui de
+ * l'annulation). Fenêtre de quelques millisecondes, sans effet sur le statut.
  *
  * Ce que compte chaque compteur (errorCount, warningCount, noticeCount) : des OCCURRENCES, c'est-à-dire des lignes
  * AuditIssue par niveau effectif (comme Site Audit d'Ahrefs, qui compte les problèmes et non les pages ; hypothèse à
@@ -35,6 +42,7 @@
  * Mémoire : tous les brouillons du run restent en mémoire jusqu'à la transaction (voir le banc de volume).
  */
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@/generated/prisma/client";
 import {
   collectTargetUrls,
   duplicateCountsFor,
@@ -51,7 +59,9 @@ import { createCheckErrorCounter } from "./checks-logic-errors";
 import { evaluatePageChecks, evaluateSiteChecks, loadEffectiveChecks } from "./checks-logic-registry";
 import { EMPTY_LINK_FACTS, type IssueDraft, type PageCheckEnv } from "./checks-logic-types";
 import { customIssueDrafts, loadActiveCustomChecks } from "./custom-checks";
-import { buildLinkRankOps, computeLinkRankValues } from "./linkrank";
+import { buildLinkRankOps, computeLinkRankValues, linkRankById, yieldToEventLoop } from "./linkrank";
+
+export { yieldToEventLoop };
 import { auditTotalsOp, totalsFromDrafts } from "./score";
 
 /** Lignes AuditIssue par appel createMany (5 colonnes liées par ligne : bien sous la limite de variables SQLite). */
@@ -84,6 +94,8 @@ const toRow = (auditId: string, d: IssueDraft) => ({
 /** Jour AAAA-MM-JJ (UTC) des mesures PageSpeed : démarrage de l'audit, à défaut mise en file. */
 const measureDay = (a: { startedAt: Date | null; queuedAt: Date }): string => (a.startedAt ?? a.queuedAt).toISOString().slice(0, 10);
 
+const PURGED_MESSAGE = "Le détail de cet audit n'est plus conservé : il ne peut pas être réévalué.";
+
 async function runEvaluation(auditId: string, opts: { finish: boolean }): Promise<void> {
   const timings: RunTimings = {};
   const lap = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
@@ -96,25 +108,31 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
   };
 
   const audit = await loadAudit(auditId);
-  if (!opts.finish && audit.detailsPurgedAt) {
-    throw new Error("Le détail de cet audit n'est plus conservé : il ne peut pas être réévalué.");
-  }
+  if (!opts.finish && audit.detailsPurgedAt) throw new Error(PURGED_MESSAGE);
   // Finish : un audit qui n'est plus RUNNING n'est ni calculé ni modifié (retour propre, sans exception).
   if (opts.finish && audit.status !== "RUNNING") return;
 
   const linkRank = opts.finish ? await lap("linkRank", () => computeLinkRankValues(auditId)) : null;
+  await yieldToEventLoop();
   const checks = await loadEffectiveChecks(audit.siteId);
+  await yieldToEventLoop();
   const customChecks = await loadActiveCustomChecks(audit.siteId);
+  await yieldToEventLoop();
 
   const env = await lap("environnement", async () => {
     const facts = await loadSiteFacts(auditId);
-    const siteEnv = await loadSiteEnv(auditId, facts);
-    const duplicates = await loadDuplicateIndex(auditId);
-    const linkFacts = await loadLinkFacts(auditId);
+    await yieldToEventLoop();
+    const siteEnv = await lap("env.site", () => loadSiteEnv(auditId, facts));
+    await yieldToEventLoop();
+    const duplicates = await lap("env.doublons", () => loadDuplicateIndex(auditId));
+    await yieldToEventLoop();
+    const linkFacts = await lap("env.liens", () => loadLinkFacts(auditId));
+    await yieldToEventLoop();
     const speed = await loadPageSpeedFacts(audit.siteId, auditId, measureDay(audit));
     return { facts, ...siteEnv, duplicates, linkFacts, speed };
   });
 
+  const rankById = linkRank ? linkRankById(linkRank) : null;
   const drafts: IssueDraft[] = [];
   const blockedPageIds = new Set<number>();
   const errors = createCheckErrorCounter();
@@ -122,7 +140,12 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
   await lap("pages", async () => {
     for await (const pages of iteratePageRows(auditId, PAGE_BATCH)) {
       const targets = await loadTargets(auditId, collectTargetUrls(pages));
-      for (const page of pages) {
+      for (const stored of pages) {
+        // Finish : le LinkRank vient d'être calculé mais n'est écrit qu'à la transaction finale ; la ligne lue porte encore l'ancienne valeur
+        // (nulle sur un audit neuf). On superpose donc EXACTEMENT les valeurs qui seront écrites, sinon `linkrank-very-low` ne se
+        // déclencherait qu'à la réévaluation, qui relit le LinkRank enregistré.
+        const rank = rankById?.get(stored.id);
+        const page = rank === undefined ? stored : { ...stored, linkRank: rank };
         if (page.blockedByRobots) blockedPageIds.add(page.id);
         const pageEnv: PageCheckEnv = {
           site: env.site,
@@ -133,14 +156,21 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
         };
         for (const d of evaluatePageChecks(page, pageEnv, checks, undefined, errors)) drafts.push(d);
       }
+      await yieldToEventLoop();
     }
   });
 
+  await yieldToEventLoop();
   if (env.facts) {
     for (const d of evaluateSiteChecks(env.facts, { site: env.site, stats: env.stats, now: new Date() }, checks, undefined, errors)) drafts.push(d);
   }
   await lap("personnalises", async () => {
-    for (const custom of customChecks) for await (const batch of customIssueDrafts(auditId, custom)) for (const d of batch) drafts.push(d);
+    for (const custom of customChecks) {
+      for await (const batch of customIssueDrafts(auditId, custom)) {
+        for (const d of batch) drafts.push(d);
+        await yieldToEventLoop();
+      }
+    }
   });
   // Un seul avertissement récapitulatif par audit pour les contrôles qui ont levé une exception.
   errors.warnIfAny(auditId);
@@ -150,17 +180,33 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
     return totalsFromDrafts(drafts, pagesCounted, blockedPageIds);
   });
 
+  // Préparation des opérations d'écriture, par paquets, en rendant la main entre deux (rien n'est encore exécuté).
+  const ops: Prisma.PrismaPromise<unknown>[] = [];
+  ops.push(prisma.auditIssue.deleteMany({ where: { auditId } }));
+  for (let i = 0; i < drafts.length; i += WRITE_BATCH) {
+    ops.push(prisma.auditIssue.createMany({ data: drafts.slice(i, i + WRITE_BATCH).map((d) => toRow(auditId, d)) }));
+    await yieldToEventLoop();
+  }
+  if (linkRank) for (const op of await buildLinkRankOps(linkRank)) ops.push(op);
+  ops.push(auditTotalsOp(auditId, totals, opts.finish ? { status: "SUCCESS", finishedAt: new Date() } : undefined));
+  await yieldToEventLoop();
+
   // Écriture atomique : une transaction tableau (suppression, création par paquets, LinkRank, totaux, statut).
+  let skipped = false;
   await lap("transaction", async () => {
-    const ops = [];
-    ops.push(prisma.auditIssue.deleteMany({ where: { auditId } }));
-    for (let i = 0; i < drafts.length; i += WRITE_BATCH) {
-      ops.push(prisma.auditIssue.createMany({ data: drafts.slice(i, i + WRITE_BATCH).map((d) => toRow(auditId, d)) }));
+    // Relecture JUSTE avant la transaction (le calcul a duré et cédé la main plusieurs fois) : voir « Fenêtre résiduelle ».
+    const current = await loadAudit(auditId);
+    if (opts.finish) {
+      if (current.status !== "RUNNING") {
+        skipped = true;
+        return;
+      }
+    } else if (current.detailsPurgedAt) {
+      throw new Error(PURGED_MESSAGE);
     }
-    if (linkRank) for (const op of await buildLinkRankOps(linkRank)) ops.push(op);
-    ops.push(auditTotalsOp(auditId, totals, opts.finish ? { status: "SUCCESS", finishedAt: new Date() } : undefined));
     await prisma.$transaction(ops);
   });
+  if (skipped) return;
   timings.problemes = drafts.length;
   lastTimings = timings;
 }

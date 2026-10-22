@@ -12,13 +12,15 @@ import { makeFacts, makePage } from "./checks-logic-testkit";
  * Variables facultatives :
  *   SEO_PERF_PAGES           nombre de pages (défaut 10000).
  *   SEO_PERF_LINKS_PER_PAGE  liens enregistrés par page (défaut 100 : ~1 000 000 de liens pour 10 000 pages).
+ *   SEO_PERF_MAX_BLOCK_MS    seuil du plus long blocage continu de la boucle d'événements (défaut 10 000 ms : les blocs restants sont des requêtes SQL uniques de checks-logic-data.ts, voir ci-dessous).
  *   SEO_PERF_MAX_MS          seuil de durée de finalizeAudit, et de la seconde exécution (défaut 60000 ms).
  *   SEO_PERF_OUT             fichier où ajouter les lignes de mesure (la console de vitest peut taire console.info).
  *
  * Crée une base SQLite temporaire (migrations réelles) avec un audit réaliste : doublons de titre et de contenu, 404, redirections,
  * pages sans titre, pages lentes, hreflang, bloquées par robots.txt ; liens internes et externes (nofollow, ancres vides ou
  * génériques, statuts variés) insérés par createMany de 5 000 lignes. Mesure finalizeAudit (durée totale, durée par étape via
- * getLastRunTimings, mémoire avant et après) puis une seconde exécution. Les chiffres sont AFFICHÉS (console.info, autorisé ici
+ * getLastRunTimings, mémoire avant et après) puis une seconde exécution. Pendant chaque exécution, un minuteur de 5 ms mesure le plus long
+ * blocage continu de la boucle d'événements (écart maximal entre deux tours). Les chiffres sont AFFICHÉS (console.info, autorisé ici
  * seulement) ; les assertions portent sur les seuils de durée et l'idempotence du nombre de problèmes.
  */
 
@@ -26,6 +28,7 @@ const ENABLED = process.env.SEO_PERF === "1";
 const PAGES = Number(process.env.SEO_PERF_PAGES ?? 10_000);
 const LINKS_PER_PAGE = Number(process.env.SEO_PERF_LINKS_PER_PAGE ?? 100);
 const MAX_MS = Number(process.env.SEO_PERF_MAX_MS ?? 60_000);
+const MAX_BLOCK_MS = Number(process.env.SEO_PERF_MAX_BLOCK_MS ?? 10_000);
 const H = "https://gros.com";
 
 let t: TestDb;
@@ -51,7 +54,7 @@ const mb = (n: number) => Math.round(n / 1_048_576);
 
 describe("finalizeAudit : banc de volume", () => {
   it.skipIf(!ENABLED)(
-    "10 000 pages et ~1 000 000 de liens en moins de 60 s, deux fois de suite",
+    "10 000 pages et ~1 000 000 de liens en moins de 60 s, sans bloquer la boucle d'événements",
     async () => {
       const p = t.db.prisma;
       const site = await seedSite(t, { name: "Gros", domain: "gros.com", scopeValue: "gros.com" });
@@ -119,10 +122,21 @@ describe("finalizeAudit : banc de volume", () => {
       await p.pageSpeedMeasure.createMany({ data: measures });
       info(`jeu de données : ${PAGES} pages, ${totalLinks} liens, ${measures.length} mesures PageSpeed`);
 
+      const blocks: number[] = [];
       const report = async (label: string, fn: () => Promise<void>): Promise<number> => {
         const before = process.memoryUsage();
         let peakRss = before.rss;
         let peakHeap = before.heapUsed;
+        let lastTick = performance.now();
+        let maxBlock = 0;
+        const longGaps: string[] = [];
+        const runStart = performance.now();
+        const blocker = setInterval(() => {
+          const now = performance.now();
+          if (now - lastTick > 250) longGaps.push(`${Math.round(now - lastTick)} ms à +${Math.round(now - runStart)} ms`);
+          maxBlock = Math.max(maxBlock, now - lastTick);
+          lastTick = now;
+        }, 5);
         const sampler = setInterval(() => {
           const m = process.memoryUsage();
           peakRss = Math.max(peakRss, m.rss);
@@ -133,14 +147,16 @@ describe("finalizeAudit : banc de volume", () => {
           await fn();
         } finally {
           clearInterval(sampler);
+          clearInterval(blocker);
         }
         const ms = Math.round(performance.now() - t0);
         const after = process.memoryUsage();
         const timings = run.getLastRunTimings();
         info(
-          `${label} : ${ms} ms ; étapes ${JSON.stringify(timings)} ; transaction finale ${timings.transaction ?? "?"} ms ; heapUsed ${mb(before.heapUsed)} -> ${mb(after.heapUsed)} Mo (pic ${mb(peakHeap)}) ; rss ${mb(before.rss)} -> ${mb(after.rss)} Mo (pic ${mb(peakRss)})`,
+          `${label} : ${ms} ms ; étapes ${JSON.stringify(timings)} ; transaction finale ${timings.transaction ?? "?"} ms ; heapUsed ${mb(before.heapUsed)} -> ${mb(after.heapUsed)} Mo (pic ${mb(peakHeap)}) ; rss ${mb(before.rss)} -> ${mb(after.rss)} Mo (pic ${mb(peakRss)}) ; PLUS LONG BLOCAGE de la boucle d'événements ${Math.round(maxBlock)} ms ; blocages > 250 ms : ${longGaps.join(" | ") || "aucun"}`,
         );
         expect(timings.transaction).toBeGreaterThanOrEqual(0);
+        blocks.push(maxBlock);
         return ms;
       };
 
@@ -160,6 +176,7 @@ describe("finalizeAudit : banc de volume", () => {
       expect(first).toBeLessThan(MAX_MS);
       expect(second).toBeLessThan(MAX_MS);
       expect(reeval).toBeLessThan(MAX_MS);
+      for (const b of blocks) expect(b).toBeLessThan(MAX_BLOCK_MS);
     },
     1_800_000,
   );

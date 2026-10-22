@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeLinkRank, pageRank, pageRankWithStats } from "./linkrank";
+import { normalizeLinkRank, pageRank, pageRankAsync, pageRankWithStats } from "./linkrank";
 
 const I = (a: number[]) => Int32Array.from(a);
 
@@ -128,5 +128,43 @@ describe("normalizeLinkRank", () => {
   it("donne 50 à une page unique et un tableau vide en sortie vide", () => {
     expect(Array.from(normalizeLinkRank(Float64Array.from([1])))).toEqual([50]);
     expect(normalizeLinkRank(new Float64Array(0)).length).toBe(0);
+  });
+});
+
+describe("pageRankAsync", () => {
+  it("donne exactement le même résultat que la version synchrone", async () => {
+    const n = 300;
+    const from: number[] = [];
+    const to: number[] = [];
+    for (let i = 0; i < n; i++) for (let k = 0; k < 7; k++) {
+      from.push(i);
+      to.push((i * 13 + k * 29 + 1) % n);
+    }
+    const sync = pageRankWithStats(n, I(from), I(to));
+    const asyncRes = await pageRankAsync(n, I(from), I(to));
+    expect(asyncRes.iterations).toBe(sync.iterations);
+    expect(Array.from(asyncRes.scores)).toEqual(Array.from(sync.scores));
+  });
+
+  it("rend réellement la main à la boucle d'événements pendant le calcul (plus de 100 000 arêtes)", async () => {
+    const n = 2000;
+    const from = new Int32Array(n * 120);
+    const to = new Int32Array(n * 120);
+    for (let i = 0; i < n; i++) for (let k = 0; k < 120; k++) {
+      from[i * 120 + k] = i;
+      to[i * 120 + k] = (i * 31 + k * 7 + 1) % n;
+    }
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 1);
+    try {
+      await pageRankAsync(n, from, to, { iterations: 3, tolerance: 0 });
+    } finally {
+      clearInterval(timer);
+    }
+    expect(ticks).toBeGreaterThan(0);
+  });
+
+  it("n invalide : résultat vide", async () => {
+    expect((await pageRankAsync(0, I([]), I([]))).scores).toHaveLength(0);
   });
 });

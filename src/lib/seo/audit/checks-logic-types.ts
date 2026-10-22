@@ -81,8 +81,10 @@ export type SiteEnv = {
   isHttps: boolean; // le site est servi en https (accueil, sinon majorité des pages)
   hasSitemap: boolean; // au moins un sitemap lu (AuditSiteFacts.sitemaps, found)
   hasRobotsTxt: boolean;
-  /** Liens plafonnés par le robot (300 par page) : une page a `internalLinksOut` supérieur au nombre de ses liens internes enregistrés. Les contrôles qui comptent les liens entrants (page-one-inlink, linkrank-very-low) restent muets. */
+  /** Liens plafonnés par le robot (1 000 liens internes enregistrés par page au plus) : une page a `internalLinksOut` supérieur au nombre de ses liens internes enregistrés. Les contrôles qui comptent les liens entrants (page-one-inlink, linkrank-very-low) restent muets. */
   linksTruncated: boolean;
+  /** La source « site » (suivre les liens) était active pour cet audit (settingsSnapshot.sourceSite). Faux : aucune page n'a été atteinte par un lien, donc `page-orphan` reste muet. */
+  followLinks: boolean;
 };
 
 export type PageCheckEnv = {

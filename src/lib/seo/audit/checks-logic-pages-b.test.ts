@@ -170,10 +170,14 @@ describe("page-orphan", () => {
   it("signale une page HTML du sitemap jamais atteinte (profondeur nulle)", () => {
     expect(run("page-orphan", makePage({ depth: null, inlinks: 0 }))).not.toBeNull();
   });
+  it("muet quand la source « site » est désactivée (followLinks faux)", () => {
+    const env = makeEnv({ site: { followLinks: false } });
+    expect(run("page-orphan", makePage({ depth: null, inlinks: 0 }), env)).toBeNull();
+  });
   it.each([
     { depth: 0 },
     { depth: 2 },
-    { depth: 3, inlinks: 0 }, // cible de redirection ou lien au-delà du 300e : atteinte
+    { depth: 3, inlinks: 0 }, // cible de redirection ou lien au-delà du plafond de liens : atteinte
     { depth: null, inSitemap: false },
     { depth: null, statusCode: 404 },
   ])("ne signale pas %j", (over) => {

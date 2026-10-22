@@ -1,0 +1,278 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ContentStrategyDto, StrategyTopic } from "@/lib/seo/keywords-research/types";
+import { DEMO_STRATEGY } from "./keywords-demo";
+import {
+  MAX_POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  averageKnownDifficulty,
+  describeStrategyStatus,
+  isInProgress,
+  isInternalHref,
+  parseSeeds,
+  pollDecision,
+  pollStrategy,
+  resultSummary,
+  safeSharedUrls,
+  seedsCounterLabel,
+  similarityLabel,
+  sortedTopicCards,
+  sortedUnassigned,
+  subpageCountLabel,
+  sumKnownVolumes,
+  topicCardData,
+  validateStrategyInput,
+} from "./strategy-logic";
+
+function dto(status: ContentStrategyDto["status"], extra: Partial<ContentStrategyDto> = {}): ContentStrategyDto {
+  return {
+    id: "s1",
+    siteId: "site",
+    seeds: ["a"],
+    locationCode: 2250,
+    languageCode: "fr",
+    status,
+    result: null,
+    costUsd: 0,
+    error: null,
+    createdAt: "2026-10-08T09:00:00.000Z",
+    completedAt: null,
+    ...extra,
+  };
+}
+
+describe("parseSeeds", () => {
+  it("sépare par lignes et par virgules, normalise et retire les doublons", () => {
+    const r = parseSeeds("Audit SEO\n  agence   seo, Audit seo ;\r\n\n référencement naturel,");
+    expect(r.seeds).toEqual(["audit seo", "agence seo", "référencement naturel"]);
+    expect(r.duplicates).toBe(1);
+  });
+  it("texte vide ou blanc : aucune graine", () => {
+    expect(parseSeeds("").seeds).toEqual([]);
+    expect(parseSeeds(" \n , ; ").seeds).toEqual([]);
+  });
+  it("compteur", () => {
+    expect(seedsCounterLabel(3)).toBe("3 / 5");
+  });
+});
+
+describe("validateStrategyInput", () => {
+  const base = { locationCode: 2250, languageCode: "fr" };
+  it("saisie valide : requête normalisée", () => {
+    const r = validateStrategyInput({ text: "Audit SEO\nagence seo", ...base });
+    expect(r).toEqual({ ok: true, request: { seeds: ["audit seo", "agence seo"], locationCode: 2250, languageCode: "fr" } });
+  });
+  it("saisie vide : message", () => {
+    const r = validateStrategyInput({ text: "  ", ...base });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("1 à 5 mots-clés");
+  });
+  it("plus de 5 : message avec le nombre à retirer", () => {
+    const r = validateStrategyInput({ text: "a\nb\nc\nd\ne\nf\ng", ...base });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.error).toContain("5 mots-clés de départ au plus");
+      expect(r.error).toContain("7");
+      expect(r.error).toContain("Retirez-en 2");
+    }
+  });
+  it("exactement 5 : accepté ; les doublons ne comptent pas", () => {
+    expect(validateStrategyInput({ text: "a\nb\nc\nd\ne\nA", ...base }).ok).toBe(true);
+  });
+  it("mot-clé trop long : message du contrat", () => {
+    const r = validateStrategyInput({ text: "x".repeat(101), ...base });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("100 caractères");
+  });
+  it("langue invalide : message du contrat", () => {
+    const r = validateStrategyInput({ text: "a", locationCode: 2250, languageCode: "!!" });
+    expect(r.ok).toBe(false);
+  });
+});
+
+describe("describeStrategyStatus", () => {
+  it("en attente et en cours : travail en cours, rien à afficher", () => {
+    for (const status of ["PENDING", "RUNNING"] as const) {
+      const v = describeStrategyStatus(dto(status));
+      expect(v.inProgress).toBe(true);
+      expect(v.showResult).toBe(false);
+      expect(v.canRetry).toBe(false);
+      expect(v.tone).toBe("info");
+    }
+    expect(describeStrategyStatus(dto("RUNNING")).message).toContain("En cours");
+  });
+  it("terminée avec résultat : carte affichée", () => {
+    const v = describeStrategyStatus(dto("DONE", { result: DEMO_STRATEGY }));
+    expect(v).toMatchObject({ label: "Terminée", message: "Terminée", tone: "ok", showResult: true, inProgress: false });
+  });
+  it("terminée sans résultat : pas de carte", () => {
+    expect(describeStrategyStatus(dto("DONE")).showResult).toBe(false);
+  });
+  it("échouée : message du serveur ou de repli, bouton Réessayer", () => {
+    const v = describeStrategyStatus(dto("FAILED", { error: "Service indisponible." }));
+    expect(v).toMatchObject({ message: "Échouée : Service indisponible.", tone: "error", canRetry: true, showResult: false });
+    expect(describeStrategyStatus(dto("FAILED")).message).toMatch(/^Échouée : /);
+  });
+});
+
+describe("décision de lecture", () => {
+  it("lit tant que l'état est en cours, s'arrête sinon", () => {
+    expect(isInProgress("PENDING")).toBe(true);
+    expect(isInProgress("RUNNING")).toBe(true);
+    expect(isInProgress("DONE")).toBe(false);
+    expect(isInProgress("FAILED")).toBe(false);
+    expect(pollDecision("RUNNING", 0)).toBe("poll");
+    expect(pollDecision("DONE", 0)).toBe("finished");
+    expect(pollDecision("FAILED", 3)).toBe("finished");
+  });
+  it("plafond de 150 lectures", () => {
+    expect(MAX_POLL_ATTEMPTS).toBe(150);
+    expect(POLL_INTERVAL_MS).toBe(2000);
+    expect(pollDecision("RUNNING", 149)).toBe("poll");
+    expect(pollDecision("RUNNING", 150)).toBe("timeout");
+    expect(pollDecision("PENDING", 5, 5)).toBe("timeout");
+  });
+});
+
+describe("pollStrategy", () => {
+  const noWait = () => Promise.resolve();
+
+  it("lit jusqu'à la fin, attend 2 s entre deux lectures et notifie chaque état", async () => {
+    const reads = [dto("RUNNING"), dto("DONE", { result: DEMO_STRATEGY })];
+    const read = vi.fn(async () => reads.shift()!);
+    const sleep = vi.fn(noWait);
+    const onUpdate = vi.fn();
+    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep, isCurrent: () => true, onUpdate });
+    expect(out.kind).toBe("finished");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledWith(2000);
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("reprise : un état déjà terminé ne déclenche aucune lecture", async () => {
+    const read = vi.fn();
+    const out = await pollStrategy("s1", dto("DONE"), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn() });
+    expect(out.kind).toBe("finished");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("sans état connu : première lecture immédiate, sans attente", async () => {
+    const sleep = vi.fn(noWait);
+    const out = await pollStrategy("s1", null, { read: async () => dto("DONE"), sleep, isCurrent: () => true, onUpdate: vi.fn() });
+    expect(out.kind).toBe("finished");
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("plafond atteint : délai dépassé, aucune lecture au-delà", async () => {
+    const read = vi.fn(async () => dto("RUNNING"));
+    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn(), maxAttempts: 3 });
+    expect(out.kind).toBe("timeout");
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("annulation pendant l'attente : plus aucune lecture", async () => {
+    let current = true;
+    const read = vi.fn(async () => dto("RUNNING"));
+    const sleep = vi.fn(async () => {
+      current = false;
+    });
+    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep, isCurrent: () => current, onUpdate: vi.fn() });
+    expect(out.kind).toBe("cancelled");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("réponse tardive après annulation : ignorée", async () => {
+    let current = true;
+    const onUpdate = vi.fn();
+    const read = vi.fn(async () => {
+      current = false;
+      return dto("DONE");
+    });
+    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep: noWait, isCurrent: () => current, onUpdate });
+    expect(out.kind).toBe("cancelled");
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("erreur de lecture : renvoyée, sans nouvelle tentative", async () => {
+    const boom = new Error("réseau");
+    const read = vi.fn(async () => {
+      throw boom;
+    });
+    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn() });
+    expect(out).toEqual({ kind: "error", error: boom });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("carte des sujets", () => {
+  it("somme des volumes connus ; nulle si aucun n'est connu", () => {
+    expect(sumKnownVolumes([{ volume: 100 }, { volume: null }, { volume: 50 }])).toBe(150);
+    expect(sumKnownVolumes([{ volume: null }])).toBeNull();
+    expect(sumKnownVolumes([])).toBeNull();
+    expect(sumKnownVolumes([{ volume: 0 }])).toBe(0);
+  });
+  it("difficulté moyenne arrondie ; nulle si aucune n'est connue", () => {
+    expect(averageKnownDifficulty([{ difficulty: 10 }, { difficulty: 21 }, { difficulty: null }])).toBe(16);
+    expect(averageKnownDifficulty([{ difficulty: null }])).toBeNull();
+  });
+  it("libellés", () => {
+    expect(subpageCountLabel(0)).toBe("Aucune sous-page");
+    expect(subpageCountLabel(1)).toBe("1 sous-page");
+    expect(subpageCountLabel(4)).toBe("4 sous-pages");
+    expect(similarityLabel(3)).toBe("3 adresses communes sur 10");
+    expect(similarityLabel(1)).toBe("1 adresse commune sur 10");
+  });
+  it("adresses communes : http(s) seulement, sans doublon", () => {
+    const urls = safeSharedUrls(["https://a.example/x/", "javascript:alert(1)", "data:text/html,x", "/relatif", "https://a.example/x/", "http://b.example"]);
+    expect(urls.map((u) => u.href)).toEqual(["https://a.example/x/", "http://b.example/"]);
+    expect(urls[0]!.label).toBe("a.example/x");
+  });
+  it("sujets triés par volume cumulé décroissant", () => {
+    const cards = sortedTopicCards(DEMO_STRATEGY);
+    expect(cards).toHaveLength(DEMO_STRATEGY.topics.length);
+    const volumes = cards.map((c) => c.totalVolume);
+    expect(volumes).toEqual([...volumes].sort((a, b) => (b ?? -1) - (a ?? -1)));
+    for (const c of cards) {
+      expect(c.pillar.keyword).toBeTruthy();
+      expect(c.subpageCount).toBe(c.subpages.length);
+    }
+  });
+  it("sujet sans volume connu : en dernier, volume « inconnu » et non 0", () => {
+    const topic = (id: string, volume: number | null): StrategyTopic => {
+      const k = { keyword: id, volume, difficulty: null };
+      return { id, label: id, keywords: [k], pillar: { ...k, sharedUrls: [] }, subpages: [] };
+    };
+    const cards = sortedTopicCards({ topics: [topic("inconnu", null), topic("petit", 10), topic("grand", 500)] });
+    expect(cards.map((c) => c.id)).toEqual(["grand", "petit", "inconnu"]);
+    expect(cards[2]!.totalVolume).toBeNull();
+    expect(cards[2]!.averageDifficulty).toBeNull();
+  });
+  it("le pilier absent de la liste des mots-clés est compté une fois", () => {
+    const pillar = { keyword: "p", volume: 100, difficulty: 20, sharedUrls: [] };
+    const card = topicCardData({ id: "t", label: "T", keywords: [{ keyword: "q", volume: 50, difficulty: 40 }], pillar, subpages: [] });
+    expect(card.totalVolume).toBe(150);
+    expect(card.keywordCount).toBe(2);
+    expect(card.averageDifficulty).toBe(30);
+  });
+  it("sous-pages triées par volume décroissant", () => {
+    const k = (keyword: string, volume: number | null) => ({ keyword, volume, difficulty: null });
+    const card = topicCardData({
+      id: "t",
+      label: "T",
+      keywords: [k("p", 1), k("a", 5), k("b", null), k("c", 9)],
+      pillar: { ...k("p", 1), sharedUrls: [] },
+      subpages: [k("a", 5), k("b", null), k("c", 9)],
+    });
+    expect(card.subpages.map((s) => s.keyword)).toEqual(["c", "a", "b"]);
+  });
+  it("mots-clés non rattachés triés ; synthèse", () => {
+    expect(sortedUnassigned(DEMO_STRATEGY)[0]!.volume).toBe(5400);
+    expect(resultSummary(DEMO_STRATEGY)).toBe("4 sujets, 3 mots-clés non rattachés");
+    expect(resultSummary({ topics: [], unassigned: [] })).toBe("Aucun sujet, aucun mot-clé non rattaché");
+  });
+  it("lien interne seulement", () => {
+    expect(isInternalHref("/seo/s/positions")).toBe(true);
+    expect(isInternalHref("//evil.example")).toBe(false);
+    expect(isInternalHref("https://evil.example")).toBe(false);
+    expect(isInternalHref(null)).toBe(false);
+  });
+});

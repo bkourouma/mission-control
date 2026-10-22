@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
-import { UnderConstruction } from "@/components/seo/shell/under-construction";
+import { StrategyScreen } from "@/components/seo/keywords-research/strategy-screen";
+import { loadKeywordsContext } from "../keywords-context";
 
 export const metadata: Metadata = { title: "Stratégie de contenu" };
 
-export default function SeoKeywordsStrategyPage() {
-  return <UnderConstruction description="Partez de 5 mots-clés au plus : ils seront regroupés en sujets, avec des pages piliers et des sous-pages pour structurer votre contenu." />;
+export default async function SeoKeywordsStrategyPage({ params }: PageProps<"/seo/[siteId]/mots-cles/strategie">) {
+  const { siteId } = await params;
+  const context = await loadKeywordsContext(siteId);
+  return <StrategyScreen context={context} />;
 }

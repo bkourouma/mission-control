@@ -27,7 +27,12 @@ services:
     networks:
       - default
       - openclaw
-    mem_limit: 1g
+    # Mémoire : 2g (1g auparavant). Le rendu JavaScript de l'audit technique lance Chromium (jusqu'à plusieurs centaines de
+    # Mo pour une page lourde) dans ce conteneur, en plus du site et du worker. Sans cette marge, le noyau tuerait le conteneur
+    # entier au premier audit avec rendu JavaScript. shm_size : /dev/shm vaut 64 Mo par défaut dans Docker, trop peu pour
+    # Chromium (plantages « Aw, Snap » sur les pages riches) ; 256m suffit.
+    mem_limit: 2g
+    shm_size: 256m
     healthcheck:
       # Une réponse HTTP (même 401 : le mot de passe est actif) prouve que le site tourne.
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]

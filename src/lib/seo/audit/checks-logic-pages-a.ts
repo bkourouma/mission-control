@@ -1,5 +1,5 @@
 /**
- * Contrôles de page, première série (lot 2) : exploration, robots (page), HTTPS (page), performance hors PageSpeed.
+ * Contrôles de page, première série : exploration, robots (page), HTTPS (page), performance hors PageSpeed.
  * Fonctions pures : `null` = aucun problème, sinon un détail court. Les seuils viennent du catalogue (3e argument),
  * avec une valeur de repli égale à celle du catalogue.
  */

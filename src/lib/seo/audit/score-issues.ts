@@ -1,5 +1,5 @@
 /**
- * Lecture des problèmes d'un audit pour les écrans (lot 2, lecture seule, aucune route).
+ * Lecture des problèmes d'un audit pour les écrans (lecture seule, aucune route).
  *
  * L'audit lu est, par défaut, le dernier audit SUCCESS non purgé du site. Un `auditId` explicite doit appartenir au
  * site (sinon 404), être terminé et ne pas être purgé (sinon 409). Aucun audit : réponse vide cohérente, pas d'erreur.

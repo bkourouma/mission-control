@@ -1,5 +1,5 @@
 /**
- * Contrat du lot « Tableaux de bord » (F7) : types partagés entre la logique serveur (`dashboard.ts`), la page
+ * Contrat des tableaux de bord (F7) : types partagés entre la logique serveur (`dashboard.ts`), la page
  * « Projets » (`/seo`), la vue d'ensemble d'un site (`/seo/[siteId]`) et les composants `src/components/seo/dashboard/**`.
  * PUR : aucun import de Prisma ni de Node, utilisable côté navigateur. Dates « jour » = textes AAAA-MM-JJ.
  */

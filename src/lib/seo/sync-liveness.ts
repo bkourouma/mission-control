@@ -12,7 +12,7 @@
  */
 
 /*
- * Règles comparées GSC / GA4 (gsc-import.ts, ga4-import.ts) — à jour au lot 4 « Données ».
+ * Règles comparées GSC / GA4 (gsc-import.ts, ga4-import.ts).
  *
  * | Règle                      | Search Console (GSC)                                          | Google Analytics 4 (GA4)                                   |
  * |----------------------------|---------------------------------------------------------------|------------------------------------------------------------|

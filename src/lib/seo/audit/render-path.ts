@@ -1,5 +1,5 @@
 /**
- * Chemin de Chromium pour le rendu JavaScript de l'audit (lot 1). Aucun import de puppeteer ici : ce fichier est lu par
+ * Chemin de Chromium pour le rendu JavaScript de l'audit. Aucun import de puppeteer ici : ce fichier est lu par
  * les routes d'API et le job, il doit rester léger.
  *
  * Règle : `AUDIT_CHROMIUM_PATH` vide ou absente vaut `/usr/bin/chromium` si ce fichier existe ; sinon le rendu est refusé

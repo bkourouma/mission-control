@@ -1,5 +1,5 @@
 /**
- * Compteur des exceptions de contrôle neutralisées pendant une évaluation (lot 2). Un contrôle qui lève est ignoré pour
+ * Compteur des exceptions de contrôle neutralisées pendant une évaluation. Un contrôle qui lève est ignoré pour
  * la page (l'audit n'échoue jamais à cause d'un contrôle) ; au lieu de se taire, le moteur compte et émet UN SEUL
  * avertissement récapitulatif par audit : identifiants de contrôles et nombres, jamais de donnée de page.
  */

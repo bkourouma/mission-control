@@ -1,5 +1,5 @@
 /**
- * Fabriques de test des contrôles (lot 2) : une page saine, un environnement sain, des faits de site sains.
+ * Fabriques de test des contrôles : une page saine, un environnement sain, des faits de site sains.
  * Un test part du cas sain, y change ce qu'il veut tester, et vérifie que le contrôle se déclenche (ou non).
  * Ne pas importer hors des fichiers de test.
  */

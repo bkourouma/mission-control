@@ -1,7 +1,7 @@
 /**
  * Types des données reçues par les composants de l'écran Audit (kit `src/components/seo/audit/`).
  * Les composants ne lisent jamais la base : les pages serveur construisent ces objets (sérialisables : dates en
- * texte ISO, pas de fonctions) et les passent en props. Fichier écrit par le chef du lot 4 ; les composants le consomment.
+ * texte ISO, pas de fonctions) et les passent en props. Les composants le consomment.
  */
 import type { AuditReportId, AuditSeverity, AuditStatusValue, AuditTriggerValue } from "@/lib/seo/audit/types";
 

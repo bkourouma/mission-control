@@ -1,5 +1,5 @@
 /**
- * Contrat du lot « Sites » (F1) : types et constantes partagés entre la logique serveur (`sites.ts`), les routes
+ * Contrat des sites (F1) : types et constantes partagés entre la logique serveur (`sites.ts`), les routes
  * `/api/seo/sites/**` et les écrans `src/components/seo/sites/**`.
  * PUR : aucun import de Prisma ni de Node, utilisable côté navigateur.
  */

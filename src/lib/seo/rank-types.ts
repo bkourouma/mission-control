@@ -3,9 +3,9 @@
  * Côté serveur ET navigateur : aucun import de Prisma ni de Node ici. Contrat complet : docs/ARCHITECTURE.md, section « Module SEO ».
  *
  * Qui écrit quoi :
- * - lot 1 (collecte) : SeoKeyword, SeoRankCheck, SeoKeywordMetric (et DataForSeoSpend via le client DataForSEO) ;
- * - lot 2 (positions) : lit seulement ; calcule les indicateurs F4 ;
- * - lot 3 (concurrents) : lit SeoRankCheck et écrit SeoLabsCache (via le client DataForSEO) ; calcule F12.
+ * - collecte : SeoKeyword, SeoRankCheck, SeoKeywordMetric (et DataForSeoSpend via le client DataForSEO) ;
+ * - positions : lit seulement ; calcule les indicateurs F4 ;
+ * - concurrents : lit SeoRankCheck et écrit SeoLabsCache (via le client DataForSEO) ; calcule F12.
  */
 
 /** Jour au format AAAA-MM-JJ (même convention que le reste du module). */
@@ -224,7 +224,7 @@ export const MAX_TRACKED_COMPETITORS = 10;
 export const MAX_GAP_COMPETITORS = 6;
 
 // ─────────────────────────────────────────────────────────────
-// Résumé pour le tableau de bord (lot 2 l'écrit, lot 4 l'affiche)
+// Résumé pour le tableau de bord (écrit par le suivi des positions, affiché par le bloc « Visibilité et positions »)
 // ─────────────────────────────────────────────────────────────
 
 /** Bloc « Visibilité et positions » de la page Projets et de la vue d'ensemble. Vide (`hasData: false`) tant qu'aucun relevé n'existe. */

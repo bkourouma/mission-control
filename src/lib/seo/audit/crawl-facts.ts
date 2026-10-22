@@ -1,5 +1,5 @@
 /**
- * Faits du site (lot 1 « seo-audit ») : robots.txt, sitemaps, redirection HTTP vers HTTPS et certificat. Nourrit les contrôles de
+ * Faits du site : robots.txt, sitemaps, redirection HTTP vers HTTPS et certificat. Nourrit les contrôles de
  * portée « site » du catalogue (Robots.txt, HTTPS, sitemap manquant). Aucune erreur levée : un échec devient un fait (statut, erreur).
  */
 import type { AuditSiteFactsExtended, CrawlSite, GuardedFetcher, RobotsAccess, ScopeMatcher, UrlNormalizer } from "./crawl-types";

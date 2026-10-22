@@ -1,5 +1,5 @@
 /**
- * Outils de test du robot d'exploration (lot 1 « seo-audit ») : un petit site servi par `node:http` sur 127.0.0.1 et un récupérateur
+ * Outils de test du robot d'exploration : un petit site servi par `node:http` sur 127.0.0.1 et un récupérateur
  * sûr qui l'atteint sous un nom fictif (« exemple.test »). Aucune requête ne quitte la machine. Fichier réservé aux tests.
  *
  * Les adresses du site de test contiennent le port (`http://exemple.test:54321/page`). Le port n'entre pas dans la comparaison de

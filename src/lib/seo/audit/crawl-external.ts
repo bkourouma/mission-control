@@ -1,5 +1,5 @@
 /**
- * Sonde des liens externes (lot 1 « seo-audit ») : connaître le code de réponse de la cible d'un lien qui sort du site.
+ * Sonde des liens externes : connaître le code de réponse de la cible d'un lien qui sort du site.
  *
  * Une requête HEAD (sans suivre de redirection) par cible externe DISTINCTE, dans la limite d'un budget par audit ; résultat gardé
  * par adresse. Si le serveur refuse HEAD (405 ou 501), un GET borné à un octet. Le récupérateur reçu est celui des liens externes

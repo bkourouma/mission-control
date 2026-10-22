@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AuditPageData } from "./types";
 
 /**
- * Contrat des filtres de l'explorateur de pages (lots 2 et 4) : un arbre ET / OU de conditions
+ * Contrat des filtres de l'explorateur de pages : un arbre ET / OU de conditions
  * { champ, opérateur, valeur }. Stocké en JSON texte (SiteCustomCheck.filter) : toujours relu par parsePageFilter.
  */
 

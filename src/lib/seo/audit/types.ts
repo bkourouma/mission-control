@@ -1,6 +1,6 @@
 /**
- * Types et contrats partagés de l'audit technique (chantier « seo-audit »).
- * Fichier posé par le chef du lot 0 ; l'exécutant du schéma l'étend (sans renommer ce qui suit).
+ * Types et contrats partagés de l'audit technique.
+ * Fichier de référence ; le schéma l'étend (sans renommer ce qui suit).
  */
 
 /** Les huit rapports thématiques (modèle : Semrush). Les identifiants sont stockés en base : ne jamais les renommer. */

@@ -1,5 +1,5 @@
 /**
- * LinkRank interne : PageRank itératif sur les liens internes SUIVIS d'un audit (chantier « seo-audit », lot 2).
+ * LinkRank interne : PageRank itératif sur les liens internes SUIVIS d'un audit.
  *
  * Hypothèses :
  * - Seuls comptent les AuditLink internes, sans nofollow, dont la cible est une page explorée (toPageId non nul).

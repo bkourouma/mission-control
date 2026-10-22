@@ -1,5 +1,5 @@
 /**
- * Contrat de lecture PageSpeed (le lot 3 l'écrit, le lot 4 le lit) et seuils Core Web Vitals officiels de Google.
+ * Contrat de lecture PageSpeed (écrit par le volet vitesse, lu par les écrans) et seuils Core Web Vitals officiels de Google.
  * TypeScript pur : aucune dépendance serveur.
  */
 

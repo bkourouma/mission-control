@@ -1,6 +1,6 @@
 /**
- * Contrat interne du robot d'exploration (lot 1 « seo-audit »). Écrit par le chef du lot 1 : les exécutants IMPLÈMENTENT ces
- * interfaces, ils ne les modifient pas (ils peuvent ajouter des types dans leurs propres fichiers). Aucune dépendance serveur.
+ * Contrat interne du robot d'exploration. Les implémentations RESPECTENT ces
+ * interfaces, elles ne les modifient pas (elles peuvent ajouter des types dans leurs propres fichiers). Aucune dépendance serveur.
  *
  * Vue d'ensemble : runCrawl (crawl.ts) pilote GuardedFetcher (fetch-guard.ts), RobotsAccess + sitemaps (crawl-facts.ts, robots.ts,
  * sitemap.ts), l'extracteur HTML (crawl-html.ts), PageRenderer (render.ts) et AuditStore (persist.ts). Le job (job-run.ts) l'appelle.
@@ -160,7 +160,7 @@ export interface RobotsAccess {
   crawlDelay: number | null;
 }
 
-/** Faits du site (`SiteAudit.siteFacts`) : définis dans site-facts.ts (fichier autonome, partagé avec le lot 2) ; `parseSiteFacts` les relit sans jamais lever. */
+/** Faits du site (`SiteAudit.siteFacts`) : définis dans site-facts.ts (fichier autonome, partagé avec les contrôles) ; `parseSiteFacts` les relit sans jamais lever. */
 export type { AiBotId, AuditSiteFactsExtended } from "./site-facts";
 
 

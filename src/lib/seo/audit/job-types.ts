@@ -1,6 +1,6 @@
 /**
- * Types des lectures et écritures du job d'audit (lot 1), partagés entre la bibliothèque (job-queue.ts, schedule-settings.ts)
- * et les routes d'API. Écrit par le chef du lot 1.
+ * Types des lectures et écritures du job d'audit, partagés entre la bibliothèque (job-queue.ts, schedule-settings.ts)
+ * et les routes d'API.
  */
 import type { AuditRunSummary, AuditTriggerValue } from "./types";
 import type { AuditSiteFactsExtended } from "./site-facts";

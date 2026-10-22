@@ -1,5 +1,5 @@
 /**
- * Aides communes des routes de lecture de l'audit (lot 2) : réponse JSON sans cache, lecture des paramètres d'URL
+ * Aides communes des routes de lecture de l'audit : réponse JSON sans cache, lecture des paramètres d'URL
  * et résolution de « l'audit lisible » d'un site.
  *
  * Audit lisible : par défaut le dernier audit SUCCESS non purgé du site (nul s'il n'y en a pas). Un `audit` explicite

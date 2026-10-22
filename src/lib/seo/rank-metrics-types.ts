@@ -91,7 +91,7 @@ export interface RankSiteInfo {
   competitors: { domain: string; name: string | null }[];
 }
 
-/** Compteur de dépense DataForSEO (mêmes champs que `SpendStatus` du contrat du lot 0). */
+/** Compteur de dépense DataForSEO (mêmes champs que `SpendStatus` du contrat de base). */
 export interface RankSpend {
   month: string;
   spentUsd: number;
@@ -573,7 +573,7 @@ export interface SerpFeaturesView {
 // Bloc du tableau de bord (page Projets et vue d'ensemble d'un site)
 // ─────────────────────────────────────────────────────────────
 
-/** `SiteRankSummary` du lot 0 + ce qu'il faut au bloc « Visibilité et positions » (mêmes champs, plus de détail). */
+/** `SiteRankSummary` de base + ce qu'il faut au bloc « Visibilité et positions » (mêmes champs, plus de détail). */
 export interface SiteRankBlockData extends SiteRankSummary {
   /** Mots-clés suivis qui ont au moins un relevé (appareil du résumé). */
   checkedKeywords: number;

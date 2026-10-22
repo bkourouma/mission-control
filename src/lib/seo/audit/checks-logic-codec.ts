@@ -1,5 +1,5 @@
 /**
- * Passage d'une ligne Prisma `AuditPage` (listes en JSON texte) à `PageRow` (listes décodées) et retour (lot 2).
+ * Passage d'une ligne Prisma `AuditPage` (listes en JSON texte) à `PageRow` (listes décodées) et retour.
  * Un JSON illisible ne fait jamais planter une lecture : la liste est alors vide.
  */
 import type { AuditPage } from "@/generated/prisma/client";

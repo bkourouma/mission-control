@@ -1,5 +1,5 @@
 /**
- * Choix des pages à mesurer avec PageSpeed Insights (lot « vitesse »).
+ * Choix des pages à mesurer avec PageSpeed Insights (volet vitesse).
  *
  * - L'accueil du site est TOUJOURS la première page.
  * - Réglages `SiteAuditSettings.speedPages` renseignés : accueil + ces pages (normalisées, du domaine du site, sans doublon).

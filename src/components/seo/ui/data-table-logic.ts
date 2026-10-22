@@ -109,11 +109,11 @@ const CSV_SEPARATOR = ";";
 const CSV_EOL = "\r\n";
 
 /**
- * Une cellule texte qui commence par = + - @ (ou tabulation / retour chariot) serait interprétée comme une formule
+ * Une cellule texte qui commence (après d'éventuels espaces) par = + - @ (ou tabulation / retour chariot) serait interprétée comme une formule
  * par Excel : on la neutralise avec une apostrophe en tête.
  */
 export function neutralizeFormula(text: string): string {
-  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /^\s*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
 }
 
 /** Une cellule : nombre → virgule décimale (Excel français), texte → neutralisé puis entre guillemets si besoin. */

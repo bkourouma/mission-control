@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CostChangedError } from "./api-errors";
 import type { KeywordQuote } from "./api-types";
 import {
   askQuotedRun,
@@ -11,7 +12,7 @@ import {
 } from "./use-quoted-run";
 
 const quote = (over: Partial<KeywordQuote> = {}): KeywordQuote => ({
-  estimate: { usd: 0.096, calls: [{ id: "keyword_overview", count: 1, usd: 0.096 }] },
+  estimate: { usd: 0.096, parts: [{ label: "Fiche de mots-clés", usd: 0.096 }] },
   fromCache: false,
   cachedAt: null,
   spentUsd: 1,
@@ -34,6 +35,14 @@ describe("quotedRunReducer", () => {
     expect(s).toEqual({ phase: "running", force: false });
     s = reduce(s, { type: "succeeded", result: "ok" });
     expect(s).toEqual({ phase: "done", result: "ok" });
+  });
+
+  it("coût changé pendant l'exécution : retour à la confirmation avec le nouveau devis et l'explication", () => {
+    const newer = quote({ estimate: { usd: 0.2, parts: [] } });
+    const s = reduce({ phase: "running", force: true }, { type: "requoted", quote: newer, force: true, notice: "Le coût a changé." });
+    expect(s).toEqual({ phase: "confirm", quote: newer, force: true, notice: "Le coût a changé." });
+    // Hors exécution : ignoré.
+    expect(reduce(IDLE, { type: "requoted", quote: newer, force: false, notice: "x" })).toBe(IDLE);
   });
 
   it("recherche gratuite : on passe directement du devis à l'exécution", () => {
@@ -99,7 +108,7 @@ describe("isFreeQuote", () => {
   it("cache non forcé ou coût nul", () => {
     expect(isFreeQuote(quote({ fromCache: true }), false)).toBe(true);
     expect(isFreeQuote(quote({ fromCache: true }), true)).toBe(false);
-    expect(isFreeQuote(quote({ estimate: { usd: 0, calls: [] } }), true)).toBe(true);
+    expect(isFreeQuote(quote({ estimate: { usd: 0, parts: [] } }), true)).toBe(true);
     expect(isFreeQuote(quote(), false)).toBe(false);
   });
 });
@@ -123,6 +132,32 @@ function harness(over: Partial<QuotedFlowDeps<string, string>> = {}) {
   return { box, log, deps };
 }
 
+describe("executeQuotedRun : coût changé", () => {
+  it("une CostChangedError avec un nouveau devis ramène à la confirmation", async () => {
+    const newer = quote({ estimate: { usd: 0.5, parts: [] } });
+    const h = harness({
+      run: async () => {
+        throw new CostChangedError("Le coût de cette recherche a changé.", newer);
+      },
+    });
+    h.box.state = { phase: "quoting" };
+    await executeQuotedRun(h.deps, "seo", false);
+    expect(h.box.state).toEqual({ phase: "confirm", quote: newer, force: false, notice: "Le coût de cette recherche a changé." });
+  });
+
+  it("sans nouveau devis : erreur ordinaire, avec son message", async () => {
+    const error = new CostChangedError("Le coût a changé.", null);
+    const h = harness({
+      run: async () => {
+        throw error;
+      },
+    });
+    h.box.state = { phase: "quoting" };
+    await executeQuotedRun(h.deps, "seo", false);
+    expect(h.box.state).toEqual({ phase: "error", error });
+  });
+});
+
 describe("askQuotedRun", () => {
   it("devis payant : s'arrête à la confirmation, sans lancer la recherche", async () => {
     let runs = 0;
@@ -145,7 +180,7 @@ describe("askQuotedRun", () => {
   });
 
   it("coût nul : la recherche part directement", async () => {
-    const h = harness({ quote: async () => quote({ estimate: { usd: 0, calls: [] } }) });
+    const h = harness({ quote: async () => quote({ estimate: { usd: 0, parts: [] } }) });
     await askQuotedRun(h.deps, "seo", false);
     expect(h.box.state.phase).toBe("done");
   });
@@ -159,7 +194,7 @@ describe("askQuotedRun", () => {
   it("transmet params et force au devis puis à la recherche", async () => {
     const calls: unknown[] = [];
     const h = harness({
-      quote: async (p, f) => (calls.push(["quote", p, f]), quote({ estimate: { usd: 0, calls: [] } })),
+      quote: async (p, f) => (calls.push(["quote", p, f]), quote({ estimate: { usd: 0, parts: [] } })),
       run: async (p, f) => (calls.push(["run", p, f]), "ok"),
     });
     await askQuotedRun(h.deps, "mot", true);

@@ -76,8 +76,9 @@ describe("intentLabel", () => {
 
 describe("dataDateLabel", () => {
   it("garde la date seule", () => {
-    expect(dataDateLabel("2026-10-22")).toBe("données du 2026-10-22");
-    expect(dataDateLabel("2026-10-22T08:15:00.000Z")).toBe("données du 2026-10-22");
+    expect(dataDateLabel("2026-10-22")).toBe("données du 22/10/2026");
+    expect(dataDateLabel("2026-10-22T08:15:00.000Z")).toBe("données du 22/10/2026");
+    expect(dataDateLabel("bientôt")).toBe("données du bientôt");
   });
 });
 

@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { isCostChangedError } from "./api-errors";
 import type { KeywordQuote } from "./api-types";
 
 /** Étapes d'une recherche payante : devis, confirmation, exécution. */
 export type QuotedRunState<R> =
   | { phase: "idle" }
   | { phase: "quoting" }
-  | { phase: "confirm"; quote: KeywordQuote; force: boolean }
+  | { phase: "confirm"; quote: KeywordQuote; force: boolean; notice?: string }
   | { phase: "running"; force: boolean }
   | { phase: "done"; result: R }
   | { phase: "error"; error: unknown };
@@ -15,6 +16,8 @@ export type QuotedRunState<R> =
 export type QuotedRunAction<R> =
   | { type: "ask" }
   | { type: "quoted"; quote: KeywordQuote; force: boolean }
+  /** Le coût a changé pendant la confirmation : nouveau devis à confirmer, avec une explication. */
+  | { type: "requoted"; quote: KeywordQuote; force: boolean; notice: string }
   | { type: "started"; force: boolean }
   | { type: "succeeded"; result: R }
   | { type: "failed"; error: unknown }
@@ -31,6 +34,8 @@ export function quotedRunReducer<R>(state: QuotedRunState<R>, action: QuotedRunA
       return { phase: "quoting" };
     case "quoted":
       return state.phase === "quoting" ? { phase: "confirm", quote: action.quote, force: action.force } : state;
+    case "requoted":
+      return state.phase === "running" ? { phase: "confirm", quote: action.quote, force: action.force, notice: action.notice } : state;
     case "started":
       return state.phase === "quoting" || state.phase === "confirm" ? { phase: "running", force: action.force } : state;
     case "succeeded":
@@ -65,7 +70,10 @@ export async function executeQuotedRun<P, R>(deps: QuotedFlowDeps<P, R>, params:
     const result = await deps.run(params, force);
     if (deps.isCurrent()) deps.dispatch({ type: "succeeded", result });
   } catch (error) {
-    if (deps.isCurrent()) deps.dispatch({ type: "failed", error });
+    if (!deps.isCurrent()) return;
+    // Coût changé entre le devis et la confirmation : on présente le nouveau devis au lieu d'une erreur.
+    if (isCostChangedError(error) && error.quote) deps.dispatch({ type: "requoted", quote: error.quote, force, notice: error.message });
+    else deps.dispatch({ type: "failed", error });
   }
 }
 

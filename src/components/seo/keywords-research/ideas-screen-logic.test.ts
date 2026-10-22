@@ -137,7 +137,7 @@ describe("paramètres d'adresse", () => {
 
 describe("libellés", () => {
   it("origine : mémoire ou coût réel", () => {
-    expect(resultOriginLabel(result({ fromCache: true }))).toBe("Données du 2026-10-22 (en mémoire, gratuit)");
+    expect(resultOriginLabel(result({ fromCache: true }))).toBe("Données du 22/10/2026 (en mémoire, gratuit)");
     expect(norm(resultOriginLabel(result({ fromCache: false, actualCostUsd: 0.012 })))).toBe("Coût réel : 0,0120 $");
   });
   it("compteur avec le total du fournisseur", () => {

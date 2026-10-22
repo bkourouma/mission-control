@@ -256,7 +256,7 @@ export function withoutItem(items: readonly KeywordListItemDto[], itemId: string
   return items.filter((item) => item.id !== itemId);
 }
 
-/** Date des chiffres figés : « données du 2026-10-22 » ; à défaut, la date de collecte de la fiche, puis un texte clair. */
+/** Date des chiffres figés : « données du 22/10/2026 » ; à défaut, la date de collecte de la fiche, puis un texte clair. */
 export function figuresDateLabel(item: Pick<KeywordListItemDto, "dataAt" | "data">): string {
   const iso = item.dataAt ?? item.data?.collectedAt ?? null;
   return iso ? dataDateLabel(iso) : "chiffres non disponibles";

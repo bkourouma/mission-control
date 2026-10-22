@@ -182,7 +182,7 @@ export function IdeasActionBar({
       <AddToListDialog api={api} items={listItems} open={addOpen} onClose={() => setAddOpen(false)} onDone={done} siteId={context.siteId} />
       <ExportDialog
         api={api}
-        source={{ type: "ideas", mode: source.mode, seed: source.seed, locationCode: source.locationCode, languageCode: source.languageCode, filter: source.filter }}
+        source={{ type: "ideas", mode: source.mode, seed: source.seed, locationCode: source.locationCode, languageCode: source.languageCode, limit: source.limit, filter: source.filter }}
         selectedKeywords={selected.map((idea) => idea.keyword)}
         filteredCount={filteredCount}
         open={exportOpen}

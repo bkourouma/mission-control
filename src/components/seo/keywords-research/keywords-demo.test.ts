@@ -9,7 +9,7 @@ import {
   type IdeaMode,
   type KeywordIdea,
 } from "@/lib/seo/keywords-research/types";
-import { createKeywordsApi } from "./api-source";
+import { USE_DEMO_DATA, createKeywordsApi } from "./api-source";
 import {
   DEMO_IDEAS,
   DEMO_LISTS,
@@ -106,7 +106,7 @@ describe("fiche d'un mot-clé", () => {
   it("devis : coût de la fiche, dépense 3,42 $ sur 50 $, pas de cache au départ", async () => {
     const quote = await api().quoteCard(PARAMS);
     expect(quote).toEqual({
-      estimate: estimateKeywordCardCost(),
+      estimate: { usd: estimateKeywordCardCost().usd, parts: expect.any(Array) },
       fromCache: false,
       cachedAt: null,
       spentUsd: 3.42,
@@ -258,7 +258,7 @@ describe("idées par mode", () => {
     const d = api();
     const query = ideasQuery("related");
     const quote = await d.quoteIdeas(query);
-    expect(quote.estimate).toEqual(estimateIdeasCost("related"));
+    expect(quote.estimate.usd).toBe(estimateIdeasCost("related").usd);
     expect(quote.fromCache).toBe(false);
     await d.fetchIdeas(query);
     expect((await d.quoteIdeas(query)).fromCache).toBe(true);
@@ -295,7 +295,7 @@ describe("stratégie", () => {
 
   it("devis selon le nombre de mots de départ", async () => {
     const quote = await api().quoteStrategy(request);
-    expect(quote.estimate).toEqual(estimateStrategyCost(2));
+    expect(quote.estimate.usd).toBe(estimateStrategyCost(2).usd);
     expect(quote.fromCache).toBe(false);
     expect((await api().quoteStrategy({ ...request, seeds: ["plafond"] })).exceedsCap).toBe(true);
     expect((await error(api().quoteStrategy({ ...request, seeds: ["erreur"] }))).status).toBe(503);
@@ -305,15 +305,16 @@ describe("stratégie", () => {
     const demo = api();
     expect(await demo.latestStrategy()).toBeNull();
     const started = await demo.startStrategy(request);
-    expect(started).toMatchObject({ status: "RUNNING", result: null, siteId: "demo", seeds: ["audit seo", "agence seo"] });
-    expect(await demo.latestStrategy()).toMatchObject({ id: started.id, status: "RUNNING" });
-    expect((await demo.getStrategy(started.id)).status).toBe("RUNNING");
-    const done = await demo.getStrategy(started.id);
+    expect(started.strategy).toMatchObject({ status: "RUNNING", result: null, siteId: "demo", seeds: ["audit seo", "agence seo"] });
+    expect(started.resumable).toBe(false);
+    expect((await demo.latestStrategy())?.strategy).toMatchObject({ id: started.strategy.id, status: "RUNNING" });
+    expect((await demo.getStrategy(started.strategy.id)).strategy.status).toBe("RUNNING");
+    const done = (await demo.getStrategy(started.strategy.id)).strategy;
     expect(done.status).toBe("DONE");
     expect(done.result).toEqual(DEMO_STRATEGY);
     expect(done.costUsd).toBe(estimateStrategyCost(2).usd);
     expect(done.completedAt).not.toBeNull();
-    expect(await demo.latestStrategy()).toMatchObject({ status: "DONE" });
+    expect((await demo.latestStrategy())?.strategy).toMatchObject({ status: "DONE" });
   });
 
   it("terminée aussi après 1,5 s, selon l'horloge", async () => {
@@ -321,8 +322,8 @@ describe("stratégie", () => {
     const demo = api({ now: () => new Date(ms) });
     const started = await demo.startStrategy(request);
     ms += 1600;
-    expect((await demo.latestStrategy())?.status).toBe("DONE");
-    expect((await demo.getStrategy(started.id)).status).toBe("DONE");
+    expect((await demo.latestStrategy())?.strategy.status).toBe("DONE");
+    expect((await demo.getStrategy(started.strategy.id)).strategy.status).toBe("DONE");
   });
 
   it("stratégie inconnue : 404 ; plafond : 402 ; erreur : 503", async () => {
@@ -519,8 +520,8 @@ describe("déterminisme et accès", () => {
     expect(performance.now() - start).toBeGreaterThanOrEqual(30);
   });
 
-  it("createKeywordsApi renvoie l'accès de démonstration tant que la constante est vraie", () => {
-    const keywordsApi = createKeywordsApi("site-1");
-    expect(keywordsApi.demo).toBe(true);
+  it("createKeywordsApi renvoie l'accès réel : la démonstration n'est plus servie aux pages", () => {
+    expect(USE_DEMO_DATA).toBe(false);
+    expect(createKeywordsApi("site-1").demo).toBe(false);
   });
 });

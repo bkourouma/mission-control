@@ -24,8 +24,8 @@ import {
 } from "@/lib/seo/keywords-research/types";
 import type { AddItemsResult, KeywordExportRequest, KeywordHandoffResult } from "./api-types";
 
-/** Nombre maximal de mots-clés envoyés d'un coup vers le suivi ou la rédaction. */
-export const MAX_HANDOFF_KEYWORDS = 10;
+/** Nombre maximal de mots-clés envoyés d'un coup vers le suivi ou la rédaction (la route accepte 20 envois au plus vers la rédaction). */
+export const MAX_HANDOFF_KEYWORDS = 20;
 
 /** Recherche qui a produit les idées : mot de départ, pays, langue et filtre en cours. */
 export interface IdeasActionSource {
@@ -33,6 +33,8 @@ export interface IdeasActionSource {
   seed: string;
   locationCode: number;
   languageCode: string;
+  /** Limite de la recherche d'origine, renvoyée telle quelle à l'export. */
+  limit?: number;
   filter: KeywordFilter;
 }
 
@@ -43,6 +45,7 @@ export interface IdeasExportBase {
   seed: string;
   locationCode: number;
   languageCode: string;
+  limit?: number;
   filter: KeywordFilter;
 }
 
@@ -237,6 +240,11 @@ export function summarizeHandoffs(to: HandoffTarget, outcomes: readonly HandoffO
   for (const outcome of outcomes) {
     if ("error" in outcome) {
       failed.push({ keyword: outcome.keyword, message: describeServiceError(outcome.error, "ai").message });
+      continue;
+    }
+    if (outcome.result.outcome === "refused") {
+      // Rien n'a été ajouté (plafond de mots-clés suivis atteint, mot-clé refusé) : c'est un échec, pas un « déjà présent ».
+      failed.push({ keyword: outcome.keyword, message: outcome.result.message });
       continue;
     }
     if (outcome.result.created) created += 1;

@@ -10,10 +10,10 @@ import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ContentStrategyDto, ContentStrategyRequest, HandoffTarget } from "@/lib/seo/keywords-research/types";
+import type { ContentStrategyRequest, HandoffTarget } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
 import { createKeywordsApi } from "./api-source";
-import type { KeywordHandoffResult, KeywordsApi, KeywordsScreenContext } from "./api-types";
+import type { KeywordHandoffResult, KeywordsApi, KeywordsScreenContext, StrategyState } from "./api-types";
 import { formatUsd } from "./keyword-format";
 import { locationLabel, languageLabel } from "./location-options";
 import { QuotePanel } from "./quote-panel";
@@ -62,6 +62,12 @@ interface HandoffState {
 
 const NO_HANDOFF: HandoffState = { busy: false, result: null, error: null };
 
+/** Demande de lancement ou de reprise : `resumeId` désigne la stratégie à reprendre (sans repayer ce qui l'est déjà). */
+interface StrategyRunParams {
+  request: ContentStrategyRequest;
+  resumeId: string | null;
+}
+
 /**
  * Écran Stratégie de contenu : de 1 à 5 mots-clés de départ, devis confirmé avant tout calcul payant, lecture de
  * l'avancement, puis carte des sujets (page pilier et sous-pages). Une stratégie déjà en cours est reprise sans rien relancer.
@@ -72,27 +78,28 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
 
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
-  const [strategy, setStrategy] = useState<ContentStrategyDto | null>(null);
+  const [strategyState, setStrategyState] = useState<StrategyState | null>(null);
+  const strategy = strategyState?.strategy ?? null;
   const [watch, setWatch] = useState<Watch | null>(null);
   const [timedOut, setTimedOut] = useState(false);
   const [pollError, setPollError] = useState<unknown>(null);
-  const [handled, setHandled] = useState<ContentStrategyDto | null>(null);
+  const [handled, setHandled] = useState<StrategyState | null>(null);
   const [handoff, setHandoff] = useState<HandoffState>(NO_HANDOFF);
 
-  const run = useQuotedRun<ContentStrategyRequest, ContentStrategyDto>({
-    quote: (request) => keywords.quoteStrategy(request),
-    run: (request) => keywords.startStrategy(request),
+  const run = useQuotedRun<StrategyRunParams, StrategyState>({
+    quote: ({ request }) => keywords.quoteStrategy(request),
+    run: ({ request, resumeId }) => (resumeId ? keywords.resumeStrategy(resumeId, request) : keywords.startStrategy(request)),
   });
-  const { state, ask, confirm, cancel } = run;
+  const { state, params, ask, confirm, cancel } = run;
 
   // Une stratégie lancée : on l'affiche et on suit son avancement (ajustement pendant le rendu, sans effet).
   if (state.phase === "done" && state.result !== handled) {
     setHandled(state.result);
-    setStrategy(state.result);
+    setStrategyState(state.result);
     setTimedOut(false);
     setPollError(null);
     setHandoff(NO_HANDOFF);
-    setWatch({ id: state.result.id, token: (watch?.token ?? 0) + 1 });
+    setWatch({ id: state.result.strategy.id, token: (watch?.token ?? 0) + 1 });
   }
 
   // Dernière stratégie du site ; si elle est en cours, la lecture reprend sans rien relancer.
@@ -102,9 +109,9 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
       .latestStrategy()
       .then((latest) => {
         if (cancelled) return;
-        setStrategy((current) => current ?? latest);
+        setStrategyState((current) => current ?? latest);
         setLoad({ kind: "ready" });
-        if (latest && isInProgress(latest.status)) setWatch((current) => current ?? { id: latest.id, token: 0 });
+        if (latest && !latest.resumable && isInProgress(latest.strategy.status)) setWatch((current) => current ?? { id: latest.strategy.id, token: 0 });
       })
       .catch((error: unknown) => {
         if (!cancelled && !isAbortError(error)) setLoad({ kind: "error", error });
@@ -114,7 +121,7 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
     };
   }, [keywords, reloadKey]);
 
-  // Lecture de l'avancement toutes les 2 s, annulée au démontage ou dès qu'une autre stratégie est suivie.
+  // Lecture de l'avancement toutes les 4 s, annulée au démontage ou dès qu'une autre stratégie est suivie.
   useEffect(() => {
     if (!watch) return;
     let current = true;
@@ -122,7 +129,7 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
       read: (id) => keywords.getStrategy(id),
       sleep,
       isCurrent: () => current,
-      onUpdate: (next) => setStrategy(next),
+      onUpdate: (next) => setStrategyState(next),
     }).then((outcome) => {
       if (!current) return;
       if (outcome.kind === "timeout") setTimedOut(true);
@@ -140,9 +147,10 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
     setWatch({ id: strategy.id, token: (watch?.token ?? 0) + 1 });
   }
 
-  function retry() {
+  // Reprise : le devis ne porte que sur ce qui reste à payer ; la stratégie existante est reprise, pas dupliquée.
+  function resume() {
     if (!strategy) return;
-    ask({ seeds: strategy.seeds, locationCode: strategy.locationCode, languageCode: strategy.languageCode });
+    ask({ request: { seeds: strategy.seeds, locationCode: strategy.locationCode, languageCode: strategy.languageCode }, resumeId: strategy.id });
   }
 
   async function sendHandoff(to: HandoffTarget, keyword: string) {
@@ -157,7 +165,8 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
     }
   }
 
-  const view = strategy ? describeStrategyStatus(strategy) : null;
+  const view = strategy ? describeStrategyStatus(strategy, strategyState?.resumable ?? false) : null;
+  const progress = strategyState?.progress ?? null;
   const quoting = state.phase === "quoting";
   const starting = state.phase === "running";
   const busy = quoting || starting || (view?.inProgress ?? false);
@@ -176,7 +185,7 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
           defaultLocationCode={context.locationCode}
           defaultLanguageCode={context.languageCode}
           busy={busy}
-          onSubmit={(request) => ask(request)}
+          onSubmit={(request) => ask({ request, resumeId: null })}
         />
       </Panel>
 
@@ -189,7 +198,8 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
         {state.phase === "confirm" && (
           <QuotePanel
             quote={state.quote}
-            confirmLabel="Lancer la stratégie"
+            notice={state.notice}
+            confirmLabel={params?.resumeId ? "Reprendre la stratégie" : "Lancer la stratégie"}
             onConfirm={confirm}
             onCancel={cancel}
             siteId={context.siteId}
@@ -249,6 +259,11 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
                 {strategy.seeds.join(" · ")} — {locationLabel(strategy.locationCode)}, {languageLabel(strategy.languageCode).toLowerCase()}
                 {view.status === "DONE" && strategy.result ? ` — ${resultSummary(strategy.result)}` : ""}
               </p>
+              {view.inProgress && progress && (
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {progress.label}
+                </p>
+              )}
               {view.status === "DONE" && (
                 <p className="text-xs text-muted-foreground tabular-nums">
                   Coût de cette stratégie : <strong className="font-medium text-foreground">{formatUsd(strategy.costUsd)}</strong>
@@ -256,9 +271,9 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
               )}
             </div>
             {view.canRetry && (
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={retry}>
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={resume}>
                 <RotateCcw aria-hidden />
-                Réessayer
+                Reprendre
               </Button>
             )}
           </div>

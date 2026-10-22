@@ -11,10 +11,10 @@ import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { IDEA_MODES, type IdeaMode, type KeywordFilter, type KeywordIdeasResult, type KeywordSearchParams } from "@/lib/seo/keywords-research/types";
+import { IDEA_MODES, type IdeaMode, type KeywordFilter, type KeywordSearchParams } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
 import { createKeywordsApi } from "./api-source";
-import type { IdeasQuery, KeywordQuote, KeywordsApi, KeywordsScreenContext } from "./api-types";
+import type { IdeasFetched, IdeasQuery, KeywordQuote, KeywordsApi, KeywordsScreenContext } from "./api-types";
 import { ClusterTree } from "./cluster-tree";
 import { findCluster } from "./cluster-logic";
 import { IdeasActionBar } from "./ideas-actions";
@@ -72,13 +72,13 @@ export function IdeasScreen({
   const [mode, setMode] = useState<IdeaMode>(initialMode ?? DEFAULT_IDEA_MODE);
   const [search, setSearch] = useState<IdeasSearch | null>(null);
   const [results, setResults] = useState<ModeResults>(emptyModeResults);
-  const [handled, setHandled] = useState<KeywordIdeasResult | null>(null);
+  const [handled, setHandled] = useState<IdeasFetched | null>(null);
   const [filter, setFilter] = useState<KeywordFilter>(NO_FILTER);
   const [clusterId, setClusterId] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
   const [groupsOpen, setGroupsOpen] = useState(false);
 
-  const run = useQuotedRun<IdeasQuery, KeywordIdeasResult>({
+  const run = useQuotedRun<IdeasQuery, IdeasFetched>({
     quote: (query) => keywords.quoteIdeas(query),
     run: (query, force) => keywords.fetchIdeas(query, { force }),
   });
@@ -120,7 +120,8 @@ export function IdeasScreen({
   }, [initialSeed, initialMode, context.locationCode, context.languageCode]);
 
   const result = results[mode];
-  const clusters = useMemo(() => (result ? keywords.groupIdeas(result.ideas) : []), [result, keywords]);
+  // Groupes calculés par le serveur ; calcul local de repli s'il n'en a pas fourni.
+  const clusters = useMemo(() => (result ? (result.clusters ?? keywords.groupIdeas(result.ideas)) : []), [result, keywords]);
   const cluster = clusterId ? findCluster(clusters, clusterId) : null;
   const visible = useMemo(() => (result ? visibleIdeas(result.ideas, filter, cluster) : []), [result, filter, cluster]);
   const effectiveSelected = useMemo(() => restrictSelection(selected, visible), [selected, visible]);
@@ -173,6 +174,7 @@ export function IdeasScreen({
             {forThisMode && state.phase === "confirm" && (
               <QuotePanel
                 quote={quoteForDisplay(state.quote, state.force)}
+                notice={state.notice}
                 confirmLabel={`Chercher en mode ${modeInfo.label}`}
                 onConfirm={confirm}
                 onForce={params ? () => ask(params, { force: true }) : undefined}
@@ -196,7 +198,7 @@ export function IdeasScreen({
             )}
           </div>
 
-          {!result && !(forThisMode && busy) && !(forThisMode && state.phase === "confirm") && (
+          {!result && !(forThisMode && busy) && !(forThisMode && (state.phase === "confirm" || (state.phase === "error" && !isAbortError(state.error)))) && (
             <section aria-label={`Mode ${modeInfo.label}`} className="min-w-0 space-y-3 rounded-xl border border-dashed border-border p-4 sm:p-6">
               {search ? (
                 <>
@@ -246,16 +248,16 @@ export function IdeasScreen({
                 </div>
               </div>
 
-              <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[19rem_minmax(0,1fr)]">
+              <div className="grid min-w-0 items-start gap-4 2xl:grid-cols-[19rem_minmax(0,1fr)]">
                 <section aria-label="Groupes de mots-clés" className="min-w-0 rounded-xl border border-border bg-card">
-                  <div className="flex items-center justify-between gap-2 p-3 lg:hidden">
+                  <div className="flex items-center justify-between gap-2 p-3 2xl:hidden">
                     <h3 className="text-sm font-medium">Groupes{cluster ? ` · ${cluster.label}` : ""}</h3>
                     <Button type="button" variant="outline" size="sm" aria-expanded={groupsOpen} onClick={() => setGroupsOpen((o) => !o)}>
                       {groupsOpen ? "Replier" : "Afficher"}
                       {groupsOpen ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
                     </Button>
                   </div>
-                  <div className={cn("p-3 pt-0 lg:block lg:p-3", groupsOpen ? "block" : "hidden")}>
+                  <div className={cn("p-3 pt-0 2xl:block 2xl:p-3", groupsOpen ? "block" : "hidden")}>
                     <ClusterTree clusters={clusters} selectedId={cluster?.id ?? null} onSelect={(next) => setClusterId(next ? next.id : null)} />
                   </div>
                 </section>

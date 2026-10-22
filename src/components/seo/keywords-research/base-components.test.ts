@@ -115,9 +115,9 @@ describe("TrendMini", () => {
 const quote = (over: Partial<KeywordQuote> = {}): KeywordQuote => ({
   estimate: {
     usd: 0.096,
-    calls: [
-      { id: "keyword_overview", count: 1, usd: 0.0121 },
-      { id: "serp_top10", count: 2, usd: 0.008 },
+    parts: [
+      { label: "Fiche de mots-clés", usd: 0.0121 },
+      { label: "Dix premiers résultats", usd: 0.008 },
     ],
   },
   fromCache: false,
@@ -135,8 +135,8 @@ describe("QuotePanel", () => {
     const h = panel(quote(), { onCancel: noop });
     expect(h).toContain("0,0960 $");
     expect(h).toContain("Fiche de mots-clés");
-    expect(h).toContain("(1 requête)");
-    expect(h).toContain("(2 requêtes)");
+    expect(h).toContain("Dix premiers résultats");
+    expect(h).toContain("0,0121 $");
     expect(h).toContain("Dépense du mois : 3,50 $ sur 50,00 $");
     expect(h).toContain("Lancer la recherche");
     expect(h).toContain("Annuler");
@@ -147,7 +147,7 @@ describe("QuotePanel", () => {
   it("copie en mémoire : gratuit, date, et bouton d'actualisation si demandé", () => {
     const q = quote({ fromCache: true, cachedAt: "2026-10-22T08:00:00.000Z" });
     const h = panel(q, { onForce: noop });
-    expect(h).toContain("déjà en mémoire (données du 2026-10-22) : l’afficher ne coûte rien.");
+    expect(h).toContain("déjà en mémoire (données du 22/10/2026) : l’afficher ne coûte rien.");
     expect(h).toContain("Actualiser quand même (≈ 0,0960 $)");
     expect(panel(q)).not.toContain("Actualiser quand même");
   });
@@ -169,6 +169,16 @@ describe("QuotePanel", () => {
     expect(buttons[1]).toContain("Actualiser quand même");
     expect(buttons[1]).toMatch(DISABLED);
   });
+  it("coût changé : l'explication est annoncée au-dessus du nouveau devis", () => {
+    const h = panel(quote(), { notice: "Le coût de cette recherche a changé (0,2000 $ au lieu de 0,0960 $ annoncés)." });
+    expect(h).toContain('role="alert"');
+    expect(h).toContain("a changé");
+    expect(h).toContain("0,0960 $");
+  });
+  it("coût maximal possible (stratégie) : affiché quand il dépasse le devis", () => {
+    expect(panel(quote({ worstCaseUsd: 1.5 }))).toContain("Jusqu’à");
+    expect(panel(quote({ worstCaseUsd: null }))).not.toContain("Jusqu’à");
+  });
   it("occupé : tout est désactivé et l'état est annoncé", () => {
     const h = panel(quote(), { busy: true, onCancel: noop });
     expect(h).toContain("Recherche en cours…");
@@ -177,7 +187,7 @@ describe("QuotePanel", () => {
     expect(buttons.every((b) => DISABLED.test(b))).toBe(true);
   });
   it("plafond nul ou dépense nulle : aucun plantage", () => {
-    const h = panel(quote({ capUsd: 0, spentUsd: 0, estimate: { usd: 0, calls: [] } }));
+    const h = panel(quote({ capUsd: 0, spentUsd: 0, estimate: { usd: 0, parts: [] } }));
     expect(h).not.toContain("NaN");
     expect(h).toContain("0,0000 $");
   });

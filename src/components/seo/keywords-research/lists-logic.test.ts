@@ -195,7 +195,7 @@ describe("éléments d'une liste", () => {
     expect(withoutItem(items, "inconnu")).toHaveLength(items.length);
   });
   it("date des chiffres figés", () => {
-    expect(figuresDateLabel({ dataAt: "2026-10-05T10:00:00.000Z", data: null })).toBe("données du 2026-10-05");
+    expect(figuresDateLabel({ dataAt: "2026-10-05T10:00:00.000Z", data: null })).toBe("données du 05/10/2026");
     expect(figuresDateLabel({ dataAt: null, data: null })).toBe("chiffres non disponibles");
   });
   it("colonnes : secondaires masquées sur mobile, mot-clé et actions toujours visibles", () => {

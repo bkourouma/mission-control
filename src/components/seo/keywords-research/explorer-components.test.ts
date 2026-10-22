@@ -75,7 +75,7 @@ describe("KeywordOverviewCards", () => {
     expect(h).toContain("Difficulté inconnue");
     expect(h).toContain("Tendance indisponible");
     expect(h).toContain("Aucun élément particulier connu");
-    expect(h).toContain("données du 2026-10-22");
+    expect(h).toContain("données du 22/10/2026");
     expect(h).not.toMatch(/>0</);
     expect(h).not.toContain("0 $");
     expect(h).toContain("Mondial : —");

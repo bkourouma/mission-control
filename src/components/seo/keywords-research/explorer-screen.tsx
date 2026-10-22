@@ -205,6 +205,7 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
         {state.phase === "confirm" && (
           <QuotePanel
             quote={quoteForDisplay(state.quote, state.force)}
+            notice={state.notice}
             confirmLabel={state.force ? "Actualiser la fiche" : "Lancer la recherche"}
             siteId={context.siteId}
             onConfirm={confirm}

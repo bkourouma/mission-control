@@ -40,9 +40,10 @@ export function intentLabel(i: KeywordIntent | null): string {
   return i ? (KEYWORD_INTENT_LABELS[i] ?? DASH) : DASH;
 }
 
-/** Date des données en cache : « 2026-10-22T08:00:00Z » → « données du 2026-10-22 ». */
+/** Date des données en cache, à la française : « 2026-10-22T08:00:00Z » → « données du 22/10/2026 ». Une date illisible est reprise telle quelle. */
 export function dataDateLabel(iso: string): string {
-  return `données du ${iso.slice(0, 10)}`;
+  const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return day ? `données du ${day[3]}/${day[2]}/${day[1]}` : `données du ${iso.slice(0, 10)}`;
 }
 
 /** Dollars du panneau de devis : 4 décimales sous 1 $ (0,0960 $), 2 au-delà (12,50 $) ; espace insécable avant « $ ». */

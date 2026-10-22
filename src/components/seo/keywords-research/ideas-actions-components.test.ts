@@ -52,9 +52,9 @@ describe("IdeasActionBar", () => {
     expect(h).toContain('role="status"');
   });
 
-  it("au-delà de 10 : envois désactivés avec message, ajout à une liste possible", () => {
-    const h = bar(Array.from({ length: 11 }, (_, i) => idea(`m${i}`)));
-    expect(h).toContain("limité à 10");
+  it("au-delà de 20 : envois désactivés avec message, ajout à une liste possible", () => {
+    const h = bar(Array.from({ length: 21 }, (_, i) => idea(`m${i}`)));
+    expect(h).toContain("limité à 20");
     const add = /<button[^>]*>(?:(?!<\/button>).)*Ajouter à une liste/s.exec(h);
     expect(off(add?.[0])).toBe(false);
     const track = /<button[^>]*>(?:(?!<\/button>).)*Suivre les positions/s.exec(h);

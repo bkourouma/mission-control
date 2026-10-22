@@ -4,6 +4,7 @@
  * Aucun import de React : tout est testable sans navigateur.
  */
 import { safeHttpUrl } from "@/lib/seo/safe-url";
+import type { StrategyState } from "./api-types";
 import {
   CONTENT_STRATEGY_STATUS_LABELS,
   MAX_SEEDS,
@@ -90,9 +91,18 @@ export interface StrategyStatusView {
 
 const FAILED_FALLBACK = "le calcul n’a pas abouti.";
 
-/** Libellé, ton, message et contenu affiché pour chaque état d'une stratégie. */
-export function describeStrategyStatus(strategy: Pick<ContentStrategyDto, "status" | "error" | "result">): StrategyStatusView {
+/** Message d'une stratégie « en cours » dont plus rien ne tourne (le serveur a pu redémarrer). */
+export const INTERRUPTED_MESSAGE = "Interrompue : le calcul ne tourne plus. Reprenez-le : ce qui est déjà payé ne sera pas facturé de nouveau.";
+
+/**
+ * Libellé, ton, message et contenu affiché pour chaque état d'une stratégie. `resumable` (donné par le serveur) signale
+ * une stratégie « en cours » qui ne tourne plus : elle est présentée comme interrompue, avec la reprise proposée.
+ */
+export function describeStrategyStatus(strategy: Pick<ContentStrategyDto, "status" | "error" | "result">, resumable = false): StrategyStatusView {
   const label = CONTENT_STRATEGY_STATUS_LABELS[strategy.status];
+  if (resumable && isInProgress(strategy.status)) {
+    return { status: strategy.status, label: "Interrompue", tone: "error", message: INTERRUPTED_MESSAGE, inProgress: false, showResult: false, canRetry: true };
+  }
   switch (strategy.status) {
     case "PENDING":
       return { status: "PENDING", label, tone: "info", message: "En attente… le calcul va démarrer.", inProgress: true, showResult: false, canRetry: false };
@@ -120,9 +130,9 @@ export function describeStrategyStatus(strategy: Pick<ContentStrategyDto, "statu
 // ─────────────────────────────────────────────────────────────
 
 /** Délai entre deux lectures de l'avancement. */
-export const POLL_INTERVAL_MS = 2000;
-/** Plafond de lectures (150 × 2 s = 5 minutes). */
-export const MAX_POLL_ATTEMPTS = 150;
+export const POLL_INTERVAL_MS = 4000;
+/** Plafond de lectures (75 × 4 s = 5 minutes). */
+export const MAX_POLL_ATTEMPTS = 75;
 
 export const POLL_TIMEOUT_MESSAGE = "Le calcul prend plus de temps que prévu : vous pouvez fermer cette page, il continue en arrière-plan";
 
@@ -140,38 +150,39 @@ export function pollDecision(status: ContentStrategyStatus, attempts: number, ma
 }
 
 export type PollOutcome =
-  | { kind: "finished"; strategy: ContentStrategyDto }
-  | { kind: "timeout"; strategy: ContentStrategyDto }
+  | { kind: "finished"; state: StrategyState }
+  | { kind: "timeout"; state: StrategyState }
   | { kind: "cancelled" }
   | { kind: "error"; error: unknown };
 
 export interface PollDeps {
   /** Lecture de l'état (`api.getStrategy`). */
-  read: (id: string) => Promise<ContentStrategyDto>;
+  read: (id: string) => Promise<StrategyState>;
   /** Attente entre deux lectures. */
   sleep: (ms: number) => Promise<void>;
   /** Faux dès que la lecture n'a plus lieu d'être (démontage, nouveau lancement). */
   isCurrent: () => boolean;
   /** Appelée à chaque état lu. */
-  onUpdate: (strategy: ContentStrategyDto) => void;
+  onUpdate: (state: StrategyState) => void;
   intervalMs?: number;
   maxAttempts?: number;
 }
 
 /**
- * Relit l'état d'une stratégie toutes les 2 s tant qu'elle est en attente ou en cours, dans la limite du plafond.
+ * Relit l'état d'une stratégie toutes les 4 s tant qu'elle est en attente ou en cours, dans la limite du plafond. La lecture
+ * s'arrête dès que la stratégie est reprenable (le calcul ne tourne plus : le relire ne servirait à rien).
  * Une réponse tardive après annulation est ignorée. Ne lance jamais de nouveau calcul : seules des lectures sont faites.
  */
-export async function pollStrategy(id: string, current: ContentStrategyDto | null, deps: PollDeps): Promise<PollOutcome> {
+export async function pollStrategy(id: string, current: StrategyState | null, deps: PollDeps): Promise<PollOutcome> {
   const interval = deps.intervalMs ?? POLL_INTERVAL_MS;
   const max = deps.maxAttempts ?? MAX_POLL_ATTEMPTS;
   let latest = current;
   for (let attempts = 0; ; attempts += 1) {
     if (!deps.isCurrent()) return { kind: "cancelled" };
     if (latest) {
-      const decision = pollDecision(latest.status, attempts, max);
-      if (decision === "finished") return { kind: "finished", strategy: latest };
-      if (decision === "timeout") return { kind: "timeout", strategy: latest };
+      const decision = latest.resumable ? "finished" : pollDecision(latest.strategy.status, attempts, max);
+      if (decision === "finished") return { kind: "finished", state: latest };
+      if (decision === "timeout") return { kind: "timeout", state: latest };
       await deps.sleep(interval);
       if (!deps.isCurrent()) return { kind: "cancelled" };
     }

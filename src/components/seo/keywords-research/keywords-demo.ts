@@ -9,6 +9,7 @@
 import { ApiError } from "@/lib/api-client";
 import { csvBlob, toCsv, type CellValue, type LogicColumn } from "@/components/seo/ui/data-table-logic";
 import {
+  LABS_CALLS,
   capReachedMessage,
   estimateIdeasCost,
   estimateKeywordCardCost,
@@ -37,7 +38,6 @@ import {
   type KeywordExportColumn,
   type KeywordHandoff,
   type KeywordIdea,
-  type KeywordIdeasResult,
   type KeywordIntent,
   type KeywordListDto,
   type KeywordListItemDto,
@@ -55,9 +55,11 @@ import type {
   KeywordExportFile,
   KeywordExportRequest,
   KeywordHandoffResult,
+  IdeasFetched,
   KeywordListDetail,
   KeywordQuote,
   KeywordsApi,
+  StrategyState,
 } from "./api-types";
 import { groupIdeasLocal } from "./demo-clusters";
 import { LOCATION_OPTIONS } from "./location-options";
@@ -876,7 +878,7 @@ export function createDemoKeywordsApi(options: DemoKeywordsApiOptions = {}): Key
     const spentUsd = spentFor(capped);
     const cachedAt = cacheKey ? (cache.get(cacheKey) ?? null) : null;
     return {
-      estimate,
+      estimate: { usd: estimate.usd, parts: estimate.calls.map((line) => ({ label: LABS_CALLS.find((c) => c.id === line.id)?.purpose ?? line.id, usd: line.usd })) },
       fromCache: cachedAt !== null,
       cachedAt,
       spentUsd,
@@ -931,6 +933,11 @@ export function createDemoKeywordsApi(options: DemoKeywordsApiOptions = {}): Key
   function summaryOf(detail: KeywordListDetail): KeywordListSummary {
     const { id, name, tags, itemCount, updatedAt } = detail.list;
     return { id, name, tags: [...tags], itemCount, updatedAt };
+  }
+
+  /** État d'une stratégie simulée : jamais reprenable, avancement non détaillé. */
+  function stateOf(dto: ContentStrategyDto): StrategyState {
+    return { strategy: structuredClone(dto), progress: null, resumable: dto.status === "FAILED" };
   }
 
   /** Fait avancer la stratégie simulée : terminée après deux lectures ou 1,5 s. */
@@ -997,7 +1004,7 @@ export function createDemoKeywordsApi(options: DemoKeywordsApiOptions = {}): Key
       failIfUnavailable([query.query]);
       return makeQuote(estimateIdeasCost(query.mode, limitOf(query)), ideasKey(query), isCapped([query.query]));
     },
-    async fetchIdeas(query, fetchOptions): Promise<KeywordIdeasResult> {
+    async fetchIdeas(query, fetchOptions): Promise<IdeasFetched> {
       await delay(latencyMs);
       failIfUnavailable([query.query]);
       const estimate = estimateIdeasCost(query.mode, limitOf(query));
@@ -1019,6 +1026,8 @@ export function createDemoKeywordsApi(options: DemoKeywordsApiOptions = {}): Key
         actualCostUsd: fromCache ? 0 : estimate.usd,
         fromCache,
         collectedAt,
+        limit: limitOf(query),
+        clusters: null,
       };
     },
     groupIdeas(ideas: KeywordIdea[]): KeywordCluster[] {
@@ -1031,7 +1040,7 @@ export function createDemoKeywordsApi(options: DemoKeywordsApiOptions = {}): Key
       failIfUnavailable(request.seeds);
       return makeQuote(estimateStrategyCost(request.seeds.length), null, isCapped(request.seeds));
     },
-    async startStrategy(request: ContentStrategyRequest) {
+    async startStrategy(request: ContentStrategyRequest): Promise<StrategyState> {
       await delay(latencyMs);
       failIfUnavailable(request.seeds);
       failIfCapped(request.seeds, estimateStrategyCost(request.seeds.length));
@@ -1050,19 +1059,26 @@ export function createDemoKeywordsApi(options: DemoKeywordsApiOptions = {}): Key
         completedAt: null,
       };
       strategy = { dto, polls: 0, startedAtMs: created.getTime() };
-      return structuredClone(dto);
+      return stateOf(dto);
+    },
+    async resumeStrategy(strategyId) {
+      await delay(latencyMs);
+      if (!strategy || strategy.dto.id !== strategyId) throw new ApiError(404, "Stratégie introuvable.");
+      if (strategy.dto.status === "DONE") throw new ApiError(409, "Cette stratégie est déjà terminée.");
+      strategy = { dto: { ...strategy.dto, status: "RUNNING", error: null }, polls: 0, startedAtMs: now().getTime() };
+      return stateOf(strategy.dto);
     },
     async getStrategy(id) {
       await delay(latencyMs);
       if (!strategy || strategy.dto.id !== id) throw new ApiError(404, "Stratégie introuvable.");
       refreshStrategy(true);
-      return structuredClone(strategy.dto);
+      return stateOf(strategy.dto);
     },
     async latestStrategy() {
       await delay(latencyMs);
       if (!strategy) return null;
       refreshStrategy(false);
-      return structuredClone(strategy.dto);
+      return stateOf(strategy.dto);
     },
 
     // Listes

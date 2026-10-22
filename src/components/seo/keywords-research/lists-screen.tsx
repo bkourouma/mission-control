@@ -319,9 +319,9 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
       )}
 
       {load.kind === "ready" && all.length > 0 && (
-        <div className={cn("grid min-w-0 items-start gap-4", openId && "lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]")}>
+        <div className={cn("grid min-w-0 items-start gap-4", openId && "2xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]")}>
           <section aria-label="Vos listes" className="min-w-0 space-y-3">
-            <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_11rem] lg:grid-cols-1 xl:grid-cols-[minmax(0,1fr)_10rem_11rem]">
+            <div className={cn("grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_11rem]", openId && "2xl:grid-cols-1")}>
               <div className="min-w-0 space-y-1">
                 <label htmlFor={`${uid}-filter`} className="text-xs font-medium text-muted-foreground">
                   Rechercher une liste

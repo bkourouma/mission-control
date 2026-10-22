@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { LABS_CALLS, capReachedMessage } from "@/lib/seo/keywords-research/cost";
+import { capReachedMessage } from "@/lib/seo/keywords-research/cost";
 import { cn } from "@/lib/utils";
 import type { KeywordQuote } from "./api-types";
 import { dataDateLabel, formatUsd } from "./keyword-format";
@@ -24,6 +24,7 @@ export function QuotePanel({
   onConfirm,
   onForce,
   onCancel,
+  notice,
   className,
 }: {
   quote: KeywordQuote;
@@ -33,9 +34,11 @@ export function QuotePanel({
   onForce?: () => void;
   onCancel?: () => void;
   siteId?: string;
+  /** Explication affichée au-dessus du devis (par exemple : le coût a changé depuis le devis précédent). */
+  notice?: string;
   className?: string;
 }) {
-  const { estimate, fromCache, cachedAt, spentUsd, capUsd, exceedsCap } = quote;
+  const { estimate, fromCache, cachedAt, spentUsd, capUsd, exceedsCap, worstCaseUsd } = quote;
   // Afficher une copie en mémoire est gratuit, même si une nouvelle recherche dépasserait le plafond.
   const confirmBlocked = exceedsCap && !fromCache;
   const spentPct = percentOf(spentUsd, capUsd);
@@ -43,6 +46,11 @@ export function QuotePanel({
 
   return (
     <section aria-label="Coût de la recherche" className={cn("min-w-0 space-y-3 rounded-xl border border-border bg-card p-4", className)}>
+      {notice && (
+        <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm text-amber-300">
+          {notice}
+        </p>
+      )}
       {fromCache ? (
         <p className="text-sm text-foreground">
           Cette recherche est déjà en mémoire ({cachedAt ? dataDateLabel(cachedAt) : "données récentes"}) : l’afficher ne coûte rien.
@@ -52,20 +60,20 @@ export function QuotePanel({
           <p className="text-sm text-foreground">
             Coût estimé de la recherche : <strong className="tabular-nums">{formatUsd(estimate.usd)}</strong>
           </p>
-          {estimate.calls.length > 0 && (
+          {estimate.parts.length > 0 && (
             <ul className="space-y-1 text-xs text-muted-foreground">
-              {estimate.calls.map((line) => {
-                const purpose = LABS_CALLS.find((c) => c.id === line.id)?.purpose ?? line.id;
-                return (
-                  <li key={line.id} className="flex min-w-0 items-baseline justify-between gap-3">
-                    <span className="min-w-0">
-                      {purpose} <span className="whitespace-nowrap">({line.count} {line.count > 1 ? "requêtes" : "requête"})</span>
-                    </span>
-                    <span className="shrink-0 tabular-nums">{formatUsd(line.usd)}</span>
-                  </li>
-                );
-              })}
+              {estimate.parts.map((line, index) => (
+                <li key={`${index}-${line.label}`} className="flex min-w-0 items-baseline justify-between gap-3">
+                  <span className="min-w-0">{line.label}</span>
+                  <span className="shrink-0 tabular-nums">{formatUsd(line.usd)}</span>
+                </li>
+              ))}
             </ul>
+          )}
+          {typeof worstCaseUsd === "number" && worstCaseUsd > estimate.usd && (
+            <p className="text-xs text-muted-foreground">
+              Jusqu’à <span className="tabular-nums">{formatUsd(worstCaseUsd)}</span> si rien n’était encore en mémoire : le montant exact dépend des idées trouvées.
+            </p>
           )}
         </div>
       )}

@@ -202,13 +202,14 @@ describe("planHandoff", () => {
       ],
     });
   });
-  it("10 acceptés, 11 refusés avec un message clair", () => {
-    const ten = Array.from({ length: MAX_HANDOFF_KEYWORDS }, (_, i) => idea(`mot ${i}`));
-    expect(planHandoff("writing", ten, where).ok).toBe(true);
-    const plan = planHandoff("writing", [...ten, idea("mot 10")], where);
+  it("20 acceptés (limite de la rédaction), 21 refusés avec un message clair", () => {
+    expect(MAX_HANDOFF_KEYWORDS).toBe(20);
+    const max = Array.from({ length: MAX_HANDOFF_KEYWORDS }, (_, i) => idea(`mot ${i}`));
+    expect(planHandoff("writing", max, where).ok).toBe(true);
+    const plan = planHandoff("writing", [...max, idea("mot 20")], where);
     expect(plan.ok).toBe(false);
-    expect(!plan.ok && plan.message).toContain("limité à 10");
-    expect(!plan.ok && plan.message).toContain("11");
+    expect(!plan.ok && plan.message).toContain("limité à 20");
+    expect(!plan.ok && plan.message).toContain("21");
   });
   it("sélection vide", () => {
     expect(planHandoff("tracking", [], where)).toEqual({ ok: false, message: "Sélectionnez au moins un mot-clé dans le tableau." });
@@ -236,6 +237,17 @@ describe("sendHandoffs et summarizeHandoffs", () => {
     expect(summary.text).toBe("Suivre les positions : 2 envoyés, 1 déjà présent, 1 en échec.");
   });
 
+  it("un envoi refusé (plafond de mots-clés suivis) est un échec, pas un « déjà présent »", () => {
+    const refused: KeywordHandoffResult = { message: "1 non ajouté : le plafond de 500 mots-clés suivis est atteint.", href: null, created: false, outcome: "refused" };
+    const summary = summarizeHandoffs("tracking", [
+      { keyword: "a", result: refused },
+      { keyword: "b", result: { message: "ok", href: "/seo/s/positions", created: false, outcome: "existing" } },
+    ]);
+    expect(summary.failed).toEqual([{ keyword: "a", message: refused.message }]);
+    expect(summary.existing).toBe(1);
+    expect(summary.text).toBe("Suivre les positions : 1 déjà présent, 1 en échec.");
+  });
+
   it("tout réussi, un seul envoi", () => {
     const summary = summarizeHandoffs("writing", [{ keyword: "a", result: reply(true, "/seo/s/redaction/d1") }]);
     expect(summary.text).toBe("Rédiger un contenu : 1 envoyé.");
@@ -258,8 +270,8 @@ describe("textes de la barre", () => {
   it("explication selon la sélection", () => {
     expect(selectionHint(0)).toContain("Cochez des lignes");
     expect(selectionHint(3)).toBeNull();
-    expect(selectionHint(10)).toBeNull();
-    expect(selectionHint(11)).toContain("limité à 10");
+    expect(selectionHint(20)).toBeNull();
+    expect(selectionHint(21)).toContain("limité à 20");
   });
 });
 
@@ -297,6 +309,11 @@ describe("portée et requête d'export", () => {
       ok: true,
       request: { format: "csv", columns: ["keyword", "cpc"], source: { ...BASE, keywords: ["vélo", "route"] } },
     });
+  });
+
+  it("sélection au format Excel : acceptée, avec les mêmes mots-clés", () => {
+    const built = buildExportRequest({ format: "xlsx", columns: ["keyword"], scope: "selection", source: BASE, selectedKeywords: ["Vélo", "route"], filteredCount: 50 });
+    expect(built).toEqual({ ok: true, request: { format: "xlsx", columns: ["keyword"], source: { ...BASE, keywords: ["vélo", "route"] } } });
   });
 
   it("résultats filtrés : aucune propriété keywords", () => {

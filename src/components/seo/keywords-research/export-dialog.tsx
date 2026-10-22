@@ -224,7 +224,7 @@ function ExportDialogOpen({
       const file = await api.exportKeywords(built.request);
       const name = file.fileName.trim() || fallbackFileName(format, source.seed, todayIso());
       downloadBlob(file.blob, name);
-      setDone(`Fichier « ${name} » téléchargé.`);
+      setDone(`Fichier « ${name} » téléchargé.${file.truncated ? " Il a été limité à 50 000 lignes : affinez les filtres pour obtenir le reste." : ""}`);
     } catch (e) {
       if (!isAbortError(e)) setError(e instanceof Error && e.message.trim() ? e.message : "L’export a échoué. Réessayez dans un instant.");
     } finally {

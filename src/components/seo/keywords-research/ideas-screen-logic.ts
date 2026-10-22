@@ -14,6 +14,7 @@ import {
   type KeywordIdea,
   type KeywordIdeasResult,
 } from "@/lib/seo/keywords-research/types";
+import type { IdeasFetched } from "./api-types";
 import { clusterKeywordSet } from "./cluster-logic";
 import { dataDateLabel, formatUsd } from "./keyword-format";
 
@@ -21,14 +22,14 @@ import { dataDateLabel, formatUsd } from "./keyword-format";
 export const DEFAULT_IDEA_MODE: IdeaMode = "broad";
 
 /** Un résultat par mode (ou aucun). */
-export type ModeResults = Record<IdeaMode, KeywordIdeasResult | undefined>;
+export type ModeResults = Record<IdeaMode, IdeasFetched | undefined>;
 
 export function emptyModeResults(): ModeResults {
   return { broad: undefined, phrase: undefined, exact: undefined, related: undefined, suggestions: undefined, questions: undefined };
 }
 
 /** Nouveaux résultats avec celui du mode du résultat remplacé (les autres modes sont conservés). */
-export function withResult(results: ModeResults, result: KeywordIdeasResult): ModeResults {
+export function withResult(results: ModeResults, result: IdeasFetched): ModeResults {
   return { ...results, [result.mode]: result };
 }
 
@@ -79,11 +80,12 @@ export interface IdeasExportSource {
   seed: string;
   locationCode: number;
   languageCode: string;
+  limit?: number;
   filter: KeywordFilter;
 }
 
-export function buildExportSource(result: KeywordIdeasResult, filter: KeywordFilter): IdeasExportSource {
-  return { mode: result.mode, seed: result.seed, locationCode: result.locationCode, languageCode: result.languageCode, filter };
+export function buildExportSource(result: IdeasFetched, filter: KeywordFilter): IdeasExportSource {
+  return { mode: result.mode, seed: result.seed, locationCode: result.locationCode, languageCode: result.languageCode, limit: result.limit, filter };
 }
 
 type ParamValue = string | string[] | undefined;
@@ -103,7 +105,7 @@ export function modeFromParam(value: ParamValue): IdeaMode | undefined {
   return isIdeaMode(first) ? first : undefined;
 }
 
-/** Origine des données : « Données du 2026-10-22 (en mémoire, gratuit) » ou « Coût réel : 0,0120 $ ». */
+/** Origine des données : « Données du 22/10/2026 (en mémoire, gratuit) » ou « Coût réel : 0,0120 $ ». */
 export function resultOriginLabel(result: Pick<KeywordIdeasResult, "fromCache" | "collectedAt" | "actualCostUsd">): string {
   if (result.fromCache) {
     const label = dataDateLabel(result.collectedAt);

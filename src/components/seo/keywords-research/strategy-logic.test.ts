@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ContentStrategyDto, StrategyTopic } from "@/lib/seo/keywords-research/types";
+import type { StrategyState } from "./api-types";
 import { DEMO_STRATEGY } from "./keywords-demo";
 import {
   MAX_POLL_ATTEMPTS,
@@ -114,6 +115,23 @@ describe("describeStrategyStatus", () => {
   });
 });
 
+describe("stratégie interrompue", () => {
+  it("en cours mais reprenable : présentée comme interrompue, avec la reprise proposée", () => {
+    const v = describeStrategyStatus(dto("RUNNING"), true);
+    expect(v).toMatchObject({ label: "Interrompue", tone: "error", inProgress: false, canRetry: true, showResult: false });
+    expect(v.message).toContain("Reprenez-le");
+  });
+  it("terminée : jamais présentée comme interrompue", () => {
+    expect(describeStrategyStatus(dto("DONE", { result: DEMO_STRATEGY }), true).label).toBe("Terminée");
+  });
+  it("la lecture s'arrête dès que la stratégie est reprenable", async () => {
+    const read = vi.fn(async () => state(dto("RUNNING"), true));
+    const out = await pollStrategy("s1", null, { read, sleep: () => Promise.resolve(), isCurrent: () => true, onUpdate: vi.fn() });
+    expect(out.kind).toBe("finished");
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("décision de lecture", () => {
   it("lit tant que l'état est en cours, s'arrête sinon", () => {
     expect(isInProgress("PENDING")).toBe(true);
@@ -124,58 +142,63 @@ describe("décision de lecture", () => {
     expect(pollDecision("DONE", 0)).toBe("finished");
     expect(pollDecision("FAILED", 3)).toBe("finished");
   });
-  it("plafond de 150 lectures", () => {
-    expect(MAX_POLL_ATTEMPTS).toBe(150);
-    expect(POLL_INTERVAL_MS).toBe(2000);
-    expect(pollDecision("RUNNING", 149)).toBe("poll");
-    expect(pollDecision("RUNNING", 150)).toBe("timeout");
+  it("plafond de 75 lectures, une toutes les 4 s (5 minutes)", () => {
+    expect(MAX_POLL_ATTEMPTS).toBe(75);
+    expect(POLL_INTERVAL_MS).toBe(4000);
+    expect(pollDecision("RUNNING", 74)).toBe("poll");
+    expect(pollDecision("RUNNING", 75)).toBe("timeout");
     expect(pollDecision("PENDING", 5, 5)).toBe("timeout");
   });
 });
 
+/** État lu auprès du serveur autour d'une stratégie. */
+function state(strategy: ContentStrategyDto, resumable = false): StrategyState {
+  return { strategy, progress: null, resumable };
+}
+
 describe("pollStrategy", () => {
   const noWait = () => Promise.resolve();
 
-  it("lit jusqu'à la fin, attend 2 s entre deux lectures et notifie chaque état", async () => {
-    const reads = [dto("RUNNING"), dto("DONE", { result: DEMO_STRATEGY })];
+  it("lit jusqu'à la fin, attend 4 s entre deux lectures et notifie chaque état", async () => {
+    const reads = [state(dto("RUNNING")), state(dto("DONE", { result: DEMO_STRATEGY }))];
     const read = vi.fn(async () => reads.shift()!);
     const sleep = vi.fn(noWait);
     const onUpdate = vi.fn();
-    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep, isCurrent: () => true, onUpdate });
+    const out = await pollStrategy("s1", state(dto("RUNNING")), { read, sleep, isCurrent: () => true, onUpdate });
     expect(out.kind).toBe("finished");
     expect(read).toHaveBeenCalledTimes(2);
-    expect(sleep).toHaveBeenCalledWith(2000);
+    expect(sleep).toHaveBeenCalledWith(4000);
     expect(onUpdate).toHaveBeenCalledTimes(2);
   });
 
   it("reprise : un état déjà terminé ne déclenche aucune lecture", async () => {
     const read = vi.fn();
-    const out = await pollStrategy("s1", dto("DONE"), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn() });
+    const out = await pollStrategy("s1", state(dto("DONE")), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn() });
     expect(out.kind).toBe("finished");
     expect(read).not.toHaveBeenCalled();
   });
 
   it("sans état connu : première lecture immédiate, sans attente", async () => {
     const sleep = vi.fn(noWait);
-    const out = await pollStrategy("s1", null, { read: async () => dto("DONE"), sleep, isCurrent: () => true, onUpdate: vi.fn() });
+    const out = await pollStrategy("s1", null, { read: async () => state(dto("DONE")), sleep, isCurrent: () => true, onUpdate: vi.fn() });
     expect(out.kind).toBe("finished");
     expect(sleep).not.toHaveBeenCalled();
   });
 
   it("plafond atteint : délai dépassé, aucune lecture au-delà", async () => {
-    const read = vi.fn(async () => dto("RUNNING"));
-    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn(), maxAttempts: 3 });
+    const read = vi.fn(async () => state(dto("RUNNING")));
+    const out = await pollStrategy("s1", state(dto("RUNNING")), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn(), maxAttempts: 3 });
     expect(out.kind).toBe("timeout");
     expect(read).toHaveBeenCalledTimes(3);
   });
 
   it("annulation pendant l'attente : plus aucune lecture", async () => {
     let current = true;
-    const read = vi.fn(async () => dto("RUNNING"));
+    const read = vi.fn(async () => state(dto("RUNNING")));
     const sleep = vi.fn(async () => {
       current = false;
     });
-    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep, isCurrent: () => current, onUpdate: vi.fn() });
+    const out = await pollStrategy("s1", state(dto("RUNNING")), { read, sleep, isCurrent: () => current, onUpdate: vi.fn() });
     expect(out.kind).toBe("cancelled");
     expect(read).not.toHaveBeenCalled();
   });
@@ -185,9 +208,9 @@ describe("pollStrategy", () => {
     const onUpdate = vi.fn();
     const read = vi.fn(async () => {
       current = false;
-      return dto("DONE");
+      return state(dto("DONE"));
     });
-    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep: noWait, isCurrent: () => current, onUpdate });
+    const out = await pollStrategy("s1", state(dto("RUNNING")), { read, sleep: noWait, isCurrent: () => current, onUpdate });
     expect(out.kind).toBe("cancelled");
     expect(onUpdate).not.toHaveBeenCalled();
   });
@@ -197,7 +220,7 @@ describe("pollStrategy", () => {
     const read = vi.fn(async () => {
       throw boom;
     });
-    const out = await pollStrategy("s1", dto("RUNNING"), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn() });
+    const out = await pollStrategy("s1", state(dto("RUNNING")), { read, sleep: noWait, isCurrent: () => true, onUpdate: vi.fn() });
     expect(out).toEqual({ kind: "error", error: boom });
     expect(read).toHaveBeenCalledTimes(1);
   });

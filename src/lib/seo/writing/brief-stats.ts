@@ -3,7 +3,9 @@
  * sujets traités par les pages concurrentes. Aucun appel au modèle, aucun accès réseau ni base : fonctions pures et déterministes
  * (mêmes entrées, même résultat, quel que soit l'ordre d'exécution).
  */
-import { countSyllables, normalizeToken, splitSentences, wordTokens, type WordToken } from "./french-text";
+import { normalizeToken, wordTokens, type WordToken } from "./french-text";
+import { kandelMolesIndex as kandelMolesFromStats, mergeReadabilityStats, sentenceReadabilityStats } from "./scoring/readability";
+import { splitSentences } from "./scoring/sentences";
 import {
   DEFAULT_WORD_COUNT,
   WORD_COUNT_BOUNDS,
@@ -68,18 +70,16 @@ const MIN_WORDS_FOR_READABILITY = 20;
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
 /**
- * Indice de lisibilité de Kandel et Moles (adaptation française de Flesch) :
+ * Indice de lisibilité de Kandel et Moles, calculé comme celui des notes en direct (mêmes phrases, mêmes syllabes) :
  * 207 − 1,015 × (mots / phrases) − 73,6 × (syllabes / mots). Plus l'indice est haut, plus le texte est facile.
  * Renvoie null en dessous de 20 mots (indice peu fiable). Arrondi au dixième.
  */
 export function kandelMolesIndex(text: string): number | null {
   if (!text) return null;
-  const words = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? [];
-  if (words.length < MIN_WORDS_FOR_READABILITY) return null;
-  const sentences = Math.max(1, splitSentences(text).length);
-  let syllables = 0;
-  for (const word of words) syllables += countSyllables(word);
-  const index = 207 - 1.015 * (words.length / sentences) - 73.6 * (syllables / words.length);
+  const parts = splitSentences(text).map((span) => sentenceReadabilityStats(text.slice(span.start, span.end)));
+  const stats = mergeReadabilityStats(parts);
+  if (stats.words < MIN_WORDS_FOR_READABILITY) return null;
+  const index = kandelMolesFromStats(stats);
   return Number.isFinite(index) ? round1(index) : null;
 }
 

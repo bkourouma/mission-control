@@ -750,11 +750,11 @@ model DataForSeoSpend {
   @@index([createdAt])
 }
 
-// Cache des réponses DataForSEO Labs (concurrents), valable 30 jours.
+// Cache des réponses DataForSEO Labs (concurrents et recherche de mots-clés), valable 30 jours.
 model SeoLabsCache {
   id           Int      @id @default(autoincrement())
-  kind         String // domain_overview | ranked_keywords | domain_intersection
-  target       String // domaine normalisé ; pour l'intersection, domaines triés joints par « | »
+  kind         String // concurrents : domain_overview | ranked_keywords | domain_intersection ; mots-clés : voir src/lib/seo/keywords-research/cost.ts (LABS_CACHE_KINDS)
+  target       String // domaine normalisé ; pour l'intersection, domaines triés joints par « | » ; pour les mots-clés : « mot-clé » ou « mot-clé|empreinte des paramètres »
   locationCode Int
   languageCode String
   payload      String // JSON de la réponse parsée
@@ -837,6 +837,11 @@ model Site {
   checkOverrides SiteCheckOverride[]
   customChecks   SiteCustomCheck[]
   speedMeasures  PageSpeedMeasure[]
+  keywordLists      SeoKeywordList[]
+  contentStrategies SeoContentStrategy[]
+  writingProfile    SeoWritingProfile?
+  writingDocuments  SeoWritingDocument[]
+  aiSpends          SeoAiSpend[]
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
 
@@ -1234,4 +1239,176 @@ model PageSpeedMeasure {
   @@index([siteId, date])
   // suppression d'un audit : SetNull de auditId (sans cet index, un balayage complet de la table par audit supprimé)
   @@index([auditId])
+}
+
+
+// ─────────────────────────────────────────────────────────────
+// Recherche de mots-clés (F13) et assistant de rédaction par IA (F14)
+// Le cache des recherches Labs réutilise SeoLabsCache (kind libre, cible, lieu, langue, validité 30 jours).
+// Suppression d'un site : les listes, les documents de rédaction et la dépense IA sont CONSERVÉS (SetNull, comme les
+// mots-clés suivis : un travail saisi ou payé ne disparaît pas avec le site) ; les données dérivées (stratégies, fiche
+// du site) partent avec lui (Cascade).
+// ─────────────────────────────────────────────────────────────
+
+// Liste de mots-clés enregistrée. siteId nul = liste sans site (ou site supprimé).
+model SeoKeywordList {
+  id        String               @id @default(cuid())
+  siteId    String?
+  site      Site?                @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  name      String
+  tags      String               @default("[]") // JSON : étiquettes de la liste, en minuscules
+  items     SeoKeywordListItem[]
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+
+  // Un nom par site (deux listes sans site peuvent porter le même nom : SQLite traite les NULL comme distincts, la logique le vérifie).
+  @@unique([siteId, name])
+  @@index([siteId])
+}
+
+// Un mot-clé d'une liste, avec les chiffres figés au moment de l'ajout (pas de nouvel appel payant pour relire une liste).
+model SeoKeywordListItem {
+  id            String         @id @default(cuid())
+  listId        String
+  list          SeoKeywordList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  keyword       String // en minuscules, espaces normalisés
+  locationCode  Int // code lieu DataForSEO
+  locationLabel String?
+  languageCode  String // « fr »
+  data          String         @default("{}") // JSON : KeywordOverview figé à l'ajout (vide si inconnu)
+  dataAt        DateTime? // date de ces chiffres
+  tags          String         @default("[]") // JSON : étiquettes du mot-clé, en minuscules
+  note          String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@unique([listId, keyword, locationCode, languageCode])
+}
+
+enum ContentStrategyStatus {
+  PENDING // créée, calcul pas encore lancé
+  RUNNING // appels en cours
+  DONE // résultat disponible
+  FAILED // abandonnée (error renseigné)
+}
+
+// Stratégie de contenu : 5 mots-clés de départ au plus (limite appliquée côté logique), regroupés par similarité de leurs 10 premiers résultats.
+model SeoContentStrategy {
+  id           String                @id @default(cuid())
+  siteId       String
+  site         Site                  @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  seeds        String // JSON : mots-clés de départ
+  locationCode Int
+  languageCode String
+  status       ContentStrategyStatus @default(PENDING)
+  result       String? // JSON : ContentStrategyResult (sujets, pages piliers, sous-pages) ; nul tant que le calcul n'est pas terminé
+  costUsd      Float                 @default(0) // dépense DataForSEO de cette stratégie
+  error        String? // français, sans secret
+  createdAt    DateTime              @default(now())
+  completedAt  DateTime?
+
+  @@index([siteId, createdAt])
+}
+
+// Fiche du site pour l'IA : saisie une fois, reprise dans chaque demande. Une par site.
+model SeoWritingProfile {
+  id           String   @id @default(cuid())
+  siteId       String   @unique
+  site         Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  activity     String   @default("")
+  audience     String   @default("")
+  tone         Int      @default(3) // 1 très familier · 2 familier · 3 neutre · 4 soutenu · 5 très soutenu
+  avoidWords   String   @default("[]") // JSON : mots et tournures à éviter
+  instructions String   @default("") // consignes libres
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+enum WritingDocType {
+  ARTICLE // article rédigé à partir d'un brief
+  OPTIMIZED_PAGE // page existante lue puis corrigée (sourceUrl renseignée)
+  OTHER
+}
+
+enum WritingDocStatus {
+  GENERATING // génération IA en cours
+  DRAFT // brouillon
+  IN_REVIEW // en relecture
+  VALIDATED // validé par un humain (rien n'est jamais publié automatiquement)
+}
+
+// Document de rédaction. siteId nul = site supprimé (le document est conservé ; siteDomain permet de le reconnaître).
+model SeoWritingDocument {
+  id           String              @id @default(cuid())
+  siteId       String?
+  site         Site?               @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  siteDomain   String // domaine du site à la création
+  keyword      String // mot-clé cible
+  locationCode Int?
+  languageCode String              @default("fr")
+  title        String              @default("")
+  type         WritingDocType      @default(ARTICLE)
+  status       WritingDocStatus    @default(DRAFT)
+  brief        String              @default("{}") // JSON : ContentBrief
+  content      String              @default("") // HTML de l'éditeur
+  sourceUrl    String? // page optimisée, le cas échéant
+  author       String              @default("vous") // utilisateur unique
+  versions     SeoWritingVersion[]
+  aiSpends     SeoAiSpend[]
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  @@index([siteId, updatedAt])
+  @@index([siteId, keyword])
+}
+
+enum WritingVersionKind {
+  AI_GENERATION // texte produit par la génération IA
+  MANUAL_SAVE // enregistrement manuel
+  AI_COMMAND // résultat d'une commande IA sur la sélection
+}
+
+// Instantané daté d'un document (titre et contenu).
+model SeoWritingVersion {
+  id         String             @id @default(cuid())
+  documentId String
+  document   SeoWritingDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  kind       WritingVersionKind
+  label      String? // ex. « Reformuler »
+  title      String             @default("")
+  content    String
+  createdAt  DateTime           @default(now())
+
+  @@index([documentId, createdAt])
+}
+
+// Dépense IA : une ligne par appel au modèle. Le total du mois sert au plafond mensuel.
+model SeoAiSpend {
+  id           Int                 @id @default(autoincrement())
+  month        String // AAAA-MM (UTC)
+  createdAt    DateTime            @default(now())
+  usage        String // brief | topics | article | command | titles | optimize | other (voir src/lib/seo/ai/types.ts)
+  model        String
+  inputTokens  Int                 @default(0) // jetons d'entrée (cache compris)
+  outputTokens Int                 @default(0) // jetons de sortie (raisonnement compris)
+  cachedTokens Int                 @default(0) // part des jetons d'entrée lue dans le cache
+  costUsd      Float
+  costSource   String              @default("reported") // reported (coût facturé, rendu par OpenRouter) | computed (calculé avec la table de prix)
+  generationId String? // identifiant de la génération côté OpenRouter
+  documentId   String?
+  document     SeoWritingDocument? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  siteId       String?
+  site         Site?               @relation(fields: [siteId], references: [id], onDelete: SetNull)
+
+  @@index([month])
+  @@index([createdAt])
+  @@index([documentId])
+  @@index([siteId])
+}
+
+// Réglages de l'IA, communs à tous les sites : une seule ligne (id = 1), créée à la demande.
+model SeoAiSettings {
+  id            Int      @id @default(1)
+  monthlyCapUsd Float    @default(30) // plafond mensuel de dépense IA, en dollars
+  updatedAt     DateTime @updatedAt
 }

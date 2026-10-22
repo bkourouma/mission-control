@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Bot, FileText, FolderKanban, Folders, Gauge, LayoutDashboard, LineChart, Plus, Search, Settings, ShieldCheck, Swords, Tags, TrendingUp,
+  Bot, FileText, FolderKanban, Folders, Gauge, LayoutDashboard, LineChart, PenLine, Plus, Search, Settings, ShieldCheck, Swords, Tags, TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -22,6 +22,7 @@ const ICONS: Record<string, LucideIcon> = {
   parametres: Settings,
   audit: ShieldCheck,
   "mots-cles": Tags,
+  redaction: PenLine,
   concurrents: Swords,
   rapports: FileText,
 };

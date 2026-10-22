@@ -455,6 +455,178 @@ Si un lot échoue, l'erreur remonte et le site reste en place : rappeler la supp
 
 Pour le plan d'actions (à venir) : prévoir l'emplacement d'un bouton « Créer une tâche » par problème, pas la fonction.
 
+### Recherche de mots-clés et rédaction
+
+Recherche de mots-clés (F13 : fiche d'un mot-clé, dix premiers résultats, idées, groupes, filtres, stratégie de contenu, listes) et assistant de rédaction par IA (F14 : brief, génération, éditeur à notes en direct, commandes sur la sélection, optimisation d'une page, titres et descriptions, fiche du site), sur le modèle de Keyword Overview / Keyword Magic Tool / SEO Writing Assistant de Semrush et de Keywords Explorer / AI Content Helper d'Ahrefs. Les données de mots-clés viennent de **DataForSEO Labs** (même client, même compteur, même plafond de 50 $ par mois que le suivi des positions) ; les textes sont produits par un modèle de langage via **OpenRouter**. Rien n'est publié automatiquement : un humain relit, et tout texte est enregistré avec son site, son mot-clé, sa date et son auteur (« vous »).
+
+#### Modèle de données
+
+Une migration additive, `20261022090000_seo_motscles_ia` (8 `CREATE TABLE`, 12 `CREATE INDEX`, aucun `ALTER`, `DROP` ni écriture de donnée ; un test la vérifie sur base neuve, sur base remplie et contre la dérive de `schema.prisma`). Le cache des recherches Labs **réutilise `SeoLabsCache`** (aucune table dédiée : `kind` est libre, `target` accepte « mot-clé » ou « mot-clé|empreinte des paramètres », lieu et langue sont déjà des colonnes, validité de 30 jours par `isLabsCacheFresh` de `rank-types.ts`).
+
+| Modèle | Rôle | Clés, index et suppression d'un site |
+|---|---|---|
+| `SeoKeywordList` | liste de mots-clés : `siteId` nullable, `name`, `tags` (JSON, minuscules) | unique `[siteId, name]` · `[siteId]` · **SetNull** : la liste survit au site. Deux listes SANS site peuvent porter le même nom (en SQLite les NULL sont distincts) : la logique applicative le contrôle |
+| `SeoKeywordListItem` | mot-clé d'une liste : `keyword`, lieu (`locationCode`, `locationLabel`), `languageCode`, `data` (JSON de `KeywordOverview` figé à l'ajout) et `dataAt`, `tags`, `note` | unique `[listId, keyword, locationCode, languageCode]` · **Cascade** depuis la liste |
+| `SeoContentStrategy` | stratégie de contenu : `seeds` (5 au plus, limite logique), lieu, langue, `status` (`PENDING` / `RUNNING` / `DONE` / `FAILED`), `result` (JSON de `ContentStrategyResult`), `costUsd`, `error` | `[siteId, createdAt]` · **Cascade** (donnée dérivée) |
+| `SeoWritingProfile` | fiche du site pour l'IA : activité, public, `tone` (1 très familier … 5 très soutenu), mots à éviter (JSON), consignes | `siteId` unique (une par site) · **Cascade** |
+| `SeoWritingDocument` | document : `siteId` nullable + `siteDomain`, `keyword`, lieu, langue, `title`, `type` (`ARTICLE` / `OPTIMIZED_PAGE` / `OTHER`), `status` (`GENERATING` / `DRAFT` / `IN_REVIEW` / `VALIDATED`), `brief` (JSON de `ContentBrief`), `content` (HTML de l'éditeur), `sourceUrl`, `author` (« vous ») | `[siteId, updatedAt]` · `[siteId, keyword]` · **SetNull** : un texte écrit ou payé ne disparaît pas avec le site (`siteDomain` permet de le reconnaître) |
+| `SeoWritingVersion` | instantané daté (titre, contenu) : `kind` (`AI_GENERATION` / `MANUAL_SAVE` / `AI_COMMAND`), `label` | `[documentId, createdAt]` · **Cascade** depuis le document |
+| `SeoAiSpend` | **une ligne par appel au modèle** : `month` (AAAA-MM UTC), `usage`, `model`, `inputTokens`, `outputTokens`, `cachedTokens`, `costUsd`, `costSource` (`reported` : coût facturé rendu par OpenRouter, ou `computed`), `generationId`, `documentId`, `siteId` | `[month]` · `[createdAt]` · `[documentId]` · `[siteId]` · SetNull sur le document et sur le site (le compteur ne perd jamais une dépense) |
+| `SeoAiSettings` | réglages communs à tous les sites : ligne unique `id = 1`, `monthlyCapUsd` (30 par défaut) | créée à la demande par `setAiMonthlyCap` |
+
+Les mots-clés du suivi des positions (`SeoKeyword`) restent un modèle à part : une liste enregistrée est un espace de travail de recherche, pas un suivi ; l'envoi d'un mot-clé vers le suivi ou vers l'assistant passe par `KeywordHandoff`.
+
+#### Client IA (`src/lib/seo/ai/`)
+
+Fichiers : `client.ts` (`getAiState`, `aiComplete`, `aiStream`, fabrique `createAiClient` à dépendances injectables ; réexporte `getAiSpend` et `setAiMonthlyCap`), `types.ts` (contrat), `pricing.ts` (table de prix par modèle), `errors.ts` (erreurs typées en français, `scrubSecrets`), `sse.ts` (lecture du flux), `spend.ts` (compteur et plafond). **Aucun SDK** : l'API est celle, compatible OpenAI, d'OpenRouter (`POST https://openrouter.ai/api/v1/chat/completions`) appelée par `fetch`. **Les formes de requête et de réponse sont celles de cette API, à confirmer au premier appel réel** (aucun appel réel dans les tests : `fetch` est simulé).
+
+- **Modèle** : `SEO_AI_MODEL`, par défaut `deepseek/deepseek-v4.1-flash-1017` (contexte de 1 M de jetons ; 0,30 $ / 1,20 $ par million de jetons en entrée / sortie, lecture de cache 0,006 $). `deepseek/deepseek-v4-pro-0813` (1,32 $ / 3,96 $) est aussi dans la table de prix ; son prix de lecture de cache n'étant pas publié, il est compté au prix d'entrée (choix prudent). Un modèle inconnu est compté au tarif le plus élevé de la table.
+- **Clé** : `OPENROUTER_API_KEY`, lue à chaque appel et jamais figée. Sans clé, `getAiState()` renvoie `{ configured: false, message }` (message français) sans lever, les écrans s'affichent et les actions IA sont désactivées ; un appel direct rejette avec `AiError("not_configured")` avant tout accès réseau ou base. La clé n'apparaît dans aucun message, journal ni URL (`scrubSecrets` nettoie aussi les messages repris du fournisseur).
+- **Requête** : en-têtes `Authorization: Bearer`, `X-Title: Mission Control`, `HTTP-Referer` (= `APP_URL` s'il est défini). Message `system` = blocs `stable` d'abord (fiche du site, brief) puis les autres, sans valeur variable dans le préfixe : le cache automatique de DeepSeek s'appuie sur un préfixe identique (pas de `cache_control`). Raisonnement `reasoning: { effort: "low" | "medium" | "high", exclude: true }` (jamais rendu dans le texte), `usage: { include: true }`, `max_tokens` toujours posé (défaut 8 000 pour `aiComplete`, 16 000 pour `aiStream`).
+- **Sortie structurée** : `aiComplete` envoie `response_format: { type: "json_schema", json_schema: { name, strict: true, schema } }` avec le schéma issu de `z.toJSONSchema` (zod 4) et valide la réponse. Les schémas IA sont **stricts** : toutes les propriétés requises, valeurs absentes en `.nullable()`, jamais `.optional()` (`assertStrictCompatible` l'impose). JSON invalide : une seule nouvelle tentative, puis `AiError("invalid_output")`. Une troncature (`finish_reason: length`) est signalée par `truncated`.
+- **Flux** : `aiStream` renvoie tout de suite un `AiTextStream` (itérable de fragments + `result()`) ; les commentaires SSE (`: OPENROUTER PROCESSING`) sont ignorés, une erreur en cours de flux `{"error": …}` fait échouer l'itération, `AbortSignal` annule la requête. Sans paquet `usage` en fin de flux, un coût `computed` prudent est enregistré.
+- **Erreurs** : 400, 401 (clé refusée), 402 (crédit OpenRouter épuisé), 403 (modération), 408, 429 (avec `Retry-After`), 5xx traduits en français. Deux nouveaux essais au plus, sur 429, 5xx et erreurs réseau, avant tout octet reçu.
+- **Compteur et plafond** : plafond mensuel **30 $** par défaut (`SeoAiSettings`), commun à tous les sites, réglable de 0 (exclu) à 1 000 $ (`setAiMonthlyCap`, arrondi au centime). AVANT chaque appel, refus `AiError("cap_reached")` si dépense du mois + estimation prudente du coût maximal (caractères / 2,5 en entrée au prix plein, plus `max_tokens` au prix de sortie) dépasse le plafond ; APRÈS, enregistrement du coût RÉEL (`usage.cost`, source `reported`), à défaut du coût calculé (`computed`). Alerte dès 80 % (`warning`), `reached` à 100 %. Deux appels simultanés peuvent chacun passer la vérification : le dépassement possible est borné par l'estimation d'un appel. `getAiSpend(mois?)` donne dépense, plafond, reste, niveau, nombre d'appels et ventilation par usage.
+
+#### Contrats partagés
+
+Figés avec ce volet : toute évolution passe d'abord par ce document. Fichiers purs (types, constantes, schémas zod, petites fonctions), importables côté navigateur ET côté serveur.
+
+- `src/lib/seo/keywords-research/types.ts` : `KeywordOverview` (volume, volume mondial, tendance 12 mois, difficulté, niveau, intention, CPC, densité concurrentielle, éléments de la page de résultats, potentiel de trafic, sujet parent), `SerpOverviewRow` / `KeywordSerpOverview` (top 10), `IdeaMode` (`broad`, `phrase`, `exact`, `related`, `suggestions`, `questions`), `KeywordIdea`, `KeywordIdeasResult`, `KeywordCluster` (trois niveaux), `KeywordFilter` (schéma zod, `applyKeywordFilter`), `ContentStrategyResult` / `ContentStrategyDto`, DTO et schémas des listes, `KeywordHandoff` (envoi vers le suivi ou l'assistant), `KEYWORD_EXPORT_COLUMNS`. Intentions et éléments de la page de résultats viennent de `rank-types.ts` (pas de doublon). **Six niveaux de difficulté** (`difficultyLevel`) : 0-14 Très facile, 15-29 Facile, 30-49 Abordable, 50-69 Difficile, 70-84 Très difficile, 85-100 Extrême (la valeur est arrondie avant classement).
+- `src/lib/seo/keywords-research/cost.ts` : catalogue `LABS_CALLS` des appels prévus et estimateurs de coût (fiche d'un mot-clé environ 0,012 $, idées environ 0,096 $ pour 700 résultats, top 10 0,002 $, fiche complète environ 0,027 $, stratégie à 5 graines environ 0,089 $), `LABS_CACHE_KINDS` (`kw_overview`, `kw_serp`, `kw_ideas_<mode>`, `kw_difficulty`, `kw_intent`, `kw_pages` : les valeurs de `SeoLabsCache.kind`) et `keywordCacheTarget` (empreinte déterministe des paramètres). Seul `keyword_overview` est un point d'entrée déjà utilisé par le client existant ; les autres (idées, termes associés, suggestions, difficulté, intention, trafic estimé des pages, concurrents SERP, SERP direct à 0,002 $ la page) sont d'après la documentation DataForSEO et **leurs formes de réponse sont à confirmer au premier appel réel**. Le nombre de mots-clés par page (via `ranked_keywords`) n'est pas compté dans les estimations.
+- `src/lib/seo/writing/types.ts` : `SiteWritingProfile` (ton sur 5 niveaux), `ContentBrief` (longueur min / cible / max, termes liés pondérés, questions, plan H2/H3, lisibilité visée, sujets du top 10 avec leurs termes, ton visé, sources lues) et `briefAiOutputSchema` (la part demandée au modèle), DTO de documents et de versions, `ContentScores` (contenu et sujets, SEO avec dix contrôles, lisibilité de Kandel-Moles adaptée au français, ton et phrases éloignées, sujets surlignés), `SelectionCommand` (reformuler, développer, résumer, continuer, question), propositions de titre (30 à 60 caractères) et de description (70 à 160), optimisation d'une page. Les sorties du modèle n'ont pas d'identifiant : le moteur attribue les `id` (`topicIdFromLabel`, `toPageSuggestions`) et remplit en local urls, nombre de mots, termes, lisibilité et sources.
+
+#### Navigation et écrans
+
+Entrées « Mots-clés » (`/seo/[siteId]/mots-cles`) et « Rédaction » (`/seo/[siteId]/redaction`) actives dans le groupe du site, « Paramètres » en dernier ; « Rapports » reste « Bientôt ». Sous-onglets de Mots-clés : Explorer (`/mots-cles`), Idées (`/idees`), Stratégie (`/strategie`), Listes (`/listes`) ; de Rédaction : Documents (`/redaction`), Fiche du site (`/fiche-site`), Optimiser une page (`/optimiser`). Page d'un document : `/seo/[siteId]/redaction/[docId]` (404 si le document n'appartient pas au site). Logique pure des onglets dans `src/components/seo/shell/{keywords,writing}-tabs-logic.ts` ; `switchSitePath` ramène à `/redaction` en changeant de site depuis un document. Les pages sont branchées sur les routes d'API décrites plus bas.
+
+- **Accès aux données** : les écrans ne lisent jamais la base ni `fetch` directement. `createKeywordsApi(siteId)` (`src/components/seo/keywords-research/api-source.ts`, implémentation `keywords-api.ts`) et `createWritingApi(siteId)` (`src/components/seo/writing/api-source.ts`, implémentation `writing-api.ts`) renvoient les objets `KeywordsApi` et `WritingApi` (types dans `api-types.ts` de chaque dossier). Les données de démonstration (`keywords-demo.ts`, `writing-demo.ts`) ne servent plus qu'aux tests des écrans ; `USE_DEMO_DATA` vaut `false`.
+- **Mots-clés** : `explorer-screen.tsx`, `ideas-screen.tsx` (filtres, arbre de groupes, barre d'actions, ajout à une liste, export), `strategy-screen.tsx`, `lists-screen.tsx`. Un appel payant passe par un devis affiché avant confirmation (`use-quoted-run.ts`, `quote-panel.tsx`) : la confirmation renvoie en `maxCostUsd` le montant du devis affiché.
+- **Rédaction** : `documents-screen.tsx`, `profile-form.tsx` (fiche du site), `optimize-screen.tsx`, `editor-screen.tsx` (page d'un document : brief, génération, éditeur, notes, versions, export, titres et descriptions).
+- **Éditeur** : TipTap, créé avec `immediatelyRender: false` (l'éditeur n'existe qu'après le premier rendu, pour éviter un décalage entre le rendu serveur et le navigateur ; `article-editor.tsx`).
+- **Section « IA » de Paramètres du site** (`#ia` ; `src/components/seo/writing/ai-settings-*`, `ai-cap-form.tsx`, `ai-spend-panel.tsx`) : état de la clé, modèle (lecture seule), dépense du mois et plafond avec la mention « Réglage commun à tous les sites ». Le champ du plafond est modifiable : il appelle `PATCH /api/seo/[siteId]/ia` (route `ia`, voir plus bas) ; le montant est arrondi au centime et doit être strictement supérieur à 0 et au plus 1 000 $ (0 exclu). Il n'existe pas de Paramètres généraux du module.
+
+#### Routes d'API
+
+Les routes existantes du suivi des positions sous `/api/seo/[siteId]/mots-cles` (liste, ajout, `import`, `import-search-console`, `rattacher`, `collecte`, `[keywordId]`) ne bougent pas. La recherche de mots-clés prend des préfixes dédiés, sans chevauchement. Corps lus avec un plafond (`readBoundedJson`), isolation par `siteId` dans toutes les routes (une ressource d'un autre site est introuvable : 404), appels payants refusant un site archivé.
+
+**Format des erreurs.** Corps JSON `{ error: "message français" }`. Les routes de mots-clés (`keywordRoute`, `route-helpers.ts`) y ajoutent un `code` applicatif que l'écran distingue : `cap_reached` (402), `not_configured` (503), `site_archived`, `cost_changed`, `strategy_running`, `strategy_done`, `list_full`, `search_not_cached` (409), `invalid_param` (400). Un échec de DataForSEO donne 502 (message traduit, sans secret). Les routes de rédaction et `ia` (`writingHandler`, `route-kit.ts`) renvoient seulement `{ error }` avec le statut, sans code applicatif : 400 corps invalide (premier message de validation), 402 plafond mensuel d'IA atteint (ou solde DataForSEO), 404, 409 (site archivé, brief inutilisable, génération déjà en cours), 422 (page illisible), 429, 502, 503 (clé OpenRouter ou identifiants DataForSEO absents).
+
+**Recherche de mots-clés** (`/api/seo/[siteId]/mots-cles/…`, moteur `src/lib/seo/keywords-research/`)
+
+| Route | Méthodes et paramètres | Réponse et erreurs |
+|---|---|---|
+| `recherche/fiche` | GET `?q&lieu&langue` (lieu et langue absents : pays et langue du site) ; POST `{ query, locationCode, languageCode, refresh?, maxCostUsd? }` | Enveloppe `KeywordEnvelope<KeywordCard>`. POST : 402 `cap_reached` et 503 `not_configured` (corps `{ error, code, envelope }`), 409 `site_archived` ou `cost_changed` (le devis dépasse `maxCostUsd`), 400, 404 |
+| `recherche/serp` | GET `?q&lieu&langue&detail=urls\|traffic\|counts` (défaut `traffic`) ; POST comme `fiche` plus `detail?` | Enveloppe `KeywordEnvelope<KeywordSerpOverview>` ; mêmes erreurs |
+| `recherche/idees` | GET `?q&lieu&langue&mode&limite&tri&page&taille&groupes=1` plus les filtres (`volMin`, `volMax`, `kdMin`, `kdMax`, `cpcMin`, `cpcMax`, `motsMin`, `motsMax`, `intentions`, `inclure`, `exclure`, `elements`, `elementsMode`) ; POST `{ query, locationCode, languageCode, mode?, limit?, filter?, sort?, page?, pageSize?, clusters?, refresh?, maxCostUsd? }` | Enveloppe `KeywordEnvelope<IdeasView>`. `mode` : broad (défaut), phrase, exact, related, suggestions, questions ; `limite` de 1 à 1 000, incluse dans la cible du cache ; `taille` 50 par défaut, 200 au plus ; tri « volume:desc ». Le moteur renvoie toutes les idées du mode, la route filtre, trie et pagine, et calcule les groupes sur toutes les idées filtrées. Mêmes erreurs |
+| `strategie` | GET `?limite` (1 à 50, 20 par défaut) ; POST `{ action }` : `quote` `{ seeds, locationCode, languageCode }` → 200 `StrategyQuote` (rien n'est facturé, accepté même sur un site archivé) ; `start` `{ seeds, locationCode, languageCode, maxCostUsd? }` → 202 `{ strategy }` ; `resume` `{ strategyId, maxCostUsd? }` → 202 `{ strategy }` | GET `{ strategies }`. POST : 400 (0 ou plus de 5 graines, doublon, action inconnue), 402 `cap_reached`, 404, 409 `site_archived` / `strategy_running` / `cost_changed` / `strategy_done` (reprise d'une stratégie terminée), 503 `not_configured` |
+| `strategie/[strategyId]` | GET | `{ strategy, progress { phase, label, stepsDone, stepsTotal }, resumable }` ; lecture seule, ne facture ni ne relance rien ; 404 (stratégie inconnue ou d'un autre site) |
+| `listes` | GET ; POST `{ name, tags? }` | `{ lists }` ; 201 `{ list }` ; 409 (nom déjà pris, ou `list_full` à 100 listes par site) |
+| `listes/[listId]` | GET (filtres de la recherche, `tri`, `page`, `taille`) ; PATCH `{ name?, tags? }` ; DELETE | `{ list, items, total, filtered, page, pageSize, pageCount }` ; `{ list }` ; `{ deleted: true }` ; 404 |
+| `listes/[listId]/elements` | POST `{ items }` (1 à 500) ; DELETE `{ itemIds }` (1 à 500) | 201 `{ added, alreadyPresent, items }` (409 `list_full` à 5 000 éléments) ; `{ removed }` |
+| `listes/[listId]/elements/[itemId]` | PATCH `{ tags?, note? }` ; DELETE | `{ item }` ; `{ removed: 1 }` ; 404 |
+| `envoi` | POST `{ to: "tracking" \| "writing", items: [{ keyword, locationCode, languageCode, locationLabel? }] }` (1 à 500 vers le suivi ; 20 au plus par envoi vers la rédaction, `MAX_WRITING_PER_SEND`) | `{ to, message, report? \| documents? }`, aucun appel payant ; 409 `site_archived` vers la rédaction |
+| `export` | GET (paramètres d'adresse) ou POST (mêmes champs en JSON, filtre au format `KeywordFilter`) : `source=idees\|liste`, `q`, `lieu`, `langue`, `mode`, `limite` ou `liste`, `format=csv\|xlsx`, `colonnes`, `tri`, filtres ; en POST seulement, `keywords` : sélection facultative de 1 à 5 000 mots-clés (normalisés, doublons retirés), seules les idées ou éléments portant l'un d'eux sont exportés (CSV comme XLSX), après le filtre et dans le tri demandé, les mots-clés absents de la source étant ignorés ; 400 si la liste est vide ou dépasse 5 000 ; corps JSON jusqu'à 2 Mio | Téléchargement ; en-tête `X-Export-Truncated: 1` au-delà de 50 000 lignes ; 409 `search_not_cached` si la recherche n'est pas en cache ; 404 liste inconnue |
+
+**Rédaction et IA** (`/api/seo/[siteId]/…`, moteur `src/lib/seo/writing/`)
+
+| Route | Méthodes et paramètres | Réponse et erreurs |
+|---|---|---|
+| `ia` | GET ; PATCH `{ capUsd }` | `{ state, spend }` (état de la clé et du modèle, dépense du mois) ; PATCH : 400 si le plafond n'est pas dans ]0 ; 1 000] |
+| `redaction/fiche-site` | GET ; PUT (fiche entière) | `{ profile, exists, updatedAt }` ; fiche vide tant qu'elle n'est pas enregistrée |
+| `redaction/documents` | GET `?q&type&statut&limite` (1 à 500, 200 par défaut) ; POST (création d'un document vide) | `{ documents }` ; 201 `{ document }` (création permise sur un site archivé) |
+| `redaction/documents/[docId]` | GET ; PATCH (titre, contenu, statut, brief : enregistrement automatique, aucune version) ; DELETE | `{ document }` ; `{ ok: true }` ; PATCH refuse le statut `GENERATING` (400) |
+| `…/[docId]/brief` | POST `{ refresh? }` | Relève la page de résultats, construit puis enregistre le brief : `{ brief, unreadable, serp, costUsd { serp, ai } }`. Le mot-clé est celui du document ; 400 sans pays, 409 site archivé, 402, 503 |
+| `…/[docId]/generer` | POST `{ instruction? }` | Flux SSE (voir plus bas). Avant le flux, en JSON : 402, 503, 409 (site archivé, brief inutilisable, génération déjà en cours depuis moins de 10 minutes) |
+| `…/[docId]/commande` | POST `{ command, selection, context?, question?, instruction? }` ; `command` : `rephrase`, `expand`, `summarize`, `continue`, `ask` | Flux SSE, rien n'est enregistré ; mêmes refus avant le flux |
+| `…/[docId]/versions` | GET ; POST (version horodatée, le document prend ce contenu) | `{ versions }` (sans contenu) ; 201 ; 50 versions au plus par document |
+| `…/[docId]/versions/[versionId]` | GET | `{ version }` avec son contenu |
+| `…/[docId]/versions/[versionId]/restaurer` | POST | Remet l'ancienne version dans le document et crée une nouvelle version ; l'historique n'est pas réécrit |
+| `…/[docId]/export` | GET `?format=docx\|html&version=` | Téléchargement ; 400 sans format valide |
+| `redaction/titres` | POST `{ keyword, title?, content? }` | `{ titles, descriptions, costUsd, model }` (un appel IA, longueur de chaque proposition contrôlée) |
+| `redaction/optimiser` | POST `{ url, keyword? }` | 201 `{ document, scores, suggestions, costUsd }` ; adresse limitée au domaine du site, contrôlée AVANT la configuration et le plafond de l'IA (400 « n'appartient pas au domaine du site » même sans clé IA) ; 422 si aucune page n'est lisible ; le document n'est créé qu'après une analyse réussie |
+
+Les contrôles qui précèdent une action payante de rédaction, dans cet ordre : site (404), site actif (409), IA configurée (503), plafond mensuel d'IA (`assertAiBudget`, 402), puis validation du corps (400) : un 409 ou un 503 passe donc avant un 400. Exception : `optimiser` valide d'abord le corps, puis contrôle que l'adresse appartient au domaine du site (400), AVANT la configuration (503) et le plafond (402) de l'IA ; seuls le site (404) et le site actif (409) le précèdent.
+
+#### Flux SSE de la rédaction
+
+`generer` et `commande` répondent en `text/event-stream` (`sse-response.ts`, `sseResponse`). Chaque événement est une ligne `data: {JSON}` suivie d'une ligne vide, avec un champ `type` :
+
+- `start` : le flux est ouvert ;
+- `delta` : `{ text }`, un fragment à ajouter ;
+- `done` : bilan final. `generer` : `{ document, version, usage, truncated, aborted }` (le document est déjà revenu à `DRAFT`) ; `commande` : `{ html, command, usage, truncated, aborted }` ;
+- `error` : `{ error, status }`, échec en cours de flux (message français, jamais de secret).
+
+Un commentaire `: ping` part toutes les 15 secondes pour garder la connexion ouverte. Les refus détectés AVANT le flux (corps invalide, site, IA non configurée, plafond mensuel déjà atteint, brief inutilisable) sont des réponses JSON ordinaires, dont le **402** (`assertAiBudget`). Le contrôle fin du plafond (coût maximal de l'appel) a lieu au moment de l'appel au modèle, flux déjà ouvert : il sort alors en événement `error` avec `status: 402`. De même pour toute autre erreur traduite (503, 429, 502…) ; une erreur imprévue donne `status: 500`.
+
+**Annulation.** Le bouton d'arrêt ferme la connexion : le signal de la requête annule le flux du modèle. Le texte déjà reçu est conservé, `aborted` vaut `true` et le coût déjà engagé est enregistré par le client IA.
+
+**Enregistrement en fin de génération (`generer`).** Statut `GENERATING` pendant le flux (considéré périmé après 10 minutes) ; à la fin, une version `AI_GENERATION` « Génération IA » (« Génération interrompue » si annulée), puis retour à `DRAFT` AVANT l'événement `done`. Sur erreur en cours de flux, le texte partiel est conservé dans une version « Génération interrompue par une erreur », le statut revient à `DRAFT` (bloc `finally`) et l'événement `error` garde le statut de l'erreur d'origine. Le HTML produit passe par `sanitizeEditorHtml`. `commande` n'enregistre rien : l'écran insère le texte après validation, puis l'enregistre par la route des versions.
+
+**Lecture côté écran** (`src/components/seo/writing/stream-parse.ts`, `use-text-stream.ts`). `readTextStream(response, signal)` découpe le flux en événements (`SseParser`, fins de ligne unifiées, commentaires ignorés) et rend les fragments un à un. Un `error` est levé en `ApiError(status, message)` ; un flux fermé avant `done` est une coupure (`ApiError` 502) ; l'annulation par le signal termine l'itération sans erreur ; une réponse qui n'est pas du SSE est lue comme du texte brut. À la fin, le `html` final de `done` ne sert qu'à compléter ce qui manque, sans réécrire ce qui est déjà affiché.
+
+#### Notes en direct (`src/lib/seo/writing/scoring/`)
+
+Fonctions pures, sans import serveur, utilisées dans le navigateur (éditeur) et sur le serveur. Point d'entrée `scoring/index.ts` : `scoreContent({ html, brief, title, keyword, siteDomain })` renvoie exactement `ContentScores` ; `analyzeContent` renvoie en plus `details` (positions des phrases, ton de chaque phrase, détail des contrôles) ; `createContentScorer` crée un scoreur à cache. **Les formules sont résumées dans l'en-tête de `index.ts`**, qui fait foi : score de contenu par couverture pondérée des termes de chaque sujet du top 10 (`topics.ts`), score SEO sur dix contrôles (`seo.ts`), lisibilité de Kandel et Moles adaptée au français (`readability.ts`, `syllables.ts`), ton par heuristique locale (`tone.ts`, `tone-lexicon.ts`).
+
+- **Positions.** Le texte de référence est `details.text` (texte des blocs joints par un saut de ligne) ; `scores.topics.sentences[i].start/end` s'y rapportent. `details.highlights` ajoute le numéro de bloc et la position dans le bloc ; `toEditorRanges` (`editor-ranges.ts`) les convertit en positions TipTap.
+- **Côté navigateur.** `src/components/seo/writing/live-scores.ts` crée UN scoreur persistant pour tout le module (`computeLiveAnalysis`, `computeLiveScores`, exposé par `defaultComputeScores` dans `api-source.ts`) : à chaque frappe, seule la phrase modifiée est recalculée. Le surlignage est une extension TipTap, `highlight-extension.ts` : de simples décorations d'affichage, jamais de modification du document, d'entrée d'historique ni de trace dans le HTML enregistré ; `editor-logic.ts` convertit les plages et écarte les blocs dont le texte ne correspond plus à l'analyse ; les couleurs viennent de `topic-colors.ts`. Le panneau des notes est `scores-panel.tsx` / `scores-sections.tsx`.
+- **Côté serveur.** `src/lib/seo/writing/scoring-port.ts` (`getContentScorer()`) est l'unique point d'appel du calcul réel pour les moteurs : « Optimiser une page » (`optimiser`) renvoie ainsi des notes réelles.
+- **Performance visée** : moins de 30 ms par frappe pour 3 000 mots (cache par phrase, caches bornés à 20 000 entrées ; test `scoring/perf.test.ts`).
+- **Seuil de 20 mots.** Sous 20 mots, l'écran ne mesure ni la lisibilité ni le ton (`MIN_WORDS_FOR_STYLE`, `scores-logic.ts`, message « Écrivez au moins 20 mots… »). De même, la lisibilité moyenne du brief ignore les pages concurrentes de moins de 20 mots (`brief-stats.ts`).
+- Les objets renvoyés sont partagés avec le cache : ne jamais les modifier.
+
+#### Stratégie de contenu en tâche de fond
+
+`src/lib/seo/keywords-research/strategy-run.ts`, données dans `SeoContentStrategy`. `POST strategie` (`start`) crée la ligne et lance l'exécution dans le processus du serveur web SANS l'attendre (réponse 202) ; un **registre en mémoire** des exécutions actives sert à refuser une seconde stratégie du site (409 `strategy_running`).
+
+- **États** : `PENDING`, `RUNNING`, puis `DONE` ou `FAILED` (message d'erreur sans secret dans `error`).
+- **Reprise EXPLICITE seulement** : aucune reprise automatique, ni au démarrage ni à la lecture. `POST strategie` avec `action: "resume"` relance une stratégie `FAILED` ou orpheline ; une stratégie `DONE` répond 409 `strategy_done`. La reprise ne repaie pas ce qui est déjà payé : le moteur relit pendant 30 jours le cache de tout ce qui a été acheté, et la progression est déduite de ce cache (aucune colonne en plus).
+- **Orpheline** : après un redémarrage du serveur, une stratégie `RUNNING` ou `PENDING` sans exécution dans le processus est signalée `resumable: true` par `GET strategie/[strategyId]`, qui ne relance jamais rien.
+- **Écran** (`strategy-screen.tsx`, `strategy-logic.ts`) : lit la progression par `GET strategie/[strategyId]` toutes les 4 s (`POLL_INTERVAL_MS`), au plus 75 fois ; au-delà, un message indique que le calcul continue en arrière-plan.
+- Le devis (`quote`) et l'état n'utilisent que le cache (`execute: false`) : rien n'est facturé.
+
+#### Cache, devis et dépense des recherches de mots-clés
+
+- **Cache** : table `SeoLabsCache` (`cache.ts`), `kind` parmi `LABS_CACHE_KINDS` de `cost.ts` (`kw_overview`, `kw_serp`, `kw_ideas_<mode>`…), `target` = `keywordCacheTarget(mot-clé, paramètres)` (empreinte déterministe ; la limite d'idées en fait partie), lieu et langue en colonnes, validité de **30 jours** (`isLabsCacheFresh`). `refresh: true` (POST) force un nouvel appel au coût du devis.
+- **Enveloppe des GET** : jamais d'appel facturé ; statut 200 avec un `status` parmi `ready` (données en cache), `needs_call` (devis dans `estimateUsd`), `cap_reached` (le devis dépasse ce qu'il reste du plafond mensuel de 50 $) et `not_configured` (identifiants absents). Une enveloppe `needs_call` peut porter `fromCache: true` sans données : les écrans testent `data !== null`.
+- **POST** : exécute le devis confirmé. `maxCostUsd` est le coût que l'utilisateur a vu ; si le devis recalculé le dépasse, 409 `cost_changed`.
+- **Export** : relit la recherche dans le cache (`execute: false`) et ne facture jamais ; sans recherche en cache, 409 `search_not_cached`. L'écran d'export transmet les mêmes `q`, `lieu`, `langue`, `mode` et `limite` que la recherche. L'export d'une sélection de lignes (CSV ou Excel) passe aussi par cette route (POST, champ `keywords`) : aucun fichier n'est construit dans le navigateur.
+- **Dépense** : chaque appel payant enregistre son coût RÉEL au compteur de DataForSEO (`labs-runner.ts`), sous un code de service libellé dans `SERVICE_LABELS` (`spend-summary-core.ts`) : `labs_keyword_overview`, `kw_serp_top10`, `kw_page_metrics`, `kw_ranked_count`, `kw_ideas`, `kw_related`, `kw_suggestions`, `serp_live_top10` (relevé pour un brief). Le plafond de 50 $ par mois est le même que pour le suivi des positions.
+
+#### Organisation du code
+
+| Volet | Fichiers |
+|---|---|
+| Fondations | `prisma/` (migration `20261022090000_seo_motscles_ia`), `src/lib/seo/ai/**`, `src/lib/seo/keywords-research/{types,cost}.ts`, `src/lib/seo/writing/types.ts`, navigation `src/components/seo/shell/{nav-items,seo-nav,keywords-tabs*,writing-tabs*}` |
+| Moteur de recherche de mots-clés | `src/lib/seo/keywords-research/**` (hors `types.ts` et `cost.ts`) ; routes `src/app/api/seo/[siteId]/mots-cles/{recherche,listes,strategie,envoi,export}/**` |
+| Moteur de rédaction | `src/lib/seo/writing/**` (hors `types.ts` et `scoring/**`) ; routes `src/app/api/seo/[siteId]/redaction/**` et `src/app/api/seo/[siteId]/ia/` |
+| Notes en direct | `src/lib/seo/writing/scoring/**` : fonctions pures, utilisables côté navigateur et côté serveur (aucun import serveur) |
+| Écrans | `src/components/seo/keywords-research/**`, `src/components/seo/writing/**`, pages `src/app/seo/[siteId]/mots-cles/**` et `src/app/seo/[siteId]/redaction/**`, section « IA » des Paramètres (`src/app/seo/[siteId]/parametres/page.tsx`) |
+
+#### Limites connues
+
+- **Aucun test contre les services réels.** Les tests simulent `fetch` ; ni DataForSEO ni OpenRouter n'ont été appelés.
+- **Formes de réponse supposées.** Celles de DataForSEO Labs (idées, termes associés, suggestions, difficulté, intention, trafic estimé des pages, SERP, nombre de mots-clés par page) sont d'après la documentation et **à confirmer au premier appel réel** ; de même pour OpenRouter. La correction se fait dans l'analyse (`kw-parse.ts`, `ideas-parse.ts`, `src/lib/seo/ai/client.ts`), jamais dans les contrats.
+- **Registre de stratégies en mémoire** : propre à un processus, perdu au redémarrage (la stratégie devient orpheline et se reprend par `resume`) ; deux processus ne se voient pas.
+- **Corrections d'optimisation non stockées** : `optimiser` ne renvoie les corrections qu'à la création du document ; elles ne sont pas enregistrées en base.
+- **Mot-clé du brief** : la route `brief` n'accepte que `refresh` ; le mot-clé utilisé est celui du document (`buildBrief` ignore celui de la requête). L'interface ne propose pas de rafraîchissement du brief.
+- **Envoi groupé** : un envoi vers la rédaction qui échoue en cours de route laisse les brouillons déjà créés (un brouillon vierge du même site, mot-clé, lieu et langue est toutefois réutilisé).
+- **`recherche/serp`** n'est appelée par aucun écran : la fiche (`recherche/fiche`) contient déjà les dix premiers résultats ; la route reste disponible pour un usage direct.
+- **Plafond de listes** (100 par site) vérifié sans transaction : deux créations simultanées peuvent le dépasser. Deux listes SANS site peuvent porter le même nom (contrôle applicatif).
+- **Plafond d'IA** : deux appels simultanés peuvent chacun passer la vérification ; le dépassement possible est borné par l'estimation d'un appel.
+- **`ranked_keywords`** (nombre de mots-clés par page) n'est pas compté dans les estimations de `cost.ts` ; il est estimé à part par `ranked-cost.ts` (`estimateRankedCountCost`, 10 pages au plus).
+- **Lisibilité du brief** : le texte des pages concurrentes inclut les titres, alors que le scoreur des notes en direct les exclut ; l'écart peut atteindre quelques points.
+- Les identifiants des sujets de brief et des suggestions sont attribués par le moteur, pas par le modèle.
+
+#### Variables d'environnement
+
+| Variable | Rôle |
+|---|---|
+| `OPENROUTER_API_KEY` | clé d'API OpenRouter, facultative ; sans elle, les actions IA sont désactivées avec un message |
+| `SEO_AI_MODEL` | identifiant OpenRouter du modèle ; facultatif (défaut `deepseek/deepseek-v4.1-flash-1017`) ; en commentaire dans `.env.example` |
+| `DATAFORSEO_LOGIN` / `DATAFORSEO_PASSWORD` | déjà utilisées (voir « Suivi des positions et des concurrents ») |
+
 ### Bon à savoir
 
 - **GA4 = sessions organiques de tous les moteurs** (Google, Bing, DuckDuckGo, etc.), pas seulement Google ; Search Console ne couvre que Google. Les deux sources ne se comparent donc pas terme à terme.
@@ -480,7 +652,7 @@ Audit technique (voir « Cycle de vie d'un audit ») : `auditScheduleTick` (tout
 | `/seo/[siteId]/positions/{pages,cannibalisation,elements-serp}` | Sous-onglets **Pages**, **Cannibalisation**, **Éléments SERP** (éléments présents et occupants) |
 | `/seo/[siteId]/concurrents` | Concurrents : comparaison, découverte, vue d'un domaine, variations, écart de mots-clés (site + 5 concurrents) |
 | `/seo/[siteId]/agent` | Agent SEO (reprise de l'existant) ; exige encore un site Umami lié (analyses indexées par l'UUID Umami) |
-| `/seo/[siteId]/parametres` | Portée, pays, langue, propriétés, concurrents, dépôt lié, archivage ; section « Relevés de positions (DataForSEO) » (`#releves`) avec le compteur de dépense ; section « Audit » (`#audit`) : fréquence, robot, vitesse d'exploration, pages au maximum, rendu JavaScript, sources de l'exploration, règles d'inclusion et d'exclusion, identifiants HTTP chiffrés, pages de vitesse |
+| `/seo/[siteId]/parametres` | Portée, pays, langue, propriétés, concurrents, dépôt lié, archivage ; section « Relevés de positions (DataForSEO) » (`#releves`) avec le compteur de dépense ; section « IA » (`#ia`) : état de la clé, modèle, dépense du mois et plafond modifiable (0 exclu, 1 000 $ au plus) ; section « Audit » (`#audit`) : fréquence, robot, vitesse d'exploration, pages au maximum, rendu JavaScript, sources de l'exploration, règles d'inclusion et d'exclusion, identifiants HTTP chiffrés, pages de vitesse |
 | `/seo/[siteId]/audit` | **Vue d'ensemble** de l'audit : jauge du score de santé (« — » et la raison quand il est nul), compteurs d'erreurs, d'avertissements et de remarques, dix principaux problèmes, courbe du score d'un audit à l'autre, panneau de lancement (audit manuel, progression, annulation, dernier échec, prochaine échéance) |
 | `/seo/[siteId]/audit/problemes` | **Problèmes** : tous les contrôles en échec par niveau et par rapport, pages concernées par un contrôle (paginées), activation et niveau de chaque contrôle, contrôles personnalisés, export CSV |
 | `/seo/[siteId]/audit/pages` | **Explorateur de pages** : constructeur de filtres ET/OU (« contient », « commence par » et « finit par » refusent `%` et `_`), colonnes au choix, tri, pagination, « Enregistrer comme contrôle », export CSV |
@@ -488,6 +660,8 @@ Audit technique (voir « Cycle de vie d'un audit ») : `auditScheduleTick` (tout
 | `/seo/[siteId]/audit/comparaison` | **Comparaison** de deux audits : évolution du score, problèmes nouveaux et corrigés par contrôle, pages ajoutées et disparues |
 | `/seo/[siteId]/audit/vitesse` | **Vitesse** : Core Web Vitals de l'accueil et des pages suivies, mobile ou ordinateur, répartition, détail d'une page avec courbe et recommandations, mesure à la demande, avertissement quand la clé PageSpeed manque |
 | `/seo/[siteId]/audit/synthese` | **Synthèse imprimable** de l'audit (`?audit=`) : page sans navigation, destinée à l'impression du navigateur (PDF) |
+| `/seo/[siteId]/mots-cles` | **Recherche de mots-clés**, sous-onglets Explorer (`/mots-cles`), Idées (`/idees`), Stratégie (`/strategie`), Listes (`/listes`) : fiche d'un mot-clé, idées et groupes, stratégie de contenu, listes |
+| `/seo/[siteId]/redaction` | **Rédaction**, sous-onglets Documents (`/redaction`), Fiche du site (`/fiche-site`), Optimiser une page (`/optimiser`) ; page d'un document `/redaction/[docId]` (404 hors du site) : documents, fiche du site, optimisation, éditeur à notes en direct |
 
 #### Routes d'API de l'audit (`/api/seo/[siteId]/audit/`)
 
@@ -533,7 +707,7 @@ Les exports CSV sont en UTF-8 avec BOM, séparateur `;`, protégés contre l'inj
 
 `/sites` et `/sites/[id]` ne sont plus que des redirections (307) vers `/seo` et `/seo/<site lié à cet UUID Umami>` ; sans site correspondant, vers `/seo`. L'ancienne page Sites et ses composants (`src/components/sites/`) ont été retirés : tout vit dans `src/components/seo/`.
 
-**Coquille** (`src/components/seo/shell/`) : `src/app/seo/layout.tsx` pose la navigation secondaire (colonne à gauche ≥ md, onglets défilants sur téléphone) ; ses entrées et la logique « entrée active » / « changer de site sans perdre la sous-page » sont dans `nav-items.ts` (pur, testé). Pour un site : Vue d'ensemble, Search Console, Trafic organique, Positions, Concurrents, Agent SEO, Paramètres ; Audit (voir « Audit technique et vitesse ») est actif ; Mots-clés et Rapports sont des emplacements désactivés « Bientôt ». Les sous-onglets de Positions (Paysage, Vue d'ensemble, Pages, Cannibalisation, Éléments SERP) sont des **routes séparées**, une `page.tsx` chacune, sous un `positions/layout.tsx` qui pose l'en-tête et la barre `positions-tabs.tsx` (logique pure et testée dans `positions-tabs-logic.ts`) : chaque page a son dossier d'interface sous `src/components/seo/positions/`. `src/app/seo/[siteId]/layout.tsx` charge le site (404 s'il n'existe pas) et affiche l'en-tête avec le sélecteur de site.
+**Coquille** (`src/components/seo/shell/`) : `src/app/seo/layout.tsx` pose la navigation secondaire (colonne à gauche ≥ md, onglets défilants sur téléphone) ; ses entrées et la logique « entrée active » / « changer de site sans perdre la sous-page » sont dans `nav-items.ts` (pur, testé). Pour un site : Vue d'ensemble, Search Console, Trafic organique, Positions, Concurrents, Agent SEO, Paramètres ; Audit (voir « Audit technique et vitesse ») est actif ; Mots-clés et Rédaction (voir « Recherche de mots-clés et rédaction ») sont actifs, avant Paramètres ; Rapports reste un emplacement désactivé « Bientôt ». Les sous-onglets de Positions (Paysage, Vue d'ensemble, Pages, Cannibalisation, Éléments SERP) sont des **routes séparées**, une `page.tsx` chacune, sous un `positions/layout.tsx` qui pose l'en-tête et la barre `positions-tabs.tsx` (logique pure et testée dans `positions-tabs-logic.ts`) : chaque page a son dossier d'interface sous `src/components/seo/positions/`. `src/app/seo/[siteId]/layout.tsx` charge le site (404 s'il n'existe pas) et affiche l'en-tête avec le sélecteur de site.
 
 ### Kit d'interface (`src/components/seo/ui/`)
 
@@ -563,6 +737,7 @@ Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.ts
 | Positions et concurrents (DataForSEO) | `src/lib/dataforseo/`, `src/lib/seo/{rank-*,keyword-*,competitors-*,spend-summary*}.ts` | `src/app/api/seo/[siteId]/{mots-cles,concurrents}/**`, `src/app/api/seo/mots-cles-orphelins/`, `src/app/seo/[siteId]/{positions,concurrents}/`, `src/components/seo/{positions,rank,concurrents,spend}/` |
 | Agent SEO et anciennes routes | `src/lib/seo-{keywords,audits,markdown}.ts` | `src/app/api/analytics/[id]/{keywords,audits}/**`, `src/app/seo/[siteId]/agent/`, `src/components/seo/agent/`, redirections `src/app/sites/**` |
 | Audit technique et vitesse | `src/lib/seo/audit/`, `src/lib/seo/speed/` | voir « Organisation du code » dans « Audit technique et vitesse » |
+| Recherche de mots-clés et rédaction | `src/lib/seo/{keywords-research,writing,ai}/` | voir « Organisation du code » dans « Recherche de mots-clés et rédaction » |
 
 Un changement de schéma passe par `prisma/` et une migration ; les fichiers de chaque domaine sont détaillés dans sa section (« Suivi des positions et des concurrents (DataForSEO) », « Audit technique et vitesse »).
 
@@ -601,6 +776,7 @@ Le type `EmailAnalyzer` est l'unique point d'extension : un analyseur LLM (Claud
 | Pièces jointes | Téléchargées à la demande, plafonnées à 25 Mo, servies en `attachment` + `nosniff` + CSP `sandbox` |
 | Envoi | Destinataires validés (zod), MIME construit côté serveur, `In-Reply-To` pour le fil ; identifiants SMTP chiffrés comme les autres secrets |
 | Robot d'audit | Garde SSRF (`src/lib/seo/audit/fetch-guard.ts`) : adresses du site seulement, ports 80 et 443, nom d'hôte résolu une fois et connexion sur l'adresse validée (aucune adresse privée), redirections revérifiées à chaque saut ; Chromium (rendu JavaScript) derrière un proxy local de filtrage (`render-proxy.ts`) ; identifiants HTTP des pages protégées chiffrés (AES-256-GCM, `src/lib/crypto.ts`), jamais renvoyés aux écrans ni journalisés, envoyés en Basic vers le domaine du site, en HTTPS seulement (sur http uniquement si l'adresse de départ du site est elle-même en http, et jamais après un passage de https à http) ; clé PageSpeed transmise par l'en-tête `X-Goog-Api-Key`, jamais dans l'adresse |
+| IA (OpenRouter) | `OPENROUTER_API_KEY` dans `.env` uniquement, jamais renvoyée aux écrans, journalisée ni citée dans une erreur ; plafond mensuel vérifié avant chaque appel ; le texte des pages web et des réponses tierces est une donnée délimitée dans les messages au modèle, jamais une instruction |
 | Droits Gmail | `gmail.modify` (lecture/statuts/archive) + `gmail.send` (réponses) |
 
 ## Choix techniques (et écarts avec le cahier des charges)

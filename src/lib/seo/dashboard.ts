@@ -5,6 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { buildTrafficBlock, groupByFolder, speedBlockFromCompact, trafficRanges, visibilityBlockFromRank, type ClickDay } from "@/lib/seo/dashboard-logic";
+import { loadOpenAlertCounts } from "@/lib/seo/dashboard-alerts";
 import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
 import type { HealthBlock, ProjectCard, ProjectsDashboard, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import { loadSiteRankBlocks } from "@/lib/seo/rank-queries";
@@ -31,7 +32,7 @@ export async function loadVisibilityBlocks(siteIds: string[], now: Date = new Da
 
 /**
  * Toutes les cartes de la page « Projets », rangées par dossier. Requêtes : sites, dossiers, GscDay, la lecture groupée des positions
- * (8 au plus) celle de la vitesse (3 au plus) puis celle de la santé (3), quel que soit le nombre de sites. Sites archivés exclus sauf `includeArchived`.
+ * (8 au plus) celle de la vitesse (3 au plus), celle de la santé (3) puis celle des alertes ouvertes (1), quel que soit le nombre de sites. Sites archivés exclus sauf `includeArchived`.
  */
 export async function loadProjectsDashboard(opts: { includeArchived?: boolean; now?: Date } = {}): Promise<ProjectsDashboard> {
   const now = opts.now ?? new Date();
@@ -91,6 +92,15 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
     console.error("[seo/dashboard] santé", err);
   }
 
+  // Alertes ouvertes : UNE requête groupée (groupBy siteId) pour tous les sites.
+  let alertsOf = new Map<string, number>();
+  try {
+    alertsOf = await loadOpenAlertCounts(sites.map((s) => s.id));
+  } catch (err) {
+    // Des alertes illisibles ne doivent pas casser la page : 0 partout, aucune pastille.
+    console.error("[seo/dashboard] alertes", err);
+  }
+
   const cards: ProjectCard[] = sites.map((s) => ({
     id: s.id,
     name: s.name,
@@ -103,6 +113,7 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
     traffic: buildTrafficBlock(!!s.gscProperty, daysOf.get(s.id) ?? [], to),
     visibility: visibilityOf.get(s.id) ?? { state: "NO_KEYWORDS" },
     speed: speedBlockFromCompact(speedOf[s.id] ?? null, keyConfigured),
+    openAlerts: alertsOf.get(s.id) ?? 0,
   }));
 
   return { trafficRange: { from: current.from, to }, groups: groupByFolder(cards, folders), activeCount, archivedCount };

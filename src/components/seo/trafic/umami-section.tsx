@@ -9,6 +9,7 @@ import { countryLabel, deviceLabel, type MetricRow } from "@/lib/analytics";
 import type { UmamiSectionDto } from "@/lib/seo/traffic-types";
 import type { MetricDelta } from "@/lib/seo/types";
 import { DeltaBadge, KpiCard, SectionHeader, TrendChart, formatCount, formatPercent } from "@/components/seo/ui";
+import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { DASH } from "@/components/seo/ui/format";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,7 @@ export function UmamiVisitorsKpi({ siteId, periodQuery }: { siteId: string; peri
 }
 
 /** Section « Visites Umami » de l'écran Trafic. */
-export function UmamiSection({ siteId, periodQuery }: { siteId: string; periodQuery: string }) {
+export function UmamiSection({ siteId, periodQuery, markers }: { siteId: string; periodQuery: string; markers?: ChartMarker[] }) {
   const { data, isPending, isError, isFetching, refetch } = useUmamiSection(siteId, periodQuery);
 
   return (
@@ -93,7 +94,7 @@ export function UmamiSection({ siteId, periodQuery }: { siteId: string; periodQu
       ) : data.state === "UNAVAILABLE" ? (
         <Notice title="Umami est indisponible" text={data.message} action={<RetryButton onClick={() => void refetch()} busy={isFetching} />} />
       ) : (
-        <UmamiContent data={data} />
+        <UmamiContent data={data} markers={markers} />
       )}
     </section>
   );
@@ -152,7 +153,7 @@ function Indicator({ label, metric }: { label: string; metric: MetricDelta }) {
   );
 }
 
-function UmamiContent({ data }: { data: Extract<UmamiSectionDto, { state: "OK" }> }) {
+function UmamiContent({ data, markers }: { data: Extract<UmamiSectionDto, { state: "OK" }>; markers?: ChartMarker[] }) {
   const hasPrevious = Boolean(data.visitsSeries.previous);
   const total = data.visitors.current;
   return (
@@ -164,7 +165,7 @@ function UmamiContent({ data }: { data: Extract<UmamiSectionDto, { state: "OK" }
       </div>
       <div className="min-w-0 rounded-xl border border-border bg-card p-4">
         <h3 className="mb-2 text-sm font-medium">Visites par jour</h3>
-        <TrendChart series={[data.visitsSeries]} showPrevious={hasPrevious} height={240} emptyLabel="Aucune visite sur cette période." />
+        <TrendChart series={[data.visitsSeries]} showPrevious={hasPrevious} markers={markers} height={240} emptyLabel="Aucune visite sur cette période." />
       </div>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         <BarList title="Sources de trafic" rows={data.sources} total={total} labelOf={(l) => l || "Direct"} />

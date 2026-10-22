@@ -80,6 +80,7 @@ const card = (speed: SpeedBlockData): ProjectCardData => ({
   traffic: { state: "NO_PROPERTY" },
   visibility: { state: "NO_KEYWORDS" },
   speed,
+  openAlerts: 0,
 });
 
 describe("ProjectCard : bloc Vitesse", () => {

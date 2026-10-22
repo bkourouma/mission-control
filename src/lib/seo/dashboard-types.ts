@@ -131,6 +131,8 @@ export interface ProjectCard {
   traffic: TrafficBlock;
   visibility: VisibilityBlock;
   speed: SpeedBlock;
+  /** Alertes au statut « ouverte » du site (0 = aucune pastille sur la carte). */
+  openAlerts: number;
 }
 
 /** Un dossier de la page « Projets » avec ses cartes (rang d'affichage du dossier respecté, « Sans dossier » en dernier). */

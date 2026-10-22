@@ -3,11 +3,14 @@
 import { useId, useMemo, useState } from "react";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { TrendChart } from "@/components/seo/ui/trend-chart";
 import { NativeSelect } from "@/components/ui/native-select";
 import { OVERVIEW_INDICATORS, type OverviewIndicator, type WeeklyIndicators } from "@/lib/seo/rank-metrics-types";
 import { ShareOfVoiceInvite } from "../landscape/share-of-voice-invite";
 import { DEFAULT_INDICATORS, INDICATOR_DEFS, availableIndicators, effectiveIndicator, formatIndicator, hasEnoughWeeks, indicatorSeries } from "./logic";
+
+const NO_MARKERS: ChartMarker[] = [];
 
 /** Une courbe : liste de choix de l'indicateur, dernière valeur et graphique (une unité par graphique). */
 function ChartSlot({
@@ -18,6 +21,7 @@ function ChartSlot({
   previousSeries,
   compare,
   shareOfVoiceAvailable,
+  markers,
 }: {
   index: number;
   indicator: OverviewIndicator;
@@ -26,6 +30,7 @@ function ChartSlot({
   previousSeries: WeeklyIndicators[];
   compare: boolean;
   shareOfVoiceAvailable: boolean;
+  markers: ChartMarker[];
 }) {
   const selectId = useId();
   const def = INDICATOR_DEFS[indicator];
@@ -55,6 +60,7 @@ function ChartSlot({
         height={200}
         invertY={def.invertY}
         showPrevious={compare}
+        markers={markers}
         formatValue={(v) => formatIndicator(indicator, v)}
         emptyLabel="Aucune valeur pour cet indicateur."
       />
@@ -68,13 +74,18 @@ export function OverviewCharts({
   previousSeries,
   compare,
   shareOfVoice,
+  markers,
 }: {
   series: WeeklyIndicators[];
   previousSeries: WeeklyIndicators[];
   compare: boolean;
   /** `view.shareOfVoice` et l'identifiant du site (lien d'invitation). Absent : la part de voix est proposée si une semaine a une valeur. */
   shareOfVoice?: { available: boolean; competitors: number; siteId: string };
+  /** Tâches faites du plan d'actions sur l'étendue des semaines affichées (repères verticaux). */
+  markers?: ChartMarker[];
 }) {
+  // Référence stable : sans repères, toujours le même tableau vide (le graphique ne recalcule rien à chaque rendu).
+  const chartMarkers = useMemo(() => markers ?? NO_MARKERS, [markers]);
   const [chosen, setChosen] = useState<OverviewIndicator[]>([...DEFAULT_INDICATORS]);
   const enough = hasEnoughWeeks(series);
   const shareOfVoiceAvailable = shareOfVoice ? shareOfVoice.available : series.some((w) => w.shareOfVoicePct !== null);
@@ -93,6 +104,7 @@ export function OverviewCharts({
               series={series}
               previousSeries={previousSeries}
               compare={compare}
+              markers={chartMarkers}
             />
           ))}
         </div>

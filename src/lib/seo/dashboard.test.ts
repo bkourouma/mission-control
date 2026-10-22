@@ -146,6 +146,7 @@ const card = (over: Partial<ProjectCard> & { id: string; name: string }): Projec
   traffic: { state: "NO_DATA" },
   visibility: { state: "NO_KEYWORDS" },
   speed: { state: "NO_DATA" },
+  openAlerts: 0,
   ...over,
 });
 

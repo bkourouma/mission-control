@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { weeksMarkerRange } from "@/components/seo/positions/overview/markers-range";
 import { OverviewScreen } from "@/components/seo/positions/overview/overview-screen";
 import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
 import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { loadTaskMarkers } from "@/lib/seo/dashboard-markers";
 import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
 import { loadOverviewView, loadRankContext } from "@/lib/seo/rank-queries";
 
@@ -20,13 +22,17 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
   // La vue est lue même quand un écran vide s'affiche : les lignes « pas encore relevé », les propositions et la gestion restent utiles.
   const [view, admin] = await Promise.all([loadOverviewView(ctx), loadKeywordAdmin(ctx.site.id)]);
 
+  // Repères des tâches faites, sur l'étendue des semaines de la courbe (lecture jamais bloquante).
+  const range = weeksMarkerRange(view.series);
+  const markers = range ? await loadTaskMarkers(ctx.site.id, range) : [];
+
   return (
     <div className="min-w-0 space-y-6">
       <SectionHeader as="h2" title="Vue d'ensemble" description={`Où ${ctx.site.domain} apparaît dans Google sur ses mots-clés suivis, et qui est classé à sa place.`} />
       <RankBanners context={ctx} />
       <RankSettingsBar context={ctx} />
       <RankEmptyState context={ctx} onOverview />
-      <OverviewScreen context={ctx} view={view} admin={admin} />
+      <OverviewScreen context={ctx} view={view} admin={admin} markers={markers} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { Movers } from "@/components/seo/search-console/movers";
 import { loadAgentBlock, type AgentBlock, type OverviewLinks } from "@/lib/seo/dashboard-overview";
 import { loadVisibilityBlocks } from "@/lib/seo/dashboard";
+import { loadOpenAlertsBlock, type OpenAlertsBlock } from "@/lib/seo/dashboard-alerts";
 import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
 import { speedBlockFromCompact } from "@/lib/seo/dashboard-logic";
 import type { HealthBlock, SpeedBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
@@ -11,6 +12,7 @@ import type { GscDimensionResult, GscMovers } from "@/lib/seo/gsc-queries-types"
 import { loadTrafficReport } from "@/lib/seo/traffic";
 import type { TrafficReport } from "@/lib/seo/traffic-types";
 import type { ResolvedPeriod } from "@/lib/seo/types";
+import { OpenAlertsView } from "./open-alerts-block";
 import { OverviewAgent } from "./overview-agent";
 import { OverviewHealth } from "./overview-health";
 import { SessionsKpiCard } from "./overview-kpis";
@@ -114,4 +116,16 @@ export async function SpeedSection({ siteId, links }: { siteId: string; links: O
     block = null;
   }
   return <OverviewSpeed block={block} links={links} />;
+}
+
+/** Bloc « Alertes ouvertes » : compteur et cinq dernières alertes OPEN du site. */
+export async function OpenAlertsSection({ siteId, nowIso }: { siteId: string; nowIso: string }) {
+  let block: OpenAlertsBlock | null;
+  try {
+    block = await loadOpenAlertsBlock(siteId);
+  } catch (error) {
+    console.error("[seo] vue d'ensemble : lecture des alertes ouvertes impossible", error);
+    block = null;
+  }
+  return <OpenAlertsView block={block} siteId={siteId} nowIso={nowIso} />;
 }

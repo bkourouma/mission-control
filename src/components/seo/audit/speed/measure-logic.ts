@@ -7,7 +7,7 @@ import type { MeasureOutcome } from "./speed-client";
 export const SUMMARY_POLL_MS = 5000;
 export const MAX_POLL_MS = 15 * 60_000;
 
-export const POLL_TIMEOUT_MESSAGE = "La mesure prend plus de temps que prévu. Rechargez la page dans un instant.";
+export const POLL_TIMEOUT_MESSAGE = "La mesure prend plus de temps que prévu ; elle se poursuit en arrière-plan. Revenez dans quelques minutes.";
 
 /** Vrai si les `minDays` derniers points (historique trié du plus ancien au plus récent) sont tous en erreur. */
 export function isDurableFailure(points: SpeedHistoryPoint[], minDays = 3): boolean {

@@ -145,10 +145,15 @@ describe("listAuditRuns, getAuditRun, cancelAuditRun", () => {
 });
 
 describe("fetchRecalculating", () => {
-  it("lit recalculating de issues/top avec limite=1", async () => {
-    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reponse({ recalculating: true, issues: [] }));
+  it("lit recalculating de la route légère audit/recalcul", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reponse({ recalculating: true }));
     await expect(fetchRecalculating("s 1")).resolves.toBe(true);
-    expect(spy.mock.calls[0][0]).toBe("/api/seo/s%201/audit/issues/top?limite=1");
+    expect(spy.mock.calls[0][0]).toBe("/api/seo/s%201/audit/recalcul");
+  });
+  it("transmet l'audit demandé", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reponse({ recalculating: false }));
+    await expect(fetchRecalculating("s1", "a 1")).resolves.toBe(false);
+    expect(spy.mock.calls[0][0]).toBe("/api/seo/s1/audit/recalcul?audit=a%201");
   });
   it("faux quand le recalcul est fini ; erreur si la réponse est inattendue", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reponse({ recalculating: false }));

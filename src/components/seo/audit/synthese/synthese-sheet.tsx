@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { DistributionBars } from "../distribution-bars";
 import { HealthGauge } from "../health-gauge";
 import { newCountText, pagesText, rowReportLabel } from "../issues-logic";
+import { PartialAuditBanner } from "../partial-audit-banner";
 import { ReportCards } from "../report-cards";
 import { SeverityBadge } from "../severity-badge";
 import { SeverityCounters } from "../severity-counters";
@@ -37,6 +38,8 @@ export function SyntheseSheet({ view, className }: { view: SyntheseView; classNa
         </p>
         <p className="mt-0.5 text-xs text-muted-foreground">{generatedAtText(view.generatedAt)}</p>
       </header>
+
+      <PartialAuditBanner notice={view.partialAudit} />
 
       <Section title="Santé du site">
         <div className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-[auto_1fr] sm:items-center">

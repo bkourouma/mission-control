@@ -2,19 +2,12 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 /**
  * Chargeur de l'écran « Problèmes » contre une VRAIE base SQLite temporaire (migrations réelles) : aucun audit,
  * audits purgés, audit en échec seul, audit normal (comptes, audit précédent, recalcul), site inconnu.
  */
-
-// Recalcul : état contrôlé par le test (le vrai module lance une réévaluation de fond).
-const recalculating = new Set<string>();
-vi.mock("@/lib/seo/audit/checks-logic-recalc", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@/lib/seo/audit/checks-logic-recalc")>();
-  return { ...original, isRecalculating: (auditId: string) => recalculating.has(auditId) };
-});
 
 let dir: string;
 let db: typeof import("@/lib/db");
@@ -35,7 +28,6 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  recalculating.clear();
   await db.prisma.siteAudit.deleteMany();
   await db.prisma.site.deleteMany();
 });
@@ -137,9 +129,13 @@ describe("loadProblems", () => {
   it("recalcul en cours : « recalculating » vrai", async () => {
     const site = await addSite();
     const last = await addAudit(site.id, { startedAt: "2026-10-08T00:00:00Z" });
-    recalculating.add(last.id);
+    // Le recalcul est une demande posée en base (SiteAudit.reevaluateRequestedAt), traitée par le worker.
+    await db.prisma.siteAudit.update({ where: { id: last.id }, data: { reevaluateRequestedAt: new Date() } });
     const r = await loader.loadProblems(site.id);
     expect(r.kind === "ready" && r.data.recalculating).toBe(true);
+    await db.prisma.siteAudit.update({ where: { id: last.id }, data: { reevaluateRequestedAt: null } });
+    const apres = await loader.loadProblems(site.id);
+    expect(apres.kind === "ready" && apres.data.recalculating).toBe(false);
   });
 
   it("audit précédent purgé : « nouveaux » vaut null (« — »), compteurs précédents conservés", async () => {

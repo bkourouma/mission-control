@@ -6,14 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 /**
  * Chargeur de la synthèse imprimable contre une VRAIE base SQLite temporaire : aucun appel réseau.
- * « Recalcul en cours » est simulé (l'état réel est en mémoire du processus).
+ * « Recalcul en cours » = `SiteAudit.reevaluateRequestedAt` non nul (posé en base, traité par le worker).
  */
-
-const recalc = vi.hoisted(() => ({ active: false }));
-vi.mock("@/lib/seo/audit/checks-logic-recalc", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@/lib/seo/audit/checks-logic-recalc")>();
-  return { ...original, isRecalculating: () => recalc.active };
-});
 
 let dir: string;
 let db: typeof import("@/lib/db");
@@ -34,7 +28,6 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  recalc.active = false;
   await db.prisma.site.deleteMany();
 });
 
@@ -186,11 +179,21 @@ describe("loadSynthese", () => {
 
   it("recalcul en cours : exposé pour que la page prévienne avant impression", async () => {
     const siteId = await newSite();
-    await addAudit(siteId, { day: 6, issuesOnPages: 1 });
-    recalc.active = true;
+    const auditId = await addAudit(siteId, { day: 6, issuesOnPages: 1 });
+    await db.prisma.siteAudit.update({ where: { id: auditId }, data: { reevaluateRequestedAt: new Date() } });
     expect(okView(await loader.loadSynthese(siteId, undefined)).recalculating).toBe(true);
-    recalc.active = false;
+    await db.prisma.siteAudit.update({ where: { id: auditId }, data: { reevaluateRequestedAt: null } });
     expect(okView(await loader.loadSynthese(siteId, undefined)).recalculating).toBe(false);
+  });
+
+  it("audit partiel : la notice vient de siteFacts ; absente si siteFacts est nul ou corrompu", async () => {
+    const siteId = await newSite();
+    const auditId = await addAudit(siteId, { day: 6, issuesOnPages: 1 });
+    expect(okView(await loader.loadSynthese(siteId, undefined)).view.partialAudit).toBeNull();
+    await db.prisma.siteAudit.update({ where: { id: auditId }, data: { siteFacts: JSON.stringify({ crawl: { stoppedByTimeBudget: true, pagesNotCrawled: 1234 } }) } });
+    expect(okView(await loader.loadSynthese(siteId, undefined)).view.partialAudit).toEqual({ stoppedByTimeBudget: true, pagesNotCrawled: 1234, crawlDelayIncompatible: null });
+    await db.prisma.siteAudit.update({ where: { id: auditId }, data: { siteFacts: "{pas du json" } });
+    expect(okView(await loader.loadSynthese(siteId, undefined)).view.partialAudit).toBeNull();
   });
 
   it("erreur inattendue : message générique en français, sans fuite", async () => {

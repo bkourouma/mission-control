@@ -3,6 +3,7 @@ import { SectionHeader, formatCount } from "@/components/seo/ui";
 import { DistributionBars } from "../distribution-bars";
 import { FailedAuditState, NoAuditState, PurgedAuditState } from "../empty-states";
 import { ProblemsCsvLink, PrintSummaryLink } from "../export-links";
+import { PartialAuditBanner } from "../partial-audit-banner";
 import { HealthGauge } from "../health-gauge";
 import { ReportCards } from "../report-cards";
 import { ScoreTrend } from "../score-trend";
@@ -45,6 +46,8 @@ function OverviewData({ siteId, data }: { siteId: string; data: OverviewDataView
           <span>{LINKS_TRUNCATED_NOTE}</span>
         </p>
       )}
+
+      <PartialAuditBanner notice={data.partialAudit} />
 
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <section aria-label="Score de santé" className="flex min-w-0 flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card p-4">

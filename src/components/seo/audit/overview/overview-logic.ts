@@ -5,6 +5,7 @@
 import { mostRecentTarget } from "@/lib/seo/audit/schedule";
 import type { AuditRunSummary } from "@/lib/seo/audit/types";
 import { AUDIT_TIMEZONE, type AuditFrequencyValue } from "@/lib/seo/audit/types-settings";
+import { formatCount } from "@/components/seo/ui/format";
 import type { AuditRunApi } from "../api";
 import { RESPONSE_TIME_BUCKETS } from "../distributions-logic";
 import type { DistributionView, IssueRowView, ReportSummaryView, ScorePointView, SeverityCountsView } from "../types";
@@ -201,6 +202,57 @@ export function extractTruncatedPages(rawJson: string | null | undefined): numbe
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0;
 }
 
+/** Budget de temps de l'exploration, en heures (3 h : voir `CRAWL_TIME_BUDGET_MS` dans crawl.ts, non importé pour ne pas tirer le robot dans un composant). */
+export const CRAWL_TIME_BUDGET_HOURS = 3;
+/** Longueur maximale du message « Crawl-delay incompatible » affiché. */
+export const CRAWL_DELAY_MESSAGE_MAX = 500;
+
+/** Avertissement « audit partiel » (sérialisable : transmissible à un composant client). */
+export type PartialAuditNotice = {
+  stoppedByTimeBudget: boolean;
+  pagesNotCrawled: number;
+  crawlDelayIncompatible: string | null;
+};
+
+/**
+ * Signes d'un audit partiel dans le JSON brut de `siteFacts` (`crawl.stoppedByTimeBudget`, `crawl.pagesNotCrawled`,
+ * `crawl.crawlDelayIncompatible`). Renvoie null s'il n'y a rien à signaler ; ne lève jamais (JSON illisible, types inattendus).
+ */
+export function extractPartialAudit(rawJson: string | null | undefined): PartialAuditNotice | null {
+  if (!rawJson) return null;
+  let root: unknown;
+  try {
+    root = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+  if (root === null || typeof root !== "object" || Array.isArray(root)) return null;
+  const crawl = (root as Record<string, unknown>).crawl;
+  if (crawl === null || typeof crawl !== "object" || Array.isArray(crawl)) return null;
+  const c = crawl as Record<string, unknown>;
+  const stoppedByTimeBudget = c.stoppedByTimeBudget === true;
+  const rawCount = c.pagesNotCrawled;
+  const pagesNotCrawled = typeof rawCount === "number" && Number.isInteger(rawCount) && rawCount > 0 ? rawCount : 0;
+  const rawDelay = c.crawlDelayIncompatible;
+  const delay = typeof rawDelay === "string" ? rawDelay.trim().slice(0, CRAWL_DELAY_MESSAGE_MAX).trim() : "";
+  const crawlDelayIncompatible = delay === "" ? null : delay;
+  if (!stoppedByTimeBudget && crawlDelayIncompatible === null) return null;
+  return { stoppedByTimeBudget, pagesNotCrawled, crawlDelayIncompatible };
+}
+
+/** Phrases du bandeau « audit partiel » : l'arrêt par budget de temps, puis le message du Crawl-delay tel quel. */
+export function partialAuditMessage(notice: PartialAuditNotice): string[] {
+  const out: string[] = [];
+  if (notice.stoppedByTimeBudget) {
+    const head = `Audit partiel : exploration arrêtée après ${CRAWL_TIME_BUDGET_HOURS} h`;
+    const n = notice.pagesNotCrawled;
+    if (n <= 0) out.push(head);
+    else out.push(n === 1 ? `${head} ; 1 page connue n'a pas été explorée` : `${head} ; ${formatCount(n)} pages connues n'ont pas été explorées`);
+  }
+  if (notice.crawlDelayIncompatible) out.push(notice.crawlDelayIncompatible);
+  return out;
+}
+
 // ───────────── Répartitions ─────────────
 
 /** Groupes (valeur, effectif) → liste de valeurs, bornée (la répartition ne compte que des effectifs). */
@@ -250,6 +302,8 @@ export type OverviewDataView = {
   distributions: DistributionView[];
   reports: ReportSummaryView[];
   linksTruncated: boolean;
+  /** Exploration arrêtée avant la fin (budget de temps) ou Crawl-delay incompatible ; null : audit complet. */
+  partialAudit: PartialAuditNotice | null;
 };
 
 /** Ce qui s'affiche sous le panneau d'audit. */

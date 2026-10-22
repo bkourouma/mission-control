@@ -1,5 +1,5 @@
 /**
- * Exécution des séries de mesures PageSpeed d'un site (lot « vitesse »).
+ * Exécution des séries de mesures PageSpeed d'un site (volet vitesse).
  *
  * - Une mesure par site x URL x appareil (MOBILE puis DESKTOP) x jour UTC (Africa/Abidjan = UTC+0) ; les mesures du jour
  *   déjà présentes SANS erreur sont sautées (une seule lecture groupée), sauf avec `force`. Une ligne du jour EN ERREUR
@@ -18,6 +18,7 @@
  *   l'écriture (site supprimé entre deux relectures) arrête la série de la même façon, avec une seule ligne de journal.
  * - Aucune exception pour une erreur métier ou d'écriture : le message est consigné SANS secret.
  */
+import { requestReevaluationForLatestAudit } from "../audit/speed-reevaluate";
 import { SPEED_DEVICES, type SpeedDevice } from "../audit/types-speed";
 import { redactSecret, runPagespeed } from "./pagespeed-client";
 import { chooseSpeedPages, isSpeedUrlOnDomain, normalizeSpeedUrl, speedUrlKey } from "./pages";
@@ -293,8 +294,11 @@ export async function requestSpeedMeasure(
   }
 
   const runSeries = deps.runSeries ?? runSpeedSeries;
-  void runSeries(siteId, { urls, force: input.force === true, client: deps.client, deadlineMs: deps.deadlineMs, now: deps.now }).catch((err: unknown) =>
-    logError("série en tâche de fond", err),
-  );
+  // Après la fin de la série (jamais avant la réponse) : au moins une mesure sans erreur => réévaluation du dernier audit lisible.
+  void runSeries(siteId, { urls, force: input.force === true, client: deps.client, deadlineMs: deps.deadlineMs, now: deps.now })
+    .then(async (summary) => {
+      if (summary && summary.measured > 0) await requestReevaluationForLatestAudit(siteId, now());
+    })
+    .catch((err: unknown) => logError("série en tâche de fond", err));
   return { status: "started", planned, alreadyMeasured, forceLimit: getForceUsage(siteId, date) };
 }

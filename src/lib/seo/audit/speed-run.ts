@@ -9,24 +9,9 @@
  * `SiteAudit.reevaluateRequestedAt` : le minuteur `auditReevaluateTick` du worker recalcule ensuite les contrôles.
  */
 import { runSpeedSeries } from "../speed/measure";
+import { requestReevaluationIfMeasured } from "./speed-reevaluate";
 
-/** Demande une réévaluation si l'audit a au moins une mesure sans erreur. Ne lève jamais. */
-export async function requestReevaluationIfMeasured(auditId: string, now: Date = new Date()): Promise<boolean> {
-  try {
-    // Import différé : ce module reste importable sans base (tests de la délégation).
-    const { prisma } = await import("@/lib/db");
-    const written = await prisma.pageSpeedMeasure.count({ where: { auditId, error: null } });
-    if (written === 0) return false;
-    const res = await prisma.siteAudit.updateMany({
-      where: { id: auditId, status: "SUCCESS", detailsPurgedAt: null },
-      data: { reevaluateRequestedAt: now },
-    });
-    return res.count > 0;
-  } catch {
-    // Demande de réévaluation facultative : une erreur de base ne doit rien casser.
-    return false;
-  }
-}
+export { requestReevaluationIfMeasured };
 
 export async function runSpeedMeasures(siteId: string, opts?: { auditId?: string }): Promise<void> {
   try {

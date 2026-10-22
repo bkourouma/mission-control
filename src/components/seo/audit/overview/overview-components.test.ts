@@ -9,6 +9,7 @@ import {
   FIXTURE_BODY_PURGED,
   FIXTURE_OVERVIEW_FIRST,
   FIXTURE_OVERVIEW_NO_SCORE,
+  FIXTURE_OVERVIEW_PARTIAL,
   FIXTURE_OVERVIEW_TRUNCATED,
 } from "./fixtures-overview-screen";
 import { LINKS_TRUNCATED_NOTE, type OverviewBody } from "./overview-logic";
@@ -86,6 +87,18 @@ describe("OverviewScreen : variantes", () => {
     const h = render({ kind: "data", data: FIXTURE_OVERVIEW_TRUNCATED });
     expect(h).toContain(LINKS_TRUNCATED_NOTE.replace(/'/g, "&#x27;"));
     expect(h).toContain('role="note"');
+  });
+});
+
+describe("OverviewScreen : audit partiel", () => {
+  it("audit complet : aucun bandeau", () => {
+    expect(render(FIXTURE_BODY_DATA)).not.toContain("Audit partiel");
+  });
+  it("audit partiel : bandeau avec les deux messages", () => {
+    const h = render({ kind: "data", data: FIXTURE_OVERVIEW_PARTIAL }).replace(/[  ]/g, " ");
+    expect(h).toContain("Audit partiel : exploration arrêtée après 3 h ; 1 234 pages connues n&#x27;ont pas été explorées");
+    expect(h).toContain("Le Crawl-delay de robots.txt (30 s)");
+    expect(h).toContain('role="status"');
   });
 });
 

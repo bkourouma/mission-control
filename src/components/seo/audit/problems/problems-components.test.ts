@@ -15,6 +15,7 @@ import {
   FIXTURE_PROBLEMS_DISABLED,
   FIXTURE_PROBLEMS_RECALC,
 } from "./fixtures-problems";
+import { CREATE_TASK_TIP } from "../create-task-button";
 import { LINKS_TRUNCATED_NOTE, parseProblemsSearch, type ProblemsScreenData } from "./problems-logic";
 import { ProblemsScreen } from "./problems-screen";
 
@@ -119,5 +120,34 @@ describe("CheckSettings (rendu statique)", () => {
   it("ligne de contrôle désactivé", () => {
     const html = renderToStaticMarkup(createElement("ul", null, createElement(DisabledCheckRow, { siteId: "s1", check: { ...FIXTURE_CHECK_A, enabled: false } })));
     expect(html).toContain("Réactiver");
+  });
+});
+
+describe("Bouton « Créer une tâche » (écran Problèmes)", () => {
+  const compte = (html: string) => (html.match(/<button[^>]*aria-label="Créer une tâche : /g) ?? []).length;
+
+  it("liste : un bouton désactivé par problème, avec l'infobulle", () => {
+    const html = rendre(FIXTURE_PROBLEMS);
+    expect(compte(html)).toBe(FIXTURE_PROBLEMS.issues.length);
+    const bouton = /<button[^>]*aria-label="Créer une tâche : [^>]*>/.exec(html)?.[0] ?? "";
+    expect(bouton).toContain('disabled=""');
+    expect(bouton).toContain('aria-disabled="true"');
+    expect(html).toContain(norm(CREATE_TASK_TIP).replace("'", "&#x27;"));
+  });
+
+  it("détail d'un contrôle en échec : un bouton de plus, pour ce contrôle", () => {
+    const html = rendre(FIXTURE_PROBLEMS, { controle: FIXTURE_CHECK_A.id });
+    expect(compte(html)).toBe(FIXTURE_PROBLEMS.issues.length + 1);
+    expect(html).toContain(`aria-label="Créer une tâche : ${FIXTURE_CHECK_A.label}"`);
+  });
+
+  it("aucun problème : aucun bouton", () => {
+    const vide = { ...FIXTURE_PROBLEMS, issues: [], totals: { checks: 0, occurrences: 0, error: 0, warning: 0, notice: 0 } };
+    expect(compte(rendre(vide))).toBe(0);
+  });
+
+  it("contrôle désactivé sans problème : pas de bouton dans le détail", () => {
+    const html = rendre(FIXTURE_PROBLEMS_DISABLED, { controle: FIXTURE_DISABLED_ID });
+    expect(compte(html)).toBe(FIXTURE_PROBLEMS_DISABLED.issues.length);
   });
 });

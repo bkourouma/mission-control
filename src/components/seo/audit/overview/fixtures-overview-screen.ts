@@ -46,6 +46,7 @@ export const FIXTURE_OVERVIEW_DATA: OverviewDataView = {
   distributions: [FIXTURE_RESPONSE_TIME, FIXTURE_DEPTH, FIXTURE_STATUS],
   reports: FIXTURE_REPORTS,
   linksTruncated: false,
+  partialAudit: null,
 };
 
 /** Premier audit : aucune variation. */
@@ -62,6 +63,12 @@ export const FIXTURE_OVERVIEW_NO_SCORE: OverviewDataView = { ...FIXTURE_OVERVIEW
 
 /** Liens tronqués par le robot. */
 export const FIXTURE_OVERVIEW_TRUNCATED: OverviewDataView = { ...FIXTURE_OVERVIEW_DATA, linksTruncated: true };
+
+/** Exploration arrêtée par le budget de temps, avec un Crawl-delay incompatible. */
+export const FIXTURE_OVERVIEW_PARTIAL: OverviewDataView = {
+  ...FIXTURE_OVERVIEW_DATA,
+  partialAudit: { stoppedByTimeBudget: true, pagesNotCrawled: 1234, crawlDelayIncompatible: "Le Crawl-delay de robots.txt (30 s) ne permet pas d'explorer tout le site en 3 h." },
+};
 
 export const FIXTURE_BODY_DATA: OverviewBody = { kind: "data", data: FIXTURE_OVERVIEW_DATA };
 export const FIXTURE_BODY_NONE: OverviewBody = { kind: "none" };

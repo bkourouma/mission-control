@@ -4,6 +4,7 @@
  */
 import type { AuditHistoryEntry, AuditRef } from "@/lib/seo/audit/compare";
 import type { IssueSummary, ReportCounts } from "@/lib/seo/audit/score-issues";
+import type { PartialAuditNotice } from "../overview/overview-logic";
 import { issueToRowView, reportCountsToView } from "../mappers";
 import { responseTimeView, speedRows, summaryTopIssues, type SyntheseView } from "./synthese-logic";
 
@@ -17,6 +18,7 @@ export type SyntheseInput = {
   history: readonly AuditHistoryEntry[];
   speedDevices: Parameters<typeof speedRows>[0];
   linksTruncated: boolean;
+  partialAudit: PartialAuditNotice | null;
   now: Date;
 };
 
@@ -49,5 +51,6 @@ export function buildSyntheseView(input: SyntheseInput): SyntheseView {
     responseTime: responseTimeView(input.responseTime),
     speed: speedRows(input.speedDevices),
     linksTruncated: input.linksTruncated,
+    partialAudit: input.partialAudit,
   };
 }

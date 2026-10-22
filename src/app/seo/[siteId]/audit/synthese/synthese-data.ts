@@ -4,6 +4,7 @@
  */
 import { buildSyntheseView } from "@/components/seo/audit/synthese/synthese-build";
 import type { SyntheseState } from "@/components/seo/audit/synthese/synthese-document";
+import { extractPartialAudit } from "@/components/seo/audit/overview/overview-logic";
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { listAuditHistory } from "@/lib/seo/audit/compare";
@@ -23,11 +24,12 @@ export async function loadSynthese(siteId: string, auditId: string | undefined):
     const audit = issues.audit;
     if (!audit) return { kind: "state", state: { kind: "empty" } };
 
-    const [reports, responseTime, history, speed] = await Promise.all([
+    const [reports, responseTime, history, speed, facts] = await Promise.all([
       getIssueCountsByReport(siteId, { auditId: audit.id }),
       loadResponseTimeDistribution(audit.id),
       listAuditHistory(siteId, 50),
       getSpeedSummary(siteId).catch(() => null), // la vitesse est facultative : son échec n'empêche pas la synthèse
+      prisma.siteAudit.findFirst({ where: { id: audit.id, siteId }, select: { siteFacts: true } }),
     ]);
     const view = buildSyntheseView({
       site,
@@ -38,6 +40,7 @@ export async function loadSynthese(siteId: string, auditId: string | undefined):
       history,
       speedDevices: speed ? speed.devices : null,
       linksTruncated: issues.linksTruncated,
+      partialAudit: extractPartialAudit(facts?.siteFacts),
       now: new Date(),
     });
     return { kind: "state", state: { kind: "ok", view, recalculating: issues.recalculating || reports.recalculating } };

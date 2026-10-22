@@ -1,0 +1,200 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReadPage } from "@/lib/seo/writing/page-reader";
+import type { ContentBrief, WritingDocumentDto } from "@/lib/seo/writing/types";
+
+/** Route POST /api/seo/[siteId]/redaction/documents/[docId]/brief contre une VRAIE base SQLite temporaire, avec client IA, relevé SERP et lecture de pages simulés. */
+
+const ai = vi.hoisted(() => ({ getAiState: vi.fn(), aiStream: vi.fn(), aiComplete: vi.fn() }));
+vi.mock("@/lib/seo/ai/client", () => ai);
+
+const serp = vi.hoisted(() => ({ getSerpTop10: vi.fn() }));
+vi.mock("@/lib/seo/writing/serp-top10", () => serp);
+
+const reader = vi.hoisted(() => ({ readCompetitorPages: vi.fn() }));
+vi.mock("@/lib/seo/writing/page-reader", () => reader);
+
+let dir: string;
+let db: typeof import("@/lib/db");
+let route: typeof import("./route");
+let docRoute: typeof import("../route");
+let docs: typeof import("@/lib/seo/writing/documents");
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "mc-brief-"));
+  const url = "file:" + join(dir, "test.db").split("\\").join("/");
+  process.env.DATABASE_URL = url;
+  execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
+  db = await import("@/lib/db");
+  docs = await import("@/lib/seo/writing/documents");
+  route = await import("./route");
+  docRoute = await import("../route");
+}, 120_000);
+
+afterAll(async () => {
+  await db?.prisma.$disconnect();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function page(n: number): ReadPage {
+  const url = `https://site${n}.fr/plomberie`;
+  return {
+    url,
+    finalUrl: url,
+    title: `Plomberie page ${n}`,
+    metaDescription: null,
+    h1: null,
+    lang: "fr",
+    headings: [{ level: 2, text: "Tarifs du dépannage" }],
+    text: "Le plombier intervient pour une fuite. Le tarif du dépannage dépend de l'urgence. Un devis gratuit est remis. ".repeat(20),
+    wordCount: 500,
+    imagesCount: 0,
+    readAt: "2026-10-22T08:00:00.000Z",
+  };
+}
+
+beforeEach(async () => {
+  await db.prisma.seoAiSpend.deleteMany();
+  await db.prisma.seoWritingDocument.deleteMany();
+  await db.prisma.site.deleteMany();
+  ai.getAiState.mockReset().mockReturnValue({ configured: true, model: "m", message: null });
+  ai.aiStream.mockReset();
+  ai.aiComplete.mockReset().mockResolvedValue({
+    data: { topics: [{ label: "Tarifs", terms: ["tarif", "devis gratuit"], pageCount: 9 }], outline: [{ level: 2, title: "Les tarifs" }], questions: ["Combien ça coûte ?"], tone: 4 },
+    usage: { inputTokens: 300, outputTokens: 100, cachedTokens: 0, costUsd: 0.004, costSource: "reported" },
+    model: "modele-test",
+    truncated: false,
+  });
+  serp.getSerpTop10.mockReset().mockResolvedValue({
+    keyword: "plombier lyon",
+    locationCode: 2250,
+    languageCode: "fr",
+    rows: [1, 2].map((n) => ({ position: n, url: page(n).url, domain: `site${n}.fr`, title: `T${n}`, description: null })),
+    collectedAt: "2026-10-20T10:00:00.000Z",
+    fromCache: false,
+    costUsd: 0.002,
+  });
+  reader.readCompetitorPages.mockReset().mockResolvedValue({ pages: [page(1), page(2)], failures: [] });
+});
+
+const mkSite = (domain = "exemple.com", extra: Record<string, unknown> = {}) => db.prisma.site.create({ data: { name: domain, domain, scopeValue: domain, ...extra } });
+const mkDoc = (site: { id: string; domain: string }, extra: Record<string, unknown> = {}) =>
+  docs.createDocument(site, { keyword: "plombier lyon", ...extra } as Parameters<typeof docs.createDocument>[1]);
+const call = (siteId: string, docId: string, body?: unknown) =>
+  route.POST(
+    new NextRequest(`http://localhost/api/seo/${siteId}/redaction/documents/${docId}/brief`, {
+      method: "POST",
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    }),
+    { params: Promise.resolve({ siteId, docId }) } as unknown as Parameters<typeof route.POST>[1],
+  );
+const getDoc = async (siteId: string, docId: string) => {
+  const res = await docRoute.GET(new NextRequest("http://localhost/x"), { params: Promise.resolve({ siteId, docId }) } as unknown as Parameters<typeof docRoute.GET>[1]);
+  return ((await res.json()) as { document: WritingDocumentDto }).document;
+};
+const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
+
+describe("POST /api/seo/[siteId]/redaction/documents/[docId]/brief", () => {
+  it("construit le brief, l'enregistre dans le document et le rend relisible", async () => {
+    const site = await mkSite();
+    const doc = await mkDoc(site, { locationCode: 2250 });
+    const res = await call(site.id, doc.id);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { brief: ContentBrief; unreadable: unknown[]; serp: { count: number; fromCache: boolean }; costUsd: { serp: number; ai: number } };
+    expect(body.brief.keyword).toBe("plombier lyon");
+    expect(body.brief.outline).toEqual([{ level: 2, title: "Les tarifs" }]);
+    expect(body.brief.topics[0].pageCount).toBe(2);
+    expect(body.brief.sources).toHaveLength(2);
+    expect(body.unreadable).toEqual([]);
+    expect(body.serp).toMatchObject({ count: 2, fromCache: false });
+    expect(body.costUsd).toEqual({ serp: 0.002, ai: 0.004 });
+    expect(res.headers.get("cache-control")).toBe("no-store");
+
+    expect(serp.getSerpTop10.mock.calls[0][0]).toMatchObject({ keyword: "plombier lyon", locationCode: 2250, languageCode: "fr" });
+    expect(ai.aiComplete.mock.calls[0][0]).toMatchObject({ usage: "brief", siteId: site.id, documentId: doc.id });
+
+    const stored = await getDoc(site.id, doc.id);
+    expect(stored.brief).toEqual(body.brief);
+  });
+
+  it("sans lieu sur le document, utilise le pays du site ; `refresh` est transmis", async () => {
+    const site = await mkSite("france.example.com", { country: "fr" });
+    const doc = await mkDoc(site);
+    expect((await call(site.id, doc.id, { refresh: true })).status).toBe(200);
+    expect(serp.getSerpTop10.mock.calls[0][0]).toMatchObject({ locationCode: 2250, refresh: true });
+  });
+
+  it("pays inconnu et document sans lieu : 400, rien n'est dépensé", async () => {
+    const site = await mkSite("sans-pays.com", { country: "zz" });
+    const doc = await mkDoc(site);
+    const res = await call(site.id, doc.id);
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toMatch(/^Indiquez le pays du document/);
+    expect(serp.getSerpTop10).not.toHaveBeenCalled();
+    expect(ai.aiComplete).not.toHaveBeenCalled();
+  });
+
+  it("document d'un autre site ou inconnu : 404", async () => {
+    const a = await mkSite("a.com");
+    const b = await mkSite("b.com");
+    const doc = await mkDoc(a);
+    expect((await call(b.id, doc.id)).status).toBe(404);
+    expect((await call(a.id, "inconnu")).status).toBe(404);
+    expect((await call("site-inconnu", doc.id)).status).toBe(404);
+    expect(serp.getSerpTop10).not.toHaveBeenCalled();
+  });
+
+  it("site archivé : 409 sans dépense", async () => {
+    const site = await mkSite("vieux.com", { archivedAt: new Date() });
+    const doc = await mkDoc(site);
+    expect((await call(site.id, doc.id)).status).toBe(409);
+    expect(serp.getSerpTop10).not.toHaveBeenCalled();
+  });
+
+  it("IA non configurée : 503 avant tout relevé des résultats", async () => {
+    ai.getAiState.mockReturnValue({ configured: false, model: "m", message: "L'IA n'est pas configurée." });
+    const site = await mkSite();
+    const doc = await mkDoc(site);
+    const res = await call(site.id, doc.id);
+    expect(res.status).toBe(503);
+    expect(serp.getSerpTop10).not.toHaveBeenCalled();
+    expect(reader.readCompetitorPages).not.toHaveBeenCalled();
+    expect(ai.aiComplete).not.toHaveBeenCalled();
+  });
+
+  it("plafond mensuel déjà atteint : 402 JSON avant toute dépense, brief inchangé", async () => {
+    await db.prisma.seoAiSpend.create({ data: { month: new Date().toISOString().slice(0, 7), usage: "brief", model: "m", costUsd: 100 } });
+    const site = await mkSite();
+    const doc = await mkDoc(site);
+    const res = await call(site.id, doc.id);
+    expect(res.status).toBe(402);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await errorOf(res)).toContain("plafond mensuel d'IA est atteint");
+    expect(serp.getSerpTop10).not.toHaveBeenCalled();
+    expect(reader.readCompetitorPages).not.toHaveBeenCalled();
+    expect(ai.aiComplete).not.toHaveBeenCalled();
+    expect((await getDoc(site.id, doc.id)).brief).toEqual(doc.brief);
+  });
+
+  it("aucune page lisible : 422 et brief inchangé, sans appel IA", async () => {
+    reader.readCompetitorPages.mockResolvedValue({ pages: [], failures: [{ url: page(1).url, reason: "La page a répondu 403." }] });
+    const site = await mkSite();
+    const doc = await mkDoc(site);
+    const res = await call(site.id, doc.id);
+    expect(res.status).toBe(422);
+    expect(await errorOf(res)).toBe("Aucune page du top 10 n'a pu être lue : le brief n'a pas été créé.");
+    expect(ai.aiComplete).not.toHaveBeenCalled();
+    expect((await getDoc(site.id, doc.id)).brief).toEqual(doc.brief);
+  });
+
+  it("corps invalide : 400 sans dépense", async () => {
+    const site = await mkSite();
+    const doc = await mkDoc(site);
+    expect((await call(site.id, doc.id, { refresh: "oui" })).status).toBe(400);
+    expect(serp.getSerpTop10).not.toHaveBeenCalled();
+  });
+});

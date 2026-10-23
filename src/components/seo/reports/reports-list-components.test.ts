@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }) }));
 import type { ReportsCrudApi } from "./api-types";
-import { ReportsList } from "./reports-list";
+import { ReportRow, ReportsList } from "./reports-list";
 import { SendSettings } from "./send-settings";
 import type { SeoReportDto } from "@/lib/seo/reports/types";
 
@@ -52,6 +52,19 @@ describe("ReportsList", () => {
     expect(h).toContain("Créer le rapport");
     expect(h).toContain(">Nom</label>");
     expect(h).toContain('value="Rapport SEO mensuel"');
+  });
+});
+
+describe("ReportRow", () => {
+  const h = html(createElement(ReportRow, { report: { ...report, id: "r/1" }, siteId: "s 1", api, onDeleted: () => {} }));
+  it("propose un lien « Ouvrir » vers le rapport, comme le titre", () => {
+    const href = 'href="/seo/s%201/rapports/r%2F1"';
+    expect(h).toContain(href);
+    expect(h.split(href).length - 1).toBe(2);
+    expect(h).toMatch(/<a [^>]*href="\/seo\/s%201\/rapports\/r%2F1"[^>]*>Ouvrir<span/);
+  });
+  it("garde le bouton Supprimer", () => {
+    expect(h).toContain("Supprimer");
   });
 });
 

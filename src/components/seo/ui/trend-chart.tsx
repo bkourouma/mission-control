@@ -35,6 +35,7 @@ export function TrendChart({
   emptyLabel = "Aucune donnée sur cette période.",
   dimmed,
   markers,
+  markerSnapDays,
   className,
 }: {
   series: TrendSeries[];
@@ -46,6 +47,8 @@ export function TrendChart({
   dimmed?: boolean;
   /** Repères de réalisation (traits verticaux discrets) ; ceux hors de la fenêtre affichée sont ignorés. */
   markers?: ChartMarker[];
+  /** Courbe à pas de plusieurs jours (hebdomadaire : 6) : un repère est rattaché au point précédent s'il tombe dans ces jours. */
+  markerSnapDays?: number;
   className?: string;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -92,7 +95,7 @@ export function TrendChart({
     return { dates, prepared };
   }, [series]);
 
-  const placed = useMemo(() => placeMarkers(dates, markers ?? []), [dates, markers]);
+  const placed = useMemo(() => placeMarkers(dates, markers ?? [], { snapWindowDays: markerSnapDays }), [dates, markers, markerSnapDays]);
   const placedByIndex = useMemo(() => new Map(placed.map((p) => [p.index, p.labels] as const)), [placed]);
   const n = dates.length;
   const hover = hoverRaw !== null && hoverRaw < n ? hoverRaw : null;

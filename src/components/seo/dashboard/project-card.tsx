@@ -125,6 +125,11 @@ export function ProjectCard({ card }: { card: ProjectCardData }) {
             </Link>
           </h3>
           <p className="truncate text-xs text-muted-foreground">{card.domain}</p>
+          {card.openAlerts > 0 && (
+            <Link href={`/seo/${card.id}/alertes`} className={cn(BLOCK_LINK, "-mb-1.5 text-urgent")}>
+              {card.openAlerts} {card.openAlerts > 1 ? "alertes ouvertes" : "alerte ouverte"}
+            </Link>
+          )}
         </div>
         {card.archived && (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">

@@ -6,6 +6,7 @@ import { AuditSettingsSection } from "@/components/seo/audit/settings-section";
 import { DangerZone, PurgeNotice, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
 import { SpendCounter } from "@/components/seo/spend/spend-counter";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { BrandingSection } from "@/components/seo/reports/branding-section";
 import { AiSettingsSection } from "@/components/seo/writing/ai-settings-section";
 import { HttpError } from "@/lib/http";
 import { getAiState } from "@/lib/seo/ai/client";
@@ -25,6 +26,7 @@ const SECTIONS = [
   { id: "releves", label: "Relevés de positions" },
   { id: "audit", label: "Audit" },
   { id: "ia", label: "IA" },
+  { id: "structure", label: "Structure" },
   { id: "dossier", label: "Dossier" },
   { id: "zone-sensible", label: "Zone sensible" },
 ] as const;
@@ -146,6 +148,16 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
           >
             <Card>
               <AiSettingsSection siteId={site.id} state={aiState} spend={aiSpend} />
+            </Card>
+          </Section>
+
+          <Section
+            id="structure"
+            title="Structure (logo et couleurs)"
+            description="Le logo et les couleurs qui habillent vos rapports. Réglage commun à tous vos sites."
+          >
+            <Card>
+              <BrandingSection />
             </Card>
           </Section>
 

@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
-import { ListChecks } from "lucide-react";
-import { ComingSoon } from "@/components/seo/ui/coming-soon";
+import { ActionsScreen } from "@/components/seo/actions/actions-screen";
+import { actionsTabFromParam } from "@/components/seo/actions/actions-tabs";
 
 export const metadata: Metadata = { title: "Actions" };
 
-export default function SeoActionsPage() {
-  return <ComingSoon title="Écran en préparation" description="Vous pourrez ici suivre vos tâches SEO, leur échéance et la personne qui en est responsable." icon={ListChecks} />;
+export default async function SeoActionsPage({ params, searchParams }: PageProps<"/seo/[siteId]/actions">) {
+  const [{ siteId }, search] = await Promise.all([params, searchParams]);
+  return <ActionsScreen context={{ siteId }} initialTab={actionsTabFromParam(search.onglet)} />;
 }

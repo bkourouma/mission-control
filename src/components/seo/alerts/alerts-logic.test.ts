@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import type { SeoAlertDto } from "@/lib/seo/alerts/types";
+import {
+  DEFAULT_FILTER_STATE,
+  KIND_FILTER_OPTIONS,
+  absoluteDateLabel,
+  alertActions,
+  alertObjectLink,
+  beforeAfterText,
+  countByStatus,
+  countsLabel,
+  emptyMessage,
+  formatDetailValue,
+  hasDetail,
+  matchesStatusFilter,
+  pickChoice,
+  relativeDateLabel,
+  tasksLink,
+  toAlertsFilter,
+  upsertAlert,
+  withOptimisticStatus,
+} from "./alerts-logic";
+
+const NOW = new Date("2026-10-22T12:00:00.000Z");
+const nbsp = (s: string) => s.replace(/[  ]/g, " ");
+
+function alert(over: Partial<SeoAlertDto> = {}): SeoAlertDto {
+  return {
+    id: "a1", siteId: "s1", kind: "position_drop", subject: "velo route", title: "t", detail: {}, severity: "warning", status: "OPEN",
+    firstSeenAt: NOW.toISOString(), lastSeenAt: NOW.toISOString(), resolvedAt: null, notifiedAt: null, autoResolved: false, ruleId: null, ...over,
+  };
+}
+
+describe("filtres", () => {
+  it("défaut : ouvertes, 30 jours", () => {
+    expect(toAlertsFilter(DEFAULT_FILTER_STATE)).toEqual({ status: "OPEN", sinceDays: 30 });
+  });
+  it("« tout » ne filtre pas ; toute la période = null", () => {
+    expect(toAlertsFilter({ status: "all", kind: "all", severity: "all", period: "all" })).toEqual({ sinceDays: null });
+    expect(toAlertsFilter({ status: "RESOLVED", kind: "traffic_drop", severity: "critical", period: "7" })).toEqual({
+      status: "RESOLVED", kind: "traffic_drop", severity: "critical", sinceDays: 7,
+    });
+  });
+  it("le type propose Tous + les 9 libellés", () => {
+    expect(KIND_FILTER_OPTIONS).toHaveLength(10);
+    expect(KIND_FILTER_OPTIONS[0]).toEqual({ value: "all", label: "Tous" });
+  });
+  it("pickChoice refuse une valeur inconnue", () => {
+    expect(pickChoice("zzz", KIND_FILTER_OPTIONS, "all")).toBe("all");
+    expect(pickChoice("digest", KIND_FILTER_OPTIONS, "all")).toBe("digest");
+  });
+  it("liste vide adaptée au filtre", () => {
+    expect(emptyMessage(DEFAULT_FILTER_STATE)).toBe("Aucune alerte ouverte. Tout va bien.");
+    expect(emptyMessage({ ...DEFAULT_FILTER_STATE, status: "RESOLVED" })).toMatch(/correspond/);
+    expect(emptyMessage({ ...DEFAULT_FILTER_STATE, kind: "digest" })).not.toBe("Aucune alerte ouverte. Tout va bien.");
+  });
+  it("correspondance au filtre de statut", () => {
+    expect(matchesStatusFilter(alert({ status: "SEEN" }), "OPEN")).toBe(false);
+    expect(matchesStatusFilter(alert({ status: "SEEN" }), "all")).toBe(true);
+  });
+});
+
+describe("compteurs", () => {
+  const list = [alert({ status: "OPEN" }), alert({ status: "OPEN" }), alert({ status: "SEEN" }), alert({ status: "RESOLVED" })];
+  it("compte par statut", () => expect(countByStatus(list)).toEqual({ OPEN: 2, SEEN: 1, RESOLVED: 1 }));
+  it("phrase avec accords", () => expect(countsLabel(list)).toBe("2 ouvertes · 1 vue · 1 résolue"));
+  it("liste vide", () => expect(countsLabel([])).toBe("Aucune alerte"));
+});
+
+describe("actions par statut", () => {
+  it("ordre et cibles", () => {
+    expect(alertActions("OPEN").map((a) => a.label)).toEqual(["Marquer comme vue", "Résoudre"]);
+    expect(alertActions("SEEN").map((a) => [a.label, a.target])).toEqual([["Résoudre", "RESOLVED"], ["Rouvrir", "OPEN"]]);
+    expect(alertActions("RESOLVED").map((a) => a.label)).toEqual(["Rouvrir"]);
+  });
+});
+
+describe("alertObjectLink", () => {
+  const link = (kind: SeoAlertDto["kind"], page?: string) => alertObjectLink({ kind, detail: page ? { page } : {} }, "s1");
+  it("liens internes", () => {
+    for (const k of ["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"] as const) {
+      expect(link(k)).toEqual({ href: "/seo/s1/positions/vue-ensemble", label: "Voir les positions", external: false });
+    }
+    expect(link("new_keywords").href).toBe("/seo/s1/search-console");
+    expect(link("traffic_drop").href).toBe("/seo/s1/trafic");
+    expect(link("new_blocking_issue").href).toBe("/seo/s1/audit/problemes");
+  });
+  it("page en erreur : page elle-même si l'adresse est sûre", () => {
+    expect(link("page_error", "https://exemple.example/panier")).toEqual({ href: "https://exemple.example/panier", label: "Ouvrir la page", external: true });
+  });
+  it("page en erreur : audit sinon", () => {
+    expect(link("page_error", "javascript:alert(1)").href).toBe("/seo/s1/audit");
+    expect(link("page_error").external).toBe(false);
+  });
+  it("lien du plan d'actions", () => expect(tasksLink("s1")).toBe("/seo/s1/actions?onglet=taches"));
+});
+
+describe("dates", () => {
+  const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
+  const H = 3_600_000;
+  it("libellés relatifs", () => {
+    expect(relativeDateLabel(ago(10_000), NOW)).toBe("à l'instant");
+    expect(relativeDateLabel(ago(5 * 60_000), NOW)).toBe("il y a 5 minutes");
+    expect(relativeDateLabel(ago(H), NOW)).toBe("il y a 1 heure");
+    expect(relativeDateLabel(ago(5 * H), NOW)).toBe("il y a 5 heures");
+    expect(relativeDateLabel(ago(30 * H), NOW)).toBe("hier");
+    expect(relativeDateLabel(ago(72 * H), NOW)).toBe("il y a 3 jours");
+    expect(relativeDateLabel(ago(21 * 24 * H), NOW)).toBe("il y a 3 semaines");
+    expect(relativeDateLabel(ago(90 * 24 * H), NOW)).toBe("il y a 3 mois");
+    expect(relativeDateLabel("n'importe quoi", NOW)).toBe("date inconnue");
+  });
+  it("date absolue", () => {
+    expect(absoluteDateLabel("2026-10-12T08:00:00.000Z")).toBe("12 octobre 2026");
+    expect(absoluteDateLabel("x")).toBe("—");
+  });
+});
+
+describe("avant / après", () => {
+  it("formate nombres, unités et textes", () => {
+    expect(nbsp(formatDetailValue(320, "clic"))).toBe("320 clics");
+    expect(nbsp(formatDetailValue(1, "place"))).toBe("1 place");
+    expect(nbsp(formatDetailValue(44, "%"))).toBe("44 %");
+    expect(formatDetailValue("503")).toBe("503");
+    expect(formatDetailValue(null)).toBe("—");
+    expect(formatDetailValue(undefined)).toBe("—");
+    expect(formatDetailValue(true)).toBe("oui");
+    expect(nbsp(formatDetailValue(2140))).toBe("2 140");
+  });
+  it("beforeAfterText", () => {
+    expect(beforeAfterText({})).toBeNull();
+    expect(beforeAfterText({ before: 4, after: 12 })).toEqual({ before: "4", after: "12" });
+    expect(beforeAfterText({ after: 8 })).toEqual({ before: "—", after: "8" });
+  });
+  it("hasDetail", () => {
+    expect(hasDetail({ detail: {} })).toBe(false);
+    expect(hasDetail({ detail: { note: "x" } })).toBe(true);
+    expect(hasDetail({ detail: { items: [{ label: "a" }] } })).toBe(true);
+  });
+});
+
+describe("liste locale", () => {
+  const older = alert({ id: "old", lastSeenAt: "2026-10-01T00:00:00.000Z" });
+  const newer = alert({ id: "new", lastSeenAt: "2026-10-20T00:00:00.000Z" });
+  it("upsertAlert remplace ou réinsère dans l'ordre", () => {
+    expect(upsertAlert([older], { ...older, title: "z" })[0].title).toBe("z");
+    expect(upsertAlert([older], newer).map((a) => a.id)).toEqual(["new", "old"]);
+  });
+  it("upsertAlert suit l'ordre du serveur : statut, gravité, puis date", () => {
+    const resolved = alert({ id: "r", status: "RESOLVED", severity: "critical", lastSeenAt: "2026-10-22T00:00:00.000Z" });
+    const infoOpen = alert({ id: "i", status: "OPEN", severity: "info", lastSeenAt: "2026-10-22T00:00:00.000Z" });
+    const critOpen = alert({ id: "c", status: "OPEN", severity: "critical", lastSeenAt: "2026-10-01T00:00:00.000Z" });
+    expect(upsertAlert([resolved, infoOpen], critOpen).map((a) => a.id)).toEqual(["c", "i", "r"]);
+  });
+  it("alertObjectLink encode l'identifiant du site", () => {
+    expect(alertObjectLink({ kind: "traffic_drop", detail: {} }, "a/b c").href).toBe("/seo/a%2Fb%20c/trafic");
+  });
+  it("statut optimiste : resolvedAt posé puis effacé, autoResolved remis à faux", () => {
+    const r = withOptimisticStatus(alert({ autoResolved: true }), "RESOLVED", NOW);
+    expect(r).toMatchObject({ status: "RESOLVED", resolvedAt: NOW.toISOString(), autoResolved: false });
+    expect(withOptimisticStatus(r, "OPEN", NOW).resolvedAt).toBeNull();
+  });
+});

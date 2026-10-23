@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { TrendChart } from "@/components/seo/ui/trend-chart";
 import { formatCount, formatPercent, formatPosition } from "@/components/seo/ui/format";
 import { seoChartColor } from "@/components/seo/ui/palette";
@@ -25,7 +26,7 @@ const FORMAT: Record<GscMetricKey, (v: number) => string> = {
 };
 
 /** Graphique de tendance d'un indicateur à la fois (les échelles diffèrent), avec choix de l'indicateur. */
-export function MetricTrend({ series, comparing }: { series: Record<GscMetricKey, GscTrendSeries>; comparing: boolean }) {
+export function MetricTrend({ series, comparing, markers }: { series: Record<GscMetricKey, GscTrendSeries>; comparing: boolean; markers?: ChartMarker[] }) {
   const [metric, setMetric] = useState<GscMetricKey>("clicks");
   const base = useTabIds();
 
@@ -42,6 +43,9 @@ export function MetricTrend({ series, comparing }: { series: Record<GscMetricKey
     ];
   }, [series, metric]);
 
+  // Référence stable tant que la prop ne change pas (le graphique place les repères en useMemo sur ce tableau).
+  const chartMarkers = useMemo(() => markers ?? [], [markers]);
+
   return (
     <div className="min-w-0 space-y-3">
       <SegmentedTabs base={base} label="Indicateur du graphique" items={METRICS} value={metric} onChange={setMetric} className="w-fit" />
@@ -51,6 +55,7 @@ export function MetricTrend({ series, comparing }: { series: Record<GscMetricKey
           series={chartSeries}
           formatValue={FORMAT[metric]}
           showPrevious={comparing}
+          markers={chartMarkers}
           invertY={metric === "position"}
           height={280}
           emptyLabel="Aucune donnée sur cette période."

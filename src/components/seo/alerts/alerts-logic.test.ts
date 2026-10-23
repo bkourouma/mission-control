@@ -145,6 +145,15 @@ describe("liste locale", () => {
     expect(upsertAlert([older], { ...older, title: "z" })[0].title).toBe("z");
     expect(upsertAlert([older], newer).map((a) => a.id)).toEqual(["new", "old"]);
   });
+  it("upsertAlert suit l'ordre du serveur : statut, gravité, puis date", () => {
+    const resolved = alert({ id: "r", status: "RESOLVED", severity: "critical", lastSeenAt: "2026-10-22T00:00:00.000Z" });
+    const infoOpen = alert({ id: "i", status: "OPEN", severity: "info", lastSeenAt: "2026-10-22T00:00:00.000Z" });
+    const critOpen = alert({ id: "c", status: "OPEN", severity: "critical", lastSeenAt: "2026-10-01T00:00:00.000Z" });
+    expect(upsertAlert([resolved, infoOpen], critOpen).map((a) => a.id)).toEqual(["c", "i", "r"]);
+  });
+  it("alertObjectLink encode l'identifiant du site", () => {
+    expect(alertObjectLink({ kind: "traffic_drop", detail: {} }, "a/b c").href).toBe("/seo/a%2Fb%20c/trafic");
+  });
   it("statut optimiste : resolvedAt posé puis effacé, autoResolved remis à faux", () => {
     const r = withOptimisticStatus(alert({ autoResolved: true }), "RESOLVED", NOW);
     expect(r).toMatchObject({ status: "RESOLVED", resolvedAt: NOW.toISOString(), autoResolved: false });

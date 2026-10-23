@@ -27,7 +27,7 @@ import {
   formatRangeFr,
   parsePeriodParams,
 } from "@/lib/seo/period";
-import { loadTaskMarkers } from "@/lib/seo/dashboard-markers";
+import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { loadTrafficReport, resolveTrafficPeriod } from "@/lib/seo/traffic";
 import type { TrendSeries } from "@/lib/seo/types";
 
@@ -50,7 +50,7 @@ export default async function SeoTraficPage({
   const report = await loadTrafficReport(siteId, period);
   if (!report) notFound();
   // Repères des tâches faites sur la période courante affichée (liste vide en cas d'échec de lecture).
-  const markers = await loadTaskMarkers(siteId, report.period.current);
+  const markers = await safeTaskMarkers(siteId, report.period.current);
 
   const periodQuery = buildPeriodParams(state).toString();
   const { kpis, trends, ga4 } = report;

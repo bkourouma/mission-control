@@ -10,7 +10,7 @@ const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => norm(renderToSt
 
 const base: SeoIdeaDto = {
   id: "i1", siteId: "s", type: "content", source: "gsc", page: "/blog/audit", keyword: "audit seo", title: "Réécrire le titre",
-  rationale: { position: 8.4, impressions: 1250, ctr: 0.011, expectedCtr: 0.035, pages: 12, bounceCount: 3 },
+  rationale: { position_moyenne: 8.4, impressions: 1250, ctr_pct: 1.1, ctr_attendu_pct: 3.5, pages: 12, rebond_total: 3 },
   priority: "high", status: "NEW", createdAt: "2026-10-10T10:00:00.000Z", updatedAt: "2026-10-10T10:00:00.000Z", lastSeenAt: "2026-10-10T10:00:00.000Z",
 };
 
@@ -50,7 +50,7 @@ describe("IdeaCard", () => {
     expect(h).toContain("1 250");
     expect(h).toContain("1,1 %");
     expect(h).toContain("3,5 %");
-    expect(h).toContain("Bounce count");
+    expect(h).toContain("Rebond total");
     expect(h).toContain("Créer une tâche");
     expect(h).toContain("Écarter");
     expect(h).toContain("grid-cols-1");

@@ -1,7 +1,7 @@
 import { BellRing } from "lucide-react";
 import { formatShortDate } from "@/components/seo/ui/format";
 import { ALERT_KIND_LABELS, ALERT_SEVERITY_LABELS, type AlertSeverity } from "@/lib/seo/alerts/types";
-import type { OpenAlertsBlock } from "@/lib/seo/dashboard-alerts";
+import type { OpenAlertsBlock } from "@/lib/seo/dashboard-types";
 import { cn } from "@/lib/utils";
 import { OverviewNotice, OverviewPanel } from "./overview-panel";
 
@@ -35,7 +35,7 @@ export function openAlertsSummary(count: number): string {
 }
 
 /**
- * Panneau « Alertes ouvertes » de la vue d'ensemble : compteur et cinq dernières alertes. Composant de présentation
+ * Panneau « Alertes ouvertes » de la vue d'ensemble : compteur et cinq alertes les plus importantes. Composant de présentation
  * (le contenu est lu par `OpenAlertsSection`) ; `block` nul = lecture impossible.
  */
 export function OpenAlertsView({ block, siteId, nowIso }: { block: OpenAlertsBlock | null; siteId: string; nowIso: string }) {

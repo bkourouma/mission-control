@@ -4,10 +4,12 @@
  * Chaque bloc a ses états (aucune propriété, aucune donnée, aucun mot-clé…) : une source absente ne casse jamais l'écran.
  */
 import { prisma } from "@/lib/db";
-import { buildTrafficBlock, groupByFolder, speedBlockFromCompact, trafficRanges, visibilityBlockFromRank, type ClickDay } from "@/lib/seo/dashboard-logic";
-import { loadOpenAlertCounts } from "@/lib/seo/dashboard-alerts";
+import { buildTrafficBlock, groupByFolder, speedBlockFromCompact, toOpenAlertItem, trafficRanges, visibilityBlockFromRank, type ClickDay } from "@/lib/seo/dashboard-logic";
+import { countOpenAlerts, listAlerts } from "@/lib/seo/alerts/queries";
+import type { TaskMarker } from "@/lib/seo/actions/types";
+import { loadTaskMarkers, MAX_MARKER_RANGE_DAYS } from "@/lib/seo/actions/markers";
 import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
-import type { HealthBlock, ProjectCard, ProjectsDashboard, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import type { HealthBlock, OpenAlertsBlock, ProjectCard, ProjectsDashboard, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import { loadSiteRankBlocks } from "@/lib/seo/rank-queries";
 import { getPagespeedKeyState } from "@/lib/seo/speed/pagespeed-client";
 import { getHomeSpeedCompactBatch } from "@/lib/seo/speed/read";
@@ -16,6 +18,35 @@ import { GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
 
 export * from "@/lib/seo/dashboard-logic";
 export { cardMatches, countCards, filterCards, hideArchived, normalizeSearch } from "@/lib/seo/dashboard-filter";
+
+/** Nombre d'alertes listées dans le bloc « Alertes ouvertes » de la vue d'ensemble. */
+export const OPEN_ALERTS_LIMIT = 5;
+
+/**
+ * Bloc « Alertes ouvertes » d'un site : nombre d'alertes OPEN et les plus importantes (tri du serveur : gravité puis dernier
+ * constat, les critiques d'abord). Peut lever (site absent, base illisible) : l'appelant l'attrape et masque le bloc.
+ */
+export async function loadOpenAlertsBlock(siteId: string): Promise<OpenAlertsBlock> {
+  if (!siteId) return { count: 0, items: [] };
+  const [counts, list] = await Promise.all([countOpenAlerts([siteId]), listAlerts(siteId, { status: "OPEN", page: 1, limit: OPEN_ALERTS_LIMIT })]);
+  return { count: counts[siteId] ?? 0, items: list.alerts.map(toOpenAlertItem) };
+}
+
+/**
+ * Repères de réalisation d'une courbe, jamais bloquants : un échec de lecture (intervalle trop long, base illisible) est
+ * journalisé et donne une liste vide, la courbe s'affiche alors sans repères.
+ */
+export async function safeTaskMarkers(siteId: string, range: { from: string; to: string }): Promise<TaskMarker[]> {
+  try {
+    // Intervalle plafonné : au-delà de 800 jours on ne garde que les plus récents plutôt que d'échouer.
+    const floor = shiftDays(range.to, -(MAX_MARKER_RANGE_DAYS - 1));
+    const from = range.from < floor ? floor : range.from;
+    return await loadTaskMarkers(siteId, from, range.to);
+  } catch (error) {
+    console.error("[seo] repères de réalisation illisibles", error);
+    return [];
+  }
+}
 
 /**
  * Bloc de visibilité de chaque `Site.id` demandé (clé = Site.id), en une lecture groupée (`loadSiteRankBlocks`,
@@ -93,9 +124,9 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
   }
 
   // Alertes ouvertes : UNE requête groupée (groupBy siteId) pour tous les sites.
-  let alertsOf = new Map<string, number>();
+  let alertsOf: Record<string, number> = {};
   try {
-    alertsOf = await loadOpenAlertCounts(sites.map((s) => s.id));
+    alertsOf = await countOpenAlerts(sites.map((s) => s.id));
   } catch (err) {
     // Des alertes illisibles ne doivent pas casser la page : 0 partout, aucune pastille.
     console.error("[seo/dashboard] alertes", err);
@@ -113,7 +144,7 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
     traffic: buildTrafficBlock(!!s.gscProperty, daysOf.get(s.id) ?? [], to),
     visibility: visibilityOf.get(s.id) ?? { state: "NO_KEYWORDS" },
     speed: speedBlockFromCompact(speedOf[s.id] ?? null, keyConfigured),
-    openAlerts: alertsOf.get(s.id) ?? 0,
+    openAlerts: alertsOf[s.id] ?? 0,
   }));
 
   return { trafficRange: { from: current.from, to }, groups: groupByFolder(cards, folders), activeCount, archivedCount };

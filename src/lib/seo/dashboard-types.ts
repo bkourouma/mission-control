@@ -3,6 +3,7 @@
  * « Projets » (`/seo`), la vue d'ensemble d'un site (`/seo/[siteId]`) et les composants `src/components/seo/dashboard/**`.
  * PUR : aucun import de Prisma ni de Node, utilisable côté navigateur. Dates « jour » = textes AAAA-MM-JJ.
  */
+import type { AlertSeverity, SeoAlertKind } from "@/lib/seo/alerts/types";
 import type { HealthBand } from "@/lib/seo/audit/types";
 import type { CruxScope, VitalRating } from "@/lib/seo/audit/types-speed";
 import type { RankDevice } from "@/lib/seo/rank-types";
@@ -158,3 +159,20 @@ export interface ProjectsDashboard {
  * FIXE de requêtes, quel que soit le nombre de sites. Un identifiant inconnu donne `{ state: "NO_KEYWORDS" }`.
  */
 export type LoadVisibilityBlocks = (siteIds: string[], now?: Date) => Promise<Map<string, VisibilityBlock>>;
+
+/** Une alerte ouverte listée dans le bloc « Alertes ouvertes » de la vue d'ensemble. */
+export interface OpenAlertItem {
+  id: string;
+  kind: SeoAlertKind;
+  title: string;
+  severity: AlertSeverity;
+  /** Dernier constat (ISO complet). */
+  lastSeenAt: string;
+}
+
+export interface OpenAlertsBlock {
+  /** Toutes les alertes OPEN du site (pas seulement celles listées). */
+  count: number;
+  /** Les plus importantes d'abord (gravité, puis dernier constat), 5 au plus. */
+  items: OpenAlertItem[];
+}

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { ActionsScreen, actionsTabFromParam } from "@/components/seo/actions/actions-screen";
+import { ActionsScreen } from "@/components/seo/actions/actions-screen";
+import { actionsTabFromParam } from "@/components/seo/actions/actions-tabs";
 
 export const metadata: Metadata = { title: "Actions" };
 

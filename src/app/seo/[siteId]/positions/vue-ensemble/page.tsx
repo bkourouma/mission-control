@@ -5,7 +5,7 @@ import { OverviewScreen } from "@/components/seo/positions/overview/overview-scr
 import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
 import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
 import { SectionHeader } from "@/components/seo/ui/section-header";
-import { loadTaskMarkers } from "@/lib/seo/dashboard-markers";
+import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
 import { loadOverviewView, loadRankContext } from "@/lib/seo/rank-queries";
 
@@ -24,7 +24,7 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
 
   // Repères des tâches faites, sur l'étendue des semaines de la courbe (lecture jamais bloquante).
   const range = weeksMarkerRange(view.series);
-  const markers = range ? await loadTaskMarkers(ctx.site.id, range) : [];
+  const markers = range ? await safeTaskMarkers(ctx.site.id, range) : [];
 
   return (
     <div className="min-w-0 space-y-6">

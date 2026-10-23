@@ -1,10 +1,9 @@
 import { Movers } from "@/components/seo/search-console/movers";
 import { loadAgentBlock, type AgentBlock, type OverviewLinks } from "@/lib/seo/dashboard-overview";
-import { loadVisibilityBlocks } from "@/lib/seo/dashboard";
-import { loadOpenAlertsBlock, type OpenAlertsBlock } from "@/lib/seo/dashboard-alerts";
+import { loadOpenAlertsBlock, loadVisibilityBlocks } from "@/lib/seo/dashboard";
 import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
 import { speedBlockFromCompact } from "@/lib/seo/dashboard-logic";
-import type { HealthBlock, SpeedBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import type { HealthBlock, OpenAlertsBlock, SpeedBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import { getGscDimension, getGscMovers } from "@/lib/seo/gsc-queries";
 import { getPagespeedKeyState } from "@/lib/seo/speed/pagespeed-client";
 import { getHomeSpeedCompact } from "@/lib/seo/speed/read";
@@ -118,7 +117,7 @@ export async function SpeedSection({ siteId, links }: { siteId: string; links: O
   return <OverviewSpeed block={block} links={links} />;
 }
 
-/** Bloc « Alertes ouvertes » : compteur et cinq dernières alertes OPEN du site. */
+/** Bloc « Alertes ouvertes » : compteur et cinq alertes OPEN les plus importantes du site. */
 export async function OpenAlertsSection({ siteId, nowIso }: { siteId: string; nowIso: string }) {
   let block: OpenAlertsBlock | null;
   try {

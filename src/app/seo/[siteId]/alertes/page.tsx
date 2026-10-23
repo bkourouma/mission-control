@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { AlertsScreen, alertsTabFromParam } from "@/components/seo/alerts/alerts-screen";
+import { AlertsScreen } from "@/components/seo/alerts/alerts-screen";
+import { alertsTabFromParam } from "@/components/seo/alerts/alerts-tabs";
 
 export const metadata: Metadata = { title: "Alertes" };
 

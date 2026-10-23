@@ -6,7 +6,6 @@ import {
   buildTaskOptions,
   countByType,
   filterIdeas,
-  humanizeKey,
   ideaPriorityText,
   rationaleRows,
   relativeRefreshLabel,
@@ -26,30 +25,33 @@ function idea(over: Partial<SeoIdeaDto>): SeoIdeaDto {
 }
 
 describe("rationaleRows", () => {
-  it("formate les clés connues en français", () => {
-    const rows = rationaleRows({ position: 8.4, impressions: 1250, ctr: 0.011, expectedCtr: 0.035, pages: 12, score: 38, missingTopics: 5, engagementRate: 0.31 });
+  it("formate les clés du moteur en français, avec leurs unités", () => {
+    const rows = rationaleRows({
+      position_moyenne: 8.4, impressions: 1250, clics: 1, ctr_pct: 1.1, ctr_attendu_pct: 3.5, pages: 12, note_contenu: 38, sujets_manquants: 5, mots_cles: 18,
+    });
     const byKey = Object.fromEntries(rows.map((r) => [r.key, [r.label, norm(r.value)]]));
-    expect(byKey.position).toEqual(["Position moyenne", "8,4"]);
-    expect(byKey.impressions).toEqual(["Impressions", "1 250"]);
-    expect(byKey.ctr[1]).toBe("1,1 %");
-    expect(byKey.expectedCtr[1]).toBe("3,5 %");
-    expect(byKey.pages).toEqual(["Pages concernées", "12"]);
-    expect(byKey.score).toEqual(["Score de contenu", "38"]);
-    expect(byKey.missingTopics[1]).toBe("5");
-    expect(byKey.engagementRate[1]).toBe("31,0 %");
+    expect(byKey.position_moyenne).toEqual(["Position moyenne", "8,4"]);
+    expect(byKey.impressions).toEqual(["Impressions", "1 250 impressions"]);
+    expect(byKey.clics).toEqual(["Clics", "1 clic"]);
+    expect(byKey.ctr_pct).toEqual(["Taux de clic (CTR)", "1,1 %"]);
+    expect(byKey.ctr_attendu_pct[1]).toBe("3,5 %");
+    expect(byKey.pages).toEqual(["Pages concernées", "12 pages"]);
+    expect(byKey.note_contenu).toEqual(["Note de contenu", "38 / 100"]);
+    expect(byKey.sujets_manquants[1]).toBe("5");
+    expect(byKey.mots_cles[1]).toBe("18 mots-clés");
+  });
+  it("un pourcentage déjà exprimé de 0 à 100 n'est pas multiplié ni divisé", () => {
+    expect(norm(rationaleRows({ ctr_pct: 0.9 })[0].value)).toBe("0,9 %");
+    expect(norm(rationaleRows({ ctr_pct: 12.5 })[0].value)).toBe("12,5 %");
   });
   it("traduit la gravité, les booléens et les valeurs nulles", () => {
-    const rows = rationaleRows({ severity: "critical", mobile: true, other: null });
-    expect(rows.map((r) => r.value)).toEqual(["Critique", "Oui", "—"]);
+    const rows = rationaleRows({ gravite: "ERROR", dans_sitemap: true, controle: null });
+    expect(rows.map((r) => r.value)).toEqual(["Erreur", "Oui", "—"]);
   });
-  it("repli lisible pour une clé inconnue", () => {
-    expect(humanizeKey("bounceCount")).toBe("Bounce count");
-    expect(humanizeKey("lcp_ms")).toBe("Lcp ms");
-    expect(rationaleRows({ zzzTotal: 1500.5 })[0].label).toBe("Zzz total");
+  it("repli lisible pour une clé inconnue, liste vide sans justification", () => {
+    expect(rationaleRows({ cle_inconnue: 1500.5 })[0].label).toBe("Cle inconnue");
     expect(rationaleRows(null)).toEqual([]);
-  });
-  it("un taux déjà en pourcentage reste cohérent", () => {
-    expect(norm(rationaleRows({ ctr: 3.5 })[0].value)).toBe("3,5 %");
+    expect(rationaleRows(undefined)).toEqual([]);
   });
 });
 

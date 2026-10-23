@@ -137,7 +137,7 @@ export interface AlertLink {
 
 /** Où aller pour traiter l'alerte. Une page en erreur pointe vers la page elle-même si son adresse est un lien sûr. */
 export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, siteId: string): AlertLink {
-  const base = `/seo/${siteId}`;
+  const base = `/seo/${encodeURIComponent(siteId)}`;
   switch (alert.kind) {
     case "new_keywords":
       return { href: `${base}/search-console`, label: "Voir la Search Console", external: false };
@@ -234,11 +234,20 @@ export const DEVICE_LABELS = { desktop: "Ordinateur", mobile: "Mobile" } as cons
 // Liste locale (mises à jour optimistes)
 // ─────────────────────────────────────────────────────────────
 
-/** Remplace l'alerte de même identifiant, ou l'insère à sa place (plus récent d'abord) si elle n'est plus dans la liste. */
+const STATUS_RANK: Record<string, number> = { OPEN: 0, SEEN: 1, RESOLVED: 2 };
+const SEVERITY_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2 };
+
+/** Remplace l'alerte de même identifiant, ou l'insère à sa place (même ordre que le serveur : statut, gravité, date) si elle n'est plus dans la liste. */
 export function upsertAlert(list: readonly SeoAlertDto[], alert: SeoAlertDto): SeoAlertDto[] {
   if (list.some((a) => a.id === alert.id)) return list.map((a) => (a.id === alert.id ? alert : a));
   const next = [...list, alert];
-  return next.sort((x, y) => Date.parse(y.lastSeenAt) - Date.parse(x.lastSeenAt));
+  return next.sort(
+    (x, y) =>
+      (STATUS_RANK[x.status] ?? 9) - (STATUS_RANK[y.status] ?? 9) ||
+      (SEVERITY_RANK[x.severity] ?? 9) - (SEVERITY_RANK[y.severity] ?? 9) ||
+      Date.parse(y.lastSeenAt) - Date.parse(x.lastSeenAt) ||
+      (x.id < y.id ? -1 : 1),
+  );
 }
 
 /** Alerte après un changement de statut annoncé avant la réponse du serveur (même règle que le serveur pour `resolvedAt`). */

@@ -1,7 +1,7 @@
 /**
  * Accès de démonstration aux rapports : un petit magasin en mémoire (rapports, rapports produits), sans réseau. Les rapports
  * et leurs historiques sont déterministes (dates tirées de `options.now`) ; les écritures restent dans l'instance.
- * Les contrôles du serveur sont imités (limites, doublons de période, résumé d'un rapport déjà envoyé) pour que les écrans
+ * Les contrôles du serveur sont imités (limites, résumé d'un rapport déjà envoyé) pour que les écrans
  * affichent les mêmes messages d'erreur qu'avec les vraies routes.
  */
 import { ApiError } from "@/lib/api-client";
@@ -10,7 +10,6 @@ import {
   REPORT_TEMPLATES,
   nextDueAt,
   periodFor,
-  reportRunKey,
   reportSummaryUpdateSchema,
   reportUpdateSchema,
   resolveReportCreate,
@@ -210,10 +209,6 @@ export function createDemoReportsApi(options: { now?: Date } = {}): ReportsApi {
     async produceRun(reportId) {
       const report = findReport(reportId);
       const period = periodFor(report.periodPreset, now);
-      const key = reportRunKey(report.id, period);
-      if (runs.some((r) => reportRunKey(r.reportId, { start: r.periodStart, end: r.periodEnd }) === key)) {
-        throw new ApiError(409, "Ce rapport a déjà été produit pour cette période.");
-      }
       const run: SeoReportRunDto = {
         id: nextId("demo-run"),
         reportId,

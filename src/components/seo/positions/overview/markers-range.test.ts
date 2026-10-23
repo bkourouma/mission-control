@@ -6,9 +6,9 @@ describe("weeksMarkerRange", () => {
     expect(weeksMarkerRange([])).toBeNull();
   });
   it("prend la première et la dernière semaine, même désordonnées", () => {
-    expect(weeksMarkerRange([{ week: "2026-09-14" }, { week: "2026-09-07" }, { week: "2026-09-21" }])).toEqual({ from: "2026-09-07", to: "2026-09-21" });
+    expect(weeksMarkerRange([{ week: "2026-09-14" }, { week: "2026-09-07" }, { week: "2026-09-21" }])).toEqual({ from: "2026-09-07", to: "2026-09-27" });
   });
   it("une seule semaine : fenêtre d'un point", () => {
-    expect(weeksMarkerRange([{ week: "2026-09-07" }])).toEqual({ from: "2026-09-07", to: "2026-09-07" });
+    expect(weeksMarkerRange([{ week: "2026-09-07" }])).toEqual({ from: "2026-09-07", to: "2026-09-13" });
   });
 });

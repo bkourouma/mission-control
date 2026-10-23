@@ -32,7 +32,10 @@ export interface IdeasFilter {
 export interface IdeasListResult {
   /** Les plus prioritaires d'abord. */
   ideas: SeoIdeaDto[];
-  /** Dernière actualisation du calcul des idées (ISO), nulle si elles n'ont jamais été calculées. */
+  /**
+   * Dernière actualisation du calcul des idées (ISO). L'accès réel la déduit de la dernière vue la plus récente des idées
+   * reçues (le serveur ne renvoie pas de date) ; nulle si la liste est vide ou jamais calculée.
+   */
   refreshedAt: string | null;
 }
 

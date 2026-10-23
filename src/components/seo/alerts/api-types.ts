@@ -33,7 +33,7 @@ export interface AlertsFilter {
 
 /** Liste des alertes et actions sur une alerte. */
 export interface AlertsListApi {
-  /** Les plus récentes d'abord (`lastSeenAt` décroissant). */
+  /** Ordre du serveur : statut (ouvertes, vues, résolues), puis gravité (critique d'abord), puis `lastSeenAt` décroissant. */
   listAlerts(filter?: AlertsFilter): Promise<SeoAlertDto[]>;
   /** Vue, résolue à la main ou rouverte. */
   setAlertStatus(alertId: string, status: AlertStatus): Promise<SeoAlertDto>;

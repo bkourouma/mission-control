@@ -15,7 +15,7 @@ import { ScopeNote } from "@/components/seo/ui/scope-note";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
 import { prisma } from "@/lib/db";
-import { loadTaskMarkers } from "@/lib/seo/dashboard-markers";
+import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { overviewLinks, showEmptyPeriodNotice } from "@/lib/seo/dashboard-overview";
 import { getGscBounds, getGscOverview, getGscSyncState } from "@/lib/seo/gsc-queries";
 import type { GscDataBounds, GscOverview, GscSyncState } from "@/lib/seo/gsc-queries-types";
@@ -91,7 +91,7 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
   const gscReady = view === "ready" && overview !== null;
 
   // Repères de réalisation (tâches faites) sur la courbe ; une lecture en échec donne une liste vide (déjà rattrapée).
-  const markers: TaskMarker[] = gscReady ? await loadTaskMarkers(site.id, period.current) : [];
+  const markers: TaskMarker[] = gscReady ? await safeTaskMarkers(site.id, period.current) : [];
 
   const showSyncBanner = syncState !== null && !archived && (syncState.running || !syncState.backfillDone || syncState.latest?.status === "FAILED");
 

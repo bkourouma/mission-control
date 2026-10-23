@@ -9,14 +9,13 @@ import {
   taskFromIdea,
   type IdeaPriority,
   type IdeaRationale,
-  type IdeaRationaleValue,
   type IdeaStatus,
   type IdeaToTask,
   type IdeaType,
   type SeoIdeaDto,
   type TaskPriority,
 } from "@/lib/seo/actions/types";
-import { DASH, formatCount, formatDecimal, formatPercent, formatPosition } from "@/components/seo/ui/format";
+import { describeRationale } from "@/lib/seo/actions/rationale-labels";
 import type { IdeasFilter } from "./api-types";
 
 // ─────────────────────────────────────────────────────────────
@@ -48,66 +47,7 @@ export function ideaPriorityText(priority: IdeaPriority): string {
 // Justification chiffrée
 // ─────────────────────────────────────────────────────────────
 
-type RowKind = "count" | "position" | "percent" | "text";
-const KNOWN_ROWS: Record<string, { label: string; kind: RowKind }> = {
-  position: { label: "Position moyenne", kind: "position" },
-  impressions: { label: "Impressions", kind: "count" },
-  clicks: { label: "Clics", kind: "count" },
-  ctr: { label: "Taux de clic (CTR)", kind: "percent" },
-  expectedCtr: { label: "Taux de clic attendu", kind: "percent" },
-  pages: { label: "Pages concernées", kind: "count" },
-  severity: { label: "Gravité", kind: "text" },
-  score: { label: "Score de contenu", kind: "count" },
-  missingTopics: { label: "Sujets manquants", kind: "count" },
-  sessions: { label: "Sessions", kind: "count" },
-  engagementRate: { label: "Taux d'engagement", kind: "percent" },
-  bounceRate: { label: "Taux de rebond", kind: "percent" },
-  features: { label: "Éléments repérés", kind: "text" },
-  referringDomains: { label: "Domaines référents", kind: "count" },
-  wordCount: { label: "Nombre de mots", kind: "count" },
-  keywords: { label: "Mots-clés concernés", kind: "count" },
-};
-
-const SEVERITY_TEXT: Record<string, string> = {
-  critical: "Critique",
-  warning: "À surveiller",
-  info: "Information",
-  high: "Élevée",
-  medium: "Moyenne",
-  low: "Faible",
-};
-
-/** « bounceRate » ou « bounce_rate » → « Bounce rate » : repli lisible pour une clé inconnue. */
-export function humanizeKey(key: string): string {
-  const words = key
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[_\-.]+/g, " ")
-    .trim()
-    .toLowerCase();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : DASH;
-}
-
-/** Un taux est une fraction (0,035) ; une valeur supérieure à 1 est déjà un pourcentage (3,5). */
-function percentText(n: number): string {
-  return formatPercent(Math.abs(n) > 1 ? n / 100 : n, 1);
-}
-
-function formatValue(key: string, kind: RowKind | null, value: IdeaRationaleValue): string {
-  if (value === null) return DASH;
-  if (typeof value === "boolean") return value ? "Oui" : "Non";
-  if (typeof value === "string") return key === "severity" ? (SEVERITY_TEXT[value] ?? value) : value;
-  switch (kind) {
-    case "position":
-      return formatPosition(value, 1);
-    case "percent":
-      return percentText(value);
-    case "count":
-      return formatCount(value);
-    default:
-      return Number.isInteger(value) ? formatCount(value) : formatDecimal(value, 1);
-  }
-}
-
+/** Un couple libellé / valeur lisible (libellés et unités : `RATIONALE_LABELS` du moteur). */
 export interface RationaleRow {
   key: string;
   label: string;
@@ -116,11 +56,7 @@ export interface RationaleRow {
 
 /** Couples libellé / valeur lisibles, dans l'ordre des clés reçues. */
 export function rationaleRows(rationale: IdeaRationale | null | undefined): RationaleRow[] {
-  if (!rationale) return [];
-  return Object.entries(rationale).map(([key, value]) => {
-    const known = Object.hasOwn(KNOWN_ROWS, key) ? KNOWN_ROWS[key] : null;
-    return { key, label: known?.label ?? humanizeKey(key), value: formatValue(key, known?.kind ?? null, value) };
-  });
+  return rationale ? describeRationale(rationale) : [];
 }
 
 // ─────────────────────────────────────────────────────────────

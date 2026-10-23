@@ -1,25 +1,20 @@
 /**
  * Choix de l'accès aux données des écrans de rapports et du réglage « Structure ».
  *
- * Les routes d'API des rapports ne sont pas encore branchées : les écrans lisent les données de démonstration,
- * signalées par un bandeau. Le magasin de démonstration est partagé par tous les écrans pendant la navigation (un rapport
- * créé dans la liste reste visible sur sa page), et se réinitialise au rechargement de la page. Le branchement réel
- * remplacera le corps de ces deux fonctions.
+ * Les écrans travaillent sur les routes réelles. Les données de démonstration (`reports-demo.ts`, `branding-demo.ts`,
+ * `demo-preview.ts`) ne servent plus qu'aux tests des écrans : elles ne sont pas importées ici, donc absentes du code
+ * envoyé au navigateur. `USE_DEMO_DATA` reste à `false` pour que cet état soit lisible (et vérifié par un test).
  */
 import type { BrandingApi, ReportsApi } from "./api-types";
-import { createDemoBrandingApi } from "./branding-demo";
-import { createDemoReportsApi } from "./reports-demo";
+import { createRemoteBrandingApi } from "./branding-api";
+import { createRemoteReportsApi } from "./reports-api";
 
-let sharedReports: ReportsApi | null = null;
-let sharedBranding: BrandingApi | null = null;
+export const USE_DEMO_DATA = false;
 
 export function createReportsApi(siteId: string): ReportsApi {
-  void siteId; // accès de démonstration : indépendant du site
-  sharedReports ??= createDemoReportsApi();
-  return sharedReports;
+  return createRemoteReportsApi(siteId);
 }
 
 export function createBrandingApi(): BrandingApi {
-  sharedBranding ??= createDemoBrandingApi();
-  return sharedBranding;
+  return createRemoteBrandingApi();
 }

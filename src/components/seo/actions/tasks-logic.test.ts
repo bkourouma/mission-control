@@ -81,8 +81,29 @@ describe("sortTasks", () => {
       task("faite-passee", { dueDate: "2026-10-01", status: "DONE" }),
     ];
     expect(sortTasks(list, TODAY).map((t) => t.id)).toEqual([
-      "retard-ancien", "retard-recent", "faite-passee", "aujourdhui", "futur-haut", "futur-bas", "sans",
+      "retard-ancien", "retard-recent", "aujourdhui", "futur-haut", "futur-bas", "sans", "faite-passee",
     ]);
+  });
+  it("les tâches faites passent après toutes les autres, la plus récemment terminée d'abord", () => {
+    const list = [
+      task("faite-ancienne", { status: "DONE", completedAt: "2026-10-02T09:00:00.000Z", dueDate: "2026-09-01" }),
+      task("sans-date-fin", { status: "DONE" }),
+      task("faite-recente", { status: "DONE", completedAt: "2026-10-18T09:00:00.000Z" }),
+      task("sans", { priority: "LOW" }),
+      task("retard", { dueDate: "2026-10-01" }),
+    ];
+    expect(sortTasks(list, TODAY).map((t) => t.id)).toEqual(["retard", "sans", "faite-recente", "faite-ancienne", "sans-date-fin"]);
+  });
+  it("à date de fin égale, les faites suivent échéance puis priorité ; une faite n'est jamais en retard", () => {
+    const done = "2026-10-18T09:00:00.000Z";
+    const list = [
+      task("b-sans", { status: "DONE", completedAt: done, priority: "URGENT" }),
+      task("a-haute", { status: "DONE", completedAt: done, dueDate: "2026-10-05", priority: "HIGH" }),
+      task("a-basse", { status: "DONE", completedAt: done, dueDate: "2026-10-05", priority: "LOW" }),
+      task("a-tot", { status: "DONE", completedAt: done, dueDate: "2026-10-01" }),
+    ];
+    expect(sortTasks(list, TODAY).map((t) => t.id)).toEqual(["a-tot", "a-haute", "a-basse", "b-sans"]);
+    expect(countOverdue(list, TODAY)).toBe(0);
   });
   it("ne modifie pas l'entrée", () => {
     const list = [task("b", { dueDate: "2026-10-30" }), task("a", { dueDate: "2026-10-01" })];
@@ -100,6 +121,13 @@ describe("groupByStatus", () => {
     expect(cols.TODO.map((t) => t.id)).toEqual(["c", "b"]);
     expect(cols.DOING.map((t) => t.id)).toEqual(["d"]);
     expect(cols.DONE.map((t) => t.id)).toEqual(["a"]);
+  });
+  it("la colonne Fait garde la plus récemment terminée en tête", () => {
+    const cols = groupByStatus(
+      [task("vieille", { status: "DONE", completedAt: "2026-10-01T10:00:00.000Z" }), task("neuve", { status: "DONE", completedAt: "2026-10-19T10:00:00.000Z" })],
+      TODAY,
+    );
+    expect(cols.DONE.map((t) => t.id)).toEqual(["neuve", "vieille"]);
   });
 });
 

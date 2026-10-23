@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { OpenAlertsBlock } from "@/lib/seo/dashboard-alerts";
+import type { OpenAlertsBlock } from "@/lib/seo/dashboard-types";
 import { OpenAlertsView, openAlertsSummary, relativeAlertDate } from "./open-alerts-block";
 import { ProjectCard } from "./project-card";
 import type { ProjectCard as ProjectCardData } from "@/lib/seo/dashboard-types";

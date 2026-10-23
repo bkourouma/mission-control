@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { ReportScreen, reportTabFromParam } from "@/components/seo/reports/report-screen";
+import { ReportScreen } from "@/components/seo/reports/report-screen";
+import { reportTabFromParam } from "@/components/seo/reports/report-tabs";
 
 export const metadata: Metadata = { title: "Rapport" };
 

@@ -12,6 +12,9 @@ import { DEFAULT_INDICATORS, INDICATOR_DEFS, availableIndicators, effectiveIndic
 
 const NO_MARKERS: ChartMarker[] = [];
 
+/** Courbes hebdomadaires : un repère posé en cours de semaine se rattache au relevé de la semaine commencée avant lui. */
+const WEEK_MARKER_SNAP_DAYS = 6;
+
 /** Une courbe : liste de choix de l'indicateur, dernière valeur et graphique (une unité par graphique). */
 function ChartSlot({
   index,
@@ -61,6 +64,7 @@ function ChartSlot({
         invertY={def.invertY}
         showPrevious={compare}
         markers={markers}
+        markerSnapDays={WEEK_MARKER_SNAP_DAYS}
         formatValue={(v) => formatIndicator(indicator, v)}
         emptyLabel="Aucune valeur pour cet indicateur."
       />

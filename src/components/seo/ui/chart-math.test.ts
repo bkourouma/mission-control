@@ -182,3 +182,34 @@ describe("placeMarkers", () => {
     expect(nearestDateIndex(feb, "2026-03-01")).toBe(1);
   });
 });
+
+describe("placeMarkers avec snapWindowDays (courbe hebdomadaire)", () => {
+  const weekly = ["2026-03-02", "2026-03-09", "2026-03-16"]; // lundis
+  const opt = { snapWindowDays: 6 };
+  const idx = (date: string, axis: string[] = weekly) => placeMarkers(axis, [{ date, label: "x" }], opt).map((p) => p.index);
+  it("jour même, +3 et +6 : rattaché au point précédent", () => {
+    expect(idx("2026-03-09")).toEqual([1]);
+    expect(idx("2026-03-12")).toEqual([1]);
+    expect(idx("2026-03-15")).toEqual([1]); // +6 : le point suivant n'est qu'à 1 j, mais le précédent prime
+  });
+  it("+7 : non rattaché au précédent, retombe sur le point le plus proche", () => {
+    expect(idx("2026-03-09", ["2026-03-02", "2026-03-12"])).toEqual([1]); // le suivant est à 3 j
+    expect(idx("2026-03-09", ["2026-03-02", "2026-03-20"])).toEqual([0]); // le précédent reste le plus proche (7 j contre 11 j)
+  });
+  it("après le dernier point : +4 rattaché, +8 ignoré", () => {
+    expect(idx("2026-03-20")).toEqual([2]);
+    expect(idx("2026-03-24")).toEqual([]);
+  });
+  it("avant le premier point : ignoré", () => {
+    expect(idx("2026-03-01")).toEqual([]);
+  });
+  it("regroupe plusieurs repères sur un même point", () => {
+    const r = placeMarkers(weekly, [{ date: "2026-03-10", label: "a" }, { date: "2026-03-14", label: "b" }], opt);
+    expect(r).toEqual([{ index: 1, date: "2026-03-09", labels: ["a", "b"] }]);
+  });
+  it("sans option : ancien comportement (point le plus proche, hors axe ignoré)", () => {
+    expect(placeMarkers(weekly, [{ date: "2026-03-12", label: "x" }]).map((p) => p.index)).toEqual([1]);
+    expect(placeMarkers(weekly, [{ date: "2026-03-14", label: "x" }]).map((p) => p.index)).toEqual([2]);
+    expect(placeMarkers(weekly, [{ date: "2026-03-20", label: "x" }])).toEqual([]);
+  });
+});

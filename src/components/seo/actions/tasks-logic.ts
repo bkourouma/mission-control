@@ -68,18 +68,38 @@ export function dueSoonLabel(task: Pick<SeoTaskDto, "status" | "dueDate">, today
 
 const PRIORITY_RANK: Record<TaskPriority, number> = { LOW: 0, NORMAL: 1, HIGH: 2, URGENT: 3 };
 
-/** Retards d'abord, puis échéance croissante (sans échéance en dernier), puis priorité décroissante. Ne modifie pas l'entrée. */
+/** Échéance croissante (sans échéance en dernier), puis priorité décroissante, puis titre et identifiant. */
+function compareByDueThenPriority(a: SeoTaskDto, b: SeoTaskDto): number {
+  if (a.dueDate !== b.dueDate) {
+    if (a.dueDate === null) return 1;
+    if (b.dueDate === null) return -1;
+    return a.dueDate < b.dueDate ? -1 : 1;
+  }
+  return PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority] || a.title.localeCompare(b.title, "fr") || a.id.localeCompare(b.id);
+}
+
+/**
+ * Tâches à traiter d'abord : retards, puis échéance croissante (sans échéance en dernier), puis priorité décroissante.
+ * Les tâches faites passent après toutes les autres, la plus récemment terminée en tête (sans date de fin, elles suivent
+ * celles qui en ont une), puis selon les mêmes critères. Une tâche faite n'est jamais en retard. Ne modifie pas l'entrée.
+ */
 export function sortTasks(tasks: readonly SeoTaskDto[], today: string): SeoTaskDto[] {
   return [...tasks].sort((a, b) => {
+    const da = a.status === "DONE" ? 1 : 0;
+    const db = b.status === "DONE" ? 1 : 0;
+    if (da !== db) return da - db;
+    if (da === 1) {
+      if (a.completedAt !== b.completedAt) {
+        if (a.completedAt === null) return 1;
+        if (b.completedAt === null) return -1;
+        return a.completedAt < b.completedAt ? 1 : -1;
+      }
+      return compareByDueThenPriority(a, b);
+    }
     const oa = isTaskOverdue(a, today) ? 0 : 1;
     const ob = isTaskOverdue(b, today) ? 0 : 1;
     if (oa !== ob) return oa - ob;
-    if (a.dueDate !== b.dueDate) {
-      if (a.dueDate === null) return 1;
-      if (b.dueDate === null) return -1;
-      return a.dueDate < b.dueDate ? -1 : 1;
-    }
-    return PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority] || a.title.localeCompare(b.title, "fr") || a.id.localeCompare(b.id);
+    return compareByDueThenPriority(a, b);
   });
 }
 

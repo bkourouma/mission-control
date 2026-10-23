@@ -143,7 +143,7 @@ function ReportRow({ report, siteId, api, onDeleted }: { report: SeoReportDto; s
     <li className="min-w-0 rounded-lg border border-border bg-background/40 p-3 sm:p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <h3 className="min-w-0 text-base font-medium">
-          <Link href={`/seo/${siteId}/rapports/${report.id}`} className="break-words underline-offset-4 hover:underline focus-visible:underline">
+          <Link href={`/seo/${encodeURIComponent(siteId)}/rapports/${encodeURIComponent(report.id)}`} className="break-words underline-offset-4 hover:underline focus-visible:underline">
             {report.name}
           </Link>
         </h3>

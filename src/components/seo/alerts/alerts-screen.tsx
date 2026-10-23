@@ -8,21 +8,13 @@ import { AlertSettingsPanel } from "./alert-settings-panel";
 import { AlertsList } from "./alerts-list";
 import { createAlertsApi } from "./api-source";
 import type { AlertsApi, AlertsScreenContext } from "./api-types";
-
-export const ALERTS_TABS = ["alertes", "reglages", "regles"] as const;
-export type AlertsTab = (typeof ALERTS_TABS)[number];
+import type { AlertsTab } from "./alerts-tabs";
 
 const ITEMS: Array<TabItem<AlertsTab>> = [
   { value: "alertes", label: "Alertes" },
   { value: "reglages", label: "Réglages" },
   { value: "regles", label: "Règles personnalisées" },
 ];
-
-/** Onglet demandé par l'adresse (`?onglet=`), « alertes » par défaut. */
-export function alertsTabFromParam(value: string | string[] | undefined): AlertsTab {
-  const v = Array.isArray(value) ? value[0] : value;
-  return (ALERTS_TABS as readonly string[]).includes(v ?? "") ? (v as AlertsTab) : "alertes";
-}
 
 /** Écran Alertes : la liste, les réglages du site et les règles personnalisées, en trois onglets. */
 export function AlertsScreen({ context, api, initialTab }: { context: AlertsScreenContext; api?: AlertsApi; initialTab?: AlertsTab }) {

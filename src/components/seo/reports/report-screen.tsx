@@ -12,12 +12,10 @@ import { REPORT_SCHEDULE_LABELS, REPORT_TEMPLATE_LABELS, type SeoReportDto } fro
 import { createReportsApi } from "./api-source";
 import type { ReportsApi, ReportsScreenContext } from "./api-types";
 import { ReportEditor } from "./report-editor";
+import type { ReportTab } from "./report-tabs";
 import { ReportPreviewPanel } from "./report-preview-panel";
 import { RunsHistory } from "./runs-history";
 import { SendSettings } from "./send-settings";
-
-export const REPORT_TABS = ["contenu", "apercu", "envoi", "historique"] as const;
-export type ReportTab = (typeof REPORT_TABS)[number];
 
 const ITEMS: Array<TabItem<ReportTab>> = [
   { value: "contenu", label: "Contenu" },
@@ -25,12 +23,6 @@ const ITEMS: Array<TabItem<ReportTab>> = [
   { value: "envoi", label: "Envoi" },
   { value: "historique", label: "Historique" },
 ];
-
-/** Onglet demandé par l'adresse (`?onglet=`), « contenu » par défaut. */
-export function reportTabFromParam(value: string | string[] | undefined): ReportTab {
-  const v = Array.isArray(value) ? value[0] : value;
-  return (REPORT_TABS as readonly string[]).includes(v ?? "") ? (v as ReportTab) : "contenu";
-}
 
 /** Résultat d'une lecture, rattaché au rapport et à la tentative demandés : un résultat périmé compte comme « en chargement ». */
 type Loaded = { key: string; state: "error"; message: string } | { key: string; state: "ready"; report: SeoReportDto };

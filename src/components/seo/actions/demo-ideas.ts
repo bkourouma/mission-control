@@ -35,82 +35,82 @@ const SEEDS: readonly Seed[] = [
   {
     type: "strategy", source: "gsc", priority: "high", page: "/services/referencement", keyword: "agence seo montréal", hoursAgo: 5,
     title: "Viser la première page sur « agence seo montréal »",
-    rationale: { position: 8.4, impressions: 1250, clicks: 14, ctr: 0.011, expectedCtr: 0.035 },
+    rationale: { position_moyenne: 8.4, impressions: 1250, clics: 14, ctr_pct: 1.1, ctr_attendu_pct: 3.5 },
   },
   {
     type: "content", source: "gsc", priority: "high", page: "/blog/audit-seo", keyword: null, hoursAgo: 9,
     title: "Réécrire le titre et la description de l'article sur l'audit SEO",
-    rationale: { position: 4.2, impressions: 3400, ctr: 0.011, expectedCtr: 0.035 },
+    rationale: { position_moyenne: 4.2, impressions: 3400, ctr_pct: 1.1, ctr_attendu_pct: 3.5 },
   },
   {
     type: "semantic", source: "writing", priority: "medium", page: "/services/referencement-local", keyword: "seo local", hoursAgo: 20,
     title: "Couvrir les sujets manquants de la page sur le référencement local",
-    rationale: { score: 38, missingTopics: 5, wordCount: 640 },
+    rationale: { note_contenu: 38, sujets_manquants: 5, nombre_mots: 640 },
   },
   {
     type: "technical", source: "audit", priority: "high", page: null, keyword: null, hoursAgo: 26,
     title: "Ajouter les balises canoniques manquantes",
-    rationale: { pages: 12, severity: "critical" },
+    rationale: { pages: 12, gravite: "ERROR" },
   },
   {
     type: "ux", source: "ga4", priority: "medium", page: "/tarifs", keyword: null, hoursAgo: 31,
     title: "Améliorer l'engagement de la page des tarifs",
-    rationale: { sessions: 2140, engagementRate: 0.31, bounceRate: 0.64 },
+    rationale: { sessions: 2140, taux_conversion_page_pct: 0.8, taux_conversion_site_pct: 2.4 },
   },
   {
     type: "serp_features", source: "serp", priority: "medium", page: "/glossaire/netlinking", keyword: "qu'est-ce que le netlinking", hoursAgo: 40,
     title: "Se positionner sur les questions associées du netlinking",
-    rationale: { position: 6.1, features: "Extrait optimisé, Autres questions posées" },
+    rationale: { position_moyenne: 6.1, element: "Extrait optimisé, Autres questions posées" },
   },
   {
     type: "links", source: "audit", priority: "low", page: null, keyword: null, hoursAgo: 52,
     title: "Réparer les liens internes cassés",
-    rationale: { pages: 7, severity: "warning" },
+    rationale: { pages: 7, gravite: "WARNING" },
   },
   {
     type: "links", source: "ranks", priority: "medium", page: "/guides/donnees-structurees", keyword: "données structurées", hoursAgo: 60,
     title: "Gagner des liens entrants vers le guide des données structurées",
-    rationale: { position: 11.8, impressions: 980, referringDomains: 3 },
+    rationale: { position_moyenne: 11.8, impressions: 980, liens_entrants: 3 },
   },
   {
     type: "strategy", source: "ranks", priority: "low", page: "/services/consultant", keyword: "consultant seo", hoursAgo: 70,
     title: "Récupérer la baisse de position sur « consultant seo »",
-    rationale: { position: 12.3, impressions: 760, clicks: 9 },
+    rationale: { position_moyenne: 12.3, impressions: 760, clics: 9 },
   },
   {
     type: "content", source: "writing", priority: "low", page: "/blog/seo-2024", keyword: null, hoursAgo: 80,
     title: "Mettre à jour l'article de tendances SEO",
-    rationale: { score: 52, wordCount: 1100, impressions: 560 },
+    rationale: { note_contenu: 52, nombre_mots: 1100, impressions: 560 },
   },
   {
     type: "technical", source: "ga4", priority: "medium", page: "/contact", keyword: null, hoursAgo: 96,
     title: "Accélérer le chargement mobile de la page de contact",
-    rationale: { sessions: 870, bounceRate: 0.71, severity: "warning" },
+    rationale: { sessions: 870, part_sessions_site_pct: 6.5, gravite: "WARNING" },
   },
   {
     type: "ux", source: "audit", priority: "high", page: null, keyword: null, hoursAgo: 110,
     title: "Agrandir les boutons trop petits sur téléphone",
-    rationale: { pages: 9, severity: "critical" },
+    rationale: { pages: 9, gravite: "ERROR" },
   },
   {
     type: "semantic", source: "gsc", priority: "low", page: "/outils/audit-gratuit", keyword: "audit seo gratuit", hoursAgo: 130,
     title: "Ajouter des variantes sémantiques autour de « audit seo gratuit »",
-    rationale: { position: 14.6, impressions: 2100, keywords: 18 },
+    rationale: { position_moyenne: 14.6, impressions: 2100, mots_cles: 18 },
   },
   {
     type: "serp_features", source: "gsc", priority: "high", page: "/blog/seo-technique", keyword: "seo technique", hoursAgo: 150,
     title: "Viser l'extrait optimisé sur « seo technique »",
-    rationale: { position: 3.2, impressions: 4800, features: "Extrait optimisé" },
+    rationale: { position_moyenne: 3.2, impressions: 4800, element: "Extrait optimisé" },
   },
   {
     type: "content", source: "ga4", priority: "medium", status: "TASKED", page: null, keyword: "seo e-commerce", hoursAgo: 200,
     title: "Créer une page dédiée au SEO pour le commerce en ligne",
-    rationale: { sessions: 430, engagementRate: 0.58, impressions: 1900 },
+    rationale: { sessions: 430, taux_conversion_page_pct: 1.9, impressions: 1900 },
   },
   {
     type: "links", source: "serp", priority: "low", status: "DISMISSED", page: null, keyword: "annuaire entreprises", hoursAgo: 240,
     title: "Obtenir des liens depuis les annuaires locaux",
-    rationale: { referringDomains: 2, position: 18.9 },
+    rationale: { liens_entrants: 2, position_moyenne: 18.9 },
   },
   {
     type: "technical", source: "ranks", priority: "medium", status: "DISMISSED", page: "/blog", keyword: null, hoursAgo: 280,
@@ -123,7 +123,7 @@ const SEEDS: readonly Seed[] = [
 const FRESH_SEED: Seed = {
   type: "content", source: "gsc", priority: "high", page: "/blog/seo-local", keyword: "seo local gratuit", hoursAgo: 0,
   title: "Répondre à la demande croissante sur « seo local gratuit »",
-  rationale: { position: 9.7, impressions: 1680, ctr: 0.009, expectedCtr: 0.03 },
+  rationale: { position_moyenne: 9.7, impressions: 1680, ctr_pct: 0.9, ctr_attendu_pct: 3 },
 };
 
 const PRIORITY_RANK: Record<IdeaPriority, number> = { high: 0, medium: 1, low: 2 };

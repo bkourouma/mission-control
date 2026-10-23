@@ -181,11 +181,40 @@ export function nearestDateIndex(dates: readonly string[], date: string): number
   return best;
 }
 
-/** Place les repères sur l'axe : un résultat par point, trié par index, libellés dans l'ordre d'entrée. */
-export function placeMarkers(dates: readonly string[], markers: readonly ChartMarker[]): PlacedMarker[] {
+/**
+ * Index du point PRÉCÉDENT une date : le dernier point dont la date est ≤ à la sienne, à condition que l'écart soit d'au plus
+ * `windowDays` jours (borne incluse). Sert aux courbes hebdomadaires, où un repère posé en milieu de semaine appartient à la
+ * semaine commencée avant lui, y compris après le dernier point de l'axe. -1 si aucun point ne précède ou si l'écart est trop grand.
+ */
+function precedingDateIndex(dates: readonly string[], date: string, windowDays: number): number {
+  const target = dayNumber(date);
+  if (target === null) return -1;
+  let best = -1;
+  let bestDay = -Infinity;
+  for (let i = 0; i < dates.length; i++) {
+    const d = dayNumber(dates[i]);
+    if (d !== null && d <= target && d >= bestDay) {
+      best = i;
+      bestDay = d;
+    }
+  }
+  return best >= 0 && target - bestDay <= windowDays ? best : -1;
+}
+
+/**
+ * Place les repères sur l'axe : un résultat par point, trié par index, libellés dans l'ordre d'entrée.
+ * Sans option : chaque repère va au point le plus proche, et un repère hors de l'axe est ignoré.
+ * Avec `snapWindowDays: N` (6 pour une courbe hebdomadaire) : un repère tombant dans les N jours qui suivent un point (écart ≤ N,
+ * inclus) est rattaché à ce point précédent, même après le dernier point de l'axe ; sinon (écart > N) on retombe sur le point le
+ * plus proche, et un repère antérieur au premier point est ignoré.
+ */
+export function placeMarkers(dates: readonly string[], markers: readonly ChartMarker[], options?: { snapWindowDays?: number }): PlacedMarker[] {
+  const windowDays = options?.snapWindowDays;
+  const snap = typeof windowDays === "number" && Number.isFinite(windowDays) && windowDays >= 0;
   const byIndex = new Map<number, PlacedMarker>();
   for (const m of markers) {
-    const index = nearestDateIndex(dates, m.date);
+    let index = snap ? precedingDateIndex(dates, m.date, windowDays) : -1;
+    if (index < 0) index = nearestDateIndex(dates, m.date);
     if (index < 0) continue;
     const found = byIndex.get(index);
     if (found) found.labels.push(m.label);

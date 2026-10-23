@@ -307,6 +307,10 @@ model ClaudeRun {
   siteDomain String?
   dossier    String? // JSON préparé par le dashboard (Search Console, pages lues, robots/sitemap) et remis à Claude
   report     String? // JSON du rapport rendu par Claude (validé par seoReportSchema)
+  // ── Pilote automatique SEO ──
+  auto            Boolean   @default(false) // lancé par le pilote automatique (et non par un clic)
+  autoDelegatedAt DateTime? // SEO_AUDIT automatique : date à laquelle ses recommandations ont été confiées (une seule fois)
+  auditId         String? // ISSUE confiée automatiquement : l’analyse dont elle vient
   title     String // titre de l'issue (créée par le relais si issueNumber est vide)
   body      String? // description / consigne
   issueNumber Int?
@@ -1617,4 +1621,23 @@ model SeoBranding {
   primaryColor String   @default("#1d4ed8")
   accentColor  String   @default("#f59e0b")
   updatedAt    DateTime @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────
+// Pilote automatique SEO : analyses planifiées → issues → pull requests (jamais de fusion automatique)
+// ─────────────────────────────────────────────────────────────
+
+// Réglages d'un site (un par site Umami). Désactivé tant que l'utilisateur ne l'a pas activé, et seulement si le site est relié à un dépôt.
+model SeoAutopilot {
+  siteId           String    @id // identifiant du site dans Umami
+  siteDomain       String
+  enabled          Boolean   @default(false)
+  intervalDays     Int       @default(3) // délai minimal entre deux analyses automatiques
+  maxPerAnalysis   Int       @default(3) // issues/PR confiées par analyse (0 = analyse et rapport seulement)
+  maxOpenPrs       Int       @default(5) // plafond de pull requests ouvertes sur le dépôt : au-delà, rien de nouveau n'est confié
+  monthlyBudgetUsd Float     @default(15) // dépense maximale du mois (analyses + issues automatiques)
+  lastRunAt        DateTime? // dernière analyse automatique lancée
+  lastNote         String? // dernière décision, montrée dans le dashboard
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 }

@@ -1,0 +1,262 @@
+import { z } from "zod";
+import { createRun, readReport } from "@/lib/claude-runs";
+import { prisma } from "@/lib/db";
+import { HttpError } from "@/lib/http";
+import type { SiteInfo } from "@/lib/analytics";
+import { allRecommendations, recommendationIssue, type SeoRecommendation, type SeoReport } from "@/lib/seo";
+import type { AutopilotDto, RunDto } from "@/lib/types";
+
+/**
+ * Pilote automatique SEO : pour les sites activés, une analyse est lancée à intervalle régulier, puis ses
+ * meilleures recommandations sont confiées à Claude (issue → branche `claude/*` → pull request).
+ * Rien n'est jamais fusionné ni poussé sur la branche principale : les PR attendent la relecture de l'utilisateur.
+ * Plafonds : délai entre analyses, issues par analyse, PR ouvertes sur le dépôt, dépense du mois.
+ */
+
+export const AUTOPILOT_DEFAULTS = { enabled: false, intervalDays: 3, maxPerAnalysis: 3, maxOpenPrs: 5, monthlyBudgetUsd: 15 } as const;
+/** Quand le dépôt n'a pas encore rapporté son nombre de PR ouvertes : PR de Claude créées depuis ce délai. */
+const OPEN_PR_FALLBACK_DAYS = 14;
+const DAY_MS = 86_400_000;
+
+export const autopilotInputSchema = z.object({
+  enabled: z.boolean().optional(),
+  intervalDays: z.number().int().min(1).max(90).optional(),
+  maxPerAnalysis: z.number().int().min(0).max(10).optional(),
+  maxOpenPrs: z.number().int().min(1).max(30).optional(),
+  monthlyBudgetUsd: z.number().min(1).max(500).optional(),
+});
+export type AutopilotInput = z.infer<typeof autopilotInputSchema>;
+
+// ─────────────────────────────────────────────────────────────
+// Logique pure
+// ─────────────────────────────────────────────────────────────
+
+/** Une analyse est due si aucune n'a été lancée, ou si la dernière date de `intervalDays` jours ou plus. */
+export function isDue(lastRunAt: Date | null, intervalDays: number, now: number): boolean {
+  return !lastRunAt || now - lastRunAt.getTime() >= intervalDays * DAY_MS;
+}
+
+/** Début (UTC) du mois de `now` : la dépense du mois se compte à partir de là. */
+export function monthStart(now: number): Date {
+  const d = new Date(now);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+}
+
+const PRIORITY_RANK = { high: 0, medium: 1, low: 2 } as const;
+const EFFORT_RANK = { small: 0, medium: 1, large: 2 } as const;
+
+/** Consignes ajoutées à toute issue confiée sans relecture préalable du texte. */
+export const AUTOPILOT_GUARDRAILS = [
+  "Garde-fous (issue confiée automatiquement) :",
+  "- Ne modifie ni prix, tarifs, coordonnées, mentions légales, conditions ni pages juridiques.",
+  "- N'invente aucun fait : chiffre, référence client, témoignage, adresse, diplôme ou résultat. Si une information manque, n'écris pas de supposition : indique dans la description de la PR ce qui reste « à confirmer ».",
+  "- Reste dans le périmètre de la recommandation, sans refonte ni changement de dépendances.",
+  "- La PR sera relue par une personne avant toute mise en ligne : décris clairement ce qui change et pourquoi.",
+].join("\n");
+
+/** L'issue qui sera ouverte pour une recommandation (texte de « Confier à Claude » + garde-fous). */
+export function autopilotIssue(rec: SeoRecommendation, ctx: { domain: string; auditUrl: string | null; date: string }): { title: string; body: string } {
+  const issue = recommendationIssue(rec, ctx);
+  return { title: issue.title, body: `${issue.body}\n\n${AUTOPILOT_GUARDRAILS}`.slice(0, 10_000) };
+}
+
+/**
+ * Les recommandations à confier : priorité haute puis moyenne (la basse attend), effort modéré (un gros chantier se confie à la main),
+ * les plus petites d'abord, sans celles qui ont déjà été confiées. Au plus `limit`.
+ */
+export function pickRecommendations(report: SeoReport, opts: { limit: number; alreadyTitles: Set<string>; domain: string; auditUrl: string | null; date: string }): { rec: SeoRecommendation; title: string; body: string }[] {
+  const seen = new Set([...opts.alreadyTitles].map((t) => t.trim().toLowerCase()));
+  const candidates = allRecommendations(report)
+    .filter((r) => r.priority !== "low" && r.effort !== "large" && r.title.trim())
+    .map((rec, order) => ({ rec, order }))
+    .sort((a, b) => PRIORITY_RANK[a.rec.priority] - PRIORITY_RANK[b.rec.priority] || EFFORT_RANK[a.rec.effort ?? "medium"] - EFFORT_RANK[b.rec.effort ?? "medium"] || a.order - b.order);
+  const out: { rec: SeoRecommendation; title: string; body: string }[] = [];
+  for (const { rec } of candidates) {
+    if (out.length >= opts.limit) break;
+    const issue = autopilotIssue(rec, opts);
+    const key = issue.title.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ rec, ...issue });
+  }
+  return out;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Réglages d'un site
+// ─────────────────────────────────────────────────────────────
+
+/** Dépense automatique du mois pour un site : ses analyses et les issues qui en viennent. */
+async function siteSpend(siteId: string, now: number): Promise<number> {
+  const since = monthStart(now);
+  const audits = await prisma.claudeRun.findMany({ where: { kind: "SEO_AUDIT", siteId, auto: true, createdAt: { gte: since } }, select: { id: true, costUsd: true } });
+  const issues = audits.length ? await prisma.claudeRun.findMany({ where: { auto: true, auditId: { in: audits.map((a) => a.id) }, createdAt: { gte: since } }, select: { costUsd: true } }) : [];
+  return [...audits, ...issues].reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
+}
+
+export async function getAutopilot(siteId: string, now = Date.now()): Promise<AutopilotDto> {
+  const [row, repo, spent] = await Promise.all([
+    prisma.seoAutopilot.findUnique({ where: { siteId } }),
+    prisma.projectRepo.findFirst({ where: { siteId }, select: { fullName: true } }),
+    siteSpend(siteId, now),
+  ]);
+  const cfg = row ?? { ...AUTOPILOT_DEFAULTS, lastRunAt: null, lastNote: null };
+  return {
+    enabled: cfg.enabled,
+    intervalDays: cfg.intervalDays,
+    maxPerAnalysis: cfg.maxPerAnalysis,
+    maxOpenPrs: cfg.maxOpenPrs,
+    monthlyBudgetUsd: cfg.monthlyBudgetUsd,
+    lastRunAt: cfg.lastRunAt?.toISOString() ?? null,
+    nextRunAt: cfg.enabled ? new Date(cfg.lastRunAt ? cfg.lastRunAt.getTime() + cfg.intervalDays * DAY_MS : now).toISOString() : null,
+    due: cfg.enabled && isDue(cfg.lastRunAt, cfg.intervalDays, now),
+    lastNote: cfg.lastNote,
+    spentThisMonthUsd: Math.round(spent * 100) / 100,
+    repo: repo?.fullName ?? null,
+  };
+}
+
+/** Enregistre les réglages. On n'active que si le site a un dépôt (sinon il n'y aurait personne à qui confier les PR). */
+export async function saveAutopilot(site: Pick<SiteInfo, "id" | "domain">, input: AutopilotInput, now = Date.now()): Promise<AutopilotDto> {
+  const existing = await prisma.seoAutopilot.findUnique({ where: { siteId: site.id } });
+  if (input.enabled && !existing?.enabled) {
+    const repo = await prisma.projectRepo.findFirst({ where: { siteId: site.id }, select: { id: true } });
+    if (!repo) throw new HttpError(400, "Relie d'abord ce site au dépôt qui contient son code : sans lui, Claude n'aurait aucune pull request à ouvrir.");
+  }
+  const data = { ...input, siteDomain: site.domain };
+  await prisma.seoAutopilot.upsert({
+    where: { siteId: site.id },
+    create: { siteId: site.id, ...AUTOPILOT_DEFAULTS, ...data, lastNote: input.enabled ? "Activé : la 1re analyse démarre dans les minutes qui suivent." : null },
+    update: { ...data, ...(input.enabled === true && !existing?.enabled ? { lastNote: "Activé : la prochaine analyse démarre dans les minutes qui suivent." } : {}), ...(input.enabled === false ? { lastNote: "En pause." } : {}) },
+  });
+  return getAutopilot(site.id, now);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Passage du worker
+// ─────────────────────────────────────────────────────────────
+
+export interface TickDeps {
+  /** Les sites connus d'Umami (null si Umami n'est pas relié : seules les recommandations déjà analysées sont confiées). */
+  sites: () => Promise<SiteInfo[] | null>;
+  /** Lance une analyse SEO du site (le dossier est préparé par `createAudit`). */
+  launchAudit: (site: SiteInfo) => Promise<RunDto>;
+  /** Adresse publique d'une analyse dans le dashboard. */
+  runUrl: (runId: string) => string;
+  now?: number;
+}
+
+export interface TickResult {
+  launched: string[];
+  delegated: number;
+  notes: string[];
+}
+
+/** Compte les PR ouvertes du dépôt : le chiffre rapporté par OpenClaw, sinon les PR récentes de Claude. */
+async function openPrCount(repo: { fullName: string; openPrs: number | null }, now: number): Promise<number> {
+  if (repo.openPrs !== null) return repo.openPrs;
+  return prisma.claudeRun.count({ where: { kind: "ISSUE", auto: true, repo: repo.fullName, prUrl: { not: null }, createdAt: { gte: new Date(now - OPEN_PR_FALLBACK_DAYS * DAY_MS) } } });
+}
+
+/** Confie les recommandations des analyses automatiques terminées (une seule fois par analyse). */
+async function delegateFinished(deps: TickDeps, now: number, result: TickResult): Promise<void> {
+  const audits = await prisma.claudeRun.findMany({ where: { kind: "SEO_AUDIT", auto: true, status: "SUCCESS", autoDelegatedAt: null, NOT: { report: null } }, orderBy: { createdAt: "asc" }, take: 10 });
+  for (const audit of audits) {
+    const done = async (note: string) => {
+      result.notes.push(`${audit.siteDomain ?? audit.siteId} : ${note}`);
+      await prisma.claudeRun.update({ where: { id: audit.id }, data: { autoDelegatedAt: new Date(now) } });
+      if (audit.siteId) await prisma.seoAutopilot.updateMany({ where: { siteId: audit.siteId }, data: { lastNote: note } });
+    };
+    const cfg = audit.siteId ? await prisma.seoAutopilot.findUnique({ where: { siteId: audit.siteId } }) : null;
+    const report = readReport(audit.report);
+    if (!cfg || !audit.siteId || !report) {
+      await done("analyse terminée, rapport illisible : rien n'a été confié.");
+      continue;
+    }
+    if (!cfg.enabled) {
+      await done("pilote en pause : rapport seulement, rien n'a été confié.");
+      continue;
+    }
+    if (cfg.maxPerAnalysis === 0) {
+      await done("analyse terminée (mode rapport seulement).");
+      continue;
+    }
+    const repo = await prisma.projectRepo.findFirst({ where: { siteId: audit.siteId }, select: { fullName: true, projectId: true, openPrs: true } });
+    if (!repo) {
+      await done("aucun dépôt relié : rapport seulement.");
+      continue;
+    }
+    if ((await siteSpend(audit.siteId, now)) >= cfg.monthlyBudgetUsd) {
+      await done(`budget du mois atteint (${cfg.monthlyBudgetUsd} $) : rien n'a été confié.`);
+      continue;
+    }
+    const open = await openPrCount(repo, now);
+    const slots = Math.min(cfg.maxPerAnalysis, cfg.maxOpenPrs - open);
+    if (slots <= 0) {
+      await done(`${open} pull request(s) déjà ouverte(s) sur ${repo.fullName} (plafond ${cfg.maxOpenPrs}) : fusionne ou ferme-en pour que Claude en ouvre de nouvelles.`);
+      continue;
+    }
+    const day = (audit.finishedAt ?? audit.createdAt).toISOString().slice(0, 10);
+    const previous = await prisma.claudeRun.findMany({ where: { kind: "ISSUE", repo: repo.fullName, title: { startsWith: "SEO : " } }, select: { title: true } });
+    const picks = pickRecommendations(report, { limit: slots, alreadyTitles: new Set(previous.map((p) => p.title)), domain: audit.siteDomain ?? cfg.siteDomain, auditUrl: deps.runUrl(audit.id), date: day });
+    let created = 0;
+    for (const p of picks) {
+      try {
+        const run = await createRun(repo.projectId, { repo: repo.fullName, title: p.title, body: p.body });
+        await prisma.claudeRun.update({ where: { id: run.id }, data: { auto: true, auditId: audit.id } });
+        created++;
+      } catch (err) {
+        result.notes.push(`${audit.siteDomain} : « ${p.title} » non confiée (${(err as Error).message})`);
+      }
+    }
+    result.delegated += created;
+    await done(created ? `${created} recommandation(s) confiée(s) à Claude (pull requests à relire sur ${repo.fullName}).` : "aucune nouvelle recommandation à confier (déjà confiées, priorité basse ou gros chantiers).");
+  }
+}
+
+/** Lance les analyses dues des sites activés (budget, dépôt et analyse déjà en cours vérifiés). */
+async function launchDue(deps: TickDeps, now: number, result: TickResult): Promise<void> {
+  const enabled = await prisma.seoAutopilot.findMany({ where: { enabled: true } });
+  if (!enabled.length) return;
+  const sites = await deps.sites();
+  if (!sites) return;
+  const byId = new Map(sites.map((s) => [s.id, s]));
+  for (const cfg of enabled) {
+    if (!isDue(cfg.lastRunAt, cfg.intervalDays, now)) continue;
+    const note = async (text: string, ranAt = false) => {
+      result.notes.push(`${cfg.siteDomain} : ${text}`);
+      await prisma.seoAutopilot.update({ where: { siteId: cfg.siteId }, data: { lastNote: text, ...(ranAt ? { lastRunAt: new Date(now) } : {}) } });
+    };
+    const site = byId.get(cfg.siteId);
+    if (!site) {
+      await note("site introuvable dans Umami : analyse non lancée.");
+      continue;
+    }
+    if (!(await prisma.projectRepo.findFirst({ where: { siteId: cfg.siteId }, select: { id: true } }))) {
+      await note("aucun dépôt relié à ce site : analyse non lancée.");
+      continue;
+    }
+    if ((await siteSpend(cfg.siteId, now)) >= cfg.monthlyBudgetUsd) {
+      await note(`budget du mois atteint (${cfg.monthlyBudgetUsd} $) : prochaine analyse le mois prochain ou après augmentation du budget.`);
+      continue;
+    }
+    try {
+      const run = await deps.launchAudit(site);
+      await prisma.claudeRun.update({ where: { id: run.id }, data: { auto: true } });
+      result.launched.push(site.domain);
+      await note("analyse lancée automatiquement.", true);
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 409) await note("une analyse de ce site est déjà en cours : on attend sa fin.");
+      else await note(`analyse non lancée (${(err as Error).message}).`);
+    }
+  }
+}
+
+/** Un passage du pilote : confie d'abord les recommandations déjà prêtes, puis lance les analyses dues. */
+export async function autopilotTick(deps: TickDeps): Promise<TickResult> {
+  const now = deps.now ?? Date.now();
+  const result: TickResult = { launched: [], delegated: 0, notes: [] };
+  await delegateFinished(deps, now, result);
+  await launchDue(deps, now, result);
+  return result;
+}

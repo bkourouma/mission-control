@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 import { Panel } from "@/components/seo/rank/panel";
 import { isAbortError } from "@/components/seo/writing/service-error";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -120,7 +120,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** Un rapport : carte empilée sur téléphone, grille de faits sur écran large. */
-function ReportRow({ report, siteId, api, onDeleted }: { report: SeoReportDto; siteId: string; api: ReportsCrudApi; onDeleted: (id: string) => void }) {
+export function ReportRow({ report, siteId, api, onDeleted }: { report: SeoReportDto; siteId: string; api: ReportsCrudApi; onDeleted: (id: string) => void }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -139,17 +139,24 @@ function ReportRow({ report, siteId, api, onDeleted }: { report: SeoReportDto; s
     }
   }
 
+  const reportHref = `/seo/${encodeURIComponent(siteId)}/rapports/${encodeURIComponent(report.id)}`;
+
   return (
     <li className="min-w-0 rounded-lg border border-border bg-background/40 p-3 sm:p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <h3 className="min-w-0 text-base font-medium">
-          <Link href={`/seo/${encodeURIComponent(siteId)}/rapports/${encodeURIComponent(report.id)}`} className="break-words underline-offset-4 hover:underline focus-visible:underline">
+          <Link href={reportHref} className="break-words underline underline-offset-4 decoration-muted-foreground/50 hover:decoration-foreground focus-visible:decoration-foreground">
             {report.name}
           </Link>
         </h3>
-        <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => setConfirming(true)}>
-          Supprimer<span className="sr-only"> le rapport « {report.name} »</span>
-        </Button>
+        <div className="flex flex-wrap gap-2 self-start">
+          <Link href={reportHref} className={cn(buttonVariants({ variant: "default", size: "sm" }))}>
+            Ouvrir<span className="sr-only"> le rapport « {report.name} »</span>
+          </Link>
+          <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(true)}>
+            Supprimer<span className="sr-only"> le rapport « {report.name} »</span>
+          </Button>
+        </div>
       </div>
       <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <Fact label="Modèle">{REPORT_TEMPLATE_LABELS[report.template]}</Fact>

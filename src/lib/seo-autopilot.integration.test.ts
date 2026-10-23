@@ -85,7 +85,7 @@ describe("passages du worker", () => {
       sites: async () => siteList,
       launchAudit: async (site) => {
         launches++;
-        return audits.createAudit(null, site, "30d", web, now, null);
+        return audits.createAudit(null, site, "30d", web, now);
       },
       runUrl: (id) => `https://dash.test/runs/${id}`,
     });
@@ -162,7 +162,7 @@ describe("passages du worker", () => {
 
   it("n'agit pas sur une analyse lancée à la main, ni sur un site en pause ou sans Umami", async () => {
     await db.prisma.projectRepo.update({ where: { fullName: REPO }, data: { openPrs: 0 } });
-    const manual = await audits.createAudit(null, SITE, "30d", web, T0 + 17 * DAY, null);
+    const manual = await audits.createAudit(null, SITE, "30d", web, T0 + 17 * DAY);
     await finishAudit(manual.id, report([rec("Haute manuelle", "high")]));
     await tick(T0 + 17 * DAY);
     expect((await issues()).some((i) => i.title.includes("manuelle"))).toBe(false);

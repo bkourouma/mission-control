@@ -427,7 +427,7 @@ async function autopilotTick() {
     const umami = sharedClient();
     const r = await autopilotRun({
       sites: async () => (umami ? await listSites(umami) : null),
-      launchAudit: (site) => createAudit(sharedGscClient(), site, searchRangeOf("30d"), fetch, Date.now(), null),
+      launchAudit: (site) => createAudit(sharedGscClient(), site, searchRangeOf("30d"), fetch, Date.now()),
       runUrl: (id) => `${getEnv().APP_URL.replace(/\/+$/, "")}/runs/${id}`,
     });
     for (const d of r.launched) log(`🤖 Pilote SEO : analyse lancée pour ${d}`);

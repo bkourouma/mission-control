@@ -1,5 +1,6 @@
 "use client";
 
+import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import type { KeywordAdminView } from "@/lib/seo/rank-keyword-admin";
 import type { OverviewView, RankContext } from "@/lib/seo/rank-metrics-types";
@@ -16,7 +17,7 @@ import { RetiredPanel } from "./retired-panel";
  * `admin` vient de `loadKeywordAdmin` (retirés / propositions refusées / orphelins).
  * Site archivé : tout est en lecture seule.
  */
-export function OverviewScreen({ context, view, admin }: { context: RankContext; view: OverviewView; admin: KeywordAdminView }) {
+export function OverviewScreen({ context, view, admin, markers }: { context: RankContext; view: OverviewView; admin: KeywordAdminView; markers?: ChartMarker[] }) {
   const readOnly = context.site.archived;
   const noKeywords = context.empty === "no-keywords";
   const showCharts = context.empty === null;
@@ -29,6 +30,7 @@ export function OverviewScreen({ context, view, admin }: { context: RankContext;
           previousSeries={view.previousSeries}
           compare={context.settings.period.compare && view.previousSeries.length > 0}
           shareOfVoice={{ ...view.shareOfVoice, siteId: context.site.id }}
+          markers={markers}
         /> : null}
 
       {!readOnly || view.proposals.length > 0 || admin.refusedProposals.length > 0 ? (

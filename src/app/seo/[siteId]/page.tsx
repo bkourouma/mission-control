@@ -5,7 +5,7 @@ import { Suspense, type ReactNode } from "react";
 import { AlertTriangle, Archive, CalendarX, Hourglass, Search, type LucideIcon } from "lucide-react";
 import { GscKpiCards, VisitorsKpiCard } from "@/components/seo/dashboard/overview-kpis";
 import { OVERVIEW_LINK, OverviewNotice, OverviewPanel, OverviewSkeleton } from "@/components/seo/dashboard/overview-panel";
-import { AgentSection, HealthSection, MoversSection, PositionsSection, SessionsKpiSection, SpeedSection, TopSection } from "@/components/seo/dashboard/overview-sections";
+import { AgentSection, HealthSection, MoversSection, OpenAlertsSection, PositionsSection, SessionsKpiSection, SpeedSection, TopSection } from "@/components/seo/dashboard/overview-sections";
 import { screenState } from "@/components/seo/search-console/logic";
 import { MetricTrend } from "@/components/seo/search-console/metric-trend";
 import { SyncBanner } from "@/components/seo/search-console/sync-banner";
@@ -15,9 +15,11 @@ import { ScopeNote } from "@/components/seo/ui/scope-note";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
 import { prisma } from "@/lib/db";
+import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { overviewLinks, showEmptyPeriodNotice } from "@/lib/seo/dashboard-overview";
 import { getGscBounds, getGscOverview, getGscSyncState } from "@/lib/seo/gsc-queries";
 import type { GscDataBounds, GscOverview, GscSyncState } from "@/lib/seo/gsc-queries-types";
+import type { TaskMarker } from "@/lib/seo/actions/types";
 import { GSC_LAG_DAYS, buildPeriodParams, formatRangeFr, parsePeriodParams, resolvePeriod, todayIso } from "@/lib/seo/period";
 import { cn } from "@/lib/utils";
 
@@ -88,6 +90,9 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
   const view = screenState({ gscProperty: site.gscProperty, hasAnyData, periodHasData: overview?.hasData ?? false });
   const gscReady = view === "ready" && overview !== null;
 
+  // Repères de réalisation (tâches faites) sur la courbe ; une lecture en échec donne une liste vide (déjà rattrapée).
+  const markers: TaskMarker[] = gscReady ? await safeTaskMarkers(site.id, period.current) : [];
+
   const showSyncBanner = syncState !== null && !archived && (syncState.running || !syncState.backfillDone || syncState.latest?.status === "FAILED");
 
   return (
@@ -152,7 +157,7 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
       {gscReady && overview && (
         <>
           <OverviewPanel title="Tendance" description="Un indicateur à la fois, jour par jour." href={links.searchConsole} linkLabel="Search Console">
-            <MetricTrend series={overview.series} comparing={comparing} />
+            <MetricTrend series={overview.series} comparing={comparing} markers={markers} />
           </OverviewPanel>
 
           <div className="grid min-w-0 gap-6 lg:grid-cols-2">
@@ -201,6 +206,10 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
           <SpeedSection siteId={site.id} links={links} />
         </Suspense>
       </div>
+
+      <Suspense fallback={<OverviewSkeleton className="h-44" />}>
+        <OpenAlertsSection siteId={site.id} nowIso={nowIso} />
+      </Suspense>
 
       <nav aria-label="Écrans détaillés" className="flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
         <Link href={links.searchConsole} className={OVERVIEW_LINK}>

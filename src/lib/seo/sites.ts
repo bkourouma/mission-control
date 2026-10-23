@@ -2,6 +2,7 @@ import type { Prisma, Site, SiteCompetitor, SiteFolder } from "@/generated/prism
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { repoUrl } from "@/lib/repos";
+import { deleteSiteReportsDir } from "@/lib/seo/reports/pdf/store";
 import { adoptOrphans } from "@/lib/seo/site-keywords";
 import { getPurgeState, PURGE_BATCH_ROWS, PURGE_PAUSE_MS, REAL_RUNS, schedulePurge, startPurgeInBackground, type PurgeSource } from "@/lib/seo/purge";
 import { normalizeDomain, resolveSiteScope, type CompetitorCreate, type SiteCreate, type SitePatch } from "@/lib/seo/sites-schemas";
@@ -286,6 +287,8 @@ export async function deleteSite(id: string, opts: DeleteSiteOptions = {}): Prom
   await deleteAuditDataInBatches(id, opts);
   const { count } = await prisma.site.deleteMany({ where: { id } });
   if (count === 0) throw new HttpError(404, "Site introuvable."); // supprimé entre-temps par un autre appel
+  // PDF de rapports du site : un échec disque ne doit pas faire échouer la suppression (le site n'existe plus).
+  await deleteSiteReportsDir(id).catch((err) => console.error("[sites] PDF de rapports non supprimés :", (err as Error).message));
 }
 
 // ─────────────────────────────────────────────────────────────

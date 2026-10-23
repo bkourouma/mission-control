@@ -1,0 +1,191 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openTestDb, seedSite, type TestDb } from "@/lib/seo/audit/checks-logic-dbkit";
+
+/** Lecture des relevés contre une vraie base SQLite temporaire : conversion en paires semaine courante / précédente. */
+
+let t: TestDb;
+let data: typeof import("./rank-data");
+const LOC = 2384; // pays « ci » (défaut du site)
+
+beforeAll(async () => {
+  t = await openTestDb("mc-alerts-rank-data-");
+  data = await import("./rank-data");
+}, 60_000);
+
+afterAll(async () => {
+  await t?.close();
+});
+
+beforeEach(async () => {
+  const p = t.db.prisma;
+  await p.seoRankCheck.deleteMany();
+  await p.siteCompetitor.deleteMany();
+  await p.seoKeyword.deleteMany();
+  await p.site.deleteMany();
+});
+
+let seq = 0;
+async function keyword(siteId: string, query: string, over: Record<string, unknown> = {}) {
+  seq++;
+  return t.db.prisma.seoKeyword.create({ data: { siteId: `umami-${seq}`, seoSiteId: siteId, siteDomain: "exemple.com", query, status: "TRACKED", ...over } });
+}
+async function check(siteId: string, keywordId: string, weekStart: string, position: number | null, over: Record<string, unknown> = {}) {
+  return t.db.prisma.seoRankCheck.create({
+    data: { siteId, keywordId, device: "mobile", locationCode: LOC, languageCode: "fr", weekStart, position, url: position === null ? null : "https://exemple.com/p", ...over },
+  });
+}
+const OPTS = { priorityTag: "prioritaire", withCompetitors: false };
+
+describe("loadRankData", () => {
+  it("construit les paires sur trois semaines et deux appareils", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site.id, "chaussures");
+    for (const [w, m, d] of [
+      ["2026-10-05", 20, 8],
+      ["2026-10-12", 8, 6],
+      ["2026-10-19", 14, 7],
+    ] as const) {
+      await check(site.id, k.id, w, m);
+      await check(site.id, k.id, w, d, { device: "desktop" });
+    }
+    const { pairs } = await data.loadRankData(site.id, OPTS);
+    expect(pairs).toHaveLength(2);
+    const mobile = pairs.find((p) => p.device === "mobile");
+    const desktop = pairs.find((p) => p.device === "desktop");
+    expect(mobile).toMatchObject({ weekStart: "2026-10-19", previousWeek: "2026-10-12", position: 14, previousPosition: 8, hasPrevious: true, query: "chaussures" });
+    expect(desktop).toMatchObject({ position: 7, previousPosition: 6 });
+  });
+
+  it("mot-clé nouveau : hasPrevious faux ; non classé : position nulle", async () => {
+    const site = await seedSite(t);
+    const a = await keyword(site.id, "ancien");
+    const b = await keyword(site.id, "nouveau");
+    await check(site.id, a.id, "2026-10-12", 4);
+    await check(site.id, a.id, "2026-10-19", null);
+    await check(site.id, b.id, "2026-10-19", 3);
+    const { pairs } = await data.loadRankData(site.id, OPTS);
+    expect(pairs.find((p) => p.query === "ancien")).toMatchObject({ position: null, previousPosition: 4, hasPrevious: true });
+    expect(pairs.find((p) => p.query === "nouveau")).toMatchObject({ hasPrevious: false, previousWeek: null, previousPosition: null });
+  });
+
+  it("ne garde que les mots-clés suivis du site, et seulement ceux relevés à la dernière semaine", async () => {
+    const site = await seedSite(t);
+    const other = await seedSite(t, { name: "Autre", domain: "autre.com", scopeValue: "autre.com" });
+    const tracked = await keyword(site.id, "suivi");
+    const proposed = await keyword(site.id, "propose", { status: "PROPOSED" });
+    const stale = await keyword(site.id, "absent-cette-semaine");
+    const foreign = await keyword(other.id, "autre-site");
+    await check(site.id, tracked.id, "2026-10-19", 5);
+    await check(site.id, proposed.id, "2026-10-19", 5);
+    await check(site.id, stale.id, "2026-10-12", 5);
+    await check(other.id, foreign.id, "2026-10-19", 5);
+    const { pairs } = await data.loadRankData(site.id, OPTS);
+    expect(pairs.map((p) => p.query)).toEqual(["suivi"]);
+  });
+
+  it("la semaine courante est propre à chaque appareil", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site.id, "kw");
+    await check(site.id, k.id, "2026-10-12", 5);
+    await check(site.id, k.id, "2026-10-19", 9);
+    await check(site.id, k.id, "2026-10-05", 2, { device: "desktop" });
+    await check(site.id, k.id, "2026-10-12", 3, { device: "desktop" });
+    const { pairs } = await data.loadRankData(site.id, OPTS);
+    expect(pairs.find((p) => p.device === "mobile")?.weekStart).toBe("2026-10-19");
+    expect(pairs.find((p) => p.device === "desktop")).toMatchObject({ weekStart: "2026-10-12", previousPosition: 2, position: 3 });
+  });
+
+  it("lieu : préfère celui du mot-clé, sinon celui du site, sinon le plus récent", async () => {
+    const site = await seedSite(t);
+    const own = await keyword(site.id, "lieu-propre", { locationCode: 2250 });
+    const fallback = await keyword(site.id, "lieu-inconnu");
+    await check(site.id, own.id, "2026-10-12", 3, { locationCode: 2250 });
+    await check(site.id, own.id, "2026-10-12", 50, { locationCode: LOC });
+    await check(site.id, own.id, "2026-10-19", 4, { locationCode: 2250 });
+    await check(site.id, own.id, "2026-10-19", 60, { locationCode: LOC });
+    await check(site.id, fallback.id, "2026-10-12", 6, { locationCode: 999 });
+    await check(site.id, fallback.id, "2026-10-19", 7, { locationCode: 999 });
+    const { pairs } = await data.loadRankData(site.id, OPTS);
+    expect(pairs.find((p) => p.query === "lieu-propre")).toMatchObject({ position: 4, previousPosition: 3 });
+    expect(pairs.find((p) => p.query === "lieu-inconnu")).toMatchObject({ position: 7, previousPosition: 6 });
+  });
+
+  it("étiquettes, page cible et indicateur d'étiquette prioritaire", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site.id, "kw", { tags: JSON.stringify(["Prioritaire", "blog"]), page: " /produits " });
+    await keyword(site.id, "sans-releve");
+    await check(site.id, k.id, "2026-10-19", 5);
+    const out = await data.loadRankData(site.id, OPTS);
+    expect(out.hasTaggedKeywords).toBe(true);
+    expect(out.pairs[0]).toMatchObject({ tags: ["prioritaire", "blog"], page: "/produits", url: "https://exemple.com/p" });
+    expect((await data.loadRankData(site.id, { ...OPTS, priorityTag: "autre" })).hasTaggedKeywords).toBe(false);
+  });
+
+  it("données vides : aucun mot-clé, aucun relevé, site inconnu", async () => {
+    const site = await seedSite(t);
+    expect((await data.loadRankData(site.id, OPTS)).pairs).toEqual([]);
+    await keyword(site.id, "kw");
+    expect((await data.loadRankData(site.id, OPTS)).pairs).toEqual([]);
+    expect((await data.loadRankData("inconnu", OPTS)).pairs).toEqual([]);
+  });
+
+  it("pending : mots-clés suivis dont le relevé de la semaine courante manque encore (collecte en cours)", async () => {
+    const site = await seedSite(t);
+    const done = await keyword(site.id, "releve");
+    const waiting = await keyword(site.id, "attente");
+    const rejected = await keyword(site.id, "ecarte", { status: "REJECTED" });
+    await check(site.id, done.id, "2026-10-12", 5);
+    await check(site.id, done.id, "2026-10-19", 6);
+    await check(site.id, waiting.id, "2026-10-12", 5);
+    await check(site.id, rejected.id, "2026-10-12", 5);
+    const out = await data.loadRankData(site.id, OPTS);
+    expect(out.pairs.map((x) => x.query)).toEqual(["releve"]);
+    expect([...out.pending]).toEqual([`${waiting.id}|mobile`]);
+  });
+
+  it("pending : aucun relevé du tout => tous les mots-clés suivis attendent, sur les deux appareils", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site.id, "kw");
+    const out = await data.loadRankData(site.id, OPTS);
+    expect([...out.pending].sort()).toEqual([`${k.id}|desktop`, `${k.id}|mobile`]);
+  });
+
+  it("concurrents : lit results pour les prioritaires seulement, et seulement si demandé", async () => {
+    const site = await seedSite(t);
+    await t.db.prisma.siteCompetitor.create({ data: { siteId: site.id, domain: "rival.com" } });
+    const prio = await keyword(site.id, "prio", { tags: JSON.stringify(["prioritaire"]) });
+    const other = await keyword(site.id, "autre");
+    const rows = (rival: number) => JSON.stringify([[1, "Autre.com"], [rival, "www.RIVAL.com", "https://rival.com/x"], [9, "exemple.com"]]);
+    await check(site.id, prio.id, "2026-10-12", 9, { results: rows(8) });
+    await check(site.id, prio.id, "2026-10-19", 9, { results: rows(3) });
+    await check(site.id, other.id, "2026-10-12", 9, { results: rows(8) });
+    await check(site.id, other.id, "2026-10-19", 9, { results: rows(3) });
+
+    const off = await data.loadRankData(site.id, OPTS);
+    expect(off.pairs.every((p) => p.competitors === undefined)).toBe(true);
+
+    const on = await data.loadRankData(site.id, { ...OPTS, withCompetitors: true });
+    expect(on.competitorDomains).toEqual(["rival.com"]);
+    expect(on.pairs.find((p) => p.query === "prio")?.competitors).toEqual({ current: { "rival.com": 3 }, previous: { "rival.com": 8 } });
+    expect(on.pairs.find((p) => p.query === "autre")?.competitors).toBeUndefined();
+  });
+
+  it("concurrents : relevé précédent sans résultats = précédent inconnu", async () => {
+    const site = await seedSite(t);
+    await t.db.prisma.siteCompetitor.create({ data: { siteId: site.id, domain: "rival.com" } });
+    const k = await keyword(site.id, "prio", { tags: JSON.stringify(["prioritaire"]) });
+    await check(site.id, k.id, "2026-10-12", 9);
+    await check(site.id, k.id, "2026-10-19", 9, { results: JSON.stringify([[2, "rival.com"]]) });
+    const on = await data.loadRankData(site.id, { ...OPTS, withCompetitors: true });
+    expect(on.pairs[0].competitors).toEqual({ current: { "rival.com": 2 }, previous: null });
+  });
+});
+
+describe("competitorRanksOf", () => {
+  it("garde le meilleur rang d'un domaine présent plusieurs fois et ignore les autres domaines", () => {
+    const text = JSON.stringify([[5, "rival.com"], [2, "www.rival.com"], [1, "autre.com"]]);
+    expect(data.competitorRanksOf(text, ["rival.com", "absent.com"])).toEqual({ "rival.com": 2, "absent.com": null });
+    expect(data.competitorRanksOf("[]", ["rival.com"])).toBeNull();
+    expect(data.competitorRanksOf("pas du json", ["rival.com"])).toBeNull();
+  });
+});

@@ -94,6 +94,7 @@ const card = (health: HealthBlockData): ProjectCardData => ({
   traffic: { state: "NO_PROPERTY" },
   visibility: { state: "NO_KEYWORDS" },
   speed: { state: "NO_DATA" },
+  openAlerts: 0,
 });
 
 describe("ProjectCard : bloc Santé du site", () => {

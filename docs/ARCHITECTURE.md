@@ -118,7 +118,7 @@ src/
 
 **Mode `openclaw`** : le dashboard ne parle pas à WhatsApp. `sendWhatsApp` met le message en file (`WhatsAppMessage` OUTBOUND, `handled=false`) ; `scripts/relay-outbox.mjs` (cron hôte, chaque minute) lit `GET /api/ingest/outbox`, envoie via `openclaw message send`, puis acquitte (`POST` : `ok:true` → traité ; `ok:false` → nouvelle tentative, abandon à la 5ᵉ). Règles supplémentaires : CI en échec, projet inactif (> 7 j), veille d'échéance, résumé du matin (`src/lib/digest.ts`).
 
-Le worker appelle `runAlerts()` toutes les 30 s : il collecte les situations vraies (`collectAlerts`), retire celles déjà journalisées, puis envoie **un message** (`composeDigest`) via la passerelle choisie dans `.env`. Garde-fous : désactivé par défaut, fenêtre « depuis l'activation » et 12 h maximum, heures calmes (les alertes attendent), 6 messages/heure, 3 tentatives espacées de 5 min. Les envois réussis sont aussi enregistrés comme messages WhatsApp sortants (visibles à l'accueil). Les secrets de la passerelle ne sont que dans `.env` ; seul le numéro destinataire est réglable dans l'interface.
+Le worker appelle `runAlerts()` toutes les 30 s : il collecte les situations vraies (`collectAlerts`), retire celles déjà journalisées, puis envoie **un message** (`composeDigest`) via la passerelle choisie dans `.env`. Garde-fous : désactivé par défaut, fenêtre « depuis l'activation » et 12 h maximum, heures calmes (les alertes attendent), 6 messages/heure, 3 tentatives espacées de 5 min. Les envois réussis sont aussi enregistrés comme messages WhatsApp sortants (visibles à l'accueil). Les secrets de la passerelle ne sont que dans `.env` ; seul le numéro destinataire est réglable dans l'interface. Une source SEO (kind `seo`, interrupteur `AlertSettings.alertSeo`) s'ajoute aux autres : voir « Alertes, plan d'actions et rapports » dans « Module SEO ».
 
 ## Claude sur les dépôts
 
@@ -498,7 +498,7 @@ Figés avec ce volet : toute évolution passe d'abord par ce document. Fichiers 
 
 #### Navigation et écrans
 
-Entrées « Mots-clés » (`/seo/[siteId]/mots-cles`) et « Rédaction » (`/seo/[siteId]/redaction`) actives dans le groupe du site, « Paramètres » en dernier ; « Rapports » reste « Bientôt ». Sous-onglets de Mots-clés : Explorer (`/mots-cles`), Idées (`/idees`), Stratégie (`/strategie`), Listes (`/listes`) ; de Rédaction : Documents (`/redaction`), Fiche du site (`/fiche-site`), Optimiser une page (`/optimiser`). Page d'un document : `/seo/[siteId]/redaction/[docId]` (404 si le document n'appartient pas au site). Logique pure des onglets dans `src/components/seo/shell/{keywords,writing}-tabs-logic.ts` ; `switchSitePath` ramène à `/redaction` en changeant de site depuis un document. Les pages sont branchées sur les routes d'API décrites plus bas.
+Entrées « Mots-clés » (`/seo/[siteId]/mots-cles`) et « Rédaction » (`/seo/[siteId]/redaction`) actives dans le groupe du site, « Paramètres » en dernier ; « Rapports » est actif (voir « Alertes, plan d'actions et rapports »). Sous-onglets de Mots-clés : Explorer (`/mots-cles`), Idées (`/idees`), Stratégie (`/strategie`), Listes (`/listes`) ; de Rédaction : Documents (`/redaction`), Fiche du site (`/fiche-site`), Optimiser une page (`/optimiser`). Page d'un document : `/seo/[siteId]/redaction/[docId]` (404 si le document n'appartient pas au site). Logique pure des onglets dans `src/components/seo/shell/{keywords,writing}-tabs-logic.ts` ; `switchSitePath` ramène à `/redaction` en changeant de site depuis un document. Les pages sont branchées sur les routes d'API décrites plus bas.
 
 - **Accès aux données** : les écrans ne lisent jamais la base ni `fetch` directement. `createKeywordsApi(siteId)` (`src/components/seo/keywords-research/api-source.ts`, implémentation `keywords-api.ts`) et `createWritingApi(siteId)` (`src/components/seo/writing/api-source.ts`, implémentation `writing-api.ts`) renvoient les objets `KeywordsApi` et `WritingApi` (types dans `api-types.ts` de chaque dossier). Les données de démonstration (`keywords-demo.ts`, `writing-demo.ts`) ne servent plus qu'aux tests des écrans ; `USE_DEMO_DATA` vaut `false`.
 - **Mots-clés** : `explorer-screen.tsx`, `ideas-screen.tsx` (filtres, arbre de groupes, barre d'actions, ajout à une liste, export), `strategy-screen.tsx`, `lists-screen.tsx`. Un appel payant passe par un devis affiché avant confirmation (`use-quoted-run.ts`, `quote-panel.tsx`) : la confirmation renvoie en `maxCostUsd` le montant du devis affiché.
@@ -627,6 +627,226 @@ Fonctions pures, sans import serveur, utilisées dans le navigateur (éditeur) e
 | `SEO_AI_MODEL` | identifiant OpenRouter du modèle ; facultatif (défaut `deepseek/deepseek-v4.1-flash-1017`) ; en commentaire dans `.env.example` |
 | `DATAFORSEO_LOGIN` / `DATAFORSEO_PASSWORD` | déjà utilisées (voir « Suivi des positions et des concurrents ») |
 
+### Alertes, plan d'actions et rapports
+
+Trois volets du module SEO posés ensemble : **alertes** (situations détectées par l'outil, avec un écran et un relais WhatsApp), **plan d'actions** (idées calculées localement, tâches propres au SEO) et **rapports** (modèles de blocs, planification, PDF, envoi). Cette section décrit le schéma, les contrats partagés, les ticks du worker, les messages WhatsApp, les rapports et leurs PDF, les routes d'API, la navigation, les écrans et l'organisation du code.
+
+#### Modèle de données
+
+Migration `20261022120000_seo_alertes_rapports`, **strictement additive** : 9 `CREATE TABLE`, leurs index, et une colonne ajoutée à une table existante. Pour `AlertSettings`, Prisma proposait de reconstruire la table (DROP + RENAME) ; la migration utilise à la place un `ALTER TABLE … ADD COLUMN … DEFAULT true` écrit à la main, sans dérive (`prisma migrate diff --exit-code` ne trouve aucune différence). Les valeurs énumérées (types, statuts, gravités…) sont stockées en **texte** ; leurs listes sont dans les fichiers de contrat (voir plus bas).
+
+| Modèle | Rôle | Unicité | Index | Suppression |
+|---|---|---|---|---|
+| `SeoAlert` | Alerte enregistrée : une même situation n'existe qu'une fois, remise à jour tant qu'elle dure (`lastSeenAt`), résolue automatiquement (`autoResolved`) ou à la main ; `notifiedAt` pour l'envoi WhatsApp | `dedupKey` | `[siteId, status]` · `[siteId, kind]` · `[ruleId]` | Cascade depuis `Site` ; `ruleId` → `SeoAlertRule` en **SetNull** |
+| `SeoAlertRule` | Alerte de positions personnalisée (cible mot-clé ou étiquette, condition, seuil, appareil) | — | `[siteId]` | Cascade depuis `Site` |
+| `SeoSiteAlertSettings` | Réglages des alertes d'un site : une ligne par site, créée à la demande (interrupteur général, un interrupteur par type, seuils, étiquette prioritaire) | `siteId` | — | Cascade depuis `Site` |
+| `SeoPageProbe` | État de la sonde des pages importantes : une ligne par site et par page (`lastStatus`, `failures` = échecs consécutifs, `lastCheckedAt`, `lastError`) | `[siteId, url]` | — | Cascade depuis `Site` |
+| `SeoIdea` | Idée du plan d'actions, calculée localement (type, source, priorité, statut, chiffres qui la justifient dans `rationale`) | `dedupKey` | `[siteId, status]` · `[siteId, type]` | Cascade depuis `Site` |
+| `SeoTask` | Tâche du plan d'actions, propre au SEO (sans lien avec le Kanban) | — | `[siteId, status]` · `[siteId, completedAt]` | Cascade depuis `Site` |
+| `SeoReport` | Rapport : nom, modèle, blocs (JSON), planification, destinataires (JSON), compte expéditeur, envoi automatique, période | — | `[siteId]` · `[schedule]` · `[senderAccountId]` | Cascade depuis `Site` ; `senderAccountId` → `Account` en **SetNull** |
+| `SeoReportRun` | Rapport produit pour une période : statut, résumé, PDF, erreur, date d'envoi | `dedupKey` (rapport + période : pas de double envoi) | `[reportId, createdAt]` · `[siteId, createdAt]` | Cascade depuis `SeoReport` et depuis `Site` |
+| `SeoBranding` | Logo et couleurs de la structure : une seule ligne (`id = 1`), créée à la demande | `id` | — | Aucune (réglage global, sans site) |
+
+`AlertSettings.alertSeo` (booléen, vrai par défaut) est l'interrupteur général SEO des alertes WhatsApp (voir plus bas).
+
+Points à connaître :
+- **`SeoTask.dueDate`** est un texte `AAAA-MM-JJ` : jour calendaire sans fuseau, comme les autres dates du module SEO. Le Kanban stocke `Milestone.dueDate` en `DateTime` à minuit UTC : l'écart est voulu, les tâches SEO n'ont pas de projet.
+- **`SeoAlertRule.keywordId`** n'a pas de clé étrangère : une règle dont le mot-clé a disparu est ignorée par le moteur.
+- **Limites** de 10 règles personnalisées par site et de 20 rapports par site : contrôles applicatifs, pas de contrainte en base.
+- **`SeoPageProbe`** garde le compte d'échecs consécutifs de la sonde, donc entre deux passages et après un redémarrage du worker ; l'alerte part après 2 échecs.
+- **`SeoTaskReminders` n'existe pas** : le réglage `taskReminders` de `SeoSiteAlertSettings` gouverne les rappels de tâches (veille de l'échéance, puis retard).
+- **Logo** de la structure (`SeoBranding.logoData`, base64, 300 Ko au plus) : servi par une route d'image, **jamais inclus dans les DTO**.
+- **PDF** d'un rapport : un fichier sous `data/` ; le chemin `pdfPath` n'est jamais renvoyé aux écrans.
+
+#### Contrats partagés
+
+Trois fichiers fixent l'interface entre les moteurs, les routes et les écrans : `src/lib/seo/alerts/types.ts`, `src/lib/seo/actions/types.ts` et `src/lib/seo/reports/types.ts`. TypeScript pur, zod pour les entrées, **aucun import serveur** (utilisables côté navigateur). Chacun a son `types.test.ts`.
+
+- **Alertes** (`alerts/types.ts`) : les 7 types par défaut (`DEFAULT_ALERT_KINDS`) plus `custom` et `digest` (`ALERT_KINDS`), leurs libellés français, les gravités et les statuts (OPEN / SEEN / RESOLVED) ; les interrupteurs (`ALERT_SWITCH_KEYS`) et la correspondance type → interrupteur (`ALERT_KIND_SWITCH`) ; le format de `SeoAlert.detail` (`AlertDetail`, `parseAlertDetail`, `serializeAlertDetail`) ; les schémas des réglages du site et des règles personnalisées (10 par site au plus, `MAX_ALERT_RULES_PER_SITE`), les DTO et les schémas de changement de statut et de liste ; les **clés de dédoublonnage** `pageErrorKey`, `positionDropKey`, `leaveTop10Key`, `competitorAheadKey`, `newKeywordsKey`, `trafficDropKey`, `newBlockingIssueKey`, `customAlertKey`, `digestKey` et `taskReminderKey`. La même chaîne sert de `SeoAlert.dedupKey` et de `PendingAlert.key` du moteur WhatsApp ; elle commence par `seo:`, ne contient aucun « : » dans ses morceaux variables (`keyPart`) et **change quand la situation change** (autre semaine de relevé, autre audit, autre incident).
+- **Plan d'actions** (`actions/types.ts`) : 7 types d'idée, sources, priorités et statuts (NEW / TASKED / DISMISSED) avec leurs libellés ; `ideaDedupKey` ; types, priorités et statuts de tâche (TODO / DOING / DONE) et origines (`idea`, `audit_issue`, `alert`, `manual`) ; DTO et schémas de création, de modification et de liste d'une tâche, de conversion d'une idée ; `taskFromIdea` et `taskFromAlert` (pré-remplissage) ; `nextCompletedAt` (`completedAt` posé au passage à « Fait », retiré à la réouverture) ; `isTaskOverdue` et `isTaskDueTomorrow` ; `TaskMarker { date, label, taskId }` et `taskMarkers` (repères des tâches faites sur les courbes).
+- **Rapports** (`reports/types.ts`) : blocs en **union discriminée** (`metric`, `table`, `line`, `bar`, `donut`, `heading`, `text`, `image`) ; catalogue des sources avec mesures et dimensions autorisées (`SOURCE_MEASURES`, `SOURCE_DIMENSIONS`) ; périodes (`periodFor`, `previousPeriod`, `blockPeriod`) ; les 5 modèles prêts (`REPORT_TEMPLATES`) ; planification (`nextDueAt`, `lastDueAt`, `dueRunFor`, `reportRunKey`) ; schémas de création et de modification ; DTO ; branding (couleurs `#RRGGBB`, logo PNG / JPEG / SVG de 300 Ko au plus ; le **nettoyage du SVG se fait côté serveur**, le contrat ne fait que le contrôle de contenu). Règles de planification : échéance à 07:00 heure du serveur, le lundi pour l'hebdomadaire, le 2 du mois pour le mensuel (avec le mois écoulé) ; un rapport créé après sa dernière échéance ne la rattrape pas ; après un arrêt du worker, **seule la dernière échéance** est produite.
+
+Toute évolution de ces contrats passe d'abord par ces fichiers.
+
+#### Ticks du worker et branchement dans le moteur d'alertes
+
+- **Trois ticks du worker**, branchés dans `src/worker/index.ts` (les fonctions y sont importées sous d'autres noms : `evaluateSeoAlerts`, `probeSeoPages`, `produceSeoReports`), chacun avec un drapeau anti-chevauchement (convention existante) et un premier passage au démarrage. Chacun renvoie le nombre d'éléments traités ; le worker n'écrit dans le journal que si ce nombre est supérieur à 0 :
+  - `seoAlertsTick()` (`src/lib/seo/alerts/tick.ts`, **toutes les 5 minutes**) : pour chaque site non archivé, calcule une empreinte à partir de quelques agrégats (`tick-fingerprint.ts`). Si elle a changé depuis le dernier passage réussi, lance les évaluateurs des positions (`rank-eval.ts`), de Search Console (`gsc-eval.ts`) et de l'audit (`audit-eval.ts`), puis crée, met à jour, rouvre ou résout les `SeoAlert` (`store.ts`). Après l'échec d'un évaluateur, l'empreinte n'est pas gardée et ses alertes ne sont pas résolues : nouvelle tentative au passage suivant. Ce tick ne touche jamais aux alertes « page en erreur ».
+  - `seoPageProbeTick()` (`src/lib/seo/alerts/probe-tick.ts`, **toutes les 30 minutes**) : sonde l'accueil, puis les pages des mots-clés suivis (20 au plus par site, `selectProbePages`), en HEAD puis en GET (corps limité à 64 Ko), derrière la garde SSRF, 3 pages à la fois, 10 secondes de délai maximum. Une alerte n'est levée qu'après 2 échecs consécutifs (`PROBE_FAILURES_BEFORE_ALERT`). Si l'alerte « page en erreur » est éteinte pour un site, la sonde supprime les lignes de ce site et résout ses alertes ouvertes.
+  - `seoReportsTick()` (`src/lib/seo/reports/tick.ts`, **toutes les 5 minutes**) : crée les brouillons des rapports planifiés dont l'échéance est passée, puis reprend au plus 5 rapports par passage (PDF, envoi automatique). Les nouveaux essais sont espacés de 5 minutes, puis de 30 minutes, avec 3 essais au plus ; un rapport encore en attente 3 jours après sa création passe en échec, avec le message « Échec : le rapport n'a pas pu être produit dans le délai. ».
+- **Branchement dans `collectAlerts`** (`src/lib/alerts/engine.ts`) : `collectSeoAlerts(settings, { now, since, appUrl })` (`src/lib/seo/alerts/collect.ts`, détaillé dans « Messages WhatsApp des alertes SEO ») est appelée si `settings.alertSeo`, dans un `.catch` comme YouTube : une panne SEO n'empêche pas les autres alertes. `AlertKind` reçoit `seo` ; `SECTIONS` (`src/lib/alerts/rules.ts`) reçoit la section « 🔎 SEO » après YouTube et avant « À venir ». Le moteur WhatsApp garde le dédoublonnage (`AlertLog.dedupKey`), le regroupement, les heures calmes et la limite de 6 messages par heure.
+- **Deux niveaux d'interrupteur** : `AlertSettings.alertSeo` (général, écran « Alertes » existant) et, par site, `SeoSiteAlertSettings.enabled` plus un interrupteur par règle.
+- **Usage IA `report`** : ajouté à `AI_USAGES` (`src/lib/seo/ai/types.ts`) pour le résumé des rapports (libellé « Résumé de rapport »), compté dans le plafond mensuel de l'IA.
+- **Courbes** : `TrendChart` accepte `markers?: { date: string; label: string }[]` (ligne verticale discrète à la date de l'axe la plus proche, libellé dans l'infobulle et dans le tableau pour lecteurs d'écran). La fonction pure `placeMarkers` (`src/components/seo/ui/chart-math.ts`) ignore un marqueur hors de la fenêtre affichée et regroupe les marqueurs tombant sur un même point. Les écrans y passent les `TaskMarker` des tâches faites. L'option `snapWindowDays` de `placeMarkers` (prop `markerSnapDays` de `TrendChart`) rattache un repère au point précédent s'il tombe dans les N jours qui le suivent (6 sur les courbes hebdomadaires de positions). La liste des tâches est limitée à 500 lignes côté écran (`TASKS_LIMIT`, tâches non faites en premier) alors qu'un site peut en avoir 2 000.
+
+#### Messages WhatsApp des alertes SEO
+
+`collectSeoAlerts` (`src/lib/seo/alerts/collect.ts`) fournit au moteur WhatsApp (`src/lib/alerts/engine.ts`, toutes les 30 secondes) les alertes SEO à envoyer. Elle ne renvoie rien si l'interrupteur général `AlertSettings.alertSeo` est éteint. Le dédoublonnage (`AlertLog.dedupKey`), les heures calmes et la limite de 6 messages par heure restent ceux du moteur.
+
+Une situation n'est collectée que si elle est `OPEN`, n'a pas encore de `notifiedAt`, a été constatée depuis la fenêtre du moteur (12 heures au plus), appartient à un site non archivé, et son interrupteur (site ou règle) est allumé.
+
+- **Une alerte seule** tient en 2 ou 3 lignes : `🔴 Site — titre` (icône 🔴 critique, 🟠 à surveiller, ℹ️ information ; le nom du site est tronqué à 60 caractères, le titre à 140), puis, si le détail porte une valeur « avant → après », la ligne `avant → après unité` (200 caractères au plus), puis le lien `<APP_URL>/seo/<siteId>/alertes`.
+- **Dans un message groupé**, chaque alerte tient en **une seule ligne** : `• ` suivi de la première ligne (`• 🔴 Site — titre`), sous l'intitulé « 🔎 SEO » (après YouTube, avant « À venir »). Le moteur garde 8 lignes au total, toutes sections confondues ; au-delà, il ajoute la ligne `… et N autres` (ou `… et 1 autre`).
+- **Plafond par cycle** : 5 alertes individuelles au plus (`MAX_INDIVIDUAL`), classées par gravité (critique, à surveiller, information), puis par date de première constatation, puis par clé. Les suivantes forment **une seule** ligne de débordement, au texte exact `…et N autres alertes SEO : <lien>` (`…et 1 autre alerte SEO : <lien>` pour une seule). Le lien est `<APP_URL>/seo/<siteId>/alertes` si toutes les alertes résumées viennent du même site, sinon `<APP_URL>/seo`. `N` est le nombre d'alertes résumées par cette ligne, plafonné à 100 (`MAX_OVERFLOW_IDS`) ; les autres attendent un cycle ultérieur. Le moteur lit au plus 200 alertes par cycle (`MAX_READ`).
+- **Clé de déduplication `seo:more`** (`src/lib/seo/alerts/overflow-key.ts`) : `seo:more:<n>:<id>.<id>…`, où `n` est le nombre d'identifiants listés (100 au plus) et où les identifiants sont ceux des `SeoAlert` résumés, séparés par un point (lettres et chiffres seulement). La clé est journalisée dans `AlertLog` comme les autres ; elle porte la liste exacte des alertes résumées, de sorte qu'une alerte nouvelle ne fait jamais marquer par erreur une alerte qui n'est pas partie.
+- **`notifiedAt` et journal.** La collecte n'écrit jamais `notifiedAt` au moment de l'envoi. À chaque collecte, une synchronisation (`syncNotified`, 500 alertes au plus) pose `notifiedAt` (date du journal) sur les alertes dont la clé a un journal `AlertLog` en statut `SENT` ; pour une clé `seo:more`, elle le pose sur les identifiants listés dans la clé. Une alerte notifiée n'est plus collectée. Une alerte rouverte après résolution garde son `notifiedAt` : elle n'est pas renvoyée.
+- **Échecs.** Si l'envoi échoue, le moteur inscrit `FAILED` (essais +1) pour chaque clé du message, puis réessaie jusqu'à 3 fois, avec 5 minutes d'écart au minimum. La collecte **écarte avant le classement** les alertes dont le dernier journal est `FAILED` et qui ont été tentées il y a moins de 5 minutes ou ont déjà 3 essais : elles ne prennent pas une des 5 places. Conséquence : une alerte dont les trois essais ont échoué reste ouverte dans l'écran Alertes, mais n'est plus envoyée par WhatsApp jusqu'à la fin de la fenêtre de 12 heures.
+- **Rappels et rapports** (après la ligne de débordement, dans le même bloc « SEO », sans le plafond de 5) :
+  - `collectTaskReminders()` (`src/lib/seo/actions/reminders.ts`) : pour les sites dont les alertes et les rappels de tâches sont actifs, chaque tâche non faite est rappelée la veille de son échéance (« 📅 Plan d'actions SEO — échéance demain »), puis en retard, jusqu'à 7 jours après l'échéance (« ⏰ Plan d'actions SEO — tâche en retard »). Clés `seo:task_due_soon:<taskId>:<échéance>` et `seo:task_overdue:<taskId>:<échéance>`. 10 rappels au plus par site et par cycle.
+  - `collectReportNotifications()` (`src/lib/seo/reports/notifications.ts`) : rapports planifiés produits depuis la fenêtre du moteur, avec « 📑 … prêt à relire » (rapport qui attend la personne), « 📨 … envoyé » ou « ⚠️ … » (échec). Clés `seo:report_ready:<runId>`, `seo:report_sent:<runId>` et `seo:report_failed:<runId>`. Les rapports produits à la demande ne notifient pas, et le texte ne contient ni adresse e-mail, ni chemin de fichier, ni message technique.
+  - Chacune des deux sources est dans son propre `try/catch` : une panne de l'une n'empêche ni l'autre ni les alertes ci-dessus.
+
+#### Rapports, PDF et Chromium
+
+- **Stockage** (`src/lib/seo/reports/pdf/store.ts`) : un PDF par rapport produit, dans `<REPORTS_DIR>/<siteId>/<runId>.pdf`. La variable `REPORTS_DIR` est facultative ; sans elle, le dossier est `data/reports` sous le dossier de travail du processus, soit `/app/data/reports` dans le conteneur. Dans `docker-compose.yml`, `/app/data` est le volume `mission-control-data`, qui survit aux recréations du conteneur. L'écriture est atomique (fichier temporaire puis renommage) et aucun chemin de fichier ne sort dans les DTO. Un PDF absent répond 404 (« Ce rapport n'a pas de PDF. »).
+- **Suppression.** Supprimer un rapport supprime les PDF de ses rapports produits, puis le rapport (`deleteReport`, `src/lib/seo/reports/service.ts`). Supprimer un site supprime le dossier `<REPORTS_DIR>/<siteId>/` après la base (`deleteSite`, `src/lib/seo/sites.ts`) ; un échec disque est journalisé sans bloquer la suppression du site.
+- **Chromium.** Le PDF est produit par un Chromium sans tête, piloté par `puppeteer-core` (chargé seulement à la demande) dans `src/lib/seo/reports/pdf/launcher.ts`. Le chemin est celui de la variable `AUDIT_CHROMIUM_PATH` (vide : `/usr/bin/chromium`), trouvé par `resolveChromiumPath` (`src/lib/seo/audit/render-path.ts`). S'il n'existe pas, la production est refusée avec le message « La production du PDF demande Chromium, introuvable sur ce serveur (variable AUDIT_CHROMIUM_PATH). » : 503 à la demande, et un essai du rapport planifié. L'image Docker installe Chromium et définit `AUDIT_CHROMIUM_PATH=/usr/bin/chromium` ; une image construite avec `INSTALL_CHROMIUM=0` ne produit donc aucun PDF.
+- **Garanties du lancement** : aucune requête réseau hors `data:`, JavaScript désactivé dans la page, un seul navigateur à la fois, délai total de 60 secondes (lancement compris), navigateur toujours fermé (au besoin arrêté de force). Les messages d'erreur sont en français, sans chemin ni contenu du rapport.
+- **Essais.** Un rapport planifié dont la production ou l'envoi échoue reste en attente d'un nouvel essai, repris selon la cadence du tick des rapports ; l'envoi manuel reconstruit le PDF avant d'envoyer.
+
+#### Navigation et écrans
+
+Entrées « Alertes », « Actions » et « Rapports » (désormais active, plus « Bientôt ») entre Rédaction et Paramètres, qui reste en dernier, dans `src/components/seo/shell/nav-items.ts`. Pages `src/app/seo/[siteId]/{alertes,actions,rapports}/` (`layout.tsx`, `loading.tsx`, `error.tsx` avec la prop `retry`, `page.tsx`) et `rapports/[reportId]/page.tsx`. Depuis un rapport précis, le changement de site retombe sur la liste des rapports du nouveau site.
+
+#### Routes d'API
+
+Règles communes : connexion obligatoire ; isolation par site (`siteId`), une ressource d'un autre site répond 404 ; réponses en `Cache-Control: no-store` (sauf le logo, `private, max-age=300`) ; erreurs au format `{ error: "message français" }` ; corps lus avec un plafond (`readBoundedJson` de `src/lib/seo/audit/score-route.ts`) : 16 Ko pour les alertes, les règles et le résumé d'un rapport, 64 Ko pour le plan d'actions, 1,6 Mo pour la création et la modification d'un rapport (`src/app/api/seo/[siteId]/rapports/limits.ts`), 600 Ko pour le réglage « Structure ». Jamais de secret dans les réponses ni les journaux. Sur un site archivé, les écritures du plan d'actions répondent 409 (code `site_archived`) ; les routes d'alertes et de rapports n'en tiennent pas compte, les collectes des alertes ignorent en revanche les sites archivés.
+
+**Alertes** (`/api/seo/[siteId]/alertes/**`)
+
+| Méthode et route | Paramètres ou corps | Réponse | Erreurs notables |
+|---|---|---|---|
+| `GET alertes` | `status` (OPEN, SEEN, RESOLVED), `kind`, `severity` (info, warning, critical), `from` et `to` (AAAA-MM-JJ, bornes incluses, sur la dernière constatation), `page` (défaut 1), `limit` (1 à 200, défaut 50) | `{ alerts, total, page, pageSize }` : ouvertes d'abord, puis gravité, puis dernière constatation | 400 (paramètre inconnu ou répété, date invalide), 404 |
+| `PATCH alertes/[alertId]` | `{ status }` (OPEN, SEEN, RESOLVED) | `{ alert }` | 400, 404 |
+| `GET alertes/reglages` | | `{ settings }` (valeurs par défaut sans ligne) | 404 |
+| `PUT alertes/reglages` | corps partiel : seuls les champs fournis changent | `{ settings }` complets | 400 |
+| `GET alertes/regles` | | `{ rules }` | 404 |
+| `POST alertes/regles` | règle : cible (mot-clé ou étiquette), condition, seuil, appareil | 201 `{ rule }` | 400 (mot-clé d'un autre site), 409 (10 règles au plus) |
+| `PATCH alertes/regles/[ruleId]` | corps partiel | `{ rule }` | 400, 404 |
+| `DELETE alertes/regles/[ruleId]` | | `{ ok: true }` ; les alertes déjà créées sont conservées | 404 |
+
+**Plan d'actions** (`/api/seo/[siteId]/actions/**`)
+
+| Méthode et route | Paramètres ou corps | Réponse | Erreurs notables |
+|---|---|---|---|
+| `GET actions/idees` | `type`, `status`, `priority`, `limit` (1 à 200) ; `sans_actualisation=1` | `{ ideas, refreshed }`, priorité haute d'abord ; les idées sont actualisées avant la lecture si la dernière actualisation a plus de 6 heures (`refreshed: true`) | 404 |
+| `GET actions/idees/[ideaId]` | | `{ idea }` | 404 |
+| `PATCH actions/idees/[ideaId]` | `{ status }` : `DISMISSED` (écartée) ou `NEW` (rétablie) | `{ idea }` | 404, 409 (idée déjà transformée en tâche) |
+| `POST actions/idees/[ideaId]/tache` | corps facultatif (responsable, échéance, priorité) | 201 `{ task, idea }` | 404, 409 (idée déjà transformée) |
+| `POST actions/idees/actualiser` | corps vide accepté | `{ summary, ideas }` | 404 |
+| `GET actions/marqueurs` | `from` et `to` (AAAA-MM-JJ, obligatoires ; 800 jours au plus) | `{ markers }` : tâches « Fait » de l'intervalle | 400, 404 |
+| `GET actions/taches` | `status`, `type`, `priority`, `limit` (1 à 500) | `{ tasks }`, non faites d'abord | 404 |
+| `POST actions/taches` | création de tâche | 201 `{ task }` | 409 (2 000 tâches au plus par site) |
+| `GET actions/taches/[taskId]` | | `{ task }` | 404 |
+| `PATCH actions/taches/[taskId]` | modification partielle | `{ task }` ; `completedAt` posé au passage à « Fait », effacé à la réouverture | 404 |
+| `DELETE actions/taches/[taskId]` | | `{ deleted: true }` | 404 |
+| `POST actions/taches/depuis-alerte` | `{ alertId }` | 201 `{ task, created: true }`, ou 200 `{ task, created: false }` si une tâche non faite existe déjà pour cette alerte | 404 (alerte d'un autre site ou inconnue) |
+| `POST actions/taches/depuis-audit` | `{ issueId }` (entier positif) | 201 `{ task, created: true }`, ou 200 `{ task, created: false }` de même | 404 (problème d'un autre site ou inconnu) |
+
+**Rapports** (`/api/seo/[siteId]/rapports/**`)
+
+| Méthode et route | Paramètres ou corps | Réponse | Erreurs notables |
+|---|---|---|---|
+| `GET rapports` | | `{ reports }` : chaque rapport avec son dernier rapport produit (`lastRun`) | |
+| `POST rapports` | création (`reportCreateSchema`) | 201 `{ report }` | 400 (compte expéditeur inconnu), 409 (20 rapports au plus par site) |
+| `GET rapports/[reportId]` | | `{ report }` | 404 |
+| `PATCH rapports/[reportId]` | modification partielle (`reportUpdateSchema`) | `{ report }` | 400, 404 |
+| `DELETE rapports/[reportId]` | | `{ ok: true }` ; supprime aussi les rapports produits et leurs PDF | 404 |
+| `GET rapports/[reportId]/apercu` | `debut` et `fin` (AAAA-MM-JJ, les deux ou aucun) | page HTML isolée (CSP `sandbox`, sans script), sans résumé IA ni coût | 400, 404 |
+| `GET rapports/[reportId]/runs` | `limite` (1 à 200, défaut 50) | `{ runs }`, du plus récent au plus ancien | 400, 404 |
+| `POST rapports/[reportId]/runs` | corps facultatif `{ debut, fin }` (les deux ou aucun) ; sans corps, période du modèle | 201 `{ run }` ; rapport produit à la demande, sans notification | 400, 404, 502 (PDF impossible), 503 (Chromium absent) |
+| `GET rapports/[reportId]/runs/[runId]` | | `{ run }` | 404 |
+| `PATCH rapports/[reportId]/runs/[runId]` | `{ summary }` | `{ run }` ; le PDF est refait au mieux | 404, 409 (rapport déjà envoyé) |
+| `GET rapports/[reportId]/runs/[runId]/pdf` | | le PDF en téléchargement (`application/pdf`) | 404 (pas de PDF) |
+| `POST rapports/[reportId]/runs/[runId]/envoi` | | `{ run }` ; envoi au compte expéditeur, PDF joint | 400 (pas de compte expéditeur ou de destinataire), 409 (déjà envoyé ou envoi en cours), 502 (envoi refusé, réessayable) |
+
+**Réglage « Structure »** (`/api/seo/branding`)
+
+| Méthode et route | Paramètres ou corps | Réponse | Erreurs notables |
+|---|---|---|---|
+| `GET /api/seo/branding` | | `{ branding }`, sans le contenu du logo | |
+| `PUT /api/seo/branding` | nom, couleurs `#RRGGBB`, logo (objet), retrait du logo (`null`) ou inchangé (champ absent) | `{ branding }` | 400 (logo de plus de 300 Ko, fichier non valide, SVG refusé après nettoyage) |
+| `GET /api/seo/branding/logo` | | l'image du logo (son type MIME, `Cache-Control: private, max-age=300`, CSP `sandbox`) | 404 (pas de logo) |
+
+#### Organisation du code
+
+| Volet | Fichier ou groupe | Rôle |
+|---|---|---|
+| Fondations | `prisma/` (migration `20261022120000_seo_alertes_rapports`) | Schéma des 9 tables et de la colonne `AlertSettings.alertSeo` |
+| | `src/lib/seo/{alerts,actions,reports}/types.ts` et leurs `types.test.ts` | Contrats partagés (voir « Contrats partagés ») |
+| | `src/lib/seo/ai/types.ts` | Usage IA `report` |
+| | `src/worker/index.ts` | Branchement des trois ticks (démarrage et intervalles) |
+| | `src/lib/alerts/{engine,rules}.ts` | Moteur WhatsApp : appel de `collectSeoAlerts`, section « 🔎 SEO » |
+| | `src/lib/schemas.ts`, `src/app/api/alerts/route.ts`, `src/components/alerts/alerts-view.tsx` | Interrupteur général SEO des alertes WhatsApp |
+| | `src/components/seo/ui/{trend-chart.tsx,chart-math.ts}` | Repères datés des courbes (prop `markers`) |
+| | `src/components/seo/shell/{nav-items.ts,seo-nav.tsx}` | Navigation du module SEO |
+| Moteur des alertes | `src/lib/seo/alerts/collect.ts` | `collectSeoAlerts` : collecte WhatsApp, synchronisation de `notifiedAt`, plafond et débordement |
+| | `src/lib/seo/alerts/overflow-key.ts` | Clé `seo:more` de la ligne de débordement (pur) |
+| | `src/lib/seo/alerts/tick.ts`, `tick-fingerprint.ts` | Tick d'évaluation (toutes les 5 minutes) et empreinte par site (pur) |
+| | `src/lib/seo/alerts/probe-tick.ts`, `probe.ts` | Sonde des pages (toutes les 30 minutes) ; choix des pages, classement et compteur d'échecs (pur) |
+| | `src/lib/seo/alerts/rank-data.ts`, `rank-rules.ts`, `rank-eval.ts` | Positions : lecture des relevés, règles pures (chute, sortie du top 10, concurrent devant, règles personnalisées, récapitulatif) et évaluateur |
+| | `src/lib/seo/alerts/gsc-rules.ts`, `gsc-eval.ts` | Search Console : baisse de trafic, nouveaux mots-clés dans le top 10 |
+| | `src/lib/seo/alerts/audit-eval.ts` | Audit : nouveau problème bloquant, par comparaison de deux audits |
+| | `src/lib/seo/alerts/eval-types.ts` | Candidats et clés à garder, partagés entre évaluateurs et `store.ts` |
+| | `src/lib/seo/alerts/store.ts` | `reconcileAlerts` et `loadOpenAlerts` : création, mise à jour, réouverture ou résolution des `SeoAlert` |
+| | `src/lib/seo/alerts/queries.ts`, `list-query.ts` | Liste paginée et filtrée, changement de statut, comptage des ouvertes ; validation des paramètres de la liste |
+| | `src/lib/seo/alerts/rules-admin.ts`, `site-settings.ts` | Règles personnalisées (10 au plus par site) et réglages par site |
+| | `src/lib/seo/alerts/*.test.ts` | Tests unitaires et d'intégration (non listés un par un) |
+| Moteur du plan d'actions | `src/lib/seo/actions/generators-audit.ts`, `generators-content.ts`, `generators-search.ts` | Idées calculées localement : à partir du dernier audit ; GA4 et rédaction ; Search Console, positions et éléments de la page de résultats |
+| | `src/lib/seo/actions/idea-candidate.ts`, `refresh.ts` | Idée candidate et clé de dédoublonnage ; actualisation des idées, déclenchée à la lecture de la liste quand la dernière date de plus de 6 heures (`refreshIdeasTick` n'est pas appelé par le worker) |
+| | `src/lib/seo/actions/ideas.ts`, `tasks.ts` | Lecture, écartement et rétablissement des idées ; service des tâches (création depuis une idée, une alerte ou un problème d'audit) |
+| | `src/lib/seo/actions/markers.ts`, `rationale-labels.ts` | Repères des tâches « Fait » sur les courbes ; libellés des justifications (pur) |
+| | `src/lib/seo/actions/reminders.ts` | Rappels d'échéance des tâches, branchés dans `collectSeoAlerts` |
+| | `src/lib/seo/actions/types.ts` | Contrat du plan d'actions (voir « Contrats partagés ») |
+| | `src/lib/seo/actions/*.test.ts` | Tests unitaires et d'intégration (non listés un par un) |
+| Moteur des rapports et du PDF | `src/lib/seo/reports/service.ts`, `dto.ts` | Création, lecture, modification et suppression des rapports (et de leurs PDF) ; lignes vers les DTO, sans chemin de PDF |
+| | `src/lib/seo/reports/produce.ts`, `run-state.ts` | Production (aperçu, à la demande, planifiée), envoi manuel, lecture du PDF ; états et essais (pur) |
+| | `src/lib/seo/reports/tick.ts` | Tick des rapports (toutes les 5 minutes) : échéances, reprise, abandon après 3 jours |
+| | `src/lib/seo/reports/summary.ts` | Résumé de cinq phrases par l'IA, à partir de chiffres agrégés |
+| | `src/lib/seo/reports/deliver.ts` | Envoi par e-mail, PDF joint |
+| | `src/lib/seo/reports/notifications.ts` | Notifications WhatsApp des rapports (prêt, envoyé, en échec) |
+| | `src/lib/seo/reports/branding.ts`, `sanitize-svg.ts` | Logo et couleurs de la structure ; nettoyage du SVG (liste blanche) |
+| | `src/lib/seo/reports/types.ts` | Contrat des rapports (voir « Contrats partagés ») |
+| | `src/lib/seo/reports/data/resolve.ts` | Résolution d'un rapport : une fonction par source ; une source en échec donne un bloc vide |
+| | `src/lib/seo/reports/data/common.ts`, `helpers.ts`, `types.ts` | Boîte à outils des sources datées, outils purs, données prêtes à dessiner |
+| | `src/lib/seo/reports/data/{alerts,audit,speed,tasks}.ts` | Sources datées : alertes, audit technique, vitesse, plan d'actions |
+| | `src/lib/seo/reports/data/{gsc,ga4,ranks,competitors}.ts` | Sources de données : Search Console, GA4, positions, concurrents |
+| | `src/lib/seo/reports/render/html.ts` | Rendu HTML pur d'un rapport (page A4, sans ressource externe) |
+| | `src/lib/seo/reports/render/{charts,styles,format,escape,types}.ts` | Graphiques SVG en ligne, feuille de style, formatage, échappement, entrée du rendu |
+| | `src/lib/seo/reports/pdf/launcher.ts` | Chromium sans tête : HTML vers PDF A4 (voir « Rapports, PDF et Chromium ») |
+| | `src/lib/seo/reports/pdf/store.ts` | Stockage des PDF sur disque (`<siteId>/<runId>.pdf`) |
+| | `src/lib/seo/reports/*.test.ts` | Tests unitaires et d'intégration (non listés un par un) |
+| Écrans : alertes | `src/components/seo/alerts/alerts-screen.tsx`, `alerts-list.tsx`, `alert-card.tsx`, `alerts-logic.ts` | Écran Alertes (onglets Alertes, Réglages, Règles), liste filtrable, carte d'une alerte, logique pure des filtres et des liens |
+| | `src/components/seo/alerts/alert-settings-panel.tsx`, `settings-logic.ts` | Réglages du site : interrupteurs et seuils |
+| | `src/components/seo/alerts/alert-rules-panel.tsx`, `alert-rule-form.tsx`, `rules-logic.ts` | Règles personnalisées |
+| | `src/components/seo/alerts/alerts-api.ts`, `api-types.ts`, `api-source.ts` | Accès réel aux routes `alertes/**` ; `USE_DEMO_DATA` vaut `false` |
+| | `src/components/seo/alerts/alerts-demo.ts`, `demo-alerts-list.ts`, `demo-alert-settings.ts` | Données de démonstration, utilisées par les tests seulement |
+| Écrans : plan d'actions | `src/components/seo/actions/actions-screen.tsx`, `ideas-tab.tsx`, `ideas-logic.ts` | Écran Actions (onglets Idées et Tâches) ; onglet Idées : cartes, filtres, création de tâche |
+| | `src/components/seo/actions/tasks-tab.tsx`, `tasks-logic.ts`, `task-card.tsx`, `task-dialogs.tsx` | Onglet Tâches : colonnes, carte, formulaires et suppression |
+| | `src/components/seo/actions/actions-api.ts`, `api-types.ts`, `api-source.ts` | Accès réel aux routes `actions/**` ; `USE_DEMO_DATA` vaut `false` |
+| | `src/components/seo/actions/actions-demo.ts`, `demo-ideas.ts`, `demo-tasks.ts` | Données de démonstration, utilisées par les tests seulement |
+| Écrans : rapports | `src/components/seo/reports/reports-screen.tsx`, `reports-list.tsx`, `reports-list-logic.ts` | Liste des rapports et création à partir d'un modèle |
+| | `src/components/seo/reports/report-screen.tsx`, `report-editor.tsx`, `block-config.tsx`, `editor-logic.ts` | Page d'un rapport (onglets Contenu, Aperçu, Envoi, Historique) ; éditeur par blocs |
+| | `src/components/seo/reports/report-preview-panel.tsx` | Aperçu du rapport enregistré, sur une période, dans un cadre isolé |
+| | `src/components/seo/reports/send-settings.tsx`, `send-settings-logic.ts` | Destinataires, compte expéditeur, envoi automatique |
+| | `src/components/seo/reports/runs-history.tsx`, `runs-logic.ts` | Rapports produits : résumé, PDF, envoi manuel |
+| | `src/components/seo/reports/branding-section.tsx`, `branding-logic.ts`, `branding-api.ts` | Réglage « Structure » (logo, couleurs) |
+| | `src/components/seo/reports/reports-api.ts`, `api-types.ts`, `api-source.ts` | Accès réel aux routes `rapports/**` et `branding` ; `USE_DEMO_DATA` vaut `false` |
+| | `src/components/seo/reports/reports-demo.ts`, `branding-demo.ts`, `demo-preview.ts` | Données de démonstration, utilisées par les tests seulement |
+| Écrans : autres | `src/lib/seo/dashboard.ts` | `loadOpenAlertsBlock` (bloc « Alertes ouvertes », 5 au plus) et `safeTaskMarkers` (repères des tâches sur les courbes ; une panne ne fait pas échouer la page) |
+| | `src/lib/seo/dashboard*.ts` (autres fichiers) | Calculs, filtres et vue d'ensemble du tableau de bord (voir « Tableau de bord ») |
+| | `src/components/seo/dashboard/open-alerts-block.tsx`, `overview-sections.tsx` | Bloc « Alertes ouvertes » et sections de la vue d'ensemble |
+| | `src/app/seo/[siteId]/{alertes,actions,rapports}/**` | Pages, layouts, chargements et erreurs |
+| | `src/app/api/seo/[siteId]/{alertes,actions,rapports}/**`, `src/app/api/seo/branding/**` | Routes d'API (voir « Routes d'API ») |
+| | `src/components/seo/sites/**`, `src/lib/seo/sites.ts` | Compteur d'alertes ouvertes sur la carte du site (`countOpenAlerts`, appelé par `dashboard.ts`) ; PDF supprimés avec le site (`deleteSite`) |
+| | `src/app/seo/[siteId]/parametres/` | Section « Structure » (logo et couleurs) des Paramètres |
+| | `src/components/seo/{dashboard,positions,search-console,trafic}/**` | Branchement des repères dans les composants qui appellent `TrendChart` |
+| | `src/components/seo/audit/**` | Bouton « Créer une tâche » par problème d'audit |
+
+**Propriété des fichiers.** Les fondations sont posées : elles ne se modifient plus, sauf évolution du contrat. Le moteur des alertes peut modifier `src/lib/seo/rank-collect.ts` et `src/lib/seo/audit/job-run.ts` pour une évaluation après un relevé ou un audit, mais **préfère une évaluation à chaque tick** (le tick relit les derniers relevés et audits). Le moteur des rapports peut modifier `src/lib/email/compose.ts` et `src/lib/email/send.ts` (pièces jointes, expéditeur système).
+
+Un besoin de schéma ou de contrat hors de ces fichiers se signale à la personne qui tient les fondations au lieu d'être contourné.
+
 ### Bon à savoir
 
 - **GA4 = sessions organiques de tous les moteurs** (Google, Bing, DuckDuckGo, etc.), pas seulement Google ; Search Console ne couvre que Google. Les deux sources ne se comparent donc pas terme à terme.
@@ -637,6 +857,8 @@ Fonctions pures, sans import serveur, utilisées dans le navigateur (éditeur) e
 `seoTick` (`src/worker/index.ts`) tourne **au démarrage puis toutes les heures** : il appelle `runGscImports()` (`src/lib/seo/gsc-import.ts`) puis `runGa4Imports()` (`src/lib/seo/ga4-import.ts`), chacun renvoyant un `ImportSummary { sites, rows, failures }`. Les deux sont indépendants (l'échec de l'un n'arrête pas l'autre), ne traitent que les sites non archivés qui ont la propriété voulue, doivent être idempotents et quasi instantanés quand il n'y a rien à faire, et consignent leurs collectes dans `SeoSyncRun`. Search Console et GA4 font une reprise de 16 mois puis un import incrémental réimportant les 4 derniers jours ; leurs règles sont comparées dans « Battement de vie des collectes ». Un second minuteur, `purgeTick` (toutes les 60 s, et au début de `seoTick` avant les imports), reprend les purges de données restées sans signe de vie (voir « Changement de propriété : purge des données »).
 
 Audit technique (voir « Cycle de vie d'un audit ») : `auditScheduleTick` (toutes les 5 minutes) clôt les audits abandonnés et met en file les audits programmés dus ; `auditRunTick` (au démarrage puis toutes les 30 secondes) exécute la file, un audit à la fois (exploration, contrôles, rétention ; la série PageSpeed part ensuite dans sa propre file) ; `auditReevaluateTick` (au démarrage puis toutes les 15 secondes) recalcule les audits dont un réglage de contrôle a changé (`checks-logic-recalc-tick.ts`). Chacun a un verrou local qui évite de se chevaucher ; `src/lib/seo/audit/job-tick.ts` porte la logique de la file (`scheduleAudits`, `runAuditQueue`, `interruptRunningAudit` à l'arrêt du worker).
+
+Alertes, plan d'actions et rapports (voir « Ticks du worker et branchement dans le moteur d'alertes ») : `seoAlertsTick` (toutes les 5 minutes, `src/lib/seo/alerts/tick.ts`), `seoPageProbeTick` (toutes les 30 minutes, `src/lib/seo/alerts/probe-tick.ts`) et `seoReportsTick` (toutes les 5 minutes, `src/lib/seo/reports/tick.ts`). Chacun a un premier passage au démarrage et un drapeau local anti-chevauchement, et renvoie le nombre d'éléments traités ; le worker ne journalise que si ce nombre est supérieur à 0.
 
 ### Routes et pages
 
@@ -652,6 +874,10 @@ Audit technique (voir « Cycle de vie d'un audit ») : `auditScheduleTick` (tout
 | `/seo/[siteId]/positions/{pages,cannibalisation,elements-serp}` | Sous-onglets **Pages**, **Cannibalisation**, **Éléments SERP** (éléments présents et occupants) |
 | `/seo/[siteId]/concurrents` | Concurrents : comparaison, découverte, vue d'un domaine, variations, écart de mots-clés (site + 5 concurrents) |
 | `/seo/[siteId]/agent` | Agent SEO (reprise de l'existant) ; exige encore un site Umami lié (analyses indexées par l'UUID Umami) |
+| `/seo/[siteId]/alertes` | **Alertes** : liste filtrable (statut, type, gravité, période), réglages du site et règles personnalisées (onglets via `?onglet=alertes`, `reglages` ou `regles`) |
+| `/seo/[siteId]/actions` | **Plan d'actions** : idées et tâches (onglets via `?onglet=idees` ou `taches`), repères des tâches « Fait » sur les courbes |
+| `/seo/[siteId]/rapports` | **Rapports** : liste des rapports du site et création à partir d'un modèle |
+| `/seo/[siteId]/rapports/[reportId]` | Un rapport : contenu (éditeur par blocs), aperçu, envoi, historique des rapports produits |
 | `/seo/[siteId]/parametres` | Portée, pays, langue, propriétés, concurrents, dépôt lié, archivage ; section « Relevés de positions (DataForSEO) » (`#releves`) avec le compteur de dépense ; section « IA » (`#ia`) : état de la clé, modèle, dépense du mois et plafond modifiable (0 exclu, 1 000 $ au plus) ; section « Audit » (`#audit`) : fréquence, robot, vitesse d'exploration, pages au maximum, rendu JavaScript, sources de l'exploration, règles d'inclusion et d'exclusion, identifiants HTTP chiffrés, pages de vitesse |
 | `/seo/[siteId]/audit` | **Vue d'ensemble** de l'audit : jauge du score de santé (« — » et la raison quand il est nul), compteurs d'erreurs, d'avertissements et de remarques, dix principaux problèmes, courbe du score d'un audit à l'autre, panneau de lancement (audit manuel, progression, annulation, dernier échec, prochaine échéance) |
 | `/seo/[siteId]/audit/problemes` | **Problèmes** : tous les contrôles en échec par niveau et par rapport, pages concernées par un contrôle (paginées), activation et niveau de chaque contrôle, contrôles personnalisés, export CSV |
@@ -707,11 +933,11 @@ Les exports CSV sont en UTF-8 avec BOM, séparateur `;`, protégés contre l'inj
 
 `/sites` et `/sites/[id]` ne sont plus que des redirections (307) vers `/seo` et `/seo/<site lié à cet UUID Umami>` ; sans site correspondant, vers `/seo`. L'ancienne page Sites et ses composants (`src/components/sites/`) ont été retirés : tout vit dans `src/components/seo/`.
 
-**Coquille** (`src/components/seo/shell/`) : `src/app/seo/layout.tsx` pose la navigation secondaire (colonne à gauche ≥ md, onglets défilants sur téléphone) ; ses entrées et la logique « entrée active » / « changer de site sans perdre la sous-page » sont dans `nav-items.ts` (pur, testé). Pour un site : Vue d'ensemble, Search Console, Trafic organique, Positions, Concurrents, Agent SEO, Paramètres ; Audit (voir « Audit technique et vitesse ») est actif ; Mots-clés et Rédaction (voir « Recherche de mots-clés et rédaction ») sont actifs, avant Paramètres ; Rapports reste un emplacement désactivé « Bientôt ». Les sous-onglets de Positions (Paysage, Vue d'ensemble, Pages, Cannibalisation, Éléments SERP) sont des **routes séparées**, une `page.tsx` chacune, sous un `positions/layout.tsx` qui pose l'en-tête et la barre `positions-tabs.tsx` (logique pure et testée dans `positions-tabs-logic.ts`) : chaque page a son dossier d'interface sous `src/components/seo/positions/`. `src/app/seo/[siteId]/layout.tsx` charge le site (404 s'il n'existe pas) et affiche l'en-tête avec le sélecteur de site.
+**Coquille** (`src/components/seo/shell/`) : `src/app/seo/layout.tsx` pose la navigation secondaire (colonne à gauche ≥ md, onglets défilants sur téléphone) ; ses entrées et la logique « entrée active » / « changer de site sans perdre la sous-page » sont dans `nav-items.ts` (pur, testé). Pour un site : Vue d'ensemble, Search Console, Trafic organique, Positions, Concurrents, Agent SEO, Paramètres ; Audit (voir « Audit technique et vitesse ») est actif ; Mots-clés et Rédaction (voir « Recherche de mots-clés et rédaction ») sont actifs, avant Paramètres ; Alertes, Actions et Rapports (voir « Alertes, plan d'actions et rapports ») sont actifs, entre Rédaction et Paramètres. Les sous-onglets de Positions (Paysage, Vue d'ensemble, Pages, Cannibalisation, Éléments SERP) sont des **routes séparées**, une `page.tsx` chacune, sous un `positions/layout.tsx` qui pose l'en-tête et la barre `positions-tabs.tsx` (logique pure et testée dans `positions-tabs-logic.ts`) : chaque page a son dossier d'interface sous `src/components/seo/positions/`. `src/app/seo/[siteId]/layout.tsx` charge le site (404 s'il n'existe pas) et affiche l'en-tête avec le sélecteur de site.
 
 ### Kit d'interface (`src/components/seo/ui/`)
 
-Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.tsx` force la classe `dark`, les jetons clairs de `globals.css` ne sont pas utilisés ; jetons du thème uniquement), lisible sur téléphone, sans bibliothèque de graphiques (SVG maison, comme le reste de l'app) : `KpiCard` (valeur, variation colorée vs période précédente, mini-courbe), `DeltaBadge`, `Sparkline`, `TrendChart` (multi-séries, comparaison pointillée, infobulle, clavier), `DataTable` (tri, filtre texte, pagination, export CSV `;` + BOM + virgule décimale, protégé contre l'injection de formule), `PeriodPicker` (7 j, 28 j, 3 mois, 12 mois, tout + « comparer » ; **état dans l'URL** : `?periode=28d&comparer=1`), `ComingSoon`, `SectionHeader`. La logique pure est séparée et testée (`format.ts`, `delta.ts`, `chart-math.ts`, `data-table-logic.ts`, `src/lib/seo/period.ts`) ; `palette.ts` fournit des couleurs de courbes lisibles en clair comme en sombre (les `--chart-*` du thème clair sont des gris). Le tout s'importe depuis `@/components/seo/ui` (`index.ts`). `PeriodPicker` embarque son propre `Suspense` (exigé par `useSearchParams`), retire les valeurs par défaut de l'URL (28 j, comparaison active : la page serveur doit utiliser les mêmes défauts via `parsePeriodParams`) et masque la case de comparaison pour « Tout ». `resolvePeriod` prend un décalage (`lagDays`, `GSC_LAG_DAYS = 2` pour Search Console) ; la période de comparaison a la même durée et précède immédiatement la période courante. Types partagés : `src/lib/seo/types.ts`. `DataTable` est un composant client : ses fonctions `accessor`/`render` se définissent dans un composant client de la page, pas dans un composant serveur.
+Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.tsx` force la classe `dark`, les jetons clairs de `globals.css` ne sont pas utilisés ; jetons du thème uniquement), lisible sur téléphone, sans bibliothèque de graphiques (SVG maison, comme le reste de l'app) : `KpiCard` (valeur, variation colorée vs période précédente, mini-courbe), `DeltaBadge`, `Sparkline`, `TrendChart` (multi-séries, comparaison pointillée, infobulle, clavier, repères datés via la prop facultative `markers`, voir « Alertes, plan d'actions et rapports »), `DataTable` (tri, filtre texte, pagination, export CSV `;` + BOM + virgule décimale, protégé contre l'injection de formule), `PeriodPicker` (7 j, 28 j, 3 mois, 12 mois, tout + « comparer » ; **état dans l'URL** : `?periode=28d&comparer=1`), `ComingSoon`, `SectionHeader`. La logique pure est séparée et testée (`format.ts`, `delta.ts`, `chart-math.ts`, `data-table-logic.ts`, `src/lib/seo/period.ts`) ; `palette.ts` fournit des couleurs de courbes lisibles en clair comme en sombre (les `--chart-*` du thème clair sont des gris). Le tout s'importe depuis `@/components/seo/ui` (`index.ts`). `PeriodPicker` embarque son propre `Suspense` (exigé par `useSearchParams`), retire les valeurs par défaut de l'URL (28 j, comparaison active : la page serveur doit utiliser les mêmes défauts via `parsePeriodParams`) et masque la case de comparaison pour « Tout ». `resolvePeriod` prend un décalage (`lagDays`, `GSC_LAG_DAYS = 2` pour Search Console) ; la période de comparaison a la même durée et précède immédiatement la période courante. Types partagés : `src/lib/seo/types.ts`. `DataTable` est un composant client : ses fonctions `accessor`/`render` se définissent dans un composant client de la page, pas dans un composant serveur.
 
 **Autres composants du kit.** `Tabs` (`tabs.tsx`, onglets WAI-ARIA au clavier, panneaux reliés par `tabPanelProps`), `InfoTip` (`info-tip.tsx`, bouton « i » qui s'ouvre au clic, au toucher, au survol et au focus, texte en `role="tooltip"`), `KpiCard.help` (aide affichée par un `InfoTip` à côté du libellé) et `stat-parts.tsx` (`Delta`, `StatTile`, `BarList`, partagés avec les écrans YouTube). La lecture serveur du tableau de bord est dans `src/lib/seo/dashboard*.ts` : `dashboard.ts` (page Projets, lectures groupées en nombre fixe de requêtes, pas de N+1), `dashboard-logic.ts` et `dashboard-filter.ts` (calculs et filtre de recherche, purs), `dashboard-overview.ts` (vue d'ensemble d'un site : résumé du dernier rapport de l'Agent, états des blocs, liens vers les onglets), `dashboard-types.ts`. L'ancienne page Sites a disparu (`src/components/sites/` supprimé). `src/app/seo/` a ses pages `error.tsx`, `loading.tsx` et `not-found.tsx` (et `[siteId]/loading.tsx`).
 
@@ -738,6 +964,7 @@ Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.ts
 | Agent SEO et anciennes routes | `src/lib/seo-{keywords,audits,markdown}.ts` | `src/app/api/analytics/[id]/{keywords,audits}/**`, `src/app/seo/[siteId]/agent/`, `src/components/seo/agent/`, redirections `src/app/sites/**` |
 | Audit technique et vitesse | `src/lib/seo/audit/`, `src/lib/seo/speed/` | voir « Organisation du code » dans « Audit technique et vitesse » |
 | Recherche de mots-clés et rédaction | `src/lib/seo/{keywords-research,writing,ai}/` | voir « Organisation du code » dans « Recherche de mots-clés et rédaction » |
+| Alertes, plan d'actions et rapports | `src/lib/seo/{alerts,actions,reports}/` | voir « Organisation du code » dans « Alertes, plan d'actions et rapports » |
 
 Un changement de schéma passe par `prisma/` et une migration ; les fichiers de chaque domaine sont détaillés dans sa section (« Suivi des positions et des concurrents (DataForSEO) », « Audit technique et vitesse »).
 
@@ -797,6 +1024,7 @@ L'audit technique du module SEO peut, site par site, rendre les pages avec un na
 - **`INSTALL_CHROMIUM`** (argument de construction, `1` par défaut). Image sans navigateur : `docker build --build-arg INSTALL_CHROMIUM=0 -t mission-control:sans-chromium .` Avec `docker compose`, ajoutez `args: { INSTALL_CHROMIUM: "0" }` sous `build:`.
 - **Options de lancement imposées au robot** (il tourne sous l'utilisateur `node`, sans capacités, dans un conteneur) : mode headless ; `--no-sandbox` (le bac à sable de Chromium exige des espaces de noms utilisateur que Docker n'accorde pas par défaut) ; `--disable-dev-shm-usage` (`/dev/shm` de Docker ne fait que 64 Mo, Chromium plante sinon sur les pages lourdes) ; `--disable-gpu`. Ne désactivez jamais le bac à sable hors conteneur.
 - **Mémoire.** Chromium n'est lancé que si le rendu JavaScript est activé pour le site audité, un seul navigateur à la fois (un audit à la fois), et il est fermé dès la fin de l'exploration (avant la finalisation, la série PageSpeed et la rétention), même en cas d'erreur (`finally`). Comptez 300 à 600 Mo de plus pendant un rendu. Le rendu JavaScript demande donc davantage de mémoire : `docker-compose.yml` fixe `mem_limit: 2g` (1 g auparavant) et `shm_size: 256m` (le `/dev/shm` de 64 Mo par défaut fait planter Chromium sur les pages riches), déjà appliqués. **Capacité mémoire du conteneur** : si vous réduisez ces valeurs, le noyau peut arrêter tout le conteneur (site et worker) au premier audit avec rendu JavaScript.
+- **Rapports (PDF).** Les PDF des rapports SEO passent par le même navigateur (`AUDIT_CHROMIUM_PATH`), lancé par `src/lib/seo/reports/pdf/launcher.ts` (voir « Rapports, PDF et Chromium » dans « Alertes, plan d'actions et rapports ») ; ils ne dépendent pas du rendu JavaScript d'un site, seulement de la présence du navigateur. Une image sans Chromium ne produit donc aucun PDF de rapport.
 - **Tester dans l'image.** `docker run --rm --entrypoint chromium mission-control:latest --headless --no-sandbox --disable-gpu --disable-dev-shm-usage --dump-dom about:blank` doit afficher `<html><head></head><body></body></html>`. Conteneur en cours : `docker exec mission-control sh -c 'test -x "$AUDIT_CHROMIUM_PATH" && echo ok'`.
 
 ## Limites connues (Phase 1)

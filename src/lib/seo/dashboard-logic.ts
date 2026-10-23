@@ -4,7 +4,8 @@
  */
 import { shiftDays } from "@/lib/seo/period";
 import { healthBand } from "@/lib/seo/audit/types";
-import type { HealthBlock, ProjectCard, ProjectGroup, SpeedBlock, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import { ALERT_SEVERITIES, isAlertKind, type AlertSeverity } from "@/lib/seo/alerts/types";
+import type { HealthBlock, OpenAlertItem, ProjectCard, ProjectGroup, SpeedBlock, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import type { HomeSpeedCompact } from "@/lib/seo/speed/read-types";
 import type { IsoDate } from "@/lib/seo/types";
 import type { SiteRankBlockData } from "@/lib/seo/rank-metrics-types";
@@ -191,4 +192,16 @@ export function groupByFolder(cards: ProjectCard[], folders: { id: string; name:
     .map((f) => ({ folderId: f.id, name: f.name, cards: cards.filter((c) => c.folderId === f.id).sort(byName) }));
   groups.push({ folderId: null, name: NO_FOLDER_NAME, cards: cards.filter((c) => !c.folderId || !known.has(c.folderId)).sort(byName) });
   return groups.filter((g) => g.cards.length > 0);
+}
+
+/** Repli sûr d'une alerte lue : type inconnu → « custom », gravité inconnue → « warning », titre vide → libellé neutre, date illisible → époque. */
+export function toOpenAlertItem(row: { id: string; kind: string; title: string; severity: string; lastSeenAt: string }): OpenAlertItem {
+  const time = Date.parse(row.lastSeenAt);
+  return {
+    id: row.id,
+    kind: isAlertKind(row.kind) ? row.kind : "custom",
+    title: typeof row.title === "string" && row.title.trim() ? row.title : "Alerte",
+    severity: (ALERT_SEVERITIES as readonly string[]).includes(row.severity) ? (row.severity as AlertSeverity) : "warning",
+    lastSeenAt: Number.isNaN(time) ? new Date(0).toISOString() : new Date(time).toISOString(),
+  };
 }

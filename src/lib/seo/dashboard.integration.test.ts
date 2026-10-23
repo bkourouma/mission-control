@@ -170,6 +170,7 @@ describe("loadProjectsDashboard", () => {
     const readers = [db.prisma.site, db.prisma.siteFolder, db.prisma.gscDay, db.prisma.seoKeyword, db.prisma.seoRankCheck, db.prisma.seoKeywordMetric, db.prisma.pageSpeedMeasure, db.prisma.siteAudit];
     const groupBy = db.prisma.seoRankCheck.groupBy.bind(db.prisma.seoRankCheck);
     const speedGroupBy = db.prisma.pageSpeedMeasure.groupBy.bind(db.prisma.pageSpeedMeasure);
+    const alertGroupBy = db.prisma.seoAlert.groupBy.bind(db.prisma.seoAlert);
     const counts = async () => {
       const originals = readers.map((r) => r.findMany.bind(r));
       let calls = 0;
@@ -187,11 +188,16 @@ describe("loadProjectsDashboard", () => {
         calls++;
         return (speedGroupBy as (...a: unknown[]) => unknown)(...args);
       };
+      (db.prisma.seoAlert as { groupBy: unknown }).groupBy = (...args: unknown[]) => {
+        calls++;
+        return (alertGroupBy as (...a: unknown[]) => unknown)(...args);
+      };
       try {
         await dash.loadProjectsDashboard({ now: NOW, includeArchived: true });
       } finally {
         (db.prisma.seoRankCheck as { groupBy: unknown }).groupBy = groupBy;
         (db.prisma.pageSpeedMeasure as { groupBy: unknown }).groupBy = speedGroupBy;
+        (db.prisma.seoAlert as { groupBy: unknown }).groupBy = alertGroupBy;
         readers.forEach((r, i) => ((r as { findMany: unknown }).findMany = originals[i]));
       }
       return calls;
@@ -212,7 +218,7 @@ describe("loadProjectsDashboard", () => {
       await addAudit(s.id, "2026-10-17T08:00:00Z", 40 + i);
     }
     const many = await counts();
-    expect(few).toBeLessThanOrEqual(15); // positions (8 au plus) + vitesse (3 : sites, regroupement, mesures) + santé (3 : réussis par requête à rang, en cours, échoués)
+    expect(few).toBeLessThanOrEqual(16); // positions (8 au plus) + vitesse (3 : sites, regroupement, mesures) + santé (3 : réussis par requête à rang, en cours, échoués) + alertes ouvertes (1 : groupBy par site)
     expect(many).toBe(few);
 
     const d = await dash.loadProjectsDashboard({ now: NOW });

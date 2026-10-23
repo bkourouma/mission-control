@@ -25,7 +25,6 @@ export function navItems(siteId: string | null): NavItem[] {
   }
   const base = `${SEO_ROOT}/${encodeURIComponent(siteId)}`;
   const site = (id: string, label: string, suffix: string): NavItem => ({ id, label, href: `${base}${suffix}`, section: "site", disabled: false });
-  const soon = (id: string, label: string): NavItem => ({ id, label, href: null, section: "soon", disabled: true });
   return [
     projets,
     dossiers,
@@ -38,8 +37,10 @@ export function navItems(siteId: string | null): NavItem[] {
     site("audit", "Audit", "/audit"),
     site("mots-cles", "Mots-clés", "/mots-cles"),
     site("redaction", "Rédaction", "/redaction"),
+    site("alertes", "Alertes", "/alertes"),
+    site("actions", "Actions", "/actions"),
+    site("rapports", "Rapports", "/rapports"),
     site("parametres", "Paramètres", "/parametres"),
-    soon("rapports", "Rapports"),
   ];
 }
 
@@ -67,13 +68,15 @@ export function activeItemId(items: NavItem[], pathname: string): string | null 
   return exact ? exact.id : null;
 }
 
-/** Remplace le segment siteId du chemin par un autre site, en gardant le reste ; sans site dans le chemin, renvoie la vue d'ensemble du nouveau site. Depuis un document de rédaction (propre à un site), retombe sur la liste des documents du nouveau site. */
+/** Remplace le segment siteId du chemin par un autre site, en gardant le reste ; sans site dans le chemin, renvoie la vue d'ensemble du nouveau site. Depuis un document de rédaction ou un rapport (propres à un site), retombe sur la liste du nouveau site. */
 export function switchSitePath(pathname: string, newSiteId: string): string {
   const target = encodeURIComponent(newSiteId);
   const segments = normalise(pathname).split("/"); // ["", "seo", id, ...reste]
   if (segments[1] === "seo" && segments[2] && segments[2] !== "nouveau") {
     segments[2] = target;
     // Un document de rédaction appartient à un seul site : on retombe sur la liste (sinon page introuvable). Les onglets (fiche, optimisation) sont conservés.
+    // Un rapport appartient à un seul site : on retombe sur la liste des rapports.
+    if (segments[3] === "rapports" && segments[4]) return segments.slice(0, 4).join("/");
     if (segments[3] === "redaction" && segments[4] && !REDACTION_TABS.has(segments[4])) return segments.slice(0, 4).join("/");
     return segments.join("/");
   }

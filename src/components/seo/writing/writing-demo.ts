@@ -7,7 +7,7 @@
  * « sans-ia » (503, IA non configurée).
  */
 import { ApiError } from "@/lib/api-client";
-import type { OriginalityRun } from "@/lib/seo/originality/types";
+import { REWRITE_MAX_PASSAGES, type OriginalityRun, type RewriteProposal, type RewriteQuoteView, type RewriteResult } from "@/lib/seo/originality/types";
 import {
   countWordsInHtml,
   emptyBrief,
@@ -33,6 +33,9 @@ import type { BriefRequest, ExportFormat, PageOptimizationResult, WritingApi, Wr
 const DEMO_SITE_ID = "demo-site";
 const DEMO_SITE_DOMAIN = "atelier-numerique.example";
 const DEMO_AUTHOR = "Équipe Atelier Numérique";
+/** Coûts estimés des appels IA de l'originalité en mode démonstration (dollars). */
+const DEMO_PARAPHRASE_COST_USD = 0.003;
+const DEMO_REWRITE_COST_PER_PASSAGE_USD = 0.001;
 
 /** Nombre maximal de versions conservées par document (la plus ancienne, la première, n'est jamais supprimée). */
 export const DEMO_MAX_VERSIONS = 50;
@@ -554,6 +557,18 @@ export function createDemoWritingApi(options: { latencyMs?: number } = {}): Writ
   };
 
   const originalityRuns = new Map<string, OriginalityRun>();
+  /** Contrôles communs du devis et du lancement d'une réécriture (404, 409 `run_stale`, 400), dans l'ordre du contrat. */
+  const checkRewriteInput = (documentId: string, input: { runId: string; passageIndexes: number[] }) => {
+    const doc = find(documentId);
+    const run = originalityRuns.get(documentId);
+    if (!run || run.id !== input.runId) throw new ApiError(404, "Relevé d'originalité introuvable.");
+    if (run.contentHash !== hashOf(doc.content)) throw new ApiError(409, "Le texte a changé depuis cette analyse : relancez l'analyse avant de réécrire.");
+    const indexes = [...new Set(input.passageIndexes)];
+    if (indexes.length === 0 || indexes.length > REWRITE_MAX_PASSAGES || indexes.some((i) => !Number.isInteger(i) || i < 0 || i >= run.report.passages.length)) {
+      throw new ApiError(400, `Choisissez entre 1 et ${REWRITE_MAX_PASSAGES} passages repris de cette analyse.`);
+    }
+    return { doc, run, indexes };
+  };
   let nextOriginality = 1;
   /** Empreinte simple (non cryptographique) du contenu : suffit pour marquer un relevé de démonstration périmé. */
   const hashOf = (content: string): string => `${content.length}:${[...content].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)}`;
@@ -804,15 +819,17 @@ export function createDemoWritingApi(options: { latencyMs?: number } = {}): Writ
         history: [{ id: run.id, createdAt: run.createdAt, score: run.report.score, level: run.report.level, stale }],
       };
     },
-    async quoteOriginality(documentId) {
+    async quoteOriginality(documentId, opts) {
       await pause();
       find(documentId);
+      if (opts?.withParaphrase) return { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.002 + DEMO_PARAPHRASE_COST_USD, siteDocuments: 0, aiCostUsd: DEMO_PARAPHRASE_COST_USD };
       return { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.002, siteDocuments: 0 };
     },
     async runOriginality(documentId, request) {
       await pause();
       const doc = find(documentId);
-      if (request.maxCostUsd < 0.002) throw new ApiError(409, "Le coût de l'analyse a changé : relisez le devis avant de relancer.");
+      const needed = 0.002 + (request.withParaphrase ? DEMO_PARAPHRASE_COST_USD : 0);
+      if (request.maxCostUsd < needed) throw new ApiError(409, "Le coût de l'analyse a changé : relisez le devis avant de relancer.");
       const wordCount = countWordsInHtml(doc.content);
       const run: OriginalityRun = {
         id: `demo-orig-${nextOriginality++}`,
@@ -824,8 +841,32 @@ export function createDemoWritingApi(options: { latencyMs?: number } = {}): Writ
         stale: false,
         report: { score: 100, level: "good", wordCount, copiedWordCount: 0, sources: [], sourcesCompared: 0, passages: [], repeats: [], failures: [] },
       };
+      if (request.withParaphrase) {
+        run.report.paraphrases = [];
+        run.report.paraphraseAnalysis = { checked: true, pairsJudged: 0, costUsd: 0, message: "Mode démonstration : aucune reformulation n'est recherchée." };
+      }
       originalityRuns.set(documentId, run);
       return structuredClone(run);
+    },
+
+    // Réécriture anti-reprise : le relevé de démonstration n'a aucun passage repris, donc rien à réécrire (le contrat est respecté).
+    async quoteRewrite(documentId, input): Promise<RewriteQuoteView> {
+      await pause();
+      const { indexes } = checkRewriteInput(documentId, input);
+      return { passages: indexes.length, estimatedCostUsd: DEMO_REWRITE_COST_PER_PASSAGE_USD * indexes.length };
+    },
+    async runRewrite(documentId, input): Promise<RewriteResult> {
+      await pause();
+      const { doc, run, indexes } = checkRewriteInput(documentId, input);
+      const estimate = DEMO_REWRITE_COST_PER_PASSAGE_USD * indexes.length;
+      if (input.maxCostUsd < estimate) throw new ApiError(409, "Le coût de la réécriture a changé : relisez le devis avant de relancer.");
+      const text = htmlToText(doc.content);
+      const proposals: RewriteProposal[] = indexes.map((passageIndex) => {
+        const passage = run.report.passages[passageIndex];
+        const original = text.slice(passage.start, passage.end);
+        return { passageIndex, start: passage.start, end: passage.end, original, rewritten: original, stillCopied: false, note: "Mode démonstration : le texte est inchangé." };
+      });
+      return { proposals, costUsd: 0 };
     },
   };
 }

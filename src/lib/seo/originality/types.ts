@@ -42,6 +42,8 @@ export interface OriginalityReport {
   passages: CopiedPassage[];
   repeats: RepeatedPassage[];
   failures: { url: string; reason: string }[];  // pages concurrentes illisibles (français)
+  paraphrases?: ParaphrasedPassage[];           // phase 3 : reformulations probables (absent des anciens relevés)
+  paraphraseAnalysis?: ParaphraseAnalysis;      // phase 3 : état de la recherche de reformulations (absent des anciens relevés)
 }
 
 export interface OriginalityRun {
@@ -51,3 +53,36 @@ export interface OriginalityRun {
 
 export interface OriginalityQuote { pagesToRead: number; serpCached: boolean; estimatedCostUsd: number; siteDocuments: number; }
 export const ORIGINALITY_SERVICE = "originality_serp"; // code de dépense DataForSEO (SERP top 10 du mot-clé)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Phase 3 (lot 0) : AJOUTS au contrat (les exports ci-dessus ne changent pas). Paraphrase par IA (lot 2) et réécriture
+// anti-reprise (lot 1) s'y conforment sans le modifier.
+// ---------------------------------------------------------------------------------------------------------------------
+export const PARAPHRASE_MIN_CONFIDENCE = 70;
+export const PARAPHRASE_MAX_PAIRS = 30;
+export const REWRITE_MAX_PASSAGES = 10;
+export const REWRITE_USAGE = "rewrite"; // usage IA (AI_USAGES)
+export const PARAPHRASE_USAGE = "paraphrase"; // usage IA (AI_USAGES)
+
+export interface ParaphrasedPassage {
+  start: number; end: number;      // offsets UTF-16 dans htmlToText(contenu), comme CopiedPassage
+  wordCount: number;
+  sourceId: string;                // OriginalitySource.id
+  excerpt: string;                 // extrait de la source (≤ EXCERPT_MAX)
+  confidence: number;              // 0-100 entier, ≥ PARAPHRASE_MIN_CONFIDENCE
+}
+export interface ParaphraseAnalysis { checked: boolean; pairsJudged: number; costUsd: number; message: string | null; }
+// OriginalityReport reçoit deux champs OPTIONNELS (anciens relevés valides) :
+//   paraphrases?: ParaphrasedPassage[];  paraphraseAnalysis?: ParaphraseAnalysis;
+// (schemas.ts : mêmes champs, optionnels en zod, aucun changement de migration : le rapport est du JSON)
+
+export interface RewriteProposal {
+  passageIndex: number;            // index dans report.passages
+  start: number; end: number;      // du passage
+  original: string;                // texte du passage (htmlToText(...).slice(start, end))
+  rewritten: string;               // texte brut proposé
+  stillCopied: boolean;            // vrai si la proposition reprend encore ≥ MIN_COPIED_RUN_WORDS mots de la source
+  note: string | null;             // remarque en français (ex. « Le mot-clé a été conservé. »)
+}
+export interface RewriteQuoteView { passages: number; estimatedCostUsd: number; }
+export interface RewriteResult { proposals: RewriteProposal[]; costUsd: number; }

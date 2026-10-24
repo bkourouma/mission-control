@@ -7,8 +7,8 @@
  * Les échecs sont des `ApiError` de `@/lib/api-client` (402 : plafond de dépense IA atteint, 503 : IA non configurée,
  * 404, 409, 400 avec un message français).
  */
-import type { OriginalityOverview, OriginalityQuoteView, RunOriginalityRequest } from "@/lib/seo/originality/schemas";
-import type { OriginalityRun } from "@/lib/seo/originality/types";
+import type { OriginalityOverview, OriginalityQuoteView, RewriteQuoteRequest, RewriteRequest, RunOriginalityRequest } from "@/lib/seo/originality/schemas";
+import type { OriginalityRun, RewriteQuoteView, RewriteResult } from "@/lib/seo/originality/types";
 import type { ContentAnalysis } from "@/lib/seo/writing/scoring";
 import type {
   ContentBrief,
@@ -104,10 +104,14 @@ export interface WritingApi {
   // Originalité (analyse à la demande, aucun appel IA ; voir src/lib/seo/originality/)
   /** Dernier relevé du texte (`latest`, nul s'il n'y en a pas) et historique des 10 derniers. */
   getOriginality(documentId: string): Promise<OriginalityOverview>;
-  /** Devis de l'analyse (pages à lire, SERP en cache ou non, coût estimé), sans effet de bord. */
-  quoteOriginality(documentId: string): Promise<OriginalityQuoteView>;
-  /** Lance l'analyse ; `maxCostUsd` est le coût confirmé (409 `cost_changed` si le devis a augmenté). */
-  runOriginality(documentId: string, request: RunOriginalityRequest, signal?: AbortSignal): Promise<OriginalityRun>;
+  /** Devis de l'analyse (pages à lire, SERP en cache ou non, coût estimé), sans effet de bord. `withParaphrase` : devis incluant le jugement des reformulations par IA (`aiCostUsd`). */
+  quoteOriginality(documentId: string, opts?: { withParaphrase?: boolean }): Promise<OriginalityQuoteView>;
+  /** Lance l'analyse ; `maxCostUsd` est le coût confirmé (409 `cost_changed` si le devis a augmenté) ; `withParaphrase` cherche aussi les reformulations (IA). */
+  runOriginality(documentId: string, opts: RunOriginalityRequest, signal?: AbortSignal): Promise<OriginalityRun>;
+  /** Devis de la réécriture anti-reprise des passages `passageIndexes` du relevé `runId` (IA, payante), sans effet de bord ni dépense. */
+  quoteRewrite(documentId: string, input: RewriteQuoteRequest, signal?: AbortSignal): Promise<RewriteQuoteView>;
+  /** Propose une réécriture de chaque passage (jusqu'à 10) ; rien n'est appliqué ni stocké. `maxCostUsd` : coût confirmé (409 `cost_changed`) ; 409 `run_stale` si le texte a changé depuis le relevé. */
+  runRewrite(documentId: string, input: RewriteRequest, signal?: AbortSignal): Promise<RewriteResult>;
 }
 
 /** Données dont les notes en direct ont besoin. */

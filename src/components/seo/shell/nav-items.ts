@@ -39,6 +39,7 @@ export function navItems(siteId: string | null): NavItem[] {
     site("redaction", "Rédaction", "/redaction"),
     site("backlinks", "Backlinks", "/backlinks"),
     site("visibilite-ia", "Visibilité IA", "/visibilite-ia"),
+    site("originalite", "Originalité", "/originalite"),
     site("alertes", "Alertes", "/alertes"),
     site("actions", "Actions", "/actions"),
     site("rapports", "Rapports", "/rapports"),

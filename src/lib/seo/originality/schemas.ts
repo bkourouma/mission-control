@@ -5,10 +5,13 @@
  * Routes (sous `/api/seo/{siteId}/redaction/documents/{docId}/originalite`) :
  * - GET `` → `OriginalityOverview` (dernier relevé, `null` s'il n'y en a pas, et historique)
  * - GET `/devis` → `{ quote: OriginalityQuoteView }` (OriginalityQuote + `mode`, `message`, `block` facultatifs), sans effet de bord
- * - POST `` corps `{ maxCostUsd }` → 200 `{ run: OriginalityRun }` ; 409 `cost_changed` avec `{ error, code, quote }`
+ * - POST `` corps `{ maxCostUsd, withParaphrase? }` → 200 `{ run: OriginalityRun }` ; 409 `cost_changed` avec `{ error, code, quote }`
+ *
+ * Phase 3 : `GET /devis?paraphrase=1` (devis incluant l'IA), `POST /reecriture/devis` (corps `{ runId, passageIndexes }` → `RewriteQuoteView`) et
+ * `POST /reecriture` (corps `{ runId, passageIndexes, maxCostUsd }` → `RewriteResult`), toutes sous la même base.
  */
 import { z } from "zod";
-import type { OriginalityLevel, OriginalityQuote, OriginalityReport, OriginalityRun } from "./types";
+import type { OriginalityLevel, OriginalityQuote, OriginalityReport, OriginalityRun, RewriteProposal, RewriteQuoteView, RewriteResult } from "./types";
 
 const level = z.enum(["good", "watch", "low"]);
 const nonNegInt = z.number().int().min(0);
@@ -38,6 +41,24 @@ export const repeatedPassageSchema = z.object({
   occurrences: nonNegInt,
 });
 
+/** Reformulation probable (phase 3) : mêmes offsets que `copiedPassageSchema`, plus la confiance du juge (0-100). */
+export const paraphrasedPassageSchema = z.object({
+  start: nonNegInt,
+  end: nonNegInt,
+  wordCount: nonNegInt,
+  sourceId: z.string(),
+  excerpt: z.string(),
+  confidence: z.number().int().min(0).max(100),
+});
+
+/** État de la recherche de reformulations (phase 3). */
+export const paraphraseAnalysisSchema = z.object({
+  checked: z.boolean(),
+  pairsJudged: nonNegInt,
+  costUsd: z.number().min(0),
+  message: z.string().nullable(),
+});
+
 export const originalityReportSchema = z.object({
   score: z.number().int().min(0).max(100),
   level,
@@ -48,6 +69,9 @@ export const originalityReportSchema = z.object({
   passages: z.array(copiedPassageSchema),
   repeats: z.array(repeatedPassageSchema),
   failures: z.array(z.object({ url: z.string(), reason: z.string() })),
+  /** Phase 3, facultatifs : les relevés enregistrés avant la phase 3 restent valides. */
+  paraphrases: z.array(paraphrasedPassageSchema).optional(),
+  paraphraseAnalysis: paraphraseAnalysisSchema.optional(),
 });
 
 export const originalityRunSchema = z.object({
@@ -79,6 +103,8 @@ export const originalityQuoteSchema = z.object({
   message: z.string().nullable().optional(),
   /** Pourquoi l'analyse ne peut pas partir (null / absent : elle peut partir). */
   block: originalityBlockSchema.nullable().optional(),
+  /** Phase 3 : part IA (jugement des reformulations) incluse dans `estimatedCostUsd` ; absent sans l'option. */
+  aiCostUsd: z.number().min(0).optional(),
 });
 
 /** Une ligne de l'historique : assez pour afficher « 78 · 24 oct. », sans le détail du relevé. */
@@ -96,9 +122,15 @@ export const originalityOverviewSchema = z.object({
   history: z.array(originalityHistoryItemSchema),
 });
 
-/** Corps du lancement : le plafond de coût accepté par l'utilisateur (le devis affiché). */
+const maxCostUsdSchema = z
+  .number({ error: "Le plafond de coût doit être un nombre." })
+  .min(0, "Le plafond de coût ne peut pas être négatif.")
+  .max(10, "Le plafond de coût est trop élevé.");
+
+/** Corps du lancement : le plafond de coût accepté par l'utilisateur (le devis affiché) et, depuis la phase 3, l'option « reformulations » (par IA). */
 export const runOriginalityRequestSchema = z.object({
-  maxCostUsd: z.number({ error: "Le plafond de coût doit être un nombre." }).min(0, "Le plafond de coût ne peut pas être négatif.").max(10, "Le plafond de coût est trop élevé."),
+  maxCostUsd: maxCostUsdSchema,
+  withParaphrase: z.boolean({ error: "L'option des reformulations doit être vraie ou fausse." }).optional(),
 });
 
 /** Devis tel que l'écran le reçoit : le contrat `OriginalityQuote` plus le mode, son explication et l'obstacle éventuel. */
@@ -119,6 +151,46 @@ export interface OriginalityOverview {
 
 export interface RunOriginalityRequest {
   maxCostUsd: number;
+  /** Phase 3 : chercher aussi les reformulations (jugement par IA, payant). Absent = faux. */
+  withParaphrase?: boolean;
 }
 
-export type { OriginalityQuote, OriginalityReport, OriginalityRun };
+// --- Réécriture anti-reprise (phase 3, lot 1 les remplit) -----------------------------------------------------------
+
+/**
+ * Passages à réécrire : le relevé (`runId`) et les index dans `report.passages`. Le schéma ne contrôle que la FORME : les index
+ * invalides, les doublons et le plafond `REWRITE_MAX_PASSAGES` sont refusés par le service (400), APRÈS le 409 `run_stale`.
+ */
+export const rewriteQuoteRequestSchema = z.object({
+  runId: z.string({ error: "Le relevé d'originalité est obligatoire." }).min(1, "Le relevé d'originalité est obligatoire."),
+  passageIndexes: z.array(z.number({ error: "Les passages doivent être désignés par leur numéro." }).int("Les passages doivent être désignés par leur numéro.").min(0, "Numéro de passage invalide."), {
+    error: "La liste des passages est obligatoire.",
+  }),
+});
+
+export const rewriteRequestSchema = rewriteQuoteRequestSchema.extend({ maxCostUsd: maxCostUsdSchema });
+
+export const rewriteProposalSchema = z.object({
+  passageIndex: nonNegInt,
+  start: nonNegInt,
+  end: nonNegInt,
+  original: z.string(),
+  rewritten: z.string(),
+  stillCopied: z.boolean(),
+  note: z.string().nullable(),
+});
+
+export const rewriteQuoteViewSchema = z.object({ passages: nonNegInt, estimatedCostUsd: z.number().min(0) });
+
+export const rewriteResultSchema = z.object({ proposals: z.array(rewriteProposalSchema), costUsd: z.number().min(0) });
+
+export interface RewriteQuoteRequest {
+  runId: string;
+  passageIndexes: number[];
+}
+
+export interface RewriteRequest extends RewriteQuoteRequest {
+  maxCostUsd: number;
+}
+
+export type { OriginalityQuote, OriginalityReport, OriginalityRun, RewriteProposal, RewriteQuoteView, RewriteResult };

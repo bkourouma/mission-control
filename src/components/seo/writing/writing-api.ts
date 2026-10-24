@@ -13,7 +13,9 @@
  * - POST                 `/optimiser`                           `{ document, suggestions, … }` (201)
  * - GET (fichier)        `/documents/{id}/export?format=docx|html`
  * - GET / POST           `/documents/{id}/originalite`          `{ latest, history }` ; `{ run }`
- * - GET                  `/documents/{id}/originalite/devis`    `{ quote }`
+ * - GET                  `/documents/{id}/originalite/devis`    `{ quote }` (`?paraphrase=1` : devis incluant l'IA)
+ * - POST                 `/documents/{id}/originalite/reecriture/devis`  `RewriteQuoteView`
+ * - POST                 `/documents/{id}/originalite/reecriture`        `RewriteResult`
  *
  * Les erreurs sont des `ApiError` (le corps `{ error }` du serveur donne le message ; 402 et 503 sont conservés tels
  * quels). Un serveur injoignable donne une `ApiError` de statut 0 avec un message français ; une session expirée (401)
@@ -25,10 +27,12 @@ import {
   originalityOverviewSchema,
   originalityQuoteSchema,
   originalityRunSchema,
+  rewriteQuoteViewSchema,
+  rewriteResultSchema,
   type OriginalityOverview,
   type OriginalityQuoteView,
 } from "@/lib/seo/originality/schemas";
-import type { OriginalityRun } from "@/lib/seo/originality/types";
+import type { OriginalityRun, RewriteQuoteView, RewriteResult } from "@/lib/seo/originality/types";
 import {
   EMPTY_WRITING_PROFILE,
   contentBriefSchema,
@@ -120,6 +124,20 @@ export function parseOriginalityQuote(raw: unknown): OriginalityQuoteView {
 /** Relevé d'originalité lancé : `{ run }` (ou la forme nue). */
 export function parseOriginalityRun(raw: unknown): OriginalityRun {
   const parsed = originalityRunSchema.safeParse(unwrap(raw, "run", "releve"));
+  if (!parsed.success) throw new ApiError(502, UNEXPECTED);
+  return parsed.data;
+}
+
+/** Devis de réécriture : `RewriteQuoteView` nu (ou sous `{ quote }`). */
+export function parseRewriteQuote(raw: unknown): RewriteQuoteView {
+  const parsed = rewriteQuoteViewSchema.safeParse(unwrap(raw, "quote", "devis"));
+  if (!parsed.success) throw new ApiError(502, UNEXPECTED);
+  return parsed.data;
+}
+
+/** Propositions de réécriture : `RewriteResult` nu (ou sous `{ result }`). */
+export function parseRewriteResult(raw: unknown): RewriteResult {
+  const parsed = rewriteResultSchema.safeParse(unwrap(raw, "result", "resultat"));
   if (!parsed.success) throw new ApiError(502, UNEXPECTED);
   return parsed.data;
 }
@@ -303,11 +321,18 @@ export function createRemoteWritingApi(siteId: string): WritingApi {
     async getOriginality(documentId) {
       return parseOriginalityOverview(await call<unknown>(`${documentUrl(documentId)}/originalite`));
     },
-    async quoteOriginality(documentId) {
-      return parseOriginalityQuote(await call<unknown>(`${documentUrl(documentId)}/originalite/devis`));
+    async quoteOriginality(documentId, opts) {
+      const query = opts?.withParaphrase ? "?paraphrase=1" : "";
+      return parseOriginalityQuote(await call<unknown>(`${documentUrl(documentId)}/originalite/devis${query}`));
     },
     async runOriginality(documentId, request, signal) {
       return parseOriginalityRun(await call<unknown>(`${documentUrl(documentId)}/originalite`, { method: "POST", body: request, signal }));
+    },
+    async quoteRewrite(documentId, input, signal) {
+      return parseRewriteQuote(await call<unknown>(`${documentUrl(documentId)}/originalite/reecriture/devis`, { method: "POST", body: input, signal }));
+    },
+    async runRewrite(documentId, input, signal) {
+      return parseRewriteResult(await call<unknown>(`${documentUrl(documentId)}/originalite/reecriture`, { method: "POST", body: input, signal }));
     },
   };
 }

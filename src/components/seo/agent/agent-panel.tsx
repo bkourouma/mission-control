@@ -19,6 +19,7 @@ import { auditsKey, useInvalidateSeo } from "@/lib/seo-hooks";
 import type { RunDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ANALYSIS_RANGE_ITEMS, DEFAULT_ANALYSIS_RANGE, agentMode, auditDate, auditErrorLabel, buildAuditRequestBody, daysLabel, historyView, lastSuccessfulAudit, loadErrorMessage, runningAudit } from "./logic";
+import { SeoAutopilotPanel } from "@/components/sites/seo-autopilot-panel";
 import { SiteRepoSelect } from "./seo-delegate";
 
 function Card({ title, id, children }: { title: string; id: string; children: ReactNode }) {
@@ -205,6 +206,10 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
           </Label>
           <SiteRepoSelect siteId={umamiId} id="site-repo-main" />
         </div>
+      </Card>
+
+      <Card id="agent-autopilot" title="Pilote automatique">
+        <SeoAutopilotPanel siteId={umamiId} />
       </Card>
     </div>
   );

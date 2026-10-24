@@ -217,6 +217,24 @@ export interface SiteRepoDto {
   options: { id: string; fullName: string; projectName: string; siteId: string | null }[];
 }
 
+/** Pilote automatique SEO d'un site : réglages et état. */
+export interface AutopilotDto {
+  enabled: boolean;
+  intervalDays: number;
+  maxPerAnalysis: number;
+  maxOpenPrs: number;
+  monthlyBudgetUsd: number;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  /** L’analyse est due : elle démarre au prochain passage du worker (moins d’un quart d’heure). */
+  due: boolean;
+  /** Dernière décision du pilote, en une phrase. */
+  lastNote: string | null;
+  spentThisMonthUsd: number;
+  /** Dépôt qui reçoit les pull requests (null : le site n'en a pas, le pilote ne peut pas être activé). */
+  repo: string | null;
+}
+
 // ── Sessions Claude (PC et cloud) ──
 
 export type SessionSourceDto = "LOCAL" | "CLOUD";

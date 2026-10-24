@@ -13,6 +13,10 @@ import { interruptRunningAudit, runAuditQueue, scheduleAudits } from "@/lib/seo/
 import { seoPageProbeTick as probeSeoPages } from "@/lib/seo/alerts/probe-tick";
 import { seoAlertsTick as evaluateSeoAlerts } from "@/lib/seo/alerts/tick";
 import { seoReportsTick as produceSeoReports } from "@/lib/seo/reports/tick";
+import { sharedGscClient } from "@/lib/gsc";
+import { searchRangeOf } from "@/lib/search";
+import { createAudit } from "@/lib/seo-audits";
+import { autopilotTick as autopilotRun } from "@/lib/seo-autopilot";
 import { runGa4Imports } from "@/lib/seo/ga4-import";
 import { runGscImports } from "@/lib/seo/gsc-import";
 import { refreshKeywordMetrics } from "@/lib/seo/keyword-metrics";
@@ -20,6 +24,7 @@ import { runPendingPurges } from "@/lib/seo/purge";
 import { collectRanks } from "@/lib/seo/rank-collect";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
 import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
+import { listSites, sharedClient } from "@/lib/umami";
 import { channelLabel, listDueChannels, pruneVideoSnapshots, syncChannel } from "@/lib/youtube/sync";
 
 /**
@@ -411,6 +416,30 @@ async function seoReportsTick() {
   }
 }
 
+// ── 2 octies. Pilote automatique SEO (analyses planifiées → pull requests à relire) ──
+
+let autopilotBusy = false;
+/** Confie les recommandations des analyses terminées, puis lance les analyses dues des sites activés. Jamais de fusion. */
+async function autopilotTick() {
+  if (autopilotBusy) return;
+  autopilotBusy = true;
+  try {
+    const umami = sharedClient();
+    const r = await autopilotRun({
+      sites: async () => (umami ? await listSites(umami) : null),
+      launchAudit: (site) => createAudit(sharedGscClient(), site, searchRangeOf("30d"), fetch, Date.now()),
+      runUrl: (id) => `${getEnv().APP_URL.replace(/\/+$/, "")}/runs/${id}`,
+    });
+    for (const d of r.launched) log(`🤖 Pilote SEO : analyse lancée pour ${d}`);
+    if (r.delegated) log(`🤖 Pilote SEO : ${r.delegated} recommandation(s) confiée(s) à Claude`);
+    for (const n of r.notes) log(`🤖 Pilote SEO — ${n}`);
+  } catch (err) {
+    log(`✗ pilote SEO : ${(err as Error).message}`);
+  } finally {
+    autopilotBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -429,6 +458,7 @@ async function main() {
   void seoAlertsTick();
   void seoPageProbeTick();
   void seoReportsTick();
+  void autopilotTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -446,6 +476,7 @@ async function main() {
     setInterval(() => void seoAlertsTick(), 5 * 60_000), // alertes SEO : évaluation des règles, toutes les 5 minutes
     setInterval(() => void seoPageProbeTick(), 30 * 60_000), // sonde des pages SEO : accueil et pages cibles, toutes les 30 minutes
     setInterval(() => void seoReportsTick(), 5 * 60_000), // rapports SEO : production et envoi des rapports échus, toutes les 5 minutes
+    setInterval(() => void autopilotTick(), 15 * 60_000), // pilote SEO : analyses planifiées et recommandations confiées à Claude, toutes les 15 minutes
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

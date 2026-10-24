@@ -41,11 +41,11 @@ enum EmailWorkflow {
 }
 
 model Account {
-  id    String          @id @default(cuid())
-  label String // « Gmail Pro », « IMAP Entreprise 1 »…
-  email String
+  id       String          @id @default(cuid())
+  label    String // « Gmail Pro », « IMAP Entreprise 1 »…
+  email    String
   provider AccountProvider
-  color String @default("#6366f1")
+  color    String          @default("#6366f1")
 
   // ── Identité d'envoi (réponses) ──
   senderName String? // nom affiché dans « De : » (sinon l'adresse seule)
@@ -55,7 +55,7 @@ model Account {
   status  AccountStatus @default(ACTIVE)
 
   // Paramètres NON secrets (hôtes, ports…). Ex. IMAP : { imap: {host, port, secure}, smtp?: {...}, username }
-  settings Json
+  settings       Json
   // Secrets chiffrés en AES-256-GCM (mot de passe IMAP ou refresh token OAuth). Voir src/lib/crypto.ts.
   credentialsEnc String
 
@@ -68,10 +68,10 @@ model Account {
   syncLeaseUntil DateTime? // verrou souple : évite deux syncs simultanées du même compte
   unreadCount    Int       @default(0) // compteur autoritatif renvoyé par le serveur distant
 
-  emails    Email[]
+  emails     Email[]
   seoReports SeoReport[] // rapports SEO envoyés depuis ce compte
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
 
   @@unique([provider, email])
 }
@@ -86,18 +86,18 @@ model Email {
   threadId  String?
   messageId String? // en-tête RFC 5322 Message-ID
 
-  fromName    String?
-  fromAddress String
-  toAddresses Json? // string[]
-  subject     String
-  snippet     String @default("") // aperçu brut court
-  summary     String @default("") // résumé une ligne (analyse)
-  bodyText    String? // corps texte, tronqué
-  hasAttachments Boolean @default(false)
-  attachments Json? // [{ id, filename, mimeType, size }] — le contenu n'est jamais stocké, téléchargé à la demande
-  labels      Json? // string[] (labels Gmail / flags IMAP utiles)
-  bodyHtml    String? // HTML NETTOYÉ (sanitize-html) : affiché dans une iframe isolée, images distantes bloquées
-  tasks       Milestone[]
+  fromName       String?
+  fromAddress    String
+  toAddresses    Json? // string[]
+  subject        String
+  snippet        String      @default("") // aperçu brut court
+  summary        String      @default("") // résumé une ligne (analyse)
+  bodyText       String? // corps texte, tronqué
+  hasAttachments Boolean     @default(false)
+  attachments    Json? // [{ id, filename, mimeType, size }] — le contenu n'est jamais stocké, téléchargé à la demande
+  labels         Json? // string[] (labels Gmail / flags IMAP utiles)
+  bodyHtml       String? // HTML NETTOYÉ (sanitize-html) : affiché dans une iframe isolée, images distantes bloquées
+  tasks          Milestone[]
 
   receivedAt DateTime
   isRead     Boolean  @default(false)
@@ -160,14 +160,14 @@ enum SystemHealth {
 
 // Battement de cœur envoyé par le VPS / OpenClaw. Sans battement récent, le dashboard affiche « Hors ligne ».
 model SystemHeartbeat {
-  id         String       @id @default(cuid())
-  source     String       @default("openclaw")
-  status     SystemHealth @default(ONLINE)
-  cpuPercent Float?
-  memPercent Float?
+  id          String       @id @default(cuid())
+  source      String       @default("openclaw")
+  status      SystemHealth @default(ONLINE)
+  cpuPercent  Float?
+  memPercent  Float?
   diskPercent Float?
-  message    String?
-  receivedAt DateTime     @default(now())
+  message     String?
+  receivedAt  DateTime     @default(now())
 
   @@index([source, receivedAt])
 }
@@ -202,18 +202,18 @@ enum ProjectStatus {
 }
 
 model Project {
-  id          String        @id @default(cuid())
+  id          String          @id @default(cuid())
   name        String
   description String?
-  status      ProjectStatus @default(ACTIVE)
-  progress    Int           @default(0) // 0-100
-  color       String        @default("#22c55e")
+  status      ProjectStatus   @default(ACTIVE)
+  progress    Int             @default(0) // 0-100
+  color       String          @default("#22c55e")
   milestones  Milestone[]
   repos       ProjectRepo[]
   runs        ClaudeRun[]
   sessions    ClaudeSession[]
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
 }
 
 enum CiStatus {
@@ -297,35 +297,39 @@ enum RunKind {
 
 // Le dashboard dépose la demande ; le relais du VPS (OpenClaw) la prend, lance Claude Code, puis renvoie chaque événement.
 model ClaudeRun {
-  id        String      @id @default(cuid())
-  kind      RunKind     @default(ISSUE)
-  projectId String? // toujours renseigné pour ISSUE ; vide pour une analyse SEO
-  project   Project?    @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  repo      String? // « proprietaire/depot » (ISSUE) ; vide pour une analyse SEO
+  id              String           @id @default(cuid())
+  kind            RunKind          @default(ISSUE)
+  projectId       String? // toujours renseigné pour ISSUE ; vide pour une analyse SEO
+  project         Project?         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  repo            String? // « proprietaire/depot » (ISSUE) ; vide pour une analyse SEO
   // ── SEO_AUDIT ──
-  siteId     String? // identifiant du site dans Umami
-  siteDomain String?
-  dossier    String? // JSON préparé par le dashboard (Search Console, pages lues, robots/sitemap) et remis à Claude
-  report     String? // JSON du rapport rendu par Claude (validé par seoReportSchema)
-  title     String // titre de l'issue (créée par le relais si issueNumber est vide)
-  body      String? // description / consigne
-  issueNumber Int?
-  issueUrl    String?
-  status      RunStatus @default(QUEUED)
-  stopRequested Boolean @default(false) // le relais l'apprend à chaque envoi d'événements et tue Claude
-  branch      String?
-  prUrl       String?
-  summary     String? // dernier message de Claude (résultat final)
-  error       String?
-  costUsd     Float?
-  turns       Int?
-  model       String?
-  eventCount  Int       @default(0) // = numéro du dernier événement (seq)
-  events      ClaudeRunEvent[]
-  startedAt   DateTime?
-  finishedAt  DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  siteId          String? // identifiant du site dans Umami
+  siteDomain      String?
+  dossier         String? // JSON préparé par le dashboard (Search Console, pages lues, robots/sitemap) et remis à Claude
+  report          String? // JSON du rapport rendu par Claude (validé par seoReportSchema)
+  // ── Pilote automatique SEO ──
+  auto            Boolean          @default(false) // lancé par le pilote automatique (et non par un clic)
+  autoDelegatedAt DateTime? // SEO_AUDIT automatique : date à laquelle ses recommandations ont été confiées (une seule fois)
+  auditId         String? // ISSUE confiée automatiquement : l’analyse dont elle vient
+  title           String // titre de l'issue (créée par le relais si issueNumber est vide)
+  body            String? // description / consigne
+  issueNumber     Int?
+  issueUrl        String?
+  status          RunStatus        @default(QUEUED)
+  stopRequested   Boolean          @default(false) // le relais l'apprend à chaque envoi d'événements et tue Claude
+  branch          String?
+  prUrl           String?
+  summary         String? // dernier message de Claude (résultat final)
+  error           String?
+  costUsd         Float?
+  turns           Int?
+  model           String?
+  eventCount      Int              @default(0) // = numéro du dernier événement (seq)
+  events          ClaudeRunEvent[]
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
   @@index([projectId, createdAt])
   @@index([siteId, createdAt])
@@ -421,29 +425,29 @@ model ClaudeSessionEvent {
 
 // Réglages uniques (une seule ligne, id = "default"). Les secrets de la passerelle restent dans .env.
 model AlertSettings {
-  id             String    @id @default("default")
-  enabled        Boolean   @default(false)
-  recipient      String? // numéro international (ex. +224620000000) ; sinon WHATSAPP_TO
+  id               String        @id @default("default")
+  enabled          Boolean       @default(false)
+  recipient        String? // numéro international (ex. +224620000000) ; sinon WHATSAPP_TO
   // À l'activation on repart de zéro : seules les situations NOUVELLES déclenchent une alerte.
-  enabledSince   DateTime?
-  alertEmail     Boolean   @default(true)
+  enabledSince     DateTime?
+  alertEmail       Boolean       @default(true)
   emailMinPriority EmailPriority @default(URGENT)
-  alertBlocked   Boolean   @default(true) // carte Kanban passée en « Bloqué »
-  alertOverdue   Boolean   @default(true) // carte Kanban devenue en retard
-  alertTaskError Boolean   @default(true) // tâche OpenClaw en échec
-  alertVpsOffline Boolean  @default(true)
-  alertCiFailed  Boolean   @default(true) // CI en échec sur un dépôt d'un projet actif
-  alertStale     Boolean   @default(true) // projet actif sans commit depuis STALE_AFTER_DAYS jours
-  alertDueSoon   Boolean   @default(true) // veille de l'échéance d'une carte non terminée
-  morningDigest  Boolean   @default(true) // résumé du matin (un par jour)
-  alertYoutube   Boolean   @default(true) // vidéo qui décolle / qui cale (1 h, 6 h, 24 h, 48 h), vidéo d'un concurrent qui explose
-  youtubeWeekly  Boolean   @default(true) // point YouTube du lundi (à l'heure du résumé du matin)
-  digestTime     String    @default("08:00") // HH:MM, heure du serveur
-  quietEnabled   Boolean   @default(true)
-  quietStart     String    @default("22:00") // HH:MM, heure du serveur
-  quietEnd       String    @default("07:00")
-  updatedAt      DateTime  @updatedAt
-  alertSeo       Boolean   @default(true) // alertes SEO (positions, trafic, audit, pages en erreur, tâches du plan d'actions, rapports)
+  alertBlocked     Boolean       @default(true) // carte Kanban passée en « Bloqué »
+  alertOverdue     Boolean       @default(true) // carte Kanban devenue en retard
+  alertTaskError   Boolean       @default(true) // tâche OpenClaw en échec
+  alertVpsOffline  Boolean       @default(true)
+  alertCiFailed    Boolean       @default(true) // CI en échec sur un dépôt d'un projet actif
+  alertStale       Boolean       @default(true) // projet actif sans commit depuis STALE_AFTER_DAYS jours
+  alertDueSoon     Boolean       @default(true) // veille de l'échéance d'une carte non terminée
+  morningDigest    Boolean       @default(true) // résumé du matin (un par jour)
+  alertYoutube     Boolean       @default(true) // vidéo qui décolle / qui cale (1 h, 6 h, 24 h, 48 h), vidéo d'un concurrent qui explose
+  youtubeWeekly    Boolean       @default(true) // point YouTube du lundi (à l'heure du résumé du matin)
+  digestTime       String        @default("08:00") // HH:MM, heure du serveur
+  quietEnabled     Boolean       @default(true)
+  quietStart       String        @default("22:00") // HH:MM, heure du serveur
+  quietEnd         String        @default("07:00")
+  updatedAt        DateTime      @updatedAt
+  alertSeo         Boolean       @default(true) // alertes SEO (positions, trafic, audit, pages en erreur, tâches du plan d'actions, rapports)
 }
 
 // Journal des alertes : évite les doublons (dedupKey unique) et permet les réessais.
@@ -488,7 +492,7 @@ enum YoutubeChannelStatus {
 }
 
 model YoutubeChannel {
-  id                String               @id @default(cuid())
+  id                String             @id @default(cuid())
   kind              YoutubeChannelKind
   channelId         String // « UC… »
   title             String
@@ -497,32 +501,32 @@ model YoutubeChannel {
   country           String?
   publishedAt       DateTime?
   uploadsPlaylistId String?
-  subscriberCount   Int                  @default(0)
-  viewCount         BigInt               @default(0)
-  videoCount        Int                  @default(0)
+  subscriberCount   Int                @default(0)
+  viewCount         BigInt             @default(0)
+  videoCount        Int                @default(0)
   // OWNED : refresh token chiffré (AES-256-GCM, voir src/lib/crypto.ts) et droits accordés (séparés par des espaces)
   credentialsEnc    String?
   scopes            String?
   reportingJobId    String? // tâche « channel_reach_basic_a1 » de la Reporting API (impressions + taux de clic)
   // COMPETITOR : la chaîne à laquelle on la compare (facultatif)
   competitorOfId    String?
-  isDemo            Boolean              @default(false)
+  isDemo            Boolean            @default(false)
 
-  status         YoutubeChannelStatus @default(ACTIVE)
-  lastError      String?
-  failCount      Int                  @default(0)
-  lastSyncAt     DateTime? // chiffres publics + nouvelles vidéos
+  status          YoutubeChannelStatus @default(ACTIVE)
+  lastError       String?
+  failCount       Int                  @default(0)
+  lastSyncAt      DateTime? // chiffres publics + nouvelles vidéos
   lastAnalyticsAt DateTime? // statistiques détaillées (OWNED)
-  lastReachAt    DateTime? // rapports d'impressions (OWNED)
-  syncLeaseUntil DateTime?
+  lastReachAt     DateTime? // rapports d'impressions (OWNED)
+  syncLeaseUntil  DateTime?
 
   videos    YoutubeVideo[]
   days      YoutubeChannelDay[]
   snapshots YoutubeChannelSnapshot[]
   reach     YoutubeReachDay[]
   ideas     YoutubeIdea[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime                 @default(now())
+  updatedAt DateTime                 @updatedAt
 
   @@unique([kind, channelId])
 }
@@ -589,8 +593,8 @@ model YoutubeVideo {
   localizationsJson String? // { "en": { "title": "…", "description": "…" }, … } tel que lu sur YouTube
 
   snapshots YoutubeVideoSnapshot[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
 
   @@index([channelRef, publishedAt])
 }
@@ -651,29 +655,29 @@ enum SeoKeywordStatus {
 }
 
 model SeoKeyword {
-  id         String           @id @default(cuid())
-  siteId     String // UUID Umami, ou Site.id pour un mot-clé créé sans Umami
-  siteDomain String // domaine du site (pour reconnaître ses résultats dans Google), remis à jour à chaque affichage
-  query      String // en minuscules, espaces normalisés
-  status     SeoKeywordStatus @default(PROPOSED)
-  reason     String? // pourquoi Claude le propose (ou note libre)
-  page       String? // page du site qui doit le porter ; vide = page à créer
-  auditId    String? // analyse qui l'a proposé
-  checks     SerpCheck[]
-  seoSiteId  String? // rattachement au Site (null = mot-clé hérité sans Site correspondant, lisible par l'ancien code)
-  seoSite    Site?            @relation(fields: [seoSiteId], references: [id], onDelete: SetNull)
-  tags         String         @default("[]") // JSON : tableau d'étiquettes en minuscules
+  id            String           @id @default(cuid())
+  siteId        String // UUID Umami, ou Site.id pour un mot-clé créé sans Umami
+  siteDomain    String // domaine du site (pour reconnaître ses résultats dans Google), remis à jour à chaque affichage
+  query         String // en minuscules, espaces normalisés
+  status        SeoKeywordStatus @default(PROPOSED)
+  reason        String? // pourquoi Claude le propose (ou note libre)
+  page          String? // page du site qui doit le porter ; vide = page à créer
+  auditId       String? // analyse qui l'a proposé
+  checks        SerpCheck[]
+  seoSiteId     String? // rattachement au Site (null = mot-clé hérité sans Site correspondant, lisible par l'ancien code)
+  seoSite       Site?            @relation(fields: [seoSiteId], references: [id], onDelete: SetNull)
+  tags          String           @default("[]") // JSON : tableau d'étiquettes en minuscules
   locationCode  Int? // lieu propre au mot-clé (code DataForSEO) ; null = lieu du site
   locationLabel String? // libellé du lieu, pour l'affichage
   languageCode  String? // langue propre au mot-clé ; null = langue du site
-  source     String           @default("manual") // manual | csv | gsc | agent | serper
-  rankChecks SeoRankCheck[]
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
+  source        String           @default("manual") // manual | csv | gsc | agent | serper
+  rankChecks    SeoRankCheck[]
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
 
   @@unique([siteId, query])
-  @@index([siteId, status])
   @@unique([seoSiteId, query])
+  @@index([siteId, status])
   @@index([seoSiteId, status])
 }
 
@@ -695,24 +699,24 @@ model SerpCheck {
 // Un seul relevé par (mot-clé, appareil, lieu, semaine) : refaire un relevé la même semaine remplace le précédent.
 // `results` (gros JSON) est la DERNIÈRE colonne : les lectures qui ne la demandent pas ne la chargent pas.
 model SeoRankCheck {
-  id           Int        @id @default(autoincrement())
-  siteId       String? // null = relevé orphelin (le Site a été supprimé) ; repointé par adoptOrphans si le site est recréé
-  site         Site?      @relation(fields: [siteId], references: [id], onDelete: SetNull)
-  keywordId    String
-  keyword      SeoKeyword @relation(fields: [keywordId], references: [id], onDelete: Cascade)
-  device       String // « desktop » | « mobile »
-  locationCode Int // code lieu DataForSEO (0 = inconnu, pour l'historique Serper repris)
-  languageCode String // « fr »
-  weekStart    String // lundi de la semaine, AAAA-MM-JJ
-  checkedAt    DateTime   @default(now())
-  position     Int? // position naturelle du site (1-100) ; null = non classé dans le top 100
-  url          String? // page du site classée
-  features     String     @default("[]") // JSON : éléments présents sur la page de résultats
-  ownFeatures  String     @default("[]") // JSON : éléments occupés par le site
-  featureHolders String   @default("{}") // JSON : { <élément>: [domaines occupants] } (minuscules, sans www.) ; "{}" = relevé d'avant l'enregistrement des occupants
-  source       String     @default("dataforseo") // « dataforseo » | « serper » (historique repris)
-  taskId       String? // identifiant de tâche DataForSEO
-  results      String     @default("[]") // JSON compact : [[rang, domaine, url?], …] (voir RankResult)
+  id             Int        @id @default(autoincrement())
+  siteId         String? // null = relevé orphelin (le Site a été supprimé) ; repointé par adoptOrphans si le site est recréé
+  site           Site?      @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  keywordId      String
+  keyword        SeoKeyword @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  device         String // « desktop » | « mobile »
+  locationCode   Int // code lieu DataForSEO (0 = inconnu, pour l'historique Serper repris)
+  languageCode   String // « fr »
+  weekStart      String // lundi de la semaine, AAAA-MM-JJ
+  checkedAt      DateTime   @default(now())
+  position       Int? // position naturelle du site (1-100) ; null = non classé dans le top 100
+  url            String? // page du site classée
+  features       String     @default("[]") // JSON : éléments présents sur la page de résultats
+  ownFeatures    String     @default("[]") // JSON : éléments occupés par le site
+  featureHolders String     @default("{}") // JSON : { <élément>: [domaines occupants] } (minuscules, sans www.) ; "{}" = relevé d'avant l'enregistrement des occupants
+  source         String     @default("dataforseo") // « dataforseo » | « serper » (historique repris)
+  taskId         String? // identifiant de tâche DataForSEO
+  results        String     @default("[]") // JSON compact : [[rang, domaine, url?], …] (voir RankResult)
 
   @@unique([keywordId, device, locationCode, weekStart])
   @@index([siteId, weekStart, device])
@@ -767,7 +771,6 @@ model SeoLabsCache {
   @@index([collectedAt])
 }
 
-
 // ─────────────────────────────────────────────────────────────
 // Module SEO — sites (projets), concurrents, Search Console et GA4 stockés, journal des collectes
 // Les dates « jour » sont des textes AAAA-MM-JJ (jour Search Console / GA4, sans fuseau) : elles se comparent
@@ -810,54 +813,54 @@ model SiteFolder {
 
 // Un projet SEO = un site.
 model Site {
-  id             String              @id @default(cuid())
-  name           String
-  domain         String // « exemple.com », sans protocole ni « www. »
-  scope          SiteScope           @default(DOMAIN)
-  scopeValue     String // la portée suivie : le domaine, le sous-domaine, le sous-dossier ou l'URL
-  country        String              @default("ci") // pays cible (code ISO en minuscules)
-  language       String              @default("fr")
-  city           String? // ville cible facultative
-  gscProperty    String? // propriété Search Console (« sc-domain:… » ou préfixe d'URL)
-  ga4PropertyId  String? // identifiant de propriété GA4 (numérique), facultatif
-  umamiWebsiteId String?             @unique // site Umami lié : fait le lien avec SeoKeyword.siteId, ClaudeRun.siteId, ProjectRepo.siteId
-  folderId       String?
-  folder         SiteFolder?         @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  archivedAt     DateTime? // archivé : historique gardé, plus aucune mise à jour
-  competitors    SiteCompetitor[] // 10 au plus (limite appliquée côté logique)
-  gscRows        GscRow[]
-  gscDays        GscDay[]
-  gscQueryDays   GscQueryDay[]
-  gscPageDays    GscPageDay[]
-  gscCountryDays GscCountryDay[]
-  ga4Pages       Ga4DailyPage[]
-  syncRuns       SeoSyncRun[]
-  keywords       SeoKeyword[]
-  rankChecks     SeoRankCheck[]
-  auditSettings  SiteAuditSettings?
-  audits         SiteAudit[]
-  checkOverrides SiteCheckOverride[]
-  customChecks   SiteCustomCheck[]
-  speedMeasures  PageSpeedMeasure[]
-  keywordLists      SeoKeywordList[]
-  contentStrategies SeoContentStrategy[]
-  writingProfile    SeoWritingProfile?
-  writingDocuments  SeoWritingDocument[]
-  aiSpends          SeoAiSpend[]
-  alerts            SeoAlert[]
-  alertRules        SeoAlertRule[]
-  alertSettings     SeoSiteAlertSettings?
-  pageProbes        SeoPageProbe[]
-  ideas             SeoIdea[]
-  tasks             SeoTask[]
-  reports           SeoReport[]
-  reportRuns        SeoReportRun[]
-  backlinkSnapshots SeoBacklinkSnapshot[]
-  aiPrompts         SeoAiPrompt[]
-  aiVisibilityRuns  SeoAiVisibilityRun[]
+  id                  String                  @id @default(cuid())
+  name                String
+  domain              String // « exemple.com », sans protocole ni « www. »
+  scope               SiteScope               @default(DOMAIN)
+  scopeValue          String // la portée suivie : le domaine, le sous-domaine, le sous-dossier ou l'URL
+  country             String                  @default("ci") // pays cible (code ISO en minuscules)
+  language            String                  @default("fr")
+  city                String? // ville cible facultative
+  gscProperty         String? // propriété Search Console (« sc-domain:… » ou préfixe d'URL)
+  ga4PropertyId       String? // identifiant de propriété GA4 (numérique), facultatif
+  umamiWebsiteId      String?                 @unique // site Umami lié : fait le lien avec SeoKeyword.siteId, ClaudeRun.siteId, ProjectRepo.siteId
+  folderId            String?
+  folder              SiteFolder?             @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  archivedAt          DateTime? // archivé : historique gardé, plus aucune mise à jour
+  competitors         SiteCompetitor[] // 10 au plus (limite appliquée côté logique)
+  gscRows             GscRow[]
+  gscDays             GscDay[]
+  gscQueryDays        GscQueryDay[]
+  gscPageDays         GscPageDay[]
+  gscCountryDays      GscCountryDay[]
+  ga4Pages            Ga4DailyPage[]
+  syncRuns            SeoSyncRun[]
+  keywords            SeoKeyword[]
+  rankChecks          SeoRankCheck[]
+  auditSettings       SiteAuditSettings?
+  audits              SiteAudit[]
+  checkOverrides      SiteCheckOverride[]
+  customChecks        SiteCustomCheck[]
+  speedMeasures       PageSpeedMeasure[]
+  keywordLists        SeoKeywordList[]
+  contentStrategies   SeoContentStrategy[]
+  writingProfile      SeoWritingProfile?
+  writingDocuments    SeoWritingDocument[]
+  aiSpends            SeoAiSpend[]
+  alerts              SeoAlert[]
+  alertRules          SeoAlertRule[]
+  alertSettings       SeoSiteAlertSettings?
+  pageProbes          SeoPageProbe[]
+  ideas               SeoIdea[]
+  tasks               SeoTask[]
+  reports             SeoReport[]
+  reportRuns          SeoReportRun[]
+  backlinkSnapshots   SeoBacklinkSnapshot[]
+  aiPrompts           SeoAiPrompt[]
+  aiVisibilityRuns    SeoAiVisibilityRun[]
   wordpressConnection SeoWordPressConnection?
-  createdAt      DateTime            @default(now())
-  updatedAt      DateTime            @updatedAt
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
 
   @@index([folderId])
   @@index([archivedAt])
@@ -1062,31 +1065,31 @@ model SiteAuditSettings {
 // Une exécution d'audit. Au-delà des 10 derniers audits d'un site, le détail (pages, liens, problèmes) est purgé :
 // il ne reste que le score et les compteurs (detailsPurgedAt renseigné).
 model SiteAudit {
-  id               String             @id @default(cuid())
-  siteId           String
-  site             Site               @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  status           AuditStatus        @default(QUEUED)
-  trigger          AuditTrigger
-  queuedAt         DateTime           @default(now())
-  startedAt        DateTime?
-  finishedAt       DateTime?
-  heartbeatAt      DateTime? // dernier signe de vie (même logique que SeoSyncRun, seuil de 30 min)
-  pagesDiscovered  Int                @default(0)
-  pagesCrawled     Int                @default(0)
-  errorCount       Int                @default(0)
-  warningCount     Int                @default(0)
-  noticeCount      Int                @default(0)
-  healthScore      Float? // 0-100 ; null tant qu'aucune page n'est explorée
-  settingsSnapshot String             @default("{}") // JSON : réglages utilisés pour cette exécution
-  siteFacts        String             @default("{}") // JSON d'AuditSiteFacts : robots.txt, sitemaps, HTTPS, certificat ; jamais d'identifiants
-  error            String? // message en français, sans secret
-  detailsPurgedAt  DateTime? // audit ancien réduit au score et aux compteurs
+  id                    String                 @id @default(cuid())
+  siteId                String
+  site                  Site                   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  status                AuditStatus            @default(QUEUED)
+  trigger               AuditTrigger
+  queuedAt              DateTime               @default(now())
+  startedAt             DateTime?
+  finishedAt            DateTime?
+  heartbeatAt           DateTime? // dernier signe de vie (même logique que SeoSyncRun, seuil de 30 min)
+  pagesDiscovered       Int                    @default(0)
+  pagesCrawled          Int                    @default(0)
+  errorCount            Int                    @default(0)
+  warningCount          Int                    @default(0)
+  noticeCount           Int                    @default(0)
+  healthScore           Float? // 0-100 ; null tant qu'aucune page n'est explorée
+  settingsSnapshot      String                 @default("{}") // JSON : réglages utilisés pour cette exécution
+  siteFacts             String                 @default("{}") // JSON d'AuditSiteFacts : robots.txt, sitemaps, HTTPS, certificat ; jamais d'identifiants
+  error                 String? // message en français, sans secret
+  detailsPurgedAt       DateTime? // audit ancien réduit au score et aux compteurs
   reevaluateRequestedAt DateTime? // demande de réévaluation des contrôles (posée par les routes, traitée par le worker puis remise à nul)
-  pages            AuditPage[]
-  links            AuditLink[]
-  issues           AuditIssue[]
-  structuredIssues AuditStructuredIssue[]
-  speedMeasures    PageSpeedMeasure[]
+  pages                 AuditPage[]
+  links                 AuditLink[]
+  issues                AuditIssue[]
+  structuredIssues      AuditStructuredIssue[]
+  speedMeasures         PageSpeedMeasure[]
 
   // Historique d'un site, du plus récent au plus ancien.
   @@index([siteId, startedAt])
@@ -1096,13 +1099,13 @@ model SiteAudit {
 
 // Une page explorée : une ligne par URL et par audit (10 000 pages × 10 audits conservés = 100 000 lignes).
 model AuditPage {
-  id                    Int          @id @default(autoincrement())
+  id                    Int                    @id @default(autoincrement())
   auditId               String
-  audit                 SiteAudit    @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  audit                 SiteAudit              @relation(fields: [auditId], references: [id], onDelete: Cascade)
   url                   String // normalisée
   finalUrl              String? // après redirections
   statusCode            Int?
-  redirectChain         String       @default("[]") // JSON
+  redirectChain         String                 @default("[]") // JSON
   depth                 Int? // clics depuis l'accueil
   responseMs            Int?
   htmlBytes             Int?
@@ -1115,33 +1118,33 @@ model AuditPage {
   metaDescription       String?
   metaDescriptionLength Int?
   h1                    String? // premier H1
-  h1Count               Int          @default(0)
+  h1Count               Int                    @default(0)
   canonical             String?
   robotsMeta            String?
   xRobotsTag            String?
-  indexable             Boolean      @default(true)
-  blockedByRobots       Boolean      @default(false)
-  hreflang              String       @default("[]") // JSON
+  indexable             Boolean                @default(true)
+  blockedByRobots       Boolean                @default(false)
+  hreflang              String                 @default("[]") // JSON
   lang                  String?
-  internalLinksOut      Int          @default(0)
-  externalLinksOut      Int          @default(0)
-  brokenLinksOut        Int          @default(0)
-  inlinks               Int          @default(0)
-  imagesCount           Int          @default(0)
-  imagesWithoutAlt      Int          @default(0)
-  schemaTypes           String       @default("[]") // JSON
-  mixedContentCount     Int          @default(0)
-  schemaInvalidCount    Int          @default(0) // blocs JSON-LD illisibles
+  internalLinksOut      Int                    @default(0)
+  externalLinksOut      Int                    @default(0)
+  brokenLinksOut        Int                    @default(0)
+  inlinks               Int                    @default(0)
+  imagesCount           Int                    @default(0)
+  imagesWithoutAlt      Int                    @default(0)
+  schemaTypes           String                 @default("[]") // JSON
+  mixedContentCount     Int                    @default(0)
+  schemaInvalidCount    Int                    @default(0) // blocs JSON-LD illisibles
   schemaItems           String? // JSON borné : éléments de données structurées trouvés (JSON-LD, microdata, RDFa), jamais le HTML ; null = audit antérieur à la phase 2
-  inSitemap             Boolean      @default(false)
+  inSitemap             Boolean                @default(false)
   linkRank              Float? // force interne
   wordCount             Int?
   contentHash           String? // détection des contenus en double
-  rendered              Boolean      @default(false) // page rendue avec JavaScript
+  rendered              Boolean                @default(false) // page rendue avec JavaScript
   fetchError            String?
-  crawledAt             DateTime     @default(now())
-  linksFrom             AuditLink[]  @relation("LienDepuis")
-  linksTo               AuditLink[]  @relation("LienVers")
+  crawledAt             DateTime               @default(now())
+  linksFrom             AuditLink[]            @relation("LienDepuis")
+  linksTo               AuditLink[]            @relation("LienVers")
   issues                AuditIssue[]
   structuredIssues      AuditStructuredIssue[]
 
@@ -1257,7 +1260,6 @@ model PageSpeedMeasure {
   // suppression d'un audit : SetNull de auditId (sans cet index, un balayage complet de la table par audit supprimé)
   @@index([auditId])
 }
-
 
 // ─────────────────────────────────────────────────────────────
 // Recherche de mots-clés (F13) et assistant de rédaction par IA (F14)
@@ -1630,6 +1632,25 @@ model SeoBranding {
   updatedAt    DateTime @updatedAt
 }
 
+// ─────────────────────────────────────────────────────────────
+// Pilote automatique SEO : analyses planifiées → issues → pull requests (jamais de fusion automatique)
+// ─────────────────────────────────────────────────────────────
+
+// Réglages d'un site (un par site Umami). Désactivé tant que l'utilisateur ne l'a pas activé, et seulement si le site est relié à un dépôt.
+model SeoAutopilot {
+  siteId           String    @id // identifiant du site dans Umami
+  siteDomain       String
+  enabled          Boolean   @default(false)
+  intervalDays     Int       @default(3) // délai minimal entre deux analyses automatiques
+  maxPerAnalysis   Int       @default(3) // issues/PR confiées par analyse (0 = analyse et rapport seulement)
+  maxOpenPrs       Int       @default(5) // plafond de pull requests ouvertes sur le dépôt : au-delà, rien de nouveau n'est confié
+  monthlyBudgetUsd Float     @default(15) // dépense maximale du mois (analyses + issues automatiques)
+  lastRunAt        DateTime? // dernière analyse automatique lancée
+  lastNote         String? // dernière décision, montrée dans le dashboard
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
 // ─── Phase 2 SEO : données structurées, backlinks, visibilité dans les IA, WordPress ───
 // Valeurs énumérées stockées en texte ; leurs listes vivent dans les fichiers de types de chaque lot.
 
@@ -1721,19 +1742,19 @@ model SeoAiPrompt {
 
 // Un relevé : toutes les invites actives posées à chaque modèle.
 model SeoAiVisibilityRun {
-  id          String                  @id @default(cuid())
-  siteId      String
-  site        Site                    @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  startedAt   DateTime                @default(now())
-  finishedAt  DateTime?
-  models      String                  @default("[]") // JSON : identifiants OpenRouter des modèles interrogés
-  promptCount Int                     @default(0)
-  promptsSnapshot String?             // JSON : invites figées au lancement (texte et identifiant), pour la reprise
-  estimatedCostUsd Float              @default(0) // devis affiché avant le lancement
-  costUsd     Float                   @default(0) // coût réel cumulé
-  state       String                  @default("RUNNING") // RUNNING | DONE | STOPPED | FAILED
-  error       String? // motif en français, sans secret
-  results     SeoAiVisibilityResult[]
+  id               String                  @id @default(cuid())
+  siteId           String
+  site             Site                    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  startedAt        DateTime                @default(now())
+  finishedAt       DateTime?
+  models           String                  @default("[]") // JSON : identifiants OpenRouter des modèles interrogés
+  promptCount      Int                     @default(0)
+  promptsSnapshot  String? // JSON : invites figées au lancement (texte et identifiant), pour la reprise
+  estimatedCostUsd Float                   @default(0) // devis affiché avant le lancement
+  costUsd          Float                   @default(0) // coût réel cumulé
+  state            String                  @default("RUNNING") // RUNNING | DONE | STOPPED | FAILED
+  error            String? // motif en français, sans secret
+  results          SeoAiVisibilityResult[]
 
   @@index([siteId, startedAt])
   @@index([state])

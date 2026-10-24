@@ -19,6 +19,19 @@ export type {
 } from "./client";
 export { findOwnRank, ownedFeatures, parseSerpTask, toRankResults } from "./serp-parse";
 export type { ParsedOrganic, ParsedSerp } from "./serp-parse";
+export * from "./backlinks-parse";
+export type {
+  AnchorItem,
+  BacklinkItem,
+  BacklinksBilled,
+  BacklinksClient,
+  BacklinksList,
+  BacklinksListParams,
+  BacklinksStatus,
+  BacklinksSummary,
+  HistoryPoint,
+  ReferringDomainItem,
+} from "./backlinks-types";
 export type {
   DomainRankOverview,
   IntersectionItem,

@@ -1,0 +1,155 @@
+"use client";
+
+/** Nouveaux et perdus entre les deux derniers relevés : compteurs cliquables, puis liste paginée. */
+import { AlertTriangle } from "lucide-react";
+import { useState } from "react";
+import { formatCount } from "@/components/seo/ui/format";
+import type { BacklinkRow, BacklinksDiffCounts, PagedResult, ReferringDomainRow } from "@/lib/seo/backlinks/types";
+import { PAGE_SIZE_DEFAULT } from "@/lib/seo/backlinks/types";
+import { cn } from "@/lib/utils";
+import { ExportButton } from "./export-button";
+import { EMPTY_CELL, ErrorBlock, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
+import {
+  DIFF_APPROXIMATE_WARNING,
+  DIFF_NEEDS_TWO_MESSAGE,
+  DIFF_TABS,
+  anchorText,
+  countryName,
+  diffCount,
+  diffUrl,
+  formatAuthority,
+  formatIsoDay,
+  truncateUrl,
+} from "./table-logic";
+import { useFetched } from "./use-fetched";
+
+export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDiffCounts | null }) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const tab = DIFF_TABS[activeIndex];
+  const activeCount = diff ? diffCount(diff, tab) : 0;
+  const [page, setPage] = usePageForKey(`${tab.genre}|${tab.direction}|${diff?.previousDate ?? ""}`);
+
+  const url = diff && activeCount > 0 ? diffUrl({ siteId, genre: tab.genre, direction: tab.direction, page, pageSize: PAGE_SIZE_DEFAULT }) : null;
+  const { data, loading, error, retry } = useFetched<PagedResult<BacklinkRow | ReferringDomainRow>>(url);
+
+  if (!diff) {
+    return <p className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">{DIFF_NEEDS_TWO_MESSAGE}</p>;
+  }
+
+  return (
+    <div className="flex min-w-0 max-w-full flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">Comparaison avec le relevé du {formatIsoDay(diff.previousDate)}.</p>
+        <ExportButton siteId={siteId} type="nouveaux-perdus" />
+      </div>
+
+      {diff.approximate ? (
+        <p role="note" className="flex items-start gap-2 rounded-xl border border-high/40 bg-high/10 px-4 py-3 text-sm">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-high" aria-hidden />
+          <span>{DIFF_APPROXIMATE_WARNING}</span>
+        </p>
+      ) : null}
+
+      <div role="group" aria-label="Type de changement à afficher" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {DIFF_TABS.map((t, i) => {
+          const pressed = i === activeIndex;
+          return (
+            <button
+              key={t.label}
+              type="button"
+              aria-pressed={pressed}
+              onClick={() => setActiveIndex(i)}
+              className={cn(
+                "rounded-xl border bg-card px-4 py-3 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-14",
+                pressed ? "border-ring ring-1 ring-ring/50" : "border-border",
+              )}
+            >
+              <span className="block text-xs text-muted-foreground">{t.label}</span>
+              <span className={cn("block text-2xl font-semibold tabular-nums", t.direction === "perdus" ? "text-destructive" : "text-ok")}>
+                {t.direction === "perdus" ? "−" : "+"}
+                {formatCount(diffCount(diff, t))}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <section aria-label={tab.label} className="flex flex-col gap-3">
+        <h3 className="text-sm font-medium">{tab.label}</h3>
+        {activeCount === 0 ? (
+          <p className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">Rien à signaler pour cette catégorie.</p>
+        ) : error ? (
+          <ErrorBlock message={error} onRetry={retry} />
+        ) : tab.genre === "liens" ? (
+          <TableFrame caption={tab.label} minWidth="min-w-[44rem]" busy={loading}>
+            <thead className="bg-card shadow-[0_1px_0_var(--border)]">
+              <tr>
+                <Th>Page source</Th>
+                <Th>Page cible</Th>
+                <Th>Ancre</Th>
+                <Th>Dofollow</Th>
+                <Th numeric>Autorité source</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading || !data ? (
+                <SkeletonRows cols={5} />
+              ) : (
+                (data.items as BacklinkRow[]).map((row, i) => (
+                  <tr key={`${row.urlFrom}|${row.urlTo}|${i}`} className="border-t border-border align-top">
+                    <td className="max-w-[16rem] px-3 py-2">
+                      <p className="font-medium break-all">{row.domainFrom || "—"}</p>
+                      <SafeLink href={row.urlFrom} className="block text-xs break-all text-muted-foreground" title={row.urlFrom}>
+                        {truncateUrl(row.urlFrom, 60)}
+                      </SafeLink>
+                    </td>
+                    <td className="max-w-[14rem] px-3 py-2 text-xs">
+                      <SafeLink href={row.urlTo} className="break-all" title={row.urlTo}>
+                        {truncateUrl(row.urlTo, 50)}
+                      </SafeLink>
+                    </td>
+                    <td className={cn("max-w-[14rem] px-3 py-2 break-words", !row.anchor && "text-muted-foreground italic")}>{anchorText(row.anchor)}</td>
+                    <td className="px-3 py-2">{row.dofollow ? "Oui" : "Non"}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatAuthority(row.domainRank)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </TableFrame>
+        ) : (
+          <TableFrame caption={tab.label} minWidth="min-w-[32rem]" busy={loading}>
+            <thead className="bg-card shadow-[0_1px_0_var(--border)]">
+              <tr>
+                <Th>Domaine</Th>
+                <Th numeric>Autorité</Th>
+                <Th numeric>Liens</Th>
+                <Th>Première vue</Th>
+                <Th>Pays</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading || !data ? (
+                <SkeletonRows cols={5} />
+              ) : (
+                (data.items as ReferringDomainRow[]).map((row) => (
+                  <tr key={row.domain} className="border-t border-border">
+                    <td className="max-w-[14rem] px-3 py-2 font-medium break-all">
+                      <SafeLink href={`https://${row.domain}`}>{row.domain}</SafeLink>
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatAuthority(row.rank)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatCount(row.backlinks)}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">{formatIsoDay(row.firstSeen)}</td>
+                    <td className="px-3 py-2">{row.country ? countryName(row.country) : EMPTY_CELL}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </TableFrame>
+        )}
+        {activeCount > 0 && !error && data ? (
+          <Pager total={data.total} page={data.page} pageSize={data.pageSize} shown={data.items.length} onPage={setPage} disabled={loading} />
+        ) : null}
+      </section>
+    </div>
+  );
+}

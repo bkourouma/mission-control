@@ -1,29 +1,25 @@
 import type { NextRequest } from "next/server";
-import { HttpError } from "@/lib/http";
-import { runOriginalityRequestSchema, type OriginalityOverview } from "@/lib/seo/originality/schemas";
-import { getDocument } from "@/lib/seo/writing/documents";
-import { assertSiteActive, json, loadSite, readBody, writingHandler } from "@/lib/seo/writing/route-kit";
+import { originalityHandler } from "@/lib/seo/originality/route-kit";
+import { runOriginalityRequestSchema } from "@/lib/seo/originality/schemas";
+import { getOriginalityOverview, runOriginality } from "@/lib/seo/originality/service";
+import { json, readBody } from "@/lib/seo/writing/route-kit";
 
 export const dynamic = "force-dynamic";
 
-// SQUELETTE du lot 0 : le lot 2 remplace les corps de ces gestionnaires par le service d'originalité. Le contrat de réponse
-// (src/lib/seo/originality/schemas.ts) et l'ordre des contrôles (404, 409, 400, puis 503 et plafond) sont déjà ceux de la cible.
-
-/** Dernier relevé du texte (null s'il n'y en a pas) et historique des 10 derniers. */
-export const GET = writingHandler(async (_req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite">) => {
+/** Dernier relevé du texte (null s'il n'y en a pas, `stale` si le texte a changé depuis) et historique des 10 derniers. Aucune dépense. */
+export const GET = originalityHandler(async (_req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite">) => {
   const { siteId, docId } = await ctx.params;
-  const site = await loadSite(siteId);
-  await getDocument(site.id, docId);
-  const overview: OriginalityOverview = { latest: null, history: [] };
-  return json(overview);
+  return json(await getOriginalityOverview(siteId, docId));
 });
 
-/** Lance l'analyse (corps `{ maxCostUsd }`). Pas encore disponible : 501 propre après les contrôles d'usage. */
-export const POST = writingHandler(async (req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite">) => {
+/**
+ * Lance l'analyse (corps `{ maxCostUsd }` : le coût du devis que l'utilisateur a vu). Ordre des contrôles : 404 (site, texte),
+ * 409 (site archivé, analyse déjà en cours), 400 (corps, texte vide), 503 (rien à comparer), 402 (plafond), 409 `cost_changed`
+ * (avec le devis à jour). Réponse : `{ run: OriginalityRun }`.
+ */
+export const POST = originalityHandler(async (req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite">) => {
   const { siteId, docId } = await ctx.params;
-  const site = await loadSite(siteId);
-  assertSiteActive(site);
-  await getDocument(site.id, docId);
-  await readBody(req, runOriginalityRequestSchema);
-  throw new HttpError(501, "L'analyse d'originalité n'est pas encore disponible.");
+  // Le corps n'est lu qu'après les contrôles 404 et 409 du service : voir `runOriginality` (le lecteur lui est passé).
+  const run = await runOriginality(siteId, docId, { readInput: () => readBody(req, runOriginalityRequestSchema) });
+  return json({ run });
 });

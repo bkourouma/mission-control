@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import { SERP_LIVE_COST_PER_PAGE_USD } from "@/lib/seo/keywords-research/cost";
+import { SERP_PAGES_MAX, buildOriginalityQuote, checkOriginalityQuote, type OriginalityQuoteInfo } from "./quote";
+
+const full = (over: Partial<OriginalityQuoteInfo> = {}): OriginalityQuoteInfo => ({
+  pagesToRead: 10,
+  serpCached: false,
+  estimatedCostUsd: SERP_LIVE_COST_PER_PAGE_USD,
+  siteDocuments: 3,
+  mode: "full",
+  message: null,
+  ...over,
+});
+const siteOnly = (siteDocuments: number) => buildOriginalityQuote({ serpCachedRows: null, serpConfigured: false, siteDocuments });
+
+describe("buildOriginalityQuote", () => {
+  it("cache frais : coût 0, mode complet, même sans identifiants", () => {
+    expect(buildOriginalityQuote({ serpCachedRows: 8, serpConfigured: false, siteDocuments: 2 })).toEqual({
+      pagesToRead: 8, serpCached: true, estimatedCostUsd: 0, siteDocuments: 2, mode: "full", message: null,
+    });
+  });
+  it("configuré sans cache : relevé direct estimé", () => {
+    expect(buildOriginalityQuote({ serpCachedRows: null, serpConfigured: true, siteDocuments: 0 })).toEqual({
+      pagesToRead: SERP_PAGES_MAX, serpCached: false, estimatedCostUsd: SERP_LIVE_COST_PER_PAGE_USD, siteDocuments: 0, mode: "full", message: null,
+    });
+  });
+  it("ni cache ni identifiants : site seul, avec message", () => {
+    const q = siteOnly(4);
+    expect(q).toMatchObject({ pagesToRead: 0, serpCached: false, estimatedCostUsd: 0, siteDocuments: 4, mode: "site_only" });
+    expect(q.message).toContain("uniquement avec les autres textes");
+  });
+});
+
+describe("checkOriginalityQuote", () => {
+  it("site seul sans autre texte : 503", () => {
+    expect(checkOriginalityQuote({ quote: siteOnly(0), remainingUsd: 10 })).toMatchObject({ code: "not_configured", status: 503 });
+  });
+  it("site seul avec des textes : aucun obstacle", () => {
+    expect(checkOriginalityQuote({ quote: siteOnly(2), remainingUsd: 0 })).toBeNull();
+  });
+  it("plafond insuffisant : 402 avec montants", () => {
+    const b = checkOriginalityQuote({ quote: full({ estimatedCostUsd: 0.5 }), remainingUsd: 0.2 });
+    expect(b).toMatchObject({ code: "cap_reached", status: 402 });
+    expect(b?.message).toContain("0,50 $");
+    expect(b?.message).toContain("0,20 $");
+  });
+  it("reste inconnu ou coût nul : pas de 402", () => {
+    expect(checkOriginalityQuote({ quote: full(), remainingUsd: null })).toBeNull();
+    expect(checkOriginalityQuote({ quote: full({ estimatedCostUsd: 0, serpCached: true }), remainingUsd: 0 })).toBeNull();
+  });
+  it("coût égal au reste : toléré", () => {
+    expect(checkOriginalityQuote({ quote: full({ estimatedCostUsd: 0.5 }), remainingUsd: 0.5 })).toBeNull();
+  });
+  it("cache frais : coût 0 même non configuré, donc aucun obstacle", () => {
+    const quote = buildOriginalityQuote({ serpCachedRows: 6, serpConfigured: false, siteDocuments: 0 });
+    expect(checkOriginalityQuote({ quote, remainingUsd: 0, maxCostUsd: 0 })).toBeNull();
+  });
+  it("coût changé : 409 ; égalité exacte tolérée ; NaN refusé", () => {
+    const quote = full({ estimatedCostUsd: 0.5 });
+    expect(checkOriginalityQuote({ quote, remainingUsd: null, maxCostUsd: 0.4 })).toMatchObject({ code: "cost_changed", status: 409 });
+    expect(checkOriginalityQuote({ quote, remainingUsd: null, maxCostUsd: 0.5 })).toBeNull();
+    expect(checkOriginalityQuote({ quote, remainingUsd: null, maxCostUsd: 1 })).toBeNull();
+    const nan = checkOriginalityQuote({ quote, remainingUsd: null, maxCostUsd: Number.NaN });
+    expect(nan).toMatchObject({ code: "cost_changed", status: 409 });
+    expect(nan?.message).toContain("montant inconnu");
+  });
+  it("ordre des obstacles : 503 avant 402 avant 409", () => {
+    expect(checkOriginalityQuote({ quote: siteOnly(0), remainingUsd: 0, maxCostUsd: -1 })?.code).toBe("not_configured");
+    expect(checkOriginalityQuote({ quote: full({ estimatedCostUsd: 0.5 }), remainingUsd: 0.1, maxCostUsd: 0.1 })?.code).toBe("cap_reached");
+    expect(checkOriginalityQuote({ quote: full({ estimatedCostUsd: 0.5 }), remainingUsd: 1, maxCostUsd: 0.1 })?.code).toBe("cost_changed");
+  });
+});

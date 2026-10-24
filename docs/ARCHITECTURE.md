@@ -1002,7 +1002,18 @@ Note de 0 à 100 donnée à un texte de rédaction : la part du texte qui n'est 
 
 **Dépense.** Seul coût possible : le relevé SERP DataForSEO du mot-clé (0,002 $), compté sous le service `originality_serp` (libellé « Originalité (lecture SERP) » dans le compteur de dépense) ; aucun coût s'il est en cache.
 
-**Routes** (`/api/seo/[siteId]/redaction/documents/[docId]/originalite`) : voir le tableau des routes de la rédaction. Le lot 0 pose des squelettes (GET du relevé : état vide ; devis et lancement : 501 « pas encore disponible ») ; le lot 2 les remplit.
+**Routes** (`/api/seo/[siteId]/redaction/documents/[docId]/originalite`) : voir le tableau des routes de la rédaction.
+- `GET` : `{ latest, history }` (`stale` calculé contre le texte courant, historique de 10 lignes au plus). Aucune dépense, lisible sur un site archivé.
+- `GET /devis` : `{ quote }` = contrat `OriginalityQuote` + `mode` (`full` ou `site_only`), `message` (explique le mode « sans concurrents ») et `block` (`not_configured` 503, `cap_reached` 402). Le relevé SERP en cache est seulement LU (`peekSerpTop10`) : aucun appel réseau, aucune écriture.
+- `POST { maxCostUsd }` : `{ run }`. **Ordre des contrôles** : 404 (site, puis texte du site) ; 409 (site archivé `site_archived`, puis verrou `run_running`) ; 400 (corps invalide, texte vide `no_text`, ni pays/mot-clé exploitable ni autre texte du site à comparer `no_location`) ; 503 `not_configured` (DataForSEO absent sans relevé en cache ET aucun autre texte du site à comparer) ; 402 `cap_reached` (plafond mensuel DataForSEO) ; 409 `cost_changed` (le devis dépasse `maxCostUsd` ; corps `{ error, code, quote }`). Les erreurs applicatives portent `{ error, code }` (`OriginalityHttpError`, `route-kit.ts`).
+
+**Service** (`src/lib/seo/originality/service.ts`, dépendances injectables : `ports.ts`).
+- Sources : (a) top 10 Google du mot-clé du texte (pays du texte, sinon du site) : cache `SeoLabsCache` 30 jours partagé avec le brief (`serp-source.ts`, même cible), sinon `getSerpTop10` (plafond, dédoublonnage), dépense étiquetée `originality_serp` par un compteur enveloppe ; pages lues par `readCompetitorPages` (garde SSRF), en excluant le site lui-même (domaine, sous-domaines, `sourceUrl` du texte) ; (b) autres textes du site (`SeoWritingDocument`, hors texte analysé et hors `GENERATING`, 25 plus récents d'au moins 80 mots, 60 000 caractères au plus chacun). Identifiants `s1`…`sN`, 35 sources au plus (`sources.ts`).
+- **Mode sans concurrents** : sans identifiants DataForSEO et sans relevé en cache (ou sans pays / mot-clé), le calcul se fait contre les seuls textes du site, coût 0 ; le rapport reçoit une entrée `failures` `{ url: "", reason }` qui l'explique et le devis porte `mode: "site_only"`.
+- Calcul par `computeOriginality` (moteur pur du lot 1, `compute.ts`). Relevé enregistré avec `contentHash` = sha256 du texte brut normalisé (`fingerprint.ts`) ; **rétention** : 10 relevés par texte, ajout et purge des plus anciens dans une même transaction (`createRunAndPrune`) ; si elle échoue, le relevé (déjà payé) est enregistré seul et la purge est rattrapée au lancement suivant. **Coût** : deux textes qui demandent la même requête SERP au même instant partagent un seul appel (et une seule dépense) ; seul le premier à recevoir le relevé en porte le coût dans son `costUsd`, l'autre est marqué `fromCache`. Textes du site : 200 lus au plus pour pouvoir en retenir 25 d'au moins 80 mots ; une page concurrente qui redirige vers le site lui-même est écartée sur son adresse finale.
+- **Verrou** en mémoire par texte (`lock.ts`, registre sur `globalThis`) : une seconde analyse simultanée du même texte reçoit 409 `run_running` ; libéré même si le moteur échoue (rien n'est alors enregistré).
+- Aucun texte du document ni secret n'est journalisé ; les textes des pages tierces sont des données (jamais des consignes), extraits bornés à 300 caractères par le moteur.
+- Tests : logique pure et service sur données simulées (`*.test.ts`), routes contre une base SQLite temporaire (`originalite/routes.integration.test.ts`), sans aucun appel réseau réel.
 
 ### Bon à savoir
 
@@ -1129,7 +1140,7 @@ Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.ts
 | Publication WordPress (phase 2) | `src/lib/seo/wordpress/` | `src/app/api/seo/[siteId]/wordpress/**`, `src/app/api/seo/[siteId]/redaction/documents/[docId]/publier/`, `src/components/seo/wordpress/`, section « WordPress » des Paramètres |
 | Backlinks (phase 2) | `src/lib/seo/backlinks/`, `src/lib/dataforseo/` (endpoints Backlinks) | `src/app/api/seo/[siteId]/backlinks/**`, `src/app/seo/[siteId]/backlinks/`, `src/components/seo/backlinks/` |
 | Visibilité dans les IA (phase 2) | `src/lib/seo/ai-visibility/` | `src/app/api/seo/[siteId]/visibilite-ia/**`, `src/app/seo/[siteId]/visibilite-ia/`, `src/components/seo/ai-visibility/`, encart « Visibilité IA » des Paramètres |
-| Score d'originalité | `src/lib/seo/originality/` (contrat, schémas, `engine/`) | `src/app/api/seo/[siteId]/redaction/documents/[docId]/originalite/**`, `src/components/seo/writing/originality/` |
+| Score d'originalité | `src/lib/seo/originality/` (contrat `types.ts`, `schemas.ts`, `engine/` ; service : `service.ts`, `sources.ts`, `serp-source.ts`, `quote.ts`, `fingerprint.ts`, `store.ts`, `site-texts.ts`, `run-mapper.ts`, `lock.ts`, `ports.ts`, `compute.ts`, `errors.ts`, `route-kit.ts`) | `src/app/api/seo/[siteId]/redaction/documents/[docId]/originalite/**`, `src/components/seo/writing/originality/` |
 
 Un changement de schéma passe par `prisma/` et une migration ; les fichiers de chaque domaine sont détaillés dans sa section (« Suivi des positions et des concurrents (DataForSEO) », « Audit technique et vitesse »).
 

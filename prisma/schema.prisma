@@ -1358,31 +1358,49 @@ enum WritingDocStatus {
 
 // Document de rédaction. siteId nul = site supprimé (le document est conservé ; siteDomain permet de le reconnaître).
 model SeoWritingDocument {
-  id           String              @id @default(cuid())
-  siteId       String?
-  site         Site?               @relation(fields: [siteId], references: [id], onDelete: SetNull)
-  siteDomain   String // domaine du site à la création
-  keyword      String // mot-clé cible
-  locationCode Int?
-  languageCode String              @default("fr")
-  title        String              @default("")
-  type         WritingDocType      @default(ARTICLE)
-  status       WritingDocStatus    @default(DRAFT)
-  brief        String              @default("{}") // JSON : ContentBrief
-  content      String              @default("") // HTML de l'éditeur
-  sourceUrl    String? // page optimisée, le cas échéant
-  author       String              @default("vous") // utilisateur unique
-  wpPostId     Int? // article WordPress créé (brouillon) à partir de ce texte
-  wpPostUrl    String? // lien « Ouvrir dans WordPress »
-  wpStatus     String? // statut WordPress renvoyé (draft, publish…)
-  wpSentAt     DateTime? // dernier envoi vers WordPress
-  versions     SeoWritingVersion[]
-  aiSpends     SeoAiSpend[]
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
+  id                 String              @id @default(cuid())
+  siteId             String?
+  site               Site?               @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  siteDomain         String // domaine du site à la création
+  keyword            String // mot-clé cible
+  locationCode       Int?
+  languageCode       String              @default("fr")
+  title              String              @default("")
+  type               WritingDocType      @default(ARTICLE)
+  status             WritingDocStatus    @default(DRAFT)
+  brief              String              @default("{}") // JSON : ContentBrief
+  content            String              @default("") // HTML de l'éditeur
+  sourceUrl          String? // page optimisée, le cas échéant
+  author             String              @default("vous") // utilisateur unique
+  wpPostId           Int? // article WordPress créé (brouillon) à partir de ce texte
+  wpPostUrl          String? // lien « Ouvrir dans WordPress »
+  wpStatus           String? // statut WordPress renvoyé (draft, publish…)
+  wpSentAt           DateTime? // dernier envoi vers WordPress
+  versions           SeoWritingVersion[]
+  aiSpends           SeoAiSpend[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  seoOriginalityRuns SeoOriginalityRun[]
 
   @@index([siteId, updatedAt])
   @@index([siteId, keyword])
+}
+
+// Relevé d'originalité d'un texte (comparaison locale par séquences de mots, voir src/lib/seo/originality/types.ts).
+// Dernier relevé + 10 d'historique par document (rétention appliquée par le service).
+model SeoOriginalityRun {
+  id          String             @id @default(cuid())
+  documentId  String
+  document    SeoWritingDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  contentHash String // empreinte (sha256) du texte normalisé analysé : le relevé est périmé si elle change
+  score       Int // 0-100
+  level       String // good | watch | low
+  costUsd     Float              @default(0) // coût DataForSEO réel (SERP), 0 si lu en cache
+  fromCache   Boolean            @default(false)
+  report      String // JSON : OriginalityReport
+  createdAt   DateTime           @default(now())
+
+  @@index([documentId, createdAt])
 }
 
 enum WritingVersionKind {

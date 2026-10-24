@@ -548,6 +548,8 @@ Les routes existantes du suivi des positions sous `/api/seo/[siteId]/mots-cles` 
 | `…/[docId]/versions/[versionId]/restaurer` | POST | Remet l'ancienne version dans le document et crée une nouvelle version ; l'historique n'est pas réécrit |
 | `…/[docId]/export` | GET `?format=docx\|html&version=` | Téléchargement ; 400 sans format valide |
 | `…/[docId]/publier` | GET ; POST (corps : extrait, catégories, étiquettes, envoi comme nouvel article) | GET : état d'envoi (connexion, texte validé ou non, envoi précédent, `canSend`) ; POST : envoie le texte au statut Validé vers WordPress, toujours en brouillon (un second envoi met à jour le même article). 409 `ALREADY_LIVE` (article déjà publié) ou site archivé, 409 `POST_GONE` (article introuvable), 400, 422, 502 ; jamais 401 pour un échec côté WordPress |
+| `…/[docId]/originalite` | GET ; POST `{ maxCostUsd }` | GET : `{ latest, history }` (dernier relevé d'originalité ou `null`, 10 relevés d'historique) ; POST : lance l'analyse à la demande, 200 `{ run }` ; 404, 409 (site archivé, `cost_changed`), 400, 503 (voir « Score d'originalité ») |
+| `…/[docId]/originalite/devis` | GET | `{ quote }` : pages à lire, SERP en cache ou non, coût estimé, textes du site comparés ; sans effet de bord |
 | `wordpress` | GET ; PUT (adresse, utilisateur, mot de passe d'application, catégorie par défaut) ; DELETE | GET : `configured`, adresse, catégorie par défaut, dernier test (jamais d'identifiant) ; PUT : enregistre les identifiants chiffrés (409 si site archivé, 400 adresse refusée) ; DELETE : 204 |
 | `wordpress/test` | POST (identifiants saisis, ou corps vide pour tester la connexion enregistrée) | 200 `{ ok, … }` ; `ok: false` avec `code` pour tout échec côté WordPress ; 400 corps invalide ou rien d'enregistré ; 409 site archivé pour des identifiants saisis |
 | `wordpress/terms` | GET | Catégories et étiquettes du WordPress relié, lues en direct (300 premiers éléments au plus) |
@@ -990,6 +992,18 @@ Mesure si le site (et les concurrents suivis) sont **cités par des IA qui consu
 - **Aucune rétention** : les relevés s'accumulent (un relevé pèse au plus 20 invites × 6 modèles de réponses bornées).
 - **Aucun test contre OpenRouter** : `fetch` est simulé partout.
 
+### Score d'originalité
+
+Note de 0 à 100 donnée à un texte de rédaction : la part du texte qui n'est PAS reprise (mot pour mot ou presque) d'une source connue. Onglet « Originalité » du panneau latéral de l'éditeur, analyse **à la demande** seulement, **sans IA** (aucun coût OpenRouter). Spécification du chantier : `.orchestration/2026-10-24-seo-originalite/spec.md`.
+
+**Contrat partagé** (`src/lib/seo/originality/types.ts`, constantes et types communs au moteur, au service et à l'interface) ; formes de réponse HTTP et schémas zod dans `src/lib/seo/originality/schemas.ts`. Moteur pur : `src/lib/seo/originality/engine/` (lot 1). Service et routes : `src/lib/seo/originality/` hors `engine/` (lot 2). Interface : `src/components/seo/writing/originality/` (lot 3).
+
+**Modèle de données** (migration additive `20261024140000_seo_originalite`). `SeoOriginalityRun` : un relevé par analyse (`documentId` → `SeoWritingDocument` en cascade, `contentHash` = empreinte du texte analysé, `score`, `level` good / watch / low, `costUsd` réel, `fromCache`, `report` JSON `OriginalityReport`, `createdAt`), index `[documentId, createdAt]`. Dernier relevé + 10 d'historique par texte (rétention par le service). Un relevé est **périmé** (`stale`) quand l'empreinte du texte courant diffère de celle du relevé.
+
+**Dépense.** Seul coût possible : le relevé SERP DataForSEO du mot-clé (0,002 $), compté sous le service `originality_serp` (libellé « Originalité (lecture SERP) » dans le compteur de dépense) ; aucun coût s'il est en cache.
+
+**Routes** (`/api/seo/[siteId]/redaction/documents/[docId]/originalite`) : voir le tableau des routes de la rédaction. Le lot 0 pose des squelettes (GET du relevé : état vide ; devis et lancement : 501 « pas encore disponible ») ; le lot 2 les remplit.
+
 ### Bon à savoir
 
 - **GA4 = sessions organiques de tous les moteurs** (Google, Bing, DuckDuckGo, etc.), pas seulement Google ; Search Console ne couvre que Google. Les deux sources ne se comparent donc pas terme à terme.
@@ -1115,6 +1129,7 @@ Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.ts
 | Publication WordPress (phase 2) | `src/lib/seo/wordpress/` | `src/app/api/seo/[siteId]/wordpress/**`, `src/app/api/seo/[siteId]/redaction/documents/[docId]/publier/`, `src/components/seo/wordpress/`, section « WordPress » des Paramètres |
 | Backlinks (phase 2) | `src/lib/seo/backlinks/`, `src/lib/dataforseo/` (endpoints Backlinks) | `src/app/api/seo/[siteId]/backlinks/**`, `src/app/seo/[siteId]/backlinks/`, `src/components/seo/backlinks/` |
 | Visibilité dans les IA (phase 2) | `src/lib/seo/ai-visibility/` | `src/app/api/seo/[siteId]/visibilite-ia/**`, `src/app/seo/[siteId]/visibilite-ia/`, `src/components/seo/ai-visibility/`, encart « Visibilité IA » des Paramètres |
+| Score d'originalité | `src/lib/seo/originality/` (contrat, schémas, `engine/`) | `src/app/api/seo/[siteId]/redaction/documents/[docId]/originalite/**`, `src/components/seo/writing/originality/` |
 
 Un changement de schéma passe par `prisma/` et une migration ; les fichiers de chaque domaine sont détaillés dans sa section (« Suivi des positions et des concurrents (DataForSEO) », « Audit technique et vitesse »).
 

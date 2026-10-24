@@ -46,17 +46,19 @@ import {
 import { ExportMenu } from "./export-menu";
 import { GenerationPanel } from "./generation-panel";
 import { computeLiveAnalysis } from "./live-scores";
+import { OriginalityPanel } from "./originality/originality-panel";
 import { ScoresPanel } from "./scores-panel";
 import { SelectionCommandBar } from "./selection-command-bar";
 import { TitlesPanel } from "./titles-panel";
 import { VersionsPanel } from "./versions-panel";
 
-type SideTab = "notes" | "brief" | "titles" | "versions";
+type SideTab = "notes" | "brief" | "titles" | "originality" | "versions";
 
 const SIDE_TABS: { value: SideTab; label: string }[] = [
   { value: "notes", label: "Notes" },
   { value: "brief", label: "Brief" },
   { value: "titles", label: "Titres" },
+  { value: "originality", label: "Originalité" },
   { value: "versions", label: "Versions" },
 ];
 
@@ -503,6 +505,9 @@ function EditorWorkspace({
               content={content}
               onApplyTitle={setTitle}
             />
+          </div>
+          <div {...tabPanelProps(tabBase, "originality")} hidden={tab !== "originality"} className="min-w-0">
+            <OriginalityPanel api={api} documentId={documentId} />
           </div>
           <div {...tabPanelProps(tabBase, "versions")} hidden={tab !== "versions"} className="min-w-0">
             <VersionsPanel api={api} documentId={documentId} refreshKey={versionsKey} onRestored={onRestored} />

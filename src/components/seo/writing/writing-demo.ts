@@ -7,6 +7,7 @@
  * « sans-ia » (503, IA non configurée).
  */
 import { ApiError } from "@/lib/api-client";
+import type { OriginalityRun } from "@/lib/seo/originality/types";
 import {
   countWordsInHtml,
   emptyBrief,
@@ -552,6 +553,11 @@ export function createDemoWritingApi(options: { latencyMs?: number } = {}): Writ
     return created;
   };
 
+  const originalityRuns = new Map<string, OriginalityRun>();
+  let nextOriginality = 1;
+  /** Empreinte simple (non cryptographique) du contenu : suffit pour marquer un relevé de démonstration périmé. */
+  const hashOf = (content: string): string => `${content.length}:${[...content].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)}`;
+
   async function* streamText(text: string, signal?: AbortSignal): AsyncGenerator<string> {
     if (!(await wait(latencyMs, signal))) return;
     const pieces = text.match(/\S+\s*|\s+/g) ?? [];
@@ -784,6 +790,42 @@ export function createDemoWritingApi(options: { latencyMs?: number } = {}): Writ
       const html = `<!doctype html>\n<html lang="${escapeHtml(doc.languageCode)}">\n<head>\n<meta charset="utf-8">\n<title>${title}</title>\n</head>\n<body>\n<h1>${title}</h1>\n${body}\n</body>\n</html>\n`;
       const slug = topicIdFromLabel(doc.title.trim() || doc.keyword, 0) || "document";
       return { blob: new Blob([html], { type: "text/html;charset=utf-8" }), fileName: `${slug}.html` };
+    },
+
+    // Originalité : le mode démonstration ne compare à aucune source (note de 100, aucun passage repris).
+    async getOriginality(documentId) {
+      await pause();
+      find(documentId);
+      const run = originalityRuns.get(documentId);
+      if (!run) return { latest: null, history: [] };
+      const stale = run.contentHash !== hashOf(find(documentId).content);
+      return {
+        latest: { ...structuredClone(run), stale },
+        history: [{ id: run.id, createdAt: run.createdAt, score: run.report.score, level: run.report.level, stale }],
+      };
+    },
+    async quoteOriginality(documentId) {
+      await pause();
+      find(documentId);
+      return { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.002, siteDocuments: 0 };
+    },
+    async runOriginality(documentId, request) {
+      await pause();
+      const doc = find(documentId);
+      if (request.maxCostUsd < 0.002) throw new ApiError(409, "Le coût de l'analyse a changé : relisez le devis avant de relancer.");
+      const wordCount = countWordsInHtml(doc.content);
+      const run: OriginalityRun = {
+        id: `demo-orig-${nextOriginality++}`,
+        documentId,
+        createdAt: now(),
+        contentHash: hashOf(doc.content),
+        costUsd: 0,
+        fromCache: true,
+        stale: false,
+        report: { score: 100, level: "good", wordCount, copiedWordCount: 0, sources: [], sourcesCompared: 0, passages: [], repeats: [], failures: [] },
+      };
+      originalityRuns.set(documentId, run);
+      return structuredClone(run);
     },
   };
 }

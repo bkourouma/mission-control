@@ -177,6 +177,7 @@ function emptyPage(url: string, depth: number | null, inSitemap: boolean, blocke
     imagesCount: 0,
     imagesWithoutAlt: 0,
     schemaTypes: [],
+    schemaItems: null,
     mixedContentCount: 0,
     schemaInvalidCount: 0,
     inSitemap,
@@ -434,6 +435,7 @@ export async function runCrawl(ctx: CrawlContext, overrides: CrawlTestOverrides 
     page.imagesCount = x.imagesCount;
     page.imagesWithoutAlt = x.imagesWithoutAlt;
     page.schemaTypes = x.schemaTypes;
+    page.schemaItems = x.schemaItems;
     page.schemaInvalidCount = x.schemaInvalidCount;
     page.mixedContentCount = x.mixedContentCount;
     page.wordCount = x.wordCount;

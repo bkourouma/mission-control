@@ -9,6 +9,8 @@ import { createHash } from "node:crypto";
 import { Parser } from "htmlparser2";
 import type { HreflangEntry } from "./types";
 import type { UrlNormalizer } from "./crawl-types";
+import { createStructuredCollector } from "./structured-extract";
+import type { SchemaDoc } from "./structured-types";
 
 // ───────────── Types ─────────────
 
@@ -69,6 +71,8 @@ export type ExtractedHtml = {
   schemaTypes: string[];
   /** Blocs JSON-LD illisibles. */
   schemaInvalidCount: number;
+  /** Données structurées bornées (JSON-LD, microdata, RDFa) ; toujours un document, vide si la page n'en contient pas. */
+  schemaItems: SchemaDoc;
   /** Éléments qui chargent une ressource en http:// sur une page https (les liens `<a>` ne comptent pas). */
   mixedContentCount: number;
   /** Nombre de mots du texte visible ; null s'il n'y a ni `<body>` ni texte. */
@@ -217,7 +221,7 @@ function emptyResult(): ExtractedHtml {
   return {
     title: null, titleLength: null, metaDescription: null, metaDescriptionLength: null, h1: null, h1Count: 0, canonical: null,
     robotsMeta: null, xRobotsTag: null, noindex: false, nofollowAll: false, hreflang: [], lang: null, imagesCount: 0,
-    imagesWithoutAlt: 0, schemaTypes: [], schemaInvalidCount: 0, mixedContentCount: 0, wordCount: null, contentHash: null,
+    imagesWithoutAlt: 0, schemaTypes: [], schemaInvalidCount: 0, schemaItems: { v: 1, items: [], truncated: false }, mixedContentCount: 0, wordCount: null, contentHash: null,
     links: [], internalLinksOut: 0, externalLinksOut: 0, resources: { css: [], js: [], images: [] },
   };
 }
@@ -289,6 +293,9 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
   const addType = (t: string): void => {
     if (t) schemaSet.add(t);
   };
+  // Données structurées : un échec du collecteur le désactive sans toucher au reste de l'extraction.
+  const collector = createStructuredCollector({ onType: addType });
+  let collectorOk = true;
   let anchor: OpenAnchor | null = null;
   const linkMap = new Map<string, ExtractedLink>();
   const cssSet = new Set<string>();
@@ -346,6 +353,13 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
         if (skip) skipCount++;
         if (!INLINE_TAGS.has(name)) textParts.push(" ");
         if (attribs.itemtype) for (const t of attribs.itemtype.split(/\s+/)) addType(shortType(t));
+        if (collectorOk) {
+          try {
+            collector.openTag(name, attribs);
+          } catch {
+            collectorOk = false;
+          }
+        }
 
         switch (name) {
           case "html":
@@ -465,6 +479,13 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
       },
 
       ontext(data) {
+        if (collectorOk) {
+          try {
+            collector.text(data);
+          } catch {
+            collectorOk = false;
+          }
+        }
         if (titleState === 1) titleBuf += data;
         if (h1Depth > 0) h1Buf += data;
         if (ldBuf !== null) ldBuf += data;
@@ -473,6 +494,13 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
       },
 
       onclosetag(name) {
+        if (collectorOk) {
+          try {
+            collector.closeTag(name);
+          } catch {
+            collectorOk = false;
+          }
+        }
         const skip = skipStack.pop();
         if (skip) skipCount--;
         if (!INLINE_TAGS.has(name)) textParts.push(" ");
@@ -504,10 +532,21 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
             if (ldBuf !== null) {
               const raw = ldBuf.replace(/^﻿/, "").trim();
               ldBuf = null;
+              let parsed: unknown;
+              let ok = false;
               try {
-                collectTypes(JSON.parse(raw), addType);
+                parsed = JSON.parse(raw);
+                collectTypes(parsed, addType);
+                ok = true;
               } catch {
                 res.schemaInvalidCount++;
+              }
+              if (ok && collectorOk) {
+                try {
+                  collector.addJsonLd(parsed);
+                } catch {
+                  collectorOk = false;
+                }
               }
             }
             break;
@@ -533,6 +572,14 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
     if (ldBuf !== null) res.schemaInvalidCount++;
   } catch {
     /* sans effet */
+  }
+
+  if (collectorOk) {
+    try {
+      res.schemaItems = collector.finish();
+    } catch {
+      /* document vide */
+    }
   }
 
   res.robotsMeta = robotsContents.length > 0 ? robotsContents.join(", ") : null;

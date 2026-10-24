@@ -17,6 +17,7 @@ export interface OriginalityPanelProps {
   onHighlightsChange?: OriginalityTabProps["onHighlightsChange"];
   onSelectRange?: OriginalityTabProps["onSelectRange"];
   onRunComplete?: OriginalityTabProps["onRunComplete"];
+  onApplyRewrite?: OriginalityTabProps["onApplyRewrite"];
 }
 
 const NO_HIGHLIGHTS: OriginalityTabProps["onHighlightsChange"] = () => undefined;
@@ -35,6 +36,7 @@ export function OriginalityPanel({
   onHighlightsChange = NO_HIGHLIGHTS,
   onSelectRange = NO_SELECTION,
   onRunComplete,
+  onApplyRewrite,
 }: OriginalityPanelProps) {
   return (
     <div className={cn("min-w-0 max-w-full", className)}>
@@ -49,6 +51,7 @@ export function OriginalityPanel({
         onHighlightsChange={onHighlightsChange}
         onSelectRange={onSelectRange}
         onRunComplete={onRunComplete}
+        onApplyRewrite={onApplyRewrite}
       />
     </div>
   );

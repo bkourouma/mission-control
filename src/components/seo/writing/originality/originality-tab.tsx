@@ -10,10 +10,11 @@ import { baselineAfterLoad, effectiveStale, quoteBlockMessage } from "./logic";
 import type { OriginalityApi, OriginalityHistoryItem, OriginalityOverview, OriginalityQuoteView } from "./overview";
 import { QuoteCard, RunButton } from "./quote-card";
 import { ReportView } from "./report-view";
+import { RewriteProvider, type RewriteApi, type RewriteApplyHandler } from "./rewrite";
 import { ErrorNotice } from "./stale-notice";
 
 export interface OriginalityTabProps {
-  api: OriginalityApi;
+  api: OriginalityApi & Partial<RewriteApi>;
   documentId: string;
   siteId: string;
   /** HTML actuel de l'éditeur. */
@@ -30,12 +31,14 @@ export interface OriginalityTabProps {
   onSelectRange: (range: { start: number; end: number; expectedText: string }) => boolean;
   /** Appelé après chaque analyse réussie (l'avertissement de publication se met à jour). */
   onRunComplete?: () => void;
+  /** Applique une réécriture acceptée dans l'éditeur ; faux si le texte a changé. */
+  onApplyRewrite?: RewriteApplyHandler;
 }
 
 type Load = { phase: "loading" } | { phase: "ready"; overview: OriginalityOverview } | { phase: "error"; error: PanelError };
 
 /** Onglet « Originalité » : relevé, devis avant analyse, passages et sources. Les appels réseau passent par `api`. */
-export function OriginalityTab({ api, documentId, siteId, content, dirty, disabled, active, onHighlightsChange, onSelectRange, onRunComplete }: OriginalityTabProps) {
+export function OriginalityTab({ api, documentId, siteId, content, dirty, disabled, active, onHighlightsChange, onSelectRange, onRunComplete, onApplyRewrite }: OriginalityTabProps) {
   const [load, setLoad] = useState<Load>({ phase: "loading" });
   const [flow, dispatch] = useReducer(originalityFlowReducer, initialFlow);
   // Texte brut pour lequel le relevé affiché est exact ; `null` : inconnu (donc relevé tenu pour périmé).
@@ -265,6 +268,17 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
           )}
 
           {latest && (
+            <RewriteProvider
+              api={api}
+              siteId={siteId}
+              documentId={documentId}
+              run={latest}
+              stale={stale}
+              getLiveText={() => plainRef.current}
+              requestBlockedReason={blocked}
+              applyDisabled={disabled}
+              onApply={onApplyRewrite ?? (() => false)}
+            >
             <ReportView
               run={latest}
               siteId={siteId}
@@ -279,6 +293,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
               onRerun={ask}
               rerunDisabled={!askable || busy}
             />
+            </RewriteProvider>
           )}
         </>
       )}

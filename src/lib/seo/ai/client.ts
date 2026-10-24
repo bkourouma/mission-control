@@ -18,6 +18,7 @@ import { z } from "zod";
 import { AiError, aiErrorFromHttp, aiErrorFromStreamPayload, scrubSecrets } from "./errors";
 import { computeCostUsd, estimateInputTokens, estimateMaxCostUsd } from "./pricing";
 import { parseSse } from "./sse";
+import { extractWebCitations } from "./web-citations";
 import { createPrismaAiSpendLedger } from "./spend";
 import {
   DEFAULT_AI_MODEL,
@@ -25,6 +26,8 @@ import {
   type AiCompleteOptions,
   type AiCompleteResult,
   type AiEffort,
+  type AiSearchOptions,
+  type AiSearchResult,
   type AiSpendEntry,
   type AiSpendLedger,
   type AiState,
@@ -398,6 +401,64 @@ export function createAiClient(deps: AiClientDeps = {}) {
     );
   }
 
+  /**
+   * Appel texte non streamé pour un modèle « à recherche web » : texte libre (sans `response_format`) et sources citées.
+   * Le coût rapporté (`usage.cost`) inclut les frais de recherche web et est enregistré au compteur.
+   */
+  async function aiSearch(options: AiSearchOptions): Promise<AiSearchResult> {
+    const prepared = await prepare(options, DEFAULT_COMPLETE_MAX_TOKENS);
+    const signals = makeSignals(options.signal, completeTimeoutMs);
+    const res = await send(prepared, signals, {});
+    const floor = options.minCostUsd !== undefined && Number.isFinite(options.minCostUsd) && options.minCostUsd >= 0 ? options.minCostUsd : undefined;
+    const withFloor = (usage: AiUsageReport): AiUsageReport =>
+      floor !== undefined && usage.costSource === "computed" ? { ...usage, costUsd: Math.max(usage.costUsd, floor) } : usage;
+    let json: unknown;
+    try {
+      json = await res.json();
+    } catch {
+      const unreadable = withFloor(
+        buildUsage(prepared.model, undefined, { inputTokens: estimateInputTokens(prepared.inputChars), outputTokens: 0 }),
+      );
+      await recordSpend(entryFor(options, prepared.model, unreadable, null));
+      const base = translateTransportError(signals);
+      throw new AiError(base.code, base.message, { costUsd: unreadable.costUsd });
+    }
+    const root = isRecord(json) ? json : {};
+    const choice = Array.isArray(root.choices) && isRecord(root.choices[0]) ? root.choices[0] : {};
+    const message = isRecord(choice.message) ? choice.message : {};
+    let text = "";
+    if (typeof message.content === "string") {
+      text = message.content;
+    } else if (Array.isArray(message.content)) {
+      text = message.content
+        .map((part) => (typeof part === "string" ? part : isRecord(part) && typeof part.text === "string" ? part.text : ""))
+        .join("");
+    }
+
+    const usage = withFloor(
+      buildUsage(prepared.model, root.usage, {
+        inputTokens: estimateInputTokens(prepared.inputChars),
+        outputTokens: Math.ceil(text.length / STREAM_CHARS_PER_TOKEN),
+      }),
+    );
+    await recordSpend(entryFor(options, prepared.model, usage, typeof root.id === "string" ? root.id : null));
+
+    const finish = typeof choice.finish_reason === "string" ? choice.finish_reason : null;
+    const refusal = typeof message.refusal === "string" && message.refusal.trim() !== "";
+    if (finish === "content_filter" || refusal) {
+      throw new AiError("refused", "Le modèle a refusé de répondre à cette demande (filtre de contenu) : reformulez-la ou modifiez le texte fourni.", {
+        costUsd: usage.costUsd,
+      });
+    }
+    return {
+      text,
+      citations: extractWebCitations(root),
+      usage,
+      model: typeof root.model === "string" ? root.model : prepared.model,
+      truncated: finish === "length",
+    };
+  }
+
   function aiStream(options: AiCallOptions): AiTextStream {
     let started = false;
     let settle!: { resolve: (r: AiStreamResult) => void; reject: (e: unknown) => void };
@@ -505,8 +566,8 @@ export function createAiClient(deps: AiClientDeps = {}) {
     };
   }
 
-  return { getAiState, aiComplete, aiStream };
+  return { getAiState, aiComplete, aiStream, aiSearch };
 }
 
-export const { getAiState, aiComplete, aiStream } = createAiClient();
+export const { getAiState, aiComplete, aiStream, aiSearch } = createAiClient();
 

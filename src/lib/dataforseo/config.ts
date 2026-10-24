@@ -27,6 +27,18 @@ export const LABS_COST_PER_RESULT_USD = 0.00012;
 /** Mots-clés par requête keyword_overview (limite DataForSEO Labs). */
 export const KEYWORD_OVERVIEW_MAX_KEYWORDS = 700;
 
+/**
+ * API Backlinks (endpoints /backlinks/.../live) : 0,02 $ par requête + 0,00003 $ par ligne renvoyée (le résumé n'a pas de lignes :
+ * 0,02 $). Tarifs d'estimation d'après la documentation DataForSEO, à confirmer au premier appel réel. Cette API demande
+ * une souscription séparée sur le compte DataForSEO.
+ */
+export const BACKLINKS_COST_PER_REQUEST_USD = 0.02;
+export const BACKLINKS_COST_PER_ROW_USD = 0.00003;
+/** Lignes maximales par requête Backlinks (limite DataForSEO). */
+export const BACKLINKS_MAX_ROWS_PER_REQUEST = 1000;
+/** Code de service du compteur de dépense pour tous les appels Backlinks (libellé dans spend-summary-core.ts). */
+export const BACKLINKS_SPEND_SERVICE = "backlinks";
+
 /** Arrondi à 6 décimales : évite les dérives des sommes de petits montants. */
 export function roundUsd(value: number): number {
   return Math.round(value * 1e6) / 1e6;
@@ -60,4 +72,9 @@ export function loadCredentials(env: EnvLike = process.env): DataForSeoCredentia
 
 export function isDataForSeoConfigured(env: EnvLike = process.env): boolean {
   return loadCredentials(env) !== null;
+}
+
+/** Coût estimé d'une requête Backlinks demandant `rows` lignes (0 pour le résumé). */
+export function estimateBacklinksCost(rows: number): number {
+  return roundUsd(BACKLINKS_COST_PER_REQUEST_USD + Math.max(0, rows) * BACKLINKS_COST_PER_ROW_USD);
 }

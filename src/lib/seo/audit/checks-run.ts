@@ -57,7 +57,9 @@ import {
 } from "./checks-logic-data";
 import { createCheckErrorCounter } from "./checks-logic-errors";
 import { evaluatePageChecks, evaluateSiteChecks, loadEffectiveChecks } from "./checks-logic-registry";
+import { structuredRowsFor } from "./checks-logic-structured";
 import { EMPTY_LINK_FACTS, type IssueDraft, type PageCheckEnv } from "./checks-logic-types";
+import { STRUCTURED_ROW_LIMITS, type StructuredIssueRow } from "./structured-types";
 import { customIssueDrafts, loadActiveCustomChecks } from "./custom-checks";
 import { buildLinkRankOps, computeLinkRankValues, linkRankById, yieldToEventLoop } from "./linkrank";
 
@@ -67,6 +69,8 @@ import { auditTotalsOp, totalsFromDrafts } from "./score";
 /** Lignes AuditIssue par appel createMany (5 colonnes liées par ligne : bien sous la limite de variables SQLite). */
 const WRITE_BATCH = 1000;
 const PAGE_BATCH = 1000;
+/** Lignes AuditStructuredIssue par appel createMany (8 colonnes liées par ligne). */
+const STRUCTURED_WRITE_BATCH = 500;
 
 /** Durées (ms) des étapes de la dernière exécution terminée, plus le nombre de problèmes écrits : pour le banc de volume. */
 export type RunTimings = Record<string, number>;
@@ -134,6 +138,7 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
 
   const rankById = linkRank ? linkRankById(linkRank) : null;
   const drafts: IssueDraft[] = [];
+  const structuredRows: StructuredIssueRow[] = [];
   const blockedPageIds = new Set<number>();
   const errors = createCheckErrorCounter();
 
@@ -155,6 +160,9 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
           speed: speedFor(env.speed, page.url) ?? null,
         };
         for (const d of evaluatePageChecks(page, pageEnv, checks, undefined, errors)) drafts.push(d);
+        // Données structurées : lignes détaillées de l'onglet « Données structurées » (mêmes contrôles effectifs, plafonnées par audit).
+        const remaining = STRUCTURED_ROW_LIMITS.perAudit - structuredRows.length;
+        if (remaining > 0) for (const r of structuredRowsFor(page, checks, remaining)) structuredRows.push(r);
       }
       await yieldToEventLoop();
     }
@@ -185,6 +193,12 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
   ops.push(prisma.auditIssue.deleteMany({ where: { auditId } }));
   for (let i = 0; i < drafts.length; i += WRITE_BATCH) {
     ops.push(prisma.auditIssue.createMany({ data: drafts.slice(i, i + WRITE_BATCH).map((d) => toRow(auditId, d)) }));
+    await yieldToEventLoop();
+  }
+  // Constats de données structurées : remplacés avec les problèmes, dans la même transaction.
+  ops.push(prisma.auditStructuredIssue.deleteMany({ where: { auditId } }));
+  for (let i = 0; i < structuredRows.length; i += STRUCTURED_WRITE_BATCH) {
+    ops.push(prisma.auditStructuredIssue.createMany({ data: structuredRows.slice(i, i + STRUCTURED_WRITE_BATCH).map((r) => ({ auditId, ...r })) }));
     await yieldToEventLoop();
   }
   if (linkRank) for (const op of await buildLinkRankOps(linkRank)) ops.push(op);

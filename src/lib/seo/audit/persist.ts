@@ -2,6 +2,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { loadFollowLinks } from "./checks-logic-data";
 import type { AuditStore, FinalizeLinksResult, PageBatchItem } from "./crawl-types";
+import { serializeSchemaDoc } from "./structured-doc";
 import type { AuditPageData } from "./types";
 
 /**
@@ -72,6 +73,7 @@ function pageColumns(p: AuditPageData) {
     schemaTypes: JSON.stringify(p.schemaTypes ?? []),
     mixedContentCount: p.mixedContentCount,
     schemaInvalidCount: p.schemaInvalidCount,
+    schemaItems: p.schemaItems ? serializeSchemaDoc(p.schemaItems) : null,
     inSitemap: p.inSitemap,
     linkRank: p.linkRank,
     wordCount: p.wordCount,

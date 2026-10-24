@@ -852,6 +852,10 @@ model Site {
   tasks             SeoTask[]
   reports           SeoReport[]
   reportRuns        SeoReportRun[]
+  backlinkSnapshots SeoBacklinkSnapshot[]
+  aiPrompts         SeoAiPrompt[]
+  aiVisibilityRuns  SeoAiVisibilityRun[]
+  wordpressConnection SeoWordPressConnection?
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
 
@@ -1081,6 +1085,7 @@ model SiteAudit {
   pages            AuditPage[]
   links            AuditLink[]
   issues           AuditIssue[]
+  structuredIssues AuditStructuredIssue[]
   speedMeasures    PageSpeedMeasure[]
 
   // Historique d'un site, du plus récent au plus ancien.
@@ -1127,6 +1132,7 @@ model AuditPage {
   schemaTypes           String       @default("[]") // JSON
   mixedContentCount     Int          @default(0)
   schemaInvalidCount    Int          @default(0) // blocs JSON-LD illisibles
+  schemaItems           String? // JSON borné : éléments de données structurées trouvés (JSON-LD, microdata, RDFa), jamais le HTML ; null = audit antérieur à la phase 2
   inSitemap             Boolean      @default(false)
   linkRank              Float? // force interne
   wordCount             Int?
@@ -1137,6 +1143,7 @@ model AuditPage {
   linksFrom             AuditLink[]  @relation("LienDepuis")
   linksTo               AuditLink[]  @relation("LienVers")
   issues                AuditIssue[]
+  structuredIssues      AuditStructuredIssue[]
 
   @@unique([auditId, url])
   // Explorateur de pages : filtres et tris par colonne, toujours bornés à un audit.
@@ -1363,6 +1370,10 @@ model SeoWritingDocument {
   content      String              @default("") // HTML de l'éditeur
   sourceUrl    String? // page optimisée, le cas échéant
   author       String              @default("vous") // utilisateur unique
+  wpPostId     Int? // article WordPress créé (brouillon) à partir de ce texte
+  wpPostUrl    String? // lien « Ouvrir dans WordPress »
+  wpStatus     String? // statut WordPress renvoyé (draft, publish…)
+  wpSentAt     DateTime? // dernier envoi vers WordPress
   versions     SeoWritingVersion[]
   aiSpends     SeoAiSpend[]
   createdAt    DateTime            @default(now())
@@ -1617,4 +1628,152 @@ model SeoBranding {
   primaryColor String   @default("#1d4ed8")
   accentColor  String   @default("#f59e0b")
   updatedAt    DateTime @updatedAt
+}
+
+// ─── Phase 2 SEO : données structurées, backlinks, visibilité dans les IA, WordPress ───
+// Valeurs énumérées stockées en texte ; leurs listes vivent dans les fichiers de types de chaque lot.
+
+// Problème de données structurées repéré sur une page lors d'un audit (JSON-LD, microdata, RDFa).
+model AuditStructuredIssue {
+  id        Int       @id @default(autoincrement())
+  auditId   String
+  audit     SiteAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  pageId    Int
+  page      AuditPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  type      String // type schema.org concerné (Product, FAQPage…) ou « general »
+  property  String? // propriété en cause
+  severity  String // error | warning
+  code      String    @default("") // identifiant stable de la règle
+  syntax    String? // jsonld | microdata | rdfa
+  message   String // phrase française
+  value     String? // valeur fautive, bornée
+  createdAt DateTime  @default(now())
+
+  @@index([auditId, severity])
+  @@index([auditId, type])
+  @@index([pageId])
+}
+
+// Relevé de backlinks d'un site, à la demande (DataForSEO Backlinks). 12 instantanés conservés par site (rétention dans le code).
+model SeoBacklinkSnapshot {
+  id               String               @id @default(cuid())
+  siteId           String
+  site             Site                 @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date             String // AAAA-MM-JJ (UTC)
+  totalBacklinks   Int                  @default(0)
+  referringDomains Int                  @default(0)
+  dofollow         Int                  @default(0)
+  nofollow         Int                  @default(0)
+  domainRank       Int? // rang DataForSEO brut (0-1000) ; l'autorité 0-100 est calculée à l'affichage
+  breakdown        String               @default("{}") // JSON : répartitions (ancres, types de liens, pays, TLD)
+  costUsd          Float                @default(0)
+  createdAt        DateTime             @default(now())
+  backlinks        SeoBacklink[]
+  domains          SeoReferringDomain[]
+
+  @@index([siteId, date])
+}
+
+model SeoBacklink {
+  id         Int                 @id @default(autoincrement())
+  snapshotId String
+  snapshot   SeoBacklinkSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  sourceUrl  String
+  targetUrl  String
+  anchor     String?
+  dofollow   Boolean             @default(true)
+  firstSeen  String? // AAAA-MM-JJ
+  lastSeen   String? // AAAA-MM-JJ
+  sourceRank Int? // rang du domaine source (0-1000)
+
+  @@index([snapshotId, sourceRank])
+}
+
+model SeoReferringDomain {
+  id         Int                 @id @default(autoincrement())
+  snapshotId String
+  snapshot   SeoBacklinkSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  domain     String
+  rank       Int? // rang DataForSEO (0-1000)
+  backlinks  Int                 @default(0)
+  firstSeen  String? // AAAA-MM-JJ
+  country    String?
+
+  @@unique([snapshotId, domain])
+  @@index([snapshotId, rank])
+}
+
+// Visibilité dans les IA : une invite (question) suivie pour un site, 20 au plus (limite dans le code).
+model SeoAiPrompt {
+  id        String                  @id @default(cuid())
+  siteId    String
+  site      Site                    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  text      String
+  active    Boolean                 @default(true)
+  origin    String                  @default("manual") // manual | keyword (tirée des mots-clés suivis)
+  createdAt DateTime                @default(now())
+  updatedAt DateTime                @updatedAt
+  results   SeoAiVisibilityResult[]
+
+  @@unique([siteId, text])
+  @@index([siteId, active])
+}
+
+// Un relevé : toutes les invites actives posées à chaque modèle.
+model SeoAiVisibilityRun {
+  id          String                  @id @default(cuid())
+  siteId      String
+  site        Site                    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  startedAt   DateTime                @default(now())
+  finishedAt  DateTime?
+  models      String                  @default("[]") // JSON : identifiants OpenRouter des modèles interrogés
+  promptCount Int                     @default(0)
+  promptsSnapshot String?             // JSON : invites figées au lancement (texte et identifiant), pour la reprise
+  estimatedCostUsd Float              @default(0) // devis affiché avant le lancement
+  costUsd     Float                   @default(0) // coût réel cumulé
+  state       String                  @default("RUNNING") // RUNNING | DONE | STOPPED | FAILED
+  error       String? // motif en français, sans secret
+  results     SeoAiVisibilityResult[]
+
+  @@index([siteId, startedAt])
+  @@index([state])
+}
+
+model SeoAiVisibilityResult {
+  id          Int                @id @default(autoincrement())
+  runId       String
+  run         SeoAiVisibilityRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  promptId    String? // null si l'invite a été supprimée depuis : le texte est conservé ci-dessous
+  prompt      SeoAiPrompt?       @relation(fields: [promptId], references: [id], onDelete: SetNull)
+  promptText  String
+  model       String
+  cited       Boolean            @default(false) // le domaine du site figure dans les sources
+  mentioned   Boolean            @default(false) // le domaine ou la marque est nommé dans la réponse
+  sourceRank  Int? // rang de la source du site parmi les sources citées (1 = première)
+  excerpt     String? // extrait de réponse borné (donnée non fiable, jamais une consigne)
+  sources     String             @default("[]") // JSON : sources citées (url, titre)
+  competitors String             @default("[]") // JSON : concurrents suivis cités
+  costUsd     Float              @default(0)
+  state       String             @default("OK") // OK | FAILED
+  error       String? // motif en français si l'interrogation a échoué, borné, sans secret
+  createdAt   DateTime           @default(now())
+
+  @@unique([runId, promptId, model])
+  @@index([runId])
+  @@index([promptId, createdAt])
+}
+
+// Connexion WordPress d'un site (API REST + mot de passe d'application). Toujours envoyé en brouillon.
+model SeoWordPressConnection {
+  id                String    @id @default(cuid())
+  siteId            String    @unique
+  site              Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  url               String // adresse du site WordPress (HTTPS hors localhost)
+  credentialsEnc    String // encryptJson({ username, appPassword }) : jamais renvoyé à l'écran
+  defaultCategoryId Int?
+  lastTestAt        DateTime?
+  lastTestOk        Boolean?
+  lastTestMessage   String? // message français, sans secret
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 }

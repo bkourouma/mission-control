@@ -4,6 +4,7 @@
  */
 import type { AuditPage } from "@/generated/prisma/client";
 import type { PageRow } from "./checks-logic-types";
+import { parseSchemaDoc, serializeSchemaDoc } from "./structured-doc";
 import type { HreflangEntry, RedirectHop } from "./types";
 
 function parseList<T>(raw: string | null | undefined, keep: (x: unknown) => x is T): T[] {
@@ -22,19 +23,20 @@ const isHreflang = (x: unknown): x is HreflangEntry => isObj(x) && typeof x.lang
 const isStr = (x: unknown): x is string => typeof x === "string";
 
 export function decodeAuditPage(row: AuditPage): PageRow {
-  const { auditId: _auditId, redirectChain, hreflang, schemaTypes, ...rest } = row;
+  const { auditId: _auditId, redirectChain, hreflang, schemaTypes, schemaItems, ...rest } = row;
   void _auditId;
   return {
     ...rest,
     redirectChain: parseList(redirectChain, isHop),
     hreflang: parseList(hreflang, isHreflang),
     schemaTypes: parseList(schemaTypes, isStr),
+    schemaItems: parseSchemaDoc(schemaItems),
   };
 }
 
 /** Données de création d'une ligne AuditPage à partir d'une page décodée (sans `id`). */
-export function encodeAuditPage(auditId: string, p: Omit<PageRow, "id"> & { id?: number }): Omit<AuditPage, "id" | "crawledAt"> & { crawledAt?: Date } {
-  const { id: _id, redirectChain, hreflang, schemaTypes, crawledAt, ...rest } = p;
+export function encodeAuditPage(auditId: string, p: Omit<PageRow, "id"> & { id?: number }): Omit<AuditPage, "id" | "crawledAt" | "schemaItems"> & { crawledAt?: Date; schemaItems?: string | null } {
+  const { id: _id, redirectChain, hreflang, schemaTypes, schemaItems, crawledAt, ...rest } = p;
   void _id;
-  return { ...rest, auditId, redirectChain: JSON.stringify(redirectChain), hreflang: JSON.stringify(hreflang), schemaTypes: JSON.stringify(schemaTypes), ...(crawledAt ? { crawledAt } : {}) };
+  return { ...rest, auditId, redirectChain: JSON.stringify(redirectChain), hreflang: JSON.stringify(hreflang), schemaTypes: JSON.stringify(schemaTypes), schemaItems: schemaItems ? serializeSchemaDoc(schemaItems) : null, ...(crawledAt ? { crawledAt } : {}) };
 }

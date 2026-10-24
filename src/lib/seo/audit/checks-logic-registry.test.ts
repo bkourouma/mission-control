@@ -19,10 +19,10 @@ const all = () => buildEffectiveChecks([]);
 const pageCheck = (informational: boolean) => AUDIT_CHECKS.find((c) => c.scope === "page" && (c.informational === true) === informational)!;
 
 describe("couverture du registre", () => {
-  it("couvre les 110 contrôles du catalogue, sans manque ni excédent", () => {
-    expect(AUDIT_CHECKS).toHaveLength(110);
+  it("couvre les 116 contrôles du catalogue, sans manque ni excédent", () => {
+    expect(AUDIT_CHECKS).toHaveLength(116);
     expect(registryCoverage()).toEqual({ missing: [], extra: [] });
-    expect(Object.keys(PAGE_REGISTRY).length + Object.keys(SITE_REGISTRY).length).toBe(110);
+    expect(Object.keys(PAGE_REGISTRY).length + Object.keys(SITE_REGISTRY).length).toBe(116);
   });
 
   it("n'a aucun doublon entre les registres", () => {

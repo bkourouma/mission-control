@@ -11,6 +11,8 @@ const USAGE_LABELS: Record<string, string> = {
   optimize: "Optimisation de page",
   visibility: "Visibilité IA",
   report: "Résumé de rapport",
+  rewrite: "Réécriture anti-reprise",
+  paraphrase: "Reformulations (paraphrase)",
   other: "Autre",
 };
 

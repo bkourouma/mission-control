@@ -47,7 +47,7 @@ export const AUDIT_REPORTS: readonly AuditReportDef[] = [
   { id: "performance", label: "Performance", description: "Temps de réponse HTML, poids des pages et de leurs ressources, mesures PageSpeed." },
   { id: "maillage", label: "Maillage interne", description: "Liens entrants et sortants, liens cassés, pages orphelines et force interne des pages." },
   { id: "contenu", label: "Contenu et balises", description: "Titres, descriptions, H1, canonique, indexation, contenu faible ou en double, textes alternatifs." },
-  { id: "balisage", label: "Balisage", description: "Données structurées détectées sur les pages." },
+  { id: "balisage", label: "Balisage", description: "Données structurées détectées sur les pages, avec contrôle des propriétés requises et recommandées." },
 ];
 
 type Opts = { params?: Record<string, number>; needs?: AuditCheckNeed[]; informational?: boolean };
@@ -291,6 +291,18 @@ export const AUDIT_CHECKS: readonly AuditCheckDef[] = [
   def("schema-types-detected", "balisage", N, "page", "Données structurées détectées", "Information : liste des types de données structurées trouvés sur la page, sans validation détaillée.", "Aucune action requise ; vérifiez leur validité avec l'outil de test de Google.", { informational: true }),
   // verifiable : un bloc JSON-LD de la page ne s'analyse pas comme du JSON valide.
   def("schema-jsonld-invalid", "balisage", W, "page", "JSON-LD invalide", "Un bloc JSON-LD illisible est ignoré par les moteurs : l'enrichissement attendu n'apparaît pas.", "Corrigez la syntaxe (virgules, guillemets) et testez-le avec l'outil de validation de Google."),
+  // verifiable : le validateur de données structurées relève une propriété requise absente ou vide (constat « required-missing »).
+  def("schema-required-missing", "balisage", E, "page", "Propriété requise absente des données structurées", "Sans toutes ses propriétés requises, un balisage n'est pas éligible aux résultats enrichis de Google.", "Renseignez les propriétés requises signalées dans le détail, puis testez la page avec l'outil de résultats enrichis de Google."),
+  // verifiable : le validateur relève une valeur au mauvais format (constat « invalid-value »).
+  def("schema-invalid-value", "balisage", E, "page", "Valeur invalide dans les données structurées", "Une valeur mal formée (date, prix, devise, adresse, note) est ignorée ou rejetée par les moteurs.", "Corrigez les valeurs signalées en respectant le format attendu (date ISO 8601, devise ISO 4217, adresse complète)."),
+  // verifiable : le validateur relève un @context absent ou différent de schema.org (constat « context-invalid »).
+  def("schema-context-invalid", "balisage", E, "page", "@context absent ou erroné dans les données structurées", "Sans @context valide pointant vers schema.org, les moteurs ne reconnaissent pas le vocabulaire du balisage.", "Ajoutez \"@context\": \"https://schema.org\" à chaque bloc JSON-LD."),
+  // verifiable : le validateur relève une propriété recommandée absente ou vide (constat « recommended-missing »).
+  def("schema-recommended-missing", "balisage", W, "page", "Propriété recommandée absente des données structurées", "Les propriétés recommandées enrichissent l'affichage dans les résultats et améliorent la compréhension de la page.", "Complétez le balisage avec les propriétés recommandées signalées dans le détail."),
+  // verifiable : le validateur relève une même entité déclarée plusieurs fois (constat « duplicate »).
+  def("schema-duplicate", "balisage", N, "page", "Données structurées en double", "Une même entité déclarée plusieurs fois (ou dans deux syntaxes) alourdit la page et peut brouiller l'interprétation.", "Conservez une seule déclaration par entité, de préférence en JSON-LD."),
+  // verifiable : le validateur relève une incohérence entre valeurs (constat « inconsistent »).
+  def("schema-inconsistent", "balisage", W, "page", "Données structurées incohérentes", "Des valeurs contradictoires (dates inversées, nombre d'avis nul avec une note) rendent le balisage peu fiable.", "Harmonisez les valeurs signalées pour qu'elles soient cohérentes entre elles et avec le contenu visible."),
   // verifiable : aucune page du site n'a Organization ni WebSite dans schemaTypes.
   def("site-no-organization-schema", "balisage", N, "site", "Aucun balisage Organization ou WebSite sur le site", "Ces balisages renseignent l'identité de l'entreprise (nom, logo, réseaux) auprès des moteurs.", "Ajoutez un balisage Organization ou WebSite en JSON-LD sur la page d'accueil."),
 ];

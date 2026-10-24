@@ -10,6 +10,7 @@ import { AUDIT_CHECKS } from "./checks-catalog";
 import { PAGE_CHECKS_A } from "./checks-logic-pages-a";
 import { PAGE_CHECKS_B } from "./checks-logic-pages-b";
 import { PAGE_CHECKS_C } from "./checks-logic-pages-c";
+import { STRUCTURED_PAGE_CHECKS } from "./checks-logic-structured";
 import { SITE_CHECKS } from "./checks-logic-site";
 import type {
   CheckErrorCounter,
@@ -25,7 +26,7 @@ import type {
 import type { AuditSiteFactsExtended } from "./site-facts";
 import { AUDIT_SEVERITIES, type AuditSeverity } from "./types";
 
-export const PAGE_REGISTRY: PageCheckRegistry = { ...PAGE_CHECKS_A, ...PAGE_CHECKS_B, ...PAGE_CHECKS_C };
+export const PAGE_REGISTRY: PageCheckRegistry = { ...PAGE_CHECKS_A, ...PAGE_CHECKS_B, ...PAGE_CHECKS_C, ...STRUCTURED_PAGE_CHECKS };
 export const SITE_REGISTRY: SiteCheckRegistry = SITE_CHECKS;
 
 /**

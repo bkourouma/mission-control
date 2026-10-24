@@ -9,6 +9,7 @@ const USAGE_LABELS: Record<string, string> = {
   command: "Commandes",
   titles: "Titres et descriptions",
   optimize: "Optimisation de page",
+  visibility: "Visibilité IA",
   report: "Résumé de rapport",
   other: "Autre",
 };

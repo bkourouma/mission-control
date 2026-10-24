@@ -5,12 +5,15 @@ export class AiError extends Error {
   readonly code: AiErrorCode;
   readonly status?: number;
   readonly retryAfterSeconds?: number;
-  constructor(code: AiErrorCode, message: string, options: { status?: number; retryAfterSeconds?: number } = {}) {
+  /** Coût (USD) déjà facturé et enregistré pour l'appel qui a échoué, s'il y en a un. */
+  readonly costUsd?: number;
+  constructor(code: AiErrorCode, message: string, options: { status?: number; retryAfterSeconds?: number; costUsd?: number } = {}) {
     super(message);
     this.name = "AiError";
     this.code = code;
     this.status = options.status;
     this.retryAfterSeconds = options.retryAfterSeconds;
+    this.costUsd = options.costUsd;
   }
 }
 

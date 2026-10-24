@@ -18,7 +18,7 @@ export const MAX_AI_MONTHLY_CAP_USD = 1000;
 export type AiEffort = "low" | "medium" | "high";
 
 /** Usage d'un appel : sert à la ventilation de la dépense (colonne `SeoAiSpend.usage`). */
-export const AI_USAGES = ["brief", "topics", "article", "command", "titles", "optimize", "report", "other"] as const;
+export const AI_USAGES = ["brief", "topics", "article", "command", "titles", "optimize", "visibility", "report", "other"] as const;
 export type AiUsage = (typeof AI_USAGES)[number];
 
 /**
@@ -143,4 +143,28 @@ export interface AiSpendStatus {
   callCount: number;
   /** Dépense du mois par usage. */
   byUsage: Record<string, number>;
+}
+
+/** Source web citée par un modèle « à recherche web » (URL http/https, titre éventuel). */
+export interface AiWebCitation {
+  url: string;
+  title: string | null;
+}
+
+/** Paramètres d'une recherche web : mêmes que les autres appels (texte libre, sans schéma). */
+export interface AiSearchOptions extends AiCallOptions {
+  /**
+   * Plancher de coût (USD) appliqué quand le fournisseur ne rapporte pas le coût : les frais de recherche web ne sont
+   * pas inclus dans le calcul par jetons. Jamais appliqué à un coût rapporté. Valeur invalide ou négative : ignorée.
+   */
+  minCostUsd?: number;
+}
+
+/** Résultat d'une recherche web : texte, sources citées, jetons et coût (frais de recherche compris si rapportés). */
+export interface AiSearchResult {
+  text: string;
+  citations: AiWebCitation[];
+  usage: AiUsageReport;
+  model: string;
+  truncated: boolean;
 }

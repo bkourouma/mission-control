@@ -549,7 +549,13 @@ Les routes existantes du suivi des positions sous `/api/seo/[siteId]/mots-cles` 
 | `…/[docId]/export` | GET `?format=docx\|html&version=` | Téléchargement ; 400 sans format valide |
 | `…/[docId]/publier` | GET ; POST (corps : extrait, catégories, étiquettes, envoi comme nouvel article) | GET : état d'envoi (connexion, texte validé ou non, envoi précédent, `canSend`) ; POST : envoie le texte au statut Validé vers WordPress, toujours en brouillon (un second envoi met à jour le même article). 409 `ALREADY_LIVE` (article déjà publié) ou site archivé, 409 `POST_GONE` (article introuvable), 400, 422, 502 ; jamais 401 pour un échec côté WordPress |
 | `…/[docId]/originalite` | GET ; POST `{ maxCostUsd }` | GET : `{ latest, history }` (dernier relevé d'originalité ou `null`, 10 relevés d'historique) ; POST : lance l'analyse à la demande, 200 `{ run }` ; 404, 409 (site archivé, `cost_changed`), 400, 503 (voir « Score d'originalité ») |
-| `…/[docId]/originalite/devis` | GET | `{ quote }` : pages à lire, SERP en cache ou non, coût estimé, textes du site comparés ; sans effet de bord |
+| `…/[docId]/originalite/devis` | GET | `{ quote }` : pages à lire, SERP en cache ou non, coût estimé, textes du site comparés ; sans effet de bord. Phase 3 : `?paraphrase=1` ajoute la part IA (`aiCostUsd`) ; le POST de `originalite` accepte `withParaphrase` |
+| `…/[docId]/originalite/reecriture/devis` | POST `{ runId, passageIndexes }` | `RewriteQuoteView` : nombre de passages, coût maximal estimé ; sans effet de bord (phase 3 ; squelette 501 tant que le lot « Réécriture anti-reprise » n'est pas livré) |
+| `…/[docId]/originalite/reecriture` | POST `{ runId, passageIndexes, maxCostUsd }` | `RewriteResult` : une proposition par passage (jusqu'à 10), rien n'est appliqué ni stocké ; 404, 409 (site inactif, `run_stale`, `cost_changed`), 400, 503, 402 (phase 3 ; squelette 501 pour l'instant) |
+| `…/[docId]/originalite/rapport-pdf` | GET | PDF « Rapport d'originalité » du dernier relevé du texte ; 404 sans relevé, 503 `pdf_unavailable` sans Chromium (phase 3, à venir) |
+| `/api/seo/[siteId]/originalite-pages` | GET ; POST | GET : dernier scan et pages notées (paginées, triées) ; POST : lance un scan en arrière-plan, un seul à la fois par site : 202 `{ scan }`, 404, 409 (`scan_running`, `site_archived`, `no_pages`) ; GET : paramètres `sort`, `order`, `level`, `limit`, `offset` (400 si invalides) et `history` des 5 derniers scans (phase 3) |
+| `/api/seo/[siteId]/originalite-pages/[scanId]` | GET | Statut du scan (pages lues / notées) et ses éléments, mêmes paramètres que GET ; 404 si le scan n'est pas du site (phase 3) |
+| `/api/seo/[siteId]/originalite-pages/[scanId]/annuler` | POST | Annule un scan en cours : 200 `{ scan }`, 409 `scan_finished` s'il est terminé (phase 3) |
 | `wordpress` | GET ; PUT (adresse, utilisateur, mot de passe d'application, catégorie par défaut) ; DELETE | GET : `configured`, adresse, catégorie par défaut, dernier test (jamais d'identifiant) ; PUT : enregistre les identifiants chiffrés (409 si site archivé, 400 adresse refusée) ; DELETE : 204 |
 | `wordpress/test` | POST (identifiants saisis, ou corps vide pour tester la connexion enregistrée) | 200 `{ ok, … }` ; `ok: false` avec `code` pour tout échec côté WordPress ; 400 corps invalide ou rien d'enregistré ; 409 site archivé pour des identifiants saisis |
 | `wordpress/terms` | GET | Catégories et étiquettes du WordPress relié, lues en direct (300 premiers éléments au plus) |
@@ -1017,6 +1023,36 @@ Note de 0 à 100 donnée à un texte de rédaction : la part du texte qui n'est 
 
 **Interface** (`src/components/seo/writing/originality/`). Onglet « Originalité » du panneau latéral (`originality-tab.tsx`, `originality-panel.tsx`) : jauge et rapport (`score-gauge.tsx`, `report-view.tsx`), passages repris et sources (`passages-list.tsx`, `sources-list.tsx`), historique (`history-list.tsx`). Cliquer un passage repris le surligne dans l'éditeur par une décoration TipTap (`originality-highlight-extension.ts`, positions calculées par `highlight-logic.ts`) : le surlignage n'ajoute aucune entrée à l'historique d'annulation de TipTap. Lancer une analyse passe par un devis (`flow.ts`, `quote-card.tsx`) : l'utilisateur confirme le coût affiché, qui part en `maxCostUsd` ; un `block` du devis (type `OriginalityQuoteView` de `schemas.ts`) désactive la confirmation et affiche son message. Un relevé est signalé périmé (`stale-notice.tsx`) quand le texte a changé depuis. Un avertissement non bloquant s'affiche sous le seuil de 60 dans le menu d'export et dans la boîte de publication WordPress, via la prop `notice` (`publication-warning.ts`, `publication-warning-view.tsx`). Les types de l'interface viennent tous de `schemas.ts` ; les réponses sont validées par `parseOriginalityOverview`, `parseOriginalityQuote` et `parseOriginalityRun` (`writing-api.ts`).
 
+#### Réécriture anti-reprise
+
+*À compléter par le lot « Réécriture anti-reprise » (phase 3).* Contrat : `RewriteProposal`, `RewriteQuoteView`, `RewriteResult` et constantes `REWRITE_*` dans `src/lib/seo/originality/types.ts` ; schémas des corps et réponses dans `schemas.ts` ; méthodes `quoteRewrite` et `runRewrite` de `WritingApi` ; routes `originalite/reecriture/devis` et `originalite/reecriture` (squelettes 501 livrés par le lot 0).
+
+#### Paraphrase par IA
+
+*À compléter par le lot « Paraphrase par IA » (phase 3).* Contrat : `ParaphrasedPassage`, `ParaphraseAnalysis`, champs facultatifs `paraphrases` et `paraphraseAnalysis` de `OriginalityReport` (relevés anciens valides, aucune migration : le rapport est du JSON), constantes `PARAPHRASE_*`, `OriginalityQuoteView.aiCostUsd` ; option `withParaphrase` du POST d'analyse et paramètre `?paraphrase=1` du devis (acceptés dès le lot 0, sans effet tant que le service ne les traite pas).
+
+#### Originalité des pages publiées
+
+Analyse **à la demande** (bouton « Analyser les pages publiées »), **sans IA, sans concurrents, sans coût** : chaque page publiée du site reçoit une note d'originalité (même moteur et mêmes seuils que le score d'un texte : `computeOriginality`, `SCORE_THRESHOLDS`) et la liste de ses doublons internes. Écran `/seo/[siteId]/originalite` (entrée « Originalité » du menu SEO du site).
+
+**Modèle de données** (migration additive `20261024200000_seo_phase3`). `SeoPageOriginalityScan` : un scan par analyse (`siteId` en cascade, `status` RUNNING / DONE / FAILED / CANCELED, `origin` audit / sitemap, `pagesPlanned`, `pagesRead`, `pagesScored`, `error`, `startedAt`, `finishedAt`). `SeoPageOriginality` : un élément par page (`scanId` en cascade, `url`, `title`, `wordCount`, `score` null si page illisible, `level`, `contentHash`, `duplicates` JSON `PageDuplicate[]`, `readError`). Les 5 derniers scans de chaque site sont conservés (`PAGE_SCAN_MAX_SCANS`).
+
+**Sélection** (`src/lib/seo/page-originality/select.ts`). Jusqu'à 100 pages (`PAGE_SCAN_MAX_PAGES`) du dernier `SiteAudit` réussi (`status SUCCESS`, `detailsPurgedAt null`) : `AuditPage` indexable, statut 200, au moins 80 mots, triées par liens entrants décroissants puis profondeur puis URL. Les pages de `contentHash` identique sont gardées **une seule fois** (la première) et signalées comme jumelles (élément créé sans lecture, doublon à 100 %). Sans audit exploitable, repli sur le sitemap du site (`audit/sitemap.ts`, récupérateur sûr, aucun identifiant). Aucune page : 409 `no_pages`.
+
+**Lecture et comparaison.** Lecture par `readSitePage` (garde SSRF, domaine du site seulement), 4 lectures en parallèle au plus et un départ toutes les 250 ms (`reader.ts`). Une page illisible garde son message dans `readError` sans faire échouer le scan. Le préfiltre (`prefilter.ts`) retient pour chaque page au plus 35 sources (`PREFILTER_MAX_SOURCES`) parmi les autres pages lues et les textes de l'éditeur (`createPrismaSiteTextLoader`, 200 au plus), selon le nombre de suites distinctes de 6 mots partagées. `scoring.ts` appelle le moteur et traduit les passages repris en `PageDuplicate` (page ou texte en face, mots partagés, ratio 0-1).
+
+**Scan en arrière-plan** (`service.ts`). `POST` répond 202 tout de suite et le travail continue dans le processus. Un seul scan à la fois par site (verrou en mémoire sur `globalThis`, `lock.ts`, 409 `scan_running`) ; annulable (`CANCELED`, la lecture en vol se termine) ; site archivé 409 `site_archived`. Les scans `RUNNING` absents du registre du processus (serveur redémarré) sont marqués `FAILED` (« Analyse interrompue par un redémarrage du serveur. ») à chaque lecture ou lancement. Les écritures finales de statut sont conditionnelles (seulement si le scan est encore `RUNNING`).
+
+**Routes** (`/api/seo/[siteId]/originalite-pages`) : `GET` (dernier scan, éléments triés/filtrés `sort`, `order`, `level`, `limit`, `offset`, et `history` de 5 scans), `POST` (lancer, 202 `{ scan }`), `GET /[scanId]`, `POST /[scanId]/annuler`. Ordre des contrôles : 404 (site, scan), 409, 400 (paramètres).
+
+**Interface** (`src/components/seo/page-originality/`). Lancement avec explication, progression (`role="progressbar"`, interrogation toutes les 2 s), tableau trié par note croissante avec doublons repliables (lien vers la page ou le texte), filtres, historique des 5 scans, états vide / erreur / échec / annulé, thème sombre, mobile 375 px.
+
+**Tests.** Logique pure et service sur données simulées (`*.test.ts`), un scan complet avec le vrai préfiltre et le vrai moteur, routes contre une base SQLite temporaire (`originalite-pages/routes.integration.test.ts`), rendu serveur des composants ; aucun appel réseau réel.
+
+#### Rapports de contenu et PDF d'originalité
+
+*À compléter par le lot « Rapports PDF » (phase 3).* Contrat : usages IA `rewrite` et `paraphrase` comptés dans le plafond mensuel commun (libellés « Réécriture anti-reprise » et « Reformulations (paraphrase) » dans `ai-settings-logic.ts`) ; le lot lit `SeoOriginalityRun` et `SeoPageOriginality*` par Prisma.
+
 ### Bon à savoir
 
 - **GA4 = sessions organiques de tous les moteurs** (Google, Bing, DuckDuckGo, etc.), pas seulement Google ; Search Console ne couvre que Google. Les deux sources ne se comparent donc pas terme à terme.
@@ -1046,6 +1082,7 @@ Alertes, plan d'actions et rapports (voir « Ticks du worker et branchement dans
 | `/seo/[siteId]/agent` | Agent SEO (reprise de l'existant) ; exige encore un site Umami lié (analyses indexées par l'UUID Umami) |
 | `/seo/[siteId]/backlinks` | **Backlinks** : liens entrants, domaines référents et autorité du domaine, relevé à la demande (voir « Backlinks et autorité de domaine ») |
 | `/seo/[siteId]/visibilite-ia` | **Visibilité IA** : citations du site dans les réponses des IA à recherche web, invites suivies : liste des invites (ajout, modification, activation, suppression, import, 20 au plus), relevé lancé après affichage du devis et confirmation du plafond, suivi de la progression, reprise ou annulation d'un relevé interrompu, matrice invite × modèle avec détail de chaque réponse, part de voix face aux concurrents, export CSV (voir « Visibilité dans les IA ») |
+| `/seo/[siteId]/originalite` | **Originalité** des pages publiées du site : note par page, doublons internes avec les autres pages et les textes de rédaction, scan à la demande (phase 3) |
 | `/seo/[siteId]/alertes` | **Alertes** : liste filtrable (statut, type, gravité, période), réglages du site et règles personnalisées (onglets via `?onglet=alertes`, `reglages` ou `regles`) |
 | `/seo/[siteId]/actions` | **Plan d'actions** : idées et tâches (onglets via `?onglet=idees` ou `taches`), repères des tâches « Fait » sur les courbes |
 | `/seo/[siteId]/rapports` | **Rapports** : liste des rapports du site et création à partir d'un modèle |
@@ -1142,6 +1179,7 @@ Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.ts
 | Publication WordPress (phase 2) | `src/lib/seo/wordpress/` | `src/app/api/seo/[siteId]/wordpress/**`, `src/app/api/seo/[siteId]/redaction/documents/[docId]/publier/`, `src/components/seo/wordpress/`, section « WordPress » des Paramètres |
 | Backlinks (phase 2) | `src/lib/seo/backlinks/`, `src/lib/dataforseo/` (endpoints Backlinks) | `src/app/api/seo/[siteId]/backlinks/**`, `src/app/seo/[siteId]/backlinks/`, `src/components/seo/backlinks/` |
 | Visibilité dans les IA (phase 2) | `src/lib/seo/ai-visibility/` | `src/app/api/seo/[siteId]/visibilite-ia/**`, `src/app/seo/[siteId]/visibilite-ia/`, `src/components/seo/ai-visibility/`, encart « Visibilité IA » des Paramètres |
+| Originalité des pages publiées (phase 3) | `src/lib/seo/page-originality/` (contrat `types.ts`, `schemas.ts` ; `ports.ts`, `select.ts`, `prefilter.ts`, `scoring.ts`, `reader.ts`, `service.ts`, `store.ts`, `mapper.ts`, `lock.ts`, `errors.ts`) | `src/app/api/seo/[siteId]/originalite-pages/**`, `src/app/seo/[siteId]/originalite/`, `src/components/seo/page-originality/` |
 | Score d'originalité | `src/lib/seo/originality/` (contrat `types.ts`, `schemas.ts`, `engine/` ; service : `service.ts`, `sources.ts`, `serp-source.ts`, `quote.ts`, `fingerprint.ts`, `store.ts`, `site-texts.ts`, `run-mapper.ts`, `lock.ts`, `ports.ts`, `compute.ts`, `errors.ts`, `route-kit.ts`) | `src/app/api/seo/[siteId]/redaction/documents/[docId]/originalite/**`, `src/components/seo/writing/originality/` |
 
 Un changement de schéma passe par `prisma/` et une migration ; les fichiers de chaque domaine sont détaillés dans sa section (« Suivi des positions et des concurrents (DataForSEO) », « Audit technique et vitesse »).

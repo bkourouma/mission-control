@@ -859,6 +859,7 @@ model Site {
   aiPrompts           SeoAiPrompt[]
   aiVisibilityRuns    SeoAiVisibilityRun[]
   wordpressConnection SeoWordPressConnection?
+  originalityScans    SeoPageOriginalityScan[]
   createdAt           DateTime                @default(now())
   updatedAt           DateTime                @updatedAt
 
@@ -1815,4 +1816,38 @@ model SeoWordPressConnection {
   lastTestMessage   String? // message français, sans secret
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+}
+
+// Originalité des pages publiées d'un site (phase 3) : un scan à la demande, ses pages notées. 5 scans conservés par site (rétention par le service).
+model SeoPageOriginalityScan {
+  id           String               @id @default(cuid())
+  siteId       String
+  site         Site                 @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  status       String // RUNNING | DONE | FAILED | CANCELED
+  origin       String // audit | sitemap
+  pagesPlanned Int                  @default(0)
+  pagesRead    Int                  @default(0)
+  pagesScored  Int                  @default(0)
+  error        String?
+  startedAt    DateTime             @default(now())
+  finishedAt   DateTime?
+  items        SeoPageOriginality[]
+
+  @@index([siteId, startedAt])
+}
+
+model SeoPageOriginality {
+  id          String                 @id @default(cuid())
+  scanId      String
+  scan        SeoPageOriginalityScan @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  url         String
+  title       String?
+  wordCount   Int                    @default(0)
+  score       Int? // null si page illisible
+  level       String? // good | watch | low
+  contentHash String?
+  duplicates  String                 @default("[]") // JSON PageDuplicate[]
+  readError   String?
+
+  @@index([scanId, score])
 }

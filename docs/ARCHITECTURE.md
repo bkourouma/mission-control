@@ -847,6 +847,42 @@ Règles communes : connexion obligatoire ; isolation par site (`siteId`), une re
 
 Un besoin de schéma ou de contrat hors de ces fichiers se signale à la personne qui tient les fondations au lieu d'être contourné.
 
+### Phase 2 : fondations communes
+
+Le lot 0 de la phase 2 a posé tout ce qui est partagé par les quatre fonctions ci-dessous : le schéma, la navigation et les écrans coquilles. Les quatre lots n'ont plus à toucher à `prisma/schema.prisma` ni à `nav-items.ts`.
+
+Migration `20261024090000_seo_phase2`, **strictement additive** : 8 `CREATE TABLE`, leurs index, et 5 colonnes nullables ajoutées (`AuditPage.schemaItems`, `SeoWritingDocument.wpPostId`, `wpPostUrl`, `wpStatus`, `wpSentAt`), sans `DROP`, `RENAME` ni réécriture de table. Les valeurs énumérées sont stockées en texte ; leurs listes vivent dans le fichier `types.ts` de chaque lot. Toutes les tables dépendent d'un site en `onDelete: Cascade` (directement, ou par leur instantané, leur relevé ou leur audit), sauf `SeoAiVisibilityResult.promptId` (`SetNull` : supprimer une invite garde l'historique, grâce à `promptText`).
+
+| Modèle | Rôle | Unicité et index |
+|---|---|---|
+| `AuditStructuredIssue` | Problème de données structurées d'une page d'un audit (type, propriété, gravité `error`/`warning`, `code` de règle, syntaxe, message, valeur bornée) | `[auditId, severity]` · `[auditId, type]` · `[pageId]` |
+| `SeoBacklinkSnapshot` | Relevé de backlinks d'un site, à la demande : totaux, dofollow/nofollow, rang brut du domaine (0-1000), JSON des répartitions, coût | `[siteId, date]` |
+| `SeoBacklink` · `SeoReferringDomain` | Liens et domaines référents d'un instantané | `[snapshotId, sourceRank]` · unique `[snapshotId, domain]` |
+| `SeoAiPrompt` | Invite suivie (20 au plus par site, limite dans le code) ; origine `manual` ou `keyword` | unique `[siteId, text]` · `[siteId, active]` |
+| `SeoAiVisibilityRun` | Relevé de visibilité : modèles, devis, coût réel, état `state` (`RUNNING`/`DONE`/`STOPPED`/`FAILED`), invites figées au lancement (`promptsSnapshot`), devis (`estimatedCostUsd`) | `[siteId, startedAt]` · `[status]` |
+| `SeoAiVisibilityResult` | Une réponse (invite × modèle) : domaine cité, nommé, rang de la source, extrait borné, sources et concurrents en JSON | unique `[runId, promptId, model]` · `[promptId, createdAt]` |
+| `SeoWordPressConnection` | Connexion WordPress d'un site (URL, identifiants chiffrés par `encryptJson`, catégorie par défaut, dernier test) | unique `siteId` |
+
+**Navigation.** Entrées « Backlinks » (`/seo/[siteId]/backlinks`) et « Visibilité IA » (`/seo/[siteId]/visibilite-ia`) entre Rédaction et Alertes (`nav-items.ts`, icônes dans `seo-nav.tsx`). « Données structurées » est le septième sous-onglet d'Audit (`audit-tabs-logic.ts`, segment `donnees-structurees`). WordPress est une section des Paramètres (`#wordpress`) et des boutons de l'éditeur de Rédaction ; « Visibilité IA » est un second encart de la section IA des Paramètres (`#ia`). Les libellés de dépense des services Backlinks sont dans `spend-summary-core.ts` (service de dépense `backlinks`, « Backlinks et autorité de domaine »).
+
+**Coquilles.** Les pages, `loading`, `error` (prop `retry`) et composants coquilles ont été posés par le lot 0 ; chaque lot remplace la coquille de son dossier : `src/components/seo/audit/structured/structured-screen.tsx`, `backlinks/backlinks-screen.tsx`, `ai-visibility/ai-visibility-screen.tsx` et `ai-visibility-settings-section.tsx`, `wordpress/wordpress-settings-section.tsx`.
+
+### Contrôle des données structurées
+
+*(à compléter par le lot 1)*
+
+### Publication WordPress
+
+*(à compléter par le lot 2)*
+
+### Backlinks et autorité de domaine
+
+*(à compléter par le lot 3)*
+
+### Visibilité dans les IA
+
+*(à compléter par le lot 4)*
+
 ### Bon à savoir
 
 - **GA4 = sessions organiques de tous les moteurs** (Google, Bing, DuckDuckGo, etc.), pas seulement Google ; Search Console ne couvre que Google. Les deux sources ne se comparent donc pas terme à terme.
@@ -874,6 +910,8 @@ Alertes, plan d'actions et rapports (voir « Ticks du worker et branchement dans
 | `/seo/[siteId]/positions/{pages,cannibalisation,elements-serp}` | Sous-onglets **Pages**, **Cannibalisation**, **Éléments SERP** (éléments présents et occupants) |
 | `/seo/[siteId]/concurrents` | Concurrents : comparaison, découverte, vue d'un domaine, variations, écart de mots-clés (site + 5 concurrents) |
 | `/seo/[siteId]/agent` | Agent SEO (reprise de l'existant) ; exige encore un site Umami lié (analyses indexées par l'UUID Umami) |
+| `/seo/[siteId]/backlinks` | **Backlinks** : liens entrants, domaines référents et autorité du domaine, relevé à la demande (coquille posée par le lot 0 ; contenu au lot 3) |
+| `/seo/[siteId]/visibilite-ia` | **Visibilité IA** : citations du site dans les réponses des IA à recherche web, invites suivies (coquille posée par le lot 0 ; contenu au lot 4) |
 | `/seo/[siteId]/alertes` | **Alertes** : liste filtrable (statut, type, gravité, période), réglages du site et règles personnalisées (onglets via `?onglet=alertes`, `reglages` ou `regles`) |
 | `/seo/[siteId]/actions` | **Plan d'actions** : idées et tâches (onglets via `?onglet=idees` ou `taches`), repères des tâches « Fait » sur les courbes |
 | `/seo/[siteId]/rapports` | **Rapports** : liste des rapports du site et création à partir d'un modèle |
@@ -885,6 +923,7 @@ Alertes, plan d'actions et rapports (voir « Ticks du worker et branchement dans
 | `/seo/[siteId]/audit/rapports` | **Rapports thématiques** : les huit rapports avec leurs compteurs par niveau et les répartitions (temps de réponse, types de données structurées) |
 | `/seo/[siteId]/audit/comparaison` | **Comparaison** de deux audits : évolution du score, problèmes nouveaux et corrigés par contrôle, pages ajoutées et disparues |
 | `/seo/[siteId]/audit/vitesse` | **Vitesse** : Core Web Vitals de l'accueil et des pages suivies, mobile ou ordinateur, répartition, détail d'une page avec courbe et recommandations, mesure à la demande, avertissement quand la clé PageSpeed manque |
+| `/seo/[siteId]/audit/donnees-structurees` | **Données structurées** : contrôle des blocs JSON-LD, microdata et RDFa des pages explorées (coquille posée par le lot 0 ; contenu au lot 1) |
 | `/seo/[siteId]/audit/synthese` | **Synthèse imprimable** de l'audit (`?audit=`) : page sans navigation, destinée à l'impression du navigateur (PDF) |
 | `/seo/[siteId]/mots-cles` | **Recherche de mots-clés**, sous-onglets Explorer (`/mots-cles`), Idées (`/idees`), Stratégie (`/strategie`), Listes (`/listes`) : fiche d'un mot-clé, idées et groupes, stratégie de contenu, listes |
 | `/seo/[siteId]/redaction` | **Rédaction**, sous-onglets Documents (`/redaction`), Fiche du site (`/fiche-site`), Optimiser une page (`/optimiser`) ; page d'un document `/redaction/[docId]` (404 hors du site) : documents, fiche du site, optimisation, éditeur à notes en direct |
@@ -965,6 +1004,10 @@ Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.ts
 | Audit technique et vitesse | `src/lib/seo/audit/`, `src/lib/seo/speed/` | voir « Organisation du code » dans « Audit technique et vitesse » |
 | Recherche de mots-clés et rédaction | `src/lib/seo/{keywords-research,writing,ai}/` | voir « Organisation du code » dans « Recherche de mots-clés et rédaction » |
 | Alertes, plan d'actions et rapports | `src/lib/seo/{alerts,actions,reports}/` | voir « Organisation du code » dans « Alertes, plan d'actions et rapports » |
+| Données structurées (phase 2) | `src/lib/seo/audit/` (extraction, validateur, contrôles) | `src/app/api/seo/[siteId]/audit/donnees-structurees/**`, `src/app/seo/[siteId]/audit/donnees-structurees/`, `src/components/seo/audit/structured/` |
+| Publication WordPress (phase 2) | `src/lib/seo/wordpress/` | `src/app/api/seo/[siteId]/wordpress/**`, `src/app/api/seo/[siteId]/redaction/documents/[docId]/publier/`, `src/components/seo/wordpress/`, section « WordPress » des Paramètres |
+| Backlinks (phase 2) | `src/lib/seo/backlinks/`, `src/lib/dataforseo/` (endpoints Backlinks) | `src/app/api/seo/[siteId]/backlinks/**`, `src/app/seo/[siteId]/backlinks/`, `src/components/seo/backlinks/` |
+| Visibilité dans les IA (phase 2) | `src/lib/seo/ai-visibility/` | `src/app/api/seo/[siteId]/visibilite-ia/**`, `src/app/seo/[siteId]/visibilite-ia/`, `src/components/seo/ai-visibility/`, encart « Visibilité IA » des Paramètres |
 
 Un changement de schéma passe par `prisma/` et une migration ; les fichiers de chaque domaine sont détaillés dans sa section (« Suivi des positions et des concurrents (DataForSEO) », « Audit technique et vitesse »).
 

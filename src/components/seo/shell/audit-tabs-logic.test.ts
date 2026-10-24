@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { activeAuditTab, AUDIT_TABS } from "./audit-tabs-logic";
 
 describe("AUDIT_TABS", () => {
-  it("six sous-onglets dans l'ordre", () => {
-    expect(AUDIT_TABS.map((t) => t.id)).toEqual(["vue-ensemble", "problemes", "pages", "rapports", "comparaison", "vitesse"]);
-    expect(AUDIT_TABS.map((t) => t.label)).toEqual(["Vue d'ensemble", "Problèmes", "Explorateur de pages", "Rapports thématiques", "Comparaison", "Vitesse"]);
+  it("sept sous-onglets dans l'ordre", () => {
+    expect(AUDIT_TABS.map((t) => t.id)).toEqual(["vue-ensemble", "problemes", "pages", "rapports", "comparaison", "vitesse", "donnees-structurees"]);
+    expect(AUDIT_TABS.map((t) => t.label)).toEqual(["Vue d'ensemble", "Problèmes", "Explorateur de pages", "Rapports thématiques", "Comparaison", "Vitesse", "Données structurées"]);
   });
   it("href : la vue d'ensemble est la racine d'Audit, les autres ont leur segment", () => {
     expect(AUDIT_TABS.map((t) => t.href("abc"))).toEqual([
@@ -14,6 +14,7 @@ describe("AUDIT_TABS", () => {
       "/seo/abc/audit/rapports",
       "/seo/abc/audit/comparaison",
       "/seo/abc/audit/vitesse",
+      "/seo/abc/audit/donnees-structurees",
     ]);
   });
   it("href encode l'identifiant du site", () => {
@@ -33,6 +34,7 @@ describe("activeAuditTab", () => {
     expect(activeAuditTab("/seo/abc/audit/pages/xyz")).toBe("pages");
     expect(activeAuditTab("/seo/abc/audit/pages/xyz/")).toBe("pages");
     expect(activeAuditTab("/seo/abc/audit/problemes/a/b")).toBe("problemes");
+    expect(activeAuditTab("/seo/abc/audit/donnees-structurees/page")).toBe("donnees-structurees");
   });
   it("segment inconnu : vue d'ensemble", () => {
     expect(activeAuditTab("/seo/abc/audit/inconnu")).toBe("vue-ensemble");

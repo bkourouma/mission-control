@@ -21,6 +21,8 @@ import {
 } from "./editor-logic";
 import { EditorToolbar } from "./editor-toolbar";
 import { HighlightExtension, setEditorHighlights } from "./highlight-extension";
+import { originalityRangeOf, type OriginalityHighlightSource } from "./originality/highlight-logic";
+import { OriginalityHighlightExtension, setOriginalityHighlights } from "./originality/originality-highlight-extension";
 
 /** Commandes que l'écran peut donner à l'éditeur (restauration d'une version, flux de génération, propositions de l'IA). */
 export interface ArticleEditorHandle {
@@ -33,6 +35,8 @@ export interface ArticleEditorHandle {
   insertAfterSelection(text: string, options?: { html?: string }): void;
   /** Sélectionne la première occurrence du texte, la fait défiler dans la vue ; faux si le texte est introuvable. */
   focusText(text: string): boolean;
+  /** Sélectionne un passage repris (décalages dans le texte brut analysé) et le fait défiler dans la vue ; faux si le texte a changé depuis le relevé. */
+  selectOriginalityRange(range: { start: number; end: number; expectedText: string }): boolean;
 }
 
 export interface ArticleEditorProps {
@@ -44,6 +48,8 @@ export interface ArticleEditorProps {
   onSelectionChange?: (selection: EditorSelection | null) => void;
   /** Analyse des notes dont on tire les phrases à surligner ; `null` : aucun surlignage. */
   highlights?: HighlightSource | null;
+  /** Passages repris à surligner (onglet Originalité) ; `null` : aucun. */
+  originalityHighlights?: OriginalityHighlightSource | null;
   showHighlights: boolean;
   /** Faux : lecture seule (pendant une génération). */
   editable?: boolean;
@@ -68,6 +74,7 @@ function createExtensions(placeholder: string) {
     }),
     Placeholder.configure({ placeholder }),
     HighlightExtension,
+    OriginalityHighlightExtension,
   ];
 }
 
@@ -92,6 +99,7 @@ const CONTENT_CLASSES = cn(
   "[&_.ProseMirror_li_p]:my-1",
   "[&_.ProseMirror_a]:text-primary [&_.ProseMirror_a]:underline [&_.ProseMirror_a]:underline-offset-2",
   "[&_.ProseMirror_.topic-highlight]:rounded-sm [&_.ProseMirror_.topic-highlight]:text-foreground",
+  "[&_.ProseMirror_.originality-highlight]:rounded-sm [&_.ProseMirror_.originality-highlight]:bg-amber-500/25 [&_.ProseMirror_.originality-highlight]:text-foreground [&_.ProseMirror_.originality-highlight]:underline [&_.ProseMirror_.originality-highlight]:decoration-amber-500 [&_.ProseMirror_.originality-highlight]:decoration-dotted [&_.ProseMirror_.originality-highlight]:underline-offset-4",
   "[&_.ProseMirror_p.is-editor-empty:first-child]:before:pointer-events-none [&_.ProseMirror_p.is-editor-empty:first-child]:before:float-left [&_.ProseMirror_p.is-editor-empty:first-child]:before:h-0 [&_.ProseMirror_p.is-editor-empty:first-child]:before:text-muted-foreground [&_.ProseMirror_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
 );
 
@@ -101,7 +109,7 @@ const CONTENT_CLASSES = cn(
  * et le navigateur ; en attendant, un cadre vide de même hauteur est affiché.
  */
 export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>(function ArticleEditor(
-  { content, onChange, onSelectionChange, highlights, showHighlights, editable = true, placeholder = "Commencez à écrire, ou générez l'article depuis le brief…", className },
+  { content, onChange, onSelectionChange, highlights, originalityHighlights, showHighlights, editable = true, placeholder = "Commencez à écrire, ou générez l'article depuis le brief…", className },
   ref,
 ) {
   const onChangeRef = useRef(onChange);
@@ -161,6 +169,10 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
     if (editor) setEditorHighlights(editor, highlights ?? null, showHighlights);
   }, [editor, highlights, showHighlights]);
 
+  useEffect(() => {
+    if (editor) setOriginalityHighlights(editor, originalityHighlights ?? null);
+  }, [editor, originalityHighlights]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -196,6 +208,12 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
         const found = locateText(index, text, 0);
         if (!found) return false;
         const range = plainRangeToPositions(index, found.start, found.end);
+        if (!range) return false;
+        return editor.chain().setTextSelection(range).focus().scrollIntoView().run();
+      },
+      selectOriginalityRange: (target) => {
+        if (!editor || editor.isDestroyed) return false;
+        const range = originalityRangeOf(target, collectTextBlocks(editor.state.doc));
         if (!range) return false;
         return editor.chain().setTextSelection(range).focus().scrollIntoView().run();
       },

@@ -46,17 +46,20 @@ import {
 import { ExportMenu } from "./export-menu";
 import { GenerationPanel } from "./generation-panel";
 import { computeLiveAnalysis } from "./live-scores";
+import type { OriginalityHighlightSource } from "./originality/highlight-logic";
+import { OriginalityPanel } from "./originality/originality-panel";
 import { ScoresPanel } from "./scores-panel";
 import { SelectionCommandBar } from "./selection-command-bar";
 import { TitlesPanel } from "./titles-panel";
 import { VersionsPanel } from "./versions-panel";
 
-type SideTab = "notes" | "brief" | "titles" | "versions";
+type SideTab = "notes" | "brief" | "titles" | "originality" | "versions";
 
 const SIDE_TABS: { value: SideTab; label: string }[] = [
   { value: "notes", label: "Notes" },
   { value: "brief", label: "Brief" },
   { value: "titles", label: "Titres" },
+  { value: "originality", label: "Originalité" },
   { value: "versions", label: "Versions" },
 ];
 
@@ -191,6 +194,8 @@ function EditorWorkspace({
   const [versionsKey, setVersionsKey] = useState(0);
   const [tab, setTab] = useState<SideTab>("notes");
   const [showTopics, setShowTopics] = useState(true);
+  const [originalityRuns, setOriginalityRuns] = useState(0);
+  const [originalityHighlights, setOriginalityHighlights] = useState<OriginalityHighlightSource | null>(null);
   const [validated, setValidated] = useState(() => isBriefReady(initial.brief));
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState<unknown>(undefined);
@@ -431,7 +436,7 @@ function EditorWorkspace({
               <Save aria-hidden />
               Enregistrer
             </Button>
-            <ExportMenu api={api} documentId={documentId} siteId={context.siteId} unsaved={dirty} disabled={dirty || saving || generating} />
+            <ExportMenu api={api} originalityApi={api} originalityRefreshKey={`${originalityRuns}-${savedAt ?? 0}`} documentId={documentId} siteId={context.siteId} unsaved={dirty} disabled={dirty || saving || generating} />
           </div>
         </div>
         {dirty && <p className="text-xs text-muted-foreground">L&apos;export reprend la dernière version enregistrée : enregistrez d&apos;abord vos modifications.</p>}
@@ -464,6 +469,7 @@ function EditorWorkspace({
             onSelectionChange={setSelection}
             highlights={highlights}
             showHighlights={showTopics}
+            originalityHighlights={originalityHighlights}
             editable={!generating}
           />
         </div>
@@ -502,6 +508,20 @@ function EditorWorkspace({
               title={title}
               content={content}
               onApplyTitle={setTitle}
+            />
+          </div>
+          <div {...tabPanelProps(tabBase, "originality")} hidden={tab !== "originality"} className="min-w-0">
+            <OriginalityPanel
+              api={api}
+              documentId={documentId}
+              siteId={context.siteId}
+              content={content}
+              dirty={dirty}
+              disabled={saving || generating}
+              active={tab === "originality"}
+              onHighlightsChange={setOriginalityHighlights}
+              onRunComplete={() => setOriginalityRuns((n) => n + 1)}
+              onSelectRange={(range) => editorRef.current?.selectOriginalityRange(range) ?? false}
             />
           </div>
           <div {...tabPanelProps(tabBase, "versions")} hidden={tab !== "versions"} className="min-w-0">

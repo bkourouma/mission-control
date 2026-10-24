@@ -12,6 +12,8 @@
  * - POST                 `/titres`                              `{ titles, descriptions, … }`
  * - POST                 `/optimiser`                           `{ document, suggestions, … }` (201)
  * - GET (fichier)        `/documents/{id}/export?format=docx|html`
+ * - GET / POST           `/documents/{id}/originalite`          `{ latest, history }` ; `{ run }`
+ * - GET                  `/documents/{id}/originalite/devis`    `{ quote }`
  *
  * Les erreurs sont des `ApiError` (le corps `{ error }` du serveur donne le message ; 402 et 503 sont conservés tels
  * quels). Un serveur injoignable donne une `ApiError` de statut 0 avec un message français ; une session expirée (401)
@@ -19,6 +21,14 @@
  */
 import { ApiError, api } from "@/lib/api-client";
 import { hardNavigate } from "@/lib/navigate";
+import {
+  originalityOverviewSchema,
+  originalityQuoteSchema,
+  originalityRunSchema,
+  type OriginalityOverview,
+  type OriginalityQuoteView,
+} from "@/lib/seo/originality/schemas";
+import type { OriginalityRun } from "@/lib/seo/originality/types";
 import {
   EMPTY_WRITING_PROFILE,
   contentBriefSchema,
@@ -91,6 +101,27 @@ export function parseProposals(raw: unknown): TitleDescriptionProposals {
   const value = unwrapObject<Record<string, unknown>>(raw, "proposals", "propositions");
   if (!Array.isArray(value.titles) || !Array.isArray(value.descriptions)) throw new ApiError(502, UNEXPECTED);
   return { titles: value.titles as LengthProposal[], descriptions: value.descriptions as LengthProposal[] };
+}
+
+/** Dernier relevé d'originalité et historique : `{ latest, history }` ; toute forme inattendue donne une erreur 502. */
+export function parseOriginalityOverview(raw: unknown): OriginalityOverview {
+  const parsed = originalityOverviewSchema.safeParse(raw);
+  if (!parsed.success) throw new ApiError(502, UNEXPECTED);
+  return parsed.data;
+}
+
+/** Devis d'originalité : `{ quote }` (ou la forme nue). */
+export function parseOriginalityQuote(raw: unknown): OriginalityQuoteView {
+  const parsed = originalityQuoteSchema.safeParse(unwrap(raw, "quote", "devis"));
+  if (!parsed.success) throw new ApiError(502, UNEXPECTED);
+  return parsed.data;
+}
+
+/** Relevé d'originalité lancé : `{ run }` (ou la forme nue). */
+export function parseOriginalityRun(raw: unknown): OriginalityRun {
+  const parsed = originalityRunSchema.safeParse(unwrap(raw, "run", "releve"));
+  if (!parsed.success) throw new ApiError(502, UNEXPECTED);
+  return parsed.data;
 }
 
 /** Erreur HTTP d'une réponse déjà reçue : message `{ error }` du serveur, sinon « Erreur 500 ». */
@@ -267,6 +298,16 @@ export function createRemoteWritingApi(siteId: string): WritingApi {
       const blob = await res.blob();
       const fileName = fileNameFromDisposition(res.headers.get("content-disposition")) ?? `document.${format}`;
       return { blob, fileName };
+    },
+
+    async getOriginality(documentId) {
+      return parseOriginalityOverview(await call<unknown>(`${documentUrl(documentId)}/originalite`));
+    },
+    async quoteOriginality(documentId) {
+      return parseOriginalityQuote(await call<unknown>(`${documentUrl(documentId)}/originalite/devis`));
+    },
+    async runOriginality(documentId, request, signal) {
+      return parseOriginalityRun(await call<unknown>(`${documentUrl(documentId)}/originalite`, { method: "POST", body: request, signal }));
     },
   };
 }

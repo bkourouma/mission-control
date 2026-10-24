@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Loader2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -171,12 +171,23 @@ export function PublishForm(p: PublishFormProps) {
   );
 }
 
+/** Corps du dialogue d'envoi : encart facultatif (non bloquant) au-dessus du formulaire. */
+export function PublishDialogBody({ notice, ...form }: PublishFormProps & { notice?: ReactNode }) {
+  return (
+    <>
+      {notice}
+      <PublishForm {...form} />
+    </>
+  );
+}
+
 export function WordPressPublish({
   siteId,
   documentId,
   refreshKey,
   unsaved = false,
   busy: externalBusy = false,
+  notice,
   className,
 }: {
   siteId: string;
@@ -186,6 +197,8 @@ export function WordPressPublish({
   unsaved?: boolean;
   /** Vrai : l'éditeur enregistre ou génère (envoi impossible pour l'instant). */
   busy?: boolean;
+  /** Encart facultatif en tête du dialogue d'envoi (ex. avertissement d'originalité, non bloquant). */
+  notice?: ReactNode;
   className?: string;
 }) {
   const [state, setState] = useState<WordPressPublishStateDto | null>(null);
@@ -341,7 +354,8 @@ export function WordPressPublish({
                 : "L'article sera créé en brouillon : vous le publierez dans WordPress."}
             </DialogDescription>
           </DialogHeader>
-          <PublishForm
+          <PublishDialogBody
+            notice={notice}
             title={state.suggestedTitle}
             form={form}
             onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}

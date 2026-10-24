@@ -23,6 +23,7 @@ import {
   newBlockId,
   removeBlock,
   sourceSupports,
+  sourceUnsupportedReason,
   splitDataUrl,
   toggleMeasure,
   uploadImageProblem,
@@ -119,6 +120,38 @@ describe("changement de source", () => {
       const d = defaultBlock("donut", "b-x", s) as { measure: string };
       expect(measureDef(s, d.measure)?.unit).toBe("count");
     }
+  });
+});
+
+describe("sources sans axe des dates (Originalité, Visibilité dans les IA)", () => {
+  it("n'acceptent pas de courbe ; les autres types oui", () => {
+    for (const s of ["originality", "ai_visibility"] as const) {
+      expect(sourceSupports("line", s)).toBe(false);
+      expect(sourceUnsupportedReason("line", s)).toBe("indisponible pour une courbe");
+      for (const t of ["metric", "table", "bar", "donut"] as const) expect(sourceSupports(t, s), `${t}/${s}`).toBe(true);
+    }
+    expect(sourceSupports("line", "backlinks")).toBe(true);
+    expect(sourceUnsupportedReason("line", "gsc")).toBe("");
+    expect(sourceUnsupportedReason("donut", "speed")).toBe("indisponible pour un anneau");
+  });
+  it("une courbe reste inchangée si on choisit une de ces sources", () => {
+    const line = defaultBlock("line", "b-x", "gsc") as LineBlock;
+    expect(changeSource(line, "originality")).toBe(line);
+  });
+  it("valeurs par défaut valides et mesures de départ attendues", () => {
+    expect(defaultBlock("metric", "b-x", "originality")).toMatchObject({ measure: "avg_score" });
+    expect(defaultBlock("table", "b-x", "originality")).toMatchObject({ dimension: "document", measures: ["avg_score"] });
+    expect(defaultBlock("donut", "b-x", "originality")).toMatchObject({ measure: "texts_analyzed", dimension: "document" });
+    expect(defaultBlock("bar", "b-x", "ai_visibility")).toMatchObject({ measure: "citation_rate", dimension: "model" });
+    expect(defaultBlock("donut", "b-x", "ai_visibility")).toMatchObject({ measure: "answers", dimension: "model" });
+    expect(defaultBlock("table", "b-x", "backlinks")).toMatchObject({ dimension: "domain", measures: ["total_backlinks"] });
+    expect(defaultBlock("line", "b-x", "backlinks")).toMatchObject({ measures: ["total_backlinks"] });
+  });
+  it("changer de source vers l'une d'elles garde un bloc valide", () => {
+    const table = { ...(defaultBlock("table", "b-x") as TableBlock), title: "Mon tableau", limit: 25 };
+    const c = changeSource(table, "originality") as TableBlock;
+    expect(c).toMatchObject({ source: "originality", title: "Mon tableau", limit: 25, dimension: "document", measures: ["avg_score"] });
+    expect(reportBlockSchema.safeParse(c).success).toBe(true);
   });
 });
 

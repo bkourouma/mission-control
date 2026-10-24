@@ -1,11 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_TYPES, type ReportBlock } from "@/lib/seo/reports/types";
+import { BLOCK_TYPES, REPORT_SOURCES, REPORT_TEMPLATES, type ReportBlock } from "@/lib/seo/reports/types";
 import { defaultBlock } from "./editor-logic";
 import { buildDemoPreviewHtml } from "./demo-preview";
 
 const period = { start: "2026-09-01", end: "2026-09-30" };
 const PNG = "iVBORw0KGgoAAAANSUhEUg==";
 const all = (): ReportBlock[] => BLOCK_TYPES.map((t, i) => defaultBlock(t, `b-${i}`));
+
+describe("buildDemoPreviewHtml : modèle « Contenu et originalité » et nouvelles sources", () => {
+  it("montre les blocs du modèle avec le libellé de la source et leur titre", () => {
+    const h = buildDemoPreviewHtml({ name: "Contenu et originalité", blocks: REPORT_TEMPLATES.content.blocks, period });
+    expect(h).toContain("Textes les moins originaux");
+    expect(h).toContain("Pages avec doublons");
+    expect(h).toContain("Originalité · du 1 septembre 2026 au 30 septembre 2026");
+    expect(h).toContain("Texte</th>");
+    expect(h).toContain("Bon");
+  });
+  it("couvre Visibilité dans les IA et Liens entrants", () => {
+    const blocks = REPORT_SOURCES.filter((s) => s === "ai_visibility" || s === "backlinks").flatMap((s) => [defaultBlock("metric", `m-${s}`, s), defaultBlock("table", `t-${s}`, s), defaultBlock("bar", `b-${s}`, s)]);
+    const h = buildDemoPreviewHtml({ name: "Rapport", blocks, period });
+    expect(h).toContain("Visibilité dans les IA ·");
+    expect(h).toContain("Liens entrants ·");
+    expect(h).toContain("Taux de citation");
+  });
+});
 
 describe("buildDemoPreviewHtml", () => {
   it("est déterministe", () => {

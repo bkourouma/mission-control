@@ -5,12 +5,15 @@
  */
 import type { DataBlock, ReportBlock, ReportSource } from "../types";
 import { isDataBlock } from "../types";
+import { resolveAiVisibilityBlock } from "./ai-visibility";
 import { resolveAlertsBlock } from "./alerts";
 import { resolveAuditBlock } from "./audit";
+import { resolveBacklinksBlock } from "./backlinks";
 import { resolveCompetitorsBlock } from "./competitors";
 import { resolveGa4Block } from "./ga4";
 import { resolveGscBlock } from "./gsc";
 import { UNAVAILABLE_NOTE, emptyDataBlock } from "./helpers";
+import { resolveOriginalityBlock } from "./originality";
 import { resolveRanksBlock } from "./ranks";
 import { resolveSpeedBlock } from "./speed";
 import { resolveTasksBlock } from "./tasks";
@@ -27,6 +30,9 @@ const RESOLVERS: Record<ReportSource, SourceResolver> = {
   competitors: resolveCompetitorsBlock,
   alerts: resolveAlertsBlock,
   tasks: resolveTasksBlock,
+  originality: resolveOriginalityBlock,
+  ai_visibility: resolveAiVisibilityBlock,
+  backlinks: resolveBacklinksBlock,
 };
 
 /**

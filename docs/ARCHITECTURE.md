@@ -1037,7 +1037,16 @@ Note de 0 à 100 donnée à un texte de rédaction : la part du texte qui n'est 
 
 #### Rapports de contenu et PDF d'originalité
 
-*À compléter par le lot « Rapports PDF » (phase 3).* Contrat : usages IA `rewrite` et `paraphrase` comptés dans le plafond mensuel commun (libellés « Réécriture anti-reprise » et « Reformulations (paraphrase) » dans `ai-settings-logic.ts`) ; le lot lit `SeoOriginalityRun` et `SeoPageOriginality*` par Prisma.
+Phase 3, lot 3. Deux volets, sans appel réseau ni IA.
+
+**Nouvelles sources de rapport** (`src/lib/seo/reports/types.ts`, résolveurs dans `reports/data/`) :
+- `originality` (« Originalité »), `data/originality.ts` : mesures `avg_score`, `texts_analyzed`, `texts_below_60`, `passages_copied` (dernier `SeoOriginalityRun` de chaque texte du site, état courant, indépendant de la période) et `pages_analyzed`, `pages_with_duplicates`, `page_avg_score`, `page_duplicates` (dernier `SeoPageOriginalityScan` de statut `DONE`). Dimensions `document`, `page`, `level` ; pas de courbe. Seuls scores, niveaux, compteurs, titres et URL sont lus, jamais les extraits ni le contenu des pages.
+- `ai_visibility` (« Visibilité dans les IA »), `data/ai-visibility.ts` : `citation_rate` (fraction, comme toutes les unités `percent`), `answers`, `mentions` du dernier relevé terminé ; dimensions `model` et `prompt`.
+- `backlinks` (« Liens entrants »), `data/backlinks.ts` : dernier `SeoBacklinkSnapshot` daté au plus tard le dernier jour de la période du bloc ; dimensions `domain` et `date`.
+- Sans relevé ni scan : valeurs `null` (jamais 0) et note « Donnée non disponible : … ». Une lecture qui échoue retombe sur la note générique, le rapport se produit quand même.
+- Modèle prêt « Contenu et originalité » (`REPORT_TEMPLATES.content`) : titre, mesures des textes, tableau des textes les moins originaux, niveaux, mesures des pages, tableau des pages avec doublons. Le résumé IA et l'envoi par e-mail sont inchangés.
+
+**PDF « Rapport d'originalité » d'un texte** (`src/lib/seo/originality/report-pdf/`) : `GET /api/seo/{siteId}/redaction/documents/{docId}/originalite/rapport-pdf` renvoie le PDF du dernier relevé (`application/pdf`, `no-store`). 404 sans relevé, 503 `pdf_unavailable` sans Chromium (`ReportPdfError` / `PDF_CHROMIUM_MISSING_MESSAGE`), 500 `pdf_failed` sinon. Le HTML (`html.ts`) réutilise les styles, le branding et `escapeHtml` des rapports : note et niveau, jauge SVG, passages repris avec leur source (liens http/https bornés et échappés), reformulations probables si `report.paraphrases` existe (lues par un schéma zod tolérant de `data.ts`), répétitions internes. Si le texte a changé depuis le relevé (empreinte différente), aucun extrait du document n'est affiché. Menu d'export de l'éditeur : entrée « Rapport d'originalité (PDF) », inactive sans relevé, avis si le relevé est périmé (`export-pdf-logic.ts`).
 
 ### Bon à savoir
 

@@ -122,9 +122,19 @@ export function isDirty(current: readonly ReportBlock[], saved: readonly ReportB
 
 // ─── Changement de source ────────────────────────────────────
 
-/** Vrai si la source peut alimenter ce type de bloc : un anneau exige au moins une mesure de type « nombre » (la source Vitesse n'en a aucune). */
+/**
+ * Vrai si la source peut alimenter ce type de bloc : un anneau exige au moins une mesure de type « nombre » (la source Vitesse
+ * n'en a aucune), une courbe exige un axe des dates (Originalité et Visibilité dans les IA n'en ont pas).
+ */
 export function sourceSupports(type: DataBlock["type"], source: ReportSource): boolean {
+  if (type === "line") return SOURCE_DIMENSIONS[source].some((d) => d.id === "date");
   return type !== "donut" || SOURCE_MEASURES[source].some((m) => m.unit === "count");
+}
+
+/** Motif (court) pour lequel une source ne convient pas à ce type de bloc, vide si elle convient. */
+export function sourceUnsupportedReason(type: DataBlock["type"], source: ReportSource): string {
+  if (sourceSupports(type, source)) return "";
+  return type === "line" ? "indisponible pour une courbe" : "indisponible pour un anneau";
 }
 
 /** Bloc de données reconfiguré pour une nouvelle source : mesures et dimension remplacées par des valeurs valides (inchangé si la source ne convient pas au type). */

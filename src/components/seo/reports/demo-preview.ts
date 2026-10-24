@@ -125,6 +125,10 @@ const SAMPLE_LABELS: Record<string, string[]> = {
   kind: ["Chute de trafic", "Perte de position", "Erreur technique", "Lenteur"],
   check: ["Balise title manquante", "Lien cassé", "Image sans texte alternatif", "Page lente", "Redirection en chaîne", "Contenu dupliqué"],
   assignee: ["Équipe SEO", "Rédaction", "Développement"],
+  document: ["Guide d'achat des chaussures de running", "Comment choisir sa crème solaire", "Les meilleurs aspirateurs du moment", "Louer une voiture en vacances", "Recette de la tarte aux pommes", "Comparatif des assurances habitation", "Nos conseils pour entretenir un vélo électrique", "Les codes promo : mode d'emploi"],
+  level: ["Bon", "À surveiller", "Faible"],
+  model: ["ChatGPT", "Gemini", "Claude", "Perplexity"],
+  prompt: ["Quel est le meilleur site pour louer une voiture ?", "Comment choisir une assurance habitation ?", "Où acheter des chaussures de running ?", "Quelle crème solaire choisir pour un enfant ?"],
 };
 function sampleLabel(block: DataBlock, dimension: string, i: number): string {
   const pool = SAMPLE_LABELS[dimension];

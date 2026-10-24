@@ -857,9 +857,9 @@ Migration `20261024090000_seo_phase2`, **strictement additive** : 8 `CREATE TABL
 |---|---|---|
 | `AuditStructuredIssue` | Problème de données structurées d'une page d'un audit (type, propriété, gravité `error`/`warning`, `code` de règle, syntaxe, message, valeur bornée) | `[auditId, severity]` · `[auditId, type]` · `[pageId]` |
 | `SeoBacklinkSnapshot` | Relevé de backlinks d'un site, à la demande : totaux, dofollow/nofollow, rang brut du domaine (0-1000), JSON des répartitions, coût | `[siteId, date]` |
-| `SeoBacklink` · `SeoReferringDomain` | Liens et domaines référents d'un instantané | `[snapshotId, sourceRank]` · unique `[snapshotId, domain]` |
+| `SeoBacklink` · `SeoReferringDomain` | Liens et domaines référents d'un instantané | `[snapshotId, sourceRank]` · unique `[snapshotId, domain]` · `SeoReferringDomain [snapshotId, rank]` |
 | `SeoAiPrompt` | Invite suivie (20 au plus par site, limite dans le code) ; origine `manual` ou `keyword` | unique `[siteId, text]` · `[siteId, active]` |
-| `SeoAiVisibilityRun` | Relevé de visibilité : modèles, devis, coût réel, état `state` (`RUNNING`/`DONE`/`STOPPED`/`FAILED`), invites figées au lancement (`promptsSnapshot`), devis (`estimatedCostUsd`) | `[siteId, startedAt]` · `[status]` |
+| `SeoAiVisibilityRun` | Relevé de visibilité : modèles, devis, coût réel, état `state` (`RUNNING`/`DONE`/`STOPPED`/`FAILED`), invites figées au lancement (`promptsSnapshot`), devis (`estimatedCostUsd`) | `[siteId, startedAt]` · `[state]` |
 | `SeoAiVisibilityResult` | Une réponse (invite × modèle) : domaine cité, nommé, rang de la source, extrait borné, sources et concurrents en JSON | unique `[runId, promptId, model]` · `[promptId, createdAt]` |
 | `SeoWordPressConnection` | Connexion WordPress d'un site (URL, identifiants chiffrés par `encryptJson`, catégorie par défaut, dernier test) | unique `siteId` |
 

@@ -163,7 +163,7 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
             description="Envoyez vos textes validés en brouillon sur votre site WordPress. Vous publiez ensuite depuis WordPress."
           >
             <Card>
-              <WordPressSettingsSection siteId={site.id} />
+              <WordPressSettingsSection siteId={site.id} archived={site.archived} />
             </Card>
           </Section>
 

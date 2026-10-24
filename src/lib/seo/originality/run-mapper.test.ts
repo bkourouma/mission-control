@@ -84,3 +84,52 @@ describe("run-mapper", () => {
     expect(toRunSummary(row({ level: "excellent" }), "h1")).toBeNull();
   });
 });
+
+describe("run-mapper : reformulations", () => {
+  const para = { start: 10, end: 60, wordCount: 9, sourceId: "s1", excerpt: "phrase de la source", confidence: 88 };
+  const analysis = { checked: true, pairsJudged: 3, costUsd: 0.01, message: null };
+
+  it("ancien relevé sans reformulations : relu à l'identique, sans clé paraphrases ni paraphraseAnalysis", () => {
+    const out = parseStoredReport(serializeReport(report));
+    expect(out).toEqual(report);
+    expect(out && "paraphrases" in out).toBe(false);
+    expect(out && "paraphraseAnalysis" in out).toBe(false);
+    expect(Object.keys(out ?? {}).sort()).toEqual(Object.keys(report).sort());
+  });
+
+  it("relevé avec reformulations : aller-retour", () => {
+    const withPara = { ...report, paraphrases: [para], paraphraseAnalysis: analysis };
+    expect(parseStoredReport(serializeReport(withPara))).toEqual(withPara);
+    const run = toOriginalityRun(row({ report: serializeReport(withPara) }), "h1");
+    expect(run?.report.paraphrases).toEqual([para]);
+    expect(run?.report.paraphraseAnalysis).toEqual(analysis);
+  });
+
+  it("analyse seule (indisponible, sans passages) acceptée ; passages vides acceptés", () => {
+    const unavailable = { checked: false, pairsJudged: 0, costUsd: 0, message: "IA absente." };
+    expect(parseStoredReport(JSON.stringify({ ...report, paraphraseAnalysis: unavailable }))).toEqual({ ...report, paraphraseAnalysis: unavailable });
+    expect(parseStoredReport(JSON.stringify({ ...report, paraphrases: [] }))?.paraphrases).toEqual([]);
+  });
+
+  it("reformulations invalides : relevé illisible (null)", () => {
+    for (const bad of [
+      { ...para, confidence: 101 },
+      { ...para, confidence: 70.5 },
+      { ...para, confidence: -1 },
+      { ...para, start: -1 },
+      { ...para, sourceId: 3 },
+    ]) {
+      expect(parseStoredReport(JSON.stringify({ ...report, paraphrases: [bad] }))).toBeNull();
+    }
+    expect(parseStoredReport(JSON.stringify({ ...report, paraphraseAnalysis: { ...analysis, costUsd: -1 } }))).toBeNull();
+    expect(parseStoredReport(JSON.stringify({ ...report, paraphraseAnalysis: { checked: true } }))).toBeNull();
+    expect(parseStoredReport(JSON.stringify({ ...report, paraphrases: "x" }))).toBeNull();
+  });
+
+  it("borne le nombre de reformulations (200) et la longueur des extraits", () => {
+    const many = Array.from({ length: 250 }, () => ({ ...para, excerpt: "y".repeat(EXCERPT_MAX + 40) }));
+    const out = parseStoredReport(JSON.stringify({ ...report, paraphrases: many }));
+    expect(out?.paraphrases).toHaveLength(200);
+    expect(out?.paraphrases?.[0]?.excerpt).toHaveLength(EXCERPT_MAX);
+  });
+});

@@ -7,6 +7,10 @@
  * Ordre des contrôles de `runOriginality` : 404 (site, document) -> 409 (site archivé, relevé déjà en cours) -> 400 (montant
  * invalide, texte vide) -> 503 / 402 / 409 `cost_changed` (devis) -> rassemblement des sources -> calcul -> enregistrement.
  * Le verrou du texte est posé juste après le contrôle d'archivage et libéré dans un `finally` couvrant tout le reste.
+ *
+ * Option « reformulations » (`withParaphrase`) : un complément par IA, jamais bloquant. Le devis ajoute la part IA (coût maximal
+ * estimé) à la part SERP ; si l'IA est indisponible (non configurée, plafond mensuel d'IA), l'analyse exacte part quand même et
+ * le relevé le dit. Un échec de l'IA ne fait jamais perdre le relevé exact ; note, niveau et passages ne dépendent pas d'elle.
  */
 import { DEFAULT_MONTHLY_CAP_USD, roundUsd } from "@/lib/dataforseo/config";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
@@ -18,12 +22,25 @@ import { readCompetitorPages, type ReadPage } from "@/lib/seo/writing/page-reade
 import { loadSite, type WritingSite } from "@/lib/seo/writing/route-kit";
 import type { SerpTop10Deps, SerpTopRow } from "@/lib/seo/writing/serp-top10";
 import { htmlToText, type WritingDocumentDto } from "@/lib/seo/writing/types";
+import { formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
+import { getAiSpend } from "@/lib/seo/ai/spend";
+import { defaultAiPort, type AiPort } from "@/lib/seo/writing/ai-port";
 import { defaultCompute } from "./compute";
 import { OriginalityHttpError } from "./errors";
 import { contentHashOfHtml } from "./fingerprint";
 import { acquireDocumentLock } from "./lock";
 import type { ComputeOriginality, OriginalityStore, SiteTextLoader, SiteTextRow, StoredRun } from "./ports";
-import { buildOriginalityQuote, checkOriginalityQuote, type OriginalityBlock, type OriginalityQuoteInfo } from "./quote";
+import { analyzeParaphrases, mergeParaphrases, paraphraseUnavailable } from "./paraphrase/analyze";
+import { estimateParaphraseMaxCostUsd } from "./paraphrase/quote";
+import type { AnalyzeParaphrasesInput, ParaphraseOutcome } from "./paraphrase/types";
+import {
+  buildOriginalityQuote,
+  checkOriginalityQuote,
+  withParaphraseCost,
+  type OriginalityBlock,
+  type OriginalityQuoteInfo,
+  type ParaphraseAvailability,
+} from "./quote";
 import { serializeReport, toOriginalityRun, toRunSummary } from "./run-mapper";
 import type { OriginalityOverview, OriginalityQuoteView } from "./schemas";
 import { fetchSerpRows, isSerpConfigured, peekSerpTop10 } from "./serp-source";
@@ -42,9 +59,19 @@ export interface OriginalityDeps {
   serp?: SerpTop10Deps;
   readPages?: (urls: string[]) => Promise<{ pages: ReadPage[]; failures: { url: string; reason: string }[] }>;
   now?: () => Date;
+  /** Client IA des reformulations (défaut : client partagé). */
+  ai?: AiPort;
+  /** Analyse des reformulations (défaut : celle du module `paraphrase`). Ne doit jamais lever, mais le service s'en protège. */
+  analyzeParaphrases?: (input: AnalyzeParaphrasesInput, deps?: { ai?: AiPort }) => Promise<ParaphraseOutcome>;
+  /** Reste du plafond mensuel d'IA (USD) ; null si illisible (défaut : `getAiSpend().remainingUsd`). */
+  aiRemainingUsd?: () => Promise<number | null>;
 }
 
 export type { OriginalityOverview, OriginalityQuoteView };
+
+const AI_NOT_CONFIGURED_MESSAGE =
+  "L'IA n'est pas configurée : ajoutez la clé OPENROUTER_API_KEY dans le fichier .env du serveur, puis redémarrez l'application.";
+const PARAPHRASE_FAILED_MESSAGE = "L'analyse des reformulations a échoué : l'analyse exacte est conservée.";
 
 const NO_LOCATION_MESSAGE = "Indiquez le pays du document (ou du site) pour relever les résultats de Google.";
 
@@ -57,6 +84,17 @@ const resolve = (deps: OriginalityDeps) => ({
   readPages: deps.readPages ?? ((urls: string[]) => readCompetitorPages(urls)),
   serp: deps.serp ?? {},
   now: deps.now ?? deps.serp?.now ?? (() => new Date()),
+  ai: deps.ai ?? defaultAiPort,
+  analyzeParaphrases: deps.analyzeParaphrases ?? analyzeParaphrases,
+  aiRemainingUsd:
+    deps.aiRemainingUsd ??
+    (async (): Promise<number | null> => {
+      try {
+        return (await getAiSpend()).remainingUsd;
+      } catch {
+        return null;
+      }
+    }),
 });
 
 type Resolved = ReturnType<typeof resolve>;
@@ -80,8 +118,42 @@ async function remainingCapUsd(d: Resolved): Promise<number | null> {
   }
 }
 
+/**
+ * Décision « reformulations disponibles », commune au devis et au lancement. `null` : l'option n'est pas demandée.
+ * Un reste de plafond d'IA illisible n'empêche pas l'option (le client IA applique lui-même le plafond).
+ */
+async function paraphraseAvailability(withParaphrase: boolean, d: Resolved): Promise<ParaphraseAvailability | null> {
+  if (!withParaphrase) return null;
+  let state: ReturnType<AiPort["getAiState"]>;
+  try {
+    state = d.ai.getAiState();
+  } catch {
+    return { available: false, message: AI_NOT_CONFIGURED_MESSAGE };
+  }
+  if (!state.configured) return { available: false, message: state.message?.trim() || AI_NOT_CONFIGURED_MESSAGE };
+  const aiCostUsd = estimateParaphraseMaxCostUsd(state.model);
+  let remaining: number | null = null;
+  try {
+    remaining = await d.aiRemainingUsd();
+  } catch {
+    remaining = null;
+  }
+  if (remaining !== null && aiCostUsd > remaining + 1e-9) {
+    return {
+      available: false,
+      message: `Le plafond mensuel d'IA ne permet pas de chercher les reformulations (${formatQuoteUsd(aiCostUsd)} estimés, ${formatQuoteUsd(Math.max(0, remaining))} restants) : l'analyse exacte reste possible.`,
+    };
+  }
+  return { available: true, aiCostUsd };
+}
+
 interface Context {
+  /** Devis complet (part SERP + part IA éventuelle, message d'indisponibilité de l'IA compris). */
   quote: OriginalityQuoteInfo;
+  /** Devis sans la part IA : son `message` explique le mode, seul à figurer dans `failures`. */
+  baseQuote: OriginalityQuoteInfo;
+  /** Décision des reformulations ; null si l'option n'est pas demandée. */
+  paraphrase: ParaphraseAvailability | null;
   remainingUsd: number | null;
   /** Relevé SERP frais en cache (lignes brutes), null sinon. */
   cachedRows: SerpTopRow[] | null;
@@ -92,7 +164,7 @@ interface Context {
 }
 
 /** Devis et éléments qui le fondent : lecture seule (cache SERP sans réseau, textes du site, plafond restant). */
-async function buildContext(site: WritingSite, doc: WritingDocumentDto, d: Resolved): Promise<Context> {
+async function buildContext(site: WritingSite, doc: WritingDocumentDto, d: Resolved, withParaphrase = false): Promise<Context> {
   const locationCode = doc.locationCode ?? locationCodeForCountry(site.country) ?? null;
   const keyword = (doc.keyword ?? "").trim();
 
@@ -113,8 +185,12 @@ async function buildContext(site: WritingSite, doc: WritingDocumentDto, d: Resol
     siteDocuments: siteSources(siteTexts).length,
   });
   const locationMissing = !canSearch && quote.mode === "site_only";
+  const baseQuote = locationMissing ? { ...quote, message: NO_LOCATION_MESSAGE } : quote;
+  const paraphrase = await paraphraseAvailability(withParaphrase, d);
   return {
-    quote: locationMissing ? { ...quote, message: NO_LOCATION_MESSAGE } : quote,
+    quote: paraphrase ? withParaphraseCost(baseQuote, paraphrase) : baseQuote,
+    baseQuote,
+    paraphrase,
     remainingUsd: await remainingCapUsd(d),
     cachedRows,
     siteTexts,
@@ -142,10 +218,15 @@ export async function getOriginalityOverview(siteId: string, docId: string, deps
 }
 
 /** Devis du relevé et obstacle éventuel (`block`). Lecture seule : un site archivé ou un texte vide n'est pas une erreur ici. */
-export async function getOriginalityQuote(siteId: string, docId: string, deps: OriginalityDeps = {}): Promise<OriginalityQuoteView> {
+export async function getOriginalityQuote(
+  siteId: string,
+  docId: string,
+  deps: OriginalityDeps = {},
+  opts: { withParaphrase?: boolean } = {},
+): Promise<OriginalityQuoteView> {
   const d = resolve(deps);
   const { site, doc } = await loadSubject(siteId, docId, d);
-  const ctx = await buildContext(site, doc, d);
+  const ctx = await buildContext(site, doc, d, opts.withParaphrase === true);
   // Même réponse que le POST : sans mot-clé ni pays et sans autre texte du site, ce n'est pas un problème de configuration.
   const block: OriginalityBlock | null =
     ctx.locationMissing && ctx.quote.siteDocuments === 0
@@ -160,11 +241,18 @@ function blockToError(block: OriginalityBlock, quote?: OriginalityQuoteInfo): Or
   return new OriginalityHttpError(block.status, block.message, block.code, extra);
 }
 
-/** Lance un relevé d'originalité du texte. `maxCostUsd` : le devis que l'utilisateur a confirmé. */
+/**
+ * Lance un relevé d'originalité du texte. `maxCostUsd` : le devis TOTAL que l'utilisateur a confirmé (part IA comprise).
+ * `withParaphrase` : cherche aussi les reformulations (complément par IA, jamais bloquant).
+ */
 export async function runOriginality(
   siteId: string,
   docId: string,
-  input: { maxCostUsd?: number; readInput?: () => Promise<{ maxCostUsd?: number }> },
+  input: {
+    maxCostUsd?: number;
+    withParaphrase?: boolean;
+    readInput?: () => Promise<{ maxCostUsd?: number; withParaphrase?: boolean }>;
+  },
   deps: OriginalityDeps = {},
 ): Promise<OriginalityRun> {
   const d = resolve(deps);
@@ -178,7 +266,9 @@ export async function runOriginality(
   try {
     // 3. 400
     // `readInput` : la route lit le corps ici, après les contrôles 404 et 409 (une erreur de corps est un 400).
-    const maxCostUsd = input.readInput ? (await input.readInput()).maxCostUsd : input.maxCostUsd;
+    const given = input.readInput ? await input.readInput() : input;
+    const maxCostUsd = given.maxCostUsd;
+    const withParaphrase = given.withParaphrase === true;
     if (maxCostUsd !== undefined && (!Number.isFinite(maxCostUsd) || maxCostUsd < 0)) {
       throw new HttpError(400, "Le montant maximal confirmé est invalide.");
     }
@@ -188,7 +278,7 @@ export async function runOriginality(
     }
 
     // 4. 503, 402, 409 cost_changed
-    const ctx = await buildContext(site, doc, d);
+    const ctx = await buildContext(site, doc, d, withParaphrase);
     if (ctx.locationMissing && ctx.quote.siteDocuments === 0) {
       throw new OriginalityHttpError(400, NO_LOCATION_MESSAGE, "no_location");
     }
@@ -218,25 +308,46 @@ export async function runOriginality(
       const read = foreign.length > 0 ? await d.readPages(foreign.map((r) => r.url)) : { pages: [], failures: [] };
       competitors = competitorSources(read.pages, foreign, { ownDomain: site.domain, ownUrl: doc.sourceUrl });
       failures.push(...read.failures.map((f) => ({ url: f.url, reason: f.reason })));
-    } else if (ctx.quote.message) {
-      failures.push({ url: "", reason: ctx.quote.message });
+    } else if (ctx.baseQuote.message) {
+      failures.push({ url: "", reason: ctx.baseQuote.message });
     }
     const sources = assembleSources(competitors, siteSources(ctx.siteTexts));
 
     // 6. Calcul (si le moteur échoue, rien n'est enregistré)
+    const engineSources = sources;
     const report = d.compute({ text, sources });
     report.failures = [...report.failures, ...failures];
+
+    // 6 bis. Reformulations (option) : complément par IA, le relevé exact est toujours conservé
+    let finalReport = report;
+    if (ctx.paraphrase) {
+      if (!ctx.paraphrase.available) {
+        finalReport = { ...report, paraphraseAnalysis: paraphraseUnavailable(ctx.paraphrase.message) };
+      } else {
+        try {
+          const outcome = await d.analyzeParaphrases(
+            { text, report, sources: engineSources, siteId: site.id, documentId: doc.id },
+            { ai: d.ai },
+          );
+          finalReport = mergeParaphrases(report, outcome);
+          const aiCost = outcome.analysis.costUsd;
+          if (Number.isFinite(aiCost) && aiCost > 0) costUsd = roundUsd(costUsd + aiCost);
+        } catch {
+          finalReport = { ...report, paraphraseAnalysis: paraphraseUnavailable(PARAPHRASE_FAILED_MESSAGE) };
+        }
+      }
+    }
 
     // 7. Enregistrement
     const hash = contentHashOfHtml(doc.content);
     const data = {
       documentId: doc.id,
       contentHash: hash,
-      score: report.score,
-      level: report.level,
+      score: finalReport.score,
+      level: finalReport.level,
       costUsd,
       fromCache,
-      report: serializeReport(report),
+      report: serializeReport(finalReport),
     };
     let stored: StoredRun;
     try {

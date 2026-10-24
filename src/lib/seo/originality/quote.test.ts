@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SERP_LIVE_COST_PER_PAGE_USD } from "@/lib/seo/keywords-research/cost";
-import { SERP_PAGES_MAX, buildOriginalityQuote, checkOriginalityQuote, type OriginalityQuoteInfo } from "./quote";
+import { SERP_PAGES_MAX, buildOriginalityQuote, checkOriginalityQuote, serpCostUsd, withParaphraseCost, type OriginalityQuoteInfo } from "./quote";
 
 const full = (over: Partial<OriginalityQuoteInfo> = {}): OriginalityQuoteInfo => ({
   pagesToRead: 10,
@@ -68,5 +68,44 @@ describe("checkOriginalityQuote", () => {
     expect(checkOriginalityQuote({ quote: siteOnly(0), remainingUsd: 0, maxCostUsd: -1 })?.code).toBe("not_configured");
     expect(checkOriginalityQuote({ quote: full({ estimatedCostUsd: 0.5 }), remainingUsd: 0.1, maxCostUsd: 0.1 })?.code).toBe("cap_reached");
     expect(checkOriginalityQuote({ quote: full({ estimatedCostUsd: 0.5 }), remainingUsd: 1, maxCostUsd: 0.1 })?.code).toBe("cost_changed");
+  });
+});
+
+describe("part IA du devis", () => {
+  it("withParaphraseCost : disponible, le total est la part SERP + la part IA", () => {
+    const out = withParaphraseCost(full(), { available: true, aiCostUsd: 0.03 });
+    expect(out.aiCostUsd).toBe(0.03);
+    expect(out.estimatedCostUsd).toBeCloseTo(SERP_LIVE_COST_PER_PAGE_USD + 0.03, 9);
+    expect(serpCostUsd(out)).toBeCloseTo(SERP_LIVE_COST_PER_PAGE_USD, 9);
+    expect(out.message).toBeNull();
+  });
+  it("withParaphraseCost : indisponible, message ajouté (séparé par un espace), aucun coût, aucune clé aiCostUsd", () => {
+    const base = withParaphraseCost(full({ message: "Mode." }), { available: false, message: "IA absente." });
+    expect(base.message).toBe("Mode. IA absente.");
+    expect(base.estimatedCostUsd).toBe(SERP_LIVE_COST_PER_PAGE_USD);
+    expect("aiCostUsd" in base).toBe(false);
+    expect(withParaphraseCost(full(), { available: false, message: "IA absente." }).message).toBe("IA absente.");
+  });
+  it("withParaphraseCost ne modifie pas le devis d'origine", () => {
+    const q = full();
+    withParaphraseCost(q, { available: true, aiCostUsd: 0.1 });
+    expect(q.estimatedCostUsd).toBe(SERP_LIVE_COST_PER_PAGE_USD);
+    expect(q.aiCostUsd).toBeUndefined();
+  });
+  it("cap_reached ne regarde que la part SERP : une grosse part IA ne déclenche pas le 402", () => {
+    const quote = full({ estimatedCostUsd: SERP_LIVE_COST_PER_PAGE_USD + 0.5, aiCostUsd: 0.5 });
+    expect(checkOriginalityQuote({ quote, remainingUsd: SERP_LIVE_COST_PER_PAGE_USD })).toBeNull();
+    const b = checkOriginalityQuote({ quote, remainingUsd: 0.001 });
+    expect(b).toMatchObject({ code: "cap_reached", status: 402 });
+    expect(b?.message).toContain("0,00 $");
+  });
+  it("cache SERP + IA seule : coût SERP nul, jamais de 402 même avec un reste nul", () => {
+    const quote = full({ serpCached: true, estimatedCostUsd: 0.04, aiCostUsd: 0.04 });
+    expect(checkOriginalityQuote({ quote, remainingUsd: 0 })).toBeNull();
+  });
+  it("cost_changed se juge sur le total (part IA comprise)", () => {
+    const quote = full({ estimatedCostUsd: SERP_LIVE_COST_PER_PAGE_USD + 0.05, aiCostUsd: 0.05 });
+    expect(checkOriginalityQuote({ quote, remainingUsd: null, maxCostUsd: SERP_LIVE_COST_PER_PAGE_USD })).toMatchObject({ code: "cost_changed", status: 409 });
+    expect(checkOriginalityQuote({ quote, remainingUsd: null, maxCostUsd: SERP_LIVE_COST_PER_PAGE_USD + 0.05 })).toBeNull();
   });
 });

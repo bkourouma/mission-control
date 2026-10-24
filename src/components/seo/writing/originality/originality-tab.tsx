@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { MAX_HISTORY, type CopiedPassage, type RepeatedPassage } from "@/lib/seo/originality/types";
+import { MAX_HISTORY, type CopiedPassage, type ParaphrasedPassage, type RepeatedPassage } from "@/lib/seo/originality/types";
 import { htmlToText } from "@/lib/seo/writing/types";
 import { askBlockedReason, canAsk, classifyOriginalityError, initialFlow, maxCostFor, originalityFlowReducer, type PanelError } from "./flow";
 import type { OriginalityHighlightSource } from "./highlight-logic";
@@ -41,6 +41,8 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
   // Texte brut pour lequel le relevé affiché est exact ; `null` : inconnu (donc relevé tenu pour périmé).
   const [baselineText, setBaselineText] = useState<string | null>(null);
   const [activePassage, setActivePassage] = useState<CopiedPassage | null>(null);
+  const [activeParaphrase, setActiveParaphrase] = useState<ParaphrasedPassage | null>(null);
+  const [withParaphrase, setWithParaphrase] = useState(false);
   const [selectNote, setSelectNote] = useState<string | null>(null);
   const [runningQuote, setRunningQuote] = useState<OriginalityQuoteView | null>(null);
 
@@ -96,7 +98,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
     if (flow.phase !== "quoting") return;
     let cancelled = false;
     apiRef.current
-      .quoteOriginality(documentId)
+      .quoteOriginality(documentId, { withParaphrase })
       .then((quote) => {
         if (!cancelled) dispatch({ type: "quoted", quote });
       })
@@ -106,7 +108,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
     return () => {
       cancelled = true;
     };
-  }, [flow, documentId]);
+  }, [flow, documentId, withParaphrase]);
 
   const latest = load.phase === "ready" ? load.overview.latest : null;
   const history = load.phase === "ready" ? load.overview.history : [];
@@ -116,7 +118,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
   // Passages surlignés : seulement si le relevé correspond au texte affiché et que l'onglet est ouvert.
   const highlightSource = useMemo<OriginalityHighlightSource | null>(() => {
     if (!active || !latest || stale || baselineText === null) return null;
-    return { passages: latest.report.passages, expectedText: baselineText };
+    return { passages: latest.report.passages, paraphrases: latest.report.paraphrases ?? [], expectedText: baselineText };
   }, [active, latest, stale, baselineText]);
   const highlightRef = useRef(onHighlightsChange);
   useEffect(() => {
@@ -144,7 +146,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
     setRunningQuote(quote);
     dispatch({ type: "confirm" });
     try {
-      const run = await apiRef.current.runOriginality(documentId, { maxCostUsd: maxCostFor(quote) });
+      const run = await apiRef.current.runOriginality(documentId, { maxCostUsd: maxCostFor(quote), withParaphrase });
       setLoad((previous) => {
         const old = previous.phase === "ready" ? previous.overview.history : [];
         const entry: OriginalityHistoryItem = { id: run.id, createdAt: run.createdAt, score: run.report.score, level: run.report.level, stale: false };
@@ -153,6 +155,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
       });
       setBaselineText(textAtStart);
       setActivePassage(null);
+      setActiveParaphrase(null);
       dispatch({ type: "started" });
       onRunComplete?.();
     } catch (error) {
@@ -171,11 +174,19 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
 
   function onSelectPassage(passage: CopiedPassage) {
     setActivePassage(passage);
+    setActiveParaphrase(null);
     selectRange(passage.start, passage.end);
+  }
+
+  function onSelectParaphrase(paraphrase: ParaphrasedPassage) {
+    setActivePassage(null);
+    setActiveParaphrase(paraphrase);
+    selectRange(paraphrase.start, paraphrase.end);
   }
 
   function onSelectRepeat(repeat: RepeatedPassage) {
     setActivePassage(null);
+    setActiveParaphrase(null);
     selectRange(repeat.start, repeat.end);
   }
 
@@ -185,7 +196,8 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
     <section aria-label="Originalité du texte" className="min-w-0 max-w-full space-y-4">
       <p className="text-sm text-muted-foreground">
         Cette analyse compare votre texte aux pages concurrentes de votre mot-clé et à vos autres textes. Elle repère les suites de mots reprises à
-        l&apos;identique ; une simple paraphrase n&apos;est pas détectée.
+        l&apos;identique. Une simple paraphrase n&apos;est pas détectée, sauf si vous cochez « Chercher aussi les reformulations » : une IA
+        repère alors aussi les passages reformulés.
       </p>
 
       {load.phase === "loading" && (
@@ -207,7 +219,14 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
           )}
 
           {(flow.phase === "idle" || flow.phase === "error") && (
-            <RunButton onAsk={ask} disabled={!askable} reason={blocked} hasReport={latest !== null} />
+            <RunButton
+              onAsk={ask}
+              disabled={!askable}
+              reason={blocked}
+              hasReport={latest !== null}
+              withParaphrase={withParaphrase}
+              onWithParaphraseChange={setWithParaphrase}
+            />
           )}
 
           {flow.phase === "error" && <ErrorNotice error={flow.error} siteId={siteId} onDismiss={() => dispatch({ type: "dismiss" })} />}
@@ -225,6 +244,11 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
                 running={flow.phase === "running"}
                 onConfirm={() => void confirm()}
                 onCancel={() => dispatch({ type: "cancel" })}
+                withParaphrase={withParaphrase}
+                onWithParaphraseChange={(checked) => {
+                  setWithParaphrase(checked);
+                  dispatch({ type: "requote" });
+                }}
               />
               {flow.phase === "running" && (
                 <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
@@ -249,6 +273,8 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
               activePassage={stale ? null : activePassage}
               onSelectPassage={onSelectPassage}
               onSelectRepeat={onSelectRepeat}
+              activeParaphrase={stale ? null : activeParaphrase}
+              onSelectParaphrase={onSelectParaphrase}
               history={history}
               onRerun={ask}
               rerunDisabled={!askable || busy}

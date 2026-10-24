@@ -1,8 +1,9 @@
-import type { CopiedPassage, OriginalityRun, RepeatedPassage } from "@/lib/seo/originality/types";
+import type { CopiedPassage, OriginalityRun, ParaphrasedPassage, RepeatedPassage } from "@/lib/seo/originality/types";
 import { FailuresList, PassagesList, RepeatsList } from "./passages-list";
 import { HistoryList } from "./history-list";
+import { ParaphraseList } from "./paraphrase-list";
 import type { OriginalityHistoryItem } from "./overview";
-import { formatCostUsd, formatRunDate, scoreHeadline, sortPassages } from "./logic";
+import { formatCostUsd, formatRunDate, scoreHeadline, sortParaphrases, sortPassages } from "./logic";
 import { ScoreGauge } from "./score-gauge";
 import { SourcesList } from "./sources-list";
 import { StaleNotice } from "./stale-notice";
@@ -16,6 +17,8 @@ export function ReportView({
   activePassage,
   onSelectPassage,
   onSelectRepeat,
+  activeParaphrase = null,
+  onSelectParaphrase,
   history,
   onRerun,
   rerunDisabled,
@@ -27,6 +30,9 @@ export function ReportView({
   activePassage: CopiedPassage | null;
   onSelectPassage: (passage: CopiedPassage) => void;
   onSelectRepeat: (repeat: RepeatedPassage) => void;
+  /** Reformulation sélectionnée dans la liste (ignorée si le relevé est périmé). */
+  activeParaphrase?: ParaphrasedPassage | null;
+  onSelectParaphrase?: (paraphrase: ParaphrasedPassage) => void;
   history: OriginalityHistoryItem[];
   onRerun: () => void;
   rerunDisabled?: boolean;
@@ -37,11 +43,25 @@ export function ReportView({
     ? sorted.findIndex((p) => p === activePassage || (p.start === activePassage.start && p.end === activePassage.end && p.sourceId === activePassage.sourceId))
     : -1;
   const activeIndex = found >= 0 ? found : null;
+  const sortedParaphrases = sortParaphrases(report.paraphrases ?? []);
+  const foundParaphrase =
+    activeParaphrase && !stale
+      ? sortedParaphrases.findIndex(
+          (p) => p === activeParaphrase || (p.start === activeParaphrase.start && p.end === activeParaphrase.end && p.sourceId === activeParaphrase.sourceId),
+        )
+      : -1;
+  const activeParaphraseIndex = foundParaphrase >= 0 ? foundParaphrase : null;
   return (
     <div className="min-w-0 space-y-5">
       <ScoreGauge score={report.score} level={report.level} headline={scoreHeadline(report)} stale={stale} />
       {stale && <StaleNotice onRerun={onRerun} disabled={rerunDisabled} />}
       <PassagesList report={report} plainText={plainText} onSelect={onSelectPassage} activeIndex={activeIndex} />
+      <ParaphraseList
+        report={report}
+        plainText={plainText}
+        onSelect={(paraphrase) => onSelectParaphrase?.(paraphrase)}
+        activeIndex={activeParaphraseIndex}
+      />
       <RepeatsList repeats={report.repeats} plainText={plainText} onSelect={onSelectRepeat} />
       <SourcesList report={report} siteId={siteId} />
       <FailuresList failures={report.failures} />

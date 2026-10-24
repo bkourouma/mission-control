@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { MAX_HISTORY, type CopiedPassage, type OriginalityQuote, type RepeatedPassage } from "@/lib/seo/originality/types";
+import { MAX_HISTORY, type CopiedPassage, type RepeatedPassage } from "@/lib/seo/originality/types";
 import { htmlToText } from "@/lib/seo/writing/types";
 import { askBlockedReason, canAsk, classifyOriginalityError, initialFlow, maxCostFor, originalityFlowReducer, type PanelError } from "./flow";
 import type { OriginalityHighlightSource } from "./highlight-logic";
@@ -42,7 +42,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
   const [baselineText, setBaselineText] = useState<string | null>(null);
   const [activePassage, setActivePassage] = useState<CopiedPassage | null>(null);
   const [selectNote, setSelectNote] = useState<string | null>(null);
-  const [runningQuote, setRunningQuote] = useState<OriginalityQuote | null>(null);
+  const [runningQuote, setRunningQuote] = useState<OriginalityQuoteView | null>(null);
 
   const apiRef = useRef(api);
   const contentRef = useRef(content);
@@ -138,7 +138,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
   async function confirm() {
     if (flow.phase !== "confirm") return;
     const quote = flow.quote;
-    if (quoteBlockMessage(quote as OriginalityQuoteView)) return;
+    if (quoteBlockMessage(quote)) return;
     // Le serveur analyse la dernière version enregistrée : c'est ce texte que le relevé décrira.
     const textAtStart = plainRef.current;
     setRunningQuote(quote);

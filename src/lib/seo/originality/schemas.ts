@@ -63,7 +63,7 @@ export const originalityRunSchema = z.object({
 
 /** Obstacle au lancement de l'analyse (503 rien à comparer, 402 plafond, 409 coût changé) : le texte est en français. */
 export const originalityBlockSchema = z.object({
-  code: z.enum(["not_configured", "cap_reached", "cost_changed"]),
+  code: z.enum(["not_configured", "cap_reached", "cost_changed", "no_location"]),
   message: z.string(),
   status: z.number().int(),
 });

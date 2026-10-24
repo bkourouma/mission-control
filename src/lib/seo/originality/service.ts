@@ -24,7 +24,8 @@ import { contentHashOfHtml } from "./fingerprint";
 import { acquireDocumentLock } from "./lock";
 import type { ComputeOriginality, OriginalityStore, SiteTextLoader, SiteTextRow, StoredRun } from "./ports";
 import { buildOriginalityQuote, checkOriginalityQuote, type OriginalityBlock, type OriginalityQuoteInfo } from "./quote";
-import { serializeReport, toOriginalityRun, toRunSummary, type OriginalityRunSummary } from "./run-mapper";
+import { serializeReport, toOriginalityRun, toRunSummary } from "./run-mapper";
+import type { OriginalityOverview, OriginalityQuoteView } from "./schemas";
 import { fetchSerpRows, isSerpConfigured, peekSerpTop10 } from "./serp-source";
 import { createPrismaSiteTextLoader, SITE_TEXT_FETCH_LIMIT } from "./site-texts";
 import { assembleSources, competitorSources, excludeOwnRows, siteSources, type PreparedSource } from "./sources";
@@ -43,14 +44,7 @@ export interface OriginalityDeps {
   now?: () => Date;
 }
 
-export interface OriginalityOverview {
-  latest: OriginalityRun | null;
-  history: OriginalityRunSummary[];
-}
-
-export type OriginalityQuoteView = OriginalityQuoteInfo & {
-  block: { code: string; message: string; status: number } | null;
-};
+export type { OriginalityOverview, OriginalityQuoteView };
 
 const NO_LOCATION_MESSAGE = "Indiquez le pays du document (ou du site) pour relever les résultats de Google.";
 
@@ -152,7 +146,11 @@ export async function getOriginalityQuote(siteId: string, docId: string, deps: O
   const d = resolve(deps);
   const { site, doc } = await loadSubject(siteId, docId, d);
   const ctx = await buildContext(site, doc, d);
-  const block = checkOriginalityQuote({ quote: ctx.quote, remainingUsd: ctx.remainingUsd });
+  // Même réponse que le POST : sans mot-clé ni pays et sans autre texte du site, ce n'est pas un problème de configuration.
+  const block: OriginalityBlock | null =
+    ctx.locationMissing && ctx.quote.siteDocuments === 0
+      ? { code: "no_location", status: 400, message: NO_LOCATION_MESSAGE }
+      : checkOriginalityQuote({ quote: ctx.quote, remainingUsd: ctx.remainingUsd });
   return { ...ctx.quote, block: block ? { code: block.code, message: block.message, status: block.status } : null };
 }
 

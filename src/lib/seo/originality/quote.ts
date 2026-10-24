@@ -17,7 +17,7 @@ export interface OriginalityQuoteInfo extends OriginalityQuote {
 }
 
 export type OriginalityBlock = {
-  code: "not_configured" | "cap_reached" | "cost_changed";
+  code: "not_configured" | "cap_reached" | "cost_changed" | "no_location";
   message: string;
   status: number;
 };

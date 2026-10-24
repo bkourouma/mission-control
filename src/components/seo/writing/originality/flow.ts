@@ -2,7 +2,7 @@
  * Déroulement d'une analyse d'originalité : devis → confirmation → lancement. Réducteur pur (testable sans DOM),
  * calqué sur le lancement d'un relevé de visibilité IA.
  */
-import type { OriginalityQuote } from "@/lib/seo/originality/types";
+import type { OriginalityQuoteView } from "@/lib/seo/originality/schemas";
 import { describeServiceError, errorStatus } from "../service-error";
 
 export type PanelError = {
@@ -15,13 +15,13 @@ export type PanelError = {
 export type RunFlowState =
   | { phase: "idle" }
   | { phase: "quoting"; notice?: string }
-  | { phase: "confirm"; quote: OriginalityQuote; notice?: string }
+  | { phase: "confirm"; quote: OriginalityQuoteView; notice?: string }
   | { phase: "running" }
   | { phase: "error"; error: PanelError };
 
 export type RunFlowAction =
   | { type: "ask" }
-  | { type: "quoted"; quote: OriginalityQuote }
+  | { type: "quoted"; quote: OriginalityQuoteView }
   | { type: "confirm" }
   | { type: "started" }
   | { type: "conflict"; message: string }
@@ -81,7 +81,7 @@ export function originalityFlowReducer(state: RunFlowState, action: RunFlowActio
 }
 
 /** Plafond de coût envoyé au serveur (`maxCostUsd`) : le devis arrondi à 6 décimales, jamais négatif. */
-export function maxCostFor(quote: OriginalityQuote): number {
+export function maxCostFor(quote: OriginalityQuoteView): number {
   const v = quote.estimatedCostUsd;
   if (!Number.isFinite(v) || v <= 0) return 0;
   return Math.round(v * 1e6) / 1e6;

@@ -286,6 +286,41 @@ describe("GET devis", () => {
   });
 });
 
+describe("GET devis : localisation manquante", () => {
+  it("sans mot-clé ni pays et sans autre texte : block no_location 400 (comme le POST), pas not_configured", async () => {
+    withCreds();
+    const site = await mkSite();
+    const doc = await mkDoc(site.id, { keyword: "", locationCode: null });
+    const body = await read(await getQuote(site.id, doc.id));
+    expect(body.quote.block).toMatchObject({ code: "no_location", status: 400 });
+    const post = await postRun(site.id, doc.id, { maxCostUsd: 1 });
+    expect(post.status).toBe(400);
+    expect((await read(post)).error).toBe(body.quote.block.message);
+  });
+});
+
+describe("contrat : les vrais JSON passent les lecteurs de l'interface", () => {
+  it("GET, GET devis et POST après un relevé", async () => {
+    withCreds();
+    const { parseOriginalityOverview, parseOriginalityQuote, parseOriginalityRun } = await import("@/components/seo/writing/writing-api");
+    const site = await mkSite();
+    const doc = await mkDoc(site.id);
+    const quoteBody = await read(await getQuote(site.id, doc.id));
+    expect(parseOriginalityQuote(quoteBody)).toMatchObject({ mode: "full", block: null });
+    const runBody = await read(await postRun(site.id, doc.id, { maxCostUsd: 1 }));
+    const run = parseOriginalityRun(runBody);
+    expect(run.report.score).toBe(80);
+    const ov = parseOriginalityOverview(await read(await getOverview(site.id, doc.id)));
+    expect(ov.latest?.id).toBe(run.id);
+    expect(ov.history).toHaveLength(1);
+    delete process.env.DATAFORSEO_LOGIN;
+    delete process.env.DATAFORSEO_PASSWORD;
+    const lone = await mkSite({ name: "Seul", domain: "seul.com", scopeValue: "seul.com" });
+    const blocked = await mkDoc(lone.id, { title: "Sans lieu", keyword: "", locationCode: null });
+    expect(parseOriginalityQuote(await read(await getQuote(lone.id, blocked.id))).block?.code).toBe("no_location");
+  });
+});
+
 describe("POST : ordre des contrôles", () => {
   it("404 : site inconnu, puis document inconnu ou d'un autre site (corps non lu)", async () => {
     const site = await mkSite();

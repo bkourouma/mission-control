@@ -59,11 +59,7 @@ function plural(n: number, one: string, many: string): string {
 
 /** Raison qui interdit l'analyse (champ facultatif `block` du devis), ou `null`. */
 export function quoteBlockMessage(q: OriginalityQuoteView): string | null {
-  const block = q.block;
-  if (block === undefined || block === null || block === false) return null;
-  if (typeof block === "string") return block.trim() || q.message?.trim() || "L'analyse n'est pas possible pour le moment.";
-  if (typeof block === "object") return block.message?.trim() || q.message?.trim() || "L'analyse n'est pas possible pour le moment.";
-  return q.message?.trim() || "L'analyse n'est pas possible pour le moment.";
+  return q.block?.message ?? null;
 }
 
 export function quoteSummary(q: OriginalityQuoteView): { lines: string[]; costLabel: string; siteOnly: boolean } {

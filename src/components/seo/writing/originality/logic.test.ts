@@ -176,9 +176,9 @@ describe("devis étendu", () => {
   });
   it("quoteBlockMessage", () => {
     expect(quoteBlockMessage(QUOTE)).toBeNull();
-    expect(quoteBlockMessage({ ...QUOTE, block: "Texte trop court." })).toBe("Texte trop court.");
-    expect(quoteBlockMessage({ ...QUOTE, block: { message: "Impossible." } })).toBe("Impossible.");
-    expect(quoteBlockMessage({ ...QUOTE, block: true, message: "Voir message." })).toBe("Voir message.");
+    expect(quoteBlockMessage({ ...QUOTE, block: { code: "not_configured", status: 503, message: "Texte trop court." } })).toBe("Texte trop court.");
+    expect(quoteBlockMessage({ ...QUOTE, block: { code: "cap_reached", status: 402, message: "Impossible." } })).toBe("Impossible.");
+    expect(quoteBlockMessage({ ...QUOTE, block: null, message: "Voir message." })).toBeNull();
   });
 });
 

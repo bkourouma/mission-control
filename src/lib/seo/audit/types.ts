@@ -2,6 +2,7 @@
  * Types et contrats partagés de l'audit technique.
  * Fichier de référence ; le schéma l'étend (sans renommer ce qui suit).
  */
+import type { SchemaDoc } from "./structured-types";
 
 /** Les huit rapports thématiques (modèle : Semrush). Les identifiants sont stockés en base : ne jamais les renommer. */
 export const AUDIT_REPORT_IDS = ["exploration", "robots", "https", "international", "performance", "maillage", "contenu", "balisage"] as const;
@@ -82,6 +83,8 @@ export type AuditPageData = {
   schemaTypes: string[];
   mixedContentCount: number;
   schemaInvalidCount: number; // blocs JSON-LD illisibles
+  /** Éléments de données structurées (JSON-LD, microdata, RDFa), bornés. Absent ou null : pas d'extraction (audit antérieur, page non HTML). */
+  schemaItems?: SchemaDoc | null;
   inSitemap: boolean;
   linkRank: number | null;
   wordCount: number | null;

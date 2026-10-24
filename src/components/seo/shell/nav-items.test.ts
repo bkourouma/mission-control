@@ -10,7 +10,7 @@ describe("navItems", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
       "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit",
-      "mots-cles", "redaction", "alertes", "actions", "rapports", "parametres",
+      "mots-cles", "redaction", "backlinks", "visibilite-ia", "alertes", "actions", "rapports", "parametres",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
     expect(items.filter((i) => i.section === "soon")).toEqual([]);
@@ -22,13 +22,29 @@ describe("navItems", () => {
   it("Alertes, Actions, Rapports : entrées de site actives, entre Rédaction et Paramètres", () => {
     const items = navItems("abc");
     const ids = items.map((i) => i.id);
-    expect(ids.indexOf("alertes")).toBe(ids.indexOf("redaction") + 1);
+    expect(ids.indexOf("alertes")).toBe(ids.indexOf("visibilite-ia") + 1);
     expect(ids.indexOf("actions")).toBe(ids.indexOf("alertes") + 1);
     expect(ids.indexOf("rapports")).toBe(ids.indexOf("actions") + 1);
     expect(ids.indexOf("parametres")).toBe(ids.indexOf("rapports") + 1);
     expect(items.find((i) => i.id === "alertes")).toMatchObject({ href: "/seo/abc/alertes", section: "site", disabled: false, label: "Alertes" });
     expect(items.find((i) => i.id === "actions")).toMatchObject({ href: "/seo/abc/actions", section: "site", disabled: false, label: "Actions" });
     expect(items.find((i) => i.id === "rapports")).toMatchObject({ href: "/seo/abc/rapports", section: "site", disabled: false, label: "Rapports" });
+  });
+
+  it("Backlinks et Visibilité IA : entrées de site actives, entre Rédaction et Alertes", () => {
+    const items = navItems("abc");
+    const ids = items.map((i) => i.id);
+    expect(ids.indexOf("backlinks")).toBe(ids.indexOf("redaction") + 1);
+    expect(ids.indexOf("visibilite-ia")).toBe(ids.indexOf("backlinks") + 1);
+    expect(items.find((i) => i.id === "backlinks")).toMatchObject({ href: "/seo/abc/backlinks", section: "site", disabled: false, label: "Backlinks" });
+    expect(items.find((i) => i.id === "visibilite-ia")).toMatchObject({ href: "/seo/abc/visibilite-ia", section: "site", disabled: false, label: "Visibilité IA" });
+  });
+
+  it("Backlinks et Visibilité IA : identifiant encodé, absentes hors site", () => {
+    for (const id of ["backlinks", "visibilite-ia"]) {
+      expect(navItems("a b").find((i) => i.id === id)?.href).toBe(`/seo/a%20b/${id}`);
+      expect(navItems(null).some((i) => i.id === id)).toBe(false);
+    }
   });
 
   it("Alertes, Actions, Rapports : identifiant encodé, absentes hors site", () => {
@@ -115,6 +131,15 @@ describe("activeItemId", () => {
     }
     expect(activeItemId(items, "/seo/abc/rapports/rep1")).toBe("rapports");
   });
+  it("Backlinks et Visibilité IA : actifs pour la section et ses sous-chemins, sans confusion avec un segment voisin", () => {
+    for (const id of ["backlinks", "visibilite-ia"]) {
+      for (const path of [`/seo/abc/${id}`, `/seo/abc/${id}/`, `/seo/abc/${id}/sous-page`]) expect(activeItemId(items, path)).toBe(id);
+      expect(activeItemId(items, `/seo/abc/${id}-x`)).toBe("vue-ensemble");
+    }
+  });
+  it("Audit : l'onglet Données structurées garde l'entrée Audit active", () => {
+    expect(activeItemId(items, "/seo/abc/audit/donnees-structurees")).toBe("audit");
+  });
   it("un segment qui commence comme « alertes », « actions » ou « rapports » n'active pas l'entrée", () => {
     for (const path of ["/seo/abc/alertes-x", "/seo/abc/actions-x", "/seo/abc/rapports-x"]) expect(activeItemId(items, path)).toBe("vue-ensemble");
   });
@@ -163,6 +188,9 @@ describe("switchSitePath", () => {
   });
   it("conserve les chemins d'Alertes, d'Actions et de Rapports", () => {
     expect(switchSitePath("/seo/abc/alertes", "xyz")).toBe("/seo/xyz/alertes");
+    expect(switchSitePath("/seo/abc/backlinks", "xyz")).toBe("/seo/xyz/backlinks");
+    expect(switchSitePath("/seo/abc/visibilite-ia", "xyz")).toBe("/seo/xyz/visibilite-ia");
+    expect(switchSitePath("/seo/abc/audit/donnees-structurees", "xyz")).toBe("/seo/xyz/audit/donnees-structurees");
     expect(switchSitePath("/seo/abc/alertes/sous", "xyz")).toBe("/seo/xyz/alertes/sous");
     expect(switchSitePath("/seo/abc/actions", "xyz")).toBe("/seo/xyz/actions");
     expect(switchSitePath("/seo/abc/actions/sous", "xyz")).toBe("/seo/xyz/actions/sous");

@@ -32,6 +32,7 @@ describe("usageLabel", () => {
     expect(usageLabel("command")).toBe("Commandes");
     expect(usageLabel("titles")).toBe("Titres et descriptions");
     expect(usageLabel("optimize")).toBe("Optimisation de page");
+    expect(usageLabel("visibility")).toBe("Visibilité IA");
     expect(usageLabel("report")).toBe("Résumé de rapport");
     expect(usageLabel("other")).toBe("Autre");
   });

@@ -152,7 +152,13 @@ export interface AiWebCitation {
 }
 
 /** Paramètres d'une recherche web : mêmes que les autres appels (texte libre, sans schéma). */
-export type AiSearchOptions = AiCallOptions;
+export interface AiSearchOptions extends AiCallOptions {
+  /**
+   * Plancher de coût (USD) appliqué quand le fournisseur ne rapporte pas le coût : les frais de recherche web ne sont
+   * pas inclus dans le calcul par jetons. Jamais appliqué à un coût rapporté. Valeur invalide ou négative : ignorée.
+   */
+  minCostUsd?: number;
+}
 
 /** Résultat d'une recherche web : texte, sources citées, jetons et coût (frais de recherche compris si rapportés). */
 export interface AiSearchResult {

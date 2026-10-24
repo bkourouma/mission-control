@@ -409,14 +409,19 @@ export function createAiClient(deps: AiClientDeps = {}) {
     const prepared = await prepare(options, DEFAULT_COMPLETE_MAX_TOKENS);
     const signals = makeSignals(options.signal, completeTimeoutMs);
     const res = await send(prepared, signals, {});
+    const floor = options.minCostUsd !== undefined && Number.isFinite(options.minCostUsd) && options.minCostUsd >= 0 ? options.minCostUsd : undefined;
+    const withFloor = (usage: AiUsageReport): AiUsageReport =>
+      floor !== undefined && usage.costSource === "computed" ? { ...usage, costUsd: Math.max(usage.costUsd, floor) } : usage;
     let json: unknown;
     try {
       json = await res.json();
     } catch {
-      await recordSpend(
-        entryFor(options, prepared.model, buildUsage(prepared.model, undefined, { inputTokens: estimateInputTokens(prepared.inputChars), outputTokens: 0 }), null),
+      const unreadable = withFloor(
+        buildUsage(prepared.model, undefined, { inputTokens: estimateInputTokens(prepared.inputChars), outputTokens: 0 }),
       );
-      throw translateTransportError(signals);
+      await recordSpend(entryFor(options, prepared.model, unreadable, null));
+      const base = translateTransportError(signals);
+      throw new AiError(base.code, base.message, { costUsd: unreadable.costUsd });
     }
     const root = isRecord(json) ? json : {};
     const choice = Array.isArray(root.choices) && isRecord(root.choices[0]) ? root.choices[0] : {};
@@ -430,16 +435,20 @@ export function createAiClient(deps: AiClientDeps = {}) {
         .join("");
     }
 
-    const usage = buildUsage(prepared.model, root.usage, {
-      inputTokens: estimateInputTokens(prepared.inputChars),
-      outputTokens: Math.ceil(text.length / STREAM_CHARS_PER_TOKEN),
-    });
+    const usage = withFloor(
+      buildUsage(prepared.model, root.usage, {
+        inputTokens: estimateInputTokens(prepared.inputChars),
+        outputTokens: Math.ceil(text.length / STREAM_CHARS_PER_TOKEN),
+      }),
+    );
     await recordSpend(entryFor(options, prepared.model, usage, typeof root.id === "string" ? root.id : null));
 
     const finish = typeof choice.finish_reason === "string" ? choice.finish_reason : null;
     const refusal = typeof message.refusal === "string" && message.refusal.trim() !== "";
     if (finish === "content_filter" || refusal) {
-      throw new AiError("refused", "Le modèle a refusé de répondre à cette demande (filtre de contenu) : reformulez-la ou modifiez le texte fourni.");
+      throw new AiError("refused", "Le modèle a refusé de répondre à cette demande (filtre de contenu) : reformulez-la ou modifiez le texte fourni.", {
+        costUsd: usage.costUsd,
+      });
     }
     return {
       text,

@@ -9,6 +9,15 @@
  * SANS bloquer la réponse (promesse non attendue, erreurs capturées, registre en mémoire par relevé). Aucune reprise automatique :
  * seule `resumeRun` relance, et seulement les couples (invite × modèle) non encore obtenus. Un relevé « RUNNING » en base sans
  * exécution dans ce processus (redémarrage) est présenté comme interrompu et reprenable ; la lecture ne modifie jamais la base.
+ * `cancelRun` annule une exécution de ce processus (signal transmis à l'appel au modèle) : le relevé passe STOPPED, reprenable.
+ *
+ * Concurrence (un seul processus web) :
+ * - lancement et reprise partagent un verrou SYNCHRONE par site (`starting`), posé dans la même tâche que le contrôle
+ *   « relevé actif ? » et libéré une fois l'exécution inscrite dans `active` : un seul relevé à la fois par site ;
+ * - les écritures d'invites passent par une file d'attente par site (`withPromptLock`) : nombre d'invites et doublons
+ *   sont relus DANS le verrou ; la contrainte unique [siteId, text] (P2002) reste le dernier rempart (409 `duplicate_prompt`) ;
+ * - ces registres vivent sur `globalThis` (comme le client Prisma de `src/lib/db.ts`) : ils survivent au rechargement à chaud
+ *   et sont partagés par les bundles de routes qui embarquent chacun une copie de ce module.
  */
 import type { Prisma } from "@/generated/prisma/client";
 import { normalizeDomain } from "@/lib/dataforseo/domain";
@@ -30,7 +39,7 @@ import type {
   VisibilityRunState,
 } from "./api-types";
 import { buildVisibilityCsv, visibilityCsvFilename, type VisibilityCsvRow } from "./csv";
-import { getVisibilityModels, modelLabel } from "./models";
+import { estimateCallCostUsd, getVisibilityModels, modelLabel } from "./models";
 import { buildVisibilityMessages, normalizePromptText, planKeywordImport, promptKey, promptTextSchema } from "./prompts";
 import { buildQuote, checkQuote } from "./quote";
 import { executeRun, pairKey, type RunnerPair, type RunnerSearch, type RunnerStore, type RunReport, type SavedResult } from "./runner";
@@ -82,6 +91,8 @@ const defaultSearch: NonNullable<VisibilityDeps["search"]> = async (pair, signal
     model: pair.model,
     effort: "low",
     maxOutputTokens: VISIBILITY_ANSWER_MAX_TOKENS,
+    // Plancher du coût calculé : sans `usage.cost` rapporté, les frais de recherche web ne seraient pas comptés.
+    minCostUsd: estimateCallCostUsd(pair.model),
     siteId,
     signal,
   });
@@ -94,6 +105,96 @@ const resolve = (deps: VisibilityDeps = {}) => ({
   remainingUsd: deps.remainingUsd ?? (async () => (await getAiSpend()).remainingUsd),
   models: deps.models ?? (() => getVisibilityModels()),
 });
+
+// ─────────────────────────────────────────────────────────────
+// Registres de ce processus (relevés en cours, verrous)
+// ─────────────────────────────────────────────────────────────
+
+interface ActiveRun {
+  siteId: string;
+  /** Annulation de l'exécution (`cancelRun`) : le signal est transmis au runner et à l'appel au modèle. */
+  controller: AbortController;
+  promise: Promise<void>;
+}
+
+interface VisibilityRegistry {
+  /** Exécutions en cours dans ce processus, par relevé. */
+  active: Map<string, ActiveRun>;
+  /** Sites dont un lancement ou une reprise est en préparation (verrou synchrone, voir `lockRunSite`). */
+  starting: Set<string>;
+  /** Queue de la file d'attente des écritures d'invites, par site (voir `withPromptLock`). */
+  promptLocks: Map<string, Promise<void>>;
+}
+
+/**
+ * Clé du registre sur `globalThis`. Comme `__prisma` dans `src/lib/db.ts`, mais conservé aussi en production : un module
+ * rechargé (HMR) ou dupliqué dans plusieurs bundles de routes doit voir les MÊMES relevés en cours et les mêmes verrous.
+ */
+export const VISIBILITY_REGISTRY_KEY = "__accDashboardSeoAiVisibilityRegistry";
+
+function getRegistry(): VisibilityRegistry {
+  const g = globalThis as unknown as Record<string, Partial<VisibilityRegistry> | undefined>;
+  const reg = (g[VISIBILITY_REGISTRY_KEY] ??= {});
+  // Complète un registre posé par une version antérieure du module (rechargement à chaud après une évolution).
+  reg.active ??= new Map();
+  reg.starting ??= new Set();
+  reg.promptLocks ??= new Map();
+  return reg as VisibilityRegistry;
+}
+
+const registry = getRegistry();
+
+export const isRunActive = (runId: string): boolean => registry.active.has(runId);
+
+/** Attend la fin de l'exécution de ce processus (immédiat sinon). Sert aux tests. */
+export async function waitForRun(runId: string): Promise<void> {
+  await registry.active.get(runId)?.promise;
+}
+
+function siteHasActiveRun(siteId: string): boolean {
+  if (registry.starting.has(siteId)) return true;
+  for (const entry of registry.active.values()) if (entry.siteId === siteId) return true;
+  return false;
+}
+
+function runRunningError(): VisibilityHttpError {
+  return new VisibilityHttpError(409, "Un relevé est déjà en cours pour ce site.", "run_running");
+}
+
+/**
+ * Pose le verrou « lancement / reprise » du site, ou lève 409 `run_running`. Contrôle et pose dans la même tâche synchrone :
+ * aucun autre appel ne peut s'intercaler. L'appelant DOIT libérer (`registry.starting.delete`) dans un `finally`, après
+ * l'inscription éventuelle de l'exécution dans `active` (qui prend alors le relais, sans trou entre les deux).
+ */
+function lockRunSite(siteId: string): void {
+  if (siteHasActiveRun(siteId)) throw runRunningError();
+  registry.starting.add(siteId);
+}
+
+/**
+ * Exécute `fn` seul pour ce site parmi les écritures d'invites (file d'attente de promesses, ordre d'arrivée).
+ * Les maillons de la file ne sont jamais rejetés et le verrou est libéré dans un `finally` : pas d'interblocage tant que
+ * `fn` ne reprend pas lui-même le verrou du même site (aucune fonction verrouillée n'en appelle une autre).
+ */
+async function withPromptLock<T>(siteId: string, fn: () => Promise<T>): Promise<T> {
+  const locks = registry.promptLocks;
+  const previous = locks.get(siteId) ?? Promise.resolve();
+  let release!: () => void;
+  const mine = new Promise<void>((r) => {
+    release = r;
+  });
+  const tail = previous.then(() => mine);
+  locks.set(siteId, tail);
+  try {
+    await previous;
+    return await fn();
+  } finally {
+    release();
+    if (locks.get(siteId) === tail) locks.delete(siteId);
+  }
+}
+
+const isUniqueViolation = (err: unknown): boolean => (err as { code?: string } | null)?.code === "P2002";
 
 // ─────────────────────────────────────────────────────────────
 // Site
@@ -151,30 +252,45 @@ function fullError(): VisibilityHttpError {
   return new VisibilityHttpError(409, `Vous avez atteint la limite de ${MAX_PROMPTS_PER_SITE} invites par site : supprimez-en une avant d'en ajouter.`, "prompts_full");
 }
 
+/** Écriture d'une invite : la violation de la contrainte unique [siteId, text] devient 409 `duplicate_prompt` (jamais 500). */
+async function writePrompt<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    if (isUniqueViolation(err)) throw duplicatePromptError();
+    throw err;
+  }
+}
+
 export async function createPrompt(siteId: string, input: { text: string }, origin: "manual" | "keyword" = "manual"): Promise<VisibilityPromptDto> {
   await loadVisibilitySite(siteId, { write: true });
   const text = promptTextSchema.parse(input.text);
-  const existing = await listPromptRows(siteId);
-  if (existing.length >= MAX_PROMPTS_PER_SITE) throw fullError();
-  if (existing.some((p) => promptKey(p.text) === promptKey(text))) throw duplicatePromptError();
-  const row = await prisma.seoAiPrompt.create({ data: { siteId, text, origin } });
-  return toPromptDto(row);
+  return withPromptLock(siteId, async () => {
+    // Relus DANS le verrou : une création ou un import concurrent est déjà compté.
+    const existing = await listPromptRows(siteId);
+    if (existing.length >= MAX_PROMPTS_PER_SITE) throw fullError();
+    if (existing.some((p) => promptKey(p.text) === promptKey(text))) throw duplicatePromptError();
+    const row = await writePrompt(() => prisma.seoAiPrompt.create({ data: { siteId, text, origin } }));
+    return toPromptDto(row);
+  });
 }
 
 export async function updatePrompt(siteId: string, promptId: string, patch: { text?: string; active?: boolean }): Promise<VisibilityPromptDto> {
   await loadVisibilitySite(siteId, { write: true });
-  const current = await prisma.seoAiPrompt.findFirst({ where: { id: promptId, siteId } });
-  if (!current) throw notFound("Invite");
-  const data: Prisma.SeoAiPromptUpdateInput = {};
-  if (patch.text !== undefined) {
-    const text = promptTextSchema.parse(patch.text);
-    const others = (await listPromptRows(siteId)).filter((p) => p.id !== promptId);
-    if (others.some((p) => promptKey(p.text) === promptKey(text))) throw duplicatePromptError();
-    data.text = text;
-  }
-  if (patch.active !== undefined) data.active = patch.active;
-  const row = await prisma.seoAiPrompt.update({ where: { id: promptId }, data });
-  return toPromptDto(row);
+  return withPromptLock(siteId, async () => {
+    const current = await prisma.seoAiPrompt.findFirst({ where: { id: promptId, siteId } });
+    if (!current) throw notFound("Invite");
+    const data: Prisma.SeoAiPromptUpdateInput = {};
+    if (patch.text !== undefined) {
+      const text = promptTextSchema.parse(patch.text);
+      const others = (await listPromptRows(siteId)).filter((p) => p.id !== promptId);
+      if (others.some((p) => promptKey(p.text) === promptKey(text))) throw duplicatePromptError();
+      data.text = text;
+    }
+    if (patch.active !== undefined) data.active = patch.active;
+    const row = await writePrompt(() => prisma.seoAiPrompt.update({ where: { id: promptId }, data }));
+    return toPromptDto(row);
+  });
 }
 
 export async function deletePrompt(siteId: string, promptId: string): Promise<void> {
@@ -198,21 +314,33 @@ async function trackedKeywords(siteId: string): Promise<string[]> {
 /** Importe les mots-clés suivis comme invites (doublons ignorés, dans la limite de la place restante). */
 export async function importKeywordPrompts(siteId: string): Promise<ImportPromptsResult> {
   await loadVisibilitySite(siteId, { write: true });
-  const existing = await listPromptRows(siteId);
-  const plan = planKeywordImport({
-    keywords: await trackedKeywords(siteId),
-    existing: existing.map((p) => p.text),
-    room: Math.max(0, MAX_PROMPTS_PER_SITE - existing.length),
+  return withPromptLock(siteId, async () => {
+    // Existant et place restante relus DANS le verrou (création ou import concurrent déjà compté).
+    const existing = await listPromptRows(siteId);
+    const plan = planKeywordImport({
+      keywords: await trackedKeywords(siteId),
+      existing: existing.map((p) => p.text),
+      room: Math.max(0, MAX_PROMPTS_PER_SITE - existing.length),
+    });
+    let added = 0;
+    let skippedDuplicates = plan.skippedDuplicates;
+    for (const text of plan.toAdd) {
+      try {
+        await prisma.seoAiPrompt.create({ data: { siteId, text: normalizePromptText(text), origin: "keyword" } });
+        added += 1;
+      } catch (err) {
+        // Course perdue contre une écriture hors de ce processus : doublon ignoré, comme les autres.
+        if (!isUniqueViolation(err)) throw err;
+        skippedDuplicates += 1;
+      }
+    }
+    return {
+      added,
+      skippedDuplicates,
+      skippedNoRoom: plan.skippedNoRoom,
+      prompts: (await listPromptRows(siteId)).map(toPromptDto),
+    };
   });
-  for (const text of plan.toAdd) {
-    await prisma.seoAiPrompt.create({ data: { siteId, text: normalizePromptText(text), origin: "keyword" } });
-  }
-  return {
-    added: plan.toAdd.length,
-    skippedDuplicates: plan.skippedDuplicates,
-    skippedNoRoom: plan.skippedNoRoom,
-    prompts: (await listPromptRows(siteId)).map(toPromptDto),
-  };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -291,26 +419,6 @@ function toResultDto(r: ResultRow): VisibilityResultDto {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Registre des relevés de ce processus
-// ─────────────────────────────────────────────────────────────
-
-const active = new Map<string, { siteId: string; promise: Promise<void> }>();
-const starting = new Set<string>();
-
-export const isRunActive = (runId: string): boolean => active.has(runId);
-
-/** Attend la fin de l'exécution de ce processus (immédiat sinon). Sert aux tests. */
-export async function waitForRun(runId: string): Promise<void> {
-  await active.get(runId)?.promise;
-}
-
-function siteHasActiveRun(siteId: string): boolean {
-  if (starting.has(siteId)) return true;
-  for (const entry of active.values()) if (entry.siteId === siteId) return true;
-  return false;
-}
-
-// ─────────────────────────────────────────────────────────────
 // Relevés : lecture
 // ─────────────────────────────────────────────────────────────
 
@@ -334,15 +442,37 @@ const isSnapshotItem = (v: unknown): v is SnapshotItem => isRecord(v) && typeof 
 
 const ORPHAN_MESSAGE = "Le relevé a été interrompu (redémarrage du serveur). Vous pouvez le reprendre : les réponses déjà obtenues sont conservées.";
 
+/** Arrondi par excès au centime (bruit des flottants écarté avant), comme le devis. */
+const ceilToCent = (usd: number): number => Math.ceil(Math.round(usd * 1e6) / 1e4) / 100;
+
+/**
+ * Coût estimé (par excès) des couples manquants : pour chaque modèle, (invites du relevé − réponses obtenues) × coût estimé
+ * d'un appel. Une seule réponse OK par couple est conservée (`saveResult` met à jour), le décompte par modèle est donc exact.
+ */
+function resumeEstimate(promptCount: number, models: string[], okByModel: Map<string, number>): number | null {
+  let missing = 0;
+  let usd = 0;
+  for (const model of new Set(models)) {
+    const n = Math.max(0, promptCount - (okByModel.get(model) ?? 0));
+    missing += n;
+    usd += n * estimateCallCostUsd(model);
+  }
+  return missing > 0 ? ceilToCent(usd) : null;
+}
+
 async function toRunDto(run: RunRow): Promise<VisibilityRunDto> {
   const models = parseJsonArray(run.models, isModelId);
-  const [succeeded, failed] = await Promise.all([
-    prisma.seoAiVisibilityResult.count({ where: { runId: run.id, state: "OK" } }),
+  const [okRows, failed] = await Promise.all([
+    prisma.seoAiVisibilityResult.findMany({ where: { runId: run.id, state: "OK" }, select: { model: true } }),
     prisma.seoAiVisibilityResult.count({ where: { runId: run.id, state: "FAILED" } }),
   ]);
+  const succeeded = okRows.length;
+  const okByModel = new Map<string, number>();
+  for (const r of okRows) okByModel.set(r.model, (okByModel.get(r.model) ?? 0) + 1);
   const total = run.promptCount * models.length;
+  const entry = registry.active.get(run.id);
   const running = run.state === "RUNNING";
-  const orphan = running && !isRunActive(run.id);
+  const orphan = running && !entry;
   const state: VisibilityRunState = orphan ? "STOPPED" : (["RUNNING", "DONE", "STOPPED", "FAILED"].includes(run.state) ? (run.state as VisibilityRunState) : "FAILED");
   return {
     id: run.id,
@@ -355,7 +485,10 @@ async function toRunDto(run: RunRow): Promise<VisibilityRunDto> {
     estimatedCostUsd: run.estimatedCostUsd,
     costUsd: run.costUsd,
     message: orphan ? ORPHAN_MESSAGE : run.error,
-    resumable: state !== "DONE" && !isRunActive(run.id) && succeeded < total,
+    resumable: state !== "DONE" && !entry && succeeded < total,
+    resumeEstimateUsd: resumeEstimate(run.promptCount, models, okByModel),
+    // Une annulation déjà demandée n'est plus annulable (l'exécution est en train de s'arrêter).
+    cancellable: Boolean(entry && !entry.controller.signal.aborted),
   };
 }
 
@@ -368,37 +501,44 @@ export async function getRun(siteId: string, runId: string): Promise<VisibilityR
 
 const HISTORY_RUNS = 12;
 
+/**
+ * Aperçu de l'écran. Relevé affiché (`run`) : le dernier qui a des réponses OK, quel que soit son état.
+ * - S'il est complet (DONE) : `previousRun` = le relevé DONE précédent, tendance calculée contre lui.
+ * - Sinon (partiel, arrêté, en échec, en cours) : affiché tel quel (son `state` permet d'écrire « relevé partiel »), mais jamais
+ *   comparé : `previousRun` nul et tendance nulle (un score partiel n'est pas comparable à un score complet).
+ * L'historique ne contient que des relevés DONE (un point par relevé, `HISTORY_RUNS` au plus).
+ */
 export async function getOverview(siteId: string, deps: VisibilityDeps = {}): Promise<VisibilityOverviewDto> {
   const d = resolve(deps);
   const site = await loadVisibilitySite(siteId);
-  const [promptRows, competitors, runs] = await Promise.all([
+  const newestFirst = [{ startedAt: "desc" as const }, { id: "desc" as const }];
+  const [promptRows, competitors, latest, shown, doneRuns] = await Promise.all([
     listPromptRows(siteId),
     loadCompetitors(siteId),
-    prisma.seoAiVisibilityRun.findMany({ where: { siteId }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], take: HISTORY_RUNS }),
+    prisma.seoAiVisibilityRun.findFirst({ where: { siteId }, orderBy: newestFirst }),
+    prisma.seoAiVisibilityRun.findFirst({ where: { siteId, results: { some: { state: "OK" } } }, orderBy: newestFirst }),
+    prisma.seoAiVisibilityRun.findMany({ where: { siteId, state: "DONE", results: { some: { state: "OK" } } }, orderBy: newestFirst, take: HISTORY_RUNS }),
   ]);
 
   // Lecture légère pour l'historique (sans extrait ni sources), puis lecture complète du seul relevé affiché.
-  const light = runs.length
+  const light = doneRuns.length
     ? await prisma.seoAiVisibilityResult.findMany({
-        where: { runId: { in: runs.map((r) => r.id) } },
-        select: { runId: true, promptId: true, promptText: true, model: true, cited: true, mentioned: true, state: true },
+        where: { runId: { in: doneRuns.map((r) => r.id) }, state: "OK" },
+        select: { runId: true, promptId: true, promptText: true, model: true, cited: true, mentioned: true },
       })
     : [];
   const okByRun = new Map<string, ScoreRow[]>();
   for (const r of light) {
-    if (r.state !== "OK") continue;
     const rows = okByRun.get(r.runId) ?? [];
     rows.push({ promptId: rowPromptKey(r), model: r.model, cited: r.cited || r.mentioned, kind: kindOf(r.cited, r.mentioned), sourceRank: null, competitors: [] });
     okByRun.set(r.runId, rows);
   }
-  const withAnswers = runs.filter((r) => (okByRun.get(r.id)?.length ?? 0) > 0);
-  const history: VisibilityHistoryPoint[] = withAnswers
+  const history: VisibilityHistoryPoint[] = doneRuns
     .map((r) => ({ runId: r.id, date: r.startedAt.toISOString(), percent: summarize(okByRun.get(r.id) ?? []).percent }))
     .reverse();
 
-  const shown = withAnswers[0] ?? null;
-  const previous = withAnswers[1] ?? null;
-  const latest = runs[0] ?? null;
+  const shownIndex = shown && shown.state === "DONE" ? doneRuns.findIndex((r) => r.id === shown.id) : -1;
+  const previous = shownIndex >= 0 ? (doneRuns[shownIndex + 1] ?? null) : null;
   // « Relevé en cours ou interrompu » : seul le plus récent compte (un ancien relevé interrompu a été supplanté).
   const activeRun = latest && latest.state !== "DONE" ? await toRunDto(latest) : null;
 
@@ -521,14 +661,19 @@ function createStore(runId: string, snapshot: SnapshotItem[]): RunnerStore {
   };
 }
 
-async function finishRun(runId: string, report: RunReport | null, error?: string): Promise<void> {
+const CANCEL_MESSAGE = "Relevé annulé à votre demande. Vous pouvez le reprendre : les réponses déjà obtenues sont conservées, seules les manquantes seront redemandées.";
+
+async function finishRun(runId: string, report: RunReport | null, opts: { cancelled?: boolean } = {}): Promise<void> {
   if (!report) {
-    await prisma.seoAiVisibilityRun.update({ where: { id: runId }, data: { state: "FAILED", finishedAt: new Date(), error: error ?? GENERIC_FAILURE } });
+    await prisma.seoAiVisibilityRun.update({ where: { id: runId }, data: { state: "FAILED", finishedAt: new Date(), error: GENERIC_FAILURE } });
     return;
   }
   const complete = report.stopReason === "completed" && report.failed === 0;
-  const message =
-    report.message ?? (report.failed > 0 ? `${report.failed} réponse${report.failed > 1 ? "s ont" : " a"} échoué : reprenez le relevé pour les redemander (seules celles-ci seront facturées).` : null);
+  const cancelled = opts.cancelled === true && report.stopReason === "aborted";
+  const message = cancelled
+    ? CANCEL_MESSAGE
+    : (report.message ??
+      (report.failed > 0 ? `${report.failed} réponse${report.failed > 1 ? "s ont" : " a"} échoué : reprenez le relevé pour les redemander (seules celles-ci seront facturées).` : null));
   await prisma.seoAiVisibilityRun.update({
     where: { id: runId },
     data: { state: complete ? "DONE" : "STOPPED", finishedAt: new Date(), error: complete ? null : message },
@@ -538,7 +683,10 @@ async function finishRun(runId: string, report: RunReport | null, error?: string
 function launch(d: ReturnType<typeof resolve>, site: VisibilitySite, runId: string, snapshot: SnapshotItem[], models: string[], competitors: { domain: string; brandTerms: string[] }[]): void {
   const pairs: RunnerPair[] = snapshot.flatMap((s) => models.map((model) => ({ promptId: s.id, promptText: s.text, model })));
   const controller = new AbortController();
-  const promise = (async () => {
+  // Inscrit AVANT de démarrer : l'appelant libère le verrou `starting` juste après, sans trou entre les deux.
+  const entry: ActiveRun = { siteId: site.id, controller, promise: Promise.resolve() };
+  registry.active.set(runId, entry);
+  entry.promise = (async () => {
     try {
       const report = await executeRun({
         pairs,
@@ -549,23 +697,21 @@ function launch(d: ReturnType<typeof resolve>, site: VisibilitySite, runId: stri
         remainingUsd: d.remainingUsd,
         signal: controller.signal,
       });
-      await finishRun(runId, report);
+      await finishRun(runId, report, { cancelled: controller.signal.aborted });
     } catch (err) {
       console.error("[visibilite-ia] relevé interrompu", err instanceof Error ? err.name : "erreur");
       await finishRun(runId, null).catch(() => undefined);
     } finally {
-      active.delete(runId);
+      if (registry.active.get(runId) === entry) registry.active.delete(runId);
     }
   })();
-  active.set(runId, { siteId: site.id, promise });
 }
 
 /** Lance un relevé de toutes les invites actives sur tous les modèles. `maxCostUsd` : le devis que l'utilisateur a vu. */
 export async function startRun(siteId: string, opts: { maxCostUsd?: number } = {}, deps: VisibilityDeps = {}): Promise<VisibilityRunDto> {
   const d = resolve(deps);
   const site = await loadVisibilitySite(siteId, { write: true });
-  if (siteHasActiveRun(siteId)) throw new VisibilityHttpError(409, "Un relevé est déjà en cours pour ce site.", "run_running");
-  starting.add(siteId);
+  lockRunSite(siteId); // aucun `await` entre le contrôle et la pose du verrou
   try {
     const prompts = await prisma.seoAiPrompt.findMany({ where: { siteId, active: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, text: true } });
     const models = d.models();
@@ -579,41 +725,81 @@ export async function startRun(siteId: string, opts: { maxCostUsd?: number } = {
     const block = checkQuote({ quote, configured: d.getAiState().configured, maxCostUsd: opts.maxCostUsd });
     if (block) throw new VisibilityHttpError(BLOCK_STATUS[block.code] ?? 400, block.message, block.code);
 
+    // Concurrents lus AVANT de créer la ligne : une erreur ici ne laisse pas de relevé « RUNNING » sans exécution.
+    const competitors = await loadCompetitors(siteId);
     const run = await prisma.seoAiVisibilityRun.create({
       data: { siteId, models: JSON.stringify(models), promptCount: prompts.length, promptsSnapshot: JSON.stringify(prompts), estimatedCostUsd: quote.totalUsd, state: "RUNNING" },
     });
-    launch(d, site, run.id, prompts, models, await loadCompetitors(siteId));
+    launch(d, site, run.id, prompts, models, competitors);
     return toRunDto(run);
   } finally {
-    starting.delete(siteId);
+    registry.starting.delete(siteId); // `active` a pris le relais si le relevé est parti
   }
 }
 
-/** Reprend un relevé interrompu ou en échec : seuls les couples non obtenus sont rejoués. */
+/**
+ * Reprend un relevé interrompu ou en échec : seuls les couples non obtenus sont rejoués.
+ * Même verrou que `startRun` : deux reprises, ou une reprise et un lancement simultanés, ne passent jamais ensemble.
+ */
 export async function resumeRun(siteId: string, runId: string, deps: VisibilityDeps = {}): Promise<VisibilityRunDto> {
   const d = resolve(deps);
   const site = await loadVisibilitySite(siteId, { write: true });
-  const run = await prisma.seoAiVisibilityRun.findFirst({ where: { id: runId, siteId } });
-  if (!run) throw notFound("Relevé");
-  if (isRunActive(run.id) || siteHasActiveRun(siteId)) throw new VisibilityHttpError(409, "Un relevé est déjà en cours pour ce site.", "run_running");
-  const dto = await toRunDto(run);
-  if (!dto.resumable) throw new VisibilityHttpError(409, "Ce relevé est terminé : il n'y a rien à reprendre.", "run_done");
-  const state = d.getAiState();
-  if (!state.configured) throw new VisibilityHttpError(503, state.message ?? "L'IA n'est pas configurée.", "not_configured");
-  const remaining = await d.remainingUsd().catch(() => Number.POSITIVE_INFINITY);
-  if (remaining <= 0) {
-    throw new VisibilityHttpError(402, "Le plafond mensuel d'IA est atteint. Relevez le plafond dans Paramètres › IA, puis reprenez le relevé.", "cap_reached");
+  if (siteHasActiveRun(siteId)) {
+    // Refus sans verrou ; un relevé inconnu (ou d'un autre site) reste un 404, comme avant.
+    const exists = await prisma.seoAiVisibilityRun.findFirst({ where: { id: runId, siteId }, select: { id: true } });
+    if (!exists) throw notFound("Relevé");
+    throw runRunningError();
   }
-  const snapshot = parseJsonArray(run.promptsSnapshot, isSnapshotItem);
-  const models = parseJsonArray(run.models, isModelId);
-  starting.add(siteId);
+  lockRunSite(siteId); // même tâche synchrone que le contrôle ci-dessus : aucun autre appel ne s'intercale
   try {
+    const run = await prisma.seoAiVisibilityRun.findFirst({ where: { id: runId, siteId } });
+    if (!run) throw notFound("Relevé");
+    const dto = await toRunDto(run);
+    if (!dto.resumable) throw new VisibilityHttpError(409, "Ce relevé est terminé : il n'y a rien à reprendre.", "run_done");
+    const state = d.getAiState();
+    if (!state.configured) throw new VisibilityHttpError(503, state.message ?? "L'IA n'est pas configurée.", "not_configured");
+    const remaining = await d.remainingUsd().catch(() => Number.POSITIVE_INFINITY);
+    if (remaining <= 0) {
+      throw new VisibilityHttpError(402, "Le plafond mensuel d'IA est atteint. Relevez le plafond dans Paramètres › IA, puis reprenez le relevé.", "cap_reached");
+    }
+    const snapshot = parseJsonArray(run.promptsSnapshot, isSnapshotItem);
+    const models = parseJsonArray(run.models, isModelId);
+    const competitors = await loadCompetitors(siteId);
     const updated = await prisma.seoAiVisibilityRun.update({ where: { id: run.id }, data: { state: "RUNNING", error: null, finishedAt: null } });
-    launch(d, site, run.id, snapshot, models, await loadCompetitors(siteId));
+    launch(d, site, run.id, snapshot, models, competitors);
     return toRunDto(updated);
   } finally {
-    starting.delete(siteId);
+    registry.starting.delete(siteId); // toutes les sorties (404, 409, 503, 402, erreur de base) libèrent le verrou
   }
+}
+
+/** Attente maximale de l'arrêt effectif après une annulation (l'appel au modèle reçoit le signal et s'interrompt aussitôt). */
+const CANCEL_WAIT_MS = 5_000;
+
+/**
+ * Annule l'exécution en cours d'un relevé dans ce processus : le signal interrompt l'appel au modèle en cours, le relevé passe
+ * STOPPED (reprenable, réponses obtenues conservées). 404 : relevé inconnu ou d'un autre site. 409 `run_not_running` :
+ * aucune exécution de ce relevé dans ce processus (terminé, ou orphelin après un redémarrage : il est déjà arrêté).
+ * Permis sur un site archivé : arrêter une dépense n'est pas une modification.
+ */
+export async function cancelRun(siteId: string, runId: string): Promise<VisibilityRunDto> {
+  await loadVisibilitySite(siteId);
+  const run = await prisma.seoAiVisibilityRun.findFirst({ where: { id: runId, siteId }, select: { id: true } });
+  if (!run) throw notFound("Relevé");
+  const entry = registry.active.get(runId);
+  if (!entry || entry.siteId !== siteId) {
+    throw new VisibilityHttpError(409, "Ce relevé n'est pas en cours : il n'y a rien à annuler.", "run_not_running");
+  }
+  entry.controller.abort();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([entry.promise, new Promise<void>((r) => (timer = setTimeout(r, CANCEL_WAIT_MS)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+  const fresh = await prisma.seoAiVisibilityRun.findFirst({ where: { id: runId, siteId } });
+  if (!fresh) throw notFound("Relevé");
+  return toRunDto(fresh);
 }
 
 // ─────────────────────────────────────────────────────────────

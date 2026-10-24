@@ -165,6 +165,74 @@ describe("aiSearch", () => {
     expect(s.ledger.records[0]).toMatchObject({ costUsd: 0.034, costSource: "reported", usage: "other", siteId: "site-1", model: MODEL });
   });
 
+  describe("minCostUsd (plancher)", () => {
+    const noCost = { usage: { prompt_tokens: 10, completion_tokens: 5 } };
+
+    it("relève le coût calculé au plancher, au compteur et dans usage", async () => {
+      const s = setup([reply({ content: "ok" }, noCost)]);
+      const r = await s.client.aiSearch({ ...opts, minCostUsd: 0.05 });
+      expect(r.usage).toMatchObject({ costUsd: 0.05, costSource: "computed" });
+      expect(s.ledger.records).toHaveLength(1);
+      expect(s.ledger.records[0].costUsd).toBe(0.05);
+    });
+
+    it("ne baisse pas un coût calculé supérieur au plancher", async () => {
+      const s = setup([reply({ content: "ok" }, noCost)]);
+      const r = await s.client.aiSearch({ ...opts, minCostUsd: 0 });
+      expect(r.usage.costUsd).toBeGreaterThanOrEqual(0);
+      expect(s.ledger.records[0].costUsd).toBe(r.usage.costUsd);
+    });
+
+    it("n'est pas appliqué quand le coût est rapporté", async () => {
+      const s = setup([reply({ content: "ok" }, { usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.002 } })]);
+      const r = await s.client.aiSearch({ ...opts, minCostUsd: 0.05 });
+      expect(r.usage).toMatchObject({ costUsd: 0.002, costSource: "reported" });
+      expect(s.ledger.records[0].costUsd).toBe(0.002);
+    });
+
+    it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("ignore la valeur invalide %s", async (bad) => {
+      const s = setup([reply({ content: "ok" }, noCost)]);
+      const r = await s.client.aiSearch({ ...opts, minCostUsd: bad });
+      expect(Number.isFinite(r.usage.costUsd)).toBe(true);
+      expect(r.usage.costUsd).toBeLessThan(0.01);
+      expect(s.ledger.records[0].costUsd).toBe(r.usage.costUsd);
+    });
+
+    it("refus : l'erreur porte le coût enregistré (plancher appliqué si non rapporté)", async () => {
+      const s = setup([reply({ content: "" }, noCost, "content_filter")]);
+      const err = await s.client.aiSearch({ ...opts, minCostUsd: 0.05 }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: "refused", costUsd: 0.05 });
+      expect(s.ledger.records[0].costUsd).toBe(0.05);
+    });
+
+    it("refus avec coût rapporté : costUsd = coût rapporté", async () => {
+      const s = setup([reply({ content: "" }, {}, "content_filter")]);
+      const err = await s.client.aiSearch({ ...opts, minCostUsd: 0.5 }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: "refused", costUsd: 0.012 });
+    });
+
+    it("corps illisible : l'erreur porte le coût enregistré", async () => {
+      const s = setup([new Response("pas du json", { status: 200 })]);
+      const err = await s.client.aiSearch({ ...opts, minCostUsd: 0.05 }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: "network", costUsd: 0.05 });
+      expect(s.ledger.records[0].costUsd).toBe(0.05);
+    });
+
+    it("erreur réseau avant réponse : pas de costUsd", async () => {
+      const s = setup([new Error("x"), new Error("x"), new Error("x")]);
+      const err = await s.client.aiSearch({ ...opts, minCostUsd: 0.05 }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: "network" });
+      expect((err as { costUsd?: number }).costUsd).toBeUndefined();
+      expect(s.ledger.records).toHaveLength(0);
+    });
+
+    it("erreur HTTP 5xx : pas de costUsd", async () => {
+      const s = setup([new Response("{}", { status: 500 }), new Response("{}", { status: 500 }), new Response("{}", { status: 500 })]);
+      const err = await s.client.aiSearch({ ...opts, minCostUsd: 0.05 }).catch((e: unknown) => e);
+      expect((err as { costUsd?: number }).costUsd).toBeUndefined();
+    });
+  });
+
   it("la clé n'apparaît jamais dans une erreur", async () => {
     const s = setup([new Response(JSON.stringify({ error: { message: `clé ${KEY} invalide` } }), { status: 401 })]);
     const err = await s.client.aiSearch(opts).catch((e: unknown) => e);

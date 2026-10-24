@@ -16,6 +16,8 @@ import {
   formatSharePercent,
   formatUsd,
   historyToSeries,
+  isPartialRun,
+  resumeQuoteLabel,
   importSummary,
   mentionLabel,
   modelLabelOf,
@@ -33,9 +35,34 @@ const plain = (s: string) => s.replace(NB, " ");
 
 const run = (over: Partial<VisibilityRunDto> = {}): VisibilityRunDto => ({
   id: "r1", date: "2026-10-20T08:00:00.000Z", state: "STOPPED", models: ["a/b"], total: 12, succeeded: 7, failed: 0,
-  estimatedCostUsd: 0.3, costUsd: 0.2, message: null, resumable: true, ...over,
+  estimatedCostUsd: 0.3, costUsd: 0.2, message: null, resumable: true, resumeEstimateUsd: 0.1, cancellable: false, ...over,
 });
 const base = { site: { id: "s", domain: "x.ci", archived: false }, ai: { configured: true, message: null }, prompts: [{ active: true }], activeRun: null as VisibilityRunDto | null };
+
+describe("relevé partiel et reprise", () => {
+  it("isPartialRun : tout état autre que DONE", () => {
+    expect(isPartialRun(run({ state: "DONE" }))).toBe(false);
+    for (const state of ["STOPPED", "FAILED", "RUNNING"] as const) expect(isPartialRun(run({ state }))).toBe(true);
+    expect(isPartialRun(null)).toBe(false);
+  });
+  it("phrase du score précisée pour un relevé partiel", () => {
+    expect(plain(overallSentence(40, true))).toBe("40 % des réponses obtenues citent votre site (relevé partiel)");
+    expect(plain(overallSentence(40))).toBe("40 % des réponses citent votre site");
+  });
+  it("devis de reprise : manquantes et coût ; null sans estimation", () => {
+    expect(plain(resumeQuoteLabel(run({ total: 12, succeeded: 7, resumeEstimateUsd: 0.14 }))!)).toMatch(/^Réponses manquantes : 5 · coût estimé au plus 0,14\s?\$$/);
+    expect(resumeQuoteLabel(run({ resumeEstimateUsd: null }))).toBeNull();
+  });
+  it("historyToSeries : un seul point par jour, le dernier relevé du jour, ordre chronologique", () => {
+    const s = historyToSeries([
+      { runId: "c", date: "2026-10-20T16:00:00.000Z", percent: 60 },
+      { runId: "a", date: "2026-10-13T08:00:00.000Z", percent: 30 },
+      { runId: "b", date: "2026-10-20T08:00:00.000Z", percent: 50 },
+      { runId: "d", date: "2026-10-20T18:00:00.000Z", percent: null },
+    ]);
+    expect(s.points).toEqual([{ date: "2026-10-13", value: 30 }, { date: "2026-10-20", value: 60 }]);
+  });
+});
 
 describe("libellés", () => {
   it("états de relevé, mentions et cellules", () => {

@@ -108,8 +108,25 @@ export function answersLabel(total: number): string {
 }
 
 /** Phrase du score global : « 53 % des réponses citent votre site ». */
-export function overallSentence(percent: number | null): string {
-  return percent === null ? "Aucune réponse exploitable pour le moment" : `${formatScorePercent(percent)} des réponses citent votre site`;
+export function overallSentence(percent: number | null, partial = false): string {
+  if (percent === null) return "Aucune réponse exploitable pour le moment";
+  return partial
+    ? `${formatScorePercent(percent)} des réponses obtenues citent votre site (relevé partiel)`
+    : `${formatScorePercent(percent)} des réponses citent votre site`;
+}
+
+/** Vrai quand le relevé affiché n'est pas terminé (arrêté, annulé, en échec) : son score ne porte que sur les couples obtenus. */
+export function isPartialRun(run: { state: string } | null | undefined): boolean {
+  return !!run && run.state !== "DONE";
+}
+
+export const PARTIAL_RUN_SENTENCE = "Seuls les couples (invite × modèle) obtenus comptent dans ce score. Reprenez le relevé pour le compléter.";
+
+/** Devis de reprise : « Réponses manquantes : 5 · coût estimé au plus 0,14 $ » ; null si rien à afficher. */
+export function resumeQuoteLabel(run: { total: number; succeeded: number; resumeEstimateUsd: number | null }): string | null {
+  if (run.resumeEstimateUsd === null) return null;
+  const missing = Math.max(0, run.total - run.succeeded);
+  return `Réponses manquantes : ${missing} · coût estimé au plus ${formatUsd(run.resumeEstimateUsd)}`;
 }
 
 /* ------------------------------ Progression ------------------------------ */
@@ -143,10 +160,20 @@ export function formatRunDate(iso: string): string {
 
 /** Historique → série du graphique (points sans pourcentage ignorés, dates en AAAA-MM-JJ). */
 export function historyToSeries(history: VisibilityHistoryPoint[], label = "Réponses citant votre site"): TrendSeries {
-  const points = history
-    .filter((h) => typeof h.percent === "number" && Number.isFinite(h.percent) && /^\d{4}-\d{2}-\d{2}/.test(h.date))
-    .map((h) => ({ date: h.date.slice(0, 10), value: h.percent as number }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  // Un seul point par jour (date AAAA-MM-JJ de l'ISO, comme l'affichage) : le dernier relevé du jour.
+  const stamp = (d: string) => {
+    const t = Date.parse(d);
+    return Number.isNaN(t) ? 0 : t;
+  };
+  const lastOfDay = new Map<string, { at: number; value: number }>();
+  for (const h of history) {
+    if (typeof h.percent !== "number" || !Number.isFinite(h.percent) || !/^\d{4}-\d{2}-\d{2}/.test(h.date)) continue;
+    const day = h.date.slice(0, 10);
+    const at = stamp(h.date);
+    const cur = lastOfDay.get(day);
+    if (!cur || at >= cur.at) lastOfDay.set(day, { at, value: h.percent });
+  }
+  const points = [...lastOfDay.entries()].map(([date, v]) => ({ date, value: v.value })).sort((a, b) => a.date.localeCompare(b.date));
   return { id: "visibility", label, points };
 }
 

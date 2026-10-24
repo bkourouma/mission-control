@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildQuote, checkQuote, formatQuoteUsd } from "./quote";
+import { buildQuote, checkQuote, describeUnknownModels, formatQuoteUsd } from "./quote";
 
 const MODELS = ["perplexity/sonar", "openai/gpt-4o-mini-search-preview", "google/gemini-2.5-flash:online"];
 
@@ -13,7 +13,7 @@ describe("buildQuote", () => {
   });
   it("arrondit au centime supérieur et au minimum 0,01", () => {
     expect(buildQuote({ prompts: 1, models: ["perplexity/sonar"], remainingUsd: null }).totalUsd).toBe(0.02);
-    expect(buildQuote({ prompts: 1, models: ["perplexity/sonar", "x/y"], remainingUsd: null }).totalUsd).toBe(0.08);
+    expect(buildQuote({ prompts: 1, models: ["perplexity/sonar", "x/y"], remainingUsd: null }).totalUsd).toBe(0.52);
   });
   it("renvoie 0 sans appel et ignore les nombres d'invites invalides", () => {
     expect(buildQuote({ prompts: 0, models: MODELS, remainingUsd: null }).totalUsd).toBe(0);
@@ -58,5 +58,27 @@ describe("formatQuoteUsd", () => {
     expect(formatQuoteUsd(0)).toBe("0,00 $");
     expect(formatQuoteUsd(1.005)).toMatch(/^1,0[01] \$$/);
     expect(formatQuoteUsd(NaN)).toBe("0,00 $");
+  });
+});
+
+describe("modèles au coût inconnu", () => {
+  it("renseigne unknownModels (dédoublonné, dans l'ordre) et estime haut", () => {
+    const q = buildQuote({ prompts: 1, models: ["perplexity/sonar", "x/cher:online", "y/autre", "x/cher:online"], remainingUsd: null });
+    expect(q.unknownModels).toEqual(["x/cher:online", "y/autre"]);
+    expect(q.perCallUsd["x/cher:online"]).toBe(0.5);
+    expect(q.totalUsd).toBe(1.52); // 0.015 + 3 x 0.5 = 1.515, arrondi par excès
+  });
+
+  it("n'en signale aucun pour les modèles connus", () => {
+    const q = buildQuote({ prompts: 2, models: MODELS, remainingUsd: 5 });
+    expect(q.unknownModels).toEqual([]);
+    expect(describeUnknownModels(q)).toBeNull();
+  });
+
+  it("décrit les modèles inconnus en français", () => {
+    const q = buildQuote({ prompts: 1, models: ["acme/gros-modele"], remainingUsd: null });
+    expect(describeUnknownModels(q)).toBe(
+      "Le coût de gros-modele n'est pas répertorié : l'estimation est volontairement haute (0,50 $ par réponse) ; le coût réel sera celui facturé par OpenRouter.",
+    );
   });
 });

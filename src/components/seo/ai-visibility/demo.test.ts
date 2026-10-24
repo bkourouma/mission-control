@@ -77,6 +77,10 @@ describe("demoQuote", () => {
 });
 
 describe("createDemoVisibilityApi", () => {
+  it("cancelRun : relevé arrêté et reprenable", async () => {
+    const { run } = await createDemoVisibilityApi().cancelRun("run-3");
+    expect(run).toMatchObject({ state: "STOPPED", resumable: true, cancellable: false });
+  });
   it("ajoute, modifie et supprime des invites en mémoire", async () => {
     const api = createDemoVisibilityApi();
     const { prompt } = await api.addPrompt("Nouvelle question de test ?");

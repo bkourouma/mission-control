@@ -14,6 +14,8 @@ export type RunFlowState =
   /** Le suivi automatique s'est arrêté (75 interrogations) alors que le relevé tourne peut-être encore. */
   | { phase: "stalled"; run: VisibilityRunDto }
   | { phase: "done"; run: VisibilityRunDto }
+  /** Le relevé a été annulé par l'utilisateur : il peut être repris. */
+  | { phase: "cancelled"; run: VisibilityRunDto }
   | { phase: "error"; message: string };
 
 export type RunFlowAction =
@@ -25,6 +27,7 @@ export type RunFlowAction =
   | { type: "started"; run: VisibilityRunDto }
   | { type: "progress"; run: VisibilityRunDto }
   | { type: "stalled" }
+  | { type: "cancelled"; run: VisibilityRunDto }
   | { type: "failed"; message: string }
   | { type: "cancel" };
 
@@ -37,14 +40,14 @@ export function initialRunFlow(activeRun: VisibilityRunDto | null | undefined): 
 export function runFlowReducer(state: RunFlowState, action: RunFlowAction): RunFlowState {
   switch (action.type) {
     case "ask":
-      return state.phase === "idle" || state.phase === "done" || state.phase === "error" ? { phase: "quoting" } : state;
+      return state.phase === "idle" || state.phase === "done" || state.phase === "error" || state.phase === "cancelled" ? { phase: "quoting" } : state;
     case "quoted":
       return state.phase === "quoting" ? { phase: "confirm", quote: action.quote, notice: state.notice } : state;
     case "costChanged":
       return state.phase === "starting" ? { phase: "quoting", notice: action.message } : state;
     case "confirm":
     case "resume":
-      return (action.type === "confirm" && state.phase === "confirm") || (action.type === "resume" && (state.phase === "idle" || state.phase === "error" || state.phase === "done"))
+      return (action.type === "confirm" && state.phase === "confirm") || (action.type === "resume" && (state.phase === "idle" || state.phase === "error" || state.phase === "done" || state.phase === "cancelled"))
         ? { phase: "starting" }
         : state;
     case "started":
@@ -53,6 +56,9 @@ export function runFlowReducer(state: RunFlowState, action: RunFlowAction): RunF
       return state.phase === "running" || state.phase === "stalled" ? (action.run.state === "RUNNING" ? { phase: "running", run: action.run } : { phase: "done", run: action.run }) : state;
     case "stalled":
       return state.phase === "running" ? { phase: "stalled", run: state.run } : state;
+    case "cancelled":
+      // Réponse d'annulation : acceptée pendant le suivi, ou juste après que le suivi a vu l'arrêt du même relevé.
+      return state.phase === "running" || state.phase === "stalled" || (state.phase === "done" && state.run.id === action.run.id) ? { phase: "cancelled", run: action.run } : state;
     case "failed":
       return state.phase === "quoting" || state.phase === "starting" || state.phase === "running" ? { phase: "error", message: action.message } : state;
     case "cancel":

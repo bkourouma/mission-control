@@ -1,5 +1,5 @@
 /** Devis d'un relevé de « Visibilité IA » : calcul avant tout appel et obstacles éventuels. Fonctions pures. */
-import { estimateCallCostUsd } from "./models";
+import { estimateCallCostUsd, isKnownCostModel, modelLabel, UNKNOWN_MODEL_COST_USD } from "./models";
 import type { QuoteBlock, VisibilityQuote } from "./types";
 
 /** Obstacle possible : ceux du contrat, plus `cost_changed` (le devis a augmenté depuis la confirmation de l'utilisateur). */
@@ -21,14 +21,24 @@ export function buildQuote(input: { prompts: number; models: string[]; remaining
   const prompts = Number.isFinite(input.prompts) ? Math.max(0, Math.floor(input.prompts)) : 0;
   const perCallUsd: Record<string, number> = {};
   let perPrompt = 0;
+  const unknownModels: string[] = [];
   for (const model of input.models) {
     const cost = estimateCallCostUsd(model);
     perCallUsd[model] = cost;
     perPrompt += cost;
+    if (!isKnownCostModel(model) && !unknownModels.includes(model)) unknownModels.push(model);
   }
   const calls = prompts * input.models.length;
   const totalUsd = calls > 0 ? Math.max(0.01, ceilToCent(perPrompt * prompts)) : 0;
-  return { prompts, models: [...input.models], calls, perCallUsd, totalUsd, remainingUsd: input.remainingUsd };
+  return { prompts, models: [...input.models], calls, perCallUsd, totalUsd, remainingUsd: input.remainingUsd, unknownModels };
+}
+
+/** Phrase de signalement des modèles dont le coût n'est pas répertorié, ou null s'il n'y en a pas. */
+export function describeUnknownModels(quote: VisibilityQuote): string | null {
+  const list = quote.unknownModels ?? [];
+  if (list.length === 0) return null;
+  const labels = list.map(modelLabel).join(", ");
+  return `Le coût de ${labels} n'est pas répertorié : l'estimation est volontairement haute (${formatQuoteUsd(UNKNOWN_MODEL_COST_USD)} par réponse) ; le coût réel sera celui facturé par OpenRouter.`;
 }
 
 export function checkQuote(input: {

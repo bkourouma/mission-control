@@ -49,14 +49,26 @@ export function modelLabel(model: string): string {
   return suffixes.includes("online") ? `${base} (web)` : base;
 }
 
+/** Estimation haute (dollars par réponse) pour tout modèle hors des trois modèles par défaut. */
+export const UNKNOWN_MODEL_COST_USD = 0.5;
+
+const KNOWN_COSTS_USD: Record<string, number> = {
+  "perplexity/sonar": 0.015,
+  "openai/gpt-4o-mini-search-preview": 0.04,
+  "google/gemini-2.5-flash:online": 0.03,
+};
+
+/** Vrai si le coût du modèle est répertorié (uniquement les trois modèles par défaut, identifiants exacts). */
+export function isKnownCostModel(model: string): boolean {
+  return Object.prototype.hasOwnProperty.call(KNOWN_COSTS_USD, model);
+}
+
 /**
  * Coût PRUDENT (par excès, en dollars) d'UNE réponse avec recherche web, frais de recherche compris.
- * Ce sont des estimations d'après les tarifs publics (appel de recherche + jetons), à confirmer au premier appel réel :
- * le coût réel (`usage.cost` d'OpenRouter) est ce qui est compté au compteur.
+ * Seuls les trois modèles par défaut ont une estimation propre (tarifs publics, à confirmer au premier appel réel).
+ * Hypothèse : tout autre modèle (même finissant par `:online`, qui peut cacher un modèle cher) est estimé à 0,50 $
+ * pour ne jamais sous-estimer ; le coût réel (`usage.cost` d'OpenRouter) est ce qui est compté au compteur.
  */
 export function estimateCallCostUsd(model: string): number {
-  if (model === "perplexity/sonar") return 0.015;
-  if (model === "openai/gpt-4o-mini-search-preview") return 0.04;
-  if (model.endsWith(":online")) return 0.03;
-  return 0.06;
+  return isKnownCostModel(model) ? KNOWN_COSTS_USD[model]! : UNKNOWN_MODEL_COST_USD;
 }

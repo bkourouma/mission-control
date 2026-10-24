@@ -20,6 +20,8 @@ export function promptKey(s: string): string {
     .trim();
 }
 
+const HAS_LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
 export const promptTextSchema = z
   .string({ error: "Saisissez le texte de l'invite." })
   .refine((s) => !FORBIDDEN_CONTROL.test(s), "Le texte de l'invite contient des caractères non autorisés.")
@@ -28,7 +30,8 @@ export const promptTextSchema = z
     z
       .string()
       .min(MIN_PROMPT_LENGTH, `L'invite doit contenir au moins ${MIN_PROMPT_LENGTH} caractères.`)
-      .max(MAX_PROMPT_LENGTH, `L'invite ne peut pas dépasser ${MAX_PROMPT_LENGTH} caractères.`),
+      .max(MAX_PROMPT_LENGTH, `L'invite ne peut pas dépasser ${MAX_PROMPT_LENGTH} caractères.`)
+      .refine((t) => HAS_LETTER_OR_DIGIT.test(t), "L'invite doit contenir au moins une lettre ou un chiffre."),
   );
 
 export const createPromptSchema = z.object({ text: promptTextSchema });
@@ -59,7 +62,7 @@ function truncateAt(text: string, max: number): string {
 /** Mot-clé suivi → invite lisible en français (une question est conservée, le reste est enveloppé). */
 export function keywordToPromptText(keyword: string): string {
   const kw = normalizePromptText(keyword.replace(FORBIDDEN_CONTROL_GLOBAL, " "));
-  if (!kw) return "";
+  if (!kw || !HAS_LETTER_OR_DIGIT.test(kw)) return "";
   if (kw.endsWith("?") || QUESTION_START.test(kw)) {
     const body = kw.replace(/[\s?]+$/, "");
     if (!body) return "";

@@ -55,6 +55,25 @@ describe("runFlowReducer", () => {
   });
 });
 
+describe("annulation d'un relevé", () => {
+  const stopped: VisibilityRunDto = { ...running, state: "STOPPED", cancellable: false };
+  it("running/stalled → cancelled, puis reprise ou nouveau devis possibles", () => {
+    for (const s of [{ phase: "running", run: running }, { phase: "stalled", run: running }] as RunFlowState[]) {
+      expect(runFlowReducer(s, { type: "cancelled", run: stopped })).toEqual({ phase: "cancelled", run: stopped });
+    }
+    const c: RunFlowState = { phase: "cancelled", run: stopped };
+    expect(runFlowReducer(c, { type: "resume" })).toEqual({ phase: "starting" });
+    expect(runFlowReducer(c, { type: "ask" })).toEqual({ phase: "quoting" });
+  });
+  it("suivi ayant déjà vu l'arrêt du même relevé : accepté ; autre relevé ou autre étape : ignoré", () => {
+    expect(runFlowReducer({ phase: "done", run: stopped }, { type: "cancelled", run: stopped })).toEqual({ phase: "cancelled", run: stopped });
+    const other: RunFlowState = { phase: "done", run: { ...stopped, id: "autre" } };
+    expect(runFlowReducer(other, { type: "cancelled", run: stopped })).toBe(other);
+    const idle: RunFlowState = { phase: "idle" };
+    expect(runFlowReducer(idle, { type: "cancelled", run: stopped })).toBe(idle);
+  });
+});
+
 describe("pollRun", () => {
   const base = { runId: "run-3", sleep: async () => undefined };
 

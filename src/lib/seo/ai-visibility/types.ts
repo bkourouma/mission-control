@@ -139,6 +139,8 @@ export interface VisibilityQuote {
   totalUsd: number;
   /** Ce qu'il reste du plafond mensuel d'IA (dollars), null si inconnu. */
   remainingUsd: number | null;
+  /** Modèles hors de la table des coûts connus : leur coût est une estimation HAUTE (à signaler à l'écran). */
+  unknownModels: string[];
 }
 
 /** Pourquoi un relevé ne peut pas partir (message français prêt à afficher). */

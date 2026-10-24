@@ -1,15 +1,16 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Loader2, Play, RotateCcw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, Play, RotateCcw, XCircle } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useReducer, useRef } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
+import { describeUnknownModels } from "@/lib/seo/ai-visibility/quote";
 import { Button } from "@/components/ui/button";
 import type { VisibilityModelDto, VisibilityOverviewDto, VisibilityQuoteDto, VisibilityRunDto } from "@/lib/seo/ai-visibility/api-types";
 import { describeVisibilityError, isCostChanged, type VisibilityApi } from "./api-source";
-import { canResumeRun, canStartRun, formatUsd, modelLabelOf, runProgress, runStateLabel } from "./logic";
+import { canResumeRun, canStartRun, formatUsd, modelLabelOf, resumeQuoteLabel, runProgress, runStateLabel } from "./logic";
 import { initialRunFlow, pollRun, runFlowReducer } from "./run-flow";
 
-type RunApi = Pick<VisibilityApi, "quote" | "startRun" | "runStatus">;
+type RunApi = Pick<VisibilityApi, "quote" | "startRun" | "runStatus" | "cancelRun">;
 type RunOverview = Pick<VisibilityOverviewDto, "site" | "ai" | "prompts" | "activeRun" | "models">;
 
 /** Lancement d'un relevé : devis affiché AVANT confirmation, suivi de la progression, reprise d'un relevé interrompu. */
@@ -22,6 +23,9 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
     apiRef.current = api;
     finishedRef.current = onRunFinished;
   });
+
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   const runningId = flow.phase === "running" ? flow.run.id : null;
   useEffect(() => {
@@ -40,7 +44,7 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
     };
   }, [runningId]);
 
-  const doneId = flow.phase === "done" ? flow.run.id : null;
+  const doneId = flow.phase === "done" || flow.phase === "cancelled" ? flow.run.id : null;
   useEffect(() => {
     if (doneId) finishedRef.current();
   }, [doneId]);
@@ -58,6 +62,20 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
     void fetchQuote();
   }
 
+  async function cancelRun(runId: string) {
+    if (!window.confirm("Annuler le relevé en cours ? Les réponses déjà obtenues sont conservées et vous pourrez le reprendre.")) return;
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const { run } = await apiRef.current.cancelRun(runId);
+      dispatch({ type: "cancelled", run });
+    } catch (e) {
+      setCancelError(describeVisibilityError(e));
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   async function start(body: { maxCostUsd?: number; resumeRunId?: string }) {
     try {
       const { run } = await apiRef.current.startRun(body);
@@ -73,11 +91,12 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
   }
 
   const startGate = canStartRun(overview);
-  const idleLike = flow.phase === "idle" || flow.phase === "done" || flow.phase === "error";
-  const candidate = flow.phase === "done" ? flow.run : overview.activeRun;
+  const idleLike = flow.phase === "idle" || flow.phase === "done" || flow.phase === "error" || flow.phase === "cancelled";
+  const candidate = flow.phase === "done" || flow.phase === "cancelled" ? flow.run : overview.activeRun;
   const resumeGate = canResumeRun({ site: overview.site, ai: overview.ai, activeRun: candidate });
   const resumable: VisibilityRunDto | null = idleLike && resumeGate.allowed ? candidate : null;
 
+  const resumeQuote = resumable ? resumeQuoteLabel(resumable) : null;
   const quoteBlocked = flow.phase === "confirm" && flow.quote.block !== null;
   const errorNeedsSettings = flow.phase === "error" && /plafond|configur|clé/i.test(flow.message);
   const settingsHint = quoteBlocked || errorNeedsSettings || (idleLike && !overview.site.archived && !overview.ai.configured);
@@ -121,7 +140,29 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
         </p>
       )}
 
-      {(flow.phase === "running" || flow.phase === "stalled") && <Progress run={flow.run} stalled={flow.phase === "stalled"} />}
+      {(flow.phase === "running" || flow.phase === "stalled") && (
+        <>
+          <Progress run={flow.run} stalled={flow.phase === "stalled"} />
+          {flow.run.cancellable && (
+            <div className="mt-3">
+              <Button type="button" variant="outline" onClick={() => void cancelRun(flow.run.id)} disabled={cancelling}>
+                {cancelling ? <Loader2 className="animate-spin" aria-hidden /> : <XCircle aria-hidden />} Annuler le relevé
+              </Button>
+            </div>
+          )}
+          {cancelError && (
+            <p role="alert" className="mt-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+              {cancelError}
+            </p>
+          )}
+        </>
+      )}
+
+      {flow.phase === "cancelled" && (
+        <p role="status" className="mt-3 text-sm">
+          Relevé annulé : vous pouvez le reprendre.
+        </p>
+      )}
 
       {flow.phase === "done" && <DoneNotice run={flow.run} />}
 
@@ -132,7 +173,7 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
         </p>
       )}
 
-      {resumable && flow.phase !== "done" && (
+      {resumable && flow.phase !== "done" && flow.phase !== "cancelled" && (
         <p className="mt-3 text-sm">
           Le dernier relevé est <strong>{runStateLabel(resumable.state).toLowerCase()}</strong> ({runProgress(resumable).label}).
           {resumable.message ? ` ${resumable.message}` : ""}
@@ -170,7 +211,12 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
           </Link>
         </p>
       )}
-      {idleLike && resumable && <p className="mt-1 text-xs text-muted-foreground">La reprise ne demande que les réponses manquantes.</p>}
+      {idleLike && resumable && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          La reprise ne demande que les réponses manquantes.
+          {resumeQuote ? ` ${resumeQuote}` : ""}
+        </p>
+      )}
     </section>
   );
 }
@@ -189,6 +235,7 @@ function QuoteSummary({
   onCancel: () => void;
 }) {
   const { quote, block } = dto;
+  const unknownModels = describeUnknownModels(quote);
   return (
     <div className="mt-3 rounded-md border border-border bg-muted/30 p-3" role="group" aria-label="Devis du relevé">
       <h3 className="text-sm font-semibold">Devis du relevé</h3>
@@ -211,6 +258,7 @@ function QuoteSummary({
         <dt className="text-muted-foreground">Reste du plafond</dt>
         <dd className="tabular-nums">{quote.remainingUsd === null ? "inconnu" : `${formatUsd(quote.remainingUsd)} ce mois-ci`}</dd>
       </dl>
+      {unknownModels && <p className="mt-2 text-sm text-muted-foreground">{unknownModels}</p>}
       {block && (
         <p role="alert" className="mt-3 flex items-start gap-2 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />

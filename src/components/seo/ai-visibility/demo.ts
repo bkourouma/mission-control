@@ -121,6 +121,7 @@ function makeRun(id: string, date: string, built: Built, totalPairs: number): Vi
   return {
     id, date, state: "DONE", models: MODELS, total: totalPairs, succeeded: built.rows.length - failed, failed,
     estimatedCostUsd: Math.round(estimated * 100) / 100, costUsd: Math.round(estimated * 0.94 * 100) / 100, message: null, resumable: false,
+    resumeEstimateUsd: null, cancellable: false,
   };
 }
 
@@ -129,7 +130,7 @@ export function demoActiveRun(state: "RUNNING" | "STOPPED" = "RUNNING"): Visibil
   return {
     id: "run-3", date: "2026-10-24T08:00:00.000Z", state, models: MODELS, total: 12, succeeded: 7, failed: 0,
     estimatedCostUsd: 0.34, costUsd: 0.2, message: state === "STOPPED" ? "Le relevé a été interrompu : le plafond d'IA est atteint." : null,
-    resumable: state === "STOPPED",
+    resumable: state === "STOPPED", resumeEstimateUsd: 0.14, cancellable: state === "RUNNING",
   };
 }
 
@@ -198,6 +199,7 @@ export function createDemoVisibilityApi(): VisibilityApi {
     overview: async () => demoOverview({ prompts }),
     quote: async () => demoQuote(),
     startRun: async () => ({ run: demoActiveRun("RUNNING") }),
+    cancelRun: async () => ({ run: { ...demoActiveRun("STOPPED"), message: "Relevé annulé." } }),
     runStatus: async () => ({ run: { ...demoActiveRun("RUNNING"), state: "DONE" as const, succeeded: 12 } }),
     addPrompt: async (text) => {
       const prompt: VisibilityPromptDto = { id: `p${prompts.length + 1}`, text, active: true, origin: "manual", createdAt: CURRENT_DATE };

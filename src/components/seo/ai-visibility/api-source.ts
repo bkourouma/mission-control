@@ -30,6 +30,8 @@ export interface VisibilityApi {
   quote(): Promise<VisibilityQuoteDto>;
   startRun(body: StartRunBody): Promise<{ run: VisibilityRunDto }>;
   runStatus(runId: string): Promise<{ run: VisibilityRunDto }>;
+  /** Annule un relevé en cours (il pourra être repris). */
+  cancelRun(runId: string): Promise<{ run: VisibilityRunDto }>;
   addPrompt(text: string): Promise<{ prompt: VisibilityPromptDto }>;
   updatePrompt(id: string, patch: { text?: string; active?: boolean }): Promise<{ prompt: VisibilityPromptDto }>;
   deletePrompt(id: string): Promise<void>;
@@ -86,6 +88,7 @@ export function createVisibilityApi(siteId: string, fetchImpl: FetchLike = (inpu
     quote: () => call<VisibilityQuoteDto>("/devis"),
     startRun: (body) => call<{ run: VisibilityRunDto }>("/releves", { method: "POST", body }),
     runStatus: (runId) => call<{ run: VisibilityRunDto }>(`/releves/${id(runId)}`),
+    cancelRun: (runId) => call<{ run: VisibilityRunDto }>(`/releves/${id(runId)}/annuler`, { method: "POST", body: {} }),
     addPrompt: (text) => call<{ prompt: VisibilityPromptDto }>("/invites", { method: "POST", body: { text } }),
     updatePrompt: (promptId, patch) => call<{ prompt: VisibilityPromptDto }>(`/invites/${id(promptId)}`, { method: "PATCH", body: patch }),
     deletePrompt: async (promptId) => {
@@ -105,6 +108,7 @@ export const isCapReached = (e: unknown): boolean => isApiError(e) && (e.status 
 export const isNotConfigured = (e: unknown): boolean => isApiError(e) && (e.status === 503 || e.code === "not_configured");
 export const isCostChanged = (e: unknown): boolean => isApiError(e) && e.status === 409 && e.code === "cost_changed";
 export const isSiteArchived = (e: unknown): boolean => isApiError(e) && e.status === 409 && e.code === "site_archived";
+export const isRunNotRunning = (e: unknown): boolean => isApiError(e) && e.status === 409 && e.code === "run_not_running";
 export const isRunRunning = (e: unknown): boolean => isApiError(e) && e.status === 409 && e.code === "run_running";
 
 /** Message français à afficher pour une erreur (jamais de détail technique brut). */
@@ -113,6 +117,7 @@ export function describeVisibilityError(e: unknown): string {
   if (isNotConfigured(e)) return "L'IA n'est pas configurée : ajoutez la clé OpenRouter pour lancer un relevé.";
   if (isCostChanged(e)) return "Le coût estimé a changé. Relisez le devis puis confirmez à nouveau.";
   if (isSiteArchived(e)) return "Ce site est archivé : cette action n'est plus possible.";
+  if (isRunNotRunning(e)) return "Ce relevé n'est plus en cours : il ne peut pas être annulé.";
   if (isRunRunning(e)) return "Un relevé est déjà en cours pour ce site.";
   if (isApiError(e)) return e.message;
   return "Une erreur inattendue est survenue. Réessayez dans un instant.";

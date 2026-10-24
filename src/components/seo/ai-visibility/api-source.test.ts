@@ -51,6 +51,7 @@ describe("createVisibilityApi", () => {
   it("runStatus, addPrompt, updatePrompt, resultDetail : bonnes routes et méthodes", async () => {
     const cases: [(a: ReturnType<typeof createVisibilityApi>) => Promise<unknown>, string, string, string | undefined][] = [
       [(a) => a.runStatus("r/1"), "/releves/r%2F1", "GET", undefined],
+      [(a) => a.cancelRun("r/1"), "/releves/r%2F1/annuler", "POST", "{}"],
       [(a) => a.addPrompt("Quelle agence ?"), "/invites", "POST", JSON.stringify({ text: "Quelle agence ?" })],
       [(a) => a.updatePrompt("p1", { active: false }), "/invites/p1", "PATCH", JSON.stringify({ active: false })],
       [(a) => a.resultDetail("x1"), "/reponses/x1", "GET", undefined],

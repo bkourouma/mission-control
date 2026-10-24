@@ -15,6 +15,7 @@ let overview: typeof import("./route");
 let quote: typeof import("./devis/route");
 let releves: typeof import("./releves/route");
 let releveOne: typeof import("./releves/[runId]/route");
+let annuler: typeof import("./releves/[runId]/annuler/route");
 let invites: typeof import("./invites/route");
 let invitesImport: typeof import("./invites/import/route");
 let inviteOne: typeof import("./invites/[promptId]/route");
@@ -37,6 +38,7 @@ beforeAll(async () => {
   quote = await import("./devis/route");
   releves = await import("./releves/route");
   releveOne = await import("./releves/[runId]/route");
+  annuler = await import("./releves/[runId]/annuler/route");
   invites = await import("./invites/route");
   invitesImport = await import("./invites/import/route");
   inviteOne = await import("./invites/[promptId]/route");
@@ -213,6 +215,31 @@ describe("relevés (jamais d'appel au modèle)", () => {
     expect(ok.status).toBe(200);
     expect((await ok.json()).run).toMatchObject({ id: run.id, state: "DONE" });
     expect((await releveOne.GET(req("/releves/x"), params({ siteId: other.id, runId: run.id }) as never)).status).toBe(404);
+  });
+});
+
+describe("annulation d'un relevé", () => {
+  const cancel = (siteId: string, runId: string) => annuler.POST(req(`/releves/${runId}/annuler`, "POST"), params({ siteId, runId }) as never);
+
+  it("404 pour un relevé inconnu ou d'un autre site", async () => {
+    const site = await mkSite();
+    const other = await mkSite({ name: "Autre", domain: "autre.com", scopeValue: "autre.com" });
+    const run = await db.prisma.seoAiVisibilityRun.create({ data: { siteId: site.id, state: "RUNNING", models: "[]" } });
+    expect((await cancel(site.id, "nope")).status).toBe(404);
+    expect((await cancel(other.id, run.id)).status).toBe(404);
+    expect((await cancel("nope", run.id)).status).toBe(404);
+  });
+
+  it("409 run_not_running pour un relevé qui n'est pas actif dans ce processus", async () => {
+    const site = await mkSite();
+    const done = await db.prisma.seoAiVisibilityRun.create({ data: { siteId: site.id, state: "DONE", models: "[]" } });
+    const orphan = await db.prisma.seoAiVisibilityRun.create({ data: { siteId: site.id, state: "RUNNING", models: "[]" } });
+    for (const id of [done.id, orphan.id]) {
+      const res = await cancel(site.id, id);
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("run_not_running");
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 

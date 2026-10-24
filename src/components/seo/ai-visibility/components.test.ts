@@ -195,6 +195,35 @@ describe("RunPanel", () => {
   });
 });
 
+describe("relevé annulable, partiel et devis de reprise", () => {
+  const props = { api, onRunFinished: () => undefined };
+  it("bouton « Annuler le relevé » seulement si le relevé est annulable", () => {
+    const yes = html(createElement(RunPanel, { ...props, overview: { ...o, activeRun: demoActiveRun("RUNNING") } }));
+    expect(yes).toContain("Annuler le relevé");
+    const no = html(createElement(RunPanel, { ...props, overview: { ...o, activeRun: { ...demoActiveRun("RUNNING"), cancellable: false } } }));
+    expect(no).not.toContain("Annuler le relevé");
+  });
+  it("reprise : « Réponses manquantes : 5 · coût estimé au plus … » ; absent sans estimation", () => {
+    const h = html(createElement(RunPanel, { ...props, overview: { ...o, activeRun: demoActiveRun("STOPPED") } }));
+    expect(h).toContain("Réponses manquantes : 5 · coût estimé au plus 0,14");
+    const none = html(createElement(RunPanel, { ...props, overview: { ...o, activeRun: { ...demoActiveRun("STOPPED"), resumeEstimateUsd: null } } }));
+    expect(none).not.toContain("Réponses manquantes");
+  });
+  it("relevé affiché non terminé : pastille, phrase, aucune tendance", () => {
+    const partial = { ...o.run!, state: "STOPPED" as const };
+    const h = html(createElement(ScoreCards, { ...o, run: partial, previousRun: null, trend: { delta: null, direction: null } }));
+    expect(h).toContain("Relevé partiel");
+    expect(h).toContain("Reprenez le relevé pour le compléter");
+    expect(h).toContain("(relevé partiel)");
+    expect(h).not.toContain("vs relevé du");
+    // même avec une tendance fournie par erreur, rien n'est affiché
+    expect(html(createElement(ScoreCards, { ...o, run: partial }))).not.toContain("vs relevé du");
+  });
+  it("relevé terminé : pas de pastille", () => {
+    expect(html(createElement(ScoreCards, o))).not.toContain("Relevé partiel");
+  });
+});
+
 describe("ExportButton", () => {
   it("lien de téléchargement", () => {
     const h = html(createElement(ExportButton, { href: "/api/seo/s/visibilite-ia/export?releve=r1" }));

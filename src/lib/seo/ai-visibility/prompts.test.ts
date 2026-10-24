@@ -120,3 +120,22 @@ describe("buildVisibilityMessages", () => {
     expect(m.user).not.toContain("<b>");
   });
 });
+
+describe("invites sans lettre ni chiffre", () => {
+  it("refuse un texte sans lettre ni chiffre, accepte chiffres et lettres Unicode", () => {
+    const r = createPromptSchema.safeParse({ text: "?????" });
+    expect(r.success).toBe(false);
+    if (!r.success) expect(r.error.issues[0]!.message).toBe("L'invite doit contenir au moins une lettre ou un chiffre.");
+    expect(createPromptSchema.safeParse({ text: "12345" }).success).toBe(true);
+    expect(createPromptSchema.safeParse({ text: "été à Abidjan" }).success).toBe(true);
+  });
+
+  it("ignore les mots-clés sans lettre ni chiffre à l'import", () => {
+    expect(keywordToPromptText("???")).toBe("");
+    expect(keywordToPromptText("123")).toMatch(/123/);
+    const r = planKeywordImport({ keywords: ["???", "!!! ---", "crm"], existing: [], room: 10 });
+    expect(r.toAdd).toHaveLength(1);
+    expect(r.skippedDuplicates).toBe(0);
+    expect(r.skippedNoRoom).toBe(0);
+  });
+});

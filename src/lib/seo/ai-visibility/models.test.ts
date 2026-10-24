@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateCallCostUsd, getVisibilityModels, modelLabel, parseVisibilityModels } from "./models";
+import { estimateCallCostUsd, isKnownCostModel, UNKNOWN_MODEL_COST_USD, getVisibilityModels, modelLabel, parseVisibilityModels } from "./models";
 import { DEFAULT_VISIBILITY_MODELS, MAX_VISIBILITY_MODELS } from "./types";
 
 describe("parseVisibilityModels", () => {
@@ -67,7 +67,12 @@ describe("estimateCallCostUsd", () => {
     expect(estimateCallCostUsd("perplexity/sonar")).toBe(0.015);
     expect(estimateCallCostUsd("openai/gpt-4o-mini-search-preview")).toBe(0.04);
     expect(estimateCallCostUsd("google/gemini-2.5-flash:online")).toBe(0.03);
-    expect(estimateCallCostUsd("x/inconnu")).toBe(0.06);
-    expect(estimateCallCostUsd("")).toBe(0.06);
+    expect(estimateCallCostUsd("x/inconnu")).toBe(0.5);
+    expect(estimateCallCostUsd("")).toBe(0.5);
+    expect(estimateCallCostUsd("openai/o3-pro:online")).toBe(UNKNOWN_MODEL_COST_USD);
+    expect(UNKNOWN_MODEL_COST_USD).toBe(0.5);
+    expect(isKnownCostModel("perplexity/sonar")).toBe(true);
+    expect(isKnownCostModel("x/y:online")).toBe(false);
+    expect(isKnownCostModel("toString")).toBe(false);
   });
 });

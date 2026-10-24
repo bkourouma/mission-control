@@ -34,6 +34,10 @@ export interface VisibilityRunDto {
   message: string | null;
   /** Vrai si le relevé peut être repris (arrêté, en échec ou orphelin après un redémarrage). */
   resumable: boolean;
+  /** Coût estimé (par excès) des réponses manquantes, pour afficher un devis de reprise ; null si rien ne manque. */
+  resumeEstimateUsd: number | null;
+  /** Vrai pendant qu'une exécution de ce processus peut être annulée. */
+  cancellable: boolean;
 }
 
 export interface VisibilityResultDto {

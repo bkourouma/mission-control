@@ -33,14 +33,14 @@ const OK_STATE = { configured: true, model: "test", message: null };
 const PLAIN = "Voici une réponse générique sans aucune marque connue.";
 
 let calls: RunnerPair[];
-let handler: (pair: RunnerPair) => Promise<RunnerSearchResult> | RunnerSearchResult;
+let handler: (pair: RunnerPair, signal?: AbortSignal) => Promise<RunnerSearchResult> | RunnerSearchResult;
 let remaining: () => number;
 let aiState: () => typeof OK_STATE | { configured: false; model: string; message: string };
 
 const deps = (): VisibilityDeps => ({
-  search: async (pair) => {
+  search: async (pair, signal) => {
     calls.push(pair);
-    return handler(pair);
+    return handler(pair, signal);
   },
   getAiState: () => aiState(),
   remainingUsd: async () => remaining(),
@@ -298,12 +298,14 @@ describe("startRun : succès", () => {
         : { text: PLAIN, citations: [{ url: "https://autre.test/x", title: null }], costUsd: 0.02 };
 
     const started = await svc.startRun(site.id, { maxCostUsd: 1 }, deps());
-    expect(started).toMatchObject({ state: "RUNNING", total: 4, succeeded: 0, failed: 0, resumable: false });
+    expect(started).toMatchObject({ state: "RUNNING", total: 4, succeeded: 0, failed: 0, resumable: false, cancellable: true });
+    // rien n'est encore obtenu : 2 invites × (0,015 + 0,04) = 0,11 $ arrondi par excès au centime
+    expect(started.resumeEstimateUsd).toBeCloseTo(0.11, 6);
     expect(started.models).toEqual(MODELS);
     await svc.waitForRun(started.id);
 
     const final = await svc.getRun(site.id, started.id);
-    expect(final).toMatchObject({ state: "DONE", total: 4, succeeded: 4, failed: 0, message: null, resumable: false });
+    expect(final).toMatchObject({ state: "DONE", total: 4, succeeded: 4, failed: 0, message: null, resumable: false, resumeEstimateUsd: null, cancellable: false });
     expect(final.costUsd).toBeCloseTo(0.08, 6);
     expect(final.estimatedCostUsd).toBeCloseTo(0.11, 6);
     expect(calls).toHaveLength(4);
@@ -355,6 +357,7 @@ describe("exécution partielle et reprise", () => {
     const { final } = await runToEnd(site.id);
     expect(final).toMatchObject({ state: "STOPPED", total: 2, succeeded: 1, failed: 1, resumable: true });
     expect(final.message).toContain("1 réponse a échoué");
+    expect(final.resumeEstimateUsd).toBeCloseTo(0.04, 6); // seul le couple GPT-4o mini manque
     const failed = await db.prisma.seoAiVisibilityResult.findFirstOrThrow({ where: { runId: final.id, state: "FAILED" } });
     expect(failed).toMatchObject({ model: MODELS[1], promptId: prompts[0].id, error: "Le modèle a mis trop de temps à répondre.", excerpt: null });
 
@@ -372,6 +375,19 @@ describe("exécution partielle et reprise", () => {
     expect(await db.prisma.seoAiVisibilityResult.count({ where: { runId: final.id } })).toBe(2); // mis à jour, pas dupliqué
 
     expect(await fail(svc.resumeRun(site.id, final.id, deps()))).toMatchObject({ status: 409, code: "run_done" });
+  });
+
+  it("échec déjà facturé (AiError.costUsd) : coût enregistré sur la réponse en échec et cumulé au relevé", async () => {
+    const { site } = await siteWithPrompts("a", ["Quel est le meilleur logiciel zorbix ?"]);
+    handler = (pair) => {
+      if (pair.model === MODELS[1]) throw new AiError("invalid_output", "La réponse de l'IA est illisible.", { costUsd: 0.05 });
+      return { text: PLAIN, citations: [], costUsd: 0.02 };
+    };
+    const { final } = await runToEnd(site.id);
+    expect(final).toMatchObject({ state: "STOPPED", succeeded: 1, failed: 1, resumable: true });
+    expect(final.costUsd).toBeCloseTo(0.07, 6);
+    const failed = await db.prisma.seoAiVisibilityResult.findFirstOrThrow({ where: { runId: final.id, state: "FAILED" } });
+    expect(failed.costUsd).toBeCloseTo(0.05, 6);
   });
 
   it("l'erreur inattendue du modèle n'est jamais recopiée dans la base", async () => {
@@ -528,6 +544,59 @@ describe("getOverview", () => {
     // l'identifiant de cellule ouvre bien le détail correspondant
     const detail = await svc.getResultDetail(site.id, first.cells[0].resultId!);
     expect(detail.result).toMatchObject({ runId: r2.final.id, promptId: prompts[0].id, model: MODELS[0], cited: true });
+  });
+
+  it("relevé partiel le plus récent : affiché tel quel, jamais comparé ; historique et tendance sur les relevés DONE", async () => {
+    const { site, prompts } = await siteWithPrompts();
+    const day = 86_400_000;
+    const at = (daysAgo: number) => new Date(Date.now() - daysAgo * day);
+    const seedRun = async (state: string, daysAgo: number, rows: { prompt: number; model: number; cited: boolean; ok?: boolean }[]) => {
+      const run = await db.prisma.seoAiVisibilityRun.create({
+        data: { siteId: site.id, models: JSON.stringify(MODELS), promptCount: 2, state, startedAt: at(daysAgo), error: state === "DONE" ? null : "Interrompu." },
+      });
+      for (const r of rows) {
+        await db.prisma.seoAiVisibilityResult.create({
+          data: { runId: run.id, promptId: prompts[r.prompt].id, promptText: prompts[r.prompt].text, model: MODELS[r.model], cited: r.cited, state: r.ok === false ? "FAILED" : "OK" },
+        });
+      }
+      return run;
+    };
+    const all = (cited: (p: number, m: number) => boolean) => [0, 1].flatMap((p) => [0, 1].map((m) => ({ prompt: p, model: m, cited: cited(p, m) })));
+
+    const d1 = await seedRun("DONE", 5, all(() => false)); // 0 %
+    const partialOld = await seedRun("STOPPED", 4, [{ prompt: 0, model: 0, cited: true }]); // 100 % mais partiel
+    const d2 = await seedRun("DONE", 3, all((p) => p === 0)); // 50 %
+    const failedRun = await seedRun("FAILED", 2, [{ prompt: 1, model: 1, cited: false, ok: false }]); // aucune réponse OK
+    const partial = await seedRun("STOPPED", 1, [
+      { prompt: 0, model: 0, cited: true },
+      { prompt: 0, model: 1, cited: true },
+      { prompt: 1, model: 0, cited: false, ok: false },
+    ]); // 100 % sur 2 réponses
+
+    let ov = await svc.getOverview(site.id, deps());
+    expect(ov.run).toMatchObject({ id: partial.id, state: "STOPPED", succeeded: 2, failed: 1, resumable: true });
+    expect(ov.run?.resumeEstimateUsd).toBeCloseTo(0.06, 6); // il manque 1 couple Sonar (0,015) + 1 couple GPT-4o mini (0,04)
+    expect(ov.previousRun).toBeNull();
+    expect(ov.trend).toEqual({ delta: null, direction: null });
+    expect(ov.overall).toEqual({ total: 2, cited: 2, percent: 100 });
+    expect(ov.history.map((h) => [h.runId, h.percent])).toEqual([
+      [d1.id, 0],
+      [d2.id, 50],
+    ]);
+    expect(ov.matrix[0].cells.map((c) => c.state)).toEqual(["cited", "cited"]);
+    expect(ov.matrix[1].cells.map((c) => c.state)).toEqual(["failed", "pending"]);
+    expect(ov.activeRun?.id).toBe(partial.id);
+    expect([partialOld.id, failedRun.id]).not.toContain(ov.run?.id);
+
+    // un relevé DONE plus récent : il est comparé au DONE précédent (le partiel intercalé est ignoré)
+    const d3 = await seedRun("DONE", 0, all((p, m) => p === 0 || m === 0)); // 75 %
+    ov = await svc.getOverview(site.id, deps());
+    expect(ov.run).toMatchObject({ id: d3.id, state: "DONE", resumeEstimateUsd: null });
+    expect(ov.previousRun?.id).toBe(d2.id);
+    expect(ov.trend).toEqual({ delta: 25, direction: "up" });
+    expect(ov.history.map((h) => h.runId)).toEqual([d1.id, d2.id, d3.id]);
+    expect(new Set(ov.history.map((h) => h.runId)).size).toBe(ov.history.length);
+    expect(ov.activeRun).toBeNull();
   });
 });
 

@@ -104,6 +104,53 @@ describe("executeRun", () => {
     expect(report).toMatchObject({ succeeded: 3, failed: 1, stopReason: "completed" });
   });
 
+  it("échec déjà facturé (AiError.costUsd) : le coût est enregistré avec l'échec et cumulé au relevé", async () => {
+    const { store, saved } = memoryStore();
+    let n = 0;
+    const search = async () => {
+      n += 1;
+      if (n === 2) throw new AiError("invalid_output","Réponse illisible.", { costUsd: 0.07 });
+      if (n === 3) throw Object.assign(new AiError("refused", "Refusé."), { costUsd: Number.NaN }); // coût illisible : 0
+      return ok();
+    };
+    const report = await executeRun({ pairs, site, competitors: [], store, search, remainingUsd: async () => 10 });
+    expect(saved[1]).toMatchObject({ answer: null, error: "Réponse illisible.", costUsd: 0.07 });
+    expect(saved[2]).toMatchObject({ answer: null, costUsd: 0 });
+    expect(report).toMatchObject({ succeeded: 2, failed: 2, stopReason: "completed" });
+    expect(report.costUsd).toBeCloseTo(0.01 + 0.07 + 0.01, 6);
+  });
+
+  it("erreur fatale déjà facturée : couple enregistré en échec avec son coût, puis arrêt", async () => {
+    const { store, saved } = memoryStore();
+    const search = vi.fn(async () => {
+      throw new AiError("aborted", "Annulé.", { costUsd: 0.03 });
+    });
+    const report = await executeRun({ pairs, site, competitors: [], store, search, remainingUsd: async () => 10 });
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(saved).toEqual([expect.objectContaining({ answer: null, costUsd: 0.03 })]);
+    expect(report).toMatchObject({ stopReason: "aborted", failed: 1, resumable: true });
+    expect(report.costUsd).toBeCloseTo(0.03, 6);
+  });
+
+  it("annulation pendant un appel : le signal est transmis, une erreur quelconque est alors une annulation (rien d'enregistré)", async () => {
+    const { store, saved } = memoryStore();
+    const ctrl = new AbortController();
+    const seen: (AbortSignal | undefined)[] = [];
+    const search = vi.fn(
+      (_pair: RunnerPair, signal?: AbortSignal) =>
+        new Promise<never>((_, reject) => {
+          seen.push(signal);
+          signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          ctrl.abort();
+        }),
+    );
+    const report = await executeRun({ pairs, site, competitors: [], store, search, remainingUsd: async () => 10, signal: ctrl.signal });
+    expect(seen).toEqual([ctrl.signal]);
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(saved).toHaveLength(0);
+    expect(report).toMatchObject({ stopReason: "aborted", failed: 0, resumable: true });
+  });
+
   it("une erreur inattendue ne divulgue pas son message", async () => {
     const { store, saved } = memoryStore();
     const search = async () => {

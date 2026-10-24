@@ -11,6 +11,9 @@
  * - erreur « fatale » (clé absente ou refusée, plafond, crédit épuisé, annulation) : le relevé s'arrête, il reste reprenable ;
  * - erreur ponctuelle (délai, réseau, réponse invalide, refus du modèle) : le couple est enregistré en échec et on continue ;
  *   après `MAX_CONSECUTIVE_FAILURES` échecs de suite, le relevé s'arrête (inutile de payer pour rien) ;
+ * - un échec déjà facturé (`AiError.costUsd`) garde son coût : il est enregistré avec le résultat en échec et cumulé au relevé
+ *   (y compris quand l'erreur est fatale) ;
+ * - toute erreur levée après l'annulation du signal est traitée comme une annulation ;
  * - la réponse du modèle est une donnée non fiable : elle n'est qu'analysée (`analyzeAnswer`), jamais interprétée.
  */
 import { AiError } from "../ai/errors";
@@ -106,6 +109,12 @@ function failureMessage(error: unknown): string {
   return "Le relevé de cette réponse a échoué (erreur inattendue).";
 }
 
+/** Coût déjà facturé par un appel qui a échoué (réponse refusée ou illisible mais payée) ; 0 sinon. */
+export function failedCallCostUsd(error: unknown): number {
+  const cost = error instanceof AiError ? (error.costUsd ?? 0) : 0;
+  return Number.isFinite(cost) && cost > 0 ? cost : 0;
+}
+
 export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
   const estimate = input.estimateCost ?? estimateCallCostUsd;
   const done = await input.store.doneKeys();
@@ -145,11 +154,22 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
     try {
       result = await input.search(pair, input.signal);
     } catch (error) {
-      const fatal = error instanceof AiError ? FATAL[error.code] : undefined;
-      if (fatal) return stop(fatal);
+      // Une erreur quelconque levée après l'annulation est une annulation (pas un échec ponctuel du couple).
+      const fatal = (error instanceof AiError ? FATAL[error.code] : undefined) ?? (input.signal?.aborted ? "aborted" : undefined);
+      const billed = failedCallCostUsd(error);
+      if (fatal) {
+        // Appel facturé malgré l'arrêt : le couple est enregistré en échec (rejoué à la reprise) pour que son coût soit compté.
+        if (billed > 0) {
+          report.failed += 1;
+          report.costUsd += billed;
+          await input.store.saveResult({ pair, answer: null, error: failureMessage(error), costUsd: billed });
+        }
+        return stop(fatal);
+      }
       report.failed += 1;
+      report.costUsd += billed;
       consecutiveFailures += 1;
-      await input.store.saveResult({ pair, answer: null, error: failureMessage(error), costUsd: 0 });
+      await input.store.saveResult({ pair, answer: null, error: failureMessage(error), costUsd: billed });
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return stop("too_many_failures");
       continue;
     }

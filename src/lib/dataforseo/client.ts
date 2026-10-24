@@ -13,17 +13,30 @@
 import {
   DEFAULT_MONTHLY_CAP_USD,
   KEYWORD_OVERVIEW_MAX_KEYWORDS,
+  BACKLINKS_MAX_ROWS_PER_REQUEST,
+  BACKLINKS_SPEND_SERVICE,
   SERP_DEFAULT_DEPTH,
   SERP_MAX_TASKS_PER_POST,
   SERP_STANDARD_PRIORITY,
+  estimateBacklinksCost,
   estimateLabsCost,
   estimateSerpTasksCost,
   loadCredentials,
   roundUsd,
   type EnvLike,
 } from "./config";
+import {
+  parseAnchors,
+  parseBacklinksList,
+  parseBacklinksSummary,
+  looksLikeHistoryPoint,
+  parseHistory,
+  parseReferringDomains,
+} from "./backlinks-parse";
+import type { BacklinksBilled, BacklinksClient, BacklinksListParams } from "./backlinks-types";
 import { normalizeDomain } from "./domain";
 import {
+  BACKLINKS_SUBSCRIPTION_TEXT,
   DataForSeoApiError,
   DataForSeoCapReachedError,
   DataForSeoNotConfiguredError,
@@ -139,6 +152,7 @@ export interface DataForSeoClient {
   locations: {
     list(countryIsoCode?: string): Promise<DataForSeoLocation[]>;
   };
+  backlinks: BacklinksClient;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -149,6 +163,8 @@ interface TaskEnvelope {
   id: string | null;
   statusCode: number | null;
   cost: number | null;
+  /** Texte d'état de la tâche : sert seulement à détecter une souscription manquante, jamais cité. */
+  statusMessage: string | null;
   result: unknown[];
   data: Record<string, unknown> | null;
 }
@@ -157,11 +173,12 @@ interface TaskEnvelope {
 function readEnvelope(res: { status: number; json: unknown }): TaskEnvelope[] {
   const root = asRecord(res.json);
   const rootCode = num(root?.status_code);
-  if (res.status < 200 || res.status >= 300) throw translateApiError(res.status, rootCode);
+  const rootMessage = str(root?.status_message);
+  if (res.status < 200 || res.status >= 300) throw translateApiError(res.status, rootCode, rootMessage);
   if (!root) throw unexpectedResponseError();
   if (rootCode !== 20000) {
     if (rootCode === null) throw unexpectedResponseError();
-    throw translateApiError(null, rootCode);
+    throw translateApiError(null, rootCode, rootMessage);
   }
   if (!Array.isArray(root.tasks)) throw unexpectedResponseError();
   return root.tasks.map((raw) => {
@@ -170,6 +187,7 @@ function readEnvelope(res: { status: number; json: unknown }): TaskEnvelope[] {
       id: str(t?.id),
       statusCode: num(t?.status_code),
       cost: num(t?.cost),
+      statusMessage: str(t?.status_message),
       result: asArray(t?.result),
       data: asRecord(t?.data),
     };
@@ -178,7 +196,7 @@ function readEnvelope(res: { status: number; json: unknown }): TaskEnvelope[] {
 
 function requireOk(task: TaskEnvelope | undefined, okCodes: number[]): TaskEnvelope {
   if (!task || task.statusCode === null) throw unexpectedResponseError();
-  if (!okCodes.includes(task.statusCode)) throw translateApiError(null, task.statusCode);
+  if (!okCodes.includes(task.statusCode)) throw translateApiError(null, task.statusCode, task.statusMessage);
   return task;
 }
 
@@ -231,8 +249,13 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
     }
   }
 
-  /** Appel Labs / métriques facturé : plafond, envoi, coût réel enregistré, résultat de la tâche. */
-  async function billedLive(service: string, path: string, item: unknown, estimatedUsd: number): Promise<unknown> {
+  /** Appel facturé : plafond, envoi, coût réel enregistré, résultat de la tâche et coût (réel, sinon l'estimation). */
+  async function billedLiveWithCost(
+    service: string,
+    path: string,
+    item: unknown,
+    estimatedUsd: number,
+  ): Promise<{ result: unknown; allResults: unknown[]; costUsd: number }> {
     await assertBudget(estimatedUsd);
     const tasks = readEnvelope(await request("POST", path, [item]));
     const task = tasks[0];
@@ -241,8 +264,87 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
     const ok = requireOk(task, [20000]);
     // Sans coût dans la réponse d'une requête réussie, on compte l'estimation (prudent).
     if (!(cost > 0)) await ledger.record({ service, costUsd: estimatedUsd, taskId: ok.id, at: now() });
-    return ok.result[0];
+    return { result: ok.result[0], allResults: ok.result, costUsd: cost > 0 ? cost : estimatedUsd };
   }
+
+  /** Appel Labs / métriques facturé : renvoie seulement le résultat de la tâche. */
+  async function billedLive(service: string, path: string, item: unknown, estimatedUsd: number): Promise<unknown> {
+    return (await billedLiveWithCost(service, path, item, estimatedUsd)).result;
+  }
+
+  // ───────────── Backlinks ─────────────
+
+  const HISTORY_ESTIMATED_ROWS = 24;
+
+  function clampLimit(limit: number): number {
+    const n = Number.isFinite(limit) ? Math.floor(limit) : 1;
+    return Math.min(BACKLINKS_MAX_ROWS_PER_REQUEST, Math.max(1, n));
+  }
+
+  async function backlinksCall<T>(
+    endpoint: string,
+    body: Record<string, unknown>,
+    estimatedUsd: number,
+    parse: (result: unknown, allResults: unknown[]) => T | null,
+  ): Promise<BacklinksBilled<T>> {
+    let billed: Awaited<ReturnType<typeof billedLiveWithCost>>;
+    try {
+      billed = await billedLiveWithCost(BACKLINKS_SPEND_SERVICE, `/backlinks/${endpoint}/live`, body, estimatedUsd);
+    } catch (err) {
+      // Le message « souscription » ne concerne que l'API Backlinks.
+      if (err instanceof DataForSeoApiError && err.code === "subscription") {
+        throw new DataForSeoApiError("subscription", BACKLINKS_SUBSCRIPTION_TEXT, { retryable: false, httpStatus: err.httpStatus, apiCode: err.apiCode });
+      }
+      throw err;
+    }
+    const data = parse(billed.result, billed.allResults);
+    if (data === null) {
+      // La réponse est déjà payée et enregistrée au compteur : on le dit, pour ne pas relancer à l'aveugle.
+      throw new DataForSeoApiError(
+        "unexpected",
+        `DataForSEO a répondu et l'appel a été facturé (${billed.costUsd.toFixed(4).replace(".", ",")} $), mais le format de la réponse n'est pas reconnu. Inutile de relancer le relevé : chaque essai serait facturé de nouveau. Signalez le problème pour que l'analyse soit corrigée.`,
+      );
+    }
+    return { data, costUsd: billed.costUsd };
+  }
+
+  function listBody(p: BacklinksListParams, limit: number): Record<string, unknown> {
+    return {
+      target: normalizeDomain(p.target),
+      limit,
+      offset: Math.max(0, Math.floor(p.offset ?? 0)),
+      ...(p.orderBy && p.orderBy.length > 0 ? { order_by: p.orderBy } : {}),
+      backlinks_status_type: p.status ?? "live",
+      include_subdomains: true,
+    };
+  }
+
+  const backlinks: BacklinksClient = {
+    summary({ target }) {
+      const t = normalizeDomain(target);
+      return backlinksCall("summary", { target: t, include_subdomains: true }, estimateBacklinksCost(0), (r) => parseBacklinksSummary(r, t));
+    },
+    referringDomains(p) {
+      const limit = clampLimit(p.limit);
+      return backlinksCall("referring_domains", listBody(p, limit), estimateBacklinksCost(limit), parseReferringDomains);
+    },
+    backlinks(p) {
+      const limit = clampLimit(p.limit);
+      return backlinksCall("backlinks", { ...listBody(p, limit), mode: p.mode ?? "as_is" }, estimateBacklinksCost(limit), parseBacklinksList);
+    },
+    anchors(p) {
+      const limit = clampLimit(p.limit);
+      return backlinksCall("anchors", listBody(p, limit), estimateBacklinksCost(limit), parseAnchors);
+    },
+    history({ target, dateFrom, dateTo }) {
+      return backlinksCall(
+        "history",
+        { target: normalizeDomain(target), ...(dateFrom ? { date_from: dateFrom } : {}), ...(dateTo ? { date_to: dateTo } : {}) },
+        estimateBacklinksCost(HISTORY_ESTIMATED_ROWS),
+        (first, all) => parseHistory(looksLikeHistoryPoint(first) ? all : first),
+      );
+    },
+  };
 
   // ───────────── SERP ─────────────
 
@@ -449,6 +551,7 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
         return results;
       },
     },
+    backlinks,
     locations: {
       async list(countryIsoCode) {
         const suffix = countryIsoCode ? `/${encodeURIComponent(countryIsoCode.trim().toLowerCase())}` : "";

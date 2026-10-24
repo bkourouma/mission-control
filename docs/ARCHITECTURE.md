@@ -877,7 +877,30 @@ Migration `20261024090000_seo_phase2`, **strictement additive** : 8 `CREATE TABL
 
 ### Backlinks et autorité de domaine
 
-*(à compléter par le lot 3)*
+Page `/seo/[siteId]/backlinks` : liens entrants, domaines référents, répartition des ancres, nouveaux et perdus entre deux relevés, autorité du domaine et comparaison avec les concurrents suivis. Source : **API Backlinks de DataForSEO** (même client, mêmes identifiants, même compteur et même plafond de 50 $ par mois que le reste). **Cette API demande peut-être une souscription DataForSEO séparée** : si le compte ne l'a pas, l'appel échoue avec le code `subscription` (code DataForSEO 40204 ou message citant « subscription »), traduit en 403 `subscription_missing` ; l'écran affiche un message clair et reste utilisable avec les instantanés déjà enregistrés. L'**autorité 0-100** est le `rank` DataForSEO (0-1000) divisé par 10, affiché « Autorité du domaine (estimation DataForSEO) » : une estimation, pas une mesure officielle.
+
+**À la demande uniquement.** Aucun relevé automatique (ni worker, ni lecture de page) : un relevé coûte environ 0,15 $ (résumé 0,02 $ ; domaines référents, liens, ancres : 0,02 $ + 0,00003 $ par ligne ; historique ≈ 0,02 $), tarifs d'estimation dans `config.ts` (`BACKLINKS_*`, `estimateBacklinksCost`). Les `GET` ne facturent jamais. L'écran affiche le **devis ligne par ligne** (lignes déjà en cache à 0 $), demande une confirmation du montant, puis envoie `maxCostUsd` : si le devis recalculé le dépasse, 409 `cost_changed`. Cache de **30 jours** dans `SeoLabsCache` (types `bl_summary`, `bl_domains`, `bl_links`, `bl_anchors`, `bl_history` ; cible = domaine, `domaine|limit=N` ou `domaine|months=12` ; lieu 0, langue `und`) ; « Forcer l'actualisation » ignore le cache. Chaque réponse est écrite dans le cache dès son arrivée : après un échec en cours de route (réseau, plafond), le nouvel essai ne repaie pas ce qui l'a été. L'historique est facultatif (un échec est toléré). Les appels identiques simultanés sont partagés (`shareInFlight`). Service de dépense : `backlinks` (« Backlinks et autorité de domaine »).
+
+**Instantanés.** Un relevé réussi est enregistré (`SeoBacklinkSnapshot` + `SeoBacklink` + `SeoReferringDomain`) : date AAAA-MM-JJ (UTC) = jour de la dernière collecte, totaux (inconnu = 0 en base), `domainRank` brut (0-1000), JSON `breakdown` (`SnapshotDistributions` : ancres par catégorie marque / adresse nue / générique / mot-clé / autre, ancres principales, pays, extensions, types de lien, historique mensuel, troncatures). Lignes gardées : 500 domaines référents et 1 000 liens au plus (les mieux classés). Un relevé entièrement servi par le cache ne crée rien si un instantané du même jour existe (`created: false`) ; un relevé payant le même jour **remplace** l'instantané du jour. **Rétention : 12 instantanés par site** (les plus anciens supprimés avec leurs lignes, en cascade). **Nouveaux et perdus** : comparaison des listes de deux instantanés ; comme elles sont tronquées, elle est signalée **approximative** (`approximate`) dès qu'un côté est tronqué.
+
+**Comparaison avec les concurrents.** Un résumé (0,02 $) par concurrent suivi (10 au plus), à la demande, avec son propre devis et sa propre confirmation ; le site est lu depuis son dernier instantané. Les domaines sans donnée sont listés comme « sans donnée ».
+
+**Routes** (`src/app/api/seo/[siteId]/backlinks/`, réponses `no-store`, erreurs `{ error, code? }`) :
+
+| Route | Rôle |
+|---|---|
+| `GET …/backlinks` | aperçu (`BacklinksOverview`) : instantanés, répartitions, comptes nouveaux/perdus, devis, dépense, concurrents ; **jamais d'appel facturé**, fonctionne sans identifiants ni souscription |
+| `POST …/backlinks/releve` | `{ maxCostUsd, actualiser? }` : exécute le relevé, enregistre l'instantané, renvoie `SurveyResponse` |
+| `GET …/backlinks/domaines`, `…/liens` | listes paginées (`releve`, `q`, `tri`, `ordre`, `page`, `taille` ≤ 100 ; `dofollow` pour les liens) |
+| `GET …/backlinks/ecarts` | `genre=liens\|domaines`, `sens=nouveaux\|perdus` : dernier relevé contre le précédent |
+| `GET` / `POST …/backlinks/concurrents` | comparaison d'autorité : GET lit le cache et le devis, POST `{ maxCostUsd, actualiser? }` lance les résumés manquants |
+| `GET …/backlinks/export?type=` | CSV (BOM, `;`, formules neutralisées) : `domaines`, `liens`, `ancres`, `nouveaux-perdus`, `concurrents`, `evolution` ; ne facture jamais |
+
+Codes d'erreur : 402 `cap_reached` (plafond), 403 `subscription_missing`, 409 `cost_changed` / `site_archived` / `no_data`, 503 `not_configured`, 400 `invalid_param`, 404 `snapshot_not_found`, 502 (échec DataForSEO, message traduit sans identifiant).
+
+**Code.** `src/lib/dataforseo/` : `backlinks-types.ts` (contrat), `backlinks-parse.ts` (analyseurs défensifs), membre `backlinks` du client (`summary`, `referringDomains`, `backlinks`, `anchors`, `history`, plafond vérifié avant l'envoi, coût réel enregistré). `src/lib/seo/backlinks/` : `types.ts`, `authority.ts`, `anchors.ts`, `diff.ts`, `compare.ts`, `snapshot-codec.ts`, `export.ts`, `cost.ts` (devis), `survey.ts` (relevé cache d'abord), `retention.ts`, `store.ts` (Prisma), `deps.ts`, `service.ts`. Écran : `src/components/seo/backlinks/` (`backlinks-screen.tsx`, cartes, courbe, panneau de relevé, tableaux, ancres, nouveaux et perdus, comparaison, export). Tests sans réseau (transport et client simulés) ; intégration sur base temporaire.
+
+**Limites.** Les formes de réponse et les tarifs de l'API Backlinks sont d'après la documentation DataForSEO : **à confirmer au premier appel réel** (correction dans `backlinks-parse.ts`, jamais dans les contrats). Le classement des ancres est heuristique (marque d'après le nom et le domaine du site, mots-clés suivis, liste de mots génériques).
 
 ### Visibilité dans les IA
 
@@ -910,7 +933,7 @@ Alertes, plan d'actions et rapports (voir « Ticks du worker et branchement dans
 | `/seo/[siteId]/positions/{pages,cannibalisation,elements-serp}` | Sous-onglets **Pages**, **Cannibalisation**, **Éléments SERP** (éléments présents et occupants) |
 | `/seo/[siteId]/concurrents` | Concurrents : comparaison, découverte, vue d'un domaine, variations, écart de mots-clés (site + 5 concurrents) |
 | `/seo/[siteId]/agent` | Agent SEO (reprise de l'existant) ; exige encore un site Umami lié (analyses indexées par l'UUID Umami) |
-| `/seo/[siteId]/backlinks` | **Backlinks** : liens entrants, domaines référents et autorité du domaine, relevé à la demande (coquille posée par le lot 0 ; contenu au lot 3) |
+| `/seo/[siteId]/backlinks` | **Backlinks** : liens entrants, domaines référents et autorité du domaine, relevé à la demande (voir « Backlinks et autorité de domaine ») |
 | `/seo/[siteId]/visibilite-ia` | **Visibilité IA** : citations du site dans les réponses des IA à recherche web, invites suivies (coquille posée par le lot 0 ; contenu au lot 4) |
 | `/seo/[siteId]/alertes` | **Alertes** : liste filtrable (statut, type, gravité, période), réglages du site et règles personnalisées (onglets via `?onglet=alertes`, `reglages` ou `regles`) |
 | `/seo/[siteId]/actions` | **Plan d'actions** : idées et tâches (onglets via `?onglet=idees` ou `taches`), repères des tâches « Fait » sur les courbes |

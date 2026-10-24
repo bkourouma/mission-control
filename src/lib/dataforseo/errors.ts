@@ -37,6 +37,7 @@ export type DataForSeoErrorCode =
   | "network"
   | "timeout"
   | "unexpected"
+  | "subscription"
   | "unknown";
 
 export class DataForSeoApiError extends Error {
@@ -59,8 +60,15 @@ export class DataForSeoApiError extends Error {
   }
 }
 
-/** Traduit un statut HTTP et/ou un code DataForSEO en erreur française. */
-export function translateApiError(httpStatus?: number | null, apiCode?: number | null): DataForSeoApiError {
+/** Texte français affiché quand l'API Backlinks n'est pas souscrite (identique à SUBSCRIPTION_MISSING_MESSAGE de src/lib/seo/backlinks/types.ts). Seuls les appels Backlinks le portent (voir le client) : ailleurs, le texte est neutre. */
+export const BACKLINKS_SUBSCRIPTION_TEXT =
+  "L'API Backlinks de DataForSEO n'est pas activée sur votre compte. Activez-la sur app.dataforseo.com (page « Subscriptions »), puis relancez le relevé. Les données déjà enregistrées restent consultables.";
+
+/**
+ * Traduit un statut HTTP et/ou un code DataForSEO en erreur française.
+ * `apiMessage` (texte d'état de l'API) sert UNIQUEMENT à détecter une souscription manquante : il n'est jamais cité.
+ */
+export function translateApiError(httpStatus?: number | null, apiCode?: number | null, apiMessage?: string | null): DataForSeoApiError {
   const meta = { httpStatus: httpStatus ?? null, apiCode: apiCode ?? null };
   const is = (...codes: number[]) => codes.includes(apiCode ?? -1) || codes.includes(httpStatus ?? -1);
   if (is(40100, 40101, 401)) {
@@ -71,6 +79,9 @@ export function translateApiError(httpStatus?: number | null, apiCode?: number |
   }
   if (is(429, 40202)) {
     return new DataForSeoApiError("rate_limit", "DataForSEO limite le nombre de requêtes : réessayez dans quelques minutes.", { ...meta, retryable: true });
+  }
+  if (is(40204) || (typeof apiMessage === "string" && /subscriptions?/i.test(apiMessage))) {
+    return new DataForSeoApiError("subscription", "Votre compte DataForSEO n'a pas accès à cette API : activez l'abonnement correspondant sur app.dataforseo.com (page « Subscriptions »).", meta);
   }
   if (is(40501)) {
     return new DataForSeoApiError("invalid_param", "DataForSEO a refusé un paramètre de la requête (mot-clé, lieu, langue ou profondeur invalide).", meta);

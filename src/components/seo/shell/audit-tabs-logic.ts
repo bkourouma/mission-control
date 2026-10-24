@@ -5,7 +5,7 @@
  * des problèmes ou le choix des audits comparés n'ont de sens que dans leur onglet.
  */
 
-export type AuditTabId = "vue-ensemble" | "problemes" | "pages" | "rapports" | "comparaison" | "vitesse";
+export type AuditTabId = "vue-ensemble" | "problemes" | "pages" | "rapports" | "comparaison" | "vitesse" | "donnees-structurees";
 
 export interface AuditTab {
   id: AuditTabId;
@@ -30,6 +30,7 @@ export const AUDIT_TABS: readonly AuditTab[] = [
   tab("rapports", "Rapports thématiques", "rapports"),
   tab("comparaison", "Comparaison", "comparaison"),
   tab("vitesse", "Vitesse", "vitesse"),
+  tab("donnees-structurees", "Données structurées", "donnees-structurees"),
 ];
 
 /**

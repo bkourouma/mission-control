@@ -73,6 +73,8 @@ const SERVICE_LABELS: Record<string, string> = {
   kw_related: "Termes associés",
   kw_suggestions: "Suggestions de saisie",
   serp_live_top10: "Relevé de la page de résultats pour un brief",
+  // Backlinks (DataForSEO Backlinks API), relevé à la demande : un seul service de dépense
+  backlinks: "Backlinks et autorité de domaine",
 };
 
 /** Codes de service de la recherche de mots-clés (tous libellés ci-dessus). */

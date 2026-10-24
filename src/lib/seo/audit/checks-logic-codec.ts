@@ -33,7 +33,7 @@ export function decodeAuditPage(row: AuditPage): PageRow {
 }
 
 /** Données de création d'une ligne AuditPage à partir d'une page décodée (sans `id`). */
-export function encodeAuditPage(auditId: string, p: Omit<PageRow, "id"> & { id?: number }): Omit<AuditPage, "id" | "crawledAt"> & { crawledAt?: Date } {
+export function encodeAuditPage(auditId: string, p: Omit<PageRow, "id"> & { id?: number }): Omit<AuditPage, "id" | "crawledAt" | "schemaItems"> & { crawledAt?: Date; schemaItems?: string | null } {
   const { id: _id, redirectChain, hreflang, schemaTypes, crawledAt, ...rest } = p;
   void _id;
   return { ...rest, auditId, redirectChain: JSON.stringify(redirectChain), hreflang: JSON.stringify(hreflang), schemaTypes: JSON.stringify(schemaTypes), ...(crawledAt ? { crawledAt } : {}) };

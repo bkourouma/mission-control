@@ -759,6 +759,36 @@ describe("computeOriginality — répétitions : copies collées et périodes", 
     expect(r.score).toBe(100);
   });
 
+  it("sous-suite d'une répétition plus longue : seules les deux suites de 11 mots sont rapportées", () => {
+    // V (10 mots) apparaît dans « a V » (×2) et dans « V c » (×2) ; le tronçon V seul (10 mots) relie « a V » à « V c »
+    // mais toutes ses occurrences sont contenues dans des répétitions plus longues : il n'est pas rapporté à part.
+    const [a, c] = makeWords(710, 2);
+    const V = makeWords(711, 10);
+    const sep = (k: number) => filler(720 + k, 12);
+    const aV = [a, ...V];
+    const Vc = [...V, c];
+    const text = join([...sep(0), ...aV, ...sep(1), ...aV, ...sep(2), ...Vc, ...sep(3), ...Vc, ...sep(4)]);
+    const r = computeOriginality({ text, sources: [] });
+    expect(r.repeats).toHaveLength(2);
+    expect(r.repeats.map((x) => [x.wordCount, x.occurrences])).toEqual([
+      [11, 2],
+      [11, 2],
+    ]);
+    expect(text.slice(r.repeats[0].start, r.repeats[0].end)).toBe(join(aV));
+    expect(text.slice(r.repeats[1].start, r.repeats[1].end)).toBe(join(Vc));
+  });
+
+  it("occurrences comptées sans chevauchement : un motif de 10 mots dans une zone de période 5 (positions 0, 5, 10) compte 2, pas 3", () => {
+    const cycle = makeWords(730, 5);
+    const zone = [...cycle, ...cycle, ...cycle, ...cycle]; // 20 mots : motif de 10 mots en 0, 5 et 10
+    const text = join([...filler(731, 10), ...zone, ...filler(732, 10)]);
+    const r = computeOriginality({ text, sources: [] });
+    expect(r.repeats).toHaveLength(1);
+    expect(r.repeats[0].wordCount).toBe(10);
+    expect(r.repeats[0].occurrences).toBe(2);
+    expect(text.slice(r.repeats[0].start, r.repeats[0].end)).toBe(join([...cycle, ...cycle]));
+  });
+
   it("P P P précédé d'un préambule : positions de la première occurrence", () => {
     const pre = join(filler(702, 15));
     const text = `${pre} ${join([...P, ...P, ...P])}`;

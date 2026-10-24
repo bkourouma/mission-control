@@ -550,8 +550,8 @@ Les routes existantes du suivi des positions sous `/api/seo/[siteId]/mots-cles` 
 | `…/[docId]/publier` | GET ; POST (corps : extrait, catégories, étiquettes, envoi comme nouvel article) | GET : état d'envoi (connexion, texte validé ou non, envoi précédent, `canSend`) ; POST : envoie le texte au statut Validé vers WordPress, toujours en brouillon (un second envoi met à jour le même article). 409 `ALREADY_LIVE` (article déjà publié) ou site archivé, 409 `POST_GONE` (article introuvable), 400, 422, 502 ; jamais 401 pour un échec côté WordPress |
 | `…/[docId]/originalite` | GET ; POST `{ maxCostUsd }` | GET : `{ latest, history }` (dernier relevé d'originalité ou `null`, 10 relevés d'historique) ; POST : lance l'analyse à la demande, 200 `{ run }` ; 404, 409 (site archivé, `cost_changed`), 400, 503 (voir « Score d'originalité ») |
 | `…/[docId]/originalite/devis` | GET | `{ quote }` : pages à lire, SERP en cache ou non, coût estimé, textes du site comparés ; sans effet de bord. Phase 3 : `?paraphrase=1` ajoute la part IA (`aiCostUsd`) ; le POST de `originalite` accepte `withParaphrase` |
-| `…/[docId]/originalite/reecriture/devis` | POST `{ runId, passageIndexes }` | `RewriteQuoteView` : nombre de passages, coût maximal estimé ; sans effet de bord (phase 3 ; squelette 501 tant que le lot « Réécriture anti-reprise » n'est pas livré) |
-| `…/[docId]/originalite/reecriture` | POST `{ runId, passageIndexes, maxCostUsd }` | `RewriteResult` : une proposition par passage (jusqu'à 10), rien n'est appliqué ni stocké ; 404, 409 (site inactif, `run_stale`, `cost_changed`), 400, 503, 402 (phase 3 ; squelette 501 pour l'instant) |
+| `…/[docId]/originalite/reecriture/devis` | POST | Devis de la réécriture anti-reprise (pire cas : appel groupé + retentative) ; sans effet de bord |
+| `…/[docId]/originalite/reecriture` | POST | Réécrit les passages repris demandés, contrôle serveur, une retentative groupée ; 404, 409 (site inactif, `run_stale`, `cost_changed`), 400, 503, 402 ; rien n'est stocké |
 | `…/[docId]/originalite/rapport-pdf` | GET | PDF « Rapport d'originalité » du dernier relevé du texte ; 404 sans relevé, 503 `pdf_unavailable` sans Chromium (phase 3, à venir) |
 | `/api/seo/[siteId]/originalite-pages` | GET ; POST | GET : dernier scan et pages notées (paginées, triées) ; POST : lance un scan en arrière-plan, un seul à la fois par site (phase 3, à venir) |
 | `/api/seo/[siteId]/originalite-pages/[scanId]` | GET | Statut du scan (pages lues / notées) et ses éléments (phase 3, à venir) |
@@ -1025,7 +1025,19 @@ Note de 0 à 100 donnée à un texte de rédaction : la part du texte qui n'est 
 
 #### Réécriture anti-reprise
 
-*À compléter par le lot « Réécriture anti-reprise » (phase 3).* Contrat : `RewriteProposal`, `RewriteQuoteView`, `RewriteResult` et constantes `REWRITE_*` dans `src/lib/seo/originality/types.ts` ; schémas des corps et réponses dans `schemas.ts` ; méthodes `quoteRewrite` et `runRewrite` de `WritingApi` ; routes `originalite/reecriture/devis` et `originalite/reecriture` (squelettes 501 livrés par le lot 0).
+Propose, pour les passages repris d'un relevé, une réécriture qui supprime la reprise mot pour mot. Rien n'est stocké côté serveur : le texte réécrit n'existe que dans la réponse et dans l'écran.
+
+**Fichiers.** `src/lib/seo/originality/rewrite/{service,prompt,check,quote,schemas,errors,route-kit}.ts` ; routes `POST …/originalite/reecriture/devis` et `POST …/originalite/reecriture` (voir le tableau des routes de la rédaction) ; composants `src/components/seo/writing/originality/rewrite/**` (bouton « Réécrire tous les passages » et bouton par passage, devis, révision avant/après), branchés dans `passages-list.tsx` et `originality-tab.tsx`.
+
+**Ordre des contrôles** (route de réécriture) : 404 (site, texte, relevé), 409 site inactif, 409 `run_stale`, 400, 503, 402, 409 `cost_changed`. Le corps est lu avant la recherche du relevé (un JSON invalide donne 400).
+
+**Fonctionnement.**
+- Un seul appel IA groupé pour tous les passages demandés (usage « rewrite »). Les extraits de sources et le texte tiers passent par `wrapUntrusted` : ce sont des données, jamais des consignes.
+- Contrôle côté serveur avec le moteur `computeOriginality` : l'extrait de la source et le passage original ne doivent plus partager 8 mots consécutifs ou plus. Les passages qui échouent sont renvoyés ensemble dans UNE retentative groupée ; s'ils échouent encore, la réponse porte `stillCopied: true` pour ce passage.
+- Une longueur éloignée de plus de 30 % de l'original et l'absence du mot-clé sont signalées dans la note du passage (sans bloquer).
+- Le devis est le pire cas : l'appel initial plus la retentative. Le coût réel est enregistré par le client IA avec `siteId` et `documentId`.
+
+**Côté écran.** Accepter une proposition appelle `selectOriginalityRange` puis `replaceSelection` dans l'éditeur, puis crée une version `AI_COMMAND` libellée « Réécriture anti-reprise » (`editor-screen.tsx`). Un relevé périmé (le texte a changé, y compris par une réécriture acceptée) bloque les nouvelles demandes (409 `run_stale`), mais la révision en cours reste applicable passage par passage.
 
 #### Paraphrase par IA
 

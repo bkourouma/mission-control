@@ -71,7 +71,7 @@ describe("QuoteCard et RunButton", () => {
     const site = html(createElement(QuoteCard, { quote: { ...QUOTE, mode: "site_only", message: "Classement Google indisponible." }, loading: false, running: false, onConfirm: noop, onCancel: noop }));
     expect(site).toContain("Mode sans concurrents");
     expect(site).toContain("Classement Google indisponible.");
-    const blocked = html(createElement(QuoteCard, { quote: { ...QUOTE, block: "Le texte est trop court pour être analysé." }, loading: false, running: false, onConfirm: noop, onCancel: noop }));
+    const blocked = html(createElement(QuoteCard, { quote: { ...QUOTE, block: { code: "not_configured", status: 503, message: "Le texte est trop court pour être analysé." } }, loading: false, running: false, onConfirm: noop, onCancel: noop }));
     expect(blocked).toContain("Le texte est trop court pour être analysé.");
     expect(blocked).toContain('role="alert"');
     expect((blocked.match(/<button[^>]*? disabled=""/g) ?? []).length).toBe(1);

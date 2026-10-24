@@ -1,16 +1,15 @@
 import type { NextRequest } from "next/server";
-import { HttpError } from "@/lib/http";
-import { getDocument } from "@/lib/seo/writing/documents";
-import { loadSite, writingHandler } from "@/lib/seo/writing/route-kit";
+import { originalityHandler } from "@/lib/seo/originality/route-kit";
+import { getOriginalityQuote } from "@/lib/seo/originality/service";
+import { json } from "@/lib/seo/writing/route-kit";
 
 export const dynamic = "force-dynamic";
 
-// SQUELETTE du lot 0 : le lot 2 renvoie ici `{ quote: OriginalityQuote }` (sans aucun effet de bord).
-
-/** Devis de l'analyse : pages à lire, SERP en cache ou non, coût estimé. Pas encore disponible : 501 propre. */
-export const GET = writingHandler(async (_req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite/devis">) => {
+/**
+ * Devis de l'analyse : pages à lire, relevé Google en cache ou non, coût estimé, textes du site comparés. Aucun effet de bord, aucune
+ * dépense. Réponse : `{ quote }` où `quote` ajoute au contrat `mode`, `message` et `block` (`mode` « site_only » = sans concurrents ; `block` dit pourquoi l'analyse ne peut pas partir).
+ */
+export const GET = originalityHandler(async (_req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite/devis">) => {
   const { siteId, docId } = await ctx.params;
-  const site = await loadSite(siteId);
-  await getDocument(site.id, docId);
-  throw new HttpError(501, "L'analyse d'originalité n'est pas encore disponible.");
+  return json({ quote: await getOriginalityQuote(siteId, docId) });
 });

@@ -26,8 +26,9 @@ import {
   originalityQuoteSchema,
   originalityRunSchema,
   type OriginalityOverview,
+  type OriginalityQuoteView,
 } from "@/lib/seo/originality/schemas";
-import type { OriginalityQuote, OriginalityRun } from "@/lib/seo/originality/types";
+import type { OriginalityRun } from "@/lib/seo/originality/types";
 import {
   EMPTY_WRITING_PROFILE,
   contentBriefSchema,
@@ -110,7 +111,7 @@ export function parseOriginalityOverview(raw: unknown): OriginalityOverview {
 }
 
 /** Devis d'originalité : `{ quote }` (ou la forme nue). */
-export function parseOriginalityQuote(raw: unknown): OriginalityQuote {
+export function parseOriginalityQuote(raw: unknown): OriginalityQuoteView {
   const parsed = originalityQuoteSchema.safeParse(unwrap(raw, "quote", "devis"));
   if (!parsed.success) throw new ApiError(502, UNEXPECTED);
   return parsed.data;

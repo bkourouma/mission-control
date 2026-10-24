@@ -7,8 +7,8 @@
  * Les échecs sont des `ApiError` de `@/lib/api-client` (402 : plafond de dépense IA atteint, 503 : IA non configurée,
  * 404, 409, 400 avec un message français).
  */
-import type { OriginalityOverview, RunOriginalityRequest } from "@/lib/seo/originality/schemas";
-import type { OriginalityQuote, OriginalityRun } from "@/lib/seo/originality/types";
+import type { OriginalityOverview, OriginalityQuoteView, RunOriginalityRequest } from "@/lib/seo/originality/schemas";
+import type { OriginalityRun } from "@/lib/seo/originality/types";
 import type { ContentAnalysis } from "@/lib/seo/writing/scoring";
 import type {
   ContentBrief,
@@ -105,7 +105,7 @@ export interface WritingApi {
   /** Dernier relevé du texte (`latest`, nul s'il n'y en a pas) et historique des 10 derniers. */
   getOriginality(documentId: string): Promise<OriginalityOverview>;
   /** Devis de l'analyse (pages à lire, SERP en cache ou non, coût estimé), sans effet de bord. */
-  quoteOriginality(documentId: string): Promise<OriginalityQuote>;
+  quoteOriginality(documentId: string): Promise<OriginalityQuoteView>;
   /** Lance l'analyse ; `maxCostUsd` est le coût confirmé (409 `cost_changed` si le devis a augmenté). */
   runOriginality(documentId: string, request: RunOriginalityRequest, signal?: AbortSignal): Promise<OriginalityRun>;
 }

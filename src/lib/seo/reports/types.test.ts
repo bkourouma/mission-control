@@ -8,6 +8,7 @@ import {
   READY_TEMPLATE_IDS,
   REPORT_SCHEDULES,
   REPORT_SOURCES,
+  REPORT_SOURCE_LABELS,
   REPORT_TEMPLATES,
   REPORT_TEMPLATE_IDS,
   REPORT_TEMPLATE_LABELS,
@@ -399,11 +400,37 @@ describe("dueRunFor", () => {
 });
 
 describe("catalogue des sources", () => {
-  it("chaque source a au moins une mesure et une dimension « date »", () => {
+  it("chaque source a au moins une mesure et une dimension ; « date » partout sauf Originalité et Visibilité dans les IA", () => {
+    const sansDate = ["originality", "ai_visibility"];
     for (const s of REPORT_SOURCES) {
       expect(SOURCE_MEASURES[s].length, s).toBeGreaterThan(0);
-      expect(SOURCE_DIMENSIONS[s].some((d) => d.id === "date"), s).toBe(true);
+      expect(SOURCE_DIMENSIONS[s].length, s).toBeGreaterThan(0);
+      expect(SOURCE_DIMENSIONS[s].some((d) => d.id === "date"), s).toBe(!sansDate.includes(s));
     }
+  });
+
+  it("les trois sources de la phase 3 : libellés, mesures et dimensions", () => {
+    expect(REPORT_SOURCES).toHaveLength(11);
+    expect(REPORT_SOURCE_LABELS.originality).toBe("Originalité");
+    expect(REPORT_SOURCE_LABELS.ai_visibility).toBe("Visibilité dans les IA");
+    expect(REPORT_SOURCE_LABELS.backlinks).toBe("Liens entrants");
+    expect(SOURCE_MEASURES.originality.map((m) => m.id)).toEqual([
+      "avg_score", "texts_analyzed", "texts_below_60", "passages_copied", "pages_analyzed", "pages_with_duplicates", "page_avg_score", "page_duplicates",
+    ]);
+    expect(SOURCE_MEASURES.ai_visibility.map((m) => [m.id, m.unit])).toEqual([["citation_rate", "percent"], ["answers", "count"], ["mentions", "count"]]);
+    expect(SOURCE_MEASURES.backlinks.map((m) => m.id)).toEqual(["total_backlinks", "referring_domains", "dofollow", "nofollow"]);
+    expect(SOURCE_DIMENSIONS.originality.map((d) => d.id)).toEqual(["document", "page", "level"]);
+    expect(SOURCE_DIMENSIONS.ai_visibility.map((d) => d.id)).toEqual(["model", "prompt"]);
+    expect(SOURCE_DIMENSIONS.backlinks.map((d) => d.id)).toEqual(["domain", "date"]);
+    expect(measureDef("originality", "texts_below_60")?.lowerIsBetter).toBe(true);
+  });
+
+  it("bar et anneau refusent la dimension « date » de Liens entrants ; l'anneau refuse un taux", () => {
+    expect(reportBlockSchema.safeParse({ type: "bar", id: "b", source: "backlinks", measure: "total_backlinks", dimension: "date" }).success).toBe(false);
+    expect(reportBlockSchema.safeParse({ type: "donut", id: "d", source: "backlinks", measure: "total_backlinks", dimension: "date" }).success).toBe(false);
+    expect(reportBlockSchema.safeParse({ type: "donut", id: "d", source: "ai_visibility", measure: "citation_rate", dimension: "model" }).success).toBe(false);
+    expect(reportBlockSchema.safeParse({ type: "donut", id: "d", source: "originality", measure: "texts_analyzed", dimension: "level" }).success).toBe(true);
+    expect(reportBlockSchema.safeParse({ type: "table", id: "t", source: "originality", dimension: "date", measures: ["avg_score"] }).success).toBe(false);
   });
 
   it("aucun identifiant de mesure ni de dimension en double dans une source", () => {
@@ -425,9 +452,26 @@ describe("catalogue des sources", () => {
 });
 
 describe("modèles prêts", () => {
-  it("les 5 modèles existent", () => {
+  it("les 6 modèles existent", () => {
     expect(Object.keys(REPORT_TEMPLATES).sort()).toEqual([...READY_TEMPLATE_IDS].sort());
-    expect(READY_TEMPLATE_IDS).toHaveLength(5);
+    expect(READY_TEMPLATE_IDS).toHaveLength(6);
+    expect(READY_TEMPLATE_IDS[5]).toBe("content");
+  });
+
+  it("le modèle « Contenu et originalité » : blocs, tri et rythme", () => {
+    const m = REPORT_TEMPLATES.content;
+    expect(m).toMatchObject({ name: "Contenu et originalité", schedule: "monthly", periodPreset: "last_month" });
+    expect(m.description).toContain("originalité");
+    expect(m.blocks[0]).toMatchObject({ type: "heading", level: 1, text: "Contenu et originalité" });
+    const textes = m.blocks.find((b) => b.id === "t-table-textes");
+    expect(textes).toMatchObject({ type: "table", source: "originality", dimension: "document", measures: ["avg_score", "passages_copied"], sortBy: "avg_score", sortDir: "asc", limit: 10, title: "Textes les moins originaux" });
+    const pages = m.blocks.find((b) => b.id === "t-table-pages");
+    expect(pages).toMatchObject({ type: "table", dimension: "page", measures: ["page_duplicates", "page_avg_score"], sortBy: "page_duplicates", sortDir: "desc", limit: 10, title: "Pages avec doublons" });
+    expect(m.blocks.filter((b) => b.type === "heading").map((b) => (b.type === "heading" ? b.text : ""))).toEqual(["Contenu et originalité", "Textes de la rédaction", "Pages publiées"]);
+    expect(m.blocks.length).toBeLessThanOrEqual(40);
+    expect(REPORT_TEMPLATE_LABELS.content).toBe("Contenu et originalité");
+    expect(resolveReportCreate({ name: "x", template: "content", recipients: [], autoSend: true })).toMatchObject({ schedule: "monthly", periodPreset: "last_month" });
+    expect(parseReportBlocks(JSON.stringify(templateBlocks("content")))).toHaveLength(m.blocks.length);
   });
 
   for (const id of READY_TEMPLATE_IDS) {
@@ -484,9 +528,9 @@ describe("modèles prêts", () => {
     expect(templateBlocks("monthly")).not.toBe(REPORT_TEMPLATES.monthly.blocks);
   });
 
-  it("REPORT_TEMPLATE_LABELS couvre les 6 identifiants", () => {
+  it("REPORT_TEMPLATE_LABELS couvre les 7 identifiants", () => {
     expect(Object.keys(REPORT_TEMPLATE_LABELS).sort()).toEqual([...REPORT_TEMPLATE_IDS].sort());
-    expect(REPORT_TEMPLATE_IDS).toHaveLength(6);
+    expect(REPORT_TEMPLATE_IDS).toHaveLength(7);
     for (const id of REPORT_TEMPLATE_IDS) expect(REPORT_TEMPLATE_LABELS[id].length).toBeGreaterThan(0);
   });
 });

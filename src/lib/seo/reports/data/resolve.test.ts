@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { REPORT_TEMPLATES, reportBlocksSchema, type DataBlock, type ReportBlock, type ReportSource } from "../types";
+import { REPORT_SOURCES, REPORT_TEMPLATES, reportBlocksSchema, type DataBlock, type ReportBlock, type ReportSource } from "../types";
 import type { ResolveContext, ResolvedDataBlock } from "./types";
 
 /**
@@ -52,7 +52,7 @@ type Resolver = (b: DataBlock, c: ResolveContext) => Promise<ResolvedDataBlock>;
 
 /** Résolveurs factices : chacun renvoie un bloc vide marqué par le nom de sa source. */
 function fakeResolvers(overrides: Partial<Record<ReportSource, Resolver>> = {}): Record<ReportSource, Resolver> {
-  const sources: ReportSource[] = ["gsc", "ga4", "ranks", "audit", "speed", "competitors", "alerts", "tasks"];
+  const sources: readonly ReportSource[] = REPORT_SOURCES;
   return Object.fromEntries(sources.map((s) => [s, overrides[s] ?? (async (b: DataBlock, c: ResolveContext) => helpers.emptyDataBlock(b, c, `via ${s}`))])) as Record<ReportSource, Resolver>;
 }
 
@@ -152,6 +152,35 @@ describe("resolveReportBlocks : résolveur défaillant", () => {
     );
     expect((out[0] as ResolvedDataBlock).note).toBe(helpers.UNAVAILABLE_NOTE);
     expect(JSON.stringify(spy.mock.calls)).not.toContain("contenu-secret");
+  });
+});
+
+describe("resolveReportBlocks : sources de la phase 3", () => {
+  const extra = reportBlocksSchema.parse([
+    { type: "metric", id: "o", source: "originality", measure: "avg_score" },
+    { type: "metric", id: "v", source: "ai_visibility", measure: "citation_rate" },
+    { type: "metric", id: "l", source: "backlinks", measure: "total_backlinks" },
+  ]) as ReportBlock[];
+
+  it("sont enregistrées : chaque bloc est confié au résolveur de sa source", async () => {
+    const out = await mod.resolveReportBlocks(extra, ctx, fakeResolvers());
+    expect(out.map((b) => (b as ResolvedDataBlock).note)).toEqual(["via originality", "via ai_visibility", "via backlinks"]);
+  });
+
+  it("sur une base vide : valeurs nulles et notes « donnée non disponible »", async () => {
+    const out = (await mod.resolveReportBlocks(extra, ctx)) as ResolvedDataBlock[];
+    expect(out.map((b) => (b.type === "metric" ? b.value : "x"))).toEqual([null, null, null]);
+    expect(out.map((b) => b.note)).toEqual([
+      "Donnée non disponible : aucun texte n'a encore été analysé pour l'originalité.",
+      "Donnée non disponible : aucun relevé de visibilité dans les IA n'est terminé.",
+      "Donnée non disponible : aucun relevé de liens entrants n'a encore été fait.",
+    ]);
+  });
+
+  it("le modèle « Contenu et originalité » se résout sans lever sur une base vide", async () => {
+    const template = REPORT_TEMPLATES.content.blocks;
+    const out = await mod.resolveReportBlocks(template, ctx);
+    expect(out.map((b) => b.id)).toEqual(template.map((b) => b.id));
   });
 });
 

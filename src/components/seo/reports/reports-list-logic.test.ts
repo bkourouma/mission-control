@@ -41,9 +41,10 @@ describe("libellés et quota", () => {
 });
 
 describe("modèles et création", () => {
-  it("5 modèles prêts puis le personnalisé", () => {
-    expect(TEMPLATE_CHOICES).toHaveLength(6);
-    expect(TEMPLATE_CHOICES[5].id).toBe("custom");
+  it("6 modèles prêts puis le personnalisé", () => {
+    expect(TEMPLATE_CHOICES).toHaveLength(7);
+    expect(TEMPLATE_CHOICES[5].id).toBe("content");
+    expect(TEMPLATE_CHOICES[6].id).toBe("custom");
     expect(TEMPLATE_CHOICES.every((c) => c.name && c.description && c.scheduleText)).toBe(true);
   });
   it("le nom suit le modèle tant qu'il n'est pas modifié", () => {

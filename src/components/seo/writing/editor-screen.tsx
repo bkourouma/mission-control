@@ -431,7 +431,7 @@ function EditorWorkspace({
               <Save aria-hidden />
               Enregistrer
             </Button>
-            <ExportMenu api={api} documentId={documentId} disabled={dirty || saving || generating} />
+            <ExportMenu api={api} documentId={documentId} siteId={context.siteId} unsaved={dirty} disabled={dirty || saving || generating} />
           </div>
         </div>
         {dirty && <p className="text-xs text-muted-foreground">L&apos;export reprend la dernière version enregistrée : enregistrez d&apos;abord vos modifications.</p>}

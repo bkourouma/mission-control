@@ -1,7 +1,6 @@
-import { UnderConstruction } from "@/components/seo/shell/under-construction";
+import { WordPressSettings } from "./wordpress-settings";
 
-/** Coquille posée par le lot 0 : le lot propriétaire de ce dossier la remplace par l'écran réel. */
-export function WordPressSettingsSection({ siteId }: { siteId: string }) {
-  void siteId;
-  return <UnderConstruction description="La connexion à WordPress (adresse, utilisateur, mot de passe d'application) arrivera ici." />;
+/** Section « WordPress » des Paramètres : délègue à l'écran de réglages (connexion, test, catégorie par défaut). */
+export function WordPressSettingsSection({ siteId, archived = false }: { siteId: string; archived?: boolean }) {
+  return <WordPressSettings siteId={siteId} archived={archived} />;
 }

@@ -7,18 +7,23 @@ import { cn } from "@/lib/utils";
 import type { ExportFormat, WritingApi } from "./api-types";
 import { EXPORT_FORMAT_LABELS, exportErrorMessage, safeFileName, triggerDownload } from "./export-logic";
 import { isAbortError } from "./service-error";
+import { WordPressPublish } from "../wordpress/wordpress-publish";
 
 export interface ExportMenuProps {
   api: WritingApi;
   documentId: string;
   disabled?: boolean;
   className?: string;
+  /** Site du document : sans lui, l'envoi vers WordPress n'est pas proposé. */
+  siteId?: string;
+  /** Vrai : l'éditeur a des modifications non enregistrées (l'envoi WordPress reprendrait la dernière version enregistrée). */
+  unsaved?: boolean;
 }
 
 const FORMATS: readonly ExportFormat[] = ["docx", "html"];
 
 /** Boutons d'export du document (Word, HTML) : télécharge le fichier renvoyé par l'accès aux données. */
-export function ExportMenu({ api, documentId, disabled, className }: ExportMenuProps) {
+export function ExportMenu({ api, documentId, disabled, className, siteId, unsaved = false }: ExportMenuProps) {
   const [busy, setBusy] = useState<ExportFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -62,6 +67,7 @@ export function ExportMenu({ api, documentId, disabled, className }: ExportMenuP
           {error}
         </p>
       )}
+      {siteId && <WordPressPublish siteId={siteId} documentId={documentId} refreshKey={disabled} unsaved={unsaved} busy={Boolean(disabled) && !unsaved} />}
     </div>
   );
 }

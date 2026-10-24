@@ -8,6 +8,8 @@ import type { ExportFormat, WritingApi } from "./api-types";
 import { EXPORT_FORMAT_LABELS, exportErrorMessage, safeFileName, triggerDownload } from "./export-logic";
 import { isAbortError } from "./service-error";
 import { WordPressPublish } from "../wordpress/wordpress-publish";
+import type { OriginalityApi } from "./originality/overview";
+import { PublicationWarningView, useOriginalityWarning } from "./originality/publication-warning-view";
 
 export interface ExportMenuProps {
   api: WritingApi;
@@ -18,12 +20,17 @@ export interface ExportMenuProps {
   siteId?: string;
   /** Vrai : l'éditeur a des modifications non enregistrées (l'envoi WordPress reprendrait la dernière version enregistrée). */
   unsaved?: boolean;
+  /** Accès à l'originalité : si fourni, un avertissement non bloquant s'affiche sous 60/100. */
+  originalityApi?: Pick<OriginalityApi, "getOriginality">;
+  /** Change quand l'originalité a pu changer (analyse, enregistrement) : recharge l'avertissement. */
+  originalityRefreshKey?: unknown;
 }
 
 const FORMATS: readonly ExportFormat[] = ["docx", "html"];
 
 /** Boutons d'export du document (Word, HTML) : télécharge le fichier renvoyé par l'accès aux données. */
-export function ExportMenu({ api, documentId, disabled, className, siteId, unsaved = false }: ExportMenuProps) {
+export function ExportMenu({ api, documentId, disabled, className, siteId, unsaved = false, originalityApi, originalityRefreshKey }: ExportMenuProps) {
+  const warning = useOriginalityWarning(originalityApi, documentId, originalityRefreshKey);
   const [busy, setBusy] = useState<ExportFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -67,7 +74,17 @@ export function ExportMenu({ api, documentId, disabled, className, siteId, unsav
           {error}
         </p>
       )}
-      {siteId && <WordPressPublish siteId={siteId} documentId={documentId} refreshKey={disabled} unsaved={unsaved} busy={Boolean(disabled) && !unsaved} />}
+      {warning && <PublicationWarningView warning={warning} />}
+      {siteId && (
+        <WordPressPublish
+          siteId={siteId}
+          documentId={documentId}
+          refreshKey={disabled}
+          unsaved={unsaved}
+          busy={Boolean(disabled) && !unsaved}
+          notice={warning ? <PublicationWarningView warning={warning} /> : undefined}
+        />
+      )}
     </div>
   );
 }

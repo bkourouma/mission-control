@@ -1,26 +1,55 @@
 "use client";
 
-import { ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { WritingApi } from "../api-types";
+import { OriginalityTab, type OriginalityTabProps } from "./originality-tab";
 
 export interface OriginalityPanelProps {
   api: WritingApi;
   documentId: string;
   className?: string;
+  /** Contexte de l'éditeur : sans lui (aperçu isolé), l'analyse reste possible mais sans surlignage ni sélection. */
+  siteId?: string;
+  content?: string;
+  dirty?: boolean;
+  disabled?: boolean;
+  active?: boolean;
+  onHighlightsChange?: OriginalityTabProps["onHighlightsChange"];
+  onSelectRange?: OriginalityTabProps["onSelectRange"];
+  onRunComplete?: OriginalityTabProps["onRunComplete"];
 }
 
-/**
- * Coquille de l'onglet « Originalité » (lot 0). Le lot 3 la remplace par l'écran complet (jauge, devis, sources, passages).
- * Les propriétés sont déjà celles de la cible : l'éditeur n'aura plus à changer.
- */
-export function OriginalityPanel({ className }: OriginalityPanelProps) {
+const NO_HIGHLIGHTS: OriginalityTabProps["onHighlightsChange"] = () => undefined;
+const NO_SELECTION: OriginalityTabProps["onSelectRange"] = () => false;
+
+/** Onglet « Originalité » du panneau latéral de l'éditeur : enveloppe de `OriginalityTab`. */
+export function OriginalityPanel({
+  api,
+  documentId,
+  className,
+  siteId = "",
+  content = "",
+  dirty = false,
+  disabled = false,
+  active = true,
+  onHighlightsChange = NO_HIGHLIGHTS,
+  onSelectRange = NO_SELECTION,
+  onRunComplete,
+}: OriginalityPanelProps) {
   return (
-    <section aria-label="Originalité du texte" className={cn("min-w-0 max-w-full space-y-3", className)}>
-      <p className="flex items-center gap-2 rounded-lg border border-dashed border-border p-3 text-sm text-muted-foreground">
-        <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
-        Analyse à venir
-      </p>
-    </section>
+    <div className={cn("min-w-0 max-w-full", className)}>
+      <OriginalityTab
+        api={api}
+        documentId={documentId}
+        siteId={siteId}
+        content={content}
+        dirty={dirty}
+        disabled={disabled}
+        active={active}
+        onHighlightsChange={onHighlightsChange}
+        onSelectRange={onSelectRange}
+        onRunComplete={onRunComplete}
+      />
+    </div>
   );
 }

@@ -7,9 +7,11 @@ export const dynamic = "force-dynamic";
 
 /**
  * Devis de l'analyse : pages à lire, relevé Google en cache ou non, coût estimé, textes du site comparés. Aucun effet de bord, aucune
- * dépense. Réponse : `{ quote }` où `quote` ajoute au contrat `mode`, `message` et `block` (`mode` « site_only » = sans concurrents ; `block` dit pourquoi l'analyse ne peut pas partir).
+ * dépense. `?paraphrase=1` (ou `true`) ajoute la part IA des reformulations (`aiCostUsd`, incluse dans `estimatedCostUsd`) ; si l'IA est indisponible, `message` le dit sans rien bloquer. Réponse : `{ quote }` où `quote` ajoute au contrat `mode`, `message` et `block` (`mode` « site_only » = sans concurrents ; `block` dit pourquoi l'analyse ne peut pas partir).
  */
-export const GET = originalityHandler(async (_req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite/devis">) => {
+export const GET = originalityHandler(async (req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite/devis">) => {
   const { siteId, docId } = await ctx.params;
-  return json({ quote: await getOriginalityQuote(siteId, docId) });
+  const flag = new URL(req.url).searchParams.get("paraphrase");
+  const withParaphrase = flag === "1" || flag === "true";
+  return json({ quote: await getOriginalityQuote(siteId, docId, {}, { withParaphrase }) });
 });

@@ -24,7 +24,50 @@ const h = vi.hoisted(() => ({
   entered: null as (() => void) | null,
   /** Vrai : `defaultCompute` est le VRAI moteur (essai de bout en bout) ; sinon un faux moteur déterministe. */
   realEngine: false,
+  /** IA simulée des reformulations (`defaultAiPort`). */
+  aiConfigured: true,
+  aiCalls: 0,
+  aiCostPerCall: 0.003,
 }));
+
+vi.mock("@/lib/seo/writing/ai-port", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/seo/writing/ai-port")>();
+  const defaultAiPort = {
+    getAiState: () => ({ configured: h.aiConfigured, model: "modele-test", message: h.aiConfigured ? null : "L'IA n'est pas configurée : clé absente." }),
+    // Comme le vrai client : la dépense IA est enregistrée UNE fois, par l'appel lui-même.
+    aiComplete: async (options: { user: string; usage: string; siteId?: string; documentId?: string }) => {
+      h.aiCalls += 1;
+      const { prisma } = await import("@/lib/db");
+      const { currentMonth } = await import("@/lib/seo/ai/spend");
+      await prisma.seoAiSpend.create({
+        data: {
+          month: currentMonth(),
+          usage: options.usage,
+          model: "modele-test",
+          inputTokens: 10,
+          outputTokens: 5,
+          cachedTokens: 0,
+          costUsd: h.aiCostPerCall,
+          costSource: "reported",
+          generationId: null,
+          documentId: options.documentId ?? null,
+          siteId: options.siteId ?? null,
+        },
+      });
+      const ids = [...options.user.matchAll(/^Paire (\d+)$/gm)].map((m) => Number(m[1]));
+      return {
+        data: { judgments: ids.map((id) => ({ id, verdict: "paraphrase" as const, confidence: 92 })) },
+        usage: { inputTokens: 10, outputTokens: 5, cachedTokens: 0, costUsd: h.aiCostPerCall, costSource: "reported" as const },
+        model: "modele-test",
+        truncated: false,
+      };
+    },
+    aiStream: () => {
+      throw new Error("aiStream inutilisé");
+    },
+  };
+  return { ...actual, defaultAiPort };
+});
 
 vi.mock("@/lib/seo/originality/compute", async () => {
   const { computeOriginality } = await import("@/lib/seo/originality/engine");
@@ -148,6 +191,9 @@ beforeEach(async () => {
   h.gate = null;
   h.entered = null;
   h.realEngine = false;
+  h.aiConfigured = true;
+  h.aiCalls = 0;
+  h.aiCostPerCall = 0.003;
   fetchSpy.mockClear();
   delete process.env.DATAFORSEO_LOGIN;
   delete process.env.DATAFORSEO_PASSWORD;
@@ -155,6 +201,7 @@ beforeEach(async () => {
   await db.prisma.seoWritingDocument.deleteMany();
   await db.prisma.seoLabsCache.deleteMany();
   await db.prisma.dataForSeoSpend.deleteMany();
+  await db.prisma.seoAiSpend.deleteMany();
   await db.prisma.site.deleteMany();
 });
 
@@ -181,7 +228,7 @@ function noStore(res: Response): Response {
   return res;
 }
 const getOverview = async (siteId: string, docId: string) => noStore(await overview.GET(new Request(PATH(siteId, docId)) as never, params(siteId, docId)));
-const getQuote = async (siteId: string, docId: string) => noStore(await quote.GET(new Request(`${PATH(siteId, docId)}/devis`) as never, params(siteId, docId)));
+const getQuote = async (siteId: string, docId: string, query = "") => noStore(await quote.GET(new Request(`${PATH(siteId, docId)}/devis${query}`) as never, params(siteId, docId)));
 const postRun = async (siteId: string, docId: string, body?: unknown) =>
   noStore(
     await overview.POST(
@@ -592,5 +639,127 @@ describe("rétention, isolation, cascade", () => {
     expect(await db.prisma.seoOriginalityRun.count({ where: { documentId: doc.id } })).toBe(1);
     await db.prisma.seoWritingDocument.delete({ where: { id: doc.id } });
     expect(await db.prisma.seoOriginalityRun.count()).toBe(0);
+  });
+});
+
+describe("option « chercher aussi les reformulations »", () => {
+  const SOURCE_SENTENCE = "Le logiciel de gestion immobilière permet aux agences de suivre chaque dossier locatif avec précision et rapidité.";
+  const REWORDED = "Les agences peuvent suivre précisément chaque dossier locatif grâce au logiciel de gestion immobilière rapide.";
+  const neighbourHtml = `<p>${SOURCE_SENTENCE} ${words(90, "Voisin")}.</p>`;
+  const ownHtml = `<p>${words(40, "propre")}. ${REWORDED} ${words(40, "Autre")}.</p>`;
+
+  async function seed() {
+    const site = await mkSite();
+    const neighbour = await mkDoc(site.id, { title: "Voisin", keyword: "voisin", content: neighbourHtml });
+    const doc = await mkDoc(site.id, { content: ownHtml });
+    return { site, neighbour, doc };
+  }
+  const aiSpendTotal = async () => (await db.prisma.seoAiSpend.aggregate({ _sum: { costUsd: true } }))._sum.costUsd ?? 0;
+
+  it("GET devis ?paraphrase=1 (et =true) : aiCostUsd inclus dans le total ; sans paramètre, devis inchangé ; aucun effet de bord", async () => {
+    withCreds();
+    const { site, doc } = await seed();
+    const plain = (await read(await getQuote(site.id, doc.id))).quote;
+    expect("aiCostUsd" in plain).toBe(false);
+    for (const query of ["?paraphrase=1", "?paraphrase=true"]) {
+      const q = (await read(await getQuote(site.id, doc.id, query))).quote;
+      expect(q.aiCostUsd).toBeGreaterThan(0);
+      expect(q.estimatedCostUsd).toBeCloseTo(plain.estimatedCostUsd + q.aiCostUsd, 6);
+      expect(q.block).toBeNull();
+    }
+    expect("aiCostUsd" in (await read(await getQuote(site.id, doc.id, "?paraphrase=0"))).quote).toBe(false);
+    expect(h.aiCalls).toBe(0);
+    expect(await db.prisma.seoAiSpend.count()).toBe(0);
+    expect(h.transportCalls).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("GET devis ?paraphrase=1, IA non configurée : message, pas de blocage, pas de part IA", async () => {
+    h.aiConfigured = false;
+    const { site, doc } = await seed();
+    const q = (await read(await getQuote(site.id, doc.id, "?paraphrase=1"))).quote;
+    expect("aiCostUsd" in q).toBe(false);
+    expect(q.message).toContain("L'IA n'est pas configurée");
+    expect(q.block).toBeNull();
+  });
+
+  it("POST withParaphrase:true avec le vrai moteur : reformulations trouvées, note inchangée, relues par GET, dépense IA comptée une seule fois", async () => {
+    h.realEngine = true;
+    const { site, doc } = await seed();
+
+    const baseline = (await read(await postRun(site.id, doc.id, { maxCostUsd: 0 }))).run;
+    expect(baseline.report.passages).toEqual([]);
+    expect("paraphrases" in baseline.report).toBe(false);
+    expect("paraphraseAnalysis" in baseline.report).toBe(false);
+    expect(h.aiCalls).toBe(0);
+
+    const total = (await read(await getQuote(site.id, doc.id, "?paraphrase=1"))).quote.estimatedCostUsd;
+    const res = await postRun(site.id, doc.id, { maxCostUsd: total, withParaphrase: true });
+    expect(res.status).toBe(200);
+    const { run } = await read(res);
+    expect(run.report.score).toBe(baseline.report.score);
+    expect(run.report.level).toBe(baseline.report.level);
+    expect(run.report.passages).toEqual(baseline.report.passages);
+    expect(run.report.copiedWordCount).toBe(baseline.report.copiedWordCount);
+    expect(run.report.paraphrases.length).toBeGreaterThanOrEqual(1);
+    expect(run.report.paraphrases[0]).toMatchObject({ confidence: 92 });
+    expect(run.report.paraphraseAnalysis).toMatchObject({ checked: true, message: null });
+    expect(run.report.paraphraseAnalysis.pairsJudged).toBeGreaterThanOrEqual(1);
+    const text = `${words(40, "propre")}. ${REWORDED} ${words(40, "Autre")}.`;
+    const p0 = run.report.paraphrases[0];
+    expect(text.slice(p0.start, p0.end)).toBe(REWORDED);
+    expect(run.report.sources.map((x: { id: string }) => x.id)).toContain(p0.sourceId);
+
+    // Dépense IA enregistrée par l'appel, une seule fois ; le relevé reprend ce coût sans le recompter ; DataForSEO n'est pas touché.
+    expect(h.aiCalls).toBeGreaterThanOrEqual(1);
+    expect(await db.prisma.seoAiSpend.count()).toBe(h.aiCalls);
+    expect(run.costUsd).toBeCloseTo(await aiSpendTotal(), 6);
+    expect(run.costUsd).toBeCloseTo(h.aiCalls * h.aiCostPerCall, 6);
+    expect(run.report.paraphraseAnalysis.costUsd).toBeCloseTo(run.costUsd, 6);
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+    expect(h.transportCalls).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const ov = await read(await getOverview(site.id, doc.id));
+    expect(ov.latest.id).toBe(run.id);
+    expect(ov.latest.report.paraphrases).toEqual(run.report.paraphrases);
+    expect(ov.latest.report.paraphraseAnalysis).toEqual(run.report.paraphraseAnalysis);
+    expect(ov.latest.report.score).toBe(baseline.report.score);
+    expect(ov.history).toHaveLength(2);
+  });
+
+  it("POST withParaphrase:true, IA non configurée : relevé exact enregistré, analyse non vérifiée, aucun appel IA", async () => {
+    h.realEngine = true;
+    h.aiConfigured = false;
+    const { site, doc } = await seed();
+    const res = await postRun(site.id, doc.id, { maxCostUsd: 0, withParaphrase: true });
+    expect(res.status).toBe(200);
+    const { run } = await read(res);
+    expect(run.report.paraphraseAnalysis).toMatchObject({ checked: false, pairsJudged: 0, costUsd: 0 });
+    expect(run.report.paraphraseAnalysis.message).toContain("L'IA n'est pas configurée");
+    expect("paraphrases" in run.report).toBe(false);
+    expect(run.costUsd).toBe(0);
+    expect(h.aiCalls).toBe(0);
+    expect(await db.prisma.seoOriginalityRun.count()).toBe(1);
+  });
+
+  it("POST withParaphrase:true avec maxCostUsd trop bas : 409 cost_changed avec le devis à jour (aiCostUsd), rien n'est dépensé", async () => {
+    h.realEngine = true;
+    const { site, doc } = await seed();
+    const res = await postRun(site.id, doc.id, { maxCostUsd: 0, withParaphrase: true });
+    expect(res.status).toBe(409);
+    const body = await read(res);
+    expect(body.code).toBe("cost_changed");
+    expect(body.quote.aiCostUsd).toBeGreaterThan(0);
+    expect(body.quote.estimatedCostUsd).toBeCloseTo(body.quote.aiCostUsd, 6);
+    expect(h.aiCalls).toBe(0);
+    expect(await db.prisma.seoOriginalityRun.count()).toBe(0);
+  });
+
+  it("POST : withParaphrase mal typé -> 400", async () => {
+    const { site, doc } = await seed();
+    const res = await postRun(site.id, doc.id, { maxCostUsd: 1, withParaphrase: "oui" });
+    expect(res.status).toBe(400);
+    expect(h.aiCalls).toBe(0);
   });
 });

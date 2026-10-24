@@ -12,6 +12,10 @@ import type { ComputeOriginality, EngineInput, SiteTextRow } from "./ports";
 import { getOriginalityOverview, getOriginalityQuote, runOriginality, type OriginalityDeps } from "./service";
 import { serpCacheTarget } from "./serp-source";
 import { createMemoryOriginalityStore } from "./store";
+import type { AiPort } from "@/lib/seo/writing/ai-port";
+import { SERP_LIVE_COST_PER_PAGE_USD } from "@/lib/seo/keywords-research/cost";
+import { estimateParaphraseMaxCostUsd } from "./paraphrase/quote";
+import type { AnalyzeParaphrasesInput, ParaphraseOutcome } from "./paraphrase/types";
 import type { OriginalityReport } from "./types";
 
 const KEYWORD = "logiciel immo";
@@ -527,5 +531,272 @@ describe("getOriginalityQuote", () => {
     const s = setup();
     s.state.doc = makeDoc({ siteId: "site2" });
     expect((await errorOf(getOriginalityQuote("site1", "doc1", s.deps))).status).toBe(404);
+  });
+});
+
+// ---- Option « reformulations » ----
+
+const MODEL = "modele-test";
+const AI_MAX = estimateParaphraseMaxCostUsd(MODEL);
+
+function fakeAi(state: { configured: boolean; message?: string | null } = { configured: true }) {
+  const aiComplete = vi.fn(async () => {
+    throw new Error("aiComplete ne doit pas être appelé directement par le service");
+  });
+  const ai = {
+    getAiState: () => ({ configured: state.configured, model: MODEL, message: state.message ?? null }),
+    aiComplete,
+    aiStream: vi.fn(),
+  } as unknown as AiPort;
+  return { ai, aiComplete };
+}
+
+const PARA = { start: 5, end: 45, wordCount: 8, sourceId: "s1", excerpt: "extrait source", confidence: 90 };
+const outcomeOk = (costUsd = 0.004): ParaphraseOutcome => ({
+  paraphrases: [PARA],
+  extraSources: [],
+  analysis: { checked: true, pairsJudged: 4, costUsd, message: null },
+});
+
+/** Dépendances avec IA simulée ; `analyze` simule l'analyse des reformulations. */
+function withAi(
+  s: Setup,
+  opts: {
+    configured?: boolean;
+    message?: string | null;
+    remaining?: number | null;
+    analyze?: (input: AnalyzeParaphrasesInput) => Promise<ParaphraseOutcome>;
+  } = {},
+) {
+  const f = fakeAi({ configured: opts.configured ?? true, message: opts.message });
+  const analyzeCalls: AnalyzeParaphrasesInput[] = [];
+  const analyze = vi.fn(async (input: AnalyzeParaphrasesInput) => {
+    analyzeCalls.push(input);
+    return (opts.analyze ?? (async () => outcomeOk()))(input);
+  });
+  const deps: OriginalityDeps = {
+    ...s.deps,
+    ai: f.ai,
+    analyzeParaphrases: analyze,
+    aiRemainingUsd: async () => (opts.remaining === undefined ? 100 : opts.remaining),
+  };
+  return { deps, analyze, analyzeCalls, aiComplete: f.aiComplete };
+}
+
+describe("getOriginalityQuote : reformulations", () => {
+  it("sans l'option : devis inchangé, aucune clé aiCostUsd, IA non sollicitée", async () => {
+    const s = setup({ siteTexts: [siteText("a")] });
+    const w = withAi(s);
+    const quote = await getOriginalityQuote("site1", "doc1", w.deps);
+    expect("aiCostUsd" in quote).toBe(false);
+    expect(quote.estimatedCostUsd).toBe(SERP_LIVE_COST_PER_PAGE_USD);
+    expect(w.analyze).not.toHaveBeenCalled();
+  });
+
+  it("avec l'option : estimatedCostUsd = part SERP + part IA, aiCostUsd renseigné, sans effet de bord", async () => {
+    const s = setup({ siteTexts: [siteText("a")] });
+    const w = withAi(s);
+    const quote = await getOriginalityQuote("site1", "doc1", w.deps, { withParaphrase: true });
+    expect(quote.aiCostUsd).toBe(AI_MAX);
+    expect(quote.estimatedCostUsd).toBeCloseTo(SERP_LIVE_COST_PER_PAGE_USD + AI_MAX, 6);
+    expect(quote.block).toBeNull();
+    expect(w.analyze).not.toHaveBeenCalled();
+    expect(w.aiComplete).not.toHaveBeenCalled();
+    expect(s.transport.calls).toHaveLength(0);
+    expect(s.store.rows).toHaveLength(0);
+  });
+
+  it("cache SERP frais : la part IA fait tout le total", async () => {
+    const s = setup({ configured: false });
+    await seedCache(s.cache, ["https://concurrent1.fr/a", "https://concurrent3.fr/c"]);
+    const quote = await getOriginalityQuote("site1", "doc1", withAi(s).deps, { withParaphrase: true });
+    expect(quote.serpCached).toBe(true);
+    expect(quote.estimatedCostUsd).toBeCloseTo(AI_MAX, 6);
+    expect(quote.block).toBeNull();
+  });
+
+  it("mode site_only : la part IA s'ajoute quand même", async () => {
+    const s = setup({ configured: false, siteTexts: [siteText("a")] });
+    const quote = await getOriginalityQuote("site1", "doc1", withAi(s).deps, { withParaphrase: true });
+    expect(quote.mode).toBe("site_only");
+    expect(quote.aiCostUsd).toBe(AI_MAX);
+    expect(quote.estimatedCostUsd).toBeCloseTo(AI_MAX, 6);
+    expect(quote.message).toContain("uniquement avec les autres textes");
+  });
+
+  it("IA non configurée : message de l'état IA, sans blocage ni coût", async () => {
+    const s = setup({ siteTexts: [siteText("a")] });
+    const quote = await getOriginalityQuote("site1", "doc1", withAi(s, { configured: false, message: "Clé IA absente." }).deps, { withParaphrase: true });
+    expect("aiCostUsd" in quote).toBe(false);
+    expect(quote.estimatedCostUsd).toBe(SERP_LIVE_COST_PER_PAGE_USD);
+    expect(quote.message).toBe("Clé IA absente.");
+    expect(quote.block).toBeNull();
+    const generic = await getOriginalityQuote("site1", "doc1", withAi(s, { configured: false }).deps, { withParaphrase: true });
+    expect(generic.message).toMatch(/^L'IA n'est pas configurée/);
+  });
+
+  it("le message d'indisponibilité s'ajoute au message du mode, sans bloquer", async () => {
+    const s = setup({ configured: false, siteTexts: [siteText("a")] });
+    const quote = await getOriginalityQuote("site1", "doc1", withAi(s, { configured: false, message: "Clé IA absente." }).deps, { withParaphrase: true });
+    expect(quote.message).toContain("uniquement avec les autres textes");
+    expect(quote.message?.endsWith(" Clé IA absente.")).toBe(true);
+    expect(quote.block).toBeNull();
+  });
+
+  it("plafond mensuel d'IA insuffisant : message en français avec les montants, analyse exacte non bloquée", async () => {
+    const s = setup({ siteTexts: [siteText("a")] });
+    const quote = await getOriginalityQuote("site1", "doc1", withAi(s, { remaining: 0 }).deps, { withParaphrase: true });
+    expect("aiCostUsd" in quote).toBe(false);
+    expect(quote.estimatedCostUsd).toBe(SERP_LIVE_COST_PER_PAGE_USD);
+    expect(quote.message).toContain("Le plafond mensuel d'IA ne permet pas de chercher les reformulations");
+    expect(quote.message).toContain("0,00 $ restants");
+    expect(quote.message).toContain("l'analyse exacte reste possible.");
+    expect(quote.block).toBeNull();
+  });
+
+  it("reste d'IA illisible (null) : l'option reste disponible", async () => {
+    const s = setup({ siteTexts: [siteText("a")] });
+    const quote = await getOriginalityQuote("site1", "doc1", withAi(s, { remaining: null }).deps, { withParaphrase: true });
+    expect(quote.aiCostUsd).toBe(AI_MAX);
+  });
+
+  it("le plafond DataForSEO ne juge que la part SERP", async () => {
+    const s = setup({ capUsd: SERP_LIVE_COST_PER_PAGE_USD });
+    const ok = await getOriginalityQuote("site1", "doc1", withAi(s).deps, { withParaphrase: true });
+    expect(ok.block).toBeNull();
+    const t = setup({ capUsd: 1 });
+    await t.ledger.record({ service: "autre", costUsd: 1, at: NOW });
+    const blocked = await getOriginalityQuote("site1", "doc1", withAi(t).deps, { withParaphrase: true });
+    expect(blocked.block?.code).toBe("cap_reached");
+  });
+});
+
+describe("runOriginality : reformulations", () => {
+  const richReport = (input: EngineInput): OriginalityReport => ({
+    ...okReport(input),
+    score: 66,
+    level: "watch",
+    copiedWordCount: 40,
+    sources: [{ id: "s1", kind: "SITE_DOCUMENT", label: "Autre a", url: null, documentId: "a", position: null, wordCount: 100 }],
+    passages: [{ start: 0, end: 3, wordCount: 8, sourceId: "s1", excerpt: "x" }],
+  });
+
+  it("fusionne paraphrases et analyse ; note, niveau et passages inchangés ; coût cumulé SERP + IA", async () => {
+    const s = setup({ compute: richReport, siteTexts: [siteText("a")] });
+    const w = withAi(s);
+    const total = SERP_LIVE_COST_PER_PAGE_USD + AI_MAX;
+    const run = await runOriginality("site1", "doc1", { maxCostUsd: total, withParaphrase: true }, w.deps);
+    expect(run.report.paraphrases).toEqual([PARA]);
+    expect(run.report.paraphraseAnalysis).toEqual({ checked: true, pairsJudged: 4, costUsd: 0.004, message: null });
+    expect(run.report.score).toBe(66);
+    expect(run.report.level).toBe("watch");
+    expect(run.report.passages).toEqual([{ start: 0, end: 3, wordCount: 8, sourceId: "s1", excerpt: "x" }]);
+    expect(run.costUsd).toBeCloseTo(0.0021 + 0.004, 6);
+    expect(s.store.rows[0]!.costUsd).toBeCloseTo(0.0021 + 0.004, 6);
+    expect(s.store.rows[0]!.score).toBe(66);
+    expect(w.analyzeCalls).toHaveLength(1);
+    expect(w.analyzeCalls[0]).toMatchObject({ siteId: "site1", documentId: "doc1" });
+    expect(w.analyzeCalls[0]!.sources.length).toBeGreaterThan(0);
+    // Le service n'enregistre aucune dépense IA lui-même (le client IA s'en charge) : seule la dépense SERP est au compteur.
+    expect(w.aiComplete).not.toHaveBeenCalled();
+    expect(s.ledger.entries.map((e) => e.service)).toEqual(["originality_serp"]);
+  });
+
+  it("cost_changed : maxCostUsd inférieur au total (409), devis à jour avec aiCostUsd, aucun appel IA ni SERP", async () => {
+    const s = setup();
+    const w = withAi(s);
+    const err = await errorOf(runOriginality("site1", "doc1", { maxCostUsd: SERP_LIVE_COST_PER_PAGE_USD, withParaphrase: true }, w.deps));
+    expect(err.status).toBe(409);
+    expect(codeOf(err)).toBe("cost_changed");
+    const extra = (err as OriginalityHttpError).extra as { quote: { aiCostUsd?: number; estimatedCostUsd: number } };
+    expect(extra.quote.aiCostUsd).toBe(AI_MAX);
+    expect(extra.quote.estimatedCostUsd).toBeCloseTo(SERP_LIVE_COST_PER_PAGE_USD + AI_MAX, 6);
+    expect(w.analyze).not.toHaveBeenCalled();
+    expect(s.transport.calls).toHaveLength(0);
+    expect(s.store.rows).toHaveLength(0);
+    expect(isDocumentLocked("doc1")).toBe(false);
+  });
+
+  it("IA indisponible : relevé exact enregistré, paraphraseAnalysis non vérifiée avec le message, sans paraphrases", async () => {
+    const s = setup({ compute: richReport, siteTexts: [siteText("a")] });
+    const w = withAi(s, { configured: false, message: "Clé IA absente." });
+    const run = await runOriginality("site1", "doc1", { maxCostUsd: 1, withParaphrase: true }, w.deps);
+    expect(run.report.paraphraseAnalysis).toEqual({ checked: false, pairsJudged: 0, costUsd: 0, message: "Clé IA absente." });
+    expect("paraphrases" in run.report).toBe(false);
+    expect(run.report.score).toBe(66);
+    expect(run.costUsd).toBeCloseTo(0.0021, 6);
+    expect(w.analyze).not.toHaveBeenCalled();
+  });
+
+  it("plafond d'IA atteint : même comportement, message du plafond", async () => {
+    const s = setup({ compute: richReport, siteTexts: [siteText("a")] });
+    const w = withAi(s, { remaining: 0 });
+    const run = await runOriginality("site1", "doc1", { maxCostUsd: 1, withParaphrase: true }, w.deps);
+    expect(run.report.paraphraseAnalysis?.checked).toBe(false);
+    expect(run.report.paraphraseAnalysis?.message).toContain("plafond mensuel d'IA");
+    expect(w.analyze).not.toHaveBeenCalled();
+    expect(s.store.rows).toHaveLength(1);
+  });
+
+  it("l'IA échoue (checked:false + message) : relevé exact conservé, coût réel de l'IA compté", async () => {
+    const s = setup({ compute: richReport, siteTexts: [siteText("a")] });
+    const w = withAi(s, {
+      analyze: async () => ({ paraphrases: [], extraSources: [], analysis: { checked: false, pairsJudged: 0, costUsd: 0.001, message: "Le service IA est indisponible." } }),
+    });
+    const run = await runOriginality("site1", "doc1", { maxCostUsd: 1, withParaphrase: true }, w.deps);
+    expect(run.report.paraphraseAnalysis).toEqual({ checked: false, pairsJudged: 0, costUsd: 0.001, message: "Le service IA est indisponible." });
+    expect(run.report.score).toBe(66);
+    expect(run.costUsd).toBeCloseTo(0.0021 + 0.001, 6);
+    expect(s.store.rows).toHaveLength(1);
+  });
+
+  it("l'analyse lève : relevé exact enregistré, message générique sans fuite, appel réussi, verrou libéré", async () => {
+    const s = setup({ compute: richReport, siteTexts: [siteText("a")] });
+    const w = withAi(s, {
+      analyze: async () => {
+        throw new Error("clé sk-secret-123 https://exemple.test?key=abc");
+      },
+    });
+    const run = await runOriginality("site1", "doc1", { maxCostUsd: 1, withParaphrase: true }, w.deps);
+    expect(run.report.paraphraseAnalysis).toEqual({
+      checked: false,
+      pairsJudged: 0,
+      costUsd: 0,
+      message: "L'analyse des reformulations a échoué : l'analyse exacte est conservée.",
+    });
+    expect(JSON.stringify(run)).not.toContain("sk-secret");
+    expect(run.report.score).toBe(66);
+    expect(run.costUsd).toBeCloseTo(0.0021, 6);
+    expect(isDocumentLocked("doc1")).toBe(false);
+  });
+
+  it("sans withParaphrase : JSON du relevé identique à celui d'avant, aucun appel à l'IA", async () => {
+    const s = setup({ compute: richReport, siteTexts: [siteText("a")] });
+    const w = withAi(s);
+    const run = await runOriginality("site1", "doc1", { maxCostUsd: SERP_LIVE_COST_PER_PAGE_USD }, w.deps);
+    const stored = JSON.parse(s.store.rows[0]!.report) as Record<string, unknown>;
+    expect(Object.keys(stored).sort()).toEqual(["copiedWordCount", "failures", "level", "passages", "repeats", "score", "sources", "sourcesCompared", "wordCount"]);
+    expect(run.costUsd).toBeCloseTo(0.0021, 6);
+    expect(w.analyze).not.toHaveBeenCalled();
+    expect(w.aiComplete).not.toHaveBeenCalled();
+    await runOriginality("site1", "doc1", { maxCostUsd: 1, withParaphrase: false }, w.deps);
+    expect(w.analyze).not.toHaveBeenCalled();
+  });
+
+  it("readInput transmet withParaphrase ; failures garde le message du mode sans celui de l'IA", async () => {
+    const s = setup({ configured: false, siteTexts: [siteText("a")] });
+    const w = withAi(s, { configured: false, message: "Clé IA absente." });
+    const run = await runOriginality("site1", "doc1", { readInput: async () => ({ maxCostUsd: 0, withParaphrase: true }) }, w.deps);
+    expect(run.report.failures).toHaveLength(1);
+    expect(run.report.failures[0]!.reason).toContain("sans les concurrents");
+    expect(run.report.failures[0]!.reason).not.toContain("Clé IA absente");
+    expect(run.report.paraphraseAnalysis?.message).toBe("Clé IA absente.");
+  });
+
+  it("402 DataForSEO : la part IA ne compte pas dans la comparaison au plafond SERP", async () => {
+    const s = setup({ capUsd: SERP_LIVE_COST_PER_PAGE_USD });
+    const w = withAi(s);
+    const run = await runOriginality("site1", "doc1", { maxCostUsd: 1, withParaphrase: true }, w.deps);
+    expect(run.report.paraphraseAnalysis?.checked).toBe(true);
   });
 });

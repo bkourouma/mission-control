@@ -1,6 +1,6 @@
 /** Données d'exemple partagées par les tests du panneau d'originalité (aucune dépendance au navigateur). */
 import type { OriginalityHistoryItem } from "./overview";
-import type { OriginalityQuote, OriginalityReport, OriginalityRun, OriginalitySource } from "@/lib/seo/originality/types";
+import type { OriginalityQuote, OriginalityReport, OriginalityRun, OriginalitySource, ParaphraseAnalysis, ParaphrasedPassage } from "@/lib/seo/originality/types";
 
 export const SOURCES: OriginalitySource[] = [
   { id: "s1", kind: "COMPETITOR", label: "Isolation des combles : le guide", url: "https://exemple.fr/guide-combles", documentId: null, position: 2, wordCount: 1800 },
@@ -44,3 +44,19 @@ export function makeHistoryItem(overrides: Partial<OriginalityHistoryItem> = {})
 }
 
 export const QUOTE: OriginalityQuote = { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.002, siteDocuments: 14 };
+
+export function makeParaphrase(overrides: Partial<ParaphrasedPassage> = {}): ParaphrasedPassage {
+  return {
+    start: 40,
+    end: 110,
+    wordCount: 12,
+    sourceId: "s1",
+    excerpt: "Isoler ses combles permet de réduire jusqu'à 30 % des déperditions de chaleur.",
+    confidence: 82,
+    ...overrides,
+  };
+}
+
+export function makeParaphraseAnalysis(overrides: Partial<ParaphraseAnalysis> = {}): ParaphraseAnalysis {
+  return { checked: true, pairsJudged: 18, costUsd: 0.004, message: null, ...overrides };
+}

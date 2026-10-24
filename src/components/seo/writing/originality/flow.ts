@@ -22,6 +22,7 @@ export type RunFlowState =
 export type RunFlowAction =
   | { type: "ask" }
   | { type: "quoted"; quote: OriginalityQuoteView }
+  | { type: "requote" }
   | { type: "confirm" }
   | { type: "started" }
   | { type: "conflict"; message: string }
@@ -65,6 +66,9 @@ export function originalityFlowReducer(state: RunFlowState, action: RunFlowActio
       return state.phase === "idle" || state.phase === "error" ? { phase: "quoting" } : state;
     case "quoted":
       return state.phase === "quoting" ? { phase: "confirm", quote: action.quote, notice: state.notice } : state;
+    case "requote":
+      // Option changée pendant la confirmation : le devis affiché n'est plus le bon, on en redemande un.
+      return state.phase === "confirm" ? { phase: "quoting" } : state;
     case "confirm":
       return state.phase === "confirm" ? { phase: "running" } : state;
     case "started":

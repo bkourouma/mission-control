@@ -9,8 +9,10 @@
  * du premier shingle du motif) ; il est écarté si TOUTES ses occurrences connues sont contenues
  * dans des occurrences d'une répétition strictement plus longue (« sous-suite d'une répétition plus longue »).
  *
- * Limite : l'index ne conserve que les 32 premières occurrences de chaque shingle ; sur un texte dégénéré (même mot
- * répété des milliers de fois) le résultat est approximatif mais borné en temps.
+ * Limite : l'index ne conserve que les 32 premières occurrences de chaque shingle (MAX_OCCURRENCES) ; le compte
+ * d'occurrences devient approximatif dès qu'un même bloc est copié environ 65 fois de suite ou plus (texte dégénéré,
+ * même mot répété des milliers de fois). Le temps reste borné et la note n'est jamais affectée (répétitions
+ * informatives seulement).
  */
 
 import { MIN_COPIED_RUN_WORDS, SHINGLE_SIZE, type RepeatedPassage } from "../types";

@@ -1,0 +1,171 @@
+"use client";
+
+import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronsUpDown, Clock, Minus, Search } from "lucide-react";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import type { VisibilityMatrixRow, VisibilityModelDto } from "@/lib/seo/ai-visibility/api-types";
+import { cn } from "@/lib/utils";
+import {
+  applyMatrixView,
+  cellDescription,
+  cellShortText,
+  citedCount,
+  DEFAULT_MATRIX_VIEW,
+  MATRIX_STATUS_OPTIONS,
+  modelLabelOf,
+  type CellState,
+  type MatrixSortKey,
+  type MatrixStatusFilter,
+  type MatrixView,
+} from "./logic";
+
+const CELL_STYLE: Record<CellState, { icon: ReactNode; className: string }> = {
+  cited: { icon: <Check className="size-3.5 shrink-0" aria-hidden />, className: "text-ok" },
+  not_cited: { icon: <Minus className="size-3.5 shrink-0" aria-hidden />, className: "text-muted-foreground" },
+  failed: { icon: <AlertTriangle className="size-3.5 shrink-0" aria-hidden />, className: "text-destructive" },
+  pending: { icon: <Clock className="size-3.5 shrink-0" aria-hidden />, className: "text-muted-foreground" },
+};
+
+/** Tableau invite × modèle. Chaque cellule renseignée est un bouton qui ouvre le détail de la réponse. */
+export function MatrixTable({
+  rows,
+  models,
+  selectedResultId,
+  onOpen,
+}: {
+  rows: VisibilityMatrixRow[];
+  models: VisibilityModelDto[];
+  selectedResultId?: string | null;
+  onOpen: (resultId: string) => void;
+}) {
+  const uid = useId();
+  const [view, setView] = useState<MatrixView>(DEFAULT_MATRIX_VIEW);
+  const shown = useMemo(() => applyMatrixView(rows, view), [rows, view]);
+
+  const toggleSort = (key: MatrixSortKey) =>
+    setView((v) => (v.sort === key ? { ...v, direction: v.direction === "asc" ? "desc" : "asc" } : { ...v, sort: key, direction: key === "cited" ? "desc" : "asc" }));
+  const sortIcon = (key: MatrixSortKey) =>
+    view.sort !== key ? <ChevronsUpDown className="size-3.5" aria-hidden /> : view.direction === "asc" ? <ArrowUp className="size-3.5" aria-hidden /> : <ArrowDown className="size-3.5" aria-hidden />;
+  const ariaSort = (key: MatrixSortKey) => (view.sort !== key ? "none" : view.direction === "asc" ? "ascending" : "descending");
+
+  return (
+    <section aria-labelledby={`${uid}-title`} className="rounded-xl border border-border bg-card p-4">
+      <h2 id={`${uid}-title`} className="text-base font-semibold">
+        Réponses par invite et par modèle
+      </h2>
+      <p className="mb-3 mt-1 text-sm text-muted-foreground">Cliquez sur une cellule pour lire la réponse du modèle et voir les sources citées.</p>
+
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative min-w-0 flex-1">
+          <label htmlFor={`${uid}-q`} className="sr-only">
+            Rechercher une invite
+          </label>
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input id={`${uid}-q`} type="search" className="pl-8" placeholder="Rechercher une invite" value={view.query} onChange={(e) => setView((v) => ({ ...v, query: e.target.value }))} />
+        </div>
+        <div className="sm:w-72">
+          <label htmlFor={`${uid}-status`} className="sr-only">
+            Filtrer les invites
+          </label>
+          <NativeSelect id={`${uid}-status`} value={view.status} onChange={(e) => setView((v) => ({ ...v, status: e.target.value as MatrixStatusFilter }))}>
+            {MATRIX_STATUS_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          <input type="checkbox" className="size-4 accent-primary" checked={view.hideInactive} onChange={(e) => setView((v) => ({ ...v, hideInactive: e.target.checked }))} />
+          Masquer les invites désactivées
+        </label>
+      </div>
+
+      <div className="overflow-x-auto rounded-md border border-border">
+        <table className="w-full min-w-[34rem] border-collapse text-sm">
+          <caption className="sr-only">Pour chaque invite, résultat obtenu avec chaque modèle d&apos;IA</caption>
+          <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" aria-sort={ariaSort("prompt")} className="px-3 py-2 font-medium">
+                <button type="button" onClick={() => toggleSort("prompt")} className="inline-flex items-center gap-1 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                  Invite {sortIcon("prompt")}
+                </button>
+              </th>
+              {models.map((m) => (
+                <th key={m.id} scope="col" className="px-3 py-2 font-medium">
+                  {m.label}
+                </th>
+              ))}
+              <th scope="col" aria-sort={ariaSort("cited")} className="px-3 py-2 text-right font-medium">
+                <button type="button" onClick={() => toggleSort("cited")} className="inline-flex items-center gap-1 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                  Citations {sortIcon("cited")}
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.length === 0 ? (
+              <tr>
+                <td colSpan={models.length + 2} className="px-3 py-6 text-center text-muted-foreground">
+                  {rows.length === 0 ? "Aucune invite pour le moment." : "Aucune invite ne correspond à ces critères."}
+                </td>
+              </tr>
+            ) : (
+              shown.map((row) => (
+                <tr key={row.promptId} className={cn("border-t border-border align-top", !row.active && "text-muted-foreground")}>
+                  <th scope="row" className="max-w-64 px-3 py-2 text-left font-normal">
+                    <span className="line-clamp-2 break-words">{row.promptText}</span>
+                    {!row.active && <span className="mt-0.5 block text-xs">Désactivée</span>}
+                  </th>
+                  {models.map((m) => {
+                    const cell = row.cells.find((c) => c.model === m.id);
+                    if (!cell)
+                      return (
+                        <td key={m.id} className="px-3 py-2 text-muted-foreground">
+                          —
+                        </td>
+                      );
+                    const style = CELL_STYLE[cell.state];
+                    const label = modelLabelOf(models, m.id);
+                    const content = (
+                      <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", style.className)}>
+                        {style.icon}
+                        {cellShortText(cell)}
+                      </span>
+                    );
+                    return (
+                      <td key={m.id} className="px-3 py-2">
+                        {cell.resultId ? (
+                          <button
+                            type="button"
+                            aria-label={`${row.promptText} — ${label} : ${cellDescription(cell)}. Voir le détail de la réponse`}
+                            aria-pressed={selectedResultId === cell.resultId}
+                            onClick={() => onOpen(cell.resultId as string)}
+                            className={cn(
+                              "min-h-8 rounded-md px-1.5 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                              selectedResultId === cell.resultId && "bg-muted",
+                            )}
+                          >
+                            {content}
+                          </button>
+                        ) : (
+                          <span className="px-1.5" aria-label={`${label} : ${cellDescription(cell)}`}>
+                            {content}
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {citedCount(row)}/{models.length}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

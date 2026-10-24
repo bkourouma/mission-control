@@ -1,7 +1,11 @@
-import { UnderConstruction } from "@/components/seo/shell/under-construction";
+"use client";
 
-/** Coquille posée par le lot 0 : le lot propriétaire de ce dossier la remplace par l'écran réel. */
+import { useMemo } from "react";
+import { createVisibilityApi } from "./api-source";
+import { VisibilityScreen } from "./visibility-screen";
+
+/** Écran « Visibilité IA » d'un site, branché sur l'API réelle `/api/seo/{siteId}/visibilite-ia`. */
 export function AiVisibilityScreen({ siteId }: { siteId: string }) {
-  void siteId;
-  return <UnderConstruction description="Le score de visibilité dans les IA, les invites suivies et les réponses arriveront ici." />;
+  const api = useMemo(() => createVisibilityApi(siteId), [siteId]);
+  return <VisibilityScreen siteId={siteId} api={api} />;
 }

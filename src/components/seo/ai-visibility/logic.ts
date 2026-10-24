@@ -1,0 +1,295 @@
+/**
+ * Logique pure de l'écran « Visibilité IA » : libellés, mises en forme, progression, tri et filtre du tableau,
+ * règles des boutons, validation de la saisie d'une invite. Aucun accès réseau ni DOM.
+ */
+import type { TrendSeries } from "@/lib/seo/types";
+import { promptKey, promptTextSchema } from "@/lib/seo/ai-visibility/prompts";
+import { modelLabel } from "@/lib/seo/ai-visibility/models";
+import type {
+  ImportPromptsResult,
+  VisibilityHistoryPoint,
+  VisibilityMatrixRow,
+  VisibilityModelDto,
+  VisibilityOverviewDto,
+  VisibilityPromptDto,
+  VisibilityRunDto,
+  VisibilityRunState,
+} from "@/lib/seo/ai-visibility/api-types";
+import { MAX_PROMPTS_PER_SITE, type MentionKind } from "@/lib/seo/ai-visibility/types";
+import { formatDollars } from "../writing/ai-settings-logic";
+
+export { formatDollars };
+
+const NBSP = " ";
+
+/** Interrogation d'un relevé en cours : toutes les 4 secondes, 75 fois au plus (5 minutes). */
+export const POLL_INTERVAL_MS = 4000;
+export const POLL_MAX_TRIES = 75;
+
+/* ------------------------------ Libellés ------------------------------ */
+
+const RUN_STATE_LABELS: Record<VisibilityRunState, string> = {
+  RUNNING: "En cours",
+  DONE: "Terminé",
+  STOPPED: "Interrompu",
+  FAILED: "En échec",
+};
+
+export function runStateLabel(state: VisibilityRunState): string {
+  return RUN_STATE_LABELS[state] ?? "Inconnu";
+}
+
+const MENTION_LABELS: Record<MentionKind, string> = {
+  source: "Cité dans les sources",
+  text: "Cité dans le texte",
+  both: "Cité dans les sources et dans le texte",
+  none: "Non cité",
+};
+
+export function mentionLabel(kind: MentionKind): string {
+  return MENTION_LABELS[kind] ?? MENTION_LABELS.none;
+}
+
+export type MatrixCellView = VisibilityMatrixRow["cells"][number];
+export type CellState = MatrixCellView["state"];
+
+const CELL_LABELS: Record<CellState, string> = {
+  cited: "Cité",
+  not_cited: "Non cité",
+  failed: "Échec",
+  pending: "En attente",
+};
+
+export function cellStateLabel(state: CellState): string {
+  return CELL_LABELS[state] ?? CELL_LABELS.pending;
+}
+
+/** Rang de la source en toutes lettres : « source n° 2 ». */
+export function sourceRankLabel(rank: number | null): string | null {
+  return rank !== null && Number.isFinite(rank) && rank >= 1 ? `source n°${NBSP}${Math.trunc(rank)}` : null;
+}
+
+/** Texte complet d'une cellule (lecteurs d'écran et infobulle) : « Cité dans les sources (source n° 2) ». */
+export function cellDescription(cell: MatrixCellView): string {
+  if (cell.state === "cited") {
+    const rank = sourceRankLabel(cell.sourceRank);
+    return `${mentionLabel(cell.kind)}${rank ? ` (${rank})` : ""}`;
+  }
+  return cellStateLabel(cell.state);
+}
+
+/** Texte court visible dans une cellule : « Cité · source 2 », « Cité · texte », « Non cité »… */
+export function cellShortText(cell: MatrixCellView): string {
+  if (cell.state !== "cited") return cellStateLabel(cell.state);
+  const where = cell.kind === "both" ? "sources + texte" : cell.kind === "text" ? "texte" : cell.sourceRank ? `source ${cell.sourceRank}` : "source";
+  return `Cité · ${where}`;
+}
+
+/* --------------------------- Nombres et montants --------------------------- */
+
+/** 42 → « 42 % » (espace insécable) ; null → « — ». */
+export function formatScorePercent(percent: number | null | undefined): string {
+  return typeof percent === "number" && Number.isFinite(percent) ? `${Math.round(percent)}${NBSP}%` : "—";
+}
+
+/** Part de voix avec une décimale : 33,3 → « 33,3 % ». */
+export function formatSharePercent(percent: number | null | undefined): string {
+  if (typeof percent !== "number" || !Number.isFinite(percent)) return "—";
+  return `${(Math.round(percent * 10) / 10).toFixed(1).replace(".", ",")}${NBSP}%`;
+}
+
+export function formatUsd(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? formatDollars(value) : "—";
+}
+
+export function answersLabel(total: number): string {
+  const n = Number.isFinite(total) ? Math.max(0, Math.trunc(total)) : 0;
+  return `${n} réponse${n > 1 ? "s" : ""}`;
+}
+
+/** Phrase du score global : « 53 % des réponses citent votre site ». */
+export function overallSentence(percent: number | null): string {
+  return percent === null ? "Aucune réponse exploitable pour le moment" : `${formatScorePercent(percent)} des réponses citent votre site`;
+}
+
+/* ------------------------------ Progression ------------------------------ */
+
+export interface RunProgress {
+  /** Réponses obtenues (réussies). */
+  done: number;
+  failed: number;
+  total: number;
+  /** 0-100. */
+  percent: number;
+  label: string;
+}
+
+/** « 7 réponses sur 12 » (+ « dont 1 en échec »). */
+export function runProgress(run: Pick<VisibilityRunDto, "succeeded" | "failed" | "total">): RunProgress {
+  const total = Math.max(0, Math.trunc(run.total) || 0);
+  const done = Math.min(total, Math.max(0, Math.trunc(run.succeeded) || 0));
+  const failed = Math.max(0, Math.trunc(run.failed) || 0);
+  const percent = total === 0 ? 0 : Math.min(100, Math.round(((done + failed) / total) * 100));
+  const base = `${done} réponse${done > 1 ? "s" : ""} sur ${total}`;
+  return { done, failed, total, percent, label: failed > 0 ? `${base}, dont ${failed} en échec` : base };
+}
+
+/** Date lisible d'un relevé : « 12 oct. 2026 ». */
+export function formatRunDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }).format(d);
+}
+
+/** Historique → série du graphique (points sans pourcentage ignorés, dates en AAAA-MM-JJ). */
+export function historyToSeries(history: VisibilityHistoryPoint[], label = "Réponses citant votre site"): TrendSeries {
+  const points = history
+    .filter((h) => typeof h.percent === "number" && Number.isFinite(h.percent) && /^\d{4}-\d{2}-\d{2}/.test(h.date))
+    .map((h) => ({ date: h.date.slice(0, 10), value: h.percent as number }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  return { id: "visibility", label, points };
+}
+
+/* --------------------------- Tableau des réponses --------------------------- */
+
+export type MatrixStatusFilter = "all" | "cited" | "not_cited" | "failed" | "pending";
+export type MatrixSortKey = "prompt" | "cited";
+export interface MatrixView {
+  query: string;
+  status: MatrixStatusFilter;
+  sort: MatrixSortKey;
+  direction: "asc" | "desc";
+  /** Masque les invites désactivées. */
+  hideInactive: boolean;
+}
+
+export const DEFAULT_MATRIX_VIEW: MatrixView = { query: "", status: "all", sort: "prompt", direction: "asc", hideInactive: false };
+
+export const MATRIX_STATUS_OPTIONS: { value: MatrixStatusFilter; label: string }[] = [
+  { value: "all", label: "Toutes les invites" },
+  { value: "cited", label: "Avec au moins une citation" },
+  { value: "not_cited", label: "Avec au moins une réponse sans citation" },
+  { value: "failed", label: "Avec un échec" },
+  { value: "pending", label: "En attente de relevé" },
+];
+
+const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+export function citedCount(row: VisibilityMatrixRow): number {
+  return row.cells.filter((c) => c.state === "cited").length;
+}
+
+export function filterMatrixRows(rows: VisibilityMatrixRow[], view: Pick<MatrixView, "query" | "status" | "hideInactive">): VisibilityMatrixRow[] {
+  const q = fold(view.query.trim());
+  return rows.filter((row) => {
+    if (view.hideInactive && !row.active) return false;
+    if (q && !fold(row.promptText).includes(q)) return false;
+    return view.status === "all" || row.cells.some((c) => c.state === view.status);
+  });
+}
+
+export function sortMatrixRows(rows: VisibilityMatrixRow[], sort: MatrixSortKey, direction: "asc" | "desc"): VisibilityMatrixRow[] {
+  const sign = direction === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const byText = a.promptText.localeCompare(b.promptText, "fr", { sensitivity: "base" });
+    if (sort === "cited") {
+      const diff = citedCount(a) - citedCount(b);
+      return diff !== 0 ? sign * diff : byText;
+    }
+    return sign * byText;
+  });
+}
+
+export function applyMatrixView(rows: VisibilityMatrixRow[], view: MatrixView): VisibilityMatrixRow[] {
+  return sortMatrixRows(filterMatrixRows(rows, view), view.sort, view.direction);
+}
+
+/* ------------------------------ Règles des boutons ------------------------------ */
+
+export interface Gate {
+  allowed: boolean;
+  /** Raison affichée quand c'est refusé. */
+  reason: string | null;
+}
+
+const OK: Gate = { allowed: true, reason: null };
+const no = (reason: string): Gate => ({ allowed: false, reason });
+
+export function activePromptCount(prompts: Pick<VisibilityPromptDto, "active">[]): number {
+  return prompts.filter((p) => p.active).length;
+}
+
+/** Peut-on demander le devis d'un relevé ? Site actif, IA configurée, au moins une invite active, pas de relevé en cours. */
+export function canStartRun(overview: Pick<VisibilityOverviewDto, "site" | "ai" | "activeRun"> & { prompts: Pick<VisibilityPromptDto, "active">[] }): Gate {
+  if (overview.site.archived) return no("Ce site est archivé : aucun relevé ne peut être lancé.");
+  if (!overview.ai.configured) return no(overview.ai.message || "L'IA n'est pas configurée : ajoutez la clé OpenRouter pour lancer un relevé.");
+  if (activePromptCount(overview.prompts) < 1) return no("Ajoutez au moins une invite active avant de lancer un relevé.");
+  if (overview.activeRun?.state === "RUNNING") return no("Un relevé est déjà en cours.");
+  return OK;
+}
+
+/** Reprise d'un relevé interrompu : seulement s'il est reprenable, que le site est actif et l'IA configurée. */
+export function canResumeRun(overview: Pick<VisibilityOverviewDto, "site" | "ai" | "activeRun">): Gate {
+  const run = overview.activeRun;
+  if (!run || run.state === "RUNNING" || !run.resumable) return no("Aucun relevé à reprendre.");
+  if (overview.site.archived) return no("Ce site est archivé : le relevé ne peut pas être repris.");
+  if (!overview.ai.configured) return no(overview.ai.message || "L'IA n'est pas configurée : ajoutez la clé OpenRouter pour reprendre le relevé.");
+  return OK;
+}
+
+export function canAddPrompt(count: number, max: number = MAX_PROMPTS_PER_SITE): Gate {
+  return count >= max ? no(`Limite atteinte : ${max} invites au plus par site. Supprimez-en une pour en ajouter.`) : OK;
+}
+
+export function promptCounterLabel(count: number, max: number = MAX_PROMPTS_PER_SITE): string {
+  return `${count}/${max}`;
+}
+
+/* ------------------------------ Saisie d'une invite ------------------------------ */
+
+export type PromptInputResult = { ok: true; text: string } | { ok: false; message: string };
+
+/**
+ * Valide la saisie d'une invite (mêmes règles que le serveur) et refuse un doublon (accents, casse et ponctuation ignorés).
+ * `ignoreId` : invite en cours de modification, exclue de la recherche de doublons.
+ */
+export function validatePromptInput(raw: string, existing: Pick<VisibilityPromptDto, "id" | "text">[] = [], ignoreId?: string): PromptInputResult {
+  const parsed = promptTextSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Texte d'invite invalide." };
+  const key = promptKey(parsed.data);
+  if (existing.some((p) => p.id !== ignoreId && promptKey(p.text) === key)) {
+    return { ok: false, message: "Cette invite existe déjà." };
+  }
+  return { ok: true, text: parsed.data };
+}
+
+/* ------------------------------ Adresses de sources ------------------------------ */
+
+/** Adresse sûre pour un lien : http(s) uniquement, sans identifiants intégrés ; sinon null. */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const u = new URL(raw.trim());
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------------ Divers ------------------------------ */
+
+/** Libellé d'un modèle : celui de l'aperçu, à défaut le libellé calculé. */
+export function modelLabelOf(models: Pick<VisibilityModelDto, "id" | "label">[], id: string): string {
+  return models.find((m) => m.id === id)?.label ?? modelLabel(id);
+}
+
+/** Résumé d'un import de mots-clés : « 3 invites ajoutées, 1 doublon ignoré. » */
+export function importSummary(result: Pick<ImportPromptsResult, "added" | "skippedDuplicates" | "skippedNoRoom">): string {
+  const parts: string[] = [];
+  const { added, skippedDuplicates: dup, skippedNoRoom: room } = result;
+  parts.push(added === 0 ? "Aucune invite ajoutée" : `${added} invite${added > 1 ? "s" : ""} ajoutée${added > 1 ? "s" : ""}`);
+  if (dup > 0) parts.push(`${dup} doublon${dup > 1 ? "s" : ""} ignoré${dup > 1 ? "s" : ""}`);
+  if (room > 0) parts.push(`${room} ignorée${room > 1 ? "s" : ""} faute de place`);
+  return `${parts.join(", ")}.`;
+}

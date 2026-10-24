@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
  * que l'utilisateur a vu). Ne modifie rien : le texte du document et les relevés restent intacts, l'utilisateur applique les
  * propositions lui-même. Ordre des contrôles : 404 (site, texte, relevé), 409 (site archivé, `run_stale`), 400 (indices invalides,
  * plus de 10, `maxCostUsd`), 503 (IA non configurée), 402 (plafond IA), 409 `cost_changed` (avec `quote` à jour).
- * Le corps n'est lu qu'à l'intérieur du service, après les 404 et 409 sur le site. Réponse : `{ proposals, costUsd }` (sans enveloppe).
+ * Le corps n'est lu qu'à l'intérieur du service, après les 404 site et document, et avant le 404 relevé et le 409 site archivé. Réponse : `{ proposals, costUsd }` (sans enveloppe).
  */
 export const POST = rewriteHandler(async (req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/originalite/reecriture">) => {
   const { siteId, docId } = await ctx.params;

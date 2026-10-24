@@ -56,7 +56,7 @@ export interface TemplateChoice {
   scheduleText: string;
 }
 
-/** Les 5 modèles prêts puis le rapport personnalisé, dans l'ordre d'affichage. */
+/** Les 6 modèles prêts puis le rapport personnalisé, dans l'ordre d'affichage. */
 export const TEMPLATE_CHOICES: readonly TemplateChoice[] = [
   ...READY_TEMPLATE_IDS.map((id) => ({
     id,

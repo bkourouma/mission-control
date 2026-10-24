@@ -1,7 +1,7 @@
 /**
  * Contrat des rapports SEO (F10). TypeScript pur : aucun import de Prisma ni de Node, utilisable côté serveur ET navigateur.
  * Il fixe les blocs d'un rapport (union discriminée), les sources de données avec leurs mesures et dimensions autorisées, les
- * périodes, les 5 modèles prêts, la planification (échéances à 07:00, heure du serveur), les schémas des routes et celui du
+ * périodes, les 6 modèles prêts, la planification (échéances à 07:00, heure du serveur), les schémas des routes et celui du
  * logo et des couleurs de la structure.
  *
  * Les dates « jour » sont des textes AAAA-MM-JJ, les instants des textes ISO 8601. Les calculs d'échéance utilisent l'heure

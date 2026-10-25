@@ -16,7 +16,7 @@ const paraphraseSchema = z.object({
   wordCount: count,
   sourceId: z.string(),
   excerpt: z.string(),
-  confidence: z.number().finite(),
+  confidence: z.number().int().min(0).max(100),
 });
 
 const analysisSchema = z.object({
@@ -28,16 +28,18 @@ const analysisSchema = z.object({
 
 /** Relevé complet (noyau + reformulations éventuelles), ou null si le noyau est illisible. */
 export function parseReportWithExtras(json: string): OriginalityReport | null {
-  const core = parseStoredReport(json);
-  if (!core) return null;
   let raw: unknown;
   try {
     raw = JSON.parse(json);
   } catch {
-    return core;
+    return null;
   }
-  if (typeof raw !== "object" || raw === null) return core;
-  const extra = raw as { paraphrases?: unknown; paraphraseAnalysis?: unknown };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  // Les deux champs de reformulation sont retirés avant le schéma strict du noyau, puis relus à part (tolérants).
+  const { paraphrases, paraphraseAnalysis, ...coreRaw } = raw as Record<string, unknown>;
+  const core = parseStoredReport(JSON.stringify(coreRaw));
+  if (!core) return null;
+  const extra = { paraphrases, paraphraseAnalysis };
 
   const report: OriginalityReport = { ...core };
   if (Array.isArray(extra.paraphrases)) {

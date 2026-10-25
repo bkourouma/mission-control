@@ -279,20 +279,20 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
               applyDisabled={disabled}
               onApply={onApplyRewrite ?? (() => false)}
             >
-            <ReportView
-              run={latest}
-              siteId={siteId}
-              stale={stale}
-              plainText={stale ? null : baselineText}
-              activePassage={stale ? null : activePassage}
-              onSelectPassage={onSelectPassage}
-              onSelectRepeat={onSelectRepeat}
-              activeParaphrase={stale ? null : activeParaphrase}
-              onSelectParaphrase={onSelectParaphrase}
-              history={history}
-              onRerun={ask}
-              rerunDisabled={!askable || busy}
-            />
+              <ReportView
+                run={latest}
+                siteId={siteId}
+                stale={stale}
+                plainText={stale ? null : baselineText}
+                activePassage={stale ? null : activePassage}
+                onSelectPassage={onSelectPassage}
+                onSelectRepeat={onSelectRepeat}
+                activeParaphrase={stale ? null : activeParaphrase}
+                onSelectParaphrase={onSelectParaphrase}
+                history={history}
+                onRerun={ask}
+                rerunDisabled={!askable || busy}
+              />
             </RewriteProvider>
           )}
         </>

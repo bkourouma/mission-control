@@ -190,6 +190,22 @@ describe("parseReportWithExtras", () => {
     expect(r?.paraphrases).toBeUndefined();
     expect(r?.paraphraseAnalysis).toBeUndefined();
   });
+  it("non-régression : paraphraseAnalysis de mauvais type et reformulation invalide n'invalident pas le relevé", () => {
+    const json = JSON.stringify({
+      ...base,
+      paraphrases: [
+        { start: 1, end: 5, wordCount: 2, sourceId: "s1", excerpt: "a", confidence: 90 },
+        { start: 1, end: 5, wordCount: 2, sourceId: "s1", excerpt: "b", confidence: 250 },
+      ],
+      paraphraseAnalysis: "pas un objet",
+    });
+    const r = parseReportWithExtras(json);
+    expect(r).not.toBeNull();
+    expect(r?.score).toBe(72);
+    expect(r?.paraphrases).toHaveLength(1);
+    expect(r?.paraphrases?.[0].excerpt).toBe("a");
+    expect(r?.paraphraseAnalysis).toBeUndefined();
+  });
   it("noyau illisible : null", () => {
     expect(parseReportWithExtras("pas du json")).toBeNull();
     expect(parseReportWithExtras(JSON.stringify({ score: "x" }))).toBeNull();

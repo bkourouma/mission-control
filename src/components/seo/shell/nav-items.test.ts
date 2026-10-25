@@ -10,7 +10,7 @@ describe("navItems", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
       "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit",
-      "mots-cles", "redaction", "backlinks", "visibilite-ia", "alertes", "actions", "rapports", "parametres",
+      "mots-cles", "redaction", "backlinks", "visibilite-ia", "originalite", "alertes", "actions", "rapports", "parametres",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
     expect(items.filter((i) => i.section === "soon")).toEqual([]);
@@ -22,7 +22,7 @@ describe("navItems", () => {
   it("Alertes, Actions, Rapports : entrées de site actives, entre Rédaction et Paramètres", () => {
     const items = navItems("abc");
     const ids = items.map((i) => i.id);
-    expect(ids.indexOf("alertes")).toBe(ids.indexOf("visibilite-ia") + 1);
+    expect(ids.indexOf("alertes")).toBe(ids.indexOf("originalite") + 1);
     expect(ids.indexOf("actions")).toBe(ids.indexOf("alertes") + 1);
     expect(ids.indexOf("rapports")).toBe(ids.indexOf("actions") + 1);
     expect(ids.indexOf("parametres")).toBe(ids.indexOf("rapports") + 1);
@@ -74,6 +74,27 @@ describe("navItems", () => {
     const ids = items.map((i) => i.id);
     expect(ids.indexOf("concurrents")).toBe(ids.indexOf("positions") + 1);
     expect(items.find((i) => i.id === "concurrents")).toMatchObject({ href: "/seo/abc/concurrents", section: "site", disabled: false, label: "Concurrents" });
+  });
+});
+
+describe("Originalité", () => {
+  it("entrée de site active vers /originalite, entre Visibilité IA et Alertes", () => {
+    const items = navItems("abc");
+    const ids = items.map((i) => i.id);
+    expect(ids.indexOf("originalite")).toBe(ids.indexOf("visibilite-ia") + 1);
+    expect(items.find((i) => i.id === "originalite")).toMatchObject({ href: "/seo/abc/originalite", section: "site", disabled: false, label: "Originalité" });
+  });
+  it("encode l'identifiant du site et n'existe pas hors site", () => {
+    expect(navItems("a b").find((i) => i.id === "originalite")?.href).toBe("/seo/a%20b/originalite");
+    expect(navItems(null).some((i) => i.id === "originalite")).toBe(false);
+  });
+  it("active pour la section et ses sous-chemins, sans confusion avec un segment voisin", () => {
+    const items = navItems("abc");
+    for (const path of ["/seo/abc/originalite", "/seo/abc/originalite/", "/seo/abc/originalite/sous-page"]) expect(activeItemId(items, path)).toBe("originalite");
+    expect(activeItemId(items, "/seo/abc/originalite-x")).toBe("vue-ensemble");
+  });
+  it("conserve le chemin au changement de site", () => {
+    expect(switchSitePath("/seo/abc/originalite", "xyz")).toBe("/seo/xyz/originalite");
   });
 });
 

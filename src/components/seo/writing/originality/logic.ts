@@ -7,6 +7,7 @@ import {
   SCORE_THRESHOLDS,
   type CopiedPassage,
   type OriginalityLevel,
+  type ParaphrasedPassage,
   type OriginalityReport,
   type OriginalityRun,
   type OriginalitySource,
@@ -69,6 +70,9 @@ export function quoteSummary(q: OriginalityQuoteView): { lines: string[]; costLa
   if (q.siteDocuments <= 0) lines.push("Aucun autre texte de votre site à comparer");
   else lines.push(`${q.siteDocuments} ${plural(q.siteDocuments, "autre texte de votre site comparé", "autres textes de votre site comparés")}`);
   if (q.serpCached) lines.push("Classement Google déjà en cache : aucun coût");
+  if (typeof q.aiCostUsd === "number" && Number.isFinite(q.aiCostUsd) && q.aiCostUsd > 0) {
+    lines.push(`Recherche de reformulations par IA : jusqu'à ${formatCostUsd(q.aiCostUsd)}`);
+  }
   const free = !Number.isFinite(q.estimatedCostUsd) || q.estimatedCostUsd <= 0;
   const costLabel = free ? "Gratuit (relevé Google en cache)" : formatCostUsd(q.estimatedCostUsd);
   return { lines, costLabel, siteOnly: q.mode === "site_only" || q.pagesToRead === 0 };
@@ -99,27 +103,37 @@ export function sortPassages(p: readonly CopiedPassage[]): CopiedPassage[] {
   return [...p].sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
+export function sortParaphrases(p: readonly ParaphrasedPassage[]): ParaphrasedPassage[] {
+  return [...p].sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
 export interface SourceSummary {
   source: OriginalitySource;
   passageCount: number;
   copiedWords: number;
+  /** Reformulations probables citant cette source (comptées à part : elles n'entrent pas dans les mots repris). */
+  paraphraseCount: number;
 }
 
 export function summarizeSources(report: OriginalityReport): SourceSummary[] {
   const byId = new Map<string, SourceSummary>();
-  for (const source of report.sources) byId.set(source.id, { source, passageCount: 0, copiedWords: 0 });
+  for (const source of report.sources) byId.set(source.id, { source, passageCount: 0, copiedWords: 0, paraphraseCount: 0 });
   for (const passage of report.passages) {
     const entry = byId.get(passage.sourceId);
     if (!entry) continue;
     entry.passageCount += 1;
     entry.copiedWords += passage.wordCount;
   }
+  for (const paraphrase of report.paraphrases ?? []) {
+    const entry = byId.get(paraphrase.sourceId);
+    if (entry) entry.paraphraseCount += 1;
+  }
   return [...byId.values()].sort(
     (a, b) => b.copiedWords - a.copiedWords || (a.source.id < b.source.id ? -1 : a.source.id > b.source.id ? 1 : 0),
   );
 }
 
-export function sourceOfPassage(report: OriginalityReport, passage: CopiedPassage): OriginalitySource | null {
+export function sourceOfPassage(report: OriginalityReport, passage: { sourceId: string }): OriginalitySource | null {
   return report.sources.find((s) => s.id === passage.sourceId) ?? null;
 }
 

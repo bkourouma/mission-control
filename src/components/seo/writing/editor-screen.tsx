@@ -48,6 +48,7 @@ import { GenerationPanel } from "./generation-panel";
 import { computeLiveAnalysis } from "./live-scores";
 import type { OriginalityHighlightSource } from "./originality/highlight-logic";
 import { OriginalityPanel } from "./originality/originality-panel";
+import { applyRewriteChange, type RewriteApplyChange } from "./originality/rewrite";
 import { ScoresPanel } from "./scores-panel";
 import { SelectionCommandBar } from "./selection-command-bar";
 import { TitlesPanel } from "./titles-panel";
@@ -263,6 +264,20 @@ function EditorWorkspace({
     }, AUTOSAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [dirty, saving, generating, title, content, status, brief, persist]);
+
+  // Réécriture anti-reprise acceptée : une version est créée dès que le contenu modifié est dans l'état de l'écran.
+  const pendingRewriteVersion = useRef(false);
+  function onApplyRewrite(change: RewriteApplyChange): boolean {
+    const editor = editorRef.current;
+    if (!editor || !applyRewriteChange(editor, change)) return false;
+    pendingRewriteVersion.current = true;
+    return true;
+  }
+  useEffect(() => {
+    if (!pendingRewriteVersion.current || generating) return;
+    pendingRewriteVersion.current = false;
+    void persist({ content }, { kind: "AI_COMMAND", label: "Réécriture anti-reprise" });
+  }, [content, generating, persist]);
 
   const warnBeforeUnload = shouldWarnBeforeUnload({ dirty, saving });
   useEffect(() => {
@@ -521,6 +536,7 @@ function EditorWorkspace({
               active={tab === "originality"}
               onHighlightsChange={setOriginalityHighlights}
               onRunComplete={() => setOriginalityRuns((n) => n + 1)}
+              onApplyRewrite={onApplyRewrite}
               onSelectRange={(range) => editorRef.current?.selectOriginalityRange(range) ?? false}
             />
           </div>

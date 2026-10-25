@@ -20,7 +20,7 @@ export function SourcesList({ report, siteId }: { report: OriginalityReport; sit
         Sources avec correspondances ({summaries.length} sur {report.sourcesCompared} comparées)
       </h3>
       <ul className="space-y-2">
-        {summaries.map(({ source, passageCount, copiedWords }) => {
+        {summaries.map(({ source, passageCount, copiedWords, paraphraseCount }) => {
           const label = sourceLabel(source);
           const external = source.kind === "COMPETITOR" ? safeExternalUrl(source.url) : null;
           const internal = source.kind === "SITE_DOCUMENT" && source.documentId ? siteDocumentHref(siteId, source.documentId) : null;
@@ -40,8 +40,13 @@ export function SourcesList({ report, siteId }: { report: OriginalityReport; sit
                   <span className="break-words">{label}</span>
                 )}
               </p>
-              <p className="text-xs text-muted-foreground">
-                {plural(passageCount, "passage", "passages")} · {plural(copiedWords, "mot repris", "mots repris")}
+              <p className="break-words text-xs text-muted-foreground">
+                {[
+                  ...(passageCount > 0 || paraphraseCount === 0
+                    ? [plural(passageCount, "passage", "passages"), plural(copiedWords, "mot repris", "mots repris")]
+                    : []),
+                  ...(paraphraseCount > 0 ? [plural(paraphraseCount, "reformulation probable", "reformulations probables")] : []),
+                ].join(" · ")}
               </p>
             </li>
           );

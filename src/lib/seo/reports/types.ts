@@ -1,7 +1,7 @@
 /**
  * Contrat des rapports SEO (F10). TypeScript pur : aucun import de Prisma ni de Node, utilisable côté serveur ET navigateur.
  * Il fixe les blocs d'un rapport (union discriminée), les sources de données avec leurs mesures et dimensions autorisées, les
- * périodes, les 5 modèles prêts, la planification (échéances à 07:00, heure du serveur), les schémas des routes et celui du
+ * périodes, les 6 modèles prêts, la planification (échéances à 07:00, heure du serveur), les schémas des routes et celui du
  * logo et des couleurs de la structure.
  *
  * Les dates « jour » sont des textes AAAA-MM-JJ, les instants des textes ISO 8601. Les calculs d'échéance utilisent l'heure
@@ -14,8 +14,8 @@ import { daysBetween, isIsoDate, shiftDays } from "@/lib/seo/period";
 // Sources, mesures, dimensions
 // ─────────────────────────────────────────────────────────────
 
-/** Les 8 sources d'un bloc de données. */
-export const REPORT_SOURCES = ["gsc", "ga4", "ranks", "audit", "speed", "competitors", "alerts", "tasks"] as const;
+/** Les 11 sources d'un bloc de données. */
+export const REPORT_SOURCES = ["gsc", "ga4", "ranks", "audit", "speed", "competitors", "alerts", "tasks", "originality", "ai_visibility", "backlinks"] as const;
 export type ReportSource = (typeof REPORT_SOURCES)[number];
 export const REPORT_SOURCE_LABELS: Record<ReportSource, string> = {
   gsc: "Search Console",
@@ -26,6 +26,9 @@ export const REPORT_SOURCE_LABELS: Record<ReportSource, string> = {
   competitors: "Concurrents",
   alerts: "Alertes",
   tasks: "Plan d'actions",
+  originality: "Originalité",
+  ai_visibility: "Visibilité dans les IA",
+  backlinks: "Liens entrants",
 };
 
 /** Unité d'une mesure : sert au formatage (1 234 ; 4,2 % ; position 7,3 ; 82/100 ; 1,8 s ; 0,05). */
@@ -96,6 +99,29 @@ export const SOURCE_MEASURES: Record<ReportSource, readonly MeasureDef[]> = {
     { id: "done", label: "Tâches faites", unit: "count" },
     { id: "overdue", label: "Tâches en retard", unit: "count", lowerIsBetter: true },
   ],
+  // Originalité : état COURANT (dernier relevé de chaque texte, dernière analyse terminée des pages), non filtré par la période.
+  originality: [
+    { id: "avg_score", label: "Note moyenne des textes", unit: "score" },
+    { id: "texts_analyzed", label: "Textes analysés", unit: "count" },
+    { id: "texts_below_60", label: "Textes sous 60", unit: "count", lowerIsBetter: true },
+    { id: "passages_copied", label: "Passages repris", unit: "count", lowerIsBetter: true },
+    { id: "pages_analyzed", label: "Pages publiées analysées", unit: "count" },
+    { id: "pages_with_duplicates", label: "Pages avec doublons", unit: "count", lowerIsBetter: true },
+    { id: "page_avg_score", label: "Note moyenne des pages", unit: "score" },
+    { id: "page_duplicates", label: "Doublons détectés", unit: "count", lowerIsBetter: true },
+  ],
+  // Visibilité dans les IA : dernier relevé terminé. « citation_rate » est une FRACTION (0,25 = 25 %), comme toute mesure « percent ».
+  ai_visibility: [
+    { id: "citation_rate", label: "Taux de citation", unit: "percent" },
+    { id: "answers", label: "Réponses analysées", unit: "count" },
+    { id: "mentions", label: "Réponses nommant la marque", unit: "count" },
+  ],
+  backlinks: [
+    { id: "total_backlinks", label: "Liens entrants", unit: "count" },
+    { id: "referring_domains", label: "Domaines référents", unit: "count" },
+    { id: "dofollow", label: "Liens dofollow", unit: "count" },
+    { id: "nofollow", label: "Liens nofollow", unit: "count" },
+  ],
 };
 
 /** Dimensions autorisées par source (« date » = l'axe des courbes). */
@@ -145,6 +171,19 @@ export const SOURCE_DIMENSIONS: Record<ReportSource, readonly DimensionDef[]> = 
     { id: "type", label: "Type" },
     { id: "priority", label: "Priorité" },
     { id: "assignee", label: "Responsable" },
+  ],
+  originality: [
+    { id: "document", label: "Texte" },
+    { id: "page", label: "Page publiée" },
+    { id: "level", label: "Niveau" },
+  ],
+  ai_visibility: [
+    { id: "model", label: "Modèle d'IA" },
+    { id: "prompt", label: "Question" },
+  ],
+  backlinks: [
+    { id: "domain", label: "Domaine référent" },
+    { id: "date", label: "Relevé" },
   ],
 };
 
@@ -470,10 +509,10 @@ export function dataBlockTitle(block: DataBlock): string {
 // Modèles prêts
 // ─────────────────────────────────────────────────────────────
 
-export const REPORT_TEMPLATE_IDS = ["monthly", "gsc", "ga4", "audit", "competition", "custom"] as const;
+export const REPORT_TEMPLATE_IDS = ["monthly", "gsc", "ga4", "audit", "competition", "content", "custom"] as const;
 export type ReportTemplateId = (typeof REPORT_TEMPLATE_IDS)[number];
-/** Les 5 modèles prêts (« custom » = rapport vide, construit à la main). */
-export const READY_TEMPLATE_IDS = ["monthly", "gsc", "ga4", "audit", "competition"] as const;
+/** Les 6 modèles prêts (« custom » = rapport vide, construit à la main). */
+export const READY_TEMPLATE_IDS = ["monthly", "gsc", "ga4", "audit", "competition", "content"] as const;
 export type ReadyTemplateId = (typeof READY_TEMPLATE_IDS)[number];
 
 export interface ReportTemplateDef {
@@ -489,21 +528,31 @@ export interface ReportTemplateDef {
 const h = (id: string, text: string, level: 1 | 2 | 3 = 2): ReportBlock => ({ type: "heading", id, text, level });
 const metric = (id: string, source: ReportSource, measure: string): ReportBlock => ({ type: "metric", id, source, measure, period: "report", compare: true });
 const line = (id: string, source: ReportSource, measures: string[], period: BlockPeriod = "report"): ReportBlock => ({ type: "line", id, source, measures, period, compare: false });
-const table = (id: string, source: ReportSource, dimension: string, measures: string[], limit = 10, sortBy: string | undefined = measures[0]): ReportBlock => ({
+const table = (
+  id: string,
+  source: ReportSource,
+  dimension: string,
+  measures: string[],
+  limit = 10,
+  sortBy: string | undefined = measures[0],
+  sortDir: "asc" | "desc" = "desc",
+  title?: string,
+): ReportBlock => ({
   type: "table",
   id,
+  ...(title ? { title } : {}),
   source,
   dimension,
   measures,
   sortBy,
-  sortDir: "desc",
+  sortDir,
   limit,
   period: "report",
 });
 const bar = (id: string, source: ReportSource, measure: string, dimension: string, limit = 8): ReportBlock => ({ type: "bar", id, source, measure, dimension, limit, period: "report" });
 const donut = (id: string, source: ReportSource, measure: string, dimension: string, limit = 6): ReportBlock => ({ type: "donut", id, source, measure, dimension, limit, period: "report" });
 
-/** Les 5 modèles prêts. Les blocs sont des données pures : un rapport créé depuis un modèle en reçoit une copie à modifier. */
+/** Les 6 modèles prêts. Les blocs sont des données pures : un rapport créé depuis un modèle en reçoit une copie à modifier. */
 export const REPORT_TEMPLATES: Record<ReadyTemplateId, ReportTemplateDef> = {
   monthly: {
     id: "monthly",
@@ -615,6 +664,26 @@ export const REPORT_TEMPLATES: Record<ReadyTemplateId, ReportTemplateDef> = {
       bar("t-barres-devances", "competitors", "keywords_ahead", "domain"),
     ],
   },
+  content: {
+    id: "content",
+    name: "Contenu et originalité",
+    description: "Note d'originalité des textes de la rédaction et des pages publiées : textes les moins originaux et pages en doublon.",
+    schedule: "monthly",
+    periodPreset: "last_month",
+    blocks: [
+      h("t-titre", "Contenu et originalité", 1),
+      h("t-textes", "Textes de la rédaction"),
+      metric("t-note-textes", "originality", "avg_score"),
+      metric("t-textes-analyses", "originality", "texts_analyzed"),
+      metric("t-textes-sous-60", "originality", "texts_below_60"),
+      donut("t-niveaux", "originality", "texts_analyzed", "level", 3),
+      table("t-table-textes", "originality", "document", ["avg_score", "passages_copied"], 10, "avg_score", "asc", "Textes les moins originaux"),
+      h("t-pages", "Pages publiées"),
+      metric("t-pages-analysees", "originality", "pages_analyzed"),
+      metric("t-pages-doublons", "originality", "pages_with_duplicates"),
+      table("t-table-pages", "originality", "page", ["page_duplicates", "page_avg_score"], 10, "page_duplicates", "desc", "Pages avec doublons"),
+    ],
+  },
 };
 
 /** Copie profonde des blocs d'un modèle (« custom » : liste vide). Les identifiants restent ceux du modèle. */
@@ -629,6 +698,7 @@ export const REPORT_TEMPLATE_LABELS: Record<ReportTemplateId, string> = {
   ga4: REPORT_TEMPLATES.ga4.name,
   audit: REPORT_TEMPLATES.audit.name,
   competition: REPORT_TEMPLATES.competition.name,
+  content: REPORT_TEMPLATES.content.name,
   custom: "Rapport personnalisé",
 };
 

@@ -16,10 +16,12 @@ import {
 } from "./ai-settings-logic";
 
 describe("AI_USAGES", () => {
-  it("place report juste avant other et lui donne un libellé propre", () => {
+  it("place report, rewrite et paraphrase juste avant other et leur donne un libellé propre", () => {
     const i = AI_USAGES.indexOf("report");
     expect(i).toBeGreaterThan(-1);
-    expect(AI_USAGES[i + 1]).toBe("other");
+    expect(AI_USAGES.slice(i)).toEqual(["report", "rewrite", "paraphrase", "other"]);
+    expect(usageLabel("rewrite")).toBe("Réécriture anti-reprise");
+    expect(usageLabel("paraphrase")).toBe("Reformulations (paraphrase)");
     for (const u of AI_USAGES) expect(usageLabel(u) === "Autre").toBe(u === "other");
   });
 });

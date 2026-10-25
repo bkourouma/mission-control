@@ -13,7 +13,7 @@ export const GET = originalityHandler(async (_req: NextRequest, ctx: RouteContex
 });
 
 /**
- * Lance l'analyse (corps `{ maxCostUsd }` : le coût du devis que l'utilisateur a vu). Ordre des contrôles : 404 (site, texte),
+ * Lance l'analyse (corps `{ maxCostUsd, withParaphrase? }` : `maxCostUsd` est le coût TOTAL du devis que l'utilisateur a vu, part IA des reformulations comprise ; `withParaphrase` cherche aussi les reformulations par IA, sans jamais bloquer ni perdre l'analyse exacte). Ordre des contrôles : 404 (site, texte),
  * 409 (site archivé, analyse déjà en cours), 400 (corps, texte vide), 503 (rien à comparer), 402 (plafond), 409 `cost_changed`
  * (avec le devis à jour). Réponse : `{ run: OriginalityRun }`.
  */

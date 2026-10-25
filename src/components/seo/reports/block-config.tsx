@@ -20,7 +20,7 @@ import {
   type ReportBlock,
   type TextBlock,
 } from "@/lib/seo/reports/types";
-import { LIMIT_RANGE, changeSource, clampInt, imageFileProblem, selectableDimensions, selectableMeasures, sourceSupports, splitDataUrl, toggleMeasure, uploadImageProblem } from "./editor-logic";
+import { LIMIT_RANGE, changeSource, clampInt, imageFileProblem, selectableDimensions, selectableMeasures, sourceSupports, sourceUnsupportedReason, splitDataUrl, toggleMeasure, uploadImageProblem } from "./editor-logic";
 
 const TEXT_MAX = 5000;
 
@@ -54,7 +54,7 @@ function DataConfig({ block, onChange }: { block: DataBlock; onChange: (b: Repor
           {REPORT_SOURCES.map((s) => (
             <option key={s} value={s} disabled={!sourceSupports(block.type, s)}>
               {REPORT_SOURCE_LABELS[s]}
-              {sourceSupports(block.type, s) ? "" : " (indisponible pour un anneau)"}
+              {sourceSupports(block.type, s) ? "" : ` (${sourceUnsupportedReason(block.type, s)})`}
             </option>
           ))}
         </NativeSelect>

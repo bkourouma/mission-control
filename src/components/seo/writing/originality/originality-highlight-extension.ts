@@ -3,7 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { collectTextBlocks } from "../editor-logic";
-import { originalityEditorRanges, type OriginalityHighlightSource } from "./highlight-logic";
+import { originalityEditorRanges, originalityParaphraseRanges, type OriginalityHighlightSource } from "./highlight-logic";
 
 /**
  * Surlignage des passages « repris » de l'onglet Originalité.
@@ -20,14 +20,28 @@ interface OriginalityState extends OriginalityMeta {
   decorations: DecorationSet;
 }
 
+/** Bleu ciel translucide + soulignement ondulé : lisible en thème clair et sombre, distinct de l'ambre des passages repris. */
+export const PARAPHRASE_STYLE =
+  "background-color: rgba(56, 189, 248, 0.22); text-decoration: underline wavy rgba(14, 165, 233, 0.9); text-underline-offset: 3px;";
+
 export const originalityHighlightPluginKey = new PluginKey<OriginalityState>("originalityHighlights");
 
 export function buildOriginalityDecorations(doc: ProseMirrorNode, source: OriginalityHighlightSource | null): DecorationSet {
-  if (!source || source.passages.length === 0) return DecorationSet.empty;
-  const decorations = originalityEditorRanges(source, collectTextBlocks(doc)).map((range) =>
-    Decoration.inline(range.from, range.to, { class: "originality-highlight", "data-originality": "1" }),
-  );
-  return DecorationSet.create(doc, decorations);
+  if (!source || (source.passages.length === 0 && (source.paraphrases ?? []).length === 0)) return DecorationSet.empty;
+  const blocks = collectTextBlocks(doc);
+  const decorations = [
+    ...originalityEditorRanges(source, blocks).map((range) =>
+      Decoration.inline(range.from, range.to, { class: "originality-highlight", "data-originality": "1" }),
+    ),
+    ...originalityParaphraseRanges(source, blocks).map((range) =>
+      Decoration.inline(range.from, range.to, {
+        class: "originality-paraphrase",
+        "data-originality": "paraphrase",
+        style: PARAPHRASE_STYLE,
+      }),
+    ),
+  ];
+  return decorations.length === 0 ? DecorationSet.empty : DecorationSet.create(doc, decorations);
 }
 
 export function createOriginalityHighlightPlugin(): Plugin<OriginalityState> {

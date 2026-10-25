@@ -11,6 +11,6 @@ export type { OriginalityQuoteView } from "@/lib/seo/originality/schemas";
 
 export interface OriginalityApi {
   getOriginality(documentId: string): Promise<OriginalityOverview>;
-  quoteOriginality(documentId: string): Promise<OriginalityQuoteView>;
-  runOriginality(documentId: string, request: { maxCostUsd: number }, signal?: AbortSignal): Promise<OriginalityRun>;
+  quoteOriginality(documentId: string, opts?: { withParaphrase?: boolean }): Promise<OriginalityQuoteView>;
+  runOriginality(documentId: string, request: { maxCostUsd: number; withParaphrase?: boolean }, signal?: AbortSignal): Promise<OriginalityRun>;
 }

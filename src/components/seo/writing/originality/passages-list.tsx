@@ -2,6 +2,7 @@ import { AlertTriangle } from "lucide-react";
 import type { CopiedPassage, OriginalityReport, RepeatedPassage } from "@/lib/seo/originality/types";
 import { cn } from "@/lib/utils";
 import { ellipsize, passageTitle, safeExternalUrl, sortPassages, sourceOfPassage } from "./logic";
+import { PassageRewriteButton, RewriteSection } from "./rewrite";
 
 const buttonClass =
   "block w-full min-w-0 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10";
@@ -36,6 +37,7 @@ export function PassagesList({
       <h3 id="originality-passages-title" className="text-sm font-medium">
         Passages repris ({passages.length})
       </h3>
+      <RewriteSection report={report} />
       <ul className="space-y-2">
         {passages.map((passage, i) => {
           const source = sourceOfPassage(report, passage);
@@ -61,6 +63,9 @@ export function PassagesList({
                 )}
                 <span className="mt-1 block break-words text-xs text-muted-foreground">{title}</span>
               </button>
+              <div className="mt-1">
+                <PassageRewriteButton passage={passage} number={i + 1} />
+              </div>
             </li>
           );
         })}

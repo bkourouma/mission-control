@@ -85,6 +85,19 @@ describe("WritingApi distante : originalité", () => {
     expect(JSON.parse(calls[2]![1]!.body as string)).toEqual({ maxCostUsd: 0.002 });
   });
 
+  it("transmet l'option reformulations au devis et au lancement", async () => {
+    const fetchMock = stubFetch(
+      json({ quote: { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.012, siteDocuments: 3, aiCostUsd: 0.01 } }),
+      json({ run: RUN }),
+    );
+    const api = createRemoteWritingApi("s");
+    expect((await api.quoteOriginality("d1", { withParaphrase: true })).aiCostUsd).toBe(0.01);
+    await api.runOriginality("d1", { maxCostUsd: 0.012, withParaphrase: true });
+    const calls = fetchMock.mock.calls as [string, RequestInit | undefined][];
+    expect(calls[0]![0]).toBe(`${BASE}/devis?paraphrase=1`);
+    expect(JSON.parse(calls[1]![1]!.body as string)).toEqual({ maxCostUsd: 0.012, withParaphrase: true });
+  });
+
   it("conserve le statut et le message des erreurs du serveur (501, 409)", async () => {
     stubFetch(json({ error: "L'analyse d'originalité n'est pas encore disponible." }, 501), json({ error: "Le coût a changé.", code: "cost_changed" }, 409));
     const api = createRemoteWritingApi("s");

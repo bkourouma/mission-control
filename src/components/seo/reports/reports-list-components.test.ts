@@ -42,11 +42,11 @@ describe("ReportsList", () => {
     expect(h).toContain('role="status"');
     expect(h).toContain("Chargement des rapports");
   });
-  it("propose les 5 modèles prêts et le rapport personnalisé", () => {
-    for (const name of ["Rapport SEO mensuel", "Search Console", "Google Analytics 4", "Audit complet", "Concurrence", "Rapport personnalisé"]) {
+  it("propose les 6 modèles prêts et le rapport personnalisé", () => {
+    for (const name of ["Rapport SEO mensuel", "Search Console", "Google Analytics 4", "Audit complet", "Concurrence", "Contenu et originalité", "Rapport personnalisé"]) {
       expect(h).toContain(name);
     }
-    expect(h.match(/aria-pressed/g)).toHaveLength(6);
+    expect(h.match(/aria-pressed/g)).toHaveLength(7);
     expect(h).toContain('aria-pressed="true"');
     expect(h).toContain("Nouveau rapport");
     expect(h).toContain("Créer le rapport");

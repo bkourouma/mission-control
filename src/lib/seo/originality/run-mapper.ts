@@ -6,6 +6,7 @@ import { EXCERPT_MAX, MAX_SOURCES, type OriginalityLevel, type OriginalityReport
 const MAX_PASSAGES = 2000;
 const MAX_REPEATS = 500;
 const MAX_FAILURES = 50;
+const MAX_PARAPHRASES = 200;
 
 const levelSchema = z.enum(["good", "watch", "low"]);
 const count = z.number().int().min(0);
@@ -32,6 +33,21 @@ const reportSchema = z.object({
   ),
   repeats: z.array(z.object({ start: count, end: count, wordCount: count, occurrences: count })),
   failures: z.array(z.object({ url: z.string(), reason: z.string() })),
+  paraphrases: z
+    .array(
+      z.object({
+        start: count,
+        end: count,
+        wordCount: count,
+        sourceId: z.string(),
+        excerpt: z.string(),
+        confidence: z.number().int().min(0).max(100),
+      }),
+    )
+    .optional(),
+  paraphraseAnalysis: z
+    .object({ checked: z.boolean(), pairsJudged: count, costUsd: z.number().min(0), message: z.string().nullable() })
+    .optional(),
 });
 
 /** JSON stocké -> rapport. Tableaux et extraits bornés ; `null` si illisible. */
@@ -44,13 +60,16 @@ export function parseStoredReport(json: string): OriginalityReport | null {
   }
   const parsed = reportSchema.safeParse(raw);
   if (!parsed.success) return null;
-  const r = parsed.data;
+  const { paraphrases, paraphraseAnalysis, ...r } = parsed.data;
   return {
     ...r,
     sources: r.sources.slice(0, MAX_SOURCES),
     passages: r.passages.slice(0, MAX_PASSAGES).map((p) => ({ ...p, excerpt: p.excerpt.slice(0, EXCERPT_MAX) })),
     repeats: r.repeats.slice(0, MAX_REPEATS),
     failures: r.failures.slice(0, MAX_FAILURES),
+    // Un ancien relevé n'a pas ces champs : aucune clé `undefined` n'est ajoutée.
+    ...(paraphrases ? { paraphrases: paraphrases.slice(0, MAX_PARAPHRASES).map((p) => ({ ...p, excerpt: p.excerpt.slice(0, EXCERPT_MAX) })) } : {}),
+    ...(paraphraseAnalysis ? { paraphraseAnalysis } : {}),
   };
 }
 

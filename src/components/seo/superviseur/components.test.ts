@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { RECOMMENDATION_STATUSES, type RecommendationStatus } from "@/lib/seo/superviseur/types";
+import { FiltersBar } from "./filters-bar";
+import { DEFAULT_FILTERS } from "./logic";
 import { statusSelectPatch } from "./filters-bar-logic";
 import { PassHeader } from "./pass-header";
 import { ReadyToMergeSection } from "./ready-to-merge-section";
@@ -74,7 +76,7 @@ describe("StatusCounters", () => {
     const h = html(createElement(StatusCounters, { counts: { ...COUNTS, PROPOSED: 12, APPROVED: 1, PR_OPEN: 2 }, active: "decide", onSelect: noop }));
     expect(h).toContain('aria-label="À décider : 12"');
     expect(h).toContain('aria-label="En cours : 3"');
-    expect(h).toContain('aria-label="Rejeté ou en échec : 0"');
+    expect(h).toContain('aria-label="Rejeté, résolu ou en échec : 0"');
     expect(h.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(h).toContain("Tout afficher");
   });
@@ -113,7 +115,9 @@ const rec = (over: Partial<RecommendationDto> = {}): RecommendationDto => ({
   ciState: "SUCCESS",
   integrationState: null,
   previewUrl: null,
+  integrationBranch: null,
   lastError: null,
+  dismissReason: null,
   seenCount: 1,
   firstSeenAt: "2026-10-27T09:00:00Z",
   lastSeenAt: "2026-10-27T09:00:00Z",
@@ -144,6 +148,14 @@ describe("ReadyToMergeSection", () => {
 describe("statusSelectPatch", () => {
   it("un statut remplace l'étape ; vide ne touche que le statut", () => {
     expect(statusSelectPatch("FAILED")).toEqual({ status: "FAILED", stage: "" });
-    expect(statusSelectPatch("")).toEqual({ status: "" });
+    expect(statusSelectPatch("")).toEqual({ status: "", stage: "decide" });
+  });
+});
+
+describe("liste « Statut »", () => {
+  it("propose tous les statuts, RESOLVED compris", () => {
+    const h = html(createElement(FiltersBar, { filters: DEFAULT_FILTERS, sites: [], onChange: noop, onReset: noop } as never));
+    expect(h).toContain('value="RESOLVED"');
+    expect(h).toContain("Résolue d'elle-même");
   });
 });

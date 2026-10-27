@@ -10,7 +10,7 @@ import {
   reopenRecommendationApi,
 } from "./api";
 import { runApply, runMarkDone } from "./inbox-actions";
-import { DEFAULT_FILTERS, PAGE_SIZE, apiErrorText, conflictPassId, filtersToSearch, isConflict, isNotFound } from "./logic";
+import { DEFAULT_FILTERS, PAGE_SIZE, apiErrorText, conflictPassId, filtersToSearch, isActionRefusal, isConflict, isNotFound } from "./logic";
 import type { InboxFilters, PassStatusDto, RecommendationDetailDto, RecommendationDto, RecommendationListDto, SiteRefDto } from "./types";
 import type { RecommendationStatus } from "@/lib/seo/superviseur/types";
 
@@ -30,7 +30,7 @@ export interface Notice {
   text: string;
 }
 
-export type DialogState = { type: "apply" | "dismiss"; rec: RecommendationDto; busy: boolean; error: string | null } | null;
+export type DialogState = { type: "apply" | "dismiss"; rec: RecommendationDto; busy: boolean; error: string | null; reason: string } | null;
 
 interface ListState {
   loaded: boolean;
@@ -235,13 +235,14 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
     pendingFocusRef.current = { id, at: Date.now() };
   }, []);
 
-  const askApply = useCallback((rec: RecommendationDto) => setDialog({ type: "apply", rec, busy: false, error: null }), []);
-  const askDismiss = useCallback((rec: RecommendationDto) => setDialog({ type: "dismiss", rec, busy: false, error: null }), []);
+  const askApply = useCallback((rec: RecommendationDto) => setDialog({ type: "apply", rec, busy: false, error: null, reason: "" }), []);
+  const askDismiss = useCallback((rec: RecommendationDto) => setDialog({ type: "dismiss", rec, busy: false, error: null, reason: "" }), []);
+  const setDismissReason = useCallback((reason: string) => setDialog((d) => (d && d.type === "dismiss" && !d.busy ? { ...d, reason } : d)), []);
   const cancelDialog = useCallback(() => setDialog((d) => (d?.busy ? d : null)), []);
 
   const confirmDialog = useCallback(async () => {
     if (!dialog || dialog.busy) return;
-    const { type, rec } = dialog;
+    const { type, rec, reason } = dialog;
     setDialog({ ...dialog, busy: true, error: null });
     setMutating(true);
     try {
@@ -249,7 +250,7 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
         const result = await withBusy(rec.id, () => runApply(rec));
         if (result.thrown) {
           // Refus du serveur (dont 422) : le dialogue reste ouvert avec la cause, et la liste est rechargée dans tous les cas.
-          setDialog({ type, rec, busy: false, error: result.text });
+          setDialog({ type, rec, busy: false, error: result.text, reason });
         } else {
           setDialog(null);
           setNotice({ tone: result.tone, text: result.text });
@@ -259,15 +260,15 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
       } else {
         try {
           await withBusy(rec.id, async () => {
-            await dismissRecommendationApi(rec.id);
+            await dismissRecommendationApi(rec.id, reason.trim() || undefined);
           });
           setDialog(null);
           setNotice({ tone: "ok", text: `« ${rec.title} » : recommandation rejetée.` });
           requestListFocus(rec.id);
           reload();
         } catch (err) {
-          setDialog({ type, rec, busy: false, error: apiErrorText(err, "rejeter") });
-          if (isConflict(err) || isNotFound(err)) reload();
+          setDialog({ type, rec, busy: false, error: apiErrorText(err, "rejeter"), reason });
+          if (isConflict(err) || isNotFound(err) || isActionRefusal(err)) reload();
         }
       }
     } finally {
@@ -342,6 +343,7 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
     askDismiss,
     cancelDialog,
     confirmDialog,
+    setDismissReason,
     reopen,
     markDone,
     listFocusNonce,

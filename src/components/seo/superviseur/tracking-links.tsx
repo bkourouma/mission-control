@@ -1,5 +1,6 @@
 import { ExternalLink, GitPullRequest, MonitorPlay } from "lucide-react";
 import { CI_STATE_LABELS, INTEGRATION_STATE_LABELS, PR_STATE_LABELS } from "@/lib/seo/superviseur/types";
+import { integrationBranchUrl } from "./detail-logic";
 import { cn } from "@/lib/utils";
 import type { RecommendationDto } from "./types";
 
@@ -13,10 +14,12 @@ const LINK =
  * Liens de suivi d'une recommandation : pull request (avec son état et celui des contrôles), état de la branche d'intégration
  * et site de prévisualisation. Ne rend rien quand il n'y a rien à montrer.
  */
-export function TrackingLinks({ rec, className }: { rec: Pick<RecommendationDto, "prUrl" | "prNumber" | "prState" | "ciState" | "integrationState" | "previewUrl">; className?: string }) {
+export function TrackingLinks({ rec, className }: { rec: Pick<RecommendationDto, "prUrl" | "prNumber" | "prState" | "ciState" | "integrationState" | "previewUrl" | "integrationBranch">; className?: string }) {
   const pr = safeHttpUrl(rec.prUrl);
   const preview = safeHttpUrl(rec.previewUrl);
-  if (!pr && !preview && !rec.integrationState) return null;
+  const branch = rec.integrationBranch?.trim() || null;
+  if (!pr && !preview && !rec.integrationState && !branch) return null;
+  const branchUrl = pr ? integrationBranchUrl(pr, branch) : null;
   return (
     <ul className={cn("flex flex-wrap items-center gap-x-4 gap-y-1", className)}>
       {pr && (
@@ -34,9 +37,23 @@ export function TrackingLinks({ rec, className }: { rec: Pick<RecommendationDto,
           )}
         </li>
       )}
-      {rec.integrationState && (
-        <li className="text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">Branche d&apos;intégration :</span> {INTEGRATION_STATE_LABELS[rec.integrationState]}
+      {(rec.integrationState || branch) && (
+        <li className="min-w-0 break-words text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">Branche d&apos;intégration :</span>
+          {branch && (
+            <>
+              {" "}
+              {branchUrl ? (
+                <a href={branchUrl} target="_blank" rel="noopener noreferrer" className="break-all font-mono text-xs text-primary underline-offset-4 hover:underline">
+                  {branch}
+                  <span className="sr-only"> (s&apos;ouvre dans un nouvel onglet)</span>
+                </a>
+              ) : (
+                <span className="break-all font-mono text-xs text-foreground">{branch}</span>
+              )}
+            </>
+          )}
+          {rec.integrationState && ` ${branch ? "· " : ""}${INTEGRATION_STATE_LABELS[rec.integrationState]}`}
         </li>
       )}
       {preview && (

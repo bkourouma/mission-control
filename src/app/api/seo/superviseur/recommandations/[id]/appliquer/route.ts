@@ -1,5 +1,6 @@
 import { applyRecommendation } from "@/lib/seo/superviseur/executeurs/appliquer";
 import { json, superviseurHandler } from "@/lib/seo/superviseur/executeurs/http";
+import { toRecommendationDtoAvecSite } from "../../serialisation";
 
 export const dynamic = "force-dynamic";
 
@@ -15,5 +16,5 @@ export const dynamic = "force-dynamic";
 export const POST = superviseurHandler(async (_req: Request, ctx: RouteContext<"/api/seo/superviseur/recommandations/[id]/appliquer">) => {
   const { id } = await ctx.params;
   const result = await applyRecommendation(id);
-  return json({ ok: true, status: result.status, actionRunId: result.actionRunId, recommendation: result.recommendation });
+  return json({ ok: true, status: result.status, actionRunId: result.actionRunId, recommendation: await toRecommendationDtoAvecSite(result.recommendation) });
 });

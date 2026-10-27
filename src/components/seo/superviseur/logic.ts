@@ -12,7 +12,7 @@ import {
   RECOMMENDATION_STATUSES,
   type RecommendationStatus,
 } from "@/lib/seo/superviseur/types";
-import type { InboxFilters, PassDto, RecommendationDto, StageId } from "./types";
+import type { ApplyErrorCode, InboxFilters, PassDto, RecommendationDto, StageId } from "./types";
 
 // ── Grandes étapes ───────────────────────────────────────────
 
@@ -29,7 +29,7 @@ export const STAGES: readonly Stage[] = [
   { id: "running", label: "En cours", hint: "Approuvées, en cours de réalisation ou en attente de test", statuses: ["APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED"] },
   { id: "ready", label: "Prêt à fusionner", hint: "Testées : il ne reste qu'à fusionner puis déployer", statuses: ["READY_TO_MERGE"] },
   { id: "done", label: "Terminé", hint: "Fusionnées ou terminées", statuses: ["MERGED", "DONE"] },
-  { id: "closed", label: "Rejeté ou en échec", hint: "Rejetées par vous ou en échec", statuses: ["DISMISSED", "FAILED"] },
+  { id: "closed", label: "Rejeté, résolu ou en échec", hint: "Rejetées, résolues d'elles-mêmes ou en échec", statuses: ["DISMISSED", "RESOLVED", "FAILED"] },
 ];
 
 export const stageById = (id: StageId): Stage => STAGES.find((s) => s.id === id) ?? STAGES[0];
@@ -132,6 +132,13 @@ export interface RowActions {
   done: boolean;
 }
 
+/** Verbe du bouton qui lance l'exécution : Appliquer (première fois), Réessayer (après un échec), Relancer (approuvée mais pas partie). */
+export function applyVerb(rec: Pick<RecommendationDto, "status">): "Appliquer" | "Relancer" | "Réessayer" {
+  if (rec.status === "FAILED") return "Réessayer";
+  if (rec.status === "APPROVED") return "Relancer";
+  return "Appliquer";
+}
+
 /** Types d'action qu'on peut marquer comme faits à la main (le superviseur ne peut pas le constater lui-même). */
 const MARKABLE_DONE_KINDS: readonly string[] = ["EXTERNAL_MANUAL", "WORDPRESS_DRAFT", "EXTERNAL_AUTO"];
 
@@ -156,12 +163,14 @@ export interface ApplyConfirmation {
 /** Ce qui va se passer quand on clique sur « Appliquer », selon le type d'action (vouvoiement). */
 export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status">): ApplyConfirmation {
   const retry = rec.status === "FAILED" || rec.status === "APPROVED";
-  const confirmLabel = retry ? "Relancer" : "Appliquer";
+  const verb = applyVerb(rec);
+  const confirmLabel: string = verb;
+  const failedNote = rec.status === "FAILED" ? " La cause de l'échec précédent est conservée dans le détail ; l'erreur est effacée au nouvel essai." : "";
   switch (rec.kind) {
     case "CODE":
       return {
-        title: retry ? "Relancer la modification du site ?" : "Appliquer cette modification du site ?",
-        intro: "Une modification du site va être préparée par Claude. Rien n'est publié sans vous.",
+        title: retry ? `${verb} la modification du site ?` : "Appliquer cette modification du site ?",
+        intro: `Une modification du site va être préparée par Claude. Rien n'est publié sans vous.${failedNote}`,
         steps: [
           "Claude prépare la modification dans le dépôt du site, sur une branche à part.",
           "Une pull request est ouverte sur GitHub, puis testée avec les autres sur un site de test.",
@@ -172,8 +181,8 @@ export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status"
       };
     case "WORDPRESS_DRAFT":
       return {
-        title: retry ? "Relancer le brouillon WordPress ?" : "Préparer un brouillon WordPress ?",
-        intro: "Un texte va être préparé puis envoyé vers le WordPress du site, toujours en brouillon.",
+        title: retry ? `${verb} le brouillon WordPress ?` : "Préparer un brouillon WordPress ?",
+        intro: `Un texte va être préparé puis envoyé vers le WordPress du site, toujours en brouillon.${failedNote}`,
         steps: [
           "Le texte est rédigé à partir de la recommandation.",
           "Il est déposé dans WordPress en brouillon : il n'est jamais publié ni planifié.",
@@ -184,8 +193,8 @@ export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status"
       };
     case "EXTERNAL_AUTO":
       return {
-        title: retry ? "Relancer l'action automatique ?" : "Lancer l'action automatique ?",
-        intro: "Le superviseur exécute lui-même cette action avec un service déjà connecté (nouvelle indexation, relevé interne…).",
+        title: retry ? `${verb} l'action automatique ?` : "Lancer l'action automatique ?",
+        intro: `Le superviseur exécute lui-même cette action avec un service déjà connecté (nouvelle indexation, relevé interne…).${failedNote}`,
         steps: ["L'action est lancée tout de suite.", "Son déroulement est noté dans le journal des exécutions, visible dans le détail."],
         confirmLabel,
       };
@@ -193,13 +202,13 @@ export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status"
     default:
       return {
         title: "Préparer la marche à suivre ?",
-        intro: "Cette action ne peut être faite que par vous (fiche Google, annuaire, demande de lien…). Le superviseur ne fait rien à votre place.",
+        intro: `Cette action ne peut être faite que par vous (fiche Google, annuaire, demande de lien…). Le superviseur ne fait rien à votre place.${failedNote}`,
         steps: [
           "La recommandation passe en cours : la marche à suivre apparaît dans son détail.",
           "Vous réalisez l'action de votre côté, sur le service concerné.",
           "Quand vous l'avez faite, cliquez sur « Marquer comme fait ».",
         ],
-        confirmLabel: retry ? "Relancer" : "Préparer la marche à suivre",
+        confirmLabel: retry ? verb : "Préparer la marche à suivre",
       };
   }
 }
@@ -318,14 +327,50 @@ const codeOf = (err: unknown): string | null => {
   return typeof c === "string" ? c : null;
 };
 
+const ACTION_CODES: readonly string[] = ["INTROUVABLE", "DEJA_EN_COURS", "STATUT_REFUSE", "PREREQUIS_MANQUANT", "PLAFOND_ATTEINT", "TYPE_REFUSE", "INVALIDE"];
+
+/** Texte de repli par code quand le serveur n'envoie pas de message précis. */
+const CODE_FALLBACK: Record<ApplyErrorCode, string> = {
+  INTROUVABLE: "Recommandation introuvable.",
+  DEJA_EN_COURS: "Une exécution est déjà en cours pour cette recommandation.",
+  STATUT_REFUSE: "Cette action n'est pas possible dans le statut actuel de la recommandation.",
+  PREREQUIS_MANQUANT: "Un prérequis manque pour lancer cette action (dépôt ou WordPress non relié, site archivé).",
+  PLAFOND_ATTEINT: "Le plafond de pull requests ou le budget du mois est atteint.",
+  TYPE_REFUSE: "Ce type de recommandation ne se traite pas ainsi.",
+  INVALIDE: "La demande n'est pas valide.",
+};
+
+/** Consigne ajoutée au message du serveur, par code (jamais à sa place). */
+const CODE_HINT: Partial<Record<ApplyErrorCode, string>> = {
+  PREREQUIS_MANQUANT: "Une fois le point réglé, relancez l'action.",
+  PLAFOND_ATTEINT: "La recommandation reste « Approuvée » : vous pourrez la relancer plus tard.",
+  DEJA_EN_COURS: "Patientez la fin de l'exécution en cours ; la liste est rechargée.",
+  STATUT_REFUSE: "Le statut a changé entre-temps ; la liste est rechargée.",
+  TYPE_REFUSE: "Cette modification suit son propre cycle (pull request, test, fusion par vos soins).",
+};
+
+const knownCodeOf = (err: unknown): ApplyErrorCode | null => {
+  const c = codeOf(err);
+  return c !== null && ACTION_CODES.includes(c) ? (c as ApplyErrorCode) : null;
+};
+
+/** Vrai pour un refus métier (409 ou 422) qui porte un code connu : la liste mérite alors d'être rechargée. */
+export function isActionRefusal(err: unknown): boolean {
+  const status = statusOf(err);
+  return (status === 409 || status === 422) && knownCodeOf(err) !== null;
+}
+
 /**
- * Message d'une erreur d'`appliquer` ou de `fait` : celui du serveur, complété quand le plafond mensuel est atteint
- * (la recommandation reste « Approuvée » et peut être relancée plus tard).
+ * Message d'une erreur d'`appliquer` ou de `fait` : celui du serveur (précis : dépôt non relié, plafond atteint…), complété
+ * d'une consigne selon le code. Sans message précis du serveur, texte par code. Aucun secret n'est laissé dans le texte.
  */
 export function actionErrorText(err: unknown, context: "appliquer" | "fait"): string {
-  const text = apiErrorText(err, context);
-  if (codeOf(err) !== "PLAFOND_ATTEINT") return text;
-  return `${text} La recommandation reste « Approuvée » : vous pourrez la relancer plus tard.`;
+  const code = knownCodeOf(err);
+  const message = typeof (err as ErrorLike | null)?.message === "string" ? ((err as ErrorLike).message as string) : "";
+  const generic = message.trim() === "" || /^Erreur \d+$/.test(message);
+  const base = code && statusOf(err) !== null && generic ? CODE_FALLBACK[code] : apiErrorText(err, context);
+  const hint = code ? CODE_HINT[code] : undefined;
+  return redactSecrets(hint ? `${base} ${hint}` : base);
 }
 
 /** Identifiant du passage déjà en cours renvoyé par un 409 de `POST …/passage` (`{ error, passId }`), sinon null. */

@@ -1,7 +1,7 @@
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { actionAriaLabel } from "./detail-logic";
-import { rowActions } from "./logic";
+import { applyVerb, rowActions } from "./logic";
 import type { RecommendationDto } from "./types";
 
 /**
@@ -26,7 +26,7 @@ export function ActionButtons({
   const actions = rowActions(rec);
   if (!actions.apply && !actions.dismiss && !actions.reopen && !actions.done) return null;
   const spinner = busy ? <Loader2 className="animate-spin" aria-hidden /> : null;
-  const verb = actions.apply === "retry" ? "Relancer" : "Appliquer";
+  const verb = applyVerb(rec);
   return (
     <div className="flex flex-wrap items-center gap-2">
       {actions.apply && (

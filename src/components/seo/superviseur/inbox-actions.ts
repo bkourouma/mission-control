@@ -21,7 +21,7 @@ export function applyResultOutcome(rec: Pick<RecommendationDto, "title" | "kind"
     const cause = res.recommendation?.lastError?.trim();
     return {
       tone: "error",
-      text: `${name} : l'application a échoué.${cause ? ` ${redactSecrets(cause)}` : ""} Vous pouvez la relancer.`,
+      text: `${name} : l'application a échoué.${cause ? ` ${redactSecrets(cause)}` : ""} Vous pouvez cliquer sur « Réessayer ».`,
       thrown: false,
     };
   }

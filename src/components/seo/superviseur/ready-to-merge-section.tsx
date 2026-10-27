@@ -21,6 +21,7 @@ export function ReadyToMergeSection({ items, onOpenDetail }: { items: Recommenda
           ))}
         </ol>
       </div>
+      {items.some((i) => i.integrationBranch) && <p className="text-sm text-muted-foreground">Le site de test est construit depuis la branche d&apos;intégration.</p>}
       <ul className="space-y-2">
         {items.map((item) => (
           <li key={item.id} className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-card p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">

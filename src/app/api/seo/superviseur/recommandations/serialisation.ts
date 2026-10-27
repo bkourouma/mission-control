@@ -27,6 +27,8 @@ export function toRecommendationDto(r: Recommendation, sites: ReadonlyMap<string
   return {
     ...r,
     lastError: r.lastError === null || r.lastError === undefined ? r.lastError : redactSecrets(r.lastError),
+    dismissReason: r.dismissReason === null || r.dismissReason === undefined ? r.dismissReason : redactSecrets(r.dismissReason),
+    integrationBranch: r.integrationBranch ?? null,
     firstSeenAt: r.firstSeenAt.toISOString(),
     lastSeenAt: r.lastSeenAt.toISOString(),
     decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null,

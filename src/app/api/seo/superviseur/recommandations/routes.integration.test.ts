@@ -156,6 +156,26 @@ describe("GET /recommandations", () => {
     expect(titles((await list("source=AGENT")).body)).toEqual(["Réécrire la page d'accueil"]);
   });
 
+  it("statut RESOLVED : filtre et compteur", async () => {
+    await db.prisma.seoRecommendation.update({ where: { id: seed.ids.a2 }, data: { status: "RESOLVED" } });
+    const { res, body } = await list("status=RESOLVED");
+    expect(res.status).toBe(200);
+    expect(titles(body)).toEqual(["Lien cassé sur le blog"]);
+    expect(body.items[0].status).toBe("RESOLVED");
+    expect(body.counts.RESOLVED).toBe(1);
+    expect(body.counts.PROPOSED).toBe(3);
+  });
+
+  it("expose integrationBranch et dismissReason dans la liste et le détail", async () => {
+    await db.prisma.seoRecommendation.update({ where: { id: seed.ids.a1 }, data: { integrationBranch: "claude/seo-meta", dismissReason: "Raison" } });
+    const item = (await list()).body.items.find((i) => i.id === seed.ids.a1)!;
+    expect(item).toMatchObject({ integrationBranch: "claude/seo-meta", dismissReason: "Raison" });
+    const detail = await json<RecommendationDetailDto>(await detailRoute.GET(get(), ctx(seed.ids.a1)));
+    expect(detail.recommendation).toMatchObject({ integrationBranch: "claude/seo-meta", dismissReason: "Raison" });
+    const autre = (await list()).body.items.find((i) => i.id === seed.ids.a2)!;
+    expect(autre).toMatchObject({ integrationBranch: null, dismissReason: null });
+  });
+
   it("recherche sur le titre et sur l'adresse de la page", async () => {
     expect(titles((await list("q=meta")).body)).toEqual(["Meta description manquante"]);
     expect(titles((await list("q=tarifs")).body)).toEqual(["Position perdue"]);
@@ -265,13 +285,37 @@ describe("POST /recommandations/[id]/rejeter", () => {
     expect((await store.getRecommendation(seed.ids.a1))?.status).toBe("DISMISSED");
   });
 
-  it("accepte un motif valide (validé puis ignoré) et un corps objet vide", async () => {
-    const r1 = await dismissRoute.POST(post(seed.ids.a1, "rejeter", JSON.stringify({ motif: "Hors périmètre" })), ctx(seed.ids.a1));
+  it("motif valide : conservé (DTO et base) ; corps objet vide ou vide : dismissReason null", async () => {
+    const r1 = await dismissRoute.POST(post(seed.ids.a1, "rejeter", JSON.stringify({ motif: "  Hors périmètre\u0007 du client\nvoir contrat  " })), ctx(seed.ids.a1));
     expect(r1.status).toBe(200);
+    expect((await json<RecommendationChangeDto>(r1)).recommendation.dismissReason).toBe("Hors périmètre du client\nvoir contrat");
+    expect((await store.getRecommendation(seed.ids.a1))?.dismissReason).toBe("Hors périmètre du client\nvoir contrat");
     const r2 = await dismissRoute.POST(post(seed.ids.a2, "rejeter", "{}"), ctx(seed.ids.a2));
     expect(r2.status).toBe(200);
-    const r3 = await dismissRoute.POST(post(seed.ids.b1, "rejeter", "x".repeat(0)), ctx(seed.ids.b1));
-    expect(r3.status).toBe(200);
+    expect((await json<RecommendationChangeDto>(r2)).recommendation.dismissReason).toBeNull();
+    const r3 = await dismissRoute.POST(post(seed.ids.b1, "rejeter"), ctx(seed.ids.b1));
+    expect((await json<RecommendationChangeDto>(r3)).recommendation.dismissReason).toBeNull();
+    const r4 = await dismissRoute.POST(post(seed.ids.c1, "rejeter", JSON.stringify({ motif: "   " })), ctx(seed.ids.c1));
+    expect((await json<RecommendationChangeDto>(r4)).recommendation.dismissReason).toBeNull();
+  });
+
+  it("motif contenant un secret : masqué à la lecture (détail)", async () => {
+    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const res = await dismissRoute.POST(post(seed.ids.a1, "rejeter", JSON.stringify({ motif: `essayé avec ${secret}` })), ctx(seed.ids.a1));
+    expect(res.status).toBe(200);
+    // Même forcé en clair en base, le DTO du détail le masque.
+    await db.prisma.seoRecommendation.update({ where: { id: seed.ids.a1 }, data: { dismissReason: `essayé avec ${secret}` } });
+    const detail = await detailRoute.GET(get(), ctx(seed.ids.a1));
+    const texte = JSON.stringify(await json<RecommendationDetailDto>(detail));
+    expect(texte).not.toContain(secret);
+    expect(texte).toContain("[masqué]");
+  });
+
+  it("rejette une recommandation RESOLVED : 200, DISMISSED", async () => {
+    await db.prisma.seoRecommendation.update({ where: { id: seed.ids.a1 }, data: { status: "RESOLVED" } });
+    const res = await dismissRoute.POST(post(seed.ids.a1, "rejeter", JSON.stringify({ motif: "Déjà corrigé" })), ctx(seed.ids.a1));
+    expect(res.status).toBe(200);
+    expect((await json<RecommendationChangeDto>(res)).recommendation).toMatchObject({ status: "DISMISSED", dismissReason: "Déjà corrigé" });
   });
 
   it("motif de 500 caractères accepté, de 501 refusé (400, rien n'est modifié)", async () => {
@@ -330,6 +374,13 @@ describe("POST /recommandations/[id]/rouvrir", () => {
     expect((await dismissRoute.POST(post(seed.ids.b1, "rejeter"), ctx(seed.ids.b1))).status).toBe(200);
     expect((await reopenRoute.POST(post(seed.ids.b1, "rouvrir"), ctx(seed.ids.b1))).status).toBe(200);
     expect((await list(`status=PROPOSED&site=${seed.beta}`)).body.total).toBe(1);
+  });
+
+  it("rouvrir efface le motif de rejet", async () => {
+    await dismissRoute.POST(post(seed.ids.b1, "rejeter", JSON.stringify({ motif: "Pas pour l'instant" })), ctx(seed.ids.b1));
+    const res = await reopenRoute.POST(post(seed.ids.b1, "rouvrir"), ctx(seed.ids.b1));
+    expect(res.status).toBe(200);
+    expect((await json<RecommendationChangeDto>(res)).recommendation).toMatchObject({ status: "PROPOSED", dismissReason: null });
   });
 
   it("rouvrir une recommandation déjà PROPOSED (ou DONE) : 409", async () => {

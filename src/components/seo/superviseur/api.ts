@@ -15,8 +15,11 @@ export const fetchRecommendations = (filters: InboxFilters, page: { limit: numbe
 
 export const fetchRecommendation = (id: string) => api<RecommendationDetailDto>(`${BASE}/recommandations/${enc(id)}`);
 
-export const dismissRecommendationApi = (id: string) =>
-  api<RecommendationChangeDto>(`${BASE}/recommandations/${enc(id)}/rejeter`, { method: "POST", body: {} });
+/** Rejette une recommandation ; le motif (facultatif) n'est envoyé que s'il n'est pas vide après suppression des blancs de bord. */
+export const dismissRecommendationApi = (id: string, reason?: string) => {
+  const motif = reason?.trim();
+  return api<RecommendationChangeDto>(`${BASE}/recommandations/${enc(id)}/rejeter`, { method: "POST", body: motif ? { motif } : {} });
+};
 
 export const reopenRecommendationApi = (id: string) =>
   api<RecommendationChangeDto>(`${BASE}/recommandations/${enc(id)}/rouvrir`, { method: "POST", body: {} });

@@ -244,6 +244,13 @@ model ProjectRepo {
   ciUrl             String? // lien vers l'exécution de CI concernée
   syncedAt          DateTime? // dernier rapport reçu
 
+  // ── Superviseur SEO : intégration et prévisualisation hors production (NULL = valeur par défaut du superviseur) ──
+  integrationBranch String? // branche où les PR du superviseur sont réunies pour le test (jamais la branche par défaut ; préfixe « claude/ »)
+  installCommand    String? // installation des dépendances dans la copie de travail (ex. « npm ci »)
+  buildCommand      String? // construction du site pour le test (ex. « npm run build »)
+  startCommand      String? // lancement du site pour le test (ex. « npm run start »), sur previewPort
+  previewPort       Int? // port local de la prévisualisation (jamais celui de la production)
+
   createdAt DateTime @default(now())
 
   @@index([projectId])
@@ -297,10 +304,10 @@ enum RunKind {
 
 // Le dashboard dépose la demande ; le relais du VPS (OpenClaw) la prend, lance Claude Code, puis renvoie chaque événement.
 model ClaudeRun {
-  id              String           @id @default(cuid())
-  kind            RunKind          @default(ISSUE)
+  id              String              @id @default(cuid())
+  kind            RunKind             @default(ISSUE)
   projectId       String? // toujours renseigné pour ISSUE ; vide pour une analyse SEO
-  project         Project?         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project         Project?            @relation(fields: [projectId], references: [id], onDelete: Cascade)
   repo            String? // « proprietaire/depot » (ISSUE) ; vide pour une analyse SEO
   // ── SEO_AUDIT ──
   siteId          String? // identifiant du site dans Umami
@@ -308,15 +315,15 @@ model ClaudeRun {
   dossier         String? // JSON préparé par le dashboard (Search Console, pages lues, robots/sitemap) et remis à Claude
   report          String? // JSON du rapport rendu par Claude (validé par seoReportSchema)
   // ── Pilote automatique SEO ──
-  auto            Boolean          @default(false) // lancé par le pilote automatique (et non par un clic)
+  auto            Boolean             @default(false) // lancé par le pilote automatique (et non par un clic)
   autoDelegatedAt DateTime? // SEO_AUDIT automatique : date à laquelle ses recommandations ont été confiées (une seule fois)
   auditId         String? // ISSUE confiée automatiquement : l’analyse dont elle vient
   title           String // titre de l'issue (créée par le relais si issueNumber est vide)
   body            String? // description / consigne
   issueNumber     Int?
   issueUrl        String?
-  status          RunStatus        @default(QUEUED)
-  stopRequested   Boolean          @default(false) // le relais l'apprend à chaque envoi d'événements et tue Claude
+  status          RunStatus           @default(QUEUED)
+  stopRequested   Boolean             @default(false) // le relais l'apprend à chaque envoi d'événements et tue Claude
   branch          String?
   prUrl           String?
   summary         String? // dernier message de Claude (résultat final)
@@ -324,12 +331,13 @@ model ClaudeRun {
   costUsd         Float?
   turns           Int?
   model           String?
-  eventCount      Int              @default(0) // = numéro du dernier événement (seq)
+  eventCount      Int                 @default(0) // = numéro du dernier événement (seq)
   events          ClaudeRunEvent[]
+  recommendations SeoRecommendation[] // recommandations du superviseur SEO confiées à ce run
   startedAt       DateTime?
   finishedAt      DateTime?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
 
   @@index([projectId, createdAt])
   @@index([siteId, createdAt])
@@ -813,19 +821,19 @@ model SiteFolder {
 
 // Un projet SEO = un site.
 model Site {
-  id                  String                  @id @default(cuid())
+  id                  String                   @id @default(cuid())
   name                String
   domain              String // « exemple.com », sans protocole ni « www. »
-  scope               SiteScope               @default(DOMAIN)
+  scope               SiteScope                @default(DOMAIN)
   scopeValue          String // la portée suivie : le domaine, le sous-domaine, le sous-dossier ou l'URL
-  country             String                  @default("ci") // pays cible (code ISO en minuscules)
-  language            String                  @default("fr")
+  country             String                   @default("ci") // pays cible (code ISO en minuscules)
+  language            String                   @default("fr")
   city                String? // ville cible facultative
   gscProperty         String? // propriété Search Console (« sc-domain:… » ou préfixe d'URL)
   ga4PropertyId       String? // identifiant de propriété GA4 (numérique), facultatif
-  umamiWebsiteId      String?                 @unique // site Umami lié : fait le lien avec SeoKeyword.siteId, ClaudeRun.siteId, ProjectRepo.siteId
+  umamiWebsiteId      String?                  @unique // site Umami lié : fait le lien avec SeoKeyword.siteId, ClaudeRun.siteId, ProjectRepo.siteId
   folderId            String?
-  folder              SiteFolder?             @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  folder              SiteFolder?              @relation(fields: [folderId], references: [id], onDelete: SetNull)
   archivedAt          DateTime? // archivé : historique gardé, plus aucune mise à jour
   competitors         SiteCompetitor[] // 10 au plus (limite appliquée côté logique)
   gscRows             GscRow[]
@@ -860,8 +868,9 @@ model Site {
   aiVisibilityRuns    SeoAiVisibilityRun[]
   wordpressConnection SeoWordPressConnection?
   originalityScans    SeoPageOriginalityScan[]
-  createdAt           DateTime                @default(now())
-  updatedAt           DateTime                @updatedAt
+  recommendations     SeoRecommendation[]
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
 
   @@index([folderId])
   @@index([archivedAt])
@@ -1668,6 +1677,83 @@ model SeoAutopilot {
   lastNote         String? // dernière décision, montrée dans le dashboard
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────
+// Superviseur SEO : boîte de réception unique des recommandations (voir « Superviseur SEO » dans docs/ARCHITECTURE.md)
+// Valeurs énumérées stockées en texte ; leurs listes, libellés et transitions vivent dans src/lib/seo/superviseur/.
+// ─────────────────────────────────────────────────────────────
+
+// Une recommandation à traiter, tous sites et toutes sources confondus. Unique par (site, empreinte) : une même situation vue
+// plusieurs fois incrémente seenCount au lieu de créer une ligne, et ne rouvre jamais une recommandation traitée ou rejetée.
+model SeoRecommendation {
+  id                String         @id @default(cuid())
+  siteId            String
+  site              Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  source            String // AUDIT | ALERT | IDEA | AGENT | SEARCH_CONSOLE | POSITIONS | SUPERVISOR
+  sourceRef         String? // identifiant d'origine (alerte, idée, problème d'audit, run de l'Agent SEO…)
+  fingerprint       String // empreinte stable (site + source + clé normalisée), voir empreinte.ts
+  title             String
+  detail            String         @default("") // ce qu'il faut faire, en français
+  rationale         String         @default("") // pourquoi : chiffres et constats qui justifient la recommandation
+  pageUrl           String? // page concernée
+  priority          String         @default("MEDIUM") // HIGH | MEDIUM | LOW
+  effort            String         @default("MEDIUM") // SMALL | MEDIUM | LARGE
+  kind              String         @default("CODE") // CODE | WORDPRESS_DRAFT | EXTERNAL_MANUAL | EXTERNAL_AUTO
+  status            String         @default("PROPOSED") // PROPOSED | APPROVED | IN_PROGRESS | PR_OPEN | INTEGRATED | READY_TO_MERGE | MERGED | DONE | DISMISSED | FAILED | RESOLVED
+  claudeRunId       String? // run Claude (sous-agent) qui exécute la recommandation
+  claudeRun         ClaudeRun?     @relation(fields: [claudeRunId], references: [id], onDelete: SetNull)
+  prUrl             String?
+  prNumber          Int?
+  prState           String? // OPEN | MERGED | CLOSED
+  ciState           String? // PENDING | SUCCESS | FAILURE | NONE
+  integrationState  String? // PENDING | MERGED | CONFLICT | BUILD_FAILED | PREVIEW_READY | PREVIEW_FAILED
+  previewUrl        String? // site lancé pour le test, hors production
+  integrationBranch String? // branche d'intégration où la PR a été réunie pour le test
+  lastError         String?
+  dismissReason     String? // motif saisi au rejet (500 caractères au plus), effacé à la réouverture
+  seenCount         Int            @default(1)
+  firstSeenAt       DateTime       @default(now())
+  lastSeenAt        DateTime       @default(now())
+  decidedAt         DateTime? // dernière décision de l'utilisateur (approbation ou rejet)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  actionRuns        SeoActionRun[]
+
+  @@unique([siteId, fingerprint])
+  @@index([siteId, status])
+  @@index([status, priority])
+  @@index([claudeRunId])
+}
+
+// Journal de chaque exécution d'une recommandation (action externe, brouillon WordPress, délégation à un sous-agent…).
+model SeoActionRun {
+  id               String            @id @default(cuid())
+  recommendationId String
+  recommendation   SeoRecommendation @relation(fields: [recommendationId], references: [id], onDelete: Cascade)
+  kind             String // type d'action au moment de l'exécution : CODE | WORDPRESS_DRAFT | EXTERNAL_MANUAL | EXTERNAL_AUTO
+  status           String            @default("RUNNING") // RUNNING | SUCCEEDED | FAILED | CANCELLED
+  startedAt        DateTime          @default(now())
+  finishedAt       DateTime?
+  log              String            @default("") // borné (voir ACTION_LOG_MAX_CHARS)
+  costUsd          Float?
+
+  @@index([recommendationId, startedAt])
+  @@index([status])
+}
+
+// Un passage du superviseur (toutes les heures, ou à la demande) : ce qu'il a inspecté et trouvé.
+model SeoSupervisorPass {
+  id                     String    @id @default(cuid())
+  startedAt              DateTime  @default(now())
+  finishedAt             DateTime?
+  sitesChecked           Int       @default(0)
+  newRecommendations     Int       @default(0)
+  updatedRecommendations Int       @default(0)
+  errors                 String    @default("") // une erreur par ligne, bornée
+  trigger                String    @default("AUTO") // AUTO | MANUAL
+
+  @@index([startedAt])
 }
 
 // ─── Phase 2 SEO : données structurées, backlinks, visibilité dans les IA, WordPress ───

@@ -86,13 +86,22 @@ echo "→ [3/4] Tâches planifiées de l'hôte (relevé GitHub, relais WhatsApp,
 "${SSH[@]}" "DIR='$DIR' bash -s" <<'REMOTE'
 set -euo pipefail
 START="# >>> mission-control >>>"; END="# <<< mission-control <<<"
+# Superviseur SEO actif (deploy/superviseur, réglages hors du dépôt) : il remplace le relais Claude d'OpenClaw. On ne remet donc pas
+# la ligne « run-job.sh claude » (jamais deux relais). Fichier absent ou MC_SEO_SUPERVISOR_ENABLED=0 : comportement inchangé.
+CLAUDE_CRON="* * * * * cd $DIR && ./deploy/run-job.sh claude >> logs/claude.log 2>&1"
+SUPENV="${SUP_ENV_FILE:-$HOME/superviseur-seo/.env.superviseur}"
+# Garde-fou : la ligne n'est retirée que si le conteneur superviseur-seo existe réellement (sinon : plus aucun relais, on garde l'ancienne ligne).
+if [ -f "$SUPENV" ] && docker inspect superviseur-seo >/dev/null 2>&1; then
+  sup_actif="$(grep -E '^MC_SEO_SUPERVISOR_ENABLED=' "$SUPENV" | tail -n 1 | cut -d= -f2- | tr -d "\"' \r" | tr '[:upper:]' '[:lower:]' || true)"
+  case "$sup_actif" in 0|false|no|non|off) ;; *) CLAUDE_CRON="# relais Claude d'OpenClaw remplacé par le superviseur SEO (deploy/superviseur)" ;; esac
+fi
 {
   crontab -l 2>/dev/null | sed "/$START/,/$END/d" || true
   cat <<CRON
 $START
 */30 * * * * cd $DIR && ./deploy/run-job.sh collect >> logs/collect.log 2>&1
 * * * * * cd $DIR && ./deploy/run-job.sh relay >> logs/relay.log 2>&1
-* * * * * cd $DIR && ./deploy/run-job.sh claude >> logs/claude.log 2>&1
+$CLAUDE_CRON
 17 3 * * * cd $DIR && ./deploy/backup.sh >> logs/backup.log 2>&1
 5 4 * * 0 cd $DIR && for f in logs/*.log; do tail -n 2000 "\$f" > "\$f.tmp" && mv "\$f.tmp" "\$f"; done
 $END

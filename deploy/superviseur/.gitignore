@@ -1,0 +1,9 @@
+# Secrets : jamais versionnés (seul l'exemple l'est).
+.env*
+!.env.superviseur.example
+# Copie des scripts du relais, faite par install.sh au moment de la construction (le contenu vient de scripts/ du dépôt).
+relais/*
+!relais/.gitkeep
+# Contexte de construction temporaire et sauvegardes locales.
+.contexte-*/
+sauvegardes/

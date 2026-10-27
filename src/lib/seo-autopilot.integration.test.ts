@@ -71,7 +71,7 @@ describe("logique pure", () => {
 describe("passages du worker", () => {
   let projectId: string;
   let launches = 0;
-  let siteList: typeof SITE[] | null = [SITE];
+  let siteList: (typeof SITE)[] | null = [SITE];
 
   const web = (async (url: string) => {
     const { pathname } = new URL(url);
@@ -160,7 +160,7 @@ describe("passages du worker", () => {
     expect((await ap.getAutopilot(SITE.id, T0)).lastNote).toMatch(/5 pull request\(s\) déjà ouverte\(s\)/);
   });
 
-  it("n'agit pas sur une analyse lancée à la main, ni sur un site en pause ou sans Umami", async () => {
+  it("n'agit pas sur une analyse lancée à la main, ni sur un site en pause ou disparu", async () => {
     await db.prisma.projectRepo.update({ where: { fullName: REPO }, data: { openPrs: 0 } });
     const manual = await audits.createAudit(null, SITE, "30d", web, T0 + 17 * DAY);
     await finishAudit(manual.id, report([rec("Haute manuelle", "high")]));
@@ -174,9 +174,16 @@ describe("passages du worker", () => {
     expect((await ap.getAutopilot(SITE.id, T0)).lastNote).toBe("En pause.");
 
     await ap.saveAutopilot(SITE, { enabled: true }, T0);
+    // Umami injoignable (liste nulle) et site absent de la table Site : saut silencieux, aucune note « introuvable ».
     siteList = null;
     await tick(T0 + 60 * DAY);
     expect(launches).toBe(before);
+    expect((await ap.getAutopilot(SITE.id, T0)).lastNote).not.toMatch(/introuvable/);
+    // Liste Umami obtenue mais sans ce site, et absent de la table Site : « introuvable ».
+    siteList = [];
+    await tick(T0 + 60 * DAY);
+    expect(launches).toBe(before);
+    expect((await ap.getAutopilot(SITE.id, T0)).lastNote).toMatch(/site introuvable \(supprimé ou absent d'Umami\)/);
   });
 
   it("respecte le budget du mois : plus d'analyse automatique quand il est atteint", async () => {
@@ -191,5 +198,120 @@ describe("passages du worker", () => {
     expect((await ap.getAutopilot(SITE.id, now)).lastNote).toMatch(/budget du mois atteint/);
     await ap.saveAutopilot(SITE, { monthlyBudgetUsd: 50 }, now);
     expect((await tick(now)).launched).toEqual(["exemple.com"]);
+  });
+
+  describe("sources de sites (table Site et Umami)", () => {
+    let soloId: string;
+    const SOLO_DOMAIN = "solo.example";
+
+    const tickWith = async (now: number, sites?: () => Promise<(typeof SITE)[] | null>) => {
+      const launched: string[] = [];
+      const r = await ap.autopilotTick({
+        now,
+        ...(sites ? { sites } : {}),
+        launchAudit: async (s) => {
+          launched.push(s.id);
+          return audits.createAudit(null, s, "30d", web, now);
+        },
+        runUrl: (id) => `https://dash.test/runs/${id}`,
+      });
+      return { r, launched };
+    };
+    const reset = async () => {
+      await db.prisma.seoAutopilot.update({ where: { siteId: soloId }, data: { lastRunAt: null } });
+      await db.prisma.claudeRun.deleteMany();
+    };
+
+    beforeAll(async () => {
+      await db.prisma.claudeRun.deleteMany();
+      await db.prisma.seoAutopilot.deleteMany();
+      await db.prisma.site.deleteMany();
+      const s = await db.prisma.site.create({ data: { name: "Solo", domain: SOLO_DOMAIN, scopeValue: SOLO_DOMAIN } });
+      soloId = s.id;
+      await db.prisma.projectRepo.update({ where: { fullName: REPO }, data: { siteId: soloId } });
+      await db.prisma.seoAutopilot.create({ data: { siteId: soloId, siteDomain: SOLO_DOMAIN, enabled: true } });
+    });
+
+    it("un site sans Umami est éligible et lancé (sites() absent : table Site)", async () => {
+      const { r, launched } = await tickWith(T0 + 200 * DAY);
+      expect(r.launched).toEqual([SOLO_DOMAIN]);
+      expect(launched).toEqual([soloId]);
+      expect(await db.prisma.claudeRun.count({ where: { kind: "SEO_AUDIT", siteId: soloId, auto: true } })).toBe(1);
+    });
+
+    it("sites() null : la table Site suffit", async () => {
+      await reset();
+      expect((await tickWith(T0 + 210 * DAY, async () => null)).r.launched).toEqual([SOLO_DOMAIN]);
+    });
+
+    it("sites() qui lève : la table Site suffit", async () => {
+      await reset();
+      const { r } = await tickWith(T0 + 220 * DAY, async () => {
+        throw new Error("Umami injoignable");
+      });
+      expect(r.launched).toEqual([SOLO_DOMAIN]);
+    });
+
+    it("un site archivé est ignoré", async () => {
+      await reset();
+      await db.prisma.site.update({ where: { id: soloId }, data: { archivedAt: new Date() } });
+      const { r, launched } = await tickWith(T0 + 230 * DAY);
+      expect(r.launched).toEqual([]);
+      expect(launched).toEqual([]);
+      expect((await ap.getAutopilot(soloId, T0)).lastNote).toMatch(/site archivé/);
+      await db.prisma.site.update({ where: { id: soloId }, data: { archivedAt: null } });
+    });
+
+    it("un site Umami lié à la table Site n'est pas compté deux fois (clé = umamiWebsiteId)", async () => {
+      await db.prisma.claudeRun.deleteMany();
+      await db.prisma.seoAutopilot.deleteMany();
+      await db.prisma.site.update({ where: { id: soloId }, data: { umamiWebsiteId: "umami-solo" } });
+      await db.prisma.projectRepo.update({ where: { fullName: REPO }, data: { siteId: "umami-solo" } });
+      await db.prisma.seoAutopilot.create({ data: { siteId: "umami-solo", siteDomain: SOLO_DOMAIN, enabled: true } });
+      const { r, launched } = await tickWith(T0 + 240 * DAY, async () => [{ id: "umami-solo", name: "Solo (Umami)", domain: SOLO_DOMAIN }]);
+      expect(launched).toEqual(["umami-solo"]);
+      expect(r.launched).toEqual([SOLO_DOMAIN]);
+    });
+
+    it("un site Umami listé garde le nom et le domaine d'Umami (la table Site n'ajoute que les sites sans Umami)", async () => {
+      await db.prisma.claudeRun.deleteMany();
+      await db.prisma.seoAutopilot.deleteMany();
+      await db.prisma.site.update({ where: { id: soloId }, data: { umamiWebsiteId: "umami-solo" } });
+      await db.prisma.projectRepo.update({ where: { fullName: REPO }, data: { siteId: "umami-solo" } });
+      await db.prisma.seoAutopilot.create({ data: { siteId: "umami-solo", siteDomain: SOLO_DOMAIN, enabled: true } });
+      const seen: { name: string; domain: string }[] = [];
+      const r = await ap.autopilotTick({
+        now: T0 + 243 * DAY,
+        sites: async () => [{ id: "umami-solo", name: "Nom Umami", domain: "domaine-umami.example" }],
+        launchAudit: async (s) => {
+          seen.push({ name: s.name, domain: s.domain });
+          return audits.createAudit(null, s, "30d", web, T0 + 243 * DAY);
+        },
+        runUrl: (id) => `https://dash.test/runs/${id}`,
+      });
+      expect(r.launched).toEqual(["domaine-umami.example"]);
+      expect(seen).toEqual([{ name: "Nom Umami", domain: "domaine-umami.example" }]);
+    });
+
+    // Décision : l'archivage vaut arrêt du suivi, même si Umami liste encore le site.
+    it("un site archivé n'est pas lancé même s'il figure encore dans Umami", async () => {
+      await db.prisma.claudeRun.deleteMany();
+      await db.prisma.seoAutopilot.deleteMany();
+      await db.prisma.projectRepo.update({ where: { fullName: REPO }, data: { siteId: "umami-solo" } });
+      await db.prisma.seoAutopilot.create({ data: { siteId: "umami-solo", siteDomain: SOLO_DOMAIN, enabled: true } });
+      await db.prisma.site.update({ where: { id: soloId }, data: { archivedAt: new Date() } });
+      const { launched } = await tickWith(T0 + 245 * DAY, async () => [{ id: "umami-solo", name: "Solo (Umami)", domain: SOLO_DOMAIN }]);
+      expect(launched).toEqual([]);
+      await db.prisma.site.update({ where: { id: soloId }, data: { archivedAt: null } });
+    });
+
+    it("un site Umami absent de la table Site reste visible", async () => {
+      await db.prisma.claudeRun.deleteMany();
+      await db.prisma.seoAutopilot.deleteMany();
+      await db.prisma.projectRepo.update({ where: { fullName: REPO }, data: { siteId: "umami-seul" } });
+      await db.prisma.seoAutopilot.create({ data: { siteId: "umami-seul", siteDomain: "seul.example", enabled: true } });
+      const { launched } = await tickWith(T0 + 250 * DAY, async () => [{ id: "umami-seul", name: "Seul", domain: "seul.example" }]);
+      expect(launched).toEqual(["umami-seul"]);
+    });
   });
 });

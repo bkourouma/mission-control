@@ -2,6 +2,7 @@ import { requireIngestToken } from "@/lib/auth";
 import { recordReport } from "@/lib/claude-runs";
 import { apiHandler, readJson } from "@/lib/http";
 import { runReportSchema } from "@/lib/schemas";
+import { onClaudeRunFinished } from "@/lib/seo/superviseur/executeurs/retour-run";
 
 export const dynamic = "force-dynamic";
 
@@ -23,5 +24,6 @@ export const POST = apiHandler(async (req: Request, ctx: RouteContext<"/api/inge
   requireIngestToken(req);
   const { id } = await ctx.params;
   const { status, stop } = await recordReport(id, runReportSchema.parse(await readJson(req)));
+  if (status !== "QUEUED" && status !== "RUNNING") await onClaudeRunFinished(id).catch(() => undefined); // le suivi des recommandations ne doit jamais faire échouer la route
   return Response.json({ ok: true, status, stop });
 });

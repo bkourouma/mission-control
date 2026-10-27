@@ -5,6 +5,10 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** Code d'erreur métier renvoyé par le serveur (`{ error, code }`), s'il y en a un. */
+    public readonly errorCode?: string,
+    /** Corps JSON de l'erreur, quand il y en a un (par exemple `passId` d'un 409). */
+    public readonly body?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -25,12 +29,19 @@ export async function api<T>(url: string, init?: Omit<RequestInit, "body"> & { b
   }
   if (!res.ok) {
     let message = `Erreur ${res.status}`;
+    let code: string | undefined;
+    let errBody: Record<string, unknown> | undefined;
     try {
-      message = ((await res.json()) as { error?: string }).error ?? message;
+      const parsed = (await res.json()) as Record<string, unknown> | null;
+      if (parsed && typeof parsed === "object") {
+        errBody = parsed;
+        if (typeof parsed.error === "string") message = parsed.error;
+        if (typeof parsed.code === "string") code = parsed.code;
+      }
     } catch {
       /* réponse non JSON */
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code, errBody);
   }
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }

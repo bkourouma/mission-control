@@ -71,6 +71,12 @@ describe("proxy : garde d'entrée", () => {
     expect(passes(proxy(req("/api/agent/projects")))).toBe(true);
   });
 
+  it("l'instantané des PR du relais (pr-status) passe par jeton Bearer, les autres routes du superviseur restent derrière la session", () => {
+    expect(passes(proxy(req("/api/seo/superviseur/pr-status", { method: "POST" })))).toBe(true);
+    expect(proxy(req("/api/seo/superviseur/recommandations")).status).toBe(401);
+    expect(proxy(req("/api/seo/superviseur/passage", { method: "POST" })).status).toBe(401);
+  });
+
   it("refuse les écritures venues d'un autre site (CSRF), même avec une session", () => {
     const res = proxy(req("/api/accounts", { method: "POST", cookie: cookieFor(true), headers: { origin: "https://evil.example" } }));
     expect(res.status).toBe(403);

@@ -1,0 +1,104 @@
+# Superviseur SEO : conteneur CLOISONNÉ, séparé de la production (projet Compose « superviseur-seo »).
+# Il n'a, PAR CONSTRUCTION, accès à rien de ce qui fait tourner Mission Control :
+#   - aucun socket Docker, aucun volume de production (ni la base SQLite du dashboard, ni Umami/PostgreSQL, ni OpenClaw) ;
+#   - un réseau Docker dédié : les conteneurs de production (autre réseau) sont injoignables, et leurs ports ne sont
+#     publiés que sur 127.0.0.1 de l'hôte, hors d'atteinte d'un conteneur ;
+#   - le dashboard est atteint comme n'importe quel client, par son adresse PUBLIQUE (DASHBOARD_URL) avec un jeton.
+# Les ports publiés le sont UNIQUEMENT sur 127.0.0.1 de l'hôte (prévisualisation des sites : tunnel SSH pour les voir).
+#
+# À lancer avec les scripts de ce dossier (install.sh, verifier.sh, desinstaller.sh, sauvegarder.sh), qui passent
+# --env-file .env.superviseur (nécessaire à l'interpolation des ${SUP_*} ci-dessous). Détail : docs/superviseur/installation.md
+name: superviseur-seo
+
+services:
+  superviseur:
+    build:
+      # install.sh prépare un contexte propre (Dockerfile + bin/ + scripts du relais, JAMAIS .env.superviseur) et l'indique ici.
+      context: ${SUP_BUILD_CONTEXT:-.}
+      dockerfile: Dockerfile
+      args:
+        CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-2.1.311}
+        INSTALL_CHROMIUM: ${INSTALL_CHROMIUM:-0}
+        GH_VERSION: ${GH_VERSION:-}
+    image: ${SUP_IMAGE:-superviseur-seo:local}
+    container_name: superviseur-seo
+    restart: unless-stopped
+    stop_grace_period: 60s # le planificateur laisse 50 s aux tâches après SIGTERM (relayé au relais node), puis coupe de force
+    env_file: ${SUP_ENV_FILE:-.env.superviseur} # hors du dépôt en production (deploy.sh efface deploy/) : voir lib.sh
+    environment:
+      TZ: Africa/Abidjan
+      MC_PREVIEW_PORT_RANGE: ${MC_PREVIEW_PORT_RANGE:-4100-4199}
+      MC_STATE_DIR: /work/state # état du relais (verrous, fiches de PR) : volume « etat » ci-dessous, la racine est en lecture seule
+
+    # ── Cloisonnement ───────────────────────────────────────────────────────────────────────────────
+    user: "1000:1000" # « node » : jamais root
+    read_only: true # système de fichiers racine en lecture seule
+    cap_drop: [ALL] # aucune capacité Linux
+    security_opt:
+      - no-new-privileges:true # aucun gain de privilèges (setuid inopérant)
+    privileged: false
+    # Écriture permise seulement ici : tmpfs (effacés à chaque redémarrage) et volumes nommés ci-dessous.
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
+      - /home/node:rw,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700
+    volumes:
+      - claude-state:/home/node/.claude # connexion et réglages de Claude Code
+      - cache-git:/work/cache # cache git (clones de référence)
+      - worktrees:/work/worktrees # dossiers de travail : un clone par dépôt et par run
+      - journaux:/work/logs # journaux du planificateur et des tâches
+      - npm-cache:/work/npm-cache # cache npm partagé (accélère les installations)
+      - etat:/work/state # état du relais : verrous (vidés à chaque démarrage), fiches de PR suivies, compteurs de tentatives
+
+    # ── Ressources (réglables dans .env.superviseur, voir SUP_*) ───────────────────────────────────────
+    cpus: ${SUP_CPUS:-3}
+    mem_limit: ${SUP_MEM:-6g}
+    memswap_limit: ${SUP_MEM:-6g} # = mem_limit : pas de swap
+    pids_limit: ${SUP_PIDS:-1024}
+    shm_size: 512m # /dev/shm de Docker = 64 Mo par défaut, trop peu pour Chromium
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+
+    # ── Réseau : dédié, sortie Internet permise, ports publiés sur 127.0.0.1 uniquement ───────────────────
+    networks:
+      - superviseur-net
+    ports:
+      # Plage de prévisualisation des sites testés (MC_PREVIEW_PORT_RANGE). Jamais 0.0.0.0.
+      - "127.0.0.1:4100-4199:4100-4199"
+
+    healthcheck:
+      # Le planificateur écrit un battement chaque minute : sans battement depuis 3 minutes, le conteneur est « unhealthy ».
+      test: ["CMD-SHELL", "find /tmp/superviseur-battement -mmin -3 2>/dev/null | grep -q ."]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    labels:
+      fr.superviseur-seo.role: "superviseur"
+
+networks:
+  superviseur-net:
+    name: superviseur-seo-net
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-superviseur # nom stable, utile pour une règle de pare-feu facultative
+    ipam:
+      config:
+        - subnet: ${SUP_SUBNET:-172.29.77.0/24}
+
+# Noms explicites (préfixe « superviseur-seo- ») : jamais ceux de la production (mission-control-data, umami-db-data…).
+volumes:
+  claude-state:
+    name: superviseur-seo-claude-state
+  cache-git:
+    name: superviseur-seo-cache-git
+  worktrees:
+    name: superviseur-seo-worktrees
+  journaux:
+    name: superviseur-seo-journaux
+  npm-cache:
+    name: superviseur-seo-npm-cache
+  etat:
+    name: superviseur-seo-etat

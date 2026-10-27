@@ -194,7 +194,8 @@ const ARCHIVED_MESSAGE = (what: string) => `Ce site est archivé : réactivez-le
 
 /** Refuse (400) toute écriture sur un site ARCHIVÉ du module SEO (`Site.archivedAt`). Site inconnu ou actif : rien. */
 export async function assertSiteWritable(siteId: string, what = "modifier ses mots-clés"): Promise<void> {
-  const site = await prisma.site.findUnique({ where: { umamiWebsiteId: siteId }, select: { archivedAt: true } });
+  // L'identifiant est celui d'Umami ou, pour un site sans Umami, le Site.id (clé `umamiWebsiteId ?? id`).
+  const site = (await prisma.site.findUnique({ where: { umamiWebsiteId: siteId }, select: { archivedAt: true } })) ?? (await prisma.site.findUnique({ where: { id: siteId }, select: { archivedAt: true } }));
   if (site?.archivedAt) throw new HttpError(400, ARCHIVED_MESSAGE(what));
 }
 

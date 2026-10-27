@@ -1,0 +1,5 @@
+# Aucun secret dans l'image ni dans le contexte de construction.
+.env*
+sauvegardes
+.contexte-*
+*.md

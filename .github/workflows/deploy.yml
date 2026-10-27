@@ -16,7 +16,10 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40 # la suite (≈ 12 000 tests) dépassait 15 min et était annulée
+    # tsc sature le tas par défaut de Node (≈ 2 Go) depuis que le dépôt a grossi : on lui laisse de la place.
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

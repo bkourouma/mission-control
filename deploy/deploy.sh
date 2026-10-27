@@ -3,6 +3,19 @@
 # Idempotent : on peut le relancer à chaque mise à jour. Il ne touche ni aux autres conteneurs, ni à nginx, ni aux autres ports.
 #   MC_HOST  alias SSH du VPS            (défaut : CGCI)
 #   MC_DIR   dossier sur le VPS          (défaut : /home/deployer/mission-control)
+#
+# ORDRE DE DÉPLOIEMENT avec le superviseur SEO (conteneur « superviseur-seo », deploy/superviseur) :
+#   1. déployer d'abord la nouvelle version de deploy.sh (déploiement normal, le superviseur n'est pas encore installé, rien ne
+#      change) ;
+#   2. ENSUITE seulement lancer deploy/superviseur/install.sh sur le VPS (il coupe l'ancien relais).
+#   Inverser l'ordre ou déployer depuis une ancienne version de deploy.sh remettrait l'ancienne ligne cron.
+#   Vérification : install.sh refuse de couper l'ancien relais si le deploy.sh présent sur le VPS ne contient pas
+#   « superviseur-actif.sh » (ancienne version).
+# Superviseur actif (conteneur existant ET MC_SEO_SUPERVISOR_ENABLED différent de 0, voir deploy/superviseur-actif.sh) :
+#   - la ligne de l'ancien relais reste dans la crontab mais EN COMMENTAIRE avec la marque d'install.sh : « desinstaller.sh
+#     --retour-ancien-relais » la retrouve et la réactive ;
+#   - les crons de l'hôte « pr-follow » et « integrate » (install-claude-relay.sh) sont mis en commentaire de la même façon : le
+#     conteneur a ses propres suivis, jamais deux qui déposent des demandes de correction.
 set -euo pipefail
 
 HOST="${MC_HOST:-CGCI}"
@@ -86,19 +99,45 @@ echo "→ [3/4] Tâches planifiées de l'hôte (relevé GitHub, relais WhatsApp,
 "${SSH[@]}" "DIR='$DIR' bash -s" <<'REMOTE'
 set -euo pipefail
 START="# >>> mission-control >>>"; END="# <<< mission-control <<<"
-{
-  crontab -l 2>/dev/null | sed "/$START/,/$END/d" || true
-  cat <<CRON
+# Superviseur SEO actif (conteneur superviseur-seo existant ET MC_SEO_SUPERVISOR_ENABLED différent de 0 : test commun dans
+# deploy/superviseur-actif.sh, déjà envoyé à l'étape 1) : il remplace le relais Claude d'OpenClaw, donc la ligne « run-job.sh claude »
+# n'est pas remise EN SERVICE (jamais deux relais). Elle reste dans la crontab en commentaire AVEC la marque d'install.sh (MARQUE_CRON,
+# définie une seule fois dans superviseur-actif.sh) : « desinstaller.sh --retour-ancien-relais » la retrouve et la réactive.
+# Fichier absent, conteneur absent ou MC_SEO_SUPERVISOR_ENABLED=0 : comportement inchangé (ligne active).
+CLAUDE_CRON="* * * * * cd $DIR && ./deploy/run-job.sh claude >> logs/claude.log 2>&1"
+if [ -r "$DIR/deploy/superviseur-actif.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$DIR/deploy/superviseur-actif.sh"
+  if superviseur_actif; then
+    CLAUDE_CRON="# relais Claude d'OpenClaw remplacé par le superviseur SEO (deploy/superviseur) ; retour : desinstaller.sh --retour-ancien-relais
+${MARQUE_CRON}$CLAUDE_CRON"
+  fi
+  # Lecture sûre de la crontab : si « crontab -l » échoue pour une autre raison que « no crontab for … », on ne réécrit RIEN
+  # (un « crontab - » effacerait toutes les lignes de l'utilisateur).
+  if crontab_lire_sure; then
+    cron_hors_bloc="$(printf '%s\n' "$CRON_COURANTE" | sed "/$START/,/$END/d")"
+    if {
+      [ -z "$cron_hors_bloc" ] || printf '%s\n' "$cron_hors_bloc"
+      cat <<CRON
 $START
 */30 * * * * cd $DIR && ./deploy/run-job.sh collect >> logs/collect.log 2>&1
 * * * * * cd $DIR && ./deploy/run-job.sh relay >> logs/relay.log 2>&1
-* * * * * cd $DIR && ./deploy/run-job.sh claude >> logs/claude.log 2>&1
+$CLAUDE_CRON
 17 3 * * * cd $DIR && ./deploy/backup.sh >> logs/backup.log 2>&1
 5 4 * * 0 cd $DIR && for f in logs/*.log; do tail -n 2000 "\$f" > "\$f.tmp" && mv "\$f.tmp" "\$f"; done
 $END
 CRON
-} | crontab -
-crontab -l | sed -n "/$START/,/$END/p"
+    } | crontab -; then
+      crontab -l | sed -n "/$START/,/$END/p"
+    else
+      echo "   ⚠ écriture de la crontab refusée : crontab inchangée." >&2
+    fi
+  else
+    echo "   ⚠ tâches planifiées NON mises à jour (crontab illisible, voir ci-dessus). Le reste du déploiement continue." >&2
+  fi
+else
+  echo "   ⚠ deploy/superviseur-actif.sh absent du dossier envoyé : tâches planifiées NON mises à jour." >&2
+fi
 REMOTE
 
 echo "→ [4/4] Skill OpenClaw (pilotage depuis WhatsApp) et relais Claude (issues → pull requests)"

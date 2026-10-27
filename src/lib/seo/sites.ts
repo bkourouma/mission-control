@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { repoUrl } from "@/lib/repos";
 import { deleteSiteReportsDir } from "@/lib/seo/reports/pdf/store";
-import { adoptOrphans } from "@/lib/seo/site-keywords";
+import { adoptOrphans, keywordSiteKey } from "@/lib/seo/site-keywords";
 import { getPurgeState, PURGE_BATCH_ROWS, PURGE_PAUSE_MS, REAL_RUNS, schedulePurge, startPurgeInBackground, type PurgeSource } from "@/lib/seo/purge";
 import { normalizeDomain, resolveSiteScope, type CompetitorCreate, type SiteCreate, type SitePatch } from "@/lib/seo/sites-schemas";
 import {
@@ -106,9 +106,9 @@ export async function listSites(opts: { includeArchived?: boolean } = {}): Promi
   };
 }
 
-async function repoOf(umamiWebsiteId: string | null): Promise<LinkedRepoDto | null> {
-  if (!umamiWebsiteId) return null;
-  const repo = await prisma.projectRepo.findUnique({ where: { siteId: umamiWebsiteId }, include: { project: { select: { id: true, name: true } } } });
+/** Dépôt relié au site : `ProjectRepo.siteId` porte `keywordSiteKey(site)` (UUID Umami s'il existe, sinon l'identifiant du Site). */
+async function repoOf(site: Pick<Site, "id" | "umamiWebsiteId">): Promise<LinkedRepoDto | null> {
+  const repo = await prisma.projectRepo.findUnique({ where: { siteId: keywordSiteKey(site) }, include: { project: { select: { id: true, name: true } } } });
   if (!repo) return null;
   return { id: repo.id, fullName: repo.fullName, url: repoUrl(repo.fullName), projectId: repo.project.id, projectName: repo.project.name };
 }
@@ -121,7 +121,7 @@ export async function getSite(id: string): Promise<SiteDetailDto> {
     ...toSiteDto(site),
     competitors: site.competitors.map(toCompetitorDto).sort((a, b) => a.domain.localeCompare(b.domain)),
     folder: site.folder,
-    repo: await repoOf(site.umamiWebsiteId),
+    repo: await repoOf(site),
     ...(purge.gsc || purge.ga4 ? { purging: purge } : {}),
   };
 }
@@ -204,6 +204,12 @@ export async function updateSite(id: string, patch: SitePatch): Promise<SiteDeta
     // la mise à jour reste immédiate même pour un site de plus d'un million de lignes.
     await prisma.$transaction(async (tx) => {
       await tx.site.update({ where: { id }, data });
+      // La clé du site (UUID Umami sinon identifiant) a changé : le dépôt relié sous l'ancienne clé la suit, sauf si la nouvelle est déjà prise.
+      const oldKey = keywordSiteKey(current);
+      const newKey = keywordSiteKey({ id, umamiWebsiteId: data.umamiWebsiteId !== undefined ? (data.umamiWebsiteId as string | null) : current.umamiWebsiteId });
+      if (newKey !== oldKey && !(await tx.projectRepo.findUnique({ where: { siteId: newKey }, select: { id: true } }))) {
+        await tx.projectRepo.updateMany({ where: { siteId: oldKey }, data: { siteId: newKey } });
+      }
       for (const [changed, source] of [
         [gscChanged, "GSC"],
         [ga4Changed, "GA4"],

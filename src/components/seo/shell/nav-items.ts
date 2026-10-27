@@ -18,14 +18,17 @@ export const SEO_ROOT = "/seo";
 
 /** Entrées à afficher : hors site (siteId nul) ou dans un site. */
 export function navItems(siteId: string | null): NavItem[] {
+  // Point d'entrée unique : la boîte de réception des recommandations de tous les sites, première entrée du module.
+  const superviseur: NavItem = { id: "superviseur", label: "Superviseur", href: `${SEO_ROOT}/superviseur`, section: "global", disabled: false };
   const projets: NavItem = { id: "projets", label: "Projets", href: SEO_ROOT, section: "global", disabled: false };
   const dossiers: NavItem = { id: "dossiers", label: "Dossiers", href: `${SEO_ROOT}/dossiers`, section: "global", disabled: false };
   if (!siteId) {
-    return [projets, dossiers, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
+    return [superviseur, projets, dossiers, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
   }
   const base = `${SEO_ROOT}/${encodeURIComponent(siteId)}`;
   const site = (id: string, label: string, suffix: string): NavItem => ({ id, label, href: `${base}${suffix}`, section: "site", disabled: false });
   return [
+    superviseur,
     projets,
     dossiers,
     site("vue-ensemble", "Vue d'ensemble", ""),
@@ -75,7 +78,7 @@ export function activeItemId(items: NavItem[], pathname: string): string | null 
 export function switchSitePath(pathname: string, newSiteId: string): string {
   const target = encodeURIComponent(newSiteId);
   const segments = normalise(pathname).split("/"); // ["", "seo", id, ...reste]
-  if (segments[1] === "seo" && segments[2] && segments[2] !== "nouveau") {
+  if (segments[1] === "seo" && segments[2] && segments[2] !== "nouveau" && segments[2] !== "superviseur") {
     segments[2] = target;
     // Un document de rédaction appartient à un seul site : on retombe sur la liste (sinon page introuvable). Les onglets (fiche, optimisation) sont conservés.
     // Un rapport appartient à un seul site : on retombe sur la liste des rapports.

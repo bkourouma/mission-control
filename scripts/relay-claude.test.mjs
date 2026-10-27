@@ -1,10 +1,11 @@
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readLock, tryAcquire } from "./relay/locks.mjs";
 import {
   ALLOWED_TOOLS,
   extractReportJson,
@@ -33,6 +34,9 @@ import {
   parseIssueNumber,
   parsePrUrl,
   prBody,
+  readConfig,
+  gitSupportsWorktree,
+  RUN_KINDS,
   splitCommand,
   unsafePaths,
 } from "./relay-claude.mjs";
@@ -88,6 +92,26 @@ describe("logique pure", () => {
       GH_TOKEN: "x",
     });
     expect(Object.keys(env).sort()).toEqual(["CI", "CLAUDE_CONFIG_DIR", "HOME", "PATH"]);
+  });
+  it("environnement de Claude : seule la variable de modèle des sous-agents peut s'ajouter, aucun secret", () => {
+    const env = claudeEnv({ PATH: "/bin", INGEST_TOKEN: "x", AGENT_TOKEN: "x" }, { CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-5-5", INGEST_TOKEN: "y", GH_TOKEN: "y" });
+    expect(env).toEqual({ PATH: "/bin", CI: "1", CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-5-5" });
+    expect(claudeEnv({ PATH: "/bin" }, { CLAUDE_CODE_SUBAGENT_MODEL: "" })).toEqual({ PATH: "/bin", CI: "1" });
+  });
+  it("types de runs, limites par défaut et configuration du parallélisme", () => {
+    expect(RUN_KINDS).toEqual(["ISSUE", "SEO_AUDIT", "SUPERVISEUR", "PR_FIX"]);
+    const cfg = readConfig({ INGEST_TOKEN: "t", WORK_ROOT: join(tmpdir(), "x", "work"), MC_SLOT: "2", MC_CLAUDE_MAX_PARALLEL: "5" });
+    expect(cfg).toMatchObject({ slot: 2, maxParallel: 5, repoLockWaitMs: 3_600_000, prFixMaxAttempts: 2, maxMs: 45 * 60_000, seoMaxMs: 30 * 60_000, budget: 5, model: "claude-sonnet-5-5" });
+    expect(cfg.limits.SUPERVISEUR).toMatchObject({ maxMs: 45 * 60_000, budget: 5, maxSubagents: 3 });
+    expect(cfg.limits.PR_FIX).toMatchObject({ maxMs: 30 * 60_000, budget: 3 });
+    expect(cfg.stateDir).toBe(join(tmpdir(), "x", "state"));
+    expect(cfg.locksDir).toBe(join(tmpdir(), "x", "state", "locks"));
+    expect(readConfig({ MC_SLOT: "abc", MC_PR_FIX_MAX_ATTEMPTS: "0" })).toMatchObject({ slot: null, maxParallel: 2, prFixMaxAttempts: 0 });
+  });
+  it("git worktree : version minimale 2.17", () => {
+    expect(gitSupportsWorktree("git version 2.43.0.windows.1")).toBe(true);
+    expect(gitSupportsWorktree("git version 2.5.0")).toBe(false);
+    expect(gitSupportsWorktree("n'importe quoi")).toBe(false);
   });
   it("outils : rien de réseau ni de push n'est autorisé, et le dossier d'OpenClaw est interdit", () => {
     expect(ALLOWED_TOOLS.some((t) => /gh|curl|wget|push|WebFetch|WebSearch/.test(t))).toBe(false);
@@ -246,7 +270,11 @@ if (is("issue", "view")) {
   console.log(JSON.stringify({ number: Number(a[2]), title: "Corriger le bouton", body: "Le bouton Enregistrer ne répond plus.", author: { login: process.env.FAKE_AUTHOR || "bkourouma" }, state: process.env.FAKE_STATE || "OPEN", url: "https://github.com/bkourouma/abracodabra/issues/" + a[2] }));
 } else if (is("issue", "create")) console.log("https://github.com/bkourouma/abracodabra/issues/7");
 else if (is("issue", "comment")) {}
-else if (is("repo", "clone")) execFileSync("git", ["clone", "-q", process.env.FAKE_ORIGIN, a[3]]);
+else if (is("repo", "clone")) {
+  // gh repo clone <repo> <dir> [-- <options git>] : les options après « -- » vont à git clone (ex. --bare).
+  const sep = a.indexOf("--");
+  execFileSync("git", ["clone", "-q", ...(sep >= 0 ? a.slice(sep + 1) : []), process.env.FAKE_ORIGIN, a[3]]);
+}
 else if (is("repo", "view")) console.log("main");
 else if (is("pr", "create")) console.log("https://github.com/bkourouma/abracodabra/pull/8");
 else if (a[0] === "api") console.log("bkourouma");
@@ -396,6 +424,9 @@ function relay(c, dash, { mode = "ok", args = [], env = {} } = {}) {
           MC_TRUSTED_AUTHORS: "",
           FAKE_AUTHOR: "",
           FAKE_STATE: "",
+          MC_SLOT: "",
+          MC_CLAUDE_MAX_PARALLEL: "",
+          MC_REPO_LOCK_WAIT_MIN: "",
           ...env,
         },
         timeout: 90_000,
@@ -443,9 +474,9 @@ describe("relay-claude (intégration)", () => {
       expect(pr[pr.indexOf("--body") + 1]).toContain("Résout #7.");
       expect(pr[pr.indexOf("--body") + 1]).toContain("https://dash.example.com/runs/cmusNEW0001");
 
-      // Claude : lancé dans le dossier du dépôt, avec la consigne sur son entrée, sans aucun secret.
+      // Claude : lancé dans le worktree du run (cache git + worktree, pas de clone partagé), avec la consigne sur son entrée, sans aucun secret.
       const claude = calls.find((x) => x.claude).claude;
-      expect(claude.cwd.replace(/\\/g, "/")).toContain("/work/bkourouma__abracodabra");
+      expect(claude.cwd.replace(/\\/g, "/")).toContain("/work/wt/bkourouma__abracodabra/");
       expect(claude.prompt).toContain("Ajouter une page À propos");
       expect(claude.prompt).toContain("branche « claude/issue-7 »");
       expect(claude.args).toEqual(expect.arrayContaining(["--output-format", "stream-json", "--verbose", "--allowedTools", "--disallowedTools", "--max-budget-usd", "5", "--model", "claude-sonnet-5-5"]));
@@ -461,6 +492,12 @@ describe("relay-claude (intégration)", () => {
       expect(JSON.stringify(dash.reports)).not.toContain(TOKEN);
       expect(r.stdout + r.stderr).not.toContain(TOKEN);
       expect(dash.seen.auth).toEqual(new Set([`Bearer ${TOKEN}`]));
+
+      // Cache git bare, worktree supprimé, verrous libérés, PR notée pour le suivi.
+      expect(existsSync(join(c.work, "cache", "bkourouma__abracodabra.git", "HEAD"))).toBe(true);
+      expect(readdirSync(join(c.work, "wt")).flatMap((d) => readdirSync(join(c.work, "wt", d)))).toEqual([]);
+      expect(existsSync(join(c.dir, "state", "locks")) ? readdirSync(join(c.dir, "state", "locks")) : []).toEqual([]);
+      expect(JSON.parse(readFileSync(join(c.dir, "state", "prs", "bkourouma__abracodabra-8.json"), "utf8"))).toMatchObject({ repo: "bkourouma/abracodabra", number: 8, branch: "claude/issue-7", runId: "cmusNEW0001", issueNumber: 7 });
     } finally {
       await dash.close();
     }
@@ -867,10 +904,13 @@ describe("relay-claude (intégration)", () => {
     try {
       const ok = await relay(c, dash, { args: ["--check"], env: { CLAUDE_CMD: `node -e "console.log(JSON.stringify({loggedIn:true}))"` } });
       expect(ok.code, ok.stdout + ok.stderr).toBe(0);
+      expect(ok.stdout + ok.stderr).not.toContain(TOKEN); // --check n'affiche aucun jeton
       expect(ok.stdout).toContain("✓ git");
       expect(ok.stdout).toContain("✓ gh connecté — bkourouma");
       expect(ok.stdout).toContain("✓ claude connecté");
       expect(ok.stdout).toContain("✓ dashboard joignable");
+      expect(ok.stdout).toMatch(/✓ parallélisme — .*git worktree disponible/);
+      expect(ok.stdout).toContain("✓ limites — ISSUE 45 min, 5 $ ; SEO_AUDIT 30 min, 5 $ ; SUPERVISEUR 45 min, 5 $ (3 sous-agents) ; PR_FIX 30 min, 3 $");
       expect(dash.seen.claims).toBe(0);
 
       const ko = await relay(c, dash, { args: ["--check"], env: { CLAUDE_CMD: `node -e "console.log(JSON.stringify({loggedIn:false}))"` } });
@@ -880,4 +920,131 @@ describe("relay-claude (intégration)", () => {
       await dash.close();
     }
   }, 60_000);
+});
+
+describe("emplacements pris par le relais lui-même (hors run-job.sh)", () => {
+  const locksOf = (c) => join(c.dir, "state", "locks");
+  const slotFiles = (c) => (existsSync(locksOf(c)) ? readdirSync(locksOf(c)).filter((f) => f.startsWith("slot-")).sort() : []);
+  const takeAll = (c, n) => Array.from({ length: n }, (_, i) => tryAcquire(locksOf(c), `slot-${i + 1}`, { staleMs: 0, info: { kind: "slot" } }));
+
+  it("tous les emplacements sont pris : message daté, code 0, le dashboard n'est pas appelé, les verrous des autres intacts", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [OLD_RUN] });
+    const held = takeAll(c, 2);
+    try {
+      expect(held.every((l) => l.acquired)).toBe(true);
+      const r = await relay(c, dash, { env: { MC_CLAUDE_MAX_PARALLEL: "2" } });
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stdout).toMatch(/^\[\d{4}-\d{2}-\d{2}T[^\]]+\] claude : 2 run\(s\) déjà en cours \(tous les emplacements sont pris\), on saute\n$/);
+      expect(dash.seen.claims).toBe(0);
+      expect(dash.reports).toEqual([]);
+      expect(c.calls()).toEqual([]);
+      expect(slotFiles(c)).toEqual(["slot-1.lock", "slot-2.lock"]);
+      expect(readLock(locksOf(c), "slot-1")).toMatchObject({ pid: process.pid, kind: "slot" });
+    } finally {
+      held.forEach((l) => l.release());
+      await dash.close();
+    }
+  }, 180_000);
+
+  it("un emplacement libre : le run se déroule (« Emplacement 2/2 »), puis le verrou est libéré", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [NEW_RUN] });
+    const [first] = takeAll(c, 1);
+    try {
+      const r = await relay(c, dash, { env: { MC_CLAUDE_MAX_PARALLEL: "2" } });
+      expect(r.code, r.stderr).toBe(0);
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(events(dash.reports).some((e) => e.message === "Emplacement 2/2")).toBe(true);
+      expect(slotFiles(c)).toEqual(["slot-1.lock"]); // celui des autres, intact ; slot-2 libéré
+    } finally {
+      first.release();
+      await dash.close();
+    }
+    expect(slotFiles(c)).toEqual([]);
+  }, 180_000);
+
+  it("MC_SLOT valide : le relais prend AUSSI le verrou interne slot-<i> (sans toucher aux autres) et le libère à la fin", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [NEW_RUN] });
+    const [first, second] = takeAll(c, 2);
+    first.release(); // slot-1 libre, slot-2 tenu par un autre
+    try {
+      const r = await relay(c, dash, { env: { MC_CLAUDE_MAX_PARALLEL: "2", MC_SLOT: "1" } });
+      expect(r.code, r.stderr).toBe(0);
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(events(dash.reports).some((e) => e.message === "Emplacement 1/2")).toBe(true);
+      expect(slotFiles(c)).toEqual(["slot-2.lock"]); // slot-1 pris puis libéré ; slot-2 intact
+      expect(readLock(locksOf(c), "slot-2").pid).toBe(process.pid);
+    } finally {
+      second.release();
+      await dash.close();
+    }
+    expect(slotFiles(c)).toEqual([]);
+  }, 180_000);
+
+  it("MC_SLOT déjà tenu par un processus vivant : « emplacement i déjà tenu par le pid n, on saute », code 0, rien n'est pris", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [NEW_RUN] });
+    const held = takeAll(c, 1); // slot-1 tenu (par ce processus de test, vivant)
+    try {
+      const r = await relay(c, dash, { env: { MC_CLAUDE_MAX_PARALLEL: "2", MC_SLOT: "1" } });
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stdout).toMatch(new RegExp(`claude : emplacement 1 déjà tenu par le pid ${process.pid}, on saute\n$`));
+      expect(dash.seen.claims).toBe(0);
+      expect(dash.reports).toEqual([]);
+      expect(c.calls()).toEqual([]);
+      expect(slotFiles(c)).toEqual(["slot-1.lock"]);
+      expect(readLock(locksOf(c), "slot-1").pid).toBe(process.pid); // verrou de l'autre intact
+    } finally {
+      held.forEach((l) => l.release());
+      await dash.close();
+    }
+  }, 180_000);
+
+  it("MC_SLOT valide sans aucun verrou posé : le run a lieu et le verrou slot-<i> est libéré ensuite", async () => {
+    const c2 = fresh();
+    const dash2 = await startDashboard({ runs: [NEW_RUN] });
+    try {
+      const r2 = await relay(c2, dash2, { env: { MC_SLOT: "2" } });
+      expect(r2.code, r2.stderr).toBe(0);
+      expect(finalStatus(dash2.reports)).toBe("SUCCESS");
+      expect(slotFiles(c2)).toEqual([]);
+    } finally {
+      await dash2.close();
+    }
+  }, 180_000);
+
+  it("verrou slot d'un processus mort : repris ; --check ne prend aucun emplacement", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [NEW_RUN] });
+    const dead = tryAcquire(locksOf(c), "slot-1", { pid: 2147483000, staleMs: 0, info: { kind: "slot" } });
+    expect(dead.acquired).toBe(true);
+    try {
+      const check = await relay(c, dash, { args: ["--check"], env: { MC_CLAUDE_MAX_PARALLEL: "1", CLAUDE_CMD: `node -e "console.log(JSON.stringify({loggedIn:true}))"` } });
+      expect(check.code, check.stdout + check.stderr).toBe(0);
+      expect(readLock(locksOf(c), "slot-1").pid).toBe(2147483000); // --check n'a rien repris
+      const r = await relay(c, dash, { env: { MC_CLAUDE_MAX_PARALLEL: "1" } });
+      expect(r.code, r.stderr).toBe(0);
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(events(dash.reports).some((e) => e.message === "Emplacement 1/1")).toBe(true);
+      expect(slotFiles(c)).toEqual([]);
+    } finally {
+      await dash.close();
+    }
+  }, 180_000);
+
+  it("l'environnement de Claude ne contient ni AGENT_TOKEN ni GH_TOKEN ni INGEST_TOKEN, même présents chez le relais", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [NEW_RUN] });
+    try {
+      const r = await relay(c, dash, { env: { AGENT_TOKEN: "agent-secret-aaa", GH_TOKEN: "gh-secret-bbb", GITHUB_TOKEN: "gh-secret-ccc" } });
+      expect(r.code, r.stderr).toBe(0);
+      const claude = c.calls().find((x) => x.claude).claude;
+      for (const k of ["AGENT_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "INGEST_TOKEN"]) expect(claude.envKeys, k).not.toContain(k);
+      expect(JSON.stringify(c.calls())).not.toMatch(/agent-secret-aaa|gh-secret-bbb|gh-secret-ccc/);
+    } finally {
+      await dash.close();
+    }
+  }, 180_000);
 });

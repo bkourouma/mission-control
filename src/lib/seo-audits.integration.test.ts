@@ -239,6 +239,84 @@ describe("dépôt du code d'un site", () => {
   });
 });
 
+describe("dépôt du code d'un site sans Umami (clé = identifiant du Site)", () => {
+  const UMAMI = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const mk = (domain: string, extra: { umamiWebsiteId?: string; archivedAt?: Date } = {}) => db.prisma.site.create({ data: { name: domain, domain, scopeValue: domain, ...extra } });
+
+  it("relie et délie un site sans Umami par son identifiant ; ProjectRepo.siteId porte l'identifiant du Site", async () => {
+    const site = await mk("sans-umami.test");
+    const p = await db.prisma.project.create({ data: { name: "Sans Umami", repos: { create: [{ fullName: "bkourouma/sans-umami" }] } } });
+    const repo = await db.prisma.projectRepo.findFirstOrThrow({ where: { projectId: p.id } });
+
+    expect((await audits.getSiteRepo(site.id)).linked).toBeNull();
+    expect((await audits.setSiteRepo(site.id, repo.id)).linked?.fullName).toBe("bkourouma/sans-umami");
+    expect((await db.prisma.projectRepo.findUniqueOrThrow({ where: { id: repo.id } })).siteId).toBe(site.id);
+    expect((await audits.getSiteRepo(site.id)).linked?.id).toBe(repo.id);
+    expect((await audits.setSiteRepo(site.id, null)).linked).toBeNull();
+    expect((await db.prisma.projectRepo.findUniqueOrThrow({ where: { id: repo.id } })).siteId).toBeNull();
+  });
+
+  it("un site avec Umami se lit et s'écrit par l'UUID Umami OU par l'identifiant du Site, avec la même clé (l'UUID)", async () => {
+    const site = await mk("avec-umami.test", { umamiWebsiteId: UMAMI });
+    const p = await db.prisma.project.create({ data: { name: "Avec Umami", repos: { create: [{ fullName: "bkourouma/avec-umami" }] } } });
+    const repo = await db.prisma.projectRepo.findFirstOrThrow({ where: { projectId: p.id } });
+
+    await audits.setSiteRepo(site.id, repo.id); // par identifiant du Site
+    expect((await db.prisma.projectRepo.findUniqueOrThrow({ where: { id: repo.id } })).siteId).toBe(UMAMI);
+    expect((await audits.getSiteRepo(UMAMI)).linked?.id).toBe(repo.id);
+    expect((await audits.getSiteRepo(site.id)).linked?.id).toBe(repo.id);
+    await audits.setSiteRepo(UMAMI, null); // par UUID Umami
+    expect((await audits.getSiteRepo(site.id)).linked).toBeNull();
+  });
+
+  it("une liaison existante sous l'UUID Umami continue de marcher ; une ancienne liaison sous l'identifiant est reprise sous la clé", async () => {
+    const umami = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const site = await mk("ancien.test", { umamiWebsiteId: umami });
+    const p = await db.prisma.project.create({ data: { name: "Ancien", repos: { create: [{ fullName: "bkourouma/ancien", siteId: site.id }] } } });
+    const repo = await db.prisma.projectRepo.findFirstOrThrow({ where: { projectId: p.id } });
+    expect((await audits.getSiteRepo(umami)).linked?.id).toBe(repo.id);
+    await audits.setSiteRepo(site.id, repo.id);
+    expect((await db.prisma.projectRepo.findUniqueOrThrow({ where: { id: repo.id } })).siteId).toBe(umami);
+  });
+
+  it("un dépôt déjà relié à un autre site : 409, quel que soit le type de site", async () => {
+    const umami = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const a = await mk("a-409.test");
+    const b = await mk("b-409.test", { umamiWebsiteId: umami });
+    const p = await db.prisma.project.create({ data: { name: "409", repos: { create: [{ fullName: "bkourouma/deux-sites" }] } } });
+    const repo = await db.prisma.projectRepo.findFirstOrThrow({ where: { projectId: p.id } });
+    await audits.setSiteRepo(a.id, repo.id);
+    await expect(audits.setSiteRepo(b.id, repo.id)).rejects.toMatchObject({ status: 409 });
+    await expect(audits.setSiteRepo(umami, repo.id)).rejects.toMatchObject({ status: 409 });
+    expect((await db.prisma.projectRepo.findUniqueOrThrow({ where: { id: repo.id } })).siteId).toBe(a.id);
+  });
+
+  it("un site archivé ne peut ni se lier ni se délier (400), avec ou sans Umami ; la lecture reste permise", async () => {
+    const umami = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const a = await mk("archive-sans.test", { archivedAt: new Date() });
+    const b = await mk("archive-avec.test", { umamiWebsiteId: umami, archivedAt: new Date() });
+    const p = await db.prisma.project.create({ data: { name: "Archive", repos: { create: [{ fullName: "bkourouma/archive" }] } } });
+    const repo = await db.prisma.projectRepo.findFirstOrThrow({ where: { projectId: p.id } });
+    await expect(audits.setSiteRepo(a.id, repo.id)).rejects.toMatchObject({ status: 400 });
+    await expect(audits.setSiteRepo(b.id, null)).rejects.toMatchObject({ status: 400 });
+    await expect(audits.setSiteRepo(umami, repo.id)).rejects.toMatchObject({ status: 400 });
+    expect((await audits.getSiteRepo(a.id)).linked).toBeNull();
+    expect((await db.prisma.projectRepo.findUniqueOrThrow({ where: { id: repo.id } })).siteId).toBeNull();
+  });
+
+  it("reportPublication retrouve le dépôt d'un site sans Umami (ClaudeRun.siteId = identifiant du Site)", async () => {
+    const site = await mk("rapport-sans-umami.test");
+    const run = await db.prisma.claudeRun.create({
+      data: { kind: "SEO_AUDIT", siteId: site.id, siteDomain: site.domain, title: "D", status: "SUCCESS", report: JSON.stringify(REPORT) },
+    });
+    expect(await audits.reportPublication(run.id)).toBeNull();
+    const p = await db.prisma.project.create({ data: { name: "Rapport", repos: { create: [{ fullName: "bkourouma/rapport-sans-umami", defaultBranch: "main" }] } } });
+    const repo = await db.prisma.projectRepo.findFirstOrThrow({ where: { projectId: p.id } });
+    await audits.setSiteRepo(site.id, repo.id);
+    expect(await audits.reportPublication(run.id)).toMatchObject({ repo: "bkourouma/rapport-sans-umami", defaultBranch: "main" });
+  });
+});
+
 describe("rapport en Markdown", () => {
   it("téléchargeable une fois le rapport rendu ; versé dans le dépôt seulement si le site en a un ; la PR arrive après la fin", async () => {
     const done = await db.prisma.claudeRun.findFirstOrThrow({ where: { kind: "SEO_AUDIT", siteId: "site-1", status: "SUCCESS" } });

@@ -27,10 +27,21 @@ for v in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL; do
   if [ -n "${!v:-}" ]; then printf 'export %s=%q\n' "$v" "${!v}" >> "$env_claude"; fi
 done
 
-mkdir -p /tmp/superviseur-verrous /work/logs /work/cache /work/worktrees /work/npm-cache
-for d in /work/logs /work/cache /work/worktrees /work/npm-cache "$CLAUDE_CONFIG_DIR"; do
+# État du relais (verrous, fiches de PR suivies, compteurs de tentatives) : volume dédié monté sur /work/state. Sans MC_STATE_DIR,
+# le relais écrirait dans dirname(WORK_ROOT)/state, donc ici /work/state : on le fixe explicitement pour que ce soit voulu.
+export MC_STATE_DIR="${MC_STATE_DIR:-/work/state}"
+
+mkdir -p /tmp/superviseur-verrous /work/logs /work/cache /work/worktrees /work/npm-cache "$MC_STATE_DIR"
+for d in /work/logs /work/cache /work/worktrees /work/npm-cache "$MC_STATE_DIR" "$CLAUDE_CONFIG_DIR"; do
   [ -w "$d" ] || echo "AVERTISSEMENT : $d n'est pas accessible en écriture (volume manquant ou mauvais propriétaire)." >&2
 done
+
+# Démarrage du conteneur (processus principal, enfant de tini) : aucun processus ne survit à un redémarrage, donc TOUS les verrous
+# du relais laissés dans le volume d'état sont périmés. On les vide (évite aussi qu'un pid réutilisé fasse croire qu'un verrou est vivant).
+# Jamais depuis « docker exec » ni un autre mode : un second entrypoint ne doit pas effacer les verrous d'un relais vivant.
+if [ "$mode" = planificateur ] && [ "$PPID" = 1 ] && [ -d "$MC_STATE_DIR/locks" ]; then
+  find "$MC_STATE_DIR/locks" -mindepth 1 -delete 2>/dev/null || echo "AVERTISSEMENT : verrous périmés non purgés dans $MC_STATE_DIR/locks." >&2
+fi
 
 case "$mode" in
   planificateur) exec /opt/superviseur/bin/planificateur.sh ;;

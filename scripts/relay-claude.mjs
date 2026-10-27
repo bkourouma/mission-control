@@ -30,7 +30,9 @@
  *     un run qui trouve le dépôt occupé attend tant que le porteur est vivant, jusqu'au plafond absolu
  *     MC_REPO_LOCK_WAIT_MIN, en envoyant des battements au dashboard),
  *     `cache-…` (fetch / création / suppression de worktree), `wt-…` (worktree vivant), `seo-…` (analyse SEO en cours).
- *   - Parallélisme : `deploy/run-job.sh` tient jusqu'à MC_CLAUDE_MAX_PARALLEL emplacements et passe MC_SLOT=<n> ; une
+ *   - Parallélisme : `deploy/run-job.sh` (hôte) ou le planificateur du conteneur tient jusqu'à MC_CLAUDE_MAX_PARALLEL
+ *     emplacements et passe MC_SLOT=<n> ; avec MC_SLOT le relais prend AUSSI le verrou interne `slot-<n>` (déjà tenu par un
+ *     autre relais : il saute, code 0), de sorte qu'un lancement manuel et le planificateur s'excluent. Une
  *     invocation traite ses runs l'un après l'autre. Sans MC_SLOT (lancé directement, hors run-job.sh), le relais applique
  *     lui-même la limite : verrous `slot-1` … `slot-N` dans `<MC_STATE_DIR>/locks/` (libérés en fin d'invocation ou à la
  *     mort du processus) ; tous pris => message daté et sortie 0 sans appeler le dashboard.
@@ -50,7 +52,7 @@
  *   GIT_CMD / GH_CMD / CLAUDE_CMD   commandes (défaut git, gh, claude ; découpées comme OPENCLAW_CMD)
  *   WORK_ROOT                  dossier de travail (défaut ~/mc-claude/work) — hors de ~/.openclaw, interdit à Claude
  *   MC_STATE_DIR               dossier d'état : locks/, prs/, fix-requests/ (défaut : « state » à côté de WORK_ROOT)
- *   MC_SLOT                    numéro d'emplacement donné par run-job.sh (sinon le relais prend lui-même un verrou slot-i)
+ *   MC_SLOT                    numéro d'emplacement donné par run-job.sh / le planificateur (le relais tient aussi le verrou slot-<n> ; sans lui, il prend lui-même un verrou slot-i)
  *   MC_CLAUDE_MAX_PARALLEL     nombre d'emplacements (1 à 8, défaut 2) — appliqué par run-job.sh, ou par le relais sans MC_SLOT
  *   MC_REPO_LOCK_WAIT_MIN      plafond absolu de l'attente d'un dépôt occupé, en minutes (défaut 60 : plus long que le plus
  *                              long porteur, 45 min + marge)
@@ -968,7 +970,7 @@ function markFix(cfg, run, patch) {
  * nouveaux commits sur cette même branche (sans --force : si le distant a avancé, la poussée échoue et l'échec est rapporté).
  * Aucune nouvelle PR. `send` : appel au dashboard (run PR_FIX réclamé) ou fonction sans effet (demande locale de pr-follow).
  * Ne lève jamais.
- * @param {{id:string,repo:string,branch:string,prNumber:number,prUrl?:string,defaultBranch?:string,attempt?:number,maxAttempts?:number,failures?:object[],title?:string}} run
+ * @param {{id:string,repo:string,branch:string,prNumber:number,prUrl?:string,defaultBranch?:string,attempt?:number,maxAttempts?:number,failures?:object[],title?:string,context?:string}} run
  */
 export async function processPrFix(run, cfg, send, log = console.log) {
   const limits = cfg.limits.PR_FIX;
@@ -1014,7 +1016,7 @@ export async function processPrFix(run, cfg, send, log = console.log) {
     say(`Branche ${run.branch} (PR n°${prNumber}) récupérée : tentative ${run.attempt ?? "?"}/${run.maxAttempts ?? "?"}`);
     await reporter.flush();
 
-    const prompt = buildFixPrompt({ repo: run.repo, branch: run.branch, base, prNumber, attempt: run.attempt ?? 1, maxAttempts: run.maxAttempts ?? cfg.prFixMaxAttempts, failures: Array.isArray(run.failures) ? run.failures : [] });
+    const prompt = buildFixPrompt({ repo: run.repo, branch: run.branch, base, prNumber, attempt: run.attempt ?? 1, maxAttempts: run.maxAttempts ?? cfg.prFixMaxAttempts, failures: Array.isArray(run.failures) ? run.failures : [], context: run.context === "integration" ? "integration" : "ci" });
     const outcome = await runClaude({ cfg, cwd: dir, args: claudeArgsFor("PR_FIX", { model: cfg.model, budget: limits.budget }), prompt, reporter, say, maxMs: limits.maxMs });
     if (outcome.stopped) {
       say("Correction arrêtée : rien n'est poussé sur GitHub.");
@@ -1024,7 +1026,7 @@ export async function processPrFix(run, cfg, send, log = console.log) {
     }
     claudeResultOrFail(outcome, fail);
 
-    await commitRemaining({ git, need, say, message: `Correction de la CI (PR #${prNumber}, tentative ${run.attempt ?? 1})\n\n${TRAILER}` });
+    await commitRemaining({ git, need, say, message: `${run.context === "integration" ? "Correction de l'intégration" : "Correction de la CI"} (PR #${prNumber}, tentative ${run.attempt ?? 1})\n\n${TRAILER}` });
     const commits = Number((await need(git(["rev-list", "--count", `${before}..HEAD`]), "git rev-list")).trim());
     if (!commits) fail("Claude n'a rien corrigé");
     const leaked = unsafePaths((await need(git(["diff", "--name-only", `${before}..HEAD`]), "git diff")).split("\n").filter(Boolean));
@@ -1048,6 +1050,7 @@ export async function processPrFix(run, cfg, send, log = console.log) {
 
 /** Demande de correction déposée par pr-follow → run PR_FIX (identifiant court : la clé du worktree est tronquée à 40 caractères). */
 export function runFromFixRequest(req, cfg) {
+  const integration = req.context === "integration";
   return {
     id: `fix-pr${Number(req.number)}-a${Number(req.attempt) || 1}`,
     kind: "PR_FIX",
@@ -1059,7 +1062,8 @@ export function runFromFixRequest(req, cfg) {
     attempt: Number(req.attempt) || 1,
     maxAttempts: Number(req.maxAttempts) || cfg.prFixMaxAttempts,
     failures: Array.isArray(req.failures) ? req.failures : [],
-    title: `Correction de la CI de la PR n°${req.number}`,
+    ...(integration ? { context: "integration" } : {}),
+    title: integration ? `Correction de l'intégration de la PR n°${req.number}` : `Correction de la CI de la PR n°${req.number}`,
   };
 }
 
@@ -1129,7 +1133,8 @@ async function check(cfg, call, log) {
   let ok = true;
   const line = (good, label, detail = "") => {
     ok &&= good;
-    log(`${good ? "✓" : "✗"} ${label}${detail ? ` — ${detail}` : ""}`);
+    const text = `${good ? "✓" : "✗"} ${label}${detail ? ` — ${detail}` : ""}`;
+    log(cfg.token ? text.split(cfg.token).join("***") : text);
   };
   const git = await exec(cfg.git, ["--version"]);
   line(git.code === 0, "git", git.code === 0 ? git.stdout.trim() : shortError(git.stderr));
@@ -1229,7 +1234,14 @@ export async function main({ argv = process.argv.slice(2), env = process.env, lo
 
   let held = null;
   try {
-    if (!cfg.slot) {
+    if (cfg.slot) {
+      const lock = tryAcquire(cfg.locksDir, `slot-${cfg.slot}`, { staleMs: 0, info: { kind: "slot" } });
+      if (!lock.acquired) {
+        log(`[${new Date().toISOString()}] claude : emplacement ${cfg.slot} déjà tenu par le pid ${lock.holder?.pid ?? "?"}, on saute`);
+        return 0;
+      }
+      held = { slot: cfg.slot, release: () => lock.release() };
+    } else {
       held = takeSlot(cfg);
       if (!held) {
         log(`[${new Date().toISOString()}] claude : ${cfg.maxParallel} run(s) déjà en cours (tous les emplacements sont pris), on saute`);

@@ -2,7 +2,7 @@
 # Sauvegarde l'état utile du superviseur SEO (hôte VPS).
 #   ./sauvegarder.sh [--dry-run] [--destination DOSSIER] [--garder N] [--avec-worktrees] [--aide]
 # Produit un dossier horodaté superviseur-seo-AAAAMMJJ-HHMMSS/ contenant un .tar.gz par volume :
-#   claude-state (connexion Claude : SENSIBLE) et journaux ; en option worktrees.
+#   claude-state (connexion Claude : SENSIBLE), etat (fiches de PR suivies, compteurs de tentatives : petit) et journaux ; en option worktrees.
 # Jamais sauvegardés : cache-git et npm-cache (reconstructibles) ; JAMAIS le fichier de secrets (.env.superviseur).
 set -euo pipefail
 APPEL="$PWD"   # pour résoudre les chemins relatifs donnés par l'appelant
@@ -18,7 +18,7 @@ aide() {
   cat <<'AIDE'
 Usage : ./sauvegarder.sh [--dry-run] [--destination DOSSIER] [--garder N] [--avec-worktrees] [--aide]
 
-Sauvegarde les volumes claude-state (connexion Claude) et journaux, chacun dans un .tar.gz, regroupés dans un
+Sauvegarde les volumes claude-state (connexion Claude), etat (fiches de PR, compteurs : petit) et journaux, chacun dans un .tar.gz, regroupés dans un
 dossier horodaté superviseur-seo-AAAAMMJJ-HHMMSS/. Les volumes sont lus en lecture seule par un conteneur
 éphémère sans réseau ; le superviseur peut continuer à tourner.
 
@@ -59,8 +59,8 @@ case "$DESTINATION" in /*) ;; *) DESTINATION="$APPEL/$DESTINATION" ;; esac
 IMAGE="$(image_superviseur)"
 garde_nom "${VOLUMES[@]}"
 
-# Volumes à sauvegarder (claude-state, journaux, et en option worktrees). Jamais cache-git ni npm-cache.
-A_SAUVER=(superviseur-seo-claude-state superviseur-seo-journaux)
+# Volumes à sauvegarder (claude-state, etat, journaux, et en option worktrees). Jamais cache-git ni npm-cache.
+A_SAUVER=(superviseur-seo-claude-state superviseur-seo-etat superviseur-seo-journaux)
 if [ "$AVEC_WORKTREES" = "1" ]; then A_SAUVER+=(superviseur-seo-worktrees); fi
 
 cat >&2 <<'ATTENTION'

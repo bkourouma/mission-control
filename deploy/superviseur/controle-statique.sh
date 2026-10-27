@@ -43,6 +43,30 @@ exige 'mem_limit:'                              "limite de mémoire"
 exige 'cpus:'                                   "limite de CPU"
 exige 'restart:[[:space:]]*unless-stopped'      "redémarrage automatique"
 
+# Volume d'état du relais (MC_STATE_DIR) : la racine est en lecture seule, /work/state doit être un volume nommé dédié.
+exige '^[[:space:]]*-[[:space:]]*etat:/work/state'      "volume d'état monté sur /work/state"
+exige 'MC_STATE_DIR:[[:space:]]*/work/state'    "MC_STATE_DIR=/work/state dans l'environnement"
+exige '^[[:space:]]+name:[[:space:]]+superviseur-seo-etat' "volume nommé superviseur-seo-etat"
+if grep -q 'work/state' Dockerfile && grep -q 'MC_STATE_DIR=/work/state' Dockerfile; then ok "Dockerfile : /work/state créé, MC_STATE_DIR défini"; else echec "Dockerfile : /work/state ou MC_STATE_DIR manquant"; fi
+if grep -q -F 'locks' bin/entrypoint.sh && grep -q -F -e '-delete' bin/entrypoint.sh; then ok "entrypoint : verrous périmés vidés au démarrage"; else echec "entrypoint : purge de \$MC_STATE_DIR/locks absente"; fi
+
+# Les volumes du compose sont exactement ceux de VOLUMES (lib.sh) : rien à sauvegarder ou purger en oubli.
+vol_compose="$(printf '%s\n' "$utile" | sed -n 's/^[[:space:]]*name:[[:space:]]*\(superviseur-seo-[a-z-]*\)[[:space:]]*$/\1/p' | grep -v -x 'superviseur-seo-net' | sort | tr '\n' ' ')"
+vol_lib="$(sed -n '/^VOLUMES=(/,/^)/p' lib.sh | grep -o 'superviseur-seo-[a-z-]*' | sort | tr '\n' ' ')"
+if [ -n "$vol_compose" ] && [ "$vol_compose" = "$vol_lib" ]; then ok "volumes du compose = VOLUMES de lib.sh"; else echec "volumes du compose ($vol_compose) différents de VOLUMES de lib.sh ($vol_lib)"; fi
+
+# Moindre privilège des jetons : lancer-tache.sh retire AGENT_TOKEN de claude/integrate et les jetons Claude de pr-follow/integrate.
+if grep -E '^[[:space:]]*claude\)' bin/lancer-tache.sh | grep -q -- '-u AGENT_TOKEN'; then ok "lancer-tache : claude sans AGENT_TOKEN"; else echec "lancer-tache : claude garde AGENT_TOKEN"; fi
+if grep -E '^[[:space:]]*integrate\)' bin/lancer-tache.sh | grep -q -- '-u AGENT_TOKEN'; then ok "lancer-tache : integrate sans AGENT_TOKEN"; else echec "lancer-tache : integrate garde AGENT_TOKEN"; fi
+for t in pr-follow integrate; do
+  if grep -E "^[[:space:]]*$t\)" bin/lancer-tache.sh | grep -q -- '-u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY'; then ok "lancer-tache : $t sans jeton Claude"; else echec "lancer-tache : $t garde un jeton Claude"; fi
+done
+
+# Syntaxe de tous les scripts du dossier.
+for f in *.sh bin/*.sh ../superviseur-actif.sh; do
+  if bash -n "$f" 2>/dev/null; then ok "syntaxe bash : $f"; else echec "erreur de syntaxe bash : $f"; fi
+done
+
 # Tous les volumes déclarés portent le préfixe superviseur-seo-.
 if printf '%s\n' "$utile" | grep -E '^[[:space:]]+name:[[:space:]]+' | grep -v 'superviseur-seo' | grep -q .; then
   echec "un volume ou réseau n'a pas le préfixe superviseur-seo"

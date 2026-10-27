@@ -417,3 +417,18 @@ describe("stopProcessTree", () => {
     await expect(stopProcessTree(2_000_000_000)).resolves.toBeUndefined();
   });
 });
+
+describe("maskSecrets : options, Basic, jetons npm", () => {
+  it("masque --token / --password / --secret / --api-key / --auth (espace ou =)", () => {
+    expect(maskSecrets("deploy --token abc123 --x")).toBe("deploy --token [masqué] --x");
+    expect(maskSecrets("deploy --password=hunter2")).toBe("deploy --password=[masqué]");
+    expect(maskSecrets("cli --secret 'a b c' --api-key k1 --auth z")).toBe("cli --secret [masqué] --api-key [masqué] --auth [masqué]");
+  });
+  it("masque Authorization: Basic et les jetons npm", () => {
+    expect(maskSecrets("Authorization: Basic dXNlcjpwYXNz")).toBe("Authorization: Basic [masqué]");
+    expect(maskSecrets("x npm_" + "a1B2".repeat(9) + " y")).toBe("x [masqué] y");
+  });
+  it("faux positifs : le texte ordinaire ne change pas", () => {
+    for (const t of ["token de session expiré", "Basic configuration requise", "mot de passe oublié", "--tokenizer fast", "npm_config_cache"]) expect(maskSecrets(t)).toBe(t);
+  });
+});

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { main, parseArgs } from "./pr-follow.mjs";
 import { tryAcquire } from "./locks.mjs";
-import { enqueueFixRequest, listFixRequests, listPrs, loadPr, savePr } from "./state.mjs";
+import { enqueueFixRequest, listFixRequests, listPrs, loadPr, saveIntegration, savePr } from "./state.mjs";
 
 const TOKEN = "agent-secret-token-xyz";
 
@@ -350,6 +350,73 @@ describe("pr-follow main (faux gh + vrai serveur HTTP)", { timeout: 30_000 }, ()
     expect(r.out).not.toContain("périmée");
     expect(listFixRequests(sd).map((q) => q.id)).toEqual(["o__r-8-1"]);
     expect(loadPr(sd, "o/r", 8).fix).toMatchObject({ attempts: 1, state: "QUEUED" });
+  });
+
+  const fiche = (over = {}) => ({ repo: "o/r", signature: "s", updatedAt: "2026-10-27T10:00:00Z", integrationBranch: "claude/integration", defaultBranch: "main", heads: { 8: "sha1" }, pullRequests: [8], verdict: "READY_TO_MERGE", notes: ["tout est vert"], previewUrl: null, preview: null, failedRetries: 0, resultFile: null, ...over });
+  const mergedPr9 = () => rawPr({ number: 9, headRefName: "claude/issue-9", state: "MERGED", mergedAt: "2026-10-27T09:00:00Z", statusCheckRollup: [] });
+
+  it("(I1) sans fiche : integrations vaut []", async () => {
+    setGh([rawPr()]);
+    stub = await startStub();
+    const r = await cycle();
+    expect(r.code, r.err).toBe(0);
+    expect(stub.seen[0].body.integrations).toEqual([]);
+    expect(r.out).toContain("0 intégration(s) jointe(s)");
+  });
+
+  it("(I2) fiche fraîche jointe, clés exactes, un seul POST", async () => {
+    setGh([rawPr({ statusCheckRollup: [] })]);
+    saveIntegration(sd, fiche({ previewUrl: "http://127.0.0.1:4100" }));
+    stub = await startStub();
+    const r = await cycle();
+    expect(r.code, r.err).toBe(0);
+    expect(stub.seen).toHaveLength(1);
+    const [e] = stub.seen[0].body.integrations;
+    expect(e).toEqual({ repo: "o/r", branch: "claude/integration", verdict: "READY_TO_MERGE", previewUrl: "http://127.0.0.1:4100", notes: ["tout est vert"], pullRequests: [8] });
+    expect(Object.keys(e)).toEqual(["repo", "branch", "verdict", "previewUrl", "notes", "pullRequests"]);
+    expect(r.out).toContain("1 intégration(s) jointe(s)");
+  });
+
+  it("(I3) fiche périmée (autre sha) ou PR fusionnée : non jointe", async () => {
+    setGh([rawPr({ headRefOid: "sha2", statusCheckRollup: [] })]);
+    saveIntegration(sd, fiche());
+    stub = await startStub();
+    await cycle();
+    expect(stub.seen[0].body.integrations).toEqual([]);
+    setGh([rawPr({ statusCheckRollup: [] }), mergedPr9()]);
+    saveIntegration(sd, fiche({ heads: { 8: "sha1", 9: "sha1" }, pullRequests: [8, 9] }));
+    await cycle();
+    expect(stub.seen[1].body.integrations).toEqual([]);
+  });
+
+  it("(I4) fiche malformée ignorée sans faire échouer le cycle", async () => {
+    setGh([rawPr({ statusCheckRollup: [] })]);
+    saveIntegration(sd, fiche({ verdict: "BIZARRE" }));
+    stub = await startStub();
+    const r = await cycle();
+    expect(r.code, r.err).toBe(0);
+    expect(stub.seen[0].body.integrations).toEqual([]);
+  });
+
+  it("(I5) dépôt dont le relevé échoue : sa fiche n'est pas envoyée", async () => {
+    setGh([rawPr({ statusCheckRollup: [] })]);
+    saveIntegration(sd, fiche());
+    saveIntegration(sd, fiche({ repo: "o/absent" }));
+    stub = await startStub();
+    const r = await cycle({ MC_PR_FOLLOW_REPOS: "o/r,o/absent" });
+    expect(r.code, r.err).toBe(0);
+    expect(stub.seen[0].body.integrations.map((e) => e.repo)).toEqual(["o/r"]);
+  });
+
+  it("(I6) --dry-run : integrations dans le JSON affiché, rien d'envoyé", async () => {
+    setGh([rawPr({ statusCheckRollup: [] })]);
+    saveIntegration(sd, fiche());
+    stub = await startStub();
+    const r = await cycle({}, ["--dry-run"]);
+    expect(r.code).toBe(0);
+    expect(stub.seen).toHaveLength(0);
+    const json = JSON.parse(r.out.slice(r.out.indexOf("{"), r.out.lastIndexOf("}") + 1));
+    expect(Object.keys(json.integrations[0])).toEqual(["repo", "branch", "verdict", "notes", "pullRequests"]);
   });
 
   it("verrou pr-follow tenu : cycle sauté, code 0, aucune requête ; libéré ensuite", async () => {

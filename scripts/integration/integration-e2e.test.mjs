@@ -362,4 +362,34 @@ describe("intégration sur un dépôt factice", () => {
     expect(r.reasons.join(" ")).toMatch(/Poussée/);
     expect(r.summaryMarkdown).toMatch(/À CORRIGER/);
   });
+
+  it("aucun secret dans le JSON, le Markdown et le journal (commandes, erreurs, branches)", { timeout: 180_000 }, async () => {
+    const ghp = "ghp_" + "A1b2C3d4E5".repeat(4).slice(0, 36);
+    const npm = "npm_" + "Z9y8X7w6V5".repeat(4).slice(0, 36);
+    const basic = "dXNlcjpwYXNzZm9yZXZlcg==";
+    const url = "https://user:motdepasse-factice@example.test/x.git";
+    const secrets = [ghp, npm, "zz_secret_value", "motdepasse-factice", basic];
+    const node = `"${process.execPath}"`;
+    const out = join(root, "secrets-result.json");
+    const lines = [];
+    const r = await runIntegration(
+      baseOpts({
+        branches: ["claude/c", "claude/" + ghp],
+        installCommand: `${node} -e "0" -- --token zz_secret_value`,
+        buildCommand: `${node} -e "0" -- ${url} NPM_TOKEN=${npm}`,
+        startCommand: `${node} -e "console.error('Authorization: Basic ${basic}'); process.exit(3)" -- --password zz_secret_value`,
+        noBaseline: true,
+        noPush: true,
+        out,
+      }),
+      { log: (m) => lines.push(m) },
+    );
+    const json = readFileSync(out, "utf8");
+    const all = [json, r.summaryMarkdown, lines.join("\n")];
+    for (const secret of secrets) for (const text of all) expect(text).not.toContain(secret);
+    // le chemin a bien été emprunté : les commandes sont présentes, masquées
+    expect(JSON.parse(json).steps.install.command).toMatch(/--token \[masqué\]/);
+    expect(r.summaryMarkdown).toMatch(/masqué/);
+    expect(lines.join("\n")).toMatch(/--token \[masqué\]/);
+  });
 });

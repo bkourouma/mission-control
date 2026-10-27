@@ -109,7 +109,7 @@ import { fileURLToPath } from "node:url";
 const dir = dirname(fileURLToPath(import.meta.url));
 const data = JSON.parse(readFileSync(join(dir, "data.json"), "utf8"));
 const args = process.argv.slice(2);
-appendFileSync(join(dir, "calls.log"), args.join(" ") + "\n");
+if (process.env.CALLS_LOG) appendFileSync(process.env.CALLS_LOG, args.join(" ") + "\n");
 const path = args[args.length - 1];
 const fail = (msg) => { process.stderr.write(msg + "\n"); process.exit(1); };
 let m;
@@ -197,12 +197,17 @@ function run(args, env) {
     });
   });
 }
-const ghEnv = () => ({ GH_CMD: `node "${join(dir, "fake-gh.mjs")}"` });
-const calls = () => readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n");
+let callsSeq = 0;
+/** Faux gh + un fichier d'appels PROPRE à l'appelant (aucun état partagé entre tests). */
+const ghEnv = () => {
+  const callsLog = join(dir, `calls-${process.pid}-${++callsSeq}.log`);
+  writeFileSync(callsLog, "");
+  return { GH_CMD: `node "${join(dir, "fake-gh.mjs")}"`, CALLS_LOG: callsLog };
+};
+const calls = (gh) => readFileSync(gh.CALLS_LOG, "utf8").trim().split("\n");
 
 describe("collect-github (intégration)", { timeout: 30_000 }, () => {
   it("relève, rapporte en un seul POST et reste exécutable en CLI", async () => {
-    writeFileSync(join(dir, "calls.log"), "");
     const stub = await startStub({ repos: ["bkourouma/immotopia", "bkourouma/vieux", "bkourouma/vide", "bkourouma/inexistant", "bkourouma/sans-ci"], unmatched: ["bkourouma/vide"] });
     try {
       const r = await run([], { ...ghEnv(), DASHBOARD_URL: stub.url + "/", INGEST_TOKEN: "secret-token-xyz" });
@@ -237,11 +242,11 @@ describe("collect-github (intégration)", { timeout: 30_000 }, () => {
   });
 
   it("fait au plus 6 appels gh par dépôt courant (7 si rien depuis 7 jours) : 4 de suivi + 2 pour les sessions Claude", async () => {
-    writeFileSync(join(dir, "calls.log"), "");
+    const gh = ghEnv();
     const stub = await startStub({ repos: ["bkourouma/immotopia"] });
     try {
-      await run([], { ...ghEnv(), DASHBOARD_URL: stub.url, INGEST_TOKEN: "secret-token-xyz" });
-      expect(calls()).toHaveLength(6);
+      await run([], { ...gh, DASHBOARD_URL: stub.url, INGEST_TOKEN: "secret-token-xyz" });
+      expect(calls(gh)).toHaveLength(6);
     } finally {
       await stub.close();
     }

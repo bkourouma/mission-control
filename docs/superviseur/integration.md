@@ -46,7 +46,7 @@ node scripts/integration/integrate.mjs --repo-dir /home/node/mc-claude/work/org_
 | `--integration-branch <nom>` | Branche d'intégration (défaut `claude/integration`). **Toujours sous `claude/`**, jamais la branche par défaut : sinon erreur (verdict `FAILED`, rien n'est écrit). |
 | `--page <chemin>` / `--pages a,b` | Pages du test de fumée. Défaut : `/` + les pages modifiées déductibles des fichiers changés (HTML statique, Next.js `app/` et `pages/`, Astro `src/pages/`), 20 au plus. |
 | `--install-cmd` / `--build-cmd` / `--start-cmd` | Commandes (chaînes exécutées par un shell dans le worktree) ; `{port}` est remplacé dans la commande de démarrage. Chaque commande absente est détectée (voir plus bas). Correspondent à `ProjectRepo.installCommand/buildCommand/startCommand`. |
-| `--preview-port <n>` | Port fixe, **qui doit appartenir à `MC_PREVIEW_PORT_RANGE` et être libre** : sinon verdict `FAILED` avec un message clair (jamais un faux « prêt » dû à un autre service). Défaut : un port libre de la plage. Correspond à `ProjectRepo.previewPort`. |
+| `--preview-port <n>` | Port fixe, **qui doit appartenir à `MC_PREVIEW_PORT_RANGE` (défaut 4100-4199) et être libre** : sinon verdict `FAILED` avec un message clair (jamais un faux « prêt » dû à un autre service). Défaut : un port libre de la plage. Correspond à `ProjectRepo.previewPort`. |
 | `--keep-running` | Laisse le site tourner après le test (PID noté dans `preview.pid`, `preview.keptRunning` du résultat) et conserve le worktree. |
 | `--no-push` | Ne pousse pas la branche d'intégration. |
 | `--no-baseline` | Pas de comparaison avec la branche par défaut (économise une installation et une construction). |
@@ -159,7 +159,7 @@ avec les mêmes pages. `comparison` distingue les anomalies **nouvelles** (seule
 }
 ```
 
-Les extraits de journal sont bornés (`MC_INTEGRATION_LOG_CHARS`) et les secrets courants (jetons, clés, mots de passe) y sont masqués.
+Les extraits de journal sont bornés (`MC_INTEGRATION_LOG_CHARS`) et les secrets courants (jetons, clés, mots de passe) y sont masqués. Depuis le lot 7c, **toutes** les chaînes du résultat (commandes `install`/`build`/`start`, motifs, notes, détails de branches, `baseline.note`, note d'écriture du fichier) et tout ce que l'outil journalise passent par `maskSecrets` avant l'écriture du JSON et du Markdown ; `maskSecrets` couvre aussi `--token xxx` / `--password` / `--secret` / `--api-key` / `--auth` (avec espace ou `=`), `Authorization: Basic …` (en plus de `Bearer`) et les jetons `npm_…`.
 
 ## Garde-fous
 
@@ -183,6 +183,17 @@ ouvertes par le relais ; la relecture de la PR reste le filet de sécurité.
 
 ## Utilisation par le relais
 
-Le relais choisit les branches (PR dont la CI est verte, dans l'ordre voulu), lance l'outil avec `ProjectRepo.integrationBranch`,
-`installCommand`, `buildCommand`, `startCommand`, `previewPort`, lit le JSON (sortie standard ou `--out`) et poste `summaryMarkdown` en commentaire de la PR.
+Depuis le lot 7c, l'appel est fait par l'étape `scripts/relay/integration-follow.mjs` (tâche `integrate`, détail dans `docs/superviseur/relais.md` § 8bis) :
+
+- elle choisit les branches : **toutes** les PR `claude/*` ouvertes du dépôt doivent être vertes (CI `SUCCESS`, pas de conflit, pas de changements demandés) ; une seule
+  intégration à la fois par dépôt (verrou `repo-<owner>__<repo>` du relais, sans attente) ;
+- elle lance `node integrate.mjs --repo-dir <cache git du relais> --branches … --default-branch <base des PR> --integration-branch claude/integration --out <fichier> [--keep-running]`
+  (`--keep-running` seulement avec `MC_INTEGRATION_KEEP_RUNNING=1`), avec l'environnement du processus **sans** `INGEST_TOKEN`, `AGENT_TOKEN` ni jetons Claude (`GH_TOKEN` reste
+  disponible pour la poussée de `claude/integration`, qui est la seule branche poussée) ; elle lit le fichier JSON de résultat (pas la sortie standard) ;
+- le verdict, les motifs (`reasons` puis `notes`, 10 au plus, 300 caractères) et l'URL de prévisualisation sont enregistrés dans la fiche `<état>/integrations/<owner>__<repo>.json`, puis
+  envoyés par pr-follow dans le champ `integrations` de `POST /api/seo/superviseur/pr-status` (`READY_TO_MERGE` | `NEEDS_FIX` | `FAILED`) ;
+- `NEEDS_FIX` (conflit, ou nouvelle erreur SEO attribuable à une seule PR) dépose une demande de correction `PR_FIX` (`context: "integration"`) dans la limite de `MC_PR_FIX_MAX_ATTEMPTS` ;
+- aucune fusion sur la branche par défaut, aucun déploiement, aucun commentaire posté sur les PR (`summaryMarkdown` reste dans le fichier de résultat) ;
+- les réglages de `ProjectRepo` (`installCommand`, `buildCommand`, `startCommand`, `previewPort`, `integrationBranch`) ne sont pas encore transmis au relais : détection automatique des commandes, port libre de la plage, branche `claude/integration`.
+
 Le verdict `READY_TO_MERGE` signifie : « fusionner la PR sur la branche principale, puis déployer » ; l'utilisateur seul fusionne.

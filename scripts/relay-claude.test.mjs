@@ -904,6 +904,7 @@ describe("relay-claude (intégration)", () => {
     try {
       const ok = await relay(c, dash, { args: ["--check"], env: { CLAUDE_CMD: `node -e "console.log(JSON.stringify({loggedIn:true}))"` } });
       expect(ok.code, ok.stdout + ok.stderr).toBe(0);
+      expect(ok.stdout + ok.stderr).not.toContain(TOKEN); // --check n'affiche aucun jeton
       expect(ok.stdout).toContain("✓ git");
       expect(ok.stdout).toContain("✓ gh connecté — bkourouma");
       expect(ok.stdout).toContain("✓ claude connecté");
@@ -963,22 +964,45 @@ describe("emplacements pris par le relais lui-même (hors run-job.sh)", () => {
     expect(slotFiles(c)).toEqual([]);
   }, 180_000);
 
-  it("MC_SLOT valide : run-job.sh gère les emplacements, le relais ne crée ni ne touche aucun verrou slot-*", async () => {
+  it("MC_SLOT valide : le relais prend AUSSI le verrou interne slot-<i> (sans toucher aux autres) et le libère à la fin", async () => {
     const c = fresh();
     const dash = await startDashboard({ runs: [NEW_RUN] });
-    const held = takeAll(c, 2); // tous pris, mais MC_SLOT fait foi : le run a lieu quand même
+    const [first, second] = takeAll(c, 2);
+    first.release(); // slot-1 libre, slot-2 tenu par un autre
     try {
       const r = await relay(c, dash, { env: { MC_CLAUDE_MAX_PARALLEL: "2", MC_SLOT: "1" } });
       expect(r.code, r.stderr).toBe(0);
       expect(finalStatus(dash.reports)).toBe("SUCCESS");
       expect(events(dash.reports).some((e) => e.message === "Emplacement 1/2")).toBe(true);
-      expect(slotFiles(c)).toEqual(["slot-1.lock", "slot-2.lock"]);
-      expect(readLock(locksOf(c), "slot-1").pid).toBe(process.pid);
+      expect(slotFiles(c)).toEqual(["slot-2.lock"]); // slot-1 pris puis libéré ; slot-2 intact
+      expect(readLock(locksOf(c), "slot-2").pid).toBe(process.pid);
+    } finally {
+      second.release();
+      await dash.close();
+    }
+    expect(slotFiles(c)).toEqual([]);
+  }, 180_000);
+
+  it("MC_SLOT déjà tenu par un processus vivant : « emplacement i déjà tenu par le pid n, on saute », code 0, rien n'est pris", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [NEW_RUN] });
+    const held = takeAll(c, 1); // slot-1 tenu (par ce processus de test, vivant)
+    try {
+      const r = await relay(c, dash, { env: { MC_CLAUDE_MAX_PARALLEL: "2", MC_SLOT: "1" } });
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stdout).toMatch(new RegExp(`claude : emplacement 1 déjà tenu par le pid ${process.pid}, on saute\n$`));
+      expect(dash.seen.claims).toBe(0);
+      expect(dash.reports).toEqual([]);
+      expect(c.calls()).toEqual([]);
+      expect(slotFiles(c)).toEqual(["slot-1.lock"]);
+      expect(readLock(locksOf(c), "slot-1").pid).toBe(process.pid); // verrou de l'autre intact
     } finally {
       held.forEach((l) => l.release());
       await dash.close();
     }
-    // Et sans aucun verrou posé au départ : le relais n'en crée pas.
+  }, 180_000);
+
+  it("MC_SLOT valide sans aucun verrou posé : le run a lieu et le verrou slot-<i> est libéré ensuite", async () => {
     const c2 = fresh();
     const dash2 = await startDashboard({ runs: [NEW_RUN] });
     try {

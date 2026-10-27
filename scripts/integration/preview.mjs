@@ -58,6 +58,10 @@ const SECRET_PATTERNS = [
   [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, "[masqué]"],
   [/\bsk-ant-[A-Za-z0-9_-]{10,}/g, "[masqué]"],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [masqué]"],
+  [/\b(Authorization\s*[:=]\s*)Basic\s+[A-Za-z0-9+/]{4,}={0,2}/gi, "$1Basic [masqué]"],
+  [/\bnpm_[A-Za-z0-9]{20,}/g, "[masqué]"],
+  // options de ligne de commande : --token xxx, --password=xxx, --api-key xxx…
+  [/(--(?:token|password|passwd|secret|api-key|apikey|auth)(?:=|\s+))("[^"\r\n]*"|'[^'\r\n]*'|[^\s"';&|]+)/gi, "$1[masqué]"],
   // identifiants dans une adresse : https://utilisateur:mdp@hote
   [/(:\/\/)[^\s/:@]+:[^\s/@]+@/g, "$1[masqué]@"],
   [

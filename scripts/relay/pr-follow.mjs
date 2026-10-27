@@ -28,9 +28,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { tryAcquire } from "./locks.mjs";
-import { buildStatusPayload, decideFix, failedRunId, isFixStale, MAX_FIX_ATTEMPTS, normalizePr, PR_JSON_FIELDS } from "./pr-follow-lib.mjs";
+import { buildStatusPayload, decideFix, failedRunId, isFixStale, MAX_FIX_ATTEMPTS, normalizePr, PR_JSON_FIELDS, selectIntegrations } from "./pr-follow-lib.mjs";
 import { exec as defaultExec, REPO_RE, shortError, splitCommand } from "./proc.mjs";
-import { enqueueFixRequest, fixRequestId, listPrs, loadPr, recordOpenedPr, removeFixRequest, savePr, stateDir } from "./state.mjs";
+import { enqueueFixRequest, fixRequestId, listIntegrations, listPrs, loadPr, recordOpenedPr, removeFixRequest, savePr, stateDir } from "./state.mjs";
 import { limitsFor } from "./tools.mjs";
 
 const DEFAULT_URL = "http://127.0.0.1:3200";
@@ -205,6 +205,7 @@ async function followCycle({ opts, env, out, err, fetchImpl, exec, ghParts, dir,
 
   // 2. Relevé, décision de correction
   const pullRequests = [];
+  const okRepos = new Set();
   let relevant = 0;
   let enqueued = 0;
   for (const repo of repos) {
@@ -219,6 +220,7 @@ async function followCycle({ opts, env, out, err, fetchImpl, exec, ghParts, dir,
       continue;
     }
     relevant++;
+    okRepos.add(repo);
     for (const raw of list) {
       if (!inWindow(raw, nowMs, days)) continue;
       const tracked = loadPr(dir, repo, raw.number);
@@ -267,8 +269,10 @@ async function followCycle({ opts, env, out, err, fetchImpl, exec, ghParts, dir,
     }
   }
 
-  const payload = buildStatusPayload({ pullRequests, now: nowMs });
-  out(`${pullRequests.length} PR claude/* suivie(s), ${enqueued} demande(s) de correction déposée(s).`);
+  // Fiches d'intégration fraîches des dépôts relevés ce cycle (relevé en échec : rien n'est envoyé pour ce dépôt).
+  const integrations = selectIntegrations(listIntegrations(dir).filter((e) => okRepos.has(e?.repo)), pullRequests);
+  const payload = buildStatusPayload({ pullRequests, integrations, now: nowMs });
+  out(`${pullRequests.length} PR claude/* suivie(s), ${enqueued} demande(s) de correction déposée(s), ${integrations.length} intégration(s) jointe(s).`);
 
   // 3. Envoi
   if (opts.dryRun) {

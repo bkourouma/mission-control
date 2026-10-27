@@ -143,3 +143,50 @@ export function listFixRequests(dir) {
 export function removeFixRequest(dir, id) {
   rmSync(fixFile(dir, id), { force: true });
 }
+
+// ───────────────────────── intégrations (une fiche par dépôt) ─────────────────────────
+
+/**
+ * Dernier résultat d'intégration d'un dépôt : `<état>/integrations/<owner>__<name>.json`.
+ * Contenu (écrit par integration-follow.mjs, lu par pr-follow.mjs) :
+ *   { repo, signature, updatedAt, integrationBranch, defaultBranch,
+ *     heads: { "<n° de PR>": "<sha de tête>" },   // les PR du lot au moment du passage
+ *     pullRequests: [n° de PR intégrées],
+ *     verdict: "READY_TO_MERGE"|"NEEDS_FIX"|"FAILED", notes: [texte], previewUrl: texte|null,
+ *     preview: { pid, port, worktree, workDir }|null,   // site laissé en marche (MC_INTEGRATION_KEEP_RUNNING=1)
+ *     failedRetries: entier, resultFile: texte|null }
+ */
+const integrationFile = (dir, repo) => join(dir, "integrations", `${repoDirName(repo)}.json`);
+
+/** Fiche d'intégration d'un dépôt, ou null. */
+export function loadIntegration(dir, repo) {
+  const v = readJson(integrationFile(dir, repo), null);
+  return v && typeof v === "object" && v.repo === repo ? v : null;
+}
+
+/** Enregistre la fiche d'intégration d'un dépôt (remplace la précédente). */
+export function saveIntegration(dir, entry) {
+  writeJsonAtomic(integrationFile(dir, entry.repo), entry);
+  return entry;
+}
+
+/** Supprime la fiche d'intégration d'un dépôt (sans erreur si absente). */
+export function removeIntegration(dir, repo) {
+  rmSync(integrationFile(dir, repo), { force: true });
+}
+
+/** Toutes les fiches d'intégration (ordre du nom de fichier). */
+export function listIntegrations(dir) {
+  let names;
+  try {
+    names = readdirSync(join(dir, "integrations")).filter((f) => f.endsWith(".json")).sort();
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const f of names) {
+    const v = readJson(join(dir, "integrations", f), null);
+    if (v && typeof v === "object" && typeof v.repo === "string") out.push(v);
+  }
+  return out;
+}

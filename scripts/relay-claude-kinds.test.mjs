@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readConfig } from "./relay-claude.mjs";
+import { readConfig, runFromFixRequest } from "./relay-claude.mjs";
 import { tryAcquire } from "./relay/locks.mjs";
 import { main as prFollow } from "./relay/pr-follow.mjs";
 import { enqueueFixRequest, listFixRequests, listPrs, loadPr, recordOpenedPr, savePr } from "./relay/state.mjs";
@@ -488,7 +488,7 @@ describe("PR_FIX (demande du dashboard)", () => {
 // ───────────────────────── 4 · demandes de correction locales ─────────────────────────
 
 /** Branche d'origine + fiche de PR (fix QUEUED, tentative 1) + demande déposée. */
-function localFix(c, { number = 8, branch = "claude/issue-7", createdAt = "2026-10-27T10:00:00.000Z", attempt = 1, repo = REPO, prepare = true } = {}) {
+function localFix(c, { number = 8, branch = "claude/issue-7", createdAt = "2026-10-27T10:00:00.000Z", attempt = 1, repo = REPO, prepare = true, context } = {}) {
   const sha = prepare ? prepareBranch(c, branch) : null;
   recordOpenedPr(c.state, { repo, number, url: `https://github.com/${repo}/pull/${number}`, branch, runId: "cmusOLD0002", issueNumber: 7 });
   const pr = loadPr(c.state, repo, number);
@@ -504,6 +504,7 @@ function localFix(c, { number = 8, branch = "claude/issue-7", createdAt = "2026-
     maxAttempts: 2,
     createdAt,
     failures: FAILURES,
+    ...(context ? { context } : {}),
   });
   return { sha, id };
 }
@@ -745,6 +746,54 @@ describe("boucle pr-follow → relais (relance de CI bornée à 2)", () => {
       expectClean(c, r, dash);
     } finally {
       await status.close();
+      await dash.close();
+    }
+  }, 240_000);
+});
+
+describe("contexte « integration » des corrections", () => {
+  it("runFromFixRequest : context integration transmis, titre adapté ; sinon rien", () => {
+    const cfg = readConfig({});
+    const req = { repo: REPO, number: 8, attempt: 1, maxAttempts: 2, branch: "claude/issue-7", baseBranch: "main", failures: [] };
+    const ci = runFromFixRequest(req, cfg);
+    expect(ci.title).toBe("Correction de la CI de la PR n°8");
+    expect("context" in ci).toBe(false);
+    expect("context" in runFromFixRequest({ ...req, context: "ci" }, cfg)).toBe(false);
+    expect("context" in runFromFixRequest({ ...req, context: "n'importe quoi" }, cfg)).toBe(false);
+    const integ = runFromFixRequest({ ...req, context: "integration" }, cfg);
+    expect(integ).toMatchObject({ context: "integration", title: "Correction de l'intégration de la PR n°8", kind: "PR_FIX" });
+  });
+
+  it("demande locale integration : la consigne parle d'intégration, la branche est poussée", async () => {
+    const c = fresh();
+    const { sha: before } = localFix(c, { context: "integration" });
+    const dash = await startDashboard();
+    try {
+      const r = await relay(c, dash, { mode: "fixfile" });
+      expect(r.code, r.stderr).toBe(0);
+      const prompt = c.claudeCalls()[0].prompt;
+      expect(prompt).toContain("L'intégration de cette PR avec « main » a échoué");
+      expect(prompt).toContain("===== DÉTAILS D'INTÉGRATION =====");
+      expect(prompt).toContain("PAS le droit de lancer `git merge`");
+      expect(prompt).not.toContain("JOURNAUX DE CI");
+      expect(c.sha("claude/issue-7")).not.toBe(before);
+      expect(listFixRequests(c.state)).toEqual([]);
+      expectClean(c, r, dash);
+    } finally {
+      await dash.close();
+    }
+  }, 240_000);
+
+  it("run PR_FIX du dashboard avec context integration : consigne d'intégration", async () => {
+    const c = fresh();
+    prepareBranch(c, "claude/issue-7");
+    const dash = await startDashboard({ runs: [fixRun({ context: "integration" })] });
+    try {
+      const r = await relay(c, dash, { mode: "fixfile" });
+      expect(r.code, r.stderr).toBe(0);
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(c.claudeCalls()[0].prompt).toContain("L'intégration de cette PR avec « main » a échoué");
+    } finally {
       await dash.close();
     }
   }, 240_000);

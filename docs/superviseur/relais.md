@@ -1,7 +1,8 @@
 # Relais multi-agents : contrat et exploitation
 
 Ce document décrit le relais « Claude sur les dépôts » tel qu'il est écrit dans le code du lot 4 (le code fait foi) :
-`scripts/relay-claude.mjs`, `scripts/relay/*.mjs`, `deploy/run-job.sh`, `deploy/install-claude-relay.sh`.
+`scripts/relay-claude.mjs`, `scripts/relay/*.mjs` (dont l'étape d'intégration `integration-follow.mjs`, lot 7c), `deploy/run-job.sh`,
+`deploy/install-claude-relay.sh` et, pour le conteneur du superviseur, `deploy/superviseur/bin/{planificateur,lancer-tache}.sh`.
 Il s'adresse à deux lecteurs : celui qui câblera plus tard le dashboard sur le relais (sections 5, 8 et 9) et celui qui
 exploite le relais sur le VPS (sections 2 à 4, 10 et 11). Le vocabulaire (run, relais, PR) est celui de la section
 « Claude sur les dépôts » de `docs/ARCHITECTURE.md`, qui décrit encore l'ancien fonctionnement (un seul run à la fois,
@@ -31,7 +32,14 @@ cron hôte (toutes les 5 min, si MC_PR_FOLLOW_CRON=1)
   └─ deploy/run-job.sh pr-follow  → node /home/node/mc-claude/relay/pr-follow.mjs
        ├─ gh pr list (PR claude/*)  → fiches prs/ mises à jour
        ├─ CI rouge ? → demande dans fix-requests/ (2 tentatives au plus par PR)
-       └─ POST {DASHBOARD_URL}/api/seo/superviseur/pr-status  (Bearer AGENT_TOKEN)
+       └─ POST {DASHBOARD_URL}/api/seo/superviseur/pr-status  (Bearer AGENT_TOKEN ; corps = PR + champ `integrations`)
+
+cron hôte (toutes les 10 min, si MC_INTEGRATE_CRON=1) OU planificateur du conteneur (toutes les SUP_INTEGRATE_MINUTES min)
+  └─ deploy/run-job.sh integrate  → node …/relay/integration-follow.mjs                    (lot 7c, section 8bis)
+       ├─ gh pr list → les PR claude/* du dépôt sont-elles TOUTES vertes ? (CI OK, pas de conflit, pas de changements demandés)
+       ├─ oui → verrou repo-… → cache git → node …/integration/integrate.mjs (fusion dans claude/integration, build, démarrage local, test de fumée)
+       ├─ fiche <MC_STATE_DIR>/integrations/<owner>__<repo>.json  (lue ensuite par pr-follow → champ `integrations` de pr-status)
+       └─ verdict NEEDS_FIX → demande de correction PR_FIX (fix-requests/, context "integration"), dans la limite des tentatives
 ```
 
 Tout le travail git passe par un cache `--bare` par dépôt et un worktree par run. Le relais ne pousse jamais la branche
@@ -54,6 +62,14 @@ par défaut, jamais en `--force`, et seulement une branche `claude/...`.
   toute la série. Le parallélisme vient des invocations lancées chaque minute par cron, pas de threads dans le relais.
 - `claude-check` ne prend aucun emplacement. `pr-follow` non plus (il a son propre verrou hôte
   `/tmp/mission-control-pr-follow.lock`, un seul suivi à la fois).
+- **Verrou interne aligné (lot 7c).** Quand `MC_SLOT` est fourni, le relais prend AUSSI le verrou `slot-<MC_SLOT>` de `<MC_STATE_DIR>/locks/`
+  (staleMs 0 : seule la mort du processus le libère). S'il est déjà tenu par un processus vivant : « emplacement <i> déjà tenu par le pid <n>, on saute »,
+  code 0. Un lancement manuel (sans `MC_SLOT`, donc via `takeSlot`) et le planificateur s'excluent ainsi sur les mêmes `slot-1` … `slot-N`.
+- **Dans le conteneur du superviseur** (`deploy/superviseur`), ni cron ni `run-job.sh` : chaque minute, `planificateur.sh` lance en arrière-plan
+  `lancer-tache.sh claude <i>` pour i = 1…N (N = `MC_CLAUDE_MAX_PARALLEL`, même normalisation que `run-job.sh` : vide, invalide ou < 1 → 2 ; > 8 → 8 ; zéros de tête
+  lus en décimal). Chacun prend un `flock -n` sur `/tmp/superviseur-verrous/claude-slot-<i>.lock` (pris : sortie 0 sans bruit), exporte `MC_SLOT=<i>` et
+  `MC_CLAUDE_MAX_PARALLEL=<N>` puis lance le relais (journal `/work/logs/claude.log`, ligne « emplacement i/N »). Sans numéro, `lancer-tache.sh claude` prend le premier
+  emplacement libre. `claude-check` n'a ni verrou de run ni `MC_SLOT`. Au SIGTERM, tous les relais lancés reçoivent le signal (attente de 50 s au plus).
 
 ## 3. Verrous
 
@@ -63,7 +79,7 @@ Les verrous fichiers du relais sont dans `<MC_STATE_DIR>/locks/` (défaut `/home
 
 | Verrou | Nom du fichier | Rôle | Durée de tenue | Attente | Périmé après (en plus d'un pid mort) |
 |---|---|---|---|---|---|
-| Dépôt | `repo-<owner>__<repo>.lock` | un seul run à la fois par dépôt | tout le run | jusqu'à `MC_REPO_LOCK_WAIT_MIN` min (défaut 60), avec battement au dashboard toutes les 5 s | limite du type de run + 10 min |
+| Dépôt | `repo-<owner>__<repo>.lock` | un seul run (ou une seule intégration, lot 7c) à la fois par dépôt | tout le run | jusqu'à `MC_REPO_LOCK_WAIT_MIN` min (défaut 60), avec battement au dashboard toutes les 5 s | limite du type de run + 10 min |
 | Cache | `cache-<owner>__<repo>.lock` | `clone` / `fetch` / `worktree add` / `remove` / `prune` du cache git | quelques secondes | 2 min (30 s à la fermeture) | 15 min |
 | Worktree | `wt-<owner>__<repo>-<clé>.lock` | worktree vivant (protège contre le nettoyage des orphelins) | tout le run | aucune (échec immédiat si pris) | limite du type + 10 min |
 | SEO | `seo-<id>.lock` | analyse SEO en cours (dossier `WORK_ROOT/seo-<id>`) | toute l'analyse | aucune | limite SEO + 10 min |
@@ -72,6 +88,10 @@ Un verrou est **périmé** si : son processus n'existe plus (`kill(pid, 0)` : ES
 (`staleMs`), ou si le fichier est illisible depuis plus de 60 s. La reprise d'un verrou périmé est atomique (renommage vers un
 nom unique, puis nouvelle création) : un seul gagnant. Un verrou dont le run a dépassé « limite + 10 min » est donc repris
 même si son processus vit encore.
+
+**Dans le conteneur du superviseur**, `MC_STATE_DIR=/work/state` : volume nommé `superviseur-seo-etat` (le système de fichiers racine est en lecture seule ; sans ce
+volume, le relais ne pourrait ni poser de verrous ni suivre les PR). L'entrypoint vide `$MC_STATE_DIR/locks` à chaque démarrage du conteneur (mode `planificateur`,
+processus 1 seulement) : aucun processus ne survit à un redémarrage, tous les verrous sont périmés, et un pid réutilisé ne peut plus bloquer un emplacement.
 
 **DÉCISION : jamais deux runs sur le même dépôt, même avec des worktrees distincts.** Techniquement, deux worktrees d'un même
 cache pourraient coexister ; on ne le fait pas, par prudence :
@@ -247,6 +267,41 @@ dans le conteneur. Il n'occupe aucun emplacement de run.
 La fiche d'une PR (`prs/<owner>__<repo>-<n>.json`) est créée par le relais à l'ouverture de la PR
 (`{ repo, number, url, branch, runId, issueNumber, openedAt, fix }`) ou, à défaut, par pr-follow au premier besoin de correction.
 
+## 8bis. Intégration des PR vertes (integration-follow, lot 7c)
+
+`scripts/relay/integration-follow.mjs` (logique pure : `integration-follow-lib.mjs`) est l'**étape dédiée** qui appelle l'outil d'intégration
+(`scripts/integration/integrate.mjs`, voir `integration.md`). Tâche `integrate` : `deploy/run-job.sh integrate` (cron hôte optionnel `MC_INTEGRATE_CRON=1`, toutes les
+10 min) ou, dans le conteneur, le planificateur toutes les `SUP_INTEGRATE_MINUTES` minutes (défaut 10, décalé de pr-follow). Elle sort toujours 0 (2 = mauvais usage),
+a son verrou `integration-follow`, n'occupe aucun emplacement de run et n'utilise **pas** `AGENT_TOKEN`. Options : `--dry-run` (lit `gh pr list`, n'écrit ni ne lance rien),
+`--repo owner/name`.
+
+1. **Dépôts** : `MC_PR_FOLLOW_REPOS` ∪ dépôts des fiches `prs/` ∪ dépôts des fiches `integrations/` ∪ `GET /api/ingest/repos` (facultatif).
+2. **Le « lot » d'un dépôt** (`selectLot`) : les PR `OPEN` en `claude/*`, sauf la branche d'intégration. Brouillons ignorés ; PR de statut dérivé `FAILED` (correction
+   épuisée) exclue (journalisé) ; PR dont la base n'est pas la base majoritaire exclue. Les autres doivent **toutes** être vertes : CI `SUCCESS` (ou `NONE` avec
+   `MC_INTEGRATION_ALLOW_NO_CI=1`), pas de conflit, pas de changements demandés, aucune correction `QUEUED`/`RUNNING`. Une seule PR non verte : pas d'intégration,
+   la raison est journalisée.
+3. **Quand relancer** (`shouldRun`) : pas de fiche, ou signature du lot changée (sha1 des `numéro@headSha` triés + base). Même signature : `READY_TO_MERGE` et `NEEDS_FIX`
+   ne sont jamais relancés ; `FAILED` est retenté après `MC_INTEGRATION_FAILED_RETRY_MIN` min (60), au plus `MC_INTEGRATION_FAILED_MAX_RETRIES` fois (3).
+4. **Exécution**, au plus `MC_INTEGRATION_MAX_PER_CYCLE` dépôts par cycle (2), l'un après l'autre : verrou `repo-<owner>__<repo>` (le même que les runs, sans attente :
+   dépôt occupé = repris au cycle suivant, ce n'est pas un échec) → `ensureCache` → arrêt du site laissé en marche par un passage précédent →
+   `node integrate.mjs --repo-dir <cache> --branches … --default-branch <base> --integration-branch claude/integration --out <fichier>` (sans shell, environnement du
+   processus **moins** `INGEST_TOKEN`, `AGENT_TOKEN`, jetons Claude ; `GH_TOKEN` est gardé pour que git pousse ; délai `MC_INTEGRATION_TOTAL_MIN` + 5 min, puis SIGTERM,
+   SIGKILL après 20 s). Le relais **ne fusionne jamais** sur la branche par défaut, ne déploie jamais, ne pousse que par `integrate.mjs`, et seulement `claude/integration`
+   (`MC_INTEGRATION_BRANCH`, refusé s'il ne commence pas par `claude/`).
+5. **Fiche** `<MC_STATE_DIR>/integrations/<owner>__<repo>.json` : `repo, signature, updatedAt, integrationBranch, defaultBranch, heads` (PR du lot → sha), `pullRequests`
+   (intégrées), `verdict`, `notes` (10 au plus, 300 caractères, secrets masqués), `previewUrl`, `preview` (site resté en marche), `failedRetries`, `resultFile`. Lot disparu
+   (plus aucune PR ouverte) : site arrêté, fiche supprimée.
+6. **`NEEDS_FIX` → correction** (`planFixRequests`), dans le même budget de tentatives que la CI (`MC_PR_FIX_MAX_ATTEMPTS`, compteur `fix.attempts` de la fiche de PR) : une
+   demande `fix-requests/…json` avec `context: "integration"` pour chaque PR en conflit (« Fichiers en conflit : … ») et, pour les nouvelles erreurs SEO, pour la PR intégrée
+   **si une seule** l'a été (sinon « attribution impossible : plusieurs PR intégrées » dans les notes, aucune demande). Le relais la traite comme un `PR_FIX` ; la consigne
+   (`buildFixPrompt`, `context` = `"integration"`) interdit `git merge`/`rebase`/`pull` et demande de relire la base par `git show origin/<base>:<fichier>`. `READY_TO_MERGE` et
+   `FAILED` : aucune demande.
+7. **Site laissé en marche** : `MC_INTEGRATION_KEEP_RUNNING=1` (défaut 0) ajoute `--keep-running` ; la fiche garde pid, port et worktree ; au passage suivant (ou à la
+   disparition du lot), `stopPreview` tue le groupe de processus seulement si `/proc/<pid>/cwd` pointe dans le worktree noté (Linux), puis supprime le worktree et son dossier
+   (jamais hors de `MC_INTEGRATION_WORK_ROOT`). Le site n'écoute que sur 127.0.0.1 (conteneur : ports 4100-4199 publiés sur 127.0.0.1 de l'hôte, tunnel SSH).
+8. Aucun commentaire n'est posté sur les PR (le verdict est affiché par le dashboard). Les réglages de `ProjectRepo` (commandes, port) ne sont pas transmis au relais :
+   détection automatique de l'outil.
+
 ## 9. Contrat HTTP avec le dashboard
 
 Authentification : `Authorization: Bearer <INGEST_TOKEN>` pour les routes `/api/ingest/*` ; `Authorization: Bearer <AGENT_TOKEN>` pour
@@ -358,6 +413,29 @@ Champs de l'enveloppe et de chaque élément de `pullRequests` (sources : `norma
 
 Le champ interne `fix.forSha` n'est pas envoyé.
 
+**Extension additive `integrations` (lot 7c, `version` toujours 1).** L'enveloppe porte aussi, **toujours présent**, un tableau (éventuellement vide) :
+
+```json
+"integrations": [
+  { "repo": "bkourouma/abracodabra", "branch": "claude/integration", "verdict": "READY_TO_MERGE",
+    "previewUrl": "http://127.0.0.1:4137", "notes": ["…"], "pullRequests": [8, 9] }
+]
+```
+
+| Champ | Type | Valeurs | Présence |
+|---|---|---|---|
+| `repo` | texte | `owner/name` | toujours |
+| `branch` | texte | branche d'intégration (`claude/…`) | toujours |
+| `verdict` | texte | `READY_TO_MERGE`, `NEEDS_FIX`, `FAILED` | toujours |
+| `previewUrl` | texte | adresse locale du site resté en marche (seulement avec `MC_INTEGRATION_KEEP_RUNNING=1`) | omis si absent |
+| `notes` | tableau de textes | 10 au plus, 300 caractères, secrets masqués ; données non fiables, jamais interprétées | omis si vide |
+| `pullRequests` | tableau d'entiers | numéros des PR effectivement fusionnées dans la branche d'intégration | omis si vide |
+
+Exactement ces clés. Une entrée n'est envoyée que si sa fiche est **fraîche** (`selectIntegrations`) : chaque PR de la fiche est toujours `OPEN` avec le même `headSha` et le
+dépôt a été relevé ce cycle ; sinon le lot a changé et l'intégration sera refaite. Comme `pullRequests`, c'est un instantané complet : une entrée absente = pas d'intégration
+valable. Côté serveur : idempotence sur (`repo`, `branch`), ne réagir qu'aux changements de `verdict` ; `READY_TO_MERGE` signifie seulement « fusionner puis déployer » (l'utilisateur
+seul fusionne). Un serveur sans cette extension ignore le champ.
+
 Règle de `status` (`derivedStatus`, par priorité) : `MERGED` ; `CLOSED` ; `FAILED` (CI rouge et correction `EXHAUSTED`) ; `CI_FAILING` ;
 `CI_PENDING` ; `CONFLICT` ; `CHANGES_REQUESTED` ; `READY_TO_MERGE` (CI `SUCCESS`, pas de conflit, pas de changements demandés, non
 brouillon) ; `OPEN` (le reste, y compris CI `NONE` et brouillon).
@@ -444,12 +522,51 @@ Une durée ou un budget absent, non numérique ou ≤ 0 prend sa valeur par déf
 | `MC_PR_FOLLOW_CRON` | vide | `1` : `install-claude-relay.sh` ajoute le cron `pr-follow` (variable d'installation, pas lue par le relais) | `deploy/install-claude-relay.sh` |
 | `OPENCLAW_CONTAINER` | `openclaw-openclaw-gateway-1` | nom du conteneur | `run-job.sh`, `install-claude-relay.sh` |
 | `DOCKER_CMD` | `docker` | commande docker (faux docker pour les tests) | `run-job.sh` |
+| `MC_INTEGRATE_CRON` | vide | `1` : `install-claude-relay.sh` ajoute le cron hôte `integrate` (`*/10`, bloc « # >>> mission-control integrate ») ; jamais posé si le superviseur est actif | `deploy/install-claude-relay.sh` |
+| `MC_INTEGRATION_ENABLED` | 1 | `0`/`false`/`off`/`non` : l'étape d'intégration ne fait rien (lu aussi par le planificateur, qui ne lance plus la tâche) | integration-follow, planificateur |
+| `MC_INTEGRATION_BRANCH` | `claude/integration` | branche d'intégration ; refusée (code 2) si elle ne commence pas par `claude/` | integration-follow |
+| `MC_INTEGRATION_KEEP_RUNNING` | 0 | `1` : le site de prévisualisation reste en marche (`previewUrl` dans `integrations`) | integration-follow |
+| `MC_INTEGRATION_MAX_PER_CYCLE` | 2 (1 à 5) | dépôts intégrés par cycle | integration-follow |
+| `MC_INTEGRATION_ALLOW_NO_CI` | 0 | `1` : une PR sans aucun contrôle CI est considérée verte | integration-follow |
+| `MC_INTEGRATION_FAILED_RETRY_MIN`, `MC_INTEGRATION_FAILED_MAX_RETRIES` | 60, 3 | nouvel essai d'un verdict `FAILED` sans changement de PR | integration-follow |
+| `MC_INTEGRATE_SCRIPT` | `../integration/integrate.mjs` | chemin de l'outil d'intégration | integration-follow |
+| `MC_INTEGRATION_WORK_ROOT` | `<WORK_ROOT>/integration` | dossier de l'outil (résultats, worktrees) ; les 5 derniers `resultat-*.json` par dépôt sont gardés | integration-follow, integrate.mjs |
+| `MC_INTEGRATION_TOTAL_MIN` et autres délais | voir `integration.md` | plafonds de l'outil | integrate.mjs |
+| `SUP_INTEGRATE_MINUTES` | 10 | cadence de la tâche `integrate` dans le conteneur | planificateur |
+| `MC_INTEGRATE_ENTRY` | `/opt/superviseur/scripts/relay/integration-follow.mjs` | point d'entrée de `integrate` dans le conteneur (absent : tâche ignorée) | `lancer-tache.sh` |
+| `MC_STATE_DIR` (conteneur) | `/work/state` | volume `superviseur-seo-etat` | relais, pr-follow, integration-follow |
+
+> **Avertissement : `MC_INTEGRATE_CRON=1` déconseillé face au conteneur superviseur cloisonné.** Ce cron hôte optionnel lance le job `integrate`
+> dans le conteneur OpenClaw, où l'utilisateur `node` peut lire `/home/node/.openclaw` (configuration et secrets d'OpenClaw), ce que le conteneur
+> superviseur cloisonné évite justement. Il reste strictement opt-in, n'est jamais posé si le superviseur est actif, et on lui préfère
+> le planificateur du conteneur superviseur (`SUP_INTEGRATE_MINUTES`).
+
+**Jetons par tâche** (qui lit quoi) :
+
+| Tâche | `INGEST_TOKEN` | `AGENT_TOKEN` | Jetons Claude (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`) |
+|---|---|---|---|
+| `claude`, `claude-check` | oui (obligatoire) | non | oui, lus seulement par `CLAUDE_CMD` (le wrapper) ; le processus Claude n'a aucun jeton du relais |
+| `pr-follow` | facultatif (liste des dépôts) | oui (`pr-status`) | non |
+| `integrate` | facultatif (liste des dépôts) | non | non |
+
+Sur l'hôte, `run-job.sh` ne transmet que ces jetons par job ; dans le conteneur, `lancer-tache.sh` retire les autres par `env -u`. `GH_TOKEN` reste visible de toutes les tâches
+(git et gh en ont besoin) : limite connue. `CLAUDE_CMD` est conservé tel quel (`/opt/superviseur/bin/claude-wrapper.sh` par défaut dans le conteneur). `ANTHROPIC_BASE_URL` (non secret)
+reste visible de `pr-follow` et `integrate`.
 
 ## 11. Exploitation
 
 ### Installation
 
-- `deploy/deploy.sh` appelle `deploy/install-claude-relay.sh` et pose le cron `claude` (chaque minute, `logs/claude.log`).
+- `deploy/deploy.sh` appelle `deploy/install-claude-relay.sh` et pose le cron `claude` (chaque minute, `logs/claude.log`), **sauf si le superviseur du conteneur est actif**
+  (conteneur `superviseur-seo` présent et `MC_SEO_SUPERVISOR_ENABLED` ≠ 0) : la ligne est alors écrite **en commentaire avec la marque** `#superviseur-seo#`
+  (`deploy/superviseur-actif.sh`), ce qui rend la désactivation durable et réversible par `desinstaller.sh --retour-ancien-relais`. Même règle pour les blocs `pr-follow` et
+  `integrate` de l'hôte (ni posés, ni actifs : le conteneur a les siens ; jamais deux suivis qui déposent des demandes de correction).
+- **Ordre de déploiement** : (1) déployer d'abord la nouvelle version de `deploy.sh` (déploiement normal de la production ; le superviseur n'est pas encore installé, rien ne change) ;
+  (2) seulement ensuite lancer `deploy/superviseur/install.sh` sur le VPS (il coupe l'ancien relais, et refuse si le `deploy.sh` du VPS est trop ancien, c.-à-d. sans
+  `superviseur-actif.sh`). Redéployer depuis une ancienne copie de `deploy.sh` après l'installation remettrait la ligne de l'ancien relais : `verifier.sh` signale alors « DEUX RELAIS ACTIFS ».
+- **Lecture sûre de la crontab** : si `crontab -l` échoue autrement que par « no crontab for … », ni `deploy.sh` (étape 3) ni `install-claude-relay.sh` ne réécrivent la crontab
+  (avertissement, code 0) : on n'écrase jamais une crontab qu'on n'a pas pu lire. Le test porte sur le texte anglais « no crontab » ; dans une autre langue, l'étape est sautée par prudence.
+- `install-claude-relay.sh` copie aussi `scripts/integration/*.mjs` (hors tests) vers `/home/node/mc-claude/integration/` (avant le point d'entrée, mêmes copies atomiques et même nettoyage des fichiers disparus).
 - `deploy/install-claude-relay.sh` copie `scripts/relay-claude.mjs` vers `/home/node/mc-claude/relay-claude.mjs` et
   `scripts/relay/*.mjs` (hors `*.test.mjs`) vers `/home/node/mc-claude/relay/`, crée `work/` et `state/`, retire du conteneur les modules
   qui n'existent plus dans les sources, puis lance `claude-check`. Il n'installe que des fichiers.
@@ -556,9 +673,13 @@ Lancer : `npx vitest run scripts/relay/ scripts/relay-claude.test.mjs scripts/re
 | `scripts/relay/relay-pr-follow.test.mjs` | `parseArgs` et `main` de pr-follow avec un faux `gh` et un vrai serveur HTTP (envoi, 404, 401, réseau, `--dry-run`, demandes de correction) |
 | `scripts/relay-claude.test.mjs` | relais de bout en bout (existant, adapté) : issue, branche, PR, secrets, arrêt, délai, analyse SEO, `--check` |
 | `scripts/relay-claude-parallel.test.mjs` | (en cours d'écriture par un autre agent) parallélisme : verrous de dépôt, emplacements, worktrees distincts, nettoyage |
-| `scripts/relay-claude-kinds.test.mjs` | (en cours d'écriture par un autre agent) runs `SUPERVISEUR` et `PR_FIX`, demandes locales de correction |
+| `scripts/relay-claude-kinds.test.mjs` | runs `SUPERVISEUR` et `PR_FIX`, demandes locales de correction, consigne `context: "integration"` |
+| `scripts/relay/relay-integration-follow-lib.test.mjs` | `selectLot`, `lotSignature`, `shouldRun`, `planFixRequests`, masquage des notes |
+| `scripts/relay/relay-integration-follow.test.mjs` | cycle complet avec faux `gh` et faux `integrate` : `READY_TO_MERGE`, `NEEDS_FIX` (conflit → demande), lot non prêt, dépôt occupé, `--dry-run`, désactivation, lot disparu, délai, JSON illisible, jetons absents de l'environnement du fils |
 
-Aucun test ne couvre `deploy/run-job.sh` (emplacements `flock`) ni `deploy/install-claude-relay.sh` : à vérifier sur le VPS avec
+Les scripts shell du déploiement (`run-job.sh`, `install-claude-relay.sh`, `deploy.sh`, planificateur du conteneur) n'ont pas de test automatique : ils ont été essayés avec de
+faux `docker`, `crontab`, `flock` et `node` dans un dossier temporaire (lot 7c), et `bash deploy/superviseur/controle-statique.sh` contrôle leur syntaxe et le cloisonnement.
+À vérifier sur le VPS avec
 `claude-check` (section 11). Le test de la route `pr-status` sera à écrire avec la route.
 
 ### Limites connues et pistes
@@ -579,3 +700,18 @@ Aucun test ne couvre `deploy/run-job.sh` (emplacements `flock`) ni `deploy/insta
 - **pr-follow ne suit que les PR `claude/*` du même dépôt** (pas de fork), 100 PR par dépôt au plus par relevé.
 - Les journaux de CI sont des données non fiables transmises à Claude dans un cadre `=====` ; une injection de consigne par ce biais
   reste possible en théorie, limitée par la liste d'outils (pas de réseau, pas de push, pas de secrets) et la relecture humaine de la PR.
+- **Étape d'intégration** (lot 7c) : une PR en `fix.state = EXHAUSTED` dont la CI est verte (conflit d'intégration épuisé) reste dans le lot et n'est plus corrigée ; un
+  verdict `READY_TO_MERGE`/`NEEDS_FIX` d'un lot inchangé n'est jamais relancé, même si `claude/integration` a été supprimée sur GitHub (un changement de sha ou de base relance) ;
+  la correction d'un conflit passe par Claude sans `git merge` (réécriture manuelle d'après `git show`) : efficacité à constater à l'usage ; `integrate.mjs` partage le cache
+  git du relais sous le seul verrou `repo-…` (pas le verrou `cache-…`) ; pr-follow et integration-follow peuvent réécrire la même fiche de PR (écritures atomiques, mise à jour
+  perdue possible mais sans corruption) ; `stopPreview` n'est vérifiable que sous Linux (testé avec des faux hors Linux).
+
+## 13. Renvois attendus dans ARCHITECTURE.md
+
+À reporter par le superviseur dans la section « Claude sur les dépôts » de `docs/ARCHITECTURE.md` (non touché par le lot 7c) :
+
+1. Le relais n'est plus « un run à la fois sur un clone partagé » : N runs en parallèle (défaut 2, `MC_CLAUDE_MAX_PARALLEL`), un worktree par run, un seul run ou une seule intégration par dépôt (`docs/superviseur/relais.md` §§ 2-4).
+2. Nouveaux types de runs `SUPERVISEUR` (orchestrateur, 45 min, 5 $) et `PR_FIX` (correction de CI ou d'intégration, 30 min, 3 $) : `RunKind` et `claimNextRun` à étendre (relais.md § 9c).
+3. `POST /api/seo/superviseur/pr-status` (Bearer `AGENT_TOKEN`) : instantané des PR `claude/*` plus l'extension additive `integrations[]` (verdict `READY_TO_MERGE|NEEDS_FIX|FAILED`, `previewUrl?`, `notes?`, `pullRequests?`) ; contrat dans relais.md § 9b.
+4. Étape d'intégration `integration-follow` + outil `scripts/integration/integrate.mjs` : branche `claude/integration` uniquement, jamais de fusion sur la branche par défaut ni de déploiement (relais.md § 8bis, `docs/superviseur/integration.md`).
+5. Exécution cloisonnée sur le VPS : conteneur `superviseur-seo` (planificateur, jetons par tâche, volume d'état `superviseur-seo-etat`), qui remplace le cron `claude` d'OpenClaw ; ordre de déploiement `deploy.sh` puis `install.sh` (relais.md § 11, `docs/superviseur/installation.md`).

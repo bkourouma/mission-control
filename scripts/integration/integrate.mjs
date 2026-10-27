@@ -79,14 +79,14 @@ async function previewSite({ dir, label, opts, timeouts, remaining, pages, port,
       out.steps[key] = { name: names[key], command: cmd, ok: false, timedOut: true, durationMs: 0, logExcerpt: "Délai global dépassé avant cette étape." };
       return out;
     }
-    log(`[${label}] ${names[key]} : ${cmd}`);
+    log(`[${label}] ${names[key]} : ${maskSecrets(cmd)}`);
     const step = await runStep(names[key], cmd, { cwd: dir, env: key === "install" ? installEnv : env, timeoutMs: clamp(key === "install" ? timeouts.installMs : timeouts.buildMs), logMaxChars: timeouts.logChars });
     out.steps[key] = { ...step, source: det.source[key] };
     if (!step.ok) return out;
   }
 
   checkAbort();
-  log(`[${label}] démarrage sur 127.0.0.1:${port} : ${det.start}`);
+  log(`[${label}] démarrage sur 127.0.0.1:${port} : ${maskSecrets(det.start)}`);
   const server = await startServer(det.start, {
     cwd: dir,
     env,
@@ -124,11 +124,23 @@ async function previewSite({ dir, label, opts, timeouts, remaining, pages, port,
   return out;
 }
 
+/** Masque, en place, toutes les chaînes d'un objet JSON (résultat final). */
+function maskDeep(v) {
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) v[i] = typeof v[i] === "string" ? maskSecrets(v[i]) : (maskDeep(v[i]), v[i]);
+  } else if (v && typeof v === "object") {
+    for (const k of Object.keys(v)) v[k] = typeof v[k] === "string" ? maskSecrets(v[k]) : (maskDeep(v[k]), v[k]);
+  }
+  return v;
+}
+
 /**
  * Exécute une intégration complète. `opts` vient de parseArgs ; `deps.log` reçoit les journaux (défaut : erreur standard).
  * Renvoie toujours un résultat (verdict FAILED en cas d'exception) ; n'arrête que les processus qu'elle a lancés.
  */
-export async function runIntegration(opts, { log = (m) => process.stderr.write(`${m}\n`), env = process.env, signal = null } = {}) {
+export async function runIntegration(opts, { log: logIn = (m) => process.stderr.write(`${m}\n`), env = process.env, signal = null } = {}) {
+  // Tout ce qui est journalisé est masqué (commandes, erreurs) avant d'atteindre la sortie.
+  const log = (m) => logIn(maskSecrets(m));
   const t0 = Date.now();
   /** Arrêt coopératif : un signal reçu (voir installSignalHandlers) interrompt à la prochaine étape ; le `finally` nettoie et le JSON est écrit. */
   const checkAbort = () => {
@@ -271,7 +283,7 @@ export async function runIntegration(opts, { log = (m) => process.stderr.write(`
           result.baseline = { ran: true, note: null, steps: base.steps, smoke: base.smoke };
           if (!base.smoke) result.baseline.note = "la branche par défaut n'a pas pu être démarrée : pas de comparaison";
         } catch (e) {
-          result.baseline.note = `référence impossible : ${e.message}`;
+          result.baseline.note = `référence impossible : ${maskSecrets(e.message)}`;
         }
         checkAbort();
       }
@@ -320,6 +332,8 @@ export async function runIntegration(opts, { log = (m) => process.stderr.write(`
   result.notes = notes.map(maskSecrets);
   if (result.push.reason) result.push.reason = maskSecrets(result.push.reason);
   for (const b of result.branches) if (b.detail) b.detail = maskSecrets(b.detail);
+  if (result.baseline?.note) result.baseline.note = maskSecrets(result.baseline.note);
+  maskDeep(result);
   result.finishedAt = new Date().toISOString();
   result.durationMs = Date.now() - t0;
   result.summaryMarkdown = renderMarkdown({ ...result, integrationBranch: result.integrationBranch ?? "claude/integration", defaultBranch: result.defaultBranch ?? "?" });
@@ -327,7 +341,7 @@ export async function runIntegration(opts, { log = (m) => process.stderr.write(`
     mkdirSync(dirname(outFile), { recursive: true });
     writeFileSync(outFile, `${JSON.stringify(result, null, 2)}\n`, "utf8");
   } catch (e) {
-    result.notes.push(`Écriture du fichier de résultat impossible : ${e.message}`);
+    result.notes.push(maskSecrets(`Écriture du fichier de résultat impossible : ${e.message}`));
   }
   return result;
 }

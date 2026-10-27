@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { enqueueFixRequest, listFixRequests, listPrs, loadPr, readJson, recordOpenedPr, removeFixRequest, savePr, stateDir, writeJsonAtomic } from "./state.mjs";
+import { enqueueFixRequest, listFixRequests, listIntegrations, listPrs, loadIntegration, loadPr, readJson, recordOpenedPr, removeFixRequest, removeIntegration, saveIntegration, savePr, stateDir, writeJsonAtomic } from "./state.mjs";
 
 let dir;
 beforeEach(() => {
@@ -123,5 +123,40 @@ describe("demandes de correction", () => {
 
   it("dossier absent : liste vide", () => {
     expect(listFixRequests(join(dir, "rien"))).toEqual([]);
+  });
+});
+
+describe("fiches d'intégration", () => {
+  const entry = (over = {}) => ({ repo: "o/r", signature: "s", updatedAt: "2026-10-27T10:00:00.000Z", verdict: "READY_TO_MERGE", pullRequests: [7], failedRetries: 0, ...over });
+
+  it("enregistre, relit, remplace", () => {
+    expect(loadIntegration(dir, "o/r")).toBeNull();
+    expect(saveIntegration(dir, entry())).toEqual(entry());
+    expect(existsSync(join(dir, "integrations", "o__r.json"))).toBe(true);
+    expect(loadIntegration(dir, "o/r")).toEqual(entry());
+    saveIntegration(dir, entry({ verdict: "FAILED" }));
+    expect(loadIntegration(dir, "o/r").verdict).toBe("FAILED");
+    expect(readdirSync(join(dir, "integrations"))).toEqual(["o__r.json"]);
+  });
+
+  it("refuse une fiche d'un autre dépôt ou illisible", () => {
+    mkdirSync(join(dir, "integrations"), { recursive: true });
+    writeFileSync(join(dir, "integrations", "o__r.json"), "{pas du json");
+    expect(loadIntegration(dir, "o/r")).toBeNull();
+    writeFileSync(join(dir, "integrations", "o__r.json"), JSON.stringify(entry({ repo: "o/autre" })));
+    expect(loadIntegration(dir, "o/r")).toBeNull();
+  });
+
+  it("liste triée, fiches invalides ignorées ; retrait idempotent", () => {
+    expect(listIntegrations(dir)).toEqual([]);
+    saveIntegration(dir, entry({ repo: "o/b" }));
+    saveIntegration(dir, entry({ repo: "o/a" }));
+    writeFileSync(join(dir, "integrations", "casse.json"), "[1,2]");
+    writeFileSync(join(dir, "integrations", "vide.json"), "{}");
+    expect(listIntegrations(dir).map((e) => e.repo)).toEqual(["o/a", "o/b"]);
+    removeIntegration(dir, "o/a");
+    removeIntegration(dir, "o/a");
+    removeIntegration(dir, "inconnu/x");
+    expect(listIntegrations(dir).map((e) => e.repo)).toEqual(["o/b"]);
   });
 });

@@ -87,6 +87,8 @@ describe("POST appliquer", () => {
     const body = await res.json();
     expect(body).toMatchObject({ ok: true, status: "IN_PROGRESS" });
     expect(typeof body.actionRunId).toBe("string");
+    expect(body.recommendation).toMatchObject({ id: reco.id, status: "IN_PROGRESS", site: { name: "Exemple" } });
+    expect(typeof body.recommendation.createdAt).toBe("string");
 
     const second = await apply(reco.id);
     expect(second.status).toBe(409);
@@ -195,7 +197,11 @@ describe("POST fait", () => {
     expect((await apply(reco.id)).status).toBe(200);
     const res = await markDone(reco.id);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: true, status: "DONE" });
+    const fait = await res.json();
+    expect(fait).toMatchObject({ ok: true, status: "DONE", recommendation: { id: reco.id, status: "DONE", site: { name: "Exemple", domain: "exemple.com", archived: false } } });
+    expect(typeof fait.recommendation.updatedAt).toBe("string");
+    expect(fait.recommendation.decidedAt).not.toBeNull();
+    expect(typeof fait.actionRunId).toBe("string");
 
     expect((await markDone("inconnue")).status).toBe(404);
     const code = await mkReco(site.id, "CODE", { status: "IN_PROGRESS" });

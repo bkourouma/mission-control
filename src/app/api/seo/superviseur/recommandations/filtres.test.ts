@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HttpError } from "@/lib/http";
-import { analyserFiltres } from "./filtres";
+import { analyserFiltres, nettoyerMotif } from "./filtres";
 
 const p = (q: string) => analyserFiltres(new URLSearchParams(q));
 
@@ -70,5 +70,19 @@ describe("analyserFiltres", () => {
         expect((e as HttpError).message).toMatch(/Valeur inconnue pour/);
       }
     }
+  });
+});
+
+describe("statut RESOLVED et nettoyage du motif", () => {
+  it("accepte status=RESOLVED", () => {
+    expect(p("status=RESOLVED,PROPOSED").filter.statuses).toEqual(["RESOLVED", "PROPOSED"]);
+  });
+  it("nettoyerMotif : trim, caractères de contrôle retirés, retours à la ligne gardés, vide : null", () => {
+    expect(nettoyerMotif("  a\u0000b\u001bc\r\nd\te  ")).toBe("abc\nde");
+    expect(nettoyerMotif("   ")).toBeNull();
+    expect(nettoyerMotif("\u0007")).toBeNull();
+    expect(nettoyerMotif(undefined)).toBeNull();
+    expect(nettoyerMotif(null)).toBeNull();
+    expect(nettoyerMotif("<script>alert(1)</script>")).toBe("<script>alert(1)</script>");
   });
 });

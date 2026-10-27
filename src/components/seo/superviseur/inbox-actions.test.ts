@@ -17,6 +17,7 @@ describe("appliquer : lecture de la réponse", () => {
     expect(out.tone).toBe("error");
     expect(out.thrown).toBe(false);
     expect(out.text).toContain("l'application a échoué");
+    expect(out.text).toContain("Réessayer");
     expect(out.text).toContain("échec avec token=[masqué]");
     expect(out.text).not.toContain("abcdef123456789");
   });
@@ -40,7 +41,9 @@ describe("appliquer : lecture de la réponse", () => {
 describe("appliquer : erreurs du serveur", () => {
   it("422 : message du serveur, appel en échec (le dialogue reste ouvert, la liste est rechargée par l'écran)", async () => {
     const out = await runApply(rec, failWith(422, "Le dépôt du site n'est pas configuré.", "PREREQUIS_MANQUANT"));
-    expect(out).toEqual({ tone: "error", text: "Le dépôt du site n'est pas configuré.", thrown: true });
+    expect(out.tone).toBe("error");
+    expect(out.thrown).toBe(true);
+    expect(out.text).toContain("Le dépôt du site n'est pas configuré.");
   });
   it("plafond atteint : précise que la recommandation reste Approuvée", async () => {
     const out = await runApply(rec, failWith(422, "Plafond mensuel atteint.", "PLAFOND_ATTEINT"));
@@ -49,7 +52,7 @@ describe("appliquer : erreurs du serveur", () => {
     expect(out.text).toContain("relancer plus tard");
   });
   it("409 déjà en cours et 404 introuvable", async () => {
-    expect((await runApply(rec, failWith(409, "Une exécution est déjà en cours.", "DEJA_EN_COURS"))).text).toBe("Une exécution est déjà en cours.");
+    expect((await runApply(rec, failWith(409, "Une exécution est déjà en cours.", "DEJA_EN_COURS"))).text).toContain("Une exécution est déjà en cours.");
     expect((await runApply(rec, failWith(404, "Recommandation introuvable.", "INTROUVABLE"))).text).toBe("Recommandation introuvable.");
   });
 });
@@ -63,7 +66,9 @@ describe("marquer comme fait", () => {
   });
   it("409 : message du serveur", async () => {
     const out = await runMarkDone(rec, failWith(409, "Une exécution est en cours : attendez sa fin.", "DEJA_EN_COURS"));
-    expect(out).toEqual({ tone: "error", text: "Une exécution est en cours : attendez sa fin.", thrown: true });
+    expect(out.tone).toBe("error");
+    expect(out.thrown).toBe(true);
+    expect(out.text).toContain("Une exécution est en cours : attendez sa fin.");
   });
   it("échec sans message : texte de repli précis", async () => {
     const out = await runMarkDone(rec, failWith(500, "Erreur 500"));

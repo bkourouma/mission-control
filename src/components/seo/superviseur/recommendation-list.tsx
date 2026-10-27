@@ -66,7 +66,12 @@ function RecommendationCard({ rec, props }: { rec: RecommendationDto; props: Rec
         </p>
       )}
       {rec.lastError && <p className="break-words text-sm text-destructive">Dernière erreur : {rec.lastError}</p>}
-      {hasTrackingLinks(rec) && <TrackingLinks rec={rec} />}
+      {rec.status === "DISMISSED" && rec.dismissReason?.trim() && (
+        <p className="line-clamp-2 break-words text-xs text-muted-foreground" title={rec.dismissReason}>
+          Motif : {rec.dismissReason}
+        </p>
+      )}
+      {(hasTrackingLinks(rec) || rec.integrationBranch) && <TrackingLinks rec={rec} />}
       <ActionButtons rec={rec} busy={props.busyIds.has(rec.id)} onApply={props.onApply} onDismiss={props.onDismiss} onReopen={props.onReopen} onDone={props.onDone} />
     </li>
   );

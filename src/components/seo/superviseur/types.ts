@@ -106,7 +106,7 @@ export interface MarkDoneResultDto {
 }
 
 /** Codes d'erreur de `appliquer` et `fait` (corps `{ ok: false, error, code, actionRunId }`). */
-export type ApplyErrorCode = "INTROUVABLE" | "DEJA_EN_COURS" | "STATUT_REFUSE" | "PREREQUIS_MANQUANT" | "PLAFOND_ATTEINT" | "TYPE_REFUSE";
+export type ApplyErrorCode = "INTROUVABLE" | "DEJA_EN_COURS" | "STATUT_REFUSE" | "PREREQUIS_MANQUANT" | "PLAFOND_ATTEINT" | "TYPE_REFUSE" | "INVALIDE";
 
 // ── Filtres de l'écran ───────────────────────────────────────
 

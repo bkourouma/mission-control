@@ -2,7 +2,7 @@
  * Logique pure des composants de liste et de détail du superviseur (aucun React) : coût, durée et résumé d'une exécution,
  * troncature d'adresse, ligne de métadonnées d'une carte. Testée dans list-components.test.ts.
  */
-import { EFFORT_LABELS, KIND_LABELS, SOURCE_LABELS } from "@/lib/seo/superviseur/types";
+import { DISMISS_REASON_MAX_CHARS, EFFORT_LABELS, KIND_LABELS, SOURCE_LABELS } from "@/lib/seo/superviseur/types";
 import { ageLabel, seenLabel } from "./logic";
 import type { RecommendationDto } from "./types";
 
@@ -45,3 +45,30 @@ export function metaItems(rec: Pick<RecommendationDto, "effort" | "kind" | "sour
 
 /** Libellé complet d'un bouton d'action, qui nomme la recommandation (« Appliquer : <titre> »). */
 export const actionAriaLabel = (verb: string, title: string): string => `${verb} : ${title}`;
+
+/** Compteur du motif de rejet : « 12 / 500 ». */
+export function reasonCounter(text: string): string {
+  return `${text.length} / ${DISMISS_REASON_MAX_CHARS}`;
+}
+
+/**
+ * Adresse de la branche d'intégration sur GitHub, déduite de l'adresse de la pull request
+ * (https://github.com/<owner>/<repo>/pull/N). Renvoie null quand elle ne peut pas être construite sans risque :
+ * hôte autre que github.com, protocole autre que https, nom de branche vide, avec « .. », espace ou caractère de contrôle.
+ */
+export function integrationBranchUrl(prUrl: string | null | undefined, branch: string | null | undefined): string | null {
+  if (!prUrl || !branch) return null;
+  if (branch.includes("..") || /[\s\u0000-\u001f\u007f\\]/.test(branch)) return null;
+  const segments = branch.split("/");
+  if (segments.some((s) => s === "" || s === ".")) return null;
+  let url: URL;
+  try {
+    url = new URL(prUrl.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.hostname !== "github.com" || url.username || url.password || url.port) return null;
+  const m = /^\/([^/]+)\/([^/]+)\/pull\/\d+\/?$/.exec(url.pathname);
+  if (!m) return null;
+  return `https://github.com/${m[1]}/${m[2]}/tree/${segments.map(encodeURIComponent).join("/")}`;
+}

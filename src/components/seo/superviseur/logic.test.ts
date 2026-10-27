@@ -7,6 +7,8 @@ import {
   apiErrorText,
   actionErrorText,
   applyConfirmation,
+  applyVerb,
+  isActionRefusal,
   conflictPassId,
   dismissWarning,
   filtersFromSearch,
@@ -169,7 +171,8 @@ describe("confirmation d'application", () => {
     expect(c.steps).toContain("La rédaction utilise l'IA et peut entraîner un coût (plafond mensuel de rédaction respecté). Le texte est envoyé en brouillon, jamais publié.");
   });
   it("le bouton dit « Relancer » après un échec", () => {
-    expect(applyConfirmation({ kind: "CODE", status: "FAILED" }).confirmLabel).toBe("Relancer");
+    expect(applyConfirmation({ kind: "CODE", status: "APPROVED" }).confirmLabel).toBe("Relancer");
+    expect(applyConfirmation({ kind: "CODE", status: "FAILED" }).confirmLabel).toBe("Réessayer");
     expect(applyConfirmation({ kind: "CODE", status: "PROPOSED" }).confirmLabel).toBe("Appliquer");
   });
 });
@@ -223,7 +226,38 @@ describe("messages d'erreur", () => {
   it("plafond atteint : la recommandation reste Approuvée et peut être relancée", () => {
     const text = actionErrorText(apiError(422, "Plafond mensuel atteint.", "PLAFOND_ATTEINT"), "appliquer");
     expect(text).toBe("Plafond mensuel atteint. La recommandation reste « Approuvée » : vous pourrez la relancer plus tard.");
-    expect(actionErrorText(apiError(422, "Prérequis manquant.", "PREREQUIS_MANQUANT"), "appliquer")).toBe("Prérequis manquant.");
+  });
+  it("chaque code : message du serveur PLUS consigne", () => {
+    const cases: [number, string, string | null][] = [
+      [404, "INTROUVABLE", null],
+      [409, "DEJA_EN_COURS", "Patientez la fin de l'exécution en cours ; la liste est rechargée."],
+      [409, "STATUT_REFUSE", "Le statut a changé entre-temps ; la liste est rechargée."],
+      [422, "PREREQUIS_MANQUANT", "Une fois le point réglé, relancez l'action."],
+      [422, "PLAFOND_ATTEINT", "La recommandation reste « Approuvée » : vous pourrez la relancer plus tard."],
+      [409, "TYPE_REFUSE", "Cette modification suit son propre cycle (pull request, test, fusion par vos soins)."],
+      [422, "INVALIDE", null],
+    ];
+    for (const [status, code, hint] of cases) {
+      const text = actionErrorText(apiError(status, "Message précis du serveur.", code), "appliquer");
+      expect(text).toBe(hint ? `Message précis du serveur. ${hint}` : "Message précis du serveur.");
+    }
+  });
+  it("sans message serveur : texte par code", () => {
+    expect(actionErrorText(apiError(422, "Erreur 422", "PREREQUIS_MANQUANT"), "appliquer")).toMatch(/^Un prérequis manque pour lancer cette action \(dépôt ou WordPress non relié, site archivé\)\. Une fois le point réglé, relancez l'action\./);
+    expect(actionErrorText(apiError(409, "", "DEJA_EN_COURS"), "fait")).toMatch(/déjà en cours.*Patientez/);
+    expect(actionErrorText(apiError(422, "Erreur 422", "INVALIDE"), "fait")).toBe("La demande n'est pas valide.");
+  });
+  it("aucun secret dans le message", () => {
+    const text = actionErrorText(apiError(422, "Échec avec ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD", "PREREQUIS_MANQUANT"), "appliquer");
+    expect(text).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD");
+  });
+  it("isActionRefusal : 409/422 avec code connu seulement", () => {
+    expect(isActionRefusal(apiError(409, "x", "STATUT_REFUSE"))).toBe(true);
+    expect(isActionRefusal(apiError(422, "x", "PLAFOND_ATTEINT"))).toBe(true);
+    expect(isActionRefusal(apiError(404, "x", "INTROUVABLE"))).toBe(false);
+    expect(isActionRefusal(apiError(409, "x", "AUTRE"))).toBe(false);
+    expect(isActionRefusal(apiError(409, "x"))).toBe(false);
+    expect(isActionRefusal(new TypeError("x"))).toBe(false);
   });
   it("identifiant du passage déjà en cours (409)", () => {
     expect(conflictPassId(apiError(409, "Déjà en cours", undefined, { error: "x", passId: "p42" }))).toBe("p42");
@@ -237,4 +271,55 @@ describe("messages d'erreur", () => {
     expect(apiErrorText("bizarre", "appliquer")).toBe("L'application de la recommandation a échoué.");
     expect(apiErrorText(undefined, "passage")).toBe("Le passage n'a pas pu être lancé.");
   });
+});
+
+describe("RESOLVED et étape « closed »", () => {
+  it("chaque statut appartient à exactement une étape", () => {
+    for (const status of RECOMMENDATION_STATUSES) {
+      expect(STAGES.filter((st) => st.statuses.includes(status))).toHaveLength(1);
+    }
+    expect(stageOf("RESOLVED")).toBe("closed");
+  });
+  it("stageTotals compte RESOLVED dans « closed »", () => {
+    expect(stageTotals({ ...zero, RESOLVED: 3, DISMISSED: 1, FAILED: 2 }).closed).toBe(6);
+    expect(STAGES.find((st) => st.id === "closed")?.label).toBe("Rejeté, résolu ou en échec");
+  });
+  it("le filtre statut=RESOLVED fait l'aller-retour URL", () => {
+    const f = filtersFromSearch("statut=RESOLVED");
+    expect(f.status).toBe("RESOLVED");
+    expect(filtersToSearch(f)).toContain("statut=RESOLVED");
+    expect(filtersFromSearch(filtersToSearch(f)).status).toBe("RESOLVED");
+    expect(listQuery(f, { limit: 50, offset: 0 })).toContain("status=RESOLVED");
+  });
+  it("actions d'une recommandation résolue d'elle-même", () => {
+    expect(rowActions({ status: "RESOLVED", kind: "CODE" })).toEqual({ apply: null, dismiss: true, reopen: false, done: false });
+  });
+});
+
+describe("applyVerb et confirmation par type", () => {
+  it("verbe selon le statut", () => {
+    expect(applyVerb({ status: "PROPOSED" })).toBe("Appliquer");
+    expect(applyVerb({ status: "FAILED" })).toBe("Réessayer");
+    expect(applyVerb({ status: "APPROVED" })).toBe("Relancer");
+    expect(applyVerb({ status: "DONE" })).toBe("Appliquer");
+  });
+  const NOTE = "La cause de l'échec précédent est conservée dans le détail ; l'erreur est effacée au nouvel essai.";
+  for (const kind of RECOMMENDATION_KINDS) {
+    it(`${kind} : bouton, titre et note d'échec`, () => {
+      const p = applyConfirmation({ kind, status: "PROPOSED" });
+      const f = applyConfirmation({ kind, status: "FAILED" });
+      const a = applyConfirmation({ kind, status: "APPROVED" });
+      const manual = kind === "EXTERNAL_MANUAL";
+      expect(p.confirmLabel).toBe(manual ? "Préparer la marche à suivre" : "Appliquer");
+      expect(f.confirmLabel).toBe("Réessayer");
+      expect(a.confirmLabel).toBe("Relancer");
+      expect(`${p.intro} ${a.intro}`).not.toContain(NOTE);
+      expect(f.intro).toContain(NOTE);
+      expect(f.title).not.toMatch(/^Relancer/);
+      if (!manual) {
+        expect(f.title).toMatch(/^Réessayer/);
+        expect(a.title).toMatch(/^Relancer/);
+      }
+    });
+  }
 });

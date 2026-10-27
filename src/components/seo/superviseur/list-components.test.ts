@@ -2,7 +2,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { PriorityBadge, StatusBadge } from "./badges";
-import { actionAriaLabel, costLabel, durationLabel, truncateUrl } from "./detail-logic";
+import { DismissReasonField } from "./apply-dialog";
+import { ActionButtons } from "./action-buttons";
+import { actionAriaLabel, costLabel, durationLabel, integrationBranchUrl, reasonCounter, truncateUrl } from "./detail-logic";
+import { ReadyToMergeSection } from "./ready-to-merge-section";
+import { Body as DetailBody } from "./detail-panel";
+import { TrackingLinks } from "./tracking-links";
 import { RecommendationList, type RecommendationListProps } from "./recommendation-list";
 import type { RecommendationDto } from "./types";
 
@@ -30,6 +35,8 @@ function rec(over: Partial<RecommendationDto> = {}): RecommendationDto {
     ciState: null,
     integrationState: null,
     previewUrl: null,
+    integrationBranch: null,
+    dismissReason: null,
     lastError: null,
     seenCount: 3,
     firstSeenAt: "2026-10-27T09:00:00.000Z",
@@ -136,9 +143,9 @@ describe("RecommendationList : cartes", () => {
     expect(html).not.toContain("Appliquer");
     expect(html).not.toContain("Relancer");
   });
-  it("FAILED : Relancer et erreur courte", () => {
+  it("FAILED : Réessayer et erreur courte", () => {
     const html = list({ items: [rec({ status: "FAILED", lastError: "Le build a échoué" })] });
-    expect(html).toContain('aria-label="Relancer : Ajouter une balise titre"');
+    expect(html).toContain('aria-label="Réessayer : Ajouter une balise titre"');
     expect(html).not.toContain("Appliquer");
     expect(html).toContain("Le build a échoué");
   });
@@ -192,5 +199,117 @@ describe("detail-logic", () => {
     expect(truncateUrl("https://www.exemple.fr/a")).toBe("exemple.fr/a");
     expect(truncateUrl(`https://exemple.fr/${"a".repeat(100)}`, 20)).toHaveLength(20);
     expect(actionAriaLabel("Appliquer", "T")).toBe("Appliquer : T");
+  });
+});
+
+const PR = "https://github.com/octo/site/pull/7";
+
+describe("reasonCounter et DismissDialog", () => {
+  it("reasonCounter : longueur sur 500", () => {
+    expect(reasonCounter("")).toBe("0 / 500");
+    expect(reasonCounter("a".repeat(12))).toBe("12 / 500");
+  });
+  it("zone de texte avec label lié, maxLength, compteur et aide", () => {
+    const html = renderToStaticMarkup(createElement(DismissReasonField, { reason: "Pas pour ce site", busy: false, onReasonChange: vi.fn() }));
+    expect(html).toContain('<label');
+    expect(html).toContain('for="dismiss-reason"');
+    expect(html).toContain('id="dismiss-reason"');
+    expect(html).toContain("Motif (facultatif)");
+    expect(html).toContain('maxLength="500"');
+    expect(html).toContain("16 / 500");
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain("Ce motif est conservé avec la recommandation.");
+  });
+});
+
+describe("integrationBranchUrl", () => {
+  it("lien vers la branche, encodé segment par segment", () => {
+    expect(integrationBranchUrl(PR, "claude/seo-integration")).toBe("https://github.com/octo/site/tree/claude/seo-integration");
+    expect(integrationBranchUrl(PR, "claude/é#x")).toBe("https://github.com/octo/site/tree/claude/%C3%A9%23x");
+  });
+  it("refuse hôte étranger, protocole autre, javascript:, « .. », espaces, vide", () => {
+    expect(integrationBranchUrl("https://gitlab.com/o/r/pull/7", "b")).toBeNull();
+    expect(integrationBranchUrl("https://github.com.evil.fr/o/r/pull/7", "b")).toBeNull();
+    expect(integrationBranchUrl("http://github.com/o/r/pull/7", "b")).toBeNull();
+    expect(integrationBranchUrl("javascript:alert(1)", "b")).toBeNull();
+    expect(integrationBranchUrl("https://github.com/o/r/issues/7", "b")).toBeNull();
+    expect(integrationBranchUrl(PR, "a/../b")).toBeNull();
+    expect(integrationBranchUrl(PR, "a b")).toBeNull();
+    expect(integrationBranchUrl(PR, "a\nb")).toBeNull();
+    expect(integrationBranchUrl(PR, "")).toBeNull();
+    expect(integrationBranchUrl(PR, null)).toBeNull();
+    expect(integrationBranchUrl(null, "b")).toBeNull();
+  });
+});
+
+describe("TrackingLinks : branche d'intégration", () => {
+  const render = (over: Partial<RecommendationDto>) => renderToStaticMarkup(createElement(TrackingLinks, { rec: rec(over) }));
+  it("avec PR GitHub : nom en monospace, lien et état", () => {
+    const h = render({ prUrl: PR, prNumber: 7, integrationBranch: "claude/integration", integrationState: "MERGED" });
+    expect(h).toContain("Branche d&#x27;intégration :");
+    expect(h).toContain('href="https://github.com/octo/site/tree/claude/integration"');
+    expect(h).toContain("font-mono");
+  });
+  it("sans PR : nom sans lien", () => {
+    const h = render({ integrationBranch: "claude/integration" });
+    expect(h).toContain("claude/integration");
+    expect(h).not.toContain("/tree/");
+  });
+  it("sans branche ni état : rien", () => {
+    expect(render({})).toBe("");
+    expect(render({ prUrl: PR })).not.toContain("Branche d");
+  });
+});
+
+describe("ReadyToMergeSection : branche d'intégration", () => {
+  const render = (items: RecommendationDto[]) => renderToStaticMarkup(createElement(ReadyToMergeSection, { items, onOpenDetail: vi.fn() }));
+  it("phrase du site de test seulement si une branche est connue", () => {
+    expect(render([rec({ status: "READY_TO_MERGE", integrationBranch: "claude/integration" })])).toContain("Le site de test est construit depuis la branche d&#x27;intégration.");
+    expect(render([rec({ status: "READY_TO_MERGE" })])).not.toContain("Le site de test");
+  });
+});
+
+describe("ActionButtons : verbes", () => {
+  const buttons = (r: RecommendationDto) =>
+    renderToStaticMarkup(createElement(ActionButtons, { rec: r, busy: false, onApply: vi.fn(), onDismiss: vi.fn(), onReopen: vi.fn(), onDone: vi.fn() }));
+  it("FAILED : Réessayer", () => {
+    expect(buttons(rec({ status: "FAILED" }))).toContain("Réessayer</button>");
+  });
+  it("EXTERNAL_MANUAL approuvée : Marquer comme fait (principal) puis Rejeter (secondaire)", () => {
+    const h = buttons(rec({ kind: "EXTERNAL_MANUAL", status: "APPROVED" }));
+    expect(h).toContain("Marquer comme fait</button>");
+    expect(h).toContain("Rejeter</button>");
+    expect(h.indexOf("Marquer comme fait")).toBeLessThan(h.indexOf("Rejeter</button>"));
+    const tag = (label: string) => h.match(new RegExp(`<button[^>]*aria-label="${label}[^>]*>`))?.[0] ?? "";
+    expect(tag("Marquer comme fait")).toContain("bg-primary");
+    expect(tag("Rejeter")).not.toContain("bg-primary");
+  });
+});
+
+describe("motif du rejet", () => {
+  it("carte rejetée avec motif : ligne « Motif : … » ; absente sinon", () => {
+    expect(list({ items: [rec({ status: "DISMISSED", dismissReason: "Hors sujet <b>x</b>" })] })).toContain("Motif : Hors sujet &lt;b&gt;x&lt;/b&gt;");
+    expect(list({ items: [rec({ status: "DISMISSED" })] })).not.toContain("Motif :");
+    expect(list({ items: [rec({ status: "PROPOSED", dismissReason: "ancien" })] })).not.toContain("Motif :");
+  });
+});
+
+describe("détail : motif du rejet", () => {
+  const body = (r: RecommendationDto) =>
+    renderToStaticMarkup(
+      createElement(DetailBody, {
+        detail: { recommendation: r, runs: [] },
+        props: { open: true, detail: null, loading: false, error: null, busy: false, onClose: vi.fn(), onApply: vi.fn(), onDismiss: vi.fn(), onReopen: vi.fn(), onDone: vi.fn(), onRetry: vi.fn(), now: NOW },
+      }),
+    );
+  it("section « Motif du rejet » seulement pour DISMISSED avec motif, texte échappé", () => {
+    const h = body(rec({ status: "DISMISSED", dismissReason: "Déjà <i>fait</i>" }));
+    expect(h).toContain("Motif du rejet");
+    expect(h).toContain("Déjà &lt;i&gt;fait&lt;/i&gt;");
+    expect(body(rec({ status: "DISMISSED" }))).not.toContain("Motif du rejet");
+    expect(body(rec({ status: "RESOLVED", dismissReason: "x" }))).not.toContain("Motif du rejet");
+  });
+  it("branche d'intégration dans la section Suivi", () => {
+    expect(body(rec({ integrationBranch: "claude/integration" }))).toContain("claude/integration");
   });
 });

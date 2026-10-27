@@ -13,6 +13,7 @@ const STATUS_TONE: Record<RecommendationStatus, string> = {
   MERGED: "bg-ok/15 text-ok",
   DONE: "bg-ok/15 text-ok",
   DISMISSED: "bg-muted text-muted-foreground",
+  RESOLVED: "bg-muted text-muted-foreground",
   FAILED: "bg-destructive/10 text-destructive dark:bg-destructive/20",
 };
 

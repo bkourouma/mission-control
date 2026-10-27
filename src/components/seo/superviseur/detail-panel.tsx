@@ -87,7 +87,7 @@ function Facts({ rec, now }: { rec: RecommendationDto; now?: Date }) {
   );
 }
 
-function Body({ detail, props }: { detail: RecommendationDetailDto; props: DetailPanelProps }) {
+export function Body({ detail, props }: { detail: RecommendationDetailDto; props: DetailPanelProps }) {
   const { recommendation: rec, runs } = detail;
   const page = safeHttpUrl(rec.pageUrl);
   return (
@@ -127,9 +127,14 @@ function Body({ detail, props }: { detail: RecommendationDetailDto; props: Detai
       <Section title="Caractéristiques">
         <Facts rec={rec} now={props.now} />
       </Section>
-      {(hasTrackingLinks(rec) || rec.lastError) && (
+      {rec.status === "DISMISSED" && rec.dismissReason?.trim() && (
+        <Section title="Motif du rejet">
+          <p className="whitespace-pre-wrap break-words text-sm">{rec.dismissReason}</p>
+        </Section>
+      )}
+      {(hasTrackingLinks(rec) || rec.integrationBranch || rec.lastError) && (
         <Section title="Suivi">
-          {hasTrackingLinks(rec) && <TrackingLinks rec={rec} />}
+          {(hasTrackingLinks(rec) || rec.integrationBranch) && <TrackingLinks rec={rec} />}
           {rec.lastError && <p className="break-words text-sm text-destructive">Dernière erreur : {rec.lastError}</p>}
         </Section>
       )}

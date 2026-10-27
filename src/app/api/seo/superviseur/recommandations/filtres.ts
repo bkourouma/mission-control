@@ -74,3 +74,13 @@ export function analyserFiltres(params: URLSearchParams): FiltresAnalyses {
   if (search) filter.search = search;
   return { filter, siteIds, limit, offset };
 }
+
+/**
+ * Nettoie le motif d'un rejet (texte libre, jamais interprété) : retours à la ligne normalisés, autres caractères de contrôle
+ * retirés, blancs de bord supprimés. Vide : `null`.
+ */
+export function nettoyerMotif(brut: string | null | undefined): string | null {
+  if (!brut) return null;
+  const propre = brut.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g, "").trim();
+  return propre === "" ? null : propre;
+}

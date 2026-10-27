@@ -104,6 +104,8 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
         rec={dialog?.type === "dismiss" ? dialog.rec : null}
         busy={Boolean(dialog?.busy)}
         error={dialog?.type === "dismiss" ? dialog.error : null}
+        reason={dialog?.type === "dismiss" ? dialog.reason : ""}
+        onReasonChange={inbox.setDismissReason}
         onConfirm={() => void inbox.confirmDialog()}
         onCancel={inbox.cancelDialog}
       />

@@ -36,7 +36,8 @@ COPY --chown=node:node prisma ./prisma
 RUN npm ci --include=dev --no-audit --no-fund
 
 COPY --chown=node:node . .
-RUN npm run build && mkdir -p data
+# La vérification des types de `next build` dépasse le tas par défaut de Node depuis que le dépôt a grossi (le build plantait "Failed to type check").
+RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build && mkdir -p data
 
 EXPOSE 3000
 ENTRYPOINT ["tini", "--"]

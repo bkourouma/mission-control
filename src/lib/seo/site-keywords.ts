@@ -279,7 +279,7 @@ async function loadWritableSite(siteId: string, what = "modifier ses mots-clés"
 }
 
 /** Valeur de SeoKeyword.siteId : l'UUID Umami du site s'il en a un, sinon l'identifiant du Site. */
-const keywordSiteKey = (site: Pick<SiteRow, "id" | "umamiWebsiteId">): string => site.umamiWebsiteId ?? site.id;
+export const keywordSiteKey = (site: Pick<SiteRow, "id" | "umamiWebsiteId">): string => site.umamiWebsiteId ?? site.id;
 
 const attachKeys = (site: Pick<SiteRow, "id" | "umamiWebsiteId">): string[] => [...new Set([site.umamiWebsiteId, site.id].filter((x): x is string => !!x))];
 

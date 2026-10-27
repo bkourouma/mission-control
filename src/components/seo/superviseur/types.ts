@@ -1,0 +1,124 @@
+/**
+ * Types JSON de la boîte de réception du superviseur SEO (écran `/seo/superviseur` et routes
+ * `/api/seo/superviseur/**`). PUR : aucun import de Prisma ni de Node, utilisable côté navigateur.
+ * Les dates circulent en texte ISO.
+ */
+import type {
+  ActionRunStatus,
+  PassTrigger,
+  Recommendation,
+  RecommendationKind,
+  RecommendationPriority,
+  RecommendationSource,
+  RecommendationStatus,
+} from "@/lib/seo/superviseur/types";
+
+export type RecommendationKindT = RecommendationKind;
+
+/** Site tel que l'écran l'affiche à côté d'une recommandation. */
+export interface SiteRefDto {
+  id: string;
+  name: string;
+  domain: string;
+  archived: boolean;
+}
+
+/** Une recommandation en JSON (dates en texte ISO) avec le site qui la porte. */
+export type RecommendationDto = Omit<Recommendation, "firstSeenAt" | "lastSeenAt" | "decidedAt" | "createdAt" | "updatedAt"> & {
+  firstSeenAt: string;
+  lastSeenAt: string;
+  decidedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  site: SiteRefDto | null;
+};
+
+/** Une exécution (SeoActionRun) en JSON. */
+export interface ActionRunDto {
+  id: string;
+  recommendationId: string;
+  kind: RecommendationKind;
+  status: ActionRunStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  log: string;
+  costUsd: number | null;
+}
+
+/** Un passage du superviseur (SeoSupervisorPass) en JSON. `errors` : une erreur par ligne. */
+export interface PassDto {
+  id: string;
+  startedAt: string;
+  finishedAt: string | null;
+  sitesChecked: number;
+  newRecommendations: number;
+  updatedRecommendations: number;
+  errors: string;
+  trigger: PassTrigger;
+}
+
+/** Réponse de `GET /api/seo/superviseur/recommandations`. */
+export interface RecommendationListDto {
+  items: RecommendationDto[];
+  /** Nombre de lignes correspondant aux filtres, avant pagination. */
+  total: number;
+  limit: number;
+  offset: number;
+  /** Nombre de recommandations par statut, pour les sites demandés (indépendant des autres filtres). */
+  counts: Record<RecommendationStatus, number>;
+  /** Tous les sites (pour le filtre « site »), archivés compris. */
+  sites: SiteRefDto[];
+}
+
+/** Réponse de `GET /api/seo/superviseur/recommandations/[id]`. */
+export interface RecommendationDetailDto {
+  recommendation: RecommendationDto;
+  runs: ActionRunDto[];
+}
+
+/** Réponse de `POST …/[id]/rejeter` et `POST …/[id]/rouvrir`. */
+export interface RecommendationChangeDto {
+  recommendation: RecommendationDto;
+}
+
+/** Réponse de `GET /api/seo/superviseur/passage` (lot 1). */
+export interface PassStatusDto {
+  last: PassDto | null;
+  /** Passage en cours : seulement son identifiant et son début. */
+  running: { id: string; startedAt: string } | null;
+}
+
+/** Réponse de `POST …/[id]/appliquer` (lot 3). */
+export interface ApplyResultDto {
+  ok: boolean;
+  /** Statut de la recommandation après l'appel (IN_PROGRESS, DONE, FAILED, PR_OPEN…). */
+  status: RecommendationStatus;
+  actionRunId?: string | null;
+  /** Recommandation à jour ; en cas d'échec (FAILED), `lastError` dit pourquoi. */
+  recommendation?: RecommendationDto;
+}
+
+/** Réponse de `POST …/[id]/fait` (lot 3). */
+export interface MarkDoneResultDto {
+  ok: boolean;
+  status?: RecommendationStatus;
+  recommendation?: RecommendationDto;
+}
+
+/** Codes d'erreur de `appliquer` et `fait` (corps `{ ok: false, error, code, actionRunId }`). */
+export type ApplyErrorCode = "INTROUVABLE" | "DEJA_EN_COURS" | "STATUT_REFUSE" | "PREREQUIS_MANQUANT" | "PLAFOND_ATTEINT" | "TYPE_REFUSE";
+
+// ── Filtres de l'écran ───────────────────────────────────────
+
+export type StageId = "decide" | "running" | "ready" | "done" | "closed";
+
+/** Filtres de l'écran. Chaîne vide = pas de filtre. `stage` regroupe plusieurs statuts ; `status` en désigne un seul (prioritaire). */
+export interface InboxFilters {
+  site: string;
+  stage: StageId | "";
+  status: RecommendationStatus | "";
+  priority: RecommendationPriority | "";
+  kind: RecommendationKind | "";
+  source: RecommendationSource | "";
+  q: string;
+}

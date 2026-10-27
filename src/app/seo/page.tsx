@@ -3,11 +3,14 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { FolderCog, Plus } from "lucide-react";
 import { ProjectsBoard } from "@/components/seo/dashboard";
+import { SupervisorBanner } from "@/components/seo/superviseur/supervisor-banner";
 import { UmamiImportButton } from "@/components/seo/sites";
 import { SpendSummarySection } from "@/components/seo/spend/spend-summary-section";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
 import { loadProjectsDashboard } from "@/lib/seo/dashboard";
+import { countByStatus } from "@/lib/seo/superviseur/store";
+import type { RecommendationStatus } from "@/lib/seo/superviseur/types";
 import type { ProjectsDashboard } from "@/lib/seo/dashboard-types";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +27,11 @@ function describe(d: ProjectsDashboard): string {
 export default async function SeoProjetsPage() {
   // Les archivés sont chargés aussi : l'interrupteur de la page les affiche sans recharger.
   const dashboard = await loadProjectsDashboard({ includeArchived: true });
+  // Compteurs du superviseur pour le bandeau : une lecture en échec n'empêche jamais la page de s'afficher.
+  const supervisorCounts: Record<RecommendationStatus, number> | null = await countByStatus().catch((error) => {
+    console.error("[seo] bandeau du superviseur : compteurs illisibles", error);
+    return null;
+  });
 
   return (
     <div className="space-y-6 p-4 md:p-6">
@@ -44,6 +52,7 @@ export default async function SeoProjetsPage() {
           </>
         }
       />
+      <SupervisorBanner counts={supervisorCounts} />
       {/* Résumé de la dépense DataForSEO : chargé à part, une erreur de lecture n'affecte pas la page. */}
       <Suspense fallback={<div aria-hidden className="h-[4.25rem] animate-pulse rounded-xl border border-border bg-muted/30" />}>
         <SpendSummarySection />

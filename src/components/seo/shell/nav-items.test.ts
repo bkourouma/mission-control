@@ -3,13 +3,13 @@ import { activeItemId, navItems, switchSitePath } from "./nav-items";
 
 describe("navItems", () => {
   it("hors site : Projets et Nouveau site", () => {
-    expect(navItems(null).map((i) => i.id)).toEqual(["projets", "dossiers", "nouveau"]);
+    expect(navItems(null).map((i) => i.id)).toEqual(["superviseur", "projets", "dossiers", "nouveau"]);
   });
 
   it("dans un site : ordre complet, Paramètres en dernier, plus aucune entrée « Bientôt »", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
-      "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit",
+      "superviseur", "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit",
       "mots-cles", "redaction", "backlinks", "visibilite-ia", "originalite", "alertes", "actions", "rapports", "parametres",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
@@ -174,7 +174,19 @@ describe("activeItemId", () => {
     expect(navItems(null).find((i) => i.id === "dossiers")).toMatchObject({ href: "/seo/dossiers", section: "global", label: "Dossiers" });
   });
   it("Dossiers vient juste après Projets", () => {
-    expect(navItems("abc").slice(0, 2).map((i) => i.id)).toEqual(["projets", "dossiers"]);
+    expect(navItems("abc").slice(1, 3).map((i) => i.id)).toEqual(["projets", "dossiers"]);
+  });
+  it("Superviseur : première entrée, hors site comme dans un site", () => {
+    for (const items of [navItems(null), navItems("abc")]) {
+      expect(items[0]).toMatchObject({ id: "superviseur", href: "/seo/superviseur", section: "global", label: "Superviseur", disabled: false });
+    }
+  });
+  it("Superviseur : actif sur /seo/superviseur et ses sous-chemins, pas sur un segment voisin", () => {
+    for (const items of [navItems(null), navItems("abc")]) {
+      expect(activeItemId(items, "/seo/superviseur")).toBe("superviseur");
+      expect(activeItemId(items, "/seo/superviseur/")).toBe("superviseur");
+      expect(activeItemId(items, "/seo/superviseurs")).not.toBe("superviseur");
+    }
   });
   it("hors site : chemins exacts", () => {
     const out = navItems(null);
@@ -193,6 +205,7 @@ describe("switchSitePath", () => {
   it("sans site dans le chemin, ouvre la vue d'ensemble", () => {
     expect(switchSitePath("/seo", "xyz")).toBe("/seo/xyz");
     expect(switchSitePath("/seo/nouveau", "xyz")).toBe("/seo/xyz");
+    expect(switchSitePath("/seo/superviseur", "xyz")).toBe("/seo/xyz");
   });
   it("conserve les sous-chemins d'Audit", () => {
     expect(switchSitePath("/seo/abc/audit/problemes", "xyz")).toBe("/seo/xyz/audit/problemes");

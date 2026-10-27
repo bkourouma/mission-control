@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
-import { AlertTriangle, Archive, CalendarX, Hourglass, Search, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, CalendarX, Hourglass, Inbox, Search, type LucideIcon } from "lucide-react";
 import { GscKpiCards, VisitorsKpiCard } from "@/components/seo/dashboard/overview-kpis";
 import { OVERVIEW_LINK, OverviewNotice, OverviewPanel, OverviewSkeleton } from "@/components/seo/dashboard/overview-panel";
 import { AgentSection, HealthSection, MoversSection, OpenAlertsSection, PositionsSection, SessionsKpiSection, SpeedSection, TopSection } from "@/components/seo/dashboard/overview-sections";
 import { screenState } from "@/components/seo/search-console/logic";
 import { MetricTrend } from "@/components/seo/search-console/metric-trend";
 import { SyncBanner } from "@/components/seo/search-console/sync-banner";
+import { supervisorHrefForSite } from "@/components/seo/superviseur/logic";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { PeriodPicker } from "@/components/seo/ui/period-picker";
 import { ScopeNote } from "@/components/seo/ui/scope-note";
@@ -98,7 +99,16 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6">
       <div className="min-w-0 space-y-3">
-        <SectionHeader title="Vue d'ensemble" description={`L'essentiel de la performance de ${site.domain} dans Google.`} />
+        <SectionHeader
+          title="Vue d'ensemble"
+          description={`L'essentiel de la performance de ${site.domain} dans Google.`}
+          actions={
+            <Link href={supervisorHrefForSite(site.id)} className={cn(buttonVariants({ variant: "outline" }), "h-8 pointer-coarse:h-10")}>
+              <Inbox aria-hidden />
+              Voir dans le superviseur
+            </Link>
+          }
+        />
         <PeriodPicker />
         <p className="text-sm text-muted-foreground">
           <span className="font-medium text-foreground">{formatRangeFr(period.current)}</span> ({period.days} {period.days > 1 ? "jours" : "jour"})

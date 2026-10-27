@@ -1090,7 +1090,7 @@ Phase 3, lot 3. Deux volets, sans appel réseau ni IA.
 
 ### Superviseur SEO (boîte de réception unique)
 
-**Contrat partagé** : cette section est la référence des lots du superviseur (passage horaire, suivi des PR, intégration et prévisualisation, écran). Les types, constantes et libellés sont dans `src/lib/seo/superviseur/types.ts` ; ne pas les modifier sans accord du superviseur de l'orchestration.
+**Contrat partagé** : cette section est la référence des lots du superviseur (passage horaire, suivi des PR, intégration et prévisualisation, écran). Les types, constantes et libellés sont dans `src/lib/seo/superviseur/types.ts`.
 
 **Pourquoi.** Les recommandations naissaient dans quatre endroits sans file commune (`SeoIdea`, `SeoAlert`, `SeoTask`, rapport d'un `ClaudeRun`), site par site, sans bouton « appliquer » unique ni suivi des PR par recommandation. Le superviseur les réunit dans **une seule boîte de réception**, tous sites confondus. Il ne **remplace rien** : les idées, alertes, tâches, rapports et le pilote automatique continuent de fonctionner comme avant ; le superviseur les **lit** et alimente sa propre table.
 
@@ -1098,7 +1098,7 @@ Phase 3, lot 3. Deux volets, sans appel réseau ni IA.
 
 | Table | Rôle |
 |---|---|
-| `SeoRecommendation` | une recommandation : `siteId` (cascade), `source`, `sourceRef`, `fingerprint` (**unique par site**), `title`, `detail`, `rationale`, `pageUrl`, `priority`, `effort`, `kind`, `status`, suivi (`claudeRunId`, `prUrl`, `prNumber`, `prState`, `ciState`, `integrationState`, `previewUrl`), `lastError`, `seenCount`, `firstSeenAt`, `lastSeenAt`, `decidedAt`. Index `[siteId, status]` |
+| `SeoRecommendation` | une recommandation : `siteId` (cascade), `source`, `sourceRef`, `fingerprint` (**unique par site**), `title`, `detail`, `rationale`, `pageUrl`, `priority`, `effort`, `kind`, `status`, suivi (`claudeRunId`, `prUrl`, `prNumber`, `prState`, `ciState`, `integrationState`, `integrationBranch`, `previewUrl`), `lastError` (masqué puis borné), `dismissReason` (motif de rejet, 500 caractères au plus, effacé à la réouverture), `seenCount`, `firstSeenAt`, `lastSeenAt`, `decidedAt`. Index `[siteId, status]` |
 | `SeoActionRun` | journal de **chaque exécution** d'une recommandation : `kind`, `status` (RUNNING → SUCCEEDED / FAILED / CANCELLED), `startedAt`, `finishedAt`, `log` (borné à `ACTION_LOG_MAX_CHARS`), `costUsd` |
 | `SeoSupervisorPass` | journal de **chaque passage** : `startedAt`, `finishedAt`, `sitesChecked`, `newRecommendations`, `updatedRecommendations`, `errors` (une par ligne, bornées), `trigger` AUTO / MANUAL |
 | `ProjectRepo` (colonnes ajoutées) | `integrationBranch`, `installCommand`, `buildCommand`, `startCommand`, `previewPort` : tout est facultatif, `NULL` = valeur par défaut du superviseur |
@@ -1123,11 +1123,12 @@ PROPOSED ──approuver──► APPROVED ──► IN_PROGRESS ──► PR_OP
     │                      │              │               │            │                │
     └──rejeter──► DISMISSED ◄─────────────┴───────────────┴────────────┴────────────────┘        (échec à chaque étape ► FAILED)
 FAILED ──réessayer──► APPROVED        DISMISSED ──rouvrir──► PROPOSED
+PROPOSED ──source disparue──► RESOLVED ──le problème réapparaît──► PROPOSED (automatique)        RESOLVED ──rejeter──► DISMISSED
 ```
 
 | De | Vers autorisés |
 |---|---|
-| `PROPOSED` | `APPROVED`, `DISMISSED` |
+| `PROPOSED` | `APPROVED`, `DISMISSED`, `RESOLVED` (source disparue : problème d'audit corrigé, alerte résolue ; automatique) |
 | `APPROVED` | `IN_PROGRESS`, `DONE` (action faite à la main ou déjà réalisée), `DISMISSED`, `FAILED` |
 | `IN_PROGRESS` | `PR_OPEN` (CODE), `DONE` (non-CODE), `FAILED`, `DISMISSED` |
 | `PR_OPEN` | `INTEGRATED`, `MERGED` (l'utilisateur a fusionné la PR lui-même), `FAILED` (PR fermée sans fusion, CI en échec persistant, conflit), `DISMISSED` |
@@ -1135,18 +1136,19 @@ FAILED ──réessayer──► APPROVED        DISMISSED ──rouvrir──�
 | `READY_TO_MERGE` | `MERGED`, `INTEGRATED` (nouveau commit : à retester), `PR_OPEN`, `FAILED`, `DISMISSED` |
 | `MERGED` | `DONE` |
 | `FAILED` | `APPROVED` (réessayer), `DISMISSED` |
-| `DISMISSED` | `PROPOSED` (rouvrir à la main) |
+| `DISMISSED` | `PROPOSED` (rouvrir à la main ; le motif de rejet est effacé) |
+| `RESOLVED` | `PROPOSED` (le problème réapparaît : l'upsert la **rouvre** automatiquement), `DISMISSED` |
 | `DONE` | aucun (état final) |
 
-Règles : seules les recommandations `CODE` peuvent atteindre `PR_OPEN`, `INTEGRATED`, `READY_TO_MERGE` et `MERGED`, et seules les non-`CODE` passent directement de `IN_PROGRESS` à `DONE` ; toute autre transition est refusée par `transition()` (`statuts.ts`, pure, qui lève `TransitionRefusee`). `decidedAt` est posé à l'approbation et au rejet. `DONE` après `MERGED` est posé par le suivi quand la fusion est constatée (le **déploiement reste l'affaire de l'utilisateur**).
+Règles : seules les recommandations `CODE` peuvent atteindre `PR_OPEN`, `INTEGRATED`, `READY_TO_MERGE` et `MERGED`, et seules les non-`CODE` passent directement de `IN_PROGRESS` à `DONE` ; toute autre transition est refusée par `transition()` (`statuts.ts`, pure, qui lève `TransitionRefusee`). `decidedAt` est posé à l'approbation et au rejet, **pas** par `RESOLVED` (décision du système, pas de l'utilisateur). `DONE` après `MERGED` est posé par le suivi quand la fusion est constatée (le **déploiement reste l'affaire de l'utilisateur**).
 
 #### Déduplication par empreinte
 
-L'empreinte (`empreinte.ts`) est un hachage stable de `site + source + clé normalisée` : la clé est propre à chaque source (règle + sujet, type de contrôle + page…), mise en minuscules, sans accents, espaces réduits, fragment d'URL et barre finale retirés. **Une même situation revue à chaque passage met à jour la ligne existante** (`seenCount + 1`, `lastSeenAt`) et ne crée jamais de doublon. Une recommandation **`DISMISSED`, `DONE` ou `MERGED` n'est jamais rouverte** par un nouveau passage (le rejet de l'utilisateur est respecté) ; une recommandation en cours (`APPROVED` à `READY_TO_MERGE`) ou `FAILED` voit seulement `seenCount` et `lastSeenAt` bouger. Le texte (titre, détail, motif, priorité, effort, page) n'est rafraîchi que tant que la recommandation est `PROPOSED`. Deux sources différentes qui décrivent la même chose donnent deux empreintes : le regroupement entre sources n'est pas fait.
+L'empreinte (`empreinte.ts`) est un hachage stable de `site + source + clé normalisée` : la clé est propre à chaque source (règle + sujet, type de contrôle + page…), mise en minuscules, sans accents, espaces réduits, fragment d'URL et barre finale retirés. **Une même situation revue à chaque passage met à jour la ligne existante** (`seenCount + 1`, `lastSeenAt`) et ne crée jamais de doublon. Une recommandation **`DISMISSED`, `DONE` ou `MERGED` n'est jamais rouverte** par un nouveau passage (le rejet de l'utilisateur est respecté) ; une recommandation en cours (`APPROVED` à `READY_TO_MERGE`) ou `FAILED` voit seulement `seenCount` et `lastSeenAt` bouger. Seule une recommandation **`RESOLVED`** est rouverte (`PROPOSED`, signalé par `reopened`) quand sa situation réapparaît. Le texte (titre, détail, motif, priorité, effort, page) n'est rafraîchi que pour `PROPOSED` et `RESOLVED`. Deux sources différentes qui décrivent la même chose donnent deux empreintes : le regroupement entre sources n'est pas fait.
 
 #### Passage horaire
 
-`supervisorTick` (worker, au démarrage puis toutes les heures, verrou local anti-chevauchement comme les autres ticks, désactivable avec `MC_SEO_SUPERVISOR_ENABLED=false`, **activé par défaut hors tests** ; la même variable coupe aussi le suivi des PR) appelle `runSupervisorPass({ trigger: "AUTO" })` (`passage.ts`). Un passage : (1) liste les sites non archivés ; (2) pour chacun, **lit** les sources déjà en base (dernier audit, alertes ouvertes, idées, dernier rapport de l'Agent SEO, Search Console, positions) sans appeler aucun service payant ni aucune IA ; (3) transforme chaque constat en candidate et la dépose par `upsertRecommendation` (empreinte) ; (4) écrit un `SeoSupervisorPass`. L'échec d'un site est consigné dans `errors` et n'arrête pas les autres. Un passage peut aussi être déclenché à la main (`trigger: "MANUAL"`, éventuellement pour une liste de sites). Un passage **ne lance jamais d'exécution** : il propose, l'utilisateur approuve.
+`supervisorTick` (worker, au démarrage puis toutes les heures, verrou local anti-chevauchement comme les autres ticks, variable `MC_SEO_SUPERVISOR_ENABLED` : absente ou vide, **activé hors tests** ; seules les valeurs vraies reconnues (`1`, `true`, `oui`, `on`, `enabled`, `activé`…) l'activent, **toute autre valeur la désactive** ; la même variable coupe aussi le suivi des PR) appelle `runSupervisorPass({ trigger: "AUTO" })` (`passage.ts`). Un passage : (1) liste les sites non archivés ; (2) pour chacun, **lit** les sources déjà en base (dernier audit, alertes ouvertes, idées, dernier rapport de l'Agent SEO, Search Console, positions) sans appeler aucun service payant ni aucune IA ; (3) transforme chaque constat en candidate et la dépose par `upsertRecommendation` (empreinte) ; (4) écrit un `SeoSupervisorPass`. L'échec d'un site est consigné dans `errors` et n'arrête pas les autres. Un passage peut aussi être déclenché à la main (`trigger: "MANUAL"`, éventuellement pour une liste de sites). Un passage **ne lance jamais d'exécution** : il propose, l'utilisateur approuve.
 
 #### Appliquer : exécution
 
@@ -1168,7 +1170,7 @@ Les PR d'un même site sont réunies sur une **branche d'intégration** (`Projec
 | Jamais de fusion automatique sur la branche par défaut | `MERGED` est **constaté** (l'utilisateur a fusionné), jamais provoqué |
 | Jamais de déploiement | ni commande de déploiement, ni redémarrage de la production, ni accès aux dossiers de production |
 | WordPress toujours en brouillon | aucun champ `status` envoyé, jamais de publication ni de planification (voir « Publication WordPress ») |
-| Aucun secret dans le code ni les journaux | les journaux (`SeoActionRun.log`, `lastError`) sont bornés et masqués comme ceux des runs |
+| Aucun secret dans le code ni les journaux | les journaux et textes d'erreur (`SeoActionRun.log`, `SeoSupervisorPass.errors`, `lastError`, `dismissReason`) sont masqués (`masque.ts`, jetons, mots de passe, identifiants dans une adresse) puis bornés |
 | L'utilisateur décide | rien ne s'exécute sans approbation explicite ; il ne reste à l'utilisateur que de **fusionner sur la branche principale et déployer** |
 
 #### Plafonds de coût
@@ -1177,7 +1179,7 @@ Le passage horaire et le suivi des PR ne coûtent **rien** (lectures de la base 
 
 #### Organisation du code
 
-`src/lib/seo/superviseur/` : `types.ts` (types, constantes, libellés français), `statuts.ts` (machine d'états), `empreinte.ts` (empreinte stable), `store.ts` (upsert par empreinte, liste multi-sites, décisions, liens run et PR), `journal.ts` (`SeoActionRun`, `SeoSupervisorPass`), `config.ts` (activation du tick), `passage.ts` (`runSupervisorPass`), `suivi-pr.ts` (`followPullRequests`), `index.ts`. Tests : `*.test.ts` (purs) et `*.integration.test.ts` (vraie base SQLite temporaire, `migrate deploy`), plus `src/lib/seo/superviseur-migration.integration.test.ts`.
+`src/lib/seo/superviseur/` : `types.ts` (types, constantes, libellés français), `statuts.ts` (machine d'états), `empreinte.ts` (empreinte stable), `store.ts` (upsert par empreinte, liste multi-sites, décisions, liens run et PR), `journal.ts` (`SeoActionRun`, `SeoSupervisorPass`), `masque.ts` (masquage des secrets avant stockage et borne), `config.ts` (activation du tick), `passage.ts` (`runSupervisorPass`), `suivi-pr.ts` (`followPullRequests`), `index.ts`. Tests : `*.test.ts` (purs) et `*.integration.test.ts` (vraie base SQLite temporaire, `migrate deploy`), plus `src/lib/seo/superviseur-migration.integration.test.ts`.
 
 ### Bon à savoir
 
@@ -1192,7 +1194,7 @@ Audit technique (voir « Cycle de vie d'un audit ») : `auditScheduleTick` (tout
 
 Alertes, plan d'actions et rapports (voir « Ticks du worker et branchement dans le moteur d'alertes ») : `seoAlertsTick` (toutes les 5 minutes, `src/lib/seo/alerts/tick.ts`), `seoPageProbeTick` (toutes les 30 minutes, `src/lib/seo/alerts/probe-tick.ts`) et `seoReportsTick` (toutes les 5 minutes, `src/lib/seo/reports/tick.ts`). Chacun a un premier passage au démarrage et un drapeau local anti-chevauchement, et renvoie le nombre d'éléments traités ; le worker ne journalise que si ce nombre est supérieur à 0.
 
-Superviseur SEO (voir « Superviseur SEO (boîte de réception unique) ») : `supervisorTick` (au démarrage puis toutes les heures, désactivable par `MC_SEO_SUPERVISOR_ENABLED=false`, appelle `runSupervisorPass`) et `prFollowTick` (au démarrage puis toutes les 10 minutes, appelle `followPullRequests`). Chacun a un verrou local anti-chevauchement et ne journalise que s'il a quelque chose à dire.
+Superviseur SEO (voir « Superviseur SEO (boîte de réception unique) ») : `supervisorTick` (au démarrage puis toutes les heures, piloté par `MC_SEO_SUPERVISOR_ENABLED` (toute valeur autre que vide ou vraie le désactive), appelle `runSupervisorPass`) et `prFollowTick` (au démarrage puis toutes les 10 minutes, appelle `followPullRequests`). Chacun a un verrou local anti-chevauchement et ne journalise que s'il a quelque chose à dire.
 
 ### Routes et pages
 

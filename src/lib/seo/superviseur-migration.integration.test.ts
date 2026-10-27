@@ -142,7 +142,7 @@ describe("base neuve : migrate deploy + SQL direct", () => {
     expect(r).toMatchObject({
       status: "PROPOSED", priority: "MEDIUM", effort: "MEDIUM", kind: "CODE", seenCount: 1, detail: "", rationale: "",
       sourceRef: null, pageUrl: null, claudeRunId: null, prUrl: null, prNumber: null, prState: null, ciState: null,
-      integrationState: null, previewUrl: null, lastError: null, decidedAt: null,
+      integrationState: null, previewUrl: null, integrationBranch: null, lastError: null, dismissReason: null, decidedAt: null,
     });
     for (const c of ["firstSeenAt", "lastSeenAt", "createdAt"]) {
       expect(typeof r[c], c).toBe("string");

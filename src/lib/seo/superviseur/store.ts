@@ -1,6 +1,7 @@
 import type { Prisma, SeoRecommendation as RecommendationRow } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { fingerprintOf } from "./empreinte";
+import { maskAndClip } from "./masque";
 import { transition } from "./statuts";
 import type {
   CiState,
@@ -17,10 +18,12 @@ import type {
 import {
   CI_STATES,
   DETAIL_MAX_CHARS,
+  DISMISS_REASON_MAX_CHARS,
   ERRORS_MAX_CHARS,
   INTEGRATION_STATES,
   PR_STATES,
   RATIONALE_MAX_CHARS,
+  REFRESHABLE_STATUSES,
   RECOMMENDATION_EFFORTS,
   RECOMMENDATION_KINDS,
   RECOMMENDATION_PRIORITIES,
@@ -100,7 +103,9 @@ export function toRecommendation(row: RecommendationRow): Recommendation {
     ciState: pickOrNull<CiState>(CI_STATES, row.ciState),
     integrationState: pickOrNull<IntegrationState>(INTEGRATION_STATES, row.integrationState),
     previewUrl: row.previewUrl,
+    integrationBranch: row.integrationBranch,
     lastError: row.lastError,
+    dismissReason: row.dismissReason,
     seenCount: row.seenCount,
     firstSeenAt: row.firstSeenAt,
     lastSeenAt: row.lastSeenAt,
@@ -133,14 +138,15 @@ function contentOf(c: RecommendationCandidate): Prisma.SeoRecommendationUnchecke
 /**
  * Dépose une recommandation. Empreinte = fingerprintOf({ siteId, source, key }).
  * - Absente : création au statut PROPOSED (priorité et effort MEDIUM, type CODE par défaut).
- * - Présente : seenCount + 1 et lastSeenAt = now TOUJOURS ; le statut n'est JAMAIS modifié (DISMISSED, DONE, MERGED ne se
- *   rouvrent pas) ; le texte, la priorité, l'effort, la page et sourceRef ne sont rafraîchis que si elle est encore PROPOSED.
+ * - Présente : seenCount + 1 et lastSeenAt = now TOUJOURS. Le texte, la priorité, l'effort, la page et sourceRef ne sont rafraîchis
+ *   que pour PROPOSED et RESOLVED (REFRESHABLE_STATUSES). Une recommandation RESOLVED (source disparue) est ROUVERTE en PROPOSED
+ *   (`reopened`) ; DISMISSED, DONE et MERGED (CLOSED_STATUSES) et les statuts en cours ne changent jamais de statut.
  * Sûr en cas de concurrence : une course sur l'unicité (siteId, fingerprint) retombe sur la mise à jour.
  */
 export async function upsertRecommendation(
   c: RecommendationCandidate,
   now: Date = new Date(),
-): Promise<{ recommendation: Recommendation; created: boolean }> {
+): Promise<{ recommendation: Recommendation; created: boolean; reopened: boolean }> {
   const fingerprint = fingerprintOf({ siteId: c.siteId, source: c.source, key: c.key });
   const where = { siteId_fingerprint: { siteId: c.siteId, fingerprint } };
 
@@ -165,25 +171,26 @@ export async function upsertRecommendation(
           lastSeenAt: now,
         },
       });
-      return { recommendation: toRecommendation(row), created: true };
+      return { recommendation: toRecommendation(row), created: true, reopened: false };
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
       // Course perdue : une autre écriture a créé la ligne entre-temps, on retombe sur la mise à jour.
     }
-  } else if (existing.status === "PROPOSED") {
-    // Le statut est aussi dans la clause where : si la ligne a été décidée entre-temps, son texte n'est pas touché.
+  } else if (oneOf(REFRESHABLE_STATUSES, existing.status)) {
+    const reopen = existing.status === "RESOLVED";
+    // Le statut lu est aussi dans la clause where : si la ligne a été décidée entre-temps, rien n'est rouvert ni réécrit.
     const refreshed = await prisma.seoRecommendation.updateMany({
-      where: { id: existing.id, status: "PROPOSED" },
-      data: { ...contentOf(c), seenCount: { increment: 1 }, lastSeenAt: now },
+      where: { id: existing.id, status: existing.status },
+      data: { ...contentOf(c), ...(reopen ? { status: "PROPOSED" } : {}), seenCount: { increment: 1 }, lastSeenAt: now },
     });
     if (refreshed.count > 0) {
       const row = await prisma.seoRecommendation.findUniqueOrThrow({ where: { id: existing.id } });
-      return { recommendation: toRecommendation(row), created: false };
+      return { recommendation: toRecommendation(row), created: false, reopened: reopen };
     }
   }
 
   const row = await prisma.seoRecommendation.update({ where, data: { seenCount: { increment: 1 }, lastSeenAt: now } });
-  return { recommendation: toRecommendation(row), created: false };
+  return { recommendation: toRecommendation(row), created: false, reopened: false };
 }
 
 // ── Lecture ──────────────────────────────────────────────────
@@ -300,6 +307,9 @@ export interface MoveExtra {
   ciState?: CiState | null;
   integrationState?: IntegrationState | null;
   previewUrl?: string | null;
+  integrationBranch?: string | null;
+  /** Motif de rejet (masqué puis borné à DISMISS_REASON_MAX_CHARS). */
+  dismissReason?: string | null;
 }
 
 function assertTracking(extra: { prState?: string | null; ciState?: string | null; integrationState?: string | null }): void {
@@ -312,7 +322,7 @@ function assertTracking(extra: { prState?: string | null; ciState?: string | nul
 
 function trackingData(extra: MoveExtra): Prisma.SeoRecommendationUncheckedUpdateManyInput {
   const data: Prisma.SeoRecommendationUncheckedUpdateManyInput = {};
-  if (extra.lastError !== undefined) data.lastError = extra.lastError === null ? null : clip(extra.lastError, ERRORS_MAX_CHARS);
+  if (extra.lastError !== undefined) data.lastError = extra.lastError === null ? null : maskAndClip(extra.lastError, ERRORS_MAX_CHARS);
   if (extra.claudeRunId !== undefined) data.claudeRunId = extra.claudeRunId;
   if (extra.prUrl !== undefined) data.prUrl = extra.prUrl;
   if (extra.prNumber !== undefined) data.prNumber = extra.prNumber;
@@ -320,6 +330,11 @@ function trackingData(extra: MoveExtra): Prisma.SeoRecommendationUncheckedUpdate
   if (extra.ciState !== undefined) data.ciState = extra.ciState;
   if (extra.integrationState !== undefined) data.integrationState = extra.integrationState;
   if (extra.previewUrl !== undefined) data.previewUrl = extra.previewUrl;
+  if (extra.integrationBranch !== undefined) data.integrationBranch = extra.integrationBranch;
+  if (extra.dismissReason !== undefined) {
+    const reason = extra.dismissReason === null ? "" : maskAndClip(extra.dismissReason.trim(), DISMISS_REASON_MAX_CHARS);
+    data.dismissReason = reason === "" ? null : reason;
+  }
   return data;
 }
 
@@ -338,9 +353,11 @@ export async function moveRecommendation(
   const row = await prisma.seoRecommendation.findUnique({ where: { id } });
   if (!row) throw new RecommendationIntrouvable(id);
   const patch = transition(toRecommendation(row), vers, now);
+  // Une recommandation rouverte n'a plus de motif de rejet.
+  const tracking = trackingData(vers === "PROPOSED" ? { ...extra, dismissReason: null } : extra);
   const result = await prisma.seoRecommendation.updateMany({
     where: { id, status: row.status },
-    data: { ...trackingData(extra), status: patch.status, ...(patch.decidedAt ? { decidedAt: patch.decidedAt } : {}) },
+    data: { ...tracking, status: patch.status, ...(patch.decidedAt ? { decidedAt: patch.decidedAt } : {}) },
   });
   if (result.count === 0) {
     const still = await prisma.seoRecommendation.findUnique({ where: { id }, select: { id: true } });
@@ -355,13 +372,20 @@ export async function moveRecommendation(
 /** PROPOSED → APPROVED (decidedAt posé). */
 export const approveRecommendation = (id: string, now?: Date) => moveRecommendation(id, "APPROVED", {}, now);
 
-/** Vers DISMISSED (decidedAt posé), depuis tout statut où le cycle de vie le permet. */
-export const dismissRecommendation = (id: string, now?: Date) => moveRecommendation(id, "DISMISSED", {}, now);
+/** Vers DISMISSED (decidedAt posé), depuis tout statut où le cycle de vie le permet ; `reason` facultatif (500 caractères au plus). */
+export const dismissRecommendation = (id: string, opts: { reason?: string | null; now?: Date } = {}) =>
+  moveRecommendation(id, "DISMISSED", opts.reason !== undefined ? { dismissReason: opts.reason } : {}, opts.now);
 
-/** DISMISSED → PROPOSED. */
+/** DISMISSED → PROPOSED (rouverture à la main ; le motif de rejet est effacé). */
 export const reopenRecommendation = (id: string, now?: Date) => moveRecommendation(id, "PROPOSED", {}, now);
 
-/** Passe en FAILED avec le message d'erreur borné à ERRORS_MAX_CHARS. */
+/**
+ * PROPOSED → RESOLVED : la source a disparu (problème corrigé, alerte résolue). Automatique : `decidedAt` n'est pas posé.
+ * Un nouveau dépôt de la même situation rouvre la recommandation (voir `upsertRecommendation`).
+ */
+export const resolveRecommendation = (id: string, now?: Date) => moveRecommendation(id, "RESOLVED", {}, now);
+
+/** Passe en FAILED avec le message d'erreur masqué (secrets) puis borné à ERRORS_MAX_CHARS. */
 export const markFailed = (id: string, error: string, now?: Date) => moveRecommendation(id, "FAILED", { lastError: error }, now);
 
 // ── Liens (sans changement de statut) ────────────────────────
@@ -392,14 +416,16 @@ export async function linkPullRequest(
   });
 }
 
-/** Enregistre l'état d'intégration (et l'adresse du site de test si fournie). */
+/** Enregistre l'état d'intégration (et l'adresse du site de test et la branche d'intégration si fournies). */
 export async function setIntegration(
   id: string,
-  integ: { integrationState: IntegrationState | null; previewUrl?: string | null },
+  integ: { integrationState: IntegrationState | null; previewUrl?: string | null; integrationBranch?: string | null },
 ): Promise<Recommendation> {
   assertTracking(integ);
+  const branch = integ.integrationBranch === undefined ? undefined : integ.integrationBranch === null ? null : clip(integ.integrationBranch.trim(), 200) || null;
   return patchTracking(id, {
     integrationState: integ.integrationState,
     ...(integ.previewUrl !== undefined ? { previewUrl: integ.previewUrl } : {}),
+    ...(branch !== undefined ? { integrationBranch: branch } : {}),
   });
 }

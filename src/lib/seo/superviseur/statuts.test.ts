@@ -13,13 +13,14 @@ const STATUTS: readonly RecommendationStatus[] = [
   "DONE",
   "DISMISSED",
   "FAILED",
+  "RESOLVED",
 ];
 
 const KINDS: readonly RecommendationKind[] = ["CODE", "WORDPRESS_DRAFT", "EXTERNAL_MANUAL", "EXTERNAL_AUTO"];
 
 /** Table attendue, recopiée de docs/ARCHITECTURE.md (« Cycle de vie des statuts »), pour une recommandation CODE. */
 const ATTENDU_CODE: Record<RecommendationStatus, readonly RecommendationStatus[]> = {
-  PROPOSED: ["APPROVED", "DISMISSED"],
+  PROPOSED: ["APPROVED", "DISMISSED", "RESOLVED"],
   APPROVED: ["IN_PROGRESS", "DONE", "DISMISSED", "FAILED"],
   IN_PROGRESS: ["PR_OPEN", "FAILED", "DISMISSED"],
   PR_OPEN: ["INTEGRATED", "MERGED", "FAILED", "DISMISSED"],
@@ -29,11 +30,12 @@ const ATTENDU_CODE: Record<RecommendationStatus, readonly RecommendationStatus[]
   DONE: [],
   DISMISSED: ["PROPOSED"],
   FAILED: ["APPROVED", "DISMISSED"],
+  RESOLVED: ["PROPOSED", "DISMISSED"],
 };
 
 /** Table attendue pour les recommandations hors CODE : aucun statut de pull request, IN_PROGRESS vers DONE permis. */
 const ATTENDU_HORS_CODE: Record<RecommendationStatus, readonly RecommendationStatus[]> = {
-  PROPOSED: ["APPROVED", "DISMISSED"],
+  PROPOSED: ["APPROVED", "DISMISSED", "RESOLVED"],
   APPROVED: ["IN_PROGRESS", "DONE", "DISMISSED", "FAILED"],
   IN_PROGRESS: ["DONE", "FAILED", "DISMISSED"],
   PR_OPEN: ["FAILED", "DISMISSED"],
@@ -43,6 +45,7 @@ const ATTENDU_HORS_CODE: Record<RecommendationStatus, readonly RecommendationSta
   DONE: [],
   DISMISSED: ["PROPOSED"],
   FAILED: ["APPROVED", "DISMISSED"],
+  RESOLVED: ["PROPOSED", "DISMISSED"],
 };
 
 function attendu(kind: RecommendationKind) {
@@ -165,6 +168,16 @@ describe("transition : refus", () => {
     }
   });
 
+  it("RESOLVED : PROPOSED vers RESOLVED sans decidedAt, RESOLVED vers PROPOSED ou DISMISSED", () => {
+    for (const kind of KINDS) {
+      expect(transition({ status: "PROPOSED", kind }, "RESOLVED", MAINTENANT)).toEqual({ status: "RESOLVED" });
+      expect(transition({ status: "RESOLVED", kind }, "PROPOSED", MAINTENANT)).toEqual({ status: "PROPOSED" });
+      expect(transition({ status: "RESOLVED", kind }, "DISMISSED", MAINTENANT)).toEqual({ status: "DISMISSED", decidedAt: MAINTENANT });
+      expect(canTransition("RESOLVED", "APPROVED", kind)).toBe(false);
+      expect(canTransition("APPROVED", "RESOLVED", kind)).toBe(false);
+    }
+  });
+
   it("n'autorise aucune sortie depuis DONE", () => {
     for (const vers of STATUTS) expect(canTransition("DONE", vers, "CODE")).toBe(false);
   });
@@ -187,7 +200,7 @@ describe("allowedTransitions", () => {
 });
 
 describe("isStatus", () => {
-  it("reconnaît les dix statuts", () => {
+  it("reconnaît les onze statuts", () => {
     for (const s of STATUTS) expect(isStatus(s)).toBe(true);
   });
 

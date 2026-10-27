@@ -1,14 +1,15 @@
 import { prisma } from "@/lib/db";
-import { redactSecrets } from "@/lib/claude-run-events";
 import {
   ACTION_LOG_MAX_CHARS,
   ACTION_RUN_STATUSES,
   ERRORS_MAX_CHARS,
   PASS_TRIGGERS,
+  RECOMMENDATION_KINDS,
   type ActionRunStatus,
   type PassTrigger,
   type RecommendationKind,
 } from "./types";
+import { maskSecrets } from "./masque";
 
 /**
  * Journaux du superviseur : exécutions d'une recommandation (SeoActionRun) et passages (SeoSupervisorPass).
@@ -43,13 +44,6 @@ type FinalStatus = Exclude<ActionRunStatus, "RUNNING">;
 
 // ── Utilitaires ──────────────────────────────────────────────
 
-// Complète le masquage commun (redactSecrets) avec le nom français « MOT_DE_PASSE ».
-const FRENCH_PASSWORD = /\b(MOT[_ ]DE[_ ]PASSE)(\s*[=:]\s*)(["']?)[^\s"']+\3/gi;
-
-function mask(text: string): string {
-  return redactSecrets(text).replace(FRENCH_PASSWORD, (_m, name: string, sep: string, quote: string) => `${name}${sep}${quote}[masqué]${quote}`);
-}
-
 /** Conserve la fin du texte et place la marque en tête quand il dépasse `max`. */
 function boundTail(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -78,7 +72,7 @@ function toRun(r: RunRow): ActionRun {
   return {
     id: r.id,
     recommendationId: r.recommendationId,
-    kind: r.kind as RecommendationKind,
+    kind: isIn(RECOMMENDATION_KINDS, r.kind, "EXTERNAL_MANUAL"),
     status: isIn(ACTION_RUN_STATUSES, r.status, "FAILED"),
     startedAt: r.startedAt,
     finishedAt: r.finishedAt,
@@ -113,7 +107,7 @@ export async function startActionRun(recommendationId: string, kind: Recommendat
 export async function appendActionLog(id: string, line: string, now: Date = new Date()): Promise<void> {
   const current = await prisma.seoActionRun.findUnique({ where: { id }, select: { log: true, status: true } });
   if (!current || current.status !== "RUNNING") return;
-  const entry = `${isoShort(now)} ${mask(line)}`;
+  const entry = `${isoShort(now)} ${maskSecrets(line)}`;
   const log = boundTail(current.log ? `${current.log}\n${entry}` : entry, ACTION_LOG_MAX_CHARS);
   await prisma.seoActionRun.updateMany({ where: { id, status: "RUNNING" }, data: { log } });
 }
@@ -136,7 +130,7 @@ export async function finishActionRun(
 
   let log = current.log;
   if (result.log) {
-    const entry = `${isoShort(now)} ${mask(result.log)}`;
+    const entry = `${isoShort(now)} ${maskSecrets(result.log)}`;
     log = boundTail(log ? `${log}\n${entry}` : entry, ACTION_LOG_MAX_CHARS);
   }
   // Garde sur le statut : une fin concurrente ne sera pas écrasée.
@@ -184,7 +178,7 @@ export async function finishPass(
   for (const n of [result.sitesChecked, result.newRecommendations, result.updatedRecommendations]) {
     if (!Number.isInteger(n) || n < 0) throw new Error("Les compteurs d'un passage doivent être des entiers positifs ou nuls.");
   }
-  const lines = result.errors.map((e) => mask(e).replace(/\s*\r?\n\s*/g, " ").trim()).filter((e) => e.length > 0);
+  const lines = result.errors.map((e) => maskSecrets(e).replace(/\s*\r?\n\s*/g, " ").trim()).filter((e) => e.length > 0);
   const errors = lines.join("\n").slice(0, ERRORS_MAX_CHARS);
   const row = await prisma.seoSupervisorPass.update({
     where: { id },

@@ -1687,36 +1687,38 @@ model SeoAutopilot {
 // Une recommandation à traiter, tous sites et toutes sources confondus. Unique par (site, empreinte) : une même situation vue
 // plusieurs fois incrémente seenCount au lieu de créer une ligne, et ne rouvre jamais une recommandation traitée ou rejetée.
 model SeoRecommendation {
-  id               String         @id @default(cuid())
-  siteId           String
-  site             Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  source           String // AUDIT | ALERT | IDEA | AGENT | SEARCH_CONSOLE | POSITIONS | SUPERVISOR
-  sourceRef        String? // identifiant d'origine (alerte, idée, problème d'audit, run de l'Agent SEO…)
-  fingerprint      String // empreinte stable (site + source + clé normalisée), voir empreinte.ts
-  title            String
-  detail           String         @default("") // ce qu'il faut faire, en français
-  rationale        String         @default("") // pourquoi : chiffres et constats qui justifient la recommandation
-  pageUrl          String? // page concernée
-  priority         String         @default("MEDIUM") // HIGH | MEDIUM | LOW
-  effort           String         @default("MEDIUM") // SMALL | MEDIUM | LARGE
-  kind             String         @default("CODE") // CODE | WORDPRESS_DRAFT | EXTERNAL_MANUAL | EXTERNAL_AUTO
-  status           String         @default("PROPOSED") // PROPOSED | APPROVED | IN_PROGRESS | PR_OPEN | INTEGRATED | READY_TO_MERGE | MERGED | DONE | DISMISSED | FAILED
-  claudeRunId      String? // run Claude (sous-agent) qui exécute la recommandation
-  claudeRun        ClaudeRun?     @relation(fields: [claudeRunId], references: [id], onDelete: SetNull)
-  prUrl            String?
-  prNumber         Int?
-  prState          String? // OPEN | MERGED | CLOSED
-  ciState          String? // PENDING | SUCCESS | FAILURE | NONE
-  integrationState String? // PENDING | MERGED | CONFLICT | BUILD_FAILED | PREVIEW_READY | PREVIEW_FAILED
-  previewUrl       String? // site lancé pour le test, hors production
-  lastError        String?
-  seenCount        Int            @default(1)
-  firstSeenAt      DateTime       @default(now())
-  lastSeenAt       DateTime       @default(now())
-  decidedAt        DateTime? // dernière décision de l'utilisateur (approbation ou rejet)
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  actionRuns       SeoActionRun[]
+  id                String         @id @default(cuid())
+  siteId            String
+  site              Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  source            String // AUDIT | ALERT | IDEA | AGENT | SEARCH_CONSOLE | POSITIONS | SUPERVISOR
+  sourceRef         String? // identifiant d'origine (alerte, idée, problème d'audit, run de l'Agent SEO…)
+  fingerprint       String // empreinte stable (site + source + clé normalisée), voir empreinte.ts
+  title             String
+  detail            String         @default("") // ce qu'il faut faire, en français
+  rationale         String         @default("") // pourquoi : chiffres et constats qui justifient la recommandation
+  pageUrl           String? // page concernée
+  priority          String         @default("MEDIUM") // HIGH | MEDIUM | LOW
+  effort            String         @default("MEDIUM") // SMALL | MEDIUM | LARGE
+  kind              String         @default("CODE") // CODE | WORDPRESS_DRAFT | EXTERNAL_MANUAL | EXTERNAL_AUTO
+  status            String         @default("PROPOSED") // PROPOSED | APPROVED | IN_PROGRESS | PR_OPEN | INTEGRATED | READY_TO_MERGE | MERGED | DONE | DISMISSED | FAILED | RESOLVED
+  claudeRunId       String? // run Claude (sous-agent) qui exécute la recommandation
+  claudeRun         ClaudeRun?     @relation(fields: [claudeRunId], references: [id], onDelete: SetNull)
+  prUrl             String?
+  prNumber          Int?
+  prState           String? // OPEN | MERGED | CLOSED
+  ciState           String? // PENDING | SUCCESS | FAILURE | NONE
+  integrationState  String? // PENDING | MERGED | CONFLICT | BUILD_FAILED | PREVIEW_READY | PREVIEW_FAILED
+  previewUrl        String? // site lancé pour le test, hors production
+  integrationBranch String? // branche d'intégration où la PR a été réunie pour le test
+  lastError         String?
+  dismissReason     String? // motif saisi au rejet (500 caractères au plus), effacé à la réouverture
+  seenCount         Int            @default(1)
+  firstSeenAt       DateTime       @default(now())
+  lastSeenAt        DateTime       @default(now())
+  decidedAt         DateTime? // dernière décision de l'utilisateur (approbation ou rejet)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  actionRuns        SeoActionRun[]
 
   @@unique([siteId, fingerprint])
   @@index([siteId, status])

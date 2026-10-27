@@ -6,7 +6,7 @@ import { PULL_REQUEST_STATUSES, RECOMMENDATION_STATUSES, STATUS_LABELS } from ".
  * Les transitions listées ici sont celles que le type de recommandation permet, voir `canTransition`.
  */
 export const TRANSITIONS: Readonly<Record<RecommendationStatus, readonly RecommendationStatus[]>> = {
-  PROPOSED: ["APPROVED", "DISMISSED"],
+  PROPOSED: ["APPROVED", "DISMISSED", "RESOLVED"],
   APPROVED: ["IN_PROGRESS", "DONE", "DISMISSED", "FAILED"],
   IN_PROGRESS: ["PR_OPEN", "DONE", "FAILED", "DISMISSED"],
   PR_OPEN: ["INTEGRATED", "MERGED", "FAILED", "DISMISSED"],
@@ -16,6 +16,7 @@ export const TRANSITIONS: Readonly<Record<RecommendationStatus, readonly Recomme
   DONE: [],
   DISMISSED: ["PROPOSED"],
   FAILED: ["APPROVED", "DISMISSED"],
+  RESOLVED: ["PROPOSED", "DISMISSED"],
 };
 
 /** Erreur levée quand une transition est interdite : le message est en français et sans donnée sensible. */

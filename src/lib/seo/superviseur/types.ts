@@ -1,6 +1,5 @@
 /**
- * Contrat partagé du superviseur SEO (lot 0). Ne pas modifier sans accord du superviseur de l'orchestration :
- * les lots de passage, de suivi des PR, d'intégration et d'écran en dépendent.
+ * Contrat partagé du superviseur SEO : les lots de passage, de suivi des PR, d'intégration et d'écran en dépendent.
  * Référence : docs/ARCHITECTURE.md, section « Superviseur SEO (boîte de réception unique) ».
  *
  * Les valeurs énumérées sont stockées en texte dans la base (convention du module SEO) ; leurs listes vivent ici.
@@ -33,11 +32,17 @@ export const RECOMMENDATION_STATUSES = [
   "DONE",
   "DISMISSED",
   "FAILED",
+  "RESOLVED",
 ] as const;
 export type RecommendationStatus = (typeof RECOMMENDATION_STATUSES)[number];
 
-/** Statuts qu'un nouveau passage ne rouvre jamais et dont il ne rafraîchit pas le texte. */
+/**
+ * Statuts qu'un nouveau passage ne rouvre jamais et dont il ne rafraîchit pas le texte. RESOLVED n'en fait PAS partie :
+ * une recommandation résolue d'elle-même est rouverte (RESOLVED → PROPOSED) si le problème réapparaît.
+ */
 export const CLOSED_STATUSES: readonly RecommendationStatus[] = ["DISMISSED", "DONE", "MERGED"];
+/** Statuts dont un nouveau dépôt rafraîchit le texte : PROPOSED, et RESOLVED qui est alors rouverte en PROPOSED. */
+export const REFRESHABLE_STATUSES: readonly RecommendationStatus[] = ["PROPOSED", "RESOLVED"];
 /** Statuts « en cours » : approuvée, exécutée ou en attente de fusion. */
 export const ACTIVE_STATUSES: readonly RecommendationStatus[] = ["APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE"];
 /** Statuts réservés aux recommandations de type CODE (elles seules passent par une pull request). */
@@ -66,6 +71,8 @@ export type PassTrigger = (typeof PASS_TRIGGERS)[number];
 
 /** Taille maximale du journal d'une exécution (SeoActionRun.log), en caractères. */
 export const ACTION_LOG_MAX_CHARS = 20_000;
+/** Longueur maximale du motif d'un rejet (SeoRecommendation.dismissReason). */
+export const DISMISS_REASON_MAX_CHARS = 500;
 /** Taille maximale des erreurs d'un passage (SeoSupervisorPass.errors) et de lastError, en caractères. */
 export const ERRORS_MAX_CHARS = 4_000;
 /** Longueur maximale d'un titre, d'un détail et d'un motif stockés. */
@@ -123,6 +130,7 @@ export const STATUS_LABELS: Record<RecommendationStatus, string> = {
   DONE: "Terminée",
   DISMISSED: "Rejetée",
   FAILED: "En échec",
+  RESOLVED: "Résolue d'elle-même",
 };
 
 export const PR_STATE_LABELS: Record<PrState, string> = { OPEN: "Ouverte", MERGED: "Fusionnée", CLOSED: "Fermée" };
@@ -176,7 +184,11 @@ export interface Recommendation {
   ciState: CiState | null;
   integrationState: IntegrationState | null;
   previewUrl: string | null;
+  /** Branche d'intégration où la PR a été réunie pour le test. */
+  integrationBranch: string | null;
   lastError: string | null;
+  /** Motif saisi au rejet (500 caractères au plus) ; effacé quand la recommandation est rouverte. */
+  dismissReason: string | null;
   seenCount: number;
   firstSeenAt: Date;
   lastSeenAt: Date;

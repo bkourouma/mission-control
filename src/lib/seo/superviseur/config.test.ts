@@ -25,8 +25,16 @@ describe("isSupervisorEnabled", () => {
     expect(isSupervisorEnabled(env({ NODE_ENV: "production" }))).toBe(true);
   });
 
-  it("est activé quand la valeur est inconnue hors contexte de test", () => {
-    expect(isSupervisorEnabled(env({ MC_SEO_SUPERVISOR_ENABLED: "peut-être" }))).toBe(true);
+  it("une valeur non vide non reconnue désactive (en cas de doute rien ne tourne)", () => {
+    for (const valeur of ["faux", "disabled", "désactivé", "false.", "peut-être", "tru", "2", "nope"]) {
+      expect(isSupervisorEnabled(env({ MC_SEO_SUPERVISOR_ENABLED: valeur }))).toBe(false);
+    }
+  });
+
+  it("active avec les valeurs vraies explicites en français comme en anglais", () => {
+    for (const valeur of ["enabled", "activé", "actif", "vrai", " ACTIVÉ "]) {
+      expect(isSupervisorEnabled(env({ MC_SEO_SUPERVISOR_ENABLED: valeur }))).toBe(true);
+    }
   });
 
   it("est désactivé par défaut quand NODE_ENV vaut test", () => {

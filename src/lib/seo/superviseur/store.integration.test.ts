@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { RecommendationCandidate, RecommendationPriority, RecommendationStatus } from "./types";
-import { ERRORS_MAX_CHARS, DETAIL_MAX_CHARS, TITLE_MAX_CHARS } from "./types";
+import { DETAIL_MAX_CHARS, DISMISS_REASON_MAX_CHARS, ERRORS_MAX_CHARS, TITLE_MAX_CHARS } from "./types";
 
 /** Stockage des recommandations du superviseur contre une VRAIE base SQLite temporaire (migrate deploy puis Prisma). */
 
@@ -311,10 +311,10 @@ describe("lecture et liste", () => {
     await setStatus(r3.recommendation.id, "DISMISSED");
 
     const all = await store.countByStatus();
-    expect(Object.keys(all)).toHaveLength(10);
+    expect(Object.keys(all)).toHaveLength(11);
     expect(all).toMatchObject({ PROPOSED: 1, DISMISSED: 2, APPROVED: 0, FAILED: 0, DONE: 0 });
     expect(await store.countByStatus([a.id])).toMatchObject({ PROPOSED: 1, DISMISSED: 1 });
-    expect(Object.values(await store.countByStatus([]))).toEqual(Array(10).fill(0));
+    expect(Object.values(await store.countByStatus([]))).toEqual(Array(11).fill(0));
   });
 });
 
@@ -326,10 +326,10 @@ describe("décisions et déplacements", () => {
     expect(approved).toMatchObject({ status: "APPROVED", decidedAt: T1 });
 
     const other = await store.upsertRecommendation(cand(site.id, { key: "autre" }), T0);
-    const dismissed = await store.dismissRecommendation(other.recommendation.id, T1);
-    expect(dismissed).toMatchObject({ status: "DISMISSED", decidedAt: T1 });
+    const dismissed = await store.dismissRecommendation(other.recommendation.id, { reason: "Hors sujet pour ce site", now: T1 });
+    expect(dismissed).toMatchObject({ status: "DISMISSED", decidedAt: T1, dismissReason: "Hors sujet pour ce site" });
     const reopened = await store.reopenRecommendation(other.recommendation.id, T2);
-    expect(reopened.status).toBe("PROPOSED");
+    expect(reopened).toMatchObject({ status: "PROPOSED", dismissReason: null });
     expect((await store.getRecommendation(other.recommendation.id))?.status).toBe("PROPOSED");
   });
 
@@ -393,6 +393,25 @@ describe("décisions et déplacements", () => {
     expect(retried).toMatchObject({ status: "APPROVED", lastError: null });
   });
 
+  it("markFailed masque un jeton ghp_… et une URL https://x-access-token:…@github.com avant de borner", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    await store.approveRecommendation(recommendation.id, T1);
+    const jeton = "ghp_" + "a1B2c3D4e5F6g7H8i9J0".repeat(2);
+    const message = `push refusé : https://x-access-token:${jeton}@github.com/o/r.git ; GITHUB_TOKEN=${jeton} ; mot de passe: MOT_DE_PASSE=hunter2hunter2`;
+    const failed = await store.markFailed(recommendation.id, message, T2);
+    expect(failed.lastError).not.toContain(jeton);
+    expect(failed.lastError).not.toContain("hunter2hunter2");
+    expect(failed.lastError).toContain("https://[masqué]@github.com/o/r.git");
+    // le masquage précède la borne : un secret coupé en deux par la borne ne reste jamais à moitié visible
+    const long = "x".repeat(ERRORS_MAX_CHARS - 10) + ` ${jeton}`;
+    const again = await store.moveRecommendation(recommendation.id, "APPROVED", {}, T2);
+    expect(again.status).toBe("APPROVED");
+    const failed2 = await store.markFailed(recommendation.id, long, T2);
+    expect((failed2.lastError ?? "").length).toBeLessThanOrEqual(ERRORS_MAX_CHARS);
+    expect(failed2.lastError).not.toContain("ghp_");
+  });
+
   it("moveRecommendation écrit les champs de suivi fournis et refuse les valeurs invalides", async () => {
     const site = await mkSite();
     const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
@@ -403,6 +422,87 @@ describe("décisions et déplacements", () => {
       store.ValeurRecommandationInvalide,
     );
     expect((await store.getRecommendation(recommendation.id))?.status).toBe("IN_PROGRESS");
+  });
+});
+
+describe("recommandation résolue d'elle-même (RESOLVED)", () => {
+  it("resolveRecommendation passe PROPOSED en RESOLVED sans poser decidedAt", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    const resolved = await store.resolveRecommendation(recommendation.id, T1);
+    expect(resolved).toMatchObject({ status: "RESOLVED", decidedAt: null });
+  });
+
+  it("refuse RESOLVED depuis un statut en cours", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    await store.approveRecommendation(recommendation.id, T1);
+    await expect(store.resolveRecommendation(recommendation.id)).rejects.toBeInstanceOf(statuts.TransitionRefusee);
+  });
+
+  it("un nouveau dépôt ROUVRE une recommandation RESOLVED (PROPOSED) et rafraîchit son texte", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id, { detail: "ancien" }), T0);
+    await store.resolveRecommendation(recommendation.id, T1);
+    const again = await store.upsertRecommendation(cand(site.id, { title: "Titre neuf", detail: "nouveau" }), T2);
+    expect(again).toMatchObject({ created: false, reopened: true });
+    expect(again.recommendation).toMatchObject({ status: "PROPOSED", title: "Titre neuf", detail: "nouveau", seenCount: 2, lastSeenAt: T2, decidedAt: null });
+  });
+
+  it("un dépôt sur une recommandation PROPOSED ne la signale pas comme rouverte", async () => {
+    const site = await mkSite();
+    await store.upsertRecommendation(cand(site.id), T0);
+    const again = await store.upsertRecommendation(cand(site.id), T1);
+    expect(again.reopened).toBe(false);
+  });
+
+  it.each<RecommendationStatus>(["DISMISSED", "DONE", "MERGED"])("ne rouvre jamais une recommandation %s", async (status) => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    await setStatus(recommendation.id, status);
+    const again = await store.upsertRecommendation(cand(site.id), T1);
+    expect(again).toMatchObject({ reopened: false });
+    expect(again.recommendation.status).toBe(status);
+  });
+
+  it("RESOLVED peut être rejetée à la main", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    await store.resolveRecommendation(recommendation.id, T1);
+    expect(await store.dismissRecommendation(recommendation.id, { now: T2 })).toMatchObject({ status: "DISMISSED", decidedAt: T2 });
+  });
+});
+
+describe("motif de rejet et branche d'intégration", () => {
+  it("dismissRecommendation pose le motif (masqué, borné à 500) ; sans motif il reste vide ; reopen l'efface", async () => {
+    const site = await mkSite();
+    const a = await store.upsertRecommendation(cand(site.id, { key: "a" }), T0);
+    expect((await store.dismissRecommendation(a.recommendation.id)).dismissReason).toBeNull();
+    await store.reopenRecommendation(a.recommendation.id);
+
+    const b = await store.upsertRecommendation(cand(site.id, { key: "b" }), T0);
+    const long = await store.dismissRecommendation(b.recommendation.id, { reason: "m".repeat(DISMISS_REASON_MAX_CHARS + 100) });
+    expect(long.dismissReason).toHaveLength(DISMISS_REASON_MAX_CHARS);
+    expect((await store.reopenRecommendation(b.recommendation.id)).dismissReason).toBeNull();
+
+    const c = await store.upsertRecommendation(cand(site.id, { key: "c" }), T0);
+    const secret = await store.dismissRecommendation(c.recommendation.id, { reason: "voir GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789" });
+    expect(secret.dismissReason).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+
+    const d = await store.upsertRecommendation(cand(site.id, { key: "d" }), T0);
+    expect((await store.dismissRecommendation(d.recommendation.id, { reason: "   " })).dismissReason).toBeNull();
+  });
+
+  it("setIntegration pose la branche d'intégration et la conserve si elle n'est pas fournie", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    expect(recommendation.integrationBranch).toBeNull();
+    const a = await store.setIntegration(recommendation.id, { integrationState: "MERGED", integrationBranch: " claude/integration " });
+    expect(a.integrationBranch).toBe("claude/integration");
+    const b = await store.setIntegration(recommendation.id, { integrationState: "PREVIEW_READY" });
+    expect(b.integrationBranch).toBe("claude/integration");
+    const c = await store.setIntegration(recommendation.id, { integrationState: "PENDING", integrationBranch: null });
+    expect(c.integrationBranch).toBeNull();
   });
 });
 

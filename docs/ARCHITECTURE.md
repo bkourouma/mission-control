@@ -1088,6 +1088,97 @@ Phase 3, lot 3. Deux volets, sans appel réseau ni IA.
 
 **PDF « Rapport d'originalité » d'un texte** (`src/lib/seo/originality/report-pdf/`) : `GET /api/seo/{siteId}/redaction/documents/{docId}/originalite/rapport-pdf` renvoie le PDF du dernier relevé (`application/pdf`, `no-store`). 404 sans relevé, 503 `pdf_unavailable` sans Chromium (`ReportPdfError` / `PDF_CHROMIUM_MISSING_MESSAGE`), 500 `pdf_failed` sinon. Le HTML (`html.ts`) réutilise les styles, le branding et `escapeHtml` des rapports : note et niveau, jauge SVG, passages repris avec leur source (liens http/https bornés et échappés), reformulations probables si `report.paraphrases` existe (lues par un schéma zod tolérant de `data.ts`), répétitions internes. Si le texte a changé depuis le relevé (empreinte différente), aucun extrait du document n'est affiché. Menu d'export de l'éditeur : entrée « Rapport d'originalité (PDF) », inactive sans relevé, avis si le relevé est périmé (`export-pdf-logic.ts`).
 
+### Superviseur SEO (boîte de réception unique)
+
+**Contrat partagé** : cette section est la référence des lots du superviseur (passage horaire, suivi des PR, intégration et prévisualisation, écran). Les types, constantes et libellés sont dans `src/lib/seo/superviseur/types.ts` ; ne pas les modifier sans accord du superviseur de l'orchestration.
+
+**Pourquoi.** Les recommandations naissaient dans quatre endroits sans file commune (`SeoIdea`, `SeoAlert`, `SeoTask`, rapport d'un `ClaudeRun`), site par site, sans bouton « appliquer » unique ni suivi des PR par recommandation. Le superviseur les réunit dans **une seule boîte de réception**, tous sites confondus. Il ne **remplace rien** : les idées, alertes, tâches, rapports et le pilote automatique continuent de fonctionner comme avant ; le superviseur les **lit** et alimente sa propre table.
+
+#### Données
+
+| Table | Rôle |
+|---|---|
+| `SeoRecommendation` | une recommandation : `siteId` (cascade), `source`, `sourceRef`, `fingerprint` (**unique par site**), `title`, `detail`, `rationale`, `pageUrl`, `priority`, `effort`, `kind`, `status`, suivi (`claudeRunId`, `prUrl`, `prNumber`, `prState`, `ciState`, `integrationState`, `previewUrl`), `lastError`, `seenCount`, `firstSeenAt`, `lastSeenAt`, `decidedAt`. Index `[siteId, status]` |
+| `SeoActionRun` | journal de **chaque exécution** d'une recommandation : `kind`, `status` (RUNNING → SUCCEEDED / FAILED / CANCELLED), `startedAt`, `finishedAt`, `log` (borné à `ACTION_LOG_MAX_CHARS`), `costUsd` |
+| `SeoSupervisorPass` | journal de **chaque passage** : `startedAt`, `finishedAt`, `sitesChecked`, `newRecommendations`, `updatedRecommendations`, `errors` (une par ligne, bornées), `trigger` AUTO / MANUAL |
+| `ProjectRepo` (colonnes ajoutées) | `integrationBranch`, `installCommand`, `buildCommand`, `startCommand`, `previewPort` : tout est facultatif, `NULL` = valeur par défaut du superviseur |
+
+Valeurs énumérées stockées **en texte** (convention du module SEO) ; leurs listes sont des constantes TypeScript dans `types.ts`. `SeoRecommendation.claudeRunId` pointe vers `ClaudeRun` (`SetNull` à la suppression du run). `SeoRecommendation.siteId` est l'identifiant du `Site` du module, pas l'UUID Umami de `ClaudeRun.siteId` et `ProjectRepo.siteId` : la passerelle est `Site.umamiWebsiteId`.
+
+- **Sources** (`source`) : `AUDIT` (problèmes de l'audit technique), `ALERT` (`SeoAlert`), `IDEA` (`SeoIdea`), `AGENT` (recommandations du rapport d'un `ClaudeRun SEO_AUDIT`), `SEARCH_CONSOLE` (requêtes proches de la 1ʳᵉ page, CTR faible…), `POSITIONS` (chutes et sorties du top 10 relevées par DataForSEO), `SUPERVISOR` (constats propres au superviseur : site sans dépôt relié, PR qui attend depuis longtemps…). `sourceRef` garde l'identifiant d'origine pour remonter à la source ; les sources ne sont jamais modifiées par le superviseur.
+- **Priorité** : `HIGH`, `MEDIUM`, `LOW`. **Effort** : `SMALL`, `MEDIUM`, `LARGE`.
+- **Types d'action** (`kind`) :
+
+| `kind` | Ce que « Appliquer » déclenche |
+|---|---|
+| `CODE` | délègue à un sous-agent Claude (un `ClaudeRun` ISSUE sur le dépôt du site, `ProjectRepo.siteId`) : issue → branche `claude/issue-N` → **pull request**. Seul type qui passe par PR_OPEN, INTEGRATED, READY_TO_MERGE et MERGED |
+| `WORDPRESS_DRAFT` | prépare un texte et l'envoie vers le WordPress du site **toujours en brouillon** (voir « Publication WordPress ») |
+| `EXTERNAL_AUTO` | action externe que le superviseur sait exécuter seul avec un service déjà connecté (ex. demander une nouvelle indexation, relancer un relevé) |
+| `EXTERNAL_MANUAL` | action que seul l'humain peut faire (fiche Google, annuaire, demande de lien…) : le superviseur affiche la marche à suivre, l'utilisateur la fait puis la marque comme faite |
+
+#### Cycle de vie des statuts
+
+```
+PROPOSED ──approuver──► APPROVED ──► IN_PROGRESS ──► PR_OPEN ──► INTEGRATED ──► READY_TO_MERGE ──► MERGED ──► DONE
+    │                      │              │               │            │                │
+    └──rejeter──► DISMISSED ◄─────────────┴───────────────┴────────────┴────────────────┘        (échec à chaque étape ► FAILED)
+FAILED ──réessayer──► APPROVED        DISMISSED ──rouvrir──► PROPOSED
+```
+
+| De | Vers autorisés |
+|---|---|
+| `PROPOSED` | `APPROVED`, `DISMISSED` |
+| `APPROVED` | `IN_PROGRESS`, `DONE` (action faite à la main ou déjà réalisée), `DISMISSED`, `FAILED` |
+| `IN_PROGRESS` | `PR_OPEN` (CODE), `DONE` (non-CODE), `FAILED`, `DISMISSED` |
+| `PR_OPEN` | `INTEGRATED`, `MERGED` (l'utilisateur a fusionné la PR lui-même), `FAILED` (PR fermée sans fusion, CI en échec persistant, conflit), `DISMISSED` |
+| `INTEGRATED` | `READY_TO_MERGE`, `PR_OPEN` (retirée de l'intégration : conflit, nouveau commit), `MERGED`, `FAILED`, `DISMISSED` |
+| `READY_TO_MERGE` | `MERGED`, `INTEGRATED` (nouveau commit : à retester), `PR_OPEN`, `FAILED`, `DISMISSED` |
+| `MERGED` | `DONE` |
+| `FAILED` | `APPROVED` (réessayer), `DISMISSED` |
+| `DISMISSED` | `PROPOSED` (rouvrir à la main) |
+| `DONE` | aucun (état final) |
+
+Règles : seules les recommandations `CODE` peuvent atteindre `PR_OPEN`, `INTEGRATED`, `READY_TO_MERGE` et `MERGED`, et seules les non-`CODE` passent directement de `IN_PROGRESS` à `DONE` ; toute autre transition est refusée par `transition()` (`statuts.ts`, pure, qui lève `TransitionRefusee`). `decidedAt` est posé à l'approbation et au rejet. `DONE` après `MERGED` est posé par le suivi quand la fusion est constatée (le **déploiement reste l'affaire de l'utilisateur**).
+
+#### Déduplication par empreinte
+
+L'empreinte (`empreinte.ts`) est un hachage stable de `site + source + clé normalisée` : la clé est propre à chaque source (règle + sujet, type de contrôle + page…), mise en minuscules, sans accents, espaces réduits, fragment d'URL et barre finale retirés. **Une même situation revue à chaque passage met à jour la ligne existante** (`seenCount + 1`, `lastSeenAt`) et ne crée jamais de doublon. Une recommandation **`DISMISSED`, `DONE` ou `MERGED` n'est jamais rouverte** par un nouveau passage (le rejet de l'utilisateur est respecté) ; une recommandation en cours (`APPROVED` à `READY_TO_MERGE`) ou `FAILED` voit seulement `seenCount` et `lastSeenAt` bouger. Le texte (titre, détail, motif, priorité, effort, page) n'est rafraîchi que tant que la recommandation est `PROPOSED`. Deux sources différentes qui décrivent la même chose donnent deux empreintes : le regroupement entre sources n'est pas fait.
+
+#### Passage horaire
+
+`supervisorTick` (worker, au démarrage puis toutes les heures, verrou local anti-chevauchement comme les autres ticks, désactivable avec `MC_SEO_SUPERVISOR_ENABLED=false`, **activé par défaut hors tests** ; la même variable coupe aussi le suivi des PR) appelle `runSupervisorPass({ trigger: "AUTO" })` (`passage.ts`). Un passage : (1) liste les sites non archivés ; (2) pour chacun, **lit** les sources déjà en base (dernier audit, alertes ouvertes, idées, dernier rapport de l'Agent SEO, Search Console, positions) sans appeler aucun service payant ni aucune IA ; (3) transforme chaque constat en candidate et la dépose par `upsertRecommendation` (empreinte) ; (4) écrit un `SeoSupervisorPass`. L'échec d'un site est consigné dans `errors` et n'arrête pas les autres. Un passage peut aussi être déclenché à la main (`trigger: "MANUAL"`, éventuellement pour une liste de sites). Un passage **ne lance jamais d'exécution** : il propose, l'utilisateur approuve.
+
+#### Appliquer : exécution
+
+« Appliquer » = approuver (`PROPOSED` → `APPROVED`, `decidedAt`) puis exécuter selon le `kind`. Chaque exécution ouvre un `SeoActionRun` (RUNNING → SUCCEEDED / FAILED / CANCELLED) avec son journal et son coût. Pour `CODE`, le superviseur crée un `ClaudeRun` ISSUE (même file, même relais, mêmes garde-fous que « Claude sur les dépôts ») et rattache `claudeRunId` ; le texte de l'issue reprend la recommandation et les garde-fous du pilote automatique (aucun fait inventé, ni prix ni mentions légales). Les deux mécanismes ne se marchent pas dessus : le pilote automatique continue de confier ses propres analyses, le superviseur ne traite que ce que l'utilisateur approuve.
+
+#### Suivi des pull requests
+
+`prFollowTick` (worker, au démarrage puis toutes les 10 minutes, verrou local) appelle `followPullRequests()` (`suivi-pr.ts`) : pour chaque recommandation `CODE` rattachée à un run (puis à une PR), il met à jour `prUrl`, `prNumber`, `prState` (OPEN / MERGED / CLOSED) et `ciState` (PENDING / SUCCESS / FAILURE / NONE) à partir de l'état de PR que le relais pousse déjà vers `ProjectRepo` et du lien de PR du run, fait avancer `status` (`IN_PROGRESS` → `PR_OPEN`, `MERGED`…) par `transition()` et consigne `lastError` en cas d'échec. Il ne coûte rien et n'appelle aucune IA.
+
+#### Intégration et prévisualisation, hors production
+
+Les PR d'un même site sont réunies sur une **branche d'intégration** (`ProjectRepo.integrationBranch`, par défaut `claude/integration`, toujours préfixée `claude/`, jamais la branche par défaut) dans la **copie de travail du relais**, jamais dans les dossiers de production. Le superviseur y fusionne les PR approuvées, installe (`installCommand`, défaut `npm ci`), construit (`buildCommand`, défaut `npm run build`) et **lance le site pour test** (`startCommand`, défaut `npm run start`) sur `previewPort`, un port local que la production n'utilise pas ; l'adresse de test est enregistrée dans `previewUrl`. `integrationState` suit l'avancement : `PENDING` → `MERGED` (fusionnée dans la branche d'intégration) → `PREVIEW_READY` ; `CONFLICT`, `BUILD_FAILED` ou `PREVIEW_FAILED` renvoient la PR à `PR_OPEN` ou en `FAILED`, avec `lastError`. Une recommandation `INTEGRATED` dont la prévisualisation est prête et la CI verte passe `READY_TO_MERGE`. La branche d'intégration est **reconstruite depuis la branche par défaut** à chaque cycle, pour ne jamais garder d'état périmé. Le site lancé pour le test ne reçoit **aucun secret de production**.
+
+#### Frontière production (règles absolues)
+
+| Règle | Détail |
+|---|---|
+| Jamais de poussée sur la branche par défaut | seules les branches `claude/…` reçoivent des commits (refspec explicite) ; un merge sur `master` ou `main` déclenche le déploiement de production |
+| Jamais de fusion automatique sur la branche par défaut | `MERGED` est **constaté** (l'utilisateur a fusionné), jamais provoqué |
+| Jamais de déploiement | ni commande de déploiement, ni redémarrage de la production, ni accès aux dossiers de production |
+| WordPress toujours en brouillon | aucun champ `status` envoyé, jamais de publication ni de planification (voir « Publication WordPress ») |
+| Aucun secret dans le code ni les journaux | les journaux (`SeoActionRun.log`, `lastError`) sont bornés et masqués comme ceux des runs |
+| L'utilisateur décide | rien ne s'exécute sans approbation explicite ; il ne reste à l'utilisateur que de **fusionner sur la branche principale et déployer** |
+
+#### Plafonds de coût
+
+Le passage horaire et le suivi des PR ne coûtent **rien** (lectures de la base et de l'état des PR). Seule l'exécution d'une recommandation `CODE` coûte (run Claude, plafond par run du relais : 5 $ et 45 min par défaut). Garde-fous communs (constantes de `types.ts`) : **budget du mois par site** `SUPERVISOR_DEFAULT_MONTHLY_BUDGET_USD` (15 $, ou `SeoAutopilot.monthlyBudgetUsd` s'il existe), compté sur le coût des `ClaudeRun` rattachés ; **PR ouvertes** au plus `SUPERVISOR_DEFAULT_MAX_OPEN_PRS` (5, ou `SeoAutopilot.maxOpenPrs`) par dépôt ; **un seul run à la fois par dépôt** (file existante) ; au plus `SUPERVISOR_MAX_NEW_PER_SITE_PASS` (30) nouvelles recommandations par site et par passage. Au-delà, l'exécution reste `APPROVED` et la raison est affichée : rien n'est perdu.
+
+#### Organisation du code
+
+`src/lib/seo/superviseur/` : `types.ts` (types, constantes, libellés français), `statuts.ts` (machine d'états), `empreinte.ts` (empreinte stable), `store.ts` (upsert par empreinte, liste multi-sites, décisions, liens run et PR), `journal.ts` (`SeoActionRun`, `SeoSupervisorPass`), `config.ts` (activation du tick), `passage.ts` (`runSupervisorPass`), `suivi-pr.ts` (`followPullRequests`), `index.ts`. Tests : `*.test.ts` (purs) et `*.integration.test.ts` (vraie base SQLite temporaire, `migrate deploy`), plus `src/lib/seo/superviseur-migration.integration.test.ts`.
+
 ### Bon à savoir
 
 - **GA4 = sessions organiques de tous les moteurs** (Google, Bing, DuckDuckGo, etc.), pas seulement Google ; Search Console ne couvre que Google. Les deux sources ne se comparent donc pas terme à terme.
@@ -1100,6 +1191,8 @@ Phase 3, lot 3. Deux volets, sans appel réseau ni IA.
 Audit technique (voir « Cycle de vie d'un audit ») : `auditScheduleTick` (toutes les 5 minutes) clôt les audits abandonnés et met en file les audits programmés dus ; `auditRunTick` (au démarrage puis toutes les 30 secondes) exécute la file, un audit à la fois (exploration, contrôles, rétention ; la série PageSpeed part ensuite dans sa propre file) ; `auditReevaluateTick` (au démarrage puis toutes les 15 secondes) recalcule les audits dont un réglage de contrôle a changé (`checks-logic-recalc-tick.ts`). Chacun a un verrou local qui évite de se chevaucher ; `src/lib/seo/audit/job-tick.ts` porte la logique de la file (`scheduleAudits`, `runAuditQueue`, `interruptRunningAudit` à l'arrêt du worker).
 
 Alertes, plan d'actions et rapports (voir « Ticks du worker et branchement dans le moteur d'alertes ») : `seoAlertsTick` (toutes les 5 minutes, `src/lib/seo/alerts/tick.ts`), `seoPageProbeTick` (toutes les 30 minutes, `src/lib/seo/alerts/probe-tick.ts`) et `seoReportsTick` (toutes les 5 minutes, `src/lib/seo/reports/tick.ts`). Chacun a un premier passage au démarrage et un drapeau local anti-chevauchement, et renvoie le nombre d'éléments traités ; le worker ne journalise que si ce nombre est supérieur à 0.
+
+Superviseur SEO (voir « Superviseur SEO (boîte de réception unique) ») : `supervisorTick` (au démarrage puis toutes les heures, désactivable par `MC_SEO_SUPERVISOR_ENABLED=false`, appelle `runSupervisorPass`) et `prFollowTick` (au démarrage puis toutes les 10 minutes, appelle `followPullRequests`). Chacun a un verrou local anti-chevauchement et ne journalise que s'il a quelque chose à dire.
 
 ### Routes et pages
 
@@ -1215,6 +1308,7 @@ Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.ts
 | Backlinks (phase 2) | `src/lib/seo/backlinks/`, `src/lib/dataforseo/` (endpoints Backlinks) | `src/app/api/seo/[siteId]/backlinks/**`, `src/app/seo/[siteId]/backlinks/`, `src/components/seo/backlinks/` |
 | Visibilité dans les IA (phase 2) | `src/lib/seo/ai-visibility/` | `src/app/api/seo/[siteId]/visibilite-ia/**`, `src/app/seo/[siteId]/visibilite-ia/`, `src/components/seo/ai-visibility/`, encart « Visibilité IA » des Paramètres |
 | Originalité des pages publiées (phase 3) | `src/lib/seo/page-originality/` (contrat `types.ts`, `schemas.ts` ; `ports.ts`, `select.ts`, `prefilter.ts`, `scoring.ts`, `reader.ts`, `service.ts`, `store.ts`, `mapper.ts`, `lock.ts`, `errors.ts`) | `src/app/api/seo/[siteId]/originalite-pages/**`, `src/app/seo/[siteId]/originalite/`, `src/components/seo/page-originality/` |
+| Superviseur SEO | `src/lib/seo/superviseur/` (voir « Superviseur SEO (boîte de réception unique) ») | écran et routes : lots suivants |
 | Score d'originalité | `src/lib/seo/originality/` (contrat `types.ts`, `schemas.ts`, `engine/` ; service : `service.ts`, `sources.ts`, `serp-source.ts`, `quote.ts`, `fingerprint.ts`, `store.ts`, `site-texts.ts`, `run-mapper.ts`, `lock.ts`, `ports.ts`, `compute.ts`, `errors.ts`, `route-kit.ts`) | `src/app/api/seo/[siteId]/redaction/documents/[docId]/originalite/**`, `src/components/seo/writing/originality/` |
 
 Un changement de schéma passe par `prisma/` et une migration ; les fichiers de chaque domaine sont détaillés dans sa section (« Suivi des positions et des concurrents (DataForSEO) », « Audit technique et vitesse »).

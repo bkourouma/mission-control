@@ -24,6 +24,10 @@ import { runPendingPurges } from "@/lib/seo/purge";
 import { collectRanks } from "@/lib/seo/rank-collect";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
 import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
+import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
+import { runSupervisorPass } from "@/lib/seo/superviseur/passage";
+import { followPullRequests } from "@/lib/seo/superviseur/suivi-pr";
+import { PR_FOLLOW_INTERVAL_MS, SUPERVISOR_PASS_INTERVAL_MS } from "@/lib/seo/superviseur/types";
 import { listSites, sharedClient } from "@/lib/umami";
 import { channelLabel, listDueChannels, pruneVideoSnapshots, syncChannel } from "@/lib/youtube/sync";
 
@@ -440,6 +444,44 @@ async function autopilotTick() {
   }
 }
 
+// ── 2 nonies. Superviseur SEO (boîte de réception unique des recommandations) ──
+
+let supervisorBusy = false;
+/**
+ * Passage du superviseur (toutes les heures) : inspecte les sites et dépose les recommandations dans la boîte de réception
+ * (lectures de la base uniquement, aucune IA, aucun service payant). Désactivable par MC_SEO_SUPERVISOR_ENABLED=false ;
+ * activé par défaut hors tests. Ne lance jamais d'exécution : l'utilisateur approuve.
+ */
+async function supervisorTick() {
+  if (supervisorBusy || !isSupervisorEnabled()) return;
+  supervisorBusy = true;
+  try {
+    const r = await runSupervisorPass({ trigger: "AUTO" });
+    if (r.newRecommendations) log(`🧭 Superviseur SEO : ${r.newRecommendations} nouvelle(s) recommandation(s) sur ${r.sitesChecked} site(s)`);
+    for (const e of r.errors) log(`✗ superviseur SEO : ${e}`);
+  } catch (err) {
+    log(`✗ superviseur SEO : ${(err as Error).message}`);
+  } finally {
+    supervisorBusy = false;
+  }
+}
+
+let prFollowBusy = false;
+/** Suivi des pull requests des recommandations (toutes les 10 minutes) : état de la PR et de la CI, avancement des statuts. Sans coût. */
+async function prFollowTick() {
+  if (prFollowBusy || !isSupervisorEnabled()) return;
+  prFollowBusy = true;
+  try {
+    const r = await followPullRequests();
+    if (r.updated) log(`🔀 Superviseur SEO : ${r.updated} pull request(s) suivie(s) mise(s) à jour`);
+    for (const e of r.errors) log(`✗ suivi des PR : ${e}`);
+  } catch (err) {
+    log(`✗ suivi des PR : ${(err as Error).message}`);
+  } finally {
+    prFollowBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -459,6 +501,8 @@ async function main() {
   void seoPageProbeTick();
   void seoReportsTick();
   void autopilotTick();
+  void supervisorTick();
+  void prFollowTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -477,6 +521,8 @@ async function main() {
     setInterval(() => void seoPageProbeTick(), 30 * 60_000), // sonde des pages SEO : accueil et pages cibles, toutes les 30 minutes
     setInterval(() => void seoReportsTick(), 5 * 60_000), // rapports SEO : production et envoi des rapports échus, toutes les 5 minutes
     setInterval(() => void autopilotTick(), 15 * 60_000), // pilote SEO : analyses planifiées et recommandations confiées à Claude, toutes les 15 minutes
+    setInterval(() => void supervisorTick(), SUPERVISOR_PASS_INTERVAL_MS), // superviseur SEO : passage sur tous les sites, toutes les heures
+    setInterval(() => void prFollowTick(), PR_FOLLOW_INTERVAL_MS), // superviseur SEO : suivi des pull requests, toutes les 10 minutes
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

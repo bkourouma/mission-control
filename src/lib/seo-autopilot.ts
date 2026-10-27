@@ -137,8 +137,11 @@ export async function saveAutopilot(site: Pick<SiteInfo, "id" | "domain">, input
 // ─────────────────────────────────────────────────────────────
 
 export interface TickDeps {
-  /** Les sites connus d'Umami (null si Umami n'est pas relié : seules les recommandations déjà analysées sont confiées). */
-  sites: () => Promise<SiteInfo[] | null>;
+  /**
+   * Facultatif : les sites connus d'Umami (null si Umami n'est pas relié). Absent, la source est la table `Site` seule ;
+   * fourni, il est fusionné avec elle (voir `eligibleSites`).
+   */
+  sites?: () => Promise<SiteInfo[] | null>;
   /** Lance une analyse SEO du site (le dossier est préparé par `createAudit`). */
   launchAudit: (site: SiteInfo) => Promise<RunDto>;
   /** Adresse publique d'une analyse dans le dashboard. */
@@ -214,13 +217,42 @@ async function delegateFinished(deps: TickDeps, now: number, result: TickResult)
   }
 }
 
+/**
+ * Les sites éligibles au pilote, indexés par identifiant de réglage.
+ * Identifiant retenu : `SiteInfo.id` reste celui de `SeoAutopilot.siteId`, `ProjectRepo.siteId` et `ClaudeRun.siteId`, c'est-à-dire
+ * `Site.umamiWebsiteId` quand il existe, sinon `Site.id` (UUID du site du module).
+ * - Les sites d'Umami (si `deps.sites` est fourni et répond) sont gardés tels quels, avec leur nom et leur domaine.
+ * - La table `Site` n'ajoute que les sites que la liste Umami ne contient pas (donc ceux sans Umami).
+ * - DÉCISION : un site ARCHIVÉ dans la table `Site` est exclu même s'il figure encore dans Umami (l'archivage vaut arrêt du suivi).
+ * `umamiListed` : vrai seulement si une liste Umami a réellement été obtenue ; sans elle (absente, null, erreur), l'absence d'un site
+ * ne prouve rien et le réglage est sauté sans note.
+ */
+async function eligibleSites(deps: TickDeps): Promise<{ byId: Map<string, SiteInfo>; archived: Set<string>; umamiListed: boolean }> {
+  const byId = new Map<string, SiteInfo>();
+  let umami: SiteInfo[] | null = null;
+  try {
+    umami = deps.sites ? await deps.sites() : null;
+  } catch {
+    umami = null;
+  }
+  for (const s of umami ?? []) byId.set(s.id, s);
+  const archived = new Set<string>();
+  const rows = await prisma.site.findMany({ select: { id: true, name: true, domain: true, umamiWebsiteId: true, archivedAt: true } });
+  for (const r of rows) {
+    const id = r.umamiWebsiteId ?? r.id;
+    if (r.archivedAt) {
+      archived.add(id);
+      byId.delete(id);
+    } else if (!byId.has(id)) byId.set(id, { id, name: r.name, domain: r.domain });
+  }
+  return { byId, archived, umamiListed: umami !== null };
+}
+
 /** Lance les analyses dues des sites activés (budget, dépôt et analyse déjà en cours vérifiés). */
 async function launchDue(deps: TickDeps, now: number, result: TickResult): Promise<void> {
   const enabled = await prisma.seoAutopilot.findMany({ where: { enabled: true } });
   if (!enabled.length) return;
-  const sites = await deps.sites();
-  if (!sites) return;
-  const byId = new Map(sites.map((s) => [s.id, s]));
+  const { byId, archived, umamiListed } = await eligibleSites(deps);
   for (const cfg of enabled) {
     if (!isDue(cfg.lastRunAt, cfg.intervalDays, now)) continue;
     const note = async (text: string, ranAt = false) => {
@@ -229,7 +261,9 @@ async function launchDue(deps: TickDeps, now: number, result: TickResult): Promi
     };
     const site = byId.get(cfg.siteId);
     if (!site) {
-      await note("site introuvable dans Umami : analyse non lancée.");
+      if (archived.has(cfg.siteId)) await note("site archivé : analyse non lancée.");
+      else if (umamiListed) await note("site introuvable (supprimé ou absent d'Umami) : analyse non lancée.");
+      // Sans liste Umami, un site absent de la table Site n'est peut-être qu'un site Umami non lisible pour l'instant : on saute sans rien noter.
       continue;
     }
     if (!(await prisma.projectRepo.findFirst({ where: { siteId: cfg.siteId }, select: { id: true } }))) {

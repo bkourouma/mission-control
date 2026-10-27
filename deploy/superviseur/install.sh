@@ -22,10 +22,13 @@ secrets -> contrôle du sous-réseau -> contexte de construction propre -> const
 démarrage -> attente de l'état « healthy ».
 
 Le superviseur est ACTIF dès l'installation (MC_SEO_SUPERVISOR_ENABLED=1 par défaut) et il ne doit jamais y avoir deux
-relais actifs. Si la crontab de l'utilisateur contient encore l'ancien relais OpenClaw (ligne « run-job.sh claude »),
-le script : sauvegarde la crontab (<sauvegardes>/crontab-AAAAMMJJ-HHMM), met la ligne en commentaire (« #superviseur-seo# »),
-attend la fin d'un éventuel run de l'ancien relais (au plus SUP_ATTENTE_ANCIEN_RELAIS secondes, défaut 300), PUIS démarre
-le conteneur. Délai dépassé : crontab remise telle quelle, conteneur non démarré, arrêt propre.
+relais actifs. Si la crontab de l'utilisateur contient encore l'ancien relais OpenClaw (ligne « run-job.sh claude », et les lignes de l'hôte « run-job.sh pr-follow » / « run-job.sh integrate » si elles
+existent : le conteneur a ses propres suivis), le script : sauvegarde la crontab (<sauvegardes>/crontab-AAAAMMJJ-HHMM), met ces lignes
+en commentaire (« #superviseur-seo# »), attend la fin d'un éventuel run de l'ancien relais (tous les emplacements
+/tmp/mission-control-claude-slot-1..8.lock, l'ancien verrou unique et le suivi des PR de l'hôte ; au plus
+SUP_ATTENTE_ANCIEN_RELAIS secondes, défaut 300), PUIS démarre le conteneur.
+Ordre de déploiement : déployer d'abord la production avec la nouvelle version de deploy.sh, ENSUITE seulement lancer ce script
+(voir l'en-tête de deploy/deploy.sh). Délai dépassé : crontab remise telle quelle, conteneur non démarré, arrêt propre.
 Retour arrière : ./desinstaller.sh --retour-ancien-relais
 
 Options :
@@ -119,6 +122,12 @@ if [ "$GARDER_ANCIEN" != "1" ] && superviseur_actif; then
     echec "aucune authentification Claude dans $FICHIER_ENV (ni CLAUDE_CODE_OAUTH_TOKEN ni ANTHROPIC_API_KEY). L'ancien relais n'est PAS coupé. Renseigne l'une des deux, ou relance avec --garder-ancien-relais."
     if [ "$DRY_RUN" != "1" ]; then exit 1; fi
   fi
+  # Ordre de déploiement : la version de deploy.sh présente sur le VPS doit connaître le superviseur (fichier superviseur-actif.sh),
+  # sinon le prochain déploiement de la production remettrait la ligne de l'ancien relais dans la crontab (deux relais actifs).
+  if [ -f "$DIR_SUP/../deploy.sh" ] && ! grep -q 'superviseur-actif\.sh' "$DIR_SUP/../deploy.sh"; then
+    echec "deploy/deploy.sh du VPS est une ANCIENNE version (sans superviseur-actif.sh) : elle remettrait la ligne de l'ancien relais. L'ancien relais n'est PAS coupé. Déploie d'abord la production avec la nouvelle version de deploy.sh (bash deploy/deploy.sh depuis ton PC), puis relance ./install.sh."
+    if [ "$DRY_RUN" != "1" ]; then exit 1; fi
+  fi
 else
   if ! variable_remplie CLAUDE_CODE_OAUTH_TOKEN && ! variable_remplie ANTHROPIC_API_KEY; then
     avert "ni CLAUDE_CODE_OAUTH_TOKEN ni ANTHROPIC_API_KEY : connexion interactive à prévoir (docker exec -it superviseur-seo claude, puis /login)"
@@ -179,6 +188,7 @@ fi
 info "[5/9] Contexte de construction propre (sans aucun secret)"
 RACINE="$(cd "$DIR_SUP/../.." && pwd)"
 sources=()   # paires « chemin source|chemin relatif dans relais/ »
+nb_integration=0
 shopt -s nullglob
 if [ -f "$RACINE/scripts/relay-claude.mjs" ]; then
   sources+=("$RACINE/scripts/relay-claude.mjs|relay-claude.mjs")
@@ -187,6 +197,14 @@ if [ -f "$RACINE/scripts/relay-claude.mjs" ]; then
     case "$base" in *.test.mjs|.env*) continue ;; esac
     sources+=("$f|relay/$base")
   done
+  # Outil d'intégration (scripts/integration/*.mjs, hors tests) : l'image le place dans /opt/superviseur/scripts/integration/.
+  for f in "$RACINE"/scripts/integration/*.mjs; do
+    base="$(basename "$f")"
+    case "$base" in *.test.mjs|.env*) continue ;; esac
+    sources+=("$f|integration/$base")
+    nb_integration=$((nb_integration + 1))
+  done
+  if [ "$nb_integration" -eq 0 ]; then avert "scripts/integration/*.mjs introuvable : la tâche « integrate » sera inopérante dans l'image"; fi
 else
   # Repli : un dossier relais/ déjà rempli à la main.
   for f in "$DIR_SUP"/relais/*; do
@@ -200,7 +218,7 @@ else
   avert "scripts/relay-claude.mjs introuvable : utilisation du contenu de deploy/superviseur/relais/"
 fi
 shopt -u nullglob
-ok "${#sources[@]} fichier(s) du relais à embarquer"
+ok "${#sources[@]} fichier(s) du relais à embarquer (dont $nb_integration de l'outil d'intégration)"
 
 CONTEXTE=""
 if [ "$DRY_RUN" = "1" ]; then
@@ -244,7 +262,7 @@ retour_arriere_relais() {
     ANCIEN_COUPE=0
     echo "Ancien relais remis dans la crontab. Corrige la cause puis relance ./install.sh." >&2
   else
-    echo "Restauration automatique impossible : lance à la main ./desinstaller.sh --retour-ancien-relais" >&2
+    echo "Restauration automatique impossible (crontab illisible ou rien à restaurer ; elle n'a pas été modifiée) : lance à la main ./desinstaller.sh --retour-ancien-relais" >&2
   fi
 }
 
@@ -257,18 +275,21 @@ elif ! superviseur_actif; then
 elif ! crontab_disponible; then
   avert "commande crontab introuvable : impossible de vérifier l'ancien relais. Contrôle à la main : crontab -l | grep run-job.sh"
 elif ! ancien_relais_actif; then
-  ok "aucune ligne active « run-job.sh claude » dans la crontab : pas d'ancien relais à couper"
+  ok "aucune ligne active « run-job.sh claude|pr-follow|integrate » dans la crontab : pas d'ancien relais à couper"
 else
-  info "Ancien relais OpenClaw ACTIF dans la crontab (ligne « run-job.sh claude »)."
+  info "Ancien relais OpenClaw ACTIF dans la crontab (ligne « run-job.sh claude », ou suivi des PR / intégration de l'hôte)."
   if [ "$DRY_RUN" = "1" ]; then
     info "[dry-run] crontab -l > $(dossier_sauvegardes)/crontab-AAAAMMJJ-HHMM (600)"
-    info "[dry-run] mise en commentaire de la ligne « run-job.sh claude » (préfixe « ${MARQUE_CRON% } »), autres lignes intactes"
-    info "[dry-run] attente de la fin d'un éventuel run de l'ancien relais (verrou $VERROU_ANCIEN_RELAIS, ${SUP_ATTENTE_ANCIEN_RELAIS:-300} s au plus)"
+    info "[dry-run] mise en commentaire des lignes « run-job.sh claude|pr-follow|integrate » (préfixe « ${MARQUE_CRON% } »), autres lignes intactes"
+    info "[dry-run] attente de la fin d'un éventuel run de l'ancien relais (verrous /tmp/mission-control-claude-slot-1..8.lock, $VERROU_ANCIEN_RELAIS, /tmp/mission-control-pr-follow.lock ; ${SUP_ATTENTE_ANCIEN_RELAIS:-300} s au plus)"
     info "[dry-run] puis démarrage du conteneur actif ; délai dépassé = crontab remise telle quelle et arrêt"
   else
-    sauvegarde_cron="$(sauvegarder_crontab)"
+    # Lecture sûre de la crontab : si elle échoue, on s'arrête ICI, avant de couper l'ancien relais (rien n'est écrit).
+    sauvegarde_cron="$(sauvegarder_crontab)" || abandon "crontab illisible (voir l'avertissement ci-dessus) : ancien relais NON coupé, crontab NON modifiée, rien n'a été démarré. Contrôle : crontab -l"
     ok "crontab sauvegardée : $sauvegarde_cron"
-    desactiver_ancien_relais
+    if ! desactiver_ancien_relais; then
+      abandon "crontab illisible au moment de couper l'ancien relais : crontab NON modifiée, rien n'a été démarré. Contrôle : crontab -l"
+    fi
     if ancien_relais_actif; then
       crontab "$sauvegarde_cron" || true
       abandon "la ligne de l'ancien relais est restée active après la mise en commentaire : crontab remise telle quelle, rien n'a été démarré. Édite-la à la main : EDITOR=nano crontab -e"
@@ -323,7 +344,7 @@ fi
 
 # ── (i) Suite ───────────────────────────────────────────────────────────────────────────────────────────────
 if superviseur_actif; then
-  etat_final="ACTIF : il prend les demandes du dashboard (relais chaque minute, suivi des PR toutes les 10 min)"
+  etat_final="ACTIF : il prend les demandes du dashboard (relais chaque minute, jusqu'à MC_CLAUDE_MAX_PARALLEL en parallèle ; suivi des PR et intégration toutes les 10 min)"
 else
   etat_final="INACTIF (MC_SEO_SUPERVISOR_ENABLED=0) : il ne lance aucune tâche"
 fi

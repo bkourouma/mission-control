@@ -19,13 +19,13 @@ aide() {
   cat <<'AIDE'
 Usage : ./desinstaller.sh [--dry-run] [--purger] [--supprimer-image] [--oui] [--sans-sauvegarde] [--retour-ancien-relais] [--aide]
 
-Par défaut : retire le conteneur et le réseau dédié (docker compose down, sans -v). Les 5 volumes
-superviseur-seo-* sont CONSERVÉS : une réinstallation retrouve la connexion Claude, les journaux et les caches.
+Par défaut : retire le conteneur et le réseau dédié (docker compose down, sans -v). Les 6 volumes
+superviseur-seo-* sont CONSERVÉS : une réinstallation retrouve la connexion Claude, l'état du relais, les journaux et les caches.
 
 Options :
   --dry-run            affiche chaque action sans rien modifier
   --supprimer-image    retire aussi l'image du superviseur
-  --purger             supprime aussi les 5 volumes superviseur-seo-* (IRRÉVERSIBLE) ; demande de taper « PURGER »
+  --purger             supprime aussi les 6 volumes superviseur-seo-* (IRRÉVERSIBLE) ; demande de taper « PURGER »
   --oui                ne demande pas la confirmation de --purger (et lance la sauvegarde sans question)
   --sans-sauvegarde    avec --purger : ne propose pas de sauvegarde préalable
   --retour-ancien-relais
@@ -91,7 +91,7 @@ if [ "$PURGER" = "1" ] && [ "${#volumes_presents[@]}" -gt 0 ]; then
   if [ "$SANS_SAUVEGARDE" != "1" ]; then
     lancer_sauvegarde=1
     if [ "$OUI" != "1" ] && [ "$DRY_RUN" != "1" ]; then
-      printf 'Lancer une sauvegarde (connexion Claude, journaux) avant la purge ? [O/n] '
+      printf 'Lancer une sauvegarde (connexion Claude, état du relais, journaux) avant la purge ? [O/n] '
       read -r rep
       case "$rep" in n|N|non|NON) lancer_sauvegarde=0 ;; esac
     fi
@@ -166,6 +166,8 @@ if [ "$RETOUR_ANCIEN" = "1" ]; then
     ok "ancien relais OpenClaw réactivé"
     if [ -f "$FICHIER_ENV" ]; then ecrire_variable MC_SEO_SUPERVISOR_ENABLED 0 && info "MC_SEO_SUPERVISOR_ENABLED=0 écrit dans $FICHIER_ENV (deploy.sh gardera la ligne de l'ancien relais)."; fi
     info "Contrôle : crontab -l | grep run-job.sh"
+  elif [ "$?" = "2" ]; then
+    avert "crontab illisible : elle n'a PAS été modifiée. Réactive à la main la ligne « run-job.sh claude » (EDITOR=nano crontab -e)"
   else
     avert "aucune ligne de l'ancien relais à restaurer (ni marque dans la crontab, ni sauvegarde crontab-* dans $(dossier_sauvegardes)). Ajoute-la à la main : EDITOR=nano crontab -e"
   fi

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lance une tâche planifiée de l'hôte VPS (appelée par cron) :
-#   deploy/run-job.sh collect | relay | claude | claude-check | pr-follow
+#   deploy/run-job.sh collect | relay | claude | claude-check | pr-follow | integrate
 #   collect      : relève les dépôts GitHub via la CLI `gh` du conteneur OpenClaw et envoie l'état au dashboard.
 #   relay        : envoie via OpenClaw les alertes WhatsApp mises en file d'attente par le dashboard.
 #   claude       : prend un run confié à Claude depuis le dashboard (issue, superviseur, correction de CI), le fait travailler
@@ -9,16 +9,20 @@
 #   claude-check : vérifie ce relais (gh, git, claude, dashboard) sans rien prendre ni occuper d'emplacement.
 #   pr-follow    : relève l'état des PR ouvertes par Claude (branches claude/...), l'envoie au dashboard et dépose les demandes
 #                  de correction de CI (/home/node/mc-claude/relay/pr-follow.mjs). N'occupe aucun emplacement de run.
+#   integrate    : intègre les PR de Claude prêtes (relais d'intégration : /home/node/mc-claude/relay/integration-follow.mjs, outil
+#                  /home/node/mc-claude/integration/integrate.mjs). Verrou hôte /tmp/mission-control-integrate.lock, aucun emplacement
+#                  de run, sort toujours 0 (jusqu'à ~35 min par passage). Sans cron par défaut : MC_INTEGRATE_CRON=1 à l'installation.
 #
 # Emplacements (job claude) : au plus N runs Claude en parallèle, N = MC_CLAUDE_MAX_PARALLEL (entier 1..8, défaut 2).
 # Chaque invocation de `claude` prend le premier emplacement libre (verrou /tmp/mission-control-claude-slot-<i>.lock) et le
 # garde jusqu'à la fin du relais ; s'il n'y en a aucun de libre elle sort sans rien faire. Le relais reçoit MC_SLOT=<i>.
 # Variables : toutes les MC_* définies sont transmises au conteneur par leur NOM (jamais leur valeur sur la ligne de commande),
-# ainsi que INGEST_TOKEN, AGENT_TOKEN (pr-follow) et APP_URL. DOCKER_CMD (défaut « docker ») permet de tester avec un faux docker.
+# ainsi que APP_URL et les jetons, par job (moindre privilège) : claude / claude-check = INGEST_TOKEN ; pr-follow = INGEST_TOKEN +
+# AGENT_TOKEN ; integrate = INGEST_TOKEN (liste des dépôts) SANS AGENT_TOKEN. DOCKER_CMD (défaut « docker ») permet de tester avec un faux docker.
 # collect/relay utilisent le Node de l'hôte (>= 20 suffit : aucune dépendance). Un verrou évite tout chevauchement.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-job="${1:?usage: run-job.sh collect|relay|claude|claude-check|pr-follow}"
+job="${1:?usage: run-job.sh collect|relay|claude|claude-check|pr-follow|integrate}"
 
 set -a
 # shellcheck disable=SC1091
@@ -94,6 +98,15 @@ case "$job" in
     exec "$DOCKER_CMD" exec -u node -e INGEST_TOKEN -e AGENT_TOKEN -e APP_URL -e DASHBOARD_URL=http://mission-control:3000 \
       ${mc_args[@]+"${mc_args[@]}"} \
       "$OPENCLAW_CONTAINER" node /home/node/mc-claude/relay/pr-follow.mjs ;;
+  integrate)
+    # Intégration des PR : verrou propre, aucun emplacement de run. INGEST_TOKEN (liste des dépôts) mais PAS AGENT_TOKEN.
+    mc_env_args
+    exec 9>"/tmp/mission-control-integrate.lock"
+    flock -n 9 || { echo "$(date -Is) integrate déjà en cours, on saute"; exit 0; }
+    echo "$(date -Is) $job"
+    exec "$DOCKER_CMD" exec -u node -e INGEST_TOKEN -e APP_URL -e DASHBOARD_URL=http://mission-control:3000 \
+      ${mc_args[@]+"${mc_args[@]}"} \
+      "$OPENCLAW_CONTAINER" node /home/node/mc-claude/relay/integration-follow.mjs ;;
   *) echo "tâche inconnue : $job" >&2; exit 2 ;;
 esac
 

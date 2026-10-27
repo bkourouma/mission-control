@@ -23,6 +23,7 @@ ENV TZ=Africa/Abidjan \
     HOME=/home/node \
     CLAUDE_CONFIG_DIR=/home/node/.claude \
     WORK_ROOT=/work/worktrees \
+    MC_STATE_DIR=/work/state \
     NPM_CONFIG_CACHE=/work/npm-cache \
     CHROMIUM_PATH=/usr/bin/chromium
 
@@ -47,11 +48,12 @@ RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE
 # Dossiers de travail, tous au nom de l'utilisateur non root « node » (uid 1000). Les volumes nommés montés dessus
 # héritent de ce propriétaire à leur première création. Rien n'est écrit ailleurs : le système de fichiers racine est en lecture seule.
 RUN mkdir -p /opt/superviseur/bin /opt/superviseur/scripts \
-             /home/node/.claude /work/cache /work/worktrees /work/logs /work/npm-cache \
+             /home/node/.claude /work/cache /work/worktrees /work/logs /work/npm-cache /work/state \
  && chown -R node:node /home/node /work
 
 COPY --chown=root:root bin/ /opt/superviseur/bin/
-# Scripts du relais, copiés depuis scripts/ du dépôt par install.sh (relais-claude, suivi des PR…). Lecture seule, propriété de root.
+# Scripts du relais, copiés depuis scripts/ du dépôt par install.sh (relay-claude.mjs, relay/ : suivi des PR et intégration,
+# integration/ : outil d'intégration → /opt/superviseur/scripts/integration/). Lecture seule, propriété de root.
 COPY --chown=root:root relais/ /opt/superviseur/scripts/
 RUN chmod 0755 /opt/superviseur/bin/*.sh && chmod -R go-w /opt/superviseur
 

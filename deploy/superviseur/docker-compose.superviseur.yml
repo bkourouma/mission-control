@@ -28,6 +28,7 @@ services:
     environment:
       TZ: Africa/Abidjan
       MC_PREVIEW_PORT_RANGE: ${MC_PREVIEW_PORT_RANGE:-4100-4199}
+      MC_STATE_DIR: /work/state # état du relais (verrous, fiches de PR) : volume « etat » ci-dessous, la racine est en lecture seule
 
     # ── Cloisonnement ───────────────────────────────────────────────────────────────────────────────
     user: "1000:1000" # « node » : jamais root
@@ -46,6 +47,7 @@ services:
       - worktrees:/work/worktrees # dossiers de travail : un clone par dépôt et par run
       - journaux:/work/logs # journaux du planificateur et des tâches
       - npm-cache:/work/npm-cache # cache npm partagé (accélère les installations)
+      - etat:/work/state # état du relais : verrous (vidés à chaque démarrage), fiches de PR suivies, compteurs de tentatives
 
     # ── Ressources (réglables dans .env.superviseur, voir SUP_*) ───────────────────────────────────────
     cpus: ${SUP_CPUS:-3}
@@ -98,3 +100,5 @@ volumes:
     name: superviseur-seo-journaux
   npm-cache:
     name: superviseur-seo-npm-cache
+  etat:
+    name: superviseur-seo-etat

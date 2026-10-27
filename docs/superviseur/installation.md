@@ -31,7 +31,10 @@ Le superviseur SEO est un programme qui confie du travail à plusieurs agents Cl
 - Ce qu'il contient : Node 24, git, gh, Claude Code (version fixée, pas de mise à jour surprise), les outils de compilation pour les sites, et Chromium si tu le demandes (étape 12).
 - Il est **actif dès l'installation** : le planificateur lance le relais chaque minute. Pour l'essayer sans risque, `./install.sh --garder-ancien-relais` l'installe **inactif**, sans toucher à l'ancien relais (étape 8).
 - **Comportement par défaut : actif.** L'état inactif (`MC_SEO_SUPERVISOR_ENABLED=0`) ne s'obtient qu'avec `./install.sh --garder-ancien-relais`. Si le superviseur doit être actif, `./install.sh` refuse (avant de couper l'ancien relais) un `INGEST_TOKEN` vide ou l'absence d'authentification Claude (`CLAUDE_CODE_OAUTH_TOKEN` ou `ANTHROPIC_API_KEY`) ; et si le démarrage ou l'état « healthy » échoue après la coupure, il remet automatiquement l'ancien relais dans la crontab.
-- **Garde-fou de `deploy/deploy.sh`** : il ne retire la ligne `run-job.sh claude` de la crontab que si le fichier de réglages existe, que `MC_SEO_SUPERVISOR_ENABLED` n'est pas à 0/false/no/non/off **et** que le conteneur `superviseur-seo` existe. Sinon l'ancienne ligne est conservée (ou remise).
+- **Garde-fou de `deploy/deploy.sh`** : il ne retire la ligne `run-job.sh claude` de la crontab que si le fichier de réglages existe, que `MC_SEO_SUPERVISOR_ENABLED` n'est pas à 0/false/no/non/off **et** que le conteneur `superviseur-seo` existe. Sinon l'ancienne ligne est conservée (ou remise). Quand le superviseur est actif, la ligne est écrite **en commentaire avec la marque `#superviseur-seo#`** (désactivation durable, et `desinstaller.sh --retour-ancien-relais` la retrouve) ; les crons `pr-follow` et `integrate` de l'hôte ne sont ni posés ni actifs (le conteneur a les siens). `deploy.sh` ne réécrit jamais la crontab s'il n'a pas pu la lire (`crontab -l` en erreur autre que « no crontab »).
+- **Ordre de déploiement (à respecter)** : 1) déployer d'abord la production avec la nouvelle version de `deploy.sh` (rien ne change tant que le superviseur n'est pas installé) ; 2) ensuite seulement `./install.sh` (il refuse de couper l'ancien relais si le `deploy.sh` du VPS ne contient pas `deploy/superviseur-actif.sh`, donc s'il est ancien). Redéployer depuis une ancienne copie de `deploy.sh` après l'installation remettrait l'ancienne ligne : `./verifier.sh` signalerait « DEUX RELAIS ACTIFS ».
+- **Planificateur multi-relais.** Chaque minute, le planificateur lance jusqu'à N relais (`MC_CLAUDE_MAX_PARALLEL`, défaut 2, plafond 8), chacun avec `MC_SLOT=1…N` et son verrou `claude-slot-<i>` ; le relais tient aussi son verrou interne `slot-<i>`. Il lance aussi, toutes les `SUP_INTEGRATE_MINUTES` minutes (défaut 10), l'étape d'intégration des PR vertes (`MC_INTEGRATION_ENABLED=0` la coupe). Détail : `docs/superviseur/relais.md` §§ 2 et 8bis.
+- **Jetons par tâche** (le conteneur retire les autres de l'environnement de chaque tâche) : `claude` → `INGEST_TOKEN` ; `pr-follow` → `AGENT_TOKEN` (+ `INGEST_TOKEN` facultatif) ; `integrate` → `INGEST_TOKEN` (facultatif) ; jetons Claude → seulement le wrapper `CLAUDE_CMD`. `GH_TOKEN` reste visible de toutes les tâches.
 - Il ne doit **jamais** y avoir deux relais actifs : `./install.sh` coupe l'ancien relais OpenClaw avant de démarrer le conteneur, et `./verifier.sh` signale un échec si les deux tournent.
 
 ## 2. Ce que le superviseur ne fait JAMAIS
@@ -51,7 +54,7 @@ Comment c'est garanti, et par quoi c'est vérifié (`./verifier.sh`, étape 7) :
 | Impossible de modifier le système du conteneur | `read_only: true` + écriture seulement dans des volumes et dossiers temporaires | système de fichiers en lecture seule |
 | Aucun pouvoir spécial | `cap_drop: [ALL]`, `no-new-privileges`, `privileged: false` | CapDrop ALL, CapAdd vide, no-new-privileges, non privilégié |
 | Pas de pilotage de Docker, pas de dossier du VPS | aucun `docker.sock`, aucun montage de dossier de l'hôte | aucun montage « bind », aucun `docker.sock` |
-| Pas de données de production | seulement 5 volumes nommés `superviseur-seo-*` | tous les volumes préfixés `superviseur-seo-`, aucun `mission-control-data` ni `umami-db-data` |
+| Pas de données de production | seulement 6 volumes nommés `superviseur-seo-*` (dont `superviseur-seo-etat`, état du relais monté sur `/work/state`) | tous les volumes préfixés `superviseur-seo-`, aucun `mission-control-data` ni `umami-db-data` |
 | Production injoignable par le réseau interne | réseau dédié `superviseur-seo-net` ; les services de production n'écoutent que sur `127.0.0.1` de l'hôte | réseau unique ; le contrôle interne essaie les ports 3200 et 3300 de l'hôte (ECHEC si ouverts), puis 5432 et 22 (AVERT), et les noms de la production |
 | Ports non exposés à Internet | `127.0.0.1:4100-4199` | tous les ports publiés sur `127.0.0.1` |
 | Pas de voisin gourmand | `cpus`, `mem_limit`, `pids_limit` | les trois limites sont définies |
@@ -341,7 +344,7 @@ Le conteneur est installé **inactif** (`MC_SEO_SUPERVISOR_ENABLED=0`) et la cro
 
 | Je veux... | Commandes |
 |---|---|
-| Prendre en compte un nouveau déploiement du dépôt (scripts du relais mis à jour) | `./install.sh` : reconstruit l'image avec les scripts à jour, **sans perdre les volumes** |
+| Prendre en compte un nouveau déploiement du dépôt (scripts du relais mis à jour) | `./install.sh` : reconstruit l'image avec les scripts à jour, **sans perdre les volumes** (il crée aussi le volume `superviseur-seo-etat` s'il manque : à lancer avant `./verifier.sh` sur un conteneur installé avant le lot 7c) |
 | Changer la version de Claude Code | Modifier `CLAUDE_CODE_VERSION` dans ton fichier de réglages, puis `./install.sh --reconstruire` |
 | Renouveler un jeton (GitHub, Claude, dashboard) | Remplacer la valeur dans ton fichier de réglages, puis `./install.sh` |
 | Revenir à la version précédente de Claude Code | Remettre l'ancienne valeur de `CLAUDE_CODE_VERSION`, puis `./install.sh --reconstruire` |
@@ -354,7 +357,7 @@ Le conteneur est installé **inactif** (`MC_SEO_SUPERVISOR_ENABLED=0`) et la cro
 ./sauvegarder.sh
 ```
 
-Le script crée un dossier daté `superviseur-seo-AAAAMMJJ-HHMMSS/` contenant une archive `.tar.gz` par volume : **`claude-state`** (la connexion à Claude) et **`journaux`**. Avec `--avec-worktrees`, les clones de travail sont ajoutés (gros, et refaisables). Le cache git et le cache npm ne sont jamais sauvegardés ; `.env.superviseur` non plus.
+Le script crée un dossier daté `superviseur-seo-AAAAMMJJ-HHMMSS/` contenant une archive `.tar.gz` par volume : **`claude-state`** (la connexion à Claude), **`journaux`** et **`etat`** (verrous, fiches de PR avec leurs compteurs de tentatives, résultats d'intégration : petit). Avec `--avec-worktrees`, les clones de travail sont ajoutés (gros, et refaisables). Le cache git et le cache npm ne sont jamais sauvegardés ; `.env.superviseur` non plus.
 
 - **Cette archive est sensible** : elle contient la connexion à Claude. Droits restreints (le script les applique), jamais dans un dépôt, jamais envoyée par messagerie.
 - **Rotation** : les 7 plus récentes sont gardées ; change avec `--garder 3`. Aperçu sans rien écrire : `./sauvegarder.sh --dry-run`.
@@ -385,7 +388,7 @@ Par défaut : retire le conteneur et le réseau dédié, et **conserve les volum
 |---|---|
 | `--dry-run` | Affiche ce qui serait fait, sans rien modifier |
 | `--supprimer-image` | Retire aussi l'image Docker |
-| `--purger` | Supprime aussi les 5 volumes (**définitif** : connexion Claude, clones, journaux). Une sauvegarde est proposée d'abord, puis il faut taper `PURGER` |
+| `--purger` | Supprime aussi les 6 volumes (**définitif** : connexion Claude, clones, journaux, état du relais). Une sauvegarde est proposée d'abord, puis il faut taper `PURGER` |
 | `--oui` | Pas de question de confirmation (et sauvegarde sans demander) |
 | `--sans-sauvegarde` | Avec `--purger`, ne propose pas de sauvegarde |
 | `--retour-ancien-relais` | Après le retrait du conteneur, réactive l'ancien relais OpenClaw (voir l'étape 8). Utilisable seul |
@@ -404,7 +407,7 @@ Exemple complet, avec aperçu d'abord :
 
 ## 12. Pour aller plus loin
 
-- **Journaux** : `docker logs superviseur-seo` (démarrage, planificateur) ; dans le volume `journaux`, `/work/logs/claude.log` (relais) et `/work/logs/pr-follow.log` (suivi des PR). Chaque fichier est tronqué automatiquement au-delà de 5 Mo.
+- **Journaux** : `docker logs superviseur-seo` (démarrage, planificateur) ; dans le volume `journaux`, `/work/logs/claude.log` (relais), `/work/logs/pr-follow.log` (suivi des PR) et `/work/logs/integrate.log` (intégration des PR vertes). Chaque fichier est tronqué automatiquement au-delà de 5 Mo.
 - **Ressources** : `SUP_CPUS`, `SUP_MEM`, `SUP_PIDS` dans ton fichier de réglages, puis `./install.sh`. Laisse de la marge à la production (`free -h`).
 - **Voir un site en cours de test depuis ton PC** : les ports `4100` à `4199` du conteneur sont publiés **uniquement** sur `127.0.0.1` du VPS. Pour les voir, ouvre un tunnel SSH depuis ton PC (exemple, à adapter au port voulu) :
 
@@ -419,7 +422,7 @@ Exemple complet, avec aperçu d'abord :
 
 ## Questions ouvertes pour le superviseur du projet
 
-1. **Relais du lot 4** (non lu ici) : parallélisme réel (`MC_CLAUDE_MAX_PARALLEL` n'a d'effet qu'avec lui), suivi des PR (`scripts/relay/pr-follow.mjs`, absent tant qu'il n'est pas livré : la tâche est alors ignorée), jetons dont il a besoin (`INGEST_TOKEN` reste-t-il nécessaire ?), et **filtrage de l'environnement** de Claude (liste blanche) à confirmer avec le nouveau relais.
+1. **(Traité aux lots 4 et 7c, conservé pour mémoire)** Relais du lot 4 : parallélisme réel (`MC_CLAUDE_MAX_PARALLEL` n'a d'effet qu'avec lui), suivi des PR (`scripts/relay/pr-follow.mjs`, absent tant qu'il n'est pas livré : la tâche est alors ignorée), jetons dont il a besoin (`INGEST_TOKEN` reste-t-il nécessaire ?), et **filtrage de l'environnement** de Claude (liste blanche) à confirmer avec le nouveau relais.
 2. **`deploy/deploy.sh` efface `deploy/`** (ligne 15, `rm -rf ... deploy`) : traité dans ce lot en plaçant le fichier de secrets et les sauvegardes hors du dépôt (`/home/deployer/superviseur-seo/`, variables `SUP_ENV_FILE` et `SUP_BACKUP_DIR`). Rien à faire, sauf pour un autre emplacement.
 3. **Pare-feu** : confirmer la règle `INPUT` proposée (la chaîne `DOCKER-USER` ne protège pas l'hôte lui-même) et décider si on l'automatise.
 4. **Ordre de déploiement** : confirmer que le déploiement de la production qui contient ce lot (dont la modification de `deploy/deploy.sh` sur la ligne cron `run-job.sh claude`) passe **avant** l'installation.

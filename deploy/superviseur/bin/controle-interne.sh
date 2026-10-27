@@ -142,7 +142,7 @@ fi
 if curl -sS -o /dev/null --max-time 10 https://github.com 2>/dev/null; then ok "sortie Internet (github.com joignable)"; else echec "pas de sortie Internet (github.com injoignable)"; fi
 
 # ── 7. Espace disque ───────────────────────────────────────────────────────────────────────────────────
-for d in /work/worktrees /work/cache /work/logs; do
+for d in /work/worktrees /work/cache /work/logs "${MC_STATE_DIR:-/work/state}"; do
   [ -d "$d" ] || { echec "$d absent (volume non monté)"; continue; }
   libre_ko="$(df -Pk "$d" | awk 'NR==2 {print $4}')"
   utilise="$(df -Pk "$d" | awk 'NR==2 {gsub("%","",$5); print $5}')"

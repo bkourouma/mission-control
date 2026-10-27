@@ -178,7 +178,51 @@ export function isFixStale(fix, { now = Date.now(), maxMs }) {
   return n - t > maxMs + FIX_STALE_MARGIN_MS;
 }
 
-/** Corps JSON envoyé au dashboard. `now` : nombre, Date ou chaîne ISO. */
-export function buildStatusPayload({ pullRequests, now = Date.now(), version = 1 }) {
-  return { version, generatedAt: new Date(typeof now === "function" ? now() : now).toISOString(), source: "relay-pr-follow", pullRequests };
+const INTEGRATION_VERDICTS = new Set(["READY_TO_MERGE", "NEEDS_FIX", "FAILED"]);
+const MAX_INTEGRATION_NOTES = 10;
+const MAX_NOTE_CHARS = 300;
+
+/**
+ * Fiches d'intégration (listIntegrations) → entrées `integrations` du contrat. Ne garde qu'une fiche FRAÎCHE : verdict valide
+ * et chaque PR de `heads` encore présente dans `pullRequests` (même dépôt, même numéro), ouverte, avec le même sha de tête
+ * (sinon le lot a changé et l'intégration sera refaite). Une fiche malformée est ignorée sans lever. Tri par dépôt.
+ * Clés exactes : repo, branch, verdict, previewUrl? (omise si absente), notes? (omises si vides), pullRequests? (omises si vides).
+ */
+export function selectIntegrations(entries, pullRequests) {
+  const prs = new Map();
+  for (const p of Array.isArray(pullRequests) ? pullRequests : []) if (p && typeof p.repo === "string") prs.set(`${p.repo}#${p.number}`, p);
+  const out = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    try {
+      if (!e || typeof e !== "object" || typeof e.repo !== "string" || !e.repo) continue;
+      if (typeof e.integrationBranch !== "string" || !e.integrationBranch) continue;
+      if (!INTEGRATION_VERDICTS.has(e.verdict)) continue;
+      if (!e.heads || typeof e.heads !== "object" || Array.isArray(e.heads)) continue;
+      const heads = Object.entries(e.heads);
+      if (heads.length === 0) continue;
+      const fresh = heads.every(([n, sha]) => {
+        const p = prs.get(`${e.repo}#${Number(n)}`);
+        return typeof sha === "string" && sha !== "" && p && p.state === "OPEN" && p.headSha === sha;
+      });
+      if (!fresh) continue;
+      const entry = { repo: e.repo, branch: e.integrationBranch, verdict: e.verdict };
+      if (typeof e.previewUrl === "string" && e.previewUrl) entry.previewUrl = e.previewUrl;
+      const notes = (Array.isArray(e.notes) ? e.notes : [])
+        .filter((t) => typeof t === "string" && t.trim())
+        .slice(0, MAX_INTEGRATION_NOTES)
+        .map((t) => (t.length > MAX_NOTE_CHARS ? t.slice(0, MAX_NOTE_CHARS) : t));
+      if (notes.length) entry.notes = notes;
+      const numbers = (Array.isArray(e.pullRequests) ? e.pullRequests : []).filter((n) => Number.isInteger(n) && n > 0);
+      if (numbers.length) entry.pullRequests = numbers;
+      out.push(entry);
+    } catch {
+      /* fiche illisible : ignorée */
+    }
+  }
+  return out.sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0));
+}
+
+/** Corps JSON envoyé au dashboard. `now` : nombre, Date ou chaîne ISO. `integrations` : voir selectIntegrations. */
+export function buildStatusPayload({ pullRequests, integrations = [], now = Date.now(), version = 1 }) {
+  return { version, generatedAt: new Date(typeof now === "function" ? now() : now).toISOString(), source: "relay-pr-follow", pullRequests, integrations };
 }

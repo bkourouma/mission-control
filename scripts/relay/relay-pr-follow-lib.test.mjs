@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildStatusPayload, decideFix, derivedStatus, failedRunId, isFixStale, MAX_FIX_ATTEMPTS, normalizePr, summarizeChecks, summarizeComments, summarizeReviews } from "./pr-follow-lib.mjs";
+import { buildStatusPayload, decideFix, derivedStatus, failedRunId, isFixStale, MAX_FIX_ATTEMPTS, normalizePr, selectIntegrations, summarizeChecks, summarizeComments, summarizeReviews } from "./pr-follow-lib.mjs";
 
 const run = (name, status, conclusion, detailsUrl = `https://github.com/o/r/actions/runs/1/job/${name}`) => ({ __typename: "CheckRun", name, status, conclusion, detailsUrl });
 const ctx = (context, state, targetUrl = "https://ci.example.com/b/1") => ({ __typename: "StatusContext", context, state, targetUrl });
@@ -237,12 +237,67 @@ describe("buildStatusPayload", () => {
   it("forme du contrat, JSON sérialisable, aucun secret", () => {
     const prs = [normalizePr({ raw: rawPr({ statusCheckRollup: [run("test", "COMPLETED", "FAILURE")] }), repo: "o/r" })];
     const payload = buildStatusPayload({ pullRequests: prs, now: Date.parse("2026-10-27T10:00:00Z") });
-    expect(Object.keys(payload)).toEqual(["version", "generatedAt", "source", "pullRequests"]);
+    expect(Object.keys(payload)).toEqual(["version", "generatedAt", "source", "pullRequests", "integrations"]);
+    expect(payload.integrations).toEqual([]);
     expect(payload).toMatchObject({ version: 1, generatedAt: "2026-10-27T10:00:00.000Z", source: "relay-pr-follow" });
     const json = JSON.stringify(payload);
     expect(JSON.parse(json)).toEqual(payload);
     expect(json).not.toMatch(/token|secret|password|bearer/i);
     expect(payload.pullRequests[0].ci.failedChecks[0]).toEqual({ name: "test", url: "https://github.com/o/r/actions/runs/1/job/test" });
+  });
+});
+
+describe("buildStatusPayload + integrations", () => {
+  it("joint les intégrations données, version 1 inchangée", () => {
+    const integ = [{ repo: "o/r", branch: "claude/integration", verdict: "READY_TO_MERGE" }];
+    const payload = buildStatusPayload({ pullRequests: [], integrations: integ, now: 0 });
+    expect(payload.integrations).toEqual(integ);
+    expect(payload.version).toBe(1);
+  });
+});
+
+describe("selectIntegrations", () => {
+  const prs = [
+    { repo: "o/r", number: 8, state: "OPEN", headSha: "aaa" },
+    { repo: "o/r", number: 9, state: "OPEN", headSha: "bbb" },
+    { repo: "o/z", number: 8, state: "OPEN", headSha: "ccc" },
+    { repo: "o/m", number: 3, state: "MERGED", headSha: "ddd" },
+  ];
+  const fiche = (over = {}) => ({ repo: "o/r", signature: "s", updatedAt: "x", integrationBranch: "claude/integration", defaultBranch: "main", heads: { 8: "aaa", 9: "bbb" }, pullRequests: [8, 9], verdict: "READY_TO_MERGE", notes: ["ok"], previewUrl: "http://127.0.0.1:4000", preview: { pid: 1 }, failedRetries: 0, resultFile: null, ...over });
+
+  it("fiche fraîche : exactement les clés du contrat", () => {
+    const r = selectIntegrations([fiche()], prs);
+    expect(r).toEqual([{ repo: "o/r", branch: "claude/integration", verdict: "READY_TO_MERGE", previewUrl: "http://127.0.0.1:4000", notes: ["ok"], pullRequests: [8, 9] }]);
+    expect(Object.keys(r[0])).toEqual(["repo", "branch", "verdict", "previewUrl", "notes", "pullRequests"]);
+  });
+  it("omet previewUrl nul, notes et pullRequests vides : seulement repo, branch, verdict", () => {
+    const r = selectIntegrations([fiche({ previewUrl: null, notes: [], pullRequests: [] })], prs);
+    expect(Object.keys(r[0])).toEqual(["repo", "branch", "verdict"]);
+  });
+  it("notes : 10 au plus, 300 caractères au plus, textes seulement", () => {
+    const notes = ["x".repeat(500), 5, null, ...Array.from({ length: 13 }, (_, i) => `n${i}`)];
+    const r = selectIntegrations([fiche({ notes })], prs);
+    expect(r[0].notes).toHaveLength(10);
+    expect(r[0].notes[0]).toHaveLength(300);
+    expect(r[0].notes.every((t) => typeof t === "string")).toBe(true);
+  });
+  it("fiche périmée : PR absente, fusionnée, autre sha ou dépôt non relevé", () => {
+    expect(selectIntegrations([fiche({ heads: { 8: "aaa", 10: "zzz" } })], prs)).toEqual([]);
+    expect(selectIntegrations([fiche({ heads: { 8: "aaa", 9: "autre" } })], prs)).toEqual([]);
+    expect(selectIntegrations([fiche({ repo: "o/m", heads: { 3: "ddd" } })], prs)).toEqual([]);
+    expect(selectIntegrations([fiche({ repo: "o/q" })], prs)).toEqual([]);
+    expect(selectIntegrations([fiche()], [prs[1]])).toEqual([]);
+  });
+  it("fiche malformée ignorée sans lever", () => {
+    const bad = [null, 3, "x", {}, fiche({ verdict: "AUTRE" }), fiche({ verdict: undefined }), fiche({ heads: null }), fiche({ heads: {} }), fiche({ heads: [] }), fiche({ integrationBranch: 4 }), fiche({ repo: 5 }), fiche({ heads: { 8: 12 } })];
+    expect(() => selectIntegrations(bad, prs)).not.toThrow();
+    expect(selectIntegrations(bad, prs)).toEqual([]);
+    expect(selectIntegrations(undefined, prs)).toEqual([]);
+    expect(selectIntegrations([fiche()], undefined)).toEqual([]);
+  });
+  it("tri par dépôt, verdicts NEEDS_FIX et FAILED acceptés", () => {
+    const r = selectIntegrations([fiche({ repo: "o/z", heads: { 8: "ccc" }, verdict: "FAILED" }), fiche({ verdict: "NEEDS_FIX" })], prs);
+    expect(r.map((e) => [e.repo, e.verdict])).toEqual([["o/r", "NEEDS_FIX"], ["o/z", "FAILED"]]);
   });
 });
 

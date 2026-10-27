@@ -4,6 +4,7 @@
  * (git.mjs, preview.mjs, smoke.mjs) ; l'orchestration est dans integrate.mjs.
  */
 import { basename } from "node:path";
+import { maskSecrets } from "./preview.mjs";
 
 export const DEFAULT_INTEGRATION_BRANCH = "claude/integration";
 /** Seules les branches sous ce préfixe peuvent être poussées ou intégrées. */
@@ -211,7 +212,7 @@ Usage : node scripts/integration/integrate.mjs --repo-dir <clone> --branches cla
   --integration-branch <nom>    branche d'intégration (défaut claude/integration ; toujours sous claude/)
   --page <chemin> | --pages     pages du test de fumée (défaut : / + pages modifiées déductibles)
   --install-cmd / --build-cmd / --start-cmd   commandes (défaut : détectées ; {port} remplacé dans --start-cmd)
-  --preview-port <n>            port fixe (défaut : un port libre de MC_PREVIEW_PORT_RANGE, 4100-4199)
+  --preview-port <n>            port fixe, libre et compris dans MC_PREVIEW_PORT_RANGE (défaut 4100-4199) ; sinon : un port libre de cette plage
   --keep-running                laisse le site tourner (PID noté dans le résultat) et garde le dossier de travail
   --no-push                     ne pousse pas la branche d'intégration
   --no-baseline                 pas de comparaison avec la branche par défaut
@@ -300,7 +301,7 @@ export function renderMarkdown(r) {
     L.push("### Construction et démarrage", "", "| Étape | Résultat | Durée | Commande |", "|---|---|---|---|");
     for (const s of stepRows) {
       const res = s.skipped ? "ignorée" : s.ok ? "OK" : s.timedOut ? "délai dépassé" : "ÉCHEC";
-      L.push(`| ${cell(s.name)} | ${res} | ${s.durationMs != null ? `${(s.durationMs / 1000).toFixed(1)} s` : "—"} | ${s.command ? `\`${cell(s.command)}\`` : "—"} |`);
+      L.push(`| ${cell(s.name)} | ${res} | ${s.durationMs != null ? `${(s.durationMs / 1000).toFixed(1)} s` : "—"} | ${s.command ? `\`${cell(maskSecrets(s.command))}\`` : "—"} |`);
     }
     L.push("");
     for (const s of stepRows.filter((x) => x.ok === false && x.logExcerpt)) L.push(`<details><summary>Journal : ${cell(s.name)}</summary>`, "", "```", fenced(String(s.logExcerpt).slice(0, 3000)), "```", "", "</details>", "");

@@ -59,7 +59,7 @@ reglages() {
 if [ "$DRY_RUN" = "1" ]; then
   info "Mode dry-run : aucun contrôle n'est lancé."
   for c in "existence et exécution" "santé (healthy)" "utilisateur 1000:1000" "ReadonlyRootfs" "CapDrop=ALL, CapAdd vide" \
-           "no-new-privileges" "Privileged faux" "aucun montage bind, aucun docker.sock" "aucun volume mission-control-data / umami-db-data" \
+           "no-new-privileges" "Privileged faux" "aucun montage bind, aucun docker.sock" "volume d'état superviseur-seo-etat sur /work/state" "aucun volume mission-control-data / umami-db-data" \
            "réseau unique superviseur-seo-net" "ports publiés sur 127.0.0.1 uniquement" "limites mémoire / CPU / pids" "image sans variable secrète"; do
     info "[dry-run] docker inspect $CONTENEUR : $c"
   done
@@ -122,6 +122,8 @@ done <<< "$montages"
 binds_hote="$(printf '%s\n' "$binds" | grep -E '^([/.~]|[A-Za-z]:[\\/])' || true)"
 if [ "$nb_bind" -eq 0 ] && [ -z "$binds_hote" ]; then ok_h "aucun montage de type bind"; else echec_h "montage(s) bind présent(s) (dossier de l'hôte exposé)"; fi
 if [ -z "$mauvais_nom" ]; then ok_h "$nb_volume volume(s), tous nommés superviseur-seo-*"; else echec_h "volume(s) hors préfixe superviseur-seo- :$mauvais_nom"; fi
+# Le relais écrit son état (verrous, fiches de PR) dans MC_STATE_DIR=/work/state : sans ce volume, la racine en lecture seule l'en empêche.
+if printf '%s\n' "$montages" | grep -q '^volume|superviseur-seo-etat|.*|/work/state$'; then ok_h "volume d'état superviseur-seo-etat monté sur /work/state"; else echec_h "volume superviseur-seo-etat absent de /work/state : le relais ne pourrait ni poser de verrous ni suivre les PR (relance ./install.sh)"; fi
 if printf '%s\n%s\n' "$montages" "$binds" | grep -q 'docker\.sock'; then echec_h "docker.sock est monté"; else ok_h "aucun docker.sock"; fi
 if printf '%s\n' "$montages" | grep -E -q 'mission-control-data|umami-db-data'; then echec_h "un volume de la production est monté (mission-control-data / umami-db-data)"; else ok_h "aucun volume de la production"; fi
 
@@ -175,9 +177,9 @@ info "Relais actifs (jamais deux) :"
 if ! crontab_disponible; then
   avert_h "commande crontab introuvable : impossible de vérifier l'ancien relais (crontab -l | grep run-job.sh)"
 elif superviseur_actif && [ "$(inspecter '{{.State.Running}}')" = "true" ] && ancien_relais_actif; then
-  echec_h "DEUX RELAIS ACTIFS : le superviseur est actif ET la crontab contient encore « run-job.sh claude ». Mets cette ligne en commentaire (EDITOR=nano crontab -e) ou relance ./install.sh"
+  echec_h "DEUX RELAIS ACTIFS : le superviseur est actif ET la crontab contient encore une ligne « run-job.sh claude », « pr-follow » ou « integrate » active. Mets-la en commentaire (EDITOR=nano crontab -e) ou relance ./install.sh"
 elif superviseur_actif; then
-  ok_h "un seul relais actif : le superviseur (aucune ligne « run-job.sh claude » active dans la crontab)"
+  ok_h "un seul relais actif : le superviseur (aucune ligne « run-job.sh claude|pr-follow|integrate » active dans la crontab)"
 elif ancien_relais_actif; then
   ok_h "un seul relais actif : l'ancien relais OpenClaw (le superviseur est désactivé)"
 else

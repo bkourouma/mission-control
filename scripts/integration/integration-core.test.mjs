@@ -7,6 +7,7 @@ import {
   isValidRefName,
   parseArgs,
   renderMarkdown,
+  USAGE,
   resolveIntegrationBranch,
   sanitizePrBranches,
   slugify,
@@ -222,5 +223,11 @@ describe("résumé Markdown", () => {
     expect(outside).not.toMatch(/@[a-z]/i);
     expect(outside).toContain("&lt;b&gt;Avant&lt;/b&gt; &#64;alice");
     expect(outside).toContain("Après \\| 'code'");
+  });
+});
+
+describe("aide", () => {
+  it("--preview-port mentionne MC_PREVIEW_PORT_RANGE et le port libre", () => {
+    expect(USAGE).toMatch(/--preview-port[^\n]*libre[^\n]*MC_PREVIEW_PORT_RANGE[^\n]*4100-4199/);
   });
 });

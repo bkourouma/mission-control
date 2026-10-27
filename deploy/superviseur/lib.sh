@@ -21,6 +21,7 @@ VOLUMES=(
   superviseur-seo-worktrees
   superviseur-seo-journaux
   superviseur-seo-npm-cache
+  superviseur-seo-etat
 )
 FICHIER_COMPOSE="$DIR_SUP/docker-compose.superviseur.yml"
 # Secrets : HORS du dépôt (deploy.sh efface deploy/ à chaque déploiement).
@@ -148,17 +149,30 @@ reseau_existe()    { docker network inspect "$RESEAU" >/dev/null 2>&1; }
 volume_existe()    { docker volume inspect "$1" >/dev/null 2>&1; }
 
 # ── Ancien relais OpenClaw (cron de l'hôte) : jamais deux relais actifs ────────────────────────────────────
-# L'ancien relais est la ligne « run-job.sh claude » de la crontab de l'utilisateur (posée par deploy/deploy.sh).
-# On la met en commentaire avec la marque ci-dessous, ce qui permet de la remettre à l'identique.
-MARQUE_CRON="#superviseur-seo# "
-# run-job.sh pose ce verrou (flock) tant qu'un run de l'ancien relais travaille.
+# L'ancien relais est la ligne « run-job.sh claude » de la crontab de l'utilisateur (posée par deploy/deploy.sh), plus, s'ils existent,
+# les lignes de l'hôte « run-job.sh pr-follow » et « run-job.sh integrate » (blocs optionnels d'install-claude-relay.sh) : le conteneur
+# a ses propres suivis, jamais deux. On les met en commentaire avec la marque ci-dessous, ce qui permet de les remettre à l'identique.
+# MARQUE_CRON est définie UNE SEULE FOIS, dans deploy/superviseur-actif.sh (deploy.sh et install-claude-relay.sh l'utilisent aussi).
+if [ ! -r "$DIR_SUP/../superviseur-actif.sh" ]; then
+  echo "deploy/superviseur-actif.sh introuvable (attendu à côté du dossier superviseur/)." >&2
+  exit 2
+fi
+# shellcheck source=../superviseur-actif.sh
+. "$DIR_SUP/../superviseur-actif.sh"
+# Verrous de l'ancien relais sur l'hôte (run-job.sh) : l'ancien verrou unique, les 8 emplacements possibles (quel que soit
+# le N courant), le suivi des PR et l'intégration de l'hôte. install.sh attend que TOUS soient libres.
 VERROU_ANCIEN_RELAIS="/tmp/mission-control-claude.lock"
-# Ligne active : ni vide, ni commentée, contient « run-job.sh claude » (« claude-check » n'est pas concerné).
-MOTIF_ANCIEN_RELAIS='^[[:space:]]*[^#[:space:]].*run-job\.sh[[:space:]]+claude([[:space:]]|$)'
+VERROUS_ANCIEN_RELAIS=("$VERROU_ANCIEN_RELAIS")
+for _i in 1 2 3 4 5 6 7 8; do VERROUS_ANCIEN_RELAIS+=("/tmp/mission-control-claude-slot-$_i.lock"); done
+VERROUS_ANCIEN_RELAIS+=("/tmp/mission-control-pr-follow.lock" "/tmp/mission-control-integrate.lock")
+unset _i
+# Ligne active : ni vide, ni commentée, contient « run-job.sh claude|pr-follow|integrate » (« claude-check » n'est pas concerné).
+MOTIF_ANCIEN_RELAIS='^[[:space:]]*[^#[:space:]].*run-job\.sh[[:space:]]+(claude|pr-follow|integrate)([[:space:]]|$)'
 
 dossier_sauvegardes() { printf '%s' "${SUP_BACKUP_DIR:-$HOME/superviseur-seo/sauvegardes}"; }
 
 # superviseur_actif : vrai sauf si MC_SEO_SUPERVISOR_ENABLED vaut 0/false/no/non/off (variable absente = actif, comme le planificateur).
+# (Redéfinit volontairement celle de superviseur-actif.sh, qui exige en plus que le conteneur existe : ici on installe, il peut manquer.)
 superviseur_actif() {
   case "$(printf '%s' "$(lire_variable MC_SEO_SUPERVISOR_ENABLED)" | tr '[:upper:]' '[:lower:]')" in
     0|false|no|non|off) return 1 ;;
@@ -191,54 +205,81 @@ sauvegarder_crontab() {
   f="$dossier/crontab-$(date +%Y%m%d-%H%M)"
   [ ! -e "$f" ] || f="$f-$(date +%S)"
   creer_dossier_prive "$dossier"
-  ( umask 077; crontab_courante > "$f" )
+  # Lecture sûre : une erreur de lecture n'est pas une crontab vide (sinon sauvegarde vide, puis écriture destructrice). Retour 1, rien écrit.
+  crontab_lire_sure || return 1
+  ( umask 077; printf '%s
+' "$CRON_COURANTE" > "$f" )
   chmod 600 "$f"
   printf '%s' "$f"
 }
 
-# desactiver_ancien_relais : met en commentaire (marque) les lignes actives de l'ancien relais, rien d'autre.
+# desactiver_ancien_relais : met en commentaire (marque) les lignes actives de l'ancien relais (claude, et pr-follow / integrate de l'hôte),
+# rien d'autre. Délimiteur « ~ » : le motif contient « | ».
 desactiver_ancien_relais() {
   local nouvelle
-  # Lue d'abord en entier, puis réinstallée : jamais de lecture et d'écriture simultanées de la crontab.
-  nouvelle="$(crontab_courante | sed -E "s|^([[:space:]]*[^#[:space:]].*run-job\.sh[[:space:]]+claude([[:space:]].*)?)\$|${MARQUE_CRON}\1|")"
+  # Lue d'abord en entier (lecture sûre : en cas d'échec, retour 1 et RIEN n'est écrit), puis réinstallée.
+  crontab_lire_sure || return 1
+  nouvelle="$(printf '%s
+' "$CRON_COURANTE" | sed -E "s~^([[:space:]]*[^#[:space:]].*run-job\.sh[[:space:]]+(claude|pr-follow|integrate)([[:space:]].*)?)\$~${MARQUE_CRON}\1~")"
   printf '%s\n' "$nouvelle" | crontab -
 }
 
-# attendre_fin_ancien_relais : attend (SUP_ATTENTE_ANCIEN_RELAIS secondes, défaut 300) que le verrou de l'ancien relais soit libre.
+# verrous_ancien_relais_pris : écrit (un par ligne) les verrous de l'ancien relais encore tenus. Test par flock -n successifs :
+# jamais bloquant, et le verrou est relâché aussitôt.
+verrous_ancien_relais_pris() {
+  local f
+  for f in "${VERROUS_ANCIEN_RELAIS[@]}"; do
+    [ -e "$f" ] || continue
+    flock -n "$f" true 2>/dev/null || printf '%s\n' "$f"
+  done
+}
+
+# attendre_fin_ancien_relais : attend (SUP_ATTENTE_ANCIEN_RELAIS secondes, défaut 300) que TOUS les verrous de l'ancien relais soient libres
+# (tous les emplacements /tmp/mission-control-claude-slot-1..8.lock, l'ancien verrou unique, le suivi des PR de l'hôte).
 # Retour 0 = aucun run en cours ; 1 = délai dépassé.
 attendre_fin_ancien_relais() {
-  local max="${SUP_ATTENTE_ANCIEN_RELAIS:-300}" debut=$SECONDS
+  local max="${SUP_ATTENTE_ANCIEN_RELAIS:-300}" debut=$SECONDS pris f
   case "$max" in ''|*[!0-9]*) max=300 ;; esac
-  if [ ! -e "$VERROU_ANCIEN_RELAIS" ]; then return 0; fi
+  # Aucun fichier de verrou : rien n'a jamais tourné.
+  pris=0
+  for f in "${VERROUS_ANCIEN_RELAIS[@]}"; do [ ! -e "$f" ] || pris=1; done
+  if [ "$pris" = 0 ]; then return 0; fi
   if ! command -v flock >/dev/null 2>&1; then
     avert "flock introuvable : impossible de savoir si un run de l'ancien relais est en cours"
     return 0
   fi
-  while ! flock -n "$VERROU_ANCIEN_RELAIS" true 2>/dev/null; do
-    [ $((SECONDS - debut)) -lt "$max" ] || return 1
+  while [ -n "$(verrous_ancien_relais_pris)" ]; do
+    if [ $((SECONDS - debut)) -ge "$max" ]; then
+      avert "verrou(s) encore tenu(s) : $(verrous_ancien_relais_pris | tr '\n' ' ')"
+      return 1
+    fi
     sleep 5
   done
   return 0
 }
 
 # restaurer_ancien_relais : remet la ligne d'origine. 1) retire la marque ; 2) sinon relit la dernière sauvegarde crontab-*.
-# Écrit sur la sortie standard ce qui a été fait. Retour 1 si rien à restaurer.
+# Écrit sur la sortie standard ce qui a été fait. Retour 1 si rien à restaurer ; 2 si la crontab n'a pas pu être lue sûrement
+# (rien n'est écrit : la crontab n'est jamais réécrite à partir d'une lecture en erreur).
 restaurer_ancien_relais() {
-  if ancien_relais_marque; then
+  crontab_lire_sure || return 2
+  if printf '%s
+' "$CRON_COURANTE" | grep -F -q "$MARQUE_CRON"; then
     local nouvelle
-    nouvelle="$(crontab_courante | sed "s|^${MARQUE_CRON}||")"
+    nouvelle="$(printf '%s
+' "$CRON_COURANTE" | sed "s|^${MARQUE_CRON}||")"
     printf '%s\n' "$nouvelle" | crontab -
     info "Ligne de l'ancien relais réactivée (marque « ${MARQUE_CRON% } » retirée)."
     return 0
   fi
-  if ancien_relais_actif; then info "L'ancien relais est déjà actif dans la crontab : rien à restaurer."; return 0; fi
+  if printf '%s
+' "$CRON_COURANTE" | grep -E -q "$MOTIF_ANCIEN_RELAIS"; then info "L'ancien relais est déjà actif dans la crontab : rien à restaurer."; return 0; fi
   local derniere ligne
   derniere="$(ls -1 "$(dossier_sauvegardes)"/crontab-* 2>/dev/null | sort | tail -n 1 || true)"
   if [ -z "$derniere" ]; then return 1; fi
   ligne="$(grep -E "$MOTIF_ANCIEN_RELAIS" "$derniere" | head -n 1 || true)"
   if [ -z "$ligne" ]; then return 1; fi
-  local courante
-  courante="$(crontab_courante)"
+  local courante="$CRON_COURANTE"
   { [ -z "$courante" ] || printf '%s\n' "$courante"; printf '%s\n' "$ligne"; } | crontab -
   info "Ligne de l'ancien relais remise depuis la sauvegarde $derniere."
 }

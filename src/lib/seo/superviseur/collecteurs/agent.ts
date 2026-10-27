@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { readReport } from "@/lib/claude-runs";
 import { allRecommendations, type SeoRecommendation } from "@/lib/seo";
+import { keywordSiteKey } from "@/lib/seo/site-keywords";
 import { keyOf } from "../empreinte";
 import type { RecommendationCandidate, RecommendationEffort, RecommendationKind, RecommendationPriority } from "../types";
 import { changedSince, contentKind, unchangedResult, type CollectContext, type CollectResult, type Collector } from "./types";
@@ -20,8 +21,8 @@ function kindOf(rec: SeoRecommendation, ctx: CollectContext): RecommendationKind
 }
 
 export const collecteAgent: Collector = async (ctx): Promise<CollectResult> => {
-  // Identifiant de ClaudeRun.siteId : l'UUID Umami s'il existe, sinon l'identifiant du Site (même convention que keywordSiteKey, site-keywords.ts).
-  const runSiteId = ctx.site.umamiWebsiteId ?? ctx.site.id;
+  // Identifiant de ClaudeRun.siteId : l'UUID Umami s'il existe, sinon l'identifiant du Site (`keywordSiteKey`, site-keywords.ts).
+  const runSiteId = keywordSiteKey(ctx.site);
 
   const run = await prisma.claudeRun.findFirst({
     where: { kind: "SEO_AUDIT", status: "SUCCESS", siteId: runSiteId, report: { not: null } },

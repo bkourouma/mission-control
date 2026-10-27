@@ -56,6 +56,13 @@ export type PrState = (typeof PR_STATES)[number];
 export const CI_STATES = ["PENDING", "SUCCESS", "FAILURE", "NONE"] as const;
 export type CiState = (typeof CI_STATES)[number];
 
+export const REVIEW_STATES = ["NONE", "REVIEW_REQUIRED", "APPROVED", "CHANGES_REQUESTED"] as const;
+export type ReviewState = (typeof REVIEW_STATES)[number];
+
+/** État de la correction automatique de la CI (relais : fiche de la PR). */
+export const FIX_STATES = ["NONE", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "EXHAUSTED"] as const;
+export type FixState = (typeof FIX_STATES)[number];
+
 export const INTEGRATION_STATES = ["PENDING", "MERGED", "CONFLICT", "BUILD_FAILED", "PREVIEW_READY", "PREVIEW_FAILED"] as const;
 export type IntegrationState = (typeof INTEGRATION_STATES)[number];
 
@@ -89,6 +96,8 @@ export const SUPERVISOR_MAX_NEW_PER_SITE_PASS = 30;
 /** Période du passage horaire et du suivi des PR, en millisecondes. */
 export const SUPERVISOR_PASS_INTERVAL_MS = 3_600_000;
 export const PR_FOLLOW_INTERVAL_MS = 10 * 60_000;
+/** Corrections de CI demandées par le dashboard (runs PR_FIX) au plus par pull request ; aligné sur MC_PR_FIX_MAX_ATTEMPTS du relais. */
+export const SUPERVISOR_PR_FIX_MAX_ATTEMPTS = 2;
 
 /** Branche d'intégration par défaut (ProjectRepo.integrationBranch vide) : toujours préfixée « claude/ », jamais la branche par défaut. */
 export const DEFAULT_INTEGRATION_BRANCH = "claude/integration";
@@ -182,6 +191,12 @@ export interface Recommendation {
   prNumber: number | null;
   prState: PrState | null;
   ciState: CiState | null;
+  /** Revue de la PR (suivi des PR) ; null tant qu'aucun instantané n'est reçu. */
+  reviewState?: ReviewState | null;
+  /** La PR est en conflit avec sa branche cible ; null si inconnu. */
+  hasConflicts?: boolean | null;
+  /** Correction automatique de la CI ; null si inconnu. */
+  fixState?: FixState | null;
   integrationState: IntegrationState | null;
   previewUrl: string | null;
   /** Branche d'intégration où la PR a été réunie pour le test. */

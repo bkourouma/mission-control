@@ -239,22 +239,68 @@ describe("runSupervisorPass : détection de changement", () => {
     await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [fakeCollector({ "a.test": [cand(a.id, "k")] })] } });
     const unchanged: Collector = async () => ({ source: "AUDIT", unchanged: true, candidates: [] });
     const res = await passage.runSupervisorPass({ trigger: "AUTO", deps: { collectors: [unchanged] } });
-    expect(res).toMatchObject({ newRecommendations: 0, updatedRecommendations: 0, sourcesUnchanged: 1, sourcesRead: 0, vanished: [] });
+    expect(res).toMatchObject({ newRecommendations: 0, updatedRecommendations: 0, sourcesUnchanged: 1, sourcesRead: 0, vanished: [], resolved: 0 });
     expect((await db.prisma.seoRecommendation.findFirstOrThrow()).seenCount).toBe(1);
   });
 });
 
 describe("runSupervisorPass : résolution automatique", () => {
-  it("signale les recommandations PROPOSED dont la situation a disparu, sans changer aucun statut", async () => {
+  it("résout les recommandations PROPOSED dont la situation a disparu ; jamais une approuvée ni une rejetée", async () => {
     const a = await mkSite("a.test");
-    await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [fakeCollector({ "a.test": [cand(a.id, "k1"), cand(a.id, "k2")] })] } });
-    const approved = await db.prisma.seoRecommendation.findFirstOrThrow({ where: { title: "Recommandation k2" } });
-    await store.approveRecommendation(approved.id);
+    await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [fakeCollector({ "a.test": [cand(a.id, "k1"), cand(a.id, "k2"), cand(a.id, "k3")] })] } });
+    const byTitle = (t: string) => db.prisma.seoRecommendation.findFirstOrThrow({ where: { title: `Recommandation ${t}` } });
+    await store.approveRecommendation((await byTitle("k2")).id);
+    await store.dismissRecommendation((await byTitle("k3")).id);
     const res = await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [fakeCollector({ "a.test": [] })] } });
-    // k1 (PROPOSED) a disparu ; k2 (APPROUVÉE) n'est jamais signalée.
+    // k1 (PROPOSED) a disparu ; k2 (APPROUVÉE) et k3 (REJETÉE) ne sont jamais touchées.
     expect(res.vanished.map((v) => v.title)).toEqual(["Recommandation k1"]);
+    expect(res.resolved).toBe(1);
     const statuses = (await db.prisma.seoRecommendation.findMany({ orderBy: { title: "asc" } })).map((r) => r.status);
-    expect(statuses).toEqual(["PROPOSED", "APPROVED"]);
+    expect(statuses).toEqual(["RESOLVED", "APPROVED", "DISMISSED"]);
+  });
+
+  it("de bout en bout : déposée, résolue quand le constat disparaît, rouverte quand il revient", async () => {
+    const a = await mkSite("a.test");
+    const present = fakeCollector({ "a.test": [cand(a.id, "k1")] });
+    const absent = fakeCollector({ "a.test": [] });
+    const row = () => db.prisma.seoRecommendation.findFirstOrThrow();
+
+    await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [present] } });
+    expect(await row()).toMatchObject({ status: "PROPOSED", seenCount: 1 });
+
+    const second = await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [absent] } });
+    expect(second.resolved).toBe(1);
+    expect(await row()).toMatchObject({ status: "RESOLVED", seenCount: 1, decidedAt: null });
+
+    // Une recommandation déjà résolue n'est plus signalée ni recomptée.
+    const again = await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [absent] } });
+    expect(again).toMatchObject({ resolved: 0, vanished: [] });
+
+    const third = await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [present] } });
+    expect(third).toMatchObject({ newRecommendations: 0, updatedRecommendations: 1, resolved: 0 });
+    expect(await row()).toMatchObject({ status: "PROPOSED", seenCount: 2 });
+    expect(await count()).toBe(1);
+  });
+
+  it("ne résout rien d'une source en échec (exception du collecteur), seulement de celles relues", async () => {
+    const a = await mkSite("a.test");
+    await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [fakeCollector({ "a.test": [cand(a.id, "k1")] })] } });
+    const boom = fakeCollector({ "a.test": new Error("source indisponible") });
+    const res = await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [boom] } });
+    expect(res).toMatchObject({ resolved: 0, vanished: [] });
+    expect(res.errors.join(" ")).toContain("source indisponible");
+    expect((await db.prisma.seoRecommendation.findFirstOrThrow()).status).toBe("PROPOSED");
+  });
+
+  it("ne résout pas les recommandations d'une autre source que celle relue", async () => {
+    const a = await mkSite("a.test");
+    const agent: Collector = async (ctx) => ({ source: "AGENT", unchanged: false, candidates: [{ ...cand(ctx.site.id, "ka"), source: "AGENT" }] });
+    await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [agent, fakeCollector({ "a.test": [cand(a.id, "k1")] })] } });
+    // Au passage suivant seule la source AUDIT est relue (et vide) : la recommandation AGENT reste proposée.
+    const res = await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [fakeCollector({ "a.test": [] })] } });
+    expect(res.resolved).toBe(1);
+    const rows = await db.prisma.seoRecommendation.findMany({ orderBy: { source: "asc" } });
+    expect(rows.map((r) => `${r.source}:${r.status}`)).toEqual(["AGENT:PROPOSED", "AUDIT:RESOLVED"]);
   });
 
   it("ne signale pas une situation plafonnée mais toujours présente", async () => {
@@ -264,6 +310,7 @@ describe("runSupervisorPass : résolution automatique", () => {
     await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors } });
     const res = await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors } });
     expect(res.vanished).toEqual([]);
+    expect(res.resolved).toBe(0);
   });
 });
 

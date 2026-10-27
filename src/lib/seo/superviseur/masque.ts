@@ -6,7 +6,9 @@ import { redactSecrets } from "@/lib/claude-run-events";
  * À appliquer AVANT de borner : une coupe ne doit jamais laisser un secret à moitié visible.
  */
 const FRENCH_PASSWORD = /\b(MOT[_ ]DE[_ ]PASSE)(\s*[=:]\s*)(["']?)[^\s"']+\3/gi;
-const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi;
+// Identifiants = tout ce qui précède le DERNIER « @ » avant l'hôte (le mot de passe peut contenir « @ » ou « / »). L'hôte est une suite
+// de [^\s/@]+ suivie de « / » ou de la fin ; le quantificateur gourmand s'arrête à l'espace, donc une autre adresse du texte reste intacte.
+const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:\S*@(?=[^\s/@]+(?:\/|$|\s))/gi;
 
 export function maskSecrets(text: string): string {
   // Les identifiants d'adresse d'abord : sinon « x-access-token: » est pris pour une affectation et avale le nom d'hôte.

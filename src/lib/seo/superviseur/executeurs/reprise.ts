@@ -44,8 +44,10 @@ export async function closeStaleExecutions(
 
   for (const a of stale) {
     try {
+      let costUsd: number | null = null;
       if (a.kind === "CODE" && a.recommendation.claudeRunId) {
-        const run = await prisma.claudeRun.findUnique({ where: { id: a.recommendation.claudeRunId }, select: { status: true } });
+        const run = await prisma.claudeRun.findUnique({ where: { id: a.recommendation.claudeRunId }, select: { status: true, costUsd: true } });
+        costUsd = run?.costUsd ?? null;
         // Le run tourne encore (ou attend le relais) : on ne touche à rien.
         if (run && (run.status === "QUEUED" || run.status === "RUNNING")) continue;
         // Run terminé dont le retour a été manqué : on le rejoue avant de conclure à l'abandon.
@@ -53,7 +55,7 @@ export async function closeStaleExecutions(
       }
       const before = await prisma.seoActionRun.findUnique({ where: { id: a.id }, select: { status: true } });
       if (before?.status !== "RUNNING") continue; // refermée par le retour du run
-      await finishActionRun(a.id, { status: "FAILED", log: "abandonnée : aucun signe de vie" }, now);
+      await finishActionRun(a.id, { status: "FAILED", log: "abandonnée : aucun signe de vie", ...(costUsd !== null ? { costUsd } : {}) }, now);
       await failRecommendation(a.recommendationId, now);
       closed += 1;
     } catch (e) {

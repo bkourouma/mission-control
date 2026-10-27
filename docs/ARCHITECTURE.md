@@ -156,6 +156,8 @@ Navigateur ── POST /api/runs/:id/stop ──────► arrêt (immédia
 
 **Limite connue** : Claude s'exécute dans le même conteneur qu'OpenClaw. Les interdictions ci-dessus s'appliquent à ses outils ; mais `npm`/`node` lancent du code du dépôt (nécessaire pour les tests), qui lui n'est pas confiné et pourrait lire `/home/node/.openclaw` ou accéder au réseau. La protection repose donc sur l'approbation des auteurs d'issues et sur la relecture de la PR. Un durcissement possible : un conteneur dédié, sans le volume d'OpenClaw.
 
+**Relais multi-agents (superviseur SEO).** Le relais sait aussi travailler en parallèle (2 emplacements par défaut, `MC_CLAUDE_MAX_PARALLEL`), avec **un worktree git par run** (cache `--bare` par dépôt) et un **verrou par dépôt** : jamais deux runs actifs sur le même dépôt. `RunKind` compte désormais quatre valeurs : `ISSUE`, `SEO_AUDIT`, `SUPERVISEUR` (orchestrateur Claude avec sous-agents sur un dépôt : une branche `claude/superviseur-…` et une PR par run ; `claim` renvoie la même forme que `ISSUE` avec `kind:"SUPERVISEUR"`) et `PR_FIX` (correction de la CI d'une PR existante : `claim` renvoie `{id, kind:"PR_FIX", repo, title, branch, prNumber, prUrl, defaultBranch, attempt, maxAttempts, failures:[{name,url,logTail?}]}` ; le relais pousse sur la branche de la PR, sans `--force`, sans nouvelle PR). `claimNextRun` sert les `PR_FIX` en premier, puis les demandes par ancienneté, et vérifie après la prise qu'aucun run plus ancien n'est déjà `RUNNING` sur le même dépôt (sinon le run est remis en file). Une `PR_FIX` n'est créée que par `createPrFixRun` (`claude-runs.ts`) : la branche doit commencer par `claude/`, différer de la branche par défaut et **appartenir à la PR indiquée** (vérifié auprès de GitHub : branche de tête, PR ouverte, pas de fork ; sans jeton GitHub ou GitHub injoignable, aucun run n'est créé). Colonnes `ClaudeRun` ajoutées : `prNumber`, `fixAttempt`, `fixMaxAttempts`, `fixFailures` (JSON). Le relais suit aussi les PR (`pr-follow`) et pousse un instantané vers `POST /api/seo/superviseur/pr-status` (voir « Superviseur SEO › Suivi des pull requests »). Détails du relais : `docs/superviseur/relais.md` ; intégration et prévisualisation : `docs/superviseur/integration.md` ; installation cloisonnée sur le VPS : `docs/superviseur/installation.md`.
+
 **États** : QUEUED → RUNNING → SUCCESS | FAILED | STOPPED. Un état final ne change plus. Arrêt demandé + échec rapporté = STOPPED. Tests : `claude-run-events.test.ts` (pur) et `claude-runs.integration.test.ts` (vraie base SQLite temporaire : prise atomique, un run par dépôt, arrêt, états finaux).
 
 ### Agent SEO (analyse d'un site par Claude)
@@ -1098,7 +1100,7 @@ Phase 3, lot 3. Deux volets, sans appel réseau ni IA.
 
 | Table | Rôle |
 |---|---|
-| `SeoRecommendation` | une recommandation : `siteId` (cascade), `source`, `sourceRef`, `fingerprint` (**unique par site**), `title`, `detail`, `rationale`, `pageUrl`, `priority`, `effort`, `kind`, `status`, suivi (`claudeRunId`, `prUrl`, `prNumber`, `prState`, `ciState`, `integrationState`, `integrationBranch`, `previewUrl`), `lastError` (masqué puis borné), `dismissReason` (motif de rejet, 500 caractères au plus, effacé à la réouverture), `seenCount`, `firstSeenAt`, `lastSeenAt`, `decidedAt`. Index `[siteId, status]` |
+| `SeoRecommendation` | une recommandation : `siteId` (cascade), `source`, `sourceRef`, `fingerprint` (**unique par site**), `title`, `detail`, `rationale`, `pageUrl`, `priority`, `effort`, `kind`, `status`, suivi (`claudeRunId`, `prUrl`, `prNumber`, `prState`, `ciState`, `integrationState`, `integrationBranch`, `previewUrl`), `lastError` (masqué puis borné), `dismissReason` (motif de rejet, 500 caractères au plus, effacé à la réouverture), `reviewState` (revue de la PR : NONE / REVIEW_REQUIRED / APPROVED / CHANGES_REQUESTED), `hasConflicts`, `fixState` (correction automatique de la CI : NONE / QUEUED / RUNNING / SUCCEEDED / FAILED / EXHAUSTED), `seenCount`, `firstSeenAt`, `lastSeenAt`, `decidedAt`. Index `[siteId, status]` |
 | `SeoActionRun` | journal de **chaque exécution** d'une recommandation : `kind`, `status` (RUNNING → SUCCEEDED / FAILED / CANCELLED), `startedAt`, `finishedAt`, `log` (borné à `ACTION_LOG_MAX_CHARS`), `costUsd` |
 | `SeoSupervisorPass` | journal de **chaque passage** : `startedAt`, `finishedAt`, `sitesChecked`, `newRecommendations`, `updatedRecommendations`, `errors` (une par ligne, bornées), `trigger` AUTO / MANUAL |
 | `ProjectRepo` (colonnes ajoutées) | `integrationBranch`, `installCommand`, `buildCommand`, `startCommand`, `previewPort` : tout est facultatif, `NULL` = valeur par défaut du superviseur |
@@ -1130,17 +1132,17 @@ PROPOSED ──source disparue──► RESOLVED ──le problème réapparaît
 |---|---|
 | `PROPOSED` | `APPROVED`, `DISMISSED`, `RESOLVED` (source disparue : problème d'audit corrigé, alerte résolue ; automatique) |
 | `APPROVED` | `IN_PROGRESS`, `DONE` (action faite à la main ou déjà réalisée), `DISMISSED`, `FAILED` |
-| `IN_PROGRESS` | `PR_OPEN` (CODE), `DONE` (non-CODE), `FAILED`, `DISMISSED` |
+| `IN_PROGRESS` | `PR_OPEN` (CODE), `DONE` (non-CODE), `APPROVED` (relâchement du verrou quand les plafonds, rejoués juste après la prise, sont dépassés), `FAILED`, `DISMISSED` |
 | `PR_OPEN` | `INTEGRATED`, `MERGED` (l'utilisateur a fusionné la PR lui-même), `FAILED` (PR fermée sans fusion, CI en échec persistant, conflit), `DISMISSED` |
 | `INTEGRATED` | `READY_TO_MERGE`, `PR_OPEN` (retirée de l'intégration : conflit, nouveau commit), `MERGED`, `FAILED`, `DISMISSED` |
 | `READY_TO_MERGE` | `MERGED`, `INTEGRATED` (nouveau commit : à retester), `PR_OPEN`, `FAILED`, `DISMISSED` |
 | `MERGED` | `DONE` |
-| `FAILED` | `APPROVED` (réessayer), `DISMISSED` |
+| `FAILED` | `APPROVED` (réessayer : `lastError` et tous les champs de suivi PR / CI / revue / intégration sont vidés, `claudeRunId` est gardé), `DISMISSED` |
 | `DISMISSED` | `PROPOSED` (rouvrir à la main ; le motif de rejet est effacé) |
 | `RESOLVED` | `PROPOSED` (le problème réapparaît : l'upsert la **rouvre** automatiquement), `DISMISSED` |
 | `DONE` | aucun (état final) |
 
-Règles : seules les recommandations `CODE` peuvent atteindre `PR_OPEN`, `INTEGRATED`, `READY_TO_MERGE` et `MERGED`, et seules les non-`CODE` passent directement de `IN_PROGRESS` à `DONE` ; toute autre transition est refusée par `transition()` (`statuts.ts`, pure, qui lève `TransitionRefusee`). `decidedAt` est posé à l'approbation et au rejet, **pas** par `RESOLVED` (décision du système, pas de l'utilisateur). `DONE` après `MERGED` est posé par le suivi quand la fusion est constatée (le **déploiement reste l'affaire de l'utilisateur**).
+Règles : seules les recommandations `CODE` peuvent atteindre `PR_OPEN`, `INTEGRATED`, `READY_TO_MERGE` et `MERGED`, et seules les non-`CODE` passent directement de `IN_PROGRESS` à `DONE` ; toute autre transition est refusée par `transition()` (`statuts.ts`, pure, qui lève `TransitionRefusee`). `decidedAt` est posé à l'approbation et au rejet, **pas** par `RESOLVED` (décision du système, pas de l'utilisateur) ni par le relâchement `IN_PROGRESS` → `APPROVED`. `DONE` après `MERGED` est posé par le suivi quand la fusion est constatée (le **déploiement reste l'affaire de l'utilisateur**).
 
 #### Déduplication par empreinte
 
@@ -1148,7 +1150,7 @@ L'empreinte (`empreinte.ts`) est un hachage stable de `site + source + clé norm
 
 #### Passage horaire
 
-`supervisorTick` (worker, au démarrage puis toutes les heures, verrou local anti-chevauchement comme les autres ticks, variable `MC_SEO_SUPERVISOR_ENABLED` : absente ou vide, **activé hors tests** ; seules les valeurs vraies reconnues (`1`, `true`, `oui`, `on`, `enabled`, `activé`…) l'activent, **toute autre valeur la désactive** ; la même variable coupe aussi le suivi des PR) appelle `runSupervisorPass({ trigger: "AUTO" })` (`passage.ts`). Un passage : (1) liste les sites non archivés ; (2) pour chacun, **lit** les sources déjà en base (dernier audit, alertes ouvertes, idées, dernier rapport de l'Agent SEO, Search Console, positions) sans appeler aucun service payant ni aucune IA ; (3) transforme chaque constat en candidate et la dépose par `upsertRecommendation` (empreinte) ; (4) écrit un `SeoSupervisorPass`. L'échec d'un site est consigné dans `errors` et n'arrête pas les autres. Un passage peut aussi être déclenché à la main (`trigger: "MANUAL"`, éventuellement pour une liste de sites). Un passage **ne lance jamais d'exécution** : il propose, l'utilisateur approuve.
+`supervisorTick` (worker, au démarrage puis toutes les heures, verrou local anti-chevauchement comme les autres ticks, variable `MC_SEO_SUPERVISOR_ENABLED` : absente ou vide, **activé hors tests** ; seules les valeurs vraies reconnues (`1`, `true`, `oui`, `on`, `enabled`, `activé`…) l'activent, **toute autre valeur la désactive** ; la même variable coupe aussi le suivi des PR) appelle `runSupervisorPass({ trigger: "AUTO" })` (`passage.ts`). Un passage : (1) liste les sites non archivés ; (2) pour chacun, **lit** les sources déjà en base (dernier audit, alertes ouvertes, idées, dernier rapport de l'Agent SEO, Search Console, positions) sans appeler aucun service payant ni aucune IA ; (3) transforme chaque constat en candidate et la dépose par `upsertRecommendation` (empreinte) ; (4) fait passer en `RESOLVED` les recommandations `PROPOSED` dont la situation a disparu d'une source **réellement relue** (`findVanished` ; jamais pour une source inchangée, en échec ou non relue, ni pour une recommandation approuvée, en cours ou rejetée ; le résultat porte `resolved`) : si le problème revient, `upsertRecommendation` la rouvre en `PROPOSED` ; (5) écrit un `SeoSupervisorPass`. Un tick distinct (`staleExecutionsTick`, toutes les 5 minutes) appelle `closeStaleExecutions` pour refermer les exécutions restées « en cours » sans signe de vie (non-CODE : 30 min ; CODE : 12 h avec run Claude terminé ; le coût du run est alors enregistré). L'échec d'un site est consigné dans `errors` et n'arrête pas les autres. Un passage peut aussi être déclenché à la main (`trigger: "MANUAL"`, éventuellement pour une liste de sites). Un passage **ne lance jamais d'exécution** : il propose, l'utilisateur approuve.
 
 #### Appliquer : exécution
 
@@ -1156,7 +1158,40 @@ L'empreinte (`empreinte.ts`) est un hachage stable de `site + source + clé norm
 
 #### Suivi des pull requests
 
-`prFollowTick` (worker, au démarrage puis toutes les 10 minutes, verrou local) appelle `followPullRequests()` (`suivi-pr.ts`) : pour chaque recommandation `CODE` rattachée à un run (puis à une PR), il met à jour `prUrl`, `prNumber`, `prState` (OPEN / MERGED / CLOSED) et `ciState` (PENDING / SUCCESS / FAILURE / NONE) à partir de l'état de PR que le relais pousse déjà vers `ProjectRepo` et du lien de PR du run, fait avancer `status` (`IN_PROGRESS` → `PR_OPEN`, `MERGED`…) par `transition()` et consigne `lastError` en cas d'échec. Il ne coûte rien et n'appelle aucune IA.
+Deux mécanismes complémentaires, **sans IA et sans coût** :
+
+- **`prFollowTick`** (worker, au démarrage puis toutes les 10 minutes) appelle `followPullRequests()` (`suivi-pr.ts`), qui lit seulement la base : il rejoue le retour d'un run Claude terminé dont la recommandation est restée `IN_PROGRESS` (`onClaudeRunFinished`, idempotent) et complète le lien de PR (`prUrl`, `prNumber`) d'une recommandation déjà au-delà de « en cours ».
+- **`POST /api/seo/superviseur/pr-status`** (`src/app/api/seo/superviseur/pr-status/route.ts`, logique dans `pr-status.ts`) : le relais (`pr-follow`, cron de 5 minutes) y pousse un **instantané complet** de ses PR `claude/*`. Authentification : `Authorization: Bearer <AGENT_TOKEN>` (`requireAgentToken` : 401 jeton absent ou faux, 503 si `AGENT_TOKEN` n'est pas configuré), contrôlée avant toute lecture du corps ; la route est hors session dans `src/proxy.ts` (liste Bearer). Corps JSON de 2 Mo au plus (413), `version` doit valoir 1 (400), les champs inconnus sont ignorés. Réponse `200 {ok, received, matched, updated, ignored, errors?}` ; l'erreur sur une PR n'empêche pas les autres. Contrat exact du corps : `docs/superviseur/relais.md` § 9(b).
+
+**Rapprochement** PR → recommandation `CODE` : `runId` (= `claudeRunId`), puis `(repo, issueNumber)`, puis `prUrl`, puis `(repo, prNumber)` via le `ClaudeRun`. Sans correspondance, la PR est ignorée (comptée, jamais stockée). Les titres, noms de contrôles et messages d'erreur sont des **données** : masqués puis bornés, jamais interprétés.
+
+**Idempotence** : la clé est `(repo, number)`. Chaque champ n'est écrit que s'il a changé (`prUrl`, `prNumber`, `prState`, `ciState`, `reviewState`, `hasConflicts`, `fixState`) ; rejouer le même corps ne produit aucune écriture (`updated` = 0, `updatedAt` intact).
+
+| `status` reçu | Effet sur la recommandation (transitions officielles de `statuts.ts` seulement ; une transition refusée est ignorée) |
+|---|---|
+| `OPEN`, `CI_PENDING`, `READY_TO_MERGE` (niveau PR) | `IN_PROGRESS` → `PR_OPEN` ; ailleurs le statut est conservé. **Un `READY_TO_MERGE` de niveau PR ne promeut pas** la recommandation : seul le verdict d'intégration le fait |
+| `CI_FAILING`, `CONFLICT`, `CHANGES_REQUESTED` | `IN_PROGRESS` → `PR_OPEN` ; `INTEGRATED` / `READY_TO_MERGE` → `PR_OPEN` ; `lastError` « Suivi de la PR : … » (5 contrôles nommés au plus), effacé quand la PR redevient saine |
+| `MERGED` | → `MERGED` (depuis `IN_PROGRESS` : via `PR_OPEN`) ; jamais jusqu'à `DONE` : le déploiement reste l'affaire de l'utilisateur |
+| `CLOSED` (sans fusion) | recommandation active → `FAILED` (« La pull request a été fermée sans être fusionnée… ») ; « Réessayer » repart de zéro |
+| `FAILED` (CI rouge, correction épuisée) | le statut est **conservé** (la PR reste ouverte et réparable à la main) : `ciState` FAILURE, `fixState` EXHAUSTED, `lastError` explicatif |
+
+`DISMISSED`, `DONE`, `PROPOSED`, `APPROVED` et `RESOLVED` ne reçoivent aucune écriture ; `FAILED` ne reçoit que les champs de suivi. Le `ClaudeRun` lié reçoit `prUrl`, `branch` et `prNumber` s'il ne les avait pas (sans écrasement).
+
+**Correction de la CI par le dashboard (`PR_FIX`).** Quand la CI d'une PR ouverte (hors brouillon, branche `claude/…`) est en échec sans contrôle en cours, que la recommandation est active, que le relais ne corrige pas lui-même (`fix.maxAttempts` = 0 ou `fix` absent) et qu'aucune correction n'est active, le dashboard dépose **une** `PR_FIX` (`createPrFixRun`, tentative = nombre déjà créées + 1) dans la limite de `SUPERVISOR_PR_FIX_MAX_ATTEMPTS` (2, aligné sur `MC_PR_FIX_MAX_ATTEMPTS`). Quand le relais corrige lui-même (cas normal), le dashboard se contente de refléter `fix.state` : pas de double correction sur le même échec.
+
+**Extension du contrat `pr-status` : `integrations` (additive, version 1).** Champ optionnel `integrations: [{ repo, branch, verdict, previewUrl?, notes?, pullRequests? }]` (50 entrées au plus) que le relais renseigne après l'outil d'intégration (`scripts/integration/integrate.mjs`, `docs/superviseur/integration.md`) :
+
+| Champ | Valeurs |
+|---|---|
+| `verdict` | `READY_TO_MERGE`, `NEEDS_FIX`, `FAILED` |
+| `branch` | branche d'intégration (`claude/…`), enregistrée dans `integrationBranch` |
+| `previewUrl` | adresse `http` ou `https` du site de test (une autre forme est refusée) |
+| `notes` | 20 textes de 300 caractères au plus (données, masquées) |
+| `pullRequests` | numéros des PR du dépôt `repo` réunies dans cette branche ; **entrée sans `pullRequests` ignorée** |
+
+Effets sur les recommandations liées (PR du dépôt dont le numéro figure dans `pullRequests`, au niveau `PR_OPEN` / `INTEGRATED` / `READY_TO_MERGE`) : `READY_TO_MERGE` → `integrationState` `PREVIEW_READY`, `previewUrl`, `integrationBranch`, et statut `READY_TO_MERGE` (`PR_OPEN` → `INTEGRATED` → `READY_TO_MERGE`, deux transitions officielles) si la PR est ouverte et la CI pas en échec ; `NEEDS_FIX` → `CONFLICT` si une note mentionne un conflit, sinon `PREVIEW_FAILED`, et la recommandation redescend à `PR_OPEN` ; `FAILED` → `BUILD_FAILED`, même retour à `PR_OPEN`. `lastError` reçoit « Test d'intégration : … » (résumé des notes). Une entrée invalide est ignorée et signalée dans `errors` ; la réponse reste 200. L'envoi côté relais est du ressort du lot 7c (`docs/superviseur/relais.md`).
+
+**Rejet d'une recommandation avec PR ouverte.** `dismissRecommendation(id, { reason, now })` (`store.ts`) enregistre d'abord le rejet (la décision de l'utilisateur prime), puis **ferme la PR GitHub** (sans la fusionner, sans supprimer la branche) avec un commentaire « Fermée depuis Mission Control… » via `github.ts` (jeton `GITHUB_TOKEN`, à défaut `GH_TOKEN`, **à ajouter à l'environnement du dashboard** : fine-grained, dépôts des sites, « Pull requests » en lecture et écriture). Seules les PR `https://github.com/…/pull/N` ouvertes d'une recommandation `IN_PROGRESS`, `PR_OPEN`, `INTEGRATED` ou `READY_TO_MERGE` sont fermées. Sans jeton ou en cas d'erreur, le rejet aboutit quand même : `lastError` demande de fermer la PR à la main. `dismissRecommendationDetailed` renvoie en plus `{ prClosed, prCloseError }`.
 
 #### Intégration et prévisualisation, hors production
 
@@ -1179,7 +1214,7 @@ Le passage horaire et le suivi des PR ne coûtent **rien** (lectures de la base 
 
 #### Organisation du code
 
-`src/lib/seo/superviseur/` : `types.ts` (types, constantes, libellés français), `statuts.ts` (machine d'états), `empreinte.ts` (empreinte stable), `store.ts` (upsert par empreinte, liste multi-sites, décisions, liens run et PR), `journal.ts` (`SeoActionRun`, `SeoSupervisorPass`), `masque.ts` (masquage des secrets avant stockage et borne), `config.ts` (activation du tick), `passage.ts` (`runSupervisorPass`), `suivi-pr.ts` (`followPullRequests`), `index.ts`. Tests : `*.test.ts` (purs) et `*.integration.test.ts` (vraie base SQLite temporaire, `migrate deploy`), plus `src/lib/seo/superviseur-migration.integration.test.ts`.
+`src/lib/seo/superviseur/` : `types.ts` (types, constantes, libellés français), `statuts.ts` (machine d'états), `empreinte.ts` (empreinte stable), `store.ts` (upsert par empreinte, liste multi-sites, décisions, liens run et PR), `journal.ts` (`SeoActionRun`, `SeoSupervisorPass`), `masque.ts` (masquage des secrets avant stockage et borne), `config.ts` (activation du tick), `passage.ts` (`runSupervisorPass`), `suivi-pr.ts` (`followPullRequests`), `pr-status.ts` (schéma et application de l'instantané du relais), `github.ts` (client GitHub minimal : lire / fermer une PR, vérifier la branche d'une PR), `executeurs/` (appliquer, retour de run, reprise), `index.ts`. Identifiant de site commun aux mots-clés, au pilote, aux runs et aux dépôts : `keywordSiteKey` (`site-keywords.ts`, `umamiWebsiteId ?? Site.id`) ; un site sans Umami peut donc avoir un dépôt relié (`ProjectRepo.siteId` = `Site.id`). Tests : `*.test.ts` (purs) et `*.integration.test.ts` (vraie base SQLite temporaire, `migrate deploy`), plus `src/lib/seo/superviseur-migration.integration.test.ts` et `superviseur-pr-status-migration.integration.test.ts` (migration additive du suivi des PR, absence de dérive).
 
 ### Bon à savoir
 

@@ -300,6 +300,8 @@ enum RunStatus {
 enum RunKind {
   ISSUE // travail sur un dépôt : issue → branche → pull request
   SEO_AUDIT // analyse SEO d'un site (Search Console + pages + concurrents) → rapport de recommandations, rien n'est modifié
+  SUPERVISEUR // mission du superviseur SEO sur un dépôt : orchestrateur Claude + sous-agents → une branche claude/superviseur-… et une PR
+  PR_FIX // correction de la CI d'une PR existante (branche claude/… de la PR), sans nouvelle PR
 }
 
 // Le dashboard dépose la demande ; le relais du VPS (OpenClaw) la prend, lance Claude Code, puis renvoie chaque événement.
@@ -326,6 +328,11 @@ model ClaudeRun {
   stopRequested   Boolean             @default(false) // le relais l'apprend à chaque envoi d'événements et tue Claude
   branch          String?
   prUrl           String?
+  // ── PR_FIX (correction de la CI d'une pull request existante) ──
+  prNumber        Int? // numéro de la PR à corriger
+  fixAttempt      Int? // tentative en cours (1 = première correction)
+  fixMaxAttempts  Int? // plafond de tentatives rappelé au relais (consigne seulement)
+  fixFailures     String? // JSON [{ name, url, logTail? }] : contrôles en échec relevés par le suivi des PR
   summary         String? // dernier message de Claude (résultat final)
   error           String?
   costUsd         Float?
@@ -342,6 +349,7 @@ model ClaudeRun {
   @@index([projectId, createdAt])
   @@index([siteId, createdAt])
   @@index([status, createdAt])
+  @@index([repo, prNumber])
 }
 
 // Un événement du flux de Claude Code (stream-json), normalisé. `seq` croît de 1 en 1 dans un run : le navigateur
@@ -1707,6 +1715,9 @@ model SeoRecommendation {
   prNumber          Int?
   prState           String? // OPEN | MERGED | CLOSED
   ciState           String? // PENDING | SUCCESS | FAILURE | NONE
+  reviewState       String? // NONE | REVIEW_REQUIRED | APPROVED | CHANGES_REQUESTED (revue de la PR)
+  hasConflicts      Boolean? // la PR est en conflit avec sa branche cible
+  fixState          String? // correction automatique de la CI : NONE | QUEUED | RUNNING | SUCCEEDED | FAILED | EXHAUSTED
   integrationState  String? // PENDING | MERGED | CONFLICT | BUILD_FAILED | PREVIEW_READY | PREVIEW_FAILED
   previewUrl        String? // site lancé pour le test, hors production
   integrationBranch String? // branche d'intégration où la PR a été réunie pour le test

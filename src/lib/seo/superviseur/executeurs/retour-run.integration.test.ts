@@ -226,6 +226,23 @@ describe("closeStaleExecutions", () => {
     expect((await rec(s.recId)).status).toBe("FAILED");
   });
 
+  it("enregistre le coût du run lié quand l'exécution CODE est refermée comme abandonnée", async () => {
+    const s = await setup({ runStatus: "FAILED", costUsd: 1.25, startedAt: ago(13 * HOUR) });
+    // Le retour du run échoue (base momentanément en erreur) : l'exécution reste RUNNING et tombe dans le cas « abandonnée ».
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const spy = vi.spyOn(db.prisma.seoRecommendation, "findMany").mockRejectedValueOnce(new Error("base occupée"));
+    try {
+      expect(await reprise.closeStaleExecutions({ now })).toEqual({ closed: 1 });
+    } finally {
+      spy.mockRestore();
+      quiet.mockRestore();
+    }
+    const a = await action(s.actionRunId);
+    expect(a.status).toBe("FAILED");
+    expect(a.log).toContain("abandonnée");
+    expect(a.costUsd).toBe(1.25);
+  });
+
   it("rejoue le retour d'un run terminé dont le retour avait été manqué", async () => {
     const s = await setup({ runStatus: "SUCCESS", prUrl: "https://github.com/acme/site/pull/5", startedAt: ago(13 * HOUR) });
     await reprise.closeStaleExecutions({ now });

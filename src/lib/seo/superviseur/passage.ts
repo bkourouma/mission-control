@@ -4,7 +4,8 @@ import type { EnqueueResult } from "@/lib/seo/audit/job-types";
 import { COLLECTEURS, type CollectResult, type CollectSite, type Collector } from "./collecteurs";
 import { fingerprintOf } from "./empreinte";
 import { finishPass, listPasses, startPass } from "./journal";
-import { upsertRecommendation } from "./store";
+import { TransitionRefusee } from "./statuts";
+import { resolveRecommendation, StatutModifieEntreTemps, upsertRecommendation } from "./store";
 import type { PassTrigger, RecommendationCandidate, RecommendationSource, RunSupervisorPassOptions, SupervisorPassResult } from "./types";
 import { SUPERVISOR_MAX_NEW_PER_SITE_PASS } from "./types";
 
@@ -17,10 +18,12 @@ import { SUPERVISOR_MAX_NEW_PER_SITE_PASS } from "./types";
  * Détection de changement : un passage automatique ne relit une source que si ses données ont changé depuis le début du dernier passage
  * terminé SANS erreur ni plafond atteint ; un passage à la demande (`MANUAL`) relit tout.
  *
- * Résolution automatique : le contrat (docs/ARCHITECTURE.md, « Cycle de vie des statuts ») ne prévoit aucun statut « résolue d'elle-même »
- * depuis `PROPOSED` (seuls `APPROVED` et `DISMISSED` sont permis, et `DISMISSED` empêcherait de proposer à nouveau un problème qui
- * reviendrait). Le passage ne change donc AUCUN statut : il liste dans le résultat (`vanished`) les recommandations `PROPOSED` dont la
- * situation a disparu de leur source, pour que le superviseur de l'orchestration tranche.
+ * Résolution automatique : une recommandation `PROPOSED` dont la situation a disparu de sa source passe en `RESOLVED` (transition officielle
+ * `resolveRecommendation`, sans `decidedAt`). Seules les sources RÉELLEMENT relues (`unchanged` faux) comptent : une source inchangée,
+ * en échec (exception du collecteur), ou non relue (passage limité par `since`) ne résout rien. Une recommandation approuvée, en cours,
+ * rejetée ou déjà terminée n'est jamais touchée. Si le problème revient, `upsertRecommendation` rouvre la recommandation `RESOLVED` en
+ * `PROPOSED`. Le résultat liste les situations disparues (`vanished`) et compte celles réellement résolues (`resolved`) ; une course
+ * (`StatutModifieEntreTemps`, `TransitionRefusee`) est ignorée : la recommandation a été décidée entre-temps.
  */
 
 /**
@@ -64,8 +67,10 @@ export interface PassResult extends SupervisorPassResult {
   sourcesUnchanged: number;
   /** Nouvelles recommandations écartées par le plafond par site (reprises au passage suivant). */
   capped: number;
-  /** Recommandations `PROPOSED` dont la situation a disparu de leur source (aucun statut modifié, voir l'en-tête du fichier). */
+  /** Recommandations `PROPOSED` dont la situation a disparu de leur source (relevées avant la résolution, voir l'en-tête du fichier). */
   vanished: VanishedRecommendation[];
+  /** Parmi elles, celles effectivement passées en `RESOLVED` (les autres ont été décidées entre-temps). */
+  resolved: number;
 }
 
 export class PassageDejaEnCours extends Error {
@@ -119,6 +124,7 @@ interface SiteOutcome {
   sourcesRead: number;
   sourcesUnchanged: number;
   vanished: VanishedRecommendation[];
+  resolved: number;
   errors: string[];
 }
 
@@ -144,7 +150,7 @@ async function findVanished(siteId: string, source: RecommendationSource, curren
 }
 
 async function processSite(site: CollectSite, collectors: readonly Collector[], since: Date | null, now: Date): Promise<SiteOutcome> {
-  const out: SiteOutcome = { created: 0, updated: 0, capped: 0, sourcesRead: 0, sourcesUnchanged: 0, vanished: [], errors: [] };
+  const out: SiteOutcome = { created: 0, updated: 0, capped: 0, sourcesRead: 0, sourcesUnchanged: 0, vanished: [], resolved: 0, errors: [] };
 
   // 1. Lecture : chaque collecteur est isolé (l'échec d'une source n'empêche ni les autres sources ni les autres sites).
   const results: CollectResult[] = [];
@@ -198,6 +204,17 @@ async function processSite(site: CollectSite, collectors: readonly Collector[], 
     if (created) out.created += 1;
     else out.updated += 1;
   }
+
+  // 5. Résolution : uniquement les situations disparues d'une source relue avec succès (`vanished` n'en contient pas d'autres).
+  for (const v of out.vanished) {
+    try {
+      await resolveRecommendation(v.id, now);
+      out.resolved += 1;
+    } catch (err) {
+      if (err instanceof StatutModifieEntreTemps || err instanceof TransitionRefusee) continue;
+      out.errors.push(`${site.domain} : « ${v.title} » non résolue (${(err as Error).message})`);
+    }
+  }
   return out;
 }
 
@@ -225,6 +242,7 @@ const emptyResult = (passId: string | null, trigger: PassTrigger): PassResult =>
   sourcesUnchanged: 0,
   capped: 0,
   vanished: [],
+  resolved: 0,
 });
 
 async function executePass(passId: string, trigger: PassTrigger, opts: RunPassOptions, now: Date): Promise<PassResult> {
@@ -244,6 +262,7 @@ async function executePass(passId: string, trigger: PassTrigger, opts: RunPassOp
         result.sourcesRead += outcome.sourcesRead;
         result.sourcesUnchanged += outcome.sourcesUnchanged;
         result.vanished.push(...outcome.vanished);
+        result.resolved += outcome.resolved;
         result.errors.push(...outcome.errors);
       } catch (err) {
         result.errors.push(`${site.domain} : ${(err as Error).message}`);

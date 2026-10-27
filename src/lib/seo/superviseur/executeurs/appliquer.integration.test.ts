@@ -204,6 +204,98 @@ describe("applyRecommendation : échecs", () => {
     expect(runs[0]).toMatchObject({ status: "CANCELLED", id: err.actionRunId });
   });
 
+  describe("relâchement du verrou par la transition officielle", () => {
+    const plafondSecond = () => {
+      let calls = 0;
+      return fake("CODE", {
+        check: async () => {
+          calls += 1;
+          if (calls === 2) throw new PlafondAtteint("Plafond atteint entre-temps.");
+        },
+      });
+    };
+
+    it("relâchement normal : retour APPROVED, la date de décision d'origine est conservée", async () => {
+      const reco = await mkReco("CODE", { status: "APPROVED" });
+      const decided = new Date("2026-09-01T08:00:00.000Z");
+      await db.prisma.seoRecommendation.update({ where: { id: reco.id }, data: { decidedAt: decided } });
+      await refusal(ap.applyRecommendation(reco.id, { executors: { CODE: plafondSecond().executor } }));
+      const after = await db.prisma.seoRecommendation.findUniqueOrThrow({ where: { id: reco.id } });
+      expect(after.status).toBe("APPROVED");
+      expect(after.decidedAt?.toISOString()).toBe(decided.toISOString());
+    });
+
+    it("échec de base puis nouvelle tentative réussie : APPROVED", async () => {
+      const reco = await mkReco("CODE", { status: "APPROVED" });
+      const f = plafondSecond();
+      const real = db.prisma.seoRecommendation.updateMany.bind(db.prisma.seoRecommendation);
+      let n = 0;
+      const spy = vi.spyOn(db.prisma.seoRecommendation, "updateMany").mockImplementation(((args: never) => {
+        n += 1;
+        // 1re écriture : le verrou (réel) ; 2e : le relâchement, en erreur ; 3e : la nouvelle tentative (réelle).
+        if (n === 2) return Promise.reject(new Error("disque occupé")) as never;
+        return real(args) as never;
+      }) as never);
+      try {
+        await refusal(ap.applyRecommendation(reco.id, { executors: { CODE: f.executor } }));
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await statusOf(reco.id)).toBe("APPROVED");
+    });
+
+    it("deux échecs de base : FAILED tenté (jamais IN_PROGRESS)", async () => {
+      const reco = await mkReco("CODE", { status: "APPROVED" });
+      const f = plafondSecond();
+      const real = db.prisma.seoRecommendation.updateMany.bind(db.prisma.seoRecommendation);
+      let n = 0;
+      const spy = vi.spyOn(db.prisma.seoRecommendation, "updateMany").mockImplementation(((args: never) => {
+        n += 1;
+        if (n === 2 || n === 3) return Promise.reject(new Error("disque occupé")) as never;
+        return real(args) as never;
+      }) as never);
+      try {
+        await refusal(ap.applyRecommendation(reco.id, { executors: { CODE: f.executor } }));
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await statusOf(reco.id)).toBe("FAILED");
+    });
+
+    it("échec total : erreur journalisée, aucune exception, laissé à la reprise", async () => {
+      const reco = await mkReco("CODE", { status: "APPROVED" });
+      const f = plafondSecond();
+      const real = db.prisma.seoRecommendation.updateMany.bind(db.prisma.seoRecommendation);
+      let n = 0;
+      const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const spy = vi.spyOn(db.prisma.seoRecommendation, "updateMany").mockImplementation(((args: never) => {
+        n += 1;
+        if (n >= 2) return Promise.reject(new Error("base hors service")) as never;
+        return real(args) as never;
+      }) as never);
+      try {
+        await refusal(ap.applyRecommendation(reco.id, { executors: { CODE: f.executor } }));
+        expect(err).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+        err.mockRestore();
+      }
+      expect(await statusOf(reco.id)).toBe("IN_PROGRESS");
+    });
+  });
+
+  it("Réessayer (FAILED vers APPROVED) vide le suivi de l'ancienne tentative", async () => {
+    const reco = await mkReco("WORDPRESS_DRAFT", { status: "FAILED" });
+    await db.prisma.seoRecommendation.update({
+      where: { id: reco.id },
+      data: { lastError: "boum", prUrl: "https://github.com/a/b/pull/3", prNumber: 3, prState: "OPEN", ciState: "FAILURE", hasConflicts: true, integrationBranch: "x" },
+    });
+    const f = fake("WORDPRESS_DRAFT");
+    await ap.applyRecommendation(reco.id, { executors: { WORDPRESS_DRAFT: f.executor } });
+    const after = await db.prisma.seoRecommendation.findUniqueOrThrow({ where: { id: reco.id } });
+    expect(after).toMatchObject({ status: "DONE", lastError: null, prUrl: null, prNumber: null, prState: null, ciState: null, hasConflicts: null, integrationBranch: null });
+  });
+
   it("run précédent encore en file ou en cours : 409, rien n'est lancé ni écrit dans le journal", async () => {
     const reco = await mkReco("CODE");
     const f = fake("CODE", {

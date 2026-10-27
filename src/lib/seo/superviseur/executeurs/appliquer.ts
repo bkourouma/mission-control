@@ -62,12 +62,27 @@ async function journaliserRefus(rec: Recommendation, status: "FAILED" | "CANCELL
 }
 
 /**
- * Relâche le verrou pris par erreur : IN_PROGRESS -> APPROVED. Exception assumée à la machine d'états (`transition()` n'autorise pas ce
- * chemin) : elle ne sert qu'à annuler, dans la même requête, un verrou que cette exécution vient de prendre et n'a pas utilisé.
- * Écriture conditionnelle : sans effet si le statut a changé entre-temps.
+ * Relâche le verrou pris par cette exécution et non utilisé : IN_PROGRESS -> APPROVED par la transition officielle (decidedAt conservé).
+ * Course (statut changé entre-temps, transition refusée, recommandation disparue) : on n'y touche plus. Erreur de base : UNE nouvelle
+ * tentative, puis à défaut FAILED (jamais de recommandation laissée « en cours » sans exécution) ; si tout échoue, la reprise
+ * (`closeStaleExecutions`) la rattrapera.
  */
-async function releaseLock(id: string): Promise<void> {
-  await prisma.seoRecommendation.updateMany({ where: { id, status: "IN_PROGRESS" }, data: { status: "APPROVED" } });
+async function releaseLock(id: string, now: Date): Promise<void> {
+  const isRace = (err: unknown) => err instanceof StatutModifieEntreTemps || err instanceof TransitionRefusee || err instanceof RecommendationIntrouvable;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await moveRecommendation(id, "APPROVED", {}, now);
+      return;
+    } catch (err) {
+      if (isRace(err)) return;
+    }
+  }
+  try {
+    await markFailed(id, "Le verrou d'exécution n'a pas pu être relâché : relancez l'application.", now);
+  } catch (err) {
+    if (isRace(err)) return;
+    console.error("[superviseur] verrou non relâché, laissé à la reprise :", safeMessage(err));
+  }
 }
 
 /** Passe en FAILED seulement si le statut est encore celui attendu (sinon une autre action l'a fait évoluer : on n'y touche pas). */
@@ -121,7 +136,7 @@ export async function applyRecommendation(id: string, opts: ApplyOptions = {}): 
   // 1. Approbation (PROPOSED ou, pour une nouvelle tentative, FAILED -> APPROVED). Une exécution concurrente fait échouer l'une des deux.
   if (rec.status !== "APPROVED") {
     try {
-      rec = await moveRecommendation(rec.id, "APPROVED", rec.status === "FAILED" ? { lastError: null } : {}, now());
+      rec = await moveRecommendation(rec.id, "APPROVED", {}, now());
     } catch (err) {
       throw conflictOf(err, true) ?? err;
     }
@@ -146,7 +161,7 @@ export async function applyRecommendation(id: string, opts: ApplyOptions = {}): 
   try {
     await executor.check(rec, site);
   } catch (err) {
-    if (err instanceof PlafondAtteint || err instanceof DejaEnCours) await releaseLock(rec.id);
+    if (err instanceof PlafondAtteint || err instanceof DejaEnCours) await releaseLock(rec.id, now());
     throw await refusDeControle(err, rec, "IN_PROGRESS", now());
   }
 

@@ -6,16 +6,42 @@
  *
  *   POST {DASHBOARD_URL}/api/ingest/runs/claim      → la plus ancienne demande en attente (ou {"run":null} : silence)
  *   gh issue create | gh issue view                 → l'issue (créée ici si la demande n'en a pas)
- *   git : clone dans WORK_ROOT, branche claude/issue-N créée depuis la branche par défaut
+ *   git : cache `--bare` par dépôt + un worktree par run, branche claude/issue-N créée depuis la branche par défaut
  *   claude -p --output-format stream-json           → chaque ligne du flux est envoyée telle quelle au dashboard
  *   POST {DASHBOARD_URL}/api/ingest/runs/:id        → événements + statut (toutes les 2 s, battement au moins toutes les 5 s)
  *   git push origin claude/issue-N · gh pr create   → la pull request (jamais la branche par défaut)
+ *
+ * Types de runs (`run.kind`) :
+ *   ISSUE (défaut)  une issue GitHub → branche claude/issue-N → pull request.
+ *   SUPERVISEUR     comme ISSUE, mais Claude est l'orchestrateur : il peut lancer des sous-agents (outil Task/Agent, modèle
+ *                   MC_CLAUDE_MODEL via CLAUDE_CODE_SUBAGENT_MODEL) ; branche claude/superviseur-<fin de l'id du run>.
+ *   SEO_AUDIT       analyse SEO (voir ci-dessous), sans dépôt.
+ *   PR_FIX          correction de la CI d'une pull request EXISTANTE : Claude travaille sur la branche claude/… de la PR,
+ *                   le relais pousse les nouveaux commits sur cette même branche (jamais --force, jamais de nouvelle PR).
+ *                   Ces runs viennent du dashboard OU des demandes déposées par pr-follow dans `<MC_STATE_DIR>/fix-requests/`,
+ *                   traitées après les runs du dashboard (sans rapport au dashboard, journal sur la sortie standard).
+ *
+ * Worktrees, verrous et parallélisme :
+ *   - Chaque dépôt a un cache git `--bare` : `<WORK_ROOT>/cache/<owner>__<repo>.git` (remplace l'ancien clone partagé
+ *     `<WORK_ROOT>/<owner>__<repo>/`, qui n'est plus utilisé et n'est PAS supprimé : à effacer à la main si besoin).
+ *   - Chaque run travaille dans son propre worktree `<WORK_ROOT>/wt/<owner>__<repo>/<clé>`, supprimé à la fin (succès, échec,
+ *     arrêt, délai dépassé) ; au démarrage de chaque invocation, les worktrees et dossiers `seo-*` orphelins sont supprimés.
+ *   - Verrous (fichiers dans `<MC_STATE_DIR>/locks/`) : `repo-<owner>__<repo>` (un seul run par dépôt, sur toute sa durée ;
+ *     un run qui trouve le dépôt occupé attend tant que le porteur est vivant, jusqu'au plafond absolu
+ *     MC_REPO_LOCK_WAIT_MIN, en envoyant des battements au dashboard),
+ *     `cache-…` (fetch / création / suppression de worktree), `wt-…` (worktree vivant), `seo-…` (analyse SEO en cours).
+ *   - Parallélisme : `deploy/run-job.sh` tient jusqu'à MC_CLAUDE_MAX_PARALLEL emplacements et passe MC_SLOT=<n> ; une
+ *     invocation traite ses runs l'un après l'autre. Sans MC_SLOT (lancé directement, hors run-job.sh), le relais applique
+ *     lui-même la limite : verrous `slot-1` … `slot-N` dans `<MC_STATE_DIR>/locks/` (libérés en fin d'invocation ou à la
+ *     mort du processus) ; tous pris => message daté et sortie 0 sans appeler le dashboard.
+ *   - Poussée : TOUJOURS `git push origin HEAD:refs/heads/<claude/…>` (pushArgs), jamais --force, jamais la branche par défaut.
+ *   - Chaque PR ouverte est notée dans `<MC_STATE_DIR>/prs/` pour le suivi (pr-follow).
  *
  * Analyse SEO (run de type SEO_AUDIT) : pas de dépôt. Le relais écrit les fichiers préparés par le dashboard (dossier.json,
  * pages/NN.md) dans un dossier vide, lance Claude en lecture seule + recherche web (pour regarder les concurrents),
  * et renvoie son dernier message — le rapport en JSON — dans `report`. Claude ne modifie rien. Ensuite, si le site est
  * relié à un dépôt (GET /api/ingest/runs/:id/publication), le relais verse le rapport en Markdown dans
- * `docs/seo/rapports/` du dépôt, sur une branche claude/seo-rapport-…, et ouvre une pull request (prUrl rapporté).
+ * `docs/seo/rapports/` du dépôt (cache + worktree), sur une branche claude/seo-rapport-…, et ouvre une pull request (prUrl rapporté).
  *
  * Variables d'environnement :
  *   DASHBOARD_URL              adresse du dashboard (défaut http://127.0.0.1:3200 ; dans le conteneur : http://mission-control:3000)
@@ -23,22 +49,42 @@
  *   APP_URL                    adresse publique du dashboard (lien « suivi du run » dans la PR) — facultatif
  *   GIT_CMD / GH_CMD / CLAUDE_CMD   commandes (défaut git, gh, claude ; découpées comme OPENCLAW_CMD)
  *   WORK_ROOT                  dossier de travail (défaut ~/mc-claude/work) — hors de ~/.openclaw, interdit à Claude
- *   MC_CLAUDE_MAX_MINUTES      durée maximale d'un run (défaut 45)
+ *   MC_STATE_DIR               dossier d'état : locks/, prs/, fix-requests/ (défaut : « state » à côté de WORK_ROOT)
+ *   MC_SLOT                    numéro d'emplacement donné par run-job.sh (sinon le relais prend lui-même un verrou slot-i)
+ *   MC_CLAUDE_MAX_PARALLEL     nombre d'emplacements (1 à 8, défaut 2) — appliqué par run-job.sh, ou par le relais sans MC_SLOT
+ *   MC_REPO_LOCK_WAIT_MIN      plafond absolu de l'attente d'un dépôt occupé, en minutes (défaut 60 : plus long que le plus
+ *                              long porteur, 45 min + marge)
+ *   MC_CLAUDE_MAX_MINUTES      durée maximale d'un run ISSUE (défaut 45)
  *   MC_CLAUDE_MAX_BUDGET_USD   plafond de dépense transmis à Claude (défaut 5)
  *   MC_CLAUDE_MODEL            modèle (défaut : claude-sonnet-5-5 ; ex. opus pour une issue difficile)
  *   MC_TRUSTED_AUTHORS         auteurs d'issues acceptés, séparés par des virgules (défaut : le compte `gh` connecté)
  *   MC_SEO_MAX_MINUTES         durée maximale d'une analyse SEO (défaut 30)
+ *   MC_SUPERVISOR_MAX_MINUTES / MC_SUPERVISOR_MAX_BUDGET_USD / MC_SUPERVISOR_MAX_SUBAGENTS
+ *                              limites d'un run SUPERVISEUR (défaut 45 min, 5 $, 3 sous-agents à la fois, 1 à 3)
+ *   MC_PR_FIX_MAX_MINUTES / MC_PR_FIX_MAX_BUDGET_USD
+ *                              limites d'une correction de CI (défaut 30 min, 3 $)
+ *   MC_PR_FIX_MAX_ATTEMPTS     tentatives de correction par PR (défaut 2 ; 0 = ne traiter aucune demande locale)
  *
- * Options : --check (vérifie gh, git, claude et le dashboard sans rien prendre ni modifier).
+ * Options : --check (vérifie gh, git, claude, le dashboard et le parallélisme sans rien prendre ni modifier).
  * Code de sortie : 0 = rien à faire ou runs traités (un run en échec est rapporté au dashboard, ce n'est pas une panne du relais) ;
  * 1 = dashboard injoignable / jeton refusé / --check en échec ; 2 = mauvais usage.
- * Node >= 20, aucune dépendance, appels sans shell. Un run à la fois (le verrou est posé par deploy/run-job.sh).
+ * Node >= 20, aucune dépendance, appels sans shell. Une invocation = un run Claude à la fois, sur un emplacement.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { acquire, isPidAlive, listLocks, readLock, tryAcquire } from "./relay/locks.mjs";
+import { exec, killTree, REPO_RE, shortError, splitCommand } from "./relay/proc.mjs";
+import { buildFixPrompt, buildSupervisorPrompt } from "./relay/prompts.mjs";
+import { parseMaxParallel, pickRunnable } from "./relay/slots.mjs";
+import { listFixRequests, loadPr, recordOpenedPr, removeFixRequest, savePr, stateDir } from "./relay/state.mjs";
+import { ALLOWED_TOOLS, claudeArgsFor, DISALLOWED_TOOLS, limitsFor, RUN_KINDS, SEO_ALLOWED_TOOLS, SEO_DISALLOWED_TOOLS, toolsFor } from "./relay/tools.mjs";
+import { addWorktree, branchName, cachePath, cleanupOrphans, ensureCache, isClaudeBranch, pushArgs, removeWorktree, repoDirName, worktreeKey, worktreePath } from "./relay/worktrees.mjs";
+
+// Ré-exports : l'interface historique du relais reste disponible (tests, autres scripts).
+export { ALLOWED_TOOLS, DISALLOWED_TOOLS, RUN_KINDS, SEO_ALLOWED_TOOLS, SEO_DISALLOWED_TOOLS, repoDirName, shortError, splitCommand, toolsFor };
 
 const DEFAULT_URL = "http://127.0.0.1:3200";
 /** Sonnet 5.5 par défaut (identifiant exact, pas l'alias « sonnet » qui change de version) : le modèle par défaut du compte (Opus) coûte nettement plus cher pour un travail courant. */
@@ -50,35 +96,11 @@ const BATCH = 200; // limite du dashboard par envoi
 const QUEUE_MAX = 3_000;
 const KILL_GRACE_MS = 8_000;
 const MAX_RUNS_PER_INVOCATION = 10;
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const CACHE_LOCK_WAIT_MS = 2 * 60_000; // attente maximale du verrou court du cache git d'un dépôt
+const LOCK_MARGIN_MS = 10 * 60_000; // un verrou de run est périmé au bout de « limite du type + 10 min »
 const TRAILER = "Co-Authored-By: Claude <noreply@anthropic.com>";
 
 // ───────────────────────── logique pure ─────────────────────────
-
-/** « docker exec foo gh » → ["docker","exec","foo","gh"] (espaces ; guillemets simples/doubles acceptés). */
-export function splitCommand(cmd) {
-  const out = [];
-  let cur = "";
-  let quote = null;
-  let started = false;
-  for (const ch of String(cmd ?? "")) {
-    if (quote) {
-      if (ch === quote) quote = null;
-      else cur += ch;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-      started = true;
-    } else if (/\s/.test(ch)) {
-      if (started || cur) out.push(cur);
-      cur = "";
-      started = false;
-    } else {
-      cur += ch;
-    }
-  }
-  if (started || cur) out.push(cur);
-  return out;
-}
 
 export function parseArgs(argv) {
   const opts = { check: false };
@@ -89,13 +111,9 @@ export function parseArgs(argv) {
   return opts;
 }
 
-/** Dossier d'un dépôt dans WORK_ROOT : « bkourouma/abracodabra » → « bkourouma__abracodabra ». */
-export const repoDirName = (repo) => repo.replace("/", "__");
-
-/** Branche du run : claude/issue-N ; si elle existe déjà sur GitHub (run précédent), on ajoute la fin de l'identifiant du run. */
+/** Branche du run ISSUE : claude/issue-N ; si elle existe déjà sur GitHub (run précédent), on ajoute la fin de l'identifiant du run. */
 export function branchFor(issueNumber, runId, existsRemotely) {
-  const base = `claude/issue-${issueNumber}`;
-  return existsRemotely ? `${base}-${String(runId).slice(-4)}` : base;
+  return branchName("issue", issueNumber, { takenRemotely: !!existsRemotely, runId: String(runId) });
 }
 
 export const parseIssueNumber = (text) => {
@@ -143,83 +161,10 @@ export function buildPrompt({ repo, branch, base, number, title, body, extra }) 
   ].join("\n");
 }
 
-/** Outils autorisés : lecture/écriture de fichiers, git local, outils de build courants. Rien d'autre (pas de réseau, pas de gh, pas de push). */
-export const ALLOWED_TOOLS = [
-  "Read",
-  "Glob",
-  "Grep",
-  "Edit",
-  "Write",
-  "MultiEdit",
-  "NotebookEdit",
-  "TodoWrite",
-  "Bash(git status:*)",
-  "Bash(git diff:*)",
-  "Bash(git log:*)",
-  "Bash(git show:*)",
-  "Bash(git add:*)",
-  "Bash(git commit:*)",
-  "Bash(npm:*)",
-  "Bash(npx:*)",
-  "Bash(node:*)",
-  "Bash(pnpm:*)",
-  "Bash(yarn:*)",
-  "Bash(ls:*)",
-  "Bash(mkdir:*)",
-];
-/** Interdits explicites : réseau, et le dossier d'OpenClaw (jetons WhatsApp, identifiants GitHub et Claude) — hors du dossier de travail exprès. */
-export const DISALLOWED_TOOLS = [
-  "WebFetch",
-  "WebSearch",
-  "Read(//home/node/.openclaw/**)",
-  "Edit(//home/node/.openclaw/**)",
-  "Write(//home/node/.openclaw/**)",
-  "Bash(git push:*)",
-  "Bash(gh:*)",
-  "Bash(curl:*)",
-  "Bash(wget:*)",
-];
-
-export function claudeArgs({ model, budget }) {
-  return [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--permission-mode",
-    "acceptEdits",
-    "--allowedTools",
-    ...ALLOWED_TOOLS,
-    "--disallowedTools",
-    ...DISALLOWED_TOOLS,
-    ...(budget ? ["--max-budget-usd", String(budget)] : []),
-    ...(model ? ["--model", model] : []),
-  ];
-}
-
-/**
- * Analyse SEO : lecture des fichiers du dossier de travail et recherche web (concurrents), RIEN d'autre —
- * ni commande, ni écriture de fichier. Le rapport est le dernier message de Claude.
- */
-export const SEO_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "TodoWrite", "WebSearch", "WebFetch"];
-export const SEO_DISALLOWED_TOOLS = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read(//home/node/.openclaw/**)", "Glob(//home/node/.openclaw/**)", "Grep(//home/node/.openclaw/**)"];
-
-export function seoClaudeArgs({ model, budget }) {
-  return [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--permission-mode",
-    "default",
-    "--allowedTools",
-    ...SEO_ALLOWED_TOOLS,
-    "--disallowedTools",
-    ...SEO_DISALLOWED_TOOLS,
-    ...(budget ? ["--max-budget-usd", String(budget)] : []),
-    ...(model ? ["--model", model] : []),
-  ];
-}
+/** Arguments de `claude` pour un run ISSUE (voir tools.mjs : claudeArgsFor). */
+export const claudeArgs = ({ model, budget }) => claudeArgsFor("ISSUE", { model, budget });
+/** Arguments de `claude` pour une analyse SEO : lecture seule + recherche web, rien d'autre. */
+export const seoClaudeArgs = ({ model, budget }) => claudeArgsFor("SEO_AUDIT", { model, budget });
 
 /** Dossier de travail d'une analyse SEO (le dashboard rend les chemins relatifs à « seo-<id> »). */
 export const seoDirName = (runId) => `seo-${String(runId).replace(/[^A-Za-z0-9_-]/g, "")}`;
@@ -265,9 +210,12 @@ export function freeFileName(name, exists) {
  * des cookies de session, GH_CONFIG_DIR… et surtout INGEST_TOKEN : rien de tout cela ne doit être visible depuis ses commandes.
  */
 const CLAUDE_ENV_KEYS = ["PATH", "HOME", "LANG", "LC_ALL", "TERM", "TZ", "CLAUDE_CONFIG_DIR", "NODE_OPTIONS", "npm_config_cache", "NPM_CONFIG_CACHE", "CI"];
-export function claudeEnv(env) {
+/** Variables supplémentaires qu'un type de run peut ajouter à l'environnement de Claude (liste blanche, jamais de secret). */
+const CLAUDE_EXTRA_ENV_KEYS = ["CLAUDE_CODE_SUBAGENT_MODEL"];
+export function claudeEnv(env, extra = {}) {
   const out = {};
   for (const k of CLAUDE_ENV_KEYS) if (env[k] !== undefined) out[k] = env[k];
+  for (const k of CLAUDE_EXTRA_ENV_KEYS) if (typeof extra?.[k] === "string" && extra[k]) out[k] = extra[k];
   out.CI = "1"; // les outils (npm, jest…) se comportent de façon non interactive
   return out;
 }
@@ -294,13 +242,6 @@ export function prBody({ number, summary, runUrl }) {
     "---",
     `🤖 Généré par Claude Code via Mission Control${runUrl ? ` · [suivi du run](${runUrl})` : ""}. À relire avant de fusionner.`,
   ].join("\n");
-}
-
-/** Message d'erreur court et sans secret. */
-export function shortError(raw, ...secrets) {
-  let s = String(raw ?? "").trim().split("\n").filter(Boolean).slice(-1)[0] ?? "échec";
-  for (const secret of secrets) if (secret) s = s.split(secret).join("***");
-  return s.slice(0, 300);
 }
 
 /** Découpe un flux de texte en lignes complètes (un événement du flux tient sur une ligne). */
@@ -422,43 +363,6 @@ export function createReporter({ send, batch = BATCH, queueMax = QUEUE_MAX, slee
 
 // ───────────────────────── entrées / sorties ─────────────────────────
 
-/** Lance une commande (sans shell). Ne rejette jamais : { code, stdout, stderr } (code -1 : introuvable, -2 : délai dépassé). */
-function exec(parts, args, { cwd, input, env = process.env, timeoutMs = 180_000 } = {}) {
-  const [exe, ...pre] = parts;
-  return new Promise((resolveP) => {
-    let out = "";
-    let err = "";
-    let timedOut = false;
-    const child = spawn(exe, [...pre, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    child.stdout.setEncoding("utf8").on("data", (d) => out.length < 5e6 && (out += d));
-    child.stderr.setEncoding("utf8").on("data", (d) => err.length < 5e6 && (err += d));
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, timeoutMs);
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      resolveP({ code: -1, stdout: out, stderr: e.code === "ENOENT" ? `commande introuvable : ${exe}` : String(e.message) });
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolveP({ code: timedOut ? -2 : (code ?? -1), stdout: out, stderr: timedOut ? `délai dépassé (${timeoutMs / 1000} s)` : err });
-    });
-    child.stdin.on("error", () => {});
-    child.stdin.end(input ?? "");
-  });
-}
-
-/** Arrête Claude ET ses sous-processus (npm test…) : tout le groupe de processus. */
-function killTree(child, signal = "SIGTERM") {
-  try {
-    if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal);
-    else child.kill(signal);
-  } catch {
-    /* déjà terminé */
-  }
-}
-
 function makeApi(base, token) {
   return async function call(path, method, body) {
     let res;
@@ -478,8 +382,13 @@ function makeApi(base, token) {
   };
 }
 
-function readConfig(env) {
+export function readConfig(env) {
   const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+  const workRoot = env.WORK_ROOT || join(homedir(), "mc-claude", "work");
+  const state = stateDir(env, workRoot);
+  const limits = Object.fromEntries(RUN_KINDS.map((k) => [k, limitsFor(k, env)]));
+  const slotRaw = String(env.MC_SLOT ?? "").trim();
+  const attemptsRaw = String(env.MC_PR_FIX_MAX_ATTEMPTS ?? "").trim();
   return {
     token: (env.INGEST_TOKEN ?? "").trim(),
     base: (env.DASHBOARD_URL || DEFAULT_URL).replace(/\/+$/, ""),
@@ -487,10 +396,17 @@ function readConfig(env) {
     git: splitCommand(env.GIT_CMD || "git"),
     gh: splitCommand(env.GH_CMD || "gh"),
     claude: splitCommand(env.CLAUDE_CMD || "claude"),
-    workRoot: env.WORK_ROOT || join(homedir(), "mc-claude", "work"),
-    maxMs: num(env.MC_CLAUDE_MAX_MINUTES, 45) * 60_000,
-    seoMaxMs: num(env.MC_SEO_MAX_MINUTES, 30) * 60_000,
-    budget: num(env.MC_CLAUDE_MAX_BUDGET_USD, 5),
+    workRoot,
+    stateDir: state,
+    locksDir: join(state, "locks"),
+    slot: /^\d+$/.test(slotRaw) && Number(slotRaw) > 0 ? Number(slotRaw) : null,
+    maxParallel: parseMaxParallel(env.MC_CLAUDE_MAX_PARALLEL),
+    repoLockWaitMs: num(env.MC_REPO_LOCK_WAIT_MIN, 60) * 60_000,
+    limits, // par type de run : { maxMs, budget } (+ maxSubagents pour SUPERVISEUR)
+    maxMs: limits.ISSUE.maxMs, // raccourcis historiques (ISSUE / SEO_AUDIT)
+    seoMaxMs: limits.SEO_AUDIT.maxMs,
+    budget: limits.ISSUE.budget,
+    prFixMaxAttempts: /^\d+$/.test(attemptsRaw) ? Math.min(Number(attemptsRaw), 10) : 2, // 0 : aucune demande locale traitée
     model: (env.MC_CLAUDE_MODEL ?? "").trim() || DEFAULT_MODEL,
     trusted: parseTrusted(env.MC_TRUSTED_AUTHORS),
   };
@@ -500,16 +416,34 @@ function readConfig(env) {
 
 class RunFailure extends Error {}
 
+/** Fait échouer le run en cours avec un message lisible (rapporté au dashboard par le `catch` du run). */
+const fail = (message) => {
+  throw new RunFailure(message);
+};
+
+/** Journal d'un run : événement envoyé au dashboard + ligne locale préfixée par l'identifiant du run. */
+const makeSay = (reporter, runId, log) => (message, level) => {
+  reporter.log(message, level);
+  log(`[${runId}] ${message}`);
+};
+
+/** Attend une commande (git, gh) et rend sa sortie ; un code non nul fait échouer le run (jeton masqué dans le message). */
+const makeNeed = (cfg) => async (promise, what) => {
+  const r = await promise;
+  if (r.code !== 0) fail(`${what} : ${shortError(r.stderr || r.stdout, cfg.token)}`);
+  return r.stdout;
+};
+
 /**
  * Lance Claude dans `cwd`, consigne sur l'entrée standard, et renvoie chaque ligne de son flux au dashboard.
  * S'arrête sur ordre du dashboard (≤ 5 s), au-delà de `maxMs`, ou sur signal du relais — Claude ET ses sous-processus.
  * Ne lève jamais : { lastResult, exitCode, spawnError, lastStderr, stopped, timedOut }.
  */
-async function runClaude({ cfg, cwd, args, prompt, reporter, say, maxMs }) {
+async function runClaude({ cfg, cwd, args, prompt, reporter, say, maxMs, extraEnv = {} }) {
   const [exe, ...pre] = cfg.claude;
   const child = spawn(exe, [...pre, ...args], {
     cwd,
-    env: claudeEnv(process.env),
+    env: claudeEnv(process.env, extraEnv),
     detached: process.platform !== "win32",
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
@@ -593,25 +527,205 @@ function claudeResultOrFail(outcome, fail) {
   return lastResult;
 }
 
+// ───────────────────────── verrous, worktrees ─────────────────────────
+
+/** « 90 s » ou « 10 min » : durée lisible d'une attente. */
+const fmtDuration = (ms) => (ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
+
+/** Le porteur de ce verrou est-il encore là ? (processus vivant et verrou non périmé d'après le `staleMs` qu'il a déclaré.) */
+export function isHolderLive(holder, now = Date.now()) {
+  if (!holder || !isPidAlive(holder.pid)) return false;
+  return !(holder.staleMs > 0 && Number.isFinite(holder.startedAt) && now - holder.startedAt > holder.staleMs);
+}
+
+/** « Emplacement n/N » dans le journal du run, si run-job.sh a donné un emplacement. */
+function announceSlot(cfg, say) {
+  if (cfg.slot) say(`Emplacement ${cfg.slot}/${Math.max(cfg.maxParallel, cfg.slot)}`);
+}
+
+/**
+ * Tout ce qu'un run tient pendant son travail sur un dépôt : verrou de dépôt, verrou de worktree, worktree.
+ * `close()` est idempotent, ne lève jamais et doit être appelé dans un `finally`.
+ * @param {{cfg:object,repo:string,runId:string,kind:string,say:(m:string,l?:string)=>void,note:(m:string)=>void}} p
+ *   `note` : journal local seulement (après le statut final, rien ne part vers le dashboard).
+ */
+function createWorkspace({ cfg, repo, runId, kind, say, note }) {
+  const repoDir = repoDirName(repo);
+  const staleMs = cfg.limits[kind].maxMs + LOCK_MARGIN_MS;
+  const info = { kind, runId, repo };
+  const held = { repo: null, wt: null, key: null, branch: null };
+  const git = { exec, git: cfg.git, gh: cfg.gh, workRoot: cfg.workRoot, repo };
+
+  /** Exécute `fn` sous le verrou court du cache git du dépôt. */
+  async function withCacheLock(fn, waitMs = CACHE_LOCK_WAIT_MS) {
+    const lock = await acquire(cfg.locksDir, `cache-${repoDir}`, { waitMs, staleMs: 15 * 60_000, info });
+    if (!lock.acquired) throw new RunFailure(`cache git de ${repo} occupé (attente de ${fmtDuration(waitMs)} dépassée)`);
+    try {
+      return await fn();
+    } finally {
+      lock.release();
+    }
+  }
+
+  return {
+    /**
+     * Verrou de dépôt : un seul run à la fois par dépôt. Attend tant que le porteur est vivant et non périmé (la reprise d'un
+     * porteur mort ou périmé, d'après SA durée déclarée, est faite par tryAcquire), au plus MC_REPO_LOCK_WAIT_MIN (plafond
+     * absolu, 60 min par défaut) ; avec `reporter`, envoie un
+     * battement au dashboard au moins toutes les 5 s et abandonne (« stopped ») si le dashboard demande l'arrêt.
+     * @returns {Promise<"ok"|"stopped">} ; lève RunFailure si le dépôt reste occupé.
+     */
+    async lockRepo({ reporter = null } = {}) {
+      let logged = false;
+      let lastBeat = 0;
+      const r = await acquire(cfg.locksDir, `repo-${repoDir}`, {
+        waitMs: cfg.repoLockWaitMs,
+        staleMs,
+        info,
+        onWait: async (holder) => {
+          if (!logged) {
+            logged = true;
+            say(`Dépôt occupé, en attente (run en cours sur ${repo}${holder?.runId ? `, ${holder.runId}` : ""}).`);
+          }
+          if (reporter && Date.now() - lastBeat >= HEARTBEAT_MS) {
+            lastBeat = Date.now();
+            await reporter.flush();
+            if (reporter.stop) return "abort";
+          }
+          return undefined;
+        },
+      });
+      if (r.acquired) {
+        held.repo = r;
+        return "ok";
+      }
+      if (r.aborted) return "stopped";
+      throw new RunFailure(`dépôt occupé par un autre run (attente de ${fmtDuration(cfg.repoLockWaitMs)} dépassée)`);
+    },
+
+    /** Cache git du dépôt (créé la 1re fois, puis `fetch --prune`), sous le verrou du cache. Rend son chemin. */
+    async cache() {
+      mkdirSync(cfg.workRoot, { recursive: true });
+      return withCacheLock(async () => {
+        if (!existsSync(join(cachePath(cfg.workRoot, repo), "HEAD"))) say("Premier passage sur ce dépôt : clonage…");
+        return ensureCache(git);
+      });
+    },
+
+    /** Crée le worktree du run (verrou `wt-…` puis `worktree add` sous le verrou du cache). Rend son chemin. */
+    async open({ branch, startPoint }) {
+      let key;
+      try {
+        key = worktreeKey(runId);
+      } catch (e) {
+        throw new RunFailure(e.message);
+      }
+      const lock = await acquire(cfg.locksDir, `wt-${repoDir}-${key}`, { staleMs, info });
+      if (!lock.acquired) throw new RunFailure("le dossier de travail de ce run est déjà utilisé par un autre processus");
+      held.wt = lock;
+      held.key = key;
+      held.branch = branch;
+      const path = await withCacheLock(async () => {
+        // Reste d'une exécution interrompue (nous tenons le verrou : personne d'autre ne s'en sert) : on repart de zéro.
+        if (existsSync(worktreePath(cfg.workRoot, repo, key))) await removeWorktree({ ...git, key, branch });
+        return addWorktree({ ...git, key, branch, startPoint });
+      });
+      note(`Worktree créé : ${path}`);
+      return path;
+    },
+
+    /** Supprime le worktree et sa branche locale, libère les verrous. Ne lève jamais. */
+    async close() {
+      try {
+        if (held.key) {
+          let cacheLock = null;
+          try {
+            cacheLock = await acquire(cfg.locksDir, `cache-${repoDir}`, { waitMs: 30_000, staleMs: 15 * 60_000, info });
+          } catch {
+            /* on nettoie quand même */
+          }
+          try {
+            await removeWorktree({ ...git, key: held.key, branch: held.branch });
+            note("Worktree supprimé");
+          } finally {
+            cacheLock?.release?.();
+          }
+        }
+      } catch {
+        /* ne jamais lever */
+      }
+      for (const k of ["wt", "repo"]) {
+        try {
+          held[k]?.release();
+        } catch {
+          /* verrou déjà libéré */
+        }
+        held[k] = null;
+      }
+      held.key = null;
+    },
+  };
+}
+
+/** Commite ce que Claude a laissé non commité ; les fichiers sensibles sont écartés du commit (et signalés). */
+async function commitRemaining({ git, need, say, message }) {
+  if (!(await need(git(["status", "--porcelain"]), "git status")).trim()) return;
+  await need(git(["add", "-A"]), "git add");
+  const unsafeStaged = unsafePaths((await need(git(["diff", "--cached", "--name-only"]), "git diff")).split("\n").filter(Boolean));
+  if (unsafeStaged.length) {
+    await need(git(["reset", "-q", "HEAD", "--", ...unsafeStaged]), "git reset");
+    say(`Fichiers sensibles écartés du commit : ${unsafeStaged.join(", ")}`, "error");
+  }
+  if ((await need(git(["diff", "--cached", "--name-only"]), "git diff")).trim()) await need(git(["commit", "-q", "-m", message]), "git commit");
+}
+
+/** Au démarrage : worktrees orphelins (runs interrompus) et anciens dossiers `seo-*` dont le verrou n'est plus tenu. Ne lève jamais. */
+export async function startupCleanup(cfg, log) {
+  try {
+    const removed = await cleanupOrphans({
+      exec,
+      git: cfg.git,
+      workRoot: cfg.workRoot,
+      locksDir: cfg.locksDir,
+      isLive: (name) => isHolderLive(readLock(cfg.locksDir, name)),
+    });
+    for (const w of removed) log(`Worktree orphelin supprimé : ${w.repo} (${w.key})`);
+  } catch {
+    /* le nettoyage ne doit jamais faire échouer l'invocation */
+  }
+  try {
+    for (const entry of readdirSync(cfg.workRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^seo-[A-Za-z0-9_-]+$/.test(entry.name)) continue;
+      if (isHolderLive(readLock(cfg.locksDir, entry.name))) continue;
+      rmSync(join(cfg.workRoot, entry.name), { recursive: true, force: true });
+      log(`Dossier d'analyse SEO orphelin supprimé : ${entry.name}`);
+    }
+  } catch {
+    /* dossier de travail absent ou illisible */
+  }
+}
+
+// ───────────────────────── analyse SEO ─────────────────────────
+
 /**
  * Analyse SEO : fichiers du dashboard écrits dans un dossier neuf, Claude en lecture + recherche web, rapport renvoyé.
- * Ne lève jamais (comme processRun). Le dossier de travail est supprimé à la fin.
+ * Ne lève jamais (comme processRun). Le dossier de travail est supprimé à la fin ; le verrou `seo-<id>` le protège pendant l'analyse.
  */
 export async function processSeoRun(run, cfg, call, log = console.log) {
+  const limits = cfg.limits.SEO_AUDIT;
   const reporter = createReporter({ send: (body) => call(`/api/ingest/runs/${run.id}`, "POST", body) });
-  const say = (m, level) => {
-    reporter.log(m, level);
-    log(`[${run.id}] ${m}`);
-  };
-  const fail = (m) => {
-    throw new RunFailure(m);
-  };
-  const dir = join(cfg.workRoot, seoDirName(run.id));
+  const say = makeSay(reporter, run.id, log);
+  const dirName = seoDirName(run.id);
+  const dir = join(cfg.workRoot, dirName);
+  let lock = null;
   try {
+    announceSlot(cfg, say);
     const files = run.files && typeof run.files === "object" ? Object.entries(run.files) : [];
     if (!files.length || !files.some(([p]) => p === "dossier.json")) fail("dossier de l'analyse vide (dossier.json manquant)");
     const unsafe = files.filter(([p, c]) => !isSafeRelativePath(p) || typeof c !== "string");
     if (unsafe.length) fail(`chemins refusés dans le dossier : ${unsafe.map(([p]) => String(p).slice(0, 60)).join(", ")}`);
+    lock = tryAcquire(cfg.locksDir, dirName, { staleMs: limits.maxMs + LOCK_MARGIN_MS, info: { kind: "SEO_AUDIT", runId: run.id } });
+    if (!lock.acquired) fail("cette analyse est déjà en cours dans un autre processus");
     rmSync(dir, { recursive: true, force: true });
     for (const [p, content] of files) {
       const target = join(dir, ...p.split("/"));
@@ -621,7 +735,7 @@ export async function processSeoRun(run, cfg, call, log = console.log) {
     say(`Dossier préparé : ${files.length} fichier(s) pour ${run.siteDomain ?? "le site"}`);
     await reporter.flush();
 
-    const outcome = await runClaude({ cfg, cwd: dir, args: seoClaudeArgs({ model: cfg.model, budget: cfg.budget }), prompt: String(run.prompt ?? ""), reporter, say, maxMs: cfg.seoMaxMs });
+    const outcome = await runClaude({ cfg, cwd: dir, args: seoClaudeArgs({ model: cfg.model, budget: limits.budget }), prompt: String(run.prompt ?? ""), reporter, say, maxMs: limits.maxMs });
     if (outcome.stopped) {
       say("Analyse arrêtée.");
       await reporter.drain("STOPPED");
@@ -632,26 +746,28 @@ export async function processSeoRun(run, cfg, call, log = console.log) {
     if (!report) fail("le dernier message de Claude n'est pas un rapport JSON lisible");
     reporter.set({ report });
     say("Rapport reçu.");
-    if (await reporter.drain("SUCCESS")) await publishSeoReport(run, cfg, call, reporter, say);
+    if (await reporter.drain("SUCCESS")) await publishSeoReport(run, cfg, call, reporter, say, log);
   } catch (e) {
     const message = shortError(e?.message ?? e, cfg.token);
     say(`Échec : ${message}`, "error");
     reporter.set({ error: message });
     if (!(await reporter.drain("FAILED"))) log(`[${run.id}] le rapport final n'a pas pu être envoyé (${shortError(reporter.lastError?.message, cfg.token)}).`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    if (lock?.acquired) {
+      rmSync(dir, { recursive: true, force: true });
+      lock.release();
+    }
   }
 }
 
 /**
  * Après une analyse réussie : le rapport en Markdown (préparé par le dashboard) est versé dans le dépôt du site
  * (`docs/seo/rapports/`), sur une branche claude/seo-rapport-…, par pull request — jamais sur la branche par défaut.
- * Site relié à aucun dépôt → rien à faire. Ne lève jamais : un échec ici n'enlève rien à l'analyse (déjà réussie).
+ * Cache git + worktree sous verrous (comme les autres runs) ; nettoyage garanti. Site relié à aucun dépôt → rien à faire.
+ * Ne lève jamais : un échec ici n'enlève rien à l'analyse (déjà réussie).
  */
-async function publishSeoReport(run, cfg, call, reporter, say) {
-  const fail = (m) => {
-    throw new RunFailure(m);
-  };
+async function publishSeoReport(run, cfg, call, reporter, say, log = console.log) {
+  let ws = null;
   try {
     const pub = (await call(`/api/ingest/runs/${run.id}/publication`, "GET"))?.publication;
     if (!pub) {
@@ -661,27 +777,21 @@ async function publishSeoReport(run, cfg, call, reporter, say) {
     }
     if (!REPO_RE.test(pub.repo ?? "")) fail(`nom de dépôt invalide : ${shortError(pub.repo)}`);
     if (!isSafeReportDir(pub.dir) || !isSafeReportName(pub.fileName) || typeof pub.markdown !== "string") fail("emplacement du rapport refusé");
-    const dir = join(cfg.workRoot, repoDirName(pub.repo));
+    // Le statut final est déjà parti : le journal de nettoyage reste local.
+    ws = createWorkspace({ cfg, repo: pub.repo, runId: run.id, kind: "SEO_AUDIT", say, note: (m) => log(`[${run.id}] ${m}`) });
+    let dir = null;
     const git = (args) => exec(cfg.git, args, { cwd: dir });
     const gh = (args) => exec(cfg.gh, args);
-    const need = async (promise, what) => {
-      const r = await promise;
-      if (r.code !== 0) fail(`${what} : ${shortError(r.stderr || r.stdout, cfg.token)}`);
-      return r.stdout;
-    };
+    const need = makeNeed(cfg);
 
-    mkdirSync(cfg.workRoot, { recursive: true });
-    if (!existsSync(join(dir, ".git"))) await need(gh(["repo", "clone", pub.repo, dir]), "clonage du dépôt");
-    await need(git(["config", "user.name", "Claude (Mission Control)"]), "configuration git");
-    await need(git(["config", "user.email", "noreply@anthropic.com"]), "configuration git");
-    await need(git(["fetch", "origin", "--prune"]), "git fetch");
+    await ws.lockRepo(); // sans battement : le run est déjà terminé côté dashboard
+    const cache = await ws.cache();
     const viewed = await gh(["repo", "view", pub.repo, "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"]);
     const base = viewed.code === 0 && viewed.stdout.trim() ? viewed.stdout.trim() : pub.defaultBranch || "main";
     const branch = seoReportBranch(pub.fileName, run.id);
-    if (!branch.startsWith("claude/") || branch === base) fail(`branche refusée : ${branch}`);
-    await need(git(["reset", "--hard"]), "git reset");
-    await need(git(["clean", "-fd"]), "git clean");
-    await need(git(["checkout", "-f", "-B", branch, `origin/${base}`]), `création de la branche ${branch}`);
+    if (!isClaudeBranch(branch, base)) fail(`branche refusée : ${branch}`);
+    if ((await exec(cfg.git, ["-C", cache, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`], { cwd: cfg.workRoot })).code !== 0) fail(`branche ${base} introuvable sur le dépôt`);
+    dir = await ws.open({ branch, startPoint: `refs/remotes/origin/${base}` });
 
     const target = join(dir, ...pub.dir.split("/"));
     mkdirSync(target, { recursive: true });
@@ -690,7 +800,7 @@ async function publishSeoReport(run, cfg, call, reporter, say) {
     writeFileSync(join(target, name), pub.markdown, "utf8");
     await need(git(["add", "--", pub.dir]), "git add");
     await need(git(["commit", "-q", "-m", `${oneLine(pub.title).slice(0, 100) || "Rapport SEO"}\n\n${pub.dir}/${name}\n\n${TRAILER}`]), "git commit");
-    await need(git(["push", "origin", `HEAD:refs/heads/${branch}`]), "git push");
+    await need(git(pushArgs(branch, base)), "git push");
     const pr = await need(gh(["pr", "create", "--repo", pub.repo, "--base", base, "--head", branch, "--title", prTitle(pub.title), "--body", String(pub.body ?? "").slice(0, 10_000)]), "création de la pull request");
     const prUrl = parsePrUrl(pr);
     if (!prUrl) fail(`adresse de la pull request introuvable : ${shortError(pr)}`);
@@ -698,36 +808,41 @@ async function publishSeoReport(run, cfg, call, reporter, say) {
     say(`Rapport versé dans ${pub.repo} (${pub.dir}/${name}) : ${prUrl}`);
   } catch (e) {
     say(`Rapport .md non versé dans le dépôt du site : ${shortError(e?.message ?? e, cfg.token)}`, "error");
+  } finally {
+    await ws?.close();
   }
   await reporter.drain();
 }
 
-/** Exécute un run de bout en bout. Ne lève jamais : le résultat (même un échec) est rapporté au dashboard. */
+// ───────────────────────── issue / superviseur ─────────────────────────
+
+/** Exécute un run ISSUE ou SUPERVISEUR de bout en bout. Ne lève jamais : le résultat (même un échec) est rapporté au dashboard. */
 export async function processRun(run, cfg, call, log = console.log) {
+  const kind = run.kind === "SUPERVISEUR" ? "SUPERVISEUR" : "ISSUE";
+  const limits = cfg.limits[kind];
   const reporter = createReporter({ send: (body) => call(`/api/ingest/runs/${run.id}`, "POST", body) });
-  const say = (m, level) => {
-    reporter.log(m, level);
-    log(`[${run.id}] ${m}`);
-  };
-  const fail = (m) => {
-    throw new RunFailure(m);
-  };
+  const say = makeSay(reporter, run.id, log);
+  let dir = null;
   const git = (args, o = {}) => exec(cfg.git, args, { cwd: dir, ...o });
   const gh = (args, o = {}) => exec(cfg.gh, args, o);
-  const need = async (promise, what) => {
-    const r = await promise;
-    if (r.code !== 0) fail(`${what} : ${shortError(r.stderr || r.stdout, cfg.token)}`);
-    return r.stdout;
-  };
+  const need = makeNeed(cfg);
 
   if (!REPO_RE.test(run.repo)) {
     reporter.set({ error: `nom de dépôt invalide : ${shortError(run.repo)}` });
     await reporter.drain("FAILED");
     return;
   }
-  const dir = join(cfg.workRoot, repoDirName(run.repo));
+  const ws = createWorkspace({ cfg, repo: run.repo, runId: run.id, kind, say, note: (m) => log(`[${run.id}] ${m}`) });
 
   try {
+    announceSlot(cfg, say);
+    // 0 · Le dépôt est à nous pour toute la durée du run (sinon on attend, puis on abandonne proprement).
+    if ((await ws.lockRepo({ reporter })) === "stopped") {
+      say("Run arrêté pendant l'attente du dépôt : rien n'est fait.");
+      await reporter.drain("STOPPED");
+      return;
+    }
+
     // 1 · L'issue : créée ici si la demande n'en a pas, sinon relue et vérifiée.
     let number = run.issueNumber;
     let title = run.title;
@@ -760,30 +875,35 @@ export async function processRun(run, cfg, call, log = console.log) {
     }
     await reporter.flush();
 
-    // 2 · Le dépôt : clone (la 1re fois), remise à zéro propre, branche du run.
-    mkdirSync(cfg.workRoot, { recursive: true });
-    if (!existsSync(join(dir, ".git"))) {
-      say("Premier passage sur ce dépôt : clonage…");
-      await need(gh(["repo", "clone", run.repo, dir]), "clonage du dépôt");
-    }
-    await need(git(["config", "user.name", "Claude (Mission Control)"]), "configuration git");
-    await need(git(["config", "user.email", "noreply@anthropic.com"]), "configuration git");
-    await need(git(["fetch", "origin", "--prune"]), "git fetch");
+    // 2 · Le dépôt : cache git à jour, branche du run, worktree à part (jamais de remise à zéro d'un clone partagé).
+    const cache = await ws.cache();
+    const cacheGit = (args) => exec(cfg.git, ["-C", cache, ...args], { cwd: cfg.workRoot });
     const viewed = await gh(["repo", "view", run.repo, "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"]);
     const base = viewed.code === 0 && viewed.stdout.trim() ? viewed.stdout.trim() : run.defaultBranch || "main";
-    const taken = (await need(git(["ls-remote", "--heads", "origin", `refs/heads/claude/issue-${number}`]), "git ls-remote")).trim() !== "";
-    const branch = branchFor(number, run.id, taken);
-    if (!branch.startsWith("claude/") || branch === base) fail(`branche refusée : ${branch}`);
-    await need(git(["reset", "--hard"]), "git reset");
-    await need(git(["clean", "-fd"]), "git clean");
-    await need(git(["checkout", "-f", "-B", branch, `origin/${base}`]), `création de la branche ${branch}`);
+    const [type, id] = kind === "SUPERVISEUR" ? ["superviseur", String(run.id).replace(/[^A-Za-z0-9]/g, "").slice(-6)] : ["issue", number];
+    const taken = (await need(cacheGit(["ls-remote", "--heads", "origin", `refs/heads/${branchName(type, id)}`]), "git ls-remote")).trim() !== "";
+    const branch = branchName(type, id, { takenRemotely: taken, runId: run.id });
+    if (!isClaudeBranch(branch, base)) fail(`branche refusée : ${branch}`);
+    dir = await ws.open({ branch, startPoint: `refs/remotes/origin/${base}` });
     reporter.set({ branch });
     say(`Branche ${branch} créée depuis ${base}`);
     await reporter.flush();
 
     // 3 · Claude.
-    const prompt = buildPrompt({ repo: run.repo, branch, base, number, title, body, extra });
-    const outcome = await runClaude({ cfg, cwd: dir, args: claudeArgs({ model: cfg.model, budget: cfg.budget }), prompt, reporter, say, maxMs: cfg.maxMs });
+    const prompt =
+      kind === "SUPERVISEUR"
+        ? buildSupervisorPrompt({ repo: run.repo, branch, base, title: `Issue n°${number} : ${title}`, body, extra, maxSubagents: limits.maxSubagents })
+        : buildPrompt({ repo: run.repo, branch, base, number, title, body, extra });
+    const outcome = await runClaude({
+      cfg,
+      cwd: dir,
+      args: claudeArgsFor(kind, { model: cfg.model, budget: limits.budget }),
+      prompt,
+      reporter,
+      say,
+      maxMs: limits.maxMs,
+      extraEnv: kind === "SUPERVISEUR" ? { CLAUDE_CODE_SUBAGENT_MODEL: cfg.model } : {},
+    });
     if (outcome.stopped) {
       say("Run arrêté : rien n'est poussé sur GitHub.");
       await reporter.drain("STOPPED");
@@ -792,16 +912,8 @@ export async function processRun(run, cfg, call, log = console.log) {
     const lastResult = claudeResultOrFail(outcome, fail);
 
     // 4 · Résultat : commit de ce qui reste, contrôle des secrets, push de la branche, pull request.
-    if ((await need(git(["status", "--porcelain"]), "git status")).trim()) {
-      await need(git(["add", "-A"]), "git add");
-      const unsafeStaged = unsafePaths((await need(git(["diff", "--cached", "--name-only"]), "git diff")).split("\n").filter(Boolean));
-      if (unsafeStaged.length) {
-        await need(git(["reset", "-q", "HEAD", "--", ...unsafeStaged]), "git reset");
-        say(`Fichiers sensibles écartés du commit : ${unsafeStaged.join(", ")}`, "error");
-      }
-      if ((await need(git(["diff", "--cached", "--name-only"]), "git diff")).trim()) await need(git(["commit", "-q", "-m", commitMessage(number, title)]), "git commit");
-    }
-    const commits = Number((await need(git(["rev-list", "--count", `origin/${base}..HEAD`]), "git rev-list")).trim());
+    await commitRemaining({ git, need, say, message: commitMessage(number, title) });
+    const commits = Number((await need(git(["rev-list", "--count", `refs/remotes/origin/${base}..HEAD`]), "git rev-list")).trim());
     const summary = typeof lastResult.result === "string" ? lastResult.result : "";
     if (!commits) {
       say("Claude n'a rien modifié : pas de pull request. Sa réponse est publiée en commentaire de l'issue.");
@@ -809,11 +921,11 @@ export async function processRun(run, cfg, call, log = console.log) {
       await reporter.drain("SUCCESS");
       return;
     }
-    const leaked = unsafePaths((await need(git(["diff", "--name-only", `origin/${base}..HEAD`]), "git diff")).split("\n").filter(Boolean));
+    const leaked = unsafePaths((await need(git(["diff", "--name-only", `refs/remotes/origin/${base}..HEAD`]), "git diff")).split("\n").filter(Boolean));
     if (leaked.length) fail(`fichiers sensibles dans les commits (${leaked.join(", ")}) : rien n'est poussé.`);
 
     say(`${commits} commit(s) : envoi de la branche ${branch}…`);
-    await need(git(["push", "origin", `HEAD:refs/heads/${branch}`]), "git push");
+    await need(git(pushArgs(branch, base)), "git push");
     const pr = await need(
       gh(["pr", "create", "--repo", run.repo, "--base", base, "--head", branch, "--title", prTitle(title), "--body", prBody({ number, summary, runUrl: cfg.appUrl ? `${cfg.appUrl}/runs/${run.id}` : null })]),
       "création de la pull request",
@@ -822,13 +934,177 @@ export async function processRun(run, cfg, call, log = console.log) {
     if (!prUrl) fail(`adresse de la pull request introuvable : ${shortError(pr)}`);
     reporter.set({ prUrl });
     say(`Pull request ouverte : ${prUrl}`);
+    try {
+      recordOpenedPr(cfg.stateDir, { repo: run.repo, number: Number(/\/pull\/(\d+)/.exec(prUrl)?.[1]), url: prUrl, branch, runId: run.id, issueNumber: number });
+    } catch (e) {
+      say(`Suivi de la pull request non enregistré : ${shortError(e?.message ?? e)}`, "error");
+    }
     await reporter.drain("SUCCESS");
   } catch (e) {
     const message = shortError(e?.message ?? e, cfg.token);
     say(`Échec : ${message}`, "error");
     reporter.set({ error: message });
     if (!(await reporter.drain("FAILED"))) log(`[${run.id}] le rapport final n'a pas pu être envoyé (${shortError(reporter.lastError?.message, cfg.token)}).`);
+  } finally {
+    await ws.close();
   }
+}
+
+// ───────────────────────── correction de la CI d'une PR ─────────────────────────
+
+/** Note l'état de la correction dans la fiche de la PR, si elle existe. Ne touche jamais à `attempts` (compté par pr-follow) ni à `forSha`. */
+function markFix(cfg, run, patch) {
+  try {
+    if (!REPO_RE.test(run.repo ?? "") || !Number.isInteger(Number(run.prNumber))) return;
+    const pr = loadPr(cfg.stateDir, run.repo, Number(run.prNumber));
+    if (pr) savePr(cfg.stateDir, { ...pr, fix: { ...pr.fix, ...patch } });
+  } catch {
+    /* l'état local ne doit pas faire échouer la correction */
+  }
+}
+
+/**
+ * Corrige la CI d'une pull request existante : Claude travaille dans un worktree de la branche claude/… de la PR, le relais pousse les
+ * nouveaux commits sur cette même branche (sans --force : si le distant a avancé, la poussée échoue et l'échec est rapporté).
+ * Aucune nouvelle PR. `send` : appel au dashboard (run PR_FIX réclamé) ou fonction sans effet (demande locale de pr-follow).
+ * Ne lève jamais.
+ * @param {{id:string,repo:string,branch:string,prNumber:number,prUrl?:string,defaultBranch?:string,attempt?:number,maxAttempts?:number,failures?:object[],title?:string}} run
+ */
+export async function processPrFix(run, cfg, send, log = console.log) {
+  const limits = cfg.limits.PR_FIX;
+  const reporter = createReporter({ send });
+  const say = makeSay(reporter, run.id, log);
+  let dir = null;
+  const git = (args, o = {}) => exec(cfg.git, args, { cwd: dir, ...o });
+  const gh = (args, o = {}) => exec(cfg.gh, args, o);
+  const need = makeNeed(cfg);
+  const prNumber = Number(run.prNumber);
+  const earlyFail = async (message) => {
+    say(`Échec : ${message}`, "error");
+    markFix(cfg, run, { state: "FAILED", lastError: message });
+    reporter.set({ error: message });
+    await reporter.drain("FAILED");
+  };
+
+  if (!REPO_RE.test(run.repo ?? "")) return earlyFail(`nom de dépôt invalide : ${shortError(run.repo)}`);
+  if (!Number.isInteger(prNumber) || prNumber <= 0) return earlyFail(`numéro de pull request invalide : ${shortError(run.prNumber)}`);
+  if (!isClaudeBranch(run.branch, run.defaultBranch || "main")) return earlyFail(`branche refusée : « ${shortError(run.branch)} » n'est pas une branche claude/ distincte de la branche par défaut`);
+  const ws = createWorkspace({ cfg, repo: run.repo, runId: run.id, kind: "PR_FIX", say, note: (m) => log(`[${run.id}] ${m}`) });
+
+  try {
+    announceSlot(cfg, say);
+    markFix(cfg, run, { state: "RUNNING" });
+    if ((await ws.lockRepo({ reporter })) === "stopped") {
+      say("Correction arrêtée pendant l'attente du dépôt : rien n'est fait.");
+      markFix(cfg, run, { state: "FAILED", lastError: "arrêtée pendant l'attente du dépôt" });
+      await reporter.drain("STOPPED");
+      return;
+    }
+    const cache = await ws.cache();
+    const cacheGit = (args) => exec(cfg.git, ["-C", cache, ...args], { cwd: cfg.workRoot });
+    const viewed = await gh(["repo", "view", run.repo, "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"]);
+    const base = viewed.code === 0 && viewed.stdout.trim() ? viewed.stdout.trim() : run.defaultBranch || "main";
+    if (!isClaudeBranch(run.branch, base)) fail(`branche refusée : ${run.branch}`);
+    const ref = `refs/remotes/origin/${run.branch}`;
+    const head = await cacheGit(["rev-parse", "--verify", "--quiet", ref]);
+    if (head.code !== 0 || !head.stdout.trim()) fail(`la branche ${run.branch} n'existe plus sur GitHub`);
+    const before = head.stdout.trim();
+    dir = await ws.open({ branch: run.branch, startPoint: ref });
+    reporter.set({ branch: run.branch });
+    say(`Branche ${run.branch} (PR n°${prNumber}) récupérée : tentative ${run.attempt ?? "?"}/${run.maxAttempts ?? "?"}`);
+    await reporter.flush();
+
+    const prompt = buildFixPrompt({ repo: run.repo, branch: run.branch, base, prNumber, attempt: run.attempt ?? 1, maxAttempts: run.maxAttempts ?? cfg.prFixMaxAttempts, failures: Array.isArray(run.failures) ? run.failures : [] });
+    const outcome = await runClaude({ cfg, cwd: dir, args: claudeArgsFor("PR_FIX", { model: cfg.model, budget: limits.budget }), prompt, reporter, say, maxMs: limits.maxMs });
+    if (outcome.stopped) {
+      say("Correction arrêtée : rien n'est poussé sur GitHub.");
+      markFix(cfg, run, { state: "FAILED", lastError: "arrêtée" });
+      await reporter.drain("STOPPED");
+      return;
+    }
+    claudeResultOrFail(outcome, fail);
+
+    await commitRemaining({ git, need, say, message: `Correction de la CI (PR #${prNumber}, tentative ${run.attempt ?? 1})\n\n${TRAILER}` });
+    const commits = Number((await need(git(["rev-list", "--count", `${before}..HEAD`]), "git rev-list")).trim());
+    if (!commits) fail("Claude n'a rien corrigé");
+    const leaked = unsafePaths((await need(git(["diff", "--name-only", `${before}..HEAD`]), "git diff")).split("\n").filter(Boolean));
+    if (leaked.length) fail(`fichiers sensibles dans les commits (${leaked.join(", ")}) : rien n'est poussé.`);
+
+    say(`${commits} commit(s) de correction : envoi de la branche ${run.branch}…`);
+    await need(git(pushArgs(run.branch, base)), "git push");
+    say(`Correction poussée sur ${run.branch} : la CI de la PR n°${prNumber} va se relancer.`);
+    markFix(cfg, run, { state: "SUCCEEDED", lastError: null });
+    await reporter.drain("SUCCESS");
+  } catch (e) {
+    const message = shortError(e?.message ?? e, cfg.token);
+    say(`Échec : ${message}`, "error");
+    markFix(cfg, run, { state: "FAILED", lastError: message });
+    reporter.set({ error: message });
+    if (!(await reporter.drain("FAILED"))) log(`[${run.id}] le rapport final n'a pas pu être envoyé (${shortError(reporter.lastError?.message, cfg.token)}).`);
+  } finally {
+    await ws.close();
+  }
+}
+
+/** Demande de correction déposée par pr-follow → run PR_FIX (identifiant court : la clé du worktree est tronquée à 40 caractères). */
+export function runFromFixRequest(req, cfg) {
+  return {
+    id: `fix-pr${Number(req.number)}-a${Number(req.attempt) || 1}`,
+    kind: "PR_FIX",
+    repo: req.repo,
+    branch: req.branch,
+    prNumber: Number(req.number),
+    prUrl: req.url,
+    defaultBranch: req.baseBranch || "main",
+    attempt: Number(req.attempt) || 1,
+    maxAttempts: Number(req.maxAttempts) || cfg.prFixMaxAttempts,
+    failures: Array.isArray(req.failures) ? req.failures : [],
+    title: `Correction de la CI de la PR n°${req.number}`,
+  };
+}
+
+/**
+ * Traite les demandes de correction locales (`<état>/fix-requests/`, les plus anciennes d'abord), une à la fois, au plus `maxRuns`.
+ * Une demande est supprimée une fois traitée, succès OU échec (pr-follow décide de la tentative suivante d'après `attempts`),
+ * ou si elle est invalide. Une demande dont le dépôt est occupé reste en place. Rend le nombre de demandes traitées.
+ */
+export async function processLocalFixRequests({ cfg, log, logError, maxRuns }) {
+  if (cfg.prFixMaxAttempts <= 0 || maxRuns <= 0) return 0;
+  let done = 0;
+  while (done < maxRuns) {
+    const valid = [];
+    for (const req of listFixRequests(cfg.stateDir)) {
+      if (!REPO_RE.test(req.repo ?? "") || !Number.isInteger(Number(req.number)) || !isClaudeBranch(req.branch, req.baseBranch || "main")) {
+        logError(`Demande de correction ${shortError(req.id)} supprimée : dépôt ou branche invalide.`);
+        // La fiche de la PR (si elle existe) passe en FAILED : sans cela, pr-follow la croirait encore en attente de correction.
+        markFix(cfg, { repo: req.repo, prNumber: req.number }, { state: "FAILED", lastError: `demande de correction refusée : dépôt ou branche invalide (« ${shortError(req.branch)} »)` });
+        removeFixRequest(cfg.stateDir, req.id);
+      } else valid.push(req);
+    }
+    if (!valid.length) break;
+    const lockedRepos = listLocks(cfg.locksDir)
+      .filter((l) => l.name.startsWith("repo-") && isHolderLive(l.holder))
+      .map((l) => l.name.slice("repo-".length));
+    const { start } = pickRunnable(
+      valid.map((req) => ({ id: req.id, repo: repoDirName(req.repo), createdAt: req.createdAt, req })),
+      { maxParallel: 1, running: [], lockedRepos },
+    );
+    if (!start.length) {
+      log("Demandes de correction en attente : dépôt occupé, elles seront reprises à la prochaine invocation.");
+      break;
+    }
+    const { req } = start[0];
+    try {
+      log(`Demande de correction ${req.id} : PR n°${req.number} de ${req.repo}`);
+      await processPrFix(runFromFixRequest(req, cfg), cfg, async () => ({}), log);
+    } catch (e) {
+      logError(`Correction ${shortError(req.id)} : erreur inattendue (${shortError(e?.message ?? e)})`);
+    } finally {
+      removeFixRequest(cfg.stateDir, req.id);
+    }
+    done++;
+  }
+  return done;
 }
 
 /** Compte GitHub de `gh` (lu une fois par invocation) : le seul auteur d'issue accepté par défaut. */
@@ -841,6 +1117,13 @@ async function ghLogin(gh, cfg) {
 }
 
 // ───────────────────────── --check ─────────────────────────
+
+/** `git worktree remove` existe depuis git 2.17 : version minimale du relais. */
+export function gitSupportsWorktree(versionText) {
+  const m = /(\d+)\.(\d+)/.exec(String(versionText ?? ""));
+  if (!m) return false;
+  return Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 17);
+}
 
 async function check(cfg, call, log) {
   let ok = true;
@@ -866,11 +1149,68 @@ async function check(cfg, call, log) {
   } catch (e) {
     line(false, "dashboard", shortError(e.message, cfg.token));
   }
-  line(true, "limites", `${Math.round(cfg.maxMs / 60_000)} min, ${cfg.budget} $ par run, dossier ${cfg.workRoot}`);
+  const worktrees = git.code === 0 && gitSupportsWorktree(git.stdout);
+  line(
+    worktrees,
+    "parallélisme",
+    [
+      cfg.slot ? `emplacement ${cfg.slot}/${Math.max(cfg.maxParallel, cfg.slot)}` : "sans emplacement (MC_SLOT absent)",
+      `${cfg.maxParallel} run(s) en parallèle au plus`,
+      `cache ${join(cfg.workRoot, "cache")}`,
+      `état ${cfg.stateDir}`,
+      worktrees ? "git worktree disponible" : "git worktree indisponible (git 2.17 ou plus requis)",
+    ].join(", "),
+  );
+  const min = (k) => `${Math.round(cfg.limits[k].maxMs / 60_000)} min, ${cfg.limits[k].budget} $`;
+  line(
+    true,
+    "limites",
+    `ISSUE ${min("ISSUE")} ; SEO_AUDIT ${min("SEO_AUDIT")} ; SUPERVISEUR ${min("SUPERVISEUR")} (${cfg.limits.SUPERVISEUR.maxSubagents} sous-agents) ; PR_FIX ${min("PR_FIX")} (${cfg.prFixMaxAttempts} tentative(s) par PR) ; dossier ${cfg.workRoot}`,
+  );
   return ok;
 }
 
 // ───────────────────────── point d'entrée ─────────────────────────
+
+/**
+ * Hors run-job.sh (pas de MC_SLOT valide), le relais applique lui-même la limite de parallélisme : il garde le premier verrou
+ * `slot-1` … `slot-N` libre pendant toute l'invocation. Seule la mort du processus libère un emplacement abandonné (staleMs 0).
+ * @returns {{slot:number,release:()=>void}|null} null : tous les emplacements sont pris.
+ */
+export function takeSlot(cfg) {
+  for (let i = 1; i <= cfg.maxParallel; i++) {
+    const lock = tryAcquire(cfg.locksDir, `slot-${i}`, { staleMs: 0, info: { kind: "slot" } });
+    if (lock.acquired) return { slot: i, release: () => lock.release() };
+  }
+  return null;
+}
+
+/** Une invocation : nettoyage des orphelins, runs du dashboard, puis demandes de correction locales. Rend le code de sortie. */
+async function runInvocation(cfg, call, log, logError) {
+  await startupCleanup(cfg, log);
+
+  // Les runs du dashboard d'abord ; une panne du dashboard donne le code 1 mais n'empêche pas les demandes locales.
+  let exitCode = 0;
+  let runs = 0;
+  while (runs < MAX_RUNS_PER_INVOCATION) {
+    let run;
+    try {
+      run = (await call("/api/ingest/runs/claim", "POST"))?.run;
+    } catch (e) {
+      logError(shortError(e.message, cfg.token));
+      exitCode = 1;
+      break;
+    }
+    if (!run) break; // rien à faire : silence
+    runs++;
+    log(`Run ${run.id} pris : ${run.repo ?? run.siteDomain ?? "?"} — ${run.title}`);
+    if (run.kind === "SEO_AUDIT") await processSeoRun(run, cfg, call, log);
+    else if (run.kind === "PR_FIX") await processPrFix(run, cfg, (body) => call(`/api/ingest/runs/${run.id}`, "POST", body), log);
+    else await processRun(run, cfg, call, log);
+  }
+  await processLocalFixRequests({ cfg, log, logError, maxRuns: MAX_RUNS_PER_INVOCATION - runs });
+  return exitCode;
+}
 
 /** Testable : renvoie le code de sortie. */
 export async function main({ argv = process.argv.slice(2), env = process.env, log = console.log, logError = console.error } = {}) {
@@ -879,7 +1219,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, lo
     logError(opts.error);
     return 2;
   }
-  const cfg = readConfig(env);
+  let cfg = readConfig(env);
   if (!cfg.token) {
     logError("INGEST_TOKEN manquant : définis la variable d'environnement INGEST_TOKEN (jeton du webhook du dashboard).");
     return 2;
@@ -887,20 +1227,20 @@ export async function main({ argv = process.argv.slice(2), env = process.env, lo
   const call = makeApi(cfg.base, cfg.token);
   if (opts.check) return (await check(cfg, call, log)) ? 0 : 1;
 
-  for (let n = 0; n < MAX_RUNS_PER_INVOCATION; n++) {
-    let run;
-    try {
-      run = (await call("/api/ingest/runs/claim", "POST"))?.run;
-    } catch (e) {
-      logError(shortError(e.message, cfg.token));
-      return 1;
+  let held = null;
+  try {
+    if (!cfg.slot) {
+      held = takeSlot(cfg);
+      if (!held) {
+        log(`[${new Date().toISOString()}] claude : ${cfg.maxParallel} run(s) déjà en cours (tous les emplacements sont pris), on saute`);
+        return 0;
+      }
+      cfg = { ...cfg, slot: held.slot };
     }
-    if (!run) return 0; // rien à faire : silence
-    log(`Run ${run.id} pris : ${run.repo ?? run.siteDomain ?? "?"} — ${run.title}`);
-    if (run.kind === "SEO_AUDIT") await processSeoRun(run, cfg, call, log);
-    else await processRun(run, cfg, call, log);
+    return await runInvocation(cfg, call, log, logError);
+  } finally {
+    held?.release();
   }
-  return 0;
 }
 
 // N'exécute main() que lancé en ligne de commande (pas à l'import par les tests).

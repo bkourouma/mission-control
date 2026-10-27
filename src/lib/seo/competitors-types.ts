@@ -59,6 +59,10 @@ export interface CompetitorsContext {
   latestWeek: IsoDay | null;
   /** Mots-clés relevés la dernière semaine (appareil retenu). */
   keywordCount: number;
+  /** Mots-clés suivis du site (statut TRACKED), qu'ils aient déjà un relevé ou non. */
+  trackedKeywords: number;
+  /** Site archivé : plus aucune collecte. */
+  archived: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────

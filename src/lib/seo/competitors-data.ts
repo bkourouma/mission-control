@@ -48,6 +48,7 @@ interface SiteScope {
   country: string;
   languageCode: string;
   locationCode: number | null;
+  archived: boolean;
   competitors: (CompetitorRef & { createdAt: Date })[];
 }
 
@@ -60,6 +61,7 @@ async function loadSite(siteId: string): Promise<SiteScope | null> {
       domain: true,
       country: true,
       language: true,
+      archivedAt: true,
       competitors: { select: { id: true, domain: true, name: true, createdAt: true } },
     },
   });
@@ -71,6 +73,7 @@ async function loadSite(siteId: string): Promise<SiteScope | null> {
     country: site.country,
     languageCode: languageCodeFor(site.language),
     locationCode: locationCodeForCountry(site.country) ?? null,
+    archived: site.archivedAt !== null,
     competitors: site.competitors
       .map((c) => ({ id: c.id, domain: normalizeDomain(c.domain), name: c.name, createdAt: c.createdAt }))
       .sort((a, b) => a.domain.localeCompare(b.domain)),
@@ -178,7 +181,11 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
   const site = await loadSite(siteId);
   if (!site) return null;
 
-  const grouped = await prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId } });
+  const [grouped, trackedKeywords] = await Promise.all([
+    prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId } }),
+    // Mots-clés suivis du site : même définition que Positions (rattachés au site, statut TRACKED).
+    prisma.seoKeyword.count({ where: { seoSiteId: siteId, status: "TRACKED" } }),
+  ]);
   const present = new Set(grouped.map((g) => g.device));
   const devicesWithData = RANK_DEVICES.filter((d) => present.has(d));
   const requested: RankDevice = opts.device ?? "mobile";
@@ -202,6 +209,8 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
     devicesWithData,
     latestWeek: latest,
     keywordCount,
+    trackedKeywords,
+    archived: site.archived,
   };
 }
 

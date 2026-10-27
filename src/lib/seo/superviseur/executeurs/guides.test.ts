@@ -25,6 +25,8 @@ function rec(patch: Partial<Recommendation> = {}): Recommendation {
     ciState: null,
     integrationState: null,
     previewUrl: null,
+    integrationBranch: null,
+    dismissReason: null,
     lastError: null,
     seenCount: 1,
     firstSeenAt: new Date(0),

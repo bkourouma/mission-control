@@ -1,10 +1,13 @@
 import type { Prisma, SeoRecommendation as RecommendationRow } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { repoKey } from "@/lib/repos";
 import { fingerprintOf } from "./empreinte";
+import { closePullRequest as githubClosePullRequest } from "./github";
 import { maskAndClip } from "./masque";
 import { transition } from "./statuts";
 import type {
   CiState,
+  FixState,
   IntegrationState,
   PrState,
   Recommendation,
@@ -14,16 +17,19 @@ import type {
   RecommendationPriority,
   RecommendationSource,
   RecommendationStatus,
+  ReviewState,
 } from "./types";
 import {
   CI_STATES,
   DETAIL_MAX_CHARS,
+  FIX_STATES,
   DISMISS_REASON_MAX_CHARS,
   ERRORS_MAX_CHARS,
   INTEGRATION_STATES,
   PR_STATES,
   RATIONALE_MAX_CHARS,
   REFRESHABLE_STATUSES,
+  REVIEW_STATES,
   RECOMMENDATION_EFFORTS,
   RECOMMENDATION_KINDS,
   RECOMMENDATION_PRIORITIES,
@@ -101,6 +107,9 @@ export function toRecommendation(row: RecommendationRow): Recommendation {
     prNumber: row.prNumber,
     prState: pickOrNull<PrState>(PR_STATES, row.prState),
     ciState: pickOrNull<CiState>(CI_STATES, row.ciState),
+    reviewState: pickOrNull<ReviewState>(REVIEW_STATES, row.reviewState),
+    hasConflicts: row.hasConflicts,
+    fixState: pickOrNull<FixState>(FIX_STATES, row.fixState),
     integrationState: pickOrNull<IntegrationState>(INTEGRATION_STATES, row.integrationState),
     previewUrl: row.previewUrl,
     integrationBranch: row.integrationBranch,
@@ -305,6 +314,9 @@ export interface MoveExtra {
   prNumber?: number | null;
   prState?: PrState | null;
   ciState?: CiState | null;
+  reviewState?: ReviewState | null;
+  hasConflicts?: boolean | null;
+  fixState?: FixState | null;
   integrationState?: IntegrationState | null;
   previewUrl?: string | null;
   integrationBranch?: string | null;
@@ -312,7 +324,15 @@ export interface MoveExtra {
   dismissReason?: string | null;
 }
 
-function assertTracking(extra: { prState?: string | null; ciState?: string | null; integrationState?: string | null }): void {
+function assertTracking(extra: {
+  prState?: string | null;
+  ciState?: string | null;
+  reviewState?: string | null;
+  fixState?: string | null;
+  integrationState?: string | null;
+}): void {
+  if (extra.reviewState != null && !oneOf(REVIEW_STATES, extra.reviewState)) throw new ValeurRecommandationInvalide("reviewState", extra.reviewState);
+  if (extra.fixState != null && !oneOf(FIX_STATES, extra.fixState)) throw new ValeurRecommandationInvalide("fixState", extra.fixState);
   if (extra.prState != null && !oneOf(PR_STATES, extra.prState)) throw new ValeurRecommandationInvalide("prState", extra.prState);
   if (extra.ciState != null && !oneOf(CI_STATES, extra.ciState)) throw new ValeurRecommandationInvalide("ciState", extra.ciState);
   if (extra.integrationState != null && !oneOf(INTEGRATION_STATES, extra.integrationState)) {
@@ -328,6 +348,9 @@ function trackingData(extra: MoveExtra): Prisma.SeoRecommendationUncheckedUpdate
   if (extra.prNumber !== undefined) data.prNumber = extra.prNumber;
   if (extra.prState !== undefined) data.prState = extra.prState;
   if (extra.ciState !== undefined) data.ciState = extra.ciState;
+  if (extra.reviewState !== undefined) data.reviewState = extra.reviewState;
+  if (extra.hasConflicts !== undefined) data.hasConflicts = extra.hasConflicts;
+  if (extra.fixState !== undefined) data.fixState = extra.fixState;
   if (extra.integrationState !== undefined) data.integrationState = extra.integrationState;
   if (extra.previewUrl !== undefined) data.previewUrl = extra.previewUrl;
   if (extra.integrationBranch !== undefined) data.integrationBranch = extra.integrationBranch;
@@ -354,7 +377,25 @@ export async function moveRecommendation(
   if (!row) throw new RecommendationIntrouvable(id);
   const patch = transition(toRecommendation(row), vers, now);
   // Une recommandation rouverte n'a plus de motif de rejet.
-  const tracking = trackingData(vers === "PROPOSED" ? { ...extra, dismissReason: null } : extra);
+  let merged: MoveExtra = vers === "PROPOSED" ? { ...extra, dismissReason: null } : extra;
+  // « Réessayer » (FAILED -> APPROVED) : repart de zéro. claudeRunId reste (historique, utilisé par DejaEnCours).
+  if (row.status === "FAILED" && vers === "APPROVED") {
+    merged = {
+      prUrl: null,
+      prNumber: null,
+      prState: null,
+      ciState: null,
+      reviewState: null,
+      hasConflicts: null,
+      fixState: null,
+      integrationState: null,
+      previewUrl: null,
+      integrationBranch: null,
+      ...extra,
+      lastError: null,
+    };
+  }
+  const tracking = trackingData(merged);
   const result = await prisma.seoRecommendation.updateMany({
     where: { id, status: row.status },
     data: { ...tracking, status: patch.status, ...(patch.decidedAt ? { decidedAt: patch.decidedAt } : {}) },
@@ -372,9 +413,78 @@ export async function moveRecommendation(
 /** PROPOSED → APPROVED (decidedAt posé). */
 export const approveRecommendation = (id: string, now?: Date) => moveRecommendation(id, "APPROVED", {}, now);
 
-/** Vers DISMISSED (decidedAt posé), depuis tout statut où le cycle de vie le permet ; `reason` facultatif (500 caractères au plus). */
-export const dismissRecommendation = (id: string, opts: { reason?: string | null; now?: Date } = {}) =>
-  moveRecommendation(id, "DISMISSED", opts.reason !== undefined ? { dismissReason: opts.reason } : {}, opts.now);
+/** Statuts où une pull request GitHub peut être encore ouverte au moment du rejet. */
+const PR_CLOSABLE_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "IN_PROGRESS"];
+
+export interface DismissOptions {
+  reason?: string | null;
+  now?: Date;
+  /** Injection pour les tests : jamais de vrai réseau. */
+  github?: { closePullRequest?: typeof githubClosePullRequest };
+}
+
+export interface DismissResult {
+  recommendation: Recommendation;
+  /** true = pull request fermée ; false = échec ou fermeture refusée (fusionnée, hors du dépôt du site) ; null = aucune pull request à fermer. */
+  prClosed: boolean | null;
+  prCloseError: string | null;
+}
+
+/** `proprietaire/depot` et numéro d'une adresse https://github.com/<proprietaire>/<depot>/pull/<n>, sinon null. */
+function parseGithubPr(prUrl: string): { repo: string; number: number } | null {
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)\/?(?:[?#].*)?$/.exec(prUrl.trim());
+  if (!m) return null;
+  const number = Number(m[3]);
+  return Number.isInteger(number) && number > 0 ? { repo: `${m[1]}/${m[2]}`, number } : null;
+}
+
+/**
+ * Rejette (DISMISSED, decidedAt posé) depuis tout statut où le cycle de vie le permet ; `reason` facultatif (500 caractères au plus).
+ * Si une pull request GitHub est encore ouverte, elle est fermée APRÈS le rejet en base (la décision de l'utilisateur prime) ; un échec de
+ * fermeture n'annule pas le rejet : il est tracé dans `lastError`.
+ */
+export async function dismissRecommendationDetailed(id: string, opts: DismissOptions = {}): Promise<DismissResult> {
+  const before = await prisma.seoRecommendation.findUnique({ where: { id } });
+  const recommendation = await moveRecommendation(id, "DISMISSED", opts.reason !== undefined ? { dismissReason: opts.reason } : {}, opts.now);
+  const pr = before && before.prUrl && (before.prState === "OPEN" || before.prState === null) && oneOf(RECOMMENDATION_STATUSES, before.status) && PR_CLOSABLE_STATUSES.includes(before.status)
+    ? parseGithubPr(before.prUrl)
+    : null;
+  if (!pr) return { recommendation, prClosed: null, prCloseError: null };
+
+  const motif = maskAndClip((opts.reason ?? "").trim(), 200);
+  const comment = `Fermée depuis Mission Control : recommandation rejetée.${motif ? ` Motif : ${motif}` : ""}`;
+  const close = opts.github?.closePullRequest ?? githubClosePullRequest;
+  const fail = async (message: string, log: string): Promise<DismissResult> => {
+    console.error(`[superviseur] ${log}`);
+    let latest = recommendation;
+    try {
+      latest = await patchTracking(id, { lastError: maskAndClip(message, ERRORS_MAX_CHARS) });
+    } catch (e) {
+      console.error(`[superviseur] trace de la fermeture non écrite : ${maskAndClip(e instanceof Error ? e.message : "erreur", 200)}`);
+    }
+    return { recommendation: latest, prClosed: false, prCloseError: message };
+  };
+  try {
+    // Garde-fou : on ne ferme qu'une pull request du dépôt relié au site de la recommandation.
+    const linked = await prisma.projectRepo.findFirst({ where: { siteId: recommendation.siteId }, select: { fullName: true } });
+    if (!linked || repoKey(linked.fullName) !== repoKey(pr.repo)) {
+      return await fail(`La pull request n°${pr.number} n'a pas été fermée : PR hors du dépôt du site. Fermez-la vous-même sur GitHub si besoin.`, `pull request n°${pr.number} hors du dépôt du site : non fermée`);
+    }
+    const res = await close(pr.repo, pr.number, { comment });
+    // Déjà fusionnée : on garde la vérité (MERGED), on ne prétend pas l'avoir fermée.
+    const prState = res && res.merged ? "MERGED" : "CLOSED";
+    const updated = await prisma.seoRecommendation.update({ where: { id }, data: { prState } });
+    return { recommendation: toRecommendation(updated), prClosed: prState === "CLOSED", prCloseError: null };
+  } catch (err) {
+    const cause = maskAndClip(err instanceof Error && err.message.trim() ? err.message : "erreur inattendue", 200);
+    return fail(`La pull request n°${pr.number} n'a pas pu être fermée automatiquement (${cause}) : fermez-la vous-même sur GitHub.`, `fermeture de la pull request n°${pr.number} impossible : ${cause}`);
+  }
+}
+
+/** Rejet d'une recommandation (voir `dismissRecommendationDetailed`) ; renvoie la recommandation rejetée. */
+export async function dismissRecommendation(id: string, opts: DismissOptions = {}): Promise<Recommendation> {
+  return (await dismissRecommendationDetailed(id, opts)).recommendation;
+}
 
 /** DISMISSED → PROPOSED (rouverture à la main ; le motif de rejet est effacé). */
 export const reopenRecommendation = (id: string, now?: Date) => moveRecommendation(id, "PROPOSED", {}, now);
@@ -404,7 +514,15 @@ export const linkClaudeRun = (id: string, claudeRunId: string | null) => patchTr
 /** Enregistre la pull request (et son suivi) ; `prState` et `ciState` ne sont écrits que s'ils sont fournis. */
 export async function linkPullRequest(
   id: string,
-  pr: { prUrl: string; prNumber: number; prState?: PrState | null; ciState?: CiState | null },
+  pr: {
+    prUrl: string;
+    prNumber: number;
+    prState?: PrState | null;
+    ciState?: CiState | null;
+    reviewState?: ReviewState | null;
+    hasConflicts?: boolean | null;
+    fixState?: FixState | null;
+  },
 ): Promise<Recommendation> {
   assertTracking(pr);
   if (!Number.isInteger(pr.prNumber) || pr.prNumber <= 0) throw new ValeurRecommandationInvalide("prNumber", pr.prNumber);
@@ -413,6 +531,9 @@ export async function linkPullRequest(
     prNumber: pr.prNumber,
     ...(pr.prState !== undefined ? { prState: pr.prState } : {}),
     ...(pr.ciState !== undefined ? { ciState: pr.ciState } : {}),
+    ...(pr.reviewState !== undefined ? { reviewState: pr.reviewState } : {}),
+    ...(pr.hasConflicts !== undefined ? { hasConflicts: pr.hasConflicts } : {}),
+    ...(pr.fixState !== undefined ? { fixState: pr.fixState } : {}),
   });
 }
 

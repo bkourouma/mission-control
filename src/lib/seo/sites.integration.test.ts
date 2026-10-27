@@ -190,6 +190,17 @@ describe("sites", () => {
     expect((await sites.getSite(other.id)).repo).toBeNull();
     expect((await sites.getSite(manual.id)).repo).toBeNull();
   });
+
+  it("dépôt lié d'un site sans Umami : retrouvé par l'identifiant du Site ; il suit le site quand un UUID Umami est ajouté", async () => {
+    const manual = await make({ domain: "manuel.com" });
+    const project = await db.prisma.project.create({ data: { name: "Mon projet" } });
+    const repo = await db.prisma.projectRepo.create({ data: { projectId: project.id, fullName: "acme/manuel", siteId: manual.id } });
+    expect((await sites.getSite(manual.id)).repo).toMatchObject({ id: repo.id, fullName: "acme/manuel" });
+
+    const updated = await sites.updateSite(manual.id, { umamiWebsiteId: U3 });
+    expect(updated.repo).toMatchObject({ id: repo.id });
+    expect((await db.prisma.projectRepo.findUniqueOrThrow({ where: { id: repo.id } })).siteId).toBe(U3);
+  });
 });
 
 describe("rattachement des mots-clés hérités", () => {

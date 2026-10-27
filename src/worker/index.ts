@@ -25,6 +25,7 @@ import { collectRanks } from "@/lib/seo/rank-collect";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
 import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
 import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
+import { closeStaleExecutions } from "@/lib/seo/superviseur/executeurs/reprise";
 import { runSupervisorPass } from "@/lib/seo/superviseur/passage";
 import { followPullRequests } from "@/lib/seo/superviseur/suivi-pr";
 import { PR_FOLLOW_INTERVAL_MS, SUPERVISOR_PASS_INTERVAL_MS } from "@/lib/seo/superviseur/types";
@@ -449,8 +450,10 @@ async function autopilotTick() {
 let supervisorBusy = false;
 /**
  * Passage du superviseur (toutes les heures) : inspecte les sites et dépose les recommandations dans la boîte de réception
- * (lectures de la base uniquement, aucune IA, aucun service payant). Désactivable par MC_SEO_SUPERVISOR_ENABLED=false ;
- * activé par défaut hors tests. Ne lance jamais d'exécution : l'utilisateur approuve.
+ * (lectures de la base uniquement, aucune IA, aucun service payant), et résout celles dont la situation a disparu.
+ * MC_SEO_SUPERVISOR_ENABLED (src/lib/seo/superviseur/config.ts) : activé par défaut quand la variable est absente ou vide (sauf pendant
+ * les tests) ; quand elle est renseignée, seules les valeurs vraies reconnues (1, true, oui, on, yes, enabled, actif…) activent, toute autre
+ * valeur non vide (false, faux, désactivé, une faute de frappe…) désactive. Ne lance jamais d'exécution : l'utilisateur approuve.
  */
 async function supervisorTick() {
   if (supervisorBusy || !isSupervisorEnabled()) return;
@@ -458,6 +461,7 @@ async function supervisorTick() {
   try {
     const r = await runSupervisorPass({ trigger: "AUTO" });
     if (r.newRecommendations) log(`🧭 Superviseur SEO : ${r.newRecommendations} nouvelle(s) recommandation(s) sur ${r.sitesChecked} site(s)`);
+    if (r.resolved) log(`🧭 Superviseur SEO : ${r.resolved} recommandation(s) résolue(s) (situation disparue de sa source)`);
     for (const e of r.errors) log(`✗ superviseur SEO : ${e}`);
   } catch (err) {
     log(`✗ superviseur SEO : ${(err as Error).message}`);
@@ -482,6 +486,24 @@ async function prFollowTick() {
   }
 }
 
+let staleExecBusy = false;
+/**
+ * Reprise des exécutions du superviseur restées « en cours » sans signe de vie (processus tué, redémarrage), toutes les 5 minutes.
+ * Tourne même quand le passage horaire est désactivé (MC_SEO_SUPERVISOR_ENABLED) : une exécution lancée à la main doit pouvoir être refermée.
+ */
+async function staleExecutionsTick() {
+  if (staleExecBusy) return;
+  staleExecBusy = true;
+  try {
+    const { closed } = await closeStaleExecutions();
+    if (closed) log(`🧭 Superviseur SEO : ${closed} exécution(s) interrompue(s) refermée(s)`);
+  } catch (err) {
+    log(`✗ reprise des exécutions du superviseur : ${(err as Error).message}`);
+  } finally {
+    staleExecBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -503,6 +525,7 @@ async function main() {
   void autopilotTick();
   void supervisorTick();
   void prFollowTick();
+  void staleExecutionsTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -523,6 +546,7 @@ async function main() {
     setInterval(() => void autopilotTick(), 15 * 60_000), // pilote SEO : analyses planifiées et recommandations confiées à Claude, toutes les 15 minutes
     setInterval(() => void supervisorTick(), SUPERVISOR_PASS_INTERVAL_MS), // superviseur SEO : passage sur tous les sites, toutes les heures
     setInterval(() => void prFollowTick(), PR_FOLLOW_INTERVAL_MS), // superviseur SEO : suivi des pull requests, toutes les 10 minutes
+    setInterval(() => void staleExecutionsTick(), 5 * 60_000), // superviseur SEO : reprise des exécutions interrompues, toutes les 5 minutes
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

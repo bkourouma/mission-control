@@ -34,7 +34,7 @@ const defaultDeps: CodeDeps = {
 };
 
 const REPO_MISSING =
-  "Reliez d'abord le dépôt GitHub du site dans sa page (onglet Agent SEO, « Dépôt du code du site »), puis cliquez de nouveau sur Appliquer.";
+  "Reliez d'abord le dépôt GitHub du site dans sa page (onglet Agent SEO, « Dépôt du code du site »).";
 
 /**
  * Exécuteur CODE : dépose une demande (issue) pour Claude. Le relais fait ensuite issue → branche claude/issue-N → pull request ;

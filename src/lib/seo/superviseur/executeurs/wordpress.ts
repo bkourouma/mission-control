@@ -103,7 +103,7 @@ export function createWordPressDraftExecutor(deps: Partial<WordPressDraftDeps> =
     async check(_rec, site) {
       const d = await resolveDeps(deps);
       if (!(await d.hasConnection(site.id))) {
-        throw new PrerequisManquant("Reliez d'abord WordPress à ce site : Paramètres › WordPress, puis cliquez de nouveau sur Appliquer.");
+        throw new PrerequisManquant("Reliez d'abord WordPress à ce site : Paramètres › WordPress.");
       }
     },
 

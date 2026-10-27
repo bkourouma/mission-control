@@ -8,7 +8,7 @@ import { PULL_REQUEST_STATUSES, RECOMMENDATION_STATUSES, STATUS_LABELS } from ".
 export const TRANSITIONS: Readonly<Record<RecommendationStatus, readonly RecommendationStatus[]>> = {
   PROPOSED: ["APPROVED", "DISMISSED", "RESOLVED"],
   APPROVED: ["IN_PROGRESS", "DONE", "DISMISSED", "FAILED"],
-  IN_PROGRESS: ["PR_OPEN", "DONE", "FAILED", "DISMISSED"],
+  IN_PROGRESS: ["PR_OPEN", "DONE", "FAILED", "DISMISSED", "APPROVED"],
   PR_OPEN: ["INTEGRATED", "MERGED", "FAILED", "DISMISSED"],
   INTEGRATED: ["READY_TO_MERGE", "PR_OPEN", "MERGED", "FAILED", "DISMISSED"],
   READY_TO_MERGE: ["MERGED", "INTEGRATED", "PR_OPEN", "FAILED", "DISMISSED"],
@@ -72,7 +72,8 @@ export function transition(
   const motif = motifRefus(reco.status, vers, reco.kind);
   if (motif !== null) throw new TransitionRefusee(reco.status, vers, motif);
   const patch: StatusPatch = { status: vers };
-  if (vers === "APPROVED" || vers === "DISMISSED") patch.decidedAt = now;
+  // IN_PROGRESS -> APPROVED = relâchement du verrou : la décision d'origine (decidedAt) est conservée.
+  if ((vers === "APPROVED" && reco.status !== "IN_PROGRESS") || vers === "DISMISSED") patch.decidedAt = now;
   return patch;
 }
 

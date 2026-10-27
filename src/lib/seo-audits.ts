@@ -20,7 +20,8 @@ import {
   type DossierTargets,
   type SeoDossier,
 } from "@/lib/seo";
-import { assertSiteWritable, prepareTargets } from "@/lib/seo-keywords";
+import { keywordSiteKey } from "@/lib/seo/site-keywords";
+import { prepareTargets } from "@/lib/seo-keywords";
 import { reportDay, SEO_REPORTS_DIR, SEO_REPORTS_README, seoReportFileName, seoReportMarkdown } from "@/lib/seo-markdown";
 import { normalizeQuery } from "@/lib/serp";
 import type { RunDto, SiteRepoDto } from "@/lib/types";
@@ -250,9 +251,24 @@ export async function listAudits(siteId: string): Promise<RunDto[]> {
 // Dépôt du code d'un site (pour confier une recommandation à Claude)
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * Le pont site ↔ dépôt est `ProjectRepo.siteId = keywordSiteKey(site)` (UUID Umami s'il existe, sinon l'identifiant du Site). L'identifiant reçu
+ * (`/api/analytics/[id]/repo`, `ClaudeRun.siteId`) est soit l'UUID Umami, soit l'identifiant du Site : on le résout en Site (par UUID Umami puis par
+ * identifiant). `keys` regroupe toutes les clés possibles du site (les liaisons faites avant l'ajout d'un UUID Umami restent reconnues) ;
+ * `key` est celle qu'on écrit. Identifiant inconnu : traité comme une clé brute, sans contrôle d'archivage.
+ */
+async function resolveRepoSite(id: string): Promise<{ key: string; keys: string[]; archivedAt: Date | null }> {
+  const select = { id: true, umamiWebsiteId: true, archivedAt: true } as const;
+  const site = (await prisma.site.findUnique({ where: { umamiWebsiteId: id }, select })) ?? (await prisma.site.findUnique({ where: { id }, select }));
+  if (!site) return { key: id, keys: [id], archivedAt: null };
+  const key = keywordSiteKey(site);
+  return { key, keys: [...new Set([key, site.id, ...(site.umamiWebsiteId ? [site.umamiWebsiteId] : [])])], archivedAt: site.archivedAt };
+}
+
 export async function getSiteRepo(siteId: string): Promise<SiteRepoDto> {
+  const { keys } = await resolveRepoSite(siteId);
   const repos = await prisma.projectRepo.findMany({ include: { project: { select: { id: true, name: true } } }, orderBy: { fullName: "asc" } });
-  const linked = repos.find((r) => r.siteId === siteId);
+  const linked = repos.find((r) => r.siteId !== null && keys.includes(r.siteId));
   return {
     linked: linked ? { id: linked.id, fullName: linked.fullName, projectId: linked.project.id, projectName: linked.project.name } : null,
     options: repos.map((r) => ({ id: r.id, fullName: r.fullName, projectName: r.project.name, siteId: r.siteId })),
@@ -261,14 +277,15 @@ export async function getSiteRepo(siteId: string): Promise<SiteRepoDto> {
 
 /** Relie (ou délie, repoId null) un site à un dépôt. Un dépôt ne contient le code que d'un seul site, et inversement. */
 export async function setSiteRepo(siteId: string, repoId: string | null): Promise<SiteRepoDto> {
-  await assertSiteWritable(siteId, "modifier son dépôt");
+  const { key, keys, archivedAt } = await resolveRepoSite(siteId);
+  if (archivedAt) throw new HttpError(400, "Ce site est archivé : réactivez-le pour modifier son dépôt.");
   await prisma.$transaction(async (tx) => {
-    await tx.projectRepo.updateMany({ where: { siteId }, data: { siteId: null } });
+    await tx.projectRepo.updateMany({ where: { siteId: { in: keys } }, data: { siteId: null } });
     if (repoId) {
       const repo = await tx.projectRepo.findUnique({ where: { id: repoId } });
       if (!repo) throw new HttpError(404, "Dépôt introuvable.");
-      if (repo.siteId && repo.siteId !== siteId) throw new HttpError(409, `Le dépôt ${repo.fullName} est déjà relié à un autre site.`);
-      await tx.projectRepo.update({ where: { id: repoId }, data: { siteId } });
+      if (repo.siteId && !keys.includes(repo.siteId)) throw new HttpError(409, `Le dépôt ${repo.fullName} est déjà relié à un autre site.`);
+      await tx.projectRepo.update({ where: { id: repoId }, data: { siteId: key } });
     }
   });
   return getSiteRepo(siteId);
@@ -322,7 +339,8 @@ export interface ReportPublication {
 export async function reportPublication(runId: string): Promise<ReportPublication | null> {
   const md = await reportMarkdown(runId);
   if (!md.siteId) return null;
-  const repo = await prisma.projectRepo.findFirst({ where: { siteId: md.siteId }, select: { fullName: true, defaultBranch: true } });
+  const { keys } = await resolveRepoSite(md.siteId);
+  const repo = await prisma.projectRepo.findFirst({ where: { siteId: { in: keys } }, select: { fullName: true, defaultBranch: true } });
   if (!repo) return null;
   return {
     repo: repo.fullName,

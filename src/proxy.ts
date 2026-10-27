@@ -7,12 +7,13 @@ import { SESSION_COOKIE, sessionSecret, verifySession } from "@/lib/session";
  *  1. CSRF : refuse les écritures venues d'un autre site.
  *  2. Connexion : mot de passe + code à 6 chiffres (double authentification), session par cookie signé (src/lib/session.ts).
  *     En production, sans DASHBOARD_PASSWORD, tout est refusé (jamais de dashboard ouvert par oubli de configuration).
- * Les webhooks /api/ingest/* et l'API agent /api/agent/* ont leur propre contrôle par jeton Bearer.
+ * Les webhooks /api/ingest/*, l'API agent /api/agent/* et /api/seo/superviseur/pr-status ont leur propre contrôle par jeton Bearer.
  */
 
 /** Accessibles sans session : la connexion elle-même et les fichiers d'installation de l'appli (manifeste, icônes, sans donnée sensible). */
 const PUBLIC_PREFIXES = ["/login", "/api/auth/", "/manifest.webmanifest", "/pwa-icon/"];
-const BEARER_PREFIXES = ["/api/ingest/", "/api/agent/"];
+/** `/api/seo/superviseur/pr-status` : instantané des PR poussé par le relais (jeton AGENT_TOKEN vérifié par la route). Les autres routes du superviseur restent derrière la session. */
+const BEARER_PREFIXES = ["/api/ingest/", "/api/agent/", "/api/seo/superviseur/pr-status"];
 /** Avec une session « mot de passe seul » (pas encore de code), seul l'enrôlement de la double authentification est permis. */
 const SETUP_PREFIXES = ["/setup/2fa"];
 

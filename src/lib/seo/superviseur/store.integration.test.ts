@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecommendationCandidate, RecommendationPriority, RecommendationStatus } from "./types";
 import { DETAIL_MAX_CHARS, DISMISS_REASON_MAX_CHARS, ERRORS_MAX_CHARS, TITLE_MAX_CHARS } from "./types";
 
@@ -556,5 +556,172 @@ describe("cascades", () => {
     const row = await store.getRecommendation(recommendation.id);
     expect(row).not.toBeNull();
     expect(row?.claudeRunId).toBeNull();
+  });
+});
+
+describe("rejet et pull request GitHub", () => {
+  const PR_URL = "https://github.com/acme/site/pull/12";
+
+  async function mkWithPr(over: { status?: RecommendationStatus; prUrl?: string | null; prNumber?: number | null; prState?: string | null; linkedRepo?: string | null } = {}) {
+    const site = await mkSite();
+    const linkedRepo = over.linkedRepo === undefined ? "acme/site" : over.linkedRepo;
+    if (linkedRepo) {
+      await db.prisma.projectRepo.deleteMany({ where: { fullName: { in: [linkedRepo, linkedRepo.toLowerCase()] } } });
+      const project = await db.prisma.project.create({ data: { name: "P-" + Math.random() } });
+      await db.prisma.projectRepo.create({ data: { projectId: project.id, fullName: linkedRepo, siteId: site.id } });
+    }
+    return db.prisma.seoRecommendation.create({
+      data: {
+        siteId: site.id,
+        source: "AUDIT",
+        fingerprint: "fp-" + Math.random(),
+        title: "Titre",
+        kind: "CODE",
+        status: over.status ?? "PR_OPEN",
+        prUrl: over.prUrl === undefined ? PR_URL : over.prUrl,
+        prNumber: over.prNumber === undefined ? 12 : over.prNumber,
+        prState: over.prState === undefined ? "OPEN" : over.prState,
+        claudeRunId: null,
+      },
+    });
+  }
+  const row = (id: string) => db.prisma.seoRecommendation.findUniqueOrThrow({ where: { id } });
+  const closer = (impl: () => Promise<{ closed: boolean; alreadyClosed: boolean; merged: boolean }> = async () => ({ closed: true, alreadyClosed: false, merged: false })) => vi.fn(impl) as unknown as typeof import("./github").closePullRequest & ReturnType<typeof vi.fn>;
+
+  it("ferme la pull request ouverte avec un commentaire (motif masqué) et passe prState à CLOSED", async () => {
+    const r = await mkWithPr();
+    const close = closer();
+    const res = await store.dismissRecommendationDetailed(r.id, { reason: "Hors sujet ghp_abcdefghijklmnopqrstuvwxyz0123456789", now: T1, github: { closePullRequest: close } });
+    expect(close).toHaveBeenCalledTimes(1);
+    const [repo, num, opts] = (close as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(repo).toBe("acme/site");
+    expect(num).toBe(12);
+    expect(opts.comment).toContain("Fermée depuis Mission Control : recommandation rejetée. Motif : Hors sujet");
+    expect(opts.comment).not.toContain("ghp_");
+    expect(res).toMatchObject({ prClosed: true, prCloseError: null });
+    expect(await row(r.id)).toMatchObject({ status: "DISMISSED", prState: "CLOSED" });
+  });
+
+  it("pull request déjà fusionnée côté GitHub : prState MERGED, prClosed faux, rejet conservé", async () => {
+    const r = await mkWithPr();
+    const close = closer(async () => ({ closed: false, alreadyClosed: false, merged: true }));
+    const res = await store.dismissRecommendationDetailed(r.id, { now: T1, github: { closePullRequest: close } });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ prClosed: false, prCloseError: null });
+    expect(await row(r.id)).toMatchObject({ status: "DISMISSED", prState: "MERGED" });
+  });
+
+  it("pull request d'un autre dépôt que celui du site : non fermée, lastError le dit, rejet conservé", async () => {
+    for (const linkedRepo of ["acme/autre", null]) {
+      const r = await mkWithPr({ linkedRepo });
+      const close = closer();
+      const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        const res = await store.dismissRecommendationDetailed(r.id, { now: T1, github: { closePullRequest: close } });
+        expect(res.prClosed).toBe(false);
+        expect(res.prCloseError).toContain("PR hors du dépôt du site");
+      } finally {
+        spy.mockRestore();
+      }
+      expect(close).not.toHaveBeenCalled();
+      const after = await row(r.id);
+      expect(after).toMatchObject({ status: "DISMISSED", prState: "OPEN" });
+      expect(after.lastError).toContain("PR hors du dépôt du site");
+    }
+  });
+
+  it("dépôt du site comparé sans tenir compte de la casse", async () => {
+    const r = await mkWithPr({ linkedRepo: "Acme/Site" });
+    const close = closer();
+    expect((await store.dismissRecommendationDetailed(r.id, { now: T1, github: { closePullRequest: close } })).prClosed).toBe(true);
+  });
+
+  it("prState nul et statut IN_PROGRESS avec adresse : fermée aussi ; dismissRecommendation renvoie la recommandation", async () => {
+    const r = await mkWithPr({ status: "IN_PROGRESS", prState: null });
+    const close = closer();
+    const rec = await store.dismissRecommendation(r.id, { now: T1, github: { closePullRequest: close } });
+    expect(rec.status).toBe("DISMISSED");
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("échec de la fermeture : le rejet est conservé et la trace est dans lastError", async () => {
+    const r = await mkWithPr();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const close = closer(async () => {
+      throw new Error("Aucun jeton GitHub (GITHUB_TOKEN) n'est configuré côté serveur.");
+    });
+    try {
+      const res = await store.dismissRecommendationDetailed(r.id, { reason: "Non", now: T1, github: { closePullRequest: close } });
+      expect(res.prClosed).toBe(false);
+      expect(res.prCloseError).toContain("n°12");
+      expect(spy).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+    const after = await row(r.id);
+    expect(after.status).toBe("DISMISSED");
+    expect(after.prState).toBe("OPEN");
+    expect(after.lastError).toContain("La pull request n°12 n'a pas pu être fermée automatiquement");
+    expect(after.lastError).toContain("fermez-la vous-même sur GitHub");
+  });
+
+  it("adresse qui n'est pas une pull request github.com : rien n'est fermé", async () => {
+    for (const prUrl of ["https://gitlab.com/acme/site/pull/12", "https://github.com/acme/site/issues/12", "https://evil.example/github.com/acme/site/pull/12", "n'importe quoi"]) {
+      const r = await mkWithPr({ prUrl });
+      const close = closer();
+      const res = await store.dismissRecommendationDetailed(r.id, { now: T1, github: { closePullRequest: close } });
+      expect(close).not.toHaveBeenCalled();
+      expect(res).toMatchObject({ prClosed: null, prCloseError: null });
+      expect((await row(r.id)).status).toBe("DISMISSED");
+    }
+  });
+
+  it("sans pull request, ou pull request déjà fermée/fusionnée : closePullRequest n'est pas appelé", async () => {
+    const close = closer();
+    const none = await mkWithPr({ prUrl: null, prNumber: null, prState: null });
+    const merged = await mkWithPr({ prState: "MERGED" });
+    const closed = await mkWithPr({ prState: "CLOSED" });
+    for (const r of [none, merged, closed]) await store.dismissRecommendation(r.id, { now: T1, github: { closePullRequest: close } });
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("statut hors cycle d'une pull request (PROPOSED, DISMISSED) : non appelé ; DISMISSED vers DISMISSED refusé", async () => {
+    const close = closer();
+    const proposed = await mkWithPr({ status: "PROPOSED" });
+    await store.dismissRecommendation(proposed.id, { now: T1, github: { closePullRequest: close } });
+    const dismissed = await mkWithPr({ status: "DISMISSED" });
+    await expect(store.dismissRecommendation(dismissed.id, { github: { closePullRequest: close } })).rejects.toBeInstanceOf(statuts.TransitionRefusee);
+    expect(close).not.toHaveBeenCalled();
+  });
+});
+
+describe("Réessayer : FAILED vers APPROVED", () => {
+  it("vide lastError et le suivi, garde claudeRunId", async () => {
+    const site = await mkSite();
+    const run = await db.prisma.claudeRun.create({ data: { repo: "acme/site", title: "Run" } });
+    const r = await db.prisma.seoRecommendation.create({
+      data: {
+        siteId: site.id,
+        source: "AUDIT",
+        fingerprint: "fp-r",
+        title: "T",
+        kind: "CODE",
+        status: "FAILED",
+        lastError: "boum",
+        claudeRunId: run.id,
+        prUrl: "https://github.com/acme/site/pull/1",
+        prNumber: 1,
+        prState: "OPEN",
+        ciState: "FAILURE",
+        reviewState: "CHANGES_REQUESTED",
+        hasConflicts: true,
+        fixState: "RUNNING",
+        integrationState: "CONFLICT",
+        previewUrl: "https://p.example",
+        integrationBranch: "int/x",
+      },
+    });
+    const after = await store.moveRecommendation(r.id, "APPROVED", {}, T1);
+    expect(after).toMatchObject({ status: "APPROVED", lastError: null, claudeRunId: run.id, prUrl: null, prNumber: null, prState: null, ciState: null, reviewState: null, hasConflicts: null, fixState: null, integrationState: null, previewUrl: null, integrationBranch: null });
   });
 });

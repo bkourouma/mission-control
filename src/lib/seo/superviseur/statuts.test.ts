@@ -22,7 +22,7 @@ const KINDS: readonly RecommendationKind[] = ["CODE", "WORDPRESS_DRAFT", "EXTERN
 const ATTENDU_CODE: Record<RecommendationStatus, readonly RecommendationStatus[]> = {
   PROPOSED: ["APPROVED", "DISMISSED", "RESOLVED"],
   APPROVED: ["IN_PROGRESS", "DONE", "DISMISSED", "FAILED"],
-  IN_PROGRESS: ["PR_OPEN", "FAILED", "DISMISSED"],
+  IN_PROGRESS: ["PR_OPEN", "FAILED", "DISMISSED", "APPROVED"],
   PR_OPEN: ["INTEGRATED", "MERGED", "FAILED", "DISMISSED"],
   INTEGRATED: ["READY_TO_MERGE", "PR_OPEN", "MERGED", "FAILED", "DISMISSED"],
   READY_TO_MERGE: ["MERGED", "INTEGRATED", "PR_OPEN", "FAILED", "DISMISSED"],
@@ -37,7 +37,7 @@ const ATTENDU_CODE: Record<RecommendationStatus, readonly RecommendationStatus[]
 const ATTENDU_HORS_CODE: Record<RecommendationStatus, readonly RecommendationStatus[]> = {
   PROPOSED: ["APPROVED", "DISMISSED", "RESOLVED"],
   APPROVED: ["IN_PROGRESS", "DONE", "DISMISSED", "FAILED"],
-  IN_PROGRESS: ["DONE", "FAILED", "DISMISSED"],
+  IN_PROGRESS: ["DONE", "FAILED", "DISMISSED", "APPROVED"],
   PR_OPEN: ["FAILED", "DISMISSED"],
   INTEGRATED: ["FAILED", "DISMISSED"],
   READY_TO_MERGE: ["FAILED", "DISMISSED"],
@@ -96,6 +96,14 @@ describe("transition : patch renvoyé", () => {
 
   it("repose decidedAt à la nouvelle approbation après un échec", () => {
     expect(transition({ status: "FAILED", kind: "CODE" }, "APPROVED", MAINTENANT)).toEqual({ status: "APPROVED", decidedAt: MAINTENANT });
+  });
+
+  it("relâcher le verrou (IN_PROGRESS vers APPROVED) ne repose pas decidedAt", () => {
+    for (const kind of KINDS) {
+      const patch = transition({ status: "IN_PROGRESS", kind }, "APPROVED", MAINTENANT);
+      expect(patch).toEqual({ status: "APPROVED" });
+      expect("decidedAt" in patch).toBe(false);
+    }
   });
 
   it("rouvrir une recommandation rejetée la remet à examiner, sans decidedAt", () => {

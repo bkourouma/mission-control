@@ -151,6 +151,8 @@ describe("loadCompetitorsContext", () => {
       devicesWithData: ["desktop", "mobile"],
       latestWeek: W4,
       keywordCount: 3,
+      trackedKeywords: 3,
+      archived: false,
     });
     expect(ctx?.competitors.map((c) => c.domain)).toEqual(["rival.com", "suivi.com"]);
     const desktop = await data.loadCompetitorsContext(main.id, { device: "desktop" });
@@ -163,7 +165,17 @@ describe("loadCompetitorsContext", () => {
     await addKeyword(solo.id, "bureau mot", null, [{ week: W4, device: "desktop", position: 3, results: [] }]);
     expect(await data.loadCompetitorsContext(solo.id, { device: "mobile" })).toMatchObject({ device: "desktop", devicesWithData: ["desktop"], latestWeek: W4, keywordCount: 1 });
     const vide = await addSite("Vide", "vide.com");
-    expect(await data.loadCompetitorsContext(vide.id, { device: "desktop" })).toMatchObject({ device: "mobile", devicesWithData: [], latestWeek: null, keywordCount: 0 });
+    expect(await data.loadCompetitorsContext(vide.id, { device: "desktop" })).toMatchObject({ device: "mobile", devicesWithData: [], latestWeek: null, keywordCount: 0, trackedKeywords: 0, archived: false });
+  });
+
+  it("mots-clés suivis sans aucun relevé : compte les TRACKED seulement, signale l'archivage", async () => {
+    const attente = await addSite("Attente", "attente.com");
+    await addKeyword(attente.id, "premier mot", null, []);
+    await addKeyword(attente.id, "second mot", null, []);
+    await db.prisma.seoKeyword.create({ data: { siteId: attente.id, seoSiteId: attente.id, siteDomain: "x.com", query: "refuse", status: "REJECTED" } });
+    expect(await data.loadCompetitorsContext(attente.id)).toMatchObject({ devicesWithData: [], latestWeek: null, keywordCount: 0, trackedKeywords: 2, archived: false });
+    await db.prisma.site.update({ where: { id: attente.id }, data: { archivedAt: new Date("2026-01-01") } });
+    expect(await data.loadCompetitorsContext(attente.id)).toMatchObject({ trackedKeywords: 2, archived: true });
   });
 });
 

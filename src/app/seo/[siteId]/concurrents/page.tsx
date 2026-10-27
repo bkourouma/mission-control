@@ -4,12 +4,14 @@ import { ComparisonView } from "@/components/seo/concurrents/comparison-view";
 import { ConcurrentsControls } from "@/components/seo/concurrents/controls";
 import { DiscoveryView } from "@/components/seo/concurrents/discovery-view";
 import { DomainViewPanel } from "@/components/seo/concurrents/domain-view-panel";
+import { rankingsEmptyKind } from "@/components/seo/concurrents/empty-logic";
 import { NoRankings } from "@/components/seo/concurrents/empty-states";
 import { KeywordGapPanel } from "@/components/seo/concurrents/gap-panel";
 import { parseConcurrentsParams } from "@/components/seo/concurrents/params";
 import { ConcurrentsTabsNav } from "@/components/seo/concurrents/tabs-nav";
 import { VariationsView } from "@/components/seo/concurrents/variations-view";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { isDataForSeoConfigured } from "@/lib/dataforseo/config";
 import { loadCompetitorsContext, loadComparison, loadDiscovery, loadTrackedQueries, loadVariations } from "@/lib/seo/competitors-data";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 
@@ -26,15 +28,15 @@ export default async function SeoCompetitorsPage({ params, searchParams }: PageP
 
   const { site, competitors } = context;
   const onRankings = state.vue === "comparaison" || state.vue === "decouverte" || state.vue === "variations";
-  const noRankings = context.latestWeek === null || context.keywordCount === 0;
+  const emptyKind = rankingsEmptyKind(context, { dataForSeoConfigured: isDataForSeoConfigured() });
 
   // Variations : le domaine demandé s'il est le site ou un concurrent suivi, sinon le premier concurrent, sinon le site.
   const known = [site.domain, ...competitors.map((c) => c.domain)];
   const variationsDomain = state.domaine && known.includes(state.domaine) ? state.domaine : (competitors[0]?.domain ?? site.domain);
 
   let content;
-  if (onRankings && noRankings) {
-    content = <NoRankings siteId={siteId} deviceLabel={RANK_DEVICE_LABELS[context.device]} hasKeywords={context.devicesWithData.length > 0} />;
+  if (onRankings && emptyKind) {
+    content = <NoRankings siteId={siteId} kind={emptyKind} trackedKeywords={context.trackedKeywords} deviceLabel={RANK_DEVICE_LABELS[context.device]} />;
   } else if (state.vue === "comparaison") {
     const report = await loadComparison(siteId, { device: context.device, weeks: state.semaines });
     content = <ComparisonView siteId={siteId} context={context} report={report} />;

@@ -51,7 +51,7 @@ const OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98";
 const SECRET = "OPENAI_API_KEY=sk-live-0123456789abcdefghij";
 
 function fakeGithub(files: string[], headSha = SHA): AutopilotGithub {
-  const live: PullRequestLive = { number: 12, state: "OPEN", draft: false, headSha, baseRef: "main", mergeable: true, checks: "SUCCESS", changesRequested: false, files };
+  const live: PullRequestLive = { number: 12, state: "OPEN", draft: false, headSha, baseRef: "main", headRef: "claude/issue-12", headRepoFullName: "o/r", mergeable: true, checks: "SUCCESS", changesRequested: false, files };
   return { getPullRequest: async () => live } as unknown as AutopilotGithub;
 }
 

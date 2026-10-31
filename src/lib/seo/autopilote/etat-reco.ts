@@ -223,11 +223,22 @@ export async function countMergesToday(siteId: string, now: Date): Promise<numbe
   });
 }
 
-/** Une recommandation CODE du site, fusionnée par l'autopilote, n'est pas encore en ligne et contrôlée (statut MERGED ou DEPLOYING). */
-export async function hasMergeInFlight(siteId: string, now: Date): Promise<boolean> {
+/**
+ * Une fusion de l'autopilote est en cours sur le site : une recommandation CODE fusionnée n'est pas encore en ligne et contrôlée (statut MERGED ou
+ * DEPLOYING), OU une intention de fusion n'est ni confirmée ni annulée (la fusion est peut-être déjà partie chez GitHub : statut READY_TO_MERGE ou
+ * VERIFYING, commit de fusion inconnu). `excludeRecommendationId` écarte la recommandation examinée.
+ */
+export async function hasMergeInFlight(siteId: string, now: Date, excludeRecommendationId?: string): Promise<boolean> {
   void now; // signature commune des compteurs ; la condition ne dépend pas de la date
   const n = await prisma.autopilotRecState.count({
-    where: { mergedBy: "AUTOPILOT", recommendation: { siteId, kind: "CODE", status: { in: ["MERGED", "DEPLOYING"] } } },
+    where: {
+      mergedBy: "AUTOPILOT",
+      ...(excludeRecommendationId ? { recommendationId: { not: excludeRecommendationId } } : {}),
+      OR: [
+        { recommendation: { siteId, kind: "CODE", status: { in: ["MERGED", "DEPLOYING"] } } },
+        { mergedAt: { not: null }, recommendation: { siteId, kind: "CODE", status: { in: ["READY_TO_MERGE", "VERIFYING"] } } },
+      ],
+    },
   });
   return n > 0;
 }

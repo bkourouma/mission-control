@@ -222,4 +222,23 @@ describe("compteurs du jour", () => {
     await db.prisma.seoRecommendation.update({ where: { id: enCours.id }, data: { status: "DONE" } });
     expect(await e.hasMergeInFlight(a.id, NOW)).toBe(false);
   });
+
+  it("hasMergeInFlight : une intention de fusion non confirmée compte, la recommandation examinée est écartée", async () => {
+    const a = await mkSite("a.com");
+    const intention = await mkReco(a.id, { kind: "CODE", status: "READY_TO_MERGE" });
+    await e.patchRecState(intention.id, { mergedBy: "AUTOPILOT", mergedAt: NOW, mergeCommitSha: null });
+    expect(await e.hasMergeInFlight(a.id, NOW)).toBe(true);
+    expect(await e.hasMergeInFlight(a.id, NOW, intention.id)).toBe(false);
+    await db.prisma.seoRecommendation.update({ where: { id: intention.id }, data: { status: "VERIFYING" } });
+    expect(await e.hasMergeInFlight(a.id, NOW)).toBe(true);
+    // Confirmée mais statut pas encore avancé : la réconciliation n'a pas terminé, la fusion reste en cours.
+    await e.patchRecState(intention.id, { mergeCommitSha: "c".repeat(40) });
+    expect(await e.hasMergeInFlight(a.id, NOW)).toBe(true);
+    // Annulée, ou fusion manuelle : ne compte pas.
+    await e.patchRecState(intention.id, { mergedBy: null, mergedAt: null, mergeCommitSha: null });
+    expect(await e.hasMergeInFlight(a.id, NOW)).toBe(false);
+    const humain = await mkReco(a.id, { kind: "CODE", status: "READY_TO_MERGE" });
+    await e.patchRecState(humain.id, { mergedBy: "USER", mergedAt: NOW });
+    expect(await e.hasMergeInFlight(a.id, NOW)).toBe(false);
+  });
 });

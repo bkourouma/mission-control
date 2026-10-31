@@ -123,7 +123,7 @@ function mkPolicy(extra: Partial<EffectiveAutopilotPolicy> = {}): EffectiveAutop
 }
 
 function mkLive(extra: Partial<PullRequestLive> = {}): PullRequestLive {
-  return { number: 7, state: "OPEN", draft: false, headSha: SHA, baseRef: "main", mergeable: true, checks: "SUCCESS", changesRequested: false, files: ["src/app/services/page.tsx"], ...extra };
+  return { number: 7, state: "OPEN", draft: false, headSha: SHA, baseRef: "main", headRef: "claude/issue-7", headRepoFullName: "o/r", mergeable: true, checks: "SUCCESS", changesRequested: false, files: ["src/app/services/page.tsx"], ...extra };
 }
 
 /** Faux commun : mémoire à la place de la base, et un journal de tout ce qui est écrit. */

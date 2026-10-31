@@ -90,11 +90,15 @@ describe("runAutopilotCycle", () => {
     expect(skipped[0].errors[0]).toContain("base injoignable");
   });
 
-  it("par défaut, toutes les étapes sont neutres", async () => {
+  it("par défaut, les étapes pas encore écrites sont neutres", async () => {
     vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "");
+    // Fusion, déploiement, contrôle en ligne et retour arrière ont leurs propres tests (ils lisent la base et l'environnement).
+    const writtenElsewhere = ["merge", "deploy", "post-deploy", "rollback"];
+    const neutral = async () => ({ processed: 0, notes: [], errors: [] });
     // Les étapes de vérification lisent la base : dépendances factices (aucune recommandation prête).
     const noDeps = { listRecommendations: async () => [] };
     const steps: Partial<Record<CycleStep, StepFn>> = {
+      ...Object.fromEntries(writtenElsewhere.map((step) => [step, neutral])),
       "verification-start": (c) => startVerifications(c, noDeps),
       "verification-collect": (c) => collectVerifications(c, noDeps),
     };

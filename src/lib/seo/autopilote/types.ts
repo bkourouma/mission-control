@@ -657,6 +657,10 @@ export interface PullRequestLive {
   /** Synthèse des contrôles du commit de tête : SUCCESS, PENDING, FAILURE, NONE (aucun contrôle). */
   checks: "SUCCESS" | "PENDING" | "FAILURE" | "NONE";
   changesRequested: boolean;
+  /** Branche de tête de la PR (doit commencer par « claude/ » pour une fusion automatique). */
+  headRef: string;
+  /** `proprietaire/depot` de la branche de tête (différent du dépôt de base pour un fork). */
+  headRepoFullName: string;
   /**
    * Fichiers de la PR. Le port GitHub DOIT fournir, pour chaque renommage, l'ancien ET le nouveau chemin (`previous_filename` de GitHub),
    * et inclure les fichiers supprimés : un renommage hors d'un chemin protégé ou une suppression ne doivent pas échapper au contrôle.

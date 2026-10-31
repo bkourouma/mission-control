@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as autopilote from "./index";
 import { resolveAuthMode } from "./authentification";
-import { findProtectedPathViolations, matchesGlob } from "./chemins-proteges";
 import { capturePageSnapshot, compareWithBaseline, runPostDeployChecks } from "./controle-en-ligne";
 import { evaluateDeployment, runDeployWatch } from "./deploiement";
 import { generateStatusReport, renderStatusReportMarkdown, runWeeklyStatusReports, statusReportFileName } from "./etat-des-lieux";
@@ -10,7 +9,7 @@ import { buildWeeklySummary, collectAutopilotAlerts, renderWeeklySummary } from 
 import { createGithubPort } from "./ports";
 import { runRollbacks } from "./retour-arriere";
 import { NonImplemente } from "./erreurs";
-import { buildVerifierPrompt, collectVerifications, parseVerifierReport, startVerifications } from "./verificateur";
+import { collectVerifications, startVerifications, type VerifierDeps } from "./verificateur";
 import { hasAutopilotMergeIntent, isVerdictUsable, mergeCancelPatch, mergeConfirmPatch, mergeIntentPatch, verificationLaunchPatch } from "./garde-etat";
 import { ALWAYS_ALLOWED_PATHS, DEFAULT_PROTECTED_PATHS, protectedPatternForSource, type StepContext } from "./types";
 
@@ -35,10 +34,6 @@ async function expectNonImplementeAsync(fn: () => Promise<unknown>, name: string
 
 describe("fonctions pas encore écrites", () => {
   it("les fonctions pures lèvent NonImplemente avec leur nom", () => {
-    expectNonImplemente(() => findProtectedPathViolations([], []), "findProtectedPathViolations");
-    expectNonImplemente(() => matchesGlob("a", "b"), "matchesGlob");
-    expectNonImplemente(() => buildVerifierPrompt(any), "buildVerifierPrompt");
-    expectNonImplemente(() => parseVerifierReport(null), "parseVerifierReport");
     expectNonImplemente(() => evaluateMergeEligibility(any), "evaluateMergeEligibility");
     expectNonImplemente(() => evaluateDeployment([], any), "evaluateDeployment");
     expectNonImplemente(() => compareWithBaseline(any, any), "compareWithBaseline");
@@ -61,7 +56,11 @@ describe("fonctions pas encore écrites", () => {
 
 describe("étapes neutres", () => {
   it("chaque étape par défaut renvoie le résultat neutre", async () => {
-    const steps = [startVerifications, collectVerifications, runAutoMerge, runDeployWatch, runPostDeployChecks, runRollbacks, runWeeklyStatusReports];
+    // Les étapes de vérification lisent la base : on leur injecte des dépendances factices (aucune recommandation prête).
+    const noDeps: Partial<VerifierDeps> = { listRecommendations: async () => [] };
+    const startNoop = (c: StepContext) => startVerifications(c, noDeps);
+    const collectNoop = (c: StepContext) => collectVerifications(c, noDeps);
+    const steps = [startNoop, collectNoop, runAutoMerge, runDeployWatch, runPostDeployChecks, runRollbacks, runWeeklyStatusReports];
     for (const step of steps) expect(await step(ctx)).toEqual({ processed: 0, notes: [], errors: [] });
   });
 

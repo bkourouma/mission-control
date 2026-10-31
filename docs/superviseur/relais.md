@@ -148,8 +148,10 @@ Arborescence sous `WORK_ROOT` (défaut `~/mc-claude/work`, soit `/home/node/mc-c
 
 Le relais prend une demande avec `POST {DASHBOARD_URL}/api/ingest/runs/claim` (Bearer `INGEST_TOKEN`, sans corps) ; la réponse est
 `{ "run": null }` (silence) ou `{ "run": { id, kind?, … } }`. Un `kind` absent vaut `ISSUE`. Aiguillage dans `main` : `SEO_AUDIT` →
-analyse SEO ; `PR_FIX` → correction de CI ; tout le reste → `processRun`, qui traite `SUPERVISEUR` comme tel et tout autre valeur
-comme `ISSUE`.
+analyse SEO ; `PR_FIX` → correction de CI ; `PR_REVIEW` → vérification d'une pull request ; `ISSUE`, `SUPERVISEUR` ou `kind` absent →
+`processRun`. **Tout autre type est refusé (fail-closed)** : le relais rapporte au dashboard `status: "FAILED"` et
+`error: "Type de run inconnu : <valeur assainie, 40 caractères au plus>"`, sans lancer Claude ni appeler `gh` ou `git` (avant, un type
+inconnu était traité comme une issue).
 
 | Type | Champs reçus de `claim` (lus par le relais) | Comportement | Branche | Durée max | Budget |
 |---|---|---|---|---|---|
@@ -157,10 +159,38 @@ comme `ISSUE`.
 | `SEO_AUDIT` | `id`, `title`, `siteDomain`, `prompt`, `files` (`dossier.json`, `pages/NN.md`) | pas de dépôt : écrit les fichiers dans `WORK_ROOT/seo-<id>`, Claude en lecture + recherche web, dernier message = rapport JSON renvoyé dans `report` ; puis, si `GET /api/ingest/runs/:id/publication` donne un dépôt, PR du rapport `.md` dans `docs/seo/rapports/` | `claude/seo-rapport-<jour>-<id6>` | `MC_SEO_MAX_MINUTES` (30) | `MC_CLAUDE_MAX_BUDGET_USD` (5) |
 | `SUPERVISEUR` | mêmes champs que `ISSUE` (`id`, `kind:"SUPERVISEUR"`, `repo`, `title`, `body`, `issueNumber`, `defaultBranch`) | comme `ISSUE` (même issue, même PR « Résout #N », même fiche de suivi), mais Claude est l'orchestrateur : outils `Task`/`Agent` en plus, consigne `buildSupervisorPrompt`, sous-agents en `MC_CLAUDE_MODEL` | `claude/superviseur-<id6>` | `MC_SUPERVISOR_MAX_MINUTES` (45) | `MC_SUPERVISOR_MAX_BUDGET_USD` (5) |
 | `PR_FIX` | `id`, `kind:"PR_FIX"`, `repo`, `branch` (`claude/…`), `prNumber`, `prUrl`, `defaultBranch`, `attempt`, `maxAttempts`, `failures` (`[{name, url, logTail}]`), `title` | corrige la CI d'une PR existante : worktree sur `origin/<branch>`, Claude (`buildFixPrompt`), commit du reste, contrôle des secrets, push sur la **même** branche sans `--force`, jamais de nouvelle PR. Échec si la branche a disparu, si Claude ne commit rien (« Claude n'a rien corrigé ») ou si le distant a avancé (le push est refusé) | branche de la PR | `MC_PR_FIX_MAX_MINUTES` (30) | `MC_PR_FIX_MAX_BUDGET_USD` (3) |
+| `PR_REVIEW` | `id`, `kind:"PR_REVIEW"`, `repo`, `title`, `prNumber`, `prUrl`, `branch` (peut être vide), `defaultBranch`, `headSha`, `prompt`, `auth` | vérification **indépendante et en lecture seule** d'une PR par un second agent (autopilote SEO). Le relais valide `repo`, `prNumber` (entier > 0), `headSha` (40 ou 64 hexadécimaux minuscules) et `prompt` (non vide), sinon échec « paramètres invalides » sans rien lancer. Puis : verrou de dépôt, cache à jour, `refs/pull/<n>/head` récupéré dans `refs/review/<id>` du cache ; si ce n'est pas EXACTEMENT `headSha`, le run **échoue** (« le commit demandé n'est plus la tête de la pull request » ou « commit introuvable ») et Claude n'est jamais lancé. Sinon, dossier `WORK_ROOT/rev-<id>/` (voir ci-dessous), Claude (cwd = ce dossier) avec `prompt` **tel quel** sur l'entrée standard, dernier message dans `report` (chaîne, 100 000 caractères au plus ; vide : échec « Claude n'a rendu aucun message »). Arrêt demandé : `STOPPED`, sans rapport. Aucun commit, aucune poussée, aucune PR, aucun appel `gh` autre que `repo view` ; ni `prUrl` ni `branch` dans le rapport | aucune | `MC_VERIFIER_MAX_MINUTES` (10) | `MC_VERIFIER_MAX_BUDGET_USD` (1) |
+
+**Dossier d'un run `PR_REVIEW`** (`WORK_ROOT/rev-<id assaini>/`, protégé par le verrou `rev-<id>`, supprimé à la fin avec la référence
+`refs/review/<id>` du cache ; aucun worktree git n'est créé, l'export se fait avec un index temporaire hors du dossier) :
+
+| Élément | Contenu |
+|---|---|
+| `pr/` | le dépôt EXACTEMENT au commit `headSha` |
+| `base/` | le dépôt tel qu'il est sur la branche par défaut (`refs/remotes/origin/<défaut>`) : c'est là que Claude lit les règles éditoriales et les sources, jamais dans `pr/` |
+| `diff.patch` | `git diff -M --no-color --no-ext-diff --no-textconv origin/<défaut>...<headSha>`, tronqué à 300 000 caractères avec une ligne finale `[diff tronqué]` |
+| `fichiers.txt` | sortie `--name-status` du même diff, une ligne par fichier |
+
+Dans `pr/` et `base/`, le relais supprime avant le lancement TOUS les liens symboliques (un lien vers `~/.config/gh` ou `~/.claude-env` ne
+doit jamais être lisible), tout dossier `.claude`, tout `.claude.json` et tout `.mcp.json` (Claude ne doit pas charger une configuration
+venue de la PR). Selon le rôle du dossier (`sanitizeTree(dir, { role })`, défaut sûr = `pr`) :
+
+- `pr/` (arbre non fiable) : en plus, tout fichier `CLAUDE.md`, `CLAUDE*.md` et `AGENTS*.md`, à tous les niveaux et sans tenir compte de la casse.
+  Claude Code ne doit pas les charger comme consignes depuis un arbre non fiable ; leur contenu reste visible comme DONNÉE dans `diff.patch`.
+- `base/` (branche par défaut, source des règles lue volontairement) : `CLAUDE.md` et `AGENTS.md` sont conservés, mais `CLAUDE.local.md` est retiré.
+
+Le journal du run indique le nombre d'éléments retirés. Le nom du dépôt, le numéro de PR, `headSha` et le nom du dossier sont validés avant tout appel à git.
+
+**Références orphelines** : au démarrage (`startupCleanup`), pour chaque cache `WORK_ROOT/cache/*.git` (sous le verrou court du cache, sauté s'il est tenu),
+le relais liste `refs/review/*` et supprime (`git update-ref -d`) celles dont le verrou `rev-<clé>` n'est pas tenu par un processus vivant (run interrompu avant
+son nettoyage). Chaque suppression est journalisée (« Référence de vérification orpheline supprimée : … ») ; une référence dont le verrou est tenu est conservée.
 
 Points communs : `--max-budget-usd` est transmis à Claude ; au-delà de la durée maximale, Claude et son groupe de processus sont
 arrêtés (SIGTERM puis SIGKILL après 8 s) et le run échoue (« délai de N min dépassé »). Le modèle est `MC_CLAUDE_MODEL`
-(défaut `claude-sonnet-5-5`) pour tous les types. Un run rapporte son état final au dashboard avec
+(défaut `claude-sonnet-5-5`) pour tous les types. Le claim peut porter `auth` (`"API"` | `"SUBSCRIPTION"`, absent toléré), valable pour **tous**
+les types : le relais ajoute alors `MC_CLAUDE_AUTH=<valeur>` à l'environnement de Claude, donc de la commande `CLAUDE_CMD` (le wrapper
+qui choisit la clé API ou l'abonnement) ; toute autre valeur est ignorée. Le relais ne lit ni ne transmet jamais `ANTHROPIC_API_KEY` ni
+`CLAUDE_CODE_OAUTH_TOKEN` : le wrapper les gère. Les demandes locales de correction n'ont pas d'`auth`. Un run rapporte son état final au dashboard avec
 `POST /api/ingest/runs/:id` : `status` `SUCCESS` | `FAILED` | `STOPPED`, `error`, `branch`, `prUrl`, `issueNumber`, `issueUrl`, `report`.
 
 **Demandes locales de correction.** En plus des runs du dashboard, le relais traite, **après** eux, les demandes déposées par
@@ -173,17 +203,34 @@ reste en place pour la prochaine invocation ; sinon elle est **supprimée une fo
 ## 6. Outils autorisés et interdits
 
 Source : `scripts/relay/tools.mjs` (`toolsFor`, `claudeArgsFor`, `assertSafeToolLists`). Claude est lancé avec
-`-p --output-format stream-json --verbose --permission-mode acceptEdits` (`default` pour `SEO_AUDIT`), `--allowedTools`,
+`-p --output-format stream-json --verbose --permission-mode acceptEdits` (`default` pour `SEO_AUDIT` et `PR_REVIEW`), `--allowedTools`,
 `--disallowedTools`, `--max-budget-usd` et `--model`. La consigne passe sur l'entrée standard. Avant chaque lancement,
 `assertSafeToolLists` refuse (erreur, run non lancé) toute entrée autorisée qui contient `push`, `docker`, `ssh`, `scp`, `sudo`,
 `curl`, `wget`, `gh`, `--force`, `--no-verify`, `.env` ou `openclaw` (et WebFetch/WebSearch hors SEO), ou une liste d'interdits qui
-ne contient plus les interdits de base (`Bash(git push:*)`, `Bash(docker:*)`, `Bash(ssh:*)`, `Read(//home/node/.openclaw/**)`).
+ne contient plus les interdits de base (`Bash(git push:*)`, `Bash(docker:*)`, `Bash(ssh:*)`, `Read(//home/node/.openclaw/**)`). Pour `PR_REVIEW`,
+il lève en plus si l'autorisé contient autre chose que `Read`, `Glob`, `Grep`, ou si l'interdit ne contient pas `Bash`, `Edit`, `Write`,
+`WebFetch`, `WebSearch` et `Bash(git push:*)`.
 
 | Type | Outils autorisés | Interdits |
 |---|---|---|
 | `ISSUE`, `PR_FIX` | `Read`, `Glob`, `Grep`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `TodoWrite`, `Bash(git status\|diff\|log\|show\|add\|commit:*)`, `Bash(npm\|npx\|node\|pnpm\|yarn:*)`, `Bash(ls:*)`, `Bash(mkdir:*)` | liste commune ci-dessous |
 | `SUPERVISEUR` | ceux d'`ISSUE` + `Task`, `Agent` | liste commune ci-dessous |
 | `SEO_AUDIT` | `Read`, `Glob`, `Grep`, `TodoWrite`, `WebSearch`, `WebFetch` | `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, et `Read`/`Glob`/`Grep` sur `//home/node/.openclaw/**` |
+| `PR_REVIEW` | `Read`, `Glob`, `Grep` (rien d'autre) | `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Task`, `Agent`, `TodoWrite`, `WebFetch`, `WebSearch`, la liste commune ci-dessous, et `Read`/`Glob`/`Grep` sur les chemins bornés ci-dessous (OpenClaw, secrets, système, HOME, dossiers internes du relais) ; lancé avec `--strict-mcp-config` |
+
+Le vérificateur (`PR_REVIEW`) n'a ni `Bash` ni `Edit` : il ne peut ni exécuter de commande (donc ni git, ni gh, ni npm), ni modifier un fichier,
+ni joindre le réseau, ni lancer de sous-agent ; il lit seulement le dossier `rev-<id>/` préparé par le relais.
+
+**Lectures bornées du vérificateur** (`VERIFIER_DISALLOWED_TOOLS` et `claudeArgsFor("PR_REVIEW", { …, workRoot })`), interdites en `Read`, `Glob` et `Grep` :
+
+- système : `//proc/**`, `//sys/**`, `//etc/**`, `//root/**` ;
+- HOME (formes `~/…` et `//home/node/…`) : `.claude/**`, `.claude.json`, `.claude-env*` et `.claude-env*/**` (donc aussi `.claude-env-api` et
+  `.claude-env-abonnement`), `.config/**`, `.ssh/**`, `.gitconfig`, `.git-credentials`, `.npmrc`, `.openclaw/**` ;
+- dossiers internes du relais, ajoutés quand `workRoot` est transmis (`cfg.workRoot`, forme absolue `//…`) : `<WORK_ROOT>/cache/**`, `<WORK_ROOT>/wt/**`,
+  `<WORK_ROOT>/state/**`, `<WORK_ROOT>/seo-*/**`. Jamais le dossier `rev-<id>` lui-même, que Claude doit lire.
+
+`--strict-mcp-config` est ajouté aux arguments de `PR_REVIEW` UNIQUEMENT : aucun serveur MCP n'est chargé. `assertSafeToolLists` reste cohérent : les
+outils autorisés restent exactement `Read`, `Glob`, `Grep`.
 
 (La notation `git status\|diff\|…` abrège une entrée par commande dans le code : `Bash(git status:*)`, `Bash(git diff:*)`, etc.)
 
@@ -202,7 +249,8 @@ si la branche ne commence pas par `claude/` ou égale la base), jamais `--force`
 (les fichiers sensibles `.env*` hors `.env.example`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.npmrc`… sont écartés du commit ;
 s'ils sont déjà commités par Claude, le run échoue et rien n'est poussé). L'environnement de Claude est une liste blanche
 (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TZ`, `CLAUDE_CONFIG_DIR`, `NODE_OPTIONS`, `npm_config_cache`, `NPM_CONFIG_CACHE`, `CI=1`,
-et pour `SUPERVISEUR` `CLAUDE_CODE_SUBAGENT_MODEL`) : ni `INGEST_TOKEN`, ni `AGENT_TOKEN`, ni jeton de la passerelle.
+et, ajoutées par le relais, `CLAUDE_CODE_SUBAGENT_MODEL` pour `SUPERVISEUR` et `MC_CLAUDE_AUTH` quand le run demande `API` ou `SUBSCRIPTION`) :
+ni `INGEST_TOKEN`, ni `AGENT_TOKEN`, ni jeton de la passerelle, ni `ANTHROPIC_API_KEY`, ni `CLAUDE_CODE_OAUTH_TOKEN` (même si le relais les a).
 
 **Limite connue** : `node`, `npm`, `npx`, `pnpm` et `yarn` exécutent du code du dépôt (indispensable pour les tests). Ce code n'est
 pas confiné par les listes d'outils : il tourne dans le conteneur OpenClaw et pourrait en principe lire `/home/node/.openclaw`
@@ -467,7 +515,7 @@ journalisé (sortie d'erreur), on continue, code 0 ; **401 / 403** : « jeton re
 injoignable », code 0. Aucun nouvel essai dans le cycle : le suivant (5 min plus tard) renvoie l'instantané complet. Le jeton n'est
 jamais affiché (masqué `***` dans tous les messages).
 
-### (c) Créer des runs `SUPERVISEUR` et `PR_FIX` depuis le dashboard
+### (c) Créer des runs `SUPERVISEUR`, `PR_FIX` et `PR_REVIEW` depuis le dashboard
 
 État actuel du dashboard (vérifié dans ce lot) : l'énumération Prisma `RunKind` ne contient que `ISSUE` et `SEO_AUDIT`, et
 `claimNextRun` ne renvoie que ces deux formes (`kind: "ISSUE"` avec `repo`, `title`, `body`, `issueNumber`, `defaultBranch`, ou
@@ -486,13 +534,25 @@ jamais affiché (masqué `***` dans tous les messages).
    corrections successives sur le même échec gaspilleraient une tentative).
 5. Traiter les statuts finaux comme aujourd'hui (`SUCCESS`, `FAILED`, `STOPPED`) ; un `PR_FIX` réussi ne renvoie ni `prUrl` ni
    `issueNumber` (pas de nouvelle PR) : `branch` suffit.
+6. **`PR_REVIEW`** : `claimNextRun` doit renvoyer `{ id, kind: "PR_REVIEW", repo, title, prNumber, prUrl, branch, defaultBranch, headSha, prompt, auth }`.
+   `headSha` (commit complet, minuscules) et `prompt` (consigne déjà construite, que le relais ne modifie pas) sont rangés par le dashboard
+   dans le corps du run ; `branch` peut être vide ; `defaultBranch` ne sert que si `gh repo view` échoue. `recordReport` doit enregistrer
+   le champ `report` d'un `PR_REVIEW` : une **chaîne** (le dernier message de Claude, 100 000 caractères au plus), et non un objet JSON comme
+   pour `SEO_AUDIT`. Le dashboard lit UNIQUEMENT `report` pour un `PR_REVIEW` (plus aucun repli sur `summary`) : le relais envoie donc toujours `report`
+   (chaîne = dernier message de Claude, jamais omise sur un run réussi). Le run échoue (`FAILED`) si la PR n'est plus à `headSha` : le dashboard
+   doit alors recréer une vérification pour le nouveau commit plutôt que de réutiliser l'avis. Un `PR_REVIEW` réussi ne renvoie ni `prUrl` ni `branch`.
+7. **`auth`** : pour TOUS les types, le claim peut ajouter `auth: "API" | "SUBSCRIPTION"` (absent toléré, toute autre valeur ignorée) ; le
+   relais le transmet à la commande de Claude sous la forme de la variable `MC_CLAUDE_AUTH`.
+8. **Type inconnu** : tout `kind` que le relais ne connaît pas est rapporté `FAILED` sans être traité ; ne l'émettre qu'après avoir déployé le
+   relais qui le comprend.
 
 ## 10. Variables d'environnement
 
 `run-job.sh` transmet au conteneur **par leur nom** (jamais leur valeur sur la ligne de commande) toutes les variables `MC_*` définies
 dans `.env` ou l'environnement de l'hôte, ainsi que `INGEST_TOKEN`, `APP_URL`, `DASHBOARD_URL=http://mission-control:3000` et, pour
 `pr-follow` seulement, `AGENT_TOKEN`. `MC_SLOT` et `MC_CLAUDE_MAX_PARALLEL` sont posés par `run-job.sh` lui-même pour `claude`.
-Une durée ou un budget absent, non numérique ou ≤ 0 prend sa valeur par défaut.
+Une durée ou un budget absent, non numérique ou ≤ 0 prend sa valeur par défaut. L'environnement de Claude reste une liste blanche
+(section 6) : `ANTHROPIC_API_KEY` et `CLAUDE_CODE_OAUTH_TOKEN` ne lui sont jamais passés par le relais.
 
 | Nom | Défaut | Rôle | Lue par |
 |---|---|---|---|
@@ -501,7 +561,7 @@ Une durée ou un budget absent, non numérique ou ≤ 0 prend sa valeur par déf
 | `DASHBOARD_URL` | `http://127.0.0.1:3200` (forcé à `http://mission-control:3000` par `run-job.sh`) | adresse du dashboard | relais, pr-follow |
 | `APP_URL` | vide | adresse publique du dashboard (lien « suivi du run » dans la PR) | relais |
 | `GIT_CMD`, `GH_CMD`, `CLAUDE_CMD` | `git`, `gh`, `claude` | commandes (découpées comme « docker exec foo gh ») | relais ; pr-follow : `GH_CMD` |
-| `WORK_ROOT` | `~/mc-claude/work` | dossier de travail (caches, worktrees, `seo-*`) | relais, pr-follow |
+| `WORK_ROOT` | `~/mc-claude/work` | dossier de travail (caches, worktrees, `seo-*`, `rev-*`) ; transmis aux interdits de lecture du vérificateur (`cache/`, `wt/`, `state/`, `seo-*/`, section 6) | relais, pr-follow |
 | `MC_STATE_DIR` | `state` à côté de `WORK_ROOT` (`~/mc-claude/state`) | dossier d'état : `locks/`, `prs/`, `fix-requests/` | relais, pr-follow |
 | `MC_CLAUDE_MAX_PARALLEL` | 2 (1 à 8) | nombre d'emplacements | `run-job.sh` (applique) ; relais (affiche, et applique la limite sans `MC_SLOT`) |
 | `MC_SLOT` | posé par `run-job.sh` | numéro d'emplacement ; sans lui, le relais prend un verrou `slot-<i>` | relais |
@@ -516,6 +576,9 @@ Une durée ou un budget absent, non numérique ou ≤ 0 prend sa valeur par déf
 | `MC_SUPERVISOR_MAX_SUBAGENTS` | 3 (1 à 3) | sous-agents simultanés demandés à l'orchestrateur | relais |
 | `MC_PR_FIX_MAX_MINUTES` | 30 | durée maximale d'une correction de CI | relais |
 | `MC_PR_FIX_MAX_BUDGET_USD` | 3 | plafond de dépense d'une correction de CI | relais |
+| `MC_VERIFIER_MAX_MINUTES` | 10 | durée maximale d'une vérification de pull request (`PR_REVIEW`) | relais |
+| `MC_VERIFIER_MAX_BUDGET_USD` | 1 | plafond de dépense d'une vérification de pull request | relais |
+| `MC_CLAUDE_AUTH` | non lue | **posée par le relais** dans l'environnement de Claude d'après `run.auth` (`API` ou `SUBSCRIPTION`) ; le wrapper `CLAUDE_CMD` en déduit la clé API ou l'abonnement. Une valeur présente dans l'environnement du relais n'est jamais transmise | relais (écrit), wrapper |
 | `MC_PR_FIX_MAX_ATTEMPTS` | 2 | tentatives de correction par PR ; 0 = aucune demande déposée (pr-follow) ni traitée (relais). Le relais accepte un entier de 0 à 10 (sinon 2) ; pr-follow accepte tout entier ≥ 0 : garder la même valeur des deux côtés, ≤ 10 | relais, pr-follow |
 | `MC_PR_FOLLOW_REPOS` | vide | dépôts à suivre en plus (virgules) | pr-follow |
 | `MC_PR_FOLLOW_DAYS` | 14 | fenêtre des PR fermées/fusionnées (jours, entier ≥ 1) | pr-follow |
@@ -658,15 +721,16 @@ d'emplacements, dossiers de cache et d'état), `✓ limites` (par type). Code 1 
 
 ### Tests
 
-Lancer : `npx vitest run scripts/relay/ scripts/relay-claude.test.mjs scripts/relay-claude-parallel.test.mjs scripts/relay-claude-kinds.test.mjs`
-(la configuration inclut `scripts/**/*.test.mjs`). Lint : `npx eslint scripts/relay`.
+Lancer : `npx vitest run scripts --maxWorkers=2` (ou, en ciblé, `scripts/relay/`, `scripts/relay-claude.test.mjs`, `scripts/relay-claude-parallel.test.mjs`,
+`scripts/relay-claude-kinds.test.mjs`, `scripts/relay-claude-review.test.mjs`)
+(la configuration inclut `scripts/**/*.test.mjs`). Lint : `npx eslint scripts/relay-claude.mjs scripts/relay scripts/relay-claude-review.test.mjs`.
 
 | Fichier | Couvre |
 |---|---|
 | `scripts/relay/relay-locks.test.mjs` | noms sûrs, `isPidAlive`, `tryAcquire` (création atomique, péremption par pid mort / durée / fichier illisible, reprise à un seul gagnant, `release` par jeton), `acquire` avec attente, `listLocks` |
 | `scripts/relay/relay-slots.test.mjs` | `parseMaxParallel` (bornes 1..8, défaut 2), `pickRunnable` (emplacements, un seul run par dépôt, doublons, worktree occupé, ordre par ancienneté) |
 | `scripts/relay/relay-worktrees.test.mjs` | noms de branches (suffixe), `isClaudeBranch`, `pushArgs` (jamais la branche par défaut ni `--force`), `ensureCache`, `addWorktree` / `removeWorktree`, `cleanupOrphans`, avec un vrai git local et un faux `gh` |
-| `scripts/relay/relay-tools.test.mjs` | listes d'outils par type, `toolsFor`, `assertSafeToolLists` (entrées dangereuses refusées), `claudeArgsFor`, `limitsFor` (défauts, valeurs invalides) |
+| `scripts/relay/relay-tools.test.mjs` | listes d'outils par type (dont `PR_REVIEW` : Read/Glob/Grep seulement), `toolsFor`, `assertSafeToolLists` (entrées dangereuses refusées), `claudeArgsFor` (dont `--strict-mcp-config` et lectures bornées avec `workRoot`), `limitsFor` (défauts, valeurs invalides) |
 | `scripts/relay/relay-prompts.test.mjs` | `buildSupervisorPrompt` et `buildFixPrompt` (données encadrées, règles, troncature des journaux) |
 | `scripts/relay/relay-state.test.mjs` | `stateDir`, `prKey`, écriture atomique, fiches de PR (`recordOpenedPr` sans écraser les compteurs), demandes de correction |
 | `scripts/relay/relay-pr-follow-lib.test.mjs` | `summarizeChecks`, `summarizeReviews`, `summarizeComments`, `failedRunId`, `normalizePr`, `derivedStatus`, `decideFix`, `buildStatusPayload` |
@@ -674,6 +738,8 @@ Lancer : `npx vitest run scripts/relay/ scripts/relay-claude.test.mjs scripts/re
 | `scripts/relay-claude.test.mjs` | relais de bout en bout (existant, adapté) : issue, branche, PR, secrets, arrêt, délai, analyse SEO, `--check` |
 | `scripts/relay-claude-parallel.test.mjs` | (en cours d'écriture par un autre agent) parallélisme : verrous de dépôt, emplacements, worktrees distincts, nettoyage |
 | `scripts/relay-claude-kinds.test.mjs` | runs `SUPERVISEUR` et `PR_FIX`, demandes locales de correction, consigne `context: "integration"` |
+| `scripts/relay-claude-review.test.mjs` | run `PR_REVIEW` de bout en bout (vrai git, faux `gh` / `claude` / dashboard) : dossier `rev-<id>` (`pr/`, `base/`, `diff.patch`, `fichiers.txt`), outils en lecture seule, rapport, aucune écriture distante, PR qui a avancé, commit inconnu, paramètres invalides, liens, `.claude` et fichiers de consignes retirés (AGENTS.md de base/ gardé, visible dans diff.patch), interdits de lecture bornés et `--strict-mcp-config`, arrêt, erreur, délai ; `MC_CLAUDE_AUTH` (PR_REVIEW, ISSUE, SEO_AUDIT, valeurs refusées, secrets absents) ; type de run inconnu refusé ; `authEnv`, `claudeEnv`, nettoyage des `rev-*` orphelins et des références `refs/review/*` orphelines (vrai cache) |
+| `scripts/relay/relay-verifier.test.mjs` | `isSafeHeadSha`, `reviewDirName`, `assertExactHead`, `fetchPullHead`, `exportTree` (sans worktree), `buildDiff` (renommage, troncature), `sanitizeTree` (liens symboliques, jonctions Windows, `.claude`, `.mcp.json`, rôles `pr` / `base` pour CLAUDE*.md et AGENTS*.md), `cleanupReviewRefs` et `sweepOrphanReviewRefs` avec un vrai git local |
 | `scripts/relay/relay-integration-follow-lib.test.mjs` | `selectLot`, `lotSignature`, `shouldRun`, `planFixRequests`, masquage des notes |
 | `scripts/relay/relay-integration-follow.test.mjs` | cycle complet avec faux `gh` et faux `integrate` : `READY_TO_MERGE`, `NEEDS_FIX` (conflit → demande), lot non prêt, dépôt occupé, `--dry-run`, désactivation, lot disparu, délai, JSON illisible, jetons absents de l'environnement du fils |
 

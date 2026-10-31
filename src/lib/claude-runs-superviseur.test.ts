@@ -22,6 +22,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-runs-sup-"));
   const url = `file:${join(dir, "test.db").replace(/\\/g, "/")}`;
   process.env.DATABASE_URL = url;
+  // Ces tests ne portent pas sur l'authentification : l'abonnement est déclaré prêt pour qu'ils restent valables après la date de bascule.
+  process.env.MC_CLAUDE_SUBSCRIPTION_READY = "1";
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
   db = await import("@/lib/db");
   runs = await import("@/lib/claude-runs");
@@ -52,6 +54,8 @@ const fixInput = (over: Partial<Parameters<Mod["createPrFixRun"]>[0]> = {}) => (
   ...over,
 });
 const ok = async () => null;
+/** Horloge fixée avant la date de bascule (2026-11-16) : le mode `auth` attendu est « API », quelle que soit la date réelle d'exécution. */
+const NOW = new Date("2026-11-05T12:00:00.000Z");
 
 /** Insère directement un run PR_FIX (sans passer par les contrôles de createPrFixRun). */
 const rawFix = (data: Record<string, unknown> = {}) =>
@@ -63,7 +67,7 @@ describe("SUPERVISEUR", () => {
   it("createRun accepte kind SUPERVISEUR, et claimNextRun renvoie la forme d'une issue", async () => {
     const created = await runs.createRun(projectId, { repo: REPO_A, title: "Mission", body: "Descriptif" }, { kind: "SUPERVISEUR" });
     expect(created).toMatchObject({ kind: "SUPERVISEUR", status: "QUEUED", repo: REPO_A });
-    expect(await runs.claimNextRun()).toEqual({ id: created.id, kind: "SUPERVISEUR", repo: REPO_A, title: "Mission", body: "Descriptif", issueNumber: null, defaultBranch: "main" });
+    expect(await runs.claimNextRun({ now: NOW })).toEqual({ id: created.id, kind: "SUPERVISEUR", repo: REPO_A, title: "Mission", body: "Descriptif", issueNumber: null, defaultBranch: "main", auth: "API" });
   });
   it("par défaut, createRun reste une ISSUE", async () => {
     expect((await runs.createRun(projectId, { repo: REPO_A, issueNumber: 3 })).kind).toBe("ISSUE");
@@ -81,7 +85,7 @@ describe("SUPERVISEUR", () => {
 describe("PR_FIX : prise par le relais", () => {
   it("renvoie la forme attendue, avec valeurs par défaut et liste d'échecs illisible → vide", async () => {
     const full = await rawFix({ fixAttempt: 2, fixMaxAttempts: 3, fixFailures: JSON.stringify([{ name: "lint", url: null, logTail: "boom" }, { name: "build", url: "https://x/y" }, { pasDeNom: 1 }]) });
-    expect(await runs.claimNextRun()).toEqual({
+    expect(await runs.claimNextRun({ now: NOW })).toEqual({
       id: full.id,
       kind: "PR_FIX",
       repo: REPO_A,
@@ -93,6 +97,7 @@ describe("PR_FIX : prise par le relais", () => {
       attempt: 2,
       maxAttempts: 3,
       failures: [{ name: "lint", url: null, logTail: "boom" }, { name: "build", url: "https://x/y" }],
+      auth: "API",
     });
     await runs.recordReport(full.id, { events: [], status: "SUCCESS" });
 

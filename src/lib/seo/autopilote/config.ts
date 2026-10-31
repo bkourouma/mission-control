@@ -10,7 +10,8 @@
  */
 
 // Même liste que `isSupervisorEnabled` (../superviseur/config.ts), qui ne l'exporte pas : à garder identique.
-const VRAIES = ["1", "true", "vrai", "oui", "yes", "on", "enabled", "enable", "active", "activé", "actif"];
+/** Valeurs vraies reconnues pour les interrupteurs d'environnement (réutilisées par les autres modules de l'autopilote). */
+export const VRAIES = ["1", "true", "vrai", "oui", "yes", "on", "enabled", "enable", "active", "activé", "actif"];
 
 function isEnabled(raw: string | undefined, env: NodeJS.ProcessEnv, optIn: boolean): boolean {
   const value = (raw ?? "").trim().toLowerCase();

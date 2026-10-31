@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as autopilote from "./index";
-import { checkAiBudget, monthlyAiSpendUsd, resolveAuthMode } from "./authentification";
+import { resolveAuthMode } from "./authentification";
 import { findProtectedPathViolations, matchesGlob } from "./chemins-proteges";
 import { capturePageSnapshot, compareWithBaseline, runPostDeployChecks } from "./controle-en-ligne";
 import { evaluateDeployment, runDeployWatch } from "./deploiement";
@@ -50,8 +50,6 @@ describe("fonctions pas encore écrites", () => {
     await expectNonImplementeAsync(() => capturePageSnapshot("https://exemple.test"), "capturePageSnapshot");
     await expectNonImplementeAsync(() => buildWeeklySummary(ctx.now), "buildWeeklySummary");
     await expectNonImplementeAsync(() => generateStatusReport("s"), "generateStatusReport");
-    await expectNonImplementeAsync(() => monthlyAiSpendUsd(null, ctx.now), "monthlyAiSpendUsd");
-    await expectNonImplementeAsync(() => checkAiBudget("s"), "checkAiBudget");
   });
 
   it("le port GitHub réel lève NonImplemente pour chaque méthode", () => {

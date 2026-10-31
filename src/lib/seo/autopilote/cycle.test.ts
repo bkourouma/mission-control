@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runAutopilotCycle } from "./cycle";
 import { CYCLE_STEPS, STEPS_ACTIVE_WHEN_DISABLED, type CycleStep, type StepContext, type StepOutcome } from "./types";
 
@@ -18,6 +18,10 @@ function recorder() {
   }
   return { calls, steps };
 }
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("runAutopilotCycle", () => {
   it("exécute les 9 étapes dans l'ordre", async () => {
@@ -86,13 +90,16 @@ describe("runAutopilotCycle", () => {
   });
 
   it("par défaut, toutes les étapes sont neutres", async () => {
+    vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "");
     const r = await runAutopilotCycle({ now: NOW, loadPolicy: enabled });
     expect(r.steps).toHaveLength(CYCLE_STEPS.length);
     for (const s of r.steps) {
       expect(s.processed).toBe(0);
       expect(s.notes).toEqual([]);
       expect(s.errors).toEqual([]);
-      expect(s.skipped).toBeUndefined();
+      // Détection d'événements et approbation exigent MC_SEO_AUTONOMY_ENABLED (absente ici) : elles se déclarent « sautées ».
+      if (s.step === "events" || s.step === "approval") expect(s.skipped).toBe("KILL_SWITCH");
+      else expect(s.skipped).toBeUndefined();
     }
   });
 });

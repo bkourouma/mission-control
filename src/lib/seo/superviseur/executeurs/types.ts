@@ -26,6 +26,8 @@ export interface ExecContext {
   /** Ajoute une ligne horodatée au journal de l'exécution (masquée et bornée par `journal.ts`). */
   log: (line: string) => Promise<void>;
   now: () => Date;
+  /** Qui a demandé l'application (voir `ApplyOrigin`) ; absent = une personne. */
+  origin?: ApplyOrigin;
 }
 
 /**
@@ -102,7 +104,12 @@ export interface ApplyResult {
   completion: Promise<void>;
 }
 
+/** Origine d'une application : une personne (clic « Appliquer », défaut) ou l'autopilote (approbation automatique). */
+export type ApplyOrigin = "AUTOPILOT" | "HUMAN";
+
 export interface ApplyOptions {
+  /** Qui demande l'application ; `HUMAN` par défaut. Tracé dans le journal d'exécution ; une modification du site demandée par l'autopilote marque son run Claude comme automatique. */
+  origin?: ApplyOrigin;
   /** Exécuteurs de remplacement (tests : dépendances injectées). */
   executors?: Partial<Record<RecommendationKind, Executor>>;
   now?: () => Date;

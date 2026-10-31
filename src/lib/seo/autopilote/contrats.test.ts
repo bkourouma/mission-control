@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as autopilote from "./index";
-import { evaluateAutoApproval, runAutoApproval } from "./approbation";
 import { checkAiBudget, monthlyAiSpendUsd, resolveAuthMode } from "./authentification";
 import { findProtectedPathViolations, matchesGlob } from "./chemins-proteges";
 import { capturePageSnapshot, compareWithBaseline, runPostDeployChecks } from "./controle-en-ligne";
-import { detectSiteEvents, isGscChangeSignificant, runEventTriggers } from "./declencheurs";
 import { evaluateDeployment, runDeployWatch } from "./deploiement";
 import { generateStatusReport, renderStatusReportMarkdown, runWeeklyStatusReports, statusReportFileName } from "./etat-des-lieux";
 import { evaluateMergeEligibility, runAutoMerge } from "./fusion";
@@ -37,8 +35,6 @@ async function expectNonImplementeAsync(fn: () => Promise<unknown>, name: string
 
 describe("fonctions pas encore écrites", () => {
   it("les fonctions pures lèvent NonImplemente avec leur nom", () => {
-    expectNonImplemente(() => isGscChangeSignificant(any, any), "isGscChangeSignificant");
-    expectNonImplemente(() => evaluateAutoApproval(any), "evaluateAutoApproval");
     expectNonImplemente(() => findProtectedPathViolations([], []), "findProtectedPathViolations");
     expectNonImplemente(() => matchesGlob("a", "b"), "matchesGlob");
     expectNonImplemente(() => buildVerifierPrompt(any), "buildVerifierPrompt");
@@ -51,7 +47,6 @@ describe("fonctions pas encore écrites", () => {
   });
 
   it("les fonctions asynchrones rejettent NonImplemente avec leur nom", async () => {
-    await expectNonImplementeAsync(() => detectSiteEvents("s"), "detectSiteEvents");
     await expectNonImplementeAsync(() => capturePageSnapshot("https://exemple.test"), "capturePageSnapshot");
     await expectNonImplementeAsync(() => buildWeeklySummary(ctx.now), "buildWeeklySummary");
     await expectNonImplementeAsync(() => generateStatusReport("s"), "generateStatusReport");
@@ -68,7 +63,7 @@ describe("fonctions pas encore écrites", () => {
 
 describe("étapes neutres", () => {
   it("chaque étape par défaut renvoie le résultat neutre", async () => {
-    const steps = [runEventTriggers, runAutoApproval, startVerifications, collectVerifications, runAutoMerge, runDeployWatch, runPostDeployChecks, runRollbacks, runWeeklyStatusReports];
+    const steps = [startVerifications, collectVerifications, runAutoMerge, runDeployWatch, runPostDeployChecks, runRollbacks, runWeeklyStatusReports];
     for (const step of steps) expect(await step(ctx)).toEqual({ processed: 0, notes: [], errors: [] });
   });
 

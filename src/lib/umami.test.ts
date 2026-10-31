@@ -202,7 +202,7 @@ describe("lecture des statistiques", () => {
 
   it("détail : séries, pages, pays, et « Direct » = visiteurs sans site référent", async () => {
     const client = createUmamiClient(config, fakeUmami().impl);
-    const d = await siteDetail(client, { id: "b", name: "Beta", domain: "beta.test" }, "30d", Date.now(), "UTC");
+    const d = await siteDetail(client, { id: "b", name: "Beta", domain: "beta.test" }, "30d", Date.parse("2026-10-20T12:00:00Z"), "UTC"); // date fixe : la fausse série d'Umami contient le 1er octobre
     expect(d.pages).toEqual([{ label: "/", value: 6 }, { label: "/pricing", value: 3 }]);
     expect(d.countries).toEqual([{ label: "FR", value: 7 }]);
     // 9 visiteurs, 4 venus de google.com → 5 sans origine connue (le « null » d'Umami est écarté, pas compté deux fois).

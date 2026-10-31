@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { avgDuration, bounceRate, bucketKey, formatCount, formatDuration, mergeSeries, percentChange, spanOf } from "@/lib/analytics";
 import { createUmamiClient, getDetail, getOverview, resetUmamiCache, siteDetail, umamiConfig, type FetchLike } from "@/lib/umami";
 
@@ -201,8 +201,12 @@ describe("lecture des statistiques", () => {
   });
 
   it("détail : séries, pages, pays, et « Direct » = visiteurs sans site référent", async () => {
+    // Horloge fixe : la fausse série d'Umami contient le 1er octobre, qui doit rester dans la fenêtre de 30 jours.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00Z"));
+    onTestFinished(() => vi.useRealTimers());
     const client = createUmamiClient(config, fakeUmami().impl);
-    const d = await siteDetail(client, { id: "b", name: "Beta", domain: "beta.test" }, "30d", Date.parse("2026-10-20T12:00:00Z"), "UTC"); // date fixe : la fausse série d'Umami contient le 1er octobre
+    const d = await siteDetail(client, { id: "b", name: "Beta", domain: "beta.test" }, "30d", Date.now(), "UTC");
     expect(d.pages).toEqual([{ label: "/", value: 6 }, { label: "/pricing", value: 3 }]);
     expect(d.countries).toEqual([{ label: "FR", value: 7 }]);
     // 9 visiteurs, 4 venus de google.com → 5 sans origine connue (le « null » d'Umami est écarté, pas compté deux fois).

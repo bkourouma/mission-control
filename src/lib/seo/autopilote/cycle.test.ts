@@ -86,7 +86,8 @@ describe("runAutopilotCycle", () => {
   });
 
   it("par défaut, toutes les étapes sont neutres", async () => {
-    const r = await runAutopilotCycle({ now: NOW, loadPolicy: enabled });
+    // L'étape des états des lieux lit la base : elle est testée à part (etat-des-lieux.integration.test.ts).
+    const r = await runAutopilotCycle({ now: NOW, loadPolicy: enabled, steps: { reports: async () => ({ processed: 0, notes: [], errors: [] }) } });
     expect(r.steps).toHaveLength(CYCLE_STEPS.length);
     for (const s of r.steps) {
       expect(s.processed).toBe(0);

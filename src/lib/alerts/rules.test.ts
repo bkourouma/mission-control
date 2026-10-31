@@ -115,6 +115,16 @@ describe("composeDigest", () => {
     );
     expect(avecResume.indexOf("Bonjour")).toBeLessThan(avecResume.indexOf("🔎 SEO"));
   });
+  it("alertes Autopilote groupées : lien du journal en pied, absent sinon", () => {
+    const auto = (i: number) => ({ key: `a${i}`, kind: "seo-autopilot" as const, text: `🟠 Alpha — CI en échec — « Titre ${i} »\nPR : x\nlien` });
+    const t = composeDigest([auto(1), auto(2)], "https://mc.exemple.com/");
+    expect(t).toContain("• 🟠 Alpha — CI en échec — « Titre 1 »");
+    expect(t).toContain("Détails : https://mc.exemple.com/seo/autopilote");
+    expect(t).not.toContain("PR : x");
+    expect(composeDigest(mk(3), "https://mc.exemple.com/")).not.toContain("/seo/autopilote");
+    const avecResume = composeDigest([{ key: "d", kind: "digest", text: "Bonjour" }, auto(1)], "https://mc.exemple.com/");
+    expect(avecResume).toContain("Détails : https://mc.exemple.com/seo/autopilote");
+  });
   it("au-delà de 8 : « … et N autres »", () => {
     const t = composeDigest(mk(11), "http://l");
     expect(t).toContain("• ligne 7");

@@ -6,9 +6,8 @@ import { findProtectedPathViolations, matchesGlob } from "./chemins-proteges";
 import { capturePageSnapshot, compareWithBaseline, runPostDeployChecks } from "./controle-en-ligne";
 import { detectSiteEvents, isGscChangeSignificant, runEventTriggers } from "./declencheurs";
 import { evaluateDeployment, runDeployWatch } from "./deploiement";
-import { generateStatusReport, renderStatusReportMarkdown, runWeeklyStatusReports, statusReportFileName } from "./etat-des-lieux";
+import { statusReportFileName } from "./etat-des-lieux";
 import { evaluateMergeEligibility, runAutoMerge } from "./fusion";
-import { buildWeeklySummary, collectAutopilotAlerts, renderWeeklySummary } from "./notifications";
 import { createGithubPort } from "./ports";
 import { runRollbacks } from "./retour-arriere";
 import { NonImplemente } from "./erreurs";
@@ -46,15 +45,11 @@ describe("fonctions pas encore écrites", () => {
     expectNonImplemente(() => evaluateMergeEligibility(any), "evaluateMergeEligibility");
     expectNonImplemente(() => evaluateDeployment([], any), "evaluateDeployment");
     expectNonImplemente(() => compareWithBaseline(any, any), "compareWithBaseline");
-    expectNonImplemente(() => renderWeeklySummary(any, ""), "renderWeeklySummary");
-    expectNonImplemente(() => renderStatusReportMarkdown(any), "renderStatusReportMarkdown");
   });
 
   it("les fonctions asynchrones rejettent NonImplemente avec leur nom", async () => {
     await expectNonImplementeAsync(() => detectSiteEvents("s"), "detectSiteEvents");
     await expectNonImplementeAsync(() => capturePageSnapshot("https://exemple.test"), "capturePageSnapshot");
-    await expectNonImplementeAsync(() => buildWeeklySummary(ctx.now), "buildWeeklySummary");
-    await expectNonImplementeAsync(() => generateStatusReport("s"), "generateStatusReport");
     await expectNonImplementeAsync(() => monthlyAiSpendUsd(null, ctx.now), "monthlyAiSpendUsd");
     await expectNonImplementeAsync(() => checkAiBudget("s"), "checkAiBudget");
   });
@@ -68,12 +63,8 @@ describe("fonctions pas encore écrites", () => {
 
 describe("étapes neutres", () => {
   it("chaque étape par défaut renvoie le résultat neutre", async () => {
-    const steps = [runEventTriggers, runAutoApproval, startVerifications, collectVerifications, runAutoMerge, runDeployWatch, runPostDeployChecks, runRollbacks, runWeeklyStatusReports];
+    const steps = [runEventTriggers, runAutoApproval, startVerifications, collectVerifications, runAutoMerge, runDeployWatch, runPostDeployChecks, runRollbacks];
     for (const step of steps) expect(await step(ctx)).toEqual({ processed: 0, notes: [], errors: [] });
-  });
-
-  it("collectAutopilotAlerts renvoie une liste vide", async () => {
-    expect(await collectAutopilotAlerts({ alertAutopilot: true, autopilotWeekly: true }, { now: ctx.now, since: ctx.now, appUrl: "https://exemple.test" })).toEqual([]);
   });
 });
 

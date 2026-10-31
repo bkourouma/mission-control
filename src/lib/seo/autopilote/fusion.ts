@@ -191,12 +191,12 @@ async function reconcile(run: Run): Promise<void> {
     where: {
       mergedBy: "AUTOPILOT",
       mergedAt: { not: null },
-      recommendation: { kind: "CODE", prNumber: { not: null }, status: { in: ["READY_TO_MERGE", "MERGED"] } },
+      recommendation: { kind: "CODE", prNumber: { not: null }, status: { in: ["READY_TO_MERGE", "VERIFYING", "MERGED"] } },
     },
     select: { recommendationId: true, mergeCommitSha: true, deployState: true, recommendation: { select: { status: true } } },
   });
   for (const row of rows) {
-    const incomplete = row.mergeCommitSha === null || row.recommendation.status === "READY_TO_MERGE" || row.deployState === null;
+    const incomplete = row.mergeCommitSha === null || row.recommendation.status !== "MERGED" || row.deployState === null;
     if (!incomplete) continue;
     try {
       const rec = await getRecommendation(row.recommendationId);
@@ -210,19 +210,23 @@ async function reconcile(run: Run): Promise<void> {
         // Sinon, la pull request a été fusionnée avant par une personne : l'intention est annulée, le suivi habituel reprend.
         if (!merge.mergedAt) {
           run.outcome.errors.push(`Recommandation ${rec.id} : date de fusion inconnue, attribution impossible pour l'instant.`);
+          await flagStaleIntent(run, rec, state);
           continue;
         }
         if (state.mergedAt && Math.floor(merge.mergedAt.getTime() / 1000) < Math.floor(state.mergedAt.getTime() / 1000)) {
           await patchRecState(rec.id, mergeCancelPatch());
+          await clearUncertainAttention(run, rec, state);
           run.outcome.notes.push(`Recommandation ${rec.id} : la pull request avait été fusionnée avant l'intention de l'autopilote, elle n'est pas prise en charge.`);
           continue;
         }
         const commitSha = state.mergeCommitSha ?? merge.commitSha;
         if (!commitSha) {
           run.outcome.errors.push(`Recommandation ${rec.id} : la pull request est fusionnée mais son commit de fusion est inconnu.`);
+          await flagStaleIntent(run, rec, state);
           continue;
         }
         await finalizeMerge(run, rec, commitSha);
+        await clearUncertainAttention(run, rec, state);
         const alreadyLogged = (await listEvents({ recommendationId: rec.id, types: ["MERGED"], limit: 1 })).total > 0;
         if (!alreadyLogged) {
           await recordEvent(
@@ -241,21 +245,60 @@ async function reconcile(run: Run): Promise<void> {
       } else if (state.mergeCommitSha === null) {
         // Pas fusionnée (toujours ouverte ou fermée) : l'intention est annulée, la fusion sera réévaluée normalement.
         await patchRecState(rec.id, mergeCancelPatch());
+        await clearUncertainAttention(run, rec, state);
         run.outcome.notes.push(`Intention de fusion annulée pour la recommandation ${rec.id} : la pull request n'est pas fusionnée.`);
       }
     } catch (err) {
       run.outcome.errors.push(`Réconciliation de ${row.recommendationId} : ${messageOf(err)}`);
+      try {
+        const rec = await getRecommendation(row.recommendationId);
+        const state = await getRecState(row.recommendationId);
+        if (rec && state) await flagStaleIntent(run, rec, state);
+      } catch {
+        /* la panne est déjà notée */
+      }
     }
   }
 }
 
+/** Délai au-delà duquel une intention de fusion sans confirmation appelle une personne. */
+const STALE_INTENT_MS = 30 * 60_000;
+
+/** Intention impossible à réconcilier depuis plus de 30 minutes : une personne doit vérifier la pull request (une seule fois). */
+async function flagStaleIntent(run: Run, rec: Recommendation, state: AutopilotRecommendationState): Promise<void> {
+  if (!hasAutopilotMergeIntent(state) || !state.mergedAt) return;
+  if (run.ctx.now.getTime() - state.mergedAt.getTime() <= STALE_INTENT_MS) return;
+  const isNew = await setAttention(rec.id, "MERGE_REFUSED", run.ctx.now);
+  if (isNew) {
+    await recordEvent(
+      {
+        type: "ATTENTION_RAISED",
+        siteId: rec.siteId,
+        recommendationId: rec.id,
+        severity: "WARNING",
+        message: `La fusion de la pull request n°${rec.prNumber} est restée sans confirmation depuis plus de 30 minutes : vérifiez la pull request sur GitHub.`,
+        detail: { attention: "MERGE_REFUSED", cause: "INTENT_UNRESOLVED" },
+        prUrl: rec.prUrl,
+      },
+      run.ctx.now,
+    );
+  }
+}
+
+/** La réconciliation a abouti (confirmée ou annulée) : l'attente « fusion incertaine » n'a plus lieu d'être. */
+async function clearUncertainAttention(run: Run, rec: Recommendation, state: AutopilotRecommendationState): Promise<void> {
+  if (state.attentionReason !== "MERGE_REFUSED") return;
+  await clearAttention(rec.id);
+  await recordEvent({ type: "ATTENTION_CLEARED", siteId: rec.siteId, recommendationId: rec.id, message: "La fusion incertaine est maintenant éclaircie : l'attente est levée.", prUrl: rec.prUrl }, run.ctx.now);
+}
+
 // ── Blocages et journal ──────────────────────────────────────
 
-async function raiseAttention(run: Run, cand: Candidate, reason: AttentionReason, rule: AutopilotRule | null, message: string): Promise<void> {
+async function raiseAttention(run: Run, cand: Candidate, reason: AttentionReason, rule: AutopilotRule | null, message: string, detail?: unknown): Promise<void> {
   const isNew = await setAttention(cand.rec.id, reason, run.ctx.now);
   if (isNew) {
     await recordEvent(
-      { type: "ATTENTION_RAISED", siteId: cand.info.siteId, recommendationId: cand.rec.id, rule, severity: "WARNING", message, prUrl: cand.rec.prUrl },
+      { type: "ATTENTION_RAISED", siteId: cand.info.siteId, recommendationId: cand.rec.id, rule, severity: "WARNING", message, detail, prUrl: cand.rec.prUrl },
       run.ctx.now,
     );
   }
@@ -371,10 +414,27 @@ function flattenPaths(files: PullRequestLive["files"]): string[] {
   return out;
 }
 
+/** Commit de tête de la pull request au moment du dernier refus de GitHub (lu dans le détail du journal), ou null s'il n'est pas connu. */
+async function refusedHeadSha(recommendationId: string): Promise<string | null> {
+  const row = await prisma.autopilotEvent.findFirst({ where: { recommendationId, type: "ATTENTION_RAISED" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+  if (!row?.detail) return null;
+  try {
+    const parsed: unknown = JSON.parse(row.detail);
+    const sha = typeof parsed === "object" && parsed !== null ? (parsed as { headSha?: unknown }).headSha : null;
+    return typeof sha === "string" && sha !== "" ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Ce qui rend la pull request inéligible quel que soit le verdict : liste de fichiers incomplète, mauvaise branche cible, fork, branche étrangère. */
 async function provenanceProblem(run: Run, info: SiteRepoInfo, live: PullRequestLive): Promise<string | null> {
   if (live.filesTruncated) return "La liste des fichiers de la pull request est incomplète : les chemins protégés ne peuvent pas être contrôlés, aucune fusion automatique.";
-  const defaultBranch = info.defaultBranch ?? (await run.github.getDefaultBranch(info.repo));
+  // GitHub fait foi : la valeur stockée peut être périmée (branche par défaut renommée ou changée).
+  const defaultBranch = await run.github.getDefaultBranch(info.repo);
+  if (info.defaultBranch && info.defaultBranch !== defaultBranch) {
+    run.outcome.notes.push(`La branche par défaut de ${info.repo} est « ${defaultBranch} » sur GitHub alors que le dashboard a enregistré « ${info.defaultBranch} ».`);
+  }
   if (live.baseRef !== defaultBranch) return `La pull request ne vise pas la branche par défaut (${defaultBranch}) mais « ${live.baseRef || "inconnue"} » : aucune fusion automatique.`;
   if (live.headRepoFullName.toLowerCase() !== info.repo.toLowerCase()) return "La branche de la pull request vient d'un autre dépôt (fork) : aucune fusion automatique.";
   if (!live.headRef.startsWith("claude/")) return "La branche de la pull request ne commence pas par « claude/ » : aucune fusion automatique.";
@@ -404,9 +464,15 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
     await clearAttention(rec.id);
     state = { ...state, attentionReason: null };
     await recordEvent({ type: "ATTENTION_CLEARED", siteId: info.siteId, recommendationId: rec.id, message: "Le jeton de fusion est de nouveau présent : l'attente est levée.", prUrl: rec.prUrl }, now);
-  } else if (state && (state.attentionReason === "CI_FAILING" || state.attentionReason === "MERGE_CONFLICT") && token) {
+  } else if (state && (state.attentionReason === "CI_FAILING" || state.attentionReason === "MERGE_CONFLICT" || state.attentionReason === "MERGE_REFUSED") && token) {
     live = await run.github.getPullRequest(info.repo, prNumber);
-    const solved = !!live && ((state.attentionReason === "CI_FAILING" && live.checks === "SUCCESS") || (state.attentionReason === "MERGE_CONFLICT" && live.mergeable === true));
+    const refusedSha = state.attentionReason === "MERGE_REFUSED" ? await refusedHeadSha(rec.id) : null;
+    const solved =
+      !!live &&
+      ((state.attentionReason === "CI_FAILING" && live.checks === "SUCCESS") ||
+        (state.attentionReason === "MERGE_CONFLICT" && live.mergeable === true) ||
+        // Refus de GitHub : on ne retente que si la pull request a reçu un nouveau commit depuis (sinon le même refus reviendrait à chaque passage).
+        (state.attentionReason === "MERGE_REFUSED" && refusedSha !== null && refusedSha !== live.headSha));
     if (solved) {
       await clearAttention(rec.id);
       state = { ...state, attentionReason: null };
@@ -543,7 +609,7 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
   }
   const message = `GitHub a refusé la fusion de la pull request n°${prNumber} : ${result.message}`;
   await recordEvent({ type: "MERGE_BLOCKED", siteId: info.siteId, recommendationId: rec.id, rule: "NOT_MERGEABLE", severity: "WARNING", message, prUrl: rec.prUrl }, now);
-  await raiseAttention(run, cand, "MERGE_REFUSED", "NOT_MERGEABLE", message);
+  await raiseAttention(run, cand, "MERGE_REFUSED", "NOT_MERGEABLE", message, { attention: "MERGE_REFUSED", headSha });
   return false;
 }
 

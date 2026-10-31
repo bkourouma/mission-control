@@ -667,9 +667,18 @@ describe("provenance de la pull request", () => {
   it("branche cible différente de la branche par défaut (lue sur GitHub)", async () => {
     await blockedWith({ baseRef: "develop" }, /branche par défaut \(master\)/);
   });
-  it("branche par défaut connue du dépôt relié : GitHub n'est pas interrogé pour elle", async () => {
-    const fns = await blockedWith({ baseRef: "master" }, /branche par défaut \(main\)/, { defaultBranch: "main" });
-    expect(fns.getDefaultBranch).not.toHaveBeenCalled();
+  it("branche par défaut enregistrée périmée (main) alors que GitHub dit develop : une pull request vers develop est fusionnée, l'écart est noté", async () => {
+    const site = await mkSite();
+    await db.prisma.projectRepo.updateMany({ data: { defaultBranch: "main" } });
+    await mkReco(site.id, 7);
+    const { fns, port } = makePort({ 7: liveOk({ baseRef: "develop" }) });
+    fns.getDefaultBranch.mockResolvedValue("develop");
+    const out = await run({ github: port });
+    expect(fns.mergePullRequest).toHaveBeenCalledTimes(1);
+    expect(out.notes.join(" ")).toMatch(/« develop » sur GitHub alors que le dashboard a enregistré « main »/);
+  });
+  it("branche par défaut enregistrée périmée : une pull request vers l'ancienne branche (main) est bloquée", async () => {
+    await blockedWith({ baseRef: "main" }, /branche par défaut \(master\)/, { defaultBranch: "main" });
   });
   it("tête venue d'un autre dépôt (fork)", async () => {
     await blockedWith({ headRepoFullName: "intrus/exemple" }, /fork/);
@@ -757,6 +766,90 @@ describe("réconciliation : attribution et journal", () => {
     fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: NOW });
     await run({ github: port });
     expect(await events("MERGED")).toHaveLength(1);
+    expect((await reload(reco.id)).status).toBe("DEPLOYING");
+  });
+});
+
+describe("fusion refusée par GitHub : levée de l'attente", () => {
+  it("MERGE_REFUSED levée (ATTENTION_CLEARED) quand la pull request reçoit un nouveau commit, pas avant", async () => {
+    const site = await mkSite();
+    const reco = await mkReco(site.id, 7);
+    const { fns, port } = makePort();
+    fns.mergePullRequest.mockResolvedValueOnce({ merged: false, commitSha: null, message: "Base branch policy prevents the merge", reason: "REFUSED" });
+    await run({ github: port });
+    expect(await e.getRecState(reco.id)).toMatchObject({ attentionReason: "MERGE_REFUSED" });
+    const raised = await events("ATTENTION_RAISED");
+    expect(JSON.parse(raised[0].detail ?? "{}")).toMatchObject({ headSha: SHA });
+
+    // Même commit : l'attente reste, aucune nouvelle tentative.
+    await run({ github: port });
+    expect(await e.getRecState(reco.id)).toMatchObject({ attentionReason: "MERGE_REFUSED" });
+    expect(fns.mergePullRequest).toHaveBeenCalledTimes(1);
+
+    // Nouveau commit : l'attente est levée ; le verdict n'est plus utilisable, la vérification est à refaire.
+    fns.getPullRequest.mockResolvedValue(liveOk({ headSha: "b".repeat(40) }));
+    await run({ github: port });
+    expect(await e.getRecState(reco.id)).toMatchObject({ attentionReason: null });
+    expect(await events("ATTENTION_CLEARED")).toHaveLength(1);
+    expect(fns.mergePullRequest).toHaveBeenCalledTimes(1);
+    expect((await events("MERGE_BLOCKED")).map((x) => x.rule)).toContain("VERIFIER_REQUIRED");
+  });
+});
+
+describe("intention restée sans confirmation depuis trop longtemps", () => {
+  const stuck = async (ageMinutes: number) => {
+    const site = await mkSite();
+    const reco = await mkReco(site.id, 7, {}, { mergedBy: "AUTOPILOT", mergedAt: new Date(NOW.getTime() - ageMinutes * 60_000), mergeCommitSha: null });
+    const { fns, port } = makePort();
+    fns.getMergeInfo.mockRejectedValue(new GithubIndisponible("GitHub injoignable"));
+    return { reco, fns, port };
+  };
+
+  it("moins de 30 minutes : aucune attente posée", async () => {
+    const { reco, port } = await stuck(10);
+    await run({ github: port });
+    expect(await e.getRecState(reco.id)).toMatchObject({ attentionReason: null, mergedBy: "AUTOPILOT" });
+    expect(await events("ATTENTION_RAISED")).toHaveLength(0);
+  });
+
+  it("plus de 30 minutes : attente MERGE_REFUSED et ATTENTION_RAISED une seule fois", async () => {
+    const { reco, port } = await stuck(45);
+    await run({ github: port });
+    await run({ github: port });
+    expect(await e.getRecState(reco.id)).toMatchObject({ attentionReason: "MERGE_REFUSED" });
+    const raised = await events("ATTENTION_RAISED");
+    expect(raised).toHaveLength(1);
+    expect(raised[0]).toMatchObject({ severity: "WARNING" });
+    expect(raised[0].message).toMatch(/plus de 30 minutes : vérifiez la pull request sur GitHub/);
+  });
+
+  it("levée quand la réconciliation aboutit : confirmée ou annulée", async () => {
+    const confirmed = await stuck(45);
+    await run({ github: confirmed.port });
+    expect(await e.getRecState(confirmed.reco.id)).toMatchObject({ attentionReason: "MERGE_REFUSED" });
+    confirmed.fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: NOW });
+    await run({ github: confirmed.port });
+    expect(await e.getRecState(confirmed.reco.id)).toMatchObject({ attentionReason: null, mergeCommitSha: MERGE_SHA });
+    expect((await reload(confirmed.reco.id)).status).toBe("DEPLOYING");
+    expect(await events("ATTENTION_CLEARED")).toHaveLength(1);
+  });
+
+  it("levée quand l'intention est annulée (pull request non fusionnée)", async () => {
+    const cancelled = await stuck(45);
+    await run({ github: cancelled.port });
+    cancelled.fns.getMergeInfo.mockResolvedValue({ merged: false, commitSha: null, mergedAt: null });
+    cancelled.fns.getPullRequest.mockResolvedValue(liveOk({ checks: "PENDING" }));
+    await run({ github: cancelled.port });
+    expect(await e.getRecState(cancelled.reco.id)).toMatchObject({ attentionReason: null, mergedBy: null });
+    expect(await events("ATTENTION_CLEARED")).toHaveLength(1);
+  });
+
+  it("une recommandation en cours de vérification (VERIFYING) avec intention est aussi réconciliée", async () => {
+    const site = await mkSite();
+    const reco = await mkReco(site.id, 7, { status: "VERIFYING" }, { mergedBy: "AUTOPILOT", mergedAt: NOW, mergeCommitSha: null });
+    const { fns, port } = makePort();
+    fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: NOW });
+    await run({ github: port });
     expect((await reload(reco.id)).status).toBe("DEPLOYING");
   });
 });

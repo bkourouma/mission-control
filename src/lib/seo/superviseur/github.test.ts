@@ -315,7 +315,10 @@ describe("mergePullRequest", () => {
     };
     expect(await with405("Pull Request is not mergeable", false)).toMatchObject({ merged: false, reason: "CONFLICT" });
     expect(await with405("Pull Request is not mergeable", true)).toMatchObject({ reason: "REFUSED" });
-    expect(await with405("Merge conflict", null)).toMatchObject({ reason: "REFUSED" });
+    expect(await with405("Base branch policy prevents the merge", null)).toMatchObject({ reason: "REFUSED" });
+    // GitHub recalcule (mergeable nul) et le refus parle de conflit : incertain, jamais un refus définitif.
+    await expect(with405("Merge conflict", null)).rejects.toBeInstanceOf(GithubIndisponible);
+    await expect(with405("Pull Request is not mergeable", null)).rejects.toBeInstanceOf(GithubIndisponible);
     expect(await with405("Base branch policy prevents the merge", true)).toMatchObject({ reason: "REFUSED" });
   });
 

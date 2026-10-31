@@ -70,12 +70,38 @@ function ipv4Parts(host: string): number[] | null {
   return parts.every((p) => p >= 0 && p <= 255) ? parts : null;
 }
 
+/** Huit groupes de 16 bits d'une adresse IPv6 (formes compressées ou avec IPv4 pointée), ou null si elle est invalide. */
+function expandIpv6(address: string): number[] | null {
+  let normalized: string;
+  try {
+    normalized = new URL(`http://[${address}]/`).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return null;
+  }
+  const [head = "", tail, extra] = normalized.split("::");
+  if (extra !== undefined) return null;
+  const toGroups = (part: string) => (part === "" ? [] : part.split(":").map((g) => parseInt(g, 16)));
+  const left = toGroups(head);
+  const right = tail === undefined ? [] : toGroups(tail);
+  const missing = 8 - left.length - right.length;
+  if ((tail === undefined && missing !== 0) || missing < 0) return null;
+  const groups = [...left, ...Array<number>(tail === undefined ? 0 : missing).fill(0), ...right];
+  return groups.length === 8 && groups.every((g) => Number.isFinite(g)) ? groups : null;
+}
+
 /** Vrai pour un hôte local ou privé (SSRF) : localhost, *.local, IP littérales de boucle, privées, liaison locale, ::1, fc00::/7. */
 export function isPrivateHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (host === "") return true;
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home.arpa")) return true;
   if (host.includes(":")) {
+    const groups = expandIpv6(host);
+    if (groups) {
+      // ::/96 (IPv4 « compatible », obsolète) : refusé en bloc, sans chercher à juger l'IPv4 encapsulée.
+      if (groups.slice(0, 6).every((g) => g === 0)) return true;
+      // 6to4 (2002::/16) : l'IPv4 encapsulée suit le préfixe.
+      if (groups[0] === 0x2002) return isPrivateHost(`${groups[1]! >> 8}.${groups[1]! & 255}.${groups[2]! >> 8}.${groups[2]! & 255}`);
+    }
     if (host === "::" || host === "::1") return true;
     if (/^f[cd]/.test(host)) return true; // fc00::/7
     if (/^fe[89ab]/.test(host)) return true; // fe80::/10

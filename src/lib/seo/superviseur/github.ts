@@ -368,6 +368,8 @@ export async function mergePullRequest(
     // Le conflit se tranche sur l'état réel de la pull request (champ mergeable), pas sur le texte du refus.
     const reread = await call(`/repos/${repo}/pulls/${number}`, { method: "GET" }, deps);
     const mergeable = reread.status === 200 ? obj(reread.json)?.mergeable : undefined;
+    // GitHub recalcule encore (mergeable nul) et le refus parle de conflit : rien de définitif, nouvel essai au passage suivant.
+    if (mergeable === null && /not mergeable|conflict/i.test(message)) throw new GithubIndisponible("GitHub recalcule la possibilité de fusionner : nouvel essai au prochain passage.");
     return { merged: false, commitSha: null, message: message || "Fusion refusée.", reason: mergeable === false ? "CONFLICT" : "REFUSED" };
   }
   if (status >= 500 || status === 429) throw new GithubIndisponible(`GitHub a répondu HTTP ${status} à la demande de fusion.`);

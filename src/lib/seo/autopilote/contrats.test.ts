@@ -1,43 +1,12 @@
 import { describe, expect, it } from "vitest";
 import * as autopilote from "./index";
 import { resolveAuthMode } from "./authentification";
-import { generateStatusReport, renderStatusReportMarkdown, runWeeklyStatusReports, statusReportFileName } from "./etat-des-lieux";
-import { buildWeeklySummary, collectAutopilotAlerts, renderWeeklySummary } from "./notifications";
-import { NonImplemente } from "./erreurs";
+import { statusReportFileName } from "./etat-des-lieux";
 import { collectVerifications, startVerifications, type VerifierDeps } from "./verificateur";
 import { hasAutopilotMergeIntent, isVerdictUsable, mergeCancelPatch, mergeConfirmPatch, mergeIntentPatch, verificationLaunchPatch } from "./garde-etat";
 import { ALWAYS_ALLOWED_PATHS, DEFAULT_PROTECTED_PATHS, protectedPatternForSource, type StepContext } from "./types";
 
 const ctx: StepContext = { now: new Date("2026-11-02T10:00:00Z") };
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const any = undefined as any;
-
-function expectNonImplemente(fn: () => unknown, name: string) {
-  let err: unknown;
-  try {
-    fn();
-  } catch (e) {
-    err = e;
-  }
-  expect(err).toBeInstanceOf(NonImplemente);
-  expect((err as NonImplemente).fonction).toBe(name);
-}
-
-async function expectNonImplementeAsync(fn: () => Promise<unknown>, name: string) {
-  await expect(fn()).rejects.toMatchObject({ name: "NonImplemente", fonction: name });
-}
-
-describe("fonctions pas encore écrites", () => {
-  it("les fonctions pures lèvent NonImplemente avec leur nom", () => {
-    expectNonImplemente(() => renderWeeklySummary(any, ""), "renderWeeklySummary");
-    expectNonImplemente(() => renderStatusReportMarkdown(any), "renderStatusReportMarkdown");
-  });
-
-  it("les fonctions asynchrones rejettent NonImplemente avec leur nom", async () => {
-    await expectNonImplementeAsync(() => buildWeeklySummary(ctx.now), "buildWeeklySummary");
-    await expectNonImplementeAsync(() => generateStatusReport("s"), "generateStatusReport");
-  });
-});
 
 describe("étapes neutres", () => {
   it("chaque étape par défaut renvoie le résultat neutre", async () => {
@@ -45,12 +14,8 @@ describe("étapes neutres", () => {
     const noDeps: Partial<VerifierDeps> = { listRecommendations: async () => [] };
     const startNoop = (c: StepContext) => startVerifications(c, noDeps);
     const collectNoop = (c: StepContext) => collectVerifications(c, noDeps);
-    const steps = [startNoop, collectNoop, runWeeklyStatusReports];
+    const steps = [startNoop, collectNoop];
     for (const step of steps) expect(await step(ctx)).toEqual({ processed: 0, notes: [], errors: [] });
-  });
-
-  it("collectAutopilotAlerts renvoie une liste vide", async () => {
-    expect(await collectAutopilotAlerts({ alertAutopilot: true, autopilotWeekly: true }, { now: ctx.now, since: ctx.now, appUrl: "https://exemple.test" })).toEqual([]);
   });
 });
 

@@ -4,6 +4,7 @@ import type { AlertSettings } from "@/generated/prisma/client";
 const collectSeoAlerts = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/seo/alerts/collect", () => ({ collectSeoAlerts }));
 vi.mock("@/lib/db", () => ({ prisma: {} }));
+vi.mock("@/lib/seo/autopilote/notifications", () => ({ collectAutopilotAlerts: async () => [] }));
 vi.mock("@/lib/env", () => ({ getEnv: () => ({ APP_URL: "http://l" }) }));
 vi.mock("@/lib/email/accounts", () => ({ readSettings: () => ({}) }));
 vi.mock("@/lib/projects", () => ({ listProjects: async () => [] }));

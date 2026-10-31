@@ -23,6 +23,7 @@ import { effectiveRecipient, getAlertSettings } from "@/lib/alerts/settings";
 import { readGatewayConfig, sendWhatsApp, WhatsAppError } from "@/lib/alerts/whatsapp";
 import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
 import { collectSeoAlerts } from "@/lib/seo/alerts/collect";
+import { collectAutopilotAlerts } from "@/lib/seo/autopilote/notifications";
 import { collectYoutubeAlerts } from "@/lib/youtube/alerts";
 
 /**
@@ -144,6 +145,11 @@ export async function collectAlerts(settings: AlertSettings, now = new Date()): 
   if (settings.alertSeo) {
     // Même principe : une panne côté SEO n'empêche pas les autres alertes de partir.
     out.push(...(await collectSeoAlerts(settings, { now, since, appUrl }).catch((err) => (console.error("[alertes] SEO :", (err as Error).message), []))));
+  }
+
+  if (settings.alertAutopilot || settings.autopilotWeekly) {
+    // Même principe : une panne côté autopilote n'empêche pas les autres alertes de partir.
+    out.push(...(await collectAutopilotAlerts(settings, { now, since, appUrl }).catch((err) => (console.error("[alertes] Autopilote :", (err as Error).message), []))));
   }
   return out;
 }

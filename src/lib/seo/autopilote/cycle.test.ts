@@ -92,8 +92,8 @@ describe("runAutopilotCycle", () => {
 
   it("par défaut, les étapes pas encore écrites sont neutres", async () => {
     vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "");
-    // Fusion, déploiement, contrôle en ligne et retour arrière ont leurs propres tests (ils lisent la base et l'environnement).
-    const writtenElsewhere = ["merge", "deploy", "post-deploy", "rollback"];
+    // Fusion, déploiement, contrôle en ligne, retour arrière et états des lieux ont leurs propres tests (ils lisent la base et l'environnement).
+    const writtenElsewhere = ["merge", "deploy", "post-deploy", "rollback", "reports"];
     const neutral = async () => ({ processed: 0, notes: [], errors: [] });
     // Les étapes de vérification lisent la base : dépendances factices (aucune recommandation prête).
     const noDeps = { listRecommendations: async () => [] };

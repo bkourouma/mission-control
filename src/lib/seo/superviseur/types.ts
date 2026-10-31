@@ -28,25 +28,36 @@ export const RECOMMENDATION_STATUSES = [
   "PR_OPEN",
   "INTEGRATED",
   "READY_TO_MERGE",
+  "VERIFYING",
   "MERGED",
+  "DEPLOYING",
   "DONE",
   "DISMISSED",
   "FAILED",
   "RESOLVED",
+  "ROLLED_BACK",
 ] as const;
 export type RecommendationStatus = (typeof RECOMMENDATION_STATUSES)[number];
 
 /**
- * Statuts qu'un nouveau passage ne rouvre jamais et dont il ne rafraîchit pas le texte. RESOLVED n'en fait PAS partie :
+ * Statuts qu'un nouveau passage ne rouvre jamais et dont il ne rafraîchit pas le texte (dont MERGED, DEPLOYING et ROLLED_BACK : modification fusionnée ou annulée après sa mise en ligne). RESOLVED n'en fait PAS partie :
  * une recommandation résolue d'elle-même est rouverte (RESOLVED → PROPOSED) si le problème réapparaît.
  */
-export const CLOSED_STATUSES: readonly RecommendationStatus[] = ["DISMISSED", "DONE", "MERGED"];
+export const CLOSED_STATUSES: readonly RecommendationStatus[] = ["DISMISSED", "DONE", "MERGED", "DEPLOYING", "ROLLED_BACK"];
 /** Statuts dont un nouveau dépôt rafraîchit le texte : PROPOSED, et RESOLVED qui est alors rouverte en PROPOSED. */
 export const REFRESHABLE_STATUSES: readonly RecommendationStatus[] = ["PROPOSED", "RESOLVED"];
-/** Statuts « en cours » : approuvée, exécutée ou en attente de fusion. */
-export const ACTIVE_STATUSES: readonly RecommendationStatus[] = ["APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE"];
+/** Statuts « en cours » : approuvée, exécutée, en attente de fusion ou en cours de vérification (VERIFYING sert aussi de verrou). */
+export const ACTIVE_STATUSES: readonly RecommendationStatus[] = ["APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING"];
 /** Statuts réservés aux recommandations de type CODE (elles seules passent par une pull request). */
-export const PULL_REQUEST_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "MERGED"];
+export const PULL_REQUEST_STATUSES: readonly RecommendationStatus[] = [
+  "PR_OPEN",
+  "INTEGRATED",
+  "READY_TO_MERGE",
+  "VERIFYING",
+  "MERGED",
+  "DEPLOYING",
+  "ROLLED_BACK",
+];
 
 // ── Suivi de la PR, de la CI et de l'intégration ─────────────
 
@@ -71,7 +82,7 @@ export type IntegrationState = (typeof INTEGRATION_STATES)[number];
 export const ACTION_RUN_STATUSES = ["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"] as const;
 export type ActionRunStatus = (typeof ACTION_RUN_STATUSES)[number];
 
-export const PASS_TRIGGERS = ["AUTO", "MANUAL"] as const;
+export const PASS_TRIGGERS = ["AUTO", "MANUAL", "EVENT"] as const;
 export type PassTrigger = (typeof PASS_TRIGGERS)[number];
 
 // ── Constantes et plafonds ───────────────────────────────────
@@ -135,11 +146,14 @@ export const STATUS_LABELS: Record<RecommendationStatus, string> = {
   PR_OPEN: "Pull request ouverte",
   INTEGRATED: "Intégrée pour le test",
   READY_TO_MERGE: "Prête à fusionner",
+  VERIFYING: "Vérification en cours",
   MERGED: "Fusionnée",
+  DEPLOYING: "Mise en ligne en cours",
   DONE: "Terminée",
   DISMISSED: "Rejetée",
   FAILED: "En échec",
   RESOLVED: "Résolue d'elle-même",
+  ROLLED_BACK: "Annulée après la mise en ligne",
 };
 
 export const PR_STATE_LABELS: Record<PrState, string> = { OPEN: "Ouverte", MERGED: "Fusionnée", CLOSED: "Fermée" };
@@ -167,7 +181,7 @@ export const ACTION_RUN_STATUS_LABELS: Record<ActionRunStatus, string> = {
   CANCELLED: "Annulée",
 };
 
-export const PASS_TRIGGER_LABELS: Record<PassTrigger, string> = { AUTO: "Automatique", MANUAL: "À la demande" };
+export const PASS_TRIGGER_LABELS: Record<PassTrigger, string> = { AUTO: "Automatique", MANUAL: "À la demande", EVENT: "Sur événement" };
 
 // ── Données ──────────────────────────────────────────────────
 

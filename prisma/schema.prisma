@@ -302,6 +302,7 @@ enum RunKind {
   SEO_AUDIT // analyse SEO d'un site (Search Console + pages + concurrents) → rapport de recommandations, rien n'est modifié
   SUPERVISEUR // mission du superviseur SEO sur un dépôt : orchestrateur Claude + sous-agents → une branche claude/superviseur-… et une PR
   PR_FIX // correction de la CI d'une PR existante (branche claude/… de la PR), sans nouvelle PR
+  PR_REVIEW // vérification indépendante d'une PR par un second agent, en lecture seule : rend un verdict OK / REFUS (autopilote SEO)
 }
 
 // Le dashboard dépose la demande ; le relais du VPS (OpenClaw) la prend, lance Claude Code, puis renvoie chaque événement.
@@ -338,6 +339,7 @@ model ClaudeRun {
   costUsd         Float?
   turns           Int?
   model           String?
+  authMode        String? // autopilote SEO : authentification choisie par le dashboard à la prise du run (API | SUBSCRIPTION) ; NULL = non précisé
   eventCount      Int                 @default(0) // = numéro du dernier événement (seq)
   events          ClaudeRunEvent[]
   recommendations SeoRecommendation[] // recommandations du superviseur SEO confiées à ce run
@@ -464,6 +466,8 @@ model AlertSettings {
   quietEnd         String        @default("07:00")
   updatedAt        DateTime      @updatedAt
   alertSeo         Boolean       @default(true) // alertes SEO (positions, trafic, audit, pages en erreur, tâches du plan d'actions, rapports)
+  alertAutopilot   Boolean       @default(true) // autopilote SEO : PR qui attend une validation, refus du vérificateur, retour arrière
+  autopilotWeekly  Boolean       @default(true) // autopilote SEO : résumé WhatsApp du lundi
 }
 
 // Journal des alertes : évite les doublons (dedupKey unique) et permet les réessais.
@@ -877,6 +881,10 @@ model Site {
   wordpressConnection SeoWordPressConnection?
   originalityScans    SeoPageOriginalityScan[]
   recommendations     SeoRecommendation[]
+  autopilotPolicy     AutopilotSitePolicy?
+  autopilotState      AutopilotSiteState?
+  autopilotEvents     AutopilotEvent[]
+  autopilotReports    AutopilotStatusReport[]
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
 
@@ -1730,6 +1738,8 @@ model SeoRecommendation {
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
   actionRuns        SeoActionRun[]
+  autopilotState    AutopilotRecState?
+  autopilotEvents   AutopilotEvent[]
 
   @@unique([siteId, fingerprint])
   @@index([siteId, status])
@@ -1765,6 +1775,164 @@ model SeoSupervisorPass {
   trigger                String    @default("AUTO") // AUTO | MANUAL
 
   @@index([startedAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Autopilote SEO (autonomie complète) : politique, état par recommandation, journal des actions, état des lieux.
+// Voir « Autopilote SEO (autonomie complète) » dans docs/ARCHITECTURE.md. Valeurs énumérées et listes stockées en texte
+// (listes en JSON) ; leurs types, défauts et libellés vivent dans src/lib/seo/autopilote/. Tout est additif : rien de l'existant n'est modifié.
+// ─────────────────────────────────────────────────────────────
+
+// Politique GLOBALE (une seule ligne, id = "default"). Les défauts sont ceux de la politique livrée : autopilote actif, prudent.
+// Un site n'est jamais traité s'il n'a pas de dépôt relié, quelle que soit la politique.
+model AutopilotPolicy {
+  id                           String   @id @default("default")
+  enabled                      Boolean  @default(true) // interrupteur général (coupe-circuit) : faux = plus rien d'automatique, nulle part
+  mergeEnabled                 Boolean  @default(true) // faux = plus aucune fusion automatique (le reste continue : propositions, PR, vérification)
+  autoApproveKinds             String   @default("[\"CODE\",\"WORDPRESS_DRAFT\",\"EXTERNAL_AUTO\"]") // types approuvés seuls ; EXTERNAL_MANUAL n'est jamais approuvé
+  autoApproveSources           String   @default("[\"AUDIT\",\"ALERT\",\"IDEA\",\"AGENT\",\"SEARCH_CONSOLE\",\"POSITIONS\"]")
+  autoApprovePriorities        String   @default("[\"HIGH\",\"MEDIUM\"]")
+  autoApproveEfforts           String   @default("[\"SMALL\",\"MEDIUM\"]")
+  maxApprovalsPerDay           Int      @default(5) // recommandations approuvées et appliquées par jour et par site
+  maxOpenPrs                   Int      @default(5) // pull requests ouvertes en même temps par site
+  maxMergesPerDay              Int      @default(3) // fusions automatiques par jour et par site
+  siteMonthlyBudgetUsd         Float    @default(30) // dépense IA du mois par site
+  monthlyBudgetUsd             Float    @default(150) // dépense IA du mois, tous sites, en mode API (jusqu'à apiUntil)
+  subscriptionMonthlyBudgetUsd Float    @default(300) // plafond du mois, tous sites, en mode abonnement (valeur au tarif API : garde-fou, rien n'est facturé)
+  authMode                     String   @default("API_THEN_SUBSCRIPTION") // API | SUBSCRIPTION | API_THEN_SUBSCRIPTION
+  apiUntil                     String   @default("2026-11-16") // AAAA-MM-JJ : à cette date (UTC), bascule de l'API vers l'abonnement
+  currentAuthMode              String? // dernier mode résolu (API | SUBSCRIPTION), pour journaliser la bascule
+  authSwitchedAt               DateTime?
+  weeklyAnalysis               Boolean  @default(true) // analyse complète (SEO_AUDIT) chaque semaine, pour chaque site relié à un dépôt
+  weeklyAnalysisIntervalDays   Int      @default(7)
+  protectedPaths               String   @default("[]") // chemins protégés ajoutés à la liste par défaut (motifs glob), tous dépôts
+  deployTimeoutMinutes         Int      @default(30) // attente maximale du déploiement d'un site après une fusion
+  postDeploySettleSeconds      Int      @default(60) // pause entre la fin du déploiement et le contrôle en ligne
+  eventMinIntervalMinutes      Int      @default(10) // délai minimal entre deux passages déclenchés par un événement, pour un même site
+  updatedBy                    String? // « USER » ou « SYSTEM » (dernière modification)
+  updatedAt                    DateTime @updatedAt
+}
+
+// Surcharge PAR SITE de la politique : toute colonne NULL hérite de la politique globale. Clé = Site.id.
+model AutopilotSitePolicy {
+  siteId                String    @id
+  site                  Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  enabled               Boolean? // interrupteur du site (NULL = hérite)
+  mergeEnabled          Boolean?
+  autoApproveKinds      String? // JSON ; NULL = hérite
+  autoApproveSources    String?
+  autoApprovePriorities String?
+  autoApproveEfforts    String?
+  maxApprovalsPerDay    Int?
+  maxOpenPrs            Int?
+  maxMergesPerDay       Int?
+  monthlyBudgetUsd      Float? // dépense IA du mois pour CE site
+  weeklyAnalysis        Boolean?
+  protectedPaths        String? // JSON : chemins protégés propres au dépôt, en plus des défauts et de la liste globale
+  editorialRulesPaths   String? // JSON : fichiers de règles éditoriales du dépôt (NULL = fichiers cherchés par défaut)
+  keyPages              String? // JSON : pages clés contrôlées après chaque mise en ligne (chemins ou adresses du site)
+  deployWorkflow        String? // nom du workflow GitHub Actions qui déploie le site (NULL = tous ceux déclenchés par la fusion)
+  pausedAt              DateTime? // fusions suspendues (retour arrière, déploiement malade) jusqu'à reprise par l'utilisateur
+  pauseReason           String?
+  updatedBy             String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+}
+
+// Curseurs de détection des événements par site (relevé de positions, audit, Search Console, alerte critique) : base du déclenchement.
+model AutopilotSiteState {
+  siteId               String    @id
+  site                 Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  lastRankWeek         String? // dernière semaine de relevé (lundi, AAAA-MM-JJ) déjà prise en compte
+  lastAuditId          String? // dernier audit terminé déjà pris en compte
+  lastGscDate          String? // dernier jour Search Console déjà pris en compte (AAAA-MM-JJ)
+  lastAgentRunId       String? // dernière analyse de l'Agent SEO terminée déjà prise en compte
+  lastCriticalAlertAt  DateTime? // dernière alerte critique déjà prise en compte
+  lastEventPassAt      DateTime? // dernier passage déclenché par un événement
+  lastWeeklyReportWeek String? // dernière semaine (2026-W44) dont l'état des lieux a été produit
+  updatedAt            DateTime  @updatedAt
+}
+
+// Suivi automatique d'UNE recommandation (1-1 avec SeoRecommendation) : approbation, vérification, fusion, déploiement, contrôle, retour arrière.
+model AutopilotRecState {
+  recommendationId String            @id
+  recommendation   SeoRecommendation @relation(fields: [recommendationId], references: [id], onDelete: Cascade)
+  approvedBy       String? // USER | AUTOPILOT
+  approvalRule     String? // règle qui a approuvé (voir AUTO_APPROVAL_RULES)
+  verifyState      String? // PENDING | RUNNING | DONE | FAILED
+  verifyVerdict    String? // OK | REFUS
+  verifyReasons    String? // JSON : motifs du verdict (masqués, bornés)
+  verifyRunId      String? // ClaudeRun PR_REVIEW du vérificateur
+  verifyAttempts   Int               @default(0)
+  verifyCostUsd    Float?
+  verifiedHeadSha  String? // commit de tête vérifié : le verdict ne vaut que pour lui
+  verifiedAt       DateTime?
+  baselineSnapshot String? // JSON : état des pages clés AVANT la fusion (référence du contrôle en ligne)
+  mergedBy         String? // AUTOPILOT | USER
+  mergedAt         DateTime?
+  mergeCommitSha   String?
+  deployState      String? // WAITING | RUNNING | SUCCEEDED | FAILED | TIMEOUT | NO_WORKFLOW
+  deployStartedAt  DateTime?
+  deployFinishedAt DateTime?
+  deployRunUrl     String?
+  postDeployState  String? // PENDING | PASSED | FAILED
+  postDeployResult String? // JSON : contrôles effectués et résultat
+  postDeployAt     DateTime?
+  rollbackState    String? // PR_OPEN | MERGED | DONE | FAILED
+  rollbackPrNumber Int?
+  rollbackPrUrl    String?
+  rollbackAt       DateTime?
+  attentionReason  String? // la recommandation attend une personne (voir ATTENTION_REASONS) ; NULL = l'autopilote la traite seul
+  attentionAt      DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([attentionReason, attentionAt])
+  @@index([verifyState])
+  @@index([deployState])
+  @@index([mergedAt])
+}
+
+// Journal des actions automatiques : chaque décision et chaque exécution, avec qui, quand, quelle règle, quel coût.
+model AutopilotEvent {
+  id               String             @id @default(cuid())
+  createdAt        DateTime           @default(now())
+  siteId           String?
+  site             Site?              @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  recommendationId String?
+  recommendation   SeoRecommendation? @relation(fields: [recommendationId], references: [id], onDelete: SetNull)
+  type             String // voir AUTOPILOT_EVENT_TYPES
+  actor            String             @default("AUTOPILOT") // AUTOPILOT | USER | SYSTEM
+  rule             String? // règle appliquée (approbation, plafond, garde-fou…)
+  severity         String             @default("INFO") // INFO | WARNING | CRITICAL
+  message          String // une phrase en français, masquée et bornée
+  detail           String? // JSON facultatif (masqué, borné)
+  costUsd          Float?
+  prUrl            String?
+
+  @@index([siteId, createdAt])
+  @@index([recommendationId, createdAt])
+  @@index([type, createdAt])
+  @@index([createdAt])
+}
+
+// État des lieux hebdomadaire d'un site : données, texte Markdown et suivi du versement dans le dépôt du site.
+model AutopilotStatusReport {
+  id           String    @id @default(cuid())
+  siteId       String
+  site         Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  weekKey      String // « 2026-W44 » (semaine ISO)
+  generatedAt  DateTime  @default(now())
+  data         String // JSON : chiffres du rapport (voir StatusReportData)
+  markdown     String // texte du fichier AAAA-MM-JJ-etat-des-lieux.md
+  fileName     String // AAAA-MM-JJ-etat-des-lieux.md
+  publishState String    @default("NONE") // NONE | PR_OPEN | MERGED | FAILED | SKIPPED (pas de dépôt relié)
+  publishPrUrl String?
+  publishError String?
+  publishedAt  DateTime?
+
+  @@unique([siteId, weekKey])
+  @@index([siteId, generatedAt])
 }
 
 // ─── Phase 2 SEO : données structurées, backlinks, visibilité dans les IA, WordPress ───

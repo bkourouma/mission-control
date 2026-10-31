@@ -311,10 +311,10 @@ describe("lecture et liste", () => {
     await setStatus(r3.recommendation.id, "DISMISSED");
 
     const all = await store.countByStatus();
-    expect(Object.keys(all)).toHaveLength(11);
+    expect(Object.keys(all)).toHaveLength(14);
     expect(all).toMatchObject({ PROPOSED: 1, DISMISSED: 2, APPROVED: 0, FAILED: 0, DONE: 0 });
     expect(await store.countByStatus([a.id])).toMatchObject({ PROPOSED: 1, DISMISSED: 1 });
-    expect(Object.values(await store.countByStatus([]))).toEqual(Array(11).fill(0));
+    expect(Object.values(await store.countByStatus([]))).toEqual(Array(14).fill(0));
   });
 });
 
@@ -641,6 +641,14 @@ describe("rejet et pull request GitHub", () => {
     const close = closer();
     const rec = await store.dismissRecommendation(r.id, { now: T1, github: { closePullRequest: close } });
     expect(rec.status).toBe("DISMISSED");
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("une recommandation en cours de vérification (VERIFYING) voit aussi sa pull request fermée au rejet", async () => {
+    const r = await mkWithPr({ status: "VERIFYING" });
+    const close = closer();
+    const res = await store.dismissRecommendationDetailed(r.id, { now: T1, github: { closePullRequest: close } });
+    expect(res.prClosed).toBe(true);
     expect(close).toHaveBeenCalledTimes(1);
   });
 

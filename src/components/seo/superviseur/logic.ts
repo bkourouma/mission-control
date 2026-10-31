@@ -26,10 +26,10 @@ export interface Stage {
 /** Les cinq grandes étapes affichées en compteurs ; chaque statut appartient à exactement une étape. */
 export const STAGES: readonly Stage[] = [
   { id: "decide", label: "À décider", hint: "Recommandations qui attendent votre décision", statuses: ["PROPOSED"] },
-  { id: "running", label: "En cours", hint: "Approuvées, en cours de réalisation ou en attente de test", statuses: ["APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED"] },
+  { id: "running", label: "En cours", hint: "Approuvées, en cours de réalisation ou en attente de test", statuses: ["APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED", "VERIFYING"] },
   { id: "ready", label: "Prêt à fusionner", hint: "Testées : il ne reste qu'à fusionner puis déployer", statuses: ["READY_TO_MERGE"] },
-  { id: "done", label: "Terminé", hint: "Fusionnées ou terminées", statuses: ["MERGED", "DONE"] },
-  { id: "closed", label: "Rejeté, résolu ou en échec", hint: "Rejetées, résolues d'elles-mêmes ou en échec", statuses: ["DISMISSED", "RESOLVED", "FAILED"] },
+  { id: "done", label: "Terminé", hint: "Fusionnées, en cours de mise en ligne ou terminées", statuses: ["MERGED", "DEPLOYING", "DONE"] },
+  { id: "closed", label: "Rejeté, résolu ou en échec", hint: "Rejetées, résolues d'elles-mêmes, en échec ou annulées après la mise en ligne", statuses: ["DISMISSED", "RESOLVED", "FAILED", "ROLLED_BACK"] },
 ];
 
 export const stageById = (id: StageId): Stage => STAGES.find((s) => s.id === id) ?? STAGES[0];
@@ -214,7 +214,7 @@ export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status"
 }
 
 /** Statuts où une exécution ou une pull request a déjà été lancée : la rejeter ne l'annule pas. */
-const ACTIVE_STATUSES: readonly RecommendationStatus[] = ["IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE"];
+const ACTIVE_STATUSES: readonly RecommendationStatus[] = ["IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING"];
 
 /** Avertissement affiché dans le dialogue « Rejeter » d'une recommandation déjà lancée ; null sinon. */
 export const dismissWarning = (rec: Pick<RecommendationDto, "status">): string | null =>

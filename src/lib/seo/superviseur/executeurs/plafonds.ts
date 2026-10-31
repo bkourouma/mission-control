@@ -26,7 +26,7 @@ export function evaluateCodeLimits(l: CodeLimits): string | null {
 }
 
 /** Statuts où une recommandation CODE occupe une place (exécution ou pull request en cours). */
-const OCCUPYING_STATUSES = ["IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE"];
+export const OCCUPYING_STATUSES = ["IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING"];
 
 function monthStartUtc(now: Date): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));

@@ -100,6 +100,15 @@ describe("prise par le relais", () => {
     for (const id of ids) await runs.recordReport(id as string, { events: [], status: "SUCCESS" });
   });
 
+  it("refuse de servir un type de run inconnu du relais (PR_REVIEW reste en file, jamais servi comme run d'écriture)", async () => {
+    const review = await db.prisma.claudeRun.create({
+      data: { kind: "PR_REVIEW", repo: REPO_B, title: "Vérification", projectId, prNumber: 7, branch: "claude/issue-7" },
+    });
+    expect(await runs.claimNextRun()).toBeNull();
+    expect((await db.prisma.claudeRun.findUnique({ where: { id: review.id } }))?.status).toBe("QUEUED");
+    await db.prisma.claudeRun.delete({ where: { id: review.id } });
+  });
+
   it("rend le dépôt par défaut quand OpenClaw l'a relevé", async () => {
     await db.prisma.projectRepo.update({ where: { fullName: REPO_A }, data: { defaultBranch: "main" } });
     const run = await runs.createRun(projectId, { repo: REPO_A, title: "branche" });

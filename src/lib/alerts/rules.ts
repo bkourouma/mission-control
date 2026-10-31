@@ -18,7 +18,9 @@ export type AlertKind =
   | "youtube"
   | "youtube-weekly"
   | "seo"
-  | "digest";
+  | "digest"
+  | "seo-autopilot"
+  | "seo-autopilot-weekly";
 
 export interface PendingAlert {
   /** Clé unique de la situation : une même clé n'est jamais envoyée deux fois. */

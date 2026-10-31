@@ -256,6 +256,8 @@ export const alertSettingsPatchSchema = z
     alertYoutube: z.boolean(),
     alertSeo: z.boolean(),
     youtubeWeekly: z.boolean(),
+    alertAutopilot: z.boolean(),
+    autopilotWeekly: z.boolean(),
     digestTime: hhmm,
     quietEnabled: z.boolean(),
     quietStart: hhmm,

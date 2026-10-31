@@ -8,6 +8,9 @@ echecs=0
 ok()     { printf 'OK     %s\n' "$*"; }
 avert()  { printf 'AVERT  %s\n' "$*"; }
 echec()  { printf 'ECHEC  %s\n' "$*"; echecs=$((echecs + 1)); }
+# controler_protection <dépôt> <branche> : protection de la branche par défaut (testée par controle-statique.sh avec un faux gh).
+# shellcheck source=protection-branche.sh
+. "$(dirname "${BASH_SOURCE[0]}")/protection-branche.sh"
 
 # ── 1. Cloisonnement du processus ──────────────────────────────────────────────────────────────────
 if [ "$(id -u)" != 0 ]; then ok "utilisateur non root (uid $(id -u))"; else echec "le conteneur tourne en root"; fi
@@ -30,10 +33,10 @@ else ok "aucun montage lié à la production"; fi
 
 # Aucune variable de la production n'a le droit d'être ici.
 interdites=""
-for v in ENCRYPTION_KEY DASHBOARD_PASSWORD DATABASE_URL UMAMI_URL UMAMI_USERNAME UMAMI_PASSWORD GSC_CREDENTIALS DATAFORSEO_PASSWORD APP_SECRET POSTGRES_PASSWORD; do
+for v in ENCRYPTION_KEY DASHBOARD_PASSWORD DATABASE_URL UMAMI_URL UMAMI_USERNAME UMAMI_PASSWORD GSC_CREDENTIALS DATAFORSEO_PASSWORD APP_SECRET POSTGRES_PASSWORD GITHUB_MERGE_TOKEN MC_SEO_AUTONOMY_ENABLED MC_SEO_AUTONOMY_MERGE_ENABLED MC_CLAUDE_SUBSCRIPTION_READY MC_SERVE_PR_REVIEW; do
   [ -z "${!v:-}" ] || interdites="$interdites $v"
 done
-if [ -n "$interdites" ]; then echec "variables de production présentes :$interdites (à retirer de .env.superviseur)"; else ok "aucune variable de production"; fi
+if [ -n "$interdites" ]; then echec "variables de production présentes :$interdites (à retirer de .env.superviseur ; GITHUB_MERGE_TOKEN appartient au dashboard, jamais au conteneur)"; else ok "aucune variable de production"; fi
 
 # ── 2. Outils ───────────────────────────────────────────────────────────────────────────────────────
 node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
@@ -45,12 +48,25 @@ if command -v claude >/dev/null 2>&1; then ok "Claude Code $(claude --version 2>
 if [ -x "${CHROMIUM_PATH:-/usr/bin/chromium}" ]; then ok "Chromium présent (tests de fumée)"; else ok "Chromium absent (option INSTALL_CHROMIUM=0)"; fi
 
 # ── 3. Authentification de Claude (sans appel payant) ────────────────────────────────────────────────
-# shellcheck disable=SC1090
-[ ! -r "$HOME/.claude-env" ] || . "$HOME/.claude-env"
-if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then ok "Claude : jeton longue durée fourni (CLAUDE_CODE_OAUTH_TOKEN)"
-elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then ok "Claude : clé API fournie (ANTHROPIC_API_KEY)"
+# Deux fichiers de session distincts (entrypoint.sh), lus chacun dans un sous-shell qui ne dit que « présent / absent » :
+# les deux secrets ne sont jamais chargés dans le même shell, et aucune valeur n'est affichée.
+secret_present() { # secret_present FICHIER VARIABLE
+  ( [ -r "$1" ] || exit 1
+    # shellcheck disable=SC1090
+    . "$1" >/dev/null 2>&1 || exit 1
+    [ -n "${!2:-}" ] ) 2>/dev/null
+}
+cle_api=0; jeton_abo=0
+secret_present "$HOME/.claude-env-api" ANTHROPIC_API_KEY && cle_api=1
+secret_present "$HOME/.claude-env-abonnement" CLAUDE_CODE_OAUTH_TOKEN && jeton_abo=1
+[ ! -e "$HOME/.claude-env" ] || echec "ancien fichier de session mixte ~/.claude-env présent (recréer le conteneur : ./install.sh)"
+[ "$cle_api" = 0 ] || ok "Claude : clé API fournie"
+[ "$jeton_abo" = 0 ] || ok "Claude : jeton d'abonnement fourni"
+if [ "$cle_api" = 1 ] || [ "$jeton_abo" = 1 ]; then
+  [ "$jeton_abo" = 1 ] || avert "authentification d'abonnement manquante : la bascule du 16/11/2026 n'aura pas de repli (claude setup-token)"
+  [ "$cle_api" = 1 ] || avert "clé API manquante : le mode API du dashboard ne fonctionnera pas (ANTHROPIC_API_KEY)"
 elif [ -s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ]; then ok "Claude : connexion enregistrée dans le volume d'état"
-else echec "Claude n'est pas authentifié (ni jeton, ni clé API, ni connexion enregistrée)"; fi
+else echec "Claude n'est pas authentifié (ni clé API, ni jeton d'abonnement, ni connexion enregistrée)"; fi
 
 # ── 4. GitHub : jeton à droits minimaux ───────────────────────────────────────────────────────────────
 if [ -z "${GH_TOKEN:-}" ]; then
@@ -74,12 +90,7 @@ else
         [ -n "$nom" ] || continue
         [ "$admin" != "true" ] || avert "$nom : le jeton a le droit ADMIN (retirer « Administration »)"
         [ "$push" = "true" ] || avert "$nom : le jeton ne peut pas pousser (Contents : Read and write manquant ?)"
-        prot="$(gh api "repos/$nom/branches/$branche" --jq .protected 2>/dev/null || echo inconnu)"
-        case "$prot" in
-          true)  ok "$nom : branche par défaut « $branche » protégée" ;;
-          false) avert "$nom : branche par défaut « $branche » NON protégée (activer « Require a pull request before merging »)" ;;
-          *)     avert "$nom : protection de « $branche » illisible" ;;
-        esac
+        controler_protection "$nom" "$branche"
       done <<< "$depots"
     fi
   else

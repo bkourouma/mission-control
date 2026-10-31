@@ -10,11 +10,14 @@ const STATUS_TONE: Record<RecommendationStatus, string> = {
   PR_OPEN: "bg-info/15 text-info",
   INTEGRATED: "bg-info/15 text-info",
   READY_TO_MERGE: "bg-ok text-background font-semibold",
+  VERIFYING: "bg-info/15 text-info",
   MERGED: "bg-ok/15 text-ok",
+  DEPLOYING: "bg-info/15 text-info",
   DONE: "bg-ok/15 text-ok",
   DISMISSED: "bg-muted text-muted-foreground",
   RESOLVED: "bg-muted text-muted-foreground",
   FAILED: "bg-destructive/10 text-destructive dark:bg-destructive/20",
+  ROLLED_BACK: "bg-high/15 text-high",
 };
 
 const PRIORITY_TONE: Record<RecommendationPriority, string> = {

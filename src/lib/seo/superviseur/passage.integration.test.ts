@@ -212,6 +212,21 @@ describe("runSupervisorPass : détection de changement", () => {
     expect(sinceByDomain["a.test"].at(-1)?.getTime()).toBe(premier?.startedAt.getTime());
   });
 
+  it("un passage sur événement relit tout (since nul) et, limité à un site, ne sert pas de référence au passage automatique suivant", async () => {
+    const a = await mkSite("a.test");
+    const b = await mkSite("b.test");
+    const sinceByDomain: Record<string, (Date | null)[]> = { "a.test": [], "b.test": [] };
+    const collectors = [fakeCollector({ "a.test": [cand(a.id, "k")], "b.test": [cand(b.id, "k")] }, (c) => sinceByDomain[c.site.domain].push(c.since))];
+    await passage.runSupervisorPass({ trigger: "AUTO", deps: { collectors } });
+    const premier = await journal.lastPass();
+    await passage.runSupervisorPass({ trigger: "EVENT", siteIds: [a.id], deps: { collectors } });
+    // Le passage EVENT relit tout, même quand un passage complet précède.
+    expect(sinceByDomain["a.test"].at(-1)).toBeNull();
+    await passage.runSupervisorPass({ trigger: "AUTO", deps: { collectors } });
+    expect(sinceByDomain["b.test"].at(-1)?.getTime()).toBe(premier?.startedAt.getTime());
+    expect(sinceByDomain["a.test"].at(-1)?.getTime()).toBe(premier?.startedAt.getTime());
+  });
+
   it("deux démarrages simultanés dans le même processus : un seul passe", async () => {
     await mkSite("a.test");
     const results = await Promise.allSettled([

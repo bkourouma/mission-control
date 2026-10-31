@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { AUTOPILOT_GUARDRAILS } from "@/lib/seo-autopilot";
 import type { Recommendation } from "../types";
+import { buildWriterGuidelines } from "../../autopilote/consignes";
+import { DEFAULT_PROTECTED_PATHS } from "../../autopilote/types";
 import { buildIssue } from "./issue";
 
 const rec = (over: Partial<Recommendation> = {}): Recommendation => ({
@@ -46,7 +48,8 @@ describe("buildIssue", () => {
     expect(body).toContain("La page n'a aucun title.");
     expect(body).toContain("lint");
     expect(body).toContain("Recommandation n° rec1 du superviseur SEO");
-    expect(body.endsWith(AUTOPILOT_GUARDRAILS)).toBe(true);
+    expect(body).toContain(AUTOPILOT_GUARDRAILS);
+    expect(body.endsWith(buildWriterGuidelines())).toBe(true);
   });
 
   it("omet la page absente", () => {
@@ -60,6 +63,41 @@ describe("buildIssue", () => {
   it("tronque le reste, jamais les garde-fous", () => {
     const { body } = buildIssue(rec({ detail: "d".repeat(9000), rationale: "r".repeat(9000) }), { domain: "e.com" });
     expect(body.length).toBeLessThanOrEqual(10_000);
-    expect(body.endsWith(AUTOPILOT_GUARDRAILS)).toBe(true);
+    expect(body).toContain(AUTOPILOT_GUARDRAILS);
+    expect(body.endsWith(buildWriterGuidelines())).toBe(true);
+  });
+
+  it("inclut les consignes éditoriales et les chemins interdits", () => {
+    const { body } = buildIssue(rec(), { domain: "exemple.com" });
+    expect(body).toContain("n'affirmez que ce qui figure dans les sources du site");
+    expect(body).toContain("branche par défaut");
+    expect(body).toContain("À confirmer");
+    expect(body).toContain("Affirmations nouvelles et sources");
+    expect(body).toContain("docs/seo/regles-editoriales.md");
+    expect(body).toContain("ne touchez jamais");
+    for (const p of [".github/**", "**/api/**", "**/mentions-legales*", "prisma/**", ".env", "**/pricing*"]) expect(body).toContain(p);
+    expect(DEFAULT_PROTECTED_PATHS.length).toBeGreaterThan(50);
+  });
+
+  it("reprend les règles et chemins protégés propres au site, et reste borné", () => {
+    const { body } = buildIssue(rec({ detail: "d".repeat(9000) }), { domain: "e.com" }, { rulesPaths: ["docs/regles-site.md"], protectedPaths: ["**/offres/**", "contenu/prix.json"] });
+    expect(body).toContain("docs/regles-site.md");
+    expect(body).toContain("**/offres/**");
+    expect(body).toContain("contenu/prix.json");
+    expect(body.length).toBeLessThanOrEqual(10_000);
+    expect(body).toContain(AUTOPILOT_GUARDRAILS);
+  });
+
+  it("des listes de site énormes ne font jamais disparaître le texte de la recommandation", () => {
+    const big = Array.from({ length: 300 }, (_, i) => `${"chemin/tres/long/".repeat(5)}${i}`);
+    const { body } = buildIssue(rec({ detail: "Écrire un title de 60 caractères pour la page d'accueil." }), { domain: "e.com" }, { protectedPaths: big, rulesPaths: big });
+    expect(body.length).toBeLessThanOrEqual(10_000);
+    expect(body).toContain("Écrire un title de 60 caractères pour la page d'accueil.");
+    expect(body).toContain("La page n'a aucun title.");
+    expect(body).toContain("Recommandation n° rec1");
+    expect(body).toContain(AUTOPILOT_GUARDRAILS);
+    expect(body).toContain("ne touchez jamais");
+    expect(body).toMatch(/… et \d+ autres/);
+    expect(body).toContain("n'affirmez que ce qui figure dans les sources du site");
   });
 });

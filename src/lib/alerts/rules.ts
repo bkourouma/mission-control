@@ -18,7 +18,9 @@ export type AlertKind =
   | "youtube"
   | "youtube-weekly"
   | "seo"
-  | "digest";
+  | "digest"
+  | "seo-autopilot"
+  | "seo-autopilot-weekly";
 
 export interface PendingAlert {
   /** Clé unique de la situation : une même clé n'est jamais envoyée deux fois. */
@@ -243,6 +245,7 @@ const SECTIONS: { title: string; kinds: readonly AlertKind[] }[] = [
   { title: "💻 Code", kinds: ["repo-ci", "project-stale"] },
   { title: "📺 YouTube", kinds: ["youtube"] },
   { title: "🔎 SEO", kinds: ["seo"] },
+  { title: "🤖 Autopilote SEO", kinds: ["seo-autopilot"] },
   { title: "📅 À venir", kinds: ["card-due-soon"] },
 ];
 
@@ -269,23 +272,28 @@ function groupedLines(alerts: readonly PendingAlert[]): string[] {
   return out;
 }
 
+/** Pied de message groupé : lien du journal de l'autopilote dès qu'une alerte « seo-autopilot » est présente (le détail n'y figure pas). */
+function autopilotFooter(alerts: readonly PendingAlert[], appUrl: string): string[] {
+  return alerts.some((a) => a.kind === "seo-autopilot") ? ["", `Détails : ${link(appUrl, "/seo/autopilote")}`] : [];
+}
+
 /**
  * Un seul message par cycle : une alerte seule est envoyée telle quelle ; plusieurs sont regroupées par section
  * (urgent, code, à venir) pour ne pas inonder ton téléphone. Le résumé du matin ouvre le message et les autres
  * alertes suivent sous « À signaler aussi ».
  */
 export function composeDigest(alerts: readonly PendingAlert[], appUrl: string): string {
-  // Les résumés (matin, point YouTube du lundi) s'affichent en entier, en tête ; les alertes ponctuelles suivent.
-  const leads = alerts.filter((a) => a.kind === "digest" || a.kind === "youtube-weekly").sort((a, b) => (a.kind === "digest" ? -1 : b.kind === "digest" ? 1 : 0));
+  // Les résumés (matin, points YouTube et Autopilote SEO du lundi) s'affichent en entier, en tête ; les alertes ponctuelles suivent.
+  const leads = alerts.filter((a) => a.kind === "digest" || a.kind === "youtube-weekly" || a.kind === "seo-autopilot-weekly").sort((a, b) => (a.kind === "digest" ? -1 : b.kind === "digest" ? 1 : 0));
   const rest = alerts.filter((a) => !leads.includes(a));
   if (leads.length) {
     const head = leads.map((a) => a.text).join("\n\n");
     if (!rest.length) return head;
-    const text = [head, "", "⚠️ À signaler aussi :", ...groupedLines(rest)].join("\n");
+    const text = [head, "", "⚠️ À signaler aussi :", ...groupedLines(rest), ...autopilotFooter(rest, appUrl)].join("\n");
     return text.length > MAX_CHARS_WITH_DIGEST ? `${text.slice(0, MAX_CHARS_WITH_DIGEST - 1)}…` : text;
   }
 
   if (alerts.length === 1) return alerts[0].text;
-  const text = [`⚠️ ${alerts.length} alertes — Mission Control`, "", ...groupedLines(alerts), "", link(appUrl, "/")].join("\n");
+  const text = [`⚠️ ${alerts.length} alertes — Mission Control`, "", ...groupedLines(alerts), ...autopilotFooter(alerts, appUrl), "", link(appUrl, "/")].join("\n");
   return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS - 1)}…` : text;
 }

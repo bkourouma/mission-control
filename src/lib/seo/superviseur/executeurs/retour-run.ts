@@ -11,7 +11,7 @@ import { PULL_REQUEST_STATUSES, type Recommendation } from "../types";
  */
 
 const NO_CHANGE_MESSAGE =
-  "Claude a examiné la demande sans modifier le code : aucune pull request n'a été ouverte. Reformulez la recommandation ou rejetez-la.";
+  "Claude a examiné la demande sans modifier le code : aucune proposition de modification (PR) n'a été ouverte. Reformulez la recommandation ou rejetez-la.";
 
 /** Numéro de pull request extrait d'une adresse GitHub (…/pull/<n>), ou null. */
 export function prNumberOf(prUrl: string): number | null {
@@ -52,7 +52,7 @@ async function applyToRecommendation(rec: Recommendation, run: RunInfo, now: Dat
       // Déjà au-delà de « en cours » (suivi de PR passé avant nous) : on complète seulement le lien manquant.
       if (number !== null) await linkPullRequest(rec.id, { prUrl: url, prNumber: number });
     }
-    return { prOpened: true, line: `Pull request ouverte : ${url}` };
+    return { prOpened: true, line: `Proposition de modification (PR) ouverte : ${url}` };
   }
 
   if (rec.status === "IN_PROGRESS") {
@@ -68,7 +68,7 @@ async function applyToRecommendation(rec: Recommendation, run: RunInfo, now: Dat
     }
   }
   const line = success
-    ? "Claude a examiné la demande sans modifier le code : aucune pull request."
+    ? "Claude a examiné la demande sans modifier le code : aucune proposition de modification (PR)."
     : run.status === "FAILED"
       ? `Le run Claude a échoué : ${redactSecrets(run.error ?? "cause inconnue")}`
       : "Le run Claude a été arrêté avant la fin.";
@@ -80,9 +80,13 @@ export async function onClaudeRunFinished(runId: string, deps: { now?: () => Dat
     const now = (deps.now ?? (() => new Date()))();
     const run = await prisma.claudeRun.findUnique({
       where: { id: runId },
-      select: { status: true, prUrl: true, error: true, costUsd: true },
+      select: { kind: true, status: true, prUrl: true, error: true, costUsd: true },
     });
     if (!run || run.status === "QUEUED" || run.status === "RUNNING") return;
+    // Seuls les runs qui produisent une pull request pour une recommandation (ISSUE, SUPERVISEUR) concernent ce retour. Une vérification
+    // (PR_REVIEW, lecture seule), une correction de CI (PR_FIX) ou une analyse (SEO_AUDIT) a son propre suivi : le verdict est collecté
+    // par `collectVerifications` (autopilote/verificateur), jamais ici.
+    if (run.kind !== "ISSUE" && run.kind !== "SUPERVISEUR") return;
 
     const rows = await prisma.seoRecommendation.findMany({ where: { claudeRunId: runId, kind: "CODE" } });
     for (const row of rows) {

@@ -16,6 +16,7 @@ function deps(over: Partial<CodeDeps> = {}): CodeDeps {
     runStatus: vi.fn(async () => null),
     createRun: vi.fn(async () => ({ id: "run1" })),
     linkClaudeRun: vi.fn(async () => undefined),
+    loadGuidelines: vi.fn(async () => ({})),
     ...over,
   };
 }
@@ -62,7 +63,7 @@ describe("exécuteur CODE", () => {
 
   it("refuse quand le plafond de PR ouvertes est atteint", async () => {
     const ex = createCodeExecutor(deps({ loadLimits: async () => ({ ...roomy, openPrs: 5 }) }));
-    await expect(ex.check(rec, site)).rejects.toThrow(/plafond de pull requests.*reste approuvée/s);
+    await expect(ex.check(rec, site)).rejects.toThrow(/plafond de propositions de modification.*reste approuvée/s);
     await expect(ex.check(rec, site)).rejects.toBeInstanceOf(PlafondAtteint);
   });
 
@@ -90,6 +91,24 @@ describe("exécuteur CODE", () => {
     const lines = log.mock.calls.map((c) => c[0]);
     expect(lines.some((l) => l.includes("acme/site"))).toBe(true);
     expect(lines.some((l) => l.includes("runs/run1"))).toBe(true);
+  });
+
+  it.each(["HUMAN", "AUTOPILOT"] as const)("injecte les consignes du site dans l'issue (origine %s)", async (origin) => {
+    const d = deps({ loadGuidelines: vi.fn(async () => ({ rulesPaths: ["docs/mes-regles.md"], protectedPaths: ["secret-zone/**"] })) });
+    await createCodeExecutor(d).run({ rec, site, actionRunId: "a1", log: async () => undefined, now: () => new Date(), origin });
+    expect(d.loadGuidelines).toHaveBeenCalledWith("s1");
+    const body = (d.createRun as ReturnType<typeof vi.fn>).mock.calls[0][1].body as string;
+    expect(body).toContain("docs/mes-regles.md");
+    expect(body).toContain("secret-zone/**");
+  });
+
+  it("ne bloque pas l'exécution si les consignes du site sont illisibles : repli sur les défauts, avec une trace", async () => {
+    const d = deps({ loadGuidelines: vi.fn(async () => Promise.reject(new Error("base indisponible"))) });
+    const log = vi.fn(async (line: string) => void line);
+    const out = await createCodeExecutor(d).run({ rec, site, actionRunId: "a1", log, now: () => new Date() });
+    expect(out).toMatchObject({ type: "waiting" });
+    expect(d.createRun).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls.some((c) => c[0].includes("illisibles"))).toBe(true);
   });
 
   it("refuse en cours d'exécution si le dépôt a disparu", async () => {

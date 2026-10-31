@@ -26,7 +26,7 @@ export function TrackingLinks({ rec, className }: { rec: Pick<RecommendationDto,
         <li className="flex flex-wrap items-center gap-x-2">
           <a href={pr} target="_blank" rel="noopener noreferrer" className={LINK}>
             <GitPullRequest className="size-4" aria-hidden />
-            {rec.prNumber ? `Pull request n° ${rec.prNumber}` : "Pull request"}
+            {rec.prNumber ? `PR n° ${rec.prNumber}` : "Proposition de modification (PR)"}
             <ExternalLink className="size-3" aria-hidden />
             <span className="sr-only"> (s&apos;ouvre dans un nouvel onglet)</span>
           </a>

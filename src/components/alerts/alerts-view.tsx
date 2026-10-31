@@ -32,6 +32,8 @@ interface AlertsData {
     alertYoutube: boolean;
     alertSeo: boolean;
     youtubeWeekly: boolean;
+    alertAutopilot: boolean;
+    autopilotWeekly: boolean;
     digestTime: string;
     quietEnabled: boolean;
     quietStart: string;
@@ -227,6 +229,20 @@ function AlertsForm({ data }: { data: AlertsData }) {
             hint="Abonnés, vues et heures de la semaine, meilleure vidéo et 3 actions à faire. Envoyé le lundi à l'heure du résumé du matin."
             checked={s.youtubeWeekly}
             onChange={(v) => set({ youtubeWeekly: v })}
+          />
+          <Rule
+            id="r-autopilot"
+            title="Autopilote SEO : proposition de modification (PR) qui attend votre validation, refus du second agent, retour arrière"
+            hint="Un message quand l'autopilote bloque une PR en attente de votre validation, quand le vérificateur (second agent) refuse une modification, quand un retour arrière est effectué ou quand le budget est atteint. Une modification validée par le vérificateur est fusionnée automatiquement lorsque la fusion automatique est activée : vous n'êtes alerté que si quelque chose la bloque."
+            checked={s.alertAutopilot}
+            onChange={(v) => set({ alertAutopilot: v })}
+          />
+          <Rule
+            id="r-autopilot-weekly"
+            title="Résumé de l'autopilote SEO chaque lundi"
+            hint="Ce que l'autopilote a fait la semaine passée : modifications fusionnées automatiquement, refusées, annulées et budget consommé. Envoyé le lundi à l'heure du résumé du matin."
+            checked={s.autopilotWeekly}
+            onChange={(v) => set({ autopilotWeekly: v })}
           />
           <Rule
             id="r-digest"

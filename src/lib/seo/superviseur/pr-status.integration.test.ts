@@ -181,6 +181,13 @@ describe("table de correspondance statut reçu → statut de recommandation", ()
     ["RESOLVED ne bouge pas", { status: "OPEN" }, "RESOLVED", "RESOLVED"],
     ["DONE ne bouge pas", merged, "DONE", "DONE"],
     ["FAILED (recommandation) ne bouge pas", { status: "OPEN" }, "FAILED", "FAILED"],
+    ["VERIFYING : une PR saine ne change rien", { status: "OPEN" }, "VERIFYING", "VERIFYING"],
+    ["CI_FAILING depuis VERIFYING", { status: "CI_FAILING", ci: failing }, "VERIFYING", "PR_OPEN"],
+    ["MERGED depuis VERIFYING", merged, "VERIFYING", "MERGED"],
+    ["CLOSED depuis VERIFYING", closed, "VERIFYING", "FAILED"],
+    ["MERGED reçu pour DEPLOYING : rien ne change", merged, "DEPLOYING", "DEPLOYING"],
+    ["MERGED reçu pour ROLLED_BACK : rien ne change", merged, "ROLLED_BACK", "ROLLED_BACK"],
+    ["CLOSED reçu pour DEPLOYING : rien ne change", closed, "DEPLOYING", "DEPLOYING"],
   ];
   for (const [name, over, from, to] of cases) {
     it(name, async () => {

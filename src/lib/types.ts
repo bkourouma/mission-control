@@ -157,7 +157,7 @@ export interface ProjectDetailDto extends ProjectSummaryDto {
 
 export type RunStatusDto = "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "STOPPED";
 
-export type RunKindDto = "ISSUE" | "SEO_AUDIT" | "SUPERVISEUR" | "PR_FIX";
+export type RunKindDto = "ISSUE" | "SEO_AUDIT" | "SUPERVISEUR" | "PR_FIX" | "PR_REVIEW";
 
 export interface RunDto {
   id: string;

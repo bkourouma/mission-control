@@ -5,11 +5,19 @@ import { HttpError } from "@/lib/http";
 import type { SiteInfo } from "@/lib/analytics";
 import { allRecommendations, recommendationIssue, type SeoRecommendation, type SeoReport } from "@/lib/seo";
 import type { AutopilotDto, RunDto } from "@/lib/types";
+import { isAutopilotCycleEnabled } from "@/lib/seo/autopilote/config";
+import { recordEvent } from "@/lib/seo/autopilote/journal";
+import { listEffectivePolicies } from "@/lib/seo/autopilote/politique";
+import type { EffectiveAutopilotPolicy } from "@/lib/seo/autopilote/types";
+import { keywordSiteKey } from "@/lib/seo/site-keywords";
 
 /**
  * Pilote automatique SEO : pour les sites activés, une analyse est lancée à intervalle régulier, puis ses
  * meilleures recommandations sont confiées à Claude (issue → branche `claude/*` → pull request).
  * Rien n'est jamais fusionné ni poussé sur la branche principale : les PR attendent la relecture de l'utilisateur.
+ * Pour un site géré par l'autopilote (interrupteur actif, politique active avec analyse hebdomadaire), l'analyse complète est lancée
+ * à l'intervalle de la politique, même sans réglage propre au pilote, et ses recommandations passent par le superviseur : le pilote
+ * ne crée alors plus d'issue lui-même. Les autres sites gardent le fonctionnement décrit ci-dessus.
  * Plafonds : délai entre analyses, issues par analyse, PR ouvertes sur le dépôt, dépense du mois.
  */
 
@@ -17,6 +25,8 @@ export const AUTOPILOT_DEFAULTS = { enabled: false, intervalDays: 3, maxPerAnaly
 /** Quand le dépôt n'a pas encore rapporté son nombre de PR ouvertes : PR de Claude créées depuis ce délai. */
 const OPEN_PR_FALLBACK_DAYS = 14;
 const DAY_MS = 86_400_000;
+/** Analyses lancées au plus par passage pour les sites gérés par l'autopilote (tous sites confondus). */
+export const MAX_MANAGED_LAUNCHES_PER_TICK = 1;
 
 export const autopilotInputSchema = z.object({
   enabled: z.boolean().optional(),
@@ -48,10 +58,11 @@ const EFFORT_RANK = { small: 0, medium: 1, large: 2 } as const;
 /** Consignes ajoutées à toute issue confiée sans relecture préalable du texte. */
 export const AUTOPILOT_GUARDRAILS = [
   "Garde-fous (issue confiée automatiquement) :",
-  "- Ne modifie ni prix, tarifs, coordonnées, mentions légales, conditions ni pages juridiques.",
-  "- N'invente aucun fait : chiffre, référence client, témoignage, adresse, diplôme ou résultat. Si une information manque, n'écris pas de supposition : indique dans la description de la PR ce qui reste « à confirmer ».",
-  "- Reste dans le périmètre de la recommandation, sans refonte ni changement de dépendances.",
-  "- La PR sera relue par une personne avant toute mise en ligne : décris clairement ce qui change et pourquoi.",
+  "- Ne modifiez ni prix, tarifs, coordonnées, mentions légales, conditions ni pages juridiques.",
+  "- Ne touchez jamais aux fichiers protégés : pages légales, prix et paiement, formulaires, routes serveur, base de données, secrets, configuration de déploiement, dépendances, règles éditoriales et leurs sources. Une proposition de modification (PR) qui en modifie un reste en attente d'une validation humaine.",
+  "- N'inventez aucun fait : n'affirmez que ce qui figure dans les sources du site (fonctions, prix, chiffres, clients, témoignages, adresse, diplômes, résultats). Si une information manque, n'écrivez pas de supposition : indiquez-la dans la description de la PR sous un titre « À confirmer ».",
+  "- Restez dans le périmètre de la recommandation, sans refonte ni changement de dépendances.",
+  "- La PR sera examinée par un agent vérificateur indépendant, puis fusionnée et mise en ligne automatiquement si elle est validée : décrivez clairement ce qui change et pourquoi.",
 ].join("\n");
 
 /** L'issue qui sera ouverte pour une recommandation (texte de « Confier à Claude » + garde-fous). */
@@ -121,7 +132,7 @@ export async function saveAutopilot(site: Pick<SiteInfo, "id" | "domain">, input
   const existing = await prisma.seoAutopilot.findUnique({ where: { siteId: site.id } });
   if (input.enabled && !existing?.enabled) {
     const repo = await prisma.projectRepo.findFirst({ where: { siteId: site.id }, select: { id: true } });
-    if (!repo) throw new HttpError(400, "Relie d'abord ce site au dépôt qui contient son code : sans lui, Claude n'aurait aucune pull request à ouvrir.");
+    if (!repo) throw new HttpError(400, "Relie d'abord ce site au dépôt qui contient son code : sans lui, Claude n'aurait aucune proposition de modification (PR) à ouvrir.");
   }
   const data = { ...input, siteDomain: site.domain };
   await prisma.seoAutopilot.upsert({
@@ -147,6 +158,52 @@ export interface TickDeps {
   /** Adresse publique d'une analyse dans le dashboard. */
   runUrl: (runId: string) => string;
   now?: number;
+  /** Facultatif : interrupteur du cycle de l'autopilote (défaut : variable d'environnement). */
+  autonomyEnabled?: () => boolean;
+  /** Facultatif : politiques effectives par site (défaut : lecture en base). */
+  listPolicies?: () => Promise<EffectiveAutopilotPolicy[]>;
+}
+
+/** Un site géré par l'autopilote : sa politique effective et le site de la table `Site`. */
+interface ManagedSite {
+  policy: EffectiveAutopilotPolicy;
+  site: SiteInfo & { tableId: string };
+}
+
+/** Ce que le pilote sait de l'autopilote pour ce passage. */
+interface ManagedState {
+  /** Sites dont l'analyse hebdomadaire est lancée par l'autopilote (politique active ET analyse hebdomadaire permise), par clé de réglage. */
+  launch: Map<string, ManagedSite>;
+  /** Sites dont les recommandations passent par le superviseur (politique active, `weeklyAnalysis` ou non) : le pilote n'y crée jamais d'issue. */
+  supervised: Set<string>;
+  /** Interrupteur actif mais politiques illisibles : échec fermé, aucune issue n'est créée pendant ce passage (on retentera au suivant). */
+  unreadable: boolean;
+}
+
+/**
+ * Les sites gérés par l'autopilote, indexés par clé de réglage (`keywordSiteKey`). Interrupteur coupé : rien n'est géré (fonctionnement
+ * d'avant). Interrupteur actif mais lecture impossible : `unreadable`, pour ne jamais créer d'issue en doublon du superviseur.
+ */
+async function managedSites(deps: TickDeps): Promise<ManagedState> {
+  const out: ManagedState = { launch: new Map(), supervised: new Set(), unreadable: false };
+  if (!(deps.autonomyEnabled ?? isAutopilotCycleEnabled)()) return out;
+  try {
+    const policies = await (deps.listPolicies ?? listEffectivePolicies)();
+    const active = policies.filter((p) => p.active);
+    if (!active.length) return out;
+    const rows = await prisma.site.findMany({ where: { archivedAt: null, id: { in: active.map((p) => p.siteId) } }, select: { id: true, name: true, domain: true, umamiWebsiteId: true } });
+    const byTableId = new Map(rows.map((r) => [r.id, r]));
+    for (const policy of active) {
+      const r = byTableId.get(policy.siteId);
+      if (!r) continue;
+      const key = keywordSiteKey(r);
+      out.supervised.add(key);
+      if (policy.weeklyAnalysis) out.launch.set(key, { policy, site: { id: key, name: r.name, domain: r.domain, tableId: r.id } });
+    }
+  } catch {
+    return { launch: new Map(), supervised: new Set(), unreadable: true };
+  }
+  return out;
 }
 
 export interface TickResult {
@@ -162,7 +219,11 @@ async function openPrCount(repo: { fullName: string; openPrs: number | null }, n
 }
 
 /** Confie les recommandations des analyses automatiques terminées (une seule fois par analyse). */
-async function delegateFinished(deps: TickDeps, now: number, result: TickResult): Promise<void> {
+async function delegateFinished(deps: TickDeps, now: number, result: TickResult, state: ManagedState): Promise<void> {
+  if (state.unreadable) {
+    result.notes.push("politique de l'autopilote illisible : aucune issue créée ce passage, nouvelle tentative au suivant.");
+    return;
+  }
   const audits = await prisma.claudeRun.findMany({ where: { kind: "SEO_AUDIT", auto: true, status: "SUCCESS", autoDelegatedAt: null, NOT: { report: null } }, orderBy: { createdAt: "asc" }, take: 10 });
   for (const audit of audits) {
     const done = async (note: string) => {
@@ -172,7 +233,16 @@ async function delegateFinished(deps: TickDeps, now: number, result: TickResult)
     };
     const cfg = audit.siteId ? await prisma.seoAutopilot.findUnique({ where: { siteId: audit.siteId } }) : null;
     const report = readReport(audit.report);
-    if (!cfg || !audit.siteId || !report) {
+    if (!audit.siteId || !report) {
+      await done("analyse terminée, rapport illisible : rien n'a été confié.");
+      continue;
+    }
+    // Site géré par l'autopilote : les recommandations du rapport passent par le superviseur, le pilote ne crée aucune issue.
+    if (state.supervised.has(audit.siteId)) {
+      await done("analyse terminée : les recommandations du rapport sont remises au superviseur (approbation automatique selon votre politique).");
+      continue;
+    }
+    if (!cfg) {
       await done("analyse terminée, rapport illisible : rien n'a été confié.");
       continue;
     }
@@ -196,7 +266,7 @@ async function delegateFinished(deps: TickDeps, now: number, result: TickResult)
     const open = await openPrCount(repo, now);
     const slots = Math.min(cfg.maxPerAnalysis, cfg.maxOpenPrs - open);
     if (slots <= 0) {
-      await done(`${open} pull request(s) déjà ouverte(s) sur ${repo.fullName} (plafond ${cfg.maxOpenPrs}) : fusionne ou ferme-en pour que Claude en ouvre de nouvelles.`);
+      await done(`${open} proposition(s) de modification (PR) déjà ouverte(s) sur ${repo.fullName} (plafond ${cfg.maxOpenPrs}) : fusionne ou ferme-en pour que Claude en ouvre de nouvelles.`);
       continue;
     }
     const day = (audit.finishedAt ?? audit.createdAt).toISOString().slice(0, 10);
@@ -213,7 +283,7 @@ async function delegateFinished(deps: TickDeps, now: number, result: TickResult)
       }
     }
     result.delegated += created;
-    await done(created ? `${created} recommandation(s) confiée(s) à Claude (pull requests à relire sur ${repo.fullName}).` : "aucune nouvelle recommandation à confier (déjà confiées, priorité basse ou gros chantiers).");
+    await done(created ? `${created} recommandation(s) confiée(s) à Claude (propositions de modification (PR) ouvertes sur ${repo.fullName}).` : "aucune nouvelle recommandation à confier (déjà confiées, priorité basse ou gros chantiers).");
   }
 }
 
@@ -248,13 +318,30 @@ async function eligibleSites(deps: TickDeps): Promise<{ byId: Map<string, SiteIn
   return { byId, archived, umamiListed: umami !== null };
 }
 
-/** Lance les analyses dues des sites activés (budget, dépôt et analyse déjà en cours vérifiés). */
-async function launchDue(deps: TickDeps, now: number, result: TickResult): Promise<void> {
-  const enabled = await prisma.seoAutopilot.findMany({ where: { enabled: true } });
-  if (!enabled.length) return;
+/** Journalise le lancement d'une analyse hebdomadaire d'un site géré (ne lève jamais). */
+async function journalLaunch(m: ManagedSite): Promise<void> {
+  await recordEvent({ siteId: m.site.tableId, type: "ANALYSIS_LAUNCHED", message: `Analyse complète hebdomadaire lancée pour ${m.site.domain}.` });
+}
+
+/**
+ * Lance les analyses dues : celles des sites activés (budget, dépôt et analyse déjà en cours vérifiés), puis celles des sites gérés
+ * par l'autopilote qui n'ont aucune ligne de réglage (intervalle et budget de la politique).
+ */
+async function launchDue(deps: TickDeps, now: number, result: TickResult, state: ManagedState): Promise<void> {
+  const managed = state.launch;
+  const rows = await prisma.seoAutopilot.findMany();
+  const enabled = rows.filter((r) => r.enabled);
+  const known = new Set(rows.map((r) => r.siteId));
+  // Une ligne en pause (enabled = false) est un arrêt volontaire : le chemin autopilote ne la contourne pas.
+  const withoutRow = [...managed.entries()].filter(([key]) => !known.has(key));
+  if (!enabled.length && !withoutRow.length) return;
   const { byId, archived, umamiListed } = await eligibleSites(deps);
+  // Au plus UNE analyse lancée par passage pour l'ensemble des sites gérés par l'autopilote : à la mise en service, tous les sites sont dus
+  // en même temps ; les autres partent aux passages suivants plutôt que de déclencher plusieurs analyses payantes d'un coup.
+  let managedLaunches = 0;
   for (const cfg of enabled) {
     if (!isDue(cfg.lastRunAt, cfg.intervalDays, now)) continue;
+    if (managed.has(cfg.siteId) && managedLaunches >= MAX_MANAGED_LAUNCHES_PER_TICK) continue;
     const note = async (text: string, ranAt = false) => {
       result.notes.push(`${cfg.siteDomain} : ${text}`);
       await prisma.seoAutopilot.update({ where: { siteId: cfg.siteId }, data: { lastNote: text, ...(ranAt ? { lastRunAt: new Date(now) } : {}) } });
@@ -279,9 +366,43 @@ async function launchDue(deps: TickDeps, now: number, result: TickResult): Promi
       await prisma.claudeRun.update({ where: { id: run.id }, data: { auto: true } });
       result.launched.push(site.domain);
       await note("analyse lancée automatiquement.", true);
+      const m = managed.get(cfg.siteId);
+      if (m) {
+        managedLaunches += 1;
+        await journalLaunch(m);
+      }
     } catch (err) {
       if (err instanceof HttpError && err.status === 409) await note("une analyse de ce site est déjà en cours : on attend sa fin.");
       else await note(`analyse non lancée (${(err as Error).message}).`);
+    }
+  }
+
+  // Sites gérés sans aucune ligne de réglage : intervalle et budget viennent de la politique.
+  for (const [key, m] of withoutRow) {
+    if (managedLaunches >= MAX_MANAGED_LAUNCHES_PER_TICK) break;
+    if (archived.has(key)) continue;
+    const label = m.site.domain;
+    const site = byId.get(key) ?? m.site;
+    const last = await prisma.claudeRun.findFirst({ where: { kind: "SEO_AUDIT", siteId: key, auto: true }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+    if (!isDue(last?.createdAt ?? null, m.policy.weeklyAnalysisIntervalDays, now)) continue;
+    if (!(await prisma.projectRepo.findFirst({ where: { siteId: key }, select: { id: true } }))) {
+      result.notes.push(`${label} : aucun dépôt relié à ce site : analyse non lancée.`);
+      continue;
+    }
+    if ((await siteSpend(key, now)) >= m.policy.siteMonthlyBudgetUsd) {
+      result.notes.push(`${label} : budget du mois atteint (${m.policy.siteMonthlyBudgetUsd} $) : prochaine analyse le mois prochain ou après augmentation du budget.`);
+      continue;
+    }
+    try {
+      const run = await deps.launchAudit({ id: site.id, name: site.name, domain: site.domain });
+      await prisma.claudeRun.update({ where: { id: run.id }, data: { auto: true } });
+      result.launched.push(site.domain);
+      result.notes.push(`${label} : analyse hebdomadaire lancée automatiquement.`);
+      managedLaunches += 1;
+      await journalLaunch(m);
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 409) result.notes.push(`${label} : une analyse de ce site est déjà en cours : on attend sa fin.`);
+      else result.notes.push(`${label} : analyse non lancée (${(err as Error).message}).`);
     }
   }
 }
@@ -290,7 +411,8 @@ async function launchDue(deps: TickDeps, now: number, result: TickResult): Promi
 export async function autopilotTick(deps: TickDeps): Promise<TickResult> {
   const now = deps.now ?? Date.now();
   const result: TickResult = { launched: [], delegated: 0, notes: [] };
-  await delegateFinished(deps, now, result);
-  await launchDue(deps, now, result);
+  const managed = await managedSites(deps);
+  await delegateFinished(deps, now, result, managed);
+  await launchDue(deps, now, result, managed);
   return result;
 }

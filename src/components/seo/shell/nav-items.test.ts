@@ -3,14 +3,15 @@ import { activeItemId, navItems, switchSitePath } from "./nav-items";
 
 describe("navItems", () => {
   it("hors site : Projets et Nouveau site", () => {
-    expect(navItems(null).map((i) => i.id)).toEqual(["superviseur", "projets", "dossiers", "nouveau"]);
+    expect(navItems(null).map((i) => i.id)).toEqual(["superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "nouveau"]);
   });
 
   it("dans un site : ordre complet, Paramètres en dernier, plus aucune entrée « Bientôt »", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
-      "superviseur", "projets", "dossiers", "vue-ensemble", "search-console", "trafic", "positions", "concurrents", "agent", "audit",
-      "mots-cles", "redaction", "backlinks", "visibilite-ia", "originalite", "alertes", "actions", "rapports", "parametres",
+      "superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "vue-ensemble", "search-console", "trafic", "positions",
+      "concurrents", "agent", "audit", "mots-cles", "redaction", "backlinks", "visibilite-ia", "originalite", "alertes", "actions", "rapports",
+      "autopilote-site", "parametres",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
     expect(items.filter((i) => i.section === "soon")).toEqual([]);
@@ -25,7 +26,8 @@ describe("navItems", () => {
     expect(ids.indexOf("alertes")).toBe(ids.indexOf("originalite") + 1);
     expect(ids.indexOf("actions")).toBe(ids.indexOf("alertes") + 1);
     expect(ids.indexOf("rapports")).toBe(ids.indexOf("actions") + 1);
-    expect(ids.indexOf("parametres")).toBe(ids.indexOf("rapports") + 1);
+    expect(ids.indexOf("autopilote-site")).toBe(ids.indexOf("rapports") + 1);
+    expect(ids.indexOf("parametres")).toBe(ids.indexOf("autopilote-site") + 1);
     expect(items.find((i) => i.id === "alertes")).toMatchObject({ href: "/seo/abc/alertes", section: "site", disabled: false, label: "Alertes" });
     expect(items.find((i) => i.id === "actions")).toMatchObject({ href: "/seo/abc/actions", section: "site", disabled: false, label: "Actions" });
     expect(items.find((i) => i.id === "rapports")).toMatchObject({ href: "/seo/abc/rapports", section: "site", disabled: false, label: "Rapports" });
@@ -95,6 +97,51 @@ describe("Originalité", () => {
   });
   it("conserve le chemin au changement de site", () => {
     expect(switchSitePath("/seo/abc/originalite", "xyz")).toBe("/seo/xyz/originalite");
+  });
+});
+
+describe("Autopilote", () => {
+  it("navigation globale : Journal de l'autopilote puis Réglages de l'autopilote, après Dossiers, hors site comme dans un site", () => {
+    for (const items of [navItems(null), navItems("abc")]) {
+      const ids = items.map((i) => i.id);
+      expect(ids.indexOf("autopilote")).toBe(ids.indexOf("dossiers") + 1);
+      expect(ids.indexOf("autopilote-reglages")).toBe(ids.indexOf("autopilote") + 1);
+      expect(items.find((i) => i.id === "autopilote")).toMatchObject({ href: "/seo/autopilote", section: "global", disabled: false, label: "Journal de l'autopilote" });
+      expect(items.find((i) => i.id === "autopilote-reglages")).toMatchObject({
+        href: "/seo/autopilote/reglages",
+        section: "global",
+        disabled: false,
+        label: "Réglages de l'autopilote",
+      });
+    }
+  });
+  it("navigation d'un site : entrée Autopilote vers l'état des lieux, juste avant Paramètres, identifiant encodé, absente hors site", () => {
+    const items = navItems("a b");
+    expect(items.find((i) => i.id === "autopilote-site")).toMatchObject({ href: "/seo/a%20b/autopilote", section: "site", disabled: false, label: "Autopilote" });
+    expect(navItems(null).some((i) => i.id === "autopilote-site")).toBe(false);
+  });
+  it("le journal et les réglages sont actifs sur leurs chemins, la plus précise l'emporte", () => {
+    for (const items of [navItems(null), navItems("abc")]) {
+      expect(activeItemId(items, "/seo/autopilote")).toBe("autopilote");
+      expect(activeItemId(items, "/seo/autopilote/")).toBe("autopilote");
+      expect(activeItemId(items, "/seo/autopilote/journal")).toBe("autopilote");
+      expect(activeItemId(items, "/seo/autopilote/reglages")).toBe("autopilote-reglages");
+      expect(activeItemId(items, "/seo/autopilote/reglages/")).toBe("autopilote-reglages");
+      expect(activeItemId(items, "/seo/autopilote-x")).not.toBe("autopilote");
+    }
+  });
+  it("l'état des lieux d'un site active l'entrée du site, jamais l'entrée globale", () => {
+    const items = navItems("abc");
+    expect(activeItemId(items, "/seo/abc/autopilote")).toBe("autopilote-site");
+    expect(activeItemId(items, "/seo/abc/autopilote/")).toBe("autopilote-site");
+    expect(activeItemId(items, "/seo/abc/autopilote-x")).toBe("vue-ensemble");
+  });
+  it("changer de site depuis une page globale de l'autopilote ouvre la vue d'ensemble du nouveau site", () => {
+    expect(switchSitePath("/seo/autopilote", "xyz")).toBe("/seo/xyz");
+    expect(switchSitePath("/seo/autopilote/reglages", "xyz")).toBe("/seo/xyz");
+  });
+  it("changer de site depuis l'état des lieux d'un site garde la page", () => {
+    expect(switchSitePath("/seo/abc/autopilote", "xyz")).toBe("/seo/xyz/autopilote");
   });
 });
 

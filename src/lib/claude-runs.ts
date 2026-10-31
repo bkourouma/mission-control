@@ -12,7 +12,18 @@ import {
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { repoKey } from "@/lib/repos";
+import {
+  evaluateClaimAuth,
+  isAutomaticRun,
+  loadAuthContext,
+  recordAuthDecision,
+  recordClaimBlocked,
+  type AuthContext,
+  type EnvLike,
+} from "@/lib/seo/autopilote/authentification";
+import type { ResolvedAuthMode } from "@/lib/seo/autopilote/types";
 import { checkPullRequestBranch, GithubIndisponible } from "@/lib/seo/superviseur/github";
+import { maskAndClip } from "@/lib/seo/superviseur/masque";
 import type { RunCreate, RunReport } from "@/lib/schemas";
 import { buildSeoPrompt, dossierFiles, seoReportSchema, type SeoDossier, type SeoReport } from "@/lib/seo";
 import { saveProposals } from "@/lib/seo-keywords";
@@ -224,6 +235,8 @@ export interface ClaimedIssueRun {
   body: string | null;
   issueNumber: number | null;
   defaultBranch: string | null;
+  /** Authentification décidée par le dashboard à la prise : le relais n'en choisit jamais d'autre. */
+  auth: ResolvedAuthMode;
 }
 
 /** Analyse SEO : pas de dépôt ; le relais écrit `files` dans un dossier vide, lance Claude avec `prompt`, et renvoie le rapport (dernier message de Claude). */
@@ -235,6 +248,7 @@ export interface ClaimedSeoRun {
   prompt: string;
   /** Chemin relatif → contenu (dossier.json, pages/NN.md). */
   files: Record<string, string>;
+  auth: ResolvedAuthMode;
 }
 
 /** Mission du superviseur : même forme qu'une issue (`issueNumber` nul : le relais crée l'issue). */
@@ -255,9 +269,26 @@ export interface ClaimedPrFixRun {
   attempt: number;
   maxAttempts: number;
   failures: PrFixFailure[];
+  auth: ResolvedAuthMode;
 }
 
-export type ClaimedRun = ClaimedIssueRun | ClaimedSupervisorRun | ClaimedPrFixRun | ClaimedSeoRun;
+/** Vérification indépendante d'une pull request par un second agent (lecture seule). */
+export interface ClaimedPrReviewRun {
+  id: string;
+  kind: "PR_REVIEW";
+  repo: string;
+  title: string;
+  prNumber: number;
+  prUrl: string | null;
+  branch: string | null;
+  defaultBranch: string | null;
+  /** Commit de tête à vérifier. */
+  headSha: string;
+  prompt: string;
+  auth: ResolvedAuthMode;
+}
+
+export type ClaimedRun = ClaimedIssueRun | ClaimedSupervisorRun | ClaimedPrFixRun | ClaimedPrReviewRun | ClaimedSeoRun;
 
 function parseFailures(raw: string | null): PrFixFailure[] {
   if (!raw) return [];
@@ -274,23 +305,62 @@ function parseFailures(raw: string | null): PrFixFailure[] {
   }
 }
 
+/** Types de run que la prise sert aujourd'hui ; tout autre type est refusé (fail-closed). */
+export const CLAIMABLE_KINDS: readonly string[] = ["ISSUE", "SEO_AUDIT", "SUPERVISEUR", "PR_FIX", "PR_REVIEW"];
+
+/** Taille maximale du rapport d'une vérification enregistré dans `ClaudeRun.report` (dernier message de Claude). */
+export const REVIEW_REPORT_MAX_CHARS = 100_000;
+
+const SERVE_TRUE = ["1", "true", "vrai", "oui", "yes", "on", "enabled", "enable", "active", "actif", "activé"];
+
+/**
+ * Interrupteur `MC_SERVE_PR_REVIEW` : tant qu'il n'est pas posé (absent ou vide = non servi), les vérifications restent en file. Un ancien
+ * relais traiterait ce type inconnu comme une issue ; on ne le sert qu'une fois le relais du conteneur à jour installé.
+ */
+export function isPrReviewServed(env: EnvLike = process.env): boolean {
+  return SERVE_TRUE.includes((env.MC_SERVE_PR_REVIEW ?? "").trim().toLowerCase());
+}
+
+/** Consigne d'une vérification : `{ prompt, headSha }` ; `null` si illisible ou incomplète. */
+function parseReviewBody(raw: string | null): { prompt: string; headSha: string } | null {
+  try {
+    const v: unknown = JSON.parse(raw ?? "");
+    if (!v || typeof v !== "object") return null;
+    const { prompt, headSha } = v as { prompt?: unknown; headSha?: unknown };
+    if (typeof prompt !== "string" || !prompt.trim()) return null;
+    if (typeof headSha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) return null;
+    return { prompt, headSha };
+  } catch {
+    return null;
+  }
+}
+
 /** Ce qui ne doit tourner qu'une fois à la fois : un dépôt, ou l'analyse d'un site. */
 const busyKey = (r: { repo: string | null; siteId: string | null; id: string }) => (r.repo ? repoKey(r.repo) : r.siteId ? `site:${r.siteId}` : `run:${r.id}`);
 
 /**
- * Le relais prend la prochaine demande en attente : d'abord les corrections de CI (PR_FIX), puis les autres par ancienneté.
- * Un seul run à la fois par dépôt, tous types confondus : si l'un tourne déjà sur ce dépôt, on passe à la demande suivante.
+ * Le relais prend la prochaine demande en attente : d'abord les corrections de CI (PR_FIX), puis les vérifications (PR_REVIEW),
+ * puis les autres par ancienneté. Un seul run à la fois par dépôt, tous types confondus : si l'un tourne déjà sur ce dépôt, on passe à la suivante.
  * La prise est atomique (`updateMany` conditionnel) ; une garde relit ensuite les runs actifs du dépôt et rend la demande
  * si un run plus ancien y tourne déjà (deux relais simultanés ne lancent jamais deux runs sur un même dépôt).
+ *
+ * Authentification : le dashboard décide du mode (clé API ou abonnement) à la prise et l'écrit sur le run (`authMode`). Le contexte n'est
+ * chargé qu'au premier candidat servable (aucune écriture quand la file est vide). Un refus (plafond atteint pour un run automatique,
+ * abonnement requis mais non configuré) laisse le run en file. Contexte illisible : rien n'est pris (fail-closed).
  */
-export async function claimNextRun(): Promise<ClaimedRun | null> {
+export async function claimNextRun(opts: { now?: Date; env?: EnvLike } = {}): Promise<ClaimedRun | null> {
   const busy = await prisma.claudeRun.findMany({ where: { status: "RUNNING" }, select: { id: true, repo: true, siteId: true } });
   const busyKeys = new Set(busy.map(busyKey));
-  // Les corrections sont cherchées à part : elles ne doivent pas être noyées derrière 20 demandes plus anciennes.
+  // Les corrections et les vérifications sont cherchées à part : elles ne doivent pas être noyées derrière 20 demandes plus anciennes.
   const fixes = await prisma.claudeRun.findMany({ where: { status: "QUEUED", kind: "PR_FIX" }, orderBy: { createdAt: "asc" }, take: 20 });
-  const others = await prisma.claudeRun.findMany({ where: { status: "QUEUED", kind: { not: "PR_FIX" } }, orderBy: { createdAt: "asc" }, take: 20 });
+  const reviews = !isPrReviewServed(opts.env ?? process.env) ? [] : await prisma.claudeRun.findMany({ where: { status: "QUEUED", kind: "PR_REVIEW" }, orderBy: { createdAt: "asc" }, take: 20 });
+  // Refus par défaut : seuls les types que ce relais sait traiter sont servis (voir CLAIMABLE_KINDS).
+  const others = await prisma.claudeRun.findMany({ where: { status: "QUEUED", kind: { in: ["ISSUE", "SEO_AUDIT", "SUPERVISEUR"] } }, orderBy: { createdAt: "asc" }, take: 20 });
 
-  for (const run of [...fixes, ...others]) {
+  let authCtx: AuthContext | null = null;
+
+  for (const run of [...fixes, ...reviews, ...others]) {
+    if (!CLAIMABLE_KINDS.includes(run.kind)) continue; // fail-closed : jamais de type inconnu
     if (busyKeys.has(busyKey(run))) continue;
 
     let defaultBranch: string | null = null;
@@ -310,8 +380,39 @@ export async function claimNextRun(): Promise<ClaimedRun | null> {
       }
     }
 
+    let review: { prompt: string; headSha: string } | null = null;
+    if (run.kind === "PR_REVIEW") {
+      review = parseReviewBody(run.body);
+      if (!review || !run.repo?.trim() || !Number.isInteger(run.prNumber) || (run.prNumber as number) < 1) {
+        await prisma.claudeRun.updateMany({
+          where: { id: run.id, status: "QUEUED" },
+          data: { status: "FAILED", error: "Consigne de vérification illisible ou incomplète.", finishedAt: new Date() },
+        });
+        continue;
+      }
+    }
+
+    // Authentification : contexte chargé une seule fois par appel, au premier candidat servable.
+    if (!authCtx) {
+      try {
+        authCtx = await loadAuthContext(opts.now ?? new Date(), opts.env ?? process.env);
+      } catch (e) {
+        console.error(maskAndClip(`Prise des runs : contexte d'authentification illisible, aucun run pris (${e instanceof Error ? e.message : String(e)}).`, 300));
+        return null;
+      }
+      await recordAuthDecision(authCtx);
+    }
+    // Run automatique : lancé par le pilote, confié par lui à une recommandation qu'il a approuvée, ou vérification qu'il a demandée.
+    const automatic = await isAutomaticRun(run);
+    const verdict = evaluateClaimAuth(authCtx, { automatic, kind: run.kind });
+    if (!verdict.allowed) {
+      await recordClaimBlocked(verdict, authCtx);
+      continue; // le run reste en file
+    }
+    const auth = verdict.mode;
+
     const startedAt = new Date();
-    const { count } = await prisma.claudeRun.updateMany({ where: { id: run.id, status: "QUEUED" }, data: { status: "RUNNING", startedAt } });
+    const { count } = await prisma.claudeRun.updateMany({ where: { id: run.id, status: "QUEUED" }, data: { status: "RUNNING", startedAt, authMode: auth } });
     if (!count) continue; // pris entre-temps par un autre appel
 
     // Garde de course : un run plus ancien déjà actif sur le même dépôt (ou site) ? Alors on rend celui-ci.
@@ -323,7 +424,7 @@ export async function claimNextRun(): Promise<ClaimedRun | null> {
       return t < startedAt.getTime() || (t === startedAt.getTime() && o.id < run.id);
     });
     if (olderActive) {
-      await prisma.claudeRun.updateMany({ where: { id: run.id, status: "RUNNING" }, data: { status: "QUEUED", startedAt: null } });
+      await prisma.claudeRun.updateMany({ where: { id: run.id, status: "RUNNING" }, data: { status: "QUEUED", startedAt: null, authMode: null } });
       continue;
     }
 
@@ -335,7 +436,7 @@ export async function claimNextRun(): Promise<ClaimedRun | null> {
         await prisma.claudeRun.update({ where: { id: run.id }, data: { status: "FAILED", error: "Dossier de l'analyse illisible.", finishedAt: new Date() } });
         continue;
       }
-      return { id: run.id, kind: "SEO_AUDIT", title: run.title, siteDomain: run.siteDomain ?? dossier.site.domain, prompt: buildSeoPrompt(dossier), files: dossierFiles(dossier) };
+      return { id: run.id, kind: "SEO_AUDIT", title: run.title, siteDomain: run.siteDomain ?? dossier.site.domain, prompt: buildSeoPrompt(dossier), files: dossierFiles(dossier), auth };
     }
     const repo = run.repo as string;
     if (run.kind === "PR_FIX") {
@@ -351,9 +452,25 @@ export async function claimNextRun(): Promise<ClaimedRun | null> {
         attempt: run.fixAttempt ?? 1,
         maxAttempts: run.fixMaxAttempts ?? 2,
         failures: parseFailures(run.fixFailures),
+        auth,
       };
     }
-    return { id: run.id, kind: run.kind === "SUPERVISEUR" ? "SUPERVISEUR" : "ISSUE", repo, title: run.title, body: run.body, issueNumber: run.issueNumber, defaultBranch };
+    if (run.kind === "PR_REVIEW" && review) {
+      return {
+        id: run.id,
+        kind: "PR_REVIEW",
+        repo,
+        title: run.title,
+        prNumber: run.prNumber as number,
+        prUrl: run.prUrl,
+        branch: run.branch,
+        defaultBranch,
+        headSha: review.headSha,
+        prompt: review.prompt,
+        auth,
+      };
+    }
+    return { id: run.id, kind: run.kind === "SUPERVISEUR" ? "SUPERVISEUR" : "ISSUE", repo, title: run.title, body: run.body, issueNumber: run.issueNumber, defaultBranch, auth };
   }
   return null;
 }
@@ -416,6 +533,9 @@ export async function recordReport(id: string, report: RunReport): Promise<Repor
       }
       else reportError = `Rapport de Claude illisible (${parsed.error.issues[0]?.path.join(".") || "format"} : ${parsed.error.issues[0]?.message ?? "invalide"}).`.slice(0, 500);
     }
+    // Vérification (PR_REVIEW) : le dernier message de Claude est rangé tel quel (borné) ; la lecture du verdict est faite par l'autopilote.
+    let reviewReport: string | undefined;
+    if (run.kind === "PR_REVIEW" && typeof report.report === "string") reviewReport = redactSecrets(report.report).slice(0, REVIEW_REPORT_MAX_CHARS);
     if (run.kind === "SEO_AUDIT" && report.status === "SUCCESS" && !seoReport && !run.report) reportError ??= "Claude n'a pas rendu de rapport (rapport.json absent).";
 
     // Un événement `result` en échec compte comme un échec si le relais n'a pas dit autre chose.
@@ -439,11 +559,11 @@ export async function recordReport(id: string, report: RunReport): Promise<Repor
               title: report.title,
               issueNumber: report.issueNumber ?? undefined,
               issueUrl: report.issueUrl ?? undefined,
-              branch: report.branch ?? undefined,
+              branch: run.kind === "PR_REVIEW" ? undefined : (report.branch ?? undefined),
               // Une correction de CI ne crée pas de PR : on garde l'adresse du run (le numéro n'est jamais touché).
-              prUrl: run.kind === "PR_FIX" ? undefined : (report.prUrl ?? undefined),
+              prUrl: run.kind === "PR_FIX" || run.kind === "PR_REVIEW" ? undefined : (report.prUrl ?? undefined),
               error: reportError ?? (report.error ? redactSecrets(report.error) : undefined),
-              report: seoReport,
+              report: seoReport ?? reviewReport,
               costUsd: info.costUsd,
               turns: info.turns,
               model: info.model,

@@ -19,13 +19,18 @@ git config --global --replace-all credential.helper ''
 git config --global --add credential.https://github.com.helper '!gh auth git-credential'
 
 # Authentification de Claude Code. Le relais lance Claude avec un environnement filtré (liste blanche) : un jeton passé par
-# variable n'y arriverait pas. On l'écrit donc dans un fichier de session (tmpfs, jamais dans un volume), que claude-wrapper.sh relit.
-env_claude="$HOME/.claude-env"
-: > "$env_claude"
-chmod 600 "$env_claude"
-for v in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL; do
-  if [ -n "${!v:-}" ]; then printf 'export %s=%q\n' "$v" "${!v}" >> "$env_claude"; fi
+# variable n'y arriverait pas. On l'écrit donc dans DEUX fichiers de session (tmpfs, jamais dans un volume), un par secret : la clé API
+# (+ ANTHROPIC_BASE_URL) d'un côté, le jeton d'abonnement de l'autre. claude-wrapper.sh n'en relit qu'un, selon MC_CLAUDE_AUTH (choix du dashboard).
+env_api="$HOME/.claude-env-api"
+env_abo="$HOME/.claude-env-abonnement"
+# Plus de fichier mixte : un ancien « ~/.claude-env » (deux secrets ensemble) est supprimé s'il existe.
+rm -f "$HOME/.claude-env"
+: > "$env_api"; : > "$env_abo"
+chmod 600 "$env_api" "$env_abo"
+for v in ANTHROPIC_API_KEY ANTHROPIC_BASE_URL; do
+  if [ -n "${!v:-}" ]; then printf 'export %s=%q\n' "$v" "${!v}" >> "$env_api"; fi
 done
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then printf 'export %s=%q\n' CLAUDE_CODE_OAUTH_TOKEN "$CLAUDE_CODE_OAUTH_TOKEN" >> "$env_abo"; fi
 
 # État du relais (verrous, fiches de PR suivies, compteurs de tentatives) : volume dédié monté sur /work/state. Sans MC_STATE_DIR,
 # le relais écrirait dans dirname(WORK_ROOT)/state, donc ici /work/state : on le fixe explicitement pour que ce soit voulu.

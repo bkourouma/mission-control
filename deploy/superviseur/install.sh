@@ -40,6 +40,11 @@ Options :
   --aide           affiche ce message
 
 Si MC_SEO_SUPERVISOR_ENABLED=0 dans le fichier de secrets, le conteneur ne lance aucune tâche et l'ancien relais n'est pas touché.
+
+Authentification de Claude : au moins un des deux secrets est exigé (ANTHROPIC_API_KEY pour le mode API, jusqu'au 16/11/2026 ;
+CLAUDE_CODE_OAUTH_TOKEN pour l'abonnement, à préparer avec « claude setup-token »). Il est conseillé de renseigner les deux : le
+dashboard choisit le mode de chaque run, et Claude n'en reçoit qu'un à la fois. Saisie masquée : ./saisir-secret.sh NOM.
+GITHUB_MERGE_TOKEN (fusion automatique) appartient au dashboard : il est refusé dans ce fichier.
 AIDE
 }
 
@@ -67,7 +72,7 @@ if [ ! -f "$FICHIER_ENV" ]; then
   if [ "$DRY_RUN" = "1" ]; then
     info "[dry-run] mkdir -p $(dirname "$FICHIER_ENV") (700) ; cp .env.superviseur.example $FICHIER_ENV ; chmod 600 $FICHIER_ENV"
     info "Le fichier $FICHIER_ENV n'existe pas encore : une vraie installation le créerait depuis l'exemple (droits 600),"
-    info "puis s'arrêterait pour que tu le remplisses (DASHBOARD_URL, AGENT_TOKEN, GH_TOKEN, jeton Claude)."
+    info "puis s'arrêterait pour que tu le remplisses (DASHBOARD_URL, AGENT_TOKEN, GH_TOKEN, clé API et jeton d'abonnement Claude)."
     info "Relance ensuite ./install.sh --dry-run pour voir la suite. Rien n'a été modifié."
     exit 0
   fi
@@ -75,8 +80,8 @@ if [ ! -f "$FICHIER_ENV" ]; then
   ( umask 077; cp "$FICHIER_ENV_EXEMPLE" "$FICHIER_ENV" )
   chmod 600 "$FICHIER_ENV"
   info "Fichier créé : $FICHIER_ENV (droits 600)."
-  info "Remplis-le (DASHBOARD_URL, AGENT_TOKEN, GH_TOKEN, et CLAUDE_CODE_OAUTH_TOKEN ou ANTHROPIC_API_KEY),"
-  info "puis relance ./install.sh. Ne colle jamais son contenu dans un chat."
+  info "Remplis-le (DASHBOARD_URL, AGENT_TOKEN, GH_TOKEN, et ANTHROPIC_API_KEY ET CLAUDE_CODE_OAUTH_TOKEN : au moins un des deux, les deux conseillés),"
+  info "de préférence avec ./saisir-secret.sh NOM (saisie masquée), puis relance ./install.sh. Ne colle jamais son contenu dans un chat."
   exit 1
 fi
 ok "fichier de secrets présent ($FICHIER_ENV)"
@@ -104,10 +109,11 @@ if [ -n "$manquantes" ]; then
 fi
 
 # Variables de la production : jamais ici (on n'affiche que les NOMS, jamais les valeurs).
-interdites="$(grep -E '^(ENCRYPTION_KEY|DASHBOARD_PASSWORD|DATABASE_URL|UMAMI_[A-Za-z0-9_]*|GSC_CREDENTIALS|DATAFORSEO_[A-Za-z0-9_]*|APP_SECRET|POSTGRES_PASSWORD)=.' "$FICHIER_ENV" 2>/dev/null | cut -d= -f1 | tr '\n' ' ' || true)"
+interdites="$(grep -E '^(ENCRYPTION_KEY|DASHBOARD_PASSWORD|DATABASE_URL|UMAMI_[A-Za-z0-9_]*|GSC_CREDENTIALS|DATAFORSEO_[A-Za-z0-9_]*|APP_SECRET|POSTGRES_PASSWORD|GITHUB_MERGE_TOKEN|MC_SEO_AUTONOMY_ENABLED|MC_SEO_AUTONOMY_MERGE_ENABLED|MC_CLAUDE_SUBSCRIPTION_READY|MC_SERVE_PR_REVIEW)=.' "$FICHIER_ENV" 2>/dev/null | cut -d= -f1 | tr '\n' ' ' || true)"
 if [ -n "$interdites" ]; then
   echec "variables de la PRODUCTION présentes dans $FICHIER_ENV : $interdites"
   echo "Retire-les : le superviseur ne doit jamais les recevoir." >&2
+  case " $interdites " in *" GITHUB_MERGE_TOKEN "*) echo "GITHUB_MERGE_TOKEN est le jeton de FUSION automatique : il appartient au dashboard (son propre .env), jamais au conteneur, qui ne doit pas pouvoir fusionner." >&2 ;; esac
   if [ "$DRY_RUN" != "1" ]; then exit 1; fi
 fi
 
@@ -119,7 +125,7 @@ if [ "$GARDER_ANCIEN" != "1" ] && superviseur_actif; then
     if [ "$DRY_RUN" != "1" ]; then exit 1; fi
   fi
   if ! variable_remplie CLAUDE_CODE_OAUTH_TOKEN && ! variable_remplie ANTHROPIC_API_KEY; then
-    echec "aucune authentification Claude dans $FICHIER_ENV (ni CLAUDE_CODE_OAUTH_TOKEN ni ANTHROPIC_API_KEY). L'ancien relais n'est PAS coupé. Renseigne l'une des deux, ou relance avec --garder-ancien-relais."
+    echec "aucune authentification Claude dans $FICHIER_ENV (ni CLAUDE_CODE_OAUTH_TOKEN ni ANTHROPIC_API_KEY). L'ancien relais n'est PAS coupé. Renseigne au moins l'une des deux (idéalement les deux), ou relance avec --garder-ancien-relais."
     if [ "$DRY_RUN" != "1" ]; then exit 1; fi
   fi
   # Ordre de déploiement : la version de deploy.sh présente sur le VPS doit connaître le superviseur (fichier superviseur-actif.sh),
@@ -135,6 +141,11 @@ else
   if ! variable_remplie INGEST_TOKEN; then
     avert "INGEST_TOKEN vide : le relais l'exigerait pour prendre les demandes"
   fi
+fi
+# Un seul des deux secrets Claude : accepté, mais à signaler (le dashboard choisit le mode de chaque run).
+if variable_remplie CLAUDE_CODE_OAUTH_TOKEN || variable_remplie ANTHROPIC_API_KEY; then
+  variable_remplie ANTHROPIC_API_KEY || avert "ANTHROPIC_API_KEY vide : sans clé API, le mode API du dashboard ne fonctionnera pas (./saisir-secret.sh ANTHROPIC_API_KEY)"
+  variable_remplie CLAUDE_CODE_OAUTH_TOKEN || avert "CLAUDE_CODE_OAUTH_TOKEN vide : sans jeton d'abonnement, la bascule du 16/11/2026 n'aura pas de repli (claude setup-token sur votre PC, puis ./saisir-secret.sh CLAUDE_CODE_OAUTH_TOKEN)"
 fi
 if [ -z "$manquantes$interdites" ]; then ok "réglages obligatoires présents, aucune variable de production"; fi
 
@@ -355,4 +366,9 @@ Prochaines étapes :
   1. Lance ./verifier.sh (cloisonnement, contrôles internes, un seul relais actif).
   2. Fais un run de test sur un dépôt de TEST (issue confiée à Claude depuis le dashboard).
   3. Retour arrière si besoin : ./desinstaller.sh --retour-ancien-relais
+
+Autopilote : la mise en service se fait côté DASHBOARD, EN DERNIER, une fois ce superviseur vérifié
+(./verifier.sh sans échec, protections de branche posées sur chaque dépôt, GITHUB_MERGE_TOKEN posé dans le .env du dashboard),
+en y posant MC_SEO_AUTONOMY_ENABLED=1. Ne mettez aucune de ces variables dans le fichier de ce conteneur.
+Procédure complète : docs/superviseur/installation.md
 SUITE

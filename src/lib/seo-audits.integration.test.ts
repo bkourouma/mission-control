@@ -25,6 +25,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-seo-"));
   const url = `file:${join(dir, "test.db").replace(/\\/g, "/")}`;
   process.env.DATABASE_URL = url;
+  // Ces tests ne portent pas sur l'authentification : l'abonnement est déclaré prêt pour qu'ils restent valables après la date de bascule.
+  process.env.MC_CLAUDE_SUBSCRIPTION_READY = "1";
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
   db = await import("@/lib/db");
   runs = await import("@/lib/claude-runs");

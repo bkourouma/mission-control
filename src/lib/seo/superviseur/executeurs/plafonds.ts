@@ -1,5 +1,8 @@
 import { prisma } from "@/lib/db";
 import { getAutopilot } from "@/lib/seo-autopilot";
+import { checkAiBudget } from "@/lib/seo/autopilote/authentification";
+import { isAutopilotCycleEnabled } from "@/lib/seo/autopilote/config";
+import { loadEffectivePolicy } from "@/lib/seo/autopilote/politique";
 import { keywordSiteKey } from "@/lib/seo/site-keywords";
 import { SUPERVISOR_DEFAULT_MAX_OPEN_PRS, SUPERVISOR_DEFAULT_MONTHLY_BUDGET_USD } from "../types";
 import type { ExecSite } from "./types";
@@ -10,12 +13,15 @@ export interface CodeLimits {
   maxOpenPrs: number;
   spentUsd: number;
   budgetUsd: number;
+  /** Message du contrôle du budget IA global du mois quand il refuse ; null ou absent sinon. */
+  aiBudgetBlock?: string | null;
 }
 
 const usd = (n: number) => `${(Math.round(n * 100) / 100).toFixed(2).replace(".", ",")} $`;
 
 /** Message français si un plafond est atteint, sinon null. Pure. */
 export function evaluateCodeLimits(l: CodeLimits): string | null {
+  if (l.aiBudgetBlock) return l.aiBudgetBlock;
   if (l.openPrs >= l.maxOpenPrs) {
     return `Le plafond de pull requests ouvertes est atteint pour ce site (${l.openPrs} ouvertes sur ${l.maxOpenPrs} autorisées).`;
   }
@@ -34,7 +40,9 @@ function monthStartUtc(now: Date): Date {
 
 /**
  * Lit en base les plafonds du site. Réglages : SeoAutopilot (clé = `keywordSiteKey` : identifiant Umami du site, à défaut son
- * identifiant), sinon les constantes du superviseur.
+ * identifiant), sinon les constantes du superviseur. Filet de sécurité à l'exécution : quand l'autopilote est activé par l'environnement et
+ * que la politique le dit actif pour ce site, les plafonds viennent aussi de la politique (le plus bas des deux l'emporte si une ligne
+ * SeoAutopilot existe) et le budget IA global du mois est contrôlé (`aiBudgetBlock`). Autopilote en service mais politique ou budget illisible : échec fermé (`aiBudgetBlock` renseigné, aucun nouveau run).
  *
  * Dépense du mois, sans double compte et sans pouvoir être contournée par un réessai (`linkClaudeRun` remplace `claudeRunId`) :
  *  - les exécutions CODE TERMINÉES ce mois pour les recommandations du site : leur `SeoActionRun.costUsd` (le coût de leur run Claude,
@@ -66,10 +74,30 @@ export async function loadCodeLimits(
   const liveRuns = runIds.length ? await prisma.claudeRun.findMany({ where: { id: { in: runIds } }, select: { costUsd: true } }) : [];
   const supervisorSpend = [...finished, ...liveRuns].reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
   const autoSpend = (await getAutopilot(key, now.getTime())).spentThisMonthUsd;
+  let maxOpenPrs = settings?.maxOpenPrs ?? SUPERVISOR_DEFAULT_MAX_OPEN_PRS;
+  let budgetUsd = settings?.monthlyBudgetUsd ?? SUPERVISOR_DEFAULT_MONTHLY_BUDGET_USD;
+  let aiBudgetBlock: string | null = null;
+  if (isAutopilotCycleEnabled()) {
+    try {
+      const policy = await loadEffectivePolicy(site.id);
+      if (policy.inactiveReason === null) {
+        maxOpenPrs = settings ? Math.min(settings.maxOpenPrs, policy.maxOpenPrs) : policy.maxOpenPrs;
+        budgetUsd = settings ? Math.min(settings.monthlyBudgetUsd, policy.siteMonthlyBudgetUsd) : policy.siteMonthlyBudgetUsd;
+        const check = await checkAiBudget(site.id, now);
+        aiBudgetBlock = check.ok ? null : check.message;
+      }
+    } catch (e) {
+      // Autopilote en service mais politique ou budget illisible : échec fermé. Aucun nouveau run n'est lancé tant qu'on ne sait pas
+      // si les plafonds sont respectés.
+      console.error(`Plafonds de l'autopilote illisibles pour le site ${site.id} : ${e instanceof Error ? e.name : "erreur"}.`);
+      aiBudgetBlock = "Les plafonds de l'autopilote n'ont pas pu être lus : aucun nouveau run n'est lancé tant que la politique et le budget ne sont pas lisibles. Réessayez dans quelques minutes.";
+    }
+  }
   return {
     openPrs: Math.max(repo.openPrs ?? 0, inFlight),
-    maxOpenPrs: settings?.maxOpenPrs ?? SUPERVISOR_DEFAULT_MAX_OPEN_PRS,
+    maxOpenPrs,
     spentUsd: supervisorSpend + autoSpend,
-    budgetUsd: settings?.monthlyBudgetUsd ?? SUPERVISOR_DEFAULT_MONTHLY_BUDGET_USD,
+    budgetUsd,
+    aiBudgetBlock,
   };
 }

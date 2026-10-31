@@ -17,6 +17,11 @@ aucun montage bind ni docker.sock, aucun volume de la production, réseau dédi�
 uniquement, limites mémoire/CPU/pids, image sans secret. Puis relais des contrôles internes
 (docker exec superviseur-seo /opt/superviseur/bin/controle-interne.sh).
 
+Les contrôles internes comprennent : variables de production absentes (dont GITHUB_MERGE_TOKEN, qui appartient au dashboard),
+authentification de Claude (clé API et jeton d'abonnement, chacun signalé s'il manque) et, pour chaque dépôt vu par GH_TOKEN,
+la protection de la branche par défaut : protégée, contrôles requis, pull request obligatoire, administrateurs inclus, aucun
+contournement, poussées forcées interdites (détail illisible avec ce jeton = un avertissement : à contrôler à la main sur GitHub).
+
 Options :
   --dry-run   affiche le plan des contrôles sans rien lancer
   --aide      affiche ce message
@@ -64,6 +69,7 @@ if [ "$DRY_RUN" = "1" ]; then
     info "[dry-run] docker inspect $CONTENEUR : $c"
   done
   info "[dry-run] docker exec $CONTENEUR $CONTROLE_INTERNE"
+  info "[dry-run]   dont : authentification de Claude (clé API, jeton d'abonnement) et protection de la branche par défaut de chaque dépôt (protégée, contrôles requis, administrateurs inclus, aucun contournement, poussées forcées interdites)"
   info "[dry-run] crontab -l : un seul relais actif (pas de ligne « run-job.sh claude » active si le superviseur est actif)"
   reglages
   exit 0

@@ -3,6 +3,7 @@ import { Archive } from "lucide-react";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { AuditSettingsSection } from "@/components/seo/audit/settings-section";
+import { AutopilotSiteSection } from "@/components/seo/autopilote/reglages/site";
 import { DangerZone, PurgeNotice, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
 import { AiVisibilitySettingsSection } from "@/components/seo/ai-visibility/ai-visibility-settings-section";
 import { SpendCounter } from "@/components/seo/spend/spend-counter";
@@ -27,6 +28,7 @@ const SECTIONS = [
   { id: "concurrents", label: "Concurrents" },
   { id: "releves", label: "Relevés de positions" },
   { id: "audit", label: "Audit" },
+  { id: "autopilote", label: "Autopilote" },
   { id: "ia", label: "IA" },
   { id: "wordpress", label: "WordPress" },
   { id: "structure", label: "Structure" },
@@ -141,6 +143,16 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
           <Section id="audit" title="Audit" description="Le contrôle technique du site : quand il est lancé et comment les pages sont explorées.">
             <Card>
               <AuditSettingsSection siteId={site.id} archived={site.archived} />
+            </Card>
+          </Section>
+
+          <Section
+            id="autopilote"
+            title="Autopilote"
+            description="Ce que l'autopilote fait seul sur ce site : suspendre les fusions et ajuster les plafonds, sans toucher aux autres sites."
+          >
+            <Card>
+              <AutopilotSiteSection siteId={site.id} archived={site.archived} />
             </Card>
           </Section>
 

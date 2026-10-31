@@ -62,7 +62,11 @@ const keyPage = z
 const isoDay = z
   .string({ error: "Une date est attendue." })
   .regex(/^\d{4}-\d{2}-\d{2}$/, "La date doit avoir la forme AAAA-MM-JJ.")
-  .refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)), "Cette date n'existe pas.");
+  // Aller-retour : « 2026-02-31 » est lu par Date.parse comme un 3 mars ; seule une date réelle revient identique.
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+  }, "Cette date n'existe pas.");
 
 const kindsList = enumList(RECOMMENDATION_KINDS, "Types d'action").refine(
   (list) => !list.some((k) => (NEVER_AUTO_APPROVED_KINDS as readonly string[]).includes(k)),
@@ -79,7 +83,7 @@ export const globalPolicyPatchSchema = z
     autoApprovePriorities: enumList(RECOMMENDATION_PRIORITIES, "Priorités"),
     autoApproveEfforts: enumList(RECOMMENDATION_EFFORTS, "Efforts"),
     maxApprovalsPerDay: intIn(POLICY_LIMITS.maxApprovalsPerDay, "Approbations par jour"),
-    maxOpenPrs: intIn(POLICY_LIMITS.maxOpenPrs, "Pull requests ouvertes"),
+    maxOpenPrs: intIn(POLICY_LIMITS.maxOpenPrs, "Propositions ouvertes"),
     maxMergesPerDay: intIn(POLICY_LIMITS.maxMergesPerDay, "Fusions par jour"),
     siteMonthlyBudgetUsd: usdIn(POLICY_LIMITS.monthlyBudgetUsd, "Budget IA mensuel par site"),
     monthlyBudgetUsd: usdIn(POLICY_LIMITS.monthlyBudgetUsd, "Budget IA mensuel (API)"),
@@ -107,7 +111,7 @@ export const sitePolicyPatchSchema = z
     autoApprovePriorities: enumList(RECOMMENDATION_PRIORITIES, "Priorités").nullable(),
     autoApproveEfforts: enumList(RECOMMENDATION_EFFORTS, "Efforts").nullable(),
     maxApprovalsPerDay: intIn(POLICY_LIMITS.maxApprovalsPerDay, "Approbations par jour").nullable(),
-    maxOpenPrs: intIn(POLICY_LIMITS.maxOpenPrs, "Pull requests ouvertes").nullable(),
+    maxOpenPrs: intIn(POLICY_LIMITS.maxOpenPrs, "Propositions ouvertes").nullable(),
     maxMergesPerDay: intIn(POLICY_LIMITS.maxMergesPerDay, "Fusions par jour").nullable(),
     monthlyBudgetUsd: usdIn(POLICY_LIMITS.monthlyBudgetUsd, "Budget IA mensuel du site").nullable(),
     weeklyAnalysis: z.boolean({ error: "« weeklyAnalysis » doit être vrai ou faux." }).nullable(),

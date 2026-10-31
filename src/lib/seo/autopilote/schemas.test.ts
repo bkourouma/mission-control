@@ -37,6 +37,15 @@ describe("globalPolicyPatchSchema", () => {
     expect(globalPolicyPatchSchema.safeParse({ apiUntil: "2026-13-45" }).success).toBe(false);
   });
 
+  it("refuse les jours qui n'existent pas dans le mois (aller-retour de la date)", () => {
+    for (const apiUntil of ["2026-02-30", "2026-02-31", "2026-04-31", "2026-02-29"]) {
+      expect(globalPolicyPatchSchema.safeParse({ apiUntil }).success, apiUntil).toBe(false);
+    }
+    for (const apiUntil of ["2026-11-16", "2028-02-29", "2026-04-30"]) {
+      expect(globalPolicyPatchSchema.safeParse({ apiUntil }).success, apiUntil).toBe(true);
+    }
+  });
+
   it("refuse les motifs de chemin vides, absolus ou remontants", () => {
     for (const bad of ["", "   ", "/etc/passwd", "C:\\Windows", "c:/x", "../secret", "a/../b", "a\nb"]) {
       expect(globalPolicyPatchSchema.safeParse({ protectedPaths: [bad] }).success, JSON.stringify(bad)).toBe(false);
@@ -52,7 +61,7 @@ describe("globalPolicyPatchSchema", () => {
   });
 
   it("les messages sont en français", () => {
-    expect(premierMessage(globalPolicyPatchSchema.safeParse({ maxOpenPrs: 99 }))).toBe("Pull requests ouvertes : 30 au maximum.");
+    expect(premierMessage(globalPolicyPatchSchema.safeParse({ maxOpenPrs: 99 }))).toBe("Propositions ouvertes : 30 au maximum.");
   });
 });
 

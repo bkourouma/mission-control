@@ -174,9 +174,10 @@ export async function applyRecommendation(id: string, opts: ApplyOptions = {}): 
     throw err;
   }
   const log = (line: string) => appendActionLog(actionRunId, line, now());
-  await log(`Application demandée : « ${rec.title} » (${KIND_LABELS[kind]}).`);
+  const origin = opts.origin ?? "HUMAN";
+  await log(`Application demandée${origin === "AUTOPILOT" ? " par l'autopilote" : ""} : « ${rec.title} » (${KIND_LABELS[kind]}).`);
 
-  const ctx: ExecContext = { rec, site, actionRunId, log, now };
+  const ctx: ExecContext = { rec, site, actionRunId, log, now, origin };
   const completion = execute(executor, ctx);
 
   if (executor.background) return { ok: true, recommendation: rec, status: rec.status, actionRunId, completion };
@@ -190,6 +191,7 @@ async function execute(executor: Executor, ctx: ExecContext): Promise<void> {
   const { rec, actionRunId } = ctx;
   try {
     const outcome = await executor.run(ctx);
+    await marquerRunAutomatique(ctx);
     await conclure(ctx, outcome);
   } catch (err) {
     const message = safeMessage(err);
@@ -200,6 +202,22 @@ async function execute(executor: Executor, ctx: ExecContext): Promise<void> {
       // Recommandation rejetée ou modifiée pendant l'exécution : le journal est déjà clos, il n'y a rien de plus à écrire.
       console.error("[superviseur] clôture d'une exécution en échec impossible :", safeMessage(inner));
     }
+  }
+}
+
+/**
+ * Modification du site demandée par l'autopilote : son run Claude est marqué automatique (`ClaudeRun.auto`), ce que le contrôle du budget
+ * et le relais lisent pour distinguer ces runs de ceux lancés à la main. Sans effet pour une demande humaine, un autre type, ou si l'exécuteur
+ * n'a créé aucun run. Une erreur ici n'annule pas l'exécution : elle est notée dans le journal.
+ */
+async function marquerRunAutomatique(ctx: ExecContext): Promise<void> {
+  if (ctx.origin !== "AUTOPILOT" || ctx.rec.kind !== "CODE") return;
+  try {
+    const current = await getRecommendation(ctx.rec.id);
+    if (!current?.claudeRunId) return;
+    await prisma.claudeRun.update({ where: { id: current.claudeRunId }, data: { auto: true } });
+  } catch (err) {
+    await ctx.log(`Le run Claude n'a pas pu être marqué comme automatique : ${safeMessage(err)}`).catch(() => undefined);
   }
 }
 

@@ -315,3 +315,220 @@ describe("passages du worker", () => {
     });
   });
 });
+
+describe("sites gérés par l'autopilote", () => {
+  const MANAGED_REPO = "bkourouma/gere_web";
+  const WEEK = 7 * DAY;
+  const BASE = Date.UTC(2027, 0, 5, 12);
+  let siteId: string;
+  let launches = 0;
+  let policies: () => Promise<import("@/lib/seo/autopilote/types").EffectiveAutopilotPolicy[]>;
+
+  const web = (async () => new Response("<html><head><title>Accueil</title></head><body><h1>Bienvenue</h1></body></html>", { status: 200, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+
+  const tick = (now: number, opts: { enabled?: boolean; list?: typeof policies } = {}) =>
+    ap.autopilotTick({
+      now,
+      sites: async () => null,
+      autonomyEnabled: () => opts.enabled ?? true,
+      listPolicies: opts.list ?? policies,
+      launchAudit: async (s) => {
+        launches++;
+        const run = await audits.createAudit(null, s, "30d", web, now);
+        // La date de création suit l'horloge simulée du test : c'est elle qui sert de « dernière analyse ».
+        await db.prisma.claudeRun.update({ where: { id: run.id }, data: { createdAt: new Date(now) } });
+        return run;
+      },
+      runUrl: (id) => `https://dash.test/runs/${id}`,
+    });
+
+  const auditRuns = () => db.prisma.claudeRun.findMany({ where: { kind: "SEO_AUDIT" }, orderBy: { createdAt: "asc" } });
+  const issueRuns = () => db.prisma.claudeRun.findMany({ where: { kind: "ISSUE" } });
+  const launchedEvents = () => db.prisma.autopilotEvent.findMany({ where: { type: "ANALYSIS_LAUNCHED", siteId } });
+
+  const reset = async () => {
+    await db.prisma.claudeRun.deleteMany();
+    await db.prisma.seoAutopilot.deleteMany();
+    await db.prisma.autopilotEvent.deleteMany();
+    await db.prisma.autopilotSitePolicy.deleteMany();
+    await db.prisma.autopilotPolicy.deleteMany();
+    await db.prisma.site.update({ where: { id: siteId }, data: { archivedAt: null } });
+    await db.prisma.projectRepo.updateMany({ where: { fullName: MANAGED_REPO }, data: { siteId, openPrs: 0 } });
+    launches = 0;
+  };
+
+  const finish = async (id: string, r: SeoReport) => db.prisma.claudeRun.update({ where: { id }, data: { status: "SUCCESS", report: JSON.stringify(r), costUsd: 1, finishedAt: new Date() } });
+
+  beforeAll(async () => {
+    await db.prisma.projectRepo.deleteMany();
+    await db.prisma.site.deleteMany();
+    const s = await db.prisma.site.create({ data: { name: "Géré", domain: "gere.example", scopeValue: "gere.example" } });
+    siteId = s.id;
+    await db.prisma.project.create({ data: { name: "Géré", repos: { create: [{ fullName: MANAGED_REPO, siteId }] } } });
+    policies = (await import("@/lib/seo/autopilote/politique")).listEffectivePolicies;
+  });
+
+  it("lance l'analyse d'un site géré sans ligne de réglage, journalise, puis respecte l'intervalle de la politique", async () => {
+    await reset();
+    const r = await tick(BASE);
+    expect(r.launched).toEqual(["gere.example"]);
+    expect(await auditRuns()).toMatchObject([{ auto: true, siteId, autoDelegatedAt: null }]);
+    const events = await launchedEvents();
+    expect(events).toHaveLength(1);
+    expect(events[0].message).toBe("Analyse complète hebdomadaire lancée pour gere.example.");
+
+    // Rejouer le tick, ou attendre moins que l'intervalle : aucune relance.
+    await tick(BASE);
+    await tick(BASE + 6 * DAY);
+    expect(launches).toBe(1);
+    expect(await launchedEvents()).toHaveLength(1);
+
+    // Tant que la première analyse tourne, la suivante attend (409) ; une fois terminée, elle est relancée à l'intervalle.
+    const [first] = await auditRuns();
+    await finish(first.id, report([rec("Haute A", "high")]));
+    expect((await tick(BASE + WEEK)).launched).toEqual(["gere.example"]);
+    expect(await issueRuns()).toHaveLength(0);
+    expect(launches).toBe(2);
+    expect(await launchedEvents()).toHaveLength(2);
+  });
+
+  it("budget du mois atteint : pas d'analyse", async () => {
+    await reset();
+    await db.prisma.claudeRun.create({ data: { kind: "SEO_AUDIT", siteId, siteDomain: "gere.example", title: "dépense", auto: true, costUsd: 9999, status: "SUCCESS", createdAt: new Date(BASE - 20 * DAY), autoDelegatedAt: new Date() } });
+    const r = await tick(BASE - 10 * DAY);
+    expect(r.launched).toEqual([]);
+    expect(launches).toBe(0);
+    expect(r.notes.join(" ")).toMatch(/budget du mois atteint/);
+  });
+
+  it("site sans dépôt relié : rien", async () => {
+    await reset();
+    await db.prisma.projectRepo.updateMany({ where: { fullName: MANAGED_REPO }, data: { siteId: null } });
+    expect((await tick(BASE)).launched).toEqual([]);
+    expect(launches).toBe(0);
+  });
+
+  it("site coupé, politique globale coupée ou analyse hebdomadaire refusée : rien", async () => {
+    await reset();
+    await db.prisma.autopilotSitePolicy.create({ data: { siteId, enabled: false } });
+    expect((await tick(BASE)).launched).toEqual([]);
+
+    await db.prisma.autopilotSitePolicy.deleteMany();
+    await db.prisma.autopilotPolicy.create({ data: { id: "default", enabled: false } });
+    expect((await tick(BASE)).launched).toEqual([]);
+
+    await db.prisma.autopilotPolicy.update({ where: { id: "default" }, data: { enabled: true, weeklyAnalysis: false } });
+    expect((await tick(BASE)).launched).toEqual([]);
+
+    await db.prisma.autopilotPolicy.update({ where: { id: "default" }, data: { weeklyAnalysis: true } });
+    await db.prisma.autopilotSitePolicy.create({ data: { siteId, weeklyAnalysis: false } });
+    expect((await tick(BASE)).launched).toEqual([]);
+    expect(launches).toBe(0);
+    expect(await launchedEvents()).toHaveLength(0);
+  });
+
+  it("site archivé : jamais", async () => {
+    await reset();
+    await db.prisma.site.update({ where: { id: siteId }, data: { archivedAt: new Date() } });
+    expect((await tick(BASE)).launched).toEqual([]);
+    expect(launches).toBe(0);
+  });
+
+  it("ligne de réglage en pause : le chemin autopilote ne lance pas l'analyse", async () => {
+    await reset();
+    await db.prisma.seoAutopilot.create({ data: { siteId, siteDomain: "gere.example", enabled: false } });
+    expect((await tick(BASE)).launched).toEqual([]);
+    expect(launches).toBe(0);
+  });
+
+  it("ligne activée et site géré : analyse selon la ligne, journal, puis aucune issue à la fin de l'analyse", async () => {
+    await reset();
+    await db.prisma.seoAutopilot.create({ data: { siteId, siteDomain: "gere.example", enabled: true, intervalDays: 2 } });
+    expect((await tick(BASE)).launched).toEqual(["gere.example"]);
+    expect(await launchedEvents()).toHaveLength(1);
+    await tick(BASE + DAY);
+    expect(launches).toBe(1);
+
+    const [audit] = await auditRuns();
+    await finish(audit.id, report([rec("Haute A", "high"), rec("Haute B", "high")]));
+    const r = await tick(BASE + DAY);
+    expect(r.delegated).toBe(0);
+    expect(await issueRuns()).toHaveLength(0);
+    expect((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: audit.id } })).autoDelegatedAt).not.toBeNull();
+    expect(r.notes.join(" ")).toMatch(/remises au superviseur/);
+    expect((await ap.getAutopilot(siteId, BASE)).lastNote).toMatch(/remises au superviseur/);
+
+    await tick(BASE + DAY);
+    expect(await issueRuns()).toHaveLength(0);
+    expect(launches).toBe(1);
+  });
+
+  it("site géré sans ligne : l'analyse terminée est remise au superviseur, sans issue", async () => {
+    await reset();
+    await tick(BASE);
+    const [audit] = await auditRuns();
+    await finish(audit.id, report([rec("Haute A", "high")]));
+    const r = await tick(BASE + DAY);
+    expect(r.delegated).toBe(0);
+    expect(await issueRuns()).toHaveLength(0);
+    expect((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: audit.id } })).autoDelegatedAt).not.toBeNull();
+    expect(r.notes.join(" ")).toMatch(/remises au superviseur/);
+  });
+
+  it("interrupteur coupé : fonctionnement d'avant (aucune analyse sans ligne, issues créées pour une ligne activée)", async () => {
+    await reset();
+    expect((await tick(BASE, { enabled: false })).launched).toEqual([]);
+    expect(launches).toBe(0);
+
+    await db.prisma.seoAutopilot.create({ data: { siteId, siteDomain: "gere.example", enabled: true } });
+    expect((await tick(BASE, { enabled: false })).launched).toEqual(["gere.example"]);
+    expect(await launchedEvents()).toHaveLength(0);
+    const [audit] = await auditRuns();
+    await finish(audit.id, report([rec("Haute A", "high")]));
+    const r = await tick(BASE + DAY, { enabled: false });
+    expect(r.delegated).toBe(1);
+    expect(await issueRuns()).toHaveLength(1);
+  });
+
+  it("lecture des politiques en échec (interrupteur actif) : aucune issue ce passage, reprise au suivant ; l'analyse d'une ligne activée part", async () => {
+    await reset();
+    const failing = async () => {
+      throw new Error("base illisible");
+    };
+    expect((await tick(BASE, { list: failing })).launched).toEqual([]);
+
+    await db.prisma.seoAutopilot.create({ data: { siteId, siteDomain: "gere.example", enabled: true } });
+    expect((await tick(BASE, { list: failing })).launched).toEqual(["gere.example"]);
+    const [audit] = await auditRuns();
+    await finish(audit.id, report([rec("Haute A", "high")]));
+    const bad = await tick(BASE + DAY, { list: failing });
+    expect(bad.delegated).toBe(0);
+    expect(await issueRuns()).toHaveLength(0);
+    expect((await auditRuns())[0].autoDelegatedAt).toBeNull();
+    // La lecture revient : le site est supervisé, toujours aucune issue, l'analyse est remise au superviseur.
+    const ok = await tick(BASE + 2 * DAY);
+    expect(ok.delegated).toBe(0);
+    expect(await issueRuns()).toHaveLength(0);
+    expect((await auditRuns())[0].autoDelegatedAt).not.toBeNull();
+  });
+
+  it("politique active mais analyse hebdomadaire coupée, ligne pilote activée : l'analyse part selon la ligne, mais aucune issue n'est créée (le superviseur s'en charge)", async () => {
+    await reset();
+    await db.prisma.autopilotPolicy.create({ data: { id: "default", weeklyAnalysis: false } });
+    await db.prisma.seoAutopilot.create({ data: { siteId, siteDomain: "gere.example", enabled: true } });
+    expect((await tick(BASE)).launched).toEqual(["gere.example"]);
+    expect(await launchedEvents()).toHaveLength(0);
+    const [audit] = await auditRuns();
+    await finish(audit.id, report([rec("Haute A", "high")]));
+    const r = await tick(BASE + DAY);
+    expect(r.delegated).toBe(0);
+    expect(await issueRuns()).toHaveLength(0);
+    expect((await auditRuns())[0].autoDelegatedAt).not.toBeNull();
+  });
+
+  it("politique active mais analyse hebdomadaire coupée, sans ligne pilote : aucune analyse lancée", async () => {
+    await reset();
+    await db.prisma.autopilotPolicy.create({ data: { id: "default", weeklyAnalysis: false } });
+    expect((await tick(BASE)).launched).toEqual([]);
+  });
+});

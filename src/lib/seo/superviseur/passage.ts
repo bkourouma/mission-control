@@ -16,7 +16,7 @@ import { SUPERVISOR_MAX_NEW_PER_SITE_PASS } from "./types";
  * Un passage ne lance jamais d'exécution : il propose, l'utilisateur approuve.
  *
  * Détection de changement : un passage automatique ne relit une source que si ses données ont changé depuis le début du dernier passage
- * terminé SANS erreur ni plafond atteint ; un passage à la demande (`MANUAL`) relit tout.
+ * terminé SANS erreur ni plafond atteint ; un passage à la demande (`MANUAL`) ou sur événement (`EVENT`) relit tout.
  *
  * Résolution automatique : une recommandation `PROPOSED` dont la situation a disparu de sa source passe en `RESOLVED` (transition officielle
  * `resolveRecommendation`, sans `decidedAt`). Seules les sources RÉELLEMENT relues (`unchanged` faux) comptent : une source inchangée,
@@ -103,12 +103,12 @@ export async function findRunningPass(now: Date = new Date()): Promise<{ id: str
 
 /**
  * Début du dernier passage COMPLET terminé, à condition qu'il soit sans erreur ni plafond atteint ; null (tout relire) pour un passage à la
- * demande ou si aucun passage complet n'existe. Un passage partiel (limité à quelques sites par `siteIds`) ne sert JAMAIS de référence :
+ * demande, sur événement, ou si aucun passage complet n'existe. Un passage partiel (limité à quelques sites par `siteIds`) ne sert JAMAIS de référence :
  * les autres sites n'y ont pas été relus. Aucune colonne ne marque un passage partiel ; il se reconnaît à `sitesChecked` inférieur au nombre
  * de sites non archivés d'aujourd'hui (cas ambigu, par exemple un site créé depuis : il est traité comme partiel, donc tout est relu, ce qui est sûr).
  */
 async function sinceFor(trigger: PassTrigger, currentPassId: string): Promise<Date | null> {
-  if (trigger === "MANUAL") return null;
+  if (trigger === "MANUAL" || trigger === "EVENT") return null;
   const total = await prisma.site.count({ where: { archivedAt: null } });
   const previous = (await listPasses(10)).find((p) => p.id !== currentPassId && p.finishedAt !== null && p.sitesChecked >= total);
   if (!previous || previous.errors.length > 0) return null;

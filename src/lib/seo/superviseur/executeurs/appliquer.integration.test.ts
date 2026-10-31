@@ -114,6 +114,50 @@ describe("applyRecommendation : issues normales", () => {
     expect(run.log).toContain("Demande confiée à Claude.");
   });
 
+  describe("origine de la demande", () => {
+    const codeFake = () => {
+      let runId = "";
+      const f = fake("CODE", {
+        run: async (ctx) => {
+          const run = await db.prisma.claudeRun.create({ data: { title: "SEO : test" } });
+          runId = run.id;
+          await db.prisma.seoRecommendation.update({ where: { id: ctx.rec.id }, data: { claudeRunId: run.id } });
+          return { type: "waiting", summary: "Demande confiée à Claude.", keepActionRunOpen: true };
+        },
+      });
+      return { ...f, runId: () => runId };
+    };
+
+    it("par défaut (une personne) : le journal ne mentionne pas l'autopilote et le run Claude n'est pas marqué automatique", async () => {
+      const reco = await mkReco("CODE");
+      const f = codeFake();
+      await ap.applyRecommendation(reco.id, { executors: { CODE: f.executor } });
+      const [run] = await journal.listActionRuns(reco.id);
+      expect(run.log).toContain("Application demandée :");
+      expect(run.log).not.toContain("autopilote");
+      expect((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: f.runId() } })).auto).toBe(false);
+      await db.prisma.claudeRun.deleteMany();
+    });
+
+    it("AUTOPILOT : l'origine est tracée dans le journal et le run Claude d'une modification du site est marqué automatique", async () => {
+      const reco = await mkReco("CODE");
+      const f = codeFake();
+      await ap.applyRecommendation(reco.id, { executors: { CODE: f.executor }, origin: "AUTOPILOT" });
+      const [run] = await journal.listActionRuns(reco.id);
+      expect(run.log).toContain("Application demandée par l'autopilote");
+      expect((await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: f.runId() } })).auto).toBe(true);
+      expect(f.run.mock.calls[0][0].origin).toBe("AUTOPILOT");
+      await db.prisma.claudeRun.deleteMany();
+    });
+
+    it("AUTOPILOT, autre type que CODE : tracé dans le journal, aucun run marqué", async () => {
+      const reco = await mkReco("EXTERNAL_AUTO");
+      const f = fake("EXTERNAL_AUTO");
+      await ap.applyRecommendation(reco.id, { executors: { EXTERNAL_AUTO: f.executor }, origin: "AUTOPILOT" });
+      expect((await journal.listActionRuns(reco.id))[0].log).toContain("par l'autopilote");
+    });
+  });
+
   it("APPROVED (plafond levé) est accepté sans nouvelle approbation", async () => {
     const reco = await mkReco("EXTERNAL_AUTO", { status: "APPROVED" });
     const f = fake("EXTERNAL_AUTO");

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { runAutopilotCycle } from "./cycle";
+import { runAutopilotCycle, type StepFn } from "./cycle";
+import { collectVerifications, startVerifications } from "./verificateur";
 import { CYCLE_STEPS, STEPS_ACTIVE_WHEN_DISABLED, type CycleStep, type StepContext, type StepOutcome } from "./types";
 
 const ok = async (): Promise<StepOutcome> => ({ processed: 1, notes: ["fait"], errors: [] });
@@ -86,7 +87,13 @@ describe("runAutopilotCycle", () => {
   });
 
   it("par défaut, toutes les étapes sont neutres", async () => {
-    const r = await runAutopilotCycle({ now: NOW, loadPolicy: enabled });
+    // Les étapes de vérification lisent la base : dépendances factices (aucune recommandation prête).
+    const noDeps = { listRecommendations: async () => [] };
+    const steps: Partial<Record<CycleStep, StepFn>> = {
+      "verification-start": (c) => startVerifications(c, noDeps),
+      "verification-collect": (c) => collectVerifications(c, noDeps),
+    };
+    const r = await runAutopilotCycle({ now: NOW, loadPolicy: enabled, steps });
     expect(r.steps).toHaveLength(CYCLE_STEPS.length);
     for (const s of r.steps) {
       expect(s.processed).toBe(0);

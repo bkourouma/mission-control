@@ -657,7 +657,15 @@ export interface PullRequestLive {
   /** Synthèse des contrôles du commit de tête : SUCCESS, PENDING, FAILURE, NONE (aucun contrôle). */
   checks: "SUCCESS" | "PENDING" | "FAILURE" | "NONE";
   changesRequested: boolean;
-  files: string[];
+  /**
+   * Fichiers de la PR. Le port GitHub DOIT fournir, pour chaque renommage, l'ancien ET le nouveau chemin (`previous_filename` de GitHub),
+   * et inclure les fichiers supprimés : un renommage hors d'un chemin protégé ou une suppression ne doivent pas échapper au contrôle.
+   */
+  files: (string | { path: string; previousPath?: string | null })[];
+  /** Le port GitHub DOIT le mettre à vrai quand la liste est tronquée (GitHub plafonne la liste des fichiers à 3 000) : une liste incomplète bloque la fusion. */
+  filesTruncated?: boolean;
+  /** Nombre total de fichiers annoncé par GitHub (`changed_files`) : s'il dépasse `files.length`, la liste est incomplète. */
+  changedFiles?: number;
 }
 
 export interface MergeCheckInput {

@@ -99,7 +99,7 @@ describe("logique pure", () => {
     expect(claudeEnv({ PATH: "/bin" }, { CLAUDE_CODE_SUBAGENT_MODEL: "" })).toEqual({ PATH: "/bin", CI: "1" });
   });
   it("types de runs, limites par défaut et configuration du parallélisme", () => {
-    expect(RUN_KINDS).toEqual(["ISSUE", "SEO_AUDIT", "SUPERVISEUR", "PR_FIX"]);
+    expect(RUN_KINDS).toEqual(["ISSUE", "SEO_AUDIT", "SUPERVISEUR", "PR_FIX", "PR_REVIEW"]);
     const cfg = readConfig({ INGEST_TOKEN: "t", WORK_ROOT: join(tmpdir(), "x", "work"), MC_SLOT: "2", MC_CLAUDE_MAX_PARALLEL: "5" });
     expect(cfg).toMatchObject({ slot: 2, maxParallel: 5, repoLockWaitMs: 3_600_000, prFixMaxAttempts: 2, maxMs: 45 * 60_000, seoMaxMs: 30 * 60_000, budget: 5, model: "claude-sonnet-5-5" });
     expect(cfg.limits.SUPERVISEUR).toMatchObject({ maxMs: 45 * 60_000, budget: 5, maxSubagents: 3 });

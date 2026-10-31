@@ -82,6 +82,13 @@ describe("followPullRequests", () => {
     expect((await suivi.followPullRequests()).updated).toBe(0);
   });
 
+  it("(2) lien de PR manquant complété aussi pour une recommandation en cours de vérification (VERIFYING)", async () => {
+    const run = await mkRun({ prUrl: "https://github.com/bkourouma/abracodabra/pull/14" });
+    const id = await mkRec("VERIFYING", run.id);
+    expect((await suivi.followPullRequests()).updated).toBe(1);
+    expect(await row(id)).toMatchObject({ status: "VERIFYING", prNumber: 14, prUrl: "https://github.com/bkourouma/abracodabra/pull/14" });
+  });
+
   it("(2) run sans adresse de PR exploitable : rien", async () => {
     const run = await mkRun({ prUrl: "pas-une-adresse" });
     const id = await mkRec("PR_OPEN", run.id);

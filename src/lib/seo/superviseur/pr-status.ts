@@ -131,10 +131,10 @@ export interface PrSnapshotResult {
 const PREFIX = "Suivi de la PR : ";
 const INTEGRATION_PREFIX = "Test d'intégration : ";
 export const CLOSED_MESSAGE = "La pull request a été fermée sans être fusionnée. Réessayez ou rejetez la recommandation.";
-const ACTIVE: readonly RecommendationStatus[] = ["IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE"];
-const PR_LEVEL: readonly RecommendationStatus[] = ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE"];
+const ACTIVE: readonly RecommendationStatus[] = ["IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING"];
+const PR_LEVEL: readonly RecommendationStatus[] = ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING"];
 /** Statuts dont ce suivi ne touche jamais rien (décision humaine ou pas de PR). */
-const UNTOUCHED: readonly RecommendationStatus[] = ["DISMISSED", "DONE", "PROPOSED", "APPROVED", "RESOLVED"];
+const UNTOUCHED: readonly RecommendationStatus[] = ["DISMISSED", "DONE", "PROPOSED", "APPROVED", "RESOLVED", "DEPLOYING", "ROLLED_BACK"];
 
 const isRace = (e: unknown) => e instanceof TransitionRefusee || e instanceof StatutModifieEntreTemps;
 const errMsg = (e: unknown) => maskAndClip(e instanceof Error ? e.message : "erreur inconnue", 300);
@@ -190,7 +190,7 @@ function pathFor(level: Level, from: RecommendationStatus): RecommendationStatus
     case "PR_OK":
       return from === "IN_PROGRESS" ? ["PR_OPEN"] : [];
     case "PR_ALERT":
-      return from === "IN_PROGRESS" ? ["PR_OPEN"] : from === "INTEGRATED" || from === "READY_TO_MERGE" ? ["PR_OPEN"] : [];
+      return from === "IN_PROGRESS" ? ["PR_OPEN"] : from === "INTEGRATED" || from === "READY_TO_MERGE" || from === "VERIFYING" ? ["PR_OPEN"] : [];
     case "MERGED":
       return from === "IN_PROGRESS" ? ["PR_OPEN", "MERGED"] : PR_LEVEL.includes(from) ? ["MERGED"] : [];
     case "CLOSED":
@@ -417,7 +417,7 @@ async function applyIntegration(entry: IntegrationEntry, now: Date, touched: Set
           }
         } else if (!ready) {
           const extra: MoveExtra | null = row.lastError !== maskAndClip(summary, ERRORS_MAX_CHARS) && ownsError(row.lastError) ? { lastError: summary } : null;
-          if (rec.status === "INTEGRATED" || rec.status === "READY_TO_MERGE") {
+          if (rec.status === "INTEGRATED" || rec.status === "READY_TO_MERGE" || rec.status === "VERIFYING") {
             await moveRecommendation(rec.id, "PR_OPEN", extra ?? {}, now);
             changed = true;
           } else if (extra) {

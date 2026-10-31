@@ -24,6 +24,9 @@ import { runPendingPurges } from "@/lib/seo/purge";
 import { collectRanks } from "@/lib/seo/rank-collect";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
 import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
+import { isAutopilotCycleEnabled } from "@/lib/seo/autopilote/config";
+import { runAutopilotCycle } from "@/lib/seo/autopilote/cycle";
+import { AUTOPILOT_CYCLE_INTERVAL_MS } from "@/lib/seo/autopilote/types";
 import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
 import { closeStaleExecutions } from "@/lib/seo/superviseur/executeurs/reprise";
 import { runSupervisorPass } from "@/lib/seo/superviseur/passage";
@@ -504,6 +507,31 @@ async function staleExecutionsTick() {
   }
 }
 
+// ── 2 decies. Autopilote SEO (autonomie complète) ────────────
+
+let autopilotCycleBusy = false;
+/**
+ * Cycle de l'autopilote SEO (toutes les 2 minutes) : détecte les événements, approuve ce que la politique autorise, fait vérifier puis
+ * fusionner les pull requests, suit le déploiement, contrôle le site en ligne et annule ce qui a mal tourné. Les étapes de surveillance
+ * continuent quand la politique est désactivée ; les autres sont ignorées. Mise en service volontaire : il faut le superviseur actif
+ * (isSupervisorEnabled) ET MC_SEO_AUTONOMY_ENABLED à une valeur vraie (isAutopilotCycleEnabled) ; absente, la variable désactive tout. Le cycle ne lève jamais ; seuls les messages non vides sont journalisés.
+ */
+async function autopilotCycleTick() {
+  if (autopilotCycleBusy || !isSupervisorEnabled() || !isAutopilotCycleEnabled()) return;
+  autopilotCycleBusy = true;
+  try {
+    const r = await runAutopilotCycle();
+    for (const s of r.steps) {
+      for (const n of s.notes) log(`🤖 Autopilote SEO — ${n}`);
+      for (const e of s.errors) log(`✗ autopilote SEO : ${e}`);
+    }
+  } catch (err) {
+    log(`✗ autopilote SEO : ${(err as Error).message}`);
+  } finally {
+    autopilotCycleBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 async function main() {
@@ -526,6 +554,7 @@ async function main() {
   void supervisorTick();
   void prFollowTick();
   void staleExecutionsTick();
+  void autopilotCycleTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -547,6 +576,7 @@ async function main() {
     setInterval(() => void supervisorTick(), SUPERVISOR_PASS_INTERVAL_MS), // superviseur SEO : passage sur tous les sites, toutes les heures
     setInterval(() => void prFollowTick(), PR_FOLLOW_INTERVAL_MS), // superviseur SEO : suivi des pull requests, toutes les 10 minutes
     setInterval(() => void staleExecutionsTick(), 5 * 60_000), // superviseur SEO : reprise des exécutions interrompues, toutes les 5 minutes
+    setInterval(() => void autopilotCycleTick(), AUTOPILOT_CYCLE_INTERVAL_MS), // autopilote SEO : cycle complet, toutes les 2 minutes
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

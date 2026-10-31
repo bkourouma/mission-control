@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateCodeLimits } from "./plafonds";
+import { evaluateCodeLimits, OCCUPYING_STATUSES } from "./plafonds";
 
 describe("evaluateCodeLimits", () => {
   const ok = { openPrs: 1, maxOpenPrs: 5, spentUsd: 3, budgetUsd: 15 };
@@ -19,5 +19,12 @@ describe("evaluateCodeLimits", () => {
     expect(m).toContain("budget du mois");
     expect(m).toContain("15,40 $");
     expect(m).toContain("15,00 $");
+  });
+});
+
+describe("OCCUPYING_STATUSES", () => {
+  it("compte une modification en cours de vérification comme une place occupée", () => {
+    expect(OCCUPYING_STATUSES).toContain("VERIFYING");
+    expect(OCCUPYING_STATUSES).not.toContain("DEPLOYING");
   });
 });

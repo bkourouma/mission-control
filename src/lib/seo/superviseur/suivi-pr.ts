@@ -44,7 +44,7 @@ export async function followPullRequests(): Promise<PullRequestFollowResult> {
     const rows = await prisma.seoRecommendation.findMany({
       where: {
         kind: "CODE",
-        status: { in: ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE"] },
+        status: { in: ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING"] },
         claudeRunId: { not: null },
         OR: [{ prUrl: null }, { prNumber: null }],
       },

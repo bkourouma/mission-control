@@ -66,7 +66,7 @@ describe("filtres", () => {
 
   it("le statut précis prime sur l'étape ; aucune étape = tous les statuts", () => {
     expect(statusesOfFilters({ stage: "running", status: "PR_OPEN" })).toEqual(["PR_OPEN"]);
-    expect(statusesOfFilters({ stage: "running", status: "" })).toEqual(["APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED"]);
+    expect(statusesOfFilters({ stage: "running", status: "" })).toEqual(["APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED", "VERIFYING"]);
     expect(statusesOfFilters({ stage: "", status: "" })).toBeNull();
   });
 

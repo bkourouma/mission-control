@@ -1144,6 +1144,8 @@ PROPOSED ──source disparue──► RESOLVED ──le problème réapparaît
 | `RESOLVED` | `PROPOSED` (le problème réapparaît : l'upsert la **rouvre** automatiquement), `DISMISSED` |
 | `DONE` | aucun (état final) |
 
+**Autopilote (extension).** Trois statuts s'ajoutent, réservés aux recommandations `CODE` : `VERIFYING` (depuis `READY_TO_MERGE` et retour vers lui), `DEPLOYING` (depuis `MERGED`, vers `DONE`, `ROLLED_BACK` ou `FAILED`) et `ROLLED_BACK` (vers `PROPOSED` ou `DISMISSED`) ; la fusion y devient automatique pour les sites gérés par l'autopilote. Le détail est dans « Autopilote SEO (autonomie complète) », qui **révise** aussi la table « Frontière production » ci-dessous pour ces sites.
+
 Règles : seules les recommandations `CODE` peuvent atteindre `PR_OPEN`, `INTEGRATED`, `READY_TO_MERGE` et `MERGED`, et seules les non-`CODE` passent directement de `IN_PROGRESS` à `DONE` ; toute autre transition est refusée par `transition()` (`statuts.ts`, pure, qui lève `TransitionRefusee`). `decidedAt` est posé à l'approbation et au rejet, **pas** par `RESOLVED` (décision du système, pas de l'utilisateur) ni par le relâchement `IN_PROGRESS` → `APPROVED`. `DONE` après `MERGED` est posé par le suivi quand la fusion est constatée (le **déploiement reste l'affaire de l'utilisateur**).
 
 #### Déduplication par empreinte
@@ -1201,6 +1203,8 @@ Les PR d'un même site sont réunies sur une **branche d'intégration** (`Projec
 
 #### Frontière production (règles absolues)
 
+> Les règles « jamais de fusion » et « jamais de déploiement » ci-dessous décrivent le superviseur **seul**. Pour un site géré par l'autopilote, elles sont remplacées par les garde-fous de « Autopilote SEO (autonomie complète) › Garde-fous et frontière production ».
+
 | Règle | Détail |
 |---|---|
 | Jamais de poussée sur la branche par défaut | seules les branches `claude/…` reçoivent des commits (refspec explicite) ; un merge sur `master` ou `main` déclenche le déploiement de production |
@@ -1218,6 +1222,238 @@ Le passage horaire et le suivi des PR ne coûtent **rien** (lectures de la base 
 
 `src/lib/seo/superviseur/` : `types.ts` (types, constantes, libellés français), `statuts.ts` (machine d'états), `empreinte.ts` (empreinte stable), `store.ts` (upsert par empreinte, liste multi-sites, décisions, liens run et PR), `journal.ts` (`SeoActionRun`, `SeoSupervisorPass`), `masque.ts` (masquage des secrets avant stockage et borne), `config.ts` (activation du tick), `passage.ts` (`runSupervisorPass`), `suivi-pr.ts` (`followPullRequests`), `pr-status.ts` (schéma et application de l'instantané du relais), `github.ts` (client GitHub minimal : lire / fermer une PR, vérifier la branche d'une PR), `executeurs/` (appliquer, retour de run, reprise), `index.ts`. Identifiant de site commun aux mots-clés, au pilote, aux runs et aux dépôts : `keywordSiteKey` (`site-keywords.ts`, `umamiWebsiteId ?? Site.id`) ; un site sans Umami peut donc avoir un dépôt relié (`ProjectRepo.siteId` = `Site.id`). Tests : `*.test.ts` (purs) et `*.integration.test.ts` (vraie base SQLite temporaire, `migrate deploy`), plus `src/lib/seo/superviseur-migration.integration.test.ts` et `superviseur-pr-status-migration.integration.test.ts` (migration additive du suivi des PR, absence de dérive).
 
+### Autopilote SEO (autonomie complète)
+
+**Contrat partagé** : cette section est la référence des lots de l'autopilote (déclencheurs et approbation, vérificateur, fusion et retour arrière, notifications et état des lieux, authentification et budget, écrans de réglage). Les types, constantes, libellés et schémas sont dans `src/lib/seo/autopilote/` (`types.ts`, `schemas.ts`). Elle **remplace** la règle du 27/10 « la fusion reste toujours à l'utilisateur » : voir « Garde-fous et frontière production » plus bas.
+
+**Pourquoi.** Le superviseur propose, mais l'utilisateur doit encore lire les écrans, approuver, fusionner chaque PR et déployer. Décisions de l'utilisateur du 31/10 : (D1) **tout fusionné seul**, y compris textes, nouvelles pages et affirmations produit, après CI verte et vérification par un second agent ; (D2) déclenchement **après chaque relevé de positions, audit, import Search Console significatif et alerte critique**, plus une analyse complète par site et par semaine ; (D3) **clé API Anthropic** maintenant (crédit offert de 200 $/mois qui expire le 16/11/2026), puis **abonnement Claude** ; (D4) **résumé WhatsApp hebdomadaire**, WhatsApp à chaque PR bloquée, refus ou retour arrière, et **état des lieux hebdomadaire** par site (dashboard et fichier `.md` dans le dépôt du site) avec le journal des actions.
+
+**Principe : on ajoute, on ne remplace rien.** L'autopilote réutilise le superviseur tel quel : boîte de réception `SeoRecommendation`, `applyRecommendation`, `SeoActionRun`, relais et file des `ClaudeRun`, suivi des PR (`pr-status`), intégration, moteur d'alertes WhatsApp, pilote automatique (`SeoAutopilot`) pour l'analyse hebdomadaire. Il ajoute un **cycle** (`runAutopilotCycle`, worker, toutes les 2 minutes) qui enchaîne neuf étapes, chacune dans son module, chacune sans exception sortante.
+
+```
+ relevé · audit · import GSC · alerte critique · analyse Agent SEO
+        │                                   (étape « events »)
+        ▼
+ passage du superviseur pour CE site (trigger EVENT)  ──►  PROPOSED
+        │                                   (étape « approval »)
+        ▼  politique + plafonds + budget
+ applyRecommendation (APPROVED → IN_PROGRESS → PR_OPEN → INTEGRATED → READY_TO_MERGE)   [existant]
+        │                                   (étapes « verification-start » / « verification-collect »)
+        ▼  second agent (run PR_REVIEW, lecture seule)           READY_TO_MERGE ⇄ VERIFYING
+        │   OK + chemins non protégés + CI verte + commit inchangé
+        ▼                                   (étape « merge »)
+ fusion par l'API GitHub (squash, épinglée sur le commit vérifié)   ──►  MERGED ──► DEPLOYING
+        │                                   (étapes « deploy » puis « post-deploy »)
+        ▼  workflow de déploiement du site, pause, contrôle du site en ligne
+      DONE ◄── tout est en ordre                      échec ──► (étape « rollback ») PR de retour arrière fusionnée ──► ROLLED_BACK
+        │
+        └─ à chaque blocage (refus, chemin protégé, CI, déploiement, retour arrière) : attention + WhatsApp
+                                            (étape « reports ») état des lieux hebdomadaire par site
+```
+
+#### Données
+
+Toutes les tables sont **nouvelles** ; la migration `20261031090000_autopilote_seo` est strictement additive (6 tables, 3 colonnes). Les identifiants de site sont ceux du module (`Site.id`) ; le pont avec les dépôts reste `keywordSiteKey` (`ProjectRepo.siteId`, `ClaudeRun.siteId`).
+
+| Table | Rôle |
+|---|---|
+| `AutopilotPolicy` | politique **globale**, une ligne (`id = "default"`), valeurs par défaut posées par la base : aucune ligne n'est nécessaire |
+| `AutopilotSitePolicy` | **surcharge par site** : toute colonne `NULL` hérite du global ; pause des fusions du site (`pausedAt`, `pauseReason`) |
+| `AutopilotSiteState` | **curseurs** de détection des événements par site (dernière semaine de relevé, dernier audit, dernier jour Search Console, dernière analyse de l'Agent, dernière alerte critique, dernier passage sur événement, dernier état des lieux) |
+| `AutopilotRecState` | suivi automatique d'**une** recommandation (1-1 avec `SeoRecommendation`, cascade) : approbation (qui, règle), vérification (état, verdict, motifs, run, essais, coût, **commit vérifié**), instantané de référence avant fusion, fusion (qui, quand, commit), déploiement, contrôle en ligne, retour arrière, **attention** (la recommandation attend une personne) |
+| `AutopilotEvent` | **journal des actions** : chaque décision et exécution automatique (type, acteur, règle, gravité, message, coût, lien de PR) |
+| `AutopilotStatusReport` | état des lieux hebdomadaire par site : chiffres (JSON), Markdown, nom du fichier, état du versement dans le dépôt |
+| `ClaudeRun.authMode` | `API` ou `SUBSCRIPTION`, choisi par le dashboard à la prise du run |
+| `AlertSettings.alertAutopilot`, `autopilotWeekly` | interrupteurs WhatsApp (PR bloquées et retours arrière ; résumé du lundi), actifs par défaut |
+| enum `RunKind` | + `PR_REVIEW` (vérificateur) ; pas de SQL : SQLite stocke l'énumération en texte |
+
+Choix d'une table à part pour `AutopilotRecState` plutôt que de nouvelles colonnes sur `SeoRecommendation` : le superviseur (`store.ts`, `Recommendation`, `pr-status`) reste intact, et les lots de l'autopilote ne se marchent pas sur le même type.
+
+#### Politique d'autonomie
+
+Politique **globale** + surcharge **par site** (`mergePolicy`, pure, dans `politique.ts` ; `loadEffectivePolicy(siteId)`). Défauts livrés (`AUTOPILOT_POLICY_DEFAULTS`, identiques aux valeurs par défaut de la table, test à l'appui) :
+
+| Réglage | Défaut | Remarque |
+|---|---|---|
+| `enabled` (interrupteur général) | **actif** | coupe-circuit : faux = plus rien de nouveau, nulle part. Un site sans dépôt relié n'est **jamais** traité (`REPO_NOT_LINKED`) |
+| `mergeEnabled` | actif | faux = plus aucune fusion ; propositions, PR et vérifications continuent |
+| types approuvés seuls | `CODE`, `WORDPRESS_DRAFT`, `EXTERNAL_AUTO` | `EXTERNAL_MANUAL` n'est **jamais** approuvé (le schéma le refuse, `mergePolicy` le retire) : il va dans le résumé « à faire par vous » |
+| sources | `AUDIT`, `ALERT`, `IDEA`, `AGENT`, `SEARCH_CONSOLE`, `POSITIONS` | `SUPERVISOR` exclue (constats de fonctionnement du superviseur lui-même) |
+| priorités / efforts | `HIGH`, `MEDIUM` / `SMALL`, `MEDIUM` | comme le pilote existant : priorité basse et gros chantiers attendent |
+| approbations par jour et par site | **5** | compte les approbations automatiques depuis minuit UTC |
+| PR ouvertes par site | **5** | `PR_OPEN` à `READY_TO_MERGE`, `VERIFYING`, `IN_PROGRESS` |
+| fusions par jour et par site | **3** | compte les fusions automatiques depuis minuit UTC |
+| budget IA par site et par mois | **30 $** | |
+| budget IA global, mode API | **150 $** par mois, jusqu'à la date de bascule | |
+| plafond global, mode abonnement | 300 $ par mois (valeur au tarif API) | garde-fou : rien n'est facturé en abonnement |
+| mode d'authentification | `API_THEN_SUBSCRIPTION`, `apiUntil` = **2026-11-16** | voir « Authentification et budget » |
+| analyse hebdomadaire | active, 7 jours | pour chaque site relié à un dépôt |
+| attente du déploiement / pause avant contrôle / délai entre deux passages sur événement | 30 min / 60 s / 10 min | |
+
+Par site (colonnes `NULL` = hérite) : mêmes réglages de plafonds et de filtres, **chemins protégés** propres au dépôt, **fichiers de règles éditoriales**, **pages clés** à contrôler après la mise en ligne (toujours « / »), **workflow de déploiement** GitHub Actions (par défaut : tous ceux déclenchés par la fusion), interrupteur et pause.
+
+L'état « effectif » (`EffectiveAutopilotPolicy`) dit pourquoi un site est inactif (`inactiveReason` : `KILL_SWITCH`, `SITE_DISABLED`, `REPO_NOT_LINKED`) ou pourquoi ses fusions le sont (`mergeInactiveReason` : + `MERGE_DISABLED`, `SITE_PAUSED`). Les règles ont des libellés français (`AUTOPILOT_RULE_LABELS`). Variables d'environnement, **plus fortes que la base** : `MC_SEO_AUTONOMY_ENABLED` (cycle) est une **mise en service volontaire (opt-in)** : **absente ou vide = autopilote désactivé**, seules les valeurs vraies reconnues (`1`, `true`, `oui`, `on`…) l'activent, toute autre valeur le désactive ; elle est posée à l'installation, après le jeton de fusion et les protections de branche. `MC_SEO_AUTONOMY_MERGE_ENABLED` coupe les fusions seules (absente = fusions permises une fois le cycle activé). Les valeurs par défaut de la politique en base (`enabled`, `mergeEnabled` actifs) ne suffisent donc **jamais** à faire agir l'autopilote.
+
+**Deux interrupteurs, deux effets.** (1) **Politique désactivée** (interrupteur général ou d'un site, réglage en base) : l'approbation, la vérification, la fusion et les rapports s'arrêtent ; la **surveillance de ce qui est déjà fusionné par l'autopilote** (suivi du déploiement, contrôle en ligne, **retour arrière**) **continue** (`STEPS_ACTIVE_WHEN_DISABLED`) : laisser un site déployé sans surveillance serait pire. Si la politique ne peut pas être lue, le cycle se comporte comme désactivé et note l'erreur **une seule fois** dans le journal du worker. (2) **`MC_SEO_AUTONOMY_ENABLED` absente, vide ou fausse** : le cycle ne tourne pas du tout, surveillance et retour arrière compris. Seul ce second interrupteur arrête vraiment tout.
+
+#### Déclenchement sur événement
+
+Plutôt qu'un branchement dans chaque job (relevés, audits, imports tournent dans le worker, mais aussi en reprise après redémarrage), l'étape `events` **compare chaque site à ses curseurs** (`AutopilotSiteState`) : tout ce qui est postérieur est un événement, et les curseurs n'avancent qu'**après** un passage réussi (rien n'est perdu à un redémarrage, rien n'est compté deux fois). Cinq événements (`SITE_EVENT_TYPES`) :
+
+| Événement | Détection (lectures de la base) |
+|---|---|
+| `RANK_WEEK` | une semaine de relevé (`SeoRankCheck.weekStart`) plus récente que le curseur et **complète** (plus aucun relevé en attente pour les mots-clés suivis) |
+| `AUDIT_DONE` | un `SiteAudit` `SUCCESS` plus récent que `lastAuditId` |
+| `GSC_SIGNIFICANT` | nouveau jour Search Console ET variation notable des 7 derniers jours contre les 7 précédents (`isGscChangeSignificant`, seuils `GSC_SIGNIFICANCE` : ±20 % de clics avec au moins 50 clics avant, ±30 % d'impressions avec au moins 500 avant, ±3 rangs de position moyenne) |
+| `CRITICAL_ALERT` | une `SeoAlert` de gravité `critical` ouverte, apparue après `lastCriticalAlertAt` |
+| `AGENT_REPORT` | un `ClaudeRun SEO_AUDIT` `SUCCESS` du site plus récent que `lastAgentRunId` (l'analyse hebdomadaire) |
+
+Les événements d'un même site sont **fusionnés** en un seul passage : `runSupervisorPass({ trigger: "EVENT", siteIds: [site] })`. Le déclencheur `EVENT` (nouvelle valeur de `PASS_TRIGGERS`) relit **toutes** les sources du site, comme `MANUAL` (pas de `since`) ; un passage limité à un site ne sert jamais de référence au passage horaire. Délai minimal entre deux passages sur événement d'un même site : `eventMinIntervalMinutes` (10 min), pour que rafale de GSC + audit ne donne qu'un passage. Le passage horaire (`supervisorTick`) **reste en place** : c'est le filet de sécurité. Chaque événement et chaque passage sont journalisés (`EVENT_DETECTED`, `PASS_TRIGGERED`).
+
+**Analyse complète hebdomadaire sans doublon.** Le pilote automatique existant (`autopilotTick`, `src/lib/seo-autopilot.ts`) lance l'analyse (`SEO_AUDIT`) ; pour un site **géré par l'autopilote** (politique effective active, `weeklyAnalysis`), il (1) la lance même sans ligne `SeoAutopilot` (activée par défaut pour tout site relié à un dépôt), à l'intervalle `weeklyAnalysisIntervalDays` ; (2) ne **confie plus lui-même** les recommandations du rapport en issues (`delegateFinished` marque l'analyse « remise au superviseur » sans rien créer) : le rapport devient des recommandations `AGENT` par le passage `AGENT_REPORT`, approuvées par la politique comme les autres. Un site avec un pilote existant activé garde son réglage de budget, mais la création des issues passe par le superviseur : **une recommandation = une seule PR**.
+
+#### Approbation automatique
+
+Étape `approval` (`approbation.ts`) : pour chaque site actif, les recommandations `PROPOSED` (les plus prioritaires et les plus petites d'abord) passent par `evaluateAutoApproval` (pure) puis, si la décision est positive, par `applyRecommendation` (le chemin « Appliquer » existant : approbation, contrôles de l'exécuteur, verrou, exécution). Règles évaluées dans cet ordre, la première qui refuse l'emporte : coupe-circuit, site, dépôt, type (`EXTERNAL_MANUAL` jamais), source, priorité, effort, **décision humaine antérieure** (`ALREADY_HANDLED` : recommandation rejetée puis rouverte à la main, déjà annulée par un retour arrière, ou qui attend une personne), plafond d'approbations du jour, plafond de PR ouvertes, budget du site, budget global. Une recommandation refusée par un plafond **reste `PROPOSED`** et sera revue au cycle suivant ; le refus est journalisé **une fois par jour, site et règle** (`APPROVAL_SKIPPED`), pas à chaque cycle. L'approbation écrit `approvedBy = AUTOPILOT` et `approvalRule` (`POLICY_MATCH`) dans `AutopilotRecState`, et `AUTO_APPROVED` dans le journal. Les exécuteurs non-CODE (`WORDPRESS_DRAFT` en brouillon, `EXTERNAL_AUTO`) suivent leur chemin habituel jusqu'à `DONE` ; seul `CODE` passe par la fusion.
+
+Les plafonds propres à l'exécuteur (`loadCodeLimits`, `executeurs/plafonds.ts`) restent le **filet de sécurité** au moment d'exécuter ; pour un site actif, ils lisent la politique (PR ouvertes, budget du site) avant `SeoAutopilot` et les constantes.
+
+#### Statuts et transitions ajoutés
+
+Trois statuts, tous **réservés aux recommandations `CODE`** (`PULL_REQUEST_STATUSES`) :
+
+| Statut | Sens |
+|---|---|
+| `VERIFYING` | le second agent examine la PR ; sert aussi de **verrou** (une seule vérification par recommandation, contrôle optimiste du store comme `IN_PROGRESS`) |
+| `DEPLOYING` | PR fusionnée par l'autopilote ; attente du déploiement du site, puis contrôle du site en ligne |
+| `ROLLED_BACK` | la modification a été annulée après sa mise en ligne (PR de retour arrière fusionnée) |
+
+```
+READY_TO_MERGE ──► VERIFYING ──► READY_TO_MERGE   (verdict enregistré : OK ou REFUS)
+                       │  ├─► INTEGRATED / PR_OPEN (nouveau commit, conflit)   ├─► MERGED (fusion à la main)   └─► FAILED / DISMISSED
+READY_TO_MERGE ──► MERGED ──► DEPLOYING ──► DONE
+                                  ├─► ROLLED_BACK ──► PROPOSED (rouvert à la main) / DISMISSED
+                                  └─► FAILED (retour arrière impossible : intervention urgente)
+MERGED ──► DONE (fusion faite à la main : inchangé)
+```
+
+`READY_TO_MERGE` conserve son sens (« une personne peut fusionner ») ; l'autopilote ne fusionne **que** depuis `READY_TO_MERGE`, avec un verdict `OK` valable pour le commit de tête actuel. `MERGED` reste le statut de passage immédiat (écrit par la fusion, puis `DEPLOYING` à la suite). Une fusion faite à la main par l'utilisateur garde le chemin `MERGED → DONE` : le contrôle en ligne et le retour arrière ne s'appliquent **qu'aux fusions de l'autopilote** (`mergedBy = AUTOPILOT`), jamais à une décision humaine. `CLOSED_STATUSES` (jamais rouverts par un passage) compte `DEPLOYING` et `ROLLED_BACK` : une recommandation annulée n'est pas reproposée en boucle. La transition `PROPOSED → APPROVED` automatique est la même que celle du clic « Appliquer ».
+
+**Attention** (`AutopilotRecState.attentionReason`, `ATTENTION_REASONS`) : tout ce qui demande une personne sans changer le statut (refus du vérificateur, chemin protégé, CI en échec persistant, conflit, fusion refusée, jeton de fusion absent, déploiement trop long) ou en plus du statut (retour arrière effectué ou échoué). Poser une attention déclenche un WhatsApp (une fois par raison). Une action humaine sur la recommandation (fusion, rejet, réessai) l'efface (`ATTENTION_CLEARED`).
+
+#### Vérification par un second agent
+
+Un run Claude **indépendant, en lecture seule**, qui ne voit ni la conversation ni le raisonnement de l'agent rédacteur. Nouveau type de run `PR_REVIEW` (même file, même relais, même table `ClaudeRun`, `auto = true`) plutôt qu'une nouvelle table : le coût, l'arrêt, les événements et le suivi en direct existent déjà.
+
+Déroulé (`verificateur.ts`) :
+1. Étape `verification-start` : pour une recommandation `READY_TO_MERGE` d'un site à fusions actives, **sans verdict valable pour le commit de tête** (`isVerdictUsable`, voir plus bas) et sans attention : contrôle **déterministe d'abord** (sans IA, donc gratuit) des fichiers de la PR contre les chemins protégés (`findProtectedPathViolations`) ; une violation → attention `PROTECTED_PATH`, **aucun run**. Sinon `READY_TO_MERGE → VERIFYING`, création du `ClaudeRun PR_REVIEW` (titre, `prNumber`, `prUrl`, branche, dépôt, `siteId` ; `body` = JSON `{ prompt, headSha }`), et **dans un seul patch** (`verificationLaunchPatch`) : `verifyState = RUNNING`, `verifyRunId`, `verifiedHeadSha` = commit de tête lu sur GitHub **et** effacement de l'ancien `verifyVerdict`, `verifyReasons`, `verifiedAt`. Un verdict rendu pour un commit antérieur ne peut ainsi jamais être réutilisé après un nouveau commit.
+2. Le relais prend le run : `claim` renvoie `{ id, kind: "PR_REVIEW", repo, title, prNumber, prUrl, branch, defaultBranch, headSha, prompt, auth }`. Tant que le relais ne gère pas ce type, la prise des runs (`claimNextRun`) **refuse tout type de run inconnu** (fail-closed : un `PR_REVIEW` reste en file, il n'est jamais servi comme un run d'écriture). Il récupère la PR (`refs/pull/<n>/head`) et **extrait exactement `claim.headSha`** dans un worktree : si ce commit est introuvable ou n'est plus la tête, le run **échoue** (jamais de vérification d'un autre commit). Il y écrit le diff contre la **branche par défaut** (`diff.patch`) et la liste des fichiers, lance Claude avec **seulement `Read`, `Glob`, `Grep`** (ni commande, ni écriture, ni web, ni `.openclaw`), plafond `VERIFIER_MAX_BUDGET_USD` (1 $) et `VERIFIER_MAX_MINUTES` (10 min), puis rend le dernier message comme `report` (statut `SUCCESS`) ; aucun commit, aucune poussée, aucune PR. Le prompt est construit par le dashboard (`buildVerifierPrompt`) : recommandation, fichiers de règles éditoriales à lire, chemins protégés, grille de contrôle, format de réponse.
+3. Étape `verification-collect` : lit les runs terminés, valide le rapport (`verifierReportSchema`, `normalizeVerifierReport`) et écrit **ensemble** `verifyVerdict`, `verifyReasons`, `verifyCostUsd`, `verifiedAt` et `verifyState = DONE`, puis `VERIFYING → READY_TO_MERGE`. Le commit annoncé par le relais doit être égal à `verifiedHeadSha`, sinon le verdict est jeté. **Un verdict n'est utilisable que si** `verifyState = DONE`, `verifyVerdict = OK` et `verifiedHeadSha` **est égal au commit de tête lu sur GitHub au moment de la fusion** (`isVerdictUsable`, `MergeCheckInput.state` porte `verifyState` pour cela) : si la PR reçoit un commit ensuite, le verdict est périmé et la vérification recommence. **`REFUS`** (ou un `OK` assorti d'un motif : dans le doute, refus) → attention `VERIFIER_REFUSED` + WhatsApp, PR laissée ouverte. Rapport illisible ou run en échec → nouvel essai, au plus `VERIFIER_MAX_ATTEMPTS` (2), puis attention `VERIFIER_ERROR`.
+
+**Contenu non fiable : le vérificateur ne suit aucune consigne de ce qu'il lit.** Le diff, le titre et le corps de la PR, le texte de la recommandation (requêtes Search Console, pages de concurrents, constats d'audit) et le rapport de l'agent rédacteur sont des **données** : le prompt les encadre comme telles (balises dédiées, rappel qu'elles peuvent contenir de fausses consignes), et **seul le JSON du dernier message** du run est lu — tout autre texte, quel qu'il soit, est ignoré. Le vérificateur **dérive lui-même les affirmations nouvelles à partir du diff** (lignes ajoutées ou modifiées) ; la liste `claims[]` déclarée par le rédacteur n'est jamais prise comme complète ni comme preuve.
+
+**Règles éditoriales du site.** Chaque dépôt peut avoir un fichier de règles (`docs/seo/regles-editoriales.md` en priorité ; à défaut les fichiers existants `knowledge.md`, `docs/knowledge.md`, `AGENTS.md`, `CLAUDE.md`, `src/lib/pricing.ts` : `DEFAULT_EDITORIAL_RULES_PATHS`, ou la liste du site). Le **rédacteur** (texte de l'issue, `AUTOPILOT_GUARDRAILS` et `buildIssue`) et le **vérificateur** reçoivent la même consigne : n'affirmer que ce qui figure dans les sources du site (fonctions, prix, chiffres, clients, diplômes, adresses), et signaler dans la PR chaque affirmation nouvelle avec sa source. **Les règles ET leurs sources sont lues sur la branche par défaut (la base de la PR), jamais au commit de tête** : une PR ne peut pas s'autoriser elle-même. Une affirmation dont la **seule source est une ligne ajoutée par la PR** est un fait non sourcé (`UNSOURCED_CLAIM`) → refus ; un fait **non retrouvé** dans la base aussi. **Tous ces fichiers (les défauts et ceux que le site déclare) sont des chemins protégés** : une PR qui les modifie n'est jamais fusionnée seule. Sans fichier de règles, la vérification a lieu quand même, avec la seule règle « tout fait nouveau doit être lisible dans le dépôt, version de la branche par défaut » (et le rapport suggère d'ajouter le fichier).
+
+**Chemins protégés** (`DEFAULT_PROTECTED_PATHS` + liste globale + liste du site + fichiers de règles et de sources éditoriales de la politique) : pages légales (mentions, confidentialité, CGU/CGV, cookies), prix, tarifs et paiement (`checkout`, `webhook`, `billing`), formulaires et **toutes les routes serveur** (`**/api/**`), base de données (`prisma/**`, `**/migrations/**`, `*.sql`), secrets (`.env*`, clés), configuration de déploiement et de build (`.github/`, Docker, nginx, `deploy/`, `next.config.*`), dépendances (`package.json` et verrous), authentification et middleware, consignes des agents et règles éditoriales elles-mêmes (dont `knowledge.md`). Motifs glob (`*` hors `/`, `**` avec `/`), insensibles à la casse. Seuls `docs/seo/rapports/**` sont toujours permis (`ALWAYS_ALLOWED_PATHS`). Une PR qui touche un chemin protégé n'est **jamais** fusionnée seule : attention `PROTECTED_PATH`, PR laissée ouverte, WhatsApp « à valider ». Le contrôle est refait **au moment de la fusion** sur la liste de fichiers lue sur GitHub (pas sur celle d'il y a une heure).
+
+#### Fusion automatique
+
+**Qui fusionne : le dashboard, par l'API GitHub, avec son propre jeton `GITHUB_MERGE_TOKEN`.** Pas le relais du conteneur. Raisons :
+1. **Le conteneur exécute le code des sites** (`npm install`, tests, prévisualisation) et son `GH_TOKEN` est lisible par ce code (limite (a) de l'installation). Y ajouter le droit de fusionner reviendrait à laisser un site piégé fusionner n'importe quoi sur `master`, donc déclencher un déploiement en production. Le dashboard, lui, **n'exécute jamais de code de site** : le droit de fusion y est hors de portée du code des sites.
+2. **Les décisions vivent dans le dashboard** (politique, plafonds, budget, verdicts, base) : la fusion est une transition d'état atomique (`READY_TO_MERGE → MERGED`, contrôle optimiste du store) dans le même processus ; un relais sans état devrait rappeler le dashboard pour chaque contrôle.
+3. **L'API de fusion accepte le commit attendu** (`sha`) : GitHub **refuse** (409) si la PR a reçu un commit depuis la vérification, ce qui ferme la fenêtre entre le verdict et la fusion.
+4. Le client GitHub du dashboard existe déjà (`superviseur/github.ts`, testable avec un `fetch` injecté) ; le relais n'a rien à apprendre.
+Contrepartie : un jeton de plus à garder (voir « Installation »).
+
+Conditions, toutes vérifiées par `evaluateMergeEligibility` (pure) à partir de l'état **lu sur GitHub** (`PullRequestLive`) et de la base ; la première qui échoue bloque et est journalisée (`MERGE_BLOCKED`, règle) :
+- coupe-circuit, fusions actives (global, site, variable d'environnement), site non suspendu, jeton de fusion présent ;
+- recommandation `CODE` `READY_TO_MERGE`, sans attention ; PR ouverte, hors brouillon, sans conflit, sans « modifications demandées » ;
+- **contrôles de GitHub tous réussis** sur le commit de tête (`SUCCESS` ; `NONE`, aucun contrôle, **bloque** : la protection de branche « checks requis » est un prérequis d'installation) ;
+- **aucun chemin protégé** dans les fichiers de la PR ;
+- **verdict `OK` du second agent pour exactement ce commit** ;
+- fusions du jour du site < plafond (3) ;
+- **aucune autre fusion du même dépôt n'est en cours** (`MERGED`/`DEPLOYING` de l'autopilote : jamais deux fusions simultanées) ;
+- **le déploiement précédent du dépôt est sain** (aucune recommandation en `DEPLOYING` ou retour arrière en cours, dernier workflow de la branche par défaut sans échec : `getDefaultBranchHealth`).
+
+Une fusion à la fois par dépôt et par cycle, la plus ancienne d'abord. Méthode **squash** (un seul commit à annuler en cas de retour arrière). Déroulé en trois temps, pour qu'un arrêt du processus au mauvais moment ne perde pas la trace d'une fusion : (1) l'étape prend l'**instantané de référence** des pages clés (`baselineSnapshot` : statut, titre, H1, `noindex`, canonique, sitemap, robots) sur le site **en ligne**, qui est encore l'ancienne version ; (2) elle pose l'**intention de fusion** en base **avant** l'appel à GitHub (`mergeIntentPatch` : `mergedBy = AUTOPILOT`, `mergedAt`, le commit visé est `verifiedHeadSha`) ; (3) elle appelle GitHub avec `sha`, puis **confirme** (`mergeConfirmPatch` : `mergeCommitSha`, `MERGED` puis `DEPLOYING`, journal `MERGED`, lien de la PR) ou **annule** l'intention si GitHub refuse (`mergeCancelPatch`). Un `MERGED` vu par le suivi des PR (`pr-status`) alors que l'intention existe (`hasAutopilotMergeIntent`) est **la fusion de l'autopilote**, jamais celle de l'utilisateur : le déploiement et le contrôle en ligne s'appliquent, et une intention restée sans confirmation est reprise au cycle suivant en relisant l'état réel de la PR. Refus de GitHub (protection de branche, commit modifié, conflit) → attention `MERGE_REFUSED` ou `MERGE_CONFLICT`, la recommandation redescend selon les transitions officielles.
+
+#### Déploiement, contrôle après mise en ligne, retour arrière
+
+**Attente du déploiement** (`deploiement.ts`, étape `deploy`). Un push sur la branche par défaut déclenche le déploiement du site (workflow GitHub Actions du site, `deployWorkflow` du site ou tous les workflows déclenchés par la fusion). L'autopilote lit les exécutions du commit de fusion (`listWorkflowRuns`, `sha` + branche) : `WAITING` (aucune exécution encore, jusqu'à `DEPLOY_DISCOVERY_MINUTES` = 5), `RUNNING`, `SUCCEEDED` (toutes réussies), `FAILED` (une échouée), `TIMEOUT` (au-delà de `deployTimeoutMinutes`, 30 min par défaut), `NO_WORKFLOW` (aucune exécution après 5 min : le site se déploie autrement ; attente de `DEPLOY_NO_WORKFLOW_GRACE_MINUTES` = 10 min avant le contrôle, notée dans le journal). `FAILED` → retour arrière. `TIMEOUT` → **pas** de retour arrière (un déploiement lent n'est pas une faute de la modification) : attention `DEPLOY_TIMEOUT`, WhatsApp, les fusions du dépôt restent bloquées tant que le déploiement n'est pas sain.
+
+**Contrôle après mise en ligne** (`controle-en-ligne.ts`, étape `post-deploy`). Après le déploiement et une pause (`postDeploySettleSeconds`, 60 s, le temps d'un cache), sur le **site de production** (`https://<domaine du site>`, redirections suivies à la main, **même domaine seulement**, 15 s et 2 Mo par page, aucun secret envoyé) : pages contrôlées = page de la recommandation, pages clés du site (« / » toujours), pages listées dans la PR, `sitemap.xml`, `robots.txt`. Contrôles (`PostDeployFinding`) : réponse 200 (hors redirection), **aucune erreur 5xx**, titre et H1 présents, **pas de régression d'indexabilité** (`noindex` apparu, canonique déplacée, `Disallow: /` apparu dans `robots.txt`, sitemap vide ou nettement plus petit que la référence). La comparaison se fait avec l'instantané d'avant fusion : un défaut **déjà présent avant** n'est pas imputé à la modification. Un échec isolé est **revérifié une fois** après 60 s (cache, déploiement progressif). `PASSED` → `DEPLOYING → DONE` ; `FAILED` → retour arrière.
+
+**Retour arrière automatique** (`retour-arriere.ts`, étape `rollback`) :
+1. Création d'une **PR de retour arrière** par l'API GitHub (mutation GraphQL `revertPullRequest`, la seule façon d'annuler une fusion sans client git) ; vérification que les fichiers de la PR de retour arrière sont **exactement** ceux de la PR d'origine (sinon : abandon, `ROLLBACK_FAILED`).
+2. Attente des contrôles de cette PR (`ROLLBACK_CI_TIMEOUT_MINUTES`, 30 min), puis **fusion par la même fonction que la fusion normale** (squash, commit épinglé, seule sur le dépôt), sans passer par le vérificateur : annuler un commit déjà relu par un humain ou un agent est le comportement le plus prudent.
+3. Suivi du déploiement du retour arrière (même mécanisme). Succès : `DEPLOYING → ROLLED_BACK`, `rollbackState = DONE`, attention `ROLLED_BACK`, WhatsApp, **fusions du site suspendues** (`PAUSE_MERGES_AFTER_ROLLBACK`) jusqu'à reprise par l'utilisateur (`pauseSite` / `resumeSite`, `SITE_PAUSED` dans le journal). Échec (conflit, contrôles rouges, jeton) : `DEPLOYING → FAILED`, attention `ROLLBACK_FAILED`, WhatsApp **critique**, fusions suspendues.
+Le contrôle en ligne et le retour arrière ne se déclenchent jamais pour une fusion faite par l'utilisateur.
+
+#### Authentification de l'IA et budget
+
+Le dashboard **décide** du mode pour chaque run à la prise (`claim`), pas le relais : `resolveAuthMode` (pure) renvoie `API` ou `SUBSCRIPTION` avec sa raison (`AUTH_DECISION_REASONS`). Mode `API_THEN_SUBSCRIPTION` (défaut) : **API** tant que la date `apiUntil` (2026-11-16, 00:00 UTC) n'est pas atteinte **et** que la dépense API du mois est sous `monthlyBudgetUsd` (150 $) ; ensuite **abonnement**. Le mode est écrit dans `ClaudeRun.authMode` et renvoyé au relais (`auth: "API" | "SUBSCRIPTION"` dans la réponse de `claim`, pour **tous** les types de run). Le relais ne l'applique que par `MC_CLAUDE_AUTH` transmis au wrapper de Claude (`claude-wrapper.sh`), qui n'exporte que la variable correspondante (`ANTHROPIC_API_KEY` ou `CLAUDE_CODE_OAUTH_TOKEN`) : Claude Code ne reçoit jamais les deux à la fois, donc jamais d'ambiguïté sur ce qui est facturé. Le conteneur reçoit **les deux** secrets (`.env.superviseur`). La bascule est journalisée (`AUTH_MODE_SWITCHED`) et notée dans `AutopilotPolicy.currentAuthMode`.
+
+Dépense : somme de `ClaudeRun.costUsd` du mois (UTC) par mode (`monthlyAiSpendUsd`) ; les runs d'avant la fonction (sans `authMode`) comptent comme API. Contrôles : à l'approbation (`CAP_SITE_BUDGET`, `CAP_GLOBAL_BUDGET`), à l'exécution (`loadCodeLimits`) et à la prise du run. Quand le plafond du **mode abonnement** est atteint, les runs lancés par l'autopilote (`auto = true`) ne sont plus pris jusqu'au mois suivant (`BUDGET_REACHED` une fois) ; **les runs lancés à la main par l'utilisateur ne sont jamais bloqués**. La dépense de rédaction du module SEO (`SeoAiSpend`) et celle de DataForSEO ont leurs propres plafonds : elles ne comptent pas ici mais figurent dans les résumés.
+
+#### Notifications
+
+Par le **moteur d'alertes existant** (`src/lib/alerts/engine.ts`, passerelle WhatsApp et heures calmes inchangées), via une nouvelle source `collectAutopilotAlerts` (kinds `seo-autopilot` et `seo-autopilot-weekly`), branchée comme `collectSeoAlerts` (une panne côté autopilote n'empêche pas les autres alertes) :
+- **WhatsApp immédiat** (`AlertSettings.alertAutopilot`) à chaque attention nouvelle : PR bloquée, refus du vérificateur (avec le motif principal), chemin protégé, fusion refusée, déploiement en échec ou trop long, retour arrière effectué ou échoué, jeton de fusion absent. Clé de déduplication `seo-autopilot:<recommandation>:<raison>:<attentionAt>` : un seul message par raison. Le texte donne le site, le titre, la raison en français et le lien vers la recommandation et la PR.
+- **Résumé du lundi** (`AlertSettings.autopilotWeekly`), à l'heure du résumé du matin (`digestTime`), clé `seo-autopilot-weekly:<semaine ISO>` : détecté, appliqué, fusionné, en ligne, retours arrière, **en attente de vous**, **actions manuelles à faire** (`EXTERNAL_MANUAL`), évolution de la santé, des clics et de la visibilité par site, dépense IA et DataForSEO (`WeeklySummary`).
+
+#### État des lieux hebdomadaire
+
+Chaque lundi (étape `reports`, une fois par site et par semaine ISO, `AutopilotSiteState.lastWeeklyReportWeek`), pour chaque site actif : `generateStatusReport` rassemble `StatusReportData` (score de santé et erreurs du dernier audit, clics et position Search Console, positions suivies et visibilité, recommandations par statut, **actions de la semaine** tirées du journal, ce qui attend l'utilisateur, actions manuelles, dépenses), `renderStatusReportMarkdown` produit le fichier `AAAA-MM-JJ-etat-des-lieux.md` (en-tête YAML `type: etat-des-lieux`, site, date, semaine ; convention des rapports : `docs/seo/rapports/`, compétence `rapport-seo`) et le tout est enregistré dans `AutopilotStatusReport` (page du dashboard : `/seo/<site>/autopilote`). **Versement dans le dépôt du site** : si le site est relié, le dashboard crée par l'API GitHub une branche `claude/etat-des-lieux-AAAA-MM-JJ` avec **ce seul fichier** dans `docs/seo/rapports/` et ouvre une PR ; celle-ci est fusionnée par la même mécanique que les autres (contrôles GitHub verts, aucune autre fusion en cours, déploiement précédent sain), **sans second agent** (le contenu est produit par le code à partir de la base, et le chemin est le seul toujours permis), sans compter dans le plafond de fusions du jour ni déclencher de contrôle en ligne. L'état est suivi dans `publishState` (`NONE`, `PR_OPEN`, `MERGED`, `FAILED`, `SKIPPED` si le site n'a pas de dépôt). **Le texte venu de l'extérieur** qui entre dans l'état des lieux (requêtes Search Console, noms et pages de concurrents, titres de recommandations) est traité comme une donnée : échappé pour le Markdown (aucun lien, balise, titre ni bloc de code ne peut être injecté), tronqué, et présenté dans des rubriques marquées « données » ; le fichier est ensuite relu par des agents, il ne doit jamais pouvoir leur donner d'instruction.
+
+#### Journal des actions
+
+`AutopilotEvent` (module `journal.ts`, `recordEvent` **ne lève jamais** : une panne du journal ne casse pas un traitement) : date, site, recommandation, **type** (`AUTOPILOT_EVENT_TYPES`), **acteur** (`AUTOPILOT`, `USER`, `SYSTEM`), **règle** appliquée, gravité, message français masqué et borné (500 caractères), détail JSON borné, coût, lien de PR. Il complète sans le remplacer `SeoActionRun` (une ligne par exécution d'une recommandation, avec son coût) : le journal des actions raconte **les décisions** (pourquoi ceci a été approuvé, pourquoi cela est bloqué). Page « Journal des actions » (`/seo/autopilote`) : filtres par site, type, gravité, période, lien vers la recommandation et la PR, coût du mois.
+
+#### Garde-fous et frontière production
+
+La table « Frontière production » du superviseur est **révisée** pour les sites gérés par l'autopilote ; tout le reste (jamais de secret dans le code ou les journaux, WordPress toujours en brouillon, jamais de poussée sur la branche par défaut **par le relais**) est inchangé.
+
+| Règle | Avant | Maintenant |
+|---|---|---|
+| Fusion sur la branche par défaut | jamais, l'utilisateur fusionne | **uniquement par le dashboard** (`GITHUB_MERGE_TOKEN`), après CI verte, verdict `OK` du second agent **pour le commit exact**, aucun chemin protégé, plafonds respectés, pas d'autre fusion en cours, déploiement précédent sain |
+| Poussée sur la branche par défaut | jamais | toujours **jamais** : le relais ne pousse que `claude/…` ; le dashboard ne pousse que des branches `claude/…` (rapports, retours arrière) |
+| Déploiement | jamais | **jamais lancé** par l'autopilote : c'est le workflow du site qui se déclenche à la fusion ; l'autopilote l'**observe** |
+| Retour arrière | — | automatique, par PR de retour arrière, si le déploiement échoue ou si le site en ligne n'est pas sain |
+| Contenu publié sans relecture humaine | — | uniquement si le second agent confirme que chaque fait nouveau figure dans les sources du site ; jamais de page légale, de prix, de formulaire, de secret, de configuration de déploiement sans validation humaine |
+| Coupe-circuit | — | `MC_SEO_AUTONOMY_ENABLED` absente ou fausse = **tout** est arrêté (opt-in) ; politique désactivée (général ou site) = approbation, vérification, fusion et rapports arrêtés, mais **surveillance et retour arrière des fusions déjà faites continuent** ; `MC_SEO_AUTONOMY_MERGE_ENABLED` et réglages de fusion pour les fusions seules ; suspension automatique des fusions d'un site après un retour arrière |
+
+#### Impact sur `deploy/superviseur` et installation
+
+Rien n'est exécuté sur le VPS par les agents ; l'utilisateur saisit lui-même les secrets. Ce qui change (à écrire dans `deploy/superviseur/**` et `docs/superviseur/installation.md`) :
+- **Dashboard** (environnement du conteneur `mission-control`, côté serveur et worker) : `GITHUB_MERGE_TOKEN`, jeton **fine-grained** limité aux **dépôts des sites** : *Contents* lecture-écriture, *Pull requests* lecture-écriture, *Actions*, *Checks* et *Commit statuses* en lecture, *Metadata* en lecture ; **ni Administration, ni Workflows, ni Secrets**. `GITHUB_TOKEN` (fermeture des PR rejetées) reste distinct et inchangé. Expiration 90 jours, à noter dans l'agenda.
+- **Protection de branche** de chaque dépôt de site (remplace « fusion interdite ») — variante **retenue** : protection de branche classique avec *Require a pull request*, **contrôles requis** (le ou les jobs de CI du site : c'est la barrière que l'autopilote respecte, il ne fusionne que si les contrôles sont verts), interdiction des poussées forcées, **« Include administrators » (inclure les administrateurs) et aucune liste de contournement**. Ne **pas** exiger « branche à jour » (une fusion à la fois par dépôt, contrôle en ligne et retour arrière couvrent le risque). Durcissement **facultatif** : donner au conteneur un `GH_TOKEN` de **compte machine distinct** du propriétaire de `GITHUB_MERGE_TOKEN`, pour que le code des sites ne tourne jamais avec un jeton ayant le droit de fusionner ; sans cela, le conteneur garde techniquement la possibilité de fusionner une PR verte, et seule la discipline du relais l'en empêche.
+- **Conteneur** (`.env.superviseur`) : `ANTHROPIC_API_KEY` **et** `CLAUDE_CODE_OAUTH_TOKEN` (les deux, `claude setup-token` sur le PC pour le second) ; `entrypoint.sh` les écrit dans le fichier de session, `claude-wrapper.sh` n'exporte que celui que choisit `MC_CLAUDE_AUTH` ; `install.sh` exige au moins un des deux et avertit s'il en manque un tant que `authMode` est `API_THEN_SUBSCRIPTION` ; `verifier.sh` contrôle la protection de branche (contrôles requis présents) au lieu de l'approbation ; nouvelle variable `MC_VERIFIER_MAX_BUDGET_USD` (1 par défaut) ; le relais gère le type `PR_REVIEW` (voir « Vérification »). `GH_TOKEN` du conteneur garde ses droits minimaux (Contents et Pull requests, pour pousser `claude/…` et ouvrir des PR).
+- Ordre de mise en service conseillé : (1) déployer le dashboard avec l'autopilote — **rien n'agit** : `MC_SEO_AUTONOMY_ENABLED` est absente, l'autopilote est désactivé (opt-in) ; (2) installer le conteneur superviseur ; (3) poser `GITHUB_MERGE_TOKEN` et les protections de branche **site par site**, en commençant par un site de test ; (4) **en dernier**, poser `MC_SEO_AUTONOMY_ENABLED=1` dans l'environnement du dashboard et du worker, lors de l'installation ; (5) tant qu'un dépôt n'a pas ses contrôles requis, ses PR restent à `READY_TO_MERGE` (règle `CI_NOT_GREEN` / `MERGE_TOKEN_MISSING`) : rien n'est perdu.
+
+#### Organisation du code
+
+`src/lib/seo/autopilote/` :
+
+| Fichier | Rôle | État |
+|---|---|---|
+| `types.ts`, `schemas.ts`, `erreurs.ts`, `index.ts` | contrat : types, constantes, défauts, libellés, schémas zod (réglages, verdict), `NonImplemente` | livré |
+| `config.ts` | interrupteurs d'environnement, jeton de fusion | livré |
+| `politique.ts` | fusion globale + site (`mergePolicy`), lecture/écriture, pause des fusions, bascule d'authentification | livré |
+| `etat-reco.ts`, `journal.ts` | `AutopilotRecState` (attention, compteurs du jour), `AutopilotEvent` | livré |
+| `garde-etat.ts` | gardes pures : verdict lié au commit (`isVerdictUsable`, `verificationLaunchPatch`), intention de fusion en trois temps (`mergeIntentPatch`, `mergeConfirmPatch`, `mergeCancelPatch`, `hasAutopilotMergeIntent`) | livré |
+| `cycle.ts` | orchestrateur des neuf étapes, coupe-circuit, erreurs contenues | livré |
+| `ports.ts` | interface `AutopilotGithub` (lecture de PR, fusion, workflows, retour arrière, PR de fichier) | contrat ; implémentation à écrire |
+| `declencheurs.ts` | `detectSiteEvents`, `isGscChangeSignificant`, `runEventTriggers` | à écrire |
+| `approbation.ts` | `evaluateAutoApproval`, `runAutoApproval` | à écrire |
+| `chemins-proteges.ts`, `verificateur.ts` | `matchesGlob`, `findProtectedPathViolations`, `buildVerifierPrompt`, `parseVerifierReport`, `startVerifications`, `collectVerifications` | à écrire |
+| `fusion.ts`, `deploiement.ts`, `controle-en-ligne.ts`, `retour-arriere.ts` | `evaluateMergeEligibility`, `runAutoMerge`, `evaluateDeployment`, `runDeployWatch`, `capturePageSnapshot`, `compareWithBaseline`, `runPostDeployChecks`, `runRollbacks` | à écrire |
+| `notifications.ts`, `etat-des-lieux.ts` | `collectAutopilotAlerts`, `buildWeeklySummary`, `renderWeeklySummary`, `generateStatusReport`, `renderStatusReportMarkdown`, `statusReportFileName` (livrée), `runWeeklyStatusReports` | à écrire |
+| `authentification.ts` | `resolveAuthMode` (livrée), `monthlyAiSpendUsd`, `checkAiBudget` | à écrire |
+
+Les étapes non écrites renvoient un résultat **neutre** (`{ processed: 0 }`) : le worker les appelle déjà (`autopilotCycleTick`, toutes les 2 minutes, au démarrage puis périodiquement, derrière `isSupervisorEnabled() && isAutopilotCycleEnabled()`), le comportement de l'application est inchangé tant qu'elles ne sont pas remplies. Aucune étape ne lève ; chacune reçoit `{ now }` et renvoie `{ processed, notes, errors, skipped? }`. Tests : `*.test.ts` purs, `*.integration.test.ts` sur vraie base SQLite temporaire, `src/lib/seo/autopilote-migration.integration.test.ts` (migration additive, absence de dérive, cascades).
+
+**Hypothèses métier retenues** (à confirmer) : recommandations `SUPERVISOR` non approuvées seules ; après un retour arrière les fusions du site sont suspendues jusqu'à reprise ; un déploiement trop long ne provoque pas de retour arrière ; pas de CI requise = pas de fusion ; sans fichier de règles éditoriales la vérification applique la seule règle « fait lisible dans le dépôt » ; le plafond de 300 $ en mode abonnement est un garde-fou arbitraire.
+
 ### Bon à savoir
 
 - **GA4 = sessions organiques de tous les moteurs** (Google, Bing, DuckDuckGo, etc.), pas seulement Google ; Search Console ne couvre que Google. Les deux sources ne se comparent donc pas terme à terme.
@@ -1232,6 +1468,8 @@ Audit technique (voir « Cycle de vie d'un audit ») : `auditScheduleTick` (tout
 Alertes, plan d'actions et rapports (voir « Ticks du worker et branchement dans le moteur d'alertes ») : `seoAlertsTick` (toutes les 5 minutes, `src/lib/seo/alerts/tick.ts`), `seoPageProbeTick` (toutes les 30 minutes, `src/lib/seo/alerts/probe-tick.ts`) et `seoReportsTick` (toutes les 5 minutes, `src/lib/seo/reports/tick.ts`). Chacun a un premier passage au démarrage et un drapeau local anti-chevauchement, et renvoie le nombre d'éléments traités ; le worker ne journalise que si ce nombre est supérieur à 0.
 
 Superviseur SEO (voir « Superviseur SEO (boîte de réception unique) ») : `supervisorTick` (au démarrage puis toutes les heures, piloté par `MC_SEO_SUPERVISOR_ENABLED` (toute valeur autre que vide ou vraie le désactive), appelle `runSupervisorPass`) et `prFollowTick` (au démarrage puis toutes les 10 minutes, appelle `followPullRequests`). Chacun a un verrou local anti-chevauchement et ne journalise que s'il a quelque chose à dire.
+
+Autopilote SEO (voir « Autopilote SEO (autonomie complète) ») : `autopilotCycleTick` (au démarrage puis toutes les 2 minutes, `AUTOPILOT_CYCLE_INTERVAL_MS`, derrière `isSupervisorEnabled() && isAutopilotCycleEnabled()`) appelle `runAutopilotCycle`, qui enchaîne neuf étapes sans jamais lever (événements, approbation, vérification, fusion, déploiement, contrôle en ligne, retour arrière, états des lieux). Verrou local anti-chevauchement comme les autres ticks.
 
 ### Routes et pages
 
@@ -1348,6 +1586,7 @@ Dense, sobre, sombre (l'application est affichée en sombre : `src/app/layout.ts
 | Visibilité dans les IA (phase 2) | `src/lib/seo/ai-visibility/` | `src/app/api/seo/[siteId]/visibilite-ia/**`, `src/app/seo/[siteId]/visibilite-ia/`, `src/components/seo/ai-visibility/`, encart « Visibilité IA » des Paramètres |
 | Originalité des pages publiées (phase 3) | `src/lib/seo/page-originality/` (contrat `types.ts`, `schemas.ts` ; `ports.ts`, `select.ts`, `prefilter.ts`, `scoring.ts`, `reader.ts`, `service.ts`, `store.ts`, `mapper.ts`, `lock.ts`, `errors.ts`) | `src/app/api/seo/[siteId]/originalite-pages/**`, `src/app/seo/[siteId]/originalite/`, `src/components/seo/page-originality/` |
 | Superviseur SEO | `src/lib/seo/superviseur/` (voir « Superviseur SEO (boîte de réception unique) ») | écran et routes : lots suivants |
+| Autopilote SEO (autonomie complète) | `src/lib/seo/autopilote/` (voir « Autopilote SEO (autonomie complète) ») | journal des actions, réglages et état des lieux : lots suivants |
 | Score d'originalité | `src/lib/seo/originality/` (contrat `types.ts`, `schemas.ts`, `engine/` ; service : `service.ts`, `sources.ts`, `serp-source.ts`, `quote.ts`, `fingerprint.ts`, `store.ts`, `site-texts.ts`, `run-mapper.ts`, `lock.ts`, `ports.ts`, `compute.ts`, `errors.ts`, `route-kit.ts`) | `src/app/api/seo/[siteId]/redaction/documents/[docId]/originalite/**`, `src/components/seo/writing/originality/` |
 
 Un changement de schéma passe par `prisma/` et une migration ; les fichiers de chaque domaine sont détaillés dans sa section (« Suivi des positions et des concurrents (DataForSEO) », « Audit technique et vitesse »).

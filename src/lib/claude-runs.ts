@@ -274,6 +274,9 @@ function parseFailures(raw: string | null): PrFixFailure[] {
   }
 }
 
+/** Types de run que la prise sert aujourd'hui ; tout autre type est refusé (fail-closed). */
+const CLAIMABLE_KINDS: readonly string[] = ["ISSUE", "SEO_AUDIT", "SUPERVISEUR", "PR_FIX"];
+
 /** Ce qui ne doit tourner qu'une fois à la fois : un dépôt, ou l'analyse d'un site. */
 const busyKey = (r: { repo: string | null; siteId: string | null; id: string }) => (r.repo ? repoKey(r.repo) : r.siteId ? `site:${r.siteId}` : `run:${r.id}`);
 
@@ -288,9 +291,12 @@ export async function claimNextRun(): Promise<ClaimedRun | null> {
   const busyKeys = new Set(busy.map(busyKey));
   // Les corrections sont cherchées à part : elles ne doivent pas être noyées derrière 20 demandes plus anciennes.
   const fixes = await prisma.claudeRun.findMany({ where: { status: "QUEUED", kind: "PR_FIX" }, orderBy: { createdAt: "asc" }, take: 20 });
-  const others = await prisma.claudeRun.findMany({ where: { status: "QUEUED", kind: { not: "PR_FIX" } }, orderBy: { createdAt: "asc" }, take: 20 });
+  // Refus par défaut : seuls les types que ce relais sait traiter sont servis. Un type inconnu (PR_REVIEW tant que le relais ne le gère pas)
+  // reste en file, jamais servi comme un run d'écriture.
+  const others = await prisma.claudeRun.findMany({ where: { status: "QUEUED", kind: { in: ["ISSUE", "SEO_AUDIT", "SUPERVISEUR"] } }, orderBy: { createdAt: "asc" }, take: 20 });
 
   for (const run of [...fixes, ...others]) {
+    if (!CLAIMABLE_KINDS.includes(run.kind)) continue; // fail-closed : jamais de type inconnu
     if (busyKeys.has(busyKey(run))) continue;
 
     let defaultBranch: string | null = null;

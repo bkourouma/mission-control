@@ -414,7 +414,7 @@ export async function moveRecommendation(
 export const approveRecommendation = (id: string, now?: Date) => moveRecommendation(id, "APPROVED", {}, now);
 
 /** Statuts où une pull request GitHub peut être encore ouverte au moment du rejet. */
-const PR_CLOSABLE_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "IN_PROGRESS"];
+const PR_CLOSABLE_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING", "IN_PROGRESS"];
 
 export interface DismissOptions {
   reason?: string | null;

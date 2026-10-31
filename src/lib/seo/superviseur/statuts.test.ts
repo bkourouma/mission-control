@@ -9,11 +9,14 @@ const STATUTS: readonly RecommendationStatus[] = [
   "PR_OPEN",
   "INTEGRATED",
   "READY_TO_MERGE",
+  "VERIFYING",
   "MERGED",
+  "DEPLOYING",
   "DONE",
   "DISMISSED",
   "FAILED",
   "RESOLVED",
+  "ROLLED_BACK",
 ];
 
 const KINDS: readonly RecommendationKind[] = ["CODE", "WORDPRESS_DRAFT", "EXTERNAL_MANUAL", "EXTERNAL_AUTO"];
@@ -25,12 +28,15 @@ const ATTENDU_CODE: Record<RecommendationStatus, readonly RecommendationStatus[]
   IN_PROGRESS: ["PR_OPEN", "FAILED", "DISMISSED", "APPROVED"],
   PR_OPEN: ["INTEGRATED", "MERGED", "FAILED", "DISMISSED"],
   INTEGRATED: ["READY_TO_MERGE", "PR_OPEN", "MERGED", "FAILED", "DISMISSED"],
-  READY_TO_MERGE: ["MERGED", "INTEGRATED", "PR_OPEN", "FAILED", "DISMISSED"],
-  MERGED: ["DONE"],
+  READY_TO_MERGE: ["MERGED", "INTEGRATED", "PR_OPEN", "VERIFYING", "FAILED", "DISMISSED"],
+  VERIFYING: ["READY_TO_MERGE", "INTEGRATED", "PR_OPEN", "MERGED", "FAILED", "DISMISSED"],
+  MERGED: ["DONE", "DEPLOYING"],
+  DEPLOYING: ["DONE", "ROLLED_BACK", "FAILED"],
   DONE: [],
   DISMISSED: ["PROPOSED"],
   FAILED: ["APPROVED", "DISMISSED"],
   RESOLVED: ["PROPOSED", "DISMISSED"],
+  ROLLED_BACK: ["PROPOSED", "DISMISSED"],
 };
 
 /** Table attendue pour les recommandations hors CODE : aucun statut de pull request, IN_PROGRESS vers DONE permis. */
@@ -41,11 +47,14 @@ const ATTENDU_HORS_CODE: Record<RecommendationStatus, readonly RecommendationSta
   PR_OPEN: ["FAILED", "DISMISSED"],
   INTEGRATED: ["FAILED", "DISMISSED"],
   READY_TO_MERGE: ["FAILED", "DISMISSED"],
+  VERIFYING: ["FAILED", "DISMISSED"],
   MERGED: ["DONE"],
+  DEPLOYING: ["DONE", "FAILED"],
   DONE: [],
   DISMISSED: ["PROPOSED"],
   FAILED: ["APPROVED", "DISMISSED"],
   RESOLVED: ["PROPOSED", "DISMISSED"],
+  ROLLED_BACK: ["PROPOSED", "DISMISSED"],
 };
 
 function attendu(kind: RecommendationKind) {
@@ -184,6 +193,32 @@ describe("transition : refus", () => {
       expect(canTransition("RESOLVED", "APPROVED", kind)).toBe(false);
       expect(canTransition("APPROVED", "RESOLVED", kind)).toBe(false);
     }
+  });
+
+  it("autopilote : chemins VERIFYING, DEPLOYING et ROLLED_BACK pour CODE", () => {
+    expect(canTransition("READY_TO_MERGE", "VERIFYING", "CODE")).toBe(true);
+    expect(canTransition("VERIFYING", "READY_TO_MERGE", "CODE")).toBe(true);
+    expect(canTransition("VERIFYING", "MERGED", "CODE")).toBe(true);
+    expect(canTransition("MERGED", "DEPLOYING", "CODE")).toBe(true);
+    expect(canTransition("DEPLOYING", "DONE", "CODE")).toBe(true);
+    expect(canTransition("DEPLOYING", "ROLLED_BACK", "CODE")).toBe(true);
+    expect(canTransition("ROLLED_BACK", "PROPOSED", "CODE")).toBe(true);
+    expect(canTransition("DEPLOYING", "PR_OPEN", "CODE")).toBe(false);
+    expect(canTransition("DEPLOYING", "MERGED", "CODE")).toBe(false);
+    expect(canTransition("ROLLED_BACK", "DONE", "CODE")).toBe(false);
+    expect(canTransition("PR_OPEN", "VERIFYING", "CODE")).toBe(false);
+  });
+
+  it("autopilote : aucun nouveau statut ne s'atteint hors CODE, et decidedAt n'est pas posé", () => {
+    for (const kind of KINDS.filter((k) => k !== "CODE")) {
+      expect(canTransition("READY_TO_MERGE", "VERIFYING", kind)).toBe(false);
+      expect(canTransition("MERGED", "DEPLOYING", kind)).toBe(false);
+      expect(canTransition("DEPLOYING", "ROLLED_BACK", kind)).toBe(false);
+    }
+    expect(transition({ status: "READY_TO_MERGE", kind: "CODE" }, "VERIFYING", MAINTENANT)).toEqual({ status: "VERIFYING" });
+    expect(transition({ status: "DEPLOYING", kind: "CODE" }, "ROLLED_BACK", MAINTENANT)).toEqual({ status: "ROLLED_BACK" });
+    expect(isFinal("DEPLOYING")).toBe(false);
+    expect(isFinal("ROLLED_BACK")).toBe(false);
   });
 
   it("n'autorise aucune sortie depuis DONE", () => {

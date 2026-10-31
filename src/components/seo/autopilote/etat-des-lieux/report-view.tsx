@@ -31,7 +31,7 @@ function PrLink({ url }: { url: string | null }) {
   if (!url) return null;
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" className={linkClass}>
-      Voir la pull request
+      Voir la proposition de modification (PR)
       <ExternalLink className="size-3" aria-hidden />
       <span className="sr-only">(nouvel onglet)</span>
     </a>

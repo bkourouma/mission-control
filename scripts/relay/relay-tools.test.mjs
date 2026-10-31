@@ -11,6 +11,7 @@ import {
   assertSafeToolLists,
   claudeArgsFor,
   limitsFor,
+  otherReviewDirReadRules,
   toolsFor,
   workRootReadRules,
 } from "./tools.mjs";
@@ -205,5 +206,28 @@ describe("vérificateur de pull request (PR_REVIEW)", () => {
     const without = claudeArgsFor("PR_REVIEW", {});
     expect(without.filter((x) => x.includes("/work/"))).toEqual([]);
     expect(claudeArgsFor("ISSUE", { workRoot: "/home/node/work" }).filter((x) => x.includes("/work/"))).toEqual([]);
+  });
+  it("dossiers rev-* des autres runs : interdits un par un, le sien reste lisible ; sans reviewDir rien d'ajouté", () => {
+    const names = ["rev-mon-run", "rev-autre1", "rev-autre_2", "cache", "rev-", "rev-bad name", "revue"];
+    const rules = otherReviewDirReadRules("/home/node/work/", "rev-mon-run", names);
+    for (const t of ["Read", "Glob", "Grep"]) {
+      for (const n of ["rev-autre1", "rev-autre_2"]) {
+        expect(rules).toContain(`${t}(//home/node/work/${n})`);
+        expect(rules).toContain(`${t}(//home/node/work/${n}/**)`);
+      }
+    }
+    expect(rules.some((r) => r.includes("rev-mon-run"))).toBe(false);
+    expect(rules.some((r) => r.includes("cache") || r.includes("revue") || r.includes("bad"))).toBe(false);
+    expect(otherReviewDirReadRules("/w", undefined, names)).toEqual([]);
+    expect(otherReviewDirReadRules("", "rev-x", names)).toEqual([]);
+    expect(otherReviewDirReadRules("/w", "../x", names)).toEqual([]);
+    const args = claudeArgsFor("PR_REVIEW", { workRoot: "/home/node/work", reviewDir: "rev-mon-run", reviewSiblings: names });
+    expect(args).toContain("Read(//home/node/work/rev-autre1/**)");
+    expect(args.some((x) => x.includes("rev-mon-run"))).toBe(false);
+    expect(claudeArgsFor("PR_REVIEW", { workRoot: "/home/node/work", reviewSiblings: names }).some((x) => x.includes("rev-autre1"))).toBe(false);
+    expect(claudeArgsFor("ISSUE", { workRoot: "/home/node/work", reviewDir: "rev-mon-run", reviewSiblings: names }).some((x) => x.includes("rev-autre1"))).toBe(false);
+  });
+  it("sans liste fournie, les voisins sont lus dans workRoot (dossier absent : rien)", () => {
+    expect(otherReviewDirReadRules("/chemin/inexistant/xyz", "rev-a")).toEqual([]);
   });
 });

@@ -3,6 +3,8 @@
  * Les listes ISSUE et SEO_AUDIT sont identiques à celles de relay-claude.mjs ; les interdits sont renforcés.
  */
 
+import { readdirSync } from "node:fs";
+
 export const RUN_KINDS = ["ISSUE", "SEO_AUDIT", "SUPERVISEUR", "PR_FIX", "PR_REVIEW"];
 
 /** Outils autorisés : lecture/écriture de fichiers, git local, outils de build courants. Rien d'autre (pas de réseau, pas de gh, pas de push). */
@@ -161,6 +163,29 @@ export function workRootReadRules(workRoot, extraDirs = []) {
   return rules;
 }
 
+/** Dossier de vérification d'un run : `rev-<id assaini>` (voir verifier.mjs, reviewDirName). */
+const REVIEW_DIR_RE = /^rev-[A-Za-z0-9_-]+$/;
+
+/**
+ * Interdits de lecture des dossiers de vérification des AUTRES runs (`rev-<id>`), frères du dossier de travail du vérificateur dans
+ * `workRoot`. Le dossier du run lui-même (`ownDir`) reste lisible : c'est son répertoire courant. Un motif générique `rev-*` bloquerait
+ * aussi le sien, donc chaque dossier voisin est interdit par son nom exact. `siblings` : noms présents dans `workRoot` (lus si absents).
+ */
+export function otherReviewDirReadRules(workRoot, ownDir, siblings) {
+  if (typeof workRoot !== "string" || !workRoot.trim() || typeof ownDir !== "string" || !REVIEW_DIR_RE.test(ownDir)) return [];
+  const root = absoluteRuleBase(workRoot.trim());
+  let names = siblings;
+  if (!Array.isArray(names)) {
+    try {
+      names = readdirSync(workRoot.trim());
+    } catch {
+      names = [];
+    }
+  }
+  const others = [...new Set(names.filter((n) => typeof n === "string" && REVIEW_DIR_RE.test(n) && n !== ownDir))];
+  return others.flatMap((n) => READ_TOOLS.flatMap((t) => [`${t}(${root}/${n})`, `${t}(${root}/${n}/**)`]));
+}
+
 const unknownKind = (kind) => new Error(`Type de run inconnu : ${String(kind)}`);
 
 /** { allowed, disallowed } du type de run. */
@@ -213,11 +238,11 @@ export function assertSafeToolLists({ allowed, disallowed }, kind) {
 }
 
 /** Arguments de `claude` pour ce type de run (mêmes que claudeArgs / seoClaudeArgs de relay-claude.mjs). */
-export function claudeArgsFor(kind, { model, budget, workRoot, stateDir } = {}) {
+export function claudeArgsFor(kind, { model, budget, workRoot, stateDir, reviewDir, reviewSiblings } = {}) {
   const lists = toolsFor(kind);
   assertSafeToolLists(lists, kind);
   // Vérificateur : interdits de chemin propres au dossier de travail du relais, et aucun serveur MCP chargé.
-  const disallowed = kind === "PR_REVIEW" ? [...new Set([...lists.disallowed, ...workRootReadRules(workRoot, [stateDir])])] : lists.disallowed;
+  const disallowed = kind === "PR_REVIEW" ? [...new Set([...lists.disallowed, ...workRootReadRules(workRoot, [stateDir]), ...otherReviewDirReadRules(workRoot, reviewDir, reviewSiblings)])] : lists.disallowed;
   return [
     "-p",
     "--output-format",

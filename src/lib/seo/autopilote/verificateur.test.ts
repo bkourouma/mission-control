@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Recommendation, RecommendationStatus } from "../superviseur/types";
-import { buildVerifierPrompt, collectVerifications, parseVerifierReport, startVerifications, type ReviewRunData, type VerifierDeps, type VerifierRunRow } from "./verificateur";
+import { buildVerifierPrompt, collectVerifications, parseVerifierReport, startVerifications, VERIFIER_MAX_RUNS_PER_DAY, type ReviewRunData, type VerifierDeps, type VerifierRunRow } from "./verificateur";
 import { findProtectedPathViolations as realViolations } from "./chemins-proteges";
 import {
   AUTOPILOT_POLICY_DEFAULTS,
@@ -123,7 +123,7 @@ function mkPolicy(extra: Partial<EffectiveAutopilotPolicy> = {}): EffectiveAutop
 }
 
 function mkLive(extra: Partial<PullRequestLive> = {}): PullRequestLive {
-  return { number: 7, state: "OPEN", draft: false, headSha: SHA, baseRef: "main", headRef: "claude/issue-7", headRepoFullName: "o/r", mergeable: true, checks: "SUCCESS", changesRequested: false, files: ["src/app/services/page.tsx"], ...extra };
+  return { number: 7, state: "OPEN", draft: false, headSha: SHA, baseRef: "main", headRef: "claude/issue-7", headRepoFullName: "o/r", mergeable: true, checks: "SUCCESS", changesRequested: false, files: ["src/app/services/page.tsx"], specialFiles: [], ...extra };
 }
 
 /** Faux commun : mémoire à la place de la base, et un journal de tout ce qui est écrit. */
@@ -132,6 +132,7 @@ function harness(init: { recs?: Recommendation[]; states?: AutopilotRecommendati
   const states = new Map<string, AutopilotRecommendationState>((init.states ?? []).map((s) => [s.recommendationId, s]));
   const runs = new Map<string, VerifierRunRow>((init.runs ?? []).map((r) => [r.id, r]));
   const events: AutopilotEventInput[] = [];
+  const eventTimes = new Map<AutopilotEventInput, Date>();
   const created: ReviewRunData[] = [];
   const moves: string[] = [];
   const attentions: string[] = [];
@@ -140,6 +141,7 @@ function harness(init: { recs?: Recommendation[]; states?: AutopilotRecommendati
     states,
     runs,
     events,
+    eventTimes,
     created,
     moves,
     attentions,
@@ -187,9 +189,23 @@ function harness(init: { recs?: Recommendation[]; states?: AutopilotRecommendati
       moves.push(to);
       recs.set(id, { ...r, status: to });
     },
-    recordEvent: async (input) => {
+    recordEvent: async (input, at) => {
       events.push(input);
+      eventTimes.set(input, at ?? NOW);
       return null;
+    },
+    verificationActivitySince: async (recommendationId, since) => {
+      const today = events.filter((e) => e.recommendationId === recommendationId && (eventTimes.get(e) ?? NOW) >= since);
+      return {
+        started: today.filter((e) => e.type === "VERIFY_STARTED").length,
+        capNotified: today.some((e) => e.type === "ATTENTION_RAISED" && JSON.stringify(e.detail ?? "").includes("VERIFIER_DAILY_CAP")),
+      };
+    },
+    lastCapEventAt: async (recommendationId) => {
+      const times = events
+        .filter((e) => e.recommendationId === recommendationId && e.type === "ATTENTION_RAISED" && JSON.stringify(e.detail ?? "").includes("VERIFIER_DAILY_CAP"))
+        .map((e) => eventTimes.get(e) ?? NOW);
+      return times.length > 0 ? new Date(Math.max(...times.map((x) => x.getTime()))) : null;
     },
     loadPolicy: async () => h.policy,
     github: {
@@ -581,6 +597,105 @@ describe("startVerifications", () => {
       expect(t.h.events).toHaveLength(1);
       expect(t.h.events[0].message).toContain("incomplète");
     }
+  });
+
+  describe("plafond de relances par jour UTC", () => {
+    const refused = () => mkState({ attentionReason: "VERIFIER_REFUSED", verifyState: "DONE", verifyVerdict: "REFUS", verifiedHeadSha: SHA2 });
+    const seed = (t: ReturnType<typeof harness>, n: number, at: Date = NOW) => {
+      for (let i = 0; i < n; i += 1) {
+        const e: AutopilotEventInput = { type: "VERIFY_STARTED", recommendationId: "rec1", siteId: "site1", message: "Vérification lancée." };
+        t.h.events.push(e);
+        t.h.eventTimes.set(e, at);
+      }
+    };
+
+    it("le plafond est de 5", () => expect(VERIFIER_MAX_RUNS_PER_DAY).toBe(5));
+
+    it("sous le plafond : le nouveau commit relance la vérification", async () => {
+      const t = harness({ states: [refused()] });
+      seed(t, VERIFIER_MAX_RUNS_PER_DAY - 1);
+      expect((await startVerifications(t.ctx, t.deps)).processed).toBe(1);
+      expect(t.h.created).toHaveLength(1);
+    });
+
+    it("au plafond : aucune relance, l'attention reste, un seul événement même sur plusieurs cycles", async () => {
+      const t = harness({ states: [refused()] });
+      seed(t, VERIFIER_MAX_RUNS_PER_DAY);
+      const before = t.h.events.length;
+      const out = await startVerifications(t.ctx, t.deps);
+      await startVerifications(t.ctx, t.deps);
+      expect(out.processed).toBe(0);
+      expect(t.h.created).toHaveLength(0);
+      expect(t.h.cleared).toEqual([]);
+      expect(t.h.recs.get("rec1")?.status).toBe("READY_TO_MERGE");
+      expect(t.h.states.get("rec1")?.attentionReason).toBe("VERIFIER_REFUSED");
+      const added = t.h.events.slice(before);
+      expect(added).toHaveLength(1);
+      expect(added[0]).toMatchObject({ type: "ATTENTION_RAISED", severity: "WARNING", recommendationId: "rec1" });
+      expect(added[0].message).toContain("relancé 5 fois aujourd'hui");
+      expect(added[0].message).toContain("attendre demain");
+    });
+
+    it("au plafond sans attention préalable : une attention est posée pour prévenir une personne", async () => {
+      const t = harness();
+      seed(t, VERIFIER_MAX_RUNS_PER_DAY);
+      await startVerifications(t.ctx, t.deps);
+      expect(t.h.created).toHaveLength(0);
+      expect(t.h.states.get("rec1")?.attentionReason).toBe("VERIFIER_ERROR");
+    });
+
+    it("attention posée par le plafond : levée d'elle-même au jour UTC suivant (frontière de minuit), puis la vérification repart", async () => {
+      const t = harness();
+      seed(t, VERIFIER_MAX_RUNS_PER_DAY, new Date("2026-10-31T10:00:00.000Z"));
+      expect((await startVerifications(t.ctx, t.deps)).processed).toBe(0);
+      expect(t.h.states.get("rec1")?.attentionReason).toBe("VERIFIER_ERROR");
+      // 23:59:59 le même jour : l'attention reste, rien n'est lancé.
+      expect((await startVerifications({ now: new Date("2026-10-31T23:59:59.000Z") }, t.deps)).processed).toBe(0);
+      expect(t.h.states.get("rec1")?.attentionReason).toBe("VERIFIER_ERROR");
+      expect(t.h.cleared).toEqual([]);
+      // Minuit passé : levée, nouvelle vérification.
+      expect((await startVerifications({ now: new Date("2026-11-01T00:00:01.000Z") }, t.deps)).processed).toBe(1);
+      expect(t.h.cleared).toEqual(["rec1"]);
+      expect(t.h.created).toHaveLength(1);
+    });
+
+    it("une attention VERIFIER_ERROR sans lien avec le plafond n'est pas levée par le changement de jour", async () => {
+      const t = harness({ states: [mkState({ attentionReason: "VERIFIER_ERROR", attentionAt: new Date("2026-10-31T10:00:00.000Z"), verifyState: "DONE", verifiedHeadSha: SHA })] });
+      expect((await startVerifications({ now: new Date("2026-11-01T09:00:00.000Z") }, t.deps)).processed).toBe(0);
+      expect(t.h.cleared).toEqual([]);
+      expect(t.h.states.get("rec1")?.attentionReason).toBe("VERIFIER_ERROR");
+    });
+
+    it("le plafond est propre à la recommandation : les lancements d'une autre ne comptent pas", async () => {
+      const t = harness();
+      seed(t, VERIFIER_MAX_RUNS_PER_DAY);
+      for (const e of t.h.events) (e as { recommendationId?: string }).recommendationId = "autre";
+      expect((await startVerifications(t.ctx, t.deps)).processed).toBe(1);
+    });
+
+    it("jour UTC suivant : les lancements d'hier ne comptent plus, la relance repart", async () => {
+      const t = harness({ states: [refused()] });
+      seed(t, VERIFIER_MAX_RUNS_PER_DAY, new Date("2026-10-31T23:59:59.000Z"));
+      expect((await startVerifications({ now: new Date("2026-10-31T23:59:59.500Z") }, t.deps)).processed).toBe(0);
+      const demain = { now: new Date("2026-11-01T00:00:01.000Z") };
+      expect((await startVerifications(demain, t.deps)).processed).toBe(1);
+      expect(t.h.created).toHaveLength(1);
+      expect(t.h.cleared).toEqual(["rec1"]);
+    });
+  });
+
+  it("lien symbolique ou sous-module : PROTECTED_PATH, aucun run, un seul événement qui cite les chemins", async () => {
+    const t = harness({ live: mkLive({ specialFiles: ["public/lien", "vendor/mod"] }) });
+    expect((await startVerifications(t.ctx, t.deps)).processed).toBe(0);
+    await startVerifications(t.ctx, t.deps);
+    expect(t.h.created).toHaveLength(0);
+    expect(t.h.moves).toEqual([]);
+    expect(t.h.states.get("rec1")?.attentionReason).toBe("PROTECTED_PATH");
+    expect(t.h.events).toHaveLength(1);
+    expect(t.h.events[0]).toMatchObject({ type: "ATTENTION_RAISED", rule: "PROTECTED_PATH" });
+    expect(t.h.events[0].message).toContain("lien symbolique");
+    expect(t.h.events[0].message).toContain("public/lien");
+    expect(t.h.events[0].message).toContain("vendor/mod");
   });
 
   it("changedFiles égal au nombre de fichiers : liste complète, vérification lancée", async () => {

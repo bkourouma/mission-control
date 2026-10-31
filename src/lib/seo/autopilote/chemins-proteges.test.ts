@@ -346,3 +346,31 @@ describe("motifs intégrés à tous les niveaux (monorepo)", () => {
   });
 });
 ;
+
+describe("configuration serveur, scripts et fonctions : protégés à tous les niveaux", () => {
+  const protectedFiles = [
+    ".htaccess", "_redirects", "_headers", "wrangler.toml", "Makefile", ".gitattributes",
+    "public/.htaccess", "public/_redirects", "public/_headers", "apps/site/Makefile", "apps/site/wrangler.toml", "apps/site/.gitattributes",
+    "scripts/deploy.sh", "scripts/seo/build.mjs", "netlify/functions/contact.ts", "apps/site/netlify/functions/contact.ts",
+    "functions/api/form.ts", "server/middleware/auth.ts", "apps/site/server/middleware/log.ts",
+  ];
+  for (const f of protectedFiles) {
+    it(`protège ${f}, même sans motif fourni`, () => {
+      expect(findProtectedPathViolations([f], [])).toEqual([f]);
+    });
+  }
+  it("la liste intégrée contient ces motifs", () => {
+    for (const p of ["**/.htaccess", "**/_redirects", "**/_headers", "**/wrangler.toml", "**/Makefile", "scripts/**", "**/netlify/functions/**", "functions/**", "**/server/middleware/**", "**/.gitattributes"]) {
+      expect(BUILTIN_PROTECTED_PATTERNS).toContain(p);
+    }
+  });
+  it("ne bloque aucun chemin courant d'un site Next", () => {
+    const ok = [
+      "src/app/page.tsx", "src/app/layout.tsx", "src/app/blog/page.tsx", "src/app/blog/mon-article/page.tsx", "src/app/services/seo/page.tsx",
+      "content/blog/mon-article.md", "content/pages/a-propos.mdx", "public/images/hero.webp", "public/robots.txt", "public/sitemap.xml",
+      "src/components/Hero.tsx", "src/lib/seo.ts", "README.md", "apps/site/src/app/page.tsx", "apps/site/content/blog/a.md",
+      "src/app/script/page.tsx", "docs/scripts-et-outils.md", "src/app/functions-utiles/page.tsx",
+    ];
+    expect(findProtectedPathViolations(ok, [])).toEqual([]);
+  });
+});

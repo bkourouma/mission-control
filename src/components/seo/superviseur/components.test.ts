@@ -136,7 +136,7 @@ describe("ReadyToMergeSection", () => {
     const h = html(createElement(ReadyToMergeSection, { items: [rec(), rec({ id: "r2", site: null, siteId: "s9", prUrl: null })], onOpenDetail: noop }));
     expect(h).toContain("Prêt à fusionner (2)");
     expect(h).toContain("Ce que vous avez à faire");
-    expect(h).toContain("Fusionnez la pull request");
+    expect(h).toContain("Fusionnez la proposition de modification (PR)");
     expect(h).toContain("Site Alpha");
     expect(h).toContain("s9");
     expect(h).toContain('href="https://github.com/acme/site/pull/12"');

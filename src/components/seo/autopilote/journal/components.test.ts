@@ -54,7 +54,7 @@ describe("EventCard", () => {
     expect(h).toContain("31 oct. 2026 à 14:05");
     expect(h).toContain('href="/seo/s1"');
     expect(h).toContain(">Alpha<");
-    expect(h).toContain("Pull request fusionnée");
+    expect(h).toContain("Proposition de modification (PR) fusionnée");
     expect(h).toContain("Autopilote");
     expect(h).toContain("Information");
     expect(h).toContain("Pull request fusionnée.");
@@ -94,7 +94,7 @@ describe("EventCard", () => {
 
   it("règle appliquée en libellé français", () => {
     const h = html(createElement(EventCard, { event: event({ rule: "CAP_OPEN_PRS" }) }));
-    expect(h).toContain("Plafond de pull requests ouvertes atteint pour ce site");
+    expect(h).toContain("Plafond de propositions de modification (PR) ouvertes atteint pour ce site");
   });
 });
 

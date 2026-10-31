@@ -272,7 +272,7 @@ function listError(key: "protectedPaths" | "editorialRulesPaths" | "keyPages", t
   for (const line of lines) {
     if (key === "keyPages") {
       if (line.length > 300) return `${label} : « ${line.slice(0, 30)}… » dépasse 300 caractères.`;
-      if (!line.startsWith("/") && !/^https?:\/\//i.test(line)) return `${label} : « ${line} » doit être un chemin du site (/tarifs) ou une adresse http(s).`;
+      if ((!line.startsWith("/") || line.startsWith("//")) && !/^https?:\/\//i.test(line)) return `${label} : « ${line} » doit être un chemin du site (/tarifs) ou une adresse http(s).`;
     } else {
       const err = globLineError(label, line);
       if (err) return err;

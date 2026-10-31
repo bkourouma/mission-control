@@ -8,7 +8,7 @@ import {
   RECOMMENDATION_PRIORITIES,
   RECOMMENDATION_SOURCES,
 } from "../superviseur/types";
-import { globalPolicyPatchSchema, sitePolicyPatchSchema, type GlobalPolicyPatch, type SitePolicyPatch } from "./schemas";
+import { globalPolicyPatchSchema, keyPagesForeignHostError, sitePolicyPatchSchema, type GlobalPolicyPatch, type SitePolicyPatch } from "./schemas";
 import {
   AUTH_MODES,
   AUTOPILOT_POLICY_DEFAULTS,
@@ -234,15 +234,18 @@ export async function loadSiteOverride(siteId: string): Promise<AutopilotSiteOve
   return row ? toOverride(row) : null;
 }
 
-async function requireSite(siteId: string): Promise<void> {
-  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true } });
+async function requireSite(siteId: string): Promise<{ domain: string }> {
+  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, domain: true } });
   if (!site) throw new PolitiqueInvalide("Site introuvable.");
+  return { domain: site.domain };
 }
 
 export async function saveSiteOverride(siteId: string, patch: SitePolicyPatch, by: Actor): Promise<AutopilotSiteOverride> {
   const parsed = sitePolicyPatchSchema.safeParse(patch);
   if (!parsed.success) throw new PolitiqueInvalide(parsed.error.issues[0]?.message ?? "Réglage invalide.");
-  await requireSite(siteId);
+  const site = await requireSite(siteId);
+  const foreignHost = keyPagesForeignHostError(site.domain, parsed.data.keyPages);
+  if (foreignHost) throw new PolitiqueInvalide(foreignHost);
   const { autoApproveKinds, autoApproveSources, autoApprovePriorities, autoApproveEfforts, protectedPaths, editorialRulesPaths, keyPages, ...plain } =
     parsed.data;
   const data = {

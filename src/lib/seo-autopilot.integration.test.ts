@@ -63,8 +63,8 @@ describe("logique pure", () => {
     const [p] = ap.pickRecommendations(report([rec("Réécrire le H1", "high")]), { ...ctx, limit: 1, alreadyTitles: new Set() });
     expect(p.title).toBe("SEO : Réécrire le H1");
     expect(p.body).toContain("Détails de Réécrire le H1");
-    expect(p.body).toContain("Ne modifie ni prix");
-    expect(p.body).toContain("N'invente aucun fait");
+    expect(p.body).toContain("Ne modifiez ni prix");
+    expect(p.body).toContain("N'inventez aucun fait");
   });
 });
 
@@ -157,7 +157,7 @@ describe("passages du worker", () => {
     const r = await tick(T0 + 16 * DAY);
     expect(r.delegated).toBe(0);
     expect(await issues()).toHaveLength(4);
-    expect((await ap.getAutopilot(SITE.id, T0)).lastNote).toMatch(/5 pull request\(s\) déjà ouverte\(s\)/);
+    expect((await ap.getAutopilot(SITE.id, T0)).lastNote).toMatch(/5 proposition\(s\) de modification \(PR\) déjà ouverte\(s\)/);
   });
 
   it("n'agit pas sur une analyse lancée à la main, ni sur un site en pause ou disparu", async () => {

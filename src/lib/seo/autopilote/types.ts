@@ -666,6 +666,14 @@ export interface PullRequestLive {
    * et inclure les fichiers supprimés : un renommage hors d'un chemin protégé ou une suppression ne doivent pas échapper au contrôle.
    */
   files: (string | { path: string; previousPath?: string | null })[];
+  /**
+   * Chemins de la PR (nouveaux chemins et anciens chemins des renommages) dont le mode git est 120000 (lien symbolique) ou 160000 (sous-module),
+   * lus dans l'arbre du commit de tête. Le port GitHub DOIT le fournir (liste vide s'il n'y en a pas) ; non vide = refus sans IA (PROTECTED_PATH).
+   * Si l'arbre est illisible ou tronqué, le port met `filesTruncated` à vrai.
+   */
+  specialFiles: string[];
+  /** Chemins SUPPRIMÉS par la PR (statut « removed » de GitHub), absent s'il n'y en a pas. Une PR qui supprime un fichier n'est pas une simple addition. */
+  removedFiles?: string[];
   /** Le port GitHub DOIT le mettre à vrai quand la liste est tronquée (GitHub plafonne la liste des fichiers à 3 000) : une liste incomplète bloque la fusion. */
   filesTruncated?: boolean;
   /** Nombre total de fichiers annoncé par GitHub (`changed_files`) : s'il dépasse `files.length`, la liste est incomplète. */
@@ -723,7 +731,7 @@ export const AUTOPILOT_RULE_LABELS: Record<AutopilotRule, string> = {
   EFFORT_NOT_ALLOWED: "Cet effort n'est pas approuvé automatiquement",
   ALREADY_HANDLED: "Une personne s'en est déjà occupée : l'autopilote n'y revient pas",
   CAP_APPROVALS_PER_DAY: "Plafond d'approbations du jour atteint pour ce site",
-  CAP_OPEN_PRS: "Plafond de pull requests ouvertes atteint pour ce site",
+  CAP_OPEN_PRS: "Plafond de propositions de modification (PR) ouvertes atteint pour ce site",
   CAP_MERGES_PER_DAY: "Plafond de fusions du jour atteint pour ce site",
   CAP_SITE_BUDGET: "Budget IA du mois atteint pour ce site",
   CAP_GLOBAL_BUDGET: "Budget IA du mois atteint pour l'ensemble des sites",
@@ -733,7 +741,7 @@ export const AUTOPILOT_RULE_LABELS: Record<AutopilotRule, string> = {
   VERIFIER_REQUIRED: "Le second agent n'a pas encore validé la dernière version",
   VERIFIER_REFUSED: "Le second agent a refusé la modification",
   CI_NOT_GREEN: "Les contrôles automatiques ne sont pas tous réussis",
-  NOT_MERGEABLE: "La pull request ne peut pas être fusionnée en l'état",
+  NOT_MERGEABLE: "La proposition de modification (PR) ne peut pas être fusionnée en l'état",
   MERGE_IN_FLIGHT: "Une autre fusion de ce dépôt n'est pas encore en ligne",
   DEPLOY_UNHEALTHY: "Le dernier déploiement de ce dépôt n'est pas sain",
   MERGE_TOKEN_MISSING: "Aucun jeton de fusion n'est configuré",
@@ -765,7 +773,7 @@ export const AUTOPILOT_EVENT_TYPE_LABELS: Record<AutopilotEventType, string> = {
   VERIFY_REFUSED: "Vérification refusée",
   VERIFY_ERROR: "Vérification impossible",
   MERGE_BLOCKED: "Fusion bloquée",
-  MERGED: "Pull request fusionnée",
+  MERGED: "Proposition de modification (PR) fusionnée",
   DEPLOY_WATCH_STARTED: "Suivi du déploiement commencé",
   DEPLOY_OK: "Déploiement réussi",
   DEPLOY_FAILED: "Déploiement échoué",

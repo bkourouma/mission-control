@@ -50,8 +50,8 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98";
 const SECRET = "OPENAI_API_KEY=sk-live-0123456789abcdefghij";
 
-function fakeGithub(files: string[], headSha = SHA): AutopilotGithub {
-  const live: PullRequestLive = { number: 12, state: "OPEN", draft: false, headSha, baseRef: "main", headRef: "claude/issue-12", headRepoFullName: "o/r", mergeable: true, checks: "SUCCESS", changesRequested: false, files };
+function fakeGithub(files: string[], headSha = SHA, specialFiles: string[] = []): AutopilotGithub {
+  const live: PullRequestLive = { number: 12, state: "OPEN", draft: false, headSha, baseRef: "main", headRef: "claude/issue-12", headRepoFullName: "o/r", mergeable: true, checks: "SUCCESS", changesRequested: false, files, specialFiles };
   return { getPullRequest: async () => live } as unknown as AutopilotGithub;
 }
 
@@ -197,6 +197,80 @@ describe("chemin protégé", () => {
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: "ATTENTION_RAISED", rule: "PROTECTED_PATH", severity: "WARNING" });
     expect(events[0].message).toContain("prisma/schema.prisma");
+  });
+});
+
+describe("lien symbolique ou sous-module", () => {
+  it("attention PROTECTED_PATH, aucun run, un seul événement qui cite le chemin", async () => {
+    const { rec } = await seed();
+    const github = fakeGithub(["src/app/page.tsx", "public/lien"], SHA, ["public/lien"]);
+    await v.startVerifications({ now: NOW }, { github });
+    await v.startVerifications({ now: NOW }, { github });
+    expect(await db.prisma.claudeRun.count()).toBe(0);
+    expect(await statusOf(rec.id)).toBe("READY_TO_MERGE");
+    expect((await reco.getRecState(rec.id))?.attentionReason).toBe("PROTECTED_PATH");
+    const events = await db.prisma.autopilotEvent.findMany();
+    expect(events).toHaveLength(1);
+    expect(events[0].message).toContain("lien symbolique");
+    expect(events[0].message).toContain("public/lien");
+  });
+});
+
+describe("plafond de relances par jour UTC", () => {
+  const DAY = new Date("2026-10-31T15:00:00.000Z");
+
+  async function prepare() {
+    const { site, rec } = await seed();
+    // Une PR refusée sur un ancien commit : chaque nouveau commit relancerait une vérification.
+    await reco.patchRecState(rec.id, { verifyState: "DONE", verifyVerdict: "REFUS", verifiedHeadSha: OTHER_SHA });
+    await reco.setAttention(rec.id, "VERIFIER_REFUSED", DAY);
+    return { site, rec };
+  }
+  const startedEvents = (siteId: string, recommendationId: string, n: number, createdAt: Date) =>
+    db.prisma.autopilotEvent.createMany({ data: Array.from({ length: n }, () => ({ siteId, recommendationId, type: "VERIFY_STARTED", message: "Vérification lancée.", createdAt })) });
+
+  it("sous le plafond : relance", async () => {
+    const { site, rec } = await prepare();
+    await startedEvents(site.id, rec.id, v.VERIFIER_MAX_RUNS_PER_DAY - 1, new Date("2026-10-31T08:00:00.000Z"));
+    expect((await v.startVerifications({ now: DAY }, { github: fakeGithub(["src/app/page.tsx"]) })).processed).toBe(1);
+    expect(await db.prisma.claudeRun.count()).toBe(1);
+  });
+
+  it("au plafond : pas de relance, attention conservée, un seul événement même sur plusieurs cycles", async () => {
+    const { site, rec } = await prepare();
+    await startedEvents(site.id, rec.id, v.VERIFIER_MAX_RUNS_PER_DAY, new Date("2026-10-31T08:00:00.000Z"));
+    const before = await db.prisma.autopilotEvent.count();
+    const github = fakeGithub(["src/app/page.tsx"]);
+    expect((await v.startVerifications({ now: DAY }, { github })).processed).toBe(0);
+    await v.startVerifications({ now: DAY }, { github });
+    expect(await db.prisma.claudeRun.count()).toBe(0);
+    expect(await statusOf(rec.id)).toBe("READY_TO_MERGE");
+    expect((await reco.getRecState(rec.id))?.attentionReason).toBe("VERIFIER_REFUSED");
+    expect(await db.prisma.autopilotEvent.count()).toBe(before + 1);
+    const raised = await db.prisma.autopilotEvent.findMany({ where: { type: "ATTENTION_RAISED" } });
+    expect(raised).toHaveLength(1);
+    expect(raised[0].message).toContain("relancé 5 fois aujourd'hui");
+  });
+
+  it("attention posée par le plafond (aucune attention avant) : levée d'elle-même au jour UTC suivant", async () => {
+    const { site, rec } = await seed();
+    await startedEvents(site.id, rec.id, v.VERIFIER_MAX_RUNS_PER_DAY, new Date("2026-10-31T08:00:00.000Z"));
+    const github = fakeGithub(["src/app/page.tsx"]);
+    expect((await v.startVerifications({ now: DAY }, { github })).processed).toBe(0);
+    expect((await reco.getRecState(rec.id))?.attentionReason).toBe("VERIFIER_ERROR");
+    expect((await v.startVerifications({ now: new Date("2026-10-31T23:59:00.000Z") }, { github })).processed).toBe(0);
+    expect((await v.startVerifications({ now: new Date("2026-11-01T00:05:00.000Z") }, { github })).processed).toBe(1);
+    expect(await db.prisma.claudeRun.count()).toBe(1);
+    expect((await reco.getRecState(rec.id))?.attentionReason ?? null).toBeNull();
+  });
+
+  it("jour UTC suivant : la relance repart", async () => {
+    const { site, rec } = await prepare();
+    await startedEvents(site.id, rec.id, v.VERIFIER_MAX_RUNS_PER_DAY, new Date("2026-10-31T23:00:00.000Z"));
+    const github = fakeGithub(["src/app/page.tsx"]);
+    expect((await v.startVerifications({ now: new Date("2026-10-31T23:30:00.000Z") }, { github })).processed).toBe(0);
+    expect((await v.startVerifications({ now: new Date("2026-11-01T00:05:00.000Z") }, { github })).processed).toBe(1);
+    expect(await db.prisma.claudeRun.count()).toBe(1);
   });
 });
 

@@ -68,6 +68,7 @@ const liveOk = (over: Partial<PullRequestLive> = {}): PullRequestLive => ({
   headRef: "claude/seo-7",
   headRepoFullName: "acme/exemple",
   files: ["src/app/page.tsx"],
+  specialFiles: [],
   ...over,
 });
 
@@ -499,6 +500,15 @@ describe("blocages liés à la pull request", () => {
     expect(vi.mocked(cp.findProtectedPathViolations)).toHaveBeenCalledWith(["src/a.ts", "prisma/schema.prisma"], expect.any(Array));
   });
 
+  it("lien symbolique ou sous-module dans la PR : attention PROTECTED_PATH, aucune fusion", async () => {
+    const site = await mkSite();
+    const reco = await mkReco(site.id, 7);
+    const { fns, port } = makePort({ 7: liveOk({ specialFiles: ["public/lien"] }) });
+    await run({ github: port });
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await e.getRecState(reco.id)).toMatchObject({ attentionReason: "PROTECTED_PATH" });
+  });
+
   it("contrôle des chemins protégés indéterminé (non implémenté ou en erreur) : jamais de fusion dans le doute", async () => {
     const site = await mkSite();
     const reco = await mkReco(site.id, 7);
@@ -731,9 +741,32 @@ describe("réconciliation : attribution et journal", () => {
     fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: new Date(NOW.getTime() - 3_600_000) });
     const out = await run({ github: port });
     expect(await e.getRecState(reco.id)).toMatchObject({ mergedBy: null, mergedAt: null, mergeCommitSha: null, deployState: null });
-    expect((await reload(reco.id)).status).toBe("READY_TO_MERGE");
+    // Fusion faite à la main : la recommandation est terminée (jamais bloquée), sans suivi de déploiement de l'autopilote.
+    expect((await reload(reco.id)).status).toBe("DONE");
     expect(await events("MERGED")).toHaveLength(0);
     expect(out.notes.join(" ")).toMatch(/avant l'intention/);
+  });
+
+  it("fusion datée par GitHub quelques secondes AVANT l'intention (écart d'horloge, sous 120 s) : c'est la nôtre, déploiement suivi", async () => {
+    const site = await mkSite();
+    const reco = await mkReco(site.id, 7, {}, { mergedBy: "AUTOPILOT", mergedAt: NOW, mergeCommitSha: null });
+    const { fns, port } = makePort({ 7: liveOk({ state: "MERGED" }) });
+    fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: new Date(NOW.getTime() - 90_000) });
+    await run({ github: port });
+    expect(await e.getRecState(reco.id)).toMatchObject({ mergedBy: "AUTOPILOT", mergeCommitSha: MERGE_SHA });
+    expect((await reload(reco.id)).status).toBe("DEPLOYING");
+    expect(await events("MERGED")).toHaveLength(1);
+  });
+
+  it("fusion datée par GitHub plus de 120 s AVANT l'intention : fusion manuelle, recommandation terminée", async () => {
+    const site = await mkSite();
+    const reco = await mkReco(site.id, 7, {}, { mergedBy: "AUTOPILOT", mergedAt: NOW, mergeCommitSha: null });
+    const { fns, port } = makePort({ 7: liveOk({ state: "MERGED" }) });
+    fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: new Date(NOW.getTime() - 121_000) });
+    await run({ github: port });
+    expect(await e.getRecState(reco.id)).toMatchObject({ mergedBy: null, mergedAt: null });
+    expect((await reload(reco.id)).status).toBe("DONE");
+    expect(await events("MERGED")).toHaveLength(0);
   });
 
   it("date de fusion inconnue : pas d'attribution, l'intention reste", async () => {
@@ -820,7 +853,7 @@ describe("intention restée sans confirmation depuis trop longtemps", () => {
     const raised = await events("ATTENTION_RAISED");
     expect(raised).toHaveLength(1);
     expect(raised[0]).toMatchObject({ severity: "WARNING" });
-    expect(raised[0].message).toMatch(/plus de 30 minutes : vérifiez la pull request sur GitHub/);
+    expect(raised[0].message).toMatch(/plus de 30 minutes : vérifiez la PR sur GitHub/);
   });
 
   it("levée quand la réconciliation aboutit : confirmée ou annulée", async () => {

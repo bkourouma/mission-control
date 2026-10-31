@@ -116,6 +116,14 @@ describe("surcharge par site", () => {
     expect(await db.prisma.autopilotSitePolicy.count()).toBe(1);
   });
 
+  it("pages clés : une adresse d'un autre hôte que le site est refusée en français, celle du site (www) est acceptée", async () => {
+    const s = await mkSite("exemple.com");
+    await expect(p.saveSiteOverride(s.id, { keyPages: ["/", "https://autre.com/page"] }, "USER")).rejects.toThrow(/n'appartient pas au site \(exemple\.com\)/);
+    expect(await db.prisma.autopilotSitePolicy.count()).toBe(0);
+    const o = await p.saveSiteOverride(s.id, { keyPages: ["/tarifs", "https://www.Exemple.com/contact"] }, "USER");
+    expect(o.keyPages).toEqual(["/tarifs", "https://www.Exemple.com/contact"]);
+  });
+
   it("site inexistant ou patch invalide : PolitiqueInvalide", async () => {
     await expect(p.saveSiteOverride("absent", { enabled: false }, "USER")).rejects.toThrow(p.PolitiqueInvalide);
     const s = await mkSite();

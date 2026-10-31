@@ -232,15 +232,15 @@ function AlertsForm({ data }: { data: AlertsData }) {
           />
           <Rule
             id="r-autopilot"
-            title="Autopilote SEO : pull request qui attend votre validation, refus du second agent, retour arrière"
-            hint="Un message quand l'autopilote bloque une pull request en attente de votre validation, quand le vérificateur (second agent) refuse une modification, quand un retour arrière est effectué ou quand le budget est atteint."
+            title="Autopilote SEO : proposition de modification (PR) qui attend votre validation, refus du second agent, retour arrière"
+            hint="Un message quand l'autopilote bloque une PR en attente de votre validation, quand le vérificateur (second agent) refuse une modification, quand un retour arrière est effectué ou quand le budget est atteint. Une modification validée par le vérificateur est fusionnée automatiquement lorsque la fusion automatique est activée : vous n'êtes alerté que si quelque chose la bloque."
             checked={s.alertAutopilot}
             onChange={(v) => set({ alertAutopilot: v })}
           />
           <Rule
             id="r-autopilot-weekly"
             title="Résumé de l'autopilote SEO chaque lundi"
-            hint="Ce que l'autopilote a fait la semaine passée : modifications fusionnées, refusées, annulées et budget consommé. Envoyé le lundi à l'heure du résumé du matin."
+            hint="Ce que l'autopilote a fait la semaine passée : modifications fusionnées automatiquement, refusées, annulées et budget consommé. Envoyé le lundi à l'heure du résumé du matin."
             checked={s.autopilotWeekly}
             onChange={(v) => set({ autopilotWeekly: v })}
           />

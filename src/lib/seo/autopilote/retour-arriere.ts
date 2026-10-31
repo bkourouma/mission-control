@@ -156,7 +156,7 @@ async function startRollback(env: Env): Promise<boolean> {
   const { ctx, rec, state } = env;
   const reason = failureReason(state);
   if (PAUSE_MERGES_AFTER_ROLLBACK) await suspendSite(env, `retour arrière en cours, ${reason}`);
-  if (rec.prNumber === null) return fail(env, "La pull request d'origine est inconnue : impossible de l'annuler automatiquement.");
+  if (rec.prNumber === null) return fail(env, "La proposition de modification (PR) d'origine est inconnue : impossible de l'annuler automatiquement.");
   // Marque d'intention posée AVANT l'appel de création : un arrêt entre les deux ne produira jamais une seconde PR (voir resumeIntent).
   await patchRecState(rec.id, { rollbackState: "PR_OPEN", rollbackAt: ctx.now });
   env.state = { ...state, rollbackState: "PR_OPEN", rollbackAt: ctx.now };
@@ -166,14 +166,14 @@ async function startRollback(env: Env): Promise<boolean> {
 /** Reprise d'une marque d'intention sans numéro : on cherche d'abord une PR de retour arrière ouverte ; en cas de doute, jamais de seconde PR. */
 async function resumeIntent(env: Env): Promise<boolean> {
   const { github, rec, site } = env;
-  if (rec.prNumber === null) return fail(env, "La pull request d'origine est inconnue : impossible de l'annuler automatiquement.");
+  if (rec.prNumber === null) return fail(env, "La proposition de modification (PR) d'origine est inconnue : impossible de l'annuler automatiquement.");
   let found: { number: number; url: string }[];
   try {
     found = await github.findOpenPullRequestsByHeadPrefix(site.repo, `revert-${rec.prNumber}-`);
   } catch (e) {
-    return fail(env, `Impossible de vérifier si une pull request d'annulation existe déjà (${errText(e)}) : aucune seconde annulation n'est créée, intervention nécessaire.`);
+    return fail(env, `Impossible de vérifier si une proposition de modification (PR) d'annulation existe déjà (${errText(e)}) : aucune seconde annulation n'est créée, intervention nécessaire.`);
   }
-  if (found.length > 1) return fail(env, "Plusieurs pull requests d'annulation ouvertes existent déjà pour cette modification : intervention nécessaire.");
+  if (found.length > 1) return fail(env, "Plusieurs propositions de modification (PR) d'annulation ouvertes existent déjà pour cette modification : intervention nécessaire.");
   if (found.length === 1) return adoptRevert(env, found[0]!);
   return createRevert(env, failureReason(env.state));
 }
@@ -202,7 +202,7 @@ async function createRevert(env: Env, reason: string): Promise<boolean> {
     created = await github.createRevertPullRequest(site.repo, rec.prNumber!, {
       title: `Annulation automatique : ${rec.title}`.slice(0, 250),
       body: [
-        `Annulation automatique de la pull request #${rec.prNumber}${rec.prUrl ? ` (${rec.prUrl})` : ""}.`,
+        `Annulation automatique de la proposition de modification (PR) #${rec.prNumber}${rec.prUrl ? ` (${rec.prUrl})` : ""}.`,
         "",
         `Raison : ${reason}.`,
         "",
@@ -212,9 +212,9 @@ async function createRevert(env: Env, reason: string): Promise<boolean> {
   } catch (e) {
     const failedAt = state.postDeployState === "FAILED" ? state.postDeployAt : (state.deployFinishedAt ?? state.mergedAt);
     const tooLong = !!failedAt && ctx.now.getTime() - failedAt.getTime() > ROLLBACK_CI_TIMEOUT_MINUTES * MINUTE;
-    if (isPermanentRefusal(e) || tooLong) return fail(env, `La pull request d'annulation n'a pas pu être créée : ${errText(e)}`);
+    if (isPermanentRefusal(e) || tooLong) return fail(env, `La proposition de modification (PR) d'annulation n'a pas pu être créée : ${errText(e)}`);
     // La marque d'intention reste : au prochain cycle, on cherche d'abord une PR déjà ouverte avant d'en créer une.
-    env.out.errors.push(`Création de la pull request d'annulation (vérification puis réessai au prochain cycle) : ${errText(e)}`);
+    env.out.errors.push(`Création de la proposition de modification (PR) d'annulation (vérification puis réessai au prochain cycle) : ${errText(e)}`);
     return false;
   }
   return adoptRevert(env, created);
@@ -223,13 +223,13 @@ async function createRevert(env: Env, reason: string): Promise<boolean> {
 /** Texte d'échec si les fichiers de l'annulation ne sont pas exactement ceux de la PR d'origine ; null s'ils le sont. Lève en cas d'erreur réseau. */
 async function checkRevertFiles(env: Env, revertNumber: number, revertLive: PullRequestLive | null): Promise<string | null> {
   const { github, rec, site } = env;
-  if (rec.prNumber === null) return "La pull request d'origine est inconnue.";
+  if (rec.prNumber === null) return "La proposition de modification (PR) d'origine est inconnue.";
   const original = await github.getPullRequest(site.repo, rec.prNumber);
-  if (!original) return "La pull request d'origine est introuvable : ses fichiers ne peuvent pas être comparés.";
+  if (!original) return "La proposition de modification (PR) d'origine est introuvable : ses fichiers ne peuvent pas être comparés.";
   const revert = revertLive ?? (await github.getPullRequest(site.repo, revertNumber));
-  if (!revert) return "La pull request d'annulation est introuvable.";
+  if (!revert) return "La proposition de modification (PR) d'annulation est introuvable.";
   if (original.filesTruncated || revert.filesTruncated) return "La liste des fichiers est incomplète : l'annulation ne peut pas être vérifiée, elle n'est pas fusionnée.";
-  if (!sameFiles(original.files, revert.files)) return "Les fichiers de la pull request d'annulation ne sont pas exactement ceux de la pull request d'origine : annulation refusée.";
+  if (!sameFiles(original.files, revert.files)) return "Les fichiers de la proposition de modification (PR) d'annulation ne sont pas exactement ceux de la PR d'origine : annulation refusée.";
   return null;
 }
 
@@ -238,24 +238,24 @@ async function checkRevertFiles(env: Env, revertNumber: number, revertLive: Pull
 async function followRevertPr(env: Env): Promise<boolean> {
   const { ctx, github, rec, state, site } = env;
   const number = state.rollbackPrNumber;
-  if (number === null) return fail(env, "Numéro de la pull request d'annulation inconnu.");
+  if (number === null) return fail(env, "Numéro de la proposition de modification (PR) d'annulation inconnu.");
   const live = await github.getPullRequest(site.repo, number);
-  if (!live) return fail(env, "La pull request d'annulation est introuvable.");
+  if (!live) return fail(env, "La proposition de modification (PR) d'annulation est introuvable.");
   if (live.state === "MERGED") {
     await patchRecState(rec.id, { rollbackState: "MERGED" });
     return true;
   }
-  if (live.state === "CLOSED") return fail(env, "La pull request d'annulation a été fermée sans être fusionnée.");
+  if (live.state === "CLOSED") return fail(env, "La proposition de modification (PR) d'annulation a été fermée sans être fusionnée.");
 
-  if (live.checks === "FAILURE") return fail(env, "Les contrôles de la pull request d'annulation sont en échec.");
+  if (live.checks === "FAILURE") return fail(env, "Les contrôles de la proposition de modification (PR) d'annulation sont en échec.");
   if (live.checks !== "SUCCESS") {
     const since = state.rollbackAt ?? ctx.now;
     if (ctx.now.getTime() - since.getTime() > ROLLBACK_CI_TIMEOUT_MINUTES * MINUTE) {
-      return fail(env, `Les contrôles de la pull request d'annulation ne sont pas terminés après ${ROLLBACK_CI_TIMEOUT_MINUTES} minutes.`);
+      return fail(env, `Les contrôles de la proposition de modification (PR) d'annulation ne sont pas terminés après ${ROLLBACK_CI_TIMEOUT_MINUTES} minutes.`);
     }
     return false;
   }
-  if (live.mergeable === false) return fail(env, "La pull request d'annulation est en conflit avec la branche du site.");
+  if (live.mergeable === false) return fail(env, "La proposition de modification (PR) d'annulation est en conflit avec la branche du site.");
   if (live.mergeable === null || live.draft) return false;
 
   const mismatch = await checkRevertFiles(env, number, live);
@@ -267,7 +267,7 @@ async function followRevertPr(env: Env): Promise<boolean> {
     return true;
   }
   if (merge.reason === "STALE_SHA") return false;
-  return fail(env, `GitHub a refusé la fusion de la pull request d'annulation : ${merge.message}`);
+  return fail(env, `GitHub a refusé la fusion de la proposition de modification (PR) d'annulation : ${merge.message}`);
 }
 
 // ── c) Suivi du déploiement du retour arrière ────────────────
@@ -275,7 +275,7 @@ async function followRevertPr(env: Env): Promise<boolean> {
 async function followRevertDeploy(env: Env): Promise<boolean> {
   const { ctx, github, rec, state, site } = env;
   const number = state.rollbackPrNumber;
-  if (number === null) return fail(env, "Numéro de la pull request d'annulation inconnu.");
+  if (number === null) return fail(env, "Numéro de la proposition de modification (PR) d'annulation inconnu.");
   const info = await github.getMergeInfo(site.repo, number);
   if (!info.merged || !info.commitSha) return false;
   const mergedAt = info.mergedAt ?? state.rollbackAt ?? ctx.now;
@@ -321,7 +321,7 @@ async function fail(env: Env, reason: string, closeRevert?: number): Promise<boo
     try {
       await github.closePullRequest(site.repo, closeRevert, `Annulation automatique abandonnée : ${message}`);
     } catch (e) {
-      env.out.errors.push(`Fermeture de la pull request d'annulation : ${errText(e)}`);
+      env.out.errors.push(`Fermeture de la proposition de modification (PR) d'annulation : ${errText(e)}`);
     }
   }
   const patch: RecStatePatch = { rollbackState: "FAILED" };

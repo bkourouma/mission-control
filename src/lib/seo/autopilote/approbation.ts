@@ -110,9 +110,11 @@ function byPriority(a: Recommendation, b: Recommendation): number {
 const startOfUtcDay = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 const errText = (e: unknown) => maskSecrets(e instanceof Error && e.message ? e.message : "erreur inattendue");
 
-/** Un plafond de l'exécuteur : règle de l'autopilote la plus proche (pull requests, sinon budget). */
-function ruleOfExecutorCap(err: ApplyError): AutopilotRule {
-  return /pull request/i.test(err.message) ? "CAP_OPEN_PRS" : "CAP_SITE_BUDGET";
+/** Un plafond de l'exécuteur : règle de l'autopilote la plus proche (pull requests, budget de l'ensemble des sites, sinon budget du site). */
+export function ruleOfExecutorCap(err: Pick<ApplyError, "message">): AutopilotRule {
+  if (/propositions? de modification|pull requests?/i.test(err.message)) return "CAP_OPEN_PRS";
+  if (/plafond mensuel|ensemble des sites|plafonds de l'autopilote|abonnement/i.test(err.message)) return "CAP_GLOBAL_BUDGET";
+  return "CAP_SITE_BUDGET";
 }
 
 /**
@@ -300,7 +302,7 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
       const rule = known.code === "PLAFOND_ATTEINT" ? ruleOfExecutorCap(known) : null;
       const message = `« ${rec.title} » reste approuvée et sera reprise : ${maskSecrets(known.message)}`;
       out.notes.push(message);
-      await record({ type: "APPROVAL_SKIPPED", siteId, recommendationId: rec.id, rule, actor: "AUTOPILOT", severity: "INFO", message, detail: { code: known.code } }, now);
+      await record({ type: "APPROVAL_SKIPPED", siteId, recommendationId: rec.id, rule, actor: "AUTOPILOT", severity: rule && BUDGET_RULES.includes(rule) ? "WARNING" : "INFO", message, detail: { code: known.code } }, now);
       return;
     }
     const text = `« ${rec.title} » : application impossible : ${errText(err)}`;

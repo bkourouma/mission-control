@@ -94,6 +94,14 @@ const rec = (id: string) => db.prisma.seoRecommendation.findUniqueOrThrow({ wher
 const action = (id: string) => db.prisma.seoActionRun.findUniqueOrThrow({ where: { id } });
 
 describe("onClaudeRunFinished", () => {
+  it.each(["PR_REVIEW", "PR_FIX", "SEO_AUDIT"] as const)("ignore la fin d'un run %s : la recommandation et l'exécution ne bougent pas", async (kind) => {
+    const s = await setup({ prUrl: "https://github.com/acme/site/pull/42", costUsd: 0.5 });
+    await db.prisma.claudeRun.update({ where: { id: s.runId }, data: { kind } });
+    await retour.onClaudeRunFinished(s.runId);
+    expect(await rec(s.recId)).toMatchObject({ status: "IN_PROGRESS", prUrl: null });
+    expect((await action(s.actionRunId)).status).toBe("RUNNING");
+  });
+
   it("PR ouverte : PR_OPEN, numéro, exécution réussie avec coût", async () => {
     const s = await setup({ prUrl: "https://github.com/acme/site/pull/42", costUsd: 0.37 });
     await db.prisma.seoRecommendation.update({ where: { id: s.recId }, data: { lastError: "ancienne erreur" } });

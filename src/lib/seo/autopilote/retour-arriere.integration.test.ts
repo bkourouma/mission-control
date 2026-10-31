@@ -84,6 +84,7 @@ function fakeGithub(over: Partial<FakeConfig> = {}) {
     checks: "SUCCESS",
     changesRequested: false,
     files,
+    specialFiles: [],
     ...extra,
   });
   const calls = {

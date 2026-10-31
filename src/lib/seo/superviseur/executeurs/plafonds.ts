@@ -23,7 +23,7 @@ const usd = (n: number) => `${(Math.round(n * 100) / 100).toFixed(2).replace("."
 export function evaluateCodeLimits(l: CodeLimits): string | null {
   if (l.aiBudgetBlock) return l.aiBudgetBlock;
   if (l.openPrs >= l.maxOpenPrs) {
-    return `Le plafond de pull requests ouvertes est atteint pour ce site (${l.openPrs} ouvertes sur ${l.maxOpenPrs} autorisées).`;
+    return `Le plafond de propositions de modification (PR) ouvertes est atteint pour ce site (${l.openPrs} ouvertes sur ${l.maxOpenPrs} autorisées).`;
   }
   if (l.spentUsd >= l.budgetUsd) {
     return `Le budget du mois est atteint pour ce site (${usd(l.spentUsd)} dépensés sur ${usd(l.budgetUsd)}).`;

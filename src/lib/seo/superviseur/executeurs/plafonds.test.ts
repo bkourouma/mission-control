@@ -10,7 +10,7 @@ describe("evaluateCodeLimits", () => {
 
   it("signale le plafond de pull requests avec les chiffres", () => {
     const m = evaluateCodeLimits({ ...ok, openPrs: 5 });
-    expect(m).toContain("pull requests");
+    expect(m).toContain("propositions de modification (PR)");
     expect(m).toContain("5 ouvertes sur 5");
   });
 

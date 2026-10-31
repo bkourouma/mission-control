@@ -638,7 +638,7 @@ interface PublishLog {
 type PublishFailureLog = Map<string, PublishLog>;
 
 /** Relit, dans le journal, les échecs de versement d'un site par semaine : nombre de tentatives, date de la dernière, abandon déjà journalisé. */
-async function loadPublishFailureLog(siteId: string): Promise<PublishFailureLog> {
+export async function loadPublishFailureLog(siteId: string): Promise<PublishFailureLog> {
   const map: PublishFailureLog = new Map();
   const rows = await prisma.autopilotEvent.findMany({
     where: { siteId, type: "REPORT_PUBLISHED", severity: "WARNING" },
@@ -664,7 +664,7 @@ async function loadPublishFailureLog(siteId: string): Promise<PublishFailureLog>
   return map;
 }
 
-async function logPublishAbandoned(siteId: string, label: string, weekKey: string, attempts: number, now: Date): Promise<void> {
+export async function logPublishAbandoned(siteId: string, label: string, weekKey: string, attempts: number, now: Date): Promise<void> {
   await recordEvent(
     { type: "REPORT_PUBLISHED", siteId, severity: "WARNING", message: `${PUBLISH_ABANDONED_MESSAGE_PREFIX} après ${MAX_PUBLISH_ATTEMPTS} tentatives (${label}, ${weekKey}).`, detail: { weekKey, attempt: attempts } },
     now,
@@ -788,14 +788,14 @@ export async function runWeeklyStatusReports(ctx: StepContext, deps: WeeklyStatu
             body: [
               `État des lieux hebdomadaire de ${domainText(site.domain, 80)} pour la semaine ${report.weekKey}, produit automatiquement par l'autopilote de Mission Control.`,
               "",
-              `Cette pull request ajoute un seul fichier : \`${SITE_REPORTS_DIR}/${report.fileName}\`. Elle ne modifie ni le code ni le contenu du site.`,
+              `Cette proposition de modification (PR) ajoute un seul fichier : \`${SITE_REPORTS_DIR}/${report.fileName}\`. Elle ne modifie ni le code ni le contenu du site.`,
             ].join("\n"),
           });
           const url = maskAndClip(pr.url, 500);
           const res = await prisma.autopilotStatusReport.updateMany({ where: guard, data: { publishState: "PR_OPEN", publishPrUrl: url, publishError: null } });
           if (res.count > 0) {
             await recordEvent({ type: "REPORT_PUBLISHED", siteId: site.id, message: `État des lieux ${report.weekKey} proposé dans le dépôt de ${label}.`, prUrl: url, detail: { weekKey: report.weekKey, fileName: report.fileName, attempt } }, ctx.now);
-            out.notes.push(`État des lieux ${report.weekKey} de ${label} : pull request ouverte${wasFailed ? ` (reprise, tentative ${attempt}/${MAX_PUBLISH_ATTEMPTS})` : ""}.`);
+            out.notes.push(`État des lieux ${report.weekKey} de ${label} : proposition de modification (PR) ouverte${wasFailed ? ` (reprise, tentative ${attempt}/${MAX_PUBLISH_ATTEMPTS})` : ""}.`);
           }
         } catch (e) {
           const message = errorText(e);

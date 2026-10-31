@@ -550,6 +550,29 @@ describe.concurrent("vérificateur de pull request", () => {
     }
   }, 240_000);
 
+  it("dossiers rev-<id> des AUTRES vérifications vivantes : lecture interdite à Claude (Read, Glob, Grep), le sien reste lisible", async () => {
+    const c = fresh();
+    const run = reviewRun(c);
+    const dash = await startDashboard({ runs: [run] });
+    const locksDir = join(c.state, "locks");
+    mkdirSync(join(c.work, "rev-autre"), { recursive: true });
+    const lock = tryAcquire(locksDir, "rev-autre", { staleMs: 3_600_000, info: { kind: "PR_REVIEW", runId: "autre" } });
+    try {
+      const r = await relay(c, dash);
+      expect(r.code, r.stderr).toBe(0);
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      const denied = flagValues(c.claudeCalls()[0].args, "--disallowedTools");
+      for (const tool of ["Read", "Glob", "Grep"]) {
+        expect(denied.some((d) => d.startsWith(`${tool}(`) && d.endsWith("/work/rev-autre/**)")), `${tool} rev-autre/**`).toBe(true);
+        expect(denied.some((d) => d.startsWith(`${tool}(`) && d.endsWith("/work/rev-autre)")), `${tool} rev-autre`).toBe(true);
+      }
+      expect(denied.some((d) => d.includes("/work/rev-cmusREV0001"))).toBe(false);
+    } finally {
+      lock.release();
+      await dash.close();
+    }
+  }, 240_000);
+
   it("dépôt déjà verrouillé par un run vivant : le relais attend puis abandonne sans lancer Claude (verrou de l'autre intact)", async () => {
     const c = fresh();
     const run = reviewRun(c);

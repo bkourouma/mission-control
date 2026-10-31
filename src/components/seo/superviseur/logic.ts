@@ -173,7 +173,7 @@ export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status"
         intro: `Une modification du site va être préparée par Claude. Rien n'est publié sans vous.${failedNote}`,
         steps: [
           "Claude prépare la modification dans le dépôt du site, sur une branche à part.",
-          "Une pull request est ouverte sur GitHub, puis testée avec les autres sur un site de test.",
+          "Une proposition de modification (PR) est ouverte sur GitHub, puis testée avec les autres sur un site de test.",
           "Quand elle est « Prête à fusionner », il ne vous reste qu'à la fusionner sur GitHub puis à déployer.",
           "Cette exécution peut consommer du crédit Claude.",
         ],
@@ -218,13 +218,13 @@ const ACTIVE_STATUSES: readonly RecommendationStatus[] = ["IN_PROGRESS", "PR_OPE
 
 /** Avertissement affiché dans le dialogue « Rejeter » d'une recommandation déjà lancée ; null sinon. */
 export const dismissWarning = (rec: Pick<RecommendationDto, "status">): string | null =>
-  ACTIVE_STATUSES.includes(rec.status) ? "L'exécution ou la pull request déjà lancée n'est pas annulée automatiquement : fermez-la sur GitHub si besoin." : null;
+  ACTIVE_STATUSES.includes(rec.status) ? "L'exécution ou la proposition de modification (PR) déjà lancée n'est pas annulée automatiquement : fermez-la sur GitHub si besoin." : null;
 
 /** Ce que l'utilisateur doit faire pour une recommandation « Prête à fusionner » (section d'en-tête). */
 export const READY_TO_MERGE_STEPS: readonly string[] = [
-  "Ouvrez la pull request sur GitHub et relisez-la.",
+  "Ouvrez la proposition de modification (PR) sur GitHub et relisez-la.",
   "Vérifiez le site de test (lien « Prévisualisation ») si vous le souhaitez.",
-  "Fusionnez la pull request sur la branche principale.",
+  "Fusionnez la proposition de modification (PR) sur la branche principale.",
   "Déployez le site : le superviseur ne déploie jamais à votre place.",
 ];
 
@@ -335,7 +335,7 @@ const CODE_FALLBACK: Record<ApplyErrorCode, string> = {
   DEJA_EN_COURS: "Une exécution est déjà en cours pour cette recommandation.",
   STATUT_REFUSE: "Cette action n'est pas possible dans le statut actuel de la recommandation.",
   PREREQUIS_MANQUANT: "Un prérequis manque pour lancer cette action (dépôt ou WordPress non relié, site archivé).",
-  PLAFOND_ATTEINT: "Le plafond de pull requests ou le budget du mois est atteint.",
+  PLAFOND_ATTEINT: "Le plafond de propositions de modification (PR) ou le budget du mois est atteint.",
   TYPE_REFUSE: "Ce type de recommandation ne se traite pas ainsi.",
   INVALIDE: "La demande n'est pas valide.",
 };
@@ -346,7 +346,7 @@ const CODE_HINT: Partial<Record<ApplyErrorCode, string>> = {
   PLAFOND_ATTEINT: "La recommandation reste « Approuvée » : vous pourrez la relancer plus tard.",
   DEJA_EN_COURS: "Patientez la fin de l'exécution en cours ; la liste est rechargée.",
   STATUT_REFUSE: "Le statut a changé entre-temps ; la liste est rechargée.",
-  TYPE_REFUSE: "Cette modification suit son propre cycle (pull request, test, fusion par vos soins).",
+  TYPE_REFUSE: "Cette modification suit son propre cycle (proposition de modification (PR), test, fusion par vos soins).",
 };
 
 const knownCodeOf = (err: unknown): ApplyErrorCode | null => {

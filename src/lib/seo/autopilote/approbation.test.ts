@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateAutoApproval } from "./approbation";
+import { evaluateAutoApproval, ruleOfExecutorCap } from "./approbation";
 import { mergePolicy } from "./politique";
 import {
   AUTOPILOT_POLICY_DEFAULTS,
@@ -166,5 +166,17 @@ describe("evaluateAutoApproval : ordre des règles", () => {
 
   it("pour un type non CODE, les PR ouvertes sont ignorées et le plafond suivant s'applique", () => {
     expect(refused(evaluateAutoApproval(input({ counters: counters({ openPrs: 99, siteSpendUsd: 999 }) }, { kind: "WORDPRESS_DRAFT" })))).toBe("CAP_SITE_BUDGET");
+  });
+});
+
+describe("ruleOfExecutorCap : plafond de l'exécuteur journalisé comme plafond", () => {
+  it.each([
+    ["Le plafond de propositions de modification (PR) ouvertes est atteint pour ce site (3 ouvertes sur 3 autorisées).", "CAP_OPEN_PRS"],
+    ["Le budget du mois est atteint pour ce site (5 $ dépensés sur 5 $).", "CAP_SITE_BUDGET"],
+    ["Le budget IA du mois est atteint pour ce site (2 $ dépensés sur 2 $).", "CAP_SITE_BUDGET"],
+    ["Le plafond mensuel IA de la clé API est atteint pour l'ensemble des sites (9 $ dépensés sur 9 $).", "CAP_GLOBAL_BUDGET"],
+    ["Le plafond mensuel de la clé API serait dépassé par ce run.", "CAP_GLOBAL_BUDGET"],
+  ] as const)("%s -> %s", (message, rule) => {
+    expect(ruleOfExecutorCap({ message })).toBe(rule);
   });
 });

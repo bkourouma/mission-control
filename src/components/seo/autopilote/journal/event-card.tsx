@@ -51,7 +51,7 @@ export function EventCard({ event }: { event: JournalEventDto }) {
             <span className="flex flex-col gap-1">
               {pr && (
                 <a href={pr} target="_blank" rel="noopener noreferrer" className={`${linkClass} inline-flex items-center gap-1`}>
-                  Pull request
+                  Proposition de modification (PR)
                   <ExternalLink className="size-3" aria-hidden />
                   <span className="sr-only">(s&apos;ouvre dans un nouvel onglet)</span>
                 </a>

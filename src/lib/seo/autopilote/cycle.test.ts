@@ -85,8 +85,14 @@ describe("runAutopilotCycle", () => {
     expect(skipped[0].errors[0]).toContain("base injoignable");
   });
 
-  it("par défaut, toutes les étapes sont neutres", async () => {
-    const r = await runAutopilotCycle({ now: NOW, loadPolicy: enabled });
+  it("par défaut, les étapes pas encore écrites sont neutres", async () => {
+    // Fusion, déploiement, contrôle en ligne et retour arrière ont leurs propres tests (ils lisent la base et l'environnement).
+    const writtenElsewhere = ["merge", "deploy", "post-deploy", "rollback"];
+    const r = await runAutopilotCycle({
+      now: NOW,
+      loadPolicy: enabled,
+      steps: Object.fromEntries(writtenElsewhere.map((step) => [step, async () => ({ processed: 0, notes: [], errors: [] })])),
+    });
     expect(r.steps).toHaveLength(CYCLE_STEPS.length);
     for (const s of r.steps) {
       expect(s.processed).toBe(0);

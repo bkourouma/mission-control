@@ -3,14 +3,9 @@ import * as autopilote from "./index";
 import { evaluateAutoApproval, runAutoApproval } from "./approbation";
 import { checkAiBudget, monthlyAiSpendUsd, resolveAuthMode } from "./authentification";
 import { findProtectedPathViolations, matchesGlob } from "./chemins-proteges";
-import { capturePageSnapshot, compareWithBaseline, runPostDeployChecks } from "./controle-en-ligne";
 import { detectSiteEvents, isGscChangeSignificant, runEventTriggers } from "./declencheurs";
-import { evaluateDeployment, runDeployWatch } from "./deploiement";
 import { generateStatusReport, renderStatusReportMarkdown, runWeeklyStatusReports, statusReportFileName } from "./etat-des-lieux";
-import { evaluateMergeEligibility, runAutoMerge } from "./fusion";
 import { buildWeeklySummary, collectAutopilotAlerts, renderWeeklySummary } from "./notifications";
-import { createGithubPort } from "./ports";
-import { runRollbacks } from "./retour-arriere";
 import { NonImplemente } from "./erreurs";
 import { buildVerifierPrompt, collectVerifications, parseVerifierReport, startVerifications } from "./verificateur";
 import { hasAutopilotMergeIntent, isVerdictUsable, mergeCancelPatch, mergeConfirmPatch, mergeIntentPatch, verificationLaunchPatch } from "./garde-etat";
@@ -43,32 +38,22 @@ describe("fonctions pas encore écrites", () => {
     expectNonImplemente(() => matchesGlob("a", "b"), "matchesGlob");
     expectNonImplemente(() => buildVerifierPrompt(any), "buildVerifierPrompt");
     expectNonImplemente(() => parseVerifierReport(null), "parseVerifierReport");
-    expectNonImplemente(() => evaluateMergeEligibility(any), "evaluateMergeEligibility");
-    expectNonImplemente(() => evaluateDeployment([], any), "evaluateDeployment");
-    expectNonImplemente(() => compareWithBaseline(any, any), "compareWithBaseline");
     expectNonImplemente(() => renderWeeklySummary(any, ""), "renderWeeklySummary");
     expectNonImplemente(() => renderStatusReportMarkdown(any), "renderStatusReportMarkdown");
   });
 
   it("les fonctions asynchrones rejettent NonImplemente avec leur nom", async () => {
     await expectNonImplementeAsync(() => detectSiteEvents("s"), "detectSiteEvents");
-    await expectNonImplementeAsync(() => capturePageSnapshot("https://exemple.test"), "capturePageSnapshot");
     await expectNonImplementeAsync(() => buildWeeklySummary(ctx.now), "buildWeeklySummary");
     await expectNonImplementeAsync(() => generateStatusReport("s"), "generateStatusReport");
     await expectNonImplementeAsync(() => monthlyAiSpendUsd(null, ctx.now), "monthlyAiSpendUsd");
     await expectNonImplementeAsync(() => checkAiBudget("s"), "checkAiBudget");
   });
-
-  it("le port GitHub réel lève NonImplemente pour chaque méthode", () => {
-    const port = createGithubPort();
-    const names = ["getPullRequest", "mergePullRequest", "listWorkflowRuns", "getDefaultBranchHealth", "createRevertPullRequest", "createFilePullRequest", "getDefaultBranch"] as const;
-    for (const n of names) expectNonImplemente(() => (port[n] as () => unknown)(), n);
-  });
 });
 
 describe("étapes neutres", () => {
   it("chaque étape par défaut renvoie le résultat neutre", async () => {
-    const steps = [runEventTriggers, runAutoApproval, startVerifications, collectVerifications, runAutoMerge, runDeployWatch, runPostDeployChecks, runRollbacks, runWeeklyStatusReports];
+    const steps = [runEventTriggers, runAutoApproval, startVerifications, collectVerifications, runWeeklyStatusReports];
     for (const step of steps) expect(await step(ctx)).toEqual({ processed: 0, notes: [], errors: [] });
   });
 

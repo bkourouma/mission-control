@@ -657,7 +657,14 @@ export interface PullRequestLive {
   /** Synthèse des contrôles du commit de tête : SUCCESS, PENDING, FAILURE, NONE (aucun contrôle). */
   checks: "SUCCESS" | "PENDING" | "FAILURE" | "NONE";
   changesRequested: boolean;
-  files: string[];
+  /** Branche de tête de la PR (doit commencer par « claude/ » pour une fusion automatique). */
+  headRef: string;
+  /** `proprietaire/depot` de la branche de tête (différent du dépôt de base pour un fork). */
+  headRepoFullName: string;
+  /** Fichiers de la PR ; un renommage porte aussi l'ancien chemin (`previousPath`), qui compte pour les chemins protégés. */
+  files: (string | { path: string; previousPath?: string })[];
+  /** Vrai si la liste est incomplète (plus de fichiers que GitHub n'en liste) : la fusion automatique est refusée. */
+  filesTruncated?: boolean;
 }
 
 export interface MergeCheckInput {

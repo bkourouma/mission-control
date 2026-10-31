@@ -319,7 +319,8 @@ Les réglages qui ne sont pas des secrets s'éditent avec `nano /home/deployer/s
 | `MC_VERIFIER_MAX_BUDGET_USD`, `MC_VERIFIER_MAX_MINUTES` | Plafonds du vérificateur (second agent qui relit un travail terminé) | 1 ($) et 10 (minutes) |
 | `MC_CLAUDE_MODEL` | Modèle de Claude | Vide = le défaut du relais |
 | `MC_TRUSTED_AUTHORS` | Auteurs d'issues acceptés | Vide = le compte GitHub du jeton |
-| `SUP_CPUS`, `SUP_MEM`, `SUP_PIDS` | Plafonds du conteneur | 3, `6g`, 1024 |
+| `SUP_DEPOTS_SITES` | Dépôts des sites à contrôler par `verifier.sh` | Les dépôts cochés dans `GH_TOKEN`, séparés par des espaces (ex. `moncompte/site-a moncompte/site-b`). Conseillé : un jeton à granularité fine voit aussi tous les dépôts **publics** du compte, que `verifier.sh` contrôlerait sinon |
+| `SUP_CPUS`, `SUP_MEM`, `SUP_PIDS` | Plafonds du conteneur | 3, `6g`, 1024 ; sur un VPS de 8 Go, `2`, `3g` et un seul agent (`MC_CLAUDE_MAX_PARALLEL=1`) |
 | `CLAUDE_CODE_VERSION`, `INSTALL_CHROMIUM` | Version de Claude Code, Chromium | Voir étapes 9 et 12 |
 
 **N'écris dans ce fichier aucune variable du dashboard** : ni `GITHUB_MERGE_TOKEN`, ni `MC_SEO_AUTONOMY_ENABLED`, ni `MC_SEO_AUTONOMY_MERGE_ENABLED`, ni `MC_CLAUDE_SUBSCRIPTION_READY`. `install.sh` les refuse et `verifier.sh` échoue s'il les trouve.
@@ -368,7 +369,9 @@ La dernière ligne résume : « N échec(s), M avertissement(s) ». Le code de s
 
 ### (g) Que doivent dire les lignes sur les protections et les secrets
 
-Pour **chaque dépôt vu par `GH_TOKEN`**, tu dois voir (avec `OK` devant) :
+Un jeton à granularité fine voit aussi tous les dépôts **publics** de ton compte (en lecture seule), et l'API de GitHub indique les droits de ton **compte** sur chaque dépôt (dont « admin »), pas ceux du jeton. Renseigne donc `SUP_DEPOTS_SITES` (étape 6) : `verifier.sh` ne contrôle alors que ces dépôts, échoue si l'un d'eux n'est pas coché dans le jeton, et avertit si le jeton voit un dépôt **privé** qui n'est pas un site (à décocher). Les droits du jeton lui-même (Contents et Pull requests seulement) se contrôlent sur la page du jeton, sur GitHub.
+
+Pour **chaque dépôt de site** (ou, sans `SUP_DEPOTS_SITES`, chaque dépôt vu par `GH_TOKEN`), tu dois voir (avec `OK` devant) :
 
 - `<dépôt> : branche par défaut « master » protégée` ;
 - `<dépôt> : N contrôle(s) requis avant fusion` (N au moins 1).
@@ -389,7 +392,10 @@ Le `verifier.sh` doit se terminer par `0 échec(s)` avant de passer à l'étape 
 |---|---|
 | `GH_TOKEN absent` ou `gh n'arrive pas à s'authentifier` | Jeton absent, expiré ou mal copié : en recréer un (étape 4), le saisir avec `./saisir-secret.sh GH_TOKEN`, relancer `./install.sh` |
 | `le jeton ne voit aucun dépôt` | Dépôts non cochés dans « Only select repositories » |
-| `AVERT ... le droit ADMIN` | Retirer la permission « Administration » du jeton |
+| `AVERT ... le droit ADMIN` | Jeton classique seulement : retirer la permission « Administration » du jeton |
+| `AVERT N dépôts visibles` ou `ECHEC` sur des dépôts qui ne sont pas des sites | Renseigner `SUP_DEPOTS_SITES` (étape 6), puis `./install.sh` |
+| `AVERT ... dépôt privé accessible au jeton mais absent de SUP_DEPOTS_SITES` | Décocher ce dépôt du jeton sur GitHub (page du jeton, **Edit**) s'il n'est pas un site |
+| `ECHEC ... dépôt de site introuvable avec ce jeton` | Cocher ce dépôt dans « Only select repositories » du jeton, ou corriger son nom dans `SUP_DEPOTS_SITES` |
 | `ECHEC ... branche par défaut ... non protégée` | Ajouter la règle de protection (étape 4) |
 | `ECHEC ... aucun contrôle requis` | Cocher « Require status checks to pass before merging » et choisir le ou les jobs de CI du site (étape 4) |
 | `ECHEC ... pull request non obligatoire`, `administrateurs non inclus`, `contournement(s) ... autorisé(s)`, `poussées forcées autorisées` | Ces lignes n'apparaissent que si le détail est lisible : corriger la règle de branche comme dans le tableau de l'étape 4 |

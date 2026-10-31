@@ -8,6 +8,7 @@
 import { prisma } from "@/lib/db";
 import { maskSecrets } from "../superviseur/masque";
 import { TransitionRefusee } from "../superviseur/statuts";
+import { settleManualMerge } from "../superviseur/suivi-pr";
 import { getRecommendation, moveRecommendation, StatutModifieEntreTemps } from "../superviseur/store";
 import type { Recommendation, RecommendationStatus } from "../superviseur/types";
 import { findProtectedPathViolations } from "./chemins-proteges";
@@ -79,24 +80,29 @@ export function evaluateMergeEligibility(input: MergeCheckInput, env: NodeJS.Pro
   }
 
   // 3. La pull request (état lu sur GitHub ; `rec.hasConflicts` n'est qu'indicatif).
-  if (live.state !== "OPEN") return block("NOT_MERGEABLE", "La pull request n'est plus ouverte.");
-  if (live.draft) return block("NOT_MERGEABLE", "La pull request est encore un brouillon.");
-  if (live.changesRequested) return block("NOT_MERGEABLE", "Des modifications ont été demandées sur la pull request.");
-  if (live.mergeable === false) return block("NOT_MERGEABLE", "La pull request est en conflit avec sa branche cible.", "MERGE_CONFLICT");
-  if (live.mergeable === null) return block("NOT_MERGEABLE", "GitHub calcule encore si la pull request est fusionnable : nouvel essai au prochain passage.");
+  if (live.state !== "OPEN") return block("NOT_MERGEABLE", "La proposition de modification (PR) n'est plus ouverte.");
+  if (live.draft) return block("NOT_MERGEABLE", "La proposition de modification (PR) est encore un brouillon.");
+  if (live.changesRequested) return block("NOT_MERGEABLE", "Des modifications ont été demandées sur la proposition de modification (PR).");
+  if (live.mergeable === false) return block("NOT_MERGEABLE", "La proposition de modification (PR) est en conflit avec sa branche cible.", "MERGE_CONFLICT");
+  if (live.mergeable === null) return block("NOT_MERGEABLE", "GitHub calcule encore si la proposition de modification (PR) est fusionnable : nouvel essai au prochain passage.");
 
   // 4. Les contrôles de GitHub.
   if (live.checks !== "SUCCESS") {
-    if (live.checks === "FAILURE") return block("CI_NOT_GREEN", "Des contrôles de la pull request sont en échec.", "CI_FAILING");
+    if (live.checks === "FAILURE") return block("CI_NOT_GREEN", "Des contrôles de la proposition de modification (PR) sont en échec.", "CI_FAILING");
     if (live.checks === "NONE") return block("CI_NOT_GREEN", "Aucun contrôle sur le dépôt : pas de fusion automatique.");
-    return block("CI_NOT_GREEN", "Les contrôles de la pull request ne sont pas terminés.");
+    return block("CI_NOT_GREEN", "Les contrôles de la proposition de modification (PR) ne sont pas terminés.");
   }
 
-  // 5. Chemins protégés.
+  // 5. Chemins protégés, puis liens symboliques et sous-modules (jamais fusionnés sans une personne : leur contenu échappe au contrôle des chemins).
+  if (live.specialFiles.length > 0) {
+    const shown = live.specialFiles.slice(0, 3).join(", ");
+    const more = live.specialFiles.length > 3 ? ` et ${live.specialFiles.length - 3} autre(s)` : "";
+    return block("PROTECTED_PATH", `La proposition de modification (PR) ajoute ou modifie un lien symbolique ou un sous-module (${shown}${more}) : elle attend votre validation.`, "PROTECTED_PATH");
+  }
   if (input.protectedViolations.length > 0) {
     const shown = input.protectedViolations.slice(0, 3).join(", ");
     const more = input.protectedViolations.length > 3 ? ` et ${input.protectedViolations.length - 3} autre(s)` : "";
-    return block("PROTECTED_PATH", `La pull request touche un chemin protégé (${shown}${more}) : elle attend votre validation.`, "PROTECTED_PATH");
+    return block("PROTECTED_PATH", `La proposition de modification (PR) touche un chemin protégé (${shown}${more}) : elle attend votre validation.`, "PROTECTED_PATH");
   }
 
   // 6. Le verdict du vérificateur, pour exactement le commit de tête.
@@ -104,7 +110,7 @@ export function evaluateMergeEligibility(input: MergeCheckInput, env: NodeJS.Pro
     if (state && state.verifyState === "DONE" && state.verifyVerdict === "REFUS" && state.verifiedHeadSha === live.headSha) {
       return block("VERIFIER_REFUSED", "Le vérificateur a refusé cette modification : elle attend une décision de votre part.", "VERIFIER_REFUSED");
     }
-    return block("VERIFIER_REQUIRED", "Aucun verdict favorable du vérificateur pour le commit actuel de la pull request.");
+    return block("VERIFIER_REQUIRED", "Aucun verdict favorable du vérificateur pour le commit actuel de la proposition de modification (PR).");
   }
 
   // 7 à 10. Plafonds, fusion en cours, déploiement précédent, jeton.
@@ -182,6 +188,9 @@ async function finalizeMerge(run: Run, rec: Recommendation, commitSha: string): 
 
 // ── Réconciliation ───────────────────────────────────────────
 
+/** Écart d'horloge toléré entre la date de fusion lue sur GitHub et l'intention posée localement (voir `reconcile`). */
+export const INTENT_CLOCK_TOLERANCE_MS = 120_000;
+
 /**
  * Reprend les fusions dont l'intention a été posée mais pas confirmée (arrêt du processus, réponse perdue), ou confirmée sans que le statut
  * ait suivi : on relit l'état réel de la pull request sur GitHub.
@@ -206,22 +215,24 @@ async function reconcile(run: Run): Promise<void> {
       if (!info) continue;
       const merge = await run.github.getMergeInfo(info.repo, rec.prNumber);
       if (merge.merged) {
-        // La fusion n'est celle de l'autopilote que si elle date d'APRÈS l'intention (à la seconde près, GitHub n'a pas de millisecondes).
-        // Sinon, la pull request a été fusionnée avant par une personne : l'intention est annulée, le suivi habituel reprend.
+        // La fusion n'est celle de l'autopilote que si elle ne date pas de plus de INTENT_CLOCK_TOLERANCE_MS AVANT l'intention : l'intention est
+        // posée avec l'horloge de ce serveur, la fusion datée par GitHub (sans millisecondes) ; un écart d'horloge de quelques secondes ne doit
+        // pas faire passer notre propre fusion pour une fusion manuelle. Dans la tolérance, elle est traitée comme la nôtre (déploiement et
+        // contrôle en ligne suivis). Plus tôt, la pull request a été fusionnée avant par une personne : l'intention est annulée.
         if (!merge.mergedAt) {
           run.outcome.errors.push(`Recommandation ${rec.id} : date de fusion inconnue, attribution impossible pour l'instant.`);
           await flagStaleIntent(run, rec, state);
           continue;
         }
-        if (state.mergedAt && Math.floor(merge.mergedAt.getTime() / 1000) < Math.floor(state.mergedAt.getTime() / 1000)) {
+        if (state.mergedAt && merge.mergedAt.getTime() < state.mergedAt.getTime() - INTENT_CLOCK_TOLERANCE_MS) {
           await patchRecState(rec.id, mergeCancelPatch());
           await clearUncertainAttention(run, rec, state);
-          run.outcome.notes.push(`Recommandation ${rec.id} : la pull request avait été fusionnée avant l'intention de l'autopilote, elle n'est pas prise en charge.`);
+          run.outcome.notes.push(`Recommandation ${rec.id} : la proposition de modification (PR) avait été fusionnée avant l'intention de l'autopilote, elle n'est pas prise en charge.`);
           continue;
         }
         const commitSha = state.mergeCommitSha ?? merge.commitSha;
         if (!commitSha) {
-          run.outcome.errors.push(`Recommandation ${rec.id} : la pull request est fusionnée mais son commit de fusion est inconnu.`);
+          run.outcome.errors.push(`Recommandation ${rec.id} : la proposition de modification (PR) est fusionnée mais son commit de fusion est inconnu.`);
           await flagStaleIntent(run, rec, state);
           continue;
         }
@@ -234,7 +245,7 @@ async function reconcile(run: Run): Promise<void> {
               type: "MERGED",
               siteId: rec.siteId,
               recommendationId: rec.id,
-              message: `La pull request n°${rec.prNumber} a été fusionnée automatiquement (confirmation reprise après interruption).`,
+              message: `La PR n°${rec.prNumber} a été fusionnée automatiquement (confirmation reprise après interruption).`,
               prUrl: rec.prUrl,
             },
             run.ctx.now,
@@ -246,7 +257,7 @@ async function reconcile(run: Run): Promise<void> {
         // Pas fusionnée (toujours ouverte ou fermée) : l'intention est annulée, la fusion sera réévaluée normalement.
         await patchRecState(rec.id, mergeCancelPatch());
         await clearUncertainAttention(run, rec, state);
-        run.outcome.notes.push(`Intention de fusion annulée pour la recommandation ${rec.id} : la pull request n'est pas fusionnée.`);
+        run.outcome.notes.push(`Intention de fusion annulée pour la recommandation ${rec.id} : la proposition de modification (PR) n'est pas fusionnée.`);
       }
     } catch (err) {
       run.outcome.errors.push(`Réconciliation de ${row.recommendationId} : ${messageOf(err)}`);
@@ -276,7 +287,7 @@ async function flagStaleIntent(run: Run, rec: Recommendation, state: AutopilotRe
         siteId: rec.siteId,
         recommendationId: rec.id,
         severity: "WARNING",
-        message: `La fusion de la pull request n°${rec.prNumber} est restée sans confirmation depuis plus de 30 minutes : vérifiez la pull request sur GitHub.`,
+        message: `La fusion de la PR n°${rec.prNumber} est restée sans confirmation depuis plus de 30 minutes : vérifiez la PR sur GitHub.`,
         detail: { attention: "MERGE_REFUSED", cause: "INTENT_UNRESOLVED" },
         prUrl: rec.prUrl,
       },
@@ -398,6 +409,7 @@ function optimisticLive(cand: Candidate, state: AutopilotRecommendationState | n
     checks: "SUCCESS",
     changesRequested: false,
     files: [],
+    specialFiles: [],
   };
 }
 
@@ -429,15 +441,15 @@ async function refusedHeadSha(recommendationId: string): Promise<string | null> 
 
 /** Ce qui rend la pull request inéligible quel que soit le verdict : liste de fichiers incomplète, mauvaise branche cible, fork, branche étrangère. */
 async function provenanceProblem(run: Run, info: SiteRepoInfo, live: PullRequestLive): Promise<string | null> {
-  if (live.filesTruncated) return "La liste des fichiers de la pull request est incomplète : les chemins protégés ne peuvent pas être contrôlés, aucune fusion automatique.";
+  if (live.filesTruncated) return "La liste des fichiers de la proposition de modification (PR) est incomplète : les chemins protégés ne peuvent pas être contrôlés, aucune fusion automatique.";
   // GitHub fait foi : la valeur stockée peut être périmée (branche par défaut renommée ou changée).
   const defaultBranch = await run.github.getDefaultBranch(info.repo);
   if (info.defaultBranch && info.defaultBranch !== defaultBranch) {
     run.outcome.notes.push(`La branche par défaut de ${info.repo} est « ${defaultBranch} » sur GitHub alors que le dashboard a enregistré « ${info.defaultBranch} ».`);
   }
-  if (live.baseRef !== defaultBranch) return `La pull request ne vise pas la branche par défaut (${defaultBranch}) mais « ${live.baseRef || "inconnue"} » : aucune fusion automatique.`;
-  if (live.headRepoFullName.toLowerCase() !== info.repo.toLowerCase()) return "La branche de la pull request vient d'un autre dépôt (fork) : aucune fusion automatique.";
-  if (!live.headRef.startsWith("claude/")) return "La branche de la pull request ne commence pas par « claude/ » : aucune fusion automatique.";
+  if (live.baseRef !== defaultBranch) return `La proposition de modification (PR) ne vise pas la branche par défaut (${defaultBranch}) mais « ${live.baseRef || "inconnue"} » : aucune fusion automatique.`;
+  if (live.headRepoFullName.toLowerCase() !== info.repo.toLowerCase()) return "La branche de la proposition de modification (PR) vient d'un autre dépôt (fork) : aucune fusion automatique.";
+  if (!live.headRef.startsWith("claude/")) return "La branche de la proposition de modification (PR) ne commence pas par « claude/ » : aucune fusion automatique.";
   return null;
 }
 
@@ -490,19 +502,32 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
   // Premier examen, sans GitHub : un blocage qui n'en dépend pas vaut pour ce passage.
   const pre = evaluateMergeEligibility(buildInput(cand, state, policy, counters, optimisticLive(cand, state), { protectedViolations: [], previousDeploymentHealthy: noPending }), run.env);
   if (!pre.merge) {
-    await journalBlock(run, cand, pre, `${pre.message} (pull request n°${prNumber})`);
+    await journalBlock(run, cand, pre, `${pre.message} (PR n°${prNumber})`);
     return false;
   }
 
   // Second examen, sur l'état lu maintenant sur GitHub.
   live = live ?? (await run.github.getPullRequest(info.repo, prNumber));
   if (!live) {
-    run.outcome.errors.push(`Recommandation ${rec.id} : la pull request n°${prNumber} est introuvable sur GitHub.`);
+    run.outcome.errors.push(`Recommandation ${rec.id} : la PR n°${prNumber} est introuvable sur GitHub.`);
+    return false;
+  }
+  if (live.state === "MERGED") {
+    // Fusionnée à la main (aucune intention de l'autopilote, vérifié plus haut) : jamais bloquée en « prête à fusionner » ; elle est terminée.
+    try {
+      const moved = await advanceTo(rec.id, "MERGED", { prState: "MERGED" }, now);
+      if (moved?.status === "MERGED" && (await settleManualMerge(rec.id, now))) {
+        run.outcome.notes.push(`PR n°${prNumber} fusionnée à la main : recommandation ${rec.id} terminée.`);
+      }
+    } catch (err) {
+      if (!(err instanceof TransitionRefusee)) throw err;
+      run.outcome.errors.push(`Recommandation ${rec.id} : ${messageOf(err)}`);
+    }
     return false;
   }
   const provenance = await provenanceProblem(run, info, live);
   if (provenance) {
-    await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message: `${provenance} (pull request n°${prNumber})`, attention: null }, `${provenance} (pull request n°${prNumber})`);
+    await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message: `${provenance} (PR n°${prNumber})`, attention: null }, `${provenance} (PR n°${prNumber})`);
     return false;
   }
   let protectedViolations: string[];
@@ -516,7 +541,7 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
   const health = await run.github.getDefaultBranchHealth(info.repo);
   const decision = evaluateMergeEligibility(buildInput(cand, state, policy, counters, live, { protectedViolations, previousDeploymentHealthy: noPending && health.healthy }), run.env);
   if (!decision.merge) {
-    let message = `${decision.message} (pull request n°${prNumber})`;
+    let message = `${decision.message} (PR n°${prNumber})`;
     if (decision.rule === "DEPLOY_UNHEALTHY" && !health.healthy) message += ` ${health.detail}`;
     await journalBlock(run, cand, decision, message);
     return false;
@@ -541,7 +566,7 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
     if (!home || home.status !== 200) {
       const message = `La page d'accueil du site ne répond pas 200 avant la fusion (${home?.status ?? "absente"}) : aucune fusion ce passage.`;
       run.outcome.errors.push(`Recommandation ${rec.id} : ${message}`);
-      await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message: `${message} (pull request n°${prNumber})`, attention: null }, `${message} (pull request n°${prNumber})`);
+      await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message: `${message} (PR n°${prNumber})`, attention: null }, `${message} (PR n°${prNumber})`);
       return false;
     }
     await patchRecState(rec.id, { baselineSnapshot: baseline });
@@ -573,11 +598,11 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
     }
     await finalizeMerge(run, rec, commitSha);
     await recordEvent(
-      { type: "MERGED", siteId: info.siteId, recommendationId: rec.id, message: `La pull request n°${prNumber} a été fusionnée automatiquement (« ${rec.title} »).`, prUrl: rec.prUrl },
+      { type: "MERGED", siteId: info.siteId, recommendationId: rec.id, message: `La PR n°${prNumber} a été fusionnée automatiquement (« ${rec.title} »).`, prUrl: rec.prUrl },
       now,
     );
     run.outcome.processed += 1;
-    run.outcome.notes.push(`Pull request n°${prNumber} fusionnée (${info.repo}).`);
+    run.outcome.notes.push(`PR n°${prNumber} fusionnée (${info.repo}).`);
     return true;
   }
 
@@ -589,7 +614,7 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
         siteId: info.siteId,
         recommendationId: rec.id,
         rule: "VERIFIER_REQUIRED",
-        message: `Le commit de la pull request n°${prNumber} a changé depuis la vérification : nouvelle vérification nécessaire.`,
+        message: `Le commit de la PR n°${prNumber} a changé depuis la vérification : nouvelle vérification nécessaire.`,
         prUrl: rec.prUrl,
       },
       now,
@@ -597,7 +622,7 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
     return false;
   }
   if (result.reason === "CONFLICT") {
-    const message = `La pull request n°${prNumber} est en conflit : elle est renvoyée en correction.`;
+    const message = `La PR n°${prNumber} est en conflit : elle est renvoyée en correction.`;
     await recordEvent({ type: "MERGE_BLOCKED", siteId: info.siteId, recommendationId: rec.id, rule: "NOT_MERGEABLE", severity: "WARNING", message, prUrl: rec.prUrl }, now);
     await raiseAttention(run, cand, "MERGE_CONFLICT", "NOT_MERGEABLE", message);
     try {
@@ -607,7 +632,7 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
     }
     return false;
   }
-  const message = `GitHub a refusé la fusion de la pull request n°${prNumber} : ${result.message}`;
+  const message = `GitHub a refusé la fusion de la PR n°${prNumber} : ${result.message}`;
   await recordEvent({ type: "MERGE_BLOCKED", siteId: info.siteId, recommendationId: rec.id, rule: "NOT_MERGEABLE", severity: "WARNING", message, prUrl: rec.prUrl }, now);
   await raiseAttention(run, cand, "MERGE_REFUSED", "NOT_MERGEABLE", message, { attention: "MERGE_REFUSED", headSha });
   return false;

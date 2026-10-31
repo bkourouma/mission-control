@@ -206,6 +206,8 @@ const SHA = "a".repeat(40);
 const livePr = (over: Record<string, unknown> = {}) => ({ ...pr(), draft: false, mergeable: true, head: { ref: "claude/seo-7", sha: SHA, repo: { full_name: "acme/site" } }, ...over });
 const okRuns = { status: 200, json: { check_runs: [{ status: "completed", conclusion: "success" }] } };
 const noStatuses = { status: 200, json: { state: "pending", statuses: [] } };
+const okTree = { status: 200, json: { truncated: false, tree: [] } };
+const treeRoute: Route = [/^GET \/repos\/acme\/site\/git\/trees\/[a]+\?recursive=1$/, okTree];
 const oneFile = (n: number) => Array.from({ length: n }, (_, i) => ({ filename: `src/f${i}.ts` }));
 
 describe("summarizeChecks", () => {
@@ -233,6 +235,7 @@ describe("summarizeChecks", () => {
 describe("getPullRequestLive", () => {
   const routes = (extra: Route[] = []): Route[] => [
     ...extra,
+    treeRoute,
     [/^GET \/repos\/acme\/site\/pulls\/7$/, { status: 200, json: livePr() }],
     [/^GET \/repos\/acme\/site\/commits\/[a]+\/check-runs/, okRuns],
     [/^GET \/repos\/acme\/site\/commits\/[a]+\/status/, noStatuses],
@@ -243,7 +246,7 @@ describe("getPullRequestLive", () => {
   it("lit l'état, les contrôles et les fichiers", async () => {
     const f = routedFetch(routes());
     const live = await getPullRequestLive("acme/site", 7, { fetch: f.fetch, token: TOKEN });
-    expect(live).toEqual({ number: 7, state: "OPEN", draft: false, headSha: SHA, baseRef: "main", mergeable: true, checks: "SUCCESS", changesRequested: false, headRef: "claude/seo-7", headRepoFullName: "acme/site", files: ["src/f0.ts", "src/f1.ts"] });
+    expect(live).toEqual({ number: 7, state: "OPEN", draft: false, headSha: SHA, baseRef: "main", mergeable: true, checks: "SUCCESS", changesRequested: false, headRef: "claude/seo-7", headRepoFullName: "acme/site", files: ["src/f0.ts", "src/f1.ts"], specialFiles: [] });
     expect(f.calls.every((c) => c.headers.Authorization === `Bearer ${TOKEN}`)).toBe(true);
   });
 
@@ -594,6 +597,7 @@ describe("jeton de fusion", () => {
 describe("liste des fichiers : renommages et troncature", () => {
   const routes = (prOver: Record<string, unknown>, files: Route[]): Route[] => [
     ...files,
+    treeRoute,
     [/^GET \/repos\/acme\/site\/pulls\/7$/, { status: 200, json: livePr(prOver) }],
     [/^GET \/repos\/acme\/site\/commits\/[a]+\/check-runs/, okRuns],
     [/^GET \/repos\/acme\/site\/commits\/[a]+\/status/, noStatuses],
@@ -625,6 +629,63 @@ describe("liste des fichiers : renommages et troncature", () => {
   });
 });
 
+describe("liens symboliques et sous-modules", () => {
+  const filesRoute: Route = [
+    /files\?per_page=100&page=1$/,
+    { status: 200, json: [{ filename: "src/a.ts" }, { filename: "src/lien", previous_filename: "src/ancien", status: "renamed" }, { filename: "vendor/mod" }] },
+  ];
+  const routes = (tree: Reply, prOver: Record<string, unknown> = {}, repoPattern = "acme\\/site"): Route[] => [
+    filesRoute,
+    [new RegExp(`^GET \\/repos\\/${repoPattern}\\/git\\/trees\\/[a]+\\?recursive=1$`), tree],
+    [/^GET \/repos\/acme\/site\/pulls\/7$/, { status: 200, json: livePr(prOver) }],
+    [/^GET \/repos\/acme\/site\/commits\/[a]+\/check-runs/, okRuns],
+    [/^GET \/repos\/acme\/site\/commits\/[a]+\/status/, noStatuses],
+    [/^GET \/repos\/acme\/site\/pulls\/7\/reviews/, { status: 200, json: [] }],
+  ];
+  const entry = (path: string, mode: string) => ({ path, mode, type: mode === "160000" ? "commit" : "blob", sha: "b".repeat(40) });
+  const read = (tree: Reply, prOver?: Record<string, unknown>, repoPattern?: string) =>
+    getPullRequestLive("acme/site", 7, { fetch: routedFetch(routes(tree, { changed_files: 3, ...prOver }, repoPattern)).fetch, token: TOKEN });
+
+  it("fichiers normaux (100644, 100755) : aucun fichier spécial", async () => {
+    const live = await read({ status: 200, json: { truncated: false, tree: [entry("src/a.ts", "100644"), entry("src/lien", "100755"), entry("vendor/mod", "100644")] } });
+    expect(live?.specialFiles).toEqual([]);
+    expect(live?.filesTruncated).toBeUndefined();
+  });
+
+  it("lien symbolique (120000) et sous-module (160000) : listés, y compris à l'ancien chemin d'un renommage", async () => {
+    const live = await read({ status: 200, json: { truncated: false, tree: [entry("src/a.ts", "100644"), entry("src/lien", "120000"), entry("vendor/mod", "160000"), entry("autre/lien", "120000")] } });
+    expect(live?.specialFiles).toEqual(["src/lien", "vendor/mod"]);
+    const ancien = await read({ status: 200, json: { truncated: false, tree: [entry("src/ancien", "120000")] } });
+    expect(ancien?.specialFiles).toEqual(["src/ancien"]);
+  });
+
+  it("arbre tronqué : liste déclarée tronquée (refus par les contrôles existants)", async () => {
+    const live = await read({ status: 200, json: { truncated: true, tree: [entry("src/a.ts", "100644")] } });
+    expect(live?.filesTruncated).toBe(true);
+    expect(live?.specialFiles).toEqual([]);
+  });
+
+  it("erreur de l'API arbre (403, 404, corps illisible) : liste déclarée tronquée, jamais saine", async () => {
+    expect((await read({ status: 403, json: {} }))?.filesTruncated).toBe(true);
+    expect((await read({ status: 404, json: {} }))?.filesTruncated).toBe(true);
+    expect((await read({ status: 200, json: { truncated: false } }))?.filesTruncated).toBe(true);
+  });
+
+  it("fichier supprimé par la PR (statut « removed ») : listé dans removedFiles ; absent sinon", async () => {
+    const tree: Reply = { status: 200, json: { truncated: false, tree: [] } };
+    const withStatus = routes(tree, { changed_files: 2 }).map((r): Route => (r[0] === filesRoute[0] ? [filesRoute[0], { status: 200, json: [{ filename: "docs/a.md", status: "removed" }, { filename: "src/b.ts", status: "added" }] }] : r));
+    const live = await getPullRequestLive("acme/site", 7, { fetch: routedFetch(withStatus).fetch, token: TOKEN });
+    expect(live?.removedFiles).toEqual(["docs/a.md"]);
+    expect((await read({ status: 200, json: { truncated: false, tree: [] } }))?.removedFiles).toBeUndefined();
+  });
+
+  it("fork : l'arbre est lu dans le dépôt de tête", async () => {
+    const head = { ref: "claude/x", sha: SHA, repo: { full_name: "intrus/site" } };
+    const live = await read({ status: 200, json: { truncated: false, tree: [entry("vendor/mod", "160000")] } }, { head }, "intrus\\/site");
+    expect(live?.specialFiles).toEqual(["vendor/mod"]);
+  });
+});
+
 describe("getPullRequestLive : provenance", () => {
   it("branche de tête et dépôt de tête (fork) sont renvoyés", async () => {
     const f = routedFetch([
@@ -633,6 +694,7 @@ describe("getPullRequestLive : provenance", () => {
       [/commits\/[a]+\/status/, noStatuses],
       [/reviews/, { status: 200, json: [] }],
       [/files/, { status: 200, json: [] }],
+      [/git\/trees\//, okTree],
     ]);
     expect(await getPullRequestLive("acme/site", 7, { fetch: f.fetch, token: TOKEN })).toMatchObject({ headRef: "feature/x", headRepoFullName: "intrus/site" });
   });

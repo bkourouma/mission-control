@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/db";
 import { createRun } from "@/lib/claude-runs";
 import { keywordSiteKey } from "@/lib/seo/site-keywords";
+import type { GuidelineOptions } from "../../autopilote/consignes";
+import { loadEffectivePolicy } from "../../autopilote/politique";
 import { linkClaudeRun } from "../store";
 import type { Recommendation } from "../types";
 import { buildIssue } from "./issue";
@@ -22,6 +24,8 @@ export interface CodeDeps {
   runStatus: (claudeRunId: string) => Promise<string | null>;
   createRun: (projectId: string, input: { repo: string; title: string; body: string }) => Promise<{ id: string }>;
   linkClaudeRun: (recommendationId: string, claudeRunId: string) => Promise<unknown>;
+  /** Fichiers de règles et chemins protégés du site (politique effective de l'autopilote). Peut échouer : l'exécuteur se replie alors sur les défauts. */
+  loadGuidelines: (siteId: string) => Promise<GuidelineOptions>;
 }
 
 const defaultDeps: CodeDeps = {
@@ -31,6 +35,10 @@ const defaultDeps: CodeDeps = {
   runStatus: async (id) => (await prisma.claudeRun.findUnique({ where: { id }, select: { status: true } }))?.status ?? null,
   createRun: (projectId, input) => createRun(projectId, input),
   linkClaudeRun: (id, runId) => linkClaudeRun(id, runId),
+  loadGuidelines: async (siteId) => {
+    const policy = await loadEffectivePolicy(siteId);
+    return { rulesPaths: policy.editorialRulesPaths, protectedPaths: policy.protectedPaths };
+  },
 };
 
 const REPO_MISSING =
@@ -69,7 +77,15 @@ export function createCodeExecutor(deps: Partial<CodeDeps> = {}): Executor {
       const repo = await repoOf(ctx.site);
       if (!repo) throw new PrerequisManquant(REPO_MISSING);
       await ctx.log(`Dépôt : ${repo.fullName}`);
-      const { title, body } = buildIssue(ctx.rec, ctx.site);
+      // Les consignes propres au site (règles éditoriales, chemins protégés) valent pour toute origine : elles ne font qu'ajouter des
+      // protections. Leur lecture ne doit jamais bloquer l'exécution : en cas d'échec, repli sur les défauts, avec une trace.
+      let guidelines: GuidelineOptions = {};
+      try {
+        guidelines = await d.loadGuidelines(ctx.site.id);
+      } catch {
+        await ctx.log("Consignes propres au site illisibles : les consignes par défaut sont utilisées.");
+      }
+      const { title, body } = buildIssue(ctx.rec, ctx.site, guidelines);
       await ctx.log(`Issue : ${title}`);
       const run = await d.createRun(repo.projectId, { repo: repo.fullName, title, body });
       await d.linkClaudeRun(ctx.rec.id, run.id);
@@ -78,7 +94,7 @@ export function createCodeExecutor(deps: Partial<CodeDeps> = {}): Executor {
       return {
         type: "waiting",
         keepActionRunOpen: true,
-        summary: `Demande confiée à Claude sur ${repo.fullName} : la pull request s'ouvrira à la fin du run (suivi dans Claude › runs/${run.id}).`,
+        summary: `Demande confiée à Claude sur ${repo.fullName} : la proposition de modification (PR) s'ouvrira à la fin du run (suivi dans Claude › runs/${run.id}).`,
       };
     },
   };

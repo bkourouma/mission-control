@@ -134,6 +134,7 @@ function makeWorld() {
     headRef: "claude/seo-test",
     headRepoFullName: "acme/exemple",
     files: [...pr.files],
+    specialFiles: [],
   });
 
   const doMerge = (pr: FakePr) => {

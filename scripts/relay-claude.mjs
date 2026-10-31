@@ -1073,7 +1073,7 @@ export async function processReviewRun(run, cfg, call, log = console.log) {
     say(`Dossier de vérification prêt : pull request n°${prNumber} au commit ${run.headSha.slice(0, 12)}, comparée à ${base}${removed ? ` (${removed} lien(s), fichier(s) de configuration ou de consignes retirés)` : ""}`);
     await reporter.flush();
 
-    const outcome = await runClaude({ cfg, cwd: dir, args: claudeArgsFor("PR_REVIEW", { model: cfg.model, budget: limits.budget, workRoot: cfg.workRoot, stateDir: cfg.stateDir }), prompt: run.prompt, reporter, say, maxMs: limits.maxMs, extraEnv: authEnv(run) });
+    const outcome = await runClaude({ cfg, cwd: dir, args: claudeArgsFor("PR_REVIEW", { model: cfg.model, budget: limits.budget, workRoot: cfg.workRoot, stateDir: cfg.stateDir, reviewDir: dirName }), prompt: run.prompt, reporter, say, maxMs: limits.maxMs, extraEnv: authEnv(run) });
     if (outcome.stopped) {
       say("Vérification arrêtée.");
       await reporter.drain("STOPPED");

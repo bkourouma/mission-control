@@ -58,11 +58,11 @@ const EFFORT_RANK = { small: 0, medium: 1, large: 2 } as const;
 /** Consignes ajoutées à toute issue confiée sans relecture préalable du texte. */
 export const AUTOPILOT_GUARDRAILS = [
   "Garde-fous (issue confiée automatiquement) :",
-  "- Ne modifie ni prix, tarifs, coordonnées, mentions légales, conditions ni pages juridiques.",
-  "- Ne touche jamais aux fichiers protégés : pages légales, prix et paiement, formulaires, routes serveur, base de données, secrets, configuration de déploiement, dépendances, règles éditoriales et leurs sources. Une PR qui en modifie un reste en attente d'une validation humaine.",
-  "- N'invente aucun fait : n'affirme que ce qui figure dans les sources du site (fonctions, prix, chiffres, clients, témoignages, adresse, diplômes, résultats). Si une information manque, n'écris pas de supposition : indique-la dans la description de la PR sous un titre « À confirmer ».",
-  "- Reste dans le périmètre de la recommandation, sans refonte ni changement de dépendances.",
-  "- La PR sera examinée par un agent vérificateur indépendant, puis fusionnée et mise en ligne automatiquement si elle est validée : décris clairement ce qui change et pourquoi.",
+  "- Ne modifiez ni prix, tarifs, coordonnées, mentions légales, conditions ni pages juridiques.",
+  "- Ne touchez jamais aux fichiers protégés : pages légales, prix et paiement, formulaires, routes serveur, base de données, secrets, configuration de déploiement, dépendances, règles éditoriales et leurs sources. Une proposition de modification (PR) qui en modifie un reste en attente d'une validation humaine.",
+  "- N'inventez aucun fait : n'affirmez que ce qui figure dans les sources du site (fonctions, prix, chiffres, clients, témoignages, adresse, diplômes, résultats). Si une information manque, n'écrivez pas de supposition : indiquez-la dans la description de la PR sous un titre « À confirmer ».",
+  "- Restez dans le périmètre de la recommandation, sans refonte ni changement de dépendances.",
+  "- La PR sera examinée par un agent vérificateur indépendant, puis fusionnée et mise en ligne automatiquement si elle est validée : décrivez clairement ce qui change et pourquoi.",
 ].join("\n");
 
 /** L'issue qui sera ouverte pour une recommandation (texte de « Confier à Claude » + garde-fous). */
@@ -132,7 +132,7 @@ export async function saveAutopilot(site: Pick<SiteInfo, "id" | "domain">, input
   const existing = await prisma.seoAutopilot.findUnique({ where: { siteId: site.id } });
   if (input.enabled && !existing?.enabled) {
     const repo = await prisma.projectRepo.findFirst({ where: { siteId: site.id }, select: { id: true } });
-    if (!repo) throw new HttpError(400, "Relie d'abord ce site au dépôt qui contient son code : sans lui, Claude n'aurait aucune pull request à ouvrir.");
+    if (!repo) throw new HttpError(400, "Relie d'abord ce site au dépôt qui contient son code : sans lui, Claude n'aurait aucune proposition de modification (PR) à ouvrir.");
   }
   const data = { ...input, siteDomain: site.domain };
   await prisma.seoAutopilot.upsert({
@@ -266,7 +266,7 @@ async function delegateFinished(deps: TickDeps, now: number, result: TickResult,
     const open = await openPrCount(repo, now);
     const slots = Math.min(cfg.maxPerAnalysis, cfg.maxOpenPrs - open);
     if (slots <= 0) {
-      await done(`${open} pull request(s) déjà ouverte(s) sur ${repo.fullName} (plafond ${cfg.maxOpenPrs}) : fusionne ou ferme-en pour que Claude en ouvre de nouvelles.`);
+      await done(`${open} proposition(s) de modification (PR) déjà ouverte(s) sur ${repo.fullName} (plafond ${cfg.maxOpenPrs}) : fusionne ou ferme-en pour que Claude en ouvre de nouvelles.`);
       continue;
     }
     const day = (audit.finishedAt ?? audit.createdAt).toISOString().slice(0, 10);
@@ -283,7 +283,7 @@ async function delegateFinished(deps: TickDeps, now: number, result: TickResult,
       }
     }
     result.delegated += created;
-    await done(created ? `${created} recommandation(s) confiée(s) à Claude (pull requests à relire sur ${repo.fullName}).` : "aucune nouvelle recommandation à confier (déjà confiées, priorité basse ou gros chantiers).");
+    await done(created ? `${created} recommandation(s) confiée(s) à Claude (propositions de modification (PR) ouvertes sur ${repo.fullName}).` : "aucune nouvelle recommandation à confier (déjà confiées, priorité basse ou gros chantiers).");
   }
 }
 

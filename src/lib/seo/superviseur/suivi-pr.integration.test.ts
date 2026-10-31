@@ -96,4 +96,38 @@ describe("followPullRequests", () => {
     expect(res).toMatchObject({ updated: 0, errors: [] });
     expect((await row(id)).prNumber).toBeNull();
   });
+
+  describe("(3) fusion faite à la main", () => {
+    it("une recommandation restée MERGED sans intention de l'autopilote passe à DONE ; rejouer ne change rien", async () => {
+      const id = await mkRec("MERGED", null, { prUrl: "https://github.com/bkourouma/abracodabra/pull/9", prNumber: 9 });
+      const first = await suivi.followPullRequests();
+      expect(first).toMatchObject({ updated: 1, errors: [] });
+      expect((await row(id)).status).toBe("DONE");
+      expect((await suivi.followPullRequests()).updated).toBe(0);
+    });
+
+    it("fusion manuelle enregistrée (mergedBy USER) ou état sans fusion : DONE aussi", async () => {
+      const a = await mkRec("MERGED", null);
+      await db.prisma.autopilotRecState.create({ data: { recommendationId: a, mergedBy: "USER", mergedAt: NOW } });
+      const b = await mkRec("MERGED", null);
+      await db.prisma.autopilotRecState.create({ data: { recommendationId: b, approvedBy: "AUTOPILOT" } });
+      expect((await suivi.followPullRequests()).updated).toBe(2);
+      expect((await row(a)).status).toBe("DONE");
+      expect((await row(b)).status).toBe("DONE");
+    });
+
+    it("une fusion de l'autopilote (intention posée) n'est jamais terminée ici : elle suit le déploiement", async () => {
+      const id = await mkRec("MERGED", null);
+      await db.prisma.autopilotRecState.create({ data: { recommendationId: id, mergedBy: "AUTOPILOT", mergedAt: NOW } });
+      expect((await suivi.followPullRequests()).updated).toBe(0);
+      expect((await row(id)).status).toBe("MERGED");
+    });
+
+    it("recommandation déjà en déploiement : inchangée", async () => {
+      const manual = await mkRec("DEPLOYING", null);
+      expect((await suivi.followPullRequests()).updated).toBe(0);
+      expect((await row(manual)).status).toBe("DEPLOYING");
+      expect(await suivi.settleManualMerge(manual)).toBe(false);
+    });
+  });
 });

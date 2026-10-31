@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { globalPolicyPatchSchema, normalizeVerifierReport, sitePolicyPatchSchema, verifierReportSchema } from "./schemas";
+import { globalPolicyPatchSchema, keyPagesForeignHostError, normalizeVerifierReport, sitePolicyPatchSchema, verifierReportSchema } from "./schemas";
 
 const premierMessage = (r: { success: boolean; error?: { issues: { message: string }[] } }) => r.error?.issues[0]?.message ?? "";
 
@@ -65,6 +65,21 @@ describe("globalPolicyPatchSchema", () => {
   });
 });
 
+describe("keyPagesForeignHostError", () => {
+  it("refuse une adresse d'un autre hôte avec un message français", () => {
+    const msg = keyPagesForeignHostError("exemple.com", ["/", "https://autre.com/page"]);
+    expect(msg).toContain("n'appartient pas au site (exemple.com)");
+    expect(msg).toContain("Indiquez un chemin du site");
+    expect(keyPagesForeignHostError("exemple.com", ["https://exemple.com.pirate.net/"])).not.toBeNull();
+  });
+
+  it("accepte chemins, même hôte avec ou sans www, casse et port implicite", () => {
+    expect(keyPagesForeignHostError("Exemple.com", ["/", "/tarifs", "https://WWW.exemple.com/a", "http://exemple.com:80/b"])).toBeNull();
+    expect(keyPagesForeignHostError("www.exemple.com", ["https://exemple.com/a"])).toBeNull();
+    expect(keyPagesForeignHostError("exemple.com", null)).toBeNull();
+  });
+});
+
 describe("sitePolicyPatchSchema", () => {
   it("accepte null (hérite) sur chaque champ", () => {
     const tout = {
@@ -85,6 +100,9 @@ describe("sitePolicyPatchSchema", () => {
   it("pages clés : chemin du site ou adresse http(s) seulement", () => {
     expect(sitePolicyPatchSchema.safeParse({ keyPages: ["/", "/tarifs", "https://exemple.com/a"] }).success).toBe(true);
     expect(sitePolicyPatchSchema.safeParse({ keyPages: ["tarifs"] }).success).toBe(false);
+    for (const bad of ["ftp://exemple.com/a", "javascript:alert(1)", "file:///etc/passwd", "//autre.com/x"]) {
+      expect(sitePolicyPatchSchema.safeParse({ keyPages: [bad] }).success, bad).toBe(false);
+    }
     expect(sitePolicyPatchSchema.safeParse({ keyPages: Array.from({ length: 21 }, (_, i) => `/p${i}`) }).success).toBe(false);
   });
 

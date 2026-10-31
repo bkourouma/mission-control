@@ -50,7 +50,7 @@ describe("parseReportData", () => {
     expect(r.positions?.top10).toBe(8);
     expect(r.moves?.gains[0]).toEqual({ query: "<b>avocat</b>", from: 12, to: 6, delta: 6 });
     expect(r.recommendations.map((x) => [x.status, x.count, x.manualCount])).toEqual([["PROPOSED", 4, 2], ["APPROVED", 1, 0]]);
-    expect(r.actions[0]).toMatchObject({ typeLabel: "Pull request fusionnée", prUrl: "https://github.com/o/r/pull/3" });
+    expect(r.actions[0]).toMatchObject({ typeLabel: "Proposition de modification (PR) fusionnée", prUrl: "https://github.com/o/r/pull/3" });
     expect(r.actions[1]).toMatchObject({ typeLabel: "Action de l'autopilote", prUrl: null });
     expect(r.waiting[0]).toMatchObject({ title: "Titre", reasonLabel: expect.stringContaining("contrôles automatiques") });
     expect(r.manual).toEqual([{ title: "Créer un compte" }]);
@@ -111,7 +111,7 @@ describe("libellés de versement", () => {
   it("5 états en français", () => {
     expect(PUBLISH_STATE_LABELS).toEqual({
       NONE: "Pas encore versé",
-      PR_OPEN: "Pull request ouverte",
+      PR_OPEN: "Proposition de modification (PR) ouverte",
       MERGED: "Versé dans le dépôt",
       FAILED: "Échec du versement",
       SKIPPED: "Pas de dépôt relié",

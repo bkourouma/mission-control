@@ -62,7 +62,7 @@ describe("PublishStatus", () => {
   it("libellés français et état exposé", () => {
     const labels: Record<PublishDto["state"], string> = {
       NONE: "Pas encore versé",
-      PR_OPEN: "Pull request ouverte",
+      PR_OPEN: "Proposition de modification (PR) ouverte",
       MERGED: "Versé dans le dépôt",
       FAILED: "Échec du versement",
       SKIPPED: "Pas de dépôt relié",
@@ -91,7 +91,7 @@ describe("EtatDesLieuxView", () => {
     expect(h).toContain('href="/seo/superviseur?site=s1&amp;etape=tout"');
     expect(h).toContain("Semaine 2026-W44");
     expect(h).toContain("26 oct. 2026 à 06:00 UTC");
-    expect(h).toContain("Pull request ouverte");
+    expect(h).toContain("Proposition de modification (PR) ouverte");
     expect(h).toContain("Fichier versé au dépôt");
   });
 

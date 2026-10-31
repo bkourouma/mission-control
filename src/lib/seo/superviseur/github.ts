@@ -255,6 +255,37 @@ async function readChangesRequested(repo: string, number: number, deps: GithubDe
   return [...latest.values()].some((state) => state === "CHANGES_REQUESTED");
 }
 
+/** Modes git d'un lien symbolique et d'un sous-module. */
+const SPECIAL_MODES = new Set(["120000", "160000"]);
+
+/**
+ * Chemins de la PR (nouveaux chemins ET anciens chemins des renommages) qui sont, dans l'arbre git du commit de tête, un lien symbolique
+ * (120000) ou un sous-module (160000). `unreadable` vaut vrai si l'arbre est tronqué, illisible ou sa lecture refusée : l'appelant traite
+ * alors la liste comme incomplète (refus), jamais comme saine.
+ */
+async function readSpecialFiles(repo: string, sha: string, files: PullRequestLive["files"], deps: GithubDeps): Promise<{ paths: string[]; unreadable: boolean }> {
+  const wanted = new Set<string>();
+  for (const f of files) {
+    if (typeof f === "string") wanted.add(f);
+    else {
+      wanted.add(f.path);
+      if (f.previousPath) wanted.add(f.previousPath);
+    }
+  }
+  if (wanted.size === 0) return { paths: [], unreadable: false };
+  const { status, json } = await call(`/repos/${repo}/git/trees/${sha}?recursive=1`, { method: "GET" }, deps);
+  const tree = obj(json);
+  if (status !== 200 || !tree || !Array.isArray(tree.tree) || tree.truncated === true) return { paths: [], unreadable: true };
+  const paths: string[] = [];
+  for (const raw of tree.tree) {
+    const entry = obj(raw);
+    const path = str(entry?.path);
+    const mode = str(entry?.mode);
+    if (path && mode && wanted.has(path) && SPECIAL_MODES.has(mode)) paths.push(path);
+  }
+  return { paths, unreadable: false };
+}
+
 /**
  * Lit l'état d'une pull request tel que GitHub le donne maintenant (jamais déduit de la base) : statut, brouillon, commit de tête, branche cible,
  * absence de conflit, synthèse des contrôles du commit de tête, modifications demandées, fichiers touchés. `null` si elle n'existe pas (404).
@@ -273,17 +304,23 @@ export async function getPullRequestLive(repo: string, number: number, deps: Git
   const changesRequested = await readChangesRequested(repo, number, deps);
   const { items: fileItems, fullLastPage } = await paginateWithInfo(`/repos/${repo}/pulls/${number}/files`, (j) => arr(j), deps);
   const files: PullRequestLive["files"] = [];
+  const removedFiles: string[] = [];
   for (const raw of fileItems) {
     const f = obj(raw);
     const path = str(f?.filename);
     if (!path) continue;
     const previousPath = str(f?.previous_filename);
+    if (str(f?.status) === "removed") removedFiles.push(path);
     files.push(previousPath && previousPath !== path ? { path, previousPath } : path);
   }
   const changedFiles = typeof pr.changed_files === "number" ? pr.changed_files : null;
   // Liste incomplète : moins de fichiers lus que la PR n'en annonce, ou plafond de pages atteint sur une page pleine.
-  const filesTruncated = fullLastPage || (changedFiles !== null && files.length < changedFiles);
+  const filesListTruncated = fullLastPage || (changedFiles !== null && files.length < changedFiles);
   const headRepo = str(obj(obj(pr.head)?.repo)?.full_name);
+  // Modes des fichiers de la PR dans l'arbre du commit de tête : lien symbolique ou sous-module = contrôle humain. Un arbre illisible ou
+  // tronqué rend la liste inexploitable : on la déclare tronquée plutôt que de laisser passer un lien que l'on n'a pas pu voir.
+  const special = await readSpecialFiles(headRepo ?? repo, headSha, files, deps);
+  const filesTruncated = filesListTruncated || special.unreadable;
   return {
     number,
     state: merged ? "MERGED" : pr.state === "open" ? "OPEN" : "CLOSED",
@@ -297,6 +334,8 @@ export async function getPullRequestLive(repo: string, number: number, deps: Git
     // Dépôt de tête inconnu (fork supprimé) : chaîne vide, jamais égale au dépôt de base.
     headRepoFullName: headRepo ?? "",
     files,
+    specialFiles: special.paths,
+    ...(removedFiles.length > 0 ? { removedFiles } : {}),
     ...(filesTruncated ? { filesTruncated: true } : {}),
     ...(changedFiles !== null ? { changedFiles } : {}),
   };

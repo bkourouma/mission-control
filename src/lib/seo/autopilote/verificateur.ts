@@ -44,6 +44,10 @@ export const VERIFIER_ORPHAN_MINUTES = 10;
 const MINUTE_MS = 60_000;
 /** GitHub plafonne la liste des fichiers d'une PR à 3 000 : à ce nombre, la liste est présumée tronquée. */
 const GITHUB_FILES_CAP = 3_000;
+/** Plafond de vérifications lancées par recommandation et par jour UTC (comptées dans le journal : événements VERIFY_STARTED). */
+export const VERIFIER_MAX_RUNS_PER_DAY = 5;
+/** Repère placé dans le détail de l'événement « plafond atteint », pour ne le journaliser qu'une fois par jour. */
+const VERIFIER_CAP_MARKER = "VERIFIER_DAILY_CAP";
 
 // ── Prompt ───────────────────────────────────────────────────
 
@@ -289,6 +293,10 @@ export interface VerifierDeps {
   failQueuedRun(id: string, error: string): Promise<boolean>;
   /** Passe le run de RUNNING à FAILED (conditionnel) et demande l'arrêt de Claude au relais ; vrai si cette écriture l'a fait. */
   failRunningRun(id: string, error: string): Promise<boolean>;
+  /** Journal depuis `since` (minuit UTC) : vérifications lancées pour la recommandation, et si l'événement « plafond atteint » a déjà été écrit. */
+  verificationActivitySince(recommendationId: string, since: Date): Promise<{ started: number; capNotified: boolean }>;
+  /** Date du dernier événement « plafond de relances atteint » de la recommandation, ou null. */
+  lastCapEventAt(recommendationId: string): Promise<Date | null>;
 }
 
 function headShaOfBody(body: string | null): string | null {
@@ -377,6 +385,22 @@ function defaultDeps(): VerifierDeps {
       const res = await (await db()).claudeRun.updateMany({ where: { id, status: "QUEUED" }, data: { status: "FAILED", error, finishedAt: new Date() } });
       return res.count > 0;
     },
+    async verificationActivitySince(recommendationId, since) {
+      const client = await db();
+      const started = await client.autopilotEvent.count({ where: { recommendationId, type: "VERIFY_STARTED", createdAt: { gte: since } } });
+      const capped = await client.autopilotEvent.count({
+        where: { recommendationId, type: "ATTENTION_RAISED", createdAt: { gte: since }, detail: { contains: VERIFIER_CAP_MARKER } },
+      });
+      return { started, capNotified: capped > 0 };
+    },
+    async lastCapEventAt(recommendationId) {
+      const row = await (await db()).autopilotEvent.findFirst({
+        where: { recommendationId, type: "ATTENTION_RAISED", detail: { contains: VERIFIER_CAP_MARKER } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { createdAt: true },
+      });
+      return row?.createdAt ?? null;
+    },
     async failRunningRun(id, error) {
       const res = await (await db()).claudeRun.updateMany({ where: { id, status: "RUNNING" }, data: { status: "FAILED", error, stopRequested: true, finishedAt: new Date() } });
       return res.count > 0;
@@ -429,7 +453,7 @@ export async function startVerifications(ctx: StepContext, deps?: Partial<Verifi
     d = mergeDeps(deps);
     recs = await d.listRecommendations("READY_TO_MERGE");
   } catch (e) {
-    out.errors.push(`Lecture des pull requests prêtes impossible : ${errText(e)}`);
+    out.errors.push(`Lecture des propositions de modification (PR) prêtes impossible : ${errText(e)}`);
     return out;
   }
 
@@ -448,7 +472,7 @@ async function startOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation, 
   if (rec.kind !== "CODE" || rec.status !== "READY_TO_MERGE") return false;
   const pr = locatePr(rec);
   if (!pr) {
-    out.notes.push(`« ${clip(rec.title, 80)} » : adresse de la pull request illisible, vérification ignorée.`);
+    out.notes.push(`« ${clip(rec.title, 80)} » : adresse de la proposition de modification (PR) illisible, vérification ignorée.`);
     return false;
   }
 
@@ -457,7 +481,27 @@ async function startOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation, 
   if (!policy.active || !policy.mergeActive) return false;
   const state = await d.getRecState(rec.id);
   // Une attention ne bloque pas toujours : un refus, une erreur du vérificateur ou un chemin protégé peuvent devenir sans objet si le commit change.
-  const attention = state?.attentionReason ?? null;
+  let attention = state?.attentionReason ?? null;
+  const dayStart = new Date(Date.UTC(ctx.now.getUTCFullYear(), ctx.now.getUTCMonth(), ctx.now.getUTCDate()));
+  // Attention due au plafond de relances d'un jour UTC passé : elle se lève d'elle-même au jour suivant, la vérification repart.
+  if (attention === "VERIFIER_ERROR" && state?.attentionAt && state.attentionAt < dayStart) {
+    const capAt = await d.lastCapEventAt(rec.id);
+    if (capAt && capAt >= state.attentionAt) {
+      await d.clearAttention(rec.id);
+      await d.recordEvent(
+        {
+          type: "ATTENTION_CLEARED",
+          severity: "INFO",
+          siteId: rec.siteId,
+          recommendationId: rec.id,
+          prUrl: rec.prUrl,
+          message: `Nouveau jour : le plafond de vérifications de la PR n°${pr.number} est remis à zéro, la vérification reprend.`,
+        },
+        ctx.now,
+      );
+      attention = null;
+    }
+  }
   const reevaluable = attention === "VERIFIER_REFUSED" || attention === "VERIFIER_ERROR" || attention === "PROTECTED_PATH";
   if (attention && !reevaluable) return false;
 
@@ -505,16 +549,21 @@ async function startOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation, 
     return false;
   }
   const violations = incomplete ? [] : d.findProtectedPathViolations(live.files, policy.protectedPaths);
-  if (incomplete || violations.length > 0) {
+  const specials = incomplete ? [] : live.specialFiles;
+  if (incomplete || violations.length > 0 || specials.length > 0) {
     const isNew = await d.setAttention(rec.id, "PROTECTED_PATH", ctx.now);
     if (isNew) {
       let message: string;
-      if (incomplete) {
-        message = `La liste des fichiers de la pull request n°${pr.number} est incomplète (GitHub en annonce ${live.changedFiles ?? "plus"}, ${live.files.length} reçus) : impossible de contrôler les chemins protégés, une personne doit la valider, aucune vérification n'est lancée.`;
+      if (violations.length === 0 && specials.length > 0) {
+        const shown = specials.slice(0, 5).join(", ");
+        const more = specials.length > 5 ? ` et ${specials.length - 5} autre${specials.length > 6 ? "s" : ""}` : "";
+        message = `La PR n°${pr.number} ajoute ou modifie un lien symbolique ou un sous-module (${shown}${more}) : une personne doit la valider, aucune vérification n'est lancée.`;
+      } else if (incomplete) {
+        message = `La liste des fichiers de la PR n°${pr.number} est incomplète (GitHub en annonce ${live.changedFiles ?? "plus"}, ${live.files.length} reçus) : impossible de contrôler les chemins protégés, une personne doit la valider, aucune vérification n'est lancée.`;
       } else {
         const shown = violations.slice(0, 5).join(", ");
         const more = violations.length > 5 ? ` et ${violations.length - 5} autre${violations.length > 6 ? "s" : ""}` : "";
-        message = `La pull request n°${pr.number} touche des fichiers protégés (${shown}${more}) : une personne doit la valider, aucune vérification n'est lancée.`;
+        message = `La PR n°${pr.number} touche des fichiers protégés (${shown}${more}) : une personne doit la valider, aucune vérification n'est lancée.`;
       }
       await d.recordEvent(
         { type: "ATTENTION_RAISED", rule: "PROTECTED_PATH", severity: "WARNING", siteId: rec.siteId, recommendationId: rec.id, prUrl: rec.prUrl, message },
@@ -522,6 +571,31 @@ async function startOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation, 
       );
       out.notes.push(incomplete ? `PR n°${pr.number} : liste de fichiers incomplète, validation humaine demandée.` : `PR n°${pr.number} : chemin protégé touché, validation humaine demandée.`);
     }
+    return false;
+  }
+
+  // 5 bis. Plafond de relances : chaque nouveau commit relance une vérification (donc de l'IA), mais pas plus de VERIFIER_MAX_RUNS_PER_DAY par jour UTC.
+  const activity = await d.verificationActivitySince(rec.id, dayStart);
+  if (activity.started >= VERIFIER_MAX_RUNS_PER_DAY) {
+    const message = `Le vérificateur a déjà été relancé ${VERIFIER_MAX_RUNS_PER_DAY} fois aujourd'hui sur cette proposition de modification (PR n°${pr.number}) ; une personne doit la reprendre ou attendre demain.`;
+    // L'attention existante (refus, erreur) reste posée ; sans attention, on en pose une pour que la personne soit prévenue.
+    if (!attention) await d.setAttention(rec.id, "VERIFIER_ERROR", ctx.now);
+    if (!activity.capNotified) {
+      await d.recordEvent(
+        {
+          type: "ATTENTION_RAISED",
+          rule: "VERIFIER_REFUSED",
+          severity: "WARNING",
+          siteId: rec.siteId,
+          recommendationId: rec.id,
+          prUrl: rec.prUrl,
+          message,
+          detail: { kind: VERIFIER_CAP_MARKER, headSha: live.headSha, runsToday: activity.started },
+        },
+        ctx.now,
+      );
+    }
+    out.notes.push(`PR n°${pr.number} : plafond de ${VERIFIER_MAX_RUNS_PER_DAY} vérifications par jour atteint, aucune relance.`);
     return false;
   }
 
@@ -550,7 +624,7 @@ async function startOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation, 
         siteId: rec.siteId,
         recommendationId: rec.id,
         prUrl: rec.prUrl,
-        message: `Nouveau commit sur la pull request n°${pr.number} : le contrôle des chemins protégés est passé, l'ancienne alerte (« ${ATTENTION_REASON_LABELS[attention]} ») n'a plus d'objet et la vérification est relancée.`,
+        message: `Nouveau commit sur la PR n°${pr.number} : le contrôle des chemins protégés est passé, l'ancienne alerte (« ${ATTENTION_REASON_LABELS[attention]} ») n'a plus d'objet et la vérification est relancée.`,
       },
       ctx.now,
     );
@@ -591,7 +665,7 @@ async function startOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation, 
       siteId: rec.siteId,
       recommendationId: rec.id,
       prUrl: rec.prUrl,
-      message: `Vérification lancée pour la pull request n°${pr.number} (essai ${attempts}/${VERIFIER_MAX_ATTEMPTS}).`,
+      message: `Vérification lancée pour la PR n°${pr.number} (essai ${attempts}/${VERIFIER_MAX_ATTEMPTS}).`,
       detail: { runId: run.id, headSha: live.headSha, attempts },
     },
     ctx.now,
@@ -652,7 +726,7 @@ async function collectOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation
           siteId: rec.siteId,
           recommendationId: rec.id,
           prUrl: rec.prUrl,
-          message: `Le vérificateur a refusé la pull request : ${state.verifyReasons?.[0]?.message ?? "voir les motifs"}`,
+          message: `Le vérificateur a refusé la proposition de modification (PR) : ${state.verifyReasons?.[0]?.message ?? "voir les motifs"}`,
         },
         ctx.now,
       );
@@ -718,7 +792,7 @@ async function collectOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation
         recommendationId: rec.id,
         prUrl: rec.prUrl,
         costUsd: run.costUsd ?? null,
-        message: `Le vérificateur a validé la pull request${report.summary ? ` : ${clip(report.summary, 300)}` : "."}`,
+        message: `Le vérificateur a validé la proposition de modification (PR)${report.summary ? ` : ${clip(report.summary, 300)}` : "."}`,
       },
       ctx.now,
     );
@@ -734,7 +808,7 @@ async function collectOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation
         recommendationId: rec.id,
         prUrl: rec.prUrl,
         costUsd: run.costUsd ?? null,
-        message: `Le vérificateur a refusé la pull request : ${clip(main, 300)}`,
+        message: `Le vérificateur a refusé la proposition de modification (PR) : ${clip(main, 300)}`,
         detail: { reasons: report.reasons },
       },
       ctx.now,
@@ -805,7 +879,7 @@ async function exhaustAttempts(
       recommendationId: rec.id,
       prUrl: rec.prUrl,
       costUsd: runCost,
-      message: `Le vérificateur n'a pas pu se prononcer après ${VERIFIER_MAX_ATTEMPTS} essais (${why}) : une personne doit valider la pull request.`,
+      message: `Le vérificateur n'a pas pu se prononcer après ${VERIFIER_MAX_ATTEMPTS} essais (${why}) : une personne doit valider la proposition de modification (PR).`,
     },
     ctx.now,
   );

@@ -136,7 +136,7 @@ describe("actions par ligne", () => {
   });
   it("avertissement de rejet pour une exécution ou une pull request déjà lancée", () => {
     for (const status of ["IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE"] as const) {
-      expect(dismissWarning({ status })).toBe("L'exécution ou la pull request déjà lancée n'est pas annulée automatiquement : fermez-la sur GitHub si besoin.");
+      expect(dismissWarning({ status })).toBe("L'exécution ou la proposition de modification (PR) déjà lancée n'est pas annulée automatiquement : fermez-la sur GitHub si besoin.");
     }
     for (const status of ["PROPOSED", "APPROVED", "FAILED", "DONE", "MERGED"] as const) expect(dismissWarning({ status })).toBeNull();
   });
@@ -154,7 +154,7 @@ describe("confirmation d'application", () => {
       expect(c.confirmLabel.length).toBeGreaterThan(0);
       return [c.title, c.intro, ...c.steps].join(" ");
     });
-    expect(texts[RECOMMENDATION_KINDS.indexOf("CODE")]).toMatch(/pull request/);
+    expect(texts[RECOMMENDATION_KINDS.indexOf("CODE")]).toMatch(/proposition de modification/);
     expect(texts[RECOMMENDATION_KINDS.indexOf("WORDPRESS_DRAFT")]).toMatch(/brouillon/);
     expect(texts[RECOMMENDATION_KINDS.indexOf("EXTERNAL_MANUAL")]).toMatch(/vous/);
     expect(texts[RECOMMENDATION_KINDS.indexOf("EXTERNAL_AUTO")]).toMatch(/journal/);
@@ -234,7 +234,7 @@ describe("messages d'erreur", () => {
       [409, "STATUT_REFUSE", "Le statut a changé entre-temps ; la liste est rechargée."],
       [422, "PREREQUIS_MANQUANT", "Une fois le point réglé, relancez l'action."],
       [422, "PLAFOND_ATTEINT", "La recommandation reste « Approuvée » : vous pourrez la relancer plus tard."],
-      [409, "TYPE_REFUSE", "Cette modification suit son propre cycle (pull request, test, fusion par vos soins)."],
+      [409, "TYPE_REFUSE", "Cette modification suit son propre cycle (proposition de modification (PR), test, fusion par vos soins)."],
       [422, "INVALIDE", null],
     ];
     for (const [status, code, hint] of cases) {

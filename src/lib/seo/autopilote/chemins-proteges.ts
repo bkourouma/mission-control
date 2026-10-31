@@ -29,6 +29,9 @@ export const BUILTIN_PROTECTED_PATTERNS: readonly string[] = [
   "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock", "**/bun.lock*", "**/Dockerfile*", "**/docker-compose*",
   "**/.env*", "**/next.config.*", "**/middleware.*", "**/proxy.ts", "**/prisma/**", "**/migrations/**", "**/*.sql", "**/.npmrc",
   "**/vercel.json", "**/netlify.toml",
+  // configuration du serveur, des redirections et des en-têtes, fonctions serveur, scripts et automatisation : du code ou de la configuration, jamais du contenu
+  "**/.htaccess", "**/_redirects", "**/_headers", "**/wrangler.toml", "**/Makefile", "scripts/**", "**/netlify/functions/**", "functions/**",
+  "**/server/middleware/**", "**/.gitattributes",
   // pages légales et données personnelles, puis paiement
   ...[
     "mentions", "legal", "legal-notice", "politique-de-confidentialite", "politique-confidentialite", "confidentialite",

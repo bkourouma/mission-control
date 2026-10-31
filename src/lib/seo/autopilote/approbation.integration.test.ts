@@ -448,7 +448,7 @@ describe("reprise des approbations bloquées par un plafond de l'exécuteur", ()
     const executors = fakeExecutors({
       CODE: {
         check: async () => {
-          if (blocked) throw new exec.PlafondAtteint("Le plafond de pull requests ouvertes est atteint pour ce site.");
+          if (blocked) throw new exec.PlafondAtteint("Le plafond de propositions de modification (PR) ouvertes est atteint pour ce site.");
         },
       },
     });

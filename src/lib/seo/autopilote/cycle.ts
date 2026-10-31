@@ -7,8 +7,8 @@ import { runAutoApproval } from "./approbation";
 import { runPostDeployChecks } from "./controle-en-ligne";
 import { runDeployWatch } from "./deploiement";
 import { runEventTriggers } from "./declencheurs";
-import { runWeeklyStatusReports } from "./etat-des-lieux";
 import { runAutoMerge } from "./fusion";
+import { runStatusReportsStep } from "./fusion-rapport";
 import { loadGlobalPolicy } from "./politique";
 import { runRollbacks } from "./retour-arriere";
 import { CYCLE_STEPS, STEPS_ACTIVE_WHEN_DISABLED, type CycleResult, type CycleStep, type StepContext, type StepOutcome, type StepResult } from "./types";
@@ -25,7 +25,7 @@ export const DEFAULT_STEPS: Record<CycleStep, StepFn> = {
   deploy: runDeployWatch,
   "post-deploy": runPostDeployChecks,
   rollback: runRollbacks,
-  reports: runWeeklyStatusReports,
+  reports: runStatusReportsStep,
 };
 
 const messageOf = (err: unknown): string => maskSecrets(err instanceof Error ? err.message : String(err));

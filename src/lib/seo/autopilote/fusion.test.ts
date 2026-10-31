@@ -58,6 +58,7 @@ const live = (over: Partial<PullRequestLive> = {}): PullRequestLive => ({
   headRef: "claude/seo-7",
   headRepoFullName: "acme/exemple",
   files: ["src/app/page.tsx"],
+  specialFiles: [],
   ...over,
 });
 
@@ -164,6 +165,14 @@ describe("règle 5 : chemins protégés", () => {
     const d = blocked(decide({ protectedViolations: ["prisma/schema.prisma", ".env.production"] }));
     expect(d).toMatchObject({ rule: "PROTECTED_PATH", attention: "PROTECTED_PATH" });
     expect(d.message).toContain("prisma/schema.prisma");
+  });
+
+  it("lien symbolique ou sous-module : PROTECTED_PATH avec attention, chemins cités en français", () => {
+    const d = blocked(decide({ live: live({ specialFiles: ["public/lien", "vendor/mod"] }) }));
+    expect(d).toMatchObject({ rule: "PROTECTED_PATH", attention: "PROTECTED_PATH" });
+    expect(d.message).toContain("lien symbolique");
+    expect(d.message).toContain("public/lien");
+    expect(d.message).toContain("vendor/mod");
   });
 });
 

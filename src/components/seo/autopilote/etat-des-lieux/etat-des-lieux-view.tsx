@@ -27,7 +27,7 @@ export function PublishStatus({ publish }: { publish: PublishDto }) {
       {publish.prUrl && (
         <p className="text-sm">
           <a href={publish.prUrl} target="_blank" rel="noopener noreferrer" className={cn(linkClass, "inline-flex items-center gap-1")}>
-            Ouvrir la pull request
+            Ouvrir la proposition de modification (PR)
             <ExternalLink className="size-3" aria-hidden />
             <span className="sr-only">(nouvel onglet)</span>
           </a>

@@ -173,7 +173,7 @@ export function attentionReasonLabel(reason: unknown): string {
 
 export const PUBLISH_STATE_LABELS: Record<PublishState, string> = {
   NONE: "Pas encore versé",
-  PR_OPEN: "Pull request ouverte",
+  PR_OPEN: "Proposition de modification (PR) ouverte",
   MERGED: "Versé dans le dépôt",
   FAILED: "Échec du versement",
   SKIPPED: "Pas de dépôt relié",

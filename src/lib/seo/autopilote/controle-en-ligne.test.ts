@@ -346,6 +346,21 @@ describe("pathsToCheck", () => {
     ).toEqual(["/", "/ok"]);
   });
 
+  it("même hôte (www, casse, port implicite) ramené au chemin ; autre hôte ou schéma non http(s) ignoré", () => {
+    expect(
+      pathsToCheck("exemple.com", ["https://WWW.Exemple.com/Tarifs", "http://exemple.com:80/contact?a=1", "https://exemple.com:443/faq", "ftp://exemple.com/x", "file:///etc/passwd", "https://exemple.com.pirate.net/p", "https://exemple.org/p"], null),
+    ).toEqual(["/", "/Tarifs", "/contact?a=1", "/faq"]);
+  });
+
+  it("aucune requête sortante vers un autre hôte : seul le domaine du site est interrogé", async () => {
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(html("<title>T</title>"), { status: 200 }));
+    const paths = pathsToCheck("exemple.com", ["https://autre.com/page", "https://www.exemple.com/tarifs"], "https://pirate.net/a");
+    await captureSiteSnapshot("https://exemple.com", paths, { fetch: fetchImpl as unknown as typeof fetch, resolve: async () => ["93.184.216.34"], retryDelayMs: 0 });
+    const urls = fetchImpl.mock.calls.map((c) => String(c[0]));
+    expect(new Set(urls.map((u) => new URL(u).host))).toEqual(new Set(["exemple.com"]));
+    expect(urls).toContain("https://exemple.com/tarifs");
+  });
+
   it("page de la recommandation relative ou égale à une page clé", () => {
     expect(pathsToCheck("exemple.com", ["/a"], "/a")).toEqual(["/", "/a"]);
     expect(pathsToCheck("exemple.com", [], "services/seo")).toEqual(["/", "/services/seo"]);

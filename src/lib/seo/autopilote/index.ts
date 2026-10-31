@@ -3,6 +3,7 @@ export * from "./approbation";
 export * from "./authentification";
 export * from "./chemins-proteges";
 export * from "./config";
+export * from "./consignes";
 export * from "./controle-en-ligne";
 export * from "./cycle";
 export * from "./declencheurs";

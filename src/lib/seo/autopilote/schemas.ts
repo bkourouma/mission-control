@@ -51,13 +51,13 @@ const globList = (label: string, max = 100) =>
     .max(max, `${label} : ${max} motifs au maximum.`)
     .transform((list) => [...new Set(list)]);
 
-/** Page clé : chemin du site (« / », « /tarifs ») ou adresse http(s) complète. */
+/** Page clé : chemin du site (« / », « /tarifs ») ou adresse http(s) complète (son hôte est contrôlé à l'enregistrement : `keyPagesForeignHostError`). */
 const keyPage = z
   .string({ error: "Une page est attendue." })
   .trim()
   .min(1)
   .max(300)
-  .refine((s) => s.startsWith("/") || /^https?:\/\//i.test(s), "Une page clé est un chemin du site (/tarifs) ou une adresse http(s).");
+  .refine((s) => (s.startsWith("/") && !s.startsWith("//")) || /^https?:\/\//i.test(s), "Une page clé est un chemin du site (/tarifs) ou une adresse http(s).");
 
 const isoDay = z
   .string({ error: "Une date est attendue." })
@@ -123,6 +123,27 @@ export const sitePolicyPatchSchema = z
   .partial()
   .strict();
 export type SitePolicyPatch = z.infer<typeof sitePolicyPatchSchema>;
+
+const hostOf = (host: string): string => host.trim().toLowerCase().replace(/^www\./, "");
+
+/**
+ * Le schéma ne connaît pas le domaine du site : ce contrôle complémentaire est appliqué là où le site est connu (enregistrement de la surcharge).
+ * Renvoie un message français si une page clé est une adresse d'un autre hôte que celui du site (« www. » et la casse sont ignorés), sinon null.
+ */
+export function keyPagesForeignHostError(siteDomain: string, keyPages: readonly string[] | null | undefined): string | null {
+  const wanted = hostOf(siteDomain.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/[/?#].*$/, ""));
+  for (const entry of keyPages ?? []) {
+    if (!/^https?:\/\//i.test(entry)) continue;
+    let host: string;
+    try {
+      host = hostOf(new URL(entry).host);
+    } catch {
+      return `Pages clés : « ${entry.slice(0, 40)} » n'est pas une adresse valide.`;
+    }
+    if (host !== wanted) return `Pages clés : « ${entry.slice(0, 40)} » n'appartient pas au site (${wanted}). Indiquez un chemin du site (/tarifs) ou une adresse de ce site.`;
+  }
+  return null;
+}
 
 /** Date de bascule par défaut, rappelée pour les écrans. */
 export const DEFAULT_API_UNTIL_DAY = DEFAULT_API_UNTIL;

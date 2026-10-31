@@ -19,10 +19,10 @@ const INTERVALS = [
 ] as const;
 const PER_ANALYSIS = [
   [0, "aucune (rapport seulement)"],
-  [1, "1 pull request"],
-  [2, "2 pull requests"],
-  [3, "3 pull requests"],
-  [5, "5 pull requests"],
+  [1, "1 proposition de modification (PR)"],
+  [2, "2 propositions de modification (PR)"],
+  [3, "3 propositions de modification (PR)"],
+  [5, "5 propositions de modification (PR)"],
 ] as const;
 const OPEN_PRS = [3, 5, 10, 20] as const;
 const BUDGETS = [5, 10, 15, 30, 60] as const;
@@ -63,13 +63,13 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
             <Rocket className="size-4 text-muted-foreground" aria-hidden /> Activer le pilote automatique
           </Label>
           <p className="text-xs text-muted-foreground">
-            Claude analyse ce site à intervalle régulier, puis ouvre des pull requests pour ses meilleures recommandations. Rien n&apos;est fusionné ni mis en ligne sans ta relecture.
+            Claude analyse ce site à intervalle régulier, puis ouvre des propositions de modification (PR) pour ses meilleures recommandations. Rien n&apos;est fusionné ni mis en ligne sans ta relecture.
           </p>
         </div>
         <Switch id="autopilot-on" size="sm" checked={data.enabled} disabled={saving || blocked} onCheckedChange={(enabled) => void save({ enabled })} />
       </div>
 
-      {blocked && <p className="text-xs text-muted-foreground">Choisis d&apos;abord le dépôt du code de ce site ci-dessus : c&apos;est là que les pull requests seront ouvertes.</p>}
+      {blocked && <p className="text-xs text-muted-foreground">Choisis d&apos;abord le dépôt du code de ce site ci-dessus : c&apos;est là que les propositions de modification (PR) seront ouvertes.</p>}
 
       {data.enabled && (
         <>
@@ -90,10 +90,10 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
                     {label}
                   </option>
                 ))}
-                {!PER_ANALYSIS.some(([n]) => n === data.maxPerAnalysis) && <option value={data.maxPerAnalysis}>{data.maxPerAnalysis} pull requests</option>}
+                {!PER_ANALYSIS.some(([n]) => n === data.maxPerAnalysis) && <option value={data.maxPerAnalysis}>{data.maxPerAnalysis} propositions de modification (PR)</option>}
               </NativeSelect>
             </Field>
-            <Field label="Pull requests ouvertes au maximum">
+            <Field label="Propositions de modification (PR) ouvertes au maximum">
               <NativeSelect id="autopilot-open" value={data.maxOpenPrs} disabled={saving} onChange={(e) => void save({ maxOpenPrs: Number(e.target.value) })}>
                 {withCurrent(OPEN_PRS, data.maxOpenPrs).map((n) => (
                   <option key={n} value={n}>
@@ -113,7 +113,7 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
             </Field>
           </dl>
           <p className="text-xs text-muted-foreground">
-            {data.repo && <>Pull requests sur {data.repo}. </>}
+            {data.repo && <>Propositions de modification (PR) sur {data.repo}. </>}
             Dépensé ce mois : {data.spentThisMonthUsd.toFixed(2)} $ sur {data.monthlyBudgetUsd} $.
             {data.lastRunAt ? ` Dernière analyse ${ago(data.lastRunAt)}.` : ""}
             {data.nextRunAt && !data.due ? ` Prochaine le ${new Date(data.nextRunAt).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}.` : " Prochaine analyse dans les minutes qui viennent."}

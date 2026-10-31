@@ -204,7 +204,9 @@ describe("lecture des statistiques", () => {
     // Horloge fixe : la fausse série d'Umami contient le 1er octobre, qui doit rester dans la fenêtre de 30 jours.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-20T12:00:00Z"));
-    onTestFinished(() => vi.useRealTimers());
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const client = createUmamiClient(config, fakeUmami().impl);
     const d = await siteDetail(client, { id: "b", name: "Beta", domain: "beta.test" }, "30d", Date.now(), "UTC");
     expect(d.pages).toEqual([{ label: "/", value: 6 }, { label: "/pricing", value: 3 }]);

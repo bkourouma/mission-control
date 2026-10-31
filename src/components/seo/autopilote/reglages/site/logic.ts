@@ -452,13 +452,13 @@ export function describeMerging(resp: SitePolicyResponse, timeZone = "UTC"): Mer
   if (effective.mergeActive && mergeState === "ACTIVE") return { merging: true, title: "Fusions automatiques actives", details: [] };
 
   const details: string[] = [];
-  if (mergeState !== "ACTIVE") details.push(`${MERGE_STATE_LABELS[mergeState]}. ${MERGE_STATE_HINTS[mergeState]}`);
+  if (mergeState !== "ACTIVE") details.push(`${MERGE_STATE_LABELS[mergeState].replace(/\.+$/, "")}. ${MERGE_STATE_HINTS[mergeState]}`);
   const reason = effective.mergeInactiveReason;
   if (effective.paused || reason === "SITE_PAUSED") {
     const since = override?.pausedAt ? formatSince(override.pausedAt, timeZone) : "";
     const why = effective.pauseReason ?? override?.pauseReason ?? null;
     details.push(`Suspendues${since ? ` depuis le ${since}` : ""}${why ? ` : ${why}` : ""}.`);
-    details.push("Les propositions, les propositions de modification (PR) et les vérifications continuent ; rien n'est fusionné tant que vous ne reprenez pas.");
+    details.push("Les recommandations, les propositions de modification (PR) et les vérifications continuent ; rien n'est fusionné tant que vous ne reprenez pas.");
   } else if (reason === "MERGE_DISABLED") {
     if (mergeState === "ACTIVE") details.push("Les fusions automatiques sont coupées par vos réglages (pour ce site ou pour tous les sites).");
   } else if (reason) {
@@ -489,7 +489,7 @@ export function suspensionCopy(paused: boolean): SuspensionCopy {
       title: "Suspendre les fusions de ce site ?",
       intro: "Rien ne sera fusionné sur ce site tant que vous ne reprendrez pas les fusions.",
       points: [
-        "Les propositions, les propositions de modification (PR), c'est-à-dire les modifications soumises à relecture avant d'être mises en ligne, et les vérifications continuent.",
+        "Les recommandations, les propositions de modification (PR), c'est-à-dire les modifications soumises à relecture avant d'être mises en ligne, et les vérifications continuent.",
         "Vous gardez la main : vous pouvez toujours fusionner une modification vous-même.",
       ],
       confirmLabel: "Suspendre les fusions",

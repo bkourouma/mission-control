@@ -10,7 +10,6 @@ import type { GeneralState, MergeState } from "./types";
  * est une modification soumise à relecture avant sa mise en ligne.
  */
 
-export const PR_TERM = "proposition de modification (PR)";
 
 export const GENERAL_STATE_TITLES: Record<GeneralState, string> = {
   ACTIVE: "L'autopilote est actif",
@@ -47,7 +46,7 @@ export function generalTechnicalDetail(state: GeneralState): string | null {
 
 export const MERGE_STATE_LABELS: Record<MergeState, string> = {
   ACTIVE: "Fusions automatiques actives",
-  OFF_GENERAL: "Fusions à l'arrêt (autopilote éteint)",
+  OFF_GENERAL: "Fusions à l'arrêt (autopilote coupé ou éteint)",
   OFF_POLICY: "Fusions suspendues par vos réglages",
   OFF_ENV: "Fusions interdites par le serveur",
   NO_TOKEN: "Mises en ligne impossibles : l'autorisation de mise en ligne n'est pas configurée sur le serveur.",
@@ -55,8 +54,8 @@ export const MERGE_STATE_LABELS: Record<MergeState, string> = {
 
 export const MERGE_STATE_HINTS: Record<MergeState, string> = {
   ACTIVE: "Une modification vérifiée, dont les contrôles sont verts, est mise en ligne puis contrôlée en ligne.",
-  OFF_GENERAL: "Tant que l'autopilote est éteint, aucune mise en ligne automatique n'a lieu.",
-  OFF_POLICY: "Les propositions, les propositions de modification (PR) et les vérifications continuent ; rien n'est mis en ligne sans vous.",
+  OFF_GENERAL: "Tant que l'autopilote est coupé ou éteint, aucune mise en ligne automatique n'a lieu.",
+  OFF_POLICY: "Les recommandations, les propositions de modification (PR) et les vérifications continuent ; rien n'est mis en ligne sans vous.",
   OFF_ENV: "Le serveur interdit les mises en ligne automatiques. Cela se règle à l'installation du serveur.",
   NO_TOKEN: "Il faut ajouter cette autorisation à l'installation du serveur ; sans elle, rien n'est mis en ligne seul.",
 };
@@ -69,6 +68,11 @@ export function mergeTechnicalDetail(mergeState: MergeState): string | null {
 }
 
 /** Raison courte de l'arrêt des fusions, pour la liste des sites ; null si les fusions sont actives. */
+/** Raison courte de l'arrêt des fusions quand l'état général n'est pas actif : « coupé » si c'est vous, « éteint » si c'est le serveur. */
+export function generalStopReason(state: GeneralState): string {
+  return state === "OFF_POLICY" ? "autopilote coupé" : "autopilote éteint";
+}
+
 export function mergeStopReason(mergeState: MergeState): string | null {
   switch (mergeState) {
     case "ACTIVE":

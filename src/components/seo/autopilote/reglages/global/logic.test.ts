@@ -213,7 +213,7 @@ describe("mergeControl", () => {
     for (const s of ["OFF_ENV", "NO_TOKEN", "OFF_GENERAL"] as const) {
       const c = mergeControl({ mergeEnabled: true }, s);
       expect(c.action).toBeNull();
-      expect(c.note).not.toBeNull();
+      expect(c.note).toBeNull();
     }
   });
 });
@@ -248,7 +248,8 @@ describe("sites", () => {
   });
   it("autopilote éteint (état général) : fusions à l'arrêt même si le site semble actif", () => {
     const ok = { mergeActive: true, mergeInactiveReason: null, paused: false };
-    for (const s of ["OFF_ENV", "OFF_SUPERVISOR", "OFF_POLICY"] as const) expect(siteMergeLabel(ok, "ACTIVE", s)).toBe("Fusions à l'arrêt : autopilote éteint");
+    for (const s of ["OFF_ENV", "OFF_SUPERVISOR"] as const) expect(siteMergeLabel(ok, "ACTIVE", s)).toBe("Fusions à l'arrêt : autopilote éteint");
+    expect(siteMergeLabel(ok, "ACTIVE", "OFF_POLICY")).toBe("Fusions à l'arrêt : autopilote coupé");
   });
   it("raison de site sans terme technique", () => {
     expect(siteMergeLabel({ mergeActive: false, mergeInactiveReason: "MERGE_TOKEN_MISSING", paused: false }, "ACTIVE")).toBe("Fusions à l'arrêt : autorisation de mise en ligne absente");

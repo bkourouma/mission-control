@@ -57,7 +57,7 @@ describe("différences et journal", () => {
     expect(changeSeverity({ maxOpenPrs: { de: 1, vers: 2 } })).toBe("INFO");
     expect(changeSeverity({ enabled: { de: false, vers: true } })).toBe("INFO");
     expect(changeMessage({ maxOpenPrs: { de: null, vers: 2 } }, "Mon site")).toBe(
-      "Réglages de l'autopilote modifiés par vous pour Mon site : pull requests ouvertes hérité → 2.",
+      "Réglages de l'autopilote modifiés par vous pour Mon site : propositions de modification (PR) ouvertes hérité → 2.",
     );
   });
 });

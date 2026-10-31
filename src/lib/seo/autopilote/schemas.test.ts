@@ -61,7 +61,7 @@ describe("globalPolicyPatchSchema", () => {
   });
 
   it("les messages sont en français", () => {
-    expect(premierMessage(globalPolicyPatchSchema.safeParse({ maxOpenPrs: 99 }))).toBe("Pull requests ouvertes : 30 au maximum.");
+    expect(premierMessage(globalPolicyPatchSchema.safeParse({ maxOpenPrs: 99 }))).toBe("Propositions ouvertes : 30 au maximum.");
   });
 });
 

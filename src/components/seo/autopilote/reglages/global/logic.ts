@@ -13,7 +13,7 @@ import {
   type RecommendationPriority,
   type RecommendationSource,
 } from "@/lib/seo/superviseur/types";
-import { RULE_LABELS, mergeStopReason } from "../labels";
+import { RULE_LABELS, generalStopReason, mergeStopReason } from "../labels";
 import type { GeneralState, GlobalPolicyDto, MergeState, SiteSummaryDto } from "../types";
 
 /** Logique pure de l'écran global des réglages : formulaire <-> politique, différences, validation, libellés. */
@@ -282,7 +282,7 @@ export function confirmationFor(action: ImmediateAction): ConfirmationInfo {
         intro: "Plus aucune modification ne sera mise en ligne sans vous. Une fusion est le moment où une modification vérifiée est ajoutée au site.",
         stops: ["Plus aucune fusion automatique, sur aucun site."],
         continues: [
-          "Les propositions, les propositions de modification (PR) et les vérifications continuent.",
+          "Les recommandations, les propositions de modification (PR) et les vérifications continuent.",
           "Vous pourrez reprendre les fusions à tout moment.",
         ],
         confirmLabel: "Oui, suspendre les fusions",
@@ -336,7 +336,7 @@ export function mergeControl(policy: Pick<GlobalPolicyDto, "mergeEnabled">, merg
     };
   }
   if (mergeState === "ACTIVE") return { action: "suspendMerge", note: null };
-  return { action: null, note: "Rien à régler ici : voir l'explication ci-dessus." };
+  return { action: null, note: null };
 }
 
 // ── Sites ────────────────────────────────────────────────────
@@ -375,7 +375,7 @@ export function siteMergeLabel(
   mergeState: MergeState,
   state: GeneralState = "ACTIVE",
 ): string {
-  if (state !== "ACTIVE") return `Fusions à l'arrêt : ${mergeStopReason("OFF_GENERAL")}`;
+  if (state !== "ACTIVE") return `Fusions à l'arrêt : ${generalStopReason(state)}`;
   const globalReason = mergeStopReason(mergeState);
   if (globalReason) return `Fusions à l'arrêt : ${globalReason}`;
   if (site.mergeActive) return "Fusions actives";

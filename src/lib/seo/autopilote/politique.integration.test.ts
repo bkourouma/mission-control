@@ -81,7 +81,7 @@ describe("politique globale", () => {
 
   it("un patch invalide lève PolitiqueInvalide avec le premier message en français, sans rien écrire", async () => {
     await expect(p.saveGlobalPolicy({ maxOpenPrs: 99 }, "USER")).rejects.toThrow(p.PolitiqueInvalide);
-    await expect(p.saveGlobalPolicy({ maxOpenPrs: 99 }, "USER")).rejects.toThrow("Pull requests ouvertes : 30 au maximum.");
+    await expect(p.saveGlobalPolicy({ maxOpenPrs: 99 }, "USER")).rejects.toThrow("Propositions ouvertes : 30 au maximum.");
     await expect(p.saveGlobalPolicy({ autoApproveKinds: ["EXTERNAL_MANUAL"] }, "USER")).rejects.toThrow(p.PolitiqueInvalide);
     await expect(p.saveGlobalPolicy({ inconnu: 1 } as never, "USER")).rejects.toThrow(p.PolitiqueInvalide);
     expect(await db.prisma.autopilotPolicy.count()).toBe(0);

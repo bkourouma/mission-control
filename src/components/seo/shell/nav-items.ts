@@ -22,8 +22,17 @@ export function navItems(siteId: string | null): NavItem[] {
   const superviseur: NavItem = { id: "superviseur", label: "Superviseur", href: `${SEO_ROOT}/superviseur`, section: "global", disabled: false };
   const projets: NavItem = { id: "projets", label: "Projets", href: SEO_ROOT, section: "global", disabled: false };
   const dossiers: NavItem = { id: "dossiers", label: "Dossiers", href: `${SEO_ROOT}/dossiers`, section: "global", disabled: false };
+  // Journal de l'autopilote : actions automatiques de tous les sites, puis ses réglages (coupe-circuit, plafonds, budget).
+  const autopilote: NavItem = { id: "autopilote", label: "Journal de l'autopilote", href: `${SEO_ROOT}/autopilote`, section: "global", disabled: false };
+  const reglagesAutopilote: NavItem = {
+    id: "autopilote-reglages",
+    label: "Réglages de l'autopilote",
+    href: `${SEO_ROOT}/autopilote/reglages`,
+    section: "global",
+    disabled: false,
+  };
   if (!siteId) {
-    return [superviseur, projets, dossiers, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
+    return [superviseur, projets, dossiers, autopilote, reglagesAutopilote, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
   }
   const base = `${SEO_ROOT}/${encodeURIComponent(siteId)}`;
   const site = (id: string, label: string, suffix: string): NavItem => ({ id, label, href: `${base}${suffix}`, section: "site", disabled: false });
@@ -31,6 +40,8 @@ export function navItems(siteId: string | null): NavItem[] {
     superviseur,
     projets,
     dossiers,
+    autopilote,
+    reglagesAutopilote,
     site("vue-ensemble", "Vue d'ensemble", ""),
     site("search-console", "Search Console", "/search-console"),
     site("trafic", "Trafic organique", "/trafic"),
@@ -46,6 +57,7 @@ export function navItems(siteId: string | null): NavItem[] {
     site("alertes", "Alertes", "/alertes"),
     site("actions", "Actions", "/actions"),
     site("rapports", "Rapports", "/rapports"),
+    site("autopilote-site", "Autopilote", "/autopilote"),
     site("parametres", "Paramètres", "/parametres"),
   ];
 }
@@ -59,16 +71,19 @@ const normalise = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
  * Identifiant de l'entrée active pour un chemin, ou null.
  * - « Projets » et « Nouveau site » : chemin exact ; « Dossiers » : préfixe (« /seo/dossiers » n'active jamais « Projets »).
  * - « Vue d'ensemble » : chemin exact, ou sous-chemin qu'aucune entrée plus précise ne revendique.
- * - Les autres : préfixe (le chemin lui-même ou un sous-chemin).
+ * - Les autres : préfixe (le chemin lui-même ou un sous-chemin) ; si plusieurs conviennent, la plus précise l'emporte
+ *   (« /seo/autopilote/reglages » active « Réglages de l'autopilote », pas « Autopilote »).
  */
 export function activeItemId(items: NavItem[], pathname: string): string | null {
   const path = normalise(pathname);
   const links = items.filter((i): i is NavItem & { href: string } => i.href !== null);
   const overview = links.find((i) => i.id === "vue-ensemble");
+  let best: (NavItem & { href: string }) | null = null;
   for (const item of links) {
     if (item.id === "vue-ensemble" || item.id === "projets") continue;
-    if (path === item.href || path.startsWith(`${item.href}/`)) return item.id;
+    if ((path === item.href || path.startsWith(`${item.href}/`)) && (best === null || item.href.length > best.href.length)) best = item;
   }
+  if (best) return best.id;
   if (overview && (path === overview.href || path.startsWith(`${overview.href}/`))) return overview.id;
   const exact = links.find((i) => normalise(i.href) === path);
   return exact ? exact.id : null;
@@ -78,7 +93,7 @@ export function activeItemId(items: NavItem[], pathname: string): string | null 
 export function switchSitePath(pathname: string, newSiteId: string): string {
   const target = encodeURIComponent(newSiteId);
   const segments = normalise(pathname).split("/"); // ["", "seo", id, ...reste]
-  if (segments[1] === "seo" && segments[2] && segments[2] !== "nouveau" && segments[2] !== "superviseur") {
+  if (segments[1] === "seo" && segments[2] && segments[2] !== "nouveau" && segments[2] !== "superviseur" && segments[2] !== "autopilote") {
     segments[2] = target;
     // Un document de rédaction appartient à un seul site : on retombe sur la liste (sinon page introuvable). Les onglets (fiche, optimisation) sont conservés.
     // Un rapport appartient à un seul site : on retombe sur la liste des rapports.

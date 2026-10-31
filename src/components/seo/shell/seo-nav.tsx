@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Bell, Bot, FileText, FolderKanban, Folders, Gauge, Inbox, LayoutDashboard, LineChart, Link2, ListChecks, PenLine, Plus, ScanSearch, Search, Settings, ShieldCheck, Sparkles, Swords, Tags, TrendingUp,
+  Bell, Bot, FileText, FolderKanban, Folders, Gauge, Inbox, LayoutDashboard, SlidersHorizontal, Workflow, LineChart, Link2, ListChecks, PenLine, Plus, ScanSearch, Search, Settings, ShieldCheck, Sparkles, Swords, Tags, TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -12,6 +12,9 @@ import { cn } from "@/lib/utils";
 
 const ICONS: Record<string, LucideIcon> = {
   superviseur: Inbox,
+  autopilote: Workflow,
+  "autopilote-reglages": SlidersHorizontal,
+  "autopilote-site": Workflow,
   projets: FolderKanban,
   dossiers: Folders,
   nouveau: Plus,

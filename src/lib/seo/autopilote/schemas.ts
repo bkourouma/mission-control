@@ -62,7 +62,11 @@ const keyPage = z
 const isoDay = z
   .string({ error: "Une date est attendue." })
   .regex(/^\d{4}-\d{2}-\d{2}$/, "La date doit avoir la forme AAAA-MM-JJ.")
-  .refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)), "Cette date n'existe pas.");
+  // Aller-retour : « 2026-02-31 » est lu par Date.parse comme un 3 mars ; seule une date réelle revient identique.
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+  }, "Cette date n'existe pas.");
 
 const kindsList = enumList(RECOMMENDATION_KINDS, "Types d'action").refine(
   (list) => !list.some((k) => (NEVER_AUTO_APPROVED_KINDS as readonly string[]).includes(k)),

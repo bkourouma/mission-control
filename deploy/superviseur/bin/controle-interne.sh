@@ -79,16 +79,39 @@ else
   esac
   if login="$(gh api user --jq .login 2>/dev/null)" && [ -n "$login" ]; then
     ok "gh authentifié (compte : $login)"
-    depots="$(gh api --paginate 'user/repos?per_page=100' --jq '.[] | [.full_name, (.permissions.admin // false), (.permissions.push // false), .default_branch] | @tsv' 2>/dev/null || true)"
+    # Un jeton à granularité fine voit aussi tous les dépôts PUBLICS du compte (lecture seule), et l'API renvoie les droits
+    # du COMPTE (admin, push), pas ceux du jeton : seuls les dépôts privés listés sont forcément ceux cochés dans le jeton.
+    depots="$(gh api --paginate 'user/repos?per_page=100' --jq '.[] | [.full_name, (.permissions.admin // false), (.permissions.push // false), .default_branch, .private] | @tsv' 2>/dev/null || true)"
+    fin=false; case "$GH_TOKEN" in github_pat_*) fin=true ;; esac
     if [ -z "$depots" ]; then
       avert "le jeton ne voit aucun dépôt (droits ou sélection de dépôts à revoir)"
     else
       nb="$(printf '%s\n' "$depots" | wc -l | tr -d ' ')"
-      ok "le jeton voit $nb dépôt(s)"
-      [ "$nb" -le 20 ] || avert "$nb dépôts accessibles : limiter le jeton aux seuls dépôts des sites"
-      while IFS=$'\t' read -r nom admin push branche; do
+      ok "le jeton voit $nb dépôt(s) (dépôts publics du compte compris)"
+      if [ -n "${SUP_DEPOTS_SITES:-}" ]; then
+        # Contrôle limité aux dépôts des sites : chacun doit être visible ; un dépôt PRIVÉ visible hors de la liste est en trop.
+        filtre=""
+        for d in $SUP_DEPOTS_SITES; do
+          ligne="$(printf '%s\n' "$depots" | awk -F'\t' -v d="$d" 'tolower($1) == tolower(d)')"
+          if [ -n "$ligne" ]; then filtre="${filtre}${ligne}"$'\n'; else echec "$d : dépôt de site introuvable avec ce jeton (le cocher dans « Only select repositories »)"; fi
+        done
+        liste=" $(printf '%s' "$SUP_DEPOTS_SITES" | tr 'A-Z' 'a-z') "
+        while IFS=$'\t' read -r nom _ _ _ prive; do
+          [ -n "$nom" ] && [ "$prive" = "true" ] || continue
+          case "$liste" in
+            *" $(printf '%s' "$nom" | tr 'A-Z' 'a-z') "*) ;;
+            *) avert "$nom : dépôt privé accessible au jeton mais absent de SUP_DEPOTS_SITES (le décocher du jeton s'il n'est pas un site)" ;;
+          esac
+        done <<< "$depots"
+        depots="$filtre"
+        ok "contrôle limité aux dépôts des sites (SUP_DEPOTS_SITES) : $(printf '%s' "$depots" | grep -c .) dépôt(s)"
+      else
+        [ "$nb" -le 20 ] || avert "$nb dépôts visibles : renseigner SUP_DEPOTS_SITES (dépôts des sites, séparés par des espaces) pour ne contrôler qu'eux"
+      fi
+      [ "$fin" = false ] || ok "jeton à granularité fine : ses droits (Contents et Pull requests seulement) se contrôlent sur GitHub, l'API montre ceux du compte"
+      while IFS=$'\t' read -r nom admin push branche _; do
         [ -n "$nom" ] || continue
-        [ "$admin" != "true" ] || avert "$nom : le jeton a le droit ADMIN (retirer « Administration »)"
+        [ "$fin" = true ] || [ "$admin" != "true" ] || avert "$nom : le jeton a le droit ADMIN (retirer « Administration »)"
         [ "$push" = "true" ] || avert "$nom : le jeton ne peut pas pousser (Contents : Read and write manquant ?)"
         controler_protection "$nom" "$branche"
       done <<< "$depots"

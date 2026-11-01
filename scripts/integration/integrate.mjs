@@ -86,11 +86,12 @@ async function previewSite({ dir, label, opts, timeouts, remaining, pages, port,
   }
 
   checkAbort();
-  log(`[${label}] démarrage sur 127.0.0.1:${port} : ${maskSecrets(det.start)}`);
+  log(`[${label}] démarrage sur ${det.host}:${port} : ${maskSecrets(det.start)}`);
   const server = await startServer(det.start, {
     cwd: dir,
     env,
     port,
+    host: det.host,
     logFile: join(logDir, `${label}-site.log`),
     readyTimeoutMs: clamp(timeouts.startMs),
     logMaxChars: timeouts.logChars,

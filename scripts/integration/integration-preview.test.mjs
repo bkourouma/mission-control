@@ -138,7 +138,9 @@ describe("detectCommands", () => {
     expect(r.kind).toBe("next");
     expect(r.install).toBe("npm ci --no-audit --no-fund");
     expect(r.build).toBe("npm run build");
-    expect(r.start).toBe("npx next start -H 127.0.0.1 -p 4123");
+    // localhost : sur 127.0.0.1, une réécriture du proxy Next (« / » → « /fr ») part en requête externe et boucle en 308.
+    expect(r.start).toBe("npx next start -H localhost -p 4123");
+    expect(r.host).toBe("localhost");
     expect(r.source).toEqual({ install: "detecte", build: "detecte", start: "detecte" });
     expect(r.notes.join(" ")).toContain("Next.js détecté");
   });
@@ -151,12 +153,18 @@ describe("detectCommands", () => {
     expect(r.install).toBe("npm install --no-audit --no-fund");
     expect(r.notes.join(" ")).toContain("port imposé");
   });
+  it("Next.js : une commande de démarrage imposée garde 127.0.0.1", () => {
+    const r = detectCommands({ pkg: next, files: [], overrides: { start: "node server.js -p {port}" }, port: 4124 });
+    expect(r.start).toBe("node server.js -p 4124");
+    expect(r.host).toBe("127.0.0.1");
+  });
   it("Vite et Astro", () => {
     const vite = detectCommands({ pkg: { devDependencies: { vite: "5" }, scripts: { build: "vite build" } }, files: ["pnpm-lock.yaml"], port: 4101 });
     expect(vite.kind).toBe("vite");
     expect(vite.install).toBe("pnpm install --frozen-lockfile");
     expect(vite.build).toBe("pnpm run build");
     expect(vite.start).toBe("npx vite preview --host 127.0.0.1 --port 4101 --strictPort");
+    expect(vite.host).toBe("127.0.0.1");
     const astro = detectCommands({ pkg: { dependencies: { astro: "4" }, scripts: { build: "astro build" } }, files: ["yarn.lock"], port: 4102 });
     expect(astro.kind).toBe("astro");
     expect(astro.install).toBe("yarn install --frozen-lockfile");
@@ -332,6 +340,36 @@ describe("startServer", () => {
       if (!free) await new Promise((r) => setTimeout(r, 100));
     }
     expect(free).toBe(true);
+  }, 20000);
+
+  it("sonde localhost quand l'hôte demandé est localhost (Next.js), 127.0.0.1 pour tout autre hôte", async () => {
+    const script = join(tmp, "serveur-localhost.cjs");
+    writeFileSync(script, `require("http").createServer((q,s)=>{s.end("ok")}).listen(Number(process.env.PORT),"localhost");`);
+    const port = await pickFreePort({ min: 4100, max: 4199 });
+    const s = await startServer(`${NODE} "${script}"`, {
+      cwd: tmp,
+      env: { ...process.env, PORT: String(port) },
+      port,
+      host: "localhost",
+      logFile: join(tmp, "logs", "serveur-localhost.log"),
+      readyTimeoutMs: 8000,
+    });
+    try {
+      expect(s.ok).toBe(true);
+      expect(s.url).toBe(`http://localhost:${port}`);
+      expect(await get(s.url)).toBe(200);
+    } finally {
+      await s.stop();
+    }
+    const autre = await startServer(`${NODE} -e "console.log('rien')"`, {
+      cwd: tmp,
+      env: process.env,
+      port,
+      host: "exemple.com",
+      logFile: join(tmp, "logs", "autre.log"),
+      readyTimeoutMs: 3000,
+    });
+    expect(autre.url).toBe(`http://127.0.0.1:${port}`);
   }, 20000);
 
   it("échoue si le processus sort aussitôt", async () => {

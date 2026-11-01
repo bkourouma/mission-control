@@ -1,7 +1,7 @@
 /**
  * Prévisualisation d'un site dans un worktree isolé : détection des commandes (installation, construction, démarrage),
- * environnement filtré, exécution d'étapes bornées dans le temps, démarrage d'un serveur sur 127.0.0.1 (port d'une plage
- * dédiée) et arrêt propre de l'arbre de processus.
+ * environnement filtré, exécution d'étapes bornées dans le temps, démarrage d'un serveur sur la boucle locale (127.0.0.1, ou
+ * localhost pour Next.js ; port d'une plage dédiée) et arrêt propre de l'arbre de processus.
  *
  * Linux (cible) : les enfants sont lancés `detached` (leur propre groupe), l'arrêt vise le groupe (SIGTERM puis SIGKILL).
  * Windows (poste de dev) : arrêt par `taskkill /PID <pid> /T /F`.
@@ -160,6 +160,8 @@ export function detectCommands({ pkg = null, files = [], staticServerPath, overr
 
   // démarrage
   let start;
+  // Adresse de boucle locale sur laquelle le serveur écoute et où le test de fumée le sonde.
+  let host = "127.0.0.1";
   const startOverride = asOverride(overrides.start);
   if (startOverride) {
     start = startOverride;
@@ -168,10 +170,13 @@ export function detectCommands({ pkg = null, files = [], staticServerPath, overr
       notes.push("La commande de démarrage ne contient pas {port} : le port est transmis via PORT.");
     }
   } else if (kind === "next") {
-    start = "npx next start -H 127.0.0.1 -p {port}";
+    // « localhost » et non 127.0.0.1 : Next.js construit `request.nextUrl` sur « localhost ». Lancé avec -H 127.0.0.1, une
+    // réécriture du proxy (ex. « / » → « /fr ») vise alors un autre hôte, part comme une requête externe et revient en boucle de 308.
+    host = "localhost";
+    start = "npx next start -H localhost -p {port}";
     if (scripts.start && scripts.start.trim() !== "next start") {
       notes.push(
-        "Le script « start » diffère de « next start » : le démarrage est tout de même forcé sur 127.0.0.1 avec le port imposé.",
+        "Le script « start » diffère de « next start » : le démarrage est tout de même forcé sur localhost avec le port imposé.",
       );
     }
   } else if (kind === "vite") {
@@ -192,7 +197,7 @@ export function detectCommands({ pkg = null, files = [], staticServerPath, overr
     if (install) install = install.replaceAll("{port}", p);
     if (build) build = build.replaceAll("{port}", p);
   }
-  return { kind, install, build, start, source, notes };
+  return { kind, install, build, start, host, source, notes };
 }
 
 const ENV_ALLOW = new Set([
@@ -409,13 +414,14 @@ function readTail(file, bytes = LOG_TAIL_BYTES) {
   }
 }
 
-/** Lance le serveur du site et attend qu'il réponde. Sa sortie va dans `logFile`. */
+/** Lance le serveur du site et attend qu'il réponde sur `host` (boucle locale : 127.0.0.1 ou localhost). Sa sortie va dans `logFile`. */
 export async function startServer(
   command,
-  { cwd, env, port, logFile, readyPath = "/", readyTimeoutMs = 60000, logMaxChars = 4000, detach = false, readyGraceMs = 700 } = {},
+  { cwd, env, port, host = "127.0.0.1", logFile, readyPath = "/", readyTimeoutMs = 60000, logMaxChars = 4000, detach = false, readyGraceMs = 700 } = {},
 ) {
   const t0 = Date.now();
-  const url = `http://127.0.0.1:${port}`;
+  // Boucle locale seulement : toute autre valeur revient à 127.0.0.1.
+  const url = `http://${host === "localhost" ? "localhost" : "127.0.0.1"}:${port}`;
   const noop = async () => {};
   const fail = (error, pid = null, stop = noop) => ({
     ok: false,

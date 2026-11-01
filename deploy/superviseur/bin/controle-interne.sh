@@ -108,7 +108,7 @@ else
       else
         [ "$nb" -le 20 ] || avert "$nb dépôts visibles : renseigner SUP_DEPOTS_SITES (dépôts des sites, séparés par des espaces) pour ne contrôler qu'eux"
       fi
-      [ "$fin" = false ] || ok "jeton à granularité fine : ses droits (Contents et Pull requests seulement) se contrôlent sur GitHub, l'API montre ceux du compte"
+      [ "$fin" = false ] || ok "jeton à granularité fine : ses droits (Contents, Issues et Pull requests seulement) se contrôlent sur GitHub, l'API montre ceux du compte"
       while IFS=$'\t' read -r nom admin push branche _; do
         [ -n "$nom" ] || continue
         [ "$fin" = true ] || [ "$admin" != "true" ] || avert "$nom : le jeton a le droit ADMIN (retirer « Administration »)"

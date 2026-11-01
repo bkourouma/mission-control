@@ -42,7 +42,7 @@ else if (a[0] === "api") console.log("bkourouma");
 else { console.error("gh factice : commande inconnue " + a.join(" ")); process.exit(2); }
 `;
 
-// Modes : ok (a-propos.txt), nochange, error, crash, secret (.env en plus), slow, fixfile (fichier au nom unique : plusieurs
+// Modes : ok (a-propos.txt), nochange, lockonly (seul package-lock.json réécrit), error, crash, secret (.env en plus), slow, fixfile (fichier au nom unique : plusieurs
 // tentatives successives modifient vraiment la branche), race (un tiers pousse sur la branche d'origine avant la fin de Claude).
 // Options : --sleep <ms> (pause avant de travailler), --origin <chemin> et --branch <nom> (mode race).
 const FAKE_CLAUDE = String.raw`
@@ -81,8 +81,9 @@ if (mode === "race") {
 }
 emit({ type: "assistant", message: { content: [{ type: "text", text: "Je travaille." }] } });
 const unique = mode === "fixfile" || mode === "race";
-if (mode !== "nochange" && mode !== "error") writeFileSync(unique ? "fix-" + Date.now() + "-" + Math.floor(Math.random() * 1e6) + ".txt" : "a-propos.txt", "À propos\n");
+if (mode !== "nochange" && mode !== "error" && mode !== "lockonly") writeFileSync(unique ? "fix-" + Date.now() + "-" + Math.floor(Math.random() * 1e6) + ".txt" : "a-propos.txt", "À propos\n");
 if (mode === "secret") writeFileSync(".env", "TOKEN=abcdef123456\n");
+if (mode === "lockonly") writeFileSync("package-lock.json", "{}\n");
 if (mode === "error") { emit({ type: "result", subtype: "error_max_turns", is_error: true }); process.exit(1); }
 emit({ type: "result", subtype: "success", is_error: false, result: mode === "nochange" ? "Rien à changer." : "Travail terminé.", total_cost_usd: 0.1, num_turns: 3 });
 `;
@@ -458,6 +459,23 @@ describe("PR_FIX (demande du dashboard)", () => {
       expect(c.branches()).toEqual(["claude/issue-7"]);
       expect(c.sha("claude/issue-7")).toBe(before);
       expect(c.calls().some((x) => x.gh?.[0] === "pr")).toBe(false);
+      expectClean(c, r, dash);
+    } finally {
+      await dash.close();
+    }
+  }, 240_000);
+
+  it("correction qui ne réécrit que le fichier de verrouillage : remis en l'état, échec « rien corrigé », branche intacte", async () => {
+    const c = fresh();
+    const before = prepareBranch(c, "claude/issue-7");
+    const dash = await startDashboard({ runs: [fixRun()] });
+    try {
+      const r = await relay(c, dash, { mode: "lockonly" });
+      expect(r.code, r.stderr).toBe(0);
+      expect(finalStatus(dash.reports)).toBe("FAILED");
+      expect(merged(dash.reports).error).toMatch(/rien corrigé/);
+      expect(logs(dash.reports).some((m) => /Fichiers de verrouillage remis en l'état.*package-lock\.json/.test(m))).toBe(true);
+      expect(c.sha("claude/issue-7")).toBe(before);
       expectClean(c, r, dash);
     } finally {
       await dash.close();

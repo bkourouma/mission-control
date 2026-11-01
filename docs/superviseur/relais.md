@@ -247,7 +247,10 @@ Liste commune d'interdits (`ISSUE`, `PR_FIX`, `SUPERVISEUR`) :
 Interdits absolus du relais lui-même (pas seulement de Claude) : pas de push sur la branche par défaut (`pushArgs` lève une erreur
 si la branche ne commence pas par `claude/` ou égale la base), jamais `--force`, jamais `--no-verify`, jamais d'écriture de `.env`
 (les fichiers sensibles `.env*` hors `.env.example`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.npmrc`… sont écartés du commit ;
-s'ils sont déjà commités par Claude, le run échoue et rien n'est poussé). L'environnement de Claude est une liste blanche
+s'ils sont déjà commités par Claude, le run échoue et rien n'est poussé). Les fichiers de verrouillage (`package-lock.json`,
+`pnpm-lock.yaml`, `yarn.lock`, `bun.lock*`) réécrits par l'installation des dépendances sans changement de `package.json` sont remis
+dans leur état de départ par un commit de plus (`restoreLockfiles`), même si Claude les a commités : sinon la PR toucherait un chemin
+protégé et attendrait une validation humaine. Si plus rien ne diffère ensuite, le run ne pousse rien (« rien modifié » / « rien corrigé »). L'environnement de Claude est une liste blanche
 (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TZ`, `CLAUDE_CONFIG_DIR`, `NODE_OPTIONS`, `npm_config_cache`, `NPM_CONFIG_CACHE`, `CI=1`,
 et, ajoutées par le relais, `CLAUDE_CODE_SUBAGENT_MODEL` pour `SUPERVISEUR` et `MC_CLAUDE_AUTH` quand le run demande `API` ou `SUBSCRIPTION`) :
 ni `INGEST_TOKEN`, ni `AGENT_TOKEN`, ni jeton de la passerelle, ni `ANTHROPIC_API_KEY`, ni `CLAUDE_CODE_OAUTH_TOKEN` (même si le relais les a).

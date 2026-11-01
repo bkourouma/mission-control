@@ -152,6 +152,16 @@ const UNSAFE_PATH = [
 ];
 export const unsafePaths = (paths) => paths.filter((p) => UNSAFE_PATH.some((re) => re.test(p)));
 
+/** Fichiers de verrouillage des dépendances : une installation (npm install…) les réécrit sans que la tâche le demande. */
+const LOCKFILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/;
+const MANIFEST = /(^|\/)package\.json$/;
+
+/**
+ * Fichiers de verrouillage à remettre en l'état parmi les fichiers modifiés : tous, sauf si un package.json a aussi changé
+ * (vrai changement de dépendances : laissé tel quel, il reste un chemin protégé pour l'autopilote).
+ */
+export const sideEffectLockfiles = (paths) => (paths.some((p) => MANIFEST.test(p)) ? [] : paths.filter((p) => LOCKFILE.test(p)));
+
 /** Consigne donnée à Claude. Le texte de l'issue est encadré et présenté comme donnée, pas comme ordre. */
 export function buildPrompt({ repo, branch, base, number, title, body, extra }) {
   return [
@@ -160,7 +170,8 @@ export function buildPrompt({ repo, branch, base, number, title, body, extra }) 
     "Règles :",
     "- Ne modifie que ce que l'issue demande : pas de refactoring ni de nettoyage non demandé.",
     "- Lis le code avant de le modifier et suis les conventions du dépôt (README, CLAUDE.md, AGENTS.md s'ils existent).",
-    "- Si le dépôt a des tests, un lint ou un contrôle de types, lance-les et corrige jusqu'à ce qu'ils passent (installe les dépendances avec npm ci si besoin).",
+    "- Si le dépôt a des tests, un lint ou un contrôle de types, lance-les et corrige jusqu'à ce qu'ils passent (installe les dépendances avec npm ci si besoin ; s'il échoue, npm install --no-package-lock).",
+    "- Ne commite pas un fichier de verrouillage (package-lock.json, pnpm-lock.yaml, yarn.lock…) réécrit par l'installation, sauf si l'issue demande de changer les dépendances : sans changement de package.json, le relais le remet en l'état.",
     "- Fais des commits locaux clairs (git add, git commit). Ne fais JAMAIS git push, et ne change pas de branche : le relais s'en charge.",
     "- Ne lis, ne copie et ne crée aucun secret (fichiers .env, clés, jetons). Ne touche pas aux fichiers .env.",
     "- Si l'issue est ambiguë ou irréalisable, n'invente rien : explique pourquoi dans ton dernier message et ne modifie rien.",
@@ -712,6 +723,26 @@ async function commitRemaining({ git, need, say, message }) {
   if ((await need(git(["diff", "--cached", "--name-only"]), "git diff")).trim()) await need(git(["commit", "-q", "-m", message]), "git commit");
 }
 
+/**
+ * Remet dans leur état de départ (`since`) les fichiers de verrouillage que l'installation des dépendances a réécrits, par un commit
+ * de plus : modifiés sans changement de package.json, ils bloqueraient la fusion (chemin protégé). Rend true quand la branche
+ * n'apporte plus aucune différence depuis `since` (rien à pousser).
+ */
+async function restoreLockfiles({ git, need, say, since }) {
+  const from = (await need(git(["merge-base", since, "HEAD"]), "git merge-base")).trim();
+  const changed = async () => (await need(git(["diff", "--name-only", from, "HEAD"]), "git diff")).split("\n").filter(Boolean);
+  const locks = sideEffectLockfiles(await changed());
+  if (locks.length) {
+    for (const p of locks) {
+      const existed = (await git(["cat-file", "-e", `${from}:${p}`])).code === 0;
+      await need(git(existed ? ["checkout", from, "--", p] : ["rm", "-q", "--", p]), "remise en l'état d'un fichier de verrouillage");
+    }
+    await need(git(["commit", "-q", "-m", `Fichiers de verrouillage remis en l'état (modifiés par l'installation des dépendances)\n\n${TRAILER}`]), "git commit");
+    say(`Fichiers de verrouillage remis en l'état (modifiés par l'installation des dépendances) : ${locks.join(", ")}`);
+  }
+  return !(await changed()).length;
+}
+
 /** Au démarrage : worktrees orphelins (runs interrompus) et anciens dossiers `seo-*` / `rev-*` dont le verrou n'est plus tenu. Ne lève jamais. */
 export async function startupCleanup(cfg, log) {
   try {
@@ -961,9 +992,10 @@ export async function processRun(run, cfg, call, log = console.log) {
     }
     const lastResult = claudeResultOrFail(outcome, fail);
 
-    // 4 · Résultat : commit de ce qui reste, contrôle des secrets, push de la branche, pull request.
+    // 4 · Résultat : commit de ce qui reste, fichiers de verrouillage remis en l'état, contrôle des secrets, push de la branche, pull request.
     await commitRemaining({ git, need, say, message: commitMessage(number, title) });
-    const commits = Number((await need(git(["rev-list", "--count", `refs/remotes/origin/${base}..HEAD`]), "git rev-list")).trim());
+    const empty = await restoreLockfiles({ git, need, say, since: `refs/remotes/origin/${base}` });
+    const commits = empty ? 0 : Number((await need(git(["rev-list", "--count", `refs/remotes/origin/${base}..HEAD`]), "git rev-list")).trim());
     const summary = typeof lastResult.result === "string" ? lastResult.result : "";
     if (!commits) {
       say("Claude n'a rien modifié : pas de pull request. Sa réponse est publiée en commentaire de l'issue.");
@@ -1181,7 +1213,8 @@ export async function processPrFix(run, cfg, send, log = console.log) {
     claudeResultOrFail(outcome, fail);
 
     await commitRemaining({ git, need, say, message: `${run.context === "integration" ? "Correction de l'intégration" : "Correction de la CI"} (PR #${prNumber}, tentative ${run.attempt ?? 1})\n\n${TRAILER}` });
-    const commits = Number((await need(git(["rev-list", "--count", `${before}..HEAD`]), "git rev-list")).trim());
+    const empty = await restoreLockfiles({ git, need, say, since: before });
+    const commits = empty ? 0 : Number((await need(git(["rev-list", "--count", `${before}..HEAD`]), "git rev-list")).trim());
     if (!commits) fail("Claude n'a rien corrigé");
     const leaked = unsafePaths((await need(git(["diff", "--name-only", `${before}..HEAD`]), "git diff")).split("\n").filter(Boolean));
     if (leaked.length) fail(`fichiers sensibles dans les commits (${leaked.join(", ")}) : rien n'est poussé.`);

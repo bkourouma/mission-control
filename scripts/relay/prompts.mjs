@@ -11,7 +11,8 @@ const COMMON_RULES = [
   "- N'utilise jamais --force ni --no-verify, quelle que soit la commande git.",
   "- Ne lis, ne copie et ne crée aucun secret (fichiers .env, clés, jetons). Ne touche pas aux fichiers .env.",
   "- N'utilise ni docker ni ssh (ni scp, ni sudo) : ils sont interdits.",
-  "- Lance les tests, le lint ou le contrôle de types du dépôt et corrige jusqu'à ce qu'ils passent (installe les dépendances avec npm ci si besoin).",
+  "- Lance les tests, le lint ou le contrôle de types du dépôt et corrige jusqu'à ce qu'ils passent (installe les dépendances avec npm ci si besoin ; s'il échoue, npm install --no-package-lock).",
+  "- Ne commite pas un fichier de verrouillage (package-lock.json, pnpm-lock.yaml, yarn.lock…) réécrit par l'installation : sans changement de package.json, le relais le remet en l'état.",
   "- Termine par un résumé court : ce que tu as changé, comment tu l'as vérifié, ce qui reste à faire.",
 ];
 

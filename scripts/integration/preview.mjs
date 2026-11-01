@@ -9,6 +9,7 @@
  * Node >= 20, aucune dépendance.
  */
 import { execFile, spawn } from "node:child_process";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -172,6 +173,7 @@ export function detectCommands({ pkg = null, files = [], staticServerPath, overr
   } else if (kind === "next") {
     // « localhost » et non 127.0.0.1 : Next.js construit `request.nextUrl` sur « localhost ». Lancé avec -H 127.0.0.1, une
     // réécriture du proxy (ex. « / » → « /fr ») vise alors un autre hôte, part comme une requête externe et revient en boucle de 308.
+    // Sous Linux, « localhost » désigne d'abord ::1 : startServer sonde les adresses réelles de localhost (loopbackUrls).
     host = "localhost";
     start = "npx next start -H localhost -p {port}";
     if (scripts.start && scripts.start.trim() !== "next start") {
@@ -377,12 +379,16 @@ export async function runStep(name, command, { cwd, env, timeoutMs, logMaxChars 
   });
 }
 
-/** Sonde `url` jusqu'à obtenir un statut HTTP < 500. → { ok, status, reason: "timeout"|"exited"|null } */
+/**
+ * Sonde `url` (ou chaque adresse d'une liste, dans l'ordre) jusqu'à obtenir un statut HTTP < 500.
+ * → { ok, status, url: adresse qui a répondu | null, reason: "timeout"|"exited"|null }
+ */
 export async function waitForHttp(url, { timeoutMs = 60000, intervalMs = 400, isAlive } = {}) {
+  const urls = Array.isArray(url) ? url : [url];
   const deadline = Date.now() + timeoutMs;
-  const probe = () =>
+  const probe = (target) =>
     new Promise((resolve) => {
-      const req = http.get(url, { timeout: 2000 }, (res) => {
+      const req = http.get(target, { timeout: 2000 }, (res) => {
         res.resume();
         resolve(res.statusCode);
       });
@@ -390,10 +396,12 @@ export async function waitForHttp(url, { timeoutMs = 60000, intervalMs = 400, is
       req.on("error", () => resolve(null));
     });
   for (;;) {
-    if (isAlive && !isAlive()) return { ok: false, status: null, reason: "exited" };
-    const status = await probe();
-    if (status !== null && status < 500) return { ok: true, status, reason: null };
-    if (Date.now() + intervalMs >= deadline) return { ok: false, status: null, reason: "timeout" };
+    if (isAlive && !isAlive()) return { ok: false, status: null, url: null, reason: "exited" };
+    for (const target of urls) {
+      const status = await probe(target);
+      if (status !== null && status < 500) return { ok: true, status, url: target, reason: null };
+    }
+    if (Date.now() + intervalMs >= deadline) return { ok: false, status: null, url: null, reason: "timeout" };
     await sleep(intervalMs);
   }
 }
@@ -414,14 +422,36 @@ function readTail(file, bytes = LOG_TAIL_BYTES) {
   }
 }
 
+const isLoopback = (address) => address === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(address);
+
+/**
+ * Adresses de sonde d'un serveur lancé sur `host`, boucle locale seulement. 127.0.0.1 pour tout hôte autre que « localhost » ;
+ * pour « localhost », ses adresses réelles de boucle locale, dans l'ordre de la résolution (celui que suit le serveur pour écouter) :
+ * sous Linux ::1 passe d'abord et `next start -H localhost` n'écoute que là, une sonde sur 127.0.0.1 serait refusée.
+ */
+export async function loopbackUrls(host, port, { lookup = (name) => dnsLookup(name, { all: true }) } = {}) {
+  const fallback = [`http://127.0.0.1:${port}`];
+  if (host !== "localhost") return fallback;
+  let addresses = [];
+  try {
+    addresses = await lookup("localhost");
+  } catch {
+    return fallback;
+  }
+  const urls = (Array.isArray(addresses) ? addresses : [])
+    .filter((a) => a && isLoopback(a.address))
+    .map((a) => (a.family === 6 || a.address.includes(":") ? `http://[${a.address}]:${port}` : `http://${a.address}:${port}`));
+  return urls.length ? [...new Set(urls)] : fallback;
+}
+
 /** Lance le serveur du site et attend qu'il réponde sur `host` (boucle locale : 127.0.0.1 ou localhost). Sa sortie va dans `logFile`. */
 export async function startServer(
   command,
-  { cwd, env, port, host = "127.0.0.1", logFile, readyPath = "/", readyTimeoutMs = 60000, logMaxChars = 4000, detach = false, readyGraceMs = 700 } = {},
+  { cwd, env, port, host = "127.0.0.1", logFile, readyPath = "/", readyTimeoutMs = 60000, logMaxChars = 4000, detach = false, readyGraceMs = 700, lookup } = {},
 ) {
   const t0 = Date.now();
-  // Boucle locale seulement : toute autre valeur revient à 127.0.0.1.
-  const url = `http://${host === "localhost" ? "localhost" : "127.0.0.1"}:${port}`;
+  const candidates = await loopbackUrls(host, port, lookup ? { lookup } : {});
+  let url = candidates[0];
   const noop = async () => {};
   const fail = (error, pid = null, stop = noop) => ({
     ok: false,
@@ -478,11 +508,15 @@ export async function startServer(
     return stopping;
   };
 
-  const ready = await waitForHttp(`${url}${readyPath}`, {
-    timeoutMs: readyTimeoutMs,
-    intervalMs: 400,
-    isAlive: () => !exited,
-  });
+  const ready = await waitForHttp(
+    candidates.map((c) => `${c}${readyPath}`),
+    {
+      timeoutMs: readyTimeoutMs,
+      intervalMs: 400,
+      isAlive: () => !exited,
+    },
+  );
+  if (ready.ok) url = candidates.find((c) => ready.url.startsWith(`${c}/`) || ready.url === c) ?? url;
   if (!ready.ok) {
     const error =
       ready.reason === "exited"

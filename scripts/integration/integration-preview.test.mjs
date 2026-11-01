@@ -9,6 +9,7 @@ import {
   clipLog,
   detectCommands,
   isPortFree,
+  loopbackUrls,
   maskSecrets,
   parsePortRange,
   pickFreePort,
@@ -18,6 +19,7 @@ import {
   startServer,
   stopProcessTree,
   trackedPids,
+  waitForHttp,
 } from "./preview.mjs";
 
 const NODE = `"${process.execPath}"`;
@@ -128,6 +130,47 @@ describe("maskSecrets / clipLog", () => {
   it("ne touche pas un texte court et masque avant de tronquer", () => {
     expect(clipLog("court")).toBe("court");
     expect(clipLog("TOKEN=abc " + "z".repeat(10000), 100)).not.toContain("abc");
+  });
+});
+
+describe("loopbackUrls", () => {
+  const lookup = (list) => async () => list;
+  it("127.0.0.1 pour tout hôte autre que localhost", async () => {
+    expect(await loopbackUrls("127.0.0.1", 4100)).toEqual(["http://127.0.0.1:4100"]);
+    expect(await loopbackUrls("exemple.com", 4100, { lookup: lookup([{ address: "93.184.216.34", family: 4 }]) })).toEqual(["http://127.0.0.1:4100"]);
+  });
+  it("localhost : adresses de boucle locale dans l'ordre de la résolution (::1 d'abord sous Linux)", async () => {
+    const urls = await loopbackUrls("localhost", 4101, {
+      lookup: lookup([
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+        { address: "10.0.0.5", family: 4 },
+      ]),
+    });
+    expect(urls).toEqual(["http://[::1]:4101", "http://127.0.0.1:4101"]);
+  });
+  it("localhost : résolution vide, hors boucle locale ou en échec → 127.0.0.1", async () => {
+    expect(await loopbackUrls("localhost", 4102, { lookup: lookup([]) })).toEqual(["http://127.0.0.1:4102"]);
+    expect(await loopbackUrls("localhost", 4102, { lookup: lookup([{ address: "192.168.1.2", family: 4 }]) })).toEqual(["http://127.0.0.1:4102"]);
+    const enEchec = async () => {
+      throw new Error("ENOTFOUND");
+    };
+    expect(await loopbackUrls("localhost", 4102, { lookup: enEchec })).toEqual(["http://127.0.0.1:4102"]);
+  });
+});
+
+describe("waitForHttp", () => {
+  it("essaie chaque adresse et rend celle qui répond", async () => {
+    const srv = http.createServer((q, s) => s.end("ok"));
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const port = srv.address().port;
+    const refusee = await pickFreePort({ min: 4100, max: 4199 });
+    try {
+      const r = await waitForHttp([`http://127.0.0.1:${refusee}/`, `http://127.0.0.1:${port}/`], { timeoutMs: 3000, intervalMs: 50 });
+      expect(r).toMatchObject({ ok: true, status: 200, url: `http://127.0.0.1:${port}/`, reason: null });
+    } finally {
+      await new Promise((r) => srv.close(r));
+    }
   });
 });
 
@@ -342,7 +385,7 @@ describe("startServer", () => {
     expect(free).toBe(true);
   }, 20000);
 
-  it("sonde localhost quand l'hôte demandé est localhost (Next.js), 127.0.0.1 pour tout autre hôte", async () => {
+  it("sonde les adresses réelles de localhost quand l'hôte demandé est localhost (Next.js), 127.0.0.1 pour tout autre hôte", async () => {
     const script = join(tmp, "serveur-localhost.cjs");
     writeFileSync(script, `require("http").createServer((q,s)=>{s.end("ok")}).listen(Number(process.env.PORT),"localhost");`);
     const port = await pickFreePort({ min: 4100, max: 4199 });
@@ -356,7 +399,8 @@ describe("startServer", () => {
     });
     try {
       expect(s.ok).toBe(true);
-      expect(s.url).toBe(`http://localhost:${port}`);
+      // Sous Linux, un serveur qui écoute sur « localhost » n'est souvent joignable que par ::1.
+      expect([`http://[::1]:${port}`, `http://127.0.0.1:${port}`]).toContain(s.url);
       expect(await get(s.url)).toBe(200);
     } finally {
       await s.stop();

@@ -37,6 +37,7 @@ import {
   readConfig,
   gitSupportsWorktree,
   RUN_KINDS,
+  sideEffectLockfiles,
   splitCommand,
   unsafePaths,
 } from "./relay-claude.mjs";
@@ -78,6 +79,17 @@ describe("logique pure", () => {
       "config/credentials.json",
       ".npmrc",
     ]);
+  });
+  it("fichiers de verrouillage remis en l'état, sauf vrai changement de package.json", () => {
+    expect(sideEffectLockfiles(["src/app.ts", "package-lock.json", "apps/web/pnpm-lock.yaml", "yarn.lock", "bun.lockb", "docs/package-lock.md"])).toEqual([
+      "package-lock.json",
+      "apps/web/pnpm-lock.yaml",
+      "yarn.lock",
+      "bun.lockb",
+    ]);
+    expect(sideEffectLockfiles(["package.json", "package-lock.json"])).toEqual([]);
+    expect(sideEffectLockfiles(["apps/web/package.json", "package-lock.json"])).toEqual([]);
+    expect(sideEffectLockfiles(["src/app.ts"])).toEqual([]);
   });
   it("l'environnement de Claude est une liste blanche : aucun secret du conteneur", () => {
     const env = claudeEnv({
@@ -315,8 +327,12 @@ if (mode.startsWith("seo")) {
   process.exit(0);
 }
 emit({ type: "assistant", message: { content: [{ type: "text", text: "Je crée la page." }, { type: "tool_use", id: "t1", name: "Write", input: { file_path: process.cwd() + "/a-propos.txt", content: "À propos" } }] } });
-if (mode !== "nochange" && mode !== "error") writeFileSync("a-propos.txt", "À propos\n");
+if (mode !== "nochange" && mode !== "error" && mode !== "lockonly") writeFileSync("a-propos.txt", "À propos\n");
 if (mode === "secret" || mode === "leak") writeFileSync(".env", "TOKEN=abcdef123456\n");
+// Installation des dépendances : lock réécrit (commité par Claude en mode « lock »), avec un vrai changement de package.json en mode « deps ».
+if (mode === "lock" || mode === "lockonly" || mode === "deps") writeFileSync("package-lock.json", "{}\n");
+if (mode === "deps") writeFileSync("package.json", "{}\n");
+if (mode === "lock") { execFileSync("git", ["add", "package-lock.json"]); execFileSync("git", ["commit", "-q", "-m", "Installation des dépendances"]); }
 if (mode === "leak") { execFileSync("git", ["add", "-A"]); execFileSync("git", ["commit", "-q", "-m", "leak"]); }
 emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } });
 if (mode === "error") { emit({ type: "result", subtype: "error_max_turns", is_error: true }); process.exit(1); }
@@ -608,6 +624,45 @@ describe("relay-claude (intégration)", () => {
       await relay(c, dash, { env: { CLAUDE_CMD: "commande-qui-nexiste-pas" } });
       expect(finalStatus(dash.reports)).toBe("FAILED");
       expect(merged(dash.reports).error).toMatch(/introuvable/);
+    } finally {
+      await dash.close();
+    }
+  }, 60_000);
+
+  it("fichier de verrouillage réécrit par l'installation (même commité par Claude) : remis en l'état, la PR part sans lui", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [OLD_RUN] });
+    try {
+      await relay(c, dash, { mode: "lock" });
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(git(c.origin, "ls-tree", "-r", "--name-only", "claude/issue-5").split("\n")).toEqual(["README.md", "a-propos.txt"]);
+      expect(git(c.origin, "log", "-1", "--format=%s", "claude/issue-5")).toBe("Fichiers de verrouillage remis en l'état (modifiés par l'installation des dépendances)");
+      expect(events(dash.reports).some((e) => e.type === "log" && /Fichiers de verrouillage remis en l'état.*package-lock\.json/.test(e.message))).toBe(true);
+    } finally {
+      await dash.close();
+    }
+  }, 60_000);
+
+  it("seul le fichier de verrouillage a changé : pas de PR, comme si Claude n'avait rien modifié", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [OLD_RUN] });
+    try {
+      await relay(c, dash, { mode: "lockonly" });
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(c.branches()).toEqual([]);
+      expect(c.calls().some((x) => x.gh?.[0] === "pr")).toBe(false);
+    } finally {
+      await dash.close();
+    }
+  }, 60_000);
+
+  it("package.json modifié avec son fichier de verrouillage : changement de dépendances gardé tel quel", async () => {
+    const c = fresh();
+    const dash = await startDashboard({ runs: [OLD_RUN] });
+    try {
+      await relay(c, dash, { mode: "deps" });
+      expect(finalStatus(dash.reports)).toBe("SUCCESS");
+      expect(git(c.origin, "ls-tree", "-r", "--name-only", "claude/issue-5").split("\n")).toEqual(["README.md", "a-propos.txt", "package-lock.json", "package.json"]);
     } finally {
       await dash.close();
     }

@@ -151,6 +151,7 @@ Navigateur ── POST /api/runs/:id/stop ──────► arrêt (immédia
 | Outils de Claude | Liste blanche : lecture/écriture de fichiers, `git status/diff/log/show/add/commit`, `npm/npx/node/pnpm/yarn`, `ls`, `mkdir`. Interdits : `WebFetch`, `WebSearch`, `git push`, `gh`, `curl`, `wget`, et **lecture/écriture de `/home/node/.openclaw`** (jetons WhatsApp, identifiants GitHub et Claude). Vérifié sur le vrai VPS le 2026-10-03 |
 | Environnement de Claude | Liste blanche (`PATH`, `HOME`, `CLAUDE_CONFIG_DIR`…) : ni `INGEST_TOKEN`, ni jeton de la passerelle, ni cookies de session, ni `GH_CONFIG_DIR` |
 | Secrets dans le code | Fichiers `.env*` (sauf `.env.example`), clés, `credentials.json`, `.npmrc`… écartés du commit ; si Claude en a commité lui-même : échec, rien n'est poussé |
+| Fichiers de verrouillage | Réécrits par l'installation des dépendances sans changement de `package.json` : remis dans leur état de départ par un commit de plus avant l'envoi |
 | Coût et durée | Modèle **Sonnet 5.5** (`claude-sonnet-5-5`) par défaut (`MC_CLAUDE_MODEL=opus` pour une issue difficile ; Opus coûte nettement plus), `--max-budget-usd` (5 $ par défaut) et 45 min maximum (`MC_CLAUDE_MAX_MINUTES`), puis arrêt de Claude et de tout son groupe de processus |
 | Arrêt | Depuis le dashboard : le relais l'apprend au battement suivant (≤ 5 s), tue Claude, rapporte STOPPED, ne pousse rien |
 

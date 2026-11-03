@@ -331,7 +331,9 @@ a son verrou `integration-follow`, n'occupe aucun emplacement de run et n'utilis
    épuisée) exclue (journalisé) ; PR dont la base n'est pas la base majoritaire exclue. Les autres doivent **toutes** être vertes : CI `SUCCESS` (ou `NONE` avec
    `MC_INTEGRATION_ALLOW_NO_CI=1`), pas de conflit, pas de changements demandés, aucune correction `QUEUED`/`RUNNING`. Une seule PR non verte : pas d'intégration,
    la raison est journalisée.
-3. **Quand relancer** (`shouldRun`) : pas de fiche, ou signature du lot changée (sha1 des `numéro@headSha` triés + base). Même signature : `READY_TO_MERGE` et `NEEDS_FIX`
+3. **Quand relancer** (`shouldRun`) : pas de fiche, ou signature du lot changée (sha1 des `numéro@headSha` triés + base et son commit, lu par
+   `gh api repos/<dépôt>/branches/<base>` ; commit illisible = dépôt sauté pour ce cycle). Un nouveau commit sur la base relance donc le lot, essais remis à zéro :
+   une correction fusionnée sur `main` (fichier de verrouillage, configuration) débloque un lot `FAILED` au cycle suivant. Même signature : `READY_TO_MERGE` et `NEEDS_FIX`
    ne sont jamais relancés ; `FAILED` est retenté après `MC_INTEGRATION_FAILED_RETRY_MIN` min (60), au plus `MC_INTEGRATION_FAILED_MAX_RETRIES` fois (3).
 4. **Exécution**, au plus `MC_INTEGRATION_MAX_PER_CYCLE` dépôts par cycle (2), l'un après l'autre : verrou `repo-<owner>__<repo>` (le même que les runs, sans attente :
    dépôt occupé = repris au cycle suivant, ce n'est pas un échec) → `ensureCache` → arrêt du site laissé en marche par un passage précédent →

@@ -14,6 +14,7 @@ let root;
 let sd;
 let workRoot;
 let prsByRepo;
+let baseShaByRepo;
 let calls;
 let runs;
 let stops;
@@ -44,7 +45,7 @@ const rawPr = (n, over = {}) => ({
   ...over,
 });
 
-/** Faux exec : gh pr list lit prsByRepo ; tout le reste réussit. Toutes les commandes sont notées. */
+/** Faux exec : gh pr list lit prsByRepo, gh api …/branches/<base> lit baseShaByRepo ; tout le reste réussit. Toutes les commandes sont notées. */
 const fakeExec = async (parts, args) => {
   calls.push([...parts, ...args]);
   if (parts[0] === "gh" && args[0] === "pr" && args[1] === "list") {
@@ -57,6 +58,11 @@ const fakeExec = async (parts, args) => {
     if (state === "open") list = list.filter((p) => String(p.state).toUpperCase() === "OPEN");
     list = [...list].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, limit);
     return { code: 0, stdout: JSON.stringify(list), stderr: "" };
+  }
+  const branch = parts[0] === "gh" && args[0] === "api" ? /^repos\/([^/]+\/[^/]+)\/branches\//.exec(args[1] ?? "") : null;
+  if (branch) {
+    const sha = baseShaByRepo[branch[1]] ?? "b".repeat(40);
+    return sha ? { code: 0, stdout: `${sha}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "HTTP 502: Bad Gateway" };
   }
   return { code: 0, stdout: "", stderr: "" };
 };
@@ -84,6 +90,7 @@ beforeEach(() => {
   sd = join(root, "state");
   workRoot = join(root, "work");
   prsByRepo = { "o/r": [rawPr(7), rawPr(9)] };
+  baseShaByRepo = {};
   calls = [];
   runs = [];
   stops = [];
@@ -152,7 +159,7 @@ describe("cycle complet", () => {
     // jamais de fusion ni de poussée par ce script
     const flat = calls.map((c) => c.join(" "));
     expect(flat.some((c) => /\bpush\b|\bmerge\b|pr (merge|create|edit|comment)/.test(c))).toBe(false);
-    expect(flat.filter((c) => c.startsWith("gh")).every((c) => /^gh (pr list|repo clone)/.test(c))).toBe(true);
+    expect(flat.filter((c) => c.startsWith("gh")).every((c) => /^gh (pr list|repo clone|api repos\/o\/r\/branches\/main --jq \.commit\.sha$)/.test(c))).toBe(true);
     // verrou libéré
     expect(existsSync(join(sd, "locks", "integration-follow.lock"))).toBe(false);
     expect(existsSync(join(sd, "locks", "repo-o__r.lock"))).toBe(false);
@@ -301,7 +308,8 @@ describe("cas où rien n'est lancé", () => {
     expect(loadIntegration(sd, "o/r")).toBeNull();
     expect(existsSync(join(sd, "locks"))).toBe(false);
     expect(existsSync(join(workRoot))).toBe(false);
-    expect(calls.every((c) => c[0] === "gh" && c[1] === "pr" && c[2] === "list")).toBe(true);
+    // lectures seules : relevé des PR et commit de la base
+    expect(calls.every((c) => c[0] === "gh" && ((c[1] === "pr" && c[2] === "list") || (c[1] === "api" && /\/branches\//.test(c[2]))))).toBe(true);
   });
 
   it("--dry-run avec un lot disparu : la fiche reste", async () => {
@@ -362,6 +370,40 @@ describe("relevé des PR ouvertes", () => {
     expect(Number(arg(list, "--limit"))).toBeGreaterThanOrEqual(200);
     expect(runs).toHaveLength(0);
     expect(r.out).toMatch(/lot non prêt|PR #9/);
+  });
+});
+
+describe("commit de la branche de base", () => {
+  it("nouveau commit sur la base : un lot en échec est relancé, essais remis à zéro", async () => {
+    runImpl = async ({ args }) => ({ code: -1, resultFile: arg(args, "--out"), timedOut: true, stderrTail: "" });
+    await cycle();
+    saveIntegration(sd, { ...loadIntegration(sd, "o/r"), failedRetries: 3 });
+    const r1 = await cycle({}, [], { now: () => Date.parse("2026-10-27T15:00:00Z") });
+    expect(runs).toHaveLength(1);
+    expect(r1.out).toMatch(/échec inchangé/);
+
+    baseShaByRepo["o/r"] = "c".repeat(40); // correction fusionnée sur main
+    const r2 = await cycle();
+    expect(runs).toHaveLength(2);
+    expect(r2.out).toMatch(/intégration lancée \(PR #7, #9\) - lot modifié/);
+    expect(loadIntegration(sd, "o/r").failedRetries).toBe(0);
+  });
+
+  it("même commit : un lot prêt n'est pas relancé", async () => {
+    await cycle();
+    const r = await cycle();
+    expect(runs).toHaveLength(1);
+    expect(r.out).toMatch(/lot inchangé \(verdict READY_TO_MERGE\)/);
+  });
+
+  it("commit illisible : dépôt sauté pour ce cycle, la fiche n'est pas touchée", async () => {
+    await cycle();
+    const before = loadIntegration(sd, "o/r");
+    baseShaByRepo["o/r"] = "";
+    const r = await cycle();
+    expect(r.out).toMatch(/o\/r : ignoré \(commit de la branche main illisible\)/);
+    expect(runs).toHaveLength(1);
+    expect(loadIntegration(sd, "o/r")).toEqual(before);
   });
 });
 

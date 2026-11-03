@@ -130,11 +130,18 @@ export function selectLot({ prs, integrationBranch = DEFAULT_INTEGRATION_BRANCH,
   return { ready: eligible.length > 0 && blocked.length === 0, empty: eligible.length === 0 && blocked.length === 0, base: base || null, eligible, blocked, notes };
 }
 
-/** Signature du lot : sha1 de `numéro@headSha` (triés) + branche de base. */
-export function lotSignature(eligible, base) {
+/**
+ * Signature du lot : sha1 de `numéro@headSha` (triés) + branche de base et son commit. Avec le commit, une correction
+ * fusionnée sur la base (fichier de verrouillage, configuration…) relance le lot sans attendre le délai d'un échec.
+ */
+export function lotSignature(eligible, base, baseSha = "") {
   const lines = (eligible ?? []).map((p) => `${p.number}@${p.headSha ?? ""}`).sort();
-  return createHash("sha1").update(`${lines.join("\n")}\n${base ?? ""}`).digest("hex");
+  return createHash("sha1").update(`${lines.join("\n")}\n${base ?? ""}${baseSha ? `@${baseSha}` : ""}`).digest("hex");
 }
+
+/** Branche de base interrogeable sans risque dans un chemin d'API (mêmes caractères que isClaudeBranch). */
+export const isSafeBaseBranch = (base) =>
+  typeof base === "string" && base.length > 0 && base.length <= 100 && /^[A-Za-z0-9._/-]+$/.test(base) && !base.includes("..") && !base.startsWith("/") && !base.endsWith("/");
 
 /**
  * Faut-il (re)lancer l'intégration ? Retourne { run, reason, failedRetries } (failedRetries : valeur à enregistrer

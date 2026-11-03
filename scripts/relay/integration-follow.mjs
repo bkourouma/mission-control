@@ -32,7 +32,7 @@ import { mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync } from "node
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildEntry, childEnv, cleanNote, lotSignature, maskSecrets, outcomeFromRun, parseConfig, planFixRequests, selectLot, shouldRun } from "./integration-follow-lib.mjs";
+import { buildEntry, childEnv, cleanNote, isSafeBaseBranch, lotSignature, maskSecrets, outcomeFromRun, parseConfig, planFixRequests, selectLot, shouldRun } from "./integration-follow-lib.mjs";
 import { isPidAlive, tryAcquire } from "./locks.mjs";
 import { normalizePr, PR_JSON_FIELDS } from "./pr-follow-lib.mjs";
 import { exec as defaultExec, killTree, REPO_RE, shortError, splitCommand } from "./proc.mjs";
@@ -293,7 +293,12 @@ async function cycle(ctx) {
         out(`${repo} : lot non prêt (${lot.blocked.map((b) => `PR #${b.pr} : ${b.reason}`).join(" ; ")})`);
         continue;
       }
-      const signature = lotSignature(lot.eligible, lot.base);
+      const baseSha = await baseCommit(ctx, repo, lot.base);
+      if (!baseSha) {
+        out(`${repo} : ignoré (commit de la branche ${lot.base} illisible), repris au prochain cycle`);
+        continue;
+      }
+      const signature = lotSignature(lot.eligible, lot.base, baseSha);
       const decision = shouldRun({ entry, signature, now: now(), retryMin: cfg.retryMin, maxRetries: cfg.maxRetries });
       if (!decision.run) {
         out(`${repo} : rien à faire (${decision.reason})`);
@@ -315,6 +320,17 @@ async function cycle(ctx) {
   }
   if (opts.dryRun) out("Bilan (dry-run) : rien exécuté, rien écrit.");
   return 0;
+}
+
+/**
+ * Commit actuel de la branche de base (lecture seule, gh api), ou null. Un échec saute le dépôt pour ce cycle : sans le
+ * commit, la signature changerait d'un cycle à l'autre et relancerait le lot à chaque fois.
+ */
+async function baseCommit({ exec, ghParts }, repo, base) {
+  if (!isSafeBaseBranch(base)) return null;
+  const r = await exec(ghParts, ["api", `repos/${repo}/branches/${base}`, "--jq", ".commit.sha"], { timeoutMs: GH_TIMEOUT_MS });
+  const sha = r.code === 0 ? String(r.stdout ?? "").trim() : "";
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
 /** Verrou du dépôt (sans attente). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildEntry, childEnv, cleanNote, lotSignature, maskSecrets, outcomeFromRun, parseConfig, planFixRequests, selectLot, shouldRun } from "./integration-follow-lib.mjs";
+import { buildEntry, childEnv, cleanNote, isSafeBaseBranch, lotSignature, maskSecrets, outcomeFromRun, parseConfig, planFixRequests, selectLot, shouldRun } from "./integration-follow-lib.mjs";
 
 const pr = (n, over = {}) => ({
   repo: "o/r",
@@ -96,6 +96,20 @@ describe("lotSignature", () => {
     expect(lotSignature([pr(1), pr(2, { headSha: "autre" })], "main")).not.toBe(a);
     expect(lotSignature([pr(1), pr(2)], "dev")).not.toBe(a);
     expect(a).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("sensible au commit de la base", () => {
+    const a = lotSignature([pr(1)], "main", "a".repeat(40));
+    expect(lotSignature([pr(1)], "main", "a".repeat(40))).toBe(a);
+    expect(lotSignature([pr(1)], "main", "b".repeat(40))).not.toBe(a);
+    expect(lotSignature([pr(1)], "main")).not.toBe(a);
+  });
+});
+
+describe("isSafeBaseBranch", () => {
+  it("accepte les noms de branche usuels, refuse le reste", () => {
+    for (const b of ["main", "master", "release/2026-11", "v1.2_x"]) expect(isSafeBaseBranch(b)).toBe(true);
+    for (const b of ["", null, "../x", "a..b", "/main", "main/", "ma in", "main?x=1", "a#b", "x".repeat(101)]) expect(isSafeBaseBranch(b)).toBe(false);
   });
 });
 

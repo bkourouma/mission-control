@@ -48,7 +48,7 @@ Le superviseur SEO est un programme qui confie du travail à plusieurs agents Cl
 ```
 
 - Le conteneur parle au dashboard **comme n'importe quel visiteur**, par son adresse publique (`DASHBOARD_URL`) et avec un jeton. Il n'entre jamais par l'intérieur du VPS.
-- Il parle à GitHub avec **un jeton à droits minimaux** (`GH_TOKEN`) que tu crées à l'étape 4. Ce jeton ne sert qu'à pousser des branches `claude/...` et à ouvrir des pull requests.
+- Il parle à GitHub avec **un jeton à droits minimaux** (`GH_TOKEN`) que tu crées à l'étape 4. Ce jeton ne sert qu'à pousser des branches `claude/...`, à lire, créer et commenter les issues confiées à Claude, et à ouvrir des pull requests.
 - **Il ne fusionne pas.** La fusion automatique, si tu l'actives, est faite par le **dashboard**, avec un **autre** jeton (`GITHUB_MERGE_TOKEN`, étape 4) qui n'entre jamais dans le conteneur.
 - Ce qu'il contient : Node 24, git, gh, Claude Code (version fixée, pas de mise à jour surprise), les outils de compilation pour les sites, et Chromium si tu le demandes (étape 12).
 - Il est **actif dès l'installation** : le planificateur lance le relais chaque minute. Pour l'essayer sans risque, `./install.sh --garder-ancien-relais` l'installe **inactif**, sans toucher à l'ancien relais (étape 8).
@@ -88,7 +88,7 @@ Comment c'est garanti, et par quoi c'est vérifié (`./verifier.sh`, étape 7) :
 | Pas de voisin gourmand | `cpus`, `mem_limit`, `pids_limit` | les trois limites sont définies |
 | Aucun secret dans l'image | le contexte de construction exclut tout `.env*` | image sans variable de type TOKEN/KEY/PASSWORD |
 | Aucune variable de production | `install.sh` et le contrôle interne refusent `ENCRYPTION_KEY`, `UMAMI_*`, etc. | ECHEC si présente |
-| Le conteneur ne fusionne pas | il n'a pas `GITHUB_MERGE_TOKEN` (`install.sh` et le contrôle interne le refusent dans `.env.superviseur`) ; son `GH_TOKEN` n'a que Contents et Pull requests ; le relais ne pousse que `claude/...` | ECHEC si `GITHUB_MERGE_TOKEN` (ou une autre variable du dashboard) est présent dans le conteneur |
+| Le conteneur ne fusionne pas | il n'a pas `GITHUB_MERGE_TOKEN` (`install.sh` et le contrôle interne le refusent dans `.env.superviseur`) ; son `GH_TOKEN` n'a que Contents, Issues et Pull requests ; le relais ne pousse que `claude/...` | ECHEC si `GITHUB_MERGE_TOKEN` (ou une autre variable du dashboard) est présent dans le conteneur |
 | Protection de la branche par défaut de chaque site | **côté GitHub** : pull request obligatoire, contrôles requis, administrateurs inclus, aucun contournement, poussées forcées interdites (étape 4) | ECHEC si la branche n'est pas protégée ou n'a aucun contrôle requis ; AVERT si le détail n'est pas lisible (normal, voir étape 7) |
 | Jamais deux relais actifs (l'ancien OpenClaw et le nouveau) | `install.sh` met en commentaire la ligne `run-job.sh claude` de la crontab avant de démarrer le conteneur, après en avoir fait une sauvegarde ; `deploy/deploy.sh` ne la remet pas tant que le superviseur est actif | ECHEC « deux relais actifs » si le conteneur est actif et que la ligne n'est pas en commentaire |
 
@@ -138,7 +138,7 @@ Il y a **deux jetons GitHub différents**, à ne **jamais** confondre ni mélang
 
 | Jeton | Qui l'utilise | Où il se pose | Rôle |
 |---|---|---|---|
-| `GH_TOKEN` | le conteneur | `.env.superviseur` (VPS) | pousser des branches `claude/...`, ouvrir des PR |
+| `GH_TOKEN` | le conteneur | `.env.superviseur` (VPS) | pousser des branches `claude/...`, créer et commenter les issues, ouvrir des PR |
 | `GITHUB_MERGE_TOKEN` | le dashboard | `.env` du dashboard (VPS) | fusionner les PR, **seulement si l'autopilote est en service** |
 
 Le dashboard a déjà un `GITHUB_TOKEN` (fermeture des PR rejetées) : il reste **distinct et inchangé**. Ne le réutilise pas pour la fusion.
@@ -155,10 +155,11 @@ Dans les deux cas, tu crées un jeton « fine-grained » (à granularité fine) 
 
 Nom : `superviseur-seo`. Permissions, uniquement :
 - **Contents** : Read and write ;
+- **Issues** : Read and write ;
 - **Pull requests** : Read and write ;
 - **Metadata** : Read-only (cochée d'office).
 
-Ne coche **rien d'autre** : ni Administration, ni Workflows, ni Actions, ni Checks, ni Secrets.
+Ne coche **rien d'autre** : ni Administration, ni Workflows, ni Actions, ni Checks, ni Secrets. Pourquoi **Issues** : une demande « Nouvelle issue » du dashboard, une mission du superviseur ou de l'autopilote arrive sans issue, et le relais la crée lui-même (`gh issue create`) ; il lit aussi l'issue d'une demande existante et la commente quand Claude n'a rien modifié. Sans ce droit, le run échoue tout de suite avec « création de l'issue : GraphQL: Resource not accessible by personal access token (createIssue) ».
 
 ### (b) Jeton 2 : `GITHUB_MERGE_TOKEN` (dashboard)
 
@@ -394,6 +395,7 @@ Le `verifier.sh` doit se terminer par `0 échec(s)` avant de passer à l'étape 
 | `le jeton ne voit aucun dépôt` | Dépôts non cochés dans « Only select repositories » |
 | `AVERT ... le droit ADMIN` | Jeton classique seulement : retirer la permission « Administration » du jeton |
 | `AVERT N dépôts visibles` ou `ECHEC` sur des dépôts qui ne sont pas des sites | Renseigner `SUP_DEPOTS_SITES` (étape 6), puis `./install.sh` |
+| Run en échec : `création de l'issue : GraphQL: Resource not accessible by personal access token (createIssue)` | Soit le jeton n'a pas **Issues : Read and write** (page du jeton → **Edit** → **Permissions**, la valeur du jeton ne change pas), soit le dépôt du run n'est pas coché dans le jeton (le projet du dashboard est relié à un autre dépôt que celui du site) |
 | `AVERT ... dépôt privé accessible au jeton mais absent de SUP_DEPOTS_SITES` | Décocher ce dépôt du jeton sur GitHub (page du jeton, **Edit**) s'il n'est pas un site |
 | `ECHEC ... dépôt de site introuvable avec ce jeton` | Cocher ce dépôt dans « Only select repositories » du jeton, ou corriger son nom dans `SUP_DEPOTS_SITES` |
 | `ECHEC ... branche par défaut ... non protégée` | Ajouter la règle de protection (étape 4) |
@@ -730,7 +732,7 @@ Deux endroits, à ne pas mélanger :
 | `DASHBOARD_URL` | Conteneur | Oui | Adresse publique du dashboard |
 | `AGENT_TOKEN` | Conteneur (copie de celui du dashboard) | Oui | Suivi des PR |
 | `INGEST_TOKEN` | Conteneur (copie de celui du dashboard) | Oui | Prise des demandes par le relais |
-| `GH_TOKEN` | Conteneur | Oui | Pousser des branches `claude/...`, ouvrir des PR (droits minimaux) |
+| `GH_TOKEN` | Conteneur | Oui | Pousser des branches `claude/...`, créer et commenter les issues, ouvrir des PR (droits minimaux) |
 | `ANTHROPIC_API_KEY` | Conteneur | Au moins l'un des deux ; les deux sont conseillés | Clé API : mode API, jusqu'au 16/11/2026 |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Conteneur | (idem) | Jeton d'abonnement : mode abonnement, à partir du 16/11/2026 |
 | `MC_SEO_SUPERVISOR_ENABLED` | Conteneur | Non (défaut 1) | Interrupteur général du superviseur |

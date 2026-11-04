@@ -330,19 +330,23 @@ describe("previewEnv", () => {
 
 describe("previewEnv : HOME jetable", () => {
   it("remplace HOME et garde le cache npm du compte réel", () => {
-    const env = previewEnv({ port: 1, base: { HOME: "/home/reel", PATH: "/bin" }, home: "/tmp/jetable" });
+    const env = previewEnv({ port: 1, base: { HOME: "/home/reel", PATH: "/bin" }, home: "/tmp/jetable", packageManager: "pnpm" });
     expect(env.HOME).toBe("/tmp/jetable");
     expect(env.npm_config_cache).toMatch(/home[\/]reel[\/].npm$|.npm$/);
     expect(env.npm_config_cache).not.toContain("jetable");
+    expect(env.npm_config_store_dir).toBe(join(env.npm_config_cache, "pnpm-store"));
+    expect(env.npm_config_store_dir).not.toContain("jetable");
   });
   it("respecte un cache npm déjà configuré, sous les deux orthographes", () => {
     expect(previewEnv({ port: 1, base: { HOME: "/h", npm_config_cache: "/c1" }, home: "/j" }).npm_config_cache).toBe("/c1");
-    const env = previewEnv({ port: 1, base: { HOME: "/h", NPM_CONFIG_CACHE: "/c2" }, home: "/j" });
+    const env = previewEnv({ port: 1, base: { HOME: "/h", NPM_CONFIG_CACHE: "/c2" }, home: "/j", packageManager: "pnpm" });
     expect(env.npm_config_cache).toBe("/c2");
+    expect(env.npm_config_store_dir).toBe(join("/c2", "pnpm-store"));
     expect(Object.keys(env).filter((k) => k.toUpperCase() === "NPM_CONFIG_CACHE")).toEqual(["npm_config_cache"]);
   });
   it("sans home : comportement inchangé", () => {
     expect(previewEnv({ port: 1, base: { HOME: "/h" } }).HOME).toBe("/h");
+    expect(previewEnv({ port: 1, base: { HOME: "/h" }, home: "/j", packageManager: "npm" }).npm_config_store_dir).toBeUndefined();
   });
 });
 

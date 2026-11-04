@@ -229,7 +229,7 @@ const ENV_FORBIDDEN = /TOKEN|SECRET|PASSWORD|API_KEY|KEY/i;
  * NODE_ENV=production est imposé : pour l'installation et la construction, passer `extra: { NODE_ENV: "development" }`
  * (sinon les devDependencies ne sont pas installées).
  */
-export function previewEnv({ port, base = process.env, extra = {}, home = null } = {}) {
+export function previewEnv({ port, base = process.env, extra = {}, home = null, packageManager = null } = {}) {
   const env = {};
   for (const [name, value] of Object.entries(base)) {
     if (value === undefined || value === null) continue;
@@ -245,7 +245,11 @@ export function previewEnv({ port, base = process.env, extra = {}, home = null }
       base.NPM_CONFIG_CACHE ??
       (process.platform === "win32" && base.LOCALAPPDATA ? join(base.LOCALAPPDATA, "npm-cache") : realHome ? join(realHome, ".npm") : null);
     for (const k of Object.keys(env)) if (k.toUpperCase() === "NPM_CONFIG_CACHE") delete env[k];
-    if (cache) env.npm_config_cache = cache;
+    if (cache) {
+      env.npm_config_cache = cache;
+      // pnpm stocke sinon ses paquets dans HOME : un HOME jetable sur tmpfs peut saturer pendant l'installation.
+      if (packageManager === "pnpm") env.npm_config_store_dir = join(cache, "pnpm-store");
+    }
     env.HOME = home;
     if (process.platform === "win32") env.USERPROFILE = home;
     else delete env.USERPROFILE;

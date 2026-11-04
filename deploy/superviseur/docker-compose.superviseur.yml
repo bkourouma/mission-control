@@ -47,7 +47,7 @@ services:
       - cache-git:/work/cache # cache git (clones de référence)
       - worktrees:/work/worktrees # dossiers de travail : un clone par dépôt et par run
       - journaux:/work/logs # journaux du planificateur et des tâches
-      - npm-cache:/work/npm-cache # cache npm partagé (accélère les installations)
+      - npm-cache:/work/npm-cache # cache npm et store pnpm partages, hors du HOME temporaire
       - etat:/work/state # état du relais : verrous (vidés à chaque démarrage), fiches de PR suivies, compteurs de tentatives
 
     # ── Ressources (réglables dans .env.superviseur, voir SUP_*) ───────────────────────────────────────

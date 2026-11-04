@@ -12,6 +12,14 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
     node --version
     npm --version
     test "$(pnpm --version)" = "9.12.0"
+    node --input-type=module <<"NODE"
+import { execFileSync } from "node:child_process";
+import { previewEnv } from "/opt/superviseur/scripts/integration/preview.mjs";
+const env = previewEnv({ home: process.env.HOME, packageManager: "pnpm" });
+const store = execFileSync("pnpm", ["store", "path"], { env, encoding: "utf8" }).trim();
+if (!store.startsWith("/work/npm-cache/pnpm-store/")) throw new Error(`Store pnpm hors du volume persistant : ${store}`);
+console.log(`Store pnpm : ${store}`);
+NODE
     claude --version
     mkdir -p /tmp/npm-site /tmp/pnpm-site /tmp/static-site
     cd /tmp/npm-site

@@ -67,3 +67,7 @@ La politique globale coupée laisse certaines surveillances continuer. L'environ
 Avant le **16 novembre 2026**, l'utilisateur génère et saisit le jeton d'abonnement via la procédure [installation](installation.md). Vérifier ensuite sa présence sans l'afficher, la cohérence de `MC_CLAUDE_SUBSCRIPTION_READY` dans le dashboard et le mode réellement servi. Ne jamais poser ce drapeau pour masquer un jeton absent.
 
 La sauvegarde du dashboard et celle de l'état du superviseur sont deux objets distincts. Tester une restauration sur des volumes séparés, sans écraser la production, et conserver les clés de chiffrement séparément. Une existence de fichier de sauvegarde ne constitue pas un test de restauration.
+
+Sur le VPS, `bash deploy/superviseur/verifier-restauration.sh` copie la dernière sauvegarde SQLite dans un dossier privé temporaire et en vérifie l'intégrité et les clés étrangères dans un conteneur sans réseau. Un autre conteneur UID 1000 archive, restaure et compare le volume d'état des lots, monté en lecture seule. Les copies sont supprimées à la sortie. Cette recette ne couvre pas le déchiffrement des comptes, les identifiants Claude ni la base PostgreSQL d'Umami.
+
+Le store pnpm est placé dans `NPM_CONFIG_CACHE/pnpm-store` par l'environnement de prévisualisation. Il reste dans le volume persistant plutôt que dans le HOME jetable sur tmpfs. La recette de l'image vérifie ce chemin avec le vrai binaire pnpm avant la qualification des sites.

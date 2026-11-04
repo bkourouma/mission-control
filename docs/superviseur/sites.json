@@ -61,7 +61,7 @@
         "/demander-demo"
       ],
       "autopilotEnabledObserved": false,
-      "validationRef": "cc7a5a06b91f4bd2a5427780479ecb98b18cc5be"
+      "validationRef": "12e21846700126112af8bf7110a0428482e492e2"
     },
     {
       "name": "ImmoTopia",
@@ -80,7 +80,7 @@
         "/en"
       ],
       "autopilotEnabledObserved": true,
-      "validationRef": "daaa6874d5d61c76c6848711b6a5906eaa1c2efb"
+      "validationRef": "f1a3fa9f9489201c3c9d5cec6cb0dae65159eea5"
     }
   ]
 }

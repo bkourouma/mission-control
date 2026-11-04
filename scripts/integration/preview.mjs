@@ -20,6 +20,9 @@ const MAX_PORT_SPAN = 1000;
 const BUFFER_KEEP_CHARS = 200_000;
 const LOG_TAIL_BYTES = 100_000;
 const IS_WINDOWS = process.platform === "win32";
+// Ports >= 1024 interdits par Fetch (les plages de preview excluent déjà les ports système).
+// https://fetch.spec.whatwg.org/#port-blocking — 4190 se trouve dans la plage par défaut.
+const FETCH_BLOCKED_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
 
 // ───────────────────────── logique pure ─────────────────────────
 
@@ -42,13 +45,14 @@ export function isPortFree(port) {
   });
 }
 
-/** Premier port libre de la plage : départ aléatoire, puis parcours circulaire. */
+/** Premier port libre et autorisé par Fetch : départ aléatoire, puis parcours circulaire. */
 export async function pickFreePort(range = DEFAULT_PORT_RANGE, { isFree = isPortFree } = {}) {
   const { min, max } = range;
   const size = max - min + 1;
   const start = Math.floor(Math.random() * size);
   for (let i = 0; i < size; i++) {
     const port = min + ((start + i) % size);
+    if (FETCH_BLOCKED_PORTS.has(port)) continue;
     if (await isFree(port)) return port;
   }
   throw new Error(`Aucun port libre dans la plage ${min}-${max}`);
@@ -485,6 +489,7 @@ export async function startServer(
     error,
     stop,
   });
+  if (FETCH_BLOCKED_PORTS.has(port)) return fail(`Port ${port} interdit par Fetch : choisissez un autre port de prévisualisation.`);
 
   let fd;
   let child;

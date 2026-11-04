@@ -14,7 +14,7 @@ for (const missingTitle of [false, true]) {
       writeFileSync(join(dir, "robots.txt"), "User-agent: *\nAllow: /\nSitemap: /sitemap.xml\n");
       writeFileSync(join(dir, "sitemap.xml"), '<urlset><url><loc>https://exemple.test/</loc></url></urlset>');
       const result = await checkSite({ dir, out });
-      expect(result.ok).toBe(!missingTitle);
+      expect(result.ok, JSON.stringify(result, null, 2)).toBe(!missingTitle);
       expect(result.steps.start.ok).toBe(true);
       expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(result);
       expect(await isPortFree(Number(result.detection.start.split(" ").at(-1)))).toBe(true);
@@ -49,7 +49,7 @@ it("qualifie les robots de production, avec installation en developpement et bui
       }).listen(Number(process.env.PORT), "127.0.0.1");
     `);
     const result = await checkSite({ dir, out, installCommand: `"${process.execPath}" install.cjs` });
-    expect(result.ok).toBe(true);
+    expect(result.ok, JSON.stringify(result, null, 2)).toBe(true);
     expect(result.steps.install.ok).toBe(true);
     expect(result.steps.build.ok).toBe(true);
     expect(result.smoke.robots.disallowAll).toBe(false);

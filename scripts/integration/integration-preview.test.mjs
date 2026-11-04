@@ -72,6 +72,13 @@ describe("parsePortRange", () => {
 });
 
 describe("pickFreePort", () => {
+  it("écarte 4190 même s'il est libre, car les sondes Fetch l'interdisent", async () => {
+    expect(await pickFreePort({ min: 4190, max: 4191 }, { isFree: async () => true })).toBe(4191);
+    await expect(pickFreePort({ min: 4190, max: 4190 }, { isFree: async () => true })).rejects.toThrow("Aucun port libre");
+  });
+  it("refuse une plage entière de ports interdits par Fetch", async () => {
+    await expect(pickFreePort({ min: 6665, max: 6669 }, { isFree: async () => true })).rejects.toThrow("Aucun port libre");
+  });
   it("lève si la plage est pleine", async () => {
     await expect(pickFreePort({ min: 4100, max: 4103 }, { isFree: async () => false })).rejects.toThrow(
       "Aucun port libre dans la plage 4100-4103",
@@ -393,6 +400,12 @@ describe("runStep", () => {
 const SERVER_JS = `require("http").createServer((q,s)=>{s.end("ok")}).listen(Number(process.env.PORT),"127.0.0.1");`;
 
 describe("startServer", () => {
+  it("refuse explicitement un port interdit par Fetch avant de lancer un processus", async () => {
+    const result = await startServer(`${NODE} -e "process.exit(0)"`, { cwd: tmp, env: process.env, port: 4190, logFile: join(tmp, "port-interdit.log") });
+    expect(result.ok).toBe(false);
+    expect(result.pid).toBeNull();
+    expect(result.error).toContain("Port 4190 interdit par Fetch");
+  });
   it("démarre, répond, puis s'arrête proprement (stop idempotent)", async () => {
     const script = join(tmp, "serveur.cjs");
     writeFileSync(script, SERVER_JS);

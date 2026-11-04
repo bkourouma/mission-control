@@ -22,6 +22,8 @@ Les versions récentes de npm exigent une autorisation pour le script d'installa
 
 La CI [Recette superviseur](../../.github/workflows/superviseur-recette.yml) construit l'image candidate puis exécute `bash deploy/superviseur/recette-image.sh IMAGE` : UID 1000, racine en lecture seule, aucun réseau ni secret, installations npm/pnpm sur fixtures sans dépendance externe et sonde HTTP sur un site statique. Ce contrôle valide l'outillage et son cloisonnement ; il ne remplace pas la construction des quatre vrais sites.
 
+La même CI qualifie ensuite les quatre dépôts publics aux `validationRef` exactes de `sites.json`, sans jeton transmis aux conteneurs. Installation, build, démarrage et sondes y ont accès au réseau ; l'image reste en lecture seule et seuls le checkout jetable, les résultats et le cache npm sont montés. L'artefact `recettes-sites-linux` conserve les contrats/SHA et les rapports de tous les sites, même après un échec. Mettre ces références à jour avant une nouvelle qualification.
+
 ## 3. Qualifier un site avant activation
 
 1. Installation figée réussie dans l'image candidate, sans modification inattendue du lockfile.

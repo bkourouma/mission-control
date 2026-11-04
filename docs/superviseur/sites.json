@@ -2,9 +2,85 @@
   "checkedAt": "2026-11-04",
   "nodeImage": "node:24-bookworm",
   "sites": [
-    { "name": "Alliance", "repo": "bkourouma/allianceconsultants_net", "branch": "main", "packageManager": "npm", "install": "npm ci --no-audit --no-fund", "npmConfig": { "legacy-peer-deps": true }, "build": "npm run build", "start": "npx next start -H localhost -p {port}", "requiredChecks": ["ci"], "pages": ["/", "/services"], "autopilotEnabledObserved": false },
-    { "name": "CliniquePro", "repo": "bkourouma/cliniquepro_web_v2", "branch": "main", "packageManager": "npm", "install": "npm ci --no-audit --no-fund", "build": "npm run build", "start": "npx next start -H localhost -p {port}", "requiredChecks": ["Vérifications"], "pages": ["/", "/fonctionnalites", "/tarifs"], "autopilotEnabledObserved": false },
-    { "name": "EcoleDigitale", "repo": "bkourouma/ecoledigitale_web", "branch": "main", "packageManager": "pnpm@9.12.0", "install": "pnpm install --frozen-lockfile", "build": "pnpm run build", "start": "npx next start -H localhost -p {port}", "requiredChecks": ["Lint & TypeCheck", "Unit tests (Vitest)", "Build"], "pages": ["/", "/modules", "/demander-demo"], "autopilotEnabledObserved": false },
-    { "name": "ImmoTopia", "repo": "bkourouma/immotopia_website_v2", "branch": "main", "packageManager": "npm", "install": "npm ci --no-audit --no-fund", "build": "npm run build", "start": "npx next start -H localhost -p {port}", "requiredChecks": ["Vérifications"], "pages": ["/", "/gestion-locative-cote-divoire", "/en"], "autopilotEnabledObserved": true }
+    {
+      "name": "Alliance",
+      "repo": "bkourouma/allianceconsultants_net",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "npmConfig": {
+        "legacy-peer-deps": true
+      },
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "ci"
+      ],
+      "pages": [
+        "/",
+        "/services"
+      ],
+      "autopilotEnabledObserved": false,
+      "validationRef": "6b73485ce84c9ca49c2388d4915db9fce942c66e"
+    },
+    {
+      "name": "CliniquePro",
+      "repo": "bkourouma/cliniquepro_web_v2",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "Vérifications"
+      ],
+      "pages": [
+        "/",
+        "/fonctionnalites",
+        "/tarifs"
+      ],
+      "autopilotEnabledObserved": false,
+      "validationRef": "eda5b17e059ad85d7c75bb88e6f42774f2224575"
+    },
+    {
+      "name": "EcoleDigitale",
+      "repo": "bkourouma/ecoledigitale_web",
+      "branch": "main",
+      "packageManager": "pnpm@9.12.0",
+      "install": "pnpm install --frozen-lockfile",
+      "build": "pnpm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "Lint & TypeCheck",
+        "Unit tests (Vitest)",
+        "Build"
+      ],
+      "pages": [
+        "/",
+        "/modules",
+        "/demander-demo"
+      ],
+      "autopilotEnabledObserved": false,
+      "validationRef": "cc7a5a06b91f4bd2a5427780479ecb98b18cc5be"
+    },
+    {
+      "name": "ImmoTopia",
+      "repo": "bkourouma/immotopia_website_v2",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "Vérifications"
+      ],
+      "pages": [
+        "/",
+        "/gestion-locative-cote-divoire",
+        "/en"
+      ],
+      "autopilotEnabledObserved": true,
+      "validationRef": "daaa6874d5d61c76c6848711b6a5906eaa1c2efb"
+    }
   ]
 }

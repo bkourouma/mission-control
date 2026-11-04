@@ -96,7 +96,7 @@ l'emportent (`source: "parametre"`).
 **Environnement des commandes** : liste blanche (`PATH`, `TEMP`…) plus `CI=1`, `HOST=127.0.0.1`, `PORT`, `NEXT_TELEMETRY_DISABLED`.
 **`HOME` (et `USERPROFILE` sous Windows) est un dossier jetable** du passage, supprimé à la fin (sauf `--keep-running`) : le code du dépôt ne voit ni `~/.ssh`, ni `~/.config/gh`, ni `~/.npmrc`. Le cache npm du compte réel est conservé (`npm_config_cache`).
 Toute variable dont le nom contient `TOKEN`, `SECRET`, `PASSWORD`, `KEY` est exclue. `NODE_ENV=development` pendant l'installation (pour les
-outils de construction), `production` ensuite.
+outils de construction), `production` ensuite. `VERCEL_ENV` suit les mêmes valeurs imposées : le build et les sondes testent le contenu de production (robots indexable, brouillons masqués), même hors Vercel. Le serveur reste limité à la boucle locale ; cette valeur ne réalise aucun déploiement. Par exemple, EcoleDigitale impose aussi `VERCEL_ENV=production` dans son Dockerfile de production ; son mode preview interdit volontairement toute indexation.
 
 ## Test de fumée SEO
 

@@ -24,6 +24,8 @@ La CI [Recette superviseur](../../.github/workflows/superviseur-recette.yml) con
 
 La même CI qualifie ensuite les quatre dépôts publics aux `validationRef` exactes de `sites.json`, sans jeton transmis aux conteneurs. Installation, build, démarrage et sondes y ont accès au réseau ; l'image reste en lecture seule et seuls le checkout jetable, les résultats et le cache npm sont montés. L'artefact `recettes-sites-linux` conserve les contrats/SHA et les rapports de tous les sites, même après un échec. Mettre ces références à jour avant une nouvelle qualification.
 
+La recette et le moteur imposent `NODE_ENV=production` et `VERCEL_ENV=production` pour le build et le démarrage, comme le Dockerfile de production d'EcoleDigitale. Sans ce second indicateur, ce site génère volontairement un `robots.txt` interdisant tout le site et sert le contenu de preview. L'installation utilise `development` pour les deux variables. Cette simulation de contenu reste sur la boucle locale, sans déploiement ni secret ; elle ne supprime pas la protection des vrais previews.
+
 ## 3. Qualifier un site avant activation
 
 1. Installation figée réussie dans l'image candidate, sans modification inattendue du lockfile.

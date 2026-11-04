@@ -299,6 +299,7 @@ describe("previewEnv", () => {
       NODE_OPTIONS: "--inspect",
       PORT: "1",
       NODE_ENV: "development",
+      VERCEL_ENV: "preview",
       npm_config_cache: "/c",
       npm_config__authToken: "zzz",
       AUTRE: "x",
@@ -313,6 +314,7 @@ describe("previewEnv", () => {
       HOSTNAME: "127.0.0.1",
       PORT: "4150",
       NODE_ENV: "production",
+      VERCEL_ENV: "production",
       NEXT_TELEMETRY_DISABLED: "1",
       ASTRO_TELEMETRY_DISABLED: "1",
     });
@@ -321,8 +323,9 @@ describe("previewEnv", () => {
     expect(env.AUTRE).toBeUndefined();
   });
   it("extra est de confiance", () => {
-    expect(previewEnv({ port: 1, base: {}, extra: { NODE_ENV: "development", MON_TOKEN: "ok" } })).toMatchObject({
+    expect(previewEnv({ port: 1, base: {}, extra: { NODE_ENV: "development", VERCEL_ENV: "development", MON_TOKEN: "ok" } })).toMatchObject({
       NODE_ENV: "development",
+      VERCEL_ENV: "development",
       MON_TOKEN: "ok",
     });
   });

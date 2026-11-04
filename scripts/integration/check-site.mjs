@@ -17,7 +17,7 @@ export async function checkSite({ dir, out, pages = ["/"], installCommand = null
     const det = detectCommands({ pkg, files, port, staticServerPath: fileURLToPath(new URL("./static-server.mjs", import.meta.url)), overrides: { install: installCommand } });
     result.detection = { ...det, packageManagerDeclared: pkg?.packageManager ?? null };
     const env = previewEnv({ port, home, packageManager: det.packageManager?.name, extra: { NODE_OPTIONS: "--max-old-space-size=4096" } });
-    const installEnv = { ...env, NODE_ENV: "development", npm_config_maxsockets: "2", npm_config_fetch_retries: "3", npm_config_fetch_timeout: "120000" };
+    const installEnv = { ...env, NODE_ENV: "development", VERCEL_ENV: "development", npm_config_maxsockets: "2", npm_config_fetch_retries: "3", npm_config_fetch_timeout: "120000" };
     result.steps.manager = await checkPackageManager(det.packageManager, { cwd: dir, env: installEnv });
     if (!result.steps.manager.ok) return result;
     for (const [key, command] of [["install", det.install], ["build", det.build]]) {

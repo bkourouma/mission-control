@@ -226,7 +226,8 @@ const ENV_FORBIDDEN = /TOKEN|SECRET|PASSWORD|API_KEY|KEY/i;
 
 /**
  * Environnement transmis aux commandes du site : liste blanche tirée de `base`, valeurs imposées, puis `extra` (de confiance).
- * NODE_ENV=production est imposé : pour l'installation et la construction, passer `extra: { NODE_ENV: "development" }`
+ * NODE_ENV et VERCEL_ENV=production sont imposés pour tester le contenu publiable (robots, brouillons).
+ * Pour l'installation, passer `extra: { NODE_ENV: "development", VERCEL_ENV: "development" }`
  * (sinon les devDependencies ne sont pas installées).
  */
 export function previewEnv({ port, base = process.env, extra = {}, home = null, packageManager = null } = {}) {
@@ -260,6 +261,7 @@ export function previewEnv({ port, base = process.env, extra = {}, home = null, 
     HOSTNAME: "127.0.0.1",
     PORT: String(port),
     NODE_ENV: "production",
+    VERCEL_ENV: "production",
     NEXT_TELEMETRY_DISABLED: "1",
     ASTRO_TELEMETRY_DISABLED: "1",
   });

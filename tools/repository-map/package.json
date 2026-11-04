@@ -1,0 +1,9 @@
+{
+  "name": "mission-control-repository-map",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local, optional tooling for repository architecture audits",
+  "devDependencies": {
+    "dependency-cruiser": "18.7.2"
+  }
+}

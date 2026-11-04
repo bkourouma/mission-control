@@ -1,0 +1,425 @@
+{
+  "checkedAt": "2026-11-04T08:20:38.955Z",
+  "currentCheckout": "ff80d424c274932b87ae19ee8525b37f772b347f",
+  "confirmedGithubMaster": "dc69f6a9ff80c5c5b65e91fe52444a4f8ba1e4bd",
+  "aheadBehind": {
+    "ahead": 0,
+    "behind": 281
+  },
+  "githubCi": {
+    "runId": 41738544129,
+    "url": "https://github.com/bkourouma/mission-control/actions/runs/41738544129",
+    "checks": "success",
+    "deploy": "success",
+    "completedAt": "2026-11-03T23:42:00Z"
+  },
+  "baselineLint": "passed",
+  "baselineNextTypegen": "passed",
+  "baselineTypecheckAfterTypegen": "passed",
+  "mappingScriptSyntaxAndLint": "passed",
+  "tests": [
+    {
+      "name": "latest-autopilot-and-relay",
+      "sha": "dc69f6a9ff80c5c5b65e91fe52444a4f8ba1e4bd",
+      "success": true,
+      "startedAt": "2026-11-04T08:11:46.133Z",
+      "files": 21,
+      "total": 678,
+      "passed": 676,
+      "failed": 0,
+      "pending": 2,
+      "results": [
+        {
+          "file": "scripts/relay/relay-integration-follow-lib.test.mjs",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "scripts/relay/relay-integration-follow.test.mjs",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "scripts/relay/relay-verifier.test.mjs",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/approbation.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/authentification.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/chemins-proteges.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/config.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/consignes.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/contrats.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/controle-en-ligne.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/cycle.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/declencheurs.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/deploiement.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/etat-des-lieux.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/fusion.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/notifications.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/politique.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/ports.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/schemas.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/types.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo/autopilote/verificateur.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        }
+      ]
+    },
+    {
+      "name": "latest-umami",
+      "sha": "dc69f6a9ff80c5c5b65e91fe52444a4f8ba1e4bd",
+      "success": true,
+      "startedAt": "2026-11-04T08:19:44.251Z",
+      "files": 1,
+      "total": 22,
+      "passed": 22,
+      "failed": 0,
+      "pending": 0,
+      "results": [
+        {
+          "file": "src/lib/umami.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        }
+      ]
+    },
+    {
+      "name": "old-checkout-full-suite-unrestricted",
+      "sha": "ff80d424c274932b87ae19ee8525b37f772b347f",
+      "success": false,
+      "startedAt": "2026-11-04T08:10:17.729Z",
+      "files": 37,
+      "total": 599,
+      "passed": 548,
+      "failed": 3,
+      "pending": 48,
+      "results": [
+        {
+          "file": "scripts/collect-github.test.mjs",
+          "status": "failed",
+          "initializationError": false,
+          "failedTests": [
+            "collect-github (intégration) relève, rapporte en un seul POST et reste exécutable en CLI",
+            "collect-github (intégration) fait au plus 6 appels gh par dépôt courant (7 si rien depuis 7 jours) : 4 de suivi + 2 pour les sessions Claude"
+          ]
+        },
+        {
+          "file": "scripts/relay-claude.test.mjs",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "scripts/relay-outbox.test.mjs",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "scripts/sync-claude-sessions.test.mjs",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/proxy.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/claude-run-events.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/claude-runs.integration.test.ts",
+          "status": "failed",
+          "initializationError": true,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/claude-sessions.integration.test.ts",
+          "status": "failed",
+          "initializationError": true,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/crypto.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/digest.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/gsc.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/projects.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/repos.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/search.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo-audits.integration.test.ts",
+          "status": "failed",
+          "initializationError": true,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo-keywords.integration.test.ts",
+          "status": "failed",
+          "initializationError": true,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo-markdown.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/seo.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/serp.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/session.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/totp.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/umami.test.ts",
+          "status": "failed",
+          "initializationError": false,
+          "failedTests": [
+            "lecture des statistiques détail : séries, pages, pays, et « Direct » = visiteurs sans site référent"
+          ]
+        },
+        {
+          "file": "src/lib/agent/resolve.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/agent/schemas.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/alerts/outbox.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/alerts/rules.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/alerts/whatsapp.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/analyze.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/compose.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/gmail.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/html.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/imap.integration.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/imap.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/reply-text.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/smtp.integration.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/email/text.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        },
+        {
+          "file": "src/lib/youtube/core.test.ts",
+          "status": "passed",
+          "initializationError": false,
+          "failedTests": []
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Selected recent tests use available local runner/dependencies and simulated external services.",
+    "No fresh full dependency install/build or full recent suite run locally.",
+    "No current VPS inspection, dashboard browser session, external paid API call or live autopilot action."
+  ]
+}

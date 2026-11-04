@@ -1,0 +1,36 @@
+name: Recette superviseur
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/superviseur/**'
+      - 'scripts/integration/**'
+      - 'scripts/relay/**'
+      - 'scripts/relay-claude.mjs'
+      - '.github/workflows/superviseur-recette.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Recette image superviseur
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Controle statique
+        run: bash deploy/superviseur/controle-statique.sh
+      - name: Construire une image sans secrets
+        run: |
+          context="$(mktemp -d)"
+          cp deploy/superviseur/Dockerfile "$context/"
+          cp -R deploy/superviseur/bin "$context/bin"
+          mkdir "$context/relais"
+          cp scripts/relay-claude.mjs "$context/relais/"
+          cp -R scripts/relay scripts/integration "$context/relais/"
+          find "$context/relais" -type f -name '*.test.*' -delete
+          docker build -t superviseur-recette:ci "$context"
+      - name: Verifier npm, pnpm et une sonde HTTP en utilisateur non root
+        run: bash deploy/superviseur/recette-image.sh superviseur-recette:ci

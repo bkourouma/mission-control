@@ -1751,4 +1751,4 @@ L'audit technique du module SEO peut, site par site, rendre les pages avec un na
 - Les filtres de l'explorateur refusent `%` et `_` dans « contient », « commence par » et « finit par ».
 - La clé PageSpeed est facultative mais le quota sans clé est faible ; les mesures forcées sont limitées à 10 par jour et par site, et ce compteur, comme le verrou « une série à la fois », vaut par processus (serveur web et worker).
 - Le verrou d'une série PageSpeed à la fois et le drapeau `running` valent chacun par processus. Une série lancée par le worker (audit planifié) est donc invisible pour l'écran Vitesse du serveur web : il peut proposer une mesure à la demande pendant qu'elle tourne (l'écriture des mesures reste idempotente par site, URL, appareil et jour).
-- Pas encore de plan d'actions : aucun bouton « Créer une tâche » par problème.
+- Le module Actions permet de gérer idées et tâches. La présence d'un raccourci « Créer une tâche » pour chaque type de problème d'audit doit être vérifiée dans la recette navigateur.

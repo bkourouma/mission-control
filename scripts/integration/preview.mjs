@@ -199,7 +199,23 @@ export function detectCommands({ pkg = null, files = [], staticServerPath, overr
     if (install) install = install.replaceAll("{port}", p);
     if (build) build = build.replaceAll("{port}", p);
   }
-  return { kind, install, build, start, host, source, notes };
+  const declared = typeof pkg?.packageManager === "string" ? /^(npm|pnpm|yarn|bun)@(\d+\.\d+\.\d+)(?:\+[^\s]+)?$/.exec(pkg.packageManager) : null;
+  const packageManager = pkg && !asOverride(overrides.install) ? { name: pm, version: declared?.[1] === pm ? declared[2] : null } : null;
+  return { kind, install, build, start, host, source, notes, packageManager };
+}
+
+/** Verifie le gestionnaire avant toute installation ; les commandes imposees restent sous le controle de l'operateur. */
+export async function checkPackageManager(requirement, options = {}) {
+  if (!requirement) return { ok: true };
+  const { run = runStep, ...stepOptions } = options;
+  const command = `${requirement.name} --version`;
+  const step = await run("gestionnaire de paquets", command, { ...stepOptions, timeoutMs: 30_000, logMaxChars: 1000 });
+  if (!step.ok) return { ...step, logExcerpt: `Gestionnaire ${requirement.name} indisponible. Reconstruisez l'image du superviseur avec cet outil avant de relancer.\n${step.logExcerpt ?? ""}` };
+  const found = String(step.logExcerpt ?? "").trim().split(/\s+/).at(-1);
+  if (requirement.version && found !== requirement.version) {
+    return { ...step, ok: false, logExcerpt: `Version ${requirement.name} incompatible : ${found}, attendue ${requirement.version} (packageManager du depot).` };
+  }
+  return step;
 }
 
 const ENV_ALLOW = new Set([

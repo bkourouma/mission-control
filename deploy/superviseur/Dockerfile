@@ -9,6 +9,8 @@ FROM ${NODE_IMAGE}
 # Version de Claude Code ÉPINGLÉE (jamais « latest ») : une mise à jour est un choix, pas un hasard.
 # Méthode : paquet npm officiel @anthropic-ai/claude-code, sans mise à jour automatique (DISABLE_AUTOUPDATER).
 ARG CLAUDE_CODE_VERSION=2.1.311
+# Version du gestionnaire utilise par EcoleDigitale ; controlee avant chaque integration.
+ARG PNPM_VERSION=9.12.0
 # 1 = ajoute Chromium (paquet Debian) pour les tests de fumée des sites ; 0 (défaut) = image plus légère.
 ARG INSTALL_CHROMIUM=0
 # Version de gh (paquet du dépôt officiel GitHub). Vide = la plus récente disponible lors de la construction.
@@ -29,19 +31,20 @@ ENV TZ=Africa/Abidjan \
 
 # tini : arrêt propre · util-linux : flock · git en HTTPS seulement (jeton gh, pas de clé SSH dans le conteneur) ·
 # python3/make/g++ : compilation de modules natifs (better-sqlite3, sharp…) des sites testés · procps : ps pour le diagnostic.
-RUN apt-get update \
+RUN apt-get -o Acquire::Retries=3 update \
  && apt-get install -y --no-install-recommends tini bash util-linux git curl ca-certificates tzdata procps python3 make g++ gnupg \
  && mkdir -p -m 755 /etc/apt/keyrings \
- && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+ && curl --retry 3 --retry-all-errors --connect-timeout 15 -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
  && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
- && apt-get update \
+ && apt-get -o Acquire::Retries=3 update \
  && if [ -n "$GH_VERSION" ]; then apt-get install -y --no-install-recommends "gh=$GH_VERSION"; else apt-get install -y --no-install-recommends gh; fi \
  && if [ "$INSTALL_CHROMIUM" = "1" ]; then apt-get install -y --no-install-recommends chromium fonts-liberation; fi \
  && rm -rf /var/lib/apt/lists/*
 
-# Claude Code, version épinglée, puis contrôle que la version installée est bien celle demandée.
-RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+# Outils epingles, installes a la construction ; aucun telechargement de gestionnaire au demarrage d'un site.
+RUN npm install -g --no-audit --no-fund --allow-scripts=@anthropic-ai/claude-code "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "pnpm@${PNPM_VERSION}" \
+ && test "$(pnpm --version)" = "${PNPM_VERSION}" \
  && npm cache clean --force \
  && claude --version | grep -q "^${CLAUDE_CODE_VERSION}"
 

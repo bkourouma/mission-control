@@ -27,7 +27,7 @@ import {
   timeoutsFromEnv,
 } from "./core.mjs";
 import { addWorktree, changedFiles, createGit, detectDefaultBranch, fetchBranch, headSha, mergeBranch, pushIntegration, remoteSha, removeWorktree } from "./git.mjs";
-import { DEFAULT_PORT_RANGE, detectCommands, isPortFree, maskSecrets, parsePortRange, pickFreePort, previewEnv, releasePid, runStep, startServer, stopAllTracked } from "./preview.mjs";
+import { DEFAULT_PORT_RANGE, checkPackageManager, detectCommands, isPortFree, maskSecrets, parsePortRange, pickFreePort, previewEnv, releasePid, runStep, startServer, stopAllTracked } from "./preview.mjs";
 import { compareSmoke, deducePages, runSmoke } from "./smoke.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -67,6 +67,12 @@ async function previewSite({ dir, label, opts, timeouts, remaining, pages, port,
   const installEnv = previewEnv({ port, home: homeDir, extra: { NODE_ENV: "development" } });
   const clamp = (ms) => Math.max(5000, Math.min(ms, remaining()));
   const names = { install: "installation", build: "construction", start: "démarrage" };
+
+  const managerCheck = await checkPackageManager(det.packageManager, { cwd: dir, env: installEnv });
+  if (!managerCheck.ok) {
+    out.steps.install = { ...managerCheck, name: names.install, command: det.install, source: det.source.install };
+    return out;
+  }
 
   for (const key of ["install", "build"]) {
     checkAbort();

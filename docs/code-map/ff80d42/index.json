@@ -1,0 +1,4645 @@
+{
+  "summary": {
+    "ref": "HEAD",
+    "sha": "ff80d424c274932b87ae19ee8525b37f772b347f",
+    "generatedAt": "2026-11-04T08:10:54.298Z",
+    "trackedFiles": 339,
+    "codeFiles": 240,
+    "testFiles": 37,
+    "codeLines": 27086,
+    "testLines": 6586,
+    "pages": 17,
+    "routeHandlers": 63,
+    "explicitHttpMethods": 82,
+    "models": 24,
+    "enums": 16,
+    "migrations": 12,
+    "scannedModules": 240,
+    "circularImportWarnings": [],
+    "unresolvedInternalImports": [],
+    "mostImported": [
+      {
+        "file": "src/lib/http.ts",
+        "count": 80
+      },
+      {
+        "file": "src/lib/types.ts",
+        "count": 42
+      },
+      {
+        "file": "src/lib/db.ts",
+        "count": 34
+      },
+      {
+        "file": "src/components/ui/button.tsx",
+        "count": 31
+      },
+      {
+        "file": "src/lib/schemas.ts",
+        "count": 31
+      },
+      {
+        "file": "src/lib/utils.ts",
+        "count": 31
+      },
+      {
+        "file": "src/lib/api-client.ts",
+        "count": 30
+      },
+      {
+        "file": "src/lib/env.ts",
+        "count": 21
+      },
+      {
+        "file": "src/lib/format.ts",
+        "count": 21
+      },
+      {
+        "file": "src/components/ui/skeleton.tsx",
+        "count": 19
+      },
+      {
+        "file": "src/lib/analytics.ts",
+        "count": 18
+      },
+      {
+        "file": "src/lib/email/types.ts",
+        "count": 18
+      },
+      {
+        "file": "src/components/ui/input.tsx",
+        "count": 17
+      },
+      {
+        "file": "src/lib/auth.ts",
+        "count": 17
+      },
+      {
+        "file": "src/lib/repos.ts",
+        "count": 16
+      },
+      {
+        "file": "src/components/ui/label.tsx",
+        "count": 15
+      },
+      {
+        "file": "src/lib/youtube/core.ts",
+        "count": 15
+      },
+      {
+        "file": "src/lib/projects.ts",
+        "count": 13
+      },
+      {
+        "file": "src/lib/search.ts",
+        "count": 13
+      },
+      {
+        "file": "src/lib/email/accounts.ts",
+        "count": 12
+      },
+      {
+        "file": "src/lib/hooks.ts",
+        "count": 12
+      },
+      {
+        "file": "src/components/ui/native-select.tsx",
+        "count": 11
+      },
+      {
+        "file": "src/lib/email/errors.ts",
+        "count": 10
+      },
+      {
+        "file": "src/components/ui/dialog.tsx",
+        "count": 9
+      },
+      {
+        "file": "src/components/ui/textarea.tsx",
+        "count": 9
+      }
+    ],
+    "mostDependencies": [
+      {
+        "file": "src/components/youtube/channel-detail.tsx",
+        "count": 14
+      },
+      {
+        "file": "src/components/youtube/video-detail.tsx",
+        "count": 14
+      },
+      {
+        "file": "src/components/youtube/youtube-overview.tsx",
+        "count": 14
+      },
+      {
+        "file": "src/components/accounts/account-settings-dialog.tsx",
+        "count": 13
+      },
+      {
+        "file": "src/components/projects/claude-panel.tsx",
+        "count": 13
+      },
+      {
+        "file": "src/components/projects/kanban-board.tsx",
+        "count": 13
+      },
+      {
+        "file": "src/lib/seo-audits.ts",
+        "count": 13
+      },
+      {
+        "file": "src/components/email/create-task-dialog.tsx",
+        "count": 12
+      },
+      {
+        "file": "src/components/email/reading-pane.tsx",
+        "count": 12
+      },
+      {
+        "file": "src/components/projects/card-dialog.tsx",
+        "count": 12
+      },
+      {
+        "file": "src/components/runs/run-view.tsx",
+        "count": 12
+      },
+      {
+        "file": "src/components/sites/keywords-section.tsx",
+        "count": 12
+      },
+      {
+        "file": "src/components/youtube/ideas-view.tsx",
+        "count": 12
+      },
+      {
+        "file": "src/components/accounts/add-account-dialog.tsx",
+        "count": 11
+      },
+      {
+        "file": "src/components/email/unified-inbox.tsx",
+        "count": 11
+      },
+      {
+        "file": "src/components/sites/seo-agent-section.tsx",
+        "count": 11
+      },
+      {
+        "file": "src/components/sites/site-detail.tsx",
+        "count": 11
+      },
+      {
+        "file": "src/components/alerts/alerts-view.tsx",
+        "count": 10
+      },
+      {
+        "file": "src/components/projects/project-dialog.tsx",
+        "count": 10
+      },
+      {
+        "file": "src/components/projects/projects-overview.tsx",
+        "count": 10
+      },
+      {
+        "file": "src/components/sites/seo-delegate.tsx",
+        "count": 10
+      },
+      {
+        "file": "src/lib/alerts/engine.ts",
+        "count": 10
+      },
+      {
+        "file": "src/lib/email/accounts.ts",
+        "count": 10
+      },
+      {
+        "file": "src/worker/index.ts",
+        "count": 10
+      },
+      {
+        "file": "src/components/accounts/account-card.tsx",
+        "count": 9
+      }
+    ]
+  },
+  "groups": {
+    "scripts/collect-github.mjs": {
+      "files": 1,
+      "lines": 381
+    },
+    "scripts/migrate-accounts-to-prod.mjs": {
+      "files": 1,
+      "lines": 205
+    },
+    "scripts/relay-claude.mjs": {
+      "files": 1,
+      "lines": 918
+    },
+    "scripts/relay-outbox.mjs": {
+      "files": 1,
+      "lines": 193
+    },
+    "scripts/reset-2fa.ts": {
+      "files": 1,
+      "lines": 11
+    },
+    "scripts/seed-demo.ts": {
+      "files": 1,
+      "lines": 287
+    },
+    "scripts/seed-github-projects.ts": {
+      "files": 1,
+      "lines": 54
+    },
+    "scripts/seed-youtube-demo.ts": {
+      "files": 1,
+      "lines": 25
+    },
+    "scripts/sync-claude-sessions.mjs": {
+      "files": 1,
+      "lines": 544
+    },
+    "src/app/accounts": {
+      "files": 1,
+      "lines": 14
+    },
+    "src/app/alerts": {
+      "files": 1,
+      "lines": 9
+    },
+    "src/app/api/accounts": {
+      "files": 4,
+      "lines": 83
+    },
+    "src/app/api/agent": {
+      "files": 5,
+      "lines": 102
+    },
+    "src/app/api/alerts": {
+      "files": 3,
+      "lines": 78
+    },
+    "src/app/api/analytics": {
+      "files": 8,
+      "lines": 219
+    },
+    "src/app/api/auth": {
+      "files": 3,
+      "lines": 106
+    },
+    "src/app/api/cards": {
+      "files": 2,
+      "lines": 32
+    },
+    "src/app/api/emails": {
+      "files": 4,
+      "lines": 103
+    },
+    "src/app/api/ingest": {
+      "files": 8,
+      "lines": 276
+    },
+    "src/app/api/oauth": {
+      "files": 4,
+      "lines": 173
+    },
+    "src/app/api/projects": {
+      "files": 4,
+      "lines": 70
+    },
+    "src/app/api/runs": {
+      "files": 3,
+      "lines": 40
+    },
+    "src/app/api/sessions": {
+      "files": 2,
+      "lines": 25
+    },
+    "src/app/api/stats": {
+      "files": 1,
+      "lines": 8
+    },
+    "src/app/api/youtube": {
+      "files": 11,
+      "lines": 163
+    },
+    "src/app/inbox": {
+      "files": 1,
+      "lines": 28
+    },
+    "src/app/layout.tsx": {
+      "files": 1,
+      "lines": 34
+    },
+    "src/app/login": {
+      "files": 1,
+      "lines": 22
+    },
+    "src/app/manifest.ts": {
+      "files": 1,
+      "lines": 22
+    },
+    "src/app/page.tsx": {
+      "files": 1,
+      "lines": 49
+    },
+    "src/app/projects": {
+      "files": 2,
+      "lines": 19
+    },
+    "src/app/pwa-icon": {
+      "files": 1,
+      "lines": 30
+    },
+    "src/app/runs": {
+      "files": 1,
+      "lines": 10
+    },
+    "src/app/sessions": {
+      "files": 2,
+      "lines": 19
+    },
+    "src/app/setup": {
+      "files": 1,
+      "lines": 15
+    },
+    "src/app/sites": {
+      "files": 2,
+      "lines": 22
+    },
+    "src/app/youtube": {
+      "files": 4,
+      "lines": 41
+    },
+    "src/components/accounts": {
+      "files": 4,
+      "lines": 807
+    },
+    "src/components/alerts": {
+      "files": 1,
+      "lines": 300
+    },
+    "src/components/app-shell.tsx": {
+      "files": 1,
+      "lines": 138
+    },
+    "src/components/auth": {
+      "files": 4,
+      "lines": 318
+    },
+    "src/components/dashboard": {
+      "files": 5,
+      "lines": 397
+    },
+    "src/components/email": {
+      "files": 9,
+      "lines": 1262
+    },
+    "src/components/projects": {
+      "files": 6,
+      "lines": 1367
+    },
+    "src/components/providers.tsx": {
+      "files": 1,
+      "lines": 28
+    },
+    "src/components/runs": {
+      "files": 2,
+      "lines": 373
+    },
+    "src/components/sessions": {
+      "files": 3,
+      "lines": 390
+    },
+    "src/components/sites": {
+      "files": 11,
+      "lines": 2078
+    },
+    "src/components/ui": {
+      "files": 18,
+      "lines": 1272
+    },
+    "src/components/youtube": {
+      "files": 6,
+      "lines": 1828
+    },
+    "src/lib/agent": {
+      "files": 3,
+      "lines": 134
+    },
+    "src/lib/alerts": {
+      "files": 5,
+      "lines": 724
+    },
+    "src/lib/analytics-hooks.ts": {
+      "files": 1,
+      "lines": 56
+    },
+    "src/lib/analytics.ts": {
+      "files": 1,
+      "lines": 212
+    },
+    "src/lib/api-client.ts": {
+      "files": 1,
+      "lines": 37
+    },
+    "src/lib/async.ts": {
+      "files": 1,
+      "lines": 35
+    },
+    "src/lib/auth-config.ts": {
+      "files": 1,
+      "lines": 90
+    },
+    "src/lib/auth-session.ts": {
+      "files": 1,
+      "lines": 49
+    },
+    "src/lib/auth.ts": {
+      "files": 1,
+      "lines": 44
+    },
+    "src/lib/claude-run-events.ts": {
+      "files": 1,
+      "lines": 297
+    },
+    "src/lib/claude-runs.ts": {
+      "files": 1,
+      "lines": 285
+    },
+    "src/lib/claude-session-state.ts": {
+      "files": 1,
+      "lines": 68
+    },
+    "src/lib/claude-sessions.ts": {
+      "files": 1,
+      "lines": 216
+    },
+    "src/lib/crypto.ts": {
+      "files": 1,
+      "lines": 57
+    },
+    "src/lib/dashboard.ts": {
+      "files": 1,
+      "lines": 51
+    },
+    "src/lib/db.ts": {
+      "files": 1,
+      "lines": 24
+    },
+    "src/lib/digest.ts": {
+      "files": 1,
+      "lines": 84
+    },
+    "src/lib/email": {
+      "files": 15,
+      "lines": 2118
+    },
+    "src/lib/env.ts": {
+      "files": 1,
+      "lines": 67
+    },
+    "src/lib/format.ts": {
+      "files": 1,
+      "lines": 43
+    },
+    "src/lib/gsc.ts": {
+      "files": 1,
+      "lines": 267
+    },
+    "src/lib/hooks.ts": {
+      "files": 1,
+      "lines": 87
+    },
+    "src/lib/http.ts": {
+      "files": 1,
+      "lines": 46
+    },
+    "src/lib/kanban-hooks.ts": {
+      "files": 1,
+      "lines": 30
+    },
+    "src/lib/kanban.ts": {
+      "files": 1,
+      "lines": 79
+    },
+    "src/lib/login-guard.ts": {
+      "files": 1,
+      "lines": 58
+    },
+    "src/lib/navigate.ts": {
+      "files": 1,
+      "lines": 8
+    },
+    "src/lib/presets.ts": {
+      "files": 1,
+      "lines": 65
+    },
+    "src/lib/projects.ts": {
+      "files": 1,
+      "lines": 270
+    },
+    "src/lib/repos.ts": {
+      "files": 1,
+      "lines": 76
+    },
+    "src/lib/run-hooks.ts": {
+      "files": 1,
+      "lines": 84
+    },
+    "src/lib/schemas.ts": {
+      "files": 1,
+      "lines": 360
+    },
+    "src/lib/search.ts": {
+      "files": 1,
+      "lines": 179
+    },
+    "src/lib/seo-audits.ts": {
+      "files": 1,
+      "lines": 349
+    },
+    "src/lib/seo-hooks.ts": {
+      "files": 1,
+      "lines": 49
+    },
+    "src/lib/seo-keywords.ts": {
+      "files": 1,
+      "lines": 268
+    },
+    "src/lib/seo-markdown.ts": {
+      "files": 1,
+      "lines": 358
+    },
+    "src/lib/seo.ts": {
+      "files": 1,
+      "lines": 627
+    },
+    "src/lib/serp.ts": {
+      "files": 1,
+      "lines": 261
+    },
+    "src/lib/serper.ts": {
+      "files": 1,
+      "lines": 56
+    },
+    "src/lib/session-hooks.ts": {
+      "files": 1,
+      "lines": 84
+    },
+    "src/lib/session.ts": {
+      "files": 1,
+      "lines": 69
+    },
+    "src/lib/totp.ts": {
+      "files": 1,
+      "lines": 84
+    },
+    "src/lib/ttl-cache.ts": {
+      "files": 1,
+      "lines": 27
+    },
+    "src/lib/types.ts": {
+      "files": 1,
+      "lines": 264
+    },
+    "src/lib/umami.ts": {
+      "files": 1,
+      "lines": 226
+    },
+    "src/lib/utils.ts": {
+      "files": 1,
+      "lines": 2
+    },
+    "src/lib/youtube": {
+      "files": 8,
+      "lines": 2725
+    },
+    "src/lib/youtube-hooks.ts": {
+      "files": 1,
+      "lines": 59
+    },
+    "src/proxy.ts": {
+      "files": 1,
+      "lines": 63
+    },
+    "src/worker/index.ts": {
+      "files": 1,
+      "lines": 227
+    }
+  },
+  "routes": [
+    {
+      "file": "src/app/accounts/page.tsx",
+      "url": "/accounts",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/alerts/page.tsx",
+      "url": "/alerts",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/api/accounts/[id]/route.ts",
+      "url": "/api/accounts/[id]",
+      "kind": "handler",
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/accounts/[id]/sync/route.ts",
+      "url": "/api/accounts/[id]/sync",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/accounts/route.ts",
+      "url": "/api/accounts",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/accounts/test/route.ts",
+      "url": "/api/accounts/test",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/cards/[id]/route.ts",
+      "url": "/api/agent/cards/[id]",
+      "kind": "handler",
+      "methods": [
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/projects/[ref]/cards/route.ts",
+      "url": "/api/agent/projects/[ref]/cards",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/projects/[ref]/route.ts",
+      "url": "/api/agent/projects/[ref]",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/projects/route.ts",
+      "url": "/api/agent/projects",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/summary/route.ts",
+      "url": "/api/agent/summary",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/alerts/route.ts",
+      "url": "/api/alerts",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/alerts/settings/route.ts",
+      "url": "/api/alerts/settings",
+      "kind": "handler",
+      "methods": [
+        "PUT"
+      ]
+    },
+    {
+      "file": "src/app/api/alerts/test/route.ts",
+      "url": "/api/alerts/test",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/audits/route.ts",
+      "url": "/api/analytics/[id]/audits",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/keywords/[keywordId]/route.ts",
+      "url": "/api/analytics/[id]/keywords/[keywordId]",
+      "kind": "handler",
+      "methods": [
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/keywords/route.ts",
+      "url": "/api/analytics/[id]/keywords",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/repo/route.ts",
+      "url": "/api/analytics/[id]/repo",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "PUT"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/route.ts",
+      "url": "/api/analytics/[id]",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/search/keyword/route.ts",
+      "url": "/api/analytics/[id]/search/keyword",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/search/route.ts",
+      "url": "/api/analytics/[id]/search",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/route.ts",
+      "url": "/api/analytics",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/auth/2fa/begin/route.ts",
+      "url": "/api/auth/2fa/begin",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/auth/2fa/confirm/route.ts",
+      "url": "/api/auth/2fa/confirm",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/auth/login/route.ts",
+      "url": "/api/auth/login",
+      "kind": "handler",
+      "methods": [
+        "POST",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/cards/[id]/move/route.ts",
+      "url": "/api/cards/[id]/move",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/cards/[id]/route.ts",
+      "url": "/api/cards/[id]",
+      "kind": "handler",
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/emails/[id]/attachments/[index]/route.ts",
+      "url": "/api/emails/[id]/attachments/[index]",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/emails/[id]/reply/route.ts",
+      "url": "/api/emails/[id]/reply",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/emails/[id]/route.ts",
+      "url": "/api/emails/[id]",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/api/emails/route.ts",
+      "url": "/api/emails",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/openclaw/route.ts",
+      "url": "/api/ingest/openclaw",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/outbox/route.ts",
+      "url": "/api/ingest/outbox",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/repos/route.ts",
+      "url": "/api/ingest/repos",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/runs/[id]/publication/route.ts",
+      "url": "/api/ingest/runs/[id]/publication",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/runs/[id]/route.ts",
+      "url": "/api/ingest/runs/[id]",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/runs/claim/route.ts",
+      "url": "/api/ingest/runs/claim",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/sessions/route.ts",
+      "url": "/api/ingest/sessions",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/whatsapp/route.ts",
+      "url": "/api/ingest/whatsapp",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/oauth/google/callback/route.ts",
+      "url": "/api/oauth/google/callback",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/oauth/google/start/route.ts",
+      "url": "/api/oauth/google/start",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/oauth/youtube/callback/route.ts",
+      "url": "/api/oauth/youtube/callback",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/oauth/youtube/start/route.ts",
+      "url": "/api/oauth/youtube/start",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/projects/[id]/cards/route.ts",
+      "url": "/api/projects/[id]/cards",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/projects/[id]/route.ts",
+      "url": "/api/projects/[id]",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/projects/[id]/runs/route.ts",
+      "url": "/api/projects/[id]/runs",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/projects/route.ts",
+      "url": "/api/projects",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/runs/[id]/markdown/route.ts",
+      "url": "/api/runs/[id]/markdown",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/runs/[id]/route.ts",
+      "url": "/api/runs/[id]",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/runs/[id]/stop/route.ts",
+      "url": "/api/runs/[id]/stop",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/sessions/[id]/route.ts",
+      "url": "/api/sessions/[id]",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/sessions/route.ts",
+      "url": "/api/sessions",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/stats/route.ts",
+      "url": "/api/stats",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/channels/[id]/breakdowns/route.ts",
+      "url": "/api/youtube/channels/[id]/breakdowns",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/channels/[id]/comments/route.ts",
+      "url": "/api/youtube/channels/[id]/comments",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/channels/[id]/route.ts",
+      "url": "/api/youtube/channels/[id]",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/channels/[id]/sync/route.ts",
+      "url": "/api/youtube/channels/[id]/sync",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/competitors/route.ts",
+      "url": "/api/youtube/competitors",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/ideas/[id]/kanban/route.ts",
+      "url": "/api/youtube/ideas/[id]/kanban",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/ideas/[id]/route.ts",
+      "url": "/api/youtube/ideas/[id]",
+      "kind": "handler",
+      "methods": [
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/ideas/route.ts",
+      "url": "/api/youtube/ideas",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/route.ts",
+      "url": "/api/youtube",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/videos/[videoId]/localizations/route.ts",
+      "url": "/api/youtube/videos/[videoId]/localizations",
+      "kind": "handler",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/videos/[videoId]/route.ts",
+      "url": "/api/youtube/videos/[videoId]",
+      "kind": "handler",
+      "methods": [
+        "GET",
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/inbox/page.tsx",
+      "url": "/inbox",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/login/page.tsx",
+      "url": "/login",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/page.tsx",
+      "url": "/",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/projects/[id]/page.tsx",
+      "url": "/projects/[id]",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/projects/page.tsx",
+      "url": "/projects",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/pwa-icon/[size]/route.tsx",
+      "url": "/pwa-icon/[size]",
+      "kind": "handler",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/runs/[id]/page.tsx",
+      "url": "/runs/[id]",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/sessions/[id]/page.tsx",
+      "url": "/sessions/[id]",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/sessions/page.tsx",
+      "url": "/sessions",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/setup/2fa/page.tsx",
+      "url": "/setup/2fa",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/sites/[id]/page.tsx",
+      "url": "/sites/[id]",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/sites/page.tsx",
+      "url": "/sites",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/youtube/[id]/page.tsx",
+      "url": "/youtube/[id]",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/youtube/ideas/page.tsx",
+      "url": "/youtube/ideas",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/youtube/page.tsx",
+      "url": "/youtube",
+      "kind": "page",
+      "methods": []
+    },
+    {
+      "file": "src/app/youtube/videos/[videoId]/page.tsx",
+      "url": "/youtube/videos/[videoId]",
+      "kind": "page",
+      "methods": []
+    }
+  ],
+  "models": [
+    "Account",
+    "Email",
+    "OpenClawTask",
+    "SystemHeartbeat",
+    "WhatsAppMessage",
+    "Project",
+    "ProjectRepo",
+    "Milestone",
+    "ClaudeRun",
+    "ClaudeRunEvent",
+    "ClaudeSession",
+    "ClaudeSessionEvent",
+    "AlertSettings",
+    "AlertLog",
+    "AuthConfig",
+    "YoutubeChannel",
+    "YoutubeChannelDay",
+    "YoutubeChannelSnapshot",
+    "YoutubeVideo",
+    "YoutubeVideoSnapshot",
+    "YoutubeReachDay",
+    "YoutubeIdea",
+    "SeoKeyword",
+    "SerpCheck"
+  ],
+  "enums": [
+    "AccountProvider",
+    "AccountStatus",
+    "EmailPriority",
+    "EmailWorkflow",
+    "TaskStatus",
+    "SystemHealth",
+    "MessageDirection",
+    "ProjectStatus",
+    "CiStatus",
+    "MilestoneStatus",
+    "RunStatus",
+    "RunKind",
+    "SessionSource",
+    "YoutubeChannelKind",
+    "YoutubeChannelStatus",
+    "SeoKeywordStatus"
+  ],
+  "migrations": [
+    "prisma/migrations/20260929155056_init/migration.sql",
+    "prisma/migrations/20260929165007_reply_html_kanban/migration.sql",
+    "prisma/migrations/20260929174703_whatsapp_alerts/migration.sql",
+    "prisma/migrations/20261001202216_project_repos/migration.sql",
+    "prisma/migrations/20261001212510_alerts_code_digest/migration.sql",
+    "prisma/migrations/20261002141816_auth_2fa/migration.sql",
+    "prisma/migrations/20261003073914_claude_runs/migration.sql",
+    "prisma/migrations/20261003100000_claude_sessions/migration.sql",
+    "prisma/migrations/20261012120000_seo_audits/migration.sql",
+    "prisma/migrations/20261012212455_youtube/migration.sql",
+    "prisma/migrations/20261013080000_youtube_content_types/migration.sql",
+    "prisma/migrations/20261017090000_seo_keywords/migration.sql"
+  ],
+  "environmentKeys": [
+    "DATABASE_URL",
+    "ENCRYPTION_KEY",
+    "DASHBOARD_PASSWORD",
+    "AUTH_2FA",
+    "INGEST_TOKEN",
+    "APP_URL",
+    "UMAMI_URL",
+    "UMAMI_USERNAME",
+    "UMAMI_PASSWORD",
+    "GSC_CREDENTIALS",
+    "SERPER_API_KEY",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "SYNC_INTERVAL_SECONDS",
+    "INITIAL_SYNC_DAYS",
+    "INITIAL_SYNC_MAX_MESSAGES",
+    "WHATSAPP_PROVIDER",
+    "WHATSAPP_URL",
+    "WHATSAPP_TOKEN",
+    "WHATSAPP_INSTANCE",
+    "TWILIO_ACCOUNT_SID",
+    "TWILIO_AUTH_TOKEN",
+    "TWILIO_WHATSAPP_FROM",
+    "WHATSAPP_TO",
+    "VIP_SENDERS"
+  ],
+  "packageScripts": {
+    "dev": "next dev",
+    "worker": "tsx src/worker/index.ts",
+    "dev:all": "concurrently -k -n web,worker -c cyan,magenta \"next dev\" \"tsx watch src/worker/index.ts\"",
+    "build": "next build",
+    "start": "next start",
+    "start:all": "concurrently -k -n web,worker -c cyan,magenta \"next start\" \"tsx src/worker/index.ts\"",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "postinstall": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:studio": "prisma studio",
+    "db:seed": "tsx scripts/seed-demo.ts",
+    "db:unseed": "tsx scripts/seed-demo.ts --clear",
+    "db:seed-repos": "tsx scripts/seed-github-projects.ts",
+    "db:seed-youtube": "tsx scripts/seed-youtube-demo.ts",
+    "auth:reset-2fa": "tsx scripts/reset-2fa.ts"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.8.0",
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@googleapis/gmail": "^22.0.1",
+    "@prisma/adapter-better-sqlite3": "^7.10.0",
+    "@prisma/client": "^7.10.0",
+    "@tanstack/react-query": "^5.104.0",
+    "better-sqlite3": "^13.0.3",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.4.0",
+    "date-fns": "^4.4.0",
+    "google-auth-library": "^11.1.0",
+    "imapflow": "^2.1.2",
+    "lucide-react": "^1.48.0",
+    "mailparser": "^3.9.31",
+    "next": "16.3.7",
+    "next-themes": "^0.4.6",
+    "nodemailer": "^10.0.12",
+    "qrcode": "^1.5.4",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "sanitize-html": "^2.17.7",
+    "shadcn": "^4.21.0",
+    "sonner": "^2.0.8",
+    "tw-animate-css": "^1.4.0",
+    "zod": "^4.6.5"
+  },
+  "files": [
+    {
+      "file": "scripts/collect-github.mjs",
+      "lines": 381,
+      "test": false,
+      "client": false,
+      "exports": [
+        "splitCommand",
+        "mapCi",
+        "mapCommit",
+        "sumCounts",
+        "parseRecentPages",
+        "buildRepoReport",
+        "isRelayBranch",
+        "mapClaudeSessions",
+        "isEmptyRepoError",
+        "parseArgs",
+        "collectRepo",
+        "collectClaudeSessions",
+        "main"
+      ]
+    },
+    {
+      "file": "scripts/collect-github.test.mjs",
+      "lines": 419,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "scripts/migrate-accounts-to-prod.mjs",
+      "lines": 205,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "scripts/relay-claude.mjs",
+      "lines": 918,
+      "test": false,
+      "client": false,
+      "exports": [
+        "splitCommand",
+        "parseArgs",
+        "repoDirName",
+        "branchFor",
+        "parseIssueNumber",
+        "parsePrUrl",
+        "isTrustedAuthor",
+        "parseTrusted",
+        "unsafePaths",
+        "buildPrompt",
+        "ALLOWED_TOOLS",
+        "DISALLOWED_TOOLS",
+        "claudeArgs",
+        "SEO_ALLOWED_TOOLS",
+        "SEO_DISALLOWED_TOOLS",
+        "seoClaudeArgs",
+        "seoDirName",
+        "isSafeRelativePath",
+        "extractReportJson",
+        "isSafeReportDir",
+        "isSafeReportName",
+        "seoReportBranch",
+        "freeFileName",
+        "claudeEnv",
+        "clipStrings",
+        "commitMessage",
+        "prTitle",
+        "prBody",
+        "shortError",
+        "createLineSplitter",
+        "isHarmlessStderr",
+        "parseUnclipped",
+        "lineToEvent",
+        "createReporter",
+        "processSeoRun",
+        "processRun",
+        "main"
+      ]
+    },
+    {
+      "file": "scripts/relay-claude.test.mjs",
+      "lines": 884,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "scripts/relay-outbox.mjs",
+      "lines": 193,
+      "test": false,
+      "client": false,
+      "exports": [
+        "splitCommand",
+        "buildSendArgs",
+        "validateMessage",
+        "shortError",
+        "parseArgs",
+        "main"
+      ]
+    },
+    {
+      "file": "scripts/relay-outbox.test.mjs",
+      "lines": 229,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "scripts/reset-2fa.ts",
+      "lines": 11,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "scripts/seed-demo.ts",
+      "lines": 287,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "scripts/seed-github-projects.ts",
+      "lines": 54,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "scripts/seed-youtube-demo.ts",
+      "lines": 25,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "scripts/sync-claude-sessions.mjs",
+      "lines": 544,
+      "test": false,
+      "client": false,
+      "exports": [
+        "redact",
+        "relativize",
+        "toolTitle",
+        "userPromptText",
+        "parseTranscriptLine",
+        "readLines",
+        "repoFromRemote",
+        "parseProcessList",
+        "isClaudeProcess",
+        "listProcesses",
+        "gitRepoOf",
+        "readRegistry",
+        "scanTranscripts",
+        "createAgent",
+        "parseArgs",
+        "main"
+      ]
+    },
+    {
+      "file": "scripts/sync-claude-sessions.test.mjs",
+      "lines": 381,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/app/accounts/page.tsx",
+      "lines": 14,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "AccountsPage"
+      ]
+    },
+    {
+      "file": "src/app/alerts/page.tsx",
+      "lines": 9,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "AlertsPage"
+      ]
+    },
+    {
+      "file": "src/app/api/accounts/[id]/route.ts",
+      "lines": 23,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/accounts/[id]/sync/route.ts",
+      "lines": 14,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "maxDuration",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/accounts/route.ts",
+      "lines": 28,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/accounts/test/route.ts",
+      "lines": 18,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/cards/[id]/route.ts",
+      "lines": 19,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/projects/[ref]/cards/route.ts",
+      "lines": 21,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/projects/[ref]/route.ts",
+      "lines": 18,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/projects/route.ts",
+      "lines": 26,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/agent/summary/route.ts",
+      "lines": 18,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/alerts/route.ts",
+      "lines": 41,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/alerts/settings/route.ts",
+      "lines": 13,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "PUT"
+      ]
+    },
+    {
+      "file": "src/app/api/alerts/test/route.ts",
+      "lines": 24,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "maxDuration",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/audits/route.ts",
+      "lines": 36,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/keywords/[keywordId]/route.ts",
+      "lines": 26,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/keywords/route.ts",
+      "lines": 39,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/repo/route.ts",
+      "lines": 22,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "PUT"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/route.ts",
+      "lines": 22,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/search/keyword/route.ts",
+      "lines": 27,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/[id]/search/route.ts",
+      "lines": 27,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/analytics/route.ts",
+      "lines": 20,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/auth/2fa/begin/route.ts",
+      "lines": 16,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/auth/2fa/confirm/route.ts",
+      "lines": 28,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/auth/login/route.ts",
+      "lines": 62,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/cards/[id]/move/route.ts",
+      "lines": 14,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/cards/[id]/route.ts",
+      "lines": 18,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/emails/[id]/attachments/[index]/route.ts",
+      "lines": 44,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "maxDuration",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/emails/[id]/reply/route.ts",
+      "lines": 15,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "maxDuration",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/emails/[id]/route.ts",
+      "lines": 24,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/api/emails/route.ts",
+      "lines": 20,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/openclaw/route.ts",
+      "lines": 54,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/outbox/route.ts",
+      "lines": 28,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/repos/route.ts",
+      "lines": 69,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/runs/[id]/publication/route.ts",
+      "lines": 20,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/runs/[id]/route.ts",
+      "lines": 28,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/runs/claim/route.ts",
+      "lines": 19,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/sessions/route.ts",
+      "lines": 35,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/ingest/whatsapp/route.ts",
+      "lines": 23,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/oauth/google/callback/route.ts",
+      "lines": 54,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/oauth/google/start/route.ts",
+      "lines": 42,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/oauth/youtube/callback/route.ts",
+      "lines": 43,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/oauth/youtube/start/route.ts",
+      "lines": 34,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/projects/[id]/cards/route.ts",
+      "lines": 13,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/projects/[id]/route.ts",
+      "lines": 24,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/projects/[id]/runs/route.ts",
+      "lines": 19,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/projects/route.ts",
+      "lines": 14,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/runs/[id]/markdown/route.ts",
+      "lines": 15,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/runs/[id]/route.ts",
+      "lines": 13,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/runs/[id]/stop/route.ts",
+      "lines": 12,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/sessions/[id]/route.ts",
+      "lines": 13,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/sessions/route.ts",
+      "lines": 12,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/stats/route.ts",
+      "lines": 8,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/channels/[id]/breakdowns/route.ts",
+      "lines": 13,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/channels/[id]/comments/route.ts",
+      "lines": 12,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/channels/[id]/route.ts",
+      "lines": 21,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "DELETE"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/channels/[id]/sync/route.ts",
+      "lines": 16,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "maxDuration",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/competitors/route.ts",
+      "lines": 14,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/ideas/[id]/kanban/route.ts",
+      "lines": 12,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/ideas/[id]/route.ts",
+      "lines": 13,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/ideas/route.ts",
+      "lines": 21,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/route.ts",
+      "lines": 8,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/videos/[videoId]/localizations/route.ts",
+      "lines": 13,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "POST"
+      ]
+    },
+    {
+      "file": "src/app/api/youtube/videos/[videoId]/route.ts",
+      "lines": 20,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "GET",
+        "PATCH"
+      ]
+    },
+    {
+      "file": "src/app/inbox/page.tsx",
+      "lines": 28,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "InboxPage"
+      ]
+    },
+    {
+      "file": "src/app/layout.tsx",
+      "lines": 34,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "viewport",
+        "RootLayout"
+      ]
+    },
+    {
+      "file": "src/app/login/page.tsx",
+      "lines": 22,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "dynamic",
+        "LoginPage"
+      ]
+    },
+    {
+      "file": "src/app/manifest.ts",
+      "lines": 22,
+      "test": false,
+      "client": false,
+      "exports": [
+        "manifest"
+      ]
+    },
+    {
+      "file": "src/app/page.tsx",
+      "lines": 49,
+      "test": false,
+      "client": false,
+      "exports": [
+        "dynamic",
+        "HomePage"
+      ]
+    },
+    {
+      "file": "src/app/projects/[id]/page.tsx",
+      "lines": 10,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "ProjectBoardPage"
+      ]
+    },
+    {
+      "file": "src/app/projects/page.tsx",
+      "lines": 9,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "ProjectsPage"
+      ]
+    },
+    {
+      "file": "src/app/pwa-icon/[size]/route.tsx",
+      "lines": 30,
+      "test": false,
+      "client": false,
+      "exports": [
+        "GET"
+      ]
+    },
+    {
+      "file": "src/app/runs/[id]/page.tsx",
+      "lines": 10,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "RunPage"
+      ]
+    },
+    {
+      "file": "src/app/sessions/[id]/page.tsx",
+      "lines": 10,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "SessionPage"
+      ]
+    },
+    {
+      "file": "src/app/sessions/page.tsx",
+      "lines": 9,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "SessionsPage"
+      ]
+    },
+    {
+      "file": "src/app/setup/2fa/page.tsx",
+      "lines": 15,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "dynamic",
+        "Setup2faPage"
+      ]
+    },
+    {
+      "file": "src/app/sites/[id]/page.tsx",
+      "lines": 11,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "SitePage"
+      ]
+    },
+    {
+      "file": "src/app/sites/page.tsx",
+      "lines": 11,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "SitesPage"
+      ]
+    },
+    {
+      "file": "src/app/youtube/[id]/page.tsx",
+      "lines": 11,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "YoutubeChannelPage"
+      ]
+    },
+    {
+      "file": "src/app/youtube/ideas/page.tsx",
+      "lines": 9,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "YoutubeIdeasPage"
+      ]
+    },
+    {
+      "file": "src/app/youtube/page.tsx",
+      "lines": 11,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "YoutubePage"
+      ]
+    },
+    {
+      "file": "src/app/youtube/videos/[videoId]/page.tsx",
+      "lines": 10,
+      "test": false,
+      "client": false,
+      "exports": [
+        "metadata",
+        "YoutubeVideoPage"
+      ]
+    },
+    {
+      "file": "src/components/accounts/account-card.tsx",
+      "lines": 163,
+      "test": false,
+      "client": true,
+      "exports": [
+        "AccountCard"
+      ]
+    },
+    {
+      "file": "src/components/accounts/account-settings-dialog.tsx",
+      "lines": 220,
+      "test": false,
+      "client": true,
+      "exports": [
+        "AccountSettingsDialog"
+      ]
+    },
+    {
+      "file": "src/components/accounts/accounts-view.tsx",
+      "lines": 103,
+      "test": false,
+      "client": true,
+      "exports": [
+        "AccountsView"
+      ]
+    },
+    {
+      "file": "src/components/accounts/add-account-dialog.tsx",
+      "lines": 321,
+      "test": false,
+      "client": true,
+      "exports": [
+        "AddAccountDialog"
+      ]
+    },
+    {
+      "file": "src/components/alerts/alerts-view.tsx",
+      "lines": 300,
+      "test": false,
+      "client": true,
+      "exports": [
+        "AlertsView"
+      ]
+    },
+    {
+      "file": "src/components/app-shell.tsx",
+      "lines": 138,
+      "test": false,
+      "client": true,
+      "exports": [
+        "AppShell"
+      ]
+    },
+    {
+      "file": "src/components/auth/auth-card.tsx",
+      "lines": 24,
+      "test": false,
+      "client": false,
+      "exports": [
+        "AuthCard"
+      ]
+    },
+    {
+      "file": "src/components/auth/login-form.tsx",
+      "lines": 101,
+      "test": false,
+      "client": true,
+      "exports": [
+        "LoginForm"
+      ]
+    },
+    {
+      "file": "src/components/auth/logout-button.tsx",
+      "lines": 32,
+      "test": false,
+      "client": true,
+      "exports": [
+        "LogoutButton"
+      ]
+    },
+    {
+      "file": "src/components/auth/setup-2fa.tsx",
+      "lines": 161,
+      "test": false,
+      "client": true,
+      "exports": [
+        "Setup2fa"
+      ]
+    },
+    {
+      "file": "src/components/dashboard/auto-refresh.tsx",
+      "lines": 17,
+      "test": false,
+      "client": true,
+      "exports": [
+        "AutoRefresh"
+      ]
+    },
+    {
+      "file": "src/components/dashboard/blocks.tsx",
+      "lines": 219,
+      "test": false,
+      "client": false,
+      "exports": [
+        "StatTile",
+        "VpsHealthTile",
+        "WhatsAppAlertsTile",
+        "OpenClawPanel",
+        "ProjectsPanel",
+        "WhatsAppPanel"
+      ]
+    },
+    {
+      "file": "src/components/dashboard/email-stat-tiles.tsx",
+      "lines": 45,
+      "test": false,
+      "client": true,
+      "exports": [
+        "EmailStatTiles"
+      ]
+    },
+    {
+      "file": "src/components/dashboard/home-email-feed.tsx",
+      "lines": 66,
+      "test": false,
+      "client": true,
+      "exports": [
+        "HomeEmailFeed"
+      ]
+    },
+    {
+      "file": "src/components/dashboard/panel.tsx",
+      "lines": 50,
+      "test": false,
+      "client": false,
+      "exports": [
+        "Panel",
+        "EmptyPanel"
+      ]
+    },
+    {
+      "file": "src/components/email/attachments.tsx",
+      "lines": 75,
+      "test": false,
+      "client": true,
+      "exports": [
+        "Attachments"
+      ]
+    },
+    {
+      "file": "src/components/email/create-task-dialog.tsx",
+      "lines": 158,
+      "test": false,
+      "client": true,
+      "exports": [
+        "CreateTaskDialog"
+      ]
+    },
+    {
+      "file": "src/components/email/email-body.tsx",
+      "lines": 131,
+      "test": false,
+      "client": true,
+      "exports": [
+        "Linkified",
+        "buildEmailDocument",
+        "EmailBody"
+      ]
+    },
+    {
+      "file": "src/components/email/email-row.tsx",
+      "lines": 95,
+      "test": false,
+      "client": true,
+      "exports": [
+        "WorkflowChip",
+        "EmailRow"
+      ]
+    },
+    {
+      "file": "src/components/email/priority-badge.tsx",
+      "lines": 35,
+      "test": false,
+      "client": false,
+      "exports": [
+        "PRIORITY_LABEL",
+        "PriorityBadge"
+      ]
+    },
+    {
+      "file": "src/components/email/quick-actions.tsx",
+      "lines": 74,
+      "test": false,
+      "client": true,
+      "exports": [
+        "QuickActions"
+      ]
+    },
+    {
+      "file": "src/components/email/reading-pane.tsx",
+      "lines": 188,
+      "test": false,
+      "client": true,
+      "exports": [
+        "ReadingPane"
+      ]
+    },
+    {
+      "file": "src/components/email/reply-composer.tsx",
+      "lines": 180,
+      "test": false,
+      "client": true,
+      "exports": [
+        "ReplyMode",
+        "ReplyComposer"
+      ]
+    },
+    {
+      "file": "src/components/email/unified-inbox.tsx",
+      "lines": 326,
+      "test": false,
+      "client": true,
+      "exports": [
+        "InboxInitial",
+        "UnifiedInbox"
+      ]
+    },
+    {
+      "file": "src/components/projects/card-dialog.tsx",
+      "lines": 210,
+      "test": false,
+      "client": true,
+      "exports": [
+        "CardDraft",
+        "CardDialog"
+      ]
+    },
+    {
+      "file": "src/components/projects/claude-panel.tsx",
+      "lines": 208,
+      "test": false,
+      "client": true,
+      "exports": [
+        "ClaudePanel"
+      ]
+    },
+    {
+      "file": "src/components/projects/kanban-board.tsx",
+      "lines": 463,
+      "test": false,
+      "client": true,
+      "exports": [
+        "KanbanBoard"
+      ]
+    },
+    {
+      "file": "src/components/projects/project-dialog.tsx",
+      "lines": 189,
+      "test": false,
+      "client": true,
+      "exports": [
+        "ProjectColorPicker",
+        "ProjectDialog"
+      ]
+    },
+    {
+      "file": "src/components/projects/projects-overview.tsx",
+      "lines": 178,
+      "test": false,
+      "client": true,
+      "exports": [
+        "ProjectsOverview"
+      ]
+    },
+    {
+      "file": "src/components/projects/repo-status.tsx",
+      "lines": 119,
+      "test": false,
+      "client": false,
+      "exports": [
+        "CiIcon",
+        "RepoSummary",
+        "RepoPanel"
+      ]
+    },
+    {
+      "file": "src/components/providers.tsx",
+      "lines": 28,
+      "test": false,
+      "client": true,
+      "exports": [
+        "Providers"
+      ]
+    },
+    {
+      "file": "src/components/runs/run-status-badge.tsx",
+      "lines": 19,
+      "test": false,
+      "client": false,
+      "exports": [
+        "RunStatusBadge"
+      ]
+    },
+    {
+      "file": "src/components/runs/run-view.tsx",
+      "lines": 354,
+      "test": false,
+      "client": true,
+      "exports": [
+        "TimelineRow",
+        "RunView"
+      ]
+    },
+    {
+      "file": "src/components/sessions/session-state-badge.tsx",
+      "lines": 21,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SessionStateBadge"
+      ]
+    },
+    {
+      "file": "src/components/sessions/session-view.tsx",
+      "lines": 147,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SessionView"
+      ]
+    },
+    {
+      "file": "src/components/sessions/sessions-view.tsx",
+      "lines": 222,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SessionsView"
+      ]
+    },
+    {
+      "file": "src/components/sites/keywords-section.tsx",
+      "lines": 435,
+      "test": false,
+      "client": true,
+      "exports": [
+        "KeywordsSection"
+      ]
+    },
+    {
+      "file": "src/components/sites/parts.tsx",
+      "lines": 134,
+      "test": false,
+      "client": false,
+      "exports": [
+        "RangeTabs",
+        "Delta",
+        "StatTile",
+        "ActiveNow",
+        "BarList",
+        "SetupPanel"
+      ]
+    },
+    {
+      "file": "src/components/sites/position-chart.tsx",
+      "lines": 171,
+      "test": false,
+      "client": true,
+      "exports": [
+        "PositionChart"
+      ]
+    },
+    {
+      "file": "src/components/sites/search-section.tsx",
+      "lines": 265,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SearchSection"
+      ]
+    },
+    {
+      "file": "src/components/sites/seo-agent-section.tsx",
+      "lines": 125,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SeoAgentSection"
+      ]
+    },
+    {
+      "file": "src/components/sites/seo-delegate.tsx",
+      "lines": 127,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SiteRepoSelect",
+        "DelegateForm"
+      ]
+    },
+    {
+      "file": "src/components/sites/seo-report.tsx",
+      "lines": 264,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SeoReportView"
+      ]
+    },
+    {
+      "file": "src/components/sites/site-detail.tsx",
+      "lines": 111,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SiteDetail"
+      ]
+    },
+    {
+      "file": "src/components/sites/sites-overview.tsx",
+      "lines": 108,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SitesOverview"
+      ]
+    },
+    {
+      "file": "src/components/sites/traffic-chart.tsx",
+      "lines": 176,
+      "test": false,
+      "client": true,
+      "exports": [
+        "TrafficChart"
+      ]
+    },
+    {
+      "file": "src/components/sites/visibility-chart.tsx",
+      "lines": 162,
+      "test": false,
+      "client": true,
+      "exports": [
+        "SERIES_COLORS",
+        "VisibilityChart"
+      ]
+    },
+    {
+      "file": "src/components/ui/badge.tsx",
+      "lines": 52,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/button.tsx",
+      "lines": 58,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/card.tsx",
+      "lines": 103,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/checkbox.tsx",
+      "lines": 29,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/dialog.tsx",
+      "lines": 161,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/dropdown-menu.tsx",
+      "lines": 268,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/input.tsx",
+      "lines": 20,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/label.tsx",
+      "lines": 20,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/native-select.tsx",
+      "lines": 18,
+      "test": false,
+      "client": false,
+      "exports": [
+        "NativeSelect"
+      ]
+    },
+    {
+      "file": "src/components/ui/scroll-area.tsx",
+      "lines": 55,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/select.tsx",
+      "lines": 201,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/separator.tsx",
+      "lines": 25,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/skeleton.tsx",
+      "lines": 14,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/sonner.tsx",
+      "lines": 50,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/switch.tsx",
+      "lines": 32,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/tabs.tsx",
+      "lines": 82,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/textarea.tsx",
+      "lines": 18,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/components/ui/tooltip.tsx",
+      "lines": 66,
+      "test": false,
+      "client": true,
+      "exports": []
+    },
+    {
+      "file": "src/components/youtube/channel-detail.tsx",
+      "lines": 604,
+      "test": false,
+      "client": true,
+      "exports": [
+        "ChannelDetail"
+      ]
+    },
+    {
+      "file": "src/components/youtube/ideas-view.tsx",
+      "lines": 239,
+      "test": false,
+      "client": true,
+      "exports": [
+        "IdeaRow",
+        "IdeasView"
+      ]
+    },
+    {
+      "file": "src/components/youtube/line-chart.tsx",
+      "lines": 217,
+      "test": false,
+      "client": true,
+      "exports": [
+        "ChartPoint",
+        "LineChart"
+      ]
+    },
+    {
+      "file": "src/components/youtube/parts.tsx",
+      "lines": 162,
+      "test": false,
+      "client": true,
+      "exports": [
+        "YtRangeTabs",
+        "ChannelAvatar",
+        "Thumb",
+        "OutlierBadge",
+        "LaunchBadge",
+        "FormatBadge",
+        "Section",
+        "FindingList",
+        "Progress",
+        "Notice"
+      ]
+    },
+    {
+      "file": "src/components/youtube/video-detail.tsx",
+      "lines": 320,
+      "test": false,
+      "client": true,
+      "exports": [
+        "VideoDetail"
+      ]
+    },
+    {
+      "file": "src/components/youtube/youtube-overview.tsx",
+      "lines": 286,
+      "test": false,
+      "client": true,
+      "exports": [
+        "YoutubeOverview",
+        "ChannelStatus"
+      ]
+    },
+    {
+      "file": "src/lib/agent/log.ts",
+      "lines": 22,
+      "test": false,
+      "client": false,
+      "exports": [
+        "projectCreatedLine",
+        "cardCreatedLine",
+        "cardUpdatedLine",
+        "logAgent"
+      ]
+    },
+    {
+      "file": "src/lib/agent/resolve.test.ts",
+      "lines": 84,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/agent/resolve.ts",
+      "lines": 78,
+      "test": false,
+      "client": false,
+      "exports": [
+        "ProjectCandidate",
+        "ProjectMatch",
+        "normalizeRef",
+        "matchProject",
+        "matchError",
+        "resolveProject"
+      ]
+    },
+    {
+      "file": "src/lib/agent/schemas.test.ts",
+      "lines": 69,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/agent/schemas.ts",
+      "lines": 34,
+      "test": false,
+      "client": false,
+      "exports": [
+        "agentDueDate",
+        "agentCardCreateSchema",
+        "agentCardPatchSchema"
+      ]
+    },
+    {
+      "file": "src/lib/alerts/engine.ts",
+      "lines": 206,
+      "test": false,
+      "client": false,
+      "exports": [
+        "RunStatus",
+        "RunResult",
+        "collectAlerts",
+        "runAlerts"
+      ]
+    },
+    {
+      "file": "src/lib/alerts/outbox.test.ts",
+      "lines": 48,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/alerts/outbox.ts",
+      "lines": 57,
+      "test": false,
+      "client": false,
+      "exports": [
+        "OUTBOX_BATCH_SIZE",
+        "OUTBOX_MAX_ATTEMPTS",
+        "OutboxState",
+        "nextOutboxState",
+        "enqueueOutbox",
+        "listOutbox",
+        "acknowledgeOutbox"
+      ]
+    },
+    {
+      "file": "src/lib/alerts/rules.test.ts",
+      "lines": 363,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/alerts/rules.ts",
+      "lines": 290,
+      "test": false,
+      "client": false,
+      "exports": [
+        "AlertKind",
+        "PendingAlert",
+        "isValidTime",
+        "inQuietHours",
+        "isoWeekKey",
+        "tomorrowYmd",
+        "emailAlert",
+        "cardBlockedAlert",
+        "cardOverdueAlert",
+        "taskErrorAlert",
+        "vpsOfflineAlert",
+        "cardDueSoonAlert",
+        "repoCiFailedAlert",
+        "projectStaleAlert",
+        "ciFailedAlerts",
+        "staleAlerts",
+        "DueCard",
+        "dueSoonAlerts",
+        "digestDueAt",
+        "isDigestDue",
+        "morningDigestAlert",
+        "composeDigest"
+      ]
+    },
+    {
+      "file": "src/lib/alerts/settings.ts",
+      "lines": 37,
+      "test": false,
+      "client": false,
+      "exports": [
+        "getAlertSettings",
+        "effectiveRecipient",
+        "updateAlertSettings"
+      ]
+    },
+    {
+      "file": "src/lib/alerts/whatsapp.test.ts",
+      "lines": 119,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/alerts/whatsapp.ts",
+      "lines": 134,
+      "test": false,
+      "client": false,
+      "exports": [
+        "GatewayProvider",
+        "HttpGatewayConfig",
+        "GatewayConfig",
+        "GatewayStatus",
+        "normalizeRecipient",
+        "readGatewayConfig",
+        "PreparedRequest",
+        "buildGatewayRequest",
+        "WhatsAppError",
+        "sendWhatsApp"
+      ]
+    },
+    {
+      "file": "src/lib/analytics-hooks.ts",
+      "lines": 56,
+      "test": false,
+      "client": true,
+      "exports": [
+        "useOverview",
+        "SearchResponse",
+        "useSearch",
+        "useKeyword",
+        "useSiteDetail"
+      ]
+    },
+    {
+      "file": "src/lib/analytics.ts",
+      "lines": 212,
+      "test": false,
+      "client": false,
+      "exports": [
+        "RANGES",
+        "Range",
+        "DEFAULT_RANGE",
+        "parseRange",
+        "RANGE_LABEL",
+        "RANGE_PHRASE",
+        "Unit",
+        "Span",
+        "spanOf",
+        "Totals",
+        "EMPTY_TOTALS",
+        "SiteInfo",
+        "OverviewItem",
+        "SeriesPoint",
+        "MetricRow",
+        "OverviewDto",
+        "DetailDto",
+        "NotConfiguredDto",
+        "percentChange",
+        "bounceRate",
+        "avgDuration",
+        "formatDuration",
+        "formatCount",
+        "bucketKey",
+        "mergeSeries",
+        "deviceLabel",
+        "browserLabel",
+        "countryLabel"
+      ]
+    },
+    {
+      "file": "src/lib/api-client.ts",
+      "lines": 37,
+      "test": false,
+      "client": false,
+      "exports": [
+        "ApiError",
+        "api"
+      ]
+    },
+    {
+      "file": "src/lib/async.ts",
+      "lines": 35,
+      "test": false,
+      "client": false,
+      "exports": [
+        "mapLimit",
+        "sleep",
+        "withRetry"
+      ]
+    },
+    {
+      "file": "src/lib/auth-config.ts",
+      "lines": 90,
+      "test": false,
+      "client": false,
+      "exports": [
+        "isTwoFactorEnrolled",
+        "beginEnrollment",
+        "confirmEnrollment",
+        "verifySecondFactor",
+        "recoveryCodesLeft",
+        "resetTwoFactor"
+      ]
+    },
+    {
+      "file": "src/lib/auth-session.ts",
+      "lines": 49,
+      "test": false,
+      "client": false,
+      "exports": [
+        "readSession",
+        "requireConfiguredPassword",
+        "withSession",
+        "clearedSession",
+        "safeNext"
+      ]
+    },
+    {
+      "file": "src/lib/auth.ts",
+      "lines": 44,
+      "test": false,
+      "client": false,
+      "exports": [
+        "safeEqual",
+        "isSameOrigin",
+        "requireAgentToken",
+        "requireIngestToken"
+      ]
+    },
+    {
+      "file": "src/lib/claude-run-events.test.ts",
+      "lines": 206,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/claude-run-events.ts",
+      "lines": 297,
+      "test": false,
+      "client": false,
+      "exports": [
+        "RunStatus",
+        "RunEventKind",
+        "EventRow",
+        "MAX_DETAIL",
+        "MAX_TITLE",
+        "MAX_EVENTS_PER_RUN",
+        "STALE_RUN_MS",
+        "isTerminal",
+        "isActive",
+        "redactSecrets",
+        "relativePath",
+        "toolTitle",
+        "normalizeStreamEvent",
+        "RunInfo",
+        "extractRunInfo",
+        "nextRunStatus",
+        "stopOutcome",
+        "RUN_STATUS_META",
+        "formatDuration",
+        "TimelineItem",
+        "buildTimeline",
+        "touchedFiles"
+      ]
+    },
+    {
+      "file": "src/lib/claude-runs.integration.test.ts",
+      "lines": 228,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/claude-runs.ts",
+      "lines": 285,
+      "test": false,
+      "client": false,
+      "exports": [
+        "EVENTS_PAGE_SIZE",
+        "RUNS_LIST_SIZE",
+        "toRunDto",
+        "createRun",
+        "listRuns",
+        "readReport",
+        "getRun",
+        "requestStop",
+        "ClaimedIssueRun",
+        "ClaimedSeoRun",
+        "ClaimedRun",
+        "claimNextRun",
+        "ReportResult",
+        "recordReport"
+      ]
+    },
+    {
+      "file": "src/lib/claude-session-state.ts",
+      "lines": 68,
+      "test": false,
+      "client": false,
+      "exports": [
+        "LocalSessionState",
+        "CloudSessionState",
+        "WORKING_MS",
+        "AGENT_STALE_MS",
+        "CLOUD_RECENT_MS",
+        "LocalSessionFacts",
+        "localSessionState",
+        "CloudSessionFacts",
+        "cloudSessionState",
+        "LOCAL_STATE_META",
+        "CLOUD_STATE_META",
+        "extractSessionUrl",
+        "isRelayBranch",
+        "cloudKey"
+      ]
+    },
+    {
+      "file": "src/lib/claude-sessions.integration.test.ts",
+      "lines": 212,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/claude-sessions.ts",
+      "lines": 216,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SESSION_EVENTS_PAGE_SIZE",
+        "MAX_EVENTS_PER_SESSION",
+        "LOCAL_WINDOW_MS",
+        "CLOUD_WINDOW_MS",
+        "toSessionDto",
+        "resolveProject",
+        "listSessions",
+        "getSession",
+        "sessionCursors",
+        "recordSessionReport",
+        "recordCloudSessions"
+      ]
+    },
+    {
+      "file": "src/lib/crypto.test.ts",
+      "lines": 30,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/crypto.ts",
+      "lines": 57,
+      "test": false,
+      "client": false,
+      "exports": [
+        "encryptString",
+        "decryptString",
+        "encryptJson",
+        "decryptJson"
+      ]
+    },
+    {
+      "file": "src/lib/dashboard.ts",
+      "lines": 51,
+      "test": false,
+      "client": false,
+      "exports": [
+        "HEARTBEAT_TIMEOUT_MS",
+        "HealthState",
+        "HealthView",
+        "getDashboardData",
+        "DashboardData"
+      ]
+    },
+    {
+      "file": "src/lib/db.ts",
+      "lines": 24,
+      "test": false,
+      "client": false,
+      "exports": [
+        "prisma"
+      ]
+    },
+    {
+      "file": "src/lib/digest.test.ts",
+      "lines": 176,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/digest.ts",
+      "lines": 84,
+      "test": false,
+      "client": false,
+      "exports": [
+        "DEMO_TAG",
+        "isDemoProject",
+        "activeProjects",
+        "DIGEST_MAX_CHARS",
+        "composeProjectsDigest"
+      ]
+    },
+    {
+      "file": "src/lib/email/accounts.ts",
+      "lines": 216,
+      "test": false,
+      "client": false,
+      "exports": [
+        "ACCOUNT_COLORS",
+        "readSettings",
+        "readSecrets",
+        "imapConnectionFor",
+        "createProviderFor",
+        "smtpConfigFor",
+        "replyAbility",
+        "toAccountDto",
+        "testImapInput",
+        "createImapAccount",
+        "upsertGmailAccount",
+        "updateAccount"
+      ]
+    },
+    {
+      "file": "src/lib/email/actions.ts",
+      "lines": 59,
+      "test": false,
+      "client": false,
+      "exports": [
+        "patchEmail"
+      ]
+    },
+    {
+      "file": "src/lib/email/analyze.test.ts",
+      "lines": 176,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/analyze.ts",
+      "lines": 230,
+      "test": false,
+      "client": false,
+      "exports": [
+        "AnalysisInput",
+        "Analysis",
+        "AnalyzerOptions",
+        "EmailAnalyzer",
+        "priorityFromScore",
+        "analyzeEmail",
+        "summarize"
+      ]
+    },
+    {
+      "file": "src/lib/email/compose.test.ts",
+      "lines": 65,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/compose.ts",
+      "lines": 57,
+      "test": false,
+      "client": false,
+      "exports": [
+        "OutgoingMessage",
+        "quoteOriginal",
+        "buildReplyText",
+        "buildMime"
+      ]
+    },
+    {
+      "file": "src/lib/email/errors.ts",
+      "lines": 40,
+      "test": false,
+      "client": false,
+      "exports": [
+        "describeMailError",
+        "isAuthFailure"
+      ]
+    },
+    {
+      "file": "src/lib/email/gmail.test.ts",
+      "lines": 249,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/gmail.ts",
+      "lines": 341,
+      "test": false,
+      "client": false,
+      "exports": [
+        "GMAIL_SCOPES",
+        "OAUTH_COOKIE",
+        "createOAuthClient",
+        "normalizeGmailMessage",
+        "GmailProvider",
+        "fetchGmailAddress"
+      ]
+    },
+    {
+      "file": "src/lib/email/html.test.ts",
+      "lines": 59,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/html.ts",
+      "lines": 65,
+      "test": false,
+      "client": false,
+      "exports": [
+        "MAX_HTML_INPUT",
+        "MAX_HTML_OUTPUT",
+        "sanitizeEmailHtml"
+      ]
+    },
+    {
+      "file": "src/lib/email/imap.integration.test.ts",
+      "lines": 198,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/imap.test.ts",
+      "lines": 20,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/imap.ts",
+      "lines": 361,
+      "test": false,
+      "client": false,
+      "exports": [
+        "ImapConnection",
+        "createImapClient",
+        "testImapConnection",
+        "toUidSet",
+        "collectAttachments",
+        "ImapProvider",
+        "watchInbox"
+      ]
+    },
+    {
+      "file": "src/lib/email/queries.ts",
+      "lines": 147,
+      "test": false,
+      "client": false,
+      "exports": [
+        "accountSelect",
+        "toListItem",
+        "toDetail",
+        "EmailFilters",
+        "listEmails",
+        "getEmail",
+        "getStats"
+      ]
+    },
+    {
+      "file": "src/lib/email/reply-text.test.ts",
+      "lines": 26,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/reply-text.ts",
+      "lines": 27,
+      "test": false,
+      "client": false,
+      "exports": [
+        "replySubject",
+        "SIGNATURE_DELIMITER",
+        "withSignature",
+        "bodyWithoutSignature",
+        "parseRecipients"
+      ]
+    },
+    {
+      "file": "src/lib/email/send.ts",
+      "lines": 71,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SendResult",
+        "sendReply"
+      ]
+    },
+    {
+      "file": "src/lib/email/smtp.integration.test.ts",
+      "lines": 92,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/smtp.ts",
+      "lines": 41,
+      "test": false,
+      "client": false,
+      "exports": [
+        "verifySmtp",
+        "sendViaSmtp"
+      ]
+    },
+    {
+      "file": "src/lib/email/sync.ts",
+      "lines": 216,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SyncResult",
+        "emailFieldsFor",
+        "syncAccount",
+        "listDueAccounts",
+        "pruneOldEmails"
+      ]
+    },
+    {
+      "file": "src/lib/email/text.test.ts",
+      "lines": 61,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/email/text.ts",
+      "lines": 117,
+      "test": false,
+      "client": false,
+      "exports": [
+        "MAX_BODY_CHARS",
+        "decodeEntities",
+        "htmlToText",
+        "normalizeWhitespace",
+        "truncate",
+        "decodeMimeWords",
+        "parseAddress",
+        "parseAddressList",
+        "fold"
+      ]
+    },
+    {
+      "file": "src/lib/email/types.ts",
+      "lines": 130,
+      "test": false,
+      "client": false,
+      "exports": [
+        "Priority",
+        "Workflow",
+        "ProviderKind",
+        "ServerSettings",
+        "AccountSettings",
+        "AccountSecrets",
+        "AttachmentMeta",
+        "NormalizedMessage",
+        "KnownMessage",
+        "SyncContext",
+        "FlagUpdate",
+        "SyncOutcome",
+        "MailProvider",
+        "MAX_ATTACHMENT_BYTES",
+        "MailAuthError"
+      ]
+    },
+    {
+      "file": "src/lib/env.ts",
+      "lines": 67,
+      "test": false,
+      "client": false,
+      "exports": [
+        "Env",
+        "getEnv",
+        "getVipSenders"
+      ]
+    },
+    {
+      "file": "src/lib/format.ts",
+      "lines": 43,
+      "test": false,
+      "client": false,
+      "exports": [
+        "shortDate",
+        "fullDate",
+        "ago",
+        "formatBytes",
+        "senderLabel",
+        "initials"
+      ]
+    },
+    {
+      "file": "src/lib/gsc.test.ts",
+      "lines": 153,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/gsc.ts",
+      "lines": 267,
+      "test": false,
+      "client": false,
+      "exports": [
+        "GscCredentials",
+        "parseCredentials",
+        "explainGoogleError",
+        "GscTransport",
+        "GscClient",
+        "createGscClient",
+        "listProperties",
+        "siteSearch",
+        "keywordHistory",
+        "SeoSearchData",
+        "seoSearchData",
+        "resetGscCache",
+        "sharedGscClient"
+      ]
+    },
+    {
+      "file": "src/lib/hooks.ts",
+      "lines": 87,
+      "test": false,
+      "client": true,
+      "exports": [
+        "STATS_KEY",
+        "useStats",
+        "useEmailPatch",
+        "useSyncAccounts"
+      ]
+    },
+    {
+      "file": "src/lib/http.ts",
+      "lines": 46,
+      "test": false,
+      "client": false,
+      "exports": [
+        "HttpError",
+        "notFound",
+        "apiHandler",
+        "readJson"
+      ]
+    },
+    {
+      "file": "src/lib/kanban-hooks.ts",
+      "lines": 30,
+      "test": false,
+      "client": true,
+      "exports": [
+        "PROJECTS_KEY",
+        "projectKey",
+        "useProjects",
+        "useProject",
+        "useInvalidateProjects"
+      ]
+    },
+    {
+      "file": "src/lib/kanban.ts",
+      "lines": 79,
+      "test": false,
+      "client": false,
+      "exports": [
+        "CARD_STATUSES",
+        "PROJECT_COLORS",
+        "STATUS_META",
+        "reorderIds",
+        "groupByStatus",
+        "applyMove",
+        "progressOf",
+        "parseDay",
+        "ymd",
+        "isOverdue"
+      ]
+    },
+    {
+      "file": "src/lib/login-guard.ts",
+      "lines": 58,
+      "test": false,
+      "client": false,
+      "exports": [
+        "GuardResult",
+        "GuardOptions",
+        "LoginGuard",
+        "loginGuard"
+      ]
+    },
+    {
+      "file": "src/lib/navigate.ts",
+      "lines": 8,
+      "test": false,
+      "client": false,
+      "exports": [
+        "hardNavigate"
+      ]
+    },
+    {
+      "file": "src/lib/presets.ts",
+      "lines": 65,
+      "test": false,
+      "client": false,
+      "exports": [
+        "ImapPreset",
+        "IMAP_PRESETS"
+      ]
+    },
+    {
+      "file": "src/lib/projects.test.ts",
+      "lines": 75,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/projects.ts",
+      "lines": 270,
+      "test": false,
+      "client": false,
+      "exports": [
+        "toCardDto",
+        "toRepoDto",
+        "recomputeProgress",
+        "listProjects",
+        "getProject",
+        "createProject",
+        "updateProject",
+        "deleteProject",
+        "createCard",
+        "updateCard",
+        "moveCard",
+        "deleteCard"
+      ]
+    },
+    {
+      "file": "src/lib/repos.test.ts",
+      "lines": 148,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/repos.ts",
+      "lines": 76,
+      "test": false,
+      "client": false,
+      "exports": [
+        "STALE_AFTER_DAYS",
+        "normalizeRepoName",
+        "repoKey",
+        "repoUrl",
+        "shortRepoName",
+        "commitTitle",
+        "matchReported",
+        "Activity",
+        "activityOf",
+        "worstCi"
+      ]
+    },
+    {
+      "file": "src/lib/run-hooks.ts",
+      "lines": 84,
+      "test": false,
+      "client": true,
+      "exports": [
+        "runsKey",
+        "useRuns",
+        "useInvalidateRuns",
+        "RunStream",
+        "useRunStream"
+      ]
+    },
+    {
+      "file": "src/lib/schemas.ts",
+      "lines": 360,
+      "test": false,
+      "client": false,
+      "exports": [
+        "serverSchema",
+        "imapAccountSchema",
+        "ImapAccountInput",
+        "accountPatchSchema",
+        "AccountPatch",
+        "replySchema",
+        "ReplyInput",
+        "emailPatchSchema",
+        "emailQuerySchema",
+        "openclawIngestSchema",
+        "whatsappIngestSchema",
+        "projectCreateSchema",
+        "ProjectCreate",
+        "projectPatchSchema",
+        "ProjectPatch",
+        "repoIngestSchema",
+        "RepoIngest",
+        "cardCreateSchema",
+        "CardCreate",
+        "cardPatchSchema",
+        "CardPatch",
+        "cardMoveSchema",
+        "alertSettingsPatchSchema",
+        "AlertSettingsPatch",
+        "outboxAckSchema",
+        "OutboxAck",
+        "runCreateSchema",
+        "RunCreate",
+        "runReportSchema",
+        "RunReport",
+        "SessionEventIn",
+        "sessionReportSchema",
+        "SessionReport"
+      ]
+    },
+    {
+      "file": "src/lib/search.test.ts",
+      "lines": 98,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/search.ts",
+      "lines": 179,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SearchRange",
+        "SEARCH_RANGE_DAYS",
+        "searchRangeOf",
+        "SEARCH_LAG_DAYS",
+        "SearchWindow",
+        "searchWindow",
+        "SearchTotals",
+        "SearchRow",
+        "SearchDto",
+        "SearchUnavailableDto",
+        "SearchNotConfiguredDto",
+        "KeywordPoint",
+        "KeywordDto",
+        "GscProperty",
+        "normalizeHost",
+        "matchProperty",
+        "positionGain",
+        "formatPosition",
+        "formatCtr",
+        "attachPrevious",
+        "pagePath"
+      ]
+    },
+    {
+      "file": "src/lib/seo-audits.integration.test.ts",
+      "lines": 259,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/seo-audits.ts",
+      "lines": 349,
+      "test": false,
+      "client": false,
+      "exports": [
+        "FetchLike",
+        "FetchedPage",
+        "fetchSiteUrl",
+        "buildDossier",
+        "AUDITS_LIST_SIZE",
+        "createAudit",
+        "listAudits",
+        "getSiteRepo",
+        "setSiteRepo",
+        "ReportMarkdown",
+        "reportMarkdown",
+        "ReportPublication",
+        "reportPublication"
+      ]
+    },
+    {
+      "file": "src/lib/seo-hooks.ts",
+      "lines": 49,
+      "test": false,
+      "client": true,
+      "exports": [
+        "auditsKey",
+        "siteRepoKey",
+        "keywordsKey",
+        "useAudits",
+        "useSiteRepo",
+        "useKeywords",
+        "useInvalidateSeo"
+      ]
+    },
+    {
+      "file": "src/lib/seo-keywords.integration.test.ts",
+      "lines": 189,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/seo-keywords.ts",
+      "lines": 268,
+      "test": false,
+      "client": false,
+      "exports": [
+        "getKeywords",
+        "addKeyword",
+        "setKeywordStatus",
+        "checkKeyword",
+        "runDueChecks",
+        "prepareTargets",
+        "ProposedTarget",
+        "saveProposals"
+      ]
+    },
+    {
+      "file": "src/lib/seo-markdown.test.ts",
+      "lines": 157,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/seo-markdown.ts",
+      "lines": 358,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SEO_REPORTS_DIR",
+        "ReportRunMeta",
+        "reportDay",
+        "seoReportFileName",
+        "cell",
+        "seoReportMarkdown",
+        "SEO_REPORTS_README"
+      ]
+    },
+    {
+      "file": "src/lib/seo.test.ts",
+      "lines": 248,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/seo.ts",
+      "lines": 627,
+      "test": false,
+      "client": false,
+      "exports": [
+        "KeywordMove",
+        "PageFacts",
+        "DossierPage",
+        "SeoDossier",
+        "DossierSerp",
+        "DossierTargets",
+        "Row",
+        "PairRow",
+        "MIN_IMPRESSIONS",
+        "mainPages",
+        "keywordMoves",
+        "pickMovers",
+        "isSiteUrl",
+        "canonicalUrl",
+        "choosePages",
+        "sitemapPages",
+        "decodeEntities",
+        "attributes",
+        "extractFacts",
+        "sitemapUrls",
+        "robotsSitemaps",
+        "SEO_ACTIONS",
+        "SEO_PRIORITIES",
+        "SEO_TRENDS",
+        "seoRecommendationSchema",
+        "seoReportSchema",
+        "SeoRecommendation",
+        "SeoReport",
+        "ACTION_LABEL",
+        "PRIORITY_LABEL",
+        "TREND_LABEL",
+        "allRecommendations",
+        "REPORT_EXAMPLE",
+        "buildSeoPrompt",
+        "wrapText",
+        "dossierFiles",
+        "recommendationIssue"
+      ]
+    },
+    {
+      "file": "src/lib/serp.test.ts",
+      "lines": 105,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/serp.ts",
+      "lines": 261,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SERP_COUNTRY",
+        "SERP_LANGUAGE",
+        "SERP_COUNTRY_LABEL",
+        "MAX_TRACKED",
+        "CHECK_EVERY_DAYS",
+        "QUERY_MAX",
+        "KeywordStatus",
+        "SerpResult",
+        "normalizeQuery",
+        "domainOf",
+        "parseSerper",
+        "isOwnDomain",
+        "ownResult",
+        "ctrOf",
+        "Snapshot",
+        "visibility",
+        "CompetitorStat",
+        "competitorStats",
+        "weekOf",
+        "VisibilityPoint",
+        "visibilitySeries",
+        "KeywordCheckDto",
+        "KeywordTargetDto",
+        "KeywordsDto",
+        "checkTrend",
+        "isDue"
+      ]
+    },
+    {
+      "file": "src/lib/serper.ts",
+      "lines": 56,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SerpFetch",
+        "explainSerperError",
+        "createSerper",
+        "sharedSerper"
+      ]
+    },
+    {
+      "file": "src/lib/session-hooks.ts",
+      "lines": 84,
+      "test": false,
+      "client": true,
+      "exports": [
+        "sessionsKey",
+        "useSessions",
+        "SessionStream",
+        "useSessionStream"
+      ]
+    },
+    {
+      "file": "src/lib/session.test.ts",
+      "lines": 103,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/session.ts",
+      "lines": 69,
+      "test": false,
+      "client": false,
+      "exports": [
+        "SESSION_COOKIE",
+        "FULL_SESSION_SECONDS",
+        "SETUP_SESSION_SECONDS",
+        "SessionClaims",
+        "sessionSecret",
+        "signSession",
+        "verifySession",
+        "newClaims",
+        "isSecureRequest",
+        "cookieOptions",
+        "clientIp"
+      ]
+    },
+    {
+      "file": "src/lib/totp.test.ts",
+      "lines": 63,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/totp.ts",
+      "lines": 84,
+      "test": false,
+      "client": false,
+      "exports": [
+        "TOTP_PERIOD_SECONDS",
+        "base32Encode",
+        "base32Decode",
+        "generateTotpSecret",
+        "totpStep",
+        "totpCode",
+        "verifyTotp",
+        "otpauthUri"
+      ]
+    },
+    {
+      "file": "src/lib/ttl-cache.ts",
+      "lines": 27,
+      "test": false,
+      "client": false,
+      "exports": [
+        "createTtlCache"
+      ]
+    },
+    {
+      "file": "src/lib/types.ts",
+      "lines": 264,
+      "test": false,
+      "client": false,
+      "exports": [
+        "AccountStatusDto",
+        "EmailStatusFilter",
+        "EmailSort",
+        "AccountDto",
+        "EmailListItem",
+        "AttachmentDto",
+        "EmailDetail",
+        "EmailPage",
+        "StatsDto",
+        "EmailPatch",
+        "CardStatus",
+        "CardDto",
+        "CiStatus",
+        "RepoDto",
+        "ProjectSummaryDto",
+        "ProjectDetailDto",
+        "RunStatusDto",
+        "RunKindDto",
+        "RunDto",
+        "RunEventDto",
+        "RunDetailDto",
+        "SiteRepoDto",
+        "SessionSourceDto",
+        "SessionDto",
+        "SessionsListDto",
+        "SessionDetailDto"
+      ]
+    },
+    {
+      "file": "src/lib/umami.test.ts",
+      "lines": 225,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/umami.ts",
+      "lines": 226,
+      "test": false,
+      "client": false,
+      "exports": [
+        "UmamiConfig",
+        "FetchLike",
+        "UmamiClient",
+        "umamiConfig",
+        "createUmamiClient",
+        "listSites",
+        "siteOverview",
+        "siteDetail",
+        "resetUmamiCache",
+        "sharedClient",
+        "serverTimeZone",
+        "getOverview",
+        "findSite",
+        "getDetail"
+      ]
+    },
+    {
+      "file": "src/lib/utils.ts",
+      "lines": 2,
+      "test": false,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/youtube-hooks.ts",
+      "lines": 59,
+      "test": false,
+      "client": true,
+      "exports": [
+        "YT_KEY",
+        "useYoutubeOverview",
+        "useChannelDetail",
+        "useBreakdowns",
+        "useComments",
+        "useVideoDetail",
+        "useIdeas",
+        "useInvalidateYoutube"
+      ]
+    },
+    {
+      "file": "src/lib/youtube/actions.ts",
+      "lines": 101,
+      "test": false,
+      "client": false,
+      "exports": [
+        "competitorCreateSchema",
+        "videoPatchSchema",
+        "localizationsSchema",
+        "ideaCreateSchema",
+        "ideaPatchSchema",
+        "ideaKanbanSchema",
+        "createCompetitor",
+        "deleteChannel",
+        "patchVideo",
+        "publishLocalizations",
+        "createIdea",
+        "setIdeaStatus",
+        "ideaToKanban"
+      ]
+    },
+    {
+      "file": "src/lib/youtube/alerts.ts",
+      "lines": 151,
+      "test": false,
+      "client": false,
+      "exports": [
+        "launchAlertText",
+        "shouldAlert",
+        "weeklyReport",
+        "collectYoutubeAlerts"
+      ]
+    },
+    {
+      "file": "src/lib/youtube/core.test.ts",
+      "lines": 279,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/lib/youtube/core.ts",
+      "lines": 658,
+      "test": false,
+      "client": false,
+      "exports": [
+        "YT_RANGES",
+        "YtRange",
+        "DEFAULT_YT_RANGE",
+        "YT_RANGE_LABEL",
+        "parseYtRange",
+        "addDays",
+        "daysBetween",
+        "pacificDay",
+        "YtWindow",
+        "ytWindow",
+        "DayRow",
+        "YtTotals",
+        "EMPTY_YT_TOTALS",
+        "sumTotals",
+        "netSubscribers",
+        "YtSeriesPoint",
+        "dailySeries",
+        "CONTENT_TYPES",
+        "normalizeContentType",
+        "ContentType",
+        "CONTENT_TYPE_LABEL",
+        "ContentSplitRow",
+        "contentSplit",
+        "median",
+        "pctChange",
+        "VideoFormat",
+        "FORMAT_LABEL",
+        "parseIsoDuration",
+        "guessFormat",
+        "OutlierInput",
+        "LAUNCH_DAYS",
+        "outlierScores",
+        "OutlierTier",
+        "outlierTier",
+        "SUBSCRIBER_MILESTONES",
+        "Projection",
+        "projectMilestones",
+        "MonetizationInput",
+        "Requirement",
+        "MonetizationTier",
+        "monetizationTiers",
+        "SnapshotPoint",
+        "LAUNCH_CHECKPOINTS",
+        "viewsAtAge",
+        "LaunchVerdict",
+        "launchVerdict",
+        "LaunchSubject",
+        "launchBaseline",
+        "launchCheckpoint",
+        "LAUNCH_LABEL",
+        "RetentionPoint",
+        "Cue",
+        "parseSubtitles",
+        "cueAround",
+        "RetentionDrop",
+        "retentionAt",
+        "retentionDrops",
+        "DiagnosisInput",
+        "Finding",
+        "diagnoseVideo",
+        "ReachRow",
+        "parseReachCsv",
+        "weightedCtr",
+        "DUB_LANGUAGES",
+        "DubLanguage",
+        "DUB_LABEL",
+        "LANGUAGE_COUNTRIES",
+        "languageShares",
+        "parseLanguages",
+        "isQuestion",
+        "competitorIdeaScore",
+        "searchIdeaScore",
+        "formatBig",
+        "formatHours",
+        "formatClock",
+        "formatPct",
+        "formatRatio"
+      ]
+    },
+    {
+      "file": "src/lib/youtube/demo.ts",
+      "lines": 270,
+      "test": false,
+      "client": false,
+      "exports": [
+        "demoRetention",
+        "demoBreakdowns",
+        "clearYoutubeDemo",
+        "seedYoutubeDemo"
+      ]
+    },
+    {
+      "file": "src/lib/youtube/dto.ts",
+      "lines": 226,
+      "test": false,
+      "client": false,
+      "exports": [
+        "ChannelCardDto",
+        "IdeaDto",
+        "YoutubeOverviewDto",
+        "LaunchState",
+        "VideoRowDto",
+        "ReachSummary",
+        "CompetitorCompareRow",
+        "ChannelDetailDto",
+        "LabeledValue",
+        "BreakdownsDto",
+        "LaunchCurve",
+        "VideoDetailDto",
+        "CommentDto",
+        "TRAFFIC_LABEL",
+        "DEVICE_LABEL",
+        "AGE_LABEL",
+        "IDEA_SOURCE_LABEL",
+        "TIER_LABEL"
+      ]
+    },
+    {
+      "file": "src/lib/youtube/google.ts",
+      "lines": 378,
+      "test": false,
+      "client": false,
+      "exports": [
+        "YT_READ_SCOPES",
+        "YT_WRITE_SCOPE",
+        "YT_OAUTH_COOKIE",
+        "REACH_REPORT_TYPE",
+        "createYoutubeOAuthClient",
+        "YoutubeAuthError",
+        "explainYoutubeError",
+        "YtTransport",
+        "YoutubeClient",
+        "createYoutubeClient",
+        "createApiKeyClient",
+        "ChannelInfo",
+        "fetchMyChannel",
+        "fetchChannels",
+        "parseChannelRef",
+        "findChannel",
+        "listUploadIds",
+        "VideoInfo",
+        "fetchVideos",
+        "updateLocalizations",
+        "CommentInfo",
+        "fetchRecentComments",
+        "AnalyticsTable",
+        "analyticsQuery",
+        "tableObjects",
+        "ensureReachJob",
+        "ReportFile",
+        "listReports",
+        "downloadReport"
+      ]
+    },
+    {
+      "file": "src/lib/youtube/queries.ts",
+      "lines": 564,
+      "test": false,
+      "client": false,
+      "exports": [
+        "listIdeas",
+        "getYoutubeOverview",
+        "getChannelDetail",
+        "getBreakdowns",
+        "getVideoDetail",
+        "getComments",
+        "resetYoutubeCache"
+      ]
+    },
+    {
+      "file": "src/lib/youtube/sync.ts",
+      "lines": 377,
+      "test": false,
+      "client": false,
+      "exports": [
+        "channelLabel",
+        "ownedClientFor",
+        "publicClient",
+        "upsertOwnedChannel",
+        "addCompetitor",
+        "YtSyncResult",
+        "syncChannel",
+        "listDueChannels",
+        "pruneVideoSnapshots"
+      ]
+    },
+    {
+      "file": "src/proxy.test.ts",
+      "lines": 90,
+      "test": true,
+      "client": false,
+      "exports": []
+    },
+    {
+      "file": "src/proxy.ts",
+      "lines": 63,
+      "test": false,
+      "client": false,
+      "exports": [
+        "proxy",
+        "config"
+      ]
+    },
+    {
+      "file": "src/worker/index.ts",
+      "lines": 227,
+      "test": false,
+      "client": false,
+      "exports": []
+    }
+  ]
+}

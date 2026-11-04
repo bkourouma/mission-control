@@ -1,0 +1,98 @@
+flowchart LR
+  n0["src/components/projects"]
+  n1["src/components/ui"]
+  n2["src/components/youtube"]
+  n3["src/components/accounts"]
+  n4["src/app/api/youtube"]
+  n5["src/lib/youtube"]
+  n6["src/components/email"]
+  n7["src/components/sites"]
+  n8["src/lib/http.ts"]
+  n9["src/app/api/analytics"]
+  n10["src/app/api/ingest"]
+  n11["src/lib/auth.ts"]
+  n12["src/components/auth"]
+  n13["src/app/api/accounts"]
+  n14["src/lib/email"]
+  n15["src/app/api/agent"]
+  n16["src/lib/agent"]
+  n17["src/app/api/emails"]
+  n18["src/lib/types.ts"]
+  n19["src/lib/analytics.ts"]
+  n20["src/components/alerts"]
+  n21["src/lib/umami.ts"]
+  n22["src/lib/schemas.ts"]
+  n23["src/lib/utils.ts"]
+  n24["src/lib/db.ts"]
+  n25["src/lib/projects.ts"]
+  n26["src/app/api/alerts"]
+  n27["src/lib/alerts"]
+  n28["src/app/api/oauth"]
+  n29["src/lib/hooks.ts"]
+  n30["src/app/page.tsx"]
+  n31["src/components/dashboard"]
+  n32["src/lib/api-client.ts"]
+  n33["src/lib/search.ts"]
+  n34["src/lib/format.ts"]
+  n35["scripts/seed-demo.ts"]
+  n36["src/lib/kanban-hooks.ts"]
+  n37["src/lib/env.ts"]
+  n38["src/app/api/projects"]
+  n39["src/lib/seo-hooks.ts"]
+  n40["src/components/sessions"]
+  n41["src/app/youtube"]
+  n0 -->|23| n1
+  n2 -->|19| n1
+  n3 -->|18| n1
+  n4 -->|18| n5
+  n6 -->|18| n1
+  n7 -->|16| n1
+  n4 -->|11| n8
+  n2 -->|9| n5
+  n9 -->|8| n8
+  n10 -->|8| n11
+  n10 -->|8| n8
+  n12 -->|7| n1
+  n13 -->|7| n14
+  n15 -->|7| n16
+  n17 -->|7| n14
+  n6 -->|7| n18
+  n7 -->|7| n19
+  n0 -->|6| n18
+  n20 -->|6| n1
+  n9 -->|6| n21
+  n10 -->|6| n22
+  n7 -->|6| n23
+  n14 -->|5| n24
+  n5 -->|5| n24
+  n0 -->|5| n23
+  n15 -->|5| n11
+  n15 -->|5| n8
+  n15 -->|5| n25
+  n26 -->|5| n27
+  n9 -->|5| n19
+  n28 -->|5| n14
+  n6 -->|5| n29
+  n6 -->|5| n23
+  n30 -->|5| n31
+  n7 -->|5| n32
+  n7 -->|5| n33
+  n7 -->|5| n34
+  n2 -->|5| n23
+  n35 -->|4| n14
+  n3 -->|4| n29
+  n3 -->|4| n18
+  n0 -->|4| n32
+  n0 -->|4| n36
+  n13 -->|4| n8
+  n17 -->|4| n8
+  n28 -->|4| n37
+  n5 -->|4| n8
+  n38 -->|4| n8
+  n38 -->|4| n22
+  n6 -->|4| n32
+  n6 -->|4| n14
+  n7 -->|4| n39
+  n40 -->|4| n1
+  n41 -->|4| n2
+  n2 -->|4| n32

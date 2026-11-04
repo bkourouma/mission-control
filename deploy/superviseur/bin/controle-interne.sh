@@ -41,9 +41,12 @@ if [ -n "$interdites" ]; then echec "variables de production présentes :$interd
 # ── 2. Outils ───────────────────────────────────────────────────────────────────────────────────────
 node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
 if [ "$node_major" = 24 ]; then ok "Node $(node -v)"; else avert "Node $(node -v 2>/dev/null || echo absent) (attendu : 24)"; fi
-for c in git gh flock claude; do
+for c in git gh flock claude pnpm; do
   command -v "$c" >/dev/null 2>&1 && ok "$c disponible" || echec "$c introuvable"
 done
+if command -v pnpm >/dev/null 2>&1; then
+  pnpm_version="$(pnpm --version 2>/dev/null)" && ok "pnpm $pnpm_version" || echec "pnpm present mais inutilisable"
+fi
 if command -v claude >/dev/null 2>&1; then ok "Claude Code $(claude --version 2>/dev/null | head -n 1)"; fi
 if [ -x "${CHROMIUM_PATH:-/usr/bin/chromium}" ]; then ok "Chromium présent (tests de fumée)"; else ok "Chromium absent (option INSTALL_CHROMIUM=0)"; fi
 

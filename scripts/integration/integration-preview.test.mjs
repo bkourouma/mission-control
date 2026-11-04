@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   DEFAULT_PORT_RANGE,
   clipLog,
+  checkPackageManager,
   detectCommands,
   isPortFree,
   loopbackUrls,
@@ -176,6 +177,12 @@ describe("waitForHttp", () => {
 
 describe("detectCommands", () => {
   const next = { dependencies: { next: "16" }, scripts: { build: "next build", start: "next start" } };
+  it("transmet la version epinglee de pnpm et ignore les suffixes d'integrite", () => {
+    const r = detectCommands({ pkg: { ...next, packageManager: "pnpm@9.12.0+sha512.abc" }, files: ["pnpm-lock.yaml"] });
+    expect(r.packageManager).toEqual({ name: "pnpm", version: "9.12.0" });
+    const custom = detectCommands({ pkg: next, files: ["pnpm-lock.yaml"], overrides: { install: "node installer.mjs" } });
+    expect(custom.packageManager).toBeNull();
+  });
   it("Next.js", () => {
     const r = detectCommands({ pkg: next, files: ["package-lock.json", "next.config.ts"], port: 4123 });
     expect(r.kind).toBe("next");
@@ -256,6 +263,27 @@ describe("detectCommands", () => {
   });
   it("statique sans chemin de serveur : erreur claire", () => {
     expect(() => detectCommands({ pkg: null, files: [] })).toThrow("staticServerPath");
+  });
+});
+
+describe("checkPackageManager", () => {
+  it("explique un outil absent avant de lancer l'installation du site", async () => {
+    const r = await checkPackageManager({ name: "pnpm", version: "9.12.0" }, {
+      run: async (_name, command) => { expect(command).toBe("pnpm --version"); return { ok: false, exitCode: 127, logExcerpt: "pnpm: not found" }; },
+    });
+    expect(r.ok).toBe(false);
+    expect(r.logExcerpt).toContain("Reconstruisez l'image");
+  });
+  it("refuse une version differente de packageManager", async () => {
+    const r = await checkPackageManager({ name: "pnpm", version: "9.12.0" }, { run: async () => ({ ok: true, logExcerpt: "10.14.0\n" }) });
+    expect(r.ok).toBe(false);
+    expect(r.logExcerpt).toContain("attendue 9.12.0");
+  });
+  it("accepte la version du depot, ou un outil sans version imposee", async () => {
+    const run = async () => ({ ok: true, logExcerpt: "9.12.0\n" });
+    expect((await checkPackageManager({ name: "pnpm", version: "9.12.0" }, { run })).ok).toBe(true);
+    expect((await checkPackageManager({ name: "npm", version: null }, { run })).ok).toBe(true);
+    expect((await checkPackageManager(null, { run: () => { throw new Error("ne doit pas etre appele"); } })).ok).toBe(true);
   });
 });
 

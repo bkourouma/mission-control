@@ -1,5 +1,7 @@
 # Feuille de route
 
+État consolidé du 4 novembre 2026 : le module SEO, le superviseur et l'autopilote sont développés. La mise en service se suit dans [la recette d'exploitation](superviseur/RECETTE.md) et [les contrats des sites](superviseur/sites.json). Les cases décrivent l'implémentation, pas une certification du fonctionnement de chaque intégration en production.
+
 Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais comptes · ⬜ à faire — effort **S** (≤ ½ j) · **M** (1-2 j) · **L** (3 j+).
 
 ## Ce qui existe déjà
@@ -48,7 +50,7 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 | ⬜ | S | Brouillons de réponse enregistrés, réponse rapide par modèles, images intégrées (`cid:`), Cc d'origine conservés |
 | ⬜ | S | Désarchiver, corbeille, spam ; compteur total « N messages » selon les filtres |
 | ✅ | M | **Alertes WhatsApp** : emails urgents, tâches bloquées / en retard, échecs OpenClaw, VPS hors ligne (regroupées, heures calmes, sans doublon) |
-| ⬜ | S | Alertes : répondre « OK » sur WhatsApp pour marquer traité, résumé quotidien du matin, alertes par projet ou par compte |
+| ⬜ | S | Alertes : répondre « OK » sur WhatsApp pour marquer traité, alertes par projet ou par compte ; le résumé quotidien du matin est déjà développé |
 | ⬜ | L | **Analyse par IA (Claude)** : implémenter `EmailAnalyzer` avec l'API Anthropic (résumé + priorité plus fins), en option et avec plafond de coût ; l'heuristique reste le repli gratuit |
 
 ### Phase 1.6 — Couverture des fournisseurs
@@ -62,10 +64,10 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 | | Effort | Détail |
 |---|---|---|
 | ✅ | M | **Trafic Umami (ex-page « Sites », devenue l'onglet Trafic organique du module SEO, reprise en 2026-10)** : visiteurs, pages vues, évolution vs période précédente de même durée, courbe (24 h · 7 · 30 · 90 jours), pages les plus vues, origines, pays, appareils, navigateurs, visiteurs en ce moment ; Umami + PostgreSQL dans `docker-compose.yml`, mot de passe par défaut remplacé au déploiement, sauvegarde quotidienne. Mise en route : [ANALYTICS.md](ANALYTICS.md) |
-| 🟡 | S | **À faire par toi** : adresse publique HTTPS pour Umami (DNS + nginx), un site par domaine dans Umami, le `<Script>` dans chaque site Next.js — jamais exercés sur ton VPS |
+| 🟡 | S | **Configuration par site à vérifier** : adresse HTTPS Umami, domaine et script de suivi. Le service est présent et sain sur le VPS au contrôle du 04/11 ; cela ne prouve pas la collecte de chaque site |
 | ✅ | M | **Mots-clés et positions Google** : section « Recherche Google » de la page d'un site (API Search Console, compte de service) — clics, affichages, CTR, position moyenne et leur évolution, mots-clés et pages les plus trouvés (tri), position d'un mot-clé jour après jour. Propriété retrouvée d'après le domaine du site dans Umami. Mise en route : [ANALYTICS.md](ANALYTICS.md) §8 |
 | 🟡 | S | **À faire par toi** : projet Google Cloud + API activée, compte de service + clé JSON, l'ajouter dans Search Console pour chaque site, `GSC_CREDENTIALS` dans le `.env` du VPS. Fait le 2026-10-02 : projet `mission-control-510307`, compte de service ajouté (« Restreint ») à `allianceconsultants.net` et `immotopia.cloud`, lecture réelle vérifiée en local (propriétés trouvées, vraies données). Clé installée sur le VPS et lecture vérifiée depuis le serveur (2026-10-02). Reste : créer les sites dans Umami (domaines exacts) pour que la section apparaisse |
-| ⬜ | S | Search Console : filtre par pays / appareil, requêtes « presque en page 1 » (positions 8-20, à travailler en priorité), comparaison de deux périodes au choix |
+| ✅ | S | Module SEO récent : dimensions Search Console, filtres, comparaisons et exploitation des requêtes ; configuration et couverture réelle à vérifier par site |
 | ⬜ | S | Relier un site Umami à un projet du Kanban (carte « visites » dans la page projet) |
 | ⬜ | S | Alertes WhatsApp : trafic en chute (≥ 50 % sous la semaine précédente), site qui ne reçoit plus rien, résumé hebdomadaire des visites |
 | ⬜ | M | Conversions : clics « Contact » / WhatsApp, envois de formulaire (événements Umami `data-umami-event`) et taux par origine |
@@ -81,12 +83,12 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 | ✅ | M | **Suivi du code — étape 4** : alertes CI en échec / projet inactif / veille d'échéance, résumé du matin, envoi via OpenClaw (file d'attente + relais) |
 | ✅ | S | Déploiement Docker sur le VPS (`deploy/deploy.sh`), sauvegarde quotidienne de la base |
 | ✅ | M | **Claude sur les dépôts — étape 1 (dashboard)** : « Confier à Claude » (issue existante ou nouvelle) depuis la page projet, file d'attente, page de suivi en direct `/runs/:id` (chaque message, outil, fichier modifié, coût, lien de la PR), bouton Arrêter, secrets masqués. Contrat du relais : [ARCHITECTURE.md](ARCHITECTURE.md#claude-sur-les-dépôts) |
-| ✅ | M | **Claude sur les dépôts — étape 2 (relais VPS)** : `scripts/relay-claude.mjs` (dans le conteneur OpenClaw, cron chaque minute) : prend les runs, crée ou relit l'issue, lance `claude -p --output-format stream-json` dans un dossier de travail à part, renvoie les événements, pousse `claude/issue-N` et ouvre la PR ; garde-fous dans [ARCHITECTURE.md](ARCHITECTURE.md#claude-sur-les-dépôts). `claude` est connecté dans le conteneur (compte claude.ai) ; contrôle réel sur le VPS le 2026-10-03 ; **pas encore déployé** (le cron s'installe au prochain `deploy.sh`) |
+| ✅ | M | **Claude sur les dépôts — relais VPS** : file de runs, événements, branches et PR. Le relais est installé dans le conteneur isolé `superviseur-seo`, sain et vérifié le 04/11/2026 ; aucun second relais OpenClaw actif. Voir [installation](superviseur/installation.md) et [recette](superviseur/RECETTE.md) |
 | ⬜ | S | **Claude — étape 3** : premier essai réel sur `bkourouma/abracodabra` ; puis liste des issues du dépôt dans le dashboard, relance d'un run, alerte WhatsApp en fin de run |
 | ⬜ | S | Réponses du type « OK » sur WhatsApp pour acquitter une alerte ; modifier le statut / les dépôts d'un projet depuis l'agent |
 | ⬜ | S | Historique de l'activité par dépôt (graphique de commits par semaine) |
 | ⬜ | M | Kanban avancé : sous-tâches, checklists, assignation, commentaires, étiquettes, vue calendrier des échéances |
-| ⬜ | S | Rappel WhatsApp la veille de l'échéance d'une tâche (aujourd'hui : alerte le lendemain, quand elle est en retard) |
+| ✅ | S | Rappel WhatsApp la veille de l'échéance d'une tâche, en plus de l'alerte de retard ; vérifier destinataire, horaires et passerelle lors de la recette |
 | ⬜ | M | Page OpenClaw dédiée : historique complet, logs (`logTail`), filtres, relance d'une tâche |
 | ⬜ | S | Graphiques de ressources VPS (CPU/RAM/disque) à partir des battements de cœur déjà stockés |
 
@@ -96,7 +98,7 @@ Légende : ✅ livré et testé · 🟡 livré mais à valider avec tes vrais co
 | ✅ | M | Vraie page de connexion (session signée, verrouillage après échecs) + double authentification TOTP et codes de secours — [ACCES_MOBILE.md](ACCES_MOBILE.md) |
 | ⬜ | S | Passkey (WebAuthn) en plus du code à 6 chiffres ; écran « Sécurité » (régénérer les codes de secours, voir les sessions) |
 | ⬜ | S | Limitation de débit sur `/api/*` et `/api/ingest/*` |
-| ⬜ | S | **Sauvegarde automatique** de la base + procédure de **rotation de `ENCRYPTION_KEY`** (le préfixe `v1.` du format la prévoit) |
+| 🟡 | S | **Sauvegarde automatique** : scripts développés pour SQLite et Umami, sauvegarde distincte du superviseur. Restauration isolée et procédure de **rotation de `ENCRYPTION_KEY`** restent à valider |
 | ⬜ | M | Tests de bout en bout (Playwright) : ajout de compte, filtres, actions |
 | ⬜ | M | Migration PostgreSQL si plusieurs utilisateurs / gros volumes (schéma compatible) |
 | ⬜ | S | Journal d'audit (qui a archivé / supprimé quoi) et page « état du système » (dernier passage du worker, erreurs) |

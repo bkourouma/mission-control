@@ -49,6 +49,7 @@ exige '^[[:space:]]*-[[:space:]]*etat:/work/state'      "volume d'état monté s
 exige 'MC_STATE_DIR:[[:space:]]*/work/state'    "MC_STATE_DIR=/work/state dans l'environnement"
 exige '^[[:space:]]+name:[[:space:]]+superviseur-seo-etat' "volume nommé superviseur-seo-etat"
 if grep -q 'work/state' Dockerfile && grep -q 'MC_STATE_DIR=/work/state' Dockerfile; then ok "Dockerfile : /work/state créé, MC_STATE_DIR défini"; else echec "Dockerfile : /work/state ou MC_STATE_DIR manquant"; fi
+if grep -q '^ARG PNPM_VERSION=' Dockerfile && grep -q 'pnpm@${PNPM_VERSION}' Dockerfile && grep -Fq '$(pnpm --version)' Dockerfile; then ok "Dockerfile : pnpm epingle, installe et verifie"; else echec "Dockerfile : installation pnpm manquante"; fi
 if grep -q -F 'locks' bin/entrypoint.sh && grep -q -F -e '-delete' bin/entrypoint.sh; then ok "entrypoint : verrous périmés vidés au démarrage"; else echec "entrypoint : purge de \$MC_STATE_DIR/locks absente"; fi
 
 # Les volumes du compose sont exactement ceux de VOLUMES (lib.sh) : rien à sauvegarder ou purger en oubli.

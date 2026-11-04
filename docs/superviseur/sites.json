@@ -1,0 +1,86 @@
+{
+  "checkedAt": "2026-11-04",
+  "nodeImage": "node:24-bookworm-slim",
+  "sites": [
+    {
+      "name": "Alliance",
+      "repo": "bkourouma/allianceconsultants_net",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "npmConfig": {
+        "legacy-peer-deps": true
+      },
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "ci"
+      ],
+      "pages": [
+        "/",
+        "/services"
+      ],
+      "autopilotEnabledObserved": false,
+      "validationRef": "6b73485ce84c9ca49c2388d4915db9fce942c66e"
+    },
+    {
+      "name": "CliniquePro",
+      "repo": "bkourouma/cliniquepro_web_v2",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "Vérifications"
+      ],
+      "pages": [
+        "/",
+        "/fonctionnalites",
+        "/tarifs"
+      ],
+      "autopilotEnabledObserved": false,
+      "validationRef": "a49a9efd8a0449c4682553c23285800ae42af737"
+    },
+    {
+      "name": "EcoleDigitale",
+      "repo": "bkourouma/ecoledigitale_web",
+      "branch": "main",
+      "packageManager": "pnpm@9.12.0",
+      "install": "pnpm install --frozen-lockfile",
+      "build": "pnpm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "Lint & TypeCheck",
+        "Unit tests (Vitest)",
+        "Build"
+      ],
+      "pages": [
+        "/",
+        "/modules",
+        "/demander-demo"
+      ],
+      "autopilotEnabledObserved": false,
+      "validationRef": "12e21846700126112af8bf7110a0428482e492e2"
+    },
+    {
+      "name": "ImmoTopia",
+      "repo": "bkourouma/immotopia_website_v2",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "Vérifications"
+      ],
+      "pages": [
+        "/",
+        "/gestion-locative-cote-divoire",
+        "/en"
+      ],
+      "autopilotEnabledObserved": true,
+      "validationRef": "385bc17628b0efb70965d337c98a8f695cf76df4"
+    }
+  ]
+}

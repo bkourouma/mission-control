@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   DEFAULT_PORT_RANGE,
   clipLog,
+  checkPackageManager,
   detectCommands,
   isPortFree,
   loopbackUrls,
@@ -71,6 +72,13 @@ describe("parsePortRange", () => {
 });
 
 describe("pickFreePort", () => {
+  it("écarte 4190 même s'il est libre, car les sondes Fetch l'interdisent", async () => {
+    expect(await pickFreePort({ min: 4190, max: 4191 }, { isFree: async () => true })).toBe(4191);
+    await expect(pickFreePort({ min: 4190, max: 4190 }, { isFree: async () => true })).rejects.toThrow("Aucun port libre");
+  });
+  it("refuse une plage entière de ports interdits par Fetch", async () => {
+    await expect(pickFreePort({ min: 6665, max: 6669 }, { isFree: async () => true })).rejects.toThrow("Aucun port libre");
+  });
   it("lève si la plage est pleine", async () => {
     await expect(pickFreePort({ min: 4100, max: 4103 }, { isFree: async () => false })).rejects.toThrow(
       "Aucun port libre dans la plage 4100-4103",
@@ -176,6 +184,12 @@ describe("waitForHttp", () => {
 
 describe("detectCommands", () => {
   const next = { dependencies: { next: "16" }, scripts: { build: "next build", start: "next start" } };
+  it("transmet la version epinglee de pnpm et ignore les suffixes d'integrite", () => {
+    const r = detectCommands({ pkg: { ...next, packageManager: "pnpm@9.12.0+sha512.abc" }, files: ["pnpm-lock.yaml"] });
+    expect(r.packageManager).toEqual({ name: "pnpm", version: "9.12.0" });
+    const custom = detectCommands({ pkg: next, files: ["pnpm-lock.yaml"], overrides: { install: "node installer.mjs" } });
+    expect(custom.packageManager).toBeNull();
+  });
   it("Next.js", () => {
     const r = detectCommands({ pkg: next, files: ["package-lock.json", "next.config.ts"], port: 4123 });
     expect(r.kind).toBe("next");
@@ -259,6 +273,27 @@ describe("detectCommands", () => {
   });
 });
 
+describe("checkPackageManager", () => {
+  it("explique un outil absent avant de lancer l'installation du site", async () => {
+    const r = await checkPackageManager({ name: "pnpm", version: "9.12.0" }, {
+      run: async (_name, command) => { expect(command).toBe("pnpm --version"); return { ok: false, exitCode: 127, logExcerpt: "pnpm: not found" }; },
+    });
+    expect(r.ok).toBe(false);
+    expect(r.logExcerpt).toContain("Reconstruisez l'image");
+  });
+  it("refuse une version differente de packageManager", async () => {
+    const r = await checkPackageManager({ name: "pnpm", version: "9.12.0" }, { run: async () => ({ ok: true, logExcerpt: "10.14.0\n" }) });
+    expect(r.ok).toBe(false);
+    expect(r.logExcerpt).toContain("attendue 9.12.0");
+  });
+  it("accepte la version du depot, ou un outil sans version imposee", async () => {
+    const run = async () => ({ ok: true, logExcerpt: "9.12.0\n" });
+    expect((await checkPackageManager({ name: "pnpm", version: "9.12.0" }, { run })).ok).toBe(true);
+    expect((await checkPackageManager({ name: "npm", version: null }, { run })).ok).toBe(true);
+    expect((await checkPackageManager(null, { run: () => { throw new Error("ne doit pas etre appele"); } })).ok).toBe(true);
+  });
+});
+
 describe("previewEnv", () => {
   it("liste blanche, rien de sensible, valeurs imposées", () => {
     const base = {
@@ -271,6 +306,7 @@ describe("previewEnv", () => {
       NODE_OPTIONS: "--inspect",
       PORT: "1",
       NODE_ENV: "development",
+      VERCEL_ENV: "preview",
       npm_config_cache: "/c",
       npm_config__authToken: "zzz",
       AUTRE: "x",
@@ -285,6 +321,7 @@ describe("previewEnv", () => {
       HOSTNAME: "127.0.0.1",
       PORT: "4150",
       NODE_ENV: "production",
+      VERCEL_ENV: "production",
       NEXT_TELEMETRY_DISABLED: "1",
       ASTRO_TELEMETRY_DISABLED: "1",
     });
@@ -293,8 +330,9 @@ describe("previewEnv", () => {
     expect(env.AUTRE).toBeUndefined();
   });
   it("extra est de confiance", () => {
-    expect(previewEnv({ port: 1, base: {}, extra: { NODE_ENV: "development", MON_TOKEN: "ok" } })).toMatchObject({
+    expect(previewEnv({ port: 1, base: {}, extra: { NODE_ENV: "development", VERCEL_ENV: "development", MON_TOKEN: "ok" } })).toMatchObject({
       NODE_ENV: "development",
+      VERCEL_ENV: "development",
       MON_TOKEN: "ok",
     });
   });
@@ -302,19 +340,23 @@ describe("previewEnv", () => {
 
 describe("previewEnv : HOME jetable", () => {
   it("remplace HOME et garde le cache npm du compte réel", () => {
-    const env = previewEnv({ port: 1, base: { HOME: "/home/reel", PATH: "/bin" }, home: "/tmp/jetable" });
+    const env = previewEnv({ port: 1, base: { HOME: "/home/reel", PATH: "/bin" }, home: "/tmp/jetable", packageManager: "pnpm" });
     expect(env.HOME).toBe("/tmp/jetable");
     expect(env.npm_config_cache).toMatch(/home[\/]reel[\/].npm$|.npm$/);
     expect(env.npm_config_cache).not.toContain("jetable");
+    expect(env.npm_config_store_dir).toBe(join(env.npm_config_cache, "pnpm-store"));
+    expect(env.npm_config_store_dir).not.toContain("jetable");
   });
   it("respecte un cache npm déjà configuré, sous les deux orthographes", () => {
     expect(previewEnv({ port: 1, base: { HOME: "/h", npm_config_cache: "/c1" }, home: "/j" }).npm_config_cache).toBe("/c1");
-    const env = previewEnv({ port: 1, base: { HOME: "/h", NPM_CONFIG_CACHE: "/c2" }, home: "/j" });
+    const env = previewEnv({ port: 1, base: { HOME: "/h", NPM_CONFIG_CACHE: "/c2" }, home: "/j", packageManager: "pnpm" });
     expect(env.npm_config_cache).toBe("/c2");
+    expect(env.npm_config_store_dir).toBe(join("/c2", "pnpm-store"));
     expect(Object.keys(env).filter((k) => k.toUpperCase() === "NPM_CONFIG_CACHE")).toEqual(["npm_config_cache"]);
   });
   it("sans home : comportement inchangé", () => {
     expect(previewEnv({ port: 1, base: { HOME: "/h" } }).HOME).toBe("/h");
+    expect(previewEnv({ port: 1, base: { HOME: "/h" }, home: "/j", packageManager: "npm" }).npm_config_store_dir).toBeUndefined();
   });
 });
 
@@ -358,6 +400,12 @@ describe("runStep", () => {
 const SERVER_JS = `require("http").createServer((q,s)=>{s.end("ok")}).listen(Number(process.env.PORT),"127.0.0.1");`;
 
 describe("startServer", () => {
+  it("refuse explicitement un port interdit par Fetch avant de lancer un processus", async () => {
+    const result = await startServer(`${NODE} -e "process.exit(0)"`, { cwd: tmp, env: process.env, port: 4190, logFile: join(tmp, "port-interdit.log") });
+    expect(result.ok).toBe(false);
+    expect(result.pid).toBeNull();
+    expect(result.error).toContain("Port 4190 interdit par Fetch");
+  });
   it("démarre, répond, puis s'arrête proprement (stop idempotent)", async () => {
     const script = join(tmp, "serveur.cjs");
     writeFileSync(script, SERVER_JS);

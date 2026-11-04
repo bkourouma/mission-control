@@ -20,6 +20,9 @@ const MAX_PORT_SPAN = 1000;
 const BUFFER_KEEP_CHARS = 200_000;
 const LOG_TAIL_BYTES = 100_000;
 const IS_WINDOWS = process.platform === "win32";
+// Ports >= 1024 interdits par Fetch (les plages de preview excluent déjà les ports système).
+// https://fetch.spec.whatwg.org/#port-blocking — 4190 se trouve dans la plage par défaut.
+const FETCH_BLOCKED_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
 
 // ───────────────────────── logique pure ─────────────────────────
 
@@ -42,13 +45,14 @@ export function isPortFree(port) {
   });
 }
 
-/** Premier port libre de la plage : départ aléatoire, puis parcours circulaire. */
+/** Premier port libre et autorisé par Fetch : départ aléatoire, puis parcours circulaire. */
 export async function pickFreePort(range = DEFAULT_PORT_RANGE, { isFree = isPortFree } = {}) {
   const { min, max } = range;
   const size = max - min + 1;
   const start = Math.floor(Math.random() * size);
   for (let i = 0; i < size; i++) {
     const port = min + ((start + i) % size);
+    if (FETCH_BLOCKED_PORTS.has(port)) continue;
     if (await isFree(port)) return port;
   }
   throw new Error(`Aucun port libre dans la plage ${min}-${max}`);
@@ -199,7 +203,23 @@ export function detectCommands({ pkg = null, files = [], staticServerPath, overr
     if (install) install = install.replaceAll("{port}", p);
     if (build) build = build.replaceAll("{port}", p);
   }
-  return { kind, install, build, start, host, source, notes };
+  const declared = typeof pkg?.packageManager === "string" ? /^(npm|pnpm|yarn|bun)@(\d+\.\d+\.\d+)(?:\+[^\s]+)?$/.exec(pkg.packageManager) : null;
+  const packageManager = pkg && !asOverride(overrides.install) ? { name: pm, version: declared?.[1] === pm ? declared[2] : null } : null;
+  return { kind, install, build, start, host, source, notes, packageManager };
+}
+
+/** Verifie le gestionnaire avant toute installation ; les commandes imposees restent sous le controle de l'operateur. */
+export async function checkPackageManager(requirement, options = {}) {
+  if (!requirement) return { ok: true };
+  const { run = runStep, ...stepOptions } = options;
+  const command = `${requirement.name} --version`;
+  const step = await run("gestionnaire de paquets", command, { ...stepOptions, timeoutMs: 30_000, logMaxChars: 1000 });
+  if (!step.ok) return { ...step, logExcerpt: `Gestionnaire ${requirement.name} indisponible. Reconstruisez l'image du superviseur avec cet outil avant de relancer.\n${step.logExcerpt ?? ""}` };
+  const found = String(step.logExcerpt ?? "").trim().split(/\s+/).at(-1);
+  if (requirement.version && found !== requirement.version) {
+    return { ...step, ok: false, logExcerpt: `Version ${requirement.name} incompatible : ${found}, attendue ${requirement.version} (packageManager du depot).` };
+  }
+  return step;
 }
 
 const ENV_ALLOW = new Set([
@@ -210,10 +230,11 @@ const ENV_FORBIDDEN = /TOKEN|SECRET|PASSWORD|API_KEY|KEY/i;
 
 /**
  * Environnement transmis aux commandes du site : liste blanche tirée de `base`, valeurs imposées, puis `extra` (de confiance).
- * NODE_ENV=production est imposé : pour l'installation et la construction, passer `extra: { NODE_ENV: "development" }`
+ * NODE_ENV et VERCEL_ENV=production sont imposés pour tester le contenu publiable (robots, brouillons).
+ * Pour l'installation, passer `extra: { NODE_ENV: "development", VERCEL_ENV: "development" }`
  * (sinon les devDependencies ne sont pas installées).
  */
-export function previewEnv({ port, base = process.env, extra = {}, home = null } = {}) {
+export function previewEnv({ port, base = process.env, extra = {}, home = null, packageManager = null } = {}) {
   const env = {};
   for (const [name, value] of Object.entries(base)) {
     if (value === undefined || value === null) continue;
@@ -229,7 +250,11 @@ export function previewEnv({ port, base = process.env, extra = {}, home = null }
       base.NPM_CONFIG_CACHE ??
       (process.platform === "win32" && base.LOCALAPPDATA ? join(base.LOCALAPPDATA, "npm-cache") : realHome ? join(realHome, ".npm") : null);
     for (const k of Object.keys(env)) if (k.toUpperCase() === "NPM_CONFIG_CACHE") delete env[k];
-    if (cache) env.npm_config_cache = cache;
+    if (cache) {
+      env.npm_config_cache = cache;
+      // pnpm stocke sinon ses paquets dans HOME : un HOME jetable sur tmpfs peut saturer pendant l'installation.
+      if (packageManager === "pnpm") env.npm_config_store_dir = join(cache, "pnpm-store");
+    }
     env.HOME = home;
     if (process.platform === "win32") env.USERPROFILE = home;
     else delete env.USERPROFILE;
@@ -240,6 +265,7 @@ export function previewEnv({ port, base = process.env, extra = {}, home = null }
     HOSTNAME: "127.0.0.1",
     PORT: String(port),
     NODE_ENV: "production",
+    VERCEL_ENV: "production",
     NEXT_TELEMETRY_DISABLED: "1",
     ASTRO_TELEMETRY_DISABLED: "1",
   });
@@ -463,6 +489,7 @@ export async function startServer(
     error,
     stop,
   });
+  if (FETCH_BLOCKED_PORTS.has(port)) return fail(`Port ${port} interdit par Fetch : choisissez un autre port de prévisualisation.`);
 
   let fd;
   let child;

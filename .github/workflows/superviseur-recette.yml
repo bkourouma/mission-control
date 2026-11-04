@@ -1,0 +1,78 @@
+name: Recette superviseur
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/superviseur/**'
+      - 'scripts/integration/**'
+      - 'scripts/relay/**'
+      - 'scripts/relay-claude.mjs'
+      - 'docs/superviseur/sites.json'
+      - '.github/workflows/superviseur-recette.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Recette image superviseur
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Controle statique
+        run: bash deploy/superviseur/controle-statique.sh
+      - name: Construire une image sans secrets
+        run: |
+          context="$(mktemp -d)"
+          cp deploy/superviseur/Dockerfile "$context/"
+          cp -R deploy/superviseur/bin "$context/bin"
+          mkdir "$context/relais"
+          cp scripts/relay-claude.mjs "$context/relais/"
+          cp -R scripts/relay scripts/integration "$context/relais/"
+          find "$context/relais" -type f -name '*.test.*' -delete
+          docker build -t superviseur-recette:ci "$context"
+      - name: Verifier npm, pnpm et une sonde HTTP en utilisateur non root
+        run: bash deploy/superviseur/recette-image.sh superviseur-recette:ci
+      - name: Qualifier les quatre sites publics aux revisions epinglees
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -o pipefail
+          sites="$RUNNER_TEMP/seo-sites"
+          results="$RUNNER_TEMP/seo-results"
+          mkdir -p "$sites" "$results"
+          cp docs/superviseur/sites.json "$results/contrats.json"
+          sudo chown 1000:"$(id -g)" "$results"
+          sudo chmod 775 "$results"
+          failed=0
+          while IFS=$'\t' read -r name repo ref pages; do
+            site="$sites/${repo##*/}"
+            git init -q "$site"
+            git -C "$site" remote add origin "https://github.com/$repo.git"
+            git -C "$site" fetch --depth=1 origin "$ref"
+            git -C "$site" checkout -q --detach FETCH_HEAD
+            sudo chown -R 1000:1000 "$site"
+            echo "Recette $name : $repo@$ref"
+            if docker run --rm --init --read-only --memory=4g --cpus=2 --pids-limit=512 \
+              --cap-drop ALL --security-opt no-new-privileges:true \
+              --tmpfs /tmp:rw,nosuid,nodev,size=512m \
+              -v "$site:/site" -v "$results:/results" \
+              -v mc-ci-npm-cache:/work/npm-cache \
+              --entrypoint node superviseur-recette:ci \
+              /opt/superviseur/scripts/integration/check-site.mjs \
+              --dir /site --out "/results/$name.json" --pages "$pages" \
+              2>&1 | tee "$results/$name.log"; then
+              echo "$name : recette reussie"
+            else
+              failed=1
+            fi
+          done < <(jq -r '.sites[] | [.name, .repo, .validationRef, (.pages | join(","))] | @tsv' docs/superviseur/sites.json)
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recettes-sites-linux
+          path: ${{ runner.temp }}/seo-results/
+          retention-days: 14

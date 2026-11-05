@@ -1,8 +1,8 @@
 import { planNextBlogTopic, type BlogPlannerDeps } from "../blog/planner";
 import type { RecommendationCandidate } from "../types";
-import { unchangedResult, type CollectContext, type CollectResult, type Collector } from "./types";
+import type { CollectContext, CollectResult, Collector } from "./types";
 
-export interface CollecteBlogDeps extends BlogPlannerDeps {}
+export type CollecteBlogDeps = BlogPlannerDeps;
 
 /**
  * Collecteur « Blog Automatique » :
@@ -63,7 +63,7 @@ export function createCollecteBlog(deps: CollecteBlogDeps = {}): Collector {
         unchanged: false,
         candidates: [candidate],
       };
-    } catch (err) {
+    } catch {
       // En cas d'erreur de lecture, ne pas bloquer les autres collecteurs du superviseur
       return { source: "SUPERVISOR", unchanged: false, candidates: [] };
     }

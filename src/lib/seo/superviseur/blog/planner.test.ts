@@ -40,7 +40,7 @@ describe("planner", () => {
     const recent = new Date("2026-11-04T12:00:00Z"); // 24h avant
     vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValueOnce({
       createdAt: recent,
-    } as any);
+    } as unknown as never);
 
     const due = await isBlogDueForSite("site-1", now);
     expect(due).toBe(false);
@@ -51,7 +51,7 @@ describe("planner", () => {
     const old = new Date("2026-11-02T12:00:00Z"); // 72h avant
     vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValueOnce({
       createdAt: old,
-    } as any);
+    } as unknown as never);
 
     const due = await isBlogDueForSite("site-1", now);
     expect(due).toBe(true);
@@ -88,7 +88,7 @@ describe("planner", () => {
     vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.seoIdea.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.seoKeyword.findMany).mockResolvedValueOnce([
-      { query: "bulletin de notes numérique école privée" } as any,
+      { query: "bulletin de notes numérique école privée" } as unknown as never,
     ]);
 
     const topic = await planNextBlogTopic(

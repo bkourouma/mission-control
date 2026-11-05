@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchGoogleNewsRss, fetchSerperNews, getTopRelevantNews, parseGoogleNewsRss } from "./news";
+import { fetchSerperNews, getTopRelevantNews, parseGoogleNewsRss } from "./news";
 
 describe("news parser & fetcher", () => {
   it("parseGoogleNewsRss extrait les articles d'un flux XML RSS Google News", () => {

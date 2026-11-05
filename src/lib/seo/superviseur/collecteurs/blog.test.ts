@@ -68,7 +68,7 @@ describe("collecteBlog", () => {
     const recent = new Date("2026-11-04T18:00:00Z"); // moins de 48h
     vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValue({
       createdAt: recent,
-    } as any);
+    } as unknown as never);
 
     const collector = createCollecteBlog();
     const res = await collector(ctx);

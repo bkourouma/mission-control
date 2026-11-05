@@ -27,6 +27,7 @@ import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
 import { isAutopilotCycleEnabled } from "@/lib/seo/autopilote/config";
 import { runAutopilotCycle } from "@/lib/seo/autopilote/cycle";
 import { AUTOPILOT_CYCLE_INTERVAL_MS } from "@/lib/seo/autopilote/types";
+import { syncAllSitesNews } from "@/lib/seo/superviseur/blog/sync";
 import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
 import { closeStaleExecutions } from "@/lib/seo/superviseur/executeurs/reprise";
 import { runSupervisorPass } from "@/lib/seo/superviseur/passage";
@@ -458,6 +459,21 @@ let supervisorBusy = false;
  * les tests) ; quand elle est renseignée, seules les valeurs vraies reconnues (1, true, oui, on, yes, enabled, actif…) activent, toute autre
  * valeur non vide (false, faux, désactivé, une faute de frappe…) désactive. Ne lance jamais d'exécution : l'utilisateur approuve.
  */
+let blogNewsBusy = false;
+/** Veille d'actualité pour les blogs de chaque site (Serper / RSS) : toutes les 6 heures en arrière-plan. */
+async function blogNewsTick() {
+  if (blogNewsBusy) return;
+  blogNewsBusy = true;
+  try {
+    const { checked, created } = await syncAllSitesNews();
+    if (created > 0) log(`📰 Veille blog : ${created} nouvelle(s) actualité(s) sur ${checked} site(s)`);
+  } catch (err) {
+    log(`✗ veille blog : ${(err as Error).message}`);
+  } finally {
+    blogNewsBusy = false;
+  }
+}
+
 async function supervisorTick() {
   if (supervisorBusy || !isSupervisorEnabled()) return;
   supervisorBusy = true;
@@ -551,6 +567,7 @@ async function main() {
   void seoPageProbeTick();
   void seoReportsTick();
   void autopilotTick();
+  void blogNewsTick();
   void supervisorTick();
   void prFollowTick();
   void staleExecutionsTick();
@@ -573,6 +590,7 @@ async function main() {
     setInterval(() => void seoPageProbeTick(), 30 * 60_000), // sonde des pages SEO : accueil et pages cibles, toutes les 30 minutes
     setInterval(() => void seoReportsTick(), 5 * 60_000), // rapports SEO : production et envoi des rapports échus, toutes les 5 minutes
     setInterval(() => void autopilotTick(), 15 * 60_000), // pilote SEO : analyses planifiées et recommandations confiées à Claude, toutes les 15 minutes
+    setInterval(() => void blogNewsTick(), 6 * 3_600_000), // veille d'actualité pour les blogs, toutes les 6 heures
     setInterval(() => void supervisorTick(), SUPERVISOR_PASS_INTERVAL_MS), // superviseur SEO : passage sur tous les sites, toutes les heures
     setInterval(() => void prFollowTick(), PR_FOLLOW_INTERVAL_MS), // superviseur SEO : suivi des pull requests, toutes les 10 minutes
     setInterval(() => void staleExecutionsTick(), 5 * 60_000), // superviseur SEO : reprise des exécutions interrompues, toutes les 5 minutes

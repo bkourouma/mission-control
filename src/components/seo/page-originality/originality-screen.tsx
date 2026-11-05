@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { PageOriginalityResponse } from "@/lib/seo/page-originality/ports";
 import { createPageOriginalityApi, describePageOriginalityError, PageOriginalityApiError, type PageOriginalityApi } from "./api-source";
 import { HistoryList } from "./history-list";
+import { OriginalityIssuesPanel } from "./issues-panel";
 import { LaunchPanel } from "./launch-panel";
 import { canStartScan, isRunning, pollScan, progressText, scanStatusMessage, summarySentence } from "./logic";
 import { ProgressPanel } from "./progress-panel";
@@ -225,7 +226,10 @@ export function PageOriginalityScreen({ siteId, api: injected, initial }: { site
         <>
           <ScanSummary scan={scan} items={items} />
           {items.length > 0 ? (
-            <ResultsTable key={scan.id} siteId={siteId} items={items} />
+            <>
+              <OriginalityIssuesPanel siteId={siteId} items={items} />
+              <ResultsTable key={scan.id} siteId={siteId} items={items} />
+            </>
           ) : (
             <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
               {running ? "Les notes apparaîtront ici au fil de l'analyse." : "Aucune page n'a été notée dans cette analyse."}

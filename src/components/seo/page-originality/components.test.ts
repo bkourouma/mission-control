@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { createPageOriginalityApi } from "./api-source";
 import { HistoryList } from "./history-list";
+import { OriginalityIssuesPanel } from "./issues-panel";
 import { LaunchPanel } from "./launch-panel";
 import { PageOriginalityScreen } from "./originality-screen";
 import { ProgressPanel } from "./progress-panel";
@@ -119,6 +120,34 @@ describe("ResultsTable", () => {
     const e = html(createElement(ResultsTable, { siteId: "s1", items: ITEMS, initialView: { level: "all", query: "zzz", sort: "score", order: "asc" } }));
     expect(e).toContain("Aucune page ne correspond");
     expect(e).not.toContain("<table");
+  });
+});
+
+describe("OriginalityIssuesPanel", () => {
+  it("affiche le bandeau de triage, les onglets et les diagnostics IA pour les items à problème", () => {
+    const h = html(createElement(OriginalityIssuesPanel, { siteId: "s1", items: ITEMS }));
+    expect(h).toContain("Alertes &amp; Triage des problèmes d&#x27;originalité");
+    expect(h).toContain("Assisté par l&#x27;IA");
+    expect(h).toContain("À traiter");
+    expect(h).toContain("Écartés par l&#x27;IA");
+    expect(h).toContain("Diagnostic IA");
+  });
+
+  it("ne rend rien si aucune page n'a de problème", () => {
+    const okItems = [
+      {
+        id: "p_ok",
+        url: "https://exemple.ci/super",
+        title: "Super",
+        wordCount: 800,
+        score: 95,
+        level: "good" as const,
+        duplicates: [],
+        readError: null,
+      },
+    ];
+    const h = html(createElement(OriginalityIssuesPanel, { siteId: "s1", items: okItems }));
+    expect(h).toBe("");
   });
 });
 

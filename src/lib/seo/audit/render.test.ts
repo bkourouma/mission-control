@@ -87,7 +87,20 @@ describe("createPageRenderer (faux navigateur)", () => {
     expect(launcher).toHaveBeenCalledTimes(1);
     expect(proxy.starter).toHaveBeenCalledTimes(1);
     expect(proxy.starter.mock.calls[0][0].domain).toBe("exemple.test"); // sans option domain : hôte de la première page
-    expect(launcher.mock.calls[0][0]).toEqual({ executablePath: "/chemin/chromium", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", ...PROXY_ARGS] });
+    expect(launcher.mock.calls[0][0]).toEqual({
+      executablePath: "/chemin/chromium",
+      headless: true,
+      args: [
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        ...PROXY_ARGS,
+      ],
+    });
     expect(pages).toHaveLength(3);
     expect(pages.every((p) => p.closed)).toBe(true);
   });

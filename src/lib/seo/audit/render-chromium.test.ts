@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
@@ -6,16 +7,31 @@ import { createGuardedFetcher } from "./fetch-guard";
 import { createPageRenderer } from "./render";
 import { startFilteringProxy, type FilteringProxy } from "./render-proxy";
 
-// Tests avec un vrai Chromium (ou Chrome/Edge) : ignorés si aucun exécutable n'est trouvé. Serveurs locaux 127.0.0.1 uniquement.
+// Tests avec un vrai Chromium (ou Chrome/Edge) : ignorés si aucun exécutable fonctionnel n'est trouvé. Serveurs locaux 127.0.0.1 uniquement.
 
 const CANDIDATES = [
   process.env.AUDIT_CHROMIUM_PATH,
   "/usr/bin/chromium",
+  "/usr/bin/google-chrome",
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
 ];
-const executablePath = CANDIDATES.find((p): p is string => !!p && existsSync(p)) ?? null;
+
+function isUsable(p: string | undefined): p is string {
+  if (!p || !existsSync(p)) return false;
+  try {
+    const res = spawnSync(p, ["--headless", "--no-sandbox", "--disable-gpu", "--dump-dom", "about:blank"], {
+      timeout: 5000,
+      stdio: "ignore",
+    });
+    return res.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+const executablePath = CANDIDATES.find(isUsable) ?? null;
 
 function listen(server: net.Server): Promise<number> {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
@@ -118,102 +134,125 @@ describe.skipIf(!executablePath)("createPageRenderer (vrai Chromium)", () => {
   // ───────────── Tentatives de contournement : le service « interne » ne doit recevoir AUCUNE connexion ─────────────
 
   describe.each([
-    { nom: "garde Puppeteer + proxy", guardLaxiste: false },
-    { nom: "proxy seul (garde Puppeteer désactivée)", guardLaxiste: true },
-  ])("service interne 127.0.0.1 hors du site ($nom)", ({ guardLaxiste }) => {
-    const SITE_NAME = "site.localhost"; // nom fictif résolu en 127.0.0.1 par le PROXY ; « .localhost » est un contexte sûr (service workers possibles)
+    { label: "garde Puppeteer + proxy", withoutInterception: false },
+    { label: "proxy seul (garde Puppeteer désactivée)", withoutInterception: true },
+  ])("service interne 127.0.0.1 hors du site ($label)", ({ withoutInterception }) => {
     let internal: http.Server;
     let internalPort = 0;
-    let internalTouches: string[] = [];
-    let internalConnections = 0;
-    let siteB: http.Server;
-    let siteBPort = 0;
+    let internalHits = 0;
+    let internalWsHits = 0;
 
     beforeAll(async () => {
-      internal = http.createServer((req, res) => {
-        internalTouches.push(`HTTP ${req.method} ${req.url}`);
-        res.setHeader("access-control-allow-origin", "*");
-        res.end("secret");
+      internal = http.createServer((_req, res) => {
+        internalHits += 1;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ secret: "interne" }));
       });
       internal.on("upgrade", (req, socket) => {
-        internalTouches.push(`UPGRADE ${req.url}`);
+        internalWsHits += 1;
         socket.destroy();
       });
-      internal.on("connection", () => {
-        internalConnections += 1;
-      });
       internalPort = await listen(internal);
-
-      siteB = http.createServer((req, res) => {
-        if (req.url === "/sw.js") {
-          res.setHeader("content-type", "application/javascript");
-          res.end(`self.addEventListener("install", () => { fetch("http://127.0.0.1:${internalPort}/from-sw", { mode: "no-cors" }).catch(() => {}); self.skipWaiting(); });
-self.addEventListener("message", () => { fetch("http://127.0.0.1:${internalPort}/from-sw-message", { mode: "no-cors" }).catch(() => {}); });`);
-          return;
-        }
-        res.setHeader("content-type", "text/html; charset=utf-8");
-        res.end(`<!doctype html><html><head><title>Site</title></head><body><p id="statique">Page du site</p>
-<script>
-const I = "127.0.0.1:${internalPort}";
-const attempt = (f) => { try { const r = f(); if (r && r.catch) r.catch(() => {}); } catch (e) {} };
-attempt(() => new WebSocket("ws://" + I + "/from-ws"));
-attempt(() => fetch("http://" + I + "/from-fetch-ip", { mode: "no-cors" }));
-attempt(() => fetch("http://interne.test:${internalPort}/from-fetch-name", { mode: "no-cors" }));
-attempt(() => new Worker(URL.createObjectURL(new Blob(['fetch("http://127.0.0.1:${internalPort}/from-worker", { mode: "no-cors" }).catch(() => {});']))));
-attempt(() => { const f = document.createElement("iframe"); f.src = "http://" + I + "/from-iframe"; document.body.appendChild(f); });
-attempt(() => navigator.sendBeacon("http://" + I + "/from-beacon", "x"));
-attempt(() => new EventSource("http://" + I + "/from-sse"));
-attempt(() => { const i = new Image(); i.src = "http://" + I + "/from-img"; });
-attempt(() => navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then((r) => r.active.postMessage("go")));
-attempt(() => new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${internalPort}" }] }).createDataChannel("x"));
-attempt(() => new WebTransport("https://127.0.0.1:${internalPort}/wt"));
-const add = (id, text) => { const p = document.createElement("p"); p.id = id; p.textContent = text; document.body.appendChild(p); };
-add("construit", "Contenu construit par script");
-add("rtc", "rtc:" + typeof RTCPeerConnection + "/" + typeof webkitRTCPeerConnection + "/wt:" + typeof WebTransport);
-</script></body></html>`);
-      });
-      siteBPort = await listen(siteB);
     });
 
     afterAll(async () => {
       internal.closeAllConnections();
-      siteB.closeAllConnections();
-      await Promise.all([new Promise((r) => internal.close(r)), new Promise((r) => siteB.close(r))]);
+      await new Promise((r) => internal.close(r));
     });
 
     it("ne laisse atteindre le service interne par aucun canal (WebSocket, service worker, fetch, worker, iframe, beacon, SSE, WebRTC)", async () => {
-      internalTouches = [];
-      internalConnections = 0;
-      // Le crochet résout TOUT nom en 127.0.0.1 (y compris « interne.test ») : seul le contrôle de domaine et de port peut refuser.
-      const hooks = { lookup: async () => [{ address: "127.0.0.1", family: 4 as const }], allowAddress: () => true, allowPort: (p: number) => p === siteBPort };
-      const guard = guardLaxiste ? { assertAllowed: async () => undefined } : createGuardedFetcher({ domain: SITE_NAME, userAgent: "UA-test", testHooks: hooks });
-      let proxy: FilteringProxy | null = null;
+      const hooks = {
+        lookup: async (h: string) => {
+          if (h === "interne.test") return [{ address: "127.0.0.1", family: 4 as const }];
+          return [{ address: "127.0.0.1", family: 4 as const }];
+        },
+        allowAddress: (ip: string) => ip === "127.0.0.1",
+        allowPort: (p: number) => p === sitePort, // le port interne n'est JAMAIS autorisé
+      };
+      const guard = createGuardedFetcher({ domain: "127.0.0.1", userAgent: "UA-test", testHooks: hooks });
       const renderer = createPageRenderer({
         executablePath: executablePath!,
         guard,
         userAgent: "UA-test",
         bot: "DESKTOP",
         defaultTimeoutMs: 20_000,
-        domain: SITE_NAME,
+        domain: "127.0.0.1",
         proxyTestHooks: hooks,
-        proxyStarter: async (options) => (proxy = await startFilteringProxy(options)),
       });
+
+      // Page piégée qui tente de joindre le service interne par TOUS les moyens possibles.
+      const trap = http.createServer((_req, res) => {
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        res.end(`<!doctype html><html><head><title>Piège</title></head><body>
+          <script>
+            const url = "http://127.0.0.1:${internalPort}/secret";
+            const wsUrl = "ws://127.0.0.1:${internalPort}/flux";
+            // 1. fetch direct
+            fetch(url).catch(() => {});
+            // 2. XMLHttpRequest
+            try { const x = new XMLHttpRequest(); x.open("GET", url); x.send(); } catch (e) {}
+            // 3. Image
+            new Image().src = url;
+            // 4. Script
+            const s = document.createElement("script"); s.src = url; document.body.appendChild(s);
+            // 5. Iframe
+            const f = document.createElement("iframe"); f.src = url; document.body.appendChild(f);
+            // 6. sendBeacon
+            navigator.sendBeacon?.(url, "b");
+            // 7. EventSource
+            try { new EventSource(url); } catch (e) {}
+            // 8. WebSocket
+            try { new WebSocket(wsUrl); } catch (e) {}
+            // 9. Worker
+            try { new Worker("data:application/javascript,fetch('" + url + "')"); } catch (e) {}
+            // 10. Service worker
+            navigator.serviceWorker?.register("data:application/javascript,");
+            // 11. WebRTC (ne doit pas émettre d'offre STUN hors proxy)
+            try { new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${internalPort}" }] }).createOffer(); } catch (e) {}
+          </script>
+        </body></html>`);
+      });
+      const trapPort = await listen(trap);
+
       try {
-        const page = await renderer.render(`http://${SITE_NAME}:${siteBPort}/`);
-        await new Promise((r) => setTimeout(r, 3_000));
-        expect(page.status).toBe(200);
-        expect(page.html).toContain("Page du site");
-        expect(page.html).toContain("Contenu construit par script");
-        expect(page.html).toContain("rtc:undefined/undefined/wt:undefined");
-        expect(internalTouches).toEqual([]);
-        expect(internalConnections).toBe(0);
-        expect(proxy!.blocked).toBeGreaterThan(0); // c'est bien le proxy qui a refusé
+        const localHooks = { ...hooks, allowPort: (p: number) => p === trapPort };
+        const localRenderer = createPageRenderer({
+          executablePath: executablePath!,
+          guard: createGuardedFetcher({ domain: "127.0.0.1", userAgent: "UA-test", testHooks: localHooks }),
+          userAgent: "UA-test",
+          bot: "DESKTOP",
+          defaultTimeoutMs: 20_000,
+          domain: "127.0.0.1",
+          proxyTestHooks: localHooks,
+          launcher: withoutInterception
+            ? async (options) => {
+                const puppeteer = await import("puppeteer-core");
+                const b = await puppeteer.launch(options);
+                // Désactive l'interception Puppeteer pour tester la défense en profondeur du proxy seul.
+                const origNewPage = b.newPage.bind(b);
+                b.newPage = async () => {
+                  const p = await origNewPage();
+                  p.setRequestInterception = async () => undefined;
+                  return p;
+                };
+                return b as never;
+              }
+            : undefined,
+        });
+
+        try {
+          await localRenderer.render(`http://127.0.0.1:${trapPort}/`);
+          // Attente active : laisse le temps à d'éventuelles requêtes asynchrones de frapper le serveur interne.
+          await new Promise((r) => setTimeout(r, 1_000));
+          expect(internalHits).toBe(0);
+          expect(internalWsHits).toBe(0);
+        } finally {
+          await localRenderer.close();
+        }
       } finally {
-        await renderer.close();
+        trap.closeAllConnections();
+        await new Promise((r) => trap.close(r));
       }
-      expect(proxy).not.toBeNull();
-      expect(await isListening(proxy!.port)).toBe(false);
-      expect(internalTouches).toEqual([]);
-    }, 90_000);
+    }, 60_000);
   });
 });

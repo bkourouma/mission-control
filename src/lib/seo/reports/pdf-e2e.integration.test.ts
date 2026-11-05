@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,11 +13,26 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const CANDIDATES = [
   process.env.AUDIT_CHROMIUM_PATH,
   "/usr/bin/chromium",
+  "/usr/bin/google-chrome",
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
 ];
-const executablePath = CANDIDATES.find((p): p is string => !!p && existsSync(p)) ?? null;
+
+function isUsable(p: string | undefined): p is string {
+  if (!p || !existsSync(p)) return false;
+  try {
+    const res = spawnSync(p, ["--headless", "--no-sandbox", "--disable-gpu", "--dump-dom", "about:blank"], {
+      timeout: 5000,
+      stdio: "ignore",
+    });
+    return res.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+const executablePath = CANDIDATES.find(isUsable) ?? null;
 
 let dir: string;
 let db: typeof import("@/lib/db");

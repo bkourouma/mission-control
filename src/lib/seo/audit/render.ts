@@ -101,7 +101,15 @@ const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const CLOSE_GRACE_MS = 5_000;
 /** Marge accordée après le délai de navigation pour lire le DOM. */
 const CONTENT_MARGIN_MS = 5_000;
-const LAUNCH_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"];
+const LAUNCH_ARGS = [
+  "--no-sandbox",
+  "--disable-dev-shm-usage",
+  "--disable-gpu",
+  "--disable-extensions",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--disable-background-networking",
+];
 
 /** Arguments qui forcent tout le trafic de Chromium à passer par le proxy de filtrage. */
 export function proxyLaunchArgs(port: number): string[] {

@@ -1,0 +1,150 @@
+{
+  "$schema": "./docs/superviseur/sites-schema.json",
+  "generatedAt": "2026-11-06T11:20:00Z",
+  "version": "2.0.0",
+  "note": "Registre unifié des sites et identités éditoriales Alliance Consultants. Fait autorité pour le superviseur SEO et l'autopilote.",
+  "sites": [
+    {
+      "id": "cmvhona6n000e20n47ezckekn",
+      "name": "Alliance Consultants",
+      "exactDomain": "allianceconsultants.net",
+      "publicShowcaseUrl": "https://allianceconsultants.net/",
+      "privateApplicationToDistinguish": "https://dashboard.allianceconsultants.net/",
+      "sector": "Éditeur de logiciels d'entreprise, intégrateur GED (DocuPro), solutions IA et transformation numérique",
+      "editorialIdentity": {
+        "profileId": "alliance-consultants",
+        "theme": "Transformation numérique, GED, automatisation par l'IA et solutions logicielles pour entreprises et institutions en Afrique de l'Ouest",
+        "targetAudience": "Dirigeants d'entreprises, DSI, responsables administratifs et directeurs de l'organisation en Côte d'Ivoire et Afrique de l'Ouest",
+        "prohibitedTopics": [
+          "Conseil comptable et fiscal SYSCOHADA (non représentatif de l'offre technologique principale)",
+          "Promesses médicales ou de gestion de santé",
+          "Promesses de gestion locative immobilière"
+        ]
+      },
+      "repo": "bkourouma/allianceconsultants_net",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": ["ci"],
+      "pages": [
+        "/",
+        "/services",
+        "/a-propos",
+        "/references"
+      ],
+      "gscProperty": "https://allianceconsultants.net/",
+      "ga4PropertyId": "560453123",
+      "umamiWebsiteId": "6e76e848-4cfc-4317-abea-cb43be066bfd",
+      "autopilotEnabled": false,
+      "validationRef": "6b73485ce84c9ca49c2388d4915db9fce942c66e"
+    },
+    {
+      "id": "cmvhona6x000f20n4dvwtrj2a",
+      "name": "CliniquePro",
+      "exactDomain": "cliniquepro-web.allianceconsultants.net",
+      "publicShowcaseUrl": "https://cliniquepro-web.allianceconsultants.net/",
+      "privateApplicationToDistinguish": "https://cliniquepro.allianceconsultants.net/ (Application privée sécurisée, noindex impératif)",
+      "sector": "Logiciel médical de gestion globale pour cliniques, centres de santé et cabinets médicaux",
+      "editorialIdentity": {
+        "profileId": "cliniquepro",
+        "theme": "Gestion médicale hospitalière, dossiers patients informatisés (DPI), facturation tiers-payant assurances et gestion de caisse en Côte d'Ivoire",
+        "targetAudience": "Médecins chefs, directeurs de cliniques privées, gestionnaires de centres médicaux et comptables de santé",
+        "complianceConstraints": [
+          "Pas de promesse de diagnostic médical automatique",
+          "Pas de promesse de mode hors connexion illimité",
+          "Respect strict de la confidentialité des données patients"
+        ]
+      },
+      "repo": "bkourouma/cliniquepro_web_v2",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": ["Vérifications"],
+      "pages": [
+        "/",
+        "/fonctionnalites",
+        "/tarifs",
+        "/logiciel-gestion-clinique-cote-ivoire"
+      ],
+      "gscProperty": "https://cliniquepro-web.allianceconsultants.net/",
+      "ga4PropertyId": "560476065",
+      "umamiWebsiteId": "a6623f9b-ed4b-4dc8-816e-32c25460f57d",
+      "autopilotEnabled": false,
+      "validationRef": "a49a9efd8a0449c4682553c23285800ae42af737"
+    },
+    {
+      "id": "cmvhona72000g20n4yo16hzha",
+      "name": "EcoleDigitale",
+      "exactDomain": "ecoledigitale.allianceconsultants.net",
+      "publicShowcaseUrl": "https://ecoledigitale.allianceconsultants.net/",
+      "privateApplicationToDistinguish": "ecoledigitale.digital (Homonyme distinct édité par DZEMSI)",
+      "sector": "Logiciel de gestion scolaire globale pour établissements primaires, collèges et lycées",
+      "editorialIdentity": {
+        "profileId": "ecoledigitale",
+        "theme": "Gestion scolaire, bulletins de notes numériques conformes aux normes ministérielles, gestion des frais et communication parents",
+        "targetAudience": "Fondateurs d'écoles privées, directeurs des études, proviseurs, censeurs et économes en Côte d'Ivoire et Afrique de l'Ouest",
+        "complianceConstraints": [
+          "Aucune donnée d'élève identifiable dans les exemples publics",
+          "Distinguer l'offre logiciel scolaire de l'activité formation professionnelle"
+        ]
+      },
+      "repo": "bkourouma/ecoledigitale_web",
+      "branch": "main",
+      "packageManager": "pnpm@9.12.0",
+      "install": "pnpm install --frozen-lockfile",
+      "build": "pnpm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": [
+        "Lint & TypeCheck",
+        "Unit tests (Vitest)",
+        "Build"
+      ],
+      "pages": [
+        "/",
+        "/modules",
+        "/demander-demo",
+        "/cote-d-ivoire"
+      ],
+      "gscProperty": "https://ecoledigitale.allianceconsultants.net/",
+      "ga4PropertyId": "560525149",
+      "umamiWebsiteId": "6b9335ed-d095-41ae-8b8f-ad1fc8deb8f3",
+      "autopilotEnabled": false,
+      "validationRef": "12e21846700126112af8bf7110a0428482e492e2"
+    },
+    {
+      "id": "cmvhona74000h20n44gfs2631",
+      "name": "ImmoTopia",
+      "exactDomain": "immotopia.cloud",
+      "publicShowcaseUrl": "https://immotopia.cloud/",
+      "privateApplicationToDistinguish": "https://clients.immotopia.cloud/ (Espace client et gestion métier)",
+      "sector": "Plateforme et logiciel de gestion locative immobilière et gestion de syndic",
+      "editorialIdentity": {
+        "profileId": "immotopia",
+        "theme": "Gestion locative immobilière, baux d'habitation, quittances de loyer, états des lieux et gestion de syndic",
+        "targetAudience": "Propriétaires bailleurs, agences immobilières, gestionnaires de patrimoine et syndics à Abidjan et en Côte d'Ivoire"
+      },
+      "repo": "bkourouma/immotopia_website_v2",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "build": "npm run build",
+      "start": "npx next start -H localhost -p {port}",
+      "requiredChecks": ["Vérifications"],
+      "pages": [
+        "/",
+        "/gestion-locative-cote-divoire",
+        "/comparatif",
+        "/en"
+      ],
+      "gscProperty": "https://immotopia.cloud/",
+      "ga4PropertyId": "560474064",
+      "umamiWebsiteId": "7dfaaa70-7960-4239-a862-2196b6a0e099",
+      "autopilotEnabled": true,
+      "validationRef": "385bc17628b0efb70965d337c98a8f695cf76df4"
+    }
+  ]
+}

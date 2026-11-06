@@ -186,6 +186,14 @@ describe("cas nominal", () => {
     expect(out.devices.length).toBeGreaterThan(0);
   });
 
+  it("un échec des référents ne fabrique pas une fausse attribution 100 % directe", async () => {
+    const { client } = fakeClient({ failMetric: "referrer" });
+    const out = await loadUmamiSection({ umamiWebsiteId: "w1", period: period() }, { client, timeZone: "UTC", now: NOW });
+    expect(out.state).toBe("OK");
+    if (out.state !== "OK") return;
+    expect(out.sources).toEqual([]);
+  });
+
   it("cache de 60 s par site et période", async () => {
     const { client, calls } = fakeClient();
     const deps = { client, timeZone: "UTC", now: NOW };

@@ -25,6 +25,12 @@ export type TrafficBlock =
       change: number | null;
       /** Une valeur de clics par jour, du plus ancien au plus récent (jours sans donnée = 0). */
       sparkline: number[];
+      /** Nombre de jours couverts sur la période courante (sur 28). */
+      coverageDays?: number;
+      /** Nombre de jours couverts sur la période précédente (sur 28). */
+      previousCoverageDays?: number;
+      /** Vrai si la période courante ne couvre pas l'intégralité des 28 jours. */
+      isPartial?: boolean;
     };
 
 /**

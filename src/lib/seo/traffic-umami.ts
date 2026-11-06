@@ -92,12 +92,12 @@ async function fetchDailyVisits(client: UmamiClient, id: string, range: DateRang
 }
 
 /** Métrique secondaire : une panne donne une liste vide, sans annuler la section. */
-async function fetchMetric(client: UmamiClient, id: string, type: string, b: Bounds): Promise<MetricRow[]> {
+async function fetchMetric(client: UmamiClient, id: string, type: string, b: Bounds): Promise<MetricRow[] | null> {
   try {
     const rows = await client.get<{ x: string | null; y: number }[]>(`/api/websites/${id}/metrics`, { startAt: b.startAt, endAt: b.endAt, type, limit: METRIC_LIMIT });
     return (Array.isArray(rows) ? rows : []).map((r) => ({ label: r.x ?? "", value: num(r.y) }));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -137,9 +137,9 @@ async function load(client: UmamiClient, id: string, period: ResolvedPeriod, tim
     visits: computeDelta(totals.visits, previousTotals?.visits),
     pageviews: computeDelta(totals.pageviews, previousTotals?.pageviews),
     visitsSeries,
-    sources: withDirect(referrers, totals.visitors),
-    countries,
-    devices,
+    sources: referrers ? withDirect(referrers, totals.visitors) : [],
+    countries: countries ?? [],
+    devices: devices ?? [],
     fetchedAt: new Date(now).toISOString(),
   };
 }

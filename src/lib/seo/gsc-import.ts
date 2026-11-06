@@ -239,7 +239,16 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   /** Plage à importer maintenant. `empty` : rien à faire (historique déjà complet). */
   async function planRange(siteId: string, kind: RunKind): Promise<{ from: IsoDate; to: IsoDate; empty: boolean }> {
     const end = lastAvailableDay(now());
-    if (kind === "DAILY") return { from: shiftDays(end, -(DAILY_REIMPORT_DAYS - 1)), to: end, empty: false };
+    if (kind === "DAILY") {
+      const last = await lastImportedDay(siteId);
+      const maxCatchupStart = shiftDays(end, -30);
+      const safeFrom = last && last >= maxCatchupStart
+        ? shiftDays(last, -(DAILY_REIMPORT_DAYS - 1))
+        : shiftDays(end, -(DAILY_REIMPORT_DAYS - 1));
+      const from = safeFrom < shiftDays(end, -(DAILY_REIMPORT_DAYS - 1)) ? safeFrom : shiftDays(end, -(DAILY_REIMPORT_DAYS - 1));
+      const effectiveFrom = from < maxCatchupStart ? maxCatchupStart : from;
+      return { from: effectiveFrom, to: end, empty: false };
+    }
     const start = shiftDays(shiftMonths(end, -BACKFILL_MONTHS), 1);
     const last = await lastImportedDay(siteId);
     const from = last && last >= start ? shiftDays(last, 1) : start;

@@ -72,6 +72,31 @@ describe("buildTrafficBlock", () => {
     const rows = [{ date: "2026-10-19", clicks: 999 }, { date: "2026-08-23", clicks: 999 }, { date: TO, clicks: 1 }];
     expect(buildTrafficBlock(true, rows, TO)).toMatchObject({ state: "OK", clicks: 1, previousClicks: null });
   });
+
+  it("bloque la comparaison de variation (change à null) si la période précédente est partielle", () => {
+    // 28 jours actuels complets, mais seulement 5 jours enregistrés pour la période précédente
+    const rows = [...days("2026-09-21", 28, 10), ...days("2026-08-24", 5, 10)];
+    const b = buildTrafficBlock(true, rows, TO);
+    expect(b).toMatchObject({
+      state: "OK",
+      clicks: 280,
+      previousClicks: 50,
+      change: null, // comparaison bloquée car 5 != 28 jours
+      previousCoverageDays: 5,
+      isPartial: false,
+    });
+  });
+
+  it("signale une couverture partielle (isPartial: true) si la période courante a des jours manquants", () => {
+    const rows = [{ date: TO, clicks: 5 }];
+    const b = buildTrafficBlock(true, rows, TO);
+    expect(b).toMatchObject({
+      state: "OK",
+      clicks: 5,
+      coverageDays: 1,
+      isPartial: true,
+    });
+  });
 });
 
 const rank = (over: Partial<SiteRankBlockData> = {}): SiteRankBlockData => ({

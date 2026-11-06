@@ -149,7 +149,16 @@ async function importSite(site: { id: string; ga4PropertyId: string }, client: G
   const reusable: SeoSyncRunRow | undefined = runs.find((r) => r.kind === kind && (r.status === "RUNNING" || r.status === "RETRYING" || (kind === "BACKFILL" && r.status === "FAILED")));
 
   const end = yesterday;
-  const dailyFrom = shiftDays(yesterday, -(DAILY_DAYS - 1));
+  const maxCatchup = shiftDays(yesterday, -30);
+  const lastGa4Row = await prisma.ga4DailyPage.findFirst({
+    where: { siteId: site.id },
+    orderBy: { date: "desc" },
+    select: { date: true },
+  });
+  const catchupFrom = lastGa4Row?.date && lastGa4Row.date >= maxCatchup
+    ? shiftDays(lastGa4Row.date, -(DAILY_DAYS - 1))
+    : shiftDays(yesterday, -(DAILY_DAYS - 1));
+  const dailyFrom = catchupFrom < shiftDays(yesterday, -(DAILY_DAYS - 1)) ? catchupFrom : shiftDays(yesterday, -(DAILY_DAYS - 1));
   // startedAt = début de CETTE série de tentatives (sert à savoir ce qui a déjà été fait aujourd'hui).
   const fresh = { status: "RUNNING" as const, attempts: 1, error: null, finishedAt: null, startedAt: now, heartbeatAt: now };
   let run: SeoSyncRunRow;

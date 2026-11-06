@@ -62,7 +62,18 @@ export function buildTrafficBlock(hasProperty: boolean, days: ClickDay[], to: Is
   }
   if (currentRows === 0 && previousRows === 0) return { state: "NO_DATA" };
   const prev = previousRows > 0 ? previousClicks : null;
-  return { state: "OK", clicks, previousClicks: prev, change: prev !== null && prev > 0 ? (clicks - prev) / prev : null, sparkline };
+  const isPreviousComplete = previousRows === TRAFFIC_DAYS;
+  const change = isPreviousComplete && prev !== null && prev > 0 ? (clicks - prev) / prev : null;
+  return {
+    state: "OK",
+    clicks,
+    previousClicks: prev,
+    change,
+    sparkline,
+    coverageDays: currentRows,
+    previousCoverageDays: previousRows,
+    isPartial: currentRows < TRAFFIC_DAYS,
+  };
 }
 
 // ── Visibilité ───────────────────────────────────────────────

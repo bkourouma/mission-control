@@ -29,6 +29,7 @@ describe("buildHealthBlock", () => {
       pagesCrawled: 120,
       finishedAt: "2026-10-12T08:00:00.000Z",
       running: false,
+      recentFailureMessage: null,
     });
   });
 
@@ -77,5 +78,14 @@ describe("buildHealthBlock", () => {
 
   it("un échec n'efface pas le dernier score réussi", () => {
     expect(buildHealthBlock({ successes: [audit()], running: false, failedMessage: "Échec." })).toMatchObject({ state: "OK" });
+  });
+
+  it("ancien succès avec échec plus récent : conserve le score mais signale l'échec récent", () => {
+    const b = buildHealthBlock({ successes: [audit()], running: false, failedMessage: "Délai de connexion dépassé" });
+    expect(b).toMatchObject({
+      state: "OK",
+      score: 82.5,
+      recentFailureMessage: "Délai de connexion dépassé",
+    });
   });
 });

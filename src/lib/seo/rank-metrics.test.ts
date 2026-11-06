@@ -36,7 +36,19 @@ const POINTS: TestPoint[] = [
 
 describe("computeIndicators", () => {
   it("jeu vide : tout à null / 0", () => {
-    expect(computeIndicators([])).toEqual({ checked: 0, visibilityPct: null, estimatedTraffic: null, averagePosition: null, shareOfVoicePct: null, ranked: 0, top3: 0, top10: 0 });
+    expect(computeIndicators([])).toEqual({ checked: 0, visibilityPct: null, estimatedTraffic: null, averagePosition: null, observedAveragePosition: null, unrankedCount: 0, shareOfVoicePct: null, ranked: 0, top3: 0, top10: 0 });
+  });
+
+  it("sépare la moyenne observée (sur les classés) de la moyenne pénalisée (100)", () => {
+    const r = computeIndicators([
+      { position: 10, volume: 100 },
+      { position: 20, volume: 100 },
+      { position: null, volume: 100 },
+    ]);
+    expect(r.observedAveragePosition).toBe(15.0);
+    expect(r.averagePosition).toBe(43.3); // (10 + 20 + 100) / 3
+    expect(r.unrankedCount).toBe(1);
+    expect(r.ranked).toBe(2);
   });
 
   it("non classé : CTR 0 et position 100 dans la moyenne", () => {

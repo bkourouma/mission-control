@@ -122,6 +122,8 @@ export type HealthBlock =
       finishedAt: string;
       /** Un nouvel audit est en file ou en cours. */
       running: boolean;
+      /** Signalement d'un échec d'audit récent survenu après le dernier succès. */
+      recentFailureMessage?: string | null;
     };
 
 /** Une carte de la page « Projets ». */

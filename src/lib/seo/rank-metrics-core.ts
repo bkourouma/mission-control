@@ -68,7 +68,7 @@ export function keywordWeights(rows: readonly IndicatorInput[]): number[] {
 }
 
 export function emptyIndicators(): RankIndicators {
-  return { checked: 0, visibilityPct: null, estimatedTraffic: null, averagePosition: null, shareOfVoicePct: null, ranked: 0, top3: 0, top10: 0 };
+  return { checked: 0, visibilityPct: null, estimatedTraffic: null, averagePosition: null, observedAveragePosition: null, unrankedCount: 0, shareOfVoicePct: null, ranked: 0, top3: 0, top10: 0 };
 }
 
 /** Indicateurs d'un ensemble de mots-clés relevés (voir l'en-tête pour les définitions). Ensemble vide : tout à null / 0. `shareOfVoicePct` reste null. */
@@ -80,6 +80,7 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
   let weightedCtr = 0;
   let traffic = 0;
   let positionSum = 0;
+  let observedPositionSum = 0;
   let ranked = 0;
   let top3 = 0;
   let top10 = 0;
@@ -92,6 +93,7 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
     positionSum += row.position ?? NOT_RANKED_POSITION;
     if (row.position !== null) {
       ranked++;
+      observedPositionSum += row.position;
       if (row.position <= 3) top3++;
       if (row.position <= 10) top10++;
     }
@@ -101,6 +103,8 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
     visibilityPct: round1((weightedCtr / weightSum) * 100),
     estimatedTraffic: Math.round(traffic),
     averagePosition: round1(positionSum / checked),
+    observedAveragePosition: ranked > 0 ? round1(observedPositionSum / ranked) : null,
+    unrankedCount: checked - ranked,
     shareOfVoicePct: null,
     ranked,
     top3,

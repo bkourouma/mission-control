@@ -245,9 +245,9 @@ export async function planNextBlogTopic(
 
   // Sujet de type KEYWORD
   const keyword = await selectTargetKeyword(site.id, profile);
-  const title = `Guide complet : Comment réussir votre ${keyword} en 2026`;
+  const title = `Guide pratique : Comment optimiser votre ${keyword}`;
   const slug = slugify(`guide-${keyword}`);
-  const metaDescription = `Découvrez notre guide pratique sur ${keyword}. Conseils d'experts, méthodes éprouvées et bonnes pratiques pour votre structure.`;
+  const metaDescription = `Conseils d'experts et méthodes éprouvées sur : ${keyword}. Solutions concrètes et accompagnement par ${profile.name}.`;
   const targetPath = profile.targetFilePath.replace("{slug}", slug);
 
   const bodyOutline = [

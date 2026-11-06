@@ -187,8 +187,12 @@ export interface RankIndicators {
   visibilityPct: number | null;
   /** Trafic estimé mensuel = Σ volume × CTR ; mots-clés sans volume = 0. Entier. */
   estimatedTraffic: number | null;
-  /** Position moyenne, non classé = 100 (1 décimale). */
+  /** Position moyenne pénalisée, non classé = 100 (1 décimale). */
   averagePosition: number | null;
+  /** Position moyenne des seuls mots-clés classés (null si aucun mot-clé n'est classé). */
+  observedAveragePosition?: number | null;
+  /** Nombre de mots-clés non classés (hors top 100). */
+  unrankedCount?: number;
   /**
    * Part de voix en % (0-100, 1 décimale) : part des clics estimés du site parmi lui et les concurrents suivis (voir
    * `rank-share-of-voice.ts`). `computeIndicators` la laisse à null : elle dépend des positions des concurrents, que seules

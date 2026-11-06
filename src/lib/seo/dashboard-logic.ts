@@ -183,6 +183,7 @@ export function buildHealthBlock(input: HealthInput): HealthBlock {
     pagesCrawled: last.pagesCrawled,
     finishedAt: finished,
     running: input.running,
+    recentFailureMessage: input.failedMessage ? (input.failedMessage.trim() || HEALTH_FAILED_FALLBACK) : null,
   };
 }
 

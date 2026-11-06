@@ -90,26 +90,32 @@ export const collecteSearchConsole: Collector = async (ctx): Promise<CollectResu
   );
 
   // b) Requête proche de la page 1.
-  take(
-    queries.rows
-      .filter((r) => r.impressions >= NEAR_PAGE_ONE_MIN_IMPRESSIONS && r.position >= NEAR_PAGE_ONE_MIN_POSITION && r.position <= NEAR_PAGE_ONE_MAX_POSITION)
-      .map((r) => ({
-        impressions: r.impressions,
-        candidate: {
-          siteId,
-          source: "SEARCH_CONSOLE",
-          key: keyOf("proche-page-1", r.key),
-          title: clip(`Requête proche de la page 1 : « ${r.key} »`),
-          detail:
-            "Cette requête vous place juste derrière la première page de Google. Enrichir la page qui la porte (section dédiée, titres, liens internes) peut suffire à la faire entrer dans les premiers résultats.",
-          rationale: `${int(r.impressions)} impressions, ${int(r.clicks)} clics, position ${dec(r.position)} sur ${period.days} jours.`,
-          pageUrl: null,
-          priority: "MEDIUM",
-          effort: "MEDIUM",
-          kind: content,
-        },
-      })),
-  );
+  const queryCandidates: Ranked[] = [];
+  for (const r of queries.rows.filter((r) => r.impressions >= NEAR_PAGE_ONE_MIN_IMPRESSIONS && r.position >= NEAR_PAGE_ONE_MIN_POSITION && r.position <= NEAR_PAGE_ONE_MAX_POSITION)) {
+    const topRow = await prisma.gscRow.findFirst({
+      where: { siteId, query: r.key },
+      orderBy: [{ clicks: "desc" }, { impressions: "desc" }],
+      select: { page: true },
+    }).catch(() => null);
+
+    queryCandidates.push({
+      impressions: r.impressions,
+      candidate: {
+        siteId,
+        source: "SEARCH_CONSOLE",
+        key: keyOf("proche-page-1", r.key),
+        title: clip(`Requête proche de la page 1 : « ${r.key} »`),
+        detail:
+          "Cette requête vous place juste derrière la première page de Google. Enrichir la page qui la porte (section dédiée, titres, liens internes) peut suffire à la faire entrer dans les premiers résultats.",
+        rationale: `${int(r.impressions)} impressions, ${int(r.clicks)} clics, position ${dec(r.position)} sur ${period.days} jours.`,
+        pageUrl: topRow?.page ?? null,
+        priority: "MEDIUM",
+        effort: "MEDIUM",
+        kind: content,
+      },
+    });
+  }
+  take(queryCandidates);
 
   // c) Chute de clics d'une page.
   take(

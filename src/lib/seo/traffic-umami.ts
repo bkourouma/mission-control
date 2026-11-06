@@ -103,9 +103,17 @@ async function fetchMetric(client: UmamiClient, id: string, type: string, b: Bou
 
 /** « Direct » = visiteurs qu'aucune origine nommée n'explique (libellé vide). */
 function withDirect(referrers: MetricRow[], visitors: number): MetricRow[] {
-  const named = referrers.filter((r) => r.label !== "");
-  const direct = visitors - named.reduce((n, r) => n + r.value, 0);
-  return (direct > 0 ? [...named, { label: "", value: direct }] : named).sort((a, b) => b.value - a.value);
+  const directRow = referrers.find((r) => r.label === "" || r.label.toLowerCase() === "(direct)");
+  const named = referrers.filter((r) => r.label !== "" && r.label.toLowerCase() !== "(direct)");
+
+  const out: MetricRow[] = [...named];
+  if (directRow) {
+    out.push({ label: "", value: directRow.value });
+  } else if (named.length === 0 && visitors > 0) {
+    out.push({ label: "", value: visitors });
+  }
+
+  return out.sort((a, b) => b.value - a.value);
 }
 
 const FAILURE_MESSAGE = "Umami n'a pas pu être lu pour le moment. Réessayez dans un instant.";

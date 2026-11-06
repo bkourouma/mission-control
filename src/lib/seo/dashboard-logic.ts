@@ -95,6 +95,8 @@ export function visibilityBlockFromRank(data: SiteRankBlockData | undefined): Vi
     top3: data.top3,
     top10: data.top10,
     averagePosition: data.averagePosition,
+    observedAveragePosition: data.observedAveragePosition ?? null,
+    unrankedCount: data.unrankedCount ?? 0,
     estimatedTraffic: data.estimatedTraffic,
     sparkline: data.sparkline.slice(-VISIBILITY_WEEKS),
     device: data.device,

@@ -138,6 +138,8 @@ describe("visibilityBlockFromRank", () => {
       top3: 1,
       top10: 2,
       averagePosition: 7.4,
+      observedAveragePosition: null,
+      unrankedCount: 0,
       estimatedTraffic: 320,
       sparkline: [12.5],
       device: "mobile",

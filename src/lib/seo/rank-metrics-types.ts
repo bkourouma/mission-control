@@ -587,4 +587,8 @@ export interface SiteRankBlockData extends SiteRankSummary {
   sparkline: number[];
   /** Appareil sur lequel le résumé est calculé. */
   device: RankDevice | null;
+  /** Position moyenne des seuls mots-clés classés (exclut les non-classés / hors top 100). */
+  observedAveragePosition?: number | null;
+  /** Nombre de mots-clés non classés / hors top 100. */
+  unrankedCount?: number;
 }

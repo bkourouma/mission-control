@@ -61,7 +61,12 @@ function TrafficContent({ traffic, siteId }: { traffic: TrafficBlock; siteId: st
     <Metric spark={traffic.sparkline} sparkLabel="Clics par jour sur 28 jours">
       <p className="text-2xl font-semibold leading-none tracking-tight tabular-nums">{formatCount(traffic.clicks, { compact: true })}</p>
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-1 text-xs text-muted-foreground">
-        <span>clics, 28 j</span>
+        <span>clics, {traffic.isPartial && traffic.coverageDays ? `${traffic.coverageDays} j` : "28 j"}</span>
+        {traffic.isPartial && (
+          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+            partiel
+          </span>
+        )}
         <DeltaBadge change={traffic.change} />
       </p>
     </Metric>
@@ -97,7 +102,11 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
           </p>
           <p className="pt-1 text-xs tabular-nums text-muted-foreground">
             {visibility.tracked} {visibility.tracked > 1 ? "mots-clés" : "mot-clé"}
-            {visibility.averagePosition !== null && ` · position moyenne ${formatDecimal(visibility.averagePosition, 1)}`} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
+            {visibility.observedAveragePosition !== null && visibility.observedAveragePosition !== undefined ? (
+              <> · pos. obs. {formatDecimal(visibility.observedAveragePosition, 1)}{visibility.unrankedCount ? ` (${visibility.unrankedCount} non classé${visibility.unrankedCount > 1 ? "s" : ""})` : ""}</>
+            ) : visibility.averagePosition !== null ? (
+              ` · position moyenne ${formatDecimal(visibility.averagePosition, 1)}`
+            ) : null} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
           </p>
         </Metric>
       );

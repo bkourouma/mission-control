@@ -240,14 +240,17 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   async function planRange(siteId: string, kind: RunKind): Promise<{ from: IsoDate; to: IsoDate; empty: boolean }> {
     const end = lastAvailableDay(now());
     if (kind === "DAILY") {
+      const normalFrom = shiftDays(end, -(DAILY_REIMPORT_DAYS - 1));
       const last = await lastImportedDay(siteId);
-      const maxCatchupStart = shiftDays(end, -30);
-      const safeFrom = last && last >= maxCatchupStart
-        ? shiftDays(last, -(DAILY_REIMPORT_DAYS - 1))
-        : shiftDays(end, -(DAILY_REIMPORT_DAYS - 1));
-      const from = safeFrom < shiftDays(end, -(DAILY_REIMPORT_DAYS - 1)) ? safeFrom : shiftDays(end, -(DAILY_REIMPORT_DAYS - 1));
-      const effectiveFrom = from < maxCatchupStart ? maxCatchupStart : from;
-      return { from: effectiveFrom, to: end, empty: false };
+      // S'il y a un trou supérieur à la fenêtre quotidienne normale (interruption prolongée) :
+      // rattraper à partir du dernier jour importé (avec chevauchement des données révisées), borné à 30 jours au plus.
+      if (last && last < normalFrom) {
+        const maxCatchupStart = shiftDays(end, -30);
+        const catchupFrom = shiftDays(last, -(DAILY_REIMPORT_DAYS - 1));
+        const effectiveFrom = catchupFrom < maxCatchupStart ? maxCatchupStart : catchupFrom;
+        return { from: effectiveFrom, to: end, empty: false };
+      }
+      return { from: normalFrom, to: end, empty: false };
     }
     const start = shiftDays(shiftMonths(end, -BACKFILL_MONTHS), 1);
     const last = await lastImportedDay(siteId);

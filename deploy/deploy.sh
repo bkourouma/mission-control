@@ -32,7 +32,8 @@ tar --exclude=./node_modules --exclude=./.next --exclude=./data --exclude=./.git
 
 echo "→ [2/4] Configuration (.env) et construction du conteneur"
 # Réglages transmis au serveur par l'entrée standard (jamais dans la ligne de commande, visible dans la liste des processus).
-PREAMBLE="$(printf 'export MC_PUBLIC_URL=%q GOOGLE_CLIENT_ID=%q GOOGLE_CLIENT_SECRET=%q' "${MC_PUBLIC_URL:-https://dashboard.allianceconsultants.net}" "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}")"
+DEPLOY_SHA="$(git rev-parse HEAD 2>/dev/null || echo 'unknown')"
+PREAMBLE="$(printf 'export MC_PUBLIC_URL=%q GOOGLE_CLIENT_ID=%q GOOGLE_CLIENT_SECRET=%q GIT_COMMIT_SHA=%q' "${MC_PUBLIC_URL:-https://dashboard.allianceconsultants.net}" "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}" "$DEPLOY_SHA")"
 { printf '%s\n' "$PREAMBLE"; cat <<'REMOTE'
 set -euo pipefail
 cd "$DIR"
@@ -52,6 +53,8 @@ put APP_URL "$MC_PUBLIC_URL"
 # Client OAuth Google (comptes Gmail) : renseigné seulement si le déploiement le fournit (secrets GitHub), sinon l'existant est conservé.
 [ -z "$GOOGLE_CLIENT_ID" ] || put GOOGLE_CLIENT_ID "$GOOGLE_CLIENT_ID"
 [ -z "$GOOGLE_CLIENT_SECRET" ] || put GOOGLE_CLIENT_SECRET "$GOOGLE_CLIENT_SECRET"
+[ -z "$GIT_COMMIT_SHA" ] || put GIT_COMMIT_SHA "$GIT_COMMIT_SHA"
+[ -z "$GIT_COMMIT_SHA" ] || put MC_BUILD_SHA "$GIT_COMMIT_SHA"
 ensure WHATSAPP_PROVIDER "openclaw"
 ensure SYNC_INTERVAL_SECONDS "60"
 chmod 600 .env
@@ -86,7 +89,17 @@ docker compose build 2>&1 | tail -n 25
 docker compose up -d app
 for i in $(seq 1 60); do
   s=$(docker inspect --format '{{.State.Health.Status}}' mission-control 2>/dev/null || echo absent)
-  [ "$s" = healthy ] && { echo "   conteneur en bonne santé"; exit 0; }
+  if [ "$s" = healthy ]; then
+    echo "   conteneur en bonne santé"
+    health_json=$(docker exec mission-control node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>r.json()).then(d=>console.log(JSON.stringify(d))).catch(()=>console.log('{}'))" 2>/dev/null || echo '{}')
+    served_sha=$(node -e "try { const d = JSON.parse(process.argv[1]); console.log(d.commitSha || ''); } catch { console.log(''); }" "$health_json" 2>/dev/null || echo '')
+    if [ -n "$served_sha" ] && [ -n "$GIT_COMMIT_SHA" ] && [ "$served_sha" = "$GIT_COMMIT_SHA" ]; then
+      echo "   ✓ Preuve de version : commit $served_sha attesté sur /api/health"
+    elif [ -n "$served_sha" ]; then
+      echo "   ⚠ Note : commit servi ($served_sha) vs attendu ($GIT_COMMIT_SHA)"
+    fi
+    exit 0
+  fi
   sleep 3
 done
 echo "   ✗ le conteneur n'est pas devenu sain : docker logs mission-control" >&2

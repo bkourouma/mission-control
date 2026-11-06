@@ -94,6 +94,11 @@ export function HealthBlock({ block, href }: { block: HealthBlockData; href?: st
           {block.score === null && <p className="text-xs text-muted-foreground">{HEALTH_NO_SCORE_TEXT}</p>}
           <p className="text-xs tabular-nums text-muted-foreground">{healthCountsLine(block)}</p>
           <p className="text-xs text-muted-foreground">{healthNotes(block)}</p>
+          {block.recentFailureMessage && (
+            <p role="status" className="text-xs font-medium text-amber-600 dark:text-amber-400">
+              Dernière tentative en échec : {block.recentFailureMessage}
+            </p>
+          )}
           {block.running && (
             <p role="status" className="text-xs font-medium">
               Un nouvel audit est en cours…

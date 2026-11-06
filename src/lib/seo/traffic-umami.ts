@@ -146,6 +146,7 @@ async function load(client: UmamiClient, id: string, period: ResolvedPeriod, tim
     pageviews: computeDelta(totals.pageviews, previousTotals?.pageviews),
     visitsSeries,
     sources: referrers ? withDirect(referrers, totals.visitors) : [],
+    sourcesAvailable: referrers !== null,
     countries: countries ?? [],
     devices: devices ?? [],
     fetchedAt: new Date(now).toISOString(),

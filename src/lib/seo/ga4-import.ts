@@ -151,15 +151,38 @@ async function importSite(site: { id: string; ga4PropertyId: string }, client: G
   const end = yesterday;
   const normalDailyFrom = shiftDays(yesterday, -(DAILY_DAYS - 1));
   let dailyFrom = normalDailyFrom;
-  const lastGa4Row = await prisma.ga4DailyPage.findFirst({
-    where: { siteId: site.id },
-    orderBy: { date: "desc" },
+  const maxCatchup = shiftDays(yesterday, -30);
+
+  // Détection des trous (gap detection) dans les 30 derniers jours GA4 :
+  const existingGa4 = await prisma.ga4DailyPage.findMany({
+    where: { siteId: site.id, date: { gte: maxCatchup, lte: yesterday } },
     select: { date: true },
+    distinct: ["date"],
   });
-  if (lastGa4Row?.date && lastGa4Row.date < normalDailyFrom) {
-    const maxCatchup = shiftDays(yesterday, -30);
-    const catchupFrom = shiftDays(lastGa4Row.date, -(DAILY_DAYS - 1));
-    dailyFrom = catchupFrom < maxCatchup ? maxCatchup : catchupFrom;
+  if (existingGa4.length > 0) {
+    const knownDates = new Set(existingGa4.map((r) => r.date));
+    const earliestKnown = [...knownDates].sort()[0];
+    let oldestMissing: string | null = null;
+    for (let d = earliestKnown; d <= yesterday; d = shiftDays(d, 1)) {
+      if (!knownDates.has(d)) {
+        oldestMissing = d;
+        break;
+      }
+    }
+    if (oldestMissing && oldestMissing < normalDailyFrom) {
+      const catchupFrom = shiftDays(oldestMissing, -(DAILY_DAYS - 1));
+      dailyFrom = catchupFrom < maxCatchup ? maxCatchup : catchupFrom;
+    }
+  } else {
+    const lastGa4Row = await prisma.ga4DailyPage.findFirst({
+      where: { siteId: site.id },
+      orderBy: { date: "desc" },
+      select: { date: true },
+    });
+    if (lastGa4Row?.date && lastGa4Row.date < normalDailyFrom) {
+      const catchupFrom = shiftDays(lastGa4Row.date, -(DAILY_DAYS - 1));
+      dailyFrom = catchupFrom < maxCatchup ? maxCatchup : catchupFrom;
+    }
   }
   // startedAt = début de CETTE série de tentatives (sert à savoir ce qui a déjà été fait aujourd'hui).
   const fresh = { status: "RUNNING" as const, attempts: 1, error: null, finishedAt: null, startedAt: now, heartbeatAt: now };

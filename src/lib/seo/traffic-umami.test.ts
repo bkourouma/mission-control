@@ -193,6 +193,7 @@ describe("cas nominal", () => {
     expect(out.state).toBe("OK");
     if (out.state !== "OK") return;
     expect(out.sources).toEqual([]);
+    expect(out.sourcesAvailable).toBe(false); // Distingue les données indisponibles d'un vrai 0
   });
 
   it("onze référents : la limite de l'API n'impute pas le reliquat au trafic direct", async () => {
@@ -228,6 +229,7 @@ describe("cas nominal", () => {
     const direct = out.sources.find((s) => s.label === "");
     expect(direct).toEqual({ label: "", value: 2 });
     expect(out.sources.find((s) => s.label === "ref1.com")).toEqual({ label: "ref1.com", value: 10 });
+    expect(out.sourcesAvailable).toBe(true);
   });
 
   it("trafic sans aucun référent externe : l'ensemble des visiteurs est compté en direct", async () => {

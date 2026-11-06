@@ -40,21 +40,31 @@ export function buildTrafficBlock(hasProperty: boolean, days: ClickDay[], to: Is
   if (!hasProperty) return { state: "NO_PROPERTY" };
   const { current, previous } = trafficRanges(to);
   const byDate = new Map<string, number>();
-  for (const d of days) byDate.set(d.date, (byDate.get(d.date) ?? 0) + (Number.isFinite(d.clicks) ? d.clicks : 0));
+  for (const d of days) {
+    if (d.clicks !== null && Number.isFinite(d.clicks)) {
+      byDate.set(d.date, (byDate.get(d.date) ?? 0) + d.clicks);
+    }
+  }
 
-  const sparkline: number[] = [];
+  const sparkline: (number | null)[] = [];
   let clicks = 0;
   let currentRows = 0;
   for (let i = 0; i < TRAFFIC_DAYS; i++) {
-    const v = byDate.get(shiftDays(current.from, i));
-    if (v !== undefined) currentRows++;
-    sparkline.push(v ?? 0);
-    clicks += v ?? 0;
+    const curDate = shiftDays(current.from, i);
+    const v = byDate.get(curDate);
+    if (v !== undefined) {
+      currentRows++;
+      sparkline.push(v);
+      clicks += v;
+    } else {
+      sparkline.push(null);
+    }
   }
   let previousClicks = 0;
   let previousRows = 0;
   for (let i = 0; i < TRAFFIC_DAYS; i++) {
-    const v = byDate.get(shiftDays(previous.from, i));
+    const prevDate = shiftDays(previous.from, i);
+    const v = byDate.get(prevDate);
     if (v !== undefined) {
       previousRows++;
       previousClicks += v;
@@ -62,8 +72,11 @@ export function buildTrafficBlock(hasProperty: boolean, days: ClickDay[], to: Is
   }
   if (currentRows === 0 && previousRows === 0) return { state: "NO_DATA" };
   const prev = previousRows > 0 ? previousClicks : null;
+  const isCurrentComplete = currentRows === TRAFFIC_DAYS;
   const isPreviousComplete = previousRows === TRAFFIC_DAYS;
-  const change = isPreviousComplete && prev !== null && prev > 0 ? (clicks - prev) / prev : null;
+  const isComparable = isCurrentComplete && isPreviousComplete;
+  // Ne calculer la variation que si les deux périodes sont complètes et comparables
+  const change = isComparable && prev !== null && prev > 0 ? (clicks - prev) / prev : null;
   return {
     state: "OK",
     clicks,
@@ -73,6 +86,8 @@ export function buildTrafficBlock(hasProperty: boolean, days: ClickDay[], to: Is
     coverageDays: currentRows,
     previousCoverageDays: previousRows,
     isPartial: currentRows < TRAFFIC_DAYS,
+    startDate: current.from,
+    endDate: current.to,
   };
 }
 

@@ -57,9 +57,58 @@ describe("OverviewPositions - Rendu du panneau des positions", () => {
     };
 
     const html = renderToStaticMarkup(createElement(OverviewPositions, { block, links, nowIso }));
-    expect(html).toContain("Position moyenne");
+    expect(html).toContain("Position moyenne (pénalisée)");
     expect(html).toContain("28,4");
     expect(html).not.toContain("hors top 100");
+  });
+
+  it("tous mots-clés non classés : n'affiche JAMAIS 100 mais « Aucune position observée »", () => {
+    const block: VisibilityBlock = {
+      state: "OK",
+      tracked: 5,
+      checked: 5,
+      visibility: 0,
+      change: null,
+      top3: 0,
+      top10: 0,
+      averagePosition: 100, // Moyenne pénalisée historique
+      observedAveragePosition: null, // Aucune position observée
+      unrankedCount: 5,
+      estimatedTraffic: 0,
+      sparkline: [0],
+      device: "desktop",
+      lastCheckAt: "2026-10-19T00:00:00.000Z",
+    };
+
+    const html = renderToStaticMarkup(createElement(OverviewPositions, { block, links, nowIso }));
+    expect(html).toContain("Aucune position observée");
+    expect(html).toContain("5 hors top 100");
+    // Ne doit pas afficher "100,0" comme position observée
+    expect(html).not.toContain("100,0");
+  });
+
+  it("un mot-clé réellement classé à 100 : affiche bien 100,0 en position observée sans non-classé", () => {
+    const block: VisibilityBlock = {
+      state: "OK",
+      tracked: 1,
+      checked: 1,
+      visibility: 0.1,
+      change: null,
+      top3: 0,
+      top10: 0,
+      averagePosition: 100,
+      observedAveragePosition: 100.0,
+      unrankedCount: 0,
+      estimatedTraffic: 1,
+      sparkline: [0.1],
+      device: "desktop",
+      lastCheckAt: "2026-10-19T00:00:00.000Z",
+    };
+
+    const html = renderToStaticMarkup(createElement(OverviewPositions, { block, links, nowIso }));
+    expect(html).toContain("100,0");
+    expect(html).not.toContain("hors top 100");
+    expect(html).not.toContain("Aucune position observée");
   });
 
   it("NO_KEYWORDS : invite à ajouter des mots-clés", () => {

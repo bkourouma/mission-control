@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeDomain, resolveBlogProfile, SITE_BLOG_PROFILES } from "./site-profiles";
+import { findBlogProfile, normalizeDomain, resolveBlogProfile, SITE_BLOG_PROFILES } from "./site-profiles";
 
 describe("site-profiles", () => {
   it("contient les 4 profils de blog des sites de l'écosystème", () => {
@@ -57,9 +57,34 @@ describe("site-profiles", () => {
 
   it("génère un profil de repli générique NON publiable (sans repo) pour un site inconnu", () => {
     const p = resolveBlogProfile("autre-site.com", "Autre Site");
-    expect(p.id).toBe("site-autre-site.com");
+    expect(p.id).toBe("unconfigured-autre-site.com");
     expect(p.name).toBe("Autre Site");
     expect(p.isGeneric).toBe(true);
     expect(p.repoFullName).toBe("");
+  });
+
+  it("refuse toute correspondance large par sous-chaîne pour un domaine inconnu (ex: cliniquepro.example)", () => {
+    // Cas critique soulevé par la revue : cliniquepro.example ne doit JAMAIS recevoir le profil CliniquePro
+    const found = findBlogProfile("cliniquepro.example", "CliniquePro");
+    expect(found).toBeNull();
+
+    const resolved = resolveBlogProfile("cliniquepro.example", "CliniquePro");
+    expect(resolved.isGeneric).toBe(true);
+    expect(resolved.repoFullName).toBe("");
+    expect(resolved.codeInstruction).toContain("Profil à configurer");
+  });
+
+  it("rejette les domaines inconnus contenant une marque officielle (typosquattage ou faux positifs)", () => {
+    expect(findBlogProfile("fake-immotopia.cloud", "ImmoTopia")).toBeNull();
+    expect(findBlogProfile("ecoledigitale.online", "EcoleDigitale")).toBeNull();
+    expect(findBlogProfile("allianceconsultants.net.evil.com", "Alliance Consultants")).toBeNull();
+  });
+
+  it("en cas de conflit entre nom et domaine, le domaine fait foi et refuse le profil si non approuvé", () => {
+    // Un site configuré avec le nom d'un produit mais un domaine tiers
+    expect(findBlogProfile("mon-blog-sante.ci", "CliniquePro")).toBeNull();
+    const resolved = resolveBlogProfile("mon-blog-sante.ci", "CliniquePro");
+    expect(resolved.isGeneric).toBe(true);
+    expect(resolved.repoFullName).toBe("");
   });
 });

@@ -1,6 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { buildTrafficBlock } from "@/lib/seo/dashboard-logic";
+import { shiftDays } from "@/lib/seo/period";
 import type { ProjectCard as ProjectCardData, TrafficBlock, VisibilityBlock, HealthBlock as HealthBlockData } from "@/lib/seo/dashboard-types";
 import { ProjectCard } from "./project-card";
 
@@ -72,6 +74,46 @@ describe("ProjectCard - Rendu d'affichage et chargement des métriques", () => {
     expect(html).toContain("partiel");
   });
 
+  it("Parcours complet chargement -> calcul -> rendu : 1 jour courant à 10 clics vs 28 jours précédents à 10 clics/j empêche d'afficher −96,4 %", () => {
+    // Cas reproduit : 1 seul jour sur la période courante, 28 jours complets sur la précédente
+    const currentDays = [{ date: "2026-10-18", clicks: 10 }];
+    const previousDays = Array.from({ length: 28 }, (_, i) => ({ date: shiftDays("2026-08-24", i), clicks: 10 }));
+    // Chargement / calcul
+    const traffic = buildTrafficBlock(true, [...currentDays, ...previousDays], "2026-10-18");
+    // Rendu alimenté par le résultat brut du calcul
+    const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard(traffic, { state: "NO_KEYWORDS" }) }));
+
+    expect(html).toContain("10");
+    expect(html).toContain("clics, 1 j");
+    expect(html).toContain("partiel");
+    expect(html).not.toContain("-96,4");
+    expect(html).not.toContain("−96,4");
+    expect(html).not.toContain("−96.4");
+    expect(html).toContain("variation indisponible");
+  });
+
+  it("Parcours complet : coverageDays = 0 n'est pas affiché comme 28 jours", () => {
+    // Seulement des données sur la période précédente, 0 jour disponible sur la période courante
+    const previousDays = Array.from({ length: 28 }, (_, i) => ({ date: shiftDays("2026-08-24", i), clicks: 5 }));
+    const traffic = buildTrafficBlock(true, previousDays, "2026-10-18");
+    const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard(traffic, { state: "NO_KEYWORDS" }) }));
+
+    expect(html).toContain("clics, 0 j");
+    expect(html).not.toContain("clics, 28 j");
+    expect(html).toContain("aucun jour disponible");
+  });
+
+  it("Parcours complet : vrais jours à 0 sur deux périodes complètes affiche −100 %", () => {
+    const zeroDays = Array.from({ length: 28 }, (_, i) => ({ date: shiftDays("2026-09-21", i), clicks: 0 }));
+    const previousDays = Array.from({ length: 28 }, (_, i) => ({ date: shiftDays("2026-08-24", i), clicks: 10 }));
+    const traffic = buildTrafficBlock(true, [...zeroDays, ...previousDays], "2026-10-18");
+    const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard(traffic, { state: "NO_KEYWORDS" }) }));
+
+    expect(html).toContain("clics, 28 j");
+    expect(html).not.toContain("partiel");
+    expect(html).toContain("−100");
+  });
+
   it("Trafic sans propriété Search Console : invite à configurer la propriété", () => {
     const traffic: TrafficBlock = { state: "NO_PROPERTY" };
     const visibility: VisibilityBlock = { state: "NO_KEYWORDS" };
@@ -139,6 +181,73 @@ describe("ProjectCard - Rendu d'affichage et chargement des métriques", () => {
 
     const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard(traffic, visibility) }));
     expect(html).toContain("pos. obs. 12,5 (1 non classé)");
+  });
+
+  it("Visibilité [10, non classé] : affiche pos. obs. 10,0 et 1 non classé", () => {
+    const visibility: VisibilityBlock = {
+      state: "OK",
+      tracked: 2,
+      checked: 2,
+      visibility: 5.0,
+      change: null,
+      top3: 0,
+      top10: 1,
+      averagePosition: 55.0,
+      observedAveragePosition: 10.0,
+      unrankedCount: 1,
+      estimatedTraffic: 50,
+      sparkline: [5],
+      device: "desktop",
+      lastCheckAt: "2026-10-19T00:00:00.000Z",
+    };
+
+    const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard({ state: "NO_DATA" }, visibility) }));
+    expect(html).toContain("pos. obs. 10,0 (1 non classé)");
+  });
+
+  it("Visibilité : tous non classés affiche « aucune position observée » et jamais 100", () => {
+    const visibility: VisibilityBlock = {
+      state: "OK",
+      tracked: 4,
+      checked: 4,
+      visibility: 0,
+      change: null,
+      top3: 0,
+      top10: 0,
+      averagePosition: 100.0,
+      observedAveragePosition: null,
+      unrankedCount: 4,
+      estimatedTraffic: 0,
+      sparkline: [0],
+      device: "desktop",
+      lastCheckAt: "2026-10-19T00:00:00.000Z",
+    };
+
+    const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard({ state: "NO_DATA" }, visibility) }));
+    expect(html).toContain("aucune position observée (4 non classés)");
+    expect(html).not.toContain("pos. obs. 100");
+  });
+
+  it("Visibilité : un mot-clé réellement classé à 100 affiche pos. obs. 100,0", () => {
+    const visibility: VisibilityBlock = {
+      state: "OK",
+      tracked: 1,
+      checked: 1,
+      visibility: 0.1,
+      change: null,
+      top3: 0,
+      top10: 0,
+      averagePosition: 100.0,
+      observedAveragePosition: 100.0,
+      unrankedCount: 0,
+      estimatedTraffic: 1,
+      sparkline: [0.1],
+      device: "desktop",
+      lastCheckAt: "2026-10-19T00:00:00.000Z",
+    };
+
+    const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard({ state: "NO_DATA" }, visibility) }));
+    expect(html).toContain("pos. obs. 100,0");
   });
 
   it("Santé avec échec récent : affiche l'avertissement de tentative récente en échec", () => {

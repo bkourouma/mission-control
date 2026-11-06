@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { newClaims, sessionSecret, signSession } from "@/lib/session";
 import { GET } from "./route";
 
 const mockQueryRaw = vi.fn();
@@ -19,6 +21,14 @@ vi.mock("@/lib/db", () => {
   };
 });
 
+const reqWith = (headers: Record<string, string> = {}, cookies: Record<string, string> = {}) => {
+  const req = new NextRequest("http://127.0.0.1:3000/api/health", { headers });
+  for (const [k, v] of Object.entries(cookies)) {
+    req.cookies.set(k, v);
+  }
+  return req;
+};
+
 describe("GET /api/health", () => {
   const originalEnv = { ...process.env };
 
@@ -26,20 +36,22 @@ describe("GET /api/health", () => {
     vi.clearAllMocks();
     process.env.GIT_COMMIT_SHA = "abc1234def";
     process.env.npm_package_version = "0.1.0";
+    process.env.AGENT_TOKEN = "secret-agent-token";
+    delete process.env.DASHBOARD_PASSWORD;
   });
 
   afterEach(() => {
     process.env = { ...originalEnv };
   });
 
-  it("nominal : retourne 200 OK avec le commitSha, base CONNECTED et worker ONLINE", async () => {
+  it("nominal sans mot de passe (mode local) : retourne 200 OK avec le commitSha, base CONNECTED et worker ONLINE", async () => {
     mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
     mockFindFirst.mockResolvedValue({
       receivedAt: new Date(),
       status: "ONLINE",
     });
 
-    const res = await GET();
+    const res = await GET(reqWith());
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.status).toBe("OK");
@@ -49,6 +61,52 @@ describe("GET /api/health", () => {
     expect(data.worker.lastHeartbeatAt).toBeDefined();
   });
 
+  it("avec DASHBOARD_PASSWORD : sans token ni session, retourne 401 Non authentifié", async () => {
+    process.env.DASHBOARD_PASSWORD = "test-dashboard-password";
+    const res = await GET(reqWith());
+    expect(res.status).toBe(401);
+    const data = await res.json();
+    expect(data.error).toBe("Non authentifié.");
+  });
+
+  it("avec DASHBOARD_PASSWORD : un mauvais token renvoie 401", async () => {
+    process.env.DASHBOARD_PASSWORD = "test-dashboard-password";
+    const res = await GET(reqWith({ authorization: "Bearer mauvais-token" }));
+    expect(res.status).toBe(401);
+  });
+
+  it("avec DASHBOARD_PASSWORD : avec Authorization: Bearer <AGENT_TOKEN>, retourne 200 OK", async () => {
+    process.env.DASHBOARD_PASSWORD = "test-dashboard-password";
+    mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
+    mockFindFirst.mockResolvedValue({ receivedAt: new Date(), status: "ONLINE" });
+
+    const res = await GET(reqWith({ authorization: "Bearer secret-agent-token" }));
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe("OK");
+    expect(data.commitSha).toBe("abc1234def");
+  });
+
+  it("avec DASHBOARD_PASSWORD : avec en-tête x-health-token valide, retourne 200 OK", async () => {
+    process.env.DASHBOARD_PASSWORD = "test-dashboard-password";
+    mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
+    mockFindFirst.mockResolvedValue({ receivedAt: new Date(), status: "ONLINE" });
+
+    const res = await GET(reqWith({ "x-health-token": "secret-agent-token" }));
+    expect(res.status).toBe(200);
+  });
+
+  it("avec DASHBOARD_PASSWORD : avec cookie de session valide, retourne 200 OK", async () => {
+    process.env.DASHBOARD_PASSWORD = "test-dashboard-password";
+    mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
+    mockFindFirst.mockResolvedValue({ receivedAt: new Date(), status: "ONLINE" });
+
+    const secret = sessionSecret()!;
+    const validSession = signSession(newClaims(true), secret);
+    const res = await GET(reqWith({}, { mc_session: validSession }));
+    expect(res.status).toBe(200);
+  });
+
   it("dégradé : retourne 200 DEGRADED quand le worker a un battement ancien (> 5 min)", async () => {
     mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
     mockFindFirst.mockResolvedValue({
@@ -56,7 +114,7 @@ describe("GET /api/health", () => {
       status: "ONLINE",
     });
 
-    const res = await GET();
+    const res = await GET(reqWith());
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.status).toBe("DEGRADED");
@@ -68,7 +126,7 @@ describe("GET /api/health", () => {
     mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
     mockFindFirst.mockResolvedValue(null);
 
-    const res = await GET();
+    const res = await GET(reqWith());
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.status).toBe("DEGRADED");
@@ -79,7 +137,7 @@ describe("GET /api/health", () => {
   it("critique : retourne 503 UNHEALTHY quand la base est inaccessible", async () => {
     mockQueryRaw.mockRejectedValue(new Error("Connection refused"));
 
-    const res = await GET();
+    const res = await GET(reqWith());
     expect(res.status).toBe(503);
     const data = await res.json();
     expect(data.status).toBe("UNHEALTHY");

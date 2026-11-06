@@ -187,4 +187,110 @@ describe("collecteSearchConsole", () => {
       expect((await collecte.collecteSearchConsole(ctxOf(site()))).candidates.map((c) => c.key)).not.toContain("import-ancien");
     });
   });
+
+  describe("sélection de la page dominante pour une requête proche de la page 1", () => {
+    it("choisit la page dominante sur la période analysée et ignore un pic historique ancien hors période", async () => {
+      await mkSite();
+      await addDay(CUR);
+      await addSync(LAST_OK);
+      await addQuery("logiciel gestion", CUR, 8, 120, 11);
+
+      // Ligne historique ancienne (hors période) avec un énorme pic de clics
+      await db.prisma.gscRow.create({
+        data: {
+          siteId: SITE_ID,
+          date: "2025-05-01",
+          query: "logiciel gestion",
+          page: url("ancienne-page-obsolete"),
+          clicks: 999,
+          impressions: 5000,
+          ctr: 0.2,
+          position: 2,
+          device: "ALL",
+          country: "FRA",
+        },
+      });
+
+      // Lignes récentes (période courante) pour la nouvelle page dominante
+      await db.prisma.gscRow.create({
+        data: {
+          siteId: SITE_ID,
+          date: CUR,
+          query: "logiciel gestion",
+          page: url("nouvelle-page-recente"),
+          clicks: 8,
+          impressions: 120,
+          ctr: 0.06,
+          position: 11,
+          device: "ALL",
+          country: "FRA",
+        },
+      });
+
+      const res = await collecte.collecteSearchConsole(ctxOf(site()));
+      const cand = res.candidates.find((c) => c.key === keyOf("proche-page-1", "logiciel gestion"));
+      expect(cand).toBeDefined();
+      // Doit sélectionner la page de la période courante, JAMAIS l'ancienne ligne historique
+      expect(cand?.pageUrl).toBe(url("nouvelle-page-recente"));
+      expect(cand?.pageUrl).not.toBe(url("ancienne-page-obsolete"));
+    });
+
+    it("agrège plusieurs lignes quotidiennes pour une même URL dans la période", async () => {
+      await mkSite();
+      await addDay(CUR);
+      await addSync(LAST_OK);
+      await addQuery("devis en ligne", CUR, 10, 200, 12);
+
+      // Page A : 2 jours à 4 clics = 8 clics au total
+      await db.prisma.gscRow.create({
+        data: { siteId: SITE_ID, date: "2026-10-01", query: "devis en ligne", page: url("page-multi-jours"), clicks: 4, impressions: 50, ctr: 0.08, position: 12, device: "ALL", country: "FRA" },
+      });
+      await db.prisma.gscRow.create({
+        data: { siteId: SITE_ID, date: "2026-10-02", query: "devis en ligne", page: url("page-multi-jours"), clicks: 4, impressions: 50, ctr: 0.08, position: 12, device: "ALL", country: "FRA" },
+      });
+
+      // Page B : 1 jour à 6 clics (inférieur au total de 8 de Page A)
+      await db.prisma.gscRow.create({
+        data: { siteId: SITE_ID, date: "2026-10-01", query: "devis en ligne", page: url("page-un-seul-jour"), clicks: 6, impressions: 80, ctr: 0.07, position: 12, device: "ALL", country: "FRA" },
+      });
+
+      const res = await collecte.collecteSearchConsole(ctxOf(site()));
+      const cand = res.candidates.find((c) => c.key === keyOf("proche-page-1", "devis en ligne"));
+      expect(cand?.pageUrl).toBe(url("page-multi-jours"));
+    });
+
+    it("détecte et signale des pages concurrentes significatives", async () => {
+      await mkSite();
+      await addDay(CUR);
+      await addSync(LAST_OK);
+      await addQuery("solution cloud", CUR, 15, 300, 10);
+
+      // Page dominante (10 clics) et page concurrente (5 clics = 50% de la dominante)
+      await db.prisma.gscRow.create({
+        data: { siteId: SITE_ID, date: CUR, query: "solution cloud", page: url("solution-primaire"), clicks: 10, impressions: 200, ctr: 0.05, position: 10, device: "ALL", country: "FRA" },
+      });
+      await db.prisma.gscRow.create({
+        data: { siteId: SITE_ID, date: CUR, query: "solution cloud", page: url("solution-secondaire"), clicks: 5, impressions: 100, ctr: 0.05, position: 10, device: "ALL", country: "FRA" },
+      });
+
+      const res = await collecte.collecteSearchConsole(ctxOf(site()));
+      const cand = res.candidates.find((c) => c.key === keyOf("proche-page-1", "solution cloud"));
+      expect(cand?.pageUrl).toBe(url("solution-primaire"));
+      expect(cand?.rationale).toContain("Plusieurs pages concurrentes");
+      expect(cand?.rationale).toContain(url("solution-secondaire"));
+    });
+
+    it("sans URL fiable sur la période, produit une tâche de diagnostic technique", async () => {
+      await mkSite();
+      await addDay(CUR);
+      await addSync(LAST_OK);
+      await addQuery("requete sans url", CUR, 0, 150, 14);
+
+      const res = await collecte.collecteSearchConsole(ctxOf(site()));
+      const cand = res.candidates.find((c) => c.key === keyOf("proche-page-1", "requete sans url"));
+      expect(cand).toBeDefined();
+      expect(cand?.pageUrl).toBeNull();
+      expect(cand?.detail).toContain("diagnostic d'indexation");
+    });
+  });
 });

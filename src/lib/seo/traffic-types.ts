@@ -161,6 +161,8 @@ export interface UmamiOk {
   countries: MetricRow[];
   devices: MetricRow[];
   fetchedAt: string;
+  /** Vrai si les sources ont pu être lues avec succès ; faux si la métrique n'a pas pu être obtenue (erreur API). */
+  sourcesAvailable?: boolean;
 }
 
 /** Section Umami : toujours une réponse, jamais d'exception (Umami peut être absent, non lié ou en panne). */

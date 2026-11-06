@@ -54,18 +54,43 @@ describe("buildTrafficBlock", () => {
     expect(b).toMatchObject({ state: "OK", previousClicks: 0, change: null });
   });
 
-  it("jours manquants comptés 0 dans la courbe, du plus ancien au plus récent", () => {
-    const b = buildTrafficBlock(true, [{ date: TO, clicks: 9 }, { date: "2026-09-21", clicks: 2 }], TO);
+  it("jours manquants laissés à null dans la courbe, jours réels à zéro préservés", () => {
+    const b = buildTrafficBlock(true, [{ date: TO, clicks: 9 }, { date: "2026-09-21", clicks: 2 }, { date: "2026-09-25", clicks: 0 }], TO);
     if (b.state !== "OK") throw new Error("état inattendu");
     expect(b.sparkline[0]).toBe(2);
     expect(b.sparkline[27]).toBe(9);
-    expect(b.sparkline[10]).toBe(0);
+    expect(b.sparkline[4]).toBe(0); // vrai jour à 0
+    expect(b.sparkline[10]).toBeNull(); // jour non collecté / manquant
     expect(b.clicks).toBe(11);
+    expect(b.coverageDays).toBe(3);
+    expect(b.isPartial).toBe(true);
   });
 
-  it("clics actuels absents mais période précédente présente : OK à 0 clic (−100 %)", () => {
+  it("clics actuels absents (0 jour disponible) : isPartial à true, coverageDays 0 et change à null", () => {
     const b = buildTrafficBlock(true, days("2026-08-24", 28, 5), TO);
-    expect(b).toMatchObject({ state: "OK", clicks: 0, previousClicks: 140, change: -1 });
+    expect(b).toMatchObject({ state: "OK", clicks: 0, coverageDays: 0, previousClicks: 140, change: null, isPartial: true });
+  });
+
+  it("vrais jours importés à zéro clic sur 28 jours : comparables et variation de −100 %", () => {
+    const rows = [...days("2026-09-21", 28, 0), ...days("2026-08-24", 28, 10)];
+    const b = buildTrafficBlock(true, rows, TO);
+    expect(b).toMatchObject({ state: "OK", clicks: 0, coverageDays: 28, previousClicks: 280, previousCoverageDays: 28, isPartial: false });
+    if (b.state !== "OK") throw new Error("état inattendu");
+    expect(b.change).toBe(-1);
+  });
+
+  it("1 jour courant à 10 clics vs 28 jours précédents à 10 clics/j : bloque le faux −96,4 % (change à null)", () => {
+    const rows = [{ date: TO, clicks: 10 }, ...days("2026-08-24", 28, 10)];
+    const b = buildTrafficBlock(true, rows, TO);
+    expect(b).toMatchObject({
+      state: "OK",
+      clicks: 10,
+      previousClicks: 280,
+      coverageDays: 1,
+      previousCoverageDays: 28,
+      isPartial: true,
+      change: null, // Bloqué : évite d'afficher −96,4 % trompeur sur une période incomplète
+    });
   });
 
   it("ignore les lignes des jours trop récents ou trop anciens", () => {

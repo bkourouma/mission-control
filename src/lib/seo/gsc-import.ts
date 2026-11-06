@@ -241,11 +241,36 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     const end = lastAvailableDay(now());
     if (kind === "DAILY") {
       const normalFrom = shiftDays(end, -(DAILY_REIMPORT_DAYS - 1));
+      const maxCatchupStart = shiftDays(end, -30);
+
+      // Détection des trous (gap detection) dans les 30 derniers jours :
+      // Recherche de trous intérieurs dans l'intervalle [maxCatchupStart, end]
+      const existingDays = await prisma.gscDay.findMany({
+        where: { siteId, device: "ALL", date: { gte: maxCatchupStart, lte: end } },
+        select: { date: true },
+      });
+      if (existingDays.length > 0) {
+        const knownDates = new Set(existingDays.map((r) => r.date));
+        // On ne cherche de trou qu'à partir de la première date connue (pour ne pas forcer le rattrapage sur un historique neuf)
+        const earliestKnown = [...knownDates].sort()[0];
+        let oldestMissing: string | null = null;
+        for (let d = earliestKnown; d <= end; d = shiftDays(d, 1)) {
+          if (!knownDates.has(d)) {
+            oldestMissing = d;
+            break;
+          }
+        }
+        if (oldestMissing && oldestMissing < normalFrom) {
+          const catchupFrom = shiftDays(oldestMissing, -(DAILY_REIMPORT_DAYS - 1));
+          const effectiveFrom = catchupFrom < maxCatchupStart ? maxCatchupStart : catchupFrom;
+          return { from: effectiveFrom, to: end, empty: false };
+        }
+      }
+
       const last = await lastImportedDay(siteId);
-      // S'il y a un trou supérieur à la fenêtre quotidienne normale (interruption prolongée) :
+      // S'il y a un trou supérieur à la fenêtre quotidienne normale (interruption prolongée en fin) :
       // rattraper à partir du dernier jour importé (avec chevauchement des données révisées), borné à 30 jours au plus.
       if (last && last < normalFrom) {
-        const maxCatchupStart = shiftDays(end, -30);
         const catchupFrom = shiftDays(last, -(DAILY_REIMPORT_DAYS - 1));
         const effectiveFrom = catchupFrom < maxCatchupStart ? maxCatchupStart : catchupFrom;
         return { from: effectiveFrom, to: end, empty: false };

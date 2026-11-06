@@ -55,6 +55,17 @@ describe("HealthBlock", () => {
     expect(html).toContain("82");
     expect(html).toContain("Un nouvel audit est en cours…");
   });
+  it("OK avec échec récent après le dernier succès : conserve le score et affiche l'avertissement", () => {
+    const html = rendre(ok({ recentFailureMessage: "Délai de connexion dépassé" }));
+    expect(html).toContain("82");
+    expect(html).toContain("Bon");
+    expect(html).toContain("Dernière tentative en échec : Délai de connexion dépassé");
+  });
+  it("OK avec échec ancien suivi d'un succès : affiche le score sans avertissement d'échec", () => {
+    const html = rendre(ok({ recentFailureMessage: null }));
+    expect(html).toContain("82");
+    expect(html).not.toContain("Dernière tentative en échec");
+  });
   it("NO_AUDIT : invitation et lien vers l'onglet Audit", () => {
     const html = rendre({ state: "NO_AUDIT" });
     expect(html).toContain("Aucun audit pour l&#x27;instant. Lancez-en un depuis l&#x27;onglet Audit.");

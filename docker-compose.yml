@@ -12,7 +12,10 @@ name: mission-control
 
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
     image: mission-control:latest
     container_name: mission-control
     restart: unless-stopped

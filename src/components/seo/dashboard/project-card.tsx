@@ -25,7 +25,7 @@ function Block({ label, href, children }: { label: string; href?: string; childr
 }
 
 /** Valeur en grand à gauche, mini-courbe à droite. */
-function Metric({ children, spark, sparkLabel }: { children: ReactNode; spark?: number[]; sparkLabel?: string }) {
+function Metric({ children, spark, sparkLabel }: { children: ReactNode; spark?: (number | null)[]; sparkLabel?: string }) {
   return (
     <div className="flex items-end justify-between gap-3">
       <div className="min-w-0 space-y-0.5">{children}</div>
@@ -57,14 +57,18 @@ function TrafficContent({ traffic, siteId }: { traffic: TrafficBlock; siteId: st
       </div>
     );
   }
+  const coverage = traffic.coverageDays ?? 0;
+  const isZeroCoverage = coverage === 0;
+  const dateRangeText = traffic.startDate && traffic.endDate ? `Période du ${traffic.startDate} au ${traffic.endDate}` : undefined;
+
   return (
     <Metric spark={traffic.sparkline} sparkLabel="Clics par jour sur 28 jours">
       <p className="text-2xl font-semibold leading-none tracking-tight tabular-nums">{formatCount(traffic.clicks, { compact: true })}</p>
-      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-1 text-xs text-muted-foreground">
-        <span>clics, {traffic.isPartial && traffic.coverageDays ? `${traffic.coverageDays} j` : "28 j"}</span>
+      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-1 text-xs text-muted-foreground" title={dateRangeText}>
+        <span>clics, {traffic.isPartial ? `${coverage} j` : "28 j"}</span>
         {traffic.isPartial && (
           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-            partiel
+            {isZeroCoverage ? "aucun jour disponible" : "partiel"}
           </span>
         )}
         <DeltaBadge change={traffic.change} />
@@ -104,8 +108,10 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
             {visibility.tracked} {visibility.tracked > 1 ? "mots-clés" : "mot-clé"}
             {visibility.observedAveragePosition !== null && visibility.observedAveragePosition !== undefined ? (
               <> · pos. obs. {formatDecimal(visibility.observedAveragePosition, 1)}{visibility.unrankedCount ? ` (${visibility.unrankedCount} non classé${visibility.unrankedCount > 1 ? "s" : ""})` : ""}</>
+            ) : visibility.unrankedCount && visibility.unrankedCount > 0 ? (
+              <> · aucune position observée ({visibility.unrankedCount} non classé{visibility.unrankedCount > 1 ? "s" : ""})</>
             ) : visibility.averagePosition !== null ? (
-              ` · position moyenne ${formatDecimal(visibility.averagePosition, 1)}`
+              ` · position moyenne (pénalisée) ${formatDecimal(visibility.averagePosition, 1)}`
             ) : null} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
           </p>
         </Metric>

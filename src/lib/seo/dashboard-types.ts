@@ -21,16 +21,20 @@ export type TrafficBlock =
       clicks: number;
       /** Clics des 28 jours précédents ; null si cette période n'a aucune donnée. */
       previousClicks: number | null;
-      /** Variation relative (0,12 = +12 %) ; null si la période précédente est absente ou nulle. */
+      /** Variation relative (0,12 = +12 %) ; null si la période précédente est absente, nulle, ou si l'une des deux périodes est partielle. */
       change: number | null;
-      /** Une valeur de clics par jour, du plus ancien au plus récent (jours sans donnée = 0). */
-      sparkline: number[];
+      /** Une valeur de clics par jour, du plus ancien au plus récent (jours inconnus = null pour ne pas feindre un zéro). */
+      sparkline: (number | null)[];
       /** Nombre de jours couverts sur la période courante (sur 28). */
-      coverageDays?: number;
+      coverageDays: number;
       /** Nombre de jours couverts sur la période précédente (sur 28). */
-      previousCoverageDays?: number;
+      previousCoverageDays: number;
       /** Vrai si la période courante ne couvre pas l'intégralité des 28 jours. */
-      isPartial?: boolean;
+      isPartial: boolean;
+      /** Date de début de la période courante (AAAA-MM-JJ). */
+      startDate?: string;
+      /** Date de fin de la période courante (AAAA-MM-JJ). */
+      endDate?: string;
     };
 
 /**

@@ -151,7 +151,7 @@ export async function planNextBlogTopic(
   deps: BlogPlannerDeps = {}
 ): Promise<PreparedBlogTopic | null> {
   const profile = findBlogProfile(site.domain, site.name);
-  if (!profile) return null;
+  if (!profile || profile.isGeneric || !profile.repoFullName) return null;
 
   const now = deps.getNow ? deps.getNow() : new Date();
   const cadence = deps.cadenceMs ?? DEFAULT_BLOG_CADENCE_MS;

@@ -84,27 +84,54 @@ else
   echo "   ⚠ Umami n'a pas pu être mis en route (voir ci-dessus) : le dashboard est déployé, l'onglet Trafic organique du module SEO restera vide. docker logs umami" >&2
 fi
 
-docker compose build 2>&1 | tail -n 25
+docker compose build --build-arg GIT_COMMIT_SHA="$GIT_COMMIT_SHA" 2>&1 | tail -n 25
 # Seulement le dashboard : l'état d'Umami (traité plus haut, avec avertissement) ne doit jamais bloquer son déploiement.
 docker compose up -d app
-for i in $(seq 1 60); do
+echo "→ [3/4] Vérification du conteneur et preuve de version"
+VERIFIED=0
+for i in $(seq 1 45); do
   s=$(docker inspect --format '{{.State.Health.Status}}' mission-control 2>/dev/null || echo absent)
   if [ "$s" = healthy ]; then
-    echo "   conteneur en bonne santé"
-    health_json=$(docker exec mission-control node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>r.json()).then(d=>console.log(JSON.stringify(d))).catch(()=>console.log('{}'))" 2>/dev/null || echo '{}')
-    served_sha=$(node -e "try { const d = JSON.parse(process.argv[1]); console.log(d.commitSha || ''); } catch { console.log(''); }" "$health_json" 2>/dev/null || echo '')
-    if [ -n "$served_sha" ] && [ -n "$GIT_COMMIT_SHA" ] && [ "$served_sha" = "$GIT_COMMIT_SHA" ]; then
-      echo "   ✓ Preuve de version : commit $served_sha attesté sur /api/health"
-    elif [ -n "$served_sha" ]; then
-      echo "   ⚠ Note : commit servi ($served_sha) vs attendu ($GIT_COMMIT_SHA)"
+    echo "   conteneur HTTP en ligne (healthcheck sain)"
+    # Vérification sécurisée et authentifiée via le conteneur (ne requiert pas Node sur l'hôte VPS)
+    health_json=$(docker exec mission-control node -e '
+      const token = process.env.AGENT_TOKEN || "";
+      fetch("http://127.0.0.1:3000/api/health", {
+        headers: token ? { "Authorization": `Bearer ${token}` } : {}
+      })
+      .then(async (r) => {
+        const text = await r.text();
+        let d;
+        try { d = JSON.parse(text); } catch { d = null; }
+        console.log(JSON.stringify({ httpStatus: r.status, ok: r.ok, data: d }));
+      })
+      .catch((err) => {
+        console.log(JSON.stringify({ httpStatus: 0, ok: false, error: String(err) }));
+      });
+    ' 2>/dev/null || echo '{"httpStatus":0,"ok":false}')
+
+    http_status=$(echo "$health_json" | grep -o '"httpStatus":[0-9]*' | head -n 1 | cut -d: -f2 || echo 0)
+    served_sha=$(echo "$health_json" | grep -o '"commitSha":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
+    db_status=$(echo "$health_json" | grep -o '"database":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
+
+    if [ "$http_status" = "200" ] && [ -n "$served_sha" ] && [ -n "$GIT_COMMIT_SHA" ] && [ "$served_sha" = "$GIT_COMMIT_SHA" ]; then
+      echo "   ✓ Preuve de version validée : commit $served_sha attesté sur /api/health (base : $db_status)"
+      VERIFIED=1
+      exit 0
+    elif [ "$http_status" = "401" ] || [ "$http_status" = "403" ]; then
+      echo "   ⚠ Échec d'authentification sur /api/health (HTTP $http_status)" >&2
+    elif [ -n "$served_sha" ] && [ "$served_sha" != "$GIT_COMMIT_SHA" ]; then
+      echo "   ⚠ Version non concordante sur /api/health : servi $served_sha != attendu $GIT_COMMIT_SHA" >&2
     fi
-    exit 0
   fi
   sleep 3
 done
-echo "   ✗ le conteneur n'est pas devenu sain : docker logs mission-control" >&2
-docker logs --tail 40 mission-control >&2 || true
-exit 1
+
+if [ "$VERIFIED" -ne 1 ]; then
+  echo "   ✗ Échec de preuve de version déployée : conteneur non vérifié pour le commit $GIT_COMMIT_SHA" >&2
+  docker logs --tail 40 mission-control >&2 || true
+  exit 1
+fi
 REMOTE
 } | "${SSH[@]}" "DIR='$DIR' bash -s"
 

@@ -32,7 +32,8 @@ tar --exclude=./node_modules --exclude=./.next --exclude=./data --exclude=./.git
 
 echo "→ [2/4] Configuration (.env) et construction du conteneur"
 # Réglages transmis au serveur par l'entrée standard (jamais dans la ligne de commande, visible dans la liste des processus).
-PREAMBLE="$(printf 'export MC_PUBLIC_URL=%q GOOGLE_CLIENT_ID=%q GOOGLE_CLIENT_SECRET=%q' "${MC_PUBLIC_URL:-https://dashboard.allianceconsultants.net}" "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}")"
+DEPLOY_SHA="$(git rev-parse HEAD 2>/dev/null || echo 'unknown')"
+PREAMBLE="$(printf 'export MC_PUBLIC_URL=%q GOOGLE_CLIENT_ID=%q GOOGLE_CLIENT_SECRET=%q GIT_COMMIT_SHA=%q' "${MC_PUBLIC_URL:-https://dashboard.allianceconsultants.net}" "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}" "$DEPLOY_SHA")"
 { printf '%s\n' "$PREAMBLE"; cat <<'REMOTE'
 set -euo pipefail
 cd "$DIR"
@@ -52,6 +53,8 @@ put APP_URL "$MC_PUBLIC_URL"
 # Client OAuth Google (comptes Gmail) : renseigné seulement si le déploiement le fournit (secrets GitHub), sinon l'existant est conservé.
 [ -z "$GOOGLE_CLIENT_ID" ] || put GOOGLE_CLIENT_ID "$GOOGLE_CLIENT_ID"
 [ -z "$GOOGLE_CLIENT_SECRET" ] || put GOOGLE_CLIENT_SECRET "$GOOGLE_CLIENT_SECRET"
+[ -z "$GIT_COMMIT_SHA" ] || put GIT_COMMIT_SHA "$GIT_COMMIT_SHA"
+[ -z "$GIT_COMMIT_SHA" ] || put MC_BUILD_SHA "$GIT_COMMIT_SHA"
 ensure WHATSAPP_PROVIDER "openclaw"
 ensure SYNC_INTERVAL_SECONDS "60"
 chmod 600 .env
@@ -81,17 +84,62 @@ else
   echo "   ⚠ Umami n'a pas pu être mis en route (voir ci-dessus) : le dashboard est déployé, l'onglet Trafic organique du module SEO restera vide. docker logs umami" >&2
 fi
 
-docker compose build 2>&1 | tail -n 25
+docker compose build --build-arg GIT_COMMIT_SHA="$GIT_COMMIT_SHA" 2>&1 | tail -n 25
 # Seulement le dashboard : l'état d'Umami (traité plus haut, avec avertissement) ne doit jamais bloquer son déploiement.
 docker compose up -d app
-for i in $(seq 1 60); do
+echo "→ [3/4] Vérification du conteneur et preuve de version"
+VERIFIED=0
+for i in $(seq 1 45); do
   s=$(docker inspect --format '{{.State.Health.Status}}' mission-control 2>/dev/null || echo absent)
-  [ "$s" = healthy ] && { echo "   conteneur en bonne santé"; exit 0; }
+  if [ "$s" = healthy ]; then
+    echo "   conteneur HTTP en ligne (healthcheck sain)"
+    # Vérification sécurisée et authentifiée via le conteneur (ne requiert pas Node sur l'hôte VPS)
+    health_json=$(docker exec mission-control node -e '
+      const token = process.env.AGENT_TOKEN || "";
+      fetch("http://127.0.0.1:3000/api/health", {
+        headers: token ? { "Authorization": `Bearer ${token}` } : {}
+      })
+      .then(async (r) => {
+        const text = await r.text();
+        let d;
+        try { d = JSON.parse(text); } catch { d = null; }
+        console.log(JSON.stringify({ httpStatus: r.status, ok: r.ok, data: d }));
+      })
+      .catch((err) => {
+        console.log(JSON.stringify({ httpStatus: 0, ok: false, error: String(err) }));
+      });
+    ' 2>/dev/null || echo '{"httpStatus":0,"ok":false}')
+
+    http_status=$(echo "$health_json" | grep -o '"httpStatus":[0-9]*' | head -n 1 | cut -d: -f2 || echo 0)
+    served_sha=$(echo "$health_json" | grep -o '"commitSha":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
+    db_status=$(echo "$health_json" | grep -o '"database":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
+    worker_status=$(echo "$health_json" | grep -o '"worker":{[^}]*}' | grep -o '"status":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
+
+    if [ "$http_status" = "200" ] && [ -n "$served_sha" ] && [ -n "$GIT_COMMIT_SHA" ] && [ "$served_sha" = "$GIT_COMMIT_SHA" ]; then
+      if [ "$db_status" = "CONNECTED" ] && [ "$worker_status" = "ONLINE" ]; then
+        echo "   ✓ Preuve complète de déploiement validée :"
+        echo "     • Version : commit $served_sha attesté sur /api/health"
+        echo "     • Base de données : $db_status"
+        echo "     • Worker d'arrière-plan : $worker_status"
+        VERIFIED=1
+        exit 0
+      else
+        echo "   ... SHA validé ($served_sha), en attente des services opérationnels (base: ${db_status:-inconnue}, worker: ${worker_status:-inconnu}, essai $i/45)..."
+      fi
+    elif [ "$http_status" = "401" ] || [ "$http_status" = "403" ]; then
+      echo "   ⚠ Échec d'authentification sur /api/health (HTTP $http_status)" >&2
+    elif [ -n "$served_sha" ] && [ "$served_sha" != "$GIT_COMMIT_SHA" ]; then
+      echo "   ⚠ Version non concordante sur /api/health : servi $served_sha != attendu $GIT_COMMIT_SHA" >&2
+    fi
+  fi
   sleep 3
 done
-echo "   ✗ le conteneur n'est pas devenu sain : docker logs mission-control" >&2
-docker logs --tail 40 mission-control >&2 || true
-exit 1
+
+if [ "$VERIFIED" -ne 1 ]; then
+  echo "   ✗ Échec de preuve de version déployée : santé non confirmée après délai de démarrage (SHA attendu: $GIT_COMMIT_SHA, base: ${db_status:-inconnue}, worker: ${worker_status:-inconnu})" >&2
+  docker logs --tail 40 mission-control >&2 || true
+  exit 1
+fi
 REMOTE
 } | "${SSH[@]}" "DIR='$DIR' bash -s"
 

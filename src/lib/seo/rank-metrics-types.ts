@@ -187,8 +187,12 @@ export interface RankIndicators {
   visibilityPct: number | null;
   /** Trafic estimé mensuel = Σ volume × CTR ; mots-clés sans volume = 0. Entier. */
   estimatedTraffic: number | null;
-  /** Position moyenne, non classé = 100 (1 décimale). */
+  /** Position moyenne pénalisée, non classé = 100 (1 décimale). */
   averagePosition: number | null;
+  /** Position moyenne des seuls mots-clés classés (null si aucun mot-clé n'est classé). */
+  observedAveragePosition?: number | null;
+  /** Nombre de mots-clés non classés (hors top 100). */
+  unrankedCount?: number;
   /**
    * Part de voix en % (0-100, 1 décimale) : part des clics estimés du site parmi lui et les concurrents suivis (voir
    * `rank-share-of-voice.ts`). `computeIndicators` la laisse à null : elle dépend des positions des concurrents, que seules
@@ -339,6 +343,8 @@ export interface LandscapeView {
   visibility: KpiSeries;
   estimatedTraffic: KpiSeries;
   averagePosition: KpiSeries;
+  observedAveragePosition?: number | null;
+  unrankedCount?: number;
   /**
    * Part de voix parmi le site et les concurrents suivis (estimation). null = indicateur MASQUÉ : aucun concurrent suivi, l'écran
    * invite à en ajouter. `value` est null quand personne n'est classé.
@@ -583,4 +589,8 @@ export interface SiteRankBlockData extends SiteRankSummary {
   sparkline: number[];
   /** Appareil sur lequel le résumé est calculé. */
   device: RankDevice | null;
+  /** Position moyenne des seuls mots-clés classés (exclut les non-classés / hors top 100). */
+  observedAveragePosition?: number | null;
+  /** Nombre de mots-clés non classés / hors top 100. */
+  unrankedCount?: number;
 }

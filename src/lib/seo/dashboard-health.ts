@@ -90,19 +90,42 @@ export async function loadHealthBlocks(siteIds: string[]): Promise<Map<string, H
     activeOf.set(r.siteId, { queued: (known?.queued ?? true) && r.status === "QUEUED" });
   }
 
-  // Les échecs ne comptent que pour les sites sans audit réussi : le plus récent donne le message.
-  const withoutSuccess = ids.filter((id) => !successesOf.has(id));
+  // Les échecs récents pour tous les sites demandés (comparés à la date du dernier succès s'il y en a un).
   const failedRows = await prisma.siteAudit.findMany({
-    where: { siteId: { in: withoutSuccess }, status: "FAILED" },
+    where: { siteId: { in: ids }, status: "FAILED" },
     orderBy: [{ queuedAt: "desc" }, { id: "desc" }],
-    select: { siteId: true, error: true },
+    select: { siteId: true, error: true, finishedAt: true, startedAt: true, queuedAt: true },
   });
-  const failedOf = new Map<string, string>();
-  for (const r of failedRows) if (!failedOf.has(r.siteId)) failedOf.set(r.siteId, r.error ?? "");
+  const latestFailureBySite = new Map<string, { error: string; date: Date | null }>();
+  for (const r of failedRows) {
+    if (!latestFailureBySite.has(r.siteId)) {
+      const rawDate = r.finishedAt ?? r.startedAt ?? r.queuedAt;
+      const d = rawDate instanceof Date ? rawDate : rawDate ? new Date(rawDate) : null;
+      latestFailureBySite.set(r.siteId, { error: r.error ?? "", date: d });
+    }
+  }
 
   for (const id of ids) {
     const active = activeOf.get(id);
-    out.set(id, buildHealthBlock({ successes: successesOf.get(id) ?? [], running: !!active, queued: active?.queued, failedMessage: failedOf.get(id) ?? null }));
+    const successes = successesOf.get(id) ?? [];
+    const failure = latestFailureBySite.get(id);
+
+    let failedMessage: string | null = null;
+    if (failure) {
+      if (successes.length > 0) {
+        const lastSuccess = successes[0];
+        const successDate = lastSuccess.finishedAt instanceof Date ? lastSuccess.finishedAt : lastSuccess.finishedAt ? new Date(lastSuccess.finishedAt) : null;
+        // Un échec est récent s'il est survenu après le dernier succès
+        if (!successDate || (failure.date && failure.date.getTime() > successDate.getTime())) {
+          failedMessage = failure.error;
+        }
+      } else {
+        // Aucun succès antérieur : l'échec donne l'état FAILED
+        failedMessage = failure.error;
+      }
+    }
+
+    out.set(id, buildHealthBlock({ successes, running: !!active, queued: active?.queued, failedMessage }));
   }
   return out;
 }

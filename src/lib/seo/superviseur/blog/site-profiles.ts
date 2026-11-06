@@ -1,39 +1,36 @@
 import type { BlogSiteProfile } from "./types";
 
-export const SITE_BLOG_PROFILES: BlogSiteProfile[] = [
-  {
-    id: "alliance-consultants",
-    name: "Alliance Consultants",
-    siteMatcher: (domain, name) =>
-      domain.toLowerCase().includes("allianceconsultants") ||
-      name.toLowerCase().includes("alliance"),
-    theme: "Conseil en stratégie, organisation, finance, fiscalité ivoirienne et comptabilité SYSCOHADA / OHADA",
-    targetAudience: "Dirigeants de PME, directeurs financiers, experts-comptables et investisseurs en Côte d'Ivoire et Afrique de l'Ouest",
-    newsQueries: [
-      "fiscalité entreprise Côte d'Ivoire",
-      "SYSCOHADA OHADA finance Afrique",
-      "PME gestion stratégie Abidjan",
-      "climat des affaires investissement Côte d'Ivoire",
-    ],
-    defaultKeywords: [
-      "conseil en gestion d'entreprise Abidjan",
-      "expert comptable SYSCOHADA Côte d'Ivoire",
-      "optimisation fiscale PME Abidjan",
-      "audit organisationnel entreprise Côte d'Ivoire",
-      "plan d'affaires et levée de fonds Abidjan",
-    ],
-    repoFullName: "bkourouma/allianceconsultants_net",
-    formatKind: "CODE_LIB",
-    targetFilePath: "src/lib/blog.ts",
-    codeInstruction:
-      "- Déclarer l'article selon le schéma de blog du site dans src/lib/blog.ts (ou fichier de données associé).\n- Inclure le slug, le titre, l'extrait (excerpt), la date du jour au format ISO, l'auteur ('Alliance Consultants'), les tags pertinents, et la FAQ structurée.\n- Vérifier que 'npm run build' passe sans erreur.",
-  },
+/**
+ * Normalise un nom de domaine ou une URL en nom d'hôte propre en minuscules :
+ * supprime le protocole, le port, le chemin, et le préfixe « www. ».
+ */
+export function normalizeDomain(domain: string): string {
+  return domain
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//i, "")
+    .replace(/[:/].*$/, "")
+    .replace(/^www\./i, "");
+}
+
+export interface ExtendedBlogSiteProfile extends BlogSiteProfile {
+  version?: string;
+  exactDomains?: string[];
+  isGeneric?: boolean;
+  isConfigured?: boolean;
+}
+
+export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
   {
     id: "cliniquepro",
     name: "CliniquePro",
-    siteMatcher: (domain, name) =>
-      domain.toLowerCase().includes("cliniquepro") ||
-      name.toLowerCase().includes("clinique"),
+    version: "2026.11",
+    isConfigured: true,
+    exactDomains: ["cliniquepro-web.allianceconsultants.net", "cliniquepro.ci", "cliniquepro.net"],
+    siteMatcher: (domain) => {
+      const d = normalizeDomain(domain);
+      return ["cliniquepro-web.allianceconsultants.net", "cliniquepro.ci", "cliniquepro.net"].includes(d);
+    },
     theme: "Logiciel médical de gestion de cliniques, dossiers patients informatisés, facturation tiers-payant assurances et gestion hospitalière",
     targetAudience: "Médecins, directeurs de cliniques privées, gestionnaires de centres médicaux et comptables de santé en Côte d'Ivoire et Afrique",
     newsQueries: [
@@ -58,9 +55,13 @@ export const SITE_BLOG_PROFILES: BlogSiteProfile[] = [
   {
     id: "ecoledigitale",
     name: "EcoleDigitale",
-    siteMatcher: (domain, name) =>
-      domain.toLowerCase().includes("ecoledigitale") ||
-      name.toLowerCase().includes("ecole"),
+    version: "2026.11",
+    isConfigured: true,
+    exactDomains: ["ecoledigitale.allianceconsultants.net", "ecoledigitale.ci", "ecoledigitale.net"],
+    siteMatcher: (domain) => {
+      const d = normalizeDomain(domain);
+      return ["ecoledigitale.allianceconsultants.net", "ecoledigitale.ci", "ecoledigitale.net"].includes(d);
+    },
     theme: "Logiciel de gestion scolaire globale, scolarité, bulletins de notes numériques, communication parents et vie scolaire",
     targetAudience: "Fondateurs d'établissements, proviseurs, censeurs, directeurs des études et comptables d'écoles privées en Côte d'Ivoire et Afrique",
     newsQueries: [
@@ -85,9 +86,13 @@ export const SITE_BLOG_PROFILES: BlogSiteProfile[] = [
   {
     id: "immotopia",
     name: "ImmoTopia",
-    siteMatcher: (domain, name) =>
-      domain.toLowerCase().includes("immotopia") ||
-      name.toLowerCase().includes("immo"),
+    version: "2026.11",
+    isConfigured: true,
+    exactDomains: ["immotopia.cloud", "immotopia.ci", "immotopia.net"],
+    siteMatcher: (domain) => {
+      const d = normalizeDomain(domain);
+      return ["immotopia.cloud", "immotopia.ci", "immotopia.net"].includes(d);
+    },
     theme: "Logiciel de gestion locative immobilière, baux d'habitation, quittances de loyer, états des lieux et gestion de syndic",
     targetAudience: "Propriétaires bailleurs, agences immobilières, gestionnaires de patrimoine et syndics à Abidjan et en Côte d'Ivoire",
     newsQueries: [
@@ -109,29 +114,76 @@ export const SITE_BLOG_PROFILES: BlogSiteProfile[] = [
     codeInstruction:
       "- Déclarer l'article dans le catalogue du blog (src/lib/blog.ts) avec support bilingue ou français par défaut.\n- Renseigner slug, title, description, date de publication, tags et contenu structuré.\n- Lancer 'npm run build' pour vérifier la compilation Next.js.",
   },
-];
-
-export function findBlogProfile(domain: string, name: string): BlogSiteProfile | null {
-  return SITE_BLOG_PROFILES.find((p) => p.siteMatcher(domain, name)) ?? null;
-}
-
-export function resolveBlogProfile(domain: string, name: string): BlogSiteProfile {
-  const found = findBlogProfile(domain, name);
-  if (found) return found;
-
-  const cleanDomain = domain.replace(/^www\./i, "");
-  return {
-    id: `site-${cleanDomain}`,
-    name,
-    siteMatcher: () => true,
-    theme: `Contenu d'expertise et actualités du secteur de ${name}`,
-    targetAudience: `Clients, prospects et décideurs intéressés par ${domain}`,
-    newsQueries: [`actualité ${name}`, `tendances ${domain}`],
-    defaultKeywords: [`guide ${name}`, `solutions ${domain}`],
-    repoFullName: "",
+  {
+    id: "alliance-consultants",
+    name: "Alliance Consultants",
+    version: "2026.11",
+    isConfigured: true,
+    exactDomains: ["allianceconsultants.net", "allianceconsultants.ci"],
+    siteMatcher: (domain) => {
+      const d = normalizeDomain(domain);
+      return ["allianceconsultants.net", "allianceconsultants.ci"].includes(d);
+    },
+    theme: "Logiciels SaaS d'entreprise, intégration GED (DocuPro), automatisation IA, transformation numérique et solutions logicielles",
+    targetAudience: "Dirigeants d'entreprises, DSI, directeurs administratifs et directeurs financiers en Côte d'Ivoire et Afrique de l'Ouest",
+    newsQueries: [
+      "transformation numérique entreprise Côte d'Ivoire",
+      "GED archivage électronique Afrique",
+      "intelligence artificielle entreprise Abidjan",
+      "logiciel gestion documentaire Côte d'Ivoire",
+    ],
+    defaultKeywords: [
+      "logiciel GED archivage électronique Côte d'Ivoire",
+      "transformation digitale entreprise Abidjan",
+      "solution IA gestion entreprise Afrique",
+      "intégration progiciel gestion Côte d'Ivoire",
+      "GED DocuPro Côte d'Ivoire",
+    ],
+    repoFullName: "bkourouma/allianceconsultants_net",
     formatKind: "CODE_LIB",
     targetFilePath: "src/lib/blog.ts",
     codeInstruction:
-      "- Créer ou ajouter le nouvel article dans le système de blog du site.\n- Renseigner le titre, slug, date de publication et métadonnées SEO.\n- Vérifier que le build de l'application passe sans erreur.",
+      "- Déclarer l'article selon le schéma de blog du site dans src/lib/blog.ts (ou fichier de données associé).\n- Inclure le slug, le titre, l'extrait (excerpt), la date du jour au format ISO, l'auteur ('Alliance Consultants'), les tags pertinents, et la FAQ structurée.\n- Vérifier que 'npm run build' passe sans erreur.",
+  },
+];
+
+/**
+ * Recherche le profil de blog correspondant à un site.
+ * Règle stricte : correspondance exacte sur le domaine ou un alias approuvé.
+ * Aucune correspondance par sous-chaîne pour interdire qu'un domaine inconnu
+ * (ex: cliniquepro.example) reçoive un profil officiel de l'écosystème.
+ */
+export function findBlogProfile(domain: string, name?: string): ExtendedBlogSiteProfile | null {
+  const normalized = normalizeDomain(domain);
+  const found = SITE_BLOG_PROFILES.find((p) => p.exactDomains?.includes(normalized) || p.siteMatcher(domain, name ?? ""));
+  return found ?? null;
+}
+
+/**
+ * Résout le profil de blog. Si le site n'est pas répertorié avec un domaine approuvé,
+ * retourne un profil générique « profil à configurer » avec repoFullName: ""
+ * pour interdire toute publication automatique non contrôlée.
+ */
+export function resolveBlogProfile(domain: string, name: string): ExtendedBlogSiteProfile {
+  const found = findBlogProfile(domain, name);
+  if (found) return found;
+
+  const cleanDomain = normalizeDomain(domain);
+  return {
+    id: `unconfigured-${cleanDomain}`,
+    name,
+    isGeneric: true,
+    isConfigured: false,
+    version: "2026.11-unconfigured",
+    siteMatcher: () => false,
+    theme: `Profil éditorial à configurer pour ${name}`,
+    targetAudience: `Non configuré (profil à configurer pour ${cleanDomain})`,
+    newsQueries: [],
+    defaultKeywords: [],
+    repoFullName: "", // Bloque toute publication
+    formatKind: "CODE_LIB",
+    targetFilePath: "",
+    codeInstruction:
+      "Profil à configurer : la publication automatique est désactivée. Veuillez configurer le profil éditorial et associer un dépôt approuvé.",
   };
 }

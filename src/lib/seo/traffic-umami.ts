@@ -92,20 +92,28 @@ async function fetchDailyVisits(client: UmamiClient, id: string, range: DateRang
 }
 
 /** Métrique secondaire : une panne donne une liste vide, sans annuler la section. */
-async function fetchMetric(client: UmamiClient, id: string, type: string, b: Bounds): Promise<MetricRow[]> {
+async function fetchMetric(client: UmamiClient, id: string, type: string, b: Bounds): Promise<MetricRow[] | null> {
   try {
     const rows = await client.get<{ x: string | null; y: number }[]>(`/api/websites/${id}/metrics`, { startAt: b.startAt, endAt: b.endAt, type, limit: METRIC_LIMIT });
     return (Array.isArray(rows) ? rows : []).map((r) => ({ label: r.x ?? "", value: num(r.y) }));
   } catch {
-    return [];
+    return null;
   }
 }
 
 /** « Direct » = visiteurs qu'aucune origine nommée n'explique (libellé vide). */
 function withDirect(referrers: MetricRow[], visitors: number): MetricRow[] {
-  const named = referrers.filter((r) => r.label !== "");
-  const direct = visitors - named.reduce((n, r) => n + r.value, 0);
-  return (direct > 0 ? [...named, { label: "", value: direct }] : named).sort((a, b) => b.value - a.value);
+  const directRow = referrers.find((r) => r.label === "" || r.label.toLowerCase() === "(direct)");
+  const named = referrers.filter((r) => r.label !== "" && r.label.toLowerCase() !== "(direct)");
+
+  const out: MetricRow[] = [...named];
+  if (directRow) {
+    out.push({ label: "", value: directRow.value });
+  } else if (named.length === 0 && visitors > 0) {
+    out.push({ label: "", value: visitors });
+  }
+
+  return out.sort((a, b) => b.value - a.value);
 }
 
 const FAILURE_MESSAGE = "Umami n'a pas pu être lu pour le moment. Réessayez dans un instant.";
@@ -137,9 +145,10 @@ async function load(client: UmamiClient, id: string, period: ResolvedPeriod, tim
     visits: computeDelta(totals.visits, previousTotals?.visits),
     pageviews: computeDelta(totals.pageviews, previousTotals?.pageviews),
     visitsSeries,
-    sources: withDirect(referrers, totals.visitors),
-    countries,
-    devices,
+    sources: referrers ? withDirect(referrers, totals.visitors) : [],
+    sourcesAvailable: referrers !== null,
+    countries: countries ?? [],
+    devices: devices ?? [],
     fetchedAt: new Date(now).toISOString(),
   };
 }

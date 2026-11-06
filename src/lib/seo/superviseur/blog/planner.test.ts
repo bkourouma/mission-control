@@ -106,4 +106,23 @@ describe("planner", () => {
     expect(topic?.targetFilePath).toContain(".mdx");
     expect(topic?.suggestedFaq.length).toBeGreaterThan(0);
   });
+
+  it("planNextBlogTopic bloque strictement la génération de contenu pour les domaines inconnus (ex: cliniquepro.example)", async () => {
+    const topic = await planNextBlogTopic(
+      { id: "site-inconnu", name: "CliniquePro Faux", domain: "cliniquepro.example" },
+      {
+        getNow: () => new Date("2026-11-05T12:00:00Z"),
+        fetchNews: async () => ({
+          title: "Santé numérique",
+          link: "https://example.com",
+          snippet: "Actu",
+          date: "05/11/2026",
+          source: "Presse",
+        }),
+      }
+    );
+
+    // Strictement nul : aucun plan d'article ni publication pour un domaine non approuvé
+    expect(topic).toBeNull();
+  });
 });

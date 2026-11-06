@@ -550,6 +550,28 @@ async function autopilotCycleTick() {
 
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
+async function heartbeatTick() {
+  try {
+    await prisma.systemHeartbeat.create({
+      data: {
+        source: "worker",
+        status: "ONLINE",
+        message: JSON.stringify({
+          uptimeSec: Math.floor(process.uptime()),
+          memoryMb: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
+          lastTickAt: new Date().toISOString(),
+        }),
+      },
+    });
+    const cut = new Date(Date.now() - 24 * 3600 * 1000);
+    await prisma.systemHeartbeat.deleteMany({
+      where: { source: "worker", receivedAt: { lt: cut } },
+    });
+  } catch {
+    // non-bloquant
+  }
+}
+
 async function main() {
   const count = await prisma.account.count({ where: { enabled: true } });
   log(`Mission Control worker — ${count} compte(s) actif(s), sondage toutes les ${intervalMs / 1000}s`);
@@ -572,6 +594,7 @@ async function main() {
   void prFollowTick();
   void staleExecutionsTick();
   void autopilotCycleTick();
+  void heartbeatTick();
 
   const timers = [
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
@@ -595,6 +618,7 @@ async function main() {
     setInterval(() => void prFollowTick(), PR_FOLLOW_INTERVAL_MS), // superviseur SEO : suivi des pull requests, toutes les 10 minutes
     setInterval(() => void staleExecutionsTick(), 5 * 60_000), // superviseur SEO : reprise des exécutions interrompues, toutes les 5 minutes
     setInterval(() => void autopilotCycleTick(), AUTOPILOT_CYCLE_INTERVAL_MS), // autopilote SEO : cycle complet, toutes les 2 minutes
+    setInterval(() => void heartbeatTick(), 60_000), // battement de vie du worker : toutes les minutes
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),

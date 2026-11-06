@@ -19,8 +19,8 @@ export function Sparkline({
   className,
   label,
 }: {
-  values: number[];
-  previous?: number[];
+  values: (number | null)[];
+  previous?: (number | null)[];
   width?: number;
   height?: number;
   color?: string;
@@ -45,10 +45,10 @@ export function Sparkline({
   const ext = seriesExtent([values, previous ?? []]);
   const min = ext?.min ?? 0;
   const span = (ext?.max ?? 1) - min || 1;
-  const toXY = (arr: number[]): XY[] =>
+  const toXY = (arr: (number | null)[]): XY[] =>
     arr.map((v, i) => ({
       x: pad + (i * (W - 2 * pad)) / Math.max(1, arr.length - 1),
-      y: Number.isFinite(v) ? height - pad - ((v - min) / span) * (height - 2 * pad) : null,
+      y: v !== null && Number.isFinite(v) ? height - pad - ((v - min) / span) * (height - 2 * pad) : null,
     }));
   const cur = toXY(values);
   const prev = previous && previous.length > 1 ? toXY(previous) : null;

@@ -78,7 +78,29 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
             </span>
           )}
         </Stat>
-        {block.averagePosition !== null && <Stat label="Position moyenne">{formatDecimal(block.averagePosition, 1)}</Stat>}
+        <Stat label={block.observedAveragePosition !== null && block.observedAveragePosition !== undefined ? "Pos. observée (moy.)" : block.unrankedCount && block.unrankedCount > 0 ? "Pos. observée (moy.)" : "Position moyenne (pénalisée)"}>
+          {block.observedAveragePosition !== null && block.observedAveragePosition !== undefined ? (
+            <>
+              {formatDecimal(block.observedAveragePosition, 1)}
+              {block.unrankedCount && block.unrankedCount > 0 ? (
+                <span className="block text-xs font-normal text-muted-foreground">
+                  {block.unrankedCount} hors top 100
+                </span>
+              ) : null}
+            </>
+          ) : block.unrankedCount && block.unrankedCount > 0 ? (
+            <>
+              <span className="text-sm font-normal text-muted-foreground">Aucune position observée</span>
+              <span className="block text-xs font-normal text-muted-foreground">
+                {block.unrankedCount} hors top 100
+              </span>
+            </>
+          ) : block.averagePosition !== null ? (
+            formatDecimal(block.averagePosition, 1)
+          ) : (
+            "—"
+          )}
+        </Stat>
         {block.estimatedTraffic !== null && (
           <Stat label="Trafic estimé">
             {formatCount(block.estimatedTraffic)}

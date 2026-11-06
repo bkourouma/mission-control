@@ -150,7 +150,8 @@ describe("cas nominal", () => {
     expect(out.visitsSeries.previous).toHaveLength(7);
     expect(out.visitsSeries.previous?.[1]).toEqual({ date: "2026-09-29", value: 4 });
     // « Direct » = 60 visiteurs − 30 de google.com ; le libellé vide d'Umami est remplacé, pas doublé.
-    expect(out.sources).toEqual([{ label: "google.com", value: 30 }, { label: "", value: 30 }].sort((a, b) => b.value - a.value));
+    // Bucket direct réel renvoyé par Umami (5), pas d'attribution fictive (60 - 30 = 30)
+    expect(out.sources).toEqual([{ label: "google.com", value: 30 }, { label: "", value: 5 }].sort((a, b) => b.value - a.value));
     expect(out.countries).toEqual([{ label: "FR", value: 40 }, { label: "CI", value: 20 }]);
     expect(out.devices[0]).toEqual({ label: "mobile", value: 35 });
     const stats = calls.filter((c) => c.path === "/api/websites/w1/stats");
@@ -184,6 +185,67 @@ describe("cas nominal", () => {
     if (out.state !== "OK") return;
     expect(out.countries).toEqual([]);
     expect(out.devices.length).toBeGreaterThan(0);
+  });
+
+  it("un échec des référents ne fabrique pas une fausse attribution 100 % directe", async () => {
+    const { client } = fakeClient({ failMetric: "referrer" });
+    const out = await loadUmamiSection({ umamiWebsiteId: "w1", period: period() }, { client, timeZone: "UTC", now: NOW });
+    expect(out.state).toBe("OK");
+    if (out.state !== "OK") return;
+    expect(out.sources).toEqual([]);
+    expect(out.sourcesAvailable).toBe(false); // Distingue les données indisponibles d'un vrai 0
+  });
+
+  it("onze référents : la limite de l'API n'impute pas le reliquat au trafic direct", async () => {
+    const elevenReferrers = [
+      { x: "ref1.com", y: 10 },
+      { x: "ref2.com", y: 9 },
+      { x: "ref3.com", y: 8 },
+      { x: "ref4.com", y: 7 },
+      { x: "ref5.com", y: 6 },
+      { x: "ref6.com", y: 5 },
+      { x: "ref7.com", y: 4 },
+      { x: "ref8.com", y: 3 },
+      { x: "ref9.com", y: 2 },
+      { x: "ref10.com", y: 1 },
+      { x: "", y: 2 },
+    ];
+    const client: UmamiClient = {
+      async get<T>(path: string, params: Record<string, string | number> = {}): Promise<T> {
+        if (path === "/api/websites") return { data: [{ id: "w1", name: "A", domain: "a.test" }] } as T;
+        if (path.endsWith("/stats")) return { pageviews: 200, visitors: 100, visits: 120 } as T;
+        if (path.endsWith("/pageviews")) return { pageviews: [], sessions: [] } as T;
+        if (path.endsWith("/metrics")) {
+          if (params.type === "referrer") return elevenReferrers as T;
+          return [] as T;
+        }
+        throw new Error("404");
+      },
+    };
+    const out = await loadUmamiSection({ umamiWebsiteId: "w1", period: period() }, { client, timeZone: "UTC", now: NOW });
+    expect(out.state).toBe("OK");
+    if (out.state !== "OK") return;
+    // Le direct doit valoir exactement 2 (le bucket API), sans gonfler avec 100 - sum(refs)
+    const direct = out.sources.find((s) => s.label === "");
+    expect(direct).toEqual({ label: "", value: 2 });
+    expect(out.sources.find((s) => s.label === "ref1.com")).toEqual({ label: "ref1.com", value: 10 });
+    expect(out.sourcesAvailable).toBe(true);
+  });
+
+  it("trafic sans aucun référent externe : l'ensemble des visiteurs est compté en direct", async () => {
+    const client: UmamiClient = {
+      async get<T>(path: string): Promise<T> {
+        if (path === "/api/websites") return { data: [{ id: "w1", name: "A", domain: "a.test" }] } as T;
+        if (path.endsWith("/stats")) return { pageviews: 50, visitors: 25, visits: 30 } as T;
+        if (path.endsWith("/pageviews")) return { pageviews: [], sessions: [] } as T;
+        if (path.endsWith("/metrics")) return [] as T;
+        throw new Error("404");
+      },
+    };
+    const out = await loadUmamiSection({ umamiWebsiteId: "w1", period: period() }, { client, timeZone: "UTC", now: NOW });
+    expect(out.state).toBe("OK");
+    if (out.state !== "OK") return;
+    expect(out.sources).toEqual([{ label: "", value: 25 }]);
   });
 
   it("cache de 60 s par site et période", async () => {

@@ -149,7 +149,67 @@ async function importSite(site: { id: string; ga4PropertyId: string }, client: G
   const reusable: SeoSyncRunRow | undefined = runs.find((r) => r.kind === kind && (r.status === "RUNNING" || r.status === "RETRYING" || (kind === "BACKFILL" && r.status === "FAILED")));
 
   const end = yesterday;
-  const dailyFrom = shiftDays(yesterday, -(DAILY_DAYS - 1));
+  const normalDailyFrom = shiftDays(yesterday, -(DAILY_DAYS - 1));
+  let dailyFrom = normalDailyFrom;
+  const maxCatchup = shiftDays(yesterday, -30);
+
+  // Détection des trous (gap detection) dans les 30 derniers jours GA4 :
+  // On prend en compte les lignes ga4DailyPage ET les collectes réussies (SeoSyncRun SUCCESS)
+  // pour attester les journées sans visite organique sans les rebalayer indéfiniment.
+  const [existingGa4, successfulRuns] = await Promise.all([
+    prisma.ga4DailyPage.findMany({
+      where: { siteId: site.id, date: { gte: maxCatchup, lte: yesterday } },
+      select: { date: true },
+      distinct: ["date"],
+    }),
+    prisma.seoSyncRun.findMany({
+      where: { siteId: site.id, source: "GA4", status: "SUCCESS", rangeTo: { gte: maxCatchup } },
+      select: { rangeFrom: true, rangeTo: true },
+    }),
+  ]);
+  const knownDates = new Set(existingGa4.map((r) => r.date));
+  for (const r of successfulRuns) {
+    if (r.rangeFrom && r.rangeTo) {
+      const from = r.rangeFrom < maxCatchup ? maxCatchup : r.rangeFrom;
+      const to = r.rangeTo > yesterday ? yesterday : r.rangeTo;
+      for (let d = from; d <= to; d = shiftDays(d, 1)) {
+        knownDates.add(d);
+      }
+    }
+  }
+
+  if (knownDates.size > 0) {
+    const earliestKnown = [...knownDates].sort()[0];
+    let oldestMissing: string | null = null;
+    for (let d = earliestKnown; d <= yesterday; d = shiftDays(d, 1)) {
+      if (!knownDates.has(d)) {
+        oldestMissing = d;
+        break;
+      }
+    }
+    if (oldestMissing && oldestMissing < normalDailyFrom) {
+      const catchupFrom = shiftDays(oldestMissing, -(DAILY_DAYS - 1));
+      dailyFrom = catchupFrom < maxCatchup ? maxCatchup : catchupFrom;
+    }
+  } else {
+    const [lastGa4Row, lastRun] = await Promise.all([
+      prisma.ga4DailyPage.findFirst({
+        where: { siteId: site.id },
+        orderBy: { date: "desc" },
+        select: { date: true },
+      }),
+      prisma.seoSyncRun.findFirst({
+        where: { siteId: site.id, source: "GA4", status: "SUCCESS" },
+        orderBy: { finishedAt: "desc" },
+        select: { rangeTo: true },
+      }),
+    ]);
+    const lastDate = lastGa4Row?.date && lastRun?.rangeTo ? (lastGa4Row.date > lastRun.rangeTo ? lastGa4Row.date : lastRun.rangeTo) : lastGa4Row?.date ?? lastRun?.rangeTo ?? null;
+    if (lastDate && lastDate < normalDailyFrom) {
+      const catchupFrom = shiftDays(lastDate, -(DAILY_DAYS - 1));
+      dailyFrom = catchupFrom < maxCatchup ? maxCatchup : catchupFrom;
+    }
+  }
   // startedAt = début de CETTE série de tentatives (sert à savoir ce qui a déjà été fait aujourd'hui).
   const fresh = { status: "RUNNING" as const, attempts: 1, error: null, finishedAt: null, startedAt: now, heartbeatAt: now };
   let run: SeoSyncRunRow;

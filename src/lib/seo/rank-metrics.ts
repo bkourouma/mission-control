@@ -342,6 +342,8 @@ export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly Co
     visibility: kpi("visibilityPct", current, previous, series, previousSeries),
     estimatedTraffic: kpi("estimatedTraffic", current, previous, series, previousSeries),
     averagePosition: kpi("averagePosition", current, previous, series, previousSeries),
+    observedAveragePosition: current.observedAveragePosition ?? null,
+    unrankedCount: current.unrankedCount ?? 0,
     shareOfVoice: competitors > 0 ? kpi("shareOfVoicePct", current, previous, series, previousSeries) : null,
     shareOfVoiceCompetitors: competitors,
     distribution: distributionOf(sel),

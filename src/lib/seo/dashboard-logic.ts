@@ -40,21 +40,31 @@ export function buildTrafficBlock(hasProperty: boolean, days: ClickDay[], to: Is
   if (!hasProperty) return { state: "NO_PROPERTY" };
   const { current, previous } = trafficRanges(to);
   const byDate = new Map<string, number>();
-  for (const d of days) byDate.set(d.date, (byDate.get(d.date) ?? 0) + (Number.isFinite(d.clicks) ? d.clicks : 0));
+  for (const d of days) {
+    if (d.clicks !== null && Number.isFinite(d.clicks)) {
+      byDate.set(d.date, (byDate.get(d.date) ?? 0) + d.clicks);
+    }
+  }
 
-  const sparkline: number[] = [];
+  const sparkline: (number | null)[] = [];
   let clicks = 0;
   let currentRows = 0;
   for (let i = 0; i < TRAFFIC_DAYS; i++) {
-    const v = byDate.get(shiftDays(current.from, i));
-    if (v !== undefined) currentRows++;
-    sparkline.push(v ?? 0);
-    clicks += v ?? 0;
+    const curDate = shiftDays(current.from, i);
+    const v = byDate.get(curDate);
+    if (v !== undefined) {
+      currentRows++;
+      sparkline.push(v);
+      clicks += v;
+    } else {
+      sparkline.push(null);
+    }
   }
   let previousClicks = 0;
   let previousRows = 0;
   for (let i = 0; i < TRAFFIC_DAYS; i++) {
-    const v = byDate.get(shiftDays(previous.from, i));
+    const prevDate = shiftDays(previous.from, i);
+    const v = byDate.get(prevDate);
     if (v !== undefined) {
       previousRows++;
       previousClicks += v;
@@ -62,7 +72,23 @@ export function buildTrafficBlock(hasProperty: boolean, days: ClickDay[], to: Is
   }
   if (currentRows === 0 && previousRows === 0) return { state: "NO_DATA" };
   const prev = previousRows > 0 ? previousClicks : null;
-  return { state: "OK", clicks, previousClicks: prev, change: prev !== null && prev > 0 ? (clicks - prev) / prev : null, sparkline };
+  const isCurrentComplete = currentRows === TRAFFIC_DAYS;
+  const isPreviousComplete = previousRows === TRAFFIC_DAYS;
+  const isComparable = isCurrentComplete && isPreviousComplete;
+  // Ne calculer la variation que si les deux périodes sont complètes et comparables
+  const change = isComparable && prev !== null && prev > 0 ? (clicks - prev) / prev : null;
+  return {
+    state: "OK",
+    clicks,
+    previousClicks: prev,
+    change,
+    sparkline,
+    coverageDays: currentRows,
+    previousCoverageDays: previousRows,
+    isPartial: currentRows < TRAFFIC_DAYS,
+    startDate: current.from,
+    endDate: current.to,
+  };
 }
 
 // ── Visibilité ───────────────────────────────────────────────
@@ -84,6 +110,8 @@ export function visibilityBlockFromRank(data: SiteRankBlockData | undefined): Vi
     top3: data.top3,
     top10: data.top10,
     averagePosition: data.averagePosition,
+    observedAveragePosition: data.observedAveragePosition ?? null,
+    unrankedCount: data.unrankedCount ?? 0,
     estimatedTraffic: data.estimatedTraffic,
     sparkline: data.sparkline.slice(-VISIBILITY_WEEKS),
     device: data.device,
@@ -172,6 +200,7 @@ export function buildHealthBlock(input: HealthInput): HealthBlock {
     pagesCrawled: last.pagesCrawled,
     finishedAt: finished,
     running: input.running,
+    recentFailureMessage: input.failedMessage ? (input.failedMessage.trim() || HEALTH_FAILED_FALLBACK) : null,
   };
 }
 

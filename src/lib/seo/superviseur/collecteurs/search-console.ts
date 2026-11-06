@@ -90,26 +90,83 @@ export const collecteSearchConsole: Collector = async (ctx): Promise<CollectResu
   );
 
   // b) Requête proche de la page 1.
-  take(
-    queries.rows
-      .filter((r) => r.impressions >= NEAR_PAGE_ONE_MIN_IMPRESSIONS && r.position >= NEAR_PAGE_ONE_MIN_POSITION && r.position <= NEAR_PAGE_ONE_MAX_POSITION)
-      .map((r) => ({
-        impressions: r.impressions,
-        candidate: {
-          siteId,
-          source: "SEARCH_CONSOLE",
-          key: keyOf("proche-page-1", r.key),
-          title: clip(`Requête proche de la page 1 : « ${r.key} »`),
-          detail:
-            "Cette requête vous place juste derrière la première page de Google. Enrichir la page qui la porte (section dédiée, titres, liens internes) peut suffire à la faire entrer dans les premiers résultats.",
-          rationale: `${int(r.impressions)} impressions, ${int(r.clicks)} clics, position ${dec(r.position)} sur ${period.days} jours.`,
-          pageUrl: null,
-          priority: "MEDIUM",
-          effort: "MEDIUM",
-          kind: content,
-        },
-      })),
+  // Règle de sélection : agrège clics et impressions par requête et page dans la même période
+  // (évite d'élire une ancienne ligne historique ou de faire une requête DB par candidat).
+  const queryCandidates: Ranked[] = [];
+  const eligibleQueries = queries.rows.filter(
+    (r) => r.impressions >= NEAR_PAGE_ONE_MIN_IMPRESSIONS && r.position >= NEAR_PAGE_ONE_MIN_POSITION && r.position <= NEAR_PAGE_ONE_MAX_POSITION,
   );
+  const queryKeys = eligibleQueries.map((q) => q.key);
+
+  const periodRows = queryKeys.length > 0
+    ? await prisma.gscRow.findMany({
+        where: {
+          siteId,
+          date: { gte: period.current.from, lte: period.current.to },
+          query: { in: queryKeys },
+        },
+        select: { query: true, page: true, clicks: true, impressions: true },
+      })
+    : [];
+
+  interface PageAgg {
+    page: string;
+    clicks: number;
+    impressions: number;
+  }
+  const pagesByQuery = new Map<string, Map<string, PageAgg>>();
+  for (const row of periodRows) {
+    if (!row.page) continue;
+    let qMap = pagesByQuery.get(row.query);
+    if (!qMap) {
+      qMap = new Map();
+      pagesByQuery.set(row.query, qMap);
+    }
+    const cur = qMap.get(row.page) ?? { page: row.page, clicks: 0, impressions: 0 };
+    cur.clicks += row.clicks ?? 0;
+    cur.impressions += row.impressions ?? 0;
+    qMap.set(row.page, cur);
+  }
+
+  for (const r of eligibleQueries) {
+    const qMap = pagesByQuery.get(r.key);
+    const sortedPages = qMap
+      ? [...qMap.values()].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
+      : [];
+    const dominantPage = sortedPages[0] ?? null;
+
+    const isDiagnostic = !dominantPage;
+    const competingPages = sortedPages.length > 1 && dominantPage && sortedPages[1].clicks > 0
+      && sortedPages[1].clicks >= dominantPage.clicks * 0.3
+        ? sortedPages.slice(1, 3).map((p) => p.page)
+        : [];
+
+    let detail = "Cette requête vous place juste derrière la première page de Google. Enrichir la page qui la porte (section dédiée, titres, liens internes) peut suffire à la faire entrer dans les premiers résultats.";
+    let rationale = `${int(r.impressions)} impressions, ${int(r.clicks)} clics, position ${dec(r.position)} sur ${period.days} jours.`;
+
+    if (isDiagnostic) {
+      detail = "Aucune URL fiable n'est associée à cette requête sur la période analysée. Un diagnostic d'indexation et d'association de page est recommandé.";
+    } else if (competingPages.length > 0) {
+      rationale += ` Plusieurs pages concurrentes captent des clics : ${dominantPage.page} (principale), ${competingPages.join(", ")}.`;
+    }
+
+    queryCandidates.push({
+      impressions: r.impressions,
+      candidate: {
+        siteId,
+        source: "SEARCH_CONSOLE",
+        key: keyOf("proche-page-1", r.key),
+        title: clip(`Requête proche de la page 1 : « ${r.key} »`),
+        detail,
+        rationale,
+        pageUrl: dominantPage?.page ?? null,
+        priority: "MEDIUM",
+        effort: "MEDIUM",
+        kind: content,
+      },
+    });
+  }
+  take(queryCandidates);
 
   // c) Chute de clics d'une page.
   take(

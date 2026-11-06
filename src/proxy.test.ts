@@ -66,9 +66,10 @@ describe("proxy : garde d'entrée", () => {
     expect(proxy(req("/inbox", { cookie: `${SESSION_COOKIE}=n-importe-quoi` })).status).toBe(307);
   });
 
-  it("les webhooks et l'API agent gardent leur contrôle par jeton Bearer", () => {
+  it("les webhooks, l'API agent et la sonde /api/health passent le proxy pour leur contrôle par jeton Bearer", () => {
     expect(passes(proxy(req("/api/ingest/whatsapp", { method: "POST" })))).toBe(true);
     expect(passes(proxy(req("/api/agent/projects")))).toBe(true);
+    expect(passes(proxy(req("/api/health")))).toBe(true);
   });
 
   it("l'instantané des PR du relais (pr-status) passe par jeton Bearer, les autres routes du superviseur restent derrière la session", () => {

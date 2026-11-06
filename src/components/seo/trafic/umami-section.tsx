@@ -168,7 +168,7 @@ function UmamiContent({ data, markers }: { data: Extract<UmamiSectionDto, { stat
         <TrendChart series={[data.visitsSeries]} showPrevious={hasPrevious} markers={markers} height={240} emptyLabel="Aucune visite sur cette période." />
       </div>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-        <BarList title="Sources de trafic" rows={data.sources} total={total} labelOf={(l) => l || "Direct"} />
+        <BarList title="Sources de trafic" rows={data.sources} total={total} labelOf={(l) => l || "Direct"} unavailable={data.sourcesAvailable === false} unavailableText="Sources de trafic indisponibles (l'API Umami n'a pas répondu pour cette dimension)." />
         <BarList title="Pays" rows={data.countries} total={total} labelOf={(l) => (l ? countryLabel(l) : "Inconnu")} />
         <BarList title="Appareils" rows={data.devices} total={total} labelOf={(l) => (l ? deviceLabel(l) : "Inconnu")} />
       </div>
@@ -177,12 +177,14 @@ function UmamiContent({ data, markers }: { data: Extract<UmamiSectionDto, { stat
 }
 
 /** Liste en barres : valeur et part (en %) de chaque ligne, rapportée au nombre de visiteurs (au moins la somme affichée). */
-function BarList({ title, rows, total, labelOf }: { title: string; rows: MetricRow[]; total: number; labelOf: (label: string) => string }) {
+function BarList({ title, rows, total, labelOf, unavailable, unavailableText }: { title: string; rows: MetricRow[]; total: number; labelOf: (label: string) => string; unavailable?: boolean; unavailableText?: string }) {
   const denominator = Math.max(total, rows.reduce((n, r) => n + r.value, 0));
   return (
     <div className="min-w-0 rounded-xl border border-border bg-card p-4">
       <h3 className="mb-3 text-sm font-medium">{title}</h3>
-      {rows.length === 0 ? (
+      {unavailable ? (
+        <p className="text-sm text-amber-600 dark:text-amber-400">{unavailableText || "Données temporairement indisponibles."}</p>
+      ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">Aucune donnée sur cette période.</p>
       ) : (
         <ul className="flex flex-col gap-2.5">

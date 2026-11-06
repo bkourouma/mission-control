@@ -225,10 +225,16 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     }
   }
 
-  /** Dernier jour entièrement importé du site (GscDay « ALL » écrit en dernier dans la transaction du jour). */
+  /** Dernier jour entièrement importé du site (GscDay « ALL » écrit en dernier dans la transaction du jour, ou dernier import réussi). */
   async function lastImportedDay(siteId: string): Promise<IsoDate | null> {
-    const row = await prisma.gscDay.findFirst({ where: { siteId, device: "ALL" }, orderBy: { date: "desc" }, select: { date: true } });
-    return row?.date ?? null;
+    const [row, lastRun] = await Promise.all([
+      prisma.gscDay.findFirst({ where: { siteId, device: "ALL" }, orderBy: { date: "desc" }, select: { date: true } }),
+      prisma.seoSyncRun.findFirst({ where: { siteId, source: "GSC", status: "SUCCESS" }, orderBy: { finishedAt: "desc" }, select: { rangeTo: true } }),
+    ]);
+    const rowDate = row?.date ?? null;
+    const runDate = lastRun?.rangeTo ?? null;
+    if (rowDate && runDate) return rowDate > runDate ? rowDate : runDate;
+    return rowDate ?? runDate ?? null;
   }
 
   async function chooseKind(siteId: string): Promise<RunKind> {
@@ -245,12 +251,27 @@ export function createGscImporter(deps: GscImportDeps = {}) {
 
       // Détection des trous (gap detection) dans les 30 derniers jours :
       // Recherche de trous intérieurs dans l'intervalle [maxCatchupStart, end]
-      const existingDays = await prisma.gscDay.findMany({
-        where: { siteId, device: "ALL", date: { gte: maxCatchupStart, lte: end } },
-        select: { date: true },
-      });
-      if (existingDays.length > 0) {
-        const knownDates = new Set(existingDays.map((r) => r.date));
+      const [existingDays, successfulRuns] = await Promise.all([
+        prisma.gscDay.findMany({
+          where: { siteId, device: "ALL", date: { gte: maxCatchupStart, lte: end } },
+          select: { date: true },
+        }),
+        prisma.seoSyncRun.findMany({
+          where: { siteId, source: "GSC", status: "SUCCESS", rangeTo: { gte: maxCatchupStart } },
+          select: { rangeFrom: true, rangeTo: true },
+        }),
+      ]);
+      const knownDates = new Set(existingDays.map((r) => r.date));
+      for (const r of successfulRuns) {
+        if (r.rangeFrom && r.rangeTo) {
+          const from = r.rangeFrom < maxCatchupStart ? maxCatchupStart : r.rangeFrom;
+          const to = r.rangeTo > end ? end : r.rangeTo;
+          for (let d = from; d <= to; d = shiftDays(d, 1)) {
+            knownDates.add(d);
+          }
+        }
+      }
+      if (knownDates.size > 0) {
         // On ne cherche de trou qu'à partir de la première date connue (pour ne pas forcer le rattrapage sur un historique neuf)
         const earliestKnown = [...knownDates].sort()[0];
         let oldestMissing: string | null = null;
@@ -327,7 +348,19 @@ export function createGscImporter(deps: GscImportDeps = {}) {
       if (list) list.push(r);
       else byDay.set(r.date, [r]);
     }
-    // Un jour pour lequel Google ne renvoie rien (pas encore publié) n'apparaît ni ici ni dans les totaux : rien n'est supprimé.
+    // Enregistrement de la réussite de l'import pour chaque date intérieure de la tranche publiée :
+    // si Google a publié jusqu'à une date maximale mais ne renvoie aucune ligne pour un jour intermédiaire (zéro clic, zéro impression),
+    // on enregistre un total ALL à 0 pour distinguer une journée importée sans trafic d'une journée non encore publiée.
+    const returnedDays = [...new Set([...byDay.keys(), ...totals.keys()])].filter((d) => d >= range.from && d <= range.to).sort();
+    if (returnedDays.length > 0) {
+      const minDate = returnedDays[0];
+      const maxDate = returnedDays[returnedDays.length - 1];
+      for (let d = minDate; d <= maxDate; d = shiftDays(d, 1)) {
+        if (!totals.has(d)) {
+          totals.set(d, [{ device: "ALL", clicks: 0, impressions: 0, ctr: 0, position: 0 }]);
+        }
+      }
+    }
     const days = [...new Set([...byDay.keys(), ...totals.keys()])].filter((d) => d >= range.from && d <= range.to).sort();
 
     let written = 0;

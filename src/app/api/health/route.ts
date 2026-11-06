@@ -6,25 +6,35 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const secret = sessionSecret();
-  // Vérification d'authentification :
-  // 1. Session active (cookie)
-  // 2. Ou Jeton d'agent / de santé Bearer (en-tête Authorization ou x-health-token)
-  // 3. Ou mode développement local sans mot de passe configuré
-  if (secret) {
-    const authHeader = req.headers.get("authorization") || "";
-    const bearerToken = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : null;
-    const customHeaderToken = req.headers.get("x-health-token")?.trim();
-    const token = bearerToken || customHeaderToken;
 
-    const agentToken = process.env.AGENT_TOKEN?.trim();
-    const healthToken = process.env.HEALTH_TOKEN?.trim();
-    const isTokenValid = (agentToken && token === agentToken) || (healthToken && token === healthToken);
+  // 1. Contrôle par jeton Bearer (interne agent / script de santé)
+  const authHeader = req.headers.get("authorization") || "";
+  const bearerToken = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : null;
+  const customHeaderToken = req.headers.get("x-health-token")?.trim();
+  const token = bearerToken || customHeaderToken;
 
-    const sessionValue = req.cookies.get(SESSION_COOKIE)?.value;
-    const session = sessionValue ? verifySession(sessionValue, secret) : null;
+  const agentToken = process.env.AGENT_TOKEN?.trim();
+  const healthToken = process.env.HEALTH_TOKEN?.trim();
+  const isTokenValid = Boolean(
+    token && (
+      (agentToken && token === agentToken) ||
+      (healthToken && token === healthToken)
+    )
+  );
 
-    if (!isTokenValid && !session) {
-      return NextResponse.json({ error: "Non authentifié." }, { status: 401 });
+  // 2. Contrôle de session : exige impérativement que la double authentification soit complétée (mfa: true)
+  const sessionValue = req.cookies.get(SESSION_COOKIE)?.value;
+  const session = sessionValue && secret ? verifySession(sessionValue, secret) : null;
+  const isSessionValid = Boolean(session && session.mfa === true);
+
+  if (!isTokenValid && !isSessionValid) {
+    // En production sans mot de passe configuré : refus absolu (503) pour ne jamais exposer la sonde
+    if (process.env.NODE_ENV === "production" && !secret) {
+      return NextResponse.json({ error: "DASHBOARD_PASSWORD n'est pas configuré : accès refusé." }, { status: 503 });
+    }
+    // En production ou dès qu'un secret existe : 401 Non authentifié
+    if (secret || process.env.NODE_ENV === "production") {
+      return NextResponse.json({ error: "Non authentifié ou double authentification (MFA) requise." }, { status: 401 });
     }
   }
 

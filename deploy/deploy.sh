@@ -113,11 +113,19 @@ for i in $(seq 1 45); do
     http_status=$(echo "$health_json" | grep -o '"httpStatus":[0-9]*' | head -n 1 | cut -d: -f2 || echo 0)
     served_sha=$(echo "$health_json" | grep -o '"commitSha":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
     db_status=$(echo "$health_json" | grep -o '"database":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
+    worker_status=$(echo "$health_json" | grep -o '"worker":{[^}]*}' | grep -o '"status":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
 
     if [ "$http_status" = "200" ] && [ -n "$served_sha" ] && [ -n "$GIT_COMMIT_SHA" ] && [ "$served_sha" = "$GIT_COMMIT_SHA" ]; then
-      echo "   ✓ Preuve de version validée : commit $served_sha attesté sur /api/health (base : $db_status)"
-      VERIFIED=1
-      exit 0
+      if [ "$db_status" = "CONNECTED" ] && [ "$worker_status" = "ONLINE" ]; then
+        echo "   ✓ Preuve complète de déploiement validée :"
+        echo "     • Version : commit $served_sha attesté sur /api/health"
+        echo "     • Base de données : $db_status"
+        echo "     • Worker d'arrière-plan : $worker_status"
+        VERIFIED=1
+        exit 0
+      else
+        echo "   ... SHA validé ($served_sha), en attente des services opérationnels (base: ${db_status:-inconnue}, worker: ${worker_status:-inconnu}, essai $i/45)..."
+      fi
     elif [ "$http_status" = "401" ] || [ "$http_status" = "403" ]; then
       echo "   ⚠ Échec d'authentification sur /api/health (HTTP $http_status)" >&2
     elif [ -n "$served_sha" ] && [ "$served_sha" != "$GIT_COMMIT_SHA" ]; then
@@ -128,7 +136,7 @@ for i in $(seq 1 45); do
 done
 
 if [ "$VERIFIED" -ne 1 ]; then
-  echo "   ✗ Échec de preuve de version déployée : conteneur non vérifié pour le commit $GIT_COMMIT_SHA" >&2
+  echo "   ✗ Échec de preuve de version déployée : santé non confirmée après délai de démarrage (SHA attendu: $GIT_COMMIT_SHA, base: ${db_status:-inconnue}, worker: ${worker_status:-inconnu})" >&2
   docker logs --tail 40 mission-control >&2 || true
   exit 1
 fi

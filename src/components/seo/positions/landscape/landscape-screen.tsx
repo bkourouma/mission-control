@@ -82,15 +82,29 @@ function Kpis({ view }: { view: LandscapeView }) {
           previousSparkline={previousCurve(t)}
         />
         <KpiCard
-          label="Position moyenne"
-          value={formatPosition(p.value, 1)}
-          help="Moyenne des positions de vos mots-clés dans Google. Un mot-clé non classé dans les 100 premiers résultats compte pour 100. Plus le nombre est petit, mieux c'est."
+          label={view.observedAveragePosition !== null && view.observedAveragePosition !== undefined ? "Position moyenne observée" : "Position moyenne (pénalisée)"}
+          value={
+            view.observedAveragePosition !== null && view.observedAveragePosition !== undefined
+              ? formatPosition(view.observedAveragePosition, 1)
+              : p.value !== null && p.value < 100
+              ? formatPosition(p.value, 1)
+              : "aucune position observée"
+          }
+          help={
+            view.observedAveragePosition !== null && view.observedAveragePosition !== undefined
+              ? "Moyenne des positions des seuls mots-clés classés dans les 100 premiers résultats."
+              : "Moyenne des positions de vos mots-clés dans Google. Un mot-clé non classé dans les 100 premiers résultats compte pour 100."
+          }
           change={kpiRelative(p)}
           invertDelta
           deltaMode="absolute"
           deltaAbsolute={pAbs}
           deltaUnit={` ${placesUnit(pAbs ?? null)}`}
-          hint="Plus petit = mieux classé"
+          hint={
+            view.unrankedCount && view.unrankedCount > 0
+              ? `${view.unrankedCount} non classé${view.unrankedCount > 1 ? "s" : ""}`
+              : "Plus petit = mieux classé"
+          }
           sparkline={p.sparkline}
           previousSparkline={previousCurve(p)}
         />

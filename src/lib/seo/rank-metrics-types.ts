@@ -343,6 +343,8 @@ export interface LandscapeView {
   visibility: KpiSeries;
   estimatedTraffic: KpiSeries;
   averagePosition: KpiSeries;
+  observedAveragePosition?: number | null;
+  unrankedCount?: number;
   /**
    * Part de voix parmi le site et les concurrents suivis (estimation). null = indicateur MASQUÉ : aucun concurrent suivi, l'écran
    * invite à en ajouter. `value` est null quand personne n'est classé.

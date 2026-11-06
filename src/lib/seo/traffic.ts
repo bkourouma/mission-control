@@ -657,8 +657,8 @@ async function loadGa4Status(siteId: string, propertyId: string | null, coveredF
     propertyId,
     lastSuccessAt,
     lastRun,
-    coveredFrom,
-    coveredTo,
+    coveredFrom: coveredFrom ?? lastOk?.rangeFrom ?? null,
+    coveredTo: coveredTo ?? lastOk?.rangeTo ?? null,
     purging,
   };
 }

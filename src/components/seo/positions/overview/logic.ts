@@ -22,7 +22,7 @@ export interface IndicatorDef {
 export const INDICATOR_DEFS: Record<OverviewIndicator, IndicatorDef> = {
   visibility: { label: "Visibilité (%)", hint: "Part des clics possibles que capte votre site (1er partout ≈ 30 %), selon le volume de chaque mot-clé.", unit: "percent", invertY: false, pick: (w) => w.visibilityPct },
   traffic: { label: "Trafic estimé", hint: "Visites mensuelles estimées d'après le volume et la position.", unit: "count", invertY: false, pick: (w) => w.estimatedTraffic },
-  position: { label: "Position moyenne", hint: "Plus petit = mieux classé ; un mot-clé non classé compte pour 100.", unit: "position", invertY: true, pick: (w) => w.averagePosition },
+  position: { label: "Position moyenne", hint: "Plus petit = mieux classé ; les mots-clés non classés sont exclus de la position observée.", unit: "position", invertY: true, pick: (w) => w.observedAveragePosition ?? w.averagePosition },
   shareOfVoice: { label: "Part de voix (%)", hint: "Part des clics estimés que capte votre site parmi vous et vos concurrents suivis, sur les mots-clés suivis (volume × taux de clic de la position). C'est une estimation.", unit: "percent", invertY: false, pick: (w) => w.shareOfVoicePct },
   top3: { label: "Mots-clés en top 3", hint: "Nombre de mots-clés classés de 1 à 3.", unit: "count", invertY: false, pick: (w) => w.top3 },
   top10: { label: "Mots-clés en top 10", hint: "Nombre de mots-clés sur la première page.", unit: "count", invertY: false, pick: (w) => w.top10 },

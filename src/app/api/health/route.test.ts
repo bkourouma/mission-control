@@ -37,6 +37,7 @@ describe("GET /api/health", () => {
     process.env.GIT_COMMIT_SHA = "abc1234def";
     process.env.npm_package_version = "0.1.0";
     process.env.AGENT_TOKEN = "secret-agent-token";
+    (process.env as Record<string, string | undefined>).NODE_ENV = "test";
     delete process.env.DASHBOARD_PASSWORD;
   });
 
@@ -44,7 +45,7 @@ describe("GET /api/health", () => {
     process.env = { ...originalEnv };
   });
 
-  it("nominal sans mot de passe (mode local) : retourne 200 OK avec le commitSha, base CONNECTED et worker ONLINE", async () => {
+  it("nominal sans mot de passe (mode local / test) : retourne 200 OK avec le commitSha, base CONNECTED et worker ONLINE", async () => {
     mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
     mockFindFirst.mockResolvedValue({
       receivedAt: new Date(),
@@ -61,12 +62,45 @@ describe("GET /api/health", () => {
     expect(data.worker.lastHeartbeatAt).toBeDefined();
   });
 
+  it("sécurité en production sans mot de passe configuré : retourne 503 accès refusé", async () => {
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    delete process.env.DASHBOARD_PASSWORD;
+
+    const res = await GET(reqWith());
+    expect(res.status).toBe(503);
+    const data = await res.json();
+    expect(data.error).toContain("DASHBOARD_PASSWORD");
+  });
+
+  it("sécurité en production sans mot de passe : un Bearer token interne valide est accepté (200 OK)", async () => {
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    delete process.env.DASHBOARD_PASSWORD;
+    mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
+    mockFindFirst.mockResolvedValue({ receivedAt: new Date(), status: "ONLINE" });
+
+    const res = await GET(reqWith({ authorization: "Bearer secret-agent-token" }));
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe("OK");
+  });
+
   it("avec DASHBOARD_PASSWORD : sans token ni session, retourne 401 Non authentifié", async () => {
     process.env.DASHBOARD_PASSWORD = "test-dashboard-password";
     const res = await GET(reqWith());
     expect(res.status).toBe(401);
     const data = await res.json();
-    expect(data.error).toBe("Non authentifié.");
+    expect(data.error).toContain("Non authentifié");
+  });
+
+  it("sécurité MFA : une session avec MFA non complétée (mfa=false) retourne 401", async () => {
+    process.env.DASHBOARD_PASSWORD = "test-dashboard-password";
+    const secret = sessionSecret()!;
+    const mfaPendingSession = signSession(newClaims(false), secret);
+
+    const res = await GET(reqWith({}, { mc_session: mfaPendingSession }));
+    expect(res.status).toBe(401);
+    const data = await res.json();
+    expect(data.error).toContain("MFA");
   });
 
   it("avec DASHBOARD_PASSWORD : un mauvais token renvoie 401", async () => {
@@ -96,7 +130,7 @@ describe("GET /api/health", () => {
     expect(res.status).toBe(200);
   });
 
-  it("avec DASHBOARD_PASSWORD : avec cookie de session valide, retourne 200 OK", async () => {
+  it("avec DASHBOARD_PASSWORD : avec cookie de session valide et MFA validé (mfa=true), retourne 200 OK", async () => {
     process.env.DASHBOARD_PASSWORD = "test-dashboard-password";
     mockQueryRaw.mockResolvedValue([{ 1: 1 }]);
     mockFindFirst.mockResolvedValue({ receivedAt: new Date(), status: "ONLINE" });

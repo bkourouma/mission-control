@@ -82,12 +82,13 @@ export function CreateBlogTaskDialog({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setLoadingSites(true);
-    setLoadError(null);
-    setSubmitError(null);
 
-    fetchBlogSites()
-      .then((res) => {
+    async function loadSites() {
+      setLoadingSites(true);
+      setLoadError(null);
+      setSubmitError(null);
+      try {
+        const res = await fetchBlogSites();
         if (cancelled) return;
         const list = res.sites ?? [];
         setSites(list);
@@ -99,14 +100,15 @@ export function CreateBlogTaskDialog({
           }
           return list[0] ? [list[0].id] : [];
         });
-      })
-      .catch((err: unknown) => {
+      } catch (err: unknown) {
         if (cancelled) return;
         setLoadError(apiErrorText(err, "liste"));
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoadingSites(false);
-      });
+      }
+    }
+
+    void loadSites();
 
     return () => {
       cancelled = true;

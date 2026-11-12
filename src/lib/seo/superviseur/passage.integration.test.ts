@@ -319,7 +319,7 @@ describe("runSupervisorPass : résolution automatique", () => {
   });
 
   it("ne résout pas automatiquement les recommandations PROPOSED de source SUPERVISOR (ex: sujets de blog)", async () => {
-    const a = await mkSite("a.test");
+    await mkSite("a.test");
     const blog1: Collector = async (ctx) => ({
       source: "SUPERVISOR",
       unchanged: false,

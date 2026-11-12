@@ -23,6 +23,16 @@ DIR="${MC_DIR:-/home/deployer/mission-control}"
 SSH=(ssh -o BatchMode=yes -o ServerAliveInterval=15 "$HOST")
 cd "$(dirname "$0")/.."
 
+DEPLOY_SHA="$(git rev-parse HEAD 2>/dev/null || echo 'unknown')"
+IMAGE_REF="${MC_IMAGE_REF:-}"
+if [ -n "$IMAGE_REF" ]; then
+  if [[ ! "$IMAGE_REF" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+@sha256:[a-f0-9]{64}$ || ! "$DEPLOY_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+    echo "Référence GHCR ou SHA Git invalide." >&2
+    exit 1
+  fi
+  : "${MC_REGISTRY_USER:?Utilisateur GHCR manquant}" "${MC_REGISTRY_TOKEN:?Jeton GHCR manquant}"
+fi
+
 echo "→ [1/4] Envoi du code vers $HOST:$DIR"
 # On repart d'un dossier source propre (sans toucher à .env, aux logs ni aux données, qui vivent dans un volume Docker).
 "${SSH[@]}" "mkdir -p '$DIR/logs' && cd '$DIR' && rm -rf src scripts prisma deploy public docs"
@@ -30,15 +40,42 @@ tar --exclude=./node_modules --exclude=./.next --exclude=./data --exclude=./.git
     --exclude='./.env*' --exclude=./src/generated --exclude=./tsconfig.tsbuildinfo -cf - . \
   | "${SSH[@]}" "tar -xf - -C '$DIR'"
 
-echo "→ [2/4] Configuration (.env) et construction du conteneur"
+echo "→ [2/4] Préparation de l'image, démarrage et vérification"
 # Réglages transmis au serveur par l'entrée standard (jamais dans la ligne de commande, visible dans la liste des processus).
-DEPLOY_SHA="$(git rev-parse HEAD 2>/dev/null || echo 'unknown')"
 PREAMBLE="$(printf 'export MC_PUBLIC_URL=%q GOOGLE_CLIENT_ID=%q GOOGLE_CLIENT_SECRET=%q GIT_COMMIT_SHA=%q' "${MC_PUBLIC_URL:-https://dashboard.allianceconsultants.net}" "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}" "$DEPLOY_SHA")"
-{ printf '%s\n' "$PREAMBLE"; cat <<'REMOTE'
+{ printf '%s\n' "$PREAMBLE"
+  printf 'IMAGE_REF=%q REGISTRY_USER=%q REGISTRY_TOKEN=%q\n' "$IMAGE_REF" "${MC_REGISTRY_USER:-}" "${MC_REGISTRY_TOKEN:-}"
+  cat <<'REMOTE'
 set -euo pipefail
 cd "$DIR"
 chmod +x deploy/*.sh
 umask 077
+
+if [ -n "$IMAGE_REF" ]; then
+  echo "   Téléchargement de $IMAGE_REF"
+  (
+    registry_config="$(mktemp -d)"
+    trap 'rm -f -- "$registry_config/config.json"; rmdir -- "$registry_config"' EXIT
+    # Uniquement le temps du pull, sans modifier les identifiants Docker de l'hôte.
+    auth="$(printf '%s:%s' "$REGISTRY_USER" "$REGISTRY_TOKEN" | base64 -w0)"
+    printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$auth" > "$registry_config/config.json"
+    docker --config "$registry_config" pull "$IMAGE_REF"
+  )
+  unset REGISTRY_TOKEN REGISTRY_USER
+
+  image_id="$(docker image inspect --format '{{.Id}}' "$IMAGE_REF")"
+  image_sha="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REF")"
+  if [ "$image_sha" != "$GIT_COMMIT_SHA" ]; then
+    echo "L'image téléchargée annonce $image_sha, commit attendu $GIT_COMMIT_SHA." >&2
+    exit 1
+  fi
+  previous_image="$(docker container inspect --format '{{.Image}}' mission-control 2>/dev/null || true)"
+  if [ -n "$previous_image" ] && [ "$previous_image" != "$image_id" ]; then
+    docker image tag "$previous_image" mission-control:previous
+  fi
+  docker image tag "$image_id" mission-control:latest
+fi
+
 touch .env
 # Ajoute une variable seulement si elle est absente : les secrets déjà générés ne changent JAMAIS.
 ensure() { grep -q "^$1=" .env || echo "$1=$2" >> .env; }
@@ -84,62 +121,59 @@ else
   echo "   ⚠ Umami n'a pas pu être mis en route (voir ci-dessus) : le dashboard est déployé, l'onglet Trafic organique du module SEO restera vide. docker logs umami" >&2
 fi
 
-docker compose build --build-arg GIT_COMMIT_SHA="$GIT_COMMIT_SHA" 2>&1 | tail -n 25
+if [ -z "$IMAGE_REF" ]; then
+  docker compose build --build-arg GIT_COMMIT_SHA="$GIT_COMMIT_SHA" 2>&1 | tail -n 25
+fi
 # Seulement le dashboard : l'état d'Umami (traité plus haut, avec avertissement) ne doit jamais bloquer son déploiement.
-docker compose up -d app
-echo "→ [3/4] Vérification du conteneur et preuve de version"
-VERIFIED=0
-for i in $(seq 1 45); do
+docker compose up -d --no-build --pull never --no-deps app
+health_url=http://127.0.0.1:3000/api/health
+if [ -n "$IMAGE_REF" ]; then
+  test "$(docker container inspect --format '{{.Image}}' mission-control)" = "$image_id"
+  health_url="${MC_PUBLIC_URL%/}/api/health"
+fi
+started_at="$(docker container inspect --format '{{.State.StartedAt}}' mission-control)"
+deadline=$((SECONDS + 300))
+while [ "$SECONDS" -lt "$deadline" ]; do
   s=$(docker inspect --format '{{.State.Health.Status}}' mission-control 2>/dev/null || echo absent)
   if [ "$s" = healthy ]; then
-    echo "   conteneur HTTP en ligne (healthcheck sain)"
-    # Vérification sécurisée et authentifiée via le conteneur (ne requiert pas Node sur l'hôte VPS)
-    health_json=$(docker exec mission-control node -e '
+    if docker exec mission-control node -e '
+      const [url, expectedSha, startedAt] = process.argv.slice(1);
       const token = process.env.AGENT_TOKEN || "";
-      fetch("http://127.0.0.1:3000/api/health", {
-        headers: token ? { "Authorization": `Bearer ${token}` } : {}
+      if (token && url !== "http://127.0.0.1:3000/api/health" && new URL(url).protocol !== "https:") {
+        throw new Error("HTTPS requis pour la sonde distante");
+      }
+      fetch(url, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        redirect: "error",
+        signal: AbortSignal.timeout(10000)
       })
       .then(async (r) => {
-        const text = await r.text();
-        let d;
-        try { d = JSON.parse(text); } catch { d = null; }
-        console.log(JSON.stringify({ httpStatus: r.status, ok: r.ok, data: d }));
+        const data = await r.json().catch(() => ({}));
+        const proof = {
+          http: r.status, sha: data.commitSha, database: data.database,
+          worker: data.worker?.status, heartbeat: data.worker?.lastHeartbeatAt
+        };
+        console.log(JSON.stringify(proof));
+        if (proof.http !== 200 || proof.sha !== expectedSha || proof.database !== "CONNECTED" ||
+            proof.worker !== "ONLINE" || !(Date.parse(proof.heartbeat) >= Date.parse(startedAt))) {
+          process.exitCode = 1;
+        }
       })
       .catch((err) => {
-        console.log(JSON.stringify({ httpStatus: 0, ok: false, error: String(err) }));
+        console.error("Sonde de déploiement :", err.name);
+        process.exitCode = 1;
       });
-    ' 2>/dev/null || echo '{"httpStatus":0,"ok":false}')
-
-    http_status=$(echo "$health_json" | grep -o '"httpStatus":[0-9]*' | head -n 1 | cut -d: -f2 || echo 0)
-    served_sha=$(echo "$health_json" | grep -o '"commitSha":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
-    db_status=$(echo "$health_json" | grep -o '"database":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
-    worker_status=$(echo "$health_json" | grep -o '"worker":{[^}]*}' | grep -o '"status":"[^"]*"' | head -n 1 | cut -d'"' -f4 || echo '')
-
-    if [ "$http_status" = "200" ] && [ -n "$served_sha" ] && [ -n "$GIT_COMMIT_SHA" ] && [ "$served_sha" = "$GIT_COMMIT_SHA" ]; then
-      if [ "$db_status" = "CONNECTED" ] && [ "$worker_status" = "ONLINE" ]; then
-        echo "   ✓ Preuve complète de déploiement validée :"
-        echo "     • Version : commit $served_sha attesté sur /api/health"
-        echo "     • Base de données : $db_status"
-        echo "     • Worker d'arrière-plan : $worker_status"
-        VERIFIED=1
-        exit 0
-      else
-        echo "   ... SHA validé ($served_sha), en attente des services opérationnels (base: ${db_status:-inconnue}, worker: ${worker_status:-inconnu}, essai $i/45)..."
-      fi
-    elif [ "$http_status" = "401" ] || [ "$http_status" = "403" ]; then
-      echo "   ⚠ Échec d'authentification sur /api/health (HTTP $http_status)" >&2
-    elif [ -n "$served_sha" ] && [ "$served_sha" != "$GIT_COMMIT_SHA" ]; then
-      echo "   ⚠ Version non concordante sur /api/health : servi $served_sha != attendu $GIT_COMMIT_SHA" >&2
+    ' "$health_url" "$GIT_COMMIT_SHA" "$started_at"; then
+      echo "   ✓ Déploiement vérifié sur $health_url"
+      exit 0
     fi
   fi
-  sleep 3
+  sleep 5
 done
 
-if [ "$VERIFIED" -ne 1 ]; then
-  echo "   ✗ Échec de preuve de version déployée : santé non confirmée après délai de démarrage (SHA attendu: $GIT_COMMIT_SHA, base: ${db_status:-inconnue}, worker: ${worker_status:-inconnu})" >&2
-  docker logs --tail 40 mission-control >&2 || true
-  exit 1
-fi
+echo "   ✗ Santé non confirmée après le démarrage (commit attendu : $GIT_COMMIT_SHA)." >&2
+docker logs --tail 40 mission-control >&2 || true
+exit 1
 REMOTE
 } | "${SSH[@]}" "DIR='$DIR' bash -s"
 

@@ -114,6 +114,7 @@ describe("collecteIdees", () => {
     const autre = await mkSite("autre.com");
     await mkIdea(site.id, { status: "TASKED" });
     await mkIdea(site.id, { status: "DISMISSED" });
+    await mkIdea(site.id, { dedupKey: `news:${site.id}:actu-1`, title: "Actu blog" });
     await mkIdea(autre.id);
     const gardee = await mkIdea(site.id);
     const r = await mod.collecteIdees(ctxOf(site.id));

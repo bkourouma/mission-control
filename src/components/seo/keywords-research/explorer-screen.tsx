@@ -1,6 +1,6 @@
 "use client";
 
-import { Lightbulb, LineChart, PenLine, RefreshCw } from "lucide-react";
+import { Lightbulb, LineChart, PenLine, RefreshCw, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Panel } from "@/components/seo/rank/panel";
@@ -34,6 +34,7 @@ type HandoffState =
 const HANDOFF_LABELS: Record<HandoffTarget, { label: string; busy: string }> = {
   writing: { label: "Rédiger un contenu", busy: "Envoi vers la rédaction…" },
   tracking: { label: "Suivre les positions", busy: "Envoi vers le suivi…" },
+  supervisor_blog: { label: "Ajouter au blog (Superviseur)", busy: "Envoi vers le superviseur…" },
 };
 
 const recentListeners = new Set<() => void>();
@@ -278,7 +279,7 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
                   <Lightbulb aria-hidden />
                   Voir les idées
                 </Link>
-                {(["writing", "tracking"] as const).map((target) => (
+                {(["writing", "tracking", "supervisor_blog"] as const).map((target) => (
                   <Button
                     key={target}
                     type="button"
@@ -286,7 +287,7 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
                     disabled={handoff.phase === "sending"}
                     onClick={() => void sendHandoff(target, card)}
                   >
-                    {target === "writing" ? <PenLine aria-hidden /> : <LineChart aria-hidden />}
+                    {target === "writing" ? <PenLine aria-hidden /> : target === "supervisor_blog" ? <Sparkles aria-hidden /> : <LineChart aria-hidden />}
                     {handoff.phase === "sending" && handoff.target === target ? HANDOFF_LABELS[target].busy : HANDOFF_LABELS[target].label}
                   </Button>
                 ))}
@@ -297,7 +298,11 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
                   {handoff.result.message}{" "}
                   {handoff.result.href && (
                     <Link href={handoff.result.href} className="font-medium underline underline-offset-2">
-                      {handoff.target === "writing" ? "Ouvrir la rédaction" : "Ouvrir le suivi des positions"}
+                      {handoff.target === "writing"
+                        ? "Ouvrir la rédaction"
+                        : handoff.target === "supervisor_blog"
+                          ? "Ouvrir le superviseur SEO"
+                          : "Ouvrir le suivi des positions"}
                     </Link>
                   )}
                 </p>

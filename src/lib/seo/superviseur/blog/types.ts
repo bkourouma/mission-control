@@ -37,3 +37,6 @@ export interface PreparedBlogTopic {
   targetFilePath: string;
   codeInstruction: string;
 }
+
+export type SiteBlogProfile = BlogSiteProfile;
+export type PlannedBlogTopic = PreparedBlogTopic;

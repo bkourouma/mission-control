@@ -25,6 +25,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     id: "cliniquepro",
     name: "CliniquePro",
     version: "2026.11",
+    isGeneric: false,
     isConfigured: true,
     exactDomains: ["cliniquepro-web.allianceconsultants.net", "cliniquepro.ci", "cliniquepro.net"],
     siteMatcher: (domain) => {
@@ -56,6 +57,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     id: "ecoledigitale",
     name: "EcoleDigitale",
     version: "2026.11",
+    isGeneric: false,
     isConfigured: true,
     exactDomains: ["ecoledigitale.allianceconsultants.net", "ecoledigitale.ci", "ecoledigitale.net"],
     siteMatcher: (domain) => {
@@ -87,6 +89,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     id: "immotopia",
     name: "ImmoTopia",
     version: "2026.11",
+    isGeneric: false,
     isConfigured: true,
     exactDomains: ["immotopia.cloud", "immotopia.ci", "immotopia.net"],
     siteMatcher: (domain) => {
@@ -118,6 +121,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     id: "alliance-consultants",
     name: "Alliance Consultants",
     version: "2026.11",
+    isGeneric: false,
     isConfigured: true,
     exactDomains: ["allianceconsultants.net", "allianceconsultants.ci"],
     siteMatcher: (domain) => {
@@ -164,14 +168,15 @@ export function findBlogProfile(domain: string, name?: string): ExtendedBlogSite
  * retourne un profil générique « profil à configurer » avec repoFullName: ""
  * pour interdire toute publication automatique non contrôlée.
  */
-export function resolveBlogProfile(domain: string, name: string): ExtendedBlogSiteProfile {
-  const found = findBlogProfile(domain, name);
-  if (found) return found;
+export function resolveBlogProfile(domain: string, name?: string): ExtendedBlogSiteProfile {
+  const fallbackName = name ?? normalizeDomain(domain);
+  const found = findBlogProfile(domain, fallbackName);
+  if (found) return { ...found, isGeneric: false };
 
   const cleanDomain = normalizeDomain(domain);
   return {
     id: `unconfigured-${cleanDomain}`,
-    name,
+    name: fallbackName,
     isGeneric: true,
     isConfigured: false,
     version: "2026.11-unconfigured",

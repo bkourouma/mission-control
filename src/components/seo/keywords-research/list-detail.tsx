@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Pencil, PenLine, Search, Trash2, TrendingUp, X } from "lucide-react";
+import { Download, Pencil, PenLine, Search, Sparkles, Trash2, TrendingUp, X } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useId, useState } from "react";
 import { isAbortError } from "@/components/seo/writing/service-error";
@@ -418,6 +418,17 @@ export function ListDetail({
                           onClick={() => void sendItem(item, "writing")}
                         >
                           <PenLine aria-hidden />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Ajouter ${item.keyword} au blog du superviseur`}
+                          title="Ajouter au blog (Superviseur)"
+                          disabled={busy}
+                          onClick={() => void sendItem(item, "supervisor_blog")}
+                        >
+                          <Sparkles aria-hidden />
                         </Button>
                         <Button
                           type="button"

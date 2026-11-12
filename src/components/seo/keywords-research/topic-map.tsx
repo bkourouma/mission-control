@@ -1,4 +1,4 @@
-import { ChevronRight, ExternalLink, PenLine, TrendingUp } from "lucide-react";
+import { ChevronRight, ExternalLink, PenLine, Sparkles, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { HANDOFF_TARGET_LABELS, type ContentStrategyResult, type HandoffTarget } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
@@ -97,6 +97,11 @@ function TopicCard({ card, onHandoff, busy }: { card: TopicCardData; onHandoff?:
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onHandoff("tracking", pillar.keyword)}>
             <TrendingUp aria-hidden />
             {HANDOFF_TARGET_LABELS.tracking}
+            <span className="sr-only"> pour « {pillar.keyword} »</span>
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onHandoff("supervisor_blog", pillar.keyword)}>
+            <Sparkles aria-hidden />
+            {HANDOFF_TARGET_LABELS.supervisor_blog}
             <span className="sr-only"> pour « {pillar.keyword} »</span>
           </Button>
         </div>

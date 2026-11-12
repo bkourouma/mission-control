@@ -1,8 +1,144 @@
-import { planNextBlogTopic, type BlogPlannerDeps } from "../blog/planner";
-import type { RecommendationCandidate } from "../types";
+import { prisma } from "@/lib/db";
+import { buildKeywordBlogTopic, planNextBlogTopic, type BlogPlannerDeps, type PlannedBlogTopic } from "../blog/planner";
+import { resolveBlogProfile } from "../blog/site-profiles";
+import { applyRecommendation } from "../executeurs/appliquer";
+import type { ApplyResult } from "../executeurs/types";
+import { upsertRecommendation } from "../store";
+import type { Recommendation, RecommendationCandidate } from "../types";
 import type { CollectContext, CollectResult, Collector } from "./types";
 
 export type CollecteBlogDeps = BlogPlannerDeps;
+
+/**
+ * Formate le détail complet d'une recommandation de blog (structure, FAQ, consignes techniques).
+ */
+export function formatBlogDetail(topic: PlannedBlogTopic, siteName?: string): string {
+  const header = siteName
+    ? `Rédiger et intégrer un nouvel article de blog pour ${siteName} :`
+    : `Rédiger et intégrer un nouvel article de blog :`;
+  const detailParts: string[] = [
+    header,
+    `- Titre de l'article : ${topic.title}`,
+    `- Slug : ${topic.slug}`,
+    `- Mot-clé cible : ${topic.targetKeyword}`,
+    `- Méta-description : ${topic.metaDescription}`,
+    `- Fichier cible : ${topic.targetFilePath}`,
+    ``,
+    `### Structure et plan du contenu :`,
+    topic.bodyOutline,
+    ``,
+    `### FAQ suggérée (Rich Snippets SEO) :`,
+    ...topic.suggestedFaq.map((f, i) => `${i + 1}. **${f.question}**\n   ${f.answer}`),
+    ``,
+    `### Consignes d'intégration technique :`,
+    topic.codeInstruction,
+  ];
+  return detailParts.join("\n");
+}
+
+export interface CreateKeywordBlogRecommendationParams {
+  siteId: string;
+  keyword: string;
+  autoApply?: boolean;
+}
+
+export interface CreateKeywordBlogRecommendationResult {
+  recommendation: Recommendation;
+  topic: PlannedBlogTopic;
+  created: boolean;
+  reopened: boolean;
+  appliedResult: ApplyResult | null;
+}
+
+/**
+ * Crée à la demande une recommandation Superviseur de blog à partir d'un mot-clé pour un site donné,
+ * s'assure que le mot-clé est suivi dans `SeoKeyword`, et lance optionnellement l'exécution immédiate (`autoApply`).
+ */
+export async function createKeywordBlogRecommendation(
+  params: CreateKeywordBlogRecommendationParams
+): Promise<CreateKeywordBlogRecommendationResult> {
+  const cleanKeyword = params.keyword.trim();
+  if (!cleanKeyword) {
+    throw new Error("Le mot-clé est obligatoire.");
+  }
+
+  const site = await prisma.site.findUnique({
+    where: { id: params.siteId },
+    select: { id: true, name: true, domain: true, umamiWebsiteId: true, archivedAt: true },
+  });
+  if (!site) {
+    throw new Error(`Site introuvable (${params.siteId}).`);
+  }
+  if (site.archivedAt) {
+    throw new Error(`Le site « ${site.name} » est archivé.`);
+  }
+
+  const profile = resolveBlogProfile(site.domain, site.name);
+  if (!profile || profile.isGeneric || !profile.repoFullName) {
+    throw new Error(`Aucun profil de blog valide configuré pour le site « ${site.name} » (${site.domain}).`);
+  }
+
+  const normalizedQuery = cleanKeyword.toLowerCase().replace(/\s+/g, " ").trim();
+  const existingKeyword = await prisma.seoKeyword?.findFirst?.({
+    where: {
+      OR: [
+        { siteId: site.id },
+        { seoSiteId: site.id },
+        ...(site.umamiWebsiteId ? [{ siteId: site.umamiWebsiteId }] : []),
+      ],
+      query: normalizedQuery,
+    },
+  });
+  if (!existingKeyword && prisma.seoKeyword?.create) {
+    await prisma.seoKeyword
+      .create({
+        data: {
+          siteId: site.umamiWebsiteId ?? site.id,
+          seoSiteId: site.id,
+          siteDomain: site.domain,
+          query: normalizedQuery,
+          status: "TRACKED",
+          source: "manual",
+        },
+      })
+      .catch(() => {});
+  }
+
+  const topic = buildKeywordBlogTopic(profile, cleanKeyword);
+  const detail = formatBlogDetail(topic, site.name);
+  const now = new Date();
+  const dateStr = now.toISOString().slice(0, 10);
+  const candidate: RecommendationCandidate = {
+    siteId: site.id,
+    source: "SUPERVISOR",
+    key: `blog:keyword:${topic.slug}`,
+    sourceRef: `blog-keyword-${dateStr}-${topic.slug.slice(0, 40)}`,
+    title: `Blog : ${topic.title}`,
+    detail,
+    rationale: topic.rationale,
+    pageUrl: `/blog/${topic.slug}`,
+    priority: "MEDIUM",
+    effort: "MEDIUM",
+    kind: "CODE",
+  };
+
+  const upserted = await upsertRecommendation(candidate, now);
+  let recommendation = upserted.recommendation;
+  let appliedResult: ApplyResult | null = null;
+
+  if (params.autoApply === true) {
+    appliedResult = await applyRecommendation(recommendation.id);
+    recommendation = appliedResult.recommendation;
+  }
+
+  return {
+    recommendation,
+    topic,
+    created: upserted.created,
+    reopened: upserted.reopened,
+    appliedResult,
+  };
+}
 
 /**
  * Collecteur « Blog Automatique » :
@@ -26,31 +162,13 @@ export function createCollecteBlog(deps: CollecteBlogDeps = {}): Collector {
 
       const candidateKey = `blog:${topic.type.toLowerCase()}:${topic.slug}`;
 
-      const detailParts: string[] = [
-        `Rédiger et intégrer un nouvel article de blog pour ${ctx.site.name} :`,
-        `- Titre de l'article : ${topic.title}`,
-        `- Slug : ${topic.slug}`,
-        `- Mot-clé cible : ${topic.targetKeyword}`,
-        `- Méta-description : ${topic.metaDescription}`,
-        `- Fichier cible : ${topic.targetFilePath}`,
-        ``,
-        `### Structure et plan du contenu :`,
-        topic.bodyOutline,
-        ``,
-        `### FAQ suggérée (Rich Snippets SEO) :`,
-        ...topic.suggestedFaq.map((f, i) => `${i + 1}. **${f.question}**\n   ${f.answer}`),
-        ``,
-        `### Consignes d'intégration technique :`,
-        topic.codeInstruction,
-      ];
-
       const candidate: RecommendationCandidate = {
         siteId: ctx.site.id,
         source: "SUPERVISOR",
         key: candidateKey,
         sourceRef: `blog-${topic.type.toLowerCase()}-${ctx.now.toISOString().slice(0, 10)}`,
         title: `Blog : ${topic.title}`,
-        detail: detailParts.join("\n"),
+        detail: formatBlogDetail(topic, ctx.site.name),
         rationale: topic.rationale,
         pageUrl: `/blog/${topic.slug}`,
         priority: "MEDIUM",
@@ -65,7 +183,7 @@ export function createCollecteBlog(deps: CollecteBlogDeps = {}): Collector {
       };
     } catch {
       // En cas d'erreur de lecture, ne pas bloquer les autres collecteurs du superviseur
-      return { source: "SUPERVISOR", unchanged: false, candidates: [] };
+      return { source: "SUPERVISOR", unchanged: true, candidates: [] };
     }
   };
 }

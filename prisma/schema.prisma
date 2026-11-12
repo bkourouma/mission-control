@@ -1790,7 +1790,7 @@ model AutopilotPolicy {
   enabled                      Boolean  @default(true) // interrupteur général (coupe-circuit) : faux = plus rien d'automatique, nulle part
   mergeEnabled                 Boolean  @default(true) // faux = plus aucune fusion automatique (le reste continue : propositions, PR, vérification)
   autoApproveKinds             String   @default("[\"CODE\",\"WORDPRESS_DRAFT\",\"EXTERNAL_AUTO\"]") // types approuvés seuls ; EXTERNAL_MANUAL n'est jamais approuvé
-  autoApproveSources           String   @default("[\"AUDIT\",\"ALERT\",\"IDEA\",\"AGENT\",\"SEARCH_CONSOLE\",\"POSITIONS\"]")
+  autoApproveSources           String   @default("[\"AUDIT\",\"ALERT\",\"IDEA\",\"AGENT\",\"SEARCH_CONSOLE\",\"POSITIONS\",\"SUPERVISOR\"]")
   autoApprovePriorities        String   @default("[\"HIGH\",\"MEDIUM\"]")
   autoApproveEfforts           String   @default("[\"SMALL\",\"MEDIUM\"]")
   maxApprovalsPerDay           Int      @default(5) // recommandations approuvées et appliquées par jour et par site

@@ -20,7 +20,7 @@
         "/",
         "/services"
       ],
-      "autopilotEnabledObserved": false,
+      "autopilotEnabledObserved": true,
       "validationRef": "6b73485ce84c9ca49c2388d4915db9fce942c66e"
     },
     {
@@ -39,7 +39,7 @@
         "/fonctionnalites",
         "/tarifs"
       ],
-      "autopilotEnabledObserved": false,
+      "autopilotEnabledObserved": true,
       "validationRef": "a49a9efd8a0449c4682553c23285800ae42af737"
     },
     {
@@ -60,7 +60,7 @@
         "/modules",
         "/demander-demo"
       ],
-      "autopilotEnabledObserved": false,
+      "autopilotEnabledObserved": true,
       "validationRef": "12e21846700126112af8bf7110a0428482e492e2"
     },
     {

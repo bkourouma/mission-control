@@ -37,7 +37,7 @@
       "gscProperty": "https://allianceconsultants.net/",
       "ga4PropertyId": "560453123",
       "umamiWebsiteId": "6e76e848-4cfc-4317-abea-cb43be066bfd",
-      "autopilotEnabled": false,
+      "autopilotEnabled": true,
       "validationRef": "6b73485ce84c9ca49c2388d4915db9fce942c66e"
     },
     {
@@ -73,7 +73,7 @@
       "gscProperty": "https://cliniquepro-web.allianceconsultants.net/",
       "ga4PropertyId": "560476065",
       "umamiWebsiteId": "a6623f9b-ed4b-4dc8-816e-32c25460f57d",
-      "autopilotEnabled": false,
+      "autopilotEnabled": true,
       "validationRef": "a49a9efd8a0449c4682553c23285800ae42af737"
     },
     {
@@ -112,7 +112,7 @@
       "gscProperty": "https://ecoledigitale.allianceconsultants.net/",
       "ga4PropertyId": "560525149",
       "umamiWebsiteId": "6b9335ed-d095-41ae-8b8f-ad1fc8deb8f3",
-      "autopilotEnabled": false,
+      "autopilotEnabled": true,
       "validationRef": "12e21846700126112af8bf7110a0428482e492e2"
     },
     {

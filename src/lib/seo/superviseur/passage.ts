@@ -142,6 +142,7 @@ async function existingFingerprints(siteId: string, fingerprints: string[]): Pro
 
 /** Recommandations PROPOSED de la source qui ne figurent plus parmi les situations observées. */
 async function findVanished(siteId: string, source: RecommendationSource, current: ReadonlySet<string>): Promise<VanishedRecommendation[]> {
+  if (source === "SUPERVISOR" || source === "AGENT") return [];
   const rows = await prisma.seoRecommendation.findMany({
     where: { siteId, source, status: "PROPOSED" },
     select: { id: true, siteId: true, fingerprint: true, title: true },

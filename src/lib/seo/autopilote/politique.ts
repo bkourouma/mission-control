@@ -131,13 +131,18 @@ function readStringList(raw: string | null | undefined): string[] | null {
 }
 
 const D = AUTOPILOT_POLICY_DEFAULTS;
+const LEGACY_AUTO_APPROVE_SOURCES_DEFAULT = '["AUDIT","ALERT","IDEA","AGENT","SEARCH_CONSOLE","POSITIONS"]';
 
 function toGlobal(row: PolicyRow): AutopilotGlobalPolicy {
+  const rawSources =
+    row.updatedBy === null && row.autoApproveSources === LEGACY_AUTO_APPROVE_SOURCES_DEFAULT
+      ? null
+      : row.autoApproveSources;
   return {
     enabled: row.enabled,
     mergeEnabled: row.mergeEnabled,
     autoApproveKinds: readEnumList(row.autoApproveKinds, RECOMMENDATION_KINDS) ?? [...D.autoApproveKinds],
-    autoApproveSources: readEnumList(row.autoApproveSources, RECOMMENDATION_SOURCES) ?? [...D.autoApproveSources],
+    autoApproveSources: readEnumList(rawSources, RECOMMENDATION_SOURCES) ?? [...D.autoApproveSources],
     autoApprovePriorities: readEnumList(row.autoApprovePriorities, RECOMMENDATION_PRIORITIES) ?? [...D.autoApprovePriorities],
     autoApproveEfforts: readEnumList(row.autoApproveEfforts, RECOMMENDATION_EFFORTS) ?? [...D.autoApproveEfforts],
     maxApprovalsPerDay: row.maxApprovalsPerDay,
@@ -223,7 +228,11 @@ export async function saveGlobalPolicy(patch: GlobalPolicyPatch, by: Actor): Pro
     ...(protectedPaths !== undefined ? { protectedPaths: JSON.stringify(protectedPaths) } : {}),
     updatedBy: by,
   };
-  const row = await prisma.autopilotPolicy.upsert({ where: { id: GLOBAL_ID }, create: { id: GLOBAL_ID, ...data }, update: data });
+  const row = await prisma.autopilotPolicy.upsert({
+    where: { id: GLOBAL_ID },
+    create: { id: GLOBAL_ID, autoApproveSources: JSON.stringify(D.autoApproveSources), ...data },
+    update: data,
+  });
   return toGlobal(row);
 }
 

@@ -236,7 +236,7 @@ export const AUTOPILOT_POLICY_DEFAULTS: Readonly<AutopilotPolicyValues> = {
   enabled: true,
   mergeEnabled: true,
   autoApproveKinds: ["CODE", "WORDPRESS_DRAFT", "EXTERNAL_AUTO"],
-  autoApproveSources: ["AUDIT", "ALERT", "IDEA", "AGENT", "SEARCH_CONSOLE", "POSITIONS"],
+  autoApproveSources: ["AUDIT", "ALERT", "IDEA", "AGENT", "SEARCH_CONSOLE", "POSITIONS", "SUPERVISOR"],
   autoApprovePriorities: ["HIGH", "MEDIUM"],
   autoApproveEfforts: ["SMALL", "MEDIUM"],
   maxApprovalsPerDay: 5,

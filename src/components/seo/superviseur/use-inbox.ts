@@ -11,7 +11,15 @@ import {
 } from "./api";
 import { runApply, runMarkDone } from "./inbox-actions";
 import { DEFAULT_FILTERS, PAGE_SIZE, apiErrorText, conflictPassId, filtersToSearch, isActionRefusal, isConflict, isNotFound } from "./logic";
-import type { InboxFilters, PassStatusDto, RecommendationDetailDto, RecommendationDto, RecommendationListDto, SiteRefDto } from "./types";
+import type {
+  CreateBlogTasksResponseDto,
+  InboxFilters,
+  PassStatusDto,
+  RecommendationDetailDto,
+  RecommendationDto,
+  RecommendationListDto,
+  SiteRefDto,
+} from "./types";
 import type { RecommendationStatus } from "@/lib/seo/superviseur/types";
 
 /** Sondage léger de la liste et du dernier passage. */
@@ -63,12 +71,40 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DetailState>({ data: null, loading: false, error: null });
   const [mutating, setMutating] = useState(false);
+  const [blogDialogOpen, setBlogDialogOpen] = useState(false);
 
   const [listFocusNonce, setListFocusNonce] = useState(0);
   const pendingFocusRef = useRef<{ id: string; at: number } | null>(null);
   const relaunchRef = useRef<{ passId: string | null; since: number } | null>(null);
   const wasRunningRef = useRef(false);
   const reload = useCallback(() => setTick((t) => t + 1), []);
+
+  const openBlogDialog = useCallback(() => setBlogDialogOpen(true), []);
+  const closeBlogDialog = useCallback(() => setBlogDialogOpen(false), []);
+  const onBlogTasksCreated = useCallback(
+    (result: CreateBlogTasksResponseDto) => {
+      setBlogDialogOpen(false);
+      const count = result.count;
+      const appliedCount = result.created.filter((c) => Boolean(c.appliedResult)).length;
+      if (count === 1 && result.created[0]) {
+        const first = result.created[0];
+        const siteName = first.recommendation.site?.name ?? first.siteId;
+        const text =
+          appliedCount > 0
+            ? `Tâche de blog créée et lancée pour « ${first.keyword} » (${siteName}).`
+            : `Tâche de blog ajoutée à examiner pour « ${first.keyword} » (${siteName}).`;
+        setNotice({ tone: "ok", text });
+      } else {
+        const text =
+          appliedCount > 0
+            ? `${count} tâches de blog créées et lancées dans le superviseur.`
+            : `${count} tâches de blog ajoutées à examiner dans le superviseur.`;
+        setNotice({ tone: "ok", text });
+      }
+      reload();
+    },
+    [reload]
+  );
 
   // ── Liste ──────────────────────────────────────────────────
   useEffect(() => {
@@ -353,5 +389,10 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
     detail,
     openDetail,
     closeDetail,
+    blogDialogOpen,
+    openBlogDialog,
+    closeBlogDialog,
+    onBlogTasksCreated,
+    reload,
   };
 }

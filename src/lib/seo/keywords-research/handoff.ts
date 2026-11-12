@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { CodedHttpError } from "./route-helpers";
 import { HttpError, notFound } from "@/lib/http";
 import { createDocument } from "@/lib/seo/writing/documents";
+import { createKeywordBlogRecommendation } from "@/lib/seo/superviseur/collecteurs/blog";
 import { MAX_SITE_KEYWORDS, addSiteKeywords, type AddReport } from "@/lib/seo/site-keywords";
 import { MAX_ITEMS_PER_REQUEST, normalizeKeyword, type HandoffTarget, type KeywordHandoff } from "./types";
 
@@ -27,6 +28,14 @@ export interface WritingHandoffResult {
   message: string;
 }
 
+export interface SupervisorBlogHandoffResult {
+  to: "supervisor_blog";
+  recommendationId: string;
+  created: boolean;
+  path: string;
+  message: string;
+}
+
 export interface SendKeywordsResult {
   to: HandoffTarget;
   message: string;
@@ -34,6 +43,8 @@ export interface SendKeywordsResult {
   report?: AddReport;
   /** Documents (envoi vers la rédaction), un par mot-clé. */
   documents?: WritingHandoffResult[];
+  /** Recommandations de blog (envoi vers le superviseur), une par mot-clé. */
+  recommendations?: SupervisorBlogHandoffResult[];
 }
 
 const plural = (n: number, one: string, many: string) => (n > 1 ? many : one);
@@ -103,6 +114,38 @@ export async function sendToWriting(siteId: string, handoff: KeywordHandoff): Pr
   };
 }
 
+/**
+ * Crée une recommandation de blog dans le Superviseur SEO à partir du mot-clé.
+ */
+export async function sendToSupervisorBlog(siteId: string, handoff: KeywordHandoff): Promise<SupervisorBlogHandoffResult> {
+  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, name: true, domain: true, archivedAt: true } });
+  if (!site) throw notFound("Site");
+  if (site.archivedAt) {
+    throw new CodedHttpError(409, "Ce site est archivé : désarchivez-le pour ajouter une tâche de blog.", "site_archived");
+  }
+  const keyword = normalizeKeyword(handoff.keyword);
+  if (!keyword) throw new HttpError(400, "Le mot-clé est vide.");
+
+  let res: Awaited<ReturnType<typeof createKeywordBlogRecommendation>>;
+  try {
+    res = await createKeywordBlogRecommendation({ siteId: site.id, keyword });
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(422, err instanceof Error ? err.message : "Impossible de créer la tâche de blog pour ce site.");
+  }
+
+  const created = res.created || res.reopened;
+  return {
+    to: "supervisor_blog",
+    recommendationId: res.recommendation.id,
+    created,
+    path: `/seo/superviseur?site=${encodeURIComponent(site.id)}&etape=tout`,
+    message: created
+      ? `Tâche de blog créée dans le superviseur pour « ${keyword} ».`
+      : `Une tâche de blog existe déjà dans le superviseur pour « ${keyword} ».`,
+  };
+}
+
 export async function sendKeywords(siteId: string, to: HandoffTarget, items: KeywordHandoff[]): Promise<SendKeywordsResult> {
   if (items.length === 0) throw new HttpError(400, "Indiquez au moins un mot-clé à envoyer.");
   if (items.length > MAX_ITEMS_PER_REQUEST) throw new HttpError(400, `Au plus ${MAX_ITEMS_PER_REQUEST} mots-clés peuvent être envoyés à la fois.`);
@@ -110,6 +153,19 @@ export async function sendKeywords(siteId: string, to: HandoffTarget, items: Key
   if (to === "tracking") {
     const report = await addSiteKeywords(siteId, items.map(toTrackingItem), { source: "manual" });
     return { to, report, message: trackingMessage(report) };
+  }
+
+  if (to === "supervisor_blog") {
+    if (items.length > MAX_WRITING_PER_SEND) {
+      throw new HttpError(400, `Vous pouvez envoyer au plus ${MAX_WRITING_PER_SEND} mots-clés à la fois vers le blog du superviseur.`);
+    }
+    const recommendations: SupervisorBlogHandoffResult[] = [];
+    for (const item of items) recommendations.push(await sendToSupervisorBlog(siteId, item));
+    const created = recommendations.filter((r) => r.created).length;
+    const reused = recommendations.length - created;
+    const parts = [`${created} ${plural(created, "tâche de blog créée", "tâches de blog créées")}`];
+    if (reused) parts.push(`${reused} ${plural(reused, "tâche déjà existante", "tâches déjà existantes")}`);
+    return { to, recommendations, message: `${parts.join(", ")}.` };
   }
 
   if (items.length > MAX_WRITING_PER_SEND) {

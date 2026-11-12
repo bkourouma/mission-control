@@ -318,6 +318,26 @@ describe("runSupervisorPass : résolution automatique", () => {
     expect(rows.map((r) => `${r.source}:${r.status}`)).toEqual(["AGENT:PROPOSED", "AUDIT:RESOLVED"]);
   });
 
+  it("ne résout pas automatiquement les recommandations PROPOSED de source SUPERVISOR (ex: sujets de blog)", async () => {
+    const a = await mkSite("a.test");
+    const blog1: Collector = async (ctx) => ({
+      source: "SUPERVISOR",
+      unchanged: false,
+      candidates: [{ ...cand(ctx.site.id, "blog:keyword:sujet-1", { title: "Blog : Sujet 1" }), source: "SUPERVISOR" }],
+    });
+    const blog2: Collector = async (ctx) => ({
+      source: "SUPERVISOR",
+      unchanged: false,
+      candidates: [{ ...cand(ctx.site.id, "blog:keyword:sujet-2", { title: "Blog : Sujet 2" }), source: "SUPERVISOR" }],
+    });
+    await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [blog1] } });
+    const second = await passage.runSupervisorPass({ trigger: "MANUAL", deps: { collectors: [blog2] } });
+    expect(second.resolved).toBe(0);
+    expect(second.vanished).toEqual([]);
+    const rows = await db.prisma.seoRecommendation.findMany({ orderBy: { title: "asc" } });
+    expect(rows.map((r) => `${r.title}:${r.status}`)).toEqual(["Blog : Sujet 1:PROPOSED", "Blog : Sujet 2:PROPOSED"]);
+  });
+
   it("ne signale pas une situation plafonnée mais toujours présente", async () => {
     const a = await mkSite("a.test");
     const total = SUPERVISOR_MAX_NEW_PER_SITE_PASS + 2;

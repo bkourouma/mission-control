@@ -4,7 +4,17 @@
  */
 import { api } from "@/lib/api-client";
 import type { InboxFilters } from "./types";
-import type { ApplyResultDto, MarkDoneResultDto, PassStatusDto, RecommendationChangeDto, RecommendationDetailDto, RecommendationListDto } from "./types";
+import type {
+  ApplyResultDto,
+  BlogSitesResponseDto,
+  CreateBlogTasksRequestDto,
+  CreateBlogTasksResponseDto,
+  MarkDoneResultDto,
+  PassStatusDto,
+  RecommendationChangeDto,
+  RecommendationDetailDto,
+  RecommendationListDto,
+} from "./types";
 import { listQuery } from "./logic";
 
 const BASE = "/api/seo/superviseur";
@@ -38,3 +48,10 @@ export const fetchPassStatus = () => api<PassStatusDto>(`${BASE}/passage`);
 /** Lot 1 : lance un passage (409 si un passage tourne déjà). */
 export const launchPass = (body: { relaunchAudits?: boolean; siteIds?: string[] }) =>
   api<{ passId: string }>(`${BASE}/passage`, { method: "POST", body });
+
+/** Sites disposant d'un profil de blog valide et leurs mots-clés suivis. */
+export const fetchBlogSites = () => api<BlogSitesResponseDto>(`${BASE}/blog`);
+
+/** Crée une ou plusieurs recommandations de blog dans le superviseur à partir de mots-clés. */
+export const createBlogTasks = (body: CreateBlogTasksRequestDto) =>
+  api<CreateBlogTasksResponseDto>(`${BASE}/blog`, { method: "POST", body });

@@ -13,7 +13,7 @@ CREATE TABLE "AutopilotPolicy" (
     "enabled" BOOLEAN NOT NULL DEFAULT true,
     "mergeEnabled" BOOLEAN NOT NULL DEFAULT true,
     "autoApproveKinds" TEXT NOT NULL DEFAULT '["CODE","WORDPRESS_DRAFT","EXTERNAL_AUTO"]',
-    "autoApproveSources" TEXT NOT NULL DEFAULT '["AUDIT","ALERT","IDEA","AGENT","SEARCH_CONSOLE","POSITIONS"]',
+    "autoApproveSources" TEXT NOT NULL DEFAULT '["AUDIT","ALERT","IDEA","AGENT","SEARCH_CONSOLE","POSITIONS","SUPERVISOR"]',
     "autoApprovePriorities" TEXT NOT NULL DEFAULT '["HIGH","MEDIUM"]',
     "autoApproveEfforts" TEXT NOT NULL DEFAULT '["SMALL","MEDIUM"]',
     "maxApprovalsPerDay" INTEGER NOT NULL DEFAULT 5,

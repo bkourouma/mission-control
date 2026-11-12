@@ -652,13 +652,14 @@ export const updateListItemSchema = z
 // Envois en un clic
 // ─────────────────────────────────────────────────────────────
 
-/** Destinations : suivi des positions ou assistant de rédaction. */
-export const HANDOFF_TARGETS = ["tracking", "writing"] as const;
+/** Destinations : suivi des positions, assistant de rédaction ou tâche de blog du superviseur. */
+export const HANDOFF_TARGETS = ["tracking", "writing", "supervisor_blog"] as const;
 export type HandoffTarget = (typeof HANDOFF_TARGETS)[number];
 
 export const HANDOFF_TARGET_LABELS: Record<HandoffTarget, string> = {
   tracking: "Suivre les positions",
   writing: "Rédiger un contenu",
+  supervisor_blog: "Ajouter au blog (Superviseur)",
 };
 
 export interface KeywordHandoff {

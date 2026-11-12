@@ -225,7 +225,7 @@ function strategyStateOf(body: unknown): StrategyState {
   };
 }
 
-/** Résultat d'un envoi vers le suivi ou la rédaction, à partir de la réponse de la route `envoi`. */
+/** Résultat d'un envoi vers le suivi, la rédaction ou le blog du superviseur, à partir de la réponse de la route `envoi`. */
 export function handoffResultFrom(body: unknown, siteId: string): KeywordHandoffResult {
   const raw = isObject(body) ? body : {};
   const message = typeof raw.message === "string" && raw.message ? raw.message : "Envoi effectué.";
@@ -238,6 +238,17 @@ export function handoffResultFrom(body: unknown, siteId: string): KeywordHandoff
       created,
       outcome: created ? "created" : "existing",
       documentId: typeof doc.documentId === "string" ? doc.documentId : null,
+    };
+  }
+  if (raw.to === "supervisor_blog") {
+    const rec = Array.isArray(raw.recommendations) && isObject(raw.recommendations[0]) ? raw.recommendations[0] : {};
+    const created = rec.created === true;
+    return {
+      message: typeof rec.message === "string" && rec.message ? rec.message : message,
+      href: typeof rec.path === "string" ? rec.path : `/seo/superviseur?site=${encodeURIComponent(siteId)}&etape=tout`,
+      created,
+      outcome: created ? "created" : "existing",
+      documentId: typeof rec.recommendationId === "string" ? rec.recommendationId : null,
     };
   }
   const report = isObject(raw.report) ? raw.report : {};

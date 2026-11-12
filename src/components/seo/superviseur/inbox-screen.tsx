@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { CheckCircle2, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ApplyDialog, DismissDialog } from "./apply-dialog";
+import { CreateBlogTaskDialog } from "./create-blog-task-dialog";
 import { DetailPanel } from "./detail-panel";
 import { FiltersBar } from "./filters-bar";
 import { hasActiveFilters } from "./logic";
@@ -33,6 +34,14 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
         relaunching={inbox.relaunching}
         relaunchError={inbox.relaunchError}
         onRelaunch={() => void inbox.relaunch()}
+        onAddBlog={inbox.openBlogDialog}
+      />
+
+      <CreateBlogTaskDialog
+        open={inbox.blogDialogOpen}
+        defaultSiteId={inbox.filters.site || undefined}
+        onClose={inbox.closeBlogDialog}
+        onCreated={inbox.onBlogTasksCreated}
       />
 
       {inbox.notice && (

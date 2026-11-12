@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, ListPlus, Loader2, PenLine, TrendingUp } from "lucide-react";
+import { Download, ListPlus, Loader2, PenLine, Sparkles, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -56,7 +56,9 @@ export function ActionFeedback({ feedback }: { feedback: Feedback | null }) {
             {summary.links.map((link) => (
               <li key={link.href} className="min-w-0">
                 <Link href={link.href} className="inline-flex min-h-6 items-center break-words underline underline-offset-2 hover:text-foreground pointer-coarse:min-h-10">
-                  {summary.links.length > 1 ? `Ouvrir « ${link.keyword} »` : `Ouvrir ${feedback.to === "tracking" ? "le suivi des positions" : "la rédaction"}`}
+                  {summary.links.length > 1
+                    ? `Ouvrir « ${link.keyword} »`
+                    : `Ouvrir ${feedback.to === "tracking" ? "le suivi des positions" : feedback.to === "supervisor_blog" ? "le superviseur SEO" : "la rédaction"}`}
                 </Link>
               </li>
             ))}
@@ -155,6 +157,10 @@ export function IdeasActionBar({
         <Button type="button" variant="outline" disabled={noSelection || tooMany || busy} aria-describedby={hint ? hintId : undefined} onClick={() => void handoff("writing")}>
           {sending === "writing" ? <Loader2 className="animate-spin" aria-hidden /> : <PenLine aria-hidden />}
           {sending === "writing" ? "Envoi en cours…" : HANDOFF_TARGET_LABELS.writing}
+        </Button>
+        <Button type="button" variant="outline" disabled={noSelection || tooMany || busy} aria-describedby={hint ? hintId : undefined} onClick={() => void handoff("supervisor_blog")}>
+          {sending === "supervisor_blog" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+          {sending === "supervisor_blog" ? "Envoi en cours…" : HANDOFF_TARGET_LABELS.supervisor_blog}
         </Button>
         <Button
           type="button"

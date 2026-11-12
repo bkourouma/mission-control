@@ -242,9 +242,18 @@ async function refreshIdeasOnce(siteId: string, now: Date, generators: readonly 
       }
 
       if (failed.length === 0) {
-        const obsolete = rows.filter((r) => r.status === "NEW" && !producedKeys.has(r.dedupKey)).map((r) => r.id);
+        const obsolete = rows
+          .filter((r) => r.status === "NEW" && !r.dedupKey.startsWith("news:") && !producedKeys.has(r.dedupKey))
+          .map((r) => r.id);
         for (let i = 0; i < obsolete.length; i += DELETE_CHUNK) {
-          const res = await tx.seoIdea.deleteMany({ where: { siteId, status: "NEW", id: { in: obsolete.slice(i, i + DELETE_CHUNK) } } });
+          const res = await tx.seoIdea.deleteMany({
+            where: {
+              siteId,
+              status: "NEW",
+              dedupKey: { not: { startsWith: "news:" } },
+              id: { in: obsolete.slice(i, i + DELETE_CHUNK) },
+            },
+          });
           removed += res.count;
         }
       }

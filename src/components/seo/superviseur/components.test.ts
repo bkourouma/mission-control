@@ -5,6 +5,7 @@ import { RECOMMENDATION_STATUSES, type RecommendationStatus } from "@/lib/seo/su
 import { FiltersBar } from "./filters-bar";
 import { DEFAULT_FILTERS } from "./logic";
 import { statusSelectPatch } from "./filters-bar-logic";
+import { formatBlogBadge, parseKeywordsInput, toggleKeywordInInput } from "./create-blog-task-dialog";
 import { PassHeader } from "./pass-header";
 import { ReadyToMergeSection } from "./ready-to-merge-section";
 import { StatusCounters } from "./status-counters";
@@ -157,5 +158,36 @@ describe("liste « Statut »", () => {
     const h = html(createElement(FiltersBar, { filters: DEFAULT_FILTERS, sites: [], onChange: noop, onReset: noop } as never));
     expect(h).toContain('value="RESOLVED"');
     expect(h).toContain("Résolue d'elle-même");
+  });
+});
+
+describe("Création manuelle de tâche de blog (mot-clé)", () => {
+  it("PassHeader affiche le bouton « + Ajouter un blog (mot-clé) »", () => {
+    const h = header({ onAddBlog: noop });
+    expect(h).toContain("+ Ajouter un blog (mot-clé)");
+  });
+
+  it("parseKeywordsInput découpe par virgule, point-virgule ou retour à la ligne et dédoublonne", () => {
+    expect(parseKeywordsInput("  isolation combles, Isolation Combles\nrénovation énergétique ; pompe à chaleur  ")).toEqual([
+      "isolation combles",
+      "rénovation énergétique",
+      "pompe à chaleur",
+    ]);
+  });
+
+  it("toggleKeywordInInput ajoute ou retire un mot-clé sans doublon", () => {
+    const step1 = toggleKeywordInInput("", "diagnostic immobilier");
+    expect(parseKeywordsInput(step1)).toEqual(["diagnostic immobilier"]);
+    const step2 = toggleKeywordInInput(step1, "audit énergétique");
+    expect(parseKeywordsInput(step2)).toEqual(["diagnostic immobilier", "audit énergétique"]);
+    const step3 = toggleKeywordInInput(step2, "Diagnostic Immobilier");
+    expect(parseKeywordsInput(step3)).toEqual(["audit énergétique"]);
+  });
+
+  it("formatBlogBadge affiche le format MDX ou TS du profil de site", () => {
+    expect(formatBlogBadge({ blogFormat: "MDX", blogFilePath: "content/ressources/blog/{slug}.mdx" })).toBe(
+      "MDX (content/ressources/blog/{slug}.mdx)"
+    );
+    expect(formatBlogBadge({ blogFormat: "CODE_LIB", blogFilePath: "src/lib/blog.ts" })).toBe("src/lib/blog.ts");
   });
 });

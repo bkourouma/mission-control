@@ -108,6 +108,47 @@ export interface MarkDoneResultDto {
 /** Codes d'erreur de `appliquer` et `fait` (corps `{ ok: false, error, code, actionRunId }`). */
 export type ApplyErrorCode = "INTROUVABLE" | "DEJA_EN_COURS" | "STATUT_REFUSE" | "PREREQUIS_MANQUANT" | "PLAFOND_ATTEINT" | "TYPE_REFUSE" | "INVALIDE";
 
+// ── Création manuelle de tâches de blog (mot-clé) ────────────
+
+export interface BlogSiteKeywordDto {
+  id: string;
+  query: string;
+  status: string;
+}
+
+export interface BlogSiteOptionDto {
+  id: string;
+  name: string;
+  domain: string;
+  blogFormat: "MDX" | "CODE_LIB" | "WORDPRESS_OR_CODE";
+  blogFilePath: string;
+  defaultKeywords: string[];
+  trackedKeywords: string[];
+  keywords: BlogSiteKeywordDto[];
+}
+
+export interface BlogSitesResponseDto {
+  sites: BlogSiteOptionDto[];
+}
+
+export interface CreateBlogTasksRequestDto {
+  siteIds: string[];
+  keywords: string[];
+  autoApply?: boolean;
+}
+
+export interface CreatedBlogTaskItemDto {
+  siteId: string;
+  keyword: string;
+  recommendation: RecommendationDto;
+  appliedResult?: ApplyResultDto | null;
+}
+
+export interface CreateBlogTasksResponseDto {
+  created: CreatedBlogTaskItemDto[];
+  count: number;
+}
+
 // ── Filtres de l'écran ───────────────────────────────────────
 
 export type StageId = "decide" | "running" | "ready" | "done" | "closed";

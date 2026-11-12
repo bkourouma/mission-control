@@ -40,12 +40,23 @@ export const collecteIdees: Collector = async (ctx) => {
     const since = ctx.since;
     // Toutes les idées du site (pas seulement NEW) : une idée passée en TASKED ou DISMISSED fait disparaître sa candidate.
     const modifiees = await prisma.seoIdea.count({
-      where: { siteId: ctx.site.id, OR: [{ updatedAt: { gt: since } }, { lastSeenAt: { gt: since } }] },
+      where: {
+        siteId: ctx.site.id,
+        dedupKey: { not: { startsWith: "news:" } },
+        OR: [{ updatedAt: { gt: since } }, { lastSeenAt: { gt: since } }],
+      },
     });
     if (modifiees === 0) return unchangedResult("IDEA");
   }
 
-  const rows = await prisma.seoIdea.findMany({ where: { siteId: ctx.site.id, status: "NEW" }, orderBy: [{ updatedAt: "desc" }, { id: "asc" }] });
+  const rows = await prisma.seoIdea.findMany({
+    where: {
+      siteId: ctx.site.id,
+      status: "NEW",
+      dedupKey: { not: { startsWith: "news:" } },
+    },
+    orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+  });
 
   const candidates: RecommendationCandidate[] = rows.map((i) => ({
     siteId: ctx.site.id,

@@ -137,15 +137,28 @@ describe("refreshIdeas", () => {
     expect(after.find((r) => r.dedupKey.endsWith(":d"))!.status).toBe("DISMISSED");
   });
 
-  it("supprime les NEW obsolètes quand tous les générateurs réussissent, jamais les TASKED ni DISMISSED", async () => {
+  it("supprime les NEW obsolètes quand tous les générateurs réussissent, jamais les TASKED, DISMISSED ni les idées d'actualités de blog (news:*)", async () => {
     const s = await mkSite("Alpha");
     await svc.refreshIdeas(s.id, T0, [fixed("audit", [cand("a"), cand("b"), cand("c"), cand("d")])]);
+    await db.prisma.seoIdea.create({
+      data: {
+        siteId: s.id,
+        dedupKey: `news:${s.id}:actu-test`,
+        type: "content",
+        source: "serp",
+        title: "Actu blog conservée",
+        status: "NEW",
+        createdAt: T0,
+        updatedAt: T0,
+        lastSeenAt: T0,
+      },
+    });
     await db.prisma.seoIdea.updateMany({ where: { siteId: s.id, dedupKey: { endsWith: ":b" } }, data: { status: "TASKED" } });
     await db.prisma.seoIdea.updateMany({ where: { siteId: s.id, dedupKey: { endsWith: ":c" } }, data: { status: "DISMISSED" } });
     const sum = await svc.refreshIdeas(s.id, T1, [fixed("audit", [cand("a")])]);
     expect(sum).toMatchObject({ created: 0, removed: 1, failedGenerators: [] });
     const left = (await rows(s.id)).map((r) => `${r.dedupKey.split(":").pop()}:${r.status}`).sort();
-    expect(left).toEqual(["a:NEW", "b:TASKED", "c:DISMISSED"]);
+    expect(left).toEqual(["a:NEW", "actu-test:NEW", "b:TASKED", "c:DISMISSED"]);
   });
 
   it("applique les autres générateurs et conserve les obsolètes quand l'un lève une exception", async () => {

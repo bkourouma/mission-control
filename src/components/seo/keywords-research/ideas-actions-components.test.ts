@@ -103,6 +103,15 @@ describe("ActionFeedback", () => {
     expect(h).toContain('role="alert"');
     expect(h).toContain("« b » : Refusé.");
   });
+  it("envoi vers supervisor_blog : lien vers le superviseur SEO", () => {
+    const summary = summarizeHandoffs("supervisor_blog", [
+      { keyword: "audit seo", result: { message: "ok", href: "/seo/superviseur?site=site-1&etape=tout", created: true } },
+    ]);
+    const h = html(createElement(ActionFeedback, { feedback: { kind: "handoff", to: "supervisor_blog", summary } }));
+    expect(h).toContain("Ajouter au blog (Superviseur) : 1 envoyé.");
+    expect(h).toContain('href="/seo/superviseur?site=site-1&amp;etape=tout"');
+    expect(h).toContain("Ouvrir le superviseur SEO");
+  });
 });
 
 const lists: KeywordListSummary[] = [

@@ -1,4 +1,4 @@
-import { Loader2, RefreshCw } from "lucide-react";
+import { Loader2, Plus, RefreshCw } from "lucide-react";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -7,7 +7,7 @@ import { ageLabel, dateTimeLabel, passErrorLines, passSummary } from "./logic";
 import type { PassStatusDto } from "./types";
 
 /**
- * En-tête de l'écran Superviseur : titre, bouton « Tout relancer » et état du dernier passage.
+ * En-tête de l'écran Superviseur : titre, bouton « + Ajouter un blog (mot-clé) », bouton « Tout relancer » et état du dernier passage.
  * Présentationnel : `status` null = chargement ; le sondage et l'appel de relance sont gérés par le parent.
  */
 export function PassHeader({
@@ -16,6 +16,7 @@ export function PassHeader({
   relaunching,
   relaunchError,
   onRelaunch,
+  onAddBlog,
   now,
 }: {
   status: PassStatusDto | null;
@@ -23,6 +24,7 @@ export function PassHeader({
   relaunching: boolean;
   relaunchError: string | null;
   onRelaunch: () => void;
+  onAddBlog?: () => void;
   now?: Date;
 }) {
   const running = Boolean(status?.running);
@@ -36,10 +38,16 @@ export function PassHeader({
         title="Superviseur SEO"
         description="Toutes les recommandations de tous vos sites au même endroit."
         actions={
-          <Button type="button" onClick={onRelaunch} disabled={busy} aria-busy={busy}>
-            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
-            {busy ? "Passage en cours…" : "Tout relancer"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" onClick={onAddBlog}>
+              <Plus aria-hidden />
+              + Ajouter un blog (mot-clé)
+            </Button>
+            <Button type="button" onClick={onRelaunch} disabled={busy} aria-busy={busy}>
+              {busy ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+              {busy ? "Passage en cours…" : "Tout relancer"}
+            </Button>
+          </div>
         }
       />
 

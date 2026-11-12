@@ -44,6 +44,13 @@ describe("evaluateAutoApproval : approbation", () => {
     expect(evaluateAutoApproval(input({}, { kind }))).toEqual({ approve: true, rule: "POLICY_MATCH" });
   });
 
+  it("approuve la source SUPERVISOR par défaut (articles de blog planifiés)", () => {
+    expect(evaluateAutoApproval(input({}, { source: "SUPERVISOR", priority: "MEDIUM", effort: "MEDIUM" }))).toEqual({
+      approve: true,
+      rule: "POLICY_MATCH",
+    });
+  });
+
   it("approuve avec un verdict de budget favorable", () => {
     expect(evaluateAutoApproval(input(), { ok: true, rule: null, message: "" })).toEqual({ approve: true, rule: "POLICY_MATCH" });
   });
@@ -70,7 +77,7 @@ describe("evaluateAutoApproval : une règle à la fois", () => {
   });
 
   it("source, priorité et effort non autorisés", () => {
-    expect(refused(evaluateAutoApproval(input({}, { source: "SUPERVISOR" })))).toBe("SOURCE_NOT_ALLOWED");
+    expect(refused(evaluateAutoApproval(input({ policy: policy({ autoApproveSources: ["AUDIT"] }) }, { source: "SUPERVISOR" })))).toBe("SOURCE_NOT_ALLOWED");
     expect(refused(evaluateAutoApproval(input({}, { priority: "LOW" })))).toBe("PRIORITY_NOT_ALLOWED");
     expect(refused(evaluateAutoApproval(input({}, { effort: "LARGE" })))).toBe("EFFORT_NOT_ALLOWED");
   });
@@ -143,11 +150,21 @@ describe("evaluateAutoApproval : ordre des règles", () => {
   });
 
   it("type avant source, priorité, effort", () => {
-    expect(refused(evaluateAutoApproval(input({}, { kind: "EXTERNAL_MANUAL", source: "SUPERVISOR", priority: "LOW", effort: "LARGE" })))).toBe("KIND_NOT_ALLOWED");
+    expect(
+      refused(
+        evaluateAutoApproval(
+          input({ policy: policy({ autoApproveSources: ["AUDIT"] }) }, { kind: "EXTERNAL_MANUAL", source: "SUPERVISOR", priority: "LOW", effort: "LARGE" }),
+        ),
+      ),
+    ).toBe("KIND_NOT_ALLOWED");
   });
 
   it("source avant priorité, priorité avant effort", () => {
-    expect(refused(evaluateAutoApproval(input({}, { source: "SUPERVISOR", priority: "LOW", effort: "LARGE" })))).toBe("SOURCE_NOT_ALLOWED");
+    expect(
+      refused(
+        evaluateAutoApproval(input({ policy: policy({ autoApproveSources: ["AUDIT"] }) }, { source: "SUPERVISOR", priority: "LOW", effort: "LARGE" })),
+      ),
+    ).toBe("SOURCE_NOT_ALLOWED");
     expect(refused(evaluateAutoApproval(input({}, { priority: "LOW", effort: "LARGE" })))).toBe("PRIORITY_NOT_ALLOWED");
   });
 

@@ -467,6 +467,32 @@ describe("envoi", () => {
     expect(existing).toMatchObject({ created: false, outcome: "existing", href: "/seo/s1/redaction/d1" });
   });
 
+  it("superviseur blog : recommandation créée avec lien vers le superviseur", () => {
+    const created = handoffResultFrom(
+      {
+        to: "supervisor_blog",
+        message: "1 tâche de blog créée.",
+        recommendations: [
+          {
+            to: "supervisor_blog",
+            recommendationId: "rec-1",
+            created: true,
+            path: "/seo/superviseur?site=s1&etape=tout",
+            message: "Tâche de blog créée dans le superviseur pour « audit seo ».",
+          },
+        ],
+      },
+      "s1"
+    );
+    expect(created).toEqual({
+      message: "Tâche de blog créée dans le superviseur pour « audit seo ».",
+      href: "/seo/superviseur?site=s1&etape=tout",
+      created: true,
+      outcome: "created",
+      documentId: "rec-1",
+    });
+  });
+
   it("réponse vide : message de repli", () => {
     expect(handoffResultFrom({}, "s1")).toMatchObject({ message: "Envoi effectué.", outcome: "refused" });
   });

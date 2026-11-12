@@ -1,13 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
-import { createCollecteBlog } from "./blog";
+import { createCollecteBlog, createKeywordBlogRecommendation } from "./blog";
 import type { CollectContext } from "./types";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    site: {
+      findUnique: vi.fn(),
+    },
     seoRecommendation: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
     },
     seoIdea: {
       findFirst: vi.fn(),
@@ -15,7 +22,9 @@ vi.mock("@/lib/db", () => ({
       upsert: vi.fn(),
     },
     seoKeyword: {
+      findFirst: vi.fn(),
       findMany: vi.fn(),
+      create: vi.fn(),
     },
   },
 }));
@@ -75,5 +84,80 @@ describe("collecteBlog", () => {
 
     expect(res.unchanged).toBe(true);
     expect(res.candidates).toHaveLength(0);
+  });
+
+  it("createKeywordBlogRecommendation crée le mot-clé s'il est absent et dépose la recommandation de blog", async () => {
+    vi.mocked(prisma.site.findUnique).mockResolvedValueOnce({
+      id: "site-clinique",
+      name: "CliniquePro",
+      domain: "cliniquepro-web.allianceconsultants.net",
+      umamiWebsiteId: "umami-clinique",
+      archivedAt: null,
+    } as unknown as never);
+    vi.mocked(prisma.seoKeyword.findFirst).mockResolvedValueOnce(null);
+    vi.mocked(prisma.seoKeyword.create).mockResolvedValueOnce({ id: "kw-1" } as unknown as never);
+    vi.mocked(prisma.seoRecommendation.findUnique).mockResolvedValueOnce(null);
+    const now = new Date("2026-11-12T10:00:00Z");
+    vi.mocked(prisma.seoRecommendation.create).mockImplementationOnce((async ({ data }: { data: Record<string, unknown> }) => ({
+      id: "rec-blog-1",
+      ...data,
+      claudeRunId: null,
+      prUrl: null,
+      prNumber: null,
+      prState: null,
+      ciState: null,
+      reviewState: null,
+      hasConflicts: null,
+      fixState: null,
+      integrationState: null,
+      previewUrl: null,
+      integrationBranch: null,
+      lastError: null,
+      dismissReason: null,
+      seenCount: 1,
+      firstSeenAt: now,
+      lastSeenAt: now,
+      decidedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    })) as unknown as never);
+
+    const res = await createKeywordBlogRecommendation({
+      siteId: "site-clinique",
+      keyword: "dossier patient informatisé Abidjan",
+    });
+
+    expect(prisma.seoKeyword.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          seoSiteId: "site-clinique",
+          query: "dossier patient informatisé abidjan",
+          status: "TRACKED",
+        }),
+      })
+    );
+    expect(res.created).toBe(true);
+    expect(res.topic.targetKeyword).toBe("dossier patient informatisé Abidjan");
+    expect(res.recommendation.source).toBe("SUPERVISOR");
+    expect(res.recommendation.kind).toBe("CODE");
+    expect(res.recommendation.pageUrl).toBe(`/blog/${res.topic.slug}`);
+    expect(res.appliedResult).toBeNull();
+  });
+
+  it("createKeywordBlogRecommendation lève une erreur explicite si le site n'a pas de profil de blog configuré", async () => {
+    vi.mocked(prisma.site.findUnique).mockResolvedValueOnce({
+      id: "site-inconnu",
+      name: "Site Inconnu",
+      domain: "inconnu.example.com",
+      umamiWebsiteId: null,
+      archivedAt: null,
+    } as unknown as never);
+
+    await expect(
+      createKeywordBlogRecommendation({
+        siteId: "site-inconnu",
+        keyword: "test mot clé",
+      })
+    ).rejects.toThrow(/profil de blog/i);
   });
 });

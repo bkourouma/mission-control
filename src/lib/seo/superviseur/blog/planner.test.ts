@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
-import { isBlogDueForSite, planNextBlogTopic, slugify } from "./planner";
+import {
+  blogRecommendationWhere,
+  buildKeywordBlogTopic,
+  getNextTopicType,
+  isBlogDueForSite,
+  planNextBlogTopic,
+  selectTargetKeyword,
+  slugify,
+} from "./planner";
+import { resolveBlogProfile } from "./site-profiles";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -55,6 +64,71 @@ describe("planner", () => {
 
     const due = await isBlogDueForSite("site-1", now);
     expect(due).toBe(true);
+  });
+
+  it("isBlogDueForSite renvoie false si un blog est déjà en statut PROPOSED, APPROVED ou IN_PROGRESS", async () => {
+    const now = new Date("2026-11-05T12:00:00Z");
+    const old = new Date("2026-11-01T12:00:00Z"); // plus de 48h mais toujours PROPOSED
+    vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValueOnce({
+      createdAt: old,
+      status: "PROPOSED",
+    } as unknown as never);
+
+    const due = await isBlogDueForSite("site-1", now);
+    expect(due).toBe(false);
+    expect(prisma.seoRecommendation.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          ...blogRecommendationWhere("site-1"),
+          status: { notIn: ["DISMISSED", "FAILED", "ROLLED_BACK"] },
+        }),
+      })
+    );
+  });
+
+  it("getNextTopicType alterne entre NEWS et KEYWORD grâce à sourceRef ou title même si fingerprint est un hash SHA-256", async () => {
+    vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValueOnce({
+      sourceRef: "blog-news-2026-11-05",
+      fingerprint: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+      title: "Blog : Actualité : Réforme digitale",
+      rationale: "",
+    } as unknown as never);
+    expect(await getNextTopicType("site-1")).toBe("KEYWORD");
+
+    vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValueOnce({
+      sourceRef: "blog-keyword-2026-11-05",
+      fingerprint: "f6e5d4c3b2a1f6e5d4c3b2a1f6e5d4c3",
+      title: "Blog : Guide pratique : Comment optimiser votre GED",
+      rationale: "",
+    } as unknown as never);
+    expect(await getNextTopicType("site-1")).toBe("NEWS");
+  });
+
+  it("selectTargetKeyword assure la rotation des mots-clés en vérifiant title et detail des blogs précédents", async () => {
+    const profile = resolveBlogProfile("allianceconsultants.net", "Alliance Consultants");
+    vi.mocked(prisma.seoKeyword.findMany).mockResolvedValueOnce([
+      { query: "logiciel GED archivage électronique" },
+      { query: "transformation digitale entreprise Abidjan" },
+    ] as unknown as never);
+    vi.mocked(prisma.seoRecommendation.findMany).mockResolvedValueOnce([
+      {
+        title: "Blog : Guide pratique : Comment optimiser votre Logiciel GED Archivage Électronique",
+        detail: "Mot-clé cible : logiciel GED archivage électronique",
+      },
+    ] as unknown as never);
+
+    const kw = await selectTargetKeyword("site-alliance", profile);
+    expect(kw).toBe("transformation digitale entreprise Abidjan");
+  });
+
+  it("buildKeywordBlogTopic construit un PlannedBlogTopic complet pour un mot-clé donné", () => {
+    const profile = resolveBlogProfile("immotopia.cloud", "ImmoTopia");
+    const topic = buildKeywordBlogTopic(profile, "  quittance de loyer numérique  ");
+    expect(topic.type).toBe("KEYWORD");
+    expect(topic.targetKeyword).toBe("quittance de loyer numérique");
+    expect(topic.slug).toBe("guide-quittance-de-loyer-numerique");
+    expect(topic.targetFilePath).toBe("src/lib/blog.ts");
+    expect(topic.suggestedFaq.length).toBeGreaterThan(0);
   });
 
   it("planNextBlogTopic génère un sujet de type NEWS si une actualité est disponible", async () => {

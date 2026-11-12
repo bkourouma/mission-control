@@ -1,8 +1,26 @@
 import { prisma } from "@/lib/db";
 import { findBlogProfile } from "./site-profiles";
-import type { BlogSiteProfile, NewsItem, PreparedBlogTopic } from "./types";
+import type { BlogSiteProfile, NewsItem, PlannedBlogTopic, PreparedBlogTopic, SiteBlogProfile } from "./types";
+
+export type { PlannedBlogTopic, SiteBlogProfile };
 
 export const DEFAULT_BLOG_CADENCE_MS = 48 * 60 * 60 * 1000; // 48 heures (2 jours)
+
+/**
+ * Filtre Prisma réutilisable pour identifier les recommandations de blog d'un site.
+ * En base, `fingerprint` est un hash SHA-256 hex de 32 caractères (`fingerprintOf`),
+ * on filtre donc aussi sur `sourceRef` ("blog-*") et `pageUrl` ("/blog/*").
+ */
+export function blogRecommendationWhere(siteId: string) {
+  return {
+    siteId,
+    OR: [
+      { source: "SUPERVISOR", sourceRef: { startsWith: "blog-" } },
+      { source: "SUPERVISOR", pageUrl: { startsWith: "/blog/" } },
+      { fingerprint: { contains: "blog:" } },
+    ],
+  };
+}
 
 export function slugify(text: string): string {
   return text
@@ -21,7 +39,8 @@ export interface BlogPlannerDeps {
 }
 
 /**
- * Vérifie si le site a besoin d'un nouvel article de blog (cadence 48h respectée).
+ * Vérifie si le site a besoin d'un nouvel article de blog (cadence 48h respectée
+ * et aucun blog déjà en attente ou en cours).
  */
 export async function isBlogDueForSite(
   siteId: string,
@@ -30,14 +49,21 @@ export async function isBlogDueForSite(
 ): Promise<boolean> {
   const latestBlogRec = await prisma.seoRecommendation.findFirst({
     where: {
-      siteId,
-      fingerprint: { contains: "blog:" },
+      ...blogRecommendationWhere(siteId),
+      status: { notIn: ["DISMISSED", "FAILED", "ROLLED_BACK"] },
     },
     orderBy: { createdAt: "desc" },
-    select: { createdAt: true },
+    select: { createdAt: true, status: true },
   });
 
   if (!latestBlogRec) return true;
+
+  if (
+    latestBlogRec.status &&
+    ["PROPOSED", "APPROVED", "IN_PROGRESS"].includes(latestBlogRec.status)
+  ) {
+    return false;
+  }
 
   const elapsed = now.getTime() - latestBlogRec.createdAt.getTime();
   return elapsed >= cadenceMs;
@@ -47,22 +73,22 @@ export async function isBlogDueForSite(
  * Détermine le type de sujet suivant (alternance Mots-clés / Actualités).
  */
 export async function getNextTopicType(siteId: string): Promise<"NEWS" | "KEYWORD"> {
-  const latestBlogRec = await prisma.seoRecommendation.findFirst({
-    where: {
-      siteId,
-      fingerprint: { contains: "blog:" },
-    },
+  const lastBlog = await prisma.seoRecommendation.findFirst({
+    where: blogRecommendationWhere(siteId),
     orderBy: { createdAt: "desc" },
-    select: { fingerprint: true, rationale: true },
+    select: { sourceRef: true, fingerprint: true, title: true, rationale: true },
   });
 
-  if (!latestBlogRec) {
+  if (!lastBlog) {
     return "NEWS";
   }
 
   const wasNews =
-    latestBlogRec.fingerprint.includes(":news:") ||
-    latestBlogRec.rationale.toLowerCase().includes("actualité");
+    Boolean(lastBlog.sourceRef?.startsWith("blog-news")) ||
+    Boolean(lastBlog.fingerprint?.includes("blog:news:")) ||
+    Boolean(lastBlog.fingerprint?.includes(":news:")) ||
+    Boolean(lastBlog.title?.includes("Actualité")) ||
+    Boolean(lastBlog.rationale?.toLowerCase().includes("actualité"));
 
   return wasNews ? "KEYWORD" : "NEWS";
 }
@@ -106,41 +132,122 @@ async function getStoredNewsIdea(siteId: string): Promise<{ item: NewsItem; idea
 }
 
 /**
- * Sélectionne le meilleur mot-clé cible pour le site.
+ * Sélectionne le meilleur mot-clé cible pour le site en assurant la rotation
+ * par rapport aux articles précédents (title et detail insensibles à la casse).
  */
 export async function selectTargetKeyword(
   siteId: string,
   profile: BlogSiteProfile
 ): Promise<string> {
   try {
-    const existingKeywords = await prisma.seoKeyword.findMany({
-      where: {
-        OR: [{ siteId }, { seoSiteId: siteId }],
-      },
-      orderBy: [{ updatedAt: "desc" }, { createdAt: "asc" }],
-      take: 20,
-      select: { query: true },
-    });
+    const existingKeywords =
+      (await prisma.seoKeyword.findMany({
+        where: {
+          OR: [{ siteId }, { seoSiteId: siteId }],
+        },
+        orderBy: [{ updatedAt: "desc" }, { createdAt: "asc" }],
+        take: 20,
+        select: { query: true },
+      })) ?? [];
+
+    const previousBlogs =
+      (await prisma.seoRecommendation.findMany({
+        where: blogRecommendationWhere(siteId),
+        select: { title: true, detail: true },
+      })) ?? [];
+
+    const isKeywordUsed = (kw: string): boolean => {
+      const needle = kw.trim().toLowerCase();
+      if (!needle) return false;
+      return previousBlogs.some(
+        (b) =>
+          (b.title ?? "").toLowerCase().includes(needle) ||
+          (b.detail ?? "").toLowerCase().includes(needle)
+      );
+    };
 
     if (existingKeywords.length > 0) {
-      const previousBlogs = await prisma.seoRecommendation.findMany({
-        where: { siteId, fingerprint: { contains: "blog:" } },
-        select: { title: true, detail: true },
-      });
-      const previousText = previousBlogs.map((b) => `${b.title} ${b.detail}`).join(" ").toLowerCase();
-
       for (const kw of existingKeywords) {
-        if (!previousText.includes(kw.query.toLowerCase())) {
+        if (!isKeywordUsed(kw.query)) {
           return kw.query;
         }
       }
+      for (const kw of profile.defaultKeywords) {
+        if (!isKeywordUsed(kw)) {
+          return kw;
+        }
+      }
       return existingKeywords[0].query;
+    }
+
+    for (const kw of profile.defaultKeywords) {
+      if (!isKeywordUsed(kw)) {
+        return kw;
+      }
     }
   } catch {
     // Table non encore peuplée
   }
 
   return profile.defaultKeywords[0] ?? `solutions ${profile.name}`;
+}
+
+/**
+ * Construit directement un sujet complet d'article de blog à partir d'un profil de site et d'un mot-clé.
+ */
+export function buildKeywordBlogTopic(
+  profile: SiteBlogProfile,
+  keyword: string
+): PlannedBlogTopic {
+  const cleanKeyword = keyword.trim();
+  const title = `Guide pratique : Comment optimiser votre ${cleanKeyword}`;
+  const slug = slugify(`guide-${cleanKeyword}`);
+  const metaDescription = `Conseils d'experts et méthodes éprouvées sur : ${cleanKeyword}. Solutions concrètes et accompagnement par ${profile.name}.`;
+  const targetPath = profile.targetFilePath.replace("{slug}", slug);
+
+  const bodyOutline = [
+    `## Introduction`,
+    `Présentez pourquoi la thématique « ${cleanKeyword} » est un levier déterminant aujourd'hui pour les ${profile.targetAudience}.`,
+    ``,
+    `## 1. Les défis majeurs rencontrés sur le terrain`,
+    `Détaillez les problématiques courantes, les erreurs fréquentes à éviter et les freins à la performance.`,
+    ``,
+    `## 2. La méthode en 4 étapes clés`,
+    `1. Audit et état des lieux des besoins.`,
+    `2. Choix de la solution ou des outils adaptés.`,
+    `3. Mise en place pratique et formation des équipes.`,
+    `4. Mesure du retour sur investissement et optimisation continue.`,
+    ``,
+    `## 3. Les avantages compétitifs à long terme`,
+    `Expliquez comment une bonne maîtrise de « ${cleanKeyword} » transforme l'efficacité de l'organisation.`,
+    ``,
+    `## Conclusion`,
+    `Synthèse pratique et appel à l'action invitant à contacter ${profile.name} ou à demander une démonstration.`,
+  ].join("\n");
+
+  const suggestedFaq = [
+    {
+      question: `Combien de temps faut-il pour optimiser sa démarche ?`,
+      answer: `Avec une approche structurée et les outils de ${profile.name}, les premiers résultats concrets sont généralement visibles dès les premières semaines.`,
+    },
+    {
+      question: `Quelle est la première étape recommandée ?`,
+      answer: `Réaliser un diagnostic initial de vos processus actuels afin d'identifier les priorités à fort impact.`,
+    },
+  ];
+
+  return {
+    type: "KEYWORD",
+    title,
+    slug,
+    metaDescription,
+    targetKeyword: cleanKeyword,
+    rationale: `Opportunité SEO ciblée sur la requête « ${cleanKeyword} ». Renforce l'autorité thématique du site sur son cœur de métier.`,
+    bodyOutline,
+    suggestedFaq,
+    targetFilePath: targetPath,
+    codeInstruction: profile.codeInstruction,
+  };
 }
 
 /**
@@ -245,52 +352,5 @@ export async function planNextBlogTopic(
 
   // Sujet de type KEYWORD
   const keyword = await selectTargetKeyword(site.id, profile);
-  const title = `Guide pratique : Comment optimiser votre ${keyword}`;
-  const slug = slugify(`guide-${keyword}`);
-  const metaDescription = `Conseils d'experts et méthodes éprouvées sur : ${keyword}. Solutions concrètes et accompagnement par ${profile.name}.`;
-  const targetPath = profile.targetFilePath.replace("{slug}", slug);
-
-  const bodyOutline = [
-    `## Introduction`,
-    `Présentez pourquoi la thématique « ${keyword} » est un levier déterminant aujourd'hui pour les ${profile.targetAudience}.`,
-    ``,
-    `## 1. Les défis majeurs rencontrés sur le terrain`,
-    `Détaillez les problématiques courantes, les erreurs fréquentes à éviter et les freins à la performance.`,
-    ``,
-    `## 2. La méthode en 4 étapes clés`,
-    `1. Audit et état des lieux des besoins.`,
-    `2. Choix de la solution ou des outils adaptés.`,
-    `3. Mise en place pratique et formation des équipes.`,
-    `4. Mesure du retour sur investissement et optimisation continue.`,
-    ``,
-    `## 3. Les avantages compétitifs à long terme`,
-    `Expliquez comment une bonne maîtrise de « ${keyword} » transforme l'efficacité de l'organisation.`,
-    ``,
-    `## Conclusion`,
-    `Synthèse pratique et appel à l'action invitant à contacter ${profile.name} ou à demander une démonstration.`,
-  ].join("\n");
-
-  const suggestedFaq = [
-    {
-      question: `Combien de temps faut-il pour optimiser sa démarche ?`,
-      answer: `Avec une approche structurée et les outils de ${profile.name}, les premiers résultats concrets sont généralement visibles dès les premières semaines.`,
-    },
-    {
-      question: `Quelle est la première étape recommandée ?`,
-      answer: `Réaliser un diagnostic initial de vos processus actuels afin d'identifier les priorités à fort impact.`,
-    },
-  ];
-
-  return {
-    type: "KEYWORD",
-    title,
-    slug,
-    metaDescription,
-    targetKeyword: keyword,
-    rationale: `Opportunité SEO ciblée sur la requête « ${keyword} ». Renforce l'autorité thématique du site sur son cœur de métier.`,
-    bodyOutline,
-    suggestedFaq,
-    targetFilePath: targetPath,
-    codeInstruction: profile.codeInstruction,
-  };
+  return buildKeywordBlogTopic(profile, keyword);
 }

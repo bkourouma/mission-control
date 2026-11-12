@@ -1193,6 +1193,13 @@ export function createDemoKeywordsApi(options: DemoKeywordsApiOptions = {}): Key
           created,
         };
       }
+      if (handoff.to === "supervisor_blog") {
+        return {
+          message: created ? "Tâche de blog ajoutée dans le Superviseur SEO" : "Une tâche de blog existe déjà dans le Superviseur pour ce mot-clé",
+          href: `/seo/superviseur?site=${site}&etape=tout`,
+          created,
+        };
+      }
       return {
         message: created ? "Document de rédaction créé pour ce mot-clé" : "Un document de rédaction existe déjà pour ce mot-clé",
         href: `/seo/${site}/redaction/${DEMO_DOCUMENT_ID}`,

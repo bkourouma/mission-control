@@ -255,7 +255,7 @@ describe("budget IA", () => {
   it("checkBudget n'est appelé qu'une fois par site et par cycle, et jamais si aucune recommandation n'atteint cette étape", async () => {
     const s = await mkSite();
     await mkReco(s.id, { priority: "LOW" });
-    await mkReco(s.id, { source: "SUPERVISOR" });
+    await mkReco(s.id, { effort: "LARGE" });
     const none = makeDeps();
     await a.runAutoApproval({ now: T0 }, none.deps);
     expect(none.checkBudget).not.toHaveBeenCalled();
@@ -285,6 +285,7 @@ describe("recommandations non éligibles", () => {
 
   it("source, priorité et effort non autorisés : rien d'approuvé, rien de journalisé, pas d'erreur", async () => {
     const s = await mkSite();
+    await db.prisma.autopilotSitePolicy.create({ data: { siteId: s.id, autoApproveSources: JSON.stringify(["AUDIT"]) } });
     const bySource = await mkReco(s.id, { source: "SUPERVISOR" });
     const byPriority = await mkReco(s.id, { priority: "LOW" });
     const byEffort = await mkReco(s.id, { effort: "LARGE" });

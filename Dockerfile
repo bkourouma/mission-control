@@ -7,7 +7,6 @@ FROM node:24-bookworm-slim
 # Image sans navigateur :  docker build --build-arg INSTALL_CHROMIUM=0 -t mission-control:sans-chromium .
 # Sans navigateur, l'audit fonctionne ; seul le rendu JavaScript est refusé, avec un message explicite.
 ARG INSTALL_CHROMIUM=1
-ARG GIT_COMMIT_SHA=unknown
 
 # AUDIT_CHROMIUM_PATH est défini même sans navigateur : le fichier est alors introuvable et le robot refuse le rendu proprement.
 # Chromium tourne sous l'utilisateur « node » (non-root, sans capacités) : le robot doit le lancer en headless avec
@@ -16,7 +15,6 @@ ARG GIT_COMMIT_SHA=unknown
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     TZ=Africa/Abidjan \
-    GIT_COMMIT_SHA=${GIT_COMMIT_SHA} \
     AUDIT_CHROMIUM_PATH=/usr/bin/chromium
 
 # tini : arrêt propre des 2 processus · sqlite3 : sauvegardes à chaud · outils de compilation : repli si le binaire précompilé de better-sqlite3 manque.
@@ -40,6 +38,11 @@ RUN npm ci --include=dev --no-audit --no-fund
 COPY --chown=node:node . .
 # La vérification des types de `next build` dépasse le tas par défaut de Node depuis que le dépôt a grossi (le build plantait "Failed to type check").
 RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build && mkdir -p data
+
+# Identité lue par la sonde à l'exécution. Placée après le build pour préserver le cache.
+ARG GIT_COMMIT_SHA=unknown
+ENV GIT_COMMIT_SHA=${GIT_COMMIT_SHA}
+LABEL org.opencontainers.image.revision=${GIT_COMMIT_SHA}
 
 EXPOSE 3000
 ENTRYPOINT ["tini", "--"]

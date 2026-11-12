@@ -1,5 +1,4 @@
-# CI/CD : à chaque push sur master → contrôles (lint, types, tests) → déploiement sur le VPS.
-# Le déploiement réutilise deploy/deploy.sh (idempotent : ne touche ni .env, ni données, ni autres conteneurs).
+# CI/CD : sur master, contrôler le code, publier l'image sur GHCR, puis déployer son digest sur le VPS.
 # Secrets du dépôt : VPS_SSH_KEY (clé dédiée au CI), VPS_KNOWN_HOSTS (empreinte du serveur), VPS_HOST, VPS_USER,
 # et (comptes Gmail) GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET.
 name: CI/CD
@@ -32,11 +31,44 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  deploy:
+  image:
     needs: checks
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Construire et publier l'image
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          build-args: GIT_COMMIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=mission-control
+          cache-to: type=gha,mode=max,scope=mission-control,ignore-error=true
+
+  deploy:
+    needs: image
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     # Un seul déploiement à la fois ; un nouveau push attend la fin du précédent (jamais d'interruption en plein déploiement).
     concurrency:
       group: deploy-vps
@@ -64,9 +96,15 @@ jobs:
       - name: Déployer
         env:
           MC_HOST: vps
+          MC_IMAGE_REF: ghcr.io/${{ github.repository }}@${{ needs.image.outputs.digest }}
+          MC_REGISTRY_USER: ${{ github.actor }}
+          MC_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Client OAuth Google (comptes Gmail), copié dans le .env du VPS ; vides = on garde ce qui y est déjà.
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-        run: bash deploy/deploy.sh
-      - name: Vérifier que le conteneur est sain
-        run: ssh -o BatchMode=yes vps "docker inspect --format '{{.State.Health.Status}}' mission-control | grep -qx healthy"
+        run: |
+          if [[ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::error::Ce commit n'est plus en tête de master. Déploiement annulé."
+            exit 1
+          fi
+          bash deploy/deploy.sh

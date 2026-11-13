@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Bell, Bot, FolderKanban, Inbox, LayoutDashboard, Radar, SearchCheck, Users, MonitorPlay } from "lucide-react";
+import { AlertTriangle, Bell, Bot, CalendarDays, FolderKanban, Inbox, LayoutDashboard, Radar, SearchCheck, Users, UsersRound, MonitorPlay } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -17,6 +17,8 @@ const NAV = [
   { href: "/sessions", label: "Sessions Claude", short: "Claude", icon: Bot },
   { href: "/seo", label: "SEO", short: "SEO", icon: SearchCheck },
   { href: "/youtube", label: "YouTube", short: "YouTube", icon: MonitorPlay },
+  { href: "/crm", label: "CRM", short: "CRM", icon: UsersRound },
+  { href: "/events", label: "Événements", short: "Events", icon: CalendarDays },
   { href: "/alerts", label: "Alertes", short: "Alertes", icon: Bell },
   { href: "/accounts", label: "Comptes", short: "Comptes", icon: Users },
 ] as const;
@@ -24,8 +26,8 @@ const NAV = [
 /** Une synchro plus vieille que ça (sur un compte actif) suggère que le worker est arrêté. */
 const STALE_MS = 5 * 60_000;
 
-/** Pages sans barre de navigation : l'utilisateur n'est pas (encore) connecté. */
-const BARE = ["/login", "/setup"];
+/** Pages sans barre de navigation : l'utilisateur n'est pas (encore) connecté, ou c'est un invité qui répond à une invitation (/rsvp, publique). */
+const BARE = ["/login", "/setup", "/rsvp"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -109,7 +111,7 @@ function ShellInner({ pathname, children }: { pathname: string; children: ReactN
 
       {/* ── Barre du bas (< md) ── */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-8 border-t border-sidebar-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-sidebar-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
         aria-label="Navigation principale"
       >
         {NAV.map(({ href, short, icon: Icon }) => (
@@ -118,7 +120,7 @@ function ShellInner({ pathname, children }: { pathname: string; children: ReactN
             href={href}
             aria-current={isActive(href) ? "page" : undefined}
             className={cn(
-              "relative flex flex-col items-center gap-0.5 py-2 text-[11px] text-muted-foreground",
+              "relative flex min-w-[4.25rem] flex-1 shrink-0 flex-col items-center gap-0.5 py-2 text-[11px] text-muted-foreground",
               isActive(href) && "font-medium text-primary",
             )}
           >

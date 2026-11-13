@@ -10,8 +10,8 @@ import { SESSION_COOKIE, sessionSecret, verifySession } from "@/lib/session";
  * Les webhooks /api/ingest/*, l'API agent /api/agent/* et /api/seo/superviseur/pr-status ont leur propre contrôle par jeton Bearer.
  */
 
-/** Accessibles sans session : la connexion elle-même et les fichiers d'installation de l'appli (manifeste, icônes, sans donnée sensible). */
-const PUBLIC_PREFIXES = ["/login", "/api/auth/", "/manifest.webmanifest", "/pwa-icon/"];
+/** Accessibles sans session : la connexion elle-même, les fichiers d'installation de l'appli (manifeste, icônes, sans donnée sensible) et la réponse aux invitations (/rsvp : le jeton aléatoire du lien fait office de clé, la page ne montre que l'invité et l'événement). */
+const PUBLIC_PREFIXES = ["/login", "/api/auth/", "/manifest.webmanifest", "/pwa-icon/", "/rsvp/", "/api/rsvp/"];
 /** `/api/seo/superviseur/pr-status` : instantané des PR poussé par le relais (jeton AGENT_TOKEN vérifié par la route). `/api/health` : sonde de santé vérifiée par jeton Bearer ou session. Les autres routes du superviseur restent derrière la session. */
 const BEARER_PREFIXES = ["/api/ingest/", "/api/agent/", "/api/seo/superviseur/pr-status", "/api/health"];
 /** Avec une session « mot de passe seul » (pas encore de code), seul l'enrôlement de la double authentification est permis. */

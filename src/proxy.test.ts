@@ -41,6 +41,11 @@ describe("proxy : garde d'entrée", () => {
     for (const p of ["/login", "/api/auth/login", "/api/auth/2fa/begin", "/manifest.webmanifest", "/pwa-icon/192"]) expect(passes(proxy(req(p)))).toBe(true);
   });
 
+  it("laisse un invité répondre à son invitation sans session, mais rien d'autre du CRM", () => {
+    for (const p of ["/rsvp/abcdefghijklmnop", "/api/rsvp/abcdefghijklmnop", "/api/rsvp/abcdefghijklmnop/optout", "/api/rsvp/abcdefghijklmnop/ics"]) expect(passes(proxy(req(p)))).toBe(true);
+    for (const p of ["/crm", "/events", "/api/crm/contacts", "/api/events/x/guests", "/api/products", "/rsvpx/abc", "/api/rsvpx/abc"]) expect(passes(proxy(req(p)))).toBe(false);
+  });
+
   it("ne laisse pas passer des chemins qui ressemblent seulement à une page publique", () => {
     for (const p of ["/loginx", "/api/authx/secret", "/pwa-iconx/1", "/api/stats?/login"]) expect(passes(proxy(req(p)))).toBe(false);
   });

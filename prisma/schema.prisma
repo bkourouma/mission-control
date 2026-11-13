@@ -885,6 +885,7 @@ model Site {
   autopilotState      AutopilotSiteState?
   autopilotEvents     AutopilotEvent[]
   autopilotReports    AutopilotStatusReport[]
+  products            Product[] // produits & services (CRM) rattachés à ce site
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
 
@@ -2115,4 +2116,258 @@ model SeoPageOriginality {
   readError   String?
 
   @@index([scanId, score])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CRM, produits & services, campagnes et événements
+//   Prospect (Contact) ──< Invité (EventGuest) >── Événement ── Produit ── Site (SEO)
+//   Campagne = série d'événements pour un même produit (ex. « Tournée de présentation Abidjan »).
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum ProductKind {
+  PRODUCT
+  SERVICE
+}
+
+model Product {
+  id          String      @id @default(cuid())
+  name        String
+  kind        ProductKind @default(SERVICE)
+  tagline     String? // accroche d'une ligne, reprise dans les invitations
+  description String?
+  url         String? // page de présentation (si différente du site)
+  priceNote   String? // « À partir de 49 000 F / mois » : texte libre
+  siteId      String? // site du module SEO qui porte ce produit
+  site        Site?       @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  archivedAt  DateTime?
+  interests   ContactProduct[]
+  events      Event[]
+  campaigns   Campaign[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([siteId])
+  @@index([archivedAt])
+}
+
+enum ContactStatus {
+  NEW // nouveau prospect, pas encore contacté
+  CONTACTED
+  QUALIFIED // besoin et budget confirmés
+  PROPOSAL // proposition / démo envoyée
+  NEGOTIATION
+  WON // client
+  LOST
+}
+
+enum ContactSource {
+  EVENT // rencontré lors d'un événement
+  WEBSITE
+  REFERRAL // recommandation
+  SOCIAL
+  PHONE
+  EMAIL
+  IMPORT
+  OTHER
+}
+
+model Contact {
+  id              String          @id @default(cuid())
+  firstName       String
+  lastName        String?
+  email           String?         @unique
+  phone           String?
+  company         String?
+  jobTitle        String?
+  city            String?
+  country         String?
+  status          ContactStatus   @default(NEW)
+  source          ContactSource   @default(OTHER)
+  sourceDetail    String? // « Salon de l'immobilier, hôtel Ivoire, 12/10 » : où on l'a vu
+  tags            String          @default("") // étiquettes en minuscules, séparées par des virgules (voir lib/crm/core.ts)
+  notes           String?
+  nextAction      String? // prochaine relance à faire
+  nextActionAt    DateTime?
+  lastContactedAt DateTime?
+  lostReason      String?
+  consentAt       DateTime? // consentement à recevoir des invitations (RGPD)
+  optOutAt        DateTime? // désinscrit : plus aucune invitation
+  archivedAt      DateTime?
+  interests       ContactProduct[]
+  activities      ContactActivity[]
+  guests          EventGuest[]
+  messages        OutreachMessage[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([status])
+  @@index([source])
+  @@index([nextActionAt])
+  @@index([archivedAt])
+}
+
+/// Produit ou service qui intéresse le prospect.
+model ContactProduct {
+  contactId String
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, productId])
+  @@index([productId])
+}
+
+enum ActivityKind {
+  NOTE
+  CALL
+  EMAIL
+  MEETING
+  STATUS_CHANGE
+  INVITATION
+  RSVP
+  ATTENDANCE
+}
+
+/// Historique d'un prospect : ce qu'on a fait, ce qu'il a répondu.
+model ContactActivity {
+  id        String       @id @default(cuid())
+  contactId String
+  contact   Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  kind      ActivityKind
+  summary   String
+  eventId   String?
+  event     Event?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  createdAt DateTime     @default(now())
+
+  @@index([contactId, createdAt])
+  @@index([eventId])
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  DONE
+  ARCHIVED
+}
+
+model Campaign {
+  id        String         @id @default(cuid())
+  name      String
+  objective String? // ce qu'on veut obtenir (ex. « 30 démos, 5 contrats »)
+  productId String?
+  product   Product?       @relation(fields: [productId], references: [id], onDelete: SetNull)
+  status    CampaignStatus @default(DRAFT)
+  startsAt  DateTime?
+  endsAt    DateTime?
+  events    Event[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([status])
+  @@index([productId])
+}
+
+enum EventStatus {
+  DRAFT
+  OPEN // invitations en cours
+  DONE
+  CANCELLED
+}
+
+model Event {
+  id           String            @id @default(cuid())
+  title        String
+  campaignId   String?
+  campaign     Campaign?         @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  productId    String
+  product      Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  status       EventStatus       @default(DRAFT)
+  venueName    String // « Hôtel Ivoire — salle Akwaba »
+  venueAddress String?
+  city         String?
+  startsAt     DateTime
+  endsAt       DateTime?
+  capacity     Int? // places disponibles (accompagnants compris)
+  description  String?
+  targetNote   String? // à qui s'adresse l'événement, en une phrase
+  target       String? // JSON : critères de ciblage mémorisés (voir lib/crm/core.ts, EventTarget)
+  guests       EventGuest[]
+  messages     OutreachMessage[]
+  activities   ContactActivity[]
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([startsAt])
+  @@index([status])
+  @@index([campaignId])
+  @@index([productId])
+}
+
+enum GuestStatus {
+  TARGETED // sur la liste, pas encore invité
+  INVITED // invitation envoyée
+  ACCEPTED
+  MAYBE
+  DECLINED
+  ATTENDED // présent le jour J
+  NO_SHOW // avait accepté, absent
+}
+
+model EventGuest {
+  id          String            @id @default(cuid())
+  eventId     String
+  event       Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  contactId   String
+  contact     Contact           @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  status      GuestStatus       @default(TARGETED)
+  token       String            @unique // lien de réponse public : /rsvp/<token> (jamais deviné : 144 bits)
+  companions  Int               @default(0) // personnes qui l'accompagnent
+  note        String?
+  invitedAt   DateTime?
+  respondedAt DateTime?
+  remindedAt  DateTime?
+  attendedAt  DateTime?
+  messages    OutreachMessage[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@unique([eventId, contactId])
+  @@index([eventId, status])
+  @@index([contactId])
+}
+
+enum MessageKind {
+  INVITATION
+  REMINDER
+  THANKS
+  FOLLOWUP
+}
+
+enum MessageStatus {
+  SENT
+  FAILED
+  SIMULATED // compte de démonstration : rien n'est parti
+}
+
+/// Journal des messages envoyés aux prospects (e-mail pour l'instant ; WhatsApp plus tard).
+model OutreachMessage {
+  id        String        @id @default(cuid())
+  contactId String
+  contact   Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  eventId   String?
+  event     Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  guestId   String?
+  guest     EventGuest?   @relation(fields: [guestId], references: [id], onDelete: SetNull)
+  kind      MessageKind
+  channel   String        @default("EMAIL")
+  toAddress String
+  subject   String
+  body      String
+  status    MessageStatus
+  error     String?
+  accountId String? // compte e-mail utilisé
+  sentAt    DateTime      @default(now())
+
+  @@index([eventId, kind])
+  @@index([contactId, sentAt])
 }

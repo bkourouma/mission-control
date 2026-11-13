@@ -35,6 +35,7 @@ import { followPullRequests } from "@/lib/seo/superviseur/suivi-pr";
 import { PR_FOLLOW_INTERVAL_MS, SUPERVISOR_PASS_INTERVAL_MS } from "@/lib/seo/superviseur/types";
 import { listSites, sharedClient } from "@/lib/umami";
 import { channelLabel, listDueChannels, pruneVideoSnapshots, syncChannel } from "@/lib/youtube/sync";
+import { runEventAutomationsTick } from "@/lib/crm/automations";
 
 /**
  * Worker de synchronisation — à lancer À CÔTÉ du site (`npm run dev:all` en dev, un 2ᵉ processus pm2 en prod).
@@ -59,6 +60,17 @@ async function runSync(account: Pick<Account, "id" | "label">) {
 }
 
 // ── 1. Sondage ───────────────────────────────────────────────
+
+async function crmAutomationsTick() {
+  try {
+    const res = await runEventAutomationsTick();
+    if (res.remindersSent > 0 || res.thanksSent > 0) {
+      log(`📅 Événements : ${res.remindersSent} rappel(s) J-1, ${res.thanksSent} remerciement(s) J+1 envoyés`);
+    }
+  } catch (err) {
+    log(`✗ automations événements : ${(err as Error).message}`);
+  }
+}
 
 let polling = false;
 async function poll() {
@@ -597,6 +609,7 @@ async function main() {
   void heartbeatTick();
 
   const timers = [
+    setInterval(() => void crmAutomationsTick(), 15 * 60_000), // relances événementielles automatiques (rappels J-1, remerciements J+1)
     setInterval(() => void poll(), 10_000), // toutes les 10 s on regarde quels comptes sont « dus »
     setInterval(() => void reconcileWatchers(), 60_000),
     setInterval(() => void alertsTick(), 30_000),

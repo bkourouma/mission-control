@@ -316,6 +316,10 @@ export interface BestKeyword {
   volume: number | null;
   estimatedTraffic: number | null;
   url: string | null;
+  /** Position moyenne réelle mesurée par Google Search Console (28 derniers jours), si disponible. */
+  gscPosition?: number | null;
+  /** Clics Google Search Console sur les 28 derniers jours, si disponible. */
+  gscClicks?: number | null;
 }
 
 /** Page d'arrivée : une URL du site qui se classe, d'après la dernière semaine. */

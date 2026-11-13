@@ -54,6 +54,23 @@ describe("parseSerpTop10", () => {
     expect(parseSerpTop10(null)).toEqual([]);
     expect(parseSerpTop10({ items: "x" })).toEqual([]);
   });
+  it("extrait le vrai domaine quand Google encapsule l'URL dans google.com/goto ou /url", () => {
+    const rows = parseSerpTop10({
+      items: [
+        organic(1, {
+          domain: "google.com",
+          url: "https://www.google.com/goto?url=CAES123",
+          breadcrumb: "https://immotopia.cloud › logiciel-syndic",
+        }),
+        organic(2, {
+          domain: "www.google.com",
+          url: "https://www.google.com/url?q=https://unitify.com/cote-divoire&sa=U",
+        }),
+      ],
+    });
+    expect(rows[0]!.domain).toBe("immotopia.cloud");
+    expect(rows[1]).toMatchObject({ domain: "unitify.com", url: "https://unitify.com/cote-divoire" });
+  });
 });
 
 function setup(handler?: () => ReturnType<typeof envelope>) {

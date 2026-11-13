@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Panel, PageUrl, ToneText } from "@/components/seo/rank/panel";
 import { PlacesChange, PositionValue } from "@/components/seo/rank/cells";
 import { weekLabel } from "@/components/seo/rank/logic";
@@ -280,6 +281,9 @@ function BestKeywords({ view }: { view: LandscapeView }) {
                 <th scope="col" className={cn(TH, "text-right")}>
                   Position
                 </th>
+                <th scope="col" className={cn(TH, "hidden text-right md:table-cell")} title="Position moyenne réelle mesurée par Google Search Console (28 derniers jours)">
+                  Pos. Google (GSC)
+                </th>
                 <th scope="col" className={TH}>
                   Variation
                 </th>
@@ -295,10 +299,19 @@ function BestKeywords({ view }: { view: LandscapeView }) {
               {view.bestKeywords.map((k) => (
                 <tr key={k.keywordId} className="border-t border-border">
                   <th scope="row" className={cn(TD, "text-left font-medium break-words")}>
-                    {k.query}
+                    <Link
+                      href={`/seo/${encodeURIComponent(view.siteId)}/mots-cles?mot=${encodeURIComponent(k.query)}`}
+                      className="hover:underline underline-offset-2"
+                      title={k.url ? `Explorer la SERP pour « ${k.query} » (${k.url})` : `Explorer la SERP pour « ${k.query} »`}
+                    >
+                      {k.query}
+                    </Link>
                   </th>
                   <td className={cn(TD, "text-right")}>
                     <PositionValue position={k.position} />
+                  </td>
+                  <td className={cn(TD, "hidden text-right tabular-nums text-muted-foreground md:table-cell")}>
+                    {k.gscPosition == null ? "—" : formatPosition(k.gscPosition)}
                   </td>
                   <td className={TD}>
                     <PlacesChange places={k.places} />

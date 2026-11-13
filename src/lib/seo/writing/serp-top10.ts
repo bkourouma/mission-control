@@ -12,6 +12,7 @@
  * Si la forme réelle diffère, on corrige `parseSerpTop10`, jamais ailleurs.
  */
 import { DEFAULT_MONTHLY_CAP_USD, loadCredentials, roundUsd, type EnvLike } from "@/lib/dataforseo/config";
+import { resolveOrganicLink } from "@/lib/dataforseo/domain";
 import {
   DataForSeoApiError,
   DataForSeoCapReachedError,
@@ -73,14 +74,6 @@ export interface SerpTop10Deps {
 /* Lecture de la réponse                                                       */
 /* -------------------------------------------------------------------------- */
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-}
-
 /**
  * Résultat d'une tâche (`result[0]`) → les résultats organiques, 10 au plus, par rang croissant.
  * Les éléments qui ne sont pas « organic » ou dont l'adresse n'est pas http(s) sont ignorés.
@@ -91,9 +84,15 @@ export function parseSerpTop10(result: unknown): SerpTopRow[] {
   items.forEach((raw, order) => {
     const item = asRecord(raw);
     if (!item || item.type !== "organic") return;
-    const url = str(item.url);
+    const rawUrl = str(item.url);
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
+    const { url, domain } = resolveOrganicLink({
+      url: rawUrl,
+      domain: str(item.domain),
+      breadcrumb: str(item.breadcrumb),
+      websiteName: str(item.website_name),
+    });
     if (!url || !/^https?:\/\//i.test(url)) return;
-    const domain = (str(item.domain) ?? "").toLowerCase().replace(/^www\./, "") || hostOf(url);
     const rank = num(item.rank_group) ?? num(item.rank_absolute) ?? Number.MAX_SAFE_INTEGER;
     found.push({ rank, order, row: { url, domain, title: str(item.title) ?? "", description: str(item.description) } });
   });

@@ -371,10 +371,47 @@ function positionsOfWeek(ranks: readonly CompetitorRanks[], week: IsoDay | null)
 // Vues
 // ─────────────────────────────────────────────────────────────
 
+/** Charge les positions moyennes Google Search Console (28 derniers jours) pour une liste de requêtes (en 1 seule requête groupée). */
+export async function loadGscPositionsForQueries(
+  siteId: string,
+  queries: readonly string[],
+  sinceDate: string = shiftDays(todayIso(new Date(), TIME_ZONE), -28),
+): Promise<Map<string, { position: number; clicks: number }>> {
+  const normalized = [...new Set(queries.map((q) => q.trim().toLowerCase()).filter(Boolean))];
+  const out = new Map<string, { position: number; clicks: number }>();
+  if (normalized.length === 0) return out;
+  const rows = await prisma.gscQueryDay.groupBy({
+    by: ["query"],
+    where: { siteId, date: { gte: sinceDate }, query: { in: normalized } },
+    _sum: { positionSum: true, impressions: true, clicks: true },
+  });
+  for (const r of rows) {
+    const impressions = r._sum.impressions ?? 0;
+    const positionSum = r._sum.positionSum ?? 0;
+    if (impressions <= 0) continue;
+    out.set(r.query.trim().toLowerCase(), {
+      position: Math.round((positionSum / impressions) * 10) / 10,
+      clicks: r._sum.clicks ?? 0,
+    });
+  }
+  return out;
+}
+
 export async function loadLandscapeView(ctx: RankContext): Promise<LandscapeView> {
   const ds = await loadRankDataset(ctx);
   const ranks = await loadCompetitorRanks(ctx, ds.keywords.map((k) => k.id), shareOfVoiceWeeks(ds));
-  return buildLandscapeView(ds, ranks);
+  const view = buildLandscapeView(ds, ranks);
+  if (view.bestKeywords.length > 0) {
+    const gscByQuery = await loadGscPositionsForQueries(
+      ctx.site.id,
+      view.bestKeywords.map((k) => k.query),
+    );
+    view.bestKeywords = view.bestKeywords.map((k) => {
+      const gsc = gscByQuery.get(k.query.trim().toLowerCase());
+      return gsc ? { ...k, gscPosition: gsc.position, gscClicks: gsc.clicks } : k;
+    });
+  }
+  return view;
 }
 
 export async function loadOverviewView(ctx: RankContext): Promise<OverviewView> {

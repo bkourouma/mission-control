@@ -163,6 +163,15 @@ export function findBlogProfile(domain: string, name?: string): ExtendedBlogSite
   return found ?? null;
 }
 
+/** Retourne le domaine principal et ses alias officiels connus pour un site supervisé (sans doublon). */
+export function domainAliasesFor(domain: string): string[] {
+  const normalized = normalizeDomain(domain);
+  if (!normalized) return [];
+  const profile = SITE_BLOG_PROFILES.find((p) => p.exactDomains?.includes(normalized));
+  if (!profile?.exactDomains?.length) return [normalized];
+  return [...new Set([normalized, ...profile.exactDomains.map(normalizeDomain).filter(Boolean)])];
+}
+
 /**
  * Résout le profil de blog. Si le site n'est pas répertorié avec un domaine approuvé,
  * retourne un profil générique « profil à configurer » avec repoFullName: ""

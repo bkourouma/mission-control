@@ -2,6 +2,7 @@ import { hostMatchesDomain, normalizeDomain } from "@/lib/dataforseo/domain";
 import { findOwnRank, ownedFeatures, toRankResults, type ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { matchesGscPage, pageScopeRule } from "@/lib/seo/scope-filter";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
+import { domainAliasesFor } from "@/lib/seo/superviseur/blog/site-profiles";
 import { MAX_HOLDERS_PER_FEATURE, RANK_DEVICES, type FeatureHolders, type IsoDay, type RankDevice } from "@/lib/seo/rank-types";
 import type { SiteScope } from "@/lib/seo/types";
 
@@ -56,10 +57,16 @@ export interface RankSite {
   scopeValue: string;
 }
 
-/** Position du site : premier résultat naturel du domaine ; pour un sous-dossier ou une page, premier résultat dont l'URL est dans la portée. */
+/** Position du site : premier résultat naturel du domaine (ou de l'un de ses alias officiels) ; pour un sous-dossier ou une page, premier résultat dont l'URL est dans la portée. */
 export function ownRankInScope(parsed: ParsedSerp, site: RankSite): { rank: number; url: string | null } | null {
   const rule = site.scope === "SUBFOLDER" || site.scope === "URL" ? pageScopeRule(site.scope, site.scopeValue) : null;
-  if (!rule) return findOwnRank(parsed, site.domain);
+  if (!rule) {
+    const domains = site.scope === "DOMAIN" ? domainAliasesFor(site.domain) : [site.domain];
+    for (const o of parsed.organic) {
+      if (domains.some((d) => hostMatchesDomain(o.domain, d))) return { rank: o.rank, url: o.url };
+    }
+    return findOwnRank(parsed, site.domain);
+  }
   for (const o of parsed.organic) {
     if (o.url && matchesGscPage(o.url, rule)) return { rank: o.rank, url: o.url };
   }

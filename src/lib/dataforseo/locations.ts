@@ -38,3 +38,47 @@ export interface DataForSeoLocation {
   countryIso: string | null;
   type: string | null;
 }
+
+function normalizeLabel(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Sélectionne le meilleur lieu DataForSEO correspondant à un nom de ville/région (insensible aux accents et à la casse),
+ * en privilégiant `type === "City"` puis une correspondance exacte sur le nom.
+ */
+export function findBestLocationMatch(
+  locations: readonly DataForSeoLocation[],
+  query: string,
+): DataForSeoLocation | null {
+  const target = normalizeLabel(query);
+  if (!target) return null;
+  const matches = locations.filter((l) => {
+    const name = normalizeLabel(l.name);
+    return name === target || name.startsWith(`${target},`) || name.includes(target);
+  });
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => {
+    const aCity = (a.type ?? "").toLowerCase() === "city" ? 0 : 1;
+    const bCity = (b.type ?? "").toLowerCase() === "city" ? 0 : 1;
+    if (aCity !== bCity) return aCity - bCity;
+    const aExact = normalizeLabel(a.name).startsWith(target) ? 0 : 1;
+    const bExact = normalizeLabel(b.name).startsWith(target) ? 0 : 1;
+    return aExact - bExact || a.name.length - b.name.length;
+  });
+  return matches[0] ?? null;
+}
+
+/** Interroge `client.locations.list(countryIso)` (gratuit) pour résoudre le code DataForSEO d'une ville (ex. "Abidjan"). */
+export async function resolveLocationCodeForCity(
+  locationsClient: { list(countryIsoCode?: string): Promise<DataForSeoLocation[]> },
+  countryIso: string,
+  cityName: string,
+): Promise<DataForSeoLocation | null> {
+  const all = await locationsClient.list(countryIso.trim().toUpperCase());
+  return findBestLocationMatch(all, cityName);
+}

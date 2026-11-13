@@ -1,5 +1,5 @@
 import type { RankDevice, RankResult, SerpFeature } from "@/lib/seo/rank-types";
-import { hostMatchesDomain, normalizeDomain } from "./domain";
+import { hostMatchesDomain, resolveOrganicLink } from "./domain";
 import { asArray, asRecord, num, str } from "./util";
 
 /** Lecture d'une réponse SERP « advanced » de DataForSEO, défensive : jamais d'exception de parsing. */
@@ -46,20 +46,16 @@ const FEATURE_BY_TYPE: Record<string, SerpFeature> = {
 /** Clés d'éléments enfants parcourues pour trouver les domaines occupant un élément. */
 const CHILD_KEYS = ["items", "expanded_element", "references", "sources"];
 
-function hostOfUrl(url: string | null): string {
-  if (!url) return "";
-  try {
-    return normalizeDomain(new URL(url).hostname);
-  } catch {
-    return normalizeDomain(url);
-  }
-}
-
 function collectDomains(node: unknown, into: Set<string>, depth = 0): void {
   const rec = asRecord(node);
   if (!rec || depth > 4) return;
-  const domain = normalizeDomain(str(rec.domain)) || hostOfUrl(str(rec.url)) || hostOfUrl(str(rec.source_url));
-  if (domain) into.add(domain);
+  const resolved = resolveOrganicLink({
+    url: str(rec.url) ?? str(rec.source_url),
+    domain: str(rec.domain),
+    breadcrumb: str(rec.breadcrumb),
+    websiteName: str(rec.website_name),
+  });
+  if (resolved.domain) into.add(resolved.domain);
   for (const key of CHILD_KEYS) for (const child of asArray(rec[key])) collectDomains(child, into, depth + 1);
 }
 
@@ -95,8 +91,12 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
     if (type === "organic") {
       const rank = num(item.rank_group);
       if (rank === null) continue;
-      const url = str(item.url);
-      const domain = normalizeDomain(str(item.domain)) || hostOfUrl(url);
+      const { url, domain } = resolveOrganicLink({
+        url: str(item.url),
+        domain: str(item.domain),
+        breadcrumb: str(item.breadcrumb),
+        websiteName: str(item.website_name),
+      });
       organic.push({ rank, absoluteRank: num(item.rank_absolute), domain, url, title: str(item.title) });
       continue;
     }

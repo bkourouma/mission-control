@@ -285,4 +285,43 @@ describe("serp.getTask et analyse", () => {
     const { client } = makeClient(mockTransport(() => envelope([{ id: "z", status_code: 20000, result: [] }])));
     await expect(client.serp.getTask("z")).rejects.toMatchObject({ code: "unexpected" });
   });
+
+  it("résout le vrai domaine derrière google.com/goto et google.com/url", async () => {
+    const t = mockTransport(() =>
+      envelope([
+        {
+          id: "goto-1",
+          status_code: 20000,
+          result: [
+            {
+              items: [
+                {
+                  type: "organic",
+                  rank_group: 2,
+                  rank_absolute: 3,
+                  domain: "google.com",
+                  url: "https://www.google.com/goto?url=CAESnwEBxCJF",
+                  breadcrumb: "https://immotopia.cloud › logiciel-syndic",
+                  title: "ImmoTopia",
+                },
+                {
+                  type: "organic",
+                  rank_group: 4,
+                  rank_absolute: 5,
+                  domain: "www.google.com",
+                  url: "https://www.google.com/url?q=https://cliniquepro.ci/blog&sa=U",
+                  title: "CliniquePro",
+                },
+              ],
+            },
+          ],
+        },
+      ]),
+    );
+    const { client } = makeClient(t);
+    const parsed = await client.serp.getTask("goto-1");
+    expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud" });
+    expect(parsed.organic[1]).toMatchObject({ rank: 4, domain: "cliniquepro.ci", url: "https://cliniquepro.ci/blog" });
+    expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: "https://www.google.com/goto?url=CAESnwEBxCJF" });
+  });
 });

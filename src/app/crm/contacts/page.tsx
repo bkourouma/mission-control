@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { ContactsListView } from "@/components/crm/contacts-list-view";
 
 export const metadata: Metadata = {
@@ -7,5 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default function ContactsPage() {
-  return <ContactsListView />;
+  return (
+    <Suspense>
+      <ContactsListView />
+    </Suspense>
+  );
 }

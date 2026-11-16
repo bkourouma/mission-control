@@ -91,13 +91,15 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
     if (type === "organic") {
       const rank = num(item.rank_group);
       if (rank === null) continue;
+      const rawTitle = str(item.title);
       const { url, domain } = resolveOrganicLink({
         url: str(item.url),
         domain: str(item.domain),
         breadcrumb: str(item.breadcrumb),
         websiteName: str(item.website_name),
+        title: rawTitle,
       });
-      organic.push({ rank, absoluteRank: num(item.rank_absolute), domain, url, title: str(item.title) });
+      organic.push({ rank, absoluteRank: num(item.rank_absolute), domain, url, title: rawTitle });
       continue;
     }
     const feature = FEATURE_BY_TYPE[type];

@@ -50,11 +50,25 @@ describe("buildSerpRowView", () => {
     const v = buildSerpRowView(row({ position: 3 }));
     expect(v).toMatchObject({ title: null, href: null, urlText: null, domain: null, traffic: "—", keywords: "—" });
   });
+  it("rejette google.com comme domaine (Recommandation 6)", () => {
+    const v = buildSerpRowView(
+      row({
+        position: 4,
+        url: "https://www.google.com/goto?url=CAESnwEBxCJF",
+        domain: "google.com",
+        title: "ZenAPI Immobilier",
+      }),
+    );
+    expect(v.domain).toBeNull();
+    expect(v.urlText).not.toContain("google.com/goto");
+  });
 });
 
 describe("rowDomain", () => {
-  it("préfère le domaine fourni", () => {
+  it("préfère le domaine fourni sauf si c'est google.com", () => {
     expect(rowDomain({ domain: "a.fr", url: "https://b.fr" })).toBe("a.fr");
+    expect(rowDomain({ domain: "google.com", url: "https://www.google.com/goto?url=123" })).toBeNull();
+    expect(rowDomain({ domain: "www.google.ci", url: null })).toBeNull();
   });
 });
 

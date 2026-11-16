@@ -91,13 +91,15 @@ export function parseSerpTop10(result: unknown): SerpOverviewRow[] {
     const position = num(it.rank_group);
     if (position === null) continue;
     const rawUrl = str(it.url);
+    const rawTitle = str(it.title);
     const { url, domain } = resolveOrganicLink({
       url: rawUrl,
       domain: str(it.domain),
       breadcrumb: str(it.breadcrumb),
       websiteName: str(it.website_name),
+      title: rawTitle,
     });
-    rows.push({ position, url: url ?? rawUrl, domain: domain || null, title: str(it.title), estimatedTraffic: null, keywordsCount: null });
+    rows.push({ position, url: url ?? rawUrl, domain: domain || null, title: rawTitle, estimatedTraffic: null, keywordsCount: null });
   }
   rows.sort((a, b) => a.position - b.position);
   return rows.slice(0, SERP_OVERVIEW_SIZE);

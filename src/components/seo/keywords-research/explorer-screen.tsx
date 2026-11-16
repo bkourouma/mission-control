@@ -310,7 +310,10 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
               {handoff.phase === "error" && <ServiceNotice error={handoff.error} service="labs" siteId={context.siteId} />}
             </Panel>
 
-            <Panel title="Les dix premiers résultats de Google" description="Les pages qui occupent aujourd’hui le haut de la page pour ce mot-clé.">
+            <Panel
+              title={card.serp.rows.length >= 10 ? "Les dix premiers résultats de Google" : `Les ${card.serp.rows.length} premiers résultats de Google`}
+              description={`Les pages qui occupent aujourd’hui le haut de la page pour ce mot-clé · ${dataDateLabel(card.serp.collectedAt)}`}
+            >
               <SerpTop10Table serp={card.serp} />
             </Panel>
           </div>

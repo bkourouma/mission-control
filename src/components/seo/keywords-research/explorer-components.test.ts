@@ -124,6 +124,11 @@ describe("SerpTop10Table", () => {
   it("aucun résultat", () => {
     expect(html(createElement(SerpTop10Table, { serp: { ...SERP, rows: [] } }))).toContain("Aucun résultat");
   });
+  it("affiche la date du relevé et un avertissement quand moins de 10 résultats (Recommandation 8)", () => {
+    expect(h).toContain("Recherche Google");
+    expect(h).toContain("données du 22/10/2026");
+    expect(h).toContain("résultats naturels récupérés sur 10 attendus");
+  });
 });
 
 describe("SearchBar", () => {

@@ -105,3 +105,28 @@ export function shareInFlight<T>(cache: KeywordCacheStore, key: string, task: ()
   map.set(key, promise);
   return promise;
 }
+
+/**
+ * Purge de la base les entrées de cache SERP polluées par "google.com" dans leur domaine.
+ */
+export async function purgeCorruptedGoogleSerpCache(prisma?: {
+  seoLabsCache: {
+    deleteMany(args: { where: { kind: string; payload: { contains: string } } }): Promise<{ count: number }>;
+  };
+}): Promise<number> {
+  const client = prisma ?? (((await import("@/lib/db")).prisma as unknown) as {
+    seoLabsCache: { deleteMany(args: { where: { kind: string; payload: { contains: string } } }): Promise<{ count: number }> };
+  });
+  if (!client?.seoLabsCache?.deleteMany) return 0;
+  try {
+    const res = await client.seoLabsCache.deleteMany({
+      where: {
+        kind: "serp",
+        payload: { contains: '"google.com"' },
+      },
+    });
+    return res.count;
+  } catch {
+    return 0;
+  }
+}

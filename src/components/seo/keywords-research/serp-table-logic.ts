@@ -2,6 +2,7 @@
  * Logique pure du tableau des dix premiers résultats : mise en forme, liens sûrs et tri.
  */
 import { DASH, formatCount } from "@/components/seo/ui/format";
+import { isGoogleHost } from "@/lib/dataforseo/domain";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
 import type { SerpOverviewRow } from "@/lib/seo/keywords-research/types";
 
@@ -29,14 +30,15 @@ export function displayUrl(url: string): string {
   return url.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
 }
 
-/** Domaine de la ligne : celui fourni, sinon déduit d'une adresse http(s) valide ; sinon null. */
+/** Domaine de la ligne : celui fourni (sauf google.com), sinon déduit d'une adresse http(s) valide (sauf google.com) ; sinon null. */
 export function rowDomain(row: Pick<SerpOverviewRow, "domain" | "url">): string | null {
   const given = row.domain?.trim();
-  if (given) return given;
+  if (given && !isGoogleHost(given)) return given;
   const safe = safeHttpUrl(row.url);
   if (!safe) return null;
   try {
-    return new URL(safe).hostname.replace(/^www\./i, "");
+    const host = new URL(safe).hostname.replace(/^www\./i, "");
+    return isGoogleHost(host) ? null : host;
   } catch {
     return null;
   }
@@ -59,9 +61,25 @@ export function buildSerpRowView(row: SerpOverviewRow): SerpRowView {
   const raw = typeof row.url === "string" ? row.url.trim() : "";
   const domain = rowDomain(row);
   const isGoogleRedirect = raw.includes("google.com/goto") || raw.includes("google.com/url");
-  const fallbackUrl = domain ? `https://${domain}` : null;
+  const fallbackUrl = domain && !isGoogleHost(domain) && domain.includes(".") ? `https://${domain}` : null;
   const effectiveHref = isGoogleRedirect && fallbackUrl ? fallbackUrl : href;
-  const effectiveUrlText = isGoogleRedirect && fallbackUrl ? displayUrl(fallbackUrl) : href ? displayUrl(href) : raw || null;
+
+  let effectiveUrlText: string | null = null;
+  if (isGoogleRedirect && fallbackUrl) {
+    effectiveUrlText = displayUrl(fallbackUrl);
+  } else if (href) {
+    try {
+      const parsedHost = new URL(href).hostname;
+      effectiveUrlText = isGoogleHost(parsedHost) ? (domain ?? (row.title?.trim() || null)) : displayUrl(href);
+    } catch {
+      effectiveUrlText = displayUrl(href);
+    }
+  } else if (domain) {
+    effectiveUrlText = domain;
+  } else {
+    effectiveUrlText = raw && !isGoogleHost(raw) ? raw : null;
+  }
+
   return {
     position: formatSerpPosition(row.position),
     title: row.title?.trim() || null,

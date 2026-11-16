@@ -26,6 +26,7 @@
  *    appliqué à la lecture, jamais stocké. La limite fait partie de la cible du cache.
  */
 import { DEFAULT_MONTHLY_CAP_USD, roundUsd } from "@/lib/dataforseo/config";
+import { isGoogleHost, resolveOrganicLink } from "@/lib/dataforseo/domain";
 import { DataForSeoCapReachedError, DataForSeoNotConfiguredError } from "@/lib/dataforseo/errors";
 import { getSpendStatus } from "@/lib/dataforseo/spend";
 import { asRecord } from "@/lib/dataforseo/util";
@@ -217,11 +218,27 @@ function parseSerpPayload(raw: unknown): SerpPayload | null {
   const detail = rec.detail;
   if (typeof detail !== "string" || !(detail in SERP_DETAIL_ORDER)) return null;
   if (!Array.isArray(rec.rows)) return null;
+  const sanitizedRows: SerpOverviewRow[] = [];
   for (const row of rec.rows) {
     const r = asRecord(row);
     if (!r || typeof r.position !== "number") return null;
+    let d = typeof r.domain === "string" ? r.domain.trim() : null;
+    // Si l'entrée en cache stocke "google.com" comme domaine, tenter de la ré-analyser
+    if (d && isGoogleHost(d)) {
+      const resolved = resolveOrganicLink({
+        url: typeof r.url === "string" ? r.url : null,
+        title: typeof r.title === "string" ? r.title : null,
+      });
+      d = resolved.domain || null;
+      // Si après ré-analyse le domaine reste introuvable ou est encore Google,
+      // ce cache est corrompu par d'anciens relevés non démasqués : on l'invalide.
+      if (!d || isGoogleHost(d)) {
+        return null;
+      }
+    }
+    sanitizedRows.push({ ...(r as unknown as SerpOverviewRow), domain: d });
   }
-  return { detail: detail as SerpDetail, rows: rec.rows as SerpOverviewRow[] };
+  return { detail: detail as SerpDetail, rows: sanitizedRows };
 }
 
 function sortRows(rows: SerpOverviewRow[]): SerpOverviewRow[] {

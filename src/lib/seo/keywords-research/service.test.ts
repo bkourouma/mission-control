@@ -371,6 +371,25 @@ describe("dix premiers résultats par niveaux", () => {
     expect(fake.calls).toEqual(["serpTop10", "pageMetrics"]);
   });
 
+  it("invalide et refait un cache corrompu contenant google.com comme domaine (Recommandation 6)", async () => {
+    const { fake, engine, cache } = setup();
+    // On simule une entrée de cache corrompue contenant "google.com" comme domaine
+    const corruptedRows = [
+      { position: 1, url: "https://www.google.com/goto?url=CAES123", domain: "google.com", title: "Site Sans Marque", estimatedTraffic: null, keywordsCount: null },
+    ];
+    await cache.put("serp", "chaussures-running", 2250, "fr", {
+      collectedAt: NOW,
+      itemCount: 1,
+      payload: { v: 1, detail: "urls", rows: corruptedRows },
+    });
+
+    fake.calls.length = 0;
+    const res = await engine.serp({ ...REQ, ...run, detail: "urls" });
+    // Le cache corrompu a été ignoré, l'appel à serpTop10 a été relancé
+    expect(fake.calls).toEqual(["serpTop10"]);
+    expect(res.fromCache).toBe(false);
+  });
+
   it("un plafond atteint au milieu des comptages garde les pages déjà comptées", async () => {
     const { fake, engine } = setup();
     await engine.serp({ ...REQ, ...run, detail: "traffic" });

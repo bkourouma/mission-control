@@ -86,15 +86,17 @@ export function parseSerpTop10(result: unknown): SerpTopRow[] {
     if (!item || item.type !== "organic") return;
     const rawUrl = str(item.url);
     if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
+    const rawTitle = str(item.title);
     const { url, domain } = resolveOrganicLink({
       url: rawUrl,
       domain: str(item.domain),
       breadcrumb: str(item.breadcrumb),
       websiteName: str(item.website_name),
+      title: rawTitle,
     });
     if (!url || !/^https?:\/\//i.test(url)) return;
     const rank = num(item.rank_group) ?? num(item.rank_absolute) ?? Number.MAX_SAFE_INTEGER;
-    found.push({ rank, order, row: { url, domain, title: str(item.title) ?? "", description: str(item.description) } });
+    found.push({ rank, order, row: { url, domain, title: rawTitle ?? "", description: str(item.description) } });
   });
   found.sort((a, b) => a.rank - b.rank || a.order - b.order);
   return found.slice(0, SERP_TOP_SIZE).map((f, i) => ({ position: i + 1, ...f.row }));

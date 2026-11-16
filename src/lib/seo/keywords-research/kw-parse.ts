@@ -6,7 +6,7 @@
  *
  * Fonctions pures et défensives : jamais d'exception ; un champ absent ou mal typé donne null (jamais 0).
  */
-import { normalizeDomain } from "@/lib/dataforseo/domain";
+import { resolveOrganicLink } from "@/lib/dataforseo/domain";
 import { asArray, asRecord, num, pick, str } from "@/lib/dataforseo/util";
 import type { KeywordPlace, PageMetric } from "./engine-types";
 import {
@@ -90,9 +90,14 @@ export function parseSerpTop10(result: unknown): SerpOverviewRow[] {
     if (!it || it.type !== "organic") continue;
     const position = num(it.rank_group);
     if (position === null) continue;
-    const url = str(it.url);
-    const domain = normalizeDomain(str(it.domain) ?? url) || null;
-    rows.push({ position, url, domain, title: str(it.title), estimatedTraffic: null, keywordsCount: null });
+    const rawUrl = str(it.url);
+    const { url, domain } = resolveOrganicLink({
+      url: rawUrl,
+      domain: str(it.domain),
+      breadcrumb: str(it.breadcrumb),
+      websiteName: str(it.website_name),
+    });
+    rows.push({ position, url: url ?? rawUrl, domain: domain || null, title: str(it.title), estimatedTraffic: null, keywordsCount: null });
   }
   rows.sort((a, b) => a.position - b.position);
   return rows.slice(0, SERP_OVERVIEW_SIZE);

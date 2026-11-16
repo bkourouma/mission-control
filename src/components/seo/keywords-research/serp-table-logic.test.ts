@@ -33,6 +33,19 @@ describe("buildSerpRowView", () => {
     expect(v.urlText).toBe("javascript:alert(1)");
     expect(v.domain).toBeNull();
   });
+  it("remplace google.com/goto par le domaine réel", () => {
+    const v = buildSerpRowView(
+      row({
+        position: 3,
+        url: "https://www.google.com/goto?url=CAESnwEBxCJF",
+        domain: "immotopia.cloud",
+        title: "Logiciel agence immobilière Abidjan",
+      }),
+    );
+    expect(v.href).toBe("https://immotopia.cloud");
+    expect(v.urlText).toBe("immotopia.cloud");
+    expect(v.domain).toBe("immotopia.cloud");
+  });
   it("valeurs nulles", () => {
     const v = buildSerpRowView(row({ position: 3 }));
     expect(v).toMatchObject({ title: null, href: null, urlText: null, domain: null, traffic: "—", keywords: "—" });

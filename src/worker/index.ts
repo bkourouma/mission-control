@@ -585,6 +585,7 @@ async function heartbeatTick() {
 }
 
 async function main() {
+  await heartbeatTick();
   const count = await prisma.account.count({ where: { enabled: true } });
   log(`Mission Control worker — ${count} compte(s) actif(s), sondage toutes les ${intervalMs / 1000}s`);
 
@@ -606,7 +607,6 @@ async function main() {
   void prFollowTick();
   void staleExecutionsTick();
   void autopilotCycleTick();
-  void heartbeatTick();
 
   const timers = [
     setInterval(() => void crmAutomationsTick(), 15 * 60_000), // relances événementielles automatiques (rappels J-1, remerciements J+1)

@@ -57,12 +57,17 @@ export interface SerpRowView {
 export function buildSerpRowView(row: SerpOverviewRow): SerpRowView {
   const href = safeHttpUrl(row.url);
   const raw = typeof row.url === "string" ? row.url.trim() : "";
+  const domain = rowDomain(row);
+  const isGoogleRedirect = raw.includes("google.com/goto") || raw.includes("google.com/url");
+  const fallbackUrl = domain ? `https://${domain}` : null;
+  const effectiveHref = isGoogleRedirect && fallbackUrl ? fallbackUrl : href;
+  const effectiveUrlText = isGoogleRedirect && fallbackUrl ? displayUrl(fallbackUrl) : href ? displayUrl(href) : raw || null;
   return {
     position: formatSerpPosition(row.position),
     title: row.title?.trim() || null,
-    href,
-    urlText: href ? displayUrl(href) : raw || null,
-    domain: rowDomain(row),
+    href: effectiveHref,
+    urlText: effectiveUrlText,
+    domain,
     traffic: formatSerpNumber(row.estimatedTraffic),
     keywords: formatSerpNumber(row.keywordsCount),
   };

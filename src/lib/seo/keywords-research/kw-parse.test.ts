@@ -95,6 +95,32 @@ describe("parseSerpTop10", () => {
     ]);
   });
 
+  it("résout le vrai domaine derrière google.com/goto via breadcrumb ou website_name", () => {
+    const raw = {
+      items: [
+        {
+          type: "organic",
+          rank_group: 1,
+          domain: "google.com",
+          url: "https://www.google.com/goto?url=CAESnwEBxCJF",
+          breadcrumb: "https://immotopia.cloud › logiciel-immobilier-cote-divoire",
+          title: "Logiciel agence immobilière Abidjan 2026 : prix et gains",
+        },
+      ],
+    };
+    const rows = parseSerpTop10(raw);
+    expect(rows).toEqual([
+      {
+        position: 1,
+        url: "https://www.google.com/goto?url=CAESnwEBxCJF",
+        domain: "immotopia.cloud",
+        title: "Logiciel agence immobilière Abidjan 2026 : prix et gains",
+        estimatedTraffic: null,
+        keywordsCount: null,
+      },
+    ]);
+  });
+
   it("ne lève jamais d'exception", () => {
     for (const junk of JUNK) expect(parseSerpTop10(junk)).toEqual([]);
   });

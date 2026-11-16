@@ -42,7 +42,12 @@ let positions: typeof import("../superviseur/collecteurs/positions");
 
 // ── Environnement injecté (restauré à la fin) ────────────────
 
-const ENV = { MC_SEO_AUTONOMY_ENABLED: "1", MC_SEO_AUTONOMY_MERGE_ENABLED: "1", GITHUB_MERGE_TOKEN: "jeton-factice-pour-les-tests" } as unknown as NodeJS.ProcessEnv;
+const ENV = {
+  MC_SEO_AUTONOMY_ENABLED: "1",
+  MC_SEO_AUTONOMY_MERGE_ENABLED: "1",
+  GITHUB_MERGE_TOKEN: "jeton-factice-pour-les-tests",
+  MC_CLAUDE_SUBSCRIPTION_READY: "1",
+} as unknown as NodeJS.ProcessEnv;
 const ENV_KEYS = Object.keys(ENV);
 const savedEnv: Record<string, string | undefined> = {};
 

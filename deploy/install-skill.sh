@@ -8,6 +8,11 @@ C="${OPENCLAW_CONTAINER:-openclaw-openclaw-gateway-1}"
 SKILL_SRC="docs/openclaw/skills/mission-control"
 SKILL_DST="/home/node/.openclaw/workspace/skills/mission-control"
 
+if ! docker inspect "$C" >/dev/null 2>&1; then
+  echo "   conteneur $C absent, étape ignorée"
+  exit 0
+fi
+
 [ -f "$SKILL_SRC/SKILL.md" ] || { echo "   skill absent du dépôt ($SKILL_SRC), étape ignorée"; exit 0; }
 
 docker exec -u node "$C" mkdir -p "$SKILL_DST"

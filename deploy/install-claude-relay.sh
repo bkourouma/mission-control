@@ -22,6 +22,11 @@ SRC_DIR="scripts/relay"
 INT_DIR="scripts/integration"
 DST_DIR="/home/node/mc-claude"
 
+if ! docker inspect "$C" >/dev/null 2>&1; then
+  echo "   conteneur $C absent, étape ignorée"
+  exit 0
+fi
+
 [ -f "$SRC" ] || { echo "   relais absent du dépôt ($SRC), étape ignorée"; exit 0; }
 
 # Outils communs (superviseur_actif, MARQUE_CRON, crontab_lire_sure), dans la même archive que ce script.

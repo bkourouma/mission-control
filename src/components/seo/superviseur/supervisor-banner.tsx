@@ -7,12 +7,16 @@ import type { RecommendationStatus } from "@/lib/seo/superviseur/types";
 
 /** Texte du bandeau : ce qui attend l'utilisateur (null quand les compteurs ne sont pas disponibles). */
 export function bannerText(counts: Partial<Record<RecommendationStatus, number>> | null): string {
-  if (!counts) return "Toutes les recommandations de tous vos sites au même endroit : appliquez, rejetez, suivez jusqu'à la fusion.";
+  if (!counts) return "Toutes les recommandations de tous vos sites au même endroit, avec l'état de chacune et la raison quand l'une attend.";
   const t = stageTotals(counts);
   const parts: string[] = [];
   if (t.ready > 0) parts.push(`${t.ready} ${t.ready > 1 ? "prêtes à fusionner" : "prête à fusionner"}`);
   if (t.decide > 0) parts.push(`${t.decide} à décider`);
-  if (t.running > 0) parts.push(`${t.running} en cours`);
+  const approved = Math.max(0, counts.APPROVED ?? 0);
+  if (approved > 0) parts.push(`${approved} ${approved > 1 ? "approuvées" : "approuvée"} en attente de lancement`);
+  // `running` inclut les approuvées : on ne les présente pas comme « en cours ».
+  const running = Math.max(0, t.running - approved);
+  if (running > 0) parts.push(`${running} en cours`);
   return parts.length ? parts.join(" · ") : "Aucune recommandation pour l'instant : lancez un passage pour rassembler celles de vos sites.";
 }
 

@@ -170,7 +170,7 @@ export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status"
     case "CODE":
       return {
         title: retry ? `${verb} la modification du site ?` : "Appliquer cette modification du site ?",
-        intro: `Une modification du site va être préparée par Claude. Rien n'est publié sans vous.${failedNote}`,
+        intro: `Une modification du site va être préparée par Claude. Rien n'est mis en ligne tant que la proposition n'est pas fusionnée ; selon votre politique d'autonomie, la fusion peut aussi se faire automatiquement.${failedNote}`,
         steps: [
           "Claude prépare la modification dans le dépôt du site, sur une branche à part.",
           "Une proposition de modification (PR) est ouverte sur GitHub, puis testée avec les autres sur un site de test.",
@@ -279,7 +279,7 @@ export function passSummary(pass: Pick<PassDto, "sitesChecked" | "newRecommendat
 // ── Erreurs d'appel ──────────────────────────────────────────
 
 /** Contexte de l'appel, pour un message de repli précis. */
-export type ApiContext = "liste" | "detail" | "appliquer" | "fait" | "rejeter" | "rouvrir" | "passage" | "etat-passage";
+export type ApiContext = "liste" | "detail" | "appliquer" | "fait" | "rejeter" | "rouvrir" | "passage" | "etat-passage" | "attente";
 
 const CONTEXT_FALLBACK: Record<ApiContext, string> = {
   liste: "La liste des recommandations n'a pas pu être chargée.",
@@ -290,6 +290,7 @@ const CONTEXT_FALLBACK: Record<ApiContext, string> = {
   rouvrir: "La réouverture de la recommandation a échoué.",
   passage: "Le passage n'a pas pu être lancé.",
   "etat-passage": "L'état du passage n'a pas pu être lu.",
+  attente: "L'état de l'attente n'a pas pu être lu.",
 };
 
 interface ErrorLike {

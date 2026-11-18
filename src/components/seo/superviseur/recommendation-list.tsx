@@ -1,7 +1,9 @@
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Clock, Hand } from "lucide-react";
+import type { AttenteDto } from "@/lib/seo/superviseur/attente";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { MANUAL_LABEL, rowWaitLabel } from "./attente-logic";
 import { ActionButtons } from "./action-buttons";
 import { PriorityBadge, StatusBadge } from "./badges";
 import { metaItems, truncateUrl } from "./detail-logic";
@@ -26,12 +28,15 @@ export interface RecommendationListProps {
   loadingMore: boolean;
   onLoadMore: () => void;
   onRetry: () => void;
+  /** Raisons d'attente des recommandations approuvées (facultatif). */
+  attente?: AttenteDto | null;
   /** Instant de référence des dates relatives. */
   now?: Date;
 }
 
 function RecommendationCard({ rec, props }: { rec: RecommendationDto; props: RecommendationListProps }) {
   const selected = props.selectedId === rec.id;
+  const waitLabel = rowWaitLabel(rec, props.attente ?? null);
   return (
     <li
       data-selected={selected ? "true" : undefined}
@@ -52,6 +57,18 @@ function RecommendationCard({ rec, props }: { rec: RecommendationDto; props: Rec
           {rec.title}
         </button>
       </h3>
+      {waitLabel &&
+        (waitLabel === MANUAL_LABEL ? (
+          <p className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium">
+            <Hand className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 break-words">{waitLabel}</span>
+          </p>
+        ) : (
+          <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+            <Clock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">{waitLabel}</span>
+          </p>
+        ))}
       <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
         {metaItems(rec, props.now).map((item, i) => (
           <span key={i} className="inline-flex items-center gap-x-2">

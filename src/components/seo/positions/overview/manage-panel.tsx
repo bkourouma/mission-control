@@ -24,6 +24,7 @@ import {
   reportStats,
 } from "./keywords-report";
 import { trackedCountLabel } from "./logic";
+import { ReleveSection } from "./releve-section";
 import { useKeywordRunner } from "./use-keyword-runner";
 
 const MAX_FILE_BYTES = 1_000_000;
@@ -378,6 +379,7 @@ export function ManagePanel({ siteId, tracked, knownQueries, defaultOpen }: { si
           {open ? "Replier" : "Ajouter ou importer"}
         </Button>
       </div>
+      {tracked > 0 ? <ReleveSection siteId={siteId} /> : null}
       {open ? (
         <div id={panelId} className="grid gap-6 lg:grid-cols-2">
           <AddForm siteId={siteId} tracked={tracked} knownQueries={knownQueries} />

@@ -35,6 +35,8 @@ export interface FakeDataForSeoOptions {
   /** Réponse complète sur mesure (prioritaire sur `rankFor`). */
   serpFor?: (task: FakeTask) => FakeSerpSpec;
   costPerTask?: number;
+  /** Date de la réponse SERP d'une tâche (format DataForSEO « AAAA-MM-JJ hh:mm:ss +00:00 ») ; défaut : 2026-10-21 10:00:00 UTC. */
+  datetimeFor?: (task: FakeTask) => string;
 }
 
 export interface FakeDataForSeo {
@@ -56,7 +58,7 @@ export interface FakeDataForSeo {
 }
 
 /** Réponse SERP task_get/advanced d'une tâche. */
-export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec): Record<string, unknown> {
+export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, datetime = "2026-10-21 10:00:00 +00:00"): Record<string, unknown> {
   const results = spec.results ?? [];
   const items: Array<Record<string, unknown>> = [];
   let abs = 1;
@@ -86,7 +88,7 @@ export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec): Recor
         se_domain: "google.com",
         location_code: task.locationCode,
         language_code: task.languageCode,
-        datetime: "2026-10-21 10:00:00 +00:00",
+        datetime,
         se_results_count: 1_000_000,
         items,
       },
@@ -171,7 +173,7 @@ export function createFakeDataForSeo(options: FakeDataForSeoOptions = {}): FakeD
       const task = tasks.find((t) => t.id === decodeURIComponent(m[1]!));
       if (!task) return { status: 200, json: { status_code: 20000, tasks: [{ id: m[1], status_code: 40400, result: null }] } };
       task.read = true;
-      return ok([buildSerpTaskResponse(task, options.serpFor ? options.serpFor(task) : defaultSpec(task))]);
+      return ok([buildSerpTaskResponse(task, options.serpFor ? options.serpFor(task) : defaultSpec(task), options.datetimeFor?.(task))]);
     }
     return { status: 404, json: { status_code: 40400, tasks: [] } };
   };

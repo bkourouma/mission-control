@@ -21,7 +21,8 @@ import { runGa4Imports } from "@/lib/seo/ga4-import";
 import { runGscImports } from "@/lib/seo/gsc-import";
 import { refreshKeywordMetrics } from "@/lib/seo/keyword-metrics";
 import { runPendingPurges } from "@/lib/seo/purge";
-import { collectRanks } from "@/lib/seo/rank-collect";
+import { collectRanks, countOnDemandPending, ingestPending } from "@/lib/seo/rank-collect";
+import { runOnDemandTick } from "@/lib/seo/rank-on-demand";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
 import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
 import { isAutopilotCycleEnabled } from "@/lib/seo/autopilote/config";
@@ -232,6 +233,23 @@ async function rankTick() {
   } finally {
     rankBusy = false;
   }
+}
+
+/**
+ * Relevés de position à la demande : toutes les minutes, ne fait rien (aucun appel réseau) tant qu'aucun relevé à la demande n'est
+ * en attente ; sinon récupère les résultats prêts (gratuit, sans envoi ni plafond). Partage le verrou de `rankTick`.
+ */
+async function onDemandTick() {
+  await runOnDemandTick({
+    isBusy: () => rankBusy,
+    setBusy: (busy) => {
+      rankBusy = busy;
+    },
+    getClient: dataForSeoClient,
+    countPending: () => countOnDemandPending(),
+    ingestPending,
+    log,
+  });
 }
 
 let metricsBusy = false;
@@ -615,6 +633,7 @@ async function main() {
     setInterval(() => void alertsTick(), 30_000),
     setInterval(() => void youtubeTick(), 5 * 60_000),
     setInterval(() => void rankTick(), 10 * 60_000), // positions DataForSEO : récupération et envoi, toutes les 10 min
+    setInterval(() => void onDemandTick(), 60_000), // positions à la demande : lecture des résultats prêts, toutes les minutes tant qu'un relevé est en attente
     setInterval(() => void metricsTick(), 6 * 3_600_000), // métriques : au plus une fois par mois et par mot-clé (le contrôle est dans le calcul)
     setInterval(() => void retentionTick(), 24 * 3_600_000), // rétention des relevés : une fois par jour
     setInterval(() => void seoTick(), 3_600_000), // imports SEO (Search Console, GA4) : toutes les heures

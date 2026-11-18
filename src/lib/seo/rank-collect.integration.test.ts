@@ -6,6 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDataForSeoClient } from "@/lib/dataforseo/client";
 import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend-prisma";
 import { createFakeDataForSeo, TEST_NOW, type FakeDataForSeo, type FakeDataForSeoOptions } from "@/lib/seo/rank-collect-testkit";
+import type { PrismaClient } from "@/generated/prisma/client";
+import { loadRankEvents } from "@/lib/seo/rank-events";
 import { parseFeatureHolders, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
 
 /**
@@ -477,5 +479,216 @@ describe("getCollectionStatus", () => {
     await pass(fake);
     await addSpend(50);
     expect((await status()).state).toBe("up_to_date");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// Relevé à la demande et journal des échecs
+// ─────────────────────────────────────────────────────────────
+
+const OD_NOW = new Date(TEST_NOW.getTime() + 2 * HOUR);
+const events = (types?: Array<"request" | "done" | "failure">) => loadRankEvents(db.prisma as unknown as PrismaClient, { types });
+
+/** Poste une tâche à la demande (comme le fera la route) et écrit son marqueur. */
+async function postOnDemand(fake: FakeDataForSeo, keywordId: string, query: string, device: "desktop" | "mobile", locationCode: number, createdAt: Date = TEST_NOW) {
+  const tag = `acc:${keywordId}:${device === "mobile" ? "m" : "d"}:${locationCode}:${WEEK}:od`;
+  await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt, service: "serp_pending", costUsd: 0, taskId: tag } });
+  await newClient(fake).serp.postTasks([{ keyword: query, locationCode, languageCode: "fr", device, depth: 100, tag }]);
+  return tag;
+}
+
+describe("relevé à la demande (:od)", () => {
+  it("un marqueur :od empêche le relevé hebdomadaire de repayer la même combinaison", async () => {
+    await seedMain();
+    await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt: TEST_NOW, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}:od` } });
+    const fake = fakeServer();
+    fake.setReady(false);
+    const report = await pass(fake);
+    expect(report).toMatchObject({ planned: 3, posted: 3 });
+    expect(fake.tasks.map((t) => t.tag)).not.toContain(`acc:k1:d:2384:${WEEK}`);
+    expect(fake.tasks).toHaveLength(3);
+    // Le statut l'affiche comme en attente.
+    const s = await rc.getCollectionStatus({ env: ENV_OK, now: TEST_NOW });
+    expect(s).toMatchObject({ expected: 4, pending: 4, missing: 0 });
+  });
+
+  it("un marqueur :od n'est pas retiré parce qu'une ligne de la semaine existe", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    await pass(fake);
+    await pass(fake); // 4 lignes
+    fake.setReady(false);
+    await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt: TEST_NOW, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}:od` } });
+    await pass(fake);
+    expect((await markers()).map((m) => m.taskId)).toEqual([`acc:k1:d:2384:${WEEK}:od`]);
+    expect(await rc.countOnDemandPending(undefined, TEST_NOW)).toBe(1);
+  });
+
+  it("ingestion : met à jour la ligne de la semaine (même ligne, nouveau relevé), retire le marqueur, écrit « done »", async () => {
+    await seedMain();
+    const fake = fakeServer({
+      datetimeFor: (t) => (t.tag?.endsWith(":od") ? "2026-10-21 12:00:00 +00:00" : "2026-10-21 10:00:00 +00:00"),
+      rankFor: (t) => (t.tag?.endsWith(":od") ? 1 : 3),
+    });
+    await pass(fake);
+    await pass(fake);
+    const before = (await checks()).find((r) => r.keywordId === "k1" && r.device === "desktop")!;
+    expect(before.position).toBe(3);
+
+    const tag = await postOnDemand(fake, "k1", "audit seo", "desktop", 2384);
+    expect(await rc.countOnDemandPending(undefined, TEST_NOW)).toBe(1);
+    const taskPostsBefore = fake.calls.taskPost;
+    const res = await rc.ingestPending({ client: newClient(fake, OD_NOW), now: OD_NOW });
+    expect(res).toEqual({ ingested: 1, ingestErrors: 0 });
+
+    const rows = await checks();
+    expect(rows).toHaveLength(4);
+    const after = rows.find((r) => r.keywordId === "k1" && r.device === "desktop")!;
+    expect(after.id).toBe(before.id);
+    expect(after.position).toBe(1);
+    expect(after.checkedAt).toEqual(new Date("2026-10-21T12:00:00Z"));
+    expect(after.taskId).not.toBe(before.taskId);
+    expect(await markers()).toHaveLength(0);
+    expect(await rc.countOnDemandPending(undefined, TEST_NOW)).toBe(0);
+    expect(fake.calls.taskPost).toBe(taskPostsBefore);
+
+    const done = await events(["done"]);
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ type: "done", siteId: "siteA", tag, checkedAt: "2026-10-21T12:00:00.000Z", at: OD_NOW.toISOString() });
+    expect(await events(["failure"])).toHaveLength(0);
+  });
+
+  it("lecture en échec : événement « ingest », marqueur conservé, état « avec un échec », puis la reprise efface l'échec", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    fake.setReady(false);
+    await pass(fake);
+    fake.setReady(true);
+    fake.failNextGet(1);
+    const r1 = await pass(fake);
+    expect(r1).toMatchObject({ ingested: 3, ingestErrors: 1 });
+    expect(await markers()).toHaveLength(1);
+    const failures = await events(["failure"]);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ type: "failure", source: "ingest", siteId: "siteA", onDemand: false });
+    expect(failures[0]!.type === "failure" && failures[0]!.tag).toMatch(/^acc:k\d:[dm]:\d+:2026-10-19$/);
+    const s = await rc.getCollectionStatus({ env: ENV_OK, now: TEST_NOW, siteId: "siteA" });
+    expect(s.state).toBe("collecting");
+    expect(s.lastFailure).toMatchObject({ at: TEST_NOW.toISOString() });
+    expect(s.message).toMatch(/^Relevé en cours avec un échec : 3 position\(s\) collectée\(s\) sur 4\. Dernier échec : DataForSEO est injoignable/);
+    expect(s.message).toMatch(/Nouvelle tentative automatique\.$/);
+    expect(s.message).not.toMatch(/fake-task|coupure réseau/);
+    // Reprise : le relevé est refait, l'échec n'est plus ouvert.
+    await pass(fake);
+    const s2 = await rc.getCollectionStatus({ env: ENV_OK, now: TEST_NOW, siteId: "siteA" });
+    expect(s2).toMatchObject({ state: "up_to_date", lastFailure: null });
+  });
+
+  it("lecture de la liste en échec : échec global visible dans l'état de chaque site, message lisible, plus ouvert après 2 h", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    const broken: FakeDataForSeo = {
+      ...fake,
+      transport: async (req) => {
+        if (req.path === "/serp/google/organic/tasks_ready") throw new Error("coupure réseau");
+        return fake.transport(req);
+      },
+    };
+    const r = await rc.ingestPending({ client: newClient(broken), now: TEST_NOW });
+    expect(r.ingestErrors).toBe(1);
+    const failures = await events(["failure"]);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ siteId: null, tag: null, source: "list" });
+    const row = await db.prisma.dataForSeoSpend.findFirstOrThrow({ where: { service: "serp_event" } });
+    expect(row.taskId!.startsWith("failure|-|")).toBe(true);
+
+    for (const siteId of ["siteA", undefined]) {
+      const s = await rc.getCollectionStatus({ env: ENV_OK, now: TEST_NOW, siteId });
+      expect(s.lastFailure).toMatchObject({ at: TEST_NOW.toISOString() });
+      expect(s.state).toBe("collecting");
+      expect(s.message).not.toMatch(/coupure réseau|undefined|null/);
+    }
+    const later = new Date(TEST_NOW.getTime() + 3 * HOUR);
+    expect((await rc.getCollectionStatus({ env: ENV_OK, now: later, siteId: "siteA" })).lastFailure).toBeNull();
+  });
+
+  it("lecture en échec d'un relevé à la demande : événement onDemand, marqueur conservé, dédoublonné au passage suivant", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    await pass(fake);
+    await pass(fake);
+    const tag = await postOnDemand(fake, "k2", "agence web", "mobile", 2250);
+    fake.failNextGet(2);
+    const r1 = await rc.ingestPending({ client: newClient(fake, OD_NOW), now: OD_NOW });
+    expect(r1).toMatchObject({ ingested: 0, ingestErrors: 1 });
+    const later = new Date(OD_NOW.getTime() + 5 * 60_000);
+    const r2 = await rc.ingestPending({ client: newClient(fake, later), now: later });
+    expect(r2).toMatchObject({ ingested: 0, ingestErrors: 1 });
+    expect((await markers()).map((m) => m.taskId)).toEqual([tag]);
+    const failures = await events(["failure"]);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ source: "ingest", onDemand: true, siteId: "siteA", tag });
+    // Un échec à la demande ne pollue pas l'état hebdomadaire.
+    expect((await rc.getCollectionStatus({ env: ENV_OK, now: OD_NOW })).lastFailure).toBeNull();
+  });
+
+  it("marqueur périmé : événement « expired » (hebdomadaire et à la demande), puis marqueur retiré", async () => {
+    await seedMain();
+    const old = new Date(TEST_NOW.getTime() - 25 * HOUR);
+    await db.prisma.dataForSeoSpend.createMany({
+      data: [
+        { month: "2026-10", createdAt: old, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}` },
+        { month: "2026-10", createdAt: old, service: "serp_pending", costUsd: 0, taskId: `acc:k2:m:2250:${WEEK}:od` },
+        { month: "2026-10", createdAt: old, service: "serp_pending", costUsd: 0, taskId: "etiquette illisible" },
+      ],
+    });
+    const fake = fakeServer();
+    fake.setReady(false);
+    await rc.ingestPending({ client: newClient(fake), now: TEST_NOW });
+    expect(await markers()).toHaveLength(0);
+    const failures = await events(["failure"]);
+    expect(failures).toHaveLength(2);
+    const od = failures.find((f) => f.type === "failure" && f.onDemand);
+    const weekly = failures.find((f) => f.type === "failure" && !f.onDemand);
+    expect(od).toMatchObject({ source: "expired", siteId: "siteA", tag: `acc:k2:m:2250:${WEEK}:od`, message: "Le relevé à la demande n'est pas revenu de DataForSEO au bout de 24 h." });
+    expect(weekly).toMatchObject({ source: "expired", siteId: "siteA", message: "Le relevé n'est pas revenu de DataForSEO au bout de 24 h ; il sera redemandé." });
+  });
+
+  it("ingestPending ne poste rien et ne dépense rien ; sans client : message, aucun appel", async () => {
+    await seedMain();
+    await addSpend(50); // plafond atteint : la collecte complète serait en pause, l'ingestion reste possible
+    const fake = fakeServer();
+    const res = await rc.ingestPending({ client: newClient(fake), now: TEST_NOW });
+    expect(res).toMatchObject({ ingested: 0, ingestErrors: 0 });
+    expect(fake.calls.taskPost).toBe(0);
+    expect(fake.tasks).toHaveLength(0);
+    const none = await rc.ingestPending({ client: null });
+    expect(none.error).toContain("DATAFORSEO_LOGIN");
+    expect(fake.calls).toEqual({ taskPost: 0, tasksReady: 1, taskGet: 0 });
+  });
+
+  it("countOnDemandPending : seuls les marqueurs :od non périmés", async () => {
+    expect(await rc.countOnDemandPending(undefined, TEST_NOW)).toBe(0);
+    const now = TEST_NOW;
+    await db.prisma.dataForSeoSpend.createMany({
+      data: [
+        { month: "2026-10", createdAt: now, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}:od` },
+        { month: "2026-10", createdAt: now, service: "serp_pending", costUsd: 0, taskId: `acc:k1:m:2384:${WEEK}` },
+        { month: "2026-10", createdAt: new Date(now.getTime() - 25 * HOUR), service: "serp_pending", costUsd: 0, taskId: `acc:k2:d:2250:${WEEK}:od` },
+        { month: "2026-10", createdAt: now, service: "serp_event", costUsd: 0, taskId: "done|-|x:od" },
+      ],
+    });
+    expect(await rc.countOnDemandPending(undefined, TEST_NOW)).toBe(1);
+  });
+
+  it("refus individuel à l'envoi : événement « post » par tâche refusée, dédoublonné, sans identifiant", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    fake.rejectKeyword("audit seo");
+    await pass(fake);
+    await pass(fake, new Date(TEST_NOW.getTime() + HOUR));
+    const failures = await events(["failure"]);
+    expect(failures.every((f) => f.type === "failure" && f.source === "post" && f.siteId === "siteA" && !f.onDemand)).toBe(true);
+    expect(failures.map((f) => (f.type === "failure" ? f.tag : null)).sort()).toEqual([`acc:k1:d:2384:${WEEK}`, `acc:k1:m:2384:${WEEK}`]);
   });
 });

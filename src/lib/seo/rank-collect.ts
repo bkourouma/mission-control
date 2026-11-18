@@ -6,6 +6,7 @@ import { getSpendStatus, monthKey } from "@/lib/dataforseo/spend";
 import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend-prisma";
 import type { DataForSeoClient, SerpTaskInput } from "@/lib/dataforseo/client";
 import {
+  baseRankTag,
   buildRankData,
   expandCombinations,
   parseRankTag,
@@ -14,10 +15,12 @@ import {
   type PlanSite,
   type PlannedTask,
 } from "@/lib/seo/rank-collect-logic";
+import { loadOpenWeeklyFailures, pruneRankEvents, recordRankEvent } from "@/lib/seo/rank-events";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
+import { ON_DEMAND_TAG_SUFFIX, type FailureSource } from "@/lib/seo/rank-releve-types";
 import { RANK_DEPTH, weekStartOf, type IsoDay, type SpendStatus } from "@/lib/seo/rank-types";
 
-export { buildRankTag, parseRankTag } from "@/lib/seo/rank-collect-logic";
+export { baseRankTag, buildRankTag, parseRankTag } from "@/lib/seo/rank-collect-logic";
 export type { RankKey } from "@/lib/seo/rank-collect-logic";
 
 /**
@@ -85,6 +88,28 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
   return out;
 }
 
+const INGEST_READ_MESSAGE = "Le résultat du relevé n'a pas pu être lu chez DataForSEO (réseau ou réponse illisible) : nouvelle tentative au prochain passage.";
+const LIST_READ_MESSAGE = "La liste des relevés prêts n'a pas pu être lue chez DataForSEO.";
+const SEND_INTERRUPTED_MESSAGE = "L'envoi des relevés a été interrompu : leur création est incertaine, ils seront retrouvés au prochain passage.";
+const EXPIRED_MESSAGE = "Le relevé n'est pas revenu de DataForSEO au bout de 24 h ; il sera redemandé.";
+const EXPIRED_ON_DEMAND_MESSAGE = "Le relevé à la demande n'est pas revenu de DataForSEO au bout de 24 h.";
+const DEDUPE_WEEKLY_MS = 6 * 3_600_000;
+const DEDUPE_ON_DEMAND_MS = 15 * 60_000;
+
+/** Écrit un échec dans le journal ; une panne du journal ne doit jamais gêner la collecte. */
+async function logFailure(
+  db: PrismaClient,
+  now: Date,
+  f: { siteId: string | null; tag: string | null; source: FailureSource; message: string; onDemand: boolean },
+  dedupeMs?: number,
+): Promise<void> {
+  try {
+    await recordRankEvent(db, { type: "failure", at: now.toISOString(), ...f }, dedupeMs ? { dedupeMs } : undefined);
+  } catch {
+    // journal indisponible : sans conséquence sur les relevés
+  }
+}
+
 async function deleteMarkers(db: PrismaClient, tags: string[]): Promise<void> {
   for (const part of chunk(tags, IN_CHUNK)) {
     if (part.length > 0) await db.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, taskId: { in: part } } });
@@ -95,13 +120,14 @@ async function deleteMarkers(db: PrismaClient, tags: string[]): Promise<void> {
 // 2. Ingestion
 // ─────────────────────────────────────────────────────────────
 
-async function ingest(db: PrismaClient, client: DataForSeoClient, report: CollectReport): Promise<void> {
+async function ingest(db: PrismaClient, client: DataForSeoClient, report: CollectReport, now: Date): Promise<void> {
   let ready;
   try {
     ready = await client.serp.listReady();
   } catch (err) {
     report.ingestErrors++;
-    report.error = err instanceof DataForSeoApiError ? err.message : "La liste des relevés prêts n'a pas pu être lue chez DataForSEO.";
+    report.error = err instanceof DataForSeoApiError ? err.message : LIST_READ_MESSAGE;
+    await logFailure(db, now, { siteId: null, tag: null, source: "list", message: report.error, onDemand: false }, DEDUPE_WEEKLY_MS);
     return;
   }
 
@@ -116,6 +142,8 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
     const rows = await db.seoRankCheck.findMany({ where: { taskId: { in: part } }, select: { taskId: true } });
     for (const row of rows) if (row.taskId) known.add(row.taskId);
   }
+  // Tâche à la demande déjà écrite (arrêt entre l'écriture et le retrait du marqueur) : le marqueur n'a plus d'objet.
+  await deleteMarkers(db, [...ours.values()].filter((t) => known.has(t.id) && t.tag.endsWith(ON_DEMAND_TAG_SUFFIX)).map((t) => t.tag));
   // Une seule tâche par combinaison et par tour (les doublons éventuels passent au tour suivant).
   const seenTags = new Set<string>();
   const todo: Array<{ id: string; tag: string }> = [];
@@ -170,9 +198,21 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       let parsed;
       try {
         parsed = await client.serp.getTask(task.id);
-      } catch {
-        // La tâche reste prête chez DataForSEO si l'erreur est passagère : reprise au tour suivant.
+      } catch (err) {
+        // La tâche reste prête chez DataForSEO si l'erreur est passagère : reprise au tour suivant (le marqueur est conservé).
         report.ingestErrors++;
+        await logFailure(
+          db,
+          now,
+          {
+            siteId: site?.id ?? null,
+            tag: task.tag,
+            source: "ingest",
+            message: err instanceof DataForSeoApiError ? err.message : INGEST_READ_MESSAGE,
+            onDemand: key.onDemand === true,
+          },
+          key.onDemand ? DEDUPE_ON_DEMAND_MS : DEDUPE_WEEKLY_MS,
+        );
         continue;
       }
       const place = site ? resolveKeywordPlace(keyword, site) : null;
@@ -185,6 +225,13 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       });
       await deleteMarkers(db, [task.tag]);
       report.ingested++;
+      if (key.onDemand) {
+        try {
+          await recordRankEvent(db, { type: "done", siteId: site?.id ?? null, at: now.toISOString(), tag: task.tag, checkedAt: parsed.checkedAt.toISOString() });
+        } catch {
+          // journal indisponible : le relevé est déjà écrit
+        }
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(INGEST_CONCURRENCY, todo.length) }, () => worker()));
@@ -195,9 +242,41 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
 // ─────────────────────────────────────────────────────────────
 
 async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
-  await db.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, createdAt: { lt: new Date(now.getTime() - PENDING_MAX_AGE_MS) } } });
-  const markers = await db.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE }, select: { taskId: true } });
-  if (markers.length === 0) return;
+  // (iii) Journal : purge au-delà de la durée de conservation.
+  try {
+    await pruneRankEvents(db, now);
+  } catch {
+    // sans conséquence
+  }
+  const cutoff = new Date(now.getTime() - PENDING_MAX_AGE_MS);
+  const all = await db.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE }, select: { taskId: true, createdAt: true } });
+  if (all.length === 0) return;
+
+  // (i) Marqueurs périmés : un échec est journalisé avant de les retirer.
+  const expiredKeys = all.flatMap((m) => {
+    const key = m.taskId && m.createdAt < cutoff ? parseRankTag(m.taskId) : null;
+    return key ? [{ tag: m.taskId!, key }] : [];
+  });
+  if (expiredKeys.length > 0) {
+    const siteOf = new Map<string, string | null>();
+    for (const part of chunk([...new Set(expiredKeys.map((e) => e.key.keywordId))], IN_CHUNK)) {
+      const rows = await db.seoKeyword.findMany({ where: { id: { in: part } }, select: { id: true, seoSiteId: true } });
+      for (const r of rows) siteOf.set(r.id, r.seoSiteId);
+    }
+    for (const e of expiredKeys) {
+      const onDemand = e.key.onDemand === true;
+      await logFailure(db, now, {
+        siteId: siteOf.get(e.key.keywordId) ?? null,
+        tag: e.tag,
+        source: "expired",
+        message: onDemand ? EXPIRED_ON_DEMAND_MESSAGE : EXPIRED_MESSAGE,
+        onDemand,
+      });
+    }
+  }
+  await db.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, createdAt: { lt: cutoff } } });
+
+  const markers = all.filter((m) => m.createdAt >= cutoff);
   const malformed: string[] = [];
   const valid: Array<{ tag: string; key: NonNullable<ReturnType<typeof parseRankTag>> }> = [];
   for (const m of markers) {
@@ -215,7 +294,8 @@ async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
     });
     for (const r of rows) done.add(`${r.keywordId}|${r.device}|${r.locationCode}|${r.weekStart}`);
   }
-  const stale = valid.filter((v) => done.has(rankKeyString(v.key))).map((v) => v.tag);
+  // (ii) Un marqueur à la demande n'est jamais retiré parce qu'une ligne de la semaine existe : seule l'ingestion ou l'âge le retire.
+  const stale = valid.filter((v) => !v.key.onDemand && done.has(rankKeyString(v.key))).map((v) => v.tag);
   await deleteMarkers(db, [...stale, ...malformed]);
 }
 
@@ -258,7 +338,7 @@ async function loadWeekPlan(db: PrismaClient, weekStart: IsoDay, siteId?: string
 
   const markers = await db.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE }, select: { taskId: true } });
   const pendingTags = new Set<string>();
-  for (const m of markers) if (m.taskId) pendingTags.add(m.taskId);
+  for (const m of markers) if (m.taskId) pendingTags.add(baseRankTag(m.taskId));
   return { expected: tasks, skippedNoLocation, collected, pendingTags };
 }
 
@@ -296,7 +376,7 @@ export async function collectRanks(opts: CollectOptions): Promise<CollectReport>
   const maxTasks = opts.maxTasks ?? DEFAULT_MAX_TASKS;
 
   // 2. Ingestion (gratuite, toujours faite)
-  await ingest(db, client, report);
+  await ingest(db, client, report, now);
 
   // 3. Nettoyage
   await cleanupMarkers(db, now);
@@ -318,11 +398,16 @@ export async function collectRanks(opts: CollectOptions): Promise<CollectReport>
     .filter((t) => !plan.collected.has(rankKeyString(t)) && !plan.pendingTags.has(t.tag) && !((cooldown.get(t.tag) ?? 0) > now.getTime()))
     .slice(0, Math.max(0, maxTasks));
   report.planned = todo.length;
+  const siteOfTag = new Map(todo.map((t) => [t.tag, t.siteId]));
 
   // 6. Envoi par paquets de 100
   const month = monthKey(now);
   for (const batch of chunk(todo, POST_BATCH)) {
     const tags = batch.map((t) => t.tag);
+    const batchSites = [...new Set(batch.map((t) => t.siteId))];
+    const logBatchFailure = async (message: string) => {
+      for (const siteId of batchSites) await logFailure(db, now, { siteId, tag: null, source: "post", message, onDemand: false }, DEDUPE_WEEKLY_MS);
+    };
     await db.dataForSeoSpend.createMany({ data: tags.map((tag) => ({ month, createdAt: now, service: PENDING_SERVICE, costUsd: 0, taskId: tag })) });
     let result;
     try {
@@ -337,19 +422,21 @@ export async function collectRanks(opts: CollectOptions): Promise<CollectReport>
       if (err instanceof DataForSeoApiError && !err.retryable) {
         await deleteMarkers(db, tags);
         report.error = err.message;
+        await logBatchFailure(err.message);
         break;
       }
       // Création incertaine : on garde les marqueurs (la tâche a pu être créée et facturée).
       report.uncertain += batch.length;
-      report.error =
-        err instanceof DataForSeoApiError
-          ? err.message
-          : "L'envoi des relevés a été interrompu : leur création est incertaine, ils seront retrouvés au prochain passage.";
+      report.error = err instanceof DataForSeoApiError ? err.message : SEND_INTERRUPTED_MESSAGE;
+      await logBatchFailure(report.error);
       break;
     }
     const release = [...result.notPosted, ...result.failed.map((f) => f.task)].map((t) => t.tag).filter((t): t is string => Boolean(t));
     await deleteMarkers(db, release);
-    for (const f of result.failed) if (f.task.tag) cooldown.set(f.task.tag, now.getTime() + COOLDOWN_MS);
+    for (const f of result.failed) {
+      if (f.task.tag) cooldown.set(f.task.tag, now.getTime() + COOLDOWN_MS);
+      await logFailure(db, now, { siteId: (f.task.tag ? siteOfTag.get(f.task.tag) : undefined) ?? null, tag: f.task.tag ?? null, source: "post", message: f.message, onDemand: false }, DEDUPE_WEEKLY_MS);
+    }
     report.posted += result.posted.length;
     report.uncertain += result.uncertain.length;
     report.failed += result.failed.length;
@@ -360,10 +447,48 @@ export async function collectRanks(opts: CollectOptions): Promise<CollectReport>
     }
     if (result.interruption) {
       report.error = result.interruption.message;
+      await logBatchFailure(result.interruption.message);
       break;
     }
   }
   return report;
+}
+
+/**
+ * Ingestion des relevés prêts et nettoyage des marqueurs, SANS envoi ni plafond (gratuit) : sert au passage rapide des relevés à
+ * la demande. Sans client : rien n'est appelé.
+ */
+export async function ingestPending(opts: { client: DataForSeoClient | null; prisma?: PrismaClient; now?: Date }): Promise<{ ingested: number; ingestErrors: number; error?: string }> {
+  if (!opts.client) return { ingested: 0, ingestErrors: 0, error: NOT_CONFIGURED_MESSAGE };
+  const now = opts.now ?? new Date();
+  const db = opts.prisma ?? (await defaultPrisma());
+  const report: CollectReport = {
+    state: "ok",
+    weekStart: weekStartOf(now),
+    ingested: 0,
+    ingestErrors: 0,
+    planned: 0,
+    posted: 0,
+    uncertain: 0,
+    failed: 0,
+    skippedNoLocation: 0,
+    capReached: false,
+  };
+  await ingest(db, opts.client, report, now);
+  await cleanupMarkers(db, now);
+  return { ingested: report.ingested, ingestErrors: report.ingestErrors, ...(report.error ? { error: report.error } : {}) };
+}
+
+/** Nombre de marqueurs « en cours » d'un relevé à la demande (étiquette finissant par `:od`, non périmés). */
+export async function countOnDemandPending(db?: PrismaClient, now: Date = new Date()): Promise<number> {
+  const client = db ?? (await defaultPrisma());
+  return client.dataForSeoSpend.count({
+    where: {
+      service: PENDING_SERVICE,
+      taskId: { endsWith: ON_DEMAND_TAG_SUFFIX },
+      createdAt: { gte: new Date(now.getTime() - PENDING_MAX_AGE_MS) },
+    },
+  });
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -385,6 +510,8 @@ export interface CollectionStatus {
   skippedNoLocation: number;
   /** Date ISO du dernier relevé DataForSEO, ou null. */
   lastCheckedAt: string | null;
+  /** Échec le plus récent du relevé hebdomadaire (24 h) dont le relevé n'a pas été refait depuis, ou null. */
+  lastFailure: { at: string; message: string } | null;
 }
 
 export interface CollectionStatusOptions {
@@ -417,6 +544,9 @@ export async function getCollectionStatus(opts: CollectionStatusOptions = {}): P
   });
   const lastCheckedAt = last._max.checkedAt ? last._max.checkedAt.toISOString() : null;
 
+  const failures = await loadOpenWeeklyFailures(db, { siteId: opts.siteId, now });
+  const lastFailure = failures[0] ? { at: failures[0].at, message: failures[0].message } : null;
+
   let state: CollectionState;
   let message: string;
   if (!configured) {
@@ -436,7 +566,9 @@ export async function getCollectionStatus(opts: CollectionStatusOptions = {}): P
     message = `Le plafond mensuel DataForSEO (${spend.capUsd} $) est atteint : ${missing} relevé(s) manquent et reprendront le mois prochain.`;
   } else {
     state = "collecting";
-    message = `Relevé en cours : ${collected} position(s) collectée(s) sur ${expected} cette semaine${pending > 0 ? `, ${pending} en attente de DataForSEO` : ""}. La suite arrive d'elle-même, vous n'avez rien à faire.`;
+    message = lastFailure
+      ? `Relevé en cours avec un échec : ${collected} position(s) collectée(s) sur ${expected}. Dernier échec : ${/[.!?…]$/.test(lastFailure.message) ? lastFailure.message : `${lastFailure.message}.`} Nouvelle tentative automatique.`
+      : `Relevé en cours : ${collected} position(s) collectée(s) sur ${expected} cette semaine${pending > 0 ? `, ${pending} en attente de DataForSEO` : ""}. La suite arrive d'elle-même, vous n'avez rien à faire.`;
   }
-  return { configured, state, message, weekStart, spend, expected, collected, pending, missing, skippedNoLocation: plan.skippedNoLocation, lastCheckedAt };
+  return { configured, state, message, weekStart, spend, expected, collected, pending, missing, skippedNoLocation: plan.skippedNoLocation, lastCheckedAt, lastFailure };
 }

@@ -3,6 +3,7 @@ import { findOwnRank, ownedFeatures, toRankResults, type ParsedSerp } from "@/li
 import { matchesGscPage, pageScopeRule } from "@/lib/seo/scope-filter";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { domainAliasesFor } from "@/lib/seo/superviseur/blog/site-profiles";
+import { ON_DEMAND_TAG_SUFFIX } from "@/lib/seo/rank-releve-types";
 import { MAX_HOLDERS_PER_FEATURE, RANK_DEVICES, type FeatureHolders, type IsoDay, type RankDevice } from "@/lib/seo/rank-types";
 import type { SiteScope } from "@/lib/seo/types";
 
@@ -22,13 +23,20 @@ export interface RankKey {
   locationCode: number;
   /** Lundi (UTC) de la semaine de PLANIFICATION. */
   weekStart: IsoDay;
+  /** Relevé à la demande : l'étiquette porte le suffixe `:od` (propriété absente pour un relevé hebdomadaire). */
+  onDemand?: boolean;
 }
 
-const TAG_RE = /^acc:(.+):([dm]):(\d{1,9}):(\d{4}-\d{2}-\d{2})$/;
+const TAG_RE = /^acc:(.+):([dm]):(\d{1,9}):(\d{4}-\d{2}-\d{2})(:od)?$/;
 
-/** `acc:<keywordId>:<d|m>:<locationCode>:<weekStart>` */
+/** `acc:<keywordId>:<d|m>:<locationCode>:<weekStart>` + `:od` pour un relevé à la demande. */
 export function buildRankTag(key: RankKey): string {
-  return `acc:${key.keywordId}:${key.device === "mobile" ? "m" : "d"}:${key.locationCode}:${key.weekStart}`;
+  return `acc:${key.keywordId}:${key.device === "mobile" ? "m" : "d"}:${key.locationCode}:${key.weekStart}${key.onDemand ? ON_DEMAND_TAG_SUFFIX : ""}`;
+}
+
+/** Étiquette hebdomadaire équivalente (sans le suffixe `:od`). */
+export function baseRankTag(tag: string): string {
+  return tag.endsWith(ON_DEMAND_TAG_SUFFIX) ? tag.slice(0, -ON_DEMAND_TAG_SUFFIX.length) : tag;
 }
 
 /** Clé d'un relevé depuis une étiquette ; null pour toute étiquette qui n'est pas la nôtre ou qui est malformée. */
@@ -39,7 +47,9 @@ export function parseRankTag(tag: string | null | undefined): RankKey | null {
   const weekStart = m[4]!;
   const date = new Date(`${weekStart}T00:00:00Z`);
   if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== weekStart) return null;
-  return { keywordId: m[1]!, device: m[2] === "m" ? "mobile" : "desktop", locationCode: Number(m[3]), weekStart };
+  const key: RankKey = { keywordId: m[1]!, device: m[2] === "m" ? "mobile" : "desktop", locationCode: Number(m[3]), weekStart };
+  if (m[5]) key.onDemand = true;
+  return key;
 }
 
 /** Clé texte d'une combinaison (comparaisons d'ensembles). */

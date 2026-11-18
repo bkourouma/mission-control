@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ParsedSerp } from "@/lib/dataforseo/serp-parse";
-import { buildRankData, buildRankTag, expandCombinations, parseRankTag } from "@/lib/seo/rank-collect-logic";
+import { baseRankTag, buildRankData, buildRankTag, expandCombinations, parseRankTag, rankKeyString } from "@/lib/seo/rank-collect-logic";
 import { parseFeatureHolders, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
 
 function serp(overrides: Partial<ParsedSerp> = {}, ownAt?: Record<number, { domain: string; url: string }>): ParsedSerp {
@@ -38,6 +38,25 @@ describe("étiquettes de tâche", () => {
   it("identifiant de mot-clé contenant des deux-points", () => {
     const key = { keywordId: "a:b", device: "desktop" as const, locationCode: 2250, weekStart: "2026-10-12" };
     expect(parseRankTag(buildRankTag(key))).toEqual(key);
+  });
+
+  it("suffixe :od (relevé à la demande) : construit, relu, propriété absente sinon", () => {
+    const key = { keywordId: "ckabc123", device: "mobile" as const, locationCode: 2384, weekStart: "2026-10-19" };
+    const od = { ...key, onDemand: true };
+    expect(buildRankTag(od)).toBe("acc:ckabc123:m:2384:2026-10-19:od");
+    expect(buildRankTag({ ...key, onDemand: false })).toBe("acc:ckabc123:m:2384:2026-10-19");
+    expect(parseRankTag("acc:ckabc123:m:2384:2026-10-19:od")).toEqual(od);
+    expect(parseRankTag("acc:ckabc123:m:2384:2026-10-19")).not.toHaveProperty("onDemand");
+    expect(parseRankTag("acc:a:b:d:2250:2026-10-12:od")).toEqual({ keywordId: "a:b", device: "desktop", locationCode: 2250, weekStart: "2026-10-12", onDemand: true });
+    expect(parseRankTag("acc:k:d:2384:2026-10-19:od:od")).toBeNull();
+    expect(parseRankTag("acc:k:d:2384:2026-10-19:odx")).toBeNull();
+  });
+
+  it("baseRankTag : étiquette hebdomadaire équivalente ; rankKeyString ignore onDemand", () => {
+    expect(baseRankTag("acc:k:d:2384:2026-10-19:od")).toBe("acc:k:d:2384:2026-10-19");
+    expect(baseRankTag("acc:k:d:2384:2026-10-19")).toBe("acc:k:d:2384:2026-10-19");
+    const key = { keywordId: "k", device: "desktop" as const, locationCode: 2384, weekStart: "2026-10-19" };
+    expect(rankKeyString({ ...key, onDemand: true })).toBe(rankKeyString(key));
   });
 
   it("étiquettes étrangères ou malformées -> null", () => {

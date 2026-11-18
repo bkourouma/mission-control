@@ -127,6 +127,24 @@ describe("buildSitePatch", () => {
   });
 });
 
+describe("POSITIONS, origine jamais approuvée seule", () => {
+  it("n'apparaît ni dans l'héritage, ni dans une surcharge déjà enregistrée, ni dans le patch", () => {
+    const resp = siteResponse();
+    const withPos = {
+      ...resp,
+      global: { ...resp.global, autoApproveSources: ["AUDIT", "POSITIONS"] as typeof resp.global.autoApproveSources },
+      override: { ...emptyOverride(), autoApproveSources: ["IDEA", "POSITIONS"] as never },
+    };
+    const d = draftFromResponse(withPos);
+    expect(d.autoApproveSources).toEqual({ custom: true, value: ["IDEA"] });
+    expect(inheritedText("autoApproveSources", withPos)).not.toContain("Positions");
+    const inherited = draftFromResponse({ ...withPos, override: emptyOverride() });
+    expect(inherited.autoApproveSources.value).toEqual(["AUDIT"]);
+    const patch = buildSitePatch(base(), { ...base(), autoApproveSources: { custom: true, value: ["AUDIT", "POSITIONS"] } });
+    expect(patch.autoApproveSources).toEqual(["AUDIT"]);
+  });
+});
+
 describe("validateDraft", () => {
   it("un brouillon hérité n'a aucune erreur, même avec des valeurs absurdes en réserve", () => {
     const d = clone(base());

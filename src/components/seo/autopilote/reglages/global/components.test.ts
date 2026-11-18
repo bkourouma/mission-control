@@ -129,6 +129,12 @@ describe("Écran complet : aucun terme technique hors « Détail technique »", 
       expect(outsideDetails(h), a).not.toMatch(FORBIDDEN);
     }
   });
+  it("origine « Positions » : case désactivée avec sa note, jamais cochée", () => {
+    const h = form({ advancedOpen: true });
+    expect(h).toMatch(/<input[^>]*id="source-POSITIONS"[^>]*>|<button[^>]*id="source-POSITIONS"[^>]*>/);
+    expect(h).toMatch(/id="source-POSITIONS"[^>]*disabled|disabled[^>]*id="source-POSITIONS"/);
+    expect(h).toContain("un relevé hebdomadaire peut se tromper");
+  });
   it("formulaire : « Mode de paiement de l'IA », libellés simples, motifs de chemins expliqués", () => {
     const h = form({ advancedOpen: true });
     expect(h).toContain("Mode de paiement de l'IA");

@@ -44,6 +44,12 @@ const site = (over: Partial<AutopilotSiteOverride> = {}): AutopilotSiteOverride 
 const ctx = { siteId: "s1", repoLinked: true };
 
 describe("mergePolicy : héritage", () => {
+  it("retire POSITIONS des sources approuvées automatiquement, même si le global ou le site l'inclut", () => {
+    expect(mergePolicy(global({ autoApproveSources: ["AUDIT", "POSITIONS"] }), null, ctx).autoApproveSources).toEqual(["AUDIT"]);
+    expect(mergePolicy(global(), site({ autoApproveSources: ["POSITIONS", "ALERT"] }), ctx).autoApproveSources).toEqual(["ALERT"]);
+    expect(mergePolicy(global(), null, ctx).autoApproveSources).not.toContain("POSITIONS");
+  });
+
   it("sans surcharge, reprend le global et les défauts", () => {
     const p = mergePolicy(global(), null, ctx);
     expect(p).toMatchObject({

@@ -1,6 +1,7 @@
 import {
   DEFAULT_EDITORIAL_RULES_PATHS,
   NEVER_AUTO_APPROVED_KINDS,
+  NEVER_AUTO_APPROVED_SOURCES,
   POLICY_LIMITS,
 } from "@/lib/seo/autopilote/types";
 import type { SitePolicyPatch } from "@/lib/seo/autopilote/schemas";
@@ -116,6 +117,10 @@ export function linesToText(list: readonly string[]): string {
 const withoutManual = <T extends RecommendationKind>(list: readonly T[]): T[] =>
   list.filter((k) => !(NEVER_AUTO_APPROVED_KINDS as readonly string[]).includes(k));
 
+/** Origines jamais approuvées seules (POSITIONS) : retirées de ce qui est affiché ou envoyé, même si la base les contient encore. */
+export const isNeverAutoSource = (v: string) => (NEVER_AUTO_APPROVED_SOURCES as readonly string[]).includes(v);
+const withoutNeverSources = <T extends string>(list: readonly T[]): T[] => list.filter((v) => !isNeverAutoSource(v));
+
 /** Valeurs qui s'appliquent quand un réglage est « comme le réglage général ». */
 export function inheritedValues(resp: SitePolicyResponse): Values {
   const g = resp.global;
@@ -123,7 +128,7 @@ export function inheritedValues(resp: SitePolicyResponse): Values {
     enabled: g.enabled,
     mergeEnabled: g.mergeEnabled,
     autoApproveKinds: withoutManual(g.autoApproveKinds),
-    autoApproveSources: [...g.autoApproveSources],
+    autoApproveSources: withoutNeverSources(g.autoApproveSources),
     autoApprovePriorities: [...g.autoApprovePriorities],
     autoApproveEfforts: [...g.autoApproveEfforts],
     maxApprovalsPerDay: String(g.maxApprovalsPerDay),
@@ -152,7 +157,7 @@ export function draftFromResponse(resp: SitePolicyResponse): SiteDraft {
     enabled: pick(o?.enabled, inh.enabled),
     mergeEnabled: pick(o?.mergeEnabled, inh.mergeEnabled),
     autoApproveKinds: o?.autoApproveKinds ? { custom: true, value: withoutManual(o.autoApproveKinds) } : { custom: false, value: inh.autoApproveKinds },
-    autoApproveSources: pick(o?.autoApproveSources, inh.autoApproveSources),
+    autoApproveSources: o?.autoApproveSources ? { custom: true, value: withoutNeverSources(o.autoApproveSources) } : { custom: false, value: inh.autoApproveSources },
     autoApprovePriorities: pick(o?.autoApprovePriorities, inh.autoApprovePriorities),
     autoApproveEfforts: pick(o?.autoApproveEfforts, inh.autoApproveEfforts),
     maxApprovalsPerDay: num(o?.maxApprovalsPerDay, inh.maxApprovalsPerDay),
@@ -197,7 +202,12 @@ function serialize(key: FieldKey, value: unknown): unknown {
     case "autoApprovePriorities":
     case "autoApproveEfforts": {
       const list = value as string[];
-      const kept = key === "autoApproveKinds" ? list.filter((k) => !(NEVER_AUTO_APPROVED_KINDS as readonly string[]).includes(k)) : list;
+      const kept =
+        key === "autoApproveKinds"
+          ? list.filter((k) => !(NEVER_AUTO_APPROVED_KINDS as readonly string[]).includes(k))
+          : key === "autoApproveSources"
+            ? list.filter((v) => !isNeverAutoSource(v))
+            : list;
       return ENUM_ORDER[key].filter((v) => kept.includes(v));
     }
     case "maxApprovalsPerDay":
@@ -326,7 +336,7 @@ export function inheritedText(key: FieldKey, resp: SitePolicyResponse): string {
     case "autoApproveKinds":
       return listOf(withoutManual(g.autoApproveKinds), KIND_DISPLAY);
     case "autoApproveSources":
-      return listOf(g.autoApproveSources, SOURCE_LABELS);
+      return listOf(withoutNeverSources(g.autoApproveSources), SOURCE_LABELS);
     case "autoApprovePriorities":
       return listOf(g.autoApprovePriorities, PRIORITY_LABELS);
     case "autoApproveEfforts":

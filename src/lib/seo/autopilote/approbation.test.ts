@@ -51,6 +51,21 @@ describe("evaluateAutoApproval : approbation", () => {
     });
   });
 
+  it("POSITIONS refusé avec SOURCE_NOT_ALLOWED même si la politique l'inclut dans autoApproveSources", () => {
+    const withPositions = policy({ autoApproveSources: ["AUDIT", "POSITIONS"] });
+    expect(evaluateAutoApproval(input({ policy: withPositions }, { source: "POSITIONS" }))).toEqual({
+      approve: false,
+      rule: "SOURCE_NOT_ALLOWED",
+      message: `${AUTOPILOT_RULE_LABELS.SOURCE_NOT_ALLOWED}.`,
+    });
+  });
+
+  it("une autre source du défaut reste approuvée quand POSITIONS est dans la politique", () => {
+    const withPositions = policy({ autoApproveSources: ["AUDIT", "POSITIONS", "SEARCH_CONSOLE"] });
+    expect(evaluateAutoApproval(input({ policy: withPositions }, { source: "AUDIT" }))).toEqual({ approve: true, rule: "POLICY_MATCH" });
+    expect(evaluateAutoApproval(input({ policy: withPositions }, { source: "SEARCH_CONSOLE" }))).toEqual({ approve: true, rule: "POLICY_MATCH" });
+  });
+
   it("approuve avec un verdict de budget favorable", () => {
     expect(evaluateAutoApproval(input(), { ok: true, rule: null, message: "" })).toEqual({ approve: true, rule: "POLICY_MATCH" });
   });

@@ -3,6 +3,9 @@ import { PATTERN_HELP } from "../labels";
 
 /** Textes d'aide propres à l'écran global (vouvoiement, sans jargon). */
 
+/** Note sous l'origine « Positions » : jamais approuvée seule, même si la base la contient encore. */
+export const NEVER_AUTO_SOURCE_NOTE = "Toujours à faire par vous : un relevé hebdomadaire peut se tromper, confirmez-le avant d'agir.";
+
 export const KIND_HELP: Record<RecommendationKind, string> = {
   CODE: "Une modification du site, proposée sous forme de proposition de modification (PR) : elle est soumise à relecture avant d'être mise en ligne.",
   WORDPRESS_DRAFT: "Un brouillon préparé dans WordPress.",

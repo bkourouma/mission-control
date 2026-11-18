@@ -35,6 +35,13 @@ describe("policyToForm", () => {
     expect(f.protectedPaths).toBe("src/contenu/**");
     expect(f.apiUntil).toBe("2026-11-16");
   });
+  it("retire POSITIONS des origines cochées même si le serveur la renvoyait, et ne l'envoie jamais", () => {
+    const withPositions = { ...POLICY, autoApproveSources: ["AUDIT", "POSITIONS"] as typeof POLICY.autoApproveSources };
+    const f = policyToForm(withPositions);
+    expect(f.sources).toEqual(["AUDIT"]);
+    expect(hasChanges(f, f)).toBe(false);
+    expect(buildPatch(f, { ...f, sources: ["AUDIT", "POSITIONS", "ALERT"] })).toMatchObject({ autoApproveSources: ["AUDIT", "ALERT"] });
+  });
   it("retire EXTERNAL_MANUAL même si le serveur le renvoyait", () => {
     const f = policyToForm({ ...POLICY, autoApproveKinds: ["CODE", "EXTERNAL_MANUAL"] });
     expect(f.kinds).toEqual(["CODE"]);

@@ -8,6 +8,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const toUrl = (file: string) => "file:" + file.split("\\").join("/");
 
+import { NO_CHANGE_PREFIX, NO_CHANGE_UNCONFIRMED_PREFIX } from "../types";
+import { RETRY_PENDING_PREFIX, TRANSIENT_LOG_PREFIX } from "./echecs";
+
 let dir: string;
 let db: typeof import("@/lib/db");
 let retour: typeof import("./retour-run");
@@ -56,6 +59,7 @@ async function setup(opts: {
   runStatus?: "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "STOPPED";
   prUrl?: string | null;
   error?: string | null;
+  summary?: string | null;
   costUsd?: number | null;
   recStatus?: string;
   kind?: string;
@@ -72,6 +76,7 @@ async function setup(opts: {
       status: opts.runStatus ?? "SUCCESS",
       prUrl: opts.prUrl ?? null,
       error: opts.error ?? null,
+      summary: opts.summary ?? null,
       costUsd: opts.costUsd ?? null,
     },
   });
@@ -140,13 +145,107 @@ describe("onClaudeRunFinished", () => {
     expect(await rec(s.recId)).toMatchObject({ status: "FAILED", lastError: "Le run Claude a été arrêté avant la fin." });
   });
 
-  it("succès sans PR : FAILED avec le message dédié", async () => {
-    const s = await setup({ runStatus: "SUCCESS", prUrl: null });
+  it("succès sans PR : RESOLVED avec le motif, exécution réussie", async () => {
+    const s = await setup({ runStatus: "SUCCESS", prUrl: null, costUsd: 0.2 });
+    await retour.onClaudeRunFinished(s.runId);
+    const r = await rec(s.recId);
+    expect(r.status).toBe("RESOLVED");
+    // Sans marqueur « RIEN À MODIFIER » : préfixe distinct, donc pas de garde de réouverture.
+    expect(r.lastError?.startsWith(NO_CHANGE_UNCONFIRMED_PREFIX)).toBe(true);
+    expect(r.lastError?.startsWith(NO_CHANGE_PREFIX)).toBe(false);
+    const a = await action(s.actionRunId);
+    expect(a.status).toBe("SUCCEEDED");
+    expect(a.costUsd).toBe(0.2);
+  });
+
+  it("succès sans PR avec résumé : le motif de Claude est affiché", async () => {
+    const s = await setup({ runStatus: "SUCCESS", summary: "RIEN À MODIFIER : la balise canonique existe déjà" });
+    await retour.onClaudeRunFinished(s.runId);
+    const r = await rec(s.recId);
+    expect(r.status).toBe("RESOLVED");
+    expect(r.lastError).toBe(`${NO_CHANGE_PREFIX} : la balise canonique existe déjà`);
+    expect((await action(s.actionRunId)).log).toContain("la balise canonique existe déjà");
+  });
+
+  it("« terminé en erreur (success) » avec « 502 » seulement dans le résumé libre : échec définitif (pas de reprise)", async () => {
+    const s = await setup({ runStatus: "FAILED", error: "Claude a terminé en erreur (success)", summary: "Le site renvoie une erreur 502 sur la page" });
+    await retour.onClaudeRunFinished(s.runId);
+    expect(await rec(s.recId)).toMatchObject({ status: "FAILED" });
+  });
+
+  it("sous-type error_max_turns : définitif même si un événement d'erreur parle de 502", async () => {
+    const s = await setup({ runStatus: "FAILED", error: "Claude a terminé en erreur (error_max_turns)" });
+    await db.prisma.claudeRunEvent.create({ data: { runId: s.runId, seq: 1, kind: "tool_result", title: "curl", detail: "HTTP 502", isError: true } });
+    await retour.onClaudeRunFinished(s.runId);
+    expect((await rec(s.recId)).status).toBe("FAILED");
+  });
+
+  it("« terminé en erreur (success) » avec résumé : la cause est affichée", async () => {
+    const s = await setup({ runStatus: "FAILED", error: "Claude a terminé en erreur (success)", summary: "Le build a échoué sur le type de Foo" });
     await retour.onClaudeRunFinished(s.runId);
     const r = await rec(s.recId);
     expect(r.status).toBe("FAILED");
-    expect(r.lastError).toContain("sans modifier le code");
+    expect(r.lastError?.startsWith("Le run Claude a échoué : ")).toBe(true);
+    expect(r.lastError).toContain("Le build a échoué sur le type de Foo");
+    expect(r.lastError).not.toContain("(success)");
+  });
+
+  it("« terminé en erreur (success) » sans résumé : le dernier événement en erreur est affiché", async () => {
+    const s = await setup({ runStatus: "FAILED", error: "Claude a terminé en erreur (success)" });
+    await db.prisma.claudeRunEvent.createMany({
+      data: [
+        { runId: s.runId, seq: 1, kind: "tool_result", title: "bash: npm test", detail: "ancienne erreur", isError: true },
+        { runId: s.runId, seq: 2, kind: "tool_result", title: "bash: npm run build", detail: "Type error dans Foo.ts", isError: true },
+        { runId: s.runId, seq: 3, kind: "text", title: "ok", isError: false },
+      ],
+    });
+    await retour.onClaudeRunFinished(s.runId);
+    const r = await rec(s.recId);
+    expect(r.status).toBe("FAILED");
+    expect(r.lastError).toContain("Type error dans Foo.ts");
+    expect(r.lastError).not.toContain("ancienne erreur");
+    expect(r.lastError).not.toContain("(success)");
+  });
+
+  it("échec passager au 1er essai : APPROVED en attente de reprise, exécution FAILED au journal « Échec passager »", async () => {
+    const s = await setup({ runStatus: "FAILED", error: "GraphQL: Something went wrong", costUsd: 0.3 });
+    await retour.onClaudeRunFinished(s.runId);
+    const r = await rec(s.recId);
+    expect(r.status).toBe("APPROVED");
+    expect(r.lastError?.startsWith(RETRY_PENDING_PREFIX)).toBe(true);
+    const a = await action(s.actionRunId);
+    expect(a.status).toBe("FAILED");
+    expect(a.log).toMatch(new RegExp(`Z ${TRANSIENT_LOG_PREFIX}`));
+    expect(a.costUsd).toBe(0.3);
+  });
+
+  it("échec passager avec déjà 2 échecs passagers journalisés : FAILED, reprises épuisées", async () => {
+    const s = await setup({ runStatus: "FAILED", error: "HTTP 502 Bad Gateway" });
+    for (let i = 0; i < 2; i++) {
+      const old = await journal.startActionRun(s.recId, "CODE", new Date());
+      await journal.finishActionRun(old.id, { status: "FAILED", log: `${TRANSIENT_LOG_PREFIX} (reprise automatique ${i + 1}/2 prévue) : 502` });
+    }
+    await retour.onClaudeRunFinished(s.runId);
+    const r = await rec(s.recId);
+    expect(r.status).toBe("FAILED");
+    expect(r.lastError?.startsWith(TRANSIENT_LOG_PREFIX)).toBe(true);
+    expect(r.lastError).toContain("reprises automatiques n'ont pas suffi");
+    expect((await action(s.actionRunId)).log).toMatch(new RegExp(`Z ${TRANSIENT_LOG_PREFIX}`));
+  });
+
+  it("husky : FAILED avec un message explicite", async () => {
+    const s = await setup({ runStatus: "FAILED", error: "husky - pre-commit hook exited with code 1" });
+    await retour.onClaudeRunFinished(s.runId);
+    const r = await rec(s.recId);
+    expect(r.status).toBe("FAILED");
+    expect(r.lastError).toContain("contrôle de qualité du dépôt (husky");
     expect((await action(s.actionRunId)).status).toBe("FAILED");
+  });
+
+  it("échec définitif : FAILED, message « Le run Claude a échoué : … » inchangé", async () => {
+    const s = await setup({ runStatus: "FAILED", error: "remote: GH006 protected branch hook declined" });
+    await retour.onClaudeRunFinished(s.runId);
+    expect(await rec(s.recId)).toMatchObject({ status: "FAILED", lastError: "Le run Claude a échoué : remote: GH006 protected branch hook declined" });
   });
 
   it("run non terminé : ne fait rien", async () => {
@@ -203,7 +302,7 @@ describe("closeStaleExecutions", () => {
 
   it("ferme une exécution non-CODE ancienne et fait échouer la recommandation", async () => {
     const s = await setup({ kind: "WORDPRESS_DRAFT", startedAt: ago(45 * MIN), withRun: false });
-    expect(await reprise.closeStaleExecutions({ now })).toEqual({ closed: 1 });
+    expect(await reprise.closeStaleExecutions({ now })).toMatchObject({ closed: 1 });
     expect((await action(s.actionRunId)).status).toBe("FAILED");
     expect((await action(s.actionRunId)).log).toContain("abandonnée : aucun signe de vie");
     expect(await rec(s.recId)).toMatchObject({ status: "FAILED", lastError: "L'exécution a été interrompue (redémarrage du serveur ?). Relancez-la." });
@@ -211,25 +310,25 @@ describe("closeStaleExecutions", () => {
 
   it("laisse une exécution non-CODE récente", async () => {
     const s = await setup({ kind: "WORDPRESS_DRAFT", startedAt: ago(5 * MIN), withRun: false });
-    expect(await reprise.closeStaleExecutions({ now })).toEqual({ closed: 0 });
+    expect(await reprise.closeStaleExecutions({ now })).toMatchObject({ closed: 0 });
     expect((await action(s.actionRunId)).status).toBe("RUNNING");
   });
 
   it("laisse une exécution CODE de 2 h dont le run tourne, et en dessous du seuil", async () => {
     const s = await setup({ runStatus: "RUNNING", startedAt: ago(2 * HOUR) });
-    expect(await reprise.closeStaleExecutions({ now })).toEqual({ closed: 0 });
+    expect(await reprise.closeStaleExecutions({ now })).toMatchObject({ closed: 0 });
     expect((await action(s.actionRunId)).status).toBe("RUNNING");
   });
 
   it("laisse une exécution CODE de plus de 12 h dont le run tourne encore", async () => {
     const s = await setup({ runStatus: "RUNNING", startedAt: ago(13 * HOUR) });
-    expect(await reprise.closeStaleExecutions({ now })).toEqual({ closed: 0 });
+    expect(await reprise.closeStaleExecutions({ now })).toMatchObject({ closed: 0 });
     expect((await action(s.actionRunId)).status).toBe("RUNNING");
   });
 
   it("ferme une exécution CODE ancienne sans run rattaché", async () => {
     const s = await setup({ withRun: false, startedAt: ago(13 * HOUR) });
-    expect(await reprise.closeStaleExecutions({ now })).toEqual({ closed: 1 });
+    expect(await reprise.closeStaleExecutions({ now })).toMatchObject({ closed: 1 });
     expect((await action(s.actionRunId)).status).toBe("FAILED");
     expect((await rec(s.recId)).status).toBe("FAILED");
   });
@@ -240,7 +339,7 @@ describe("closeStaleExecutions", () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const spy = vi.spyOn(db.prisma.seoRecommendation, "findMany").mockRejectedValueOnce(new Error("base occupée"));
     try {
-      expect(await reprise.closeStaleExecutions({ now })).toEqual({ closed: 1 });
+      expect(await reprise.closeStaleExecutions({ now })).toMatchObject({ closed: 1 });
     } finally {
       spy.mockRestore();
       quiet.mockRestore();
@@ -285,10 +384,10 @@ describe("loadCodeLimits", () => {
 
 describe("onClaudeRunFinished : secrets", () => {
   it("masque un secret présent dans l'erreur du run avant de l'écrire dans lastError", async () => {
-    const s = await setup({ runStatus: "FAILED", error: "git push refusé (token=abcdef1234567890abcdef)" });
+    const s = await setup({ runStatus: "FAILED", error: "échec du build (token=abcdef1234567890abcdef)" });
     await retour.onClaudeRunFinished(s.runId);
     const r = await rec(s.recId);
-    expect(r.lastError).toContain("git push refusé");
+    expect(r.lastError).toContain("échec du build");
     expect(r.lastError).not.toContain("abcdef1234567890abcdef");
   });
 });

@@ -162,13 +162,13 @@ describe("POST appliquer", () => {
       new NextRequest(`http://localhost/api/ingest/runs/${claudeRunId}`, {
         method: "POST",
         headers: { authorization: `Bearer ${INGEST_TOKEN}`, "content-type": "application/json" },
-        body: JSON.stringify({ status: "FAILED", error: "git push refusé" }),
+        body: JSON.stringify({ status: "FAILED", error: "build cassé" }),
       }),
       { params: Promise.resolve({ id: claudeRunId! }) } as never,
     );
     const after = await db.prisma.seoRecommendation.findUniqueOrThrow({ where: { id: reco.id } });
     expect(after.status).toBe("FAILED");
-    expect(after.lastError).toContain("git push refusé");
+    expect(after.lastError).toContain("build cassé");
   });
 
   it("200 : site sans identifiant Umami, dépôt relié sous l'identifiant du site -> run Claude en file (même clé que les mots-clés)", async () => {

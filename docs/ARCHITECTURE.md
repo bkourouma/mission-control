@@ -1135,14 +1135,14 @@ PROPOSED ──source disparue──► RESOLVED ──le problème réapparaît
 |---|---|
 | `PROPOSED` | `APPROVED`, `DISMISSED`, `RESOLVED` (source disparue : problème d'audit corrigé, alerte résolue ; automatique) |
 | `APPROVED` | `IN_PROGRESS`, `DONE` (action faite à la main ou déjà réalisée), `DISMISSED`, `FAILED` |
-| `IN_PROGRESS` | `PR_OPEN` (CODE), `DONE` (non-CODE), `APPROVED` (relâchement du verrou quand les plafonds, rejoués juste après la prise, sont dépassés), `FAILED`, `DISMISSED` |
+| `IN_PROGRESS` | `PR_OPEN` (CODE), `DONE` (non-CODE), `APPROVED` (relâchement du verrou quand les plafonds, rejoués juste après la prise, sont dépassés ; ou reprise automatique après un échec passager, au plus 2 fois), `RESOLVED` (CODE seulement : le run Claude s'est terminé sans modifier le code ; son motif est dans `lastError`), `PROPOSED` (EXTERNAL_MANUAL seulement : action « à faire à la main » restée en cours plus de 14 jours sans exécution), `FAILED`, `DISMISSED` |
 | `PR_OPEN` | `INTEGRATED`, `MERGED` (l'utilisateur a fusionné la PR lui-même), `FAILED` (PR fermée sans fusion, CI en échec persistant, conflit), `DISMISSED` |
 | `INTEGRATED` | `READY_TO_MERGE`, `PR_OPEN` (retirée de l'intégration : conflit, nouveau commit), `MERGED`, `FAILED`, `DISMISSED` |
 | `READY_TO_MERGE` | `MERGED`, `INTEGRATED` (nouveau commit : à retester), `PR_OPEN`, `FAILED`, `DISMISSED` |
 | `MERGED` | `DONE` |
 | `FAILED` | `APPROVED` (réessayer : `lastError` et tous les champs de suivi PR / CI / revue / intégration sont vidés, `claudeRunId` est gardé), `DISMISSED` |
 | `DISMISSED` | `PROPOSED` (rouvrir à la main ; le motif de rejet est effacé) |
-| `RESOLVED` | `PROPOSED` (le problème réapparaît : l'upsert la **rouvre** automatiquement), `DISMISSED` |
+| `RESOLVED` | `PROPOSED` (le problème réapparaît : l'upsert la **rouvre** automatiquement et efface `lastError` ; exception : une RESOLVED « rien à modifier » confirmée par Claude (marqueur « RIEN À MODIFIER ») n'est pas rouverte pendant 30 jours après sa dernière exécution), `DISMISSED` |
 | `DONE` | aucun (état final) |
 
 **Autopilote (extension).** Trois statuts s'ajoutent, réservés aux recommandations `CODE` : `VERIFYING` (depuis `READY_TO_MERGE` et retour vers lui), `DEPLOYING` (depuis `MERGED`, vers `DONE`, `ROLLED_BACK` ou `FAILED`) et `ROLLED_BACK` (vers `PROPOSED` ou `DISMISSED`) ; la fusion y devient automatique pour les sites gérés par l'autopilote. Le détail est dans « Autopilote SEO (autonomie complète) », qui **révise** aussi la table « Frontière production » ci-dessous pour ces sites.

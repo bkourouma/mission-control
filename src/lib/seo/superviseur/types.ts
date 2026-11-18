@@ -85,6 +85,18 @@ export type ActionRunStatus = (typeof ACTION_RUN_STATUSES)[number];
 export const PASS_TRIGGERS = ["AUTO", "MANUAL", "EVENT"] as const;
 export type PassTrigger = (typeof PASS_TRIGGERS)[number];
 
+/**
+ * Début de `lastError` d'une recommandation RESOLVED quand Claude a conclu explicitement, avec le marqueur « RIEN À MODIFIER : » de la
+ * consigne, qu'il n'y avait rien à modifier (retour-run.ts). Sert de marqueur : pendant `NO_CHANGE_GUARD_DAYS` jours après la dernière
+ * exécution, un nouveau passage du superviseur ne la rouvre PAS d'office (store.ts), sinon l'autopilote la ferait relancer en boucle.
+ * Une rouverture à la main reste possible.
+ */
+export const NO_CHANGE_PREFIX = "Aucune modification nécessaire";
+/** Début de `lastError` d'une RESOLVED quand Claude n'a rien modifié SANS donner le marqueur : constat sans garde, rouverte comme toute RESOLVED. */
+export const NO_CHANGE_UNCONFIRMED_PREFIX = "Aucune modification faite";
+/** Durée de la garde de réouverture d'une RESOLVED « rien à modifier », comptée depuis sa dernière exécution. */
+export const NO_CHANGE_GUARD_DAYS = 30;
+
 // ── Constantes et plafonds ───────────────────────────────────
 
 /** Taille maximale du journal d'une exécution (SeoActionRun.log), en caractères. */

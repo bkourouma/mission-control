@@ -60,7 +60,7 @@ describe("followPullRequests", () => {
     expect(second.updated).toBe(0);
   });
 
-  it("(1) run terminé sans PR : la recommandation échoue ; run encore en cours : inchangée ; non CODE ignorée", async () => {
+  it("(1) run terminé sans PR : la recommandation est résolue (rien à modifier, pas un échec) ; run encore en cours : inchangée ; non CODE ignorée", async () => {
     const noPr = await mkRun();
     const running = await mkRun({ status: "RUNNING" });
     const a = await mkRec("IN_PROGRESS", noPr.id);
@@ -68,7 +68,7 @@ describe("followPullRequests", () => {
     const c = await mkRec("IN_PROGRESS", noPr.id, { kind: "EXTERNAL_MANUAL" });
     const res = await suivi.followPullRequests();
     expect(res.errors).toEqual([]);
-    expect((await row(a)).status).toBe("FAILED");
+    expect((await row(a)).status).toBe("RESOLVED");
     expect((await row(b)).status).toBe("IN_PROGRESS");
     expect((await row(c)).status).toBe("IN_PROGRESS");
   });

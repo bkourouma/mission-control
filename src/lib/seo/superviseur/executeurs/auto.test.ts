@@ -99,7 +99,7 @@ describe("createAutoExecutor", () => {
     expect(d.enqueueAudit).not.toHaveBeenCalled();
     expect(d.requestSpeedMeasure).not.toHaveBeenCalled();
     expect(out.type).toBe("waiting");
-    expect(out.summary).toContain("plafond DataForSEO");
+    expect(out.summary).toContain("Relever maintenant");
     expect(log).toHaveBeenCalled();
   });
 });

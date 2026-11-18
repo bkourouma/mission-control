@@ -136,6 +136,11 @@ describe("OverrideForm", () => {
     expect(h).toMatch(/aria-label="Propositions ouvertes"[^>]*value="2"|value="2"[^>]*aria-label="Propositions ouvertes"/);
     expect(h).toContain("Personnalisé pour ce site");
   });
+  it("POSITIONS : désactivé et décoché dans une surcharge, avec « Toujours à faire par vous »", () => {
+    const h = form(siteResponse({ override: emptyOverride({ autoApproveSources: ["AUDIT", "POSITIONS"] }) }));
+    expect(h).toContain("Toujours à faire par vous");
+    expect(h).not.toMatch(/id="[^"]*POSITIONS[^"]*"[^>]*data-state="checked"|data-state="checked"[^>]*id="[^"]*POSITIONS[^"]*"/);
+  });
   it("EXTERNAL_MANUAL : désactivé, avec « Toujours à faire par vous »", () => {
     const h = form(siteResponse({ override: emptyOverride({ autoApproveKinds: ["CODE"] }) }));
     expect(h).toContain("Action à faire vous-même");

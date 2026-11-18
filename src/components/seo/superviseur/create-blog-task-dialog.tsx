@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import type { AttenteDto } from "@/lib/seo/superviseur/attente";
 import { cn } from "@/lib/utils";
 import { createBlogTasks, fetchBlogSites } from "./api";
 import { apiErrorText } from "./logic";
@@ -55,8 +56,20 @@ export function formatBlogBadge(site: Pick<BlogSiteOptionDto, "blogFormat" | "bl
   return site.blogFilePath || "src/lib/blog.ts";
 }
 
+const AUTO_APPLY_BASE =
+  "Si coché, la tâche est approuvée et confiée à Claude Code, qui prépare l'article sur une branche dédiée et ouvre la Pull Request GitHub, sous réserve des plafonds (PR ouvertes, budget d'IA). Si un plafond est atteint, la tâche reste « approuvée » et attend. Sinon, la tâche est ajoutée dans « À décider ».";
+
+/** Aide de la case « Approuver et lancer » : texte fixe, plus l'état réel de l'attente quand il est connu. */
+export function autoApplyHelp(attente?: AttenteDto | null): string {
+  const main = attente?.main;
+  if (!main || main.reason.code === "UNKNOWN") return AUTO_APPLY_BASE;
+  const n = main.count;
+  return `${AUTO_APPLY_BASE} En ce moment, ${n} ${n > 1 ? "recommandations approuvées attendent" : "recommandation approuvée attend"} déjà : ${main.reason.label}.`;
+}
+
 export interface CreateBlogTaskDialogProps {
   open: boolean;
+  attente?: AttenteDto | null;
   defaultSiteId?: string;
   onClose: () => void;
   onCreated: (result: CreateBlogTasksResponseDto) => void;
@@ -65,6 +78,7 @@ export interface CreateBlogTaskDialogProps {
 export function CreateBlogTaskDialog({
   open,
   defaultSiteId,
+  attente,
   onClose,
   onCreated,
 }: CreateBlogTaskDialogProps) {
@@ -435,10 +449,10 @@ export function CreateBlogTaskDialog({
             />
             <div className="space-y-0.5">
               <span className="font-medium">
-                Lancer immédiatement la rédaction par Claude Code (approuver et appliquer la tâche)
+                Approuver et lancer la rédaction par Claude Code
               </span>
               <p className="text-xs text-muted-foreground">
-                Si coché, Claude Code prépare tout de suite l&apos;article sur une branche dédiée et ouvre la Pull Request GitHub. Sinon, la tâche est ajoutée dans « À décider ».
+                {autoApplyHelp(attente)}
               </p>
             </div>
           </label>

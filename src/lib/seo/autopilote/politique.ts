@@ -16,6 +16,7 @@ import {
   protectedPatternForSource,
   DEFAULT_PROTECTED_PATHS,
   NEVER_AUTO_APPROVED_KINDS,
+  NEVER_AUTO_APPROVED_SOURCES,
   type AutopilotGlobalPolicy,
   type AutopilotRule,
   type AutopilotSiteOverride,
@@ -48,6 +49,7 @@ export function mergePolicy(
   ctx: { siteId: string; repoLinked: boolean },
 ): EffectiveAutopilotPolicy {
   const never = NEVER_AUTO_APPROVED_KINDS as readonly string[];
+  const neverSources = NEVER_AUTO_APPROVED_SOURCES as readonly string[];
   const kinds = (site?.autoApproveKinds ?? global.autoApproveKinds).filter((k) => !never.includes(k));
   const paused = (site?.pausedAt ?? null) !== null;
 
@@ -75,7 +77,7 @@ export function mergePolicy(
     paused,
     pauseReason: site?.pauseReason ?? null,
     autoApproveKinds: [...new Set(kinds)],
-    autoApproveSources: [...(site?.autoApproveSources ?? global.autoApproveSources)],
+    autoApproveSources: (site?.autoApproveSources ?? global.autoApproveSources).filter((s) => !neverSources.includes(s)),
     autoApprovePriorities: [...(site?.autoApprovePriorities ?? global.autoApprovePriorities)],
     autoApproveEfforts: [...(site?.autoApproveEfforts ?? global.autoApproveEfforts)],
     maxApprovalsPerDay: site?.maxApprovalsPerDay ?? global.maxApprovalsPerDay,
@@ -142,7 +144,11 @@ function toGlobal(row: PolicyRow): AutopilotGlobalPolicy {
     enabled: row.enabled,
     mergeEnabled: row.mergeEnabled,
     autoApproveKinds: readEnumList(row.autoApproveKinds, RECOMMENDATION_KINDS) ?? [...D.autoApproveKinds],
-    autoApproveSources: readEnumList(rawSources, RECOMMENDATION_SOURCES) ?? [...D.autoApproveSources],
+    // Les sources jamais approuvées automatiquement (POSITIONS) sont retirées aussi de la lecture brute : le DEFAUT de la colonne en base
+    // les contient encore, et l'écran de réglages ne doit pas les montrer comme approuvées.
+    autoApproveSources: (readEnumList(rawSources, RECOMMENDATION_SOURCES) ?? [...D.autoApproveSources]).filter(
+      (s) => !(NEVER_AUTO_APPROVED_SOURCES as readonly string[]).includes(s),
+    ),
     autoApprovePriorities: readEnumList(row.autoApprovePriorities, RECOMMENDATION_PRIORITIES) ?? [...D.autoApprovePriorities],
     autoApproveEfforts: readEnumList(row.autoApproveEfforts, RECOMMENDATION_EFFORTS) ?? [...D.autoApproveEfforts],
     maxApprovalsPerDay: row.maxApprovalsPerDay,

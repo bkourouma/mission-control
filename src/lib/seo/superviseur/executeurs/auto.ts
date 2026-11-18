@@ -52,11 +52,11 @@ export function createAutoExecutor(deps: Partial<AutoDeps> = {}): Executor {
       await ctx.log(`Relevé automatique choisi : ${LIBELLES[classe]}.`);
 
       if (classe === "POSITIONS") {
-        await ctx.log("Aucun relevé de positions n'existe à la demande : il est collecté chaque semaine dans le plafond DataForSEO. Rien n'est lancé.");
+        await ctx.log("Les positions sont relevées chaque semaine dans le plafond DataForSEO ; un relevé à la demande existe via le bouton « Relever maintenant » de l'écran Positions (coût affiché avant envoi). Rien n'est lancé ici.");
         return {
           type: "waiting",
           summary:
-            "Le relevé des positions se fait automatiquement chaque semaine dans le plafond DataForSEO ; rien n'est relancé à la demande. Consultez l'écran Positions après le prochain relevé, puis marquez cette recommandation comme faite.",
+            "Le relevé des positions se fait automatiquement chaque semaine dans le plafond DataForSEO ; rien n'est lancé depuis ici. Pour un relevé immédiat, utilisez le bouton « Relever maintenant » de l'écran Positions (le coût est affiché avant l'envoi), puis marquez cette recommandation comme faite.",
         };
       }
 

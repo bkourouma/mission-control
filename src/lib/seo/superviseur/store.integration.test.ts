@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecommendationCandidate, RecommendationPriority, RecommendationStatus } from "./types";
-import { DETAIL_MAX_CHARS, DISMISS_REASON_MAX_CHARS, ERRORS_MAX_CHARS, TITLE_MAX_CHARS } from "./types";
+import { NO_CHANGE_GUARD_DAYS, NO_CHANGE_PREFIX, NO_CHANGE_UNCONFIRMED_PREFIX, DETAIL_MAX_CHARS, DISMISS_REASON_MAX_CHARS, ERRORS_MAX_CHARS, TITLE_MAX_CHARS } from "./types";
 
 /** Stockage des recommandations du superviseur contre une VRAIE base SQLite temporaire (migrate deploy puis Prisma). */
 
@@ -447,6 +447,61 @@ describe("recommandation résolue d'elle-même (RESOLVED)", () => {
     const again = await store.upsertRecommendation(cand(site.id, { title: "Titre neuf", detail: "nouveau" }), T2);
     expect(again).toMatchObject({ created: false, reopened: true });
     expect(again.recommendation).toMatchObject({ status: "PROPOSED", title: "Titre neuf", detail: "nouveau", seenCount: 2, lastSeenAt: T2, decidedAt: null });
+  });
+
+  it("ne rouvre pas une RESOLVED « rien à modifier » : statut, texte et lastError conservés, seenCount avance", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id, { detail: "ancien" }), T0);
+    await store.resolveRecommendation(recommendation.id, T1);
+    const lastError = `${NO_CHANGE_PREFIX} : la page est déjà conforme.`;
+    await db.prisma.seoRecommendation.update({ where: { id: recommendation.id }, data: { lastError } });
+    const again = await store.upsertRecommendation(cand(site.id, { title: "Titre neuf", detail: "nouveau" }), T2);
+    expect(again).toMatchObject({ created: false, reopened: false });
+    expect(again.recommendation).toMatchObject({ status: "RESOLVED", detail: "ancien", lastError, seenCount: 2, lastSeenAt: T2 });
+    expect(again.recommendation.title).not.toBe("Titre neuf");
+  });
+
+  it("la garde « rien à modifier » est bornée : rouverte (lastError effacé) 30 jours après la dernière exécution", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    await store.resolveRecommendation(recommendation.id, T1);
+    await db.prisma.seoRecommendation.update({ where: { id: recommendation.id }, data: { lastError: `${NO_CHANGE_PREFIX} : déjà conforme.` } });
+    const lastRun = new Date(T1.getTime());
+    await db.prisma.seoActionRun.create({ data: { recommendationId: recommendation.id, kind: "CODE", status: "SUCCEEDED", startedAt: lastRun, finishedAt: lastRun } });
+    const justBefore = new Date(lastRun.getTime() + (NO_CHANGE_GUARD_DAYS - 1) * 86_400_000);
+    expect((await store.upsertRecommendation(cand(site.id), justBefore)).recommendation.status).toBe("RESOLVED");
+    const after = new Date(lastRun.getTime() + (NO_CHANGE_GUARD_DAYS + 1) * 86_400_000);
+    const reopened = await store.upsertRecommendation(cand(site.id), after);
+    expect(reopened).toMatchObject({ reopened: true });
+    expect(reopened.recommendation).toMatchObject({ status: "PROPOSED", lastError: null });
+  });
+
+  it("une RESOLVED « aucune modification faite » (sans marqueur confirmé) est rouverte tout de suite", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    await store.resolveRecommendation(recommendation.id, T1);
+    await db.prisma.seoRecommendation.update({ where: { id: recommendation.id }, data: { lastError: `${NO_CHANGE_UNCONFIRMED_PREFIX} : résumé libre` } });
+    const again = await store.upsertRecommendation(cand(site.id), T2);
+    expect(again).toMatchObject({ reopened: true });
+    expect(again.recommendation).toMatchObject({ status: "PROPOSED", lastError: null });
+  });
+
+  it("la rouverture à la main RESOLVED -> PROPOSED efface lastError", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    await store.resolveRecommendation(recommendation.id, T1);
+    await db.prisma.seoRecommendation.update({ where: { id: recommendation.id }, data: { lastError: `${NO_CHANGE_PREFIX} : déjà conforme.` } });
+    const reopened = await store.reopenRecommendation(recommendation.id, T2);
+    expect(reopened).toMatchObject({ status: "PROPOSED", lastError: null });
+  });
+
+  it("une RESOLVED ordinaire (lastError null) est toujours rouverte", async () => {
+    const site = await mkSite();
+    const { recommendation } = await store.upsertRecommendation(cand(site.id), T0);
+    await store.resolveRecommendation(recommendation.id, T1);
+    const again = await store.upsertRecommendation(cand(site.id), T2);
+    expect(again).toMatchObject({ reopened: true });
+    expect(again.recommendation.status).toBe("PROPOSED");
   });
 
   it("un dépôt sur une recommandation PROPOSED ne la signale pas comme rouverte", async () => {

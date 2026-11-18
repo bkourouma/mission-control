@@ -3,6 +3,7 @@ import { AUTOPILOT_GUARDRAILS } from "@/lib/seo-autopilot";
 import type { Recommendation } from "../types";
 import { buildWriterGuidelines } from "../../autopilote/consignes";
 import { DEFAULT_PROTECTED_PATHS } from "../../autopilote/types";
+import { NO_CHANGE_MARKER } from "./echecs";
 import { buildIssue } from "./issue";
 
 const rec = (over: Partial<Recommendation> = {}): Recommendation => ({
@@ -99,5 +100,21 @@ describe("buildIssue", () => {
     expect(body).toContain("ne touchez jamais");
     expect(body).toMatch(/… et \d+ autres/);
     expect(body).toContain("n'affirmez que ce qui figure dans les sources du site");
+  });
+
+  it("la consigne « rien à modifier » est présente, avec le marqueur et sans pull request", () => {
+    const { body } = buildIssue(rec(), { domain: "exemple.com" });
+    expect(body).toContain(`« ${NO_CHANGE_MARKER} : »`);
+    expect(body).toContain("n'ouvrez PAS de pull request");
+    expect(body).toContain("1 à 3 phrases");
+  });
+
+  it("la consigne survit au dépassement : seul le texte de la recommandation est tronqué", () => {
+    const { body } = buildIssue(rec({ detail: "d".repeat(15_000), rationale: "r".repeat(9000) }), { domain: "e.com" });
+    expect(body.length).toBeLessThanOrEqual(10_000);
+    expect(body).toContain(`« ${NO_CHANGE_MARKER} : »`);
+    expect(body).toContain("Recommandation n° rec1");
+    expect(body).toContain(AUTOPILOT_GUARDRAILS);
+    expect(body.endsWith(buildWriterGuidelines())).toBe(true);
   });
 });

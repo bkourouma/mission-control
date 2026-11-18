@@ -21,6 +21,8 @@ import type {
 } from "./types";
 import {
   CI_STATES,
+  NO_CHANGE_GUARD_DAYS,
+  NO_CHANGE_PREFIX,
   DETAIL_MAX_CHARS,
   FIX_STATES,
   DISMISS_REASON_MAX_CHARS,
@@ -149,7 +151,9 @@ function contentOf(c: RecommendationCandidate): Prisma.SeoRecommendationUnchecke
  * - Absente : création au statut PROPOSED (priorité et effort MEDIUM, type CODE par défaut).
  * - Présente : seenCount + 1 et lastSeenAt = now TOUJOURS. Le texte, la priorité, l'effort, la page et sourceRef ne sont rafraîchis
  *   que pour PROPOSED et RESOLVED (REFRESHABLE_STATUSES). Une recommandation RESOLVED (source disparue) est ROUVERTE en PROPOSED
- *   (`reopened`) ; DISMISSED, DONE et MERGED (CLOSED_STATUSES) et les statuts en cours ne changent jamais de statut.
+ *   (`reopened`, `lastError` effacé), SAUF si son `lastError` commence par NO_CHANGE_PREFIX (Claude a conclu explicitement « rien à modifier ») et que
+ *   sa dernière exécution date de moins de NO_CHANGE_GUARD_DAYS jours : elle reste RESOLVED, texte et `lastError` conservés, seuls seenCount et
+ *   lastSeenAt avancent. La rouverture à la main (moveRecommendation RESOLVED -> PROPOSED) efface aussi `lastError` ; DISMISSED, DONE et MERGED (CLOSED_STATUSES) et les statuts en cours ne changent jamais de statut.
  * Sûr en cas de concurrence : une course sur l'unicité (siteId, fingerprint) retombe sur la mise à jour.
  */
 export async function upsertRecommendation(
@@ -186,11 +190,21 @@ export async function upsertRecommendation(
       // Course perdue : une autre écriture a créé la ligne entre-temps, on retombe sur la mise à jour.
     }
   } else if (oneOf(REFRESHABLE_STATUSES, existing.status)) {
+    // RESOLVED « rien à modifier » CONFIRMÉ par Claude (marqueur « RIEN À MODIFIER ») : pas rouverte pendant NO_CHANGE_GUARD_DAYS jours
+    // après sa dernière exécution, sinon l'autopilote la relancerait en boucle. Au-delà, ou sans marqueur, elle est rouverte comme toute RESOLVED.
+    if (existing.status === "RESOLVED" && (existing.lastError ?? "").startsWith(NO_CHANGE_PREFIX)) {
+      const last = await prisma.seoActionRun.findFirst({ where: { recommendationId: existing.id }, orderBy: { startedAt: "desc" }, select: { startedAt: true, finishedAt: true } });
+      const lastAt = last ? (last.finishedAt ?? last.startedAt).getTime() : existing.decidedAt?.getTime() ?? existing.createdAt.getTime();
+      if (now.getTime() - lastAt < NO_CHANGE_GUARD_DAYS * 86_400_000) {
+        const row = await prisma.seoRecommendation.update({ where, data: { seenCount: { increment: 1 }, lastSeenAt: now } });
+        return { recommendation: toRecommendation(row), created: false, reopened: false };
+      }
+    }
     const reopen = existing.status === "RESOLVED";
     // Le statut lu est aussi dans la clause where : si la ligne a été décidée entre-temps, rien n'est rouvert ni réécrit.
     const refreshed = await prisma.seoRecommendation.updateMany({
       where: { id: existing.id, status: existing.status },
-      data: { ...contentOf(c), ...(reopen ? { status: "PROPOSED" } : {}), seenCount: { increment: 1 }, lastSeenAt: now },
+      data: { ...contentOf(c), ...(reopen ? { status: "PROPOSED", lastError: null } : {}), seenCount: { increment: 1 }, lastSeenAt: now },
     });
     if (refreshed.count > 0) {
       const row = await prisma.seoRecommendation.findUniqueOrThrow({ where: { id: existing.id } });
@@ -378,6 +392,8 @@ export async function moveRecommendation(
   const patch = transition(toRecommendation(row), vers, now);
   // Une recommandation rouverte n'a plus de motif de rejet.
   let merged: MoveExtra = vers === "PROPOSED" ? { ...extra, dismissReason: null } : extra;
+  // Rouverture d'une RESOLVED : le motif « rien à modifier » n'a plus lieu d'être affiché.
+  if (row.status === "RESOLVED" && vers === "PROPOSED") merged = { lastError: null, ...merged };
   // « Réessayer » (FAILED -> APPROVED) : repart de zéro. claudeRunId reste (historique, utilisé par DejaEnCours).
   if (row.status === "FAILED" && vers === "APPROVED") {
     merged = {

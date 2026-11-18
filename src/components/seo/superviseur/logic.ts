@@ -6,6 +6,8 @@
 import { redactSecrets } from "@/lib/claude-run-events";
 import { allowedTransitions } from "@/lib/seo/superviseur/statuts";
 import {
+  NO_CHANGE_PREFIX,
+  NO_CHANGE_UNCONFIRMED_PREFIX,
   RECOMMENDATION_KINDS,
   RECOMMENDATION_PRIORITIES,
   RECOMMENDATION_SOURCES,
@@ -142,13 +144,18 @@ export function applyVerb(rec: Pick<RecommendationDto, "status">): "Appliquer" |
 /** Types d'action qu'on peut marquer comme faits à la main (le superviseur ne peut pas le constater lui-même). */
 const MARKABLE_DONE_KINDS: readonly string[] = ["EXTERNAL_MANUAL", "WORDPRESS_DRAFT", "EXTERNAL_AUTO"];
 
+/** Vrai si `lastError` d'une recommandation résolue est en fait le motif « rien à modifier » de Claude (pas une erreur). */
+export function isNoChangeReason(rec: { status: string; lastError: string | null }): boolean {
+  return rec.status === "RESOLVED" && !!rec.lastError && (rec.lastError.startsWith(NO_CHANGE_PREFIX) || rec.lastError.startsWith(NO_CHANGE_UNCONFIRMED_PREFIX));
+}
+
 /** Actions proposées pour une recommandation, d'après le cycle de vie (`allowedTransitions`). */
 export function rowActions(rec: Pick<RecommendationDto, "status" | "kind">): RowActions {
   const allowed = allowedTransitions(rec.status, rec.kind);
   return {
     apply: rec.status === "PROPOSED" ? "apply" : rec.status === "FAILED" || rec.status === "APPROVED" ? "retry" : null,
     dismiss: allowed.includes("DISMISSED"),
-    reopen: rec.status === "DISMISSED",
+    reopen: rec.status === "DISMISSED" || rec.status === "RESOLVED",
     done: MARKABLE_DONE_KINDS.includes(rec.kind) && (rec.status === "APPROVED" || rec.status === "IN_PROGRESS"),
   };
 }
@@ -170,7 +177,7 @@ export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status"
     case "CODE":
       return {
         title: retry ? `${verb} la modification du site ?` : "Appliquer cette modification du site ?",
-        intro: `Une modification du site va être préparée par Claude. Rien n'est publié sans vous.${failedNote}`,
+        intro: `Une modification du site va être préparée par Claude. Rien n'est mis en ligne tant que la proposition n'est pas fusionnée ; selon votre politique d'autonomie, la fusion peut aussi se faire automatiquement.${failedNote}`,
         steps: [
           "Claude prépare la modification dans le dépôt du site, sur une branche à part.",
           "Une proposition de modification (PR) est ouverte sur GitHub, puis testée avec les autres sur un site de test.",
@@ -279,7 +286,7 @@ export function passSummary(pass: Pick<PassDto, "sitesChecked" | "newRecommendat
 // ── Erreurs d'appel ──────────────────────────────────────────
 
 /** Contexte de l'appel, pour un message de repli précis. */
-export type ApiContext = "liste" | "detail" | "appliquer" | "fait" | "rejeter" | "rouvrir" | "passage" | "etat-passage";
+export type ApiContext = "liste" | "detail" | "appliquer" | "fait" | "rejeter" | "rouvrir" | "passage" | "etat-passage" | "attente";
 
 const CONTEXT_FALLBACK: Record<ApiContext, string> = {
   liste: "La liste des recommandations n'a pas pu être chargée.",
@@ -290,6 +297,7 @@ const CONTEXT_FALLBACK: Record<ApiContext, string> = {
   rouvrir: "La réouverture de la recommandation a échoué.",
   passage: "Le passage n'a pas pu être lancé.",
   "etat-passage": "L'état du passage n'a pas pu être lu.",
+  attente: "L'état de l'attente n'a pas pu être lu.",
 };
 
 interface ErrorLike {

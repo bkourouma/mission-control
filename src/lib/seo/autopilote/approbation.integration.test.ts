@@ -298,6 +298,22 @@ describe("recommandations non éligibles", () => {
     expect(await db.prisma.autopilotEvent.count()).toBe(0);
   });
 
+  it("POSITIONS n'est jamais approuvée automatiquement, même si la surcharge du site l'inclut ; AUDIT l'est", async () => {
+    const s = await mkSite();
+    await db.prisma.autopilotSitePolicy.create({ data: { siteId: s.id, autoApproveSources: JSON.stringify(["POSITIONS", "AUDIT"]) } });
+    const byPositions = await mkReco(s.id, { source: "POSITIONS" });
+    const byAudit = await mkReco(s.id, { source: "AUDIT" });
+    const { deps, applied } = makeDeps();
+    const out = await a.runAutoApproval({ now: T0 }, deps);
+    expect(out).toMatchObject({ processed: 1, errors: [] });
+    expect(applied).toEqual([byAudit.id]);
+    expect(await statusOf(byPositions.id)).toBe("PROPOSED");
+    expect(await stateOf(byPositions.id)).toBeNull();
+    expect(await statusOf(byAudit.id)).toBe("IN_PROGRESS");
+    const ev = await events("AUTO_APPROVED");
+    expect(ev.map((e) => e.recommendationId)).toEqual([byAudit.id]);
+  });
+
   it("ALREADY_HANDLED : décision humaine antérieure, retour arrière, attente d'une personne", async () => {
     const s = await mkSite();
     const reopened = await mkReco(s.id, { decidedAt: new Date(T0.getTime() - 86_400_000) });

@@ -349,17 +349,25 @@ async function runUntilMerged() {
   const policy = await pol.loadEffectivePolicy(site.id);
   expect(policy).toMatchObject({ active: true, mergeActive: true, inactiveReason: null, mergeInactiveReason: null });
 
-  // 1. Relevé de positions terminé -> passage du superviseur -> recommandation CODE -> approbation automatique -> run ISSUE.
-  const c1 = await cycle(0);
+  // 1. Relevé de positions terminé -> passage du superviseur -> recommandation CODE (source POSITIONS, jamais approuvée automatiquement).
+  const c1 = await cycle(0, { only: ["events"] });
   expect(stepOf(c1, "events")).toMatchObject({ processed: 1 });
-  expect(stepOf(c1, "approval")).toMatchObject({ processed: 1 });
+  const detected = await onlyRec();
+  expect(detected).toMatchObject({ kind: "CODE", source: "POSITIONS", priority: "MEDIUM", status: "PROPOSED" });
+  // Chemin heureux : la même recommandation devient approuvable (source AUDIT) pour suivre le reste du parcours. Le refus POSITIONS
+  // est couvert par approbation.integration.test.ts.
+  await db.prisma.seoRecommendation.update({ where: { id: detected.id }, data: { source: "AUDIT" } });
+  // Approbation automatique -> run ISSUE.
+  const c1b = await cycle(0, { only: ["approval"] });
+  expect(stepOf(c1b, "approval")).toMatchObject({ processed: 1 });
   const reco = await onlyRec();
-  expect(reco).toMatchObject({ siteId: site.id, kind: "CODE", source: "POSITIONS", priority: "HIGH", status: "IN_PROGRESS" });
+  // MEDIUM : un seul appareil dans le relevé, pas de confirmation par l'autre (HIGH l'exige).
+  expect(reco).toMatchObject({ siteId: site.id, kind: "CODE", source: "AUDIT", priority: "MEDIUM", status: "IN_PROGRESS" });
   expect(await st.getRecState(reco.id)).toMatchObject({ approvedBy: "AUTOPILOT", approvalRule: "POLICY_MATCH", attentionReason: null });
   const issueRun = await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: reco.claudeRunId as string } });
   expect(issueRun).toMatchObject({ kind: "ISSUE", status: "QUEUED", repo: REPO, auto: true, prUrl: null });
   expect(await db.prisma.autopilotSiteState.findUnique({ where: { siteId: site.id } })).toMatchObject({ lastRankWeek: "2026-10-26" });
-  expect(journal).toEqual([["AUTO_APPROVED", "EVENT_DETECTED", "PASS_TRIGGERED"]]);
+  expect(journal).toEqual([["EVENT_DETECTED", "PASS_TRIGGERED"], ["AUTO_APPROVED"]]);
 
   // 2. Fin du run (le relais) avec une PR ouverte, puis suivi de la PR : PR_OPEN -> INTEGRATED -> READY_TO_MERGE.
   const pr = w.addPr(PR_NUMBER, BRANCH, ["src/app/page.tsx"]);

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { CheckCircle2, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { AttentePanel } from "./attente-panel";
 import { ApplyDialog, DismissDialog } from "./apply-dialog";
 import { CreateBlogTaskDialog } from "./create-blog-task-dialog";
 import { DetailPanel } from "./detail-panel";
@@ -37,7 +38,10 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
         onAddBlog={inbox.openBlogDialog}
       />
 
+      <AttentePanel attente={inbox.attente} error={inbox.attenteError} />
+
       <CreateBlogTaskDialog
+        attente={inbox.attente}
         open={inbox.blogDialogOpen}
         defaultSiteId={inbox.filters.site || undefined}
         onClose={inbox.closeBlogDialog}
@@ -80,6 +84,7 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
       </h2>
       <RecommendationList
         items={inbox.items}
+        attente={inbox.attente}
         total={inbox.total}
         loading={inbox.loading}
         error={inbox.listError}

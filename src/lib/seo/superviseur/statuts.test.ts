@@ -25,7 +25,7 @@ const KINDS: readonly RecommendationKind[] = ["CODE", "WORDPRESS_DRAFT", "EXTERN
 const ATTENDU_CODE: Record<RecommendationStatus, readonly RecommendationStatus[]> = {
   PROPOSED: ["APPROVED", "DISMISSED", "RESOLVED"],
   APPROVED: ["IN_PROGRESS", "DONE", "DISMISSED", "FAILED"],
-  IN_PROGRESS: ["PR_OPEN", "FAILED", "DISMISSED", "APPROVED"],
+  IN_PROGRESS: ["PR_OPEN", "FAILED", "DISMISSED", "APPROVED", "RESOLVED"],
   PR_OPEN: ["INTEGRATED", "MERGED", "FAILED", "DISMISSED"],
   INTEGRATED: ["READY_TO_MERGE", "PR_OPEN", "MERGED", "FAILED", "DISMISSED"],
   READY_TO_MERGE: ["MERGED", "INTEGRATED", "PR_OPEN", "VERIFYING", "FAILED", "DISMISSED"],
@@ -57,8 +57,14 @@ const ATTENDU_HORS_CODE: Record<RecommendationStatus, readonly RecommendationSta
   ROLLED_BACK: ["PROPOSED", "DISMISSED"],
 };
 
+/** Une action à faire soi-même restée en cours trop longtemps est remise « à examiner » (IN_PROGRESS vers PROPOSED), seule exception. */
+const ATTENDU_MANUEL: Record<RecommendationStatus, readonly RecommendationStatus[]> = {
+  ...ATTENDU_HORS_CODE,
+  IN_PROGRESS: [...ATTENDU_HORS_CODE.IN_PROGRESS, "PROPOSED"],
+};
+
 function attendu(kind: RecommendationKind) {
-  return kind === "CODE" ? ATTENDU_CODE : ATTENDU_HORS_CODE;
+  return kind === "CODE" ? ATTENDU_CODE : kind === "EXTERNAL_MANUAL" ? ATTENDU_MANUEL : ATTENDU_HORS_CODE;
 }
 
 const MAINTENANT = new Date("2026-10-27T10:00:00.000Z");
@@ -192,6 +198,22 @@ describe("transition : refus", () => {
       expect(transition({ status: "RESOLVED", kind }, "DISMISSED", MAINTENANT)).toEqual({ status: "DISMISSED", decidedAt: MAINTENANT });
       expect(canTransition("RESOLVED", "APPROVED", kind)).toBe(false);
       expect(canTransition("APPROVED", "RESOLVED", kind)).toBe(false);
+    }
+  });
+
+  it("IN_PROGRESS vers RESOLVED : Claude n'a rien modifié, sans decidedAt, réservé aux modifications du site (CODE)", () => {
+    expect(transition({ status: "IN_PROGRESS", kind: "CODE" }, "RESOLVED", MAINTENANT)).toEqual({ status: "RESOLVED" });
+    for (const kind of KINDS.filter((k) => k !== "CODE")) {
+      expect(canTransition("IN_PROGRESS", "RESOLVED", kind)).toBe(false);
+      expect(() => transition({ status: "IN_PROGRESS", kind }, "RESOLVED")).toThrow(TransitionRefusee);
+    }
+  });
+
+  it("IN_PROGRESS vers PROPOSED : réservé aux actions à faire soi-même", () => {
+    expect(transition({ status: "IN_PROGRESS", kind: "EXTERNAL_MANUAL" }, "PROPOSED", MAINTENANT)).toEqual({ status: "PROPOSED" });
+    for (const kind of KINDS.filter((k) => k !== "EXTERNAL_MANUAL")) {
+      expect(canTransition("IN_PROGRESS", "PROPOSED", kind)).toBe(false);
+      expect(() => transition({ status: "IN_PROGRESS", kind }, "PROPOSED")).toThrow(TransitionRefusee);
     }
   });
 

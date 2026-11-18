@@ -28,6 +28,7 @@ import {
   FIELD_LABELS,
   hasDraftChanges,
   inheritedText,
+  isNeverAutoSource,
   validateDraft,
 } from "./logic";
 import type { DraftErrors, Field, FieldKey, SiteDraft } from "./logic";
@@ -37,7 +38,11 @@ const KIND_OPTIONS: CheckOption<(typeof RECOMMENDATION_KINDS)[number]>[] = RECOM
   label: KIND_DISPLAY[k],
   lockedNote: (NEVER_AUTO_APPROVED_KINDS as readonly string[]).includes(k) ? "Toujours à faire par vous" : undefined,
 }));
-const SOURCE_OPTIONS = RECOMMENDATION_SOURCES.map((v) => ({ value: v, label: SOURCE_LABELS[v] }));
+const SOURCE_OPTIONS: CheckOption<(typeof RECOMMENDATION_SOURCES)[number]>[] = RECOMMENDATION_SOURCES.map((v) => ({
+  value: v,
+  label: SOURCE_LABELS[v],
+  lockedNote: isNeverAutoSource(v) ? "Toujours à faire par vous" : undefined,
+}));
 const PRIORITY_OPTIONS = RECOMMENDATION_PRIORITIES.map((v) => ({ value: v, label: PRIORITY_LABELS[v] }));
 const EFFORT_OPTIONS = RECOMMENDATION_EFFORTS.map((v) => ({ value: v, label: EFFORT_LABELS[v] }));
 

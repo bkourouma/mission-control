@@ -236,7 +236,7 @@ export const AUTOPILOT_POLICY_DEFAULTS: Readonly<AutopilotPolicyValues> = {
   enabled: true,
   mergeEnabled: true,
   autoApproveKinds: ["CODE", "WORDPRESS_DRAFT", "EXTERNAL_AUTO"],
-  autoApproveSources: ["AUDIT", "ALERT", "IDEA", "AGENT", "SEARCH_CONSOLE", "POSITIONS", "SUPERVISOR"],
+  autoApproveSources: ["AUDIT", "ALERT", "IDEA", "AGENT", "SEARCH_CONSOLE", "SUPERVISOR"],
   autoApprovePriorities: ["HIGH", "MEDIUM"],
   autoApproveEfforts: ["SMALL", "MEDIUM"],
   maxApprovalsPerDay: 5,
@@ -257,6 +257,14 @@ export const AUTOPILOT_POLICY_DEFAULTS: Readonly<AutopilotPolicyValues> = {
 
 /** EXTERNAL_MANUAL n'est JAMAIS approuvé automatiquement, quelle que soit la politique : une personne seule peut faire ces actions. */
 export const NEVER_AUTO_APPROVED_KINDS: readonly RecommendationKind[] = ["EXTERNAL_MANUAL"];
+
+/**
+ * Sources de recommandation JAMAIS approuvées automatiquement, même si une politique en base les inclut ; une personne peut toujours
+ * les approuver à la main. POSITIONS : les relevés de positions sont hebdomadaires et volatils, et une valeur à null signifie « hors
+ * top 100 » OU « échec d'analyse » ; une fausse chute déclenchait un vrai run Claude et une PR. À lever seulement quand les positions
+ * seront confirmées par un relevé à la demande.
+ */
+export const NEVER_AUTO_APPROVED_SOURCES: readonly RecommendationSource[] = ["POSITIONS"];
 
 /** Bornes des réglages numériques (validées par les schémas zod et les écrans). */
 export const POLICY_LIMITS = {

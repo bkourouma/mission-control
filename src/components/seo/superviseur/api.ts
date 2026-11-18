@@ -3,6 +3,7 @@
  * `status` 404 = route absente ou recommandation introuvable, 409 = conflit (statut changé, passage déjà en cours).
  */
 import { api } from "@/lib/api-client";
+import type { AttenteDto } from "@/lib/seo/superviseur/attente";
 import type { InboxFilters } from "./types";
 import type {
   ApplyResultDto,
@@ -55,3 +56,6 @@ export const fetchBlogSites = () => api<BlogSitesResponseDto>(`${BASE}/blog`);
 /** Crée une ou plusieurs recommandations de blog dans le superviseur à partir de mots-clés. */
 export const createBlogTasks = (body: CreateBlogTasksRequestDto) =>
   api<CreateBlogTasksResponseDto>(`${BASE}/blog`, { method: "POST", body });
+
+/** Pourquoi les recommandations approuvées n'avancent pas (plafonds, abonnement, dépôt occupé...). */
+export const fetchAttente = () => api<AttenteDto>(`${BASE}/attente`);

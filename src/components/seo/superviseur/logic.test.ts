@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RECOMMENDATION_KINDS, RECOMMENDATION_STATUSES, type RecommendationStatus } from "@/lib/seo/superviseur/types";
+import { NO_CHANGE_PREFIX, NO_CHANGE_UNCONFIRMED_PREFIX, RECOMMENDATION_KINDS, RECOMMENDATION_STATUSES, type RecommendationStatus } from "@/lib/seo/superviseur/types";
 import {
   DEFAULT_FILTERS,
   STAGES,
@@ -15,6 +15,7 @@ import {
   filtersToSearch,
   hasActiveFilters,
   isConflict,
+  isNoChangeReason,
   isNotFound,
   listQuery,
   passErrorLines,
@@ -206,6 +207,9 @@ describe("textes", () => {
     expect(bannerText({ ...zero, READY_TO_MERGE: 1 })).toBe("1 prête à fusionner");
     expect(bannerText(zero)).toMatch(/Aucune recommandation/);
     expect(bannerText(null)).toMatch(/au même endroit/);
+    expect(bannerText(null)).not.toMatch(/appliquez|suivez/);
+    expect(bannerText({ ...zero, APPROVED: 38 })).toBe("38 approuvées en attente de lancement");
+    expect(bannerText({ ...zero, APPROVED: 1, PR_OPEN: 2, PROPOSED: 1 })).toBe("1 à décider · 1 approuvée en attente de lancement · 2 en cours");
   });
 });
 
@@ -292,7 +296,14 @@ describe("RESOLVED et étape « closed »", () => {
     expect(listQuery(f, { limit: 50, offset: 0 })).toContain("status=RESOLVED");
   });
   it("actions d'une recommandation résolue d'elle-même", () => {
-    expect(rowActions({ status: "RESOLVED", kind: "CODE" })).toEqual({ apply: null, dismiss: true, reopen: false, done: false });
+    expect(rowActions({ status: "RESOLVED", kind: "CODE" })).toEqual({ apply: null, dismiss: true, reopen: true, done: false });
+  });
+  it("isNoChangeReason : seulement RESOLVED avec un préfixe « rien à modifier »", () => {
+    expect(isNoChangeReason({ status: "RESOLVED", lastError: `${NO_CHANGE_PREFIX} : déjà conforme` })).toBe(true);
+    expect(isNoChangeReason({ status: "RESOLVED", lastError: `${NO_CHANGE_UNCONFIRMED_PREFIX} : résumé` })).toBe(true);
+    expect(isNoChangeReason({ status: "RESOLVED", lastError: "Timeout" })).toBe(false);
+    expect(isNoChangeReason({ status: "FAILED", lastError: `${NO_CHANGE_PREFIX} : x` })).toBe(false);
+    expect(isNoChangeReason({ status: "RESOLVED", lastError: null })).toBe(false);
   });
 });
 

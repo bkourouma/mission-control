@@ -10,7 +10,8 @@
  *   `buildSerpFeaturesView`) et passent la vue aux composants.
  *
  * Conventions de lecture des positions :
- * - une « position » est un entier 1..100 ; `null` = non classé dans le top 100 (compte pour 100 dans la moyenne) ;
+ * - une « position » est un entier 1..100 ; `null` = non classé dans le top 100, affiché « Hors top 100 » (`NOT_RANKED_LABEL`), et
+ *   EXCLU des moyennes affichées (voir `rank-metrics-average.ts`) ;
  * - « variation » / « gain » en places : POSITIF = le site monte (previousPosition − position) ;
  * - l'unité d'un relevé est la semaine (`weekStart` = lundi) : une « période » est un ensemble de semaines.
  */
@@ -59,8 +60,31 @@ export type RankEmptyKind =
   | "first-check-pending" // des mots-clés, relevés possibles, mais aucun relevé encore
   | "no-data-for-settings"; // des relevés existent, mais pas pour cet appareil / ce lieu / ces étiquettes / cette période
 
-/** Bandeaux à afficher AU-DESSUS des chiffres (en plus des chiffres). */
-export type RankBanner = "cap-reached" | "not-configured" | "archived";
+/**
+ * Bandeaux à afficher AU-DESSUS des chiffres (en plus des chiffres). `stale-data` : le dernier relevé de la série affichée (appareil +
+ * lieu) a plus de `STALE_AFTER_DAYS` jours (voir `rank-metrics-freshness.ts`).
+ */
+export type RankBanner = "cap-reached" | "not-configured" | "archived" | "stale-data";
+
+/** Fraîcheur du dernier relevé d'un appareil, au lieu choisi. */
+export interface RankDeviceFreshness {
+  /** Date réelle du dernier relevé (ISO complet, `SeoRankCheck.checkedAt`) ; null = aucun relevé. */
+  latestCheckedAt: string | null;
+  /** Âge en jours entiers à `RankContext.asOf` ; null = aucun relevé. */
+  ageDays: number | null;
+}
+
+/** Fraîcheur de la série AFFICHÉE (appareil et lieu des réglages) et de l'autre appareil. */
+export interface RankSeriesFreshness {
+  /** Appareil de la série affichée (celui des réglages). */
+  device: RankDevice;
+  /** Dernier relevé de la série affichée (même objet que `byDevice[device]`, mis à plat). */
+  latestCheckedAt: string | null;
+  ageDays: number | null;
+  /** Plus de `STALE_AFTER_DAYS` jours : afficher le bandeau d'alerte. */
+  stale: boolean;
+  byDevice: Record<RankDevice, RankDeviceFreshness>;
+}
 
 export interface RankLocationOption {
   code: number;
@@ -113,6 +137,10 @@ export interface RankContext {
   /** Écran vide à afficher à la place des chiffres, ou null. */
   empty: RankEmptyKind | null;
   banners: RankBanner[];
+  /** Instant de la lecture (ISO) : référence de tous les âges affichés (« il y a 3 j »). */
+  asOf?: string;
+  /** Fraîcheur du dernier relevé, par appareil, au lieu choisi (tous mots-clés confondus). Absent = inconnu. */
+  freshness?: RankSeriesFreshness;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -140,6 +168,8 @@ export interface RankPoint {
   weekStart: IsoDay;
   position: number | null;
   url: string | null;
+  /** Date RÉELLE du relevé (ISO complet, `SeoRankCheck.checkedAt`) ; `weekStart` n'est que le lundi de sa semaine. Absent = inconnue. */
+  checkedAt?: string | null;
   features: SerpFeature[];
   ownFeatures: SerpFeature[];
   /**
@@ -173,6 +203,13 @@ export interface RankDataset {
   weeks: IsoDay[];
   /** Dernière semaine de `points` ; null si aucun relevé. */
   latestWeek: IsoDay | null;
+  /** Instant de la lecture (ISO) : référence des âges. Absent = maintenant. */
+  asOf?: string;
+  /**
+   * Relevés de l'AUTRE appareil (même lieu, mêmes mots-clés, même fenêtre de semaines) : sert à montrer l'écart « Desktop 4 · Mobile 1 ».
+   * Jamais mélangés à `points`. Absent = non lus.
+   */
+  otherDevice?: { device: RankDevice; points: RankPoint[] };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -187,9 +224,15 @@ export interface RankIndicators {
   visibilityPct: number | null;
   /** Trafic estimé mensuel = Σ volume × CTR ; mots-clés sans volume = 0. Entier. */
   estimatedTraffic: number | null;
-  /** Position moyenne pénalisée, non classé = 100 (1 décimale). */
+  /**
+   * ANCIENNE position moyenne « pénalisée » (non classé = 100), conservée pour les lecteurs hors Positions (rapports, tableau de bord).
+   * Les écrans Positions et Concurrents n'affichent plus que `observedAveragePosition` (définition unique : voir `rank-metrics-average.ts`).
+   */
   averagePosition: number | null;
-  /** Position moyenne des seuls mots-clés classés (null si aucun mot-clé n'est classé). */
+  /**
+   * Position moyenne des seuls mots-clés CLASSÉS (1 décimale ; null si aucun n'est classé) : la SEULE moyenne affichée. À accompagner de
+   * « `ranked` classés sur `checked` ».
+   */
   observedAveragePosition?: number | null;
   /** Nombre de mots-clés non classés (hors top 100). */
   unrankedCount?: number;
@@ -271,6 +314,40 @@ export interface KeywordMove {
 export type MovesSummary = Record<MoveKind, number>;
 
 // ─────────────────────────────────────────────────────────────
+// Fraîcheur et appareil d'une position
+// ─────────────────────────────────────────────────────────────
+
+/** Position du même mot-clé sur l'AUTRE appareil (dernier relevé de la même fenêtre), pour montrer l'écart « Desktop 4 · Mobile 1 ». */
+export interface OtherDevicePosition {
+  device: RankDevice;
+  /** Faux = aucun relevé de cet appareil dans la fenêtre (afficher « pas relevé », pas « Hors top 100 »). */
+  checked: boolean;
+  /** null = hors top 100 (si `checked`). */
+  position: number | null;
+  /** Date réelle de ce relevé (ISO) ; null si inconnue ou non relevé. */
+  checkedAt: string | null;
+}
+
+/**
+ * Fraîcheur des relevés affichés par une vue. Les âges sont calculés à `asOf` de la vue (jamais à l'heure du navigateur).
+ * « Reporté » : le dernier relevé du mot-clé n'est pas celui de la semaine affichée (il vient d'une semaine précédente).
+ */
+export interface ViewFreshness {
+  /** Relevé le plus récent et le plus ancien parmi les mots-clés affichés (ISO) ; null si aucun relevé daté. */
+  newestCheckedAt: string | null;
+  oldestCheckedAt: string | null;
+  /** Âges (jours entiers) correspondants : le plus petit et le plus grand. */
+  newestAgeDays: number | null;
+  oldestAgeDays: number | null;
+  /** Mots-clés affichés (avec relevé). */
+  checked: number;
+  /** Mots-clés dont le relevé est reporté d'une semaine précédente. */
+  carried: number;
+  /** Mots-clés dont le relevé a plus de `STALE_AFTER_DAYS` jours (« ancien »). */
+  stale: number;
+}
+
+// ─────────────────────────────────────────────────────────────
 // Variations 7 / 30 / 90 jours
 // ─────────────────────────────────────────────────────────────
 
@@ -316,7 +393,17 @@ export interface BestKeyword {
   volume: number | null;
   estimatedTraffic: number | null;
   url: string | null;
-  /** Position moyenne réelle mesurée par Google Search Console (28 derniers jours), si disponible. */
+  /** Date réelle du relevé (ISO) et âge en jours à `asOf` de la vue ; null si inconnue. */
+  checkedAt: string | null;
+  ageDays: number | null;
+  /** Le relevé vient d'une semaine précédente (reporté). */
+  carried: boolean;
+  /** Position de l'autre appareil. */
+  otherDevice: OtherDevicePosition;
+  /**
+   * Moyenne Search Console sur 28 jours, TOUS pays et appareils : NON COMPARABLE au relevé (autre périmètre, autre période). À étiqueter
+   * ainsi à l'écran (voir `GSC_POSITION_LABEL`).
+   */
   gscPosition?: number | null;
   /** Clics Google Search Console sur les 28 derniers jours, si disponible. */
   gscClicks?: number | null;
@@ -340,13 +427,25 @@ export interface LandscapeView {
   siteId: string;
   /** Dernière semaine de la période (celle des chiffres) ; null si aucune donnée. */
   week: IsoDay | null;
+  /** Appareil de la série affichée. */
+  device: RankDevice;
+  /** Instant de la lecture (ISO) : référence des âges. */
+  asOf: string;
+  /** Fraîcheur des relevés qui composent les chiffres (dates réelles, âges, relevés reportés, anciens). */
+  freshness: ViewFreshness;
   /** Première et dernière semaine de la période courante qui ont des données. */
   weeksInPeriod: number;
   trackedKeywords: number;
   checkedKeywords: number;
   visibility: KpiSeries;
   estimatedTraffic: KpiSeries;
+  /**
+   * Position moyenne des seuls mots-clés CLASSÉS (définition unique, voir `rank-metrics-average.ts`) : `value`, `previous` et les courbes
+   * l'excluent tous les non classés. `value` est null si aucun mot-clé n'est classé. Même chiffre que `observedAveragePosition`.
+   */
   averagePosition: KpiSeries;
+  /** Base de la moyenne : « `ranked` classés sur `total` ». */
+  averagePositionBasis: { ranked: number; total: number };
   observedAveragePosition?: number | null;
   unrankedCount?: number;
   /**
@@ -402,10 +501,26 @@ export interface OverviewRow {
   estimatedTraffic: number | null;
   /** Semaine du dernier relevé de ce mot-clé. */
   week: IsoDay | null;
+  /** Date RÉELLE du dernier relevé (ISO) et son âge en jours à `asOf` de la vue ; null si pas relevé ou date inconnue. */
+  checkedAt?: string | null;
+  ageDays?: number | null;
+  /** Relevé de plus de `STALE_AFTER_DAYS` jours : à marquer « ancien ». */
+  stale?: boolean;
+  /** Le relevé vient d'une semaine précédente celle des chiffres (« dernier relevé connu du … »). */
+  carried?: boolean;
+  /** Semaine du relevé précédent qui sert de base à `places` / `previousPosition` ; null si aucun. */
+  previousWeek?: IsoDay | null;
+  /** Position du même mot-clé sur l'autre appareil. */
+  otherDevice?: OtherDevicePosition;
 }
 
 export interface OverviewView {
   week: IsoDay | null;
+  /** Appareil de la série affichée. */
+  device: RankDevice;
+  /** Instant de la lecture (ISO) : référence des âges. */
+  asOf: string;
+  freshness: ViewFreshness;
   /** Une entrée par semaine de la période courante, croissant. */
   series: WeeklyIndicators[];
   /** Période précédente (comparaison), même format ; vide si pas de comparaison. */
@@ -467,6 +582,9 @@ export interface TargetRow {
   position: number | null;
   state: TargetState;
   volume: number | null;
+  /** Date réelle du relevé (ISO) et âge en jours à l'instant de la lecture ; null si inconnue. */
+  checkedAt: string | null;
+  ageDays: number | null;
 }
 
 export interface PagesView {
@@ -565,6 +683,9 @@ export interface SerpMatrixRow {
   holdersKnown: boolean;
   /** Éléments présents, non occupés par le site, sans occupant identifié par le fournisseur (relevé récent uniquement). */
   unidentified: SerpFeature[];
+  /** Date réelle du relevé (ISO) et âge en jours à l'instant de la lecture ; null si inconnue. */
+  checkedAt: string | null;
+  ageDays: number | null;
 }
 
 export interface SerpFeaturesView {

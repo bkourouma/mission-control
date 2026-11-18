@@ -73,8 +73,8 @@ export interface CompetitorsContext {
 export interface DomainMetrics {
   /** Part des clics possibles captée, en pourcentage 0..100 (position 1 seule ≈ 30 %), pondérée par le volume. */
   visibilityPct: number;
-  /** Position moyenne ; un mot-clé non classé compte pour 100 (`NOT_RANKED_POSITION`). */
-  averagePosition: number;
+  /** Position moyenne des seuls mots-clés classés (`RANKED_AVERAGE_DEFINITION`) ; null si aucun n'est classé (`ranked === 0`). */
+  averagePosition: number | null;
   /** Visites mensuelles estimées : somme des volumes × CTR de la position. */
   estimatedTraffic: number;
   top3: number;

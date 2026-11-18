@@ -8,7 +8,7 @@ import { TrendChart } from "@/components/seo/ui/trend-chart";
 import { NativeSelect } from "@/components/ui/native-select";
 import { OVERVIEW_INDICATORS, type OverviewIndicator, type WeeklyIndicators } from "@/lib/seo/rank-metrics-types";
 import { ShareOfVoiceInvite } from "../landscape/share-of-voice-invite";
-import { DEFAULT_INDICATORS, INDICATOR_DEFS, availableIndicators, effectiveIndicator, formatIndicator, hasEnoughWeeks, indicatorSeries } from "./logic";
+import { DEFAULT_INDICATORS, INDICATOR_DEFS, availableIndicators, effectiveIndicator, formatIndicator, hasEnoughWeeks, indicatorSeries, lastWeekBasisLabel } from "./logic";
 
 const NO_MARKERS: ChartMarker[] = [];
 
@@ -39,6 +39,7 @@ function ChartSlot({
   const def = INDICATOR_DEFS[indicator];
   const trend = useMemo(() => indicatorSeries(indicator, series, previousSeries), [indicator, series, previousSeries]);
   const last = trend[0].points.at(-1)?.value ?? null;
+  const basis = useMemo(() => lastWeekBasisLabel(series), [series]);
   return (
     <div className="relative flex min-w-0 flex-col gap-2">
       <div className="flex items-center gap-2">
@@ -68,6 +69,11 @@ function ChartSlot({
         formatValue={(v) => formatIndicator(indicator, v)}
         emptyLabel="Aucune valeur pour cet indicateur."
       />
+      {indicator === "position" && basis ? (
+        <p className="text-xs text-muted-foreground" title={def.hint}>
+          Dernière semaine : {basis}. {def.hint}
+        </p>
+      ) : null}
     </div>
   );
 }

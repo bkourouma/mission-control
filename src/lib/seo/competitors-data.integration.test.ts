@@ -187,17 +187,18 @@ describe("loadComparison", () => {
     expect(r.rows.map((x) => [x.domain, x.isSite])).toEqual([["site.com", true], ["rival.com", false], ["suivi.com", false]]);
 
     const [site, rival, suivi] = r.rows;
-    // Pondération : k1 = 1000, k2 = 500, k3 = 0. Site : positions 2 / non classé / 4.
-    expect(site.current?.visibilityPct).toBeCloseTo(10, 2);
-    expect(site.current?.averagePosition).toBeCloseTo((2 + 100 + 4) / 3, 2);
+    // Même calcul que l'écran Positions (computeIndicators) : volume inconnu = médiane des volumes connus (750), pas 0. Site : positions 2 / non classé / 4.
+    expect(site.current?.visibilityPct).toBe(9);
+    // Position moyenne des seuls mots-clés classés (même définition que Positions) : le non classé n'est pas compté pour 100.
+    expect(site.current?.averagePosition).toBeCloseTo((2 + 4) / 2, 2);
     expect(site.current?.estimatedTraffic).toBe(150);
     expect(site.current).toMatchObject({ top3: 1, top10: 2, ranked: 2, keywords: 3 });
-    expect(site.previous?.visibilityPct).toBeCloseTo(7.27, 2);
+    expect(site.previous?.visibilityPct).toBe(6.5);
     // Rival : rangs 1 / 5 / 8 (sous-domaine blog.rival.com ; autrerival.com ignoré).
-    expect(rival.current?.visibilityPct).toBeCloseTo(21.67, 2);
+    expect(rival.current?.visibilityPct).toBe(15.3);
     expect(rival.current).toMatchObject({ top3: 1, top10: 3, ranked: 3, keywords: 3 });
     expect(suivi.current).toMatchObject({ top3: 1, ranked: 2 }); // rang 1 (k2) et rang 7 (k1)
-    expect(suivi.current?.visibilityPct).toBeCloseTo(12, 2);
+    expect(suivi.current?.visibilityPct).toBe(8);
   });
 
   it("éléments de la page de résultats : relevés anciens (sans occupants) -> n/d pour les concurrents, site via ownFeatures", async () => {
@@ -246,7 +247,7 @@ describe("loadComparison", () => {
     const r = await data.loadComparison(main.id, { device: "mobile", weeks: 12 });
     expect(r.series.map((s) => s.domain)).toEqual(["site.com", "rival.com", "suivi.com"]);
     expect(r.series[0].points.map((p) => p.week)).toEqual([W1, W2, W3, W4]);
-    expect(r.series[0].points[3].value).toBeCloseTo(10, 2);
+    expect(r.series[0].points[3].value).toBe(9);
     const court = await data.loadComparison(main.id, { device: "mobile", weeks: 2 });
     expect(court.weeks).toEqual([W3, W4]);
     expect(court.series[1].points).toHaveLength(2);
@@ -259,9 +260,9 @@ describe("loadComparison", () => {
     const r = await data.loadComparison(un.id, { device: "mobile", weeks: 12 });
     expect(r).toMatchObject({ latestWeek: W4, previousWeek: null, volumeWeighted: false, weeks: [W4] });
     expect(r.rows[0].previous).toBeNull();
-    // Sans volume : tous pèsent 1 ; position 1 partout = 30 %. Concurrent absent : zéro, position 100, pas d'erreur.
+    // Sans volume : tous pèsent 1 ; position 1 partout = 30 %. Concurrent absent : zéro, position moyenne null, pas d'erreur.
     expect(r.rows[0].current?.visibilityPct).toBeCloseTo(30, 2);
-    expect(r.rows[1].current).toMatchObject({ visibilityPct: 0, averagePosition: 100, estimatedTraffic: 0, ranked: 0, keywords: 1 });
+    expect(r.rows[1].current).toMatchObject({ visibilityPct: 0, averagePosition: null, estimatedTraffic: 0, ranked: 0, keywords: 1 });
     expect(r.series[1].points).toEqual([{ week: W4, value: 0 }]);
 
     const vide = await addSite("Rien", "rien.com", [{ domain: "x.com", createdAt: "2026-09-01T00:00:00Z" }]);

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Panel, PageUrl, ToneText } from "@/components/seo/rank/panel";
-import { PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { DeviceBadge, PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
+import { GSC_POSITION_LABEL, GSC_POSITION_SHORT_LABEL } from "@/lib/seo/rank-types";
 import { weekLabel } from "@/components/seo/rank/logic";
 import { formatCount, formatPercent, formatPosition, formatSignedNumber, pointsUnit } from "@/components/seo/ui/format";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
@@ -9,7 +11,11 @@ import { cn } from "@/lib/utils";
 import { ShareOfVoiceInvite } from "./share-of-voice-invite";
 import {
   distributionRows,
+  hasGscPosition,
   impactText,
+  keywordCheckLabel,
+  keywordDevicesLabel,
+  landscapeFreshnessSentences,
   kpiAbsolute,
   kpiRelative,
   moveItems,
@@ -83,29 +89,15 @@ function Kpis({ view }: { view: LandscapeView }) {
           previousSparkline={previousCurve(t)}
         />
         <KpiCard
-          label={view.observedAveragePosition !== null && view.observedAveragePosition !== undefined ? "Position moyenne observée" : "Position moyenne (pénalisée)"}
-          value={
-            view.observedAveragePosition !== null && view.observedAveragePosition !== undefined
-              ? formatPosition(view.observedAveragePosition, 1)
-              : p.value !== null && p.value < 100
-              ? formatPosition(p.value, 1)
-              : "aucune position observée"
-          }
-          help={
-            view.observedAveragePosition !== null && view.observedAveragePosition !== undefined
-              ? "Moyenne des positions des seuls mots-clés classés dans les 100 premiers résultats."
-              : "Moyenne des positions de vos mots-clés dans Google. Un mot-clé non classé dans les 100 premiers résultats compte pour 100."
-          }
+          label="Position moyenne"
+          value={p.value === null ? "—" : formatPosition(p.value, 1)}
+          help={RANKED_AVERAGE_DEFINITION}
           change={kpiRelative(p)}
           invertDelta
           deltaMode="absolute"
           deltaAbsolute={pAbs}
           deltaUnit={` ${placesUnit(pAbs ?? null)}`}
-          hint={
-            view.unrankedCount && view.unrankedCount > 0
-              ? `${view.unrankedCount} non classé${view.unrankedCount > 1 ? "s" : ""}`
-              : "Plus petit = mieux classé"
-          }
+          hint={rankedBasisLabel(view.averagePositionBasis)}
           sparkline={p.sparkline}
           previousSparkline={previousCurve(p)}
         />
@@ -126,10 +118,12 @@ function Kpis({ view }: { view: LandscapeView }) {
           <ShareOfVoiceInvite siteId={view.siteId} />
         )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Chiffres de la {weekLabel(view.week)} · {formatCount(view.checkedKeywords)} mot{view.checkedKeywords > 1 ? "s" : ""}-clé{view.checkedKeywords > 1 ? "s" : ""} relevé
-        {view.checkedKeywords > 1 ? "s" : ""} sur {formatCount(view.trackedKeywords)} suivi{view.trackedKeywords > 1 ? "s" : ""} · {view.weeksInPeriod} relevé
-        {view.weeksInPeriod > 1 ? "s" : ""} hebdomadaire{view.weeksInPeriod > 1 ? "s" : ""} dans la période.
+      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+        <span>Série affichée :</span>
+        <DeviceBadge device={view.device} />
+        <span>
+          {landscapeFreshnessSentences(view).join(" ")} {view.weeksInPeriod} relevé{view.weeksInPeriod > 1 ? "s" : ""} hebdomadaire{view.weeksInPeriod > 1 ? "s" : ""} dans la période.
+        </span>
       </p>
     </section>
   );
@@ -154,7 +148,7 @@ function Distribution({ view }: { view: LandscapeView }) {
     <Panel title="Répartition des positions" description={`Où se classent les ${formatCount(view.distribution.checked)} mots-clés relevés dans Google.`}>
       <ul className="space-y-2.5">
         {rows.map((r) => (
-          <li key={r.id} className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-x-3 text-sm">
+          <li key={r.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-x-3 text-sm">
             <span className="text-muted-foreground">{r.label}</span>
             <span className="h-3 overflow-hidden rounded-full bg-muted" aria-hidden>
               <span className={cn("block h-full rounded-full", r.id === "unranked" ? "bg-muted-foreground/40" : "bg-primary")} style={{ width: `${r.width}%` }} />
@@ -217,7 +211,11 @@ function Variations({ view }: { view: LandscapeView }) {
               <th scope="col" className={cn(TH, "hidden sm:table-cell")}>
                 Trafic estimé
               </th>
-              <th scope="col" className={TH}>
+              <th
+                scope="col"
+                className={TH}
+                title={`${RANKED_AVERAGE_DEFINITION} La valeur est l'écart entre les positions moyennes observées aux deux semaines (positif = le site monte).`}
+              >
                 Position moy.
               </th>
               <th scope="col" className={TH}>
@@ -281,8 +279,9 @@ function BestKeywords({ view }: { view: LandscapeView }) {
                 <th scope="col" className={cn(TH, "text-right")}>
                   Position
                 </th>
-                <th scope="col" className={cn(TH, "hidden text-right md:table-cell")} title="Position moyenne réelle mesurée par Google Search Console (28 derniers jours)">
-                  Pos. Google (GSC)
+                <th scope="col" className={cn(TH, "hidden text-right md:table-cell")} title={GSC_POSITION_LABEL}>
+                  {GSC_POSITION_SHORT_LABEL}
+                  <span className="sr-only"> : {GSC_POSITION_LABEL}</span>
                 </th>
                 <th scope="col" className={TH}>
                   Variation
@@ -309,6 +308,10 @@ function BestKeywords({ view }: { view: LandscapeView }) {
                   </th>
                   <td className={cn(TD, "text-right")}>
                     <PositionValue position={k.position} />
+                    <span className="mt-0.5 block text-[11px] leading-tight font-normal text-muted-foreground">{keywordCheckLabel(k, view.asOf)}</span>
+                    {keywordDevicesLabel(k, view.device) && (
+                      <span className="block text-[11px] leading-tight font-normal text-muted-foreground">{keywordDevicesLabel(k, view.device)}</span>
+                    )}
                   </td>
                   <td className={cn(TD, "hidden text-right tabular-nums text-muted-foreground md:table-cell")}>
                     {k.gscPosition == null ? "—" : formatPosition(k.gscPosition)}
@@ -324,6 +327,7 @@ function BestKeywords({ view }: { view: LandscapeView }) {
           </table>
         </div>
       )}
+      {hasGscPosition(view.bestKeywords) && <p className="text-xs text-muted-foreground">{GSC_POSITION_LABEL}.</p>}
     </Panel>
   );
 }
@@ -377,7 +381,7 @@ function LandingPages({ view }: { view: LandscapeView }) {
                 <th scope="col" className={cn(TH, "text-right")}>
                   Mots-clés
                 </th>
-                <th scope="col" className={cn(TH, "text-right")}>
+                <th scope="col" className={cn(TH, "text-right")} title={RANKED_AVERAGE_DEFINITION}>
                   Position moy.
                 </th>
                 <th scope="col" className={cn(TH, "hidden text-right sm:table-cell")}>

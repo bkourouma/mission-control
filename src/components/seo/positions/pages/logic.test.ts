@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PageKeyword, TargetRow } from "@/lib/seo/rank-metrics-types";
 import { filterOptions, filterTargets, keywordCountLabel, sortPageKeywords, TARGET_STATE_LABELS } from "./logic";
 
-const row = (id: string, state: TargetRow["state"]): TargetRow => ({ keywordId: id, query: id, targetPage: null, rankedUrl: null, position: null, state, volume: null });
+const row = (id: string, state: TargetRow["state"]): TargetRow => ({ keywordId: id, query: id, targetPage: null, rankedUrl: null, position: null, state, volume: null, checkedAt: null, ageDays: null });
 
 describe("filterTargets", () => {
   const rows = [row("a", "match"), row("b", "mismatch"), row("c", "match"), row("d", "unranked")];
@@ -43,5 +43,11 @@ describe("keywordCountLabel", () => {
     expect(keywordCountLabel(1)).toBe("1 mot-clé");
     expect(keywordCountLabel(0)).toBe("0 mot-clé");
     expect(keywordCountLabel(3)).toBe("3 mots-clés");
+  });
+});
+
+describe("libellé de l'état non classé", () => {
+  it("« Hors top 100 »", () => {
+    expect(TARGET_STATE_LABELS.unranked).toBe("Hors top 100");
   });
 });

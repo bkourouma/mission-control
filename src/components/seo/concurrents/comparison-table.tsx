@@ -5,6 +5,7 @@ import { DataTable, DeltaBadge, formatCount, formatPosition, type DataColumn } f
 import type { ComparisonRow } from "@/lib/seo/competitors-types";
 import { diff, formatVisibility } from "./format";
 import { pointsUnit } from "@/components/seo/ui/format";
+import { RANKED_AVERAGE_DEFINITION } from "@/lib/seo/rank-metrics-average";
 
 /** Tableau comparatif du site et des concurrents suivis (tri, export CSV). Les colonnes secondaires sont masquées sur téléphone. */
 export function ComparisonTable({ rows, siteDomain }: { rows: ComparisonRow[]; siteDomain: string }) {
@@ -42,10 +43,10 @@ export function ComparisonTable({ rows, siteDomain }: { rows: ComparisonRow[]; s
         key: "position",
         header: "Position moy.",
         numeric: true,
-        title: "Position moyenne : plus petit = meilleur",
+        title: `${RANKED_AVERAGE_DEFINITION} Plus petit = meilleur.`,
         accessor: (r) => r.current?.averagePosition ?? null,
         render: (r) => formatPosition(r.current?.averagePosition),
-        csv: (r) => (r.current ? Number(r.current.averagePosition.toFixed(2)) : null),
+        csv: (r) => (r.current?.averagePosition != null ? Number(r.current.averagePosition.toFixed(2)) : null),
       },
       {
         key: "traffic",

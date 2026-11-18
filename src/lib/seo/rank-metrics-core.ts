@@ -4,13 +4,15 @@
  * Aucun import de Prisma ni de Node.
  *
  * Conventions (spec F4) :
- * - une position `null` = non classé : CTR 0, et compte pour 100 dans la position moyenne ;
+ * - une position `null` = non classé : CTR 0 ; la position moyenne AFFICHÉE exclut les non classés (`observedAveragePosition`, voir
+ *   `rank-metrics-average.ts`) ; `averagePosition` (non classé = 100) n'est gardée que pour les lecteurs hors Positions ;
  * - poids d'un mot-clé (visibilité, part de voix) : voir `keywordWeights` ;
  * - la part de voix (clics estimés du site parmi lui et les concurrents suivis) n'est PAS calculée ici : elle exige les positions des
  *   concurrents (voir `rank-share-of-voice.ts`). `computeIndicators` la laisse à null.
  */
 import { daysBetween, shiftDays } from "@/lib/seo/period";
 import { ctrAt } from "@/lib/seo/rank-ctr";
+import { rankedAverage } from "@/lib/seo/rank-metrics-average";
 import type {
   KeywordMove,
   MoveKind,
@@ -80,7 +82,6 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
   let weightedCtr = 0;
   let traffic = 0;
   let positionSum = 0;
-  let observedPositionSum = 0;
   let ranked = 0;
   let top3 = 0;
   let top10 = 0;
@@ -93,7 +94,6 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
     positionSum += row.position ?? NOT_RANKED_POSITION;
     if (row.position !== null) {
       ranked++;
-      observedPositionSum += row.position;
       if (row.position <= 3) top3++;
       if (row.position <= 10) top10++;
     }
@@ -103,7 +103,7 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
     visibilityPct: round1((weightedCtr / weightSum) * 100),
     estimatedTraffic: Math.round(traffic),
     averagePosition: round1(positionSum / checked),
-    observedAveragePosition: ranked > 0 ? round1(observedPositionSum / ranked) : null,
+    observedAveragePosition: rankedAverage(rows.map((r) => r.position)).value,
     unrankedCount: checked - ranked,
     shareOfVoicePct: null,
     ranked,
@@ -322,7 +322,10 @@ export function computeVariation(idx: RankIndex, endWeek: IsoDay | null, days: 7
   const p = computeIndicators(before);
   out.visibilityPoints = round1((n.visibilityPct ?? 0) - (p.visibilityPct ?? 0));
   out.trafficChange = (n.estimatedTraffic ?? 0) - (p.estimatedTraffic ?? 0);
-  out.averagePositionPlaces = round1((p.averagePosition ?? 0) - (n.averagePosition ?? 0));
+  // Moyennes des seuls mots-clés CLASSÉS (même définition que la courbe) ; null si l'une des deux est inconnue.
+  const nowAvg = n.observedAveragePosition ?? null;
+  const beforeAvg = p.observedAveragePosition ?? null;
+  out.averagePositionPlaces = nowAvg !== null && beforeAvg !== null ? round1(beforeAvg - nowAvg) : null;
   return out;
 }
 

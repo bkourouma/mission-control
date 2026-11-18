@@ -1,14 +1,14 @@
-import { SERP_FEATURE_LABELS, type SerpFeature } from "@/lib/seo/rank-types";
+import { NOT_RANKED_LABEL, RANK_DEVICE_BADGE_LABELS, SERP_FEATURE_LABELS, type RankDevice, type SerpFeature } from "@/lib/seo/rank-types";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { cn } from "@/lib/utils";
 
-/** Position d'un site : « 3 » ; « — » si non classé ; « jamais relevé » si `checked` est faux. Utilisable côté serveur et client. */
+/** Position d'un site : « 3 » ; « Hors top 100 » si non classé (jamais « >100 » ni « 100 ») ; « pas relevé » si `checked` est faux. Utilisable côté serveur et client. */
 export function PositionValue({ position, checked = true, className }: { position: number | null; checked?: boolean; className?: string }) {
   if (!checked) return <span className={cn("text-muted-foreground", className)}>pas relevé</span>;
   if (position === null) {
     return (
-      <span className={cn("text-muted-foreground", className)} title="Non classé dans les 100 premiers résultats">
-        &gt;100
+      <span className={cn("text-muted-foreground", className)} title="Non classé dans les 100 premiers résultats relevés">
+        {NOT_RANKED_LABEL}
       </span>
     );
   }
@@ -39,5 +39,17 @@ export function FeatureChips({ features, own = [], className }: { features: Serp
         );
       })}
     </ul>
+  );
+}
+
+/** Badge de l'appareil de la série affichée : « Mobile » ou « Desktop » (jamais un état implicite). Utilisable côté serveur et client. */
+export function DeviceBadge({ device, className }: { device: RankDevice; className?: string }) {
+  return (
+    <span
+      className={cn("inline-flex items-center rounded-md border border-border bg-muted px-1.5 py-0.5 text-[11px] leading-tight font-medium whitespace-nowrap text-foreground", className)}
+      title={`Série affichée : relevés ${RANK_DEVICE_BADGE_LABELS[device]}`}
+    >
+      {RANK_DEVICE_BADGE_LABELS[device]}
+    </span>
   );
 }

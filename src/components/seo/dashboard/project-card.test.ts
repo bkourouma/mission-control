@@ -156,7 +156,7 @@ describe("ProjectCard - Rendu d'affichage et chargement des métriques", () => {
     expect(html).toContain("18,5 %");
     expect(html).toContain("10 mots-clés");
     expect(html).toContain("pos. obs. 15,0");
-    expect(html).toContain("(9 non classés)");
+    expect(html).toContain("(9 Hors top 100)");
     expect(html).toContain("top 3 : 1 · top 10 : 4");
   });
 
@@ -180,7 +180,7 @@ describe("ProjectCard - Rendu d'affichage et chargement des métriques", () => {
     };
 
     const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard(traffic, visibility) }));
-    expect(html).toContain("pos. obs. 12,5 (1 non classé)");
+    expect(html).toContain("pos. obs. 12,5 (1 Hors top 100)");
   });
 
   it("Visibilité [10, non classé] : affiche pos. obs. 10,0 et 1 non classé", () => {
@@ -202,7 +202,7 @@ describe("ProjectCard - Rendu d'affichage et chargement des métriques", () => {
     };
 
     const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard({ state: "NO_DATA" }, visibility) }));
-    expect(html).toContain("pos. obs. 10,0 (1 non classé)");
+    expect(html).toContain("pos. obs. 10,0 (1 Hors top 100)");
   });
 
   it("Visibilité : tous non classés affiche « aucune position observée » et jamais 100", () => {
@@ -224,7 +224,7 @@ describe("ProjectCard - Rendu d'affichage et chargement des métriques", () => {
     };
 
     const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard({ state: "NO_DATA" }, visibility) }));
-    expect(html).toContain("aucune position observée (4 non classés)");
+    expect(html).toContain("aucune position observée (4 Hors top 100)");
     expect(html).not.toContain("pos. obs. 100");
   });
 

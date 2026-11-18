@@ -20,7 +20,7 @@ function PositionCell({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined) {
     return (
       <span className="text-muted-foreground">
-        —<span className="sr-only"> non classé</span>
+        —<span className="sr-only"> Hors top 100</span>
       </span>
     );
   }

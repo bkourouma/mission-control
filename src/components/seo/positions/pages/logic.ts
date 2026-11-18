@@ -7,7 +7,7 @@ export const TARGET_STATE_LABELS: Record<TargetState, string> = {
   match: "Bonne page classée",
   mismatch: "Autre page classée",
   "no-target": "Sans page cible",
-  unranked: "Non classé",
+  unranked: "Hors top 100",
 };
 
 /** Explication courte, lue en infobulle et par les lecteurs d'écran. */

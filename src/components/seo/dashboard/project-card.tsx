@@ -107,9 +107,9 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
           <p className="pt-1 text-xs tabular-nums text-muted-foreground">
             {visibility.tracked} {visibility.tracked > 1 ? "mots-clés" : "mot-clé"}
             {visibility.observedAveragePosition !== null && visibility.observedAveragePosition !== undefined ? (
-              <> · pos. obs. {formatDecimal(visibility.observedAveragePosition, 1)}{visibility.unrankedCount ? ` (${visibility.unrankedCount} non classé${visibility.unrankedCount > 1 ? "s" : ""})` : ""}</>
+              <> · pos. obs. {formatDecimal(visibility.observedAveragePosition, 1)}{visibility.unrankedCount ? ` (${visibility.unrankedCount} Hors top 100)` : ""}</>
             ) : visibility.unrankedCount && visibility.unrankedCount > 0 ? (
-              <> · aucune position observée ({visibility.unrankedCount} non classé{visibility.unrankedCount > 1 ? "s" : ""})</>
+              <> · aucune position observée ({visibility.unrankedCount} Hors top 100)</>
             ) : visibility.averagePosition !== null ? (
               ` · position moyenne (pénalisée) ${formatDecimal(visibility.averagePosition, 1)}`
             ) : null} · top 3 : {visibility.top3} · top 10 : {visibility.top10}

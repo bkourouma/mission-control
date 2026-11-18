@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { KeywordMove, KpiSeries, VariationSummary } from "@/lib/seo/rank-metrics-types";
+import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
+import type { KeywordMove, KpiSeries, VariationSummary, ViewFreshness } from "@/lib/seo/rank-metrics-types";
+import { GSC_POSITION_LABEL, GSC_POSITION_SHORT_LABEL, NOT_RANKED_LABEL } from "@/lib/seo/rank-types";
+import { carriedSummary, hasGscPosition, keywordCheckLabel, keywordDevicesLabel, landscapeFreshnessSentences, staleSummary } from "./logic";
 import { SHARE_OF_VOICE_INVITE, competitorsSettingsHref, shareOfVoiceHelp, distributionRows, impactText, kpiAbsolute, kpiRelative, moveItems, moveSentence, onlyGains, onlyLosses, previousCurve, variationNotice, volumeText } from "./logic";
 
 const serie = (value: number | null, previous: number | null): KpiSeries => ({ value, previous, sparkline: [1, 2], previousSparkline: previous === null ? [] : [1] });
@@ -56,7 +59,7 @@ describe("distributionRows", () => {
   it("barres relatives au maximum, non classés en dernier", () => {
     const rows = distributionRows(dist);
     expect(rows.map((r) => r.width)).toEqual([25, 100, 0]);
-    expect(rows[2].label).toBe("Non classés");
+    expect(rows[2].label).toBe("Hors top 100");
     expect(rows[1].share).toBe("80 %");
   });
   it("aucun relevé : pas de part", () => {
@@ -109,5 +112,91 @@ describe("part de voix", () => {
     expect(shareOfVoiceHelp(3)).toMatch(/vos 3 concurrents suivis/);
     expect(shareOfVoiceHelp(1)).toMatch(/votre concurrent suivi/);
     expect(shareOfVoiceHelp(2)).toMatch(/estimation/);
+  });
+});
+
+// ── Fraîcheur, appareil, base de la moyenne ─────────────────────
+
+const ASOF = "2026-11-18T08:00:00.000Z";
+const fresh = (p: Partial<ViewFreshness> = {}): ViewFreshness => ({
+  newestCheckedAt: "2026-11-16T04:00:00.000Z",
+  oldestCheckedAt: "2026-11-16T04:00:00.000Z",
+  newestAgeDays: 2,
+  oldestAgeDays: 2,
+  checked: 5,
+  carried: 0,
+  stale: 0,
+  ...p,
+});
+
+describe("répartition : Hors top 100", () => {
+  it("la dernière barre s'appelle « Hors top 100 »", () => {
+    const rows = distributionRows({ buckets: [], unranked: 3, checked: 3 });
+    expect(rows[rows.length - 1].label).toBe(NOT_RANKED_LABEL);
+    expect(rows[rows.length - 1].label).toBe("Hors top 100");
+  });
+});
+
+describe("landscapeFreshnessSentences", () => {
+  it("vraie date, âge et décompte, sans double point", () => {
+    const s = landscapeFreshnessSentences({ freshness: fresh(), asOf: ASOF, checkedKeywords: 5, trackedKeywords: 8 });
+    expect(s).toEqual(["Dernier relevé le 16 nov. (il y a 2 j).", "5 mots-clés relevés sur 8 suivis."]);
+    expect(s.join(" ")).not.toContain("..");
+  });
+  it("bornes d'âge quand les dates diffèrent", () => {
+    const s = landscapeFreshnessSentences({ freshness: fresh({ oldestCheckedAt: "2026-11-09T04:00:00.000Z", oldestAgeDays: 9 }), asOf: ASOF, checkedKeywords: 1, trackedKeywords: 1 });
+    expect(s[0]).toBe("Dernier relevé le 16 nov. (il y a 2 j) ; le plus ancien date du 9 nov. (il y a 9 j).");
+    expect(s[1]).toBe("1 mot-clé relevé sur 1 suivi.");
+  });
+  it("reportés et anciens signalés", () => {
+    const s = landscapeFreshnessSentences({ freshness: fresh({ carried: 2, stale: 1 }), asOf: ASOF, checkedKeywords: 5, trackedKeywords: 5 });
+    expect(s).toContain("2 mots-clés sont reportés d'une semaine précédente.");
+    expect(s).toContain("1 a un relevé de plus de 8 jours (ancien).");
+  });
+  it("aucune date connue", () => {
+    expect(landscapeFreshnessSentences({ freshness: fresh({ newestCheckedAt: null, oldestCheckedAt: null, newestAgeDays: null, oldestAgeDays: null }), asOf: ASOF, checkedKeywords: 0, trackedKeywords: 2 })[0]).toBe(
+      "Aucune date de relevé connue.",
+    );
+  });
+});
+
+describe("carriedSummary / staleSummary", () => {
+  it("pluriels et zéro", () => {
+    expect(carriedSummary(0)).toBe("");
+    expect(carriedSummary(1)).toBe("1 mot-clé est reporté d'une semaine précédente");
+    expect(staleSummary(0)).toBe("");
+    expect(staleSummary(3)).toBe("3 ont un relevé de plus de 8 jours (anciens)");
+  });
+});
+
+describe("ligne d'un meilleur mot-clé", () => {
+  it("date et âge", () => expect(keywordCheckLabel({ checkedAt: "2026-11-16T04:00:00.000Z", ageDays: 2, carried: false }, ASOF)).toBe("16 nov. · il y a 2 j"));
+  it("ancien au-delà de 8 jours", () => expect(keywordCheckLabel({ checkedAt: "2026-11-05T04:00:00.000Z", ageDays: 13, carried: false }, ASOF)).toBe("5 nov. · il y a 13 j · ancien"));
+  it("reporté : dernier relevé connu", () => {
+    expect(keywordCheckLabel({ checkedAt: "2026-11-02T04:00:00.000Z", ageDays: 16, carried: true }, ASOF)).toBe("dernier relevé connu du 2 nov. (il y a 16 j) — ancien");
+  });
+  it("date inconnue", () => expect(keywordCheckLabel({ checkedAt: null, ageDays: null, carried: false }, ASOF)).toBe("date inconnue"));
+  it("comparaison des appareils", () => {
+    const other = { device: "mobile" as const, checked: true, position: 1, checkedAt: null };
+    expect(keywordDevicesLabel({ position: 4, otherDevice: other }, "desktop")).toBe("Desktop 4 · Mobile 1");
+    expect(keywordDevicesLabel({ position: 4, otherDevice: { ...other, checked: false, position: null } }, "desktop")).toBe("Desktop 4 · Mobile pas relevé");
+  });
+});
+
+describe("colonne Search Console", () => {
+  it("libellé complet, non comparable", () => {
+    expect(GSC_POSITION_LABEL).toContain("non comparable au relevé");
+    expect(GSC_POSITION_SHORT_LABEL).toBe("Moy. Search Console 28 j");
+  });
+  it("note visible seulement s'il y a une position GSC", () => {
+    expect(hasGscPosition([{ gscPosition: null }, {}])).toBe(false);
+    expect(hasGscPosition([{ gscPosition: null }, { gscPosition: 3.2 }])).toBe(true);
+  });
+});
+
+describe("base de la position moyenne", () => {
+  it("« N classés sur M » et définition sans « pénalisée »", () => {
+    expect(rankedBasisLabel({ ranked: 3, total: 5 })).toBe("3 classés sur 5");
+    expect(RANKED_AVERAGE_DEFINITION).not.toMatch(/pénalis/i);
   });
 });

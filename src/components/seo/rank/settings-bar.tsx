@@ -14,7 +14,8 @@ import { withRankSettings } from "@/lib/seo/rank-settings";
 import type { RankContext, RankSettingsInput } from "@/lib/seo/rank-metrics-types";
 import { RANK_DEVICE_LABELS, type RankDevice } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
-import { deviceHasNoData, selectedLocationLabel, toggleTag, weekLabel } from "./logic";
+import { DeviceBadge } from "./cells";
+import { deviceHasNoData, selectedLocationLabel, seriesFreshnessLine, toggleTag } from "./logic";
 
 type Patch = Partial<Pick<RankSettingsInput, "device" | "locationCode" | "tags">>;
 
@@ -52,8 +53,13 @@ function BarView({ context, onChange, disabled }: { context: RankContext; onChan
     <section aria-label="Réglages des positions" className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3">
       <div className="flex min-w-0 flex-col gap-3 md:flex-row md:flex-wrap md:items-end md:gap-x-6">
         <div className="flex min-w-0 flex-col gap-1">
-          <span id="rank-device-label" className="text-xs text-muted-foreground">
-            Appareil
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span id="rank-device-label" className="text-xs text-muted-foreground">
+              Appareil
+            </span>
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              Série affichée :<DeviceBadge device={settings.device} />
+            </span>
           </span>
           <div role="group" aria-labelledby="rank-device-label" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1">
             {options.devices.map((d: RankDevice) => {
@@ -141,8 +147,8 @@ function BarView({ context, onChange, disabled }: { context: RankContext; onChan
       )}
 
       <p className="text-xs text-muted-foreground">
-        {context.latestWeekAny ? `Dernier relevé : ${weekLabel(context.latestWeekAny)}` : "Aucun relevé pour le moment"}
-        {locationLabel ? ` · ${locationLabel}` : ""}
+        {seriesFreshnessLine(context)}
+        {locationLabel ? ` Lieu : ${locationLabel}.` : ""}
       </p>
     </section>
   );

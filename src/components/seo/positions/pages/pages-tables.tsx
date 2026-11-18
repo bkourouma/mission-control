@@ -5,8 +5,10 @@ import { PlacesChange, PositionValue } from "@/components/seo/rank/cells";
 import { PageUrl } from "@/components/seo/rank/panel";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { formatCount, formatPosition } from "@/components/seo/ui/format";
+import { RANKED_AVERAGE_DEFINITION } from "@/lib/seo/rank-metrics-average";
 import type { PageRow, TargetRow, TargetState } from "@/lib/seo/rank-metrics-types";
 import { cn } from "@/lib/utils";
+import { CheckedLine } from "../overview/row-freshness";
 import {
   filterOptions,
   filterTargets,
@@ -59,7 +61,7 @@ const PAGE_COLUMNS: DataColumn<PageRow>[] = [
     ),
   },
   { key: "keywords", header: "Mots-clés", numeric: true, accessor: (r) => r.keywords.length, render: (r) => formatCount(r.keywords.length) },
-  { key: "avg", header: "Position moy.", numeric: true, accessor: (r) => r.averagePosition, render: (r) => formatPosition(r.averagePosition, 1) },
+  { key: "avg", header: "Position moy.", title: RANKED_AVERAGE_DEFINITION, numeric: true, accessor: (r) => r.averagePosition, render: (r) => formatPosition(r.averagePosition, 1) },
   { key: "top3", header: "Top 3", numeric: true, hideOnMobile: true, accessor: (r) => r.top3, render: (r) => formatCount(r.top3) },
   { key: "traffic", header: "Trafic estimé", numeric: true, accessor: (r) => r.estimatedTraffic, render: (r) => formatCount(r.estimatedTraffic) },
 ];
@@ -127,7 +129,18 @@ const TARGET_COLUMNS: DataColumn<TargetRow>[] = [
       </div>
     ),
   },
-  { key: "position", header: "Position", numeric: true, accessor: (r) => r.position, render: (r) => <PositionValue position={r.position} /> },
+  {
+    key: "position",
+    header: "Position",
+    numeric: true,
+    accessor: (r) => r.position,
+    render: (r) => (
+      <div className="flex flex-col items-end">
+        <PositionValue position={r.position} />
+        <CheckedLine checkedAt={r.checkedAt} ageDays={r.ageDays} />
+      </div>
+    ),
+  },
   { key: "target", header: "Page cible", hideOnMobile: true, accessor: (r) => r.targetPage ?? "", render: (r) => <PageUrl url={r.targetPage} />, csv: (r) => r.targetPage ?? "" },
   { key: "ranked", header: "Page classée", hideOnMobile: true, accessor: (r) => r.rankedUrl ?? "", render: (r) => <PageUrl url={r.rankedUrl} />, csv: (r) => r.rankedUrl ?? "" },
   { key: "state", header: "État", accessor: (r) => TARGET_STATE_LABELS[r.state], render: (r) => <StatePill state={r.state} /> },

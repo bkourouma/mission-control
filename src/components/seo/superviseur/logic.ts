@@ -6,6 +6,8 @@
 import { redactSecrets } from "@/lib/claude-run-events";
 import { allowedTransitions } from "@/lib/seo/superviseur/statuts";
 import {
+  NO_CHANGE_PREFIX,
+  NO_CHANGE_UNCONFIRMED_PREFIX,
   RECOMMENDATION_KINDS,
   RECOMMENDATION_PRIORITIES,
   RECOMMENDATION_SOURCES,
@@ -142,13 +144,18 @@ export function applyVerb(rec: Pick<RecommendationDto, "status">): "Appliquer" |
 /** Types d'action qu'on peut marquer comme faits à la main (le superviseur ne peut pas le constater lui-même). */
 const MARKABLE_DONE_KINDS: readonly string[] = ["EXTERNAL_MANUAL", "WORDPRESS_DRAFT", "EXTERNAL_AUTO"];
 
+/** Vrai si `lastError` d'une recommandation résolue est en fait le motif « rien à modifier » de Claude (pas une erreur). */
+export function isNoChangeReason(rec: { status: string; lastError: string | null }): boolean {
+  return rec.status === "RESOLVED" && !!rec.lastError && (rec.lastError.startsWith(NO_CHANGE_PREFIX) || rec.lastError.startsWith(NO_CHANGE_UNCONFIRMED_PREFIX));
+}
+
 /** Actions proposées pour une recommandation, d'après le cycle de vie (`allowedTransitions`). */
 export function rowActions(rec: Pick<RecommendationDto, "status" | "kind">): RowActions {
   const allowed = allowedTransitions(rec.status, rec.kind);
   return {
     apply: rec.status === "PROPOSED" ? "apply" : rec.status === "FAILED" || rec.status === "APPROVED" ? "retry" : null,
     dismiss: allowed.includes("DISMISSED"),
-    reopen: rec.status === "DISMISSED",
+    reopen: rec.status === "DISMISSED" || rec.status === "RESOLVED",
     done: MARKABLE_DONE_KINDS.includes(rec.kind) && (rec.status === "APPROVED" || rec.status === "IN_PROGRESS"),
   };
 }

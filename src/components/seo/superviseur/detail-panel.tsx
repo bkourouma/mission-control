@@ -9,7 +9,7 @@ import { ACTION_RUN_STATUS_LABELS, EFFORT_LABELS, KIND_LABELS, PRIORITY_LABELS, 
 import { ActionButtons } from "./action-buttons";
 import { PriorityBadge, StatusBadge } from "./badges";
 import { costLabel, durationLabel } from "./detail-logic";
-import { ageLabel, dateTimeLabel, hasTrackingLinks, seenLabel } from "./logic";
+import { ageLabel, dateTimeLabel, hasTrackingLinks, isNoChangeReason, seenLabel } from "./logic";
 import { safeHttpUrl, TrackingLinks } from "./tracking-links";
 import type { ActionRunDto, RecommendationDetailDto, RecommendationDto } from "./types";
 
@@ -132,10 +132,15 @@ export function Body({ detail, props }: { detail: RecommendationDetailDto; props
           <p className="whitespace-pre-wrap break-words text-sm">{rec.dismissReason}</p>
         </Section>
       )}
-      {(hasTrackingLinks(rec) || rec.integrationBranch || rec.lastError) && (
+      {isNoChangeReason(rec) && (
+        <Section title="Motif de Claude">
+          <p className="whitespace-pre-wrap break-words text-sm">{rec.lastError}</p>
+        </Section>
+      )}
+      {(hasTrackingLinks(rec) || rec.integrationBranch || (rec.lastError && !isNoChangeReason(rec))) && (
         <Section title="Suivi">
           {(hasTrackingLinks(rec) || rec.integrationBranch) && <TrackingLinks rec={rec} />}
-          {rec.lastError && <p className="break-words text-sm text-destructive">Dernière erreur : {rec.lastError}</p>}
+          {rec.lastError && !isNoChangeReason(rec) && <p className="break-words text-sm text-destructive">Dernière erreur : {rec.lastError}</p>}
         </Section>
       )}
       <Section title="Journal des exécutions">

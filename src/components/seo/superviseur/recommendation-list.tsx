@@ -7,7 +7,7 @@ import { MANUAL_LABEL, rowWaitLabel } from "./attente-logic";
 import { ActionButtons } from "./action-buttons";
 import { PriorityBadge, StatusBadge } from "./badges";
 import { metaItems, truncateUrl } from "./detail-logic";
-import { hasTrackingLinks } from "./logic";
+import { hasTrackingLinks, isNoChangeReason } from "./logic";
 import { TrackingLinks } from "./tracking-links";
 import type { RecommendationDto } from "./types";
 
@@ -82,7 +82,14 @@ function RecommendationCard({ rec, props }: { rec: RecommendationDto; props: Rec
           Page : {truncateUrl(rec.pageUrl)}
         </p>
       )}
-      {rec.lastError && <p className="break-words text-sm text-destructive">Dernière erreur : {rec.lastError}</p>}
+      {rec.lastError &&
+        (isNoChangeReason(rec) ? (
+          <p className="break-words text-sm text-muted-foreground">
+            <span className="font-medium">Motif de Claude :</span> {rec.lastError}
+          </p>
+        ) : (
+          <p className="break-words text-sm text-destructive">Dernière erreur : {rec.lastError}</p>
+        ))}
       {rec.status === "DISMISSED" && rec.dismissReason?.trim() && (
         <p className="line-clamp-2 break-words text-xs text-muted-foreground" title={rec.dismissReason}>
           Motif : {rec.dismissReason}

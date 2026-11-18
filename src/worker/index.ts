@@ -544,8 +544,8 @@ async function staleExecutionsTick() {
   if (staleExecBusy) return;
   staleExecBusy = true;
   try {
-    const { closed } = await closeStaleExecutions();
-    if (closed) log(`🧭 Superviseur SEO : ${closed} exécution(s) interrompue(s) refermée(s)`);
+    const { closed, retried, released } = await closeStaleExecutions();
+    if (closed || retried || released) log(`🧭 Superviseur SEO : ${closed} exécution(s) interrompue(s) refermée(s), ${retried} relancée(s), ${released} libérée(s)`);
   } catch (err) {
     log(`✗ reprise des exécutions du superviseur : ${(err as Error).message}`);
   } finally {

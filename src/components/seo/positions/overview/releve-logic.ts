@@ -1,3 +1,4 @@
+import { estimateSerpTasksCost } from "@/lib/dataforseo/config";
 import type { RankDevice } from "@/lib/seo/rank-types";
 import type { KeywordOption, RefusalReason, ReleveRun, RelevesState, WeeklyStatus } from "@/lib/seo/rank-releve-types";
 
@@ -126,4 +127,18 @@ export function selectionLimitMessage(max: number): string {
 export function estimateLine(count: number, estimatedUsd: number, remainingUsd: number, capUsd: number): string {
   const noun = count > 1 ? "mots-clés" : "mot-clé";
   return `${count} ${noun} · coût estimé ${formatUsd(estimatedUsd)} · budget restant ${formatUsd(remainingUsd)} sur ${formatUsdCompact(capUsd)}`;
+}
+
+/** Message près du bouton désactivé quand DataForSEO n'est pas configuré. */
+export const NOT_CONFIGURED_MESSAGE = "DataForSEO n'est pas configuré : le relevé est indisponible.";
+
+/** Coût unitaire d'un relevé : celui du serveur s'il est connu (> 0), sinon l'estimation partagée (1 tâche SERP standard). Jamais absent. */
+export function unitCostUsd(serverUnitUsd: number | null | undefined): number {
+  return typeof serverUnitUsd === "number" && Number.isFinite(serverUnitUsd) && serverUnitUsd > 0 ? serverUnitUsd : estimateSerpTasksCost(1);
+}
+
+/** « Coût d'un relevé : 0,006 $ · budget restant 42,31 $ » (budget omis s'il est inconnu). */
+export function unitCostLine(unitUsd: number, remainingUsd?: number | null): string {
+  const budget = typeof remainingUsd === "number" && Number.isFinite(remainingUsd) ? ` · budget restant ${formatUsd(remainingUsd)}` : "";
+  return `Coût d'un relevé : ${formatUsd(unitUsd)}${budget}.`;
 }

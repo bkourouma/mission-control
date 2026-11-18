@@ -17,7 +17,9 @@ import {
   keywordDevicesLabel,
   landscapeFreshnessSentences,
   kpiAbsolute,
+  kpiPositionGain,
   kpiRelative,
+  POSITION_COMPARISON_NOTE,
   moveItems,
   moveSentence,
   MOVE_SYMBOL,
@@ -65,7 +67,7 @@ function Kpis({ view }: { view: LandscapeView }) {
   const s = view.shareOfVoice;
   const vAbs = kpiAbsolute(v);
   const sAbs = s ? kpiAbsolute(s) : undefined;
-  const pAbs = kpiAbsolute(p);
+  const pGain = kpiPositionGain(p);
   return (
     <section aria-label="Indicateurs clés" className="space-y-2">
       <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
@@ -91,12 +93,11 @@ function Kpis({ view }: { view: LandscapeView }) {
         <KpiCard
           label="Position moyenne"
           value={p.value === null ? "—" : formatPosition(p.value, 1)}
-          help={RANKED_AVERAGE_DEFINITION}
-          change={kpiRelative(p)}
-          invertDelta
+          help={`${RANKED_AVERAGE_DEFINITION} ${POSITION_COMPARISON_NOTE}`}
+          change={pGain}
           deltaMode="absolute"
-          deltaAbsolute={pAbs}
-          deltaUnit={` ${placesUnit(pAbs ?? null)}`}
+          deltaAbsolute={pGain}
+          deltaUnit={` ${placesUnit(pGain ?? null)}`}
           hint={rankedBasisLabel(view.averagePositionBasis)}
           sparkline={p.sparkline}
           previousSparkline={previousCurve(p)}

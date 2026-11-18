@@ -3,7 +3,7 @@ import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metr
 import type { KeywordMove, KpiSeries, VariationSummary, ViewFreshness } from "@/lib/seo/rank-metrics-types";
 import { GSC_POSITION_LABEL, GSC_POSITION_SHORT_LABEL, NOT_RANKED_LABEL } from "@/lib/seo/rank-types";
 import { carriedSummary, hasGscPosition, keywordCheckLabel, keywordDevicesLabel, landscapeFreshnessSentences, staleSummary } from "./logic";
-import { SHARE_OF_VOICE_INVITE, competitorsSettingsHref, shareOfVoiceHelp, distributionRows, impactText, kpiAbsolute, kpiRelative, moveItems, moveSentence, onlyGains, onlyLosses, previousCurve, variationNotice, volumeText } from "./logic";
+import { SHARE_OF_VOICE_INVITE, competitorsSettingsHref, shareOfVoiceHelp, distributionRows, impactText, kpiAbsolute, kpiPositionGain, kpiRelative, moveItems, moveSentence, onlyGains, onlyLosses, previousCurve, variationNotice, volumeText } from "./logic";
 
 const serie = (value: number | null, previous: number | null): KpiSeries => ({ value, previous, sparkline: [1, 2], previousSparkline: previous === null ? [] : [1] });
 
@@ -198,5 +198,19 @@ describe("base de la position moyenne", () => {
   it("« N classés sur M » et définition sans « pénalisée »", () => {
     expect(rankedBasisLabel({ ranked: 3, total: 5 })).toBe("3 classés sur 5");
     expect(RANKED_AVERAGE_DEFINITION).not.toMatch(/pénalis/i);
+  });
+});
+
+describe("kpiPositionGain (convention : amélioration = + places = en hausse)", () => {
+  it("19,3 → 10,4 : +8,9 places (l'ancien calcul donnait −8,9)", () => {
+    expect(kpiPositionGain(serie(10.4, 19.3))).toBe(8.9);
+    expect(kpiAbsolute(serie(10.4, 19.3))).toBe(-8.9);
+  });
+  it("dégradation : négatif", () => {
+    expect(kpiPositionGain(serie(12, 9))).toBe(-3);
+  });
+  it("sans comparaison ou sans valeur : undefined", () => {
+    expect(kpiPositionGain(serie(10, null))).toBeUndefined();
+    expect(kpiPositionGain(serie(null, 10))).toBeUndefined();
   });
 });

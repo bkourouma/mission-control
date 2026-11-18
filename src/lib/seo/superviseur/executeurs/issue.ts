@@ -1,6 +1,7 @@
 import { AUTOPILOT_GUARDRAILS } from "@/lib/seo-autopilot";
 import { buildWriterGuidelines, type GuidelineOptions } from "../../autopilote/consignes";
 import type { Recommendation } from "../types";
+import { NO_CHANGE_MARKER } from "./echecs";
 import type { ExecSite } from "./types";
 
 /** Longueurs maximales de l'issue confiée à Claude (celles que le relais accepte). */
@@ -26,19 +27,21 @@ function clip(text: string, max: number): string {
 export function buildIssue(rec: Recommendation, site: Pick<ExecSite, "domain">, guidelines: GuidelineOptions = {}): { title: string; body: string } {
   const title = clip(`${TITLE_PREFIX}${rec.title.trim()}`, ISSUE_TITLE_MAX_CHARS);
 
-  const parts: string[] = [`Le superviseur SEO du site ${site.domain} recommande la modification suivante.`];
-  if (rec.pageUrl) parts.push(`Page concernée : ${rec.pageUrl}`);
-  if (rec.detail.trim()) parts.push(`Ce qu'il faut faire :\n${rec.detail.trim()}`);
-  if (rec.rationale.trim()) parts.push(`Pourquoi :\n${rec.rationale.trim()}`);
-  parts.push(
+  const intro: string[] = [`Le superviseur SEO du site ${site.domain} recommande la modification suivante.`];
+  if (rec.pageUrl) intro.push(`Page concernée : ${rec.pageUrl}`);
+  if (rec.detail.trim()) intro.push(`Ce qu'il faut faire :\n${rec.detail.trim()}`);
+  if (rec.rationale.trim()) intro.push(`Pourquoi :\n${rec.rationale.trim()}`);
+  // Consigne et numéro : toujours conservés (seul le texte de la recommandation est tronqué en cas de dépassement).
+  const instruction = [
     [
       "Consigne :",
       "- Retrouvez dans le code le fichier ou le composant qui produit cette page (ou l'élément concerné).",
       "- Appliquez la modification en gardant le ton et le style du site.",
       "- Vérifiez que le lint, les types et la construction (build) passent avant d'ouvrir la pull request.",
+      `- S'il n'y a RIEN à modifier dans le dépôt (la page ou l'élément est déjà conforme, le contenu est géré hors du dépôt, ou la demande est trop vague pour agir), n'ouvrez PAS de pull request et concluez votre dernier message par un motif clair en 1 à 3 phrases, en commençant ce message par « ${NO_CHANGE_MARKER} : ».`,
     ].join("\n"),
-  );
-  parts.push(`Recommandation n° ${rec.id} du superviseur SEO.`);
+    `Recommandation n° ${rec.id} du superviseur SEO.`,
+  ].join("\n\n");
 
   // Garde-fous + consignes : jamais tronqués, mais bornés. Si les listes du site (règles, chemins protégés) les font trop grossir, on
   // abrège ces listes (« … et N autres ») pour que le texte de la recommandation garde toujours sa place.
@@ -48,8 +51,9 @@ export function buildIssue(rec: Recommendation, site: Pick<ExecSite, "domain">, 
     if (tail.length <= ISSUE_TAIL_MAX_CHARS) break;
     tail = guidelinesFor(Math.min(max, guidelines.pathListMax ?? max));
   }
-  const room = Math.max(0, ISSUE_BODY_MAX_CHARS - tail.length);
-  const head = clip(parts.join("\n\n"), room);
-  // Les garde-fous et les consignes éditoriales (sources du site, chemins protégés) ne sont jamais tronqués.
-  return { title, body: `${head}${tail}` };
+  const fixed = `\n\n${instruction}`;
+  const room = Math.max(0, ISSUE_BODY_MAX_CHARS - tail.length - fixed.length);
+  const head = clip(intro.join("\n\n"), room);
+  // La consigne, les garde-fous et les consignes éditoriales (sources du site, chemins protégés) ne sont jamais tronqués.
+  return { title, body: `${head}${fixed}${tail}` };
 }

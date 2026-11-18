@@ -8,7 +8,7 @@ import { PULL_REQUEST_STATUSES, RECOMMENDATION_STATUSES, STATUS_LABELS } from ".
 export const TRANSITIONS: Readonly<Record<RecommendationStatus, readonly RecommendationStatus[]>> = {
   PROPOSED: ["APPROVED", "DISMISSED", "RESOLVED"],
   APPROVED: ["IN_PROGRESS", "DONE", "DISMISSED", "FAILED"],
-  IN_PROGRESS: ["PR_OPEN", "DONE", "FAILED", "DISMISSED", "APPROVED"],
+  IN_PROGRESS: ["PR_OPEN", "DONE", "FAILED", "DISMISSED", "APPROVED", "RESOLVED", "PROPOSED"],
   PR_OPEN: ["INTEGRATED", "MERGED", "FAILED", "DISMISSED"],
   INTEGRATED: ["READY_TO_MERGE", "PR_OPEN", "MERGED", "FAILED", "DISMISSED"],
   READY_TO_MERGE: ["MERGED", "INTEGRATED", "PR_OPEN", "VERIFYING", "FAILED", "DISMISSED"],
@@ -49,6 +49,10 @@ function motifRefus(from: RecommendationStatus, to: RecommendationStatus, kind: 
   if (!TRANSITIONS[from].includes(to)) return from === to ? "le statut ne change pas" : "chemin non prévu par le cycle de vie";
   if (kind !== "CODE" && PULL_REQUEST_STATUSES.includes(to)) return "seules les modifications du site passent par une pull request";
   if (kind === "CODE" && from === "IN_PROGRESS" && to === "DONE") return "une modification du site se termine par une pull request";
+  // « Claude n'a rien modifié » ne concerne que les modifications du site.
+  if (from === "IN_PROGRESS" && to === "RESOLVED" && kind !== "CODE") return "seule une modification du site peut être résolue sans changement";
+  // Une action manuelle restée en cours trop longtemps est remise « à examiner » ; une exécution de code ne revient jamais à PROPOSED.
+  if (from === "IN_PROGRESS" && to === "PROPOSED" && kind !== "EXTERNAL_MANUAL") return "seule une action à faire vous-même peut être remise à examiner";
   return null;
 }
 

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   dismissRecommendationApi,
+  fetchAttente,
   fetchPassStatus,
   fetchRecommendation,
   fetchRecommendations,
@@ -21,6 +22,7 @@ import type {
   SiteRefDto,
 } from "./types";
 import type { RecommendationStatus } from "@/lib/seo/superviseur/types";
+import type { AttenteDto } from "@/lib/seo/superviseur/attente";
 
 /** Sondage léger de la liste et du dernier passage. */
 export const POLL_MS = 30_000;
@@ -61,6 +63,8 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
   const [pageLimit, setPageLimit] = useState(PAGE_SIZE);
   const [tick, setTick] = useState(0);
   const [list, setList] = useState<ListState>({ loaded: false, data: null, ready: [], error: null });
+  const [attente, setAttente] = useState<AttenteDto | null>(null);
+  const [attenteError, setAttenteError] = useState<string | null>(null);
   const [passStatus, setPassStatus] = useState<PassStatusDto | null>(null);
   const [passError, setPassError] = useState<string | null>(null);
   const [relaunching, setRelaunching] = useState(false);
@@ -137,6 +141,25 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
       cancelled = true;
     };
   }, [filters, pageLimit, tick]);
+
+  // ── Attente des recommandations approuvées (même rythme que la liste ; un échec ne casse rien et garde la dernière valeur) ──
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await fetchAttente();
+        if (!cancelled) {
+          setAttente(data);
+          setAttenteError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setAttenteError(apiErrorText(err, "attente"));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tick]);
 
   // Adresse de la page = filtres (partageable), sans recharger ni empiler l'historique.
   useEffect(() => {
@@ -367,6 +390,8 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
     capped: items.length < total && pageLimit >= MAX_LIMIT,
     loadMore,
     retry,
+    attente,
+    attenteError,
     passStatus,
     passError,
     relaunching,

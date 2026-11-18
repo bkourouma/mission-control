@@ -206,6 +206,9 @@ describe("textes", () => {
     expect(bannerText({ ...zero, READY_TO_MERGE: 1 })).toBe("1 prête à fusionner");
     expect(bannerText(zero)).toMatch(/Aucune recommandation/);
     expect(bannerText(null)).toMatch(/au même endroit/);
+    expect(bannerText(null)).not.toMatch(/appliquez|suivez/);
+    expect(bannerText({ ...zero, APPROVED: 38 })).toBe("38 approuvées en attente de lancement");
+    expect(bannerText({ ...zero, APPROVED: 1, PR_OPEN: 2, PROPOSED: 1 })).toBe("1 à décider · 1 approuvée en attente de lancement · 2 en cours");
   });
 });
 

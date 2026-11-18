@@ -5,7 +5,8 @@
  * Ordre d'évaluation (la première règle qui refuse l'emporte) :
  *  1. politique inactive : KILL_SWITCH, SITE_DISABLED, REPO_NOT_LINKED (`policy.inactiveReason`) ;
  *  2. type : EXTERNAL_MANUAL jamais approuvé, puis type absent de la politique -> KIND_NOT_ALLOWED ;
- *  3. source -> SOURCE_NOT_ALLOWED ; 4. priorité -> PRIORITY_NOT_ALLOWED ; 5. effort -> EFFORT_NOT_ALLOWED ;
+ *  3. source : source jamais approuvée automatiquement (POSITIONS, `NEVER_AUTO_APPROVED_SOURCES`), puis source absente de la
+ *     politique -> SOURCE_NOT_ALLOWED ; 4. priorité -> PRIORITY_NOT_ALLOWED ; 5. effort -> EFFORT_NOT_ALLOWED ;
  *  6. décision humaine antérieure (statut autre que PROPOSED, réouverture à la main, retour arrière, attente d'une personne)
  *     -> ALREADY_HANDLED ;
  *  7. plafond d'approbations du jour -> CAP_APPROVALS_PER_DAY ;
@@ -29,6 +30,7 @@ import { listEffectivePolicies } from "./politique";
 import {
   AUTOPILOT_RULE_LABELS,
   NEVER_AUTO_APPROVED_KINDS,
+  NEVER_AUTO_APPROVED_SOURCES,
   type ApprovalCounters,
   type ApprovalDecision,
   type ApprovalInput,
@@ -59,7 +61,7 @@ export function evaluateAutoApproval(input: ApprovalInput, budget?: BudgetVerdic
   if (policy.inactiveReason) return refuse(policy.inactiveReason);
 
   if (NEVER_AUTO_APPROVED_KINDS.includes(rec.kind) || !policy.autoApproveKinds.includes(rec.kind)) return refuse("KIND_NOT_ALLOWED");
-  if (!policy.autoApproveSources.includes(rec.source)) return refuse("SOURCE_NOT_ALLOWED");
+  if (NEVER_AUTO_APPROVED_SOURCES.includes(rec.source) || !policy.autoApproveSources.includes(rec.source)) return refuse("SOURCE_NOT_ALLOWED");
   if (!policy.autoApprovePriorities.includes(rec.priority)) return refuse("PRIORITY_NOT_ALLOWED");
   if (!policy.autoApproveEfforts.includes(rec.effort)) return refuse("EFFORT_NOT_ALLOWED");
 

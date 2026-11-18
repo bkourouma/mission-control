@@ -2,6 +2,7 @@ import type { GlobalPolicyPatch } from "@/lib/seo/autopilote/schemas";
 import {
   DEFAULT_API_UNTIL,
   NEVER_AUTO_APPROVED_KINDS,
+  NEVER_AUTO_APPROVED_SOURCES,
   POLICY_LIMITS,
   type AuthMode,
   type AutopilotRule,
@@ -49,12 +50,14 @@ export const SELECTABLE_KINDS: readonly RecommendationKind[] = RECOMMENDATION_KI
 );
 
 const isNeverAuto = (k: string) => (NEVER_AUTO_APPROVED_KINDS as readonly string[]).includes(k);
+/** Origines jamais approuvées seules (POSITIONS) : jamais cochées, même si la base les contient encore. */
+export const isNeverAutoSource = (s: string) => (NEVER_AUTO_APPROVED_SOURCES as readonly string[]).includes(s);
 
 /** Politique reçue du serveur -> valeurs du formulaire. */
 export function policyToForm(p: GlobalPolicyDto): FormState {
   return {
     kinds: p.autoApproveKinds.filter((k) => !isNeverAuto(k)),
-    sources: [...p.autoApproveSources],
+    sources: p.autoApproveSources.filter((s) => !isNeverAutoSource(s)),
     priorities: [...p.autoApprovePriorities],
     efforts: [...p.autoApproveEfforts],
     maxApprovalsPerDay: String(p.maxApprovalsPerDay),
@@ -127,7 +130,7 @@ export type FormField = keyof FormState;
 export function changedFields(initial: FormState, draft: FormState): FormField[] {
   const out: FormField[] = [];
   if (!sameSet(initial.kinds, draft.kinds.filter((k) => !isNeverAuto(k)))) out.push("kinds");
-  if (!sameSet(initial.sources, draft.sources)) out.push("sources");
+  if (!sameSet(initial.sources, draft.sources.filter((s) => !isNeverAutoSource(s)))) out.push("sources");
   if (!sameSet(initial.priorities, draft.priorities)) out.push("priorities");
   if (!sameSet(initial.efforts, draft.efforts)) out.push("efforts");
   for (const f of INT_FIELDS) if (!sameNumber(initial[f], draft[f], parseIntStrict)) out.push(f);
@@ -150,7 +153,7 @@ export function buildPatch(initial: FormState, draft: FormState): GlobalPolicyPa
   const changed = new Set(changedFields(initial, draft));
   const patch: GlobalPolicyPatch = {};
   if (changed.has("kinds")) patch.autoApproveKinds = draft.kinds.filter((k) => !isNeverAuto(k));
-  if (changed.has("sources")) patch.autoApproveSources = [...draft.sources];
+  if (changed.has("sources")) patch.autoApproveSources = draft.sources.filter((s) => !isNeverAutoSource(s));
   if (changed.has("priorities")) patch.autoApprovePriorities = [...draft.priorities];
   if (changed.has("efforts")) patch.autoApproveEfforts = [...draft.efforts];
   const setInt = <K extends (typeof INT_FIELDS)[number]>(f: K) => {

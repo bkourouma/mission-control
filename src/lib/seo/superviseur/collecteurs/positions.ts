@@ -1,11 +1,27 @@
+import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { PENDING_MAX_AGE_MS, PENDING_SERVICE } from "@/lib/seo/rank-collect";
+import { parseRankTag } from "@/lib/seo/rank-collect-logic";
+import { loadOpenWeeklyFailures } from "@/lib/seo/rank-events";
+import { keywordSiteKey } from "@/lib/seo/site-keywords";
 import { keyOf } from "../empreinte";
 import { TITLE_MAX_CHARS, type RecommendationCandidate, type RecommendationPriority } from "../types";
 import { changedSince, contentKind, unchangedResult, type CollectResult, type Collector } from "./types";
 
 /**
  * Collecteur « Positions » : mots-clés suivis dont la position Google recule entre les deux derniers relevés hebdomadaires.
- * Lecture seule dans la base (aucun appel DataForSEO).
+ * Lecture seule dans la base (aucun appel DataForSEO, aucun appel réseau).
+ *
+ * Garde-fous contre les fausses alertes (un relevé hebdomadaire seul est volatil) :
+ *  - mots-clés du site, y compris hérités (seoSiteId vide, siteId = clé du site) ;
+ *  - un relevé n'est « valide » que s'il a une position, ou si, sans position, le résultat Google a bien été lu
+ *    (`results` non vide) : « position nulle + résultats vides » = échec d'analyse ou historique sans résultats, jamais une sortie ;
+ *  - rien n'est produit si la série a moins de 2 relevés, si l'un des deux n'est pas valide, si les deux semaines sont séparées de plus
+ *    de 14 jours, si le dernier relevé a plus de 8 jours, ou si un relevé du mot-clé est en attente / en échec ouvert ;
+ *  - anti-oscillation : si le relevé encore précédent est valide, il doit confirmer que le mot-clé était bien au niveau d'avant ;
+ *  - confirmation (option prudente) : la priorité HIGH exige que l'AUTRE appareil (même mot-clé, même lieu) montre aussi une baisse du
+ *    même type sur ses deux derniers relevés valides. Le relevé précédent-précédent ne confirme jamais. Sans confirmation : MEDIUM
+ *    au plus, titre et texte « à confirmer ».
  */
 
 /** Recul minimal (en places) pour signaler une chute, et recul à partir duquel la priorité est haute. */
@@ -15,12 +31,40 @@ export const DROP_HIGH_PLACES = 6;
 export const TOP_TEN = 10;
 /** Relevé considéré comme ancien au-delà de ce délai (millisecondes). */
 export const STALE_CHECK_MS = 21 * 24 * 3_600_000;
+/** Le dernier relevé comparé doit dater de moins de ce délai pour produire une chute ou une sortie. */
+export const FRESH_CHECK_MS = 8 * 24 * 3_600_000;
+/** Écart maximal (jours) entre les semaines de deux relevés comparés. */
+export const MAX_WEEK_GAP_DAYS = 14;
+const IN_CHUNK = 500;
 
 const PRIORITY_RANK: Record<RecommendationPriority, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
 const clip = (s: string) => (s.length > TITLE_MAX_CHARS ? `${s.slice(0, TITLE_MAX_CHARS - 1)}…` : s);
-const place = (p: number | null) => (p === null ? "hors des 100 premiers" : `${p}`);
+const placeText = (p: number | null) => (p === null ? "hors des 100 premiers (résultat Google bien lu)" : `${p}`);
+const deviceLabel = (d: string) => (d === "mobile" ? "mobile" : "ordinateur");
+const dayMs = (week: string) => new Date(`${week}T00:00:00.000Z`).getTime();
+const gapDays = (a: string, b: string) => Math.abs(dayMs(a) - dayMs(b)) / 86_400_000;
+
+type Direction = "exit" | "drop";
+
+/** `results` lu et non vide : preuve que la page de résultats a été analysée (le site est donc vraiment absent du top 100). */
+function hasResults(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Vrai si le passage de p1 (relevé précédent) à p2 (relevé récent) est une baisse de ce type. */
+function isDecline(type: Direction, p1: number | null, p2: number | null): boolean {
+  if (type === "exit") return p1 !== null && p1 <= TOP_TEN && (p2 === null || p2 > TOP_TEN);
+  return p1 !== null && p2 !== null && p2 - p1 >= DROP_MIN_PLACES;
+}
 
 interface Check {
+  id: number;
   device: string;
   locationCode: number;
   weekStart: string;
@@ -51,7 +95,7 @@ function pickSeries(checks: Check[]): Check[] {
 export const collectePositions: Collector = async (ctx): Promise<CollectResult> => {
   const siteId = ctx.site.id;
   const keywords = await prisma.seoKeyword.findMany({
-    where: { seoSiteId: siteId, status: "TRACKED" },
+    where: { status: "TRACKED", OR: [{ seoSiteId: siteId }, { siteId: keywordSiteKey(ctx.site) }] },
     select: { id: true, query: true, page: true },
     orderBy: { query: "asc" },
   });
@@ -64,9 +108,10 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
   // La règle « relevé ancien » dépend de l'heure : tant qu'elle s'applique, on relit même sans nouveau relevé.
   if (!stale && !changedSince(lastCheckedAt, ctx.since)) return unchangedResult("POSITIONS");
 
+  // Relevés sans le gros JSON `results` (relu plus bas pour les seuls relevés à position nulle qui en ont besoin).
   const checks = await prisma.seoRankCheck.findMany({
     where: { keywordId: { in: ids } },
-    select: { keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true },
+    select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true },
   });
   const byKeyword = new Map<string, Check[]>();
   for (const c of checks) {
@@ -75,19 +120,91 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
     else byKeyword.set(c.keywordId, [c]);
   }
 
+  // Séries retenues, séries de l'autre appareil, et relevés à position nulle dont la validité doit être vérifiée.
+  const picked = new Map<string, { series: Check[]; other: Check[] }>();
+  const needResults = new Set<number>();
+  for (const kw of keywords) {
+    const all = byKeyword.get(kw.id) ?? [];
+    const series = pickSeries(all);
+    if (series.length < 2) continue;
+    const otherDevice = series[0].device === "mobile" ? "desktop" : "mobile";
+    const other = all
+      .filter((c) => c.device === otherDevice && c.locationCode === series[0].locationCode)
+      .sort((a, b) => b.weekStart.localeCompare(a.weekStart))
+      .slice(0, 4);
+    picked.set(kw.id, { series, other });
+    for (const c of [...series.slice(0, 3), ...other]) if (c.position === null) needResults.add(c.id);
+  }
+  const withResults = new Set<number>();
+  const needList = [...needResults];
+  for (let i = 0; i < needList.length; i += IN_CHUNK) {
+    const rows = await prisma.seoRankCheck.findMany({ where: { id: { in: needList.slice(i, i + IN_CHUNK) } }, select: { id: true, results: true } });
+    for (const r of rows) if (hasResults(r.results)) withResults.add(r.id);
+  }
+  const isValid = (c: Check | undefined): c is Check => c !== undefined && (c.position !== null || withResults.has(c.id));
+
+  // Mots-clés avec un relevé en attente (marqueur récent) ou un échec hebdomadaire ouvert : on n'alerte pas dessus.
+  const busy = new Set<string>();
+  const markers = await prisma.dataForSeoSpend.findMany({
+    where: { service: PENDING_SERVICE, createdAt: { gt: new Date(ctx.now.getTime() - PENDING_MAX_AGE_MS) } },
+    select: { taskId: true },
+  });
+  for (const m of markers) {
+    const key = parseRankTag(m.taskId);
+    if (key) busy.add(key.keywordId);
+  }
+  const failures = await loadOpenWeeklyFailures(prisma as unknown as PrismaClient, { siteId, now: ctx.now });
+  for (const f of failures) {
+    const key = parseRankTag(f.tag);
+    if (key) busy.add(key.keywordId);
+  }
+
+  const isFresh = (c: Check) => ctx.now.getTime() - c.checkedAt.getTime() < FRESH_CHECK_MS;
+  /** Second signal indépendant : les deux derniers relevés VALIDES de l'autre appareil montrent une baisse du même type. */
+  const confirmation = (other: Check[], type: Direction): { device: string; from: number | null; to: number | null } | null => {
+    const valid = other.filter(isValid);
+    if (valid.length < 2) return null;
+    const [recent, previous] = valid;
+    if (!isFresh(recent) || gapDays(recent.weekStart, previous.weekStart) > MAX_WEEK_GAP_DAYS) return null;
+    return isDecline(type, previous.position, recent.position) ? { device: recent.device, from: previous.position, to: recent.position } : null;
+  };
+
   const content = contentKind(ctx.site);
   const ranked: Array<{ candidate: RecommendationCandidate; severity: number }> = [];
   for (const kw of keywords) {
-    const series = pickSeries(byKeyword.get(kw.id) ?? []);
-    if (series.length < 2) continue;
-    const [now, before] = series;
+    const entry = picked.get(kw.id);
+    if (!entry || busy.has(kw.id)) continue;
+    const { series, other } = entry;
+    const [now, before, older] = series;
+    if (!isValid(now) || !isValid(before)) continue;
+    if (gapDays(now.weekStart, before.weekStart) > MAX_WEEK_GAP_DAYS || !isFresh(now)) continue;
     const p1 = before.position;
     const p2 = now.position;
-    const pageUrl = kw.page?.trim() || now.url || before.url || null;
-    const exitsTopTen = p1 !== null && p1 <= TOP_TEN && (p2 === null || p2 > TOP_TEN);
+    const exitsTopTen = isDecline("exit", p1, p2);
     const drop = p1 !== null && p2 !== null ? p2 - p1 : 0;
+    const isDrop = !exitsTopTen && drop >= DROP_MIN_PLACES;
+    if (!exitsTopTen && !isDrop) continue;
+    // Anti-oscillation : si le relevé encore précédent est valide, il doit montrer que le mot-clé était bien au niveau d'avant.
+    if (isValid(older)) {
+      const p0 = older.position;
+      if (exitsTopTen && !(p0 !== null && p0 <= TOP_TEN)) continue;
+      // p0 nul (hors classement) avec une chute entre deux positions : pas une oscillation, on ne bloque pas.
+      if (isDrop && p0 !== null && p2 !== null && p2 - p0 < DROP_MIN_PLACES) continue;
+    }
+
+    const confirmed = confirmation(other, exitsTopTen ? "exit" : "drop");
+    const pageUrl = kw.page?.trim() || now.url || before.url || null;
     const base = { siteId, source: "POSITIONS" as const, pageUrl, effort: "MEDIUM" as const, kind: content };
     const weeks = `entre les semaines du ${before.weekStart} et du ${now.weekStart}`;
+    const lost = p2 !== null && p1 !== null ? ` (${p2 - p1} places perdues)` : "";
+    const moved = `Position passée de ${placeText(p1)} à ${placeText(p2)} sur ${deviceLabel(now.device)}${lost} ${weeks}.`;
+    const proof = confirmed
+      ? ` Confirmé par l'autre appareil (${deviceLabel(confirmed.device)} : ${placeText(confirmed.from)} -> ${placeText(confirmed.to)}).`
+      : " Non confirmé par un second relevé.";
+    const common = "C'est le dernier relevé hebdomadaire qui l'indique, et un relevé hebdomadaire peut varier d'une semaine à l'autre. ";
+    const detail = confirmed
+      ? `${common}Les deux appareils (ordinateur et mobile) reculent : comparez votre page avec les résultats qui vous dépassent, puis renforcez-la (contenu, titres, liens internes).`
+      : `${common}Baisse non confirmée par l'autre appareil : à confirmer par un relevé à la demande (bouton « Relever maintenant » de l'écran Positions) avant de modifier la page.`;
 
     if (exitsTopTen) {
       ranked.push({
@@ -95,24 +212,22 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
         candidate: {
           ...base,
           key: keyOf("sortie-top10", kw.query),
-          title: clip(`Sortie du top 10 : « ${kw.query} »`),
-          detail:
-            "Ce mot-clé suivi n'apparaît plus parmi les dix premiers résultats de Google. Vérifiez la page qui le porte et renforcez-la (contenu, titres, liens internes) avant de perdre davantage de visibilité.",
-          rationale: `Position passée de ${place(p1)} à ${place(p2)} ${weeks}.`,
-          priority: "HIGH",
+          title: clip(confirmed ? `Sortie probable du top 10 : « ${kw.query} »` : `Sortie possible du top 10 (à confirmer) : « ${kw.query} »`),
+          detail,
+          rationale: `${moved}${proof}`,
+          priority: confirmed ? "HIGH" : "MEDIUM",
         },
       });
-    } else if (drop >= DROP_MIN_PLACES) {
+    } else {
       ranked.push({
         severity: drop,
         candidate: {
           ...base,
           key: keyOf("chute", kw.query),
-          title: clip(`Position en baisse : « ${kw.query} »`),
-          detail:
-            "La position de ce mot-clé suivi recule d'une semaine à l'autre. Comparez votre page avec les résultats qui vous dépassent et mettez-la à jour.",
-          rationale: `Position passée de ${place(p1)} à ${place(p2)} (${drop} places perdues) ${weeks}.`,
-          priority: drop >= DROP_HIGH_PLACES ? "HIGH" : "MEDIUM",
+          title: clip(confirmed ? `Position en baisse : « ${kw.query} »` : `Baisse possible de position (à confirmer) : « ${kw.query} »`),
+          detail,
+          rationale: `${moved}${proof}`,
+          priority: confirmed && drop >= DROP_HIGH_PLACES ? "HIGH" : "MEDIUM",
         },
       });
     }
@@ -127,7 +242,7 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
         source: "POSITIONS",
         key: "releve-ancien",
         title: "Le relevé des positions est ancien",
-        detail: "Les positions de vos mots-clés suivis ne sont plus relevées régulièrement. Relancez un relevé depuis l'écran Positions pour retrouver un suivi à jour.",
+        detail: "Les positions de vos mots-clés suivis ne sont plus relevées régulièrement. Utilisez le bouton « Relever maintenant » de l'écran Positions pour lancer un relevé à la demande : le coût estimé est affiché avant l'envoi.",
         rationale: days === null ? "Aucun relevé de position n'existe encore pour les mots-clés suivis." : `Dernier relevé il y a ${days} jours.`,
         pageUrl: null,
         priority: "LOW",

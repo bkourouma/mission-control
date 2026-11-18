@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ReleveRun } from "@/lib/seo/rank-releve-types";
 import {
+  NOT_CONFIGURED_MESSAGE,
+  unitCostLine,
+  unitCostUsd,
   estimateLine,
   finishedRunIds,
   formatDateTimeFr,
@@ -150,5 +153,20 @@ describe("selectionLimitMessage / estimateLine", () => {
     expect(selectionLimitMessage(10)).toContain("10 mots-clés au plus");
     expect(estimateLine(3, 0.018, 42.31, 50)).toBe(`3 mots-clés · coût estimé 0,018${N}$ · budget restant 42,31${N}$ sur 50${N}$`);
     expect(estimateLine(1, 0.006, 1, 50)).toContain("1 mot-clé ·");
+  });
+});
+
+describe("coût unitaire toujours affiché (DataForSEO non configuré)", () => {
+  it("retombe sur l'estimation partagée sans état serveur", () => {
+    expect(unitCostUsd(undefined)).toBe(0.006);
+    expect(unitCostUsd(0)).toBe(0.006);
+    expect(unitCostUsd(0.006)).toBe(0.006);
+  });
+  it("ligne avec ou sans budget", () => {
+    expect(unitCostLine(0.006)).toBe("Coût d'un relevé : 0,006 $.");
+    expect(unitCostLine(0.006, 42.31)).toContain("budget restant 42,31");
+  });
+  it("message d'indisponibilité", () => {
+    expect(NOT_CONFIGURED_MESSAGE).toBe("DataForSEO n'est pas configuré : le relevé est indisponible.");
   });
 });

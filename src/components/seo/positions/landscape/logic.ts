@@ -2,6 +2,7 @@
 import { relativeChange } from "@/components/seo/ui/delta";
 import { formatCount, formatSignedNumber } from "@/components/seo/ui/format";
 import { barPercent } from "@/components/seo/rank/logic";
+import { positionGain } from "@/components/seo/concurrents/format";
 import { STALE_AFTER_DAYS, boundsSentence, carriedForwardLabel, endSentence, freshnessOf, isStaleAge } from "@/lib/seo/rank-metrics-freshness";
 import { devicesComparisonLabel } from "@/lib/seo/rank-metrics-devices";
 import type { BestKeyword, KeywordMove, KpiSeries, LandscapeView, MoveKind, MovesSummary, PositionDistribution, VariationSummary } from "@/lib/seo/rank-metrics-types";
@@ -51,6 +52,19 @@ export function kpiAbsolute(series: KpiSeries): number | undefined {
   if (series.previous === null || series.value === null) return undefined;
   return Math.round((series.value - series.previous) * 10) / 10;
 }
+
+/**
+ * Places gagnées sur la position moyenne (précédente − courante) : convention commune à tout l'écran. Amélioration (la position
+ * diminue) = positif, « + N places », « en hausse » ; dégradation = négatif, « − N places », « en baisse ». undefined sans comparaison.
+ */
+export function kpiPositionGain(series: KpiSeries): number | undefined {
+  if (series.previous === null) return undefined;
+  return positionGain(series.value, series.previous) ?? undefined;
+}
+
+/** Précision de l'infobulle de la carte « Position moyenne » : la comparaison porte sur des moyennes, pas sur un périmètre fixe. */
+export const POSITION_COMPARISON_NOTE =
+  "La variation compare la moyenne de la période à celle de la période précédente. Ces moyennes portent sur les mots-clés classés à chaque période, qui peuvent différer : le tableau « Variations » compare, lui, les mots-clés relevés aux deux semaines (à périmètre constant).";
 
 /** Courbe de la période précédente, seulement si on compare. */
 export function previousCurve(series: KpiSeries): number[] | undefined {

@@ -15,11 +15,14 @@ import {
   formatDateTimeFr,
   formatUsd,
   keywordLastCheckedLabel,
+  NOT_CONFIGURED_MESSAGE,
   refusalLabel,
   runStatusLabel,
   runStatusShort,
   selectionLimitMessage,
   toggleSelection,
+  unitCostLine,
+  unitCostUsd,
 } from "./releve-logic";
 
 const SEARCH_THRESHOLD = 8;
@@ -130,7 +133,7 @@ export function ReleveNow({ siteId, state, onLaunched }: { siteId: string; state
   const accepted = visibleEstimate?.accepted.length ?? 0;
   const refused = visibleEstimate?.refused ?? [];
   const budget = visibleEstimate?.budget ?? state?.budget ?? null;
-  const unit = state?.unitCostUsd ?? 0;
+  const unit = unitCostUsd(state?.unitCostUsd);
   const run = state?.runs.find((r) => r.id === launchedId || r.status === "running") ?? null;
   const canLaunch = configured && !paused && !sending && !estimating && accepted > 0 && !estimateError;
 
@@ -175,11 +178,6 @@ export function ReleveNow({ siteId, state, onLaunched }: { siteId: string; state
             </p>
           ) : (
             <>
-              {!configured ? (
-                <p role="status" className="text-sm text-urgent">
-                  DataForSEO n&apos;est pas configuré.
-                </p>
-              ) : null}
               {configured && paused ? (
                 <p role="status" className="text-sm text-urgent">
                   Plafond mensuel atteint
@@ -243,10 +241,7 @@ export function ReleveNow({ siteId, state, onLaunched }: { siteId: string; state
               </div>
               <div className="space-y-1 text-sm" aria-live="polite">
                 {effective.length === 0 ? (
-                  <p className="text-muted-foreground">
-                    Cochez des mots-clés pour voir le coût estimé. Coût d&apos;un relevé : {formatUsd(unit)}
-                    {budget ? ` · budget restant ${formatUsd(budget.remainingUsd)}` : ""}.
-                  </p>
+                  <p className="text-muted-foreground">Cochez des mots-clés pour voir le coût estimé. {unitCostLine(unit, budget?.remainingUsd)}</p>
                 ) : estimating && !visibleEstimate ? (
                   <p className="flex items-center gap-1.5 text-muted-foreground">
                     <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> Calcul de l&apos;estimation…
@@ -255,7 +250,9 @@ export function ReleveNow({ siteId, state, onLaunched }: { siteId: string; state
                   <p className="text-urgent">{estimateError}</p>
                 ) : visibleEstimate ? (
                   <p className="tabular-nums">{estimateLine(accepted, visibleEstimate.estimatedUsd, visibleEstimate.budget.remainingUsd, visibleEstimate.budget.capUsd)}</p>
-                ) : null}
+                ) : (
+                  <p className="text-muted-foreground">{unitCostLine(unit, budget?.remainingUsd)}</p>
+                )}
                 {refused.length > 0 ? (
                   <ul className="space-y-0.5 text-xs text-urgent">
                     {refused.map((r) => (
@@ -271,6 +268,11 @@ export function ReleveNow({ siteId, state, onLaunched }: { siteId: string; state
                   {sending ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null}
                   Lancer le relevé{visibleEstimate && accepted > 0 ? ` (${formatUsd(visibleEstimate.estimatedUsd)})` : ""}
                 </Button>
+                {!configured ? (
+                  <p role="status" className="text-sm text-urgent">
+                    {NOT_CONFIGURED_MESSAGE}
+                  </p>
+                ) : null}
                 <p className="text-xs text-muted-foreground">Le résultat arrive en quelques minutes : relevé en file standard, jamais en priorité facturée double.</p>
               </div>
             </>

@@ -11,6 +11,7 @@
 import { prisma } from "@/lib/db";
 import { COUNTRY_LOCATION_CODES, createPrismaSpendLedger, getSpendStatus, languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo";
 import { resolvePeriod, shiftDays, todayIso } from "@/lib/seo/period";
+import { ageInDays, isStaleAge, toIso } from "@/lib/seo/rank-metrics-freshness";
 import { weeklySeries } from "@/lib/seo/rank-metrics-core";
 import { buildCannibalizationView, buildLandscapeView, buildOverviewView, buildPagesView, buildSerpFeaturesView, shareOfVoiceWeeks, viewWeek } from "@/lib/seo/rank-metrics";
 import { bestRanksByDomain } from "@/lib/seo/rank-share-of-voice";
@@ -24,6 +25,7 @@ import type {
   RankBanner,
   RankContext,
   RankDataset,
+  RankDeviceFreshness,
   RankEmptyKind,
   RankKeyword,
   RankKeywordMetric,
@@ -36,6 +38,7 @@ import { parseRankSettingsInput } from "@/lib/seo/rank-settings";
 import {
   UNKNOWN_LOCATION_CODE,
   isKeywordIntent,
+  otherDeviceOf,
   parseRankResults,
   parseFeatureHolders,
   parseSerpFeatures,
@@ -127,7 +130,7 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
       by: ["device", "locationCode"],
       where: { siteId: site.id },
       _count: { _all: true },
-      _max: { weekStart: true },
+      _max: { weekStart: true, checkedAt: true },
       _min: { weekStart: true },
     }),
     getSpendStatus({ ledger: createPrismaSpendLedger(), now: () => now }),
@@ -140,6 +143,8 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
   const countByLocation = new Map<number, number>();
   const latestByDevice: Record<RankDevice, IsoDay | null> = { mobile: null, desktop: null };
   const devicesWithData = new Set<RankDevice>();
+  /** Dernier relevé (date réelle) par appareil, au lieu choisi seulement. */
+  const latestCheckedByDevice: Record<RankDevice, Date | null> = { mobile: null, desktop: null };
   for (const g of groups) {
     const device: RankDevice = g.device === "desktop" ? "desktop" : "mobile";
     const count = g._count._all;
@@ -199,7 +204,23 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
   else if (totalChecks === 0) empty = !spend.configured ? "not-configured" : spend.paused ? "cap-reached" : "first-check-pending";
   else if (!dataForSettings || keywordsForSettings === 0) empty = "no-data-for-settings";
 
+  // Fraîcheur : dernier relevé réel de chaque appareil, au lieu choisi.
+  for (const g of groups) {
+    if (g.locationCode !== locationCode) continue;
+    const d: RankDevice = g.device === "desktop" ? "desktop" : "mobile";
+    const at = g._max.checkedAt;
+    if (at && (latestCheckedByDevice[d] === null || at > (latestCheckedByDevice[d] as Date))) latestCheckedByDevice[d] = at;
+  }
+  const deviceFreshness = (d: RankDevice): RankDeviceFreshness => {
+    const iso = toIso(latestCheckedByDevice[d]);
+    return { latestCheckedAt: iso, ageDays: ageInDays(iso, now) };
+  };
+  const byDevice: Record<RankDevice, RankDeviceFreshness> = { mobile: deviceFreshness("mobile"), desktop: deviceFreshness("desktop") };
+  const shown = byDevice[device];
+  const staleSeries = shown.latestCheckedAt !== null && isStaleAge(shown.ageDays);
+
   const banners: RankBanner[] = [];
+  if (staleSeries) banners.push("stale-data");
   if (spend.paused) banners.push("cap-reached");
   if (!spend.configured) banners.push("not-configured");
   if (site.archivedAt) banners.push("archived");
@@ -226,6 +247,8 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
     latestWeekAny,
     empty,
     banners,
+    asOf: now.toISOString(),
+    freshness: { device, latestCheckedAt: shown.latestCheckedAt, ageDays: shown.ageDays, stale: staleSeries, byDevice },
   };
 }
 
@@ -262,8 +285,8 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
     keywords.length === 0
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
-          where: { siteId: site.id, device: settings.device, locationCode: settings.locationCode, weekStart: { gte: from } },
-          select: { keywordId: true, weekStart: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true },
+          where: { siteId: site.id, device: { in: ["mobile", "desktop"] }, locationCode: settings.locationCode, weekStart: { gte: from } },
+          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true },
           orderBy: [{ weekStart: "asc" }, { keywordId: "asc" }],
         }),
     keywords.length === 0
@@ -275,15 +298,18 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
   ]);
 
   const points: RankPoint[] = [];
+  const otherPoints: RankPoint[] = [];
   const weeks = new Set<IsoDay>();
   for (const c of checks) {
     if (!ids.has(c.keywordId)) continue;
-    weeks.add(c.weekStart);
-    points.push({
+    const shownDevice = c.device === settings.device;
+    if (shownDevice) weeks.add(c.weekStart);
+    (shownDevice ? points : otherPoints).push({
       keywordId: c.keywordId,
       weekStart: c.weekStart,
       position: c.position,
       url: c.url,
+      checkedAt: toIso(c.checkedAt),
       features: c.features === "[]" ? [] : parseSerpFeatures(c.features),
       ownFeatures: c.ownFeatures === "[]" ? [] : parseSerpFeatures(c.ownFeatures),
       featureHolders: c.featureHolders === "{}" ? {} : parseFeatureHolders(c.featureHolders),
@@ -312,6 +338,8 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
     metrics,
     weeks: sortedWeeks,
     latestWeek: sortedWeeks.length > 0 ? sortedWeeks[sortedWeeks.length - 1] : null,
+    asOf: ctx.asOf ?? new Date().toISOString(),
+    otherDevice: { device: otherDeviceOf(settings.device), points: otherPoints },
   };
 }
 

@@ -6,7 +6,9 @@ import { hostMatchesDomain, normalizeDomain } from "@/lib/dataforseo/domain";
 import type { DiscoveryRow, DomainMetrics, SerpFeatureStat, VariationKind, VariationRow } from "./competitors-types";
 import { VARIATION_KINDS } from "./competitors-types";
 import { ctrAt } from "./rank-ctr";
-import { NOT_RANKED_POSITION, SERP_FEATURES } from "./rank-types";
+import { rankedAverage } from "./rank-metrics-average";
+import { computeIndicators } from "./rank-metrics-core";
+import { SERP_FEATURES } from "./rank-types";
 import type { IsoDay, RankResult, SerpFeature } from "./rank-types";
 
 // ─────────────────────────────────────────────────────────────
@@ -173,18 +175,23 @@ export function visibilityOf(items: readonly { weight: number; position: number 
   return den > 0 ? (100 * num) / den : 0;
 }
 
-/** Indicateurs sur les relevés d'une semaine ; `positionFor` donne la position du domaine dans un relevé (null = non classé). */
-export function computeDomainMetrics(checks: readonly CheckInput[], weights: WeightSet, positionFor: (c: CheckInput) => number | null): DomainMetrics {
+/**
+ * Indicateurs sur les relevés d'une semaine ; `positionFor` donne la position du domaine dans un relevé (null = non classé).
+ * `averagePosition` = moyenne des mots-clés CLASSÉS uniquement (`rankedAverage`, la même fonction que l'écran Positions) ; la base est
+ * `ranked` sur `keywords`. Aucun mot-clé classé : null (l'écran affiche « — »).
+ * `visibilityPct` vient de `computeIndicators` (pondération et arrondi à 1 décimale de l'écran Positions) : un seul calcul pour les deux écrans.
+ */
+export function computeDomainMetrics(checks: readonly CheckInput[], _weights: WeightSet, positionFor: (c: CheckInput) => number | null): DomainMetrics {
   let top3 = 0;
   let top10 = 0;
   let ranked = 0;
   let traffic = 0;
-  let sumPos = 0;
-  const items: { weight: number; position: number | null }[] = [];
+  const positions: (number | null)[] = [];
+  const items: { position: number | null }[] = [];
   for (const c of checks) {
     const p = positionFor(c);
-    items.push({ weight: weights.weights.get(c.keywordId) ?? 0, position: p });
-    sumPos += p ?? NOT_RANKED_POSITION;
+    items.push({ position: p });
+    positions.push(p);
     traffic += Math.max(0, c.volume ?? 0) * ctrAt(p);
     if (p != null) {
       ranked += 1;
@@ -193,8 +200,8 @@ export function computeDomainMetrics(checks: readonly CheckInput[], weights: Wei
     }
   }
   return {
-    visibilityPct: round2(visibilityOf(items)),
-    averagePosition: checks.length > 0 ? round2(sumPos / checks.length) : NOT_RANKED_POSITION,
+    visibilityPct: computeIndicators(checks.map((c, i) => ({ position: items[i].position, volume: c.volume }))).visibilityPct ?? 0,
+    averagePosition: rankedAverage(positions).value,
     estimatedTraffic: Math.round(traffic),
     top3,
     top10,

@@ -240,7 +240,8 @@ describe("les cinq vues sur le jeu de démonstration", () => {
       device: "mobile",
       visibilityPct: view.visibility.value,
       previousVisibilityPct: weekly[weekly.length - 2].visibilityPct,
-      averagePosition: view.averagePosition.value,
+      averagePosition: weekly[weekly.length - 1].averagePosition, // ancienne moyenne pénalisée, conservée pour les lecteurs hors Positions
+      observedAveragePosition: view.averagePosition.value, // moyenne affichée : classés seulement
       estimatedTraffic: view.estimatedTraffic.value,
       checkedKeywords: 60,
     });
@@ -552,5 +553,96 @@ describe("loadSiteRankBlocks", () => {
     expect(blocks.get(s3.id)).toMatchObject({ hasData: false, trackedKeywords: 0, visibilityPct: null, sparkline: [], lastWeek: null, device: null });
     expect(blocks.get(s4.id)).toMatchObject({ hasData: false, trackedKeywords: 1, visibilityPct: null });
     expect(await q.loadSiteRankBlocks([], NOW)).toEqual(new Map());
+  });
+});
+
+describe("fraîcheur et autre appareil (affichage honnête des positions)", () => {
+  const MOBILE_AT = new Date("2026-10-19T10:00:00Z");
+  const DESKTOP_AT = new Date("2026-10-13T10:00:00Z");
+
+  async function setupFresh(keywordCount = 6) {
+    const site = await addSite("Fraicheur");
+    await insertDemo(site.id, demoFor("f", { keywordCount }), { competitors: false });
+    await db.prisma.seoRankCheck.updateMany({ where: { siteId: site.id, device: "mobile" }, data: { checkedAt: MOBILE_AT } });
+    await db.prisma.seoRankCheck.updateMany({ where: { siteId: site.id, device: "desktop" }, data: { checkedAt: DESKTOP_AT } });
+    return site;
+  }
+
+  it("contexte : asOf, fraîcheur par appareil (lieu choisi) et pas de bandeau avec un now proche", async () => {
+    const site = await setupFresh();
+    const ctx = await q.loadRankContext(site.id, new URLSearchParams(), NOW);
+    expect(ctx?.asOf).toBe(NOW.toISOString());
+    expect(ctx?.freshness).toEqual({
+      device: "mobile",
+      latestCheckedAt: MOBILE_AT.toISOString(),
+      ageDays: 2,
+      stale: false,
+      byDevice: {
+        mobile: { latestCheckedAt: MOBILE_AT.toISOString(), ageDays: 2 },
+        desktop: { latestCheckedAt: DESKTOP_AT.toISOString(), ageDays: 8 },
+      },
+    });
+    expect(ctx?.banners).toEqual([]);
+    const desktop = await q.loadRankContext(site.id, new URLSearchParams("appareil=ordinateur"), NOW);
+    expect(desktop?.freshness).toMatchObject({ device: "desktop", ageDays: 8, stale: false }); // 8 jours : pas encore « ancien »
+  });
+
+  it("bandeau stale-data en tête quand la série affichée a plus de 8 jours ; seulement pour la série affichée", async () => {
+    const site = await setupFresh();
+    const far = new Date("2026-11-05T12:00:00Z");
+    const ctx = await q.loadRankContext(site.id, new URLSearchParams(), far);
+    expect(ctx?.freshness).toMatchObject({ device: "mobile", ageDays: 17, stale: true });
+    expect(ctx?.freshness?.byDevice.desktop.ageDays).toBe(23);
+    expect(ctx?.banners[0]).toBe("stale-data");
+    // le bandeau s'ajoute aux autres, en tête
+    setConfigured(false);
+    const unconfigured = await q.loadRankContext(site.id, new URLSearchParams(), far);
+    expect(unconfigured?.banners).toEqual(["stale-data", "not-configured"]);
+    setConfigured(true);
+    // un lieu sans relevé : pas de relevé pour cette série, donc pas de bandeau
+    const otherPlace = await q.loadRankContext(site.id, new URLSearchParams("lieu=2250"), far);
+    expect(otherPlace?.freshness).toMatchObject({ latestCheckedAt: null, ageDays: null, stale: false });
+    expect(otherPlace?.banners).not.toContain("stale-data");
+  });
+
+  it("aucun relevé : pas de bandeau stale-data", async () => {
+    const site = await addSite("Sans");
+    await db.prisma.seoKeyword.create({ data: { siteId: site.id, seoSiteId: site.id, siteDomain: "x.com", query: "a", status: "TRACKED" } });
+    const ctx = await q.loadRankContext(site.id, new URLSearchParams(), new Date("2027-01-01T00:00:00Z"));
+    expect(ctx?.freshness).toMatchObject({ latestCheckedAt: null, ageDays: null, stale: false });
+    expect(ctx?.banners).not.toContain("stale-data");
+  });
+
+  it("jeu de données : checkedAt réel, autre appareil lu dans la même requête, sans `results`", async () => {
+    const site = await setupFresh(8);
+    const ctx = await q.loadRankContext(site.id, new URLSearchParams(), NOW);
+    const spy = vi.spyOn(db.prisma.seoRankCheck, "findMany");
+    const ds = await q.loadRankDataset(ctx!);
+    const calls = spy.mock.calls as [FindManyArgs][];
+    expect(calls).toHaveLength(1); // une seule lecture des relevés pour les DEUX appareils
+    expect(calls[0][0]?.select?.results).toBeUndefined();
+    expect(calls[0][0]?.select?.checkedAt).toBe(true);
+    expect(calls[0][0]?.select?.device).toBe(true);
+    expect(ds.asOf).toBe(NOW.toISOString());
+    expect(ds.points.length).toBeGreaterThan(0);
+    expect(ds.points.every((p) => p.checkedAt === MOBILE_AT.toISOString())).toBe(true);
+    expect(ds.otherDevice?.device).toBe("desktop");
+    expect(ds.otherDevice?.points.length).toBeGreaterThan(0);
+    expect(ds.otherDevice?.points.every((p) => p.checkedAt === DESKTOP_AT.toISOString())).toBe(true);
+    // `weeks` et `latestWeek` ne viennent que de la série affichée
+    expect(ds.weeks).toEqual([...new Set(ds.points.map((p) => p.weekStart))].sort());
+    expect(ds.latestWeek).toBe(LAST_WEEK);
+  });
+
+  it("vues : âge et autre appareil exposés par les lectures de bout en bout", async () => {
+    const site = await setupFresh(6);
+    const ctx = await q.loadRankContext(site.id, new URLSearchParams(), NOW);
+    const landscape = await q.loadLandscapeView(ctx!);
+    expect(landscape).toMatchObject({ device: "mobile", asOf: NOW.toISOString() });
+    expect(landscape.freshness).toMatchObject({ newestCheckedAt: MOBILE_AT.toISOString(), newestAgeDays: 2, stale: 0, checked: landscape.checkedKeywords });
+    const overview = await q.loadOverviewView(ctx!);
+    const row = overview.rows.find((r) => r.checked);
+    expect(row).toMatchObject({ checkedAt: MOBILE_AT.toISOString(), ageDays: 2, stale: false });
+    expect(row?.otherDevice).toMatchObject({ device: "desktop", checked: true });
   });
 });

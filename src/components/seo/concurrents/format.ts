@@ -16,6 +16,15 @@ export function diff(current: number | null | undefined, previous: number | null
   return current - previous;
 }
 
+/**
+ * Places gagnées sur la position moyenne (précédente − courante, 1 décimale), comme la colonne « Position moy. » de l'écran Positions
+ * (`averagePositionPlaces`) : positif = la position a diminué = amélioration (« en hausse »). null si l'une des deux moyennes manque.
+ */
+export function positionGain(current: number | null | undefined, previous: number | null | undefined): number | null {
+  const d = diff(previous, current);
+  return d === null ? null : Math.round(d * 10) / 10;
+}
+
 /** Variation de visibilité en points : « +1,2 pt », « −3,4 pts ». */
 export function formatPointsChange(delta: number | null | undefined): string {
   return formatDelta(delta, 1, pointsUnit(delta));

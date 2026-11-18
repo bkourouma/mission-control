@@ -74,7 +74,7 @@ function RuleEditor({ rule, onChange, tagOptions }: { rule: RankFilterRule; onCh
           </div>
           <div className="flex flex-wrap gap-2">
             <ToggleChip pressed={rule.unranked} onClick={() => onChange({ ...rule, unranked: !rule.unranked })}>
-              Non classé (au-delà de 100)
+              Hors top 100
             </ToggleChip>
             <ToggleChip pressed={rule.unchecked} onClick={() => onChange({ ...rule, unchecked: !rule.unchecked })}>
               Pas encore relevé

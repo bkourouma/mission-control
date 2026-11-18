@@ -1,6 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { OVERVIEW_INDICATORS, type OverviewRow, type WeeklyIndicators } from "@/lib/seo/rank-metrics-types";
-import { availableIndicators, competitorPosition, effectiveIndicator, featuresText, filteredCountLabel, formatIndicator, hasEnoughWeeks, indicatorSeries, intentLabel, positionCsv, tagsText, trackedCountLabel } from "./logic";
+import {
+  availableIndicators,
+  checkedLine,
+  comparedToLabel,
+  competitorPosition,
+  devicesText,
+  effectiveIndicator,
+  featuresText,
+  filteredCountLabel,
+  formatIndicator,
+  hasEnoughWeeks,
+  indicatorSeries,
+  intentLabel,
+  keywordDescription,
+  lastWeekBasisLabel,
+  otherDeviceText,
+  positionCsv,
+  rowCarriedText,
+  rowCheckedCsv,
+  rowCheckedLabel,
+  rowStaleText,
+  tagsText,
+  targetPageLabel,
+  trackedCountLabel,
+} from "./logic";
 
 const week = (w: string, over: Partial<WeeklyIndicators> = {}): WeeklyIndicators => ({
   week: w,
@@ -67,7 +91,7 @@ describe("formatIndicator", () => {
 describe("valeurs du tableau", () => {
   it("positionCsv", () => {
     expect(positionCsv(row())).toBe(3);
-    expect(positionCsv(row({ position: null }))).toBe(">100");
+    expect(positionCsv(row({ position: null }))).toBe("Hors top 100");
     expect(positionCsv(row({ checked: false, position: null }))).toBe("pas relevé");
   });
   it("libellés d'export", () => {
@@ -103,5 +127,114 @@ describe("part de voix : disponibilité de l'indicateur", () => {
     expect(INDICATOR_DEFS.shareOfVoice.hint).toMatch(/concurrents suivis/);
     expect(INDICATOR_DEFS.shareOfVoice.hint).toMatch(/estimation/);
     expect(INDICATOR_DEFS.shareOfVoice.hint).not.toMatch(/toute la page de résultats/);
+  });
+});
+
+const ASOF = "2026-11-18T10:00:00.000Z";
+
+describe("indicateur « Position moyenne »", () => {
+  it("n'utilise que la moyenne des classés, sans repli sur la moyenne pénalisée", async () => {
+    const { INDICATOR_DEFS } = await import("./logic");
+    expect(INDICATOR_DEFS.position.pick(week("2026-11-16", { averagePosition: 80, observedAveragePosition: 7.5 }))).toBe(7.5);
+    expect(INDICATOR_DEFS.position.pick(week("2026-11-16", { averagePosition: 80 }))).toBeNull();
+    expect(INDICATOR_DEFS.position.pick(week("2026-11-16", { averagePosition: 80, observedAveragePosition: null }))).toBeNull();
+  });
+  it("la définition est celle de la position moyenne des classés", async () => {
+    const { INDICATOR_DEFS } = await import("./logic");
+    const { RANKED_AVERAGE_DEFINITION } = await import("@/lib/seo/rank-metrics-average");
+    expect(INDICATOR_DEFS.position.hint).toBe(RANKED_AVERAGE_DEFINITION);
+  });
+  it("base de la dernière semaine : classés sur relevés", () => {
+    expect(lastWeekBasisLabel([week("a"), week("b", { ranked: 3, checked: 5 })])).toBe("3 classés sur 5");
+    expect(lastWeekBasisLabel([week("a", { ranked: 0, checked: 4 })])).toBe("aucun classé sur 4");
+    expect(lastWeekBasisLabel([])).toBeNull();
+  });
+});
+
+describe("fraîcheur d'une ligne", () => {
+  const fresh = row({ checkedAt: "2026-11-16T03:00:00.000Z", ageDays: 2, stale: false });
+  it("date réelle et âge", () => {
+    expect(rowCheckedLabel(fresh, ASOF)).toBe("16 nov. · il y a 2 j");
+    expect(rowCheckedLabel(row({ checked: false }), ASOF)).toBe("pas relevé");
+    expect(rowCheckedLabel(row({ checkedAt: null }), ASOF)).toBe("date inconnue");
+  });
+  it("« ancien » en texte seulement quand le relevé est ancien", () => {
+    expect(rowStaleText(fresh)).toBeNull();
+    expect(rowStaleText(row({ checkedAt: "2026-11-02T03:00:00.000Z", ageDays: 16, stale: true }))).toBe("ancien");
+    expect(rowStaleText(row({ ageDays: 9 }))).toBe("ancien");
+  });
+  it("relevé reporté", () => {
+    expect(rowCarriedText(fresh, ASOF)).toBeNull();
+    expect(rowCarriedText(row({ checkedAt: "2026-11-02T03:00:00.000Z", ageDays: 16, stale: true, carried: true }), ASOF)).toBe("dernier relevé connu du 2 nov. (il y a 16 j) — ancien");
+  });
+  it("CSV : date ISO", () => {
+    expect(rowCheckedCsv(fresh)).toBe("2026-11-16T03:00:00.000Z");
+    expect(rowCheckedCsv(row({ checked: false, checkedAt: "2026-11-16T03:00:00.000Z" }))).toBeNull();
+  });
+  it("ligne des tableaux Pages et Éléments SERP", () => {
+    expect(checkedLine("2026-11-16T03:00:00.000Z", 2)).toEqual({ text: "16 nov. · il y a 2 j", stale: false });
+    expect(checkedLine("2026-11-02T03:00:00.000Z", 9)?.stale).toBe(true);
+    expect(checkedLine("2026-11-02T03:00:00.000Z", 8)?.stale).toBe(false);
+    expect(checkedLine(null, null)).toBeNull();
+  });
+});
+
+describe("comparaison des appareils", () => {
+  const other = (over = {}) => ({ device: "desktop" as const, checked: true, position: 4, checkedAt: null, ...over });
+  it("Desktop puis Mobile, quel que soit l'appareil affiché", () => {
+    expect(devicesText(row({ position: 1, otherDevice: other() }), "mobile")).toBe("Desktop 4 · Mobile 1");
+    expect(devicesText(row({ position: 4, otherDevice: other({ device: "mobile", position: 1 }) }), "desktop")).toBe("Desktop 4 · Mobile 1");
+  });
+  it("hors top 100, pas relevé et absent", () => {
+    expect(devicesText(row({ position: null, otherDevice: other() }), "mobile")).toBe("Desktop 4 · Mobile Hors top 100");
+    expect(otherDeviceText(row({ otherDevice: other({ checked: false, position: null }) }))).toBe("pas relevé");
+    expect(otherDeviceText(row({ otherDevice: other({ position: null }) }))).toBe("Hors top 100");
+    expect(otherDeviceText(row({ otherDevice: other() }))).toBe("4");
+    expect(otherDeviceText(row())).toBeNull();
+    expect(devicesText(row(), "mobile")).toBe("");
+  });
+});
+
+describe("description de la fiche", () => {
+  it("date réelle, âge et appareil, sans double point final", () => {
+    const text = keywordDescription(row({ checkedAt: "2026-11-16T03:00:00.000Z", ageDays: 2 }), "mobile", ASOF);
+    expect(text).toBe("Dernier relevé le 16 nov. (il y a 2 j), Mobile.");
+    expect(text).not.toContain("..");
+  });
+  it("repli sur la semaine sans double point", () => {
+    const text = keywordDescription(row({ week: "2026-11-16", checkedAt: null }), "desktop", ASOF);
+    expect(text).toMatch(/\.$/);
+    expect(text).not.toContain("..");
+  });
+  it("jamais relevé", () => {
+    expect(keywordDescription(row({ checked: false }), "mobile", ASOF)).toBe("Ce mot-clé n'a pas encore été relevé.");
+  });
+  it("reporté et ancien", () => {
+    const text = keywordDescription(row({ checkedAt: "2026-11-02T03:00:00.000Z", ageDays: 16, stale: true, carried: true }), "mobile", ASOF);
+    expect(text).toContain("Dernier relevé connu du 2 nov. (il y a 16 j)");
+    expect(text).toContain("Ce relevé est ancien (plus de 8 jours).");
+    expect(text).not.toContain("..");
+  });
+  it("comparé au relevé précédent", () => {
+    expect(comparedToLabel(row({ previousWeek: "2026-11-09" }), ASOF)).toBe("comparé à la semaine du 9 nov.");
+    expect(comparedToLabel(row({ previousWeek: null }), ASOF)).toBeNull();
+    expect(comparedToLabel(row(), ASOF)).toBeNull();
+  });
+});
+
+describe("targetPageLabel", () => {
+  it("cible définie : l'adresse", () => {
+    expect(targetPageLabel(row({ targetPage: "https://x.com/offre?a=1" }))).toBe("/offre?a=1");
+  });
+  it("sans cible et classé : aucune cible définie (+ page classée)", () => {
+    expect(targetPageLabel(row({ position: 3, url: "https://x.com/blog" }))).toBe("Aucune page cible définie (classé sur /blog)");
+    expect(targetPageLabel(row({ position: 3, url: null }))).toBe("Aucune page cible définie");
+  });
+  it("sans cible et non classé : page à créer", () => {
+    expect(targetPageLabel(row({ position: null }))).toBe("Page à créer");
+    expect(targetPageLabel(row({ checked: false, position: null }))).toBe("Page à créer");
+  });
+  it("jamais « Page à créer » pour un mot-clé classé", () => {
+    expect(targetPageLabel(row({ position: 50, url: null }))).not.toBe("Page à créer");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barPercent, deviceHasNoData, formatUsd, selectedLocationLabel, sharePercent, toggleTag, weekLabel } from "./logic";
+import { barPercent, deviceHasNoData, formatUsd, latestCheckSentence, selectedLocationLabel, seriesFreshnessLine, sharePercent, staleBannerText, toggleTag, weekLabel } from "./logic";
 
 describe("weekLabel", () => {
   it("formate une semaine", () => expect(weekLabel("2026-10-12")).toMatch(/^semaine du 12 oct/));
@@ -48,4 +48,53 @@ describe("réglages", () => {
     expect(deviceHasNoData(ctx, "desktop")).toBe(true);
     expect(deviceHasNoData(ctx, "mobile")).toBe(false);
   });
+});
+
+const series = (device: "desktop" | "mobile", mobile: [string | null, number | null], desktop: [string | null, number | null]) => ({
+  device,
+  latestCheckedAt: (device === "mobile" ? mobile : desktop)[0],
+  ageDays: (device === "mobile" ? mobile : desktop)[1],
+  stale: false,
+  byDevice: {
+    mobile: { latestCheckedAt: mobile[0], ageDays: mobile[1] },
+    desktop: { latestCheckedAt: desktop[0], ageDays: desktop[1] },
+  },
+});
+const ASOF = "2026-11-18T08:00:00.000Z";
+
+describe("seriesFreshnessLine", () => {
+  it("date réelle et âge, sans double point", () => {
+    const line = seriesFreshnessLine({ asOf: ASOF, latestWeekAny: null, freshness: series("mobile", ["2026-11-16T04:00:00.000Z", 2], [null, null]) });
+    expect(line).toBe("Dernier relevé Mobile : 16 nov. (il y a 2 j).");
+    expect(line).not.toContain("..");
+  });
+  it("appareil sans relevé : le dit et cite l'autre appareil", () => {
+    const line = seriesFreshnessLine({ asOf: ASOF, latestWeekAny: null, freshness: series("desktop", ["2026-11-16T04:00:00.000Z", 2], [null, null]) });
+    expect(line).toBe("Aucun relevé Desktop pour ce lieu. Dernier relevé Mobile : 16 nov. (il y a 2 j).");
+  });
+  it("aucun relevé nulle part", () => {
+    expect(seriesFreshnessLine({ asOf: ASOF, latestWeekAny: null, freshness: series("desktop", [null, null], [null, null]) })).toBe("Aucun relevé Desktop pour ce lieu.");
+  });
+  it("sans fraîcheur : repli sur la semaine, sans double point", () => {
+    const line = seriesFreshnessLine({ latestWeekAny: "2026-10-12", freshness: undefined });
+    expect(line).toBe("Relevés jusqu'à la semaine du 12 oct.");
+    expect(line).not.toContain("..");
+    expect(seriesFreshnessLine({ latestWeekAny: null, freshness: undefined })).toBe("Aucun relevé pour le moment.");
+  });
+});
+
+describe("staleBannerText", () => {
+  it("date, âge, avertissement hebdomadaire, sans promesse de prochain relevé", () => {
+    const text = staleBannerText({ device: "mobile", latestCheckedAt: "2026-11-05T04:00:00.000Z", ageDays: 13 }, ASOF);
+    expect(text).toBe("Relevés anciens : le dernier relevé Mobile date du 5 nov. (il y a 13 j). Les positions affichées peuvent ne plus refléter Google ; les relevés sont hebdomadaires.");
+    expect(text).not.toContain("..");
+  });
+  it("sans date", () => expect(staleBannerText({ device: "desktop", latestCheckedAt: null, ageDays: null })).toContain("aucun relevé daté"));
+});
+
+describe("latestCheckSentence", () => {
+  it("prend le relevé le plus récent des deux appareils", () => {
+    expect(latestCheckSentence({ asOf: ASOF, freshness: series("desktop", ["2026-11-16T04:00:00.000Z", 2], ["2026-11-01T04:00:00.000Z", 17]) })).toBe("dernier relevé Mobile : 16 nov. (il y a 2 j)");
+  });
+  it("inconnu : null", () => expect(latestCheckSentence({ freshness: undefined })).toBeNull());
 });

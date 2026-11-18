@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VariationRow, VisibilitySeries } from "@/lib/seo/competitors-types";
-import { competitorsSentence, diff, filterVariations, formatPointsChange, formatRankChange, formatVisibility, topCompetitorDomains, toTrendSeries } from "./format";
+import { competitorsSentence, diff, filterVariations, formatPointsChange, formatRankChange, formatVisibility, positionGain, topCompetitorDomains, toTrendSeries } from "./format";
 
 const series = (domain: string, isSite: boolean, values: Array<number | null>): VisibilitySeries => ({
   domain,
@@ -14,6 +14,19 @@ describe("competitorsSentence", () => {
     expect(competitorsSentence(0, 3)).toBe("aucun concurrent suivi ne l'occupe");
     expect(competitorsSentence(1, 3)).toBe("occupé par 1 concurrent sur 3");
     expect(competitorsSentence(2, 3)).toBe("occupé par 2 concurrents sur 3");
+  });
+});
+
+describe("positionGain (même convention que « Position moy. » de l'écran Positions)", () => {
+  it("une position qui diminue = places gagnées positives (amélioration, « en hausse »)", () => {
+    expect(positionGain(7.2, 8)).toBe(0.8);
+    expect(positionGain(9, 8)).toBe(-1);
+    expect(positionGain(8, 8)).toBe(0);
+  });
+  it("null si l'une des moyennes manque (aucun mot-clé classé)", () => {
+    expect(positionGain(null, 8)).toBeNull();
+    expect(positionGain(8, null)).toBeNull();
+    expect(positionGain(undefined, undefined)).toBeNull();
   });
 });
 

@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { Archive, Filter, Hourglass, KeyRound, PauseCircle, Search, type LucideIcon } from "lucide-react";
+import { Archive, Clock, Filter, Hourglass, KeyRound, PauseCircle, Search, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import type { RankBanner, RankContext } from "@/lib/seo/rank-metrics-types";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
-import { EMPTY_TITLES, formatUsd, selectedLocationLabel, weekLabel } from "./logic";
+import { EMPTY_TITLES, formatUsd, latestCheckSentence, selectedLocationLabel, staleBannerParts, weekLabel } from "./logic";
 
 /** Écran vide : pastille d'icône, titre, explication et action (même style que le `Notice` de Positions). */
 function EmptyNotice({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children?: ReactNode }) {
@@ -20,7 +20,7 @@ function EmptyNotice({ icon: Icon, title, children }: { icon: LucideIcon; title:
   );
 }
 
-const BANNER_ICON: Record<RankBanner, LucideIcon> = { "cap-reached": PauseCircle, "not-configured": KeyRound, archived: Archive };
+const BANNER_ICON: Record<RankBanner, LucideIcon> = { "cap-reached": PauseCircle, "not-configured": KeyRound, archived: Archive, "stale-data": Clock };
 
 function bannerText(banner: RankBanner, context: RankContext): ReactNode {
   switch (banner) {
@@ -45,6 +45,21 @@ function bannerText(banner: RankBanner, context: RankContext): ReactNode {
           <strong className="font-medium text-foreground">Site archivé : lecture seule.</strong> Les positions restent consultables, mais plus aucun nouveau relevé n&apos;est lancé.
         </>
       );
+    case "stale-data": {
+      if (!context.freshness) {
+        return (
+          <>
+            <strong className="font-medium text-foreground">Relevés anciens :</strong> les positions affichées peuvent ne plus refléter Google ; les relevés sont hebdomadaires.
+          </>
+        );
+      }
+      const { lead, rest } = staleBannerParts(context.freshness, context.asOf);
+      return (
+        <>
+          <strong className="font-medium text-foreground">{lead}</strong> {rest}
+        </>
+      );
+    }
   }
 }
 
@@ -56,7 +71,13 @@ export function RankBanners({ context }: { context: RankContext }) {
       {context.banners.map((b) => {
         const Icon = BANNER_ICON[b];
         return (
-          <p key={b} className="flex items-start gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-muted-foreground">
+          <p
+            key={b}
+            className={cn(
+              "flex items-start gap-2.5 rounded-xl border bg-card px-3 py-2.5 text-sm text-muted-foreground",
+              b === "stale-data" ? "border-high/50 bg-high/5" : "border-border",
+            )}
+          >
             <Icon className="mt-0.5 size-4 shrink-0 text-high" aria-hidden />
             <span className="min-w-0">{bannerText(b, context)}</span>
           </p>
@@ -118,10 +139,11 @@ export function RankEmptyState({ context, onOverview = false }: { context: RankC
       );
     case "no-data-for-settings": {
       const location = selectedLocationLabel(context);
+      const lastCheck = latestCheckSentence(context);
       return (
         <EmptyNotice icon={Filter} title={title}>
           <p>
-            Il existe des relevés pour votre site{context.latestWeekAny ? ` (dernier : ${weekLabel(context.latestWeekAny)})` : ""}, mais pas pour la combinaison actuelle : appareil «{" "}
+            Il existe des relevés pour votre site{lastCheck ? ` (${lastCheck})` : context.latestWeekAny ? ` (dernier : ${weekLabel(context.latestWeekAny)})` : ""}, mais pas pour la combinaison actuelle : appareil «{" "}
             {RANK_DEVICE_LABELS[context.settings.device]} »{location ? `, lieu « ${location} »` : ""}
             {context.settings.tags.length > 0 ? `, étiquettes « ${context.settings.tags.join(", ")} »` : ""} et la période choisie.
           </p>

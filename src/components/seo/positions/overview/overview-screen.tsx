@@ -1,5 +1,6 @@
 "use client";
 
+import { DeviceBadge } from "@/components/seo/rank/cells";
 import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import type { KeywordAdminView } from "@/lib/seo/rank-keyword-admin";
@@ -39,7 +40,12 @@ export function OverviewScreen({ context, view, admin, markers }: { context: Ran
 
       {showTable ? (
         <section aria-label="Mots-clés suivis" className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4">
-          <SectionHeader as="h2" title="Mots-clés suivis" description="Cliquez sur un mot-clé pour voir toutes ses colonnes, modifier ses étiquettes et sa page cible, ou le retirer." />
+          <SectionHeader
+            as="h2"
+            title="Mots-clés suivis"
+            description="Cliquez sur un mot-clé pour voir toutes ses colonnes, modifier ses étiquettes et sa page cible, ou le retirer."
+            actions={<DeviceBadge device={view.device} />}
+          />
           <KeywordsTable
             rows={view.rows}
             competitors={view.competitors}
@@ -47,6 +53,8 @@ export function OverviewScreen({ context, view, admin, markers }: { context: Ran
             tagOptions={context.options.tags}
             readOnly={readOnly}
             domain={context.site.domain}
+            device={view.device}
+            asOf={view.asOf}
           />
         </section>
       ) : null}

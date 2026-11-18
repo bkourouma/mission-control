@@ -121,7 +121,7 @@ describe("buildLandscapeView", () => {
     expect([view.trackedKeywords, view.checkedKeywords]).toEqual([4, 4]);
     expect(view.visibility).toEqual({ value: 8.6, previous: 3.1, sparkline: [0.8, 8.8, 8.6], previousSparkline: [3.1] });
     expect(view.estimatedTraffic).toMatchObject({ value: 165, previous: 50 });
-    expect(view.averagePosition).toMatchObject({ value: 28.5, previous: 52.5 });
+    expect(view.averagePosition).toMatchObject({ value: 4.7, previous: 5 }); // classés seulement : (2 + 8 + 4) / 3 ; avant : seul « a » est classé
     expect(view.shareOfVoice).toBeNull(); // aucun concurrent suivi : indicateur masqué
     expect(view.shareOfVoiceCompetitors).toBe(0);
   });
@@ -152,7 +152,7 @@ describe("buildLandscapeView", () => {
 
   it("variations 7 / 30 / 90 jours à périmètre égal, tolérance de 3 jours", () => {
     const [v7, v30, v90] = view.variations;
-    expect(v7).toMatchObject({ days: 7, referenceWeek: "2026-10-12", visibilityPoints: 3.7, trafficChange: 44, averagePositionPlaces: -46, up: 1, left: 1, down: 0, same: 0, entered: 0 });
+    expect(v7).toMatchObject({ days: 7, referenceWeek: "2026-10-12", visibilityPoints: 3.7, trafficChange: 44, averagePositionPlaces: 3, up: 1, left: 1, down: 0, same: 0, entered: 0 });
     expect(v30).toMatchObject({ days: 30, referenceWeek: "2026-09-21", up: 1, entered: 1 });
     expect(v90).toEqual({ days: 90, referenceWeek: null, visibilityPoints: null, trafficChange: null, averagePositionPlaces: null, up: 0, down: 0, same: 0, entered: 0, left: 0 });
   });

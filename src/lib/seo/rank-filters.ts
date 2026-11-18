@@ -221,7 +221,7 @@ export function describeRule(rule: RankFilterRule): string {
     case "position": {
       const parts: string[] = [];
       if (isNum(rule.min) || isNum(rule.max)) parts.push(rangeText(rule.min, rule.max));
-      if (rule.unranked) parts.push("non classé");
+      if (rule.unranked) parts.push("Hors top 100");
       if (rule.unchecked) parts.push("pas encore relevé");
       return parts.length === 0 ? `${name} : (à renseigner)` : `${name} : ${parts.join(" ou ")}`;
     }

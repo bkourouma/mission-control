@@ -134,7 +134,7 @@ describe("describeRule", () => {
     expect(clean(describeRule({ id: "1", type: "volume", min: 10, max: 500 }))).toBe("Volume : de 10 à 500");
     expect(describeRule({ id: "1", type: "difficulty", min: null, max: 40 })).toBe("Difficulté : au plus 40");
     expect(clean(describeRule({ id: "1", type: "cpc", min: 1.5, max: null }))).toBe("CPC : au moins 1,50 $");
-    expect(describeRule({ id: "1", type: "position", min: 1, max: 10, unranked: true, unchecked: false })).toBe("Position : de 1 à 10 ou non classé");
+    expect(describeRule({ id: "1", type: "position", min: 1, max: 10, unranked: true, unchecked: false })).toBe("Position : de 1 à 10 ou Hors top 100");
     expect(describeRule({ id: "1", type: "position", min: null, max: null, unranked: false, unchecked: true })).toBe("Position : pas encore relevé");
     expect(describeRule({ id: "1", type: "variation", kinds: ["up", "entered"], minPlaces: null, maxPlaces: null })).toBe("Variation : monte ou entré dans le top 100");
     expect(clean(describeRule({ id: "1", type: "variation", kinds: [], minPlaces: 2, maxPlaces: 5 }))).toBe("Variation : de +2 à +5 places");

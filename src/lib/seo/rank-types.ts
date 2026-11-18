@@ -21,6 +21,12 @@ export type RankDevice = (typeof RANK_DEVICES)[number];
 
 export const RANK_DEVICE_LABELS: Record<RankDevice, string> = { desktop: "Ordinateur", mobile: "Mobile" };
 
+/** Libellés courts des badges et des comparaisons « Desktop 4 · Mobile 1 » (l'écran de réglages garde « Ordinateur »). */
+export const RANK_DEVICE_BADGE_LABELS: Record<RankDevice, string> = { desktop: "Desktop", mobile: "Mobile" };
+
+/** L'autre appareil (celui de la série qui n'est pas affichée). */
+export const otherDeviceOf = (device: RankDevice): RankDevice => (device === "desktop" ? "mobile" : "desktop");
+
 export function isRankDevice(value: unknown): value is RankDevice {
   return value === "desktop" || value === "mobile";
 }
@@ -90,8 +96,20 @@ export function isKeywordIntent(value: unknown): value is KeywordIntent {
 /** Profondeur relevée : les 100 premiers résultats naturels. */
 export const RANK_DEPTH = 100;
 
-/** Position comptée pour un mot-clé non classé dans le top 100 (position moyenne, spec F4). */
+/**
+ * Position comptée pour un non classé dans l'ANCIENNE position moyenne « pénalisée » (spec F4), conservée pour la compatibilité des
+ * données. Ce chiffre n'est JAMAIS affiché comme une position : l'affichage est `NOT_RANKED_LABEL`, et les moyennes affichées
+ * n'incluent que les mots-clés classés (voir `rank-metrics-average.ts`).
+ */
 export const NOT_RANKED_POSITION = 100;
+
+/** Unique libellé d'un mot-clé non classé (position `null`) : jamais « >100 » ni « 100 ». Couvre aussi un site non reconnu dans les résultats. */
+export const NOT_RANKED_LABEL = "Hors top 100";
+
+/** Libellé de la colonne « Position Search Console » : autre périmètre que le relevé, donc non comparable. */
+export const GSC_POSITION_LABEL = "Moyenne Search Console 28 j, tous pays et appareils — non comparable au relevé";
+/** Version courte de l'en-tête de colonne (le libellé complet va en infobulle et en note). */
+export const GSC_POSITION_SHORT_LABEL = "Moy. Search Console 28 j";
 
 /** Tranches de la répartition des positions (spec F4 et F12). */
 export const POSITION_BUCKETS = [

@@ -5,17 +5,18 @@ import { KpiCard, TrendChart, formatCount, formatPosition } from "@/components/s
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { relativeChange } from "@/components/seo/ui/delta";
 import { formatShortDate, pointsUnit } from "@/components/seo/ui/format";
+import { placesUnit } from "@/components/seo/positions/landscape/logic";
 import { SEO_CHART_VARS, seoChartColor } from "@/components/seo/ui/palette";
 import type { ComparisonReport, CompetitorsContext } from "@/lib/seo/competitors-types";
+import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
 import { SERP_FEATURE_LABELS, RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
 import { ComparisonTable } from "./comparison-table";
 import { InsufficientHistory, InlineNote, NoCompetitors } from "./empty-states";
-import { competitorsSentence, diff, formatVisibility, topCompetitorDomains, toTrendSeries } from "./format";
+import { competitorsSentence, diff, formatVisibility, positionGain, topCompetitorDomains, toTrendSeries } from "./format";
 
 const HELP = {
   visibility: "Part des clics possibles que le site capte sur vos mots-clés suivis (la position 1 seule vaut environ 30 %), pondérée par le volume de recherche.",
-  position: "Moyenne des positions sur les mots-clés suivis. Un mot-clé non classé compte pour 100. Plus la valeur est petite, mieux c'est.",
   traffic: "Visites mensuelles estimées : somme, sur les mots-clés suivis, du volume de recherche multiplié par le taux de clic de la position.",
   top10: "Nombre de mots-clés suivis pour lesquels le site est dans les 10 premiers résultats.",
   serp: "Nombre de couples (mot-clé × élément de la page de résultats : extrait optimisé, images, vidéos…) occupés par le domaine, cette semaine.",
@@ -40,7 +41,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
     setSelected((s) => (s.includes(domain) ? s.filter((d) => d !== domain) : s.length < MAX_COMPETITOR_LINES ? [...s, domain] : s));
 
   const visDelta = diff(cur?.visibilityPct, prev?.visibilityPct);
-  const posDelta = diff(cur?.averagePosition, prev?.averagePosition);
+  const posGain = positionGain(cur?.averagePosition, prev?.averagePosition);
   const topDelta = diff(cur?.top10, prev?.top10);
   const noPrevious = report.previousWeek === null;
   // Occupants inconnus pour au moins un concurrent : relevés d'avant leur enregistrement.
@@ -81,12 +82,13 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
           <KpiCard
             label="Position moyenne"
             value={formatPosition(cur?.averagePosition)}
-            change={hasPrevious ? posDelta : undefined}
-            invertDelta
+            hint={cur ? rankedBasisLabel({ ranked: cur.ranked, total: cur.keywords }) : undefined}
+            change={hasPrevious ? posGain : undefined}
             deltaMode="absolute"
-            deltaAbsolute={hasPrevious ? posDelta : undefined}
+            deltaAbsolute={hasPrevious ? posGain : undefined}
+            deltaUnit={` ${placesUnit(posGain)}`}
             comparisonLabel={cmp}
-            help={HELP.position}
+            help={RANKED_AVERAGE_DEFINITION}
           />
           <KpiCard
             label="Trafic estimé"

@@ -2,7 +2,10 @@
 import { relativeChange } from "@/components/seo/ui/delta";
 import { formatCount, formatSignedNumber } from "@/components/seo/ui/format";
 import { barPercent } from "@/components/seo/rank/logic";
-import type { KeywordMove, KpiSeries, MoveKind, MovesSummary, PositionDistribution, VariationSummary } from "@/lib/seo/rank-metrics-types";
+import { STALE_AFTER_DAYS, boundsSentence, carriedForwardLabel, endSentence, freshnessOf, isStaleAge } from "@/lib/seo/rank-metrics-freshness";
+import { devicesComparisonLabel } from "@/lib/seo/rank-metrics-devices";
+import type { BestKeyword, KeywordMove, KpiSeries, LandscapeView, MoveKind, MovesSummary, PositionDistribution, VariationSummary } from "@/lib/seo/rank-metrics-types";
+import { NOT_RANKED_LABEL, type RankDevice } from "@/lib/seo/rank-types";
 
 /** Mouvements dans l'ordre d'affichage. */
 export const MOVE_ORDER: readonly MoveKind[] = ["entered", "up", "same", "down", "left", "new"];
@@ -64,11 +67,11 @@ export interface BarRow {
   share: string;
 }
 
-/** Barres de la répartition : 5 tranches puis « non classés ». Largeurs relatives à la plus grande tranche. */
+/** Barres de la répartition : 5 tranches puis « Hors top 100 ». Largeurs relatives à la plus grande tranche. */
 export function distributionRows(distribution: PositionDistribution): BarRow[] {
   const items = [
     ...distribution.buckets.map((b) => ({ id: b.id as string, label: b.label, count: b.count })),
-    { id: "unranked", label: "Non classés", count: distribution.unranked },
+    { id: "unranked", label: NOT_RANKED_LABEL, count: distribution.unranked },
   ];
   const max = Math.max(0, ...items.map((i) => i.count));
   return items.map((i) => ({
@@ -153,4 +156,57 @@ export function competitorsSettingsHref(siteId: string): string {
 export function shareOfVoiceHelp(competitors: number): string {
   const rivals = competitors > 1 ? `vos ${competitors} concurrents suivis` : "votre concurrent suivi";
   return `Part des clics estimés que capte votre site parmi vous et ${rivals}, sur les mots-clés suivis (volume de recherche × taux de clic de la position). C'est une estimation, pas une mesure : elle monte quand vous gagnez des places ou que vos concurrents en perdent. Elle reste « — » tant que les concurrents n'ont pas été relevés sur la période.`;
+}
+
+// ── Fraîcheur, appareil et positions affichées ───────────────
+
+/** Mots-clés dont le relevé vient d'une semaine précédente : « 2 mots-clés sont reportés d'une semaine précédente ». Vide si 0. */
+export function carriedSummary(carried: number): string {
+  if (carried <= 0) return "";
+  return carried === 1 ? "1 mot-clé est reporté d'une semaine précédente" : `${formatCount(carried)} mots-clés sont reportés d'une semaine précédente`;
+}
+
+/** Mots-clés dont le relevé a plus de 8 jours : « 3 ont un relevé de plus de 8 jours (anciens) ». Vide si 0. */
+export function staleSummary(stale: number): string {
+  if (stale <= 0) return "";
+  return stale === 1 ? `1 a un relevé de plus de ${STALE_AFTER_DAYS} jours (ancien)` : `${formatCount(stale)} ont un relevé de plus de ${STALE_AFTER_DAYS} jours (anciens)`;
+}
+
+/** Décompte « 3 mots-clés relevés sur 5 suivis ». */
+export function checkedCountSentence(checked: number, tracked: number): string {
+  const s = (n: number) => (n > 1 ? "s" : "");
+  return `${formatCount(checked)} mot${s(checked)}-clé${s(checked)} relevé${s(checked)} sur ${formatCount(tracked)} suivi${s(tracked)}`;
+}
+
+/**
+ * Phrases de la ligne sous les cartes (l'appareil est affiché à part, en badge) : vraie date du dernier relevé et son âge (bornes d'âge),
+ * décompte relevés / suivis, relevés reportés et anciens. Chaque élément est une phrase complète sans double point.
+ */
+export function landscapeFreshnessSentences(view: Pick<LandscapeView, "freshness" | "asOf" | "checkedKeywords" | "trackedKeywords">): string[] {
+  const bounds = boundsSentence(view.freshness, view.asOf);
+  const out: string[] = [bounds || "Aucune date de relevé connue."];
+  out.push(endSentence(checkedCountSentence(view.checkedKeywords, view.trackedKeywords)));
+  const carried = carriedSummary(view.freshness.carried);
+  if (carried) out.push(endSentence(carried));
+  const stale = staleSummary(view.freshness.stale);
+  if (stale) out.push(endSentence(stale));
+  return out;
+}
+
+/** Sous la position d'un meilleur mot-clé : « 16 nov. · il y a 2 j » (+ « · ancien »), ou « dernier relevé connu du … » si reporté. */
+export function keywordCheckLabel(k: Pick<BestKeyword, "checkedAt" | "ageDays" | "carried">, asOf: string): string {
+  if (k.carried) return carriedForwardLabel(k.checkedAt, asOf);
+  const f = freshnessOf(k.checkedAt, asOf);
+  const stale = typeof k.ageDays === "number" ? isStaleAge(k.ageDays) : f.stale;
+  return `${f.label}${stale ? " · ancien" : ""}`;
+}
+
+/** « Desktop 4 · Mobile 1 » (vide si l'autre appareil n'est pas fourni). */
+export function keywordDevicesLabel(k: Pick<BestKeyword, "position" | "otherDevice">, device: RankDevice): string {
+  return devicesComparisonLabel({ device, checked: true, position: k.position }, k.otherDevice);
+}
+
+/** Au moins une ligne a une position Search Console : la note de bas de tableau est alors affichée. */
+export function hasGscPosition(keywords: readonly Pick<BestKeyword, "gscPosition">[]): boolean {
+  return keywords.some((k) => k.gscPosition !== null && k.gscPosition !== undefined);
 }

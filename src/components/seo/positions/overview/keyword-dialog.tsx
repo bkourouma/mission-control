@@ -3,17 +3,17 @@
 import { Loader2, Trash2 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { PlacesChange, PositionValue, FeatureChips } from "@/components/seo/rank/cells";
-import { weekLabel } from "@/components/seo/rank/logic";
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { formatCount } from "@/components/seo/ui/format";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { OverviewRow } from "@/lib/seo/rank-metrics-types";
+import type { RankDevice } from "@/lib/seo/rank-types";
 import { VARIATION_LABELS } from "@/lib/seo/rank-filters";
 import { normalizePage, normalizeTags } from "@/lib/seo/rank-keywords-import";
 import { deleteKeyword, patchKeyword } from "./keywords-api";
-import { competitorPosition, intentLabel } from "./logic";
+import { comparedToLabel, competitorPosition, devicesText, intentLabel, keywordDescription, targetPageLabel } from "./logic";
 import { useKeywordRunner } from "./use-keyword-runner";
 
 const CPC = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -36,7 +36,11 @@ export function KeywordDialog({
   competitors,
   readOnly,
   onClose,
+  device,
+  asOf,
 }: {
+  device?: RankDevice;
+  asOf?: string;
   row: OverviewRow | null;
   siteId: string;
   competitors: { domain: string; name: string | null }[];
@@ -46,13 +50,13 @@ export function KeywordDialog({
   return (
     <Dialog open={row !== null} onOpenChange={(open) => (!open ? onClose() : undefined)}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-        {row ? <Body key={row.keywordId} row={row} siteId={siteId} competitors={competitors} readOnly={readOnly} onClose={onClose} /> : null}
+        {row ? <Body key={row.keywordId} row={row} device={device} asOf={asOf} siteId={siteId} competitors={competitors} readOnly={readOnly} onClose={onClose} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Body({ row, siteId, competitors, readOnly, onClose }: { row: OverviewRow; siteId: string; competitors: { domain: string; name: string | null }[]; readOnly: boolean; onClose: () => void }) {
+function Body({ row, device, asOf, siteId, competitors, readOnly, onClose }: { row: OverviewRow; device?: RankDevice; asOf?: string; siteId: string; competitors: { domain: string; name: string | null }[]; readOnly: boolean; onClose: () => void }) {
   const tagsId = useId();
   const pageId = useId();
   const { busy, run } = useKeywordRunner();
@@ -81,22 +85,24 @@ function Body({ row, siteId, competitors, readOnly, onClose }: { row: OverviewRo
     <>
       <DialogHeader>
         <DialogTitle className="text-base break-words">{row.query}</DialogTitle>
-        <DialogDescription>{row.checked ? `Dernier relevé : ${weekLabel(row.week)}.` : "Ce mot-clé n'a pas encore été relevé."}</DialogDescription>
+        <DialogDescription>{keywordDescription(row, device, asOf)}</DialogDescription>
       </DialogHeader>
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
         <Detail label="Position">
           <PositionValue position={row.position} checked={row.checked} />
+          {devicesText(row, device) ? <span className="mt-0.5 block text-xs text-muted-foreground">{devicesText(row, device)}</span> : null}
         </Detail>
         <Detail label="Variation">
           {row.places === null && row.kind !== null && row.kind !== "same" ? <span>{VARIATION_LABELS[row.kind]}</span> : <PlacesChange places={row.places} />}
+          {comparedToLabel(row, asOf) ? <span className="mt-0.5 block text-xs text-muted-foreground">{comparedToLabel(row, asOf)}</span> : null}
         </Detail>
         <Detail label="Volume mensuel">{row.volume === null ? dash : formatCount(row.volume)}</Detail>
         <Detail label="Difficulté (0-100)">{row.difficulty === null ? dash : formatCount(row.difficulty)}</Detail>
         <Detail label="Intention">{intentLabel(row) ?? dash}</Detail>
         <Detail label="CPC">{row.cpc === null ? dash : `${CPC.format(row.cpc)} $`}</Detail>
         <Detail label="Page classée">{row.url ? <span className="font-mono text-xs break-all">{pageLabel(row.url)}</span> : dash}</Detail>
-        <Detail label="Page cible">{row.targetPage ? <span className="font-mono text-xs break-all">{pageLabel(row.targetPage)}</span> : "Page à créer"}</Detail>
+        <Detail label="Page cible">{row.targetPage ? <span className="font-mono text-xs break-all">{targetPageLabel(row)}</span> : targetPageLabel(row)}</Detail>
         <div className="col-span-2">
           <Detail label="Éléments de la page de résultats">
             <FeatureChips features={row.features} own={row.ownFeatures} />

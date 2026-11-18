@@ -7,6 +7,7 @@ import { formatCount } from "@/components/seo/ui/format";
 import type { SerpFeaturesView } from "@/lib/seo/rank-metrics-types";
 import { SERP_FEATURES, SERP_FEATURE_LABELS, type SerpFeature } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
+import { CheckedLine } from "../overview/row-freshness";
 import { HolderList } from "./holders";
 import { FEATURE_CELL_LABELS, featureCellRank, featureCellState, holdersCsv, otherHoldersText } from "./logic";
 
@@ -70,7 +71,18 @@ function buildColumns(competitorDomains: readonly string[]): DataColumn<Row>[] {
         );
       },
     },
-    { key: "position", header: "Position", numeric: true, accessor: (r) => r.position, render: (r) => <PositionValue position={r.position} /> },
+    {
+      key: "position",
+      header: "Position",
+      numeric: true,
+      accessor: (r) => r.position,
+      render: (r) => (
+        <div className="flex flex-col items-end">
+          <PositionValue position={r.position} />
+          <CheckedLine checkedAt={r.checkedAt} ageDays={r.ageDays} />
+        </div>
+      ),
+    },
     { key: "volume", header: "Volume", numeric: true, hideOnMobile: true, accessor: (r) => r.volume, render: (r) => (r.volume === null ? "—" : formatCount(r.volume)) },
     ...SERP_FEATURES.map((f) => featureColumn(f, competitorDomains)),
     {

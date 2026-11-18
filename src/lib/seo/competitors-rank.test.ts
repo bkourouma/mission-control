@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { computeIndicators } from "./rank-metrics-core";
 import {
   GENERIC_DOMAINS,
   addDays,
@@ -20,6 +21,7 @@ import {
 } from "./competitors-rank";
 import type { CheckInput } from "./competitors-rank";
 import { ctrAt } from "./rank-ctr";
+import { rankedAverage } from "./rank-metrics-average";
 import { parseRankResults } from "./rank-types";
 import type { RankResult } from "./rank-types";
 
@@ -68,14 +70,26 @@ describe("poids et indicateurs", () => {
     expect(visibilityOf([{ weight: 0, position: 1 }])).toBe(0);
     expect(visibilityOf([])).toBe(0);
   });
-  it("métriques du site : pondérées par le volume, non classé = 100", () => {
+  it("métriques du site : pondérées par le volume, position moyenne des seuls mots-clés classés", () => {
     const checks = [check("a", { volume: 1000, position: 1 }), check("b", { volume: 3000, position: 20 }), check("c", { volume: 500 })];
     const m = metricsForDomain(checks, computeWeights(checks), { domain: "site.com", isSite: true });
     // (1000×0,3 + 3000×0,005 + 500×0) ÷ 4500 × 100 (position 20 : 0,005 selon la courbe unique de rank-ctr)
     expect(m.visibilityPct).toBeCloseTo(((300 + 15) / 4500) * 100, 2);
-    expect(m.averagePosition).toBeCloseTo((1 + 20 + 100) / 3, 2);
+    // Même définition que l'écran Positions (rankedAverage) : le non classé n'est PAS compté pour 100.
+    expect(m.averagePosition).toBeCloseTo((1 + 20) / 2, 2);
+    expect(m.averagePosition).toBe(rankedAverage([1, 20, null]).value);
     expect(m.estimatedTraffic).toBe(315);
     expect(m).toMatchObject({ top3: 1, top10: 1, ranked: 2, keywords: 3 });
+  });
+  it("visibilité : même calcul et même arrondi (1 décimale) que l'écran Positions, jamais 8,25 → 8,3 après un arrondi à 2 décimales", () => {
+    // 8,2499… % : l'ancien arrondi à 2 décimales donnait 8,25, puis l'affichage à 1 décimale 8,3 (Positions affichait 8,2).
+    const checks = [check("a", { volume: 10_000, position: 3 }), check("b", { volume: 5_000, position: null }), check("c", { volume: null, position: 40 })];
+    for (const c of [checks, [check("a", { volume: 1000, position: 5 }), check("b", { volume: 3000 })]]) {
+      const m = metricsForDomain(c, computeWeights(c), { domain: "site.com", isSite: true });
+      const positions = computeIndicators(c.map((x) => ({ position: x.position, volume: x.volume })));
+      expect(m.visibilityPct).toBe(positions.visibilityPct);
+      expect(m.visibilityPct).toBe(Math.round((m.visibilityPct ?? 0) * 10) / 10);
+    }
   });
   it("sans volume : indicateurs non pondérés et trafic 0", () => {
     const checks = [check("a", { position: 1 }), check("b", { position: 3 })];
@@ -83,9 +97,9 @@ describe("poids et indicateurs", () => {
     expect(m.visibilityPct).toBeCloseTo(20, 2);
     expect(m.estimatedTraffic).toBe(0);
   });
-  it("aucun relevé : position moyenne 100, tout à 0", () => {
+  it("aucun relevé : position moyenne null (l'écran affiche « — »), tout à 0", () => {
     const m = computeDomainMetrics([], computeWeights([]), () => null);
-    expect(m).toEqual({ visibilityPct: 0, averagePosition: 100, estimatedTraffic: 0, top3: 0, top10: 0, ranked: 0, keywords: 0 });
+    expect(m).toEqual({ visibilityPct: 0, averagePosition: null, estimatedTraffic: 0, top3: 0, top10: 0, ranked: 0, keywords: 0 });
   });
 });
 
@@ -113,7 +127,7 @@ describe("positions d'un domaine", () => {
   it("concurrent sans aucune apparition : valeurs à 0, position moyenne 100", () => {
     const checks = [check("a", { volume: 10, position: 1 })];
     const m = metricsForDomain(checks, computeWeights(checks), { domain: "absent.com", isSite: false });
-    expect(m).toMatchObject({ visibilityPct: 0, averagePosition: 100, estimatedTraffic: 0, ranked: 0, keywords: 1 });
+    expect(m).toMatchObject({ visibilityPct: 0, averagePosition: null, estimatedTraffic: 0, ranked: 0, keywords: 1 });
   });
 });
 

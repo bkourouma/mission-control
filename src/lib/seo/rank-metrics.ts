@@ -18,6 +18,7 @@
 import { hostMatchesDomain } from "@/lib/dataforseo/domain";
 import { ctrAt } from "@/lib/seo/rank-ctr";
 import { holdersKnown, holdersOf, topHoldersByFeature, type HoldersCheck } from "@/lib/seo/rank-feature-holders";
+import { ageInDays, freshnessBounds, isStaleAge } from "@/lib/seo/rank-metrics-freshness";
 import { shareOfVoicePct, type ShareOfVoiceRow } from "@/lib/seo/rank-share-of-voice";
 import {
   buildIndex,
@@ -52,6 +53,7 @@ import type {
   KpiSeries,
   LandingPage,
   LandscapeView,
+  OtherDevicePosition,
   OverviewRow,
   OverviewView,
   PageKeyword,
@@ -69,9 +71,10 @@ import type {
   SerpMatrixRow,
   TargetRow,
   TargetState,
+  ViewFreshness,
   WeeklyIndicators,
 } from "@/lib/seo/rank-metrics-types";
-import { POSITION_BUCKETS, SERP_FEATURES, SERP_FEATURE_LABELS, bucketOf, type IsoDay, type SerpFeature } from "@/lib/seo/rank-types";
+import { POSITION_BUCKETS, SERP_FEATURES, SERP_FEATURE_LABELS, bucketOf, otherDeviceOf, type IsoDay, type SerpFeature } from "@/lib/seo/rank-types";
 
 export { normalizeUrl, urlMatchesTarget } from "@/lib/seo/rank-metrics-core";
 export type { OverviewRow };
@@ -184,6 +187,38 @@ type RankedSelected = Selected & { point: { position: number } };
 
 const ranked = (sel: readonly Selected[]): RankedSelected[] => sel.filter((s): s is RankedSelected => s.point.position !== null);
 
+/** Instant de la lecture : celui du jeu de données, sinon maintenant. Toujours le même pour tous les âges d'une vue. */
+const asOfOf = (ds: RankDataset): string => ds.asOf ?? new Date().toISOString();
+
+/** Fraîcheur des relevés retenus par une vue (bornes d'âge, relevés reportés d'une semaine précédente, relevés anciens). */
+function viewFreshness(sel: readonly Selected[], win: ViewWindow, asOf: string): ViewFreshness {
+  const b = freshnessBounds(sel.map((s) => s.point.checkedAt), asOf);
+  return {
+    newestCheckedAt: b.newestCheckedAt,
+    oldestCheckedAt: b.oldestCheckedAt,
+    newestAgeDays: b.newestAgeDays,
+    oldestAgeDays: b.oldestAgeDays,
+    checked: sel.length,
+    carried: sel.filter((s) => s.point.weekStart !== win.endWeek).length,
+    stale: b.stale,
+  };
+}
+
+/**
+ * Dernier relevé de l'AUTRE appareil de chaque mot-clé dans la même fenêtre que la série affichée (même règle que `selectLatest`).
+ * Sans relevé (ou sans lecture de l'autre appareil) : `checked` faux, jamais « Hors top 100 ».
+ */
+function otherDeviceLookup(ds: RankDataset, win: ViewWindow): (keywordId: string) => OtherDevicePosition {
+  const device = ds.otherDevice?.device ?? otherDeviceOf(ds.settings.device);
+  const none: OtherDevicePosition = { device, checked: false, position: null, checkedAt: null };
+  if (!ds.otherDevice) return () => none;
+  const sel = selectLatest(buildIndex({ ...ds, points: ds.otherDevice.points }), win.endWeek, win.weeks[0] ?? null);
+  const byId = new Map<string, OtherDevicePosition>(
+    sel.map((s) => [s.keyword.id, { device, checked: true, position: s.point.position, checkedAt: s.point.checkedAt ?? null }]),
+  );
+  return (id) => byId.get(id) ?? none;
+}
+
 const byQuery = (a: { query: string }, b: { query: string }): number => a.query.localeCompare(b.query, "fr");
 const trafficDesc = (a: number | null, b: number | null): number => (b ?? -1) - (a ?? -1);
 
@@ -203,7 +238,7 @@ function distributionOf(sel: readonly Selected[]): PositionDistribution {
   return { buckets, unranked, checked: sel.length };
 }
 
-type KpiField = "visibilityPct" | "estimatedTraffic" | "averagePosition" | "shareOfVoicePct";
+type KpiField = "visibilityPct" | "estimatedTraffic" | "shareOfVoicePct";
 
 function kpi(
   field: KpiField,
@@ -216,6 +251,17 @@ function kpi(
   return {
     value: current[field],
     previous: previous ? previous[field] : null,
+    sparkline: values(series),
+    previousSparkline: values(previousSeries),
+  };
+}
+
+/** Position moyenne des seuls mots-clés classés : mêmes valeurs que `observedAveragePosition` (les semaines sans classé sont omises des courbes). */
+function observedAverageKpi(current: RankIndicators, previous: RankIndicators | null, series: WeeklyIndicators[], previousSeries: WeeklyIndicators[]): KpiSeries {
+  const values = (list: WeeklyIndicators[]) => list.map((w) => w.observedAveragePosition ?? null).filter((v): v is number => v !== null);
+  return {
+    value: current.observedAveragePosition ?? null,
+    previous: previous ? (previous.observedAveragePosition ?? null) : null,
     sparkline: values(series),
     previousSparkline: values(previousSeries),
   };
@@ -294,7 +340,12 @@ function landingPagesOf(sel: readonly Selected[], limit = 10): LandingPage[] {
     });
 }
 
-function bestKeywordsOf(sel: readonly Selected[], moveById: Map<string, KeywordMove>, limit = 10): BestKeyword[] {
+function bestKeywordsOf(
+  sel: readonly Selected[],
+  moveById: Map<string, KeywordMove>,
+  extra: { asOf: string; endWeek: IsoDay | null; otherDevice: (keywordId: string) => OtherDevicePosition },
+  limit = 10,
+): BestKeyword[] {
   return ranked(sel)
     .map((s) => ({ s, traffic: estimatedTrafficOf(s.point.position, s.volume) }))
     .sort((a, b) => trafficDesc(a.traffic, b.traffic) || a.s.point.position - b.s.point.position || byQuery(a.s.keyword, b.s.keyword))
@@ -307,6 +358,10 @@ function bestKeywordsOf(sel: readonly Selected[], moveById: Map<string, KeywordM
       volume: s.volume,
       estimatedTraffic: traffic,
       url: s.point.url,
+      checkedAt: s.point.checkedAt ?? null,
+      ageDays: ageInDays(s.point.checkedAt, extra.asOf),
+      carried: s.point.weekStart !== extra.endWeek,
+      otherDevice: extra.otherDevice(s.keyword.id),
     }));
 }
 
@@ -333,16 +388,24 @@ export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly Co
   const moveById = new Map(moves.map((m) => [m.keywordId, m]));
   const { gains, losses } = topMovers(moves);
 
+  const asOf = asOfOf(ds);
+  const otherDevice = otherDeviceLookup(ds, win);
+  const averagePosition = observedAverageKpi(current, previous, series, previousSeries);
+
   const view: LandscapeView = {
     siteId: ds.site.id,
     week: win.endWeek,
+    device: ds.settings.device,
+    asOf,
+    freshness: viewFreshness(sel, win, asOf),
     weeksInPeriod: win.weeks.length,
     trackedKeywords: ds.keywords.length,
     checkedKeywords: sel.length,
     visibility: kpi("visibilityPct", current, previous, series, previousSeries),
     estimatedTraffic: kpi("estimatedTraffic", current, previous, series, previousSeries),
-    averagePosition: kpi("averagePosition", current, previous, series, previousSeries),
-    observedAveragePosition: current.observedAveragePosition ?? null,
+    averagePosition,
+    averagePositionBasis: { ranked: current.ranked, total: current.checked },
+    observedAveragePosition: averagePosition.value,
     unrankedCount: current.unrankedCount ?? 0,
     shareOfVoice: competitors > 0 ? kpi("shareOfVoicePct", current, previous, series, previousSeries) : null,
     shareOfVoiceCompetitors: competitors,
@@ -350,7 +413,7 @@ export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly Co
     moves: sel.length > 0 ? summarizeMoves(moves) : emptyMoves(),
     variations: ([7, 30, 90] as const).map((d) => computeVariation(idx, win.endWeek, d)),
     summary: [],
-    bestKeywords: bestKeywordsOf(sel, moveById),
+    bestKeywords: bestKeywordsOf(sel, moveById, { asOf, endWeek: win.endWeek, otherDevice }),
     topGains: gains,
     topLosses: losses,
     landingPages: landingPagesOf(sel),
@@ -450,6 +513,8 @@ export function buildOverviewView(
   const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
   const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf), knownPoints, idx, ds, competitorRanks);
   const selById = new Map(sel.map((s) => [s.keyword.id, s]));
+  const asOf = asOfOf(ds);
+  const otherDevice = otherDeviceLookup(ds, win);
   const blankCompetitors = (): Record<string, number | null> => Object.fromEntries(ds.site.competitors.map((c) => [c.domain, null]));
 
   const rows: OverviewRow[] = ds.keywords.map((keyword) => {
@@ -468,9 +533,29 @@ export function buildOverviewView(
       targetPage: keyword.targetPage,
     };
     if (!s) {
-      return { ...base, position: null, checked: false, previousPosition: null, places: null, kind: null, features: [], ownFeatures: [], url: null, estimatedTraffic: null, week: null };
+      return {
+        ...base,
+        position: null,
+        checked: false,
+        previousPosition: null,
+        places: null,
+        kind: null,
+        features: [],
+        ownFeatures: [],
+        url: null,
+        estimatedTraffic: null,
+        week: null,
+        checkedAt: null,
+        ageDays: null,
+        stale: false,
+        carried: false,
+        previousWeek: null,
+        otherDevice: otherDevice(keyword.id),
+      };
     }
     const move = moveOf(s);
+    const checkedAt = s.point.checkedAt ?? null;
+    const ageDays = ageInDays(checkedAt, asOf);
     return {
       ...base,
       position: s.point.position,
@@ -483,11 +568,20 @@ export function buildOverviewView(
       url: s.point.url,
       estimatedTraffic: estimatedTrafficOf(s.point.position, volume),
       week: s.point.weekStart,
+      checkedAt,
+      ageDays,
+      stale: isStaleAge(ageDays),
+      carried: s.point.weekStart !== win.endWeek,
+      previousWeek: s.previous?.weekStart ?? null,
+      otherDevice: otherDevice(keyword.id),
     };
   });
 
   return {
     week: win.endWeek,
+    device: ds.settings.device,
+    asOf,
+    freshness: viewFreshness(sel, win, asOf),
     series: all.filter((w) => win.weeks.includes(w.week)),
     previousSeries: all.filter((w) => win.previousWeeks.includes(w.week)),
     shareOfVoice: { available: ds.site.competitors.length > 0, competitors: ds.site.competitors.length },
@@ -503,6 +597,7 @@ export function buildOverviewView(
 
 export function buildPagesView(ds: RankDataset): PagesView {
   const { win, sel } = frame(ds);
+  const asOf = asOfOf(ds);
   const moveById = new Map(sel.map(moveOf).map((m) => [m.keywordId, m]));
 
   const pages: PageRow[] = groupByPage(sel)
@@ -539,7 +634,7 @@ export function buildPagesView(ds: RankDataset): PagesView {
       else if (!url) state = "unranked"; // classé sans adresse connue : rien à comparer
       else state = urlMatchesTarget(url, target) ? "match" : "mismatch";
       states[state]++;
-      return { keywordId: s.keyword.id, query: s.keyword.query, targetPage: target, rankedUrl: url, position, state, volume: s.volume };
+      return { keywordId: s.keyword.id, query: s.keyword.query, targetPage: target, rankedUrl: url, position, state, volume: s.volume, checkedAt: s.point.checkedAt ?? null, ageDays: ageInDays(s.point.checkedAt, asOf) };
     })
     .sort(byQuery);
 
@@ -616,6 +711,7 @@ const MAX_TOP_HOLDERS = 5;
  */
 export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
   const { win, sel } = frame(ds);
+  const asOf = asOfOf(ds);
   const presentOf = (s: Selected): SerpFeature[] => SERP_FEATURES.filter((f) => s.point.features.includes(f) || s.point.ownFeatures.includes(f));
   const siteDomain = ds.site.domain;
   const competitorDomains = ds.site.competitors.map((c) => c.domain);
@@ -679,6 +775,8 @@ export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
         holders,
         holdersKnown: known[i],
         unidentified,
+        checkedAt: s.point.checkedAt ?? null,
+        ageDays: ageInDays(s.point.checkedAt, asOf),
       };
     })
     .sort(byQuery);

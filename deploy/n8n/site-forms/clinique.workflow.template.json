@@ -1,0 +1,555 @@
+{
+  "id": "mcFormCliniqueV1",
+  "name": "Réception CliniquePro — Mission Control",
+  "active": false,
+  "nodes": [
+    {
+      "id": "dc3a2405-eb74-5aa0-94c1-1aa06a7a1b18",
+      "name": "Webhook_PROD",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "__PRIVATE_CLINIQUE_PRODUCTION_WEBHOOK_PATH__",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mcFormCliniqueProdIn",
+          "name": "MC Forms clinique PROD inbound"
+        }
+      },
+      "webhookId": "3bf3d98e-d465-56dd-9c2e-20613aff553c"
+    },
+    {
+      "id": "c81030f5-3d13-5064-9ab9-a2635954d752",
+      "name": "Valider_PROD",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "695e1722-3fe9-582a-b4f2-6091f0292a26",
+              "leftValue": "={{ (() => { const b=$json.body; const keys=['version','submissionId','submittedAt','source','locale','lead']; const fields=[\"structure\", \"volume\", \"need\", \"role\", \"name\", \"company\", \"email\", \"phone\"];\nreturn !!b && typeof b==='object' && !Array.isArray(b) && Object.keys(b).length===keys.length && Object.keys(b).every(k=>keys.includes(k))\n&& b.version===1 && b.source===\"site-vitrine-cliniquepro\" && ['fr','en'].includes(b.locale)\n&& typeof b.submissionId==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(b.submissionId)\n&& typeof b.submittedAt==='string' && b.submittedAt.length<=40 && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(b.submittedAt) && Number.isFinite(Date.parse(b.submittedAt))\n&& !!b.lead && typeof b.lead==='object' && !Array.isArray(b.lead) && Object.keys(b.lead).length===fields.length && Object.keys(b.lead).every(k=>fields.includes(k))\n&& fields.every(k=>typeof b.lead[k]==='string' && b.lead[k].trim().length>0 && b.lead[k].length<=200)\n&& /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(b.lead.email); })() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "16e4f46a-12ec-58fa-b603-cfbd7b8b4fc9",
+      "name": "Recevoir_MC_PROD",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        450,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://dashboard.allianceconsultants.net/api/ingest/site-forms/site-form-clinique-v1",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-mc-n8n-workflow",
+              "value": "={{ $workflow.id }}"
+            },
+            {
+              "name": "x-mc-n8n-execution",
+              "value": "={{ $execution.id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": false,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 4000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mcFormCliniqueProdOut",
+          "name": "MC Forms clinique PROD outbound"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b86f1c16-6720-59b8-ae46-29d16f2883ef",
+      "name": "Verifier_recu_PROD",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "441fb86e-ced4-5f28-ad41-6927ca3b68be",
+              "leftValue": "={{ (() => { const r=$json; const b=r.body; const request=$('Webhook_PROD').first().json.body; const keys=['version','accepted','sourceId','submissionId','receiptId','receivedAt','duplicate','isTest'];\nreturn [200,201].includes(r.statusCode) && !!b && typeof b==='object' && !Array.isArray(b) && Object.keys(b).length===keys.length && Object.keys(b).every(k=>keys.includes(k))\n&& b.version===1 && b.accepted===true && b.sourceId===\"site-form-clinique-v1\" && b.submissionId===request.submissionId.toLowerCase() && b.isTest===false\n&& typeof b.receiptId==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(b.receiptId)\n&& typeof b.receivedAt==='string' && b.receivedAt.length<=40 && Number.isFinite(Date.parse(b.receivedAt)) && typeof b.duplicate==='boolean'; })() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f9b29e55-1891-511c-a320-8c7f1014b412",
+      "name": "Recu_durable_PROD",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        940,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {version:$json.body.version,accepted:true,sourceId:$json.body.sourceId,submissionId:$json.body.submissionId,receiptId:$json.body.receiptId,receivedAt:$json.body.receivedAt,duplicate:$json.body.duplicate,isTest:$json.body.isTest} }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "224d9523-5d2e-5dc1-a064-1efee2f57524",
+      "name": "Refus_payload_PROD",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        450,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"version\": 1, \"accepted\": false, \"error\": \"FORM_PAYLOAD_INVALID\"}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "fbde8e47-0641-55a3-90d9-80f8c585b0e4",
+      "name": "Refus_reception_PROD",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        940,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"version\": 1, \"accepted\": false, \"error\": \"DURABLE_RECEIPT_UNAVAILABLE\"}",
+        "options": {
+          "responseCode": 502
+        }
+      }
+    },
+    {
+      "id": "120bc3a5-d2a1-536e-8230-6886f848c5d9",
+      "name": "Webhook_RECETTE",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        520
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "__PRIVATE_CLINIQUE_TEST_WEBHOOK_PATH__",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mcFormCliniqueTestIn",
+          "name": "MC Forms clinique RECETTE inbound"
+        }
+      },
+      "webhookId": "fd2f79c8-e0da-55d2-8c74-e7b8c446b085"
+    },
+    {
+      "id": "c9d39cf2-6305-5cfd-8ee3-b8eef0344048",
+      "name": "Valider_RECETTE",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        220,
+        520
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4c47783e-acaf-5fc0-9a5a-f81ecefe87ac",
+              "leftValue": "={{ (() => { const b=$json.body; const keys=['version','submissionId','submittedAt','source','locale','lead']; const fields=[\"structure\", \"volume\", \"need\", \"role\", \"name\", \"company\", \"email\", \"phone\"];\nreturn !!b && typeof b==='object' && !Array.isArray(b) && Object.keys(b).length===keys.length && Object.keys(b).every(k=>keys.includes(k))\n&& b.version===1 && b.source===\"site-vitrine-cliniquepro\" && ['fr','en'].includes(b.locale)\n&& typeof b.submissionId==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(b.submissionId)\n&& typeof b.submittedAt==='string' && b.submittedAt.length<=40 && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(b.submittedAt) && Number.isFinite(Date.parse(b.submittedAt))\n&& !!b.lead && typeof b.lead==='object' && !Array.isArray(b.lead) && Object.keys(b.lead).length===fields.length && Object.keys(b.lead).every(k=>fields.includes(k))\n&& fields.every(k=>typeof b.lead[k]==='string' && b.lead[k].trim().length>0 && b.lead[k].length<=200)\n&& /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(b.lead.email); })() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "de518337-e9c0-5847-acb9-9f8f2d47c68d",
+      "name": "Recevoir_MC_RECETTE",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        450,
+        520
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://dashboard.allianceconsultants.net/api/ingest/site-forms/site-form-clinique-v1",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-mc-n8n-workflow",
+              "value": "={{ $workflow.id }}"
+            },
+            {
+              "name": "x-mc-n8n-execution",
+              "value": "={{ $execution.id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": false,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 4000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mcFormCliniqueTestOut",
+          "name": "MC Forms clinique RECETTE outbound"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "91718c71-287d-5a13-92e3-bf698ae91450",
+      "name": "Verifier_recu_RECETTE",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        700,
+        520
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4f984fe9-9b13-5ebf-a8ae-934fb0dcc740",
+              "leftValue": "={{ (() => { const r=$json; const b=r.body; const request=$('Webhook_RECETTE').first().json.body; const keys=['version','accepted','sourceId','submissionId','receiptId','receivedAt','duplicate','isTest'];\nreturn [200,201].includes(r.statusCode) && !!b && typeof b==='object' && !Array.isArray(b) && Object.keys(b).length===keys.length && Object.keys(b).every(k=>keys.includes(k))\n&& b.version===1 && b.accepted===true && b.sourceId===\"site-form-clinique-v1\" && b.submissionId===request.submissionId.toLowerCase() && b.isTest===true\n&& typeof b.receiptId==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(b.receiptId)\n&& typeof b.receivedAt==='string' && b.receivedAt.length<=40 && Number.isFinite(Date.parse(b.receivedAt)) && typeof b.duplicate==='boolean'; })() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a261aea2-5c5c-5a85-83c7-02e9ae0bd972",
+      "name": "Recu_durable_RECETTE",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        940,
+        520
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {version:$json.body.version,accepted:true,sourceId:$json.body.sourceId,submissionId:$json.body.submissionId,receiptId:$json.body.receiptId,receivedAt:$json.body.receivedAt,duplicate:$json.body.duplicate,isTest:$json.body.isTest} }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "5e55f159-c502-5e6b-b1cb-67767b7bdbcd",
+      "name": "Refus_payload_RECETTE",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        450,
+        700
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"version\": 1, \"accepted\": false, \"error\": \"FORM_PAYLOAD_INVALID\"}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "1ec56559-364b-5fe1-900d-b4af19822764",
+      "name": "Refus_reception_RECETTE",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        940,
+        700
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"version\": 1, \"accepted\": false, \"error\": \"DURABLE_RECEIPT_UNAVAILABLE\"}",
+        "options": {
+          "responseCode": 502
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook_PROD": {
+      "main": [
+        [
+          {
+            "node": "Valider_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valider_PROD": {
+      "main": [
+        [
+          {
+            "node": "Recevoir_MC_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus_payload_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recevoir_MC_PROD": {
+      "main": [
+        [
+          {
+            "node": "Verifier_recu_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verifier_recu_PROD": {
+      "main": [
+        [
+          {
+            "node": "Recu_durable_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus_reception_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook_RECETTE": {
+      "main": [
+        [
+          {
+            "node": "Valider_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valider_RECETTE": {
+      "main": [
+        [
+          {
+            "node": "Recevoir_MC_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus_payload_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recevoir_MC_RECETTE": {
+      "main": [
+        [
+          {
+            "node": "Verifier_recu_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verifier_recu_RECETTE": {
+      "main": [
+        [
+          {
+            "node": "Recu_durable_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus_reception_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 40,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Africa/Abidjan"
+  },
+  "staticData": null,
+  "pinData": {},
+  "tags": [],
+  "versionId": "7ad9164f-53ee-546a-abdb-3b1ab111ff0b"
+}

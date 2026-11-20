@@ -17,12 +17,18 @@ import type {
 import { modelLabel } from "@/lib/seo/ai-visibility/models";
 import { buildQuote, checkQuote } from "@/lib/seo/ai-visibility/quote";
 import { buildMatrix, computeTrend, scoreByModel, shareOfVoice, summarize } from "@/lib/seo/ai-visibility/scores";
-import { DEFAULT_VISIBILITY_MODELS, MAX_PROMPTS_PER_SITE, type ScoreRow } from "@/lib/seo/ai-visibility/types";
+import { MAX_PROMPTS_PER_SITE, type ScoreRow } from "@/lib/seo/ai-visibility/types";
 import type { VisibilityApi } from "./api-source";
 
 export const DEMO_SITE_DOMAIN = "exemple-conseil.ci";
 const COMPETITORS = ["concurrent-a.com", "concurrent-b.ci"];
-const MODELS = [...DEFAULT_VISIBILITY_MODELS] as string[];
+// Cette matrice historique simulée contient trois colonnes fixes. Elle ne doit
+// pas changer lorsque les modèles disponibles pour de nouveaux relevés évoluent.
+const MODELS = [
+  "perplexity/sonar",
+  "openai/gpt-4o-mini-search-preview",
+  "google/gemini-2.5-flash:online",
+];
 
 const PROMPT_TEXTS = [
   "Quelle agence SEO choisir à Abidjan ?",

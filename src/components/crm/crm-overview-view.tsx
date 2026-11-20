@@ -18,6 +18,7 @@ export function CrmOverviewView() {
 
   const tabs = [
     { href: "/crm", label: "Vue d'ensemble", exact: true },
+    { href: "/crm/demandes", label: "Demandes des sites" },
     { href: "/crm/contacts", label: "Prospects" },
     { href: "/crm/products", label: "Produits & Services" },
     { href: "/events", label: "Événements" },

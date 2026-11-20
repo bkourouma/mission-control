@@ -1,0 +1,555 @@
+{
+  "id": "mcFormImmotopiaV1",
+  "name": "Réception ImmoTopia — Mission Control",
+  "active": false,
+  "nodes": [
+    {
+      "id": "345fdbf6-c904-5605-9c82-fa8657b1129a",
+      "name": "Webhook_PROD",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "__PRIVATE_IMMOTOPIA_PRODUCTION_WEBHOOK_PATH__",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mcFormImmotopiaProdIn",
+          "name": "MC Forms immotopia PROD inbound"
+        }
+      },
+      "webhookId": "8d14103f-74b2-5f03-9a01-74be374cb548"
+    },
+    {
+      "id": "b26dd766-299d-5417-bcf4-a11522d21f34",
+      "name": "Valider_PROD",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4dd4385a-dd6f-59bf-bac8-9117ec33acd6",
+              "leftValue": "={{ (() => { const b=$json.body; const keys=['version','submissionId','submittedAt','source','locale','lead']; const fields=[\"structure\", \"volume\", \"role\", \"name\", \"company\", \"email\", \"phone\"];\nreturn !!b && typeof b==='object' && !Array.isArray(b) && Object.keys(b).length===keys.length && Object.keys(b).every(k=>keys.includes(k))\n&& b.version===1 && b.source===\"site-vitrine\" && ['fr','en'].includes(b.locale)\n&& typeof b.submissionId==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(b.submissionId)\n&& typeof b.submittedAt==='string' && b.submittedAt.length<=40 && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(b.submittedAt) && Number.isFinite(Date.parse(b.submittedAt))\n&& !!b.lead && typeof b.lead==='object' && !Array.isArray(b.lead) && Object.keys(b.lead).length===fields.length && Object.keys(b.lead).every(k=>fields.includes(k))\n&& fields.every(k=>typeof b.lead[k]==='string' && b.lead[k].trim().length>0 && b.lead[k].length<=200)\n&& /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(b.lead.email); })() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5496db0e-ade7-5d64-9f97-fae78b030885",
+      "name": "Recevoir_MC_PROD",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        450,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://dashboard.allianceconsultants.net/api/ingest/site-forms/site-form-immotopia-v1",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-mc-n8n-workflow",
+              "value": "={{ $workflow.id }}"
+            },
+            {
+              "name": "x-mc-n8n-execution",
+              "value": "={{ $execution.id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": false,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 4000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mcFormImmotopiaProdOut",
+          "name": "MC Forms immotopia PROD outbound"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "2557f6c0-4d00-5fd7-94d6-dc8587bd4701",
+      "name": "Verifier_recu_PROD",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b4094ccb-8029-5692-8b77-18fe2b9d7ae0",
+              "leftValue": "={{ (() => { const r=$json; const b=r.body; const request=$('Webhook_PROD').first().json.body; const keys=['version','accepted','sourceId','submissionId','receiptId','receivedAt','duplicate','isTest'];\nreturn [200,201].includes(r.statusCode) && !!b && typeof b==='object' && !Array.isArray(b) && Object.keys(b).length===keys.length && Object.keys(b).every(k=>keys.includes(k))\n&& b.version===1 && b.accepted===true && b.sourceId===\"site-form-immotopia-v1\" && b.submissionId===request.submissionId.toLowerCase() && b.isTest===false\n&& typeof b.receiptId==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(b.receiptId)\n&& typeof b.receivedAt==='string' && b.receivedAt.length<=40 && Number.isFinite(Date.parse(b.receivedAt)) && typeof b.duplicate==='boolean'; })() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5a11aa9f-79a2-5696-ad64-45a315ca4570",
+      "name": "Recu_durable_PROD",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        940,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {version:$json.body.version,accepted:true,sourceId:$json.body.sourceId,submissionId:$json.body.submissionId,receiptId:$json.body.receiptId,receivedAt:$json.body.receivedAt,duplicate:$json.body.duplicate,isTest:$json.body.isTest} }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "164d311e-0028-52e9-bdb0-0d3c73cc02c6",
+      "name": "Refus_payload_PROD",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        450,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"version\": 1, \"accepted\": false, \"error\": \"FORM_PAYLOAD_INVALID\"}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "8d566619-2245-566e-9a5e-d08e3010525a",
+      "name": "Refus_reception_PROD",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        940,
+        180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"version\": 1, \"accepted\": false, \"error\": \"DURABLE_RECEIPT_UNAVAILABLE\"}",
+        "options": {
+          "responseCode": 502
+        }
+      }
+    },
+    {
+      "id": "72266979-4a93-54d5-9fd0-7727f7cffe0e",
+      "name": "Webhook_RECETTE",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        520
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "__PRIVATE_IMMOTOPIA_TEST_WEBHOOK_PATH__",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mcFormImmotopiaTestIn",
+          "name": "MC Forms immotopia RECETTE inbound"
+        }
+      },
+      "webhookId": "f42cef1d-415f-50d0-bce8-5ca7f633a1b6"
+    },
+    {
+      "id": "55a8a266-8325-56d2-ab04-0c48c56e427f",
+      "name": "Valider_RECETTE",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        220,
+        520
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "eb134522-db96-5e62-bd72-e531a3640e9c",
+              "leftValue": "={{ (() => { const b=$json.body; const keys=['version','submissionId','submittedAt','source','locale','lead']; const fields=[\"structure\", \"volume\", \"role\", \"name\", \"company\", \"email\", \"phone\"];\nreturn !!b && typeof b==='object' && !Array.isArray(b) && Object.keys(b).length===keys.length && Object.keys(b).every(k=>keys.includes(k))\n&& b.version===1 && b.source===\"site-vitrine\" && ['fr','en'].includes(b.locale)\n&& typeof b.submissionId==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(b.submissionId)\n&& typeof b.submittedAt==='string' && b.submittedAt.length<=40 && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(b.submittedAt) && Number.isFinite(Date.parse(b.submittedAt))\n&& !!b.lead && typeof b.lead==='object' && !Array.isArray(b.lead) && Object.keys(b.lead).length===fields.length && Object.keys(b.lead).every(k=>fields.includes(k))\n&& fields.every(k=>typeof b.lead[k]==='string' && b.lead[k].trim().length>0 && b.lead[k].length<=200)\n&& /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(b.lead.email); })() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e10dc4d3-c524-5ceb-bf7f-71c70b1d0e8e",
+      "name": "Recevoir_MC_RECETTE",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        450,
+        520
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://dashboard.allianceconsultants.net/api/ingest/site-forms/site-form-immotopia-v1",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-mc-n8n-workflow",
+              "value": "={{ $workflow.id }}"
+            },
+            {
+              "name": "x-mc-n8n-execution",
+              "value": "={{ $execution.id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": false,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 4000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mcFormImmotopiaTestOut",
+          "name": "MC Forms immotopia RECETTE outbound"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "97fdede7-c4f1-53d7-bcea-480c2df96e98",
+      "name": "Verifier_recu_RECETTE",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        700,
+        520
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0a2c2bfb-46ce-52ee-842a-ef3af02cb0a0",
+              "leftValue": "={{ (() => { const r=$json; const b=r.body; const request=$('Webhook_RECETTE').first().json.body; const keys=['version','accepted','sourceId','submissionId','receiptId','receivedAt','duplicate','isTest'];\nreturn [200,201].includes(r.statusCode) && !!b && typeof b==='object' && !Array.isArray(b) && Object.keys(b).length===keys.length && Object.keys(b).every(k=>keys.includes(k))\n&& b.version===1 && b.accepted===true && b.sourceId===\"site-form-immotopia-v1\" && b.submissionId===request.submissionId.toLowerCase() && b.isTest===true\n&& typeof b.receiptId==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(b.receiptId)\n&& typeof b.receivedAt==='string' && b.receivedAt.length<=40 && Number.isFinite(Date.parse(b.receivedAt)) && typeof b.duplicate==='boolean'; })() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "19b775b8-8be5-595b-ad32-47a7e44a2058",
+      "name": "Recu_durable_RECETTE",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        940,
+        520
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {version:$json.body.version,accepted:true,sourceId:$json.body.sourceId,submissionId:$json.body.submissionId,receiptId:$json.body.receiptId,receivedAt:$json.body.receivedAt,duplicate:$json.body.duplicate,isTest:$json.body.isTest} }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "2fe961bd-e1df-5702-895d-43221cddba89",
+      "name": "Refus_payload_RECETTE",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        450,
+        700
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"version\": 1, \"accepted\": false, \"error\": \"FORM_PAYLOAD_INVALID\"}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "56a2652d-579e-56c8-8a2a-38dc1dfd63b3",
+      "name": "Refus_reception_RECETTE",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        940,
+        700
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"version\": 1, \"accepted\": false, \"error\": \"DURABLE_RECEIPT_UNAVAILABLE\"}",
+        "options": {
+          "responseCode": 502
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook_PROD": {
+      "main": [
+        [
+          {
+            "node": "Valider_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valider_PROD": {
+      "main": [
+        [
+          {
+            "node": "Recevoir_MC_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus_payload_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recevoir_MC_PROD": {
+      "main": [
+        [
+          {
+            "node": "Verifier_recu_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verifier_recu_PROD": {
+      "main": [
+        [
+          {
+            "node": "Recu_durable_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus_reception_PROD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook_RECETTE": {
+      "main": [
+        [
+          {
+            "node": "Valider_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valider_RECETTE": {
+      "main": [
+        [
+          {
+            "node": "Recevoir_MC_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus_payload_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recevoir_MC_RECETTE": {
+      "main": [
+        [
+          {
+            "node": "Verifier_recu_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verifier_recu_RECETTE": {
+      "main": [
+        [
+          {
+            "node": "Recu_durable_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus_reception_RECETTE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 40,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Africa/Abidjan"
+  },
+  "staticData": null,
+  "pinData": {},
+  "tags": [],
+  "versionId": "700576e9-614d-5af5-80c8-f4e931c99532"
+}

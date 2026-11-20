@@ -890,6 +890,7 @@ model Site {
   autopilotEvents     AutopilotEvent[]
   autopilotReports    AutopilotStatusReport[]
   products            Product[] // produits & services (CRM) rattachés à ce site
+  formSource          SiteFormSource?
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
 
@@ -2152,6 +2153,52 @@ model Product {
 
   @@index([siteId])
   @@index([archivedAt])
+}
+
+/// Réception dédiée des formulaires : aucune inscription automatique au CRM ou aux campagnes.
+model SiteFormSource {
+  id               String            @id @default(cuid())
+  siteId           String            @unique
+  site             Site              @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  label            String
+  domain           String
+  sourceKey        String            @unique
+  workflowId       String
+  tokenHash        String
+  testTokenHash    String?
+  testEnabledUntil DateTime?
+  enabled          Boolean           @default(true)
+  requests         SiteFormRequest[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+}
+
+enum SiteFormRequestStatus {
+  NEW
+  IN_PROGRESS
+  DONE
+}
+
+/// Le jeton serveur détermine isTest ; les demandes ne deviennent jamais des prospects qualifiés.
+model SiteFormRequest {
+  id                  String                @id @default(cuid())
+  sourceId            String
+  source              SiteFormSource        @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  submissionId        String
+  isTest              Boolean               @default(false)
+  status              SiteFormRequestStatus @default(NEW)
+  locale              String
+  lead                String
+  payloadHash         String
+  submittedAt         DateTime
+  receivedAt          DateTime              @default(now())
+  workflowId          String
+  workflowExecutionId String
+  updatedAt           DateTime              @updatedAt
+
+  @@unique([sourceId, submissionId, isTest])
+  @@index([isTest, status, receivedAt])
+  @@index([sourceId, receivedAt])
 }
 
 enum ContactStatus {

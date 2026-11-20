@@ -29,6 +29,8 @@ jobs:
       - run: npm run lint
       - run: npx next typegen
       - run: npm run typecheck
+      - name: Vérifier les contrats des workflows de réception
+        run: python3 -m unittest discover -s deploy/n8n/site-forms -p 'test_*.py'
       - run: npm test
 
   image:

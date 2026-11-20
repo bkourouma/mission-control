@@ -24,6 +24,7 @@ import { runPendingPurges } from "@/lib/seo/purge";
 import { collectRanks, countOnDemandPending, ingestPending } from "@/lib/seo/rank-collect";
 import { runOnDemandTick } from "@/lib/seo/rank-on-demand";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
+import { cleanupSiteFormRequests } from "@/lib/crm/site-forms";
 import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
 import { isAutopilotCycleEnabled } from "@/lib/seo/autopilote/config";
 import { runAutopilotCycle } from "@/lib/seo/autopilote/cycle";
@@ -281,6 +282,12 @@ async function retentionTick() {
   if (retentionBusy) return;
   retentionBusy = true;
   try {
+    const forms = await cleanupSiteFormRequests().catch(() => {
+      log("✗ rétention des demandes de sites différée");
+      return null;
+    });
+    if (forms && forms.testDeleted + forms.realDeleted > 0)
+      log(`🧹 demandes de sites : ${forms.testDeleted} recette(s) et ${forms.realDeleted} demande(s) traitée(s) expirées supprimées`);
     const r = await pruneRankResults({ now: new Date() });
     if (r.updated) log(`🧹 ${r.updated} relevé(s) de position ancien(s) réduit(s) au top 20 et aux concurrents`);
   } catch (err) {

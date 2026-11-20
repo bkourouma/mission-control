@@ -7,6 +7,11 @@ type ObjectValue = Record<string, unknown>;
 const obj = (v: unknown): ObjectValue => v && typeof v === "object" && !Array.isArray(v) ? v as ObjectValue : {};
 const SHA = /^[a-f0-9]{40}$/;
 const REPO = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
+export const QUALIFICATION_HTML_MAX_BYTES = 1024 * 1024;
+type PublicHtmlErrorCode = "PUBLIC_HTML_TRUNCATED" | "PUBLIC_HTML_TOO_LARGE" | "PUBLIC_HTML_INVALID_UTF8";
+class PublicHtmlError extends Error {
+  constructor(readonly code: PublicHtmlErrorCode) { super(code); }
+}
 const language = (v: string) => /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(v) ? v.toLowerCase() : null;
 export type DiscoveryState = "DECLARED" | "DETECTED" | "CONFIRMED" | "AMBIGUOUS";
 export interface DiscoveryObservation {
@@ -74,6 +79,7 @@ export function configuredRepositoryDomain(path: string, content: string, domain
 }
 
 export function inspectDiscoveryHtml(page: PublicDiscoveryPage) {
+  if (Buffer.byteLength(page.html, "utf8") > QUALIFICATION_HTML_MAX_BYTES) throw new PublicHtmlError("PUBLIC_HTML_TOO_LARGE");
   const languages = new Set<string>(); const htmlLanguages = new Set<string>(); const measurementIds = new Set<string>();
   let technology: string | null = null; let wordpress = false;
   let publishedSha = SHA.test(page.headers["x-commit-sha"] ?? page.headers["x-build-sha"] ?? "") ? page.headers["x-commit-sha"] ?? page.headers["x-build-sha"] : null;
@@ -96,17 +102,22 @@ export function inspectDiscoveryHtml(page: PublicDiscoveryPage) {
       if (name === "link" && /https?:\/\/api\.w\.org\//.test(attrs.rel ?? "")) wordpress = true;
     },
   });
-  parser.end(page.html.slice(0, 256_000));
-  for (const match of page.html.slice(0, 256_000).matchAll(/\bG-[A-Z0-9]{5,20}\b/g)) measurementIds.add(match[0]);
+  parser.end(page.html);
+  for (const match of page.html.matchAll(/\bG-[A-Z0-9]{5,20}\b/g)) measurementIds.add(match[0]);
   return { languages: [...languages], htmlLanguages: [...htmlLanguages], technology: wordpress ? "WORDPRESS" : technology, publishedSha: publishedSha && SHA.test(publishedSha) ? publishedSha : null, repositoryLinks: [...repositoryLinks], measurementIds: [...measurementIds] };
 }
 
 async function defaultPublicPage(domain: string): Promise<PublicDiscoveryPage> {
   const url = new URL(domain.includes("://") ? domain : `https://${domain}/`);
-  const fetcher = createGuardedFetcher({ domain: url.hostname, userAgent: "MissionControl-Qualification/1.0", defaultTimeoutMs: 10_000, defaultMaxBytes: 256_000 });
+  const fetcher = createGuardedFetcher({ domain: url.hostname, userAgent: "MissionControl-Qualification/1.0", defaultTimeoutMs: 10_000, defaultMaxBytes: QUALIFICATION_HTML_MAX_BYTES });
   const result = await fetcher.fetchFollow({ url: url.href, method: "GET" });
-  if (result.response.truncated || result.leftDomain || result.loop || result.tooManyRedirects) throw new Error("Public page is incomplete");
-  return { url: result.finalUrl, status: result.response.status, headers: result.response.headers, html: result.response.body.toString("utf8") };
+  if (result.response.truncated) throw new PublicHtmlError("PUBLIC_HTML_TRUNCATED");
+  if (result.response.body.length > QUALIFICATION_HTML_MAX_BYTES) throw new PublicHtmlError("PUBLIC_HTML_TOO_LARGE");
+  if (result.leftDomain || result.loop || result.tooManyRedirects) throw new Error("Public page is incomplete");
+  let html: string;
+  try { html = new TextDecoder("utf-8", { fatal: true }).decode(result.response.body); }
+  catch { throw new PublicHtmlError("PUBLIC_HTML_INVALID_UTF8"); }
+  return { url: result.finalUrl, status: result.response.status, headers: result.response.headers, html };
 }
 
 export async function discoverSiteConfiguration(site: SiteDiscoveryInput, deps: DiscoveryDeps = {}): Promise<QualificationDiscovery> {
@@ -133,7 +144,10 @@ export async function discoverSiteConfiguration(site: SiteDiscoveryInput, deps: 
         try { const json = obj(JSON.parse(api.html)); if (Array.isArray(json.namespaces) && json.namespaces.includes("wp/v2")) add("CMS", "WORDPRESS", "CONFIRMED", `https://${site.domain}/wp-json/`, "Namespace WordPress wp/v2 publié par le même hôte"); } catch { /* HTML fallback is only detection */ }
       }
     }
-  } catch { result.limitations.push("PUBLIC_HTML_UNAVAILABLE_OR_UNSAFE"); }
+  } catch (error) {
+    result.limitations.push("PUBLIC_HTML_UNAVAILABLE_OR_UNSAFE");
+    if (error instanceof PublicHtmlError) result.limitations.push(error.code);
+  }
 
   const token = deps.token === undefined ? githubToken() : deps.token;
   if (!token) result.limitations.push("GITHUB_DISCOVERY_TOKEN_MISSING");

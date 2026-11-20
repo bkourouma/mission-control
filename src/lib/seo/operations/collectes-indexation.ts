@@ -9,6 +9,16 @@ import { createGuardedFetcher, isBlockedAddress } from "../audit/fetch-guard";
 import { createRobotsAccess, loadRobots } from "../audit/robots";
 import { extractHtml } from "../audit/crawl-html";
 import { createUrlNormalizer } from "../audit/crawl-url";
+import {
+  claimWatchedPages,
+  recordWatchedPage,
+  releaseWatchedPages,
+  reschedulePageWatch,
+  seedWatchedPages,
+  watchedSiteUrl,
+  type WatchObservation,
+  emptyPageProbeReason,
+} from "./page-watch";
 
 export function collectionPageFacts(
   html: string,
@@ -38,6 +48,7 @@ export function collectionPageFacts(
     noindex: facts.noindex,
     lang: facts.lang,
     hreflang: facts.hreflang,
+    contentHash: facts.contentHash,
   };
 }
 
@@ -111,44 +122,38 @@ export async function inspectIndexedUrl(
   };
 }
 
-/** Targeted serial checks, at most 5 pages, respecting robots and the existing SSRF guard. */
+/** Durable per-URL selection, at most five serial checks, with robots, leases and daily quota. */
 export async function probeTrackedPages(
-  site: { id: string; domain: string },
+  site: {
+    id: string;
+    domain: string;
+  },
   payload: Record<string, unknown>,
   signal: AbortSignal,
+  deps: { sleep?: (ms: number) => Promise<void> } = {},
 ) {
-  const changed = await prisma.seoRecommendation.findMany({
-    where: { siteId: site.id, status: "DONE", pageUrl: { not: null } },
-    orderBy: { updatedAt: "desc" },
-    take: 4,
-    select: { pageUrl: true },
-  });
   const supplied = Array.isArray(payload.urls)
     ? payload.urls.filter((x): x is string => typeof x === "string")
     : [];
-  const urls = [
-    ...new Set([
-      "/",
-      ...supplied,
-      ...changed.map((r) => r.pageUrl).filter((x): x is string => Boolean(x)),
-    ]),
-  ]
-    .slice(0, 5)
-    .map((u) => collectionSiteUrl(site.domain, u).href);
+  for (const url of supplied) watchedSiteUrl(site.domain, url);
+  signal.throwIfAborted();
+  await seedWatchedPages(site, supplied);
+  const claims = await claimWatchedPages(site.id);
   const userAgent = "MissionControlAudit/1.0";
   const guard = createGuardedFetcher({
     domain: site.domain,
     userAgent,
-    defaultTimeoutMs: 10_000,
-    totalTimeoutMs: 15_000,
+    defaultTimeoutMs: 10000,
+    totalTimeoutMs: 15000,
   });
-  const robots = createRobotsAccess(
-    (await loadRobots(guard, `https://${site.domain}/`)).parsed,
-  );
-  const rows = [];
+  const rows: (WatchObservation & Record<string, unknown>)[] = [];
   let renderer: import("../audit/crawl-types").PageRenderer | null = null;
   try {
-    if (payload.renderJavaScript === true) {
+    const robotsLoad = claims.length
+      ? await loadRobots(guard, `https://${site.domain}/`)
+      : null;
+    const robots = createRobotsAccess(robotsLoad?.parsed ?? null);
+    if (payload.renderJavaScript === true && claims.length) {
       const { resolveChromiumPath } = await import("../audit/render-path");
       const executablePath = resolveChromiumPath();
       if (!executablePath)
@@ -164,101 +169,141 @@ export async function probeTrackedPages(
         bot: "MOBILE",
       });
     }
-    for (const url of urls) {
+    for (const claim of claims) {
+      const url = claim.url;
       signal.throwIfAborted();
+      if (robotsLoad?.fetchError || robotsLoad?.isHtml) {
+        const skipped = { url, skipped: "ROBOTS_UNAVAILABLE" };
+        rows.push(skipped);
+        await recordWatchedPage(claim, skipped);
+        continue;
+      }
       if (!robots.isAllowed(url)) {
-        rows.push({ url, skipped: "ROBOTS_DISALLOW" });
+        const skipped = { url, skipped: "ROBOTS_DISALLOW" };
+        rows.push(skipped);
+        await recordWatchedPage(claim, skipped);
         continue;
       }
       const delay = Math.max(1000, (robots.crawlDelay ?? 1) * 1000);
-      if (delay > 30_000) {
-        rows.push({ url, skipped: "ROBOTS_CRAWL_DELAY" });
+      if (delay > 30000) {
+        const skipped = { url, skipped: "ROBOTS_CRAWL_DELAY" };
+        rows.push(skipped);
+        await recordWatchedPage(claim, skipped);
         continue;
       }
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      const response = await guard.fetchFollow({ url, maxBytes: 300_000 });
-      const html = response.response.body.toString("utf8");
-      const conversionSelectors = Array.isArray(payload.conversionSelectors)
-        ? payload.conversionSelectors
-            .filter((value): value is string => typeof value === "string")
-            .slice(0, 10)
-        : [];
-      const rendered = renderer
-        ? await renderer.render(url, {
-            timeoutMs: 15_000,
-            inspectExperience: true,
-            conversionSelectors,
-          })
-        : null;
-      const htmlFacts = collectionPageFacts(
-        html,
-        response.finalUrl,
-        response.response.headers,
-      );
-      const renderedFacts = rendered
-        ? collectionPageFacts(
-            rendered.html,
-            rendered.finalUrl,
-            response.response.headers,
-          )
-        : null;
-      rows.push({
-        url,
-        status: response.response.status,
-        finalUrl: response.finalUrl,
-        truncated: response.response.truncated,
-        htmlFacts,
-        renderedFacts,
-        mobileExperience: rendered?.experience ?? null,
-        findings: [
-          ...(!htmlFacts.title ? ["HTML_TITLE_ABSENT"] : []),
-          ...(!htmlFacts.h1 ? ["HTML_H1_ABSENT"] : []),
-          ...(htmlFacts.noindex ? ["HTML_NOINDEX"] : []),
-          ...(renderedFacts?.noindex && !htmlFacts.noindex
-            ? ["JAVASCRIPT_ADDED_NOINDEX"]
-            : []),
-          ...(renderedFacts && htmlFacts.title && !renderedFacts.title
-            ? ["JAVASCRIPT_REMOVED_TITLE"]
-            : []),
-          ...(renderedFacts && htmlFacts.h1 && !renderedFacts.h1
-            ? ["JAVASCRIPT_REMOVED_H1"]
-            : []),
-          ...(rendered?.experience && rendered.experience.overflowPx > 1
-            ? ["MOBILE_HORIZONTAL_OVERFLOW"]
-            : []),
-          ...(rendered?.experience && rendered.experience.missingTargets > 0
-            ? ["CONVERSION_TARGET_MISSING"]
-            : []),
-          ...(rendered?.experience && rendered.experience.invalidFormActions > 0
-            ? ["CONVERSION_FORM_ACTION_INVALID"]
-            : []),
-          ...(rendered?.experience &&
-          rendered.experience.visibleForms > rendered.experience.submitControls
-            ? ["CONVERSION_SUBMIT_CONTROL_MISSING"]
-            : []),
-        ],
-        htmlSha256: createHash("sha256").update(html).digest("hex"),
-        ...(rendered
-          ? {
-              renderedSha256: createHash("sha256")
-                .update(rendered.html)
-                .digest("hex"),
-            }
-          : {}),
-      });
+      try {
+        await (
+          deps.sleep ??
+          ((ms: number) =>
+            new Promise<void>((resolve) => setTimeout(resolve, ms)))
+        )(delay);
+        signal.throwIfAborted();
+        const response = await guard.fetchFollow({ url, maxBytes: 300000 });
+        const html = response.response.body.toString("utf8");
+        const conversionSelectors = Array.isArray(payload.conversionSelectors)
+          ? payload.conversionSelectors
+              .filter((value): value is string => typeof value === "string")
+              .slice(0, 10)
+          : [];
+        const rendered = renderer
+          ? await renderer.render(url, {
+              timeoutMs: 15000,
+              inspectExperience: true,
+              conversionSelectors,
+            })
+          : null;
+        const htmlFacts = collectionPageFacts(
+          html,
+          response.finalUrl,
+          response.response.headers,
+        );
+        const renderedFacts = rendered
+          ? collectionPageFacts(
+              rendered.html,
+              rendered.finalUrl,
+              response.response.headers,
+            )
+          : null;
+        const observation = {
+          url,
+          status: response.response.status,
+          finalUrl: response.finalUrl,
+          truncated: response.response.truncated,
+          htmlFacts,
+          renderedFacts,
+          mobileExperience: rendered?.experience ?? null,
+          findings: [
+            ...(!htmlFacts.title ? ["HTML_TITLE_ABSENT"] : []),
+            ...(!htmlFacts.h1 ? ["HTML_H1_ABSENT"] : []),
+            ...(htmlFacts.noindex ? ["HTML_NOINDEX"] : []),
+            ...(renderedFacts?.noindex && !htmlFacts.noindex
+              ? ["JAVASCRIPT_ADDED_NOINDEX"]
+              : []),
+            ...(renderedFacts && htmlFacts.title && !renderedFacts.title
+              ? ["JAVASCRIPT_REMOVED_TITLE"]
+              : []),
+            ...(renderedFacts && htmlFacts.h1 && !renderedFacts.h1
+              ? ["JAVASCRIPT_REMOVED_H1"]
+              : []),
+            ...(rendered?.experience && rendered.experience.overflowPx > 1
+              ? ["MOBILE_HORIZONTAL_OVERFLOW"]
+              : []),
+            ...(rendered?.experience && rendered.experience.missingTargets > 0
+              ? ["CONVERSION_TARGET_MISSING"]
+              : []),
+            ...(rendered?.experience &&
+            rendered.experience.invalidFormActions > 0
+              ? ["CONVERSION_FORM_ACTION_INVALID"]
+              : []),
+            ...(rendered?.experience &&
+            rendered.experience.visibleForms >
+              rendered.experience.submitControls
+              ? ["CONVERSION_SUBMIT_CONTROL_MISSING"]
+              : []),
+          ],
+          htmlSha256: createHash("sha256").update(html).digest("hex"),
+          ...(rendered
+            ? {
+                renderedSha256: createHash("sha256")
+                  .update(rendered.html)
+                  .digest("hex"),
+              }
+            : {}),
+        };
+        rows.push(observation);
+        await recordWatchedPage(claim, observation);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const observation = {
+          url,
+          error: "Lecture de la page impossible.",
+          findings: ["PAGE_FETCH_FAILED"],
+        };
+        rows.push(observation);
+        await recordWatchedPage(claim, observation);
+      }
     }
   } finally {
     await renderer?.close();
+    await releaseWatchedPages(claims);
+    await reschedulePageWatch(site.id);
   }
   return {
     observedAt: new Date().toISOString(),
     pages: rows,
+    reason: rows.some((row) => row.status !== undefined)
+      ? rows.every((row) => row.status !== undefined)
+        ? "MEASUREMENTS_OBTAINED"
+        : "PARTIAL_MEASUREMENTS"
+      : rows.length
+        ? (rows.find((row) => row.skipped)?.skipped ?? "PAGE_FETCH_FAILED")
+        : await emptyPageProbeReason(site.id),
+    scheduler: { mode: "ADAPTIVE_PER_URL", checked: rows.length },
     limitation: renderer
       ? "Contrôle mobile à 390 pixels, des formulaires et des cibles de conversion configurées sans envoi de données. Le succès d'une conversion réelle exige une mesure analytique."
       : "Le contrôle mobile et les cibles de conversion requièrent le rendu JavaScript et Chromium.",
   };
 }
-
 export const robotIngestSchema = z.object({
   siteId: z.string().min(1),
   batchId: z

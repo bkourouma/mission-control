@@ -16,6 +16,7 @@ import { createGithubPort, type AutopilotGithub } from "./ports";
 import { findProtectedPathViolations } from "./chemins-proteges";
 import { isVerdictUsable, verificationLaunchPatch } from "./garde-etat";
 import { capabilityExtentProblem } from "../operations/capacites";
+import { editorialPullRequestProblem } from "../operations/editorial-plan";
 import {
   VERIFIER_MAX_ATTEMPTS,
   ATTENTION_REASON_LABELS,
@@ -523,6 +524,13 @@ async function startOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation, 
   }
   if (!live || live.state !== "OPEN" || live.draft) {
     out.notes.push(`PR n°${pr.number} (${pr.repo}) absente, fermée ou en brouillon : rien à vérifier.`);
+    return false;
+  }
+  const editorialProblem = await editorialPullRequestProblem(rec, pr.repo, live, ctx.now);
+  if (editorialProblem) {
+    await d.patchRecState(rec.id, { verifyState: "DONE", verifyVerdict: "REFUS", verifiedHeadSha: live.headSha, verifiedAt: ctx.now, verifyReasons: [{ code: "SCOPE_CREEP", message: editorialProblem }] });
+    if (await d.setAttention(rec.id, "VERIFIER_REFUSED", ctx.now)) await d.recordEvent({ type: "VERIFY_REFUSED", severity: "WARNING", siteId: rec.siteId, recommendationId: rec.id, prUrl: rec.prUrl, message: `Contrôle éditorial déterministe refusé : ${editorialProblem}`, detail: { headSha: live.headSha, source: "EDITORIAL_PLAN" } }, ctx.now);
+    out.notes.push(`PR n°${pr.number} : ${editorialProblem}`);
     return false;
   }
 

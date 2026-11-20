@@ -5,6 +5,7 @@ import type { ActivityDto, ContactDetailDto, ContactDto, ContactListDto, ImportR
 import type { activityCreateSchema, contactCreateSchema, contactImportSchema, contactPatchSchema, contactQuerySchema } from "@/lib/crm/schemas";
 import { calculateLeadScore } from "@/lib/crm/scoring";
 import { prisma } from "@/lib/db";
+import { recordCrmQualification } from "@/lib/seo/operations/business";
 import { HttpError, notFound } from "@/lib/http";
 import type { z } from "zod";
 
@@ -50,7 +51,7 @@ export const toContactDto = (c: Row): ContactDto => ({
 export const newToken = () => randomBytes(18).toString("base64url");
 
 export async function logActivity(db: Tx | typeof prisma, contactId: string, kind: ActivityDto["kind"], summary: string, eventId?: string | null) {
-  await db.contactActivity.create({ data: { contactId, kind, summary: summary.slice(0, 2000), eventId: eventId ?? null } });
+  return db.contactActivity.create({ data: { contactId, kind, summary: summary.slice(0, 2000), eventId: eventId ?? null } });
 }
 
 /** Critères de ciblage → filtre base. Jamais les désinscrits ni les archivés. */
@@ -142,7 +143,8 @@ export async function createContact(input: z.infer<typeof contactCreateSchema>):
   if (input.email) await duplicateOf(input.email);
   await assertProducts(input.productIds);
   const status = input.status ?? "NEW";
-  const row = await prisma.contact.create({
+  const row = await prisma.$transaction(async tx => {
+    const created=await tx.contact.create({
     data: {
       firstName,
       lastName: input.lastName ?? null,
@@ -164,6 +166,12 @@ export async function createContact(input: z.infer<typeof contactCreateSchema>):
       interests: input.productIds?.length ? { create: [...new Set(input.productIds)].map((productId) => ({ productId })) } : undefined,
     },
     include,
+    });
+    if(status==="QUALIFIED") {
+      const activity=await logActivity(tx,created.id,"STATUS_CHANGE","Création → Qualifié");
+      await recordCrmQualification(tx,created.id,activity.id,activity.createdAt);
+    }
+    return created;
   });
   return toContactDto(row);
 }
@@ -196,13 +204,20 @@ export async function updateContact(id: string, patch: z.infer<typeof contactPat
   }
 
   const row = await prisma.$transaction(async (tx) => {
+    const actual=await tx.contact.findUnique({where:{id},select:{status:true}});
+    if(!actual)throw notFound("Prospect");
+    const changedInTransaction=patch.status!==undefined&&patch.status!==actual.status;
     if (patch.productIds) {
       await tx.contactProduct.deleteMany({ where: { contactId: id } });
       await tx.contactProduct.createMany({ data: [...new Set(patch.productIds)].map((productId) => ({ contactId: id, productId })) });
     }
-    if (statusChanged) await logActivity(tx, id, "STATUS_CHANGE", `${STATUS_LABEL[current.status]} → ${STATUS_LABEL[finalStatus]}`);
+    const updated=await tx.contact.update({where:{id},data,include});
+    if (changedInTransaction) {
+      const activity=await logActivity(tx, id, "STATUS_CHANGE", `${STATUS_LABEL[actual.status]} → ${STATUS_LABEL[finalStatus]}`);
+      if(finalStatus==="QUALIFIED") await recordCrmQualification(tx,id,activity.id,activity.createdAt);
+    }
     if (patch.optOut === true && !current.optOutAt) await logActivity(tx, id, "NOTE", "Désinscrit : ne reçoit plus d'invitations.");
-    return tx.contact.update({ where: { id }, data, include });
+    return updated;
   });
   return toContactDto(row);
 }

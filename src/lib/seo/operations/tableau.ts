@@ -2,6 +2,11 @@ import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
 import { getIndexationCoverage } from "./indexation-coverage";
 import { collectionMeasurementCounts } from "./collection-results";
+import { listBusinessSources } from "./business";
+import { pageWatchOverview } from "./page-watch";
+import { buildRecommendationPriorities } from "./diagnostic";
+import { listRecommendations } from "../superviseur/store";
+import { loadEffectivePolicy } from "../autopilote/politique";
 
 /** Le tableau affiche les observations persistées, jamais une valeur extrapolée comme un résultat mesuré. */
 export async function loadOperations(siteId: string) {
@@ -116,6 +121,14 @@ export async function loadOperations(siteId: string) {
       }),
       getIndexationCoverage(siteId),
     ]);
+  const [businessSources, watches, candidates, policy, editorialPlans] = await Promise.all([
+    listBusinessSources(siteId),
+    pageWatchOverview(siteId),
+    listRecommendations({ siteIds: [siteId], statuses: ["PROPOSED", "APPROVED", "FAILED"], limit: 12 }),
+    loadEffectivePolicy(siteId),
+    prisma.seoEditorialPlan.findMany({ where: { siteId }, orderBy: { createdAt: "desc" }, take: 10 }),
+  ]);
+  const priorities = await buildRecommendationPriorities(candidates.items);
   return {
     site,
     readiness,
@@ -126,6 +139,11 @@ export async function loadOperations(siteId: string) {
     publications,
     robots,
     indexationCoverage,
+    businessSources,
+    editorialPlans,
+    policy: { active: policy.active, paused: policy.paused, mergeActive: policy.mergeActive, inactiveReason: policy.inactiveReason, mergeInactiveReason: policy.mergeInactiveReason },
+    pageWatch: { ...watches, pages: watches.pages.map((p) => ({ id: p.id, url: p.url, importance: p.importance, stableChecks: p.stableChecks, consecutiveErrors: p.consecutiveErrors, lastCheckedAt: p.lastCheckedAt, nextCheckAt: p.nextCheckAt, lastStatus: p.lastStatus, sources: p.sources })) },
+    diagnostics: candidates.items.map((rec) => ({ id: rec.id, title: rec.title, pageUrl: rec.pageUrl, ...priorities.get(rec.id) })),
     collections: collections.map((job) => ({
       id: job.id,
       kind: job.kind,

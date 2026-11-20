@@ -14,7 +14,10 @@ const labels: Record<string, string> = {
   WAITING: "En attente",
   QUEUED: "Demandée",
   RUNNING: "En cours",
-  DONE: "Mesure obtenue",
+  DONE: "Traitement terminé",
+  MEASURED: "Mesure obtenue",
+  CACHED: "Résultat antérieur réutilisé",
+  BASELINE: "Référence avant action",
   FAILED: "Échec",
   BENEFIT: "Amélioration observée",
   NO_OBSERVED_EFFECT: "Sans effet observé",
@@ -22,6 +25,35 @@ const labels: Record<string, string> = {
   INSUFFICIENT_DATA: "Données insuffisantes",
   VERIFIED: "Version vérifiée",
   UNVERIFIED: "Version non attestée",
+  UNAVAILABLE: "Aucune mesure disponible",
+  ZERO_OBSERVED: "Zéro observé sur la période couverte",
+  OBSERVED: "Événements observés",
+  MISSING: "Couverture incomplète",
+  PARTIAL: "Événements reçus, couverture incomplète",
+  NOT_CONFIGURED: "Source non configurée",
+  REVIEW_EXPIRED: "Validation à renouveler",
+  DISABLED: "Désactivée",
+  SINGLE_HYPOTHESIS: "Une hypothèse étayée",
+  MULTIPLE_HYPOTHESES: "Plusieurs hypothèses",
+  UNKNOWN: "Indéterminé",
+  INDEXATION: "Indexation",
+  DEMAND: "Demande de recherche",
+  DEMAND_OR_INDEXATION: "Demande ou indexation à départager",
+  RANKING: "Positionnement",
+  COMPETITION: "Concurrence",
+  CTR: "Taux de clic",
+  CTR_SERP_LAYOUT: "Taux de clic et présentation des résultats",
+  CONVERSION: "Parcours de conversion",
+  ENRICH: "Enrichir une page existante",
+  MERGE: "Fusionner avec redirections",
+  INTERNAL_LINKS: "Renforcer les liens internes",
+  CREATE: "Créer une page",
+  WAIT: "Attendre des preuves suffisantes",
+  FORM_SUBMISSIONS: "Formulaires reçus (non qualifiés)",
+  QUALIFIED_LEADS: "Leads qualifiés",
+  SALES: "Ventes",
+  REGISTRATIONS: "Inscriptions",
+  ORGANIC_CONVERSIONS: "Conversions organiques",
 };
 function show(value: string) {
   return labels[value] ?? value;
@@ -50,6 +82,7 @@ export function OperationsScreen({
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [editorial, setEditorial] = useState<unknown>(null);
+  const [businessResult, setBusinessResult] = useState<unknown>(null);
   useEffect(() => {
     if (!siteId) return;
     const abort = new AbortController();
@@ -87,6 +120,21 @@ export function OperationsScreen({
     } finally {
       setBusy(false);
     }
+  }
+  async function business(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    const form = event ? new FormData(event.currentTarget) : null;
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`/api/seo/sites/${encodeURIComponent(siteId)}/operations/business`, form ? {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: { kind: form.get("kind"), metric: form.get("metric"), eventName: form.get("eventName"), definition: form.get("definition"), provenanceUrl: form.get("provenanceUrl"), reviewAt: new Date(String(form.get("reviewAt"))).toISOString(), enabled: true } }),
+      } : undefined);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Source indisponible");
+      setBusinessResult(result); setRefresh((v) => v + 1);
+    } catch (e) { setError(e instanceof Error ? e.message : "Source indisponible"); }
+    finally { setBusy(false); }
   }
   function submit(
     action: string,
@@ -230,6 +278,7 @@ export function OperationsScreen({
           </section>
           <section className="space-y-3 rounded-xl border p-4">
             <h2 className="text-lg font-medium">Préparation et capacités</h2>
+            <p className="text-sm">Autonomie {data.policy.active && !data.policy.paused ? "active" : "suspendue"} · fusions {data.policy.mergeActive ? "autorisées" : "suspendues"}{data.policy.inactiveReason ? ` · ${data.policy.inactiveReason}` : ""}</p>
             <p>
               {data.readiness
                 ? `${data.readiness.technology} · vérifié le ${date(data.readiness.checkedAt)}`
@@ -244,6 +293,10 @@ export function OperationsScreen({
                   {b}
                 </p>
               ))}
+            <details className="text-sm">
+              <summary>Éléments découverts et preuves de rattachement</summary>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(parsed(data.readiness?.connections), null, 2)}</pre>
+            </details>
             {["CODE", "WORDPRESS_PUBLISH", "DETERMINISTIC_METADATA"].map(
               (capability) => {
                 const current = data.capabilities.find(
@@ -279,6 +332,42 @@ export function OperationsScreen({
                 );
               },
             )}
+          </section>
+          <section className="space-y-3 rounded-xl border p-4">
+            <h2 className="text-lg font-medium">Surveillance des pages</h2>
+            <p className="text-sm">{data.pageWatch.total} pages suivies · {data.pageWatch.claimedToday}/{data.pageWatch.dailyLimit} contrôles réservés aujourd’hui. Les pages stables sont espacées ; les changements et erreurs passent en priorité.</p>
+            <div className="max-h-80 overflow-auto">
+              {data.pageWatch.pages.map((p) => <div className="border-b py-2 text-sm break-words" key={p.id}>
+                <p>{p.url}</p><p className="text-muted-foreground">Dernier contrôle : {date(p.lastCheckedAt)} · prochain : {date(p.nextCheckAt)} · {p.stableChecks} contrôles stables · {p.consecutiveErrors} erreurs consécutives</p>
+              </div>)}
+            </div>
+          </section>
+          <section className="space-y-3 rounded-xl border p-4">
+            <h2 className="text-lg font-medium">Diagnostic croisé des actions</h2>
+            {!data.diagnostics.length && <p className="text-sm">Aucune recommandation en attente à diagnostiquer.</p>}
+            {data.diagnostics.map((d) => <details className="rounded border p-3 text-sm" key={d.id}>
+              <summary>{d.title} · {show(d.diagnosis?.status ?? "INSUFFICIENT_DATA")}</summary>
+              <p>Hypothèses : {d.hypotheses?.map(show).join(", ") || "Indéterminées"}. Confiance : {d.diagnosis ? `${Math.round(d.diagnosis.confidence * 100)} %` : "Non disponible"}. Aucune attribution causale.</p>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ sources: d.diagnosis?.evidence, manques: d.diagnosis?.missing, objectifs: d.business, conflits: d.conflicts }, null, 2)}</pre>
+            </details>)}
+          </section>
+          <section className="space-y-3 rounded-xl border p-4">
+            <h2 className="text-lg font-medium">Sources des résultats métier</h2>
+            <p className="text-sm">Un formulaire reçu reste distinct d’un lead qualifié. Les règles de qualification et leur source doivent être explicites. Une absence de collecte ne vaut pas zéro.</p>
+            {data.businessSources.map((s) => <div className="rounded border p-3 text-sm" key={s.id}><p>{show(s.metric)} · {s.kind} · {show(s.state)}</p><p>{s.definition}</p><p className="text-muted-foreground">Couverture : {s.coveredFrom ?? "absente"} → {s.coveredTo ?? "absente"} · total observé : {s.totalCount ?? "non disponible"} · révision : {date(s.reviewAt)}</p>{s.lastError && <p>{s.lastError}</p>}</div>)}
+            <button className={button} disabled={busy} onClick={() => void business()}>Rechercher les sources accessibles</button>
+            <details><summary>Configurer une source et sa règle</summary>
+              <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={(e) => void business(e)}>
+                <label className="text-sm">Origine<select className={control} name="kind"><option value="GA4">Google Analytics</option><option value="CRM">CRM</option><option value="WEBHOOK">Formulaire ou application</option></select></label>
+                <label className="text-sm">Résultat<select className={control} name="metric"><option value="FORM_SUBMISSIONS">Formulaires reçus</option><option value="QUALIFIED_LEADS">Leads qualifiés</option><option value="SALES">Ventes</option><option value="REGISTRATIONS">Inscriptions</option><option value="ORGANIC_CONVERSIONS">Conversions organiques</option></select></label>
+                <label className="text-sm">Événement mesuré<input name="eventName" className={control} required maxLength={120} /></label>
+                <label className="text-sm">Source de la règle<input name="provenanceUrl" type="url" className={control} required /></label>
+                <label className="text-sm sm:col-span-2">Définition et condition de réussite<textarea name="definition" className={control} required minLength={10} /></label>
+                <label className="text-sm">Prochaine révision<input name="reviewAt" type="date" className={control} required /></label>
+                <button className={button} disabled={busy}>Enregistrer la source validée</button>
+              </form>
+            </details>
+            {businessResult !== null && <details open><summary>Résultat de la configuration ou de la recherche</summary><p className="text-xs">Si une clé de connexion est fournie, elle n’est affichée qu’à sa création et doit rester dans la configuration du serveur concerné.</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(businessResult, null, 2)}</pre></details>}
           </section>
           <section className="space-y-3 rounded-xl border p-4">
             <h2 className="text-lg font-medium">
@@ -353,8 +442,7 @@ export function OperationsScreen({
             <ul className="text-sm">
               {data.schedules.map((s) => (
                 <li key={s.id}>
-                  {s.kind} · {s.enabled ? "Active" : "Désactivée"} · toutes les{" "}
-                  {s.intervalHours} h · {s.lastError}
+                  {s.kind} · {s.enabled ? "Active" : "Désactivée"} · {s.kind === "PAGE_PROBE" ? "Calendrier adaptatif par page" : `toutes les ${s.intervalHours} h`} · {s.lastError}
                 </li>
               ))}
             </ul>
@@ -536,6 +624,7 @@ export function OperationsScreen({
                   language: f.get("language") || null,
                   device: f.get("device"),
                   pagePath: f.get("path") || null,
+                  sourceId: f.get("sourceId") || null,
                 }))
               }
             >
@@ -552,6 +641,13 @@ export function OperationsScreen({
                   <option value="ORGANIC_CONVERSIONS">
                     Conversions organiques
                   </option>
+                  <option value="FORM_SUBMISSIONS">Formulaires reçus (non qualifiés)</option>
+                </select>
+              </label>
+              <label className="text-sm">Source de mesure
+                <select name="sourceId" className={control}>
+                  <option value="">Association automatique si prouvée</option>
+                  {data.businessSources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{s.metric} · {s.kind} · {s.eventName}</option>)}
                 </select>
               </label>
               <label className="text-sm">
@@ -599,7 +695,7 @@ export function OperationsScreen({
             </form>
             {data.goals.map((g) => (
               <p className="text-sm" key={g.id}>
-                {g.name} · {g.metric} · cible {g.targetValue ?? "à définir"}
+                {g.name} · {show(g.metric)} · cible {g.targetValue ?? "à définir"}
               </p>
             ))}
           </section>
@@ -607,6 +703,11 @@ export function OperationsScreen({
             <h2 className="text-lg font-medium">
               Décisions éditoriales et publications
             </h2>
+            {data.editorialPlans.map((plan) => <details className="rounded border p-3 text-sm" key={plan.id}>
+              <summary>{plan.keyword} · {show(plan.action)} · valable jusqu’au {date(plan.expiresAt)}</summary>
+              <p>Cible : {plan.targetUrl ?? "à déterminer"}</p>
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ pages: parsed(plan.sourceUrls), redirections: parsed(plan.redirects), preuves: parsed(plan.evidence) }, null, 2)}</pre>
+            </details>)}
             <form
               className="flex flex-wrap gap-3"
               onSubmit={(event) => {

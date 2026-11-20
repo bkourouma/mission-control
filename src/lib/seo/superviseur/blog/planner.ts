@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { findBlogProfile } from "./site-profiles";
 import type { BlogSiteProfile, NewsItem, PlannedBlogTopic, PreparedBlogTopic, SiteBlogProfile } from "./types";
+import { prepareEditorialTopic } from "../../operations/editorial-plan";
 
 export type { PlannedBlogTopic, SiteBlogProfile };
 
@@ -36,6 +37,7 @@ export interface BlogPlannerDeps {
   getNow?: () => Date;
   cadenceMs?: number;
   fetchNews?: (queries: string[]) => Promise<NewsItem | null>;
+  prepareTopic?: typeof prepareEditorialTopic;
 }
 
 /**
@@ -60,7 +62,7 @@ export async function isBlogDueForSite(
 
   if (
     latestBlogRec.status &&
-    ["PROPOSED", "APPROVED", "IN_PROGRESS"].includes(latestBlogRec.status)
+    ["PROPOSED", "APPROVED", "IN_PROGRESS", "PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING", "MERGED", "DEPLOYING"].includes(latestBlogRec.status)
   ) {
     return false;
   }
@@ -292,14 +294,6 @@ export async function planNextBlogTopic(
   const dateStr = now.toISOString().slice(0, 10);
 
   if (topicType === "NEWS" && newsItem) {
-    if (usedIdeaId) {
-      // Marque l'idée comme traitée
-      await prisma.seoIdea.update({
-        where: { id: usedIdeaId },
-        data: { status: "TASKED" },
-      }).catch(() => {});
-    }
-
     const title = `Actualité : ${newsItem.title.slice(0, 90)}`;
     const slug = slugify(`actu-${newsItem.title}`);
     const metaDescription = `Analyse et décryptage : ${newsItem.title.slice(0, 110)}. Ce que cela change pour votre activité en Côte d'Ivoire.`;
@@ -335,7 +329,7 @@ export async function planNextBlogTopic(
       },
     ];
 
-    return {
+    const candidate: PreparedBlogTopic = {
       type: "NEWS",
       title,
       slug,
@@ -348,21 +342,13 @@ export async function planNextBlogTopic(
       targetFilePath: targetPath,
       codeInstruction: profile.codeInstruction,
     };
+    const planned = await (deps.prepareTopic ?? prepareEditorialTopic)(site, candidate, profile, now);
+    if (planned && usedIdeaId) await prisma.seoIdea.update({ where: { id: usedIdeaId }, data: { status: "TASKED" } });
+    return planned;
   }
 
   // Sujet de type KEYWORD
   const keyword = await selectTargetKeyword(site.id, profile);
   const topic = buildKeywordBlogTopic(profile, keyword);
-  const capability = await prisma.seoCapability.findUnique({ where: { siteId_capability: { siteId: site.id, capability: "CODE" } } });
-  if (capability?.enabled) {
-    const { getEditorialDecision } = await import("../../operations/editorial");
-    const decision = await getEditorialDecision(site.id, keyword, now);
-    if (decision.action === "WAIT") return null;
-    if (decision.action !== "CREATE") {
-      topic.title = `${decision.action === "ENRICH" ? "Enrichir" : decision.action === "MERGE" ? "Consolider" : "Relier"} : ${keyword}`;
-      topic.rationale = decision.reason;
-      topic.codeInstruction += `\nDécision éditoriale ${decision.action}. Pages existantes : ${decision.pages.join(", ")}. Résoudre leurs fichiers source, travailler sur ces pages et justifier tout besoin de nouvelle URL. Toute fusion exige le plan de redirections et la revue indépendante.`;
-    }
-  }
-  return topic;
+  return (deps.prepareTopic ?? prepareEditorialTopic)(site, topic, profile, now);
 }

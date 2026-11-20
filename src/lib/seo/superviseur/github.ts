@@ -115,10 +115,80 @@ export async function comparePublishedFiles(repo: string, base: string, head: st
   return Array.isArray(files) ? files.flatMap(f => typeof f.filename === "string" ? [f.filename] : []).slice(0, 300) : [];
 }
 
+export async function readDefaultSourceTree(repo: string, deps: GithubDeps): Promise<{ sha: string; paths: string[] }> {
+  assertRepoOnly(repo);
+  const branch = await getDefaultBranch(repo, deps);
+  const ref = await call(`/repos/${repo}/git/ref/heads/${encodeSegments(branch)}`, { method: "GET" }, deps);
+  const sha = str(obj(obj(ref.json)?.object)?.sha);
+  if (ref.status !== 200 || !sha || !/^[a-f0-9]{40}$/.test(sha)) throw new GithubIndisponible("Version de base illisible.");
+  const tree = await call(`/repos/${repo}/git/trees/${sha}?recursive=1`, { method: "GET" }, deps);
+  const data = obj(tree.json);
+  if (tree.status !== 200 || data?.truncated || !Array.isArray(data?.tree)) throw new GithubIndisponible("Arbre de sources incomplet.");
+  return { sha, paths: data.tree.flatMap((entry) => { const e = obj(entry); return e?.type === "blob" && typeof e.path === "string" ? [e.path] : []; }) };
+}
+
+/** Bounded UTF-8 source read at an immutable commit. A missing file is distinct from an unreadable API. */
+export async function readRepositoryTextAtSha(repo: string, path: string, sha: string, deps: GithubDeps = {}): Promise<string | null> {
+  assertRepoOnly(repo);
+  if (!/^[a-f0-9]{40}$/.test(sha) || !path || path.startsWith("/") || path.split("/").some(segment => !segment || segment === "..") || /[\\\r\n]/.test(path)) throw new GithubIndisponible("Lecture de source invalide.");
+  const result = await call(`/repos/${repo}/contents/${encodeSegments(path)}?ref=${sha}`, { method: "GET" }, deps);
+  if (result.status === 404) return null;
+  const file = obj(result.json);
+  if (result.status !== 200 || file?.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string" || typeof file.size !== "number" || file.size > 300_000) throw new GithubIndisponible("Source absente, trop volumineuse ou illisible au commit demandé.");
+  return Buffer.from(file.content, "base64").toString("utf8");
+}
+
+/** Un fichier Next.js existant, source figée, branche isolée ; jamais d'écriture sur la branche publiée. */
+export async function createControlledPagePullRequest(
+  repo: string,
+  input: { branch: string; path: string; baseSha: string; transform: (source: string) => string | null; beforeWrite: () => Promise<void>; reason: string },
+  deps: GithubDeps,
+): Promise<{ number: number; url: string } | null> {
+  assertRepoOnly(repo);
+  if (!/^claude\/seo-safe-[a-z0-9-]+$/.test(input.branch) || !/^[a-f0-9]{40}$/.test(input.baseSha) || !/^(?:src\/)?app\/(?:[a-zA-Z0-9_()-]+\/)*page\.[jt]sx$/.test(input.path) || input.path.includes("..")) return null;
+  const base = await getDefaultBranch(repo, deps);
+  const endpoint = `/repos/${repo}/contents/${encodeSegments(input.path)}`;
+  const read = await call(`${endpoint}?ref=${input.baseSha}`, { method: "GET" }, deps);
+  const file = obj(read.json);
+  if (read.status !== 200 || file?.type !== "file" || typeof file.content !== "string" || typeof file.sha !== "string" || typeof file.size !== "number" || file.size > 200_000) return null;
+  const source = Buffer.from(file.content, "base64").toString("utf8");
+  const corrected = input.transform(source);
+  if (!corrected || corrected === source || corrected.length - source.length > 1500) return null;
+  await input.beforeWrite();
+  const created = await call(`/repos/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${input.branch}`, sha: input.baseSha } }, deps);
+  if (![201, 422].includes(created.status)) throw new GithubIndisponible("Branche de correction refusée.");
+  if (created.status === 422) {
+    const ref = await call(`/repos/${repo}/git/ref/heads/${encodeSegments(input.branch)}`, { method: "GET" }, deps);
+    const sha = str(obj(obj(ref.json)?.object)?.sha);
+    if (!sha) throw new GithubIndisponible("Branche de correction illisible.");
+    if (sha !== input.baseSha) {
+      const comparison = await call(`/repos/${repo}/compare/${input.baseSha}...${sha}`, { method: "GET" }, deps);
+      const files = obj(comparison.json)?.files;
+      if (comparison.status !== 200 || !Array.isArray(files) || files.length !== 1 || obj(files[0])?.filename !== input.path) throw new GithubIndisponible("Branche modifiée hors de cette correction.");
+    }
+  }
+  const current = await call(`${endpoint}?ref=${encodeURIComponent(input.branch)}`, { method: "GET" }, deps);
+  const target = obj(current.json);
+  const encoded = Buffer.from(corrected).toString("base64");
+  if (current.status !== 200 || typeof target?.content !== "string" || (target.content.replace(/\s/g, "") !== encoded && target.sha !== file.sha)) throw new GithubIndisponible("Le fichier a changé depuis la préparation.");
+  await input.beforeWrite();
+  if (target.content.replace(/\s/g, "") !== encoded) {
+    const saved = await call(endpoint, { method: "PUT", body: { branch: input.branch, sha: target.sha, content: encoded, message: `seo: ${input.reason}` } }, deps);
+    if (![200, 201].includes(saved.status)) throw new GithubIndisponible("Enregistrement de la correction refusé.");
+  }
+  const existing = (await findOpenPullRequestsByHeadPrefix(repo, input.branch, deps)).find((p) => p.headRef === input.branch);
+  if (existing) return { number: existing.number, url: existing.url };
+  await input.beforeWrite();
+  const opened = await call(`/repos/${repo}/pulls`, { method: "POST", body: { base, head: input.branch, title: `SEO : ${input.reason}`, body: `Transformation déterministe limitée à ${input.path}, depuis ${input.baseSha}. ${input.reason}. CI, revue indépendante du SHA exact et contrôle après déploiement requis. Retour arrière par la PR de revert du circuit habituel.` } }, deps);
+  const pr = obj(opened.json);
+  if (opened.status !== 201 || typeof pr?.number !== "number") throw new GithubIndisponible("Ouverture de la proposition refusée.");
+  return { number: pr.number, url: `https://github.com/${repo}/pull/${pr.number}` };
+}
+
 /** PR déterministe sur un HTML existant. Le fichier et la branche sont vérifiés avant toute écriture. */
 export async function createHtmlLanguagePullRequest(
   repo: string,
-  input: { branch: string; paths: string[]; language: string },
+  input: { branch: string; paths: string[]; language: string; beforeWrite?: () => Promise<void> },
   deps: GithubDeps,
 ): Promise<{ number: number; url: string } | null> {
   assertRepoOnly(repo);
@@ -136,6 +206,7 @@ export async function createHtmlLanguagePullRequest(
     if (source.status !== 200 || !file || file.type !== "file" || typeof file.size !== "number" || file.size > 200_000 || typeof file.content !== "string") return null;
     const content = addMissingHtmlLanguage(Buffer.from(file.content, "base64").toString("utf8"), input.language);
     if (!content) return null;
+    await input.beforeWrite?.();
     const created = await call(`/repos/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${input.branch}`, sha: baseSha } }, deps);
     if (created.status !== 201 && created.status !== 422) throw new GithubIndisponible("Branche de correction refusée.");
     if (created.status === 422) {
@@ -155,12 +226,14 @@ export async function createHtmlLanguagePullRequest(
     const encoded = Buffer.from(content).toString("base64");
     if (typeof target?.content !== "string" || (target.content.replace(/\s/g, "") !== encoded && target.sha !== file.sha)) throw new GithubIndisponible("Le fichier a changé depuis la préparation.");
     if (target.content.replace(/\s/g, "") !== encoded) {
+      await input.beforeWrite?.();
       const saved = await call(endpoint, { method: "PUT", body: { message: "seo: déclarer la langue du document HTML", branch: input.branch, sha: target.sha, content: encoded } }, deps);
       if (![200, 201].includes(saved.status)) throw new GithubIndisponible("Correction du fichier refusée.");
     }
     const open = await findOpenPullRequestsByHeadPrefix(repo, input.branch, deps);
     const existing = open.find(pr => pr.headRef === input.branch);
     if (existing) return { number: existing.number, url: existing.url };
+    await input.beforeWrite?.();
     const opened = await call(`/repos/${repo}/pulls`, { method: "POST", body: {
       base: branch, head: input.branch, title: "SEO : attribut lang du document HTML",
       body: `Ajoute uniquement la langue configurée pour le site au fichier ${path}. CI et vérification indépendante requises avant fusion.`,

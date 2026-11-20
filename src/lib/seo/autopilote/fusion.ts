@@ -22,6 +22,7 @@ import { neutralOutcome } from "./neutre";
 import { capabilityExtentBlock } from "../operations/capacites";
 import { verificationKnowledgeProblem } from "../operations/connaissances";
 import { evidenceApprovalGate } from "../operations/preuves";
+import { editorialPullRequestProblem } from "../operations/editorial-plan";
 import { loadEffectivePolicy } from "./politique";
 import { createGithubPort, type AutopilotGithub, type AutopilotStepDeps } from "./ports";
 import {
@@ -553,6 +554,11 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
   const provenance = await provenanceProblem(run, info, live);
   if (provenance) {
     await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message: `${provenance} (PR n°${prNumber})`, attention: null }, `${provenance} (PR n°${prNumber})`);
+    return false;
+  }
+  const editorialProblem = await editorialPullRequestProblem(rec, info.repo, live, now, { github: { token: mergeToken(run.env) } });
+  if (editorialProblem) {
+    await journalBlock(run, cand, { merge: false, rule: "VERIFIER_REQUIRED", message: editorialProblem, attention: null }, `${editorialProblem} (PR n°${prNumber})`);
     return false;
   }
   let protectedViolations: string[];

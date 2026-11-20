@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -28,6 +28,7 @@ const inFuture = (days: number) => new Date(Date.now() + days * 86_400_000).toIS
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-crm-"));
   const url = `file:${join(dir, "test.db").replace(/\\/g, "/")}`;
+  writeFileSync(join(dir,"test.db"),"");
   process.env.DATABASE_URL = url;
   process.env.APP_URL = "https://mc.test/";
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });

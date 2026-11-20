@@ -69,6 +69,12 @@ export function priorityScore(input: PriorityInput) {
 }
 import { prisma } from "@/lib/db";
 import type { Recommendation } from "../superviseur/types";
+import {
+  diagnoseSources,
+  loadDiagnosticSources,
+  type MultiSourceDiagnosis,
+} from "./diagnostic-sources";
+import { businessGoalSeries } from "./business";
 
 export async function buildRecommendationPriorities(
   recommendations: Recommendation[],
@@ -81,6 +87,18 @@ export async function buildRecommendationPriorities(
       blocked: boolean;
       conflicts: string[];
       hypotheses: string[];
+      diagnosis: MultiSourceDiagnosis;
+      business: {
+        goalId: string;
+        metric: string;
+        country: string | null;
+        language: string | null;
+        device: string | null;
+        state: string;
+        observedCount: number | null;
+        measuredValue: number | null;
+        measuredCurrency: string | null;
+      }[];
     }
   >();
   if (!recommendations.length) return result;
@@ -120,7 +138,7 @@ export async function buildRecommendationPriorities(
     const matchedGoals = goals.filter(
       (goal) => !goal.pagePath || goal.pagePath === path,
     );
-    const businessValue = Math.max(
+    let businessValue = Math.max(
       1,
       ...matchedGoals.map((goal) => goal.valuePerResult ?? 1),
     );
@@ -168,26 +186,108 @@ export async function buildRecommendationPriorities(
         (value, row) => value + row.impressions,
         0,
       );
+      const gscComparable = new Set(selected.map((row) => row.date)).size >= 20;
+      const gaComparable =
+        new Set(selectedGa.map((row) => row.date)).size >= 20;
       return {
-        clicks: selected.length ? clicks : null,
-        impressions: selected.length ? impressions : null,
-        ctr: impressions ? clicks / impressions : null,
-        position: impressions
-          ? selected.reduce((value, row) => value + row.positionSum, 0) /
-            impressions
-          : null,
-        sessions: selectedGa.length
+        clicks: gscComparable ? clicks : null,
+        impressions: gscComparable ? impressions : null,
+        ctr: gscComparable && impressions ? clicks / impressions : null,
+        position:
+          gscComparable && impressions
+            ? selected.reduce((value, row) => value + row.positionSum, 0) /
+              impressions
+            : null,
+        sessions: gaComparable
           ? selectedGa.reduce((value, row) => value + row.sessions, 0)
           : null,
-        conversions: selectedGa.length
+        conversions: gaComparable
           ? selectedGa.reduce((value, row) => value + row.conversions, 0)
           : null,
       };
     };
-    const diagnosis = diagnoseChange(totals(false), totals(true));
+    const extraSources = await loadDiagnosticSources(siteId, path, now);
+    const diagnosis = diagnoseSources({
+      before: totals(false),
+      after: totals(true),
+      ...extraSources,
+      now,
+      pagePath: path,
+    });
+    for (const [source, records] of [
+      ["GSC", rows],
+      ["GA4", ga4],
+    ] as const) {
+      const last = [...records].sort((a, b) => b.date.localeCompare(a.date))[0]
+        ?.date;
+      if (last)
+        diagnosis.evidence.push({
+          source,
+          ref: `${siteId}:${path ?? "*"}:${day(start)}:${day(end)}`,
+          observedAt: last + "T00:00:00.000Z",
+          fresh:
+            Date.parse(last) <= now.getTime() &&
+            now.getTime() - Date.parse(last) <= 7 * 86_400_000,
+          fact: `${new Set(records.filter((r) => r.date <= day(boundary)).map((r) => r.date)).size} baseline days; ${new Set(records.filter((r) => r.date > day(boundary)).map((r) => r.date)).size} current days. At least 20/28 days required per window.`,
+        });
+      if (
+        !last ||
+        !Object.values(
+          source === "GSC"
+            ? {
+                impressions: totals(false).impressions,
+                after: totals(true).impressions,
+              }
+            : {
+                conversions: totals(false).conversions,
+                after: totals(true).conversions,
+              },
+        ).every((v) => v !== null)
+      )
+        diagnosis.missing.push(`${source}_COMPARABLE_WINDOW_COVERAGE`);
+    }
+    const business = [];
+    for (const goal of matchedGoals.slice(0, 10)) {
+      const measured = await businessGoalSeries(
+        siteId,
+        goal,
+        day(boundary),
+        day(end),
+        path,
+      );
+      const observedCount = ["OBSERVED", "ZERO_OBSERVED"].includes(
+        measured.state,
+      )
+        ? measured.points.reduce((n, r) => n + r.conversions, 0)
+        : null;
+      business.push({
+        goalId: goal.id,
+        metric: goal.metric,
+        country: goal.country,
+        language: goal.language,
+        device: goal.device,
+        state: measured.state,
+        observedCount,
+        measuredValue: measured.value,
+        measuredCurrency: measured.currency ?? null,
+      });
+      // Configured value is never called measured revenue. Actual volume or measured value can lift a supported opportunity.
+      if (observedCount !== null)
+        businessValue = Math.max(
+          businessValue,
+          measured.value !== null &&
+            measured.currency &&
+            measured.currency === goal.currency
+            ? measured.value
+            : observedCount * (goal.valuePerResult ?? 1),
+        );
+    }
     const ranked = priorityScore({
       businessValue,
-      confidence: latest?.confidence ?? 0.5,
+      confidence: Math.min(
+        latest?.confidence ?? 0.5,
+        diagnosis.confidence || 0.5,
+      ),
       affectedPages: rec.pageUrl ? 1 : 5,
       effortHours: { SMALL: 1, MEDIUM: 4, LARGE: 12 }[rec.effort],
       costUsd: cost._sum.costUsd ?? 0,
@@ -204,6 +304,8 @@ export async function buildRecommendationPriorities(
       ...ranked,
       conflicts,
       hypotheses: diagnosis.hypotheses,
+      diagnosis,
+      business,
     });
   }
   return result;

@@ -2,6 +2,8 @@ import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { keywordSiteKey } from "../site-keywords";
 import { githubToken } from "../superviseur/github";
+import { discoverSiteConfiguration, type DiscoveryDeps } from "./qualification-discovery";
+import { reconcileDiscoveredConfiguration } from "./qualification-reconcile";
 import {
   testConnection,
   testWordPressPublicationConnection,
@@ -13,6 +15,8 @@ export interface QualificationDeps {
   fetch?: typeof fetch;
   token?: string | null;
   now?: Date;
+  discover?: typeof discoverSiteConfiguration;
+  discoveryDeps?: Omit<DiscoveryDeps, "now" | "token" | "linkedRepository" | "inventory">;
 }
 
 function object(value: unknown): JsonObject {
@@ -73,16 +77,34 @@ export async function refreshSiteReadiness(
   siteId: string,
   deps: QualificationDeps = {},
 ) {
-  const site = await prisma.site.findUnique({ where: { id: siteId } });
+  let site = await prisma.site.findUnique({ where: { id: siteId } });
   if (!site || site.archivedAt)
     throw new HttpError(409, "Site absent ou archivé");
   const now = deps.now ?? new Date();
-  const repo = await prisma.projectRepo.findFirst({
+  let repo = await prisma.projectRepo.findFirst({
     where: { siteId: keywordSiteKey(site) },
   });
   const wordpress = await prisma.seoWordPressConnection.findUnique({
     where: { siteId },
   });
+  const discovery = await (deps.discover ?? discoverSiteConfiguration)(site, {
+    ...deps.discoveryDeps,
+    fetch: deps.discoveryDeps?.fetch ?? deps.fetch,
+    token: deps.token,
+    now,
+    linkedRepository: repo?.fullName,
+    inventory: repo ? [] : await prisma.projectRepo.findMany({ select: { fullName: true, siteId: true }, take: 30 }),
+  });
+  const missingAnalytics = (!site.gscProperty && discovery.selected.gscProperty) || (!site.ga4PropertyId && discovery.selected.ga4PropertyId) || (!site.umamiWebsiteId && discovery.selected.umamiWebsiteId);
+  if ((!repo && discovery.selected.repository) || missingAnalytics) {
+    try {
+      discovery.reconciled = await reconcileDiscoveredConfiguration(site, discovery);
+      const updated = await prisma.site.findUnique({ where: { id: siteId } });
+      if (!updated || updated.archivedAt) throw new HttpError(409, "Site absent ou archivé");
+      site = updated;
+      repo = await prisma.projectRepo.findFirst({ where: { siteId: keywordSiteKey(site) } });
+    } catch { discovery.limitations.push("DISCOVERY_RECONCILIATION_CONFLICT_NO_OVERRIDE"); }
+  }
   const syncs = await prisma.seoSyncRun.findMany({
     where: {
       siteId,
@@ -94,7 +116,7 @@ export async function refreshSiteReadiness(
     select: { source: true, finishedAt: true },
   });
   const blockers: string[] = [];
-  let technology = wordpress ? "WORDPRESS" : "UNKNOWN";
+  let technology = wordpress ? "WORDPRESS" : discovery.technology ?? "UNKNOWN";
   let headSha: string | null = null;
   let chainSha: string | null = null;
   let chainVerifiedAt: Date | null = null;
@@ -144,7 +166,7 @@ export async function refreshSiteReadiness(
           throw new Error("SHA courant illisible");
         const packageFile = object(
           await read(
-            `contents/package.json?ref=${encodeURIComponent(branch)}`,
+            `contents/package.json?ref=${headSha}`,
             true,
           ),
         );
@@ -164,6 +186,7 @@ export async function refreshSiteReadiness(
             : dependencies.react
               ? "REACT"
               : "NODE";
+          discovery.observations.push({ kind: "CMS", value: technology, state: discovery.page?.publishedSha === headSha ? "CONFIRMED" : "DETECTED", confidence: discovery.page?.publishedSha === headSha ? "HIGH" : "MEDIUM", source: `https://github.com/${repo.fullName}/blob/${headSha}/package.json`, evidence: "Dépendances déclarées au SHA examiné, rapprochées de la version publique", observedAt: now.toISOString(), expiresAt: discovery.expiresAt });
         }
         const workflowData = object(
           await read("actions/workflows?per_page=100"),
@@ -202,9 +225,10 @@ export async function refreshSiteReadiness(
         );
         const unsafe =
           runs.length >= 100 ||
-          relevant.some((run) => run.conclusion !== "success");
+          (Number.isFinite(Number(runData.total_count)) && Number(runData.total_count)>runs.length) ||
+          [...latestByWorkflow.values()].some((run) => !["success","skipped","neutral"].includes(String(run.conclusion)));
         if (!unsafe)
-          for (const run of relevant.slice(0, 10)) {
+          for (const run of relevant.filter(run=>run.conclusion==="success").slice(0, 10)) {
             if (typeof run.id !== "number") continue;
             const jobsData = object(
               await read(`actions/runs/${run.id}/jobs?per_page=100`),
@@ -233,6 +257,7 @@ export async function refreshSiteReadiness(
         if (!unsafe && tested && deployed && chainTimes.length) {
           chainSha = headSha;
           chainVerifiedAt = new Date(Math.max(...chainTimes));
+          discovery.observations.push({ kind: "DEPLOYMENT", value: "GITHUB_ACTIONS_EXECUTED_WORKFLOW", state: discovery.page?.publishedSha === headSha ? "CONFIRMED" : "DETECTED", confidence: discovery.page?.publishedSha === headSha ? "HIGH" : "MEDIUM", source: `https://github.com/${repo.fullName}/actions`, evidence: `Tests et déploiement réussis au SHA ${headSha}, dates ${chainTimes.map(t => new Date(t).toISOString()).join(", ")}`, observedAt: now.toISOString(), expiresAt: discovery.expiresAt });
         }
         if (!scripts.build) blockers.push("Script build non détecté");
         if (
@@ -246,21 +271,47 @@ export async function refreshSiteReadiness(
           blockers.push(
             "Chaîne CI/déploiement réussie non observée sur le SHA courant",
           );
+        if (!discovery.page || discovery.page.status !== 200 || discovery.page.publishedSha !== headSha) {
+          blockers.push("Version publique du domaine non attestée au SHA courant du dépôt");
+        }
+        if (discovery.selected.repository !== repo.fullName) {
+          blockers.push("Association domaine/dépôt non confirmée ou ambiguë");
+        }
+        for (const run of (chainSha ? relevant : []).filter(r => /deploy|d[eé]ploi|ci.?cd/i.test(String(r.name))).slice(0, 3)) {
+          const path = String(run.path ?? workflows.find(w => /deploy|d[eé]ploi/i.test(w.name))?.path ?? "").split("@")[0];
+          if (!/^\.github\/workflows\/[a-zA-Z0-9_.-]+\.ya?ml$/.test(path)) continue;
+          try {
+            const file = object(await read(`contents/${path}?ref=${headSha}`, true));
+            if (typeof file.content !== "string" || Number(file.size) > 200_000) continue;
+            const source = Buffer.from(file.content, "base64").toString("utf8");
+            const method = /docker|ghcr\.io|compose/i.test(source) ? "GITHUB_ACTIONS_CONTAINER" : /vercel/i.test(source) ? "GITHUB_ACTIONS_VERCEL" : /netlify/i.test(source) ? "GITHUB_ACTIONS_NETLIFY" : /ssh|rsync|scp|appleboy/i.test(source) ? "GITHUB_ACTIONS_SSH" : "GITHUB_ACTIONS_WORKFLOW";
+            discovery.observations.push({ kind: "DEPLOYMENT", value: method, state: chainSha && discovery.page?.publishedSha === headSha ? "CONFIRMED" : "DETECTED", confidence: chainSha ? "HIGH" : "MEDIUM", source: `https://github.com/${repo.fullName}/blob/${headSha}/${path}`, evidence: `Workflow au SHA exact ; exécution ${String(run.id)} ; publication ${chainSha && discovery.page?.publishedSha === headSha ? "attestée" : "non attestée"}`, observedAt: now.toISOString(), expiresAt: discovery.expiresAt });
+          } catch { discovery.limitations.push("DEPLOYMENT_CONFIGURATION_UNAVAILABLE"); }
+        }
       } catch {
         blockers.push(
           "Lecture GitHub impossible : vérifier accès au dépôt et quotas",
         );
       }
     }
-  } else if (!wordpress) blockers.push("Aucun dépôt GitHub ni CMS relié");
+  } else if (!wordpress) {
+    blockers.push("Aucun dépôt GitHub ni CMS relié");
+    if (discovery.technology === "WORDPRESS") blockers.push("WordPress détecté sans connexion authentifiée : droits et chaîne de publication non vérifiés");
+  }
   if (!site.gscProperty && !site.ga4PropertyId && !site.umamiWebsiteId)
     blockers.push("Aucune connexion analytique configurée");
+  else {
+    const configured = new Set([site.gscProperty, site.ga4PropertyId, site.umamiWebsiteId].filter(Boolean));
+    const confirmed = discovery.observations.some(o => ["GSC", "GA4", "UMAMI"].includes(o.kind) && o.state === "CONFIRMED" && configured.has(o.value));
+    if (!confirmed && !syncs.length) blockers.push("Aucune connexion analytique confirmée par domaine ni collecte récente");
+    if (site.ga4PropertyId && discovery.selected.ga4PropertyId && site.ga4PropertyId !== discovery.selected.ga4PropertyId) blockers.push("Propriété GA4 déclarée contredite par le flux observé du domaine ; aucune substitution automatique");
+  }
   const data = {
     checkedAt: now,
     repository: repo?.fullName ?? null,
     headSha,
     technology,
-    languages: JSON.stringify([site.language]),
+    languages: JSON.stringify([...new Set([...discovery.languages, site.language])]),
     connections: JSON.stringify({
       gsc: {
         configured: Boolean(site.gscProperty),
@@ -284,6 +335,7 @@ export async function refreshSiteReadiness(
         reason: "L'association seule ne prouve pas la réception de visites",
       },
       wordpress: wordpressOk,
+      discovery,
     }),
     scripts: JSON.stringify(scripts),
     workflows: JSON.stringify(workflows),

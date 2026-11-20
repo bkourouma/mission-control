@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { diagnoseChange, type DiagnosticMetrics } from "./diagnostic";
+import { businessGoalSeries } from "./business";
 
 const DAY = 86_400_000;
 /** Au-delà d'une semaine entre référence et application, la comparaison ne qualifie aucun effet. */
@@ -20,11 +21,15 @@ export interface OutcomeGoal {
   device: string | null;
   language: string | null;
   pagePath: string | null;
+  sourceId?: string | null;
 }
 interface OutcomeSegment {
   goal: OutcomeGoal;
   data: OutcomeSnapshot;
   limitations: string[];
+  businessState?: string;
+  measuredValue?: number | null;
+  measuredCurrency?: string | null;
 }
 export interface OutcomeSnapshot {
   from: string;
@@ -126,12 +131,11 @@ async function segmentSnapshot(
     goal.country || (goal.device && goal.device !== "ALL") || goal.language,
   );
   const qualified = goal.metric !== "ORGANIC_CONVERSIONS";
-  if (qualified) limitations.push("QUALIFIED_EVENT_NOT_STORED");
-  if (segmented) limitations.push("GA4_COUNTRY_DEVICE_LANGUAGE_NOT_STORED");
-  const ga4 =
-    qualified || segmented
-      ? []
-      : await prisma.ga4DailyPage.findMany({
+  const business=await businessGoalSeries(siteId,goal,from,to,target?new URL(target).pathname:null);
+  const measured=business.state==="OBSERVED"||business.state==="ZERO_OBSERVED";
+  const ga4 = measured ? business.points :
+    qualified || segmented || goal.sourceId
+      ? [] : await prisma.ga4DailyPage.findMany({
           where: {
             siteId,
             date: { gte: from, lte: to },
@@ -146,9 +150,14 @@ async function segmentSnapshot(
       impressions: row.impressions,
       positionSum: row.position * row.impressions,
     }));
+  if(!measured && (qualified||segmented||goal.sourceId)) limitations.push(...business.limitations);
+  if(measured) limitations.push(...business.limitations);
   return {
     goal,
     limitations,
+    businessState:business.state,
+    measuredValue:business.value,
+    measuredCurrency:business.currency??null,
     data: {
       from,
       to,
@@ -315,8 +324,12 @@ export function assessOutcome(
     ];
     return {
       goal: baseline.goal,
+      businessState:measured?.businessState??"MISSING",
+      measuredValue:measured?.measuredValue??null,
+      measuredCurrency:measured?.measuredCurrency??null,
       ...comparison,
       state: limitations.includes("QUALIFIED_EVENT_NOT_STORED")
+        || (baseline.goal.metric !== "ORGANIC_CONVERSIONS" && !["OBSERVED","ZERO_OBSERVED"].includes(measured?.businessState??"MISSING"))
         ? "INSUFFICIENT_DATA"
         : comparison.state,
       seoState: comparison.state,
@@ -369,6 +382,7 @@ export async function captureOutcomeBaseline(
       device: true,
       language: true,
       pagePath: true,
+      sourceId: true,
     },
     take: 20,
     orderBy: { createdAt: "asc" },

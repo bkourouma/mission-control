@@ -36,6 +36,11 @@ export interface PreparedBlogTopic {
   newsSource?: NewsItem;
   targetFilePath: string;
   codeInstruction: string;
+  editorialPlanId?: string;
+  editorialAction?: "ENRICH" | "MERGE" | "INTERNAL_LINKS" | "CREATE";
+  targetUrl?: string;
+  sourceUrls?: string[];
+  manifestPath?: string;
 }
 
 export type SiteBlogProfile = BlogSiteProfile;

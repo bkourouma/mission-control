@@ -35,6 +35,93 @@ const serp: CompetitionSignal = {
   serpChanged: false,
 };
 describe("multi-source diagnosis", () => {
+  it.each([null, "UNKNOWN"])(
+    "keeps site-wide demand/indexation unresolved with one sampled PASS and another page %s",
+    (verdict) => {
+      const unknown = {
+        ...healthy,
+        url: "https://example.com/unobserved",
+        path: "/unobserved",
+        indexedVerdict: verdict,
+        inspectionAt: verdict ? healthy.inspectionAt : null,
+        auditAt: null,
+        auditStatus: null,
+        auditNoindex: null,
+        botLastAt: null,
+        botCount: 0,
+      };
+      const result = diagnoseSources({
+        before,
+        after: stable,
+        coverage: [healthy, unknown],
+        competition: [serp],
+        now,
+        pagePath: null,
+      });
+      expect(result.hypotheses).toEqual(["DEMAND_OR_INDEXATION"]);
+      expect(result.missing).toEqual(
+        expect.arrayContaining([
+          "INDEXATION_SCOPE_INCOMPLETE",
+          "COMPLETE_SITE_INDEXATION_COVERAGE",
+        ]),
+      );
+      expect(
+        result.evidence.find(
+          (e) => e.source === "URL_INSPECTION" && e.ref === healthy.url,
+        ),
+      ).toMatchObject({ observedAt: healthy.inspectionAt, fresh: true });
+      expect(result.causalAttribution).toBe(false);
+      expect(
+        diagnoseSources({
+          before,
+          after: stable,
+          coverage: [healthy, unknown],
+          competition: [serp],
+          now,
+          pagePath: "/",
+        }).hypotheses,
+      ).toEqual(["DEMAND"]);
+    },
+  );
+  it("does not turn even all sampled PASS rows or one failure into a whole-site indexation conclusion", () => {
+    const other = {
+      ...healthy,
+      url: "https://example.com/other",
+      path: "/other",
+    };
+    for (const verdict of ["PASS", "FAIL"]) {
+      const result = diagnoseSources({
+        before,
+        after: stable,
+        coverage: [healthy, { ...other, indexedVerdict: verdict }],
+        competition: [serp],
+        now,
+        pagePath: null,
+      });
+      expect(result.hypotheses).toEqual(["DEMAND_OR_INDEXATION"]);
+      expect(result.missing).toContain("COMPLETE_SITE_INDEXATION_COVERAGE");
+    }
+    const stale = diagnoseSources({
+      before,
+      after: before,
+      coverage: [
+        {
+          ...healthy,
+          inspectionAt: "2026-10-01T00:00:00Z",
+          auditAt: null,
+          botLastAt: null,
+        },
+      ],
+      competition: [],
+      now,
+      pagePath: null,
+    });
+    expect(stale.status).toBe("UNKNOWN");
+    expect(stale.evidence[0]).toMatchObject({
+      observedAt: "2026-10-01T00:00:00Z",
+      fresh: false,
+    });
+  });
   it("uses a fresh excluded indexed snapshot to distinguish an indexation hypothesis", () => {
     const result = diagnoseSources({
       before,

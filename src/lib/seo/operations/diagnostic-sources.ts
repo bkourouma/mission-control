@@ -46,6 +46,14 @@ export function diagnoseSources(input: {
   const coverage = input.pagePath
     ? input.coverage.filter((p) => p.path === input.pagePath)
     : input.coverage;
+  // This input has no denominator for all indexable site URLs. A sampled PASS cannot
+  // establish indexation health for site-level traffic aggregates, even if all sampled rows pass.
+  const pageScoped = Boolean(input.pagePath);
+  if (!pageScoped)
+    missing.push(
+      "INDEXATION_SCOPE_INCOMPLETE",
+      "COMPLETE_SITE_INDEXATION_COVERAGE",
+    );
   let indexHealthy = false,
     indexProblem = false,
     botObserved = false;
@@ -61,7 +69,8 @@ export function diagnoseSources(input: {
         fresh,
         fact: `Indexed snapshot verdict: ${row.indexedVerdict ?? "UNKNOWN"}`,
       });
-      if (fresh && row.indexedVerdict === "PASS") indexHealthy = true;
+      if (pageScoped && fresh && row.indexedVerdict === "PASS")
+        indexHealthy = true;
       if (fresh && ["FAIL", "NEUTRAL"].includes(row.indexedVerdict ?? ""))
         indexProblem = true;
     }
@@ -135,9 +144,10 @@ export function diagnoseSources(input: {
       c.ownBefore !== null &&
       (c.ownAfter === null || c.ownAfter > c.ownBefore),
   );
-  if (impressionDrop && indexProblem) hypotheses.push("INDEXATION");
+  if (pageScoped && impressionDrop && indexProblem)
+    hypotheses.push("INDEXATION");
   if (rankDrop) hypotheses.push(overtake ? "COMPETITION" : "RANKING");
-  if (impressionDrop && !indexProblem && !rankDrop) {
+  if (impressionDrop && (!indexProblem || !pageScoped) && !rankDrop) {
     // Demand remains a hypothesis even with a healthy indexed snapshot and comparable rankings.
     hypotheses.push(
       indexHealthy && stableRank && competition.length > 0
@@ -186,7 +196,10 @@ export function diagnoseSources(input: {
     missing,
     causalAttribution: false,
     caveat:
-      "Hypothèses observationnelles croisées ; les sources ont des dates distinctes. Aucune attribution causale. Les absences de collecte ne valent pas zéro.",
+      "Hypothèses observationnelles croisées ; les sources ont des dates distinctes. Aucune attribution causale. Les absences de collecte ne valent pas zéro." +
+      (!pageScoped
+        ? " Les inspections sont un échantillon sans dénominateur de couverture complète du site ; elles n'attestent pas son état global d'indexation."
+        : ""),
   };
 }
 

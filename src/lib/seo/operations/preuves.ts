@@ -267,12 +267,18 @@ export async function ensureRecommendationEvidence(
         observedAt: report.createdAt,
         facts: {
           date: report.date,
+          observationType: "SNAPSHOT_CAPTURED_NOT_PROVIDER_FETCH_TIME",
+          providerFetchAt: null,
+          cacheMayApply: true,
           totalBacklinks: report.totalBacklinks,
           referringDomains: report.referringDomains,
           domainRank: report.domainRank,
         },
         confidence: 0.9,
-        blockers: ["EXTERNAL_RELATIONSHIP_REQUIRES_REVIEW"],
+        blockers: [
+          "EXTERNAL_RELATIONSHIP_REQUIRES_REVIEW",
+          "UPSTREAM_FRESHNESS_NOT_ATTESTED",
+        ],
       };
   } else if (rec.source === "AI_VISIBILITY" && rec.sourceRef) {
     const run = await prisma.seoAiVisibilityRun.findFirst({
@@ -285,6 +291,7 @@ export async function ensureRecommendationEvidence(
             promptText: true,
             cited: true,
             mentioned: true,
+            createdAt: true,
           },
         },
       },
@@ -293,9 +300,17 @@ export async function ensureRecommendationEvidence(
       observation = {
         source: "AI_VISIBILITY",
         sourceRef: run.id,
-        observedAt: run.finishedAt ?? run.startedAt,
+        observedAt: run.results.length
+          ? new Date(
+              Math.min(
+                ...run.results.map((result) => result.createdAt.getTime()),
+              ),
+            )
+          : run.startedAt,
         facts: {
           apiOnly: true,
+          runFinishedAt: run.finishedAt,
+          providerModelVersionAttested: false,
           models: run.models,
           results: run.results,
           costUsd: run.costUsd,

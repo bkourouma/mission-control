@@ -5,6 +5,7 @@ import { readBoundedJson } from "@/lib/seo/audit/score-route";
 import { loadKeywordSite } from "@/lib/seo/keywords-research/route-helpers";
 import { enqueueCollection } from "@/lib/seo/operations/queue";
 import { collectionSiteUrl } from "@/lib/seo/operations/collectes-indexation";
+import { getIndexationCoverage } from "@/lib/seo/operations/indexation-coverage";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ siteId: string }> };
@@ -47,7 +48,7 @@ export const POST = apiHandler(async (req: Request, context: Context) => {
 export const GET = apiHandler(async (_req: Request, context: Context) => {
   const { siteId } = await context.params;
   await loadKeywordSite(siteId);
-  const [inspections, robots, audit] = await Promise.all([
+  const [inspections, robots, audit, coverage] = await Promise.all([
     prisma.seoCollectionJob.findMany({
       where: { siteId, kind: "URL_INSPECTION", status: "DONE" },
       select: { id: true, result: true, finishedAt: true },
@@ -69,12 +70,14 @@ export const GET = apiHandler(async (_req: Request, context: Context) => {
         healthScore: true,
       },
     }),
+    getIndexationCoverage(siteId),
   ]);
   return Response.json(
     {
       inspections,
       robots,
       audit,
+      coverage,
       inspectionScope: "GOOGLE_INDEXED_SNAPSHOT",
       robotsRetentionDays: 30,
     },

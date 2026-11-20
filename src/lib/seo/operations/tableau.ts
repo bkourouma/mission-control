@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
+import { getIndexationCoverage } from "./indexation-coverage";
 
 /** Le tableau affiche les observations persistées, jamais une valeur extrapolée comme un résultat mesuré. */
 export async function loadOperations(siteId: string) {
@@ -86,27 +87,33 @@ export async function loadOperations(siteId: string) {
   const verifiedCost = actions
     .filter((run) => verifiedIds.has(run.recommendationId))
     .reduce((sum, run) => sum + (run.costUsd ?? 0), 0);
-  const [documents, publications, measurementsObtained, robots] =
-    await Promise.all([
-      prisma.seoWritingDocument.findMany({
-        where: { siteId, status: "VALIDATED", wpPostId: { not: null } },
-        select: { id: true, title: true, wpStatus: true },
-        take: 30,
-      }),
-      prisma.seoPublication.findMany({
-        where: { siteId },
-        take: 30,
-        orderBy: { updatedAt: "desc" },
-      }),
-      prisma.seoCollectionJob.count({
-        where: { siteId, stage: "MEASURED", status: "DONE" },
-      }),
-      prisma.seoCollectionRobotDay.findMany({
-        where: { siteId },
-        orderBy: { day: "desc" },
-        take: 30,
-      }),
-    ]);
+  const [
+    documents,
+    publications,
+    measurementsObtained,
+    robots,
+    indexationCoverage,
+  ] = await Promise.all([
+    prisma.seoWritingDocument.findMany({
+      where: { siteId, status: "VALIDATED", wpPostId: { not: null } },
+      select: { id: true, title: true, wpStatus: true },
+      take: 30,
+    }),
+    prisma.seoPublication.findMany({
+      where: { siteId },
+      take: 30,
+      orderBy: { updatedAt: "desc" },
+    }),
+    prisma.seoCollectionJob.count({
+      where: { siteId, stage: "MEASURED", status: "DONE" },
+    }),
+    prisma.seoCollectionRobotDay.findMany({
+      where: { siteId },
+      orderBy: { day: "desc" },
+      take: 30,
+    }),
+    getIndexationCoverage(siteId),
+  ]);
   return {
     site,
     readiness,
@@ -116,6 +123,7 @@ export async function loadOperations(siteId: string) {
     documents,
     publications,
     robots,
+    indexationCoverage,
     collections: collections.map((job) => ({
       id: job.id,
       kind: job.kind,

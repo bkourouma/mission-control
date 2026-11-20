@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { diagnoseChange, type DiagnosticMetrics } from "./diagnostic";
 
 const DAY = 86_400_000;
+/** Au-delà d'une semaine entre référence et application, la comparaison ne qualifie aucun effet. */
+export const MAX_BASELINE_ACTION_GAP_DAYS = 7;
 type GscPoint = {
   date: string;
   clicks: number;
@@ -513,7 +515,35 @@ export async function runOutcomeMeasurements(now = new Date()) {
         windowDays,
         before.segments?.map((segment) => segment.goal),
       );
-      const assessment = assessOutcome(before, after, windowDays);
+      const comparison = assessOutcome(before, after, windowDays);
+      const baselineAgeDays =
+        (item.appliedAt!.getTime() - baseline.baselineAt.getTime()) / DAY;
+      const timingReason =
+        baselineAgeDays > MAX_BASELINE_ACTION_GAP_DAYS
+          ? "BASELINE_TOO_OLD"
+          : baselineAgeDays < -1 / 1440
+            ? "BASELINE_AFTER_ACTION"
+            : null;
+      const assessment = {
+        ...comparison,
+        baselineAgeDays,
+        ...(timingReason
+          ? {
+              state: "INSUFFICIENT_DATA",
+              reason: timingReason,
+              ...("segments" in comparison
+                ? {
+                    segments: comparison.segments.map((segment) => ({
+                      ...segment,
+                      state: "INSUFFICIENT_DATA",
+                      seoState: "INSUFFICIENT_DATA",
+                      reason: timingReason,
+                    })),
+                  }
+                : {}),
+            }
+          : {}),
+      };
       const actions = await prisma.seoActionRun.aggregate({
         where: { recommendationId: rec.id },
         _sum: { costUsd: true },

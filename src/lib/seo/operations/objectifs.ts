@@ -17,6 +17,8 @@ export const businessGoalSchema = z.object({
     .optional(),
   country: z
     .string()
+    .trim()
+    .toLowerCase()
     .regex(/^[a-z]{2,3}$/)
     .nullable()
     .optional(),

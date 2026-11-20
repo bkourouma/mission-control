@@ -560,10 +560,10 @@ export function OperationsScreen({
                 />
               </label>
               <label className="text-sm">
-                Pays ISO
+                Pays ISO (2 ou 3 lettres)
                 <input
                   name="country"
-                  maxLength={2}
+                  maxLength={3}
                   className={control}
                   placeholder="ci"
                 />
@@ -724,6 +724,27 @@ export function OperationsScreen({
                 {row.day} · {row.path} · HTTP {row.status} · {row.count}{" "}
                 passages
               </p>
+            ))}
+            {data.indexationCoverage.map((row) => (
+              <details key={row.url} className="border-t py-2">
+                <summary className="break-words">
+                  {row.path} · index Google{" "}
+                  {row.indexedVerdict ?? "non observé"} · audit HTTP{" "}
+                  {row.auditStatus ?? "non mesuré"} · {row.botCount} passages
+                  vérifiés
+                </summary>
+                <p className="text-sm">
+                  Inspection {date(row.inspectionAt)} · exploration indexée{" "}
+                  {date(row.indexedCrawlAt)} · robot {date(row.botLastAt)}
+                </p>
+                <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
+                  {JSON.stringify(
+                    { signals: row.signals, limitations: row.limitations },
+                    null,
+                    2,
+                  )}
+                </pre>
+              </details>
             ))}
           </section>
         </>

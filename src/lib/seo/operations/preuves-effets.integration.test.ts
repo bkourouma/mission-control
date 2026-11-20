@@ -138,7 +138,7 @@ describe("dossier et calendrier persistants", () => {
     }
     await p.seoRecommendation.update({
       where: { id: rec.id },
-      data: { status: "DONE" },
+      data: { status: "DONE", updatedAt: at },
     });
     await effects.runOutcomeMeasurements(new Date("2026-11-11T00:00:00Z"));
     const measured = await p.seoOutcome.findUniqueOrThrow({
@@ -164,6 +164,85 @@ describe("dossier et calendrier persistants", () => {
       ).snapshot,
     ).toBe(first.snapshot);
   });
+  it("ne qualifie aucun bénéfice lorsque l'action est appliquée plusieurs semaines après sa référence", async () => {
+    const p = db.prisma;
+    const site = await p.site.create({
+      data: {
+        name: "Retentative",
+        domain: "retry.example",
+        scopeValue: "retry.example",
+      },
+    });
+    const rec = await p.seoRecommendation.create({
+      data: {
+        siteId: site.id,
+        fingerprint: "retry-baseline",
+        title: "Correction retentée",
+        source: "AUDIT",
+      },
+    });
+    for (let day = 0; day < 28; day++) {
+      const date = new Date(at.getTime() - (day + 3) * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      await p.gscPageDay.create({
+        data: {
+          siteId: site.id,
+          date,
+          page: "https://retry.example/",
+          clicks: 10,
+          impressions: 100,
+          positionSum: 500,
+        },
+      });
+    }
+    const baseline = await effects.captureOutcomeBaseline(rec.id, at);
+    const appliedAt = new Date("2026-11-20T00:00:00Z");
+    await p.seoRecommendation.update({
+      where: { id: rec.id },
+      data: { status: "FAILED" },
+    });
+    expect(
+      (await effects.captureOutcomeBaseline(rec.id, appliedAt)).snapshot,
+    ).toBe(baseline.snapshot);
+    await p.seoRecommendation.update({
+      where: { id: rec.id },
+      data: { status: "DONE", updatedAt: appliedAt },
+    });
+    await effects.scheduleOutcomeMeasurements(rec.id, appliedAt);
+    for (let day = 21; day <= 27; day++) {
+      await p.gscPageDay.create({
+        data: {
+          siteId: site.id,
+          date: "2026-11-" + day,
+          page: "https://retry.example/",
+          clicks: 40,
+          impressions: 100,
+          positionSum: 300,
+        },
+      });
+    }
+    await effects.runOutcomeMeasurements(new Date("2026-12-01T00:00:00Z"));
+    const outcome = await p.seoOutcome.findUniqueOrThrow({
+      where: {
+        recommendationId_horizonDays: {
+          recommendationId: rec.id,
+          horizonDays: 7,
+        },
+      },
+    });
+    expect(outcome.state).toBe("INSUFFICIENT_DATA");
+    expect(JSON.parse(outcome.assessment!)).toMatchObject({
+      state: "INSUFFICIENT_DATA",
+      reason: "BASELINE_TOO_OLD",
+      baselineAgeDays: 19,
+    });
+    expect(
+      (await p.seoOutcome.findUniqueOrThrow({ where: { id: baseline.id } }))
+        .snapshot,
+    ).toBe(baseline.snapshot);
+  });
+
   it("ne reconstruit pas une baseline après une action déjà terminée", async () => {
     const p = db.prisma;
     const site = await p.site.findFirstOrThrow();

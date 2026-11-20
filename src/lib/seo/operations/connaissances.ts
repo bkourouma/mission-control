@@ -142,6 +142,7 @@ export async function verificationKnowledgeProblem(
   });
   if (!run) return "Le rapport de vérification est introuvable";
   let recorded: string[];
+  let recordedForbidden: string[];
   try {
     const body = JSON.parse(run.body ?? "{}");
     recorded = Array.isArray(body.knowledgeSources)
@@ -149,11 +150,26 @@ export async function verificationKnowledgeProblem(
           (item: unknown): item is string => typeof item === "string",
         )
       : [];
+    recordedForbidden = Array.isArray(body.knowledgeForbiddenSources)
+      ? body.knowledgeForbiddenSources.filter(
+          (item: unknown): item is string => typeof item === "string",
+        )
+      : [];
   } catch {
     return "Les sources du verdict sont illisibles";
   }
+  const currentFacts = await getVerifierBusinessSources(siteId, now);
+  if (
+    currentFacts.some(
+      (fact) =>
+        fact.kind === "FORBIDDEN" &&
+        !recordedForbidden.includes(fact.reference),
+    )
+  ) {
+    return "Une interdiction métier a été ajoutée ou modifiée après la préparation de la revue : nouvelle vérification requise";
+  }
   if (!recorded.length) return null;
-  const current = (await getVerifierBusinessSources(siteId, now))
+  const current = currentFacts
     .filter((fact) => fact.kind !== "FORBIDDEN")
     .map((fact) => fact.reference);
   const { parseVerifierReport } = await import("../autopilote/verificateur");

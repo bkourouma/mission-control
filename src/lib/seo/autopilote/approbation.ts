@@ -209,6 +209,19 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
       .map(toRecommendation)
       .sort(byPriority);
     for (const rec of stuck) {
+      const state = await getRecState(rec.id);
+      // La décision précédente ne dispense pas de respecter une politique révoquée.
+      // L'approbation est déjà comptée, mais les plafonds PR et budgets restent applicables.
+      const currentDecision = evaluateAutoApproval({
+        rec: { ...rec, status: "PROPOSED" }, policy,
+        counters: { ...counters, approvedToday: 0 },
+        state: state ? { attentionReason: state.attentionReason, rollbackState: state.rollbackState } : null,
+        reopenedByUser: false,
+      });
+      if (!currentDecision.approve) {
+        out.notes.push(`Reprise de « ${rec.title} » suspendue : ${currentDecision.message}`);
+        continue;
+      }
       if (rec.kind === "CODE" && counters.openPrs >= policy.maxOpenPrs) continue;
       const tried = await listEvents({ recommendationId: rec.id, types: ["APPROVAL_SKIPPED"], from: dayStart, limit: 1 });
       if (tried.total > 0) continue;

@@ -21,6 +21,7 @@ import { hasEventSince, listEvents, recordEvent } from "./journal";
 import { neutralOutcome } from "./neutre";
 import { capabilityExtentBlock } from "../operations/capacites";
 import { verificationKnowledgeProblem } from "../operations/connaissances";
+import { evidenceApprovalGate } from "../operations/preuves";
 import { loadEffectivePolicy } from "./politique";
 import { createGithubPort, type AutopilotGithub, type AutopilotStepDeps } from "./ports";
 import {
@@ -531,6 +532,17 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
   if (extentProblem) {
     await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message: extentProblem, attention: null }, `${extentProblem} (PR n°${prNumber})`);
     return false;
+  }
+  // Les anciens dossiers approuvés par une personne, sans preuve structurée, restent compatibles.
+  // Dès qu'un dossier existe, sa révocation ou sa péremption vaut aussi pour une approbation humaine.
+  const requiresEvidence = state?.approvedBy === "AUTOPILOT" || Boolean(await prisma.seoEvidence.findFirst({ where: { recommendationId: rec.id }, select: { id: true } }));
+  if (requiresEvidence) {
+    const proof = await evidenceApprovalGate(rec.id, now);
+    if (!proof.ok) {
+      const message = `Fusion suspendue : les preuves source de l'action autonome sont absentes, périmées ou ne confirment plus le constat.`;
+      await journalBlock(run, cand, { merge: false, rule: "VERIFIER_REQUIRED", message, attention: null }, `${message} (PR n°${prNumber})`);
+      return false;
+    }
   }
   const knowledgeProblem = await verificationKnowledgeProblem(rec.id, rec.siteId, now);
   if (knowledgeProblem) {

@@ -6,6 +6,31 @@ import { loadWordPressPublicationClient } from "../wordpress/service";
 import { assertSiteCapability } from "./capacites";
 import { getValidatedBusinessFacts } from "./connaissances";
 import { buildPostPayload, htmlToPlainText } from "../wordpress/article";
+import { isAutopilotCycleEnabled } from "../autopilote/config";
+import { loadEffectivePolicy } from "../autopilote/politique";
+import { isSupervisorEnabled } from "../superviseur/config";
+
+class PublicationGateError extends HttpError {
+  constructor(message: string) {
+    super(409, message);
+  }
+}
+
+async function assertAutonomousPublication(siteId: string) {
+  if (!isAutopilotCycleEnabled() || !isSupervisorEnabled())
+    throw new PublicationGateError(
+      "Publication automatique suspendue par l'environnement",
+    );
+  const policy = await loadEffectivePolicy(siteId);
+  // Un CMS vérifié n'a pas besoin d'un dépôt GitHub pour publier.
+  if (
+    policy.paused ||
+    (!policy.active && policy.inactiveReason !== "REPO_NOT_LINKED")
+  )
+    throw new PublicationGateError(
+      "Publication automatique suspendue par la politique du site ou le coupe-circuit global",
+    );
+}
 
 export function publicationHash(post: {
   title: string;
@@ -28,7 +53,18 @@ export async function publishValidatedWordPress(
   siteId: string,
   documentId: string,
   now = new Date(),
+  options: { autonomous?: boolean } = {},
 ) {
+  const startedAt = Date.now();
+  const pending = options.autonomous
+    ? await prisma.seoPublication.findUnique({ where: { documentId } })
+    : null;
+  // Une reprise déjà envoyée peut encore être contrôlée et annulée pendant une pause.
+  if (
+    options.autonomous &&
+    (!pending || !["PUBLISHING", "RETRY"].includes(pending.status))
+  )
+    await assertAutonomousPublication(siteId);
   await assertSiteCapability(siteId, "WORDPRESS_PUBLISH", now);
   const document = await prisma.seoWritingDocument.findFirst({
     where: { siteId, id: documentId },
@@ -80,9 +116,11 @@ export async function publishValidatedWordPress(
     htmlToPlainText(document.title || document.keyword)
   )
     throw new HttpError(409, "Le titre WordPress diffère du document validé");
-  const existing = await prisma.seoPublication.findUnique({
-    where: { documentId },
-  });
+  const existing =
+    pending ??
+    (await prisma.seoPublication.findUnique({
+      where: { documentId },
+    }));
   const hash = publicationHash(post);
   if (
     existing &&
@@ -184,8 +222,69 @@ export async function publishValidatedWordPress(
     )
       throw new Error("Document modifié pendant la préparation");
     // Si le processus précédent a disparu après l'envoi, le statut publish est déjà le résultat attendu.
-    if (post.status !== "publish")
+    if (post.status !== "publish") {
+      // Relecture des autorisations et des sources au dernier point avant l'écriture distante.
+      const beforePostAt = new Date(
+        now.getTime() + Math.max(0, Date.now() - startedAt),
+      );
+      try {
+        await assertSiteCapability(siteId, "WORDPRESS_PUBLISH", beforePostAt);
+      } catch (error) {
+        throw new PublicationGateError(
+          error instanceof HttpError
+            ? error.message
+            : "Capacité de publication illisible",
+        );
+      }
+      const currentFacts = await getValidatedBusinessFacts(
+        siteId,
+        beforePostAt,
+      );
+      const revoked = facts
+        .filter((fact) => fact.kind !== "FORBIDDEN")
+        .some(
+          (fact) =>
+            !currentFacts.some(
+              (current) =>
+                current.id === fact.id &&
+                current.kind === fact.kind &&
+                current.statement === fact.statement &&
+                current.source === fact.source,
+            ),
+        );
+      if (revoked)
+        throw new PublicationGateError(
+          "Un fait métier a été révoqué ou modifié pendant la préparation",
+        );
+      if (
+        currentFacts.some(
+          (fact) =>
+            fact.kind === "FORBIDDEN" &&
+            visible.includes(
+              htmlToPlainText(fact.statement).toLocaleLowerCase(),
+            ),
+        )
+      )
+        throw new PublicationGateError(
+          "Une nouvelle affirmation métier interdite bloque la publication",
+        );
+      const currentOriginality = await prisma.seoOriginalityRun.findFirst({
+        where: { documentId },
+        orderBy: { createdAt: "desc" },
+      });
+      if (
+        !currentOriginality ||
+        currentOriginality.level !== "good" ||
+        currentOriginality.contentHash !== originality.contentHash ||
+        beforePostAt.getTime() - currentOriginality.createdAt.getTime() >
+          7 * 86400_000
+      )
+        throw new PublicationGateError(
+          "Le contrôle d'originalité a changé ou a expiré pendant la préparation",
+        );
+      if (options.autonomous) await assertAutonomousPublication(siteId);
       await client.setPublicationStatus(post.id, "publish");
+    }
     const verified = await client.getPublicationPost(post.id);
     if (verified.status !== "publish" || publicationHash(verified) !== hash)
       throw new Error(
@@ -213,7 +312,14 @@ export async function publishValidatedWordPress(
       verifiedAt: now,
       error: null,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof PublicationGateError) {
+      await prisma.seoPublication.updateMany({
+        where: { id: row.id, status: "PUBLISHING", error: owner },
+        data: { status: "RETRY", error: error.message },
+      });
+      throw error;
+    }
     const stillOwner = await prisma.seoPublication.updateMany({
       where: { id: row.id, status: "PUBLISHING", error: owner },
       data: { status: "PUBLISHING" },
@@ -306,7 +412,9 @@ export async function tickWordPressPublications(now = new Date()) {
     });
     for (const document of documents) {
       try {
-        await publishValidatedWordPress(policy.siteId, document.id, now);
+        await publishValidatedWordPress(policy.siteId, document.id, now, {
+          autonomous: true,
+        });
         result.push(document.id);
       } catch {
         /* État et blocage restent visibles par la route d'opérations. */

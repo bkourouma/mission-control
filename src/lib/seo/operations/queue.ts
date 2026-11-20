@@ -22,6 +22,27 @@ export const COLLECTION_ACTIVE = ["QUEUED", "RUNNING", "WAITING"];
 export const COLLECTION_LEASE_MS = 10 * 60_000;
 type QueueDb = Pick<PrismaClient, "seoCollectionJob" | "$transaction">;
 
+/** The pre-call journal is authoritative even if a stage update was interrupted. */
+function hasAmbiguousAiDispatch(
+  job: Pick<SeoCollectionJob, "kind" | "stage" | "payload">,
+): boolean {
+  if (job.kind !== "AI_VISIBILITY") return false;
+  if (job.stage === "DISPATCHING") return true;
+  try {
+    const payload: unknown = JSON.parse(job.payload);
+    return (
+      typeof payload === "object" &&
+      payload !== null &&
+      "pendingPair" in payload &&
+      typeof payload.pendingPair === "string" &&
+      payload.pendingPair.length > 0
+    );
+  } catch {
+    // An unreadable journal is insufficient proof that the last paid call was acknowledged.
+    return true;
+  }
+}
+
 export interface EnqueueCollection {
   siteId: string;
   kind: CollectionKind;
@@ -155,13 +176,24 @@ export async function claimCollection(
       continue;
     }
     if (row.attempts >= row.maxAttempts && row.status !== "WAITING") {
+      const ambiguous =
+        row.stage === "AMBIGUOUS" || hasAmbiguousAiDispatch(row);
       await db.seoCollectionJob.updateMany({
-        where: { id: row.id, status: row.status, leaseToken: row.leaseToken },
+        where: {
+          id: row.id,
+          status: row.status,
+          leaseToken: row.leaseToken,
+          stage: row.stage,
+          payload: row.payload,
+          ...eligible,
+        },
         data: {
           status: "FAILED",
           activeKey: null,
-          stage: "FAILED",
-          error: "Reprises épuisées après interruption.",
+          stage: ambiguous ? "AMBIGUOUS" : "FAILED",
+          error: ambiguous
+            ? "Tentatives épuisées après un appel payant non confirmé. La réservation est conservée. Vérifiez la facturation avant de relancer."
+            : "Reprises épuisées après interruption.",
           finishedAt: now,
           leaseToken: null,
           leaseUntil: null,
@@ -246,7 +278,8 @@ export async function failCollection(
   });
   const ambiguous =
     (job.kind === "BACKLINKS" && current?.stage === "DISPATCHING") ||
-    current?.stage === "AMBIGUOUS";
+    current?.stage === "AMBIGUOUS" ||
+    (current ? hasAmbiguousAiDispatch(current) : false);
   const exhausted = job.attempts >= job.maxAttempts || ambiguous;
   return db.seoCollectionJob.updateMany({
     where: { id: job.id, status: "RUNNING", leaseToken: job.leaseToken },

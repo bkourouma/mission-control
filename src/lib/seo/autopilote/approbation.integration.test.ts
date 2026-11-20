@@ -481,6 +481,23 @@ describe("erreurs d'application", () => {
 });
 
 describe("reprise des approbations bloquées par un plafond de l'exécuteur", () => {
+  it.each(["SOURCE", "KIND", "PRIORITY", "EFFORT", "ATTENTION", "ROLLBACK"])("refuse une reprise si la décision courante est révoquée : %s", async (reason) => {
+    const site = await mkSite();
+    const rec = await mkReco(site.id, { status: "APPROVED", decidedAt: T0 });
+    await db.prisma.autopilotRecState.create({ data: { recommendationId: rec.id, approvedBy: "AUTOPILOT", ...(reason === "ATTENTION" ? { attentionReason: "CI_FAILING", attentionAt: T0 } : {}), ...(reason === "ROLLBACK" ? { rollbackState: "DONE" } : {}) } });
+    if (reason === "SOURCE") await pol.saveSiteOverride(site.id, { autoApproveSources: ["ALERT"] }, "USER");
+    if (reason === "KIND") await pol.saveSiteOverride(site.id, { autoApproveKinds: ["WORDPRESS_DRAFT"] }, "USER");
+    if (reason === "PRIORITY") await pol.saveSiteOverride(site.id, { autoApprovePriorities: ["MEDIUM"] }, "USER");
+    if (reason === "EFFORT") await pol.saveSiteOverride(site.id, { autoApproveEfforts: ["MEDIUM"] }, "USER");
+    const { deps, applyFn, checkBudget } = makeDeps();
+    const result = await a.runAutoApproval({ now: T1 }, deps);
+    expect(result.processed).toBe(0);
+    expect(applyFn).not.toHaveBeenCalled();
+    expect(checkBudget).not.toHaveBeenCalled();
+    expect(await statusOf(rec.id)).toBe("APPROVED");
+    expect(result.notes[0]).toContain("suspendue");
+  });
+
   it("la recommandation reste APPROVED, une tentative par jour, sans nouvelle approbation", async () => {
     const s = await mkSite();
     const r = await mkReco(s.id, { title: "Bloquée" });

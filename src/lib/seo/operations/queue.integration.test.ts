@@ -36,6 +36,116 @@ beforeEach(async () => {
 });
 
 describe("persisted collection leases and reservations", () => {
+  it.each([
+    {
+      stage: "DISPATCHING",
+      payload: JSON.stringify({
+        runId: "visibility-run",
+        pendingPair: "prompt\u0000model",
+      }),
+    },
+    {
+      stage: "AMBIGUOUS",
+      payload: JSON.stringify({ runId: "visibility-run" }),
+    },
+    {
+      stage: "REQUESTED",
+      payload: JSON.stringify({
+        runId: "visibility-run",
+        pendingPair: "prompt\u0000model",
+      }),
+    },
+  ])(
+    "preserves a paid AI hold at three exhausted attempts ($stage)",
+    async ({ stage, payload }) => {
+      const p = db.prisma;
+      const queued = await queue.enqueueCollection(
+        {
+          siteId: "s1",
+          kind: "AI_VISIBILITY",
+          reservation: { pool: "AI", usd: 6, remainingUsd: 10 },
+        },
+        p,
+        now,
+      );
+      await p.seoCollectionJob.update({
+        where: { id: queued.id },
+        data: {
+          status: "RUNNING",
+          stage,
+          payload,
+          attempts: 3,
+          leaseToken: "dead-owner",
+          leaseUntil: new Date(now.getTime() - 1),
+        },
+      });
+      expect(await queue.claimCollection(p, now)).toBeNull();
+      const exhausted = await p.seoCollectionJob.findUniqueOrThrow({
+        where: { id: queued.id },
+      });
+      expect(exhausted).toMatchObject({
+        status: "FAILED",
+        stage: "AMBIGUOUS",
+        activeKey: null,
+        reservationUsd: 6,
+        budgetPool: "AI",
+        budgetMonth: "2026-11",
+      });
+      expect(exhausted.payload).toBe(payload);
+      expect(exhausted.leaseToken).toBeNull();
+      await expect(
+        queue.enqueueCollection(
+          {
+            siteId: "s2",
+            kind: "AI_VISIBILITY",
+            reservation: { pool: "AI", usd: 6, remainingUsd: 10 },
+          },
+          p,
+          now,
+        ),
+      ).rejects.toThrow("réservé");
+    },
+  );
+
+  it("releases an exhausted AI reservation only when its journal has no unacknowledged call", async () => {
+    const p = db.prisma;
+    const queued = await queue.enqueueCollection(
+      {
+        siteId: "s1",
+        kind: "AI_VISIBILITY",
+        payload: { runId: "visibility-run" },
+        reservation: { pool: "AI", usd: 6, remainingUsd: 10 },
+      },
+      p,
+      now,
+    );
+    await p.seoCollectionJob.update({
+      where: { id: queued.id },
+      data: {
+        status: "RUNNING",
+        stage: "REQUESTED",
+        attempts: 3,
+        leaseToken: "dead-owner",
+        leaseUntil: new Date(now.getTime() - 1),
+      },
+    });
+    expect(await queue.claimCollection(p, now)).toBeNull();
+    expect(
+      (await p.seoCollectionJob.findUniqueOrThrow({ where: { id: queued.id } }))
+        .stage,
+    ).toBe("FAILED");
+    await expect(
+      queue.enqueueCollection(
+        {
+          siteId: "s2",
+          kind: "AI_VISIBILITY",
+          reservation: { pool: "AI", usd: 6, remainingUsd: 10 },
+        },
+        p,
+        now,
+      ),
+    ).resolves.toMatchObject({ status: "QUEUED" });
+  });
   it("does not acknowledge an unrelated URL as the inspection requested by another caller", async () => {
     const first = await queue.enqueueCollection(
       {

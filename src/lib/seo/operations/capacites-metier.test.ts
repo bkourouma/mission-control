@@ -11,15 +11,24 @@ const db = vi.hoisted(() => ({
   seoCapability: { findUnique: vi.fn(), upsert: vi.fn(), findMany: vi.fn() },
   seoBusinessFact: { findMany: vi.fn(), create: vi.fn() },
   seoWordPressConnection: { findUnique: vi.fn() },
-  seoWritingDocument: { findFirst: vi.fn(), update: vi.fn() },
+  seoWritingDocument: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    update: vi.fn(),
+  },
   seoOriginalityRun: { findFirst: vi.fn() },
   seoPublication: {
     findUnique: vi.fn(),
     findFirst: vi.fn(),
+    findMany: vi.fn(),
     create: vi.fn(),
     updateMany: vi.fn(),
     update: vi.fn(),
   },
+}));
+const autonomousPolicy = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock("../autopilote/politique", () => ({
+  loadEffectivePolicy: autonomousPolicy.load,
 }));
 const wp = vi.hoisted(() => ({
   assertCanPublish: vi.fn(),
@@ -54,6 +63,7 @@ import {
   publicationHash,
   publishValidatedWordPress,
   rollbackWordPressPublication,
+  tickWordPressPublications,
 } from "./publication";
 import { contentHashOfHtml } from "../originality/fingerprint";
 import { parseVerifierReport } from "../autopilote/verificateur";
@@ -61,7 +71,13 @@ import { parseVerifierReport } from "../autopilote/verificateur";
 const now = new Date("2026-11-20T08:00:00Z");
 const sha = "a".repeat(40);
 beforeEach(() => {
+  vi.unstubAllEnvs();
   vi.resetAllMocks();
+  autonomousPolicy.load.mockResolvedValue({
+    active: true,
+    inactiveReason: null,
+    paused: false,
+  });
   db.site.findUnique.mockResolvedValue({
     id: "site",
     domain: "site.test",
@@ -520,6 +536,185 @@ describe("publication durable et rollback", () => {
     db.seoPublication.updateMany.mockResolvedValue({ count: 1 });
     db.seoPublication.update.mockImplementation(({ data }) => data);
   }
+  it.each([
+    {
+      reason: "environnement",
+      environment: "0",
+      policy: { active: true, inactiveReason: null, paused: false },
+    },
+    {
+      reason: "coupe-circuit global",
+      environment: "1",
+      policy: { active: false, inactiveReason: "KILL_SWITCH", paused: false },
+    },
+    {
+      reason: "site désactivé",
+      environment: "1",
+      policy: { active: false, inactiveReason: "SITE_DISABLED", paused: false },
+    },
+    {
+      reason: "site suspendu",
+      environment: "1",
+      policy: { active: true, inactiveReason: null, paused: true },
+    },
+  ])(
+    "le worker ne publie rien avec $reason",
+    async ({ environment, policy }) => {
+      prepare();
+      vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", environment);
+      vi.stubEnv("MC_SEO_SUPERVISOR_ENABLED", "1");
+      autonomousPolicy.load.mockResolvedValue(policy);
+      db.seoCapability.findMany.mockResolvedValue([{ siteId: "site" }]);
+      db.seoPublication.findMany.mockResolvedValue([]);
+      db.seoWritingDocument.findMany.mockResolvedValue([{ id: "doc" }]);
+      await expect(tickWordPressPublications(now)).resolves.toEqual([]);
+      expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+    },
+  );
+  it("recontrôle la pause juste avant le POST lorsque la politique change pendant la préparation", async () => {
+    prepare();
+    vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "1");
+    vi.stubEnv("MC_SEO_SUPERVISOR_ENABLED", "1");
+    autonomousPolicy.load
+      .mockResolvedValueOnce({
+        active: true,
+        inactiveReason: null,
+        paused: false,
+      })
+      .mockResolvedValue({ active: true, inactiveReason: null, paused: true });
+    await expect(
+      publishValidatedWordPress("site", "doc", now, { autonomous: true }),
+    ).rejects.toThrow("suspendue");
+    expect(autonomousPolicy.load).toHaveBeenCalledTimes(2);
+    expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+    expect(db.seoPublication.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "RETRY" }),
+      }),
+    );
+  });
+  it("recontrôle l'environnement juste avant le POST", async () => {
+    prepare();
+    vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "1");
+    vi.stubEnv("MC_SEO_SUPERVISOR_ENABLED", "1");
+    wp.getPublicationPost.mockReset().mockImplementation(async () => {
+      vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "0");
+      return post;
+    });
+    await expect(
+      publishValidatedWordPress("site", "doc", now, { autonomous: true }),
+    ).rejects.toThrow("environnement");
+    expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+  });
+  it("autorise un WordPress vérifié sans dépôt GitHub si les vrais interrupteurs sont actifs", async () => {
+    prepare();
+    vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "1");
+    vi.stubEnv("MC_SEO_SUPERVISOR_ENABLED", "1");
+    autonomousPolicy.load.mockResolvedValue({
+      active: false,
+      inactiveReason: "REPO_NOT_LINKED",
+      paused: false,
+    });
+    await expect(
+      publishValidatedWordPress("site", "doc", now, { autonomous: true }),
+    ).resolves.toMatchObject({ status: "VERIFIED" });
+    expect(wp.setPublicationStatus).toHaveBeenCalledWith(7, "publish");
+  });
+  it("garde la publication manuelle explicite distincte du coupe-circuit des décisions autonomes", async () => {
+    prepare();
+    vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "0");
+    autonomousPolicy.load.mockResolvedValue({
+      active: false,
+      inactiveReason: "KILL_SWITCH",
+      paused: true,
+    });
+    await expect(
+      publishValidatedWordPress("site", "doc", now),
+    ).resolves.toMatchObject({ status: "VERIFIED" });
+    expect(autonomousPolicy.load).not.toHaveBeenCalled();
+  });
+  it("poursuit la vérification publique d'un POST déjà envoyé même pendant une pause", async () => {
+    prepare();
+    vi.stubEnv("MC_SEO_AUTONOMY_ENABLED", "0");
+    db.seoPublication.findUnique.mockResolvedValue({
+      id: "pub",
+      siteId: "site",
+      postId: 7,
+      documentId: "doc",
+      contentHash: publicationHash(post),
+      status: "RETRY",
+      updatedAt: now,
+    });
+    wp.getPublicationPost
+      .mockReset()
+      .mockResolvedValue({ ...post, status: "publish" });
+    await expect(
+      publishValidatedWordPress("site", "doc", now, { autonomous: true }),
+    ).resolves.toMatchObject({ status: "VERIFIED" });
+    expect(wp.verifyPublishedPage).toHaveBeenCalledWith(post.link);
+    expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+  });
+  it.each(["révocation", "nouvelle interdiction"])(
+    "recontrôle les faits métier avant le POST après %s",
+    async (reason) => {
+      prepare();
+      const valid = {
+        id: "fact",
+        kind: "FEATURE",
+        statement: "Facturation",
+        source: "base/offre.md",
+        reviewAt: new Date("2027-01-01"),
+        validatedAt: now,
+      };
+      db.seoBusinessFact.findMany
+        .mockResolvedValueOnce([valid])
+        .mockResolvedValue(
+          reason === "révocation"
+            ? []
+            : [
+                valid,
+                {
+                  ...valid,
+                  id: "forbidden",
+                  kind: "FORBIDDEN",
+                  statement: "Facturation disponible",
+                },
+              ],
+        );
+      await expect(
+        publishValidatedWordPress("site", "doc", now),
+      ).rejects.toThrow(reason === "révocation" ? "révoqué" : "interdite");
+      expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+    },
+  );
+  it("refuse une capacité de publication révoquée pendant les lectures WordPress", async () => {
+    prepare();
+    db.seoCapability.findUnique
+      .mockResolvedValueOnce({ enabled: true })
+      .mockResolvedValue({ enabled: false });
+    await expect(publishValidatedWordPress("site", "doc", now)).rejects.toThrow(
+      "non autorisée",
+    );
+    expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+  });
+  it("refuse un contrôle d'originalité défavorable obtenu pendant la préparation", async () => {
+    prepare();
+    db.seoOriginalityRun.findFirst
+      .mockResolvedValueOnce({
+        level: "good",
+        contentHash: contentHashOfHtml(post.content),
+        createdAt: now,
+      })
+      .mockResolvedValue({
+        level: "low",
+        contentHash: contentHashOfHtml(post.content),
+        createdAt: now,
+      });
+    await expect(publishValidatedWordPress("site", "doc", now)).rejects.toThrow(
+      "originalité a changé",
+    );
+    expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+  });
   it("publie l'article exact puis relit et confirme le statut distant", async () => {
     prepare();
     await expect(

@@ -32,7 +32,9 @@ Le module réutilise les collectes, audits, recommandations, exécuteurs, vérif
 
 ## Validation et revue
 
-Les sous-agents ont produit leurs lots puis relu les autres lots. Les revues ont notamment corrigé les doubles appels payants possibles après timeout, la libération prématurée d'une réservation à l'annulation, les changements de contenu WordPress après validation et la validité des sources métier au moment de fusionner.
+Les sous-agents ont produit leurs lots puis relu les autres lots. Les revues ont notamment corrigé les doubles appels payants possibles après timeout, la libération prématurée d'une réservation à l'annulation ou à l'épuisement des reprises, les changements de contenu WordPress après validation et la validité des sources métier au moment de fusionner.
+
+Avant une nouvelle publication WordPress autonome, les pauses et autorisations sont relues avec le contenu, l'originalité et les faits métier. Une reprise de recommandation approuvée réévalue la politique courante. La fusion recontrôle les preuves et les interdictions métier ; les anciens dossiers approuvés manuellement sans preuve structurée conservent leurs contrôles historiques, tandis qu'un dossier existant est recontrôlé même après une approbation humaine.
 
 Les tests d'intégration Windows de ce lot précréent le fichier SQLite avant `prisma migrate deploy`. Les anciennes suites qui n'appliquent pas cette préparation peuvent échouer avec `Schema engine error` avant leur scénario. La CI Linux reste requise pour valider la suite complète, et son résultat doit être vérifié avant fusion.
 

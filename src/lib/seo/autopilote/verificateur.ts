@@ -654,7 +654,7 @@ async function startOne(d: VerifierDeps, ctx: StepContext, rec: Recommendation, 
       title: clip(`Vérification de la PR n°${pr.number} : ${rec.title}`, 200),
       prNumber: pr.number,
       prUrl: rec.prUrl ?? "",
-      body: JSON.stringify({ prompt, headSha: live.headSha, knowledgeSources: site.businessSources?.filter(fact => fact.kind !== "FORBIDDEN").map(fact => fact.reference) ?? [] }),
+      body: JSON.stringify({ prompt, headSha: live.headSha, knowledgeSources: site.businessSources?.filter(fact => fact.kind !== "FORBIDDEN").map(fact => fact.reference) ?? [], knowledgeForbiddenSources: site.businessSources?.filter(fact => fact.kind === "FORBIDDEN").map(fact => fact.reference) ?? [] }),
     });
   } catch (e) {
     await safeMove(d, rec.id, "READY_TO_MERGE");

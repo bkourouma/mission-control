@@ -33,6 +33,7 @@ export interface IndexationCoverageRow {
   botLastAt: string | null;
   botCount: number;
   auditStatus: number | null;
+  auditAt: string | null;
   auditNoindex: boolean | null;
   signals: string[];
   limitations: string[];
@@ -203,6 +204,7 @@ export function buildIndexationCoverage(
       botLastAt: bot?.at ?? null,
       botCount: bot?.count ?? 0,
       auditStatus: audit?.statusCode ?? null,
+      auditAt: audit ? isoDate(input.audit?.finishedAt) : null,
       auditNoindex: noindex,
       signals,
       limitations,

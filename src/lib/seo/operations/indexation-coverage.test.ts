@@ -103,6 +103,7 @@ describe("observed index, verified crawl and audit coverage", () => {
     );
     expect(result[0].signals).toContain("INSPECTION_STALE");
     expect(result[0].signals).toContain("AUDIT_STALE");
+    expect(result[0].auditAt).toBe(old.toISOString());
     expect(result[0].signals).not.toContain(
       "BOT_OBSERVED_WITH_NON_INDEXED_SNAPSHOT",
     );

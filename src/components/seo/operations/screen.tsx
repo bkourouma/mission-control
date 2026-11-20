@@ -735,7 +735,8 @@ export function OperationsScreen({
                 </summary>
                 <p className="text-sm">
                   Inspection {date(row.inspectionAt)} · exploration indexée{" "}
-                  {date(row.indexedCrawlAt)} · robot {date(row.botLastAt)}
+                  {date(row.indexedCrawlAt)} · robot {date(row.botLastAt)} ·
+                  audit {date(row.auditAt)}
                 </p>
                 <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
                   {JSON.stringify(

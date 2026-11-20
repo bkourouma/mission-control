@@ -118,7 +118,7 @@ export async function refreshSiteReadiness(
     else {
       async function read(path: string, optional = false): Promise<unknown> {
         const response = await (deps.fetch ?? fetch)(
-          `https://api.github.com/repos/${repo!.fullName}/${path}`,
+          `https://api.github.com/repos/${repo!.fullName}${path ? `/${path}` : ""}`,
           {
             headers: {
               Authorization: `Bearer ${token}`,

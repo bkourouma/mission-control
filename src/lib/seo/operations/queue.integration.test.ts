@@ -36,6 +36,39 @@ beforeEach(async () => {
 });
 
 describe("persisted collection leases and reservations", () => {
+  it("does not acknowledge an unrelated URL as the inspection requested by another caller", async () => {
+    const first = await queue.enqueueCollection(
+      {
+        siteId: "s1",
+        kind: "URL_INSPECTION",
+        payload: { url: "https://example.com/a" },
+      },
+      db.prisma,
+      now,
+    );
+    const same = await queue.enqueueCollection(
+      {
+        siteId: "s1",
+        kind: "URL_INSPECTION",
+        payload: { url: "https://example.com/a" },
+      },
+      db.prisma,
+      now,
+    );
+    expect(same.id).toBe(first.id);
+    await expect(
+      queue.enqueueCollection(
+        {
+          siteId: "s1",
+          kind: "URL_INSPECTION",
+          payload: { url: "https://example.com/b" },
+        },
+        db.prisma,
+        now,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await db.prisma.seoCollectionJob.count()).toBe(1);
+  });
   it("deduplicates active work and reserves simultaneous pool budgets", async () => {
     const p = db.prisma;
     const first = await queue.enqueueCollection(

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { HttpError } from "@/lib/http";
 import type {
   Prisma,
   PrismaClient,
@@ -45,6 +46,15 @@ export async function enqueueInTransaction(
     where: { activeKey },
   });
   if (existing) {
+    if (
+      input.kind === "URL_INSPECTION" &&
+      JSON.parse(existing.payload).url !== input.payload?.url
+    ) {
+      throw new HttpError(
+        409,
+        "Une autre URL est déjà en cours d’inspection pour ce site. Attendez son résultat avant de lancer celle-ci.",
+      );
+    }
     if (input.actionRunId && input.actionRunId !== existing.actionRunId)
       throw new Error(
         "Une collecte de ce type est déjà en cours pour le site.",

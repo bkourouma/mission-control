@@ -40,6 +40,9 @@ export default async function SeoProjetsPage() {
         description={describe(dashboard)}
         actions={
           <>
+            <Link href="/seo/operations" className={cn(buttonVariants({ variant: "outline" }), "h-8 pointer-coarse:h-10")}>
+              Opérations SEO
+            </Link>
             <Link href="/seo/dossiers" className={cn(buttonVariants({ variant: "ghost" }), "h-8 pointer-coarse:h-10")}>
               <FolderCog aria-hidden />
               Gérer les dossiers

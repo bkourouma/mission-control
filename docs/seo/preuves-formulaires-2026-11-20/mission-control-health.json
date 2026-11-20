@@ -1,0 +1,12 @@
+{
+  "http": 200,
+  "status": "OK",
+  "timestamp": "2026-11-20T22:46:59.615Z",
+  "version": "0.1.0",
+  "commitSha": "4633067261014cd8e255af69774c8920631b9b9d",
+  "database": "CONNECTED",
+  "worker": {
+    "status": "ONLINE",
+    "lastHeartbeatAt": "2026-11-20T22:46:44.771Z"
+  }
+}

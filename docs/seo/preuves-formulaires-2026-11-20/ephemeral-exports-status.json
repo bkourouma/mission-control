@@ -1,0 +1,16 @@
+{
+  "at": "2026-11-20T22:52:07.4375538Z",
+  "optionalBrowserExportCleanup": "BLOCKED_BY_AUTOMATIC_POLICY",
+  "statedReason": "blocked by policy",
+  "attemptedSaferNativeCommand": true,
+  "noBypassAttempted": true,
+  "privateFilesRetained": true,
+  "restrictedLocalAcl": true,
+  "containerFilesMode": "0600",
+  "serverDirectoryMode": "0700",
+  "productionLedgerAndSettingsPreserved": true,
+  "allRecipeBrowserContextsClosed": true,
+  "mcRecipeCredentialsRevoked": true,
+  "ephemeralAdminSessionExpiresAt": "2026-11-20T23:11:23.000Z",
+  "actualSecretValuesIncluded": false
+}

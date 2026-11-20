@@ -1,0 +1,1 @@
+{"state": "N8N_RESTARTED", "startedAt": "2026-11-20T22:39:56.019008+00:00", "finishedAt": "2026-11-20T22:40:06.411550+00:00", "durationSeconds": 10.39, "runningExecutionsBefore": 0, "healthy": true, "sameImage": true, "sameContainer": true, "allSixWorkflowDefinitionsUnchanged": true, "webhooks": [{"workflowId": "2LVVdFLnpgTEtvwo", "method": "POST", "count": 1}]}

@@ -1,0 +1,26 @@
+{
+  "scope": "Site producers only; coordinator merges and activates workflows/configuration",
+  "manifest": "changes-manifest.json",
+  "independentReview": "PASS: backend reviewer reran 23 contract tests per site and verified hashes",
+  "sites": [
+    {
+      "repository": "bkourouma/cliniquepro_web_v2",
+      "base": "771708b721a542f71c0c17ed4105dbc2be2226b8",
+      "head": "12ca23cbc2302625d257c2b96ec5e2d83db6047b",
+      "pullRequest": "https://github.com/bkourouma/cliniquepro_web_v2/pull/55",
+      "ci": "https://github.com/bkourouma/cliniquepro_web_v2/actions/runs/44825589509",
+      "localTests": {"unit": 50, "hooks": 12, "types": "PASS", "lint": "PASS"},
+      "changedFiles": 14
+    },
+    {
+      "repository": "bkourouma/immotopia_website_v2",
+      "base": "bc14f1fb12834914be6113dc09cf09d299b237b4",
+      "head": "d4880b86166f8a43824162ead91b9833b98130ee",
+      "pullRequest": "https://github.com/bkourouma/immotopia_website_v2/pull/143",
+      "ci": "https://github.com/bkourouma/immotopia_website_v2/actions/runs/44825933682",
+      "localTests": {"unit": 93, "hooks": 15, "types": "PASS", "lint": "PASS"},
+      "changedFiles": 17
+    }
+  ],
+  "runtimeAcceptance": "Pending coordinator: deploy exact merge SHAs, activate authenticated recipe workflows, real public UI to durable MC inbox E2E, then production activation. No claim of production operation from local/CI tests."
+}

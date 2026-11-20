@@ -1,0 +1,38 @@
+{
+  "state": "WEBHOOKS_VERIFIED",
+  "verifiedAt": "2026-11-20T22:40:37.998517+00:00",
+  "webhooksRegistered": 4,
+  "results": [
+    {
+      "sourceId": "site-form-clinique-v1",
+      "mode": "production",
+      "registrationMatches": 1,
+      "unauthenticatedStatus": 403,
+      "authenticatedInvalidPayloadStatus": 400
+    },
+    {
+      "sourceId": "site-form-clinique-v1",
+      "mode": "test",
+      "registrationMatches": 1,
+      "unauthenticatedStatus": 403,
+      "authenticatedInvalidPayloadStatus": 400
+    },
+    {
+      "sourceId": "site-form-immotopia-v1",
+      "mode": "production",
+      "registrationMatches": 1,
+      "unauthenticatedStatus": 403,
+      "authenticatedInvalidPayloadStatus": 400
+    },
+    {
+      "sourceId": "site-form-immotopia-v1",
+      "mode": "test",
+      "registrationMatches": 1,
+      "unauthenticatedStatus": 403,
+      "authenticatedInvalidPayloadStatus": 400
+    }
+  ],
+  "noPIISubmitted": true,
+  "noDurableRequestsCreated": true,
+  "nativeMissingHeaderAuthStatus": 403
+}

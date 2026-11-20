@@ -1,0 +1,51 @@
+{
+  "at": "2026-11-20T22:50:07.0370493Z",
+  "recipeAuthentication": "server header injected only for same-origin POST /api/lead; secret kept in automation closure",
+  "thirdPartyAnalyticsBlocked": true,
+  "firstAckDroppedAfterDurableReceipt": true,
+  "retryUiSuccess": true,
+  "requestsClassifiedAsTest": true,
+  "publicPositiveCommercialRequestSent": false,
+  "sites": [
+    {
+      "sourceId": "site-form-clinique-v1",
+      "receipts": [
+        {
+          "receiptId": "cmwpkd1ve000025jyts4rz042",
+          "submissionId": "22bc8f40-04d9-4e9b-a899-24cadea92f6c",
+          "workflowId": "mcFormCliniqueV1",
+          "workflowExecutionId": "264",
+          "receivedAt": "2026-11-20T22:41:40.523Z",
+          "isTest": true,
+          "status": "NEW"
+        }
+      ],
+      "uiReceiptVisible": true,
+      "mcInboxVisible": true,
+      "fieldsRetainedAfterUncertainAck": true,
+      "sameReceiptAfterRetry": true,
+      "durableRequests": 1,
+      "realRequests": 0
+    },
+    {
+      "sourceId": "site-form-immotopia-v1",
+      "receipts": [
+        {
+          "receiptId": "cmwpkd1vs000125jyc8lcexq8",
+          "submissionId": "edc84c9a-bba7-42be-aed0-accc5540afa9",
+          "workflowId": "mcFormImmotopiaV1",
+          "workflowExecutionId": "265",
+          "receivedAt": "2026-11-20T22:41:40.548Z",
+          "isTest": true,
+          "status": "NEW"
+        }
+      ],
+      "uiReceiptVisible": true,
+      "mcInboxVisible": true,
+      "fieldsRetainedAfterUncertainAck": true,
+      "sameReceiptAfterRetry": true,
+      "durableRequests": 1,
+      "realRequests": 0
+    }
+  ]
+}

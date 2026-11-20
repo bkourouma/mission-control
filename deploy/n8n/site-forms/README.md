@@ -56,7 +56,7 @@ Version testée : N8N **2.23.2**, avec Webhook 2.1, HTTP Request 4.4, IF 2.3 et 
    python3 install.py --publish
    ```
 
-   N8N applique normalement la publication sous quinze secondes. Vérifier les quatre webhooks enregistrés et leurs refus 401 sans clé ; ne pas activer tous les workflows ni redémarrer les flux existants. Une publication n'est pas une preuve de réception.
+   La CLI installée en **2.23.2** ne recharge pas le processus web : sa commande indique explicitement de redémarrer N8N. La documentation actuelle décrit un service de publication plus récent ; ne pas supposer qu'il existe dans cette image. Vérifier les exécutions en cours, attendre leur fin et redémarrer gracieusement **le seul conteneur N8N existant**, sans pull ni changement des autres services. Vérifier ensuite les états/empreintes des quatre workflows précédents, l'enregistrement des quatre nouveaux webhooks et leur refus sans clé (**403 natif observé** avec cette version). Une santé HTTP positive ou une publication en base ne prouve pas encore l'enregistrement des webhooks ni une réception.
 6. Configurer les deux sites depuis le ledger privé, préserver leurs autres paramètres et redémarrer seulement les services web avec les images GitHub attestées. Exécuter les parcours UI de recette contrôlés, vérifier les demandes test dans MC et leurs reçus corrélés ; comparer métriques réelles/CRM/notifications avant/après.
 7. Après les recettes, activer les hashes de production et révoquer les clés MC de recette ; confirmer que les anciennes clés ne créent plus de demande. Les dossiers/exports privés restent 0700/0600.
 

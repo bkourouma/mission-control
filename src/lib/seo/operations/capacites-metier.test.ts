@@ -46,6 +46,7 @@ import {
 import {
   refreshSiteReadiness,
   refreshSiteReadinessTick,
+  isExecutedTestStep,
 } from "./qualification";
 import * as collectionQueue from "./queue";
 import { planEditorialAction } from "./editorial";
@@ -91,6 +92,39 @@ beforeEach(() => {
 });
 
 describe("capacités liées au site et à la chaîne", () => {
+  it.each([
+    "Run npm test",
+    "Run npm run test:unit",
+    "pnpm test:e2e",
+    "Run node --test tests/unit/*.test.ts",
+    "Run npx vitest run",
+    "npx playwright test",
+    "Unit tests",
+    "Integration tests",
+    "Tests unitaires",
+    "Exécuter les tests unitaires",
+    "Tests de bout en bout",
+  ])("reconnaît une étape de tests explicite : %s", (name) => {
+    expect(isExecutedTestStep(name)).toBe(true);
+  });
+  it.each([
+    "Contrôle de santé",
+    "Test de santé",
+    "Health check",
+    "Run npm run typecheck",
+    "Run npm run lint",
+    "Run npm run build",
+    "Install test dependencies",
+    "Setup latest Node",
+    "Install Vitest",
+    "Cache Playwright browsers",
+    "Run npm run test:install",
+  ])(
+    "refuse un contrôle ou une préparation comme preuve de tests : %s",
+    (name) => {
+      expect(isExecutedTestStep(name)).toBe(false);
+    },
+  );
   it("planifie au plus une qualification gratuite dans la file persistante", async () => {
     db.site.findMany.mockResolvedValue([{ id: "s1" }, { id: "s2" }]);
     db.seoSiteReadiness.findMany.mockResolvedValue([
@@ -234,6 +268,67 @@ describe("capacités liées au site et à la chaîne", () => {
     });
     expect(row.chainSha).toBe(sha);
     expect(JSON.parse(row.blockers)).toEqual([]);
+  });
+  it("ne prend pas une sonde de santé du déploiement pour l'exécution des tests du projet", async () => {
+    db.projectRepo.findFirst.mockResolvedValue({ fullName: "owner/repo" });
+    db.seoWordPressConnection.findUnique.mockResolvedValue(null);
+    db.seoSiteReadiness.upsert.mockImplementation(({ create }) => create);
+    const responses = [
+      { default_branch: "master" },
+      { sha },
+      {
+        content: Buffer.from(
+          JSON.stringify({
+            scripts: {
+              build: "next build",
+              test: "node --test tests/unit/*.test.ts",
+            },
+            dependencies: { next: "16" },
+          }),
+        ).toString("base64"),
+      },
+      { workflows: [{ name: "CI/CD", path: ".github/workflows/deploy.yml" }] },
+      {
+        workflow_runs: [
+          {
+            id: 1,
+            workflow_id: 10,
+            head_sha: sha,
+            conclusion: "success",
+            name: "CI/CD",
+            updated_at: now.toISOString(),
+          },
+        ],
+      },
+      {
+        jobs: [
+          {
+            name: "checks",
+            conclusion: "success",
+            steps: [
+              { name: "Run npm run typecheck", conclusion: "success" },
+              { name: "Run npm run lint", conclusion: "success" },
+              { name: "Run npm run build", conclusion: "success" },
+            ],
+          },
+          {
+            name: "deploy",
+            conclusion: "success",
+            steps: [{ name: "Contrôle de santé", conclusion: "success" }],
+          },
+        ],
+      },
+    ];
+    const fetch = vi.fn(async () => Response.json(responses.shift()));
+    const row = await refreshSiteReadiness("site", {
+      fetch,
+      token: "secret",
+      now,
+    });
+    expect(row.chainSha).toBeNull();
+    expect(JSON.parse(row.blockers)).toContain(
+      "Chaîne CI/déploiement réussie non observée sur le SHA courant",
+    );
   });
   it("ne réutilise pas l'ancien succès d'un workflow dont la dernière exécution a échoué", async () => {
     db.projectRepo.findFirst.mockResolvedValue({ fullName: "owner/repo" });
@@ -448,13 +543,10 @@ describe("publication durable et rollback", () => {
   it("refuse un balisage distant modifié même lorsque le texte reste identique", async () => {
     prepare();
     db.seoPublication.findUnique.mockResolvedValue(null);
-    wp.getPublicationPost
-      .mockReset()
-      .mockResolvedValue({
-        ...post,
-        content:
-          '<p><a href="https://evil.test">Facturation disponible.</a></p>',
-      });
+    wp.getPublicationPost.mockReset().mockResolvedValue({
+      ...post,
+      content: '<p><a href="https://evil.test">Facturation disponible.</a></p>',
+    });
     expect(
       contentHashOfHtml(
         '<p><a href="https://evil.test">Facturation disponible.</a></p>',

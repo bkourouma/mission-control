@@ -21,6 +21,49 @@ function object(value: unknown): JsonObject {
     : {};
 }
 
+/** Les noms de sondes ou d'installation ne prouvent pas qu'une suite de tests a été exécutée. */
+export function isExecutedTestStep(name: string): boolean {
+  const normalized = name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    /^(?:install|setup|set up|cache|restore|download|installer|installation|preparer|preparation)\b/.test(
+      normalized,
+    )
+  )
+    return false;
+  if (
+    /(?:^|[:\s])(?:install|setup|prepare|cache|download)(?:[:\s]|$)|\s(?:--(?:version|help|list)|list)(?:\s|$)/.test(
+      normalized,
+    )
+  )
+    return false;
+
+  // Noms générés par GitHub pour des commandes explicites, avec leur script ou leur lanceur de tests.
+  const packageScript =
+    /^(?:run )?(?:npm|pnpm|yarn|bun) (?:run )?test(?::[a-z0-9:_-]+)?(?:\s|$)/;
+  const runner =
+    /^(?:run )?(?:(?:npx|bunx) |(?:pnpm|yarn) exec )?(?:vitest|jest|mocha|pytest|phpunit)(?:\s|$)/;
+  const browserRunner =
+    /^(?:run )?(?:(?:npx|bunx) |(?:pnpm|yarn) exec )?(?:playwright test|cypress run)(?:\s|$)/;
+  const nodeTests = /^(?:run )?node\b.*\s--test(?:\s|=|$)/;
+  if (
+    packageScript.test(normalized) ||
+    runner.test(normalized) ||
+    browserRunner.test(normalized) ||
+    nodeTests.test(normalized)
+  )
+    return true;
+
+  // Libellés explicites de suites unitaires/intégration, en français et en anglais.
+  return /^(?:(?:run|execute|launch|executer(?: les)?|lancer(?: les)?) )?(?:(?:unit|integration|e2e|end-to-end) )?tests?(?: (?:unitaires?|d['’]integration|integration|de bout en bout|e2e|fonctionnels?|suite))?$/.test(
+    normalized,
+  );
+}
+
 export async function getSiteReadiness(siteId: string) {
   return prisma.seoSiteReadiness.findUnique({ where: { siteId } });
 }
@@ -176,9 +219,7 @@ export async function refreshSiteReadiness(
               )
               .filter((step) => step.conclusion === "success");
             tested ||= successfulSteps.some((step) =>
-              /test|vitest|playwright|cypress|contr[oô]le/i.test(
-                String(step.name),
-              ),
+              isExecutedTestStep(String(step.name)),
             );
             deployed ||=
               jobs.some(

@@ -240,7 +240,7 @@ export async function renewCollection(
 
 export type CollectionResult = {
   status: "DONE" | "WAITING";
-  stage: "MEASURED" | "REQUESTED";
+  stage: "MEASURED" | "REQUESTED" | "CACHED";
   result?: Record<string, unknown>;
   payload?: Record<string, unknown>;
 };

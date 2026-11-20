@@ -57,7 +57,9 @@ export interface RunnerStore {
   saveResult(result: SavedResult): Promise<void>;
 }
 
-export type RunStopReason = "completed" | "cap_reached" | "not_configured" | "auth" | "credit" | "aborted" | "too_many_failures";
+export type RunStopReason = "completed" | "cap_reached" | "not_configured" | "auth" | "credit" | "aborted" | "too_many_failures" | "model_unavailable";
+
+export const MODEL_UNAVAILABLE_MESSAGE = "Relevé partiel : un modèle a été refusé définitivement (HTTP 404). Les réponses obtenues et leurs coûts sont conservés. Créez un nouveau relevé avec les modèles disponibles ; ce relevé historique ne sera pas relancé.";
 
 export interface RunReport {
   total: number;
@@ -95,6 +97,7 @@ const FATAL: Partial<Record<string, Exclude<RunStopReason, "completed">>> = {
 };
 
 const STOP_MESSAGES: Record<Exclude<RunStopReason, "completed">, string> = {
+  model_unavailable: MODEL_UNAVAILABLE_MESSAGE,
   cap_reached: "Le plafond mensuel d'IA est atteint : le relevé est interrompu. Relevez le plafond dans Paramètres › IA, puis reprenez le relevé.",
   not_configured: "L'IA n'est pas configurée : ajoutez la clé OPENROUTER_API_KEY dans le fichier .env du serveur. Le relevé pourra être repris ensuite.",
   auth: "La clé OpenRouter est refusée : le relevé est interrompu. Vérifiez la clé, puis reprenez le relevé.",
@@ -130,10 +133,12 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
     resumable: false,
   };
 
+  const unavailableModels = new Set<string>();
   const stop = (reason: Exclude<RunStopReason, "completed">): RunReport => {
-    report.stopReason = reason;
-    report.message = STOP_MESSAGES[reason];
-    report.resumable = true;
+    const finalReason = unavailableModels.size && reason !== "aborted" ? "model_unavailable" : reason;
+    report.stopReason = finalReason;
+    report.message = STOP_MESSAGES[finalReason];
+    report.resumable = finalReason !== "model_unavailable";
     report.costUsd = Math.round(report.costUsd * 1e6) / 1e6;
     return report;
   };
@@ -141,6 +146,11 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
   let consecutiveFailures = 0;
   for (const pair of todo) {
     if (input.signal?.aborted) return stop("aborted");
+    if (unavailableModels.has(pair.model)) {
+      report.failed += 1;
+      await input.store.saveResult({ pair, answer: null, error: "Ce modèle a déjà été refusé en HTTP 404 pendant le relevé. Cette invite n’a pas été envoyée.", costUsd: 0 });
+      continue;
+    }
 
     let remaining: number;
     try {
@@ -168,6 +178,11 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
       }
       report.failed += 1;
       report.costUsd += billed;
+      if (error instanceof AiError && error.status === 404) {
+        unavailableModels.add(pair.model);
+        await input.store.saveResult({ pair, answer: null, error: failureMessage(error), costUsd: billed });
+        continue;
+      }
       consecutiveFailures += 1;
       await input.store.saveResult({ pair, answer: null, error: failureMessage(error), costUsd: billed });
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return stop("too_many_failures");
@@ -187,5 +202,10 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
     report.costUsd += result.costUsd;
   }
   report.costUsd = Math.round(report.costUsd * 1e6) / 1e6;
+  if (unavailableModels.size) {
+    report.stopReason = "model_unavailable";
+    report.message = MODEL_UNAVAILABLE_MESSAGE;
+    report.resumable = false;
+  }
   return report;
 }

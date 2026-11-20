@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
 import { getIndexationCoverage } from "./indexation-coverage";
+import { collectionMeasurementCounts } from "./collection-results";
 
 /** Le tableau affiche les observations persistées, jamais une valeur extrapolée comme un résultat mesuré. */
 export async function loadOperations(siteId: string) {
@@ -87,33 +88,34 @@ export async function loadOperations(siteId: string) {
   const verifiedCost = actions
     .filter((run) => verifiedIds.has(run.recommendationId))
     .reduce((sum, run) => sum + (run.costUsd ?? 0), 0);
-  const [
-    documents,
-    publications,
-    measurementsObtained,
-    robots,
-    indexationCoverage,
-  ] = await Promise.all([
-    prisma.seoWritingDocument.findMany({
-      where: { siteId, status: "VALIDATED", wpPostId: { not: null } },
-      select: { id: true, title: true, wpStatus: true },
-      take: 30,
-    }),
-    prisma.seoPublication.findMany({
-      where: { siteId },
-      take: 30,
-      orderBy: { updatedAt: "desc" },
-    }),
-    prisma.seoCollectionJob.count({
-      where: { siteId, stage: "MEASURED", status: "DONE" },
-    }),
-    prisma.seoCollectionRobotDay.findMany({
-      where: { siteId },
-      orderBy: { day: "desc" },
-      take: 30,
-    }),
-    getIndexationCoverage(siteId),
-  ]);
+  const [documents, publications, measuredJobs, robots, indexationCoverage] =
+    await Promise.all([
+      prisma.seoWritingDocument.findMany({
+        where: { siteId, status: "VALIDATED", wpPostId: { not: null } },
+        select: { id: true, title: true, wpStatus: true },
+        take: 30,
+      }),
+      prisma.seoPublication.findMany({
+        where: { siteId },
+        take: 30,
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.seoCollectionJob.findMany({
+        where: {
+          siteId,
+          stage: { in: ["MEASURED", "CACHED"] },
+          status: "DONE",
+          kind: { not: "SITE_QUALIFICATION" },
+        },
+        select: { kind: true, stage: true, result: true },
+      }),
+      prisma.seoCollectionRobotDay.findMany({
+        where: { siteId },
+        orderBy: { day: "desc" },
+        take: 30,
+      }),
+      getIndexationCoverage(siteId),
+    ]);
   return {
     site,
     readiness,
@@ -154,7 +156,7 @@ export async function loadOperations(siteId: string) {
       reopenedByUser: recommendations.filter(
         (rec) => rec.status === "PROPOSED" && rec.decidedAt !== null,
       ).length,
-      measurementsObtained,
+      ...collectionMeasurementCounts(measuredJobs),
       failed: recommendations.filter((r) => r.status === "FAILED").length,
       rolledBack: recommendations.filter((r) => r.status === "ROLLED_BACK")
         .length,

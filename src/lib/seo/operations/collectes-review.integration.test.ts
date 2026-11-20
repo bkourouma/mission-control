@@ -56,6 +56,30 @@ async function createRun() {
   return { site, run, job: job! };
 }
 describe("revue indépendante des appels payants ambigus", () => {
+  it("un HTTP 404 permanent arrête les reprises tout en conservant les succès et le snapshot historique", async () => {
+    const { site, run, job } = await createRun();
+    const prompt = await prisma.seoAiPrompt.findFirstOrThrow({ where: { siteId: site.id } });
+    const retired = "openai/gpt-4o-mini-search-preview";
+    const models = JSON.stringify(["perplexity/sonar", retired]);
+    const before = await prisma.seoAiVisibilityRun.update({ where: { id: run.id }, data: { models, costUsd: 0.01 } });
+    const success = await prisma.seoAiVisibilityResult.create({ data: { runId: run.id, promptId: prompt.id, promptText: prompt.text, model: "perplexity/sonar", state: "OK", cited: true, costUsd: 0.01 } });
+    let calls = 0;
+    await expect(service.processDurableVisibilityRun(site.id, run.id, new AbortController().signal, job, { ...deps,
+      search: async pair => { calls++; expect(pair.model).toBe(retired); throw new AiError("bad_request", "Le modèle n’est plus disponible", { status: 404 }); },
+    })).rejects.toThrow("partiel");
+    await queue.failCollection(job, prisma);
+    const after = await prisma.seoAiVisibilityRun.findUniqueOrThrow({ where: { id: run.id } });
+    const saved = await prisma.seoCollectionJob.findUniqueOrThrow({ where: { id: job.id } });
+    expect(calls).toBe(1);
+    expect(after).toMatchObject({ state: "STOPPED", models, costUsd: 0.01, promptsSnapshot: before.promptsSnapshot });
+    expect(await prisma.seoAiVisibilityResult.findUniqueOrThrow({ where: { id: success.id } })).toEqual(success);
+    expect(saved).toMatchObject({ status: "FAILED", stage: "MODEL_UNAVAILABLE", activeKey: null });
+    expect(await queue.claimCollection(prisma, new Date(Date.now() + 60 * 60_000))).toBeNull();
+    const shown = await service.getRun(site.id, run.id);
+    expect(shown).toMatchObject({ state: "STOPPED", total: 2, succeeded: 1, failed: 1, resumable: false });
+    expect(shown.message).toContain("partiel");
+    await expect(service.resumeRun(site.id, run.id, deps)).rejects.toThrow();
+  });
   it("ne libère pas la réservation ni le site pendant une annulation en vol", async () => {
     const { site, run, job } = await createRun();
     await prisma.seoCollectionJob.update({

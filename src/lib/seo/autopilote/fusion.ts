@@ -19,6 +19,8 @@ import { clearAttention, countMergesToday, getRecState, hasMergeInFlight, patchR
 import { hasAutopilotMergeIntent, isVerdictUsable, mergeCancelPatch, mergeConfirmPatch, mergeIntentPatch } from "./garde-etat";
 import { hasEventSince, listEvents, recordEvent } from "./journal";
 import { neutralOutcome } from "./neutre";
+import { capabilityExtentBlock } from "../operations/capacites";
+import { verificationKnowledgeProblem } from "../operations/connaissances";
 import { loadEffectivePolicy } from "./politique";
 import { createGithubPort, type AutopilotGithub, type AutopilotStepDeps } from "./ports";
 import {
@@ -523,6 +525,17 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
       if (!(err instanceof TransitionRefusee)) throw err;
       run.outcome.errors.push(`Recommandation ${rec.id} : ${messageOf(err)}`);
     }
+    return false;
+  }
+  const extentProblem = await capabilityExtentBlock(rec.siteId, live, now);
+  if (extentProblem) {
+    await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message: extentProblem, attention: null }, `${extentProblem} (PR n°${prNumber})`);
+    return false;
+  }
+  const knowledgeProblem = await verificationKnowledgeProblem(rec.id, rec.siteId, now);
+  if (knowledgeProblem) {
+    await patchRecState(rec.id, { verifyState: null, verifyVerdict: null, verifiedHeadSha: null, verifiedAt: null });
+    await journalBlock(run, cand, { merge: false, rule: "VERIFIER_REQUIRED", message: knowledgeProblem, attention: null }, `${knowledgeProblem} (PR n°${prNumber})`);
     return false;
   }
   const provenance = await provenanceProblem(run, info, live);

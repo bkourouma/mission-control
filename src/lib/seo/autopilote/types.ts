@@ -686,6 +686,8 @@ export interface PullRequestLive {
   filesTruncated?: boolean;
   /** Nombre total de fichiers annoncé par GitHub (`changed_files`) : s'il dépasse `files.length`, la liste est incomplète. */
   changedFiles?: number;
+  /** Additions + suppressions annoncées par GitHub pour ce SHA de tête. */
+  changedLines?: number;
 }
 
 export interface MergeCheckInput {

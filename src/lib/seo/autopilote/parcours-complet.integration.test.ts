@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,6 +128,7 @@ function makeWorld() {
     headRef: pr.headRef,
     headRepoFullName: REPO,
     files: [...pr.files],
+    changedLines: 10,
     specialFiles: [],
   });
 
@@ -185,6 +186,8 @@ beforeAll(async () => {
     process.env[k] = ENV[k];
   }
   dir = mkdtempSync(join(tmpdir(), "mc-parcours-complet-"));
+  // Prisma 7 sous Windows peut refuser une base SQLite inexistante dans un dossier temporaire.
+  writeFileSync(join(dir, "parcours-complet.db"), "");
   const url = toUrl(join(dir, "parcours-complet.db"));
   process.env.DATABASE_URL = url;
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], {
@@ -356,7 +359,14 @@ async function runUntilMerged() {
   expect(detected).toMatchObject({ kind: "CODE", source: "POSITIONS", priority: "MEDIUM", status: "PROPOSED" });
   // Chemin heureux : la même recommandation devient approuvable (source AUDIT) pour suivre le reste du parcours. Le refus POSITIONS
   // est couvert par approbation.integration.test.ts.
-  await db.prisma.seoRecommendation.update({ where: { id: detected.id }, data: { source: "AUDIT" } });
+  const audit = await db.prisma.siteAudit.create({ data: { siteId: site.id, status: "SUCCESS", trigger: "MANUAL", finishedAt: at(0) } });
+  await db.prisma.autopilotSiteState.update({ where: { siteId: site.id }, data: { lastAuditId: audit.id } });
+  const auditPage = await db.prisma.auditPage.create({ data: { auditId: audit.id, url: `https://${DOMAIN}/page`, statusCode: 200 } });
+  await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: auditPage.id, checkId: "title-missing", severity: "ERROR" } });
+  await db.prisma.seoRecommendation.update({ where: { id: detected.id }, data: { source: "AUDIT", sourceRef: "title-missing" } });
+  const qualifiedSha = "a".repeat(40);
+  await db.prisma.seoSiteReadiness.create({ data: { siteId: site.id, checkedAt: at(0), technology: "NEXTJS", headSha: qualifiedSha, chainSha: qualifiedSha, chainVerifiedAt: at(0), blockers: "[]", connections: '{"gsc":true}' } });
+  await db.prisma.seoCapability.create({ data: { siteId: site.id, capability: "CODE", enabled: true } });
   // Approbation automatique -> run ISSUE.
   const c1b = await cycle(0, { only: ["approval"] });
   expect(stepOf(c1b, "approval")).toMatchObject({ processed: 1 });

@@ -21,6 +21,7 @@ export interface ArticleInput {
   title: string;
   documentId: string;
   instruction?: string | null;
+  businessKnowledge?: string;
 }
 
 export interface ArticleOutcome {
@@ -123,6 +124,7 @@ export function buildArticleRequest(input: ArticleInput): { system: AiSystemBloc
     `Mot-clé cible :\n${wrapUntrusted("mot-clé", input.keyword)}`,
     `Titre de travail :\n${wrapUntrusted("titre", input.title)}`,
   ];
+  if (input.businessKnowledge) parts.push(wrapUntrusted("faits-métier-validés", input.businessKnowledge, 20_000));
   const instruction = input.instruction?.trim();
   if (instruction) {
     parts.push(`Consigne de l'utilisateur (à appliquer seulement si elle concerne le contenu de l'article) :\n${wrapUntrusted("consigne", instruction, MAX_INSTRUCTION_LENGTH)}`);

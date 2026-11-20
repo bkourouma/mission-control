@@ -5,11 +5,10 @@
  * Dépendances externes injectables (`VisibilityDeps`) : appel au modèle, état de l'IA, reste du plafond, modèles, horloge.
  * Les tests n'appellent jamais OpenRouter.
  *
- * Relevé (`SeoAiVisibilityRun`) : états RUNNING / DONE / STOPPED / FAILED. L'exécution tourne dans le processus du serveur web
- * SANS bloquer la réponse (promesse non attendue, erreurs capturées, registre en mémoire par relevé). Aucune reprise automatique :
- * seule `resumeRun` relance, et seulement les couples (invite × modèle) non encore obtenus. Un relevé « RUNNING » en base sans
- * exécution dans ce processus (redémarrage) est présenté comme interrompu et reprenable ; la lecture ne modifie jamais la base.
- * `cancelRun` annule une exécution de ce processus (signal transmis à l'appel au modèle) : le relevé passe STOPPED, reprenable.
+ * Relevé (`SeoAiVisibilityRun`) : états RUNNING / DONE / STOPPED / FAILED. En production, le worker traite une collecte persistante
+ * avec bail et réservation de budget. Les couples déjà obtenus sont conservés. Une requête payante dont la réponse est inconnue
+ * suspend la reprise automatique jusqu'à réconciliation fournisseur. Le mode inline reste injectable pour les tests.
+ * `cancelRun` transmet une demande persistante au worker et conserve sa réservation jusqu'à l'arrêt effectif de l'appel.
  *
  * Concurrence (un seul processus web) :
  * - lancement et reprise partagent un verrou SYNCHRONE par site (`starting`), posé dans la même tâche que le contrôle
@@ -24,6 +23,7 @@ import { normalizeDomain } from "@/lib/dataforseo/domain";
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { aiSearch, getAiState, getAiSpend } from "@/lib/seo/ai/client";
+import { AiError } from "@/lib/seo/ai/errors";
 import type { AiState } from "@/lib/seo/ai/types";
 import type {
   ImportPromptsResult,
@@ -73,6 +73,8 @@ export class VisibilityHttpError extends HttpError {
 }
 
 export interface VisibilityDeps {
+  /** Worker/tests only: execute here after the persistent lease has been acquired. */
+  inline?: boolean;
   /** Appel au modèle (par défaut `aiSearch` d'OpenRouter). */
   search?: (pair: RunnerPair, signal?: AbortSignal, siteId?: string) => ReturnType<RunnerSearch>;
   getAiState?: () => AiState;
@@ -95,6 +97,7 @@ const defaultSearch: NonNullable<VisibilityDeps["search"]> = async (pair, signal
     minCostUsd: estimateCallCostUsd(pair.model),
     siteId,
     signal,
+    retryTransientErrors: false,
   });
   return { text: result.text, citations: result.citations, costUsd: result.usage.costUsd };
 };
@@ -424,6 +427,7 @@ function toResultDto(r: ResultRow): VisibilityResultDto {
 
 type RunRow = {
   id: string;
+  siteId: string;
   startedAt: Date;
   models: string;
   promptCount: number;
@@ -472,7 +476,10 @@ async function toRunDto(run: RunRow): Promise<VisibilityRunDto> {
   const total = run.promptCount * models.length;
   const entry = registry.active.get(run.id);
   const running = run.state === "RUNNING";
-  const orphan = running && !entry;
+  const durable = !entry && await prisma.seoCollectionJob.findFirst({ where: { siteId: run.siteId, kind: "AI_VISIBILITY", status: { in: ["QUEUED", "RUNNING", "WAITING"] }, payload: { contains: run.id } }, select: { id: true, stage: true } });
+  const queued = running && durable;
+  const orphan = running && !entry && !queued;
+  const ambiguous = await prisma.seoCollectionJob.findFirst({ where: { siteId: run.siteId, kind: "AI_VISIBILITY", stage: "AMBIGUOUS", payload: { contains: run.id } }, select: { id: true } });
   const state: VisibilityRunState = orphan ? "STOPPED" : (["RUNNING", "DONE", "STOPPED", "FAILED"].includes(run.state) ? (run.state as VisibilityRunState) : "FAILED");
   return {
     id: run.id,
@@ -485,10 +492,10 @@ async function toRunDto(run: RunRow): Promise<VisibilityRunDto> {
     estimatedCostUsd: run.estimatedCostUsd,
     costUsd: run.costUsd,
     message: orphan ? ORPHAN_MESSAGE : run.error,
-    resumable: state !== "DONE" && !entry && succeeded < total,
+    resumable: state !== "DONE" && !entry && !durable && !ambiguous && succeeded < total,
     resumeEstimateUsd: resumeEstimate(run.promptCount, models, okByModel),
     // Une annulation déjà demandée n'est plus annulable (l'exécution est en train de s'arrêter).
-    cancellable: Boolean(entry && !entry.controller.signal.aborted),
+    cancellable: Boolean((queued && queued.stage !== "CANCEL_REQUESTED") || (entry && !entry.controller.signal.aborted)),
   };
 }
 
@@ -627,16 +634,16 @@ const BLOCK_STATUS: Record<string, number> = { no_prompts: 400, no_models: 400, 
 
 const GENERIC_FAILURE = "Le relevé a été interrompu par une erreur inattendue. Vous pouvez le reprendre : les réponses déjà obtenues sont conservées.";
 
-function createStore(runId: string, snapshot: SnapshotItem[]): RunnerStore {
+function createStore(runId: string, snapshot: SnapshotItem[], client: Pick<Prisma.TransactionClient, "seoAiVisibilityResult" | "seoAiVisibilityRun" | "seoAiPrompt"> = prisma): RunnerStore {
   const idByText = new Map(snapshot.map((s) => [s.text, s.id]));
   return {
     async doneKeys() {
-      const rows = await prisma.seoAiVisibilityResult.findMany({ where: { runId, state: "OK" }, select: { promptId: true, promptText: true, model: true } });
+      const rows = await client.seoAiVisibilityResult.findMany({ where: { runId, state: "OK" }, select: { promptId: true, promptText: true, model: true } });
       return new Set(rows.map((r) => pairKey({ promptId: r.promptId ?? idByText.get(r.promptText) ?? "", model: r.model })));
     },
     async saveResult(result: SavedResult) {
       const { pair, answer } = result;
-      const exists = await prisma.seoAiPrompt.findUnique({ where: { id: pair.promptId }, select: { id: true } });
+      const exists = await client.seoAiPrompt.findUnique({ where: { id: pair.promptId }, select: { id: true } });
       const promptId = exists ? pair.promptId : null;
       const data = {
         promptText: pair.promptText,
@@ -650,13 +657,13 @@ function createStore(runId: string, snapshot: SnapshotItem[]): RunnerStore {
         state: answer ? "OK" : "FAILED",
         error: result.error ? result.error.slice(0, 500) : null,
       };
-      const previous = await prisma.seoAiVisibilityResult.findFirst({
+      const previous = await client.seoAiVisibilityResult.findFirst({
         where: promptId ? { runId, promptId, model: pair.model } : { runId, promptId: null, promptText: pair.promptText, model: pair.model },
         select: { id: true },
       });
-      if (previous) await prisma.seoAiVisibilityResult.update({ where: { id: previous.id }, data });
-      else await prisma.seoAiVisibilityResult.create({ data: { runId, promptId, model: pair.model, ...data } });
-      if (result.costUsd > 0) await prisma.seoAiVisibilityRun.update({ where: { id: runId }, data: { costUsd: { increment: result.costUsd } } });
+      if (previous) await client.seoAiVisibilityResult.update({ where: { id: previous.id }, data });
+      else await client.seoAiVisibilityResult.create({ data: { runId, promptId, model: pair.model, ...data } });
+      if (result.costUsd > 0) await client.seoAiVisibilityRun.update({ where: { id: runId }, data: { costUsd: { increment: result.costUsd } } });
     },
   };
 }
@@ -727,10 +734,17 @@ export async function startRun(siteId: string, opts: { maxCostUsd?: number } = {
 
     // Concurrents lus AVANT de créer la ligne : une erreur ici ne laisse pas de relevé « RUNNING » sans exécution.
     const competitors = await loadCompetitors(siteId);
-    const run = await prisma.seoAiVisibilityRun.create({
-      data: { siteId, models: JSON.stringify(models), promptCount: prompts.length, promptsSnapshot: JSON.stringify(prompts), estimatedCostUsd: quote.totalUsd, state: "RUNNING" },
+    const inline = deps.inline || Boolean(deps.search);
+    const create = { siteId, models: JSON.stringify(models), promptCount: prompts.length, promptsSnapshot: JSON.stringify(prompts), estimatedCostUsd: quote.totalUsd, state: "RUNNING" };
+    const run = inline ? await prisma.seoAiVisibilityRun.create({ data: create }) : await prisma.$transaction(async tx => {
+      const { enqueueInTransaction } = await import("../operations/queue");
+      const activeKey = `${siteId}:AI_VISIBILITY`;
+      if (await tx.seoCollectionJob.findUnique({ where: { activeKey } })) throw runRunningError();
+      const created = await tx.seoAiVisibilityRun.create({ data: create });
+      await enqueueInTransaction(tx, { siteId, kind: "AI_VISIBILITY", payload: { runId: created.id }, reservation: { pool: "AI", usd: quote.totalUsd, remainingUsd: remaining ?? 0 } });
+      return created;
     });
-    launch(d, site, run.id, prompts, models, competitors);
+    if (inline) launch(d, site, run.id, prompts, models, competitors);
     return toRunDto(run);
   } finally {
     registry.starting.delete(siteId); // `active` a pris le relais si le relevé est parti
@@ -758,15 +772,22 @@ export async function resumeRun(siteId: string, runId: string, deps: VisibilityD
     if (!dto.resumable) throw new VisibilityHttpError(409, "Ce relevé est terminé : il n'y a rien à reprendre.", "run_done");
     const state = d.getAiState();
     if (!state.configured) throw new VisibilityHttpError(503, state.message ?? "L'IA n'est pas configurée.", "not_configured");
-    const remaining = await d.remainingUsd().catch(() => Number.POSITIVE_INFINITY);
+    const remaining = await d.remainingUsd().catch(() => 0);
     if (remaining <= 0) {
       throw new VisibilityHttpError(402, "Le plafond mensuel d'IA est atteint. Relevez le plafond dans Paramètres › IA, puis reprenez le relevé.", "cap_reached");
     }
     const snapshot = parseJsonArray(run.promptsSnapshot, isSnapshotItem);
     const models = parseJsonArray(run.models, isModelId);
     const competitors = await loadCompetitors(siteId);
-    const updated = await prisma.seoAiVisibilityRun.update({ where: { id: run.id }, data: { state: "RUNNING", error: null, finishedAt: null } });
-    launch(d, site, run.id, snapshot, models, competitors);
+    const inline = deps.inline || Boolean(deps.search);
+    const data = { state: "RUNNING", error: null, finishedAt: null };
+    const updated = inline ? await prisma.seoAiVisibilityRun.update({ where: { id: run.id }, data }) : await prisma.$transaction(async tx => {
+      const { enqueueInTransaction } = await import("../operations/queue");
+      if (await tx.seoCollectionJob.findUnique({ where: { activeKey: `${siteId}:AI_VISIBILITY` } })) throw runRunningError();
+      await enqueueInTransaction(tx, { siteId, kind: "AI_VISIBILITY", payload: { runId }, reservation: { pool: "AI", usd: dto.resumeEstimateUsd ?? 0, remainingUsd: remaining } });
+      return tx.seoAiVisibilityRun.update({ where: { id: run.id }, data });
+    });
+    if (inline) launch(d, site, run.id, snapshot, models, competitors);
     return toRunDto(updated);
   } finally {
     registry.starting.delete(siteId); // toutes les sorties (404, 409, 503, 402, erreur de base) libèrent le verrou
@@ -788,6 +809,13 @@ export async function cancelRun(siteId: string, runId: string): Promise<Visibili
   if (!run) throw notFound("Relevé");
   const entry = registry.active.get(runId);
   if (!entry || entry.siteId !== siteId) {
+    const runningJob = await prisma.seoCollectionJob.updateMany({ where: { siteId, kind: "AI_VISIBILITY", status: "RUNNING", payload: { contains: runId } }, data: { stage: "CANCEL_REQUESTED" } });
+    const cancelled = await prisma.seoCollectionJob.updateMany({ where: { siteId, kind: "AI_VISIBILITY", status: { in: ["QUEUED", "WAITING"] }, payload: { contains: runId } },
+      data: { status: "CANCELLED", stage: "CANCELLED", activeKey: null, leaseToken: null, leaseUntil: null, finishedAt: new Date() } });
+    if (cancelled.count || runningJob.count) {
+      const stopped = await prisma.seoAiVisibilityRun.update({ where: { id: runId }, data: { state: "STOPPED", finishedAt: new Date(), error: CANCEL_MESSAGE } });
+      return toRunDto(stopped);
+    }
     throw new VisibilityHttpError(409, "Ce relevé n'est pas en cours : il n'y a rien à annuler.", "run_not_running");
   }
   entry.controller.abort();
@@ -800,6 +828,78 @@ export async function cancelRun(siteId: string, runId: string): Promise<Visibili
   const fresh = await prisma.seoAiVisibilityRun.findFirst({ where: { id: runId, siteId } });
   if (!fresh) throw notFound("Relevé");
   return toRunDto(fresh);
+}
+
+/** Called only by the persistent queue owner. A restarted worker reuses successful pairs. */
+export async function processDurableVisibilityRun(siteId: string, runId: string, signal: AbortSignal, lease: { id: string; leaseToken: string | null }, deps: VisibilityDeps = {}): Promise<void> {
+  const site = await loadVisibilitySite(siteId, { write: true });
+  const run = await prisma.seoAiVisibilityRun.findFirstOrThrow({ where: { id: runId, siteId } });
+  if (run.state === "DONE") return;
+  const models = parseJsonArray(run.models, isModelId);
+  const snapshot = parseJsonArray(run.promptsSnapshot, isSnapshotItem);
+  if (!snapshot.length || !models.length) throw new Error("Le relevé ne contient aucune invite comparable.");
+  const job = await prisma.seoCollectionJob.findUniqueOrThrow({ where: { id: lease.id } });
+  if (job.status !== "RUNNING" || job.leaseToken !== lease.leaseToken) throw new Error("Bail perdu");
+  const savedPayload = JSON.parse(job.payload) as { pendingPair?: string };
+  const store = createStore(runId, snapshot);
+  if (savedPayload.pendingPair && !(await store.doneKeys()).has(savedPayload.pendingPair)) {
+    await prisma.seoCollectionJob.updateMany({ where: { id: lease.id, leaseToken: lease.leaseToken }, data: { stage: "AMBIGUOUS" } });
+    await prisma.seoAiVisibilityRun.update({ where: { id: runId }, data: { state: "STOPPED", error: "Un appel API a été interrompu sans confirmation. Vérifiez sa facturation avant de reprendre." } });
+    throw new Error("Appel API ambigu.");
+  }
+  const d = resolve(deps);
+  const cancellation = new AbortController();
+  const activeSignal = AbortSignal.any([signal, cancellation.signal]);
+  let ambiguous = false;
+  const poll = setInterval(() => {
+    void prisma.seoCollectionJob.findUnique({ where: { id: lease.id }, select: { status: true, stage: true, leaseToken: true } }).then(current => {
+      if (!current || current.status !== "RUNNING" || current.leaseToken !== lease.leaseToken || current.stage === "CANCEL_REQUESTED") cancellation.abort();
+    }).catch(() => cancellation.abort());
+  }, 1000);
+  if (job.stage === "CANCEL_REQUESTED") cancellation.abort();
+  try {
+    const report = await executeRun({ pairs: snapshot.flatMap(s => models.map(model => ({ promptId: s.id, promptText: s.text, model }))),
+      site: { domain: site.domain, brandTerms: [site.name] }, competitors: await loadCompetitors(siteId), signal: activeSignal, remainingUsd: d.remainingUsd,
+      search: async (pair, callSignal) => {
+        callSignal?.throwIfAborted();
+        const mark = await prisma.seoCollectionJob.updateMany({ where: { id: lease.id, leaseToken: lease.leaseToken, status: "RUNNING", stage: { not: "CANCEL_REQUESTED" } }, data: { stage: "DISPATCHING", payload: JSON.stringify({ runId, pendingPair: pairKey(pair) }) } });
+        if (!mark.count) throw new AiError("aborted", "Bail perdu ou annulation demandée");
+        try { return await d.search(pair, callSignal, siteId); }
+        catch (error) {
+          // Une absence de réponse ne constitue pas une preuve d'absence de facturation.
+          if (!(error instanceof AiError) || (["network", "timeout", "server", "aborted"].includes(error.code) && !error.costUsd)) {
+            ambiguous = true;
+            await prisma.seoCollectionJob.updateMany({ where: { id: lease.id, leaseToken: lease.leaseToken, status: "RUNNING" }, data: { stage: "AMBIGUOUS" } });
+            throw new AiError("aborted", "Appel API sans confirmation : reprise automatique suspendue");
+          }
+          throw error;
+        }
+      },
+      store: { doneKeys: () => store.doneKeys(), saveResult: async result => {
+        // Le résultat et le retrait de pendingPair sont indivisibles et réservés au détenteur du bail.
+        await prisma.$transaction(async tx => {
+          const current = await tx.seoCollectionJob.findUnique({ where: { id: lease.id } });
+          if (!current || current.status !== "RUNNING" || current.leaseToken !== lease.leaseToken) throw new Error("Bail perdu");
+          await createStore(runId, snapshot, tx).saveResult(result);
+          await tx.seoCollectionJob.update({ where: { id: lease.id }, data: { stage: current.stage === "CANCEL_REQUESTED" ? "CANCEL_REQUESTED" : "REQUESTED", payload: JSON.stringify({ runId }) } });
+        });
+      } },
+    });
+    const current = await prisma.seoCollectionJob.findUniqueOrThrow({ where: { id: lease.id } });
+    if (current.status !== "RUNNING" || current.leaseToken !== lease.leaseToken) throw new Error("Bail perdu");
+    if (ambiguous || current.stage === "AMBIGUOUS") {
+      await prisma.seoAiVisibilityRun.update({ where: { id: runId }, data: { state: "STOPPED", finishedAt: new Date(), error: "Appel API sans confirmation. Vérifiez sa facturation avant toute nouvelle demande." } });
+      throw new Error("Appel API ambigu");
+    }
+    if (current.stage === "CANCEL_REQUESTED") {
+      await prisma.seoCollectionJob.updateMany({ where: { id: lease.id, leaseToken: lease.leaseToken, status: "RUNNING" }, data: { status: "CANCELLED", stage: "CANCELLED", activeKey: null, leaseToken: null, leaseUntil: null, finishedAt: new Date() } });
+      await prisma.seoAiVisibilityRun.update({ where: { id: runId }, data: { state: "STOPPED", error: CANCEL_MESSAGE, finishedAt: new Date() } });
+      throw new Error("Collecte annulée");
+    }
+    await finishRun(runId, report, { cancelled: activeSignal.aborted });
+    const row = await prisma.seoAiVisibilityRun.findUniqueOrThrow({ where: { id: runId } });
+    if (row.state !== "DONE") throw new Error("Le relevé est incomplet.");
+  } finally { clearInterval(poll); }
 }
 
 // ─────────────────────────────────────────────────────────────

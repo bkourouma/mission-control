@@ -1,5 +1,6 @@
 import { redactSecrets } from "@/lib/claude-run-events";
 import { prisma } from "@/lib/db";
+import { captureOutcomeBaseline } from "../../operations/effets";
 import { appendActionLog, finishActionRun, listActionRuns, startActionRun, type ActionRun } from "../journal";
 import { TransitionRefusee } from "../statuts";
 import { getRecommendation, markFailed, moveRecommendation, RecommendationIntrouvable, StatutModifieEntreTemps } from "../store";
@@ -178,6 +179,13 @@ export async function applyRecommendation(id: string, opts: ApplyOptions = {}): 
   await log(`Application demandée${origin === "AUTOPILOT" ? " par l'autopilote" : ""} : « ${rec.title} » (${KIND_LABELS[kind]}).`);
 
   const ctx: ExecContext = { rec, site, actionRunId, log, now, origin };
+  try {
+    await captureOutcomeBaseline(rec.id, now());
+  } catch (error) {
+    await finishActionRun(actionRunId, { status: "FAILED", log: `Référence de mesure indisponible : ${safeMessage(error)}` }, now());
+    await releaseLock(rec.id, now());
+    throw error;
+  }
   const completion = execute(executor, ctx);
 
   if (executor.background) return { ok: true, recommendation: rec, status: rec.status, actionRunId, completion };

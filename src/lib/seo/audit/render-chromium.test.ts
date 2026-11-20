@@ -63,6 +63,11 @@ describe.skipIf(!executablePath)("createPageRenderer (vrai Chromium)", () => {
     });
     outsidePort = await listen(outside);
     site = http.createServer((req, res) => {
+      if (req.url === "/mobile-check") {
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.wide{width:450px}</style></head><body><div class="wide">Contenu large</div><form action="javascript:void(0)"><button type="submit" disabled>Envoyer</button></form><a data-conversion="contact" href="/contact">Contact</a></body></html>');
+        return;
+      }
       if (req.url === "/app.js") {
         res.setHeader("content-type", "application/javascript");
         res.end("document.title = 'Titre construit'; const a = document.createElement('a'); a.href = '/contact'; a.textContent = 'Contact construit'; document.body.appendChild(a);");
@@ -129,6 +134,16 @@ describe.skipIf(!executablePath)("createPageRenderer (vrai Chromium)", () => {
     await renderer.close();
     for (let i = 0; i < 300 && !exited; i++) await new Promise((r) => setTimeout(r, 100)); // jusqu'à 30 s : sous charge (suite complète) Chromium met du temps à sortir
     expect(exited).toBe(true);
+  }, 60_000);
+
+  it("mesure réellement le débordement mobile et les cibles de conversion sans soumettre de formulaire", async () => {
+    const hooks = { lookup: async () => [{ address: "127.0.0.1", family: 4 as const }], allowAddress: () => true, allowPort: (p: number) => p === sitePort };
+    const guard = createGuardedFetcher({ domain: "127.0.0.1", userAgent: "UA-test", testHooks: hooks });
+    const renderer = createPageRenderer({ executablePath: executablePath!, guard, userAgent: "UA-test", bot: "MOBILE", domain: "127.0.0.1", proxyTestHooks: hooks });
+    try {
+      const page = await renderer.render(`http://127.0.0.1:${sitePort}/mobile-check`, { inspectExperience: true, conversionSelectors: ['[data-conversion="contact"]', "#missing-target"] });
+      expect(page.experience).toMatchObject({ viewportWidth: 390, documentWidth: 450, overflowPx: 60, visibleForms: 1, submitControls: 0, invalidFormActions: 1, expectedTargets: 2, missingTargets: 1 });
+    } finally { await renderer.close(); }
   }, 60_000);
 
   // ───────────── Tentatives de contournement : le service « interne » ne doit recevoir AUCUNE connexion ─────────────

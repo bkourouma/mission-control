@@ -26,6 +26,7 @@ export interface CodeDeps {
   linkClaudeRun: (recommendationId: string, claudeRunId: string) => Promise<unknown>;
   /** Fichiers de règles et chemins protégés du site (politique effective de l'autopilote). Peut échouer : l'exécuteur se replie alors sur les défauts. */
   loadGuidelines: (siteId: string) => Promise<GuidelineOptions>;
+  tryMetadataCorrection?: (ctx: ExecContext, repo: string) => Promise<boolean>;
 }
 
 const defaultDeps: CodeDeps = {
@@ -39,6 +40,7 @@ const defaultDeps: CodeDeps = {
     const policy = await loadEffectivePolicy(siteId);
     return { rulesPaths: policy.editorialRulesPaths, protectedPaths: policy.protectedPaths };
   },
+  tryMetadataCorrection: async (ctx, repo) => (await import("../../operations/metadata")).tryStaticMetadataCorrection(ctx, repo),
 };
 
 const REPO_MISSING =
@@ -77,6 +79,9 @@ export function createCodeExecutor(deps: Partial<CodeDeps> = {}): Executor {
       const repo = await repoOf(ctx.site);
       if (!repo) throw new PrerequisManquant(REPO_MISSING);
       await ctx.log(`Dépôt : ${repo.fullName}`);
+      if (await d.tryMetadataCorrection?.(ctx, repo.fullName)) {
+        return { type: "waiting", summary: "Correction déterministe proposée ; CI et vérification indépendante en attente." };
+      }
       // Les consignes propres au site (règles éditoriales, chemins protégés) valent pour toute origine : elles ne font qu'ajouter des
       // protections. Leur lecture ne doit jamais bloquer l'exécution : en cas d'échec, repli sur les défauts, avec une trace.
       let guidelines: GuidelineOptions = {};

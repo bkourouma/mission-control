@@ -27,6 +27,12 @@ import { pruneRankResults } from "@/lib/seo/rank-retention";
 import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
 import { isAutopilotCycleEnabled } from "@/lib/seo/autopilote/config";
 import { runAutopilotCycle } from "@/lib/seo/autopilote/cycle";
+import { collectionTick } from "@/lib/seo/operations/collectes";
+import { runEvidenceRefresh } from "@/lib/seo/operations/preuves";
+import { runOutcomeMeasurements } from "@/lib/seo/operations/effets";
+import { watchSiteDeployments } from "@/lib/seo/operations/deploiements";
+import { tickWordPressPublications } from "@/lib/seo/operations/publication";
+import { refreshSiteReadinessTick } from "@/lib/seo/operations/qualification";
 import { AUTOPILOT_CYCLE_INTERVAL_MS } from "@/lib/seo/autopilote/types";
 import { syncAllSitesNews } from "@/lib/seo/superviseur/blog/sync";
 import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
@@ -580,6 +586,28 @@ async function autopilotCycleTick() {
 
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
+let operationsBusy = false;
+let lastOperationsReview = 0;
+const operationsShutdown = new AbortController();
+async function operationsTick() {
+  if (operationsBusy) return;
+  operationsBusy = true;
+  try {
+    await refreshSiteReadinessTick().catch(() => log("✗ opérations SEO : qualification différée"));
+    await collectionTick(new Date(), operationsShutdown.signal).catch(() => log("✗ opérations SEO : collecte différée, nouvel essai au prochain passage"));
+    await tickWordPressPublications().catch(() => log("✗ opérations SEO : suivi WordPress différé"));
+    if (Date.now() - lastOperationsReview >= 15 * 60_000) {
+      lastOperationsReview = Date.now();
+      await runEvidenceRefresh().catch(() => log("✗ opérations SEO : actualisation des preuves différée"));
+      await runOutcomeMeasurements().catch(() => log("✗ opérations SEO : mesure des effets différée"));
+      const deployments = await watchSiteDeployments().catch(() => null);
+      if (deployments?.errors.length) log(`✗ opérations SEO : ${deployments.errors.length} contrôle(s) de déploiement incomplet(s)`);
+    }
+  } finally {
+    operationsBusy = false;
+  }
+}
+
 async function heartbeatTick() {
   try {
     await prisma.systemHeartbeat.create({
@@ -625,6 +653,7 @@ async function main() {
   void prFollowTick();
   void staleExecutionsTick();
   void autopilotCycleTick();
+  void operationsTick();
 
   const timers = [
     setInterval(() => void crmAutomationsTick(), 15 * 60_000), // relances événementielles automatiques (rappels J-1, remerciements J+1)
@@ -651,6 +680,7 @@ async function main() {
     setInterval(() => void staleExecutionsTick(), 5 * 60_000), // superviseur SEO : reprise des exécutions interrompues, toutes les 5 minutes
     setInterval(() => void autopilotCycleTick(), AUTOPILOT_CYCLE_INTERVAL_MS), // autopilote SEO : cycle complet, toutes les 2 minutes
     setInterval(() => void heartbeatTick(), 60_000), // battement de vie du worker : toutes les minutes
+    setInterval(() => void operationsTick(), 60_000),
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),
     setInterval(
       () => void pruneOldEmails().then((n) => n && log(`🧹 ${n} ancien(s) email(s) archivé(s) purgé(s)`)),
@@ -660,6 +690,7 @@ async function main() {
 
   const shutdown = async (signal: string) => {
     log(`${signal} reçu — arrêt propre…`);
+    operationsShutdown.abort();
     timers.forEach(clearInterval);
     await interruptRunningAudit().catch(() => {}); // un audit SEO en cours est marqué « interrompu » (sinon il resterait RUNNING jusqu'au seuil de 30 min)
     await Promise.allSettled([...watchers.values()].map((w) => w.stop()));

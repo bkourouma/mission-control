@@ -269,7 +269,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
   }
 
   /** Envoie la requête ; au plus 2 nouveaux essais (429, 5xx, réseau), jamais après réception d'un octet de flux. */
-  async function send(prepared: Prepared, signals: RequestSignals, extra: Record<string, unknown>): Promise<Response> {
+  async function send(prepared: Prepared, signals: RequestSignals, extra: Record<string, unknown>, retryTransientErrors = true): Promise<Response> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${prepared.key}`,
       "Content-Type": "application/json",
@@ -291,7 +291,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
         error = translateTransportError(signals);
       }
       const retryable = error.code === "rate_limited" || error.code === "server" || error.code === "network";
-      if (!retryable || attempt >= RETRY_DELAYS_MS.length) throw error;
+      if (!retryTransientErrors || !retryable || attempt >= RETRY_DELAYS_MS.length) throw error;
       const advised = error.retryAfterSeconds !== undefined ? Math.min(error.retryAfterSeconds * 1000, RETRY_AFTER_MAX_MS) : undefined;
       await sleep(advised ?? RETRY_DELAYS_MS[attempt]);
     }
@@ -408,7 +408,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
   async function aiSearch(options: AiSearchOptions): Promise<AiSearchResult> {
     const prepared = await prepare(options, DEFAULT_COMPLETE_MAX_TOKENS);
     const signals = makeSignals(options.signal, completeTimeoutMs);
-    const res = await send(prepared, signals, {});
+    const res = await send(prepared, signals, {}, options.retryTransientErrors !== false);
     const floor = options.minCostUsd !== undefined && Number.isFinite(options.minCostUsd) && options.minCostUsd >= 0 ? options.minCostUsd : undefined;
     const withFloor = (usage: AiUsageReport): AiUsageReport =>
       floor !== undefined && usage.costSource === "computed" ? { ...usage, costUsd: Math.max(usage.costUsd, floor) } : usage;

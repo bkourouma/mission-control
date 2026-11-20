@@ -79,7 +79,8 @@ export function defaultWordPressDraftDeps(): WordPressDraftDeps {
         const signal = new AbortController().signal;
         const outcome = await streamArticle(
           { emit: () => undefined, signal },
-          { site: { id: site.id, name: site.name, domain: site.domain }, profile, brief: document.brief, keyword: document.keyword, title: document.title, documentId: document.id },
+          { site: { id: site.id, name: site.name, domain: site.domain }, profile, brief: document.brief, keyword: document.keyword, title: document.title, documentId: document.id,
+            businessKnowledge: await (await import("../../operations/connaissances")).buildBusinessKnowledgeBlock(site.id) },
           { signal },
         );
         costUsd += outcome.costUsd;

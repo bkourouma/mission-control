@@ -1,5 +1,6 @@
 import { SITE_REPORTS_DIR, type PullRequestLive } from "../autopilote/types";
 import { maskSecrets } from "./masque";
+import { addMissingHtmlLanguage } from "../operations/metadata-static";
 
 /**
  * Client GitHub du dashboard (lecture d'une pull request, fermeture, commentaire). Le dashboard n'avait aucun accès GitHub : ce module
@@ -86,6 +87,89 @@ async function call(path: string, init: { method: string; body?: unknown }, deps
     json = null;
   }
   return { status: res.status, json };
+}
+
+/** Derniers workflows de la branche publiée, y compris les déploiements lancés manuellement. */
+export async function listRecentBranchRuns(repo: string, branch: string, deps: GithubDeps = {}): Promise<{
+  id: number; sha: string; name: string; path: string; status: string; conclusion: string | null; url: string;
+}[]> {
+  assertRepo(repo, 1);
+  const { status, json } = await call(`/repos/${repo}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=20`, { method: "GET" }, deps);
+  if (status !== 200 || !json || typeof json !== "object") throw new GithubIndisponible("Workflows de branche illisibles.");
+  const runs = (json as { workflow_runs?: unknown }).workflow_runs;
+  if (!Array.isArray(runs)) throw new GithubIndisponible("Liste des workflows absente.");
+  return runs.flatMap((r) => {
+    if (!r || typeof r !== "object" || typeof r.id !== "number" || !/^[a-f0-9]{40}$/.test(r.head_sha)) return [];
+    return [{ id: r.id, sha: r.head_sha, name: String(r.name ?? ""), path: String(r.path ?? ""),
+      status: String(r.status ?? ""), conclusion: typeof r.conclusion === "string" ? r.conclusion : null,
+      url: `https://github.com/${repo}/actions/runs/${r.id}` }];
+  });
+}
+
+export async function comparePublishedFiles(repo: string, base: string, head: string, deps: GithubDeps = {}): Promise<string[]> {
+  assertRepo(repo, 1);
+  if (![base, head].every(sha => /^[a-f0-9]{40}$/.test(sha))) throw new GithubIndisponible("Comparaison Git invalide.");
+  const { status, json } = await call(`/repos/${repo}/compare/${base}...${head}`, { method: "GET" }, deps);
+  if (status !== 200 || !json || typeof json !== "object") throw new GithubIndisponible("Différence de déploiement indisponible.");
+  const files = (json as { files?: { filename?: unknown }[] }).files;
+  return Array.isArray(files) ? files.flatMap(f => typeof f.filename === "string" ? [f.filename] : []).slice(0, 300) : [];
+}
+
+/** PR déterministe sur un HTML existant. Le fichier et la branche sont vérifiés avant toute écriture. */
+export async function createHtmlLanguagePullRequest(
+  repo: string,
+  input: { branch: string; paths: string[]; language: string },
+  deps: GithubDeps,
+): Promise<{ number: number; url: string } | null> {
+  assertRepoOnly(repo);
+  if (!/^claude\/seo-lang-[a-z0-9-]+$/.test(input.branch)) throw new GithubIndisponible("Branche de correction invalide.");
+  const branch = await getDefaultBranch(repo, deps);
+  const ref = await call(`/repos/${repo}/git/ref/heads/${encodeSegments(branch)}`, { method: "GET" }, deps);
+  const baseSha = str(obj(obj(ref.json)?.object)?.sha);
+  if (ref.status !== 200 || !baseSha) throw new GithubIndisponible("Version de base illisible.");
+  for (const path of input.paths.slice(0, 3)) {
+    if (!/^(?:public\/)?(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.html$/.test(path)) continue;
+    const endpoint = `/repos/${repo}/contents/${encodeSegments(path)}`;
+    const source = await call(`${endpoint}?ref=${baseSha}`, { method: "GET" }, deps);
+    if (source.status === 404) continue;
+    const file = obj(source.json);
+    if (source.status !== 200 || !file || file.type !== "file" || typeof file.size !== "number" || file.size > 200_000 || typeof file.content !== "string") return null;
+    const content = addMissingHtmlLanguage(Buffer.from(file.content, "base64").toString("utf8"), input.language);
+    if (!content) return null;
+    const created = await call(`/repos/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${input.branch}`, sha: baseSha } }, deps);
+    if (created.status !== 201 && created.status !== 422) throw new GithubIndisponible("Branche de correction refusée.");
+    if (created.status === 422) {
+      const branchRef = await call(`/repos/${repo}/git/ref/heads/${encodeSegments(input.branch)}`, { method: "GET" }, deps);
+      const branchSha = str(obj(obj(branchRef.json)?.object)?.sha);
+      if (!branchSha) throw new GithubIndisponible("Branche existante illisible.");
+      if (branchSha !== baseSha) {
+        const comparison = await call(`/repos/${repo}/compare/${baseSha}...${branchSha}`, { method: "GET" }, deps);
+        const changed = obj(comparison.json)?.files;
+        if (comparison.status !== 200 || !Array.isArray(changed) || changed.length !== 1 || obj(changed[0])?.filename !== path) {
+          throw new GithubIndisponible("La branche existante contient des modifications étrangères à cette correction.");
+        }
+      }
+    }
+    const current = await call(`${endpoint}?ref=${encodeURIComponent(input.branch)}`, { method: "GET" }, deps);
+    const target = obj(current.json);
+    const encoded = Buffer.from(content).toString("base64");
+    if (typeof target?.content !== "string" || (target.content.replace(/\s/g, "") !== encoded && target.sha !== file.sha)) throw new GithubIndisponible("Le fichier a changé depuis la préparation.");
+    if (target.content.replace(/\s/g, "") !== encoded) {
+      const saved = await call(endpoint, { method: "PUT", body: { message: "seo: déclarer la langue du document HTML", branch: input.branch, sha: target.sha, content: encoded } }, deps);
+      if (![200, 201].includes(saved.status)) throw new GithubIndisponible("Correction du fichier refusée.");
+    }
+    const open = await findOpenPullRequestsByHeadPrefix(repo, input.branch, deps);
+    const existing = open.find(pr => pr.headRef === input.branch);
+    if (existing) return { number: existing.number, url: existing.url };
+    const opened = await call(`/repos/${repo}/pulls`, { method: "POST", body: {
+      base: branch, head: input.branch, title: "SEO : attribut lang du document HTML",
+      body: `Ajoute uniquement la langue configurée pour le site au fichier ${path}. CI et vérification indépendante requises avant fusion.`,
+    } }, deps);
+    const pr = obj(opened.json);
+    if (opened.status !== 201 || typeof pr?.number !== "number") throw new GithubIndisponible("Ouverture de la proposition refusée.");
+    return { number: pr.number, url: `https://github.com/${repo}/pull/${pr.number}` };
+  }
+  return null;
 }
 
 function assertRepo(repo: string, number: number): void {
@@ -338,6 +422,7 @@ export async function getPullRequestLive(repo: string, number: number, deps: Git
     ...(removedFiles.length > 0 ? { removedFiles } : {}),
     ...(filesTruncated ? { filesTruncated: true } : {}),
     ...(changedFiles !== null ? { changedFiles } : {}),
+    ...(Number.isSafeInteger(pr.additions) && Number.isSafeInteger(pr.deletions) ? { changedLines: Number(pr.additions) + Number(pr.deletions) } : {}),
   };
 }
 

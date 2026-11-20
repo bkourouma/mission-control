@@ -13,6 +13,7 @@ import { resolveBlogProfile } from "./site-profiles";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    seoCapability: { findUnique: vi.fn().mockResolvedValue(null) },
     seoRecommendation: {
       findFirst: vi.fn(),
       findMany: vi.fn(),

@@ -153,6 +153,8 @@ export interface AiWebCitation {
 
 /** Paramètres d'une recherche web : mêmes que les autres appels (texte libre, sans schéma). */
 export interface AiSearchOptions extends AiCallOptions {
+  /** La file durable réserve elle-même le coût et réconcilie les envois ambigus. */
+  retryTransientErrors?: boolean;
   /**
    * Plancher de coût (USD) appliqué quand le fournisseur ne rapporte pas le coût : les frais de recherche web ne sont
    * pas inclus dans le calcul par jetons. Jamais appliqué à un coût rapporté. Valeur invalide ou négative : ignorée.

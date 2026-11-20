@@ -1,0 +1,70 @@
+{
+  "observedAt": "2026-11-20T22:12:24.74248+00:00",
+  "sites": [
+    {
+      "container": "cliniquepro-site",
+      "url": "https://cliniquepro-web.allianceconsultants.net",
+      "expectedSha": "814ff64a3e6a9897faa26a874be21cc41785660c",
+      "running": true,
+      "health": "healthy",
+      "startedAt": "2026-11-20T22:10:07.985268534Z",
+      "imageId": "sha256:cf5f49f590aa8d6898356aa8bc46d7e07b9b3e4a5f2d60a9161797dadc6be512",
+      "ociRevision": "814ff64a3e6a9897faa26a874be21cc41785660c",
+      "ociSource": "https://github.com/bkourouma/cliniquepro_web_v2",
+      "repoDigests": [
+        "cliniquepro-site@sha256:cf5f49f590aa8d6898356aa8bc46d7e07b9b3e4a5f2d60a9161797dadc6be512",
+        "ghcr.io/bkourouma/cliniquepro-site@sha256:cf5f49f590aa8d6898356aa8bc46d7e07b9b3e4a5f2d60a9161797dadc6be512"
+      ],
+      "publicStatus": 200,
+      "publicSha": "814ff64a3e6a9897faa26a874be21cc41785660c",
+      "finalUrl": "https://cliniquepro-web.allianceconsultants.net/",
+      "versionVerified": true
+    },
+    {
+      "container": "immotopia-site",
+      "url": "https://immotopia.cloud",
+      "expectedSha": "6d78f1ded30519764d7221a29d6cef4cb04de03d",
+      "running": true,
+      "health": "healthy",
+      "startedAt": "2026-11-20T22:11:11.971478736Z",
+      "imageId": "sha256:b6c9526759f101b6ac9ff0b88b73408c3f7b17bfa71884180c364f18c6022d7a",
+      "ociRevision": "6d78f1ded30519764d7221a29d6cef4cb04de03d",
+      "ociSource": "https://github.com/bkourouma/immotopia_website_v2",
+      "repoDigests": [
+        "immotopia-site@sha256:b6c9526759f101b6ac9ff0b88b73408c3f7b17bfa71884180c364f18c6022d7a",
+        "ghcr.io/bkourouma/immotopia-site@sha256:b6c9526759f101b6ac9ff0b88b73408c3f7b17bfa71884180c364f18c6022d7a"
+      ],
+      "publicStatus": 200,
+      "publicSha": "6d78f1ded30519764d7221a29d6cef4cb04de03d",
+      "finalUrl": "https://immotopia.cloud/",
+      "versionVerified": true
+    }
+  ],
+  "workflowRuns": [
+    {
+      "headSha": "814ff64a3e6a9897faa26a874be21cc41785660c",
+      "stages": [
+        "checks",
+        "ghcr-image",
+        "deploy"
+      ],
+      "runId": "44826343423",
+      "repository": "bkourouma/cliniquepro_web_v2",
+      "conclusion": "success",
+      "url": "https://github.com/bkourouma/cliniquepro_web_v2/actions/runs/44826343423"
+    },
+    {
+      "headSha": "6d78f1ded30519764d7221a29d6cef4cb04de03d",
+      "stages": [
+        "checks",
+        "ghcr-image",
+        "deploy"
+      ],
+      "runId": "44826358578",
+      "repository": "bkourouma/immotopia_website_v2",
+      "conclusion": "success",
+      "url": "https://github.com/bkourouma/immotopia_website_v2/actions/runs/44826358578"
+    }
+  ],
+  "scope": "Read-only version/OCI/health verification. Workflow/secret configuration and form end-to-end reception are independently verified by coordinator."
+}

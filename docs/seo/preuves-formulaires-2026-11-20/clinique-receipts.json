@@ -1,0 +1,24 @@
+{
+  "posts": [
+    {
+      "http": 200,
+      "receiptValidated": true,
+      "submissionId": "22bc8f40-04d9-4e9b-a899-24cadea92f6c",
+      "receiptId": "cmwpkd1ve000025jyts4rz042",
+      "receivedAt": "2026-11-20T22:41:40.523Z",
+      "duplicate": false,
+      "isTest": true
+    },
+    {
+      "http": 200,
+      "receiptValidated": true,
+      "submissionId": "22bc8f40-04d9-4e9b-a899-24cadea92f6c",
+      "receiptId": "cmwpkd1ve000025jyts4rz042",
+      "receivedAt": "2026-11-20T22:41:40.523Z",
+      "duplicate": true,
+      "isTest": true
+    }
+  ],
+  "blockedThirdParty": 2,
+  "secretExposed": false
+}

@@ -1,0 +1,22 @@
+{
+  "revision": "e263a834b70a9b2c7a3325506936b2c1057a0b1a",
+  "independentReview": "PASS",
+  "missionControlPrRun": 44824508789,
+  "missionControlTestsPassed": 14630,
+  "missionControlTestsSkipped": 49,
+  "n8nContractTests": 7,
+  "siteContractTestsEach": 23,
+  "scenarios": [
+    "authentification requise et séparation recette/production",
+    "ACK vide, invalide, mauvais site, identifiant ou mode refusé",
+    "timeout avec trois tentatives bornées et même UUID/payload",
+    "échec persistant et configuration manquante sans faux succès",
+    "doublon dédupliqué et conflit de contenu refusé",
+    "honeypot sans transmission ni mesure",
+    "limites corps, origine, débit et délai minimum",
+    "métadonnées de reprise sans coordonnées en stockage navigateur",
+    "recette exclue des Contacts, SEO et notifications"
+  ],
+  "faultInjection": "isolated",
+  "productionServicesInterruptedForFaultTests": false
+}

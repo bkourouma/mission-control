@@ -57,6 +57,7 @@ describe("collecteBlog", () => {
         link: "https://sante.ci/teledecl",
         snippet: "Le ministère de la santé lance un portail pilote.",
       }),
+      prepareTopic: async (site, topic) => ({...topic,editorialPlanId:"isolated-plan",editorialAction:"CREATE",targetUrl:`https://${site.domain}/blog/${topic.slug}`}),
     });
 
     const res = await collector(ctx);
@@ -125,7 +126,7 @@ describe("collecteBlog", () => {
     const res = await createKeywordBlogRecommendation({
       siteId: "site-clinique",
       keyword: "dossier patient informatisé Abidjan",
-    });
+    }, {prepareTopic: async (site, topic) => ({...topic,editorialPlanId:"isolated-manual-plan",editorialAction:"CREATE",targetUrl:`https://${site.domain}/blog/${topic.slug}`})});
 
     expect(prisma.seoKeyword.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -140,7 +141,7 @@ describe("collecteBlog", () => {
     expect(res.topic.targetKeyword).toBe("dossier patient informatisé Abidjan");
     expect(res.recommendation.source).toBe("SUPERVISOR");
     expect(res.recommendation.kind).toBe("CODE");
-    expect(res.recommendation.pageUrl).toBe(`/blog/${res.topic.slug}`);
+    expect(res.recommendation.pageUrl).toBe(`https://cliniquepro-web.allianceconsultants.net/blog/${res.topic.slug}`);
     expect(res.appliedResult).toBeNull();
   });
 

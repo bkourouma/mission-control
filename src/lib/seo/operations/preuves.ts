@@ -59,7 +59,20 @@ export async function ensureRecommendationEvidence(
     confidence: 0,
     blockers: ["SOURCE_NOT_REPRODUCED"],
   };
-  if (rec.source === "AUDIT" && rec.sourceRef) {
+  if (rec.source === "SUPERVISOR" && rec.sourceRef?.startsWith("blog-plan-")) {
+    const plan = await prisma.seoEditorialPlan.findFirst({where:{siteId:rec.siteId,id:rec.sourceRef.slice("blog-plan-".length)}});
+    if (plan) {
+      const { editorialPlanStateProblem } = await import("./editorial-plan");
+      const { getEditorialDecision } = await import("./editorial");
+      const problem = await editorialPlanStateProblem(rec,now);
+      const decision = await getEditorialDecision(rec.siteId,plan.keyword,now);
+      const same = decision.action === plan.action && (plan.action === "CREATE" || decision.targetUrl === plan.targetUrl);
+      if (!problem && same && decision.source && decision.observedAt) observation={
+        source:"SUPERVISOR",sourceRef:plan.id,observedAt:new Date(decision.observedAt),confidence:0.8,blockers:[],
+        facts:{editorialPlanId:plan.id,action:plan.action,targetUrl:plan.targetUrl,sourceUrls:JSON.parse(plan.sourceUrls),observationSource:decision.source,sourceEvidence:decision.evidence,observedImpressions:decision.observedImpressions,reason:decision.reason},
+      };
+    }
+  } else if (rec.source === "AUDIT" && rec.sourceRef) {
     const audit = await getAuditIssues(rec.siteId);
     const issue = audit.issues.find((row) => row.checkId === rec.sourceRef);
     if (audit.audit && issue && (issue.isCustom || getCheck(issue.checkId))) {

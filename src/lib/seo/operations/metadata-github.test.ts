@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createHtmlLanguagePullRequest } from "../superviseur/github";
+import { createHtmlLanguagePullRequest, createControlledPagePullRequest } from "../superviseur/github";
 
 const sha = "a".repeat(40);
 const blob = "b".repeat(40);
@@ -21,7 +21,7 @@ function github(current = original, source = original) {
       let json: unknown;
       let status = 200;
       if (path.endsWith("/git/ref/heads/main")) json = { object: { sha } };
-      else if (path.endsWith("/contents/public/index.html")) {
+      else if (path.endsWith("/contents/public/index.html") || path.endsWith("/contents/src/app/page.tsx")) {
         if (method === "PUT") {
           status = 201;
           json = {};
@@ -60,6 +60,24 @@ function github(current = original, source = original) {
 }
 
 describe("static metadata pull request boundary", () => {
+  it("rechecks authorization before creating a branch and refuses concurrent source changes", async () => {
+    const mock = github();
+    const input = { branch: "claude/seo-safe-r1", path: "src/app/page.tsx", baseSha: sha, transform: (s: string) => s + "\n// bounded change", beforeWrite: async () => { throw new Error("Capacité révoquée"); }, reason: "métadonnée prouvée" };
+    await expect(createControlledPagePullRequest("acme/site", input, mock.deps)).rejects.toThrow("révoquée");
+    expect(mock.writes).toEqual([]);
+    const concurrent = github("content changed concurrently");
+    await expect(createControlledPagePullRequest("acme/site", { ...input, beforeWrite: async () => {} }, concurrent.deps)).rejects.toThrow("changé");
+    expect(concurrent.writes.some((w) => w.method === "PUT")).toBe(false);
+  });
+  it("submits a bounded Next.js correction for CI/review using the original blob SHA", async () => {
+    const mock = github();
+    const check = vi.fn(async () => {});
+    const pr = await createControlledPagePullRequest("acme/site", { branch: "claude/seo-safe-r1", path: "src/app/page.tsx", baseSha: sha, transform: (s) => s + "\n// bounded change", beforeWrite: check, reason: "métadonnée prouvée" }, mock.deps);
+    expect(pr?.number).toBe(9);
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(mock.writes.find((w) => w.method === "PUT")?.body).toMatchObject({ sha: blob, branch: "claude/seo-safe-r1" });
+    expect(mock.writes.find((w) => w.path.endsWith("/pulls"))?.body).toMatchObject({ base: "main" });
+  });
   it("writes only the expected file SHA on its isolated branch and preserves the business text", async () => {
     const mock = github();
     const result = await createHtmlLanguagePullRequest(

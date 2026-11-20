@@ -195,7 +195,9 @@ async function planSchedules(now: Date) {
         data: {
           lastJobId: job.id,
           lastError: null,
-          nextRunAt: new Date(now.getTime() + schedule.intervalHours * HOUR),
+          // PAGE_PROBE is only a bounded wake-up. Its per-URL scheduler commits
+          // the real next due date after the batch, including a fair next batch.
+          nextRunAt: new Date(now.getTime() + (kind === "PAGE_PROBE" ? 60_000 : schedule.intervalHours * HOUR)),
         },
       });
     } catch {
@@ -233,6 +235,12 @@ export async function runCollection(
         blockers: JSON.parse(readiness.blockers),
       },
     };
+  }
+  if (job.kind === "BUSINESS_EVENTS") {
+    const { syncBusinessSources } = await import("./business");
+    const result=await syncBusinessSources(site.id,new Date(),signal);
+    if(result.sources.some(s=>s.state==="FAILED")) throw new Error("Une source métier n'a pas fourni un relevé complet. Consultez son état.");
+    return {status:"DONE",stage:result.measured?"MEASURED":"UNAVAILABLE",result};
   }
   if (job.kind === "AI_VISIBILITY") {
     const { processDurableVisibilityRun } =
@@ -388,10 +396,11 @@ export async function runCollection(
   }
   if (job.kind === "PAGE_PROBE") {
     const { probeTrackedPages } = await import("./collectes-indexation");
+    const result = await probeTrackedPages(site, payload, signal);
     return {
       status: "DONE",
-      stage: "MEASURED",
-      result: await probeTrackedPages(site, payload, signal),
+      stage: result.pages.some(page => page.status !== undefined) ? "MEASURED" : "UNAVAILABLE",
+      result,
     };
   }
   throw new Error("Type de collecte inconnu.");

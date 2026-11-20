@@ -8,6 +8,7 @@ export const businessGoalSchema = z.object({
     "SALES",
     "REGISTRATIONS",
     "ORGANIC_CONVERSIONS",
+    "FORM_SUBMISSIONS",
   ]),
   targetValue: z.number().finite().nonnegative().nullable().optional(),
   currency: z
@@ -40,6 +41,7 @@ export const businessGoalSchema = z.object({
     .optional(),
   valuePerResult: z.number().finite().nonnegative().nullable().optional(),
   enabled: z.boolean().optional(),
+  sourceId: z.string().max(100).nullable().optional(),
 });
 export async function saveBusinessGoal(
   siteId: string,
@@ -54,6 +56,10 @@ export async function saveBusinessGoal(
   )
     throw notFound("Site");
   const data = businessGoalSchema.parse(value);
+  if(data.sourceId) {
+    const source=await prisma.seoBusinessSource.findFirst({where:{id:data.sourceId,siteId,metric:data.metric,enabled:true,reviewAt:{gt:new Date()}}});
+    if(!source) throw notFound("Source métier validée pour cet objectif");
+  }
   if (id) {
     const existing = await prisma.seoBusinessGoal.findFirst({
       where: { id, siteId },

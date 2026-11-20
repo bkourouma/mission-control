@@ -149,6 +149,7 @@ describe("planner", () => {
       {
         getNow: () => new Date("2026-11-05T12:00:00Z"),
         fetchNews: async () => mockNews,
+        prepareTopic: async (_site, topic) => topic,
       }
     );
 
@@ -171,6 +172,7 @@ describe("planner", () => {
       {
         getNow: () => new Date("2026-11-05T12:00:00Z"),
         fetchNews: async () => null, // aucune actu
+        prepareTopic: async (_site, topic) => topic,
       }
     );
 

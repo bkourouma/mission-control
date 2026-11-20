@@ -780,6 +780,12 @@ async function checkOne(
     }
     await patchRecState(rec.id, { postDeployState: "PASSED", postDeployResult: result, postDeployAt: ctx.now });
     await recordEvent({ ...base, type: "POSTCHECK_OK", message: `Contrôle après mise en ligne réussi pour « ${rec.title} ».` }, ctx.now);
+    // Queue a rendered/mobile revisit promptly, after the immediate HTML check.
+    // A monitoring failure must not undo a truthful PASSED result.
+    try {
+      const { markWatchedPagesChanged } = await import("../operations/page-watch");
+      await markWatchedPagesChanged(rec.siteId, paths, `POSTCHECK:${rec.id}`, ctx.now);
+    } catch { /* The recurring deployment watcher retries independent monitoring. */ }
     return true;
   }
 

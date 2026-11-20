@@ -6,6 +6,7 @@ import type { ApplyResult } from "../executeurs/types";
 import { upsertRecommendation } from "../store";
 import type { Recommendation, RecommendationCandidate } from "../types";
 import type { CollectContext, CollectResult, Collector } from "./types";
+import { prepareEditorialTopic } from "../../operations/editorial-plan";
 
 export type CollecteBlogDeps = BlogPlannerDeps;
 
@@ -13,13 +14,15 @@ export type CollecteBlogDeps = BlogPlannerDeps;
  * Formate le détail complet d'une recommandation de blog (structure, FAQ, consignes techniques).
  */
 export function formatBlogDetail(topic: PlannedBlogTopic, siteName?: string): string {
-  const header = siteName
+  const header = topic.editorialAction && topic.editorialAction !== "CREATE"
+    ? `Appliquer le plan éditorial ${topic.editorialAction} sur les pages existantes${siteName ? ` de ${siteName}` : ""} :`
+    : siteName
     ? `Rédiger et intégrer un nouvel article de blog pour ${siteName} :`
     : `Rédiger et intégrer un nouvel article de blog :`;
   const detailParts: string[] = [
     header,
     `- Titre de l'article : ${topic.title}`,
-    `- Slug : ${topic.slug}`,
+    ...(topic.editorialAction && topic.editorialAction !== "CREATE" ? [`- URL existante conservée : ${topic.targetUrl}`] : [`- Slug : ${topic.slug}`]),
     `- Mot-clé cible : ${topic.targetKeyword}`,
     `- Méta-description : ${topic.metaDescription}`,
     `- Fichier cible : ${topic.targetFilePath}`,
@@ -55,7 +58,8 @@ export interface CreateKeywordBlogRecommendationResult {
  * s'assure que le mot-clé est suivi dans `SeoKeyword`, et lance optionnellement l'exécution immédiate (`autoApply`).
  */
 export async function createKeywordBlogRecommendation(
-  params: CreateKeywordBlogRecommendationParams
+  params: CreateKeywordBlogRecommendationParams,
+  deps: Pick<BlogPlannerDeps, "prepareTopic"> = {},
 ): Promise<CreateKeywordBlogRecommendationResult> {
   const cleanKeyword = params.keyword.trim();
   if (!cleanKeyword) {
@@ -104,19 +108,19 @@ export async function createKeywordBlogRecommendation(
       .catch(() => {});
   }
 
-  const topic = buildKeywordBlogTopic(profile, cleanKeyword);
-  const detail = formatBlogDetail(topic, site.name);
   const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10);
+  const topic = await (deps.prepareTopic ?? prepareEditorialTopic)(site, buildKeywordBlogTopic(profile, cleanKeyword), profile, now);
+  if (!topic?.editorialPlanId || !topic.targetUrl) throw new Error("Aucune action éditoriale sûre : preuves, cible existante ou lacune de couverture insuffisantes.");
+  const detail = formatBlogDetail(topic, site.name);
   const candidate: RecommendationCandidate = {
     siteId: site.id,
     source: "SUPERVISOR",
-    key: `blog:keyword:${topic.slug}`,
-    sourceRef: `blog-keyword-${dateStr}-${topic.slug.slice(0, 40)}`,
+    key: `blog:plan:${topic.editorialPlanId}`,
+    sourceRef: `blog-plan-${topic.editorialPlanId}`,
     title: `Blog : ${topic.title}`,
     detail,
     rationale: topic.rationale,
-    pageUrl: `/blog/${topic.slug}`,
+    pageUrl: topic.targetUrl,
     priority: "MEDIUM",
     effort: "MEDIUM",
     kind: "CODE",
@@ -156,21 +160,21 @@ export function createCollecteBlog(deps: CollecteBlogDeps = {}): Collector {
         { ...deps, getNow: () => ctx.now }
       );
 
-      if (!topic) {
+      if (!topic?.editorialPlanId || !topic.targetUrl) {
         return { source: "SUPERVISOR", unchanged: true, candidates: [] };
       }
 
-      const candidateKey = `blog:${topic.type.toLowerCase()}:${topic.slug}`;
+      const candidateKey = `blog:plan:${topic.editorialPlanId}`;
 
       const candidate: RecommendationCandidate = {
         siteId: ctx.site.id,
         source: "SUPERVISOR",
         key: candidateKey,
-        sourceRef: `blog-${topic.type.toLowerCase()}-${ctx.now.toISOString().slice(0, 10)}`,
+        sourceRef: `blog-plan-${topic.editorialPlanId}`,
         title: `Blog : ${topic.title}`,
         detail: formatBlogDetail(topic, ctx.site.name),
         rationale: topic.rationale,
-        pageUrl: `/blog/${topic.slug}`,
+        pageUrl: topic.targetUrl,
         priority: "MEDIUM",
         effort: "MEDIUM",
         kind: "CODE",

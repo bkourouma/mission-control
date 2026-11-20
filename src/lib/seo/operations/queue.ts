@@ -16,6 +16,7 @@ export const COLLECTION_KINDS = [
   "URL_INSPECTION",
   "PAGE_PROBE",
   "SITE_QUALIFICATION",
+  "BUSINESS_EVENTS",
 ] as const;
 export type CollectionKind = (typeof COLLECTION_KINDS)[number];
 export const COLLECTION_ACTIVE = ["QUEUED", "RUNNING", "WAITING"];
@@ -240,7 +241,7 @@ export async function renewCollection(
 
 export type CollectionResult = {
   status: "DONE" | "WAITING";
-  stage: "MEASURED" | "REQUESTED" | "CACHED";
+  stage: "MEASURED" | "REQUESTED" | "CACHED" | "UNAVAILABLE";
   result?: Record<string, unknown>;
   payload?: Record<string, unknown>;
 };

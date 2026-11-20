@@ -16,6 +16,7 @@ import {
 } from "../superviseur/github";
 import { enqueueCollection } from "./queue";
 import { maskSecrets } from "../superviseur/masque";
+import { markWatchedPagesChanged } from "./page-watch";
 
 const INTERVAL = 15 * 60_000;
 
@@ -221,6 +222,15 @@ export async function watchSiteDeployments(
               : sha === run.sha
                 ? "VERIFIED"
                 : "UNVERIFIED";
+        if (state === "VERIFIED" && (!previous || previous.commitSha !== run.sha)) {
+          const recommendations = await prisma.seoRecommendation.findMany({
+            where: { siteId: site.id, pageUrl: { not: null }, autopilotState: { mergeCommitSha: run.sha } },
+            select: { pageUrl: true }, take: 30,
+          });
+          // URLs configured as strategic or explicitly attached to this commit.
+          // Arbitrary source filenames are never guessed into public routes.
+          await markWatchedPagesChanged(site.id, [...paths, ...recommendations.flatMap((rec) => rec.pageUrl ? [rec.pageUrl] : [])], `DEPLOYMENT:${run.sha}`, now);
+        }
         await prisma.seoDeploymentObservation.updateMany({
           where: { id: row.id, leaseToken: token },
           data: {

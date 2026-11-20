@@ -409,7 +409,7 @@ describe("dossier et calendrier persistants", () => {
     ).toEqual([5]);
     expect(stored.segments[0].data.ga4).toEqual([]);
     expect(stored.segments[0].limitations).toContain(
-      "GA4_COUNTRY_DEVICE_LANGUAGE_NOT_STORED",
+      "BUSINESS_SOURCE_NOT_CONFIGURED",
     );
     await p.seoBusinessGoal.update({
       where: { id: goal.id },

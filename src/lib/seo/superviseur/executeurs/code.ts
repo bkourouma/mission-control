@@ -73,6 +73,10 @@ export function createCodeExecutor(deps: Partial<CodeDeps> = {}): Executor {
       if (!repo) throw new PrerequisManquant(REPO_MISSING);
       const message = evaluateCodeLimits(await d.loadLimits(site, repo, rec.id));
       if (message) throw new PlafondAtteint(`${message} La recommandation reste approuvée : elle sera lançable dès que de la place se libère.`);
+      if (rec.sourceRef?.startsWith("blog-plan-")) {
+        const problem = await (await import("../../operations/editorial-plan")).editorialPlanStateProblem(rec);
+        if (problem) throw new PrerequisManquant(problem);
+      }
     },
 
     async run(ctx: ExecContext): Promise<ExecOutcome> {

@@ -38,6 +38,16 @@ const wp = vi.hoisted(() => ({
   verifyPublishedPage: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ prisma: db }));
+vi.mock("./qualification-discovery", () => ({
+  discoverSiteConfiguration: vi.fn(async () => ({
+    version: 1,
+    checkedAt: "2026-11-20T08:00:00Z",
+    expiresAt: "2026-11-20T14:00:00Z",
+    page: { url: "https://site.test/", status: 200, publishedSha: "a".repeat(40) },
+    selected: { repository: "owner/repo", gscProperty: null, ga4PropertyId: null, umamiWebsiteId: null },
+    technology: "NEXTJS", languages: ["fr"], observations: [{ kind: "GSC", value: "sc-domain:site.test", state: "CONFIRMED" }], limitations: [],
+  })),
+}));
 vi.mock("../wordpress/service", () => ({
   testConnection: vi.fn(),
   loadWordPressPublicationClient: vi.fn(async () => ({
@@ -404,6 +414,18 @@ describe("capacités liées au site et à la chaîne", () => {
     });
     expect(row.chainSha).toBeNull();
     expect(fetch.mock.calls.length).toBe(5);
+  });
+  it.each(["failure","cancelled","timed_out",null])("bloque un workflow Compliance %s malgré CI et déploiement réussis",async(conclusion)=>{
+    db.projectRepo.findFirst.mockResolvedValue({fullName:"owner/repo"});db.seoWordPressConnection.findUnique.mockResolvedValue(null);db.seoSiteReadiness.upsert.mockImplementation(({create})=>create);
+    const responses=[{default_branch:"master"},{sha},{content:Buffer.from(JSON.stringify({scripts:{build:"next build",test:"vitest"}})).toString("base64")},{workflows:[{name:"CI"},{name:"Deploy"},{name:"Compliance"}]},{total_count:3,workflow_runs:[{id:1,workflow_id:1,head_sha:sha,conclusion:"success",name:"CI",updated_at:now.toISOString()},{id:2,workflow_id:2,head_sha:sha,conclusion:"success",name:"Deploy",updated_at:now.toISOString()},{id:3,workflow_id:3,head_sha:sha,conclusion,name:"Compliance",updated_at:now.toISOString()}]}];
+    const fetch=vi.fn(async()=>Response.json(responses.shift()));const row=await refreshSiteReadiness("site",{fetch,token:"secret",now});
+    expect(row.chainSha).toBeNull();expect(fetch).toHaveBeenCalledTimes(5);
+  });
+  it("refuse un inventaire de workflows incomplet annoncé par total_count",async()=>{
+    db.projectRepo.findFirst.mockResolvedValue({fullName:"owner/repo"});db.seoWordPressConnection.findUnique.mockResolvedValue(null);db.seoSiteReadiness.upsert.mockImplementation(({create})=>create);
+    const responses=[{default_branch:"master"},{sha},{content:Buffer.from(JSON.stringify({scripts:{build:"next build",test:"vitest"}})).toString("base64")},{workflows:[{name:"CI/CD"}]},{total_count:2,workflow_runs:[{id:1,workflow_id:1,head_sha:sha,conclusion:"success",name:"CI/CD",updated_at:now.toISOString()}]}];
+    const fetch=vi.fn(async()=>Response.json(responses.shift()));const row=await refreshSiteReadiness("site",{fetch,token:"secret",now});
+    expect(row.chainSha).toBeNull();expect(fetch).toHaveBeenCalledTimes(5);
   });
 });
 

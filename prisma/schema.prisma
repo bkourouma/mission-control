@@ -871,6 +871,10 @@ model Site {
   alertRules          SeoAlertRule[]
   alertSettings       SeoSiteAlertSettings?
   pageProbes          SeoPageProbe[]
+  pageWatches         SeoPageWatch[]
+  pageProbeDays       SeoPageProbeDay[]
+  businessSources     SeoBusinessSource[]
+  editorialPlans      SeoEditorialPlan[]
   ideas               SeoIdea[]
   tasks               SeoTask[]
   reports             SeoReport[]
@@ -2418,6 +2422,8 @@ model SeoOutcome {
 }
 
 model SeoBusinessGoal {
+  sourceId String?
+  source SeoBusinessSource? @relation(fields:[sourceId], references:[id], onDelete:SetNull)
   id             String   @id @default(cuid())
   siteId         String
   name           String
@@ -2582,4 +2588,112 @@ model SeoCollectionRobotReceipt {
 
   @@unique([siteId, batchId])
   @@index([receivedAt])
+}
+model SeoBusinessSource {
+  site Site @relation(fields:[siteId], references:[id], onDelete:Cascade)
+  id String @id @default(cuid())
+  siteId String
+  kind String
+  metric String
+  eventName String
+  definition String
+  provenanceUrl String
+  validatedAt DateTime
+  reviewAt DateTime
+  enabled Boolean @default(true)
+  tokenHash String?
+  config String @default("{}")
+  lastSyncedAt DateTime?
+  lastError String?
+  coveredFrom String?
+  coveredTo String?
+  observations SeoBusinessObservation[]
+  receipts SeoBusinessReceipt[]
+  goals SeoBusinessGoal[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([siteId, kind, eventName])
+  @@index([siteId, enabled])
+}
+
+model SeoBusinessObservation {
+  id String @id @default(cuid())
+  sourceId String
+  source SeoBusinessSource @relation(fields:[sourceId], references:[id], onDelete:Cascade)
+  siteId String
+  date String
+  pagePath String @default("")
+  country String @default("")
+  language String @default("")
+  device String @default("")
+  count Float
+  value Float?
+  currency String?
+  observedAt DateTime
+  isTest Boolean @default(false)
+  @@unique([sourceId,date,pagePath,country,language,device,isTest])
+  @@index([siteId,date])
+}
+
+model SeoBusinessReceipt {
+  id String @id @default(cuid())
+  sourceId String
+  source SeoBusinessSource @relation(fields:[sourceId], references:[id], onDelete:Cascade)
+  eventHash String
+  receivedAt DateTime @default(now())
+  @@unique([sourceId,eventHash])
+  @@index([receivedAt])
+}
+
+
+model SeoPageWatch {
+  id String @id @default(cuid())
+  siteId String
+  site Site @relation(fields:[siteId], references:[id], onDelete:Cascade)
+  url String
+  importance Int @default(10)
+  sources String @default("[]")
+  lastChangedAt DateTime?
+  lastCheckedAt DateTime?
+  nextCheckAt DateTime @default(now())
+  stableChecks Int @default(0)
+  consecutiveErrors Int @default(0)
+  contentFingerprint String?
+  lastStatus Int?
+  lastResult String?
+  leaseToken String?
+  leaseUntil DateTime?
+  lastSeenAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([siteId,url])
+  @@index([siteId,nextCheckAt])
+  @@index([leaseUntil])
+}
+model SeoPageProbeDay {
+  siteId String
+  site Site @relation(fields:[siteId], references:[id], onDelete:Cascade)
+  day String
+  claimed Int @default(0)
+  @@id([siteId,day])
+}
+
+model SeoEditorialPlan {
+  id String @id @default(cuid())
+  siteId String
+  site Site @relation(fields:[siteId], references:[id], onDelete:Cascade)
+  fingerprint String
+  action String
+  keyword String
+  targetUrl String?
+  sourceUrls String @default("[]")
+  redirects String @default("[]")
+  evidence String @default("{}")
+  contentFiles String @default("[]")
+  targetFile String?
+  manifestPath String
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  @@unique([siteId,fingerprint])
+  @@index([siteId,expiresAt])
 }

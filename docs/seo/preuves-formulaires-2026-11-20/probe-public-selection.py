@@ -27,7 +27,7 @@ for container, expected, source, origin in targets:
     if sha != expected or container_sha != expected or not valid_container_id or not inspected.get('State', {}).get('Running'):
         results.append({'container': container, 'pass': False, 'failure': 'OCI_SHA_GUARD'})
         continue
-    command = ['docker', 'exec', '-i', '-e', 'MC_PROBE_EXPECTED_SHA=' + expected, '-e', 'MC_PROBE_ATTESTED_IMAGE_SHA=' + sha, '-e', 'MC_PROBE_SOURCE_ID=' + source, '-e', 'MC_PROBE_ORIGIN=' + origin, '-e', 'MC_PROBE_EXECUTE=' + ('1' if args.execute else '0'), container_id, 'node', '-']
+    command = ['docker', 'exec', '-i', '-e', 'MC_PROBE_EXPECTED_SHA=' + expected, '-e', 'MC_PROBE_ATTESTED_IMAGE_SHA=' + sha, '-e', 'MC_PROBE_SOURCE_ID=' + source, '-e', 'MC_PROBE_ORIGIN=' + origin, '-e', 'MC_PROBE_EXECUTE=' + ('1' if args.execute else '0'), container_id, 'node', '--input-type=module', '-']
     child = subprocess.run(command, input=code, text=True, capture_output=True, timeout=20)
     try:
         result = json.loads(child.stdout)

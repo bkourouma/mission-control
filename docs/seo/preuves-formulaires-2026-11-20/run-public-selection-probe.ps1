@@ -3,7 +3,7 @@ param(
   [string]$OutputPath
 )
 $ErrorActionPreference = 'Stop'
-$probeCode = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'probe-public-selection.cjs') -Raw
+$probeCode = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'probe-public-selection.mjs') -Raw
 $probeRunner = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'probe-public-selection.py') -Raw
 $encodedRunner = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($probeRunner))
 $probePayload = @{ code = $probeCode } | ConvertTo-Json -Compress

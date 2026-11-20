@@ -40,6 +40,13 @@ export interface WordPressClientOptions {
   transport: WpTransport;
 }
 
+export interface WordPressPublicationClient extends WordPressClient {
+  assertCanPublish(): Promise<void>;
+  getPublicationPost(id: number): Promise<{ id: number; status: string; link: string; title: string; content: string; excerpt: string }>;
+  setPublicationStatus(id: number, status: "draft" | "publish"): Promise<WpPostStatusInfo>;
+  verifyPublishedPage(url: string): Promise<void>;
+}
+
 const MAX_TERM_PAGES = 3;
 
 /* ───────────── Utilitaires ───────────── */
@@ -92,7 +99,7 @@ function parseJson(body: string): unknown {
 
 /* ───────────── Client ───────────── */
 
-export function createWordPressClient(opts: WordPressClientOptions): WordPressClient {
+export function createWordPressClient(opts: WordPressClientOptions): WordPressPublicationClient {
   const baseUrl = opts.baseUrl.replace(/\/+$/, "");
   const authorization = `Basic ${Buffer.from(`${opts.username}:${opts.appPassword}`, "utf8").toString("base64")}`;
   const transport = opts.transport;
@@ -268,6 +275,38 @@ export function createWordPressClient(opts: WordPressClientOptions): WordPressCl
   }
 
   return {
+    async assertCanPublish() {
+      const { json } = await request("GET", "users/me", { context: "edit" }, undefined, "test");
+      const capabilities = isPlainObject(json) ? json.capabilities : null;
+      if (!isPlainObject(capabilities) || capabilities.publish_posts !== true || capabilities.edit_posts !== true) {
+        throw new WordPressError("FORBIDDEN", "WordPress doit confirmer les droits edit_posts et publish_posts pour la publication automatique.");
+      }
+    },
+    async verifyPublishedPage(url) {
+      const target = new URL(url);
+      if (target.origin !== new URL(baseUrl).origin) throw badResponse();
+      const response = await transport.send({ method: "GET", url: target.href, headers: { Accept: "text/html" }, timeoutMs: WP_LIMITS.requestTimeoutMs, maxBytes: WP_LIMITS.maxResponseBytes });
+      if (response.status !== 200 || !/<(?:html|body|article)\b/i.test(response.body) || /<meta[^>]+name=["']robots["'][^>]+content=["'][^"']*noindex/i.test(response.body) || /noindex/i.test(response.headers["x-robots-tag"] ?? "")) throw badResponse();
+    },
+    async getPublicationPost(id) {
+      assertId(id);
+      const { json } = await request("GET", `posts/${id}`, { context: "edit", _fields: "id,status,link,title,content,excerpt" }, undefined, "read");
+      const post = parsePost(json);
+      if (post.id !== id || !isPlainObject(json)) throw badResponse();
+      const raw = (key: string) => {
+        const value = json[key];
+        if (!isPlainObject(value) || typeof value.raw !== "string") throw badResponse();
+        return value.raw;
+      };
+      return { ...post, title: raw("title"), content: raw("content"), excerpt: raw("excerpt") };
+    },
+    async setPublicationStatus(id, status) {
+      assertId(id);
+      const { json } = await request("POST", `posts/${id}`, undefined, { status }, "update");
+      const post = parsePost(json);
+      if (post.id !== id || post.status !== status) throw badResponse();
+      return post;
+    },
     async testConnection() {
       const query = { context: "edit" } as const;
       const json = (await request("GET", "users/me", query, undefined, "test")).json;

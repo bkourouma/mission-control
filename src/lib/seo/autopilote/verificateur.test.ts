@@ -420,6 +420,17 @@ describe("parseVerifierReport", () => {
 // ── startVerifications ───────────────────────────────────────
 
 describe("startVerifications", () => {
+  it("vérifie une PR déterministe sans run Claude rédacteur sur son SHA exact", async () => {
+    const t = harness({ recs: [mkRec({ sourceRef: "lang-missing", title: "Attribut lang absent", claudeRunId: null })] });
+    const out = await startVerifications(t.ctx, t.deps);
+    expect(out).toMatchObject({ processed: 1, errors: [] });
+    expect(t.h.created).toHaveLength(1);
+    expect(t.h.recs.get("rec1")?.claudeRunId).toBeNull();
+    expect(t.h.recs.get("rec1")?.status).toBe("VERIFYING");
+    const body = JSON.parse(t.h.created[0].body) as { headSha: string; prompt: string };
+    expect(body.headSha).toBe(SHA);
+    expect(body.prompt).toContain("Attribut lang absent");
+  });
   it("lance : verrou, patch de lancement, run PR_REVIEW sans claudeRunId, événement", async () => {
     const t = harness({ states: [mkState({ verifyState: "DONE", verifyVerdict: "OK", verifiedHeadSha: SHA2, verifyReasons: [{ code: "OTHER", message: "ancien" }] })] });
     const out = await startVerifications(t.ctx, t.deps);

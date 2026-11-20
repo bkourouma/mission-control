@@ -42,6 +42,12 @@ async function failure(p: Promise<unknown>): Promise<WordPressError> {
 }
 
 describe("testConnection", () => {
+  it("exige des droits de publication explicites, même si le test historique admet l'absence de capacités", async () => {
+    for (const capabilities of [undefined, { edit_posts: true }, { edit_posts: true, publish_posts: false }]) {
+      await expect(client(fake(() => json(200, { id: 2, name: "A", capabilities }))).assertCanPublish()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(client(fake(() => json(200, { id: 2, name: "A", capabilities: { edit_posts: true, publish_posts: true } }))).assertCanPublish()).resolves.toBeUndefined();
+  });
   it("succès, en-têtes d'authentification, canEditPosts", async () => {
     const t = fake(() => json(200, { id: 2, name: "Awa &amp; Co", capabilities: { edit_posts: true } }));
     const r = await client(t).testConnection();

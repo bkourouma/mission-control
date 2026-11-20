@@ -352,5 +352,17 @@ export async function planNextBlogTopic(
 
   // Sujet de type KEYWORD
   const keyword = await selectTargetKeyword(site.id, profile);
-  return buildKeywordBlogTopic(profile, keyword);
+  const topic = buildKeywordBlogTopic(profile, keyword);
+  const capability = await prisma.seoCapability.findUnique({ where: { siteId_capability: { siteId: site.id, capability: "CODE" } } });
+  if (capability?.enabled) {
+    const { getEditorialDecision } = await import("../../operations/editorial");
+    const decision = await getEditorialDecision(site.id, keyword, now);
+    if (decision.action === "WAIT") return null;
+    if (decision.action !== "CREATE") {
+      topic.title = `${decision.action === "ENRICH" ? "Enrichir" : decision.action === "MERGE" ? "Consolider" : "Relier"} : ${keyword}`;
+      topic.rationale = decision.reason;
+      topic.codeInstruction += `\nDécision éditoriale ${decision.action}. Pages existantes : ${decision.pages.join(", ")}. Résoudre leurs fichiers source, travailler sur ces pages et justifier tout besoin de nouvelle URL. Toute fusion exige le plan de redirections et la revue indépendante.`;
+    }
+  }
+  return topic;
 }

@@ -33,6 +33,7 @@
 import type { GuardedFetcher, PageRenderer, RenderedPage } from "./crawl-types";
 import { startFilteringProxy, type FilteringProxy, type FilteringProxyOptions } from "./render-proxy";
 import type { AuditBotValue } from "./types-settings";
+import { pageExperienceScript, parsePageExperience } from "./render-experience";
 
 // ───────────── Types minimaux du navigateur (permettent un faux navigateur dans les tests) ─────────────
 
@@ -49,6 +50,7 @@ export interface RenderResponseLike {
 }
 
 export interface RenderPageLike {
+  evaluate?(expression: string): Promise<unknown>;
   setUserAgent(userAgent: string): Promise<void>;
   setViewport(viewport: { width: number; height: number; isMobile: boolean; hasTouch: boolean; deviceScaleFactor: number }): Promise<void>;
   setRequestInterception(enabled: boolean): Promise<void>;
@@ -201,7 +203,7 @@ export function createPageRenderer(opts: PageRendererOptions): PageRenderer {
     return browserPromise;
   }
 
-  async function renderInTab(page: RenderPageLike, url: string, timeoutMs: number, counters: { blocked: number }): Promise<RenderedPage> {
+  async function renderInTab(page: RenderPageLike, url: string, timeoutMs: number, counters: { blocked: number }, inspection?: { inspectExperience?: boolean; conversionSelectors?: string[] }): Promise<RenderedPage> {
     const started = Date.now();
     await page.setUserAgent(opts.userAgent);
     await page.setViewport({ ...VIEWPORTS[opts.bot] });
@@ -302,7 +304,8 @@ export function createPageRenderer(opts: PageRendererOptions): PageRenderer {
     }
 
     const html = capHtml(await page.content());
-    return { html, status: responseStatus ?? mainStatus, finalUrl: page.url(), elapsedMs: Date.now() - started, blockedRequests: counters.blocked };
+    const experience = inspection?.inspectExperience && page.evaluate ? parsePageExperience(await page.evaluate(pageExperienceScript(inspection.conversionSelectors))) : null;
+    return { html, status: responseStatus ?? mainStatus, finalUrl: page.url(), elapsedMs: Date.now() - started, blockedRequests: counters.blocked, ...(inspection?.inspectExperience ? { experience } : {}) };
   }
 
   return {
@@ -314,7 +317,7 @@ export function createPageRenderer(opts: PageRendererOptions): PageRenderer {
       const counters = { blocked: 0 };
       try {
         page = await browser.newPage();
-        return await withDeadline(renderInTab(page, url, timeoutMs, counters), timeoutMs + CONTENT_MARGIN_MS, timeoutMessage);
+        return await withDeadline(renderInTab(page, url, timeoutMs, counters, renderOpts), timeoutMs + CONTENT_MARGIN_MS, timeoutMessage);
       } catch (error) {
         if (error instanceof RenderTimeoutError || isTimeoutError(error)) throw new Error(timeoutMessage);
         const detail = error instanceof Error ? scrub(error.message) : "";

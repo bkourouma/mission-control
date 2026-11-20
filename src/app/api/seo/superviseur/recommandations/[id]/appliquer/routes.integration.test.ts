@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextRequest } from "next/server";
@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 const toUrl = (file: string) => "file:" + file.split("\\").join("/");
 const INGEST_TOKEN = "jeton-de-test-ingestion";
+vi.mock("@/lib/dataforseo/client", () => ({ tryCreateDataForSeoClient: () => null }));
 
 let dir: string;
 let db: typeof import("@/lib/db");
@@ -23,6 +24,7 @@ let ingest: typeof import("@/app/api/ingest/runs/[id]/route");
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-superv-routes-"));
+  writeFileSync(join(dir, "routes.db"), "");
   const url = toUrl(join(dir, "routes.db"));
   process.env.DATABASE_URL = url;
   process.env.INGEST_TOKEN = INGEST_TOKEN;
@@ -211,20 +213,20 @@ describe("POST fait", () => {
   });
 });
 
-describe("relevé de positions (EXTERNAL_AUTO) : appliquer puis fait", () => {
-  it("appliquer ne lance rien de payant et laisse la recommandation en cours ; fait la termine (DONE)", async () => {
+describe("relevé de positions (EXTERNAL_AUTO) : absence du fournisseur", () => {
+  it("refuse de conclure à une mesure obtenue sans DataForSEO configuré", async () => {
     const site = await mkSite();
     const reco = await mkReco(site.id, "EXTERNAL_AUTO", { source: "POSITIONS", title: "Relever à nouveau les positions des mots-clés suivis" });
     const res = await apply(reco.id);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: true, status: "IN_PROGRESS" });
+    expect(await res.json()).toMatchObject({ ok: true, status: "FAILED" });
     const j = await (await journal(reco.id)).json();
-    expect(j.runs[0].log).toContain("chaque semaine");
+    expect(j.runs[0].log).toContain("DataForSEO");
+    expect(j.runs[0].status).toBe("FAILED");
 
     const done = await markDone(reco.id);
-    expect(done.status).toBe(200);
-    expect(await done.json()).toMatchObject({ ok: true, status: "DONE" });
-    expect((await db.prisma.seoRecommendation.findUniqueOrThrow({ where: { id: reco.id } })).status).toBe("DONE");
+    expect(done.status).toBe(409);
+    expect((await db.prisma.seoRecommendation.findUniqueOrThrow({ where: { id: reco.id } })).status).toBe("FAILED");
   });
 });
 

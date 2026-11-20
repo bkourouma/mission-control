@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ let exec: typeof import("../superviseur/executeurs/types");
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-approbation-"));
+  writeFileSync(join(dir, "approbation.db"), "");
   const url = toUrl(join(dir, "approbation.db"));
   process.env.DATABASE_URL = url;
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], {
@@ -109,11 +110,33 @@ function makeDeps(executors = fakeExecutors(), over: ApprovalDeps = {}) {
     return apply.applyRecommendation(id, { executors, now: () => now });
   });
   const checkBudget = vi.fn(async (): Promise<BudgetVerdict> => okBudget());
-  const deps: ApprovalDeps = { isEnabled: () => true, apply: applyFn, checkBudget, ...over };
+  const deps: ApprovalDeps = { isEnabled: () => true, apply: applyFn, checkBudget, evidence: async () => ({ ok: true, message: "" }), capability: async () => undefined, baseline: async () => undefined, ...over };
   return { deps, applied, applyFn, checkBudget };
 }
 
 describe("approbation d'une recommandation éligible", () => {
+  it("refuse l'approbation autonome lorsque le dossier de preuve ne reproduit pas la source", async () => {
+    const site = await mkSite();
+    const rec = await mkReco(site.id);
+    const { deps, applied } = makeDeps(fakeExecutors(), { evidence: undefined });
+    const out = await a.runAutoApproval({ now: T0 }, deps);
+    expect(out.processed).toBe(0);
+    expect(applied).toEqual([]);
+    expect(await statusOf(rec.id)).toBe("PROPOSED");
+    expect(out.notes.some(note => note.includes("Preuves insuffisantes"))).toBe(true);
+  });
+
+  it("refuse une correction CODE lorsque la capacité du site est désactivée", async () => {
+    const site = await mkSite();
+    const rec = await mkReco(site.id);
+    const { deps, applied } = makeDeps(fakeExecutors(), { capability: undefined });
+    const out = await a.runAutoApproval({ now: T0 }, deps);
+    expect(out.processed).toBe(0);
+    expect(applied).toEqual([]);
+    expect(await statusOf(rec.id)).toBe("PROPOSED");
+    expect(out.notes.some(note => note.includes("non autorisée"))).toBe(true);
+  });
+
   it("l'approuve, l'applique, écrit l'état et journalise AUTO_APPROVED", async () => {
     const s = await mkSite();
     const r = await mkReco(s.id, { title: "Titre de la page d'accueil" });
@@ -132,7 +155,7 @@ describe("approbation d'une recommandation éligible", () => {
     expect(JSON.parse(ev[0]!.detail!)).toEqual({ kind: "CODE", source: "AUDIT", priority: "HIGH", effort: "SMALL" });
   });
 
-  it("traite d'abord la plus haute priorité, puis le plus petit effort, puis la plus ancienne", async () => {
+  it("classe par valeur, confiance, effort et coût puis départage par priorité et ancienneté", async () => {
     const s = await mkSite();
     const medSmall = await mkReco(s.id, { priority: "MEDIUM", effort: "SMALL" });
     const highMedium = await mkReco(s.id, { priority: "HIGH", effort: "MEDIUM" });
@@ -140,7 +163,7 @@ describe("approbation d'une recommandation éligible", () => {
     const highSmallOld = await mkReco(s.id, { priority: "HIGH", effort: "SMALL", createdAt: new Date(T0.getTime() - 5000) });
     const { deps, applied } = makeDeps();
     await a.runAutoApproval({ now: T0 }, deps);
-    expect(applied).toEqual([highSmallOld.id, highSmallRecent.id, highMedium.id, medSmall.id]);
+    expect(applied).toEqual([highSmallOld.id, highSmallRecent.id, medSmall.id, highMedium.id]);
   });
 });
 
@@ -431,7 +454,7 @@ describe("erreurs d'application", () => {
       if (id === refused.id) throw new exec.ApplyError(409, "STATUT_REFUSE", "Refusée par l'application.");
       return real(id, now);
     });
-    const out = await a.runAutoApproval({ now: T0 }, { isEnabled: () => true, apply: applyFn, checkBudget: async () => okBudget() });
+    const out = await a.runAutoApproval({ now: T0 }, { isEnabled: () => true, apply: applyFn, checkBudget: async () => okBudget(), evidence: async () => ({ ok: true, message: "" }), capability: async () => undefined, baseline: async () => undefined });
     expect(await statusOf(refused.id)).toBe("PROPOSED");
     expect(await stateOf(refused.id)).toMatchObject({ approvedBy: null, approvalRule: null });
     expect(await statusOf(next.id)).toBe("IN_PROGRESS");
@@ -449,7 +472,7 @@ describe("erreurs d'application", () => {
       if (id === r1.id) throw new Error("jeton ghp_abcdefghijklmnopqrstuvwxyz0123456789 refusé");
       return real(id, now);
     });
-    const out = await a.runAutoApproval({ now: T0 }, { isEnabled: () => true, apply: applyFn, checkBudget: async () => okBudget() });
+    const out = await a.runAutoApproval({ now: T0 }, { isEnabled: () => true, apply: applyFn, checkBudget: async () => okBudget(), evidence: async () => ({ ok: true, message: "" }), capability: async () => undefined, baseline: async () => undefined });
     expect(out.processed).toBe(1);
     expect(out.errors).toHaveLength(1);
     expect(out.errors[0]).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
@@ -458,6 +481,23 @@ describe("erreurs d'application", () => {
 });
 
 describe("reprise des approbations bloquées par un plafond de l'exécuteur", () => {
+  it.each(["SOURCE", "KIND", "PRIORITY", "EFFORT", "ATTENTION", "ROLLBACK"])("refuse une reprise si la décision courante est révoquée : %s", async (reason) => {
+    const site = await mkSite();
+    const rec = await mkReco(site.id, { status: "APPROVED", decidedAt: T0 });
+    await db.prisma.autopilotRecState.create({ data: { recommendationId: rec.id, approvedBy: "AUTOPILOT", ...(reason === "ATTENTION" ? { attentionReason: "CI_FAILING", attentionAt: T0 } : {}), ...(reason === "ROLLBACK" ? { rollbackState: "DONE" } : {}) } });
+    if (reason === "SOURCE") await pol.saveSiteOverride(site.id, { autoApproveSources: ["ALERT"] }, "USER");
+    if (reason === "KIND") await pol.saveSiteOverride(site.id, { autoApproveKinds: ["WORDPRESS_DRAFT"] }, "USER");
+    if (reason === "PRIORITY") await pol.saveSiteOverride(site.id, { autoApprovePriorities: ["MEDIUM"] }, "USER");
+    if (reason === "EFFORT") await pol.saveSiteOverride(site.id, { autoApproveEfforts: ["MEDIUM"] }, "USER");
+    const { deps, applyFn, checkBudget } = makeDeps();
+    const result = await a.runAutoApproval({ now: T1 }, deps);
+    expect(result.processed).toBe(0);
+    expect(applyFn).not.toHaveBeenCalled();
+    expect(checkBudget).not.toHaveBeenCalled();
+    expect(await statusOf(rec.id)).toBe("APPROVED");
+    expect(result.notes[0]).toContain("suspendue");
+  });
+
   it("la recommandation reste APPROVED, une tentative par jour, sans nouvelle approbation", async () => {
     const s = await mkSite();
     const r = await mkReco(s.id, { title: "Bloquée" });

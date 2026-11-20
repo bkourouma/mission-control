@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +24,7 @@ let ce: typeof import("./controle-en-ligne");
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-fusion-"));
+  writeFileSync(join(dir, "fusion.db"), "");
   const url = toUrl(join(dir, "fusion.db"));
   process.env.DATABASE_URL = url;
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], {
@@ -139,6 +140,26 @@ const reload = (id: string) => db.prisma.seoRecommendation.findUniqueOrThrow({ w
 const events = (type?: string) => db.prisma.autopilotEvent.findMany({ where: type ? { type } : {}, orderBy: { createdAt: "asc" } });
 
 describe("parcours nominal", () => {
+  it.each(["AUTOPILOT", "USER"])("bloque une preuve source périmée avant fusion, approbation %s", async (approvedBy) => {
+    const site = await mkSite();
+    const old = new Date(NOW.getTime() - 8 * 86_400_000);
+    const audit = await db.prisma.siteAudit.create({ data: { siteId: site.id, status: "SUCCESS", trigger: "MANUAL", finishedAt: old } });
+    const page = await db.prisma.auditPage.create({ data: { auditId: audit.id, url: "https://exemple.com/", statusCode: 200 } });
+    await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: page.id, checkId: "title-missing", severity: "ERROR" } });
+    const reco = await mkReco(site.id, 7, { sourceRef: "title-missing" }, { approvedBy });
+    const { ensureRecommendationEvidence } = await import("../operations/preuves");
+    await ensureRecommendationEvidence(reco.id, old);
+    const { fns, port } = makePort();
+    const blocked = await run({ github: port });
+    expect(blocked.processed).toBe(0);
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect((await events("MERGE_BLOCKED")).some(event => event.message.includes("preuves source"))).toBe(true);
+    // Une mesure réellement actualisée ouvre la porte sans contourner CI, SHA ni vérificateur.
+    await db.prisma.siteAudit.update({ where: { id: audit.id }, data: { finishedAt: NOW } });
+    expect((await run({ github: port })).processed).toBe(1);
+    expect(fns.mergePullRequest).toHaveBeenCalledWith("acme/exemple", 7, { sha: SHA, method: "squash" });
+  });
+
   it("fusionne en trois temps : instantané, intention AVANT GitHub, confirmation, DEPLOYING", async () => {
     const site = await mkSite();
     const reco = await mkReco(site.id, 7);

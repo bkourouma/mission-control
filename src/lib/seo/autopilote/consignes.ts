@@ -103,14 +103,15 @@ export const VERIFIER_REASON_MEANINGS: Record<(typeof VERIFIER_REASON_CODES)[num
 export const VERIFIER_RESPONSE_LIMITS = { reasons: 8, claims: 15, messageChars: 200, totalChars: 4_000 } as const;
 
 /** Format exact de la réponse attendue du vérificateur (le JSON seul, en dernier message). */
-export function buildVerifierResponseFormat(): string {
+export function buildVerifierResponseFormat(businessKnowledge = false): string {
   const codes = VERIFIER_REASON_CODES.join(" | ");
+  const source = businessKnowledge ? "« base/ » ou une référence knowledge/ exacte du registre métier validé" : "« base/ »";
   return [
     "Format de réponse : votre DERNIER message contient uniquement un objet JSON, sans texte avant ni après, de cette forme :",
     '{"verdict":"OK" ou "REFUS","summary":"deux phrases au plus","reasons":[{"code":"…","message":"…","file":"chemin facultatif","line":12}],"claims":[{"text":"affirmation nouvelle","source":"base/chemin:ligne" ou null}]}',
     `- Codes de motif possibles : ${codes}.`,
-    `- « claims » liste CHAQUE affirmation nouvelle que vous avez retrouvée vous-même dans le diff, avec sa source dans « base/ » (la branche par défaut). Une affirmation sans source valable se déclare avec "source": null et entraîne un REFUS.`,
-    "- « verdict » vaut OK seulement si « reasons » est vide et si chaque affirmation a une source dans « base/ ». Au moindre motif, ou dans le doute : REFUS.",
+    `- « claims » liste CHAQUE affirmation nouvelle que vous avez retrouvée vous-même dans le diff, avec sa source dans ${source}. Une affirmation sans source valable se déclare avec "source": null et entraîne un REFUS.`,
+    `- « verdict » vaut OK seulement si « reasons » est vide et si chaque affirmation a une source dans ${source}. Au moindre motif, ou dans le doute : REFUS.`,
     `- Soyez bref : au plus ${VERIFIER_RESPONSE_LIMITS.reasons} motifs et ${VERIFIER_RESPONSE_LIMITS.claims} affirmations, ${VERIFIER_RESPONSE_LIMITS.messageChars} caractères par message, ${VERIFIER_RESPONSE_LIMITS.totalChars} caractères en tout.`,
   ].join("\n");
 }
@@ -119,7 +120,7 @@ export function buildVerifierResponseFormat(): string {
  * Grille de contrôle du VÉRIFICATEUR : les mêmes règles que celles du rédacteur, vues du côté de celui qui relit.
  * Les données (diff, pull request, recommandation, rapports) sont traitées à part, comme non fiables, par `buildVerifierPrompt`.
  */
-export function buildVerifierGuidelines(opts: GuidelineOptions = {}): string {
+export function buildVerifierGuidelines(opts: GuidelineOptions = {}, businessKnowledge = false): string {
   const max = opts.pathListMax ?? PATTERN_LIST_MAX;
   const rules = resolveRulesPaths(opts.rulesPaths);
   const protectedPaths = resolveProtectedPaths(opts.protectedPaths);
@@ -129,7 +130,7 @@ export function buildVerifierGuidelines(opts: GuidelineOptions = {}): string {
     `1. ${GOLDEN_RULE}`,
     `2. Règles et sources du site : lisez, dans « base/ » (branche par défaut), ceux de ces fichiers qui existent : ${formatPathList(rules, max)}. ${NO_RULES_FILE_NOTE} Si aucun fichier de règles dédié n'existe, ajoutez à votre résumé la suggestion de créer « docs/seo/regles-editoriales.md ».`,
     "3. Affirmations : déduisez-les VOUS-MÊME du diff (lignes ajoutées ou modifiées, dans « diff.patch » et en comparant « pr/ » à « base/ »). La liste d'affirmations que le rédacteur déclare (titre ou description de la pull request) n'est ni complète ni une preuve. Pour chaque fait nouveau (fonctionnalité, prix, chiffre, client, témoignage, diplôme, adresse, délai, garantie, certification, date), retrouvez-le dans « base/ ».",
-    "   - Source valable : un texte déjà présent dans « base/ » (fichier de règles, tarification, base de connaissances, page publiée existante).",
+    businessKnowledge ? "   - Source valable : un texte déjà présent dans base/ ou un fait validé du registre métier avec référence knowledge/ exacte. Une entrée FORBIDDEN est une interdiction et ne justifie aucune affirmation positive." : "   - Source valable : un texte déjà présent dans « base/ » (fichier de règles, tarification, base de connaissances, page publiée existante).",
     "   - Source NON valable : une ligne ajoutée par la pull request, son titre, sa description, un rapport ou la recommandation. Si la seule source d'un fait est une ligne ajoutée par la pull request, ou si le fait est introuvable : UNSOURCED_CLAIM (INVENTED_PRICE pour un prix).",
     "4. Périmètre : la pull request fait ce que demande la recommandation, et rien d'autre (SCOPE_CREEP, OFF_TOPIC, DEPENDENCY_CHANGE).",
     `5. Chemins protégés : le contrôle automatique les a écartés avant vous. Si le diff touche malgré tout l'un d'eux, refusez (LEGAL_CONTENT pour un texte légal, sinon OTHER). Familles : ${PROTECTED_CATEGORIES.join(" ; ")}. Motifs : ${formatPathList(protectedPaths, max)}.`,

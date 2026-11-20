@@ -16,6 +16,10 @@
  * Aucune règle ne dépend de l'horloge.
  */
 import { prisma } from "@/lib/db";
+import { evidenceApprovalGate } from "../operations/preuves";
+import { captureOutcomeBaseline } from "../operations/effets";
+import { assertSiteCapability } from "../operations/capacites";
+import { buildRecommendationPriorities } from "../operations/diagnostic";
 import { maskSecrets } from "../superviseur/masque";
 import { OCCUPYING_STATUSES } from "../superviseur/executeurs/plafonds";
 import { applyRecommendation } from "../superviseur/executeurs/appliquer";
@@ -94,6 +98,9 @@ export interface ApprovalDeps {
   checkBudget?: (siteId: string, now?: Date) => Promise<BudgetVerdict>;
   apply?: (id: string, now: Date) => Promise<ApplyResult>;
   record?: (input: AutopilotEventInput, now?: Date) => Promise<unknown>;
+  evidence?: (id: string, now: Date) => Promise<{ ok: boolean; message: string }>;
+  baseline?: (id: string, now: Date) => Promise<unknown>;
+  capability?: (siteId: string, capability: "CODE", now: Date) => Promise<unknown>;
 }
 
 const PRIORITY_RANK: Record<RecommendationPriority, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
@@ -132,6 +139,9 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
   const checkBudget = deps.checkBudget ?? checkAiBudget;
   const apply = deps.apply ?? ((id: string, now: Date) => applyRecommendation(id, { now: () => now, origin: "AUTOPILOT" }));
   const record = deps.record ?? recordEvent;
+  const evidence = deps.evidence ?? evidenceApprovalGate;
+  const baseline = deps.baseline ?? captureOutcomeBaseline;
+  const capability = deps.capability ?? assertSiteCapability;
   const { now } = ctx;
   const dayStart = startOfUtcDay(now);
 
@@ -199,6 +209,19 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
       .map(toRecommendation)
       .sort(byPriority);
     for (const rec of stuck) {
+      const state = await getRecState(rec.id);
+      // La décision précédente ne dispense pas de respecter une politique révoquée.
+      // L'approbation est déjà comptée, mais les plafonds PR et budgets restent applicables.
+      const currentDecision = evaluateAutoApproval({
+        rec: { ...rec, status: "PROPOSED" }, policy,
+        counters: { ...counters, approvedToday: 0 },
+        state: state ? { attentionReason: state.attentionReason, rollbackState: state.rollbackState } : null,
+        reopenedByUser: false,
+      });
+      if (!currentDecision.approve) {
+        out.notes.push(`Reprise de « ${rec.title} » suspendue : ${currentDecision.message}`);
+        continue;
+      }
       if (rec.kind === "CODE" && counters.openPrs >= policy.maxOpenPrs) continue;
       const tried = await listEvents({ recommendationId: rec.id, types: ["APPROVAL_SKIPPED"], from: dayStart, limit: 1 });
       if (tried.total > 0) continue;
@@ -211,6 +234,7 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
         continue;
       }
       try {
+        if (!(await beforeApply(rec))) continue;
         await apply(rec.id, now);
         out.processed += 1;
         if (rec.kind === "CODE") counters.openPrs += 1;
@@ -222,7 +246,13 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
 
     // 2. Recommandations PROPOSED.
     const proposed = (await prisma.seoRecommendation.findMany({ where: { siteId, status: "PROPOSED" } })).map(toRecommendation).sort(byPriority);
+    const ranking = await buildRecommendationPriorities(proposed, now);
+    proposed.sort((a, b) => (ranking.get(b.id)?.score ?? 0) - (ranking.get(a.id)?.score ?? 0) || byPriority(a, b));
     for (const rec of proposed) {
+      if (ranking.get(rec.id)?.blocked) {
+        out.notes.push(`« ${rec.title} » attend la fin d'une autre action sur la même page.`);
+        continue;
+      }
       const state = await getRecState(rec.id);
       const input: ApprovalInput = {
         rec,
@@ -242,6 +272,8 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
         if (decision.rule.startsWith("CAP_")) refusedByCap.set(decision.rule, (refusedByCap.get(decision.rule) ?? 0) + 1);
         continue;
       }
+
+      if (!(await beforeApply(rec))) continue;
 
       // L'intention d'abord : si le cycle s'interrompt pendant l'application, la reprise sait que l'autopilote avait approuvé.
       await patchRecState(rec.id, { approvedBy: "AUTOPILOT", approvalRule: "POLICY_MATCH" });
@@ -279,6 +311,22 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
         { type: "APPROVAL_SKIPPED", siteId, rule, actor: "AUTOPILOT", severity: BUDGET_RULES.includes(rule) ? "WARNING" : "INFO", message, detail: { waiting: count } },
         now,
       );
+    }
+  }
+
+  async function beforeApply(rec: Recommendation): Promise<boolean> {
+    try {
+      const proof = await evidence(rec.id, now);
+      if (!proof.ok) {
+        out.notes.push(`« ${rec.title} » : ${proof.message}`);
+        return false;
+      }
+      if (rec.kind === "CODE") await capability(rec.siteId, "CODE", now);
+      await baseline(rec.id, now);
+      return true;
+    } catch (error) {
+      out.notes.push(`« ${rec.title} » : qualification ou preuves indisponibles (${errText(error)}).`);
+      return false;
     }
   }
 

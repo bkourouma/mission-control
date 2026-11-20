@@ -74,6 +74,12 @@ function sentBody(s: ReturnType<typeof setup>, call = 0): any {
 afterEach(() => vi.restoreAllMocks());
 
 describe("aiSearch", () => {
+  it("la file durable peut désactiver les réessais réseau après un envoi payant ambigu", async () => {
+    const s = setup([new Error("Network after write"), reply({ content: "Ne doit pas être demandé" })]);
+    await expect(s.client.aiSearch({ ...opts, retryTransientErrors: false })).rejects.toMatchObject({ code: "network" });
+    expect(s.fetch).toHaveBeenCalledTimes(1);
+    expect(s.sleep).not.toHaveBeenCalled();
+  });
   it("rend le texte et les sources des annotations url_citation", async () => {
     const s = setup([
       reply({

@@ -15,18 +15,6 @@ function ctx(r: Recommendation) {
   return { c, log };
 }
 
-function deps() {
-  return {
-    enqueueAudit: vi.fn(async (): Promise<{ ok: true } | { ok: false; message: string; code?: string }> => ({ ok: true })),
-    requestSpeedMeasure: vi.fn(
-      async (): Promise<{ status: "started"; planned: number } | { status: "nothing"; message: string } | { status: "refused"; code: number; message: string }> => ({
-        status: "started",
-        planned: 3,
-      }),
-    ),
-  };
-}
-
 describe("classifyAuto", () => {
   it("POSITIONS : source ou mots", () => {
     expect(classifyAuto(rec({ source: "POSITIONS" }))).toBe("POSITIONS");
@@ -46,60 +34,18 @@ describe("classifyAuto", () => {
 });
 
 describe("createAutoExecutor", () => {
-  it("a le type EXTERNAL_AUTO et un contrôle qui résout", async () => {
-    const ex = createAutoExecutor(deps());
-    expect(ex.kind).toBe("EXTERNAL_AUTO");
-    await expect(ex.check(rec(), site)).resolves.toBeUndefined();
-  });
-
-  it("audit : mis en file", async () => {
-    const d = deps();
-    const { c } = ctx(rec());
-    expect(await createAutoExecutor(d).run(c)).toEqual({ type: "done", summary: "Un audit a été mis en file : ses résultats alimenteront la boîte de réception." });
-    expect(d.enqueueAudit).toHaveBeenCalledWith("s1");
-    expect(d.requestSpeedMeasure).not.toHaveBeenCalled();
-  });
-
-  it("audit : déjà en cours", async () => {
-    const d = deps();
-    d.enqueueAudit.mockResolvedValue({ ok: false, message: "x", code: "AUDIT_ALREADY_RUNNING" });
-    expect(await createAutoExecutor(d).run(ctx(rec()).c)).toEqual({ type: "done", summary: "Un audit est déjà en file ou en cours : il fera ce relevé." });
-  });
-
-  it("audit : autre refus lève une erreur", async () => {
-    const d = deps();
-    d.enqueueAudit.mockResolvedValue({ ok: false, message: "Rendu JavaScript impossible." });
-    await expect(createAutoExecutor(d).run(ctx(rec()).c)).rejects.toThrow("Rendu JavaScript impossible.");
-  });
-
-  it("vitesse : started, nothing, 409 et autre refus", async () => {
-    const d = deps();
-    const c = ctx(rec({ title: "Améliorer la vitesse" })).c;
-    const ex = createAutoExecutor(d);
-    const out = await ex.run(c);
-    expect(out.type).toBe("done");
-    expect(out.summary).toContain("3 mesures");
-    expect(d.requestSpeedMeasure).toHaveBeenCalledWith("s1");
-    expect(d.enqueueAudit).not.toHaveBeenCalled();
-
-    d.requestSpeedMeasure.mockResolvedValue({ status: "nothing", message: "Tout est déjà mesuré." });
-    expect(await ex.run(c)).toEqual({ type: "done", summary: "Tout est déjà mesuré." });
-
-    d.requestSpeedMeasure.mockResolvedValue({ status: "refused", code: 409, message: "x" });
-    expect(await ex.run(c)).toEqual({ type: "done", summary: "Une mesure est déjà en cours." });
-
-    d.requestSpeedMeasure.mockResolvedValue({ status: "refused", code: 429, message: "Limite atteinte." });
-    await expect(ex.run(c)).rejects.toThrow("Limite atteinte.");
-  });
-
-  it("positions : rien n'est appelé, waiting, journal renseigné", async () => {
-    const d = deps();
-    const { c, log } = ctx(rec({ source: "POSITIONS" }));
-    const out = await createAutoExecutor(d).run(c);
-    expect(d.enqueueAudit).not.toHaveBeenCalled();
-    expect(d.requestSpeedMeasure).not.toHaveBeenCalled();
-    expect(out.type).toBe("waiting");
-    expect(out.summary).toContain("Relever maintenant");
+  it.each(["AUDIT", "SPEED", "POSITIONS"] as const)("%s conserve l’exécution ouverte jusqu’à la mesure", async kind => {
+    const enqueueCollection = vi.fn(async () => ({ id: "job" }));
+    const input = kind === "SPEED" ? rec({ title: "Mesurer la vitesse" }) : rec({ source: kind === "POSITIONS" ? "POSITIONS" : "AUDIT" });
+    const { c, log } = ctx(input);
+    const result = await createAutoExecutor({ enqueueCollection }).run(c);
+    expect(enqueueCollection).toHaveBeenCalledWith({ siteId: "s1", kind, recommendationId: "r1", actionRunId: "a1" });
+    expect(result.type).toBe("waiting");
+    expect(result).toHaveProperty("keepActionRunOpen", true);
     expect(log).toHaveBeenCalled();
+  });
+  it("propage un refus sans annoncer de mesure obtenue", async () => {
+    const enqueueCollection = vi.fn(async () => { throw new Error("Plafond atteint"); });
+    await expect(createAutoExecutor({ enqueueCollection }).run(ctx(rec()).c)).rejects.toThrow("Plafond atteint");
   });
 });

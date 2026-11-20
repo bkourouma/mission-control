@@ -128,6 +128,7 @@ export interface AuditStore {
 // ───────────── Rendu JavaScript (render.ts) ─────────────
 
 export interface RenderedPage {
+  experience?: import("./render-experience").PageExperience | null;
   /** DOM sérialisé après exécution du JavaScript. */
   html: string;
   /** Code de la navigation principale si connu. */
@@ -139,7 +140,7 @@ export interface RenderedPage {
 }
 
 export interface PageRenderer {
-  render(url: string, opts?: { timeoutMs?: number }): Promise<RenderedPage>;
+  render(url: string, opts?: { timeoutMs?: number; inspectExperience?: boolean; conversionSelectors?: string[] }): Promise<RenderedPage>;
   /** Ferme le navigateur ; sans effet s'il l'est déjà. */
   close(): Promise<void>;
 }

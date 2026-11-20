@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ let statuts: typeof import("./statuts");
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-prstatus-"));
   const url = "file:" + join(dir, "prstatus.db").split("\\").join("/");
+  writeFileSync(join(dir, "prstatus.db"), "");
   process.env.DATABASE_URL = url;
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
   db = await import("@/lib/db");
@@ -103,6 +104,14 @@ async function linked(status: RecommendationStatus, over: RecOver = {}) {
 }
 
 describe("rapprochement", () => {
+  it("suit une correction déterministe par URL jusqu’à l’intégration sans run rédacteur", async () => {
+    const id = await mkRec("PR_OPEN", { claudeRunId: null, prUrl: PR_URL, prNumber: 8, prState: "OPEN", ciState: "PENDING" });
+    const integration = { repo: REPO, branch: "claude/integration", verdict: "READY_TO_MERGE", previewUrl: "https://preview.example.com", pullRequests: [8] };
+    const result = await apply(snap([pr({ runId: null, issueNumber: null, branch: "claude/seo-lang-r1" })], [integration]));
+    expect(result.matched).toBe(1);
+    expect(await row(id)).toMatchObject({ claudeRunId: null, status: "READY_TO_MERGE", ciState: "SUCCESS", prUrl: PR_URL });
+    expect(await db.prisma.claudeRun.count()).toBe(0);
+  });
   it("par runId d'abord", async () => {
     const { run, id } = await linked("IN_PROGRESS");
     const res = await apply(snap([pr({ runId: run.id, issueNumber: 999 })]));

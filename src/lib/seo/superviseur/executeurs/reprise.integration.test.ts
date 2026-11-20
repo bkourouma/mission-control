@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ let reprise: typeof import("./reprise");
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-reprise-"));
   const url = toUrl(join(dir, "reprise.db"));
+  writeFileSync(join(dir, "reprise.db"), "");
   process.env.DATABASE_URL = url;
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], {
     env: { ...process.env, DATABASE_URL: url },

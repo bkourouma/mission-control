@@ -56,6 +56,7 @@ export async function closeStaleExecutions(
 
   for (const a of stale) {
     try {
+      if (a.kind === "EXTERNAL_AUTO" && await prisma.seoCollectionJob.findFirst({ where: { actionRunId: a.id, status: { in: ["QUEUED", "RUNNING", "WAITING"] } }, select: { id: true } })) continue;
       let costUsd: number | null = null;
       if (a.kind === "CODE" && a.recommendation.claudeRunId) {
         const run = await prisma.claudeRun.findUnique({ where: { id: a.recommendation.claudeRunId }, select: { status: true, costUsd: true } });

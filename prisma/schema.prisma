@@ -2371,3 +2371,215 @@ model OutreachMessage {
   @@index([eventId, kind])
   @@index([contactId, sentAt])
 }
+
+// Dossiers de preuve versionnés. Une empreinte identifie une observation reproductible.
+model SeoEvidence {
+  id               String   @id @default(cuid())
+  recommendationId String
+  siteId           String
+  fingerprint      String
+  source           String
+  observedAt       DateTime
+  expiresAt        DateTime
+  capturedAt       DateTime @default(now())
+  sourceRef        String?
+  facts            String
+  hypothesis       String
+  confidence       Float
+  risk             String
+  expectedImpact   String
+  successCriterion String
+  eligible         Boolean
+  blockers         String
+  @@unique([recommendationId, fingerprint])
+  @@index([siteId, capturedAt])
+  @@index([recommendationId, capturedAt])
+}
+
+// L'instantané BASELINE n'est jamais réécrit. Les autres lignes sont des fenêtres de suivi.
+model SeoOutcome {
+  id               String   @id @default(cuid())
+  recommendationId String
+  siteId           String
+  horizonDays      Int
+  state            String   @default("WAITING")
+  baselineAt       DateTime
+  appliedAt        DateTime?
+  dueAt            DateTime?
+  measuredAt       DateTime?
+  leaseUntil       DateTime?
+  snapshot         String
+  assessment       String?
+  costUsd          Float?
+  createdAt        DateTime @default(now())
+  @@unique([recommendationId, horizonDays])
+  @@index([state, dueAt])
+  @@index([siteId, createdAt])
+}
+
+model SeoBusinessGoal {
+  id             String   @id @default(cuid())
+  siteId         String
+  name           String
+  metric         String
+  targetValue    Float?
+  currency       String?
+  country        String?
+  language       String?
+  device         String?
+  pagePath       String?
+  valuePerResult Float?
+  enabled        Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  @@index([siteId, enabled])
+}
+// Persistent work and budget reservations. Nullable activeKey is unique only while work is outstanding.
+model SeoCollectionJob {
+  id               String   @id @default(cuid())
+  siteId           String
+  kind             String
+  activeKey        String?  @unique
+  payload          String   @default("{}")
+  result           String?
+  status           String   @default("QUEUED")
+  stage            String   @default("REQUESTED")
+  attempts         Int      @default(0)
+  maxAttempts      Int      @default(3)
+  availableAt      DateTime @default(now())
+  leaseToken       String?
+  leaseUntil       DateTime?
+  heartbeatAt      DateTime?
+  reservationUsd   Float    @default(0)
+  budgetPool       String?
+  budgetMonth      String?
+  actionRunId      String?
+  recommendationId String?
+  error            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  finishedAt       DateTime?
+
+  @@index([status, availableAt])
+  @@index([siteId, kind, createdAt])
+  @@index([budgetPool, budgetMonth, status])
+}
+
+model SeoCollectionSchedule {
+  id              String   @id @default(cuid())
+  siteId          String
+  kind            String
+  enabled         Boolean  @default(false)
+  intervalHours   Int      @default(168)
+  maxCostUsd      Float    @default(0)
+  nextRunAt       DateTime @default(now())
+  payload         String   @default("{}")
+  lastJobId       String?
+  lastError       String?
+  updatedAt       DateTime @updatedAt
+
+  @@unique([siteId, kind])
+  @@index([enabled, nextRunAt])
+}
+// Qualification et capacités d'autonomie, séparées des recommandations historiques.
+model SeoSiteReadiness {
+  siteId String @id
+  checkedAt DateTime
+  repository String?
+  headSha String?
+  technology String
+  languages String @default("[]")
+  connections String @default("{}")
+  scripts String @default("{}")
+  workflows String @default("[]")
+  blockers String @default("[]")
+  chainVerifiedAt DateTime?
+  chainSha String?
+}
+
+model SeoCapability {
+  id String @id @default(cuid())
+  siteId String
+  capability String
+  enabled Boolean @default(false)
+  maxFiles Int @default(5)
+  maxChangedLines Int @default(150)
+  updatedAt DateTime @updatedAt
+  @@unique([siteId, capability])
+}
+
+model SeoBusinessFact {
+  id String @id @default(cuid())
+  siteId String
+  kind String
+  statement String
+  source String
+  validatedAt DateTime?
+  reviewAt DateTime
+  updatedAt DateTime @updatedAt
+  @@index([siteId, reviewAt])
+}
+
+model SeoPublication {
+  id String @id @default(cuid())
+  siteId String
+  documentId String @unique
+  postId Int
+  contentHash String
+  status String @default("PREPARED")
+  previousStatus String @default("draft")
+  publishedAt DateTime?
+  verifiedAt DateTime?
+  error String?
+  updatedAt DateTime @updatedAt
+  @@index([siteId, status])
+}
+
+model SeoDeploymentObservation {
+  id           String   @id @default(cuid())
+  siteId       String
+  repo         String
+  commitSha    String
+  runId        String
+  runUrl       String
+  state        String   @default("WAITING")
+  baseline     String?
+  report       String?
+  checkedAt    DateTime?
+  nextCheckAt  DateTime @default(now())
+  attempts     Int      @default(0)
+  leaseToken   String?
+  leaseUntil   DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([siteId, runId])
+  @@index([state, nextCheckAt])
+}
+
+// Minimized bot observations: no IP, query string or raw user-agent is retained.
+model SeoCollectionRobotDay {
+  id        String   @id @default(cuid())
+  siteId    String
+  day       String
+  path      String
+  bot       String
+  status    Int
+  count     Int      @default(1)
+  lastAt    DateTime
+
+  @@unique([siteId, day, path, bot, status])
+  @@index([siteId, day])
+}
+// Exactly-once batch aggregation for acknowledged or replayed log-shipping requests.
+model SeoCollectionRobotReceipt {
+  id         String   @id @default(cuid())
+  siteId     String
+  batchId    String
+  accepted   Int
+  rejected   Int
+  receivedAt DateTime @default(now())
+
+  @@unique([siteId, batchId])
+  @@index([receivedAt])
+}

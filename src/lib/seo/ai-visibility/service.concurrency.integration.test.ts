@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +21,7 @@ let svc: typeof import("./service");
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-aivis-conc-"));
   const url = `file:${join(dir, "test.db").replace(/\\/g, "/")}`;
+  writeFileSync(join(dir, "test.db"), "");
   process.env.DATABASE_URL = url;
   execFileSync(process.execPath, [join(process.cwd(), "node_modules/prisma/build/index.js"), "migrate", "deploy"], { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
   db = await import("@/lib/db");

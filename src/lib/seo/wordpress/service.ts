@@ -7,7 +7,7 @@ import { decryptJson, encryptJson } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { buildPostPayload, suggestExcerpt } from "./article";
-import { createWordPressClient, type WordPressClient } from "./client";
+import { createWordPressClient, type WordPressClient, type WordPressPublicationClient } from "./client";
 import { wpErrorUserMessage } from "./errors";
 import { wordpressConnectionInputSchema, wordpressPublishRequestSchema, wordpressTestInputSchema } from "./schemas";
 import { normalizeSiteUrl } from "./site-url";
@@ -125,6 +125,21 @@ async function loadClient(siteId: string): Promise<{ client: WordPressClient; ro
   if (!row) throw new HttpError(400, "WordPress n'est pas relié à ce site : configurez-le dans Paramètres › WordPress.");
   const creds = readCredentials(row.credentialsEnc);
   return { client: createWordPressClient({ baseUrl: row.url, username: creds.username, appPassword: creds.appPassword, transport: transport() }), row };
+}
+
+/** Client de publication réservé au moteur de politique, avec le transport sécurisé habituel. */
+export async function loadWordPressPublicationClient(siteId: string): Promise<{ client: WordPressPublicationClient; siteUrl: string }> {
+  await requireSite(siteId, { active: true });
+  const row = await prisma.seoWordPressConnection.findUnique({ where: { siteId } });
+  if (!row) throw new HttpError(409, "Connexion WordPress absente");
+  const credentials = readCredentials(row.credentialsEnc);
+  return { client: createWordPressClient({ baseUrl: row.url, ...credentials, transport: transport() }), siteUrl: row.url };
+}
+
+export async function testWordPressPublicationConnection(siteId: string): Promise<boolean> {
+  const { client } = await loadWordPressPublicationClient(siteId);
+  try { await client.assertCanPublish(); return true; }
+  catch { return false; }
 }
 
 async function recordTest(siteId: string, ok: boolean, message: string): Promise<void> {

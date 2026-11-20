@@ -42,7 +42,7 @@ import { buildVisibilityCsv, visibilityCsvFilename, type VisibilityCsvRow } from
 import { estimateCallCostUsd, getVisibilityModels, modelLabel } from "./models";
 import { buildVisibilityMessages, normalizePromptText, planKeywordImport, promptKey, promptTextSchema } from "./prompts";
 import { buildQuote, checkQuote } from "./quote";
-import { executeRun, pairKey, type RunnerPair, type RunnerSearch, type RunnerStore, type RunReport, type SavedResult } from "./runner";
+import { executeRun, pairKey, MODEL_UNAVAILABLE_MESSAGE, type RunnerPair, type RunnerSearch, type RunnerStore, type RunReport, type SavedResult } from "./runner";
 import { buildMatrix, computeTrend, scoreByModel, shareOfVoice, summarize } from "./scores";
 import {
   EXCERPT_MAX_CHARS,
@@ -492,7 +492,7 @@ async function toRunDto(run: RunRow): Promise<VisibilityRunDto> {
     estimatedCostUsd: run.estimatedCostUsd,
     costUsd: run.costUsd,
     message: orphan ? ORPHAN_MESSAGE : run.error,
-    resumable: state !== "DONE" && !entry && !durable && !ambiguous && succeeded < total,
+    resumable: state !== "DONE" && run.error !== MODEL_UNAVAILABLE_MESSAGE && !entry && !durable && !ambiguous && succeeded < total,
     resumeEstimateUsd: resumeEstimate(run.promptCount, models, okByModel),
     // Une annulation déjà demandée n'est plus annulable (l'exécution est en train de s'arrêter).
     cancellable: Boolean((queued && queued.stage !== "CANCEL_REQUESTED") || (entry && !entry.controller.signal.aborted)),
@@ -897,6 +897,13 @@ export async function processDurableVisibilityRun(siteId: string, runId: string,
       throw new Error("Collecte annulée");
     }
     await finishRun(runId, report, { cancelled: activeSignal.aborted });
+    if (report.stopReason === "model_unavailable") {
+      await prisma.seoCollectionJob.updateMany({ where: { id: lease.id, leaseToken: lease.leaseToken, status: "RUNNING" }, data: {
+        status: "FAILED", stage: "MODEL_UNAVAILABLE", error: MODEL_UNAVAILABLE_MESSAGE,
+        activeKey: null, leaseToken: null, leaseUntil: null, finishedAt: new Date(),
+      } });
+      throw new Error("Relevé partiel : modèle indisponible définitivement.");
+    }
     const row = await prisma.seoAiVisibilityRun.findUniqueOrThrow({ where: { id: runId } });
     if (row.state !== "DONE") throw new Error("Le relevé est incomplet.");
   } finally { clearInterval(poll); }

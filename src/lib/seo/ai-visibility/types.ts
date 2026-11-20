@@ -28,10 +28,9 @@ export const MAX_COMPETITORS_STORED = 10;
 /** Jetons de sortie demandés au modèle pour une réponse (sert aussi au plafond d'IA). */
 export const VISIBILITY_ANSWER_MAX_TOKENS = 700;
 
-/** Modèles par défaut (identifiants OpenRouter) : trois modèles qui consultent le web. Réglables par `SEO_AI_VISIBILITY_MODELS`. */
+/** Modèles par défaut (identifiants OpenRouter), réglables par `SEO_AI_VISIBILITY_MODELS`. */
 export const DEFAULT_VISIBILITY_MODELS = [
   "perplexity/sonar",
-  "openai/gpt-4o-mini-search-preview",
   "google/gemini-2.5-flash:online",
 ] as const;
 

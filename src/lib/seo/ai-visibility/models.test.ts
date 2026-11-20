@@ -51,7 +51,7 @@ describe("getVisibilityModels", () => {
 
 describe("modelLabel", () => {
   it("donne les libellés des modèles par défaut", () => {
-    expect(DEFAULT_VISIBILITY_MODELS.map(modelLabel)).toEqual(["Perplexity Sonar", "GPT-4o mini Search", "Gemini 2.5 Flash (web)"]);
+    expect(DEFAULT_VISIBILITY_MODELS.map(modelLabel)).toEqual(["Perplexity Sonar", "Gemini 2.5 Flash (web)"]);
   });
   it("déduit un libellé pour les autres modèles", () => {
     expect(modelLabel("openai/gpt-4o")).toBe("gpt-4o");

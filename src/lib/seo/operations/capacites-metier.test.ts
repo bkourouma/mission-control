@@ -276,7 +276,12 @@ describe("capacités liées au site et à la chaîne", () => {
       },
       { jobs: [{ name: "deploy", conclusion: "success", steps: [] }] },
     ];
-    const fetch = vi.fn(async () => Response.json(responses.shift()));
+    const fetch = vi.fn(async (url: unknown) => {
+      // GitHub répond réellement 404 pour /repos/owner/repo/.
+      if (String(url) === "https://api.github.com/repos/owner/repo/")
+        return new Response(null, { status: 404 });
+      return Response.json(responses.shift());
+    });
     const row = await refreshSiteReadiness("site", {
       fetch,
       token: "secret",
@@ -284,6 +289,9 @@ describe("capacités liées au site et à la chaîne", () => {
     });
     expect(row.chainSha).toBe(sha);
     expect(JSON.parse(row.blockers)).toEqual([]);
+    expect(fetch.mock.calls[0][0]).toBe(
+      "https://api.github.com/repos/owner/repo",
+    );
   });
   it("ne prend pas une sonde de santé du déploiement pour l'exécution des tests du projet", async () => {
     db.projectRepo.findFirst.mockResolvedValue({ fullName: "owner/repo" });

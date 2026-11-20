@@ -206,6 +206,10 @@ export function OperationsScreen({
               ],
               ["Réouvertures en attente", data.metrics.reopenedByUser],
               ["Mesures obtenues", data.metrics.measurementsObtained],
+              [
+                "Collectes sans nouvelle mesure (cache)",
+                data.metrics.cachedCollections,
+              ],
               ["Échecs", data.metrics.failed],
               ["Retours arrière", data.metrics.rolledBack],
               [

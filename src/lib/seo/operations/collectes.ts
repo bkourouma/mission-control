@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import type { SeoCollectionJob } from "@/generated/prisma/client";
 import { HttpError } from "@/lib/http";
+import { hasNewSpeedMeasurements } from "./collection-results";
 import {
   COLLECTION_ACTIVE,
   COLLECTION_KINDS,
@@ -79,9 +80,8 @@ export async function enqueueAutomaticMeasure(
 ) {
   if (input.kind !== "POSITIONS") return enqueueCollection(input);
   const { tryCreateDataForSeoClient } = await import("@/lib/dataforseo/client");
-  const { createPrismaSpendLedger } = await import(
-    "@/lib/dataforseo/spend-prisma"
-  );
+  const { createPrismaSpendLedger } =
+    await import("@/lib/dataforseo/spend-prisma");
   const { requestOnDemandRanks } = await import("../rank-on-demand");
   const client = tryCreateDataForSeoClient({
     ledger: createPrismaSpendLedger(),
@@ -211,7 +211,7 @@ async function planSchedules(now: Date) {
   }
 }
 
-async function runCollection(
+export async function runCollection(
   job: SeoCollectionJob,
   signal: AbortSignal,
 ): Promise<CollectionResult> {
@@ -235,9 +235,8 @@ async function runCollection(
     };
   }
   if (job.kind === "AI_VISIBILITY") {
-    const { processDurableVisibilityRun } = await import(
-      "../ai-visibility/service"
-    );
+    const { processDurableVisibilityRun } =
+      await import("../ai-visibility/service");
     if (typeof payload.runId !== "string")
       throw new Error("Relevé IA manquant.");
     await processDurableVisibilityRun(site.id, payload.runId, signal, job);
@@ -282,6 +281,7 @@ async function runCollection(
     const { runSpeedSeries } = await import("../speed/measure");
     const { chooseSpeedPages } = await import("../speed/pages");
     const urls = (await chooseSpeedPages(site.id)).slice(0, 3);
+    const startedAt = new Date();
     const summary = await runSpeedSeries(site.id, {
       urls,
       deadlineMs: 4 * 60_000,
@@ -289,10 +289,69 @@ async function runCollection(
     if (
       summary.failed ||
       summary.stoppedBy ||
-      summary.measured + summary.skipped === 0
+      summary.planned !== urls.length * 2 ||
+      summary.measured + summary.skipped !== summary.planned ||
+      summary.planned === 0
     )
       throw new Error("Mesure de vitesse incomplète.");
-    return { status: "DONE", stage: "MEASURED", result: { ...summary } };
+    // A skipped request is reusable only if every expected URL/device has a real,
+    // successful observation from today. A P2002 alone does not prove success.
+    const completedAt = new Date();
+    const date = startedAt.toISOString().slice(0, 10);
+    const rows = await prisma.pageSpeedMeasure.findMany({
+      where: { siteId: site.id, date, url: { in: urls }, error: null },
+      select: {
+        id: true,
+        url: true,
+        device: true,
+        fetchedAt: true,
+        error: true,
+        labScore: true,
+        labLcpMs: true,
+        cruxLcpMs: true,
+        cruxInpMs: true,
+        cruxCls: true,
+      },
+    });
+    const valid = rows.filter(
+      (row) =>
+        row.error === null &&
+        row.fetchedAt.toISOString().slice(0, 10) === date &&
+        row.fetchedAt <= completedAt &&
+        [
+          row.labScore,
+          row.labLcpMs,
+          row.cruxLcpMs,
+          row.cruxInpMs,
+          row.cruxCls,
+        ].some((n) => typeof n === "number" && Number.isFinite(n)),
+    );
+    const pairs = new Set(valid.map((row) => `${row.url}|${row.device}`));
+    if (
+      urls.some((url) =>
+        ["MOBILE", "DESKTOP"].some((device) => !pairs.has(`${url}|${device}`)),
+      )
+    )
+      throw new Error("Preuve de mesure de vitesse incomplète.");
+    const measured = summary.measured;
+    return {
+      status: "DONE",
+      stage: measured > 0 ? "MEASURED" : "CACHED",
+      result: {
+        ...summary,
+        outcome: measured > 0 ? "NEW_MEASUREMENTS" : "CACHE_REUSED",
+        evidence: valid.map((row) => ({
+          id: row.id,
+          url: row.url,
+          device: row.device,
+          fetchedAt: row.fetchedAt.toISOString(),
+        })),
+        message:
+          measured > 0
+            ? summary.message
+            : "Aucune nouvelle mesure : les relevés valides du jour ont été réutilisés.",
+      },
+    };
   }
   if (job.kind === "AUDIT") {
     let auditId = typeof payload.auditId === "string" ? payload.auditId : null;
@@ -344,9 +403,8 @@ async function runPositions(
 ): Promise<CollectionResult> {
   const { tryCreateDataForSeoClient } = await import("@/lib/dataforseo/client");
   const { requestOnDemandRanks } = await import("../rank-on-demand");
-  const { createPrismaSpendLedger } = await import(
-    "@/lib/dataforseo/spend-prisma"
-  );
+  const { createPrismaSpendLedger } =
+    await import("@/lib/dataforseo/spend-prisma");
   const client = tryCreateDataForSeoClient({
     ledger: createPrismaSpendLedger(),
   });
@@ -417,17 +475,39 @@ async function runPositions(
   };
 }
 
-async function closeLinkedAction(job: SeoCollectionJob, succeeded: boolean) {
+export async function closeLinkedAction(
+  job: SeoCollectionJob,
+  succeeded: boolean,
+) {
   if (!job.actionRunId || !job.recommendationId) return;
   const { finishActionRun } = await import("../superviseur/journal");
-  const { moveRecommendation, markFailed } = await import(
-    "../superviseur/store"
-  );
+  const { moveRecommendation, markFailed } =
+    await import("../superviseur/store");
   const rec = await prisma.seoRecommendation.findUnique({
     where: { id: job.recommendationId },
     select: { status: true },
   });
   if (rec?.status !== "IN_PROGRESS") return;
+  // The caller may hold the pre-execution object. Read the persisted terminal
+  // result, including legacy MEASURED jobs with measured=0, before closing it.
+  const persisted =
+    succeeded && job.kind === "SPEED"
+      ? await prisma.seoCollectionJob.findUnique({ where: { id: job.id } })
+      : job;
+  if (
+    succeeded &&
+    job.kind === "SPEED" &&
+    !hasNewSpeedMeasurements(persisted?.result ?? null)
+  ) {
+    const reason =
+      "Contrôle requis : aucune nouvelle mesure de vitesse. Seul le cache du jour est disponible ; la correction n’est pas vérifiée.";
+    await finishActionRun(job.actionRunId, {
+      status: "CANCELLED",
+      log: reason,
+    });
+    await markFailed(job.recommendationId, reason);
+    return;
+  }
   await finishActionRun(job.actionRunId, {
     status: succeeded ? "SUCCEEDED" : "FAILED",
     log: succeeded

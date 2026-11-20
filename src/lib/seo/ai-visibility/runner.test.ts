@@ -24,6 +24,34 @@ const site = { domain: "exemple.com" };
 const ok = (text = "Voir exemple.com", urls: string[] = []) => ({ text, citations: urls.map((url) => ({ url })), costUsd: 0.01 });
 
 describe("executeRun", () => {
+  it("ne redemande pas un modèle refusé en HTTP 404 et garde les réponses des autres modèles", async () => {
+    const retired = "openai/gpt-4o-mini-search-preview";
+    const inputs = [
+      { promptId: "p1", promptText: "Q1", model: retired }, pairs[0],
+      { promptId: "p2", promptText: "Q2", model: retired }, pairs[2],
+    ];
+    const { store, saved } = memoryStore();
+    const search = vi.fn(async pair => {
+      if (pair.model === retired) throw new AiError("bad_request", "Modèle indisponible", { status: 404 });
+      return ok();
+    });
+    const result = await executeRun({ pairs: inputs, site, competitors: [], store, search, remainingUsd: async () => 10 });
+    expect(search).toHaveBeenCalledTimes(3);
+    expect(search.mock.calls.filter(([pair]) => pair.model === retired)).toHaveLength(1);
+    expect(result).toMatchObject({ total: 4, succeeded: 2, failed: 2, stopReason: "model_unavailable", resumable: false });
+    expect(result.costUsd).toBeCloseTo(0.02);
+    expect(saved.filter(row => row.answer !== null)).toHaveLength(2);
+    expect(saved.find(row => row.pair.model === retired && row.pair.promptId === "p2")?.error).toContain("n’a pas été envoyée");
+  });
+  it("un refus de budget ultérieur ne transforme pas le modèle indisponible en reprise automatique", async () => {
+    const { store } = memoryStore();
+    let budgetChecks = 0;
+    const report = await executeRun({ pairs: [pairs[0], pairs[1]], site, competitors: [], store,
+      search: async () => { throw new AiError("bad_request", "Modèle indisponible", { status: 404 }); },
+      remainingUsd: async () => ++budgetChecks === 1 ? 10 : 0,
+    });
+    expect(report).toMatchObject({ stopReason: "model_unavailable", resumable: false });
+  });
   it("traite les couples un par un, dans l'ordre, jamais en parallèle", async () => {
     const { store, saved } = memoryStore();
     let inFlight = 0;

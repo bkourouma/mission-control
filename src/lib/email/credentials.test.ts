@@ -65,7 +65,7 @@ vi.mock("@/lib/email/smtp", () => ({
 }));
 
 import { updateAccount } from "@/lib/email/accounts";
-import { unusableCredentialsMessage } from "@/lib/email/credentials";
+import { accountConfigMessage, DEMO_SMTP_MESSAGE, unusableCredentialsMessage } from "@/lib/email/credentials";
 import { sendFromAccount, sendReply } from "@/lib/email/send";
 import { syncAccount } from "@/lib/email/sync";
 
@@ -86,6 +86,9 @@ const comptes = {
   // Déchiffrable, mais pas du JSON : JSON.parse lève une SyntaxError dont le message cite le texte déchiffré.
   imapNonJson: () => ({ id: "acc-i", provider: "IMAP", email: "boite@exemple.test", senderName: null, settings: { imap: IMAP, smtp: SMTP }, credentialsEnc: encryptString(FRAGMENT), syncCursor: null, unreadCount: 0 }),
   demo: () => ({ id: "acc-d", provider: "IMAP", email: "demo@exemple.test", senderName: null, settings: { demo: true, imap: IMAP }, credentialsEnc: "", syncCursor: "demo", unreadCount: 2 }),
+  // Secrets lisibles, mais réglages incohérents avec le type du compte : ce n'est PAS un échec de déchiffrement.
+  imapSansReglage: () => ({ id: "acc-is", provider: "IMAP", email: "boite@exemple.test", senderName: null, settings: { smtp: SMTP }, credentialsEnc: encryptJson({ kind: "IMAP", password: FRAGMENT }), syncCursor: null, unreadCount: 0 }),
+  gmailAutreType: () => ({ id: "acc-gt", provider: "GMAIL", email: "boite@exemple.test", senderName: null, settings: {}, credentialsEnc: encryptJson({ kind: "IMAP", password: FRAGMENT }), syncCursor: null, unreadCount: 0 }),
   gmailLisible: () => ({ id: "acc-ok", provider: "GMAIL", email: "boite@exemple.test", senderName: null, settings: {}, credentialsEnc: encryptJson({ kind: "GMAIL", refreshToken: "rt" }), syncCursor: null, unreadCount: 0 }),
 };
 
@@ -206,5 +209,47 @@ describe("réglage du serveur d'envoi (updateAccount)", () => {
     expect(err.message).toBe(unusableCredentialsMessage("rien n'a été modifié"));
     expect(state.verifySmtp).toBe(0);
     expect(state.writes).toEqual([]);
+  });
+});
+
+describe("réglages incohérents (secret lisible) : texte fixe distinct, jamais « déchiffrés »", () => {
+  it("compte IMAP sans réglage IMAP : 409 au texte des réglages IMAP, rien n'est envoyé", async () => {
+    state.email = emailDe(comptes.imapSansReglage());
+    const err = await rejet(sendReply("e1", reponse));
+    expect(err.status).toBe(409);
+    expect(err.message).toBe(accountConfigMessage("imap", "rien n'a été envoyé"));
+    expect(err.message).not.toMatch(/déchiffr/);
+    expect(err.message).not.toContain(FRAGMENT);
+    expect(state.smtpSent).toEqual([]);
+    expect(journal()).toMatch(/compte acc-is : réglages incohérents \(Ce compte n'est pas un compte IMAP\.\)/);
+    expect(journal()).not.toContain(FRAGMENT);
+  });
+
+  it("compte Gmail aux identifiants d'un autre type : 409 au texte Gmail, synchronisation en échec sans « déchiffrés »", async () => {
+    state.account = comptes.gmailAutreType();
+    const r = await syncAccount("acc-gt");
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe(accountConfigMessage("gmail", "rien n'a été synchronisé"));
+    expect(r.error).not.toMatch(/déchiffr/);
+    expect(JSON.stringify(state.writes)).not.toContain(FRAGMENT);
+  });
+
+  it("réglage SMTP sur un compte de démonstration : 400 au texte dédié, aucun test SMTP, rien d'écrit", async () => {
+    state.account = comptes.demo();
+    const err = await rejet(updateAccount("acc-d", { smtp: { ...SMTP, password: "nouveau" } }));
+    expect(err.status).toBe(400);
+    expect(err.message).toBe(DEMO_SMTP_MESSAGE);
+    expect(err.message).not.toMatch(/déchiffr/);
+    expect(state.verifySmtp).toBe(0);
+    expect(state.writes).toEqual([]);
+  });
+
+  it("les trois textes sont distincts du texte « déchiffrés », réservé au vrai échec de lecture du secret", () => {
+    const dechiffrement = unusableCredentialsMessage();
+    expect(dechiffrement).toMatch(/ne peuvent pas être déchiffrés/);
+    for (const m of [accountConfigMessage("imap"), accountConfigMessage("gmail"), DEMO_SMTP_MESSAGE]) {
+      expect(m).not.toBe(dechiffrement);
+      expect(m).not.toMatch(/déchiffr/);
+    }
   });
 });

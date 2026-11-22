@@ -5,18 +5,45 @@ Vrai navigateur (Chromium), vrai serveur `next dev`, vraie base SQLite dédiée 
 ## Lancer
 
 ```
-npm run test:e2e          # tout
+npm run test:e2e          # config principale : toutes les specs de e2e/ (la 50 est ignorée sans E2E_SOURCE_DB)
 npm run test:e2e:ui       # mode interactif
 npx playwright test e2e/00-fumee.spec.ts
-npm run test:e2e:reel     # sur une copie de la vraie base (E2E_SOURCE_DB obligatoire, voir plus bas)
-npm run test:e2e:auth     # connexion + double authentification (config séparée, voir « Authentification »)
-npm run test:e2e:tout     # config principale puis config d'authentification, l'une après l'autre
+npm run test:e2e:reel     # fumée + specs 10, 11 et 50 sur une copie de la vraie base (E2E_SOURCE_DB obligatoire, voir plus bas)
+npm run test:e2e:auth     # e2e-auth/ : connexion + double authentification (config séparée, voir « Authentification »)
+npm run test:e2e:tout     # test:e2e PUIS test:e2e:auth, l'une après l'autre (jamais en même temps)
 ```
+
+PowerShell, autre port : `$env:E2E_PORT='3105'; npx playwright test`.
 
 `node e2e/prepare-db.cjs [<nom>.db] [--exiger-source]` (arguments dans n'importe quel ordre) : `<nom>.db` choisit la base
 dans `e2e/.data` (défaut `e2e.db`) ; `--exiger-source` vérifie seulement `E2E_SOURCE_DB` sans rien copier ni effacer.
 
 Premier usage : `npx playwright install chromium`. Rapport HTML : `npx playwright show-report`.
+
+## Specs
+
+| Spec | Sujet |
+| --- | --- |
+| `00-fumee` | fumée : accueil, navigation SEO, création d'un site |
+| `10-mots-cles` | mots-clés suivis : ajout, erreurs, fiche, import, explorateur sans DataForSEO |
+| `11-concurrents-parametres` | concurrents et paramètres du site (général, sections, validations, persistance) |
+| `20-redaction-article` | rédaction : document, écriture, statuts, panneaux, versions, suppression |
+| `21-redaction-brief-ia` | rédaction : brief et actions IA sans clé IA (503 « non configuré » expliqué) |
+| `22-redaction-export-wp-fiche` | export Word / HTML / PDF, WordPress non relié, fiche du site |
+| `30-superviseur-blog` | superviseur SEO : blog par mot-clé avec le faux GitHub local |
+| `31-actions-taches` | plan d'actions : idées, tâches, statuts |
+| `32-alertes` | alertes SEO : liste, filtres, réglages, règles, cycle vue / résolue / rouverte |
+| `33-rapports` | rapports : création, contenu, envoi, production (vrai PDF), modèles |
+| `34-autopilote` | autopilote : réglages, journal, état des lieux |
+| `40-parcours-pages` | parcours de TOUTES les pages (`src/app/**/page.tsx`, test « garde »), menus, un seul h1 / main, pages introuvables |
+| `41-projets-kanban` | projets, kanban (clavier et souris), runs Claude |
+| `42-crm-evenements` | CRM (produits, prospects, campagnes), événements, invités, RSVP public |
+| `43-seo-autres-ecrans` | autres écrans SEO : vue d'ensemble, positions, audit, backlinks, visibilité IA, originalité, dossiers, opérations |
+| `44-boite-reception` | boîte globale : comptes démo, lecture, filtres, lu / non lu, réponse simulée, tâche Kanban |
+| `45-comptes-alertes-sessions` | comptes mail, alertes WhatsApp (passerelle non configurée), sessions Claude |
+| `46-youtube` | YouTube : tableau de bord démo, Google non configuré, idées de vidéos |
+| `50-donnees-reelles` | copie de la vraie base, seulement avec `E2E_SOURCE_DB` (voir plus bas) |
+| `e2e-auth/60-connexion-2fa` | config séparée : mot de passe et double authentification |
 
 ## Fonctionnement
 
@@ -27,7 +54,11 @@ Premier usage : `npx playwright install chromium`. Rapport HTML : `npx playwrigh
 - Les specs importent `test`, `expect` et les helpers de `e2e/support` (jamais `@playwright/test` directement) :
   le `test` étendu fait échouer toute spec qui produit une erreur console, une exception de page ou une réponse
   HTTP >= 500 (exceptions documentées en tête de `e2e/support/index.ts`).
-- Helpers : `uniq`, `creerSite`, `attendreToast`, `etape`.
+- Helpers (`e2e/support/index.ts`) : `uniq`, `creerSite`, `attendreToast`, `etape`. Jamais de `waitForTimeout` : on
+  attend un état visible, une réponse réseau (`waitForResponse`) ou une valeur (`expect.poll`).
+- Données de démonstration (`e2e/support/seed.ts`) : `seedDemo`, `clearDemo`, `seedYoutubeDemo`, `seedClaudeSession`
+  lancent les scripts du dépôt (`scripts/seed-*.ts`) dans un processus `tsx` qui reçoit exactement l'environnement du
+  serveur de test (`envE2E()`, même base, même clé factice). Comptes mail démo : connecteur inerte, envois simulés.
 
 ## Variables
 
@@ -50,6 +81,17 @@ présente dans `process.env` n'est jamais écrasée par `@next/env` ni par doten
   `GITHUB_MERGE_TOKEN`, `GITHUB_API_URL`), OpenRouter, Anthropic, DataForSEO, Search Console, Umami, `INGEST_TOKEN`,
   `AGENT_TOKEN`, YouTube. Seule exception : avec `envE2E({ fauxGithub: true })` (config principale uniquement),
   `GITHUB_API_URL` et un `GITHUB_TOKEN` factice pointent vers le faux GitHub local (voir « Faux GitHub local »).
+- **Sorties HTTP(S) vers Internet bloquées techniquement** (`SORTIES_BLOQUEES` de `e2e/env.cjs`, appliqué par `envE2E()`
+  aux deux configs, à `prepare-db.cjs` et à `seed.ts`) : `NODE_USE_ENV_PROXY=1` (Node 24) fait passer `fetch`, `http` et
+  `https` par `HTTP_PROXY` / `HTTPS_PROXY` = `http://127.0.0.1:9`, un port mort de la boucle locale (refus immédiat,
+  `ECONNREFUSED`, aucune résolution DNS). `NO_PROXY=127.0.0.1,localhost,::1,[::1]` : seuls le serveur de test et le
+  faux GitHub restent joignables, en direct. Variantes en minuscules posées aussi.
+  - Polices `next/font/google` : leur téléchargement échoue lui aussi ; en `next dev`, Next utilise alors la police de
+    secours et l'écrit dans le journal du serveur (« Failed to download `Geist` … Using fallback font instead »). Aucun
+    effet sur les tests (pas d'erreur côté navigateur).
+  - Limite : ce blocage vise HTTP(S). Les connexions TCP brutes (IMAP, SMTP) ne passent pas par un mandataire ; elles
+    restent neutralisées par la configuration : comptes démo (connecteur inerte), secrets illisibles avec la clé factice,
+    et le seul test de connexion IMAP (spec 45) vise un port fermé de 127.0.0.1.
 - Le worker (`src/worker`) et les relais ne sont jamais lancés.
 - `AUDIT_CHROMIUM_PATH` = exécutable Chromium de Playwright (`chromium.executablePath()`, passé par `playwright.config.ts`
   via `envE2E({ chromiumPath })`) : les rapports SEO produisent un vrai PDF, sans navigateur système ni réseau. Vide sans
@@ -88,6 +130,8 @@ dans une autre base :
   explorant le site sur Internet.
 - `e2e/support/alertes.ts` (`amorcerAlertes`) : alertes SEO (`SeoAlert`), créées en production par le seul moteur du
   worker. Mêmes clés de dédoublonnage et même format de détail que le moteur (`src/lib/seo/alerts/types.ts`).
+- `e2e/support/seed.ts` : jeux de démonstration du dépôt (mail, Kanban, WhatsApp, YouTube) et session Claude, écrits par
+  les scripts `scripts/seed-*.ts` dans la même base (voir « Fonctionnement »).
 
 ## Lancer sur une copie de la vraie base
 
@@ -168,3 +212,23 @@ npm run test:e2e:tout     # config principale PUIS config d'authentification (ja
   exécution repart de compteurs vides. Le total des échecs reste sous le seuil global (30 en 15 min).
 - Toute navigation vers le domaine « malveillant » des tests de redirection est interceptée (`context.route`) : aucune requête
   ne sort vers Internet.
+
+## Limites connues
+
+- **Un seul `next dev` par dossier** : ne jamais lancer deux configs, ni deux lancements Playwright, en même temps dans
+  le même dossier (cache `.next` partagé). Pas de `npm run typecheck` pendant un lancement (il lit les types générés
+  dans `.next`).
+- **Mémoire** : `next dev` compile chaque route à la première visite et peut manquer de mémoire (« FATAL ERROR: Zone
+  Allocation failed - process out of memory », puis `ECONNREFUSED` en cascade) si d'autres gros builds tournent sur la
+  machine. Ne pas lancer de builds lourds en parallèle ; en cas de plantage, relancer simplement.
+- **Première compilation lente** : la première visite d'une route peut prendre plus de 15 s sous charge. Les délais
+  globaux en tiennent compte (`timeout` 120 s, `expect` 20 s, navigation 90 s) ; un délai plus large n'est posé que sur
+  la toute première action d'une route encore jamais compilée, avec un commentaire qui le justifie.
+- Durée indicative de la suite principale : de 30 à 45 minutes sur cette machine, selon la charge.
+- **Ajouter une dépendance** : ne jamais lancer `npm install` sous Windows pour ajouter un paquet sans vérifier ensuite
+  le verrou sous Linux (`npm ci --dry-run --ignore-scripts` sous WSL, avec le npm du dernier Node 24 et npm 10). Un bug
+  de npm sous Windows retire du `package-lock.json` les paquets optionnels `@emnapi/core` et `@emnapi/runtime`, ce qui
+  casse `npm ci` dans la CI et dans l'image Docker. Déjà arrivé deux fois : commit 0feb427, puis lors de l'ajout de
+  `@playwright/test` (verrou reconstruit à partir de celui de d1b9706).
+- **`npm run typecheck` sur une copie neuve** : lancer `npx next typegen` d'abord (il génère les types `PageProps` /
+  `LayoutProps` de Next dans `.next`), comme le fait la CI.

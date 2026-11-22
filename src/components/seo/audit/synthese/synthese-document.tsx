@@ -43,12 +43,19 @@ export function SyntheseDocument({ siteId, state }: { siteId: string; state: Syn
             )}
             <SyntheseSheet view={state.view} />
           </>
-        ) : state.kind === "empty" ? (
-          <NoAuditState className="mx-auto max-w-xl" />
         ) : (
-          <p role="alert" className="mx-auto max-w-xl rounded-xl border border-border bg-card p-4 text-sm">
-            {state.text}
-          </p>
+          // Sans feuille (qui porte son propre h1), le document isolé garde un titre : IsolateShell rend le h1 du
+          // layout (« Audit technique ») inerte et invisible aux lecteurs d'écran.
+          <div className="mx-auto max-w-xl space-y-4">
+            <h1 className="text-xl font-semibold tracking-tight">Synthèse de l&apos;audit</h1>
+            {state.kind === "empty" ? (
+              <NoAuditState />
+            ) : (
+              <p role="alert" className="rounded-xl border border-border bg-card p-4 text-sm">
+                {state.text}
+              </p>
+            )}
+          </div>
         )}
       </div>
     </div>

@@ -249,6 +249,7 @@ export function DocumentsScreen({
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Documents de rédaction"
         description="Vos textes enregistrés, à rouvrir, modifier ou poursuivre."
         actions={

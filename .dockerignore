@@ -6,6 +6,14 @@ node_modules
 data
 src/generated
 tsconfig.tsbuildinfo
+# artefacts des tests e2e (bases de test, rapports, traces) : jamais dans l'image.
+# Les dossiers e2e/ et e2e-auth/ eux-mêmes restent : next build vérifie les types de playwright.config.ts (qui importe e2e/env.cjs).
+e2e/.data
+playwright-report
+playwright-report-auth
+test-results
+test-results-auth
+blob-report
 # secrets : jamais dans l'image (le .env est fourni à l'exécution par docker compose)
 .env
 .env.*

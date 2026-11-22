@@ -185,7 +185,9 @@ test("backlinks : relevé payant bloqué et expliqué sans DataForSEO", async ({
 
   await etape("titre unique, avertissement sur le coût et sur l'origine des données", async () => {
     await titre(page, "Backlinks");
-    await expect(page.getByRole("heading", { level: 2, name: "Backlinks" })).toBeVisible();
+    // L'en-tête vient du layout (h1 + description) : l'écran ne répète pas « Backlinks » en h2.
+    await expect(page.getByRole("heading", { name: "Backlinks" })).toHaveCount(1);
+    await expect(page.getByText("Les sites qui font un lien vers le vôtre", { exact: false })).toBeVisible();
     await expect(page.getByText("Un relevé n’est jamais lancé automatiquement", { exact: false })).toBeVisible();
   });
 
@@ -235,7 +237,9 @@ test("visibilité IA : IA non configurée expliquée, gestion des invites persis
   await etape("titre unique, avertissement sur la fiabilité et IA absente expliquée", async () => {
     await page.goto(url(site.id, "/visibilite-ia"));
     await titre(page, "Visibilité IA");
-    await expect(page.getByRole("heading", { level: 2, name: "Visibilité IA" })).toBeVisible();
+    // L'en-tête vient du layout (h1) : l'écran garde seulement la question qui nomme le domaine, sans répéter le titre.
+    await expect(page.getByRole("heading", { name: "Visibilité IA" })).toHaveCount(1);
+    await expect(page.getByText(`Les assistants d'IA citent-ils ${site.domain} quand on leur pose vos questions ?`)).toBeVisible();
     await expect(page.getByText("elles peuvent être inexactes")).toBeVisible();
     await expect(page.getByText("L'IA n'est pas configurée", { exact: false })).toBeVisible();
     await expect(page.getByRole("button", { name: "Lancer un relevé" })).toBeDisabled();
@@ -381,12 +385,17 @@ test("dossiers : créer, ranger un site, réordonner, renommer, supprimer", asyn
   await etape("réordonnancement : « Monter » puis persistance au rechargement", async () => {
     const avant = await noms();
     expect(avant.indexOf(a)).toBeLessThan(avant.indexOf(b));
+    // La liste est mise à jour de façon optimiste : on attend la réponse du PUT /ordre avant de recharger,
+    // sinon le rechargement peut partir avant l'enregistrement et relire l'ancien ordre.
+    const enregistre = page.waitForResponse((r) => r.url().includes("/api/seo/sites/folders/ordre") && r.request().method() === "PUT");
     await page.getByRole("button", { name: `Monter le dossier « ${b} »` }).click();
+    expect((await enregistre).ok()).toBe(true);
     await expect.poll(async () => {
       const n = await noms();
       return n.indexOf(b) < n.indexOf(a);
     }).toBe(true);
     await page.reload();
+    await expect(page.getByText(b, { exact: true })).toBeVisible();
     const apres = await noms();
     expect(apres.indexOf(b)).toBeLessThan(apres.indexOf(a));
     await expect(page.getByRole("button", { name: `Monter le dossier « ${b} »` }).or(page.getByRole("button", { name: `Descendre le dossier « ${a} »` })).first()).toBeVisible();
@@ -502,6 +511,13 @@ test("opérations SEO : actions locales persistées, actions externes expliquée
     await expect(page.getByText("Qualification à effectuer")).toBeVisible();
     await expect(page.getByText("Aucune recommandation en attente à diagnostiquer.")).toBeVisible();
     await expect(page.getByText("Aucune collecte analytique enregistrée.")).toBeVisible();
+  });
+
+  await etape("re-choisir le site déjà affiché ne bloque pas l'écran sur « Chargement… »", async () => {
+    // Régression : le changement de site vidait les données même pour le site courant, sans relancer le chargement.
+    await page.getByLabel("Site", { exact: true }).selectOption({ label: site.name });
+    await expect(page.getByRole("heading", { level: 2, name: "Préparation et capacités" })).toBeVisible();
+    await expect(page.getByText("Chargement des opérations…")).toHaveCount(0);
   });
 
   await etape("la page n'a qu'un seul repère « main »", async () => {

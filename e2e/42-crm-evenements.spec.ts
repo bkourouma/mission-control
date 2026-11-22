@@ -604,7 +604,9 @@ test("événements : créer (validation), liste, modifier, invités, envoi expli
   await etape("les actions rapides changent le statut de l'invité (confirmer, pointer présent) de façon durable", async () => {
     const ligne = () => page.getByRole("row").filter({ has: page.getByRole("link", { name: nomComplet, exact: true }) });
     await ligne().getByRole("button", { name: "Confirmer" }).click();
-    await attendreToast(page, "Statut mis à jour : Confirmé");
+    // 1er appel de la route PATCH …/guests/[guestId] : `next dev` la compile à la demande (plus de 15 s observées
+    // sous charge), d'où un délai plus large pour ce seul premier toast.
+    await attendreToast(page, "Statut mis à jour : Confirmé", 60_000);
     await expect(ligne()).toContainText("Confirmé");
     await ligne().getByRole("button", { name: "Pointer présent" }).click();
     await attendreToast(page, "Statut mis à jour : Présent");
@@ -626,7 +628,20 @@ test("événements : créer (validation), liste, modifier, invités, envoi expli
     await expect(carte).toContainText("1");
     await carte.getByRole("link", { name: "Voir les événements" }).click();
     await expect(page).toHaveURL(/\/events\?campaignId=/);
-    await expect(page.getByLabel("Filtrer par campagne")).toHaveValue(/.+/);
+    const idCampagne = new URL(page.url()).searchParams.get("campaignId");
+    expect(idCampagne).toBeTruthy();
+    // L'option choisie est bien CETTE campagne (et pas seulement « une valeur non vide »).
+    await expect(page.getByLabel("Filtrer par campagne")).toHaveValue(idCampagne!);
+    await expect(page.getByLabel("Filtrer par campagne").locator("option:checked")).toHaveText(campagne.nom);
+    await expect(page.getByRole("heading", { name: evenement.titre, level: 3 })).toBeVisible();
+    await expect(page.getByText("La campagne demandée est introuvable", { exact: false })).toHaveCount(0);
+  });
+
+  await etape("campagne inconnue dans l'adresse : filtre remis à « Toutes les campagnes », message explicite, liste non vide", async () => {
+    await page.goto(`/events?campaignId=inconnue-${suffixe}`);
+    await expect(page.getByRole("status").filter({ hasText: "La campagne demandée est introuvable" })).toBeVisible();
+    await expect(page.getByLabel("Filtrer par campagne")).toHaveValue("");
+    await expect(page.getByLabel("Filtrer par campagne").locator("option:checked")).toHaveText("Toutes les campagnes");
     await expect(page.getByRole("heading", { name: evenement.titre, level: 3 })).toBeVisible();
   });
 
@@ -643,7 +658,9 @@ test("RSVP public : lien invalide, réponses de l'invité, persistance, désinsc
   await etape("jeton inconnu : message « lien introuvable » compréhensible, un seul h1", async () => {
     await page.goto("/rsvp/jeton-bidon-0000");
     await verifierUnSeulH1(page, "Lien introuvable ou expiré");
-    await expect(page.locator("main, body")).toContainText(/introuvable|pas valide|invalide/i);
+    // La page publique a désormais son propre repère « main » (un seul par page) : le message y est.
+    await expect(page.getByRole("main")).toHaveCount(1);
+    await expect(page.getByRole("main")).toContainText(/introuvable|pas valide|invalide/i);
   });
 
   await etape("le jeton de l'invité est lisible via l'API de l'événement", async () => {

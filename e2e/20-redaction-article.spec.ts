@@ -52,7 +52,10 @@ test("rédaction : création, écriture, enregistrement, statut, persistance et 
 
   await etape("la liste est vide : message « Aucun document » et bouton « Écrire un premier contenu »", async () => {
     await page.goto(REDACTION(site.id));
-    await expect(page.getByRole("heading", { name: "Documents de rédaction", level: 1 })).toBeVisible();
+    // Le h1 de la page est « Rédaction » (layout de la route) ; « Documents de rédaction » est le titre de l'onglet (h2).
+    await expect(page.getByRole("heading", { name: "Rédaction", level: 1, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    await expect(page.getByRole("heading", { name: "Documents de rédaction", level: 2 })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Aucun document" })).toBeVisible();
     await expect(page.getByText("Aucun document : écrivez votre premier contenu à partir d'un mot-clé.")).toBeVisible();
   });

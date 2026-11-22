@@ -123,7 +123,9 @@ test("fiche du site : saisie complète, validation, liste de mots à éviter et 
     await expect(page).toHaveURL(new RegExp(`/seo/${site.id}/redaction$`));
     await page.getByRole("link", { name: "complétez la fiche du site" }).click();
     await expect(page).toHaveURL(new RegExp(`/seo/${site.id}/redaction/fiche-site$`));
-    await expect(page.getByRole("heading", { name: "Fiche du site", level: 2 }).or(page.getByRole("heading", { name: "Fiche du site" })).first()).toBeVisible();
+    // h1 « Rédaction » (layout), « Fiche du site » : titre de l'onglet (h2).
+    await expect(page.getByRole("heading", { name: "Rédaction", level: 1, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Fiche du site", level: 2, exact: true })).toBeVisible();
     await expect(page.getByLabel("Activité")).toBeVisible();
   });
 
@@ -250,7 +252,8 @@ test.describe("optimisation", () => {
       await page.goto(`/seo/${site.id}/redaction`);
       await page.getByRole("navigation", { name: "Sous-onglets de la rédaction" }).getByRole("link", { name: "Optimiser une page" }).click();
       await expect(page).toHaveURL(new RegExp(`/seo/${site.id}/redaction/optimiser$`));
-      await expect(page.getByRole("heading", { name: "Optimiser une page" }).first()).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Rédaction", level: 1, exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Optimiser une page", level: 2, exact: true })).toBeVisible();
       await expect(page.getByText(`La page doit appartenir à votre site (${site.domain}).`)).toBeVisible();
     });
 

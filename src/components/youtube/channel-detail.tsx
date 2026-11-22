@@ -57,7 +57,10 @@ export function ChannelDetail({ id, range }: { id: string; range: YtRange }) {
           <Skeleton className="h-64" />
         </div>
       ) : notFound ? (
-        <Notice tone="error">Cette chaîne n&apos;est plus suivie.</Notice>
+        <>
+          <h1 className="text-xl font-semibold tracking-tight">Chaîne introuvable</h1>
+          <Notice tone="error">Cette chaîne n&apos;est plus suivie.</Notice>
+        </>
       ) : error ? (
         <Notice tone="error">{error.message}</Notice>
       ) : (

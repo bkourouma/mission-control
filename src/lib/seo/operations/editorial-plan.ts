@@ -231,6 +231,7 @@ export async function prepareEditorialTopic(
     site.id,
     topic.targetKeyword,
     now,
+    { blogCreation: true },
   );
   const wait = async (reason: string) => {
     const fingerprint = digest(

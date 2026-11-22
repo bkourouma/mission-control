@@ -12,6 +12,17 @@ export interface EditorialOpportunity {
   internalLinksMissing: boolean;
   coverageGap: boolean;
   monthlyDemand: number | null;
+  /**
+   * Création d'un article de blog sur un sujet du profil du site : une demande mesurée n'est pas exigée
+   * (le sujet vient du profil validé, pas d'une page à justifier). Reste exigé : faits métier validés,
+   * inventaire complet et aucune page existante sur l'intention.
+   */
+  demandOptional?: boolean;
+}
+
+export interface EditorialDecisionOptions {
+  /** Article de blog nouveau (profil du site) : voir `EditorialOpportunity.demandOptional`. */
+  blogCreation?: boolean;
 }
 
 /** L'existence d'une page et d'un besoin observable prime sur la cadence d'écriture. */
@@ -39,6 +50,11 @@ export function planEditorialAction(input: EditorialOpportunity): {
     return {
       action: "ENRICH",
       reason: "Enrichir la page existante avant de créer une page concurrente",
+    };
+  if (input.coverageGap && input.demandOptional)
+    return {
+      action: "CREATE",
+      reason: "Sujet du profil du site, inventaire complet et aucune page correspondante",
     };
   if (
     input.coverageGap &&
@@ -80,7 +96,9 @@ export async function getEditorialDecision(
   siteId: string,
   keyword: string,
   now = new Date(),
+  options: EditorialDecisionOptions = {},
 ) {
+  const blogCreation = options.blogCreation === true;
   const site = await prisma.site.findUnique({
     where: { id: siteId },
     select: {
@@ -251,11 +269,15 @@ export async function getEditorialDecision(
     evidenceFresh:
       rows.length > 0 ||
       ranks.length > 0 ||
-      Boolean(audit && (metric || relevantPages.length)),
+      Boolean(audit && (metric || relevantPages.length)) ||
+      (blogCreation && inventoryComplete),
     competingOwnPages: impressionsByPage.size > 1,
     internalLinksMissing: relevantPages.some((page) => page.inlinks === 0),
     coverageGap:
-      inventoryComplete && Boolean(coverageIntent) && urls.length === 0,
+      inventoryComplete &&
+      (Boolean(coverageIntent) || blogCreation) &&
+      urls.length === 0,
+    demandOptional: blogCreation,
     monthlyDemand: metric?.volume ?? (rows.length ? impressions : null),
   });
   let targetUrl: string | null = urls.length ? urls[0] : null;

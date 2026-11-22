@@ -526,6 +526,21 @@ describe("arbitrage éditorial", () => {
       planEditorialAction({ ...opportunity, evidenceFresh: false }).action,
     ).toBe("WAIT");
   });
+  it("autorise la création d'un article de blog sans demande mesurée, mais jamais sans lacune, faits ou preuves", () => {
+    const creation = {
+      ...opportunity,
+      existingUrls: [],
+      coverageGap: true,
+      monthlyDemand: null,
+      demandOptional: true,
+    };
+    expect(planEditorialAction(creation).action).toBe("CREATE");
+    expect(planEditorialAction({ ...creation, demandOptional: false }).action).toBe("WAIT");
+    expect(planEditorialAction({ ...creation, coverageGap: false }).action).toBe("WAIT");
+    expect(planEditorialAction({ ...creation, hasValidatedBusinessKnowledge: false }).action).toBe("WAIT");
+    expect(planEditorialAction({ ...creation, evidenceFresh: false }).action).toBe("WAIT");
+    expect(planEditorialAction({ ...creation, existingUrls: ["a"] }).action).toBe("ENRICH");
+  });
 });
 
 describe("publication durable et rollback", () => {

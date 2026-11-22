@@ -56,14 +56,14 @@ export const EmailRow = memo(function EmailRow({
         type="button"
         onClick={() => onSelect(email.id)}
         aria-current={selected ? "true" : undefined}
-        className="flex min-w-0 flex-1 flex-col gap-0.5 py-2.5 pr-3 pl-4 text-left outline-none focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="flex min-h-14 min-w-0 flex-1 flex-col gap-0.5 py-2.5 pr-3 pl-4 text-left outline-none focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <span className="flex items-center gap-2">
           <span className={cn("size-2 shrink-0 rounded-full", email.isRead ? "bg-transparent" : "bg-primary")} role={email.isRead ? undefined : "img"} aria-label={email.isRead ? undefined : "Non lu"} />
           <span className={cn("min-w-0 flex-1 truncate text-[13px]", email.isRead ? "text-muted-foreground" : "font-semibold")}>{senderLabel(email)}</span>
           <PriorityBadge priority={email.priority} />
-          {email.isStarred && <Star className="size-3.5 shrink-0 fill-high text-high" aria-label="Favori" />}
-          {email.hasAttachments && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" aria-label="Pièce jointe" />}
+          {email.isStarred && <Star className="size-3.5 shrink-0 fill-high text-high" aria-label="Favori" role="img" />}
+          {email.hasAttachments && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" aria-label="Pièce jointe" role="img" />}
           <time className={cn("shrink-0 text-xs tabular-nums", email.isRead ? "text-muted-foreground" : "text-foreground/85")}>{shortDate(email.receivedAt)}</time>
         </span>
         <span className="flex items-center gap-2 pl-4">

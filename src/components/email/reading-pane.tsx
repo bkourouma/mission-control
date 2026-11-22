@@ -30,9 +30,9 @@ export function ReadingPane({ id, onClose }: { id: string | null; onClose: () =>
   if (!id) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-muted-foreground">
-        <MailIcon className="size-8 opacity-40" />
+        <MailIcon className="size-8 opacity-40" aria-hidden />
         <p className="text-sm">Sélectionne un message pour le lire.</p>
-        <p className="text-xs">
+        <p className="hidden text-xs lg:block">
           Raccourcis : <kbd className="rounded bg-muted px-1 font-mono">j</kbd>/<kbd className="rounded bg-muted px-1 font-mono">k</kbd> naviguer ·{" "}
           <kbd className="rounded bg-muted px-1 font-mono">r</kbd> répondre · <kbd className="rounded bg-muted px-1 font-mono">u</kbd> lu/non lu ·{" "}
           <kbd className="rounded bg-muted px-1 font-mono">e</kbd> archiver
@@ -42,7 +42,7 @@ export function ReadingPane({ id, onClose }: { id: string | null; onClose: () =>
   }
   if (isLoading) {
     return (
-      <div className="space-y-4 p-6">
+      <div className="space-y-4 p-6" role="status" aria-busy="true" aria-label="Chargement du message">
         <Skeleton className="h-7 w-3/4" />
         <Skeleton className="h-4 w-1/2" />
         <Skeleton className="h-40 w-full" />
@@ -52,8 +52,8 @@ export function ReadingPane({ id, onClose }: { id: string | null; onClose: () =>
   if (error || !email) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-muted-foreground">
-        <p className="text-sm">{error?.message ?? "Message introuvable (déjà archivé ?)."}</p>
-        <Button variant="outline" size="sm" onClick={onClose}>
+        <p role="alert" className="text-sm text-foreground/90">{error?.message ?? "Message introuvable (déjà archivé ?)."}</p>
+        <Button variant="outline" size="sm" onClick={onClose} className="pointer-coarse:h-10">
           Retour à la liste
         </Button>
       </div>
@@ -117,7 +117,7 @@ function EmailView({ email, onClose }: { email: EmailDetail; onClose: () => void
             </p>
           </div>
           <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground sm:flex">
-            <span className="size-2 rounded-full" style={{ backgroundColor: email.accountColor }} />
+            <span className="size-2 rounded-full" style={{ backgroundColor: email.accountColor }} aria-hidden />
             {email.accountLabel}
           </span>
         </div>
@@ -138,7 +138,7 @@ function EmailView({ email, onClose }: { email: EmailDetail; onClose: () => void
           </Button>
           <QuickActions email={email} onArchived={onClose} className="rounded-lg border border-border bg-muted/40 p-0.5" />
           {email.webUrl && (
-            <Button variant="ghost" size="sm" nativeButton={false} render={<a href={email.webUrl} target="_blank" rel="noopener noreferrer" />}>
+            <Button variant="ghost" size="sm" nativeButton={false} className="pointer-coarse:h-10" aria-label="Ouvrir dans Gmail (nouvel onglet)" render={<a href={email.webUrl} target="_blank" rel="noopener noreferrer" />}>
               <ExternalLink data-icon="inline-start" /> <span className="hidden md:inline">Ouvrir dans Gmail</span>
             </Button>
           )}
@@ -149,7 +149,7 @@ function EmailView({ email, onClose }: { email: EmailDetail; onClose: () => void
         {/* Pourquoi cette priorité ? — transparence de l'analyse */}
         <div className="mx-4 mt-4 rounded-lg border border-border bg-muted/30 p-3 text-xs md:mx-5">
           <p className="flex items-center gap-1.5 font-medium text-foreground/90">
-            <Info className="size-3.5 shrink-0 text-primary" /> Résumé : <span className="font-normal text-muted-foreground">{email.summary}</span>
+            <Info className="size-3.5 shrink-0 text-primary" aria-hidden /> Résumé : <span className="font-normal text-muted-foreground">{email.summary}</span>
           </p>
           <p className="mt-1.5 text-muted-foreground">
             Score d&apos;urgence <span className="font-semibold tabular-nums text-foreground">{email.urgencyScore}/100</span>
@@ -170,10 +170,10 @@ function EmailView({ email, onClose }: { email: EmailDetail; onClose: () => void
               <p className="font-medium text-high">Impossible de répondre depuis ce compte</p>
               <p className="mt-1 text-foreground/90">{email.reply.blockedReason}</p>
               <div className="mt-3 flex gap-2">
-                <Link href="/accounts" className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground">
+                <Link href="/accounts" className="inline-flex items-center rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background pointer-coarse:min-h-10 pointer-coarse:px-4">
                   Ouvrir les comptes
                 </Link>
-                <Button size="sm" variant="ghost" onClick={() => setComposing(null)}>
+                <Button size="sm" variant="ghost" onClick={() => setComposing(null)} className="pointer-coarse:h-10">
                   Fermer
                 </Button>
               </div>

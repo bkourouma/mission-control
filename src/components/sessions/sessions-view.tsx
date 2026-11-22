@@ -58,7 +58,7 @@ function LocalRow({ s }: { s: SessionDto }) {
   const where = [s.projectName ?? s.repo ?? folderName(s.cwd), s.branch].filter(Boolean);
   return (
     <li>
-      <Link href={`/sessions/${s.id}`} className="group flex flex-col items-start gap-1.5 rounded px-1 py-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-3">
+      <Link href={`/sessions/${s.id}`} className="group flex min-h-10 flex-col items-start gap-1.5 rounded px-1 py-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-3">
         <SessionStateBadge session={s} className="sm:w-24 sm:justify-center" />
         <span className="w-full min-w-0 sm:flex-1">
           <span className="line-clamp-2 font-medium break-words group-hover:underline sm:line-clamp-1">{s.title}</span>
@@ -76,7 +76,7 @@ function LocalRow({ s }: { s: SessionDto }) {
 }
 
 function CloudRow({ s }: { s: SessionDto }) {
-  const link = "inline-flex items-center gap-1 text-xs text-primary underline-offset-2 hover:underline";
+  const link = "inline-flex min-h-10 items-center gap-1 rounded text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0";
   return (
     <li className="flex flex-col items-start gap-1.5 px-1 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
       <SessionStateBadge session={s} className="sm:w-28 sm:justify-center" />
@@ -112,7 +112,7 @@ function Section({ icon: Icon, title, hint, count, children }: { icon: typeof Mo
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <Icon className="size-4 text-primary" aria-hidden />
         <h2 className="text-sm font-medium">{title}</h2>
-        <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{count}</span>
+        <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground" aria-label={`${count} session${count > 1 ? "s" : ""}`}>{count}</span>
         <span className="basis-full text-xs text-muted-foreground sm:basis-auto">{hint}</span>
       </div>
       {children}
@@ -152,7 +152,7 @@ export function SessionsView() {
           </p>
         </div>
         {(projects.length > 1 || (projects.length > 0 && hasOrphans)) && (
-          <div className="w-52">
+          <div className="w-full sm:w-52">
             <label htmlFor="sessions-project" className="sr-only">
               Filtrer par projet
             </label>
@@ -177,7 +177,7 @@ export function SessionsView() {
       )}
 
       {isLoading ? (
-        <div className="space-y-3">
+        <div className="space-y-3" aria-busy="true" aria-label="Chargement des sessions">
           <Skeleton className="h-40" />
           <Skeleton className="h-24" />
         </div>
@@ -192,7 +192,7 @@ export function SessionsView() {
                   {open.length > 0 && <ul className="divide-y divide-border/60">{open.map((s) => <LocalRow key={s.id} s={s} />)}</ul>}
                   {closed.length > 0 && (
                     <details className="group" open={open.length === 0}>
-                      <summary className="cursor-pointer list-none rounded py-2 text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                      <summary className="flex min-h-10 cursor-pointer list-none items-center rounded py-2 text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                         <span className="group-open:hidden">Afficher les {closed.length} fermées récemment</span>
                         <span className="hidden group-open:inline">Fermées récemment ({closed.length})</span>
                       </summary>

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { UnifiedInbox } from "@/components/email/unified-inbox";
 import type { EmailStatusFilter } from "@/lib/types";
 
-export const metadata: Metadata = { title: "Boîte globale" };
+export const metadata: Metadata = { title: "Boîte globale", description: "Tous tes emails, tous comptes confondus, au même endroit." };
 
 const STATUSES: EmailStatusFilter[] = ["all", "unread", "read", "needs_action", "waiting"];
 

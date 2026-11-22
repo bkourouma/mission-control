@@ -28,6 +28,7 @@ export function PriorityBadge({ priority, showAll = false, className }: { priori
       className={cn("inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs leading-none font-semibold ring-1", cls, className)}
     >
       <Icon className="size-3" aria-hidden />
+      <span className="sr-only">Priorité : </span>
       {label}
     </span>
   );

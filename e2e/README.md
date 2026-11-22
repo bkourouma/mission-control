@@ -8,7 +8,13 @@ Vrai navigateur (Chromium), vrai serveur `next dev`, vraie base SQLite dédiée 
 npm run test:e2e          # tout
 npm run test:e2e:ui       # mode interactif
 npx playwright test e2e/00-fumee.spec.ts
+npm run test:e2e:reel     # sur une copie de la vraie base (E2E_SOURCE_DB obligatoire, voir plus bas)
+npm run test:e2e:auth     # connexion + double authentification (config séparée, voir « Authentification »)
+npm run test:e2e:tout     # config principale puis config d'authentification, l'une après l'autre
 ```
+
+`node e2e/prepare-db.cjs [<nom>.db] [--exiger-source]` (arguments dans n'importe quel ordre) : `<nom>.db` choisit la base
+dans `e2e/.data` (défaut `e2e.db`) ; `--exiger-source` vérifie seulement `E2E_SOURCE_DB` sans rien copier ni effacer.
 
 Premier usage : `npx playwright install chromium`. Rapport HTML : `npx playwright show-report`.
 
@@ -27,7 +33,8 @@ Premier usage : `npx playwright install chromium`. Rapport HTML : `npx playwrigh
 | Variable | Rôle | Défaut |
 | --- | --- | --- |
 | `E2E_PORT` | port du serveur de test | `3100` |
-| `E2E_SOURCE_DB` | base SQLite à copier (copie cohérente `.backup()`, WAL inclus) avant `migrate deploy` ; active `e2e/50-donnees-reelles.spec.ts` (voir « Lancer sur une copie de la vraie base ») | base vide |
+| `E2E_AUTH_PORT` | port du serveur de la config d'authentification (`playwright.auth.config.ts`) | `3150` |
+| `E2E_SOURCE_DB` | base SQLite à copier (copie cohérente `.backup()`, WAL inclus) avant `migrate deploy` ; active `e2e/50-donnees-reelles.spec.ts` (voir « Lancer sur une copie de la vraie base ») ; ignorée par la config d'authentification | base vide |
 
 ## Garanties de neutralisation (`e2e/env.cjs`)
 
@@ -64,7 +71,8 @@ Ce que fait `e2e/prepare-db.cjs` dans ce mode :
 1. ouvre la source en **lecture seule** (`readonly`, `fileMustExist`) et en fait une copie cohérente avec l'API
    `.backup()` de SQLite (le contenu du WAL non encore reporté est inclus) vers `e2e/.data/e2e.db` ;
 2. referme la source, puis applique `prisma migrate deploy` **sur la copie uniquement** (les migrations en retard
-   s'appliquent là, jamais sur la source) ; refuse une source qui serait la base e2e elle-même.
+   s'appliquent là, jamais sur la source) ; refuse une source qui serait la base cible elle-même (`e2e.db`, ou le nom
+   passé en argument, ex. `e2e-auth.db`), comparée après résolution réelle des chemins.
 
 Garanties :
 
@@ -91,3 +99,30 @@ mots-clés hérités (orphelins) sur un site créé pour l'occasion.
 Pendant cette spec seulement, deux messages console émis à l'ouverture de vrais emails HTML sont tolérés : images distantes
 bloquées par la CSP de l'iframe (`img-src data:`) et scripts refusés par le sandbox (`about:srcdoc`). Ils prouvent que les
 protections de `src/components/email/email-body.tsx` fonctionnent ; ils sont retirés de `EXCEPTIONS_CONSOLE` après la spec.
+
+## Authentification (`e2e-auth/`, config séparée)
+
+Toutes les specs de `e2e/` tournent SANS mot de passe (mode développement). La connexion par mot de passe et la double
+authentification se testent avec une config à part, `playwright.auth.config.ts`, sur un dashboard protégé :
+
+```
+npm run test:e2e:auth     # e2e-auth/ seulement
+npm run test:e2e:tout     # config principale PUIS config d'authentification (jamais en même temps)
+```
+
+- Deux `next dev` ne peuvent pas tourner en même temps dans le même dossier : ne jamais lancer les deux configs ensemble.
+- Port `E2E_AUTH_PORT` (défaut `3150`), base dédiée `e2e/.data/e2e-auth.db` recréée à chaque lancement
+  (`node e2e/prepare-db.cjs e2e-auth.db`), jamais copiée depuis `E2E_SOURCE_DB` : la config vide cette variable pour son
+  serveur, même si elle est définie dans le terminal ; la double authentification part d'un état vierge.
+- Environnement : celui de `e2e/env.cjs` (`envE2E({ port, dbFile, extra })`) + `DASHBOARD_PASSWORD` de test et `AUTH_2FA=on`.
+- Mot de passe : aléatoire à chaque lancement, transmis aux specs par `process.env.E2E_AUTH_PASSWORD` (hérité par les
+  processus de test). Jamais écrit dans un fichier ; les specs le saisissent sans `fill()` (le titre d'étape afficherait la
+  valeur dans le rapport) et les traces sont désactivées dans cette config. Rapport : `playwright-report-auth/`.
+- Codes à 6 chiffres : calculés par le test (`e2e-auth/totp.ts`, RFC 6238 avec `node:crypto`, vérifié sur le vecteur de la RFC)
+  à partir de la clé affichée sur `/setup/2fa`, comme le ferait l'application du téléphone.
+- `60-connexion-2fa.spec.ts` : tests en série (l'enrôlement du test 3 sert aux suivants), un contexte de navigateur vierge
+  par test. La limitation des essais (5 échecs par adresse IP, compteurs en mémoire) est testée EN DERNIER, avec une adresse
+  à part (en-tête `x-real-ip`, celui que pose nginx) : elle ne bloque aucun autre test, et le serveur relancé à chaque
+  exécution repart de compteurs vides. Le total des échecs reste sous le seuil global (30 en 15 min).
+- Toute navigation vers le domaine « malveillant » des tests de redirection est interceptée (`context.route`) : aucune requête
+  ne sort vers Internet.

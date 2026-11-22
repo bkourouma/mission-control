@@ -1,5 +1,6 @@
 import { Parser } from "htmlparser2";
 import { createGuardedFetcher } from "../audit/fetch-guard";
+import { githubApiBase } from "../github-api-base";
 import { githubToken } from "../superviseur/github";
 import { discoverAccessibleAnalytics, type AnalyticsDiscovery } from "./qualification-google";
 
@@ -153,7 +154,7 @@ export async function discoverSiteConfiguration(site: SiteDiscoveryInput, deps: 
   if (!token) result.limitations.push("GITHUB_DISCOVERY_TOKEN_MISSING");
   else {
     const read = async (path: string): Promise<unknown> => {
-      const response = await (deps.fetch ?? fetch)(`https://api.github.com${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }, redirect: "error", signal: AbortSignal.timeout(15_000) });
+      const response = await (deps.fetch ?? fetch)(`${githubApiBase()}${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }, redirect: "error", signal: AbortSignal.timeout(15_000) });
       if (!response.ok) throw new Error("GitHub inventory unavailable");
       const text = await response.text(); if (text.length > 1_000_000) throw new Error("GitHub inventory too large"); return JSON.parse(text);
     };
@@ -205,7 +206,7 @@ export async function discoverSiteConfiguration(site: SiteDiscoveryInput, deps: 
         if (!candidate.branch) { const meta = obj(await read(`/repos/${name}`)); candidate.branch = String(meta.default_branch ?? "main"); }
         const head = obj(await read(`/repos/${name}/commits/${encodeURIComponent(candidate.branch)}`));
         const matches = Boolean(publicEvidence?.publishedSha && head.sha === publicEvidence.publishedSha && (!candidate.configurationSha || candidate.configurationSha === head.sha));
-        add("REPOSITORY", name, matches ? "CONFIRMED" : "DETECTED", `https://api.github.com/repos/${name}/commits/${encodeURIComponent(candidate.branch)}`, `${candidate.source} ; ${matches ? "SHA de la branche publiée identique au SHA public complet" : "SHA public absent ou différent : aucun rattachement automatique"}`);
+        add("REPOSITORY", name, matches ? "CONFIRMED" : "DETECTED", `${githubApiBase()}/repos/${name}/commits/${encodeURIComponent(candidate.branch)}`, `${candidate.source} ; ${matches ? "SHA de la branche publiée identique au SHA public complet" : "SHA public absent ou différent : aucun rattachement automatique"}`);
         if (matches) { confirmed.push(name); proofs.set(name, { fullName: name, branch: candidate.branch, headSha: String(head.sha) }); }
       }
       if (confirmed.length === 1 && !result.limitations.some(l => l === "GITHUB_REPOSITORY_INVENTORY_INCOMPLETE" || l === "GITHUB_REPOSITORY_CANDIDATE_SCAN_INCOMPLETE")) { result.selected.repository = confirmed[0]; result.repositoryProof = proofs.get(confirmed[0]); }

@@ -104,8 +104,10 @@ export function PassHeader({
         )}
         <p className="text-xs text-muted-foreground">
           Un passage relance les audits puis rassemble les nouvelles recommandations de tous les sites. Selon votre politique d&apos;autonomie,
-          certaines peuvent ensuite être approuvées et lancées automatiquement, dans la limite des plafonds affichés ci-dessus. Le superviseur passe
-          aussi tout seul toutes les heures.
+          certaines peuvent ensuite être approuvées et lancées automatiquement, dans la limite des plafonds affichés ci-dessus.{" "}
+          {status?.hourlyEnabled === false
+            ? "Le passage automatique toutes les heures est désactivé sur ce serveur : lancez-le à la main avec « Tout relancer »."
+            : "Le superviseur passe aussi tout seul toutes les heures."}
         </p>
       </div>
     </div>

@@ -35,6 +35,14 @@ describe("buildRuleCreate", () => {
     if (!r.ok) expect(r.errors).toEqual({ name: "Le nom est obligatoire.", keywordId: "Choisissez un mot-clé.", threshold: "100 au plus." });
   });
 
+  it("seuil vide : le mot-clé non choisi est signalé en même temps", () => {
+    const r = buildRuleCreate({ ...emptyRuleForm(), name: "x", threshold: "" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors).toEqual({ keywordId: "Choisissez un mot-clé.", threshold: "Saisissez un seuil entre 1 et 100." });
+    const t = buildRuleCreate({ ...emptyRuleForm(), name: "x", target: "tag", threshold: "" });
+    expect(!t.ok && t.errors.tag).toBe("Choisissez une étiquette.");
+  });
+
   it("seuil non entier ou vide", () => {
     const a = buildRuleCreate({ ...emptyRuleForm(), name: "x", keywordId: "k1", threshold: "2,5" });
     const b = buildRuleCreate({ ...emptyRuleForm(), name: "x", keywordId: "k1", threshold: "" });

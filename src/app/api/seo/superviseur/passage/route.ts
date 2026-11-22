@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { apiHandler, HttpError } from "@/lib/http";
+import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
 import { listPasses, type SupervisorPass } from "@/lib/seo/superviseur/journal";
 import { findRunningPass, PassageDejaEnCours, startSupervisorPass } from "@/lib/seo/superviseur/passage";
 
@@ -50,11 +51,11 @@ const passDto = (p: SupervisorPass) => ({
 
 const alreadyRunning = (passId: string | null) => Response.json({ error: "Un passage est déjà en cours.", passId }, { status: 409, headers: NO_STORE });
 
-/** Dernier passage terminé et passage en cours : `{ last, running }`. */
+/** Dernier passage terminé et passage en cours : `{ last, running, hourlyEnabled }` (`hourlyEnabled` : le passage horaire automatique est-il activé ?). */
 export const GET = apiHandler(async () => {
   const [running, recent] = await Promise.all([findRunningPass(), listPasses(100)]);
   const last = recent.find((p) => p.finishedAt !== null) ?? null;
-  return Response.json({ last: last ? passDto(last) : null, running: running ? { id: running.id, startedAt: iso(running.startedAt) } : null }, { headers: NO_STORE });
+  return Response.json({ last: last ? passDto(last) : null, running: running ? { id: running.id, startedAt: iso(running.startedAt) } : null, hourlyEnabled: isSupervisorEnabled() }, { headers: NO_STORE });
 });
 
 /**

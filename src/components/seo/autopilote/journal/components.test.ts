@@ -146,7 +146,9 @@ describe("JournalView", () => {
   it("état vide soigné", () => {
     const h = view({ items: [], total: 0, filtered: true });
     expect(h).toContain("Aucune action enregistrée pour ces filtres");
-    expect(h).toContain("Réinitialiser les filtres");
+    // Nom distinct de celui de la barre de filtres (« Réinitialiser les filtres ») : un seul bouton par nom accessible.
+    expect(h).toContain("Afficher toutes les actions");
+    expect(h).not.toContain("Réinitialiser les filtres");
   });
 
   it("état d'erreur avec « Réessayer »", () => {

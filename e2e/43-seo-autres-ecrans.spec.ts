@@ -513,6 +513,13 @@ test("opérations SEO : actions locales persistées, actions externes expliquée
     await expect(page.getByText("Aucune collecte analytique enregistrée.")).toBeVisible();
   });
 
+  await etape("re-choisir le site déjà affiché ne bloque pas l'écran sur « Chargement… »", async () => {
+    // Régression : le changement de site vidait les données même pour le site courant, sans relancer le chargement.
+    await page.getByLabel("Site", { exact: true }).selectOption({ label: site.name });
+    await expect(page.getByRole("heading", { level: 2, name: "Préparation et capacités" })).toBeVisible();
+    await expect(page.getByText("Chargement des opérations…")).toHaveCount(0);
+  });
+
   await etape("la page n'a qu'un seul repère « main »", async () => {
     await expect(page.getByRole("main")).toHaveCount(1);
   });

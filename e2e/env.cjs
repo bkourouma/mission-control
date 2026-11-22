@@ -34,6 +34,26 @@ const VIDES = [
   "DASHBOARD_PASSWORD", "VIP_SENDERS",
 ];
 
+/**
+ * Blocage TECHNIQUE des sorties vers Internet du serveur de test (en plus des variables vides ci-dessus) : Node 24
+ * (NODE_USE_ENV_PROXY=1) fait passer fetch / http / https par HTTP(S)_PROXY, ici un port mort de la boucle locale
+ * (127.0.0.1:9, refus immédiat). Seule la boucle locale reste directe (NO_PROXY) : le serveur lui-même et le faux
+ * GitHub (127.0.0.1). Les polices Google de next/font passent elles aussi par ce mandataire : en `next dev`, elles
+ * retombent sur la police de secours (message « Failed to download … Using fallback font » dans le journal du
+ * serveur, sans effet sur les tests). Variantes en minuscules incluses (certaines bibliothèques ne lisent qu'elles).
+ */
+const MANDATAIRE_MORT = "http://127.0.0.1:9";
+const BOUCLE_LOCALE = "127.0.0.1,localhost,::1,[::1]";
+const SORTIES_BLOQUEES = {
+  NODE_USE_ENV_PROXY: "1",
+  HTTP_PROXY: MANDATAIRE_MORT,
+  HTTPS_PROXY: MANDATAIRE_MORT,
+  NO_PROXY: BOUCLE_LOCALE,
+  http_proxy: MANDATAIRE_MORT,
+  https_proxy: MANDATAIRE_MORT,
+  no_proxy: BOUCLE_LOCALE,
+};
+
 /** Clé factice (32 octets en base64, format attendu par src/lib/crypto.ts), stable pour un lancement donné. */
 const CLE_FACTICE = process.env.E2E_FAKE_ENCRYPTION_KEY || randomBytes(32).toString("base64");
 process.env.E2E_FAKE_ENCRYPTION_KEY = CLE_FACTICE; // même clé pour prepare-db et le serveur
@@ -70,6 +90,7 @@ function envE2E(opts = {}) {
     AUDIT_CHROMIUM_PATH: opts.chromiumPath || "",
     NEXT_TELEMETRY_DISABLED: "1",
     NODE_ENV: "development",
+    ...SORTIES_BLOQUEES,
   });
   if (opts.fauxGithub) {
     // Faux GitHub local : le jeton ci-dessous est factice et ne peut partir que vers cette adresse de bouclage
@@ -81,4 +102,4 @@ function envE2E(opts = {}) {
   return env;
 }
 
-module.exports = { ROOT, DATA_DIR, DB_FILE, PORT, GITHUB_PORT, portGithub, envE2E };
+module.exports = { ROOT, DATA_DIR, DB_FILE, PORT, GITHUB_PORT, portGithub, envE2E, SORTIES_BLOQUEES };

@@ -628,7 +628,20 @@ test("événements : créer (validation), liste, modifier, invités, envoi expli
     await expect(carte).toContainText("1");
     await carte.getByRole("link", { name: "Voir les événements" }).click();
     await expect(page).toHaveURL(/\/events\?campaignId=/);
-    await expect(page.getByLabel("Filtrer par campagne")).toHaveValue(/.+/);
+    const idCampagne = new URL(page.url()).searchParams.get("campaignId");
+    expect(idCampagne).toBeTruthy();
+    // L'option choisie est bien CETTE campagne (et pas seulement « une valeur non vide »).
+    await expect(page.getByLabel("Filtrer par campagne")).toHaveValue(idCampagne!);
+    await expect(page.getByLabel("Filtrer par campagne").locator("option:checked")).toHaveText(campagne.nom);
+    await expect(page.getByRole("heading", { name: evenement.titre, level: 3 })).toBeVisible();
+    await expect(page.getByText("La campagne demandée est introuvable", { exact: false })).toHaveCount(0);
+  });
+
+  await etape("campagne inconnue dans l'adresse : filtre remis à « Toutes les campagnes », message explicite, liste non vide", async () => {
+    await page.goto(`/events?campaignId=inconnue-${suffixe}`);
+    await expect(page.getByRole("status").filter({ hasText: "La campagne demandée est introuvable" })).toBeVisible();
+    await expect(page.getByLabel("Filtrer par campagne")).toHaveValue("");
+    await expect(page.getByLabel("Filtrer par campagne").locator("option:checked")).toHaveText("Toutes les campagnes");
     await expect(page.getByRole("heading", { name: evenement.titre, level: 3 })).toBeVisible();
   });
 

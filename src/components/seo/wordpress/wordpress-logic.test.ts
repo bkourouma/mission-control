@@ -29,7 +29,7 @@ describe("validateConnectionForm", () => {
   });
   it("adresse invalide ou vide", () => {
     expect(validateConnectionForm(none, vals({ siteUrl: "" })).errors.siteUrl).toBeTruthy();
-    expect(validateConnectionForm(none, vals({ siteUrl: "x.fr" })).errors.siteUrl).toContain("https://");
+    expect(validateConnectionForm(none, vals({ siteUrl: "x.fr" })).errors.siteUrl).toBe("L'adresse doit commencer par https:// (ou http:// pour un test en local).");
   });
   it("connexion existante, même adresse : identifiants facultatifs", () => {
     const r = validateConnectionForm(saved, vals({ categoryId: "4" }));

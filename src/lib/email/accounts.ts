@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { GmailProvider } from "@/lib/email/gmail";
 import { ImapProvider, testImapConnection, type ImapConnection } from "@/lib/email/imap";
 import { verifySmtp } from "@/lib/email/smtp";
+import { withReadableCredentials } from "@/lib/email/credentials";
 import { describeMailError } from "@/lib/email/errors";
 import { HttpError, notFound } from "@/lib/http";
 import type { AccountSecrets, AccountSettings, MailProvider, ServerSettings } from "@/lib/email/types";
@@ -189,7 +190,8 @@ export async function updateAccount(id: string, patch: AccountPatch): Promise<Ac
   }
 
   if (patch.smtp !== undefined) {
-    const secrets = readSecrets(account);
+    // Identifiants illisibles ici : 409 au texte fixe (pas un 500), avant tout test SMTP et toute écriture.
+    const secrets = withReadableCredentials(account, () => readSecrets(account));
     if (account.provider !== "IMAP" || secrets.kind !== "IMAP") throw new HttpError(400, "Le serveur d'envoi ne se règle que sur les comptes IMAP (Gmail envoie via son API).");
     const settings = { ...readSettings(account) };
     if (patch.smtp === null) {

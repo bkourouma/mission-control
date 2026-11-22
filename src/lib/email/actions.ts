@@ -1,7 +1,6 @@
-import type { Account } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { createProviderFor } from "@/lib/email/accounts";
 import { describeMailError } from "@/lib/email/errors";
+import { providerFor } from "@/lib/email/provider";
 import { accountSelect, toDetail } from "@/lib/email/queries";
 import type { MailProvider } from "@/lib/email/types";
 import { HttpError, notFound } from "@/lib/http";
@@ -18,18 +17,6 @@ async function onRemote(fn: () => Promise<void>): Promise<void> {
 }
 
 /**
- * Connecteur du compte. S'il ne peut pas être construit (identifiants illisibles : ENCRYPTION_KEY différente de celle qui
- * les a chiffrés, données corrompues…), aucun serveur n'a été contacté : erreur locale 409 explicite, pas un « refus » 502.
- */
-function providerFor(account: Account): MailProvider {
-  try {
-    return createProviderFor(account);
-  } catch (err) {
-    throw new HttpError(409, `Identifiants de ce compte inutilisables ici : ${(err as Error).message} Reconnectez le compte depuis la page Comptes ; rien n'a été modifié.`);
-  }
-}
-
-/**
  * Actions de l'utilisateur sur un email.
  *  - lu / non lu et archive : d'abord côté serveur distant (Gmail / IMAP), puis en base — si le serveur
  *    refuse, rien ne change ici et l'interface l'annonce (pas de divergence silencieuse).
@@ -38,7 +25,8 @@ function providerFor(account: Account): MailProvider {
 export async function patchEmail(id: string, patch: EmailPatch): Promise<EmailDetail> {
   const email = await prisma.email.findUnique({ where: { id }, include: { account: true } });
   if (!email) throw notFound("Email");
-  // Le connecteur n'est créé qu'au moment d'un vrai appel distant (déchiffre les identifiants).
+  // Le connecteur n'est créé qu'au moment d'un vrai appel distant (déchiffre les identifiants). Identifiants illisibles :
+  // 409 au texte fixe (providerFor), qu'onRemote laisse passer tel quel, avant toute écriture en base.
   const remote = (fn: (p: MailProvider) => Promise<void>) => onRemote(() => fn(providerFor(email.account)));
 
   if (patch.isRead !== undefined && patch.isRead !== email.isRead) {

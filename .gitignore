@@ -45,3 +45,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# tests e2e Playwright : base dédiée, rapports, traces
+e2e/.data/
+playwright-report/
+test-results/
+blob-report/

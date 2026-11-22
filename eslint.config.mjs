@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     // Client Prisma généré.
     "src/generated/**",
   ]),
+  // Scripts CommonJS des tests e2e (chargés par playwright.config.ts et par node avant le serveur).
+  { files: ["e2e/**/*.cjs"], rules: { "@typescript-eslint/no-require-imports": "off" } },
 ]);
 
 export default eslintConfig;

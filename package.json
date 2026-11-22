@@ -20,7 +20,9 @@
     "db:unseed": "tsx scripts/seed-demo.ts --clear",
     "db:seed-repos": "tsx scripts/seed-github-projects.ts",
     "db:seed-youtube": "tsx scripts/seed-youtube-demo.ts",
-    "auth:reset-2fa": "tsx scripts/reset-2fa.ts"
+    "auth:reset-2fa": "tsx scripts/reset-2fa.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
@@ -62,6 +64,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4",
     "@types/better-sqlite3": "^9.6.0",
     "@types/mailparser": "^3.9.0",

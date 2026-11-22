@@ -6,7 +6,7 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiError } from "@/lib/seo/ai/errors";
 import type { AiCallOptions, AiState, AiTextStream } from "@/lib/seo/ai/types";
-import { emptyBrief, type ContentBrief, type WritingDocumentDto } from "@/lib/seo/writing/types";
+import { emptyBrief, withBriefValidation, type ContentBrief, type WritingDocumentDto } from "@/lib/seo/writing/types";
 
 /** Route de génération d'article contre une VRAIE base SQLite temporaire ; le client IA est simulé (aucun appel réseau). */
 
@@ -64,7 +64,9 @@ const post = (siteId: string, docId: string, body?: unknown, signal?: AbortSigna
   );
 const mkSite = (domain = "exemple.com", extra: Record<string, unknown> = {}) => db.prisma.site.create({ data: { name: domain, domain, scopeValue: domain, ...extra } });
 
-const usableBrief = (): ContentBrief => ({ ...emptyBrief("logiciel immo"), outline: [{ level: 2, title: "Pourquoi un logiciel" }] });
+const draftBrief = (): ContentBrief => ({ ...emptyBrief("logiciel immo"), outline: [{ level: 2, title: "Pourquoi un logiciel" }] });
+/** Brief utilisable ET validé (empreinte posée), comme après « Valider le brief ». */
+const usableBrief = (): ContentBrief => withBriefValidation(draftBrief(), true);
 
 async function createDoc(siteId: string, brief: ContentBrief | null = usableBrief()) {
   const res = await listRoute.POST(
@@ -233,6 +235,18 @@ describe("POST /redaction/documents/[docId]/generer", () => {
     expect(res.status).toBe(409);
     expect(res.headers.get("content-type")).toContain("application/json");
     expect(((await res.json()) as { error: string }).error).toBe("Générez d'abord le brief de ce document avant de rédiger l'article.");
+    expect(ai.aiStream).not.toHaveBeenCalled();
+  });
+
+  it("brief utilisable mais non validé, ou modifié après sa validation : 409 JSON, aucun appel IA", async () => {
+    const site = await mkSite();
+    const notValidated = await createDoc(site.id, draftBrief());
+    const res = await post(site.id, notValidated.id);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe("Validez d'abord le brief de ce document avant de rédiger l'article.");
+    const edited = await createDoc(site.id, { ...usableBrief(), questions: ["Une question ajoutée après la validation ?"] });
+    const res2 = await post(site.id, edited.id);
+    expect(res2.status).toBe(409);
     expect(ai.aiStream).not.toHaveBeenCalled();
   });
 

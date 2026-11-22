@@ -12,6 +12,9 @@ import {
   TITLE_LENGTH,
   TONE_LEVELS,
   briefAiOutputSchema,
+  briefFingerprint,
+  isBriefValidated,
+  withBriefValidation,
   buildProposal,
   contentBriefSchema,
   countWords,
@@ -359,5 +362,36 @@ describe("fonctions de confort", () => {
     expect(topicIdFromLabel("Prix & tarifs")).toBe("prix-tarifs");
     expect(topicIdFromLabel("Éléments d'équipement")).toBe("elements-d-equipement");
     expect(topicIdFromLabel("???", 2)).toBe("sujet-3");
+  });
+});
+
+describe("validation du brief (empreinte)", () => {
+  const base = () => ({ ...emptyBrief("logiciel immo"), outline: [{ level: 2 as const, title: "Pourquoi un logiciel" }] });
+
+  it("un brief non validé, ou sans plan ni sujet, n'est pas validé", () => {
+    expect(isBriefValidated(base())).toBe(false);
+    expect(isBriefValidated(withBriefValidation(emptyBrief("x"), true))).toBe(false);
+  });
+
+  it("validé tant que son contenu ne change pas, quel que soit l'ordre des clés", () => {
+    const validated = withBriefValidation(base(), true);
+    expect(isBriefValidated(validated)).toBe(true);
+    const { keyword, ...others } = validated;
+    expect(isBriefValidated({ keyword, ...others })).toBe(true);
+    expect(isBriefValidated(JSON.parse(JSON.stringify(validated)))).toBe(true);
+  });
+
+  it("toute modification du brief retire la validation ; retirer la validation efface l'empreinte", () => {
+    const validated = withBriefValidation(base(), true);
+    expect(isBriefValidated({ ...validated, questions: ["Combien ça coûte ?"] })).toBe(false);
+    expect(isBriefValidated({ ...validated, tone: 5 })).toBe(false);
+    expect(withBriefValidation(validated, false).validatedFingerprint).toBeUndefined();
+    expect(briefFingerprint(validated)).toBe(briefFingerprint(base()));
+  });
+
+  it("le schéma conserve l'empreinte et tolère une valeur invalide", () => {
+    const validated = withBriefValidation(base(), true);
+    expect(contentBriefSchema.parse(validated).validatedFingerprint).toBe(validated.validatedFingerprint);
+    expect(contentBriefSchema.parse({ ...base(), validatedFingerprint: 42 }).validatedFingerprint).toBeUndefined();
   });
 });

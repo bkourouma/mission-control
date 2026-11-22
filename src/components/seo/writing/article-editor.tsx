@@ -90,10 +90,10 @@ function readSelection(editor: Editor): EditorSelection | null {
 
 // Classes de mise en forme du contenu (le thème sombre est forcé : jetons du thème uniquement).
 const CONTENT_CLASSES = cn(
-  "[&_.ProseMirror]:min-h-[24rem] [&_.ProseMirror]:px-4 [&_.ProseMirror]:py-3 [&_.ProseMirror]:text-[15px] [&_.ProseMirror]:leading-7 [&_.ProseMirror]:outline-none",
+  "[&_.ProseMirror]:mx-auto [&_.ProseMirror]:min-h-[28rem] [&_.ProseMirror]:max-w-[44rem] [&_.ProseMirror]:px-4 [&_.ProseMirror]:py-5 sm:[&_.ProseMirror]:px-8 sm:[&_.ProseMirror]:py-8 [&_.ProseMirror]:text-base [&_.ProseMirror]:leading-8 [&_.ProseMirror]:outline-none",
   "[&_.ProseMirror_h2]:mt-6 [&_.ProseMirror_h2]:mb-2 [&_.ProseMirror_h2]:text-xl [&_.ProseMirror_h2]:font-semibold [&_.ProseMirror_h2]:text-balance",
   "[&_.ProseMirror_h3]:mt-5 [&_.ProseMirror_h3]:mb-2 [&_.ProseMirror_h3]:text-lg [&_.ProseMirror_h3]:font-semibold [&_.ProseMirror_h3]:text-balance",
-  "[&_.ProseMirror_p]:my-3",
+  "[&_.ProseMirror_p]:my-4",
   "[&_.ProseMirror_ul]:my-3 [&_.ProseMirror_ul]:list-disc [&_.ProseMirror_ul]:pl-6",
   "[&_.ProseMirror_ol]:my-3 [&_.ProseMirror_ol]:list-decimal [&_.ProseMirror_ol]:pl-6",
   "[&_.ProseMirror_li_p]:my-1",
@@ -223,12 +223,14 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
 
   return (
     <div className={cn("min-w-0 space-y-2", className)}>
-      <EditorToolbar editor={editor} disabled={!editable} />
+      <div className="sticky top-0 z-20 -mx-1 bg-background/95 px-1 py-1 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+        <EditorToolbar editor={editor} disabled={!editable} />
+      </div>
       <div className={cn("min-w-0 rounded-xl border border-border bg-card focus-within:ring-2 focus-within:ring-ring/50", !editable && "opacity-90")}>
         {editor ? (
           <EditorContent editor={editor} className={CONTENT_CLASSES} />
         ) : (
-          <div aria-hidden className="min-h-[24rem] animate-pulse rounded-xl bg-muted/30" />
+          <div aria-hidden className="min-h-[28rem] animate-pulse rounded-xl bg-muted/30" />
         )}
       </div>
     </div>

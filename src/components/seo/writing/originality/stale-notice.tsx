@@ -42,7 +42,7 @@ export function ErrorNotice({ error, siteId, onDismiss }: { error: PanelError; s
         )}
       </div>
       {onDismiss && (
-        <Button type="button" variant="ghost" size="icon-sm" onClick={onDismiss} aria-label="Fermer ce message">
+        <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-10" onClick={onDismiss} aria-label="Fermer ce message">
           <X aria-hidden />
         </Button>
       )}

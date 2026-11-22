@@ -1,12 +1,13 @@
 "use client";
 
-import { ArrowLeft, Save } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, Loader2, Save } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Tabs, tabPanelProps, useTabIds } from "@/components/seo/ui/tabs";
 import {
   MAX_TITLE_LENGTH,
@@ -135,7 +136,7 @@ export function EditorSkeleton() {
       <span className="sr-only">Chargement du document…</span>
       <Skeleton className="h-9 w-full max-w-xl" />
       <Skeleton className="h-5 w-64 max-w-full" />
-      <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <Skeleton className="h-[28rem] w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -425,7 +426,7 @@ function EditorWorkspace({
             className="h-10 text-lg font-semibold md:text-xl pointer-coarse:h-11"
           />
         </div>
-        <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2">
+        <div className="relative flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2">
           <div className="w-44 max-w-full space-y-1">
             <label htmlFor={`${tabBase}-status`} className="block text-xs text-muted-foreground">
               Statut
@@ -441,23 +442,34 @@ function EditorWorkspace({
           <p className="min-w-0 text-sm">
             <span className="text-muted-foreground">Mot-clé visé : </span>
             <span className="font-medium break-words">{initial.keyword || "—"}</span>
+            <span className="ml-1 inline-flex align-middle">
+              <InfoTip label="Mot-clé visé" text="L'expression que les internautes tapent dans Google et pour laquelle cet article doit se classer. Les notes SEO sont calculées par rapport à elle." />
+            </span>
           </p>
           <p className="text-sm tabular-nums text-muted-foreground">{wordCountLabel(words)}</p>
           <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
-            <p role="status" aria-live="polite" className={cn("min-w-0 text-sm", TONE_CLASSES[tone])}>
+            <p role="status" aria-live="polite" className={cn("flex min-w-0 items-center gap-1.5 text-sm font-medium", TONE_CLASSES[tone])}>
+              {tone === "saving" ? (
+                <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+              ) : tone === "failed" ? (
+                <AlertCircle className="size-4 shrink-0" aria-hidden />
+              ) : tone === "saved" ? (
+                <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+              ) : null}
               {statusText}
             </p>
-            <Button type="button" onClick={onSaveClick} disabled={saving || generating}>
+            <Button type="button" onClick={onSaveClick} disabled={saving || generating} className="pointer-coarse:min-h-10">
               <Save aria-hidden />
               Enregistrer
             </Button>
             <ExportMenu api={api} originalityApi={api} originalityRefreshKey={`${originalityRuns}-${savedAt ?? 0}`} documentId={documentId} siteId={context.siteId} unsaved={dirty} disabled={dirty || saving || generating} />
           </div>
         </div>
+        {saveFailed && <p role="alert" className="text-xs text-destructive">Vos modifications sont conservées à l&apos;écran. Vérifiez votre connexion puis cliquez sur « Enregistrer » pour réessayer.</p>}
         {dirty && <p className="text-xs text-muted-foreground">L&apos;export reprend la dernière version enregistrée : enregistrez d&apos;abord vos modifications.</p>}
       </header>
 
-      <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="min-w-0 space-y-3">
           <GenerationPanel
             api={api}
@@ -489,7 +501,7 @@ function EditorWorkspace({
           />
         </div>
 
-        <aside aria-label="Panneaux d'aide à la rédaction" className="min-w-0 space-y-3">
+        <aside aria-label="Panneaux d'aide à la rédaction" className="min-w-0 space-y-3 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
           <Tabs base={tabBase} label="Panneaux d'aide à la rédaction" items={SIDE_TABS} value={tab} onChange={setTab} />
           <div {...tabPanelProps(tabBase, "notes")} hidden={tab !== "notes"} className="min-w-0">
             <ScoresPanel

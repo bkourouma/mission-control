@@ -2,6 +2,7 @@
 
 import { AlertTriangle, ExternalLink, X } from "lucide-react";
 import { useId, useState } from "react";
+import { InfoTip } from "../ui/info-tip";
 import { Button } from "@/components/ui/button";
 import type { VisibilityModelDto, VisibilityResultDetailDto } from "@/lib/seo/ai-visibility/api-types";
 import { cn } from "@/lib/utils";
@@ -32,7 +33,7 @@ export function AnswerDetail({
   const site = siteDomain.toLowerCase().replace(/^www\./, "");
 
   return (
-    <section aria-labelledby={`${uid}-title`} className="rounded-xl border border-border bg-card p-4">
+    <section aria-labelledby={`${uid}-title`} className="relative rounded-xl border border-border bg-card p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 id={`${uid}-title`} className="text-base font-semibold">
@@ -44,7 +45,7 @@ export function AnswerDetail({
           </p>
         </div>
         {onClose && (
-          <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="Fermer le détail de la réponse">
+          <Button type="button" variant="ghost" size="icon" className="pointer-coarse:size-10" onClick={onClose} aria-label="Fermer le détail de la réponse">
             <X aria-hidden />
           </Button>
         )}
@@ -74,14 +75,17 @@ export function AnswerDetail({
                 type="button"
                 onClick={() => setExpanded((e) => !e)}
                 aria-expanded={expanded}
-                className="mt-1 rounded text-xs text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="mt-1 rounded text-xs text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10"
               >
                 {expanded ? "Réduire l'extrait" : "Afficher tout l'extrait"}
               </button>
             )}
           </blockquote>
 
-          <h3 className="mt-4 text-sm font-semibold">Sources citées ({result.sources.length})</h3>
+          <h3 className="mt-4 flex items-center gap-1 text-sm font-semibold">
+            Sources citées ({result.sources.length})
+            <InfoTip label="sources citées" text="Les pages web que le modèle indique avoir consultées pour répondre. Être cité dans ces sources, c'est apparaître comme référence derrière la réponse, même si le texte ne vous nomme pas." />
+          </h3>
           {result.sources.length === 0 ? (
             <p className="mt-1 text-sm text-muted-foreground">Le modèle n&apos;a cité aucune source.</p>
           ) : (

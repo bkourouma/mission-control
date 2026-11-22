@@ -133,7 +133,7 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
               {extras.map((d) => (
                 <li key={d} className="inline-flex items-center gap-1 rounded-full border border-border py-0.5 pr-0.5 pl-3 text-sm">
                   {d}
-                  <Button type="button" variant="ghost" size="icon-sm" aria-label={`Retirer ${d} de la comparaison`} onClick={() => apply(toggleDomain(selected, d))}>
+                  <Button type="button" variant="ghost" size="icon-sm" aria-label={`Retirer ${d} de la comparaison`} className="pointer-coarse:size-10" onClick={() => apply(toggleDomain(selected, d))}>
                     <X aria-hidden />
                   </Button>
                 </li>

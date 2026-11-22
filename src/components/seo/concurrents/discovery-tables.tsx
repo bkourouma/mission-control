@@ -57,13 +57,14 @@ export function DiscoveryTable({
           );
         },
       },
-      { key: "top3", header: "Top 3", numeric: true, hideOnMobile: true, accessor: (r) => r.top3, render: (r) => formatCount(r.top3) },
-      { key: "top10", header: "Top 10", numeric: true, accessor: (r) => r.top10, render: (r) => formatCount(r.top10) },
-      { key: "top20", header: "Top 20", numeric: true, hideOnMobile: true, accessor: (r) => r.top20, render: (r) => formatCount(r.top20) },
+      { key: "top3", header: "Top 3", title: "Mots-clés suivis classés dans les 3 premiers résultats", numeric: true, hideOnMobile: true, accessor: (r) => r.top3, render: (r) => formatCount(r.top3) },
+      { key: "top10", header: "Top 10", title: "Mots-clés suivis classés dans les 10 premiers résultats", numeric: true, accessor: (r) => r.top10, render: (r) => formatCount(r.top10) },
+      { key: "top20", header: "Top 20", title: "Mots-clés suivis classés dans les 20 premiers résultats", numeric: true, hideOnMobile: true, accessor: (r) => r.top20, render: (r) => formatCount(r.top20) },
       {
         key: "visibility",
         header: "Visibilité",
         numeric: true,
+        title: "Part des clics possibles captée sur les mots-clés suivis",
         accessor: (r) => r.visibilityPct,
         render: (r) => formatVisibility(r.visibilityPct),
         csv: (r) => Number(r.visibilityPct.toFixed(2)),
@@ -83,6 +84,7 @@ export function DiscoveryTable({
     cols.push({
       key: "action",
       header: "Action",
+      title: "Ajouter ce domaine à vos concurrents suivis",
       sortable: false,
       accessor: () => null,
       csv: () => null,

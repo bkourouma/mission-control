@@ -63,14 +63,14 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
         <TableFrame caption="Liens entrants du relevé" minWidth="min-w-[52rem]" busy={loading}>
           <thead className="bg-card shadow-[0_1px_0_var(--border)]">
             <tr>
-              <Th {...sortProps("source")}>Page source</Th>
-              <Th>Page cible</Th>
-              <Th>Ancre</Th>
-              <Th>Dofollow</Th>
-              <Th numeric {...sortProps("rang")}>
+              <Th title="Page qui contient le lien vers votre site" {...sortProps("source")}>Page source</Th>
+              <Th title="Page de votre site vers laquelle pointe le lien">Page cible</Th>
+              <Th title="Texte cliquable du lien, tel qu'il apparaît sur la page source">Ancre</Th>
+              <Th title="Oui : le lien transmet de l'autorité. Non (nofollow) : il demande aux moteurs de ne pas la transmettre">Dofollow</Th>
+              <Th numeric title="Estimation de la force du site qui fait le lien, de 0 à 100" {...sortProps("rang")}>
                 Autorité source
               </Th>
-              <Th {...sortProps("premiere-vue")}>Première vue</Th>
+              <Th title="Date à laquelle le lien a été repéré pour la première fois" {...sortProps("premiere-vue")}>Première vue</Th>
             </tr>
           </thead>
           <tbody>

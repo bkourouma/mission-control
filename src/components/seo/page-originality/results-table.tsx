@@ -3,6 +3,7 @@
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { PageDuplicate, PageOriginalityItem } from "@/lib/seo/page-originality/types";
@@ -108,9 +109,13 @@ export function ResultsTable({ siteId, items, initialView = DEFAULT_VIEW }: { si
   const filtered = view.level !== "all" || view.query.trim() !== "";
 
   return (
-    <section aria-labelledby={`${uid}-title`} className="min-w-0 space-y-3">
-      <h2 id={`${uid}-title`} className="text-base font-semibold">
+    <section aria-labelledby={`${uid}-title`} className="relative min-w-0 space-y-3">
+      <h2 id={`${uid}-title`} className="flex items-center gap-1 text-base font-semibold">
         Notes d&apos;originalité par page
+        <InfoTip
+          label="notes par page"
+          text="La note (0 à 100) baisse quand une page reprend des passages d'une autre page de votre site ou d'un texte de l'éditeur : plus elle est basse, plus la page est dupliquée. Les doublons listent les pages concernées et le nombre de mots partagés. Une page « illisible » n'a pas pu être lue, elle n'est pas notée."
+        />
       </h2>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -161,9 +166,9 @@ export function ResultsTable({ siteId, items, initialView = DEFAULT_VIEW }: { si
       </p>
 
       {rows.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">Aucune page ne correspond à ces filtres.</p>
+        <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">Aucune page ne correspond à ces filtres. Effacez la recherche ou choisissez « Tous les niveaux » pour tout revoir.</p>
       ) : (
-        <div className="max-w-full overflow-x-auto rounded-xl border border-border bg-card">
+        <div tabIndex={0} role="region" aria-label="Tableau des notes par page (défilable)" className="max-w-full overflow-x-auto rounded-xl border border-border bg-card focus-visible:outline-2 focus-visible:outline-ring">
           <table className="w-full min-w-[40rem] border-collapse text-left">
             <caption className="sr-only">Notes d&apos;originalité des pages publiées, avec leurs doublons</caption>
             <thead className="bg-muted/40 text-xs text-muted-foreground">

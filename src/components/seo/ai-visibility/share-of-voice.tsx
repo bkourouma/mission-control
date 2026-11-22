@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import type { ShareOfVoiceRow } from "@/lib/seo/ai-visibility/types";
+import { InfoTip } from "../ui/info-tip";
 import { cn } from "@/lib/utils";
 import { answersLabel, formatSharePercent } from "./logic";
 
@@ -7,9 +8,13 @@ import { answersLabel, formatSharePercent } from "./logic";
 export function ShareOfVoice({ rows }: { rows: ShareOfVoiceRow[] }) {
   const nobody = rows.every((r) => r.sharePercent === null);
   return (
-    <section aria-labelledby="visibility-sov" className="rounded-xl border border-border bg-card p-4">
-      <h2 id="visibility-sov" className="text-base font-semibold">
+    <section aria-labelledby="visibility-sov" className="relative rounded-xl border border-border bg-card p-4">
+      <h2 id="visibility-sov" className="flex items-center gap-1 text-base font-semibold">
         Part de voix
+        <InfoTip
+          label="part de voix"
+          text="Part des mentions qui revient à chaque site suivi dans les réponses des IA. C'est un rapport de force face à vos concurrents, pas un score absolu : si votre site pèse 30 %, il représente 30 % des citations de la liste."
+        />
       </h2>
       <p className="mb-3 mt-1 text-sm text-muted-foreground">Présence de votre site et de vos concurrents suivis dans les réponses des modèles d&apos;IA.</p>
       {rows.length <= 1 ? (

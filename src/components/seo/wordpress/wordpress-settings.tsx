@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { WP_LIMITS, type WordPressConnectionDto, type WpTerm } from "@/lib/seo/wordpress/types";
@@ -72,6 +73,7 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={configured ? "default" : "outline"}>{configured ? "Configurée" : "Non configurée"}</Badge>
+        {!configured && !p.disabled && <span className="text-xs text-muted-foreground">Renseignez les trois champs ci-dessous, puis testez la connexion.</span>}
         {lastTest && (
           <span className={cn("text-xs", p.connection?.lastTestOk ? "text-muted-foreground" : "text-destructive")}>{lastTest}</span>
         )}
@@ -142,7 +144,13 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="wp-app-password">Mot de passe d&apos;application</Label>
+        <div className="relative flex items-center gap-1">
+          <Label htmlFor="wp-app-password">Mot de passe d&apos;application</Label>
+          <InfoTip
+            label="mot de passe d'application"
+            text="Ce n'est pas votre mot de passe WordPress habituel : c'est un code à part, créé dans votre profil WordPress, qui n'autorise que cette application et qu'on peut révoquer à tout moment sans changer votre vrai mot de passe."
+          />
+        </div>
         <Input
           id="wp-app-password"
           type="password"
@@ -205,16 +213,16 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
       )}
 
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={locked}>
+        <Button type="submit" disabled={locked} className="pointer-coarse:h-10">
           {p.busy === "save" && <Loader2 className="animate-spin" aria-hidden />}
           Enregistrer
         </Button>
-        <Button type="button" variant="outline" disabled={locked} onClick={p.onTest}>
+        <Button type="button" variant="outline" disabled={locked} onClick={p.onTest} className="pointer-coarse:h-10">
           {p.busy === "test" && <Loader2 className="animate-spin" aria-hidden />}
           Tester la connexion
         </Button>
         {configured && !p.confirmingDelete && (
-          <Button type="button" variant="destructive" disabled={locked} onClick={p.onAskDelete}>
+          <Button type="button" variant="destructive" disabled={locked} onClick={p.onAskDelete} className="pointer-coarse:h-10">
             Supprimer la connexion
           </Button>
         )}
@@ -227,10 +235,10 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
             envoyés restent dans WordPress.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="destructive" disabled={locked} onClick={p.onConfirmDelete}>
+            <Button type="button" variant="destructive" disabled={locked} onClick={p.onConfirmDelete} className="pointer-coarse:h-10">
               Oui, supprimer
             </Button>
-            <Button type="button" variant="outline" disabled={locked} onClick={p.onCancelDelete}>
+            <Button type="button" variant="outline" disabled={locked} onClick={p.onCancelDelete} className="pointer-coarse:h-10">
               Annuler
             </Button>
           </div>
@@ -390,7 +398,7 @@ export function WordPressSettings({ siteId, archived }: { siteId: string; archiv
   if (loadError) {
     return (
       <p role="alert" className="text-sm text-destructive">
-        {loadError}
+        {loadError} Rechargez la page pour réessayer.
       </p>
     );
   }

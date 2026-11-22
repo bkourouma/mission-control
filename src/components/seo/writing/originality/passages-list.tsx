@@ -1,5 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import type { CopiedPassage, OriginalityReport, RepeatedPassage } from "@/lib/seo/originality/types";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { cn } from "@/lib/utils";
 import { ellipsize, passageTitle, safeExternalUrl, sortPassages, sourceOfPassage } from "./logic";
 import { PassageRewriteButton, RewriteSection } from "./rewrite";
@@ -33,9 +34,13 @@ export function PassagesList({
     return <p className="text-sm text-muted-foreground">Aucun passage repris : votre texte ne recoupe aucune source comparée.</p>;
   }
   return (
-    <section aria-labelledby="originality-passages-title" className="min-w-0 space-y-2">
-      <h3 id="originality-passages-title" className="text-sm font-medium">
+    <section aria-labelledby="originality-passages-title" className="relative min-w-0 space-y-2">
+      <h3 id="originality-passages-title" className="flex items-center gap-1 text-sm font-medium">
         Passages repris ({passages.length})
+        <InfoTip
+          label="passages repris"
+          text="Suites de mots de votre texte qui se retrouvent à l'identique dans une autre page. Cliquez sur un passage pour le retrouver dans l'éditeur, puis réécrivez-le ou citez la source."
+        />
       </h3>
       <RewriteSection report={report} />
       <ul className="space-y-2">
@@ -86,9 +91,10 @@ export function RepeatsList({
 }) {
   if (repeats.length === 0) return null;
   return (
-    <section aria-labelledby="originality-repeats-title" className="min-w-0 space-y-2">
-      <h3 id="originality-repeats-title" className="text-sm font-medium">
+    <section aria-labelledby="originality-repeats-title" className="relative min-w-0 space-y-2">
+      <h3 id="originality-repeats-title" className="flex items-center gap-1 text-sm font-medium">
         Répétitions dans votre texte ({repeats.length})
+        <InfoTip label="répétitions" text="Phrases ou suites de mots que vous écrivez plusieurs fois dans le même texte. Elles alourdissent la lecture mais n'abaissent pas la note." />
       </h3>
       <ul className="space-y-2">
         {repeats.map((repeat, i) => {

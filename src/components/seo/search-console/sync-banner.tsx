@@ -152,7 +152,7 @@ export function SyncBanner({ siteId, state, archived, nowIso }: { siteId: string
         </div>
       </div>
       {model.canRetry ? (
-        <Button type="button" variant="outline" size="sm" onClick={relaunch} disabled={busy} className="shrink-0 self-start">
+        <Button type="button" variant="outline" size="sm" onClick={relaunch} disabled={busy} className="shrink-0 self-start pointer-coarse:min-h-10">
           <RefreshCw className={cn(busy && "animate-spin")} aria-hidden />
           {sending ? "Envoi…" : busy ? "Collecte en cours" : "Relancer la collecte"}
         </Button>

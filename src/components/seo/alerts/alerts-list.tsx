@@ -128,7 +128,7 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
       </p>
 
       {loading && (
-        <div aria-busy="true" aria-label="Chargement des alertes" className="space-y-3">
+        <div role="status" aria-busy="true" aria-label="Chargement des alertes" className="space-y-3">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-32 w-full rounded-xl" />
           ))}
@@ -145,7 +145,7 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
       )}
 
       {alerts && alerts.length === 0 && (
-        <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{emptyMessage(filters)}</p>
+        <p role="status" className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{emptyMessage(filters)}</p>
       )}
 
       {alerts && alerts.length > 0 && (

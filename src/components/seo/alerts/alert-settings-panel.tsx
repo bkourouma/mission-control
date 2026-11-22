@@ -90,7 +90,7 @@ function NumberField({ field, value, error, disabled, onChange }: { field: Setti
         {meta.hint} {bounds}
       </p>
       {error && (
-        <p id={`${id}-e`} className="text-sm text-destructive">
+        <p id={`${id}-e`} role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
@@ -182,7 +182,7 @@ export function AlertSettingsForm({ saved, api, onSaved }: { saved: SiteAlertSet
               Les mots-clés portant cette étiquette sont les mots-clés prioritaires. À défaut, ce sont les 10 premiers du relevé précédent.
             </p>
             {diff.errors.priorityTag && (
-              <p id={`${tagId}-e`} className="text-sm text-destructive">
+              <p id={`${tagId}-e`} role="alert" className="text-sm text-destructive">
                 {diff.errors.priorityTag}
               </p>
             )}

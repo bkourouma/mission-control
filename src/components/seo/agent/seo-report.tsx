@@ -42,7 +42,7 @@ function Recommendation({ rec, onDelegate }: { rec: SeoRecommendation; onDelegat
         {rec.effort && <span className="text-muted-foreground">{EFFORT_LABEL[rec.effort]}</span>}
       </div>
       <p className="text-sm font-medium break-words">{rec.title}</p>
-      <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">{rec.details}</p>
+      <p className="text-sm max-w-[75ch] leading-7 break-words whitespace-pre-wrap text-muted-foreground">{rec.details}</p>
       {(rec.keywords.length > 0 || rec.page) && (
         <p className="text-xs text-muted-foreground">
           {rec.page && <span className="font-mono">{pathOf(rec.page)}</span>}
@@ -51,7 +51,7 @@ function Recommendation({ rec, onDelegate }: { rec: SeoRecommendation; onDelegat
         </p>
       )}
       {onDelegate && (
-        <Button size="sm" variant="outline" onClick={() => onDelegate(rec)}>
+        <Button size="sm" variant="outline" aria-label={`Confier à Claude : ${rec.title}`} onClick={() => onDelegate(rec)}>
           <Bot data-icon="inline-start" /> Confier à Claude
         </Button>
       )}
@@ -87,10 +87,10 @@ export function SeoReportView({
   return (
     <div className="space-y-5">
       <section aria-labelledby="seo-summary" className="space-y-2 rounded-xl border border-border bg-card p-4">
-        <h2 id="seo-summary" className="text-sm font-semibold">
+        <h2 id="seo-summary" className="text-base font-semibold">
           Synthèse
         </h2>
-        <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{report.summary}</p>
+        <p className="text-sm max-w-[75ch] leading-7 break-words whitespace-pre-wrap">{report.summary}</p>
         <p className="text-xs text-muted-foreground">
           {all.length} recommandation{all.length > 1 ? "s" : ""}
           {high > 0 && ` dont ${high} prioritaire${high > 1 ? "s" : ""}`} · {report.pages.length} page{report.pages.length > 1 ? "s" : ""} examinée{report.pages.length > 1 ? "s" : ""}
@@ -102,7 +102,7 @@ export function SeoReportView({
 
       {report.pages.length > 0 && (
         <section aria-labelledby="seo-pages" className="space-y-3">
-          <h2 id="seo-pages" className="text-sm font-semibold">
+          <h2 id="seo-pages" className="text-base font-semibold">
             Page par page
           </h2>
           {report.pages.map((p, i) => (
@@ -132,7 +132,7 @@ export function SeoReportView({
                   </ul>
                 )}
               </header>
-              {p.diagnosis && <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{p.diagnosis}</p>}
+              {p.diagnosis && <p className="text-sm max-w-[75ch] leading-7 break-words whitespace-pre-wrap">{p.diagnosis}</p>}
               {p.recommendations.length > 0 && (
                 <ol className="space-y-2">
                   {[...p.recommendations].sort(byPriority).map((r, j) => (
@@ -147,10 +147,10 @@ export function SeoReportView({
 
       {(report.site.diagnosis || report.site.recommendations.length > 0) && (
         <section aria-labelledby="seo-site" className="space-y-3 rounded-xl border border-border bg-card p-4">
-          <h2 id="seo-site" className="flex items-center gap-2 text-sm font-semibold">
+          <h2 id="seo-site" className="flex items-center gap-2 text-base font-semibold">
             <Globe className="size-4 text-muted-foreground" aria-hidden /> Le site entier
           </h2>
-          {report.site.diagnosis && <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{report.site.diagnosis}</p>}
+          {report.site.diagnosis && <p className="text-sm max-w-[75ch] leading-7 break-words whitespace-pre-wrap">{report.site.diagnosis}</p>}
           {report.site.recommendations.length > 0 && (
             <ol className="space-y-2">
               {[...report.site.recommendations].sort(byPriority).map((r, j) => (
@@ -163,7 +163,7 @@ export function SeoReportView({
 
       {report.competitors.length > 0 && (
         <section aria-labelledby="seo-competitors" className="space-y-3 rounded-xl border border-border bg-card p-4">
-          <h2 id="seo-competitors" className="flex items-center gap-2 text-sm font-semibold">
+          <h2 id="seo-competitors" className="flex items-center gap-2 text-base font-semibold">
             <Swords className="size-4 text-muted-foreground" aria-hidden /> Ce que font les concurrents
           </h2>
           {report.competitors.map((c, i) => (
@@ -183,7 +183,7 @@ export function SeoReportView({
                   </li>
                 ))}
               </ul>
-              {c.takeaways && <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{c.takeaways}</p>}
+              {c.takeaways && <p className="text-sm max-w-[75ch] leading-7 break-words whitespace-pre-wrap">{c.takeaways}</p>}
             </div>
           ))}
         </section>
@@ -222,14 +222,14 @@ function TargetsReport({ report, siteId, positionsHref }: { report: SeoReport; s
 
   return (
     <section aria-labelledby="seo-targets" className="space-y-4 rounded-xl border border-border bg-card p-4">
-      <h2 id="seo-targets" className="flex items-center gap-2 text-sm font-semibold">
+      <h2 id="seo-targets" className="flex items-center gap-2 text-base font-semibold">
         <Target className="size-4 text-muted-foreground" aria-hidden /> Objectifs et concurrence
       </h2>
 
       {report.competition && (
         <div className="space-y-1">
           <h3 className="text-xs font-medium text-muted-foreground">Qui occupe la 1re page</h3>
-          <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{report.competition}</p>
+          <p className="text-sm max-w-[75ch] leading-7 break-words whitespace-pre-wrap">{report.competition}</p>
         </div>
       )}
 
@@ -240,7 +240,7 @@ function TargetsReport({ report, siteId, positionsHref }: { report: SeoReport; s
             {report.objectives.map((o, i) => (
               <li key={`${o.query}-${i}`} className="space-y-0.5">
                 <p className="text-sm font-medium">« {o.query} »</p>
-                <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">{o.diagnosis}</p>
+                <p className="text-sm max-w-[75ch] leading-7 break-words whitespace-pre-wrap text-muted-foreground">{o.diagnosis}</p>
               </li>
             ))}
           </ul>
@@ -262,10 +262,10 @@ function TargetsReport({ report, siteId, positionsHref }: { report: SeoReport; s
                   </div>
                   {kw?.status === "PROPOSED" ? (
                     <div className="flex shrink-0 gap-2">
-                      <Button size="sm" disabled={full || busy === kw.id} onClick={() => decide(kw, "TRACKED")} title={full ? "Le plafond de 500 mots-clés suivis est atteint : retirez-en un dans l’onglet Positions" : undefined}>
+                      <Button size="sm" aria-label={`Suivre le mot-clé « ${kw.query} »`} disabled={full || busy === kw.id} onClick={() => decide(kw, "TRACKED")} title={full ? "Le plafond de 500 mots-clés suivis est atteint : retirez-en un dans l’onglet Positions" : undefined}>
                         {busy === kw.id ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Check data-icon="inline-start" />} Suivre
                       </Button>
-                      <Button size="sm" variant="ghost" disabled={busy === kw.id} onClick={() => decide(kw, "REJECTED")}>
+                      <Button size="sm" variant="ghost" aria-label={`Écarter le mot-clé « ${kw.query} »`} disabled={busy === kw.id} onClick={() => decide(kw, "REJECTED")}>
                         Écarter
                       </Button>
                     </div>

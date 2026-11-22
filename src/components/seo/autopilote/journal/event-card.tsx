@@ -13,7 +13,7 @@ function Meta({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-const linkClass = "text-info underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+const linkClass = "inline-flex min-h-6 items-center pointer-coarse:min-h-10 text-info underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 /** Une action du journal : date, type, acteur, gravité, message, puis site, règle, coût et liens. Le détail reste replié, en texte simple. */
 export function EventCard({ event }: { event: JournalEventDto }) {
@@ -70,7 +70,7 @@ export function EventCard({ event }: { event: JournalEventDto }) {
 
       {detail && (
         <details className="mt-3 rounded-lg border border-border bg-muted/30">
-          <summary className="cursor-pointer px-3 py-2 text-xs font-medium focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">Détail</summary>
+          <summary className="cursor-pointer px-3 py-2 pointer-coarse:py-3 text-xs font-medium focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">Détail</summary>
           <pre className="max-h-64 overflow-auto px-3 pb-3 font-mono text-xs break-words whitespace-pre-wrap">{detail}</pre>
         </details>
       )}

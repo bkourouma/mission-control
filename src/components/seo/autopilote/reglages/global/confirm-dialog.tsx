@@ -30,6 +30,9 @@ export function ConfirmBody({ info }: { info: ConfirmationInfo }) {
       </DialogHeader>
       <Bullets title="Ce qui s'arrête" items={info.stops} />
       <Bullets title={info.stops.length ? "Ce qui continue" : "Ce qui se passe ensuite"} items={info.continues} muted />
+      <p data-reversibility className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
+        {info.reversibility}
+      </p>
     </>
   );
 }
@@ -59,16 +62,21 @@ export function ConfirmDialog({
         {info && (
           <>
             <ConfirmBody info={info} />
-            {error && (
-              <p role="alert" className="break-words text-sm text-destructive">
-                {error}
+            {busy && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Enregistrement en cours…
               </p>
             )}
-            <DialogFooter>
-              <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+            {error && (
+              <p role="alert" className="break-words text-sm text-destructive">
+                {error} Rien n&apos;a été modifié : vous pouvez réessayer.
+              </p>
+            )}
+            <DialogFooter className="flex-col gap-2 sm:flex-row">
+              <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={onCancel}>
                 Annuler
               </Button>
-              <Button type="button" variant={info.destructive ? "destructive" : "default"} disabled={busy} onClick={onConfirm}>
+              <Button type="button" variant={info.destructive ? "destructive" : "default"} className="w-full sm:w-auto" disabled={busy} onClick={onConfirm}>
                 {busy && <Loader2 className="animate-spin" aria-hidden />}
                 {info.confirmLabel}
               </Button>

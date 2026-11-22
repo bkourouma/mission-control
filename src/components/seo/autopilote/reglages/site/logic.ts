@@ -488,6 +488,8 @@ export interface SuspensionCopy {
   title: string;
   intro: string;
   points: string[];
+  /** Réversibilité, dite clairement. */
+  reversibility: string;
   confirmLabel: string;
   hasReason: boolean;
 }
@@ -502,6 +504,7 @@ export function suspensionCopy(paused: boolean): SuspensionCopy {
         "Les recommandations, les propositions de modification (PR), c'est-à-dire les modifications soumises à relecture avant d'être mises en ligne, et les vérifications continuent.",
         "Vous gardez la main : vous pouvez toujours fusionner une modification vous-même.",
       ],
+      reversibility: "Réversible : « Reprendre les fusions » remet ce site en marche. Les autres sites ne sont pas touchés.",
       confirmLabel: "Suspendre les fusions",
       hasReason: true,
     };
@@ -514,6 +517,7 @@ export function suspensionCopy(paused: boolean): SuspensionCopy {
       "Avant de reprendre, vérifiez que le site fonctionne bien.",
       "Les modifications prêtes, vérifiées et dont les contrôles sont verts pourront de nouveau être fusionnées seules.",
     ],
+    reversibility: "Réversible : vous pourrez de nouveau suspendre les fusions de ce site à tout moment.",
     confirmLabel: "Reprendre les fusions",
     hasReason: false,
   };

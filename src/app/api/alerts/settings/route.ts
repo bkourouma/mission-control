@@ -8,5 +8,6 @@ export const dynamic = "force-dynamic";
 export const PUT = apiHandler(async (req: Request) => {
   const patch = alertSettingsPatchSchema.parse(await readJson(req));
   const s = await updateAlertSettings(patch);
-  return Response.json({ ok: true, enabled: s.enabled });
+  // `recipient` = numéro tel qu'enregistré (normalisé) : la page l'affiche à la place de la saisie.
+  return Response.json({ ok: true, enabled: s.enabled, recipient: s.recipient });
 });

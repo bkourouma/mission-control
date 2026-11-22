@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request, Route } from "@playwright/test";
 import { EXCEPTIONS_HTTP, creerSite, etape, expect, test, uniq } from "./support";
 
 /**
@@ -245,11 +245,12 @@ test.describe("rédaction : brief et IA sans service configuré", () => {
     const brief = page.getByRole("region", { name: "Brief de contenu" });
     const appelsGenerer: string[] = [];
     const appelsCommande: string[] = [];
-    page.on("request", (r) => {
+    const surRequete = (r: Request) => {
       if (r.method() !== "POST") return;
       if (r.url().includes(`/documents/${docId}/generer`)) appelsGenerer.push(r.url());
       if (r.url().includes(`/documents/${docId}/commande`)) appelsCommande.push(r.url());
-    });
+    };
+    page.on("request", surRequete);
 
     await etape("Brief non validé : « Générer l'article » est inactif et dit « Validez d'abord le brief »", async () => {
       await expect(generation.getByText("Validez d'abord le brief")).toBeVisible();
@@ -352,13 +353,36 @@ test.describe("rédaction : brief et IA sans service configuré", () => {
       await page.reload();
       await expect(editeur).toContainText(texte);
     });
+    page.off("request", surRequete);
   });
-  test("générer l'article en échec ne fait pas perdre un texte saisi mais pas encore enregistré", async ({ page, request }) => {
+
+  test("générer l'article en échec ne fait pas perdre un texte saisi mais pas encore enregistré, sans doublon de version", async ({ page, request }) => {
     const site = await creerSite(request);
-    await creerDocument(page, site.id, uniq("texte non enregistre"));
+    const docId = await creerDocument(page, site.id, uniq("texte non enregistre"));
     const editeur = page.getByLabel("Texte de l'article");
     const generation = page.getByRole("region", { name: "Génération de l'article" });
     const brief = page.getByRole("region", { name: "Brief de contenu" });
+    const versionsAvant = () =>
+      page
+        .getByRole("list", { name: "Versions, de la plus récente à la plus ancienne" })
+        .getByRole("button")
+        .filter({ hasText: "Avant la génération" });
+    // Créations de version (POST /versions) comptées à la source, sans dépendre du rafraîchissement de la liste.
+    const creationsVersion: string[] = [];
+    const surRequete = (r: Request) => {
+      if (r.method() === "POST" && new URL(r.url()).pathname.endsWith(`/documents/${docId}/versions`)) creationsVersion.push(r.url());
+    };
+    page.on("request", surRequete);
+
+    /** Confirme la régénération et attend la réponse 503 de /generer : l'enregistrement préalable (et sa version) est alors terminé. */
+    async function genererEnEchec() {
+      await generation.getByRole("button", { name: "Régénérer l'article" }).click();
+      const reponse = page.waitForResponse((r) => r.url().includes(`/documents/${docId}/generer`) && r.request().method() === "POST");
+      await generation.getByRole("button", { name: "Remplacer et générer" }).click();
+      expect((await reponse).status()).toBe(503);
+      await expect(generation.getByRole("alert")).toContainText("IA non configurée");
+      await expect(generation.getByRole("button", { name: "Régénérer l'article" })).toBeVisible();
+    }
 
     await etape("Je valide d'abord un brief avec un intertitre", async () => {
       await ouvrirOngletBrief(page);
@@ -370,26 +394,99 @@ test.describe("rédaction : brief et IA sans service configuré", () => {
     await etape("J'écris un texte sans l'enregistrer, puis je lance la génération (qui échoue : IA non configurée)", async () => {
       await editeur.click();
       await page.keyboard.type("Texte tapé mais pas encore enregistré.");
-      await generation.getByRole("button", { name: "Régénérer l'article" }).click();
-      await generation.getByRole("button", { name: "Remplacer et générer" }).click();
-      await expect(generation.getByRole("alert")).toContainText("IA non configurée");
+      await genererEnEchec();
+      expect(creationsVersion).toHaveLength(1);
     });
     await etape("Mon texte est toujours dans l'éditeur", async () => {
       await expect(editeur).toContainText("Texte tapé mais pas encore enregistré.");
     });
     await etape("La promesse de la confirmation est tenue : l'onglet Versions garde une version avec ce texte", async () => {
       await page.getByRole("tab", { name: "Versions" }).click();
-      const liste = page.getByRole("list", { name: "Versions, de la plus récente à la plus ancienne" });
-      const version = liste.getByRole("button").filter({ hasText: "Avant la génération" });
-      await expect(version).toHaveCount(1);
-      await version.click();
+      await expect(versionsAvant()).toHaveCount(1);
+      await versionsAvant().click();
       await expect(page.getByText("Texte tapé mais pas encore enregistré.").last()).toBeVisible();
     });
-    await etape("Le texte est enregistré (rien ne se perd) et persiste après rechargement", async () => {
+    await etape("Je relance la génération sans toucher au texte : nouvel échec, aucune nouvelle version « Avant la génération »", async () => {
+      await genererEnEchec();
+      expect(creationsVersion).toHaveLength(1);
+      await expect(editeur).toContainText("Texte tapé mais pas encore enregistré.");
+    });
+    await etape("Je modifie le texte puis je relance : une nouvelle version « Avant la génération » est créée", async () => {
+      await editeur.click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.type(" Ajout.");
+      await expect(editeur).toContainText("Texte tapé mais pas encore enregistré. Ajout.");
+      await genererEnEchec();
+      expect(creationsVersion).toHaveLength(2);
+    });
+    await etape("Le texte est enregistré (rien ne se perd) ; relu du serveur, l'historique compte deux versions « Avant la génération »", async () => {
       await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
       await expect(page.getByText(/Enregistré à \d{2}:\d{2}/)).toBeVisible();
       await page.reload();
-      await expect(editeur).toContainText("Texte tapé mais pas encore enregistré.");
+      await expect(editeur).toContainText("Texte tapé mais pas encore enregistré. Ajout.");
+      await page.getByRole("tab", { name: "Versions" }).click();
+      await expect(versionsAvant()).toHaveCount(2);
     });
+    page.off("request", surRequete);
+  });
+
+  test("si l'enregistrement du texte échoue, la génération ne démarre pas et une alerte l'explique", async ({ page, request }) => {
+    const site = await creerSite(request);
+    const docId = await creerDocument(page, site.id, uniq("enregistrement en echec"));
+    const editeur = page.getByLabel("Texte de l'article");
+    const generation = page.getByRole("region", { name: "Génération de l'article" });
+    const brief = page.getByRole("region", { name: "Brief de contenu" });
+    const appels: string[] = [];
+    const surRequete = (r: Request) => {
+      if (r.method() !== "POST") return;
+      const chemin = new URL(r.url()).pathname;
+      if (chemin.endsWith(`/documents/${docId}/generer`) || chemin.endsWith(`/documents/${docId}/versions`)) appels.push(chemin);
+    };
+    page.on("request", surRequete);
+    // Coupure réseau simulée côté navigateur sur l'enregistrement du document (PATCH) : `abort()` ne produit aucune réponse
+    // HTTP (rien pour le garde-fou >= 500) et le message console « Failed to load resource » est déjà toléré par e2e/support.
+    const coupure = (url: URL) => url.pathname.endsWith(`/redaction/documents/${docId}`);
+    const patchsCoupes: string[] = [];
+    const couper = async (route: Route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      patchsCoupes.push(route.request().url());
+      await route.abort("internetdisconnected");
+    };
+
+    await etape("Je valide un brief avec un intertitre (la connexion fonctionne encore)", async () => {
+      await ouvrirOngletBrief(page);
+      await brief.getByLabel("Nouvel intertitre", { exact: true }).fill("Introduction");
+      await brief.getByRole("button", { name: "Ajouter cet intertitre", exact: true }).click();
+      await brief.getByRole("button", { name: "Valider le brief" }).click();
+      await expect(brief.getByText("Brief validé")).toBeVisible();
+      await expect(page.getByText(/^Enregistré à /)).toBeVisible();
+    });
+    await etape("J'écris un texte, la connexion est coupée, je confirme « Remplacer et générer » : alerte, aucune génération", async () => {
+      await editeur.click();
+      await page.keyboard.type("Texte qui ne peut pas être enregistré.");
+      await page.route(coupure, couper);
+      await generation.getByRole("button", { name: "Régénérer l'article" }).click();
+      await generation.getByRole("button", { name: "Remplacer et générer" }).click();
+      await expect(generation.getByRole("alert")).toHaveText(/La génération n'a pas démarré : votre texte n'a pas pu être enregistré/);
+      expect(patchsCoupes).toHaveLength(1);
+      // L'alerte n'apparaît qu'une fois la décision prise (enregistrement refusé) : rien n'est parti vers /generer ni /versions.
+      expect(appels).toEqual([]);
+      await expect(page.getByText("Échec de l'enregistrement : modifications non enregistrées")).toBeVisible();
+      await expect(editeur).toContainText("Texte qui ne peut pas être enregistré.");
+      await expect(generation.getByRole("button", { name: "Régénérer l'article" })).toBeVisible();
+    });
+    await etape("La connexion revient : la relance enregistre le texte puis tente la génération (IA non configurée)", async () => {
+      await page.unroute(coupure, couper);
+      await generation.getByRole("button", { name: "Régénérer l'article" }).click();
+      const reponse = page.waitForResponse((r) => r.url().includes(`/documents/${docId}/generer`) && r.request().method() === "POST");
+      await generation.getByRole("button", { name: "Remplacer et générer" }).click();
+      expect((await reponse).status()).toBe(503);
+      await expect(generation.getByRole("alert").filter({ hasText: "IA non configurée" })).toBeVisible();
+      await expect(generation.getByText(/La génération n'a pas démarré/)).toHaveCount(0);
+      expect(patchsCoupes).toHaveLength(1);
+      await page.reload();
+      await expect(editeur).toContainText("Texte qui ne peut pas être enregistré.");
+    });
+    page.off("request", surRequete);
   });
 });

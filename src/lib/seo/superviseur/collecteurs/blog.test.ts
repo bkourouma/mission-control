@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
-import { createCollecteBlog, createKeywordBlogRecommendation } from "./blog";
+import { BlogCreationRefusee, createCollecteBlog, createKeywordBlogRecommendation } from "./blog";
+import { GithubIndisponible } from "../github";
 import type { CollectContext } from "./types";
 
 vi.mock("@/lib/db", () => ({
@@ -160,5 +161,28 @@ describe("collecteBlog", () => {
         keyword: "test mot clé",
       })
     ).rejects.toThrow(/profil de blog/i);
+    // Refus attendu : l'API le traduit en 422 (message clair), jamais en 500.
+    await expect(
+      createKeywordBlogRecommendation({ siteId: "site-inconnu", keyword: "test mot clé" }),
+    ).rejects.toBeInstanceOf(BlogCreationRefusee);
+  });
+
+  it("createKeywordBlogRecommendation traduit un dépôt GitHub inaccessible en refus attendu (jamais une erreur serveur)", async () => {
+    vi.mocked(prisma.site.findUnique).mockResolvedValueOnce({
+      id: "site-clinique",
+      name: "CliniquePro",
+      domain: "cliniquepro-web.allianceconsultants.net",
+      umamiWebsiteId: null,
+      archivedAt: null,
+    } as unknown as never);
+    vi.mocked(prisma.seoKeyword.findFirst).mockResolvedValueOnce(null);
+    vi.mocked(prisma.seoKeyword.create).mockResolvedValueOnce({ id: "kw-2" } as unknown as never);
+
+    await expect(
+      createKeywordBlogRecommendation(
+        { siteId: "site-clinique", keyword: "dossier patient" },
+        { prepareTopic: async () => { throw new GithubIndisponible("Dépôt introuvable sur GitHub."); } },
+      ),
+    ).rejects.toThrow(/dépôt GitHub du site « CliniquePro » n'est pas accessible \(Dépôt introuvable sur GitHub\.\)/);
   });
 });

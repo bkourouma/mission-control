@@ -20,8 +20,9 @@ Premier usage : `npx playwright install chromium`. Rapport HTML : `npx playwrigh
 
 ## Fonctionnement
 
-- `playwright.config.ts` lance `node e2e/prepare-db.cjs && next dev --port <port>` : la base est recréée et migrée
-  (`prisma migrate deploy`) AVANT le démarrage du serveur (le `webServer` démarre avant `globalSetup`).
+- `playwright.config.ts` lance d'abord le faux GitHub local (voir « Faux GitHub local »), puis
+  `node e2e/prepare-db.cjs && next dev --port <port>` : la base est recréée et migrée (`prisma migrate deploy`) AVANT le
+  démarrage du serveur (le `webServer` démarre avant `globalSetup`).
 - Un seul worker, pas de parallélisme : une seule base partagée. Utiliser `uniq()` pour des noms uniques.
 - Les specs importent `test`, `expect` et les helpers de `e2e/support` (jamais `@playwright/test` directement) :
   le `test` étendu fait échouer toute spec qui produit une erreur console, une exception de page ou une réponse
@@ -34,6 +35,7 @@ Premier usage : `npx playwright install chromium`. Rapport HTML : `npx playwrigh
 | --- | --- | --- |
 | `E2E_PORT` | port du serveur de test | `3100` |
 | `E2E_AUTH_PORT` | port du serveur de la config d'authentification (`playwright.auth.config.ts`) | `3150` |
+| (dérivé) `GITHUB_PORT` | port du faux GitHub local de la config principale = `E2E_PORT` + 1000 (`portGithub(port)` de `e2e/env.cjs`) ; aucun faux GitHub pour la config d'authentification | `4100` |
 | `E2E_SOURCE_DB` | base SQLite à copier (copie cohérente `.backup()`, WAL inclus) avant `migrate deploy` ; active `e2e/50-donnees-reelles.spec.ts` (voir « Lancer sur une copie de la vraie base ») ; ignorée par la config d'authentification | base vide |
 
 ## Garanties de neutralisation (`e2e/env.cjs`)
@@ -41,12 +43,51 @@ Premier usage : `npx playwright install chromium`. Rapport HTML : `npx playwrigh
 Le serveur de test reçoit un environnement explicite qui l'emporte sur tout `.env` du dépôt (une variable déjà
 présente dans `process.env` n'est jamais écrasée par `@next/env` ni par dotenv) :
 
-- `DATABASE_URL` = chemin absolu de `e2e/.data/e2e.db` ; `ENCRYPTION_KEY` factice aléatoire ; `AUTH_2FA=off` ;
-  `DASHBOARD_PASSWORD` vide (pas d'authentification en dev) ; `APP_URL=http://localhost:<port>` ;
-  `MC_SEO_SUPERVISOR_ENABLED=false`.
+- `DATABASE_URL` = chemin absolu de la base de test (`e2e/.data/e2e.db`, ou `e2e-auth.db` pour l'authentification) ;
+  `ENCRYPTION_KEY` factice aléatoire ; `AUTH_2FA=off` ; `DASHBOARD_PASSWORD` vide (pas d'authentification en dev) ;
+  `APP_URL=http://localhost:<port>` ; `MC_SEO_SUPERVISOR_ENABLED=false`.
 - Vides (service « non configuré ») : WhatsApp/Twilio, Serper, Google OAuth, GitHub (`GITHUB_TOKEN`, `GH_TOKEN`,
-  `GITHUB_MERGE_TOKEN`), OpenRouter, Anthropic, DataForSEO, Search Console, Umami, `INGEST_TOKEN`, `AGENT_TOKEN`, YouTube.
+  `GITHUB_MERGE_TOKEN`, `GITHUB_API_URL`), OpenRouter, Anthropic, DataForSEO, Search Console, Umami, `INGEST_TOKEN`,
+  `AGENT_TOKEN`, YouTube. Seule exception : avec `envE2E({ fauxGithub: true })` (config principale uniquement),
+  `GITHUB_API_URL` et un `GITHUB_TOKEN` factice pointent vers le faux GitHub local (voir « Faux GitHub local »).
 - Le worker (`src/worker`) et les relais ne sont jamais lancés.
+- `AUDIT_CHROMIUM_PATH` = exécutable Chromium de Playwright (`chromium.executablePath()`, passé par `playwright.config.ts`
+  via `envE2E({ chromiumPath })`) : les rapports SEO produisent un vrai PDF, sans navigateur système ni réseau. Vide sans
+  `chromiumPath` (config d'authentification).
+- Signature unique : `envE2E({ port, dbFile, fauxGithub, chromiumPath, extra })`, tous facultatifs (défauts : `E2E_PORT`,
+  `e2e/.data/e2e.db`, GitHub neutralisé, pas de Chromium, rien) ; `extra` est appliqué en dernier. Appelants :
+  `playwright.config.ts` (`fauxGithub: true`, `chromiumPath`), `playwright.auth.config.ts` (`port`, `dbFile`, `extra`),
+  `e2e/prepare-db.cjs` (`dbFile`).
+
+## Faux GitHub local (`e2e/support/fake-github.cjs`)
+
+- 2e `webServer` de `playwright.config.ts`, lancé avant `next dev` : `node e2e/support/fake-github.cjs <port>`, à l'écoute
+  sur `127.0.0.1` seulement. **Port = port de test + 1000** (`portGithub(port)` / `GITHUB_PORT` de `e2e/env.cjs`, ex.
+  3103 → 4103) : plusieurs lots peuvent tourner sur des ports différents sans collision. Prêt quand `GET /__pret` répond 200.
+- Il ne sert que les routes du parcours « blog par mot-clé » (dépôt, ref, arbre, contenu de fichier) pour un seul dépôt,
+  `bkourouma/immotopia_website_v2` ; tout autre dépôt ou route répond 404 JSON (et est journalisé).
+- `GITHUB_API_URL=http://127.0.0.1:<port>` est donnée au serveur de test de la config principale seulement
+  (`envE2E({ fauxGithub: true })`). `src/lib/seo/github-api-base.ts` ne l'accepte que pour une **boucle locale littérale**
+  (`127.0.0.1` ou `[::1]`, sans identifiants, en http/https ; pas `localhost`, qui dépend de la résolution de noms
+  locale) et l'**ignore complètement en production** (`NODE_ENV=production` → toujours `https://api.github.com`). Le serveur e2e tourne sous
+  `next dev` (`NODE_ENV=development`).
+- `GITHUB_TOKEN` = jeton **factice** (`ghp_e2e_faux_jeton_local_uniquement`) : il ne vaut rien chez GitHub et ne peut
+  partir que vers le faux GitHub local. `GH_TOKEN` et `GITHUB_MERGE_TOKEN` restent vides.
+- **Config d'authentification** (`playwright.auth.config.ts`) : aucun faux GitHub n'y est démarré, donc `GITHUB_API_URL` ET
+  `GITHUB_TOKEN` y restent **vides** (GitHub « non configuré ») : ni jeton, même factice, ni adresse vers un port où rien
+  n'écoute. C'est le défaut de `envE2E()` ; seul `fauxGithub: true` les remplit.
+
+## Écritures directes dans la base de test
+
+Quelques prérequis ne sont pas rejouables par l'interface ou l'API sans Internet ni worker. Ils sont écrits en SQL
+(`better-sqlite3`) **uniquement dans `DB_FILE`** (`e2e/.data/e2e.db`, recréée à chaque lancement, ou la copie de `E2E_SOURCE_DB`), jamais
+dans une autre base :
+
+- `e2e/support/blog.ts` (`preparerSiteBlog`) : prérequis d'un blog par mot-clé. Dépôt relié et fait métier validé passent
+  par l'API ; seul l'inventaire du site (un `SiteAudit` réussi et ses `AuditPage`) est écrit en SQL, un vrai audit
+  explorant le site sur Internet.
+- `e2e/support/alertes.ts` (`amorcerAlertes`) : alertes SEO (`SeoAlert`), créées en production par le seul moteur du
+  worker. Mêmes clés de dédoublonnage et même format de détail que le moteur (`src/lib/seo/alerts/types.ts`).
 
 ## Lancer sur une copie de la vraie base
 
@@ -115,6 +156,7 @@ npm run test:e2e:tout     # config principale PUIS config d'authentification (ja
   (`node e2e/prepare-db.cjs e2e-auth.db`), jamais copiée depuis `E2E_SOURCE_DB` : la config vide cette variable pour son
   serveur, même si elle est définie dans le terminal ; la double authentification part d'un état vierge.
 - Environnement : celui de `e2e/env.cjs` (`envE2E({ port, dbFile, extra })`) + `DASHBOARD_PASSWORD` de test et `AUTH_2FA=on`.
+  Pas de `fauxGithub` ni de `chromiumPath` : GitHub neutralisé (jeton et `GITHUB_API_URL` vides), `AUDIT_CHROMIUM_PATH` vide.
 - Mot de passe : aléatoire à chaque lancement, transmis aux specs par `process.env.E2E_AUTH_PASSWORD` (hérité par les
   processus de test). Jamais écrit dans un fichier ; les specs le saisissent sans `fill()` (le titre d'étape afficherait la
   valeur dans le rapport) et les traces sont désactivées dans cette config. Rapport : `playwright-report-auth/`.

@@ -1,4 +1,5 @@
 import { SITE_REPORTS_DIR, type PullRequestLive } from "../autopilote/types";
+import { githubApiBase } from "../github-api-base";
 import { maskSecrets } from "./masque";
 import { addMissingHtmlLanguage } from "../operations/metadata-static";
 
@@ -13,7 +14,6 @@ import { addMissingHtmlLanguage } from "../operations/metadata-static";
  * jamais de poussée sur la branche par défaut : seules des branches `claude/…` sont créées.
  */
 
-const API = "https://api.github.com";
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const TIMEOUT_MS = 15_000;
 
@@ -50,16 +50,16 @@ export function githubToken(env: NodeJS.ProcessEnv = process.env): string | null
   return t === "" ? null : t;
 }
 
-/** Le jeton n'est envoyé qu'à `https://api.github.com/` : toute autre adresse est refusée avant l'envoi. */
+/** Le jeton n'est envoyé qu'à `https://api.github.com/` (ou à la boucle locale des tests e2e, voir `githubApiBase`) : toute autre adresse est refusée avant l'envoi. */
 export function assertGithubApiUrl(url: string): void {
-  if (!url.startsWith(`${API}/`)) throw new GithubIndisponible("Adresse refusée : le jeton GitHub n'est envoyé qu'à api.github.com.");
+  if (!url.startsWith(`${githubApiBase()}/`)) throw new GithubIndisponible(`Adresse refusée : le jeton GitHub n'est envoyé qu'à la base de l'API GitHub configurée (${githubApiBase()}).`);
 }
 
 async function call(path: string, init: { method: string; body?: unknown }, deps: GithubDeps): Promise<{ status: number; json: unknown }> {
   const token = deps.token === undefined ? githubToken() : deps.token;
   if (!token) throw new GithubIndisponible(`Aucun jeton GitHub (${deps.tokenName ?? "GITHUB_TOKEN"}) n'est configuré côté serveur.`);
   const doFetch = deps.fetch ?? fetch;
-  const url = path.startsWith("https://") || path.startsWith("http://") ? path : `${API}${path}`;
+  const url = path.startsWith("https://") || path.startsWith("http://") ? path : `${githubApiBase()}${path}`;
   assertGithubApiUrl(url);
   let res: Response;
   try {
@@ -695,7 +695,7 @@ export async function createRevertPullRequest(
   if (!nodeId) throw new GithubIndisponible(`Identifiant de la pull request illisible (HTTP ${original.status}).`);
   const query = "mutation($input: RevertPullRequestInput!) { revertPullRequest(input: $input) { revertPullRequest { number url headRefOid } } }";
   const { status, json } = await call(
-    `${API}/graphql`,
+    `${githubApiBase()}/graphql`,
     { method: "POST", body: { query, variables: { input: { pullRequestId: nodeId, title: opts.title.slice(0, 250), body: opts.body.slice(0, 5000) } } } },
     deps,
   );

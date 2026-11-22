@@ -46,6 +46,7 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
         defaultSiteId={inbox.filters.site || undefined}
         onClose={inbox.closeBlogDialog}
         onCreated={inbox.onBlogTasksCreated}
+        onSubmitFailed={inbox.reload}
       />
 
       {inbox.notice && (

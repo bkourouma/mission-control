@@ -13,6 +13,7 @@ import {
   isBriefReady,
   isDirty,
   loadErrorMessage,
+  needsPreGenerationVersion,
   resolveCompute,
   resolveGeneration,
   sameLiveResult,
@@ -192,5 +193,21 @@ describe("fin de génération", () => {
   it("rien produit : l'ancien texte revient", () => {
     expect(resolveGeneration("", "<p>Ancien</p>")).toBe("<p>Ancien</p>");
     expect(resolveGeneration("<p></p>", "<p>Ancien</p>")).toBe("<p>Ancien</p>");
+  });
+});
+
+describe("version « Avant la génération »", () => {
+  it("texte vide : pas de version", () => {
+    expect(needsPreGenerationVersion("", null)).toBe(false);
+    expect(needsPreGenerationVersion("<p></p>", null)).toBe(false);
+  });
+  it("premier essai avec du texte : une version", () => {
+    expect(needsPreGenerationVersion("<p>Mon texte</p>", null)).toBe(true);
+  });
+  it("même texte que la dernière version créée avant une génération : pas de doublon", () => {
+    expect(needsPreGenerationVersion("<p>Mon texte</p>", "<p>Mon texte</p>")).toBe(false);
+  });
+  it("texte modifié depuis : une nouvelle version", () => {
+    expect(needsPreGenerationVersion("<p>Mon texte modifié</p>", "<p>Mon texte</p>")).toBe(true);
   });
 });

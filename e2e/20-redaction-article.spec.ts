@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { EXCEPTIONS_HTTP, creerSite, etape, expect, test, uniq } from "./support";
 
 /**
@@ -64,21 +64,31 @@ test("rédaction : création, écriture, enregistrement, statut, persistance et 
 
   await etape("soumettre sans mot-clé affiche une erreur claire et n'envoie aucune création", async () => {
     const creations: string[] = [];
-    page.on("request", (r) => {
+    const surRequete = (r: Request) => {
       if (r.method() === "POST" && r.url().includes("/redaction/documents")) creations.push(r.url());
-    });
+    };
+    page.on("request", surRequete);
     const dialogue = page.getByRole("dialog", { name: "Nouveau document" });
+    const motCleChamp = dialogue.getByLabel("Mot-clé cible");
+    // La validation est faite dans le navigateur : le message d'erreur n'apparaît qu'une fois la soumission traitée,
+    // donc après l'instant où une création serait partie. Le compteur est relevé à ce moment-là.
     await dialogue.getByRole("button", { name: "Créer le document" }).click();
     await expect(dialogue.getByRole("alert")).toHaveText("Indiquez le mot-clé cible.");
-    await expect(dialogue.getByLabel("Mot-clé cible")).toHaveAttribute("aria-invalid", "true");
-    // Laisse le temps à une éventuelle requête fautive de partir : le dialogue reste ouvert, aucune création.
+    await expect(motCleChamp).toHaveAttribute("aria-invalid", "true");
     await expect(dialogue).toBeVisible();
     expect(creations).toEqual([]);
-    // Un mot-clé fait d'espaces est refusé de la même façon.
-    await dialogue.getByLabel("Mot-clé cible").fill("   ");
+    // Un mot-clé fait d'espaces est refusé de la même façon : l'erreur, effacée par la saisie, réapparaît.
+    await motCleChamp.fill("   ");
+    await expect(dialogue.getByRole("alert")).toHaveCount(0);
     await dialogue.getByRole("button", { name: "Créer le document" }).click();
     await expect(dialogue.getByRole("alert")).toHaveText("Indiquez le mot-clé cible.");
     expect(creations).toEqual([]);
+    page.off("request", surRequete);
+    // Preuve côté serveur : après rechargement, la liste est toujours vide.
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Aucun document" })).toBeVisible();
+    await page.getByRole("button", { name: "Écrire un premier contenu" }).click();
+    await expect(dialogue).toBeVisible();
   });
 
   const docId = await etape("remplir le formulaire (mot-clé, titre, type Article, langue Français) et créer", async () => {

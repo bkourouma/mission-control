@@ -31,6 +31,7 @@ import {
   highlightSourceOf,
   isDirty,
   loadErrorMessage,
+  needsPreGenerationVersion,
   resolveCompute,
   resolveGeneration,
   sameLiveResult,
@@ -191,6 +192,8 @@ function EditorWorkspace({
 
   const [generating, setGenerating] = useState(false);
   const contentBeforeGeneration = useRef(initial.content);
+  // Texte de la dernière version « Avant la génération » créée par cet écran (`null` : aucune encore).
+  const lastPreGenerationContent = useRef<string | null>(null);
   const [selection, setSelection] = useState<EditorSelection | null>(null);
   const [versionsKey, setVersionsKey] = useState(0);
   const [tab, setTab] = useState<SideTab>("notes");
@@ -351,12 +354,17 @@ function EditorWorkspace({
   }
 
   /**
-   * Avant une génération qui remplace un texte : le texte actuel (même non enregistré) est enregistré et conservé
-   * comme version de l'historique, comme le promet la confirmation. Faux = enregistrement impossible, la génération ne part pas.
+   * Avant une génération qui remplace un texte : le texte actuel (même non enregistré) est toujours enregistré, et
+   * conservé comme version de l'historique, comme le promet la confirmation, sauf s'il l'a déjà été tel quel avant une
+   * génération précédente (pas de doublon quand une génération échoue et est relancée). Faux = enregistrement
+   * impossible, la génération ne part pas.
    */
   async function prepareGeneration(): Promise<boolean> {
-    if (wordCount(currentRef.current.content) === 0) return persist();
-    return persist(undefined, { kind: "MANUAL_SAVE", label: "Avant la génération" });
+    const content = currentRef.current.content;
+    if (!needsPreGenerationVersion(content, lastPreGenerationContent.current)) return persist({ content });
+    const ok = await persist({ content }, { kind: "MANUAL_SAVE", label: "Avant la génération" });
+    if (ok) lastPreGenerationContent.current = content;
+    return ok;
   }
 
   function onGenerationStart() {

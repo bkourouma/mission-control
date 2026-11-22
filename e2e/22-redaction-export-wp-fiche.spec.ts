@@ -238,62 +238,65 @@ test("fiche du site : saisie complète, validation, liste de mots à éviter et 
 // Un 500 sur la même route resterait détecté.
 const non503Optimiser = (url: string, status: number) => status === 503 && /\/redaction\/optimiser$/.test(new URL(url).pathname);
 test.describe("optimisation", () => {
-test.beforeAll(() => void EXCEPTIONS_HTTP.push(non503Optimiser));
-test.afterAll(() => void EXCEPTIONS_HTTP.splice(EXCEPTIONS_HTTP.indexOf(non503Optimiser), 1));
-test("optimiser une page : validation, hors domaine et IA non configurée sans lecture réseau", async ({ page, request }) => {
-  const site = await etape("un site de départ est créé", () => creerSite(request));
-
-  await etape("depuis la rédaction, l'onglet « Optimiser une page » s'ouvre", async () => {
-    await page.goto(`/seo/${site.id}/redaction`);
-    await page.getByRole("navigation", { name: "Sous-onglets de la rédaction" }).getByRole("link", { name: "Optimiser une page" }).click();
-    await expect(page).toHaveURL(new RegExp(`/seo/${site.id}/redaction/optimiser$`));
-    await expect(page.getByRole("heading", { name: "Optimiser une page" }).first()).toBeVisible();
-    await expect(page.getByText(`La page doit appartenir à votre site (${site.domain}).`)).toBeVisible();
+  test.beforeAll(() => void EXCEPTIONS_HTTP.push(non503Optimiser));
+  test.afterAll(() => {
+    const i = EXCEPTIONS_HTTP.indexOf(non503Optimiser);
+    if (i >= 0) EXCEPTIONS_HTTP.splice(i, 1);
   });
+  test("optimiser une page : validation, hors domaine et IA non configurée sans lecture réseau", async ({ page, request }) => {
+    const site = await etape("un site de départ est créé", () => creerSite(request));
 
-  await etape("adresse vide : message clair, aucune analyse", async () => {
-    await page.getByRole("button", { name: "Analyser la page" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Indiquez l'adresse de la page à optimiser." })).toBeVisible();
-    await expect(page.getByLabel("Adresse de la page")).toHaveAttribute("aria-invalid", "true");
-  });
+    await etape("depuis la rédaction, l'onglet « Optimiser une page » s'ouvre", async () => {
+      await page.goto(`/seo/${site.id}/redaction`);
+      await page.getByRole("navigation", { name: "Sous-onglets de la rédaction" }).getByRole("link", { name: "Optimiser une page" }).click();
+      await expect(page).toHaveURL(new RegExp(`/seo/${site.id}/redaction/optimiser$`));
+      await expect(page.getByRole("heading", { name: "Optimiser une page" }).first()).toBeVisible();
+      await expect(page.getByText(`La page doit appartenir à votre site (${site.domain}).`)).toBeVisible();
+    });
 
-  await etape("adresse sans http(s) : message clair", async () => {
-    await page.getByLabel("Adresse de la page").fill("ftp://exemple.test/page");
-    await page.getByRole("button", { name: "Analyser la page" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "L'adresse doit commencer par http:// ou https://." })).toBeVisible();
-  });
+    await etape("adresse vide : message clair, aucune analyse", async () => {
+      await page.getByRole("button", { name: "Analyser la page" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: "Indiquez l'adresse de la page à optimiser." })).toBeVisible();
+      await expect(page.getByLabel("Adresse de la page")).toHaveAttribute("aria-invalid", "true");
+    });
 
-  await etape("mot-clé trop long : message clair", async () => {
-    await page.getByLabel("Adresse de la page").fill(`https://${site.domain}/page`);
-    await page.getByLabel("Mot-clé visé (facultatif)").fill("m".repeat(201));
-    await page.getByRole("button", { name: "Analyser la page" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: /Le mot-clé ne peut pas dépasser \d+ caractères\./ })).toBeVisible();
-    await page.getByLabel("Mot-clé visé (facultatif)").fill("");
-  });
+    await etape("adresse sans http(s) : message clair", async () => {
+      await page.getByLabel("Adresse de la page").fill("ftp://exemple.test/page");
+      await page.getByRole("button", { name: "Analyser la page" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: "L'adresse doit commencer par http:// ou https://." })).toBeVisible();
+    });
 
-  await etape("une adresse d'un autre domaine : avertissement puis refus du serveur, sans lecture de la page", async () => {
-    await page.getByLabel("Adresse de la page").fill("https://autre-domaine-fictif.example.org/page");
-    await expect(page.getByText(/semble appartenir à autre-domaine-fictif\.example\.org/)).toBeVisible();
-    await page.getByRole("button", { name: "Analyser la page" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Cette adresse n'appartient pas au domaine du site." })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Analyser la page" })).not.toHaveAttribute("aria-disabled", "true");
-  });
+    await etape("mot-clé trop long : message clair", async () => {
+      await page.getByLabel("Adresse de la page").fill(`https://${site.domain}/page`);
+      await page.getByLabel("Mot-clé visé (facultatif)").fill("m".repeat(201));
+      await page.getByRole("button", { name: "Analyser la page" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: /Le mot-clé ne peut pas dépasser \d+ caractères\./ })).toBeVisible();
+      await page.getByLabel("Mot-clé visé (facultatif)").fill("");
+    });
 
-  await etape("une page du site sans IA configurée : message « IA non configurée » et lien vers les Paramètres", async () => {
-    await page.getByLabel("Adresse de la page").fill(`https://${site.domain}/page`);
-    await page.getByLabel("Mot-clé visé (facultatif)").fill("chocolat artisanal");
-    await page.getByRole("button", { name: "Analyser la page" }).click();
-    const alerte = page.getByRole("alert").filter({ hasText: "IA non configurée" });
-    await expect(alerte).toBeVisible();
-    await expect(alerte.getByText(/L'IA n'est pas configurée : ajoutez la clé/)).toBeVisible();
-    await expect(page.getByText("Lecture de la page et analyse en cours…")).toHaveCount(0);
-    await alerte.getByRole("link", { name: "Ouvrir les Paramètres" }).click();
-    await expect(page).toHaveURL(new RegExp(`/seo/${site.id}/parametres#ia$`));
-  });
+    await etape("une adresse d'un autre domaine : avertissement puis refus du serveur, sans lecture de la page", async () => {
+      await page.getByLabel("Adresse de la page").fill("https://autre-domaine-fictif.example.org/page");
+      await expect(page.getByText(/semble appartenir à autre-domaine-fictif\.example\.org/)).toBeVisible();
+      await page.getByRole("button", { name: "Analyser la page" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: "Cette adresse n'appartient pas au domaine du site." })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Analyser la page" })).not.toHaveAttribute("aria-disabled", "true");
+    });
 
-  await etape("aucun document n'a été créé par l'analyse refusée", async () => {
-    await page.goto(`/seo/${site.id}/redaction`);
-    await expect(page.getByText("Aucun document.").or(page.getByText(/Aucun document/)).first()).toBeVisible();
+    await etape("une page du site sans IA configurée : message « IA non configurée » et lien vers les Paramètres", async () => {
+      await page.getByLabel("Adresse de la page").fill(`https://${site.domain}/page`);
+      await page.getByLabel("Mot-clé visé (facultatif)").fill("chocolat artisanal");
+      await page.getByRole("button", { name: "Analyser la page" }).click();
+      const alerte = page.getByRole("alert").filter({ hasText: "IA non configurée" });
+      await expect(alerte).toBeVisible();
+      await expect(alerte.getByText(/L'IA n'est pas configurée : ajoutez la clé/)).toBeVisible();
+      await expect(page.getByText("Lecture de la page et analyse en cours…")).toHaveCount(0);
+      await alerte.getByRole("link", { name: "Ouvrir les Paramètres" }).click();
+      await expect(page).toHaveURL(new RegExp(`/seo/${site.id}/parametres#ia$`));
+    });
+
+    await etape("aucun document n'a été créé par l'analyse refusée", async () => {
+      await page.goto(`/seo/${site.id}/redaction`);
+      await expect(page.getByText("Aucun document.").or(page.getByText(/Aucun document/)).first()).toBeVisible();
+    });
   });
-});
 });

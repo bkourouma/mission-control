@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { keywordSiteKey } from "../site-keywords";
+import { githubApiBase } from "../github-api-base";
 import { githubToken } from "../superviseur/github";
 import { discoverSiteConfiguration, type DiscoveryDeps } from "./qualification-discovery";
 import { reconcileDiscoveredConfiguration } from "./qualification-reconcile";
@@ -140,7 +141,7 @@ export async function refreshSiteReadiness(
     else {
       async function read(path: string, optional = false): Promise<unknown> {
         const response = await (deps.fetch ?? fetch)(
-          `https://api.github.com/repos/${repo!.fullName}${path ? `/${path}` : ""}`,
+          `${githubApiBase()}/repos/${repo!.fullName}${path ? `/${path}` : ""}`,
           {
             headers: {
               Authorization: `Bearer ${token}`,

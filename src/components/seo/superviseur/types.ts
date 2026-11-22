@@ -86,6 +86,8 @@ export interface PassStatusDto {
   last: PassDto | null;
   /** Passage en cours : seulement son identifiant et son début. */
   running: { id: string; startedAt: string } | null;
+  /** Le passage horaire automatique est-il activé sur ce serveur ? Absent (ancien serveur) = non précisé. */
+  hourlyEnabled?: boolean;
 }
 
 /** Réponse de `POST …/[id]/appliquer` (lot 3). */

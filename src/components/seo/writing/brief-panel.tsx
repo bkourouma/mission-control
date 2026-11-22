@@ -17,6 +17,7 @@ import {
   addTerm,
   addTopicTerm,
   briefSummary,
+  briefValidationBlocker,
   isBriefEmpty,
   moveOutlineItem,
   moveQuestion,
@@ -657,6 +658,7 @@ function SourcesSection({ brief }: { brief: ContentBrief }) {
 export function BriefPanel({ brief, onChange, onBuild, building, buildError, validated, onValidate, siteId, className }: BriefPanelProps) {
   const [errors, setErrors] = useState<Errors>({});
   const empty = isBriefEmpty(brief);
+  const validationBlocker = briefValidationBlocker(brief);
 
   const clearError = (key: string) => setErrors((e) => (e[key] === undefined ? e : { ...e, [key]: undefined }));
   const apply: Apply = (key, edit) => {
@@ -684,12 +686,17 @@ export function BriefPanel({ brief, onChange, onBuild, building, buildError, val
               Brief validé
             </p>
           ) : (
-            <Button type="button" variant="secondary" onClick={onValidate} disabled={empty || building}>
+            <Button type="button" variant="secondary" onClick={onValidate} disabled={validationBlocker !== null || building} aria-describedby={validationBlocker ? "brief-validation-hint" : undefined}>
               <Check aria-hidden />
               Valider le brief
             </Button>
           )}
         </div>
+        {!validated && validationBlocker && (
+          <p id="brief-validation-hint" className="text-xs text-muted-foreground">
+            {validationBlocker}
+          </p>
+        )}
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" aria-hidden />
           <span>Cette action lit les 10 premiers résultats de Google et utilise l&apos;IA : un coût s&apos;applique.</span>

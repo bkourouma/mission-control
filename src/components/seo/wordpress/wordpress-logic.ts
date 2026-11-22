@@ -39,7 +39,7 @@ export function validateConnectionForm(saved: ConnectionSaved, values: Connectio
   const username = values.username.trim();
   const appPassword = values.appPassword.trim();
   if (!siteUrl) errors.siteUrl = "Indiquez l'adresse du site WordPress.";
-  else if (!isHttpUrl(siteUrl)) errors.siteUrl = "L'adresse doit commencer par https://";
+  else if (!isHttpUrl(siteUrl)) errors.siteUrl = "L'adresse doit commencer par https:// (ou http:// pour un test en local).";
   else if (siteUrl.length > WP_LIMITS.siteUrlMax) errors.siteUrl = "L'adresse est trop longue.";
   const required = credentialsRequired(saved, siteUrl);
   if (username.length > WP_LIMITS.usernameMax) errors.username = "Le nom d'utilisateur est trop long.";

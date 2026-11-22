@@ -16,6 +16,7 @@ import {
   toPageSuggestions,
   toTitleDescriptionProposals,
   topicIdFromLabel,
+  withBriefValidation,
   type ContentBrief,
   type ContentScores,
   type SiteWritingProfile,
@@ -637,6 +638,8 @@ export function createDemoWritingApi(options: { latencyMs?: number } = {}): Writ
       if (request.content !== undefined) doc.content = request.content;
       if (request.status !== undefined) doc.status = request.status;
       if (request.brief !== undefined) doc.brief = structuredClone(request.brief);
+      // Comme le serveur : l'empreinte de validation est calculée ici, sur le brief tel qu'il est enregistré.
+      if (request.briefValidated !== undefined) doc.brief = withBriefValidation(doc.brief, request.briefValidated);
       doc.updatedAt = now();
       return structuredClone(doc);
     },

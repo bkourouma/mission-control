@@ -82,7 +82,8 @@ function PickerView({
 }) {
   const keys = PERIOD_KEYS.filter((k) => !allowedKeys || allowedKeys.includes(k));
   return (
-    <div className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-x-4 gap-y-2", className)}>
+    // suppressHydrationWarning : voir PositionsTabs (aria-hidden posé par une fiche modale avant la fin de l'hydratation de la frontière Suspense).
+    <div suppressHydrationWarning className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-x-4 gap-y-2", className)}>
       <div
         role="group"
         aria-label="Période"

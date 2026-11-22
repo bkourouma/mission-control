@@ -122,7 +122,7 @@ export function CheckSettings({ siteId, check, compact = false, className }: { s
           </span>
           {select}
           {overridden && (
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void apply({ kind: "reset" })}>
+            <Button type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => void apply({ kind: "reset" })}>
               Rétablir
             </Button>
           )}
@@ -153,7 +153,7 @@ export function CheckSettings({ siteId, check, compact = false, className }: { s
         {select}
         <span className="text-xs text-muted-foreground">{defaultSeverityText(check)}</span>
         {overridden && (
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void apply({ kind: "reset" })}>
+          <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => void apply({ kind: "reset" })}>
             Rétablir
           </Button>
         )}
@@ -180,7 +180,7 @@ export function DisabledCheckRow({ siteId, check, onOpen }: { siteId: string; ch
         ) : (
           <span className="min-w-0 flex-1 basis-48 text-sm font-medium">{check.label}</span>
         )}
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void apply({ kind: "enabled", enabled: true })}>
+        <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => void apply({ kind: "enabled", enabled: true })}>
           {busy && <Loader2 className="animate-spin" data-icon="inline-start" aria-hidden />}
           Réactiver
         </Button>

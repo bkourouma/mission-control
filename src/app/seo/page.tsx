@@ -47,7 +47,7 @@ export default async function SeoProjetsPage() {
               <FolderCog aria-hidden />
               Gérer les dossiers
             </Link>
-            <UmamiImportButton />
+            <UmamiImportButton className="pointer-coarse:h-10" />
             <Link href="/seo/nouveau" className={cn(buttonVariants({ variant: "default" }), "h-8 pointer-coarse:h-10")}>
               <Plus aria-hidden />
               Nouveau site

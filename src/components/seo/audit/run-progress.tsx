@@ -59,7 +59,7 @@ export function RunProgress({
           {RUN_STATUS_LABEL[run.status]}
         </p>
         {onCancel && (
-          <Button type="button" variant="outline" size="sm" onClick={annuler} disabled={busy}>
+          <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" onClick={annuler} disabled={busy}>
             {busy ? "Annulation…" : "Annuler"}
           </Button>
         )}

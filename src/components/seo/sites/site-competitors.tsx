@@ -77,6 +77,7 @@ export function SiteCompetitors({ siteId, initial }: { siteId: string; initial: 
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                className="pointer-coarse:size-10"
                 disabled={removing === c.id}
                 aria-label={`Retirer le concurrent ${c.domain}`}
                 title="Retirer"
@@ -98,7 +99,7 @@ export function SiteCompetitors({ siteId, initial }: { siteId: string; initial: 
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field id="concurrent-domaine" label="Domaine du concurrent">
+          <Field id="concurrent-domaine" label="Domaine du concurrent" hint="Exemple : concurrent.com. Sa position est comparée à la vôtre sur vos mots-clés.">
             <Input
               id="concurrent-domaine"
               value={domain}

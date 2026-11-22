@@ -72,6 +72,8 @@ function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: n
   const queryId = useId();
   const tagsId = useId();
   const pageId = useId();
+  const pageHelpId = useId();
+  const errorId = useId();
   const { busy, exec } = useKeywordRunner();
   const [query, setQuery] = useState("");
   const [tags, setTags] = useState("");
@@ -116,7 +118,16 @@ function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: n
         <label htmlFor={queryId} className="text-xs text-muted-foreground">
           Mot-clé
         </label>
-        <Input id={queryId} value={query} onChange={(e) => setQuery(e.target.value)} maxLength={MAX_QUERY_LENGTH + 20} disabled={full} className="pointer-coarse:h-10" />
+        <Input
+          id={queryId}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          maxLength={MAX_QUERY_LENGTH + 20}
+          disabled={full}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          className="pointer-coarse:h-10"
+        />
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
@@ -129,16 +140,27 @@ function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: n
           <label htmlFor={pageId} className="text-xs text-muted-foreground">
             Page cible (facultatif)
           </label>
-          <Input id={pageId} value={page} onChange={(e) => setPage(e.target.value)} placeholder="/ma-page ou https://…" disabled={full} className="pointer-coarse:h-10" />
+          <Input
+            id={pageId}
+            value={page}
+            onChange={(e) => setPage(e.target.value)}
+            placeholder="/ma-page ou https://…"
+            disabled={full}
+            aria-describedby={pageHelpId}
+            className="pointer-coarse:h-10"
+          />
+          <p id={pageHelpId} className="text-xs text-muted-foreground">
+            La page du site que ce mot-clé doit faire monter ; sert à repérer les pages concurrentes entre elles (cannibalisation).
+          </p>
         </div>
       </div>
       {error ? (
-        <p role="alert" className="text-xs text-urgent">
+        <p id={errorId} role="alert" className="text-xs text-urgent">
           {error}
         </p>
       ) : null}
       {last ? (
-        <p className="text-xs text-muted-foreground" aria-live="polite">
+        <p role="status" className="text-xs text-muted-foreground">
           {last}.
         </p>
       ) : null}
@@ -153,6 +175,7 @@ function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: n
 function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
   const fileId = useId();
   const tagsId = useId();
+  const fileErrorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const { busy, exec } = useKeywordRunner();
   const [file, setFile] = useState<{ name: string; content: string } | null>(null);
@@ -220,6 +243,8 @@ function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
           accept=".csv,.txt,text/csv,text/plain"
           disabled={full}
           onChange={(e) => void onFile(e.target.files?.[0])}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? fileErrorId : undefined}
           className="h-auto py-1.5 pointer-coarse:h-auto"
         />
       </div>
@@ -229,8 +254,13 @@ function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
         </label>
         <Input id={tagsId} value={tags} onChange={(e) => setTags(e.target.value)} disabled={full} className="pointer-coarse:h-10" />
       </div>
+      {file && !error ? (
+        <p role="status" className="text-xs text-muted-foreground break-words">
+          Fichier prêt : {file.name}. Cliquez sur « Importer » pour l&apos;envoyer.
+        </p>
+      ) : null}
       {error ? (
-        <p role="alert" className="text-xs text-urgent">
+        <p id={fileErrorId} role="alert" className="text-xs text-urgent">
           {error}
         </p>
       ) : null}
@@ -238,7 +268,7 @@ function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
         {busy === "import" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <FileUp data-icon="inline-start" />} Importer {file ? `« ${file.name} »` : "le fichier"}
       </Button>
       {report && ignored ? (
-        <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3" aria-live="polite">
+        <div role="status" className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
           <p className="text-sm font-medium break-words">
             {report.name} : {importReadLine(report.value)}
           </p>
@@ -271,6 +301,7 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
   const limitId = useId();
   const minId = useId();
   const tagsId = useId();
+  const gscErrorId = useId();
   const { busy, exec } = useKeywordRunner();
   const [days, setDays] = useState(String(GSC_DEFAULTS.days));
   const [limit, setLimit] = useState(String(GSC_DEFAULTS.limit));
@@ -321,9 +352,12 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
             </p>
           </div>
           <div className="space-y-1">
-            <label htmlFor={minId} className="text-xs text-muted-foreground">
-              Impressions minimales
-            </label>
+            <div className="flex items-center gap-1">
+              <label htmlFor={minId} className="text-xs text-muted-foreground">
+                Impressions minimales
+              </label>
+              <InfoTip label="Impressions" text="Une impression = une fois où votre site s'est affiché dans les résultats Google pour cette requête. Les requêtes très peu vues sont ignorées." />
+            </div>
             <Input
               id={minId}
               inputMode="numeric"
@@ -343,16 +377,16 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
         </div>
       </details>
       {error ? (
-        <p role="alert" className="text-xs text-urgent">
+        <p id={gscErrorId} role="alert" className="text-xs text-urgent">
           {error}
         </p>
       ) : null}
-      <Button type="button" variant="outline" onClick={() => void send()} disabled={busy !== null || full}>
+      <Button type="button" variant="outline" onClick={() => void send()} disabled={busy !== null || full} aria-describedby={error ? gscErrorId : undefined}>
         {busy === "gsc" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Search data-icon="inline-start" />} Importer depuis Search Console
       </Button>
       {full ? <p className="text-xs text-muted-foreground">Le plafond de {MAX_KEYWORDS_PER_SITE} mots-clés est atteint : retirez-en avant d&apos;en importer.</p> : null}
       {result ? (
-        <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3" aria-live="polite">
+        <div role="status" className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
           <p className="text-sm font-medium">{result.candidates === 0 ? gscHeadline(result) : `${result.candidates} requêtes candidates, ${result.selected} retenues.`}</p>
           {result.candidates > 0 ? <AddReportView report={result.report} /> : null}
           <Button type="button" variant="ghost" size="sm" onClick={() => setResult(null)}>

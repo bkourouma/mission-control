@@ -16,7 +16,7 @@ export function SiteHeader({ site, sites }: { site: SwitcherSite; sites: Switche
           href={`https://${site.domain}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex min-h-8 max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          className="inline-flex min-h-8 max-w-full pointer-coarse:min-h-10 items-center gap-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
           <span className="truncate">{site.domain}</span>
           <ExternalLink className="size-3 shrink-0" aria-hidden />

@@ -115,7 +115,7 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
         </Stat>
       </div>
       <Sparkline values={block.sparkline} height={44} label="Visibilité, semaine par semaine" />
-      <p className="text-xs text-muted-foreground">Visibilité semaine par semaine. Dernier relevé {formatRelativeFr(block.lastCheckAt, nowIso)}.</p>
+      <p className="text-xs text-muted-foreground">Visibilité (part des clics que votre site capterait selon ses positions) semaine par semaine. Top 3 / Top 10 : mots-clés classés dans les 3 / 10 premières places. Dernier relevé {formatRelativeFr(block.lastCheckAt, nowIso)}.</p>
     </OverviewPanel>
   );
 }

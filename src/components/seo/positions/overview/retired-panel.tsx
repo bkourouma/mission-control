@@ -34,6 +34,7 @@ export function RetiredPanel({ siteId, retired, tracked, readOnly }: { siteId: s
                 <Button
                   size="xs"
                   variant="ghost"
+                  className="pointer-coarse:h-9"
                   disabled={full || busy !== null}
                   onClick={() => void run(k.id, () => patchKeyword(siteId, k.id, { status: "TRACKED" }), `« ${k.query} » est de nouveau suivi`)}
                   aria-label={`Suivre à nouveau « ${k.query} »`}

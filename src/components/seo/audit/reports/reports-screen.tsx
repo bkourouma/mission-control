@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft, Ban, CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
-import { formatCount } from "@/components/seo/ui";
+import { InfoTip, formatCount } from "@/components/seo/ui";
 import { cn } from "@/lib/utils";
 import { AUDIT_SEVERITIES, AUDIT_SEVERITY_LABELS, type AuditReportId, type AuditSeverity } from "@/lib/seo/audit/types";
 import { CheckExplainerCompact } from "../check-explainer";
@@ -137,8 +137,11 @@ function CheckRow({ siteId, auditId, check, linksTruncated }: { siteId: string; 
 /** Types de données structurées détectés : liste avec barre relative et nombre de pages (un type par ligne). */
 export function SchemaTypesList({ view }: { view: SchemaTypesView }) {
   return (
-    <section className="min-w-0 rounded-xl border border-border bg-card p-4" aria-label="Types de données structurées">
-      <h3 className="text-sm font-medium">Types de données structurées détectés</h3>
+    <section className="relative min-w-0 rounded-xl border border-border bg-card p-4" aria-label="Types de données structurées">
+      <div className="flex items-center gap-1">
+        <h3 className="text-sm font-medium">Types de données structurées détectés</h3>
+        <InfoTip label="Données structurées" text="Informations cachées dans une page (produit, avis, adresse, article…) qui permettent à Google d'afficher des résultats enrichis, par exemple avec des étoiles ou un prix." />
+      </div>
       <p className="mt-0.5 text-xs text-muted-foreground">Nombre de pages qui déclarent chaque type (une page peut en déclarer plusieurs).</p>
       {view.rows.length === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground">Aucune donnée structurée détectée sur les pages explorées.</p>

@@ -38,6 +38,9 @@ export function SerpFeaturesScreen({ view }: { view: SerpFeaturesView }) {
         title="Éléments de la page de résultats"
         description={`Sur les ${formatCount(view.checkedKeywords)} mots-clés relevés (${weekLabel(view.week)}), quels éléments Google affiche-t-il, et lesquels occupe votre site ? Cliquez sur « Voir les mots-clés » pour le détail.`}
       >
+        <p className="text-xs text-muted-foreground">
+          Les « éléments » sont les blocs spéciaux que Google ajoute à sa page de résultats (la « SERP ») : extrait en vedette (la réponse affichée tout en haut), cartes, vidéos, questions fréquentes… Occuper un élément donne plus de visibilité.
+        </p>
         {showOwnerNotice(view) && (
           <p className="flex items-start gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />

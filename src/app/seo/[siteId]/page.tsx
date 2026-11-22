@@ -32,7 +32,7 @@ export const dynamic = "force-dynamic";
 function Banner({ icon: Icon, tone = "neutral", children }: { icon: LucideIcon; tone?: "neutral" | "error"; children: ReactNode }) {
   return (
     <div
-      role="status"
+      role={tone === "error" ? "alert" : "status"}
       className={cn("flex items-start gap-2 rounded-xl border px-4 py-3 text-sm", tone === "error" ? "border-urgent/40 bg-urgent/5" : "border-border bg-muted/40")}
     >
       <Icon className={cn("mt-0.5 size-4 shrink-0", tone === "error" ? "text-urgent" : "text-muted-foreground")} aria-hidden />

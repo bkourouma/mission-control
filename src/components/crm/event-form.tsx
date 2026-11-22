@@ -74,19 +74,33 @@ function EventForm({ event, campaignId, onClose, onSaved }: { event?: EventDto; 
   const campaigns = useCampaigns();
   const invalidate = useInvalidateCrm();
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
   const activeProducts = (products.data?.products ?? []).filter((p) => !p.archived || p.id === event?.productId);
   const [f, setF] = useState<FormState>(() =>
     event
       ? fromEvent(event)
       : { title: "", productId: "", campaignId: campaignId ?? "", status: "DRAFT", venueName: "", venueAddress: "", city: "", startsAt: "", endsAt: "", capacity: "", description: "", targetNote: "" },
   );
-  const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((s) => ({ ...s, [k]: v }));
-  const text = (k: keyof FormState) => ({ id: `ev-${k}`, value: f[k], onChange: (e: { target: { value: string } }) => set(k, e.target.value as never) });
+  const set = <K extends keyof FormState>(k: K, v: FormState[K]) => {
+    setF((s) => ({ ...s, [k]: v }));
+    setErrors((er) => (er[k] ? { ...er, [k]: undefined } : er));
+  };
+  const text = (k: keyof FormState) => ({
+    id: `ev-${k}`,
+    value: f[k],
+    onChange: (e: { target: { value: string } }) => set(k, e.target.value as never),
+    "aria-invalid": errors[k] ? true : undefined,
+    "aria-describedby": errors[k] ? `ev-${k}-error` : undefined,
+  });
   const productId = f.productId || activeProducts[0]?.id || "";
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!f.startsAt) return toast.error("Indique la date et l'heure de début.");
+    if (!f.startsAt) {
+      setErrors({ startsAt: "Indiquez la date et l'heure de début." });
+      document.getElementById("ev-startsAt")?.focus();
+      return toast.error("Indique la date et l'heure de début.");
+    }
     setBusy(true);
     try {
       const body = {
@@ -168,7 +182,7 @@ function EventForm({ event, campaignId, onClose, onSaved }: { event?: EventDto; 
         <Field label="Adresse" htmlFor="ev-venueAddress" className="sm:col-span-2">
           <Input {...text("venueAddress")} maxLength={300} />
         </Field>
-        <Field label="Début *" htmlFor="ev-startsAt">
+        <Field label="Début *" htmlFor="ev-startsAt" error={errors.startsAt}>
           <Input {...text("startsAt")} type="datetime-local" required />
         </Field>
         <Field label="Fin" htmlFor="ev-endsAt">

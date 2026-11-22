@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, ExternalLink, Loader2, Mail, MessageSquare, Send, Sparkles } from "lucide-react";
+import { Check, Copy, Loader2, Mail, MessageSquare, Send, Sparkles } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Field } from "@/components/crm/parts";
@@ -95,9 +95,14 @@ function SendForm({
   };
 
   const copyVar = (vName: string) => {
-    navigator.clipboard.writeText(`{{${vName}}}`);
-    setCopiedVar(vName);
-    setTimeout(() => setCopiedVar(null), 1500);
+    navigator.clipboard
+      .writeText(`{{${vName}}}`)
+      .then(() => {
+        setCopiedVar(vName);
+        toast.success(`{{${vName}}} copié`);
+        setTimeout(() => setCopiedVar(null), 1500);
+      })
+      .catch(() => toast.error("Copie impossible : sélectionnez la variable à la main."));
   };
 
   const doSend = async (isTest: boolean) => {
@@ -206,7 +211,7 @@ function SendForm({
       {channel === "EMAIL" ? (
         <Field label="Compte expéditeur (Mission Control)" htmlFor="msg-account">
           {emailAccounts.length === 0 ? (
-            <p className="text-xs text-destructive">
+            <p role="alert" className="text-xs text-destructive">
               Aucun compte e-mail configuré dans Mission Control. Rendez-vous dans la section &quot;Comptes&quot; pour en ajouter un.
             </p>
           ) : (
@@ -246,8 +251,9 @@ function SendForm({
               key={v.name}
               type="button"
               onClick={() => copyVar(v.name)}
-              className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground outline-none hover:bg-muted/80 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-9 pointer-coarse:px-3"
               title={`Clique pour copier {{${v.name}}}`}
+              aria-label={`Copier la variable ${v.name}`}
             >
               {copiedVar === v.name ? <Check className="size-3 text-ok" /> : <Copy className="size-3" />}
               {v.name}
@@ -262,16 +268,18 @@ function SendForm({
           required
           rows={10}
           className="font-mono text-xs sm:text-sm"
+          aria-invalid={kind === "INVITATION" && !body.includes("{{lien}}") ? true : undefined}
+          aria-describedby={kind === "INVITATION" && !body.includes("{{lien}}") ? "msg-body-error" : undefined}
         />
         {kind === "INVITATION" && !body.includes("{{lien}}") && (
-          <p className="mt-1 text-xs text-destructive">
+          <p id="msg-body-error" role="alert" className="mt-1 text-xs text-destructive">
             Attention : la variable <code className="font-bold">{"{{lien}}"}</code> est requise dans une invitation pour que le prospect puisse répondre.
           </p>
         )}
       </div>
 
       {lastResult && (
-        <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs space-y-1">
+        <div role="status" aria-live="polite" className="rounded-lg border border-border bg-muted/40 p-3 text-xs space-y-1">
           <p className="font-semibold">Dernier résultat d&apos;envoi :</p>
           <div className="flex flex-wrap gap-3">
             <span>Envoyés : {lastResult.sent}</span>
@@ -286,7 +294,7 @@ function SendForm({
         </div>
       )}
 
-      <DialogFooter className="gap-2 sm:gap-0">
+      <DialogFooter className="gap-2 sm:gap-0 pointer-coarse:flex-col">
         <Button
           type="button"
           variant="outline"
@@ -294,7 +302,7 @@ function SendForm({
           disabled={busy || testing || (channel === "EMAIL" && !accountId) || !subject.trim() || !body.trim()}
         >
           {testing && <Loader2 className="animate-spin" data-icon="inline-start" />}
-          M&apos;envoyer un test
+          {testing ? "Envoi du test..." : "M\u2019envoyer un test"}
         </Button>
 
         <div className="flex gap-2">

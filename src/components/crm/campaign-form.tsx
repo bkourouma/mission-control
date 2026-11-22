@@ -63,8 +63,24 @@ function CampaignForm({ campaign, onClose, onSaved }: { campaign?: CampaignDto; 
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((s) => ({ ...s, [k]: v }));
   const text = (k: keyof FormState) => ({ id: `cp-${k}`, value: f[k], onChange: (e: { target: { value: string } }) => set(k, e.target.value as never) });
 
+  const [errors, setErrors] = useState<{ name?: string; endsAt?: string }>({});
+  const validate = () => {
+    const next: { name?: string; endsAt?: string } = {};
+    if (!f.name.trim()) next.name = "Le nom de la campagne est obligatoire.";
+    if (f.startsAt && f.endsAt && f.endsAt < f.startsAt) next.endsAt = "La date de fin doit être postérieure à la date de début.";
+    return next;
+  };
+  const aria = (k: "name" | "endsAt") => (errors[k] ? { "aria-invalid": true as const, "aria-describedby": `cp-${k}-error` } : {});
+  const fieldError = (k: "name" | "endsAt") => (errors[k] ? <p id={`cp-${k}-error`} role="alert" className="text-xs text-destructive">{errors[k]}</p> : null);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    const found = validate();
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      document.getElementById(found.name ? "cp-name" : "cp-endsAt")?.focus();
+      return;
+    }
     setBusy(true);
     try {
       const body = {
@@ -81,21 +97,22 @@ function CampaignForm({ campaign, onClose, onSaved }: { campaign?: CampaignDto; 
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error((err as Error).message || "Enregistrement impossible. Réessayez.");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} noValidate className="space-y-4">
       <DialogHeader>
         <DialogTitle>{campaign ? "Modifier la campagne" : "Nouvelle campagne"}</DialogTitle>
         <DialogDescription>Une campagne regroupe plusieurs événements ou étapes pour promouvoir un produit ou service.</DialogDescription>
       </DialogHeader>
 
       <Field label="Nom de la campagne *" htmlFor="cp-name">
-        <Input {...text("name")} required autoFocus maxLength={120} placeholder="Tournée de présentation Abidjan 2026" />
+        <Input {...text("name")} {...aria("name")} required aria-required="true" autoFocus maxLength={120} placeholder="Tournée de présentation Abidjan 2026" />
+        {fieldError("name")}
       </Field>
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -122,7 +139,8 @@ function CampaignForm({ campaign, onClose, onSaved }: { campaign?: CampaignDto; 
           <Input {...text("startsAt")} type="date" />
         </Field>
         <Field label="Date de fin" htmlFor="cp-endsAt">
-          <Input {...text("endsAt")} type="date" />
+          <Input {...text("endsAt")} {...aria("endsAt")} type="date" />
+          {fieldError("endsAt")}
         </Field>
       </div>
 
@@ -134,7 +152,7 @@ function CampaignForm({ campaign, onClose, onSaved }: { campaign?: CampaignDto; 
         <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
           Annuler
         </Button>
-        <Button type="submit" disabled={busy || !f.name.trim()}>
+        <Button type="submit" disabled={busy}>
           {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {campaign ? "Enregistrer" : "Créer la campagne"}
         </Button>
       </DialogFooter>

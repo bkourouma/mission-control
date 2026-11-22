@@ -43,13 +43,13 @@ export function ChannelDetail({ id, range }: { id: string; range: YtRange }) {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-8">
-      <Link href="/youtube" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+      <Link href="/youtube" className="inline-flex items-center gap-1.5 rounded-sm text-sm text-muted-foreground hover:text-foreground pointer-coarse:min-h-10 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
         <ArrowLeft className="size-4" aria-hidden /> YouTube
       </Link>
       {isPending ? (
         <div className="space-y-3">
           <Skeleton className="h-14 w-72" />
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-4" role="status" aria-label="Chargement de la chaîne">
             {[0, 1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-24" />
             ))}
@@ -147,8 +147,8 @@ function Header({ d, range }: { d: ChannelDetailDto; range: YtRange }) {
           </Button>
         )}
         {!c.isDemo && (
-          <Button variant="outline" size="sm" onClick={sync} disabled={syncing}>
-            <RefreshCw className={cn(syncing && "animate-spin")} aria-hidden /> Actualiser
+          <Button variant="outline" size="sm" onClick={sync} disabled={syncing} aria-busy={syncing}>
+            <RefreshCw className={cn(syncing && "animate-spin")} aria-hidden /> {syncing ? "Actualisation…" : "Actualiser"}
           </Button>
         )}
         {c.kind === "OWNED" && d.window && <YtRangeTabs basePath={`/youtube/${c.id}`} range={range} />}
@@ -201,9 +201,9 @@ function OwnedStats({ d, range }: { d: ChannelDetailDto; range: YtRange }) {
           <h2 className="text-sm font-semibold">
             {METRIC_LABEL[metric]} par jour — {YT_RANGE_LABEL[range]} <span className="font-normal text-muted-foreground">(jusqu&apos;au {dayAxis(w.end)})</span>
           </h2>
-          <nav aria-label="Indicateur" className="flex gap-1 rounded-lg bg-muted/60 p-1">
+          <nav aria-label="Indicateur du graphique" className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1">
             {(Object.keys(METRIC_LABEL) as Metric[]).map((m) => (
-              <button key={m} type="button" aria-pressed={m === metric} onClick={() => setMetric(m)} className={cn("rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground pointer-coarse:py-2", m === metric && "bg-card font-medium text-foreground shadow-sm")}>
+              <button key={m} type="button" aria-pressed={m === metric} onClick={() => setMetric(m)} className={cn("rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground pointer-coarse:min-h-10 pointer-coarse:py-2.5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50", m === metric && "bg-card font-medium text-foreground shadow-sm")}>
                 {METRIC_LABEL[m]}
               </button>
             ))}
@@ -329,7 +329,7 @@ function Videos({ d }: { d: ChannelDetailDto }) {
       action={
         <div className="flex flex-wrap items-center gap-2">
           {formats.length > 1 && (
-            <NativeSelect aria-label="Format" value={format} onChange={(e) => setFormat(e.target.value as VideoFormat | "")} className="w-36">
+            <NativeSelect aria-label="Filtrer par format" value={format} onChange={(e) => setFormat(e.target.value as VideoFormat | "")} className="w-36">
               <option value="">Tous les formats</option>
               {formats.map((f) => (
                 <option key={f} value={f}>
@@ -347,9 +347,9 @@ function Videos({ d }: { d: ChannelDetailDto }) {
       }
     >
       {videos.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Aucune vidéo pour l&apos;instant (elles arrivent à la première synchronisation).</p>
+        <p className="text-sm text-muted-foreground">{d.videos.length > 0 ? "Aucune vidéo dans ce format. Choisis « Tous les formats » pour tout voir." : "Aucune vidéo pour l'instant (elles arrivent à la première synchronisation)."}</p>
       ) : (
-        <div className="relative -mx-4 -my-4 overflow-x-auto">
+        <div className="relative -mx-4 -my-4 overflow-x-auto" role="region" aria-label="Vidéos de la chaîne (défilement horizontal)" tabIndex={0}>
           <table className="w-full min-w-[760px] text-sm">
             <thead className="text-left text-xs text-muted-foreground">
               <tr className="border-b border-border">
@@ -372,7 +372,7 @@ function Videos({ d }: { d: ChannelDetailDto }) {
           {videos.length > limit && (
             <div className="border-t border-border p-3 text-center">
               <Button variant="ghost" size="sm" onClick={() => setLimit((l) => l + 50)}>
-                Afficher plus ({videos.length - limit} restantes)
+                Afficher plus de vidéos ({videos.length - limit} restantes)
               </Button>
             </div>
           )}
@@ -386,7 +386,7 @@ function VideoRow({ v, owned }: { v: VideoRowDto; owned: boolean }) {
   return (
     <tr className="align-top">
       <td className="px-4 py-2">
-        <Link href={`/youtube/videos/${v.videoId}`} className="group flex gap-3">
+        <Link href={`/youtube/videos/${v.videoId}`} className="group flex gap-3 rounded-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           <Thumb src={v.thumbnailUrl} className="w-24" />
           <span className="min-w-0">
             <span className="line-clamp-2 font-medium group-hover:underline">{v.title}</span>
@@ -503,7 +503,7 @@ function Audience({ b }: { b: BreakdownsDto }) {
 function Compare({ d }: { d: ChannelDetailDto }) {
   return (
     <Section title="Toi face à ta veille" hint="Abonnés, croissance sur 30 jours, rythme de publication et vues médianes par vidéo.">
-      <div className="relative -mx-4 -my-4 overflow-x-auto">
+      <div className="relative -mx-4 -my-4 overflow-x-auto" role="region" aria-label="Comparaison des chaînes (défilement horizontal)" tabIndex={0}>
         <table className="w-full min-w-[560px] text-sm">
           <thead className="text-left text-xs text-muted-foreground">
             <tr className="border-b border-border">
@@ -578,11 +578,11 @@ function Questions({ id }: { id: string }) {
       {!open ? (
         <p className="text-sm text-muted-foreground">Les 200 derniers commentaires de la chaîne, lus à la demande.</p>
       ) : isFetching && !data ? (
-        <Skeleton className="h-24" />
+        <Skeleton className="h-24" role="status" aria-label="Chargement des commentaires" />
       ) : error ? (
         <Notice tone="error">{error.message}</Notice>
       ) : questions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Aucune question en attente de réponse. 👏</p>
+        <p className="text-sm text-muted-foreground">Aucune question en attente de réponse.</p>
       ) : (
         <ul className="-my-2 divide-y divide-border/60">
           {questions.slice(0, 20).map((q) => (

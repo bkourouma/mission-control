@@ -8,7 +8,7 @@ import { api } from "@/lib/api-client";
 import { countryLabel, deviceLabel, type MetricRow } from "@/lib/analytics";
 import type { UmamiSectionDto } from "@/lib/seo/traffic-types";
 import type { MetricDelta } from "@/lib/seo/types";
-import { DeltaBadge, KpiCard, SectionHeader, TrendChart, formatCount, formatPercent } from "@/components/seo/ui";
+import { DeltaBadge, InfoTip, KpiCard, SectionHeader, TrendChart, formatCount, formatPercent } from "@/components/seo/ui";
 import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { DASH } from "@/components/seo/ui/format";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
@@ -45,7 +45,7 @@ export function UmamiVisitorsKpi({ siteId, periodQuery }: { siteId: string; peri
   const { data, isPending, isError } = useUmamiSection(siteId, periodQuery);
   if (isPending) return <KpiCard label="Visiteurs Umami" value="" loading />;
   if (isError || !data || data.state !== "OK") {
-    return <KpiCard label="Visiteurs Umami" value={DASH} hint={unavailableHint(data, isError)} />;
+    return <KpiCard label="Visiteurs Umami" value={DASH} hint={unavailableHint(data, isError)} help="Personnes différentes qui ont visité le site, tous canaux confondus (mesure Umami)." />;
   }
   const points = data.visitsSeries.points.map((p) => p.value);
   const previous = data.visitsSeries.previous?.map((p) => p.value);
@@ -56,6 +56,7 @@ export function UmamiVisitorsKpi({ siteId, periodQuery }: { siteId: string; peri
       change={data.visitors.previous === null ? undefined : data.visitors.change}
       sparkline={points}
       previousSparkline={previous}
+      help="Personnes différentes qui ont visité le site, tous canaux confondus (mesure Umami)."
     />
   );
 }
@@ -84,7 +85,7 @@ export function UmamiSection({ siteId, periodQuery, markers }: { siteId: string;
           title="Ce site n'est pas relié à Umami"
           text="Choisissez le site Umami correspondant dans les paramètres pour afficher ses visites ici."
           action={
-            <Link href={`/seo/${siteId}/parametres`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <Link href={`/seo/${siteId}/parametres`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "pointer-coarse:min-h-10")}>
               Ouvrir les paramètres
             </Link>
           }
@@ -102,7 +103,7 @@ export function UmamiSection({ siteId, periodQuery, markers }: { siteId: string;
 
 function RetryButton({ onClick, busy }: { onClick: () => void; busy: boolean }) {
   return (
-    <Button variant="outline" size="sm" onClick={onClick} disabled={busy}>
+    <Button variant="outline" size="sm" onClick={onClick} disabled={busy} className="pointer-coarse:min-h-10">
       {busy ? "Nouvel essai…" : "Réessayer"}
     </Button>
   );
@@ -138,10 +139,13 @@ function UmamiSkeleton() {
   );
 }
 
-function Indicator({ label, metric }: { label: string; metric: MetricDelta }) {
+function Indicator({ label, metric, help }: { label: string; metric: MetricDelta; help?: string }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-4">
-      <p className="text-xs text-muted-foreground">{label}</p>
+    <div className="relative flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-4">
+      <p className="flex items-center gap-1 text-xs text-muted-foreground">
+        {label}
+        {help ? <InfoTip label={label} text={help} /> : null}
+      </p>
       <p className="text-2xl font-semibold tracking-tight tabular-nums">{formatCount(metric.current)}</p>
       {metric.previous !== null && (
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
@@ -159,9 +163,9 @@ function UmamiContent({ data, markers }: { data: Extract<UmamiSectionDto, { stat
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Indicator label="Visiteurs" metric={data.visitors} />
-        <Indicator label="Visites" metric={data.visits} />
-        <Indicator label="Pages vues" metric={data.pageviews} />
+        <Indicator label="Visiteurs" help="Personnes différentes qui ont visité le site sur la période." metric={data.visitors} />
+        <Indicator label="Visites" help="Nombre de venues sur le site ; une même personne peut en faire plusieurs." metric={data.visits} />
+        <Indicator label="Pages vues" help="Nombre total de pages affichées, toutes visites confondues." metric={data.pageviews} />
       </div>
       <div className="min-w-0 rounded-xl border border-border bg-card p-4">
         <h3 className="mb-2 text-sm font-medium">Visites par jour</h3>

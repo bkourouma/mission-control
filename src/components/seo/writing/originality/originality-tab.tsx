@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MAX_HISTORY, type CopiedPassage, type ParaphrasedPassage, type RepeatedPassage } from "@/lib/seo/originality/types";
 import { htmlToText } from "@/lib/seo/writing/types";
@@ -211,7 +212,22 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
         </div>
       )}
 
-      {load.phase === "error" && <ErrorNotice error={load.error} siteId={siteId} />}
+      {load.phase === "error" && (
+        <div className="space-y-2">
+          <ErrorNotice error={load.error} siteId={siteId} />
+          <Button
+            type="button"
+            variant="outline"
+            className="pointer-coarse:min-h-10"
+            onClick={() => {
+              setLoad({ phase: "loading" });
+              refresh();
+            }}
+          >
+            Réessayer
+          </Button>
+        </div>
+      )}
 
       {load.phase === "ready" && (
         <>

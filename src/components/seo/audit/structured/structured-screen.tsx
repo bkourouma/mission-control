@@ -85,7 +85,7 @@ function ErrorBox({ message, onRetry }: { message: string; onRetry: () => void }
     <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-urgent/40 bg-urgent/5 px-6 py-8 text-center">
       <CircleAlert className="size-5 text-urgent" aria-hidden />
       <p className="max-w-md text-sm">{message}</p>
-      <Button type="button" variant="outline" onClick={onRetry}>
+      <Button type="button" variant="outline" className="pointer-coarse:min-h-10" onClick={onRetry}>
         Réessayer
       </Button>
     </div>
@@ -140,7 +140,7 @@ function typeColumns(selected: string | null): DataColumn<StructuredTypeSummary>
 
 function IssuesTable({ rows, loading, onOpenPage }: { rows: StructuredIssueView[]; loading: boolean; onOpenPage: (url: string) => void }) {
   return (
-    <div className="max-w-full overflow-x-auto rounded-lg border border-border bg-card">
+    <div role="region" aria-label="Problèmes de données structurées (défilement horizontal possible)" tabIndex={0} className="max-w-full overflow-x-auto rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
       <table className="w-full border-collapse text-sm" aria-busy={loading || undefined}>
         <caption className="sr-only">Problèmes de données structurées</caption>
         <thead>
@@ -186,7 +186,7 @@ function IssuesTable({ rows, loading, onOpenPage }: { rows: StructuredIssueView[
                     type="button"
                     onClick={() => onOpenPage(r.pageUrl)}
                     aria-label={`Voir les données structurées de ${r.pageUrl}`}
-                    className="max-w-48 rounded-sm text-left break-all underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 sm:max-w-72"
+                    className="max-w-48 rounded-sm py-1 text-left break-all underline-offset-2 outline-none pointer-coarse:min-h-10 hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 sm:max-w-72"
                   >
                     {r.pageUrl}
                   </button>
@@ -225,12 +225,17 @@ function PageDetailPanel({ siteId, audit, pageUrl, onClose }: { siteId: string; 
           </h3>
           <p className="text-sm break-all text-muted-foreground">{pageUrl}</p>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={onClose}>
+        <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" onClick={onClose}>
           <X aria-hidden /> Fermer
         </Button>
       </div>
 
-      {loading && <Skeleton className="h-24 w-full" />}
+      {loading && (
+        <div role="status">
+          <span className="sr-only">Chargement du détail de la page…</span>
+          <Skeleton className="h-24 w-full" />
+        </div>
+      )}
       {error && <ErrorBox message={error} onRetry={retry} />}
 
       {data && (
@@ -319,7 +324,8 @@ export function StructuredStatus({ loading, error, view, onRetry }: { loading: b
     <>
       {error && <ErrorBox message={error} onRetry={onRetry} />}
       {loading && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-busy="true">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-busy="true" role="status">
+          <span className="sr-only">Chargement du contrôle des données structurées…</span>
           {["Pages avec données", "Pages sans données", "Erreurs", "Avertissements"].map((l) => (
             <KpiCard key={l} label={l} value="" loading />
           ))}
@@ -361,10 +367,10 @@ export function StructuredScreen({ siteId }: { siteId: string }) {
       <SectionHeader
         as="h2"
         title="Données structurées"
-        description="JSON-LD, microdonnées et RDFa détectés sur vos pages, avec les erreurs et avertissements à corriger."
+        description="Informations cachées dans vos pages (produit, avis, adresse…) qui permettent à Google d'afficher des résultats enrichis. Sont contrôlés ici le JSON-LD, les microdonnées et le RDFa, trois façons de les écrire, avec les erreurs et avertissements à corriger."
         actions={
           view?.kind === "ready" ? (
-            <Button nativeButton={false} render={<a href={exportUrl(siteId, audit, filters)} download />} variant="outline" size="sm">
+            <Button nativeButton={false} render={<a href={exportUrl(siteId, audit, filters)} download />} variant="outline" size="sm" className="pointer-coarse:min-h-10">
               <Download aria-hidden /> Exporter en CSV
             </Button>
           ) : undefined
@@ -450,7 +456,7 @@ export function StructuredScreen({ siteId }: { siteId: string }) {
                 </div>
               </div>
               {hasActiveFilter(filters) && (
-                <Button type="button" variant="ghost" size="sm" onClick={reset}>
+                <Button type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-10" onClick={reset}>
                   Effacer les filtres
                 </Button>
               )}
@@ -466,13 +472,13 @@ export function StructuredScreen({ siteId }: { siteId: string }) {
                     {issues.loading ? "Chargement…" : rangeText(total, filters.pageNumber, STRUCTURED_SCREEN_PAGE_SIZE)}
                   </p>
                   <div className="flex items-center gap-1">
-                    <Button type="button" variant="outline" size="icon-sm" aria-label="Page précédente" disabled={filters.pageNumber <= 1 || issues.loading} onClick={() => setFilters(setPageNumber(filters, filters.pageNumber - 1, pageCount))}>
+                    <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page précédente" disabled={filters.pageNumber <= 1 || issues.loading} onClick={() => setFilters(setPageNumber(filters, filters.pageNumber - 1, pageCount))}>
                       <ChevronLeft aria-hidden />
                     </Button>
                     <span className="min-w-16 text-center tabular-nums">
                       {filters.pageNumber} / {pageCount}
                     </span>
-                    <Button type="button" variant="outline" size="icon-sm" aria-label="Page suivante" disabled={filters.pageNumber >= pageCount || issues.loading} onClick={() => setFilters(setPageNumber(filters, filters.pageNumber + 1, pageCount))}>
+                    <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page suivante" disabled={filters.pageNumber >= pageCount || issues.loading} onClick={() => setFilters(setPageNumber(filters, filters.pageNumber + 1, pageCount))}>
                       <ChevronRight aria-hidden />
                     </Button>
                   </div>

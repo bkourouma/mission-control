@@ -26,11 +26,11 @@ export function VideoDetail({ videoId }: { videoId: string }) {
   const notFound = error instanceof ApiError && error.status === 404;
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-8">
-      <Link href={data ? `/youtube/${data.channel.id}` : "/youtube"} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+      <Link href={data ? `/youtube/${data.channel.id}` : "/youtube"} className="inline-flex items-center gap-1.5 rounded-sm pointer-coarse:min-h-10 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" aria-hidden /> {data?.channel.title ?? "YouTube"}
       </Link>
       {isPending ? (
-        <div className="space-y-3">
+        <div className="space-y-3" role="status" aria-label="Chargement de la vidéo">
           <Skeleton className="h-28" />
           <Skeleton className="h-64" />
         </div>
@@ -54,7 +54,7 @@ function Body({ d }: { d: VideoDetailDto }) {
   return (
     <>
       <header className="flex flex-col gap-4 sm:flex-row">
-        <a href={`https://www.youtube.com/watch?v=${v.videoId}`} target="_blank" rel="noopener noreferrer" className="shrink-0">
+        <a href={`https://www.youtube.com/watch?v=${v.videoId}`} target="_blank" rel="noopener noreferrer" aria-label={`Regarder « ${v.title} » sur YouTube (nouvel onglet)`} className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           <Thumb src={v.thumbnailUrl} className="w-full sm:w-64" />
         </a>
         <div className="min-w-0 space-y-2">
@@ -211,12 +211,12 @@ function Transcript({ d }: { d: VideoDetailDto }) {
     <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-4 text-sm">
       <FileText className="size-4 text-muted-foreground" aria-hidden />
       {d.video.hasTranscript ? <span>Transcription : {d.video.transcriptCues} répliques.</span> : <span className="text-muted-foreground">Pas de transcription (Descript : Exporter → Sous-titres → SRT).</span>}
-      <Label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">
+      <Label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted pointer-coarse:min-h-10 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
         <Upload className="size-3.5" aria-hidden /> {d.video.hasTranscript ? "Remplacer" : "Ajouter un fichier SRT"}
         <input type="file" accept=".srt,.vtt,text/plain" className="sr-only" onChange={onFile} disabled={busy} />
       </Label>
       {d.video.hasTranscript && (
-        <Button size="sm" variant="ghost" onClick={() => save(null)} disabled={busy}>
+        <Button size="sm" variant="ghost" onClick={() => window.confirm("Retirer la transcription de cette vidéo ? Tu pourras en ajouter une autre ensuite.") && save(null)} disabled={busy}>
           Retirer
         </Button>
       )}
@@ -242,6 +242,7 @@ function Dubbing({ d }: { d: VideoDetailDto }) {
     setLangs(next);
     try {
       await api(`/api/youtube/videos/${d.video.videoId}`, { method: "PATCH", body: { dubbedLanguages: next } });
+      toast.success(`Doublage ${DUB_LABEL[l].toLowerCase()} ${next.includes(l) ? "ajouté" : "retiré"}.`);
       invalidate();
     } catch (err) {
       setLangs(langs);
@@ -254,7 +255,7 @@ function Dubbing({ d }: { d: VideoDetailDto }) {
       <ul className="grid gap-2 sm:grid-cols-3">
         {DUB_LANGUAGES.map((l) => (
           <li key={l}>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border p-3 text-sm has-[:checked]:border-primary/60 has-[:checked]:bg-primary/5">
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border p-3 text-sm has-[:checked]:border-primary/60 has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 pointer-coarse:min-h-12">
               <span className="flex items-center gap-2">
                 <input type="checkbox" checked={langs.includes(l)} onChange={() => toggle(l)} className="size-4 accent-[var(--primary)]" disabled={d.channel.isDemo} />
                 {DUB_LABEL[l]}
@@ -303,9 +304,10 @@ function Localizations({ d }: { d: VideoDetailDto }) {
         ))}
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button onClick={publish} disabled={busy || !filled.length || !d.channel.canPublish}>
-          Publier sur YouTube
+        <Button onClick={publish} disabled={busy || !filled.length || !d.channel.canPublish} aria-busy={busy}>
+          {busy ? "Publication…" : "Publier sur YouTube"}
         </Button>
+        {d.channel.canPublish && !filled.length && <span className="text-xs text-muted-foreground">Renseigne au moins un titre traduit pour publier.</span>}
         {!d.channel.canPublish && !d.channel.isDemo && (
           <span className="text-xs text-muted-foreground">
             Il faut d&apos;abord{" "}

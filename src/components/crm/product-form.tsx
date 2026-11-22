@@ -64,8 +64,32 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((s) => ({ ...s, [k]: v }));
   const text = (k: keyof FormState) => ({ id: `prd-${k}`, value: f[k], onChange: (e: { target: { value: string } }) => set(k, e.target.value as never) });
 
+  const [errors, setErrors] = useState<{ name?: string; url?: string }>({});
+  const validate = () => {
+    const next: { name?: string; url?: string } = {};
+    if (!f.name.trim()) next.name = "Le nom est obligatoire.";
+    const url = f.url.trim();
+    if (url) {
+      // Bloque uniquement un schéma explicite autre que http(s) (javascript:, ftp:…).
+      // « monsite.com » reste accepté (le serveur accepte tout texte).
+      const scheme = /^([a-z][a-z0-9+.-]*):(?!\d+(?:[/?#]|$))/i.exec(url);
+      if (scheme && scheme[1].toLowerCase() !== "http" && scheme[1].toLowerCase() !== "https") {
+        next.url = "Le lien doit commencer par http:// ou https://, ou être une adresse simple comme monsite.com.";
+      }
+    }
+    return next;
+  };
+  const aria = (k: "name" | "url") => (errors[k] ? { "aria-invalid": true as const, "aria-describedby": `prd-${k}-error` } : {});
+  const fieldError = (k: "name" | "url") => (errors[k] ? <p id={`prd-${k}-error`} role="alert" className="text-xs text-destructive">{errors[k]}</p> : null);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    const found = validate();
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      document.getElementById(found.name ? "prd-name" : "prd-url")?.focus();
+      return;
+    }
     setBusy(true);
     try {
       const body = {
@@ -83,14 +107,14 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error((err as Error).message || "Enregistrement impossible. Réessayez.");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} noValidate className="space-y-4">
       <DialogHeader>
         <DialogTitle>{product ? "Modifier le produit ou service" : "Nouveau produit ou service"}</DialogTitle>
         <DialogDescription>Définit l&apos;offre liée aux événements et aux intérêts de tes prospects (avec rattachement possible à un site SEO).</DialogDescription>
@@ -98,7 +122,8 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Nom *" htmlFor="prd-name">
-          <Input {...text("name")} required autoFocus maxLength={120} placeholder="ImmoTopia SaaS" />
+          <Input {...text("name")} {...aria("name")} required aria-required="true" autoFocus maxLength={120} placeholder="ImmoTopia SaaS" />
+          {fieldError("name")}
         </Field>
         <Field label="Type" htmlFor="prd-kind">
           <NativeSelect id="prd-kind" value={f.kind} onChange={(e) => set("kind", e.target.value as "PRODUCT" | "SERVICE")}>
@@ -124,7 +149,8 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
           </NativeSelect>
         </Field>
         <Field label="Page de présentation / Lien" htmlFor="prd-url">
-          <Input {...text("url")} placeholder="https://..." maxLength={300} />
+          <Input {...text("url")} {...aria("url")} type="url" inputMode="url" placeholder="https://..." maxLength={300} />
+          {fieldError("url")}
         </Field>
       </div>
 
@@ -140,7 +166,7 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
         <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
           Annuler
         </Button>
-        <Button type="submit" disabled={busy || !f.name.trim()}>
+        <Button type="submit" disabled={busy}>
           {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {product ? "Enregistrer" : "Créer le produit"}
         </Button>
       </DialogFooter>

@@ -59,6 +59,7 @@ export function KeywordDialog({
 function Body({ row, device, asOf, siteId, competitors, readOnly, onClose }: { row: OverviewRow; device?: RankDevice; asOf?: string; siteId: string; competitors: { domain: string; name: string | null }[]; readOnly: boolean; onClose: () => void }) {
   const tagsId = useId();
   const pageId = useId();
+  const pageErrorId = useId();
   const { busy, run } = useKeywordRunner();
   const [tags, setTags] = useState(row.tags.join(", "));
   const [page, setPage] = useState(row.targetPage ?? "");
@@ -147,10 +148,10 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose }: { r
             <label htmlFor={pageId} className="text-xs text-muted-foreground">
               Page cible (facultative)
             </label>
-            <Input id={pageId} value={page} onChange={(e) => setPage(e.target.value)} placeholder="/ma-page ou https://…" aria-invalid={formError ? true : undefined} className="pointer-coarse:h-10" />
+            <Input id={pageId} value={page} onChange={(e) => setPage(e.target.value)} placeholder="/ma-page ou https://…" aria-invalid={formError ? true : undefined} aria-describedby={formError ? pageErrorId : undefined} className="pointer-coarse:h-10" />
           </div>
           {formError ? (
-            <p role="alert" className="text-xs text-urgent">
+            <p id={pageErrorId} role="alert" className="text-xs text-urgent">
               {formError}
             </p>
           ) : null}

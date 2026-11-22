@@ -32,7 +32,12 @@ const ALIGN_CLASS = { left: "text-left", right: "text-right tabular-nums", cente
  */
 export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = false }: ExplorerTableProps) {
   return (
-    <div className="max-w-full overflow-x-auto rounded-lg border border-border bg-card md:overflow-x-visible">
+    <div
+      role="region"
+      aria-label="Tableau des pages explorées (défilement horizontal possible)"
+      tabIndex={0}
+      className={cn("max-w-full overflow-x-auto rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/60 md:overflow-x-visible", loading && "opacity-70 transition-opacity")}
+    >
       <table className="w-full border-collapse text-sm max-md:min-w-max" aria-busy={loading || undefined}>
         <caption className="sr-only">Pages explorées lors de l&apos;audit</caption>
         <thead className="bg-card shadow-[0_1px_0_var(--border)]">
@@ -128,7 +133,7 @@ export function ExplorerPagination({ info, pageSize, onPage, onPageSize, disable
             value={pageSize}
             disabled={disabled}
             onChange={(e) => onPageSize(Number(e.target.value))}
-            className="h-7 w-auto pr-1 text-xs"
+            className="h-7 w-auto pr-1 text-xs pointer-coarse:h-10"
           >
             {PAGE_SIZE_OPTIONS.map((n) => (
               <option key={n} value={n}>
@@ -138,13 +143,13 @@ export function ExplorerPagination({ info, pageSize, onPage, onPageSize, disable
           </NativeSelect>
         </label>
         <div className="flex items-center gap-1">
-          <Button type="button" variant="outline" size="icon-sm" aria-label="Page précédente" disabled={disabled || !info.hasPrev} onClick={() => onPage(info.page - 1)}>
+          <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page précédente" disabled={disabled || !info.hasPrev} onClick={() => onPage(info.page - 1)}>
             <ChevronLeft aria-hidden />
           </Button>
           <span className="min-w-16 text-center tabular-nums">
             {info.page} / {info.pageCount}
           </span>
-          <Button type="button" variant="outline" size="icon-sm" aria-label="Page suivante" disabled={disabled || !info.hasNext} onClick={() => onPage(info.page + 1)}>
+          <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page suivante" disabled={disabled || !info.hasNext} onClick={() => onPage(info.page + 1)}>
             <ChevronRight aria-hidden />
           </Button>
         </div>

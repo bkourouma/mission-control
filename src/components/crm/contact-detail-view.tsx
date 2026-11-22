@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, ArrowLeft, Building, Calendar, Check, Clock, Edit2, Flame, Mail, MessageSquare, Phone, Plus, Tag, Trash2, UserX } from "lucide-react";
+import { Activity, ArrowLeft, Building, Calendar, Clock, Edit2, Flame, Loader2, Mail, Phone, Plus, Tag, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -10,18 +10,15 @@ import { ContactFormDialog } from "@/components/crm/contact-form";
 import { GuestBadge, Page, PageHeader, StatusBadge } from "@/components/crm/parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
 import {
   ACTIVITY_LABEL,
-  GUEST_STATUS_LABEL,
   MANUAL_ACTIVITY_KINDS,
   SOURCE_LABEL,
   type ActivityKindKey,
-  type ContactStatusKey,
 } from "@/lib/crm/core";
 import { useContactDetail, useInvalidateCrm, useProducts } from "@/lib/crm-hooks";
 import { ago, shortDate } from "@/lib/format";
@@ -42,7 +39,7 @@ export function ContactDetailView({ id }: { id: string }) {
   if (isPending) {
     return (
       <Page wide>
-        <div className="space-y-4">
+        <div className="space-y-4" role="status" aria-busy="true" aria-label="Chargement du prospect">
           <Skeleton className="h-6 w-32" />
           <Skeleton className="h-24 w-full rounded-xl" />
           <Skeleton className="h-64 w-full rounded-xl" />
@@ -57,7 +54,7 @@ export function ContactDetailView({ id }: { id: string }) {
         <div className="py-12 text-center text-sm text-muted-foreground space-y-3">
           <h1 className="text-base font-semibold text-foreground">Prospect introuvable</h1>
           <p>Ce prospect est introuvable ou a été supprimé.</p>
-          <Link href="/crm/contacts" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted">
+          <Link href="/crm/contacts" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10 pointer-coarse:items-center">
             Retour aux prospects
           </Link>
         </div>
@@ -120,13 +117,13 @@ export function ContactDetailView({ id }: { id: string }) {
   return (
     <Page wide>
       <div className="flex items-center gap-2">
-        <Link href="/crm/contacts" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+        <Link href="/crm/contacts" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10">
           <ArrowLeft className="size-4" /> Tous les prospects
         </Link>
       </div>
 
       <PageHeader
-        title={`${contact.firstName} ${contact.lastName ?? ""}`}
+        title={`${contact.firstName} ${contact.lastName ?? ""}`.trim()}
         subtitle={
           <div className="flex flex-wrap items-center gap-2 mt-1">
             <StatusBadge status={contact.status} />
@@ -138,14 +135,14 @@ export function ContactDetailView({ id }: { id: string }) {
         }
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => setActivityOpen(true)}>
+            <Button variant="outline" size="sm" onClick={() => setActivityOpen(true)} className="pointer-coarse:h-10">
               <Plus data-icon="inline-start" /> Noter une interaction
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
+            <Button variant="outline" size="sm" onClick={() => setEditOpen(true)} className="pointer-coarse:h-10">
               <Edit2 data-icon="inline-start" /> Modifier
             </Button>
-            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer définitivement" aria-label="Supprimer le prospect">
-              <Trash2 className="size-4 text-destructive" />
+            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer définitivement" aria-label="Supprimer ce prospect définitivement" className="pointer-coarse:size-10">
+              <Trash2 aria-hidden className="size-4 text-destructive" />
             </Button>
           </>
         }
@@ -158,15 +155,15 @@ export function ContactDetailView({ id }: { id: string }) {
             <h2 className="text-sm font-semibold tracking-tight border-b border-border/60 pb-2">Coordonnées</h2>
             <div className="space-y-2.5 text-sm">
               <div className="flex items-center gap-2.5 text-muted-foreground">
-                <Mail className="size-4 shrink-0 text-foreground" />
-                <span className="truncate">{contact.email || "Non renseigné"}</span>
+                <Mail aria-hidden className="size-4 shrink-0 text-foreground" />
+                <span className="truncate">{contact.email ? <a href={`mailto:${contact.email}`} className="hover:underline focus-visible:outline-2 focus-visible:outline-ring">{contact.email}</a> : "Non renseigné"}</span>
               </div>
               <div className="flex items-center gap-2.5 text-muted-foreground">
-                <Phone className="size-4 shrink-0 text-foreground" />
-                <span>{contact.phone || "Non renseigné"}</span>
+                <Phone aria-hidden className="size-4 shrink-0 text-foreground" />
+                <span>{contact.phone ? <a href={`tel:${contact.phone}`} className="hover:underline focus-visible:outline-2 focus-visible:outline-ring">{contact.phone}</a> : "Non renseigné"}</span>
               </div>
               <div className="flex items-center gap-2.5 text-muted-foreground">
-                <Building className="size-4 shrink-0 text-foreground" />
+                <Building aria-hidden className="size-4 shrink-0 text-foreground" />
                 <span>
                   {contact.company ? (
                     <>
@@ -252,8 +249,8 @@ export function ContactDetailView({ id }: { id: string }) {
             ) : (
               <p className="text-xs text-muted-foreground">Aucune relance programmée.</p>
             )}
-            <Button size="sm" variant="outline" className="w-full text-xs" onClick={() => setEditOpen(true)}>
-              Définir une relance
+            <Button size="sm" variant="outline" className="w-full text-xs pointer-coarse:h-10" onClick={() => setEditOpen(true)}>
+              {contact.nextAction ? "Modifier la relance" : "Définir une relance"}
             </Button>
           </div>
 
@@ -268,7 +265,7 @@ export function ContactDetailView({ id }: { id: string }) {
           {/* RGPD / Opt-out */}
           <div className="rounded-xl border border-border/60 p-3 text-xs text-muted-foreground flex items-center justify-between">
             <span>Statut communication : {contact.optOutAt ? "Désinscrit" : "Autorisé"}</span>
-            <Button size="xs" variant="ghost" onClick={handleToggleOptOut}>
+            <Button size="xs" variant="ghost" onClick={handleToggleOptOut} className="pointer-coarse:h-10" aria-label={contact.optOutAt ? "Réabonner ce prospect aux invitations" : "Désinscrire ce prospect des invitations"}>
               {contact.optOutAt ? "Réabonner" : "Désinscrire"}
             </Button>
           </div>
@@ -338,7 +335,7 @@ export function ContactDetailView({ id }: { id: string }) {
               <h2 className="text-sm font-semibold tracking-tight flex items-center gap-2">
                 <Activity className="size-4 text-primary" /> Journal d&apos;activité
               </h2>
-              <Button size="xs" variant="outline" onClick={() => setActivityOpen(true)}>
+              <Button size="xs" variant="outline" onClick={() => setActivityOpen(true)} className="pointer-coarse:h-10" aria-label="Ajouter une interaction au journal">
                 + Ajouter
               </Button>
             </div>
@@ -387,7 +384,8 @@ export function ContactDetailView({ id }: { id: string }) {
               <DialogDescription>Note, appel téléphonique, e-mail envoyé ou rendez-vous en face-à-face.</DialogDescription>
             </DialogHeader>
 
-            <NativeSelect aria-label="Type d'interaction" value={actKind} onChange={(e) => setActKind(e.target.value as ActivityKindKey)}>
+            <label htmlFor="act-kind" className="sr-only">Type d&apos;interaction</label>
+            <NativeSelect id="act-kind" value={actKind} onChange={(e) => setActKind(e.target.value as ActivityKindKey)}>
               {MANUAL_ACTIVITY_KINDS.map((k) => (
                 <option key={k} value={k}>
                   {ACTIVITY_LABEL[k]}
@@ -395,8 +393,11 @@ export function ContactDetailView({ id }: { id: string }) {
               ))}
             </NativeSelect>
 
+            <label htmlFor="act-summary" className="sr-only">Résumé de l&apos;échange</label>
             <Textarea
-              aria-label="Résumé de l'interaction"
+              id="act-summary"
+              autoFocus
+              maxLength={2000}
               placeholder="Résumé de l'échange ou de la décision..."
               value={actSummary}
               onChange={(e) => setActSummary(e.target.value)}
@@ -405,10 +406,11 @@ export function ContactDetailView({ id }: { id: string }) {
             />
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setActivityOpen(false)} disabled={busy}>
+              <Button type="button" variant="outline" onClick={() => setActivityOpen(false)} disabled={busy} className="pointer-coarse:h-10">
                 Annuler
               </Button>
-              <Button type="submit" disabled={busy || !actSummary.trim()}>
+              <Button type="submit" disabled={busy || !actSummary.trim()} className="pointer-coarse:h-10">
+                {busy && <Loader2 className="animate-spin" data-icon="inline-start" />}
                 Enregistrer
               </Button>
             </DialogFooter>

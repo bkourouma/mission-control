@@ -70,7 +70,7 @@ export function CannibalizationScreen({ view }: { view: CannibalizationView }) {
       ) : (
         <Panel
           title="Mots-clés à traiter"
-          description="Plusieurs pages de votre site se sont classées tour à tour sur ces mots-clés. Les plus gros enjeux de trafic sont en premier. Dépliez un mot-clé pour voir les pages en concurrence."
+          description="Cannibalisation : plusieurs pages de votre site se disputent le même mot-clé, et Google hésite entre elles. Elles se sont classées tour à tour sur ces mots-clés. Les plus gros enjeux de trafic sont en premier. Dépliez un mot-clé pour voir les pages en concurrence."
         >
           <ul className="space-y-2">
             {list.map((k) => {

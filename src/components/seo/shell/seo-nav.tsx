@@ -36,7 +36,7 @@ const ICONS: Record<string, LucideIcon> = {
   rapports: FileText,
 };
 
-const SOON_BADGE = "rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground";
+const SOON_BADGE = "rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground";
 
 /**
  * Navigation du module SEO. `variant="side"` : colonne latérale (≥ md) ; `variant="tabs"` : rangée d'onglets défilante (téléphone).
@@ -97,7 +97,7 @@ function NavEntry({ item, active, compact = false }: { item: NavItem; active: bo
   const Icon = ICONS[item.id] ?? Gauge;
   const base = cn(
     "flex items-center gap-2.5 rounded-lg px-2.5 text-sm whitespace-nowrap",
-    compact ? "min-h-10 py-2" : "py-2",
+    compact ? "min-h-10 py-2" : "py-2 pointer-coarse:min-h-10",
   );
   if (item.disabled || !item.href) {
     // Pas un lien réel : sans href, donc jamais focalisable ; annoncé comme lien indisponible.

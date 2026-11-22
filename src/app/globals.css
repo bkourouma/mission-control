@@ -103,7 +103,7 @@
   --secondary: oklch(0.25 0.016 265);
   --secondary-foreground: oklch(0.965 0.005 265);
   --muted: oklch(0.235 0.014 265);
-  --muted-foreground: oklch(0.72 0.02 265);
+  --muted-foreground: oklch(0.76 0.02 265);
   --accent: oklch(0.27 0.02 265);
   --accent-foreground: oklch(0.965 0.005 265);
   --destructive: oklch(0.704 0.191 22.216);
@@ -146,5 +146,32 @@
   }
   html {
     @apply font-sans;
+    scroll-padding-top: 1rem;
+    scroll-padding-bottom: 5rem;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  /* Les contrôles qui dessinent leur propre anneau de focus gardent leur rendu. */
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  [data-slot]:focus-visible {
+    outline-offset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

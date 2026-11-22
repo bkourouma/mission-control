@@ -71,10 +71,10 @@ export function ProposalsPanel({
               </div>
               {!readOnly ? (
                 <div className="flex shrink-0 gap-2">
-                  <Button size="sm" disabled={full || busy !== null} onClick={() => void decide(k.id, k.query, "TRACKED")}>
+                  <Button size="sm" className="pointer-coarse:h-10" aria-label={`Suivre « ${k.query} »`} disabled={full || busy !== null} onClick={() => void decide(k.id, k.query, "TRACKED")}>
                     {busy === k.id ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Check data-icon="inline-start" />} Suivre
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void decide(k.id, k.query, "REJECTED")}>
+                  <Button size="sm" variant="ghost" className="pointer-coarse:h-10" aria-label={`Écarter « ${k.query} »`} disabled={busy !== null} onClick={() => void decide(k.id, k.query, "REJECTED")}>
                     Écarter
                   </Button>
                 </div>
@@ -97,6 +97,7 @@ export function ProposalsPanel({
                   <Button
                     size="icon-xs"
                     variant="ghost"
+                    className="pointer-coarse:size-9"
                     disabled={busy !== null}
                     onClick={() => void decide(k.id, k.query, "PROPOSED")}
                     title={`Remettre « ${k.query} » dans les propositions`}

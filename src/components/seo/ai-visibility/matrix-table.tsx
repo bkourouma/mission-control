@@ -2,6 +2,7 @@
 
 import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronsUpDown, Clock, Minus, Search } from "lucide-react";
 import { useId, useMemo, useState, type ReactNode } from "react";
+import { InfoTip } from "../ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { VisibilityMatrixRow, VisibilityModelDto } from "@/lib/seo/ai-visibility/api-types";
@@ -50,9 +51,13 @@ export function MatrixTable({
   const ariaSort = (key: MatrixSortKey) => (view.sort !== key ? "none" : view.direction === "asc" ? "ascending" : "descending");
 
   return (
-    <section aria-labelledby={`${uid}-title`} className="rounded-xl border border-border bg-card p-4">
-      <h2 id={`${uid}-title`} className="text-base font-semibold">
+    <section aria-labelledby={`${uid}-title`} className="relative rounded-xl border border-border bg-card p-4">
+      <h2 id={`${uid}-title`} className="flex items-center gap-1 text-base font-semibold">
         Réponses par invite et par modèle
+        <InfoTip
+          label="matrice des réponses"
+          text="Une invite est une question posée à un assistant d'IA, comme le ferait un client. Chaque ligne est une invite, chaque colonne un modèle d'IA. Une coche signale que le modèle cite votre site ; un tiret, qu'il répond sans vous citer ; un triangle, que la réponse n'a pas pu être obtenue."
+        />
       </h2>
       <p className="mb-3 mt-1 text-sm text-muted-foreground">Cliquez sur une cellule pour lire la réponse du modèle et voir les sources citées.</p>
 
@@ -62,13 +67,13 @@ export function MatrixTable({
             Rechercher une invite
           </label>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input id={`${uid}-q`} type="search" className="pl-8" placeholder="Rechercher une invite" value={view.query} onChange={(e) => setView((v) => ({ ...v, query: e.target.value }))} />
+          <Input id={`${uid}-q`} type="search" className="pl-8 pointer-coarse:h-10" placeholder="Rechercher une invite" value={view.query} onChange={(e) => setView((v) => ({ ...v, query: e.target.value }))} />
         </div>
         <div className="sm:w-72">
           <label htmlFor={`${uid}-status`} className="sr-only">
             Filtrer les invites
           </label>
-          <NativeSelect id={`${uid}-status`} value={view.status} onChange={(e) => setView((v) => ({ ...v, status: e.target.value as MatrixStatusFilter }))}>
+          <NativeSelect className="pointer-coarse:h-10" id={`${uid}-status`} value={view.status} onChange={(e) => setView((v) => ({ ...v, status: e.target.value as MatrixStatusFilter }))}>
             {MATRIX_STATUS_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
@@ -76,19 +81,19 @@ export function MatrixTable({
             ))}
           </NativeSelect>
         </div>
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          <input type="checkbox" className="size-4 accent-primary" checked={view.hideInactive} onChange={(e) => setView((v) => ({ ...v, hideInactive: e.target.checked }))} />
+        <label className="flex items-center gap-2 text-sm text-muted-foreground pointer-coarse:min-h-10">
+          <input type="checkbox" className="size-4 accent-primary pointer-coarse:size-5" checked={view.hideInactive} onChange={(e) => setView((v) => ({ ...v, hideInactive: e.target.checked }))} />
           Masquer les invites désactivées
         </label>
       </div>
 
-      <div className="overflow-x-auto rounded-md border border-border">
+      <div tabIndex={0} role="region" aria-label="Matrice des réponses (défilable)" className="overflow-x-auto rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring">
         <table className="w-full min-w-[34rem] border-collapse text-sm">
           <caption className="sr-only">Pour chaque invite, résultat obtenu avec chaque modèle d&apos;IA</caption>
           <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
             <tr>
               <th scope="col" aria-sort={ariaSort("prompt")} className="px-3 py-2 font-medium">
-                <button type="button" onClick={() => toggleSort("prompt")} className="inline-flex items-center gap-1 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                <button type="button" onClick={() => toggleSort("prompt")} className="inline-flex items-center gap-1 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10">
                   Invite {sortIcon("prompt")}
                 </button>
               </th>
@@ -98,7 +103,7 @@ export function MatrixTable({
                 </th>
               ))}
               <th scope="col" aria-sort={ariaSort("cited")} className="px-3 py-2 text-right font-medium">
-                <button type="button" onClick={() => toggleSort("cited")} className="inline-flex items-center gap-1 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                <button type="button" onClick={() => toggleSort("cited")} className="inline-flex items-center gap-1 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10">
                   Citations {sortIcon("cited")}
                 </button>
               </th>
@@ -143,7 +148,7 @@ export function MatrixTable({
                             aria-pressed={selectedResultId === cell.resultId}
                             onClick={() => onOpen(cell.resultId as string)}
                             className={cn(
-                              "min-h-8 rounded-md px-1.5 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                              "min-h-8 rounded-md px-1.5 pointer-coarse:min-h-10 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
                               selectedResultId === cell.resultId && "bg-muted",
                             )}
                           >

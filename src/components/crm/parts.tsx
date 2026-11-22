@@ -19,7 +19,7 @@ export function SectionTabs({ items, label }: { items: { href: string; label: st
           key={i.href}
           href={i.href}
           aria-current={active(i) ? "page" : undefined}
-          className={cn("shrink-0 rounded-md px-3 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground pointer-coarse:py-2", active(i) && "bg-card font-medium text-foreground shadow-sm")}
+          className={cn("shrink-0 rounded-md px-3 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.5", active(i) && "bg-card font-medium text-foreground shadow-sm")}
         >
           {i.label}
         </Link>
@@ -84,13 +84,19 @@ export function GuestBadge({ status, className }: { status: GuestStatusKey; clas
   return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", GUEST_STYLE[status], className)}>{GUEST_STATUS_LABEL[status]}</span>;
 }
 
-/** Libellé + champ, relié pour les lecteurs d'écran. `hint` = aide sous le champ. */
-export function Field({ label, htmlFor, hint, children, className }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode; className?: string }) {
+/** Libellé + champ, relié pour les lecteurs d'écran. `hint` = aide sous le champ, `error` = message d'erreur du champ (id : `${htmlFor}-error`). */
+export function Field({ label, htmlFor, hint, error, children, className }: { label: string; htmlFor: string; hint?: ReactNode; error?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <div className={cn("space-y-1.5", className)}>
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {error ? (
+        <p id={`${htmlFor}-error`} role="alert" className="text-xs font-medium text-urgent">
+          {error}
+        </p>
+      ) : (
+        hint && <p className="text-xs text-muted-foreground">{hint}</p>
+      )}
     </div>
   );
 }

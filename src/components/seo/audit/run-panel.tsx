@@ -174,7 +174,7 @@ export function AuditRunPanel({
             </p>
           )}
         </div>
-        <Button type="button" onClick={lancer} disabled={button.disabled}>
+        <Button type="button" className="pointer-coarse:min-h-10" onClick={lancer} disabled={button.disabled} aria-busy={starting || undefined}>
           {starting ? <Loader2 className="animate-spin" data-icon="inline-start" aria-hidden /> : <Play data-icon="inline-start" aria-hidden />}
           {button.label}
         </Button>

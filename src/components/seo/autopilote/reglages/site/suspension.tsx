@@ -70,6 +70,9 @@ export function SuspensionControl({
               <li key={p}>{p}</li>
             ))}
           </ul>
+          <p data-reversibility className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
+            {copy.reversibility}
+          </p>
           {copy.hasReason && (
             <div className="space-y-1.5">
               <Label htmlFor="suspension-motif">Motif (facultatif)</Label>
@@ -84,9 +87,14 @@ export function SuspensionControl({
               <p className="text-xs text-muted-foreground">Il est conservé avec la suspension, pour vous rappeler pourquoi.</p>
             </div>
           )}
+          {busy && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Enregistrement en cours…
+            </p>
+          )}
           {error && (
             <p role="alert" className="break-words text-sm text-destructive">
-              {error}
+              {error} Rien n&apos;a été modifié : vous pouvez réessayer.
             </p>
           )}
           <DialogFooter className="flex-col gap-2 sm:flex-row">

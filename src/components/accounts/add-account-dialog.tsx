@@ -48,6 +48,8 @@ const EMPTY: FormState = {
   smtpSaveToSent: true,
 };
 
+const MSG_ID = "acc-form-msg";
+
 function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
@@ -136,8 +138,11 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
     try {
       const res = await api<{ unseen: number }>("/api/accounts/test", { method: "POST", body: parsed.data });
       setTest({ kind: "ok", unseen: res.unseen });
+      toast.success("Connexion réussie.");
     } catch (err) {
-      setTest({ kind: "error", message: err instanceof ApiError ? err.message : "Échec du test." });
+      const message = err instanceof ApiError ? err.message : "Échec du test.";
+      setTest({ kind: "error", message });
+      toast.error(`Test de connexion échoué : ${message}`);
     }
   };
 
@@ -151,7 +156,9 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
       void qc.invalidateQueries({ queryKey: STATS_KEY });
       onDone();
     } catch (err) {
-      setTest({ kind: "error", message: err instanceof ApiError ? err.message : "Échec de l'ajout." });
+      const message = err instanceof ApiError ? err.message : "Échec de l'ajout.";
+      setTest({ kind: "error", message });
+      toast.error(message);
     } finally {
       setSaving(false);
     }
@@ -192,7 +199,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
                 <Input id="i-label" value={f.label} onChange={(e) => set("label", e.target.value)} placeholder="IMAP Entreprise" maxLength={60} />
               </Field>
               <Field id="i-email" label="Adresse email">
-                <Input id="i-email" type="email" value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="moi@entreprise.com" autoComplete="off" />
+                <Input id="i-email" aria-describedby={test.kind === "error" ? MSG_ID : undefined} aria-invalid={test.kind === "error" ? true : undefined} type="email" value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="moi@entreprise.com" autoComplete="off" />
               </Field>
             </div>
 
@@ -201,7 +208,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
                 id="i-preset"
                 value={f.preset}
                 onChange={(e) => applyPreset(e.target.value)}
-                className="h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 [&>option]:bg-popover"
+                className="h-8 pointer-coarse:h-10 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 [&>option]:bg-popover"
               >
                 <option value="" disabled>
                   Choisir pour préremplir les serveurs…
@@ -219,7 +226,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
                 <Input id="i-user" value={f.username} onChange={(e) => set("username", e.target.value)} placeholder={f.email || "identique à l'adresse"} autoComplete="off" />
               </Field>
               <Field id="i-pass" label={reconnect ? "Nouveau mot de passe" : "Mot de passe"}>
-                <Input id="i-pass" type="password" value={f.password} onChange={(e) => set("password", e.target.value)} autoComplete="new-password" />
+                <Input id="i-pass" aria-describedby={test.kind === "error" ? MSG_ID : undefined} aria-invalid={test.kind === "error" ? true : undefined} type="password" value={f.password} onChange={(e) => set("password", e.target.value)} autoComplete="new-password" />
               </Field>
             </div>
 
@@ -227,7 +234,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
               <legend className="px-1 text-xs font-medium text-muted-foreground">Réception (IMAP)</legend>
               <div className="grid grid-cols-[1fr_5.5rem] gap-3">
                 <Field id="i-host" label="Serveur">
-                  <Input id="i-host" value={f.imapHost} onChange={(e) => set("imapHost", e.target.value)} placeholder="imap.exemple.com" autoComplete="off" />
+                  <Input id="i-host" aria-describedby={test.kind === "error" ? MSG_ID : undefined} aria-invalid={test.kind === "error" ? true : undefined} value={f.imapHost} onChange={(e) => set("imapHost", e.target.value)} placeholder="imap.exemple.com" autoComplete="off" />
                 </Field>
                 <Field id="i-port" label="Port">
                   <Input id="i-port" inputMode="numeric" value={f.imapPort} onChange={(e) => set("imapPort", e.target.value)} />
@@ -253,7 +260,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
                 <>
                   <div className="grid grid-cols-[1fr_5.5rem] gap-3">
                     <Field id="s-host" label="Serveur">
-                      <Input id="s-host" value={f.smtpHost} onChange={(e) => set("smtpHost", e.target.value)} placeholder="smtp.exemple.com" autoComplete="off" />
+                      <Input id="s-host" aria-describedby={test.kind === "error" ? MSG_ID : undefined} aria-invalid={test.kind === "error" ? true : undefined} value={f.smtpHost} onChange={(e) => set("smtpHost", e.target.value)} placeholder="smtp.exemple.com" autoComplete="off" />
                     </Field>
                     <Field id="s-port" label="Port">
                       <Input id="s-port" inputMode="numeric" value={f.smtpPort} onChange={(e) => set("smtpPort", e.target.value)} />
@@ -277,6 +284,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
 
             {test.kind !== "idle" && (
               <p
+                id={MSG_ID}
                 role={test.kind === "error" ? "alert" : "status"}
                 className={
                   test.kind === "ok"
@@ -305,12 +313,16 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
             )}
 
             <DialogFooter>
-              <Button variant="outline" onClick={runTest} disabled={test.kind === "testing" || saving}>
+              <Button type="button" variant="ghost" onClick={() => onDone()} disabled={saving}>
+                Annuler
+              </Button>
+              <Button type="button" variant="outline" onClick={runTest} disabled={test.kind === "testing" || saving}>
+                {test.kind === "testing" && <Loader2 className="animate-spin" data-icon="inline-start" />}
                 Tester la connexion
               </Button>
-              <Button onClick={save} disabled={saving || test.kind === "testing"}>
+              <Button type="button" onClick={save} disabled={saving || test.kind === "testing"}>
                 {saving && <Loader2 className="animate-spin" data-icon="inline-start" />}
-                {reconnect ? "Enregistrer" : "Ajouter le compte"}
+                {saving ? "Enregistrement…" : reconnect ? "Enregistrer" : "Ajouter le compte"}
               </Button>
             </DialogFooter>
           </TabsContent>

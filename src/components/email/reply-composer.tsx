@@ -39,7 +39,13 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
   const [includeQuote, setIncludeQuote] = useState(true);
   const [markWaiting, setMarkWaiting] = useState(email.workflow === "NEEDS_ACTION");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorState] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<"to" | "cc" | "subject" | "text" | null>(null);
+  const setError = (message: string | null, field: "to" | "cc" | "subject" | "text" | null = null) => {
+    setErrorState(message);
+    setErrorField(field);
+  };
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLFormElement>(null);
 
@@ -57,17 +63,29 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
     onClose();
   };
 
+  // Une erreur de validation amène le focus sur le champ en cause (clavier, lecteur d'écran, mobile).
+  useEffect(() => {
+    if (!error) return;
+    const target = errorField ? root.current?.querySelector<HTMLElement>(`[data-field="${errorField}"]`) : null;
+    if (target) target.focus();
+    else errorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error, errorField]);
+
   const send = async () => {
     if (busy) return; // Ctrl+Entrée répété pendant l'envoi ne doit pas partir deux fois
     setError(null);
-    if (!bodyWithoutSignature(text)) return setError("Le message est vide : écris ta réponse au-dessus de la signature.");
+    if (!bodyWithoutSignature(text)) return setError("Le message est vide : écris ta réponse au-dessus de la signature.", "text");
     // Une saisie sans adresse serait sinon ignorée en silence (« Indique au moins un destinataire », ou une copie perdue).
     const badTo = unparsedRecipients(to)[0];
-    if (badTo) return setError(`Adresse de destinataire invalide : « ${badTo} ».`);
+    if (badTo) return setError(`Adresse de destinataire invalide : « ${badTo} ».`, "to");
     const badCc = unparsedRecipients(cc)[0];
-    if (badCc) return setError(`Adresse en copie invalide : « ${badCc} ».`);
+    if (badCc) return setError(`Adresse en copie invalide : « ${badCc} ».`, "cc");
     const parsed = replySchema.safeParse({ to: parseRecipients(to), cc: parseRecipients(cc), subject, text, includeQuote, markWaiting });
-    if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Formulaire incomplet.");
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const key = issue?.path[0];
+      return setError(issue?.message ?? "Formulaire incomplet.", key === "to" || key === "cc" || key === "subject" || key === "text" ? key : null);
+    }
     const people = parsed.data.to.length + parsed.data.cc.length;
     if (people > 3 && !window.confirm(`Envoyer cette réponse à ${people} personnes ?`)) return;
     setBusy(true);
@@ -80,6 +98,7 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
       onClose();
     } catch (err) {
       setError((err as Error).message);
+      toast.error("L'envoi a échoué : ton texte est conservé, tu peux réessayer.");
     } finally {
       setBusy(false);
     }
@@ -121,9 +140,9 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
           À
         </Label>
         <div className="flex items-center gap-2">
-          <Input id="r-to" value={to} onChange={(e) => setTo(e.target.value)} autoComplete="off" spellCheck={false} className="pointer-coarse:h-10" />
+          <Input id="r-to" data-field="to" aria-invalid={errorField === "to" || undefined} aria-describedby={errorField === "to" ? "r-error" : undefined} value={to} onChange={(e) => setTo(e.target.value)} autoComplete="off" spellCheck={false} className="pointer-coarse:h-10" />
           {!showCc && (
-            <button type="button" onClick={() => setShowCc(true)} className="shrink-0 rounded px-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline pointer-coarse:px-3 pointer-coarse:py-2.5">
+            <button type="button" onClick={() => setShowCc(true)} aria-label="Ajouter des destinataires en copie (Cc)" className="shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded px-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline pointer-coarse:px-3 pointer-coarse:py-2.5">
               Cc
             </button>
           )}
@@ -133,17 +152,20 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
             <Label htmlFor="r-cc" className="text-xs text-muted-foreground">
               Cc
             </Label>
-            <Input id="r-cc" value={cc} onChange={(e) => setCc(e.target.value)} autoComplete="off" spellCheck={false} className="pointer-coarse:h-10" />
+            <Input id="r-cc" data-field="cc" aria-invalid={errorField === "cc" || undefined} aria-describedby={errorField === "cc" ? "r-error" : undefined} value={cc} onChange={(e) => setCc(e.target.value)} autoComplete="off" spellCheck={false} className="pointer-coarse:h-10" />
           </>
         )}
         <Label htmlFor="r-subject" className="text-xs text-muted-foreground">
           Objet
         </Label>
-        <Input id="r-subject" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} className="pointer-coarse:h-10" />
+        <Input id="r-subject" data-field="subject" aria-invalid={errorField === "subject" || undefined} aria-describedby={errorField === "subject" ? "r-error" : undefined} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} className="pointer-coarse:h-10" />
       </div>
 
       <Textarea
         ref={area}
+        data-field="text"
+        aria-invalid={errorField === "text" || undefined}
+        aria-describedby={errorField === "text" ? "r-error" : undefined}
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={9}
@@ -154,27 +176,27 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
         <label className="flex items-center gap-2 pointer-coarse:py-1.5">
-          <input type="checkbox" checked={includeQuote} onChange={(e) => setIncludeQuote(e.target.checked)} className="size-4 accent-[var(--primary)]" />
+          <input type="checkbox" checked={includeQuote} onChange={(e) => setIncludeQuote(e.target.checked)} className="size-4 accent-[var(--primary)] pointer-coarse:size-5" />
           Citer le message d&apos;origine
         </label>
         <label className="flex items-center gap-2 pointer-coarse:py-1.5">
-          <input type="checkbox" checked={markWaiting} onChange={(e) => setMarkWaiting(e.target.checked)} className="size-4 accent-[var(--primary)]" />
+          <input type="checkbox" checked={markWaiting} onChange={(e) => setMarkWaiting(e.target.checked)} className="size-4 accent-[var(--primary)] pointer-coarse:size-5" />
           Marquer « En attente » après l&apos;envoi
         </label>
       </div>
 
       {error && (
-        <p role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+        <p ref={errorRef} id="r-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
           {error}
         </p>
       )}
 
       <div className="flex items-center gap-3">
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" disabled={busy} aria-busy={busy} className="pointer-coarse:h-10">
           {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Send data-icon="inline-start" />}
-          Envoyer
+          {busy ? "Envoi…" : "Envoyer"}
         </Button>
-        <Button type="button" variant="ghost" onClick={close} disabled={busy}>
+        <Button type="button" variant="ghost" onClick={close} disabled={busy} className="pointer-coarse:h-10">
           Annuler
         </Button>
         <span className="ml-auto hidden text-xs text-muted-foreground sm:block">Ctrl + Entrée pour envoyer</span>

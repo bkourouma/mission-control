@@ -54,6 +54,26 @@ const labels: Record<string, string> = {
   SALES: "Ventes",
   REGISTRATIONS: "Inscriptions",
   ORGANIC_CONVERSIONS: "Conversions organiques",
+  AI_VISIBILITY: "Visibilité IA",
+  BACKLINKS: "Backlinks",
+  AUDIT: "Audit",
+  SPEED: "Vitesse",
+  POSITIONS: "Positions",
+  PAGE_PROBE: "Pages importantes",
+  GA4: "Google Analytics",
+  CRM: "CRM",
+  WEBHOOK: "Formulaire ou application",
+  OFFER: "Offre",
+  PRICE: "Tarif",
+  FEATURE: "Fonctionnalité",
+  MARKET: "Marché",
+  REFERENCE: "Référence",
+  FORBIDDEN: "Affirmation interdite",
+};
+const CAPABILITY_LABELS: Record<string, string> = {
+  CODE: "Corrections via pull request",
+  WORDPRESS_PUBLISH: "Publication WordPress",
+  DETERMINISTIC_METADATA: "Métadonnées ciblées",
 };
 function show(value: string) {
   return labels[value] ?? value;
@@ -68,8 +88,16 @@ function parsed(text: string | null | undefined): unknown {
     return text;
   }
 }
-const control = "w-full min-w-0 rounded-md border bg-background p-2 text-sm";
-const button = "rounded-md border px-3 py-2 text-sm disabled:opacity-50";
+const control =
+  "w-full min-w-0 rounded-md border bg-background p-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-10";
+const button =
+  "rounded-md border px-3 py-2 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-10";
+const summaryClass =
+  "cursor-pointer rounded py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-10";
+/** Demande une confirmation explicite avant une action qui modifie des données ou déclenche un traitement. */
+function confirmAction(message: string) {
+  return typeof window === "undefined" || window.confirm(message);
+}
 
 export function OperationsScreen({
   sites,
@@ -79,6 +107,7 @@ export function OperationsScreen({
   const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [editorial, setEditorial] = useState<unknown>(null);
@@ -100,9 +129,10 @@ export function OperationsScreen({
       });
     return () => abort.abort();
   }, [siteId, refresh]);
-  async function send(action: string, value?: unknown) {
+  async function send(action: string, value?: unknown, success?: string) {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const r = await fetch(
         `/api/seo/sites/${encodeURIComponent(siteId)}/operations`,
@@ -115,6 +145,7 @@ export function OperationsScreen({
       const result = await r.json();
       if (!r.ok) throw new Error(result.error ?? "Opération refusée");
       setData(result);
+      if (success) setNotice(success);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Opération impossible");
     } finally {
@@ -124,7 +155,7 @@ export function OperationsScreen({
   async function business(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     const form = event ? new FormData(event.currentTarget) : null;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
     try {
       const response = await fetch(`/api/seo/sites/${encodeURIComponent(siteId)}/operations/business`, form ? {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -132,7 +163,7 @@ export function OperationsScreen({
       } : undefined);
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Source indisponible");
-      setBusinessResult(result); setRefresh((v) => v + 1);
+      setBusinessResult(result); setRefresh((v) => v + 1); setNotice(form ? "Source métier enregistrée." : "Recherche des sources terminée.");
     } catch (e) { setError(e instanceof Error ? e.message : "Source indisponible"); }
     finally { setBusy(false); }
   }
@@ -142,11 +173,12 @@ export function OperationsScreen({
     build: (f: FormData) => unknown,
   ) {
     event.preventDefault();
-    void send(action, build(new FormData(event.currentTarget)));
+    void send(action, build(new FormData(event.currentTarget)), "Enregistrement effectué.");
   }
   async function publication(value: unknown) {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const response = await fetch(
         `/api/seo/sites/${encodeURIComponent(siteId)}/operations/publications`,
@@ -160,6 +192,7 @@ export function OperationsScreen({
       if (!response.ok) throw new Error(result.error ?? "Publication refusée");
       setEditorial(result);
       setRefresh((v) => v + 1);
+      setNotice("Opération éditoriale effectuée.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Publication impossible");
     } finally {
@@ -171,6 +204,7 @@ export function OperationsScreen({
     const url = new FormData(event.currentTarget).get("url");
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const response = await fetch(
         `/api/seo/${encodeURIComponent(siteId)}/collectes/indexation`,
@@ -183,6 +217,7 @@ export function OperationsScreen({
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Inspection refusée");
       setRefresh((v) => v + 1);
+      setNotice("Inspection demandée à Search Console.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Inspection impossible");
     } finally {
@@ -190,10 +225,13 @@ export function OperationsScreen({
     }
   }
   return (
-    <div className="space-y-6 p-4 md:p-6">
+    <div className="min-w-0 space-y-6 p-4 md:p-6" aria-busy={busy}>
       <div className="flex flex-wrap items-end gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold">Opérations SEO</h1>
+          <p className="mb-2 text-sm text-muted-foreground">
+            Préparation, mesures, décisions et publications du site choisi.
+          </p>
           <label className="text-sm" htmlFor="operations-site">
             Site
           </label>
@@ -209,6 +247,7 @@ export function OperationsScreen({
               setData(null);
               setSiteId(e.target.value);
               setError("");
+              setNotice("");
               setEditorial(null);
             }}
           >
@@ -220,10 +259,12 @@ export function OperationsScreen({
           </select>
         </div>
         <button
+          type="button"
           className={button}
           disabled={busy}
           onClick={() => {
             setData(null);
+            setNotice("");
             setRefresh((v) => v + 1);
           }}
         >
@@ -231,18 +272,39 @@ export function OperationsScreen({
         </button>
         <button
           className={button}
+          type="button"
           disabled={busy || !siteId}
-          onClick={() => void send("QUALIFY")}
+          title="Analyse le site (technologie, accès, blocages) sans rien modifier."
+          onClick={() => {
+            if (
+              confirmAction(
+                "Vérifier la préparation du site ? Le site sera analysé pour détecter sa technologie et ses accès. Rien ne sera modifié sur le site.",
+              )
+            )
+              void send("QUALIFY", undefined, "Préparation du site vérifiée.");
+          }}
         >
           Vérifier la préparation du site
         </button>
       </div>
       {error && (
-        <p role="alert" className="text-destructive">
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+        >
           {error}
         </p>
       )}
-      {!sites.length && <p>Ajoutez un site pour configurer ses opérations.</p>}
+      <div role="status" aria-live="polite">
+        {notice && (
+          <p className="rounded-md border border-ok/40 bg-ok/10 p-3 text-sm">
+            {notice}
+          </p>
+        )}
+      </div>
+      {!sites.length && (
+        <p role="status">Ajoutez un site pour configurer ses opérations.</p>
+      )}
       {siteId && !data && !error && (
         <p role="status">Chargement des opérations…</p>
       )}
@@ -279,8 +341,8 @@ export function OperationsScreen({
               {data.metrics.measurementNote}
             </p>
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">Préparation et capacités</h2>
+          <section aria-labelledby="op-s1" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s1" className="text-lg font-medium">Préparation et capacités</h2>
             <p className="text-sm">Autonomie {data.policy.active && !data.policy.paused ? "active" : "suspendue"} · fusions {data.policy.mergeActive ? "autorisées" : "suspendues"}{data.policy.inactiveReason ? ` · ${data.policy.inactiveReason}` : ""}</p>
             <p>
               {data.readiness
@@ -297,7 +359,7 @@ export function OperationsScreen({
                 </p>
               ))}
             <details className="text-sm">
-              <summary>Éléments découverts et preuves de rattachement</summary>
+              <summary className={summaryClass}>Éléments découverts et preuves de rattachement</summary>
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(parsed(data.readiness?.connections), null, 2)}</pre>
             </details>
             {["CODE", "WORDPRESS_PUBLISH", "DETERMINISTIC_METADATA"].map(
@@ -311,23 +373,26 @@ export function OperationsScreen({
                     key={capability}
                   >
                     <span>
-                      {
-                        {
-                          CODE: "Corrections via pull request",
-                          WORDPRESS_PUBLISH: "Publication WordPress",
-                          DETERMINISTIC_METADATA: "Métadonnées ciblées",
-                        }[capability]
-                      }
+                      {CAPABILITY_LABELS[capability]}
                     </span>
                     <button
+                      type="button"
                       className={button}
                       disabled={busy}
-                      onClick={() =>
-                        void send("CAPABILITY", {
-                          capability,
-                          enabled: !current?.enabled,
-                        })
-                      }
+                      aria-label={`${current?.enabled ? "Désactiver" : "Activer"} : ${CAPABILITY_LABELS[capability]}`}
+                      onClick={() => {
+                        const next = !current?.enabled;
+                        if (
+                          confirmAction(
+                            `${next ? "Activer" : "Désactiver"} « ${CAPABILITY_LABELS[capability]} » pour ce site ? ${next ? "L’autonomie pourra agir dans ce cadre." : "L’autonomie n’agira plus dans ce cadre."}`,
+                          )
+                        )
+                          void send(
+                            "CAPABILITY",
+                            { capability, enabled: next },
+                            `${CAPABILITY_LABELS[capability]} : ${next ? "activée" : "désactivée"}.`,
+                          );
+                      }}
                     >
                       {current?.enabled ? "Désactiver" : "Activer"}
                     </button>
@@ -336,8 +401,8 @@ export function OperationsScreen({
               },
             )}
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">Surveillance des pages</h2>
+          <section aria-labelledby="op-s2" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s2" className="text-lg font-medium">Surveillance des pages</h2>
             <p className="text-sm">{data.pageWatch.total} pages suivies · {data.pageWatch.claimedToday}/{data.pageWatch.dailyLimit} contrôles réservés aujourd’hui. Les pages stables sont espacées ; les changements et erreurs passent en priorité.</p>
             <div className="max-h-80 overflow-auto">
               {data.pageWatch.pages.map((p) => <div className="border-b py-2 text-sm break-words" key={p.id}>
@@ -345,42 +410,42 @@ export function OperationsScreen({
               </div>)}
             </div>
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">Diagnostic croisé des actions</h2>
+          <section aria-labelledby="op-s3" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s3" className="text-lg font-medium">Diagnostic croisé des actions</h2>
             {!data.diagnostics.length && <p className="text-sm">Aucune recommandation en attente à diagnostiquer.</p>}
             {data.diagnostics.map((d) => <details className="rounded border p-3 text-sm" key={d.id}>
-              <summary>{d.title} · {show(d.diagnosis?.status ?? "INSUFFICIENT_DATA")}</summary>
+              <summary className={summaryClass}>{d.title} · {show(d.diagnosis?.status ?? "INSUFFICIENT_DATA")}</summary>
               <p>Hypothèses : {d.hypotheses?.map(show).join(", ") || "Indéterminées"}. Confiance : {d.diagnosis ? `${Math.round(d.diagnosis.confidence * 100)} %` : "Non disponible"}. Aucune attribution causale.</p>
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ sources: d.diagnosis?.evidence, manques: d.diagnosis?.missing, objectifs: d.business, conflits: d.conflicts }, null, 2)}</pre>
             </details>)}
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">Sources des résultats métier</h2>
+          <section aria-labelledby="op-s4" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s4" className="text-lg font-medium">Sources des résultats métier</h2>
             <p className="text-sm">Un formulaire reçu reste distinct d’un lead qualifié. Les règles de qualification et leur source doivent être explicites. Une absence de collecte ne vaut pas zéro.</p>
-            {data.businessSources.map((s) => <div className="rounded border p-3 text-sm" key={s.id}><p>{show(s.metric)} · {s.kind} · {show(s.state)}</p><p>{s.definition}</p><p className="text-muted-foreground">Couverture : {s.coveredFrom ?? "absente"} → {s.coveredTo ?? "absente"} · total observé : {s.totalCount ?? "non disponible"} · révision : {date(s.reviewAt)}</p>{s.lastError && <p>{s.lastError}</p>}</div>)}
-            <button className={button} disabled={busy} onClick={() => void business()}>Rechercher les sources accessibles</button>
-            <details><summary>Configurer une source et sa règle</summary>
+            {data.businessSources.map((s) => <div className="rounded border p-3 text-sm" key={s.id}><p>{show(s.metric)} · {show(s.kind)} · {show(s.state)}</p><p>{s.definition}</p><p className="text-muted-foreground">Couverture : {s.coveredFrom ?? "absente"} → {s.coveredTo ?? "absente"} · total observé : {s.totalCount ?? "non disponible"} · révision : {date(s.reviewAt)}</p>{s.lastError && <p>{s.lastError}</p>}</div>)}
+            <button type="button" className={button} disabled={busy} onClick={() => { if (confirmAction("Rechercher les sources accessibles ? Le système interroge les outils reliés au site et peut créer une clé de connexion, affichée une seule fois.")) void business(); }}>Rechercher les sources accessibles</button>
+            <details><summary className={summaryClass}>Configurer une source et sa règle</summary>
               <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={(e) => void business(e)}>
-                <label className="text-sm">Origine<select className={control} name="kind"><option value="GA4">Google Analytics</option><option value="CRM">CRM</option><option value="WEBHOOK">Formulaire ou application</option></select></label>
-                <label className="text-sm">Résultat<select className={control} name="metric"><option value="FORM_SUBMISSIONS">Formulaires reçus</option><option value="QUALIFIED_LEADS">Leads qualifiés</option><option value="SALES">Ventes</option><option value="REGISTRATIONS">Inscriptions</option><option value="ORGANIC_CONVERSIONS">Conversions organiques</option></select></label>
-                <label className="text-sm">Événement mesuré<input name="eventName" className={control} required maxLength={120} /></label>
-                <label className="text-sm">Source de la règle<input name="provenanceUrl" type="url" className={control} required /></label>
-                <label className="text-sm sm:col-span-2">Définition et condition de réussite<textarea name="definition" className={control} required minLength={10} /></label>
-                <label className="text-sm">Prochaine révision<input name="reviewAt" type="date" className={control} required /></label>
+                <label className="flex min-w-0 flex-col gap-1 text-sm">Origine<select className={control} name="kind"><option value="GA4">Google Analytics</option><option value="CRM">CRM</option><option value="WEBHOOK">Formulaire ou application</option></select></label>
+                <label className="flex min-w-0 flex-col gap-1 text-sm">Résultat<select className={control} name="metric"><option value="FORM_SUBMISSIONS">Formulaires reçus</option><option value="QUALIFIED_LEADS">Leads qualifiés</option><option value="SALES">Ventes</option><option value="REGISTRATIONS">Inscriptions</option><option value="ORGANIC_CONVERSIONS">Conversions organiques</option></select></label>
+                <label className="flex min-w-0 flex-col gap-1 text-sm">Événement mesuré<input name="eventName" className={control} required maxLength={120} /></label>
+                <label className="flex min-w-0 flex-col gap-1 text-sm">Source de la règle<input name="provenanceUrl" type="url" className={control} required /></label>
+                <label className="flex min-w-0 flex-col gap-1 text-sm sm:col-span-2">Définition et condition de réussite<textarea name="definition" className={control} required minLength={10} /></label>
+                <label className="flex min-w-0 flex-col gap-1 text-sm">Prochaine révision<input name="reviewAt" type="date" className={control} required /></label>
                 <button className={button} disabled={busy}>Enregistrer la source validée</button>
               </form>
             </details>
-            {businessResult !== null && <details open><summary>Résultat de la configuration ou de la recherche</summary><p className="text-xs">Si une clé de connexion est fournie, elle n’est affichée qu’à sa création et doit rester dans la configuration du serveur concerné.</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(businessResult, null, 2)}</pre></details>}
+            {businessResult !== null && <details open><summary className={summaryClass}>Résultat de la configuration ou de la recherche</summary><p className="text-xs">Si une clé de connexion est fournie, elle n’est affichée qu’à sa création et doit rester dans la configuration du serveur concerné.</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(businessResult, null, 2)}</pre></details>}
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">
+          <section aria-labelledby="op-s5" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s5" className="text-lg font-medium">
               Couverture et fraîcheur des sources
             </h2>
             {data.sources.length ? (
               <ul className="space-y-1 text-sm">
                 {data.sources.slice(0, 8).map((s) => (
                   <li key={s.id}>
-                    {s.source} · {s.status} ·{" "}
+                    {s.source} · {show(s.status)} ·{" "}
                     {date(s.finishedAt ?? s.startedAt)}
                   </li>
                 ))}
@@ -399,7 +464,7 @@ export function OperationsScreen({
                 }))
               }
             >
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Collecte
                 <select name="kind" className={control}>
                   <option value="AI_VISIBILITY">Visibilité IA</option>
@@ -410,7 +475,7 @@ export function OperationsScreen({
                   <option value="PAGE_PROBE">Pages importantes</option>
                 </select>
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Intervalle en heures
                 <input
                   name="interval"
@@ -422,7 +487,7 @@ export function OperationsScreen({
                   required
                 />
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Plafond par collecte en USD
                 <input
                   name="cost"
@@ -434,7 +499,7 @@ export function OperationsScreen({
                   required
                 />
               </label>
-              <label className="flex items-center gap-2 text-sm">
+              <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-10">
                 <input name="enabled" type="checkbox" />
                 Planification active
               </label>
@@ -445,7 +510,7 @@ export function OperationsScreen({
             <ul className="text-sm">
               {data.schedules.map((s) => (
                 <li key={s.id}>
-                  {s.kind} · {s.enabled ? "Active" : "Désactivée"} · {s.kind === "PAGE_PROBE" ? "Calendrier adaptatif par page" : `toutes les ${s.intervalHours} h`} · {s.lastError}
+                  {show(s.kind)} · {s.enabled ? "Active" : "Désactivée"} · {s.kind === "PAGE_PROBE" ? "Calendrier adaptatif par page" : `toutes les ${s.intervalHours} h`} · {s.lastError}
                 </li>
               ))}
             </ul>
@@ -456,34 +521,34 @@ export function OperationsScreen({
                 </caption>
                 <thead>
                   <tr>
-                    <th>Collecte</th>
-                    <th>État</th>
-                    <th>Étape</th>
-                    <th>Date</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Collecte</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">État</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Étape</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Date</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.collections.map((j) => (
                     <tr className="border-t" key={j.id}>
                       <td className="py-2">
-                        {j.kind}
+                        {show(j.kind)}
                         {j.result && (
                           <details>
-                            <summary>Résultat</summary>
+                            <summary className={summaryClass}>Résultat</summary>
                             <pre className="max-w-72 overflow-auto whitespace-pre-wrap break-words text-xs">
                               {JSON.stringify(parsed(j.result), null, 2)}
                             </pre>
                           </details>
                         )}
                       </td>
-                      <td>
+                      <td className="py-2 pr-3 align-top">
                         {show(j.status)}
                         {j.error && (
                           <p className="text-destructive">{j.error}</p>
                         )}
                       </td>
-                      <td>{j.stage}</td>
-                      <td>{date(j.finishedAt ?? j.createdAt)}</td>
+                      <td className="py-2 pr-3 align-top">{j.stage}</td>
+                      <td className="py-2 pr-3 align-top">{date(j.finishedAt ?? j.createdAt)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -491,8 +556,8 @@ export function OperationsScreen({
             </div>
           </section>
           <section className="grid gap-4 lg:grid-cols-2">
-            <div className="space-y-3 rounded-xl border p-4">
-              <h2 className="text-lg font-medium">Preuves et décisions</h2>
+            <div role="group" aria-labelledby="op-s11" className="min-w-0 space-y-3 rounded-xl border p-4">
+              <h2 id="op-s11" className="text-lg font-medium">Preuves et décisions</h2>
               {!data.evidence.length && (
                 <p>
                   Aucun dossier constitué. Le worker les prépare à partir des
@@ -501,7 +566,7 @@ export function OperationsScreen({
               )}
               {data.evidence.slice(0, 12).map((e) => (
                 <details key={e.id} className="border-b py-2">
-                  <summary>
+                  <summary className={summaryClass}>
                     {e.source} · {e.eligible ? "Exploitable" : "À compléter"} ·{" "}
                     {date(e.observedAt)}
                   </summary>
@@ -525,8 +590,8 @@ export function OperationsScreen({
                 </details>
               ))}
             </div>
-            <div className="space-y-3 rounded-xl border p-4">
-              <h2 className="text-lg font-medium">Effets observés</h2>
+            <div role="group" aria-labelledby="op-s12" className="min-w-0 space-y-3 rounded-xl border p-4">
+              <h2 id="op-s12" className="text-lg font-medium">Effets observés</h2>
               <p className="text-sm text-muted-foreground">
                 Comparaisons à J+7, J+28 et J+56. Les tendances observées ne
                 démontrent pas une causalité.
@@ -536,7 +601,7 @@ export function OperationsScreen({
               )}
               {data.outcomes.slice(0, 15).map((o) => (
                 <details className="border-b py-2" key={o.id}>
-                  <summary>
+                  <summary className={summaryClass}>
                     {o.horizonDays === 0
                       ? "Baseline immuable"
                       : `J+${o.horizonDays}`}{" "}
@@ -553,8 +618,8 @@ export function OperationsScreen({
               ))}
             </div>
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">Base métier validée</h2>
+          <section aria-labelledby="op-s6" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s6" className="text-lg font-medium">Base métier validée</h2>
             <form
               className="grid gap-3 sm:grid-cols-2"
               onSubmit={(e) =>
@@ -567,7 +632,7 @@ export function OperationsScreen({
                 }))
               }
             >
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Type
                 <select name="kind" className={control}>
                   {[
@@ -578,19 +643,19 @@ export function OperationsScreen({
                     "REFERENCE",
                     "FORBIDDEN",
                   ].map((k) => (
-                    <option key={k}>{k}</option>
+                    <option key={k} value={k}>{show(k)}</option>
                   ))}
                 </select>
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Source HTTPS ou fichier base/
                 <input name="source" className={control} required />
               </label>
-              <label className="text-sm sm:col-span-2">
+              <label className="flex min-w-0 flex-col gap-1 text-sm sm:col-span-2">
                 Fait ou affirmation interdite
                 <textarea name="statement" className={control} required />
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 À revoir le
                 <input
                   name="reviewAt"
@@ -599,7 +664,7 @@ export function OperationsScreen({
                   required
                 />
               </label>
-              <label className="flex items-center gap-2 text-sm">
+              <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-10">
                 <input type="checkbox" name="validated" />
                 Source vérifiée
               </label>
@@ -614,8 +679,8 @@ export function OperationsScreen({
               </p>
             ))}
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">Objectifs métier</h2>
+          <section aria-labelledby="op-s7" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s7" className="text-lg font-medium">Objectifs métier</h2>
             <form
               className="grid gap-3 sm:grid-cols-3"
               onSubmit={(e) =>
@@ -631,11 +696,11 @@ export function OperationsScreen({
                 }))
               }
             >
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Nom
                 <input name="name" className={control} required />
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Mesure
                 <select name="metric" className={control}>
                   <option value="QUALIFIED_LEADS">Leads qualifiés</option>
@@ -647,13 +712,13 @@ export function OperationsScreen({
                   <option value="FORM_SUBMISSIONS">Formulaires reçus (non qualifiés)</option>
                 </select>
               </label>
-              <label className="text-sm">Source de mesure
+              <label className="flex min-w-0 flex-col gap-1 text-sm">Source de mesure
                 <select name="sourceId" className={control}>
                   <option value="">Association automatique si prouvée</option>
                   {data.businessSources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{s.metric} · {s.kind} · {s.eventName}</option>)}
                 </select>
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Cible
                 <input
                   name="target"
@@ -662,7 +727,7 @@ export function OperationsScreen({
                   className={control}
                 />
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Pays ISO (2 ou 3 lettres)
                 <input
                   name="country"
@@ -671,11 +736,11 @@ export function OperationsScreen({
                   placeholder="ci"
                 />
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Langue
                 <input name="language" className={control} placeholder="fr" />
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Appareil
                 <select name="device" className={control}>
                   <option value="ALL">Tous</option>
@@ -684,7 +749,7 @@ export function OperationsScreen({
                   <option value="TABLET">Tablette</option>
                 </select>
               </label>
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Parcours ou page
                 <input
                   name="path"
@@ -702,12 +767,12 @@ export function OperationsScreen({
               </p>
             ))}
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">
+          <section aria-labelledby="op-s8" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s8" className="text-lg font-medium">
               Décisions éditoriales et publications
             </h2>
             {data.editorialPlans.map((plan) => <details className="rounded border p-3 text-sm" key={plan.id}>
-              <summary>{plan.keyword} · {show(plan.action)} · valable jusqu’au {date(plan.expiresAt)}</summary>
+              <summary className={summaryClass}>{plan.keyword} · {show(plan.action)} · valable jusqu’au {date(plan.expiresAt)}</summary>
               <p>Cible : {plan.targetUrl ?? "à déterminer"}</p>
               <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ pages: parsed(plan.sourceUrls), redirections: parsed(plan.redirects), preuves: parsed(plan.evidence) }, null, 2)}</pre>
             </details>)}
@@ -721,7 +786,7 @@ export function OperationsScreen({
                 });
               }}
             >
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 Requête à travailler
                 <input name="keyword" className={control} required />
               </label>
@@ -746,11 +811,18 @@ export function OperationsScreen({
                   {doc.title} · {doc.wpStatus}
                 </span>
                 <button
+                  type="button"
                   className={button}
                   disabled={busy || doc.wpStatus === "publish"}
-                  onClick={() =>
-                    void publication({ action: "PUBLISH", documentId: doc.id })
-                  }
+                  aria-label={`Publier après les contrôles : ${doc.title}`}
+                  onClick={() => {
+                    if (
+                      confirmAction(
+                        `Publier « ${doc.title} » sur WordPress ? Les contrôles de qualité s’exécutent d’abord ; la page sera visible publiquement si tout est valide. Vous pourrez revenir au brouillon ensuite.`,
+                      )
+                    )
+                      void publication({ action: "PUBLISH", documentId: doc.id });
+                  }}
                 >
                   Publier après les contrôles
                 </button>
@@ -765,28 +837,35 @@ export function OperationsScreen({
                   Article {p.postId} · {p.status} · {p.error}
                 </span>
                 <button
+                  type="button"
                   className={button}
                   disabled={busy || !["VERIFIED", "RETRY"].includes(p.status)}
-                  onClick={() =>
-                    void publication({
-                      action: "ROLLBACK",
-                      publicationId: p.id,
-                    })
-                  }
+                  aria-label={`Revenir au brouillon : article ${p.postId}`}
+                  onClick={() => {
+                    if (
+                      confirmAction(
+                        `Remettre l’article ${p.postId} en brouillon ? Il ne sera plus visible publiquement.`,
+                      )
+                    )
+                      void publication({
+                        action: "ROLLBACK",
+                        publicationId: p.id,
+                      });
+                  }}
                 >
                   Revenir au brouillon
                 </button>
               </div>
             ))}
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">Déploiements surveillés</h2>
+          <section aria-labelledby="op-s9" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s9" className="text-lg font-medium">Déploiements surveillés</h2>
             {!data.deployments.length && (
               <p>Aucun workflow de déploiement observé.</p>
             )}
             {data.deployments.map((d) => (
               <details key={d.id}>
-                <summary>
+                <summary className={summaryClass}>
                   {d.repo} · {d.commitSha.slice(0, 8)} · {show(d.state)}
                 </summary>
                 <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
@@ -795,8 +874,8 @@ export function OperationsScreen({
               </details>
             ))}
           </section>
-          <section className="space-y-3 rounded-xl border p-4">
-            <h2 className="text-lg font-medium">
+          <section aria-labelledby="op-s10" className="space-y-3 rounded-xl border p-4">
+            <h2 id="op-s10" className="text-lg font-medium">
               Indexation et passages des robots
             </h2>
             <p className="text-sm text-muted-foreground">
@@ -808,7 +887,7 @@ export function OperationsScreen({
               className="flex flex-wrap gap-3"
               onSubmit={(event) => void inspectUrl(event)}
             >
-              <label className="text-sm">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
                 URL à inspecter
                 <input
                   name="url"
@@ -835,7 +914,7 @@ export function OperationsScreen({
             ))}
             {data.indexationCoverage.map((row) => (
               <details key={row.url} className="border-t py-2">
-                <summary className="break-words">
+                <summary className={`${summaryClass} break-words`}>
                   {row.path} · index Google{" "}
                   {row.indexedVerdict ?? "non observé"} · audit HTTP{" "}
                   {row.auditStatus ?? "non mesuré"} · {row.botCount} passages

@@ -14,7 +14,7 @@ import { LinkedRepo } from "./linked-repo";
 import { buildPatchBody, guessErrorField, siteToFormValues, SOURCE_KEYS, sourceIsSet, type SiteFormKey } from "./site-form-logic";
 import { Ga4Field, GscPropertyField, UmamiWebsiteField } from "./sources-fields";
 
-function SourceCard({ icon: Icon, title, connected, children }: { icon: LucideIcon; title: string; connected: boolean; children: ReactNode }) {
+function SourceCard({ icon: Icon, title, help, connected, children }: { icon: LucideIcon; title: string; help: string; connected: boolean; children: ReactNode }) {
   return (
     <div className="space-y-3 rounded-lg border border-border bg-background p-3 md:p-4">
       <div className="flex items-center justify-between gap-2">
@@ -27,6 +27,7 @@ function SourceCard({ icon: Icon, title, connected, children }: { icon: LucideIc
           {connected ? "Connecté" : "Non renseigné"}
         </Badge>
       </div>
+      <p className="text-xs text-muted-foreground">{help}</p>
       {children}
     </div>
   );
@@ -81,13 +82,13 @@ export function SiteSourcesSection({ site, repo }: { site: SiteDto; repo: Linked
       }}
     >
       <div className="grid gap-3 2xl:grid-cols-3">
-        <SourceCard icon={Search} title="Search Console" connected={sourceIsSet(baseline.gscProperty)}>
+        <SourceCard icon={Search} title="Search Console" help="Les données de Google : requêtes tapées, impressions (affichages dans les résultats) et clics." connected={sourceIsSet(baseline.gscProperty)}>
           <GscPropertyField id="source-gsc" value={values.gscProperty} onChange={(v) => set("gscProperty", v)} domain={site.domain} error={fieldError("gscProperty")} disabled={busy} />
         </SourceCard>
-        <SourceCard icon={BarChart3} title="Google Analytics 4" connected={sourceIsSet(baseline.ga4PropertyId)}>
+        <SourceCard icon={BarChart3} title="Google Analytics 4" help="Le suivi des visites par Google (GA4) : visiteurs, pages vues et conversions." connected={sourceIsSet(baseline.ga4PropertyId)}>
           <Ga4Field id="source-ga4" value={values.ga4PropertyId} onChange={(v) => set("ga4PropertyId", v)} error={fieldError("ga4PropertyId")} disabled={busy} />
         </SourceCard>
-        <SourceCard icon={Users} title="Umami" connected={sourceIsSet(baseline.umamiWebsiteId)}>
+        <SourceCard icon={Users} title="Umami" help="Notre outil de mesure des visites, sans cookie : visiteurs et pages les plus vues." connected={sourceIsSet(baseline.umamiWebsiteId)}>
           <UmamiWebsiteField
             id="source-umami"
             value={values.umamiWebsiteId}

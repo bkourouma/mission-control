@@ -83,7 +83,7 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
         ? await api<CardDto>(`/api/cards/${card.id}`, { method: "PATCH", body })
         : await api<CardDto>(`/api/projects/${projectId}/cards`, { method: "POST", body: { ...body, emailId: draft?.emailId } });
       invalidate(projectId);
-      if (!card) toast.success("Tâche créée");
+      toast.success(card ? "Tâche enregistrée" : "Tâche créée");
       onSaved?.(saved);
       onClose();
     } catch (err) {
@@ -121,8 +121,18 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
         }}
       >
         <div className="space-y-1.5">
-          <Label htmlFor="c-title">Titre</Label>
-          <Input id="c-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} autoFocus aria-invalid={!!error && !title.trim()} />
+          <Label htmlFor="c-title">Titre <span aria-hidden className="text-urgent">*</span></Label>
+          <Input
+            id="c-title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={200}
+            autoFocus
+            aria-required
+            aria-invalid={!!error && !title.trim()}
+            aria-describedby={error && !title.trim() ? "c-error" : undefined}
+            className="pointer-coarse:h-10"
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="c-desc">Détails (facultatif)</Label>
@@ -164,30 +174,30 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
           <p className="flex items-center gap-2 rounded-lg bg-muted/50 p-2.5 text-sm">
             <Mail className="size-4 shrink-0 text-muted-foreground" />
             <span className="text-muted-foreground">Créée depuis :</span>
-            <Link href={`/inbox?open=${linked.id}`} className="min-w-0 truncate text-primary underline-offset-2 hover:underline">
+            <Link href={`/inbox?open=${linked.id}`} className="min-w-0 truncate rounded text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
               {linked.subject}
             </Link>
           </p>
         )}
         {error && (
-          <p role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+          <p id="c-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
             {error}
           </p>
         )}
         <DialogFooter className="items-center sm:justify-between">
           {card ? (
             confirmDelete ? (
-              <span className="flex items-center gap-2 text-sm">
-                Supprimer ?
-                <Button type="button" variant="destructive" size="sm" onClick={remove} disabled={busy}>
-                  Oui
+              <span role="alertdialog" aria-label="Confirmer la suppression de la tâche" className="flex flex-wrap items-center gap-2 text-sm">
+                Supprimer cette tâche définitivement ?
+                <Button type="button" variant="destructive" size="sm" onClick={remove} disabled={busy} autoFocus className="pointer-coarse:h-10">
+                  Oui, supprimer
                 </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
-                  Non
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)} className="pointer-coarse:h-10">
+                  Non, garder
                 </Button>
               </span>
             ) : (
-              <Button type="button" variant="ghost" className="text-muted-foreground hover:text-urgent" onClick={() => setConfirmDelete(true)}>
+              <Button type="button" variant="ghost" className="text-muted-foreground hover:text-urgent pointer-coarse:h-10" onClick={() => setConfirmDelete(true)}>
                 <Trash2 data-icon="inline-start" /> Supprimer
               </Button>
             )
@@ -195,10 +205,10 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
             <span />
           )}
           <span className="flex gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose} className="pointer-coarse:h-10">
               Annuler
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy} className="pointer-coarse:h-10">
               {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {card ? "Enregistrer" : "Créer"}
             </Button>
           </span>

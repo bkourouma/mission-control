@@ -1,7 +1,7 @@
 "use client";
 
 import { hardNavigate } from "@/lib/navigate";
-import { LogOut } from "lucide-react";
+import { Loader2, LogOut } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -16,6 +16,8 @@ export function LogoutButton({ className, variant = "ghost", label = "Se déconn
       size="sm"
       className={cn("justify-start", className)}
       disabled={busy}
+      aria-label={busy ? "Déconnexion en cours" : label}
+      aria-busy={busy}
       onClick={async () => {
         setBusy(true);
         try {
@@ -25,7 +27,7 @@ export function LogoutButton({ className, variant = "ghost", label = "Se déconn
         }
       }}
     >
-      <LogOut className="size-3.5" /> {label}
+      {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <LogOut className="size-3.5" aria-hidden />} {busy ? "Déconnexion…" : label}
     </Button>
   );
 }

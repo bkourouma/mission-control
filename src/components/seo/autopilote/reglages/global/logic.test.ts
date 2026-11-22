@@ -196,10 +196,13 @@ describe("bandeau et actions immédiates", () => {
     expect(c.stops.join(" ")).toMatch(/analyse hebdomadaire planifiée/);
     expect(c.continues.join(" ")).toMatch(/surveillance et le retour arrière/);
   });
+  it("chaque confirmation dit si l'action est réversible", () => {
+    for (const a of ["cut", "relight", "suspendMerge", "resumeMerge"] as const) expect(confirmationFor(a).reversibility).toMatch(/^Réversible/);
+  });
   it("aucun jargon dans les textes de confirmation", () => {
     for (const a of ["cut", "relight", "suspendMerge", "resumeMerge"] as const) {
       const c = confirmationFor(a);
-      expect([c.title, c.intro, ...c.stops, ...c.continues, c.confirmLabel].join(" ")).not.toMatch(/merge|token|jeton|pull request/i);
+      expect([c.title, c.intro, ...c.stops, ...c.continues, c.reversibility, c.confirmLabel].join(" ")).not.toMatch(/merge|token|jeton|pull request/i);
     }
   });
 });

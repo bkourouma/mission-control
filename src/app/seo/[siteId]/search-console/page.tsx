@@ -62,9 +62,9 @@ function Kpis({ overview, period }: { overview: GscOverview; period: ResolvedPer
   const posChange = kpiChange(t.position, comparing);
   return (
     <section aria-label="Indicateurs clés" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <KpiCard label="Clics" value={formatCount(t.clicks.current, { compact: true })} change={kpiChange(t.clicks, comparing)} {...spark("clicks")} />
-      <KpiCard label="Impressions" value={formatCount(t.impressions.current, { compact: true })} change={kpiChange(t.impressions, comparing)} {...spark("impressions")} />
-      <KpiCard label="CTR" value={formatPercent(t.ctr.current, 1)} change={kpiChange(t.ctr, comparing)} {...spark("ctr")} />
+      <KpiCard label="Clics" help="Nombre de fois où un internaute a cliqué sur votre site depuis les résultats de Google." value={formatCount(t.clicks.current, { compact: true })} change={kpiChange(t.clicks, comparing)} {...spark("clicks")} />
+      <KpiCard label="Impressions" help="Nombre de fois où une page de votre site est apparue dans les résultats de Google, même sans clic." value={formatCount(t.impressions.current, { compact: true })} change={kpiChange(t.impressions, comparing)} {...spark("impressions")} />
+      <KpiCard label="CTR" help="Taux de clic : clics divisés par impressions. Plus il est élevé, plus vos titres et extraits donnent envie de cliquer." value={formatPercent(t.ctr.current, 1)} change={kpiChange(t.ctr, comparing)} {...spark("ctr")} />
       <KpiCard
         label="Position moyenne"
         value={formatPosition(t.position.current, 1)}
@@ -72,6 +72,7 @@ function Kpis({ overview, period }: { overview: GscOverview; period: ResolvedPer
         deltaMode="absolute"
         deltaAbsolute={posChange}
         invertDelta
+        help="Rang moyen de votre site dans les résultats de Google : 1 est la meilleure place."
         hint="Plus petit = mieux classé"
         {...spark("position")}
       />

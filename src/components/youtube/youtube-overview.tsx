@@ -44,7 +44,7 @@ export function YoutubeOverview({ connected, error }: { connected?: string; erro
       {error && <Notice tone="error">{error}</Notice>}
 
       {isPending ? (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-3 md:grid-cols-2" role="status" aria-label="Chargement des chaînes">
           <Skeleton className="h-40" />
           <Skeleton className="h-40" />
         </div>
@@ -68,7 +68,7 @@ export function YoutubeOverview({ connected, error }: { connected?: string; erro
               title="Idées de vidéos à creuser"
               hint="Ce qui marche chez tes concurrents, les recherches qui t'amènent déjà des vues, les questions de tes commentaires."
               action={
-                <Link href="/youtube/ideas" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                <Link href="/youtube/ideas" className="rounded-sm text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline pointer-coarse:py-2.5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                   Toutes les idées
                 </Link>
               }
@@ -117,7 +117,7 @@ function OwnedChannels({ channels, oauthReady }: { channels: ChannelCardDto[]; o
   return (
     <div className="grid gap-3 md:grid-cols-2">
       {channels.map((c) => (
-        <Link key={c.id} href={`/youtube/${c.id}`} className="group rounded-xl border border-border bg-card p-4 transition-colors hover:border-ring/60">
+        <Link key={c.id} href={`/youtube/${c.id}`} className="group rounded-xl border border-border bg-card p-4 transition-colors hover:border-ring/60 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           <div className="flex items-center gap-3">
             <ChannelAvatar src={c.thumbnailUrl} title={c.title} />
             <div className="min-w-0 flex-1">
@@ -155,7 +155,7 @@ function OwnedChannels({ channels, oauthReady }: { channels: ChannelCardDto[]; o
 }
 
 export function ChannelStatus({ c }: { c: Pick<ChannelCardDto, "status" | "lastError" | "lastSyncAt" | "isDemo" | "kind"> }) {
-  if (c.isDemo) return <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">démo</span>;
+  if (c.isDemo) return <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" title="Données fictives de démonstration">démo</span>;
   if (c.status === "NEEDS_REAUTH") {
     return (
       <span className="rounded-md bg-high/15 px-1.5 py-0.5 text-xs font-medium text-high" title={c.lastError ?? undefined}>
@@ -198,6 +198,7 @@ function Competitors({ competitors, owned, canAdd }: { competitors: ChannelCardD
     if (!window.confirm(`Retirer « ${c.title} » de la veille ? Ses relevés seront effacés du dashboard (rien n'est modifié sur YouTube).`)) return;
     try {
       await api(`/api/youtube/channels/${c.id}`, { method: "DELETE" });
+      toast.success(`« ${c.title} » retirée de la veille.`);
       invalidate();
     } catch (err) {
       toast.error((err as Error).message);
@@ -211,7 +212,7 @@ function Competitors({ competitors, owned, canAdd }: { competitors: ChannelCardD
           <Label htmlFor="yt-competitor" className="text-xs font-normal text-muted-foreground">
             @pseudo ou adresse de la chaîne
           </Label>
-          <Input id="yt-competitor" value={input} onChange={(e) => setInput(e.target.value)} placeholder="@exemple ou https://www.youtube.com/@exemple" disabled={!canAdd || busy} />
+          <Input id="yt-competitor" aria-describedby={!canAdd ? "yt-competitor-help" : undefined} value={input} onChange={(e) => setInput(e.target.value)} placeholder="@exemple ou https://www.youtube.com/@exemple" disabled={!canAdd || busy} />
         </div>
         {owned.length > 1 && (
           <div className="w-56 space-y-1">
@@ -229,15 +230,15 @@ function Competitors({ competitors, owned, canAdd }: { competitors: ChannelCardD
           </div>
         )}
         <Button type="submit" disabled={!canAdd || busy || input.trim().length < 2}>
-          {busy ? <RefreshCw className="animate-spin" aria-hidden /> : <Plus aria-hidden />} Suivre
+          {busy ? <RefreshCw className="animate-spin" aria-hidden /> : <Plus aria-hidden />} {busy ? "Ajout…" : "Suivre"}
         </Button>
       </form>
-      {!canAdd && <p className="mb-3 text-xs text-muted-foreground">Relie d&apos;abord une de tes chaînes (ou ajoute YOUTUBE_API_KEY) : il faut un accès à l&apos;API YouTube pour lire les concurrents.</p>}
+      {!canAdd && <p id="yt-competitor-help" className="mb-3 text-xs text-muted-foreground">Relie d&apos;abord une de tes chaînes (ou ajoute YOUTUBE_API_KEY) : il faut un accès à l&apos;API YouTube pour lire les concurrents.</p>}
 
       {competitors.length === 0 ? (
         <p className="text-sm text-muted-foreground">Aucune chaîne suivie. Ajoute 5 à 15 chaînes de ton thème, de taille proche ou un peu plus grandes que la tienne : ce sont elles qui t&apos;apprennent le plus.</p>
       ) : (
-        <div className="relative -mx-4 overflow-x-auto">
+        <div className="relative -mx-4 overflow-x-auto" role="region" aria-label="Chaînes concurrentes (défilement horizontal)" tabIndex={0}>
           <table className="w-full min-w-[640px] text-sm">
             <thead className="text-left text-xs text-muted-foreground">
               <tr className="border-b border-border">
@@ -256,7 +257,7 @@ function Competitors({ competitors, owned, canAdd }: { competitors: ChannelCardD
               {competitors.map((c) => (
                 <tr key={c.id}>
                   <td className="px-4 py-2">
-                    <Link href={`/youtube/${c.id}`} className="flex items-center gap-2 hover:underline">
+                    <Link href={`/youtube/${c.id}`} className="flex items-center gap-2 rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                       <ChannelAvatar src={c.thumbnailUrl} title={c.title} size="sm" />
                       <span className="min-w-0">
                         <span className="block max-w-56 truncate font-medium">{c.title}</span>
@@ -270,7 +271,7 @@ function Competitors({ competitors, owned, canAdd }: { competitors: ChannelCardD
                   <td className="px-2 py-2 text-right tabular-nums">{c.medianViews === null ? "—" : formatBig(Math.round(c.medianViews))}</td>
                   <td className="max-w-56 truncate px-2 py-2 text-xs text-muted-foreground">{c.lastVideo ? `${shortDate(c.lastVideo.publishedAt)} · ${c.lastVideo.title}` : <ChannelStatus c={c} />}</td>
                   <td className="px-4 py-2 text-right">
-                    <Button variant="ghost" size="icon-sm" onClick={() => remove(c)} aria-label={`Retirer ${c.title} de la veille`}>
+                    <Button variant="ghost" size="icon-sm" className="pointer-coarse:size-10" onClick={() => remove(c)} aria-label={`Retirer ${c.title} de la veille`}>
                       <Trash2 aria-hidden />
                     </Button>
                   </td>

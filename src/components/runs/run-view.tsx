@@ -47,7 +47,7 @@ function ToolRow({ item, live }: { item: TimelineItem; live: boolean }) {
   const running = !item.result && live;
   return (
     <details className="group rounded-lg border border-border bg-card/60 open:bg-card">
-      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 truncate font-mono text-xs" title={item.title}>
           {item.title}
@@ -111,7 +111,7 @@ function Meta({ run, now }: { run: RunDto; now: number }) {
   const start = run.startedAt ? new Date(run.startedAt).getTime() : null;
   const end = run.finishedAt ? new Date(run.finishedAt).getTime() : now;
   return (
-    <dl className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+    <div role="group" aria-label="Informations sur le run" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
       {run.repo && (
         <a href={repoUrl(run.repo)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
           {run.repo} <ExternalLink className="size-3 text-muted-foreground" aria-hidden />
@@ -140,7 +140,7 @@ function Meta({ run, now }: { run: RunDto; now: number }) {
       {run.costUsd !== null && <span>{run.costUsd < 0.01 ? "< 0,01" : run.costUsd.toFixed(2).replace(".", ",")} $</span>}
       {run.model && <span className="font-mono">{run.model}</span>}
       <span>Demandé {ago(run.createdAt)}</span>
-    </dl>
+    </div>
   );
 }
 
@@ -185,10 +185,10 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
 
   if (notFound) {
     return (
-      <div className="mx-auto max-w-md p-10 text-center">
+      <div role="alert" className="mx-auto max-w-md p-10 text-center">
         <h1 className="font-medium">Run introuvable</h1>
         <p className="mt-1 text-sm text-muted-foreground">{error}</p>
-        <Link href="/projects" className="mt-4 inline-block text-sm text-primary underline-offset-2 hover:underline">
+        <Link href="/projects" className="mt-4 inline-flex min-h-10 items-center rounded text-sm text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
           ← Retour aux projets
         </Link>
       </div>
@@ -196,8 +196,8 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
   }
   if (!run) {
     return (
-      <div className="space-y-4 p-4 md:p-6">
-        <Skeleton className="h-8 w-80" />
+      <div className="space-y-4 p-4 md:p-6" aria-busy="true" aria-label="Chargement du run">
+        <Skeleton className="h-8 max-w-80" />
         <Skeleton className="h-5 w-2/3" />
         <Skeleton className="h-64" />
         {error && <p role="alert" className="text-sm text-urgent">{error}</p>}
@@ -211,7 +211,7 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
       {items.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted-foreground">{active ? "Rien à afficher pour l'instant…" : "Aucun événement enregistré."}</p>
       ) : (
-        <ol className="space-y-2.5">
+        <ol className="space-y-2.5" role={active ? "log" : undefined} aria-live={active ? "polite" : undefined} aria-relevant={active ? "additions" : undefined} aria-label="Déroulé de Claude">
           {items.map((item) => (
             <li key={item.seq}>
               <TimelineRow item={item} live={active} />
@@ -220,7 +220,7 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
         </ol>
       )}
       {active && items.length > 0 && (
-        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin" aria-hidden /> Claude travaille…
         </p>
       )}
@@ -231,32 +231,32 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
     <div className="mx-auto max-w-4xl space-y-5 p-4 md:p-6">
       <header className="space-y-3">
         {seo ? (
-          <Link href={seoSiteId ? `/seo/${encodeURIComponent(seoSiteId)}` : "/seo"} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="size-3.5" /> {run.siteDomain ?? "Module SEO"}
+          <Link href={seoSiteId ? `/seo/${encodeURIComponent(seoSiteId)}` : "/seo"} className="inline-flex min-h-10 items-center gap-1 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:min-h-0">
+            <ArrowLeft className="size-3.5" aria-hidden /> {run.siteDomain ?? "Module SEO"}
           </Link>
         ) : (
-          <Link href={`/projects/${run.projectId}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="size-3.5" /> {run.projectName}
+          <Link href={`/projects/${run.projectId}`} className="inline-flex min-h-10 items-center gap-1 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:min-h-0">
+            <ArrowLeft className="size-3.5" aria-hidden /> {run.projectName}
           </Link>
         )}
         <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-          <h1 className="min-w-0 flex-1 basis-64 text-xl font-semibold tracking-tight break-words">{run.title}</h1>
+          <h1 className="min-w-0 flex-1 basis-64 text-lg font-semibold tracking-tight break-words md:text-xl">{run.title}</h1>
           <div className="flex items-center gap-2">
             <RunStatusBadge status={run.status} stopRequested={run.stopRequested} />
             {active &&
               !run.stopRequested &&
               (confirmStop ? (
-                <span className="flex items-center gap-1.5 text-sm">
+                <span role="group" aria-label="Confirmer l'arrêt de Claude" className="flex flex-wrap items-center gap-1.5 text-sm">
                   Arrêter Claude ?
-                  <Button size="sm" variant="destructive" onClick={stop} disabled={stopping}>
-                    {stopping && <Loader2 className="animate-spin" data-icon="inline-start" />} Oui, arrêter
+                  <Button size="sm" variant="destructive" className="max-md:min-h-10" onClick={stop} disabled={stopping} autoFocus>
+                    {stopping && <Loader2 className="animate-spin" data-icon="inline-start" aria-hidden />} {stopping ? "Arrêt…" : "Oui, arrêter"}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmStop(false)}>
-                    Non
+                  <Button size="sm" variant="ghost" className="max-md:min-h-10" onClick={() => setConfirmStop(false)} disabled={stopping}>
+                    Non, continuer
                   </Button>
                 </span>
               ) : (
-                <Button size="sm" variant="outline" onClick={() => setConfirmStop(true)}>
+                <Button size="sm" variant="outline" className="max-md:min-h-10" onClick={() => setConfirmStop(true)}>
                   Arrêter
                 </Button>
               ))}
@@ -265,7 +265,7 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
         <Meta run={run} now={now} />
         {run.body && (
           <details className="rounded-lg border border-border bg-card/60 text-sm">
-            <summary className="cursor-pointer rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">{seo ? "Données remises à Claude" : "Consigne donnée à Claude"}</summary>
+            <summary className="flex min-h-10 cursor-pointer items-center rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">{seo ? "Données remises à Claude" : "Consigne donnée à Claude"}</summary>
             <p className="border-t border-border/60 p-3 leading-relaxed break-words whitespace-pre-wrap">{run.body}</p>
           </details>
         )}
@@ -281,14 +281,14 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
           </a>
         )}
         {seo && report && (
-          <Button variant="outline" size="sm" nativeButton={false} render={<a href={`/api/runs/${run.id}/markdown`} download />}>
+          <Button variant="outline" size="sm" className="max-md:min-h-10" nativeButton={false} render={<a href={`/api/runs/${run.id}/markdown`} download />}>
             <Download data-icon="inline-start" aria-hidden /> Télécharger le rapport (.md)
           </Button>
         )}
       </header>
 
       {run.status === "QUEUED" && (
-        <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
+        <p role="status" className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
           En attente : le relais du VPS (OpenClaw) n&apos;a pas encore pris cette demande. Cette page se met à jour toute seule.
         </p>
       )}
@@ -310,7 +310,7 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
           </h2>
           <ul className="flex flex-wrap gap-1.5">
             {files.map((f) => (
-              <li key={f} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+              <li key={f} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs break-all">
                 {f}
               </li>
             ))}
@@ -323,7 +323,7 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
           <SeoReportView report={report} siteId={run.siteId} domain={run.siteDomain ?? ""} positionsHref={seoSiteId ? `/seo/${encodeURIComponent(seoSiteId)}/positions` : null} auditUrl={typeof window === "undefined" ? null : window.location.href} date={DAY.format(new Date(run.finishedAt ?? run.createdAt))} />
           {/* Analyse terminée : le rapport passe d'abord, le déroulé reste consultable. */}
           <details className="group space-y-2.5 rounded-lg border border-border bg-card/60 p-3">
-            <summary className="cursor-pointer text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <summary className="flex min-h-10 cursor-pointer items-center text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
               Déroulé de l&apos;analyse · {events.length} événement{events.length > 1 ? "s" : ""}
             </summary>
             <div className="space-y-2.5 pt-2.5">{timeline}</div>
@@ -345,7 +345,7 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
 
       <div ref={end} />
       {active && !follow && (
-        <Button size="sm" className="fixed right-4 bottom-20 z-20 shadow-lg md:bottom-6" onClick={() => (setFollow(true), end.current?.scrollIntoView({ behavior: "smooth", block: "end" }))}>
+        <Button size="sm" aria-label="Revenir au bas et suivre en direct" className="fixed right-4 bottom-20 z-20 shadow-lg max-md:min-h-10 md:bottom-6" onClick={() => (setFollow(true), end.current?.scrollIntoView({ behavior: "smooth", block: "end" }))}>
           <ArrowDown data-icon="inline-start" /> Suivre en direct
         </Button>
       )}

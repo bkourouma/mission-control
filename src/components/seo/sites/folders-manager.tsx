@@ -81,6 +81,7 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
     const ok = await run(async () => {
       const renamed = await api<FolderDto>(`${BASE}/${f.id}`, { method: "PATCH", body: { name } });
       setFolders((prev) => prev.map((x) => (x.id === f.id ? { ...x, name: renamed.name } : x)));
+      toast.success(`Dossier renommé en « ${renamed.name} »`);
     });
     if (ok) cancelEdit();
   };
@@ -119,7 +120,7 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
     if (ok) setToDelete(null);
   };
 
-  const iconBtn = "text-muted-foreground hover:text-foreground";
+  const iconBtn = "text-muted-foreground hover:text-foreground pointer-coarse:size-10";
 
   return (
     <div className="space-y-4">
@@ -209,7 +210,7 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
                     <Button variant="ghost" size="icon-sm" className={iconBtn} onClick={() => startEdit(f)} disabled={busy} aria-label={`Renommer le dossier « ${f.name} »`} title="Renommer">
                       <Pencil aria-hidden />
                     </Button>
-                    <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => setToDelete(f)} disabled={busy} aria-label={`Supprimer le dossier « ${f.name} »`} title="Supprimer">
+                    <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive pointer-coarse:size-10" onClick={() => setToDelete(f)} disabled={busy} aria-label={`Supprimer le dossier « ${f.name} »`} title="Supprimer">
                       <Trash2 aria-hidden />
                     </Button>
                   </>

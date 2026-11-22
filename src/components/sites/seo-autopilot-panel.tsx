@@ -62,19 +62,19 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
           <Label htmlFor="autopilot-on" className="flex items-center gap-1.5 text-sm font-medium">
             <Rocket className="size-4 text-muted-foreground" aria-hidden /> Activer le pilote automatique
           </Label>
-          <p className="text-xs text-muted-foreground">
+          <p id="autopilot-help" className="text-xs text-muted-foreground">
             Claude analyse ce site à intervalle régulier, puis ouvre des propositions de modification (PR) pour ses meilleures recommandations. Rien n&apos;est fusionné ni mis en ligne sans ta relecture.
           </p>
         </div>
-        <Switch id="autopilot-on" size="sm" checked={data.enabled} disabled={saving || blocked} onCheckedChange={(enabled) => void save({ enabled })} />
+        <Switch id="autopilot-on" size="sm" aria-describedby="autopilot-help" checked={data.enabled} disabled={saving || blocked} onCheckedChange={(enabled) => void save({ enabled })} />
       </div>
 
-      {blocked && <p className="text-xs text-muted-foreground">Choisis d&apos;abord le dépôt du code de ce site ci-dessus : c&apos;est là que les propositions de modification (PR) seront ouvertes.</p>}
+      {blocked && <p role="status" className="text-xs text-muted-foreground">Choisis d&apos;abord le dépôt du code de ce site ci-dessus : c&apos;est là que les propositions de modification (PR) seront ouvertes.</p>}
 
       {data.enabled && (
         <>
-          <dl className="grid gap-3 sm:grid-cols-2">
-            <Field label="Délai entre deux analyses">
+          <dl className="grid gap-3 sm:grid-cols-2" aria-busy={saving}>
+            <Field label="Délai entre deux analyses" htmlFor="autopilot-interval">
               <NativeSelect id="autopilot-interval" value={data.intervalDays} disabled={saving} onChange={(e) => void save({ intervalDays: Number(e.target.value) })}>
                 {[...INTERVALS, ...(INTERVALS.some(([d]) => d === data.intervalDays) ? [] : ([[data.intervalDays, `tous les ${data.intervalDays} jours`]] as const))].map(([d, label]) => (
                   <option key={d} value={d}>
@@ -83,7 +83,7 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
                 ))}
               </NativeSelect>
             </Field>
-            <Field label="Confié à Claude par analyse">
+            <Field label="Confié à Claude par analyse" htmlFor="autopilot-per">
               <NativeSelect id="autopilot-per" value={data.maxPerAnalysis} disabled={saving} onChange={(e) => void save({ maxPerAnalysis: Number(e.target.value) })}>
                 {PER_ANALYSIS.map(([n, label]) => (
                   <option key={n} value={n}>
@@ -93,7 +93,7 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
                 {!PER_ANALYSIS.some(([n]) => n === data.maxPerAnalysis) && <option value={data.maxPerAnalysis}>{data.maxPerAnalysis} propositions de modification (PR)</option>}
               </NativeSelect>
             </Field>
-            <Field label="Propositions de modification (PR) ouvertes au maximum">
+            <Field label="Propositions de modification (PR) ouvertes au maximum" htmlFor="autopilot-open">
               <NativeSelect id="autopilot-open" value={data.maxOpenPrs} disabled={saving} onChange={(e) => void save({ maxOpenPrs: Number(e.target.value) })}>
                 {withCurrent(OPEN_PRS, data.maxOpenPrs).map((n) => (
                   <option key={n} value={n}>
@@ -102,7 +102,7 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
                 ))}
               </NativeSelect>
             </Field>
-            <Field label="Budget du mois (Claude)">
+            <Field label="Budget du mois (Claude)" htmlFor="autopilot-budget">
               <NativeSelect id="autopilot-budget" value={data.monthlyBudgetUsd} disabled={saving} onChange={(e) => void save({ monthlyBudgetUsd: Number(e.target.value) })}>
                 {withCurrent(BUDGETS, data.monthlyBudgetUsd).map((n) => (
                   <option key={n} value={n}>
@@ -130,10 +130,14 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1">
-      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dt>
+        <label htmlFor={htmlFor} className="text-xs font-medium text-muted-foreground">
+          {label}
+        </label>
+      </dt>
       <dd>{children}</dd>
     </div>
   );

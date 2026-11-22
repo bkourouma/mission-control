@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
@@ -26,7 +26,17 @@ export function Field({
         {label}
         {optional && <span className="font-normal text-muted-foreground"> (facultatif)</span>}
       </Label>
-      {children}
+      {Children.map(children, (child) => {
+        if (!isValidElement(child) || typeof child.type === "symbol") return child;
+        const props = child.props as { "aria-describedby"?: string; "aria-invalid"?: boolean | "true" | "false" };
+        const describedBy = error ? `${id}-erreur` : hint ? `${id}-aide` : undefined;
+        if (!describedBy && !error) return child;
+        // Relie le champ à son aide ou à son erreur pour les lecteurs d'écran, sans écraser ce que le parent a déjà posé.
+        return cloneElement(child as ReactElement<Record<string, unknown>>, {
+          "aria-describedby": [props["aria-describedby"], describedBy].filter(Boolean).join(" ") || undefined,
+          ...(error && props["aria-invalid"] === undefined ? { "aria-invalid": true } : {}),
+        });
+      })}
       {error ? (
         <p id={`${id}-erreur`} role="alert" className="text-xs text-destructive">
           {error}

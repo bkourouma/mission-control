@@ -55,6 +55,12 @@ function ShellInner({ pathname, children }: { pathname: string; children: ReactN
 
   return (
     <div className="flex min-h-dvh">
+      <a
+        href="#contenu"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
+      >
+        Aller au contenu
+      </a>
       {/* ── Barre latérale (≥ md) ── */}
       <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex">
         <div className="flex items-center gap-2.5 px-4 py-4">
@@ -74,14 +80,17 @@ function ShellInner({ pathname, children }: { pathname: string; children: ReactN
               href={href}
               aria-current={isActive(href) ? "page" : undefined}
               className={cn(
-                "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
+                "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted-foreground transition-colors motion-reduce:transition-none outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-sidebar-accent hover:text-foreground",
                 isActive(href) && "bg-sidebar-accent font-medium text-foreground",
               )}
             >
               <Icon className="size-4" />
               <span className="flex-1">{label}</span>
               {href === "/inbox" && unread > 0 && (
-                <span className="rounded-full bg-primary/20 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
+                <span
+                  aria-label={`${unread} message${unread > 1 ? "s" : ""} non lu${unread > 1 ? "s" : ""}`}
+                  className="rounded-full bg-primary/20 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary"
+                >
                   {unread > 999 ? "999+" : unread}
                 </span>
               )}
@@ -91,7 +100,7 @@ function ShellInner({ pathname, children }: { pathname: string; children: ReactN
 
         <div className="mt-auto space-y-2 p-3 text-xs">
           {stale ? (
-            <div className="flex gap-2 rounded-lg bg-high/10 p-2.5 text-high ring-1 ring-high/25">
+            <div role="status" className="flex gap-2 rounded-lg bg-high/10 p-2.5 text-high ring-1 ring-high/25">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
               <p>
                 Synchronisation à l&apos;arrêt ({ago(lastSync)}). Lance <code className="font-mono">npm run worker</code>.
@@ -108,7 +117,7 @@ function ShellInner({ pathname, children }: { pathname: string; children: ReactN
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
+      <main id="contenu" tabIndex={-1} className="min-w-0 outline-none flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
 
       {/* ── Barre du bas (< md) ── */}
       <nav
@@ -121,14 +130,17 @@ function ShellInner({ pathname, children }: { pathname: string; children: ReactN
             href={href}
             aria-current={isActive(href) ? "page" : undefined}
             className={cn(
-              "relative flex min-w-[4.25rem] flex-1 shrink-0 flex-col items-center gap-0.5 py-2 text-[11px] text-muted-foreground",
-              isActive(href) && "font-medium text-primary",
+              "relative flex min-w-[4.25rem] flex-1 shrink-0 flex-col items-center gap-0.5 min-h-14 justify-center py-2 text-[11px] text-muted-foreground outline-none transition-colors motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isActive(href) && "font-semibold text-primary after:absolute after:top-0 after:h-0.5 after:w-8 after:rounded-full after:bg-primary",
             )}
           >
             <Icon className="size-5" />
             {short}
             {href === "/inbox" && unread > 0 && (
-              <span className="absolute top-1 left-1/2 ml-2 rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground tabular-nums">
+              <span
+                aria-label={`${unread} message${unread > 1 ? "s" : ""} non lu${unread > 1 ? "s" : ""}`}
+                className="absolute top-1 left-1/2 ml-2 rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground tabular-nums"
+              >
                 {unread > 99 ? "99+" : unread}
               </span>
             )}

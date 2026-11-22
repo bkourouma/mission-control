@@ -258,6 +258,7 @@ function Variations({ view }: { view: LandscapeView }) {
           </tbody>
         </table>
       </div>
+      <p className="text-xs text-muted-foreground">Position moy. : écart entre les positions moyennes des deux semaines comparées (positif = votre site monte). Hausses / baisses : nombre de mots-clés qui ont gagné ou perdu des places.</p>
       {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
     </Panel>
   );

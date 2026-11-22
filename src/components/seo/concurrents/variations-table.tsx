@@ -38,10 +38,11 @@ export function VariationsTable({ rows, depth, fileName }: { rows: VariationRow[
   const columns = useMemo<DataColumn<VariationRow>[]>(
     () => [
       { key: "query", header: "Mot-clé", accessor: (r) => r.query, render: (r) => <span className="break-words font-medium">{r.query}</span> },
-      { key: "volume", header: "Volume", numeric: true, hideOnMobile: true, accessor: (r) => r.volume, render: (r) => formatCount(r.volume) },
+      { key: "volume", header: "Volume", title: "Recherches par mois", numeric: true, hideOnMobile: true, accessor: (r) => r.volume, render: (r) => formatCount(r.volume) },
       {
         key: "before",
         header: "Avant",
+        title: "Position au début de la fenêtre",
         numeric: true,
         accessor: (r) => r.before,
         render: (r) => (r.before === null ? <span className="text-xs text-muted-foreground">{out}</span> : formatPosition(r.before, 0)),
@@ -50,6 +51,7 @@ export function VariationsTable({ rows, depth, fileName }: { rows: VariationRow[
       {
         key: "after",
         header: "Après",
+        title: "Position au dernier relevé",
         numeric: true,
         accessor: (r) => r.after,
         render: (r) => (r.after === null ? <span className="text-xs text-muted-foreground">{out}</span> : formatPosition(r.after, 0)),
@@ -68,6 +70,7 @@ export function VariationsTable({ rows, depth, fileName }: { rows: VariationRow[
       {
         key: "url",
         header: "Page",
+        title: "Page du domaine qui se classe sur ce mot-clé",
         hideOnMobile: true,
         accessor: (r) => r.url,
         render: (r) => {

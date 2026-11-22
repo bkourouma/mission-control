@@ -18,13 +18,13 @@ export default async function HomePage() {
     <div className="mx-auto max-w-[1400px] space-y-4 p-4 md:p-6">
       <AutoRefresh />
 
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight">Centre de pilotage</h1>
+      <header className="min-w-0">
+        <h1 className="truncate text-xl font-semibold tracking-tight md:text-2xl">Centre de pilotage</h1>
         <p className="text-sm text-muted-foreground first-letter:uppercase">{today}</p>
       </header>
 
       {/* 1 · Bandeau de statut */}
-      <section aria-label="Statut" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <section aria-label="Statut du système et des messages" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <VpsHealthTile health={data.health} />
         <EmailStatTiles />
         <WhatsAppAlertsTile alerts={data.alerts} />

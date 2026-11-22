@@ -88,7 +88,7 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>{load.message}</span>
           </p>
-          <Button type="button" variant="outline" onClick={() => void refresh(false)}>
+          <Button type="button" variant="outline" onClick={() => void refresh(false)} className="pointer-coarse:h-10">
             Réessayer
           </Button>
         </div>

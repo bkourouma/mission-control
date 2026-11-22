@@ -135,6 +135,7 @@ export default async function SeoTraficPage({
           }
           hint={ga4Hint}
           href={ga4Href}
+          help="Actions importantes réalisées par les visiteurs venus de la recherche (événements de conversion GA4 : formulaire envoyé, appel…)."
         />
         <KpiCard
           label="Taux de conv."
@@ -150,6 +151,7 @@ export default async function SeoTraficPage({
           }
           hint={ga4Hint}
           href={ga4Href}
+          help="Part des sessions organiques qui ont abouti à une conversion : conversions divisées par sessions."
         />
         <UmamiVisitorsKpi siteId={siteId} periodQuery={periodQuery} />
       </section>

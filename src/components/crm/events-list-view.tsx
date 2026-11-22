@@ -52,13 +52,13 @@ export function EventsListView() {
       {/* Filtres */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect aria-label="Période des événements" value={when} onChange={(e) => setWhen(e.target.value as "upcoming" | "past" | "all")} className="w-auto">
+          <NativeSelect aria-label="Période" value={when} onChange={(e) => setWhen(e.target.value as "upcoming" | "past" | "all")} className="w-auto">
             <option value="all">Tous les événements</option>
             <option value="upcoming">À venir uniquement</option>
             <option value="past">Passés uniquement</option>
           </NativeSelect>
 
-          <NativeSelect aria-label="Filtrer par campagne" value={campaignId} onChange={(e) => setCampaignId(e.target.value)} className="w-auto">
+          <NativeSelect aria-label="Campagne" value={campaignId} onChange={(e) => setCampaignId(e.target.value)} className="w-auto">
             <option value="">Toutes les campagnes</option>
             {(campaigns.data?.campaigns ?? []).map((c) => (
               <option key={c.id} value={c.id}>
@@ -68,7 +68,7 @@ export function EventsListView() {
           </NativeSelect>
         </div>
 
-        <span className="text-muted-foreground">{data?.events.length ?? 0} événement(s)</span>
+        <span className="text-muted-foreground" role="status" aria-live="polite">{data?.events.length ?? 0} événement(s)</span>
       </div>
 
       {unknownCampaign && (
@@ -84,7 +84,7 @@ export function EventsListView() {
         ) : !data?.events || data.events.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground space-y-3 rounded-xl border border-border bg-card">
             <Calendar className="mx-auto size-8 text-muted-foreground/60" />
-            <p>Aucun événement ne correspond à cette sélection.</p>
+            <p>{when === "all" && !campaignId ? "Aucun événement pour l'instant." : "Aucun événement ne correspond à ces filtres. Essayez « Tous les événements »."}</p>
             <Button variant="outline" size="sm" onClick={() => setFormOpen(true)}>
               Créer un événement
             </Button>
@@ -94,7 +94,7 @@ export function EventsListView() {
             <Link
               key={ev.id}
               href={`/events/${ev.id}`}
-              className="block rounded-xl border border-border bg-card p-4 hover:border-primary/50 transition-colors space-y-3"
+              className="block rounded-xl border border-border bg-card p-4 hover:border-primary/50 transition-colors space-y-3 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>

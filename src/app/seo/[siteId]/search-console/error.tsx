@@ -10,7 +10,7 @@ export default function SearchConsoleError({ retry }: { error: Error & { digest?
         <AlertTriangle className="size-6 text-urgent" aria-hidden />
         <h1 className="text-base font-semibold">Les données Search Console n&apos;ont pas pu être chargées</h1>
         <p className="max-w-md text-sm text-muted-foreground">Une erreur est survenue en lisant les données. Réessayez dans un instant ; si le problème persiste, consultez les journaux du serveur.</p>
-        <Button type="button" variant="outline" onClick={() => retry()}>
+        <Button type="button" variant="outline" onClick={() => retry()} className="pointer-coarse:min-h-10">
           Réessayer
         </Button>
       </div>

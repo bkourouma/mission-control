@@ -37,6 +37,7 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
     try {
       await api(`/api/accounts/${account.id}`, { method: "PATCH", body: { enabled } });
       await refresh();
+      toast.success(enabled ? `Synchronisation de « ${account.label} » activée.` : `Synchronisation de « ${account.label} » désactivée.`);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -64,14 +65,14 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
         <span className="mt-1 size-3 shrink-0 rounded-full" style={{ backgroundColor: account.color }} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold">{account.label}</h3>
-            <span className={cn("rounded-md px-1.5 py-0.5 text-[11px] leading-none font-semibold ring-1", st.cls)}>{st.label}</span>
+            <h3 className="min-w-0 max-w-full truncate font-semibold">{account.label}</h3>
+            <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-[11px] leading-none font-semibold ring-1", st.cls)}>{st.label}</span>
             {account.demo && <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] leading-none font-medium text-muted-foreground ring-1 ring-border">Démo</span>}
           </div>
-          <p className="mt-0.5 truncate text-sm text-muted-foreground">{account.email}</p>
+          <p className="mt-0.5 truncate text-sm text-muted-foreground" title={account.email}>{account.email}</p>
           <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
-              {account.provider === "GMAIL" ? <Mail className="size-3.5" /> : <Server className="size-3.5" />}
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+              {account.provider === "GMAIL" ? <Mail className="size-3.5 shrink-0" /> : <Server className="size-3.5 shrink-0" />}
               {account.provider === "GMAIL" ? "Gmail · OAuth2" : (account.imap?.host ?? "IMAP")}
             </span>
             <span>
@@ -107,9 +108,9 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
 
       {broken && (
         <div className="mt-3 flex items-start gap-2 rounded-lg bg-urgent/8 p-3 text-sm ring-1 ring-urgent/20">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-urgent" />
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-urgent" aria-hidden />
           <div className="min-w-0 flex-1 space-y-2">
-            <p className="text-foreground/90">{account.lastError ?? "La dernière synchronisation a échoué."}</p>
+            <p role="alert" className="break-words text-foreground/90">{account.lastError ?? "La dernière synchronisation a échoué."}</p>
             <div className="flex flex-wrap gap-2">
               {account.provider === "GMAIL" ? (
                 <Link href={`/api/oauth/google/start?label=${encodeURIComponent(account.label)}`} className={buttonVariants({ size: "sm", variant: "outline" })} prefetch={false}>
@@ -132,7 +133,7 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
 
       <div className="mt-3 flex items-center gap-2 border-t border-border/60 pt-3">
         <Switch id={`en-${account.id}`} size="sm" checked={account.enabled} disabled={busy} onCheckedChange={toggle} />
-        <label htmlFor={`en-${account.id}`} className="text-xs text-muted-foreground">
+        <label htmlFor={`en-${account.id}`} className="py-2 text-xs text-muted-foreground">
           Synchronisation {account.enabled ? "active" : "désactivée"}
         </label>
       </div>
@@ -140,11 +141,11 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
       <AccountSettingsDialog account={account} open={settingsOpen} onOpenChange={setSettingsOpen} />
 
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Supprimer « {account.label} » ?</DialogTitle>
             <DialogDescription>
-              Le compte, ses identifiants chiffrés et ses emails enregistrés ici seront effacés de Mission Control. Tes messages restent intacts chez {account.provider === "GMAIL" ? "Gmail" : "ton fournisseur"}.
+              Cette action est irréversible. Le compte, ses identifiants chiffrés et ses emails enregistrés ici seront effacés de Mission Control. Tes messages restent intacts chez {account.provider === "GMAIL" ? "Gmail" : "ton fournisseur"}.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -152,7 +153,7 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
               Annuler
             </Button>
             <Button variant="destructive" onClick={remove} disabled={busy}>
-              {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} Supprimer
+              {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {busy ? "Suppression…" : "Supprimer définitivement"}
             </Button>
           </DialogFooter>
         </DialogContent>

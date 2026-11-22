@@ -103,16 +103,17 @@ export function TaskCard({ task, today, busy = false, showStatus = true, onChang
               size="sm"
               variant={a.to === "DONE" ? "default" : "outline"}
               disabled={busy || !onChangeStatus}
+              aria-label={`${a.label} : ${task.title}`}
               onClick={() => onChangeStatus?.(task, a.to)}
             >
               {a.label}
             </Button>
           ))}
-          <Button type="button" size="sm" variant="ghost" disabled={busy || !onEdit} onClick={() => onEdit?.(task)}>
+          <Button type="button" size="sm" variant="ghost" disabled={busy || !onEdit} aria-label={`Modifier la tâche : ${task.title}`} onClick={() => onEdit?.(task)}>
             <Pencil aria-hidden />
             Modifier
           </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={busy || !onDelete} onClick={() => onDelete?.(task)}>
+          <Button type="button" size="sm" variant="ghost" disabled={busy || !onDelete} aria-label={`Supprimer la tâche : ${task.title}`} onClick={() => onDelete?.(task)}>
             <Trash2 aria-hidden />
             Supprimer
           </Button>

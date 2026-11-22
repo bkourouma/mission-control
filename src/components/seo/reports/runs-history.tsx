@@ -154,13 +154,13 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
           <>
             {run.summary ? (
               // Texte brut : React l'échappe, les retours à la ligne sont conservés.
-              <div className="whitespace-pre-line break-words text-sm">{run.summary}</div>
+              <div className="max-w-[75ch] whitespace-pre-line break-words text-sm leading-7">{run.summary}</div>
             ) : (
               <p className="text-sm text-muted-foreground">Aucun résumé (l&apos;IA n&apos;était pas disponible).</p>
             )}
             {run.summaryEditedAt && <p className="text-xs text-muted-foreground">Résumé modifié à la main.</p>}
             {editable ? (
-              <Button type="button" variant="outline" size="sm" onClick={startEdit}>
+              <Button type="button" variant="outline" size="sm" aria-label={`${run.summary ? "Modifier" : "Écrire"} le résumé du rapport ${periodText}`} onClick={startEdit}>
                 {run.summary ? "Modifier le résumé" : "Écrire un résumé"}
               </Button>
             ) : (
@@ -175,6 +175,7 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
           <a
             href={api.pdfHref(report.id, run.id)}
             download
+            aria-label={`Télécharger le PDF du rapport ${periodText}`}
             className="inline-flex h-10 items-center justify-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             Télécharger le PDF
@@ -183,7 +184,7 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
           <span className="text-sm text-muted-foreground">Pas de PDF</span>
         )}
         {canOfferSend(run.status) && (
-          <Button type="button" className="pointer-coarse:min-h-10" disabled={blocked !== null || sending} onClick={() => {
+          <Button type="button" className="pointer-coarse:min-h-10" aria-label={`Envoyer le rapport ${periodText}`} disabled={blocked !== null || sending} onClick={() => {
             setSendError(null);
             setSendOpen(true);
           }}>
@@ -248,6 +249,7 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
   const [producing, setProducing] = useState(false);
   const [produceError, setProduceError] = useState<string | null>(null);
   const [produced, setProduced] = useState(false);
+  const [filter, setFilter] = useState<"ALL" | ReportRunStatus>("ALL");
 
   useEffect(() => {
     let active = true;
@@ -306,7 +308,7 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
       )}
 
       {load.state === "loading" && (
-        <div aria-busy="true" className="space-y-3">
+        <div role="status" aria-busy="true" className="space-y-3">
           <span className="sr-only">Chargement de l&apos;historique…</span>
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
@@ -330,13 +332,35 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
       )}
       {load.state === "ready" &&
         (load.runs.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucun rapport produit pour l&apos;instant. Cliquez sur Produire maintenant ou attendez la prochaine échéance.</p>
+          <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Aucun rapport produit pour l&apos;instant. Cliquez sur Produire maintenant ou attendez la prochaine échéance.</p>
         ) : (
-          <ul className="space-y-3">
-            {load.runs.map((run) => (
-              <RunCard key={run.id} report={report} run={run} api={api} onChange={replace} />
-            ))}
-          </ul>
+          <div className="space-y-3">
+            {load.runs.length > 1 && (
+              <div role="group" aria-label="Filtrer par statut" className="flex flex-wrap gap-2">
+                {(["ALL", "DRAFT", "READY", "SENT", "FAILED"] as const).map((value) => {
+                  const count = value === "ALL" ? load.runs.length : load.runs.filter((r) => r.status === value).length;
+                  if (value !== "ALL" && count === 0) return null;
+                  return (
+                    <Button key={value} type="button" size="sm" variant={filter === value ? "default" : "outline"} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+                      {value === "ALL" ? "Tous" : REPORT_RUN_STATUS_LABELS[value]} ({count})
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
+            {(() => {
+              const shown = filter === "ALL" ? load.runs : load.runs.filter((r) => r.status === filter);
+              return shown.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Aucun rapport avec ce statut. Choisissez « Tous » pour tout afficher.</p>
+              ) : (
+                <ul className="space-y-3">
+                  {shown.map((run) => (
+                    <RunCard key={run.id} report={report} run={run} api={api} onChange={replace} />
+                  ))}
+                </ul>
+              );
+            })()}
+          </div>
         ))}
     </Panel>
   );

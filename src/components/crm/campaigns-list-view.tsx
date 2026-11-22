@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, ChevronRight, Edit2, Layers, Plus, Target, Trash2 } from "lucide-react";
+import { ChevronRight, Edit2, Plus, Target, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -13,10 +13,9 @@ import { api } from "@/lib/api-client";
 import { CAMPAIGN_STATUS_LABEL } from "@/lib/crm/core";
 import type { CampaignDto } from "@/lib/crm/dto";
 import { useCampaigns, useInvalidateCrm } from "@/lib/crm-hooks";
-import { shortDate } from "@/lib/format";
 
 export function CampaignsListView() {
-  const { data, isPending } = useCampaigns();
+  const { data, isPending, isError, error, refetch } = useCampaigns();
   const invalidate = useInvalidateCrm();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<CampaignDto | undefined>();
@@ -64,6 +63,13 @@ export function CampaignsListView() {
       <div className="space-y-4">
         {isPending ? (
           [1, 2, 3].map((i) => <Skeleton key={i} className="h-36 w-full rounded-xl" />)
+        ) : isError ? (
+          <div role="alert" className="space-y-3 rounded-xl border border-urgent/30 bg-urgent/10 p-4 text-sm text-urgent">
+            <p>{error instanceof Error ? error.message : "Les campagnes n'ont pas pu être chargées."}</p>
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              Réessayer
+            </Button>
+          </div>
         ) : !data?.campaigns || data.campaigns.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground space-y-3 rounded-xl border border-border bg-card">
             <Target className="mx-auto size-8 text-muted-foreground/60" />
@@ -79,14 +85,14 @@ export function CampaignsListView() {
               className="rounded-xl border border-border bg-card p-4 space-y-3 hover:border-primary/50 transition-colors"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold uppercase tracking-wider text-primary">
                       {c.productName || "Multi-produits"}
                     </span>
                     <span className="text-xs text-muted-foreground">· {CAMPAIGN_STATUS_LABEL[c.status]}</span>
                   </div>
-                  <h3 className="text-base font-semibold text-foreground mt-0.5">{c.name}</h3>
+                  <h3 className="mt-0.5 break-words text-base font-semibold text-foreground">{c.name}</h3>
                   {c.objective && <p className="text-xs text-muted-foreground mt-1">{c.objective}</p>}
                 </div>
 
@@ -94,6 +100,7 @@ export function CampaignsListView() {
                   <Button
                     size="xs"
                     variant="outline"
+                    aria-label={`Modifier la campagne ${c.name}`}
                     onClick={() => {
                       setEditing(c);
                       setFormOpen(true);
@@ -101,16 +108,16 @@ export function CampaignsListView() {
                   >
                     <Edit2 className="size-3" /> Modifier
                   </Button>
-                  <Button size="icon-xs" variant="ghost" onClick={() => setDeleting(c)} title="Supprimer" aria-label={`Supprimer ${c.name}`}>
-                    <Trash2 className="size-3 text-destructive" />
+                  <Button size="icon-xs" variant="ghost" onClick={() => setDeleting(c)} title="Supprimer" aria-label={`Supprimer la campagne ${c.name}`}>
+                    <Trash2 className="size-3 text-destructive" aria-hidden="true" />
                   </Button>
                 </div>
               </div>
 
               {/* Stats globales de la campagne */}
               <div className="pt-2 border-t border-border/50 space-y-1.5">
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <div className="flex gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1">
                     <span>
                       <strong className="text-foreground">{c.eventCount}</strong> événement(s)
                     </span>
@@ -124,7 +131,7 @@ export function CampaignsListView() {
                       <strong className="text-primary">{c.counts.attended}</strong> présents réels
                     </span>
                   </div>
-                  <Link href={`/events?campaignId=${c.id}`} className="text-primary hover:underline flex items-center gap-1">
+                  <Link href={`/events?campaignId=${c.id}`} className="flex items-center gap-1 text-primary hover:underline pointer-coarse:py-2">
                     Voir les événements <ChevronRight className="size-3" />
                   </Link>
                 </div>
@@ -147,7 +154,7 @@ export function CampaignsListView() {
         busy={busy}
         onConfirm={handleDelete}
       >
-        La campagne sera supprimée. Les événements qui lui étaient rattachés seront conservés comme événements individuels.
+        La campagne sera supprimée. Les événements qui lui étaient rattachés seront conservés comme événements individuels. Cette action est irréversible.
       </ConfirmDialog>
     </Page>
   );

@@ -203,6 +203,9 @@ export function OperationsScreen({
             value={siteId}
             disabled={busy}
             onChange={(e) => {
+              // Même site : ne rien vider. Sinon `data` repasserait à null sans que l'effet de chargement (qui ne
+              // dépend que de siteId et refresh) ne soit relancé, et l'écran resterait sur « Chargement… ».
+              if (e.target.value === siteId) return;
               setData(null);
               setSiteId(e.target.value);
               setError("");

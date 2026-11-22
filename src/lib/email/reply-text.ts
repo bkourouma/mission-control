@@ -33,17 +33,17 @@ type Piece = { text: string; sep: string | null };
  * « "Dupont, Jean" <j@x.fr> » reste un seul morceau. Un guillemet ou un chevron jamais refermé est traité
  * comme un caractère ordinaire (on redécoupe à partir de lui), pour ne pas avaler la suite de la saisie.
  */
-function splitPieces(input: string, literalFrom = Infinity): Piece[] {
+function splitPieces(input: string, literalFrom = Infinity, parens = false): Piece[] {
   const pieces: Piece[] = [];
   let current = "";
-  let closer: string | null = null; // caractère attendu pour sortir du groupe en cours (« " » ou « > »)
+  let closer: string | null = null; // caractère attendu pour sortir du groupe en cours (« " », « > » ou « ) »)
   let openedAt = -1;
   for (let i = 0; i < input.length; i++) {
     const ch = input[i];
     if (closer) {
       if (ch === closer) closer = null;
-    } else if (i < literalFrom && (ch === '"' || ch === "<")) {
-      closer = ch === '"' ? '"' : ">";
+    } else if (i < literalFrom && (ch === '"' || ch === "<" || (parens && ch === "("))) {
+      closer = ch === '"' ? '"' : ch === "<" ? ">" : ")";
       openedAt = i;
     } else if (ch === "," || ch === ";" || ch === "\n") {
       pieces.push({ text: current.trim(), sep: ch });
@@ -52,14 +52,14 @@ function splitPieces(input: string, literalFrom = Infinity): Piece[] {
     }
     current += ch;
   }
-  if (closer) return splitPieces(input, openedAt);
+  if (closer) return splitPieces(input, openedAt, parens);
   pieces.push({ text: current.trim(), sep: null });
   return pieces;
 }
 
 /**
- * Les destinataires d'une saisie libre, un par morceau. Règles de découpe communes à `parseRecipients` et
- * `unparsedRecipients` : voir `splitPieces`. En plus, un morceau sans adresse suivi d'une VIRGULE puis d'un
+ * Les destinataires d'une saisie libre, un par morceau (découpe : voir `splitPieces`), base de `parseRecipients`.
+ * `unparsedRecipients` part de la même découpe, avec des règles de rattachement plus larges. En plus, un morceau sans adresse suivi d'une VIRGULE puis d'un
  * « Nom <adresse> » est le début du nom à la Outlook (« Dupont, Jean <j@x.fr> ») : les deux sont recollés.
  * Après un point-virgule ou un retour à la ligne, rien n'est recollé (« oubli ; Bob <b@y.fr> » reste une erreur).
  */
@@ -89,12 +89,44 @@ export function parseRecipients(input: string): string[] {
   return [...new Set(found.map((a) => a.toLowerCase().replace(/[.)]+$/, "")))];
 }
 
+/** Un morceau qui porte un nom en plus de son adresse (« Jean j@x.fr », « Jr. <j@x.fr> »), pas une adresse nue. */
+function hasName(piece: string): boolean {
+  return piece.replace(new RegExp(ADDRESS.source, "g"), "").replace(/[<>()"'\s]/g, "") !== "";
+}
+
 /**
- * Morceaux de la saisie (mêmes règles de découpe que `parseRecipients`) qui ne contiennent aucune adresse :
- * « a@x.com, pas-une-adresse » → ["pas-une-adresse"]. Sert à prévenir l'utilisateur au lieu d'ignorer en silence
- * un destinataire mal saisi (il croirait l'avoir mis en copie). Un nom contenant une virgule
- * (« "Dupont, Jean" <j@x.fr> », « Dupont, Jean <j@x.fr> ») n'est pas une erreur.
+ * Morceaux de la saisie qui ne contiennent aucune adresse : « a@x.com, pas-une-adresse » → ["pas-une-adresse"].
+ * Sert à prévenir l'utilisateur au lieu d'ignorer en silence un destinataire mal saisi (il croirait l'avoir mis
+ * en copie). N'est PAS une erreur, parce que `parseRecipients` en tire bien l'adresse voulue :
+ * - un nom entre guillemets, chevrons ou parenthèses (commentaire RFC 5322) : « "Dupont, Jean" <j@x.fr> »,
+ *   « j@x.fr (Dupont, Jean) » ;
+ * - une SUITE de fragments sans adresse séparés par des virgules, rattachée au morceau avec adresse qui la suit
+ *   quand celui-ci porte aussi un nom (« Dupont, Jean j@x.fr », « Dupont, Jean, Jr. <j@x.fr> »), ou, après un
+ *   retour à la ligne, quand il commence par un chevron (« Dupont, Jean⏎<j@x.fr> »).
+ * Restent signalés : un fragment en fin de saisie (« a@x.fr, kadi »), suivi d'un point-virgule
+ * (« oubli ; Bob <b@y.fr> »), d'un retour à la ligne puis d'un autre nom, ou d'une adresse nue (« kadi, b@y.fr »).
+ * L'extraction (`parseRecipients`, `splitRecipients`) n'est pas concernée par ces règles.
  */
 export function unparsedRecipients(input: string): string[] {
-  return splitRecipients(input).filter((piece) => !hasAddress(piece));
+  const pieces = splitPieces(input, Infinity, true).filter((p) => p.text);
+  const bad: string[] = [];
+  let run: Piece[] = []; // fragments sans adresse en attente, reliés entre eux par des virgules
+  for (const piece of pieces) {
+    if (!hasAddress(piece.text)) {
+      if (run.length && run[run.length - 1].sep !== ",") {
+        bad.push(...run.map((p) => p.text));
+        run = [];
+      }
+      run.push(piece);
+      continue;
+    }
+    if (run.length) {
+      const link = run[run.length - 1].sep;
+      const attached = (link === "," && hasName(piece.text)) || (link === "\n" && piece.text.startsWith("<"));
+      if (!attached) bad.push(...run.map((p) => p.text));
+      run = [];
+    }
+  }
+  bad.push(...run.map((p) => p.text));
+  return bad;
 }

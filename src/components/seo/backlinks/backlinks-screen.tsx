@@ -39,7 +39,7 @@ export function BacklinksScreen({ siteId }: { siteId: string }) {
   const base = useTabIds();
 
   const header = (
-    <SectionHeader title="Backlinks" description="Les sites qui font un lien vers le vôtre, l'autorité estimée de votre domaine et son évolution." />
+    <SectionHeader as="h2" title="Backlinks" description="Les sites qui font un lien vers le vôtre, l'autorité estimée de votre domaine et son évolution." />
   );
 
   if (loadError && !overview) {

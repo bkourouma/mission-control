@@ -80,6 +80,7 @@ export function ContactsListView() {
           <div className="relative flex-1">
             <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
             <Input
+              aria-label="Rechercher un prospect"
               placeholder="Rechercher par nom, e-mail, entreprise, ville, où vous l'avez vu..."
               value={searchVal}
               onChange={(e) => setSearchVal(e.target.value)}
@@ -93,6 +94,7 @@ export function ContactsListView() {
 
         <div className="flex flex-wrap gap-2 text-xs">
           <NativeSelect
+            aria-label="Filtrer par statut"
             value={status}
             onChange={(e) => updateParam("status", e.target.value || null)}
             className="w-auto min-w-32"
@@ -106,6 +108,7 @@ export function ContactsListView() {
           </NativeSelect>
 
           <NativeSelect
+            aria-label="Filtrer par source"
             value={source}
             onChange={(e) => updateParam("source", e.target.value || null)}
             className="w-auto min-w-32"
@@ -119,6 +122,7 @@ export function ContactsListView() {
           </NativeSelect>
 
           <NativeSelect
+            aria-label="Filtrer par produit d'intérêt"
             value={productId}
             onChange={(e) => updateParam("productId", e.target.value || null)}
             className="w-auto min-w-36"
@@ -133,6 +137,7 @@ export function ContactsListView() {
 
           {data?.tags && data.tags.length > 0 && (
             <NativeSelect
+              aria-label="Filtrer par étiquette"
               value={tag}
               onChange={(e) => updateParam("tag", e.target.value || null)}
               className="w-auto min-w-28"

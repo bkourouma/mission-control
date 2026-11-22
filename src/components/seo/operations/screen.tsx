@@ -190,7 +190,7 @@ export function OperationsScreen({
     }
   }
   return (
-    <main className="space-y-6 p-4 md:p-6">
+    <div className="space-y-6 p-4 md:p-6">
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Opérations SEO</h1>
@@ -855,6 +855,6 @@ export function OperationsScreen({
           </section>
         </>
       )}
-    </main>
+    </div>
   );
 }

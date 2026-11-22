@@ -58,7 +58,7 @@ function CardBody({ card, onOpen, handle, overlay = false }: { card: CardDto; on
       className={cn(
         "group/card flex items-start gap-1 rounded-lg border bg-card p-2.5 shadow-xs transition-colors",
         card.status === "BLOCKED" ? "border-urgent/35" : "border-border hover:border-primary/40",
-        overlay && "rotate-1 cursor-grabbing shadow-xl ring-2 ring-primary/50",
+        overlay && "cursor-grabbing shadow-xl ring-2 ring-primary/50",
       )}
     >
       {handle}
@@ -349,7 +349,7 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
   if (error || !project) {
     return (
       <div className="mx-auto max-w-md p-10 text-center">
-        <p className="font-medium">Projet introuvable</p>
+        <h1 className="font-medium">Projet introuvable</h1>
         <p className="mt-1 text-sm text-muted-foreground">{error?.message ?? "Il a peut-être été supprimé."}</p>
         <Link href="/projects" className="mt-4 inline-block text-sm text-primary underline-offset-2 hover:underline">
           ← Retour aux projets

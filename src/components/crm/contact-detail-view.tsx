@@ -55,7 +55,7 @@ export function ContactDetailView({ id }: { id: string }) {
     return (
       <Page wide>
         <div className="py-12 text-center text-sm text-muted-foreground space-y-3">
-          <p>Ce prospect est introuvable ou a été supprimé.</p>
+          <h1>Ce prospect est introuvable ou a été supprimé.</h1>
           <Link href="/crm/contacts" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted">
             Retour aux prospects
           </Link>

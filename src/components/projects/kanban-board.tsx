@@ -349,7 +349,7 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
   if (error || !project) {
     return (
       <div className="mx-auto max-w-md p-10 text-center">
-        <p className="font-medium">Projet introuvable</p>
+        <h1 className="font-medium">Projet introuvable</h1>
         <p className="mt-1 text-sm text-muted-foreground">{error?.message ?? "Il a peut-être été supprimé."}</p>
         <Link href="/projects" className="mt-4 inline-block text-sm text-primary underline-offset-2 hover:underline">
           ← Retour aux projets

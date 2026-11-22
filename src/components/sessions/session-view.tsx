@@ -53,7 +53,7 @@ export function SessionView({ id }: { id: string }) {
   if (notFound) {
     return (
       <div className="mx-auto max-w-md p-10 text-center">
-        <p className="font-medium">Session introuvable</p>
+        <h1 className="font-medium">Session introuvable</h1>
         <p className="mt-1 text-sm text-muted-foreground">{error}</p>
         <Link href="/sessions" className="mt-4 inline-block text-sm text-primary underline-offset-2 hover:underline">
           ← Retour aux sessions

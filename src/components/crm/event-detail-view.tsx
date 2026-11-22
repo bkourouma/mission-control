@@ -82,7 +82,7 @@ export function EventDetailView({ id }: { id: string }) {
     return (
       <Page wide>
         <div className="py-12 text-center text-sm text-muted-foreground space-y-3">
-          <p>Cet événement est introuvable ou a été supprimé.</p>
+          <h1>Cet événement est introuvable ou a été supprimé.</h1>
           <Link href="/events" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted">
             Retour aux événements
           </Link>

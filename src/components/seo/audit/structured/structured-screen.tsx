@@ -359,6 +359,7 @@ export function StructuredScreen({ siteId }: { siteId: string }) {
   return (
     <div className="min-w-0 space-y-6">
       <SectionHeader
+        as="h2"
         title="Données structurées"
         description="JSON-LD, microdonnées et RDFa détectés sur vos pages, avec les erreurs et avertissements à corriger."
         actions={

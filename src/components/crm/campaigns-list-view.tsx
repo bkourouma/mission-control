@@ -101,7 +101,7 @@ export function CampaignsListView() {
                   >
                     <Edit2 className="size-3" /> Modifier
                   </Button>
-                  <Button size="icon-xs" variant="ghost" onClick={() => setDeleting(c)} title="Supprimer">
+                  <Button size="icon-xs" variant="ghost" onClick={() => setDeleting(c)} title="Supprimer" aria-label={`Supprimer ${c.name}`}>
                     <Trash2 className="size-3 text-destructive" />
                   </Button>
                 </div>

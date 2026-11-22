@@ -82,6 +82,7 @@ export function EventDetailView({ id }: { id: string }) {
     return (
       <Page wide>
         <div className="py-12 text-center text-sm text-muted-foreground space-y-3">
+          <h1 className="text-base font-semibold text-foreground">Événement introuvable</h1>
           <p>Cet événement est introuvable ou a été supprimé.</p>
           <Link href="/events" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted">
             Retour aux événements
@@ -215,7 +216,7 @@ export function EventDetailView({ id }: { id: string }) {
                 <UserCheck data-icon="inline-start" /> Clôturer
               </Button>
             )}
-            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer">
+            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer" aria-label="Supprimer l'événement">
               <Trash2 className="size-4 text-destructive" />
             </Button>
           </>
@@ -260,12 +261,14 @@ export function EventDetailView({ id }: { id: string }) {
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <Input
+              aria-label="Chercher un invité"
               placeholder="Chercher un invité..."
               value={searchGuest}
               onChange={(e) => setSearchGuest(e.target.value)}
               className="w-48 h-8"
             />
             <NativeSelect
+              aria-label="Filtrer les invités par état"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
               className="w-auto h-8"
@@ -302,6 +305,13 @@ export function EventDetailView({ id }: { id: string }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
+                {filteredGuests.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 px-3 text-center text-xs text-muted-foreground">
+                      Aucun invité ne correspond à cette recherche.
+                    </td>
+                  </tr>
+                )}
                 {filteredGuests.map((g) => (
                   <tr key={g.id} className="hover:bg-muted/20 transition-colors">
                     <td className="py-2.5 px-3">
@@ -344,6 +354,7 @@ export function EventDetailView({ id }: { id: string }) {
                           rel="noreferrer"
                           className="text-muted-foreground hover:text-foreground"
                           title="Ouvrir la page de réponse publique"
+                          aria-label={`Ouvrir la page de réponse de ${g.name}`}
                         >
                           <ExternalLink className="size-3.5" />
                         </a>
@@ -377,6 +388,7 @@ export function EventDetailView({ id }: { id: string }) {
                           variant="ghost"
                           onClick={() => handleRemoveGuest(g.id)}
                           title="Retirer de la liste"
+                          aria-label={`Retirer ${g.name} de la liste`}
                         >
                           <Trash2 className="size-3 text-destructive" />
                         </Button>
@@ -502,18 +514,21 @@ function AddGuestsDialog({
             </h3>
             <div className="grid gap-2 sm:grid-cols-3">
               <Input
+                aria-label="Ville ciblée"
                 placeholder="Ville (ex. Abidjan)"
                 value={targetCity}
                 onChange={(e) => setTargetCity(e.target.value)}
                 className="h-8 text-xs"
               />
               <Input
+                aria-label="Étiquette ciblée"
                 placeholder="Étiquette (#vip)"
                 value={targetTag}
                 onChange={(e) => setTargetTag(e.target.value)}
                 className="h-8 text-xs"
               />
               <NativeSelect
+                aria-label="Statut ciblé"
                 value={targetStatus}
                 onChange={(e) => setTargetStatus(e.target.value)}
                 className="h-8 text-xs"

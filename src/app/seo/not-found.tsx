@@ -11,7 +11,7 @@ export default function SeoNotFound() {
         <SearchX className="size-6 text-muted-foreground" aria-hidden />
         <h1 className="text-base font-semibold">Ce site est introuvable</h1>
         <p className="max-w-md text-sm text-muted-foreground">Il a peut-être été supprimé, ou l&apos;adresse est incorrecte. Retournez à la liste de vos projets pour le retrouver.</p>
-        <Link href="/seo" className={cn(buttonVariants({ variant: "outline" }))}>
+        <Link href="/seo" className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:h-10")}>
           Voir les projets
         </Link>
       </div>

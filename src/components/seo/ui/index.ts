@@ -6,6 +6,7 @@
 export { ComingSoon } from "./coming-soon";
 export { DataTable, type DataColumn, type DataTableProps } from "./data-table";
 export { DeltaBadge } from "./delta-badge";
+export { EmptyState } from "./empty-state";
 export { InfoTip } from "./info-tip";
 export { KpiCard } from "./kpi-card";
 export { PeriodPicker, type PeriodPickerProps } from "./period-picker";

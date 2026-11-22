@@ -8,7 +8,7 @@
  * donc définir ses colonnes DANS un composant client (fichier avec "use client") et lui passer les données (sérialisables)
  * en props depuis la page serveur.
  */
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Download, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Download, Search, SearchX, X } from "lucide-react";
 import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -162,8 +162,21 @@ export function DataTable<T>({
                   setPage(1);
                 }}
                 placeholder={searchConfig?.placeholder ?? "Rechercher…"}
-                className="pl-8 pointer-coarse:h-10"
+                className={cn("pl-8 pointer-coarse:h-10", query && "pr-9")}
               />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label="Effacer la recherche"
+                  onClick={() => {
+                    setQuery("");
+                    setPage(1);
+                  }}
+                  className="absolute top-1/2 right-1 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:size-9"
+                >
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              ) : null}
             </div>
           ) : null}
           {toolbar}
@@ -174,7 +187,7 @@ export function DataTable<T>({
               size="sm"
               onClick={exportCsv}
               disabled={loading || processed.length === 0}
-              className="ml-auto"
+              className="ml-auto pointer-coarse:h-10"
             >
               <Download aria-hidden /> Exporter en CSV
             </Button>
@@ -182,7 +195,13 @@ export function DataTable<T>({
         </div>
       ) : null}
 
-      <div className="relative max-h-[70vh] max-w-full overflow-auto rounded-lg border border-border bg-card">
+      <div
+        // Zone défilante focalisable : le clavier peut faire défiler un tableau plus large que l'écran.
+        role="region"
+        aria-label={caption ? `${caption} (défilement horizontal possible)` : "Tableau (défilement horizontal possible)"}
+        tabIndex={0}
+        className="relative max-h-[70vh] max-w-full overflow-auto rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
         <table className="w-full border-collapse text-sm" aria-busy={loading || undefined}>
           {caption ? <caption className="sr-only">{caption}</caption> : null}
           <thead className="sticky top-0 z-10 bg-card shadow-[0_1px_0_var(--border)]">
@@ -208,7 +227,7 @@ export function DataTable<T>({
                         type="button"
                         onClick={() => toggleSort(c)}
                         className={cn(
-                          "-my-2 inline-flex items-center gap-1 rounded-sm py-2 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+                          "-my-2 inline-flex items-center gap-1 rounded-sm py-2 pointer-coarse:min-h-10 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
                           c.numeric && "flex-row-reverse",
                           active && "text-foreground",
                         )}
@@ -244,7 +263,24 @@ export function DataTable<T>({
             ) : visible.length === 0 ? (
               <tr className="border-t border-border">
                 <td colSpan={colCount} className="px-3 py-10 text-center text-sm text-muted-foreground">
-                  {query.trim() ? `Aucun résultat pour « ${query.trim()} ».` : emptyLabel}
+                  {query.trim() ? (
+                    <div className="flex flex-col items-center gap-2">
+                      <SearchX className="size-5" aria-hidden />
+                      <p>Aucun résultat pour « {query.trim()} ».</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuery("");
+                          setPage(1);
+                        }}
+                        className="rounded-md px-2 py-1 text-xs font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+                      >
+                        Effacer la recherche
+                      </button>
+                    </div>
+                  ) : (
+                    emptyLabel
+                  )}
                 </td>
               </tr>
             ) : (
@@ -288,7 +324,7 @@ export function DataTable<T>({
                   setPageSize(Number(e.target.value));
                   setPage(1);
                 }}
-                className="h-7 w-auto pr-1 text-xs"
+                className="h-7 w-auto pr-1 text-xs pointer-coarse:h-10"
               >
                 {(PAGE_SIZES.includes(initialPageSize) ? PAGE_SIZES : [...PAGE_SIZES, initialPageSize].sort((a, b) => a - b)).map((n) => (
                   <option key={n} value={n}>
@@ -302,19 +338,21 @@ export function DataTable<T>({
                 type="button"
                 variant="outline"
                 size="icon-sm"
+                className="pointer-coarse:size-10"
                 aria-label="Page précédente"
                 disabled={info.page <= 1}
                 onClick={() => setPage(info.page - 1)}
               >
                 <ChevronLeft aria-hidden />
               </Button>
-              <span className="min-w-16 text-center tabular-nums">
+              <span className="min-w-16 text-center tabular-nums" aria-live="polite">
                 {info.page} / {info.pageCount}
               </span>
               <Button
                 type="button"
                 variant="outline"
                 size="icon-sm"
+                className="pointer-coarse:size-10"
                 aria-label="Page suivante"
                 disabled={info.page >= info.pageCount}
                 onClick={() => setPage(info.page + 1)}

@@ -12,6 +12,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/seo/sites";
+import { InfoTip } from "@/components/seo/ui";
 import { AUDIT_BOT_LABELS, AUDIT_BOTS, AUDIT_FREQUENCIES, AUDIT_FREQUENCY_LABELS, DEFAULT_AUDIT_SETTINGS } from "@/lib/seo/audit/types-settings";
 import type { AuditBotValue, AuditFrequencyValue, AuditSettingsDto } from "@/lib/seo/audit/types-settings";
 import { saveAuditSettings } from "./api";
@@ -52,6 +53,7 @@ function SwitchRow({
   id,
   label,
   hint,
+  help,
   checked,
   disabled,
   onChange,
@@ -59,17 +61,22 @@ function SwitchRow({
   id: string;
   label: string;
   hint?: string;
+  /** Explication du terme technique, affichée dans une infobulle accessible. */
+  help?: string;
   checked: boolean;
   disabled: boolean;
   onChange: (v: boolean) => void;
 }) {
   return (
-    <div className="flex items-start gap-3">
+    <div className="relative flex items-start gap-3">
       <Switch id={id} size="sm" className="mt-1" checked={checked} disabled={disabled} onCheckedChange={onChange} />
       <div className="min-w-0 space-y-0.5">
-        <Label htmlFor={id} className="min-h-6 pointer-coarse:min-h-8">
-          {label}
-        </Label>
+        <div className="flex items-center gap-1">
+          <Label htmlFor={id} className="min-h-6 pointer-coarse:min-h-8">
+            {label}
+          </Label>
+          {help && <InfoTip label={label} text={help} />}
+        </div>
         {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       </div>
     </div>
@@ -104,6 +111,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
   const [errors, setErrors] = useState<AuditFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   const ro = busy || archived;
   const action = effectiveCredentialsAction(baseline.hasCredentials, credMode, values.credUser, values.credPassword);
@@ -113,6 +121,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
   const set = <K extends keyof AuditFormValues>(key: K, value: AuditFormValues[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
     setServerError(null);
+    setSaved(false);
     // L'erreur d'un champ disparaît dès qu'on le retouche.
     const champ: AuditFieldKey | undefined = (
       { sourceSite: "sources", sourceSitemap: "sources", sourceUrlList: "sources" } as Partial<Record<keyof AuditFormValues, AuditFieldKey>>
@@ -138,11 +147,13 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
     if (!ok) return;
     setBusy(true);
     setServerError(null);
+    setSaved(false);
     try {
       const dto = await saveAuditSettings(siteId, update);
       setBaseline(dto);
       setValues(settingsToForm(dto));
       setCredMode("keep");
+      setSaved(true);
       toast.success("Réglages de l'audit enregistrés");
       onSaved?.(dto);
     } catch (err) {
@@ -262,8 +273,8 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
 
       <Group title="Exploration">
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field id="audit-robot" label="Robot" error={err("bot")}>
-            <NativeSelect id="audit-robot" value={values.bot} disabled={ro} onChange={(e) => set("bot", e.target.value as AuditBotValue)}>
+          <Field id="audit-robot" label="Robot" hint="Nom sous lequel l'audit se présente à votre site (user-agent)." error={err("bot")}>
+            <NativeSelect id="audit-robot" value={values.bot} disabled={ro} aria-describedby={errors.bot ? "audit-robot-erreur" : "audit-robot-aide"} onChange={(e) => set("bot", e.target.value as AuditBotValue)}>
               {AUDIT_BOTS.map((b) => (
                 <option key={b} value={b}>
                   {AUDIT_BOT_LABELS[b]}
@@ -308,13 +319,13 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
         </div>
 
         <div className="space-y-2">
-          <SwitchRow id="audit-rendu-js" label="Rendu JavaScript" checked={values.renderJs} disabled={ro} onChange={(v) => set("renderJs", v)} />
+          <SwitchRow id="audit-rendu-js" label="Rendu JavaScript" help="Le robot charge chaque page dans un vrai navigateur, comme un visiteur, pour voir le contenu que JavaScript ajoute après coup. Plus fidèle, mais nettement plus lent." checked={values.renderJs} disabled={ro} onChange={(v) => set("renderJs", v)} />
           {values.renderJs && (
             <Warning>Le rendu JavaScript ouvre un navigateur : il consomme beaucoup de mémoire et ralentit l&apos;audit. À activer seulement si le contenu de votre site dépend de JavaScript.</Warning>
           )}
         </div>
 
-        <div className="space-y-2" role="group" aria-labelledby="audit-sources-titre">
+        <div className="space-y-2" role="group" aria-labelledby="audit-sources-titre" aria-describedby={errors.sources ? "audit-sources-erreur" : undefined}>
           <p id="audit-sources-titre" className="text-sm font-medium">
             Sources des pages à explorer
           </p>
@@ -326,7 +337,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
             ] as const
           ).map(([cle, id, libelle]) => (
             <div key={id} className="flex items-center gap-2.5">
-              <Checkbox id={id} checked={values[cle]} disabled={ro} onCheckedChange={(v) => set(cle, v === true)} />
+              <Checkbox id={id} checked={values[cle]} disabled={ro} aria-invalid={errors.sources ? true : undefined} onCheckedChange={(v) => set(cle, v === true)} />
               <Label htmlFor={id} className="min-h-6 py-1 pointer-coarse:min-h-10">
                 {libelle}
               </Label>
@@ -402,7 +413,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
         </Field>
 
         <div className="space-y-2">
-          <SwitchRow id="audit-robots" label="Respecter robots.txt" checked={values.respectRobots} disabled={ro} onChange={(v) => set("respectRobots", v)} />
+          <SwitchRow id="audit-robots" label="Respecter robots.txt" help="robots.txt est le fichier de votre site qui indique aux robots les pages à ne pas visiter. Respecté, l'audit ne verra pas ces pages." checked={values.respectRobots} disabled={ro} onChange={(v) => set("respectRobots", v)} />
           {!values.respectRobots && (
             <Warning>Ne désactivez ce respect que pour vos propres sites. Ignorer robots.txt sur un site qui n&apos;est pas le vôtre peut être contraire à ses conditions d&apos;utilisation.</Warning>
           )}
@@ -417,10 +428,10 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
               <p role="status" className="mr-1 text-sm font-medium">
                 Identifiants configurés
               </p>
-              <Button type="button" variant="outline" size="sm" disabled={ro} onClick={() => setCredMode("replace")}>
+              <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={ro} onClick={() => setCredMode("replace")}>
                 Remplacer
               </Button>
-              <Button type="button" variant="outline" size="sm" disabled={ro} onClick={() => setCredMode("clear")}>
+              <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={ro} onClick={() => setCredMode("clear")}>
                 Effacer
               </Button>
             </div>
@@ -429,7 +440,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
               <p role="status" className="mr-1 text-sm">
                 Les identifiants HTTP seront effacés à l&apos;enregistrement.
               </p>
-              <Button type="button" variant="outline" size="sm" disabled={ro} onClick={() => setCredMode("keep")}>
+              <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={ro} onClick={() => setCredMode("keep")}>
                 Annuler
               </Button>
             </div>
@@ -440,6 +451,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
                 type="button"
                 variant="outline"
                 size="sm"
+                className="pointer-coarse:min-h-10"
                 disabled={ro}
                 onClick={() => {
                   setCredMode("keep");
@@ -486,14 +498,16 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={ro || !dirty}>
+        <Button type="submit" className="pointer-coarse:min-h-10" disabled={ro || !dirty} aria-busy={busy || undefined}>
           {busy && <Loader2 className="animate-spin" aria-hidden />}
           Enregistrer
         </Button>
-        <Button type="button" variant="outline" disabled={ro} onClick={reset}>
+        <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={ro} onClick={reset}>
           Rétablir les valeurs par défaut
         </Button>
-        {!archived && !dirty && <span className="text-xs text-muted-foreground">Aucune modification à enregistrer.</span>}
+        <span role="status" className={saved ? "text-sm text-ok" : "text-xs text-muted-foreground"}>
+          {saved ? "Réglages enregistrés." : !archived && !dirty ? "Aucune modification à enregistrer." : ""}
+        </span>
       </div>
     </form>
   );

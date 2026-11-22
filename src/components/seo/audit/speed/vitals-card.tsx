@@ -63,7 +63,10 @@ function Scale({ metric, value }: { metric: CruxMetric; value: number | null }) 
 export function VitalsCard({ crux, title = "Core Web Vitals", className }: { crux: CruxData | null; title?: string; className?: string }) {
   return (
     <section className={cn(SEO_CHART_VARS, "relative flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-4", className)}>
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <div className="flex items-center gap-1">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <InfoTip label={title} text="Trois mesures de Google sur l'expérience réelle des visiteurs (affichage, réactivité, stabilité). Elles comptent dans le classement." />
+      </div>
 
       {crux === null ? (
         <p role="status" className="text-sm text-muted-foreground">

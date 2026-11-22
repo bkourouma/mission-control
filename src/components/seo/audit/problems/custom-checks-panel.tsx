@@ -37,14 +37,17 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(check.name);
   const [confirming, setConfirming] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const broken = check.filterError !== null;
 
   async function run(call: () => Promise<unknown>, message: string): Promise<void> {
     setBusy(true);
     setError(null);
+    setDone(null);
     try {
       await call();
       toast.success(message);
+      setDone(message);
       setRenaming(false);
       setConfirming(false);
       router.refresh();
@@ -76,13 +79,14 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
             }}
           >
             <Input aria-label="Nom du contrôle" value={name} maxLength={CUSTOM_CHECK_NAME_LIMIT} disabled={busy} onChange={(e) => setName(e.target.value)} className="min-w-0 flex-1 basis-48" />
-            <Button type="submit" size="sm" disabled={busy}>
+            <Button type="submit" size="sm" className="pointer-coarse:min-h-10" disabled={busy}>
               Enregistrer
             </Button>
             <Button
               type="button"
               size="sm"
               variant="outline"
+              className="pointer-coarse:min-h-10"
               disabled={busy}
               onClick={() => {
                 setRenaming(false);
@@ -100,7 +104,7 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
             <span className={check.enabled && !broken ? "text-xs font-medium text-ok" : "text-xs text-muted-foreground"}>{broken ? "Inactif (filtre illisible)" : check.enabled ? "Actif" : "Inactif"}</span>
           </>
         )}
-        {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Enregistrement en cours" />}
+        {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" role="status" aria-label="Enregistrement en cours" />}
       </div>
 
       {broken ? (
@@ -124,6 +128,11 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
           {error}
         </p>
       )}
+      {done && !error && (
+        <p role="status" className="text-xs text-ok">
+          {done}
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         {!broken && (
@@ -140,7 +149,7 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
               ))}
             </NativeSelect>
             {!renaming && (
-              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRenaming(true)}>
+              <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => setRenaming(true)}>
                 <Pencil aria-hidden /> Renommer
               </Button>
             )}
@@ -151,15 +160,18 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
         )}
         {confirming ? (
           <>
-            <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void remove()}>
+            <span role="status" className="text-xs text-muted-foreground">
+              La suppression est définitive.
+            </span>
+            <Button type="button" size="sm" variant="destructive" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => void remove()}>
               Confirmer la suppression
             </Button>
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>
+            <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => setConfirming(false)}>
               Annuler
             </Button>
           </>
         ) : (
-          <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => setConfirming(true)}>
+          <Button type="button" size="sm" variant="destructive" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => setConfirming(true)}>
             Supprimer
           </Button>
         )}

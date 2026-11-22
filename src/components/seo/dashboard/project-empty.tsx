@@ -18,7 +18,7 @@ export function ProjectEmpty() {
         </p>
       </div>
       <UmamiImportButton variant="default" className="h-11 px-5 text-base pointer-coarse:h-12" />
-      <p className="max-w-sm text-xs text-muted-foreground">Nom et domaine sont repris depuis Umami, sans doublon.</p>
+      <p className="max-w-sm text-xs text-muted-foreground">Umami est l&apos;outil qui mesure les visites de vos sites. Nom et domaine sont repris de là, sans doublon.</p>
       <Link href="/seo/nouveau" className={cn(buttonVariants({ variant: "outline" }), "h-10")}>
         Créer un site à la main
       </Link>

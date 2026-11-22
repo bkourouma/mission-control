@@ -46,7 +46,7 @@ function Detail({ data, checkId, onClose }: { data: ProblemsScreenData; checkId:
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-lg font-semibold tracking-tight">Détail du contrôle</h2>
         {issue && <CreateTaskButton label={issue.label} className="ml-auto" />}
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+        <Button type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-10" onClick={onClose}>
           <X data-icon="inline-start" aria-hidden />
           Fermer
         </Button>

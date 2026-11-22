@@ -3,7 +3,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 /** Squelette neutre des sous-routes d'un site (l'écran d'accueil garde ses propres Suspense internes). */
 export default function Loading() {
   return (
-    <div className="space-y-6 p-4 md:p-6" aria-busy="true">
+    <div className="space-y-6 p-4 md:p-6" aria-busy="true" role="status">
+      <span className="sr-only">Chargement en cours…</span>
       <div className="space-y-2">
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-4 w-80 max-w-full" />

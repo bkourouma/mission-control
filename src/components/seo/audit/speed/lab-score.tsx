@@ -9,9 +9,9 @@ const R = 42;
 const CIRC = 2 * Math.PI * R;
 
 const DETAILS = [
-  { metric: "lcp", short: "LCP", pick: (l: LabData) => l.lcpMs },
-  { metric: "cls", short: "CLS", pick: (l: LabData) => l.cls },
-  { metric: "tbt", short: "TBT", pick: (l: LabData) => l.tbtMs },
+  { metric: "lcp", short: "LCP", name: "Contenu principal", pick: (l: LabData) => l.lcpMs },
+  { metric: "cls", short: "CLS", name: "Stabilité visuelle", pick: (l: LabData) => l.cls },
+  { metric: "tbt", short: "TBT", name: "Temps de blocage", pick: (l: LabData) => l.tbtMs },
 ] as const;
 
 const finite = (v: number | null): v is number => typeof v === "number" && Number.isFinite(v);
@@ -23,7 +23,7 @@ export function LabScore({ lab, title = "Test en laboratoire", className }: { la
     <section className={cn(SEO_CHART_VARS, "relative flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-4", className)}>
       <div className="flex items-center gap-1">
         <h3 className="text-sm font-semibold">{title}</h3>
-        <InfoTip label={title} text="Mesure simulée par Lighthouse, dans des conditions identiques à chaque test. Elle sert à repérer ce qui ralentit la page." />
+        <InfoTip label={title} text="Mesure simulée par Lighthouse, dans des conditions identiques à chaque test. Elle sert à repérer ce qui ralentit la page. LCP : affichage du contenu principal ; CLS : sauts de mise en page ; TBT : durée pendant laquelle la page est bloquée et ne répond pas au chargement." />
       </div>
 
       {lab === null || score === null ? (
@@ -58,11 +58,13 @@ export function LabScore({ lab, title = "Test en laboratoire", className }: { la
             </div>
           </div>
           <dl className="grid grid-cols-1 gap-2 min-[560px]:grid-cols-3">
-            {DETAILS.map(({ metric, short, pick }) => {
+            {DETAILS.map(({ metric, short, name, pick }) => {
               const value = pick(lab);
               return (
                 <div key={metric} className="flex min-w-0 flex-col gap-1 rounded-lg bg-muted/40 p-2">
-                  <dt className="text-xs text-muted-foreground">{short}</dt>
+                  <dt className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">{short}</span> <span>{name}</span>
+                  </dt>
                   <dd className="text-sm font-semibold tabular-nums">{formatVital(metric, value)}</dd>
                   {finite(value) && <RatingBadge rating={rateVital(metric, value)} className="self-start" />}
                 </div>

@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DeltaBadge } from "./delta-badge";
+import { EmptyState } from "./empty-state";
 import { KpiCard } from "./kpi-card";
 import { Sparkline } from "./sparkline";
 import { TrendChart } from "./trend-chart";
@@ -74,5 +75,18 @@ describe("TrendChart : repères de réalisation", () => {
     const html = render([{ date: "2026-04-01", label: "Loin" }]);
     expect(html).not.toContain("Réalisations");
     expect(strokes(html)).toBe(0);
+  });
+});
+
+describe("EmptyState", () => {
+  it("neutre : titre, aide et action, sans role=alert", () => {
+    const html = renderToStaticMarkup(createElement(EmptyState, { title: "Aucun mot-clé", description: "Ajoutez-en un.", action: createElement("a", { href: "/x" }, "Ajouter") }));
+    expect(html).toContain("Aucun mot-clé");
+    expect(html).toContain("Ajoutez-en un.");
+    expect(html).toContain(">Ajouter<");
+    expect(html).not.toContain('role="alert"');
+  });
+  it("erreur : annoncé aux lecteurs d'écran", () => {
+    expect(renderToStaticMarkup(createElement(EmptyState, { title: "Échec", tone: "error" }))).toContain('role="alert"');
   });
 });

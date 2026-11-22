@@ -166,6 +166,7 @@ export function FilterPills({ filters, onChange }: { filters: RankFilterSet; onC
             type="button"
             size="icon-xs"
             variant="ghost"
+            className="pointer-coarse:size-9"
             aria-label={`Retirer le filtre : ${describeRule(rule)}`}
             onClick={() => onChange({ ...filters, rules: filters.rules.filter((r) => r.id !== rule.id) })}
           >

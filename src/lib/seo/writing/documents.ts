@@ -9,6 +9,7 @@ import { notFound } from "@/lib/http";
 import {
   countWordsInHtml,
   parseStoredBrief,
+  withBriefValidation,
   type CreateDocumentRequest,
   type SaveVersionRequest,
   type UpdateDocumentRequest,
@@ -190,14 +191,20 @@ export async function getDocument(siteId: string, docId: string): Promise<Writin
 
 /** Enregistrement automatique : titre, statut, brief et contenu sans créer de version. */
 export async function updateDocument(siteId: string, docId: string, input: UpdateDocumentRequest): Promise<WritingDocumentDto> {
-  await findDocumentRow(siteId, docId);
+  const existing = await findDocumentRow(siteId, docId);
+  // Validation du brief : l'empreinte est calculée ici, sur le brief tel qu'il sera relu (jamais prise telle quelle du client).
+  let brief = input.brief;
+  if (input.briefValidated !== undefined) {
+    const base = parseStoredBrief(JSON.stringify(input.brief ?? parseStoredBrief(existing.brief, existing.keyword)), existing.keyword);
+    brief = withBriefValidation(base, input.briefValidated);
+  }
   const row = await prisma.seoWritingDocument.update({
     where: { id: docId },
     data: {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.content !== undefined ? { content: input.content } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
-      ...(input.brief !== undefined ? { brief: JSON.stringify(input.brief) } : {}),
+      ...(brief !== undefined ? { brief: JSON.stringify(brief) } : {}),
     },
   });
   return toDocumentDto(row);

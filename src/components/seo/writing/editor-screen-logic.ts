@@ -4,6 +4,7 @@
  */
 import type { ScoringDetails } from "@/lib/seo/writing/scoring";
 import {
+  countWordsInHtml,
   htmlToText,
   type ContentBrief,
   type ContentScores,
@@ -183,4 +184,14 @@ export function isBriefReady(brief: ContentBrief): boolean {
  */
 export function resolveGeneration(html: string, previousContent: string): string {
   return htmlToText(html).length > 0 ? html : previousContent;
+}
+
+/**
+ * Avant une génération : faut-il conserver le texte actuel comme version « Avant la génération » ? Oui s'il contient
+ * au moins un mot et diffère de la dernière version créée ainsi (`null` : aucune encore). Un même texte n'est donc
+ * conservé qu'une fois, même si la génération échoue et est relancée plusieurs fois. Le texte, lui, est toujours
+ * enregistré avant la génération (hors de cette décision).
+ */
+export function needsPreGenerationVersion(content: string, lastPreGenerationContent: string | null): boolean {
+  return countWordsInHtml(content) > 0 && content !== lastPreGenerationContent;
 }

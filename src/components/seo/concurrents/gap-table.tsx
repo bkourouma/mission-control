@@ -79,7 +79,7 @@ export function GapTable({
         case "difficulty":
           return { key: spec.key, header: spec.header, numeric: true, accessor: (r) => r.difficulty, render: (r) => formatCount(r.difficulty), hideOnMobile: true, title: "Difficulté de 0 à 100 : plus c'est haut, plus c'est dur de se classer" };
         case "intent":
-          return { key: spec.key, header: spec.header, accessor: (r) => (r.intent ? KEYWORD_INTENT_LABELS[r.intent] : null), hideOnMobile: true };
+          return { key: spec.key, header: spec.header, accessor: (r) => (r.intent ? KEYWORD_INTENT_LABELS[r.intent] : null), hideOnMobile: true, title: "Intention de recherche : ce que l'internaute cherche à faire (s'informer, comparer, acheter…)" };
         case "position": {
           const domain = spec.domain ?? "";
           return {
@@ -110,12 +110,14 @@ export function GapTable({
                 </span>
               ),
             hideOnMobile: true,
+            title: "Écart entre votre site et les concurrents sur ce mot-clé",
           };
       }
     });
     cols.push({
       key: "track",
       header: "Suivi",
+      title: "Ajouter le mot-clé à ceux dont vous suivez le classement",
       sortable: false,
       accessor: () => null,
       csv: (r) => {

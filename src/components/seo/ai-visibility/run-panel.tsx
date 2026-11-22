@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { describeUnknownModels } from "@/lib/seo/ai-visibility/quote";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { InfoTip } from "../ui/info-tip";
 import type { VisibilityModelDto, VisibilityOverviewDto, VisibilityQuoteDto, VisibilityRunDto } from "@/lib/seo/ai-visibility/api-types";
 import { describeVisibilityError, isCostChanged, type VisibilityApi } from "./api-source";
 import { canResumeRun, canStartRun, formatUsd, modelLabelOf, resumeQuoteLabel, runProgress, runStateLabel } from "./logic";
@@ -26,6 +28,7 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
 
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
 
   const runningId = flow.phase === "running" ? flow.run.id : null;
   useEffect(() => {
@@ -63,7 +66,7 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
   }
 
   async function cancelRun(runId: string) {
-    if (!window.confirm("Annuler le relevé en cours ? Les réponses déjà obtenues sont conservées et vous pourrez le reprendre.")) return;
+    setConfirmCancelId(null);
     setCancelling(true);
     setCancelError(null);
     try {
@@ -102,9 +105,13 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
   const settingsHint = quoteBlocked || errorNeedsSettings || (idleLike && !overview.site.archived && !overview.ai.configured);
 
   return (
-    <section aria-labelledby={`${uid}-title`} className="rounded-xl border border-border bg-card p-4">
-      <h2 id={`${uid}-title`} className="text-base font-semibold">
+    <section aria-labelledby={`${uid}-title`} className="relative rounded-xl border border-border bg-card p-4">
+      <h2 id={`${uid}-title`} className="flex items-center gap-1 text-base font-semibold">
         Relevé de visibilité
+        <InfoTip
+          label="relevé de visibilité"
+          text="Un relevé, c'est une série de questions (les invites) posées à chaque assistant d'IA. On note ensuite si les réponses citent votre site. Plus il y a d'invites et de modèles, plus le relevé coûte cher."
+        />
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
         Un relevé pose vos invites actives à chaque modèle d&apos;IA. Il consomme du crédit d&apos;IA : le coût estimé vous est présenté avant tout lancement.
@@ -145,7 +152,7 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
           <Progress run={flow.run} stalled={flow.phase === "stalled"} />
           {flow.run.cancellable && (
             <div className="mt-3">
-              <Button type="button" variant="outline" onClick={() => void cancelRun(flow.run.id)} disabled={cancelling}>
+              <Button type="button" variant="outline" onClick={() => setConfirmCancelId(flow.run.id)} disabled={cancelling} className="pointer-coarse:h-10">
                 {cancelling ? <Loader2 className="animate-spin" aria-hidden /> : <XCircle aria-hidden />} Annuler le relevé
               </Button>
             </div>
@@ -182,13 +189,14 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
 
       {idleLike && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button type="button" onClick={ask} disabled={!startGate.allowed} aria-describedby={startGate.allowed ? undefined : `${uid}-gate`}>
+          <Button type="button" className="pointer-coarse:h-10" onClick={ask} disabled={!startGate.allowed} aria-describedby={startGate.allowed ? undefined : `${uid}-gate`}>
             <Play aria-hidden /> Lancer un relevé
           </Button>
           {resumable && (
             <Button
               type="button"
               variant="outline"
+              className="pointer-coarse:h-10"
               onClick={() => {
                 dispatch({ type: "resume" });
                 void start({ resumeRunId: resumable.id });
@@ -217,6 +225,22 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
           {resumeQuote ? ` ${resumeQuote}` : ""}
         </p>
       )}
+      <Dialog open={confirmCancelId !== null} onOpenChange={(v) => (v ? undefined : setConfirmCancelId(null))}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Annuler le relevé en cours ?</DialogTitle>
+            <DialogDescription>Les réponses déjà obtenues sont conservées et vous pourrez reprendre le relevé plus tard.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmCancelId(null)} className="pointer-coarse:h-10">
+              Continuer le relevé
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => confirmCancelId && void cancelRun(confirmCancelId)} className="pointer-coarse:h-10">
+              Oui, annuler le relevé
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
@@ -266,10 +290,10 @@ function QuoteSummary({
         </p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" onClick={onConfirm} disabled={block !== null}>
+        <Button type="button" onClick={onConfirm} disabled={block !== null} className="pointer-coarse:h-10">
           Confirmer et lancer ({formatUsd(quote.totalUsd)} au plus)
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button type="button" variant="outline" onClick={onCancel} className="pointer-coarse:h-10">
           Annuler
         </Button>
       </div>

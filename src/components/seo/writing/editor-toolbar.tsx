@@ -94,12 +94,12 @@ function ToolButton({
 }
 
 function Separator() {
-  return <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />;
+  return <span aria-hidden className="mx-1.5 h-5 w-px shrink-0 bg-border" />;
 }
 
 /**
  * Barre d'outils de l'éditeur : gras, italique, titres 2 et 3, listes, lien (http(s) seulement), annuler et rétablir.
- * Sur téléphone, la barre défile horizontalement dans son propre conteneur. Sans éditeur (chargement), les boutons sont désactivés.
+ * Sur téléphone, les boutons passent à la ligne. Sans éditeur (chargement), les boutons sont désactivés.
  */
 export function EditorToolbar({ editor, disabled = false, className }: { editor: Editor | null; disabled?: boolean; className?: string }) {
   const state = useEditorState({ editor, selector: ({ editor: current }) => readState(current) }) ?? EMPTY_STATE;
@@ -151,7 +151,7 @@ export function EditorToolbar({ editor, disabled = false, className }: { editor:
       <div
         role="toolbar"
         aria-label="Mise en forme du texte"
-        className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-card p-1 [scrollbar-width:thin]"
+        className="flex min-w-0 flex-wrap items-center gap-0.5 rounded-lg border border-border bg-card p-1"
       >
         <ToolButton label="Gras" pressed={state.bold} disabled={off} onClick={() => editor?.chain().focus().toggleBold().run()}>
           <Bold aria-hidden />

@@ -47,11 +47,11 @@ function ComparisonTable({ comparison, loading }: { comparison: AuthorityCompari
               <InfoTip label="Autorité" text="Estimation de DataForSEO ramenée de 0 à 100 : plus elle est haute, plus le domaine reçoit de liens de qualité. Ce n'est pas une mesure officielle de Google." />
             </span>
           </Th>
-          <Th numeric>Écart avec votre site</Th>
-          <Th numeric>Liens entrants</Th>
-          <Th numeric>Domaines référents</Th>
-          <Th numeric>% dofollow</Th>
-          <Th>Données du</Th>
+          <Th numeric title="Différence d'autorité entre ce domaine et votre site, en points">Écart avec votre site</Th>
+          <Th numeric title="Nombre total de liens externes pointant vers ce domaine">Liens entrants</Th>
+          <Th numeric title="Nombre de sites différents qui font un lien vers ce domaine">Domaines référents</Th>
+          <Th numeric title="Part des liens qui transmettent de l'autorité (les autres sont en nofollow)">% dofollow</Th>
+          <Th title="Date du relevé utilisé pour ce domaine">Données du</Th>
         </tr>
       </thead>
       <tbody>

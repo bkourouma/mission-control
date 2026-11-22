@@ -40,7 +40,7 @@ export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: ()
     <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
       <p className="min-w-0">{message}</p>
       {onRetry ? (
-        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" onClick={onRetry}>
           <RefreshCw aria-hidden /> Réessayer
         </Button>
       ) : null}
@@ -72,13 +72,13 @@ export function Pager({
         {label}
       </p>
       <div className="flex items-center gap-1">
-        <Button type="button" variant="outline" size="icon-sm" aria-label="Page précédente" disabled={disabled || page <= 1} onClick={() => onPage(page - 1)}>
+        <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page précédente" disabled={disabled || page <= 1} onClick={() => onPage(page - 1)}>
           <ChevronLeft aria-hidden />
         </Button>
         <span className="min-w-16 text-center tabular-nums">
           {page} / {count}
         </span>
-        <Button type="button" variant="outline" size="icon-sm" aria-label="Page suivante" disabled={disabled || page >= count} onClick={() => onPage(page + 1)}>
+        <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page suivante" disabled={disabled || page >= count} onClick={() => onPage(page + 1)}>
           <ChevronRight aria-hidden />
         </Button>
       </div>
@@ -94,6 +94,7 @@ export function Th({
   order,
   onSort,
   className,
+  title,
 }: {
   children: ReactNode;
   numeric?: boolean;
@@ -101,10 +102,13 @@ export function Th({
   order?: SortOrder;
   onSort?: () => void;
   className?: string;
+  /** Explication courte affichée au survol de l'en-tête. */
+  title?: string;
 }) {
   return (
     <th
       scope="col"
+      title={title}
       aria-sort={onSort ? (active ? (order === "asc" ? "ascending" : "descending") : "none") : undefined}
       className={cn("px-3 py-2 text-xs font-medium whitespace-nowrap text-muted-foreground", numeric ? "text-right" : "text-left", className)}
     >
@@ -113,7 +117,7 @@ export function Th({
           type="button"
           onClick={onSort}
           className={cn(
-            "-my-2 inline-flex items-center gap-1 rounded-sm py-2 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+            "-my-2 inline-flex items-center gap-1 rounded-sm py-2 outline-none pointer-coarse:min-h-10 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
             numeric && "flex-row-reverse",
             active && "text-foreground",
           )}

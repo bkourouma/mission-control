@@ -55,7 +55,7 @@ export function LaunchNotice({ kind, message, onReread, rereading }: { kind: Not
       return (
         <Box role="alert" tone="warn" icon={<RefreshCw className="size-4" />} title="Le devis a changé">
           <p>Le coût du relevé n’est plus celui que vous avez validé. Rien n’a été facturé. Relisez le devis avant de confirmer à nouveau.</p>
-          <Button type="button" variant="outline" size="sm" onClick={onReread} disabled={rereading} className="mt-1">
+          <Button type="button" variant="outline" size="sm" onClick={onReread} disabled={rereading} className="mt-1 pointer-coarse:min-h-10">
             {rereading ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
             Relire le devis
           </Button>
@@ -82,7 +82,7 @@ export function SuccessNotice({ message, onClose }: { message: string; onClose: 
   return (
     <Box role="status" tone="ok" icon={<CircleCheck className="size-4" />} title="Relevé terminé">
       <p>{message}</p>
-      <Button type="button" variant="ghost" size="sm" onClick={onClose} className="-ml-2">
+      <Button type="button" variant="ghost" size="sm" onClick={onClose} className="-ml-2 pointer-coarse:min-h-10">
         Fermer
       </Button>
     </Box>
@@ -109,7 +109,7 @@ export function LoadError({ message, onRetry }: { message: string; onRetry: () =
         Impossible de charger les backlinks
       </p>
       <p className="break-words text-muted-foreground">{message}</p>
-      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry} className="pointer-coarse:min-h-10">
         <RefreshCw aria-hidden />
         Réessayer
       </Button>

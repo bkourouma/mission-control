@@ -264,7 +264,7 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                       {issue.fixActionHref && (
                         <Link
                           href={issue.fixActionHref}
-                          className="inline-flex h-7 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20"
+                          className="inline-flex h-7 pointer-coarse:h-10 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20"
                         >
                           <FileEdit className="size-3" />
                           {issue.fixActionLabel ?? "Ouvrir dans l'éditeur"}
@@ -278,7 +278,7 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                             size="sm"
                             variant="ghost"
                             onClick={() => updateStatus(issue.id, "DISMISSED")}
-                            className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                            className="h-7 pointer-coarse:h-10 text-xs text-muted-foreground hover:text-foreground"
                           >
                             <XCircle className="mr-1 size-3" /> Écarter
                           </Button>
@@ -287,7 +287,7 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                             size="sm"
                             variant="outline"
                             onClick={() => updateStatus(issue.id, "FIXED")}
-                            className="h-7 text-xs text-ok hover:bg-ok/10"
+                            className="h-7 pointer-coarse:h-10 text-xs text-ok hover:bg-ok/10"
                           >
                             <CheckCircle2 className="mr-1 size-3" /> Marquer résolu
                           </Button>
@@ -300,7 +300,7 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                           size="sm"
                           variant="ghost"
                           onClick={() => updateStatus(issue.id, "PENDING")}
-                          className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                          className="h-7 pointer-coarse:h-10 text-xs text-muted-foreground hover:text-foreground"
                         >
                           <RotateCcw className="mr-1 size-3" /> Rétablir
                         </Button>
@@ -325,7 +325,7 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                             size="sm"
                             variant="secondary"
                             onClick={() => copyCode(issue.id, issue.fixSnippet!)}
-                            className="absolute right-1 top-1 h-6 px-1.5 text-[10px]"
+                            className="absolute right-1 top-1 h-6 pointer-coarse:h-9 px-1.5 text-[10px]"
                           >
                             <Copy className="mr-1 size-2.5" />
                             {copiedId === issue.id ? "Copié !" : "Copier"}

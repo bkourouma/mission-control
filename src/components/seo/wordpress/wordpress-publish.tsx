@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Loader2, Send } from "lucide-react";
+import { CheckCircle2, Loader2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -74,7 +75,13 @@ export function PublishForm(p: PublishFormProps) {
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="wp-excerpt">Extrait / méta description</Label>
+        <div className="relative flex items-center gap-1">
+          <Label htmlFor="wp-excerpt">Extrait / méta description</Label>
+          <InfoTip
+            label="extrait et méta description"
+            text="Court résumé de l'article (160 caractères environ). WordPress l'affiche dans les listes d'articles et Google peut le reprendre sous le titre dans ses résultats."
+          />
+        </div>
         <Textarea
           id="wp-excerpt"
           value={p.form.excerpt}
@@ -151,18 +158,22 @@ export function PublishForm(p: PublishFormProps) {
           <p className="break-words">{p.error.message}</p>
           {hint && <p className="break-words text-muted-foreground">{hint}</p>}
           {p.error.code === "POST_GONE" && (
-            <Button type="button" variant="outline" disabled={p.busy} onClick={p.onSubmitNew}>
+            <Button type="button" variant="outline" disabled={p.busy} onClick={p.onSubmitNew} className="pointer-coarse:h-10">
               Envoyer comme nouvel article
             </Button>
           )}
         </div>
       )}
 
+      <p role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
+        {p.busy ? "Envoi vers WordPress en cours, ne fermez pas cette fenêtre…" : ""}
+      </p>
+
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={p.busy} onClick={p.onCancel}>
+        <Button type="button" variant="outline" disabled={p.busy} onClick={p.onCancel} className="pointer-coarse:h-10">
           Annuler
         </Button>
-        <Button type="submit" disabled={p.busy}>
+        <Button type="submit" disabled={p.busy} className="pointer-coarse:h-10">
           {p.busy && <Loader2 className="animate-spin" aria-hidden />}
           Envoyer
         </Button>
@@ -325,21 +336,24 @@ export function WordPressPublish({
 
   return (
     <div className={cn("min-w-0 max-w-full space-y-2", className)}>
-      <Button type="button" variant="outline" disabled={!gate.ok} onClick={openDialog}>
+      <Button type="button" variant="outline" disabled={!gate.ok} onClick={openDialog} className="pointer-coarse:h-10">
         <Send aria-hidden />
         {publishButtonLabel(state)}
       </Button>
       {!gate.ok && gate.reason && <p className="text-xs text-muted-foreground">{gate.reason}</p>}
 
       {result && (
-        <p role="status" className="min-w-0 break-words text-sm">
-          {result.updated ? "Brouillon mis à jour dans WordPress." : "Brouillon créé dans WordPress."} {describeStatus(result.status)},{" "}
-          {formatSentAt(result.sentAt, new Date())}.{" "}
-          {isHttpUrl(result.editUrl) && (
-            <a href={result.editUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
-              Ouvrir dans WordPress
-            </a>
-          )}
+        <p role="status" className="flex min-w-0 items-start gap-1.5 break-words text-sm">
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
+          <span className="min-w-0">
+            {result.updated ? "Brouillon mis à jour dans WordPress." : "Brouillon créé dans WordPress."} {describeStatus(result.status)},{" "}
+            {formatSentAt(result.sentAt, new Date())}.{" "}
+            {isHttpUrl(result.editUrl) && (
+              <a href={result.editUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+                Ouvrir dans WordPress
+              </a>
+            )}
+          </span>
         </p>
       )}
       {!result && state.previous && <PreviousSendSummary previous={state.previous} />}

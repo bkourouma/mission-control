@@ -66,7 +66,7 @@ function buildColumns(dimension: TabValue, compare: boolean): Array<DataColumn<G
         );
       },
     },
-    { key: "clicks", header: "Clics", numeric: true, accessor: (r) => r.clicks, render: (r) => formatCount(r.clicks) },
+    { key: "clicks", header: "Clics", title: "Nombre de clics depuis Google", numeric: true, accessor: (r) => r.clicks, render: (r) => formatCount(r.clicks) },
   ];
   if (compare) {
     cols.push({
@@ -79,7 +79,7 @@ function buildColumns(dimension: TabValue, compare: boolean): Array<DataColumn<G
       render: (r) => <DeltaBadge change={r.clicksChange} showArrow={false} />,
     });
   }
-  cols.push({ key: "impressions", header: "Impressions", numeric: true, hideOnMobile: true, accessor: (r) => r.impressions, render: (r) => formatCount(r.impressions) });
+  cols.push({ key: "impressions", header: "Impressions", title: "Nombre d'affichages dans les résultats de Google", numeric: true, hideOnMobile: true, accessor: (r) => r.impressions, render: (r) => formatCount(r.impressions) });
   if (compare) {
     cols.push({
       key: "impressionsChange",
@@ -93,8 +93,8 @@ function buildColumns(dimension: TabValue, compare: boolean): Array<DataColumn<G
     });
   }
   cols.push(
-    { key: "ctr", header: "CTR", numeric: true, hideOnMobile: true, accessor: (r) => r.ctr, render: (r) => formatPercent(r.ctr, 1), csv: (r) => Number((r.ctr * 100).toFixed(2)) },
-    { key: "position", header: "Position", numeric: true, hideOnMobile: true, accessor: (r) => r.position, render: (r) => formatPosition(r.position, 1) },
+    { key: "ctr", header: "CTR", title: "Taux de clic : clics divisés par impressions", numeric: true, hideOnMobile: true, accessor: (r) => r.ctr, render: (r) => formatPercent(r.ctr, 1), csv: (r) => Number((r.ctr * 100).toFixed(2)) },
+    { key: "position", header: "Position", title: "Position moyenne dans Google (1 = première place)", numeric: true, hideOnMobile: true, accessor: (r) => r.position, render: (r) => formatPosition(r.position, 1) },
   );
   if (compare) {
     cols.push({

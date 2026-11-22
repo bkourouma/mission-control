@@ -7,7 +7,7 @@ export function ExportButton({ href, disabled, className }: { href: string; disa
   const classes = cn(buttonVariants({ variant: "outline" }), className);
   if (disabled) {
     return (
-      <span role="link" aria-disabled="true" className={cn(classes, "pointer-events-none opacity-50")}>
+      <span role="link" aria-disabled="true" title="Lancez d'abord un relevé pour pouvoir exporter les résultats" className={cn(classes, "pointer-events-none opacity-50")}>
         <Download aria-hidden /> Exporter en CSV
       </span>
     );

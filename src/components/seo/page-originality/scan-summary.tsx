@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Info, Loader2 } from "lucide-react";
 import type { PageOriginalityItem, PageOriginalityScan } from "@/lib/seo/page-originality/types";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { cn } from "@/lib/utils";
 import { formatDateTime, ORIGIN_LABELS, scanDuration, scanStatusMessage, STATUS_LABELS, summarySentence } from "./logic";
 
@@ -30,7 +31,7 @@ export function ScanSummary({ scan, items }: { scan: PageOriginalityScan; items:
   const message = scanStatusMessage(scan);
   const duration = scanDuration(scan);
   return (
-    <section aria-labelledby="summary-title" className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
+    <section aria-labelledby="summary-title" className="relative min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="summary-title" className="text-base font-semibold">
           Analyse du {formatDateTime(scan.startedAt)}
@@ -51,7 +52,10 @@ export function ScanSummary({ scan, items }: { scan: PageOriginalityScan; items:
           <dd className="font-medium tabular-nums">{scan.pagesScored}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Origine des pages</dt>
+          <dt className="flex items-center gap-1 text-xs text-muted-foreground">
+            Origine des pages
+            <InfoTip label="origine des pages" text="D'où vient la liste des pages analysées : le dernier audit du site ou, à défaut, son sitemap (le plan du site publié pour les moteurs de recherche)." />
+          </dt>
           <dd className="font-medium">{ORIGIN_LABELS[scan.origin]}</dd>
         </div>
       </dl>

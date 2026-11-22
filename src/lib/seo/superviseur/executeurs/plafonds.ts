@@ -17,6 +17,16 @@ export interface CodeLimits {
   aiBudgetBlock?: string | null;
 }
 
+/** Au-delà de cet âge, le nombre de PR ouvertes relevé par le relais n'est plus fiable : on ne s'en sert plus. */
+export const REPO_OPEN_PRS_MAX_AGE_MS = 60 * 60 * 1000;
+
+/** Nombre de PR ouvertes relevé sur le dépôt, ou 0 s'il est périmé ou jamais relevé (`syncedAt` absent = non précisé, relevé jugé frais). Pure. */
+export function freshRepoOpenPrs(repo: { openPrs: number | null; syncedAt?: Date | null }, now: Date): number {
+  if (repo.syncedAt === undefined) return repo.openPrs ?? 0;
+  if (repo.syncedAt === null || now.getTime() - repo.syncedAt.getTime() > REPO_OPEN_PRS_MAX_AGE_MS) return 0;
+  return repo.openPrs ?? 0;
+}
+
 const usd = (n: number) => `${(Math.round(n * 100) / 100).toFixed(2).replace(".", ",")} $`;
 
 /** Message français si un plafond est atteint, sinon null. Pure. */
@@ -53,7 +63,7 @@ function monthStartUtc(now: Date): Date {
  */
 export async function loadCodeLimits(
   site: Pick<ExecSite, "id" | "umamiWebsiteId">,
-  repo: { openPrs: number | null },
+  repo: { openPrs: number | null; syncedAt?: Date | null },
   excludeRecommendationId?: string,
   now: Date = new Date(),
 ): Promise<CodeLimits> {
@@ -94,7 +104,7 @@ export async function loadCodeLimits(
     }
   }
   return {
-    openPrs: Math.max(repo.openPrs ?? 0, inFlight),
+    openPrs: Math.max(freshRepoOpenPrs(repo, now), inFlight),
     maxOpenPrs,
     spentUsd: supervisorSpend + autoSpend,
     budgetUsd,

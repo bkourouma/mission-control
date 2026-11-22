@@ -144,3 +144,20 @@ describe("loadCodeLimits avec la politique de l'autopilote", () => {
     expect(evaluate(limits)).toBe(limits.aiBudgetBlock);
   });
 });
+
+describe("freshRepoOpenPrs : relevé du dépôt périmé ignoré", () => {
+  const now = new Date("2026-11-22T12:00:00Z");
+  it("garde le relevé récent", async () => {
+    const { freshRepoOpenPrs } = await import("./plafonds");
+    expect(freshRepoOpenPrs({ openPrs: 10, syncedAt: new Date("2026-11-22T11:30:00Z") }, now)).toBe(10);
+  });
+  it("ignore un relevé de plus d'une heure ou jamais fait", async () => {
+    const { freshRepoOpenPrs } = await import("./plafonds");
+    expect(freshRepoOpenPrs({ openPrs: 10, syncedAt: new Date("2026-11-13T15:33:27Z") }, now)).toBe(0);
+    expect(freshRepoOpenPrs({ openPrs: 10, syncedAt: null }, now)).toBe(0);
+  });
+  it("sans date précisée, garde le chiffre", async () => {
+    const { freshRepoOpenPrs } = await import("./plafonds");
+    expect(freshRepoOpenPrs({ openPrs: 4 }, now)).toBe(4);
+  });
+});

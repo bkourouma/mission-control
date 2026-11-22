@@ -31,16 +31,20 @@ export function ClaudePanel({ project }: { project: ProjectDetailDto }) {
 
   return (
     <section aria-label="Claude" className="space-y-2 rounded-lg border border-border bg-card p-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Bot className="size-4 text-primary" aria-hidden />
         <h2 className="text-sm font-medium">Claude</h2>
-        <span className="text-xs text-muted-foreground">issues confiées, suivies pas à pas</span>
-        <Button size="sm" className="ml-auto" onClick={() => setOpen(true)} disabled={project.repos.length === 0} title={project.repos.length === 0 ? "Relie d'abord un dépôt GitHub au projet" : undefined}>
+        <span className="hidden text-xs text-muted-foreground sm:inline">issues confiées, suivies pas à pas</span>
+        <Button size="sm" className="ml-auto pointer-coarse:h-10" onClick={() => setOpen(true)} disabled={project.repos.length === 0} title={project.repos.length === 0 ? "Relie d'abord un dépôt GitHub au projet" : undefined}>
           Confier à Claude
         </Button>
       </div>
 
-      {isLoading ? null : list.length === 0 ? (
+      {isLoading ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          Chargement des demandes…
+        </p>
+      ) : list.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {project.repos.length === 0 ? "Relie un dépôt GitHub au projet (bouton « Modifier ») pour pouvoir lui confier des issues." : "Rien confié à Claude pour l'instant."}
         </p>
@@ -49,7 +53,7 @@ export function ClaudePanel({ project }: { project: ProjectDetailDto }) {
           <ul className="divide-y divide-border/60">
             {shown.map((r) => (
               <li key={r.id}>
-                <Link href={`/runs/${r.id}`} className="group flex items-center gap-2.5 rounded py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <Link href={`/runs/${r.id}`} className="group flex items-center gap-2.5 rounded py-2 text-sm outline-none pointer-coarse:min-h-11 focus-visible:ring-2 focus-visible:ring-ring">
                   <RunStatusBadge status={r.status} stopRequested={r.stopRequested} className="w-28 justify-center whitespace-nowrap" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium group-hover:underline">{r.title}</span>
@@ -65,7 +69,7 @@ export function ClaudePanel({ project }: { project: ProjectDetailDto }) {
             ))}
           </ul>
           {list.length > SHOWN && (
-            <button type="button" onClick={() => setAll((v) => !v)} className="text-xs text-primary underline-offset-2 hover:underline">
+            <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all} className="rounded text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10">
               {all ? "Réduire" : `Afficher les ${list.length} derniers`}
             </button>
           )}
@@ -194,10 +198,10 @@ function RunForm({ project, onClose }: { project: ProjectDetailDto; onClose: () 
           </p>
         )}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" onClick={onClose} className="pointer-coarse:h-10">
             Annuler
           </Button>
-          <Button type="submit" disabled={busy || !repo}>
+          <Button type="submit" disabled={busy || !repo} className="pointer-coarse:h-10">
             {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} Lancer
           </Button>
         </DialogFooter>

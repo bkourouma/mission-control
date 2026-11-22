@@ -29,7 +29,7 @@ export function ProjectColorPicker({ value, onChange }: { value: string; onChang
           title={COLOR_NAMES[c]}
           onClick={() => onChange(c)}
           style={{ backgroundColor: c }}
-          className={cn("size-7 rounded-full outline-none ring-offset-2 ring-offset-popover focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-9", value === c && "ring-2 ring-foreground")}
+          className={cn("size-7 rounded-full outline-none ring-offset-2 ring-offset-popover focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-10", value === c && "ring-2 ring-foreground")}
         />
       ))}
     </div>
@@ -122,8 +122,19 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
         }}
       >
         <div className="space-y-1.5">
-          <Label htmlFor="p-name">Nom</Label>
-          <Input id="p-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Lancement boutique en ligne" autoFocus />
+          <Label htmlFor="p-name">Nom <span aria-hidden className="text-urgent">*</span></Label>
+          <Input
+            id="p-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={80}
+            placeholder="Lancement boutique en ligne"
+            autoFocus
+            aria-required
+            aria-invalid={!!error && !name.trim()}
+            aria-describedby={error && !name.trim() ? "p-error" : undefined}
+            className="pointer-coarse:h-10"
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="p-desc">Description (facultatif)</Label>
@@ -135,7 +146,7 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
           <p className="text-xs text-muted-foreground">Un par ligne (nom ou adresse GitHub). OpenClaw en relève les commits, les PR et la CI.</p>
         </div>
         <div className="space-y-1.5">
-          <Label>Couleur</Label>
+          <Label id="p-color-label">Couleur</Label>
           <ProjectColorPicker value={color} onChange={setColor} />
         </div>
         {project && (
@@ -149,24 +160,24 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
           </div>
         )}
         {error && (
-          <p role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+          <p id="p-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
             {error}
           </p>
         )}
         <DialogFooter className="items-center sm:justify-between">
           {project ? (
             confirmDelete ? (
-              <span className="flex items-center gap-2 text-sm">
-                Supprimer avec toutes ses tâches ?
-                <Button type="button" variant="destructive" size="sm" onClick={remove} disabled={busy}>
+              <span role="alertdialog" aria-label="Confirmer la suppression du projet" className="flex flex-wrap items-center gap-2 text-sm">
+                Supprimer ce projet et toutes ses tâches, définitivement ?
+                <Button type="button" variant="destructive" size="sm" onClick={remove} disabled={busy} autoFocus className="pointer-coarse:h-10">
                   Oui, supprimer
                 </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
-                  Non
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)} className="pointer-coarse:h-10">
+                  Non, garder
                 </Button>
               </span>
             ) : (
-              <Button type="button" variant="ghost" className="text-muted-foreground hover:text-urgent" onClick={() => setConfirmDelete(true)}>
+              <Button type="button" variant="ghost" className="text-muted-foreground hover:text-urgent pointer-coarse:h-10" onClick={() => setConfirmDelete(true)}>
                 <Trash2 data-icon="inline-start" /> Supprimer
               </Button>
             )
@@ -174,10 +185,10 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
             <span />
           )}
           <span className="flex gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose} className="pointer-coarse:h-10">
               Annuler
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy} className="pointer-coarse:h-10">
               {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {project ? "Enregistrer" : "Créer le projet"}
             </Button>
           </span>

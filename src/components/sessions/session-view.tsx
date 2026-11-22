@@ -16,7 +16,7 @@ import type { SessionDto } from "@/lib/types";
 function Meta({ s }: { s: SessionDto }) {
   const bits = [s.projectName ?? s.repo, s.branch, s.model, s.entrypoint, s.host].filter(Boolean) as string[];
   return (
-    <dl className="space-y-1 text-xs text-muted-foreground">
+    <div role="group" aria-label="Informations sur la session" className="space-y-1 text-xs text-muted-foreground">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {bits.map((b, i) => (
           <span key={`${b}-${i}`} className={i === 1 || i === 2 ? "font-mono" : i === 0 ? "font-medium text-foreground" : undefined}>
@@ -26,8 +26,8 @@ function Meta({ s }: { s: SessionDto }) {
         {s.startedAt && <span title={fullDate(s.startedAt)}>Ouverte {ago(s.startedAt)}</span>}
         {s.lastActivityAt && <span title={fullDate(s.lastActivityAt)}>Dernière activité {ago(s.lastActivityAt)}</span>}
       </p>
-      {s.cwd && <p className="truncate font-mono">{s.cwd}</p>}
-    </dl>
+      {s.cwd && <p className="truncate font-mono" title={s.cwd}>{s.cwd}</p>}
+    </div>
   );
 }
 
@@ -52,10 +52,10 @@ export function SessionView({ id }: { id: string }) {
 
   if (notFound) {
     return (
-      <div className="mx-auto max-w-md p-10 text-center">
+      <div role="alert" className="mx-auto max-w-md p-10 text-center">
         <p className="font-medium">Session introuvable</p>
         <p className="mt-1 text-sm text-muted-foreground">{error}</p>
-        <Link href="/sessions" className="mt-4 inline-block text-sm text-primary underline-offset-2 hover:underline">
+        <Link href="/sessions" className="mt-4 inline-flex min-h-10 items-center rounded text-sm text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
           ← Retour aux sessions
         </Link>
       </div>
@@ -63,8 +63,8 @@ export function SessionView({ id }: { id: string }) {
   }
   if (!session) {
     return (
-      <div className="space-y-4 p-4 md:p-6">
-        <Skeleton className="h-8 w-80" />
+      <div className="space-y-4 p-4 md:p-6" aria-busy="true" aria-label="Chargement de la session">
+        <Skeleton className="h-8 max-w-80" />
         <Skeleton className="h-5 w-2/3" />
         <Skeleton className="h-64" />
         {error && <p role="alert" className="text-sm text-urgent">{error}</p>}
@@ -75,11 +75,11 @@ export function SessionView({ id }: { id: string }) {
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-4 md:p-6">
       <header className="space-y-3">
-        <Link href="/sessions" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-3.5" /> Sessions Claude
+        <Link href="/sessions" className="inline-flex min-h-10 items-center gap-1 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:min-h-0">
+          <ArrowLeft className="size-3.5" aria-hidden /> Sessions Claude
         </Link>
         <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-          <h1 className="min-w-0 flex-1 basis-64 text-xl font-semibold tracking-tight break-words">{session.title}</h1>
+          <h1 className="min-w-0 flex-1 basis-64 text-lg font-semibold tracking-tight break-words md:text-xl">{session.title}</h1>
           <SessionStateBadge session={session} />
         </div>
         <Meta s={session} />
@@ -103,7 +103,7 @@ export function SessionView({ id }: { id: string }) {
           </h2>
           <ul className="flex flex-wrap gap-1.5">
             {files.map((f) => (
-              <li key={f} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+              <li key={f} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs break-all">
                 {f}
               </li>
             ))}
@@ -120,7 +120,7 @@ export function SessionView({ id }: { id: string }) {
         {items.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">Rien à afficher pour l&apos;instant…</p>
         ) : (
-          <ol className="space-y-2.5">
+          <ol className="space-y-2.5" role={working ? "log" : undefined} aria-live={working ? "polite" : undefined} aria-relevant={working ? "additions" : undefined} aria-label="Déroulé de la session">
             {items.map((item) => (
               <li key={item.seq}>
                 <TimelineRow item={item} live={working} />
@@ -129,7 +129,7 @@ export function SessionView({ id }: { id: string }) {
           </ol>
         )}
         {working && items.length > 0 && (
-          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" aria-hidden /> Claude travaille…
           </p>
         )}
@@ -137,7 +137,7 @@ export function SessionView({ id }: { id: string }) {
 
       <div ref={end} />
       {working && !follow && (
-        <Button size="sm" className="fixed right-4 bottom-20 z-20 shadow-lg md:bottom-6" onClick={() => (setFollow(true), end.current?.scrollIntoView({ behavior: "smooth", block: "end" }))}>
+        <Button size="sm" aria-label="Revenir au bas et suivre en direct" className="fixed right-4 bottom-20 z-20 shadow-lg max-md:min-h-10 md:bottom-6" onClick={() => (setFollow(true), end.current?.scrollIntoView({ behavior: "smooth", block: "end" }))}>
           <ArrowDown data-icon="inline-start" /> Suivre en direct
         </Button>
       )}

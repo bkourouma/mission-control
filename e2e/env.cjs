@@ -28,21 +28,32 @@ const VIDES = [
 const CLE_FACTICE = process.env.E2E_FAKE_ENCRYPTION_KEY || randomBytes(32).toString("base64");
 process.env.E2E_FAKE_ENCRYPTION_KEY = CLE_FACTICE; // même clé pour prepare-db et le serveur
 
-/** @returns {Record<string, string>} */
-function envE2E() {
+/**
+ * Environnement du serveur de test. Sans paramètre : celui de la config principale (port E2E_PORT, base e2e.db).
+ * Paramètres (config d'authentification playwright.auth.config.ts) :
+ *  - `port` : port du serveur (APP_URL) ;
+ *  - `dbFile` : chemin absolu de la base SQLite dédiée ;
+ *  - `extra` : variables appliquées en dernier (ex. DASHBOARD_PASSWORD de test, AUTH_2FA actif).
+ * @param {{ port?: number; dbFile?: string; extra?: Record<string, string> }} [opts]
+ * @returns {Record<string, string>}
+ */
+function envE2E(opts = {}) {
+  const port = opts.port ?? PORT;
+  const dbFile = opts.dbFile ?? DB_FILE;
   /** @type {Record<string, string>} */
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
   for (const k of VIDES) env[k] = "";
   Object.assign(env, {
-    DATABASE_URL: `file:${DB_FILE.split(path.sep).join("/")}`,
+    DATABASE_URL: `file:${dbFile.split(path.sep).join("/")}`,
     ENCRYPTION_KEY: CLE_FACTICE,
     AUTH_2FA: "off",
-    APP_URL: `http://localhost:${PORT}`,
+    APP_URL: `http://localhost:${port}`,
     MC_SEO_SUPERVISOR_ENABLED: "false",
     NEXT_TELEMETRY_DISABLED: "1",
     NODE_ENV: "development",
   });
+  Object.assign(env, opts.extra ?? {});
   return env;
 }
 

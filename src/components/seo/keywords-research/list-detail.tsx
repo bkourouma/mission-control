@@ -3,6 +3,7 @@
 import { Download, Pencil, PenLine, Search, Sparkles, Trash2, TrendingUp, X } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useId, useState } from "react";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { cn } from "@/lib/utils";
 import type { KeywordHandoffResult, KeywordListDetail, KeywordsApi, KeywordsScreenContext } from "./api-types";
 import { DifficultyBadge } from "./difficulty-badge";
 import { downloadBlob } from "./export-dialog";
+import { INDICATOR_HELP } from "./explorer-logic";
 import { IntentBadge } from "./intent-badge";
 import { formatCpcUsd, formatVolume } from "./keyword-format";
 import {
@@ -36,6 +38,8 @@ import { TagEditor } from "./tag-editor";
 type LoadState = { kind: "loading" } | { kind: "ready"; detail: KeywordListDetail } | { kind: "error"; error: unknown };
 
 const mobileClass = (column: ListColumn) => (column.hideOnMobile ? "hidden md:table-cell" : undefined);
+
+const LIST_HELP: Record<string, "volume" | "difficulty" | "intent" | "cpc"> = { volume: "volume", difficulty: "difficulty", intent: "intent", cpc: "cpc" };
 
 /** Modification des étiquettes et de la note d'un mot-clé de la liste. */
 function ItemEditor({
@@ -337,6 +341,9 @@ export function ListDetail({
                     className={cn("px-3 py-2 text-xs font-medium whitespace-nowrap text-muted-foreground", column.numeric ? "text-right" : "text-left", mobileClass(column))}
                   >
                     {column.label}
+                    {column.key in LIST_HELP && (
+                      <InfoTip label={column.label} text={INDICATOR_HELP[LIST_HELP[column.key]]} className="ml-1 align-middle" />
+                    )}
                   </th>
                 ))}
               </tr>
@@ -345,7 +352,7 @@ export function ListDetail({
               {visible.length === 0 && (
                 <tr className="border-t border-border">
                   <td colSpan={LIST_COLUMNS.length} className="px-3 py-8 text-center text-sm text-muted-foreground">
-                    {hasFilter ? `Aucun mot-clé ne correspond à « ${query.trim()} ».` : "Aucun mot-clé."}
+                    {hasFilter ? `Aucun mot-clé ne correspond à « ${query.trim()} ».` : "Cette liste est vide. Ajoutez des mots-clés depuis les Idées ou l’Explorateur."}
                   </td>
                 </tr>
               )}

@@ -108,13 +108,32 @@ export function ContactFormDialog({
 function ContactForm({ contact, defaults, onClose, onSaved }: { contact?: ContactDto; defaults?: Partial<FormState>; onClose: () => void; onSaved?: (c: ContactDto) => void }) {
   const [f, setF] = useState<FormState>(() => (contact ? fromContact(contact) : { ...blank, ...defaults }));
   const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
   const products = useProducts();
   const invalidate = useInvalidateCrm();
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((s) => ({ ...s, [k]: v }));
   const text = (k: keyof FormState) => ({ id: `ct-${k}`, value: f[k] as string, onChange: (e: { target: { value: string } }) => set(k, e.target.value as never) });
 
+  const errors: Partial<Record<"firstName" | "email", string>> = {};
+  if (!f.firstName.trim()) errors.firstName = "Le prénom est obligatoire.";
+  if (f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) errors.email = "Adresse e-mail invalide (ex. nom@exemple.com).";
+  const showErr = (k: "firstName" | "email") => (touched[k] ? errors[k] : undefined);
+  const touch = (k: string) => setTouched((t) => ({ ...t, [k]: true }));
+  const invalidProps = (k: "firstName" | "email") => (showErr(k) ? { "aria-invalid": true as const, "aria-describedby": `ct-${k}-error` } : {});
+  const errorMsg = (k: "firstName" | "email") =>
+    showErr(k) ? (
+      <p id={`ct-${k}-error`} role="alert" className="text-xs text-destructive">
+        {errors[k]}
+      </p>
+    ) : null;
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (errors.firstName || errors.email) {
+      setTouched({ firstName: true, email: true });
+      document.getElementById(errors.firstName ? "ct-firstName" : "ct-email")?.focus();
+      return;
+    }
     setBusy(true);
     try {
       const body = {
@@ -152,7 +171,7 @@ function ContactForm({ contact, defaults, onClose, onSaved }: { contact?: Contac
   const activeProducts = (products.data?.products ?? []).filter((p) => !p.archived);
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} noValidate className="space-y-4">
       <DialogHeader>
         <DialogTitle>{contact ? "Modifier le prospect" : "Nouveau prospect"}</DialogTitle>
         <DialogDescription>Seul le prénom est obligatoire. Une adresse e-mail est nécessaire pour recevoir des invitations.</DialogDescription>
@@ -160,13 +179,15 @@ function ContactForm({ contact, defaults, onClose, onSaved }: { contact?: Contac
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Prénom *" htmlFor="ct-firstName">
-          <Input {...text("firstName")} required autoFocus maxLength={80} />
+          <Input {...text("firstName")} required autoFocus maxLength={80} autoComplete="given-name" onBlur={() => touch("firstName")} {...invalidProps("firstName")} />
+          {errorMsg("firstName")}
         </Field>
         <Field label="Nom" htmlFor="ct-lastName">
           <Input {...text("lastName")} maxLength={80} />
         </Field>
         <Field label="E-mail" htmlFor="ct-email">
-          <Input {...text("email")} type="email" inputMode="email" maxLength={200} />
+          <Input {...text("email")} type="email" inputMode="email" maxLength={200} autoComplete="email" onBlur={() => touch("email")} {...invalidProps("email")} />
+          {errorMsg("email")}
         </Field>
         <Field label="Téléphone / WhatsApp" htmlFor="ct-phone">
           <Input {...text("phone")} type="tel" maxLength={40} />
@@ -236,7 +257,7 @@ function ContactForm({ contact, defaults, onClose, onSaved }: { contact?: Contac
             {activeProducts.map((p) => {
               const on = f.productIds.includes(p.id);
               return (
-                <label key={p.id} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-sm ${on ? "border-primary/50 bg-primary/10" : "border-border"}`}>
+                <label key={p.id} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-sm pointer-coarse:min-h-10 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${on ? "border-primary/50 bg-primary/10" : "border-border"}`}>
                   <input type="checkbox" className="accent-primary" checked={on} onChange={() => set("productIds", on ? f.productIds.filter((id) => id !== p.id) : [...f.productIds, p.id])} />
                   {p.name}
                 </label>
@@ -250,7 +271,7 @@ function ContactForm({ contact, defaults, onClose, onSaved }: { contact?: Contac
         <Textarea {...text("notes")} rows={3} maxLength={5000} />
       </Field>
 
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-10">
         <input type="checkbox" className="mt-0.5 accent-primary" checked={f.consent} onChange={(e) => set("consent", e.target.checked)} />
         <span>
           Cette personne a accepté de recevoir nos invitations
@@ -259,10 +280,10 @@ function ContactForm({ contact, defaults, onClose, onSaved }: { contact?: Contac
       </label>
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
+        <Button type="button" variant="outline" onClick={onClose} disabled={busy} className="pointer-coarse:h-10">
           Annuler
         </Button>
-        <Button type="submit" disabled={busy || !f.firstName.trim()}>
+        <Button type="submit" disabled={busy} className="pointer-coarse:h-10">
           {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {contact ? "Enregistrer" : "Ajouter"}
         </Button>
       </DialogFooter>

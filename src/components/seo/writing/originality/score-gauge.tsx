@@ -1,3 +1,4 @@
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { cn } from "@/lib/utils";
 import type { OriginalityLevel } from "@/lib/seo/originality/types";
 import { LEVEL_ADVICE, LEVEL_LABELS, levelClasses } from "./logic";
@@ -19,7 +20,14 @@ export function ScoreGauge({
   const value = Math.max(0, Math.min(100, Math.round(score)));
   const classes = levelClasses(level);
   return (
-    <div className={cn("min-w-0 space-y-2", className)}>
+    <div className={cn("relative min-w-0 space-y-2", className)}>
+      <p className="flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        Note d&apos;originalité
+        <InfoTip
+          label="note d'originalité"
+          text="Note de 0 à 100 : plus elle est haute, moins votre texte reprend mot pour mot des passages d'autres pages. Elle ne compte que les passages repris à l'identique ; les reformulations et les répétitions n'abaissent pas la note."
+        />
+      </p>
       <div className={cn("flex flex-wrap items-baseline gap-x-3 gap-y-1", stale && "opacity-60")}>
         <p className={cn("text-4xl font-semibold tabular-nums", classes.text)}>
           {value}

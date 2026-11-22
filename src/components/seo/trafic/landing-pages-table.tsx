@@ -100,6 +100,7 @@ export function LandingPagesTable({
       {
         key: "path",
         header: "Page d'arrivée",
+        title: "Première page vue par le visiteur en arrivant sur le site",
         accessor: (r) => r.path,
         csv: (r) => r.url ?? r.path,
         className: "max-w-[14rem] sm:max-w-xs",
@@ -137,6 +138,7 @@ export function LandingPagesTable({
       {
         key: "topQueries",
         header: "Requêtes principales",
+        title: "Recherches Google qui affichent le plus cette page",
         accessor: (r) => r.topQueries.map((q) => q.query).join(" | "),
         sortable: false,
         hideOnMobile: true,
@@ -171,6 +173,7 @@ export function LandingPagesTable({
       {
         key: "impressions",
         header: "Impressions",
+        title: "Nombre d'affichages dans les résultats de Google",
         numeric: true,
         hideOnMobile: true,
         accessor: (r) => r.impressions,
@@ -236,6 +239,7 @@ export function LandingPagesTable({
                   r.previous?.conversions,
                 ),
           csv: (r) => conversionsCsvValue(r.conversions),
+          title: "Actions importantes réalisées par les visiteurs (événements de conversion GA4)",
         },
         {
           key: "conversionRate",
@@ -283,7 +287,7 @@ export function LandingPagesTable({
                 href={`/seo/${siteId}/parametres`}
                 className="underline underline-offset-2 hover:no-underline"
               >
-                Renseigne-la dans les Paramètres
+                Renseignez-la dans les Paramètres
               </Link>{" "}
               pour croiser les clics Google avec le trafic.
             </>

@@ -108,9 +108,9 @@ export function EmailBody({ html, text }: { html: string | null; text: string | 
           </div>
           {blockedImages && (
             <p className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
-              <ImageOff className="size-3.5 shrink-0" />
+              <ImageOff className="size-3.5 shrink-0" aria-hidden />
               <span className="min-w-0">Images distantes bloquées (elles peuvent révéler que tu as ouvert le message).</span>
-              <Button variant="outline" size="xs" onClick={() => setAllowImages(true)}>
+              <Button variant="outline" size="xs" onClick={() => setAllowImages(true)} className="pointer-coarse:h-10">
                 Afficher les images
               </Button>
             </p>

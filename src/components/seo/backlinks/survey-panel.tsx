@@ -95,16 +95,16 @@ export function SurveyPanel({
         <div role="alertdialog" aria-label="Confirmation du coût" className="space-y-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
           <p className="text-sm font-medium">{confirmationText({ free: pending.free, maxCostUsd: pending.maxCostUsd }, pending.actualiser)}</p>
           <div className="flex flex-col gap-2 min-[480px]:flex-row">
-            <Button type="button" onClick={confirm} disabled={launching}>
+            <Button type="button" onClick={confirm} disabled={launching} className="pointer-coarse:min-h-10">
               {pending.free ? "Confirmer (sans coût)" : `Confirmer (${formatUsd(pending.maxCostUsd)})`}
             </Button>
-            <Button type="button" variant="outline" onClick={() => setPending(null)}>
+            <Button type="button" variant="outline" onClick={() => setPending(null)} className="pointer-coarse:min-h-10">
               Annuler
             </Button>
           </div>
         </div>
       ) : (
-        <Button type="button" onClick={ask} disabled={state.disabled} className="w-full min-[480px]:w-auto">
+        <Button type="button" onClick={ask} disabled={state.disabled} className="w-full min-[480px]:w-auto pointer-coarse:min-h-10">
           {launching ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
           {state.buttonLabel}
         </Button>

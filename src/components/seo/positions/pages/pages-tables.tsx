@@ -62,7 +62,7 @@ const PAGE_COLUMNS: DataColumn<PageRow>[] = [
   },
   { key: "keywords", header: "Mots-clés", numeric: true, accessor: (r) => r.keywords.length, render: (r) => formatCount(r.keywords.length) },
   { key: "avg", header: "Position moy.", title: RANKED_AVERAGE_DEFINITION, numeric: true, accessor: (r) => r.averagePosition, render: (r) => formatPosition(r.averagePosition, 1) },
-  { key: "top3", header: "Top 3", numeric: true, hideOnMobile: true, accessor: (r) => r.top3, render: (r) => formatCount(r.top3) },
+  { key: "top3", header: "Top 3", title: "Nombre de mots-clés de cette page classés dans les 3 premières places de Google", numeric: true, hideOnMobile: true, accessor: (r) => r.top3, render: (r) => formatCount(r.top3) },
   { key: "traffic", header: "Trafic estimé", numeric: true, accessor: (r) => r.estimatedTraffic, render: (r) => formatCount(r.estimatedTraffic) },
 ];
 

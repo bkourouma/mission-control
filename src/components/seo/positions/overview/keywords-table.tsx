@@ -257,6 +257,27 @@ export function KeywordsTable({
         caption="Mots-clés suivis : position, variation, volume et indicateurs"
         emptyLabel={count > 0 ? "Aucun mot-clé ne correspond à ces filtres." : "Aucun mot-clé suivi pour ces réglages."}
       />
+      <details className="rounded-lg border border-border bg-background/60 px-3 text-xs text-muted-foreground">
+        <summary className="cursor-pointer py-1.5 font-medium text-foreground pointer-coarse:py-2.5">Comment lire ce tableau ?</summary>
+        <dl className="space-y-1.5 pb-3">
+          <div>
+            <dt className="inline font-medium text-foreground">Position : </dt>
+            <dd className="inline">place dans les résultats Google (1 = tout en haut). « Hors top 100 » : absent des 100 premiers résultats.</dd>
+          </div>
+          <div>
+            <dt className="inline font-medium text-foreground">Variation : </dt>
+            <dd className="inline">places gagnées (▲) ou perdues (▼) depuis le relevé précédent.</dd>
+          </div>
+          <div>
+            <dt className="inline font-medium text-foreground">Volume : </dt>
+            <dd className="inline">nombre de recherches par mois en moyenne ; la difficulté va de 0 (facile) à 100 (très difficile).</dd>
+          </div>
+          <div>
+            <dt className="inline font-medium text-foreground">Éléments SERP : </dt>
+            <dd className="inline">blocs spéciaux de la page de résultats (extrait en vedette, cartes, vidéos…) ; « SERP » désigne la page de résultats de Google.</dd>
+          </div>
+        </dl>
+      </details>
       <KeywordDialog row={selected} device={device} asOf={asOf} siteId={siteId} competitors={competitors} readOnly={readOnly} onClose={() => setSelectedId(null)} />
     </div>
   );

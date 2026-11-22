@@ -131,6 +131,9 @@ function ReviewCard({
             {status === "accepted" ? "Appliquée au texte." : "Refusée."}
           </p>
         )}
+        {pending && !applyDisabled && (
+          <p className="break-words text-xs text-muted-foreground">Accepter remplace ce passage dans votre texte (pensez à enregistrer ensuite) ; refuser le laisse tel quel.</p>
+        )}
         {pending && applyDisabled && (
           <p className="break-words text-xs text-muted-foreground">Une génération est en cours : patientez avant d&apos;accepter.</p>
         )}

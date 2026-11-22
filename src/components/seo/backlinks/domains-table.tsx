@@ -52,15 +52,15 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
         <TableFrame caption="Domaines référents du relevé" minWidth="min-w-[34rem]" busy={loading}>
           <thead className="bg-card shadow-[0_1px_0_var(--border)]">
             <tr>
-              <Th {...sortProps("domaine")}>Domaine</Th>
-              <Th numeric {...sortProps("rang")}>
+              <Th title="Site qui fait au moins un lien vers le vôtre" {...sortProps("domaine")}>Domaine</Th>
+              <Th numeric title="Estimation de la force du domaine référent, de 0 à 100" {...sortProps("rang")}>
                 Autorité
               </Th>
-              <Th numeric {...sortProps("liens")}>
+              <Th numeric title="Nombre de liens que ce domaine fait vers votre site" {...sortProps("liens")}>
                 Liens
               </Th>
-              <Th {...sortProps("premiere-vue")}>Première vue</Th>
-              <Th>Pays</Th>
+              <Th title="Date à laquelle le lien a été repéré pour la première fois" {...sortProps("premiere-vue")}>Première vue</Th>
+              <Th title="Pays du domaine référent">Pays</Th>
             </tr>
           </thead>
           <tbody>

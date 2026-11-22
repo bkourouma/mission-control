@@ -241,6 +241,8 @@ export interface ConfirmationInfo {
   /** Ce qui s'arrête / ce qui continue (listes à puces). */
   stops: string[];
   continues: string[];
+  /** Réversibilité, dite clairement : ce qu'il reste à faire pour revenir en arrière. */
+  reversibility: string;
   confirmLabel: string;
   patch: Pick<GlobalPolicyPatch, "enabled" | "mergeEnabled">;
   destructive: boolean;
@@ -262,6 +264,7 @@ export function confirmationFor(action: ImmediateAction): ConfirmationInfo {
           "Plus aucun rapport automatique.",
         ],
         continues: ["La surveillance et le retour arrière des fusions déjà faites continuent, pour protéger vos sites."],
+        reversibility: "Réversible : un clic sur « Rallumer l'autopilote » suffit. Rien n'est supprimé, vos réglages sont conservés ; seul le travail manqué pendant la coupure ne sera pas rattrapé.",
         confirmLabel: "Oui, tout couper",
         patch: { enabled: false },
         destructive: true,
@@ -275,6 +278,7 @@ export function confirmationFor(action: ImmediateAction): ConfirmationInfo {
           "Il détectera, approuvera, vérifiera et, si les fusions sont actives, fusionnera de nouveau seul.",
           "Les plafonds et le budget que vous avez réglés restent en vigueur.",
         ],
+        reversibility: "Réversible : vous pourrez de nouveau tout couper à tout moment.",
         confirmLabel: "Oui, rallumer",
         patch: { enabled: true },
         destructive: false,
@@ -288,6 +292,7 @@ export function confirmationFor(action: ImmediateAction): ConfirmationInfo {
           "Les recommandations, les propositions de modification (PR) et les vérifications continuent.",
           "Vous pourrez reprendre les fusions à tout moment.",
         ],
+        reversibility: "Réversible : « Reprendre les fusions » rétablit le fonctionnement normal. Les modifications déjà en ligne ne sont pas retirées.",
         confirmLabel: "Oui, suspendre les fusions",
         patch: { mergeEnabled: false },
         destructive: true,
@@ -298,6 +303,7 @@ export function confirmationFor(action: ImmediateAction): ConfirmationInfo {
         intro: "Les modifications vérifiées, dont les contrôles sont verts, pourront de nouveau être mises en ligne seules.",
         stops: [],
         continues: ["Chaque fusion reste limitée par vos plafonds par jour, par site."],
+        reversibility: "Réversible : vous pourrez de nouveau suspendre les fusions à tout moment. Une modification déjà mise en ligne ne peut être retirée que par un retour arrière.",
         confirmLabel: "Oui, reprendre les fusions",
         patch: { mergeEnabled: true },
         destructive: false,

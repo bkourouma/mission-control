@@ -84,11 +84,11 @@ export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDif
           <TableFrame caption={tab.label} minWidth="min-w-[44rem]" busy={loading}>
             <thead className="bg-card shadow-[0_1px_0_var(--border)]">
               <tr>
-                <Th>Page source</Th>
-                <Th>Page cible</Th>
-                <Th>Ancre</Th>
-                <Th>Dofollow</Th>
-                <Th numeric>Autorité source</Th>
+                <Th title="Page qui contient le lien vers votre site">Page source</Th>
+                <Th title="Page de votre site vers laquelle pointe le lien">Page cible</Th>
+                <Th title="Texte cliquable du lien">Ancre</Th>
+                <Th title="Oui : le lien transmet de l'autorité. Non (nofollow) : il demande aux moteurs de ne pas la transmettre">Dofollow</Th>
+                <Th numeric title="Estimation de la force du site qui fait le lien, de 0 à 100">Autorité source</Th>
               </tr>
             </thead>
             <tbody>
@@ -121,9 +121,9 @@ export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDif
             <thead className="bg-card shadow-[0_1px_0_var(--border)]">
               <tr>
                 <Th>Domaine</Th>
-                <Th numeric>Autorité</Th>
-                <Th numeric>Liens</Th>
-                <Th>Première vue</Th>
+                <Th numeric title="Estimation de la force du domaine référent, de 0 à 100">Autorité</Th>
+                <Th numeric title="Nombre de liens que ce domaine fait vers votre site">Liens</Th>
+                <Th title="Date à laquelle le lien a été repéré pour la première fois">Première vue</Th>
                 <Th>Pays</Th>
               </tr>
             </thead>

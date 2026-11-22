@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api-client";
+import { EmptyState } from "@/components/seo/ui";
 import type { FilterGroup } from "@/lib/seo/audit/types-filter";
 import { ColumnPicker } from "../column-picker";
 import { FilterBuilder } from "../filter-builder";
@@ -24,6 +25,7 @@ import {
   type ExplorerView,
   type PagesQueryResponse,
 } from "./explorer-logic";
+import { ColumnGlossary } from "./column-glossary";
 import { ExplorerPagination, ExplorerTable } from "./explorer-table";
 import { ExportButton } from "./export-button";
 import { SaveCheckButton } from "./save-check-dialog";
@@ -114,6 +116,8 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: 
         </ul>
       ) : null}
 
+      <ColumnGlossary />
+
       <FilterBuilder
         value={draft}
         onChange={(next) => {
@@ -140,6 +144,7 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p aria-live="polite" className="text-sm font-medium">
           {summaryLabel(curTotal, hasFilter)}
+          {busy ? <span className="ml-2 font-normal text-muted-foreground">Mise à jour…</span> : null}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <ColumnPicker value={cur.columns} onChange={(columns) => go({ ...cur, columns })} disabled={busy} />
@@ -149,19 +154,18 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: 
       </div>
 
       {curTotal === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-6 py-12 text-center">
-          <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <SearchX className="size-5" aria-hidden />
-          </span>
-          <p className="text-sm font-medium">{hasFilter ? "Aucune page ne correspond à ce filtre" : "Aucune page dans cet audit"}</p>
-          {hasFilter ? (
-            <div className="mt-2">
-              <Button type="button" variant="outline" disabled={busy} onClick={clearFilter}>
+        <EmptyState
+          icon={SearchX}
+          title={hasFilter ? "Aucune page ne correspond à ce filtre" : "Aucune page dans cet audit"}
+          description={hasFilter ? "Élargissez ou retirez une condition pour voir davantage de pages." : "Lancez un nouvel audit pour explorer les pages de votre site."}
+          action={
+            hasFilter ? (
+              <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={busy} onClick={clearFilter}>
                 Effacer le filtre
               </Button>
-            </div>
-          ) : null}
-        </div>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="space-y-3">
           <ExplorerTable

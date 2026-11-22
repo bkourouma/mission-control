@@ -3,12 +3,14 @@
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { formatCount } from "@/components/seo/ui/format";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { KeywordIdea } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
 import { DifficultyBadge } from "./difficulty-badge";
+import { INDICATOR_HELP } from "./explorer-logic";
 import { IntentBadge } from "./intent-badge";
 import {
   PAGE_SIZE_OPTIONS,
@@ -43,7 +45,9 @@ function SortHeader({
   onSort,
   align = "left",
   className,
+  help,
 }: {
+  help?: string;
   sortKey: IdeaSortKey;
   sort: IdeaSort | null;
   onSort: (key: IdeaSortKey) => void;
@@ -65,6 +69,7 @@ function SortHeader({
         {SORT_LABELS[sortKey]}
         <Icon className="size-3.5 shrink-0" aria-hidden />
       </button>
+      {help && <InfoTip label={SORT_LABELS[sortKey]} text={help} className="ml-1 align-middle" />}
     </th>
   );
 }
@@ -146,18 +151,21 @@ export function IdeasTable({
                 />
               </th>
               <SortHeader sortKey="keyword" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
-              <SortHeader sortKey="volume" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" />
-              <SortHeader sortKey="difficulty" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
+              <SortHeader sortKey="volume" help={INDICATOR_HELP.volume} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" />
+              <SortHeader sortKey="difficulty" help={INDICATOR_HELP.difficulty} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
               <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
                 Intention
+                <InfoTip label="Intention" text={INDICATOR_HELP.intent} className="ml-1 align-middle" />
               </th>
-              <SortHeader sortKey="cpc" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" className={SECONDARY} />
+              <SortHeader sortKey="cpc" help={INDICATOR_HELP.cpc} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" className={SECONDARY} />
               <SortHeader sortKey="wordCount" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" className={SECONDARY} />
               <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
                 Éléments SERP
+                <InfoTip label="Éléments SERP" text={INDICATOR_HELP.features} className="ml-1 align-middle" />
               </th>
               <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
                 Tendance
+                <InfoTip label="Tendance" text={INDICATOR_HELP.trend} className="ml-1 align-middle" />
               </th>
             </tr>
           </thead>

@@ -44,11 +44,15 @@ export function ScoreSection({
   title,
   summary,
   defaultOpen = true,
+  help,
   children,
 }: {
   title: string;
   summary?: ReactNode;
   defaultOpen?: boolean;
+  /** Courte explication du terme, affichée en tête de section. */
+  help?: string;
+
   children: ReactNode;
 }) {
   return (
@@ -62,7 +66,10 @@ export function ScoreSection({
           </span>
         </span>
       </summary>
-      <div className="min-w-0 space-y-3 border-t border-border px-3 py-3">{children}</div>
+      <div className="min-w-0 space-y-3 border-t border-border px-3 py-3">
+        {help ? <p className="text-xs leading-relaxed text-muted-foreground">{help}</p> : null}
+        {children}
+      </div>
     </details>
   );
 }
@@ -159,7 +166,7 @@ export function ContentScoreSection({ scores, brief }: { scores: ContentScores; 
   const level = gaugeLevel(scores.content.score);
   const topics = sortTopicsByScore(scores.content.perTopic);
   return (
-    <ScoreSection title="Score de contenu" summary={`${clampScore(scores.content.score)} · ${level.label}`}>
+    <ScoreSection help="Mesure à quel point le texte couvre les sujets du brief (les idées que les pages bien classées abordent). Plus c'est haut, plus le texte est complet." title="Score de contenu" summary={`${clampScore(scores.content.score)} · ${level.label}`}>
       <ContentGauge score={scores.content.score} />
       {topics.length > 0 ? (
         <div className="space-y-2">
@@ -204,7 +211,7 @@ export function SeoSection({ scores }: { scores: ContentScores }) {
   const value = clampScore(scores.seo.score);
   const level = gaugeLevel(value);
   return (
-    <ScoreSection title="SEO" summary={`${value}/100`}>
+    <ScoreSection help="Contrôles de référencement naturel : mot-clé dans le titre, longueur, structure des titres, liens. Chaque contrôle indique ce qu'il faut corriger." title="SEO" summary={`${value}/100`}>
       <p className="text-sm">
         <span className={cn("text-lg font-semibold tabular-nums", GAUGE_TONE_CLASSES[level.tone].text)}>{value}</span>
         <span className="text-muted-foreground"> sur 100 · {level.label} · {checksSummary(scores.seo.checks)}</span>
@@ -230,7 +237,7 @@ export function ReadabilitySection({ scores, stats }: { scores: ContentScores; s
   const notice = readabilityNotice(resolveTextStats(scores, stats));
   if (notice) {
     return (
-      <ScoreSection title="Lisibilité" summary="—">
+      <ScoreSection help="Indique si les phrases sont faciles à lire pour votre public. Des phrases courtes et simples améliorent la lisibilité." title="Lisibilité" summary="—">
         <p className="text-sm text-muted-foreground">{notice}</p>
       </ScoreSection>
     );
@@ -239,7 +246,7 @@ export function ReadabilitySection({ scores, stats }: { scores: ContentScores; s
   const current = readabilityLevelIndex(r.level);
   const comparison = readabilityComparison(r.index, r.topAverage);
   return (
-    <ScoreSection title="Lisibilité" summary={r.label}>
+    <ScoreSection help="Indique si les phrases sont faciles à lire pour votre public. Des phrases courtes et simples améliorent la lisibilité." title="Lisibilité" summary={r.label}>
       <p className="text-sm">
         <span className="text-lg font-semibold tabular-nums text-foreground">{formatIndex(r.index)}</span>
         <span className="text-muted-foreground"> · {r.label}</span>
@@ -299,7 +306,7 @@ export function ToneSection({ scores, stats, onFocusText }: { scores: ContentSco
   const notice = toneNotice(resolveTextStats(scores, stats));
   if (notice) {
     return (
-      <ScoreSection title="Ton" summary="—">
+      <ScoreSection help="Le registre du texte (familier, neutre, soutenu) comparé au ton visé dans le brief." title="Ton" summary="—">
         <p className="text-sm text-muted-foreground">{notice}</p>
       </ScoreSection>
     );
@@ -307,7 +314,7 @@ export function ToneSection({ scores, stats, onFocusText }: { scores: ContentSco
   const t = scores.tone;
   const conforming = t.level === t.targetLevel;
   return (
-    <ScoreSection title="Ton" summary={toneStepLabel(t.level)}>
+    <ScoreSection help="Le registre du texte (familier, neutre, soutenu) comparé au ton visé dans le brief." title="Ton" summary={toneStepLabel(t.level)}>
       <p className="text-sm text-foreground">
         {t.label || toneStepLabel(t.level)}
         <span className="text-muted-foreground"> · visé : {toneStepLabel(t.targetLevel)}</span>
@@ -382,7 +389,7 @@ export function HighlightSection({
 }) {
   const legend = scores ? buildLegend(brief, scores.topics.sentences) : [];
   return (
-    <ScoreSection title="Sujets surlignés">
+    <ScoreSection help="Colore dans le texte les phrases qui traitent chaque sujet du brief, pour voir d'un coup d'œil ce qui est couvert." title="Sujets surlignés">
       <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm text-foreground">
         <input
           type="checkbox"
@@ -421,7 +428,7 @@ export function HighlightSection({
 export function MissingTopicsSection({ scores, brief }: { scores: ContentScores; brief: Pick<ContentBrief, "topics"> }) {
   const missing = resolveMissingTopics(brief, scores.topics.missingTopicIds);
   return (
-    <ScoreSection title="Sujets manquants" summary={missing.length > 0 ? String(missing.length) : undefined}>
+    <ScoreSection help="Sujets du brief que votre texte n'aborde pas encore. Ajoutez-les pour compléter l'article." title="Sujets manquants" summary={missing.length > 0 ? String(missing.length) : undefined}>
       {missing.length === 0 && brief.topics.length === 0 ? (
         <p className="text-sm text-muted-foreground">Aucun sujet dans le brief : il n&apos;y a donc aucun sujet à vérifier.</p>
       ) : missing.length === 0 ? (

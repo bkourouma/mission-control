@@ -109,10 +109,10 @@ export function AnchorsPanel({ distributions, siteId: siteIdProp }: { distributi
               <TableFrame caption="Ancres les plus utilisées" minWidth="min-w-[30rem]">
                 <thead className="bg-card shadow-[0_1px_0_var(--border)]">
                   <tr>
-                    <Th>Ancre</Th>
-                    <Th>Type</Th>
-                    <Th numeric>Liens</Th>
-                    <Th numeric>Domaines référents</Th>
+                    <Th title="Texte cliquable du lien">Ancre</Th>
+                    <Th title="Catégorie du texte d'ancre (marque, adresse brute, générique, mot-clé…)">Type</Th>
+                    <Th numeric title="Nombre de liens qui utilisent cette ancre">Liens</Th>
+                    <Th numeric title="Nombre de sites différents qui utilisent cette ancre">Domaines référents</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -127,7 +127,7 @@ export function AnchorsPanel({ distributions, siteId: siteIdProp }: { distributi
                 </tbody>
               </TableFrame>
               {top.length > TOP_VISIBLE ? (
-                <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+                <Button type="button" variant="outline" size="sm" className="self-start pointer-coarse:min-h-10" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
                   {showAll ? "Afficher moins" : `Afficher les ${formatCount(top.length)} ancres`}
                 </Button>
               ) : null}

@@ -184,7 +184,7 @@ export function AlertCard({ alert, siteId, now, pending = false, error = null, o
 
       <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:flex-wrap sm:items-center">
         {alertActions(alert.status).map((a) => (
-          <Button key={a.target} type="button" size="sm" variant={a.primary ? "default" : "secondary"} disabled={pending} onClick={() => onChangeStatus(alert, a.target)}>
+          <Button key={a.target} type="button" size="sm" variant={a.primary ? "default" : "secondary"} disabled={pending} aria-label={`${a.label} : ${alert.title}`} onClick={() => onChangeStatus(alert, a.target)}>
             {a.label}
           </Button>
         ))}
@@ -199,7 +199,7 @@ export function AlertCard({ alert, siteId, now, pending = false, error = null, o
             </Link>
           </p>
         ) : (
-          <Button type="button" size="sm" variant="outline" disabled={task === "creating"} onClick={createTask}>
+          <Button type="button" size="sm" variant="outline" disabled={task === "creating"} aria-label={`Créer une tâche : ${alert.title}`} onClick={createTask}>
             {task === "creating" ? "Création…" : "Créer une tâche"}
           </Button>
         )}

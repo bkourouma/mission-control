@@ -49,7 +49,9 @@ export function LoginForm({ next }: { next: string }) {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4" noValidate>
+    <form onSubmit={submit} className="space-y-4" noValidate aria-busy={busy}>
+      {/* Champ d'identifiant caché : aide les gestionnaires de mots de passe (compte unique). */}
+      <input type="text" name="username" autoComplete="username" defaultValue="mission-control" hidden readOnly aria-hidden tabIndex={-1} />
       <div className="space-y-1.5">
         <Label htmlFor="password">Mot de passe</Label>
         <Input
@@ -59,6 +61,8 @@ export function LoginForm({ next }: { next: string }) {
           autoComplete="current-password"
           autoFocus
           required
+          aria-invalid={error && !needCode ? true : undefined}
+          aria-describedby={error && !needCode ? "login-error" : undefined}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           readOnly={needCode}
@@ -75,25 +79,29 @@ export function LoginForm({ next }: { next: string }) {
             name="code"
             inputMode="text"
             autoComplete="one-time-code"
+            autoCapitalize="none"
+            spellCheck={false}
             placeholder="123456"
             required
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "code-help login-error" : "code-help"}
             value={code}
             onChange={(e) => setCode(e.target.value)}
             className="h-10 text-center font-mono text-lg tracking-widest"
           />
-          <p className="text-xs text-muted-foreground">Code à 6 chiffres, ou un de tes codes de secours (xxxxx-xxxxx).</p>
+          <p id="code-help" className="text-xs text-muted-foreground">Code à 6 chiffres, ou un de tes codes de secours (xxxxx-xxxxx).</p>
         </div>
       )}
 
       {error && (
-        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive ring-1 ring-destructive/25">
+        <p id="login-error" role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive ring-1 ring-destructive/25">
           {error}
         </p>
       )}
 
       <Button type="submit" size="lg" className="h-10 w-full" disabled={busy || !password || (needCode && !code.trim())}>
-        {busy ? <Loader2 className="size-4 animate-spin" /> : <LogIn className="size-4" />}
-        {needCode ? "Se connecter" : "Continuer"}
+        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <LogIn className="size-4" aria-hidden />}
+        {busy ? "Connexion…" : needCode ? "Se connecter" : "Continuer"}
       </Button>
     </form>
   );

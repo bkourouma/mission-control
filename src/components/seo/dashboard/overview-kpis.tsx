@@ -19,9 +19,9 @@ export function GscKpiCards({ overview, period }: { overview: GscOverview; perio
   const posChange = kpiChange(t.position, comparing);
   return (
     <>
-      <KpiCard label="Clics" value={formatCount(t.clicks.current, { compact: true })} change={kpiChange(t.clicks, comparing)} {...spark("clicks")} />
-      <KpiCard label="Impressions" value={formatCount(t.impressions.current, { compact: true })} change={kpiChange(t.impressions, comparing)} {...spark("impressions")} />
-      <KpiCard label="CTR" value={formatPercent(t.ctr.current, 1)} change={kpiChange(t.ctr, comparing)} {...spark("ctr")} />
+      <KpiCard label="Clics" help="Nombre de fois où une personne a cliqué sur votre site depuis les résultats de Google." value={formatCount(t.clicks.current, { compact: true })} change={kpiChange(t.clicks, comparing)} {...spark("clicks")} />
+      <KpiCard label="Impressions" help="Nombre de fois où votre site s'est affiché dans les résultats de Google, même sans clic." value={formatCount(t.impressions.current, { compact: true })} change={kpiChange(t.impressions, comparing)} {...spark("impressions")} />
+      <KpiCard label="CTR" help="Taux de clic : la part des affichages (impressions) qui ont donné un clic. 2 % = 2 clics pour 100 affichages." value={formatPercent(t.ctr.current, 1)} change={kpiChange(t.ctr, comparing)} {...spark("ctr")} />
       <KpiCard
         label="Position moyenne"
         value={formatPosition(t.position.current, 1)}
@@ -30,6 +30,7 @@ export function GscKpiCards({ overview, period }: { overview: GscOverview; perio
         deltaAbsolute={posChange}
         invertDelta
         hint="Plus petit = mieux classé"
+        help="Place moyenne de votre site dans les résultats de Google, pondérée par les impressions. 1 = tout en haut."
         {...spark("position")}
       />
     </>

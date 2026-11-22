@@ -9,7 +9,7 @@ export default function SeoBacklinksError({ retry }: { error: Error & { digest?:
       <AlertTriangle className="size-6 text-urgent" aria-hidden />
       <h2 className="text-base font-semibold">L&apos;écran Backlinks n&apos;a pas pu être chargé</h2>
       <p className="max-w-md text-sm text-muted-foreground">Une erreur est survenue en lisant les données. Réessayez dans un instant ; si le problème persiste, consultez les journaux du serveur.</p>
-      <Button type="button" variant="outline" onClick={() => retry()}>
+      <Button type="button" variant="outline" onClick={() => retry()} className="pointer-coarse:min-h-10">
         Réessayer
       </Button>
     </div>

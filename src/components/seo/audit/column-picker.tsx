@@ -85,6 +85,7 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
               type="button"
               variant="ghost"
               size="sm"
+              className="pointer-coarse:min-h-10"
               disabled={disabled}
               onClick={() => onChange(normalizeColumns(DEFAULT_EXPLORER_COLUMNS))}
             >
@@ -100,7 +101,7 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
                     checked
                     disabled={disabled || key === REQUIRED_COLUMN}
                     onChange={() => onChange(toggleColumn(columns, key))}
-                    className="size-4 shrink-0 accent-primary"
+                    className="size-4 shrink-0 accent-primary pointer-coarse:size-5"
                   />
                   <span className="truncate">{columnLabel(key)}</span>
                 </label>
@@ -108,6 +109,7 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  className="pointer-coarse:size-10"
                   aria-label={`Monter la colonne ${columnLabel(key)}`}
                   disabled={disabled || i === 0}
                   onClick={() => onChange(moveColumn(columns, key, -1))}
@@ -118,6 +120,7 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  className="pointer-coarse:size-10"
                   aria-label={`Descendre la colonne ${columnLabel(key)}`}
                   disabled={disabled || i === columns.length - 1}
                   onClick={() => onChange(moveColumn(columns, key, 1))}
@@ -134,7 +137,7 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
                     checked={false}
                     disabled={disabled || full}
                     onChange={() => onChange(toggleColumn(columns, f.key))}
-                    className="size-4 shrink-0 accent-primary"
+                    className="size-4 shrink-0 accent-primary pointer-coarse:size-5"
                   />
                   <span className="truncate">{f.label}</span>
                 </label>

@@ -1,18 +1,18 @@
 "use client";
 
-import { Activity, ArrowRight, Building, Calendar, CheckCircle2, Clock, Mail, Phone, Plus, Users, UsersRound } from "lucide-react";
+import { Activity, ArrowRight, Calendar, Clock, Plus, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { ContactFormDialog } from "@/components/crm/contact-form";
 import { EventFormDialog } from "@/components/crm/event-form";
-import { FunnelBar, Page, PageHeader, SectionTabs, Stat, StatusBadge, CONTACT_STATUS_DOT } from "@/components/crm/parts";
+import { FunnelBar, Page, PageHeader, SectionTabs, Stat, CONTACT_STATUS_DOT } from "@/components/crm/parts";
 import { Button } from "@/components/ui/button";
 import { STATUS_LABEL, type ContactStatusKey } from "@/lib/crm/core";
 import { useCrmOverview } from "@/lib/crm-hooks";
 import { ago, shortDate } from "@/lib/format";
 
 export function CrmOverviewView() {
-  const { data, isPending } = useCrmOverview();
+  const { data, isPending, isError, error, refetch } = useCrmOverview();
   const [newContactOpen, setNewContactOpen] = useState(false);
   const [newEventOpen, setNewEventOpen] = useState(false);
 
@@ -45,6 +45,20 @@ export function CrmOverviewView() {
 
       <SectionTabs items={tabs} label="Navigation CRM" />
 
+      {isError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-urgent/10 p-3 text-sm text-urgent">
+          <span>{error instanceof Error ? error.message : "Le tableau de bord CRM n'a pas pu être chargé."}</span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            Réessayer
+          </Button>
+        </div>
+      )}
+      {isPending && (
+        <p role="status" className="sr-only">
+          Chargement du tableau de bord…
+        </p>
+      )}
+
       {/* Statistiques principales */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="Total prospects" value={data?.totals.contacts ?? 0} hint={`${data?.totals.newThisWeek ?? 0} cette semaine`} />
@@ -56,9 +70,9 @@ export function CrmOverviewView() {
 
       {/* Pipeline CRM */}
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold tracking-tight">Entonnoir des prospects</h2>
-          <Link href="/crm/contacts" className="text-xs text-primary hover:underline flex items-center gap-1">
+          <Link href="/crm/contacts" className="flex items-center gap-1 text-xs text-primary hover:underline pointer-coarse:py-2">
             Voir tous les prospects <ArrowRight className="size-3" />
           </Link>
         </div>
@@ -69,7 +83,8 @@ export function CrmOverviewView() {
               <Link
                 key={st}
                 href={`/crm/contacts?status=${st}`}
-                className="rounded-lg border border-border/60 bg-muted/20 p-2.5 transition-colors hover:bg-muted/40"
+                aria-label={`${STATUS_LABEL[st]} : ${count} prospect${count > 1 ? "s" : ""}`}
+                className="rounded-lg border border-border/60 bg-muted/20 p-2.5 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span className={`size-2 rounded-full ${CONTACT_STATUS_DOT[st]}`} />
@@ -89,7 +104,7 @@ export function CrmOverviewView() {
             <h2 className="text-sm font-semibold tracking-tight flex items-center gap-2">
               <Clock className="size-4 text-high" /> Prochaines relances
             </h2>
-            <Link href="/crm/contacts?due=1" className="text-xs text-primary hover:underline">
+            <Link href="/crm/contacts?due=1" className="text-xs text-primary hover:underline pointer-coarse:py-2">
               Toutes les relances
             </Link>
           </div>
@@ -102,7 +117,7 @@ export function CrmOverviewView() {
             {data?.followUps.map((fu) => (
               <li key={fu.id} className="py-2.5 flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <Link href={`/crm/contacts/${fu.id}`} className="font-medium hover:underline text-foreground">
+                  <Link href={`/crm/contacts/${fu.id}`} className="font-medium text-foreground hover:underline pointer-coarse:inline-block pointer-coarse:py-1">
                     {fu.name}
                   </Link>
                   {fu.company && <span className="text-xs text-muted-foreground ml-2">({fu.company})</span>}
@@ -110,6 +125,7 @@ export function CrmOverviewView() {
                 </div>
                 <div className="shrink-0 text-right">
                   <span className={`text-xs font-semibold ${fu.overdue ? "text-urgent" : "text-muted-foreground"}`}>
+                    {fu.overdue && <span className="sr-only">En retard : </span>}
                     {shortDate(fu.nextActionAt)}
                   </span>
                 </div>
@@ -124,7 +140,7 @@ export function CrmOverviewView() {
             <h2 className="text-sm font-semibold tracking-tight flex items-center gap-2">
               <Calendar className="size-4 text-primary" /> Prochains événements
             </h2>
-            <Link href="/events" className="text-xs text-primary hover:underline">
+            <Link href="/events" className="text-xs text-primary hover:underline pointer-coarse:py-2">
               Gérer les événements
             </Link>
           </div>
@@ -143,11 +159,11 @@ export function CrmOverviewView() {
               <Link
                 key={ev.id}
                 href={`/events/${ev.id}`}
-                className="block rounded-lg border border-border/70 p-3 hover:border-primary/50 transition-colors"
+                className="block rounded-lg border border-border/70 p-3 outline-none transition-colors hover:border-primary/50 focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-semibold text-sm">{ev.title}</h3>
+                  <div className="min-w-0">
+                    <h3 className="break-words text-sm font-semibold">{ev.title}</h3>
                     <p className="text-xs text-muted-foreground mt-0.5">
                       {ev.venueName} {ev.city ? `· ${ev.city}` : ""} · Produit : <span className="text-foreground">{ev.productName}</span>
                     </p>
@@ -180,11 +196,11 @@ export function CrmOverviewView() {
         )}
         <ul className="divide-y divide-border/50 text-xs">
           {data?.recentActivity.map((act) => (
-            <li key={act.id} className="py-2 flex items-center justify-between gap-3">
-              <div className="min-w-0 flex items-center gap-2">
-                <span className="font-semibold text-foreground">{act.contactName}</span>
+            <li key={act.id} className="flex items-center justify-between gap-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 font-semibold text-foreground">{act.contactName}</span>
                 <span className="text-muted-foreground">·</span>
-                <span className="truncate">{act.summary}</span>
+                <span className="truncate" title={act.summary}>{act.summary}</span>
               </div>
               <span className="shrink-0 text-muted-foreground">{ago(act.createdAt)}</span>
             </li>

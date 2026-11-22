@@ -67,7 +67,7 @@ function TrafficContent({ traffic, siteId }: { traffic: TrafficBlock; siteId: st
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-1 text-xs text-muted-foreground" title={dateRangeText}>
         <span>clics, {traffic.isPartial ? `${coverage} j` : "28 j"}</span>
         {traffic.isPartial && (
-          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
             {isZeroCoverage ? "aucun jour disponible" : "partiel"}
           </span>
         )}

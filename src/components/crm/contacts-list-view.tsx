@@ -1,6 +1,6 @@
 "use client";
 
-import { Building, Calendar, FileUp, Filter, Mail, Phone, Plus, Search, Tag, Trash2, Users } from "lucide-react";
+import { Building, FileUp, Mail, Phone, Plus, Search, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CONTACT_SOURCES, CONTACT_STATUSES, SOURCE_LABEL, STATUS_LABEL, type ContactSourceKey, type ContactStatusKey } from "@/lib/crm/core";
+import { CONTACT_SOURCES, CONTACT_STATUSES, SOURCE_LABEL, STATUS_LABEL } from "@/lib/crm/core";
 import { useContacts, useProducts } from "@/lib/crm-hooks";
 import { shortDate } from "@/lib/format";
 
@@ -46,6 +46,8 @@ export function ContactsListView() {
     updateParam("q", searchVal.trim() || null);
   };
 
+  const hasFilters = Boolean(q || status || source || tag || productId || due || archived);
+
   const tabs = [
     { href: "/crm", label: "Vue d'ensemble", exact: true },
     { href: "/crm/contacts", label: "Prospects" },
@@ -78,21 +80,24 @@ export function ContactsListView() {
       <div className="space-y-3 rounded-xl border border-border bg-card p-3">
         <form onSubmit={handleSearchSubmit} className="flex gap-2">
           <div className="relative flex-1">
-            <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+            <Search aria-hidden className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground pointer-coarse:top-3.5" />
             <Input
+              type="search"
+              aria-label="Rechercher un prospect"
               placeholder="Rechercher par nom, e-mail, entreprise, ville, où vous l'avez vu..."
               value={searchVal}
               onChange={(e) => setSearchVal(e.target.value)}
-              className="pl-8"
+              className="pl-8 pointer-coarse:h-10"
             />
           </div>
-          <Button type="submit" variant="secondary">
-            Filtrer
+          <Button type="submit" variant="secondary" className="pointer-coarse:h-10">
+            Rechercher
           </Button>
         </form>
 
-        <div className="flex flex-wrap gap-2 text-xs">
+        <div className="flex flex-wrap gap-2 text-xs" role="group" aria-label="Filtres">
           <NativeSelect
+            aria-label="Filtrer par statut"
             value={status}
             onChange={(e) => updateParam("status", e.target.value || null)}
             className="w-auto min-w-32"
@@ -106,6 +111,7 @@ export function ContactsListView() {
           </NativeSelect>
 
           <NativeSelect
+            aria-label="Filtrer par source"
             value={source}
             onChange={(e) => updateParam("source", e.target.value || null)}
             className="w-auto min-w-32"
@@ -119,6 +125,7 @@ export function ContactsListView() {
           </NativeSelect>
 
           <NativeSelect
+            aria-label="Filtrer par produit d'intérêt"
             value={productId}
             onChange={(e) => updateParam("productId", e.target.value || null)}
             className="w-auto min-w-36"
@@ -133,6 +140,7 @@ export function ContactsListView() {
 
           {data?.tags && data.tags.length > 0 && (
             <NativeSelect
+              aria-label="Filtrer par étiquette"
               value={tag}
               onChange={(e) => updateParam("tag", e.target.value || null)}
               className="w-auto min-w-28"
@@ -150,16 +158,19 @@ export function ContactsListView() {
             type="button"
             size="sm"
             variant={due ? "default" : "outline"}
+            aria-pressed={due}
+            className="pointer-coarse:h-10"
             onClick={() => updateParam("due", due ? null : "1")}
           >
             Relances dues
           </Button>
 
-          {(q || status || source || tag || productId || due || archived) && (
+          {hasFilters && (
             <Button
               type="button"
               size="sm"
               variant="ghost"
+              className="pointer-coarse:h-10"
               onClick={() => {
                 setSearchVal("");
                 router.replace("/crm/contacts");
@@ -171,10 +182,17 @@ export function ContactsListView() {
         </div>
       </div>
 
+      {!isPending && data?.contacts && (
+        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+          {data.contacts.length} prospect{data.contacts.length > 1 ? "s" : ""}
+          {hasFilters ? " correspondant aux filtres" : ""}
+        </p>
+      )}
+
       {/* Liste des contacts */}
       <div className="rounded-xl border border-border bg-card overflow-hidden">
         {isPending ? (
-          <div className="p-4 space-y-3">
+          <div className="p-4 space-y-3" role="status" aria-busy="true" aria-label="Chargement des prospects">
             {[1, 2, 3, 4, 5].map((i) => (
               <Skeleton key={i} className="h-14 w-full rounded-lg" />
             ))}
@@ -182,30 +200,82 @@ export function ContactsListView() {
         ) : !data?.contacts || data.contacts.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground space-y-3">
             <Users className="mx-auto size-8 text-muted-foreground/60" />
-            <p>Aucun prospect ne correspond à ces critères.</p>
-            <Button variant="outline" size="sm" onClick={() => setNewContactOpen(true)}>
-              Ajouter un prospect
-            </Button>
+            <p>{hasFilters ? "Aucun prospect ne correspond à ces critères." : "Aucun prospect pour le moment. Ajoutez-en un ou importez un fichier CSV."}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {hasFilters && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSearchVal("");
+                    router.replace("/crm/contacts");
+                  }}
+                >
+                  Réinitialiser les filtres
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={() => setNewContactOpen(true)}>
+                Ajouter un prospect
+              </Button>
+            </div>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <ul className="divide-y divide-border/60 md:hidden">
+            {data.contacts.map((c) => (
+              <li key={c.id} className="p-3">
+                <Link href={`/crm/contacts/${c.id}`} className="block min-h-10 font-semibold text-foreground hover:underline">
+                  {c.firstName} {c.lastName ?? ""}
+                </Link>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <StatusBadge status={c.status} />
+                  {c.score && (
+                    <span className="text-[11px] font-bold tabular-nums text-muted-foreground">{c.score.score} pts</span>
+                  )}
+                  {c.optOutAt && <span className="text-xs font-medium text-urgent">Désinscrit</span>}
+                </div>
+                <div className="mt-1.5 space-y-0.5 text-xs text-muted-foreground">
+                  {c.company && (
+                    <div>
+                      <span className="font-medium text-foreground">{c.company}</span>
+                      {c.jobTitle ? ` · ${c.jobTitle}` : ""}
+                    </div>
+                  )}
+                  {c.email && <div className="break-all">{c.email}</div>}
+                  {c.phone && <div>{c.phone}</div>}
+                  <div>
+                    {SOURCE_LABEL[c.source]}
+                    {c.sourceDetail ? ` · ${c.sourceDetail}` : ""}
+                  </div>
+                  {c.nextAction && (
+                    <div>
+                      Relance : {c.nextAction}
+                      {c.nextActionAt ? ` (${shortDate(c.nextActionAt)})` : ""}
+                    </div>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm border-collapse">
+              <caption className="sr-only">Liste des prospects</caption>
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground font-medium">
-                  <th className="py-3 px-4">Prospect</th>
-                  <th className="py-3 px-4">Entreprise & Fonction</th>
-                  <th className="py-3 px-4">Score & Statut</th>
-                  <th className="py-3 px-4">Origine / Où vu</th>
-                  <th className="py-3 px-4">Prochaine action</th>
-                  <th className="py-3 px-4 text-center">Événements</th>
-                  <th className="py-3 px-4 text-right">Dernière maj</th>
+                  <th scope="col" className="py-3 px-4">Prospect</th>
+                  <th scope="col" className="py-3 px-4">Entreprise & Fonction</th>
+                  <th scope="col" className="py-3 px-4">Score & Statut</th>
+                  <th scope="col" className="py-3 px-4">Origine / Où vu</th>
+                  <th scope="col" className="py-3 px-4">Prochaine action</th>
+                  <th scope="col" className="py-3 px-4 text-center">Événements</th>
+                  <th scope="col" className="py-3 px-4 text-right">Dernière maj</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
                 {data.contacts.map((c) => (
                   <tr key={c.id} className="hover:bg-muted/30 transition-colors">
                     <td className="py-3 px-4">
-                      <Link href={`/crm/contacts/${c.id}`} className="font-semibold text-foreground hover:underline block">
+                      <Link href={`/crm/contacts/${c.id}`} className="font-semibold text-foreground hover:underline block focus-visible:outline-2 focus-visible:outline-ring rounded-sm">
                         {c.firstName} {c.lastName ?? ""}
                       </Link>
                       <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-muted-foreground">
@@ -291,6 +361,7 @@ export function ContactsListView() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 

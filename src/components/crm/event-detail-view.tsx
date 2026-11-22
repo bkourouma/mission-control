@@ -65,6 +65,7 @@ export function EventDetailView({ id }: { id: string }) {
   const [filterStatus, setFilterStatus] = useState<string>("");
   const [searchGuest, setSearchGuest] = useState("");
   const [busy, setBusy] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<GuestDto | null>(null);
 
   if (isPending) {
     return (
@@ -83,7 +84,7 @@ export function EventDetailView({ id }: { id: string }) {
       <Page wide>
         <div className="py-12 text-center text-sm text-muted-foreground space-y-3">
           <p>Cet événement est introuvable ou a été supprimé.</p>
-          <Link href="/events" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted">
+          <Link href="/events" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted pointer-coarse:min-h-10">
             Retour aux événements
           </Link>
         </div>
@@ -93,8 +94,13 @@ export function EventDetailView({ id }: { id: string }) {
 
   const { event, guests } = data;
 
-  const handleCopyRsvpLink = (url: string, guestId: string) => {
-    navigator.clipboard.writeText(url);
+  const handleCopyRsvpLink = async (url: string, guestId: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      toast.error("Impossible de copier le lien. Ouvrez-le avec l'icône à côté et copiez l'adresse.");
+      return;
+    }
     setCopiedToken(guestId);
     toast.success("Lien de réponse copié dans le presse-papier !");
     setTimeout(() => setCopiedToken(null), 2000);
@@ -114,12 +120,16 @@ export function EventDetailView({ id }: { id: string }) {
   };
 
   const handleRemoveGuest = async (guestId: string) => {
+    setBusy(true);
     try {
       await api(`/api/events/${event.id}/guests/${guestId}`, { method: "DELETE" });
       toast.success("Invité retiré de la liste");
       invalidate();
+      setRemoveTarget(null);
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -166,8 +176,8 @@ export function EventDetailView({ id }: { id: string }) {
   return (
     <Page wide>
       <div className="flex items-center gap-2">
-        <Link href="/events" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-          <ArrowLeft className="size-4" /> Tous les événements
+        <Link href="/events" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10">
+          <ArrowLeft className="size-4" aria-hidden="true" /> Tous les événements
         </Link>
       </div>
 
@@ -215,8 +225,8 @@ export function EventDetailView({ id }: { id: string }) {
                 <UserCheck data-icon="inline-start" /> Clôturer
               </Button>
             )}
-            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer">
-              <Trash2 className="size-4 text-destructive" />
+            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer l'événement" aria-label="Supprimer l'événement" className="pointer-coarse:size-10">
+              <Trash2 className="size-4 text-destructive" aria-hidden="true" />
             </Button>
           </>
         }
@@ -261,11 +271,13 @@ export function EventDetailView({ id }: { id: string }) {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <Input
               placeholder="Chercher un invité..."
+              aria-label="Chercher un invité par nom, e-mail ou entreprise"
               value={searchGuest}
               onChange={(e) => setSearchGuest(e.target.value)}
-              className="w-48 h-8"
+              className="w-full sm:w-48 h-8 pointer-coarse:h-10"
             />
             <NativeSelect
+              aria-label="Filtrer les invités par état"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
               className="w-auto h-8"
@@ -290,7 +302,12 @@ export function EventDetailView({ id }: { id: string }) {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm border-collapse">
+            {filteredGuests.length === 0 && (
+              <p role="status" className="py-8 text-center text-sm text-muted-foreground">
+                Aucun invité ne correspond à votre recherche ou à ce filtre.
+              </p>
+            )}
+            <table className="w-full min-w-[56rem] text-left text-sm border-collapse">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground font-medium">
                   <th className="py-2.5 px-3">Invité</th>
@@ -334,18 +351,21 @@ export function EventDetailView({ id }: { id: string }) {
                           variant="outline"
                           onClick={() => handleCopyRsvpLink(g.rsvpUrl, g.id)}
                           title="Copier le lien d'invitation à envoyer par WhatsApp ou SMS"
+                          aria-label={`Copier le lien de réponse de ${g.name}`}
+                          className="pointer-coarse:h-10"
                         >
-                          {copiedToken === g.id ? <Check className="size-3 text-ok" /> : <Copy className="size-3" />}
-                          Copier lien
+                          {copiedToken === g.id ? <Check className="size-3 text-ok" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+                          {copiedToken === g.id ? "Copié" : "Copier lien"}
                         </Button>
                         <a
                           href={g.rsvpUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-muted-foreground hover:text-foreground"
+                          className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:p-3"
                           title="Ouvrir la page de réponse publique"
+                          aria-label={`Ouvrir la page de réponse de ${g.name} (nouvel onglet)`}
                         >
-                          <ExternalLink className="size-3.5" />
+                          <ExternalLink className="size-3.5" aria-hidden="true" />
                         </a>
                       </div>
                     </td>
@@ -375,10 +395,12 @@ export function EventDetailView({ id }: { id: string }) {
                         <Button
                           size="icon-xs"
                           variant="ghost"
-                          onClick={() => handleRemoveGuest(g.id)}
+                          onClick={() => setRemoveTarget(g)}
                           title="Retirer de la liste"
+                          aria-label={`Retirer ${g.name} de la liste`}
+                          className="pointer-coarse:size-10"
                         >
-                          <Trash2 className="size-3 text-destructive" />
+                          <Trash2 className="size-3 text-destructive" aria-hidden="true" />
                         </Button>
                       </div>
                     </td>
@@ -403,6 +425,18 @@ export function EventDetailView({ id }: { id: string }) {
         onConfirm={handleCloseEvent}
       >
         L&apos;événement passera en &quot;Terminé&quot;. Les invités confirmés qui n&apos;ont pas été pointés présents seront automatiquement marqués comme absents (no-show).
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={removeTarget !== null}
+        onOpenChange={(o) => !o && setRemoveTarget(null)}
+        title="Retirer cet invité ?"
+        confirmLabel="Retirer"
+        destructive
+        busy={busy}
+        onConfirm={() => removeTarget && handleRemoveGuest(removeTarget.id)}
+      >
+        {removeTarget?.name} sera retiré(e) de la liste de cet événement. Le prospect reste dans votre CRM.
       </ConfirmDialog>
 
       <ConfirmDialog
@@ -503,17 +537,20 @@ function AddGuestsDialog({
             <div className="grid gap-2 sm:grid-cols-3">
               <Input
                 placeholder="Ville (ex. Abidjan)"
+                aria-label="Ville"
                 value={targetCity}
                 onChange={(e) => setTargetCity(e.target.value)}
-                className="h-8 text-xs"
+                className="h-8 text-xs pointer-coarse:h-10"
               />
               <Input
                 placeholder="Étiquette (#vip)"
+                aria-label="Étiquette"
                 value={targetTag}
                 onChange={(e) => setTargetTag(e.target.value)}
-                className="h-8 text-xs"
+                className="h-8 text-xs pointer-coarse:h-10"
               />
               <NativeSelect
+                aria-label="Statut du prospect"
                 value={targetStatus}
                 onChange={(e) => setTargetStatus(e.target.value)}
                 className="h-8 text-xs"
@@ -545,7 +582,7 @@ function AddGuestsDialog({
               {(allContacts.data?.contacts ?? []).map((c) => {
                 const checked = selectedIds.includes(c.id);
                 return (
-                  <label key={c.id} className="flex items-center gap-2 p-1.5 hover:bg-muted/40 rounded cursor-pointer text-xs">
+                  <label key={c.id} className="flex items-center gap-2 p-1.5 hover:bg-muted/40 rounded cursor-pointer text-xs pointer-coarse:min-h-10 pointer-coarse:text-sm">
                     <input
                       type="checkbox"
                       checked={checked}

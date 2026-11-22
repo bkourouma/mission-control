@@ -41,7 +41,7 @@ export function SaveCheckButton({ siteId, filter, auditId, disabled }: { siteId:
   const hint = reason ?? "Enregistre ce filtre comme contrôle évalué à chaque audit.";
   return (
     <>
-      <Button type="button" variant="outline" disabled={inactive} title={hint} onClick={() => setOpen(true)}>
+      <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={inactive} title={hint} onClick={() => setOpen(true)}>
         <Save aria-hidden />
         Enregistrer comme contrôle
       </Button>
@@ -142,7 +142,7 @@ function SaveCheckDialog({ siteId, filter, auditId, onClose }: { siteId: string;
                 {preview.message}{" "}
                 <button
                   type="button"
-                  className="underline underline-offset-2"
+                  className="inline-flex min-h-6 items-center underline underline-offset-2 pointer-coarse:min-h-10"
                   onClick={() => {
                     setPreview({ status: "loading" });
                     setAttempt((a) => a + 1);
@@ -226,10 +226,10 @@ function SaveCheckDialog({ siteId, filter, auditId, onClose }: { siteId: string;
           ) : null}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
+            <Button type="button" variant="outline" className="pointer-coarse:min-h-10" onClick={onClose} disabled={busy}>
               Annuler
             </Button>
-            <Button type="submit" disabled={busy} aria-busy={busy}>
+            <Button type="submit" className="pointer-coarse:min-h-10" disabled={busy} aria-busy={busy}>
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : null}
               {busy ? "Enregistrement…" : "Enregistrer"}
             </Button>

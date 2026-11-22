@@ -34,7 +34,7 @@ export function OrphansPanel({ siteId, orphans }: { siteId: string; orphans: { c
         </>
       ) : null}
       {report ? (
-        <p className="text-sm" aria-live="polite">
+        <p className="text-sm" role="status">
           Rattachement : {adoptHeadline(report)}
         </p>
       ) : null}

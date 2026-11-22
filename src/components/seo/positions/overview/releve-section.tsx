@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import type { ReleveRun } from "@/lib/seo/rank-releve-types";
 import { finishedRunIds } from "./releve-logic";
 import { ReleveNow } from "./releve-now";
@@ -31,7 +32,13 @@ export function ReleveSection({ siteId }: { siteId: string }) {
 
   return (
     <div className="space-y-3 border-t border-border pt-3">
-      <h3 className="text-sm font-medium">Relevés des positions</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-medium">
+        Relevés des positions
+        <InfoTip
+          label="Relevé"
+          text="Un relevé consiste à interroger Google pour savoir à quelle place votre site apparaît pour un mot-clé. Il est fait automatiquement chaque semaine ; « Relever maintenant » en lance un de plus, à vos frais."
+        />
+      </h3>
       <ReleveNow siteId={siteId} state={state} onLaunched={() => void refresh()} />
       <ReleveStatus state={state} error={error} />
     </div>

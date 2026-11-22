@@ -2,7 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PRIORITY_LABEL } from "@/components/email/priority-badge";
 import { Button } from "@/components/ui/button";
@@ -45,15 +45,25 @@ function TaskForm({ email, onClose }: { email: EmailDetail; onClose: () => void 
   const [dueDate, setDueDate] = useState("");
   const [markAction, setMarkAction] = useState(email.workflow === "NONE");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorState] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<"title" | "newName" | null>(null);
+  const setError = (message: string | null, field: "title" | "newName" | null = null) => {
+    setErrorState(message);
+    setErrorField(field);
+  };
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (errorField) formRef.current?.querySelector<HTMLElement>(`[data-field="${errorField}"]`)?.focus();
+  }, [error, errorField]);
 
   // Sans choix explicite : le premier projet, ou « nouveau projet » s'il n'y en a aucun.
   const selected = projectId || (usable[0]?.id ?? (isLoading ? "" : NEW_PROJECT));
   const creatingProject = selected === NEW_PROJECT;
 
   const submit = async () => {
-    if (!title.trim()) return setError("Donne un titre à la tâche");
-    if (creatingProject && !newName.trim()) return setError("Donne un nom au nouveau projet");
+    if (!title.trim()) return setError("Donne un titre à la tâche.", "title");
+    if (creatingProject && !newName.trim()) return setError("Donne un nom au nouveau projet.", "newName");
     if (!selected) return;
     setBusy(true);
     setError(null);
@@ -85,6 +95,7 @@ function TaskForm({ email, onClose }: { email: EmailDetail; onClose: () => void 
         <DialogDescription>La tâche garde un lien vers l&apos;email : tu pourras le rouvrir depuis le Kanban.</DialogDescription>
       </DialogHeader>
       <form
+        ref={formRef}
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -105,12 +116,12 @@ function TaskForm({ email, onClose }: { email: EmailDetail; onClose: () => void 
         {creatingProject && (
           <div className="space-y-1.5">
             <Label htmlFor="t-new">Nom du nouveau projet</Label>
-            <Input id="t-new" value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={80} autoFocus />
+            <Input id="t-new" data-field="newName" aria-invalid={errorField === "newName" || undefined} aria-describedby={errorField === "newName" ? "t-error" : undefined} value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={80} autoFocus />
           </div>
         )}
         <div className="space-y-1.5">
-          <Label htmlFor="t-title">Titre de la tâche</Label>
-          <Input id="t-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+          <Label htmlFor="t-title">Titre de la tâche <span aria-hidden className="text-muted-foreground">*</span></Label>
+          <Input id="t-title" data-field="title" aria-required aria-invalid={errorField === "title" || undefined} aria-describedby={errorField === "title" ? "t-error" : undefined} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="t-desc">Détails</Label>
@@ -133,21 +144,21 @@ function TaskForm({ email, onClose }: { email: EmailDetail; onClose: () => void 
           </div>
         </div>
         {email.workflow === "NONE" && (
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={markAction} onChange={(e) => setMarkAction(e.target.checked)} className="size-4 accent-[var(--primary)]" />
+          <label className="flex items-center gap-2 text-sm pointer-coarse:py-1.5">
+            <input type="checkbox" checked={markAction} onChange={(e) => setMarkAction(e.target.checked)} className="size-4 accent-[var(--primary)] pointer-coarse:size-5" />
             Marquer aussi l&apos;email « Nécessite action »
           </label>
         )}
         {error && (
-          <p role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+          <p id="t-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
             {error}
           </p>
         )}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={busy} className="pointer-coarse:h-10">
             Annuler
           </Button>
-          <Button type="submit" disabled={busy || isLoading}>
+          <Button type="submit" disabled={busy || isLoading} aria-busy={busy} className="pointer-coarse:h-10">
             {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} Créer la tâche
           </Button>
         </DialogFooter>

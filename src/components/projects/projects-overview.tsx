@@ -95,7 +95,7 @@ function ProjectCard({ p }: { p: ProjectSummaryDto }) {
 
 export function ProjectsOverview() {
   const router = useRouter();
-  const { data: projects, isLoading, error } = useProjects();
+  const { data: projects, isLoading, error, refetch } = useProjects();
   const [creating, setCreating] = useState(false);
 
   const active = (projects ?? []).filter((p) => p.status !== "DONE");
@@ -125,19 +125,25 @@ export function ProjectsOverview() {
             )}
           </p>
         </div>
-        <Button onClick={() => setCreating(true)}>
+        <Button onClick={() => setCreating(true)} className="pointer-coarse:h-10">
           <Plus data-icon="inline-start" /> Nouveau projet
         </Button>
       </header>
 
       {isLoading ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" role="status" aria-busy="true" aria-label="Chargement des projets">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-52" />
           ))}
         </div>
       ) : error ? (
-        <p className="text-sm text-muted-foreground">{error.message}</p>
+        <section role="alert" className="rounded-xl border border-urgent/30 bg-urgent/5 p-6 text-center">
+          <h2 className="font-semibold">Impossible de charger les projets</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{error.message}</p>
+          <Button variant="outline" className="mt-4 pointer-coarse:h-10" onClick={() => void refetch()}>
+            Réessayer
+          </Button>
+        </section>
       ) : projects && projects.length === 0 ? (
         <section className="rounded-xl border border-dashed border-border p-10 text-center">
           <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
@@ -160,7 +166,7 @@ export function ProjectsOverview() {
           </ul>
           {done.length > 0 && (
             <details className="group">
-              <summary className="cursor-pointer text-sm font-medium text-muted-foreground select-none hover:text-foreground">Projets terminés ({done.length})</summary>
+              <summary className="cursor-pointer rounded py-1 text-sm font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.5">Projets terminés ({done.length})</summary>
               <ul className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {done.map((p) => (
                   <ProjectCard key={p.id} p={p} />

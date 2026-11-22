@@ -56,6 +56,7 @@ export function TasksTab({ api }: { api: TasksApi }) {
   // Jour local, connu seulement côté navigateur après le premier chargement : évite tout écart d'hydratation.
   const [today, setToday] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [form, setForm] = useState<{ task?: SeoTaskDto } | null>(null);
   const [toDelete, setToDelete] = useState<SeoTaskDto | null>(null);
@@ -94,9 +95,11 @@ export function TasksTab({ api }: { api: TasksApi }) {
     if (pending.has(task.id)) return;
     setPending((s) => new Set(s).add(task.id));
     setActionError(null);
+    setNotice("");
     replace({ ...task, status: to, completedAt: nextCompletedAt({ from: task.status, to, completedAt: task.completedAt, now: new Date() }) });
     try {
       replace(await api.updateTask(task.id, { status: to }));
+      setNotice(`Statut de « ${task.title} » mis à jour : ${TASK_STATUS_LABELS[to]}.`);
     } catch (e) {
       replace(task);
       if (!isAbortError(e)) setActionError(errorMessage(e));
@@ -113,8 +116,10 @@ export function TasksTab({ api }: { api: TasksApi }) {
     if (payload.kind === "create") {
       const saved = await api.createTask(payload.input);
       setTasks((list) => (matchesApiFilter(saved, apiFilter) ? [saved, ...list] : list));
+      setNotice(matchesApiFilter(saved, apiFilter) ? "Tâche créée." : "Tâche créée. Elle n'apparaît pas dans la liste à cause des filtres actifs.");
     } else if (form?.task) {
       replace(await api.updateTask(form.task.id, payload.update));
+      setNotice("Tâche modifiée.");
     }
     setForm(null);
   }
@@ -122,6 +127,7 @@ export function TasksTab({ api }: { api: TasksApi }) {
   async function confirmDelete(task: SeoTaskDto) {
     await api.deleteTask(task.id);
     setTasks((list) => list.filter((t) => t.id !== task.id));
+    setNotice("Tâche supprimée.");
     setToDelete(null);
   }
 
@@ -131,6 +137,7 @@ export function TasksTab({ api }: { api: TasksApi }) {
   const columns = useMemo(() => groupByStatus(shown, day), [shown, day]);
   const overdue = countOverdue(shown, day);
   const showSkeleton = loading && !loaded;
+  const filtersActive = status !== "all" || type !== "all" || priority !== "all";
 
   const card = (t: SeoTaskDto, showStatus: boolean) => (
     <TaskCard
@@ -228,10 +235,14 @@ export function TasksTab({ api }: { api: TasksApi }) {
           {actionError}
         </p>
       ) : null}
+      <p role="status" aria-live="polite" className={notice ? "text-sm text-ok" : "sr-only"}>
+        {notice}
+      </p>
 
       <div aria-busy={loading} className="min-w-0">
         {showSkeleton ? (
           <div role="status" aria-label="Chargement des tâches" className="flex flex-col gap-3">
+            <span className="sr-only">Chargement des tâches…</span>
             {[0, 1, 2].map((n) => (
               <Skeleton key={n} className="h-28 w-full rounded-xl" />
             ))}
@@ -244,9 +255,22 @@ export function TasksTab({ api }: { api: TasksApi }) {
             </Button>
           </div>
         ) : tasks.length === 0 ? (
-          <p role="status" className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-            Aucune tâche. Créez-en une ou transformez une idée.
-          </p>
+          filtersActive ? (
+            <div role="status" className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p>Aucune tâche ne correspond à ces filtres.</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => setFilter(DEFAULT_TASKS_FILTER)}>
+                Réinitialiser les filtres
+              </Button>
+            </div>
+          ) : (
+            <div role="status" className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p>Aucune tâche. Créez-en une ou transformez une idée.</p>
+              <Button type="button" size="sm" onClick={() => setForm({})}>
+                <Plus aria-hidden />
+                Nouvelle tâche
+              </Button>
+            </div>
+          )
         ) : shown.length === 0 ? (
           <p role="status" className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
             Aucune tâche en retard pour ces filtres.

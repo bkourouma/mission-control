@@ -1,4 +1,5 @@
 import type { OriginalityReport, ParaphrasedPassage } from "@/lib/seo/originality/types";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { cn } from "@/lib/utils";
 import { ellipsize, formatCostUsd, sortParaphrases, sourceOfPassage } from "./logic";
 
@@ -43,9 +44,13 @@ export function ParaphraseList({
       : null;
 
   return (
-    <section aria-labelledby="originality-paraphrases-title" className="min-w-0 space-y-2">
-      <h3 id="originality-paraphrases-title" className="text-sm font-medium">
+    <section aria-labelledby="originality-paraphrases-title" className="relative min-w-0 space-y-2">
+      <h3 id="originality-paraphrases-title" className="flex items-center gap-1 text-sm font-medium">
         Reformulations probables ({paraphrases.length})
+        <InfoTip
+          label="reformulations probables"
+          text="Paraphrase : une phrase qui dit la même chose qu'une source avec d'autres mots. Une IA les repère ; le pourcentage de confiance indique à quel point elle est sûre. À vérifier par vous-même."
+        />
       </h3>
       <p className="break-words text-xs text-muted-foreground">Repérées par une IA : elles n&apos;abaissent pas la note.</p>
       {(unavailable || message) && (

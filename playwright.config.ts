@@ -1,5 +1,5 @@
-import { defineConfig, devices } from "@playwright/test";
-import { PORT, envE2E } from "./e2e/env.cjs";
+import { chromium, defineConfig, devices } from "@playwright/test";
+import { GITHUB_PORT, PORT, envE2E } from "./e2e/env.cjs";
 
 /**
  * Tests de bout en bout : vrai navigateur, vrai `next dev`, base SQLite dédiée (e2e/.data/e2e.db).
@@ -29,13 +29,25 @@ export default defineConfig({
     navigationTimeout: 90_000,
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: `node e2e/prepare-db.cjs && npx next dev --port ${PORT}`,
-    url: `http://localhost:${PORT}/manifest.webmanifest`,
-    reuseExistingServer: false,
-    timeout: 240_000,
-    env: envE2E(),
-    stdout: "pipe",
-    stderr: "pipe",
-  },
+  webServer: [
+    {
+      // Faux GitHub local (aucun appel vers le vrai GitHub). Voir e2e/support/fake-github.cjs.
+      command: `node e2e/support/fake-github.cjs ${GITHUB_PORT}`,
+      url: `http://127.0.0.1:${GITHUB_PORT}/__pret`,
+      reuseExistingServer: false,
+      timeout: 30_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      command: `node e2e/prepare-db.cjs && npx next dev --port ${PORT}`,
+      url: `http://localhost:${PORT}/manifest.webmanifest`,
+      reuseExistingServer: false,
+      timeout: 240_000,
+      // Chromium de Playwright : permet de produire un vrai PDF de rapport (AUDIT_CHROMIUM_PATH).
+      env: envE2E({ chromiumPath: chromium.executablePath() }),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  ],
 });

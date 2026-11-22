@@ -35,6 +35,7 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
   const dismiss = async () => {
     try {
       await api(`/api/youtube/ideas/${idea.id}`, { method: "PATCH", body: { status: idea.status === "DISMISSED" ? "NEW" : "DISMISSED" } });
+      toast.success(idea.status === "DISMISSED" ? "Idée remise dans « À trier »." : "Idée écartée (retrouve-la dans « Écartées »).");
       invalidate();
     } catch (err) {
       toast.error((err as Error).message);
@@ -62,7 +63,7 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
   return (
     <li className="flex flex-wrap items-start gap-3 py-3">
       <span className="mt-0.5 w-9 shrink-0 text-right text-sm font-semibold tabular-nums" title="Intérêt estimé sur 100">
-        {Math.round(idea.score)}
+        {Math.round(idea.score)}<span className="sr-only"> sur 100</span>
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{idea.title}</p>
@@ -71,14 +72,15 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
           <span className={cn("rounded px-1.5 py-px", SOURCE_STYLE[idea.source])}>{IDEA_SOURCE_LABEL[idea.source]}</span>
           {compact && idea.detail && <span className="max-w-xl truncate">{idea.detail}</span>}
           {idea.url && (
-            <a href={idea.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 underline-offset-2 hover:text-foreground hover:underline">
+            <a href={idea.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 rounded-sm underline-offset-2 hover:text-foreground hover:underline pointer-coarse:min-h-10 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
               Voir <ExternalLink className="size-3" aria-hidden />
+              <span className="sr-only">(nouvel onglet)</span>
             </a>
           )}
           {idea.cardId && <span className="text-ok">dans le Kanban</span>}
         </p>
         {picking && (
-          <div className="mt-2 flex flex-wrap items-center gap-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2" onKeyDown={(e) => e.key === "Escape" && setPicking(false)}>
             <Label htmlFor={`proj-${idea.id}`} className="sr-only">
               Projet
             </Label>
@@ -90,8 +92,8 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
                 </option>
               ))}
             </NativeSelect>
-            <Button size="sm" onClick={toKanban} disabled={busy || active.length === 0}>
-              Ajouter
+            <Button size="sm" onClick={toKanban} disabled={busy || active.length === 0} aria-busy={busy}>
+              {busy ? "Ajout…" : "Ajouter"}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setPicking(false)}>
               Annuler
@@ -106,7 +108,7 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
               <FolderKanban aria-hidden /> Au Kanban
             </Button>
           )}
-          <Button size="icon-sm" variant="ghost" onClick={dismiss} aria-label={idea.status === "DISMISSED" ? "Remettre l'idée" : "Écarter l'idée"} title={idea.status === "DISMISSED" ? "Remettre" : "Écarter"}>
+          <Button size="icon-sm" variant="ghost" className="pointer-coarse:size-10" onClick={dismiss} aria-label={idea.status === "DISMISSED" ? "Remettre l'idée" : "Écarter l'idée"} title={idea.status === "DISMISSED" ? "Remettre" : "Écarter"}>
             {idea.status === "DISMISSED" ? <Plus aria-hidden /> : <X aria-hidden />}
           </Button>
         </div>
@@ -142,14 +144,14 @@ export function IdeasView() {
       </header>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Statut" className="flex gap-1 rounded-lg bg-muted/60 p-1">
+        <nav aria-label="Statut des idées" className="flex gap-1 rounded-lg bg-muted/60 p-1">
           {TABS.map((t) => (
             <button
               key={t.status}
               type="button"
               onClick={() => setStatus(t.status)}
               aria-pressed={t.status === status}
-              className={cn("rounded-md px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground pointer-coarse:py-2", t.status === status && "bg-card font-medium text-foreground shadow-sm")}
+              className={cn("rounded-md px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-10 pointer-coarse:py-2.5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50", t.status === status && "bg-card font-medium text-foreground shadow-sm")}
             >
               {t.label}
             </button>
@@ -170,7 +172,7 @@ export function IdeasView() {
         </div>
       </div>
 
-      <section className="rounded-xl border border-border bg-card px-4">
+      <section aria-label="Liste des idées" aria-busy={isPending} className="rounded-xl border border-border bg-card px-4">
         {isPending ? (
           <div className="space-y-2 py-4">
             <Skeleton className="h-12" />
@@ -181,7 +183,15 @@ export function IdeasView() {
             <Notice tone="error">{error.message}</Notice>
           </div>
         ) : ideas.length === 0 ? (
-          <p className="py-6 text-sm text-muted-foreground">Rien ici pour l&apos;instant.</p>
+          <p className="py-6 text-sm text-muted-foreground">
+            {source
+              ? "Aucune idée de cette source dans cet onglet. Choisis « Toutes » pour tout voir."
+              : status === "NEW"
+                ? "Rien à trier pour l'instant : de nouvelles idées arrivent à chaque synchronisation."
+                : status === "PLANNED"
+                  ? "Aucune idée planifiée : envoie une idée au Kanban pour la retrouver ici."
+                  : "Aucune idée écartée."}
+          </p>
         ) : (
           <ul className="divide-y divide-border/60">
             {ideas.map((i) => (
@@ -223,14 +233,15 @@ function NewIdea() {
       <form onSubmit={submit} className="space-y-3">
         <div className="space-y-1">
           <Label htmlFor="idea-title">Sujet</Label>
-          <Input id="idea-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder="Ex. : Je teste 5 agents IA pour répondre à mes clients" />
+          <Input id="idea-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} aria-describedby="idea-title-hint" placeholder="Ex. : Je teste 5 agents IA pour répondre à mes clients" />
+          <p id="idea-title-hint" className="text-xs text-muted-foreground">Au moins 3 caractères.</p>
         </div>
         <div className="space-y-1">
           <Label htmlFor="idea-detail">Notes (facultatif)</Label>
           <Textarea id="idea-detail" value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={2000} rows={3} />
         </div>
         <Button type="submit" disabled={busy || title.trim().length < 3}>
-          <Plus aria-hidden /> Ajouter
+          <Plus aria-hidden /> {busy ? "Ajout…" : "Ajouter"}
         </Button>
       </form>
     </Section>

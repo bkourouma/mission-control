@@ -9,7 +9,7 @@ import { TIER_LABEL, type LaunchState } from "@/lib/youtube/dto";
 
 export function YtRangeTabs({ basePath, range }: { basePath: string; range: YtRange }) {
   return (
-    <nav aria-label="Période" className="flex gap-1 rounded-lg bg-muted/60 p-1">
+    <nav aria-label="Période" className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1">
       {YT_RANGES.map((r) => (
         <Link
           key={r}
@@ -17,7 +17,7 @@ export function YtRangeTabs({ basePath, range }: { basePath: string; range: YtRa
           replace
           scroll={false}
           aria-current={r === range ? "true" : undefined}
-          className={cn("rounded-md px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground pointer-coarse:py-2", r === range && "bg-card font-medium text-foreground shadow-sm")}
+          className={cn("rounded-md px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-10 pointer-coarse:py-2.5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50", r === range && "bg-card font-medium text-foreground shadow-sm")}
         >
           {YT_RANGE_LABEL[r]}
         </Link>

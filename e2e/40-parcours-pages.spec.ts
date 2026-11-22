@@ -55,7 +55,7 @@ const ROUTES: Array<{ motif: string; zone: Zone; h1: RegExp }> = [
   { motif: "/seo/[siteId]/audit/pages", zone: "site", h1: /^Audit technique$/ },
   { motif: "/seo/[siteId]/audit/problemes", zone: "site", h1: /^Audit technique$/ },
   { motif: "/seo/[siteId]/audit/rapports", zone: "site", h1: /^Audit technique$/ },
-  { motif: "/seo/[siteId]/audit/synthese", zone: "site", h1: /^Audit technique$/ },
+  { motif: "/seo/[siteId]/audit/synthese", zone: "site", h1: /^Synthèse de l'audit$/ }, // document plein écran : le h1 du layout est rendu inerte
   { motif: "/seo/[siteId]/audit/vitesse", zone: "site", h1: /^Audit technique$/ },
   { motif: "/seo/[siteId]/autopilote", zone: "site", h1: /^État des lieux$/ },
   { motif: "/seo/[siteId]/backlinks", zone: "site", h1: /^Backlinks$/ },
@@ -107,25 +107,54 @@ function remplir(motif: string, valeurs: Record<string, string>): string {
 
 /**
  * Ouvre une page et vérifie le socle commun : statut, URL d'arrivée, landmark main, un seul h1 visible et non vide,
- * title non vide, aucun texte d'erreur brute, contenu non vide. Renvoie le texte du h1.
+ * title non vide, aucun texte d'erreur brute, contenu non vide, aucun autre titre qui répète le h1. Renvoie le texte du h1.
+ * Les titres sont ceux de l'arbre d'accessibilité (getByRole) : un titre masqué par aria-hidden / inert (coquille
+ * recouverte par la synthèse imprimable) ne compte pas.
+ * Les éléments sont comptés avant d'être lus : sans h1 ou sans main, l'échec est immédiat et explicite (lire le texte
+ * d'un élément absent attendrait l'actionTimeout, 30 s, avant une erreur peu parlante).
  */
-async function verifierPage(page: Page, url: string, opts: { h1?: RegExp | null; urlFinale?: RegExp } = {}): Promise<string> {
+async function verifierPage(
+  page: Page,
+  url: string,
+  opts: { h1?: RegExp | null; urlFinale?: RegExp; repetitionToleree?: string } = {},
+): Promise<string> {
   const res = await page.goto(url);
   expect(res, `réponse de ${url}`).not.toBeNull();
   expect(res!.status(), `statut HTTP de ${url}`).toBe(200);
   if (opts.urlFinale) await expect(page, `URL d'arrivée de ${url}`).toHaveURL(opts.urlFinale);
   if (opts.h1) await expect(page.getByRole("heading", { level: 1, name: opts.h1 }), `h1 attendu sur ${url}`).toBeVisible();
   // Vérifications « douces » : toutes les pages de la zone sont parcourues et chaque défaut est listé dans le rapport.
-  const h1 = page.locator("h1:visible");
+  const h1 = page.getByRole("heading", { level: 1 });
   await expect.soft(h1, `un seul h1 visible sur ${url}`).toHaveCount(1);
-  const texteH1 = ((await h1.first().textContent()) ?? "").trim();
-  expect.soft(texteH1, `h1 non vide sur ${url}`).not.toBe("");
+  const nbH1 = await h1.count();
+  expect.soft(nbH1, `aucun h1 visible sur ${url}`).toBeGreaterThan(0);
+  const texteH1 = nbH1 > 0 ? ((await h1.first().textContent()) ?? "").trim() : "";
+  if (nbH1 > 0) expect.soft(texteH1, `h1 non vide sur ${url}`).not.toBe("");
+  if (texteH1) {
+    // Un écran placé sous un layout qui porte déjà le h1 ne doit pas répéter ce titre (doublon visuel).
+    const repetitions = await page
+      .getByRole("heading")
+      .evaluateAll(
+        (els, t) =>
+          els
+            .filter((e) => e.tagName !== "H1" && e.getAttribute("aria-level") !== "1")
+            .map((e) => (e.textContent ?? "").trim())
+            .filter((x) => x === t),
+        texteH1,
+      );
+    const attendu = opts.repetitionToleree === texteH1 ? [texteH1] : [];
+    expect.soft(repetitions, `aucun autre titre ne répète le h1 « ${texteH1} » sur ${url}`).toEqual(attendu);
+  }
   await expect.soft(page, `<title> non vide sur ${url}`).toHaveTitle(/\S/);
   const main = page.getByRole("main");
   await expect.soft(main, `un landmark main sur ${url}`).toHaveCount(1);
-  const texte = await main.first().innerText();
-  expect.soft(texte, `aucune erreur brute sur ${url}`).not.toMatch(ERREUR_BRUTE);
-  expect.soft(texte.replace(/\s+/g, " ").trim().length, `contenu lisible sur ${url}`).toBeGreaterThan(20);
+  const nbMain = await main.count();
+  expect.soft(nbMain, `aucun landmark main sur ${url}`).toBeGreaterThan(0);
+  if (nbMain > 0) {
+    const texte = await main.first().innerText();
+    expect.soft(texte, `aucune erreur brute sur ${url}`).not.toMatch(ERREUR_BRUTE);
+    expect.soft(texte.replace(/\s+/g, " ").trim().length, `contenu lisible sur ${url}`).toBeGreaterThan(20);
+  }
   test.info().annotations.push({ type: "page", description: `${url} → h1 « ${texteH1} » · title « ${await page.title()} »` });
   return texteH1;
 }
@@ -135,9 +164,19 @@ async function parcourir(page: Page, zone: Zone, valeurs: Record<string, string>
   for (const r of routesDe(zone)) {
     if (sauf.includes(r.motif)) continue;
     const url = remplir(r.motif, valeurs);
-    await etape(`${r.motif} (${url})`, () => verifierPage(page, url, { h1: r.h1 }));
+    await etape(`${r.motif} (${url})`, () => verifierPage(page, url, { h1: r.h1, repetitionToleree: REPETITIONS_TOLEREES[r.motif] }));
   }
 }
+
+/**
+ * Répétitions du h1 tolérées, une par page et justifiée : ce ne sont pas des en-têtes d'écran mais des titres de carte.
+ * Toute autre répétition fait échouer le parcours.
+ */
+const REPETITIONS_TOLEREES: Record<string, string> = {
+  // Carte de lancement (src/components/seo/audit/run-panel.tsx, h2 « Audit technique » avec le bouton « Lancer un audit ») :
+  // titre de carte, pas un doublon de l'en-tête ; un nouveau libellé est un choix éditorial laissé à l'utilisateur.
+  "/seo/[siteId]/audit": "Audit technique",
+};
 
 async function postJson<T>(request: APIRequestContext, url: string, data: unknown): Promise<T> {
   const res = await request.post(url, { data });
@@ -256,6 +295,23 @@ test("pages : toutes les pages d'un site SEO", async ({ page, request }) => {
     return { reportId: r.report.id, docId: d.document.id };
   });
   await parcourir(page, "site", { siteId: site.id, reportId, docId });
+  // Le layout porte le h1 et la description ; une fois les données chargées, l'écran ne répète ni l'un ni l'autre
+  // mais garde ce qui lui est propre (question sur le domaine, export).
+  await etape("Backlinks chargé : titre et description affichés une seule fois", async () => {
+    await page.goto(`/seo/${site.id}/backlinks`);
+    await expect(page.getByText("Les données viennent de DataForSEO.", { exact: false })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Backlinks", exact: true })).toHaveCount(1);
+    await expect(page.getByRole("heading", { name: "Backlinks", level: 1, exact: true })).toBeVisible();
+    await expect(page.getByText("Les sites qui font un lien vers le vôtre", { exact: false })).toHaveCount(1);
+  });
+  await etape("Visibilité IA chargée : titre une seule fois, question sur le domaine et export conservés", async () => {
+    await page.goto(`/seo/${site.id}/visibilite-ia`);
+    await expect(page.getByText("peuvent être inexactes", { exact: false })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Visibilité IA", exact: true })).toHaveCount(1);
+    await expect(page.getByRole("heading", { name: "Visibilité IA", level: 1, exact: true })).toBeVisible();
+    await expect(page.getByText(`citent-ils ${site.domain} quand on leur pose vos questions`, { exact: false })).toBeVisible();
+    await expect(page.getByRole("main").getByText("Exporter en CSV")).toBeVisible();
+  });
 });
 
 /** Menu principal (barre latérale, visible sur ordinateur ; la barre du bas porte le même nom sur téléphone). */

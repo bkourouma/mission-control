@@ -118,12 +118,15 @@ describe("SyntheseDocument", () => {
     const html = renderToStaticMarkup(createElement(SyntheseDocument, { siteId: "s1", state: { kind: "empty" } }));
     expect(html).toContain("Aucun audit");
     expect(html).not.toContain("Imprimer ou enregistrer");
+    // Le h1 du layout est masqué aux lecteurs d'écran par l'isolation : le document porte le sien.
+    expect(html.match(/<h1[^>]*>Synthèse de l&#x27;audit<\/h1>/g)).toHaveLength(1);
   });
   it("message du moteur affiché tel quel (audit purgé)", () => {
     const text = "Le détail de cet audit n'est plus conservé (seuls son score et ses compteurs le sont).";
     const html = renderToStaticMarkup(createElement(SyntheseDocument, { siteId: "s1", state: { kind: "message", text } }));
     expect(html).toContain("Le détail de cet audit n&#x27;est plus conservé");
     expect(html).toContain('role="alert"');
+    expect(html).toMatch(/<h1[^>]*>Synthèse de l&#x27;audit<\/h1>/);
   });
 });
 

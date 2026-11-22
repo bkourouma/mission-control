@@ -67,7 +67,6 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
   if (load.phase === "loading") {
     return (
       <div className="space-y-4" aria-busy="true">
-        <SectionHeader as="h2" title="Visibilité IA" description="Découvrez si les assistants d'IA citent votre site." />
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" aria-hidden /> Chargement de la visibilité IA…
         </p>
@@ -84,7 +83,6 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
   if (load.phase === "error") {
     return (
       <div className="space-y-4">
-        <SectionHeader as="h2" title="Visibilité IA" description="Découvrez si les assistants d'IA citent votre site." />
         <div role="alert" className="flex flex-col items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
           <p className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -110,9 +108,9 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
 
   return (
     <div className="space-y-5">
+      {/* Le titre « Visibilité IA » (h1) et sa description générale viennent du layout de la route : l'écran ne garde
+          que la question propre au domaine et l'export. */}
       <SectionHeader
-        as="h2"
-        title="Visibilité IA"
         description={`Les assistants d'IA citent-ils ${overview.site.domain} quand on leur pose vos questions ?`}
         actions={<ExportButton href={api.exportUrl(latestRun?.id)} disabled={!latestRun} />}
       />

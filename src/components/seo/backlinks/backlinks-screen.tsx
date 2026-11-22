@@ -5,7 +5,7 @@
  * La page n'appelle jamais DataForSEO d'elle-même : l'aperçu lit uniquement les données enregistrées.
  */
 import { useState } from "react";
-import { SectionHeader, Tabs, tabPanelProps, useTabIds, type TabItem } from "@/components/seo/ui";
+import { Tabs, tabPanelProps, useTabIds, type TabItem } from "@/components/seo/ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AnchorsPanel } from "./anchors-panel";
 import { AuthorityChart } from "./authority-chart";
@@ -38,25 +38,12 @@ export function BacklinksScreen({ siteId }: { siteId: string }) {
   const [tab, setTab] = useState<BacklinksTab>("domaines");
   const base = useTabIds();
 
-  const header = (
-    <SectionHeader as="h2" title="Backlinks" description="Les sites qui font un lien vers le vôtre, l'autorité estimée de votre domaine et son évolution." />
-  );
-
+  // Le titre « Backlinks » et la description viennent du layout de la route (h1) : l'écran ne les répète pas.
   if (loadError && !overview) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <LoadError message={loadError} onRetry={reload} />
-      </div>
-    );
+    return <LoadError message={loadError} onRetry={reload} />;
   }
   if (loading || !overview) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <Loading />
-      </div>
-    );
+    return <Loading />;
   }
 
   const latestId = overview.latest?.id ?? null;
@@ -65,7 +52,6 @@ export function BacklinksScreen({ siteId }: { siteId: string }) {
 
   return (
     <div className="space-y-5" aria-busy={refreshing || launching}>
-      {header}
       <MethodNote />
 
       {lastResult && <SuccessNotice message={successMessage(lastResult)} onClose={dismissResult} />}

@@ -225,3 +225,10 @@ npm run test:e2e:tout     # config principale PUIS config d'authentification (ja
   globaux en tiennent compte (`timeout` 120 s, `expect` 20 s, navigation 90 s) ; un délai plus large n'est posé que sur
   la toute première action d'une route encore jamais compilée, avec un commentaire qui le justifie.
 - Durée indicative de la suite principale : de 30 à 45 minutes sur cette machine, selon la charge.
+- **Ajouter une dépendance** : ne jamais lancer `npm install` sous Windows pour ajouter un paquet sans vérifier ensuite
+  le verrou sous Linux (`npm ci --dry-run --ignore-scripts` sous WSL, avec le npm du dernier Node 24 et npm 10). Un bug
+  de npm sous Windows retire du `package-lock.json` les paquets optionnels `@emnapi/core` et `@emnapi/runtime`, ce qui
+  casse `npm ci` dans la CI et dans l'image Docker. Déjà arrivé deux fois : commit 0feb427, puis lors de l'ajout de
+  `@playwright/test` (verrou reconstruit à partir de celui de d1b9706).
+- **`npm run typecheck` sur une copie neuve** : lancer `npx next typegen` d'abord (il génère les types `PageProps` /
+  `LayoutProps` de Next dans `.next`), comme le fait la CI.

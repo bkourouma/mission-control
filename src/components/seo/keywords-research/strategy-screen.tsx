@@ -174,6 +174,7 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Stratégie de contenu"
         description="Partez de 5 mots-clés au plus : ils sont regroupés en sujets, avec une page pilier et des sous-pages pour structurer votre contenu."
       />

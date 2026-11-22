@@ -14,6 +14,7 @@ export interface CodeRepo {
   projectId: string;
   fullName: string;
   openPrs: number | null;
+  syncedAt?: Date | null;
 }
 
 export interface CodeDeps {
@@ -31,7 +32,7 @@ export interface CodeDeps {
 
 const defaultDeps: CodeDeps = {
   findRepo: (siteKey) =>
-    prisma.projectRepo.findFirst({ where: { siteId: siteKey }, select: { id: true, projectId: true, fullName: true, openPrs: true } }),
+    prisma.projectRepo.findFirst({ where: { siteId: siteKey }, select: { id: true, projectId: true, fullName: true, openPrs: true, syncedAt: true } }),
   loadLimits: (site, repo, excludeId) => loadCodeLimits(site, repo, excludeId),
   runStatus: async (id) => (await prisma.claudeRun.findUnique({ where: { id }, select: { status: true } }))?.status ?? null,
   createRun: (projectId, input) => createRun(projectId, input),

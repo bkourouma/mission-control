@@ -115,6 +115,9 @@ export function buildRuleCreate(form: RuleForm): RuleBuild<AlertRuleCreate> {
   if (r.success && threshold !== null) return { ok: true, input: r.data };
   const errors = r.success ? {} : issuesToErrors(r.error.issues);
   if (threshold === null) errors.threshold = thresholdError(form.threshold);
+  // Le contrôle de la cible n'a pas lieu quand un autre champ est invalide : on le refait pour tout signaler d'un coup.
+  if (form.target === "keyword" && !form.keywordId) errors.keywordId ??= "Choisissez un mot-clé.";
+  if (form.target === "tag" && !form.tag) errors.tag ??= "Choisissez une étiquette.";
   return { ok: false, errors };
 }
 

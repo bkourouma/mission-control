@@ -73,6 +73,11 @@ export interface CreateBlogTaskDialogProps {
   defaultSiteId?: string;
   onClose: () => void;
   onCreated: (result: CreateBlogTasksResponseDto) => void;
+  /**
+   * Appelé quand la création échoue. Le serveur crée les tâches une à une : un refus peut arriver après la création
+   * d'une partie d'entre elles (« N tâche(s) déjà créée(s) avant ce refus »), la liste doit donc être rafraîchie.
+   */
+  onSubmitFailed?: () => void;
 }
 
 export function CreateBlogTaskDialog({
@@ -81,6 +86,7 @@ export function CreateBlogTaskDialog({
   attente,
   onClose,
   onCreated,
+  onSubmitFailed,
 }: CreateBlogTaskDialogProps) {
   const uid = useId();
   const [sites, setSites] = useState<BlogSiteOptionDto[]>([]);
@@ -199,6 +205,16 @@ export function CreateBlogTaskDialog({
     parsedKeywords.length > 0 &&
     !tooManyKeywords;
 
+  // Pourquoi le bouton « Créer » est grisé (le cas « trop de mots-clés » a déjà son message d'alerte).
+  const submitHint =
+    loadingSites || submitting || tooManyKeywords || sites.length === 0
+      ? null
+      : selectedSiteIds.length === 0
+        ? "Cochez au moins un site cible pour pouvoir créer la tâche."
+        : parsedKeywords.length === 0
+          ? "Saisissez au moins un mot-clé pour pouvoir créer la tâche."
+          : null;
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
@@ -216,6 +232,8 @@ export function CreateBlogTaskDialog({
       onCreated(result);
     } catch (err: unknown) {
       setSubmitError(apiErrorText(err, "appliquer"));
+      // Des tâches ont pu être créées avant l'échec : la liste du superviseur est relue, comme après un succès.
+      onSubmitFailed?.();
     } finally {
       setSubmitting(false);
     }
@@ -463,11 +481,17 @@ export function CreateBlogTaskDialog({
             </p>
           )}
 
+          {submitHint && (
+            <p id={`${uid}-submit-hint`} role="status" className="text-xs text-muted-foreground">
+              {submitHint}
+            </p>
+          )}
+
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
               Annuler
             </Button>
-            <Button type="submit" disabled={!canSubmit} aria-busy={submitting}>
+            <Button type="submit" disabled={!canSubmit} aria-busy={submitting} aria-describedby={submitHint ? `${uid}-submit-hint` : undefined}>
               {submitting && <Loader2 className="animate-spin" aria-hidden />}
               {submitting
                 ? "Création en cours…"

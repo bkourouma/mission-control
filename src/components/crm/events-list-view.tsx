@@ -2,6 +2,7 @@
 
 import { Calendar, CheckCircle2, ChevronRight, FileDown, Layers, Mail, MapPin, Plus, Send, Users } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { EventFormDialog } from "@/components/crm/event-form";
 import { FunnelBar, Page, PageHeader, SectionTabs } from "@/components/crm/parts";
@@ -14,7 +15,9 @@ import { shortDate } from "@/lib/format";
 
 export function EventsListView() {
   const [when, setWhen] = useState<"upcoming" | "past" | "all">("all");
-  const [campaignId, setCampaignId] = useState("");
+  // « Voir les événements » d'une campagne arrive avec ?campaignId=… : le filtre doit en tenir compte.
+  const searchParams = useSearchParams();
+  const [campaignId, setCampaignId] = useState(searchParams.get("campaignId") ?? "");
   const { data, isPending } = useEvents(when, campaignId || undefined);
   const campaigns = useCampaigns();
   const [formOpen, setFormOpen] = useState(false);
@@ -45,13 +48,13 @@ export function EventsListView() {
       {/* Filtres */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect value={when} onChange={(e) => setWhen(e.target.value as "upcoming" | "past" | "all")} className="w-auto">
+          <NativeSelect aria-label="Période des événements" value={when} onChange={(e) => setWhen(e.target.value as "upcoming" | "past" | "all")} className="w-auto">
             <option value="all">Tous les événements</option>
             <option value="upcoming">À venir uniquement</option>
             <option value="past">Passés uniquement</option>
           </NativeSelect>
 
-          <NativeSelect value={campaignId} onChange={(e) => setCampaignId(e.target.value)} className="w-auto">
+          <NativeSelect aria-label="Filtrer par campagne" value={campaignId} onChange={(e) => setCampaignId(e.target.value)} className="w-auto">
             <option value="">Toutes les campagnes</option>
             {(campaigns.data?.campaigns ?? []).map((c) => (
               <option key={c.id} value={c.id}>

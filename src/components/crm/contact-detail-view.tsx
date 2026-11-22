@@ -55,7 +55,8 @@ export function ContactDetailView({ id }: { id: string }) {
     return (
       <Page wide>
         <div className="py-12 text-center text-sm text-muted-foreground space-y-3">
-          <h1>Ce prospect est introuvable ou a été supprimé.</h1>
+          <h1 className="text-base font-semibold text-foreground">Prospect introuvable</h1>
+          <p>Ce prospect est introuvable ou a été supprimé.</p>
           <Link href="/crm/contacts" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted">
             Retour aux prospects
           </Link>
@@ -143,7 +144,7 @@ export function ContactDetailView({ id }: { id: string }) {
             <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
               <Edit2 data-icon="inline-start" /> Modifier
             </Button>
-            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer définitivement">
+            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer définitivement" aria-label="Supprimer le prospect">
               <Trash2 className="size-4 text-destructive" />
             </Button>
           </>
@@ -386,7 +387,7 @@ export function ContactDetailView({ id }: { id: string }) {
               <DialogDescription>Note, appel téléphonique, e-mail envoyé ou rendez-vous en face-à-face.</DialogDescription>
             </DialogHeader>
 
-            <NativeSelect value={actKind} onChange={(e) => setActKind(e.target.value as ActivityKindKey)}>
+            <NativeSelect aria-label="Type d'interaction" value={actKind} onChange={(e) => setActKind(e.target.value as ActivityKindKey)}>
               {MANUAL_ACTIVITY_KINDS.map((k) => (
                 <option key={k} value={k}>
                   {ACTIVITY_LABEL[k]}
@@ -395,6 +396,7 @@ export function ContactDetailView({ id }: { id: string }) {
             </NativeSelect>
 
             <Textarea
+              aria-label="Résumé de l'interaction"
               placeholder="Résumé de l'échange ou de la décision..."
               value={actSummary}
               onChange={(e) => setActSummary(e.target.value)}

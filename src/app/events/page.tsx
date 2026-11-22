@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { EventsListView } from "@/components/crm/events-list-view";
 
 export const metadata: Metadata = {
@@ -6,5 +7,9 @@ export const metadata: Metadata = {
 };
 
 export default function EventsPage() {
-  return <EventsListView />;
+  return (
+    <Suspense>
+      <EventsListView />
+    </Suspense>
+  );
 }

@@ -149,7 +149,7 @@ describe("GET /api/seo/superviseur/passage", () => {
   it("sans passage : last et running nuls", async () => {
     const res = await route.GET();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ last: null, running: null });
+    expect(await res.json()).toEqual({ last: null, running: null, hourlyEnabled: false });
   });
 
   it("renvoie le dernier passage TERMINÉ (pas celui en cours) et le passage en cours, dates en ISO", async () => {

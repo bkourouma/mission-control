@@ -58,7 +58,7 @@ function CardBody({ card, onOpen, handle, overlay = false }: { card: CardDto; on
       className={cn(
         "group/card flex items-start gap-1 rounded-lg border bg-card p-2.5 shadow-xs transition-colors",
         card.status === "BLOCKED" ? "border-urgent/35" : "border-border hover:border-primary/40",
-        overlay && "rotate-1 cursor-grabbing shadow-xl ring-2 ring-primary/50",
+        overlay && "cursor-grabbing shadow-xl ring-2 ring-primary/50",
       )}
     >
       {handle}

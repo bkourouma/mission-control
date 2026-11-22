@@ -134,11 +134,12 @@ export function ImportContactsDialog({
           </div>
 
           <div>
-            <label className="text-sm font-medium mb-1 block">Fichier CSV ou texte copié/collé</label>
+            <label htmlFor="imp-file" className="text-sm font-medium mb-1 block">Fichier CSV</label>
             <div className="flex gap-2 mb-2 items-center">
-              <Input type="file" accept=".csv,text/csv" onChange={onFileChange} className="cursor-pointer" />
+              <Input id="imp-file" type="file" accept=".csv,text/csv" onChange={onFileChange} className="cursor-pointer" />
             </div>
             <Textarea
+              aria-label="Texte CSV copié/collé"
               rows={5}
               placeholder="Prénom;Nom;Email;Téléphone;Société;Ville&#10;Awa;Koné;awa@exemple.com;0708091011;Immo SA;Abidjan"
               value={csvText}

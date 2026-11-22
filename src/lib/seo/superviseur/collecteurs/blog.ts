@@ -7,6 +7,7 @@ import { upsertRecommendation } from "../store";
 import type { Recommendation, RecommendationCandidate } from "../types";
 import type { CollectContext, CollectResult, Collector } from "./types";
 import { prepareEditorialTopic } from "../../operations/editorial-plan";
+import { GithubIndisponible } from "../github";
 
 export type CollecteBlogDeps = BlogPlannerDeps;
 
@@ -39,6 +40,14 @@ export function formatBlogDetail(topic: PlannedBlogTopic, siteName?: string): st
   return detailParts.join("\n");
 }
 
+/** Refus attendu (site, profil ou plan éditorial inutilisable) : l'API le traduit en 422 avec ce message, jamais en erreur 500. */
+export class BlogCreationRefusee extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BlogCreationRefusee";
+  }
+}
+
 export interface CreateKeywordBlogRecommendationParams {
   siteId: string;
   keyword: string;
@@ -63,7 +72,7 @@ export async function createKeywordBlogRecommendation(
 ): Promise<CreateKeywordBlogRecommendationResult> {
   const cleanKeyword = params.keyword.trim();
   if (!cleanKeyword) {
-    throw new Error("Le mot-clé est obligatoire.");
+    throw new BlogCreationRefusee("Le mot-clé est obligatoire.");
   }
 
   const site = await prisma.site.findUnique({
@@ -71,15 +80,15 @@ export async function createKeywordBlogRecommendation(
     select: { id: true, name: true, domain: true, umamiWebsiteId: true, archivedAt: true },
   });
   if (!site) {
-    throw new Error(`Site introuvable (${params.siteId}).`);
+    throw new BlogCreationRefusee(`Site introuvable (${params.siteId}).`);
   }
   if (site.archivedAt) {
-    throw new Error(`Le site « ${site.name} » est archivé.`);
+    throw new BlogCreationRefusee(`Le site « ${site.name} » est archivé.`);
   }
 
   const profile = resolveBlogProfile(site.domain, site.name);
   if (!profile || profile.isGeneric || !profile.repoFullName) {
-    throw new Error(`Aucun profil de blog valide configuré pour le site « ${site.name} » (${site.domain}).`);
+    throw new BlogCreationRefusee(`Aucun profil de blog valide configuré pour le site « ${site.name} » (${site.domain}).`);
   }
 
   const normalizedQuery = cleanKeyword.toLowerCase().replace(/\s+/g, " ").trim();
@@ -109,8 +118,16 @@ export async function createKeywordBlogRecommendation(
   }
 
   const now = new Date();
-  const topic = await (deps.prepareTopic ?? prepareEditorialTopic)(site, buildKeywordBlogTopic(profile, cleanKeyword), profile, now);
-  if (!topic?.editorialPlanId || !topic.targetUrl) throw new Error("Aucune action éditoriale sûre : preuves, cible existante ou lacune de couverture insuffisantes.");
+  const topic = await (deps.prepareTopic ?? prepareEditorialTopic)(site, buildKeywordBlogTopic(profile, cleanKeyword), profile, now).catch((err: unknown) => {
+    // Dépôt GitHub inaccessible ou jeton absent : refus attendu (422 côté API), pas une erreur serveur.
+    if (err instanceof GithubIndisponible) {
+      throw new BlogCreationRefusee(`Le dépôt GitHub du site « ${site.name} » n'est pas accessible (${err.message}) : l'article n'a pas été créé. Vérifiez le jeton GitHub et le dépôt relié au site, puis réessayez.`);
+    }
+    throw err;
+  });
+  if (!topic?.editorialPlanId || !topic.targetUrl) throw new BlogCreationRefusee(
+      "Aucune action éditoriale sûre : preuves, cible existante ou lacune de couverture insuffisantes. L'article n'a pas été créé : vérifiez que le dépôt GitHub du site est accessible (jeton GitHub configuré) puis réessayez.",
+    );
   const detail = formatBlogDetail(topic, site.name);
   const candidate: RecommendationCandidate = {
     siteId: site.id,

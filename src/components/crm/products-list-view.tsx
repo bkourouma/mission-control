@@ -155,7 +155,7 @@ export function ProductsListView() {
                     {p.archived ? "Désarchiver" : "Archiver"}
                   </Button>
                   {p.eventCount === 0 && (
-                    <Button size="icon-xs" variant="ghost" onClick={() => setDeleting(p)} title="Supprimer">
+                    <Button size="icon-xs" variant="ghost" onClick={() => setDeleting(p)} title="Supprimer" aria-label={`Supprimer ${p.name}`}>
                       <Trash2 className="size-3 text-destructive" />
                     </Button>
                   )}

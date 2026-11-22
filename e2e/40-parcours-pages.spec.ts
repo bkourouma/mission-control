@@ -417,10 +417,10 @@ test("pages introuvables : message clair, lien de retour, jamais de 500", async 
   await etape("/runs/inexistant : run introuvable", () => verifierIntrouvable(page, "/runs/inexistant", { message: /Run introuvable/, retour: /Retour aux projets/ }));
   await etape("/sessions/inexistant : session introuvable", () => verifierIntrouvable(page, "/sessions/inexistant", { message: /Session introuvable/, retour: /Retour aux sessions/ }));
   await etape("/crm/contacts/inexistant : prospect introuvable", () =>
-    verifierIntrouvable(page, "/crm/contacts/inexistant", { message: /prospect est introuvable/, retour: /Retour aux prospects/ }),
+    verifierIntrouvable(page, "/crm/contacts/inexistant", { message: /prospect est introuvable/, h1: /^Prospect introuvable$/, retour: /Retour aux prospects/ }),
   );
   await etape("/events/inexistant : événement introuvable", () =>
-    verifierIntrouvable(page, "/events/inexistant", { message: /événement est introuvable/, retour: /Retour aux événements/ }),
+    verifierIntrouvable(page, "/events/inexistant", { message: /événement est introuvable/, h1: /^Événement introuvable$/, retour: /Retour aux événements/ }),
   );
   await etape("/youtube/inexistant : chaîne introuvable", () => verifierIntrouvable(page, "/youtube/inexistant", { message: /Chaîne introuvable/, retour: /YouTube/ }));
   await etape("/youtube/videos/inexistant : vidéo introuvable", () => verifierIntrouvable(page, "/youtube/videos/inexistant", { message: /Vidéo introuvable/, retour: /YouTube/ }));

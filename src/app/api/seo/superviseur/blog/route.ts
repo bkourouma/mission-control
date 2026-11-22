@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { resolveBlogProfile } from "@/lib/seo/superviseur/blog/site-profiles";
-import { createKeywordBlogRecommendation } from "@/lib/seo/superviseur/collecteurs/blog";
+import { BlogCreationRefusee, createKeywordBlogRecommendation } from "@/lib/seo/superviseur/collecteurs/blog";
 import { json, superviseurHandler } from "@/lib/seo/superviseur/executeurs/http";
 import type { BlogSiteOptionDto, CreateBlogTasksResponseDto, CreatedBlogTaskItemDto } from "@/components/seo/superviseur/types";
 import { toRecommendationDtoAvecSite } from "../recommandations/serialisation";
@@ -162,6 +162,14 @@ export const POST = superviseurHandler(async (req: Request) => {
         siteId,
         keyword,
         autoApply,
+      }).catch((err: unknown) => {
+        // Refus attendu : message clair (422) plutôt qu'une erreur 500 opaque.
+        if (err instanceof BlogCreationRefusee) {
+          const siteName = dbSiteById.get(siteId)?.name ?? siteId;
+          const done = created.length > 0 ? ` (${created.length} tâche(s) déjà créée(s) avant ce refus)` : "";
+          throw new HttpError(422, `« ${keyword} » (${siteName}) : ${err.message}${done}`);
+        }
+        throw err;
       });
       const recDto = await toRecommendationDtoAvecSite(res.recommendation);
       created.push({

@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, tabPanelProps, useTabIds } from "@/components/seo/ui/tabs";
 import {
   MAX_TITLE_LENGTH,
+  isBriefValidated,
   WRITING_DOC_STATUS_LABELS,
   type ContentBrief,
   type SaveVersionRequest,
@@ -28,7 +29,6 @@ import {
   SCORES_DEBOUNCE_MS,
   changedFields,
   highlightSourceOf,
-  isBriefReady,
   isDirty,
   loadErrorMessage,
   resolveCompute,
@@ -197,7 +197,7 @@ function EditorWorkspace({
   const [showTopics, setShowTopics] = useState(true);
   const [originalityRuns, setOriginalityRuns] = useState(0);
   const [originalityHighlights, setOriginalityHighlights] = useState<OriginalityHighlightSource | null>(null);
-  const [validated, setValidated] = useState(() => isBriefReady(initial.brief));
+  const [validated, setValidated] = useState(() => isBriefValidated(initial.brief));
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState<unknown>(undefined);
 
@@ -220,10 +220,16 @@ function EditorWorkspace({
    * (fin d'une génération). Les enregistrements se suivent : un seul à la fois.
    */
   const persist = useCallback(
-    async (override?: Partial<DocumentSnapshot>, version?: Pick<SaveVersionRequest, "kind" | "label">): Promise<boolean> => {
+    async (
+      override?: Partial<DocumentSnapshot>,
+      version?: Pick<SaveVersionRequest, "kind" | "label">,
+      options?: { validateBrief?: boolean },
+    ): Promise<boolean> => {
       if (inflight.current) await inflight.current.catch(() => undefined);
       const snapshot: DocumentSnapshot = { ...currentRef.current, ...override };
-      const changes = changedFields(savedRef.current, snapshot);
+      const diff = changedFields(savedRef.current, snapshot);
+      // La validation du brief est enregistrée par le serveur (empreinte du brief) : elle part même sans autre modification.
+      const changes = options?.validateBrief ? { ...diff, briefValidated: true } : diff;
       if (!changes && !version) return true;
       setSaving(true);
       const job = (async () => {
@@ -338,7 +344,19 @@ function EditorWorkspace({
 
   function onValidateBrief() {
     setValidated(true);
-    void persist();
+    // Si la validation n'a pas pu être enregistrée, le badge ne doit pas laisser croire qu'elle l'est.
+    void persist(undefined, undefined, { validateBrief: true }).then((ok) => {
+      if (!ok) setValidated(false);
+    });
+  }
+
+  /**
+   * Avant une génération qui remplace un texte : le texte actuel (même non enregistré) est enregistré et conservé
+   * comme version de l'historique, comme le promet la confirmation. Faux = enregistrement impossible, la génération ne part pas.
+   */
+  async function prepareGeneration(): Promise<boolean> {
+    if (wordCount(currentRef.current.content) === 0) return persist();
+    return persist(undefined, { kind: "MANUAL_SAVE", label: "Avant la génération" });
   }
 
   function onGenerationStart() {
@@ -351,7 +369,7 @@ function EditorWorkspace({
    * (texte complet, ou partiel si le flux a été arrêté ou interrompu) : l'écran ne renvoie rien, il relit le document.
    * Si la relecture échoue, le texte affiché est conservé et l'enregistrement automatique s'en charge.
    */
-  async function settleGeneration(shownContent: string) {
+  async function settleGeneration(shownContent: string, produced: boolean) {
     let fresh: WritingDocumentDto | null = null;
     try {
       fresh = await api.getDocument(documentId);
@@ -360,6 +378,13 @@ function EditorWorkspace({
     }
     setVersionsKey((key) => key + 1);
     if (!fresh) return;
+    // Rien produit (échec ou arrêt avant le premier mot) : le serveur n'a pas touché au texte. Le texte affiché, peut-être
+    // pas encore enregistré, reste la référence : on ne reprend que le statut et le document reste « modifié ».
+    if (!produced) {
+      setStatus(fresh.status);
+      setSaved({ ...savedRef.current, status: fresh.status });
+      return;
+    }
     // Si l'utilisateur a déjà retouché le texte, on ne l'écrase pas : seul l'état du serveur sert de référence.
     if (currentRef.current.content === shownContent && fresh.content !== shownContent) {
       editorRef.current?.setContent(fresh.content);
@@ -375,7 +400,7 @@ function EditorWorkspace({
     const shown = resolveGeneration(html, contentBeforeGeneration.current);
     editorRef.current?.setContent(shown);
     setContent(shown);
-    void settleGeneration(shown);
+    void settleGeneration(shown, shown !== contentBeforeGeneration.current);
   }
 
   function onRestored(restored: WritingDocumentDto) {
@@ -465,6 +490,7 @@ function EditorWorkspace({
             siteId={context.siteId}
             hasContent={wordCount(content) > 0}
             briefReady={validated}
+            prepare={prepareGeneration}
             onStart={onGenerationStart}
             onProgress={(html) => editorRef.current?.setContent(html)}
             onFinish={onGenerationFinish}

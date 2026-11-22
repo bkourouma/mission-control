@@ -309,6 +309,8 @@ export interface ContentBrief {
   topics: BriefTopic[];
   tone: ToneLevel;
   sources: BriefSource[];
+  /** Empreinte du brief au moment de sa validation (voir `briefFingerprint`) ; absente ou différente = brief non validé. */
+  validatedFingerprint?: string;
 }
 
 /** Niveaux de lisibilité, du plus facile au plus difficile. `min` : borne basse (incluse) de l'indice. */
@@ -404,7 +406,53 @@ export const contentBriefSchema = z.object({
     )
     .catch([])
     .default([]),
+  validatedFingerprint: z.string().max(64).optional().catch(undefined),
 });
+
+/** Texte JSON canonique (clés triées, valeurs indéfinies ignorées) : deux briefs identiques donnent le même texte. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function withoutFingerprint(brief: ContentBrief): ContentBrief {
+  const copy = { ...brief };
+  delete copy.validatedFingerprint;
+  return copy;
+}
+
+/** Empreinte (hachage 53 bits, en hexadécimal) du contenu du brief, hors empreinte de validation elle-même. */
+export function briefFingerprint(brief: ContentBrief): string {
+  const text = canonicalJson(withoutFingerprint(brief));
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+
+/** Brief validé : il a un plan ou des sujets ET n'a pas changé depuis sa validation (même empreinte). */
+export function isBriefValidated(brief: ContentBrief): boolean {
+  if (brief.topics.length === 0 && brief.outline.length === 0) return false;
+  return Boolean(brief.validatedFingerprint) && brief.validatedFingerprint === briefFingerprint(brief);
+}
+
+/** Brief portant l'empreinte de son contenu actuel (validé), ou sans empreinte (non validé). */
+export function withBriefValidation(brief: ContentBrief, validated: boolean): ContentBrief {
+  const rest = withoutFingerprint(brief);
+  return validated ? { ...rest, validatedFingerprint: briefFingerprint(brief) } : rest;
+}
 
 /** Brief vide pour un mot-clé (avant toute lecture du top 10). */
 export function emptyBrief(keyword: string): ContentBrief {
@@ -612,6 +660,8 @@ export const updateDocumentSchema = z
     content: contentSchema.optional(),
     status: docStatusSchema.optional(),
     brief: contentBriefSchema.optional(),
+    /** Vrai : le brief enregistré est marqué validé (empreinte posée par le serveur) ; faux : validation retirée. */
+    briefValidated: z.boolean().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: "Aucune modification à enregistrer." });
 export type UpdateDocumentRequest = z.infer<typeof updateDocumentSchema>;

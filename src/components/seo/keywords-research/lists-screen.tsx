@@ -257,6 +257,7 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Listes de mots-clés"
         description="Retrouvez vos listes de mots-clés enregistrées, organisées avec des étiquettes, avec les chiffres relevés à l’ajout."
       />

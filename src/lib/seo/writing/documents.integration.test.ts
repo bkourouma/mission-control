@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { isBriefValidated } from "./types";
 
 /** Documents et versions de rédaction contre une VRAIE base SQLite temporaire (migrate deploy puis Prisma). */
 
@@ -36,6 +37,42 @@ beforeEach(async () => {
 });
 
 const mkSite = (domain = "exemple.com") => db.prisma.site.create({ data: { name: domain, domain, scopeValue: domain } });
+
+describe("validation du brief persistée", () => {
+  it("validé : reste validé à la relecture ; modifié ensuite : n'est plus validé ; revalidable sans modifier le brief", async () => {
+    const site = await mkSite();
+    const doc = await docs.createDocument(site, { keyword: "logiciel immo" });
+    const brief = { ...doc.brief, outline: [{ level: 2 as const, title: "Pourquoi un logiciel" }] };
+    const saved = await docs.updateDocument(site.id, doc.id, { brief });
+    expect(isBriefValidated(saved.brief)).toBe(false);
+
+    const validated = await docs.updateDocument(site.id, doc.id, { briefValidated: true });
+    expect(isBriefValidated(validated.brief)).toBe(true);
+    expect(isBriefValidated((await docs.getDocument(site.id, doc.id)).brief)).toBe(true);
+
+    // Le client renvoie le brief tel qu'il l'a reçu (empreinte comprise) avec une modification : plus validé.
+    const edited = await docs.updateDocument(site.id, doc.id, { brief: { ...validated.brief, questions: ["Combien ça coûte ?"] } });
+    expect(isBriefValidated(edited.brief)).toBe(false);
+    expect(isBriefValidated((await docs.getDocument(site.id, doc.id)).brief)).toBe(false);
+
+    // Brief et validation envoyés ensemble : l'empreinte est celle du brief enregistré.
+    const both = await docs.updateDocument(site.id, doc.id, { brief: { ...edited.brief, tone: 5 }, briefValidated: true });
+    expect(isBriefValidated(both.brief)).toBe(true);
+    expect(isBriefValidated((await docs.getDocument(site.id, doc.id)).brief)).toBe(true);
+
+    const removed = await docs.updateDocument(site.id, doc.id, { briefValidated: false });
+    expect(isBriefValidated(removed.brief)).toBe(false);
+  });
+
+  it("un brief sans mot-clé propre reste validé après relecture (mot-clé du document repris)", async () => {
+    const site = await mkSite();
+    const doc = await docs.createDocument(site, { keyword: "logiciel immo" });
+    const brief = { ...doc.brief, keyword: "", outline: [{ level: 2 as const, title: "Plan" }] };
+    const validated = await docs.updateDocument(site.id, doc.id, { brief, briefValidated: true });
+    expect(isBriefValidated(validated.brief)).toBe(true);
+    expect(isBriefValidated((await docs.getDocument(site.id, doc.id)).brief)).toBe(true);
+  });
+});
 
 describe("documents de rédaction sur base réelle", () => {
   it("cycle complet : création, lecture, mise à jour, 3 versions, restauration, suppression", async () => {

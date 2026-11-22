@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LoginGuard } from "@/lib/login-guard";
 import { clientIp, FULL_SESSION_SECONDS, isSecureRequest, newClaims, sessionSecret, signSession, verifySession } from "@/lib/session";
-import { safeNext, setupPath } from "@/lib/auth-session";
+import { safeNext, setupNext, setupPath } from "@/lib/auth-session";
 
 const secret = sessionSecret({ DASHBOARD_PASSWORD: "mot-de-passe", ENCRYPTION_KEY: "cle" })!;
 const NOW = 1_800_000_000_000;
@@ -61,11 +61,27 @@ describe("session signée", () => {
     expect(new URL("/\t/evil.com", "http://dashboard.test").host).toBe("evil.com");
     // Chemins internes légitimes conservés tels quels (encodages compris).
     for (const ok of ["/seo", "/seo/abc/positions?tri=nom#haut", "/inbox?q=%2F%2Fpas-une-adresse"]) expect(safeNext(ok)).toBe(ok);
+    // Acceptées telles quelles, mais sans danger (comportement figé) : le navigateur les résout comme un CHEMIN du
+    // dashboard (« /. » suivi de « //hote » dans le chemin ; tabulation et barres obliques encodées ne sont pas décodées).
+    for (const ok of ["/.//hote", "/%09/hote", "/%2f%2fhote", "/%2F%2Fhote"]) {
+      expect(safeNext(ok), JSON.stringify(ok)).toBe(ok);
+      expect(new URL(ok, "http://dashboard.test").host, JSON.stringify(ok)).toBe("dashboard.test");
+    }
   });
 
   it("enrôlement : /setup/2fa garde l'adresse de retour vérifiée", () => {
     expect(setupPath("/seo?vue=1")).toBe("/setup/2fa?next=%2Fseo%3Fvue%3D1");
     for (const v of [undefined, "/", "https://evil.com", "/\t/evil.com", "/setup/2fa", "/setup/2fa?next=%2Fseo"]) expect(setupPath(v)).toBe("/setup/2fa");
+  });
+
+  it("après l'enrôlement : jamais de retour vers /setup/2fa elle-même (pas de rechargements imbriqués)", () => {
+    for (const v of ["/setup/2fa", "/setup/2fa/", "/setup/2fa?next=%2Fseo", "/setup/2fa#x", "/./setup/2fa", "/x/../setup/2fa", "/%73etup/2fa"]) {
+      expect(setupNext(v), JSON.stringify(v)).toBe("/");
+      expect(setupPath(v), JSON.stringify(v)).toBe("/setup/2fa");
+    }
+    // Les autres adresses passent par safeNext, inchangées.
+    for (const ok of ["/seo?vue=1", "/setup", "/setup/autre"]) expect(setupNext(ok)).toBe(ok);
+    for (const bad of [undefined, "https://evil.com", "//evil.com", "/\t/evil.com", "/login"]) expect(setupNext(bad)).toBe("/");
   });
 });
 

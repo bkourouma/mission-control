@@ -7,7 +7,7 @@ import { getDocument, saveVersion, updateDocument } from "@/lib/seo/writing/docu
 import { getSiteProfile } from "@/lib/seo/writing/profile";
 import { assertAiBudget, assertSiteActive, loadSite, readBody, writingHandler } from "@/lib/seo/writing/route-kit";
 import { sseResponse } from "@/lib/seo/writing/sse-response";
-import { MAX_INSTRUCTION_LENGTH, type WritingVersionKind } from "@/lib/seo/writing/types";
+import { MAX_INSTRUCTION_LENGTH, isBriefValidated, type WritingVersionKind } from "@/lib/seo/writing/types";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +45,10 @@ export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
   const document = await getDocument(site.id, docId);
   if (!briefIsUsable(document.brief)) {
     throw new HttpError(409, "Générez d'abord le brief de ce document avant de rédiger l'article.");
+  }
+  // Comme l'écran : la génération n'est possible que sur un brief validé et inchangé depuis sa validation.
+  if (!isBriefValidated(document.brief)) {
+    throw new HttpError(409, "Validez d'abord le brief de ce document avant de rédiger l'article.");
   }
   if (document.status === "GENERATING" && Date.now() - new Date(document.updatedAt).getTime() < GENERATION_STALE_MS) {
     throw new HttpError(409, "Une génération est déjà en cours pour ce document.");

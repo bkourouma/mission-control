@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_WORD_COUNT, emptyBrief, type ContentBrief } from "@/lib/seo/writing/types";
 import {
-  addOutlineItem, addQuestion, addTerm, addTopicTerm, briefSummary, isBriefEmpty, moveOutlineItem, moveQuestion, normalizeTermKey,
+  addOutlineItem, addQuestion, addTerm, addTopicTerm, BRIEF_VALIDATION_BLOCKER, briefSummary, briefValidationBlocker, isBriefEmpty, moveOutlineItem, moveQuestion, normalizeTermKey,
   readabilityTargetLabel, removeOutlineItem, removeQuestion, removeTerm, removeTopicTerm, renameOutlineItem, renameTopic,
   setOutlineLevel, setTone, setWordCount, sortTermsByWeight, updateTerm, type BriefEdit,
 } from "./brief-logic";
@@ -166,5 +166,17 @@ describe("lecture", () => {
   });
   it("lisibilité visée", () => {
     expect(readabilityTargetLabel(emptyBrief("x"))).toBe("Assez facile (indice 60)");
+  });
+});
+
+describe("briefValidationBlocker", () => {
+  it("explique ce qui manque tant qu'il n'y a ni plan ni sujet (termes et questions seuls ne suffisent pas)", () => {
+    expect(briefValidationBlocker(emptyBrief("x"))).toBe(BRIEF_VALIDATION_BLOCKER);
+    const termsOnly = { ...emptyBrief("x"), terms: [{ term: "a", weight: 0.5, occurrences: 1 }], questions: ["Q ?"] };
+    expect(briefValidationBlocker(termsOnly)).toBe(BRIEF_VALIDATION_BLOCKER);
+  });
+  it("laisse valider dès qu'il y a un intertitre ou un sujet", () => {
+    expect(briefValidationBlocker({ ...emptyBrief("x"), outline: [{ level: 2, title: "A" }] })).toBeNull();
+    expect(briefValidationBlocker(base())).toBeNull();
   });
 });

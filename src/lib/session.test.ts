@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LoginGuard } from "@/lib/login-guard";
 import { clientIp, FULL_SESSION_SECONDS, isSecureRequest, newClaims, sessionSecret, signSession, verifySession } from "@/lib/session";
-import { safeNext } from "@/lib/auth-session";
+import { safeNext, setupPath } from "@/lib/auth-session";
 
 const secret = sessionSecret({ DASHBOARD_PASSWORD: "mot-de-passe", ENCRYPTION_KEY: "cle" })!;
 const NOW = 1_800_000_000_000;
@@ -50,6 +50,22 @@ describe("session signée", () => {
   it("n'autorise comme adresse de retour qu'un chemin interne", () => {
     expect(safeNext("/inbox?x=1")).toBe("/inbox?x=1");
     for (const bad of ["https://evil.com", "//evil.com", "/\\evil.com", "/login", "javascript:alert(1)", undefined, 42]) expect(safeNext(bad)).toBe("/");
+  });
+
+  it("refuse les adresses externes déguisées (le navigateur ignore tabulations / retours à la ligne et lit « \\ » comme « / »)", () => {
+    const deguisees = ["/\t/evil.com", "/\n/evil.com", "/\r\n/evil.com", "/\t\\evil.com", "/x\\..\\..\\/evil.com", "/\u0000/evil.com", "/./login", "/%2e/login"];
+    for (const bad of deguisees) {
+      expect(safeNext(bad), JSON.stringify(bad)).toBe("/");
+    }
+    // Garde-fou du test lui-même : sans ce filtre, le navigateur sortirait bien du site.
+    expect(new URL("/\t/evil.com", "http://dashboard.test").host).toBe("evil.com");
+    // Chemins internes légitimes conservés tels quels (encodages compris).
+    for (const ok of ["/seo", "/seo/abc/positions?tri=nom#haut", "/inbox?q=%2F%2Fpas-une-adresse"]) expect(safeNext(ok)).toBe(ok);
+  });
+
+  it("enrôlement : /setup/2fa garde l'adresse de retour vérifiée", () => {
+    expect(setupPath("/seo?vue=1")).toBe("/setup/2fa?next=%2Fseo%3Fvue%3D1");
+    for (const v of [undefined, "/", "https://evil.com", "/\t/evil.com", "/setup/2fa", "/setup/2fa?next=%2Fseo"]) expect(setupPath(v)).toBe("/setup/2fa");
   });
 });
 

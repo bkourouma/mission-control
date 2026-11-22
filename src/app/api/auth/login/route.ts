@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isTwoFactorEnrolled, verifySecondFactor } from "@/lib/auth-config";
-import { clearedSession, requireConfiguredPassword, safeNext, withSession } from "@/lib/auth-session";
+import { clearedSession, requireConfiguredPassword, safeNext, setupPath, withSession } from "@/lib/auth-session";
 import { safeEqual } from "@/lib/auth";
 import { apiHandler, HttpError, readJson } from "@/lib/http";
 import { loginGuard } from "@/lib/login-guard";
@@ -45,7 +45,7 @@ export const POST = apiHandler(async (req: Request) => {
       return withSession(req, { ok: true, next: safeNext(next) }, true);
     }
     loginGuard.success(ip);
-    return withSession(req, { ok: true, setup: true, next: "/setup/2fa" }, false);
+    return withSession(req, { ok: true, setup: true, next: setupPath(next) }, false);
   }
 
   if (!code?.trim()) return Response.json({ ok: false, needCode: true });

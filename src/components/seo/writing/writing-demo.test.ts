@@ -6,6 +6,7 @@ import {
   countWordsInHtml,
   emptyBrief,
   htmlToText,
+  isBriefValidated,
   type SelectionCommandRequest,
 } from "@/lib/seo/writing/types";
 import {
@@ -108,6 +109,20 @@ describe("fiche et documents", () => {
     expect((await api.listDocuments()).find((d) => d.id === created.id)?.wordCount).toBe(3);
     await api.deleteDocument(created.id);
     await expect(api.getDocument(created.id)).rejects.toMatchObject({ status: 404, message: "Document introuvable." });
+  });
+
+  it("valide le brief comme le serveur (empreinte), le dévalide, et une modification du brief retire la validation", async () => {
+    const api = make();
+    const id = DEMO_DOCUMENT_IDS.article;
+    const withOutline = { ...DEMO_BRIEF, outline: [{ level: 2 as const, title: "Intro" }] };
+    const validated = await api.updateDocument(id, { brief: withOutline, briefValidated: true });
+    expect(isBriefValidated(validated.brief)).toBe(true);
+    // Sans autre modification : la validation seule est enregistrée.
+    expect(isBriefValidated((await api.updateDocument(id, { briefValidated: false })).brief)).toBe(false);
+    expect(isBriefValidated((await api.updateDocument(id, { briefValidated: true })).brief)).toBe(true);
+    // Brief modifié sans nouvelle validation : l'ancienne empreinte ne correspond plus.
+    const changed = await api.updateDocument(id, { brief: { ...validated.brief, questions: [...validated.brief.questions, "Nouvelle question ?"] } });
+    expect(isBriefValidated(changed.brief)).toBe(false);
   });
 
   it("renvoie des copies : modifier le résultat ne change pas l'état", async () => {

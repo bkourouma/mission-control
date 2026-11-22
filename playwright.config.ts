@@ -44,8 +44,8 @@ export default defineConfig({
       url: `http://localhost:${PORT}/manifest.webmanifest`,
       reuseExistingServer: false,
       timeout: 240_000,
-      // Chromium de Playwright : permet de produire un vrai PDF de rapport (AUDIT_CHROMIUM_PATH).
-      env: envE2E({ chromiumPath: chromium.executablePath() }),
+      // Faux GitHub ci-dessus (GITHUB_API_URL + jeton factice) et Chromium de Playwright pour un vrai PDF de rapport.
+      env: envE2E({ fauxGithub: true, chromiumPath: chromium.executablePath() }),
       stdout: "pipe",
       stderr: "pipe",
     },

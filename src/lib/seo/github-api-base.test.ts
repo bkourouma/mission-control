@@ -11,8 +11,14 @@ describe("githubApiBase", () => {
   it("accepte la boucle locale, sans slash final", () => {
     expect(githubApiBase(env("http://127.0.0.1:4100"))).toBe("http://127.0.0.1:4100");
     expect(githubApiBase(env("http://127.0.0.1:4100/"))).toBe("http://127.0.0.1:4100");
-    expect(githubApiBase(env("http://localhost:4100"))).toBe("http://localhost:4100");
     expect(githubApiBase(env("http://[::1]:4100"))).toBe("http://[::1]:4100");
+  });
+  it("refuse localhost (résolution de noms locale) : seule la boucle littérale 127.0.0.1 / [::1] est acceptée", () => {
+    for (const nodeEnv of ["development", "test", undefined]) {
+      expect(githubApiBase(env("http://localhost:4100", nodeEnv))).toBe("https://api.github.com");
+      expect(githubApiBase(env("http://LOCALHOST:4100/", nodeEnv))).toBe("https://api.github.com");
+      expect(githubApiBase(env("http://localhost.:4100", nodeEnv))).toBe("https://api.github.com");
+    }
   });
   it("refuse un hôte distant ou trompeur", () => {
     expect(githubApiBase(env("https://evil.example.com"))).toBe("https://api.github.com");
@@ -31,7 +37,8 @@ describe("githubApiBase", () => {
   });
   it("accepte la boucle locale en développement et en test (faux GitHub des e2e sous next dev)", () => {
     expect(githubApiBase(env("http://127.0.0.1:4103", "development"))).toBe("http://127.0.0.1:4103");
-    expect(githubApiBase(env("http://localhost:4103/", "test"))).toBe("http://localhost:4103");
+    expect(githubApiBase(env("http://127.0.0.1:4103/", "test"))).toBe("http://127.0.0.1:4103");
+    expect(githubApiBase(env("http://[::1]:4103", "development"))).toBe("http://[::1]:4103");
   });
   it("refuse toujours les hôtes pièges, quel que soit l'environnement", () => {
     for (const nodeEnv of ["development", "test", "production", undefined]) {

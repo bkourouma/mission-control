@@ -12,15 +12,23 @@ const ROOT = path.resolve(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "e2e", ".data");
 const DB_FILE = path.join(DATA_DIR, "e2e.db");
 const PORT = Number(process.env.E2E_PORT || 3100);
-/** Port du faux GitHub local (e2e/support/fake-github.cjs) : un port par serveur de test, sans collision entre lots. */
-const GITHUB_PORT = PORT + 1000;
+/**
+ * Port du faux GitHub local (e2e/support/fake-github.cjs) pour un serveur de test donné : port de test + 1000, un port
+ * par serveur, sans collision entre lots lancés sur des ports différents.
+ * @param {number} port
+ */
+const portGithub = (port) => port + 1000;
+/** Port du faux GitHub de la config principale (port E2E_PORT). */
+const GITHUB_PORT = portGithub(PORT);
+/** Jeton GitHub factice : sans valeur chez GitHub, donné seulement avec `fauxGithub: true`. */
+const JETON_GITHUB_FACTICE = "ghp_e2e_faux_jeton_local_uniquement";
 
 /** Variables forcées à vide : le service concerné est « non configuré ». */
 const VIDES = [
   "WHATSAPP_PROVIDER", "WHATSAPP_URL", "WHATSAPP_TOKEN", "WHATSAPP_TO", "WHATSAPP_INSTANCE",
   "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM",
   "SERPER_API_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "YOUTUBE_API_KEY",
-  "GH_TOKEN", "GITHUB_MERGE_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY",
+  "GITHUB_TOKEN", "GH_TOKEN", "GITHUB_MERGE_TOKEN", "GITHUB_API_URL", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY",
   "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD", "GSC_CREDENTIALS",
   "UMAMI_URL", "UMAMI_USERNAME", "UMAMI_PASSWORD", "INGEST_TOKEN", "AGENT_TOKEN",
   "DASHBOARD_PASSWORD", "VIP_SENDERS",
@@ -31,30 +39,46 @@ const CLE_FACTICE = process.env.E2E_FAKE_ENCRYPTION_KEY || randomBytes(32).toStr
 process.env.E2E_FAKE_ENCRYPTION_KEY = CLE_FACTICE; // même clé pour prepare-db et le serveur
 
 /**
- * @param {{ chromiumPath?: string }} [opts] chromiumPath : exécutable Chromium (celui de Playwright) pour les PDF de rapport.
+/**
+ * Environnement du serveur de test. Sans paramètre : port E2E_PORT, base e2e.db, GitHub NEUTRALISÉ.
+ * Paramètres :
+ *  - `port` : port du serveur (APP_URL) ; défaut E2E_PORT ;
+ *  - `dbFile` : chemin absolu de la base SQLite dédiée ; défaut e2e/.data/e2e.db ;
+ *  - `fauxGithub` : true seulement si le faux GitHub local (e2e/support/fake-github.cjs) est démarré à côté, sur
+ *    `portGithub(port)` (config principale playwright.config.ts). Sinon GITHUB_API_URL et GITHUB_TOKEN restent vides :
+ *    GitHub est « non configuré » et aucun jeton, même factice, n'est envoyé nulle part (config d'authentification,
+ *    prepare-db.cjs) ;
+ *  - `chromiumPath` : exécutable Chromium (celui de Playwright) pour les PDF de rapport (AUDIT_CHROMIUM_PATH) ;
+ *  - `extra` : variables appliquées en dernier (ex. DASHBOARD_PASSWORD de test, AUTH_2FA actif).
+ * @param {{ port?: number; dbFile?: string; fauxGithub?: boolean; chromiumPath?: string; extra?: Record<string, string> }} [opts]
  * @returns {Record<string, string>}
  */
 function envE2E(opts = {}) {
+  const port = opts.port ?? PORT;
+  const dbFile = opts.dbFile ?? DB_FILE;
   /** @type {Record<string, string>} */
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
   for (const k of VIDES) env[k] = "";
   Object.assign(env, {
-    DATABASE_URL: `file:${DB_FILE.split(path.sep).join("/")}`,
+    DATABASE_URL: `file:${dbFile.split(path.sep).join("/")}`,
     ENCRYPTION_KEY: CLE_FACTICE,
     AUTH_2FA: "off",
-    APP_URL: `http://localhost:${PORT}`,
+    APP_URL: `http://localhost:${port}`,
     MC_SEO_SUPERVISOR_ENABLED: "false",
-    // Faux GitHub local : le jeton ci-dessous est factice et ne peut partir que vers cette adresse de bouclage
-    // (src/lib/seo/github-api-base.ts refuse toute base distante autre que https://api.github.com).
-    GITHUB_API_URL: `http://127.0.0.1:${GITHUB_PORT}`,
-    GITHUB_TOKEN: "ghp_e2e_faux_jeton_local_uniquement",
     // Chromium de Playwright (passé par playwright.config.ts) : permet de produire un vrai PDF de rapport.
     AUDIT_CHROMIUM_PATH: opts.chromiumPath || "",
     NEXT_TELEMETRY_DISABLED: "1",
     NODE_ENV: "development",
   });
+  if (opts.fauxGithub) {
+    // Faux GitHub local : le jeton ci-dessous est factice et ne peut partir que vers cette adresse de bouclage
+    // (src/lib/seo/github-api-base.ts n'accepte hors production que 127.0.0.1 et [::1], sinon https://api.github.com).
+    env.GITHUB_API_URL = `http://127.0.0.1:${portGithub(port)}`;
+    env.GITHUB_TOKEN = JETON_GITHUB_FACTICE;
+  }
+  Object.assign(env, opts.extra ?? {});
   return env;
 }
 
-module.exports = { ROOT, DATA_DIR, DB_FILE, PORT, GITHUB_PORT, envE2E };
+module.exports = { ROOT, DATA_DIR, DB_FILE, PORT, GITHUB_PORT, portGithub, envE2E };

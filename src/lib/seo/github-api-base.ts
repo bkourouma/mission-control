@@ -6,7 +6,11 @@
  */
 export const GITHUB_API_PUBLIC = "https://api.github.com";
 
-const HOTES_LOCAUX = new Set(["127.0.0.1", "localhost", "[::1]"]);
+/**
+ * Boucle locale LITTÉRALE seulement (le faux GitHub des e2e écoute sur 127.0.0.1). Pas de `localhost` : sa résolution dépend
+ * du fichier hosts et du résolveur local, qui pourraient l'envoyer ailleurs que sur la machine.
+ */
+const HOTES_LOCAUX = new Set(["127.0.0.1", "[::1]"]);
 
 export function githubApiBase(env: NodeJS.ProcessEnv = process.env): string {
   if (env.NODE_ENV === "production") return GITHUB_API_PUBLIC;

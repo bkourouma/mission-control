@@ -52,7 +52,7 @@ export function githubToken(env: NodeJS.ProcessEnv = process.env): string | null
 
 /** Le jeton n'est envoyé qu'à `https://api.github.com/` (ou à la boucle locale des tests e2e, voir `githubApiBase`) : toute autre adresse est refusée avant l'envoi. */
 export function assertGithubApiUrl(url: string): void {
-  if (!url.startsWith(`${githubApiBase()}/`)) throw new GithubIndisponible("Adresse refusée : le jeton GitHub n'est envoyé qu'à api.github.com.");
+  if (!url.startsWith(`${githubApiBase()}/`)) throw new GithubIndisponible(`Adresse refusée : le jeton GitHub n'est envoyé qu'à la base de l'API GitHub configurée (${githubApiBase()}).`);
 }
 
 async function call(path: string, init: { method: string; body?: unknown }, deps: GithubDeps): Promise<{ status: number; json: unknown }> {

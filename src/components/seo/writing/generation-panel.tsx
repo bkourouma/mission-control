@@ -28,6 +28,8 @@ export interface GenerationPanelProps {
   hasContent: boolean;
   /** Vrai quand le brief est validé. */
   briefReady: boolean;
+  /** Appelé après confirmation, avant tout lancement : enregistre le texte actuel. Faux = la génération ne part pas. */
+  prepare?: () => Promise<boolean>;
   /** Appelé au lancement effectif, avant le premier fragment (l'éditeur se vide). */
   onStart: () => void;
   /** Texte HTML cumulé, à cadence limitée. */
@@ -38,8 +40,11 @@ export interface GenerationPanelProps {
 }
 
 /** Bouton « Générer l'article » et suivi de la rédaction en flux. */
-export function GenerationPanel({ api, documentId, siteId, hasContent, briefReady, onStart, onProgress, onFinish, className }: GenerationPanelProps) {
+export function GenerationPanel({ api, documentId, siteId, hasContent, briefReady, prepare, onStart, onProgress, onFinish, className }: GenerationPanelProps) {
   const [confirming, setConfirming] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [prepareFailed, setPrepareFailed] = useState(false);
+  const preparingRef = useRef(false);
   const stream = useTextStream((signal) => api.generateArticle(documentId, signal));
   const { phase, text } = stream.state;
   const streaming = phase === "streaming";
@@ -76,9 +81,25 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
   const disabledReason = generationDisabledReason({ briefReady });
   const startable = canStartGeneration({ briefReady, running: streaming });
 
-  function launch() {
+  async function launch() {
     setConfirming(false);
-    if (!canStartGeneration({ briefReady, running: runningRef.current || streaming })) return;
+    if (preparingRef.current || !canStartGeneration({ briefReady, running: runningRef.current || streaming })) return;
+    setPrepareFailed(false);
+    if (prepare) {
+      preparingRef.current = true;
+      setPreparing(true);
+      let saved = false;
+      try {
+        saved = await prepare();
+      } finally {
+        preparingRef.current = false;
+        setPreparing(false);
+      }
+      if (!saved) {
+        setPrepareFailed(true);
+        return;
+      }
+    }
     runningRef.current = true;
     emitterRef.current = createProgressEmitter((value) => callbacks.current.onProgress(value));
     callbacks.current.onStart();
@@ -86,9 +107,9 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
   }
 
   function request() {
-    if (!startable) return;
+    if (!startable || preparing) return;
     if (hasContent) setConfirming(true);
-    else launch();
+    else void launch();
   }
 
   const warning = replaceWarning();
@@ -99,7 +120,7 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
     <section aria-label="Génération de l'article" className={cn("min-w-0 space-y-3 rounded-lg border border-border bg-card p-3", className)}>
       <div className="flex flex-wrap items-center gap-2">
         {!streaming && (
-          <Button type="button" size="sm" aria-disabled={!startable || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={request}>
+          <Button type="button" size="sm" aria-disabled={!startable || preparing || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={request}>
             <Sparkles aria-hidden data-icon="inline-start" />
             {generateButtonLabel(hasContent)}
           </Button>
@@ -125,7 +146,7 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
             <Button ref={cancelRef} type="button" size="sm" variant="outline" onClick={() => setConfirming(false)}>
               {warning.cancelLabel}
             </Button>
-            <Button type="button" size="sm" onClick={launch}>
+            <Button type="button" size="sm" onClick={() => void launch()}>
               {warning.confirmLabel}
             </Button>
           </div>
@@ -135,6 +156,12 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
       <p role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
         {status}
       </p>
+
+      {prepareFailed && (
+        <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
+          La génération n&apos;a pas démarré : votre texte n&apos;a pas pu être enregistré. Vérifiez votre connexion, puis réessayez.
+        </p>
+      )}
 
       {phase === "error" && <ServiceNotice error={stream.state.error} service="ai" siteId={siteId} />}
       {phase === "error" && html && <p className="text-xs text-muted-foreground">Le texte déjà produit est conservé dans l&apos;éditeur.</p>}

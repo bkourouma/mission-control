@@ -1,9 +1,15 @@
 // Prépare la base SQLite dédiée AVANT le démarrage du serveur (appelé par la commande du webServer).
 //  - base vide + `prisma migrate deploy` par défaut ;
 //  - si E2E_SOURCE_DB est défini : copie cohérente (API .backup() de better-sqlite3, WAL inclus) puis migrate deploy.
+// Argument facultatif : nom du fichier de base dans e2e/.data (défaut e2e.db), ex. `node e2e/prepare-db.cjs e2e-auth.db`.
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const { DATA_DIR, DB_FILE, ROOT, envE2E } = require("./env.cjs");
+const path = require("node:path");
+const { DATA_DIR, ROOT, envE2E, DB_FILE: DB_DEFAUT } = require("./env.cjs");
+
+const nomBase = process.argv[2];
+if (nomBase && (path.basename(nomBase) !== nomBase || !nomBase.endsWith(".db"))) throw new Error(`Nom de base invalide : ${nomBase}`);
+const DB_FILE = nomBase ? path.join(DATA_DIR, nomBase) : DB_DEFAUT;
 
 (async () => {
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -19,7 +25,7 @@ if (source) {
   console.log(`[e2e] base copiée depuis ${source}`);
 }
 
-const env = envE2E();
+const env = envE2E({ dbFile: DB_FILE });
 const r = spawnSync(process.execPath, [require.resolve("prisma/build/index.js"), "migrate", "deploy"], { cwd: ROOT, env, stdio: "inherit" });
 if (r.status !== 0) process.exit(r.status ?? 1);
 console.log(`[e2e] base prête : ${DB_FILE}`);

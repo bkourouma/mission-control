@@ -40,3 +40,29 @@ présente dans `process.env` n'est jamais écrasée par `@next/env` ni par doten
 - Vides (service « non configuré ») : WhatsApp/Twilio, Serper, Google OAuth, GitHub (`GITHUB_TOKEN`, `GH_TOKEN`,
   `GITHUB_MERGE_TOKEN`), OpenRouter, Anthropic, DataForSEO, Search Console, Umami, `INGEST_TOKEN`, `AGENT_TOKEN`, YouTube.
 - Le worker (`src/worker`) et les relais ne sont jamais lancés.
+
+## Authentification (`e2e-auth/`, config séparée)
+
+Toutes les specs de `e2e/` tournent SANS mot de passe (mode développement). La connexion par mot de passe et la double
+authentification se testent avec une config à part, `playwright.auth.config.ts`, sur un dashboard protégé :
+
+```
+npm run test:e2e:auth     # e2e-auth/ seulement
+npm run test:e2e:tout     # config principale PUIS config d'authentification (jamais en même temps)
+```
+
+- Deux `next dev` ne peuvent pas tourner en même temps dans le même dossier : ne jamais lancer les deux configs ensemble.
+- Port `E2E_AUTH_PORT` (défaut `3150`), base dédiée `e2e/.data/e2e-auth.db` recréée à chaque lancement
+  (`node e2e/prepare-db.cjs e2e-auth.db`), jamais copiée depuis `E2E_SOURCE_DB` : la double authentification part d'un état vierge.
+- Environnement : celui de `e2e/env.cjs` (`envE2E({ port, dbFile, extra })`) + `DASHBOARD_PASSWORD` de test et `AUTH_2FA=on`.
+- Mot de passe : aléatoire à chaque lancement, transmis aux specs par `process.env.E2E_AUTH_PASSWORD` (hérité par les
+  processus de test). Jamais écrit dans un fichier ; les specs le saisissent sans `fill()` (le titre d'étape afficherait la
+  valeur dans le rapport) et les traces sont désactivées dans cette config. Rapport : `playwright-report-auth/`.
+- Codes à 6 chiffres : calculés par le test (`e2e-auth/totp.ts`, RFC 6238 avec `node:crypto`, vérifié sur le vecteur de la RFC)
+  à partir de la clé affichée sur `/setup/2fa`, comme le ferait l'application du téléphone.
+- `60-connexion-2fa.spec.ts` : tests en série (l'enrôlement du test 3 sert aux suivants), un contexte de navigateur vierge
+  par test. La limitation des essais (5 échecs par adresse IP, compteurs en mémoire) est testée EN DERNIER, avec une adresse
+  à part (en-tête `x-real-ip`, celui que pose nginx) : elle ne bloque aucun autre test, et le serveur relancé à chaque
+  exécution repart de compteurs vides. Le total des échecs reste sous le seuil global (30 en 15 min).
+- Toute navigation vers le domaine « malveillant » des tests de redirection est interceptée (`context.route`) : aucune requête
+  ne sort vers Internet.

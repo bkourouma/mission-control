@@ -65,7 +65,7 @@ export async function ensureRecommendationEvidence(
       const { editorialPlanStateProblem } = await import("./editorial-plan");
       const { getEditorialDecision } = await import("./editorial");
       const problem = await editorialPlanStateProblem(rec,now);
-      const decision = await getEditorialDecision(rec.siteId,plan.keyword,now);
+      const decision = await getEditorialDecision(rec.siteId,plan.keyword,now,{blogCreation:true});
       const same = decision.action === plan.action && (plan.action === "CREATE" || decision.targetUrl === plan.targetUrl);
       if (!problem && same && decision.source && decision.observedAt) observation={
         source:"SUPERVISOR",sourceRef:plan.id,observedAt:new Date(decision.observedAt),confidence:0.8,blockers:[],

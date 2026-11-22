@@ -103,7 +103,7 @@ function AlertsForm({ data }: { data: AlertsData }) {
   const [recipient, setRecipient] = useState(s.recipient ?? "");
 
   const save = useMutation({
-    mutationFn: (patch: Record<string, unknown>) => api("/api/alerts/settings", { method: "PUT", body: patch }),
+    mutationFn: (patch: Record<string, unknown>) => api<{ ok: true; enabled: boolean; recipient: string | null }>("/api/alerts/settings", { method: "PUT", body: patch }),
     onError: (err) => toast.error(err.message),
     onSettled: () => qc.invalidateQueries({ queryKey: ALERTS_KEY }),
   });
@@ -154,7 +154,20 @@ function AlertsForm({ data }: { data: AlertsData }) {
             <Label htmlFor="al-to">Numéro qui reçoit les alertes</Label>
             <div className="flex gap-2">
               <Input id="al-to" value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder="+224 620 00 00 00" inputMode="tel" autoComplete="off" />
-              <Button variant="outline" disabled={!recipientChanged || save.isPending} onClick={() => set({ recipient: recipient.trim() || null })}>
+              <Button variant="outline" disabled={!recipientChanged || save.isPending} onClick={() =>
+                  // Le serveur normalise le numéro (+225 01 … → +22501…) : on affiche la valeur enregistrée, sinon le bouton
+                  // resterait actif comme si rien n'avait été enregistré.
+                  save.mutate(
+                    { recipient: recipient.trim() || null },
+                    {
+                      onSuccess: (r) => {
+                        setRecipient(r.recipient ?? "");
+                        toast.success(r.recipient ? `Numéro enregistré : ${r.recipient}` : "Numéro retiré");
+                      },
+                    },
+                  )
+                }
+              >
                 Enregistrer
               </Button>
             </div>

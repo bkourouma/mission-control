@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { unusableCredentialsMessage } from "@/lib/email/credentials";
 import { HttpError } from "@/lib/http";
 
 // Aucun réseau ni base : Prisma et la fabrique de connecteurs sont simulés.
@@ -61,16 +62,43 @@ describe("patchEmail : identifiants illisibles vs refus du serveur mail", () => 
     state.remoteError = null;
     state.setRead = [];
     state.updates = [];
+    consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    consoleError.mockRestore();
   });
 
-  it("identifiants illisibles (mauvaise ENCRYPTION_KEY) : 409 explicite, aucun serveur contacté, rien d'écrit", async () => {
+  let consoleError: MockInstance<typeof console.error>;
+  const journal = () => consoleError.mock.calls.map((c) => c.join(" ")).join("\n");
+
+  it("identifiants illisibles (mauvaise ENCRYPTION_KEY) : 409 au texte fixe, cause journalisée côté serveur, rien d'écrit", async () => {
     state.providerError = new Error("Déchiffrement impossible : mauvaise ENCRYPTION_KEY ou données corrompues.");
     const err = await rejet(patchEmail("e1", { isRead: false }));
     expect(err.status).toBe(409);
-    expect(err.message).toMatch(/^Identifiants de ce compte inutilisables ici : Déchiffrement impossible/);
-    expect(err.message).toMatch(/rien n'a été modifié/);
-    expect(err.message).not.toMatch(/serveur mail a refusé/);
+    expect(err.message).toBe(unusableCredentialsMessage("rien n'a été modifié"));
+    expect(err.message).toMatch(/^Identifiants de ce compte inutilisables ici : .*Reconnectez le compte depuis la page Comptes ; rien n'a été modifié\.$/);
+    expect(err.message).not.toMatch(/Déchiffrement impossible|serveur mail a refusé/);
+    expect(journal()).toMatch(/compte a1 : identifiants illisibles \(Déchiffrement impossible : mauvaise ENCRYPTION_KEY/);
     expect(state.setRead).toEqual([]);
+    expect(state.updates).toEqual([]);
+  });
+
+  it("texte déchiffré non JSON : la SyntaxError (qui cite un fragment du secret) n'atteint ni le client ni le journal", async () => {
+    const fragment = "mdp-tres-secret-42";
+    state.providerError = (() => {
+      try {
+        JSON.parse(fragment);
+      } catch (e) {
+        return e as Error;
+      }
+      return new Error("JSON.parse aurait dû échouer");
+    })();
+    expect(state.providerError.message).toContain(fragment); // prémisse : le message brut cite bien le secret
+    const err = await rejet(patchEmail("e1", { isRead: false }));
+    expect(err.status).toBe(409);
+    expect(err.message).toBe(unusableCredentialsMessage("rien n'a été modifié"));
+    expect(journal()).toMatch(/SyntaxError \(détail masqué\)/);
+    expect(journal()).not.toContain(fragment);
     expect(state.updates).toEqual([]);
   });
 

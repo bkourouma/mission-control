@@ -1,9 +1,11 @@
 import { prisma } from "@/lib/db";
-import { createProviderFor, readSettings, smtpConfigFor } from "@/lib/email/accounts";
+import { readSettings, smtpConfigFor } from "@/lib/email/accounts";
 import { buildMime, buildReplyText, quoteOriginal, type OutgoingAttachment } from "@/lib/email/compose";
+import { withReadableCredentials } from "@/lib/email/credentials";
 import { describeMailError } from "@/lib/email/errors";
 import { GmailProvider } from "@/lib/email/gmail";
 import { ImapProvider } from "@/lib/email/imap";
+import { providerFor } from "@/lib/email/provider";
 import { sendViaSmtp } from "@/lib/email/smtp";
 import { HttpError, notFound } from "@/lib/http";
 import type { ReplyInput } from "@/lib/schemas";
@@ -20,12 +22,14 @@ type Account = NonNullable<Awaited<ReturnType<typeof prisma.account.findUnique>>
 
 /**
  * Transport commun : remet un message MIME déjà construit au fournisseur du compte (démo, Gmail ou SMTP).
- * `to` = tous les destinataires de l'enveloppe (à + cc). Les erreurs de transport sortent en HttpError 502 sans secret.
+ * `to` = tous les destinataires de l'enveloppe (à + cc). Les erreurs de transport sortent en HttpError 502 sans secret ;
+ * des identifiants illisibles ici, en HttpError 409 au texte fixe (aucun serveur contacté).
  */
 async function transmit(account: Account, raw: Buffer, opts: { to: string[]; threadId?: string }): Promise<{ simulated: boolean; savedToSent: boolean }> {
   let simulated = false;
   let savedToSent = false;
-  const provider = createProviderFor(account);
+  // Identifiants illisibles ici : 409 au texte fixe, AVANT tout envoi et toute écriture (pas un 500 ni un faux refus 502).
+  const provider = providerFor(account, "rien n'a été envoyé");
 
   try {
     if (readSettings(account).demo) {
@@ -34,7 +38,7 @@ async function transmit(account: Account, raw: Buffer, opts: { to: string[]; thr
       await provider.sendRaw(raw, opts.threadId);
       savedToSent = true; // Gmail l'enregistre dans « Envoyés »
     } else if (provider instanceof ImapProvider) {
-      const smtp = smtpConfigFor(account);
+      const smtp = withReadableCredentials(account, () => smtpConfigFor(account), "rien n'a été envoyé");
       if (!smtp) throw new HttpError(400, "Aucun serveur d'envoi (SMTP) n'est configuré pour ce compte. Ajoutez-le dans Comptes → Réglages.");
       await sendViaSmtp(smtp.server, smtp.username, smtp.password, raw, { from: account.email, to: opts.to });
       if (smtp.saveToSent) {

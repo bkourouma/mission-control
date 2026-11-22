@@ -65,6 +65,10 @@ const comptes = () => lire<CompteBase>(`select id, enabled, status, unreadCount 
 
 /** Emails visibles dans la boîte globale (non archivés, compte actif) — même filtre que src/lib/email/queries.ts. */
 const VISIBLES = `from Email e join Account a on a.id = e.accountId where e.isArchived = 0 and a.enabled = 1`;
+/** Exclut les comptes de démonstration (`settings.demo`) : leur connecteur réussit sans réseau, le refus attendu ne viendrait pas. */
+const HORS_DEMO = `and (case when json_valid(a.settings) then coalesce(json_extract(a.settings, '$.demo'), 0) else 0 end) = 0`;
+/** Texte FIXE du refus pour identifiants illisibles (src/lib/email/credentials.ts) : jamais la cause technique brute. */
+const REFUS_IDENTIFIANTS = /Identifiants de ce compte inutilisables ici : ils ne peuvent pas être déchiffrés avec la clé de ce serveur\. Reconnectez le compte depuis la page Comptes ; rien n'a été modifié\./;
 
 test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
   test.skip(!SOURCE, "E2E_SOURCE_DB non défini : spec réservée à une copie de la vraie base (voir e2e/README.md, « Lancer sur une copie de la vraie base »).");
@@ -82,7 +86,10 @@ test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
     EXCEPTIONS_CONSOLE.push(...TOLERES_EMAILS);
   });
   test.afterAll(() => {
-    for (const r of TOLERES_EMAILS) EXCEPTIONS_CONSOLE.splice(EXCEPTIONS_CONSOLE.indexOf(r), 1);
+    for (const r of TOLERES_EMAILS) {
+      const i = EXCEPTIONS_CONSOLE.indexOf(r);
+      if (i >= 0) EXCEPTIONS_CONSOLE.splice(i, 1);
+    }
   });
 
   let internet: string[] = [];
@@ -240,28 +247,28 @@ test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
       await expect.poll(() => lignes.count()).toBeGreaterThanOrEqual(Math.min(40, total));
     });
 
-    const lu = un<{ id: string; subject: string } | undefined>(`select e.id, e.subject ${VISIBLES} and e.isRead = 1 order by e.receivedAt desc, e.id desc limit 1`);
+    const lu = un<{ id: string; subject: string } | undefined>(`select e.id, e.subject ${VISIBLES} ${HORS_DEMO} and e.isRead = 1 order by e.receivedAt desc, e.id desc limit 1`);
     const lecture = page.getByRole("region", { name: "Lecture" });
 
     await etape("ouverture d'un message déjà lu : sujet affiché, rien n'est envoyé au serveur mail", async () => {
-      test.skip(!lu, "aucun message lu dans la base");
+      test.skip(!lu, "aucun message lu hors comptes de démonstration dans la base");
       await liste.locator(`[data-email-id="${lu!.id}"] > button`).click();
       await memeTexte(lecture.getByRole("heading", { level: 2 }), lu!.subject, "sujet du message ouvert");
       await expect(lecture.getByRole("button", { name: "Marquer comme non lu" })).toBeVisible();
     });
 
     await etape("« marquer non lu » : refusé proprement (identifiants illisibles), rien ne change en base", async () => {
-      test.skip(!lu, "aucun message lu dans la base");
+      test.skip(!lu, "aucun message lu hors comptes de démonstration dans la base");
       const avant = un<{ unreadCount: number }>(`select a.unreadCount from Email e join Account a on a.id = e.accountId where e.id = ?`, lu!.id).unreadCount;
       await lecture.getByRole("button", { name: "Marquer comme non lu" }).click();
-      await attendreToast(page, /Identifiants de ce compte inutilisables ici/);
+      await attendreToast(page, REFUS_IDENTIFIANTS);
       await expect(lecture.getByRole("button", { name: "Marquer comme non lu" })).toBeVisible();
       expect(nombre(`select isRead n from Email where id = ?`, lu!.id)).toBe(1);
       expect(un<{ unreadCount: number }>(`select a.unreadCount from Email e join Account a on a.id = e.accountId where e.id = ?`, lu!.id).unreadCount).toBe(avant);
     });
 
     await etape("« nécessite action » (local) : posé puis retiré, compteur et base suivent", async () => {
-      test.skip(!lu, "aucun message lu dans la base");
+      test.skip(!lu, "aucun message lu hors comptes de démonstration dans la base");
       const workflowAvant = un<{ workflow: string }>(`select workflow from Email where id = ?`, lu!.id).workflow;
       test.skip(workflowAvant !== "NONE", "le message choisi a déjà un statut de traitement");
       const avant = nombre(`select count(*) n ${VISIBLES} and e.workflow = 'NEEDS_ACTION'`);
@@ -277,11 +284,11 @@ test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
     });
 
     await etape("ouverture d'un message non lu : la lecture automatique est refusée proprement, il reste non lu", async () => {
-      const nonLu = un<{ id: string; subject: string } | undefined>(`select e.id, e.subject ${VISIBLES} and e.isRead = 0 order by e.receivedAt desc, e.id desc limit 1`);
-      test.skip(!nonLu, "aucun message non lu dans la base");
+      const nonLu = un<{ id: string; subject: string } | undefined>(`select e.id, e.subject ${VISIBLES} ${HORS_DEMO} and e.isRead = 0 order by e.receivedAt desc, e.id desc limit 1`);
+      test.skip(!nonLu, "aucun message non lu hors comptes de démonstration dans la base");
       await liste.locator(`[data-email-id="${nonLu!.id}"] > button`).click();
       await memeTexte(lecture.getByRole("heading", { level: 2 }), nonLu!.subject, "sujet du message non lu ouvert");
-      await attendreToast(page, /Identifiants de ce compte inutilisables ici/);
+      await attendreToast(page, REFUS_IDENTIFIANTS);
       expect(nombre(`select isRead n from Email where id = ?`, nonLu!.id)).toBe(0);
       await expect(liste.locator(`[data-email-id="${nonLu!.id}"]`).getByRole("img", { name: "Non lu" })).toBeVisible();
     });

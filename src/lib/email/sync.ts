@@ -1,9 +1,9 @@
 import type { Account, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { getEnv, getVipSenders } from "@/lib/env";
-import { createProviderFor } from "@/lib/email/accounts";
 import { analyzeEmail } from "@/lib/email/analyze";
 import { describeMailError, isAuthFailure } from "@/lib/email/errors";
+import { providerFor } from "@/lib/email/provider";
 import type { NormalizedMessage, SyncOutcome } from "@/lib/email/types";
 
 /**
@@ -155,7 +155,8 @@ export async function syncAccount(accountId: string): Promise<SyncResult> {
       select: { remoteId: true, isRead: true, isStarred: true },
     });
 
-    const outcome = await createProviderFor(account).sync({
+    // Identifiants illisibles : texte fixe en lastError (jamais le message brut, qui pourrait citer un fragment du secret).
+    const outcome = await providerFor(account, "rien n'a été synchronisé").sync({
       cursor: account.syncCursor,
       known,
       initialDays: env.INITIAL_SYNC_DAYS,

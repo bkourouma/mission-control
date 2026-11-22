@@ -1,19 +1,21 @@
 "use client";
 
 import { LogoutButton } from "@/components/auth/logout-button";
-import { Mail, Plus, Server, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Mail, Plus, Server, ShieldCheck } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AccountCard } from "@/components/accounts/account-card";
 import { AddAccountDialog } from "@/components/accounts/add-account-dialog";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useStats } from "@/lib/hooks";
 import type { AccountDto } from "@/lib/types";
 
 export function AccountsView() {
-  const { data: stats, isLoading } = useStats();
+  const { data: stats, isLoading, isError, refetch } = useStats();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [reconnect, setReconnect] = useState<AccountDto | null>(null);
 
@@ -40,21 +42,29 @@ export function AccountsView() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-4 md:p-8">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Comptes email</h1>
-          <p className="text-sm text-muted-foreground">Gmail, IMAP professionnel ou personnel : tout arrive dans la même boîte globale.</p>
-        </div>
-        <Button onClick={() => openAdd()}>
-          <Plus data-icon="inline-start" /> Ajouter un compte
-        </Button>
-      </header>
+      <PageHeader
+        title="Comptes email"
+        description="Gmail, IMAP professionnel ou personnel : tout arrive dans la même boîte globale."
+        actions={
+          <Button onClick={() => openAdd()}>
+            <Plus data-icon="inline-start" /> Ajouter un compte
+          </Button>
+        }
+      />
 
       {isLoading ? (
-        <div className="space-y-3">
+        <div className="space-y-3" aria-busy="true" aria-label="Chargement des comptes">
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
         </div>
+      ) : isError && !stats ? (
+        <EmptyState
+          className="rounded-xl border border-dashed border-urgent/30"
+          icon={<AlertTriangle />}
+          title="Impossible de charger les comptes"
+          description="Vérifie ta connexion puis réessaie."
+          action={<Button variant="outline" onClick={() => void refetch()}>Réessayer</Button>}
+        />
       ) : accounts.length === 0 ? (
         <section className="rounded-xl border border-dashed border-border p-8 text-center">
           <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">

@@ -1,10 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bell, CheckCircle2, Loader2, MessageCircle, Moon, Send, XCircle } from "lucide-react";
+import { AlertTriangle, Bell, History, CheckCircle2, Loader2, MessageCircle, Moon, Send, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PageHeader } from "@/components/ui/page-header";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -60,21 +62,30 @@ const KIND_LABEL: Record<string, string> = {
 const ALERTS_KEY = ["alerts"] as const;
 
 export function AlertsView() {
-  const { data, isLoading, error } = useQuery({ queryKey: ALERTS_KEY, queryFn: () => api<AlertsData>("/api/alerts"), refetchInterval: 15_000 });
+  const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ALERTS_KEY, queryFn: () => api<AlertsData>("/api/alerts"), refetchInterval: 15_000 });
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-4 md:p-8">
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight">Alertes WhatsApp</h1>
-        <p className="text-sm text-muted-foreground">Reçois sur WhatsApp ce qui ne peut pas attendre : emails urgents, tâches bloquées ou en retard, CI en échec, pannes du VPS — et un résumé de tes projets chaque matin.</p>
-      </header>
+      <PageHeader
+        title="Alertes WhatsApp"
+        description="Reçois sur WhatsApp ce qui ne peut pas attendre : emails urgents, tâches bloquées ou en retard, CI en échec, pannes du VPS — et un résumé de tes projets chaque matin."
+      />
       {isLoading ? (
-        <div className="space-y-3">
+        <div className="space-y-3" aria-busy="true" aria-label="Chargement des alertes">
           <Skeleton className="h-32" />
           <Skeleton className="h-56" />
         </div>
       ) : error || !data ? (
-        <p className="text-sm text-muted-foreground">{error?.message ?? "Chargement impossible."}</p>
+        <EmptyState
+          icon={<AlertTriangle />}
+          title="Chargement impossible"
+          description={error?.message ?? "Les réglages d'alertes n'ont pas pu être chargés."}
+          action={
+            <Button variant="outline" onClick={() => refetch()} disabled={isFetching} className="pointer-coarse:min-h-10">
+              Réessayer
+            </Button>
+          }
+        />
       ) : (
         <AlertsForm data={data} />
       )}
@@ -104,6 +115,7 @@ function AlertsForm({ data }: { data: AlertsData }) {
 
   const save = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api("/api/alerts/settings", { method: "PUT", body: patch }),
+    onSuccess: () => toast.success("Réglage enregistré"),
     onError: (err) => toast.error(err.message),
     onSettled: () => qc.invalidateQueries({ queryKey: ALERTS_KEY }),
   });
@@ -153,14 +165,14 @@ function AlertsForm({ data }: { data: AlertsData }) {
           <div className="space-y-1.5">
             <Label htmlFor="al-to">Numéro qui reçoit les alertes</Label>
             <div className="flex gap-2">
-              <Input id="al-to" value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder="+224 620 00 00 00" inputMode="tel" autoComplete="off" />
-              <Button variant="outline" disabled={!recipientChanged || save.isPending} onClick={() => set({ recipient: recipient.trim() || null })}>
+              <Input id="al-to" className="pointer-coarse:min-h-10" value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder="+224 620 00 00 00" inputMode="tel" autoComplete="off" />
+              <Button variant="outline" className="pointer-coarse:min-h-10" disabled={!recipientChanged || save.isPending} onClick={() => set({ recipient: recipient.trim() || null })}>
                 Enregistrer
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">Format international avec l&apos;indicatif du pays.{!s.recipient && data.effectiveRecipient && ` Actuellement : ${data.effectiveRecipient} (défini dans .env).`}</p>
           </div>
-          <Button variant="outline" disabled={!ready || test.isPending} onClick={() => test.mutate()} title={ready ? undefined : "Configure la passerelle et le numéro d'abord"}>
+          <Button variant="outline" className="pointer-coarse:min-h-10" disabled={!ready || test.isPending} onClick={() => test.mutate()} title={ready ? undefined : "Configure la passerelle et le numéro d'abord"}>
             {test.isPending ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Send data-icon="inline-start" />} Envoyer un test
           </Button>
         </div>
@@ -255,7 +267,7 @@ function AlertsForm({ data }: { data: AlertsData }) {
               <Label htmlFor="r-digest-time" className="text-xs font-normal text-muted-foreground">
                 Envoyé à
               </Label>
-              <Input id="r-digest-time" type="time" value={s.digestTime} onChange={(e) => e.target.value && set({ digestTime: e.target.value })} className="w-28" />
+              <Input id="r-digest-time" type="time" value={s.digestTime} onChange={(e) => e.target.value && set({ digestTime: e.target.value })} className="w-28 pointer-coarse:min-h-10" />
               <span className="text-xs text-muted-foreground">(heure du serveur)</span>
             </div>
           </Rule>
@@ -279,11 +291,11 @@ function AlertsForm({ data }: { data: AlertsData }) {
                 <Label htmlFor="q-start" className="font-normal">
                   De
                 </Label>
-                <Input id="q-start" type="time" value={s.quietStart} onChange={(e) => e.target.value && set({ quietStart: e.target.value })} className="w-28" />
+                <Input id="q-start" type="time" value={s.quietStart} onChange={(e) => e.target.value && set({ quietStart: e.target.value })} className="w-28 pointer-coarse:min-h-10" />
                 <Label htmlFor="q-end" className="font-normal">
                   à
                 </Label>
-                <Input id="q-end" type="time" value={s.quietEnd} onChange={(e) => e.target.value && set({ quietEnd: e.target.value })} className="w-28" />
+                <Input id="q-end" type="time" value={s.quietEnd} onChange={(e) => e.target.value && set({ quietEnd: e.target.value })} className="w-28 pointer-coarse:min-h-10" />
                 <span className="text-xs text-muted-foreground">(heure du serveur)</span>
               </div>
             )}
@@ -297,18 +309,20 @@ function AlertsForm({ data }: { data: AlertsData }) {
 
       {/* ── Historique ── */}
       <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <h2 className="border-b border-border px-4 py-3 text-sm font-semibold">Historique récent</h2>
+        <h2 className="border-b border-border px-4 py-3 text-sm font-semibold">
+          Historique récent <span className="font-normal text-muted-foreground" aria-live="polite">({data.log.length})</span>
+        </h2>
         {data.log.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-muted-foreground">Aucune alerte envoyée pour l&apos;instant.</p>
+          <EmptyState icon={<History />} title="Aucune alerte envoyée pour l'instant" description="Les messages envoyés apparaîtront ici." />
         ) : (
           <ul className="divide-y divide-border/60">
             {data.log.map((l) => (
               <li key={l.id} className="flex items-start gap-3 px-4 py-2.5">
-                {l.status === "SENT" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-label="Envoyée" /> : <XCircle className="mt-0.5 size-4 shrink-0 text-urgent" aria-label="Échec" />}
+                {l.status === "SENT" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" role="img" aria-label="Envoyée" /> : <XCircle className="mt-0.5 size-4 shrink-0 text-urgent" role="img" aria-label="Échec" />}
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-muted-foreground">
-                    {KIND_LABEL[l.kind] ?? l.kind} · {ago(l.at)}
-                    {l.status === "FAILED" && ` · échec (${l.attempts}/3)`}
+                    {KIND_LABEL[l.kind] ?? l.kind} · <time dateTime={l.at} title={new Date(l.at).toLocaleString("fr-FR")}>{ago(l.at)}</time>
+                    {l.status === "FAILED" ? ` · échec (${l.attempts}/3)` : " · envoyée"}
                   </p>
                   <p className="line-clamp-2 text-[13px] whitespace-pre-line">{l.text.split("\n").slice(0, 2).join("\n")}</p>
                   {l.error && <p className="text-xs text-urgent">{l.error}</p>}

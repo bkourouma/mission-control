@@ -7,7 +7,7 @@ import { MarkdownBlock } from "./markdown-block";
 import { ReportBlocks } from "./report-view";
 import type { PublishDto, ReportDetailDto, ReportListItemDto } from "./types";
 
-const linkClass = "text-info underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+const linkClass = "inline-flex min-h-6 items-center pointer-coarse:min-h-10 text-info underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 const PUBLISH_TONE: Record<PublishDto["state"], string> = {
   NONE: "bg-muted text-foreground",

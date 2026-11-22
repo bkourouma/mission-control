@@ -44,13 +44,15 @@ export function JournalView(props: JournalViewProps) {
       {error ? (
         <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-urgent/40 bg-urgent/5 px-6 py-10 text-center">
           <AlertTriangle className="size-6 text-urgent" aria-hidden />
-          <p className="max-w-md text-sm">{error}</p>
+          <p className="text-base font-semibold">Le journal n&apos;a pas pu être chargé</p>
+          <p className="max-w-md text-sm text-muted-foreground">{error} Vos filtres sont conservés : réessayez dans un instant.</p>
           <Button type="button" variant="outline" onClick={props.onRetry}>
             Réessayer
           </Button>
         </div>
       ) : showSkeleton ? (
         <div className="space-y-3" aria-busy="true" role="status" aria-label="Chargement du journal">
+          <span className="sr-only">Chargement du journal des actions…</span>
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-28 w-full rounded-xl" />
           ))}
@@ -69,7 +71,7 @@ export function JournalView(props: JournalViewProps) {
         </div>
       ) : (
         <section aria-labelledby="journal-liste" className="space-y-3">
-          <h2 id="journal-liste" className="text-sm font-medium text-muted-foreground">
+          <h2 id="journal-liste" role="status" aria-live="polite" className="text-sm font-medium text-muted-foreground">
             {countLabel(total)} — {items.length < total ? `${items.length} affichées` : "toutes affichées"}
           </h2>
           <ul className="space-y-3">
@@ -79,7 +81,7 @@ export function JournalView(props: JournalViewProps) {
           </ul>
           {moreError && (
             <p role="alert" className="text-sm text-urgent">
-              {moreError}
+              {moreError} Les actions déjà affichées sont conservées ; cliquez sur « Voir plus » pour réessayer.
             </p>
           )}
           {hasMore && (

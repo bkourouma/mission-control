@@ -164,17 +164,17 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
           ) : dismissed ? (
             <>
               <span className="text-sm text-muted-foreground">Écartée</span>
-              <Button type="button" variant="outline" size="sm" disabled={busy || !onRestore} onClick={() => onRestore && void run(() => onRestore(idea))}>
+              <Button type="button" variant="outline" size="sm" aria-label={`Rétablir l'idée : ${idea.title}`} disabled={busy || !onRestore} onClick={() => onRestore && void run(() => onRestore(idea))}>
                 <Undo2 aria-hidden />
                 Rétablir
               </Button>
             </>
           ) : (
             <>
-              <Button type="button" size="sm" aria-expanded={formOpen} aria-controls={`${uid}-f`} disabled={busy || formOpen} onClick={() => setFormOpen(true)}>
+              <Button type="button" size="sm" aria-label={`Créer une tâche : ${idea.title}`} aria-expanded={formOpen} aria-controls={`${uid}-f`} disabled={busy || formOpen} onClick={() => setFormOpen(true)}>
                 Créer une tâche
               </Button>
-              <Button type="button" variant="ghost" size="sm" disabled={busy || !onDismiss} onClick={() => onDismiss && void run(() => onDismiss(idea))}>
+              <Button type="button" variant="ghost" size="sm" aria-label={`Écarter l'idée : ${idea.title}`} disabled={busy || !onDismiss} onClick={() => onDismiss && void run(() => onDismiss(idea))}>
                 <X aria-hidden />
                 Écarter
               </Button>
@@ -245,6 +245,7 @@ export function IdeasTab({ api, onTaskCreated }: { api: IdeasApi; onTaskCreated?
   // Dernière demande terminée (clé du filtre + essai) et son erreur éventuelle : « chargement » se déduit, sans état à remettre à zéro.
   const [settled, setSettled] = useState<{ key: string; error: string | null } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
   const [createdIds, setCreatedIds] = useState<ReadonlySet<string>>(new Set());
   const [now, setNow] = useState<Date | null>(null);
   const seq = useRef(0);
@@ -281,6 +282,7 @@ export function IdeasTab({ api, onTaskCreated }: { api: IdeasApi; onTaskCreated?
     const mine = ++seq.current;
     setRefreshing(true);
     setActionError(null);
+    setNotice("");
     try {
       const res = await api.refreshIdeas(apiFilter);
       if (mine !== seq.current) return;
@@ -289,6 +291,7 @@ export function IdeasTab({ api, onTaskCreated }: { api: IdeasApi; onTaskCreated?
       setNow(new Date());
       setLoaded(true);
       setSettled({ key: requestKey, error: null });
+      setNotice("Idées actualisées.");
     } catch (e) {
       if (!isAbortError(e)) setActionError(messageOf(e));
       if (loading) setRetry((n) => n + 1); // la lecture en cours a été remplacée : on la relance
@@ -307,6 +310,7 @@ export function IdeasTab({ api, onTaskCreated }: { api: IdeasApi; onTaskCreated?
       setIdeas((list) => list.map((i) => (i.id === idea.id ? idea : i)));
       throw e;
     }
+    setNotice(status === "DISMISSED" ? `Idée écartée : « ${idea.title} ».` : `Idée rétablie : « ${idea.title} ».`);
   }
 
   async function createTask(idea: SeoIdeaDto, options: IdeaToTask) {
@@ -422,9 +426,14 @@ export function IdeasTab({ api, onTaskCreated }: { api: IdeasApi; onTaskCreated?
         </p>
       ) : null}
 
+      <p role="status" aria-live="polite" className="sr-only">
+        {notice}
+      </p>
+
       <div aria-busy={loading || refreshing} className="min-w-0">
         {showSkeleton ? (
           <div role="status" aria-label="Chargement des idées" className="flex flex-col gap-3">
+            <span className="sr-only">Chargement des idées…</span>
             {[0, 1, 2].map((n) => (
               <Skeleton key={n} className="h-36 w-full rounded-xl" />
             ))}

@@ -83,6 +83,7 @@ export function AlertRulesPanel({ api }: { api: AlertSettingsApi }) {
   const [editing, setEditing] = useState<"new" | string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
+  const [notice, setNotice] = useState("");
   const [toDelete, setToDelete] = useState<SeoAlertRuleDto | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -134,15 +135,18 @@ export function AlertRulesPanel({ api }: { api: AlertSettingsApi }) {
     // Les erreurs (dont le refus 409 de la limite) remontent au formulaire, qui les affiche.
     const saved = editedRule ? await api.updateRule(editedRule.id, input as AlertRuleUpdate) : await api.createRule(input as AlertRuleCreate);
     patch((r) => upsertRule(r, saved));
+    setNotice(editedRule ? "Règle modifiée." : "Règle créée.");
     setEditing(null);
   }
 
   async function toggle(rule: SeoAlertRuleDto, enabled: boolean) {
     setBusyId(rule.id);
     setActionError("");
+    setNotice("");
     try {
       const saved = await api.updateRule(rule.id, { enabled });
       patch((r) => upsertRule(r, saved));
+      setNotice(enabled ? `Règle « ${rule.name} » activée.` : `Règle « ${rule.name} » désactivée.`);
     } catch (e) {
       if (!isAbortError(e)) setActionError(messageOf(e, ACTION_ERROR));
     } finally {
@@ -157,6 +161,7 @@ export function AlertRulesPanel({ api }: { api: AlertSettingsApi }) {
     try {
       await api.deleteRule(toDelete.id);
       patch((r) => r.filter((x) => x.id !== toDelete.id));
+      setNotice("Règle supprimée.");
       if (editing === toDelete.id) setEditing(null);
       setToDelete(null);
     } catch (e) {
@@ -176,7 +181,10 @@ export function AlertRulesPanel({ api }: { api: AlertSettingsApi }) {
             <p className="text-sm font-medium tabular-nums" aria-live="polite">
               {limit.label}
             </p>
-            <Button type="button" disabled={!limit.canAdd || editing === "new"} aria-describedby={limit.reason ? "rules-limit" : undefined} onClick={() => setEditing("new")}>
+            <Button type="button" disabled={!limit.canAdd || editing === "new"} aria-describedby={limit.reason ? "rules-limit" : undefined} onClick={() => {
+                setNotice("");
+                setEditing("new");
+              }}>
               <Plus aria-hidden /> Nouvelle règle
             </Button>
           </>
@@ -187,6 +195,10 @@ export function AlertRulesPanel({ api }: { api: AlertSettingsApi }) {
             {limit.reason}
           </p>
         )}
+
+        <p role="status" aria-live="polite" className={notice ? "text-sm text-ok" : "sr-only"}>
+          {notice}
+        </p>
 
         {actionError && (
           <p role="alert" className="text-sm break-words text-destructive">

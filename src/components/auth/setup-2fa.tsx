@@ -2,6 +2,7 @@
 
 import { hardNavigate } from "@/lib/navigate";
 import { Check, Copy, Loader2, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +18,7 @@ export function Setup2fa() {
   const [recovery, setRecovery] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [keyCopied, setKeyCopied] = useState(false);
   const started = useRef(false);
 
   const start = useCallback(async () => {
@@ -71,7 +73,7 @@ export function Setup2fa() {
           Voici tes <strong className="text-foreground">codes de secours</strong>. Chacun sert une seule fois si tu perds ton téléphone. Ils ne seront{" "}
           <strong className="text-foreground">plus jamais affichés</strong> : range-les dans ton gestionnaire de mots de passe.
         </p>
-        <ul className="grid grid-cols-2 gap-2 rounded-lg bg-muted/40 p-3 font-mono text-sm" aria-label="Codes de secours">
+        <ul className="grid grid-cols-1 gap-2 rounded-lg bg-muted/40 p-3 font-mono text-sm select-all min-[360px]:grid-cols-2" aria-label="Codes de secours">
           {recovery.map((c) => (
             <li key={c} className="text-center tracking-wider">
               {c}
@@ -83,14 +85,20 @@ export function Setup2fa() {
           variant="outline"
           className="h-10 w-full"
           onClick={() => {
-            void navigator.clipboard?.writeText(recovery.join("\n")).then(() => setCopied(true));
+            void navigator.clipboard
+              ?.writeText(recovery.join("\n"))
+              .then(() => {
+                setCopied(true);
+                toast.success("Codes de secours copiés");
+              })
+              .catch(() => toast.error("Copie impossible : sélectionne les codes à la main."));
           }}
         >
           {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
           {copied ? "Copiés" : "Copier les codes"}
         </Button>
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-0.5 size-4" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+        <label className="flex min-h-10 items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5 size-5" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
           <span>J&apos;ai enregistré ces codes en lieu sûr.</span>
         </label>
         <Button type="button" className="h-10 w-full" disabled={!saved} onClick={() => {
@@ -118,17 +126,37 @@ export function Setup2fa() {
 
       <div className="flex min-h-56 items-center justify-center rounded-lg bg-white p-2">
         {begin ? (
-          <div role="img" aria-label="QR code à scanner" className="size-56 [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: begin.qr }} />
+          <div role="img" aria-label="QR code à scanner avec ton application d'authentification" className="size-56 [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: begin.qr }} />
         ) : (
-          <Loader2 className="size-6 animate-spin text-black/50" />
+          <Loader2 className="size-6 animate-spin text-black/50" role="status" aria-label="Préparation du QR code" />
         )}
       </div>
 
       {begin && (
         <p className="text-center text-xs text-muted-foreground">
-          Sur ce téléphone, saisis la clé à la main :<br />
+          Impossible de scanner ? Saisis cette clé à la main :<br />
           <code className="font-mono text-[13px] break-all text-foreground select-all">{begin.secret.match(/.{1,4}/g)?.join(" ")}</code>
         </p>
+      )}
+      {begin && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-10 w-full"
+          onClick={() => {
+            void navigator.clipboard
+              ?.writeText(begin.secret)
+              .then(() => {
+                setKeyCopied(true);
+                toast.success("Clé copiée");
+              })
+              .catch(() => toast.error("Copie impossible : sélectionne la clé à la main."));
+          }}
+        >
+          {keyCopied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
+          {keyCopied ? "Clé copiée" : "Copier la clé"}
+        </Button>
       )}
 
       <div className="space-y-1.5">
@@ -137,23 +165,29 @@ export function Setup2fa() {
           id="code"
           inputMode="numeric"
           autoComplete="one-time-code"
+          name="code"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "setup-code-help setup-error" : "setup-code-help"}
           placeholder="123456"
           value={code}
           onChange={(e) => setCode(e.target.value.replace(/[^\d\s]/g, ""))}
           maxLength={7}
           className="h-10 text-center font-mono text-lg tracking-widest"
         />
+        <p id="setup-code-help" className="text-xs text-muted-foreground">
+          Le code change toutes les 30 secondes.
+        </p>
       </div>
 
       {error && (
-        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive ring-1 ring-destructive/25">
+        <p id="setup-error" role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive ring-1 ring-destructive/25">
           {error}
         </p>
       )}
 
       <Button type="submit" className="h-10 w-full" disabled={busy || !begin || code.replace(/\s/g, "").length !== 6}>
         {busy ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
-        Activer la double authentification
+        {busy ? "Vérification…" : "Activer la double authentification"}
       </Button>
     </form>
   );

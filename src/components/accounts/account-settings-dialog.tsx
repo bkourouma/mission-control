@@ -76,7 +76,9 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
       toast.success("Réglages enregistrés");
       onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Échec de l'enregistrement.");
+      const msg = err instanceof ApiError ? err.message : "Échec de l'enregistrement.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -100,7 +102,7 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
         <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
           <div className="space-y-1.5">
             <Label htmlFor="s-label">Nom du compte</Label>
-            <Input id="s-label" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} aria-invalid={!!error && !label.trim()} />
+            <Input id="s-label" required value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} aria-invalid={!!error && !label.trim()} aria-describedby={error ? "s-error" : undefined} />
           </div>
           <div className="space-y-1.5">
             <Label>Couleur</Label>
@@ -157,11 +159,11 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
                 <div className="grid grid-cols-[1fr_5.5rem] gap-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="smtp-host">Serveur</Label>
-                    <Input id="smtp-host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="smtp.exemple.com" autoComplete="off" aria-invalid={!!error && !host.trim()} />
+                    <Input id="smtp-host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="smtp.exemple.com" autoComplete="off" aria-invalid={!!error && !host.trim()} aria-describedby={error ? "s-error" : undefined} />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="smtp-port">Port</Label>
-                    <Input id="smtp-port" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} aria-invalid={!!error && !(Number.isInteger(Number(port)) && Number(port) >= 1 && Number(port) <= 65535)} />
+                    <Input id="smtp-port" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} aria-invalid={!!error && !(Number.isInteger(Number(port)) && Number(port) >= 1 && Number(port) <= 65535)} aria-describedby={error ? "s-error" : undefined} />
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -201,16 +203,16 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
         )}
 
         {error && (
-          <p role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+          <p id="s-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
             {error}
           </p>
         )}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
             Annuler
           </Button>
           <Button type="submit" disabled={busy}>
-            {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} Enregistrer
+            {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {busy ? "Enregistrement…" : "Enregistrer"}
           </Button>
         </DialogFooter>
       </form>

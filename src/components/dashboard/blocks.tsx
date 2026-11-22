@@ -20,10 +20,12 @@ const HEALTH: Record<HealthState, { label: string; dot: string; text: string; pu
 
 export function StatTile({ label, icon, children, className }: { label: string; icon: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <div className={cn("rounded-xl border border-border bg-card p-4", className)}>
-      <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground [&_svg]:size-3.5">
-        {icon}
-        {label}
+    <div className={cn("min-w-0 rounded-xl border border-border bg-card p-4", className)}>
+      <p className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0">
+        <span aria-hidden className="contents">
+          {icon}
+        </span>
+        <span className="truncate">{label}</span>
       </p>
       <div className="mt-2">{children}</div>
     </div>
@@ -37,13 +39,13 @@ export function VpsHealthTile({ health }: { health: DashboardData["health"] }) {
   return (
     <StatTile label="VPS · OpenClaw" icon={<Server />}>
       <p className={cn("flex items-center gap-2 text-2xl font-semibold tracking-tight", h.text)}>
-        <span className="relative flex size-2.5">
+        <span className="relative flex size-2.5 shrink-0" aria-hidden>
           {h.pulse && <span className={cn("absolute inline-flex size-full animate-ping rounded-full opacity-60", h.dot)} />}
           <span className={cn("relative inline-flex size-2.5 rounded-full", h.dot)} />
         </span>
         {h.label}
       </p>
-      <p className="mt-1 truncate text-xs text-muted-foreground">
+      <p className="mt-1 truncate text-xs text-muted-foreground tabular-nums">
         {health.state === "UNKNOWN"
           ? "Aucun battement de cœur reçu"
           : [...metrics, health.message, health.receivedAt ? `vu ${ago(health.receivedAt.toISOString())}` : null].filter(Boolean).join(" · ")}
@@ -56,13 +58,13 @@ export function WhatsAppAlertsTile({ alerts }: { alerts: DashboardData["alerts"]
   return (
     <StatTile label="Dernières alertes WhatsApp" icon={<Bell />}>
       {alerts.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Aucune alerte reçue</p>
+        <p className="text-sm text-muted-foreground">Aucune alerte reçue pour le moment.</p>
       ) : (
         <ul className="space-y-1.5">
           {alerts.map((a) => (
-            <li key={a.id} className="text-xs leading-snug">
-              <span className="line-clamp-1 text-foreground/90">{a.body}</span>
-              <span className="text-muted-foreground">{ago(a.receivedAt.toISOString())}</span>
+            <li key={a.id} className="min-w-0 text-xs leading-snug">
+              <span className="block truncate text-foreground/90">{a.body}</span>
+              <span className="block text-muted-foreground tabular-nums">{ago(a.receivedAt.toISOString())}</span>
             </li>
           ))}
         </ul>
@@ -108,12 +110,13 @@ export function OpenClawPanel({ data }: { data: DashboardData }) {
             const when = t.finishedAt ?? t.startedAt ?? t.createdAt;
             return (
               <li key={t.id} className="flex items-start gap-3 px-4 py-2.5">
-                <span className="mt-0.5" title={TASK_LABEL[t.status]}>
+                <span className="mt-0.5 shrink-0" title={TASK_LABEL[t.status]}>
                   {TASK_ICON[t.status]}
+                  <span className="sr-only">{TASK_LABEL[t.status]}</span>
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-2 text-[13px]">
-                    <span className="truncate font-medium">{t.name}</span>
+                  <p className="flex min-w-0 items-center gap-2 text-[13px]">
+                    <span className="min-w-0 truncate font-medium">{t.name}</span>
                     <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground uppercase">{t.kind}</span>
                   </p>
                   {t.message && <p className={cn("truncate text-xs", t.status === "ERROR" ? "text-urgent/90" : "text-muted-foreground")}>{t.message}</p>}
@@ -150,7 +153,7 @@ export function ProjectsPanel({ projects }: { projects: DashboardData["projects"
             return (
               <li key={p.id} className="space-y-2 px-4 py-3">
                 <div className="flex items-baseline justify-between gap-3">
-                  <Link href={`/projects/${p.id}`} className="min-w-0 truncate text-[13px] font-medium underline-offset-2 hover:text-primary hover:underline">
+                  <Link href={`/projects/${p.id}`} className="min-w-0 truncate rounded-sm text-[13px] font-medium underline-offset-2 outline-none hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
                     {p.name}
                   </Link>
                   <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
@@ -168,7 +171,7 @@ export function ProjectsPanel({ projects }: { projects: DashboardData["projects"
                 {blocked.map((m) => (
                   <p key={m.id} className="flex items-start gap-1.5 text-xs text-urgent">
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                    <span>
+                    <span className="min-w-0 break-words">
                       <span className="font-medium">{m.title}</span>
                       {m.blocker ? ` — ${m.blocker}` : ""}
                     </span>
@@ -199,15 +202,15 @@ export function WhatsAppPanel({ messages }: { messages: DashboardData["messages"
         <ul className="divide-y divide-border/60">
           {messages.map((m) => (
             <li key={m.id} className="flex items-start gap-3 px-4 py-2.5">
-              <span className={cn("mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full", m.isAlert ? "bg-high/15 text-high" : "bg-muted text-muted-foreground")}>
+              <span role="img" aria-label={m.isAlert ? "Alerte" : "Message"} className={cn("mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full", m.isAlert ? "bg-high/15 text-high" : "bg-muted text-muted-foreground")}>
                 {m.isAlert ? <Bell className="size-3.5" /> : <MessageCircle className="size-3.5" />}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="flex items-baseline justify-between gap-2 text-[13px]">
-                  <span className="truncate font-medium">{m.contact}</span>
+                <p className="flex min-w-0 items-baseline justify-between gap-2 text-[13px]">
+                  <span className="min-w-0 truncate font-medium">{m.contact}</span>
                   <time className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{format(m.receivedAt, "d MMM HH:mm", { locale: fr })}</time>
                 </p>
-                <p className="line-clamp-2 text-xs text-muted-foreground">{m.body}</p>
+                <p className="line-clamp-2 break-words text-xs text-muted-foreground">{m.body}</p>
               </div>
             </li>
           ))}

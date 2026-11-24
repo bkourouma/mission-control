@@ -76,3 +76,13 @@ export function ymd(d: Date): string {
  */
 export const isOverdue = (c: Pick<CardDto, "status" | "dueDate">, now: Date = new Date()) =>
   c.status !== "DONE" && !!c.dueDate && c.dueDate.slice(0, 10) < ymd(now);
+
+/**
+ * Écran affiché quand la fiche d'un projet ne se charge pas.
+ * Un 404 (ou aucune donnée) est un projet introuvable : rien à retenter, et le message ne répète pas le titre.
+ * Toute autre erreur (réseau, 403, 5xx…) garde son message et propose « Réessayer ».
+ */
+export function projectErrorView(error: { status?: number; message: string } | null | undefined): { title: string; message: string; retry: boolean } {
+  if (!error || error.status === 404) return { title: "Projet introuvable", message: "Il a peut-être été supprimé.", retry: false };
+  return { title: "Impossible de charger le projet", message: error.message, retry: true };
+}

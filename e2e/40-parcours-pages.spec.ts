@@ -122,7 +122,10 @@ async function verifierPage(
   expect(res, `réponse de ${url}`).not.toBeNull();
   expect(res!.status(), `statut HTTP de ${url}`).toBe(200);
   if (opts.urlFinale) await expect(page, `URL d'arrivée de ${url}`).toHaveURL(opts.urlFinale);
-  if (opts.h1) await expect(page.getByRole("heading", { level: 1, name: opts.h1 }), `h1 attendu sur ${url}`).toBeVisible();
+  // Délai élargi pour cette seule attente : sur les écrans rendus côté client (fiche prospect, chaîne YouTube…), le h1
+  // n'apparaît qu'après la réponse d'une route d'API que next dev compile à son premier appel, pendant cette même visite
+  // (mesuré à 19–28 s sous charge, nouvel essai de react-query compris : au-delà des 20 s par défaut de `expect`).
+  if (opts.h1) await expect(page.getByRole("heading", { level: 1, name: opts.h1 }), `h1 attendu sur ${url}`).toBeVisible({ timeout: 60_000 });
   // Vérifications « douces » : toutes les pages de la zone sont parcourues et chaque défaut est listé dans le rapport.
   const h1 = page.getByRole("heading", { level: 1 });
   await expect.soft(h1, `un seul h1 visible sur ${url}`).toHaveCount(1);
@@ -386,7 +389,10 @@ test("navigation : chaque entrée du menu d'un site SEO mène à sa page et devi
   for (const e of entrees) {
     await etape(`clic sur « ${e.libelle} »`, async () => {
       // Départ depuis une autre page du site, pour que chaque clic soit une vraie navigation.
-      await page.goto(e.libelle === "Paramètres" ? `/seo/${site.id}` : `/seo/${site.id}/parametres`);
+      // On attend la fin des chargements de la page de départ : Paramètres lance 8 appels d'API en parallèle (WordPress,
+      // autopilote, audit, branding…) ; sous charge, en next dev, chacun prend 5 à 17 s et la requête de navigation
+      // (/seo…?_rsc) restait en file derrière eux (6 connexions par hôte dans Chromium), au-delà des 20 s de `expect`.
+      await page.goto(e.libelle === "Paramètres" ? `/seo/${site.id}` : `/seo/${site.id}/parametres`, { waitUntil: "networkidle" });
       await menu.getByRole("link", { name: e.libelle, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${echapper(e.suffixe)}(/[a-z-]+)?$`));
       await expect(page.getByRole("heading", { level: 1, name: h1De(e.motif) })).toBeVisible();
@@ -427,9 +433,13 @@ test("pages introuvables : message clair, lien de retour, jamais de 500", async 
   await etape("/rsvp/<jeton inconnu> : lien d'invitation introuvable (page publique, sans menu)", async () => {
     const res = await page.goto("/rsvp/jeton-inconnu");
     expect(res!.status()).toBeLessThan(500);
-    await expect(page.getByRole("heading", { level: 1, name: /Lien introuvable ou expiré/ })).toBeVisible();
+    // Page publique (invité, sans menu ni lien vers le dashboard) : pas de lien de retour, mais un titre et une consigne.
+    const alerte = page.getByRole("main").getByRole("alert");
+    await expect(alerte.getByRole("heading", { level: 1, name: /^Ce lien ne fonctionne pas$/ })).toBeVisible();
+    await expect(alerte).toContainText("contactez la personne qui vous a invité(e)");
     await expect(page.locator("h1:visible")).toHaveCount(1);
     await expect(page.getByRole("main")).toHaveCount(1);
+    expect(await page.getByRole("main").innerText()).not.toMatch(ERREUR_BRUTE);
   });
   await etape("/seo/<site>/redaction/inexistant : document introuvable, retour à la rédaction du site", async () => {
     const retour = await verifierIntrouvable(page, `/seo/${site.id}/redaction/inexistant`, { message: /Ce document est introuvable/, h1: /^Rédaction$/, retour: /Retour à la rédaction/ });

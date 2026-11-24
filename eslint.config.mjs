@@ -14,6 +14,9 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Client Prisma généré.
     "src/generated/**",
+    // Sorties générées par Playwright (rapport HTML et son visualiseur de traces, captures) : déjà dans .gitignore.
+    "playwright-report/**",
+    "test-results/**",
   ]),
   // Scripts CommonJS des tests e2e (chargés par playwright.config.ts et par node avant le serveur).
   { files: ["e2e/**/*.cjs"], rules: { "@typescript-eslint/no-require-imports": "off" } },

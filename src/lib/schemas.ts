@@ -128,8 +128,12 @@ export const whatsappIngestSchema = z.object({
 const color = z.string().regex(/^#[0-9a-f]{6}$/i, "Couleur invalide");
 const cardStatus = z.enum(["TODO", "DOING", "BLOCKED", "DONE"]);
 const priority = z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]);
-/** Une date (« 2026-10-15 » d'un champ date, ou ISO) ; null = pas d'échéance. */
-const dueDate = z.union([z.coerce.date(), z.null()]);
+/**
+ * Une date (« 2026-10-15 » d'un champ date, ou ISO) ; null = pas d'échéance.
+ * `.nullable()` teste null AVANT la coercition : `z.coerce.date()` transformerait null en new Date(null), soit le
+ * 1er janvier 1970 (une tâche créée sans échéance s'affichait « 1 janv. · en retard »).
+ */
+const dueDate = z.coerce.date().nullable();
 
 /** Un dépôt GitHub saisi librement (« proprietaire/depot » ou adresse GitHub) → « proprietaire/depot ». */
 const repoName = z

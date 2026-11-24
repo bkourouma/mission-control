@@ -21,6 +21,18 @@ async function titre(page: Page, nom: string | RegExp) {
 
 const url = (siteId: string, suite = "") => `/seo/${siteId}${suite}`;
 
+/**
+ * Attend la prochaine boîte de confirmation native (window.confirm), vérifie son type et son message, puis l'accepte.
+ * À appeler AVANT le clic qui l'ouvre ; attendre la promesse renvoyée après le clic.
+ */
+async function confirmerNatif(page: Page, message: RegExp) {
+  const d = await page.waitForEvent("dialog");
+  const vu = { type: d.type(), message: d.message() };
+  await d.accept();
+  expect(vu.type).toBe("confirm");
+  expect(vu.message).toMatch(message);
+}
+
 test("vue d'ensemble, Search Console et trafic : états non configurés expliqués", async ({ page, request }) => {
   const site = await creerSite(request);
 
@@ -529,13 +541,18 @@ test("opérations SEO : actions locales persistées, actions externes expliquée
     await expect(page.getByRole("heading", { level: 2, name: "Préparation et capacités" })).toBeVisible();
   });
 
-  await etape("activer une capacité sans qualification : refus expliqué", async () => {
-    await section("Préparation et capacités").getByRole("button", { name: "Activer" }).first().click();
+  await etape("activer une capacité sans qualification : confirmation demandée, puis refus expliqué", async () => {
+    // Master demande confirmation (window.confirm) avant d'activer une capacité ou de rechercher les sources.
+    const confirmation = confirmerNatif(page, /^Activer « .+ » pour ce site \?/);
+    await section("Préparation et capacités").getByRole("button", { name: /^Activer : / }).first().click();
+    await confirmation;
     await expect(alerte("Qualification du site absente ou périmée")).toBeVisible();
   });
 
-  await etape("rechercher les sources accessibles : lecture locale, résultat affiché", async () => {
+  await etape("rechercher les sources accessibles : confirmation, lecture locale, résultat affiché", async () => {
+    const confirmation = confirmerNatif(page, /^Rechercher les sources accessibles \?/);
     await section("Sources des résultats métier").getByRole("button", { name: "Rechercher les sources accessibles" }).click();
+    await confirmation;
     await expect(page.getByText("Résultat de la configuration ou de la recherche")).toBeVisible();
   });
 
@@ -576,7 +593,8 @@ test("opérations SEO : actions locales persistées, actions externes expliquée
     await s.locator('select[name="kind"]').selectOption("BACKLINKS");
     await s.getByLabel("Planification active").check();
     await s.getByRole("button", { name: "Enregistrer", exact: true }).click();
-    await expect(s.getByText("BACKLINKS · Active · toutes les 168 h")).toBeVisible();
+    // Master affiche le libellé du type (« Backlinks ») au lieu du code BACKLINKS.
+    await expect(s.getByRole("listitem").filter({ hasText: /^Backlinks · Active · toutes les 168 h/ })).toBeVisible();
   });
 
   await etape("planification hors limites : message de validation", async () => {

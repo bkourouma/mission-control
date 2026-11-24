@@ -51,7 +51,9 @@ test("comptes mail : liste démo, pause/reprise, validation du formulaire, éche
   await etape("désactiver la synchronisation d'un compte : « En pause », persistant après rechargement", async () => {
     const c = carte(page, "Gmail Perso");
     await c.getByRole("switch", { name: "Synchronisation active" }).click();
-    await expect(c.getByRole("switch", { name: "Synchronisation désactivée" })).not.toBeChecked();
+    // Délai large : premier PATCH /api/accounts/[id], compilé à la demande par next dev (24,4 s mesurées sous charge).
+    await expect(c.getByRole("switch", { name: "Synchronisation désactivée" })).not.toBeChecked({ timeout: 60_000 });
+    await attendreToast(page, "Synchronisation de « Gmail Perso » désactivée.");
     await expect(c.getByText("En pause", { exact: true })).toBeVisible();
     await expect(c.getByRole("button", { name: "Synchroniser Gmail Perso" })).toBeDisabled();
     await ouvrirComptes(page);
@@ -63,6 +65,7 @@ test("comptes mail : liste démo, pause/reprise, validation du formulaire, éche
     const c = carte(page, "Gmail Perso");
     await c.getByRole("switch", { name: "Synchronisation désactivée" }).click();
     await expect(c.getByRole("switch", { name: "Synchronisation active" })).toBeChecked();
+    await attendreToast(page, "Synchronisation de « Gmail Perso » activée.");
     await expect(c.getByText("Connecté", { exact: true })).toBeVisible();
     await ouvrirComptes(page);
     await expect(carte(page, "Gmail Perso").getByText("Connecté", { exact: true })).toBeVisible();
@@ -141,7 +144,9 @@ test("comptes mail : liste démo, pause/reprise, validation du formulaire, éche
     await expect(carte(page, "IMAP Entreprise")).toBeVisible();
 
     await carte(page, "IMAP Entreprise").getByRole("button", { name: "Supprimer IMAP Entreprise" }).click();
-    await d.getByRole("button", { name: "Supprimer", exact: true }).click();
+    // Master : le bouton de confirmation dit « Supprimer définitivement » et le texte annonce l'irréversibilité.
+    await expect(d.getByText("Cette action est irréversible.")).toBeVisible();
+    await d.getByRole("button", { name: "Supprimer définitivement", exact: true }).click();
     await attendreToast(page, "Compte « IMAP Entreprise » supprimé.");
     await expect(carte(page, "IMAP Entreprise")).toHaveCount(0);
     await ouvrirComptes(page);
@@ -170,7 +175,8 @@ test("alertes WhatsApp : passerelle non configurée expliquée, réglages persis
     await expect(boutonTest).toHaveAccessibleDescription("Configure la passerelle et le numéro d'abord");
     await expect(page.getByRole("switch", { name: "Alertes désactivées" })).toBeDisabled();
     await expect(page.getByText("Configure la passerelle et le numéro pour pouvoir activer les alertes.")).toBeVisible();
-    await expect(page.getByText("Aucune alerte envoyée pour l'instant.")).toBeVisible();
+    // Master : état vide « EmptyState », sans point final.
+    await expect(page.getByText("Aucune alerte envoyée pour l'instant", { exact: true })).toBeVisible();
   });
 
   await etape("l'API de test refuse proprement (400 expliqué, aucun envoi)", async () => {

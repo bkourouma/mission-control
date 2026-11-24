@@ -94,7 +94,14 @@ test("YouTube : tableau de bord démo, Google non configuré expliqué, chaîne,
     await page.reload();
     await expect(page.getByRole("heading", { name: titreVideo, level: 1 })).toBeVisible();
     await expect(page.getByText("Transcription : 2 répliques.")).toBeVisible();
-    await page.getByRole("button", { name: "Retirer", exact: true }).click();
+    // Master demande une confirmation avant de retirer : annuler ne change rien, accepter retire.
+    const retirer = page.getByRole("button", { name: "Retirer", exact: true });
+    const dialogue = new Promise<string>((resolve) => page.once("dialog", (d) => (resolve(d.message()), void d.dismiss())));
+    await retirer.click();
+    expect(await dialogue).toBe("Retirer la transcription de cette vidéo ? Tu pourras en ajouter une autre ensuite.");
+    await expect(page.getByText("Transcription : 2 répliques.")).toBeVisible();
+    page.once("dialog", (d) => void d.accept());
+    await retirer.click();
     await attendreToast(page, "Transcription retirée.");
     await expect(page.getByText(/Pas de transcription/)).toBeVisible();
   });
@@ -142,7 +149,7 @@ test("idées de vidéos : ajout, validation, écarter/remettre, envoi au Kanban 
     await page.goto("/youtube/ideas");
     await expect(page.getByRole("heading", { name: "Idées de vidéos", level: 1 })).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-    await expect(page.getByRole("navigation", { name: "Statut" }).getByRole("button", { name: "À trier" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("navigation", { name: "Statut des idées", exact: true }).getByRole("button", { name: "À trier" })).toHaveAttribute("aria-pressed", "true");
     await expect(idee(page, "Tu peux faire une vidéo sur comment connecter Claude à WhatsApp ?")).toBeVisible();
   });
 
@@ -172,15 +179,17 @@ test("idées de vidéos : ajout, validation, écarter/remettre, envoi au Kanban 
 
   await etape("écarter l'idée : elle passe dans « Écartées », persistant après rechargement, puis la remettre", async () => {
     await idee(page, titre).getByRole("button", { name: "Écarter l'idée" }).click();
+    await attendreToast(page, "Idée écartée (retrouve-la dans « Écartées »).");
     await expect(idee(page, titre)).toHaveCount(0);
     await page.reload();
     await expect(idee(page, "Tu peux faire une vidéo sur comment connecter Claude à WhatsApp ?")).toBeVisible();
     await expect(idee(page, titre)).toHaveCount(0);
-    await page.getByRole("navigation", { name: "Statut" }).getByRole("button", { name: "Écartées" }).click();
+    await page.getByRole("navigation", { name: "Statut des idées", exact: true }).getByRole("button", { name: "Écartées" }).click();
     await expect(idee(page, titre)).toBeVisible();
     await idee(page, titre).getByRole("button", { name: "Remettre l'idée" }).click();
+    await attendreToast(page, "Idée remise dans « À trier ».");
     await expect(idee(page, titre)).toHaveCount(0);
-    await page.getByRole("navigation", { name: "Statut" }).getByRole("button", { name: "À trier" }).click();
+    await page.getByRole("navigation", { name: "Statut des idées", exact: true }).getByRole("button", { name: "À trier" }).click();
     await expect(idee(page, titre)).toBeVisible();
   });
 
@@ -195,7 +204,7 @@ test("idées de vidéos : ajout, validation, écarter/remettre, envoi au Kanban 
     await idee(page, titre).getByRole("button", { name: "Ajouter", exact: true }).click();
     await attendreToast(page, "Idée ajoutée au Kanban (« À faire »).");
     await expect(idee(page, titre)).toHaveCount(0);
-    await page.getByRole("navigation", { name: "Statut" }).getByRole("button", { name: "Planifiées" }).click();
+    await page.getByRole("navigation", { name: "Statut des idées", exact: true }).getByRole("button", { name: "Planifiées" }).click();
     await expect(idee(page, titre).getByText("dans le Kanban")).toBeVisible();
   });
 
@@ -206,10 +215,13 @@ test("idées de vidéos : ajout, validation, écarter/remettre, envoi au Kanban 
     expect(cible && pause).toBeTruthy();
     await page.goto(`/projects/${cible!.id}`);
     await expect(page.getByRole("heading", { name: projetAffiche, level: 1 })).toBeVisible();
-    await expect(page.getByText(`🎬 ${titre}`)).toBeVisible();
+    // Carte visée par son nom accessible (master ajoute un libellé masqué « Déplacer la tâche « … » » qui contient aussi le titre).
+    const carte = page.getByRole("button", { name: `Modifier la tâche : 🎬 ${titre}`, exact: true });
+    await expect(carte).toBeVisible();
     await page.goto(`/projects/${pause!.id}`);
     await expect(page.getByRole("heading", { name: projetEnPause, level: 1 })).toBeVisible();
-    await expect(page.getByText(`🎬 ${titre}`)).toHaveCount(0);
+    await expect(carte).toHaveCount(0);
+    await expect(page.getByText(titre)).toHaveCount(0);
   });
 
 });

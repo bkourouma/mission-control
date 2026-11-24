@@ -42,7 +42,7 @@ test("plan d'actions : idées, tâches, statuts, suppression, persistance", asyn
   await etape("Écarter l'idée : elle quitte la liste des nouvelles et reste écartée après rechargement", async () => {
     // La liste se met à jour avant la réponse du serveur : on attend l'enregistrement avant de recharger.
     const enregistre = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/actions/idees/"));
-    await carte.getByRole("button", { name: "Écarter" }).click();
+    await carte.getByRole("button", { name: `Écarter l'idée : ${titreIdee}`, exact: true }).click();
     // Le filtre par défaut est « Nouvelles » : l'idée écartée disparaît tout de suite de la liste.
     await expect(page.getByRole("heading", { name: titreIdee })).toHaveCount(0);
     expect((await enregistre).ok()).toBe(true);
@@ -56,16 +56,16 @@ test("plan d'actions : idées, tâches, statuts, suppression, persistance", asyn
 
   await etape("Rétablir l'idée : elle redevient nouvelle, persistant au rechargement", async () => {
     const enregistre = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/actions/idees/"));
-    await carte.getByRole("button", { name: "Rétablir" }).click();
+    await carte.getByRole("button", { name: `Rétablir l'idée : ${titreIdee}`, exact: true }).click();
     // Filtre « Écartées » : l'idée rétablie quitte cette vue.
     await expect(page.getByRole("heading", { name: titreIdee })).toHaveCount(0);
     expect((await enregistre).ok()).toBe(true);
     await page.reload();
-    await expect(carte.getByRole("button", { name: "Créer une tâche" })).toBeVisible();
+    await expect(carte.getByRole("button", { name: `Créer une tâche : ${titreIdee}`, exact: true })).toBeVisible();
   });
 
   await etape("Créer une tâche depuis l'idée (Responsable, Échéance, Priorité)", async () => {
-    await carte.getByRole("button", { name: "Créer une tâche" }).click();
+    await carte.getByRole("button", { name: `Créer une tâche : ${titreIdee}`, exact: true }).click();
     await carte.getByLabel("Responsable (facultatif)").fill("Awa Traoré");
     await carte.getByLabel("Échéance (facultatif)").fill("2031-03-15");
     await carte.getByLabel("Priorité de la tâche").selectOption({ label: "Haute" });
@@ -128,14 +128,15 @@ test("plan d'actions : idées, tâches, statuts, suppression, persistance", asyn
   });
 
   await etape("Modifier : annuler ne change rien, puis changer le titre et le responsable", async () => {
-    await tache.getByRole("button", { name: "Modifier" }).click();
+    const modifier = tache.getByRole("button", { name: `Modifier la tâche : ${titre}`, exact: true });
+    await modifier.click();
     const fenetre = page.getByRole("dialog", { name: "Modifier la tâche" });
     await fenetre.getByLabel("Titre").fill("Titre abandonné");
     await fenetre.getByRole("button", { name: "Annuler" }).click();
     await expect(tache).toBeVisible();
 
-    await tache.getByRole("button", { name: "Modifier" }).click();
-    const f2 = page.getByRole("dialog", { name: "Modifier la tâche" });
+    await modifier.click();
+    const f2 =page.getByRole("dialog", { name: "Modifier la tâche" });
     await expect(f2.getByLabel("Titre")).toHaveValue(titre);
     await f2.getByLabel("Titre").fill(titreModifie);
     await f2.getByLabel("Responsable (facultatif)").fill("Fatou");
@@ -148,11 +149,11 @@ test("plan d'actions : idées, tâches, statuts, suppression, persistance", asyn
   });
 
   await etape("Statut : À faire -> En cours -> Fait, persistant", async () => {
-    await tacheV2.getByRole("button", { name: "Passer à : En cours" }).click();
+    await tacheV2.getByRole("button", { name: `Passer à : En cours : ${titreModifie}`, exact: true }).click();
     await expect(tacheV2.getByText("Statut : En cours")).toBeVisible();
     await page.reload();
     await expect(tacheV2.getByText("Statut : En cours")).toBeVisible();
-    await tacheV2.getByRole("button", { name: "Terminer" }).click();
+    await tacheV2.getByRole("button", { name: `Terminer : ${titreModifie}`, exact: true }).click();
     await expect(tacheV2.getByText("Statut : Fait")).toBeVisible();
     await expect(tacheV2.getByText(/Fait le /)).toBeVisible();
     await page.reload();
@@ -168,13 +169,14 @@ test("plan d'actions : idées, tâches, statuts, suppression, persistance", asyn
 
   await etape("Supprimer : annuler garde la tâche, confirmer la supprime définitivement", async () => {
     await page.getByLabel("Statut").selectOption({ label: "Tous" });
-    await tacheV2.getByRole("button", { name: "Supprimer" }).click();
+    const supprimer = tacheV2.getByRole("button", { name: `Supprimer la tâche : ${titreModifie}`, exact: true });
+    await supprimer.click();
     const fenetre = page.getByRole("dialog", { name: "Supprimer cette tâche ?" });
     await expect(fenetre).toContainText(titreModifie);
     await fenetre.getByRole("button", { name: "Annuler" }).click();
     await expect(tacheV2).toBeVisible();
 
-    await tacheV2.getByRole("button", { name: "Supprimer" }).click();
+    await supprimer.click();
     await page.getByRole("dialog", { name: "Supprimer cette tâche ?" }).getByRole("button", { name: "Supprimer" }).click();
     await expect(tacheV2).toHaveCount(0);
     await page.reload();

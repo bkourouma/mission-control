@@ -204,10 +204,12 @@ test("alertes : cartes, filtres, vue / résolue / rouverte, tâche créée depui
   const cartePage = page.getByRole("article", { name: titrePage, exact: true });
   const carteTrafic = page.getByRole("article", { name: titreTrafic, exact: true });
   const compteur = (texte: string) => page.getByRole("status").filter({ hasText: `Sur le filtre courant : ${texte}` });
+  /** Bouton d'action d'une carte : son nom accessible porte le titre de l'alerte (« Résoudre : <titre> »). */
+  const bouton = (carte: typeof carteChute, action: string, titre: string) => carte.getByRole("button", { name: `${action} : ${titre}`, exact: true });
   /** Change le statut d'une carte et attend l'enregistrement (la liste change avant la réponse du serveur). */
-  async function changerStatut(carte: typeof carteChute, bouton: string) {
+  async function changerStatut(carte: typeof carteChute, action: string, titre: string) {
     const enregistre = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes(`/api/seo/${site.id}/alertes/`));
-    await carte.getByRole("button", { name: bouton, exact: true }).click();
+    await bouton(carte, action, titre).click();
     expect((await enregistre).ok()).toBe(true);
   }
 
@@ -277,7 +279,7 @@ test("alertes : cartes, filtres, vue / résolue / rouverte, tâche créée depui
   });
 
   await etape("« Marquer comme vue » : l'alerte quitte les ouvertes, « Vue » après rechargement", async () => {
-    await changerStatut(carteChute, "Marquer comme vue");
+    await changerStatut(carteChute, "Marquer comme vue", titreChute);
     await expect(carteChute).toHaveCount(0);
     await expect(compteur("1 ouverte · 0 vue · 0 résolue")).toBeVisible();
     await page.reload();
@@ -285,12 +287,12 @@ test("alertes : cartes, filtres, vue / résolue / rouverte, tâche créée depui
     await expect(carteChute).toHaveCount(0);
     await page.getByLabel("Statut").selectOption({ label: "Vues" });
     await expect(carteChute.getByText("Vue", { exact: true })).toBeVisible();
-    await expect(carteChute.getByRole("button", { name: "Rouvrir", exact: true })).toBeVisible();
-    await expect(carteChute.getByRole("button", { name: "Marquer comme vue" })).toHaveCount(0);
+    await expect(bouton(carteChute, "Rouvrir", titreChute)).toBeVisible();
+    await expect(carteChute.getByRole("button", { name: /^Marquer comme vue/ })).toHaveCount(0);
   });
 
   await etape("« Résoudre » : l'alerte passe dans les résolues, persistant après rechargement", async () => {
-    await changerStatut(carteChute, "Résoudre");
+    await changerStatut(carteChute, "Résoudre", titreChute);
     await expect(carteChute).toHaveCount(0);
     await page.reload();
     await page.getByLabel("Statut").selectOption({ label: "Résolues" });
@@ -301,11 +303,11 @@ test("alertes : cartes, filtres, vue / résolue / rouverte, tâche créée depui
   });
 
   await etape("« Rouvrir » : l'alerte redevient ouverte, persistant après rechargement", async () => {
-    await changerStatut(carteChute, "Rouvrir");
+    await changerStatut(carteChute, "Rouvrir", titreChute);
     await expect(carteChute).toHaveCount(0);
     await page.reload();
     await expect(carteChute.getByText("Ouverte", { exact: true })).toBeVisible();
-    await expect(carteChute.getByRole("button", { name: "Marquer comme vue" })).toBeVisible();
+    await expect(bouton(carteChute, "Marquer comme vue", titreChute)).toBeVisible();
     await expect(compteur("2 ouvertes · 0 vue · 0 résolue")).toBeVisible();
   });
 
@@ -313,7 +315,7 @@ test("alertes : cartes, filtres, vue / résolue / rouverte, tâche créée depui
 
   await etape("« Créer une tâche » depuis une alerte : confirmation et lien vers le plan d'actions", async () => {
     const cree = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(routeTache));
-    await cartePage.getByRole("button", { name: "Créer une tâche" }).click();
+    await bouton(cartePage, "Créer une tâche", titrePage).click();
     expect((await cree).status()).toBe(201);
     await expect(cartePage.getByRole("status").filter({ hasText: "Tâche créée." })).toBeVisible();
     await cartePage.getByRole("link", { name: "Ouvrir le plan d'actions" }).click();
@@ -334,7 +336,7 @@ test("alertes : cartes, filtres, vue / résolue / rouverte, tâche créée depui
   await etape("« Créer une tâche » une seconde fois ne crée pas de doublon", async () => {
     await page.goto(url);
     const deja = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(routeTache));
-    await cartePage.getByRole("button", { name: "Créer une tâche" }).click();
+    await bouton(cartePage, "Créer une tâche", titrePage).click();
     expect((await deja).status()).toBe(200);
     await expect(cartePage.getByRole("status").filter({ hasText: "Tâche créée." })).toBeVisible();
     await page.goto(`/seo/${site.id}/actions?onglet=taches`);

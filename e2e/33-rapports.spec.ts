@@ -29,6 +29,7 @@ test("rapports : créer, modifier le contenu, régler l'envoi, produire, supprim
   const adresse = "test@example.com";
   let urlRapport = "";
   let periode = "";
+  let periodeRun = "";
 
   await etape("la page Rapports affiche un état vide clair", async () => {
     await page.goto(`/seo/${site.id}/rapports`);
@@ -117,7 +118,10 @@ test("rapports : créer, modifier le contenu, régler l'envoi, produire, supprim
 
   await etape("Historique : le PDF se télécharge (200, application/pdf, corps %PDF)", async () => {
     const entree = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: /^Rapport / }) });
-    const lien = entree.getByRole("link", { name: "Télécharger le PDF" });
+    // Le titre de l'entrée est « Rapport <période> » ; les commandes de l'entrée portent cette période dans leur nom.
+    periodeRun = ((await entree.getByRole("heading", { name: /^Rapport / }).textContent()) ?? "").replace(/^Rapport /, "");
+    expect(periodeRun).not.toBe("");
+    const lien = entree.getByRole("link", { name: `Télécharger le PDF du rapport ${periodeRun}`, exact: true });
     await expect(lien).toBeVisible();
     const href = await lien.getAttribute("href");
     expect(href).toMatch(/\/rapports\/[^/]+\/runs\/[^/]+\/pdf$/);
@@ -133,7 +137,7 @@ test("rapports : créer, modifier le contenu, régler l'envoi, produire, supprim
   });
 
   await etape("Historique : l'envoi est bloqué et expliqué (aucun compte expéditeur) ; on ne confirme jamais l'envoi", async () => {
-    const envoyer = page.getByRole("button", { name: "Envoyer", exact: true });
+    const envoyer = page.getByRole("button", { name: `Envoyer le rapport ${periodeRun}`, exact: true });
     await expect(envoyer).toBeDisabled();
     await expect(page.getByText("Choisissez un compte expéditeur dans les réglages d'envoi")).toBeVisible();
   });

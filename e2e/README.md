@@ -68,6 +68,7 @@ Premier usage : `npx playwright install chromium`. Rapport HTML : `npx playwrigh
 | `E2E_AUTH_PORT` | port du serveur de la config d'authentification (`playwright.auth.config.ts`) | `3150` |
 | (dérivé) `GITHUB_PORT` | port du faux GitHub local de la config principale = `E2E_PORT` + 1000 (`portGithub(port)` de `e2e/env.cjs`) ; aucun faux GitHub pour la config d'authentification | `4100` |
 | `E2E_SOURCE_DB` | base SQLite à copier (copie cohérente `.backup()`, WAL inclus) avant `migrate deploy` ; active `e2e/50-donnees-reelles.spec.ts` (voir « Lancer sur une copie de la vraie base ») ; ignorée par la config d'authentification | base vide |
+| `E2E_CHROMIUM_PATH` | exécutable Chromium des PDF de rapport (`AUDIT_CHROMIUM_PATH` du serveur de test), à la place de `chromium.executablePath()` ; seulement si l'installation Playwright de la machine est inutilisable (ex. `chrome.dll` manquant : « Failed to load Chrome DLL », PDF en 502 dans la spec 33). Le vrai remède reste `npx playwright install chromium --force` ; en attendant, l'exécutable `chrome-headless-shell.exe` de `ms-playwright\chromium_headless_shell-<n>` convient | Chromium de Playwright |
 
 ## Garanties de neutralisation (`e2e/env.cjs`)
 
@@ -93,8 +94,8 @@ présente dans `process.env` n'est jamais écrasée par `@next/env` ni par doten
     restent neutralisées par la configuration : comptes démo (connecteur inerte), secrets illisibles avec la clé factice,
     et le seul test de connexion IMAP (spec 45) vise un port fermé de 127.0.0.1.
 - Le worker (`src/worker`) et les relais ne sont jamais lancés.
-- `AUDIT_CHROMIUM_PATH` = exécutable Chromium de Playwright (`chromium.executablePath()`, passé par `playwright.config.ts`
-  via `envE2E({ chromiumPath })`) : les rapports SEO produisent un vrai PDF, sans navigateur système ni réseau. Vide sans
+- `AUDIT_CHROMIUM_PATH` = exécutable Chromium de Playwright (`chromium.executablePath()`, ou `E2E_CHROMIUM_PATH` s'il est
+  posé, passé par `playwright.config.ts` via `envE2E({ chromiumPath })`) : les rapports SEO produisent un vrai PDF, sans navigateur système ni réseau. Vide sans
   `chromiumPath` (config d'authentification).
 - Signature unique : `envE2E({ port, dbFile, fauxGithub, chromiumPath, extra })`, tous facultatifs (défauts : `E2E_PORT`,
   `e2e/.data/e2e.db`, GitHub neutralisé, pas de Chromium, rien) ; `extra` est appliqué en dernier. Appelants :

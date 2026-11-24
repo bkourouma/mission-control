@@ -2,6 +2,12 @@ import { chromium, defineConfig, devices } from "@playwright/test";
 import { GITHUB_PORT, PORT, envE2E } from "./e2e/env.cjs";
 
 /**
+ * Chromium qui produit les PDF de rapport : celui de Playwright par défaut. `E2E_CHROMIUM_PATH` le remplace quand cette
+ * installation locale est inutilisable (fichier manquant, voir e2e/README.md « Variables »), sans toucher à l'application.
+ */
+const CHROMIUM_PDF = process.env.E2E_CHROMIUM_PATH?.trim() || chromium.executablePath();
+
+/**
  * Tests de bout en bout : vrai navigateur, vrai `next dev`, base SQLite dédiée (e2e/.data/e2e.db).
  * Une seule base partagée : un seul worker, aucun parallélisme.
  * La base est recréée par e2e/prepare-db.cjs, lancé dans la même commande que le serveur (le webServer démarre
@@ -45,7 +51,7 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 240_000,
       // Faux GitHub ci-dessus (GITHUB_API_URL + jeton factice) et Chromium de Playwright pour un vrai PDF de rapport.
-      env: envE2E({ fauxGithub: true, chromiumPath: chromium.executablePath() }),
+      env: envE2E({ fauxGithub: true, chromiumPath: CHROMIUM_PDF }),
       stdout: "pipe",
       stderr: "pipe",
     },

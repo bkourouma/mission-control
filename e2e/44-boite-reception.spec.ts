@@ -35,7 +35,8 @@ test("boîte globale vide : aucun compte connecté, l'écran l'explique et mène
 
   await etape("/inbox affiche un état vide compréhensible", async () => {
     await ouvrirBoite(page);
-    await expect(liste(page).getByText("Aucun compte connecté")).toBeVisible();
+    // Délai large : première visite de GET /api/emails, compilée à la demande par next dev (22,6 s mesurées sous charge).
+    await expect(liste(page).getByText("Aucun compte connecté")).toBeVisible({ timeout: 60_000 });
     await expect(liste(page).getByText("Ajoute un compte Gmail ou IMAP pour voir tous tes emails au même endroit.")).toBeVisible();
     await expect(lecture(page).getByText("Sélectionne un message pour le lire.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Synchroniser tous les comptes" })).toBeDisabled();
@@ -96,13 +97,17 @@ test("boîte globale : lecture, filtres, recherche, lu/non lu, suivi, archive, r
   });
 
   await etape("recherche : « Stripe » ne garde que l'e-mail correspondant, « Réinitialiser » rend tout", async () => {
-    await page.getByLabel("Rechercher dans les emails").fill("Stripe");
+    const recherche = page.getByLabel("Rechercher dans les emails (raccourci : /)", { exact: true });
+    await recherche.fill("Stripe");
     await expect(lignes(page)).toHaveCount(1);
     await expect(ligne(page, "Échec du paiement de votre abonnement")).toBeVisible();
-    await page.getByLabel("Rechercher dans les emails").fill("zzz-aucun-resultat");
+    await recherche.fill("zzz-aucun-resultat");
     await expect(liste(page).getByText("Aucun message ne correspond")).toBeVisible();
-    await page.getByRole("button", { name: "Réinitialiser" }).click();
-    await expect(page.getByLabel("Rechercher dans les emails")).toHaveValue("");
+    // Master : « Réinitialiser les filtres », dans la barre d'outils ET dans l'état vide de la liste ; on prend celui de l'état vide.
+    await expect(page.getByRole("button", { name: "Réinitialiser les filtres", exact: true })).toHaveCount(2);
+    await liste(page).getByRole("button", { name: "Réinitialiser les filtres", exact: true }).click();
+    await expect(recherche).toHaveValue("");
+    await expect(page.getByRole("button", { name: "Réinitialiser les filtres", exact: true })).toHaveCount(0);
     await expect(lignes(page)).toHaveCount(15);
   });
 
@@ -132,9 +137,11 @@ test("boîte globale : lecture, filtres, recherche, lu/non lu, suivi, archive, r
 
   await etape("« Nécessite action » : le message apparaît dans le filtre correspondant, même après rechargement", async () => {
     await ouvrirMessage(page, "Réunion déplacée à 15h en salle B");
-    const bouton = lecture(page).getByRole("button", { name: "Nécessite action", exact: true });
+    // Master : un seul bouton « Nécessite une action », dont l'état est porté par aria-pressed (plus de libellé « Retirer … »).
+    const bouton = lecture(page).getByRole("button", { name: "Nécessite une action", exact: true });
+    await expect(bouton).toHaveAttribute("aria-pressed", "false");
     await bouton.click();
-    await expect(lecture(page).getByRole("button", { name: "Retirer « nécessite action »" })).toHaveAttribute("aria-pressed", "true");
+    await expect(bouton).toHaveAttribute("aria-pressed", "true");
     await expect(ligne(page, "Réunion déplacée à 15h en salle B").getByText("À traiter")).toBeVisible();
     await ouvrirBoite(page);
     await filtreStatut(page, /Nécessite action/).click();
@@ -161,16 +168,24 @@ test("boîte globale : lecture, filtres, recherche, lu/non lu, suivi, archive, r
     await expect(form.getByLabel("Objet")).toHaveValue("Re: Tu es dispo samedi ?");
     await form.getByRole("button", { name: "Envoyer", exact: true }).click();
     await expect(form.getByRole("alert")).toHaveText("Le message est vide : écris ta réponse au-dessus de la signature.");
+    // Master rattache l'erreur au champ en cause (aria-invalid + focus).
+    await expect(form.getByLabel("Ton message")).toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByLabel("Ton message")).toBeFocused();
     await form.getByLabel("Ton message").fill("Oui, je serai là samedi midi.");
     await form.getByLabel("À", { exact: true }).fill("pas-une-adresse");
     await form.getByRole("button", { name: "Envoyer", exact: true }).click();
     await expect(form.getByRole("alert")).toHaveText("Adresse de destinataire invalide : « pas-une-adresse ».");
+    await expect(form.getByLabel("À", { exact: true })).toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByLabel("À", { exact: true })).toBeFocused();
     // Une adresse valide + un oubli en copie : l'oubli est signalé au lieu d'être ignoré en silence.
     await form.getByLabel("À", { exact: true }).fill("ibrahima.sow@outlook.com");
-    await form.getByRole("button", { name: "Cc", exact: true }).click();
+    await form.getByRole("button", { name: "Ajouter des destinataires en copie (Cc)", exact: true }).click();
     await form.getByLabel("Cc", { exact: true }).fill("kadi");
     await form.getByRole("button", { name: "Envoyer", exact: true }).click();
     await expect(form.getByRole("alert")).toHaveText("Adresse en copie invalide : « kadi ».");
+    await expect(form.getByLabel("Cc", { exact: true })).toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByLabel("Cc", { exact: true })).toBeFocused();
+    await expect(form.getByLabel("À", { exact: true })).not.toHaveAttribute("aria-invalid", "true");
     await form.getByLabel("Cc", { exact: true }).fill("");
   });
 
@@ -198,7 +213,9 @@ test("boîte globale : lecture, filtres, recherche, lu/non lu, suivi, archive, r
     await expect(dialogue.getByLabel("Titre de la tâche")).toHaveValue("Justificatifs de dépenses - dernier rappel");
     await dialogue.getByLabel("Titre de la tâche").fill("   ");
     await dialogue.getByRole("button", { name: "Créer la tâche" }).click();
-    await expect(dialogue.getByRole("alert")).toHaveText("Donne un titre à la tâche");
+    await expect(dialogue.getByRole("alert")).toHaveText("Donne un titre à la tâche.");
+    await expect(dialogue.getByLabel("Titre de la tâche")).toHaveAttribute("aria-invalid", "true");
+    await expect(dialogue.getByLabel("Titre de la tâche")).toBeFocused();
 
     await dialogue.getByLabel("Projet").selectOption({ label: projet });
     await dialogue.getByLabel("Titre de la tâche").fill(titreTache);
@@ -212,8 +229,11 @@ test("boîte globale : lecture, filtres, recherche, lu/non lu, suivi, archive, r
   await etape("la carte est dans le Kanban du projet, y compris après rechargement", async () => {
     await expect(page).toHaveURL(/\/projects\/[^/]+$/);
     await expect(page.getByRole("heading", { name: projet, level: 1 })).toBeVisible();
-    await expect(page.getByText(titreTache)).toBeVisible();
+    // Master ajoute à chaque carte un libellé masqué « Déplacer la tâche « … » vers une autre colonne » : on vise la carte
+    // elle-même par son nom accessible.
+    const carte = page.getByRole("button", { name: `Modifier la tâche : ${titreTache}`, exact: true });
+    await expect(carte).toBeVisible();
     await page.reload();
-    await expect(page.getByText(titreTache)).toBeVisible();
+    await expect(carte).toBeVisible();
   });
 });

@@ -1,5 +1,5 @@
 import type { APIRequestContext, BrowserContext, Locator, Page, Response } from "@playwright/test";
-import { etape, expect, test, uniq } from "../e2e/support";
+import { attendreToast, etape, expect, test, uniq } from "../e2e/support";
 import { SESSION_COOKIE, sessionSecret, signSession } from "../src/lib/session";
 import { codeTotp, decoderBase32, pasCourant, verifierVecteurRfc } from "./totp";
 
@@ -246,7 +246,7 @@ test("3. première connexion : enrôlement réel de la double authentification, 
     expect((await rep).status()).toBe(200); // corps illisible ici : la page navigue aussitôt
     await expect(page).toHaveURL(/\/setup\/2fa(\?|$)/);
     await expect(page.getByRole("heading", { name: "Protège ton accès", level: 1 })).toBeVisible();
-    await expect(page.getByRole("img", { name: "QR code à scanner" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "QR code à scanner avec ton application d'authentification", exact: true })).toBeVisible();
   });
 
   await etape("la session « mot de passe seul » est courte (15 min), HttpOnly et SameSite=Lax", async () => {
@@ -267,7 +267,7 @@ test("3. première connexion : enrôlement réel de la double authentification, 
   });
 
   const secret = await etape("la clé affichée correspond au lien otpauth:// du QR code (un seul secret généré)", async () => {
-    const zoneCle = page.locator("p").filter({ hasText: "saisis la clé à la main" }).locator("code");
+    const zoneCle = page.locator("p").filter({ hasText: "Impossible de scanner ? Saisis cette clé à la main" }).locator("code");
     await expect(zoneCle).toHaveText(/^[A-Z2-7]{4}( [A-Z2-7]{1,4})+$/);
     const affiche = (await zoneCle.innerText()).replace(/\s/g, "");
     expect(affiche).toHaveLength(32);
@@ -328,6 +328,7 @@ test("3. première connexion : enrôlement réel de la double authentification, 
   await etape("« Copier les codes » copie les 8 codes ; « Ouvrir le dashboard » exige la case « enregistrés »", async () => {
     await page.getByRole("button", { name: "Copier les codes" }).click();
     await expect(page.getByRole("button", { name: "Copiés" })).toBeVisible();
+    await attendreToast(page, "Codes de secours copiés"); // confirmation ajoutée par master
     expect(await page.evaluate(() => (window as unknown as { __copies: string[] }).__copies)).toEqual([etat.codesSecours.join("\n")]);
     const ouvrir = page.getByRole("button", { name: "Ouvrir le dashboard" });
     await expect(ouvrir).toBeDisabled();

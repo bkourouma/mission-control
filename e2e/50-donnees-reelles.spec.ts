@@ -114,7 +114,7 @@ test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
   test("accueil : les chiffres du tableau de bord correspondent à la base", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Centre de pilotage", level: 1 })).toBeVisible();
-    const statut = page.getByRole("region", { name: "Statut" });
+    const statut = page.getByRole("region", { name: "Statut du système et des messages", exact: true });
 
     await etape("tuile « Emails non lus » : somme des non-lus des comptes actifs", async () => {
       const actifs = comptes().filter((c) => c.enabled);
@@ -239,11 +239,12 @@ test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
         if (mot) break;
       }
       test.skip(!mot, "aucun mot de recherche exploitable dans les sujets");
-      await page.getByLabel("Rechercher dans les emails").fill(mot as string);
+      const recherche = page.getByLabel("Rechercher dans les emails (raccourci : /)", { exact: true });
+      await recherche.fill(mot as string);
       await expect(fin).toHaveText(pluriel(attendu, "message", "messages"));
       await expect(lignes).toHaveCount(attendu);
-      await page.getByRole("button", { name: "Réinitialiser" }).click();
-      await expect(page.getByLabel("Rechercher dans les emails")).toHaveValue("");
+      await page.getByRole("button", { name: "Réinitialiser les filtres", exact: true }).click();
+      await expect(recherche).toHaveValue("");
       await expect.poll(() => lignes.count()).toBeGreaterThanOrEqual(Math.min(40, total));
     });
 
@@ -273,12 +274,17 @@ test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
       test.skip(workflowAvant !== "NONE", "le message choisi a déjà un statut de traitement");
       const avant = nombre(`select count(*) n ${VISIBLES} and e.workflow = 'NEEDS_ACTION'`);
       const puceStatut = page.getByRole("group", { name: "Filtrer par statut" }).getByRole("button", { name: /^Nécessite action/ });
-      await lecture.getByRole("button", { name: "Nécessite action", exact: true }).click();
-      await expect(lecture.getByRole("button", { name: "Retirer « nécessite action »" })).toHaveAttribute("aria-pressed", "true");
+      // Interface de master : un seul bouton bascule « Nécessite une action », son état est porté par `aria-pressed`.
+      const bascule = lecture.getByRole("button", { name: "Nécessite une action", exact: true });
+      await expect(bascule).toHaveAttribute("aria-pressed", "false");
+      await bascule.click();
+      await attendreToast(page, "Marqué « À traiter »");
+      await expect(bascule).toHaveAttribute("aria-pressed", "true");
       await expect.poll(() => un<{ workflow: string }>(`select workflow from Email where id = ?`, lu!.id).workflow).toBe("NEEDS_ACTION");
       await expect(puceStatut).toHaveText(`Nécessite action${avant + 1}`);
-      await lecture.getByRole("button", { name: "Retirer « nécessite action »" }).click();
-      await expect(lecture.getByRole("button", { name: "Nécessite action", exact: true })).toHaveAttribute("aria-pressed", "false");
+      await bascule.click();
+      await attendreToast(page, "Repère « À traiter » retiré");
+      await expect(bascule).toHaveAttribute("aria-pressed", "false");
       await expect.poll(() => un<{ workflow: string }>(`select workflow from Email where id = ?`, lu!.id).workflow).toBe("NONE");
       await expect(puceStatut).toHaveText(avant > 0 ? `Nécessite action${avant}` : "Nécessite action");
     });
@@ -327,12 +333,13 @@ test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
     const avant = nombre(`select count(*) n from Milestone where projectId = ?`, projet.id);
 
     await etape("création d'une carte de test par l'ajout rapide", async () => {
-      await colonneAFaire.getByRole("button", { name: "Ajouter une tâche" }).click();
+      // Noms exacts : sur un vrai projet, un titre de carte (« Modifier la tâche : … ») peut contenir « fermer » ou « ajouter une tâche ».
+      await colonneAFaire.getByRole("button", { name: "Ajouter une tâche", exact: true }).click();
       await colonneAFaire.getByLabel("Titre de la nouvelle tâche").fill(titre);
       await colonneAFaire.getByLabel("Titre de la nouvelle tâche").press("Enter");
       await expect(colonneAFaire.getByRole("button", { name: `Modifier la tâche : ${titre}` })).toBeVisible();
       await expect.poll(() => nombre(`select count(*) n from Milestone where projectId = ? and title = ?`, projet.id, titre)).toBe(1);
-      await colonneAFaire.getByRole("button", { name: "Fermer" }).click();
+      await colonneAFaire.getByRole("button", { name: "Fermer", exact: true }).click();
     });
 
     await etape("après rechargement, la carte est toujours là", async () => {
@@ -344,8 +351,10 @@ test.describe("données réelles (copie de E2E_SOURCE_DB)", () => {
       await colonneAFaire.getByRole("button", { name: `Modifier la tâche : ${titre}` }).click();
       const fiche = page.getByRole("dialog");
       await expect(fiche.getByRole("heading", { name: "Modifier la tâche" })).toBeVisible();
-      await fiche.getByRole("button", { name: "Supprimer" }).click();
-      await fiche.getByRole("button", { name: "Oui" }).click();
+      await fiche.getByRole("button", { name: "Supprimer", exact: true }).click();
+      const confirmation = fiche.getByRole("alertdialog", { name: "Confirmer la suppression de la tâche" });
+      await expect(confirmation).toContainText("Supprimer cette tâche définitivement ?");
+      await confirmation.getByRole("button", { name: "Oui, supprimer", exact: true }).click();
       await attendreToast(page, "Tâche supprimée");
       await expect(colonneAFaire.getByRole("button", { name: `Modifier la tâche : ${titre}` })).toHaveCount(0);
       expect(nombre(`select count(*) n from Milestone where projectId = ?`, projet.id)).toBe(avant);

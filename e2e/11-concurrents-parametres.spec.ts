@@ -48,7 +48,11 @@ test("concurrents : ajout, validations, doublon, retrait, persistance et écran 
 
   await etape("domaine invalide : le serveur refuse avec un message compréhensible", async () => {
     await champDomaine.fill("pas un domaine");
+    // Premier POST du lancement sur la route des concurrents : sa première compilation a dépassé 20 s sous charge (run 1
+    // du 22/11). Délai élargi pour cette seule réponse, dont le statut est vérifié (refus 400, pas d'erreur serveur).
+    const reponse = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/seo/sites/${site.id}/concurrents`, { timeout: 60_000 });
     await ajouter.click();
+    expect((await reponse).status()).toBe(400);
     await expect(section.getByRole("alert")).toContainText(/domaine du concurrent est invalide/i);
     await expect(liste).toHaveCount(0);
   });
@@ -180,7 +184,12 @@ test("général : nom, ville et pays enregistrés, validations, persistance et v
     await champNom.fill(nouveauNom);
     await champVille.fill("Dakar");
     await champPays.selectOption("sn");
+    // Premier PATCH du lancement sur /api/seo/sites/[id] (les validations précédentes restent dans le navigateur) : sa
+    // première compilation par `next dev` a pris 22 s sous charge (journal du 24/11, run 4), plus que les 15 s du toast.
+    // Délai élargi pour cette seule réponse, dont le statut est vérifié ; le toast garde son délai normal.
+    const reponse = page.waitForResponse((r) => r.request().method() === "PATCH" && new URL(r.url()).pathname === `/api/seo/sites/${site.id}`, { timeout: 60_000 });
     await enregistrer.click();
+    expect((await reponse).status()).toBe(200);
     await attendreToast(page, "Modifications enregistrées");
     await expect(section.getByText("Aucune modification à enregistrer.")).toBeVisible();
     await expect(enregistrer).toBeDisabled();
@@ -294,7 +303,8 @@ test("WordPress : validations du formulaire, enregistrement vers un faux serveur
   const section = page.locator("#wordpress");
   const champUrl = section.getByLabel("Adresse du site WordPress");
   const champUtilisateur = section.getByLabel("Utilisateur WordPress");
-  const champMotDePasse = section.getByLabel("Mot de passe d'application");
+  // `exact` : l'infobulle voisine s'appelle « Aide : mot de passe d'application ».
+  const champMotDePasse = section.getByLabel("Mot de passe d'application", { exact: true });
   const enregistrer = section.getByRole("button", { name: "Enregistrer" });
 
   await etape("la section affiche une connexion non configurée", async () => {

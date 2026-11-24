@@ -5,7 +5,8 @@ import { attendreToast, creerSite, etape, expect, test } from "./support";
 // DataForSEO, Search Console et le worker ne sont pas configurés : les écrans doivent l'expliquer clairement.
 
 const gererPanneau = (page: Page) => page.getByRole("region", { name: "Gérer les mots-clés" });
-const tableauSuivis = (page: Page) => page.getByRole("region", { name: "Mots-clés suivis" });
+// `exact` : le tableau défilant intérieur est lui aussi une région (« Mots-clés suivis : position, … (défilement horizontal possible) »).
+const tableauSuivis = (page: Page) => page.getByRole("region", { name: "Mots-clés suivis", exact: true });
 const ligneMotCle = (page: Page, q: string) => tableauSuivis(page).getByRole("button", { name: `Détails du mot-clé « ${q} »` });
 
 async function ouvrirVueEnsemble(page: Page, siteId: string) {
@@ -222,9 +223,12 @@ test("fiche d'un mot-clé ouverte immédiatement après chargement : aucune erre
     await etape(`chargement n°${i} : on ouvre la fiche dès que la ligne est affichée, sans attendre la fin du chargement`, async () => {
       await page.goto(`/seo/${site.id}/positions/vue-ensemble`, { waitUntil: "commit" });
       // Comme un utilisateur rapide : si la page n'est pas encore interactive, le clic est refait jusqu'à ce que la fiche s'ouvre.
+      // Un clic fait avant l'hydratation peut être rejoué par React plus de 2 s après (machine chargée) : la fiche, modale, est
+      // alors déjà ouverte et masque le tableau ; on ne reclique donc que si elle n'est pas encore affichée.
+      const fiche = page.getByRole("dialog").getByRole("heading", { name: "hydratation rapide" });
       await expect(async () => {
-        await ligneMotCle(page, "hydratation rapide").click({ timeout: 2_000 });
-        await expect(page.getByRole("dialog").getByRole("heading", { name: "hydratation rapide" })).toBeVisible({ timeout: 2_000 });
+        if (!(await fiche.isVisible())) await ligneMotCle(page, "hydratation rapide").click({ timeout: 2_000 });
+        await expect(fiche).toBeVisible({ timeout: 2_000 });
       }).toPass({ timeout: 30_000 });
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toBeHidden();
@@ -255,6 +259,10 @@ test("explorer un mot-clé sans DataForSEO configuré : message clair", async ({
 });
 
 test("sous-pages mots-clés et positions : chargement sans erreur, contenu explicite sans données", async ({ page, request }) => {
+  // Six routes visitées pour la première fois du lancement : sous charge, `next dev` met 12 à 20 s à compiler chacune
+  // (journal du serveur du 22/11 : 11,9 à 19,6 s par page), soit à elles seules presque les 120 s par défaut. Délai élargi
+  // pour CE test seulement ; chaque assertion garde son propre délai.
+  test.setTimeout(240_000);
   const site = await creerSite(request);
   const pages: Array<[string, string]> = [
     [`/seo/${site.id}/mots-cles/idees`, "Idées de mots-clés"],

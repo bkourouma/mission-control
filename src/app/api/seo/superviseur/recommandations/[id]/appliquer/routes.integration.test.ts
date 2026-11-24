@@ -116,7 +116,7 @@ describe("POST appliquer", () => {
 
   it("422 : plafond de pull requests atteint -> la recommandation reste approuvée", async () => {
     const site = await mkSite("umami-1");
-    await mkRepo("umami-1", { openPrs: 5 });
+    await mkRepo("umami-1", { openPrs: 5, syncedAt: new Date() });
     const reco = await mkReco(site.id, "CODE");
     const res = await apply(reco.id);
     expect(res.status).toBe(422);

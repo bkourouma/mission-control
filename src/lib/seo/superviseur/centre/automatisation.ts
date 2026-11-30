@@ -25,6 +25,7 @@ import {
   type RegleStockee,
 } from "./automatisation-logic";
 import { lireEtatCentre } from "./etat";
+import { synchroniserExecutions } from "./journal-executions";
 import { lancerAction } from "./lanceurs";
 import { CENTRE_ACTIONS } from "./registre";
 import {
@@ -259,7 +260,7 @@ const pauseDe = (code: CentreLancementResultat["code"]): number => {
 export async function runCentreAutoTick(now: Date = new Date(), deps: Partial<CentreAutoDeps> = {}): Promise<CentreAutoResume> {
   const d: CentreAutoDeps = {
     lancer: lancerAction,
-    synchroniser: async () => {},
+    synchroniser: () => synchroniserExecutions(),
     etat: lireEtatCentre,
     actif: () => isCentreAutoActive(),
     maxLancements: MAX_LANCEMENTS_PAR_TICK,

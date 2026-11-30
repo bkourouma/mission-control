@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { GmailProvider } from "@/lib/email/gmail";
 import { ImapProvider, testImapConnection, type ImapConnection } from "@/lib/email/imap";
 import { verifySmtp } from "@/lib/email/smtp";
+import { AccountConfigError, DEMO_SMTP_MESSAGE, withReadableCredentials } from "@/lib/email/credentials";
 import { describeMailError } from "@/lib/email/errors";
 import { HttpError, notFound } from "@/lib/http";
 import type { AccountSecrets, AccountSettings, MailProvider, ServerSettings } from "@/lib/email/types";
@@ -26,7 +27,7 @@ export function imapConnectionFor(account: Account): ImapConnection {
   const settings = readSettings(account);
   const secrets = readSecrets(account);
   if (account.provider !== "IMAP" || secrets.kind !== "IMAP" || !settings.imap) {
-    throw new Error("Ce compte n'est pas un compte IMAP.");
+    throw new AccountConfigError("imap");
   }
   return { server: settings.imap, username: settings.username ?? account.email, password: secrets.password };
 }
@@ -55,7 +56,7 @@ export function createProviderFor(account: Account): MailProvider {
   if (readSettings(account).demo) return new DemoProvider(account);
   if (account.provider === "GMAIL") {
     const secrets = readSecrets(account);
-    if (secrets.kind !== "GMAIL") throw new Error("Identifiants Gmail invalides.");
+    if (secrets.kind !== "GMAIL") throw new AccountConfigError("gmail");
     return new GmailProvider(secrets.refreshToken);
   }
   return new ImapProvider(imapConnectionFor(account));
@@ -189,7 +190,10 @@ export async function updateAccount(id: string, patch: AccountPatch): Promise<Ac
   }
 
   if (patch.smtp !== undefined) {
-    const secrets = readSecrets(account);
+    // Compte de démonstration : rien à régler (et rien à déchiffrer), avant tout test SMTP et toute écriture.
+    if (readSettings(account).demo) throw new HttpError(400, DEMO_SMTP_MESSAGE);
+    // Identifiants illisibles ici : 409 au texte fixe (pas un 500), avant tout test SMTP et toute écriture.
+    const secrets = withReadableCredentials(account, () => readSecrets(account));
     if (account.provider !== "IMAP" || secrets.kind !== "IMAP") throw new HttpError(400, "Le serveur d'envoi ne se règle que sur les comptes IMAP (Gmail envoie via son API).");
     const settings = { ...readSettings(account) };
     if (patch.smtp === null) {

@@ -50,7 +50,8 @@ function BarView({ context, onChange, disabled }: { context: RankContext; onChan
   const singleLocation = options.locations.length <= 1;
 
   return (
-    <section aria-label="Réglages des positions" className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3">
+    // suppressHydrationWarning : voir PositionsTabs (aria-hidden posé par une fiche modale avant la fin de l'hydratation de la frontière Suspense).
+    <section aria-label="Réglages des positions" suppressHydrationWarning className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3">
       <div className="flex min-w-0 flex-col gap-3 md:flex-row md:flex-wrap md:items-end md:gap-x-6">
         <div className="flex min-w-0 flex-col gap-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">

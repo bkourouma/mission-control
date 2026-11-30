@@ -365,6 +365,7 @@ export function StructuredScreen({ siteId }: { siteId: string }) {
   return (
     <div className="min-w-0 space-y-6">
       <SectionHeader
+        as="h2"
         title="Données structurées"
         description="Informations cachées dans vos pages (produit, avis, adresse…) qui permettent à Google d'afficher des résultats enrichis. Sont contrôlés ici le JSON-LD, les microdonnées et le RDFa, trois façons de les écrire, avec les erreurs et avertissements à corriger."
         actions={

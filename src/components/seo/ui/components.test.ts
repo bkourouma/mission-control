@@ -4,10 +4,27 @@ import { describe, expect, it } from "vitest";
 import { DeltaBadge } from "./delta-badge";
 import { EmptyState } from "./empty-state";
 import { KpiCard } from "./kpi-card";
+import { SectionHeader } from "./section-header";
 import { Sparkline } from "./sparkline";
 import { TrendChart } from "./trend-chart";
 
 const norm = (s: string) => s.replace(/[\u00a0\u202f]/g, " ");
+
+describe("SectionHeader", () => {
+  it("titre h1 par d\u00e9faut, h2 avec `as`, description sous le titre", () => {
+    const h1 = renderToStaticMarkup(createElement(SectionHeader, { title: "Backlinks", description: "Desc" }));
+    expect(h1).toMatch(/<h1[^>]*>Backlinks<\/h1>/);
+    expect(h1).toMatch(/<p class="[^"]*\bmt-1\b[^"]*">Desc<\/p>/);
+    expect(renderToStaticMarkup(createElement(SectionHeader, { as: "h2", title: "Section" }))).toMatch(/<h2[^>]*>Section<\/h2>/);
+  });
+  it("sans titre : aucune balise de titre, description et actions conserv\u00e9es", () => {
+    const h = renderToStaticMarkup(createElement(SectionHeader, { description: "Question du domaine", actions: createElement("button", null, "Exporter") }));
+    expect(h).not.toMatch(/<h[1-6]/);
+    expect(h).toContain("Question du domaine");
+    expect(h).not.toContain("mt-1");
+    expect(h).toContain("<button>Exporter</button>");
+  });
+});
 
 describe("DeltaBadge", () => {
   it("mode absolu : une décimale par défaut, `decimals` ajuste", () => {

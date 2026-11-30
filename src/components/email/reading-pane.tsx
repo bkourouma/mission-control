@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ExternalLink, Info, ListTodo, Mail as MailIcon, Reply, ReplyAll } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Attachments } from "@/components/email/attachments";
 import { CreateTaskDialog } from "@/components/email/create-task-dialog";
 import { EmailBody } from "@/components/email/email-body";
@@ -70,9 +70,18 @@ function EmailView({ email, onClose }: { email: EmailDetail; onClose: () => void
   const [taskOpen, setTaskOpen] = useState(false);
 
   const unread = !email.isRead;
+  // Le marquage automatique ne vaut qu'une fois par ouverture : dès que le message a été lu (par ce minuteur ou à la
+  // main), un « Marquer comme non lu » de l'utilisateur doit rester tel quel et non être annulé 1,2 s plus tard.
+  const autoReadDone = useRef(false);
   useEffect(() => {
-    if (!unread) return;
-    const t = setTimeout(() => mutate({ id: email.id, patch: { isRead: true } }), AUTO_READ_DELAY_MS);
+    if (!unread) autoReadDone.current = true;
+  }, [unread]);
+  useEffect(() => {
+    if (!unread || autoReadDone.current) return;
+    const t = setTimeout(() => {
+      autoReadDone.current = true;
+      mutate({ id: email.id, patch: { isRead: true } });
+    }, AUTO_READ_DELAY_MS);
     return () => clearTimeout(t);
   }, [unread, email.id, mutate]);
 

@@ -186,6 +186,7 @@ export function OptimizeScreen({ context, api: apiProp, computeScores: scoresPro
   return (
     <div className="min-w-0 max-w-full space-y-6">
       <SectionHeader
+        as="h2"
         title="Optimiser une page"
         description="Lecture d'une page déjà publiée de votre site, puis corrections proposées pour mieux la positionner dans Google."
       />

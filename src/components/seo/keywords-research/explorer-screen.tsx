@@ -142,7 +142,7 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
 
   return (
     <div className="min-w-0 space-y-4">
-      <SectionHeader title="Explorer un mot-clé" description="Obtenez la fiche d’un mot-clé : volume de recherche, difficulté, tendance et dix premiers résultats de Google." />
+      <SectionHeader as="h2" title="Explorer un mot-clé" description="Obtenez la fiche d’un mot-clé : volume de recherche, difficulté, tendance et dix premiers résultats de Google." />
 
       {keywords.demo && <DemoBanner what="Les chiffres affichés sont fictifs : aucune recherche réelle n’est faite et rien n’est facturé." />}
 

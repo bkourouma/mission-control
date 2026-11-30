@@ -141,6 +141,7 @@ export function IdeasScreen({
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Idées de mots-clés"
         description="Partez d’un mot-clé et trouvez des idées proches, des questions ou des suggestions, regroupées par thème et filtrables."
       />

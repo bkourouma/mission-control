@@ -14,7 +14,10 @@ export const GET = writingHandler(async (_req: NextRequest, ctx: Ctx) => {
   return json({ document: await getDocument(site.id, docId) });
 });
 
-/** Enregistrement automatique (titre, contenu, statut, brief) : aucune version n'est créée. */
+/**
+ * Enregistrement automatique (titre, contenu, statut, brief) : aucune version n'est créée. `briefValidated` valide
+ * (vrai) ou dévalide (faux) le brief : l'empreinte est calculée par le serveur sur le brief enregistré.
+ */
 export const PATCH = writingHandler(async (req: NextRequest, ctx: Ctx) => {
   const { siteId, docId } = await ctx.params;
   const site = await loadSite(siteId);

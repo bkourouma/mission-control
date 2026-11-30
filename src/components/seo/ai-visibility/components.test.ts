@@ -20,16 +20,19 @@ const o = demoOverview();
 describe("VisibilityScreen", () => {
   it("avec un aperçu initial : toutes les sections, sans chargement", () => {
     const h = html(createElement(VisibilityScreen, { siteId: "s", initialOverview: o, api }));
-    for (const text of ["Visibilité IA", "Relevé de visibilité", "Score global", "Évolution du score", "Réponses par invite et par modèle", "Part de voix", "Invites", "Exporter en CSV", "peuvent être inexactes"]) {
+    for (const text of [`${o.site.domain} quand on leur pose vos questions`, "Relevé de visibilité", "Score global", "Évolution du score", "Réponses par invite et par modèle", "Part de voix", "Invites", "Exporter en CSV", "peuvent être inexactes"]) {
       expect(h).toContain(text);
     }
     expect(h).not.toContain("aria-busy");
+    // Le titre est porté par le layout de la route (h1) : l'écran ne le répète pas.
+    expect(h).not.toMatch(/<h[1-6][^>]*>Visibilité IA<\/h[1-6]>/);
   });
 
   it("sans aperçu : état de chargement accessible", () => {
     const h = html(createElement(VisibilityScreen, { siteId: "s", api }));
     expect(h).toContain("Chargement de la visibilité IA");
     expect(h).toContain('aria-busy="true"');
+    expect(h).not.toMatch(/<h[1-6][^>]*>Visibilité IA<\/h[1-6]>/);
   });
 
   it("aucun relevé : message d'accueil, pas de scores, export désactivé", () => {

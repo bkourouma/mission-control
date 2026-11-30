@@ -105,7 +105,7 @@ export function RsvpPublicView({ token }: { token: string }) {
 
   if (error || !data) {
     return (
-      <main className="min-h-screen bg-background flex items-center justify-center p-4">
+      <div className="min-h-screen bg-background flex items-center justify-center p-4">
         <div role="alert" className="max-w-md w-full rounded-2xl border border-border bg-card p-6 text-center space-y-4">
           <XCircle className="mx-auto size-12 text-urgent" aria-hidden="true" />
           <h1 className="text-xl font-bold">Ce lien ne fonctionne pas</h1>
@@ -117,7 +117,7 @@ export function RsvpPublicView({ token }: { token: string }) {
           </p>
           {error && <p className="text-sm text-muted-foreground/80">Détail : {error}</p>}
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -126,7 +126,7 @@ export function RsvpPublicView({ token }: { token: string }) {
   const respondBtn = "flex-col h-auto min-h-16 py-3 text-base gap-1.5 whitespace-normal leading-tight";
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-background to-muted/30 flex flex-col items-center justify-center p-4 sm:p-6">
+    <div className="min-h-screen bg-gradient-to-b from-background to-muted/30 flex flex-col items-center justify-center p-4 sm:p-6">
       <div className="max-w-lg w-full rounded-3xl border border-border/80 bg-card/95 shadow-xl backdrop-blur p-5 sm:p-8 space-y-6">
         {/* En-tête */}
         <div className="text-center space-y-2">
@@ -323,6 +323,6 @@ export function RsvpPublicView({ token }: { token: string }) {
       >
         Vous ne recevrez plus d&apos;invitations pour nos événements. Cette demande ne peut pas être annulée depuis cette page.
       </ConfirmDialog>
-    </main>
+    </div>
   );
 }

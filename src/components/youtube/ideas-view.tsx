@@ -42,8 +42,12 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
     }
   };
 
+  const active = (projects.data ?? []).filter((p) => p.status === "ACTIVE");
+
   const toKanban = async () => {
-    const target = projectId || projects.data?.[0]?.id;
+    // Même valeur par défaut que la liste affichée (premier projet ACTIF) : sinon, sans choix explicite, la carte partait
+    // dans le premier projet de la liste complète, éventuellement en pause ou terminé, qui n'est même pas proposé.
+    const target = projectId || active[0]?.id;
     if (!target) return;
     setBusy(true);
     try {
@@ -57,8 +61,6 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
       setBusy(false);
     }
   };
-
-  const active = (projects.data ?? []).filter((p) => p.status === "ACTIVE");
 
   return (
     <li className="flex flex-wrap items-start gap-3 py-3">

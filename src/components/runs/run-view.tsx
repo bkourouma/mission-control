@@ -186,7 +186,7 @@ export function RunView({ id, seoSiteId = null }: { id: string; seoSiteId?: stri
   if (notFound) {
     return (
       <div role="alert" className="mx-auto max-w-md p-10 text-center">
-        <p className="font-medium">Run introuvable</p>
+        <h1 className="font-medium">Run introuvable</h1>
         <p className="mt-1 text-sm text-muted-foreground">{error}</p>
         <Link href="/projects" className="mt-4 inline-flex min-h-10 items-center rounded text-sm text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
           ← Retour aux projets

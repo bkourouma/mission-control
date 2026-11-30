@@ -257,6 +257,12 @@ export function isBriefEmpty(brief: ContentBrief): boolean {
   return brief.terms.length === 0 && brief.questions.length === 0 && brief.outline.length === 0 && brief.topics.length === 0;
 }
 
+/** Message affiché tant que le brief ne peut pas être validé (il faut au moins un sujet ou un intertitre, comme pour la rédaction) ; nul sinon. */
+export const BRIEF_VALIDATION_BLOCKER = "Pour valider le brief, ajoutez au moins un intertitre au plan ou construisez le brief : la rédaction s'appuie sur le plan.";
+export function briefValidationBlocker(brief: ContentBrief): string | null {
+  return brief.topics.length > 0 || brief.outline.length > 0 ? null : BRIEF_VALIDATION_BLOCKER;
+}
+
 function plural(count: number, one: string, many: string): string {
   return `${nf.format(count)} ${count > 1 ? many : one}`;
 }

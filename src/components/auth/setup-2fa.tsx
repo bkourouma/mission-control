@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 
 type Begin = { secret: string; qr: string };
 
-export function Setup2fa() {
+/** `next` : adresse de retour déjà vérifiée côté serveur (safeNext), ouverte après l'activation. */
+export function Setup2fa({ next = "/" }: { next?: string }) {
   const [begin, setBegin] = useState<Begin | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,18 +25,20 @@ export function Setup2fa() {
   const start = useCallback(async () => {
     setError(null);
     const res = await fetch("/api/auth/2fa/begin", { method: "POST" });
-    const data = (await res.json().catch(() => ({}))) as Partial<Begin> & { error?: string };
+    const data = (await res.json().catch(() => ({}))) as Partial<Begin> & { error?: string; next?: string };
     if (res.status === 401) {
       hardNavigate("/login");
       return;
     }
     if (res.status === 409) {
-      hardNavigate("/");
+      // Déjà activée. Session complète → le dashboard ; session « mot de passe seul » (effacée par le serveur) → reconnexion
+      // avec le code. Aller sur « / » avec cette session renverrait ici : boucle de rechargements.
+      hardNavigate(data.next === "/" ? next : "/login");
       return;
     }
     if (!res.ok || !data.secret || !data.qr) return setError(data.error ?? "Impossible de préparer l'activation.");
     setBegin({ secret: data.secret, qr: data.qr });
-  }, []);
+  }, [next]);
 
   useEffect(() => {
     // Un seul démarrage : chaque appel génère un nouveau secret (le mode strict de React exécute les effets deux fois en développement).
@@ -102,7 +105,7 @@ export function Setup2fa() {
           <span>J&apos;ai enregistré ces codes en lieu sûr.</span>
         </label>
         <Button type="button" className="h-10 w-full" disabled={!saved} onClick={() => {
-            hardNavigate("/");
+            hardNavigate(next);
           }}>
           Ouvrir le dashboard
         </Button>

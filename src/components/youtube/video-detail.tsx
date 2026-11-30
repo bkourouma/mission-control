@@ -35,7 +35,10 @@ export function VideoDetail({ videoId }: { videoId: string }) {
           <Skeleton className="h-64" />
         </div>
       ) : notFound ? (
-        <Notice tone="error">Cette vidéo n&apos;est pas (ou plus) suivie par le dashboard.</Notice>
+        <>
+          <h1 className="text-lg font-semibold leading-snug tracking-tight">Vidéo introuvable</h1>
+          <Notice tone="error">Cette vidéo n&apos;est pas (ou plus) suivie par le dashboard.</Notice>
+        </>
       ) : error ? (
         <Notice tone="error">{error.message}</Notice>
       ) : (

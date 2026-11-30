@@ -72,7 +72,8 @@ function DialogContent({
           >
             <XIcon
             />
-            <span className="sr-only">Fermer</span>
+            {/* Nom distinct du bouton « Fermer » que certains dialogues ont en pied : deux boutons, deux noms. */}
+            <span className="sr-only">Fermer la fenêtre</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>

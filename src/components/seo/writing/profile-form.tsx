@@ -152,6 +152,7 @@ export function ProfileForm({ context, api }: { context: WritingScreenContext; a
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Fiche du site"
         description="Ce que l'IA doit savoir de votre site pour écrire des textes qui lui ressemblent."
       />

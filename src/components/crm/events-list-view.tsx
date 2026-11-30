@@ -2,6 +2,7 @@
 
 import { Calendar, CheckCircle2, ChevronRight, FileDown, Layers, Mail, MapPin, Plus, Send, Users } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { EventFormDialog } from "@/components/crm/event-form";
 import { FunnelBar, Page, PageHeader, SectionTabs } from "@/components/crm/parts";
@@ -14,9 +15,15 @@ import { shortDate } from "@/lib/format";
 
 export function EventsListView() {
   const [when, setWhen] = useState<"upcoming" | "past" | "all">("all");
-  const [campaignId, setCampaignId] = useState("");
-  const { data, isPending } = useEvents(when, campaignId || undefined);
+  // « Voir les événements » d'une campagne arrive avec ?campaignId=… : le filtre doit en tenir compte.
+  const searchParams = useSearchParams();
+  const [requestedCampaignId, setCampaignId] = useState(searchParams.get("campaignId") ?? "");
   const campaigns = useCampaigns();
+  // Identifiant absent des campagnes chargées (campagne supprimée, lien périmé) : le filtre retombe sur « Toutes les
+  // campagnes » au lieu de vider la liste derrière un sélecteur qui afficherait le contraire.
+  const unknownCampaign = isUnknownCampaign(requestedCampaignId, campaigns.data?.campaigns);
+  const campaignId = unknownCampaign ? "" : requestedCampaignId;
+  const { data, isPending } = useEvents(when, campaignId || undefined);
   const [formOpen, setFormOpen] = useState(false);
 
   const tabs = [
@@ -63,6 +70,12 @@ export function EventsListView() {
 
         <span className="text-muted-foreground" role="status" aria-live="polite">{data?.events.length ?? 0} événement(s)</span>
       </div>
+
+      {unknownCampaign && (
+        <p role="status" className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          La campagne demandée est introuvable (elle a peut-être été supprimée) : tous les événements sont affichés.
+        </p>
+      )}
 
       {/* Liste des événements */}
       <div className="space-y-3">
@@ -152,4 +165,16 @@ export function EventsListView() {
       <EventFormDialog open={formOpen} onOpenChange={setFormOpen} />
     </Page>
   );
+}
+
+/** Plafond de `listCampaigns` : au-delà, une campagne absente de la liste peut simplement ne pas avoir été chargée. */
+const CAMPAIGNS_LIST_LIMIT = 200;
+
+/**
+ * Vrai quand le filtre demandé (adresse ?campaignId=…) ne désigne aucune campagne chargée. Faux tant que la liste n'est
+ * pas arrivée, quand aucun filtre n'est demandé, ou quand la liste est tronquée (on ne peut pas conclure).
+ */
+export function isUnknownCampaign(campaignId: string, campaigns: ReadonlyArray<{ id: string }> | undefined): boolean {
+  if (!campaignId || !campaigns || campaigns.length >= CAMPAIGNS_LIST_LIMIT) return false;
+  return !campaigns.some((c) => c.id === campaignId);
 }

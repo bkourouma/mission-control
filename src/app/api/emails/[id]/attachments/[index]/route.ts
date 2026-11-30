@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
-import { createProviderFor } from "@/lib/email/accounts";
 import { describeMailError } from "@/lib/email/errors";
+import { providerFor } from "@/lib/email/provider";
 import type { AttachmentMeta } from "@/lib/email/types";
 import { apiHandler, HttpError, notFound } from "@/lib/http";
 
@@ -21,9 +21,11 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: RouteContext<"/api/
   const attachment = list[Number(index)];
   if (!attachment || !Number.isInteger(Number(index))) throw notFound("Pièce jointe");
 
+  // Identifiants illisibles ici : 409 au texte fixe (aucun serveur contacté), pas un « Téléchargement impossible » technique.
+  const provider = providerFor(email.account, "rien n'a été téléchargé");
   let data: Buffer;
   try {
-    data = await createProviderFor(email.account).downloadAttachment(email.remoteId, attachment);
+    data = await provider.downloadAttachment(email.remoteId, attachment);
   } catch (err) {
     throw new HttpError(502, `Téléchargement impossible : ${describeMailError(err)}`);
   }

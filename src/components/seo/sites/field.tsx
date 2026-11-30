@@ -24,7 +24,7 @@ export function Field({
     <div className={cn("min-w-0 space-y-1.5", className)}>
       <Label htmlFor={id}>
         {label}
-        {optional && <span className="ml-1 font-normal text-muted-foreground">(facultatif)</span>}
+        {optional && <span className="font-normal text-muted-foreground"> (facultatif)</span>}
       </Label>
       {Children.map(children, (child) => {
         if (!isValidElement(child) || typeof child.type === "symbol") return child;

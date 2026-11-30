@@ -3,11 +3,13 @@ import { commitTitle, normalizeRepoName } from "@/lib/repos";
 
 /** Schémas de validation partagés entre les routes API et les formulaires (zod fonctionne aussi côté navigateur). */
 
-const port = z.coerce.number().int().min(1).max(65535);
+// Messages en français : ils s'affichent tels quels dans le formulaire d'ajout de compte (sinon zod répond en anglais).
+const PORT_INVALIDE = "Port invalide : un nombre entre 1 et 65535.";
+const port = z.coerce.number({ error: PORT_INVALIDE }).int(PORT_INVALIDE).min(1, PORT_INVALIDE).max(65535, PORT_INVALIDE);
 const host = z
   .string()
   .trim()
-  .min(3)
+  .min(3, "Indique le serveur (ex. imap.exemple.com).")
   .max(253)
   .regex(/^[a-z0-9.-]+$/i, "Nom d'hôte invalide (ex. imap.exemple.com)");
 
@@ -126,8 +128,12 @@ export const whatsappIngestSchema = z.object({
 const color = z.string().regex(/^#[0-9a-f]{6}$/i, "Couleur invalide");
 const cardStatus = z.enum(["TODO", "DOING", "BLOCKED", "DONE"]);
 const priority = z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]);
-/** Une date (« 2026-10-15 » d'un champ date, ou ISO) ; null = pas d'échéance. */
-const dueDate = z.union([z.coerce.date(), z.null()]);
+/**
+ * Une date (« 2026-10-15 » d'un champ date, ou ISO) ; null = pas d'échéance.
+ * `.nullable()` teste null AVANT la coercition : `z.coerce.date()` transformerait null en new Date(null), soit le
+ * 1er janvier 1970 (une tâche créée sans échéance s'affichait « 1 janv. · en retard »).
+ */
+const dueDate = z.coerce.date().nullable();
 
 /** Un dépôt GitHub saisi librement (« proprietaire/depot » ou adresse GitHub) → « proprietaire/depot ». */
 const repoName = z

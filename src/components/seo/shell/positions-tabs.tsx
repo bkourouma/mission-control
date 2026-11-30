@@ -36,7 +36,10 @@ function TabsList({ siteId, search }: { siteId: string; search?: string }) {
   }, [active]);
 
   return (
-    <nav aria-label="Sous-onglets de Positions">
+    // suppressHydrationWarning : la frontière Suspense ci-dessus s'hydrate après le reste de la page. Si une fiche modale
+    // (Radix) s'ouvre entre-temps, elle pose aria-hidden sur ce bloc (attribut ajouté hors de React, voulu) ; sans cette
+    // consigne React signale (en développement seulement) une différence d'attribut avec le HTML du serveur.
+    <nav aria-label="Sous-onglets de Positions" suppressHydrationWarning>
       <ul
         ref={listRef}
         className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"

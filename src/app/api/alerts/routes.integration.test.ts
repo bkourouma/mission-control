@@ -71,3 +71,24 @@ describe("/api/alerts : interrupteurs de l'autopilote SEO", () => {
     expect(settings.alertAutopilot).toBe(false);
   });
 });
+
+describe("/api/alerts/settings : numéro destinataire", () => {
+  it("renvoie le numéro tel qu'enregistré (normalisé), pour que la page l'affiche", async () => {
+    const res = await settingsRoute.PUT(put({ recipient: "+225 01 51 01 36 99" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, recipient: "+2250151013699" });
+    expect((await read()).settings.recipient).toBe("+2250151013699");
+  });
+
+  it("refuse un numéro invalide (400 expliqué) sans rien changer", async () => {
+    const res = await settingsRoute.PUT(put({ recipient: "abc" }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/^Numéro invalide/);
+    expect((await read()).settings.recipient).toBe("+2250151013699");
+  });
+
+  it("un numéro vide le retire", async () => {
+    const res = await settingsRoute.PUT(put({ recipient: null }));
+    expect(await res.json()).toMatchObject({ ok: true, recipient: null });
+  });
+});

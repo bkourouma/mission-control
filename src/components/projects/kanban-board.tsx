@@ -36,7 +36,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
-import { applyMove, CARD_STATUSES, groupByStatus, isOverdue, parseDay, progressOf, STATUS_META } from "@/lib/kanban";
+import { applyMove, CARD_STATUSES, groupByStatus, isOverdue, parseDay, progressOf, projectErrorView, STATUS_META } from "@/lib/kanban";
 import { projectKey, useInvalidateProjects, useProject } from "@/lib/kanban-hooks";
 import type { CardDto, CardStatus, ProjectDetailDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -59,7 +59,7 @@ function CardBody({ card, onOpen, handle, footer, overlay = false }: { card: Car
       className={cn(
         "group/card flex items-start gap-1 rounded-lg border bg-card p-2.5 shadow-xs transition-colors",
         card.status === "BLOCKED" ? "border-urgent/35" : "border-border hover:border-primary/40",
-        overlay && "rotate-1 cursor-grabbing shadow-xl ring-2 ring-primary/50",
+        overlay && "cursor-grabbing shadow-xl ring-2 ring-primary/50",
       )}
     >
       {handle}
@@ -383,12 +383,14 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
     );
   }
   if (error || !project) {
+    // Un 404 est un projet introuvable (sans « Réessayer ») ; les autres erreurs sont un échec de chargement.
+    const vue = projectErrorView(error);
     return (
       <div className="mx-auto max-w-md p-6 text-center md:p-10" role="alert">
-        <p className="font-medium">{error ? "Impossible de charger le projet" : "Projet introuvable"}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{error?.message ?? "Il a peut-être été supprimé."}</p>
+        <h1 className="font-medium">{vue.title}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{vue.message}</p>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          {error && (
+          {vue.retry && (
             <Button variant="outline" onClick={() => void refetch()} className="pointer-coarse:h-10">
               Réessayer
             </Button>

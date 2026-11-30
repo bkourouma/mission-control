@@ -65,7 +65,7 @@ export function JournalView(props: JournalViewProps) {
           </p>
           {filtered && (
             <Button type="button" variant="outline" onClick={props.onReset}>
-              Réinitialiser les filtres
+              Afficher toutes les actions
             </Button>
           )}
         </div>

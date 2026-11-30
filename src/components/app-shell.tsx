@@ -31,7 +31,8 @@ const BARE = ["/login", "/setup", "/rsvp"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  if (BARE.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return <>{children}</>;
+  // Pas de barre, mais un landmark <main> comme toutes les autres pages (lecteurs d'écran, saut au contenu).
+  if (BARE.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return <main>{children}</main>;
   return <ShellInner pathname={pathname}>{children}</ShellInner>;
 }
 

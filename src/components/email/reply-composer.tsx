@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
-import { bodyWithoutSignature, parseRecipients, replySubject, withSignature } from "@/lib/email/reply-text";
+import { bodyWithoutSignature, parseRecipients, replySubject, unparsedRecipients, withSignature } from "@/lib/email/reply-text";
 import { replySchema } from "@/lib/schemas";
 import { STATS_KEY } from "@/lib/hooks";
 import type { EmailDetail } from "@/lib/types";
@@ -75,6 +75,11 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
     if (busy) return; // Ctrl+Entrée répété pendant l'envoi ne doit pas partir deux fois
     setError(null);
     if (!bodyWithoutSignature(text)) return setError("Le message est vide : écris ta réponse au-dessus de la signature.", "text");
+    // Une saisie sans adresse serait sinon ignorée en silence (« Indique au moins un destinataire », ou une copie perdue).
+    const badTo = unparsedRecipients(to)[0];
+    if (badTo) return setError(`Adresse de destinataire invalide : « ${badTo} ».`, "to");
+    const badCc = unparsedRecipients(cc)[0];
+    if (badCc) return setError(`Adresse en copie invalide : « ${badCc} ».`, "cc");
     const parsed = replySchema.safeParse({ to: parseRecipients(to), cc: parseRecipients(cc), subject, text, includeQuote, markWaiting });
     if (!parsed.success) {
       const issue = parsed.error.issues[0];

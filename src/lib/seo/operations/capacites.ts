@@ -21,12 +21,12 @@ export async function getSiteCapabilities(siteId: string) {
   return prisma.seoCapability.findMany({ where: { siteId } });
 }
 
-export async function saveSiteCapability(siteId: string, input: unknown) {
+export async function saveSiteCapability(siteId: string, input: unknown, now = new Date()) {
   const data = capabilityInputSchema.parse(input);
   const site = await prisma.site.findUnique({ where: { id: siteId } });
   if (!site || site.archivedAt)
     throw new HttpError(409, "Site absent ou archivé");
-  if (data.enabled) await assertReadiness(siteId, data.capability);
+  if (data.enabled) await assertReadiness(siteId, data.capability, now);
   return prisma.seoCapability.upsert({
     where: { siteId_capability: { siteId, capability: data.capability } },
     create: { siteId, ...data },

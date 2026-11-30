@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { lancerBodySchema } from "@/lib/seo/superviseur/centre/schemas";
 import type { CentreExecutionDto, CentreLancementResultat } from "@/lib/seo/superviseur/centre/types";
 import {
+  ActionInconnueError,
   corpsRelance,
   derniereCoutConnu,
   estActionPayante,
@@ -191,7 +192,8 @@ describe("relance", () => {
     expect(gratuite).toEqual({ actionId: "AUDIT_TECHNIQUE", siteIds: ["s1"], declencheur: "RELANCE" });
     expect("maxCostUsd" in gratuite).toBe(false);
     expect(lancerBodySchema.safeParse(gratuite).success).toBe(true);
-    expect(() => corpsRelance(ex({ actionId: "INCONNUE" }))).toThrow();
+    expect(() => corpsRelance(ex({ actionId: "INCONNUE" }))).toThrow(ActionInconnueError);
+    expect(() => corpsRelance(ex({ actionId: "INCONNUE" }))).toThrow("Action inconnue");
   });
   it("messages par code", () => {
     const base: CentreLancementResultat = { siteId: "s1", actionId: "POSITIONS_RELEVE", ok: false, statut: "ECHEC" };

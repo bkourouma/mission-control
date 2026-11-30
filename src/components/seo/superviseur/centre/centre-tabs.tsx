@@ -13,6 +13,8 @@ export function CentreTabs({ vue, children }: { vue: CentreVue; children: ReactN
   const items = CENTRE_VUES.map((v) => ({ value: v, label: VUE_LABELS[v] }));
   return (
     <div className="flex flex-col gap-4">
+      {/* Les recommandations ont déjà leur titre de page (h1 « Superviseur SEO ») ; les autres vues en reçoivent un, masqué. */}
+      {vue !== "recommandations" ? <h1 className="sr-only">Superviseur SEO</h1> : null}
       <Tabs
         base={base}
         label="Vues du superviseur"

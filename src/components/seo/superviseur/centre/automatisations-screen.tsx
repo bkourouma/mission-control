@@ -22,7 +22,7 @@ import {
   REGLES_QUERY_KEY,
   varianteBadgeCout,
 } from "./automatisations-logic";
-import { RegleLigne } from "./automatisations-regle-ligne";
+import { RegleLigne, RetourAuDefautBouton } from "./automatisations-regle-ligne";
 import { estNonLivre } from "./centre-erreurs";
 import { useCentreSites } from "./centre-sites";
 
@@ -101,6 +101,7 @@ export function AutomatisationsScreen() {
                 key={`${def.id}:${JSON.stringify(enregistree ?? null)}`}
                 def={def}
                 siteId={null}
+                actionsSupplementaires={enregistree ? <RetourAuDefautBouton actionId={def.id} siteId={null} libelle={def.libelle} /> : undefined}
                 initiale={regle}
                 origine={origine}
                 titre={

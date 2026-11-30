@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { CentreActionDto, CentreDevis } from "@/lib/seo/superviseur/centre/types";
 import { fetchCentreDevis } from "./api";
-import { agregerDevis, depenseMaximale, formatUsd, lirePlafond, plafondSuggere, texteErreurCentre, validerPlafond } from "./pilotage-logic";
+import { agregerDevis, depenseMaximale, formatUsd, lirePlafond, noteDevisAction, plafondSuggere, texteErreurCentre, validerPlafond } from "./pilotage-logic";
 
 interface Props {
   open: boolean;
@@ -126,6 +126,7 @@ function Contenu({ action, siteIds, nomSite, busy, onCancel, onConfirm }: Omit<P
                 Dépense maximale avec ce plafond : <span className="tabular-nums">{formatUsd(depenseMaximale(plafondSaisi, n))}</span> ({formatUsd(plafondSaisi)} × {n} site{n > 1 ? "s" : ""}).
               </p>
             )}
+            {noteDevisAction(actionId) && <p className="text-xs text-muted-foreground">{noteDevisAction(actionId)}</p>}
             {total.nonEstimes > 0 && (
               <p className="text-xs text-muted-foreground">
                 {total.nonEstimes} site{total.nonEstimes > 1 ? "s" : ""} sans estimation (non inclus dans le total).
@@ -155,7 +156,7 @@ function Contenu({ action, siteIds, nomSite, busy, onCancel, onConfirm }: Omit<P
         />
         <p id="centre-plafond-aide" className="text-xs text-muted-foreground">
           Le plafond s&apos;applique à chaque site : si le devis d&apos;un site dépasse ce montant au moment du lancement, ce site est refusé et rien n&apos;est dépensé pour lui.
-          {pret && !total.plafondRequis && " Ici, aucun coût facturé n'est attendu (par exemple une action couverte par l'abonnement Claude) : vous pouvez laisser le champ vide."}
+          {pret && total.siteIdsLancables.length > 0 && !total.plafondRequis && " Ici, aucun coût facturé n'est attendu (par exemple une action couverte par l'abonnement Claude) : vous pouvez laisser le champ vide."}
         </p>
         <p id="centre-plafond-erreur" role={erreurPlafond ? "alert" : undefined} className="text-xs text-destructive">
           {erreurPlafond}

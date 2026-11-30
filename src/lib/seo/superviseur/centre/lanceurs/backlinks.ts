@@ -82,8 +82,10 @@ export const lanceurBacklinks: Lanceur = {
       }),
       (err: unknown) => {
         const t = traduire(err, quote.payableUsd);
-        // Seuls les refus connus (RefusLanceur / HttpError) ont un message sûr ; toute autre erreur reste générique.
-        throw new Error(t instanceof RefusLanceur || t instanceof HttpError || t instanceof CodedHttpError ? t.message : MESSAGE_ECHEC_FOND);
+        // Seuls les refus connus (RefusLanceur / HttpError) ont un message sûr : on relance l'erreur d'origine (le dispatcher ne reprend le
+        // message que pour ces classes) ; toute autre erreur reste générique.
+        if (t instanceof RefusLanceur || t instanceof HttpError || t instanceof CodedHttpError) throw t;
+        throw new Error(MESSAGE_ECHEC_FOND);
       },
     );
     enFond.catch(() => undefined);

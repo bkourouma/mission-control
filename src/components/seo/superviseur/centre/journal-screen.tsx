@@ -22,6 +22,7 @@ import { fetchCentreJournal, lancerCentreAction } from "./api";
 import { estNonLivre, messageErreur } from "./centre-erreurs";
 import { siteLabel, useCentreSites, type CentreSiteRef } from "./centre-sites";
 import {
+  ActionInconnueError,
   corpsRelance,
   derniereCoutConnu,
   estActionPayante,
@@ -146,7 +147,7 @@ export function JournalScreen() {
       setAConfirmer(null);
     },
     onError: (e) => {
-      toast.error("La relance n'a pas pu être lancée", { description: messageErreur(e) });
+      toast.error("La relance n'a pas pu être lancée", { description: e instanceof ActionInconnueError ? e.message : messageErreur(e) });
       setAConfirmer(null);
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: JOURNAL_KEY }),
@@ -286,7 +287,7 @@ export function JournalScreen() {
           }
         />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border">
+        <div className="relative overflow-x-auto rounded-xl border border-border">
           <table className="w-full min-w-[56rem] text-left text-sm">
             <caption className="sr-only">Journal des exécutions du centre de pilotage, de la plus récente à la plus ancienne</caption>
             <thead className="bg-muted/50 text-xs text-muted-foreground">

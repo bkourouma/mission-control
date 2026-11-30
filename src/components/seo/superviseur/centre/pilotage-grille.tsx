@@ -29,7 +29,7 @@ export function PilotageGrille({ sites, groupes, index, selection, occupe, onTog
   const partiel = nbSelection > 0 && !tous;
 
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="relative overflow-x-auto rounded-lg border">
       <table className="w-full border-separate border-spacing-0 text-sm">
         <caption className="sr-only">Pilotage SEO : état de chaque action pour chaque site</caption>
         <thead>

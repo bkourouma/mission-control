@@ -40,7 +40,7 @@ describe("registre du centre", () => {
   });
 
   it("ne rend automatisables que des actions qui n'ont pas déjà leur propre tick", () => {
-    for (const id of ["PASSAGE_SUPERVISEUR", "SEARCH_CONSOLE_SYNC", "IDEES_ACTUALISER", "RAPPORTS_PRODUIRE"] as const) expect(CENTRE_ACTIONS[id].automatisable).toBe(false);
+    for (const id of ["PASSAGE_SUPERVISEUR", "SEARCH_CONSOLE_SYNC", "IDEES_ACTUALISER", "RAPPORTS_PRODUIRE", "AGENT_SEO"] as const) expect(CENTRE_ACTIONS[id].automatisable).toBe(false);
   });
 
   it("sérialise sans fonction", () => {

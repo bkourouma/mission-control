@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { CentreActionId, CentreRegleAuto } from "@/lib/seo/superviseur/centre/types";
-import { RegleLigne } from "./automatisations-regle-ligne";
+import { RegleLigne, RetourAuDefautBouton } from "./automatisations-regle-ligne";
 import {
   actionsDisponiblesPourSite,
   type DefAuto,
@@ -20,20 +20,6 @@ import { type CentreSiteRef, siteLabel } from "./centre-sites";
 interface Brouillon {
   siteId: string;
   actionId: CentreActionId;
-}
-
-function RetourAuDefaut() {
-  const id = useId();
-  return (
-    <div className="text-right">
-      <Button type="button" variant="outline" size="sm" disabled aria-describedby={id}>
-        Retour au défaut
-      </Button>
-      <p id={id} className="mt-1 max-w-48 text-xs text-muted-foreground">
-        Bientôt disponible : la suppression d&apos;une exception n&apos;est pas encore possible. Vous pouvez pour l&apos;instant la désactiver.
-      </p>
-    </div>
-  );
 }
 
 export function ExceptionsSection({
@@ -148,7 +134,7 @@ export function ExceptionsSection({
                 initiale={regle}
                 origine={origine}
                 titre={`${siteLabel(sites, r.siteId)} · ${def.libelle}`}
-                actionsSupplementaires={<RetourAuDefaut />}
+                actionsSupplementaires={<RetourAuDefautBouton actionId={r.actionId} siteId={r.siteId} libelle={`${siteLabel(sites, r.siteId)} · ${def.libelle}`} />}
               />
             );
           })}

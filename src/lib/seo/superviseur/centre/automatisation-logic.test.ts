@@ -149,9 +149,13 @@ describe("peutLancerAuto", () => {
   });
 
   it("H2 : une payante active avec un plafond > 0 part", () => {
-    for (const id of ["POSITIONS_RELEVE", "BACKLINKS_RELEVE", "VISIBILITE_IA", "AGENT_SEO"] as const) {
+    for (const id of ["POSITIONS_RELEVE", "BACKLINKS_RELEVE", "VISIBILITE_IA"] as const) {
       expect(peutLancerAuto(id, effective({ maxCostUsd: 0.5 }))).toBe(true);
     }
+  });
+
+  it("AGENT_SEO n'est jamais lancée par l'automatisation du centre (planifiée par l'autopilote de l'agent SEO)", () => {
+    expect(peutLancerAuto("AGENT_SEO", effective({ maxCostUsd: 0.5 }))).toBe(false);
   });
 
   it("une gratuite active part, avec ou sans plafond", () => {

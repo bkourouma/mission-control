@@ -23,6 +23,7 @@ import {
   regleParDefaut,
   regleVersForm,
   remplacerRegle,
+  retirerRegle,
   validerForm,
   varianteBadgeCout,
   EXPLICATION_GENERIQUE,
@@ -219,12 +220,28 @@ describe("exceptions et doublons", () => {
     expect(globale).toHaveLength(regles.length);
     expect(remplacerRegle(regles, regle({ siteId: "z" }))).toHaveLength(regles.length + 1);
   });
+  it("retirerRegle retire la règle de site ou la globale, sans toucher aux autres", () => {
+    const liste = [
+      regle({ siteId: null, actionId: "AUDIT_TECHNIQUE" }),
+      regle({ siteId: "a", actionId: "AUDIT_TECHNIQUE" }),
+      regle({ siteId: "b", actionId: "AUDIT_TECHNIQUE" }),
+      regle({ siteId: "a", actionId: "POSITIONS_RELEVE" }),
+    ];
+    const sansA = retirerRegle(liste, "AUDIT_TECHNIQUE", "a");
+    expect(sansA).toHaveLength(3);
+    expect(sansA.some((r) => r.siteId === "a" && r.actionId === "AUDIT_TECHNIQUE")).toBe(false);
+    const sansGlobale = retirerRegle(liste, "AUDIT_TECHNIQUE", null);
+    expect(sansGlobale).toHaveLength(3);
+    expect(sansGlobale.some((r) => r.siteId === null)).toBe(false);
+    expect(retirerRegle(liste, "AUDIT_TECHNIQUE", "zz")).toHaveLength(4);
+  });
 });
 
 describe("textes", () => {
   it("explications", () => {
     expect(explicationNonAutomatisable("PASSAGE_SUPERVISEUR")).toBe("Déjà exécuté chaque heure par le superviseur.");
     expect(explicationNonAutomatisable("SEARCH_CONSOLE_SYNC")).toContain("chaque heure");
+    expect(explicationNonAutomatisable("AGENT_SEO")).toBe("Planifiée par l'autopilote de l'agent SEO.");
     expect(explicationNonAutomatisable("INCONNU")).toBe(EXPLICATION_GENERIQUE);
   });
   it("dates", () => {

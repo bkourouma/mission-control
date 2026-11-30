@@ -216,9 +216,17 @@ export function plafondParDefaut(cout: number | null): string {
   return cout === null ? "" : String(Math.round(cout * 10_000) / 10_000).replace(".", ",");
 }
 
+/** Erreur locale (pas d'appel serveur) : son message est écrit pour l'utilisateur et doit être affiché tel quel. */
+export class ActionInconnueError extends Error {
+  constructor(message = "Action inconnue : relance impossible.") {
+    super(message);
+    this.name = "ActionInconnueError";
+  }
+}
+
 /** Corps de `POST .../lancer` pour relancer une exécution. Le plafond n'est transmis que pour une action payante. */
 export function corpsRelance(exec: Pick<CentreExecutionDto, "actionId" | "siteId">, plafond?: number): LancerBody {
-  if (!isCentreActionId(exec.actionId)) throw new Error("Action inconnue : relance impossible.");
+  if (!isCentreActionId(exec.actionId)) throw new ActionInconnueError();
   const base: LancerBody = { actionId: exec.actionId as CentreActionId, siteIds: [exec.siteId], declencheur: "RELANCE" };
   return estActionPayante(exec.actionId) && plafond !== undefined ? { ...base, maxCostUsd: plafond } : base;
 }

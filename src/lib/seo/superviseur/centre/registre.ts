@@ -115,7 +115,8 @@ export const CENTRE_ACTIONS: Record<CentreActionId, CentreActionDef> = {
   RAPPORTS_PRODUIRE: def({
     id: "RAPPORTS_PRODUIRE",
     libelle: "Produire les rapports SEO",
-    description: "Produit les rapports SEO configurés du site pour leur période courante.",
+    description:
+      "Produit les rapports SEO configurés du site pour leur période courante. Le résumé est rédigé par l'IA : coût négligeable, couvert par le plafond mensuel IA global (aucun devis nécessaire).",
     rubrique: { libelle: "Rapports", suffixe: "/rapports" },
     cout: "GRATUIT",
     mode: "SYNC",
@@ -131,7 +132,9 @@ export const CENTRE_ACTIONS: Record<CentreActionId, CentreActionDef> = {
     cout: "CLAUDE",
     mode: "ASYNC",
     devisRequis: false,
-    automatisable: true,
+    // Pas de planification ici : l'autopilote de l'Agent SEO planifie déjà les analyses Claude, et un plafond par lancement serait nominal
+    // (le coût d'une analyse Claude n'est pas estimable à l'avance). Le lancement MANUEL reste permis.
+    automatisable: false,
     intervalleParDefautHeures: 720,
   }),
 };

@@ -14,8 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
-import type { CentreReglesReponse, CentreRegleAuto } from "@/lib/seo/superviseur/centre/types";
-import { saveCentreRegle } from "./api";
+import type { CentreActionId, CentreReglesReponse, CentreRegleAuto } from "@/lib/seo/superviseur/centre/types";
+import { deleteCentreRegle, saveCentreRegle } from "./api";
 import { messageErreur } from "./centre-erreurs";
 import {
   aChange,
@@ -34,6 +34,7 @@ import {
   peutActiver,
   regleVersForm,
   remplacerRegle,
+  retirerRegle,
   REGLES_QUERY_KEY,
   RELANCES_MAX,
   RELANCES_MIN,
@@ -109,7 +110,11 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="space-y-1.5">
-          <Label htmlFor={id("actif")}>Automatisation</Label>
+          <Label htmlFor={id("actif")}>
+            Automatisation
+            {/* Le nom accessible de l'interrupteur vient de ce libellé : sans suffixe, les sept interrupteurs porteraient le même nom. */}
+            <span className="sr-only"> : {typeof titre === "string" ? titre : def.libelle}</span>
+          </Label>
           <div className="flex items-center gap-2">
             <Switch
               id={id("actif")}
@@ -251,5 +256,61 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
         </p>
       )}
     </li>
+  );
+}
+
+/**
+ * Bouton « Retour au défaut » en deux temps (confirmation accessible au clavier) : supprime la règle enregistrée.
+ * `siteId` null = règle globale (retour au comportement par défaut) ; sinon exception de site (retour à la règle globale).
+ */
+export function RetourAuDefautBouton({ actionId, siteId, libelle }: { actionId: CentreActionId; siteId: string | null; libelle: string }) {
+  const uid = useId();
+  const client = useQueryClient();
+  const [confirmer, setConfirmer] = useState(false);
+  const [erreur, setErreur] = useState<string | null>(null);
+
+  const mutation = useMutation({
+    mutationFn: () => deleteCentreRegle(actionId, siteId),
+    onSuccess: () => {
+      client.setQueryData<CentreReglesReponse>(REGLES_QUERY_KEY, (ancien) => ({ regles: retirerRegle(ancien?.regles ?? [], actionId, siteId) }));
+      setConfirmer(false);
+      setErreur(null);
+      toast.success(siteId === null ? `Règle globale supprimée : ${libelle}.` : `Exception supprimée : ${libelle}.`);
+    },
+    onError: (err) => setErreur(messageErreur(err, "La suppression a échoué. Réessayez.")),
+  });
+
+  const texte =
+    siteId === null
+      ? "La règle globale enregistrée sera supprimée : l'action reprendra son comportement par défaut."
+      : "L'exception de ce site sera supprimée : il suivra de nouveau la règle globale (ou le comportement par défaut).";
+
+  return (
+    <div className="max-w-64 text-right">
+      {!confirmer ? (
+        <Button type="button" variant="outline" size="sm" aria-label={`Retour au défaut : ${libelle}`} onClick={() => setConfirmer(true)}>
+          Retour au défaut
+        </Button>
+      ) : (
+        <div role="group" aria-labelledby={`${uid}-q`} className="space-y-2">
+          <p id={`${uid}-q`} className="text-xs text-muted-foreground">
+            {texte}
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" autoFocus disabled={mutation.isPending} onClick={() => { setConfirmer(false); setErreur(null); }}>
+              Annuler
+            </Button>
+            <Button type="button" variant="destructive" size="sm" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+              {mutation.isPending ? "Suppression…" : "Confirmer"}
+            </Button>
+          </div>
+        </div>
+      )}
+      {erreur && (
+        <p role="alert" className="mt-1 text-xs text-destructive">
+          {erreur}
+        </p>
+      )}
+    </div>
   );
 }

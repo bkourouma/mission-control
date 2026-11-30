@@ -23,7 +23,9 @@ vi.mock("@/lib/seo/backlinks/service", () => ({ runSurveyForSite: m.runSurveyFor
 vi.mock("@/lib/seo/backlinks/deps", () => ({ clientOf: m.clientOf, defaultBacklinksDeps: m.defaultBacklinksDeps }));
 vi.mock("@/lib/seo/keywords-research/route-helpers", () => ({ loadKeywordSite: m.loadKeywordSite, CodedHttpError: m.CodedHttpError }));
 
+import { HttpError } from "@/lib/http";
 import { lanceurBacklinks } from "./backlinks";
+import { RefusLanceur } from "./types";
 
 const site = { id: "s1", name: "S", domain: "ex.com", archivedAt: null };
 const quote = (over: Record<string, unknown> = {}) => ({
@@ -98,6 +100,15 @@ describe("lanceurBacklinks.lancer", () => {
     m.runSurveyForSite.mockRejectedValue(new m.CodedHttpError(status, `msg ${code}`, code));
     const out = await lanceurBacklinks.lancer(ctx(1));
     await expect(out.enFond).rejects.toThrow(`msg ${code}`);
+  });
+  it("refus connu de fond : l'erreur d'origine (RefusLanceur ou HttpError) est relancée, pas une Error simple", async () => {
+    m.runSurveyForSite.mockRejectedValueOnce(new m.CodedHttpError(402, "Plafond mensuel atteint", "cap_reached"));
+    const plafond = await (await lanceurBacklinks.lancer(ctx(1))).enFond!.catch((e: unknown) => e);
+    expect(plafond).toBeInstanceOf(RefusLanceur);
+    expect(plafond).toMatchObject({ code: "PLAFOND", message: "Plafond mensuel atteint" });
+    const http = new HttpError(409, "Conflit connu");
+    m.runSurveyForSite.mockRejectedValueOnce(http);
+    expect(await (await lanceurBacklinks.lancer(ctx(1))).enFond!.catch((e: unknown) => e)).toBe(http);
   });
   it("erreur inattendue de fond : message générique, jamais le détail technique", async () => {
     m.runSurveyForSite.mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.5:5432 password=secret"));

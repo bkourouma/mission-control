@@ -53,6 +53,11 @@ export interface Compteurs {
 
 export const TEXTE_NON_LIVRE = "Cette fonction du centre de pilotage n'est pas encore en service.";
 
+/** Précision ajoutée au devis de certaines actions (coût impossible à chiffrer à l'avance) ; `null` pour les autres. */
+export function noteDevisAction(actionId: CentreActionId): string | null {
+  return actionId === "AGENT_SEO" ? "Coût Claude non estimable à l'avance, couvert par le budget de l'agent SEO." : null;
+}
+
 /** Texte d'un échec d'appel du centre : message dédié si la fonction n'est pas livrée (501), message du serveur s'il est précis, sinon le repli. */
 export function texteErreurCentre(err: unknown, repli: string): string {
   if (estNonLivre(err)) return TEXTE_NON_LIVRE;

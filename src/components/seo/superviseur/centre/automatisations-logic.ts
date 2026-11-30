@@ -148,6 +148,12 @@ export function remplacerRegle(regles: readonly CentreRegleAuto[], nouvelle: Cen
   return [...reste, nouvelle];
 }
 
+/** Retire la règle correspondante (même action + même site, ou globale si `siteId` est null) de la liste en cache. */
+export function retirerRegle(regles: readonly CentreRegleAuto[], actionId: string, siteId: string | null): CentreRegleAuto[] {
+  const cibleGlobale = siteId === null || siteId === CENTRE_SITE_GLOBAL;
+  return regles.filter((r) => !(r.actionId === actionId && (cibleGlobale ? estGlobale(r) : r.siteId === siteId)));
+}
+
 /* ------------------------------------------------------------------ brouillon de formulaire */
 
 export interface FormRegle {
@@ -267,6 +273,7 @@ export const EXPLICATIONS_NON_AUTOMATISABLES: Record<string, string> = {
   PASSAGE_SUPERVISEUR: "Déjà exécuté chaque heure par le superviseur.",
   SEARCH_CONSOLE_SYNC: "Déjà synchronisée chaque heure automatiquement.",
   IDEES_ACTUALISER: "Déjà actualisées automatiquement par une tâche de fond.",
+  AGENT_SEO: "Planifiée par l'autopilote de l'agent SEO.",
   RAPPORTS_PRODUIRE: "Chaque rapport a sa propre planification (rubrique Rapports du site).",
 };
 

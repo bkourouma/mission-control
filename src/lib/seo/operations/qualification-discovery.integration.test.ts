@@ -48,7 +48,7 @@ describe("new-site qualification and safe reconciliation", () => {
     expect((await p.projectRepo.findUniqueOrThrow({ where: { fullName: "owner/proved" } })).defaultBranch).toBe("main");
     const { saveSiteCapability } = await import("./capacites");
     // The discovered association becomes eligible only after the existing exact-SHA chain passed.
-    await saveSiteCapability(site.id, { capability: "CODE", enabled: true });
+    await saveSiteCapability(site.id, { capability: "CODE", enabled: true }, now);
     await qualification.refreshSiteReadiness(site.id, { now, fetch: github, token: "not-logged", discoveryDeps });
     expect(await p.project.count()).toBe(1); expect(await p.projectRepo.count()).toBe(1);
     await p.site.update({ where: { id: site.id }, data: { ga4PropertyId: "999" } });

@@ -38,6 +38,7 @@ import {
   resumeLancement,
   dateRelative,
   texteInfoCellule,
+  noteDevisAction,
   texteErreurCentre,
   validerPlafond,
   actionsOrdonnees,
@@ -780,6 +781,13 @@ describe("lignesDepuisEtats", () => {
 });
 
 // ── Erreurs ──────────────────────────────────────────────────
+
+describe("noteDevisAction", () => {
+  it("précise le coût de l'Agent SEO, rien pour les autres actions", () => {
+    expect(noteDevisAction("AGENT_SEO")).toBe("Coût Claude non estimable à l'avance, couvert par le budget de l'agent SEO.");
+    expect(noteDevisAction("POSITIONS_RELEVE")).toBeNull();
+  });
+});
 
 describe("texteErreurCentre", () => {
   const repli = "Le lancement a échoué.";

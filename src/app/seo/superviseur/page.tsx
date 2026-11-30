@@ -1,12 +1,17 @@
 import type { Metadata } from "next";
+import { AutomatisationsScreen } from "@/components/seo/superviseur/centre/automatisations-screen";
+import { CentreTabs } from "@/components/seo/superviseur/centre/centre-tabs";
+import { JournalScreen } from "@/components/seo/superviseur/centre/journal-screen";
+import { PilotageScreen } from "@/components/seo/superviseur/centre/pilotage-screen";
+import { vueFromSearch } from "@/components/seo/superviseur/centre/vues";
 import { InboxScreen } from "@/components/seo/superviseur/inbox-screen";
 import { filtersFromSearch } from "@/components/seo/superviseur/logic";
 
-export const metadata: Metadata = { title: "Superviseur" };
-// La boîte de réception change à chaque passage : jamais de mise en cache de la page.
+export const metadata: Metadata = { title: "Pilotage" };
+// Le centre change à chaque passage : jamais de mise en cache de la page.
 export const dynamic = "force-dynamic";
 
-/** Point d'entrée unique : toutes les recommandations SEO de tous les sites. Les filtres viennent de l'adresse (`?site=…&etape=…`). */
+/** Centre de pilotage SEO à onglets (`?vue=`). Les recommandations gardent leurs filtres dans l'adresse (`?site=…&etape=…`). */
 export default async function SuperviseurPage({ searchParams }: PageProps<"/seo/superviseur">) {
   const raw = await searchParams;
   const params = new URLSearchParams();
@@ -14,5 +19,13 @@ export default async function SuperviseurPage({ searchParams }: PageProps<"/seo/
     const first = Array.isArray(value) ? value[0] : value;
     if (typeof first === "string") params.set(key, first);
   }
-  return <InboxScreen initialFilters={filtersFromSearch(params)} />;
+  const vue = vueFromSearch(params);
+  return (
+    <CentreTabs vue={vue}>
+      {vue === "pilotage" ? <PilotageScreen /> : null}
+      {vue === "recommandations" ? <InboxScreen initialFilters={filtersFromSearch(params)} /> : null}
+      {vue === "automatisations" ? <AutomatisationsScreen /> : null}
+      {vue === "journal" ? <JournalScreen /> : null}
+    </CentreTabs>
+  );
 }

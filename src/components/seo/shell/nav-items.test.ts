@@ -225,7 +225,7 @@ describe("activeItemId", () => {
   });
   it("Superviseur : première entrée, hors site comme dans un site", () => {
     for (const items of [navItems(null), navItems("abc")]) {
-      expect(items[0]).toMatchObject({ id: "superviseur", href: "/seo/superviseur", section: "global", label: "Superviseur", disabled: false });
+      expect(items[0]).toMatchObject({ id: "superviseur", href: "/seo/superviseur", section: "global", label: "Pilotage", disabled: false });
     }
   });
   it("Superviseur : actif sur /seo/superviseur et ses sous-chemins, pas sur un segment voisin", () => {

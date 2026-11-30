@@ -19,7 +19,7 @@ export const SEO_ROOT = "/seo";
 /** Entrées à afficher : hors site (siteId nul) ou dans un site. */
 export function navItems(siteId: string | null): NavItem[] {
   // Point d'entrée unique : la boîte de réception des recommandations de tous les sites, première entrée du module.
-  const superviseur: NavItem = { id: "superviseur", label: "Superviseur", href: `${SEO_ROOT}/superviseur`, section: "global", disabled: false };
+  const superviseur: NavItem = { id: "superviseur", label: "Pilotage", href: `${SEO_ROOT}/superviseur`, section: "global", disabled: false };
   const projets: NavItem = { id: "projets", label: "Projets", href: SEO_ROOT, section: "global", disabled: false };
   const dossiers: NavItem = { id: "dossiers", label: "Dossiers", href: `${SEO_ROOT}/dossiers`, section: "global", disabled: false };
   // Journal de l'autopilote : actions automatiques de tous les sites, puis ses réglages (coupe-circuit, plafonds, budget).

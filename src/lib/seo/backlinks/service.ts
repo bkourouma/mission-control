@@ -120,7 +120,7 @@ async function remainingUsd(deps: BacklinksDeps): Promise<{ spend: BacklinksOver
   return { spend: { spentUsd: status.spentUsd, capUsd: status.capUsd, remainingUsd: status.remainingUsd, paused: status.paused } };
 }
 
-async function surveyQuoteOf(deps: BacklinksDeps, site: BacklinksSite, refresh: boolean): Promise<{ quote: SurveyQuote; spend: BacklinksOverview["spend"] }> {
+export async function surveyQuoteOf(deps: BacklinksDeps, site: BacklinksSite, refresh: boolean): Promise<{ quote: SurveyQuote; spend: BacklinksOverview["spend"] }> {
   const { spend } = await remainingUsd(deps);
   const cachedAt = await cachedSurveyState(deps.cache, site.domain, nowOf(deps));
   return { quote: buildSurveyQuote({ cachedAt, remainingUsd: spend.remainingUsd, refresh }), spend };

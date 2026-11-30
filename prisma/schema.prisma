@@ -885,6 +885,7 @@ model Site {
   wordpressConnection SeoWordPressConnection?
   originalityScans    SeoPageOriginalityScan[]
   recommendations     SeoRecommendation[]
+  centreExecutions    SeoCentreExecution[]
   autopilotPolicy     AutopilotSitePolicy?
   autopilotState      AutopilotSiteState?
   autopilotEvents     AutopilotEvent[]
@@ -1781,6 +1782,48 @@ model SeoSupervisorPass {
   trigger                String    @default("AUTO") // AUTO | MANUAL
 
   @@index([startedAt])
+}
+
+// Centre de pilotage du superviseur : règle de planification d'une action (une rubrique SEO) pour un site.
+// siteId vaut l'identifiant d'un site, ou la valeur sentinelle "*" = règle par défaut globale (tous sites).
+// Sentinelle plutôt que NULL : en SQLite un UNIQUE autorise les doublons quand une colonne vaut NULL.
+// Pas de clé étrangère vers Site (« * » n'est pas un site) ; le nettoyage des règles d'un site supprimé se fait côté code.
+model SeoCentreRegle {
+  id                  String    @id @default(cuid())
+  siteId              String // identifiant du site, ou "*" = règle par défaut globale
+  actionId            String // action du catalogue du centre (ex. AUDIT_TECHNIQUE)
+  active              Boolean   @default(false)
+  intervalHours       Int // intervalle entre deux exécutions automatiques, en heures
+  maxCostUsd          Float? // plafond de coût par exécution (USD), sans plafond si vide
+  autoRetry           Boolean   @default(true)
+  maxRetries          Int       @default(2)
+  nextRunAt           DateTime?
+  lastRunAt           DateTime?
+  consecutiveFailures Int       @default(0)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([siteId, actionId])
+  @@index([active, nextRunAt])
+}
+
+// Centre de pilotage du superviseur : une exécution d'une action pour un site (manuelle, planifiée ou relance).
+model SeoCentreExecution {
+  id         String    @id @default(cuid())
+  siteId     String
+  site       Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  actionId   String
+  trigger    String // MANUEL | AUTO | RELANCE
+  status     String    @default("EN_FILE") // EN_FILE | EN_COURS | OK | ECHEC
+  refId      String? // identifiant du run de la rubrique concernée
+  costUsd    Float?
+  message    String?
+  attempt    Int       @default(1)
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  @@index([siteId, actionId, startedAt])
+  @@index([status, startedAt])
 }
 
 // ─────────────────────────────────────────────────────────────

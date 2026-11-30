@@ -83,7 +83,9 @@ const ROUTES: Array<{ motif: string; zone: Zone; h1: RegExp }> = [
   { motif: "/sites", zone: "acces", h1: /^Projets$/ },
   { motif: "/sites/[id]", zone: "acces", h1: /^Projets$/ },
   { motif: "/login", zone: "acces", h1: /^Centre de pilotage$/ },
-  { motif: "/setup/2fa", zone: "acces", h1: /^Protège ton accès$/ },
+  // Sans mot de passe configuré (e2e), /api/auth/2fa/begin répond 401 : la page part vers /login, qui renvoie à l'accueil.
+  // L'écran « Protège ton accès » lui-même est couvert par la spec auth (e2e-auth/60-connexion-2fa.spec.ts).
+  { motif: "/setup/2fa", zone: "acces", h1: /^Centre de pilotage$/ },
 ];
 
 const routesDe = (zone: Zone) => ROUTES.filter((r) => r.zone === zone);
@@ -459,9 +461,17 @@ test("pages introuvables : message clair, lien de retour, jamais de 500", async 
 });
 
 test("pages : redirections et accès (anciens liens, connexion, 2FA)", async ({ page }) => {
-  await etape("/sites redirige vers /seo", () => verifierPage(page, "/sites", { urlFinale: /\/seo$/ }));
-  await etape("/sites/[id] d'un site Umami inconnu redirige vers /seo", () => verifierPage(page, "/sites/umami-inconnu", { urlFinale: /\/seo$/ }));
+  // Chaque étape attend l'URL d'arrivée PUIS le h1 de la page d'arrivée (table ROUTES) : le socle commun n'est contrôlé
+  // qu'une fois la redirection terminée, jamais sur une page en cours de départ.
+  await etape("/sites redirige vers /seo", () => verifierPage(page, "/sites", { urlFinale: /\/seo$/, h1: h1De("/sites") }));
+  await etape("/sites/[id] d'un site Umami inconnu redirige vers /seo", () =>
+    verifierPage(page, "/sites/umami-inconnu", { urlFinale: /\/seo$/, h1: h1De("/sites/[id]") }),
+  );
   // Sans DASHBOARD_PASSWORD (dev local), il n'y a rien à saisir : /login renvoie à l'accueil.
-  await etape("/login sans mot de passe configuré redirige vers l'accueil", () => verifierPage(page, "/login", { urlFinale: /\/$/ }));
-  await etape("/setup/2fa s'affiche", () => verifierPage(page, "/setup/2fa", { h1: h1De("/setup/2fa") }));
+  await etape("/login sans mot de passe configuré redirige vers l'accueil", () => verifierPage(page, "/login", { urlFinale: /\/$/, h1: h1De("/login") }));
+  // Sans DASHBOARD_PASSWORD, /setup/2fa est servie (200) puis son script reçoit 401 de /api/auth/2fa/begin et part vers
+  // /login, qui renvoie à l'accueil : on vérifie l'arrivée finale (contrôler la page pendant son départ était instable).
+  await etape("/setup/2fa sans mot de passe configuré renvoie à l'accueil (via /login)", () =>
+    verifierPage(page, "/setup/2fa", { urlFinale: /\/$/, h1: h1De("/setup/2fa") }),
+  );
 });

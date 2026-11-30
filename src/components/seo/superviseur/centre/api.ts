@@ -38,6 +38,10 @@ export const fetchCentreRegles = () => api<CentreReglesReponse>(`${BASE}/regles`
 /** Crée ou met à jour une règle (`siteId` nul = tous les sites). */
 export const saveCentreRegle = (body: RegleBody) => api<{ regle: CentreRegleAuto }>(`${BASE}/regles`, { method: "PUT", body });
 
+/** Supprime la règle d'un site (`siteId` nul = règle globale) : retour au comportement par défaut. */
+export const deleteCentreRegle = (actionId: CentreActionId, siteId: string | null = null) =>
+  api<{ supprimee: boolean }>(`${BASE}/regles?actionId=${enc(actionId)}${siteId ? `&siteId=${enc(siteId)}` : ""}`, { method: "DELETE" });
+
 /** Journal des exécutions du centre. */
 export const fetchCentreJournal = (opts: { siteId?: string; limit?: number } = {}) => {
   const q = new URLSearchParams();

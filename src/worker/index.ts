@@ -36,6 +36,8 @@ import { tickWordPressPublications } from "@/lib/seo/operations/publication";
 import { refreshSiteReadinessTick } from "@/lib/seo/operations/qualification";
 import { AUTOPILOT_CYCLE_INTERVAL_MS } from "@/lib/seo/autopilote/types";
 import { syncAllSitesNews } from "@/lib/seo/superviseur/blog/sync";
+import { runCentreAutoTick } from "@/lib/seo/superviseur/centre/automatisation";
+import { isCentreAutoActive } from "@/lib/seo/superviseur/centre/automatisation-config";
 import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
 import { closeStaleExecutions } from "@/lib/seo/superviseur/executeurs/reprise";
 import { runSupervisorPass } from "@/lib/seo/superviseur/passage";
@@ -548,6 +550,29 @@ async function prFollowTick() {
   }
 }
 
+/** Automatisation du centre de pilotage du superviseur : toutes les 5 minutes. */
+const CENTRE_AUTO_INTERVAL_MS = 5 * 60_000;
+let centreAutoBusy = false;
+/**
+ * Centre de pilotage : lance les actions SEO dues et relance les échecs récents selon les règles d'automatisation
+ * (src/lib/seo/superviseur/centre/automatisation.ts). Gratuites actives par défaut ; payantes seulement avec règle active ET plafond.
+ * Piloté par MC_SEO_CENTRE_AUTO_ENABLED (absent = actif, sauf tests) et coupé avec le superviseur (MC_SEO_SUPERVISOR_ENABLED). Ne lève jamais.
+ */
+async function centreAutoTick() {
+  if (centreAutoBusy || !isCentreAutoActive()) return;
+  centreAutoBusy = true;
+  try {
+    const r = await runCentreAutoTick();
+    if (r.lances || r.relances) log(`🎛️ Centre de pilotage : ${r.lances} lancement(s) automatique(s), ${r.relances} relance(s)`);
+    if (r.refuses) log(`🎛️ Centre de pilotage : ${r.refuses} lancement(s) refusé(s) (devis, plafond ou site indisponible)`);
+    if (r.erreurs) log(`✗ centre de pilotage : ${r.erreurs} erreur(s) pendant le passage`);
+  } catch (err) {
+    log(`✗ centre de pilotage : ${(err as Error).message}`);
+  } finally {
+    centreAutoBusy = false;
+  }
+}
+
 let staleExecBusy = false;
 /**
  * Reprise des exécutions du superviseur restées « en cours » sans signe de vie (processus tué, redémarrage), toutes les 5 minutes.
@@ -658,6 +683,7 @@ async function main() {
   void blogNewsTick();
   void supervisorTick();
   void prFollowTick();
+  void centreAutoTick();
   void staleExecutionsTick();
   void autopilotCycleTick();
   void operationsTick();
@@ -684,6 +710,7 @@ async function main() {
     setInterval(() => void blogNewsTick(), 6 * 3_600_000), // veille d'actualité pour les blogs, toutes les 6 heures
     setInterval(() => void supervisorTick(), SUPERVISOR_PASS_INTERVAL_MS), // superviseur SEO : passage sur tous les sites, toutes les heures
     setInterval(() => void prFollowTick(), PR_FOLLOW_INTERVAL_MS), // superviseur SEO : suivi des pull requests, toutes les 10 minutes
+    setInterval(() => void centreAutoTick(), CENTRE_AUTO_INTERVAL_MS), // centre de pilotage SEO : lancements automatiques et relances, toutes les 5 minutes
     setInterval(() => void staleExecutionsTick(), 5 * 60_000), // superviseur SEO : reprise des exécutions interrompues, toutes les 5 minutes
     setInterval(() => void autopilotCycleTick(), AUTOPILOT_CYCLE_INTERVAL_MS), // autopilote SEO : cycle complet, toutes les 2 minutes
     setInterval(() => void heartbeatTick(), 60_000), // battement de vie du worker : toutes les minutes

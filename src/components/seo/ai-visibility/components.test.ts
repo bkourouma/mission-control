@@ -65,6 +65,11 @@ describe("HistoryChart", () => {
   it("5 points : graphique", () => {
     expect(html(createElement(HistoryChart, { history: o.history }))).toContain("<svg");
   });
+  it("le pas est « par relevé », jamais « par jour »", () => {
+    const h = html(createElement(HistoryChart, { history: o.history }));
+    expect(h).toContain("par relevé");
+    expect(h).not.toContain("par jour");
+  });
   it("un seul point : message à la place", () => {
     expect(html(createElement(HistoryChart, { history: o.history.slice(0, 1) }))).toContain("au moins deux relevés");
   });

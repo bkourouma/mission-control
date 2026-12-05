@@ -46,7 +46,7 @@ export function AuthorityChart({ siteId, series, distributions }: { siteId: stri
         </p>
       ) : (
         <div aria-describedby={summaryId} role="group" aria-label="Courbe d'évolution de l'autorité">
-          <TrendChart series={trend} formatValue={(v) => `${Math.round(v)} / 100`} height={220} showPrevious={false} emptyLabel="Aucune donnée d'autorité." />
+          <TrendChart series={trend} formatValue={(v) => `${Math.round(v)} / 100`} height={220} showPrevious={false} stepLabel="par relevé" emptyLabel="Aucune donnée d'autorité." />
         </div>
       )}
     </section>

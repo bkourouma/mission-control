@@ -9,7 +9,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { formatShortDate } from "../ui/format";
 import { InfoTip } from "../ui/info-tip";
 import { KpiCard } from "../ui/kpi-card";
-import { TrendChart } from "../ui/trend-chart";
+import { AiOverviewsTrend } from "./ai-overviews-trend";
 import { competitorsLabel, devicesLabel, FILTER_LABELS, filterRows, otherDomainsLabel, summarySentence, weeksToSeries, type AiOverviewsResponse, type OverviewFilter } from "./ai-overviews-panel-logic";
 
 async function load(siteId: string): Promise<AiOverviewsResponse> {
@@ -151,14 +151,7 @@ export function AiOverviewsPanel({ siteId }: { siteId: string }) {
         />
       </div>
 
-      {data.series.length >= 2 ? (
-        <div>
-          <h3 className="mb-2 text-sm font-semibold">Évolution par semaine</h3>
-          <TrendChart series={series} showPrevious={false} height={200} emptyLabel="Pas encore assez de relevés." />
-        </div>
-      ) : (
-        <p className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">Une seule semaine relevée pour le moment : la courbe d&apos;évolution apparaîtra dès la semaine suivante.</p>
-      )}
+      <AiOverviewsTrend series={series} weeks={data.series.length} />
 
       {summary.withOverview === 0 ? (
         <p className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">

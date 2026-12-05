@@ -152,6 +152,20 @@ export interface ProjectCard {
   speed: SpeedBlock;
   /** Alertes au statut « ouverte » du site (0 = aucune pastille sur la carte). */
   openAlerts: number;
+  /**
+   * Page d'accueil exclue de l'index Google (dernière inspection Search Console enregistrée) : texte du bandeau de la carte.
+   * Absent ou null = rien à signaler (accueil indexé, jamais inspecté, ou site archivé).
+   */
+  indexation?: ProjectCardIndexation | null;
+}
+
+/** Bandeau d'indexation d'une carte de la page « Projets » (textes prêts à afficher, voir src/lib/seo/indexation/labels.ts). */
+export interface ProjectCardIndexation {
+  /** « critical » : constat récent ; « warning » : constat périmé, à revérifier. */
+  tone: "critical" | "warning";
+  title: string;
+  detail: string;
+  checks: string;
 }
 
 /** Un dossier de la page « Projets » avec ses cartes (rang d'affichage du dossier respecté, « Sans dossier » en dernier). */

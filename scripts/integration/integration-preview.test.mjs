@@ -94,8 +94,12 @@ describe("pickFreePort", () => {
     await new Promise((r) => srv.listen(0, "127.0.0.1", r));
     const busy = srv.address().port;
     try {
-      const got = await pickFreePort({ min: busy, max: busy + 1 });
-      expect(got).toBe(busy + 1);
+      // Le voisin n'est pas vérifié pour de vrai : son état dépend de la machine, seul `busy` est tenu par ce test.
+      // Un port éphémère (> 10080) ne peut pas figurer dans la liste des ports interdits par Fetch.
+      const isFree = async (p) => (p === busy ? isPortFree(p) : true);
+      const neighbour = busy < 65535 ? busy + 1 : busy - 1;
+      const range = busy < 65535 ? { min: busy, max: neighbour } : { min: neighbour, max: busy };
+      expect(await pickFreePort(range, { isFree })).toBe(neighbour);
       await expect(pickFreePort({ min: busy, max: busy })).rejects.toThrow("Aucun port libre");
     } finally {
       await new Promise((r) => srv.close(r));

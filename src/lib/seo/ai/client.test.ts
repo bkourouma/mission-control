@@ -9,7 +9,7 @@ vi.mock("./spend", () => ({
   setAiMonthlyCap: vi.fn(),
 }));
 
-import { aiStream as defaultAiStream, assertStrictCompatible, createAiClient, getAiState as defaultGetAiState, OPENROUTER_URL } from "./client";
+import { aiStream as defaultAiStream, assertStrictCompatible, createAiClient, getAiState as defaultGetAiState, OPENROUTER_URL, reasoningParam } from "./client";
 import { AiError } from "./errors";
 import type { AiSpendEntry, AiSpendLedger } from "./types";
 
@@ -249,6 +249,33 @@ describe("requête", () => {
     expect(body.max_tokens).toBe(16000);
     expect(body.stream).toBe(true);
     expect(body.response_format).toBeUndefined();
+  });
+
+  it("budget de raisonnement explicite : reasoning.max_tokens à la place de l'effort, borné sous max_tokens", async () => {
+    const s = setup([sseResponse([chunk("a"), "data: [DONE]\n\n"]), sseResponse([chunk("b"), "data: [DONE]\n\n"]), sseResponse([chunk("c"), "data: [DONE]\n\n"])]);
+    await collect(s.client.aiStream({ ...base, usage: "article", effort: "high", reasoningBudget: 2000, maxOutputTokens: 10000 }));
+    expect(sentBody(s).max_tokens).toBe(10000);
+    expect(sentBody(s).reasoning).toEqual({ max_tokens: 2000, exclude: true });
+    // Budget aberrant (≥ limite) : ramené sous la limite pour laisser au moins un jeton au texte.
+    await collect(s.client.aiStream({ ...base, reasoningBudget: 50_000, maxOutputTokens: 3000 }));
+    expect(sentBody(s, 1).reasoning).toEqual({ max_tokens: 2999, exclude: true });
+    // Raisonnement coupé.
+    await collect(s.client.aiStream({ ...base, effort: "high", reasoningBudget: "off", maxOutputTokens: 3000 }));
+    expect(sentBody(s, 2).reasoning).toEqual({ enabled: false, exclude: true });
+  });
+
+  it("le contrôle du plafond porte sur la limite totale (raisonnement compris)", async () => {
+    const ledger = new FakeLedger(0, 0.001);
+    const s = setup([], { ledger });
+    await expect(collect(s.client.aiStream({ ...base, reasoningBudget: 4000, maxOutputTokens: 20000 }))).rejects.toMatchObject({ code: "cap_reached" });
+    expect(s.fetch).not.toHaveBeenCalled();
+  });
+
+  it("reasoningParam : sans budget, l'effort s'applique comme avant (medium par défaut) ; budget invalide ignoré", () => {
+    expect(reasoningParam({}, 8000)).toEqual({ effort: "medium", exclude: true });
+    expect(reasoningParam({ effort: "low" }, 8000)).toEqual({ effort: "low", exclude: true });
+    expect(reasoningParam({ effort: "low", reasoningBudget: 0 }, 8000)).toEqual({ effort: "low", exclude: true });
+    expect(reasoningParam({ effort: "low", reasoningBudget: Number.NaN }, 8000)).toEqual({ effort: "low", exclude: true });
   });
 
   it("refuse un schéma avec propriété facultative", () => {
@@ -518,6 +545,26 @@ describe("aiStream", () => {
     const packet = `data: ${JSON.stringify({ choices: [{ delta: { content: "x" }, finish_reason: "length" }] })}\n\n`;
     const s = setup([sseResponse([packet, "data: [DONE]\n\n"])]);
     expect((await s.client.aiStream(base).result()).truncated).toBe(true);
+  });
+
+  it("limite mangée par le raisonnement : texte vide, motif length et jetons de raisonnement rapportés, dépense enregistrée", async () => {
+    const packet = `data: ${JSON.stringify({
+      id: "gen-r",
+      choices: [{ delta: { content: "" }, finish_reason: "length" }],
+      usage: { prompt_tokens: 3000, completion_tokens: 7000, completion_tokens_details: { reasoning_tokens: 7000 }, cost: 0.0028 },
+    })}\n\n`;
+    const s = setup([sseResponse([": OPENROUTER PROCESSING\n\n", packet, "data: [DONE]\n\n"])]);
+    const result = await s.client.aiStream({ ...base, usage: "article" }).result();
+    expect(result).toMatchObject({ text: "", truncated: true, finishReason: "length", reasoningTokens: 7000 });
+    expect(s.ledger.records).toHaveLength(1);
+    expect(s.ledger.records[0]).toMatchObject({ usage: "article", costUsd: 0.0028, costSource: "reported" });
+  });
+
+  it("flux sans motif de fin : finishReason nul, pas de jetons de raisonnement", async () => {
+    const s = setup([sseResponse([chunk("abc"), "data: [DONE]\n\n"])]);
+    const result = await s.client.aiStream(base).result();
+    expect(result.finishReason).toBeNull();
+    expect("reasoningTokens" in result).toBe(false);
   });
 
   it("erreur en cours de flux : l'itération échoue avec l'erreur traduite, dépense enregistrée", async () => {

@@ -5,13 +5,16 @@
  * questions et sujets du brief) et celui saisi par l'utilisateur (titre, consigne) sont toujours délimités par
  * `wrapUntrusted` : ils sont des données, jamais des instructions.
  */
+import { roundUsd } from "@/lib/dataforseo/config";
 import { AiError } from "@/lib/seo/ai/errors";
+import { callInputChars, estimateMaxCostUsd } from "@/lib/seo/ai/pricing";
 import type { AiSystemBlock } from "@/lib/seo/ai/types";
 import { defaultAiPort, type AiPort } from "./ai-port";
 import { sanitizeEditorHtml } from "./editor-html";
 import { profileBlock, rulesBlock, wrapUntrusted } from "./prompt-kit";
 import { pumpAiStream, type SseContext } from "./sse-response";
 import {
+  countWordsInHtml,
   MAX_INSTRUCTION_LENGTH,
   readabilityLabel,
   toneLabel,
@@ -36,6 +39,7 @@ export interface ArticleInput {
 
 export interface ArticleOutcome {
   html: string;
+  /** Coût total enregistré, relance comprise. */
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
@@ -44,6 +48,14 @@ export interface ArticleOutcome {
   truncated: boolean;
   /** Vrai si la génération a été arrêtée avant la fin (bouton d'arrêt, connexion fermée). */
   aborted: boolean;
+  /** Vrai si le flux s'est terminé sans aucun mot d'article (après la relance éventuelle) : ce n'est jamais un succès. */
+  empty: boolean;
+  /** Nombre d'appels payants effectués (2 quand la relance automatique a eu lieu). */
+  attempts: number;
+  /** Motif de fin du dernier appel (`stop`, `length`…), nul s'il est inconnu. */
+  finishReason: string | null;
+  /** Motif de fin de la PREMIÈRE tentative (nul s'il est inconnu) : dit si le raisonnement a épuisé la limite. */
+  firstFinishReason: string | null;
 }
 
 /** Échec en cours de flux : le texte déjà reçu (et payé) est conservé dans `partialHtml`. */
@@ -67,11 +79,43 @@ const MAX_OUTPUT_TOKENS = 16_000;
 const TOKENS_PER_WORD = 2.2;
 const TOKEN_MARGIN = 1_500;
 
-/** Plafond de jetons de sortie : longueur maximale du brief en mots × 2,2 + 1 500, entre 3 000 et 16 000. */
+/**
+ * Budget du TEXTE VISIBLE de l'article : longueur maximale du brief en mots × 2,2 + 1 500, entre 3 000 et 16 000.
+ * Le raisonnement du modèle s'ajoute par-dessus (voir `articleTokenBudget`).
+ */
 export function articleMaxTokens(brief: ContentBrief): number {
   const words = Number.isFinite(brief.wordCount.max) ? brief.wordCount.max : 0;
   const tokens = Math.round(words * TOKENS_PER_WORD + TOKEN_MARGIN);
   return Math.min(MAX_OUTPUT_TOKENS, Math.max(MIN_OUTPUT_TOKENS, tokens));
+}
+
+/** Part du budget visible accordée au raisonnement de la première tentative, et ses bornes (jetons). */
+const REASONING_SHARE = 0.25;
+const MIN_REASONING_TOKENS = 1_024;
+const MAX_REASONING_TOKENS = 4_000;
+
+export interface ArticleTokenBudget {
+  /** Jetons réservés au texte visible. */
+  visible: number;
+  /** Budget de raisonnement explicite (`reasoning.max_tokens`), ou `"off"` (raisonnement coupé). */
+  reasoning: number | "off";
+  /** `max_tokens` envoyé : texte visible + marge de raisonnement. C'est aussi lui qui sert au contrôle du plafond. */
+  total: number;
+}
+
+/**
+ * Budget de jetons d'une tentative de génération.
+ *
+ * Chez OpenRouter, les jetons de raisonnement comptent dans `max_tokens` (et sont facturés même avec `exclude: true`) ;
+ * avec `effort: "high"`, environ 80 % de la limite part en raisonnement, et un modèle peut épuiser la limite avant
+ * d'écrire un seul mot (`finish_reason: "length"`, contenu vide). Ici le raisonnement reçoit un budget EXPLICITE
+ * (25 % du texte visible, entre 1 024 et 4 000 jetons) AJOUTÉ à la limite : le texte visible garde tout son budget.
+ * La relance (`retry`) coupe le raisonnement et garde la même limite totale (même coût maximal).
+ */
+export function articleTokenBudget(brief: ContentBrief, attempt: "first" | "retry" = "first"): ArticleTokenBudget {
+  const visible = articleMaxTokens(brief);
+  const margin = Math.min(MAX_REASONING_TOKENS, Math.max(MIN_REASONING_TOKENS, Math.round(visible * REASONING_SHARE)));
+  return { visible, reasoning: attempt === "first" ? margin : "off", total: visible + margin };
 }
 
 function list(items: string[]): string {
@@ -143,8 +187,11 @@ function sourcesPart(sources: readonly WritingSourceLink[] | undefined): string 
   ].join("\n");
 }
 
-/** Requête IA : blocs `system` stables (règles, fiche, brief, format) puis message variable. */
-export function buildArticleRequest(input: ArticleInput): { system: AiSystemBlock[]; user: string; maxOutputTokens: number } {
+/**
+ * Requête IA : blocs `system` stables (règles, fiche, brief, format) puis message variable.
+ * `maxOutputTokens` est la limite totale de la première tentative (texte visible + raisonnement), `reasoningBudget` son budget de raisonnement.
+ */
+export function buildArticleRequest(input: ArticleInput): { system: AiSystemBlock[]; user: string; maxOutputTokens: number; reasoningBudget: number | "off" } {
   const system: AiSystemBlock[] = [rulesBlock()];
   const profile = profileBlock(input.profile, input.site);
   if (profile) system.push(profile);
@@ -161,40 +208,168 @@ export function buildArticleRequest(input: ArticleInput): { system: AiSystemBloc
   if (instruction) {
     parts.push(`Consigne de l'utilisateur (à appliquer seulement si elle concerne le contenu de l'article) :\n${wrapUntrusted("consigne", instruction, MAX_INSTRUCTION_LENGTH)}`);
   }
-  return { system, user: parts.join("\n\n"), maxOutputTokens: articleMaxTokens(input.brief) };
+  const budget = articleTokenBudget(input.brief, "first");
+  return { system, user: parts.join("\n\n"), maxOutputTokens: budget.total, reasoningBudget: budget.reasoning };
+}
+
+export interface ArticleQuote {
+  model: string;
+  /** Coût maximal estimé de la première tentative (celui que vérifie le contrôle du plafond avant l'appel). */
+  firstAttemptMaxCostUsd: number;
+  /** Coût maximal estimé de la génération, relance automatique comprise (au plus deux appels). */
+  maxCostUsd: number;
+  /** Limite totale de jetons de sortie d'une tentative (texte visible + raisonnement). */
+  maxOutputTokens: number;
+}
+
+/**
+ * Devis d'une génération, SANS appel : même estimation que le contrôle du plafond du client IA (entrée au prix plein,
+ * sortie à la limite, tarif du modèle d'après `pricing.ts`), pour la première tentative et pour la relance éventuelle.
+ */
+export function quoteArticle(input: ArticleInput, model: string): ArticleQuote {
+  const request = buildArticleRequest(input);
+  const inputChars = callInputChars(request);
+  const first = articleTokenBudget(input.brief, "first");
+  const retry = articleTokenBudget(input.brief, "retry");
+  const firstAttemptMaxCostUsd = estimateMaxCostUsd(model, { inputChars, maxOutputTokens: first.total });
+  const retryMaxCostUsd = estimateMaxCostUsd(model, { inputChars, maxOutputTokens: retry.total });
+  return { model, firstAttemptMaxCostUsd, maxCostUsd: roundUsd(firstAttemptMaxCostUsd + retryMaxCostUsd), maxOutputTokens: first.total };
+}
+
+/** Montant lisible dans un message serveur : « 0,0055 $ ». */
+function usd(value: number): string {
+  return `${(Number.isFinite(value) ? Math.max(0, value) : 0).toFixed(4).replace(".", ",")} $`;
+}
+
+/**
+ * Erreur à renvoyer quand la génération n'a produit aucun mot (`outcome.empty`) : message français qui dit ce qui s'est
+ * passé, ce qui a été conservé (rien : aucune version, document en brouillon), le coût déjà facturé, et quoi faire.
+ * Code `invalid_output` (502) : le fournisseur a répondu, mais sans contenu exploitable.
+ */
+export function emptyArticleError(outcome: Pick<ArticleOutcome, "attempts" | "finishReason" | "costUsd"> & { firstFinishReason?: string | null }): AiError {
+  const kept = `Aucune version n'a été créée et le document est resté en brouillon (coût déjà facturé : ${usd(outcome.costUsd)}).`;
+  // Le raisonnement n'est mis en cause que si la PREMIÈRE tentative s'est arrêtée sur la limite de longueur.
+  const first = outcome.firstFinishReason !== undefined ? outcome.firstFinishReason : outcome.finishReason;
+  const message =
+    first === "length"
+      ? `L'IA n'a produit aucun texte : elle a épuisé sa limite de longueur en réfléchissant avant d'écrire l'article${outcome.attempts > 1 ? ", même après une relance automatique sans raisonnement" : ""}. ${kept} Réessayez dans quelques minutes ; si cela se reproduit, réduisez la longueur maximale du brief puis relancez.`
+      : `L'IA n'a renvoyé aucun texte${outcome.attempts > 1 ? ", même après une relance automatique" : ""}. ${kept} Relancez la génération dans quelques minutes ; si cela se reproduit, vérifiez le brief (plan, sujets) avant de réessayer.`;
+  return new AiError("invalid_output", message, { costUsd: outcome.costUsd });
+}
+
+const isAccessError = (err: unknown): err is AiError => err instanceof AiError && (err.code === "not_configured" || err.code === "cap_reached");
+
+/** Plafond atteint au moment de la relance : le message dit pourquoi une relance était nécessaire. */
+function retryCapError(err: AiError, firstCostUsd: number, firstFinishReason: string | null): AiError {
+  if (err.code !== "cap_reached") return err;
+  const why =
+    firstFinishReason === "length"
+      ? `La première tentative n'a produit aucun texte (limite de longueur épuisée par le raisonnement de l'IA, ${usd(firstCostUsd)} facturés)`
+      : `La première tentative n'a produit aucun texte (l'IA n'a renvoyé aucun texte, ${usd(firstCostUsd)} facturés)`;
+  return new AiError("cap_reached", `${why} et la relance automatique n'a pas été lancée : ${err.message}`);
+}
+
+/** Le HTML nettoyé contient au moins un mot d'article. */
+function hasWords(html: string): boolean {
+  return countWordsInHtml(html) > 0;
 }
 
 /**
  * Génère l'article en flux : chaque fragment brut part au navigateur (`delta`), puis le HTML complet est nettoyé.
- * Annulation : renvoie le texte reçu (`aborted` vrai, coûts à 0 car déjà enregistrés par le client IA).
- * Autre erreur : relevée en `ArticleStreamError` avec le texte partiel ; les erreurs d'accès à l'IA
- * (clé absente, plafond atteint) sont relevées telles quelles.
+ *
+ * - Première tentative : raisonnement à budget explicite ajouté à la limite (voir `articleTokenBudget`).
+ * - Relance automatique UNIQUE quand la première se termine sans erreur ni annulation mais sans aucun texte, quel que soit
+ *   le motif de fin (`length` : le raisonnement a mangé la limite ; autre ou absent : flux terminé vide, cause inconnue) :
+ *   raisonnement coupé, même limite. Elle repasse par le contrôle du plafond du client IA, et les deux coûts sont
+ *   enregistrés (chaque appel par le client IA) et additionnés dans le bilan. Jamais de relance après une annulation ou
+ *   une erreur de flux.
+ * - Sans aucun mot à la fin : `empty` vrai (aucun succès à annoncer ; voir `emptyArticleError`).
+ * - Annulation : renvoie le texte reçu (`aborted` vrai ; coût des seuls appels terminés, les autres sont déjà enregistrés par le client IA).
+ * - Autre erreur : relevée en `ArticleStreamError` avec le texte partiel ; les erreurs d'accès à l'IA
+ *   (clé absente, plafond atteint) sont relevées telles quelles.
  */
 export async function streamArticle(ctx: SseContext, input: ArticleInput, deps: { ai?: AiPort; signal?: AbortSignal } = {}): Promise<ArticleOutcome> {
   const ai = deps.ai ?? defaultAiPort;
   const signal = deps.signal ?? ctx.signal;
+  const sse = signal === ctx.signal ? ctx : { ...ctx, signal };
   const request = buildArticleRequest(input);
-  const stream = ai.aiStream({
-    usage: "article",
-    effort: "high",
-    system: request.system,
-    user: request.user,
-    maxOutputTokens: request.maxOutputTokens,
-    siteId: input.site.id,
-    documentId: input.documentId,
-    signal,
-  });
 
-  const pumped = await pumpAiStream(stream, signal === ctx.signal ? ctx : { ...ctx, signal });
-  const html = sanitizeEditorHtml(pumped.text);
+  const attempt = (kind: "first" | "retry") => {
+    const budget = articleTokenBudget(input.brief, kind);
+    const stream = ai.aiStream({
+      usage: "article",
+      // Ignoré quand un budget de raisonnement est donné ; garde un repli raisonnable pour un port qui ne le connaîtrait pas.
+      effort: "low",
+      reasoningBudget: budget.reasoning,
+      system: request.system,
+      user: request.user,
+      maxOutputTokens: budget.total,
+      siteId: input.site.id,
+      documentId: input.documentId,
+      signal,
+    });
+    return pumpAiStream(stream, sse);
+  };
 
+  const spent = { costUsd: 0, inputTokens: 0, outputTokens: 0 };
+  const add = (usage: { costUsd: number; inputTokens: number; outputTokens: number }) => {
+    spent.costUsd += usage.costUsd;
+    spent.inputTokens += usage.inputTokens;
+    spent.outputTokens += usage.outputTokens;
+  };
+  const total = () => ({ ...spent, costUsd: Math.round(spent.costUsd * 1e6) / 1e6 });
+
+  let attempts = 1;
+  let pumped = await attempt("first");
+  let html = sanitizeEditorHtml(pumped.text);
   if (pumped.error) {
-    if (pumped.error instanceof AiError && (pumped.error.code === "not_configured" || pumped.error.code === "cap_reached")) throw pumped.error;
+    if (isAccessError(pumped.error)) throw pumped.error;
     throw new ArticleStreamError(pumped.error, html);
   }
   if (pumped.aborted || !pumped.result) {
-    return { html, costUsd: 0, inputTokens: 0, outputTokens: 0, model: "", truncated: false, aborted: true };
+    return {
+      html,
+      costUsd: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      model: "",
+      truncated: false,
+      aborted: true,
+      empty: !hasWords(html),
+      attempts,
+      finishReason: null,
+      firstFinishReason: null,
+    };
   }
-  const { usage, model, truncated } = pumped.result;
-  return { html, costUsd: usage.costUsd, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, model, truncated, aborted: false };
+  add(pumped.result.usage);
+  const firstFinishReason = finishOf(pumped.result);
+
+  // Rien du tout, quel que soit le motif de fin : une sortie vide n'est jamais utile. Une seule relance, raisonnement coupé.
+  if (pumped.text.trim() === "") {
+    const firstCost = total().costUsd;
+    attempts = 2;
+    try {
+      pumped = await attempt("retry");
+    } catch (err) {
+      // Port qui refuse l'appel avant tout flux (plafond, clé absente).
+      throw err instanceof AiError ? retryCapError(err, firstCost, firstFinishReason) : err;
+    }
+    html = sanitizeEditorHtml(pumped.text);
+    if (pumped.error) {
+      if (isAccessError(pumped.error)) throw retryCapError(pumped.error, firstCost, firstFinishReason);
+      throw new ArticleStreamError(pumped.error, html);
+    }
+    if (pumped.aborted || !pumped.result) {
+      return { html, ...total(), model: "", truncated: false, aborted: true, empty: !hasWords(html), attempts, finishReason: null, firstFinishReason };
+    }
+    add(pumped.result.usage);
+  }
+
+  const { model, truncated } = pumped.result;
+  return { html, ...total(), model, truncated, aborted: false, empty: !hasWords(html), attempts, finishReason: finishOf(pumped.result), firstFinishReason };
+}
+
+/** Motif de fin d'un appel : celui du fournisseur, sinon `length` si la sortie est marquée tronquée, sinon nul. */
+function finishOf(result: { finishReason?: string | null; truncated: boolean }): string | null {
+  return result.finishReason ?? (result.truncated ? "length" : null);
 }

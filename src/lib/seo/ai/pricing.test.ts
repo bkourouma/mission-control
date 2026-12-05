@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeCostUsd, estimateMaxCostUsd, getModelPrice, MODEL_PRICES } from "./pricing";
+import { callInputChars, computeCostUsd, estimateMaxCostUsd, getModelPrice, MODEL_PRICES } from "./pricing";
 
 describe("getModelPrice", () => {
   it("renvoie le tarif d'un modèle connu", () => {
@@ -51,5 +51,12 @@ describe("estimateMaxCostUsd", () => {
   it("compte les caractères / 2,5 au prix plein et la sortie au plafond", () => {
     // 2 500 000 caractères -> 1 000 000 jetons * 0,30 = 0,30 ; 1 000 000 jetons de sortie * 1,20 = 1,20
     expect(estimateMaxCostUsd("deepseek/deepseek-v4.1-flash-1017", { inputChars: 2_500_000, maxOutputTokens: 1_000_000 })).toBe(1.5);
+  });
+});
+
+describe("callInputChars", () => {
+  it("additionne les blocs system et le message (même taille que le contrôle du plafond)", () => {
+    expect(callInputChars({ system: [{ text: "abc" }, { text: "de" }], user: "fgh" })).toBe(8);
+    expect(callInputChars({ system: [], user: "" })).toBe(0);
   });
 });

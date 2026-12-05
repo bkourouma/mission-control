@@ -1,6 +1,8 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import type { OperationsData } from "@/lib/seo/operations/tableau";
+import { canonicalComparison, describeInspection, formatInstantDayFr } from "@/lib/seo/indexation/labels";
+import { parseInspection, sameCanonical, type InspectionSnapshot } from "@/lib/seo/indexation/status";
 import { WhatWorked } from "./what-worked";
 import { humaniserDonnees, humaniserTexte, libelle } from "./labels";
 
@@ -38,6 +40,32 @@ const button =
   "rounded-md border px-3 py-2 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-10";
 const summaryClass =
   "cursor-pointer rounded py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-10";
+/** Résultat d'inspection Search Console lisible (null pour tout autre résultat, affiché comme avant). */
+function inspectionOf(kind: string, result: string | null | undefined, domain: string): InspectionSnapshot | null {
+  if (kind !== "URL_INSPECTION" || !result) return null;
+  return parseInspection({ result, finishedAt: null }, domain, new Date());
+}
+
+/** Résultat d'inspection en clair ; le JSON reste accessible dans « Données brutes », replié. */
+function InspectionResult({ inspection, raw }: { inspection: InspectionSnapshot; raw: string }) {
+  return (
+    <div className="mt-1 max-w-md space-y-1 text-xs">
+      <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+        {describeInspection(inspection).map((line) => (
+          <Fragment key={line.label}>
+            <dt className="text-muted-foreground">{line.label}</dt>
+            <dd className="break-words">{line.value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      <details>
+        <summary className={summaryClass}>Données brutes</summary>
+        <pre className="max-w-72 overflow-auto whitespace-pre-wrap break-words text-xs">{json(parsed(raw))}</pre>
+      </details>
+    </div>
+  );
+}
+
 /** Demande une confirmation explicite avant une action qui modifie des données ou déclenche un traitement. */
 function confirmAction(message: string) {
   return typeof window === "undefined" || window.confirm(message);
@@ -45,16 +73,21 @@ function confirmAction(message: string) {
 
 export function OperationsScreen({
   sites,
+  initialSiteId,
   initialData,
   initialBusinessResult,
 }: {
   sites: { id: string; name: string }[];
+  /** Site présélectionné (lien « Voir le détail de l'indexation ») ; à défaut, le premier de la liste. */
+  initialSiteId?: string;
   /** Données déjà chargées (tests de rendu) ; absentes en usage normal. */
   initialData?: Data;
   /** Résultat déjà obtenu (tests de rendu) ; absent en usage normal. */
   initialBusinessResult?: unknown;
 }) {
-  const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
+  const [siteId, setSiteId] = useState(
+    initialSiteId && sites.some((s) => s.id === initialSiteId) ? initialSiteId : (sites[0]?.id ?? ""),
+  );
   const [data, setData] = useState<Data | null>(initialData ?? null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -62,6 +95,14 @@ export function OperationsScreen({
   const [refresh, setRefresh] = useState(0);
   const [editorial, setEditorial] = useState<unknown>(null);
   const [businessResult, setBusinessResult] = useState<unknown>(initialBusinessResult ?? null);
+  // Arrivée par un lien « …#indexation » : la section n'existe qu'une fois les données chargées, on y amène l'utilisateur une fois.
+  const scrolledToAnchor = useRef(false);
+  useEffect(() => {
+    if (!data || scrolledToAnchor.current || typeof window === "undefined") return;
+    if (window.location.hash !== "#indexation") return;
+    scrolledToAnchor.current = true;
+    document.getElementById("indexation")?.scrollIntoView({ block: "start" });
+  }, [data]);
   useEffect(() => {
     if (!siteId) return;
     const abort = new AbortController();
@@ -479,14 +520,20 @@ export function OperationsScreen({
                     <tr className="border-t" key={j.id}>
                       <td className="py-2">
                         {show(j.kind)}
-                        {j.result && (
-                          <details>
-                            <summary className={summaryClass}>Résultat</summary>
-                            <pre className="max-w-72 overflow-auto whitespace-pre-wrap break-words text-xs">
-                              {json(parsed(j.result))}
-                            </pre>
-                          </details>
-                        )}
+                        {(() => {
+                          const inspection = inspectionOf(j.kind, j.result, data.site.domain);
+                          if (inspection && j.result) return <InspectionResult inspection={inspection} raw={j.result} />;
+                          return (
+                            j.result && (
+                              <details>
+                                <summary className={summaryClass}>Résultat</summary>
+                                <pre className="max-w-72 overflow-auto whitespace-pre-wrap break-words text-xs">
+                                  {json(parsed(j.result))}
+                                </pre>
+                              </details>
+                            )
+                          );
+                        })()}
                       </td>
                       <td className="py-2 pr-3 align-top">
                         {show(j.status)}
@@ -817,7 +864,7 @@ export function OperationsScreen({
               </details>
             ))}
           </section>
-          <section aria-labelledby="op-s10" className="space-y-3 rounded-xl border p-4">
+          <section id="indexation" aria-labelledby="op-s10" className="scroll-mt-4 space-y-3 rounded-xl border p-4">
             <h2 id="op-s10" className="text-lg font-medium">
               Indexation et passages des robots
             </h2>
@@ -863,14 +910,63 @@ export function OperationsScreen({
                   {row.auditStatus ?? "non mesuré"} · {row.botCount} passages
                   vérifiés
                 </summary>
-                <p className="text-sm">
-                  Inspection {date(row.inspectionAt)} · exploration indexée{" "}
-                  {date(row.indexedCrawlAt)} · robot {date(row.botLastAt)} ·
-                  audit {date(row.auditAt)}
-                </p>
-                <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
-                  {json({ signals: row.signals, limitations: row.limitations })}
-                </pre>
+                <div className="space-y-2 text-sm">
+                  {row.indexedReason ? (
+                    <p>
+                      <span className="font-medium">Raison donnée par Google :</span> {row.indexedReason}
+                    </p>
+                  ) : null}
+                  <ul className="space-y-0.5">
+                    <li>Inspection Search Console : {row.inspectionAt ? formatInstantDayFr(row.inspectionAt) : "jamais effectuée"}</li>
+                    <li>
+                      Dernier passage du robot de Google (selon Search Console) :{" "}
+                      {row.indexedCrawlAt ? formatInstantDayFr(row.indexedCrawlAt) : "inconnu"}
+                    </li>
+                    <li>
+                      Dernier passage vérifié dans les journaux du serveur :{" "}
+                      {row.botLastAt ? formatInstantDayFr(row.botLastAt) : "aucun sur 30 jours"}
+                    </li>
+                    <li>Audit technique : {row.auditAt ? formatInstantDayFr(row.auditAt) : "page non auditée"}</li>
+                  </ul>
+                  {row.googleCanonical || row.userCanonical ? (
+                    <p className="break-words">
+                      {canonicalComparison({
+                        googleCanonical: row.googleCanonical ?? null,
+                        userCanonical: row.userCanonical ?? null,
+                        canonicalMismatch:
+                          row.googleCanonical && row.userCanonical ? !sameCanonical(row.googleCanonical, row.userCanonical) : null,
+                      })}
+                    </p>
+                  ) : null}
+                  <div>
+                    <p className="font-medium">Points d’attention</p>
+                    {row.signals.length ? (
+                      <ul className="list-disc pl-5">
+                        {row.signals.map((signal) => (
+                          <li key={signal}>{libelle(signal)}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-muted-foreground">Aucun point d’attention.</p>
+                    )}
+                  </div>
+                  {row.limitations.length ? (
+                    <div>
+                      <p className="font-medium">Limites de la mesure</p>
+                      <ul className="list-disc pl-5 text-muted-foreground">
+                        {row.limitations.map((limit) => (
+                          <li key={limit}>{humaniserTexte(libelle(limit))}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  <details>
+                    <summary className={summaryClass}>Données brutes</summary>
+                    <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
+                      {json({ signals: row.signals, limitations: row.limitations })}
+                    </pre>
+                  </details>
+                </div>
               </details>
             ))}
           </section>

@@ -84,3 +84,14 @@ describe("wordpressPublishRequestSchema", () => {
     expect(wordpressPublishRequestSchema.safeParse({ ...ok, status: "publish" }).success).toBe(false);
   });
 });
+
+describe("includeStructuredData", () => {
+  const ok = { categoryIds: [], tagIds: [], newTags: [] };
+  it("est faux par défaut, accepte un booléen, refuse le reste", () => {
+    const d = wordpressPublishRequestSchema.safeParse(ok);
+    expect(d.success && d.data.includeStructuredData).toBe(false);
+    const t = wordpressPublishRequestSchema.safeParse({ ...ok, includeStructuredData: true });
+    expect(t.success && t.data.includeStructuredData).toBe(true);
+    expect(wordpressPublishRequestSchema.safeParse({ ...ok, includeStructuredData: "oui" }).success).toBe(false);
+  });
+});

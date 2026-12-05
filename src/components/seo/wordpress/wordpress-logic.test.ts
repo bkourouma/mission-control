@@ -3,6 +3,7 @@ import type { WordPressPublishStateDto } from "@/lib/seo/wordpress/types";
 import {
   credentialsRequired,
   formatTestAt,
+  buildPublishRequest,
   initialDialogState,
   isHttpUrl,
   planTest,
@@ -67,6 +68,11 @@ describe("divers", () => {
     defaultCategoryId: 7,
     suggestedTitle: "T",
     suggestedExcerpt: "x".repeat(400),
+    slug: null,
+    hasStructuredData: false,
+    hasSeoTitle: false,
+    hasMetaDescription: false,
+    structuredDataBlockedByAutopublish: false,
   };
   it("état initial du dialogue", () => {
     const s = initialDialogState(state);
@@ -78,6 +84,20 @@ describe("divers", () => {
     expect(publishButtonLabel({ previous: { postId: 1, editUrl: null, status: null, sentAt: null } })).toBe(
       "Mettre à jour dans WordPress",
     );
+  });
+  it("case des données structurées décochée par défaut", () => {
+    expect(initialDialogState(state).includeStructuredData).toBe(false);
+    expect(initialDialogState({ ...state, hasStructuredData: true }).includeStructuredData).toBe(false);
+  });
+  it("requête d'envoi : JSON-LD seulement si coché ET disponible", () => {
+    const form = { ...initialDialogState(state), excerpt: " Un extrait ", newTagsText: "SEO, seo" };
+    expect(buildPublishRequest(form, state, false)).toEqual({ categoryIds: [7], tagIds: [], newTags: ["SEO"], excerpt: "Un extrait" });
+    const checked = { ...form, includeStructuredData: true };
+    expect(buildPublishRequest(checked, state, false)).not.toHaveProperty("includeStructuredData");
+    expect(buildPublishRequest(checked, { hasStructuredData: true }, false)).toMatchObject({ includeStructuredData: true });
+    expect(buildPublishRequest(checked, { hasStructuredData: true, structuredDataBlockedByAutopublish: true }, false)).not.toHaveProperty("includeStructuredData");
+    expect(buildPublishRequest(form, { hasStructuredData: true }, true)).toMatchObject({ createNew: true });
+    expect(buildPublishRequest(form, { hasStructuredData: true }, false)).not.toHaveProperty("includeStructuredData");
   });
   it("isHttpUrl refuse javascript:", () => {
     expect(isHttpUrl("https://a.fr")).toBe(true);

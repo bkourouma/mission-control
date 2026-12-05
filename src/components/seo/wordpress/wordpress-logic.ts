@@ -1,7 +1,7 @@
 /** Logique pure des écrans WordPress (aucun React). */
-import type { WordPressConnectionInput, WordPressPublishStateDto } from "@/lib/seo/wordpress/types";
+import type { WordPressConnectionInput, WordPressPublishRequest, WordPressPublishStateDto } from "@/lib/seo/wordpress/types";
 import { WP_LIMITS } from "@/lib/seo/wordpress/types";
-import { formatSentAt } from "./publish-logic";
+import { formatSentAt, parseNewTagsInput } from "./publish-logic";
 
 export interface ConnectionFormValues {
   siteUrl: string;
@@ -88,6 +88,8 @@ export interface DialogFormState {
   categoryIds: number[];
   tagIds: number[];
   newTagsText: string;
+  /** Ajoute les données structurées (JSON-LD) à l'article : absent ou faux = décochée (défaut). */
+  includeStructuredData?: boolean;
 }
 
 /** État initial du dialogue d'envoi : extrait suggéré, catégorie par défaut cochée pour un premier envoi. */
@@ -97,9 +99,22 @@ export function initialDialogState(state: WordPressPublishStateDto): DialogFormS
     categoryIds: !state.previous && state.defaultCategoryId != null ? [state.defaultCategoryId] : [],
     tagIds: [],
     newTagsText: "",
+    includeStructuredData: false,
   };
 }
 
 export function publishButtonLabel(state: Pick<WordPressPublishStateDto, "previous">): string {
   return state.previous ? "Mettre à jour dans WordPress" : "Envoyer vers WordPress";
+}
+
+/** Corps de la requête d'envoi. Les données structurées ne partent que si la case est cochée ET que le texte en a de valides. */
+export function buildPublishRequest(form: DialogFormState, state: Pick<WordPressPublishStateDto, "hasStructuredData"> & Partial<Pick<WordPressPublishStateDto, "structuredDataBlockedByAutopublish">>, createNew: boolean): WordPressPublishRequest {
+  return {
+    categoryIds: form.categoryIds,
+    tagIds: form.tagIds,
+    newTags: parseNewTagsInput(form.newTagsText),
+    excerpt: form.excerpt.trim(),
+    ...(state.hasStructuredData && !state.structuredDataBlockedByAutopublish && form.includeStructuredData ? { includeStructuredData: true } : {}),
+    ...(createNew ? { createNew: true } : {}),
+  };
 }

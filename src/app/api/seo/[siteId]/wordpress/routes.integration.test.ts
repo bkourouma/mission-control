@@ -38,6 +38,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  await db.prisma.seoCapability.deleteMany();
   await db.prisma.seoWritingDocument.deleteMany();
   await db.prisma.seoWordPressConnection.deleteMany();
   await db.prisma.site.deleteMany();
@@ -346,3 +347,194 @@ describe("étiquettes et article déjà publié", () => {
     expect(server!.requests.some((r) => r.method === "POST" && r.path.includes("/tags"))).toBe(false);
   });
 });
+
+
+describe("publication enrichie : slug, extrait, JSON-LD et extensions SEO", () => {
+  const JSON_LD = '{"@context":"https://schema.org","@type":"Article","headline":"Choisir son syndic </script>"}';
+  const enriched = (siteId: string, extra: Record<string, unknown> = {}) =>
+    db.prisma.seoWritingDocument.create({
+      data: {
+        siteId,
+        siteDomain: "exemple.com",
+        keyword: "syndic abidjan",
+        title: "Choisir son syndic",
+        status: "VALIDATED",
+        content: "<p>Un premier paragraphe utile pour le lecteur.</p><h2>Suite</h2><p>Texte.</p>",
+        slug: "choisir-son-syndic",
+        seoTitle: "Choisir son syndic à Abidjan",
+        metaDescription: "Les critères pour bien choisir son syndic.",
+        structuredData: JSON_LD,
+        ...extra,
+      },
+    });
+  const restart = async (opts: Parameters<typeof fake.startFakeWordPress>[0]) => {
+    await server?.close();
+    server = await fake.startFakeWordPress(opts);
+  };
+  const sentPost = () => Object.values(server!.state.posts)[0];
+
+  it("transmet le slug et l'extrait, reste en brouillon, sans JSON-LD par défaut", async () => {
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    const state = await (await pubGet(site.id, doc.id)).json();
+    expect(state).toMatchObject({ slug: "choisir-son-syndic", hasStructuredData: true, hasSeoTitle: true, hasMetaDescription: true });
+    const res = await (await pubPost(site.id, doc.id, sendBody())).json();
+    expect(res).toMatchObject({ status: "draft", slug: "choisir-son-syndic", structuredDataIncluded: false });
+    const post = sentPost();
+    expect(post).toMatchObject({ status: "draft", slug: "choisir-son-syndic" });
+    expect(post.excerpt.raw).toBe("Un extrait");
+    expect(post.content.raw).not.toContain("<script");
+    const createReq = server!.requests.find((r) => r.method === "POST" && r.path.includes("/posts"));
+    expect(createReq?.body).toMatchObject({ status: "draft", slug: "choisir-son-syndic", excerpt: "Un extrait" });
+  });
+
+  it("inclut le JSON-LD seulement si la case est cochée, JSON re-sérialisé et balise non fermable", async () => {
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    const res = await (await pubPost(site.id, doc.id, sendBody({ includeStructuredData: true }))).json();
+    expect(res.structuredDataIncluded).toBe(true);
+    const html = sentPost().content.raw;
+    expect(html).toContain('<script type="application/ld+json">');
+    expect(html.match(/<\/script>/g)).toHaveLength(1);
+    expect(sentPost().status).toBe("draft");
+  });
+
+  it("case cochée mais JSON-LD invalide ou absent : envoi réussi sans bloc", async () => {
+    const site = await mkSite();
+    await put(site.id, good());
+    const bad = await enriched(site.id, { structuredData: "pas du json" });
+    const res = await (await pubPost(site.id, bad.id, sendBody({ includeStructuredData: true }))).json();
+    expect(res).toMatchObject({ status: "draft", structuredDataIncluded: false });
+    expect(sentPost().content.raw).not.toContain("<script");
+    expect((await (await pubGet(site.id, bad.id)).json()).hasStructuredData).toBe(false);
+  });
+
+  it("Yoast détecté : titre SEO et méta-description acceptés, APRÈS la création du brouillon", async () => {
+    await restart({ namespaces: ["wp/v2", "yoast/v1"], registeredMetaKeys: ["_yoast_wpseo_title", "_yoast_wpseo_metadesc"] });
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    const res = await (await pubPost(site.id, doc.id, sendBody())).json();
+    expect(res.seoFields).toMatchObject({ plugin: "yoast", status: "accepted" });
+    expect(res.seoFields.message).toContain("Yoast SEO");
+    expect(sentPost().meta).toEqual({ _yoast_wpseo_title: "Choisir son syndic à Abidjan", _yoast_wpseo_metadesc: "Les critères pour bien choisir son syndic." });
+    const posts = server!.requests.filter((r) => r.method === "POST" && /\/posts(\/|\?|$)/.test(r.path));
+    expect(posts[0].path).toMatch(/\/posts(\?|$)/);
+    expect(posts[1].path).toContain("/posts/");
+    expect(posts[1].body).toEqual({ meta: expect.any(Object) });
+    expect(sentPost().status).toBe("draft");
+  });
+
+  it("Rank Math refusé par le site : l'envoi réussit, statut « refused » avec un message clair", async () => {
+    await restart({ namespaces: ["wp/v2", "rankmath/v1"] });
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    const response = await pubPost(site.id, doc.id, sendBody());
+    expect(response.status).toBe(200);
+    const res = await response.json();
+    expect(res).toMatchObject({ status: "draft", seoFields: { plugin: "rank_math", status: "refused" } });
+    expect(res.seoFields.message).toContain("renseignez-les dans WordPress");
+    const saved = await db.prisma.seoWritingDocument.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(saved.wpPostId).toBe(res.postId);
+  });
+
+  it("panne pendant l'écriture des champs SEO : statut « error », envoi réussi", async () => {
+    await restart({ namespaces: ["wp/v2", "yoast/v1"], forceStatus: { "POST posts/100": 500 } });
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    const response = await pubPost(site.id, doc.id, sendBody());
+    expect(response.status).toBe(200);
+    expect((await response.json()).seoFields).toMatchObject({ plugin: "yoast", status: "error" });
+  });
+
+  it("aucune extension : « not_detected » ; rien à transmettre : « nothing_to_send » sans appel à la racine", async () => {
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    expect((await (await pubPost(site.id, doc.id, sendBody())).json()).seoFields).toMatchObject({ plugin: null, status: "not_detected" });
+    const none = await enriched(site.id, { seoTitle: null, metaDescription: "  " });
+    const before = server!.requests.length;
+    const res = await (await pubPost(site.id, none.id, sendBody())).json();
+    expect(res.seoFields).toMatchObject({ plugin: null, status: "nothing_to_send" });
+    expect(server!.requests.slice(before).some((r) => r.method === "GET" && /wp-json\/?(\?|$)/.test(r.path))).toBe(false);
+  });
+
+  it("publication automatique active : JSON-LD refusé (409, aucune requête WordPress), envoi sans JSON-LD accepté ; état signalé", async () => {
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    expect((await (await pubGet(site.id, doc.id)).json()).structuredDataBlockedByAutopublish).toBe(false);
+    await db.prisma.seoCapability.create({ data: { siteId: site.id, capability: "WORDPRESS_PUBLISH", enabled: true } });
+    expect((await (await pubGet(site.id, doc.id)).json()).structuredDataBlockedByAutopublish).toBe(true);
+    const before = server!.requests.length;
+    const refused = await pubPost(site.id, doc.id, sendBody({ includeStructuredData: true }));
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toContain("publication automatique est active");
+    expect(server!.requests).toHaveLength(before);
+    expect(Object.keys(server!.state.posts)).toHaveLength(0);
+    const ok = await pubPost(site.id, doc.id, sendBody());
+    expect(ok.status).toBe(200);
+    expect(sentPost().content.raw).not.toContain("<script");
+    // Capacité désactivée : le JSON-LD repasse.
+    await db.prisma.seoCapability.update({ where: { siteId_capability: { siteId: site.id, capability: "WORDPRESS_PUBLISH" } }, data: { enabled: false } });
+    expect((await pubPost(site.id, doc.id, sendBody({ includeStructuredData: true }))).status).toBe(200);
+  });
+
+  it("sans l'option writeSeoPluginFields (chemin automatique) : mêmes requêtes qu'avant, aucune détection ni écriture meta, seoFields « not_requested »", async () => {
+    await restart({ namespaces: ["wp/v2", "yoast/v1", "rankmath/v1"], registeredMetaKeys: ["_yoast_wpseo_title", "_yoast_wpseo_metadesc"] });
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    const { publishDocument } = await import("@/lib/seo/wordpress/service");
+    const before = server!.requests.length;
+    const res = await publishDocument(site.id, doc.id, sendBody());
+    expect(res.seoFields).toMatchObject({ plugin: null, status: "not_requested" });
+    const made = server!.requests.slice(before);
+    expect(made.some((r) => r.method === "GET" && /wp-json\/?(\?|$)/.test(r.path))).toBe(false);
+    expect(made.some((r) => r.path.includes("rankmath"))).toBe(false);
+    expect(made.filter((r) => r.method === "POST")).toHaveLength(2); // création de l'étiquette « Nouveauté » + du brouillon
+    expect(made.some((r) => r.body && typeof r.body === "object" && "meta" in (r.body as object))).toBe(false);
+    expect(sentPost().meta).toEqual({});
+  });
+
+  it("document antérieur (champs nuls) : état et envoi sans erreur, brouillon, aucun champ ajouté", async () => {
+    const site = await mkSite();
+    await put(site.id, good());
+    const old = await mkDoc(site.id, "VALIDATED");
+    expect(await (await pubGet(site.id, old.id)).json()).toMatchObject({ slug: null, hasStructuredData: false, hasSeoTitle: false, hasMetaDescription: false });
+    const res = await (await pubPost(site.id, old.id, sendBody({ includeStructuredData: true }))).json();
+    expect(res).toMatchObject({ status: "draft", slug: null, structuredDataIncluded: false, seoFields: { status: "nothing_to_send" } });
+    const createReq = server!.requests.find((r) => r.method === "POST" && r.path.includes("/posts"));
+    expect(createReq?.body).not.toHaveProperty("slug");
+  });
+
+  it("slug invalide en base : non transmis ; mise à jour : slug et champs SEO renvoyés sur le même article", async () => {
+    await restart({ namespaces: ["wp/v2", "yoast/v1"], registeredMetaKeys: ["_yoast_wpseo_title", "_yoast_wpseo_metadesc"] });
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id, { slug: "Slug Invalide/x" });
+    const first = await (await pubPost(site.id, doc.id, sendBody())).json();
+    expect(first.slug).toBeNull();
+    expect(sentPost().slug).toBe("");
+    await db.prisma.seoWritingDocument.update({ where: { id: doc.id }, data: { slug: "slug-valide", seoTitle: "Nouveau titre SEO" } });
+    const second = await (await pubPost(site.id, doc.id, sendBody({ newTags: [] }))).json();
+    expect(second).toMatchObject({ postId: first.postId, updated: true, slug: "slug-valide", seoFields: { status: "accepted" } });
+    expect(sentPost()).toMatchObject({ slug: "slug-valide", status: "draft" });
+    expect(sentPost().meta._yoast_wpseo_title).toBe("Nouveau titre SEO");
+    expect(Object.keys(server!.state.posts)).toHaveLength(1);
+  });
+
+  it("refuse une clé inconnue ou un includeStructuredData non booléen (400)", async () => {
+    const site = await mkSite();
+    await put(site.id, good());
+    const doc = await enriched(site.id);
+    expect((await pubPost(site.id, doc.id, sendBody({ includeStructuredData: "oui" }))).status).toBe(400);
+    expect((await pubPost(site.id, doc.id, sendBody({ status: "publish" }))).status).toBe(400);
+    expect(Object.keys(server!.state.posts)).toHaveLength(0);
+  });
+});
+

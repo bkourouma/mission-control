@@ -11,6 +11,8 @@ import {
   type WpHttpResponse,
   type WpPostPayload,
   type WpPostResult,
+  type WpSeoFields,
+  type WpSeoPlugin,
   type WpTerm,
   type WpTransport,
 } from "./types";
@@ -31,6 +33,13 @@ export interface WordPressClient {
   /** Vérifie que l'article est encore modifiable (brouillon ou en attente) ; sinon ALREADY_LIVE ou POST_GONE. */
   assertEditable(id: number): Promise<void>;
   updateDraft(id: number, payload: WpPostPayload): Promise<WpPostResult>;
+  /** Extension de référencement du site (Yoast SEO ou Rank Math) d'après les espaces de noms de l'API REST, sinon `null`. */
+  detectSeoPlugin(): Promise<WpSeoPlugin | null>;
+  /**
+   * Tente d'écrire le titre SEO et la méta-description de l'article dans l'extension. Vrai SEULEMENT si WordPress renvoie les
+   * valeurs identiques ; faux si le site les ignore ou les refuse. Ne change jamais le statut de l'article.
+   */
+  writeSeoFields(id: number, plugin: WpSeoPlugin, fields: Partial<WpSeoFields>): Promise<boolean>;
 }
 
 export interface WordPressClientOptions {
@@ -48,6 +57,16 @@ export interface WordPressPublicationClient extends WordPressClient {
 }
 
 const MAX_TERM_PAGES = 3;
+
+/**
+ * Clés de métadonnées SEO par extension.
+ * Forme à confirmer au premier appel réel : Yoast et Rank Math n'exposent ces clés dans `meta` de l'API REST que si le site les a
+ * enregistrées (`register_post_meta` avec `show_in_rest`) ; sinon l'API les ignore en silence (d'où la relecture de la réponse).
+ */
+const SEO_META_KEYS: Record<WpSeoPlugin, { title: string; description: string }> = {
+  yoast: { title: "_yoast_wpseo_title", description: "_yoast_wpseo_metadesc" },
+  rank_math: { title: "rank_math_title", description: "rank_math_description" },
+};
 
 /* ───────────── Utilitaires ───────────── */
 
@@ -111,8 +130,10 @@ export function createWordPressClient(opts: WordPressClientOptions): WordPressPu
           .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
           .join("&")
       : "";
-    if (m === "pretty") return `${baseUrl}/wp-json/wp/v2/${path}${qs ? `?${qs}` : ""}`;
-    return `${baseUrl}/?rest_route=/wp/v2/${path}${qs ? `&${qs}` : ""}`;
+    // Un chemin qui commence par « / » est une route complète (racine, autre espace de noms) ; sinon c'est une route `wp/v2`.
+    const route = path.startsWith("/") ? path : `/wp/v2/${path}`;
+    if (m === "pretty") return `${baseUrl}/wp-json${route}${qs ? `?${qs}` : ""}`;
+    return `${baseUrl}/?rest_route=${route}${qs ? `&${qs}` : ""}`;
   }
 
   async function rawSend(
@@ -232,6 +253,7 @@ export function createWordPressClient(opts: WordPressClientOptions): WordPressPu
 
   function postBody(payload: WpPostPayload): Record<string, unknown> {
     const b: Record<string, unknown> = { title: payload.title, content: payload.contentHtml, excerpt: payload.excerpt };
+    if (payload.slug) b.slug = payload.slug;
     if (payload.categoryIds.length > 0) b.categories = payload.categoryIds;
     if (payload.tagIds.length > 0) b.tags = payload.tagIds;
     return b;
@@ -274,7 +296,59 @@ export function createWordPressClient(opts: WordPressClientOptions): WordPressPu
     }
   }
 
+  /** Vrai si la réponse WordPress renvoie, dans `meta`, exactement les valeurs envoyées. */
+  function metaEchoed(json: unknown, sent: Record<string, string>): boolean {
+    const meta = isPlainObject(json) ? json.meta : null;
+    if (!isPlainObject(meta)) return false;
+    return Object.entries(sent).every(([key, value]) => typeof meta[key] === "string" && (meta[key] as string).trim() === value);
+  }
+
+  async function writeSeoFields(id: number, plugin: WpSeoPlugin, fields: Partial<WpSeoFields>): Promise<boolean> {
+    assertId(id);
+    // Jamais d'écriture sur un article qui n'est plus brouillon / en attente (publié, planifié, supprimé : erreur WordPressError).
+    await assertEditable(id);
+    const keys = SEO_META_KEYS[plugin];
+    const meta: Record<string, string> = {};
+    const title = fields.title?.trim();
+    const description = fields.description?.trim();
+    if (title) meta[keys.title] = title;
+    if (description) meta[keys.description] = description;
+    if (Object.keys(meta).length === 0) return false;
+    let accepted = false;
+    try {
+      // Corps = `meta` seul : ni statut, ni contenu. Forme à confirmer au premier appel réel.
+      const { json } = await request("POST", `posts/${id}`, undefined, { meta }, "update");
+      accepted = metaEchoed(json, meta);
+    } catch (e) {
+      // Un refus de WordPress sur ces métadonnées n'est pas une panne ; tout autre échec remonte.
+      if (!(e instanceof WordPressError) || (e.code !== "FORBIDDEN" && e.code !== "INVALID_DATA")) throw e;
+    }
+    if (!accepted && plugin === "rank_math") {
+      // Seconde tentative propre à Rank Math : route `rankmath/v1/updateMeta` (forme à confirmer au premier appel réel).
+      // Elle ne renvoie pas les valeurs : on relit l'article pour vérifier. Si la relecture ne montre rien, c'est « refusé ».
+      try {
+        await request("POST", "/rankmath/v1/updateMeta", undefined, { objectType: "post", objectID: id, meta }, "update");
+        const { json } = await request("GET", `posts/${id}`, { context: "edit", _fields: "id,meta" }, undefined, "read");
+        accepted = metaEchoed(json, meta);
+      } catch (e) {
+        // Route absente, refusée ou illisible : la seconde tentative n'a simplement pas abouti.
+        if (!(e instanceof WordPressError)) throw e;
+      }
+    }
+    return accepted;
+  }
+
   return {
+    async detectSeoPlugin() {
+      // Racine de l'API REST : lecture défensive, seuls les noms d'espaces de noms comptent.
+      const { json } = await request("GET", "/", { _fields: "namespaces" }, undefined, "read");
+      const raw = isPlainObject(json) && Array.isArray(json.namespaces) ? json.namespaces : [];
+      const names = raw.filter((n): n is string => typeof n === "string").map((n) => n.toLowerCase());
+      if (names.includes("yoast/v1")) return "yoast";
+      if (names.includes("rankmath/v1")) return "rank_math";
+      return null;
+    },
+    writeSeoFields,
     async assertCanPublish() {
       const { json } = await request("GET", "users/me", { context: "edit" }, undefined, "test");
       const capabilities = isPlainObject(json) ? json.capabilities : null;

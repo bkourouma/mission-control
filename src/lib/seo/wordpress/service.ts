@@ -6,7 +6,7 @@
 import { decryptJson, encryptJson } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
-import { buildPostPayload, suggestExcerpt } from "./article";
+import { appendStructuredData, buildPostPayload, suggestExcerpt, validSlug } from "./article";
 import { createWordPressClient, type WordPressClient, type WordPressPublicationClient } from "./client";
 import { wpErrorUserMessage } from "./errors";
 import { wordpressConnectionInputSchema, wordpressPublishRequestSchema, wordpressTestInputSchema } from "./schemas";
@@ -17,8 +17,10 @@ import {
   type WordPressConnectionDto,
   type WordPressPublishResultDto,
   type WordPressPublishStateDto,
+  type WordPressSeoFieldsDto,
   type WordPressTermsDto,
   type WordPressTestDto,
+  type WpSeoPlugin,
   type WpTransport,
 } from "./types";
 
@@ -199,11 +201,25 @@ function sendBlockReason(doc: { status: string; content: string }): string | nul
   return null;
 }
 
+/**
+ * Vrai si la capacité « WORDPRESS_PUBLISH » (publication automatique) est active sur le site. Même lecture que le moteur
+ * (src/lib/seo/operations/publication.ts, tickWordPressPublications). Lecture directe de la table : importer
+ * operations/capacites créerait un cycle (capacites → qualification → ce service).
+ */
+async function isAutopublishActive(siteId: string): Promise<boolean> {
+  const row = await prisma.seoCapability.findUnique({ where: { siteId_capability: { siteId, capability: "WORDPRESS_PUBLISH" } }, select: { enabled: true } });
+  return row?.enabled === true;
+}
+
+const STRUCTURED_DATA_AUTOPUBLISH_MESSAGE =
+  "La publication automatique est active sur ce site : les données structurées ne peuvent pas être ajoutées au contenu. Décochez la case « Inclure les données structurées » (ou désactivez la publication automatique) puis réessayez.";
+
 export async function getPublishState(siteId: string, docId: string): Promise<WordPressPublishStateDto> {
   const site = await requireSite(siteId);
   const doc = await loadDocument(siteId, docId);
   const conn = await prisma.seoWordPressConnection.findUnique({ where: { siteId }, select: { defaultCategoryId: true } });
   const reason = site.archived ? ARCHIVED_MESSAGE : sendBlockReason(doc);
+  const structuredDataBlockedByAutopublish = await isAutopublishActive(siteId);
   return {
     configured: conn !== null,
     canSend: conn !== null && reason === null,
@@ -215,15 +231,65 @@ export async function getPublishState(siteId: string, docId: string): Promise<Wo
     defaultCategoryId: conn?.defaultCategoryId ?? null,
     suggestedTitle: doc.title.trim() || doc.keyword,
     suggestedExcerpt: suggestExcerpt(doc.content),
+    slug: validSlug(doc.slug),
+    hasStructuredData: appendStructuredData("", doc.structuredData).included,
+    hasSeoTitle: Boolean(doc.seoTitle?.trim()),
+    hasMetaDescription: Boolean(doc.metaDescription?.trim()),
+    structuredDataBlockedByAutopublish,
   };
+}
+
+const SEO_PLUGIN_LABEL: Record<WpSeoPlugin, string> = { yoast: "Yoast SEO", rank_math: "Rank Math" };
+
+/**
+ * Titre SEO et méta-description vers l'extension de référencement du site (Yoast SEO ou Rank Math), APRÈS l'envoi du brouillon.
+ * Ne lève JAMAIS : tout échec devient un statut, l'envoi de l'article reste réussi.
+ */
+async function sendSeoFields(client: WordPressClient, postId: number, doc: { seoTitle: string | null; metaDescription: string | null }): Promise<WordPressSeoFieldsDto> {
+  const title = doc.seoTitle?.trim() ?? "";
+  const description = doc.metaDescription?.trim() ?? "";
+  if (!title && !description) {
+    return { plugin: null, status: "nothing_to_send", message: "Ce texte n'a ni titre SEO ni méta-description à transmettre à une extension de référencement." };
+  }
+  let plugin: WpSeoPlugin | null = null;
+  try {
+    plugin = await client.detectSeoPlugin();
+    if (!plugin) {
+      return {
+        plugin: null,
+        status: "not_detected",
+        message: "Aucune extension de référencement (Yoast SEO ou Rank Math) n'a été détectée sur le site : le titre SEO et la méta-description n'ont pas été transmis. Renseignez-les dans WordPress si besoin.",
+      };
+    }
+    const label = SEO_PLUGIN_LABEL[plugin];
+    const accepted = await client.writeSeoFields(postId, plugin, { title, description });
+    return accepted
+      ? { plugin, status: "accepted", message: `Le titre SEO et la méta-description ont été transmis à ${label}.` }
+      : { plugin, status: "refused", message: `Le site n'a pas accepté le titre SEO et la méta-description pour ${label} : renseignez-les dans WordPress. L'article, lui, a bien été envoyé.` };
+  } catch {
+    const label = plugin ? ` pour ${SEO_PLUGIN_LABEL[plugin]}` : "";
+    return { plugin, status: "error", message: `Le titre SEO et la méta-description n'ont pas pu être transmis${label} : renseignez-les dans WordPress. L'article, lui, a bien été envoyé.` };
+  }
 }
 
 const sending = new Set<string>();
 
+export interface PublishDocumentOptions {
+  /**
+   * Écrit le titre SEO et la méta-description dans Yoast / Rank Math (détection de l'extension + écriture `meta`). FAUX par défaut :
+   * le chemin automatique (superviseur) fait alors exactement les mêmes requêtes qu'avant, et `seoFields.status` vaut « not_requested ».
+   * Seule la route manuelle d'envoi passe `true`.
+   */
+  writeSeoPluginFields?: boolean;
+}
+
 /** Envoie le texte en brouillon (création) ou met à jour le même article. Jamais de publication. */
-export async function publishDocument(siteId: string, docId: string, rawInput: unknown): Promise<WordPressPublishResultDto> {
+export async function publishDocument(siteId: string, docId: string, rawInput: unknown, options: PublishDocumentOptions = {}): Promise<WordPressPublishResultDto> {
   await requireSite(siteId, { active: true });
   const input = wordpressPublishRequestSchema.parse(rawInput);
+  // Le moteur de publication automatique compare le contenu du brouillon à celui qu'il calcule (sans JSON-LD) : un bloc ajouté
+  // ici le ferait refuser (409) et bloquerait toutes les publications du site. On refuse donc, sans ignorer en silence.
+  if (input.includeStructuredData && (await isAutopublishActive(siteId))) throw new HttpError(409, STRUCTURED_DATA_AUTOPUBLISH_MESSAGE);
   if (!isPlausibleId(docId)) throw notFound("Document");
   // Verrou pris AVANT de lire le document : sinon un envoi qui se termine entre cette lecture et le verrou laisse un
   // `wpPostId` périmé (null) et le second envoi crée un deuxième brouillon au lieu de mettre à jour le premier.
@@ -250,6 +316,8 @@ export async function publishDocument(siteId: string, docId: string, rawInput: u
       excerpt: input.excerpt,
       categoryIds: input.categoryIds,
       tagIds: [...input.tagIds, ...newTags.map((t) => t.id)],
+      slug: doc.slug,
+      ...(input.includeStructuredData ? { structuredData: doc.structuredData } : {}),
     });
     const result = previousId !== null ? await client.updateDraft(previousId, payload) : await client.createDraft(payload);
     const sentAt = new Date();
@@ -261,7 +329,20 @@ export async function publishDocument(siteId: string, docId: string, rawInput: u
     } catch {
       throw new HttpError(500, `L'article a bien été envoyé à WordPress (numéro ${result.id}) mais son suivi n'a pas pu être enregistré : retrouvez-le dans WordPress.`);
     }
-    return { postId: result.id, editUrl: result.editUrl, status: result.status, sentAt: sentAt.toISOString(), updated: previousId !== null };
+    // Étape facultative, après le brouillon et son suivi : un refus ou une panne ne fait jamais échouer l'envoi.
+    const seoFields: WordPressSeoFieldsDto = options.writeSeoPluginFields
+      ? await sendSeoFields(client, result.id, doc)
+      : { plugin: null, status: "not_requested", message: "L'écriture du titre SEO et de la méta-description dans une extension SEO n'a pas été demandée." };
+    return {
+      postId: result.id,
+      editUrl: result.editUrl,
+      status: result.status,
+      sentAt: sentAt.toISOString(),
+      updated: previousId !== null,
+      slug: payload.slug ?? null,
+      structuredDataIncluded: input.includeStructuredData && appendStructuredData("", doc.structuredData).included,
+      seoFields,
+    };
   } finally {
     sending.delete(docId);
   }

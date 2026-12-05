@@ -110,6 +110,15 @@ describe("sélection", () => {
     expect(sel.map((a) => a.id)).toEqual([fresh.id]);
   });
 
+  it("écarte la hausse inhabituelle du trafic (information) et elle seule", () => {
+    const up = alert({ kind: "traffic_anomaly", severity: "info" });
+    const down = alert({ kind: "traffic_anomaly", severity: "warning" });
+    const crit = alert({ kind: "traffic_anomaly", severity: "critical" });
+    const kw = alert({ kind: "new_keywords", severity: "info" });
+    const custom = alert({ kind: "custom", severity: "info" });
+    expect(selectAlerts([up, down, crit, kw, custom], none, DEFAULT_MAIL_SWITCHES, NOW).map((a) => a.id).sort()).toEqual([down.id, crit.id, kw.id, custom.id].sort());
+  });
+
   it("tri : gravité puis ancienneté", () => {
     const info = alert({ severity: "info", firstSeenAt: hoursAgo(5) });
     const warnNew = alert({ severity: "warning", firstSeenAt: hoursAgo(1) });

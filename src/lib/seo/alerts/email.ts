@@ -18,7 +18,7 @@ import {
   MAIL_BATCH_KIND,
   MAIL_BATCH_PREFIX,
   MAIL_LOG_KIND,
-  MAIL_PREFIX,
+  MAIL_MORE_PREFIX,
   MAX_AGE_MS,
   buildAlertEmail,
   mailBatchKey,
@@ -32,16 +32,17 @@ import {
   type MailAlert,
   type MailSwitches,
 } from "./email-logic";
-import { ALERT_KINDS } from "./types";
+import { ALERT_KINDS, SILENT_ALERT_WHERE } from "./types";
 
 export const NO_SENDER_MESSAGE = "aucun compte expéditeur";
 export const SEND_FAILED_MESSAGE = "L'e-mail n'a pas pu être envoyé.";
 
 /**
- * Lignes de journal et alertes lues au plus par site et par passage. L'horloge injectée (`now`) date aussi les journaux :
- * le délai de réessai et la limite horaire restent cohérents (et testables).
+ * Alertes lues au plus par site et par passage. Les journaux lus sont ceux de CES alertes (clés exactes) et les lignes de
+ * débordement récentes : aucun plafond arbitraire qui ferait oublier un envoi (les débordements sont bornés par la limite
+ * horaire, 6 par heure et par site). L'horloge injectée (`now`) date aussi les journaux : le délai de réessai et la limite
+ * horaire restent cohérents (et testables).
  */
-const MAX_LOGS = 1000;
 const MAX_READ = 200;
 
 type Send = typeof sendFromAccount;
@@ -92,19 +93,19 @@ async function dispatchSite(
   if (!underHourlyLimit(batchesLastHour)) return "none";
 
   const since = new Date(now.getTime() - MAX_AGE_MS);
-  const [alerts, logs] = await Promise.all([
-    prisma.seoAlert.findMany({
-      where: { siteId: row.siteId, status: "OPEN", firstSeenAt: { gte: since }, kind: { in: [...ALERT_KINDS] } },
-      select: { id: true, kind: true, title: true, severity: true, detail: true, firstSeenAt: true, dedupKey: true, rule: { select: { enabled: true } } },
-      orderBy: { firstSeenAt: "asc" },
-      take: MAX_READ,
-    }),
-    prisma.alertLog.findMany({
-      where: { dedupKey: { startsWith: MAIL_PREFIX }, updatedAt: { gte: since } },
-      select: { dedupKey: true, status: true, attempts: true, updatedAt: true },
-      take: MAX_LOGS,
-    }),
-  ]);
+  const alerts = await prisma.seoAlert.findMany({
+    where: { siteId: row.siteId, status: "OPEN", firstSeenAt: { gte: since }, kind: { in: [...ALERT_KINDS] }, NOT: SILENT_ALERT_WHERE },
+    select: { id: true, kind: true, title: true, severity: true, detail: true, firstSeenAt: true, dedupKey: true, rule: { select: { enabled: true } } },
+    orderBy: { firstSeenAt: "asc" },
+    take: MAX_READ,
+  });
+  if (!alerts.length) return "none";
+  // Journaux de CES alertes seulement (clés exactes), plus les lignes « …et N autres » récentes, qui listent les identifiants
+  // résumés : les journaux des autres sites ne peuvent plus repousser ceux du site hors de la lecture.
+  const logs = await prisma.alertLog.findMany({
+    where: { OR: [{ dedupKey: { in: alerts.map((a) => mailKey(a.id)) } }, { dedupKey: { startsWith: MAIL_MORE_PREFIX }, updatedAt: { gte: since } }] },
+    select: { dedupKey: true, status: true, attempts: true, updatedAt: true },
+  });
   const mailAlerts: MailAlert[] = alerts.map((a) => ({ ...a, ruleEnabled: a.rule ? a.rule.enabled : null }));
   const selected = selectAlerts(mailAlerts, summarizeLogs(logs, now, RETRY_DELAY_MS, MAX_ATTEMPTS), row.switches, now);
   if (!selected.length) return "none";

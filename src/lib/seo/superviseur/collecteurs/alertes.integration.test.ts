@@ -103,6 +103,44 @@ describe("collecteAlertes", () => {
     expect(r.candidates.filter((x) => x.kind === "EXTERNAL_MANUAL")).toHaveLength(2); // traffic_drop et custom
   });
 
+  it("variation inhabituelle du trafic : une baisse devient une action manuelle avec sa phrase, une hausse n'en donne aucune", async () => {
+    const site = await mkSite();
+    const baisse = await mkAlert(site.id, {
+      kind: "traffic_anomaly",
+      dedupKey: `seo:traffic_anomaly:${site.id}:2026-12-02:clicks`,
+      subject: "exemple.com",
+      title: "Variation inhabituelle du trafic : 62 % de clics en moins qu'un mardi habituel (2 décembre)",
+      severity: "critical",
+      detail: JSON.stringify({ before: 120, after: 45, unit: "clics", note: "62 % de clics en moins qu'un mardi habituel." }),
+    });
+    const faible = await mkAlert(site.id, { kind: "traffic_anomaly", dedupKey: `seo:traffic_anomaly:${site.id}:2026-12-03:impressions`, subject: "exemple.com", severity: "warning" });
+    await mkAlert(site.id, {
+      kind: "traffic_anomaly",
+      dedupKey: `seo:traffic_anomaly:${site.id}:2026-12-04:clicks`,
+      subject: "exemple.com",
+      title: "Variation inhabituelle du trafic : 80 % de clics en plus qu'un jeudi habituel (4 décembre)",
+      severity: "info",
+      detail: JSON.stringify({ before: 100, after: 180, unit: "clics", note: "80 % de clics en plus qu'un jeudi habituel." }),
+    });
+
+    const r = await mod.collecteAlertes(ctxOf(site.id));
+    expect(r.candidates.map((c) => c.sourceRef).sort()).toEqual([baisse.id, faible.id].sort()); // la hausse (info) est écartée
+    const c = r.candidates.find((x) => x.sourceRef === baisse.id)!;
+    expect(c.kind).toBe("EXTERNAL_MANUAL");
+    expect(c.priority).toBe("HIGH");
+    expect(c.detail).toBe(
+      "Le 2 décembre, le trafic de exemple.com a baissé de façon inhabituelle (62 % de clics en moins qu'un mardi habituel) : vérifiez si c'est ponctuel (panne, indexation, changement de site) avant d'agir.",
+    );
+    expect(c.detail).not.toContain("personnalisée");
+    expect(c.rationale).toBe("Avant : 120 clics ; après : 45 clics");
+    expect(r.candidates.find((x) => x.sourceRef === faible.id)!.detail).toContain("Le 3 décembre, le trafic de exemple.com a baissé");
+
+    // Une hausse seule : rien à lire, y compris avec `since`.
+    await db.prisma.seoAlert.deleteMany({ where: { id: { in: [baisse.id, faible.id] } } });
+    expect((await mod.collecteAlertes(ctxOf(site.id))).candidates).toEqual([]);
+    expect(await mod.collecteAlertes(ctxOf(site.id, { since: T1 }))).toEqual({ source: "ALERT", unchanged: true, candidates: [] });
+  });
+
   it("contentKind : brouillon WordPress quand le site a une connexion WordPress", async () => {
     const site = await mkSite();
     const a = await mkAlert(site.id, { kind: "leave_top10", subject: "mot", title: "Sortie" });

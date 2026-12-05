@@ -1,9 +1,14 @@
 /**
- * Détection d'anomalie du trafic Search Console : pour le dernier jour exploitable, compare les clics et les impressions au
- * même jour de semaine des 8 semaines précédentes (médiane + écart absolu médian, score robuste). Fonctions pures : aucun
- * import de Prisma, aucune lecture d'horloge. Les deux derniers jours de la série (incomplets chez Google) sont ignorés.
+ * Détection d'anomalie du trafic Search Console : pour le jour évalué, compare les clics et les impressions au même jour de
+ * semaine des 8 semaines précédentes (médiane + écart absolu médian, score robuste). Fonctions pures : aucun import de
+ * Prisma, aucune lecture d'horloge.
+ *
+ * Jour évalué : le dernier jour publié par Google ET importé pour le site (voir `lastJudgeableDay`), sans nouveau décalage :
+ * l'import ne lit que les données définitives de Google, un jour présent est donc complet. Google ne renvoie AUCUNE ligne
+ * pour un jour sans clic ni impression : un jour absent, compris entre le premier jour importé et le jour évalué, vaut donc
+ * 0 clic et 0 impression (une chute totale du trafic est jugée, pas masquée par le jour précédent).
  */
-import { shiftDays } from "@/lib/seo/period";
+import { GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
 import type { AlertSeverity } from "./types";
 
 export type AnomalyMetric = "clicks" | "impressions";
@@ -36,8 +41,17 @@ export interface AnomalyFinding {
 export const REFERENCE_WEEKS = 8;
 /** Semaines de référence présentes au minimum pour rendre un verdict. */
 export const MIN_REFERENCE_WEEKS = 6;
-/** Nombre de jours les plus récents de la série ignorés (données incomplètes chez Google). */
-export const IGNORED_RECENT_DAYS = 2;
+/**
+ * Un jour absent après le dernier jour présent n'est compté à zéro que si des imports réussis l'ont demandé à Google au
+ * moins ce nombre de jours après lui (heure de Los Angeles) : le délai normal de publication (GSC_LAG_DAYS) plus un jour.
+ */
+export const ZERO_CONFIRM_LAG_DAYS = GSC_LAG_DAYS + 1;
+/**
+ * Nombre d'imports réussis distincts qui doivent confirmer un jour absent (chacun l'ayant demandé au moins
+ * ZERO_CONFIRM_LAG_DAYS jours après lui). Avec l'import quotidien (4 derniers jours relus), une chute totale du trafic est
+ * donc jugée environ 4 jours après les faits.
+ */
+export const MIN_CONFIRMING_IMPORTS = 2;
 /** Volume minimal habituel (médiane) sous lequel on ne juge pas. */
 export const MIN_MEDIAN_CLICKS = 20;
 export const MIN_MEDIAN_IMPRESSIONS = 200;
@@ -68,23 +82,76 @@ function median(values: number[]): number {
   return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-/** Jour évalué : le plus récent jour présent dont la date est au plus (date la plus récente − 2 jours). */
-export function evaluatedDay(series: readonly DailyPoint[]): string | null {
-  if (series.length === 0) return null;
-  let latest = series[0].date;
-  for (const p of series) if (p.date > latest) latest = p.date;
-  const limit = shiftDays(latest, -IGNORED_RECENT_DAYS);
-  let best: string | null = null;
-  for (const p of series) if (p.date <= limit && (best === null || p.date > best)) best = p.date;
-  return best;
+/** Bornes de la série : ce qui est connu du site. */
+export interface SeriesBounds {
+  /** Premier jour importé du site : avant lui, un jour absent est inconnu (pas zéro). Défaut : le plus ancien jour de la série. */
+  firstDay?: string | null;
+  /** Jour évalué (voir `lastJudgeableDay`). Défaut : le plus récent jour de la série. */
+  lastDay?: string | null;
+  /**
+   * Premier jour réellement lu en base : avant lui, un jour absent n'a pas été lu (inconnu, pas zéro). Défaut : aucune
+   * limite (la série contient tout l'historique utile).
+   */
+  readFrom?: string | null;
 }
 
-function judge(metric: AnomalyMetric, day: string, byDate: Map<string, number>, minMedian: number): AnomalyFinding | null {
-  const value = byDate.get(day);
+/** Jour évalué : `lastDay` s'il est donné, sinon le plus récent jour présent ; null sans aucun jour importé. */
+export function evaluatedDay(series: readonly DailyPoint[], lastDay?: string | null): string | null {
+  if (series.length === 0) return null;
+  if (lastDay) return lastDay;
+  let latest = series[0].date;
+  for (const p of series) if (p.date > latest) latest = p.date;
+  return latest;
+}
+
+/** Import Search Console réussi du site : plage demandée à Google et début de l'import. */
+export interface GscImportRun {
+  rangeFrom: string | null;
+  rangeTo: string | null;
+  startedAt: Date;
+}
+
+/**
+ * Dernier jour jugeable du site :
+ *  - le plus récent jour présent (`latestPresent`) : Google l'a publié et l'import l'a écrit en entier ;
+ *  - au-delà, jour après jour, tant que ce jour (1) a été demandé à Google par au moins MIN_CONFIRMING_IMPORTS imports
+ *    RÉUSSIS du site, chacun lancé au moins ZERO_CONFIRM_LAG_DAYS jours après lui (heure de Los Angeles), et (2) est déjà
+ *    publié pour un autre site (`publishedElsewhere` : plus récent jour présent chez les autres sites). Google l'avait donc
+ *    publié et n'a rien renvoyé pour ce site, deux fois : le jour vaut zéro. Sans ces preuves (retard de publication chez
+ *    Google, imports pas encore passés, site unique), on s'arrête au dernier jour présent : un jour pas encore publié n'est
+ *    jamais jugé. Délai d'une chute à zéro : environ 4 jours.
+ * Null quand aucun jour n'est importé.
+ */
+export function lastJudgeableDay(latestPresent: string | null, runs: readonly GscImportRun[], publishedElsewhere: string | null): string | null {
+  if (!latestPresent) return null;
+  if (!publishedElsewhere || publishedElsewhere <= latestPresent) return latestPresent;
+  const spans: { from: string; to: string }[] = [];
+  for (const r of runs) {
+    if (!r.rangeFrom || !r.rangeTo) continue;
+    const confirmed = shiftDays(todayIso(r.startedAt, "America/Los_Angeles"), -ZERO_CONFIRM_LAG_DAYS);
+    const to = r.rangeTo < confirmed ? r.rangeTo : confirmed;
+    if (to >= r.rangeFrom) spans.push({ from: r.rangeFrom, to });
+  }
+  let last = latestPresent;
+  for (;;) {
+    const next = shiftDays(last, 1);
+    if (next > publishedElsewhere) break;
+    let confirmations = 0;
+    for (const s of spans) if (s.from <= next && next <= s.to) confirmations++;
+    if (confirmations < MIN_CONFIRMING_IMPORTS) break;
+    last = next;
+  }
+  return last;
+}
+
+function judge(metric: AnomalyMetric, day: string, byDate: Map<string, number>, minMedian: number, zeroFrom: string): AnomalyFinding | null {
+  // Jour absent mais lu et compris entre le premier jour importé et le jour évalué : Google n'a renvoyé aucune ligne, il vaut 0.
+  const at = (d: string): number | undefined => byDate.get(d) ?? (d >= zeroFrom && d <= day ? 0 : undefined);
+  const value = at(day);
   if (value === undefined) return null;
   const refs: number[] = [];
   for (let k = 1; k <= REFERENCE_WEEKS; k++) {
-    const v = byDate.get(shiftDays(day, -7 * k));
+    const v = at(shiftDays(day, -7 * k));
     if (v !== undefined) refs.push(v);
   }
   if (refs.length < MIN_REFERENCE_WEEKS) return null;
@@ -98,13 +165,23 @@ function judge(metric: AnomalyMetric, day: string, byDate: Map<string, number>, 
   return { metric, day, weekday: weekdayName(day), value, median: med, z, pctChange, direction: value > med ? "hausse" : "baisse" };
 }
 
-/** Anomalies du jour évalué : une entrée par métrique (clics, impressions) réellement anormale ; tableau vide sinon. */
-export function detectTrafficAnomalies(series: readonly DailyPoint[]): AnomalyFinding[] {
-  const day = evaluatedDay(series);
+/**
+ * Anomalies du jour évalué : une entrée par métrique (clics, impressions) réellement anormale ; tableau vide sinon.
+ * Sans bornes : du plus ancien au plus récent jour de la série.
+ */
+export function detectTrafficAnomalies(series: readonly DailyPoint[], bounds: SeriesBounds = {}): AnomalyFinding[] {
+  const day = evaluatedDay(series, bounds.lastDay);
   if (!day) return [];
+  let first = bounds.firstDay ?? series[0].date;
+  if (!bounds.firstDay) for (const p of series) if (p.date < first) first = p.date;
+  if (day < first) return [];
+  // Un jour absent ne vaut 0 que s'il est à la fois importé (après le premier jour) et lu (dans la fenêtre lue).
+  const zeroFrom = bounds.readFrom && bounds.readFrom > first ? bounds.readFrom : first;
   const clicks = new Map(series.map((p) => [p.date, p.clicks]));
   const impressions = new Map(series.map((p) => [p.date, p.impressions]));
-  return [judge("clicks", day, clicks, MIN_MEDIAN_CLICKS), judge("impressions", day, impressions, MIN_MEDIAN_IMPRESSIONS)].filter((f): f is AnomalyFinding => f !== null);
+  return [judge("clicks", day, clicks, MIN_MEDIAN_CLICKS, zeroFrom), judge("impressions", day, impressions, MIN_MEDIAN_IMPRESSIONS, zeroFrom)].filter(
+    (f): f is AnomalyFinding => f !== null,
+  );
 }
 
 /** « 62 % de clics en moins qu'un mardi habituel ». */

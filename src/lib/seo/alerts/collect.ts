@@ -29,7 +29,7 @@ import { collectReportNotifications } from "@/lib/seo/reports/notifications";
 import type { PendingAlert } from "@/lib/alerts/rules";
 import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
 import { MAX_OVERFLOW_IDS, MORE_PREFIX, overflowIds, overflowKey } from "./overflow-key";
-import { ALERT_KINDS, ALERT_KIND_SWITCH, DEFAULT_SITE_ALERT_SETTINGS, parseAlertDetail, type AlertDetail, type AlertDetailValue, type AlertSeverity, type AlertSwitchKey, type SeoAlertKind } from "./types";
+import { ALERT_KINDS, ALERT_KIND_SWITCH, DEFAULT_SITE_ALERT_SETTINGS, parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type AlertDetailValue, type AlertSeverity, type AlertSwitchKey, type SeoAlertKind } from "./types";
 
 /** Durée de vie d'une situation à notifier si le moteur ne donne pas de borne (même valeur que le moteur). */
 const DEFAULT_MAX_AGE_MS = 12 * 3_600_000;
@@ -154,6 +154,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
       notifiedAt: null,
       firstSeenAt: { gte: since },
       kind: { in: [...ALERT_KINDS] },
+      NOT: SILENT_ALERT_WHERE, // hausses du trafic : visibles à l'écran, jamais poussées
       site: { archivedAt: null },
       ...(suppressed.size ? { dedupKey: { notIn: [...suppressed] } } : {}),
     },

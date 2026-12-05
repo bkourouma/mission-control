@@ -83,6 +83,7 @@ describe("alertObjectLink", () => {
     }
     expect(link("new_keywords").href).toBe("/seo/s1/search-console");
     expect(link("traffic_drop").href).toBe("/seo/s1/trafic");
+    expect(link("traffic_anomaly")).toEqual({ href: "/seo/s1/trafic", label: "Voir le trafic", external: false });
     expect(link("new_blocking_issue").href).toBe("/seo/s1/audit/problemes");
   });
   it("page en erreur : page elle-même si l'adresse est sûre", () => {

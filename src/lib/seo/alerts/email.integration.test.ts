@@ -281,4 +281,54 @@ describe("dispatchSeoAlertEmails", () => {
     expect(pending.map((p) => p.key)).toContain(a.dedupKey);
     expect((await prisma().seoAlert.findUniqueOrThrow({ where: { id: a.id } })).notifiedAt).toBeNull();
   });
+
+  it("plus de 1 000 journaux d'e-mail d'autres sites : une alerte déjà envoyée ne repart pas", async () => {
+    const a = await mkAlert();
+    // 1 100 journaux récents d'autres alertes, écrits AVANT celui de l'alerte du site (l'ancienne lecture en gardait 1 000).
+    const others = Array.from({ length: 1100 }, (_, i) => ({ dedupKey: `seomail:autre${i}`, kind: "seo-email", text: "x", status: "SENT", createdAt: hoursAgo(2), updatedAt: hoursAgo(2) }));
+    await prisma().alertLog.createMany({ data: others });
+    await prisma().alertLog.create({ data: { dedupKey: `seomail:${a.id}`, kind: "seo-email", text: "x", status: "SENT", createdAt: hoursAgo(0.5), updatedAt: hoursAgo(0.5) } });
+    const send = okSend();
+    expect(await run(send)).toEqual({ sent: 0, failed: 0 });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("plus de 1 000 journaux d'autres sites : une alerte résumée dans une ligne « …et N autres » ne repart pas", async () => {
+    const a = await mkAlert();
+    const b = await mkAlert();
+    const others = Array.from({ length: 1100 }, (_, i) => ({ dedupKey: `seomail:autre${i}`, kind: "seo-email", text: "x", status: "SENT", createdAt: hoursAgo(2), updatedAt: hoursAgo(2) }));
+    await prisma().alertLog.createMany({ data: others });
+    await prisma().alertLog.create({ data: { dedupKey: `seomail:more:2:${a.id}.${b.id}`, kind: "seo-email", text: "x", status: "SENT", createdAt: hoursAgo(0.5), updatedAt: hoursAgo(0.5) } });
+    const send = okSend();
+    expect(await run(send)).toEqual({ sent: 0, failed: 0 });
+  });
+
+  it("hausse inhabituelle du trafic (information) : jamais envoyée par e-mail", async () => {
+    const up = await mkAlert({ kind: "traffic_anomaly", severity: "info", title: "Variation inhabituelle du trafic : 45 % d'impressions en plus" });
+    const send = okSend();
+    expect(await run(send)).toEqual({ sent: 0, failed: 0 });
+    expect(send).not.toHaveBeenCalled();
+    expect(await prisma().alertLog.count({ where: { dedupKey: `seomail:${up.id}` } })).toBe(0);
+    expect(await prisma().seoAlert.findUniqueOrThrow({ where: { id: up.id } })).toMatchObject({ status: "OPEN" });
+  });
+
+  it("non-régression : tous les autres types et gravités partent par e-mail, la hausse seule est écartée", async () => {
+    const sentKinds = [
+      { kind: "traffic_anomaly", severity: "warning" },
+      { kind: "traffic_anomaly", severity: "critical" },
+      { kind: "new_keywords", severity: "info" },
+      { kind: "traffic_drop", severity: "warning" },
+      { kind: "position_drop", severity: "info" },
+      { kind: "page_error", severity: "critical" },
+      { kind: "competitor_ahead", severity: "warning" },
+      { kind: "digest", severity: "info" },
+      { kind: "custom", severity: "info" },
+    ];
+    for (const over of sentKinds) await mkAlert({ ...over, title: `${over.kind}/${over.severity}` });
+    await mkAlert({ kind: "traffic_anomaly", severity: "info", title: "hausse" });
+    const send = okSend();
+    expect(await run(send)).toEqual({ sent: 1, failed: 0 });
+    expect(send.mock.calls[0]![0].subject).toBe(`Alertes SEO — Test (${sentKinds.length})`);
+    expect(send.mock.calls[0]![0].text).not.toContain("hausse");
+  });
 });

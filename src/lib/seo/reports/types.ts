@@ -73,7 +73,7 @@ export const SOURCE_MEASURES: Record<ReportSource, readonly MeasureDef[]> = {
     { id: "health_score", label: "Score de santé", unit: "score" },
     { id: "errors", label: "Erreurs", unit: "count", lowerIsBetter: true },
     { id: "warnings", label: "Avertissements", unit: "count", lowerIsBetter: true },
-    { id: "notices", label: "Notices", unit: "count", lowerIsBetter: true },
+    { id: "notices", label: "Remarques", unit: "count", lowerIsBetter: true },
     { id: "issues", label: "Problèmes", unit: "count", lowerIsBetter: true },
     { id: "pages_crawled", label: "Pages explorées", unit: "count" },
     { id: "new_issues", label: "Nouveaux problèmes", unit: "count", lowerIsBetter: true },

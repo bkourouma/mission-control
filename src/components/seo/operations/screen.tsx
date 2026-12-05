@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import type { OperationsData } from "@/lib/seo/operations/tableau";
 import { canonicalComparison, describeInspection, formatInstantDayFr } from "@/lib/seo/indexation/labels";
+import { nextInspectionAt } from "@/lib/seo/indexation/schedule-logic";
 import { parseInspection, sameCanonical, type InspectionSnapshot } from "@/lib/seo/indexation/status";
 import { WhatWorked } from "./what-worked";
 import { humaniserDonnees, humaniserTexte, libelle } from "./labels";
@@ -64,6 +65,18 @@ function InspectionResult({ inspection, raw }: { inspection: InspectionSnapshot;
       </details>
     </div>
   );
+}
+
+/**
+ * Phrase de la vérification automatique : l'accueil et les pages importantes sont revérifiés chaque semaine (site relié à
+ * Search Console), avec la date prévue pour l'accueil (7 jours après sa dernière inspection, ou au prochain passage).
+ */
+export function automaticInspectionText(o: { searchConsoleLinked: boolean; homeInspectedAt: string | null; now: Date }): string {
+  if (!o.searchConsoleLinked)
+    return "Reliez une propriété Search Console au site : l’accueil et les pages importantes seront alors revérifiés automatiquement chaque semaine.";
+  const next = nextInspectionAt(o.homeInspectedAt, o.now);
+  const when = Date.parse(next) <= o.now.getTime() ? "au prochain passage automatique (dans l’heure)" : `vers le ${formatInstantDayFr(next)}`;
+  return `L’accueil et les pages importantes sont revérifiés automatiquement chaque semaine dans Search Console. Prochaine vérification de l’accueil : ${when}.`;
 }
 
 /** Demande une confirmation explicite avant une action qui modifie des données ou déclenche un traitement. */
@@ -872,6 +885,13 @@ export function OperationsScreen({
               Search Console renseigne la version présente dans l’index Google.
               Les passages Googlebot sont vérifiés par DNS et conservés 30
               jours.
+            </p>
+            <p className="text-sm">
+              {automaticInspectionText({
+                searchConsoleLinked: data.site.searchConsoleLinked === true,
+                homeInspectedAt: data.indexationCoverage.find((row) => row.path === "/")?.inspectionAt ?? null,
+                now: new Date(),
+              })}
             </p>
             <form
               className="flex flex-wrap gap-3"

@@ -16,6 +16,15 @@ const report = (r: ComparisonRow): ComparisonReport => ({
 const context = { site: { id: "s", domain: "site.com" }, competitors: [{ domain: "x.com" }] } as unknown as CompetitorsContext;
 const html = (r: ComparisonRow) => norm(renderToStaticMarkup(createElement(ComparisonView, { siteId: "s", context, report: report(r) })));
 
+describe("ComparisonView : périmètre des indicateurs", () => {
+  it("dit le périmètre et renvoie vers Positions", () => {
+    const h = html(row(metrics(), metrics()));
+    expect(h).toContain("Ces chiffres portent sur tous les lieux suivis et sur le volume de recherche seul");
+    expect(h).toContain("Search Console");
+    expect(h).toContain('href="/seo/s/positions/vue-ensemble"');
+  });
+});
+
 describe("ComparisonView : position moyenne", () => {
   it("définition unique (classés seulement) et base « N classés sur M » ; plus de « compte pour 100 »", () => {
     const h = html(row(metrics(), metrics({ averagePosition: 8 })));

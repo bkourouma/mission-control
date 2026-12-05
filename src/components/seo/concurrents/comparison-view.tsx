@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { KpiCard, TrendChart, formatCount, formatPosition } from "@/components/seo/ui";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { relativeChange } from "@/components/seo/ui/delta";
@@ -109,6 +110,13 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
             help={HELP.top10}
           />
         </div>
+        <p className="text-xs text-muted-foreground">
+          Ces chiffres portent sur tous les lieux suivis et sur le volume de recherche seul, pour comparer votre site à ses concurrents à armes égales. Pour le lieu choisi et la demande mesurée dans Search Console, voir{" "}
+          <Link href={`/seo/${encodeURIComponent(siteId)}/positions/vue-ensemble`} className="font-medium text-primary underline-offset-4 hover:underline">
+            Positions
+          </Link>
+          .
+        </p>
       </section>
 
       <section aria-labelledby="cmp-chart" className={cn(SEO_CHART_VARS, "space-y-3 rounded-xl border border-border bg-card p-4")}>

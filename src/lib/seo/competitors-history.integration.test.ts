@@ -7,7 +7,7 @@ import { createMemoryKeywordCache } from "@/lib/seo/keywords-research/cache";
 import { backlinksTarget } from "@/lib/seo/backlinks/cost";
 import { BACKLINKS_CACHE_KINDS, BACKLINKS_CACHE_LANGUAGE_CODE, BACKLINKS_CACHE_LOCATION_CODE, SURVEY_LIMITS } from "@/lib/seo/backlinks/types";
 import type { BacklinksSummary } from "@/lib/dataforseo/backlinks-types";
-import { COMPETITOR_REFRESH_MAX_USD_PER_RUN, createPrismaHistoryStore, loadCompetitorHistory, recordCompetitorSnapshot, refreshCompetitorSnapshotsMonthly, type HistoryStore } from "./competitors-history";
+import { COMPETITOR_REFRESH_MAX_USD_PER_RUN, createPrismaHistoryStore, loadCompetitorHistory, domainsToRefresh, recordCompetitorSnapshot, refreshCompetitorSnapshotsMonthly, type HistoryStore } from "./competitors-history";
 import type { LabsDeps } from "./competitors-labs";
 import type { DomainViewData, DomainViewEnvelope } from "./competitors-types";
 
@@ -172,12 +172,34 @@ describe("refreshCompetitorSnapshotsMonthly", () => {
   const run = (read: ReturnType<typeof fakeLabs>["read"], extra: { maxUsd?: number } = {}) =>
     refreshCompetitorSnapshotsMonthly({ now: NOW, ...extra, deps: { store, cache: emptyCache(), log, labs: () => labs, getDomainView: read as never } });
 
-  it("relève chaque concurrent sans instantané du mois, avec le bilan", async () => {
+  it("relève le site puis chaque concurrent sans instantané du mois, avec le bilan", async () => {
     const { read, calls } = fakeLabs({ cost: 0.04 });
     const report = await run(read);
-    expect(report).toEqual({ sites: 1, domains: 2, recorded: 2, skipped: 0, spentUsd: 0.08, stoppedByBudget: false });
-    expect(calls.filter((c) => c.execute)).toHaveLength(2);
-    expect(await prisma.seoCompetitorSnapshot.count({ where: { siteId, month: "2026-10" } })).toBe(2);
+    expect(report).toEqual({ sites: 1, domains: 3, recorded: 3, skipped: 0, spentUsd: 0.12, stoppedByBudget: false });
+    expect(calls.filter((c) => c.execute).map((c) => c.domain)).toEqual(["site.com", "rival.com", "autre.com"]);
+    expect(await prisma.seoCompetitorSnapshot.count({ where: { siteId, month: "2026-10" } })).toBe(3);
+    expect(await prisma.seoCompetitorSnapshot.count({ where: { siteId, domain: "site.com", month: "2026-10" } })).toBe(1);
+  });
+
+  it("le site déjà relevé ce mois-ci n'est pas relu", async () => {
+    await prisma.seoCompetitorSnapshot.create({ data: { siteId, domain: "site.com", month: "2026-10", organicTraffic: 1, keywordsCount: 1, top3: 0, top10: 0 } });
+    const { read, calls } = fakeLabs({ cost: 0.04 });
+    const report = await run(read);
+    expect(report).toMatchObject({ domains: 2, recorded: 2 });
+    expect(calls.some((c) => c.domain === "site.com")).toBe(false);
+  });
+
+  it("le site compte dans le budget : suffisant pour 2 concurrents seuls, pas pour site + 2", async () => {
+    const { read, calls } = fakeLabs({ cost: 0.5 });
+    const report = await run(read, { maxUsd: 1 });
+    // site (0,5) + premier concurrent (0,5) = 1 ; le second concurrent dépasserait.
+    expect(report).toMatchObject({ domains: 3, recorded: 2, spentUsd: 1, stoppedByBudget: true });
+    expect(calls.filter((c) => c.execute).map((c) => c.domain)).toEqual(["site.com", "rival.com"]);
+  });
+
+  it("domainsToRefresh : site en premier, normalisé, sans doublon ; rien sans concurrent", () => {
+    expect(domainsToRefresh({ domain: "https://WWW.Site.com/", competitors: ["rival.com", "site.com", "rival.com"] })).toEqual(["site.com", "rival.com"]);
+    expect(domainsToRefresh({ domain: "site.com", competitors: [] })).toEqual([]);
   });
 
   it("idempotent : tout est à jour = aucun appel du tout", async () => {
@@ -189,16 +211,16 @@ describe("refreshCompetitorSnapshotsMonthly", () => {
   });
 
   it("un cache valide ne coûte rien : lecture seule, instantané enregistré", async () => {
-    const { read, calls } = fakeLabs({ byDomain: { "rival.com": {}, "autre.com": {} } });
+    const { read, calls } = fakeLabs({ byDomain: { "site.com": {}, "rival.com": {}, "autre.com": {} } });
     const report = await run(read);
-    expect(report).toMatchObject({ recorded: 2, spentUsd: 0 });
+    expect(report).toMatchObject({ recorded: 3, spentUsd: 0 });
     expect(calls.every((c) => !c.execute)).toBe(true);
   });
 
   it("s'arrête AVANT de dépasser le budget", async () => {
     const { read, calls } = fakeLabs({ cost: 0.6 });
     const report = await run(read, { maxUsd: 1 });
-    // 0,6 dépensé ; le second concurrent (0,6 de plus = 1,2) dépasserait 1.
+    // 0,6 dépensé pour le site ; le suivant (0,6 de plus = 1,2) dépasserait 1.
     expect(report).toMatchObject({ recorded: 1, spentUsd: 0.6, stoppedByBudget: true });
     expect(calls.filter((c) => c.execute)).toHaveLength(1);
   });
@@ -227,6 +249,14 @@ describe("refreshCompetitorSnapshotsMonthly", () => {
     expect(report).toMatchObject({ sites: 0, recorded: 0 });
   });
 
+  it("site sans code de lieu avec 2 concurrents : 3 domaines ignorés (site compris), aucun appel", async () => {
+    await prisma.site.update({ where: { id: siteId }, data: { country: "ZZ" } });
+    const { read } = fakeLabs();
+    const report = await run(read);
+    expect(read).not.toHaveBeenCalled();
+    expect(report).toMatchObject({ sites: 0, recorded: 0, skipped: 3 });
+  });
+
   it("une erreur sur un concurrent n'arrête pas les suivants", async () => {
     const { read } = fakeLabs({ cost: 0.01 });
     const failing = vi.fn(async (d: LabsDeps, p: { domain: string; execute: boolean }) => {
@@ -234,7 +264,7 @@ describe("refreshCompetitorSnapshotsMonthly", () => {
       return read(d, p);
     });
     const report = await run(failing as never);
-    expect(report).toMatchObject({ recorded: 1, skipped: 1 });
+    expect(report).toMatchObject({ recorded: 2, skipped: 1 });
     expect(log).toHaveBeenCalled();
   });
 });

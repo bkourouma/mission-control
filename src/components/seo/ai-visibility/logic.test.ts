@@ -235,7 +235,9 @@ describe("rang de la marque, tonalité estimée et filtres", () => {
   it("texte complémentaire d'une cellule : rien pour une ancienne donnée", () => {
     expect(cellInsightText({ brandRank: null, sentiment: null })).toBeNull();
     expect(plain(cellInsightText({ brandRank: 1, sentiment: "positive" }) ?? "")).toBe("Rang n° 1 · tonalité estimée : positive");
-    expect(cellInsightText({ brandRank: null, sentiment: "neutral" })).toBe("Tonalité estimée : neutre");
+    // Tonalité stockée mais marque non nommée dans le texte (pas de rang) : aucune tonalité affichée.
+    expect(cellInsightText({ brandRank: null, sentiment: "neutral" })).toBeNull();
+    expect(plain(cellInsightText({ brandRank: 2, sentiment: null }) ?? "")).toBe("Rang n° 2");
   });
   const cell = (state: "cited" | "not_cited" | "failed" | "pending", kind: "none" | "text" | "source" | "both", sentiment: "positive" | "neutral" | "negative" | null = null) => ({
     model: "m", state, kind, sourceRank: null, brandRank: sentiment ? 1 : null, sentiment, resultId: "r",
@@ -252,6 +254,13 @@ describe("rang de la marque, tonalité estimée et filtres", () => {
     expect(ids({ sentiment: "negative" })).toEqual(["b"]);
     expect(ids({ sentiment: "neutral" })).toEqual([]);
     expect(ids({ sentiment: "all" })).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("filtre par tonalité : une cellule sans marque nommée (sans rang) n'a pas de tonalité", () => {
+    const orphan = { model: "m", state: "cited" as const, kind: "source" as const, sourceRank: 1, brandRank: null, sentiment: "positive" as const, resultId: "r" };
+    const rows = [{ promptId: "z", promptText: "z", active: true, cells: [orphan] }] as unknown as Parameters<typeof filterMatrixRows>[0];
+    expect(filterMatrixRows(rows, { ...DEFAULT_MATRIX_VIEW, sentiment: "positive" })).toEqual([]);
+    expect(filterMatrixRows(rows, { ...DEFAULT_MATRIX_VIEW, sentiment: "all" })).toHaveLength(1);
   });
   it("filtre marque citée / non citée dans le texte (d'après le type de mention, valable pour les anciennes données)", () => {
     expect(ids({ textMention: "in_text" })).toEqual(["a", "b"]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brandInsightsByModel, parseBrandRank, parseSentiment } from "./brand-insights";
+import { brandInsightsByModel, effectiveSentiment, parseBrandRank, parseSentiment } from "./brand-insights";
 import type { ScoreRow } from "./types";
 
 const row = (p: Partial<ScoreRow> & { model: string }): ScoreRow => ({ promptId: "p", cited: true, kind: "text", sourceRank: null, competitors: [], ...p });
@@ -19,6 +19,21 @@ describe("brandInsightsByModel", () => {
       { model: "b", rankedAnswers: 1, averageRank: 3, sentiments: { positive: 1, neutral: 0, negative: 0 }, unrated: 0 },
       { model: "c", rankedAnswers: 0, averageRank: null, sentiments: { positive: 0, neutral: 0, negative: 0 }, unrated: 0 },
     ]);
+  });
+
+  it("tonalité stockée mais marque non nommée dans le texte (sans rang) : ne compte pas", () => {
+    const rows = [
+      row({ model: "a", brandRank: 1, sentiment: "neutral" }),
+      row({ model: "a", brandRank: 2, sentiment: "positive" }),
+      row({ model: "a", brandRank: null, sentiment: "neutral" }),
+      row({ model: "a", brandRank: null, sentiment: "negative" }),
+      row({ model: "a", sentiment: "neutral" }),
+    ];
+    const [a] = brandInsightsByModel(rows, ["a"]);
+    expect(a).toMatchObject({ rankedAnswers: 2, sentiments: { positive: 1, neutral: 1, negative: 0 }, unrated: 3 });
+    expect(a.sentiments.positive + a.sentiments.neutral + a.sentiments.negative).toBeLessThanOrEqual(a.rankedAnswers);
+    expect(effectiveSentiment(null, "positive")).toBeNull();
+    expect(effectiveSentiment(1, "positive")).toBe("positive");
   });
 
   it("anciennes lignes (valeurs absentes ou nulles) : aucun rang, tout « non évalué »", () => {

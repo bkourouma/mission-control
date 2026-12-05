@@ -263,6 +263,12 @@ describe("rang de la marque et tonalité estimée", () => {
     const none = html(createElement(AnswerDetail, { detail: { ...d, result: { ...d.result, kind: "source", brandRank: null, sentiment: null } }, models: o.models, siteDomain: DEMO_SITE_DOMAIN }));
     expect(none).toContain("non nommée dans le texte");
     expect(none).toContain("non évaluée");
+    expect(none).toContain("non évaluée (marque non nommée dans le texte)");
+    // Marque nommée dans le texte mais rang non calculé : « non évaluée » tout court, comme « Rang : non évalué ».
+    const textNoRank = html(createElement(AnswerDetail, { detail: { ...d, result: { ...d.result, kind: "text", brandRank: null, sentiment: "positive" } }, models: o.models, siteDomain: DEMO_SITE_DOMAIN }));
+    expect(textNoRank).toContain("non évaluée");
+    expect(textNoRank).not.toContain("marque non nommée dans le texte");
+    expect(textNoRank).not.toContain("non nommée dans le texte");
   });
   it("BrandInsights : rang moyen et répartition par modèle ; message sans données", () => {
     const h = html(createElement(BrandInsights, { insights: o.brandInsights, models: o.models }));

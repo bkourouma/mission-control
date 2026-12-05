@@ -2,6 +2,7 @@
  * Logique pure des listes de problèmes : tri, filtres, textes, résolution d'un contrôle du catalogue.
  * Aucune dépendance React : testée à part (issues-logic.test.ts).
  */
+import { OPTIMIZATION_WEIGHTS } from "@/lib/seo/audit/optimization-score";
 import { getCheck } from "@/lib/seo/audit/checks-catalog";
 import { AUDIT_REPORT_LABELS, AUDIT_SEVERITY_LABELS, type AuditReportId, type AuditSeverity } from "@/lib/seo/audit/types";
 import { DASH, formatCount } from "@/components/seo/ui/format";
@@ -36,18 +37,40 @@ function descNullLast(a: number | null, b: number | null): number {
   return b - a;
 }
 
+/** Poids de gravité de l'impact : ceux du score d'optimisation (module sans dépendance, importable côté client). */
+const impactWeight = (severity: AuditSeverity): number => OPTIMIZATION_WEIGHTS[severity];
+
+/** Valeur pondérée par la gravité ; null si la mesure est absente. */
+const weighted = (value: number | null | undefined, severity: AuditSeverity): number | null => {
+  const v = metric(value);
+  return v === null ? null : v * impactWeight(severity);
+};
+
 /**
- * Tri par impact : impressions décroissantes (valeur absente en dernier), puis clics décroissants (absents en dernier),
- * puis le tri par défaut (niveau, pages, libellé). Ne modifie pas l'entrée.
+ * Tri par impact pondéré : impressions concernées × poids de gravité (Erreur 1, Avertissement 0,3, Remarque 0,05),
+ * décroissant, valeur absente en dernier. Repli : clics pondérés de la même façon (absents en dernier).
+ * Égalité : gravité (Erreur, Avertissement, Remarque), puis plus de pages, puis libellé. Ne modifie pas l'entrée.
  */
 export function sortIssuesByImpact(rows: readonly IssueRowView[]): IssueRowView[] {
   const base = new Map(sortIssues(rows).map((r, i) => [r, i]));
   return [...rows].sort(
     (a, b) =>
-      descNullLast(metric(a.impressions), metric(b.impressions)) ||
-      descNullLast(metric(a.clicks), metric(b.clicks)) ||
+      descNullLast(weighted(a.impressions, a.severity), weighted(b.impressions, b.severity)) ||
+      descNullLast(weighted(a.clicks, a.severity), weighted(b.clicks, b.severity)) ||
+      SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
+      b.pages - a.pages ||
       (base.get(a) ?? 0) - (base.get(b) ?? 0),
   );
+}
+
+/** Règle du tri par impact, affichée sous le sélecteur de tri quand il est actif. */
+const weightPercent = (w: number): string => `${Math.round(w * 100)} %`;
+export const IMPACT_SORT_RULE_TEXT =
+  `Impact : impressions concernées pondérées par la gravité (une erreur compte pleinement, un avertissement pour ${weightPercent(OPTIMIZATION_WEIGHTS.WARNING)}, une remarque pour ${weightPercent(OPTIMIZATION_WEIGHTS.NOTICE)}).`;
+
+/** Phrase expliquant le tri actif ; null pour le tri par gravité. */
+export function sortRuleText(mode: IssuesSortMode): string | null {
+  return mode === "impact" ? IMPACT_SORT_RULE_TEXT : null;
 }
 
 /** Tri demandé : l'impact n'existe que si le site a des données Search Console. */

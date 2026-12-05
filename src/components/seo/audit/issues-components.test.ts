@@ -2,13 +2,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { CheckExplainer, CheckExplainerCompact } from "./check-explainer";
-import { FIXTURE_COUNTS, FIXTURE_COUNTS_CLEAN, FIXTURE_ISSUES, FIXTURE_SCORES } from "./fixtures-issues";
+import { FIXTURE_COUNTS, FIXTURE_COUNTS_CLEAN, FIXTURE_ISSUES, FIXTURE_ISSUES_IMPACT, FIXTURE_SCORES } from "./fixtures-issues";
 import { HealthGauge } from "./health-gauge";
 import { IssuesTable } from "./issues-table";
 import { SeverityBadge } from "./severity-badge";
 import { SeverityCounters } from "./severity-counters";
 import { TopIssues } from "./top-issues";
 
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 
 const norm = (s: string) => s.replace(/[  ]/g, " ");
@@ -89,13 +90,23 @@ describe("TopIssues", () => {
     const html = renderToStaticMarkup(createElement(TopIssues, { issues: FIXTURE_ISSUES, limit: 3 }));
     expect(count(html, /<li /g)).toBe(3);
   });
-  it("bouton Créer une tâche désactivé, avec infobulle", () => {
-    const html = renderToStaticMarkup(createElement(TopIssues, { issues: FIXTURE_ISSUES, limit: 1 }));
-    const button = /<button[^>]*>/.exec(html)?.[0] ?? "";
+  it("sans siteId : bouton Créer une tâche désactivé, avec infobulle", () => {
+    const html = renderToStaticMarkup(createElement(TopIssues, { issues: FIXTURE_ISSUES_IMPACT, limit: 1 }));
+    const button = /<button[^>]*aria-label="Créer une tâche[^>]*>/.exec(html)?.[0] ?? "";
     expect(button).toContain('disabled=""');
     expect(button).toContain('aria-disabled="true"');
     expect(html).toContain("Créer une tâche");
-    expect(html).toContain("Bientôt : plan d&#x27;actions");
+    expect(html).toContain("aucune occurrence n&#x27;est disponible");
+  });
+  it("avec siteId et occurrence : bouton actif, sans infobulle d'indisponibilité", () => {
+    const html = renderToStaticMarkup(createElement(TopIssues, { issues: FIXTURE_ISSUES_IMPACT, limit: 1, siteId: "s1" }));
+    const button = /<button[^>]*aria-label="Créer une tâche[^>]*>/.exec(html)?.[0] ?? "";
+    expect(button).not.toContain('disabled=""');
+    expect(html).not.toContain("aucune occurrence");
+  });
+  it("audit ancien (sans sampleIssueId) : bouton désactivé même avec siteId", () => {
+    const html = renderToStaticMarkup(createElement(TopIssues, { issues: FIXTURE_ISSUES, limit: 1, siteId: "s1" }));
+    expect(/<button[^>]*aria-label="Créer une tâche[^>]*>/.exec(html)?.[0] ?? "").toContain('disabled=""');
   });
   it("hrefFor : liens vers l'explication", () => {
     const html = renderToStaticMarkup(createElement(TopIssues, { issues: FIXTURE_ISSUES, limit: 1, hrefFor: (id) => `/controle/${id}` }));
@@ -125,6 +136,27 @@ describe("IssuesTable", () => {
     expect(html).toContain("Mention légale absente du pied de page");
     expect(html).toContain('href="/c/custom%3Amentions-legales"');
     expect(html).not.toContain("Variation");
+  });
+  it("colonnes d'impact absentes par défaut, présentes avec showImpact (tiret si absent)", () => {
+    const sans = renderToStaticMarkup(createElement(IssuesTable, { issues: FIXTURE_ISSUES_IMPACT, hrefTemplate: "/c/{checkId}" }));
+    expect(sans).not.toContain("Impressions concernées");
+    const avec = norm(renderToStaticMarkup(createElement(IssuesTable, { issues: FIXTURE_ISSUES_IMPACT, hrefTemplate: "/c/{checkId}", showImpact: true, sortMode: "impact" })));
+    expect(avec).toContain("Impressions concernées");
+    expect(avec).toContain("Clics concernés");
+    expect(avec).toContain("12 000");
+    expect(avec).toContain(">—<");
+  });
+  it("tri par impact : la page la plus vue en premier ; tri par gravité sinon", () => {
+    const first = (mode: "impact" | "severity") => {
+      const html = renderToStaticMarkup(createElement(IssuesTable, { issues: FIXTURE_ISSUES_IMPACT, hrefTemplate: "/c/{checkId}", showImpact: true, sortMode: mode }));
+      return /href="\/c\/([^"]+)"/.exec(html)?.[1];
+    };
+    expect(first("impact")).toBe("url-uppercase");
+    expect(first("severity")).not.toBe("url-uppercase");
+  });
+  it("audit ancien sans champs d'impact avec showImpact : tirets, pas de plantage", () => {
+    const html = norm(renderToStaticMarkup(createElement(IssuesTable, { issues: FIXTURE_ISSUES, hrefTemplate: "/c/{checkId}", showImpact: true, sortMode: "impact" })));
+    expect(html).toContain("Impressions concernées");
   });
   it("ligne sélectionnée et colonne d'actions", () => {
     const html = renderToStaticMarkup(

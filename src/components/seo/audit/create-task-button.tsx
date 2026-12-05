@@ -1,22 +1,83 @@
-import { ListPlus } from "lucide-react";
+"use client";
+
+import { ListPlus, LoaderCircle } from "lucide-react";
+import { useRef, useState } from "react";
+import { toast } from "sonner";
 import { InfoTip } from "@/components/seo/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-
-/** Texte de l'infobulle du bouton « Créer une tâche » (fonction à venir). */
-export const CREATE_TASK_TIP = "Bientôt : plan d'actions";
+import {
+  actionsHref,
+  CREATE_TASK_ACTIONS_LABEL,
+  CREATE_TASK_LABEL,
+  CREATE_TASK_PENDING_LABEL,
+  CREATE_TASK_UNAVAILABLE_TIP,
+  createTaskFromIssue,
+  usableIssueId,
+} from "./create-task-logic";
 
 /**
- * Bouton « Créer une tâche » désactivé en attendant le plan d'actions, avec son infobulle. `compact` masque le texte
- * visible sur petit écran (le nom accessible reste complet) pour ne pas élargir la ligne.
+ * Bouton « Créer une tâche » : crée (ou retrouve) la tâche du plan d'actions liée à une occurrence du problème.
+ * `issueId` est l'occurrence représentative (`sampleIssueId`) ; sans elle ou sans `siteId`, le bouton est désactivé et
+ * une infobulle l'explique. `compact` masque le texte visible sur petit écran (le nom accessible reste complet).
+ * Le clic et les touches ne remontent pas à la ligne qui le contient (pas de sélection de la ligne).
  */
-export function CreateTaskButton({ label, compact = false, className }: { label: string; compact?: boolean; className?: string }) {
+export function CreateTaskButton({
+  label,
+  siteId,
+  issueId,
+  compact = false,
+  className,
+}: {
+  label: string;
+  siteId?: string;
+  issueId?: number | null;
+  compact?: boolean;
+  className?: string;
+}) {
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const available = Boolean(siteId) && usableIssueId(issueId);
+
+  const onClick = async () => {
+    if (!siteId || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    try {
+      const outcome = await createTaskFromIssue(fetch, siteId, issueId);
+      if (outcome.kind === "error") {
+        toast.error(outcome.message);
+        return;
+      }
+      const action = { label: CREATE_TASK_ACTIONS_LABEL, onClick: () => window.location.assign(actionsHref(siteId)) };
+      if (outcome.kind === "created") toast.success(outcome.message, { action });
+      else toast.info(outcome.message, { action });
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  };
+
   return (
-    <span className={cn("relative z-10 inline-flex items-center gap-0.5", className)}>
-      <Button type="button" variant="outline" size="sm" disabled aria-disabled="true" aria-label={`Créer une tâche : ${label}`}>
-        <ListPlus aria-hidden /> <span className={compact ? "max-sm:sr-only" : undefined}>Créer une tâche</span>
+    <span
+      className={cn("relative z-10 inline-flex items-center gap-0.5", className)}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={!available || pending}
+        aria-disabled={!available || pending ? "true" : undefined}
+        aria-busy={pending ? "true" : undefined}
+        aria-label={`${CREATE_TASK_LABEL} : ${label}`}
+        onClick={available ? onClick : undefined}
+      >
+        {pending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden /> : <ListPlus aria-hidden />}{" "}
+        <span className={compact ? "max-sm:sr-only" : undefined}>{pending ? CREATE_TASK_PENDING_LABEL : CREATE_TASK_LABEL}</span>
       </Button>
-      <InfoTip label="Créer une tâche" text={CREATE_TASK_TIP} />
+      {!available && <InfoTip label={CREATE_TASK_LABEL} text={CREATE_TASK_UNAVAILABLE_TIP} />}
     </span>
   );
 }

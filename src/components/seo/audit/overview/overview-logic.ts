@@ -292,6 +292,9 @@ export type OverviewDataView = {
   auditId: string;
   score: number | null;
   previousScore: number | null;
+  /** Score d'optimisation ; null : audit antérieur à ce score. */
+  optimizationScore: number | null;
+  previousOptimizationScore: number | null;
   hasPrevious: boolean;
   counts: SeverityCountsView;
   pagesCrawled: number;

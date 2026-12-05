@@ -3,13 +3,20 @@ import { AUDIT_CHECKS } from "@/lib/seo/audit/checks-catalog";
 import { FIXTURE_ISSUES } from "./fixtures-issues";
 import {
   filterIssues,
+  formatNumericDate,
+  formatWindowDate,
   hrefFromTemplate,
+  impactValueText,
+  impactWindowText,
   newCountText,
   pagesText,
   reportLabelOf,
   resolveExplainer,
   rowReportLabel,
   sortIssues,
+  sortIssuesBy,
+  sortIssuesByImpact,
+  staleGscText,
   topIssues,
 } from "./issues-logic";
 import type { IssueRowView } from "./types";
@@ -146,5 +153,82 @@ describe("maquettes", () => {
       if (r.checkId.startsWith("custom:")) continue;
       expect(ids.has(r.checkId)).toBe(true);
     }
+  });
+});
+
+describe("sortIssuesByImpact", () => {
+  const ids = (rows: IssueRowView[]) => rows.map((r) => r.checkId);
+
+  it("impressions décroissantes, absentes en dernier, puis clics, puis tri par défaut", () => {
+    const rows = [
+      mk({ checkId: "sans", label: "A", impressions: null, clicks: null }),
+      mk({ checkId: "petit", label: "B", impressions: 10, clicks: 1 }),
+      mk({ checkId: "gros-peu-clics", label: "C", impressions: 500, clicks: 2 }),
+      mk({ checkId: "gros-clics", label: "D", impressions: 500, clicks: 9 }),
+      mk({ checkId: "zero", label: "E", impressions: 0, clicks: 0 }),
+      mk({ checkId: "ancien", label: "F" }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["gros-clics", "gros-peu-clics", "petit", "zero", "sans", "ancien"]);
+  });
+  it("à impact égal : niveau (Erreur d'abord), pages, libellé", () => {
+    const rows = [
+      mk({ checkId: "note", label: "A", severity: "NOTICE", impressions: 5, clicks: 1 }),
+      mk({ checkId: "peu", label: "B", severity: "ERROR", pages: 2, impressions: 5, clicks: 1 }),
+      mk({ checkId: "beaucoup", label: "C", severity: "ERROR", pages: 9, impressions: 5, clicks: 1 }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["beaucoup", "peu", "note"]);
+  });
+  it("ne modifie pas l'entrée, accepte une liste vide", () => {
+    const rows = [mk({ checkId: "a", impressions: 1 }), mk({ checkId: "b", impressions: 2 })];
+    const copy = [...rows];
+    sortIssuesByImpact(rows);
+    expect(rows).toEqual(copy);
+    expect(sortIssuesByImpact([])).toEqual([]);
+  });
+  it("sans aucun champ d'impact (audit ancien) : identique au tri par défaut", () => {
+    expect(ids(sortIssuesByImpact(FIXTURE_ISSUES))).toEqual(ids(sortIssues(FIXTURE_ISSUES)));
+  });
+  it("sortIssuesBy : gravité ou impact", () => {
+    const rows = [mk({ checkId: "e", severity: "ERROR", impressions: 1 }), mk({ checkId: "n", severity: "NOTICE", impressions: 99 })];
+    expect(ids(sortIssuesBy(rows, "severity"))).toEqual(["e", "n"]);
+    expect(ids(sortIssuesBy(rows, "impact"))).toEqual(["n", "e"]);
+  });
+});
+
+describe("textes d'impact", () => {
+  it("impactValueText : nombre formaté ou tiret", () => {
+    expect(impactValueText(1234).replace(/[  ]/g, " ")).toBe("1 234");
+    expect(impactValueText(0)).toBe("0");
+    expect(impactValueText(null)).toBe("—");
+    expect(impactValueText(undefined)).toBe("—");
+  });
+  it("formatWindowDate", () => {
+    expect(formatWindowDate("2026-11-05")).toBe("5 novembre 2026");
+    expect(formatWindowDate("nimporte")).toBeNull();
+    expect(formatWindowDate(null)).toBeNull();
+  });
+  it("impactWindowText : phrase de la fenêtre, rien sans données Search Console", () => {
+    expect(impactWindowText({ hasGscData: true, windowStart: "2026-11-05", windowEnd: "2026-12-02" })).toBe(
+      "Impressions et clics Google des pages concernées, du 5 novembre 2026 au 2 décembre 2026 (Search Console).",
+    );
+    expect(impactWindowText({ hasGscData: true, windowStart: null, windowEnd: null })).toContain("28 derniers jours");
+    expect(impactWindowText({ hasGscData: false, windowStart: null, windowEnd: null })).toBeNull();
+    expect(impactWindowText(undefined)).toBeNull();
+  });
+});
+
+describe("données Search Console périmées", () => {
+  it("formatNumericDate : JJ/MM/AAAA, null si invalide", () => {
+    expect(formatNumericDate("2026-11-05")).toBe("05/11/2026");
+    expect(formatNumericDate("2026-11-05T10:00:00Z")).toBe("05/11/2026");
+    expect(formatNumericDate("2026-13-45")).toBeNull();
+    expect(formatNumericDate("n'importe quoi")).toBeNull();
+    expect(formatNumericDate(null)).toBeNull();
+  });
+  it("staleGscText : phrase avec la date, rien sans valeur", () => {
+    expect(staleGscText("2026-09-30")).toBe("Données Search Console trop anciennes (dernier jour : 30/09/2026)");
+    expect(staleGscText(null)).toBeNull();
+    expect(staleGscText(undefined)).toBeNull();
+    expect(staleGscText("")).toBeNull();
   });
 });

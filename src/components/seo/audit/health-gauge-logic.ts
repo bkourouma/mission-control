@@ -51,11 +51,35 @@ export function gaugeArcPath(cx: number, cy: number, r: number, angleDeg: number
   return `M ${start.x} ${start.y} A ${r} ${r} 0 0 1 ${end.x} ${end.y}`;
 }
 
+/** Quel score la jauge montre : la santé (pages en erreur) ou l'optimisation (erreurs, avertissements et remarques). */
+export type GaugeKind = "health" | "optimization";
+
+export const GAUGE_KIND_LABELS: Record<GaugeKind, string> = { health: "Score de santé", optimization: "Score d'optimisation" };
+
 /** Texte alternatif de la jauge. */
-export function gaugeAltText(score: number | null | undefined): string {
+export function gaugeAltText(score: number | null | undefined, kind: GaugeKind = "health"): string {
   const s = normalizeScore(score);
-  if (s === null) return "Score de santé indisponible : aucune page n'a été explorée.";
-  return `Score de santé : ${formatScore(s)} sur 100, niveau ${HEALTH_BAND_LABELS[healthBand(s)].toLowerCase()}.`;
+  const name = GAUGE_KIND_LABELS[kind];
+  if (s === null) {
+    return kind === "health" ? "Score de santé indisponible : aucune page n'a été explorée." : "Score d'optimisation indisponible : il sera calculé à partir du prochain audit.";
+  }
+  return `${name} : ${formatScore(s)} sur 100, niveau ${HEALTH_BAND_LABELS[healthBand(s)].toLowerCase()}.`;
+}
+
+/** Phrase visible sous les deux scores. */
+export const SCORES_EXPLANATION =
+  "Le score de santé ne compte que les pages en erreur. Le score d'optimisation compte aussi les avertissements et les remarques, avec un poids plus faible : un site peut être en bonne santé et avoir encore des optimisations à faire.";
+
+/** Détail de la formule, en langage simple (infobulle). */
+export const OPTIMIZATION_FORMULA_TIP =
+  "Chaque erreur compte pleinement, chaque avertissement environ un tiers, chaque remarque beaucoup moins. Le total est rapporté au nombre de pages explorées, puis converti en note sur 100. Seul un site sans aucun problème obtient 100.";
+
+/** Mention affichée à la place d'un score d'optimisation absent (audit antérieur à ce score). */
+export const OPTIMIZATION_NULL_NOTE = "Score calculé à partir du prochain audit.";
+
+/** Mention sous le score d'optimisation : seulement quand il manque alors que le score de santé existe. */
+export function optimizationNote(health: number | null | undefined, optimization: number | null | undefined): string | null {
+  return normalizeScore(optimization) === null && normalizeScore(health) !== null ? OPTIMIZATION_NULL_NOTE : null;
 }
 
 /** Variation du score en points (arrondie à 0,1), null si l'une des deux valeurs est absente. */

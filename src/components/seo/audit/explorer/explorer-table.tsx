@@ -7,6 +7,7 @@ import {
   PAGE_SIZE_OPTIONS,
   ariaSortOf,
   cellView,
+  gscCellText,
   isSortableColumn,
   type ExplorerRowView,
   type ExplorerView,
@@ -20,6 +21,8 @@ export type ExplorerTableProps = {
   dir: ExplorerView["dir"];
   /** Clic sur un en-tête triable (le tri se fait sur le serveur). */
   onSort: (key: ExplorerColumnKey) => void;
+  /** Colonnes Search Console à ajouter à droite (vide : aucune). Jamais triables. */
+  gscColumns?: readonly { key: "gscImpressions" | "gscClicks"; label: string }[];
   /** Requête en cours : le tableau est signalé comme occupé et les tris sont suspendus. */
   loading?: boolean;
 };
@@ -30,7 +33,7 @@ const ALIGN_CLASS = { left: "text-left", right: "text-right tabular-nums", cente
  * Tableau des pages de l'explorateur. Sur téléphone il défile horizontalement DANS son cadre ; la page ne défile jamais
  * latéralement. Sur grand écran les cellules passent à la ligne.
  */
-export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = false }: ExplorerTableProps) {
+export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = false, gscColumns = [] }: ExplorerTableProps) {
   return (
     <div
       role="region"
@@ -80,6 +83,11 @@ export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = fals
                 </th>
               );
             })}
+            {gscColumns.map((g) => (
+              <th key={g.key} scope="col" className="px-3 py-2 text-right align-bottom text-xs font-medium text-muted-foreground">
+                {g.label}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -100,6 +108,14 @@ export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = fals
                     ) : (
                       cell.text
                     )}
+                  </td>
+                );
+              })}
+              {gscColumns.map((g) => {
+                const text = gscCellText(row[g.key]);
+                return (
+                  <td key={g.key} className={cn("px-3 py-2 text-right align-top tabular-nums", text === "—" && "text-muted-foreground")}>
+                    {text}
                   </td>
                 );
               })}

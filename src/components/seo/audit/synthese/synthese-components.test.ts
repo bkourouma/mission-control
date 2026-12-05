@@ -18,6 +18,8 @@ const VIEW: SyntheseView = {
   generatedAt: "2026-10-21T08:00:00.000Z",
   score: FIXTURE_SCORES.current,
   previousScore: FIXTURE_SCORES.previous,
+  optimizationScore: 58.3,
+  previousOptimizationScore: 52,
   counts: FIXTURE_COUNTS,
   pagesCrawled: 1500,
   previousPagesCrawled: 1000,
@@ -93,6 +95,19 @@ describe("SyntheseSheet", () => {
     expect(out).toContain("Aucune page n&#x27;a été explorée");
     expect(out).toContain(">—<");
     expect(out).toContain("Pas d&#x27;audit précédent pour comparer.");
+  });
+  it("deux scores côte à côte avec la phrase d'explication, sans infobulle sur le document imprimé", () => {
+    const out = norm(renderToStaticMarkup(createElement(SyntheseSheet, { view: VIEW })));
+    expect(out).toContain("Score de santé : 72,4 sur 100.");
+    expect(out).toContain("Score d&#x27;optimisation : 58,3 sur 100.");
+    expect(out).toContain("Le score de santé ne compte que les pages en erreur.");
+    expect(out).toContain("compte aussi les avertissements et les remarques");
+    expect(out).not.toContain('role="tooltip"');
+  });
+  it("audit antérieur : score d'optimisation en « — » avec sa mention, score de santé intact", () => {
+    const out = norm(renderToStaticMarkup(createElement(SyntheseSheet, { view: { ...VIEW, optimizationScore: null, previousOptimizationScore: null } })));
+    expect(out).toContain("Score calculé à partir du prochain audit.");
+    expect(out).toContain("Score de santé : 72,4 sur 100.");
   });
   it("aucun problème : message positif", () => {
     const out = renderToStaticMarkup(createElement(SyntheseSheet, { view: { ...VIEW, topIssues: [] } }));

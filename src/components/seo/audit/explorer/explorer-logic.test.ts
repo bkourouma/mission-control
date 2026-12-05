@@ -5,6 +5,9 @@ import { DEFAULT_EXPLORER_COLUMNS } from "../columns-logic";
 import {
   DEFAULT_EXPLORER_VIEW,
   DEFAULT_PAGE_SIZE,
+  GSC_COLUMNS,
+  gscCellText,
+  visibleGscColumns,
   ariaSortOf,
   buildExportHref,
   buildExportRequest,
@@ -191,7 +194,7 @@ describe("export CSV", () => {
 describe("lignes et cellules", () => {
   it("conversion : dates en ISO, indéfini en nul, colonnes demandées seulement", () => {
     const row = toExplorerRow({ id: 7, url: "https://a.test/", crawledAt: new Date("2026-10-01T10:00:00Z"), title: undefined, extra: 1 }, ["url", "crawledAt", "title"]);
-    expect(row).toEqual({ id: 7, values: { url: "https://a.test/", crawledAt: "2026-10-01T10:00:00.000Z", title: null } });
+    expect(row).toEqual({ id: 7, values: { url: "https://a.test/", crawledAt: "2026-10-01T10:00:00.000Z", title: null }, gscImpressions: null, gscClicks: null });
     expect(JSON.parse(JSON.stringify(row))).toEqual(row);
   });
   it("cellule d'adresse : lien seulement pour http(s)", () => {
@@ -283,5 +286,31 @@ describe("exécution de l'export avec un fetch simulé", () => {
     const r = await runExport(req, f as unknown as typeof fetch);
     expect(r.ok).toBe(false);
     expect(r.ok ? "" : r.message).toMatch(/connexion/);
+  });
+});
+
+describe("colonnes Search Console", () => {
+  it("la ligne porte impressions et clics, nuls si absents ou invalides", () => {
+    expect(toExplorerRow({ id: 1, url: "u", gscImpressions: 1200, gscClicks: 0 }, ["url"])).toMatchObject({ gscImpressions: 1200, gscClicks: 0 });
+    expect(toExplorerRow({ id: 2, url: "u", gscImpressions: null, gscClicks: Number.NaN }, ["url"])).toMatchObject({ gscImpressions: null, gscClicks: null });
+    expect(toExplorerRow({ id: 3, url: "u" }, ["url"])).toMatchObject({ gscImpressions: null, gscClicks: null });
+  });
+  it("les valeurs Search Console ne polluent pas les colonnes choisies", () => {
+    expect(Object.keys(toExplorerRow({ id: 1, url: "u", gscImpressions: 5, gscClicks: 1 }, ["url"]).values)).toEqual(["url"]);
+  });
+  it("texte de cellule : nombre à la française, « — » si inconnu, 0 reste 0", () => {
+    expect(gscCellText(12345).replace(/\s/g, " ")).toBe("12 345");
+    expect(gscCellText(0)).toBe("0");
+    expect(gscCellText(null)).toBe("—");
+    expect(gscCellText(undefined)).toBe("—");
+  });
+  it("colonnes visibles seulement avec des données Search Console et si non masquées", () => {
+    expect(visibleGscColumns(true, true)).toBe(GSC_COLUMNS);
+    expect(visibleGscColumns(false, true)).toEqual([]);
+    expect(visibleGscColumns(true, false)).toEqual([]);
+  });
+  it("jamais triables", () => {
+    expect(isSortableColumn("gscImpressions")).toBe(false);
+    expect(isSortableColumn("gscClicks")).toBe(false);
   });
 });

@@ -1,16 +1,15 @@
 import { CircleCheck } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { CREATE_TASK_TIP, CreateTaskButton } from "./create-task-button";
+import { CreateTaskButton } from "./create-task-button";
 import { newCountText, pagesText, topIssues } from "./issues-logic";
 import { SeverityBadge } from "./severity-badge";
 import type { IssueRowView } from "./types";
 
-export { CREATE_TASK_TIP };
-
 /**
  * Liste « Principaux problèmes » : niveau, libellé du contrôle, pages concernées (ou « Site entier »), nouveaux depuis
- * l'audit précédent (« — » sans audit précédent) et un bouton « Créer une tâche » désactivé en attendant le plan d'actions.
+ * l'audit précédent (« — » sans audit précédent) et un bouton « Créer une tâche » (plan d'actions) : il demande `siteId` ;
+ * sans lui, ou sans occurrence représentative, il reste désactivé avec son explication.
  * Tri : Erreurs, Avertissements, Remarques, puis plus de pages d'abord. `hrefFor` (lien) ou `onSelect` (parent client)
  * ouvre l'explication du contrôle. Utilisable côté serveur et côté client.
  */
@@ -19,6 +18,7 @@ export function TopIssues({
   limit = 10,
   hrefFor,
   onSelect,
+  siteId,
   title = "Principaux problèmes",
   className,
 }: {
@@ -26,6 +26,8 @@ export function TopIssues({
   limit?: number;
   hrefFor?: (checkId: string) => string;
   onSelect?: (checkId: string) => void;
+  /** Site des tâches à créer (facultatif : sans lui, « Créer une tâche » reste désactivé). */
+  siteId?: string;
   title?: string;
   className?: string;
 }) {
@@ -77,7 +79,7 @@ export function TopIssues({
                   >
                     {row.newCount === null ? newCountText(row) : `${newCountText(row)} ${row.newCount > 1 ? "nouveaux" : "nouveau"}`}
                   </span>
-                  <CreateTaskButton label={row.label} />
+                  <CreateTaskButton label={row.label} siteId={siteId} issueId={row.sampleIssueId} />
                 </div>
               </li>
             );

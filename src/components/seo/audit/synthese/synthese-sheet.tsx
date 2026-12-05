@@ -2,13 +2,13 @@ import type { ReactNode } from "react";
 import { formatCount } from "@/components/seo/ui";
 import { cn } from "@/lib/utils";
 import { DistributionBars } from "../distribution-bars";
-import { HealthGauge } from "../health-gauge";
 import { newCountText, pagesText, rowReportLabel } from "../issues-logic";
 import { PartialAuditBanner } from "../partial-audit-banner";
 import { ReportCards } from "../report-cards";
+import { ScorePair } from "../score-pair";
 import { SeverityBadge } from "../severity-badge";
 import { SeverityCounters } from "../severity-counters";
-import { averageScoreText, formatSyntheseDate, generatedAtText, goodShareText, pagesVariationText, scoreNote, summaryTopIssues, type SyntheseView } from "./synthese-logic";
+import { averageScoreText, formatSyntheseDate, generatedAtText, goodShareText, optimizationScoreNote, pagesVariationText, scoreNote, summaryTopIssues, type SyntheseView } from "./synthese-logic";
 
 function Section({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
   return (
@@ -42,10 +42,20 @@ export function SyntheseSheet({ view, className }: { view: SyntheseView; classNa
       <PartialAuditBanner notice={view.partialAudit} />
 
       <Section title="Santé du site">
-        <div className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-[auto_1fr] sm:items-center">
-          <HealthGauge score={view.score} previousScore={hasPrevious ? view.previousScore : undefined} size="lg" className="mx-auto" />
+        <div className="grid gap-4 rounded-xl border border-border bg-card p-4">
+          <ScorePair
+            score={view.score}
+            previousScore={view.previousScore}
+            optimizationScore={view.optimizationScore}
+            previousOptimizationScore={view.previousOptimizationScore}
+            hasPrevious={hasPrevious}
+            size="md"
+            showTip={false}
+            className="mx-auto"
+          />
           <div className="min-w-0 space-y-2 text-sm">
             <p>{scoreNote(view.score)}</p>
+            {view.optimizationScore !== null && <p>{optimizationScoreNote(view.optimizationScore)}</p>}
             <p>
               <span className="text-2xl font-semibold tabular-nums">{formatCount(view.pagesCrawled)}</span>{" "}
               <span className="text-muted-foreground">{view.pagesCrawled > 1 ? "pages explorées" : "page explorée"}</span>

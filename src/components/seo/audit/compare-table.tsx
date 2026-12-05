@@ -1,13 +1,14 @@
 import { DeltaBadge, formatCount, pointsUnit } from "@/components/seo/ui";
 import { AUDIT_SEVERITY_LABELS, healthBand, HEALTH_BAND_LABELS } from "@/lib/seo/audit/types";
 import { cn } from "@/lib/utils";
-import { auditDateLabel, countsDelta, periodLabel, scoreDelta, scoreText } from "./compare-logic";
+import { auditDateLabel, countsDelta, optimizationScoreDelta, periodLabel, scoreDelta, scoreText } from "./compare-logic";
 import { HEALTH_BAND_TEXT, SEVERITY_BADGE } from "./tones";
 import type { AuditChoiceView } from "./types";
 
 /** En-tête d'une comparaison : les deux audits (score, compteurs, pages explorées) et leur variation. Utilisable côté serveur. */
 export function CompareHeader({ from, to, className }: { from: AuditChoiceView; to: AuditChoiceView; className?: string }) {
   const delta = scoreDelta(from, to);
+  const optimizationDelta = optimizationScoreDelta(from, to);
   const deltas = countsDelta(from, to);
   return (
     <section className={cn("rounded-xl border border-border bg-card p-4", className)} aria-label="Audits comparés">
@@ -18,9 +19,15 @@ export function CompareHeader({ from, to, className }: { from: AuditChoiceView; 
       </div>
       <dl className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border pt-3 text-sm">
         <div className="flex items-center gap-1.5">
-          <dt className="text-muted-foreground">Score</dt>
+          <dt className="text-muted-foreground">Score de santé</dt>
           <dd>
             <DeltaBadge change={null} mode="absolute" absolute={delta} unit={pointsUnit(delta)} />
+          </dd>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <dt className="text-muted-foreground">Score d&apos;optimisation</dt>
+          <dd>
+            <DeltaBadge change={null} mode="absolute" absolute={optimizationDelta} unit={pointsUnit(optimizationDelta)} />
           </dd>
         </div>
         {(["ERROR", "WARNING", "NOTICE"] as const).map((sev) => (
@@ -48,6 +55,9 @@ function AuditSummary({ title, audit }: { title: string; audit: AuditChoiceView 
           {scoreText(audit.score)}
         </span>
         <span className="text-xs text-muted-foreground">{band ? `Score de santé : ${HEALTH_BAND_LABELS[band]}` : "Score indisponible"}</span>
+      </p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Score d&apos;optimisation : <span className="font-medium text-foreground tabular-nums">{scoreText(audit.optimizationScore)}</span>
       </p>
       <p className="mt-2 flex flex-wrap gap-1.5 text-xs">
         <span className={cn("rounded-md px-1.5 py-0.5 font-medium tabular-nums", SEVERITY_BADGE.ERROR)}>{formatCount(audit.errors)} {audit.errors > 1 ? "erreurs" : "erreur"}</span>

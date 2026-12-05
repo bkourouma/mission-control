@@ -4,6 +4,7 @@
  */
 import { AUDIT_SEVERITIES, type AuditSeverity } from "@/lib/seo/audit/types";
 import { formatCount } from "@/components/seo/ui/format";
+import { formatWindowDate, impactValueText } from "../issues-logic";
 
 export const ISSUE_PAGES_PAGE_SIZE = 50;
 const DETAIL_VALUE_MAX = 120;
@@ -11,15 +12,20 @@ const DETAIL_LIST_MAX = 5;
 const DETAIL_ENTRIES_MAX = 12;
 
 export type IssuePageRowView = {
+  /** Occurrence (AuditIssue.id) ; null si la réponse ne la donne pas (audit ancien). */
+  issueId: number | null;
   pageId: number | null;
   url: string | null;
   statusCode: number | null;
   title: string | null;
   severity: AuditSeverity;
   detail: Record<string, unknown> | null;
+  /** Impressions et clics Search Console (28 jours) de la page ; null : page inconnue de Search Console, sans données ou problème de site. */
+  impressions: number | null;
+  clicks: number | null;
 };
 
-export type IssuePagesData = { total: number; page: number; pageSize: number; rows: IssuePageRowView[]; siteLevel: boolean };
+export type IssuePagesData = { total: number; page: number; pageSize: number; rows: IssuePageRowView[]; siteLevel: boolean; hasGscData: boolean };
 
 export type IssuePagesParams = { siteId: string; checkId: string; auditId: string | null; page: number; pageSize?: number };
 
@@ -61,17 +67,20 @@ export function parseIssuePagesResponse(json: unknown): IssuePagesData {
   for (const r of rawRows) {
     if (!isRecord(r)) continue;
     rows.push({
+      issueId: asInt(r.issueId),
       pageId: asInt(r.pageId),
       url: asText(r.url),
       statusCode: asInt(r.statusCode),
       title: asText(r.title),
       severity: asSeverity(r.severity),
       detail: isRecord(r.detail) ? r.detail : null,
+      impressions: asInt(r.impressions),
+      clicks: asInt(r.clicks),
     });
   }
   const pageSize = Math.max(1, asInt(src.pageSize) ?? ISSUE_PAGES_PAGE_SIZE);
   const total = Math.max(0, asInt(src.total) ?? rows.length);
-  return { total, page: Math.max(1, asInt(src.page) ?? 1), pageSize, rows, siteLevel: src.siteLevel === true };
+  return { total, page: Math.max(1, asInt(src.page) ?? 1), pageSize, rows, siteLevel: src.siteLevel === true, hasGscData: src.hasGscData === true };
 }
 
 /** Nombre de pages de résultats (au moins 1). */
@@ -170,6 +179,116 @@ export function formatDetail(detail: Record<string, unknown> | null): string[] {
   return Object.entries(detail)
     .slice(0, DETAIL_ENTRIES_MAX)
     .map(([k, v]) => `${humanizeKey(k)} : ${formatDetailValue(v)}`);
+}
+
+/** Texte d'un morceau de ligne ; avec `href`, il s'affiche comme un lien externe. */
+export type DetailPart = { text: string; href?: string };
+export type DetailLine = DetailPart[];
+/** `lines` : phrases « Clé : valeur » ; `list` : éléments d'une liste (adresses connues de Google, etc.). */
+export type DetailView = { lines: DetailLine[]; list: DetailLine[] };
+
+const URL_LIMIT = 2048;
+
+const plain = (text: string): DetailLine => [{ text }];
+
+/** Adresse http(s) valide d'une valeur de détail, sinon null (le texte reste alors affiché sans lien). */
+function linkOf(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  if (!t || t.length > URL_LIMIT) return null;
+  try {
+    const u = new URL(t);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function urlPart(v: unknown): DetailPart {
+  const text = typeof v === "string" && v.trim() ? truncate(v, DETAIL_VALUE_MAX) : "—";
+  const href = linkOf(v);
+  return href ? { text, href } : { text };
+}
+
+const count = (n: number, one: string, many: string) => `${formatCount(n)} ${n > 1 ? many : one}`;
+
+/** « 1 234 impressions, 12 clics » (« — impressions » sans donnée). */
+export function impactPairText(impressions: number | null | undefined, clicks: number | null | undefined): string {
+  const i = typeof impressions === "number" ? count(impressions, "impression", "impressions") : `${impactValueText(impressions)} impressions`;
+  const c = typeof clicks === "number" ? count(clicks, "clic", "clics") : `${impactValueText(clicks)} clics`;
+  return `${i}, ${c}`;
+}
+
+const GSC_URLS_MAX = 50;
+const SAMPLE_URLS_MAX = 50;
+
+/** Contrôles de site sur les en-têtes de sécurité (détail `{ pages, measuredPages, sampleUrls }`). */
+export const SECURITY_SITE_CHECK_IDS: readonly string[] = [
+  "security-hsts-missing",
+  "security-csp-missing",
+  "security-x-content-type-options-missing",
+  "security-frame-protection-missing",
+  "security-referrer-policy-missing",
+];
+
+/**
+ * Détail d'un contrôle de site sur les en-têtes de sécurité : « Absent sur N pages explorées (sur M pages mesurées). »,
+ * puis « Exemples : » et les adresses. Null si le détail n'a pas de nombre de pages lisible (lecture générique).
+ */
+export function describeSecuritySite(detail: Record<string, unknown>): DetailView | null {
+  const pages = asInt(detail.pages);
+  const measured = asInt(detail.measuredPages);
+  if (pages === null || pages < 0 || measured === null || measured < 0) return null;
+  const explored = `${formatCount(pages)} ${pages > 1 ? "pages explorées" : "page explorée"}`;
+  const meas = `${formatCount(measured)} ${measured > 1 ? "pages mesurées" : "page mesurée"}`;
+  const lines: DetailLine[] = [plain(`Absent sur ${explored} (sur ${meas}).`)];
+  const samples = Array.isArray(detail.sampleUrls) ? detail.sampleUrls.filter((u): u is string => typeof u === "string" && u.trim() !== "") : [];
+  if (samples.length === 0) return { lines, list: [] };
+  lines.push(plain("Exemples :"));
+  return { lines, list: samples.slice(0, SAMPLE_URLS_MAX).map((u) => [urlPart(u)]) };
+}
+
+function describeGscUnseen(detail: Record<string, unknown>): DetailView | null {
+  if (!Array.isArray(detail.urls)) return null;
+  const items: DetailLine[] = [];
+  for (const u of detail.urls.slice(0, GSC_URLS_MAX)) {
+    if (!isRecord(u)) continue;
+    items.push([urlPart(u.url), { text: ` — ${impactPairText(asInt(u.impressions), asInt(u.clicks))}` }]);
+  }
+  if (items.length === 0) return null;
+  const total = Math.max(asInt(detail.count) ?? items.length, items.length);
+  const start = formatWindowDate(asText(detail.windowStart));
+  const end = formatWindowDate(asText(detail.windowEnd));
+  const when = start && end ? `, du ${start} au ${end}` : "";
+  const lines: DetailLine[] = [plain(`${count(total, "adresse connue de Google mais introuvable par l'exploration", "adresses connues de Google mais introuvables par l'exploration")}${when}`)];
+  if (total > items.length) lines.push(plain(`Les ${formatCount(items.length)} premières sont listées (${formatCount(total - items.length)} de plus).`));
+  return { lines, list: items };
+}
+
+/**
+ * Lecture du détail d'une occurrence selon son contrôle. Les nouveaux contrôles ont une phrase dédiée (page jumelle, chaîne
+ * de canoniques, nombre d'images, adresses connues de Google) ; les autres retombent sur `formatDetail` (« Clé : valeur »).
+ * Un détail inattendu pour un contrôle connu retombe aussi sur la lecture générique. Ne lève jamais.
+ */
+export function describeDetail(checkId: string | null | undefined, detail: Record<string, unknown> | null): DetailView {
+  const generic = (): DetailView => ({ lines: formatDetail(detail).map(plain), list: [] });
+  if (!detail || !checkId) return generic();
+  if (checkId === "content-near-duplicate" && typeof detail.twinUrl === "string") {
+    const lines: DetailLine[] = [[{ text: "Page jumelle : " }, urlPart(detail.twinUrl)]];
+    const similar = asInt(detail.similarPages);
+    if (similar !== null && similar > 0) lines.push(plain(similar > 1 ? `${formatCount(similar)} pages proches au total (jumelle comprise)` : "Une seule page proche : la jumelle"));
+    return { lines, list: [] };
+  }
+  if (checkId === "canonical-chain" && typeof detail.canonical === "string" && typeof detail.targetCanonical === "string") {
+    return { lines: [[{ text: "Canonique : " }, urlPart(detail.canonical), { text: " puis " }, urlPart(detail.targetCanonical)]], list: [] };
+  }
+  if (checkId === "images-legacy-format" || checkId === "images-without-size") {
+    const n = asInt(detail.count);
+    if (n !== null && n >= 0) return { lines: [plain(count(n, "image", "images"))], list: [] };
+  }
+  if (SECURITY_SITE_CHECK_IDS.includes(checkId)) return describeSecuritySite(detail) ?? generic();
+  if (checkId === "gsc-known-not-crawled") return describeGscUnseen(detail) ?? generic();
+  return generic();
 }
 
 export type FetchLike = (

@@ -271,7 +271,14 @@ export function buildQueryBody(auditId: string, view: ExplorerView): Record<stri
 }
 
 /** Ligne du tableau, entièrement sérialisable (passe du serveur au client). */
-export type ExplorerRowView = { id: number; values: Record<string, unknown> };
+export type ExplorerRowView = {
+  id: number;
+  values: Record<string, unknown>;
+  /** Impressions Search Console (28 jours) ; absent ou null : inconnu (« — »). */
+  gscImpressions?: number | null;
+  /** Clics Search Console (28 jours) ; mêmes règles. */
+  gscClicks?: number | null;
+};
 
 function plainValue(v: unknown): unknown {
   if (v === undefined) return null;
@@ -286,7 +293,40 @@ function plainValue(v: unknown): unknown {
 export function toExplorerRow(row: { id: number } & Record<string, unknown>, columns: readonly string[]): ExplorerRowView {
   const values: Record<string, unknown> = {};
   for (const c of columns) values[c] = plainValue(row[c]);
-  return { id: row.id, values };
+  return { id: row.id, values, gscImpressions: gscNumber(row.gscImpressions), gscClicks: gscNumber(row.gscClicks) };
+}
+
+/** Nombre Search Console valide (entier ou décimal fini, positif ou nul), sinon null. */
+function gscNumber(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+/**
+ * Colonnes Search Console : ajoutées au tableau en plus des colonnes choisies. Elles ne sont ni triables (le tri se fait en base,
+ * où ces chiffres n'existent pas), ni exportées, ni comptées dans la limite de 12 colonnes.
+ */
+export const GSC_COLUMNS = [
+  { key: "gscImpressions", label: "Impressions (28 j)" },
+  { key: "gscClicks", label: "Clics (28 j)" },
+] as const;
+
+export type GscColumnKey = (typeof GSC_COLUMNS)[number]["key"];
+
+/** Texte de la case à cocher qui affiche ou masque les colonnes Search Console. */
+export const GSC_TOGGLE_LABEL = "Impressions et clics (Search Console)";
+
+/** Note discrète sous le tableau, quand les colonnes Search Console sont affichées. */
+export const GSC_NOTE =
+  "Impressions et clics : données de Search Console sur les 28 derniers jours disponibles, rattachées à l'adresse de chaque page. « — » : page absente de Search Console. Ces colonnes ne sont pas triables ; l'export les ajoute en fin de fichier.";
+
+/** Valeur d'une cellule Search Console : nombre à la française, « — » si inconnue (jamais 0 à la place). */
+export function gscCellText(value: number | null | undefined): string {
+  return value === null || value === undefined || !Number.isFinite(value) ? EMPTY_CELL : formatNumber(value);
+}
+
+/** Colonnes Search Console à afficher : aucune sans données Search Console du site, ou si l'utilisateur les a masquées. */
+export function visibleGscColumns(hasGscData: boolean, shown: boolean): readonly (typeof GSC_COLUMNS)[number][] {
+  return hasGscData && shown ? GSC_COLUMNS : [];
 }
 
 /** Réponse de GET / POST `/api/seo/[siteId]/audit/pages`. */
@@ -297,6 +337,10 @@ export type PagesQueryResponse = {
   pageSize: number;
   columns: string[];
   rows: ({ id: number } & Record<string, unknown>)[];
+  /** Vrai si le site a des données Search Console ; absent (ancienne réponse) : faux. */
+  hasGscData?: boolean;
+  /** Dernier jour Search Console (AAAA-MM-JJ) si ses données sont trop anciennes pour l'audit ; absent ou null : rien à signaler. */
+  gscStaleLastDay?: string | null;
 };
 
 /** Colonnes dont la valeur est une adresse web cliquable. */

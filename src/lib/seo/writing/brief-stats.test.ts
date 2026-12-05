@@ -3,6 +3,7 @@ import {
   averageReadability,
   computeWordCountRange,
   extractTerms,
+  prudentWordCountRange,
   kandelMolesIndex,
   matchTopicsToPages,
   mostFrequentHeadings,
@@ -223,13 +224,18 @@ describe("extractTerms", () => {
     expect(moteur).toHaveLength(1);
   });
 
-  it("pèse un terme présent dans toutes les pages à 1 (trois mots)", () => {
-    expect(byTerm.get("contenu de qualité")!.weight).toBe(1);
+  it("un terme de trois mots présent dans toutes les pages pèse au moins 70 % (fréquence relative comprise)", () => {
+    const weight = byTerm.get("contenu de qualité")!.weight;
+    expect(weight).toBeGreaterThanOrEqual(0.7);
+    expect(weight).toBeLessThanOrEqual(1);
   });
 
-  it("pondère par la longueur : un groupe de deux mots pèse moins qu'un de trois à égalité de pages", () => {
-    // « liens entrants » : 3 pages sur 4, deux mots → 0,75 × (1,25 / 1,5)
-    expect(byTerm.get("liens entrants")!.weight).toBeCloseTo(0.625, 3);
+  it("pondère par la présence et la longueur : 3 pages sur 4 et deux mots pèsent moins que 4 pages sur 4 et trois mots", () => {
+    // « liens entrants » : 0,75 × (1,25 / 1,5) × fréquence (0,7 à 1)
+    const weight = byTerm.get("liens entrants")!.weight;
+    expect(weight).toBeGreaterThanOrEqual(0.75 * (1.25 / 1.5) * 0.7 - 0.001);
+    expect(weight).toBeLessThanOrEqual(0.625 + 0.001);
+    expect(weight).toBeLessThan(byTerm.get("contenu de qualité")!.weight);
   });
 
   it("exclut le mot-clé cible et ses mots", () => {
@@ -258,13 +264,10 @@ describe("extractTerms", () => {
     expect(byTerm.has("liens")).toBe(false);
   });
 
-  it("trie par poids décroissant puis ordre alphabétique", () => {
-    for (let i = 1; i < terms.length; i++) {
-      const a = terms[i - 1];
-      const b = terms[i];
-      expect(a.weight >= b.weight).toBe(true);
-      if (a.weight === b.weight) expect(a.term < b.term).toBe(true);
-    }
+  it("trie par importance décroissante, jamais par ordre alphabétique seul", () => {
+    for (let i = 1; i < terms.length; i++) expect(terms[i - 1].weight >= terms[i].weight).toBe(true);
+    const alphabetical = [...terms].sort((a, b) => (a.term < b.term ? -1 : 1)).map((t) => t.term);
+    expect(terms.map((t) => t.term)).not.toEqual(alphabetical);
   });
 
   it("calcule des occurrences conseillées pour 1 000 mots", () => {
@@ -280,11 +283,13 @@ describe("extractTerms", () => {
     expect(extractTerms(PAGES, "x", { limit: 0 })).toEqual([]);
   });
 
-  it("avec une seule page, un terme d'une page suffit", () => {
+  it("avec une seule page : seuls les termes qui y reviennent comptent, et aucun ne pèse 100 %", () => {
     const single = extractTerms([PAGE_C], "agence");
     expect(single.length).toBeGreaterThan(0);
-    expect(single.some((t) => t.term === "contenu de qualité")).toBe(true);
+    // « contenu de qualité » n'y figure qu'une fois : bout de phrase, pas un terme.
+    expect(single.some((t) => t.term === "contenu de qualité")).toBe(false);
     expect(single.some((t) => /^agence$/.test(t.term))).toBe(false);
+    for (const t of single) expect(t.weight).toBeLessThanOrEqual(1 / 3 + 0.001);
   });
 
   it("gère les listes vides et les textes vides", () => {
@@ -393,5 +398,69 @@ describe("kandelMolesIndex : accord avec les notes en direct", () => {
     const text = "M. Dupont a mesuré une hausse de 3,5 points en un mois. Mme Martin confirme ce résultat sur toutes les pages suivies. Le suivi continue chaque semaine.";
     const score = scoreContent({ html: text, format: "text", brief: emptyBrief("hausse") });
     expect(kandelMolesIndex(text)).toBe(score.readability.index);
+  });
+});
+
+describe("prudentWordCountRange (moins de 3 pages)", () => {
+  it("une page de 2 110 mots : cible ramenée dans la longueur par défaut, maximum qui couvre la page", () => {
+    expect(prudentWordCountRange([2110])).toEqual({ min: 600, target: 1300, max: 2110 });
+  });
+  it("pages courtes : la fourchette par défaut reste le plancher", () => {
+    expect(prudentWordCountRange([400])).toEqual({ min: 600, target: 600, max: 1300 });
+    expect(prudentWordCountRange([800, 1000])).toEqual({ min: 600, target: 900, max: 1300 });
+  });
+  it("aucune page : longueur par défaut", () => {
+    expect(prudentWordCountRange([])).toEqual({ ...DEFAULT_WORD_COUNT });
+  });
+});
+
+describe("extractTerms : garde-fous du brief", () => {
+  /** Une seule page concurrente, avec sa marque, des expressions qui reviennent plus ou moins souvent et des bouts de phrase. */
+  const SINGLE = [
+    "Abicours propose le soutien scolaire à domicile. Le soutien scolaire à domicile rassure les parents.",
+    "Avec Abicours, chaque répétiteur qualifié suit l'élève. Un répétiteur qualifié prépare le BEPC.",
+    "Le soutien scolaire à domicile reste notre métier. Visitez www.abicours.com pour réserver un répétiteur qualifié.",
+    "Le soutien scolaire à domicile coûte peu. Abicours répond vite. Le zèbre bleu danse une fois seulement ici.",
+  ].join(" ");
+
+  const single = extractTerms([SINGLE], "bulletin scolaire en ligne", { exclude: { stems: ["abicour"] } });
+
+  it("une seule page : aucun terme à 100 %, poids non uniformes, tri par importance (pas alphabétique)", () => {
+    expect(single.length).toBeGreaterThan(1);
+    for (const t of single) expect(t.weight).toBeLessThan(1);
+    expect(new Set(single.map((t) => t.weight)).size).toBeGreaterThan(1);
+    for (let i = 1; i < single.length; i++) expect(single[i - 1].weight).toBeGreaterThanOrEqual(single[i].weight);
+    // L'expression la plus fréquente passe devant une expression moins fréquente de même longueur.
+    const names = single.map((t) => t.term);
+    expect(names.indexOf(names.find((n) => /domicile/.test(n))!)).toBeLessThan(names.indexOf("répétiteur qualifié"));
+  });
+
+  it("une seule page : un bout de phrase vu une seule fois n'est pas un terme", () => {
+    expect(single.some((t) => /zèbre|danse/.test(t.term))).toBe(false);
+  });
+
+  it("marque et mots d'adresse web exclus", () => {
+    expect(single.some((t) => /abicours/i.test(t.term))).toBe(false);
+    expect(single.some((t) => t.term.split(" ").some((w) => w === "www" || w === "com"))).toBe(false);
+    // Sans exclusion, la marque serait bien un terme : l'exclusion fait le travail.
+    expect(extractTerms([SINGLE], "bulletin scolaire en ligne").some((t) => /abicours/i.test(t.term))).toBe(true);
+  });
+
+  it("marque de plusieurs mots exclue par sa suite de radicaux", () => {
+    const pages = ["École Digitale publie les notes. École Digitale gère les absences.", "Avec École Digitale, les notes arrivent vite. École Digitale aide."];
+    const without = extractTerms(pages, "logiciel", { exclude: { phrases: [["ecol", "digital"]] } });
+    expect(without.some((t) => /école digitale/i.test(t.term))).toBe(false);
+    expect(without.some((t) => t.term === "notes")).toBe(true);
+  });
+
+  it("fragments en double fusionnés : les bouts d'une même expression ne sont pas répétés", () => {
+    // « soutien scolaire à domicile » donne « soutien scolaire » et « scolaire à domicile » (jamais de mot vide en bout de terme).
+    const pages = [
+      "Le soutien scolaire à domicile aide les élèves. Notre soutien scolaire à domicile est flexible.",
+      "Choisir un soutien scolaire à domicile demande du temps. Un soutien scolaire à domicile coûte peu.",
+    ];
+    const terms = extractTerms(pages, "cours").map((t) => t.term);
+    const variants = terms.filter((t) => /soutien|scolaire|domicile/.test(t));
+    expect(variants).toEqual(["scolaire à domicile"]);
   });
 });

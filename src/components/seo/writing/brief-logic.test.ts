@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import { DEFAULT_WORD_COUNT, emptyBrief, type ContentBrief } from "@/lib/seo/writing/types";
 import {
   addOutlineItem, addQuestion, addTerm, addTopicTerm, briefSummary, isBriefEmpty, moveOutlineItem, moveQuestion, normalizeTermKey, questionOriginLabel,
   readabilityTargetLabel, removeOutlineItem, removeQuestion, removeTerm, removeTopicTerm, renameOutlineItem, renameTopic,
   setOutlineLevel, setTone, setWordCount, sortTermsByWeight, updateTerm, type BriefEdit,
+  briefQuoteConfirmLabel, briefQuoteLines, confirmBriefQuote, formatBriefUsd, requestBriefQuote, type BriefQuoteState,
 } from "./brief-logic";
 
 function base(): ContentBrief {
@@ -192,5 +194,76 @@ describe("lecture", () => {
   });
   it("lisibilité visée", () => {
     expect(readabilityTargetLabel(emptyBrief("x"))).toBe("Assez facile (indice 60)");
+  });
+});
+
+describe("tri des termes", () => {
+  it("à poids égal, garde l'ordre du brief (classé par importance), jamais l'ordre alphabétique", () => {
+    const terms = [{ term: "zèbre", weight: 0.3, occurrences: 1 }, { term: "abeille", weight: 0.3, occurrences: 1 }, { term: "moyen", weight: 0.5, occurrences: 1 }];
+    expect(sortTermsByWeight(terms).map((t) => t.term)).toEqual(["moyen", "zèbre", "abeille"]);
+  });
+});
+
+describe("devis avant la construction du brief", () => {
+  const quote = (overrides: Partial<BriefQuoteView> = {}): BriefQuoteView => ({
+    keyword: "bulletin scolaire en ligne",
+    serp: { cached: false, collectedAt: null, usd: 0.002 },
+    ai: { model: "m", perCallUsd: 0.0119, usd: 0.0238 },
+    totalUsd: 0.03,
+    remainingAiUsd: 24.5,
+    block: null,
+    ...overrides,
+  });
+
+  it("le clic demande le devis et n'appelle PAS la construction", async () => {
+    const onBuild = vi.fn();
+    const states: BriefQuoteState[] = [];
+    await requestBriefQuote({ loadQuote: async () => quote(), onBuild, setState: (s) => states.push(s) });
+    expect(onBuild).not.toHaveBeenCalled();
+    expect(states.map((s) => s.kind)).toEqual(["loading", "ready"]);
+  });
+
+  it("confirmer lance la construction avec le montant confirmé", () => {
+    const onBuild = vi.fn();
+    expect(confirmBriefQuote({ kind: "ready", quote: quote() }, onBuild)).toBe(true);
+    expect(onBuild).toHaveBeenCalledWith({ maxCostUsd: 0.03 });
+  });
+
+  it("devis bloqué, en cours ou absent : rien n'est lancé", () => {
+    const onBuild = vi.fn();
+    expect(confirmBriefQuote({ kind: "ready", quote: quote({ block: { code: "cap_reached", message: "Plafond." } }) }, onBuild)).toBe(false);
+    expect(confirmBriefQuote({ kind: "loading" }, onBuild)).toBe(false);
+    expect(confirmBriefQuote({ kind: "idle" }, onBuild)).toBe(false);
+    expect(onBuild).not.toHaveBeenCalled();
+  });
+
+  it("devis illisible : l'erreur est gardée, rien n'est lancé", async () => {
+    const onBuild = vi.fn();
+    const states: BriefQuoteState[] = [];
+    const error = new Error("réseau");
+    await requestBriefQuote({ loadQuote: async () => { throw error; }, onBuild, setState: (s) => states.push(s) });
+    expect(states.at(-1)).toEqual({ kind: "error", error });
+    expect(onBuild).not.toHaveBeenCalled();
+  });
+
+  it("sans lecteur de devis (hors document), la construction part directement", async () => {
+    const onBuild = vi.fn();
+    await requestBriefQuote({ onBuild, setState: () => undefined });
+    expect(onBuild).toHaveBeenCalledWith();
+  });
+
+  it("libellés : bouton et lignes du devis", () => {
+    expect(briefQuoteConfirmLabel(quote())).toBe("Confirmer et lancer (0,03 $ au plus)");
+    expect(briefQuoteLines(quote())).toEqual([
+      { label: "Résultats de Google", value: "nouveau relevé : 0,002 $ au plus" },
+      { label: "IA", value: "0,024 $ au plus (nouvelle tentative comprise)" },
+      { label: "Reste du plafond d'IA", value: "24,50 $ ce mois-ci" },
+    ]);
+    const cached = briefQuoteLines(quote({ serp: { cached: true, collectedAt: "2026-12-01T10:00:00.000Z", usd: 0 }, remainingAiUsd: null }));
+    expect(cached[0].value).toBe("relevé en cache du 1 décembre 2026 : gratuit");
+    expect(cached[2].value).toBe("inconnu");
+    expect(formatBriefUsd(0)).toBe("0,000 $");
+    expect(formatBriefUsd(0.023746)).toBe("0,024 $"); // jamais arrondi vers le bas
+    expect(formatBriefUsd(0.002)).toBe("0,002 $");
   });
 });

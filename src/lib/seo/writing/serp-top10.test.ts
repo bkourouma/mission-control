@@ -4,7 +4,7 @@ import { createMemorySpendLedger } from "@/lib/dataforseo/spend";
 import { NOW, envelope, mockTransport } from "@/lib/dataforseo/test-helpers";
 import { LABS_CACHE_KINDS, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
 import fixtureQuestions from "./fixtures/serp-questions-result.json";
-import { createMemorySerpTopCache, createPrismaSerpTopCache, getSerpTop10, parseSerpQuestions, parseSerpTop10, type SerpCachePrismaLike } from "./serp-top10";
+import { createMemorySerpTopCache, createPrismaSerpTopCache, getSerpTop10, parseSerpQuestions, parseSerpTop10, peekSerpTop10, type SerpCachePrismaLike } from "./serp-top10";
 
 /** Forme supposée d'après la documentation DataForSEO (à confirmer au premier appel réel). */
 const organic = (rank: number, extra: Record<string, unknown> = {}) => ({
@@ -245,6 +245,26 @@ describe("getSerpTop10", () => {
     expect(transport.calls).toHaveLength(1);
     expect(ledger.entries).toHaveLength(1);
     expect(a).toBe(b);
+  });
+});
+
+describe("peekSerpTop10 (devis du brief)", () => {
+  const target = keywordCacheTarget("logiciel immo", { format: "brief-top10" });
+  const rows = [{ position: 1, url: "https://a.fr/", domain: "a.fr", title: "A", description: null }];
+
+  it("relevé frais : lu sans appel ni dépense ; périmé ou illisible : null", async () => {
+    const cache = createMemorySerpTopCache();
+    expect(await peekSerpTop10(P, { cache, now: () => NOW })).toBeNull();
+    await cache.put(target, 2250, "fr", { payload: { v: 1, rows, peopleAlsoAsk: ["Quel prix ?"] }, itemCount: 1, collectedAt: NOW });
+    const hit = await peekSerpTop10(P, { cache, now: () => NOW });
+    expect(hit).toMatchObject({ keyword: "logiciel immo", rows, fromCache: true, costUsd: 0, collectedAt: NOW.toISOString(), peopleAlsoAsk: ["Quel prix ?"] });
+    expect(await peekSerpTop10(P, { cache, now: () => new Date(NOW.getTime() + 31 * 86_400_000) })).toBeNull();
+    await cache.put(target, 2250, "fr", { payload: { v: 2 }, itemCount: 0, collectedAt: NOW });
+    expect(await peekSerpTop10(P, { cache, now: () => NOW })).toBeNull();
+  });
+
+  it("mot-clé vide : null", async () => {
+    expect(await peekSerpTop10({ ...P, keyword: "  " }, { cache: createMemorySerpTopCache(), now: () => NOW })).toBeNull();
   });
 });
 

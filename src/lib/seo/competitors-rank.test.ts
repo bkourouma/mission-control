@@ -10,6 +10,7 @@ import {
   computeVariations,
   computeWeights,
   dedupeByKeyword,
+  discoveryHost,
   isGenericDomain,
   metricsForDomain,
   occupiedFeatureCount,
@@ -259,6 +260,30 @@ describe("découverte", () => {
     const egalite = week([["k", 100, [[50, "b.com"], [51, "a.com"], [52, "c.com"]]], ["z", 100, []]]);
     const e = buildDiscovery({ latest: aggregateWeek(egalite, site, []), reference: null, trackedDomains: [], showGeneric: true });
     expect(e.mostPresent.map((r) => r.domain)).toEqual(["b.com", "a.com", "c.com"]); // 0,003 puis 0,001 (c et a égaux : a avant c)
+  });
+
+  it("« google play » (nom de site, pas un hôte) : hôte réel lu dans l'URL relevée, sinon entrée écartée", () => {
+    const agg = aggregateWeek(
+      week([
+        ["k1", 100, [[1, "google play", "https://play.google.com/store/apps/details?id=ci.ecole"], [2, "rival.com"]]],
+        ["k2", 100, [[3, "google play"], [4, "ZenAPI"], [5, "Blocimo", "https://www.google.com/goto?url=CAES"]]],
+      ]),
+      site,
+      [],
+    );
+    expect([...agg.domains.keys()].sort()).toEqual(["play.google.com", "rival.com"]);
+    const out = buildDiscovery({ latest: agg, reference: null, trackedDomains: [], showGeneric: true });
+    expect(out.mostPresent.map((r) => r.domain)).not.toContain("google play");
+    // play.google.com est une plateforme (google.com) : masquée par défaut, comme les autres généralistes.
+    expect(out.mostPresent.find((r) => r.domain === "play.google.com")?.generic).toBe(true);
+  });
+
+  it("discoveryHost : hôte valide gardé, nom de marque remplacé par l'hôte de l'URL ou écarté", () => {
+    expect(discoveryHost("www.Rival.com")).toBe("rival.com");
+    expect(discoveryHost("google play", "https://play.google.com/store/apps/details?id=x")).toBe("play.google.com");
+    expect(discoveryHost("google play")).toBeNull();
+    expect(discoveryHost("Blocimo", "https://www.google.com/url?q=x")).toBeNull();
+    expect(discoveryHost("Marque", "pas une url")).toBeNull();
   });
 
   it("aucune donnée : listes vides sans erreur", () => {

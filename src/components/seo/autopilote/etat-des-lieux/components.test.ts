@@ -177,3 +177,26 @@ describe("EtatDesLieuxView", () => {
     expect(h).toContain("min-w-0");
   });
 });
+
+describe("ReportBlocks : fin des données Search Console", () => {
+  it("ancien rapport sans le champ et rapport à jour : rendu IDENTIQUE", () => {
+    const before = html(createElement(ReportBlocks, { report: parseReportData(data) }));
+    const upToDate = html(createElement(ReportBlocks, { report: parseReportData({ ...data, searchDataEnd: { latest: "2026-10-25", shiftedDays: 0, stale: false } }) }));
+    expect(upToDate).toBe(before);
+    expect(before).toContain("comparée aux 28 jours d'avant.");
+  });
+
+  it("retard normal : la phrase de fin des données s'affiche sous la période", () => {
+    const h = html(createElement(ReportBlocks, { report: parseReportData({ ...data, searchDataEnd: { latest: "2026-10-25", shiftedDays: 1, stale: false } }) }));
+    expect(h).toContain("Google livre ses chiffres avec quelques jours de retard");
+  });
+
+  it("collecte arrêtée : phrase « aucune donnée plus récente », aucune comparaison des clics", () => {
+    const stale = { ...data, search: { ...data.search, clicksPrevious28d: null }, searchDataEnd: { latest: "2026-10-15", shiftedDays: 0, stale: true } };
+    const h = html(createElement(ReportBlocks, { report: parseReportData(stale) }));
+    expect(h).toContain("aucune donnée plus récente n'a été importée");
+    expect(h).toContain("Les clics ne sont pas comparés aux 28 jours d'avant.");
+    expect(h).not.toContain("comparée aux 28 jours d'avant.");
+    expect(h).not.toContain("Avant : ");
+  });
+});

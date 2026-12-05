@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
 import { ATTENTION_REASONS, ATTENTION_REASON_LABELS } from "./types";
 
 /** Alertes et résumé du lundi de l'autopilote contre une VRAIE base SQLite temporaire (migrate deploy puis Prisma). */
@@ -309,5 +310,45 @@ describe("résumé du lundi", () => {
     expect(out).toEqual([]);
     const s = await n.buildWeeklySummary(NOW);
     expect(s.perSite).toEqual([]);
+  });
+});
+
+describe("résumé du lundi : clics sur la période finie au dernier jour livré par Google", () => {
+  // Fin théorique calculée comme le tableau de bord (jour à Los Angeles moins GSC_LAG_DAYS), quel que soit le fuseau de la machine.
+  const NOMINAL = shiftDays(todayIso(NOW, "America/Los_Angeles"), -GSC_LAG_DAYS);
+
+  /** Site actif dans la semaine, avec 70 jours de 10 clics (device ALL, aucun trou) finissant à `lastDay`. */
+  async function siteWithClicks(name: string, lastDay: string) {
+    const site = await mkSite(name, { gscProperty: `sc-domain:${name.toLowerCase()}.com` });
+    await mkReco(site.id, { createdAt: IN_WEEK, status: "PROPOSED" });
+    await db.prisma.gscDay.createMany({
+      data: Array.from({ length: 70 }, (_, i) => ({ siteId: site.id, date: shiftDays(lastDay, -i), device: "ALL", clicks: 10, impressions: 100, ctr: 0.1, position: 5 })),
+    });
+    return site;
+  }
+  const lineOf = (text: string, name: string) => text.split("\n").find((l) => l.startsWith(`• ${name}`)) ?? "";
+
+  beforeEach(async () => {
+    await db.prisma.gscDay.deleteMany();
+  });
+
+  it("données à jour : variation sans date, message identique à avant ; retard de 1 à 3 jours : variation nulle et fin réelle citée ; source arrêtée : comme avant", async () => {
+    await siteWithClicks("AJour", NOMINAL);
+    for (const lag of [1, 2, 3]) await siteWithClicks(`Retard${lag}`, shiftDays(NOMINAL, -lag));
+    await siteWithClicks("Arrete", shiftDays(NOMINAL, -10));
+
+    const s = await n.buildWeeklySummary(NOW);
+    const m = new Map(s.sites.map((x) => [x.name, x]));
+    expect(m.get("AJour")).toMatchObject({ clicksDeltaPct: 0 });
+    expect(m.get("AJour")).not.toHaveProperty("clicksUntil");
+    for (const lag of [1, 2, 3]) expect(m.get(`Retard${lag}`)).toMatchObject({ clicksDeltaPct: 0, clicksUntil: shiftDays(NOMINAL, -lag) });
+    expect(m.get("Arrete")).toMatchObject({ clicksDeltaPct: null });
+    expect(m.get("Arrete")).not.toHaveProperty("clicksUntil");
+
+    const text = n.renderWeeklySummary(s, APP);
+    expect(lineOf(text, "AJour")).toBe("• AJour : 1 détectée, clics 0 %");
+    const d = shiftDays(NOMINAL, -2);
+    expect(lineOf(text, "Retard2")).toBe(`• Retard2 : 1 détectée, clics 0 % (données jusqu'au ${d.slice(8, 10)}/${d.slice(5, 7)})`);
+    expect(lineOf(text, "Arrete")).toBe("• Arrete : 1 détectée");
   });
 });

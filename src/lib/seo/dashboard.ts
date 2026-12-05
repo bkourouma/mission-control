@@ -14,6 +14,7 @@ import { loadSiteRankBlocks } from "@/lib/seo/rank-queries";
 import { getPagespeedKeyState } from "@/lib/seo/speed/pagespeed-client";
 import { getHomeSpeedCompactBatch } from "@/lib/seo/speed/read";
 import type { HomeSpeedCompact } from "@/lib/seo/speed/read-types";
+import { DATA_END_STALE_DAYS, shiftWindowsToDataEnd } from "@/lib/seo/data-end";
 import { GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
 
 export * from "@/lib/seo/dashboard-logic";
@@ -61,11 +62,25 @@ export async function loadVisibilityBlocks(siteIds: string[], now: Date = new Da
   return out;
 }
 
+export interface ProjectsDashboardOptions {
+  includeArchived?: boolean;
+  now?: Date;
+  /**
+   * FACULTATIF, faux par défaut (comportement historique inchangé). Vrai : la période « Trafic » de chaque carte finit au dernier
+   * jour livré par Google pour ce site (`max(GscDay.date)`, device ALL) quand le retard est normal (1 à `DATA_END_STALE_DAYS`
+   * jours) : 28 jours complets comparés aux 28 d'avant, au lieu d'une période « partielle » sans variation. Collecte arrêtée
+   * depuis plus longtemps, données à jour ou aucune donnée : carte identique au comportement par défaut. Une lecture groupée
+   * de plus (`groupBy` par site), quel que soit le nombre de sites. `trafficRange` reste la période théorique ; la période
+   * réelle de chaque carte est dans `traffic.startDate` / `traffic.endDate`.
+   */
+  alignTrafficToDataEnd?: boolean;
+}
+
 /**
  * Toutes les cartes de la page « Projets », rangées par dossier. Requêtes : sites, dossiers, GscDay, la lecture groupée des positions
  * (8 au plus) celle de la vitesse (3 au plus), celle de la santé (3) puis celle des alertes ouvertes (1), quel que soit le nombre de sites. Sites archivés exclus sauf `includeArchived`.
  */
-export async function loadProjectsDashboard(opts: { includeArchived?: boolean; now?: Date } = {}): Promise<ProjectsDashboard> {
+export async function loadProjectsDashboard(opts: ProjectsDashboardOptions = {}): Promise<ProjectsDashboard> {
   const now = opts.now ?? new Date();
   const [allSites, folders] = await Promise.all([
     prisma.site.findMany({
@@ -81,9 +96,20 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
   const to = shiftDays(todayIso(now, "America/Los_Angeles"), -GSC_LAG_DAYS);
   const { current, previous } = trafficRanges(to);
   const gscSiteIds = sites.filter((s) => s.gscProperty).map((s) => s.id);
+  const align = opts.alignTrafficToDataEnd === true;
+  // Dernier jour livré par site (option `alignTrafficToDataEnd` seulement) : une lecture groupée, nombre fixe de requêtes.
+  const latestOf = new Map<string, string>();
+  if (align && gscSiteIds.length) {
+    const maxRows = await prisma.gscDay.groupBy({ by: ["siteId"], where: { siteId: { in: gscSiteIds }, device: "ALL" }, _max: { date: true } });
+    for (const r of maxRows) if (r._max.date) latestOf.set(r.siteId, r._max.date);
+  }
+  // Fin de période de chaque carte : théorique par défaut ; reculée au dernier jour livré (retard normal) avec l'option.
+  const trafficEndOf = (siteId: string) => (align ? shiftWindowsToDataEnd(current, previous, latestOf.get(siteId)).current.to : to);
+  // Avec l'option, la période précédente peut reculer de `DATA_END_STALE_DAYS` jours au plus : la lecture commence d'autant plus tôt.
+  const readFrom = align ? shiftDays(previous.from, -DATA_END_STALE_DAYS) : previous.from;
   const gscRows = gscSiteIds.length
     ? await prisma.gscDay.findMany({
-        where: { siteId: { in: gscSiteIds }, device: "ALL", date: { gte: previous.from, lte: current.to } },
+        where: { siteId: { in: gscSiteIds }, device: "ALL", date: { gte: readFrom, lte: current.to } },
         select: { siteId: true, date: true, clicks: true },
       })
     : [];
@@ -141,7 +167,7 @@ export async function loadProjectsDashboard(opts: { includeArchived?: boolean; n
     hasGsc: !!s.gscProperty,
     hasUmami: !!s.umamiWebsiteId,
     health: healthOf.get(s.id) ?? { state: "NO_AUDIT" },
-    traffic: buildTrafficBlock(!!s.gscProperty, daysOf.get(s.id) ?? [], to),
+    traffic: buildTrafficBlock(!!s.gscProperty, daysOf.get(s.id) ?? [], trafficEndOf(s.id)),
     visibility: visibilityOf.get(s.id) ?? { state: "NO_KEYWORDS" },
     speed: speedBlockFromCompact(speedOf[s.id] ?? null, keyConfigured),
     openAlerts: alertsOf[s.id] ?? 0,

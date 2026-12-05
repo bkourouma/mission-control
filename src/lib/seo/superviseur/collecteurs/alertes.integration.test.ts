@@ -141,6 +141,48 @@ describe("collecteAlertes", () => {
     expect(await mod.collecteAlertes(ctxOf(site.id, { since: T1 }))).toEqual({ source: "ALERT", unchanged: true, candidates: [] });
   });
 
+  it("page non indexée : la phrase reprend la cause et la première vérification du détail ; une ancienne alerte reste générale", async () => {
+    const site = await mkSite();
+    const { buildIndexationCandidates } = await import("@/lib/seo/alerts/indexation-eval");
+    const { summarizeIndexation } = await import("@/lib/seo/indexation/status");
+    const status = summarizeIndexation({
+      siteId: site.id,
+      domain: "exemple.com",
+      now: T2,
+      inspections: [
+        {
+          finishedAt: T1,
+          result: JSON.stringify({ url: "https://exemple.com/", version: "GOOGLE_INDEXED_SNAPSHOT", verdict: "NEUTRAL", coverageState: "Exclue par la balise « noindex »", indexingState: "BLOCKED_BY_META_TAG" }),
+        },
+      ],
+    });
+    const [candidate] = buildIndexationCandidates({ siteId: site.id, status, openAlerts: [] }).candidates;
+    const avec = await mkAlert(site.id, {
+      kind: "page_not_indexed",
+      subject: candidate.subject,
+      title: candidate.title,
+      severity: candidate.severity,
+      detail: JSON.stringify(candidate.detail),
+    });
+    const ancienne = await mkAlert(site.id, {
+      kind: "page_not_indexed",
+      subject: "https://exemple.com/tarifs",
+      severity: "critical",
+      detail: JSON.stringify({ page: "https://exemple.com/tarifs", note: "Aucun passage du robot de Google connu." }),
+    });
+
+    const r = await mod.collecteAlertes(ctxOf(site.id));
+    const c = r.candidates.find((x) => x.sourceRef === avec.id)!;
+    expect(c.detail).toBe(
+      "Google exclut la page https://exemple.com/ de son index (cause : la page demande à ne pas être indexée (consigne « noindex »)). À vérifier d'abord : Retirer la consigne « noindex » de la page d’accueil : balise « robots » dans le code de la page, ou en-tête « X-Robots-Tag » envoyé par le serveur.",
+    );
+    expect(c.detail).not.toContain("demandez l'indexation");
+    expect(c.priority).toBe("HIGH");
+    const old = r.candidates.find((x) => x.sourceRef === ancienne.id)!;
+    expect(old.detail).toContain("Google exclut la page https://exemple.com/tarifs de son index : ouvrez le détail de l'indexation pour en connaître la cause");
+    expect(old.detail).not.toContain("demandez l'indexation");
+  });
+
   it("contentKind : brouillon WordPress quand le site a une connexion WordPress", async () => {
     const site = await mkSite();
     const a = await mkAlert(site.id, { kind: "leave_top10", subject: "mot", title: "Sortie" });

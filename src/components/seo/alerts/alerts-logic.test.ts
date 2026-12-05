@@ -85,7 +85,16 @@ describe("alertObjectLink", () => {
     expect(link("traffic_drop").href).toBe("/seo/s1/trafic");
     expect(link("traffic_anomaly")).toEqual({ href: "/seo/s1/trafic", label: "Voir le trafic", external: false });
     expect(link("new_blocking_issue").href).toBe("/seo/s1/audit/problemes");
-    expect(link("page_not_indexed")).toEqual({ href: "/seo/s1#indexation", label: "Voir pourquoi et que faire", external: false });
+  });
+  it("page non indexée : bandeau de la vue d'ensemble pour l'accueil, détail de l'écran Opérations pour une autre page", () => {
+    const home = { href: "/seo/s1#indexation", label: "Voir pourquoi et que faire", external: false };
+    const detail = { href: "/seo/operations?site=s1#indexation", label: "Voir pourquoi et que faire", external: false };
+    expect(link("page_not_indexed", "https://exemple.example/")).toEqual(home);
+    expect(link("page_not_indexed", "https://www.exemple.example")).toEqual(home);
+    expect(link("page_not_indexed", "https://exemple.example/formations")).toEqual(detail);
+    // Détail absent ou illisible : l'écran Opérations, dont l'ancre existe toujours.
+    expect(link("page_not_indexed")).toEqual(detail);
+    expect(link("page_not_indexed", "pas une adresse")).toEqual(detail);
   });
   it("page en erreur : page elle-même si l'adresse est sûre", () => {
     expect(link("page_error", "https://exemple.example/panier")).toEqual({ href: "https://exemple.example/panier", label: "Ouvrir la page", external: true });

@@ -1,3 +1,4 @@
+import { transmettreCoutFacture } from "@/lib/dataforseo/cout-facture";
 import { HttpError } from "@/lib/http";
 import { clientOf, defaultBacklinksDeps } from "@/lib/seo/backlinks/deps";
 import { runSurveyForSite, surveyQuoteOf } from "@/lib/seo/backlinks/service";
@@ -81,11 +82,11 @@ export const lanceurBacklinks: Lanceur = {
         refId: result.snapshot.id,
       }),
       (err: unknown) => {
-        const t = traduire(err, quote.payableUsd);
+        const t = transmettreCoutFacture(err, traduire(err, quote.payableUsd));
         // Seuls les refus connus (RefusLanceur / HttpError) ont un message sûr : on relance l'erreur d'origine (le dispatcher ne reprend le
         // message que pour ces classes) ; toute autre erreur reste générique.
         if (t instanceof RefusLanceur || t instanceof HttpError || t instanceof CodedHttpError) throw t;
-        throw new Error(MESSAGE_ECHEC_FOND);
+        throw transmettreCoutFacture(err, new Error(MESSAGE_ECHEC_FOND));
       },
     );
     enFond.catch(() => undefined);

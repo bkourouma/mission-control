@@ -10,6 +10,7 @@ import type {
   HistoryPoint,
 } from "@/lib/dataforseo/backlinks-types";
 import { roundUsd } from "@/lib/dataforseo/config";
+import { avecCoutFacture, coutFactureDe } from "@/lib/dataforseo/cout-facture";
 import { normalizeDomain } from "@/lib/dataforseo/domain";
 import { isKeywordCacheFresh, shareInFlight } from "@/lib/seo/keywords-research/cache";
 import type { KeywordCacheStore } from "@/lib/seo/keywords-research/engine-types";
@@ -170,10 +171,26 @@ function monthsAgo(now: Date, months: number): Date {
   return d;
 }
 
-/** Relevé complet : résumé, domaines référents, liens, ancres, puis historique (facultatif). */
+/**
+ * Relevé complet : résumé, domaines référents, liens, ancres, puis historique (facultatif). En cas d'échec, l'erreur porte le coût
+ * déjà facturé (`coutFactureDe`) : appels réussis avant l'échec + appel payé dont la réponse n'a pas pu être lue.
+ */
 export async function runSurvey(
   deps: SurveyDeps,
   opts: { domain: string; refresh?: boolean; limits?: Limits; historyFromDate?: string },
+): Promise<SurveyData> {
+  const paye = { usd: 0 };
+  try {
+    return await runSurveyCompte(deps, opts, paye);
+  } catch (err) {
+    throw avecCoutFacture(err, roundUsd(paye.usd + (coutFactureDe(err) ?? 0)));
+  }
+}
+
+async function runSurveyCompte(
+  deps: SurveyDeps,
+  opts: { domain: string; refresh?: boolean; limits?: Limits; historyFromDate?: string },
+  paye: { usd: number },
 ): Promise<SurveyData> {
   const domain = requireDomain(opts.domain);
   const limits = opts.limits ?? SURVEY_LIMITS;
@@ -186,6 +203,7 @@ export async function runSurvey(
   const dates: Date[] = [];
   const take = (id: SurveyCallId, r: CallResult) => {
     costUsd += r.costUsd;
+    paye.usd = costUsd;
     if (r.fromCache) cachedCalls.push(id);
     dates.push(r.collectedAt);
   };

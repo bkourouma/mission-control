@@ -10,6 +10,7 @@
  * DataForSeoCapReachedError est levée sans rien envoyer. Après chaque appel, le coût RÉEL (champ `cost`) est enregistré.
  * Les appels gratuits (tasks_ready, task_get, locations) ne sont ni bloqués ni enregistrés.
  */
+import { avecCoutFacture } from "./cout-facture";
 import {
   DEFAULT_MONTHLY_CAP_USD,
   KEYWORD_OVERVIEW_MAX_KEYWORDS,
@@ -309,11 +310,15 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
     }
     const data = parse(billed.result, billed.allResults);
     if (data === null) {
+      // Trace de la forme reçue (tronquée) dans les journaux du serveur, pour corriger l'analyse sans repayer un appel.
+      console.warn(
+        `[dataforseo] réponse backlinks/${endpoint} non reconnue : ${JSON.stringify(billed.allResults)?.slice(0, 2000) ?? "(vide)"}`,
+      );
       // La réponse est déjà payée et enregistrée au compteur : on le dit, pour ne pas relancer à l'aveugle.
-      throw new DataForSeoApiError(
+      throw avecCoutFacture(new DataForSeoApiError(
         "unexpected",
         `DataForSEO a répondu et l'appel a été facturé (${billed.costUsd.toFixed(4).replace(".", ",")} $), mais le format de la réponse n'est pas reconnu. Inutile de relancer le relevé : chaque essai serait facturé de nouveau. Signalez le problème pour que l'analyse soit corrigée.`,
-      );
+      ), billed.costUsd);
     }
     return { data, costUsd: billed.costUsd };
   }

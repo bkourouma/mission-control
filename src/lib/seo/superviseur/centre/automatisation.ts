@@ -331,7 +331,7 @@ async function passer(now: Date, d: CentreAutoDeps, resume: CentreAutoResume): P
           prisma.seoCentreExecution.findMany({
             where: { ...filtre, startedAt: { gte: new Date(nowMs - JOURNAL_JOURS * 24 * HEURE_MS) } },
             orderBy: { startedAt: "desc" },
-            select: { siteId: true, actionId: true, status: true, trigger: true, startedAt: true, finishedAt: true },
+            select: { siteId: true, actionId: true, status: true, trigger: true, startedAt: true, finishedAt: true, message: true },
           }),
         ]);
   const dernierJournal = new Map(maxima.map((m) => [cleRegle(m.siteId, m.actionId), m._max.startedAt]));
@@ -339,7 +339,7 @@ async function passer(now: Date, d: CentreAutoDeps, resume: CentreAutoResume): P
   for (const e of recentes) {
     const cle = cleRegle(e.siteId, e.actionId);
     const liste = historique.get(cle) ?? [];
-    liste.push({ status: e.status, trigger: e.trigger, startedAt: e.startedAt, finishedAt: e.finishedAt });
+    liste.push({ status: e.status, trigger: e.trigger, startedAt: e.startedAt, finishedAt: e.finishedAt, message: e.message });
     historique.set(cle, liste);
   }
 

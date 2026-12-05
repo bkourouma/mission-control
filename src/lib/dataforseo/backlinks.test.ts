@@ -62,8 +62,8 @@ describe("backlinks.summary", () => {
     expect(ledger.entries.map((e) => [e.service, e.costUsd])).toEqual([["backlinks", 0.02]]);
   });
 
-  it("réponse sans objet : réponse inattendue", async () => {
-    const t = mockTransport(() => envelope([okTask([])]));
+  it("résultat d'une autre forme : réponse inattendue", async () => {
+    const t = mockTransport(() => envelope([okTask([42])]));
     const { client } = makeClient(t);
     await expect(client.backlinks.summary({ target: "exemple.com" })).rejects.toMatchObject({ code: "unexpected" });
   });
@@ -157,10 +157,24 @@ describe("backlinks.referringDomains / backlinks / anchors / history", () => {
   });
 
   it("réponse non conforme : réponse inattendue", async () => {
-    const t = mockTransport(() => envelope([okTask([null])]));
+    const t = mockTransport(() => envelope([okTask(["x"])]));
     const { client } = makeClient(t);
+    await expect(client.backlinks.summary({ target: "exemple.com" })).rejects.toMatchObject({ code: "unexpected" });
     await expect(client.backlinks.anchors({ target: "exemple.com", limit: 5 })).rejects.toMatchObject({ code: "unexpected" });
     await expect(client.backlinks.history({ target: "exemple.com" })).rejects.toMatchObject({ code: "unexpected" });
+  });
+
+  it("cible absente de l'index (result null, [] ou [null]) : aucun lien, pas d'erreur", async () => {
+    for (const result of [null, [], [null]]) {
+      const t = mockTransport(() => envelope([{ id: "t-1", status_code: 20000, status_message: "Ok.", cost: 0.02, result }]));
+      const { client } = makeClient(t);
+      const s = await client.backlinks.summary({ target: "Sous.Exemple.com" });
+      expect(s.data).toMatchObject({ target: "sous.exemple.com", backlinks: 0, referringDomains: 0, rank: null });
+      expect((await client.backlinks.referringDomains({ target: "exemple.com", limit: 5 })).data).toEqual({ total: 0, items: [] });
+      expect((await client.backlinks.backlinks({ target: "exemple.com", limit: 5 })).data).toEqual({ total: 0, items: [] });
+      expect((await client.backlinks.anchors({ target: "exemple.com", limit: 5 })).data).toEqual({ total: 0, items: [] });
+      expect((await client.backlinks.history({ target: "exemple.com" })).data).toEqual([]);
+    }
   });
 });
 
@@ -253,7 +267,7 @@ describe("backlinks : souscription absente et erreurs", () => {
 
 describe("analyseurs défensifs", () => {
   it("renvoient null si le résultat n'est pas un objet", () => {
-    for (const bad of [null, undefined, 3, "x"]) {
+    for (const bad of [3, "x", true]) {
       expect(parseBacklinksSummary(bad, "a.com")).toBeNull();
       expect(parseReferringDomains(bad)).toBeNull();
       expect(parseBacklinksList(bad)).toBeNull();
@@ -407,7 +421,7 @@ describe("backlinks : périmètre du message et réponse payée illisible", () =
   });
 
   it("réponse payée mais illisible : erreur explicite avec le coût, dépense enregistrée une seule fois par essai", async () => {
-    const t = mockTransport(() => envelope([okTask([null], { cost: 0.0525 })]));
+    const t = mockTransport(() => envelope([okTask(["illisible"], { cost: 0.0525 })]));
     const { client, ledger } = makeClient(t);
     const err = await client.backlinks.anchors({ target: "exemple.com", limit: 5 }).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: "unexpected", retryable: false });

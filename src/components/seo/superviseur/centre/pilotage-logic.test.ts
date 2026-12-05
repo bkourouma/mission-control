@@ -221,6 +221,11 @@ describe("libelleLancer, peutLancer", () => {
     for (const s of ["JAMAIS", "OK", "EN_FILE", "EN_COURS", "INDISPONIBLE"] as const) expect(libelleLancer(s)).toBe("Lancer");
   });
 
+  it("« Lancer » (pas « Relancer ») après un échec à ne pas relancer", () => {
+    expect(libelleLancer("ECHEC", "Facturé mais illisible. Inutile de relancer le relevé.")).toBe("Lancer");
+    expect(libelleLancer("ECHEC", "Erreur réseau.")).toBe("Relancer");
+  });
+
   it("peutLancer : non si indisponible ni en travail", () => {
     expect(peutLancer("JAMAIS")).toBe(true);
     expect(peutLancer("OK")).toBe(true);

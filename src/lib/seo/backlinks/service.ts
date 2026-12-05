@@ -9,6 +9,7 @@
  *  - aucun message ne contient d'identifiant (les messages viennent des erreurs traduites du client).
  * Toutes les dépendances sont injectées (`BacklinksDeps`).
  */
+import { transmettreCoutFacture } from "@/lib/dataforseo/cout-facture";
 import type { BacklinksSummary } from "@/lib/dataforseo/backlinks-types";
 import { roundUsd } from "@/lib/dataforseo/config";
 import { normalizeDomain } from "@/lib/dataforseo/domain";
@@ -198,7 +199,7 @@ export async function runSurveyForSite(deps: BacklinksDeps, site: BacklinksSite,
 
   const store = storeOf(deps);
   const survey = await runSurvey({ client, cache: deps.cache, now: deps.now }, { domain: site.domain, refresh }).catch((err) => {
-    throw translateError(err);
+    throw transmettreCoutFacture(err, translateError(err));
   });
 
   const keywords = await store.trackedKeywords(site.id, 200);

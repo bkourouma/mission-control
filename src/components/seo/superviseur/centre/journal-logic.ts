@@ -13,6 +13,7 @@ import {
   type CentreLancementResultat,
   type CentreStatutExecution,
 } from "@/lib/seo/superviseur/centre/types";
+import { echecNonRelancable } from "@/lib/seo/superviseur/centre/types";
 
 export const LIMITE_INITIALE = 50;
 export const LIMITE_MAX = 200;
@@ -193,9 +194,9 @@ export function derniereCoutConnu(executions: readonly CentreExecutionDto[], act
   return meilleur ? meilleur.costUsd : null;
 }
 
-/** Une relance n'est proposée que pour une exécution en échec dont l'action est connue. */
-export function peutRelancer(exec: Pick<CentreExecutionDto, "status" | "actionId">): boolean {
-  return exec.status === "ECHEC" && isCentreActionId(exec.actionId);
+/** Une relance n'est proposée que pour une exécution en échec dont l'action est connue, et jamais si le message la déconseille. */
+export function peutRelancer(exec: Pick<CentreExecutionDto, "status" | "actionId" | "message">): boolean {
+  return exec.status === "ECHEC" && isCentreActionId(exec.actionId) && !echecNonRelancable(exec.message);
 }
 
 export type PlafondValide = { ok: true; valeur: number } | { ok: false; erreur: string };

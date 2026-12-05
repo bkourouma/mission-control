@@ -651,7 +651,7 @@ const LONG_TAIL_KEYWORDS = [
   strategyKeyword("outil mots clés longue traîne", 90, 32),
 ];
 
-/** Stratégie de contenu de démonstration : quatre sujets avec pilier et sous-pages, trois mots-clés non rattachés. */
+/** Stratégie de contenu de démonstration (format 2) : quatre sujets avec pilier et sous-pages, trois mots-clés à part, deux écartés. */
 export const DEMO_STRATEGY: ContentStrategyResult = {
   seeds: ["audit seo", "agence seo", "référencement naturel", "mots clés longue traîne"],
   topics: [
@@ -690,6 +690,12 @@ export const DEMO_STRATEGY: ContentStrategyResult = {
   unassigned: [strategyKeyword("seo youtube", 1600, 28), strategyKeyword("rank math", 5400, 64), strategyKeyword("taux de rebond", 5400, 41)],
   similarity: 3,
   generatedAt: "2026-10-08T09:10:00.000Z",
+  version: 2,
+  pillarMinKeywords: 3,
+  discarded: [
+    { ...strategyKeyword("agence de voyage", 22200, 61), reason: "Un seul mot en commun avec « agence seo » (« agence ») : « voyage » oriente vers un autre sujet." },
+    { ...strategyKeyword("audit énergétique", 9900, 35), reason: "Un seul mot en commun avec « audit seo » (« audit ») : « énergétique » oriente vers un autre sujet." },
+  ],
 };
 
 // ─────────────────────────────────────────────────────────────

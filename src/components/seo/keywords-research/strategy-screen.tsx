@@ -175,7 +175,7 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
     <div className="min-w-0 space-y-4">
       <SectionHeader
         title="Stratégie de contenu"
-        description="Partez de 5 mots-clés au plus : ils sont regroupés en sujets, avec une page pilier et des sous-pages pour structurer votre contenu."
+        description="Partez de 5 mots-clés au plus : les idées hors sujet sont écartées, les autres regroupées en sujets, avec une page principale (pilier pour les grands sujets) et des sous-pages pour structurer votre contenu."
       />
 
       {keywords.demo && <DemoBanner what="La stratégie affichée est fictive : aucun calcul réel n’est fait et rien n’est facturé." />}
@@ -242,7 +242,7 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
           <h2 className="text-base font-semibold">Aucune stratégie pour l’instant</h2>
           <p className="max-w-prose text-sm text-muted-foreground">
             Saisissez vos mots-clés de départ ci-dessus : vous verrez d’abord le coût estimé, puis vous confirmerez. Le résultat est une carte de sujets
-            à traiter, chacun avec la page pilier à écrire en premier.
+            à traiter, chacun avec la page principale à écrire en premier.
           </p>
         </section>
       )}
@@ -296,7 +296,7 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
           )}
 
           {view.showResult && strategy.result && (
-            <Panel title="Carte des sujets" description="Chaque sujet regroupe des mots-clés dont les résultats se recoupent : écrivez d’abord la page pilier.">
+            <Panel title="Carte des sujets" description="Chaque sujet regroupe des mots-clés proches : écrivez d’abord sa page principale (page pilier pour les sujets d’au moins 3 mots-clés).">
               <div className="space-y-3">
                 <div aria-live="polite" className="space-y-2 empty:hidden">
                   {handoff.busy && (

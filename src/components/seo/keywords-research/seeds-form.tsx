@@ -81,8 +81,9 @@ export function SeedsForm({
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-1">
           <p id={helpId} className="min-w-0 max-w-prose text-xs text-muted-foreground">
             Un mot-clé par ligne (ou séparés par des virgules), de 1 à {MAX_SEEDS}. Pour chaque mot-clé de départ, la stratégie cherche des idées de
-            mots-clés, puis lit les 10 premiers résultats de chacun. Les mots-clés dont les résultats se recoupent sont regroupés en sujets, avec une page
-            pilier et des sous-pages.
+            mots-clés, puis lit les 10 premiers résultats de chacun. Les idées hors sujet (par rapport à vos mots-clés et à la fiche du site) sont
+            écartées ; les autres sont regroupées en sujets (mots communs, résultats qui se recoupent), avec une page pilier dès 3 mots-clés et des
+            sous-pages.
           </p>
           <p id={counterId} className={cn("shrink-0 text-xs tabular-nums", over ? "font-medium text-destructive" : "text-muted-foreground")}>
             <span className="sr-only">Mots-clés saisis : </span>

@@ -14,7 +14,8 @@ import {
   type KeywordIdea,
   type KeywordIdeasResult,
 } from "@/lib/seo/keywords-research/types";
-import type { IdeasFetched } from "./api-types";
+import { isThinIdeasCount, marketName, referenceMarketFor } from "@/lib/seo/keywords-research/reference-market";
+import type { IdeasFetched, IdeasQuery, KeywordsApi } from "./api-types";
 import { clusterKeywordSet } from "./cluster-logic";
 import { dataDateLabel, formatUsd } from "./keyword-format";
 
@@ -112,6 +113,72 @@ export function resultOriginLabel(result: Pick<KeywordIdeasResult, "fromCache" |
     return `${label.charAt(0).toUpperCase()}${label.slice(1)} (en mémoire, gratuit)`;
   }
   return `Coût réel : ${formatUsd(result.actualCostUsd)}`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Peu de données : élargissement à un marché de référence
+// ─────────────────────────────────────────────────────────────
+
+/** Proposition d'élargissement d'une recherche qui rend trop peu d'idées dans le pays visé. */
+export interface WideningOffer {
+  /** « Peu de données de recherche pour la Côte d'Ivoire : 1 idée seulement dans ce mode. » */
+  title: string;
+  /** Explication et conséquences (volumes du marché de référence, coût, rien sans clic). */
+  detail: string;
+  /** Libellé du bouton, devis compris : « Élargir à la France (≈ 0,0960 $ au plus) ». */
+  buttonLabel: string;
+  /** Marché de référence : « France ». */
+  marketName: string;
+  /** Devis affiché : coût au plus de la recherche élargie (même mode, même limite ; rien si elle est en mémoire). */
+  estimateUsd: number;
+  /** Recherche à lancer au clic : même mot de départ, même mode, même langue et même limite, lieu du marché de référence. */
+  query: IdeasQuery;
+}
+
+/**
+ * Proposition d'élargissement d'un résultat d'idées, ou null : assez d'idées (`THIN_IDEAS_THRESHOLD` ou plus), pas de
+ * marché de référence pour la langue, ou pays visé déjà égal à ce marché. Fonction pure : elle ne lance rien.
+ * Le devis est celui d'une recherche de ce mode et de cette limite (le prix ne dépend pas du pays).
+ */
+export function wideningOffer(result: Pick<IdeasFetched, "seed" | "mode" | "locationCode" | "languageCode" | "limit" | "ideas" | "estimatedCostUsd">): WideningOffer | null {
+  if (!isThinIdeasCount(result.ideas.length)) return null;
+  const reference = referenceMarketFor(result.languageCode, result.locationCode);
+  if (!reference) return null;
+  const here = marketName(result.locationCode);
+  const target = here ? here.withArticle : "ce pays";
+  const count = result.ideas.length;
+  const found = count === 0 ? "aucune idée dans ce mode" : count === 1 ? "1 idée seulement dans ce mode" : `${formatCount(count)} idées seulement dans ce mode`;
+  const usd = Math.max(0, result.estimatedCostUsd);
+  const cost = formatUsd(usd);
+  const query: IdeasQuery = {
+    query: result.seed,
+    locationCode: reference.locationCode,
+    languageCode: result.languageCode,
+    mode: result.mode,
+    ...(result.limit !== undefined ? { limit: result.limit } : {}),
+  };
+  return {
+    title: `Peu de données de recherche pour ${target} : ${found}.`,
+    detail:
+      `Le fournisseur de données mesure peu de recherches sur ce marché. Vous pouvez élargir ${reference.toName}, marché de référence de la même langue : ` +
+      `les idées trouvées seront étiquetées « ${reference.name} » et leurs volumes seront ceux ${reference.ofName}, pas ceux ${here ? here.ofName : "du pays visé"}. ` +
+      `Coût au plus ${cost} (rien si cette recherche est déjà en mémoire) ; rien n’est lancé sans votre clic.`,
+    buttonLabel: `Élargir ${reference.toName} (≈ ${cost} au plus)`,
+    marketName: reference.name,
+    estimateUsd: usd,
+    query,
+  };
+}
+
+/** Lance la recherche élargie d'une proposition : UN appel à `fetchIdeas`, seulement quand l'utilisateur l'a demandé. */
+export function widenIdeas(api: Pick<KeywordsApi, "fetchIdeas">, offer: Pick<WideningOffer, "query">): Promise<IdeasFetched> {
+  return api.fetchIdeas(offer.query);
+}
+
+/** « Volumes mensuels mesurés en France » : légende des idées élargies. */
+export function widenedVolumesLabel(result: Pick<IdeasFetched, "locationCode">): string {
+  const market = marketName(result.locationCode);
+  return market ? `Volumes mensuels mesurés ${market.inName}` : "Volumes mensuels du marché de référence";
 }
 
 /**

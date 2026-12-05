@@ -4,7 +4,7 @@
  * TypeScript pur : utilisable côté serveur et navigateur, aucun code interne n'est affiché tel quel.
  */
 import { formatDayFr, todayIso } from "@/lib/seo/period";
-import { classifyVerdict, sameCanonical, type InspectionSnapshot, type PageIndexationStatus, type SiteIndexationStatus } from "./status";
+import { classifyVerdict, FETCH_ERROR_STATES, NOINDEX_STATES, sameCanonical, type InspectionSnapshot, type PageIndexationStatus, type SiteIndexationStatus } from "./status";
 
 /** Lien vers le détail de l'indexation d'un site (section « Indexation et passages des robots » de l'écran Opérations). */
 export function indexationDetailHref(siteId: string): string {
@@ -136,18 +136,36 @@ export type ExclusionCause = "noindex" | "robots" | "fetch_error" | "canonical" 
 type CausePage = Pick<
   PageIndexationStatus,
   "isHome" | "indexingState" | "robotsTxtState" | "pageFetchState" | "canonicalMismatch" | "googleCanonical" | "userCanonical" | "lastCrawlAt"
->;
+> &
+  /** Adresse inspectée : une adresse de référence retenue par Google qui en diffère vaut aussi « canonique différente ». */
+  Partial<Pick<PageIndexationStatus, "url">>;
 
-const NOINDEX_STATES = new Set(["BLOCKED_BY_META_TAG", "BLOCKED_BY_HTTP_HEADER"]);
-const FETCH_ERRORS = new Set(["NOT_FOUND", "SOFT_404", "SERVER_ERROR", "REDIRECT_ERROR", "ACCESS_DENIED", "ACCESS_FORBIDDEN", "BLOCKED_4XX"]);
 const code = (value: string | null | undefined) => (value ?? "").trim().toUpperCase();
 
 export function exclusionCauseOf(page: CausePage): ExclusionCause {
   if (NOINDEX_STATES.has(code(page.indexingState))) return "noindex";
   if (code(page.robotsTxtState) === "DISALLOWED" || code(page.indexingState) === "BLOCKED_BY_ROBOTS_TXT" || code(page.pageFetchState) === "BLOCKED_ROBOTS_TXT") return "robots";
-  if (FETCH_ERRORS.has(code(page.pageFetchState))) return "fetch_error";
+  if (FETCH_ERROR_STATES.has(code(page.pageFetchState))) return "fetch_error";
   if (page.canonicalMismatch === true) return "canonical";
+  // Google a retenu une autre page (ou un autre site) que celle inspectée : les alias du même site sont écartés en amont.
+  if (page.googleCanonical && page.url && !sameCanonical(page.googleCanonical, page.url)) return "canonical";
   return "not_indexed";
+}
+
+/** Cause en quelques mots (détail des alertes, phrase du superviseur). */
+export function exclusionCauseLabel(page: CausePage): string {
+  switch (exclusionCauseOf(page)) {
+    case "noindex":
+      return "la page demande à ne pas être indexée (consigne « noindex »)";
+    case "robots":
+      return "le fichier robots.txt interdit à Google de lire la page";
+    case "fetch_error":
+      return `Google n’a pas pu lire la page (${pageFetchLabel(page.pageFetchState)})`;
+    case "canonical":
+      return `Google a retenu une autre adresse de référence (${page.googleCanonical ?? "adresse non communiquée"})`;
+    default:
+      return page.lastCrawlAt ? "Google a exploré la page sans l’ajouter à son index" : "Google connaît la page sans l’avoir ajoutée à son index";
+  }
 }
 
 const subjectOf = (page: Pick<CausePage, "isHome">) => (page.isHome ? "la page d’accueil" : "cette page");

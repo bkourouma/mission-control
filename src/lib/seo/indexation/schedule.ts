@@ -14,6 +14,10 @@
  * Unicité : la file n'accepte qu'UNE inspection en attente ou en cours par site (clé `activeKey` = site + type). C'est ce
  * contrôle existant qui empêche deux tâches pour la même page ; en pratique, une seule inspection est donc mise en file
  * par site et par passage, les suivantes au passage d'après (20 pages importantes au plus : moins d'une journée).
+ *
+ * Alias : quand Google répond que l'adresse inspectée n'est qu'une variante (« www », redirection…), l'adresse de
+ * référence est inspectée en priorité au passage suivant (origine AUTO_REFERENCE), une seule fois par page.
+ * Propriété refusée : après 3 échecs automatiques de suite (le dernier il y a moins de 24 h), le site est mis en pause.
  */
 import { prisma } from "@/lib/db";
 import { sharedGscClient } from "@/lib/gsc";
@@ -22,7 +26,6 @@ import { collectionSiteUrl } from "@/lib/seo/operations/collectes-indexation";
 import { COLLECTION_ACTIVE, enqueueCollection } from "@/lib/seo/operations/queue";
 import { getSiteIndexationStatus } from "./read";
 import {
-  AUTO_INSPECTION_ORIGIN,
   FAILURE_RETRY_HOURS,
   INSPECTION_REFRESH_DAYS,
   inspectionBaseUrl,
@@ -32,14 +35,17 @@ import {
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
-function payloadUrl(payload: string): string | null {
+function payloadField(payload: string, field: "url" | "origin"): string | null {
   try {
     const value: unknown = JSON.parse(payload);
-    return value && typeof value === "object" && typeof (value as { url?: unknown }).url === "string" ? (value as { url: string }).url : null;
+    if (!value || typeof value !== "object") return null;
+    const v = (value as Record<string, unknown>)[field];
+    return typeof v === "string" ? v : null;
   } catch {
     return null;
   }
 }
+const payloadUrl = (payload: string) => payloadField(payload, "url");
 
 export interface InspectionScheduleDeps {
   now?: Date;
@@ -78,11 +84,18 @@ export async function scheduleIndexationInspections(deps: InspectionScheduleDeps
             ],
           },
           select: { payload: true, status: true, createdAt: true, finishedAt: true },
+          orderBy: { createdAt: "desc" },
           take: 500,
         }),
       ]);
-      const jobs = rows.map((r) => ({ url: payloadUrl(r.payload), status: r.status, createdAt: r.createdAt, finishedAt: r.finishedAt }));
-      for (const raw of planInspections({ status, baseUrl, jobs, activeStatuses: COLLECTION_ACTIVE, now })) {
+      const jobs = rows.map((r) => ({
+        url: payloadUrl(r.payload),
+        origin: payloadField(r.payload, "origin"),
+        status: r.status,
+        createdAt: r.createdAt,
+        finishedAt: r.finishedAt,
+      }));
+      for (const { url: raw, origin } of planInspections({ status, baseUrl, jobs, activeStatuses: COLLECTION_ACTIVE, now })) {
         let url: string;
         try {
           url = collectionSiteUrl(site.domain, raw).href;
@@ -90,7 +103,7 @@ export async function scheduleIndexationInspections(deps: InspectionScheduleDeps
           continue; // adresse hors du site ou non HTTPS : jamais envoyée à Google
         }
         try {
-          const job = await enqueueCollection({ siteId: site.id, kind: "URL_INSPECTION", payload: { url, origin: AUTO_INSPECTION_ORIGIN } }, prisma, now);
+          const job = await enqueueCollection({ siteId: site.id, kind: "URL_INSPECTION", payload: { url, origin } }, prisma, now);
           if (payloadUrl(job.payload) !== url) break; // tâche déjà présente pour une autre adresse
           enqueued++;
         } catch (e) {

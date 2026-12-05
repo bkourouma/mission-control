@@ -10,6 +10,9 @@
  *  - « excluded » : la dernière inspection (récente) dit que la page n'est pas dans l'index (exclue ou en erreur) ;
  *  - « unknown »  : jamais inspectée, ou verdict non communiqué par Google ;
  *  - « stale »    : la dernière inspection date de plus de `INDEXATION_STALE_DAYS` jours ; `lastKnown` garde son verdict.
+ *
+ * Alias : quand l'adresse inspectée n'est qu'une variante de la page (« www », « / » final, redirection, autre page avec
+ * balise canonique correcte), son résultat « exclue » ne vaut pas pour la page : voir `aliasTargetOf` et `aliasOf`.
  */
 
 const DAY_MS = 86_400_000;
@@ -55,7 +58,7 @@ export interface PageIndexationStatus {
   path: string;
   isHome: boolean;
   state: PageIndexationState;
-  /** Verdict de la dernière inspection, quel que soit son âge (null : jamais inspectée). */
+  /** Verdict de la dernière inspection, quel que soit son âge (null : jamais inspectée ; « unknown » : alias en attente). */
   lastKnown: VerdictClass | null;
   /** Fin de la dernière inspection (ISO) ; null si jamais inspectée. */
   inspectedAt: string | null;
@@ -73,6 +76,16 @@ export interface PageIndexationStatus {
   robotsTxtState: string | null;
   indexingState: string | null;
   pageFetchState: string | null;
+  /**
+   * Adresse « de référence » quand l'adresse inspectée n'est qu'un alias de la page (variante avec ou sans « www », avec ou
+   * sans « / » final, redirection, « Autre page avec balise canonique correcte ») : c'est le verdict de CETTE adresse qui
+   * compte pour la page. Null si l'inspection porte directement sur la bonne adresse.
+   *  - adresse de référence déjà inspectée : l'état de la page est celui de sa dernière inspection (`url` = cette adresse) ;
+   *  - pas encore inspectée : état « unknown » (jamais « excluded ») ; l'inspection automatique l'inspecte en priorité.
+   */
+  aliasOf: string | null;
+  /** Dernière inspection (ISO) de l'adresse de référence `aliasOf`, quel qu'en soit le résultat ; null si jamais inspectée. */
+  referenceInspectedAt: string | null;
 }
 
 /** Résumé d'un site, consommé par la vue d'ensemble, la page Projets, les alertes et le plan d'actions (lot 6). */
@@ -182,18 +195,80 @@ export function parseInspection(
   };
 }
 
+/** Clé d'une adresse : protocole, hôte (sans casse), chemin sans « / » final, paramètres ; le fragment est ignoré. */
+export function addressKey(raw: string): string {
+  try {
+    const u = new URL(raw.trim());
+    u.hash = "";
+    return `${u.protocol}//${u.host.toLowerCase()}${comparablePath(u.pathname)}${u.search}`;
+  } catch {
+    return raw.trim().replace(/\/+$/, "");
+  }
+}
+
 /** Compare deux adresses de référence sans tenir compte de la casse de l'hôte ni d'un « / » final. */
 export function sameCanonical(a: string, b: string): boolean {
-  const norm = (raw: string) => {
-    try {
-      const u = new URL(raw.trim());
-      u.hash = "";
-      return `${u.protocol}//${u.host.toLowerCase()}${comparablePath(u.pathname)}${u.search}`;
-    } catch {
-      return raw.trim().replace(/\/+$/, "");
-    }
-  };
-  return norm(a) === norm(b);
+  return addressKey(a) === addressKey(b);
+}
+
+/** Consignes « noindex » (balise ou en-tête HTTP) : la page demande elle-même à ne pas être indexée. */
+export const NOINDEX_STATES: ReadonlySet<string> = new Set(["BLOCKED_BY_META_TAG", "BLOCKED_BY_HTTP_HEADER"]);
+/** Erreurs de lecture de la page par Google. */
+export const FETCH_ERROR_STATES: ReadonlySet<string> = new Set(["NOT_FOUND", "SOFT_404", "SERVER_ERROR", "REDIRECT_ERROR", "ACCESS_DENIED", "ACCESS_FORBIDDEN", "BLOCKED_4XX"]);
+const codeOf = (value: string | null | undefined) => (value ?? "").trim().toUpperCase();
+
+/** Vrai si l'inspection montre un blocage propre à la page (noindex, robots.txt, erreur de lecture) : jamais un simple alias. */
+export function hasBlockingSignal(s: Pick<InspectionSnapshot, "indexingState" | "robotsTxtState" | "pageFetchState">): boolean {
+  const indexing = codeOf(s.indexingState);
+  const fetch = codeOf(s.pageFetchState);
+  return NOINDEX_STATES.has(indexing) || indexing === "BLOCKED_BY_ROBOTS_TXT" || codeOf(s.robotsTxtState) === "DISALLOWED" || fetch === "BLOCKED_ROBOTS_TXT" || FETCH_ERROR_STATES.has(fetch);
+}
+
+/**
+ * Raisons de Google qui disent que l'adresse inspectée n'est qu'un alias d'une autre (français, langue demandée, et anglais).
+ * « Erreur de redirection » n'en fait pas partie : c'est une erreur de lecture.
+ */
+const ALIAS_REASONS = [/^page avec redirection\b/, /^page with redirect\b/, /^autre page avec balise canonique (correcte|appropriée)\b/, /^alternate page with proper canonical\b/];
+
+function isAliasReason(reason: string | null): boolean {
+  if (!reason) return false;
+  const flat = reason.trim().toLowerCase().replace(/[’`]/g, "'");
+  return ALIAS_REASONS.some((re) => re.test(flat));
+}
+
+/** Même adresse avec ou sans « www. » (même chemin, HTTPS). Null si illisible. */
+function otherHostForm(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    u.protocol = "https:";
+    u.hash = "";
+    u.hostname = u.hostname.toLowerCase().startsWith("www.") ? u.hostname.slice(4) : `www.${u.hostname}`;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Adresse de référence d'une inspection « alias », ou null si l'inspection vaut pour la page elle-même. Une inspection exclue
+ * est un alias, sans blocage propre à la page (noindex, robots.txt, erreur de lecture), quand :
+ *  - Google a retenu une autre adresse de référence SUR LE MÊME SITE et pour la même page (« www », « / » final, http) ;
+ *  - ou Google donne une raison d'alias (redirection, « Autre page avec balise canonique correcte ») et a retenu une autre
+ *    adresse du même site (même une autre page : la page renvoie volontairement vers elle) ;
+ *  - ou Google donne une raison d'alias sans adresse retenue : on essaie l'autre forme de l'hôte (avec ou sans « www »).
+ * Une adresse retenue sur un AUTRE site, ou une autre page du site sans raison d'alias, reste une vraie exclusion
+ * (cause « adresse de référence différente »).
+ */
+export function aliasTargetOf(s: InspectionSnapshot, domain: string): string | null {
+  if (classifyVerdict(s.verdict) !== "excluded" || hasBlockingSignal(s)) return null;
+  const reasonAlias = isAliasReason(s.coverageState);
+  const google = s.googleCanonical;
+  if (google && !sameCanonical(google, s.url)) {
+    const path = sitePath(domain, google);
+    if (path === null) return null; // autre site : vraie exclusion
+    return path === s.path || reasonAlias ? google : null;
+  }
+  return reasonAlias ? otherHostForm(s.url) : null;
 }
 
 function emptyStatus(domain: string, path: string, isHome: boolean): PageIndexationStatus {
@@ -214,6 +289,8 @@ function emptyStatus(domain: string, path: string, isHome: boolean): PageIndexat
     robotsTxtState: null,
     indexingState: null,
     pageFetchState: null,
+    aliasOf: null,
+    referenceInspectedAt: null,
   };
 }
 
@@ -264,20 +341,43 @@ export interface SummarizeIndexationInput {
 /** Résume l'état d'indexation d'un site (fonction pure). */
 export function summarizeIndexation(input: SummarizeIndexationInput): SiteIndexationStatus {
   const staleAfterDays = input.staleAfterDays ?? INDEXATION_STALE_DAYS;
-  // Dernière inspection lisible de chaque chemin.
+  // Dernière inspection lisible de chaque chemin (les variantes « www » et « / » final partagent le même chemin : la plus
+  // récente gagne) et de chaque adresse exacte (pour retrouver l'inspection d'une adresse de référence).
   const latest = new Map<string, InspectionSnapshot>();
+  const latestByAddress = new Map<string, InspectionSnapshot>();
+  const newer = (a: InspectionSnapshot, b: InspectionSnapshot | undefined) => !b || Date.parse(a.inspectedAt) > Date.parse(b.inspectedAt);
   for (const row of input.inspections) {
     const snapshot = parseInspection(row, input.domain, input.now);
     if (!snapshot) continue;
-    const old = latest.get(snapshot.path);
-    if (!old || Date.parse(snapshot.inspectedAt) > Date.parse(old.inspectedAt)) latest.set(snapshot.path, snapshot);
+    if (newer(snapshot, latest.get(snapshot.path))) latest.set(snapshot.path, snapshot);
+    const key = addressKey(snapshot.url);
+    if (newer(snapshot, latestByAddress.get(key))) latestByAddress.set(key, snapshot);
   }
   const paths = ["/"];
   for (const raw of input.importantUrls ?? []) {
     const path = raw ? sitePath(input.domain, raw) : null;
     if (path && !paths.includes(path)) paths.push(path);
   }
-  const pages = paths.map((path) => pageStatusFromSnapshot(input.domain, path, path === "/", latest.get(path) ?? null, input.now, staleAfterDays));
+  const pageStatus = (path: string): PageIndexationStatus => {
+    const isHome = path === "/";
+    const last = latest.get(path) ?? null;
+    const target = last ? aliasTargetOf(last, input.domain) : null;
+    if (!last || !target) return pageStatusFromSnapshot(input.domain, path, isHome, last, input.now, staleAfterDays);
+    // Adresse inspectée = alias : seul le verdict de l'adresse de référence compte. Une seule bascule : si la référence est
+    // elle-même un alias (deux adresses qui se renvoient l'une à l'autre), la page reste « inconnue ».
+    const ref = latestByAddress.get(addressKey(target)) ?? null;
+    if (ref && !aliasTargetOf(ref, input.domain)) {
+      return { ...pageStatusFromSnapshot(input.domain, path, isHome, ref, input.now, staleAfterDays), aliasOf: target, referenceInspectedAt: ref.inspectedAt };
+    }
+    return {
+      ...pageStatusFromSnapshot(input.domain, path, isHome, last, input.now, staleAfterDays),
+      state: "unknown",
+      lastKnown: "unknown",
+      aliasOf: target,
+      referenceInspectedAt: ref?.inspectedAt ?? null,
+    };
+  };
+  const pages = paths.map(pageStatus);
   const home = pages[0];
   const excluded = pages.filter((p) => p.state === "excluded");
   return {

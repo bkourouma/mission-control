@@ -32,6 +32,18 @@ export function healthSentence(pct: number | null, rankedKeywords: number, canni
   return `${cannibalized} mot${cannibalized > 1 ? "s" : ""}-clé${cannibalized > 1 ? "s" : ""} sur ${rankedKeywords} classé${rankedKeywords > 1 ? "s" : ""} ${cannibalized > 1 ? "ont vu" : "a vu"} plusieurs pages de votre site se succéder dans Google sur la période.`;
 }
 
+/** État vide quand aucun mot-clé n'est cannibalisé : félicitations seulement si des mots-clés sont classés. */
+export function emptyStateText(pct: number | null, rankedKeywords: number): { title: string; body: string | null; celebrate: boolean } {
+  if (pct === null || !Number.isFinite(pct) || rankedKeywords === 0) {
+    return { title: "Aucun mot-clé classé pour l'instant : la cannibalisation ne peut pas être évaluée.", body: null, celebrate: false };
+  }
+  return {
+    title: "Aucune cannibalisation détectée",
+    body: "Sur cette période, une seule page de votre site se classe pour chacun de vos mots-clés. Continuez ainsi.",
+    celebrate: true,
+  };
+}
+
 /** Du plus fort trafic en jeu au plus faible (inconnu en dernier), puis volume, puis ordre alphabétique. */
 export function sortCannibalized(list: CannibalizedKeyword[]): CannibalizedKeyword[] {
   return [...list].sort(

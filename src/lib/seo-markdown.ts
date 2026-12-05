@@ -7,6 +7,7 @@
  * agents citent dans leurs commits et pull requests.
  */
 import { pointsUnit } from "@/components/seo/ui/format";
+import { readMaxKeywordsPerSite } from "@/lib/dataforseo/caps";
 import {
   ACTION_LABEL,
   PRIORITY_LABEL,
@@ -313,7 +314,7 @@ export function seoReportMarkdown(input: { report: SeoReport; dossier: SeoDossie
 
   body.push("", "## 7. Nouveaux mots-clés objectifs proposés", "");
   if (report.keywordTargets.length) {
-    body.push("Propositions de Claude, à valider ou écarter sur la page du site dans le dashboard (10 propositions au plus par analyse, 500 mots-clés suivis par site).", "", table(["Mot-clé", "Pourquoi", "Page qui le portera"], report.keywordTargets.map((k) => [k.query, k.reason, k.page ?? "à créer"])));
+    body.push(`Propositions de Claude, à valider ou écarter sur la page du site dans le dashboard (10 propositions au plus par analyse, ${readMaxKeywordsPerSite()} mots-clés suivis par site).`, "", table(["Mot-clé", "Pourquoi", "Page qui le portera"], report.keywordTargets.map((k) => [k.query, k.reason, k.page ?? "à créer"])));
   } else body.push("_Aucune proposition._");
 
   body.push("", "## 8. Annexes : pages lues, robots.txt, sitemap, mots-clés", "", d ? pagesReadSection(d) : "_Dossier non conservé._");

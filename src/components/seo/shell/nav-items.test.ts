@@ -10,7 +10,7 @@ describe("navItems", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
       "superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "vue-ensemble", "search-console", "trafic", "positions",
-      "concurrents", "agent", "audit", "mots-cles", "redaction", "backlinks", "visibilite-ia", "originalite", "alertes", "actions", "rapports",
+      "concurrents", "agent", "audit", "mots-cles", "redaction", "backlinks", "visibilite-ia", "robots", "originalite", "alertes", "actions", "rapports",
       "autopilote-site", "parametres",
     ]);
     expect(items.find((i) => i.id === "trafic")?.href).toBe("/seo/abc/trafic");
@@ -79,11 +79,29 @@ describe("navItems", () => {
   });
 });
 
-describe("Originalité", () => {
-  it("entrée de site active vers /originalite, entre Visibilité IA et Alertes", () => {
+describe("Robots", () => {
+  it("entrée de site active vers /robots, juste après Visibilité IA", () => {
     const items = navItems("abc");
     const ids = items.map((i) => i.id);
-    expect(ids.indexOf("originalite")).toBe(ids.indexOf("visibilite-ia") + 1);
+    expect(ids.indexOf("robots")).toBe(ids.indexOf("visibilite-ia") + 1);
+    expect(items.find((i) => i.id === "robots")).toMatchObject({ href: "/seo/abc/robots", section: "site", disabled: false, label: "Robots" });
+  });
+  it("encode l'identifiant du site et n'existe pas hors site", () => {
+    expect(navItems("a b").find((i) => i.id === "robots")?.href).toBe("/seo/a%20b/robots");
+    expect(navItems(null).some((i) => i.id === "robots")).toBe(false);
+  });
+  it("active pour la section et ses sous-chemins, sans confusion avec un segment voisin", () => {
+    const items = navItems("abc");
+    for (const path of ["/seo/abc/robots", "/seo/abc/robots/", "/seo/abc/robots/sous-page"]) expect(activeItemId(items, path)).toBe("robots");
+    expect(activeItemId(items, "/seo/abc/robots-x")).toBe("vue-ensemble");
+  });
+});
+
+describe("Originalité", () => {
+  it("entrée de site active vers /originalite, entre Robots et Alertes", () => {
+    const items = navItems("abc");
+    const ids = items.map((i) => i.id);
+    expect(ids.indexOf("originalite")).toBe(ids.indexOf("robots") + 1);
     expect(items.find((i) => i.id === "originalite")).toMatchObject({ href: "/seo/abc/originalite", section: "site", disabled: false, label: "Originalité" });
   });
   it("encode l'identifiant du site et n'existe pas hors site", () => {

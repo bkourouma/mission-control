@@ -17,7 +17,8 @@ const bodySchema = z.object({ query: z.string().trim().min(2, "Mot-clé trop cou
 
 /**
  * Ajoute un mot-clé suivi à la main ({"query":"…"}). Aucun relevé immédiat : sa position est relevée au prochain passage
- * hebdomadaire du worker. Refusé (400) pour un site archivé, (409) au-delà de 500 mots-clés suivis.
+ * hebdomadaire du worker. Refusé (400) pour un site archivé, (409) au-delà du plafond de mots-clés suivis
+ * par site (`MAX_SITE_KEYWORDS`, 500 par défaut, réglable par SEO_MAX_KEYWORDS_PER_SITE).
  */
 export const POST = apiHandler(async (req: NextRequest, ctx: RouteContext<"/api/analytics/[id]/keywords">) => {
   const { id } = await ctx.params;

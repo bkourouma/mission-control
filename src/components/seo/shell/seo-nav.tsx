@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Bell, Bot, FileText, FolderKanban, Folders, Gauge, Inbox, LayoutDashboard, SlidersHorizontal, Workflow, LineChart, Link2, ListChecks, PenLine, Plus, ScanSearch, Search, Settings, ShieldCheck, Sparkles, Swords, Tags, TrendingUp,
+  Bell, Bot, FileCode, FileText, FolderKanban, Folders, Gauge, Inbox, LayoutDashboard, SlidersHorizontal, Workflow, LineChart, Link2, ListChecks, PenLine, Plus, ScanSearch, Search, Settings, ShieldCheck, Sparkles, Swords, Tags, TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -30,6 +30,7 @@ const ICONS: Record<string, LucideIcon> = {
   concurrents: Swords,
   backlinks: Link2,
   "visibilite-ia": Sparkles,
+  robots: FileCode,
   originalite: ScanSearch,
   alertes: Bell,
   actions: ListChecks,

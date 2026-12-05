@@ -104,7 +104,7 @@ describe("generateAuditIdeas", () => {
     expect(technical.map((c) => c.priority)).toEqual(["high", "medium", "medium", "low"]);
     const h1 = technical[1];
     expect(h1.title).toBe("Corriger : H1 absents (6 pages)");
-    expect(h1.rationale).toEqual({ controle: "H1 absents", gravite: "Avertissement", occurrences: 6, pages: 6, pages_explorees: 9, part_pages_pct: 66.67, impressions_concernees: null, clics_concernes: null });
+    expect(h1.rationale).toEqual({ controle: "H1 absents", gravite: "Avertissement", occurrences: 6, pages: 6, pages_explorees: 9, part_pages_pct: 66.67, impressions_concernees: null, clics_concernes: null, pages_exemples: expect.any(String) });
     expect(technical[2].title).toBe("Corriger : Fichier robots.txt absent");
     expect(technical[3].title).toBe("Corriger : Pages sans prix (1 page)");
 

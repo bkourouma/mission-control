@@ -78,6 +78,20 @@ export const RATIONALE_LABELS: Record<string, RationaleLabel> = {
   dans_sitemap: { label: "Dans le sitemap", unit: "none" },
   statut_http: { label: "Statut HTTP", unit: "none" },
   pages_sources: { label: "Pages sources", unit: "pages" },
+  pages_exemples: { label: "Exemples de pages concernées", unit: "text" },
+
+  // ── Mots-clés suivis : page existante, requête de marque ──
+  page_existante: { label: "Page existante", unit: "text" },
+  page_proche: { label: "Page proche", unit: "text" },
+  requete_de_marque: { label: "Requête de marque", unit: "text" },
+
+  // ── Indexation dans Google ──
+  raison_google: { label: "Raison donnée par Google", unit: "text" },
+  dernier_passage_robot: { label: "Dernier passage du robot de Google", unit: "text" },
+  inspection_du: { label: "Inspection du", unit: "text" },
+  verification_1: { label: "À vérifier (1)", unit: "text" },
+  verification_2: { label: "À vérifier (2)", unit: "text" },
+  verification_3: { label: "À vérifier (3)", unit: "text" },
 
   // ── Expérience utilisateur (GA4) ──
   sessions: { label: "Sessions", unit: "sessions" },

@@ -72,6 +72,24 @@ export const LINK_HANDLED_CHECKS: readonly string[] = ["page-orphan", "internal-
 
 export { VISIBILITY_SUPPRESSING_CHECKS };
 
+/** Pages d'exemple gardées par contrôle d'audit. */
+export const EXAMPLE_PAGES_MAX = 5;
+/** Longueur maximale de la justification « pages_exemples » (limite d'une valeur de justification : 500). */
+const EXAMPLE_PAGES_CHARS = 480;
+
+/** Adresses jointes par « ; », sans jamais couper une adresse en deux ; null s'il n'y en a aucune. */
+export function joinExamplePages(urls: readonly string[] | undefined): string | null {
+  const kept: string[] = [];
+  let length = 0;
+  for (const url of (urls ?? []).slice(0, EXAMPLE_PAGES_MAX)) {
+    const next = length + url.length + (kept.length > 0 ? 3 : 0);
+    if (next > EXAMPLE_PAGES_CHARS) break;
+    kept.push(url);
+    length = next;
+  }
+  return kept.length > 0 ? kept.join(" ; ") : null;
+}
+
 const SEVERITY_RANK: Record<AuditSeverity, number> = { ERROR: 0, WARNING: 1, NOTICE: 2 };
 const CUSTOM_PREFIX = "custom:";
 
@@ -94,6 +112,8 @@ export interface AuditIssueInput {
   /** Impressions et clics Search Console des pages concernées ; null ou absent = inconnus (aucune donnée, contrôle de site). */
   impressions?: number | null;
   clicks?: number | null;
+  /** Adresses de quelques pages concernées (5 au plus), recopiées dans la tâche ; absent ou vide : aucune. */
+  examplePages?: readonly string[];
 }
 
 export interface TechnicalIdeaInput {
@@ -183,6 +203,7 @@ export function technicalIdeaCandidates(input: TechnicalIdeaInput): IdeaCandidat
         part_pages_pct: totalPages > 0 ? (i.pageCount / totalPages) * 100 : 0,
         impressions_concernees: i.impressions ?? null,
         clics_concernes: i.clicks ?? null,
+        ...(joinExamplePages(i.examplePages) ? { pages_exemples: joinExamplePages(i.examplePages) } : {}),
       }),
       priority: technicalPriority(i.severity, i.impressions ?? null, input.siteImpressions ?? null, i.checkId),
     };
@@ -296,7 +317,25 @@ async function loadImpact(siteId: string, auditId: string): Promise<{ byCheck: M
   }
 }
 
+/** Quelques pages concernées par contrôle (5 au plus, ordre stable) ; vide si la lecture échoue : l'idée reste proposée sans exemples. */
+async function loadExamplePages(auditId: string): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  try {
+    const rows = await prisma.$queryRaw<{ checkId: string; url: string }[]>`
+      SELECT checkId AS checkId, url AS url FROM (
+        SELECT d.checkId AS checkId, p.url AS url, ROW_NUMBER() OVER (PARTITION BY d.checkId ORDER BY d.pageId) AS rn
+        FROM (SELECT DISTINCT checkId, pageId FROM AuditIssue WHERE auditId = ${auditId} AND pageId IS NOT NULL) d
+        JOIN AuditPage p ON p.id = d.pageId
+      ) WHERE rn <= ${EXAMPLE_PAGES_MAX} ORDER BY checkId, rn`;
+    for (const r of rows) out.set(r.checkId, [...(out.get(r.checkId) ?? []), r.url]);
+  } catch {
+    // Sans exemples : la tâche garde son titre et sa description d'origine.
+  }
+  return out;
+}
+
 async function loadIssues(siteId: string, auditId: string, impact: Map<string, CheckImpact>): Promise<AuditIssueInput[]> {
+  const examples = await loadExamplePages(auditId);
   const [groups, pageRows] = await Promise.all([
     prisma.auditIssue.groupBy({ by: ["checkId", "severity"], where: { auditId }, _count: { _all: true } }),
     prisma.$queryRaw<{ checkId: string; n: bigint | number }[]>`
@@ -324,7 +363,7 @@ async function loadIssues(siteId: string, auditId: string, impact: Map<string, C
   const issues: AuditIssueInput[] = [];
   for (const [checkId, m] of merged) {
     const found = impact.get(checkId);
-    const base = { checkId, severity: m.severity, count: m.count, pageCount: pageCounts.get(checkId) ?? 0, impressions: found?.impressions ?? null, clicks: found?.clicks ?? null };
+    const base = { checkId, severity: m.severity, count: m.count, pageCount: pageCounts.get(checkId) ?? 0, impressions: found?.impressions ?? null, clicks: found?.clicks ?? null, examplePages: examples.get(checkId) ?? [] };
     if (checkId.startsWith(CUSTOM_PREFIX)) {
       const name = customById.get(checkId.slice(CUSTOM_PREFIX.length));
       issues.push({ ...base, label: name ?? checkId, deletedCustom: name === undefined });

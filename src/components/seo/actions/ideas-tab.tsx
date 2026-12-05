@@ -25,6 +25,7 @@ import {
   type SeoTaskDto,
   type TaskPriority,
 } from "@/lib/seo/actions/types";
+import { taskHref } from "@/lib/seo/actions/idea-task-link";
 import { cn } from "@/lib/utils";
 import type { IdeasApi } from "./api-types";
 import {
@@ -177,6 +178,11 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
             <p role="status" className="inline-flex items-center gap-1.5 text-sm text-ok">
               <Check className="size-4" aria-hidden />
               {taskCreated ? "Tâche créée" : "Transformée en tâche"}
+              {idea.taskId ? (
+                <Link href={taskHref(idea.siteId, idea.taskId)} className="ml-1 font-medium text-foreground underline underline-offset-2">
+                  Voir la tâche
+                </Link>
+              ) : null}
             </p>
           ) : dismissed ? (
             <>

@@ -122,6 +122,8 @@ export type HealthBlock =
       previousScore: number | null;
       /** Écart en points (1 décimale) ; null si l'un des deux scores manque. */
       change: number | null;
+      /** Score d'optimisation 0-100 du dernier audit réussi (compte aussi les avertissements) ; null = audit antérieur au score. */
+      optimizationScore: number | null;
       errors: number;
       warnings: number;
       notices: number;

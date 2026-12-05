@@ -154,6 +154,8 @@ export const HEALTH_FAILED_FALLBACK = "Le dernier audit a échoué.";
 export interface HealthAuditRow {
   finishedAt: Date | string | null;
   healthScore: number | null;
+  /** Score d'optimisation 0-100 (compte aussi les avertissements) ; null = audit antérieur au score. */
+  optimizationScore: number | null;
   errorCount: number;
   warningCount: number;
   noticeCount: number;
@@ -194,6 +196,7 @@ export function buildHealthBlock(input: HealthInput): HealthBlock {
     band: score === null ? null : healthBand(score),
     previousScore,
     change: score !== null && previousScore !== null ? round1(score - previousScore) : null,
+    optimizationScore: validScore(last.optimizationScore),
     errors: last.errorCount,
     warnings: last.warningCount,
     notices: last.noticeCount,

@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { AlertTriangle, Archive, CalendarX, Hourglass, Inbox, Search, type LucideIcon } from "lucide-react";
 import { GscKpiCards, VisitorsKpiCard } from "@/components/seo/dashboard/overview-kpis";
+import { ForecastSection } from "@/components/seo/forecast";
+import { InsightsSection, InsightsSkeleton } from "@/components/seo/insights";
 import { OVERVIEW_LINK, OverviewNotice, OverviewPanel, OverviewSkeleton } from "@/components/seo/dashboard/overview-panel";
 import { AgentSection, HealthSection, MoversSection, OpenAlertsSection, PositionsSection, SessionsKpiSection, SpeedSection, TopSection } from "@/components/seo/dashboard/overview-sections";
 import { screenState } from "@/components/seo/search-console/logic";
@@ -156,6 +158,11 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
         </OverviewNotice>
       )}
 
+      {/* Constats automatiques (sans appel payant), en tête : chaque constat renvoie vers l'écran qui permet d'agir. */}
+      <Suspense fallback={<InsightsSkeleton />}>
+        <InsightsSection siteId={site.id} />
+      </Suspense>
+
       <section aria-label="Indicateurs clés" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         {gscReady && overview && <GscKpiCards overview={overview} period={period} />}
         <Suspense fallback={<KpiCard label="Sessions organiques" value="" loading />}>
@@ -197,6 +204,13 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
             )}
           </OverviewPanel>
         </>
+      )}
+
+      {/* Estimation des clics hebdomadaires : la section ne rend rien sans 12 semaines d'historique. */}
+      {hasProperty && !gscFailed && hasAnyData && (
+        <Suspense fallback={<OverviewSkeleton className="h-80" />}>
+          <ForecastSection siteId={site.id} links={links} />
+        </Suspense>
       )}
 
       <div className="grid min-w-0 gap-6 lg:grid-cols-2">

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { overviewLinks } from "@/lib/seo/dashboard-overview";
 import type { HealthBlock as HealthBlockData, ProjectCard as ProjectCardData } from "@/lib/seo/dashboard-types";
-import { HealthBlock, healthCountsLine, healthNotes } from "./health-block";
+import { HealthBlock, bandLabelWithWarnings, healthCountsLine, healthNotes, optimizationLabel } from "./health-block";
 import { OverviewHealth } from "./overview-health";
 import { ProjectCard } from "./project-card";
 
@@ -15,6 +15,7 @@ const ok = (over: Partial<Ok> = {}): Ok => ({
   band: "bon",
   previousScore: 76,
   change: 6,
+  optimizationScore: null,
   errors: 4,
   warnings: 12,
   notices: 1,
@@ -120,6 +121,57 @@ describe("ProjectCard : bloc Santé du site", () => {
       expect(html).not.toContain("Bientôt");
       expect(html).not.toContain("Audit à venir");
     }
+  });
+});
+
+describe("bandLabelWithWarnings", () => {
+  it("avertissements présents : le nombre à traiter suit le libellé de tranche", () => {
+    expect(bandLabelWithWarnings("Excellent", 237)).toBe("Excellent · 237 avertissements à traiter");
+  });
+  it("un seul avertissement : singulier", () => {
+    expect(bandLabelWithWarnings("Bon", 1)).toBe("Bon · 1 avertissement à traiter");
+  });
+  it("zéro avertissement : libellé inchangé", () => {
+    expect(bandLabelWithWarnings("Excellent", 0)).toBe("Excellent");
+  });
+});
+
+describe("optimizationLabel", () => {
+  it("score absent (audit antérieur) : rien à afficher", () => {
+    expect(optimizationLabel(null)).toBeNull();
+  });
+  it("score présent : « Optimisation : 58 / 100 »", () => {
+    expect(optimizationLabel(58)).toBe("Optimisation : 58 / 100");
+  });
+});
+
+describe("HealthBlock : score d'optimisation et avertissements", () => {
+  it("optimizationScore null : aucun texte d'optimisation", () => {
+    expect(rendre(ok({ optimizationScore: null }))).not.toContain("Optimisation");
+  });
+  it("optimizationScore 58 : « Optimisation : 58 / 100 » à côté du score de santé", () => {
+    const html = rendre(ok({ score: 82, optimizationScore: 58 }));
+    expect(html).toContain("Optimisation : 58 / 100");
+    expect(html).toContain("82");
+  });
+  it("237 avertissements : le libellé de tranche indique le nombre à traiter, le score ne change pas", () => {
+    const html = rendre(ok({ score: 100, band: "excellent", warnings: 237 }));
+    expect(html).toContain("Excellent · 237 avertissements à traiter");
+    expect(html).toContain(">100<");
+  });
+  it("0 avertissement : le libellé reste « Excellent »", () => {
+    const html = rendre(ok({ score: 100, band: "excellent", warnings: 0 }));
+    expect(html).toContain("Excellent");
+    expect(html).not.toContain("à traiter");
+  });
+  it("vue d'ensemble : même libellé avec avertissements et score d'optimisation", () => {
+    const html = renderToStaticMarkup(createElement(OverviewHealth, { block: ok({ score: 100, band: "excellent", warnings: 237, optimizationScore: 58 }), links: overviewLinks("s1") }));
+    expect(html).toContain("Excellent · 237 avertissements à traiter");
+    expect(html).toContain("Optimisation : 58 / 100");
+  });
+  it("vue d'ensemble sans score d'optimisation : aucun texte d'optimisation", () => {
+    const html = renderToStaticMarkup(createElement(OverviewHealth, { block: ok({ optimizationScore: null }), links: overviewLinks("s1") }));
+    expect(html).not.toContain("Optimisation");
   });
 });
 

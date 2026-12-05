@@ -12,6 +12,7 @@ const baseHealth: HealthBlockData = {
   band: "bon",
   previousScore: 80,
   change: 5,
+  optimizationScore: null,
   errors: 2,
   warnings: 10,
   notices: 5,

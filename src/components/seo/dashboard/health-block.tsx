@@ -23,6 +23,21 @@ export function healthCountsLine(block: OkHealth): string {
   return [plural(block.errors, "erreur", "erreurs"), plural(block.warnings, "avertissement", "avertissements"), plural(block.notices, "remarque", "remarques")].join(" · ");
 }
 
+/**
+ * Libellé de tranche suivi du nombre d'avertissements à traiter, s'il y en a : « Excellent · 237 avertissements à traiter ».
+ * Sans avertissement, le libellé est rendu tel quel. Le score de santé n'est pas modifié par ce libellé.
+ */
+export function bandLabelWithWarnings(bandLabel: string, warningCount: number): string {
+  if (!(warningCount > 0)) return bandLabel;
+  return `${bandLabel} · ${plural(warningCount, "avertissement", "avertissements")} à traiter`;
+}
+
+/** « Optimisation : 58 / 100 » ; null si le score d'optimisation est absent (audit antérieur) : rien n'est affiché. */
+export function optimizationLabel(optimizationScore: number | null): string | null {
+  if (optimizationScore === null) return null;
+  return `Optimisation : ${formatScore(optimizationScore)} / 100`;
+}
+
 /** « 120 pages explorées · audit du 12 oct. ». */
 export function healthNotes(block: OkHealth): string {
   const pages = `${plural(block.pagesCrawled, "page explorée", "pages explorées")}`;
@@ -33,7 +48,11 @@ export function healthNotes(block: OkHealth): string {
 /** Pastille de la tranche : le libellé accompagne toujours la couleur. */
 export function BandPill({ block }: { block: OkHealth }) {
   if (!block.band) return null;
-  return <span className={cn("inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium", HEALTH_BAND_TEXT[block.band])}>{HEALTH_BAND_LABELS[block.band]}</span>;
+  return (
+    <span className={cn("inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium", HEALTH_BAND_TEXT[block.band])}>
+      {bandLabelWithWarnings(HEALTH_BAND_LABELS[block.band], block.warnings)}
+    </span>
+  );
 }
 
 function AuditLink({ href, children }: { href?: string; children: string }) {
@@ -75,7 +94,8 @@ export function HealthBlock({ block, href }: { block: HealthBlockData; href?: st
           <AuditLink href={href}>Voir l&apos;audit</AuditLink>
         </div>
       );
-    case "OK":
+    case "OK": {
+      const optimisation = optimizationLabel(block.optimizationScore);
       return (
         <div className="min-w-0 space-y-1">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -83,6 +103,7 @@ export function HealthBlock({ block, href }: { block: HealthBlockData; href?: st
               {formatScore(block.score)}
               {block.score !== null && <span className="text-sm font-normal text-muted-foreground"> / 100</span>}
             </span>
+            {optimisation && <span className="text-sm tabular-nums text-muted-foreground">{optimisation}</span>}
             <BandPill block={block} />
             {block.change !== null && (
               <span className="inline-flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
@@ -106,6 +127,7 @@ export function HealthBlock({ block, href }: { block: HealthBlockData; href?: st
           )}
         </div>
       );
+    }
   }
 }
 

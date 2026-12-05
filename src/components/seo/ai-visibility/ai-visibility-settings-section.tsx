@@ -2,7 +2,7 @@ import { CheckCircle2, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getAiState } from "@/lib/seo/ai/client";
-import { getVisibilityModels, modelLabel } from "@/lib/seo/ai-visibility/models";
+import { getAvailableVisibilityModels, modelLabel } from "@/lib/seo/ai-visibility/models";
 import { buildQuote, formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
 
 export interface AiVisibilitySettingsViewProps {
@@ -82,5 +82,5 @@ export function AiVisibilitySettingsView({ siteId, models, ai, activePrompts }: 
 /** Encart « Visibilité IA » de la section IA des Paramètres (composant serveur, sans appel réseau). */
 export async function AiVisibilitySettingsSection({ siteId }: { siteId: string }) {
   const [activePrompts, ai] = await Promise.all([prisma.seoAiPrompt.count({ where: { siteId, active: true } }), Promise.resolve(getAiState())]);
-  return <AiVisibilitySettingsView siteId={siteId} models={getVisibilityModels()} ai={{ configured: ai.configured, message: ai.message }} activePrompts={activePrompts} />;
+  return <AiVisibilitySettingsView siteId={siteId} models={getAvailableVisibilityModels()} ai={{ configured: ai.configured, message: ai.message }} activePrompts={activePrompts} />;
 }

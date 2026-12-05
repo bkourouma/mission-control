@@ -101,15 +101,23 @@ export function etatOriginalite(r: { status: string; pagesScored: number; error:
   }
 }
 
+/** Message du relevé arrêté parce qu'un modèle est refusé définitivement (404) alors que d'autres ont répondu (voir `runner.ts`). */
+export const PREFIXE_RELEVE_PARTIEL = "Relevé partiel";
+export const MESSAGE_VISIBILITE_PARTIELLE =
+  "Partiel : un modèle est indisponible chez le fournisseur, les autres ont répondu. Retirez-le de SEO_AI_VISIBILITY_MODELS (ou attendez qu'il revienne), puis lancez un nouveau relevé.";
+
 export function etatVisibiliteIa(r: { state: string; costUsd: number; error: string | null; finishedAt: Date | null }): RunEtat {
   const base = { costUsd: r.costUsd, ...fin(r.finishedAt) };
   switch (r.state) {
     case "DONE":
       return { statut: "OK", message: "Relevé de visibilité IA terminé.", ...base };
     case "STOPPED":
-      return { statut: "ECHEC", message: "Relevé interrompu.", ...base };
     case "FAILED":
-      return { statut: "ECHEC", message: sobre(r.error, "Relevé de visibilité IA en échec."), ...base };
+      // Des réponses ont été obtenues, un seul modèle est refusé : ce n'est pas un échec du relevé (relancer ne servirait à rien).
+      if (r.error?.startsWith(PREFIXE_RELEVE_PARTIEL)) return { statut: "OK", message: MESSAGE_VISIBILITE_PARTIELLE, ...base };
+      return r.state === "STOPPED"
+        ? { statut: "ECHEC", message: "Relevé interrompu.", ...base }
+        : { statut: "ECHEC", message: sobre(r.error, "Relevé de visibilité IA en échec."), ...base };
     default:
       return { statut: "EN_COURS", message: "Relevé de visibilité IA en cours.", costUsd: r.costUsd };
   }

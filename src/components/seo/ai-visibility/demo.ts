@@ -30,7 +30,7 @@ const COMPETITORS = ["concurrent-a.com", "concurrent-b.ci"];
 const MODELS = [
   "perplexity/sonar",
   "openai/gpt-4o-mini-search-preview",
-  "google/gemini-2.5-flash:online",
+  "google/gemini-3.5-flash-lite:online",
 ];
 
 const PROMPT_TEXTS = [

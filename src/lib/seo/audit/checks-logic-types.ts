@@ -87,12 +87,32 @@ export type SiteEnv = {
   followLinks: boolean;
 };
 
+/** Page « jumelle » (quasi-doublon) d'une page, calculée par near-duplicates.ts. */
+export type NearDuplicateFact = {
+  twinUrl: string; // jumelle la plus proche (distance de Hamming minimale, puis adresse croissante)
+  distance: number; // distance de Hamming entre les deux empreintes simhash (0 à 3)
+  similarPages: number; // nombre de pages proches (jumelle comprise, doublons exacts exclus)
+};
+
+/** Adresse connue de Search Console mais absente de l'audit. */
+export type GscUnseenUrl = { url: string; impressions: number; clicks: number };
+
+/** Résultat du rapprochement Search Console / audit (checks-logic-gsc.ts). */
+export type GscUnseen = {
+  count: number; // nombre total d'adresses concernées (la liste est tronquée à 50)
+  windowStart: string | null;
+  windowEnd: string | null;
+  urls: GscUnseenUrl[]; // triées par impressions décroissantes
+};
+
 export type PageCheckEnv = {
   site: SiteEnv;
   links: PageLinkFacts;
   targets: ReadonlyMap<string, TargetPage>; // clé = adresse telle que stockée dans AuditPage.url
   duplicates: DuplicateCounts;
   speed: PageSpeedFacts | null; // null : aucune mesure pour cette page (pas de problème)
+  /** Quasi-doublon de la page ; absent ou null = pas de jumelle (ou contrôle désactivé : le chargeur ne le calcule pas). Facultatif pour ne pas casser les fixtures. */
+  nearDuplicate?: NearDuplicateFact | null;
 };
 
 /** Agrégats des pages, pour les contrôles de site (calculés en SQL par le chargeur). */
@@ -107,7 +127,19 @@ export type SiteCheckEnv = {
   site: SiteEnv;
   stats: SitePageStats;
   now: Date; // date de l'évaluation (échéance du certificat)
+  /** Adresses connues de Search Console et absentes de l'audit ; absent ou null = pas de données (ou contrôle désactivé). Facultatif. */
+  gscUnseen?: GscUnseen | null;
+  /** En-têtes de sécurité agrégés sur les pages explorées, par en-tête ; absent ou null = non mesuré (audit antérieur, colonnes nulles). Facultatif. */
+  security?: SecurityAggregate | null;
 };
+
+/** Clés des en-têtes de sécurité contrôlés (mêmes noms que SecurityHeadersFacts). */
+export type SecurityHeaderKey = "hsts" | "csp" | "xContentTypeOptions" | "xFrameOptions" | "referrerPolicy";
+
+/** Résultat agrégé d'un en-tête : pages mesurées (HTML 2xx, en-têtes lus ; HSTS : pages HTTPS), dont pages où il manque, et 10 adresses au plus (ordre d'id). */
+export type SecurityHeaderStat = { pages: number; measuredPages: number; sampleUrls: string[] };
+
+export type SecurityAggregate = Record<SecurityHeaderKey, SecurityHeaderStat>;
 
 export type PageCheckFn = (page: PageRow, env: PageCheckEnv, params: CheckParams) => CheckDetail | null;
 export type SiteCheckFn = (facts: AuditSiteFactsExtended, env: SiteCheckEnv, params: CheckParams) => CheckDetail | null;

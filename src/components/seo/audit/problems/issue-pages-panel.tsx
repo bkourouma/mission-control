@@ -9,7 +9,8 @@ import { TONE_TEXT } from "../tones";
 import {
   buildIssuePagesCsvUrl,
   clampPage,
-  formatDetail,
+  describeDetail,
+  impactPairText,
   ISSUE_PAGES_PAGE_SIZE,
   loadIssuePages,
   pageIndicator,
@@ -18,6 +19,7 @@ import {
   statusTone,
   totalLabel,
   totalPageCount,
+  type DetailLine,
   type IssuePageRowView,
   type IssuePagesData,
 } from "./issue-pages-logic";
@@ -31,21 +33,56 @@ export type IssuePagesState =
 const BTN =
   "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-10";
 
-function DetailLines({ detail }: { detail: Record<string, unknown> | null }) {
-  const lines = formatDetail(detail);
-  if (lines.length === 0) return null;
+const EXTERNAL_LINK =
+  "inline-flex max-w-full items-center gap-1 rounded text-info outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10";
+
+/** Une ligne de détail : texte et liens externes (même ouverture que les adresses des pages : nouvel onglet, rel sûr). */
+function LineContent({ line }: { line: DetailLine }) {
   return (
-    <ul className="mt-1.5 flex flex-col gap-0.5 text-xs text-muted-foreground">
-      {lines.map((line, i) => (
-        <li key={i} className="break-words">
-          {line}
-        </li>
-      ))}
-    </ul>
+    <>
+      {line.map((part, i) =>
+        part.href ? (
+          <a key={i} href={part.href} target="_blank" rel="noopener noreferrer" title={part.href} className={EXTERNAL_LINK}>
+            <span className="min-w-0 break-all">{part.text}</span>
+            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+            <span className="sr-only">{"(s'ouvre dans un nouvel onglet)"}</span>
+          </a>
+        ) : (
+          <span key={i}>{part.text}</span>
+        ),
+      )}
+    </>
   );
 }
 
-function PageRow({ row }: { row: IssuePageRowView }) {
+function DetailLines({ checkId, detail, className }: { checkId: string; detail: Record<string, unknown> | null; className?: string }) {
+  const view = describeDetail(checkId, detail);
+  if (view.lines.length === 0 && view.list.length === 0) return null;
+  return (
+    <>
+      {view.lines.length > 0 && (
+        <ul className={cn("mt-1.5 flex flex-col gap-0.5 text-xs text-muted-foreground", className)}>
+          {view.lines.map((line, i) => (
+            <li key={i} className="break-words">
+              <LineContent line={line} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {view.list.length > 0 && (
+        <ul className="mt-2 flex flex-col gap-1 text-sm">
+          {view.list.map((line, i) => (
+            <li key={i} className="break-words">
+              <LineContent line={line} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function PageRow({ row, checkId, hasGscData }: { row: IssuePageRowView; checkId: string; hasGscData: boolean }) {
   const href = row.url ? safeHttpUrl(row.url) : null;
   const tone = statusTone(row.statusCode);
   return (
@@ -78,7 +115,12 @@ function PageRow({ row }: { row: IssuePageRowView }) {
         <SeverityBadge severity={row.severity} />
       </div>
       {row.title ? <p className="mt-1 break-words text-sm text-muted-foreground">{row.title}</p> : null}
-      <DetailLines detail={row.detail} />
+      {hasGscData ? (
+        <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+          {row.impressions == null && row.clicks == null ? "Impressions et clics : — (page inconnue de Search Console)" : impactPairText(row.impressions, row.clicks)}
+        </p>
+      ) : null}
+      <DetailLines checkId={checkId} detail={row.detail} />
     </li>
   );
 }
@@ -160,7 +202,8 @@ export function IssuePagesBody({
     );
   } else if (siteLevel) {
     const detail = state.data.rows[0]?.detail ?? null;
-    const lines = formatDetail(detail);
+    const view = describeDetail(checkId, detail);
+    const hasDetail = view.lines.length > 0 || view.list.length > 0;
     body = (
       <div className="rounded-lg border border-border bg-background/40 p-3">
         <p className="flex items-center gap-2 text-sm font-medium">
@@ -168,14 +211,8 @@ export function IssuePagesBody({
           Ce problème concerne le site entier
         </p>
         {state.data.rows[0] ? <div className="mt-2"><SeverityBadge severity={state.data.rows[0].severity} /></div> : null}
-        {lines.length > 0 ? (
-          <ul className="mt-2 flex flex-col gap-0.5 text-sm text-muted-foreground">
-            {lines.map((line, i) => (
-              <li key={i} className="break-words">
-                {line}
-              </li>
-            ))}
-          </ul>
+        {hasDetail ? (
+          <DetailLines checkId={checkId} detail={detail} className="mt-2 text-sm" />
         ) : (
           <p className="mt-2 text-sm text-muted-foreground">{"Aucun détail complémentaire n'est disponible."}</p>
         )}
@@ -190,7 +227,7 @@ export function IssuePagesBody({
     body = (
       <ul className="flex flex-col gap-2">
         {data.rows.map((row, i) => (
-          <PageRow key={`${row.pageId ?? "x"}-${i}`} row={row} />
+          <PageRow key={`${row.pageId ?? "x"}-${i}`} row={row} checkId={checkId} hasGscData={data.hasGscData} />
         ))}
       </ul>
     );

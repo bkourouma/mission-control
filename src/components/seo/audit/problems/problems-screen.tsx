@@ -9,12 +9,14 @@
 import { ChevronRight, Info, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SectionHeader } from "@/components/seo/ui";
+import { NativeSelect } from "@/components/ui/native-select";
 import { CheckExplainer } from "../check-explainer";
 import { ProblemsCsvLink } from "../export-links";
 import { CreateTaskButton } from "../create-task-button";
+import { impactWindowText, staleGscText, type IssuesSortMode } from "../issues-logic";
 import { IssuesTable } from "../issues-table";
 import { SeverityCounters } from "../severity-counters";
 import { CheckSettings, DisabledCheckRow } from "./check-settings";
@@ -23,6 +25,7 @@ import { CustomChecksPanel } from "./custom-checks-panel";
 import { IssuePagesPanel } from "./issue-pages-panel";
 import {
   activeFilterText,
+  effectiveSort,
   LINKS_TRUNCATED_NOTE,
   OCCURRENCES_NOTE,
   problemsHref,
@@ -45,7 +48,7 @@ function Detail({ data, checkId, onClose }: { data: ProblemsScreenData; checkId:
     <section id="detail-controle" aria-label={`Détail du contrôle : ${label}`} className="flex min-w-0 scroll-mt-4 flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-lg font-semibold tracking-tight">Détail du contrôle</h2>
-        {issue && <CreateTaskButton label={issue.label} className="ml-auto" />}
+        {issue && <CreateTaskButton label={issue.label} siteId={data.siteId} issueId={issue.sampleIssueId} className="ml-auto" />}
         <Button type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-10" onClick={onClose}>
           <X data-icon="inline-start" aria-hidden />
           Fermer
@@ -83,14 +86,22 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
   const disabled = useMemo(() => disabledChecks(data.checks), [data.checks]);
   const groups = useMemo(() => groupChecksByReport(data.checks), [data.checks]);
   const filterText = activeFilterText(search);
+  const sortId = useId();
+  const hasImpact = data.impact?.hasGscData === true;
+  const sortMode = effectiveSort(data, search);
+  const windowText = impactWindowText(data.impact);
+  const staleText = hasImpact ? null : staleGscText(data.impact?.staleLastDay);
 
   const open = (checkId: string | null) => {
     setSelected(checkId);
     if (checkId) requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
-    router.replace(problemsHref(data.siteId, { report: search.report, severity: search.severity, checkId }), { scroll: false });
+    router.replace(problemsHref(data.siteId, { report: search.report, severity: search.severity, checkId, sort: search.sort }), { scroll: false });
   };
+  // Le tri par défaut (impact) n'écrit rien dans l'adresse ; « Gravité » s'y inscrit pour qu'un lien le conserve.
+  const chooseSort = (mode: IssuesSortMode) =>
+    router.replace(problemsHref(data.siteId, { report: search.report, severity: search.severity, checkId: selected, sort: mode === "impact" ? null : mode }), { scroll: false });
   const toggleSeverity = (severity: AuditSeverity) =>
-    router.replace(problemsHref(data.siteId, { report: search.report, severity: search.severity === severity ? null : severity, checkId: selected }), { scroll: false });
+    router.replace(problemsHref(data.siteId, { report: search.report, severity: search.severity === severity ? null : severity, checkId: selected, sort: search.sort }), { scroll: false });
 
   return (
     <div className="min-w-0 space-y-6">
@@ -118,19 +129,34 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
           <span>
             Filtre actif — {filterText} ({rows.length} {rows.length > 1 ? "contrôles" : "contrôle"})
           </span>
-          <Link href={problemsHref(data.siteId, { checkId: selected })} replace scroll={false} className="font-medium underline-offset-2 hover:underline pointer-coarse:py-2">
+          <Link href={problemsHref(data.siteId, { checkId: selected, sort: search.sort })} replace scroll={false} className="font-medium underline-offset-2 hover:underline pointer-coarse:py-2">
             Voir tous les problèmes
           </Link>
         </p>
       )}
 
+      {hasImpact && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor={sortId} className="text-sm text-muted-foreground">
+              Trier par :
+            </label>
+            <NativeSelect id={sortId} value={sortMode} onChange={(e) => chooseSort(e.target.value as IssuesSortMode)} className="w-auto min-w-0">
+              <option value="impact">Impact</option>
+              <option value="severity">Gravité</option>
+            </NativeSelect>
+          </div>
+          {windowText && <p className="text-xs text-muted-foreground">{windowText}</p>}
+        </div>
+      )}
+
+      {staleText && <p className="text-xs text-muted-foreground">{staleText}</p>}
+
       <IssuesTable
         issues={rows}
-        rowAction={(row) => (
-          <span onClick={(e) => e.stopPropagation()}>
-            <CreateTaskButton label={row.label} compact />
-          </span>
-        )}
+        showImpact={hasImpact}
+        sortMode={sortMode}
+        rowAction={(row) => <CreateTaskButton label={row.label} siteId={data.siteId} issueId={row.sampleIssueId} compact />}
         onSelect={open}
         selectedCheckId={selected ?? undefined}
         exportFileName="audit-problemes"

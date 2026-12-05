@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, resetAuditTables, seedAudit, seedPages, seedSite, type TestDb } from "@/lib/seo/audit/checks-logic-dbkit";
 
 /** Routes d'export CSV de l'audit contre une VRAIE base SQLite temporaire. */
@@ -70,7 +70,7 @@ describe("export/problemes", () => {
     expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="audit-exemple-com-problemes-\d{4}-\d{2}-\d{2}\.csv"; filename\*=UTF-8''audit-exemple-com-problemes-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(await bytes(res)).toEqual([0xef, 0xbb, 0xbf]);
     const l = await lines(res);
-    expect(l[0]).toBe("﻿Contrôle;Identifiant;Rapport;Niveau;Portée;Pages concernées;Occurrences;Nouveaux");
+    expect(l[0]).toBe("﻿Contrôle;Identifiant;Rapport;Niveau;Portée;Pages concernées;Occurrences;Nouveaux;Impressions concernées;Clics concernés");
     expect(l).toHaveLength(4);
     const body = l.join("\n");
     expect(body).toContain(";page-http-4xx;");
@@ -301,5 +301,76 @@ describe("isolation entre sites (GET)", () => {
     const text = await res.text();
     expect(text).not.toContain("secret-autre");
     expect(text).not.toContain("autre.test");
+  });
+});
+
+describe("export : impact Search Console", () => {
+  // Dernier jour Search Console = avant-hier (le dernier audit date d'hier) : jamais périmé, quelle que soit la date du jour.
+  const seedGsc = (siteId: string, date = ago(2).toISOString().slice(0, 10)) =>
+    t.db.prisma.gscPageDay.createMany({
+      data: [
+        { siteId, date, page: u("p0"), impressions: 100, clicks: 10, positionSum: 0 },
+        { siteId, date, page: "https://www.exemple.com/p1/", impressions: 500, clicks: 20, positionSum: 0 },
+      ],
+    });
+
+  it("données périmées : pas de colonnes Search Console (pages), cellules vides (problèmes), pages-controle inchangé", async () => {
+    const { site } = await seedOne();
+    await seedGsc(site.id, ago(1 + 11).toISOString().slice(0, 10));
+    const l = await lines(await call(pages, site.id, "pages", "?colonnes=url&tri=url:asc"));
+    expect(l[0]).toBe("﻿URL");
+    expect(l.slice(1)).toEqual([u("p0"), u("p1"), u("p2")]);
+    const p = await lines(await call(problemes, site.id, "problemes"));
+    expect(p.slice(1).every((x) => x.endsWith(";;"))).toBe(true);
+    const pc = await lines(await call(pagesControle, site.id, "pages-controle", "?controle=url-uppercase"));
+    expect(pc[0]).not.toContain("Impressions");
+    expect(pc.length).toBeGreaterThan(1);
+  });
+
+  it("un export de plusieurs paquets ne lance l'agrégat Search Console qu'une fois (pages et pages-controle)", async () => {
+    const { site, a2 } = await seedOne();
+    const extra = Array.from({ length: 450 }, (_, i) => ({ url: u(`x${i}`) }));
+    const ids = await seedPages(t, a2.id, extra);
+    await t.db.prisma.auditIssue.createMany({ data: extra.map((p) => ({ auditId: a2.id, checkId: "title-too-long", pageId: ids.get(p.url) as number, severity: "WARNING" })) });
+    await seedGsc(site.id);
+    const spy = vi.spyOn(t.db.prisma, "$queryRaw");
+    try {
+      const agregats = () => spy.mock.calls.filter((c) => JSON.stringify(c[0]).includes("GscPageDay")).length;
+      const lp = await lines(await call(pages, site.id, "pages", "?colonnes=url"));
+      expect(lp).toHaveLength(1 + 453); // 3 pages de base + 450, trois paquets de 200 au plus
+      expect(agregats()).toBe(1);
+      spy.mockClear();
+      const lc = await lines(await call(pagesControle, site.id, "pages-controle", "?controle=title-too-long"));
+      expect(lc).toHaveLength(1 + 450);
+      expect(agregats()).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  }, 60_000);
+
+  it("problèmes : impressions et clics concernés, cellules vides pour un contrôle de site ou sans données", async () => {
+    const { site } = await seedOne();
+    const sans = await lines(await call(problemes, site.id, "problemes"));
+    expect(sans[0].endsWith(";Impressions concernées;Clics concernés")).toBe(true);
+    expect(sans.slice(1).every((x) => x.endsWith(";;"))).toBe(true);
+    await seedGsc(site.id);
+    const l = await lines(await call(problemes, site.id, "problemes"));
+    expect(l.find((x) => x.includes(";url-uppercase;"))).toMatch(/;500;20$/);
+    expect(l.find((x) => x.includes(";page-http-4xx;"))).toMatch(/;100;10$/);
+    expect(l.find((x) => x.includes(";sitemap-missing;"))).toMatch(/;;$/);
+  });
+
+  it("pages : colonnes Search Console ajoutées seulement si le site a des données (GET et POST)", async () => {
+    const { site } = await seedOne();
+    const sans = await lines(await call(pages, site.id, "pages", "?colonnes=url"));
+    expect(sans[0]).toBe("﻿URL");
+    await seedGsc(site.id);
+    const l = await lines(await call(pages, site.id, "pages", "?colonnes=url&tri=url:asc"));
+    expect(l[0]).toBe("﻿URL;Impressions (28 j);Clics (28 j)");
+    expect(l.slice(1)).toEqual([`${u("p0")};100;10`, `${u("p1")};500;20`, `${u("p2")};;`]);
+    const post = await pagesPost(new NextRequest(`http://localhost/api/seo/${site.id}/audit/export/pages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ columns: ["url", "imagesLegacyFormat"], sort: { field: "url", dir: "asc" } }) }), { params: Promise.resolve({ siteId: site.id }) } as never);
+    const pl = await lines(post);
+    expect(pl[0]).toBe("﻿URL;Images au format ancien;Impressions (28 j);Clics (28 j)");
+    expect(pl[1]).toBe(`${u("p0")};;100;10`);
   });
 });

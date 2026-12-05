@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { shiftDay } from "@/lib/seo/audit/gsc-impact";
 import { openTestDb, resetAuditTables, seedAudit, seedPages, seedSite, type TestDb } from "@/lib/seo/audit/checks-logic-dbkit";
 
 /**
@@ -540,5 +541,112 @@ describe("le processus web ne calcule plus", () => {
     expect(created.status).toBe(201);
     expect(await t.db.prisma.siteAudit.count({ where: { reevaluateRequestedAt: { not: null } } })).toBe(0);
     expect(reevaluateAudit).not.toHaveBeenCalled();
+  });
+});
+
+describe("impact Search Console, score d'optimisation", () => {
+  // Dernier jour Search Console = avant-hier (l'audit le plus récent date d'hier) : jamais périmé, quelle que soit la date du jour.
+  const lastDay = ago(2).toISOString().slice(0, 10);
+  const gscRow = (siteId: string, page: string, impressions: number, clicks: number, date = lastDay) => ({ siteId, date, page, impressions, clicks, positionSum: 0 });
+  async function seedGsc(siteId: string) {
+    await t.db.prisma.gscPageDay.createMany({ data: [gscRow(siteId, u("p0"), 100, 10), gscRow(siteId, "https://www.exemple.com/p1/", 500, 20)] });
+  }
+
+  it("issues : tri par impact par défaut avec données, ?tri=gravite et ?tri=impact explicites, valeur inconnue 400", async () => {
+    const { site } = await seedTwoAudits();
+    await seedGsc(site.id);
+    const body = await json(await call("issues", "GET", site.id, "issues"));
+    expect(body.sort).toBe("impact");
+    expect(body.impact).toEqual({ hasGscData: true, windowStart: shiftDay(lastDay, -27), windowEnd: lastDay, staleLastDay: null });
+    expect(body.issues.map((i: { checkId: string }) => i.checkId)).toEqual(["url-uppercase", "page-http-4xx", "sitemap-missing"]);
+    expect(body.issues[0]).toMatchObject({ impressions: 500, clicks: 20 });
+    expect(body.issues[2]).toMatchObject({ impressions: null, clicks: null });
+    expect(typeof body.issues[0].sampleIssueId).toBe("number");
+    const grav = await json(await call("issues", "GET", site.id, "issues?tri=gravite"));
+    expect(grav.sort).toBe("severity");
+    expect(grav.issues[0].checkId).toBe("page-http-4xx");
+    expect((await json(await call("issues", "GET", site.id, "issues?tri=impact"))).sort).toBe("impact");
+    const bad = await call("issues", "GET", site.id, "issues?tri=hasard");
+    expect(bad.status).toBe(400);
+    expect((await json<{ error: string }>(bad)).error).toContain("tri");
+  });
+
+  it("issues, issues/top, issues/pages et pages : données périmées -> staleLastDay, aucun impact, tri par gravité", async () => {
+    const { site } = await seedTwoAudits();
+    const old = ago(1 + 11).toISOString().slice(0, 10); // 11 jours avant la fin du dernier audit
+    await t.db.prisma.gscPageDay.createMany({ data: [gscRow(site.id, u("p0"), 100, 10, old), gscRow(site.id, "https://www.exemple.com/p1/", 500, 20, old)] });
+    const body = await json(await call("issues", "GET", site.id, "issues"));
+    expect(body.sort).toBe("severity");
+    expect(body.impact).toEqual({ hasGscData: false, windowStart: null, windowEnd: null, staleLastDay: old });
+    expect(body.issues.every((i: { impressions: number | null }) => i.impressions === null)).toBe(true);
+    expect((await json(await call("top", "GET", site.id, "issues/top"))).impact.staleLastDay).toBe(old);
+    const pagesOfCheck = await json(await call("issuePages", "GET", site.id, "issues/pages?controle=url-uppercase"));
+    expect(pagesOfCheck).toMatchObject({ hasGscData: false, gscStaleLastDay: old });
+    const explorer = await json(await call("pages", "GET", site.id, "pages?colonnes=url"));
+    expect(explorer).toMatchObject({ hasGscData: false, gscStaleLastDay: old });
+    expect(explorer.rows.every((r: { gscImpressions: number | null }) => r.gscImpressions === null)).toBe(true);
+  });
+
+  it("issues : sans donnée Search Console, tri par gravité et impacts nuls ; « tri=impact » retombe sur la gravité", async () => {
+    const { site } = await seedTwoAudits();
+    const body = await json(await call("issues", "GET", site.id, "issues"));
+    expect(body.sort).toBe("severity");
+    expect(body.impact).toEqual({ hasGscData: false, windowStart: null, windowEnd: null, staleLastDay: null });
+    expect(body.issues.every((i: { impressions: number | null; clicks: number | null }) => i.impressions === null && i.clicks === null)).toBe(true);
+    expect((await json(await call("issues", "GET", site.id, "issues?tri=impact"))).sort).toBe("severity");
+  });
+
+  it("issues/pages : issueId, impressions et clics de chaque page", async () => {
+    const { site } = await seedTwoAudits();
+    await seedGsc(site.id);
+    const body = await json(await call("issuePages", "GET", site.id, "issues/pages?controle=page-http-4xx"));
+    expect(body.hasGscData).toBe(true);
+    expect(body.rows[0]).toMatchObject({ url: u("p0"), impressions: 100, clicks: 10 });
+    expect(typeof body.rows[0].issueId).toBe("number");
+    const siteLevel = await json(await call("issuePages", "GET", site.id, "issues/pages?controle=sitemap-missing"));
+    expect(siteLevel.rows[0]).toMatchObject({ pageId: null, impressions: null, clicks: null });
+    expect(typeof siteLevel.rows[0].issueId).toBe("number");
+  });
+
+  it("pages : gscImpressions et gscClicks par ligne, nuls pour une page inconnue ; hasGscData faux sans données", async () => {
+    const { site } = await seedTwoAudits();
+    const sans = await json(await call("pages", "GET", site.id, "pages"));
+    expect(sans.hasGscData).toBe(false);
+    expect(sans.rows.every((r: { gscImpressions: number | null }) => r.gscImpressions === null)).toBe(true);
+    await seedGsc(site.id);
+    const body = await json(await call("pages", "GET", site.id, "pages?colonnes=url&tri=url:asc"));
+    expect(body.hasGscData).toBe(true);
+    expect(body.rows.map((r: { url: string; gscImpressions: number | null; gscClicks: number | null }) => [r.url, r.gscImpressions, r.gscClicks])).toEqual([
+      [u("p0"), 100, 10],
+      [u("p1"), 500, 20],
+      [u("p2"), null, null],
+    ]);
+  });
+
+  it("pages : colonnes d'images listées par la route colonnes et acceptées par l'explorateur", async () => {
+    const { site } = await seedTwoAudits();
+    const cols = await json<{ columns: { key: string; label: string; type: string }[] }>(await call("colonnes", "GET", site.id, "pages/colonnes"));
+    expect(cols.columns.find((c) => c.key === "imagesLegacyFormat")).toMatchObject({ label: "Images au format ancien", type: "number" });
+    expect(cols.columns.find((c) => c.key === "imagesWithoutSize")).toMatchObject({ label: "Images sans largeur ou sans hauteur", type: "number" });
+    const filtre = encodeURIComponent(JSON.stringify({ combinator: "and", children: [{ field: "imagesWithoutSize", op: "isEmpty" }] }));
+    const res = await call("pages", "GET", site.id, `pages?colonnes=url,imagesLegacyFormat,imagesWithoutSize&filtre=${filtre}`);
+    expect(res.status).toBe(200);
+    expect((await json(res)).total).toBe(3);
+  });
+
+  it("compare, historique, évolution : score d'optimisation, audit antérieur (nul) sans erreur", async () => {
+    const { site, a1, a2 } = await seedTwoAudits();
+    await t.db.prisma.siteAudit.update({ where: { id: a2.id }, data: { optimizationScore: 61.2 } });
+    const cmp = await json(await call("compare", "GET", site.id, "compare"));
+    expect(cmp.optimizationScore).toEqual({ from: null, to: 61.2, delta: null });
+    expect(cmp.to.optimizationScore).toBe(61.2);
+    expect(cmp.from.optimizationScore).toBeNull();
+    await t.db.prisma.siteAudit.update({ where: { id: a1.id }, data: { optimizationScore: 50 } });
+    expect((await json(await call("compare", "GET", site.id, "compare"))).optimizationScore).toEqual({ from: 50, to: 61.2, delta: 11.2 });
+    const hist = await json<{ id: string; optimizationScore: number | null }[]>(await call("historique", "GET", site.id, "compare/historique"));
+    expect(hist.map((h) => [h.id, h.optimizationScore])).toEqual([[a2.id, 61.2], [a1.id, 50]]);
+    await t.db.prisma.siteAudit.update({ where: { id: a1.id }, data: { optimizationScore: null } });
+    const evo = await json<{ auditId: string; optimizationScore: number | null }[]>(await call("evolution", "GET", site.id, "compare/evolution"));
+    expect(evo.map((p) => [p.auditId, p.optimizationScore])).toEqual([[a1.id, null], [a2.id, 61.2]]);
   });
 });

@@ -4,8 +4,8 @@ import { DistributionBars } from "../distribution-bars";
 import { FailedAuditState, NoAuditState, PurgedAuditState } from "../empty-states";
 import { ProblemsCsvLink, PrintSummaryLink } from "../export-links";
 import { PartialAuditBanner } from "../partial-audit-banner";
-import { HealthGauge } from "../health-gauge";
 import { ReportCards } from "../report-cards";
+import { ScorePair } from "../score-pair";
 import { ScoreTrend } from "../score-trend";
 import { SeverityCounters } from "../severity-counters";
 import { TopIssues } from "../top-issues";
@@ -49,9 +49,16 @@ function OverviewData({ siteId, data }: { siteId: string; data: OverviewDataView
 
       <PartialAuditBanner notice={data.partialAudit} />
 
-      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <section aria-label="Score de santé" className="flex min-w-0 flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card p-4">
-          <HealthGauge score={data.score} previousScore={data.hasPrevious ? data.previousScore : undefined} size="md" />
+      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,32rem)_minmax(0,1fr)]">
+        <section aria-label="Scores du site" className="flex min-w-0 flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card p-4">
+          <ScorePair
+            score={data.score}
+            previousScore={data.previousScore}
+            optimizationScore={data.optimizationScore}
+            previousOptimizationScore={data.previousOptimizationScore}
+            hasPrevious={data.hasPrevious}
+            size="md"
+          />
           {scoreMissing && <p className="max-w-xs text-center text-xs text-muted-foreground">{NULL_SCORE_EXPLANATION}</p>}
         </section>
         <div className="flex min-w-0 flex-col gap-3">
@@ -65,7 +72,7 @@ function OverviewData({ siteId, data }: { siteId: string; data: OverviewDataView
         </div>
       </div>
 
-      <TopIssues issues={data.issues} limit={10} hrefFor={(checkId) => issueHref(siteId, checkId)} />
+      <TopIssues siteId={siteId} issues={data.issues} limit={10} hrefFor={(checkId) => issueHref(siteId, checkId)} />
 
       <section className="space-y-3" aria-label="Évolution du score">
         <SectionHeader as="h2" title="Évolution du score" description="Score de santé de chaque audit terminé." />

@@ -1,5 +1,33 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeHtml, extractHtml } from "./crawl-html";
+import { classifyImage, securityHeadersFrom } from "./crawl-measures";
+
+// Doublures à interrupteur : sans interrupteur levé, les vraies fonctions s'exécutent.
+const boom = vi.hoisted(() => ({ classify: false, security: false, simhash: false }));
+vi.mock("./crawl-measures", async (orig) => {
+  const m = await orig<typeof import("./crawl-measures")>();
+  return {
+    ...m,
+    classifyImage: (...a: Parameters<typeof m.classifyImage>) => {
+      if (boom.classify) throw new Error("mesure en panne");
+      return m.classifyImage(...a);
+    },
+    securityHeadersFrom: (...a: Parameters<typeof m.securityHeadersFrom>) => {
+      if (boom.security) throw new Error("mesure en panne");
+      return m.securityHeadersFrom(...a);
+    },
+  };
+});
+vi.mock("./simhash", async (orig) => {
+  const m = await orig<typeof import("./simhash")>();
+  return {
+    ...m,
+    computeSimhash: (...a: Parameters<typeof m.computeSimhash>) => {
+      if (boom.simhash) throw new Error("mesure en panne");
+      return m.computeSimhash(...a);
+    },
+  };
+});
 import type { ExtractedHtml } from "./crawl-html";
 
 /** Normalisation de test : absolue, http(s) seulement, fragment retiré. */
@@ -430,5 +458,202 @@ describe("decodeHtml", () => {
     expect(decodeHtml(body, "text/html; charset=inventé-42")).toBe("<p>café</p>");
     expect(decodeHtml(Buffer.from('<meta charset="zzz"><p>é</p>', "utf8"), undefined)).toContain("é");
     expect(decodeHtml(Buffer.alloc(0), undefined)).toBe("");
+  });
+});
+
+// ───────────── Mesures du lot 1 : en-têtes de sécurité, images, simhash ─────────────
+
+const ALL_SEC = {
+  "strict-transport-security": "max-age=31536000",
+  "content-security-policy": "default-src 'self'",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+};
+const NO_SEC = { hsts: false, csp: false, xContentTypeOptions: false, xFrameOptions: false, referrerPolicy: false };
+
+describe("extractHtml : en-têtes de sécurité", () => {
+  it("tous présents", () => {
+    expect(run("<p>x</p>", { headers: ALL_SEC }).securityHeaders).toEqual({ hsts: true, csp: true, xContentTypeOptions: true, xFrameOptions: true, referrerPolicy: true });
+  });
+  it("tous absents", () => {
+    expect(run("<p>x</p>").securityHeaders).toEqual(NO_SEC);
+  });
+  it("la balise meta CSP et la balise meta referrer comptent", () => {
+    const r = run('<head><meta http-equiv="Content-Security-Policy" content="default-src \'self\'"><meta name="referrer" content="origin"></head>');
+    expect(r.securityHeaders).toEqual({ ...NO_SEC, csp: true, referrerPolicy: true });
+  });
+  it("une meta CSP vide ne compte pas", () => {
+    expect(run('<meta http-equiv="Content-Security-Policy" content="  ">').securityHeaders?.csp).toBe(false);
+  });
+  it("Content-Security-Policy-Report-Only seul = absent", () => {
+    const r = run("<p>x</p>", { headers: { "content-security-policy-report-only": "default-src 'self'; frame-ancestors 'none'" } });
+    expect(r.securityHeaders).toEqual(NO_SEC);
+  });
+  it("frame-ancestors dans l'en-tête CSP = protection contre l'inclusion présente", () => {
+    const r = run("<p>x</p>", { headers: { "content-security-policy": "default-src 'self'; frame-ancestors 'none'" } });
+    expect(r.securityHeaders?.xFrameOptions).toBe(true);
+    expect(r.securityHeaders?.csp).toBe(true);
+  });
+  it("frame-ancestors dans la balise meta CSP est ignoré", () => {
+    const r = run('<meta http-equiv="content-security-policy" content="frame-ancestors \'none\'">');
+    expect(r.securityHeaders).toEqual({ ...NO_SEC, csp: true });
+  });
+  it("nosniff en majuscules ; une autre valeur ne compte pas", () => {
+    expect(run("", { headers: { "x-content-type-options": "NOSNIFF" } }).securityHeaders?.xContentTypeOptions).toBe(true);
+    expect(run("", { headers: { "x-content-type-options": "autre" } }).securityHeaders?.xContentTypeOptions).toBe(false);
+  });
+  it("valeur vide = absent", () => {
+    expect(run("", { headers: { "strict-transport-security": " ", "x-frame-options": "" } }).securityHeaders).toEqual(NO_SEC);
+  });
+});
+
+describe("securityHeadersFrom", () => {
+  it("reconnaît frame-ancestors seulement comme directive entière", () => {
+    expect(securityHeadersFrom({ "content-security-policy": "default-src 'self'; Frame-Ancestors 'self'" }, { csp: [], referrer: [] }).xFrameOptions).toBe(true);
+    expect(securityHeadersFrom({ "content-security-policy": "default-src 'self'; my-frame-ancestors x" }, { csp: [], referrer: [] }).xFrameOptions).toBe(false);
+  });
+});
+
+describe("classifyImage", () => {
+  it("jpg, jpeg, png, gif = ancienne", () => {
+    for (const s of ["/a.jpg", "/a.JPEG", "/a.png?v=2", "/a.gif#x", "https://cdn.test/a.bmp", "/a.tif"]) expect(classifyImage({ src: s })).toBe("legacy");
+  });
+  it("webp, avif, svg = moderne", () => {
+    for (const s of ["/a.webp", "/a.AVIF", "/a.svg"]) expect(classifyImage({ src: s })).toBe("modern");
+  });
+  it("paramètre fm/format/output webp ou avif = moderne", () => {
+    expect(classifyImage({ src: "/a.jpg?fm=webp" })).toBe("modern");
+    expect(classifyImage({ src: "/img?format=avif&w=3" })).toBe("modern");
+    expect(classifyImage({ src: "/img?output=webp" })).toBe("modern");
+    expect(classifyImage({ src: "/img?fm=jpg" })).toBe("unknown");
+  });
+  it("sans extension, data: ou extension inconnue = non comptée", () => {
+    for (const s of ["/image", "data:image/png;base64,AAAA", "/a.php", "", "/dossier.v2/image"]) expect(classifyImage({ src: s })).toBe("unknown");
+  });
+  it("srcset mixte : un candidat moderne suffit", () => {
+    expect(classifyImage({ src: "/a.jpg", srcset: "/a-1x.jpg 1x, /a-2x.webp 2x" })).toBe("modern");
+    expect(classifyImage({ srcset: "/a-480.jpg 480w, /a-800.png 800w" })).toBe("legacy");
+  });
+  it("data-src et data-srcset sont lus", () => {
+    expect(classifyImage({ dataSrc: "/a.png" })).toBe("legacy");
+    expect(classifyImage({ src: "data:image/gif;base64,R0lGOD", dataSrcset: "/a.webp 1x" })).toBe("modern");
+  });
+  it("source de picture : type moderne ou srcset moderne", () => {
+    expect(classifyImage({ src: "/a.jpg", sources: [{ type: "image/webp", srcset: "/a.unknown" }] })).toBe("modern");
+    expect(classifyImage({ src: "/a.jpg", sources: [{ srcset: "/a.avif" }] })).toBe("modern");
+    expect(classifyImage({ src: "/a.jpg", sources: [{ type: "image/jpeg", srcset: "/b.jpg" }] })).toBe("legacy");
+  });
+});
+
+describe("extractHtml : images", () => {
+  it("compte les images anciennes (jpg/png) et ignore les modernes", () => {
+    const r = run('<img src="/a.jpg" width="1" height="1"><img src="/b.png" width="1" height="1"><img src="/c.webp" width="1" height="1"><img src="/d.avif" width="1" height="1"><img src="/e.svg" width="1" height="1">');
+    expect(r.imagesCount).toBe(5);
+    expect(r.imagesLegacyFormat).toBe(2);
+  });
+  it("picture avec source webp + img jpg = moderne", () => {
+    const r = run('<picture><source type="image/webp" srcset="/a.webp"><img src="/a.jpg" width="1" height="1"></picture><img src="/b.jpg" width="1" height="1">');
+    expect(r.imagesLegacyFormat).toBe(1);
+  });
+  it("les sources d'un picture ne contaminent pas une image placée après", () => {
+    const r = run('<picture><source type="image/webp" srcset="/a.webp"><img src="/a.jpg"></picture><img src="/b.jpg">');
+    expect(r.imagesLegacyFormat).toBe(1);
+  });
+  it("srcset mixte, URL sans extension, data: et ?fm=webp", () => {
+    const r = run('<img src="/a.jpg" srcset="/a.jpg 1x, /a.webp 2x"><img src="/photo"><img src="data:image/png;base64,AAAA"><img src="/p.jpg?fm=webp"><img srcset="/x.png 1x">');
+    expect(r.imagesCount).toBe(5);
+    expect(r.imagesLegacyFormat).toBe(1);
+  });
+  it("sans image : 0 et 0", () => {
+    const r = run("<p>texte</p>");
+    expect([r.imagesLegacyFormat, r.imagesWithoutSize]).toEqual([0, 0]);
+  });
+  it("taille : width ou height manquant ou vide = sans taille", () => {
+    const r = run('<img src="/a.webp" width="10" height="10"><img src="/b.webp" width="10"><img src="/c.webp" height="10"><img src="/d.webp" width="" height="10"><img src="/e.webp" width="10" height="  "><img src="/f.webp">');
+    expect(r.imagesCount).toBe(6);
+    expect(r.imagesWithoutSize).toBe(5);
+  });
+});
+
+describe("extractHtml : simhash", () => {
+  const TEXTE = "Notre agence propose des services de référencement naturel pour les entreprises ivoiriennes qui veulent gagner en visibilité sur Google.";
+  it("présent sur une page avec du texte, 16 hexadécimaux", () => {
+    expect(run(`<body><p>${TEXTE}</p></body>`).simhash).toMatch(/^[0-9a-f]{16}$/);
+  });
+  it("null sans texte", () => {
+    expect(run("<body></body>").simhash).toBeNull();
+    expect(run("<body><nav>menu seulement</nav></body>").simhash).toBeNull();
+  });
+  it("identique pour deux textes identiques, et calculé sur le texte principal (nav/footer exclus)", () => {
+    const a = run(`<body><nav>Accueil Contact</nav><p>${TEXTE}</p><footer>Mentions légales</footer></body>`).simhash;
+    const b = run(`<body><p>${TEXTE}</p></body>`).simhash;
+    expect(a).not.toBeNull();
+    expect(a).toBe(b);
+  });
+  it("cohérent avec contentHash : même texte vide ou non", () => {
+    const r = run(`<body><p>${TEXTE}</p></body>`);
+    expect(r.contentHash).not.toBeNull();
+    expect(r.simhash).not.toBeNull();
+  });
+});
+
+describe("extractHtml : isolation des mesures", () => {
+  const PAGE = '<html lang="fr"><head><title>Titre</title></head><body><h1>Un</h1><p>Texte de la page pour compter des mots.</p><img src="/a.jpg" alt="a"><img src="/b.png" width="10" height="10" alt="b"><a href="/x">x</a></body></html>';
+  const reset = () => {
+    boom.classify = false;
+    boom.security = false;
+    boom.simhash = false;
+  };
+
+  it("classifyImage en panne : images en format ancien nul, le reste de la page rempli", () => {
+    boom.classify = true;
+    try {
+      const r = run(PAGE, { headers: { "strict-transport-security": "max-age=1" } });
+      expect(r.imagesLegacyFormat).toBeNull();
+      expect(r.imagesCount).toBe(2);
+      expect(r.imagesWithoutSize).toBe(1);
+      expect(r.title).toBe("Titre");
+      expect(r.links.length).toBe(1);
+      expect(r.securityHeaders?.hsts).toBe(true);
+      expect(r.simhash).not.toBeNull();
+    } finally {
+      reset();
+    }
+  });
+
+  it("securityHeadersFrom en panne : en-têtes nuls, le reste rempli", () => {
+    boom.security = true;
+    try {
+      const r = run(PAGE);
+      expect(r.securityHeaders).toBeNull();
+      expect(r.imagesLegacyFormat).toBe(2);
+      expect(r.wordCount).toBeGreaterThan(0);
+      expect(r.contentHash).not.toBeNull();
+      expect(r.simhash).not.toBeNull();
+    } finally {
+      reset();
+    }
+  });
+
+  it("computeSimhash en panne : empreinte nulle, mots et contentHash conservés", () => {
+    boom.simhash = true;
+    try {
+      const r = run(PAGE);
+      expect(r.simhash).toBeNull();
+      expect(r.wordCount).toBeGreaterThan(0);
+      expect(r.contentHash).not.toBeNull();
+      expect(r.securityHeaders).not.toBeNull();
+      expect(r.imagesLegacyFormat).toBe(2);
+    } finally {
+      reset();
+    }
+  });
+
+  it("sans panne : toutes les mesures présentes", () => {
+    const r = run(PAGE);
+    expect(r.securityHeaders).not.toBeNull();
+    expect(r.imagesLegacyFormat).toBe(2);
+    expect(r.simhash).not.toBeNull();
   });
 });

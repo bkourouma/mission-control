@@ -10,18 +10,23 @@ import { decodeAuditPage } from "./checks-logic-codec";
 import { isGenericAnchor } from "./checks-logic-pages-b";
 import { isCanonicalElsewhere } from "./checks-logic-pages-c";
 import { RESPONSE_TIME_BANDS } from "./checks-logic-pages-a";
-import { isIndexableHtmlPage, isNoindex, primaryLang } from "./checks-logic-helpers";
+import { isHtmlPage, isHttpsUrl, isIndexableHtmlPage, isNoindex, primaryLang } from "./checks-logic-helpers";
 import { yieldToEventLoop } from "./linkrank";
 import {
   EMPTY_LINK_FACTS,
   type DuplicateCounts,
+  type NearDuplicateFact,
   type PageLinkFacts,
   type PageRow,
   type PageSpeedFacts,
+  type SecurityAggregate,
+  type SecurityHeaderKey,
   type SiteEnv,
   type SitePageStats,
   type TargetPage,
 } from "./checks-logic-types";
+import { findNearDuplicates, type NearDuplicateItem } from "./near-duplicates";
+import { isSimhash } from "./simhash";
 import { parseSiteFacts, type AuditSiteFactsExtended } from "./site-facts";
 import type { HreflangEntry, RedirectHop } from "./types";
 
@@ -83,6 +88,42 @@ export async function* iteratePageRows(auditId: string, batchSize = 1000): Async
     yield rows.map(decodeAuditPage);
     if (rows.length < batchSize) return;
   }
+}
+
+/* ---------- En-têtes de sécurité (agrégat de site) ---------- */
+
+/** Nombre maximal d'adresses d'exemple par en-tête. */
+export const SECURITY_SAMPLE_MAX = 10;
+
+const SECURITY_KEYS: readonly SecurityHeaderKey[] = ["hsts", "csp", "xContentTypeOptions", "xFrameOptions", "referrerPolicy"];
+
+/**
+ * Agrégateur des en-têtes de sécurité, alimenté page par page pendant la boucle d'évaluation (rien n'est gardé en mémoire
+ * sauf les compteurs et 10 adresses par en-tête). Pages comptées : HTML 2xx dont `securityHeaders` n'est pas nul ; pour HSTS,
+ * seulement les pages HTTPS (adresse finale, sinon adresse). Les adresses d'exemple suivent l'ordre d'arrivée (ordre d'id).
+ * `result()` renvoie null si aucune page n'a été mesurée (audit antérieur, colonnes nulles).
+ */
+export function createSecurityAggregator(): { add(page: PageRow): void; result(): SecurityAggregate | null } {
+  const stats = Object.fromEntries(SECURITY_KEYS.map((k) => [k, { pages: 0, measuredPages: 0, sampleUrls: [] as string[] }])) as SecurityAggregate;
+  let any = false;
+  return {
+    add(page) {
+      const h = page.securityHeaders;
+      if (!h || !isHtmlPage(page)) return;
+      const https = isHttpsUrl(page.finalUrl || page.url);
+      for (const k of SECURITY_KEYS) {
+        if (k === "hsts" && !https) continue;
+        const st = stats[k];
+        st.measuredPages++;
+        any = true;
+        if (h[k] === false) {
+          st.pages++;
+          if (st.sampleUrls.length < SECURITY_SAMPLE_MAX) st.sampleUrls.push(page.url);
+        }
+      }
+    },
+    result: () => (any ? stats : null),
+  };
 }
 
 /* ---------- Faits et environnement du site ---------- */
@@ -292,6 +333,36 @@ export function duplicateCountsFor(page: PageRow, idx: DuplicateIndex): Duplicat
     h1: count(page.h1, idx.h1),
     content: count(page.contentHash, idx.content),
   };
+}
+
+/**
+ * Quasi-doublons de contenu : pages indexables (mêmes critères que les doublons exacts : HTML lu, indexable, canonique non « ailleurs »)
+ * qui ont une empreinte simhash valide et au moins `minWords` mots, lues par curseur sur l'identifiant. Seuls id, adresse, empreinte et
+ * contentHash restent en mémoire. Résultat : identifiant de page -> jumelle (voir near-duplicates.ts) ; absent = aucune jumelle.
+ */
+export async function loadNearDuplicateIndex(
+  auditId: string,
+  params: { maxDistance: number; minWords: number },
+  batchSize = 1000,
+): Promise<Map<number, NearDuplicateFact>> {
+  const items: NearDuplicateItem[] = [];
+  let cursor = 0;
+  for (;;) {
+    const rows = await prisma.auditPage.findMany({
+      where: { auditId, id: { gt: cursor }, simhash: { not: null }, indexable: true, blockedByRobots: false, wordCount: { gte: params.minWords } },
+      orderBy: { id: "asc" },
+      take: batchSize,
+      select: { id: true, url: true, finalUrl: true, canonical: true, simhash: true, contentHash: true, statusCode: true, contentType: true, fetchError: true, indexable: true, blockedByRobots: true },
+    });
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1].id;
+    for (const r of rows) {
+      if (!isSimhash(r.simhash) || !isIndexableHtmlPage(r) || isCanonicalElsewhere(r)) continue;
+      items.push({ id: r.id, url: r.url, simhash: r.simhash, contentHash: r.contentHash });
+    }
+    await yieldToEventLoop();
+  }
+  return findNearDuplicates(items, params.maxDistance);
 }
 
 /* ---------- Faits sur les liens ---------- */

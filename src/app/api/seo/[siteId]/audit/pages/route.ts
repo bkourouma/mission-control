@@ -12,7 +12,7 @@ async function run(siteId: string, auditId: string | undefined, raw: Record<stri
   const input = pageQueryInputSchema.parse(raw);
   const audit = await resolveReadableAudit(siteId, auditId);
   if (!audit) {
-    return jsonNoStore({ audit: null, total: 0, page: input.page ?? 1, pageSize: input.pageSize ?? PAGE_SIZE_DEFAULT, columns: input.columns ?? [...DEFAULT_PAGE_COLUMNS], rows: [] });
+    return jsonNoStore({ audit: null, total: 0, page: input.page ?? 1, pageSize: input.pageSize ?? PAGE_SIZE_DEFAULT, columns: input.columns ?? [...DEFAULT_PAGE_COLUMNS], rows: [], hasGscData: false, gscStaleLastDay: null });
   }
   const res = await queryAuditPages({ auditId: audit.id, ...input });
   return jsonNoStore({ audit: audit.id, ...res });

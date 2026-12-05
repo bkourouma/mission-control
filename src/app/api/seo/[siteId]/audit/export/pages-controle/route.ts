@@ -1,5 +1,6 @@
 import { apiHandler } from "@/lib/http";
 import { listIssuePages } from "@/lib/seo/audit/score-issues";
+import { loadGscMetricsForAudit } from "@/lib/seo/audit/gsc-impact";
 import { requiredParam } from "@/lib/seo/audit/score-route";
 import { resolveExportContext } from "../context";
 import { buildCsv, csvResponse, exportFilename } from "../csv";
@@ -18,8 +19,10 @@ export const GET = apiHandler(async (req: Request, ctx: Ctx) => {
   const sp = new URL(req.url).searchParams;
   const checkId = requiredParam(sp, "controle");
   const { auditId, domain } = await resolveExportContext(siteId, sp);
+  // Métriques Search Console chargées UNE fois pour tous les paquets de 200 lignes.
+  const gscMetrics = auditId ? await loadGscMetricsForAudit(siteId, auditId) : undefined;
   const found = auditId
-    ? await collectPaged((page, pageSize) => listIssuePages(siteId, { auditId, checkId, page, pageSize }))
+    ? await collectPaged((page, pageSize) => listIssuePages(siteId, { auditId, checkId, page, pageSize, gscMetrics }))
     : { rows: [], truncated: false, total: 0 };
   const rows = issuePagesToRows(found.rows);
   if (found.truncated) rows.push(truncationRow());

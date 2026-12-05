@@ -98,6 +98,16 @@ const FROZEN_IDS: string[] = [
   "robots-too-large",
   "schema-context-invalid",
   "schema-duplicate",
+  "canonical-chain",
+  "content-near-duplicate",
+  "gsc-known-not-crawled",
+  "images-legacy-format",
+  "images-without-size",
+  "security-csp-missing",
+  "security-frame-protection-missing",
+  "security-hsts-missing",
+  "security-referrer-policy-missing",
+  "security-x-content-type-options-missing",
   "schema-inconsistent",
   "schema-invalid-value",
   "schema-jsonld-invalid",
@@ -215,15 +225,54 @@ describe("catalogue des contrôles d'audit", () => {
     expect(getCheck("page-too-deep")?.params).toEqual({ maxDepth: 3 });
   });
 
-  it("ajoute h1-too-long (contenu, Avertissement, page, seuil 70) et compte 116 contrôles (26 Erreurs, 58 Avertissements, 32 Remarques)", () => {
+  it("ajoute h1-too-long (contenu, Avertissement, page, seuil 70) et compte 126 contrôles (26 Erreurs, 60 Avertissements, 40 Remarques)", () => {
     const c = getCheck("h1-too-long");
     expect(c?.report).toBe("contenu");
     expect(c?.defaultSeverity).toBe("WARNING");
     expect(c?.scope).toBe("page");
     expect(c?.params).toEqual({ maxLength: 70 });
-    expect(AUDIT_CHECKS).toHaveLength(116);
+    expect(AUDIT_CHECKS).toHaveLength(126);
     const count = (sev: string) => AUDIT_CHECKS.filter((x) => x.defaultSeverity === sev).length;
-    expect([count("ERROR"), count("WARNING"), count("NOTICE")]).toEqual([26, 58, 32]);
+    expect([count("ERROR"), count("WARNING"), count("NOTICE")]).toEqual([26, 60, 40]);
+  });
+
+  it("ajoute les dix contrôles « rivaliser » avec rapport, niveau, portée et seuils attendus", () => {
+    const expected: [string, string, string, string, Record<string, number> | undefined][] = [
+      ["security-hsts-missing", "https", "NOTICE", "site", undefined],
+      ["security-csp-missing", "https", "NOTICE", "site", undefined],
+      ["security-x-content-type-options-missing", "https", "NOTICE", "site", undefined],
+      ["security-frame-protection-missing", "https", "NOTICE", "site", undefined],
+      ["security-referrer-policy-missing", "https", "NOTICE", "site", undefined],
+      ["images-legacy-format", "performance", "NOTICE", "page", undefined],
+      ["images-without-size", "performance", "NOTICE", "page", undefined],
+      ["canonical-chain", "contenu", "WARNING", "page", undefined],
+      ["content-near-duplicate", "contenu", "WARNING", "page", { maxDistance: 3, minWords: 50 }],
+      ["gsc-known-not-crawled", "exploration", "NOTICE", "site", undefined],
+    ];
+    for (const [id, report, severity, scope, params] of expected) {
+      const c = getCheck(id);
+      expect([c?.report, c?.defaultSeverity, c?.scope, c?.params], id).toEqual([report, severity, scope, params]);
+      expect(c?.informational, id).toBeUndefined();
+    }
+  });
+
+  it("textes : en-têtes de sécurité au niveau du site, sans nombre de pages en dur ; images sans largeur ou sans hauteur ; formats anciens listés", () => {
+    const labels: Record<string, string> = {
+      "security-hsts-missing": "En-tête HSTS absent du site (pages HTTPS)",
+      "security-csp-missing": "Politique de sécurité du contenu (CSP) absente",
+      "security-x-content-type-options-missing": "En-tête X-Content-Type-Options absent",
+      "security-frame-protection-missing": "Protection contre l'affichage dans un cadre absente",
+      "security-referrer-policy-missing": "Politique de référent (Referrer-Policy) absente",
+    };
+    for (const [id, label] of Object.entries(labels)) {
+      const c = getCheck(id)!;
+      expect(c.label, id).toBe(label);
+      expect(c.explanation, id).toMatch(/une seule fois/);
+      expect(`${c.label} ${c.explanation} ${c.howToFix}`, id).not.toMatch(/d+ pages/);
+    }
+    expect(getCheck("images-without-size")?.label).toBe("Images sans largeur ou sans hauteur");
+    expect(getCheck("images-without-size")?.explanation).toMatch(/largeur ou la hauteur/);
+    expect(getCheck("images-legacy-format")?.explanation).toContain("JPEG, PNG, GIF, BMP et TIFF");
   });
 
   it("ajoute site-not-https (HTTPS, Avertissement, site, aucun seuil)", () => {

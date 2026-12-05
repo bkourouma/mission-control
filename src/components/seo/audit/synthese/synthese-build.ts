@@ -39,6 +39,8 @@ export function buildSyntheseView(input: SyntheseInput): SyntheseView {
     generatedAt: input.now.toISOString(),
     score: audit.healthScore,
     previousScore: prev ? prev.healthScore : null,
+    optimizationScore: audit.optimizationScore ?? null,
+    previousOptimizationScore: prev ? prev.optimizationScore ?? null : null,
     counts: {
       ERROR: { value: audit.errorCount, previous: prev ? prev.errorCount : null },
       WARNING: { value: audit.warningCount, previous: prev ? prev.warningCount : null },

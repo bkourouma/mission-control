@@ -114,6 +114,11 @@ describe("loadProblems", () => {
     ]);
     expect(d.checks.length).toBeGreaterThan(50);
     expect(d.customChecks).toEqual([]);
+    // Sans données Search Console : tri par gravité, pas d'impact, mais une occurrence représentative pour « Créer une tâche ».
+    expect(d.impact).toEqual({ hasGscData: false, windowStart: null, windowEnd: null, staleLastDay: null });
+    expect(d.sort).toBe("severity");
+    expect(d.issues.every((i) => i.impressions === null && i.clicks === null)).toBe(true);
+    expect(d.issues.every((i) => typeof i.sampleIssueId === "number")).toBe(true);
   });
 
   it("l'audit précédent est le plus récent audit réussi avant celui affiché, jamais un échec", async () => {

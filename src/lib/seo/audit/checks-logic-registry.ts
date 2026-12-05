@@ -1,7 +1,7 @@
 /**
  * Registre des contrôles et évaluation d'une page ou d'un site.
  *
- * Fusionne les registres de logique (pages A, B, C et site), applique les surcharges par site (SiteCheckOverride) et
+ * Fusionne les registres de logique (pages A, B, C, D et site), applique les surcharges par site (SiteCheckOverride) et
  * transforme les résultats des fonctions de contrôle en problèmes prêts à être écrits (IssueDraft).
  * Les contrôles informatifs sont évalués par leurs auteurs mais ne produisent jamais de problème ici.
  */
@@ -10,6 +10,7 @@ import { AUDIT_CHECKS } from "./checks-catalog";
 import { PAGE_CHECKS_A } from "./checks-logic-pages-a";
 import { PAGE_CHECKS_B } from "./checks-logic-pages-b";
 import { PAGE_CHECKS_C } from "./checks-logic-pages-c";
+import { PAGE_CHECKS_D } from "./checks-logic-pages-d";
 import { STRUCTURED_PAGE_CHECKS } from "./checks-logic-structured";
 import { SITE_CHECKS } from "./checks-logic-site";
 import type {
@@ -26,7 +27,7 @@ import type {
 import type { AuditSiteFactsExtended } from "./site-facts";
 import { AUDIT_SEVERITIES, type AuditSeverity } from "./types";
 
-export const PAGE_REGISTRY: PageCheckRegistry = { ...PAGE_CHECKS_A, ...PAGE_CHECKS_B, ...PAGE_CHECKS_C, ...STRUCTURED_PAGE_CHECKS };
+export const PAGE_REGISTRY: PageCheckRegistry = { ...PAGE_CHECKS_A, ...PAGE_CHECKS_B, ...PAGE_CHECKS_C, ...PAGE_CHECKS_D, ...STRUCTURED_PAGE_CHECKS };
 export const SITE_REGISTRY: SiteCheckRegistry = SITE_CHECKS;
 
 /**

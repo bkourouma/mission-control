@@ -3,6 +3,7 @@ import { AUDIT_CHECKS } from "./checks-catalog";
 import { PAGE_CHECKS_A } from "./checks-logic-pages-a";
 import { PAGE_CHECKS_B } from "./checks-logic-pages-b";
 import { PAGE_CHECKS_C } from "./checks-logic-pages-c";
+import { PAGE_CHECKS_D } from "./checks-logic-pages-d";
 import { SITE_CHECKS } from "./checks-logic-site";
 import {
   PAGE_REGISTRY,
@@ -19,14 +20,14 @@ const all = () => buildEffectiveChecks([]);
 const pageCheck = (informational: boolean) => AUDIT_CHECKS.find((c) => c.scope === "page" && (c.informational === true) === informational)!;
 
 describe("couverture du registre", () => {
-  it("couvre les 116 contrôles du catalogue, sans manque ni excédent", () => {
-    expect(AUDIT_CHECKS).toHaveLength(116);
+  it("couvre les 126 contrôles du catalogue, sans manque ni excédent", () => {
+    expect(AUDIT_CHECKS).toHaveLength(126);
     expect(registryCoverage()).toEqual({ missing: [], extra: [] });
-    expect(Object.keys(PAGE_REGISTRY).length + Object.keys(SITE_REGISTRY).length).toBe(116);
+    expect(Object.keys(PAGE_REGISTRY).length + Object.keys(SITE_REGISTRY).length).toBe(126);
   });
 
   it("n'a aucun doublon entre les registres", () => {
-    const keys = [...Object.keys(PAGE_CHECKS_A), ...Object.keys(PAGE_CHECKS_B), ...Object.keys(PAGE_CHECKS_C), ...Object.keys(SITE_CHECKS)];
+    const keys = [...Object.keys(PAGE_CHECKS_A), ...Object.keys(PAGE_CHECKS_B), ...Object.keys(PAGE_CHECKS_C), ...Object.keys(PAGE_CHECKS_D), ...Object.keys(SITE_CHECKS)];
     expect(new Set(keys).size).toBe(keys.length);
   });
 

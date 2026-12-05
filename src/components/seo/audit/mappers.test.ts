@@ -13,6 +13,9 @@ const issue = (over: Partial<IssueSummary> = {}): IssueSummary => ({
   count: 5,
   pageCount: 3,
   newCount: 2,
+  impressions: null,
+  clicks: null,
+  sampleIssueId: 7,
   isCustom: false,
   name: null,
   ...over,
@@ -30,7 +33,13 @@ describe("issueToRowView", () => {
       newCount: 2,
       scope: "page",
       isCustom: false,
+      impressions: null,
+      clicks: null,
+      sampleIssueId: 7,
     });
+  });
+  it("impact Search Console et occurrence représentative recopiés", () => {
+    expect(issueToRowView(issue({ impressions: 1200, clicks: 34, sampleIssueId: 9 }))).toMatchObject({ impressions: 1200, clicks: 34, sampleIssueId: 9 });
   });
   it("contrôle personnalisé : le nom remplace le libellé, newCount null conservé", () => {
     const r = issueToRowView(issue({ checkId: "custom:abc", label: "Contrôle personnalisé", name: "Mentions légales", isCustom: true, report: null, newCount: null }));
@@ -72,6 +81,7 @@ describe("historyEntryToChoice", () => {
     warningCount: 2,
     noticeCount: 3,
     healthScore: 71.5,
+    optimizationScore: 64.2,
     detailsPurged: false,
     ...over,
   });
@@ -81,6 +91,7 @@ describe("historyEntryToChoice", () => {
     expect(c.trigger).toBe("MANUAL");
     expect(c.status).toBe("SUCCESS");
     expect(c.score).toBe(71.5);
+    expect(c.optimizationScore).toBe(64.2);
     expect(c.pagesCrawled).toBe(120);
   });
   it("sans fin : début ; sans rien : époque", () => {
@@ -101,6 +112,7 @@ describe("auditRefToChoice", () => {
       startedAt: new Date("2026-04-02T08:00:00.000Z"),
       finishedAt: null,
       healthScore: null,
+      optimizationScore: null,
       errorCount: 4,
       warningCount: 5,
       noticeCount: 6,
@@ -114,8 +126,8 @@ describe("auditRefToChoice", () => {
 
 describe("scorePointToView", () => {
   it("renomme les champs", () => {
-    const p: ScorePoint = { auditId: "x", date: "2026-05-01T00:00:00.000Z", healthScore: 80, errorCount: 1, warningCount: 2, noticeCount: 3 };
-    expect(scorePointToView(p)).toEqual({ auditId: "x", date: "2026-05-01T00:00:00.000Z", score: 80, errors: 1, warnings: 2, notices: 3 });
+    const p: ScorePoint = { auditId: "x", date: "2026-05-01T00:00:00.000Z", healthScore: 80, optimizationScore: 61.3, errorCount: 1, warningCount: 2, noticeCount: 3 };
+    expect(scorePointToView(p)).toEqual({ auditId: "x", date: "2026-05-01T00:00:00.000Z", score: 80, optimizationScore: 61.3, errors: 1, warnings: 2, notices: 3 });
   });
 });
 

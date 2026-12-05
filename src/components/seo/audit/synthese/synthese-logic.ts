@@ -25,6 +25,8 @@ export type SyntheseView = {
   generatedAt: string; // ISO
   score: number | null;
   previousScore: number | null; // null : pas d'audit précédent
+  optimizationScore: number | null; // null : audit antérieur au score d'optimisation
+  previousOptimizationScore: number | null;
   counts: SeverityCountsView;
   pagesCrawled: number;
   previousPagesCrawled: number | null;
@@ -63,6 +65,11 @@ export function pagesVariationText(current: number, previous: number | null): st
 /** Texte de lecture du score : explique pourquoi il manque, ne montre jamais 0 à la place. */
 export function scoreNote(score: number | null): string {
   return score === null ? "Aucune page n'a été explorée : le score n'a pas pu être calculé." : `Score de santé : ${formatScore(score)} sur 100.`;
+}
+
+/** Texte de lecture du score d'optimisation (la mention d'absence est portée par la jauge). */
+export function optimizationScoreNote(score: number | null): string {
+  return score === null ? "Score d'optimisation : pas encore calculé pour cet audit." : `Score d'optimisation : ${formatScore(score)} sur 100.`;
 }
 
 /** Les `limit` principaux problèmes (niveau, puis pages concernées, puis libellé) sans mutation. */

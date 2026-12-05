@@ -1,6 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type { AuditChoiceView } from "../types";
+import { CompareHeader } from "../compare-table";
+import { FIXTURE_AUDIT_CHOICES } from "../fixtures-overview";
 import { ChangedPages, ChecksComparison, ComparedUrlsBody, HistoryTable } from "./comparison-containers";
 import { ComparisonScreen } from "./comparison-screen";
 import { FIXTURE_CHECK_ROWS, FIXTURE_HISTORY, FIXTURE_LOAD_EMPTY, FIXTURE_LOAD_PURGED, FIXTURE_LOAD_READY, FIXTURE_LOAD_SINGLE } from "./fixtures-comparison";
@@ -121,5 +124,25 @@ describe("HistoryTable", () => {
     expect(h).toMatch(/Planifié|Manuel/);
     expect(h).toContain("Détails purgés");
     expect(h).toContain('aria-current="true"');
+  });
+});
+
+describe("CompareHeader : score d'optimisation", () => {
+  const from = { ...FIXTURE_AUDIT_CHOICES[0], score: 70, optimizationScore: 50 };
+  const to = { ...FIXTURE_AUDIT_CHOICES[1], score: 75, optimizationScore: 61.3 };
+  const render = (f: AuditChoiceView, t: AuditChoiceView) => renderToStaticMarkup(createElement(CompareHeader, { from: f, to: t })).replace(/[  ]/g, " ");
+
+  it("écart affiché à côté du score de santé, avec la valeur de chaque audit", () => {
+    const h = render(from, to);
+    expect(h).toContain("Score de santé");
+    expect(h).toContain("Score d&#x27;optimisation");
+    expect(h).toContain("61,3");
+    expect(h).toContain("+11,3");
+  });
+  it("audit antérieur (null) : « — », aucune erreur", () => {
+    const h = render({ ...from, optimizationScore: null }, to);
+    expect(h).toContain("Score d&#x27;optimisation");
+    expect(h).not.toContain("+11,3");
+    expect(h).toContain("—");
   });
 });

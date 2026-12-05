@@ -177,3 +177,31 @@ describe("createPrismaAuditStore", () => {
     expect(tFinal).toBeLessThan(30_000);
   }, 120_000);
 });
+
+describe("createPrismaAuditStore : mesures du lot 1", () => {
+  it("aller-retour des quatre colonnes, null conservé", async () => {
+    const auditId = await newAudit();
+    const store = persist.createPrismaAuditStore(auditId);
+    const sec = { hsts: true, csp: false, xContentTypeOptions: true, xFrameOptions: false, referrerPolicy: true };
+    await store.savePages([
+      { page: page("/mesure", { simhash: "00ab12cd34ef5600", securityHeaders: sec, imagesLegacyFormat: 3, imagesWithoutSize: 0 }), links: [] },
+      { page: page("/vide"), links: [] },
+      { page: page("/explicite", { simhash: null, securityHeaders: null, imagesLegacyFormat: null, imagesWithoutSize: null }), links: [] },
+    ]);
+    const row = (path: string) => db.prisma.auditPage.findUniqueOrThrow({ where: { auditId_url: { auditId, url: B + path } } });
+    const m = await row("/mesure");
+    expect(m.simhash).toBe("00ab12cd34ef5600");
+    expect(JSON.parse(m.securityHeaders!)).toEqual(sec);
+    expect(m.securityHeaders).toBe('{"hsts":true,"csp":false,"xContentTypeOptions":true,"xFrameOptions":false,"referrerPolicy":true}');
+    expect(m.imagesLegacyFormat).toBe(3);
+    expect(m.imagesWithoutSize).toBe(0);
+    for (const path of ["/vide", "/explicite"]) {
+      const r = await row(path);
+      expect([r.simhash, r.securityHeaders, r.imagesLegacyFormat, r.imagesWithoutSize]).toEqual([null, null, null, null]);
+    }
+    // Relecture : le décodeur redonne l'objet.
+    const { decodeAuditPage } = await import("@/lib/seo/audit/checks-logic-codec");
+    expect(decodeAuditPage(m).securityHeaders).toEqual(sec);
+    expect(decodeAuditPage(await row("/vide")).securityHeaders).toBeNull();
+  });
+});

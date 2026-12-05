@@ -92,6 +92,27 @@ export type AuditPageData = {
   rendered: boolean;
   fetchError: string | null;
   crawledAt?: Date;
+  // Chantier « seo-rivaliser » (lot 1). Facultatifs : absent ou null = page explorée avant ces mesures, ou page non HTML.
+  /** Empreinte de quasi-doublon du texte principal : 64 bits en hexadécimal minuscule, 16 caractères (zéros à gauche conservés). */
+  simhash?: string | null;
+  /** En-têtes de sécurité présents dans la réponse (stockés en JSON compact dans AuditPage.securityHeaders). */
+  securityHeaders?: SecurityHeadersFacts | null;
+  /** Images dans un format ancien (ni WebP, ni AVIF, ni SVG). */
+  imagesLegacyFormat?: number | null;
+  /** Images sans attributs width et height. */
+  imagesWithoutSize?: number | null;
+};
+
+/**
+ * En-têtes de sécurité d'une page (vrai = protection présente). Clés stockées en base (JSON de AuditPage.securityHeaders) :
+ * ne jamais les renommer. `xFrameOptions` vaut vrai si X-Frame-Options est présent OU si la CSP contient « frame-ancestors ».
+ */
+export type SecurityHeadersFacts = {
+  hsts: boolean;
+  csp: boolean;
+  xContentTypeOptions: boolean;
+  xFrameOptions: boolean;
+  referrerPolicy: boolean;
 };
 
 /** Un lien trouvé par le robot. Les pages sont désignées par leur URL normalisée (les identifiants sont attribués à l'écriture). */

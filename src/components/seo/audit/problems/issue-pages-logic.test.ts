@@ -3,9 +3,11 @@ import {
   buildIssuePagesCsvUrl,
   buildIssuePagesUrl,
   clampPage,
+  describeDetail,
   formatDetail,
   formatDetailValue,
   humanizeKey,
+  impactPairText,
   loadIssuePages,
   pageIndicator,
   parseIssuePagesResponse,
@@ -56,7 +58,7 @@ describe("lecture de la réponse", () => {
       expect(parseIssuePagesResponse(bad)).toMatchObject({ total: 0, page: 1, pageSize: 50, rows: [], siteLevel: false });
     }
     const v = parseIssuePagesResponse({ rows: [null, 3, { severity: "BIZARRE", detail: [1], url: 5 }] });
-    expect(v.rows).toEqual([{ pageId: null, url: null, statusCode: null, title: null, severity: "NOTICE", detail: null }]);
+    expect(v.rows).toEqual([{ issueId: null, impressions: null, clicks: null, pageId: null, url: null, statusCode: null, title: null, severity: "NOTICE", detail: null }]);
     expect(v.total).toBe(1);
   });
 });
@@ -161,5 +163,88 @@ describe("loadIssuePages", () => {
       return { ok: true, status: 200, json: async () => ({ rows: [] }) };
     };
     expect(await loadIssuePages(late, params, c.signal)).toEqual({ kind: "aborted" });
+  });
+});
+
+describe("lecture des champs Search Console", () => {
+  it("garde issueId, impressions, clics et hasGscData ; absents : null / faux", () => {
+    const r = parseIssuePagesResponse({ rows: [{ issueId: 7, pageId: 1, impressions: 120, clicks: 4 }, { pageId: 2 }], hasGscData: true });
+    expect(r.hasGscData).toBe(true);
+    expect(r.rows[0]).toMatchObject({ issueId: 7, impressions: 120, clicks: 4 });
+    expect(r.rows[1]).toMatchObject({ issueId: null, impressions: null, clicks: null });
+    expect(parseIssuePagesResponse({ rows: [] }).hasGscData).toBe(false);
+  });
+});
+
+describe("impactPairText", () => {
+  it("accord au singulier et tiret", () => {
+    expect(impactPairText(1, 1)).toBe("1 impression, 1 clic");
+    expect(norm(impactPairText(1200, 0))).toBe("1 200 impressions, 0 clic");
+    expect(impactPairText(null, undefined)).toBe("— impressions, — clics");
+  });
+});
+
+describe("describeDetail", () => {
+  const text = (lines: { text: string }[][]) => lines.map((l) => l.map((p) => p.text).join(""));
+
+  it("content-near-duplicate : jumelle en lien et pages proches", () => {
+    const v = describeDetail("content-near-duplicate", { twinUrl: "https://a.test/x", distance: 1, similarPages: 4 });
+    expect(text(v.lines)).toEqual(["Page jumelle : https://a.test/x", "4 pages proches au total (jumelle comprise)"]);
+    expect(v.lines[0][1].href).toBe("https://a.test/x");
+    expect(text(describeDetail("content-near-duplicate", { twinUrl: "https://a.test/x", similarPages: 1 }).lines)[1]).toBe("Une seule page proche : la jumelle");
+  });
+  it("adresse non http : texte sans lien", () => {
+    const v = describeDetail("content-near-duplicate", { twinUrl: "javascript:alert(1)", similarPages: 2 });
+    expect(v.lines[0][1].href).toBeUndefined();
+  });
+  it("canonical-chain : canonique puis cible", () => {
+    const v = describeDetail("canonical-chain", { canonical: "https://a.test/b", targetCanonical: "https://a.test/c" });
+    expect(text(v.lines)).toEqual(["Canonique : https://a.test/b puis https://a.test/c"]);
+    expect(v.lines[0][3].href).toBe("https://a.test/c");
+  });
+  it("images : un ou plusieurs", () => {
+    expect(text(describeDetail("images-legacy-format", { count: 3 }).lines)).toEqual(["3 images"]);
+    expect(text(describeDetail("images-without-size", { count: 1 }).lines)).toEqual(["1 image"]);
+  });
+  it("gsc-known-not-crawled : total, fenêtre, liste de 50 au plus", () => {
+    const urls = Array.from({ length: 60 }, (_, i) => ({ url: `https://a.test/${i}`, impressions: 1000 - i, clicks: i }));
+    const v = describeDetail("gsc-known-not-crawled", { count: 80, windowStart: "2026-11-05", windowEnd: "2026-12-02", urls });
+    expect(v.list).toHaveLength(50);
+    expect(norm(text(v.lines)[0])).toBe("80 adresses connues de Google mais introuvables par l'exploration, du 5 novembre 2026 au 2 décembre 2026");
+    expect(norm(text(v.lines)[1])).toBe("Les 50 premières sont listées (30 de plus).");
+    expect(norm(text(v.list)[0])).toBe("https://a.test/0 — 1 000 impressions, 0 clic");
+  });
+  it("détail inattendu ou sans détail : lecture générique, jamais d'exception", () => {
+    expect(describeDetail("canonical-chain", { canonical: 3 })).toEqual({ lines: [[{ text: "Canonical : 3" }]], list: [] });
+    expect(describeDetail("gsc-known-not-crawled", { count: 2, urls: [] }).list).toEqual([]);
+    expect(describeDetail("security-hsts-missing", null)).toEqual({ lines: [], list: [] });
+    expect(describeDetail(null, { a: 1 }).lines).toHaveLength(1);
+    expect(describeDetail("title-too-short", { titleLength: 12 }).lines.map((l) => l[0].text)).toEqual(["Title length : 12"]);
+  });
+});
+
+describe("describeDetail : en-têtes de sécurité (contrôles de site)", () => {
+  const flat = (lines: { text: string }[][]) => lines.map((l) => l.map((p) => p.text).join(""));
+  it("détail complet : phrase, « Exemples : » et adresses (liens http(s), texte brut sinon)", () => {
+    const v = describeDetail("security-hsts-missing", { pages: 12, measuredPages: 40, sampleUrls: ["https://a.test/x", "ftp://a.test/y"] });
+    expect(flat(v.lines)).toEqual(["Absent sur 12 pages explorées (sur 40 pages mesurées).", "Exemples :"]);
+    expect(v.list[0][0]).toEqual({ text: "https://a.test/x", href: "https://a.test/x" });
+    expect(v.list[1][0].href).toBeUndefined();
+    expect(v.list[1][0].text).toBe("ftp://a.test/y");
+  });
+  it("accords au singulier", () => {
+    const v = describeDetail("security-csp-missing", { pages: 1, measuredPages: 1, sampleUrls: [] });
+    expect(flat(v.lines)).toEqual(["Absent sur 1 page explorée (sur 1 page mesurée)."]);
+    expect(v.list).toEqual([]);
+  });
+  it("sampleUrls absent : seulement la phrase", () => {
+    const v = describeDetail("security-referrer-policy-missing", { pages: 3, measuredPages: 5 });
+    expect(flat(v.lines)).toEqual(["Absent sur 3 pages explorées (sur 5 pages mesurées)."]);
+    expect(v.list).toEqual([]);
+  });
+  it("détail vide ou illisible : lecture générique, sans exception", () => {
+    expect(describeDetail("security-hsts-missing", {})).toEqual({ lines: [], list: [] });
+    expect(describeDetail("security-frame-protection-missing", null)).toEqual({ lines: [], list: [] });
+    expect(flat(describeDetail("security-x-content-type-options-missing", { pages: "x" }).lines)).toEqual(["Pages : x"]);
   });
 });

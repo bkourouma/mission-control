@@ -118,7 +118,10 @@ describe("ColumnPicker", () => {
     expect(html).toContain("Code HTTP");
     expect(html).toContain("Empreinte du contenu");
     expect(html).toContain('aria-label="Monter la colonne Code HTTP"');
-    expect((html.match(/type="checkbox"/g) ?? []).length).toBe(39);
+    // 41 colonnes : les 39 d'origine + « Images au format ancien » et « Images sans largeur ou sans hauteur » (chantier seo-rivaliser).
+    expect((html.match(/type="checkbox"/g) ?? []).length).toBe(41);
+    expect(html).toContain("Images au format ancien");
+    expect(html).toContain("Images sans largeur ou sans hauteur");
     expect((html.match(/<input type="checkbox"[^>]*checked=""/g) ?? []).length).toBe(DEFAULT_EXPLORER_COLUMNS.length);
   });
   it("la colonne URL ne peut pas être décochée", () => {

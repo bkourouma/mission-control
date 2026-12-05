@@ -9,6 +9,7 @@ import {
   FIXTURE_BODY_PURGED,
   FIXTURE_OVERVIEW_FIRST,
   FIXTURE_OVERVIEW_NO_SCORE,
+  FIXTURE_OVERVIEW_OLD_AUDIT,
   FIXTURE_OVERVIEW_PARTIAL,
   FIXTURE_OVERVIEW_TRUNCATED,
 } from "./fixtures-overview-screen";
@@ -113,5 +114,35 @@ describe("OverviewScreen : occurrences et nouveaux problèmes", () => {
     if (FIXTURE_BODY_DATA.kind !== "data") throw new Error("fixture attendue");
     const data = { ...FIXTURE_BODY_DATA.data, issues: FIXTURE_BODY_DATA.data.issues.slice(0, 1).map((i) => ({ ...i, newCount: null })) };
     expect(render({ kind: "data", data })).toMatch(/audit précédent">—<\/span>/);
+  });
+});
+
+describe("OverviewScreen : score d'optimisation", () => {
+  it("deux scores côte à côte avec la phrase d'explication et l'infobulle de formule", () => {
+    const h = render(FIXTURE_BODY_DATA);
+    expect(h).toContain("Score de santé : 79 sur 100");
+    expect(h).toContain("Score d&#x27;optimisation : 61,3 sur 100");
+    expect(h).toContain("Le score de santé ne compte que les pages en erreur.");
+    expect(h).toContain("un site peut être en bonne santé et avoir encore des optimisations à faire");
+    expect(h).toContain('role="tooltip"');
+    expect(h).toContain("Seul un site sans aucun problème obtient 100");
+  });
+  it("variation du score d'optimisation vs audit précédent", () => {
+    const h = render(FIXTURE_BODY_DATA);
+    const first = render({ kind: "data", data: FIXTURE_OVERVIEW_FIRST });
+    // Deux variations de score (santé et optimisation) de plus qu'avec un premier audit.
+    expect((h.match(/vs audit préc\./g) ?? []).length - (first.match(/vs audit préc\./g) ?? []).length).toBe(2);
+  });
+  it("audit antérieur : « — » et mention, aucune erreur, score de santé intact", () => {
+    const h = render({ kind: "data", data: FIXTURE_OVERVIEW_OLD_AUDIT });
+    expect(h).toContain("Score d&#x27;optimisation indisponible");
+    expect(h).toContain("Score calculé à partir du prochain audit.");
+    expect(h).toContain("Score de santé : 79 sur 100");
+    // Une seule variation de score de moins que l'audit complet : celle de l'optimisation.
+    expect((render(FIXTURE_BODY_DATA).match(/vs audit préc\./g) ?? []).length - (h.match(/vs audit préc\./g) ?? []).length).toBe(1);
+  });
+  it("aucune page explorée : pas de mention « prochain audit » (le score de santé manque aussi)", () => {
+    const h = render({ kind: "data", data: FIXTURE_OVERVIEW_NO_SCORE });
+    expect(h).not.toContain("Score calculé à partir du prochain audit.");
   });
 });

@@ -70,14 +70,15 @@ export function HistoryTable({ siteId, audits, selection }: { siteId: string; au
 
   return (
     <div className="overflow-x-auto rounded-xl border border-border bg-card">
-      <table className="w-full min-w-[40rem] text-sm">
+      <table className="w-full min-w-[46rem] text-sm">
         <caption className="sr-only">Les 10 derniers audits terminés. Choisissez une ligne pour la comparer.</caption>
         <thead>
           <tr className="text-left text-xs text-muted-foreground">
             <th scope="col" className="px-3 py-2 font-medium">Audit</th>
             <th scope="col" className="px-3 py-2 font-medium">Déclencheur</th>
             <th scope="col" className="px-3 py-2 text-right font-medium">Pages explorées</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Score</th>
+            <th scope="col" className="px-3 py-2 text-right font-medium">Score de santé</th>
+            <th scope="col" className="px-3 py-2 text-right font-medium">Score d&apos;optimisation</th>
             <th scope="col" className="px-3 py-2 text-right font-medium">Erreurs</th>
             <th scope="col" className="px-3 py-2 text-right font-medium">Avertissements</th>
             <th scope="col" className="px-3 py-2 text-right font-medium">Remarques</th>
@@ -100,6 +101,7 @@ export function HistoryTable({ siteId, audits, selection }: { siteId: string; au
                 <td className="px-3 py-1.5">{triggerLabel(a.trigger)}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(a.pagesCrawled)}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{scoreText(a.score)}</td>
+                <td className="px-3 py-1.5 text-right tabular-nums">{scoreText(a.optimizationScore)}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(a.errors)}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(a.warnings)}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(a.notices)}</td>

@@ -5,7 +5,8 @@
  * Composant client : `hrefFor` et `onSelect` sont des fonctions, donc à fournir depuis un autre composant client ;
  * depuis une page serveur, passer `hrefTemplate` (ex. « /seo/audit/controles/{checkId} »), sérialisable.
  * `selectedCheckId` (sérialisable) signale la ligne active ; `rowAction` (fonction) ajoute une colonne d'actions et ne
- * s'utilise que depuis un autre composant client.
+ * s'utilise que depuis un autre composant client. `showImpact` ajoute les colonnes « Impressions concernées » et « Clics concernés »
+ * (à activer seulement si le site a des données Search Console) ; `sortMode` (« severity » par défaut) choisit l'ordre des lignes.
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,10 +18,12 @@ import {
   SEVERITY_RANK,
   filterIssues,
   hrefFromTemplate,
+  impactValueText,
   newCountText,
   pagesText,
   rowReportLabel,
-  sortIssues,
+  sortIssuesBy,
+  type IssuesSortMode,
   type ReportFilter,
   type SeverityFilter,
 } from "./issues-logic";
@@ -34,6 +37,8 @@ export function IssuesTable({
   onSelect,
   selectedCheckId = null,
   rowAction,
+  showImpact = false,
+  sortMode = "severity",
   loading,
   exportFileName = "audit-problemes",
   className,
@@ -44,6 +49,8 @@ export function IssuesTable({
   onSelect?: (checkId: string) => void;
   selectedCheckId?: string | null;
   rowAction?: (row: IssueRowView) => ReactNode;
+  showImpact?: boolean;
+  sortMode?: IssuesSortMode;
   loading?: boolean;
   exportFileName?: string;
   className?: string;
@@ -58,7 +65,7 @@ export function IssuesTable({
     () => (hrefFor ? hrefFor : hrefTemplate ? (checkId: string) => hrefFromTemplate(hrefTemplate, checkId) : undefined),
     [hrefFor, hrefTemplate],
   );
-  const rows = useMemo(() => sortIssues(filterIssues(issues, { severity, report })), [issues, severity, report]);
+  const rows = useMemo(() => sortIssuesBy(filterIssues(issues, { severity, report }), showImpact ? sortMode : "severity"), [issues, severity, report, showImpact, sortMode]);
 
   const columns = useMemo<DataColumn<IssueRowView>[]>(() => {
     const list: DataColumn<IssueRowView>[] = [
@@ -124,11 +131,35 @@ export function IssuesTable({
         csv: (r) => (r.newCount === null ? "" : r.newCount),
       },
     ];
+    if (showImpact) {
+      list.push(
+        {
+          key: "impressions",
+          header: "Impressions concernées",
+          numeric: true,
+          hideOnMobile: true,
+          title: "Impressions Google (Search Console, 28 derniers jours) des pages concernées. « — » : contrôle du site entier ou donnée absente",
+          accessor: (r) => r.impressions ?? null,
+          render: (r) => impactValueText(r.impressions),
+          csv: (r) => r.impressions ?? "",
+        },
+        {
+          key: "clicks",
+          header: "Clics concernés",
+          numeric: true,
+          hideOnMobile: true,
+          title: "Clics Google (Search Console, 28 derniers jours) des pages concernées. « — » : contrôle du site entier ou donnée absente",
+          accessor: (r) => r.clicks ?? null,
+          render: (r) => impactValueText(r.clicks),
+          csv: (r) => r.clicks ?? "",
+        },
+      );
+    }
     if (rowAction) {
       list.push({ key: "actions", header: "Actions", sortable: false, accessor: () => null, render: (r) => rowAction(r), csv: () => "" });
     }
     return list;
-  }, [resolveHref, selectedCheckId, rowAction]);
+  }, [resolveHref, selectedCheckId, rowAction, showImpact]);
 
   const onRowClick = resolveHref || onSelect ? (row: IssueRowView) => (onSelect ? onSelect(row.checkId) : router.push(resolveHref!(row.checkId))) : undefined;
 

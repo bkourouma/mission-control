@@ -1,7 +1,7 @@
 import { HEALTH_BAND_LABELS } from "@/lib/seo/audit/types";
 import { DeltaBadge } from "@/components/seo/ui";
 import { cn } from "@/lib/utils";
-import { formatScore, gaugeAltText, gaugeAngle, gaugeArcPath, scoreBand, scoreDeltaPoints } from "./health-gauge-logic";
+import { formatScore, gaugeAltText, type GaugeKind, gaugeAngle, gaugeArcPath, scoreBand, scoreDeltaPoints } from "./health-gauge-logic";
 import { HEALTH_BAND_STROKE, HEALTH_BAND_TEXT } from "./tones";
 
 const SIZES = {
@@ -24,11 +24,14 @@ export function HealthGauge({
   score,
   previousScore,
   size = "md",
+  kind = "health",
   className,
 }: {
   score: number | null;
   previousScore?: number | null;
   size?: "sm" | "md" | "lg";
+  /** Score montré : santé (par défaut) ou optimisation. Change le texte alternatif. */
+  kind?: GaugeKind;
   className?: string;
 }) {
   const band = scoreBand(score);
@@ -41,7 +44,7 @@ export function HealthGauge({
   return (
     <div className={cn("flex min-w-0 flex-col items-center gap-1", className)}>
       <div className={cn("relative max-w-full", s.box)}>
-        <svg viewBox="0 0 200 112" role="img" aria-label={gaugeAltText(score)} className="block h-auto w-full">
+        <svg viewBox="0 0 200 112" role="img" aria-label={gaugeAltText(score, kind)} className="block h-auto w-full">
           <path d={track} fill="none" strokeWidth={16} strokeLinecap="round" className="stroke-muted" />
           {value && <path d={value} fill="none" strokeWidth={16} strokeLinecap="round" className={band ? HEALTH_BAND_STROKE[band] : "stroke-muted-foreground/40"} />}
         </svg>

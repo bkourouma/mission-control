@@ -24,6 +24,9 @@ const issue = (over: Partial<IssueSummary>): IssueSummary => ({
   count: 4,
   pageCount: 3,
   newCount: 1,
+  impressions: 1200,
+  clicks: 30,
+  sampleIssueId: 7,
   isCustom: false,
   name: null,
   ...over,
@@ -31,17 +34,25 @@ const issue = (over: Partial<IssueSummary>): IssueSummary => ({
 
 describe("problemsToRows", () => {
   it("colonnes dans l'ordre demandé, libellés français", () => {
-    expect(PROBLEMS_HEADERS).toEqual(["Contrôle", "Identifiant", "Rapport", "Niveau", "Portée", "Pages concernées", "Occurrences", "Nouveaux"]);
-    expect(problemsToRows([issue({})])).toEqual([["Titre manquant", "title-missing", "Contenu et balises", "Erreur", "Pages", 3, 4, 1]]);
+    expect(PROBLEMS_HEADERS).toEqual(["Contrôle", "Identifiant", "Rapport", "Niveau", "Portée", "Pages concernées", "Occurrences", "Nouveaux", "Impressions concernées", "Clics concernés"]);
+    expect(problemsToRows([issue({})])).toEqual([["Titre manquant", "title-missing", "Contenu et balises", "Erreur", "Pages", 3, 4, 1, 1200, 30]]);
   });
   it("contrôle de site : « Site entier », pas de pages ; nouveaux nul = vide ; personnalisé sans rapport", () => {
     const rows = problemsToRows([
-      issue({ checkId: "sitemap-missing", label: "Sitemap absent", scope: "site", pageCount: 0, count: 1, newCount: null, severity: "WARNING" }),
+      issue({ checkId: "sitemap-missing", label: "Sitemap absent", scope: "site", pageCount: 0, count: 1, newCount: null, impressions: null, clicks: null, severity: "WARNING" }),
       issue({ checkId: "custom:abc", label: "Mon contrôle", report: null, isCustom: true, severity: "NOTICE" }),
     ]);
-    expect(rows[0]).toEqual(["Sitemap absent", "sitemap-missing", expect.any(String), "Avertissement", "Site entier", null, 1, null]);
+    expect(rows[0]).toEqual(["Sitemap absent", "sitemap-missing", expect.any(String), "Avertissement", "Site entier", null, 1, null, null, null]);
     expect(rows[1][2]).toBe("Personnalisé");
     expect(rows[1][3]).toBe("Remarque");
+  });
+  it("impact : cellules vides sans données Search Console, 0 conservé", () => {
+    const rows = problemsToRows([issue({ impressions: null, clicks: null }), issue({ impressions: 0, clicks: 0 })]);
+    expect(rows[0].slice(-2)).toEqual([null, null]);
+    expect(rows[1].slice(-2)).toEqual([0, 0]);
+    const csv = buildCsv(PROBLEMS_HEADERS, rows).split("\r\n");
+    expect(csv[0].endsWith("Impressions concernées;Clics concernés")).toBe(true);
+    expect(csv[1].endsWith(";4;1;;")).toBe(true);
   });
   it("colonne « Rapport » toujours renseignée ; un contrôle personnalisé affiche son nom", () => {
     const rows = problemsToRows([
@@ -65,8 +76,8 @@ describe("problemsToRows", () => {
 
 describe("issuePagesToRows", () => {
   const rows: IssuePageRow[] = [
-    { pageId: 1, url: "https://exemple.com/a", statusCode: 200, title: "Titre; avec point-virgule", severity: "WARNING", detail: { longueur: 12, valeur: "court" } },
-    { pageId: null, url: null, statusCode: null, title: null, severity: "ERROR", detail: null },
+    { pageId: 1, url: "https://exemple.com/a", statusCode: 200, title: "Titre; avec point-virgule", severity: "WARNING", detail: { longueur: 12, valeur: "court" }, issueId: 5, impressions: 10, clicks: 1 },
+    { pageId: null, url: null, statusCode: null, title: null, severity: "ERROR", detail: null, issueId: 6, impressions: null, clicks: null },
   ];
   it("une ligne par page ; site entier sans URL", () => {
     expect(CHECK_PAGES_HEADERS).toEqual(["URL", "Code HTTP", "Titre", "Niveau", "Détail"]);
@@ -97,6 +108,16 @@ describe("pages de l'explorateur", () => {
     expect(pageValueToCell([])).toBe("");
     expect(pageValueToCell([{ url: "https://a.fr/", status: 301 }, { url: "https://a.fr/b", status: 200 }])).toBe("301 https://a.fr/ | 200 https://a.fr/b");
     expect(pageValueToCell([{ lang: "fr", url: "https://a.fr/" }])).toBe("fr : https://a.fr/");
+  });
+  it("colonnes Search Console ajoutées seulement si demandées, cellules vides si nulles", () => {
+    expect(pageHeaders(["url"], true)).toEqual(["URL", "Impressions (28 j)", "Clics (28 j)"]);
+    expect(pageHeaders(["url"])).toEqual(["URL"]);
+    const rows = pagesToRows(["url"], [{ url: "https://a.fr/", gscImpressions: 12, gscClicks: 0 }, { url: "https://a.fr/b", gscImpressions: null, gscClicks: null }], true);
+    expect(rows).toEqual([["https://a.fr/", 12, 0], ["https://a.fr/b", null, null]]);
+    expect(pagesToRows(["url"], [{ url: "https://a.fr/", gscImpressions: 12 }])).toEqual([["https://a.fr/"]]);
+  });
+  it("les nouvelles colonnes d'images ont leur libellé français", () => {
+    expect(pageHeaders(["imagesLegacyFormat", "imagesWithoutSize"])).toEqual(["Images au format ancien", "Images sans largeur ou sans hauteur"]);
   });
   it("lignes construites dans l'ordre des colonnes demandées", () => {
     const rows = pagesToRows(["url", "indexable", "linkRank", "schemaTypes"], [{ id: 1, url: "https://a.fr/", indexable: true, linkRank: 0.5, schemaTypes: ["Article"] }]);

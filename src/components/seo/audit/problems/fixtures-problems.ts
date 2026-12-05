@@ -84,6 +84,8 @@ export const FIXTURE_PROBLEMS: ProblemsScreenData = {
   recalculating: false,
   linksTruncated: false,
   issues,
+  impact: { hasGscData: false, windowStart: null, windowEnd: null },
+  sort: "severity",
   totals: totalsOf(issues),
   previousCounts: { error: 10, warning: 12, notice: 4 },
   checks: FIXTURE_CHECKS,
@@ -111,3 +113,13 @@ export const FIXTURE_PROBLEMS_DISABLED: ProblemsScreenData = (() => {
 
 export const FIXTURE_CHECK_A = A;
 export const FIXTURE_CHECK_SITE = S;
+
+/** Site avec données Search Console : impressions, clics et occurrence représentative sur chaque problème de page. */
+export const FIXTURE_PROBLEMS_IMPACT: ProblemsScreenData = {
+  ...FIXTURE_PROBLEMS,
+  impact: { hasGscData: true, windowStart: "2026-11-05", windowEnd: "2026-12-02" },
+  sort: "impact",
+  issues: issues.map((r, i) =>
+    r.scope === "site" ? { ...r, impressions: null, clicks: null, sampleIssueId: 900 + i } : { ...r, impressions: (i + 1) * 100, clicks: (i + 1) * 3, sampleIssueId: 100 + i },
+  ),
+};

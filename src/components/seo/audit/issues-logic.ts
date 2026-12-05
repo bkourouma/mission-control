@@ -4,7 +4,7 @@
  */
 import { getCheck } from "@/lib/seo/audit/checks-catalog";
 import { AUDIT_REPORT_LABELS, AUDIT_SEVERITY_LABELS, type AuditReportId, type AuditSeverity } from "@/lib/seo/audit/types";
-import { formatCount } from "@/components/seo/ui/format";
+import { DASH, formatCount } from "@/components/seo/ui/format";
 import type { IssueRowView } from "./types";
 
 /** Rang d'un niveau pour le tri : Erreur, puis Avertissement, puis Remarque. */
@@ -23,6 +23,76 @@ export function sortIssues(rows: readonly IssueRowView[]): IssueRowView[] {
       a.label.localeCompare(b.label, "fr") ||
       a.checkId.localeCompare(b.checkId),
   );
+}
+
+/** Mode de tri de la liste : par impact Search Console ou par gravité (tri par défaut). */
+export type IssuesSortMode = "impact" | "severity";
+
+const metric = (v: number | null | undefined): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** Compare deux valeurs décroissantes, la valeur absente (null) passant après toute valeur connue. */
+function descNullLast(a: number | null, b: number | null): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return b - a;
+}
+
+/**
+ * Tri par impact : impressions décroissantes (valeur absente en dernier), puis clics décroissants (absents en dernier),
+ * puis le tri par défaut (niveau, pages, libellé). Ne modifie pas l'entrée.
+ */
+export function sortIssuesByImpact(rows: readonly IssueRowView[]): IssueRowView[] {
+  const base = new Map(sortIssues(rows).map((r, i) => [r, i]));
+  return [...rows].sort(
+    (a, b) =>
+      descNullLast(metric(a.impressions), metric(b.impressions)) ||
+      descNullLast(metric(a.clicks), metric(b.clicks)) ||
+      (base.get(a) ?? 0) - (base.get(b) ?? 0),
+  );
+}
+
+/** Tri demandé : l'impact n'existe que si le site a des données Search Console. */
+export function sortIssuesBy(rows: readonly IssueRowView[], mode: IssuesSortMode): IssueRowView[] {
+  return mode === "impact" ? sortIssuesByImpact(rows) : sortIssues(rows);
+}
+
+/** Impressions ou clics d'une ligne : « — » si absent (audit ancien, contrôle de site, pas de données). */
+export function impactValueText(value: number | null | undefined): string {
+  const v = metric(value);
+  return v === null ? DASH : formatCount(v);
+}
+
+const WINDOW_DATE = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+
+/** « 2026-10-12 » devient « 12 octobre 2026 » (lu en UTC) ; adresse invalide : null. */
+export function formatWindowDate(iso: string | null | undefined): string | null {
+  if (typeof iso !== "string") return null;
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? null : WINDOW_DATE.format(d);
+}
+
+/** « 2026-10-12 » devient « 12/10/2026 » (lu en UTC) ; valeur absente ou invalide : null. */
+export function formatNumericDate(iso: string | null | undefined): string | null {
+  if (typeof iso !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return null;
+  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? null : `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+/** Phrase affichée quand les données Search Console sont trop anciennes pour l'audit ; null si rien à signaler. */
+export function staleGscText(staleLastDay: string | null | undefined): string | null {
+  const date = formatNumericDate(staleLastDay);
+  return date ? `Données Search Console trop anciennes (dernier jour : ${date})` : null;
+}
+
+/** Phrase de la fenêtre Search Console de l'impact ; null sans donnée Search Console. */
+export function impactWindowText(impact: { hasGscData: boolean; windowStart: string | null; windowEnd: string | null } | null | undefined): string | null {
+  if (!impact?.hasGscData) return null;
+  const start = formatWindowDate(impact.windowStart);
+  const end = formatWindowDate(impact.windowEnd);
+  return start && end
+    ? `Impressions et clics Google des pages concernées, du ${start} au ${end} (Search Console).`
+    : "Impressions et clics Google des pages concernées, sur les 28 derniers jours (Search Console).";
 }
 
 /** Filtre par niveau et par rapport ; « all » ou absent ne filtre pas. Un contrôle sans rapport n'apparaît que sous « all ». */

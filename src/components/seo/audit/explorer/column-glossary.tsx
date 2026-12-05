@@ -12,6 +12,9 @@ export const COLUMN_GLOSSARY: ReadonlyArray<{ term: string; text: string }> = [
   { term: "Données structurées (JSON-LD)", text: "Informations cachées dans la page (produit, avis, adresse…) qui permettent à Google d'afficher des résultats enrichis." },
   { term: "Contenu mixte", text: "Une page sécurisée (https) qui charge encore un élément non sécurisé (http) : les navigateurs peuvent le bloquer." },
   { term: "LinkRank interne", text: "Note d'importance d'une page selon les liens internes qui pointent vers elle : plus elle est élevée, plus la page est mise en avant dans votre site." },
+  { term: "Images au format ancien", text: "Nombre d'images de la page en JPEG, PNG ou GIF. Les formats récents (WebP, AVIF) pèsent moins lourd et accélèrent l'affichage de la page." },
+  { term: "Images sans largeur ou sans hauteur", text: "Nombre d'images dont la largeur ou la hauteur n'est pas indiquée dans la page (il suffit qu'une des deux manque). Sans elles, le contenu « saute » pendant le chargement, ce qui gêne la lecture." },
+  { term: "Impressions et clics (28 j)", text: "Nombre de fois où la page est apparue dans les résultats de Google, et nombre de visites obtenues, sur les 28 derniers jours disponibles dans Search Console. « — » signifie que la page n'y figure pas." },
 ];
 
 /** Aide repliable « Que veulent dire ces colonnes ? » (accessible au clavier, sans JavaScript). */

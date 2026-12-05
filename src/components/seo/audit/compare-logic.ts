@@ -14,6 +14,14 @@ export function scoreDelta(from: Pick<AuditChoiceView, "score">, to: Pick<AuditC
   return Math.round((to.score - from.score) * 10) / 10;
 }
 
+/** Écart de score d'optimisation (récent moins ancien), arrondi à une décimale ; null si l'un des deux audits n'a pas ce score. */
+export function optimizationScoreDelta(from: Pick<AuditChoiceView, "optimizationScore">, to: Pick<AuditChoiceView, "optimizationScore">): number | null {
+  const a = from.optimizationScore;
+  const b = to.optimizationScore;
+  if (a === null || a === undefined || b === null || b === undefined || !Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.round((b - a) * 10) / 10;
+}
+
 /** Écart de chaque compteur de problèmes (récent moins ancien). */
 export function countsDelta(from: AuditChoiceView, to: AuditChoiceView): Record<AuditSeverity, number> {
   return { ERROR: to.errors - from.errors, WARNING: to.warnings - from.warnings, NOTICE: to.notices - from.notices };

@@ -2,6 +2,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { loadFollowLinks } from "./checks-logic-data";
 import type { AuditStore, FinalizeLinksResult, PageBatchItem } from "./crawl-types";
+import { serializeSecurityHeaders } from "./checks-logic-codec";
 import { serializeSchemaDoc } from "./structured-doc";
 import type { AuditPageData } from "./types";
 
@@ -78,6 +79,10 @@ function pageColumns(p: AuditPageData) {
     linkRank: p.linkRank,
     wordCount: p.wordCount,
     contentHash: p.contentHash,
+    simhash: p.simhash ?? null,
+    securityHeaders: serializeSecurityHeaders(p.securityHeaders),
+    imagesLegacyFormat: p.imagesLegacyFormat ?? null,
+    imagesWithoutSize: p.imagesWithoutSize ?? null,
     rendered: p.rendered,
     fetchError: p.fetchError,
     crawledAt: p.crawledAt ?? new Date(),

@@ -3,6 +3,7 @@ import {
   formatScore,
   formatScoreDelta,
   gaugeAltText,
+  optimizationNote,
   gaugeAngle,
   gaugeArcPath,
   gaugePoint,
@@ -98,5 +99,18 @@ describe("variation", () => {
   it("texte", () => {
     expect(norm(formatScoreDelta(4.4))).toBe("+4,4 pts");
     expect(formatScoreDelta(null)).toBe("—");
+  });
+});
+
+describe("score d'optimisation", () => {
+  it("texte alternatif selon le type de jauge", () => {
+    expect(gaugeAltText(61.3, "optimization")).toBe("Score d'optimisation : 61,3 sur 100, niveau moyen.");
+    expect(gaugeAltText(null, "optimization")).toContain("calculé à partir du prochain audit");
+    expect(gaugeAltText(null)).toContain("aucune page");
+  });
+  it("mention d'absence : seulement si la santé existe et l'optimisation manque", () => {
+    expect(optimizationNote(80, null)).toBe("Score calculé à partir du prochain audit.");
+    expect(optimizationNote(80, 60)).toBeNull();
+    expect(optimizationNote(null, null)).toBeNull();
   });
 });

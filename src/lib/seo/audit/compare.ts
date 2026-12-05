@@ -24,6 +24,8 @@ export type AuditHistoryEntry = {
   warningCount: number;
   noticeCount: number;
   healthScore: number | null;
+  /** Score d'optimisation ; nul pour un audit antérieur à ce score. */
+  optimizationScore: number | null;
   detailsPurged: boolean;
 };
 
@@ -31,6 +33,8 @@ export type ScorePoint = {
   auditId: string;
   date: string; // ISO
   healthScore: number;
+  /** Nul pour un audit antérieur à ce score (le point reste dans l'évolution). */
+  optimizationScore: number | null;
   errorCount: number;
   warningCount: number;
   noticeCount: number;
@@ -41,6 +45,7 @@ export type AuditRef = {
   startedAt: Date | null;
   finishedAt: Date | null;
   healthScore: number | null;
+  optimizationScore: number | null;
   errorCount: number;
   warningCount: number;
   noticeCount: number;
@@ -55,6 +60,8 @@ export type AuditComparison = {
   to: AuditRef;
   from: AuditRef;
   score: Delta;
+  /** Écart de score d'optimisation ; `delta` nul si l'un des deux audits n'a pas ce score. */
+  optimizationScore: Delta;
   counts: { error: Delta; warning: Delta; notice: Delta };
   checks: CheckComparison[];
   pages: { added: number; removed: number };
@@ -78,7 +85,7 @@ export async function listAuditHistory(siteId: string, limit = 10): Promise<Audi
     where: { siteId, status: "SUCCESS" },
     orderBy: [{ startedAt: "desc" }, { id: "desc" }],
     take,
-    select: { id: true, startedAt: true, finishedAt: true, trigger: true, pagesCrawled: true, errorCount: true, warningCount: true, noticeCount: true, healthScore: true, detailsPurgedAt: true },
+    select: { id: true, startedAt: true, finishedAt: true, trigger: true, pagesCrawled: true, errorCount: true, warningCount: true, noticeCount: true, healthScore: true, optimizationScore: true, detailsPurgedAt: true },
   });
   return rows.map(({ detailsPurgedAt, ...r }) => ({ ...r, detailsPurged: detailsPurgedAt !== null }));
 }
@@ -92,14 +99,14 @@ export async function scoreEvolution(siteId: string, opts: { days?: number; limi
     where: { siteId, status: "SUCCESS", healthScore: { not: null }, startedAt: { gte: since } },
     orderBy: [{ startedAt: "desc" }, { id: "desc" }],
     take: limit,
-    select: { id: true, startedAt: true, healthScore: true, errorCount: true, warningCount: true, noticeCount: true },
+    select: { id: true, startedAt: true, healthScore: true, optimizationScore: true, errorCount: true, warningCount: true, noticeCount: true },
   });
   return rows
     .reverse()
-    .map((r) => ({ auditId: r.id, date: (r.startedAt as Date).toISOString(), healthScore: r.healthScore as number, errorCount: r.errorCount, warningCount: r.warningCount, noticeCount: r.noticeCount }));
+    .map((r) => ({ auditId: r.id, date: (r.startedAt as Date).toISOString(), healthScore: r.healthScore as number, optimizationScore: r.optimizationScore, errorCount: r.errorCount, warningCount: r.warningCount, noticeCount: r.noticeCount }));
 }
 
-const REF_SELECT = { id: true, siteId: true, status: true, startedAt: true, finishedAt: true, healthScore: true, errorCount: true, warningCount: true, noticeCount: true, pagesCrawled: true, detailsPurgedAt: true } as const;
+const REF_SELECT = { id: true, siteId: true, status: true, startedAt: true, finishedAt: true, healthScore: true, errorCount: true, warningCount: true, noticeCount: true, pagesCrawled: true, optimizationScore: true, detailsPurgedAt: true } as const;
 
 function frDate(d: Date | null): string {
   if (!d) return "date inconnue";
@@ -141,11 +148,12 @@ async function resolvePair(siteId: string, opts: CompareOpts) {
   return { to, from };
 }
 
-const toRef = (a: { id: string; startedAt: Date | null; finishedAt: Date | null; healthScore: number | null; errorCount: number; warningCount: number; noticeCount: number; pagesCrawled: number }): AuditRef => ({
+const toRef = (a: { id: string; startedAt: Date | null; finishedAt: Date | null; healthScore: number | null; optimizationScore: number | null; errorCount: number; warningCount: number; noticeCount: number; pagesCrawled: number }): AuditRef => ({
   id: a.id,
   startedAt: a.startedAt,
   finishedAt: a.finishedAt,
   healthScore: a.healthScore,
+  optimizationScore: a.optimizationScore,
   errorCount: a.errorCount,
   warningCount: a.warningCount,
   noticeCount: a.noticeCount,
@@ -230,6 +238,7 @@ export async function compareAudits(siteId: string, opts: CompareOpts = {}): Pro
     to: toRef(to),
     from: toRef(from),
     score: delta(from.healthScore, to.healthScore),
+    optimizationScore: delta(from.optimizationScore, to.optimizationScore),
     counts: {
       error: delta(from.errorCount, to.errorCount),
       warning: delta(from.warningCount, to.warningCount),

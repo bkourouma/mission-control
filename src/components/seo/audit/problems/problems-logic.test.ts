@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FIXTURE_CHECKS, FIXTURE_CHECK_A, FIXTURE_PROBLEMS } from "./fixtures-problems";
 import {
   activeFilterText,
+  effectiveSort,
   noIssueText,
   parseProblemsSearch,
   problemsHref,
@@ -16,6 +17,7 @@ describe("parseProblemsSearch", () => {
       report: "https",
       severity: "ERROR",
       checkId: "title-missing",
+      sort: null,
     });
   });
   it("accepte un niveau en minuscules et un contrôle personnalisé", () => {
@@ -24,12 +26,17 @@ describe("parseProblemsSearch", () => {
     expect(s.checkId).toBe("custom:abc123");
   });
   it("ignore les valeurs invalides", () => {
-    expect(parseProblemsSearch({ rapport: "inconnu", niveau: "GRAVE", controle: "a b/../c" })).toEqual({ report: null, severity: null, checkId: null });
+    expect(parseProblemsSearch({ rapport: "inconnu", niveau: "GRAVE", controle: "a b/../c" })).toEqual({ report: null, severity: null, checkId: null, sort: null });
     expect(parseProblemsSearch({ controle: "x".repeat(200) }).checkId).toBeNull();
-    expect(parseProblemsSearch({})).toEqual({ report: null, severity: null, checkId: null });
+    expect(parseProblemsSearch({})).toEqual({ report: null, severity: null, checkId: null, sort: null });
+  });
+  it("lit le tri : impact, gravite ; toute autre valeur est ignorée", () => {
+    expect(parseProblemsSearch({ tri: "impact" }).sort).toBe("impact");
+    expect(parseProblemsSearch({ tri: "GRAVITE" }).sort).toBe("severity");
+    expect(parseProblemsSearch({ tri: "n-importe-quoi" }).sort).toBeNull();
   });
   it("prend la première valeur d'un paramètre répété et ignore le vide", () => {
-    expect(parseProblemsSearch({ niveau: ["NOTICE", "ERROR"], rapport: "  " })).toEqual({ report: null, severity: "NOTICE", checkId: null });
+    expect(parseProblemsSearch({ niveau: ["NOTICE", "ERROR"], rapport: "  " })).toEqual({ report: null, severity: "NOTICE", checkId: null, sort: null });
   });
 });
 
@@ -39,6 +46,30 @@ describe("problemsHref", () => {
   });
   it("encode les paramètres", () => {
     expect(problemsHref("s1", { report: "https", severity: "ERROR", checkId: "custom:a" })).toBe("/seo/s1/audit/problemes?rapport=https&niveau=ERROR&controle=custom%3Aa");
+  });
+});
+
+describe("problemsHref : tri", () => {
+  it("écrit tri=impact / tri=gravite, rien sans tri", () => {
+    expect(problemsHref("s1", { sort: "severity" })).toBe("/seo/s1/audit/problemes?tri=gravite");
+    expect(problemsHref("s1", { sort: "impact", severity: "ERROR" })).toBe("/seo/s1/audit/problemes?niveau=ERROR&tri=impact");
+    expect(problemsHref("s1", { sort: null })).toBe("/seo/s1/audit/problemes");
+  });
+});
+
+describe("effectiveSort", () => {
+  const withGsc = { impact: { hasGscData: true, windowStart: "2026-11-05", windowEnd: "2026-12-02" }, sort: "impact" as const };
+  const withoutGsc = { impact: { hasGscData: false, windowStart: null, windowEnd: null }, sort: "severity" as const };
+  it("impact par défaut avec données Search Console, choix de l'adresse respecté", () => {
+    expect(effectiveSort(withGsc, { sort: null })).toBe("impact");
+    expect(effectiveSort(withGsc, { sort: "severity" })).toBe("severity");
+  });
+  it("sans données : toujours la gravité, même si l'adresse demande l'impact", () => {
+    expect(effectiveSort(withoutGsc, { sort: "impact" })).toBe("severity");
+    expect(effectiveSort(withoutGsc, { sort: null })).toBe("severity");
+  });
+  it("données absentes (ancienne forme) : gravité", () => {
+    expect(effectiveSort({} as never, { sort: "impact" })).toBe("severity");
   });
 });
 

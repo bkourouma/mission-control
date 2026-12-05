@@ -1,14 +1,27 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { ApiError } from "@/lib/api-client";
 import {
+  ARTICLE_INCOMPLETE_STATUS,
   canStartGeneration,
   cleanGeneratedHtml,
+  confirmView,
   createProgressEmitter,
+  describeGenerationError,
   finishLabel,
+  formatMaxUsd,
   generateButtonLabel,
   generationDisabledReason,
+  generationQuoteUrl,
+  parseGenerationQuote,
   progressLabel,
   replaceWarning,
+  type GenerationQuote,
 } from "./generation-logic";
+import { GenerationConfirm, GenerationState } from "./generation-panel";
+
+const norm = (s: string) => s.replace(/[\u00a0\u202f]/g, " ");
 
 describe("activation", () => {
   it("brief prêt et pas en cours", () => {
@@ -36,6 +49,103 @@ describe("textes", () => {
     expect(progressLabel("<p>un</p>")).toBe("Rédaction en cours… 1 mot");
     expect(finishLabel("done", "<p>un deux</p>")).toBe("Article généré : 2 mots.");
     expect(finishLabel("stopped", "<p>un deux</p>")).toBe("Génération arrêtée : 2 mots conservés.");
+  });
+});
+
+describe("finishLabel : jamais de succès pour un texte vide", () => {
+  it("cas normal", () => expect(finishLabel("done", "<h2>Titre</h2><p>un deux trois</p>")).toBe("Article généré : 4 mots."));
+  it("cas vide : échec lisible, pas « Article généré : 0 mot »", () => {
+    for (const html of ["", "<p> </p>", "<h2></h2>"]) {
+      const label = finishLabel("done", html);
+      expect(label).not.toContain("Article généré");
+      expect(label).not.toContain("0 mot");
+      expect(label).toBe("Échec de la génération : aucun texte reçu. Relancez la génération.");
+    }
+  });
+  it("cas tronqué : article incomplet, limite de longueur", () => {
+    expect(norm(finishLabel("truncated", `<p>${"mot ".repeat(1234)}</p>`))).toBe("Article incomplet : 1 234 mots reçus, la limite de longueur a été atteinte avant la fin.");
+  });
+  it("arrêt avant le premier mot", () => {
+    expect(finishLabel("stopped", "")).toBe("Génération arrêtée avant le premier mot : rien n'a été conservé.");
+  });
+});
+
+describe("describeGenerationError", () => {
+  it("statut 413 du flux : article incomplet, message du serveur repris", () => {
+    const view = describeGenerationError(new ApiError(ARTICLE_INCOMPLETE_STATUS, "L'article est incomplet : …"));
+    expect(view).toEqual({ kind: "incomplete", title: "Article incomplet", message: "L'article est incomplet : …" });
+    expect(describeGenerationError(new ApiError(413, "  "))?.message).toContain("limite de longueur");
+  });
+  it("autres erreurs : encart ordinaire (nul)", () => {
+    expect(describeGenerationError(new ApiError(502, "L'IA n'a produit aucun texte"))).toBeNull();
+    expect(describeGenerationError(new ApiError(402, "Plafond"))).toBeNull();
+    expect(describeGenerationError(new Error("x"))).toBeNull();
+  });
+});
+
+describe("devis", () => {
+  const quote = (over: Partial<GenerationQuote> = {}): GenerationQuote => ({ maxCostUsd: 0.0186, firstAttemptMaxCostUsd: 0.0093, remainingUsd: 29.5, blocked: null, ...over });
+
+  it("adresse de la route de devis", () => {
+    expect(generationQuoteUrl("s 1", "d/1")).toBe("/api/seo/s%201/redaction/documents/d%2F1/generer");
+  });
+
+  it("lecture de la réponse { quote }", () => {
+    expect(parseGenerationQuote({ quote: { maxCostUsd: 0.02, firstAttemptMaxCostUsd: 0.01, remainingUsd: 3, blocked: null, model: "m" } })).toEqual({
+      maxCostUsd: 0.02,
+      firstAttemptMaxCostUsd: 0.01,
+      remainingUsd: 3,
+      blocked: null,
+    });
+    expect(parseGenerationQuote({ quote: { maxCostUsd: 0.02, blocked: "  Refus.  " } })).toEqual({ maxCostUsd: 0.02, firstAttemptMaxCostUsd: 0.02, remainingUsd: null, blocked: "Refus." });
+    for (const bad of [null, {}, { quote: null }, { quote: { maxCostUsd: -1 } }, { quote: { maxCostUsd: "0,02" } }]) expect(parseGenerationQuote(bad)).toBeNull();
+  });
+
+  it("« au plus » arrondi au centime supérieur, jamais en dessous de l'estimation", () => {
+    expect(norm(formatMaxUsd(0.0186))).toBe("0,02 $");
+    expect(norm(formatMaxUsd(0.011))).toBe("0,02 $");
+    expect(norm(formatMaxUsd(0.0004))).toBe("0,01 $");
+    expect(norm(formatMaxUsd(0.05))).toBe("0,05 $");
+    expect(norm(formatMaxUsd(0))).toBe("0,00 $");
+  });
+
+  it("devis prêt : coût au plus, reste du plafond, bouton « Confirmer et lancer (X au plus) »", () => {
+    const v = confirmView({ hasContent: false, quote: { status: "ready", quote: quote() } });
+    expect(v.title).toBe("Générer l'article ?");
+    expect(norm(v.costLine)).toContain("Coût estimé : au plus 0,02 $");
+    expect(norm(v.costLine)).toContain("0,01 $ au plus pour le premier appel");
+    expect(norm(v.remainingLine ?? "")).toBe("Reste du plafond : 29,50 $ ce mois-ci.");
+    expect(norm(v.confirmLabel)).toBe("Confirmer et lancer (0,02 $ au plus)");
+    expect(v.confirmDisabled).toBe(false);
+    expect(v.blockedMessage).toBeNull();
+  });
+
+  it("texte existant : avertissement de remplacement et devis", () => {
+    const v = confirmView({ hasContent: true, quote: { status: "ready", quote: quote({ maxCostUsd: 0.01, firstAttemptMaxCostUsd: 0.01 }) } });
+    expect(v.title).toBe("Remplacer le texte actuel ?");
+    expect(v.message).toContain("conservée dans l'historique");
+    expect(norm(v.costLine)).toBe("Coût estimé : au plus 0,01 $.");
+    expect(norm(v.confirmLabel)).toBe("Remplacer et générer (0,01 $ au plus)");
+  });
+
+  it("plafond insuffisant : refus affiché, bouton désactivé", () => {
+    const v = confirmView({ hasContent: false, quote: { status: "ready", quote: quote({ blocked: "Le plafond mensuel d'IA ne permet pas cette génération." }) } });
+    expect(v.blockedMessage).toContain("plafond mensuel");
+    expect(v.confirmDisabled).toBe(true);
+  });
+
+  it("calcul en cours : bouton désactivé ; devis indisponible : lancement possible, plafond toujours contrôlé ; démonstration", () => {
+    const loading = confirmView({ hasContent: false, quote: { status: "loading" } });
+    expect(loading.confirmDisabled).toBe(true);
+    expect(loading.costLine).toBe("Calcul du coût estimé…");
+    const unavailable = confirmView({ hasContent: false, quote: { status: "unavailable", message: "réseau coupé" } });
+    expect(unavailable.confirmDisabled).toBe(false);
+    expect(unavailable.costLine).toContain("Coût estimé indisponible (réseau coupé)");
+    expect(unavailable.costLine).toContain("plafond mensuel reste contrôlé");
+    expect(unavailable.confirmLabel).toBe("Confirmer et lancer");
+    const demo = confirmView({ hasContent: false, quote: { status: "demo" } });
+    expect(demo.costLine).toBe("Démonstration : aucun appel payant.");
+    expect(demo.confirmDisabled).toBe(false);
   });
 });
 
@@ -74,5 +184,76 @@ describe("createProgressEmitter", () => {
     expect(seen).toEqual(["a", "abcd", "abcde"]);
     e.flush();
     expect(seen).toHaveLength(3);
+  });
+});
+
+/** Panneau : rendu statique des états (l'environnement de test n'a pas de DOM). */
+describe("panneau : confirmation avec devis et états de fin", () => {
+  const noop = () => undefined;
+  const render = (el: Parameters<typeof renderToStaticMarkup>[0]) => norm(renderToStaticMarkup(el)).replace(/&#x27;/g, "'");
+  const state = (phase: "done" | "stopped" | "error" | "streaming", html: string, error: unknown = null) =>
+    render(createElement(GenerationState, { phase, html, error, siteId: "site-1", canRegenerate: true, onRegenerate: noop }));
+
+  it("le devis s'affiche avant le lancement : coût « au plus », bouton de confirmation chiffré", () => {
+    const view = confirmView({ hasContent: false, quote: { status: "ready", quote: { maxCostUsd: 0.0186, firstAttemptMaxCostUsd: 0.0093, remainingUsd: 12, blocked: null } } });
+    const h = render(createElement(GenerationConfirm, { view, onCancel: noop, onConfirm: noop }));
+    expect(h).toContain('role="alertdialog"');
+    expect(h).toContain("Coût estimé : au plus 0,02 $");
+    expect(h).toContain("Reste du plafond : 12,00 $ ce mois-ci.");
+    expect(h).toContain("Confirmer et lancer (0,02 $ au plus)");
+    expect(h).toContain("Annuler");
+  });
+
+  it("devis en cours de calcul : bouton désactivé ; plafond insuffisant : refus annoncé et bouton désactivé", () => {
+    const loading = render(createElement(GenerationConfirm, { view: confirmView({ hasContent: true, quote: { status: "loading" } }), onCancel: noop, onConfirm: noop }));
+    expect(loading).toContain("Calcul du coût estimé…");
+    expect(loading).toMatch(/<button[^>]*disabled=""[^>]*>Calcul du coût…<\/button>/);
+    const blocked = render(
+      createElement(GenerationConfirm, {
+        view: confirmView({ hasContent: false, quote: { status: "ready", quote: { maxCostUsd: 0.5, firstAttemptMaxCostUsd: 0.25, remainingUsd: 0.1, blocked: "Le plafond mensuel d'IA ne permet pas cette génération." } } }),
+        onCancel: noop,
+        onConfirm: noop,
+      }),
+    );
+    expect(blocked).toContain('role="alert"');
+    expect(blocked).toContain("ne permet pas cette génération");
+    expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*>Confirmer et lancer \(0,50 \$ au plus\)<\/button>/);
+  });
+
+  it("cas normal : « Article généré : N mots. », aucune alerte", () => {
+    const h = state("done", "<p>Un texte complet ici.</p>");
+    expect(h).toContain("Article généré : 4 mots.");
+    expect(h).not.toContain('role="alert"');
+  });
+
+  it("cas vide : échec annoncé, jamais « Article généré : 0 mot »", () => {
+    const h = state("done", "");
+    expect(h).not.toContain("Article généré");
+    expect(h).toContain("Échec de la génération : aucun texte reçu.");
+    expect(h).toContain('role="alert"');
+    expect(h).toContain("votre texte précédent est conservé");
+  });
+
+  it("cas vide signalé par le serveur (error 502) : encart d'erreur avec son message, pas de succès", () => {
+    const h = state("error", "", new ApiError(502, "L'IA n'a produit aucun texte : elle a épuisé sa limite de longueur."));
+    expect(h).toContain("L'IA n'a produit aucun texte");
+    expect(h).not.toContain("Article généré");
+    expect(h).not.toContain("Le texte déjà produit est conservé");
+  });
+
+  it("cas tronqué (error 413) : « Article incomplet », message du serveur, proposition de régénérer", () => {
+    const message = "L'article est incomplet : l'IA a atteint sa limite de longueur avant la fin. Pour le terminer, sélectionnez le dernier paragraphe puis « Rédiger la suite », ou régénérez l'article.";
+    const h = state("error", "<p>Début du texte reçu</p>", new ApiError(ARTICLE_INCOMPLETE_STATUS, message));
+    expect(h).toContain("Article incomplet : 4 mots reçus, la limite de longueur a été atteinte avant la fin.");
+    expect(h).toContain(">Article incomplet</p>");
+    expect(h).toContain("Rédiger la suite");
+    expect(h).toContain("Régénérer l'article");
+    expect(h).not.toContain("Action impossible");
+  });
+
+  it("autre erreur avec texte : encart ordinaire et texte conservé", () => {
+    const h = state("error", "<p>Premier paragraphe</p>", new ApiError(502, "Le service d'IA a rencontré une erreur."));
+    expect(h).toContain("Action impossible");
+    expect(h).toContain("Le texte déjà produit est conservé");
   });
 });

@@ -35,6 +35,14 @@ import type { KeywordCacheStore } from "./keywords-research/engine-types";
  */
 export const COMPETITOR_REFRESH_MAX_USD_PER_RUN = 1;
 
+/**
+ * Le relevé mensuel automatique (payant) est-il activé ? Désactivé par défaut : seul `SEO_COMPETITOR_HISTORY_AUTO=1` l'active.
+ * Lu à chaque appel (jamais figé au chargement du module).
+ */
+export function isCompetitorHistoryAutoEnabled(): boolean {
+  return process.env.SEO_COMPETITOR_HISTORY_AUTO === "1";
+}
+
 // ─────────────────────────────────────────────────────────────
 // Accès base
 // ─────────────────────────────────────────────────────────────

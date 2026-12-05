@@ -66,17 +66,20 @@ export function WhatWorked({ siteId, demo = false, headingLevel = 2 }: { siteId:
         />
       )}
       {bilan && !bilan.actions.length && <EmptyState title="Aucune mesure d'effet" description={EMPTY_TEXT} />}
-      {bilan && bilan.actions.length > 0 && <WhatWorkedView bilan={bilan} />}
+      {bilan && bilan.actions.length > 0 && <WhatWorkedView bilan={bilan} headingLevel={headingLevel === 2 ? 3 : 4} />}
     </section>
   );
 }
 
 /** Synthèse par type d'action puis liste des actions (présentation seule, testable sans réseau). */
-export function WhatWorkedView({ bilan }: { bilan: EffectsBilan }) {
+export function WhatWorkedView({ bilan, headingLevel = 3 }: { bilan: EffectsBilan; headingLevel?: 3 | 4 }) {
+  // Sous-titres un niveau sous le titre de la section ; le titre de chaque action en prend un de plus.
+  const SubHeading = headingLevel === 3 ? "h3" : "h4";
+  const ActionHeading = headingLevel === 3 ? "h4" : "h5";
   return (
     <div className="min-w-0 space-y-6">
       <div className="space-y-2">
-        <h3 className="text-base font-medium">Synthèse par type d&apos;action</h3>
+        <SubHeading className="text-base font-medium">Synthèse par type d&apos;action</SubHeading>
         <p className="text-sm text-muted-foreground">{summarySentence(bilan)}</p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[34rem] text-left text-sm">
@@ -109,11 +112,11 @@ export function WhatWorkedView({ bilan }: { bilan: EffectsBilan }) {
         </div>
       </div>
       <div className="space-y-3">
-        <h3 className="text-base font-medium">Actions appliquées</h3>
+        <SubHeading className="text-base font-medium">Actions appliquées</SubHeading>
         <ul className="m-0 list-none space-y-3 p-0">
           {bilan.actions.map((a) => (
             <li key={a.recommendationId} className="min-w-0">
-              <ActionCard action={a} />
+              <ActionCard action={a} Heading={ActionHeading} />
             </li>
           ))}
         </ul>
@@ -122,12 +125,12 @@ export function WhatWorkedView({ bilan }: { bilan: EffectsBilan }) {
   );
 }
 
-function ActionCard({ action }: { action: ActionBilan }) {
+function ActionCard({ action, Heading }: { action: ActionBilan; Heading: "h4" | "h5" }) {
   return (
     <article className="min-w-0 space-y-3 rounded-xl border p-4">
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h4 className="break-words text-sm font-medium">{action.title}</h4>
+          <Heading className="break-words text-sm font-medium">{action.title}</Heading>
           <p className="break-words text-xs text-muted-foreground">
             {action.kindLabel}
             {action.pageUrl ? ` · ${action.pageUrl}` : ""}

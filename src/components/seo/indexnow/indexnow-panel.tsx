@@ -78,6 +78,23 @@ function Notice({ tone, children }: { tone: "ok" | "warn" | "error"; children: R
   );
 }
 
+/** Confirmation en ligne avant de régénérer la clé (même motif que « Supprimer la clé ? ») : l'ancien fichier publié devient faux. */
+export function RegenerateKeyConfirm({ busy, onConfirm, onCancel }: { busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div role="group" aria-label="Confirmer la régénération de la clé" className="flex basis-full flex-wrap items-center gap-2 rounded-md bg-muted p-3 text-sm">
+      <p className="min-w-0 basis-full text-pretty">
+        <span className="font-medium">Régénérer la clé ?</span> L&apos;ancien fichier de clé publié sur votre site ne sera plus valable : il faudra publier le nouveau.
+      </p>
+      <Button type="button" variant="destructive" disabled={busy} onClick={onConfirm}>
+        Oui, régénérer
+      </Button>
+      <Button type="button" variant="outline" onClick={onCancel}>
+        Annuler
+      </Button>
+    </div>
+  );
+}
+
 function HistoryRow({ row }: { row: IndexNowSubmissionDto }) {
   return (
     <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 text-sm">
@@ -106,6 +123,7 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
   const [sent, setSent] = useState<IndexNowSendResult | null>(null);
   const [text, setText] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -224,13 +242,19 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
               <Button
                 type="button"
                 variant="outline"
-                disabled={readOnly || busy !== null}
-                onClick={() => void run("key", () => call<IndexNowStateDto>(`${base}/cle`, { method: "POST" }), (r) => { setState(r); setVerify(null); })}
+                disabled={readOnly || busy !== null || confirmRegenerate}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  setConfirmRegenerate(true);
+                }}
               >
                 {busy === "key" ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw aria-hidden />} Régénérer la clé
               </Button>
               {!confirmDelete ? (
-                <Button type="button" variant="ghost" disabled={readOnly || busy !== null} onClick={() => setConfirmDelete(true)}>
+                <Button type="button" variant="ghost" disabled={readOnly || busy !== null} onClick={() => {
+                  setConfirmRegenerate(false);
+                  setConfirmDelete(true);
+                }}>
                   <Trash2 aria-hidden /> Supprimer la clé
                 </Button>
               ) : (
@@ -251,6 +275,16 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
                     Annuler
                   </Button>
                 </span>
+              )}
+              {confirmRegenerate && (
+                <RegenerateKeyConfirm
+                  busy={busy !== null}
+                  onCancel={() => setConfirmRegenerate(false)}
+                  onConfirm={() => {
+                    setConfirmRegenerate(false);
+                    void run("key", () => call<IndexNowStateDto>(`${base}/cle`, { method: "POST" }), (res) => { setState(res); setVerify(null); });
+                  }}
+                />
               )}
             </div>
             <p className="text-xs text-muted-foreground">Régénérer la clé invalide l&apos;ancienne : il faudra remplacer le fichier sur le site.</p>

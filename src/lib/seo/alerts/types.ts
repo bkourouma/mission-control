@@ -50,6 +50,17 @@ export const ALERT_STATUSES = ["OPEN", "SEEN", "RESOLVED"] as const;
 export type AlertStatus = (typeof ALERT_STATUSES)[number];
 export const ALERT_STATUS_LABELS: Record<AlertStatus, string> = { OPEN: "Ouverte", SEEN: "Vue", RESOLVED: "Résolue" };
 
+/**
+ * Alertes visibles dans l'écran des alertes mais jamais poussées, ni par WhatsApp ni par e-mail : les hausses inhabituelles
+ * du trafic (variation inhabituelle en gravité « Information », voir anomaly.ts). Tous les autres types, et les baisses,
+ * partent comme avant. Filtre Prisma (`NOT: SILENT_ALERT_WHERE`) et prédicat pur équivalent.
+ */
+export const SILENT_ALERT_WHERE = { kind: "traffic_anomaly", severity: "info" } as const;
+
+export function isSilentAlert(alert: { kind: string; severity: string }): boolean {
+  return alert.kind === SILENT_ALERT_WHERE.kind && alert.severity === SILENT_ALERT_WHERE.severity;
+}
+
 export function isAlertKind(value: unknown): value is SeoAlertKind {
   return typeof value === "string" && (ALERT_KINDS as readonly string[]).includes(value);
 }
@@ -99,7 +110,7 @@ export const ALERT_SWITCH_TEXTS: Record<AlertSwitchKey, { label: string; descrip
   trafficDrop: {
     label: "Baisse et variations inhabituelles du trafic",
     description:
-      "Les clics de la dernière semaine baissent fortement par rapport à la moyenne des 4 semaines précédentes, ou un jour s'écarte nettement du même jour de semaine des 8 semaines précédentes (clics ou impressions).",
+      "Les clics de la dernière semaine baissent fortement par rapport à la moyenne des 4 semaines précédentes, ou un jour s'écarte nettement du même jour de semaine des 8 semaines précédentes (clics ou impressions). Seules les baisses sont envoyées par WhatsApp et par e-mail ; les hausses inhabituelles restent visibles dans la liste des alertes.",
   },
   newBlockingIssue: { label: "Nouveau problème bloquant", description: "Le dernier audit détecte un problème de sévérité « erreur » absent de l'audit précédent." },
   competitorAhead: { label: "Concurrent passé devant", description: "Un concurrent suivi dépasse votre site sur un mot-clé prioritaire, au relevé hebdomadaire." },

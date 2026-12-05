@@ -16,7 +16,6 @@ import type {
 
 // ── Seuils ───────────────────────────────────────────────────
 
-export const INSIGHTS_MIN = 3;
 export const INSIGHTS_MAX = 6;
 /** Chute des clics de marque (part relative) à partir de laquelle on signale. */
 export const BRAND_DROP_MIN = 0.3;
@@ -40,7 +39,6 @@ export const LISTED_PAGES = 3;
 
 export const PERIOD_TEXT = "28 derniers jours comparés aux 28 précédents";
 export const PERIOD_CURRENT_TEXT = "28 derniers jours";
-export const EMPTY_TEXT = "Rien de particulier à signaler sur les 28 derniers jours.";
 
 // ── Aides de mise en forme ───────────────────────────────────
 

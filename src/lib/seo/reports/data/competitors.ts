@@ -18,7 +18,7 @@
  *  « Devance » : le concurrent est classé alors que le site ne l'est pas, ou à un meilleur rang.
  */
 import { formatDayFr } from "@/lib/seo/period";
-import { ctrAt } from "@/lib/seo/rank-ctr";
+import type { CtrFn } from "@/lib/seo/rank-ctr";
 import { computeIndicators, keywordWeights, round1, type Selected } from "@/lib/seo/rank-metrics-core";
 import { loadCompetitorRanks } from "@/lib/seo/rank-queries";
 import { shareOfVoicePct } from "@/lib/seo/rank-share-of-voice";
@@ -45,6 +45,8 @@ interface CompWeek {
   rows: CompRow[];
   /** Au moins un relevé de la semaine a des résultats détaillés : sans cela, les concurrents sont inconnus. */
   known: boolean;
+  /** Courbe de taux de clic des écrans Positions (calibrée du site si elle existe), la même pour le site et les concurrents. */
+  ctr: CtrFn;
 }
 
 type CompValues = Record<"share_of_voice" | "avg_position" | "keywords_ahead", number | null>;
@@ -60,6 +62,7 @@ async function loadWeek(source: RankSource, week: string): Promise<CompWeek> {
   const byKeyword = new Map(ranks.map((r) => [r.keywordId, r]));
   return {
     known: ranks.some((r) => r.hasResults),
+    ctr: source.ctr,
     rows: sel.map((s) => ({
       query: s.keyword.query,
       position: s.point.position,
@@ -77,7 +80,7 @@ const siteAverage = (rows: readonly CompRow[]): number | null => (rows.length ==
 /** Mesures du SITE face aux concurrents pour une semaine. */
 export function siteValues(week: CompWeek): CompValues {
   if (week.rows.length === 0) return { ...NO_VALUES };
-  const share = week.known ? fraction(shareOfVoicePct(week.rows.map((r) => ({ position: r.position, volume: r.volume, competitorRanks: r.ranks })))) : null;
+  const share = week.known ? fraction(shareOfVoicePct(week.rows.map((r) => ({ position: r.position, volume: r.volume, competitorRanks: r.ranks })), week.ctr)) : null;
   return {
     share_of_voice: share,
     avg_position: siteAverage(week.rows),
@@ -86,13 +89,13 @@ export function siteValues(week: CompWeek): CompValues {
 }
 
 /** Clics estimés du site (indice 0) et de chaque concurrent (indices suivants) pour un jeu de mots-clés. */
-function estimatedClicks(rows: readonly CompRow[]): number[] {
+function estimatedClicks(rows: readonly CompRow[], ctr: CtrFn): number[] {
   const weights = keywordWeights(rows.map((r) => ({ position: r.position, volume: r.volume })));
   const totals = new Array<number>((rows[0]?.ranks.length ?? 0) + 1).fill(0);
   rows.forEach((r, i) => {
-    totals[0] += weights[i] * ctrAt(r.position);
+    totals[0] += weights[i] * ctr(r.position);
     r.ranks.forEach((rank, j) => {
-      totals[j + 1] += weights[i] * ctrAt(rank);
+      totals[j + 1] += weights[i] * ctr(rank);
     });
   });
   return totals;
@@ -106,7 +109,7 @@ const shareOf = (clicks: readonly number[], index: number): number | null => {
 /** Une ligne par domaine : le site, puis chaque concurrent suivi. */
 function domainRows(week: CompWeek, siteLabel: string, domains: readonly string[]): GroupRow[] {
   if (week.rows.length === 0) return [];
-  const clicks = estimatedClicks(week.rows);
+  const clicks = estimatedClicks(week.rows, week.ctr);
   const average = (pick: (r: CompRow) => number | null) => Math.round((week.rows.reduce((sum, r) => sum + (pick(r) ?? NOT_RANKED_POSITION), 0) / week.rows.length) * 100) / 100;
   const rows: GroupRow[] = [
     { label: siteLabel, values: { share_of_voice: week.known ? shareOf(clicks, 0) : null, avg_position: siteAverage(week.rows), keywords_ahead: null } },
@@ -126,7 +129,7 @@ function domainRows(week: CompWeek, siteLabel: string, domains: readonly string[
 
 function keywordRows(week: CompWeek): GroupRow[] {
   return week.rows.map((r) => {
-    const clicks = estimatedClicks([r]);
+    const clicks = estimatedClicks([r], week.ctr);
     return {
       label: r.query,
       values: {

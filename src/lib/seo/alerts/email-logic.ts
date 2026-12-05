@@ -13,6 +13,7 @@ import {
   ALERT_KIND_SWITCH,
   ALERT_SEVERITY_LABELS,
   DEFAULT_SITE_ALERT_SETTINGS,
+  isSilentAlert,
   parseAlertDetail,
   type AlertDetail,
   type AlertDetailValue,
@@ -173,11 +174,16 @@ export function summarizeLogs(logs: readonly MailLog[], now: Date, retryDelayMs:
   return { sent, blocked, attempts };
 }
 
-/** Alertes à envoyer : types autorisés, récentes, ni envoyées ni en attente d'un réessai ; triées gravité puis ancienneté. */
+/**
+ * Alertes à envoyer : types autorisés, récentes, ni envoyées ni en attente d'un réessai, ni hausses du trafic (jamais
+ * poussées, voir SILENT_ALERT_WHERE) ; triées gravité puis ancienneté.
+ */
 export function selectAlerts(alerts: readonly MailAlert[], handled: HandledAlerts, sw: MailSwitches, now: Date): MailAlert[] {
   const since = now.getTime() - MAX_AGE_MS;
   return alerts
-    .filter((a) => a.firstSeenAt.getTime() >= since && kindAllowed(a.kind, a.ruleEnabled, sw) && !handled.sent.has(a.id) && !handled.blocked.has(a.id))
+    .filter(
+      (a) => a.firstSeenAt.getTime() >= since && !isSilentAlert(a) && kindAllowed(a.kind, a.ruleEnabled, sw) && !handled.sent.has(a.id) && !handled.blocked.has(a.id),
+    )
     .sort((a, b) => (SEVERITY_RANK[a.severity] ?? 1) - (SEVERITY_RANK[b.severity] ?? 1) || a.firstSeenAt.getTime() - b.firstSeenAt.getTime() || a.dedupKey.localeCompare(b.dedupKey));
 }
 

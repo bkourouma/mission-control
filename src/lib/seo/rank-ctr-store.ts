@@ -30,6 +30,12 @@ export const CTR_CURVE_MAX_AGE_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 
+/**
+ * Nombre maximal de lignes (requête, appareil, position) lues pour la calibration quand le site a des termes de marque (la requête
+ * est alors indispensable). Les lignes les plus visibles sont gardées : le reste pèse très peu dans la courbe.
+ */
+export const CTR_SAMPLE_MAX_ROWS = 5000;
+
 /** Une courbe prête à l'emploi (sérialisable). */
 export interface LoadedCtrCurve {
   device: CtrCurveDevice;
@@ -79,7 +85,9 @@ async function readCalibrationSample(siteId: string): Promise<{ rows: CtrSampleR
     SELECT ${queryCol} AS q, "device" AS d, CAST(ROUND("position") AS INTEGER) AS p, SUM("clicks") AS c, SUM("impressions") AS i
     FROM "GscRow"
     WHERE "siteId" = ${siteId} AND "date" >= ${from} AND "date" <= ${to} AND "position" >= 0.5 AND "position" < 20.5 AND "impressions" > 0${scope}
-    GROUP BY q, d, p`;
+    GROUP BY q, d, p
+    ORDER BY i DESC
+    LIMIT ${CTR_SAMPLE_MAX_ROWS}`;
   const rows: CtrSampleRow[] = raw.map((r) => ({ query: String(r.q ?? ""), device: String(r.d ?? ""), position: num(r.p), clicks: num(r.c), impressions: num(r.i) }));
   return { rows, brandTerms };
 }
@@ -159,6 +167,19 @@ function toLoaded(row: StoredRow): LoadedCtrCurve | null {
 const isFresh = (curve: LoadedCtrCurve | undefined, now: Date): curve is LoadedCtrCurve =>
   !!curve && curve.computedAt !== null && now.getTime() - new Date(curve.computedAt).getTime() <= CTR_CURVE_MAX_AGE_DAYS * DAY_MS;
 
+/** Recalculs à la demande en cours, par site : des affichages simultanés partagent un seul calcul (processus courant). */
+const recomputesInFlight = new Map<string, Promise<Record<CtrCurveDevice, LoadedCtrCurve> | null>>();
+
+function recomputeSharedCtrCurves(siteId: string, now: Date): Promise<Record<CtrCurveDevice, LoadedCtrCurve> | null> {
+  const running = recomputesInFlight.get(siteId);
+  if (running) return running;
+  const promise = recomputeCtrCurves(siteId, now).finally(() => {
+    recomputesInFlight.delete(siteId);
+  });
+  recomputesInFlight.set(siteId, promise);
+  return promise;
+}
+
 /**
  * Les trois courbes du site. Recalcul à la demande si l'une manque, est illisible ou a plus de 7 jours. Ne lève jamais : en cas
  * d'erreur (ou de purge en cours sans courbe enregistrée), courbe standard pour l'appareil concerné.
@@ -172,7 +193,7 @@ export async function loadCtrCurves(siteId: string, now: Date = new Date()): Pro
       if (curve) stored[curve.device] = curve;
     }
     if (CTR_CURVE_DEVICES.every((d) => isFresh(stored[d], now))) return { ...standardCurves(), ...stored };
-    const recomputed = await recomputeCtrCurves(siteId, now);
+    const recomputed = await recomputeSharedCtrCurves(siteId, now);
     if (recomputed) return recomputed;
   } catch {
     // Lecture ou recalcul impossible : on garde ce qui a pu être lu, sinon la courbe standard.

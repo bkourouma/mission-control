@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { isIsoDate, shiftDays } from "@/lib/seo/period";
+import { OTHER_PAGES_PATH, WEB_VITALS_MAX_PATHS_PER_DAY } from "@/lib/seo/web-vitals/api-types";
 import { classifyBot } from "./catalog";
 import { normalizeBotPath } from "./path";
 
@@ -13,6 +14,14 @@ export const BOT_INGEST_MAX_ENTRIES = 2000;
 export const BOT_INGEST_MAX_AGE_DAYS = 400;
 /** Nombre de passages maximal par entrée. */
 export const BOT_INGEST_MAX_HITS = 1_000_000;
+
+/**
+ * Pages distinctes enregistrées par site et par jour (même plafond et même regroupement que la vitesse réelle) : le journal
+ * est envoyé avec une clé, et des chemins inventés pourraient gonfler la table. Au-delà, un chemin encore inconnu ce jour-là
+ * est compté sous BOT_OTHER_PAGES_PATH. Plafond « souple » : deux lots simultanés peuvent le dépasser de quelques unités.
+ */
+export const BOT_MAX_PATHS_PER_DAY = WEB_VITALS_MAX_PATHS_PER_DAY;
+export const BOT_OTHER_PAGES_PATH = OTHER_PAGES_PATH;
 
 /**
  * Format d'un lot (POST /api/ingest/seo-bots) :
@@ -55,6 +64,32 @@ const UPSERT_CHUNK = 200;
 
 const today = (now: Date) => now.toISOString().slice(0, 10);
 
+type GroupedRow = { day: string; bot: string; path: string; status: number; hits: number };
+
+/** Applique le plafond de pages distinctes par jour : un chemin inconnu au-delà du plafond passe sous « autres pages » (compteurs additionnés). */
+async function capPathsPerDay(siteId: string, rows: GroupedRow[]): Promise<GroupedRow[]> {
+  if (rows.length === 0) return rows;
+  const days = [...new Set(rows.map((r) => r.day))];
+  const existing = await prisma.seoBotVisitDay.groupBy({ by: ["day", "path"], where: { siteId, day: { in: days }, path: { not: BOT_OTHER_PAGES_PATH } } });
+  const seen = new Map<string, Set<string>>(days.map((d) => [d, new Set<string>()]));
+  for (const e of existing) seen.get(e.day)?.add(e.path);
+
+  const merged = new Map<string, GroupedRow>();
+  for (const r of rows) {
+    const paths = seen.get(r.day)!;
+    let path = r.path;
+    if (!paths.has(path)) {
+      if (paths.size < BOT_MAX_PATHS_PER_DAY) paths.add(path);
+      else path = BOT_OTHER_PAGES_PATH;
+    }
+    const key = `${r.day}\u0000${r.bot}\u0000${path}\u0000${r.status}`;
+    const row = merged.get(key);
+    if (row) row.hits += r.hits;
+    else merged.set(key, { ...r, path });
+  }
+  return [...merged.values()];
+}
+
 /** Classe, normalise et agrège un lot par (jour, robot, chemin, statut), puis incrémente les compteurs. Jamais d'IP ni d'agent brut. */
 export async function ingestBotVisits(value: unknown, now = new Date()): Promise<BotIngestResult> {
   const input = botIngestSchema.parse(value);
@@ -63,7 +98,7 @@ export async function ingestBotVisits(value: unknown, now = new Date()): Promise
 
   const latest = shiftDays(today(now), 1);
   const earliest = shiftDays(today(now), -BOT_INGEST_MAX_AGE_DAYS);
-  const grouped = new Map<string, { day: string; bot: string; path: string; status: number; hits: number }>();
+  const grouped = new Map<string, GroupedRow>();
   let accepted = 0;
   let ignored = 0;
   let hits = 0;
@@ -82,7 +117,7 @@ export async function ingestBotVisits(value: unknown, now = new Date()): Promise
     else grouped.set(key, { day: entry.day, bot: bot.name, path, status: entry.status, hits: entry.hits });
   }
 
-  const rows = [...grouped.values()];
+  const rows = await capPathsPerDay(site.id, [...grouped.values()]);
   for (let i = 0; i < rows.length; i += UPSERT_CHUNK) {
     await prisma.$transaction(
       rows.slice(i, i + UPSERT_CHUNK).map((r) =>

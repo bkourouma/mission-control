@@ -47,7 +47,7 @@ export interface SeoAlertsTickDeps {
 }
 
 async function computeFingerprint(siteId: string, now: Date): Promise<string> {
-  const [rank, audit, gsc, settings, rules, keywords, competitorCount] = await Promise.all([
+  const [rank, audit, gsc, gscSync, settings, rules, keywords, competitorCount] = await Promise.all([
     // Index [siteId, weekStart, device] : le plus récent lundi, puis le nombre et la dernière écriture des relevés de cette semaine.
     (async () => {
       const last = await prisma.seoRankCheck.aggregate({ where: { siteId }, _max: { weekStart: true } });
@@ -59,6 +59,7 @@ async function computeFingerprint(siteId: string, now: Date): Promise<string> {
     })(),
     prisma.siteAudit.findFirst({ where: { siteId, status: "SUCCESS" }, orderBy: [{ finishedAt: "desc" }, { queuedAt: "desc" }], select: { id: true, finishedAt: true } }),
     prisma.gscDay.aggregate({ where: { siteId }, _max: { date: true } }),
+    prisma.seoSyncRun.aggregate({ where: { siteId, source: "GSC", status: "SUCCESS" }, _max: { finishedAt: true } }),
     prisma.seoSiteAlertSettings.findUnique({ where: { siteId }, select: { updatedAt: true } }),
     prisma.seoAlertRule.aggregate({ where: { siteId }, _count: { _all: true }, _max: { updatedAt: true } }),
     prisma.seoKeyword.aggregate({ where: { seoSiteId: siteId }, _max: { updatedAt: true } }),
@@ -71,6 +72,7 @@ async function computeFingerprint(siteId: string, now: Date): Promise<string> {
     lastAuditId: audit?.id ?? null,
     lastAuditFinishedAt: audit?.finishedAt ?? null,
     lastGscDate: gsc._max.date,
+    lastGscSyncAt: gscSync._max.finishedAt,
     settingsUpdatedAt: settings?.updatedAt ?? null,
     ruleCount: rules._count._all,
     rulesUpdatedAt: rules._max.updatedAt,

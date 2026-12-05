@@ -303,6 +303,12 @@ export function AlertEmailForm({ saved, api, onSaved }: { saved: AlertEmailSetti
           </div>
           <div className="min-w-0 space-y-1 py-3 text-sm text-muted-foreground">
             <p>Les e-mails partent du compte expéditeur utilisé pour les rapports de ce site. Sans rapport configuré, aucun e-mail n&apos;est envoyé.</p>
+            <p>
+              Les e-mails suivent les mêmes réglages que WhatsApp : l&apos;interrupteur « Alertes de ce site », les types d&apos;alertes cochés plus haut et
+              le réglage « Alertes SEO » de la page Alertes. Les hausses inhabituelles du trafic ne sont jamais envoyées : elles restent visibles dans la
+              liste des alertes.
+            </p>
+            <p>À l&apos;activation, le premier e-mail reprend aussi les alertes encore ouvertes des 12 dernières heures.</p>
             <p>Comme pour WhatsApp, rien n&apos;est envoyé pendant les heures calmes : les alertes attendent la fin de la plage, puis partent dans un seul message.</p>
           </div>
         </div>

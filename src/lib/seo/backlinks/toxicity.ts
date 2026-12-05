@@ -23,9 +23,6 @@ export const SPAM_LEVEL_LABELS: Record<SpamLevel, string> = {
   watch: "À surveiller",
 };
 
-/** Libellé court de la colonne et des cartes. */
-export const SPAM_SCORE_LABEL = "Score de spam";
-
 /** Mention de prudence, à afficher à côté de tout score de spam. */
 export const SPAM_PROVIDER_NOTE = "Estimation du fournisseur DataForSEO, pas une mesure de Google.";
 

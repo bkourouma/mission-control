@@ -27,6 +27,7 @@ describe("empreinte d'un site", () => {
     ["audit", { lastAuditId: "a2" }],
     ["fin d'audit", { lastAuditFinishedAt: new Date("2026-10-19T08:00:00Z") }],
     ["jour Search Console", { lastGscDate: "2026-10-18" }],
+    ["import Search Console réussi (même sans nouveau jour)", { lastGscSyncAt: new Date("2026-10-22T06:00:00Z") }],
     ["réglages", { settingsUpdatedAt: new Date("2026-10-21T08:00:00Z") }],
     ["nombre de règles", { ruleCount: 3 }],
     ["modification d'une règle", { rulesUpdatedAt: new Date("2026-10-21T08:00:00Z") }],

@@ -5,7 +5,7 @@
 import { hostMatchesDomain, normalizeDomain } from "@/lib/dataforseo/domain";
 import type { DiscoveryRow, DomainMetrics, SerpFeatureStat, VariationKind, VariationRow } from "./competitors-types";
 import { VARIATION_KINDS } from "./competitors-types";
-import { ctrAt } from "./rank-ctr";
+import { ctrAt, type CtrFn } from "./rank-ctr";
 import { rankedAverage } from "./rank-metrics-average";
 import { computeIndicators } from "./rank-metrics-core";
 import { SERP_FEATURES } from "./rank-types";
@@ -180,8 +180,9 @@ export function visibilityOf(items: readonly { weight: number; position: number 
  * `averagePosition` = moyenne des mots-clés CLASSÉS uniquement (`rankedAverage`, la même fonction que l'écran Positions) ; la base est
  * `ranked` sur `keywords`. Aucun mot-clé classé : null (l'écran affiche « — »).
  * `visibilityPct` vient de `computeIndicators` (pondération et arrondi à 1 décimale de l'écran Positions) : un seul calcul pour les deux écrans.
+ * `ctr` : courbe de taux de clic (défaut : standard) ; l'appelant passe la courbe calibrée des écrans Positions, la même pour le site et les concurrents.
  */
-export function computeDomainMetrics(checks: readonly CheckInput[], _weights: WeightSet, positionFor: (c: CheckInput) => number | null): DomainMetrics {
+export function computeDomainMetrics(checks: readonly CheckInput[], _weights: WeightSet, positionFor: (c: CheckInput) => number | null, ctr: CtrFn = ctrAt): DomainMetrics {
   let top3 = 0;
   let top10 = 0;
   let ranked = 0;
@@ -192,7 +193,7 @@ export function computeDomainMetrics(checks: readonly CheckInput[], _weights: We
     const p = positionFor(c);
     items.push({ position: p });
     positions.push(p);
-    traffic += Math.max(0, c.volume ?? 0) * ctrAt(p);
+    traffic += Math.max(0, c.volume ?? 0) * ctr(p);
     if (p != null) {
       ranked += 1;
       if (p <= 3) top3 += 1;
@@ -200,7 +201,7 @@ export function computeDomainMetrics(checks: readonly CheckInput[], _weights: We
     }
   }
   return {
-    visibilityPct: computeIndicators(checks.map((c, i) => ({ position: items[i].position, volume: c.volume }))).visibilityPct ?? 0,
+    visibilityPct: computeIndicators(checks.map((c, i) => ({ position: items[i].position, volume: c.volume })), ctr).visibilityPct ?? 0,
     averagePosition: rankedAverage(positions).value,
     estimatedTraffic: Math.round(traffic),
     top3,
@@ -211,8 +212,8 @@ export function computeDomainMetrics(checks: readonly CheckInput[], _weights: We
 }
 
 /** Indicateurs d'un domaine (site ou concurrent) sur les relevés d'une semaine. */
-export function metricsForDomain(checks: readonly CheckInput[], weights: WeightSet, target: DomainTarget): DomainMetrics {
-  return computeDomainMetrics(checks, weights, (c) => positionOf(c, target).position);
+export function metricsForDomain(checks: readonly CheckInput[], weights: WeightSet, target: DomainTarget, ctr: CtrFn = ctrAt): DomainMetrics {
+  return computeDomainMetrics(checks, weights, (c) => positionOf(c, target).position, ctr);
 }
 
 // ─────────────────────────────────────────────────────────────

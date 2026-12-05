@@ -2,8 +2,7 @@
  * Client autonome de l'appel FACTURÉ « intersection de domaines » de l'API Backlinks de DataForSEO
  * (`POST /v3/backlinks/domain_intersection/live`), qui sert l'écart de liens avec les concurrents.
  *
- * À FAIRE : ce client devrait rejoindre `client.ts` (membre `backlinks`, lot 2) plus tard ; il en est séparé seulement
- * parce que `client.ts` appartient à un autre lot. Il reproduit À L'IDENTIQUE les garde-fous de `billedLiveWithCost` et
+ * Note : ce client est volontairement séparé de `client.ts` (appel unique, sans effet sur les autres appels Backlinks). Il reproduit À L'IDENTIQUE les garde-fous de `billedLiveWithCost` et
  * `backlinksCall` de `client.ts` :
  *  - plafond mensuel vérifié AVANT l'envoi (dépense du mois + estimation > plafond → `DataForSeoCapReachedError`, rien
  *    n'est envoyé) ;
@@ -122,11 +121,6 @@ function requireOk(task: TaskEnvelope | undefined): TaskEnvelope {
 function clampLimit(limit: number): number {
   const n = Number.isFinite(limit) ? Math.floor(limit) : 1;
   return Math.min(BACKLINKS_MAX_ROWS_PER_REQUEST, Math.max(1, n));
-}
-
-/** Coût estimé d'un appel demandant `limit` lignes (même tarif que les autres appels Backlinks). */
-export function estimateIntersectionCost(limit: number): number {
-  return estimateBacklinksCost(clampLimit(limit));
 }
 
 // ─────────────────────────────────────────────────────────────

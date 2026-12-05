@@ -109,6 +109,11 @@ describe("Alertes par e-mail", () => {
     expect(h).toContain('type="email"');
     expect(h).toContain("Les e-mails partent du compte expéditeur utilisé pour les rapports de ce site. Sans rapport configuré, aucun e-mail n&#x27;est envoyé.");
     expect(h).toContain("heures calmes");
+    // Ce qui gouverne l'envoi et ce qui part à l'activation.
+    expect(h).toContain("« Alertes de ce site »");
+    expect(h).toContain("« Alertes SEO » de la page Alertes");
+    expect(h).toContain("Les hausses inhabituelles du trafic ne sont jamais envoyées");
+    expect(h).toContain("le premier e-mail reprend aussi les alertes encore ouvertes des 12 dernières heures");
     expect(h).toMatch(/<button[^>]*disabled[^>]*>Enregistrer l&#x27;e-mail<\/button>/);
     expect(h).not.toContain('role="alert"');
   });

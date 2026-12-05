@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDataForSeoClient } from "@/lib/dataforseo/client";
 import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend-prisma";
 import { createFakeDataForSeo, TEST_NOW, type FakeDataForSeo, type FakeDataForSeoOptions } from "@/lib/seo/rank-collect-testkit";
@@ -398,6 +398,31 @@ describe("collectRanks", () => {
     expect(rows.length).toBe(report.ingested);
     expect(rows.every((r) => r.siteId === null)).toBe(true);
     expect(await markers()).toHaveLength(0);
+  });
+
+  it("(15) une question en conflit n'empêche pas d'enregistrer les suivantes, et l'erreur est journalisée", async () => {
+    await addSite("siteA");
+    await addKeyword("k1", "siteA", "audit seo");
+    await db.prisma.seoPaaQuestion.deleteMany();
+    const fake = fakeServer({ serpFor: (task) => ({ paaQuestions: task.device === "desktop" ? ["Q1 ?", "Q2 ?", "Q3 ?"] : [] }) });
+    await pass(fake);
+    // Conflit simulé sur la deuxième question (comme une écriture concurrente qui heurte l'unicité).
+    await db.prisma.$executeRawUnsafe(
+      `CREATE TRIGGER paa_conflit BEFORE INSERT ON SeoPaaQuestion WHEN NEW.question = 'Q2 ?' BEGIN SELECT RAISE(ABORT, 'conflit simulé'); END`,
+    );
+    const erreur = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const report = await pass(fake);
+      expect(report).toMatchObject({ ingested: 2, ingestErrors: 0 });
+      expect(await db.prisma.seoRankCheck.count()).toBe(2);
+      const questions = (await db.prisma.seoPaaQuestion.findMany({ orderBy: { question: "asc" } })).map((r) => r.question);
+      expect(questions).toEqual(["Q1 ?", "Q3 ?"]);
+      expect(erreur).toHaveBeenCalledTimes(1);
+    } finally {
+      erreur.mockRestore();
+      await db.prisma.$executeRawUnsafe("DROP TRIGGER IF EXISTS paa_conflit");
+      await db.prisma.seoPaaQuestion.deleteMany();
+    }
   });
 
   it("(11) portée SUBFOLDER : premier résultat dont l'URL est dans le dossier", async () => {

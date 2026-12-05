@@ -134,7 +134,7 @@ export async function runDueVisibilitySchedules(now: Date = new Date(), deps: Sc
     const next = computeNextRunAt(row.frequency, row.day, now);
     // Réservation : seul l'appel qui voit encore l'ancien `nextRunAt` l'emporte.
     const claim = await prisma.seoAiVisibilitySchedule.updateMany({
-      where: { id: row.id, nextRunAt: row.nextRunAt, frequency: row.frequency, maxCostUsd: { not: null } },
+      where: { id: row.id, nextRunAt: row.nextRunAt, frequency: row.frequency, maxCostUsd: row.maxCostUsd },
       data: { nextRunAt: next },
     });
     if (claim.count === 0) {

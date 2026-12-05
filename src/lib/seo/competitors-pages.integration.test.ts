@@ -252,6 +252,39 @@ describe("checkCompetitorSitemap : découverte, statuts et robots.txt", () => {
     expect((await checkCompetitorSitemap({ siteId, competitorId, deps: web.deps() })).baseline).toBe(true);
   });
 
+  it("contrôle simultané (autre processus) : le doublon (siteId, url) n'annule pas le contrôle, il est rejoué", async () => {
+    const web = new FakeWeb({
+      "https://rival.com/robots.txt": { body: "Sitemap: https://rival.com/sitemap.xml\n" },
+      "https://rival.com/sitemap.xml": { body: urlset([page(1), page(2)]) },
+    });
+    // Un autre processus enregistre page(1) entre la lecture de l'état connu et l'écriture de ce contrôle.
+    let injected = false;
+    const racing = new Proxy(prisma, {
+      get(target, prop, receiver) {
+        if (prop !== "seoCompetitorPage") return Reflect.get(target, prop, receiver);
+        return new Proxy(target.seoCompetitorPage, {
+          get(delegate, key, r) {
+            if (key !== "findMany") return Reflect.get(delegate, key, r);
+            return async (args: Parameters<typeof delegate.findMany>[0]) => {
+              const rows = await delegate.findMany(args);
+              if (!injected) {
+                injected = true;
+                await delegate.create({ data: { siteId, domain: "rival.com", url: page(1), firstSeenAt: web.now, lastSeenAt: web.now } });
+              }
+              return rows;
+            };
+          },
+        });
+      },
+    }) as typeof prisma;
+
+    const result = await checkCompetitorSitemap({ siteId, competitorId, deps: { ...web.deps(), prisma: racing } });
+    expect(injected).toBe(true);
+    expect(result).toMatchObject({ status: "ok", baseline: true, newPages: 0 });
+    expect(await prisma.seoCompetitorPage.count({ where: { siteId } })).toBe(2);
+    expect((await prisma.siteCompetitor.findUniqueOrThrow({ where: { id: competitorId } })).sitemapStatus).toBe("ok");
+  });
+
   it("concurrent inconnu pour ce site : refus not_found", async () => {
     const web = new FakeWeb({});
     await expect(checkCompetitorSitemap({ siteId, competitorId: "inconnu", deps: web.deps() })).rejects.toMatchObject({ code: "not_found" });

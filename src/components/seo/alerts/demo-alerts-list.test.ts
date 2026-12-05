@@ -25,6 +25,12 @@ describe("démonstration des alertes", () => {
     }
   });
 
+  it("la variation inhabituelle annonce la bonne méthode (médiane, pas moyenne)", async () => {
+    const anomalies = (await make().listAlerts()).filter((a) => a.kind === "traffic_anomaly");
+    expect(anomalies.length).toBeGreaterThan(0);
+    for (const a of anomalies) expect(a.detail.note ?? "").not.toMatch(/moyenne/i);
+  });
+
   it("est reproductible pour un même instant", async () => {
     expect(await make().listAlerts()).toEqual(await make().listAlerts());
   });

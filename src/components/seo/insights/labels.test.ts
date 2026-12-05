@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_TEXT } from "@/lib/seo/insights/rules";
 import { INSIGHTS_EMPTY_TEXT, INSIGHTS_ERROR_TEXT, SEVERITY_BADGE_CLASS, SEVERITY_LABEL } from "./labels";
 
 describe("libellés des points d'attention", () => {
@@ -10,7 +9,7 @@ describe("libellés des points d'attention", () => {
     }
   });
   it("textes d'état", () => {
-    expect(INSIGHTS_EMPTY_TEXT).toBe(EMPTY_TEXT);
+    expect(INSIGHTS_EMPTY_TEXT).toBe("Rien de particulier à signaler sur les 28 derniers jours.");
     expect(INSIGHTS_ERROR_TEXT).toBe("Les points d'attention n'ont pas pu être calculés. Le reste de la page n'est pas concerné.");
   });
 });

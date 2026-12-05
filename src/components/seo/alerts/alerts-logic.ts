@@ -142,6 +142,7 @@ export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, sit
     case "new_keywords":
       return { href: `${base}/search-console`, label: "Voir la Search Console", external: false };
     case "traffic_drop":
+    case "traffic_anomaly":
       return { href: `${base}/trafic`, label: "Voir le trafic", external: false };
     case "new_blocking_issue":
       return { href: `${base}/audit/problemes`, label: "Voir les problèmes", external: false };

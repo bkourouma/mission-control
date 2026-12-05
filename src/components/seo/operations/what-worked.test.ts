@@ -25,4 +25,16 @@ describe("WhatWorked", () => {
   it("vue : synthèse puis liste des actions", () => {
     expect(norm(renderToStaticMarkup(createElement(WhatWorkedView, { bilan: demoBilan() })))).toContain("Synthèse par type d'action");
   });
+  it("hiérarchie des titres : sous-titres un niveau sous le titre, quel que soit le niveau de départ", () => {
+    const niveaux = (h: string) => [...h.matchAll(/<h([1-6])[ >]/g)].map((m) => Number(m[1]));
+    const sous = norm(renderToStaticMarkup(createElement(WhatWorked, { siteId: "s1", demo: true })));
+    expect(niveaux(sous)[0]).toBe(2);
+    expect(niveaux(sous).slice(1)).toContain(3);
+    expect(niveaux(sous)).not.toContain(1);
+    const h3 = norm(renderToStaticMarkup(createElement(WhatWorked, { siteId: "s1", demo: true, headingLevel: 3 })));
+    const n = niveaux(h3);
+    expect(n[0]).toBe(3);
+    expect(n.slice(1).every((x) => x >= 4)).toBe(true); // aucun sous-titre au niveau du titre
+    expect(n).toContain(5); // titres des actions
+  });
 });

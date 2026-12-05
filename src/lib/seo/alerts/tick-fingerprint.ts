@@ -19,6 +19,11 @@ export interface FingerprintParts {
   lastAuditFinishedAt: Date | null;
   /** Dernier jour Search Console importé (AAAA-MM-JJ). */
   lastGscDate: string | null;
+  /**
+   * Fin du dernier import Search Console réussi : un import qui ne reçoit aucune ligne (chute du trafic à zéro) ne change
+   * pas `lastGscDate` mais peut rendre un jour jugeable (voir anomaly.ts). Facultatif : absent, rien ne change.
+   */
+  lastGscSyncAt?: Date | null;
   /** Dernière modification des réglages d'alertes du site (null = aucune ligne). */
   settingsUpdatedAt: Date | null;
   /** Règles personnalisées : nombre et dernière modification. */
@@ -47,6 +52,7 @@ export function buildFingerprint(p: FingerprintParts): string {
     p.lastAuditId,
     t(p.lastAuditFinishedAt),
     p.lastGscDate,
+    t(p.lastGscSyncAt ?? null),
     t(p.settingsUpdatedAt),
     p.ruleCount,
     t(p.rulesUpdatedAt),

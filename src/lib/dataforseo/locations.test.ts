@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findBestLocationMatch, locationDisplayLabel, matchLocation, type DataForSeoLocation } from "./locations";
+import { locationDisplayLabel, matchLocation, type DataForSeoLocation } from "./locations";
 
 const loc = (code: number, name: string, type: string | null = "City"): DataForSeoLocation => ({ code, name, countryIso: "CI", type });
 
@@ -48,14 +48,6 @@ describe("matchLocation", () => {
   it("sans ville du même nom, un lieu d'un autre type est accepté ; deux du même type : ambiguïté", () => {
     expect(matchLocation([loc(1, "Lagunes,Ivory Coast", "Region")], "Lagunes")).toMatchObject({ status: "found" });
     expect(matchLocation([loc(1, "Nord,Ivory Coast", "Region"), loc(2, "Nord,Ivory Coast", "Department")], "Nord").status).toBe("ambiguous");
-  });
-});
-
-describe("findBestLocationMatch", () => {
-  it("renvoie le lieu, ou null si introuvable ou ambigu", () => {
-    expect(findBestLocationMatch(CI, "Bouaké")?.code).toBe(1003);
-    expect(findBestLocationMatch(CI, "Korhogo")).toBeNull();
-    expect(findBestLocationMatch(CI, "Saint-Denis")).toBeNull();
   });
 });
 

@@ -9,8 +9,3 @@ export function forecastSummary(data: ForecastOk): string {
   const weeks = data.forecast.length;
   return `Dans ${weeks} ${weeks > 1 ? "semaines" : "semaine"} : environ ${formatCount(last.value)} clics par semaine (entre ${formatCount(last.low)} et ${formatCount(last.high)}).`;
 }
-
-/** Dernière valeur observée, pour situer la prévision. */
-export function lastObserved(data: ForecastOk): number {
-  return data.history[data.history.length - 1].clicks;
-}

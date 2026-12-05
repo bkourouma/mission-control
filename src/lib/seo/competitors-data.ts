@@ -33,6 +33,9 @@ import {
   variationDepth,
 } from "./competitors-rank";
 import type { CheckInput } from "./competitors-rank";
+import { ctrAt, ctrFromCurve, type CtrFn } from "./rank-ctr";
+import { curveForRankDevice } from "./rank-ctr-calibration";
+import { loadCtrCurves } from "./rank-ctr-store";
 import { competitorsHoldingFeature, occupiedFeatureTotal } from "./rank-feature-holders";
 import { MAX_TRACKED_COMPETITORS, RANK_DEVICES, parseFeatureHolders, parseRankResults, parseSerpFeatures } from "./rank-types";
 import type { FeatureHolders, IsoDay, RankDevice, SerpFeature, VariationWindow } from "./rank-types";
@@ -246,6 +249,9 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     ...site.competitors.map((c) => ({ domain: c.domain, name: c.name, isSite: false })),
   ];
   const volumes = new VolumeCache();
+  // Même courbe de taux de clic que les écrans Positions (calibrée du site pour l'appareil, sinon standard), pour le site et les concurrents.
+  const chosenCurve = curveForRankDevice(await loadCtrCurves(siteId), opts.device);
+  const ctr: CtrFn = chosenCurve ? ctrFromCurve(chosenCurve.points) : ctrAt;
   const metricsByWeek = new Map<IsoDay, Map<string, DomainMetrics>>();
   let latestChecks: WeekCheck[] = [];
   let latestWeights = computeWeights([]);
@@ -256,7 +262,7 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     const checks = await loadWeek(site, opts.device, week, volumes, week === latestWeek);
     const weights = computeWeights(checks);
     const perDomain = new Map<string, DomainMetrics>();
-    for (const t of targets) perDomain.set(t.domain, metricsForDomain(checks, weights, t));
+    for (const t of targets) perDomain.set(t.domain, metricsForDomain(checks, weights, t, ctr));
     metricsByWeek.set(week, perDomain);
     if (week === latestWeek) {
       latestChecks = checks.map((c) => ({ ...c, results: [] })); // les entrées ne servent plus : on les libère

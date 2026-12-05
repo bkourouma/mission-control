@@ -173,6 +173,24 @@ describe("runDueVisibilitySchedules", () => {
     expect(x.skipped + y.skipped).toBe(1);
   });
 
+  it("coût maximal baissé entre la lecture et la réservation : le relevé ne part pas", async () => {
+    const s = await mkSite();
+    await mkPlan(s.id, { maxCostUsd: 5 });
+    const original = db.prisma.seoAiVisibilitySchedule.findMany.bind(db.prisma.seoAiVisibilitySchedule);
+    const spy = vi.spyOn(db.prisma.seoAiVisibilitySchedule, "findMany").mockImplementationOnce(((args: Parameters<typeof original>[0]) =>
+      original(args).then(async (rows) => {
+        // L'utilisateur baisse le plafond APRÈS la lecture des planifications dues.
+        await db.prisma.seoAiVisibilitySchedule.update({ where: { siteId: s.id }, data: { maxCostUsd: 0.5 } });
+        return rows;
+      })) as never);
+    const start = vi.fn(async () => ({ id: "run-late" }));
+    const r = await sch.runDueVisibilitySchedules(NOW, { start, quote: cheapQuote(1) });
+    spy.mockRestore();
+    expect(start).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ checked: 1, started: 0, skipped: 1 });
+    expect((await plan(s.id)).nextRunAt?.toISOString()).toBe(PAST.toISOString()); // rien n'a été réservé : le prochain passage reprendra
+  });
+
   it("borne le nombre de planifications par passage", async () => {
     for (let i = 0; i < 22; i++) {
       const s = await mkSite(`n${i}`);

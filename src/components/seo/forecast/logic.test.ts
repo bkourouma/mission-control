@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forecastSummary, lastObserved, type ForecastOk } from "./logic";
+import { forecastSummary, type ForecastOk } from "./logic";
 
 const data: ForecastOk = {
   state: "ok",
@@ -14,6 +14,5 @@ describe("résumé de la prévision", () => {
   it("formule la fourchette en français", () => {
     const s = forecastSummary(data).replace(/\s/g, " ");
     expect(s).toBe("Dans 1 semaine : environ 340 clics par semaine (entre 250 et 430).");
-    expect(lastObserved(data)).toBe(300);
   });
 });

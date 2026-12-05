@@ -1,5 +1,6 @@
 /** Fenêtres de temps des points d'attention (logique pure : aucun accès à la base). */
-import { GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
+import { lastGscDay } from "@/lib/seo/alerts/gsc-rules";
+import { shiftDays } from "@/lib/seo/period";
 import type { DateRange } from "@/lib/seo/types";
 
 export const WINDOW_DAYS = 28;
@@ -9,9 +10,12 @@ export interface InsightWindows {
   previous: DateRange;
 }
 
-/** 28 derniers jours complets (les 2 derniers jours, incomplets chez Google, sont ignorés) et les 28 précédents. */
+/**
+ * 28 derniers jours complets et les 28 précédents. Le dernier jour est celui que Google peut avoir publié : « aujourd'hui »
+ * à Los Angeles (fuseau des jours Search Console) moins le délai de publication, comme l'import et les alertes.
+ */
 export function insightWindows(now: Date = new Date()): InsightWindows {
-  const end = shiftDays(todayIso(now), -GSC_LAG_DAYS);
+  const end = lastGscDay(now);
   const start = shiftDays(end, -(WINDOW_DAYS - 1));
   const prevEnd = shiftDays(start, -1);
   return { current: { from: start, to: end }, previous: { from: shiftDays(prevEnd, -(WINDOW_DAYS - 1)), to: prevEnd } };

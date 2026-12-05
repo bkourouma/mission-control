@@ -54,8 +54,12 @@ export function WebVitalsSettingsView({ keyState, maxBeaconsPerMinute, archived 
       <div>
         <h3 className="text-sm font-semibold">Vitesse réelle chez vos visiteurs</h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          Une petite balise ajoutée à votre site mesure, sur les appareils de vos visiteurs, le temps d&apos;affichage, la réactivité et la stabilité des pages. Aucune donnée personnelle n&apos;est collectée : ni adresse IP, ni cookie.
+          Une petite balise ajoutée à votre site mesure, sur les appareils de vos visiteurs, le temps d&apos;affichage, la réactivité et la stabilité des pages. Elle ne collecte ni adresse IP, ni cookie.
         </p>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+          <li>L&apos;adresse de vos pages est enregistrée sans ses paramètres. Si une adresse contient une information personnelle (jeton, nom), elle sera enregistrée telle quelle.</li>
+          <li>La balise rend visible l&apos;adresse de ce tableau de bord dans le code de votre site.</li>
+        </ul>
       </div>
 
       {error && (

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findOwnRank, ownedFeatures, toRankResults, type SerpTaskInput } from "./index";
+import { parseSerpTask, MAX_PAA_QUESTIONS, MAX_PAA_QUESTION_LENGTH } from "./serp-parse";
+import { paaElement, paaTaskFixture } from "./serp-paa.fixture";
 import { envelope, makeClient, mockTransport } from "./test-helpers";
 
 function inputs(n: number, extra: Partial<SerpTaskInput> = {}): SerpTaskInput[] {
@@ -233,6 +235,7 @@ describe("serp.getTask et analyse", () => {
     expect(parsed.featureDomains.featured_snippet).toEqual(["snippet.com"]);
     expect(parsed.featureDomains.local_pack).toEqual(["local.ci"]);
     expect(parsed.featureDomains.people_also_ask).toEqual(["paa.com"]);
+    expect(parsed.paaQuestions).toBeUndefined();
     expect(parsed.featureDomains.knowledge_graph).toEqual(["fr.wikipedia.org"]);
     expect(parsed.featureDomains.images).toEqual(["img.com"]);
     expect(parsed.featureDomains.video).toEqual(["youtube.com", "mon-site.com"]);
@@ -323,5 +326,59 @@ describe("serp.getTask et analyse", () => {
     expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud" });
     expect(parsed.organic[1]).toMatchObject({ rank: 4, domain: "cliniquepro.ci", url: "https://cliniquepro.ci/blog" });
     expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: "https://www.google.com/goto?url=CAESnwEBxCJF" });
+  });
+});
+
+describe("analyse des questions « Autres questions posées »", () => {
+  const NOW = new Date("2026-12-05T00:00:00Z");
+
+  it("extrait le texte des questions (forme réaliste) sans toucher au reste de l'analyse", () => {
+    const parsed = parseSerpTask(paaTaskFixture([paaElement("Quel est le prix d'un logiciel de clinique ?"), paaElement("Comment choisir un logiciel de clinique ?", "autre.example.org")]), NOW)!;
+    expect(parsed.paaQuestions).toEqual(["Quel est le prix d'un logiciel de clinique ?", "Comment choisir un logiciel de clinique ?"]);
+    expect(parsed.features).toEqual(["people_also_ask"]);
+    expect(parsed.featureDomains.people_also_ask).toEqual(["reponse.example.org", "autre.example.org"]);
+    expect(parsed.organic).toHaveLength(1);
+  });
+
+  it("accepte `question` à la place de `title`, ignore les éléments vides, normalise les espaces, dédoublonne sans tenir compte de la casse", () => {
+    const parsed = parseSerpTask(
+      paaTaskFixture([
+        { type: "people_also_ask_element", question: "  Combien   coûte\n un logiciel ?  " },
+        { type: "people_also_ask_element", title: "combien coûte un logiciel ?" },
+        { type: "people_also_ask_element", title: "   " },
+        { type: "people_also_ask_element" },
+        { type: "people_also_ask_element", title: 42 },
+        null,
+        "bizarre",
+        paaElement("Autre question ?"),
+      ]),
+      NOW,
+    )!;
+    expect(parsed.paaQuestions).toEqual(["Combien coûte un logiciel ?", "Autre question ?"]);
+  });
+
+  it("borne la longueur (300 caractères) et le nombre (20) de questions", () => {
+    const long = "q".repeat(500);
+    const many = Array.from({ length: 30 }, (_, i) => paaElement(`Question numéro ${i} ?`));
+    const parsed = parseSerpTask(paaTaskFixture([paaElement(long), ...many]), NOW)!;
+    expect(parsed.paaQuestions).toHaveLength(MAX_PAA_QUESTIONS);
+    expect(parsed.paaQuestions![0]).toHaveLength(MAX_PAA_QUESTION_LENGTH);
+  });
+
+  it("plusieurs blocs : questions réunies et dédoublonnées", () => {
+    const parsed = parseSerpTask(paaTaskFixture([paaElement("A ?")], [{ type: "people_also_ask", items: [paaElement("a ?"), paaElement("B ?")] }]), NOW)!;
+    expect(parsed.paaQuestions).toEqual(["A ?", "B ?"]);
+  });
+
+  it("élément absent, vide ou de forme inattendue : champ absent, aucune exception", () => {
+    expect(parseSerpTask(paaTaskFixture([]), NOW)!.paaQuestions).toBeUndefined();
+    expect(parseSerpTask(paaTaskFixture([{ type: "people_also_ask_element" }]), NOW)!.paaQuestions).toBeUndefined();
+    const noBlock = paaTaskFixture([]);
+    ((noBlock.result as Array<{ items: unknown[] }>)[0]!.items as unknown[]).splice(1, 1);
+    expect(parseSerpTask(noBlock, NOW)!.paaQuestions).toBeUndefined();
+    for (const weird of [{ type: "people_also_ask", items: "oups" }, { type: "people_also_ask", items: { a: 1 } }, { type: "people_also_ask" }, { type: "people_also_ask", items: [[], 3, true] }]) {
+      expect(() => parseSerpTask(paaTaskFixture([], [weird]), NOW)).not.toThrow();
+      expect(parseSerpTask(paaTaskFixture([], [weird]), NOW)!.paaQuestions).toBeUndefined();
+    }
   });
 });

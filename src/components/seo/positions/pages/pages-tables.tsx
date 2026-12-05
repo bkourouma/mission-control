@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { IMPRESSIONS_MENTION, impressionDemandTitle } from "@/components/seo/rank/estimation";
 import { PageUrl } from "@/components/seo/rank/panel";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { formatCount, formatPosition } from "@/components/seo/ui/format";
@@ -53,7 +54,10 @@ const PAGE_COLUMNS: DataColumn<PageRow>[] = [
               </span>
               <PlacesChange places={k.places} />
               <span className="text-muted-foreground">Volume {volumeText(k.volume)}</span>
-              <span className="text-muted-foreground">Trafic {k.estimatedTraffic === null ? "—" : formatCount(k.estimatedTraffic)}</span>
+              <span className="text-muted-foreground" title={impressionDemandTitle(k.impressionDemand) ?? undefined}>
+                Trafic {k.estimatedTraffic === null ? "—" : formatCount(k.estimatedTraffic)}
+                {k.estimatedTraffic !== null && impressionDemandTitle(k.impressionDemand) ? ` (${IMPRESSIONS_MENTION})` : ""}
+              </span>
             </li>
           ))}
         </ul>

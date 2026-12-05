@@ -33,6 +33,7 @@ import {
   type KeywordListSummary,
   type KeywordSearchParams,
 } from "@/lib/seo/keywords-research/types";
+import type { PaaQuestionDto } from "@/lib/seo/rank-paa-types";
 import { COST_CHANGED_NOTICE, CodedApiError, CostChangedError } from "./api-errors";
 import type {
   AddItemsResult,
@@ -475,6 +476,12 @@ export function createRemoteKeywordsApi(siteId: string): KeywordsApi {
     },
     async updateItem(listId, itemId, input) {
       return (await json<{ item: KeywordListItemDto }>(`${listUrl(listId)}/elements/${encodeURIComponent(itemId)}`, { method: "PATCH", body: input })).item;
+    },
+
+    // Questions « Autres questions posées » (lecture gratuite)
+    async listQuestions(options = {}) {
+      const body = await json<{ questions?: PaaQuestionDto[]; truncated?: boolean }>(`${base}/questions?${query({ mot: options.keyword, limite: options.limit })}`);
+      return { questions: Array.isArray(body?.questions) ? body.questions : [], truncated: body?.truncated === true };
     },
 
     // Envois et exports

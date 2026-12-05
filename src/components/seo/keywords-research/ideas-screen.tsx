@@ -35,6 +35,7 @@ import {
   type ModeResults,
 } from "./ideas-screen-logic";
 import { IdeasTable } from "./ideas-table";
+import { PaaPanel } from "./paa-panel";
 import { formatUsd } from "./keyword-format";
 import { QuotePanel } from "./quote-panel";
 import { SearchBar } from "./search-bar";
@@ -278,6 +279,8 @@ export function IdeasScreen({
           )}
         </div>
       </div>
+
+      <PaaPanel api={keywords} context={context} />
     </div>
   );
 }

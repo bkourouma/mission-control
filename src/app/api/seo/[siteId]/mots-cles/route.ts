@@ -16,7 +16,7 @@ export const GET = apiHandler(async (req: NextRequest, ctx: RouteContext<"/api/s
   return Response.json(await listSiteKeywords(siteId, { status: query.status, tag: query.tag, search: query.q }), { headers: { "Cache-Control": "no-store" } });
 });
 
-/** Ajoute un mot-clé (`{ query, … }`) ou plusieurs (`{ items: [...] }`) au suivi ; répond avec le rapport d'ajout. */
+/** Ajoute un mot-clé (`{ query, city?, … }`) ou plusieurs (`{ items: [...] }`) au suivi ; répond avec le rapport d'ajout. */
 export const POST = apiHandler(async (req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/mots-cles">) => {
   const { siteId } = await ctx.params;
   const body = keywordAddSchema.parse(await readJson(req));

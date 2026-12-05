@@ -15,6 +15,7 @@ import {
   type PlanSite,
   type PlannedTask,
 } from "@/lib/seo/rank-collect-logic";
+import { recordPaaQuestions } from "@/lib/seo/rank-paa";
 import { loadOpenWeeklyFailures, pruneRankEvents, recordRankEvent } from "@/lib/seo/rank-events";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { ON_DEMAND_TAG_SUFFIX, type FailureSource } from "@/lib/seo/rank-releve-types";
@@ -160,6 +161,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
     string,
     {
       id: string;
+      query: string;
       siteDomain: string;
       locationCode: number | null;
       languageCode: string | null;
@@ -171,6 +173,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       where: { id: { in: part } },
       select: {
         id: true,
+        query: true,
         siteDomain: true,
         locationCode: true,
         languageCode: true,
@@ -223,6 +226,22 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
         create: { siteId: site?.id ?? null, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart, languageCode, ...rest },
         update: { siteId: site?.id ?? null, languageCode, ...rest },
       });
+      // Questions « Autres questions posées » : bonus gratuit tiré du relevé déjà payé, jamais bloquant (pas pour un relevé orphelin).
+      if (site && parsed.paaQuestions && parsed.paaQuestions.length > 0) {
+        try {
+          await recordPaaQuestions(db, {
+            siteId: site.id,
+            keywordId: key.keywordId,
+            keyword: keyword.query,
+            locationCode: key.locationCode,
+            languageCode,
+            questions: parsed.paaQuestions,
+            now,
+          });
+        } catch {
+          // table indisponible ou écriture refusée : le relevé de positions est déjà écrit
+        }
+      }
       await deleteMarkers(db, [task.tag]);
       report.ingested++;
       if (key.onDemand) {

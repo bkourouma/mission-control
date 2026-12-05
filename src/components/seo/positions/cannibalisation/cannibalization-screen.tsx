@@ -1,5 +1,6 @@
 import { CheckCircle2 } from "lucide-react";
 import { PositionValue } from "@/components/seo/rank/cells";
+import { IMPRESSIONS_MENTION, impressionDemandTitle } from "@/components/seo/rank/estimation";
 import { Panel, PageUrl } from "@/components/seo/rank/panel";
 import { weekLabel } from "@/components/seo/rank/logic";
 import { urlMatchesTarget } from "@/lib/seo/rank-metrics-core";
@@ -86,8 +87,9 @@ export function CannibalizationScreen({ view }: { view: CannibalizationView }) {
                       <span className="text-xs text-muted-foreground">
                         {k.urls.length} pages en concurrence · position <PositionValue position={k.position} className="text-foreground" />
                       </span>
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground" title={impressionDemandTitle(k.impressionDemand) ?? undefined}>
                         Volume {k.volume === null ? "—" : formatCount(k.volume)} · trafic en jeu {k.estimatedTraffic === null ? "—" : `${formatCount(k.estimatedTraffic)}/mois`}
+                        {k.estimatedTraffic !== null && impressionDemandTitle(k.impressionDemand) ? ` (${IMPRESSIONS_MENTION})` : ""}
                       </span>
                     </summary>
                     <div className="space-y-3 border-t border-border px-3 py-3 text-sm">

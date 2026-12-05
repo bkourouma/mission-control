@@ -45,6 +45,21 @@ describe("isRefusedProposal", () => {
 });
 
 describe("loadKeywordAdmin", () => {
+  it("indique le lieu d'un mot-clé retiré seulement s'il diffère de celui du site", async () => {
+    const site = await mkSite({ country: "ci" });
+    await mkKeyword(site.id, "en ville", { status: "REJECTED", source: "manual", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" });
+    await mkKeyword(site.id, "en ville sans libelle", { status: "REJECTED", source: "manual", locationCode: 1003 });
+    await mkKeyword(site.id, "comme le site", { status: "REJECTED", source: "manual", locationCode: 2384, locationLabel: "Côte d'Ivoire" });
+    await mkKeyword(site.id, "sans lieu", { status: "REJECTED", source: "manual" });
+    const view = await admin.loadKeywordAdmin(site.id);
+    expect(Object.fromEntries(view.retired.map((k) => [k.query, k.place]))).toEqual({
+      "en ville": "Abidjan, Côte d'Ivoire",
+      "en ville sans libelle": "Lieu 1003",
+      "comme le site": null,
+      "sans lieu": null,
+    });
+  });
+
   it("distingue retirés et propositions refusées", async () => {
     const site = await mkSite();
     await mkKeyword(site.id, "propose refuse", { status: "REJECTED", source: "agent" });
@@ -76,6 +91,6 @@ describe("loadKeywordAdmin", () => {
   });
 
   it("site inconnu : vue vide", async () => {
-    expect(await admin.loadKeywordAdmin("inconnu")).toEqual({ retired: [], refusedProposals: [], orphans: { count: 0, attachable: 0 } });
+    expect(await admin.loadKeywordAdmin("inconnu")).toEqual({ retired: [], refusedProposals: [], orphans: { count: 0, attachable: 0 }, maxKeywords: 500 });
   });
 });

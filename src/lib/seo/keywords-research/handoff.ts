@@ -1,6 +1,6 @@
 /**
  * Envois en un clic d'un mot-clé de la recherche vers le suivi des positions ou vers la rédaction (F13).
- * Le suivi réutilise `addSiteKeywords` (plafond de 500 mots-clés suivis, rattachement au site, refus d'un site archivé) ;
+ * Le suivi réutilise `addSiteKeywords` (plafond de mots-clés suivis, 500 par défaut, rattachement au site, refus d'un site archivé) ;
  * la rédaction crée un brouillon vide (via `createDocument`), sans aucun appel payant.
  */
 import { prisma } from "@/lib/db";

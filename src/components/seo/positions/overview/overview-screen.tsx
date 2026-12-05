@@ -1,6 +1,7 @@
 "use client";
 
 import { DeviceBadge } from "@/components/seo/rank/cells";
+import { EstimationNote } from "@/components/seo/rank/estimation-note";
 import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import type { KeywordAdminView } from "@/lib/seo/rank-keyword-admin";
@@ -26,16 +27,21 @@ export function OverviewScreen({ context, view, admin, markers }: { context: Ran
 
   return (
     <div className="min-w-0 space-y-6">
-      {showCharts ? <OverviewCharts
-          series={view.series}
-          previousSeries={view.previousSeries}
-          compare={context.settings.period.compare && view.previousSeries.length > 0}
-          shareOfVoice={{ ...view.shareOfVoice, siteId: context.site.id }}
-          markers={markers}
-        /> : null}
+      {showCharts ? (
+        <div className="min-w-0 space-y-2">
+          <OverviewCharts
+            series={view.series}
+            previousSeries={view.previousSeries}
+            compare={context.settings.period.compare && view.previousSeries.length > 0}
+            shareOfVoice={{ ...view.shareOfVoice, siteId: context.site.id }}
+            markers={markers}
+          />
+          <EstimationNote curve={view.ctrCurve} coverage={view.demandCoverage} />
+        </div>
+      ) : null}
 
       {!readOnly || view.proposals.length > 0 || admin.refusedProposals.length > 0 ? (
-        <ProposalsPanel siteId={context.site.id} proposals={view.proposals} rejected={admin.refusedProposals} tracked={context.trackedKeywords} readOnly={readOnly} />
+        <ProposalsPanel siteId={context.site.id} proposals={view.proposals} rejected={admin.refusedProposals} tracked={context.trackedKeywords} maxKeywords={admin.maxKeywords} readOnly={readOnly} />
       ) : null}
 
       {showTable ? (
@@ -59,11 +65,11 @@ export function OverviewScreen({ context, view, admin, markers }: { context: Ran
         </section>
       ) : null}
 
-      <RetiredPanel siteId={context.site.id} retired={admin.retired} tracked={context.trackedKeywords} readOnly={readOnly} />
+      <RetiredPanel siteId={context.site.id} retired={admin.retired} tracked={context.trackedKeywords} maxKeywords={admin.maxKeywords} readOnly={readOnly} />
 
-      {!readOnly ? <OrphansPanel siteId={context.site.id} orphans={admin.orphans} /> : null}
+      {!readOnly ? <OrphansPanel siteId={context.site.id} orphans={admin.orphans} maxKeywords={admin.maxKeywords} /> : null}
 
-      {!readOnly ? <ManagePanel siteId={context.site.id} tracked={context.trackedKeywords} knownQueries={view.rows.map((r) => r.query)} defaultOpen={noKeywords} /> : null}
+      {!readOnly ? <ManagePanel siteId={context.site.id} tracked={context.trackedKeywords} maxKeywords={admin.maxKeywords} knownQueries={view.rows.map((r) => r.query)} defaultOpen={noKeywords} /> : null}
     </div>
   );
 }

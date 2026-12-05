@@ -692,3 +692,35 @@ describe("relevé à la demande (:od)", () => {
     expect(failures.map((f) => (f.type === "failure" ? f.tag : null)).sort()).toEqual([`acc:k1:d:2384:${WEEK}`, `acc:k1:m:2384:${WEEK}`]);
   });
 });
+
+// ─────────────────────────────────────────────────────────────
+// Suivi par ville
+// ─────────────────────────────────────────────────────────────
+
+describe("suivi par ville", () => {
+  it("un mot-clé avec le lieu d'une ville : la tâche postée et le relevé portent ce lieu, les autres gardent le pays du site", async () => {
+    const CITY_CODE = 1010646; // lieu d'une ville du pays du site (valeur de test)
+    await addSite("siteVille");
+    await addKeyword("k1", "siteVille", "agence web", { locationCode: CITY_CODE, locationLabel: "Abidjan, Côte d'Ivoire" });
+    await addKeyword("k2", "siteVille", "audit seo");
+    const fake = fakeServer();
+    await pass(fake);
+
+    const body = fake.postBodies[0]!;
+    expect(body.map((b) => [b.keyword, b.device, b.location_code, b.tag])).toEqual([
+      ["agence web", "desktop", CITY_CODE, `acc:k1:d:${CITY_CODE}:${WEEK}`],
+      ["agence web", "mobile", CITY_CODE, `acc:k1:m:${CITY_CODE}:${WEEK}`],
+      ["audit seo", "desktop", 2384, `acc:k2:d:2384:${WEEK}`],
+      ["audit seo", "mobile", 2384, `acc:k2:m:2384:${WEEK}`],
+    ]);
+    expect(fake.tasks.filter((t) => t.keyword === "agence web").every((t) => t.locationCode === CITY_CODE)).toBe(true);
+
+    expect(await pass(fake)).toMatchObject({ ingested: 4, ingestErrors: 0 });
+    const rows = await checks();
+    expect(rows.filter((r) => r.keywordId === "k1").map((r) => [r.device, r.locationCode, r.siteId])).toEqual([
+      ["desktop", CITY_CODE, "siteVille"],
+      ["mobile", CITY_CODE, "siteVille"],
+    ]);
+    expect(rows.filter((r) => r.keywordId === "k2").map((r) => r.locationCode)).toEqual([2384, 2384]);
+  });
+});

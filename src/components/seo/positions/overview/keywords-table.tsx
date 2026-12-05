@@ -3,6 +3,7 @@
 import { ListFilter } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { FeatureChips, PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { ImpressionsMention } from "@/components/seo/rank/estimation-note";
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { formatCount } from "@/components/seo/ui/format";
@@ -150,6 +151,24 @@ export function buildColumns(
       render: (r) => (r.volume === null ? dash : formatCount(r.volume)),
     },
     {
+      key: "traffic",
+      header: "Trafic estimé",
+      numeric: true,
+      hideOnMobile: true,
+      title: "Visites mensuelles estimées : volume de recherche (ou, à défaut, vos impressions Google) × taux de clic de la position",
+      accessor: (r) => r.estimatedTraffic,
+      render: (r) =>
+        r.estimatedTraffic === null ? (
+          dash
+        ) : (
+          <div className="min-w-0">
+            {formatCount(r.estimatedTraffic)}
+            <ImpressionsMention impressionDemand={r.impressionDemand} />
+          </div>
+        ),
+      csv: (r) => r.estimatedTraffic,
+    },
+    {
       key: "difficulty",
       header: "Difficulté",
       numeric: true,
@@ -271,6 +290,12 @@ export function KeywordsTable({
           <div>
             <dt className="inline font-medium text-foreground">Volume : </dt>
             <dd className="inline">nombre de recherches par mois en moyenne ; la difficulté va de 0 (facile) à 100 (très difficile).</dd>
+          </div>
+          <div>
+            <dt className="inline font-medium text-foreground">Trafic estimé : </dt>
+            <dd className="inline">
+              visites mensuelles que la position devrait apporter. Sans volume de recherche connu, l&apos;estimation part de vos impressions Google sur la requête exacte (mention « d&apos;après vos impressions Google »).
+            </dd>
           </div>
           <div>
             <dt className="inline font-medium text-foreground">Éléments SERP : </dt>

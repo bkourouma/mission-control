@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/http";
 
 /** Mots-clés d'un site contre une VRAIE base SQLite temporaire (migrations réelles). */
@@ -94,6 +94,24 @@ describe("addSiteKeywords", () => {
     const first = await rowOf(site.id, "mot numero 0");
     await kw.removeSiteKeyword(site.id, first.id);
     await expect(kw.addSiteKeyword(site.id, { query: "de trop" }, { source: "manual" })).resolves.toMatchObject({ added: 1 });
+  });
+
+  it("plafond réglé par SEO_MAX_KEYWORDS_PER_SITE : refus et message avec la valeur réelle", async () => {
+    vi.stubEnv("SEO_MAX_KEYWORDS_PER_SITE", "3");
+    vi.resetModules();
+    const small = await import("@/lib/seo/site-keywords");
+    vi.unstubAllEnvs();
+    expect(small.MAX_SITE_KEYWORDS).toBe(3);
+    const site = await mkSite();
+    const report = await small.addSiteKeywords(site.id, bulk(5), { source: "csv" });
+    expect(report.added).toBe(3);
+    expect(report.overLimit).toHaveLength(2);
+    await expect(small.addSiteKeyword(site.id, { query: "de trop" }, { source: "manual" })).rejects.toMatchObject({
+      status: 409,
+      message: "Limite de 3 mots-clés suivis atteinte : écartez-en avant d'en ajouter.",
+    });
+    const { loadKeywordAdmin } = await import("@/lib/seo/rank-keyword-admin");
+    expect((await loadKeywordAdmin(site.id)).maxKeywords).toBe(3);
   });
 
   it("ajout unitaire invalide : 400", async () => {

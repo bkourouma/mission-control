@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { isoWeekKey } from "@/lib/alerts/rules";
+import { buildTrafficBlock } from "@/lib/seo/dashboard-logic";
 import type { AutopilotGithub } from "./ports";
 import { SITE_REPORTS_DIR } from "./types";
 
@@ -93,6 +94,8 @@ async function seedRichSite() {
       { siteId: site.id, date: "2026-10-10", device: "ALL", clicks: 100, impressions: 1000, ctr: 0.1, position: 10 },
       { siteId: site.id, date: "2026-10-20", device: "ALL", clicks: 50, impressions: 500, ctr: 0.1, position: 20 },
       { siteId: site.id, date: "2026-09-20", device: "ALL", clicks: 80, impressions: 800, ctr: 0.1, position: 12 },
+      // Données à jour : Google a livré jusqu'à la fin théorique (2026-10-29), la période n'est pas décalée.
+      { siteId: site.id, date: "2026-10-29", device: "ALL", clicks: 0, impressions: 0, ctr: 0, position: 0 },
     ],
   });
   await p.ga4DailyPage.createMany({
@@ -146,6 +149,8 @@ describe("generateStatusReport", () => {
     expect(d).toMatchObject({ siteId: site.id, siteName: "riche.example", domain: "riche.example", weekKey: WEEK_KEY, generatedAt: NOW.toISOString() });
     expect(d.health).toEqual({ score: 80, previous: 70, errors: 3, warnings: 7 });
     expect(d.search).toEqual({ clicks28d: 150, clicksPrevious28d: 80, impressions28d: 1500, averagePosition: 13.3 });
+    expect(d.period).toEqual({ from: "2026-10-02", to: "2026-10-29" });
+    expect(d.searchDataEnd).toEqual({ latest: "2026-10-29", shiftedDays: 0, stale: false });
     expect(d.ga4Sessions28d).toBe(40);
     expect(d.ga4SessionsPrevious28d).toBe(25);
     expect(d.positions).toMatchObject({ tracked: 3, top3: 1, top10: 2, top100: 3 });
@@ -197,6 +202,98 @@ describe("generateStatusReport", () => {
     expect(md).toContain("[PR n°20](https://github.com/acme/riche/pull/20)");
     expect(md).toContain("[PR n°21](https://github.com/acme/riche/pull/21)");
     expect(md.split("\n").filter((l) => /^#{1,6}\s/.test(l))).toHaveLength(12);
+  });
+});
+
+describe("generateStatusReport : période Search Console finie au dernier jour livré par Google", () => {
+  // NOW = 2026-10-31 10:00 UTC, soit 03:00 à Los Angeles : fin théorique = 2026-10-29.
+  const NOMINAL_TO = "2026-10-29";
+  const shift = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+  /** Une ligne GscDay (device ALL) par jour, des 90 jours précédant `lastDay` jusqu'à `lastDay` inclus (comme l'import : aucun trou). */
+  async function seedGsc(siteId: string, lastDay: string, clicksOf: (date: string) => number) {
+    await db.prisma.gscDay.deleteMany({ where: { siteId } });
+    await db.prisma.gscDay.createMany({
+      data: Array.from({ length: 90 }, (_, i) => shift(lastDay, -i)).map((date) => ({ siteId, date, device: "ALL", clicks: clicksOf(date), impressions: clicksOf(date) * 10, ctr: 0.1, position: 5 })),
+    });
+  }
+  const evolution = (d: { search: { clicks28d: number | null; clicksPrevious28d: number | null } }) =>
+    d.search.clicks28d === null || d.search.clicksPrevious28d === null ? null : (d.search.clicks28d - d.search.clicksPrevious28d) / d.search.clicksPrevious28d;
+  /** Lecture d'AVANT la correction : fenêtre finie à la fin théorique, jours non livrés absents. */
+  async function oldReading(siteId: string) {
+    const rows = await db.prisma.gscDay.findMany({ where: { siteId, device: "ALL" }, select: { date: true, clicks: true } });
+    return buildTrafficBlock(true, rows, NOMINAL_TO);
+  }
+
+  it("trafic stable : 0 % avec 0, 1, 2 ou 3 jours pas encore livrés (l'ancienne lecture concluait à une baisse de 4 à 11 %)", async () => {
+    const site = await mkSite("stable.example", { gscProperty: "sc-domain:stable.example", ga4PropertyId: "9" });
+    // GA4 à jour jusqu'à hier : ses deux fenêtres restent complètes quand la période recule.
+    await db.prisma.ga4DailyPage.createMany({ data: Array.from({ length: 90 }, (_, i) => ({ siteId: site.id, date: shift("2026-10-30", -i), landingPage: "/", sessions: 5, conversions: 0 })) });
+    for (const lag of [0, 1, 2, 3]) {
+      const latest = shift(NOMINAL_TO, -lag);
+      await seedGsc(site.id, latest, () => 10);
+      const d = await e.generateStatusReport(site.id, NOW);
+      expect(d.search).toMatchObject({ clicks28d: 280, clicksPrevious28d: 280, impressions28d: 2800 });
+      expect(evolution(d)).toBe(0);
+      expect(d.period).toEqual({ from: shift(latest, -27), to: latest });
+      expect(d.searchDataEnd).toEqual({ latest, shiftedDays: lag, stale: false });
+      expect(d.ga4Sessions28d).toBe(140);
+      expect(d.ga4SessionsPrevious28d).toBe(140);
+      const md = e.renderStatusReportMarkdown(d);
+      expect(md).toContain("280 clic(s) sur 28 jours (0 % par rapport aux 28 jours d'avant)");
+      // Preuve du défaut : l'ancienne lecture comptait 28 - lag jours contre 28.
+      const old = await oldReading(site.id);
+      expect(old.state === "OK" && old.clicks).toBe(280 - 10 * lag);
+      expect(old.state === "OK" && old.previousClicks).toBe(280);
+    }
+  });
+
+  it("vraie baisse, vraie hausse, stabilité : mêmes conclusions avec ou sans jours manquants en fin de fenêtre", async () => {
+    const site = await mkSite("sens.example", { gscProperty: "sc-domain:sens.example" });
+    const series: Record<string, (date: string) => number> = {
+      baisse: (date) => (date <= "2026-09-20" ? 20 : 10),
+      hausse: (date) => (date <= "2026-09-20" ? 10 : 20),
+      stable: () => 7,
+    };
+    const sign = (x: number | null) => (x === null ? null : Math.sign(Math.round(x * 1000)));
+    for (const [name, clicksOf] of Object.entries(series)) {
+      await seedGsc(site.id, NOMINAL_TO, clicksOf);
+      const complete = sign(evolution(await e.generateStatusReport(site.id, NOW)));
+      expect(complete, name).toBe(name === "baisse" ? -1 : name === "hausse" ? 1 : 0);
+      for (const lag of [1, 2, 3]) {
+        // Mêmes données, les `lag` derniers jours pas encore livrés.
+        await seedGsc(site.id, shift(NOMINAL_TO, -lag), clicksOf);
+        expect(sign(evolution(await e.generateStatusReport(site.id, NOW))), `${name}, retard ${lag}`).toBe(complete);
+      }
+    }
+  });
+
+  it("données arrêtées depuis 10 jours : période théorique gardée, aucune comparaison, aucune baisse conclue", async () => {
+    const site = await mkSite("arrete.example", { gscProperty: "sc-domain:arrete.example" });
+    const latest = shift(NOMINAL_TO, -10);
+    await seedGsc(site.id, latest, () => 10);
+    // Preuve du défaut : l'ancienne lecture comparait 18 jours à 28 (baisse fictive de 36 %).
+    const old = await oldReading(site.id);
+    expect(old.state === "OK" && [old.clicks, old.previousClicks]).toEqual([180, 280]);
+
+    const d = await e.generateStatusReport(site.id, NOW);
+    expect(d.search).toMatchObject({ clicks28d: 180, clicksPrevious28d: null });
+    expect(evolution(d)).toBeNull();
+    expect(d.period).toEqual({ from: "2026-10-02", to: NOMINAL_TO });
+    expect(d.searchDataEnd).toEqual({ latest, shiftedDays: 0, stale: true });
+    const md = e.renderStatusReportMarkdown(d);
+    expect(md).toContain("aucune donnée plus récente n'a été importée");
+    expect(md).toContain("aucune comparaison avec les 28 jours d'avant");
+    expect(md).not.toMatch(/-\d+ %/);
+  });
+
+  it("site sans propriété Search Console : période théorique, aucun dernier jour (non-régression)", async () => {
+    const site = await mkSite("sanspropriete.example");
+    await seedGsc(site.id, shift(NOMINAL_TO, -2), () => 10);
+    const d = await e.generateStatusReport(site.id, NOW);
+    expect(d.period).toEqual({ from: "2026-10-02", to: NOMINAL_TO });
+    expect(d.searchDataEnd).toEqual({ latest: null, shiftedDays: 0, stale: false });
+    expect(d.search.clicks28d).toBeNull();
   });
 });
 

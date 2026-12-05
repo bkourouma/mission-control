@@ -1,8 +1,8 @@
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 import { DeltaBadge, KpiCard } from "@/components/seo/ui";
-import { DASH, formatCount, formatDecimal, formatDelta, formatLongDate, formatPosition, pointsUnit } from "@/components/seo/ui/format";
-import { evolution, formatUsd, NOT_AVAILABLE } from "./logic";
+import { DASH, formatCount, formatDecimal, formatDelta, formatPosition, pointsUnit } from "@/components/seo/ui/format";
+import { evolution, formatUsd, NOT_AVAILABLE, trafficSectionNote } from "./logic";
 import type { KeywordMoveView, ReportView } from "./types";
 
 /** Grille qui s'adapte à la largeur disponible : jamais de cellule plus étroite que 11 rem, quel que soit le conteneur. */
@@ -88,7 +88,7 @@ export function ReportBlocks({ report }: { report: ReportView }) {
       <Section
         id="edl-trafic"
         title="Search Console et GA4"
-        note={report.period ? `Période : du ${formatLongDate(report.period.from)} au ${formatLongDate(report.period.to)} (28 jours), comparée aux 28 jours d'avant.` : undefined}
+        note={trafficSectionNote(report)}
       >
         <div className={AUTO_GRID}>
           <KpiCard

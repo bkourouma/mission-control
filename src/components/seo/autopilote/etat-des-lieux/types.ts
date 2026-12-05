@@ -1,3 +1,4 @@
+import type { SearchDataEnd } from "@/lib/seo/autopilote/fin-donnees";
 import type { RecommendationStatus } from "@/lib/seo/superviseur/types";
 
 /**
@@ -38,6 +39,8 @@ export interface ReportView {
   weekKey: string | null;
   generatedAt: string | null;
   period: { from: string; to: string } | null;
+  /** Fin des données Search Console validée (`searchDataEndOf`) ; null pour un ancien rapport sans le champ ou une valeur illisible. */
+  searchDataEnd: SearchDataEnd | null;
   health: { score: number | null; previous: number | null; errors: number | null; warnings: number | null } | null;
   search: { clicks: number | null; clicksPrevious: number | null; impressions: number | null; averagePosition: number | null } | null;
   ga4: { sessions: number | null; previous: number | null } | null;

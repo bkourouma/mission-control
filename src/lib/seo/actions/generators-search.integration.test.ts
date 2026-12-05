@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { parseIdeaRationale } from "@/lib/seo/actions/types";
+import { GSC_LAG_DAYS, resolvePeriod, shiftDays, todayIso } from "@/lib/seo/period";
 
 /**
  * Générateurs « Search Console, positions, éléments de la page de résultats » contre une VRAIE base SQLite temporaire
@@ -246,5 +247,61 @@ describe("generateSearchIdeas", () => {
       });
       expect((await gen.generateSearchIdeas(site.id, NOW)).filter((c) => c.rule === "cannibalization")).toEqual([]);
     });
+  });
+});
+
+describe("generateSearchIdeas : jours pas encore livrés par Google", () => {
+  /** Une ligne GscDay « ALL » par jour importé (`from` → `to`) et, pour chaque requête, `impressionsOn(jour)` impressions sans clic. */
+  async function seedDays(siteId: string, from: string, to: string, queries: Record<string, { position: number; impressionsOn: (day: string) => number }>) {
+    const days: string[] = [];
+    for (let d = from; d <= to; d = shiftDays(d, 1)) days.push(d);
+    await db.prisma.gscDay.createMany({ data: days.map((date) => ({ siteId, date, device: "ALL", clicks: 0, impressions: 0, ctr: 0, position: 0 })) });
+    await db.prisma.gscQueryDay.createMany({
+      data: days.flatMap((date) =>
+        Object.entries(queries).map(([query, q]) => {
+          const impressions = q.impressionsOn(date);
+          return { siteId, date, query, clicks: 0, impressions, positionSum: impressions * q.position };
+        }),
+      ),
+    });
+  }
+  const bySubject = (ideas: Awaited<ReturnType<typeof gen.generateSearchIdeas>>, rule: string) => new Map(ideas.filter((c) => c.rule === rule).map((c) => [c.subject, c]));
+
+  it.each([1, 2, 3])("Google en retard de %i jour(s) : mêmes idées qu'avec des données complètes, l'idée « CTR faible » au seuil reste produite", async (lag) => {
+    const site = await addSite(`Retard${lag}`);
+    // Fenêtre théorique à NOW : 22 sept.→19 oct. ; dernier jour importé : 19 oct. moins `lag` jours.
+    const latest = shiftDays("2026-10-19", -lag);
+    const first = shiftDays(latest, -27); // premier jour de la fenêtre décalée, hors de la fenêtre théorique
+    await seedDays(site.id, "2026-09-01", latest, {
+      "frappe stable": { position: 8, impressionsOn: () => 2 },
+      "ctr seuil": { position: 2, impressionsOn: (d) => (d === first ? 27 : 7) }, // 216 impressions sur les 28 vrais jours
+    });
+    const lagged = await gen.generateSearchIdeas(site.id, NOW);
+    // Mêmes données lues `lag` jours plus tôt : la fin théorique est le dernier jour importé (données complètes).
+    const complete = await gen.generateSearchIdeas(site.id, new Date(`${shiftDays(latest, 2)}T12:00:00Z`));
+    expect(lagged).toEqual(complete);
+    expect(bySubject(lagged, "striking-distance").get("frappe stable")?.rationale.impressions).toBe(56);
+    expect(bySubject(lagged, "low-ctr").get("ctr seuil")?.rationale.impressions).toBe(216);
+
+    // Preuve du défaut : la fenêtre théorique ne lit que 28 - lag jours livrés (les derniers valent zéro).
+    const { getGscDimension } = await import("@/lib/seo/gsc-queries");
+    const nominal = resolvePeriod({ key: "28d", compare: false, today: todayIso(NOW), lagDays: GSC_LAG_DAYS });
+    const rows = new Map((await getGscDimension(site.id, nominal, "query")).rows.map((r) => [r.key, r.impressions]));
+    expect(rows.get("frappe stable")).toBe(2 * (28 - lag));
+    expect(rows.get("ctr seuil")).toBe(7 * (28 - lag)); // 189 à 175 : sous le seuil de 200, l'idée « CTR faible » manquait
+  });
+
+  it("non-régression : données à jour, fenêtre théorique inchangée (bornes exactes)", async () => {
+    const site = await addSite("Ajour");
+    await seedDays(site.id, "2026-09-01", "2026-10-19", { bord: { position: 8, impressionsOn: (d) => (d === "2026-09-21" ? 100 : d === "2026-10-19" ? 60 : 0) } });
+    // Le 21 sept. est hors de la fenêtre théorique (22 sept.→19 oct.) : seules les 60 impressions du 19 oct. comptent.
+    expect(bySubject(await gen.generateSearchIdeas(site.id, NOW), "striking-distance").get("bord")?.rationale.impressions).toBe(60);
+  });
+
+  it("données arrêtées depuis 10 jours : fenêtre théorique conservée (pas de comparaison, rien d'autre ne change)", async () => {
+    const site = await addSite("Arret");
+    await seedDays(site.id, "2026-09-01", "2026-10-09", { "frappe dense": { position: 8, impressionsOn: () => 10 } });
+    // 22 sept.→9 oct. : 18 jours livrés sur les 28 de la fenêtre théorique.
+    expect(bySubject(await gen.generateSearchIdeas(site.id, NOW), "striking-distance").get("frappe dense")?.rationale.impressions).toBe(180);
   });
 });

@@ -53,6 +53,20 @@ describe("groupWeeklyClicks", () => {
     ]);
   });
 
+  it("jours pas encore livrés par Google (retard de 1 à 3 jours) : aucune semaine à zéro, la dernière finit avant la dernière donnée", () => {
+    // Données complètes jusqu'au dimanche 2026-02-08 ; aujourd'hui = jeudi 2026-02-12 (2026-02-09 à 11 pas encore livrés).
+    const w = groupWeeklyClicks(days(MON, 35, 3), "2026-02-12");
+    expect(w.map((x) => x.weekStart)).toEqual(["2026-01-05", "2026-01-12", "2026-01-19", "2026-01-26"]);
+    expect(w.every((x) => x.clicks === 21 && !x.interpolated)).toBe(true);
+  });
+
+  it("données arrêtées depuis 10 jours : la série s'arrête à la dernière semaine complète et fiable, sans semaine à zéro", () => {
+    // Données jusqu'au mercredi 2026-02-04, aujourd'hui = samedi 2026-02-14.
+    const w = groupWeeklyClicks(days(MON, 31, 3), "2026-02-14");
+    expect(w.map((x) => x.weekStart)).toEqual(["2026-01-05", "2026-01-12", "2026-01-19", "2026-01-26"]);
+    expect(w.every((x) => x.clicks === 21)).toBe(true);
+  });
+
   it("série vide ou trop récente : aucune semaine", () => {
     expect(groupWeeklyClicks([], "2026-03-01")).toEqual([]);
     expect(groupWeeklyClicks(days(MON, 5), "2026-01-10")).toEqual([]);

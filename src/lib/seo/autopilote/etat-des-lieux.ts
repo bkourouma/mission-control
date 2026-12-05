@@ -13,11 +13,14 @@ import { isoWeekKey } from "@/lib/alerts/rules";
 import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
 import { loadVisibilityBlocks } from "@/lib/seo/dashboard";
 import { buildTrafficBlock, trafficRanges } from "@/lib/seo/dashboard-logic";
-import { GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
+import { shiftWindowsToDataEnd, type DataWindows } from "@/lib/seo/data-end";
+import { formatDayFr, GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
+import type { IsoDate } from "@/lib/seo/types";
 import { keywordSiteKey } from "@/lib/seo/site-keywords";
 import { maskAndClip, maskSecrets } from "../superviseur/masque";
 import { RECOMMENDATION_STATUSES, STATUS_LABELS } from "../superviseur/types";
 import { listAttention } from "./etat-reco";
+import { searchDataEndNote, searchDataEndOf } from "./fin-donnees";
 import { listEvents, recordEvent } from "./journal";
 import { loadEffectivePolicy } from "./politique";
 import { createGithubPort, type AutopilotGithub } from "./ports";
@@ -49,6 +52,12 @@ export interface KeywordMove {
 export interface StatusReportDataExtended extends StatusReportData {
   /** Période Search Console / GA4 des chiffres sur 28 jours (AAAA-MM-JJ). */
   period: { from: string; to: string };
+  /**
+   * Fin de la période Search Console (absent des rapports produits avant son ajout) : `latest` = dernier jour livré par Google
+   * (device ALL, null sans donnée), `shiftedDays` = jours dont la période a reculé pour finir à ce jour (retard normal),
+   * `stale` = collecte arrêtée depuis plus de `DATA_END_STALE_DAYS` jours : période théorique gardée et AUCUNE comparaison.
+   */
+  searchDataEnd?: { latest: string | null; shiftedDays: number; stale: boolean };
   /** Sessions organiques GA4 sur 28 jours et sur les 28 jours d'avant ; null si GA4 n'est pas relié ou sans donnée. */
   ga4Sessions28d: number | null;
   ga4SessionsPrevious28d: number | null;
@@ -237,10 +246,13 @@ export function renderStatusReportMarkdown(data: StatusReportData): string {
     data.health.score === null
       ? "Santé du site : aucun audit réussi à ce jour."
       : `Santé du site : ${fmtDec(data.health.score)} sur 100${data.health.previous !== null ? ` (${signed(data.health.score - data.health.previous)} point(s) depuis l'audit précédent)` : ""}, ${fmtInt(data.health.errors)} erreur(s) et ${fmtInt(data.health.warnings)} avertissement(s).`;
+  const searchEnd = searchDataEndOf(x.searchDataEnd);
   const trafficLine =
     data.search.clicks28d === null
       ? "Trafic Search Console : pas de donnée sur les 28 derniers jours."
-      : `Trafic Search Console : ${fmtInt(data.search.clicks28d)} clic(s) sur 28 jours (${evolutionPct(data.search.clicks28d, data.search.clicksPrevious28d)} par rapport aux 28 jours d'avant).`;
+      : searchEnd?.stale
+        ? `Trafic Search Console : ${fmtInt(data.search.clicks28d)} clic(s) sur la période ; données arrêtées au ${formatDayFr(searchEnd.latest)}, aucune comparaison avec les 28 jours d'avant.`
+        : `Trafic Search Console : ${fmtInt(data.search.clicks28d)} clic(s) sur 28 jours (${evolutionPct(data.search.clicks28d, data.search.clicksPrevious28d)} par rapport aux 28 jours d'avant).`;
   const positionsLine =
     data.positions.tracked === 0
       ? "Positions : aucun mot-clé suivi."
@@ -280,7 +292,9 @@ export function renderStatusReportMarkdown(data: StatusReportData): string {
 
   // 3. Search Console et GA4
   out.push("## 3. Search Console et GA4", "");
-  if (x.period) out.push(`Période : du ${x.period.from} au ${x.period.to} (28 jours), comparée aux 28 jours d'avant.`, "");
+  if (x.period) out.push(`Période : du ${x.period.from} au ${x.period.to} (28 jours)${searchEnd?.stale ? "." : ", comparée aux 28 jours d'avant."}`, "");
+  const searchNote = searchDataEndNote(searchEnd);
+  if (searchNote) out.push(searchNote, "");
   const s = data.search;
   if (s.clicks28d === null) {
     out.push("Aucune donnée Search Console sur la période (propriété non renseignée ou données pas encore importées).", "");
@@ -477,6 +491,19 @@ async function loadKeywordPositions(siteId: string, device: string, latestWeek: 
   };
 }
 
+/**
+ * Fenêtres Search Console de l'état des lieux (28 jours, et les 28 jours d'avant), PURES. Fin théorique : aujourd'hui à Los Angeles
+ * moins `GSC_LAG_DAYS`. Google livre pourtant souvent 1 à 3 jours plus tard : l'import ne crée aucune ligne pour ces jours, et une
+ * fenêtre qui les inclut compare 25 à 27 jours à 28 (baisse fictive de 4 à 11 %). Règle `shiftWindowsToDataEnd` :
+ *  - aucune donnée (`latest` nul) ou données à jour : fenêtres théoriques, IDENTIQUES à l'ancien calcul ;
+ *  - retard de 1 à `DATA_END_STALE_DAYS` jours : les DEUX fenêtres reculent du même nombre de jours (même longueur, toujours contiguës) ;
+ *  - au-delà (collecte arrêtée) : fenêtres théoriques et `stale` vrai ; l'appelant ne compare pas.
+ */
+export function statusReportSearchWindows(now: Date, latest: IsoDate | null): DataWindows {
+  const nominal = trafficRanges(shiftDays(todayIso(now, "America/Los_Angeles"), -GSC_LAG_DAYS));
+  return shiftWindowsToDataEnd(nominal.current, nominal.previous, latest);
+}
+
 /** Réunit les chiffres de l'état des lieux d'un site. Lève si le site n'existe pas ; les sources absentes donnent des `null` ou des zéros. */
 export async function generateStatusReport(siteId: string, now: Date = new Date()): Promise<StatusReportDataExtended> {
   const site = await prisma.site.findUnique({
@@ -496,8 +523,11 @@ export async function generateStatusReport(siteId: string, now: Date = new Date(
       ? { score: healthBlock.score, previous: healthBlock.previousScore, errors: healthBlock.errors, warnings: healthBlock.warnings }
       : { score: null, previous: null, errors: 0, warnings: 0 };
 
-  // Search Console (28 jours, jusqu'à avant-hier heure du Pacifique) et GA4
-  const to = shiftDays(todayIso(now, "America/Los_Angeles"), -GSC_LAG_DAYS);
+  // Search Console (28 jours finissant au dernier jour livré par Google, voir `statusReportSearchWindows`) et GA4 sur la même période
+  const gscLatest = site.gscProperty ? ((await prisma.gscDay.aggregate({ where: { siteId, device: "ALL" }, _max: { date: true } }))._max.date ?? null) : null;
+  const windows = statusReportSearchWindows(now, gscLatest);
+  const to = windows.current.to;
+  // Mêmes bornes que `windows` (les deux fenêtres reculent ensemble) : `buildTrafficBlock` les recalcule à partir de `to`.
   const { current, previous } = trafficRanges(to);
   let search: StatusReportData["search"] = { clicks28d: null, clicksPrevious28d: null, impressions28d: null, averagePosition: null };
   if (site.gscProperty) {
@@ -510,7 +540,8 @@ export async function generateStatusReport(siteId: string, now: Date = new Date(
       const cur = days.filter((d) => d.date >= current.from && d.date <= current.to);
       search = {
         clicks28d: block.clicks,
-        clicksPrevious28d: block.previousClicks,
+        // Collecte arrêtée : les jours après le dernier jour livré ne sont pas des zéros, on ne compare pas (aucune baisse conclue).
+        clicksPrevious28d: windows.stale ? null : block.previousClicks,
         impressions28d: cur.reduce((a, d) => a + d.impressions, 0),
         averagePosition: weightedPosition(cur),
       };
@@ -612,6 +643,7 @@ export async function generateStatusReport(siteId: string, now: Date = new Date(
     manualActions,
     spend: { aiUsd: aiWeekUsd, dataForSeoUsd: dataForSeoWeekUsd },
     period: { from: current.from, to: current.to },
+    searchDataEnd: { latest: gscLatest, shiftedDays: windows.dataEnd.cappedDays, stale: windows.stale },
     ga4Sessions28d,
     ga4SessionsPrevious28d,
     trackedKeywordMoves: moves,

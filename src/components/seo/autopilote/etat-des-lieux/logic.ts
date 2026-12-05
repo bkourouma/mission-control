@@ -1,7 +1,8 @@
+import { searchDataEndNote, searchDataEndOf } from "@/lib/seo/autopilote/fin-donnees";
 import { ATTENTION_REASON_LABELS, AUTOPILOT_EVENT_TYPE_LABELS } from "@/lib/seo/autopilote/types";
 import { RECOMMENDATION_STATUSES, STATUS_LABELS } from "@/lib/seo/superviseur/types";
 import { relativeChange } from "@/components/seo/ui/delta";
-import { DASH } from "@/components/seo/ui/format";
+import { DASH, formatLongDate } from "@/components/seo/ui/format";
 import { PUBLISH_STATES, type KeywordMoveView, type PublishState, type ReportView } from "./types";
 
 /** Logique pure de l'état des lieux : relecture tolérante du JSON stocké, libellés et formatage. Aucune dépendance serveur. */
@@ -147,6 +148,7 @@ export function parseReportData(raw: unknown, clean: Sanitize = clipOnly): Repor
     weekKey: text(d.weekKey, 20, clean),
     generatedAt: isoOrNull(d.generatedAt),
     period,
+    searchDataEnd: searchDataEndOf(d.searchDataEnd),
     health,
     search,
     ga4,
@@ -207,6 +209,20 @@ export function evolution(current: number | null | undefined, previous: number |
 }
 
 export const NOT_AVAILABLE = "Non disponible";
+
+/**
+ * Note de la rubrique « Search Console et GA4 » : la période, puis la phrase de fin des données Search Console (retard normal ou
+ * collecte arrêtée). Ancien rapport sans `searchDataEnd`, ou données à jour : même texte qu'avant. Collecte arrêtée : la période n'est
+ * plus dite « comparée aux 28 jours d'avant ». Undefined s'il n'y a rien à dire.
+ */
+export function trafficSectionNote(report: Pick<ReportView, "period" | "searchDataEnd">): string | undefined {
+  const stale = report.searchDataEnd?.stale === true;
+  const period = report.period
+    ? `Période : du ${formatLongDate(report.period.from)} au ${formatLongDate(report.period.to)} (28 jours)${stale ? "." : ", comparée aux 28 jours d'avant."}`
+    : null;
+  const parts = [period, searchDataEndNote(report.searchDataEnd)].filter((p): p is string => p !== null);
+  return parts.length ? parts.join(" ") : undefined;
+}
 
 /** Semaine ISO valide : « 2026-W44 ». */
 export const WEEK_KEY_PATTERN = /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/;

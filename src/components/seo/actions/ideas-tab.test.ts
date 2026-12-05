@@ -12,7 +12,7 @@ const base: SeoIdeaDto = {
   id: "i1", siteId: "s", type: "content", source: "gsc", page: "/blog/audit", keyword: "audit seo", title: "Réécrire le titre",
   rationale: { position_moyenne: 8.4, impressions: 1250, ctr_pct: 1.1, ctr_attendu_pct: 3.5, pages: 12, rebond_total: 3 },
   priority: "high", status: "NEW", createdAt: "2026-10-10T10:00:00.000Z", updatedAt: "2026-10-10T10:00:00.000Z", lastSeenAt: "2026-10-10T10:00:00.000Z",
-  opportunityScore: null, opportunity: null,
+  opportunityScore: null, opportunity: null, rule: null, pageUrl: null,
 };
 
 describe("IdeasTab (premier rendu)", () => {
@@ -48,6 +48,17 @@ describe("IdeaCard : score d'opportunité", () => {
     expect(h).toContain("<summary");
     expect(h).toContain("≈ 120 clics par mois gagnables × valeur 1 (aucun objectif métier) ÷ effort moyen (2)");
   });
+  it("idée d'audit sans gain chiffré : pas de « Score d'opportunité : 0 »", () => {
+    const h = html(
+      createElement(IdeaCard, {
+        idea: { ...base, rule: "audit-issue", opportunityScore: 0, opportunity: { score: 0, gainClicks: 0, valuePerResult: 1, valueSource: "default", currency: null, effort: "medium", effortDivisor: 2 } },
+      }),
+    );
+    expect(h).toContain("Gain non chiffré (correctif technique)");
+    expect(h).not.toContain("Score d&#x27;opportunité : 0");
+    expect(h).toContain("La priorité vient de la gravité du problème");
+    expect(h).not.toContain("Aucun gain de clics");
+  });
   it("idée sans score : « Score non calculé », sans détail", () => {
     const h = html(createElement(IdeaCard, { idea: base }));
     expect(h).toContain("Score non calculé");
@@ -57,6 +68,20 @@ describe("IdeaCard : score d'opportunité", () => {
     const h = html(createElement(IdeaCard, { idea: { ...base, opportunityScore: 3 } }));
     expect(h).toContain("Priorité haute");
     expect(h).toContain("Score d&#x27;opportunité : 3");
+  });
+});
+
+describe("IdeaCard : lien « Optimiser cette page »", () => {
+  const optimize: SeoIdeaDto = { ...base, siteId: "site 1", rule: "tracked-keyword-without-document", pageUrl: "https://exemple.com/location", keyword: "appartement à louer" };
+  it("affiche un lien vers l'écran d'optimisation avec l'adresse et le mot-clé encodés", () => {
+    const h = html(createElement(IdeaCard, { idea: optimize }));
+    expect(h).toContain("Optimiser cette page");
+    expect(h).toContain('href="/seo/site%201/redaction/optimiser?url=https%3A%2F%2Fexemple.com%2Flocation&amp;motcle=appartement%20%C3%A0%20louer"');
+  });
+  it("pas de lien pour une idée sans page cible, d'une autre règle, ou déjà transformée en tâche", () => {
+    expect(html(createElement(IdeaCard, { idea: { ...optimize, pageUrl: null } }))).not.toContain("Optimiser cette page");
+    expect(html(createElement(IdeaCard, { idea: { ...optimize, rule: "striking-distance" } }))).not.toContain("Optimiser cette page");
+    expect(html(createElement(IdeaCard, { idea: { ...optimize, status: "TASKED" } }))).not.toContain("Optimiser cette page");
   });
 });
 

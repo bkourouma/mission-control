@@ -36,6 +36,8 @@
  *    seulement les 50 derniers). Priorité : haute si volume mensuel >= 1000 ou étiquette prioritaire du site (`SeoSiteAlertSettings.priorityTag`, « prioritaire » par défaut ; casse et espaces libres) ;
  *    moyenne si volume >= 200 ou page cible vide ; sinon basse. Volume : `SeoKeywordMetric` pour (mot-clé, lieu, langue)
  *    résolus comme pour la collecte des positions ; position : dernier relevé du site (bureau, sinon mobile).
+ *    Titre : « Optimiser la page <page> pour « <mot-clé> » » quand le mot-clé a une page cible, « Créer un contenu pour
+ *    « <mot-clé> » » sinon. La règle et le sujet (donc la clé de dédoublonnage) ne changent pas.
  *
  * Chaque règle est plafonnée à `MAX_CANDIDATES_PER_RULE` candidates (`capCandidates`).
  */
@@ -317,7 +319,7 @@ export function trackedKeywordWithoutDocumentIdeas(
       subject: query,
       page,
       keyword: query,
-      title: cleanTitle(`Créer un contenu pour « ${query} »`),
+      title: cleanTitle(page ? `Optimiser la page ${page} pour « ${query} »` : `Créer un contenu pour « ${query} »`),
       rationale: cleanRationale({
         mot_cle: query,
         page_cible: page ?? "à créer",

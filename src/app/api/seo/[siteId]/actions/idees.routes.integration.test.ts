@@ -127,17 +127,32 @@ describe("GET /actions/idees", () => {
 
   it("renvoie le score d'opportunité et sa décomposition, trié par priorité puis score décroissant (sans score en dernier dans sa priorité)", async () => {
     const s = await mkSite("Alpha");
-    const nul = await mkIdea(s.id, { priority: "high", opportunityScore: null });
+    // Le score affiché est celui recalculé à la lecture (la valeur enregistrée, ici trompeuse, est ignorée).
+    const nul = await mkIdea(s.id, { priority: "high", opportunityScore: 99 });
     const mid = await mkIdea(s.id, { priority: "low", opportunityScore: 12.5, dedupKey: `idea:${s.id}:low-ctr:q`, rationale: JSON.stringify({ impressions: 500, clics: 0, position_moyenne: 3, periode_jours: 30 }) });
-    const top = await mkIdea(s.id, { priority: "low", opportunityScore: 90 });
-    const lowNul = await mkIdea(s.id, { priority: "low", opportunityScore: null });
+    const top = await mkIdea(s.id, { priority: "low", opportunityScore: 1, dedupKey: `idea:${s.id}:low-ctr:r`, rationale: JSON.stringify({ impressions: 900, clics: 0, position_moyenne: 3, periode_jours: 30 }) });
+    const lowNul = await mkIdea(s.id, { priority: "low", opportunityScore: 77 });
     const res = await listRoute.GET(req("GET", `${base(s.id)}?sans_actualisation=1`), listCtx(s.id));
     expect(res.status).toBe(200);
     const body = await json<{ ideas: SeoIdeaDto[] }>(res);
     expect(body.ideas.map((i) => i.id)).toEqual([nul.id, top.id, mid.id, lowNul.id]);
-    expect(body.ideas.map((i) => i.opportunityScore)).toEqual([null, 90, 12.5, null]);
+    expect(body.ideas.map((i) => i.opportunityScore)).toEqual([null, 90, 50, null]);
     const withBreakdown = body.ideas.find((i) => i.id === mid.id)!;
     expect(withBreakdown.opportunity).toMatchObject({ gainClicks: 50, effort: "small", effortDivisor: 1, valueSource: "default", valuePerResult: 1 });
+  });
+
+  it("renvoie la règle et l'adresse absolue de la page de l'idée", async () => {
+    const s = await mkSite("Alpha");
+    const withPage = await mkIdea(s.id, { dedupKey: `idea:${s.id}:tracked-keyword-without-document:appartement`, page: "/location", keyword: "appartement à louer", rationale: JSON.stringify({ volume_mensuel: 1000, position_actuelle: 21 }) });
+    const absolute = await mkIdea(s.id, { page: "http://alpha.com/x" });
+    const noPage = await mkIdea(s.id, { dedupKey: `idea:${s.id}:tracked-keyword-without-document:gestion`, keyword: "gestion locative" });
+    const body = await listJson(s.id, "?sans_actualisation=1");
+    const by = (id: string) => body.ideas.find((i) => i.id === id)!;
+    expect(by(withPage.id)).toMatchObject({ rule: "tracked-keyword-without-document", pageUrl: "https://alpha.com/location" });
+    expect(by(withPage.id).opportunity?.effort).toBe("medium");
+    expect(by(absolute.id).pageUrl).toBe("http://alpha.com/x");
+    expect(by(noPage.id)).toMatchObject({ rule: "tracked-keyword-without-document", pageUrl: null });
+    expect(by(noPage.id).opportunity?.effort).toBe("large");
   });
 
   it("filtre par type, statut, priorité et limite", async () => {

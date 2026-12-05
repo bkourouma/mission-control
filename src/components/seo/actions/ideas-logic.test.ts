@@ -9,6 +9,7 @@ import {
   ideaPriorityText,
   opportunityBreakdownText,
   opportunityScoreText,
+  optimizeHref,
   rationaleRows,
   relativeRefreshLabel,
   sortIdeas,
@@ -22,10 +23,24 @@ function idea(over: Partial<SeoIdeaDto>): SeoIdeaDto {
   return {
     id: "i", siteId: "s", type: "content", source: "gsc", page: null, keyword: null, title: "T", rationale: {},
     priority: "medium", status: "NEW", createdAt: "2026-10-10T10:00:00.000Z", updatedAt: "2026-10-10T10:00:00.000Z", lastSeenAt: "2026-10-10T10:00:00.000Z",
-    opportunityScore: null, opportunity: null,
+    opportunityScore: null, opportunity: null, rule: null, pageUrl: null,
     ...over,
   };
 }
+
+describe("optimizeHref", () => {
+  const ok = { siteId: "s1", rule: "tracked-keyword-without-document", pageUrl: "https://exemple.com/location?a=1&b=2", keyword: "appartement à louer" };
+  it("construit le lien avec l'adresse et le mot-clé encodés", () => {
+    expect(optimizeHref(ok)).toBe("/seo/s1/redaction/optimiser?url=https%3A%2F%2Fexemple.com%2Flocation%3Fa%3D1%26b%3D2&motcle=appartement%20%C3%A0%20louer");
+  });
+  it("null hors de la règle, sans page ou sans mot-clé", () => {
+    expect(optimizeHref({ ...ok, rule: "striking-distance" })).toBeNull();
+    expect(optimizeHref({ ...ok, rule: null })).toBeNull();
+    expect(optimizeHref({ ...ok, pageUrl: null })).toBeNull();
+    expect(optimizeHref({ ...ok, pageUrl: "  " })).toBeNull();
+    expect(optimizeHref({ ...ok, keyword: null })).toBeNull();
+  });
+});
 
 describe("rationaleRows", () => {
   it("formate les clés du moteur en français, avec leurs unités", () => {
@@ -157,6 +172,26 @@ describe("score d'opportunité", () => {
   it("décomposition avec objectif métier et monnaie", () => {
     const t = norm(opportunityBreakdownText({ opportunity: bd({ valueSource: "goal", valuePerResult: 5000, currency: "XOF", effort: "small", effortDivisor: 1 }) }) ?? "");
     expect(t).toBe("≈ 120 clics par mois gagnables × valeur 5 000 XOF par résultat (objectif métier) ÷ effort petit (1)");
+  });
+  it("idées sans gain chiffré : texte dédié selon la règle, jamais « Score d'opportunité : 0 »", () => {
+    for (const rule of ["audit-issue", "orphan-pages", "weakly-linked", "broken-internal-links"]) {
+      expect(opportunityScoreText({ opportunityScore: 0, rule })).toBe("Gain non chiffré (correctif technique)");
+    }
+    for (const rule of ["low-content-score", "missing-topics"]) {
+      expect(opportunityScoreText({ opportunityScore: 0, rule })).toBe("Gain non chiffré (amélioration du contenu)");
+    }
+    expect(norm(opportunityScoreText({ opportunityScore: 42, rule: "striking-distance" }))).toBe("Score d'opportunité : 42");
+  });
+  it("détail des idées sans gain chiffré", () => {
+    const o = { opportunity: bd({ gainClicks: 0, score: 0 }) };
+    expect(opportunityBreakdownText({ ...o, rule: "audit-issue" })).toContain("La priorité vient de la gravité du problème et des impressions Search Console des pages concernées.");
+    for (const rule of ["orphan-pages", "weakly-linked", "broken-internal-links"]) {
+      expect(opportunityBreakdownText({ ...o, rule })).toContain("La priorité vient du nombre de pages et de liens concernés.");
+    }
+    for (const rule of ["low-content-score", "missing-topics"]) {
+      expect(opportunityBreakdownText({ ...o, rule })).toContain("La priorité vient de la note du contenu ou du nombre de sujets manquants.");
+    }
+    expect(opportunityBreakdownText({ ...o, rule: "audit-issue" })).not.toContain("Aucun gain de clics");
   });
   it("gain nul, gain inconnu, décomposition absente", () => {
     expect(opportunityBreakdownText({ opportunity: bd({ gainClicks: 0, score: 0 }) })).toContain("Aucun gain de clics estimable");

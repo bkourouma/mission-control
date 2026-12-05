@@ -20,6 +20,17 @@ describe("démonstration des idées", () => {
     expect(new Set(ideas.map((i) => i.id)).size).toBe(ideas.length);
   });
 
+  it("propose une idée « Optimiser la page » avec adresse absolue et une idée « Créer un contenu » sans page", async () => {
+    const { ideas } = await make().listIdeas();
+    const optimize = ideas.find((i) => i.title.startsWith("Optimiser la page"));
+    const create = ideas.find((i) => i.title.startsWith("Créer un contenu"));
+    expect(optimize).toMatchObject({ rule: "tracked-keyword-without-document", pageUrl: "https://exemple.com/services/referencement-local" });
+    expect(optimize?.opportunity?.effort).toBe("medium");
+    expect(create).toMatchObject({ rule: "tracked-keyword-without-document", page: null, pageUrl: null });
+    expect(create?.opportunity?.effort).toBe("large");
+    for (const i of ideas) expect(i.pageUrl === null || i.pageUrl.startsWith("https://")).toBe(true);
+  });
+
   it("est reproductible", async () => {
     expect(await make().listIdeas()).toEqual(await make().listIdeas());
   });

@@ -1,10 +1,11 @@
 "use client";
 
 import { Check, RefreshCw, Undo2, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { DASH, formatCount } from "@/components/seo/ui/format";
 import { isAbortError } from "@/components/seo/writing/service-error";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -37,6 +38,7 @@ import {
   matchesStatus,
   opportunityBreakdownText,
   opportunityScoreText,
+  optimizeHref,
   rationaleRows,
   relativeRefreshLabel,
   sortIdeas,
@@ -87,6 +89,7 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
   const rows = useMemo(() => rationaleRows(idea.rationale), [idea.rationale]);
   const scoreText = opportunityScoreText(idea);
   const breakdown = opportunityBreakdownText(idea);
+  const optimizeLink = optimizeHref(idea);
 
   // Un seul envoi à la fois, même en cas de double clic.
   async function run(action: () => Promise<void>): Promise<boolean> {
@@ -188,6 +191,11 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
               <Button type="button" size="sm" aria-label={`Créer une tâche : ${idea.title}`} aria-expanded={formOpen} aria-controls={`${uid}-f`} disabled={busy || formOpen} onClick={() => setFormOpen(true)}>
                 Créer une tâche
               </Button>
+              {optimizeLink ? (
+                <Link href={optimizeLink} aria-label={`Optimiser cette page : ${idea.title}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "pointer-coarse:min-h-10")}>
+                  Optimiser cette page
+                </Link>
+              ) : null}
               <Button type="button" variant="ghost" size="sm" aria-label={`Écarter l'idée : ${idea.title}`} disabled={busy || !onDismiss} onClick={() => onDismiss && void run(() => onDismiss(idea))}>
                 <X aria-hidden />
                 Écarter

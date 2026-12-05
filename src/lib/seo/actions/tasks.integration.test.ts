@@ -244,7 +244,7 @@ describe("depuis un problème d'audit", () => {
     expect(check).toBeDefined();
     const r = await svc.createTaskFromAuditIssue(site.id, issue.id, { dueDate: "2026-11-10" }, NOW);
     expect(r.created).toBe(true);
-    expect(r.task).toMatchObject({ title: check!.label, type: "technical", priority: "HIGH", sourceKind: "audit_issue", sourceId: String(issue.id), page: "https://alpha.com/produits", dueDate: "2026-11-10" });
+    expect(r.task).toMatchObject({ title: `${check!.label} (1 page)`, type: "technical", priority: "HIGH", sourceKind: "audit_issue", sourceId: "check:page-http-4xx", page: "https://alpha.com/produits", dueDate: "2026-11-10" });
     expect(r.task.description).toContain(check!.howToFix);
     expect(r.task.description).toContain("https://alpha.com/produits");
   });
@@ -253,11 +253,113 @@ describe("depuis un problème d'audit", () => {
     const site = await mkSite("Alpha");
     const { audit } = await mkAudit(site.id);
     const warn = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "page-http-4xx", pageId: null, severity: "WARNING" } });
-    const notice = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "page-http-4xx", pageId: null, severity: "NOTICE" } });
+    const notice = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "h1-missing", pageId: null, severity: "NOTICE" } });
     const w = await svc.createTaskFromAuditIssue(site.id, warn.id, {}, NOW);
     expect(w.task.priority).toBe("NORMAL");
     expect(w.task.page).toBeNull();
     expect((await svc.createTaskFromAuditIssue(site.id, notice.id, {}, NOW)).task.priority).toBe("LOW");
+  });
+
+  it("dédoublonne par CONTRÔLE : deux occurrences (pages) du même contrôle donnent une seule tâche", async () => {
+    const site = await mkSite("Alpha");
+    const { audit, page } = await mkAudit(site.id);
+    const page2 = await db.prisma.auditPage.create({ data: { auditId: audit.id, url: "https://alpha.com/contact" } });
+    const i1 = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page.id, severity: "WARNING" } });
+    const i2 = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page2.id, severity: "WARNING" } });
+    const other = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "h1-missing", pageId: page.id, severity: "WARNING" } });
+    const first = await svc.createTaskFromAuditIssue(site.id, i1.id, {}, NOW);
+    const second = await svc.createTaskFromAuditIssue(site.id, i2.id, {}, NOW);
+    expect(first.created).toBe(true);
+    expect(second.created).toBe(false);
+    expect(second.task.id).toBe(first.task.id);
+    expect(second.task.sourceId).toBe("check:title-too-long"); // identifiant stable du contrôle, pas de l'occurrence
+    expect((await svc.createTaskFromAuditIssue(site.id, other.id, {}, NOW)).created).toBe(true); // autre contrôle : autre tâche
+    expect(await db.prisma.seoTask.count()).toBe(2);
+  });
+
+  it("dédoublonne aussi d'un audit à l'autre, mais pas d'un site à l'autre, et recrée une tâche si l'ancienne est faite", async () => {
+    const a = await mkSite("Alpha");
+    const b = await mkSite("Beta");
+    const { audit: oldAudit } = await mkAudit(a.id);
+    const { audit: newAudit } = await mkAudit(a.id);
+    const { audit: otherAudit } = await mkAudit(b.id);
+    const old = await db.prisma.auditIssue.create({ data: { auditId: oldAudit.id, checkId: "title-too-long", pageId: null, severity: "WARNING" } });
+    const recent = await db.prisma.auditIssue.create({ data: { auditId: newAudit.id, checkId: "title-too-long", pageId: null, severity: "WARNING" } });
+    const foreign = await db.prisma.auditIssue.create({ data: { auditId: otherAudit.id, checkId: "title-too-long", pageId: null, severity: "WARNING" } });
+    const first = await svc.createTaskFromAuditIssue(a.id, old.id, {}, NOW);
+    expect((await svc.createTaskFromAuditIssue(a.id, recent.id, {}, NOW)).task.id).toBe(first.task.id);
+    expect((await svc.createTaskFromAuditIssue(b.id, foreign.id, {}, NOW)).created).toBe(true);
+    await svc.updateTask(a.id, first.task.id, { status: "DONE" }, NOW);
+    const again = await svc.createTaskFromAuditIssue(a.id, recent.id, {}, NOW);
+    expect(again.created).toBe(true);
+    expect(again.task.id).not.toBe(first.task.id);
+  });
+
+  it("retrouve la tâche ouverte après un recalcul de l'audit (occurrences recréées avec de nouveaux identifiants)", async () => {
+    const site = await mkSite("Alpha");
+    const { audit, page } = await mkAudit(site.id);
+    const old = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page.id, severity: "WARNING" } });
+    const first = await svc.createTaskFromAuditIssue(site.id, old.id, {}, NOW);
+    await db.prisma.auditIssue.deleteMany({ where: { auditId: audit.id, checkId: "title-too-long" } });
+    const fresh = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page.id, severity: "WARNING" } });
+    expect(fresh.id).not.toBe(old.id);
+    const again = await svc.createTaskFromAuditIssue(site.id, fresh.id, {}, NOW);
+    expect(again.created).toBe(false);
+    expect(again.task.id).toBe(first.task.id);
+    expect(await db.prisma.seoTask.count()).toBe(1);
+  });
+
+  it("reconnaît encore une ancienne tâche dont sourceId est l'identifiant numérique d'une occurrence", async () => {
+    const site = await mkSite("Alpha");
+    const { audit, page } = await mkAudit(site.id);
+    const i1 = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page.id, severity: "WARNING" } });
+    const i2 = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: null, severity: "WARNING" } });
+    const legacy = await db.prisma.seoTask.create({ data: { siteId: site.id, title: "Ancienne", type: "technical", sourceKind: "audit_issue", sourceId: String(i1.id) } });
+    const r = await svc.createTaskFromAuditIssue(site.id, i2.id, {}, NOW);
+    expect(r.created).toBe(false);
+    expect(r.task.id).toBe(legacy.id);
+  });
+
+  it("deux appels simultanés sur deux occurrences du même contrôle ne créent qu'une tâche", async () => {
+    const site = await mkSite("Alpha");
+    const { audit, page } = await mkAudit(site.id);
+    const page2 = await db.prisma.auditPage.create({ data: { auditId: audit.id, url: "https://alpha.com/contact" } });
+    const i1 = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page.id, severity: "WARNING" } });
+    const i2 = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page2.id, severity: "WARNING" } });
+    const rs = await Promise.all([svc.createTaskFromAuditIssue(site.id, i1.id, {}, NOW), svc.createTaskFromAuditIssue(site.id, i2.id, {}, NOW)]);
+    expect(rs.filter((r) => r.created)).toHaveLength(1);
+    expect(rs.filter((r) => !r.created)).toHaveLength(1);
+    expect(rs[0].task.id).toBe(rs[1].task.id);
+    expect(await db.prisma.seoTask.count()).toBe(1);
+  });
+
+  it("cite le nombre de pages dans le titre et la description (31 pages, 1 page, contrôle de site)", async () => {
+    const site = await mkSite("Alpha");
+    const { audit, page } = await mkAudit(site.id);
+    const { getCheck } = await import("@/lib/seo/audit/checks-catalog");
+    const label = getCheck("title-too-long")!.label;
+    let sample = 0;
+    for (let n = 0; n < 31; n++) {
+      const p = n === 0 ? page : await db.prisma.auditPage.create({ data: { auditId: audit.id, url: `https://alpha.com/p${n}` } });
+      const row = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: p.id, severity: "WARNING" } });
+      if (n === 0) sample = row.id;
+    }
+    // une 2e occurrence sur la même page ne compte qu'une fois
+    await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page.id, severity: "WARNING" } });
+    const many = await svc.createTaskFromAuditIssue(site.id, sample, {}, NOW);
+    expect(many.task.title).toBe(`${label} (31 pages)`);
+    expect(many.task.description).toContain("Pages concernées : 31");
+    expect(many.task.description).toContain("Exemple de page : https://alpha.com/produits");
+    expect(many.task.description).not.toContain("Page concernée :");
+
+    const solo = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "h1-missing", pageId: page.id, severity: "WARNING" } });
+    const one = await svc.createTaskFromAuditIssue(site.id, solo.id, {}, NOW);
+    expect(one.task.title).toBe(`${getCheck("h1-missing")!.label} (1 page)`);
+    expect(one.task.description).toContain("Page concernée : https://alpha.com/produits");
+    expect(one.task.description).not.toContain("Pages concernées");
+
+    const siteIssue = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "robots-missing", pageId: null, severity: "WARNING" } });
+    expect((await svc.createTaskFromAuditIssue(site.id, siteIssue.id, {}, NOW)).task.title).toBe(getCheck("robots-missing")!.label);
   });
 
   it("nomme un contrôle personnalisé, avec un titre de repli s'il a disparu", async () => {

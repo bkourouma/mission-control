@@ -105,10 +105,30 @@ export interface SeoIdeaDto {
   createdAt: string;
   updatedAt: string;
   lastSeenAt: string;
-  /** Score d'opportunité enregistré ; null = non calculé. */
+  /**
+   * Score d'opportunité affiché : celui de la décomposition recalculée à la lecture quand elle est disponible, sinon la valeur
+   * enregistrée ; null = non calculé.
+   */
   opportunityScore: number | null;
   /** Décomposition recalculée à la lecture ; null quand elle n'est pas disponible. */
   opportunity: OpportunityBreakdown | null;
+  /** Règle de calcul de l'idée (lue dans la clé de dédoublonnage), null si inconnue. */
+  rule: string | null;
+  /** Adresse absolue de la page de l'idée ; null sans page ou si le domaine du site est inconnu. */
+  pageUrl: string | null;
+}
+
+/**
+ * Adresse absolue d'une page : telle quelle si elle commence par http:// ou https://, sinon « https:// » + domaine du site +
+ * chemin (avec « / » initial). Null sans page ou sans domaine (pour un chemin relatif).
+ */
+export function absolutePageUrl(page: string | null | undefined, domain: string | null | undefined): string | null {
+  const p = page?.trim();
+  if (!p) return null;
+  if (/^https?:\/\//i.test(p)) return p;
+  const d = domain?.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/+$/, "");
+  if (!d) return null;
+  return `https://${d}${p.startsWith("/") ? p : `/${p}`}`;
 }
 
 /** Écarter une idée, ou la rétablir. « Transformée en tâche » n'est posé que par la conversion, jamais à la main. */

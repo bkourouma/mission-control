@@ -9,12 +9,16 @@ import {
   orphanPriority,
   technicalIdeaCandidates,
   technicalPriority,
+  VISIBILITY_SUPPRESSING_CHECKS,
   weakPriority,
   type AuditIssueInput,
   type BrokenTargetInput,
   type LinkIdeaInput,
   type WeakPageInput,
 } from "./generators-audit";
+import { getCheck } from "@/lib/seo/audit/checks-catalog";
+import type { AuditSeverity } from "@/lib/seo/audit/types";
+import type { IdeaPriority } from "./types";
 import { parseIdeaRationale } from "./types";
 
 const issue = (over: Partial<AuditIssueInput> = {}): AuditIssueInput => ({
@@ -39,7 +43,7 @@ describe("technicalIdeaCandidates", () => {
     const [c] = technicalIdeaCandidates({ totalPages: 40, issues: [issue({ pageCount: 12, count: 15, label: "Titres manquants" })] });
     expect(c).toMatchObject({ type: "technical", source: "audit", rule: "audit-issue", subject: "title-missing", page: null, keyword: null });
     expect(c.title).toBe("Corriger : Titres manquants (12 pages)");
-    expect(c.rationale).toEqual({ controle: "Titres manquants", gravite: "Avertissement", occurrences: 15, pages: 12, pages_explorees: 40, part_pages_pct: 30 });
+    expect(c.rationale).toEqual({ controle: "Titres manquants", gravite: "Avertissement", occurrences: 15, pages: 12, pages_explorees: 40, part_pages_pct: 30, impressions_concernees: null, clics_concernes: null });
   });
 
   it("accorde « page » au singulier et omet le nombre pour un problème de site", () => {
@@ -58,23 +62,78 @@ describe("technicalIdeaCandidates", () => {
   });
 
   describe("priorité", () => {
-    it("WARNING : moyenne, haute dès 25 % des pages et 5 pages", () => {
-      expect(technicalPriority("WARNING", 4, 10)).toBe("medium"); // 40 % mais moins de 5 pages
-      expect(technicalPriority("WARNING", 5, 20)).toBe("high"); // 25 % pile et 5 pages
-      expect(technicalPriority("WARNING", 5, 21)).toBe("medium"); // 23,8 %
-      expect(technicalPriority("WARNING", 24, 100)).toBe("medium");
-      expect(technicalPriority("WARNING", 25, 100)).toBe("high");
+    it("plafond selon la gravité sans donnée d'impact", () => {
+      expect(technicalPriority("ERROR")).toBe("high");
+      expect(technicalPriority("WARNING")).toBe("medium");
+      expect(technicalPriority("NOTICE")).toBe("low");
     });
-    it("NOTICE : basse, moyenne dès 25 % des pages et 10 pages", () => {
-      expect(technicalPriority("NOTICE", 9, 20)).toBe("low");
-      expect(technicalPriority("NOTICE", 10, 40)).toBe("medium");
-      expect(technicalPriority("NOTICE", 10, 41)).toBe("low");
-      expect(technicalPriority("NOTICE", 50, 100)).toBe("medium");
+    it("un Avertissement très répandu n'est plus haut : plus de montée selon le nombre de pages", () => {
+      const [c] = technicalIdeaCandidates({ totalPages: 40, issues: [issue({ severity: "WARNING", pageCount: 31, count: 31, label: "Titres trop longs" })] });
+      expect(c.priority).toBe("medium");
+      const [n] = technicalIdeaCandidates({ totalPages: 40, issues: [issue({ severity: "NOTICE", pageCount: 40, count: 40 })] });
+      expect(n.priority).toBe("low");
     });
-    it("aucune montée sans page explorée ni pour un problème de site", () => {
-      expect(technicalPriority("WARNING", 10, 0)).toBe("medium");
-      expect(technicalPriority("NOTICE", 10, 0)).toBe("low");
-      expect(technicalPriority("WARNING", 0, 100)).toBe("medium");
+    it("descend d'un cran sous 1 % des impressions du site (y compris 0)", () => {
+      expect(technicalPriority("ERROR", 0, 10_000)).toBe("medium");
+      expect(technicalPriority("WARNING", 99, 10_000)).toBe("low");
+      expect(technicalPriority("NOTICE", 0, 10_000)).toBe("low");
+    });
+    it("garde le plafond à 1 % des impressions du site ou plus", () => {
+      expect(technicalPriority("ERROR", 100, 10_000)).toBe("high");
+      expect(technicalPriority("WARNING", 5_000, 10_000)).toBe("medium");
+    });
+    it("garde le plafond sans impressions connues (contrôle de site) ou sans total exploitable", () => {
+      expect(technicalPriority("ERROR", null, 10_000)).toBe("high");
+      expect(technicalPriority("WARNING", 0, null)).toBe("medium");
+      expect(technicalPriority("WARNING", 0, 0)).toBe("medium");
+    });
+    it("chaque identifiant de VISIBILITY_SUPPRESSING_CHECKS existe dans le catalogue", () => {
+      expect(VISIBILITY_SUPPRESSING_CHECKS).toHaveLength(35);
+      for (const id of VISIBILITY_SUPPRESSING_CHECKS) expect(getCheck(id), id).toBeDefined();
+    });
+    it("un contrôle qui supprime la visibilité garde son plafond à 0 impression sur un site à 60 000 impressions", () => {
+      const cases: Array<[string, AuditSeverity, IdeaPriority]> = [
+        ["robots-blocks-important-page", "ERROR", "high"],
+        ["page-http-5xx", "ERROR", "high"],
+        ["page-no-response", "ERROR", "high"],
+        ["redirect-loop", "ERROR", "high"],
+        ["redirect-to-error", "ERROR", "high"],
+        ["canonical-to-error", "ERROR", "high"],
+        ["canonical-to-noindex", "ERROR", "high"],
+        ["sitemap-url-noindex", "WARNING", "medium"],
+        ["hreflang-target-noindex", "WARNING", "medium"],
+      ];
+      for (const [id, severity, expected] of cases) {
+        expect(technicalPriority(severity, 0, 60_000, id), id).toBe(expected);
+        const [c] = technicalIdeaCandidates({ totalPages: 40, siteImpressions: 60_000, issues: [issue({ checkId: id, severity, pageCount: 3, count: 3, impressions: 0, clicks: 0 })] });
+        expect(c.priority, id).toBe(expected);
+      }
+    });
+    it("un contrôle personnalisé garde son plafond", () => {
+      expect(technicalPriority("ERROR", 0, 60_000, "custom:x")).toBe("high");
+      expect(technicalPriority("WARNING", 0, 60_000, "custom:x")).toBe("medium");
+    });
+    it("les contrôles de contenu descendent toujours à 0 impression", () => {
+      expect(technicalPriority("WARNING", 0, 60_000, "response-very-slow")).toBe("low");
+      expect(technicalPriority("WARNING", 0, 60_000, "title-too-long")).toBe("low");
+      expect(technicalPriority("ERROR", 0, 60_000, "title-missing")).toBe("medium");
+    });
+    it("la candidate porte la priorité modulée et les chiffres d'impact dans sa justification", () => {
+      const list = technicalIdeaCandidates({
+        totalPages: 40,
+        siteImpressions: 20_000,
+        issues: [
+          issue({ checkId: "title-too-long", severity: "WARNING", pageCount: 31, count: 31, label: "Titres trop longs", impressions: 120, clicks: 3 }),
+          issue({ checkId: "mixed-content", severity: "ERROR", pageCount: 2, count: 2, label: "Contenu mixte", impressions: 4_000, clicks: 80 }),
+          issue({ checkId: "robots-missing", severity: "WARNING", pageCount: 0, count: 1, label: "robots.txt absent", impressions: null, clicks: null }),
+        ],
+      });
+      const by = (id: string) => list.find((c) => c.subject === id)!;
+      expect(by("title-too-long").priority).toBe("low");
+      expect(by("title-too-long").rationale).toMatchObject({ impressions_concernees: 120, clics_concernes: 3 });
+      expect(by("mixed-content").priority).toBe("high");
+      expect(by("robots-missing").priority).toBe("medium");
+      expect(by("robots-missing").rationale).toMatchObject({ impressions_concernees: null, clics_concernes: null });
     });
   });
 

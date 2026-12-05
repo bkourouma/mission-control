@@ -171,7 +171,7 @@ Les corrections sont sur la branche `orch/2026-12-05-seo-scenario-prod`. Elles s
 | P2 | Brief construit sur une seule page lue, hors sujet, sans avertissement | 2 | Chaque adresse garde son état et la cause de l'échec de lecture. Sous 3 pages retenues, le brief est annoncé « fragile ». Une page qui ne traite pas le mot-clé est écartée ; si toutes le sont, le brief n'est pas créé. Termes triés par importance, sans marque concurrente. La raison pour laquelle 8 pages sur 9 n'ont pas été lues n'est pas établie : le bilan par adresse la donnera au prochain essai. |
 | P3 | Écart de mots-clés refusé par DataForSEO | 3 | La requête n'était pas conforme à la documentation (elle ne pouvait réussir dans aucun pays). L'écart lit maintenant les mots-clés classés de chaque domaine : un appel par domaine, devis affiché par domaine. Repli gratuit sur les relevés de positions quand l'écart payant est impossible. Les erreurs nomment le paramètre refusé. |
 | P4 | Visibilité IA : modèle Gemini refusé sur tous les sites | 9 | Modèle remplacé par un modèle disponible ; un modèle refusé est écarté 6 heures et le relevé partiel est dit partiel. |
-| P5 | Page d'accueil exclue de l'index : aucune alerte, aucun bandeau, aucune idée | 5 et 6 | Bandeau en tête de la vue d'ensemble et sur la carte Projets, alerte critique « page importante non indexée », idée prioritaire en tête du plan d'actions. L'accueil et les pages importantes sont réinspectés automatiquement chaque semaine. |
+| P5 | Page d'accueil exclue de l'index : aucune alerte, aucun bandeau, aucune idée | 5 et 6 | Bandeau en tête de la vue d'ensemble et sur la carte Projets, alerte critique « page importante non indexée », idée prioritaire en tête du plan d'actions. L'accueil et les pages importantes sont réinspectés automatiquement chaque semaine. L'alerte est critique pour l'accueil et en avertissement pour les autres pages ; elle donne la cause et la première vérification à faire. Une adresse qui n'est qu'une variante de la page (avec ou sans « www », redirection) n'est jamais comptée comme exclue : c'est son adresse de référence qui est inspectée. |
 | P6 | Rapport d'audit vide juste après un audit ; « Notices » | 7 | Le rapport reprend le dernier audit avec la mention « hors période » ; « Remarques ». |
 | P7 | Mention de fraîcheur trompeuse quand il n'y a plus d'impressions | 5 | « Dernière impression enregistrée : … (il y a N jours) », avec un lien vers la vérification de l'indexation. |
 | P8 | Pas de devis avant le brief ni avant l'article | 1 et 2 | Devis « au plus X $ » et confirmation avant chaque lancement ; le serveur refuse si le coût a augmenté depuis le devis. |
@@ -192,6 +192,9 @@ Les corrections sont sur la branche `orch/2026-12-05-seo-scenario-prod`. Elles s
 - Décider du suivi d'un même mot-clé dans deux lieux (P12).
 - Lecture des pages concurrentes : si le bilan par adresse montre des refus de robot ou des délais, décider d'un autre moyen de lecture.
 - Devis d'IA : le tarif retenu pour le modèle par défaut est celui de sa variante la plus chère ; les devis sont des majorants larges.
+- Alerte « page non indexée » : une page exclue une seconde fois, après un retour dans l'index, ne déclenche pas de second message WhatsApp ou e-mail (l'alerte se rouvre dans l'application seulement). À décider.
+- Écran Opérations : une inspection d'adresse « alias » s'y lit encore « Exclue de l'index » (sans bandeau ni alerte). Libellé à reprendre.
+- Superviseur : un article incomplet n'est plus envoyé en brouillon WordPress ; il repasse par le repli existant.
 
 ### Regard d'expert après la production
 

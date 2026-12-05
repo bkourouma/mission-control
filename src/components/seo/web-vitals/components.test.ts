@@ -49,7 +49,7 @@ function overview(key: WebVitalsKeyStateDto, hasData: boolean, capped = false): 
     },
   };
 }
-const panel = (o: WebVitalsOverviewDto) => html(createElement(RealSpeedPanelView, { overview: o, days: 28, onDays: noop, settings: createElement("div", null, "REGLAGE") }));
+const panel = (o: WebVitalsOverviewDto) => html(createElement(RealSpeedPanelView, { siteId: "s1", overview: o, days: 28, onDays: noop }));
 
 describe("WebVitalsSettingsView", () => {
   const view = (keyState: WebVitalsKeyStateDto, extra = {}) =>
@@ -95,7 +95,6 @@ describe("RealSpeedPanelView", () => {
       expect(h).toContain(t);
     }
     expect(h).toContain('aria-pressed="true"');
-    expect(h).not.toContain("REGLAGE");
   });
   it("tablette sans mesure : « Pas de mesure » et tiret", () => {
     const h = panel(overview(on, true));
@@ -107,14 +106,25 @@ describe("RealSpeedPanelView", () => {
     expect(h).toContain("Autres pages (au-delà du plafond quotidien)");
     expect(h).toContain("regroupées dans la ligne");
   });
-  it("sans clé : invitation et réglage en ligne", () => {
+  it("sans clé : invitation, état « désactivée » et lien vers Paramètres, aucun contrôle de modification", () => {
     const h = panel(overview(off, false));
     expect(h).toContain("n&#x27;est pas activée");
-    expect(h).toContain("REGLAGE");
+    expect(h).toContain("Mesure chez les visiteurs : désactivée");
+    expect(h).toContain('href="/seo/s1/parametres#vitesse-reelle"');
+    expect(h).toContain("Modifier dans Paramètres");
+    for (const t of ["Activer la mesure", "Copier la balise", "Régénérer la clé", "Désactiver la mesure", "<input", "<textarea", "<form"]) expect(h).not.toContain(t);
+  });
+  it("activée avec données : état « activée », lien, aucun contrôle de modification", () => {
+    const h = panel(overview(on, true));
+    expect(h).toContain("Mesure chez les visiteurs : activée");
+    expect(h).toContain('href="/seo/s1/parametres#vitesse-reelle"');
+    for (const t of ["Activer la mesure", "Copier la balise", "Régénérer la clé", "Désactiver la mesure", "Part des visites mesurées"]) expect(h).not.toContain(t);
   });
   it("clé sans mesure : en attente des premières mesures", () => {
     const h = panel(overview(on, false));
     expect(h).toContain("En attente des premières mesures");
+    expect(h).toContain("Mesure chez les visiteurs : activée");
+    expect(h).toContain("Aucune donnée reçue");
     expect(h).not.toContain("Par appareil");
   });
   it("le conteneur affiche un squelette de chargement", () => {

@@ -113,3 +113,22 @@ export function panelPhase(key: WebVitalsKeyStateDto, hasData: boolean): PanelPh
   if (hasData) return "data";
   return settingsPhase(key) === "active" ? "waiting" : "no-key";
 }
+
+/** Adresse du réglage de la vitesse réelle (seule porte d'entrée pour le modifier). */
+export const speedSettingsHref = (siteId: string): string => `/seo/${siteId}/parametres#vitesse-reelle`;
+
+export interface SpeedSettingStatus {
+  /** « Mesure chez les visiteurs : activée » ou « … : désactivée ». */
+  label: string;
+  /** Précision facultative (aucune donnée reçue) ; null sinon. */
+  note: string | null;
+}
+
+/** État du réglage affiché (lecture seule) dans l'audit de vitesse. */
+export function speedSettingStatus(key: WebVitalsKeyStateDto, hasData: boolean): SpeedSettingStatus {
+  const active = settingsPhase(key) === "active";
+  return {
+    label: `Mesure chez les visiteurs : ${active ? "activée" : "désactivée"}`,
+    note: active && !hasData ? "Aucune donnée reçue pour le moment." : null,
+  };
+}

@@ -186,7 +186,7 @@ export function WebVitalsSettingsView({ keyState, maxBeaconsPerMinute, archived 
 }
 
 /** Réglage de la mesure de vitesse réelle d'un site : charge l'état, active, régénère ou révoque la clé. */
-export function WebVitalsSettings({ siteId, onKeyChange }: { siteId: string; onKeyChange?: (key: WebVitalsKeyStateDto) => void }) {
+export function WebVitalsSettings({ siteId }: { siteId: string }) {
   const [state, setState] = useState<{ key: WebVitalsKeyStateDto; max: number; archived: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -214,14 +214,13 @@ export function WebVitalsSettings({ siteId, onKeyChange }: { siteId: string; onK
       try {
         const key = await action(siteId);
         setState((s) => (s ? { ...s, key } : s));
-        onKeyChange?.(key);
       } catch (e) {
         setActionError(e instanceof Error ? e.message : "L'opération a échoué.");
       } finally {
         setBusy(false);
       }
     },
-    [siteId, onKeyChange],
+    [siteId],
   );
 
   if (loadError)

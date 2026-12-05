@@ -6,7 +6,8 @@
  * Le contrôle respecte ce que l'utilisateur a choisi d'explorer (`SiteAudit.settingsSnapshot`) : muet si la source « site » est
  * désactivée (exploration par liste d'adresses seule), adresses refusées par les règles d'inclusion / d'exclusion écartées (mêmes
  * règles que le robot), paramètres à supprimer retirés avant le rapprochement (même normaliseur que le robot), et muet si les
- * données Search Console sont périmées par rapport à la fin de l'audit.
+ * données Search Console sont périmées par rapport à la fin de l'audit, ou plus récentes que la fin de l'audit (réévaluation
+ * d'un ancien audit : une page apparue depuis n'est pas « non explorée »).
  * Fonction pure (`computeGscUnseen`) + chargeur (`loadGscUnseen`), sans appel réseau.
  */
 import { prisma } from "@/lib/db";
@@ -41,6 +42,16 @@ export function parseGscCrawlSettings(raw: string | null | undefined): GscCrawlS
   };
 }
 
+/**
+ * Vrai si le dernier jour des données Search Console (`windowEnd`, AAAA-MM-JJ) est postérieur au jour (UTC) de la fin de l'audit :
+ * une page apparue après l'audit n'est alors pas « connue de Google mais non explorée ». Sans fenêtre ou sans date de
+ * référence (null / absente / invalide) : faux, le comportement est inchangé.
+ */
+export function gscDataNewerThanAudit(windowEnd: string | null | undefined, referenceDate: Date | null | undefined): boolean {
+  if (!windowEnd || !referenceDate || Number.isNaN(referenceDate.getTime())) return false;
+  return windowEnd > referenceDate.toISOString().slice(0, 10);
+}
+
 /** Nombre maximal d'adresses détaillées. */
 export const GSC_UNSEEN_MAX_URLS = 50;
 
@@ -68,8 +79,10 @@ export function computeGscUnseen(
   auditKeys: ReadonlySet<string>,
   inScope: (url: string) => boolean,
   crawl?: Partial<GscCrawlSettings>,
+  referenceDate?: Date | null,
 ): GscUnseen | null {
   if (!metrics.hasData || metrics.stale) return null;
+  if (gscDataNewerThanAudit(metrics.windowEnd, referenceDate)) return null;
   if (crawl?.sourceSite === false) return null;
   const normalize = createUrlNormalizer({ stripParams: crawl?.stripParams ?? [] });
   const rulesAllow = compileUrlRules(crawl?.includeRules ?? [], crawl?.excludeRules ?? []);
@@ -130,9 +143,9 @@ export async function loadGscUnseen(siteId: string, auditId: string, referenceDa
   const crawl = parseGscCrawlSettings(audit?.settingsSnapshot);
   if (!crawl.sourceSite) return null;
   const metrics = await loadGscPageMetrics(siteId, { referenceDate });
-  if (!metrics.hasData || metrics.stale) return null;
+  if (!metrics.hasData || metrics.stale || gscDataNewerThanAudit(metrics.windowEnd, referenceDate)) return null;
   const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, domain: true, scope: true, scopeValue: true } });
   if (!site) return null;
   const matcher = createScopeMatcher(site);
-  return computeGscUnseen(metrics, await loadAuditUrlKeys(auditId), matcher.inScope, crawl);
+  return computeGscUnseen(metrics, await loadAuditUrlKeys(auditId), matcher.inScope, crawl, referenceDate);
 }

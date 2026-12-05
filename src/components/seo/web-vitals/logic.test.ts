@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WebVitalsKeyStateDto, WebVitalsPageSummaryDto, WebVitalsTrendPointDto } from "@/lib/seo/web-vitals/api-types";
-import { apiErrorMessage, goodShareLabel, orderPages, originOf, pageLabel, panelPhase, parseSamplePercent, percentToRate, rateLimitAdvice, ratingTone, samplesLabel, settingsPhase, snippetForPercent, trendDaysWithData, trendSeriesFor } from "./logic";
+import { apiErrorMessage, goodShareLabel, orderPages, originOf, pageLabel, panelPhase, parseSamplePercent, percentToRate, rateLimitAdvice, ratingTone, samplesLabel, settingsPhase, snippetForPercent, speedSettingStatus, speedSettingsHref, trendDaysWithData, trendSeriesFor } from "./logic";
 
 const on: WebVitalsKeyStateDto = { enabled: true, key: "abc", scriptUrl: "https://t.example.com/mc-vitals.js", snippet: "x" };
 const off: WebVitalsKeyStateDto = { enabled: false, key: null, scriptUrl: on.scriptUrl, snippet: null };
@@ -85,5 +85,16 @@ describe("états", () => {
     expect(apiErrorMessage(409, { code: "key_exists" })).toContain("existe déjà");
     expect(apiErrorMessage(401, null)).toContain("session");
     expect(apiErrorMessage(500, null)).toContain("Réessayez");
+  });
+});
+
+describe("état du réglage dans l'audit", () => {
+  it("activée, désactivée, sans donnée", () => {
+    expect(speedSettingStatus(on, true)).toEqual({ label: "Mesure chez les visiteurs : activée", note: null });
+    expect(speedSettingStatus(on, false).note).toContain("Aucune donnée reçue");
+    expect(speedSettingStatus(off, false)).toEqual({ label: "Mesure chez les visiteurs : désactivée", note: null });
+  });
+  it("lien vers Paramètres", () => {
+    expect(speedSettingsHref("abc")).toBe("/seo/abc/parametres#vitesse-reelle");
   });
 });

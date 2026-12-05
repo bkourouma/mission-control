@@ -11,9 +11,20 @@
  */
 import type { PrismaClient } from "@/generated/prisma/client";
 import { buildAnchorContext } from "@/lib/seo/backlinks/anchors";
+import { backlinksTarget } from "@/lib/seo/backlinks/cost";
 import { createBacklinksStore } from "@/lib/seo/backlinks/store";
 import { buildSnapshotData } from "@/lib/seo/backlinks/snapshot-codec";
-import type { AnchorItem, BacklinkItem, HistoryPoint, ReferringDomainItem, SurveyData } from "@/lib/seo/backlinks/types";
+import {
+  BACKLINKS_CACHE_KINDS,
+  BACKLINKS_CACHE_LANGUAGE_CODE,
+  BACKLINKS_CACHE_LOCATION_CODE,
+  SURVEY_LIMITS,
+  type AnchorItem,
+  type BacklinkItem,
+  type HistoryPoint,
+  type ReferringDomainItem,
+  type SurveyData,
+} from "@/lib/seo/backlinks/types";
 import { COMPETITORS, DEMO, ERROR_PATHS, KEYWORDS, urlOf } from "./catalogue";
 import { addDays, addMonths, at, rngFor, round } from "./outils";
 
@@ -153,7 +164,7 @@ const SOURCE_DOMAINS: SourceDomain[] = [
   { domain: "guide-abidjan.example", rank: 310, country: "CI", firstSeenDaysAgo: 420, links: 6, spam: 2 },
   { domain: "ivoire-actu.example", rank: 280, country: "CI", firstSeenDaysAgo: 300, links: 3, spam: 4 },
   { domain: "lemonde-afrique.example", rank: 520, country: "FR", firstSeenDaysAgo: 210, links: 1, spam: 1 },
-  { domain: "annuaire-ci.example", rank: 95, country: "CI", firstSeenDaysAgo: 500, links: 4, spam: 18 },
+  { domain: "annuaire-ci.example", rank: 95, country: "CI", firstSeenDaysAgo: 500, links: 4, spam: 34 },
   { domain: "forum-immo.example", rank: 140, country: "CI", firstSeenDaysAgo: 160, links: 5, spam: 9 },
   { domain: "notaires-ci.example", rank: 230, country: "CI", firstSeenDaysAgo: 380, links: 2, spam: 3 },
   { domain: "expat-abidjan.example", rank: 260, country: "FR", firstSeenDaysAgo: 250, links: 3, spam: 5 },
@@ -280,6 +291,23 @@ function surveyFor(today: string, daysAgo: number, recent: boolean): SurveyData 
   };
 }
 
+/** Écrit dans le cache les domaines et liens du relevé, au format `{ v: 1, data }` des appels du vrai relevé. */
+async function saveSpamCache(prisma: PrismaClient, survey: SurveyData, today: string, daysAgo: number): Promise<void> {
+  const collectedAt = at(today, -daysAgo, 14, 5);
+  const entries = [
+    ["domains", survey.referringDomains],
+    ["links", survey.backlinks],
+  ] as const;
+  for (const [id, list] of entries) {
+    const target = backlinksTarget(id, DEMO.richDomain, SURVEY_LIMITS);
+    const kind = BACKLINKS_CACHE_KINDS[id];
+    const payload = JSON.stringify({ v: 1, data: list });
+    await prisma.seoLabsCache.create({
+      data: { kind, target, locationCode: BACKLINKS_CACHE_LOCATION_CODE, languageCode: BACKLINKS_CACHE_LANGUAGE_CODE, payload, itemCount: list.items.length, collectedAt },
+    });
+  }
+}
+
 export const BACKLINK_SNAPSHOT_DAYS_AGO = { previous: 37, last: 2 } as const;
 
 export async function seedBacklinks(prisma: PrismaClient, siteId: string, today: string): Promise<{ snapshots: number; links: number; domains: number }> {
@@ -291,11 +319,15 @@ export async function seedBacklinks(prisma: PrismaClient, siteId: string, today:
     [BACKLINK_SNAPSHOT_DAYS_AGO.previous, false],
     [BACKLINK_SNAPSHOT_DAYS_AGO.last, true],
   ] as const) {
-    const data = buildSnapshotData(surveyFor(today, daysAgo, recent), ctx);
+    const survey = surveyFor(today, daysAgo, recent);
+    const data = buildSnapshotData(survey, ctx);
     const { id } = await store.saveSnapshot(siteId, data);
     await prisma.seoBacklinkSnapshot.update({ where: { id }, data: { createdAt: at(today, -daysAgo, 14, 6) } });
     links += data.backlinks.length;
     domains += data.referringDomainRows.length;
+    // Relevé en cache (`SeoLabsCache`, comme l'écrit le vrai relevé) : c'est lui qui porte le score de spam lu par les écrans
+    // « Domaines » et « Liens ». Seul le plus récent compte (la lecture ignore le score des relevés anciens).
+    if (recent) await saveSpamCache(prisma, survey, today, daysAgo);
   }
   await prisma.seoDisavow.createMany({
     data: [

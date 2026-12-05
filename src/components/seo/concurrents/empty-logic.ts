@@ -40,3 +40,4 @@ export function trackedSentence(count: number): string {
 export const positionsOverviewHref = (siteId: string) => `/seo/${encodeURIComponent(siteId)}/positions/vue-ensemble`;
 export const competitorsSettingsHref = (siteId: string) => `/seo/${encodeURIComponent(siteId)}/parametres#concurrents`;
 export const discoveryHref = (siteId: string) => `/seo/${encodeURIComponent(siteId)}/concurrents?vue=decouverte`;
+export const domainViewHref = (siteId: string) => `/seo/${encodeURIComponent(siteId)}/concurrents?vue=domaine`;

@@ -39,6 +39,8 @@ function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetai
   switch (type as SeoAlertKind) {
     case "page_error":
       return `La page ${subject} répond par une erreur : vérifiez-la et corrigez la cause.`;
+    case "page_not_indexed":
+      return `Google exclut la page ${subject} de son index : demandez l'indexation dans Search Console, vérifiez que le contenu n'est pas trop proche d'un autre site et ajoutez des liens vers la page.`;
     case "new_blocking_issue":
       return `Le dernier audit détecte un nouveau problème bloquant (${subject}) : corrigez-le en priorité.`;
     case "position_drop":

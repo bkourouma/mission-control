@@ -11,9 +11,11 @@ import { z } from "zod";
 // Types, sévérités, statuts
 // ─────────────────────────────────────────────────────────────
 
-/** Les 7 règles actives par défaut (cahier des charges F8), dans l'ordre d'affichage. */
+/** Les règles actives par défaut (cahier des charges F8, puis ajouts), dans l'ordre d'affichage. */
 export const DEFAULT_ALERT_KINDS = [
   "page_error",
+  // Page importante exclue de l'index de Google (d'après la dernière inspection Search Console enregistrée).
+  "page_not_indexed",
   "position_drop",
   "leave_top10",
   "new_keywords",
@@ -30,6 +32,7 @@ export type DefaultAlertKind = (typeof DEFAULT_ALERT_KINDS)[number];
 
 export const ALERT_KIND_LABELS: Record<SeoAlertKind, string> = {
   page_error: "Page importante en erreur",
+  page_not_indexed: "Page importante non indexée",
   position_drop: "Chute de position",
   leave_top10: "Sortie du top 10",
   new_keywords: "Nouveaux mots-clés dans le top 10",
@@ -90,6 +93,8 @@ export type AlertSwitchKey = (typeof ALERT_SWITCH_KEYS)[number];
 /** Interrupteur qui gouverne chaque type d'alerte. Les alertes personnalisées dépendent de leur propre case « active ». */
 export const ALERT_KIND_SWITCH: Record<Exclude<SeoAlertKind, "custom">, AlertSwitchKey> = {
   page_error: "pageError",
+  // Pas d'interrupteur dédié (schéma figé) : partage celui des pages importantes en erreur.
+  page_not_indexed: "pageError",
   position_drop: "positionDrop",
   leave_top10: "leaveTop10",
   new_keywords: "newKeywords",
@@ -103,7 +108,11 @@ export const ALERT_KIND_SWITCH: Record<Exclude<SeoAlertKind, "custom">, AlertSwi
 
 /** Textes de l'écran des réglages : un libellé et une phrase pour chaque interrupteur. */
 export const ALERT_SWITCH_TEXTS: Record<AlertSwitchKey, { label: string; description: string }> = {
-  pageError: { label: "Page importante en erreur", description: "L'accueil ou une page cible répond par une erreur (4xx, 5xx) après deux contrôles consécutifs." },
+  pageError: {
+    label: "Page importante en erreur",
+    description:
+      "L'accueil ou une page cible répond par une erreur (4xx, 5xx) après deux contrôles consécutifs. Couvre aussi l'accueil ou une page cible que Google exclut de son index, d'après la dernière inspection Search Console enregistrée.",
+  },
   positionDrop: { label: "Chute de position", description: "Un mot-clé du top 10 perd au moins le nombre de places choisi, au relevé hebdomadaire." },
   leaveTop10: { label: "Sortie du top 10", description: "Un mot-clé prioritaire sort du top 10, au relevé hebdomadaire." },
   newKeywords: { label: "Nouveaux mots-clés dans le top 10", description: "Des requêtes entrent dans le top 10 de Google cette semaine (message hebdomadaire)." },
@@ -380,6 +389,14 @@ export function keyPart(value: string): string {
  */
 export function pageErrorKey(o: { siteId: string; url: string; since: string }): string {
   return `seo:page_error:${o.siteId}:${keyPart(o.url)}:${o.since}`;
+}
+
+/**
+ * Page importante non indexée : une alerte par page, tant que Google l'exclut de son index. Pas de date dans la clé : une
+ * exclusion qui dure (inspection après inspection) garde la même alerte, mise à jour, jamais dupliquée.
+ */
+export function pageNotIndexedKey(o: { siteId: string; url: string }): string {
+  return `seo:page_not_indexed:${o.siteId}:${keyPart(o.url)}`;
 }
 
 /** Chute de position. `weekStart` = lundi (AAAA-MM-JJ) du relevé qui constate la chute. */

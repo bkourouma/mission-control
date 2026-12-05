@@ -219,14 +219,14 @@ describe("registre partagé sur globalThis", () => {
 });
 
 describe("invites : écritures concurrentes", () => {
-  it("21 créations simultanées : 20 passent, la 21e est 409 prompts_full", async () => {
+  it("51 créations simultanées : 50 passent, la 51e est 409 prompts_full", async () => {
     const site = await mkSite();
-    const results = await Promise.allSettled(Array.from({ length: 21 }, (_, i) => svc.createPrompt(site.id, { text: `Invite concurrente numéro ${i}` })));
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(20);
+    const results = await Promise.allSettled(Array.from({ length: 51 }, (_, i) => svc.createPrompt(site.id, { text: `Invite concurrente numéro ${i}` })));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(50);
     const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
     expect(rejected).toHaveLength(1);
     expect(rejected[0].reason).toMatchObject({ status: 409, code: "prompts_full" });
-    expect(await db.prisma.seoAiPrompt.count({ where: { siteId: site.id } })).toBe(20);
+    expect(await db.prisma.seoAiPrompt.count({ where: { siteId: site.id } })).toBe(50);
     expect(registry().promptLocks.size).toBe(0);
   });
 
@@ -255,9 +255,9 @@ describe("invites : écritures concurrentes", () => {
     expect(new Set(keys).size).toBe(2);
   });
 
-  it("import pendant des créations : total ≤ 20, aucun doublon, aucune erreur 500", async () => {
+  it("import pendant des créations : total ≤ 50, aucun doublon, aucune erreur 500", async () => {
     const site = await mkSite();
-    for (let i = 0; i < 12; i++) await mkPrompt(site.id, `Invite existante numéro ${i}`);
+    for (let i = 0; i < 42; i++) await mkPrompt(site.id, `Invite existante numéro ${i}`);
     for (let i = 0; i < 6; i++) {
       await db.prisma.seoKeyword.create({ data: { siteId: site.id, seoSiteId: site.id, siteDomain: site.domain, query: `mot clé suivi ${i}`, status: "TRACKED" } });
     }
@@ -275,8 +275,8 @@ describe("invites : écritures concurrentes", () => {
       }
     }
     const rows = await db.prisma.seoAiPrompt.findMany({ where: { siteId: site.id } });
-    expect(rows.length).toBeLessThanOrEqual(20);
-    expect(rows.length).toBe(20); // 12 + 6 + 8 candidats : la place est entièrement prise
+    expect(rows.length).toBeLessThanOrEqual(50);
+    expect(rows.length).toBe(50); // 42 + 6 + 8 candidats (dont 4 doublons des mots-clés) : la place est entièrement prise
     expect(new Set(rows.map((r) => promptKey(r.text))).size).toBe(rows.length);
     expect(registry().promptLocks.size).toBe(0);
   });

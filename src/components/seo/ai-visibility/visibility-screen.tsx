@@ -6,13 +6,18 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { VisibilityOverviewDto, VisibilityPromptDto, VisibilityResultDetailDto } from "@/lib/seo/ai-visibility/api-types";
 import { SectionHeader } from "../ui/section-header";
+import { AiOverviewsPanel } from "./ai-overviews-panel";
+import { AiReferralsPanel } from "./ai-referrals-panel";
 import { AnswerDetail } from "./answer-detail";
+import { BrandInsights } from "./brand-insights";
+import { CitedDomains } from "./cited-domains";
 import { createVisibilityApi, describeVisibilityError, type VisibilityApi } from "./api-source";
 import { ExportButton } from "./export-button";
 import { HistoryChart } from "./history-chart";
 import { MatrixTable } from "./matrix-table";
 import { PromptsPanel } from "./prompts-panel";
 import { RunPanel } from "./run-panel";
+import { SchedulePanel } from "./schedule-panel";
 import { ScoreCards } from "./score-cards";
 import { ShareOfVoice } from "./share-of-voice";
 
@@ -126,6 +131,7 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
       )}
 
       <RunPanel overview={overview} api={api} onRunFinished={() => void refresh(true)} />
+      <SchedulePanel siteId={siteId} />
 
       {hasResults && latestRun ? (
         <>
@@ -143,6 +149,7 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
             </p>
           )}
           {detail.phase === "ready" && <AnswerDetail detail={detail.detail} models={overview.models} siteDomain={overview.site.domain} onClose={() => setDetail({ phase: "none" })} />}
+          <BrandInsights insights={overview.brandInsights ?? []} models={overview.models} />
           <ShareOfVoice rows={overview.shareOfVoice} />
         </>
       ) : (
@@ -153,6 +160,11 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
           </p>
         </section>
       )}
+
+      {/* Aide aux sites : une section ajoutée ici s'affiche dans tous les cas, avec ou sans relevé. */}
+      <CitedDomains summary={overview.citedDomains ?? { rows: [], totalAnswers: 0, runs: 0 }} />
+      <AiOverviewsPanel siteId={siteId} />
+      <AiReferralsPanel siteId={siteId} />
 
       <PromptsPanel prompts={overview.prompts} maxPrompts={overview.maxPrompts} archived={overview.site.archived} api={api} onChange={setPrompts} />
     </div>

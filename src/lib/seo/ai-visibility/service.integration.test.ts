@@ -114,11 +114,11 @@ describe("invites", () => {
     expect(await db.prisma.seoAiPrompt.count({ where: { siteId: site.id } })).toBe(2);
   });
 
-  it("limite de 20 : la 21e est refusée (prompts_full)", async () => {
+  it("limite de 50 : la 51e est refusée (prompts_full)", async () => {
     const site = await mkSite();
-    for (let i = 0; i < 20; i++) await svc.createPrompt(site.id, { text: `Invite numéro ${i} pour tester` });
-    expect(await fail(svc.createPrompt(site.id, { text: "Une vingt et unième invite" }))).toMatchObject({ status: 409, code: "prompts_full" });
-    expect(await db.prisma.seoAiPrompt.count({ where: { siteId: site.id } })).toBe(20);
+    for (let i = 0; i < 50; i++) await svc.createPrompt(site.id, { text: `Invite numéro ${i} pour tester` });
+    expect(await fail(svc.createPrompt(site.id, { text: "Une cinquante et unième invite" }))).toMatchObject({ status: 409, code: "prompts_full" });
+    expect(await db.prisma.seoAiPrompt.count({ where: { siteId: site.id } })).toBe(50);
   });
 
   it("modification du texte (doublon refusé, son propre texte accepté) et activation / désactivation", async () => {
@@ -203,12 +203,12 @@ describe("import depuis les mots-clés suivis", () => {
 
   it("respecte la place restante", async () => {
     const site = await mkSite();
-    for (let i = 0; i < 19; i++) await mkPrompt(site.id, `Invite existante numéro ${i}`);
+    for (let i = 0; i < 49; i++) await mkPrompt(site.id, `Invite existante numéro ${i}`);
     await kw(site, "premier mot clé suivi", "TRACKED");
     await kw(site, "second mot clé suivi", "TRACKED");
     const res = await svc.importKeywordPrompts(site.id);
     expect(res).toMatchObject({ added: 1, skippedNoRoom: 1 });
-    expect(res.prompts).toHaveLength(20);
+    expect(res.prompts).toHaveLength(50);
   });
 });
 
@@ -483,7 +483,7 @@ describe("getOverview", () => {
       history: [],
       shareOfVoice: [],
       competitors: [],
-      maxPrompts: 20,
+      maxPrompts: 50,
     });
     expect(ov.models.map((m) => m.id)).toEqual(MODELS);
     expect(ov.models[0].label).toBe("Perplexity Sonar");

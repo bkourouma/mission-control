@@ -56,6 +56,10 @@ describe("createVisibilityApi", () => {
       [(a) => a.updatePrompt("p1", { active: false }), "/invites/p1", "PATCH", JSON.stringify({ active: false })],
       [(a) => a.resultDetail("x1"), "/reponses/x1", "GET", undefined],
       [(a) => a.importKeywords(), "/invites/import", "POST", "{}"],
+      [(a) => a.addPrompt("Quelle agence ?", "un acheteur"), "/invites", "POST", JSON.stringify({ text: "Quelle agence ?", persona: "un acheteur" })],
+      [(a) => a.updatePrompt("p1", { persona: null }), "/invites/p1", "PATCH", JSON.stringify({ persona: null })],
+      [(a) => a.suggestPrompts(), "/invites/generer", "POST", "{}"],
+      [(a) => a.addPrompts([{ text: "Quelle agence ?", origin: "keyword" }]), "/invites/lot", "POST", JSON.stringify({ prompts: [{ text: "Quelle agence ?", origin: "keyword" }] })],
     ];
     for (const [run, path, method, body] of cases) {
       const { api, fetchImpl } = setup(json({}));

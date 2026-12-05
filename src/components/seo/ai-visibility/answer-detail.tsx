@@ -6,7 +6,7 @@ import { InfoTip } from "../ui/info-tip";
 import { Button } from "@/components/ui/button";
 import type { VisibilityModelDto, VisibilityResultDetailDto } from "@/lib/seo/ai-visibility/api-types";
 import { cn } from "@/lib/utils";
-import { formatRunDate, mentionLabel, modelLabelOf, safeHttpUrl, sourceRankLabel } from "./logic";
+import { brandRankLabel, formatRunDate, mentionLabel, modelLabelOf, safeHttpUrl, sentimentLabel, sourceRankLabel } from "./logic";
 
 export const ANSWER_WARNING = "Réponse d'un modèle d'IA : à vérifier, elle peut être inexacte.";
 
@@ -62,6 +62,23 @@ export function AnswerDetail({
             {mentionLabel(result.kind)}
             {rank && result.kind !== "text" && result.kind !== "none" ? ` (${rank})` : ""}
           </p>
+
+          <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="inline text-muted-foreground">Rang de la marque dans le texte : </dt>
+              <dd className="inline font-medium">
+                {brandRankLabel(result.brandRank) ?? (result.kind === "text" || result.kind === "both" ? "non évalué" : "non nommée dans le texte")}
+              </dd>
+            </div>
+            <div>
+              <dt className="inline text-muted-foreground">
+                Tonalité estimée
+                <InfoTip label="tonalité estimée" text="Estimation automatique à partir des mots des phrases qui parlent de votre site (lexique simple, sans appel supplémentaire à l'IA). Elle peut se tromper, notamment en cas d'ironie : lisez la réponse pour en juger." />
+                {" : "}
+              </dt>
+              <dd className="inline font-medium">{sentimentLabel(result.sentiment)}</dd>
+            </div>
+          </dl>
 
           <p className="mt-3 flex items-start gap-2 rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />

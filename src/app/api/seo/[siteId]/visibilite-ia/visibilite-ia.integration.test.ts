@@ -18,6 +18,8 @@ let releveOne: typeof import("./releves/[runId]/route");
 let annuler: typeof import("./releves/[runId]/annuler/route");
 let invites: typeof import("./invites/route");
 let invitesImport: typeof import("./invites/import/route");
+let invitesGenerate: typeof import("./invites/generer/route");
+let invitesBatch: typeof import("./invites/lot/route");
 let inviteOne: typeof import("./invites/[promptId]/route");
 let reponse: typeof import("./reponses/[resultId]/route");
 let exporter: typeof import("./export/route");
@@ -41,6 +43,8 @@ beforeAll(async () => {
   annuler = await import("./releves/[runId]/annuler/route");
   invites = await import("./invites/route");
   invitesImport = await import("./invites/import/route");
+  invitesGenerate = await import("./invites/generer/route");
+  invitesBatch = await import("./invites/lot/route");
   inviteOne = await import("./invites/[promptId]/route");
   reponse = await import("./reponses/[resultId]/route");
   exporter = await import("./export/route");
@@ -150,6 +154,62 @@ describe("invites", () => {
     expect(second.added).toBe(0);
     expect(second.skippedDuplicates).toBe(1);
     expect((await invitesImport.POST(req("/invites/import", "POST"), params({ siteId: "nope" }) as never)).status).toBe(404);
+  });
+});
+
+describe("profil, propositions et création groupée", () => {
+  it("profil de l'internaute : créé, modifié, retiré, refusé au-delà de 120 caractères", async () => {
+    const site = await mkSite();
+    const created = await invites.POST(req("/invites", "POST", { text: "Quelle clinique choisir ?", persona: " un patient " }), params({ siteId: site.id }) as never);
+    expect(created.status).toBe(201);
+    const { prompt } = await created.json();
+    expect(prompt.persona).toBe("un patient");
+    const patch = (body: unknown) => inviteOne.PATCH(req(`/invites/${prompt.id}`, "PATCH", body), params({ siteId: site.id, promptId: prompt.id }) as never);
+    expect((await (await patch({ persona: "une étudiante" })).json()).prompt.persona).toBe("une étudiante");
+    expect((await (await patch({ persona: null })).json()).prompt.persona).toBeNull();
+    expect((await patch({ persona: "x".repeat(121) })).status).toBe(400);
+    expect((await patch({})).status).toBe(400);
+  });
+
+  it("générer : propositions sans rien écrire ; 404 site inconnu ; 409 site archivé", async () => {
+    const site = await mkSite({ city: "Abidjan", country: "ci" });
+    await db.prisma.seoKeyword.create({ data: { siteId: site.id, seoSiteId: site.id, siteDomain: "exemple.com", query: "logiciel de gestion", status: "TRACKED" } });
+    const res = await invitesGenerate.POST(req("/invites/generer", "POST", {}), params({ siteId: site.id }) as never);
+    expect(res.status).toBe(200);
+    const dto = await res.json();
+    expect(dto.maxPrompts).toBe(50);
+    expect(dto.room).toBe(50);
+    expect(dto.suggestions.map((s: { text: string }) => s.text)).toContain("Qu'est-ce que Exemple ?");
+    expect(dto.suggestions.map((s: { text: string }) => s.text)).toContain("Quel est le meilleur choix pour logiciel de gestion à Abidjan ?");
+    expect(await db.prisma.seoAiPrompt.count({ where: { siteId: site.id } })).toBe(0);
+    expect((await invitesGenerate.POST(req("/invites/generer", "POST", {}), params({ siteId: "nope" }) as never)).status).toBe(404);
+    const archived = await mkSite({ name: "Vieux", domain: "vieux.com", scopeValue: "vieux.com", archivedAt: new Date() });
+    const refused = await invitesGenerate.POST(req("/invites/generer", "POST", {}), params({ siteId: archived.id }) as never);
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).code).toBe("site_archived");
+  });
+
+  it("lot : ajoute les propositions cochées (origine keyword ou manual), ignore les doublons, 400 si corps invalide", async () => {
+    const site = await mkSite();
+    await addPrompt(site.id, "Qu'est-ce que Exemple ?");
+    const batch = (siteId: string, body: unknown) => invitesBatch.POST(req("/invites/lot", "POST", body), params({ siteId }) as never);
+    const ok = await batch(site.id, {
+      prompts: [{ text: "Qu'est-ce que Exemple" }, { text: "Quel est le prix pour logiciel ?", origin: "keyword" }, { text: "Exemple ou Rival : lequel choisir ?", persona: "un acheteur" }],
+    });
+    expect(ok.status).toBe(200);
+    const dto = await ok.json();
+    expect(dto).toMatchObject({ added: 2, skippedDuplicates: 1, skippedNoRoom: 0 });
+    expect(dto.prompts.find((p: { text: string }) => p.text.startsWith("Quel est le prix"))).toMatchObject({ origin: "keyword" });
+    expect(dto.prompts.find((p: { text: string }) => p.text.startsWith("Exemple ou Rival"))).toMatchObject({ persona: "un acheteur" });
+    for (const bad of [{}, { prompts: [] }, { prompts: [{ text: "ab" }] }, { prompts: [{ text: "Une invite valable", origin: "suggestion" }] }, "{pas du json"]) {
+      expect((await batch(site.id, bad)).status).toBe(400);
+    }
+    expect((await batch("nope", { prompts: [{ text: "Une invite valable" }] })).status).toBe(404);
+    const archived = await mkSite({ name: "Vieux", domain: "vieux.com", scopeValue: "vieux.com", archivedAt: new Date() });
+    const refused = await batch(archived.id, { prompts: [{ text: "Une invite valable" }] });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).code).toBe("site_archived");
+    expect(await db.prisma.seoAiPrompt.count({ where: { siteId: archived.id } })).toBe(0);
   });
 });
 

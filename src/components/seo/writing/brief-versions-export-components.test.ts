@@ -87,6 +87,74 @@ describe("BriefPanel", () => {
   });
 });
 
+describe("BriefPanel : bilan de lecture et devis", () => {
+  const reading = {
+    results: 9,
+    fragile: true,
+    prudentWordCount: true,
+    pages: [
+      { url: "https://www.notesplus.ci/bulletin", position: 1, status: "read" as const },
+      ...[2, 3, 4, 5, 6].map((n) => ({ url: `https://refus${n}.ci/`, position: n, status: "failed" as const, issue: "refused" as const, reason: "La page répond avec une erreur (statut 403)." })),
+      ...[7, 8].map((n) => ({ url: `https://lent${n}.ci/`, position: n, status: "failed" as const, issue: "timeout" as const, reason: "Délai dépassé : la page n'a pas répondu à temps." })),
+      { url: "https://www.abicours.com/soutien", position: 9, status: "off_topic" as const, issue: "off_topic" as const, reason: "Page écartée : elle ne traite pas « bulletin scolaire en ligne »." },
+    ],
+  };
+  const fragile: ContentBrief = {
+    ...DEMO_BRIEF,
+    sources: [{ url: "https://www.notesplus.ci/bulletin", title: "Bulletin en ligne", wordCount: 2110, readAt: "2026-12-05T08:00:00Z" }],
+    reading,
+  };
+
+  it("brief fragile : avertissement visible, état de chaque adresse, fourchette prudente annoncée", () => {
+    const h = renderBrief(fragile);
+    expect(h).toContain("Brief fragile : une seule page retenue (1 page lue sur 9 : 5 refusées par le site, 2 hors délai, 1 lue mais écartée (hors sujet)).");
+    expect(h).toContain("Adresses non retenues");
+    expect(h).toContain("Refusée par le site");
+    expect(h).toContain("Hors délai");
+    expect(h).toContain("Hors sujet");
+    expect(h).toContain("https://www.abicours.com/soutien");
+    expect(h).toContain("Page écartée : elle ne traite pas « bulletin scolaire en ligne ».");
+    expect(h).toContain("Fourchette prudente");
+  });
+
+  it("brief de l'ancien format (sans bilan) : ni avertissement ni liste d'adresses", () => {
+    const h = renderBrief(DEMO_BRIEF);
+    expect(h).not.toContain("Brief fragile");
+    expect(h).not.toContain("Adresses non retenues");
+    expect(h).not.toContain("Fourchette prudente");
+  });
+
+  const quote = {
+    keyword: "bulletin scolaire en ligne",
+    serp: { cached: false, collectedAt: null, usd: 0.002 },
+    ai: { model: "m", perCallUsd: 0.0119, usd: 0.0238 },
+    totalUsd: 0.03,
+    remainingAiUsd: 24.5,
+    block: null,
+  };
+
+  it("devis affiché avant le lancement : détail et bouton « Confirmer et lancer (0,03 $ au plus) »", () => {
+    const h = renderBrief(emptyBrief("bulletin scolaire en ligne"), { initialQuoteState: { kind: "ready", quote } });
+    expect(h).toContain("Devis du brief");
+    expect(h).toContain("Confirmer et lancer (0,03 $ au plus)");
+    expect(h).toContain("nouveau relevé : 0,002 $ au plus");
+    expect(h).toContain("Annuler");
+    // Tant que le devis est ouvert, « Construire le brief » ne relance rien.
+    expect(h).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Construire le brief/);
+  });
+
+  it("devis bloqué : raison affichée et confirmation impossible", () => {
+    const blocked = { ...quote, block: { code: "cap_reached" as const, message: "Le plafond mensuel d'IA ne permet pas ce brief." } };
+    const h = renderBrief(emptyBrief("x"), { initialQuoteState: { kind: "ready", quote: blocked } });
+    expect(h).toContain("Le plafond mensuel d'IA ne permet pas ce brief.");
+    expect(h).toMatch(/<button[^>]*disabled=""[^>]*>Confirmer et lancer/);
+  });
+
+  it("calcul du devis en cours : annoncé", () => {
+    expect(renderBrief(emptyBrief("x"), { initialQuoteState: { kind: "loading" } })).toContain("Calcul du devis…");
+  });
+});
+
 describe("VersionsPanel", () => {
   it("état initial : chargement annoncé, rien d'autre", () => {
     const api = createDemoWritingApi({ latencyMs: 0 });

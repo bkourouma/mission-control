@@ -4,6 +4,8 @@
  * Chaque opération renvoie un NOUVEAU brief : `{ ok: true, brief }`. Une saisie invalide renvoie
  * `{ ok: false, error }` (message français, à afficher sous le champ) et ne modifie rien.
  */
+import { formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
+import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import { MAX_BRIEF_QUESTIONS, questionDetailsFor } from "@/lib/seo/writing/brief-questions";
 import {
   BRIEF_AI_LIMITS,
@@ -130,9 +132,12 @@ export function updateTerm(brief: ContentBrief, index: number, patch: Partial<Br
   return done({ ...brief, terms: brief.terms.map((t, i) => (i === index ? { term: text, weight, occurrences } : t)) });
 }
 
-/** Copie triée du plus lourd au plus léger (à poids égal : ordre alphabétique). Ne modifie pas la liste reçue. */
+/**
+ * Copie triée du plus lourd au plus léger. À poids égal, l'ordre reçu est conservé : celui du brief construit, déjà classé par
+ * importance (nombre de pages, puis occurrences), jamais l'ordre alphabétique. Ne modifie pas la liste reçue.
+ */
 export function sortTermsByWeight(terms: readonly BriefTerm[]): BriefTerm[] {
-  return [...terms].sort((a, b) => b.weight - a.weight || a.term.localeCompare(b.term, "fr"));
+  return [...terms].sort((a, b) => b.weight - a.weight);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -288,4 +293,76 @@ export function readabilityTargetLabel(brief: ContentBrief): string {
   const label = READABILITY_LEVELS.find((l) => l.id === brief.readability.level)?.label ?? "Très difficile";
   const index = Number.isFinite(brief.readability.index) ? Math.round(brief.readability.index) : null;
   return index === null ? label : `${label} (indice ${nf.format(index)})`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Devis                                                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Part d'un devis, en dollars, arrondie par excès au millième (« 0,024 $ ») : un majorant ne s'arrondit jamais vers le bas,
+ * et la somme des parts reste lisible à côté du total arrondi au centime.
+ */
+export function formatBriefUsd(usd: number): string {
+  const v = Number.isFinite(usd) && usd > 0 ? Math.ceil(Math.round(usd * 1e7) / 1e4) / 1000 : 0;
+  return `${v.toFixed(3).replace(".", ",")} $`;
+}
+
+/** Libellé du bouton de confirmation : « Confirmer et lancer (0,03 $ au plus) ». */
+export function briefQuoteConfirmLabel(quote: Pick<BriefQuoteView, "totalUsd">): string {
+  return `Confirmer et lancer (${formatQuoteUsd(quote.totalUsd)} au plus)`;
+}
+
+const dateFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+
+/** Lignes du devis : relevé Google, IA, reste du plafond. */
+export function briefQuoteLines(quote: BriefQuoteView): { label: string; value: string }[] {
+  let serp: string;
+  if (quote.serp.cached) {
+    const date = quote.serp.collectedAt ? new Date(quote.serp.collectedAt) : null;
+    const when = date && !Number.isNaN(date.getTime()) ? ` du ${dateFormat.format(date)}` : "";
+    serp = `relevé en cache${when} : gratuit`;
+  } else {
+    serp = `nouveau relevé : ${formatBriefUsd(quote.serp.usd)} au plus`;
+  }
+  return [
+    { label: "Résultats de Google", value: serp },
+    { label: "IA", value: `${formatBriefUsd(quote.ai.usd)} au plus (nouvelle tentative comprise)` },
+    { label: "Reste du plafond d'IA", value: quote.remainingAiUsd === null ? "inconnu" : `${formatQuoteUsd(quote.remainingAiUsd)} ce mois-ci` },
+  ];
+}
+
+/** État du devis affiché avant la construction du brief. */
+export type BriefQuoteState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "ready"; quote: BriefQuoteView }
+  | { kind: "error"; error: unknown };
+
+/**
+ * Clic sur « Construire le brief » : rien n'est lancé, le devis est demandé puis affiché (`ready`), ou l'erreur (`error`).
+ * Sans lecteur de devis (écran hors document), la construction part directement, comme avant.
+ */
+export async function requestBriefQuote(p: {
+  loadQuote?: () => Promise<BriefQuoteView>;
+  onBuild: (confirmed?: { maxCostUsd: number }) => void;
+  setState: (state: BriefQuoteState) => void;
+}): Promise<void> {
+  if (!p.loadQuote) {
+    p.onBuild();
+    return;
+  }
+  p.setState({ kind: "loading" });
+  try {
+    p.setState({ kind: "ready", quote: await p.loadQuote() });
+  } catch (error) {
+    p.setState({ kind: "error", error });
+  }
+}
+
+/** « Confirmer et lancer » : lance la construction avec le montant confirmé ; refusé si le devis signale un obstacle. */
+export function confirmBriefQuote(state: BriefQuoteState, onBuild: (confirmed?: { maxCostUsd: number }) => void): boolean {
+  if (state.kind !== "ready" || state.quote.block) return false;
+  onBuild({ maxCostUsd: state.quote.totalUsd });
+  return true;
 }

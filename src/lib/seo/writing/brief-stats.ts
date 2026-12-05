@@ -3,6 +3,7 @@
  * sujets traités par les pages concurrentes. Aucun appel au modèle, aucun accès réseau ni base : fonctions pures et déterministes
  * (mêmes entrées, même résultat, quel que soit l'ordre d'exécution).
  */
+import { BRIEF_MIN_RELIABLE_PAGES } from "./brief-reading";
 import { normalizeToken, wordTokens, type WordToken } from "./french-text";
 import { kandelMolesIndex as kandelMolesFromStats, mergeReadabilityStats, sentenceReadabilityStats } from "./scoring/readability";
 import { splitSentences } from "./scoring/sentences";
@@ -60,6 +61,21 @@ export function computeWordCountRange(counts: number[]): BriefWordCount {
   // Les opérations suivantes sont croissantes : min <= target <= max reste vrai.
   const shape = (v: number) => roundToTen(clampBounds(v));
   return { min: shape(min), target: shape(target), max: shape(max) };
+}
+
+/**
+ * Fourchette prudente, quand trop peu de pages concurrentes traitent le mot-clé (moins de 3) pour en tirer une mesure :
+ * la cible est la médiane observée ramenée dans la longueur par défaut (600 à 1 300 mots), le minimum est celui par défaut
+ * et le maximum couvre la page la plus longue (bornes de `WORD_COUNT_BOUNDS`, arrondi à la dizaine). Aucune page : longueur par défaut.
+ */
+export function prudentWordCountRange(counts: number[]): BriefWordCount {
+  const values = (counts ?? []).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+  if (values.length === 0) return { ...DEFAULT_WORD_COUNT };
+  const shape = (v: number) => roundToTen(clampBounds(v));
+  const target = shape(Math.min(DEFAULT_WORD_COUNT.max, Math.max(DEFAULT_WORD_COUNT.min, quantile(values, 0.5))));
+  const min = Math.min(shape(DEFAULT_WORD_COUNT.min), target);
+  const max = Math.max(shape(DEFAULT_WORD_COUNT.max), shape(values[values.length - 1]), target);
+  return { min, target, max };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -203,17 +219,55 @@ function median(values: number[]): number {
   return quantile(sorted, 0.5);
 }
 
+/** Mots techniques (adresses web) jamais conseillés comme termes. */
+const TECHNICAL_STEMS: ReadonlySet<string> = new Set(["www", "http", "https", "com", "html", "htm", "php", "aspx", "net", "org"]);
+
+/** Exclusions supplémentaires : radicaux (un terme qui en contient un est écarté) et suites de radicaux (un terme qui contient la suite). */
+export interface TermExclusions {
+  stems?: Iterable<string>;
+  phrases?: readonly (readonly string[])[];
+}
+
+/** Vrai si `inner` figure, sans trou, dans `outer`. */
+function containsSequence(outer: readonly string[], inner: readonly string[]): boolean {
+  if (inner.length === 0 || inner.length > outer.length) return false;
+  for (let i = 0; i + inner.length <= outer.length; i++) {
+    if (inner.every((s, k) => outer[i + k] === s)) return true;
+  }
+  return false;
+}
+
 /**
- * Termes à employer dans un texte qui vise `keyword`, d'après les textes des pages concurrentes.
+ * Recouvrement entre la fin de l'un et le début de l'autre (« soutien scolaire » / « scolaire à domicile »,
+ * « soutien scolaire abidjan » / « scolaire abidjan cours ») : ce sont deux morceaux d'une même expression.
+ */
+function shingleOverlap(a: readonly string[], b: readonly string[]): boolean {
+  const max = Math.min(a.length, b.length) - 1;
+  for (let n = 1; n <= max; n++) {
+    const tailA = a.slice(a.length - n).join(" ");
+    const tailB = b.slice(b.length - n).join(" ");
+    if (tailA === b.slice(0, n).join(" ") || tailB === a.slice(0, n).join(" ")) return true;
+  }
+  return false;
+}
+
+/**
+ * Termes à employer dans un texte qui vise `keyword`, d'après les textes des pages concurrentes (déjà jugées pertinentes).
  *
  * - candidats : mots, et groupes de 2 à 3 mots sans mot vide en tête ni en queue ; pluriels et féminins courants regroupés ;
- * - un terme doit figurer dans au moins 2 pages (1 s'il n'y a qu'une page lisible) ;
- * - poids (0 à 1) : part des pages qui l'emploient, pondérée par la longueur du terme (de 2/3 pour un mot à 1 pour trois mots) ;
+ * - un terme doit figurer dans au moins 2 pages ; s'il n'y a qu'une page lisible, il doit y revenir au moins 2 fois
+ *   (un bout de phrase vu une seule fois n'est pas un terme) ;
+ * - importance (0 à 1) = part des pages qui l'emploient × longueur du terme (de 2/3 pour un mot à 1 pour trois mots)
+ *   × fréquence (de 0,7 à 1, relative au terme le plus fréquent) × confiance (pages lues / 3, au plus 1) : avec moins de 3 pages,
+ *   aucun terme n'atteint 100 % ;
  * - occurrences conseillées : médiane, sur les pages qui l'emploient, du nombre d'occurrences ramené à 1 000 mots, arrondie (au moins 1) ;
- * - le mot-clé cible, ses mots seuls, et les termes qui n'ajoutent rien à un groupe plus long (mêmes occurrences) sont écartés ;
- * - tri par poids décroissant puis ordre alphabétique : résultat identique à chaque appel.
+ * - écartés : le mot-clé cible, ses mots seuls et ses morceaux (« scolaire en ligne »), les mots d'adresse web (www, com…), les exclusions reçues (marques, domaines),
+ *   les termes qui n'ajoutent rien à un groupe plus long (mêmes occurrences) ;
+ * - tri par importance, puis nombre de pages, puis occurrences, puis ordre alphabétique (résultat identique à chaque appel) ;
+ * - fragments en double fusionnés : un terme presque toujours employé avec un terme mieux classé (contenu dans l'autre, ou morceau
+ *   voisin de la même expression, à 20 % près en occurrences) n'est pas repris.
  */
-export function extractTerms(pageTexts: string[], keyword: string, opts?: { limit?: number }): BriefTerm[] {
+export function extractTerms(pageTexts: string[], keyword: string, opts?: { limit?: number; exclude?: TermExclusions }): BriefTerm[] {
   const limit = Math.max(0, Math.floor(opts?.limit ?? DEFAULT_TERMS_LIMIT));
   if (limit === 0) return [];
 
@@ -245,9 +299,10 @@ export function extractTerms(pageTexts: string[], keyword: string, opts?: { limi
   }
   if (pageCount === 0) return [];
 
-  const minPages = pageCount >= 2 ? 2 : 1;
   const kept = new Map<string, TermStats>();
-  for (const [key, s] of stats) if (s.perPage.length >= minPages) kept.set(key, s);
+  for (const [key, s] of stats) {
+    if (pageCount >= 2 ? s.perPage.length >= 2 : s.total >= 2) kept.set(key, s);
+  }
 
   // Mot-clé cible et ses mots seuls.
   const excluded = new Set<string>();
@@ -256,6 +311,12 @@ export function extractTerms(pageTexts: string[], keyword: string, opts?: { limi
     excluded.add(keywordTokens.map((t) => t.stem).join(" "));
     for (const t of keywordTokens) if (!t.stop) excluded.add(t.stem);
   }
+  // Un morceau du mot-clé (« scolaire en ligne » pour « bulletin scolaire en ligne ») n'apporte rien non plus.
+  const keywordStems = new Set(keywordTokens.map((t) => t.stem));
+  const onlyKeyword = (surface: string) => keywordStems.size > 0 && wordTokens(surface).every((t) => t.stop || keywordStems.has(t.stem));
+  const bannedStems = new Set<string>([...TECHNICAL_STEMS, ...(opts?.exclude?.stems ?? [])]);
+  const bannedPhrases = (opts?.exclude?.phrases ?? []).filter((p) => p.length > 0);
+  const isBanned = (parts: string[]) => parts.some((p) => bannedStems.has(p)) || bannedPhrases.some((phrase) => containsSequence(parts, phrase));
 
   // Un terme contenu dans un groupe plus long qui revient aussi souvent que lui n'apporte rien : on garde le groupe long.
   const subsumed = new Set<string>();
@@ -270,17 +331,51 @@ export function extractTerms(pageTexts: string[], keyword: string, opts?: { limi
     }
   }
 
-  const terms: BriefTerm[] = [];
+  interface Candidate {
+    key: string;
+    parts: string[];
+    surface: string;
+    pages: number;
+    total: number;
+    words: number;
+    rate: number;
+  }
+  const candidates: Candidate[] = [];
   for (const [key, s] of kept) {
     if (excluded.has(key) || subsumed.has(key)) continue;
+    const parts = key.split(" ");
+    if (isBanned(parts)) continue;
     const surface = [...s.surfaces.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
-    const lengthFactor = (1 + 0.25 * (s.words - 1)) / 1.5;
-    const weight = Math.min(1, Math.round((s.perPage.length / pageCount) * lengthFactor * 1000) / 1000);
+    if (onlyKeyword(surface)) continue;
     const rate = median(s.perPage.map((p) => (p.count / p.words) * 1000));
-    terms.push({ term: surface, weight, occurrences: Math.max(1, Math.round(rate)) });
+    candidates.push({ key, parts, surface, pages: s.perPage.length, total: s.total, words: s.words, rate });
   }
-  terms.sort((a, b) => b.weight - a.weight || (a.term < b.term ? -1 : a.term > b.term ? 1 : 0));
-  return terms.slice(0, limit);
+  if (candidates.length === 0) return [];
+
+  const maxRate = Math.max(...candidates.map((c) => c.rate));
+  const confidence = Math.min(1, pageCount / BRIEF_MIN_RELIABLE_PAGES);
+  const scored = candidates.map((c) => {
+    const lengthFactor = (1 + 0.25 * (c.words - 1)) / 1.5;
+    const frequency = 0.7 + 0.3 * (maxRate > 0 ? Math.min(1, c.rate / maxRate) : 1);
+    const weight = Math.min(1, Math.round((c.pages / pageCount) * lengthFactor * frequency * confidence * 1000) / 1000);
+    return { ...c, weight };
+  });
+  scored.sort((a, b) => b.weight - a.weight || b.pages - a.pages || b.total - a.total || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+
+  // Fragments en double : un terme presque toujours employé avec un terme mieux classé est fusionné dans celui-ci.
+  const chosen: typeof scored = [];
+  for (const term of scored) {
+    const duplicate = chosen.some((k) => {
+      const ratio = Math.min(term.total, k.total) / Math.max(term.total, k.total);
+      if (term.parts.length < k.parts.length && containsSequence(k.parts, term.parts)) return term.total <= k.total * 1.25;
+      if (term.parts.length > k.parts.length && containsSequence(term.parts, k.parts)) return ratio >= 0.8;
+      return shingleOverlap(term.parts, k.parts) && ratio >= 0.8;
+    });
+    if (duplicate) continue;
+    chosen.push(term);
+    if (chosen.length >= limit) break;
+  }
+  return chosen.map((t) => ({ term: t.surface, weight: t.weight, occurrences: Math.max(1, Math.round(t.rate)) }));
 }
 
 /* -------------------------------------------------------------------------- */

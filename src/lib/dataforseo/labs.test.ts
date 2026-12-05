@@ -99,39 +99,25 @@ describe("labs.rankedKeywords", () => {
 });
 
 describe("labs.domainIntersection", () => {
-  it("envoie les cibles sous forme d'objet et lit les positions par domaine", async () => {
+  it("envoie target1 / target2 et intersections (documentation v3), lit first/second_domain_serp_element", async () => {
     const t = mockTransport(() =>
       envelope([
         okTask([
           {
             total_count: 2,
             items: [
-              {
-                keyword_data: kd("seo abidjan", 100),
-                intersection_result: { "1": { rank_group: 5 }, "2": { rank_group: 2 } },
-              },
-              { keyword_data: kd("seo ci", 50), intersection_result: { "2": { rank_group: 9 } } },
+              { keyword_data: kd("seo abidjan", 100), first_domain_serp_element: { rank_group: 5 }, second_domain_serp_element: { rank_group: 2 } },
+              { keyword_data: kd("seo ci", 50), first_domain_serp_element: { rank_group: 7 }, second_domain_serp_element: null },
             ],
           },
         ]),
       ]),
     );
     const { client } = makeClient(t);
-    const res = await client.labs.domainIntersection({
-      targets: ["https://www.exemple.com", "concurrent.com", "troisieme.org"],
-      locationCode: 2384,
-      languageCode: "fr",
-      mode: "union",
-    });
+    const res = await client.labs.domainIntersection({ targets: ["https://www.exemple.com", "concurrent.com"], locationCode: 2384, languageCode: "fr" });
+    expect(t.calls[0]!.path).toBe("/dataforseo_labs/google/domain_intersection/live");
     expect(t.calls[0]!.body).toEqual([
-      {
-        targets: { "1": "exemple.com", "2": "concurrent.com", "3": "troisieme.org" },
-        location_code: 2384,
-        language_code: "fr",
-        limit: 100,
-        offset: 0,
-        intersection_mode: "union",
-      },
+      { target1: "exemple.com", target2: "concurrent.com", location_code: 2384, language_code: "fr", intersections: true, limit: 100, offset: 0 },
     ]);
     expect(res.total).toBe(2);
     expect(res.items[0]).toMatchObject({
@@ -140,19 +126,42 @@ describe("labs.domainIntersection", () => {
       difficulty: 42,
       intent: "commercial",
       cpc: 0.5,
-      positions: { "exemple.com": 5, "concurrent.com": 2, "troisieme.org": null },
+      positions: { "exemple.com": 5, "concurrent.com": 2 },
     });
-    expect(res.items[1]!.positions).toEqual({ "exemple.com": null, "concurrent.com": 9, "troisieme.org": null });
+    expect(res.items[1]!.positions).toEqual({ "exemple.com": 7, "concurrent.com": null });
   });
 
-  it("refuse moins de 2 ou plus de 6 domaines, sans rien envoyer", async () => {
+  it("intersections: false = mots-clés du premier domaine absents du second", async () => {
+    const t = mockTransport(() => envelope([okTask([{ total_count: 0, items: [] }])]));
+    const { client } = makeClient(t);
+    await client.labs.domainIntersection({ targets: ["a.com", "b.com"], locationCode: 2384, languageCode: "fr", intersections: false });
+    expect(t.calls[0]!.body).toMatchObject([{ target1: "a.com", target2: "b.com", intersections: false }]);
+  });
+
+  it("refuse autre chose que deux domaines distincts, et le mode « union », sans rien envoyer", async () => {
     const t = mockTransport(() => envelope([]));
     const { client } = makeClient(t);
-    await expect(client.labs.domainIntersection({ targets: ["a.com"], locationCode: 1, languageCode: "fr" })).rejects.toMatchObject({ code: "invalid_param" });
-    await expect(
-      client.labs.domainIntersection({ targets: ["a", "b", "c", "d", "e", "f", "g"].map((x) => `${x}.com`), locationCode: 1, languageCode: "fr" }),
-    ).rejects.toMatchObject({ code: "invalid_param" });
+    for (const targets of [["a.com"], ["a.com", "www.a.com"], ["a.com", "b.com", "c.com"]]) {
+      await expect(client.labs.domainIntersection({ targets, locationCode: 1, languageCode: "fr" })).rejects.toMatchObject({ code: "invalid_param" });
+    }
+    await expect(client.labs.domainIntersection({ targets: ["a.com", "b.com"], locationCode: 1, languageCode: "fr", mode: "union" })).rejects.toMatchObject({
+      code: "invalid_param",
+      message: expect.stringContaining("union"),
+    });
     expect(t.calls).toHaveLength(0);
+  });
+});
+
+describe("labs.rankedKeywords : types de résultats", () => {
+  it("envoie item_types seulement s'il est demandé", async () => {
+    const t = mockTransport(() => envelope([okTask([{ total_count: 0, items: [] }])]));
+    const { client } = makeClient(t);
+    await client.labs.rankedKeywords({ target: "ecoledigitale.allianceconsultants.net", locationCode: 2384, languageCode: "fr", limit: 500, itemTypes: ["organic"] });
+    await client.labs.rankedKeywords({ target: "a.com", locationCode: 2384, languageCode: "fr" });
+    expect(t.calls[0]!.body).toEqual([
+      { target: "ecoledigitale.allianceconsultants.net", location_code: 2384, language_code: "fr", limit: 500, offset: 0, item_types: ["organic"] },
+    ]);
+    expect((t.calls[1]!.body as Array<Record<string, unknown>>)[0]).not.toHaveProperty("item_types");
   });
 });
 

@@ -16,10 +16,12 @@ import type {
   DiscoveryReport,
   DomainMetrics,
   SerpFeatureRow,
+  SerpGapReport,
   VariationsReport,
   VisibilitySeries,
 } from "./competitors-types";
 import { VARIATION_KINDS } from "./competitors-types";
+import { buildSerpGapData, serpGapCompetitors } from "./competitors-gap";
 import {
   aggregateWeek,
   buildDiscovery,
@@ -399,6 +401,44 @@ export async function loadVariations(
   const depth = variationDepth({ referenceDepth, isSite, trackedSince: competitor?.createdAt ?? null, referenceWeek });
   const out = computeVariations({ latest, reference, target: { domain, isSite }, depth });
   return { ...base, depth, counts: out.counts, comparedKeywords: out.comparedKeywords, rows: out.rows };
+}
+
+// ─────────────────────────────────────────────────────────────
+// 4 bis) Écart gratuit sur les relevés (repli de l'écart Labs)
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Écart de mots-clés calculé sur les pages de résultats DÉJÀ relevées (dernière semaine, un appareil) pour les mots-clés
+ * suivis : aucun appel DataForSEO, aucun coût. Appareil : celui demandé s'il a des relevés, sinon l'autre.
+ * null si le site n'existe pas.
+ */
+export async function loadSerpGap(siteId: string, opts: { competitors: string[]; device?: RankDevice | null }): Promise<SerpGapReport | null> {
+  const site = await loadSite(siteId);
+  if (!site) return null;
+  // 400 si aucun concurrent ne reste (tous égaux au site ou à ses sous-domaines), avant toute lecture des relevés.
+  const competitors = serpGapCompetitors(site.domain, opts.competitors);
+
+  const grouped = await prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId } });
+  const present = new Set(grouped.map((g) => g.device));
+  const devicesWithData = RANK_DEVICES.filter((d) => present.has(d));
+  const requested: RankDevice = opts.device ?? "mobile";
+  const device: RankDevice = devicesWithData.includes(requested) ? requested : (devicesWithData[0] ?? "mobile");
+
+  const latestWeek = devicesWithData.length > 0 ? ((await listWeeks(siteId, device)).at(-1) ?? null) : null;
+  if (!latestWeek) {
+    return {
+      device,
+      latestWeek: null,
+      depth: 100,
+      keywordCount: 0,
+      data: null,
+      message: "Aucun relevé de positions pour ce site : suivez des mots-clés (écran Positions) pour obtenir un écart gratuit sur vos relevés.",
+    };
+  }
+  const checks = await loadWeek(site, device, latestWeek, new VolumeCache(), false);
+  const depth = aggregateWeek(checks, site.domain, site.competitors.map((c) => c.domain)).depth;
+  const data = buildSerpGapData(checks, { site: site.domain, competitors, depth });
+  return { device, latestWeek, depth, keywordCount: checks.length, data, message: null };
 }
 
 // ─────────────────────────────────────────────────────────────

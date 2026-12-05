@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { envelope, makeClient, mockTransport, okTask } from "./test-helpers";
 
 const reponse = () => envelope([okTask([{ total_count: 0, items: [] }])]);
-const base = { targets: ["a.com", "b.com"], locationCode: 2384, languageCode: "fr", mode: "union" as const };
+const base = { targets: ["a.com", "b.com"], locationCode: 2384, languageCode: "fr" };
 
 describe("labs.domainIntersection : tri (orderBy)", () => {
   it("envoie order_by quand un tri est demandé", async () => {

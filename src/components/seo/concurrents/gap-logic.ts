@@ -1,5 +1,5 @@
 /** Logique pure de l'écart de mots-clés et du choix de domaines (testée dans gap-logic.test.ts). */
-import { MAX_GAP_DOMAINS, type GapRow } from "@/lib/seo/competitors-types";
+import { MAX_GAP_DOMAINS, type GapData, type GapDomainCoverage, type GapRow, type LabsEnvelope } from "@/lib/seo/competitors-types";
 import type { KeywordGapCategory } from "@/lib/seo/rank-types";
 
 export type GapFilter = KeywordGapCategory | "all";
@@ -94,6 +94,79 @@ export function buildGapColumnSpecs(site: string, competitors: readonly string[]
     ...competitors.map((domain): GapColumnSpec => ({ key: `pos:${domain}`, header: domain, kind: "position", domain })),
     { key: "categories", header: "Catégories", kind: "categories" },
   ];
+}
+
+const plural = (n: number, one: string, many: string) => (n > 1 ? many : one);
+
+/**
+ * Phrase de couverture d'un écart :
+ *  - Labs avec couverture par domaine : « 184 mots-clés comparés : jusqu'à 500 mots-clés classés par domaine (les plus recherchés) » ;
+ *  - relevés : « 12 mots-clés suivis comparés sur 15 relevés » ;
+ *  - ancien format : `coverageSentence`.
+ */
+export function gapCoverageSentence(data: Pick<GapData, "returned" | "limit" | "total" | "source" | "coverage">): string {
+  const nf = new Intl.NumberFormat("fr-FR");
+  const n = data.returned;
+  if (data.source === "releves") {
+    return `${nf.format(n)} ${plural(n, "mot-clé suivi comparé", "mots-clés suivis comparés")} sur ${nf.format(data.limit)} ${plural(data.limit, "relevé", "relevés")}`;
+  }
+  if (data.coverage) {
+    return `${nf.format(n)} ${plural(n, "mot-clé comparé", "mots-clés comparés")} : jusqu'à ${nf.format(data.limit)} mots-clés classés par domaine (les plus recherchés)`;
+  }
+  return coverageSentence(data.returned, data.limit, data.total);
+}
+
+/**
+ * Remarques de couverture par domaine (écart Labs) : domaines sans aucun mot-clé connu de Labs, et domaines dont la liste
+ * est coupée (une case vide peut alors cacher une position au-delà). Liste vide si rien à signaler.
+ */
+export function coverageNotes(coverage: readonly GapDomainCoverage[] | undefined): string[] {
+  if (!coverage) return [];
+  const nf = new Intl.NumberFormat("fr-FR");
+  const notes: string[] = [];
+  const empty = coverage.filter((c) => c.returned === 0).map((c) => c.domain);
+  if (empty.length > 0) {
+    notes.push(
+      `DataForSEO Labs ne connaît aucun mot-clé classé pour ${empty.join(", ")} dans ce pays et cette langue : ${plural(empty.length, "ce domaine apparaît", "ces domaines apparaissent")} « non classé${plural(empty.length, "", "s")} » partout.`,
+    );
+  }
+  for (const c of coverage) {
+    if (c.returned > 0 && c.truncated) {
+      const of = c.total !== null ? ` sur ${nf.format(c.total)}` : "";
+      notes.push(`${c.domain} : seuls ses ${nf.format(c.returned)} mots-clés les plus recherchés${of} sont comparés ; une case vide peut cacher une position au-delà.`);
+    }
+  }
+  return notes;
+}
+
+/**
+ * Proposer l'écart gratuit sur les relevés ? Oui quand l'écart Labs est impossible pour ce pays ou cette langue, quand
+ * il a échoué, quand il ne peut pas être lancé faute de données (plafond atteint, identifiants absents), ou quand il ne
+ * renvoie aucun mot-clé (couverture Labs trop mince). Jamais à la place d'un écart Labs utile.
+ */
+export function shouldOfferSerpFallback(envelope: Pick<LabsEnvelope<GapData>, "status" | "data"> | null, error: string | null): boolean {
+  if (error) return true;
+  if (!envelope) return false;
+  if (envelope.status === "unsupported_location") return true;
+  if ((envelope.status === "cap_reached" || envelope.status === "not_configured") && envelope.data === null) return true;
+  return envelope.data !== null && envelope.data.rows.length === 0;
+}
+
+/** Paramètres de la requête GET de l'écart gratuit : `concurrents=a.com,b.com`. */
+export function serpGapQueryString(competitors: readonly string[]): string {
+  const params = new URLSearchParams();
+  params.set("concurrents", competitors.join(","));
+  return params.toString();
+}
+
+const WEEK_DAY = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+
+/** « Relevés de la semaine du 30 novembre 2026 (mobile), positions lues jusqu'à la 100e. » */
+export function serpGapSourceSentence(report: { latestWeek: string | null; device: string; depth: number }): string {
+  const device = report.device === "desktop" ? "ordinateur" : "mobile";
+  const day = report.latestWeek ? new Date(`${report.latestWeek}T12:00:00Z`) : null;
+  const when = day && !Number.isNaN(day.getTime()) ? `Relevés de la semaine du ${WEEK_DAY.format(day)}` : "Derniers relevés";
+  return `${when} (${device}), positions lues jusqu'à la ${report.depth}e.`;
 }
 
 /** « 500 mots-clés sur 18 240 (les plus recherchés) » ; sans total connu, on compare à la taille demandée. */

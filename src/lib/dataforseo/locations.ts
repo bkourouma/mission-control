@@ -20,6 +20,43 @@ export const COUNTRY_LOCATION_CODES: Record<string, number> = {
   it: 2380,
 };
 
+/**
+ * Langues couvertes par DataForSEO Labs (Google) pour les lieux de `COUNTRY_LOCATION_CODES`, d'après la liste publiée
+ * « locations_and_languages_dataforseo_labs_2026_11_02.csv » (page « DataForSEO Labs › Locations and Languages »).
+ * Côte d'Ivoire (2384) : couverte, en français seulement. À mettre à jour si DataForSEO publie une nouvelle liste.
+ */
+export const LABS_LANGUAGES_BY_LOCATION: Readonly<Record<number, readonly string[]>> = {
+  2384: ["fr"],
+  2250: ["fr"],
+  2686: ["fr"],
+  2504: ["ar", "fr"],
+  2788: ["ar"],
+  2012: ["fr", "ar"],
+  2120: ["fr"],
+  2056: ["fr", "nl", "de"],
+  2756: ["de", "fr", "it"],
+  2124: ["en", "fr"],
+  2840: ["en", "es"],
+  2826: ["en"],
+  2276: ["de"],
+  2724: ["es"],
+  2380: ["it"],
+};
+
+export type LabsLanguageSupport =
+  | { status: "supported" }
+  /** Lieu connu de la liste, mais langue absente : un appel Labs serait refusé ou vide. */
+  | { status: "unsupported"; languages: readonly string[] }
+  /** Lieu absent de la table locale : on ne sait pas (l'appel est laissé à DataForSEO). */
+  | { status: "unknown" };
+
+/** Le couple lieu / langue est-il couvert par DataForSEO Labs ? (table locale, aucun appel). */
+export function labsLanguageSupport(locationCode: number, languageCode: string): LabsLanguageSupport {
+  const languages = LABS_LANGUAGES_BY_LOCATION[locationCode];
+  if (!languages) return { status: "unknown" };
+  return languages.includes(languageCode.trim().toLowerCase()) ? { status: "supported" } : { status: "unsupported", languages };
+}
+
 /** Code de lieu d'un pays (ISO 3166-1 alpha-2, casse libre) ; undefined si inconnu. */
 export function locationCodeForCountry(iso: string | null | undefined): number | undefined {
   if (!iso) return undefined;

@@ -173,6 +173,21 @@ describe("ExplorerScreen", () => {
     expect(h).not.toContain('role="alert"');
   });
 
+  it("affiche les requêtes du site à la place des exemples génériques", () => {
+    const h = html(createElement(ExplorerScreen, { context: { ...context, exampleQueries: ["abidjan syndic", "gestion locative"] }, api: fakeApi }));
+    expect(h).toContain("abidjan syndic");
+    expect(h).toContain("gestion locative");
+    expect(h).toContain("une requête de votre site");
+    expect(h).not.toContain("assurance auto");
+    expect(h).not.toContain("recette tarte aux pommes");
+  });
+
+  it("liste de requêtes vide : exemples génériques", () => {
+    const h = html(createElement(ExplorerScreen, { context: { ...context, exampleQueries: [] }, api: fakeApi }));
+    expect(h).toContain("assurance auto");
+    expect(h).not.toContain("requête de votre site");
+  });
+
   it("bandeau de démonstration quand api.demo est vrai", () => {
     expect(html(createElement(ExplorerScreen, { context, api: fakeApi }))).toContain("Données de démonstration");
   });

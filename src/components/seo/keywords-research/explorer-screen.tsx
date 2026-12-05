@@ -69,6 +69,8 @@ function quoteForDisplay(quote: KeywordQuote, force: boolean): KeywordQuote {
 export function ExplorerScreen({ context, api, initialQuery }: { context: KeywordsScreenContext; api?: KeywordsApi; initialQuery?: string }) {
   const defaultApi = useMemo(() => createKeywordsApi(context.siteId), [context.siteId]);
   const keywords = api ?? defaultApi;
+  const siteExamples = context.exampleQueries && context.exampleQueries.length > 0 ? context.exampleQueries : null;
+  const examples = siteExamples ?? EXAMPLE_KEYWORDS;
 
   const run = useQuotedRun<KeywordSearchParams, KeywordCardData>({
     quote: (params) => keywords.quoteCard(params),
@@ -240,10 +242,10 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
           <section aria-label="Pour commencer" className="min-w-0 space-y-3 rounded-xl border border-dashed border-border p-4 sm:p-6">
             <h2 className="text-base font-semibold">Quel mot-clé voulez-vous explorer ?</h2>
             <p className="max-w-prose text-sm text-muted-foreground">
-              Saisissez un mot-clé ci-dessus pour découvrir combien de personnes le recherchent, s’il est facile à positionner et qui occupe aujourd’hui le haut de la page de Google. Vous pouvez aussi essayer :
+              Saisissez un mot-clé ci-dessus pour découvrir combien de personnes le recherchent, s’il est facile à positionner et qui occupe aujourd’hui le haut de la page de Google. {siteExamples ? "Vous pouvez aussi essayer une requête de votre site :" : "Vous pouvez aussi essayer :"}
             </p>
             <ul className="flex min-w-0 flex-wrap gap-2">
-              {EXAMPLE_KEYWORDS.map((example) => (
+              {examples.map((example) => (
                 <li key={example} className="min-w-0">
                   <button
                     type="button"

@@ -13,6 +13,9 @@ import { documentIdsFromLog, type DraftDocument, type WordPressDraftDeps } from 
 
 /** Câblage réel de l'exécuteur WORDPRESS_DRAFT sur les modules de rédaction et de publication WordPress. Aucun effet de bord au chargement. */
 
+/** Raison du repli quand l'IA a atteint sa limite de longueur avant la fin de l'article (lue par `reasonOf` de l'exécuteur). */
+export const INCOMPLETE_ARTICLE_REASON = "la rédaction a renvoyé un article incomplet : limite de longueur atteinte";
+
 const toDraft = (d: { id: string; title: string; content: string }): DraftDocument => ({ id: d.id, title: d.title, content: d.content });
 
 export function defaultWordPressDraftDeps(): WordPressDraftDeps {
@@ -84,6 +87,9 @@ export function defaultWordPressDraftDeps(): WordPressDraftDeps {
           { signal },
         );
         costUsd += outcome.costUsd;
+        // Article coupé par la limite de longueur : traité comme un article vide (repli de l'exécuteur, rien n'est envoyé à
+        // WordPress). Le texte incomplet n'est pas enregistré dans le document : une exécution suivante l'enverrait tel quel.
+        if (outcome.truncated && !outcome.aborted) throw new Error(INCOMPLETE_ARTICLE_REASON);
         return { html: outcome.aborted ? "" : outcome.html, costUsd, serpCostUsd };
       } catch (err) {
         if (err instanceof ArticleStreamError) {

@@ -6,6 +6,7 @@
 import type { Prisma, SeoIdea, SeoTask } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
+import { auditPriorityBasis } from "@/lib/seo/actions/audit-priority-basis";
 import { ruleOfDedupKey, type OpportunityContext } from "@/lib/seo/actions/opportunity";
 import { breakdownOfRow, loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
 import { getCheck } from "@/lib/seo/audit/checks-catalog";
@@ -103,6 +104,7 @@ export function toIdeaDto(row: SeoIdea, ctx?: OpportunityContext, domain: string
     opportunityScore: opportunity ? opportunity.score : (row.opportunityScore ?? null),
     opportunity,
     rule: ruleOfDedupKey(row.dedupKey),
+    auditPriorityBasis: auditPriorityBasis(ruleOfDedupKey(row.dedupKey), row.dedupKey, parseIdeaRationale(row.rationale)),
     pageUrl: absolutePageUrl(row.page, domain),
   };
 }

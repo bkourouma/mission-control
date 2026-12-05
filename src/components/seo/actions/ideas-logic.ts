@@ -15,6 +15,7 @@ import {
   type SeoIdeaDto,
   type TaskPriority,
 } from "@/lib/seo/actions/types";
+import type { AuditPriorityBasis } from "@/lib/seo/actions/audit-priority-basis";
 import { EFFORT_LABELS, NO_TRAFFIC_RULES } from "@/lib/seo/actions/opportunity";
 import { describeRationale } from "@/lib/seo/actions/rationale-labels";
 import type { IdeasFilter } from "./api-types";
@@ -130,9 +131,21 @@ function noGainText(rule: string | null | undefined): string | null {
   return null;
 }
 
+/**
+ * Phrase de priorité d'une idée d'audit selon ce qui a réellement servi. Base inconnue (idée ancienne dont la justification ne le
+ * dit pas) : phrase « gravité seule », sans rien affirmer sur Search Console.
+ */
+function auditPriorityDetail(basis: AuditPriorityBasis | null | undefined): string {
+  if (basis === "impressions") return "La priorité vient de la gravité du problème et des impressions Search Console des pages concernées.";
+  if (basis === "severity-custom") return "La priorité vient de la gravité du problème : pour un contrôle personnalisé, les impressions ne sont pas prises en compte.";
+  if (basis === "severity-visibility") return "La priorité vient de la gravité du problème : ce défaut empêche la page d'apparaître dans Google, ses impressions ne sont donc pas prises en compte.";
+  if (basis === "severity-no-impressions") return "La priorité vient de la gravité du problème. Les impressions Search Console ne sont pas disponibles pour ce contrôle.";
+  return "La priorité vient de la gravité du problème.";
+}
+
 /** Explication de la priorité d'une idée sans gain chiffré ; null pour les autres règles. */
-function noGainDetail(rule: string | null | undefined): string | null {
-  if (rule === "audit-issue") return "La priorité vient de la gravité du problème et des impressions Search Console des pages concernées.";
+function noGainDetail(rule: string | null | undefined, basis?: AuditPriorityBasis | null): string | null {
+  if (rule === "audit-issue") return auditPriorityDetail(basis);
   if (rule === "orphan-pages" || rule === "weakly-linked" || rule === "broken-internal-links") return "La priorité vient du nombre de pages et de liens concernés.";
   if (rule === "low-content-score" || rule === "missing-topics") return "La priorité vient de la note du contenu ou du nombre de sujets manquants.";
   return null;
@@ -150,7 +163,7 @@ export function opportunityScoreText(idea: Pick<SeoIdeaDto, "opportunityScore"> 
  * Décomposition lisible du score, par exemple « ≈ 120 clics par mois gagnables × valeur 1 (aucun objectif métier) ÷ effort moyen (2) ».
  * Null quand la décomposition n'est pas disponible.
  */
-export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity"> & { rule?: string | null }): string | null {
+export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity"> & { rule?: string | null; auditPriorityBasis?: AuditPriorityBasis | null }): string | null {
   const o = idea.opportunity;
   if (!o) return null;
   const effort = `effort ${EFFORT_LABELS[o.effort]} (${o.effortDivisor})`;
@@ -158,7 +171,7 @@ export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity"> &
     o.valueSource === "goal"
       ? `valeur ${formatScore(o.valuePerResult)}${o.currency ? ` ${o.currency}` : ""} par résultat (objectif métier)`
       : `valeur ${formatScore(o.valuePerResult)} (aucun objectif métier)`;
-  const detail = noGainDetail(idea.rule);
+  const detail = noGainDetail(idea.rule, idea.auditPriorityBasis);
   if (detail && !o.gainClicks) return `${detail} Pour mémoire, ${value} ; ${effort}.`;
   if (o.gainClicks === null) return `Gain non estimable avec les chiffres disponibles ; ${value} ; ${effort}.`;
   if (o.gainClicks === 0) return `Aucun gain de clics estimable pour cette idée ; ${value} ; ${effort}.`;

@@ -14,6 +14,7 @@ import {
   type SeoIdeaDto,
   type SeoTaskDto,
 } from "@/lib/seo/actions/types";
+import { auditPriorityBasis } from "@/lib/seo/actions/audit-priority-basis";
 import { computeOpportunity } from "@/lib/seo/actions/opportunity";
 import type { ActionsDemoOptions, IdeasApi, IdeasFilter, IdeasListResult } from "./api-types";
 
@@ -188,6 +189,7 @@ export function createDemoIdeasApi(options: ActionsDemoOptions = {}): IdeasApi {
     opportunityScore: opportunity?.score ?? null,
     opportunity,
     rule: seed.rule ?? null,
+    auditPriorityBasis: auditPriorityBasis(seed.rule, seed.rule ? `idea:demo:${seed.rule}:x` : null, seed.rationale),
     pageUrl: absolutePageUrl(seed.page, DEMO_DOMAIN),
     };
   };

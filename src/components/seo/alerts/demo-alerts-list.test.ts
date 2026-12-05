@@ -6,7 +6,7 @@ const NOW = new Date("2026-10-22T12:00:00.000Z");
 const make = () => createDemoAlertsListApi({ now: NOW });
 
 describe("démonstration des alertes", () => {
-  it("couvre les 9 types, toutes les gravités et tous les statuts, sur 60 jours", async () => {
+  it("couvre tous les types, toutes les gravités et tous les statuts, sur 60 jours", async () => {
     const all = await make().listAlerts();
     expect(all.length).toBeGreaterThanOrEqual(14);
     expect(new Set(all.map((a) => a.kind))).toEqual(new Set(ALERT_KINDS));

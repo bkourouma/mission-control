@@ -6,7 +6,7 @@ import { HEALTH_BAND_LABELS } from "@/lib/seo/audit/types";
 import type { OverviewLinks } from "@/lib/seo/dashboard-overview";
 import type { HealthBlock as HealthBlockData } from "@/lib/seo/dashboard-types";
 import { cn } from "@/lib/utils";
-import { HEALTH_NO_SCORE_TEXT, HealthBlock, healthNotes } from "./health-block";
+import { HEALTH_NO_SCORE_TEXT, HealthBlock, bandLabelWithWarnings, healthNotes, optimizationLabel } from "./health-block";
 import { OverviewPanel } from "./overview-panel";
 
 /**
@@ -14,6 +14,7 @@ import { OverviewPanel } from "./overview-panel";
  * Composant de présentation (le contenu est lu par `HealthSection`) ; sans audit réussi, il affiche le bloc compact et son état.
  */
 export function OverviewHealth({ block, links }: { block: HealthBlockData | null; links: OverviewLinks }) {
+  const optimisation = block?.state === "OK" ? optimizationLabel(block.optimizationScore) : null;
   return (
     <OverviewPanel title="Santé du site" description="Le score du dernier audit technique de votre site." href={links.audit} linkLabel="Voir l'audit">
       {block === null ? (
@@ -23,6 +24,7 @@ export function OverviewHealth({ block, links }: { block: HealthBlockData | null
       ) : block.state === "OK" ? (
         <div className="space-y-3">
           <p className="text-xs text-muted-foreground">{healthNotes(block)}</p>
+          {optimisation && <p className="text-sm font-medium tabular-nums">{optimisation}</p>}
           <div className="grid grid-cols-2 gap-3">
             <KpiCard
               label="Score de santé"
@@ -33,7 +35,7 @@ export function OverviewHealth({ block, links }: { block: HealthBlockData | null
               deltaUnit={pointsUnit(block.change)}
               deltaDecimals={block.change !== null && Number.isInteger(block.change) ? 0 : 1}
               comparisonLabel="vs audit préc."
-              hint={block.band ? HEALTH_BAND_LABELS[block.band] : HEALTH_NO_SCORE_TEXT}
+              hint={block.band ? bandLabelWithWarnings(HEALTH_BAND_LABELS[block.band], block.warnings) : HEALTH_NO_SCORE_TEXT}
               className={cn(block.band && HEALTH_BAND_TEXT[block.band])}
             />
             <KpiCard label="Erreurs" value={formatCount(block.errors)} hint="occurrences" className={SEVERITY_TEXT.ERROR} />

@@ -11,7 +11,9 @@
  */
 import { prisma } from "@/lib/db";
 import { evaluateAuditAlerts } from "./audit-eval";
-import { AUDIT_EVAL_KINDS, GSC_EVAL_KINDS, RANK_EVAL_KINDS, type EvalInput, type EvaluationResult } from "./eval-types";
+import { evaluateAnomalyAlerts } from "./anomaly-eval";
+import { dispatchSeoAlertEmails } from "./email";
+import { ANOMALY_EVAL_KINDS, AUDIT_EVAL_KINDS, GSC_EVAL_KINDS, RANK_EVAL_KINDS, type EvalInput, type EvaluationResult } from "./eval-types";
 import { evaluateGscAlerts } from "./gsc-eval";
 import { evaluateRankAlerts } from "./rank-eval";
 import { listAlertRules } from "./rules-admin";
@@ -29,6 +31,7 @@ const EVALUATORS: readonly Evaluator[] = [
   { kinds: RANK_EVAL_KINDS, run: (input) => evaluateRankAlerts(input) },
   { kinds: GSC_EVAL_KINDS, run: (input) => evaluateGscAlerts(input) },
   { kinds: AUDIT_EVAL_KINDS, run: (input) => evaluateAuditAlerts(input) },
+  { kinds: ANOMALY_EVAL_KINDS, run: (input) => evaluateAnomalyAlerts(input) },
 ];
 
 /** Dernière empreinte réussie par site (perdue au redémarrage du worker : le premier tour réévalue tout). */
@@ -137,6 +140,12 @@ export async function seoAlertsTick(deps: SeoAlertsTickDeps = {}): Promise<numbe
       lastFingerprint.delete(site.id);
       logFailure(site.id, err);
     }
+  }
+  // Alertes par e-mail (désactivées par défaut) : en dernier, une panne ici ne bloque ni les évaluations ni les alertes.
+  try {
+    await dispatchSeoAlertEmails({ now });
+  } catch (err) {
+    console.error(`[alertes SEO] e-mails : ${err instanceof Error ? err.message : "erreur inconnue"}`);
   }
   return total;
 }

@@ -11,6 +11,8 @@ let list: Handler;
 let patchAlert: Handler;
 let getSettings: Handler;
 let putSettings: Handler;
+let getEmail: Handler;
+let putEmail: Handler;
 let getRules: Handler;
 let postRule: Handler;
 let patchRule: Handler;
@@ -22,6 +24,8 @@ beforeAll(async () => {
   patchAlert = (await import("./[alertId]/route")).PATCH as never;
   getSettings = (await import("./reglages/route")).GET as never;
   putSettings = (await import("./reglages/route")).PUT as never;
+  getEmail = (await import("./reglages/email/route")).GET as never;
+  putEmail = (await import("./reglages/email/route")).PUT as never;
   getRules = (await import("./regles/route")).GET as never;
   postRule = (await import("./regles/route")).POST as never;
   patchRule = (await import("./regles/[ruleId]/route")).PATCH as never;
@@ -74,6 +78,58 @@ describe("GET /alertes", () => {
     expect(bad.status).toBe(400);
     expect((await json(bad)).error).toMatch(/zzz/);
     expect((await call(list, "GET", { siteId: "inconnu" })).status).toBe(404);
+  });
+});
+
+describe("reglages/email", () => {
+  it("GET : désactivé par défaut, sans rien écrire en base", async () => {
+    const res = await call(getEmail, "GET", { siteId });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await json(res)).toEqual({ email: { enabled: false, to: null } });
+    expect(await t.db.prisma.seoSiteAlertSettings.count()).toBe(0);
+    expect((await call(getEmail, "GET", { siteId: "inconnu" })).status).toBe(404);
+  });
+
+  it("PUT : enregistre l'adresse en minuscules puis active, sans toucher aux autres réglages", async () => {
+    await call(putSettings, "PUT", { siteId }, { body: { positionDropPlaces: 9 } });
+    const saved = await call(putEmail, "PUT", { siteId }, { body: { to: "  Moi@Exemple.COM " } });
+    expect(saved.status).toBe(200);
+    expect(await json(saved)).toEqual({ email: { enabled: false, to: "moi@exemple.com" } });
+    const on = await call(putEmail, "PUT", { siteId }, { body: { enabled: true } });
+    expect(await json(on)).toEqual({ email: { enabled: true, to: "moi@exemple.com" } });
+    expect(await json(await call(getEmail, "GET", { siteId }))).toEqual({ email: { enabled: true, to: "moi@exemple.com" } });
+    const settings = (await json(await call(getSettings, "GET", { siteId }))).settings;
+    expect(settings.positionDropPlaces).toBe(9);
+    expect(settings).not.toHaveProperty("emailEnabled");
+    // un autre site n'est pas touché
+    expect(await json(await call(getEmail, "GET", { siteId: otherId }))).toEqual({ email: { enabled: false, to: null } });
+  });
+
+  it("PUT : activer sans adresse valide, adresse invalide ou multiple, corps vide : 400", async () => {
+    const MSG = "Indiquez une adresse e-mail valide pour recevoir les alertes.";
+    for (const body of [{ enabled: true }, { enabled: true, to: null }, { enabled: true, to: "pas-une-adresse" }, { to: "a@b.com, c@d.com" }, { to: "a@b.com\nbcc: x@y.com" }, { to: `${"a".repeat(250)}@b.com` }]) {
+      const res = await call(putEmail, "PUT", { siteId }, { body });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect((await json(res)).error).toBe(MSG);
+    }
+    expect((await call(putEmail, "PUT", { siteId }, { body: {} })).status).toBe(400);
+    expect((await call(putEmail, "PUT", { siteId }, { body: { enabled: "oui" } })).status).toBe(400);
+    expect((await call(putEmail, "PUT", { siteId }, { body: { enabled: false, autre: 1 } })).status).toBe(400);
+    expect(await t.db.prisma.seoSiteAlertSettings.count()).toBe(0);
+  });
+
+  it("PUT : effacer l'adresse d'un site activé est refusé ; désactiver puis effacer fonctionne", async () => {
+    await call(putEmail, "PUT", { siteId }, { body: { enabled: true, to: "a@b.com" } });
+    expect((await call(putEmail, "PUT", { siteId }, { body: { to: "" } })).status).toBe(400);
+    const res = await call(putEmail, "PUT", { siteId }, { body: { enabled: false, to: null } });
+    expect(await json(res)).toEqual({ email: { enabled: false, to: null } });
+  });
+
+  it("PUT : site inconnu (404) et corps trop gros (400)", async () => {
+    expect((await call(putEmail, "PUT", { siteId: "inconnu" }, { body: { enabled: false } })).status).toBe(404);
+    const res = await call(putEmail, "PUT", { siteId }, { raw: JSON.stringify({ to: "a".repeat(10_000) }) });
+    expect(res.status).toBe(400);
   });
 });
 

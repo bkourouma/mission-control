@@ -41,8 +41,8 @@ describe("filtres", () => {
       status: "RESOLVED", kind: "traffic_drop", severity: "critical", sinceDays: 7,
     });
   });
-  it("le type propose Tous + les 9 libellés", () => {
-    expect(KIND_FILTER_OPTIONS).toHaveLength(10);
+  it("le type propose Tous + les 10 libellés", () => {
+    expect(KIND_FILTER_OPTIONS).toHaveLength(11);
     expect(KIND_FILTER_OPTIONS[0]).toEqual({ value: "all", label: "Tous" });
   });
   it("pickChoice refuse une valeur inconnue", () => {

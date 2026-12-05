@@ -20,6 +20,7 @@ export const DEFAULT_ALERT_KINDS = [
   "traffic_drop",
   "new_blocking_issue",
   "competitor_ahead",
+  "traffic_anomaly",
 ] as const;
 
 /** Tous les types d'alerte enregistrés : les 7 par défaut, les alertes personnalisées et le récapitulatif du lundi. */
@@ -35,6 +36,7 @@ export const ALERT_KIND_LABELS: Record<SeoAlertKind, string> = {
   traffic_drop: "Baisse du trafic",
   new_blocking_issue: "Nouveau problème bloquant",
   competitor_ahead: "Concurrent passé devant",
+  traffic_anomaly: "Variation inhabituelle du trafic",
   custom: "Alerte personnalisée",
   digest: "Récapitulatif hebdomadaire",
 };
@@ -83,6 +85,8 @@ export const ALERT_KIND_SWITCH: Record<Exclude<SeoAlertKind, "custom">, AlertSwi
   traffic_drop: "trafficDrop",
   new_blocking_issue: "newBlockingIssue",
   competitor_ahead: "competitorAhead",
+  // Pas d'interrupteur dédié (schéma figé) : partage celui de la baisse de trafic.
+  traffic_anomaly: "trafficDrop",
   digest: "weeklyDigest",
 };
 
@@ -92,7 +96,11 @@ export const ALERT_SWITCH_TEXTS: Record<AlertSwitchKey, { label: string; descrip
   positionDrop: { label: "Chute de position", description: "Un mot-clé du top 10 perd au moins le nombre de places choisi, au relevé hebdomadaire." },
   leaveTop10: { label: "Sortie du top 10", description: "Un mot-clé prioritaire sort du top 10, au relevé hebdomadaire." },
   newKeywords: { label: "Nouveaux mots-clés dans le top 10", description: "Des requêtes entrent dans le top 10 de Google cette semaine (message hebdomadaire)." },
-  trafficDrop: { label: "Baisse du trafic", description: "Les clics de la dernière semaine baissent fortement par rapport à la moyenne des 4 semaines précédentes." },
+  trafficDrop: {
+    label: "Baisse et variations inhabituelles du trafic",
+    description:
+      "Les clics de la dernière semaine baissent fortement par rapport à la moyenne des 4 semaines précédentes, ou un jour s'écarte nettement du même jour de semaine des 8 semaines précédentes (clics ou impressions).",
+  },
   newBlockingIssue: { label: "Nouveau problème bloquant", description: "Le dernier audit détecte un problème de sévérité « erreur » absent de l'audit précédent." },
   competitorAhead: { label: "Concurrent passé devant", description: "Un concurrent suivi dépasse votre site sur un mot-clé prioritaire, au relevé hebdomadaire." },
   weeklyDigest: { label: "Récapitulatif hebdomadaire", description: "Chaque lundi, après le relevé : répartition des positions, gains et pertes." },
@@ -391,6 +399,11 @@ export function trafficDropKey(o: { siteId: string; weekStart: string }): string
 /** Nouveau problème bloquant : une alerte par audit et par contrôle (les pages touchées sont dans `detail.items`). */
 export function newBlockingIssueKey(o: { siteId: string; auditId: string; checkId: string }): string {
   return `seo:new_blocking_issue:${o.siteId}:${o.auditId}:${keyPart(o.checkId)}`;
+}
+
+/** Variation inhabituelle du trafic : une alerte par jour évalué (AAAA-MM-JJ) et par métrique (« clicks » ou « impressions »). */
+export function trafficAnomalyKey(o: { siteId: string; day: string; metric: "clicks" | "impressions" }): string {
+  return `seo:traffic_anomaly:${o.siteId}:${o.day}:${keyPart(o.metric)}`;
 }
 
 /** Alerte personnalisée : par règle, mot-clé, appareil et semaine de relevé. */

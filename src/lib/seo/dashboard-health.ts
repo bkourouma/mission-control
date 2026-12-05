@@ -14,6 +14,7 @@ interface RankedRow {
   siteId: string;
   finishedAt: number | bigint | string | Date | null;
   healthScore: number | bigint | null;
+  optimizationScore: number | bigint | null;
   errorCount: number | bigint;
   warningCount: number | bigint;
   noticeCount: number | bigint;
@@ -41,8 +42,8 @@ async function loadLatestSuccesses(ids: string[]): Promise<Map<string, HealthAud
     const batch = ids.slice(i, i + SITE_ID_BATCH);
     const marks = batch.map(() => "?").join(", ");
     const rows = await prisma.$queryRawUnsafe<RankedRow[]>(
-      `SELECT siteId, finishedAt, healthScore, errorCount, warningCount, noticeCount, pagesCrawled FROM (
-         SELECT siteId, finishedAt, healthScore, errorCount, warningCount, noticeCount, pagesCrawled,
+      `SELECT siteId, finishedAt, healthScore, optimizationScore, errorCount, warningCount, noticeCount, pagesCrawled FROM (
+         SELECT siteId, finishedAt, healthScore, optimizationScore, errorCount, warningCount, noticeCount, pagesCrawled,
                 ROW_NUMBER() OVER (PARTITION BY siteId ORDER BY finishedAt DESC, id DESC) AS rang
          FROM SiteAudit
          WHERE status = 'SUCCESS' AND finishedAt IS NOT NULL AND siteId IN (${marks})
@@ -55,6 +56,7 @@ async function loadLatestSuccesses(ids: string[]): Promise<Map<string, HealthAud
       list.push({
         finishedAt: toDate(r.finishedAt),
         healthScore: r.healthScore === null ? null : Number(r.healthScore),
+        optimizationScore: r.optimizationScore === null ? null : Number(r.optimizationScore),
         errorCount: Number(r.errorCount),
         warningCount: Number(r.warningCount),
         noticeCount: Number(r.noticeCount),

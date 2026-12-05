@@ -35,6 +35,8 @@ import {
   countByType,
   ideaPriorityText,
   matchesStatus,
+  opportunityBreakdownText,
+  opportunityScoreText,
   rationaleRows,
   relativeRefreshLabel,
   sortIdeas,
@@ -83,6 +85,8 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
   const [error, setError] = useState<string | null>(null);
   const sending = useRef(false);
   const rows = useMemo(() => rationaleRows(idea.rationale), [idea.rationale]);
+  const scoreText = opportunityScoreText(idea);
+  const breakdown = opportunityBreakdownText(idea);
 
   // Un seul envoi à la fois, même en cas de double clic.
   async function run(action: () => Promise<void>): Promise<boolean> {
@@ -143,6 +147,16 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
             </p>
           ) : null}
         </header>
+
+        <div className="flex min-w-0 flex-col gap-0.5 text-sm">
+          <p className="font-medium tabular-nums text-foreground">{scoreText}</p>
+          {breakdown ? (
+            <details className="min-w-0 text-xs text-muted-foreground">
+              <summary className="w-fit cursor-pointer rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Voir le détail du calcul</summary>
+              <p className="mt-1 break-words">{breakdown}</p>
+            </details>
+          ) : null}
+        </div>
 
         {rows.length > 0 ? (
           <dl aria-label="Justification chiffrée" className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg bg-muted/40 p-3 text-sm sm:grid-cols-2">
@@ -346,7 +360,9 @@ export function IdeasTab({ api, onTaskCreated }: { api: IdeasApi; onTaskCreated?
           <p className="text-muted-foreground">
             Dernière actualisation : <span className="text-foreground">{refreshLabel}</span>
           </p>
-          <p className="text-xs text-muted-foreground">Le calcul se fait sur vos propres données, sans frais.</p>
+          <p className="text-xs text-muted-foreground">
+            Le calcul se fait sur vos propres données, sans frais. Les idées sont classées par score d&apos;opportunité, de la plus rentable à la moins rentable.
+          </p>
         </div>
         <Button type="button" variant="outline" onClick={() => void refresh()} disabled={refreshing} className="self-start sm:self-auto">
           <RefreshCw className={cn(refreshing && "animate-spin")} aria-hidden />

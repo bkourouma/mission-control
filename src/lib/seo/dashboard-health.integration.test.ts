@@ -32,7 +32,11 @@ beforeEach(async () => {
 const addSite = (name: string) => db.prisma.site.create({ data: { name, domain: `${name.toLowerCase()}.com`, scopeValue: `${name.toLowerCase()}.com`, country: "ci" } });
 
 type Status = "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "CANCELED";
-const addAudit = (siteId: string, status: Status, over: { finishedAt?: string; healthScore?: number | null; error?: string; errorCount?: number; pagesCrawled?: number; purged?: boolean } = {}) =>
+const addAudit = (
+  siteId: string,
+  status: Status,
+  over: { finishedAt?: string; healthScore?: number | null; optimizationScore?: number | null; error?: string; errorCount?: number; pagesCrawled?: number; purged?: boolean } = {},
+) =>
   db.prisma.siteAudit.create({
     data: {
       siteId,
@@ -40,6 +44,7 @@ const addAudit = (siteId: string, status: Status, over: { finishedAt?: string; h
       trigger: "MANUAL",
       finishedAt: over.finishedAt ? new Date(over.finishedAt) : null,
       healthScore: over.healthScore ?? null,
+      optimizationScore: over.optimizationScore ?? null,
       errorCount: over.errorCount ?? 0,
       pagesCrawled: over.pagesCrawled ?? 0,
       error: over.error ?? null,
@@ -71,6 +76,17 @@ describe("loadHealthBlocks", () => {
     const a = await addSite("Alpha");
     await addAudit(a.id, "SUCCESS", { finishedAt: "2026-10-10T08:00:00Z", healthScore: null });
     expect((await health.loadHealthBlocks([a.id])).get(a.id)).toMatchObject({ state: "OK", score: null, band: null, change: null });
+  });
+
+  it("score d'optimisation lu depuis la base : celui du dernier audit réussi ; null (audit antérieur) conservé", async () => {
+    const a = await addSite("Alpha");
+    await addAudit(a.id, "SUCCESS", { finishedAt: "2026-10-01T08:00:00Z", healthScore: 60, optimizationScore: 30 });
+    await addAudit(a.id, "SUCCESS", { finishedAt: "2026-10-10T08:00:00Z", healthScore: 90, optimizationScore: 58 });
+    const b = await addSite("Bravo");
+    await addAudit(b.id, "SUCCESS", { finishedAt: "2026-10-10T08:00:00Z", healthScore: 70 });
+    const m = await health.loadHealthBlocks([a.id, b.id]);
+    expect(m.get(a.id)).toMatchObject({ state: "OK", score: 90, optimizationScore: 58 });
+    expect(m.get(b.id)).toMatchObject({ state: "OK", score: 70, optimizationScore: null });
   });
 
   it("audit en cours : RUNNING sans audit réussi, `running` avec un audit réussi ; en file distinguée", async () => {

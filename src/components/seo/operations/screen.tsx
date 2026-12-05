@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
 import type { OperationsData } from "@/lib/seo/operations/tableau";
+import { WhatWorked } from "./what-worked";
 
 type Wire<T> = T extends Date
   ? string
@@ -593,26 +594,30 @@ export function OperationsScreen({
                 Comparaisons à J+7, J+28 et J+56. Les tendances observées ne
                 démontrent pas une causalité.
               </p>
-              {!data.outcomes.length && (
-                <p>Aucune baseline antérieure à une action disponible.</p>
-              )}
-              {data.outcomes.slice(0, 15).map((o) => (
-                <details className="border-b py-2" key={o.id}>
-                  <summary className={summaryClass}>
-                    {o.horizonDays === 0
-                      ? "Baseline immuable"
-                      : `J+${o.horizonDays}`}{" "}
-                    · {show(o.state)} · {date(o.measuredAt ?? o.dueAt)}
-                  </summary>
-                  <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
-                    {JSON.stringify(
-                      parsed(o.assessment ?? o.snapshot),
-                      null,
-                      2,
-                    )}
-                  </pre>
-                </details>
-              ))}
+              <WhatWorked siteId={siteId} headingLevel={3} />
+              <details className="border-t pt-2">
+                <summary className={summaryClass}>Données brutes</summary>
+                {!data.outcomes.length && (
+                  <p>Aucune baseline antérieure à une action disponible.</p>
+                )}
+                {data.outcomes.slice(0, 15).map((o) => (
+                  <details className="border-b py-2" key={o.id}>
+                    <summary className={summaryClass}>
+                      {o.horizonDays === 0
+                        ? "Baseline immuable"
+                        : `J+${o.horizonDays}`}{" "}
+                      · {show(o.state)} · {date(o.measuredAt ?? o.dueAt)}
+                    </summary>
+                    <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
+                      {JSON.stringify(
+                        parsed(o.assessment ?? o.snapshot),
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  </details>
+                ))}
+              </details>
             </div>
           </section>
           <section aria-labelledby="op-s6" className="space-y-3 rounded-xl border p-4">

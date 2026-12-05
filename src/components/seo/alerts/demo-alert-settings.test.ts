@@ -16,6 +16,18 @@ async function failure(p: Promise<unknown>) {
   return null;
 }
 
+describe("démonstration des alertes par e-mail", () => {
+  it("désactivées par défaut ; enregistrement validé comme le serveur", async () => {
+    const api = createDemoAlertSettingsApi({ now: NOW });
+    expect(await api.getEmailSettings()).toEqual({ enabled: false, to: null });
+    expect(await failure(api.saveEmailSettings({ enabled: true }))).toEqual({ status: 400, message: "Indiquez une adresse e-mail valide pour recevoir les alertes." });
+    expect(await failure(api.saveEmailSettings({ to: "pas une adresse" }))).toMatchObject({ status: 400 });
+    expect(await api.saveEmailSettings({ enabled: true, to: " Moi@Exemple.COM " })).toEqual({ enabled: true, to: "moi@exemple.com" });
+    expect(await api.getEmailSettings()).toEqual({ enabled: true, to: "moi@exemple.com" });
+    expect(await createDemoAlertSettingsApi({ now: NOW }).getEmailSettings()).toEqual({ enabled: false, to: null });
+  });
+});
+
 describe("démonstration des réglages", () => {
   it("réglages initiaux = valeurs par défaut, copies indépendantes", async () => {
     const api = createDemoAlertSettingsApi({ now: NOW });

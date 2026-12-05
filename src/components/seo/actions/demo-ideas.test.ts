@@ -24,14 +24,26 @@ describe("démonstration des idées", () => {
     expect(await make().listIdeas()).toEqual(await make().listIdeas());
   });
 
-  it("trie priorité haute d'abord puis les plus récentes", async () => {
+  it("trie par score d'opportunité décroissant, sans score en dernier, puis priorité et ancienneté", async () => {
     const { ideas } = await make().listIdeas();
     const rank = { high: 0, medium: 1, low: 2 } as const;
+    expect(ideas.some((i) => i.opportunityScore === null)).toBe(true);
+    expect(ideas.some((i) => (i.opportunityScore ?? 0) > 0)).toBe(true);
+    for (const i of ideas) {
+      expect(i.opportunityScore === null).toBe(i.opportunity === null || i.opportunity.score === null);
+      if (i.opportunityScore !== null) expect(Number.isFinite(i.opportunityScore) && i.opportunityScore >= 0).toBe(true);
+    }
     for (let k = 1; k < ideas.length; k++) {
       const a = ideas[k - 1];
       const b = ideas[k];
-      expect(rank[a.priority] <= rank[b.priority]).toBe(true);
-      if (a.priority === b.priority) expect(a.createdAt >= b.createdAt).toBe(true);
+      if (a.opportunityScore === b.opportunityScore) {
+        expect(rank[a.priority] <= rank[b.priority]).toBe(true);
+        if (a.priority === b.priority) expect(a.createdAt >= b.createdAt).toBe(true);
+      } else if (a.opportunityScore === null) {
+        throw new Error("une idée sans score précède une idée avec score");
+      } else if (b.opportunityScore !== null) {
+        expect(a.opportunityScore > b.opportunityScore).toBe(true);
+      }
     }
   });
 

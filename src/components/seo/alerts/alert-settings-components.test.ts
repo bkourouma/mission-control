@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AlertRuleForm } from "./alert-rule-form";
 import { AlertRulesPanel, RuleCard } from "./alert-rules-panel";
 import { ALERT_SWITCH_KEYS, ALERT_SWITCH_TEXTS, DEFAULT_SITE_ALERT_SETTINGS, type SiteAlertSettings } from "@/lib/seo/alerts/types";
-import { AlertSettingsForm, AlertSettingsPanel } from "./alert-settings-panel";
+import { AlertEmailForm, AlertEmailSection, AlertSettingsForm, AlertSettingsPanel } from "./alert-settings-panel";
 import { createDemoAlertSettingsApi } from "./demo-alert-settings";
 
 const norm = (s: string) => s.replace(/[  ]/g, " ");
@@ -92,6 +92,42 @@ describe("AlertSettingsForm", () => {
     expect(h.match(/aria-checked="false"/g)).toHaveLength(1);
     expect(h.match(/<input[^>]*type="text"[^>]*disabled/g)?.length ?? 0).toBeGreaterThanOrEqual(5);
     expect(h).toContain('value="30"');
+  });
+});
+
+describe("Alertes par e-mail", () => {
+  const off = { enabled: false, to: null };
+  const render = (saved: { enabled: boolean; to: string | null }) => html(createElement(AlertEmailForm, { saved, api: api(), onSaved: () => {} }));
+
+  it("section, case décochée par défaut, champ, notes sur l'expéditeur et les heures calmes", () => {
+    const h = render(off);
+    expect(h).toContain("Alertes par e-mail");
+    expect(h).toContain("Recevoir aussi les alertes par e-mail");
+    expect(h).toContain('role="switch"');
+    expect(h).toContain('aria-checked="false"');
+    expect(h).toContain("Adresse du destinataire");
+    expect(h).toContain('type="email"');
+    expect(h).toContain("Les e-mails partent du compte expéditeur utilisé pour les rapports de ce site. Sans rapport configuré, aucun e-mail n&#x27;est envoyé.");
+    expect(h).toContain("heures calmes");
+    expect(h).toMatch(/<button[^>]*disabled[^>]*>Enregistrer l&#x27;e-mail<\/button>/);
+    expect(h).not.toContain('role="alert"');
+  });
+
+  it("réglages enregistrés : case cochée et adresse affichée", () => {
+    const h = render({ enabled: true, to: "moi@exemple.com" });
+    expect(h).toContain('aria-checked="true"');
+    expect(h).toContain('value="moi@exemple.com"');
+    expect(h).not.toContain('role="alert"');
+  });
+
+  it("chargement accessible, puis rien d'autre au premier rendu", () => {
+    const h = html(createElement(AlertEmailSection, { api: api() }));
+    expect(h).toContain('aria-busy="true"');
+    expect(h).toContain("Chargement des réglages des alertes par e-mail");
+  });
+
+  it("le panneau complet affiche aussi la section au chargement des réglages", () => {
+    expect(html(createElement(AlertSettingsPanel, { api: api() }))).toContain("Chargement des réglages des alertes");
   });
 });
 

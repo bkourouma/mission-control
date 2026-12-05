@@ -6,6 +6,8 @@
 import type { Prisma, SeoIdea, SeoTask } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
+import type { OpportunityContext } from "@/lib/seo/actions/opportunity";
+import { breakdownOfRow, loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
 import { getCheck } from "@/lib/seo/audit/checks-catalog";
 import {
   IDEA_PRIORITIES,
@@ -70,7 +72,8 @@ export function toTaskDto(row: SeoTask): SeoTaskDto {
   };
 }
 
-export function toIdeaDto(row: SeoIdea): SeoIdeaDto {
+/** DTO d'une idée. Avec `ctx` (objectifs et courbe du site), la décomposition du score est recalculée ; sans, elle vaut null. */
+export function toIdeaDto(row: SeoIdea, ctx?: OpportunityContext): SeoIdeaDto {
   return {
     id: row.id,
     siteId: row.siteId,
@@ -85,6 +88,8 @@ export function toIdeaDto(row: SeoIdea): SeoIdeaDto {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     lastSeenAt: row.lastSeenAt.toISOString(),
+    opportunityScore: row.opportunityScore ?? null,
+    opportunity: ctx ? breakdownOfRow(row, ctx) : null,
   };
 }
 
@@ -206,13 +211,14 @@ export async function createTaskFromIdea(
   options: IdeaToTask = {},
   now: Date = new Date(),
 ): Promise<{ task: SeoTaskDto; idea: SeoIdeaDto }> {
+  const ctx = await loadOpportunityContext(siteId);
   return prisma.$transaction(async (tx) => {
     const idea = await tx.seoIdea.findFirst({ where: { id: ideaId, siteId } });
     if (!idea) throw notFound("Idée");
     if (idea.status === "TASKED") throw new HttpError(409, "Cette idée est déjà transformée en tâche.");
     const task = await insertTask(tx, siteId, taskFromIdea(toIdeaDto(idea), options), now);
     const updated = await tx.seoIdea.update({ where: { id: idea.id }, data: { status: "TASKED" } });
-    return { task: toTaskDto(task), idea: toIdeaDto(updated) };
+    return { task: toTaskDto(task), idea: toIdeaDto(updated, ctx) };
   });
 }
 

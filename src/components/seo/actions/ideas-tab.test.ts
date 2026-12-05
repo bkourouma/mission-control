@@ -12,6 +12,7 @@ const base: SeoIdeaDto = {
   id: "i1", siteId: "s", type: "content", source: "gsc", page: "/blog/audit", keyword: "audit seo", title: "Réécrire le titre",
   rationale: { position_moyenne: 8.4, impressions: 1250, ctr_pct: 1.1, ctr_attendu_pct: 3.5, pages: 12, rebond_total: 3 },
   priority: "high", status: "NEW", createdAt: "2026-10-10T10:00:00.000Z", updatedAt: "2026-10-10T10:00:00.000Z", lastSeenAt: "2026-10-10T10:00:00.000Z",
+  opportunityScore: null, opportunity: null,
 };
 
 describe("IdeasTab (premier rendu)", () => {
@@ -33,6 +34,29 @@ describe("IdeasTab (premier rendu)", () => {
   it("état de chargement accessible", () => {
     expect(h).toContain('aria-busy="true"');
     expect(h).toContain('aria-label="Chargement des idées"');
+  });
+});
+
+describe("IdeaCard : score d'opportunité", () => {
+  it("affiche le score et sa décomposition accessible", () => {
+    const h = html(
+      createElement(IdeaCard, {
+        idea: { ...base, opportunityScore: 60, opportunity: { score: 60, gainClicks: 120, valuePerResult: 1, valueSource: "default", currency: null, effort: "medium", effortDivisor: 2 } },
+      }),
+    );
+    expect(h).toContain("Score d&#x27;opportunité : 60");
+    expect(h).toContain("<summary");
+    expect(h).toContain("≈ 120 clics par mois gagnables × valeur 1 (aucun objectif métier) ÷ effort moyen (2)");
+  });
+  it("idée sans score : « Score non calculé », sans détail", () => {
+    const h = html(createElement(IdeaCard, { idea: base }));
+    expect(h).toContain("Score non calculé");
+    expect(h).not.toContain("<summary");
+  });
+  it("la priorité reste affichée avec le score", () => {
+    const h = html(createElement(IdeaCard, { idea: { ...base, opportunityScore: 3 } }));
+    expect(h).toContain("Priorité haute");
+    expect(h).toContain("Score d&#x27;opportunité : 3");
   });
 });
 

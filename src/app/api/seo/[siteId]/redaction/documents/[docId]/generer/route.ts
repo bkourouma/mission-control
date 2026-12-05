@@ -1,11 +1,12 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { HttpError } from "@/lib/http";
+import { getAiSpend } from "@/lib/seo/ai/spend";
 import { defaultAiPort, assertAiConfigured } from "@/lib/seo/writing/ai-port";
-import { ArticleStreamError, briefIsUsable, streamArticle, type ArticleOutcome } from "@/lib/seo/writing/article";
+import { ArticleStreamError, briefIsUsable, emptyArticleError, quoteArticle, streamArticle, type ArticleOutcome } from "@/lib/seo/writing/article";
 import { getDocument, saveVersion, updateDocument } from "@/lib/seo/writing/documents";
 import { getSiteProfile } from "@/lib/seo/writing/profile";
-import { assertAiBudget, assertSiteActive, loadSite, readBody, writingHandler } from "@/lib/seo/writing/route-kit";
+import { assertAiBudget, assertSiteActive, json, loadSite, readBody, writingHandler } from "@/lib/seo/writing/route-kit";
 import { sseResponse } from "@/lib/seo/writing/sse-response";
 import { MAX_INSTRUCTION_LENGTH, type WritingVersionKind } from "@/lib/seo/writing/types";
 
@@ -16,6 +17,14 @@ type Ctx = RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/generer">
 /** Au-delà de cette durée, un statut « en cours » est considéré comme périmé (génération interrompue sans nettoyage). */
 const GENERATION_STALE_MS = 10 * 60 * 1000;
 
+/**
+ * Statut de l'événement `error` d'un article INCOMPLET (limite de longueur atteinte, texte reçu conservé).
+ * L'écran (`ARTICLE_INCOMPLETE_STATUS` de `generation-logic.ts`, même valeur, vérifiée par le test d'intégration) le
+ * reconnaît pour proposer de continuer ou de régénérer au lieu d'annoncer un succès. Non exporté : un fichier de route
+ * n'exporte que ses méthodes et sa configuration.
+ */
+const ARTICLE_INCOMPLETE_STATUS = 413;
+
 const bodySchema = z.object({
   instruction: z
     .string({ error: "La consigne doit être un texte." })
@@ -25,6 +34,59 @@ const bodySchema = z.object({
 });
 
 const AI_GENERATION: WritingVersionKind = "AI_GENERATION";
+const INCOMPLETE_LABEL = "Génération incomplète (limite de longueur atteinte)";
+
+/** Document du site dont le brief permet la rédaction (409 sinon). */
+async function loadBriefedDocument(siteId: string, docId: string) {
+  const document = await getDocument(siteId, docId);
+  if (!briefIsUsable(document.brief)) {
+    throw new HttpError(409, "Générez d'abord le brief de ce document avant de rédiger l'article.");
+  }
+  return document;
+}
+
+/**
+ * Devis de la génération, sans appel à l'IA ni écriture : `{ quote }` avec le coût maximal estimé (relance automatique
+ * comprise), celui de la première tentative, et l'état du plafond mensuel. `blocked` porte le message du refus quand la
+ * première tentative ne tiendrait pas dans le plafond (même calcul que le contrôle du client IA juste avant l'appel).
+ */
+export const GET = writingHandler(async (_req: NextRequest, ctx: Ctx) => {
+  const { siteId, docId } = await ctx.params;
+  const site = await loadSite(siteId);
+  assertSiteActive(site);
+  assertAiConfigured(defaultAiPort);
+  const document = await loadBriefedDocument(site.id, docId);
+  const profile = await getSiteProfile(site.id);
+  const quote = quoteArticle(
+    {
+      site: { id: site.id, name: site.name, domain: site.domain },
+      profile,
+      brief: document.brief,
+      keyword: document.keyword,
+      title: document.title,
+      documentId: document.id,
+      sources: document.sources,
+    },
+    defaultAiPort.getAiState().model,
+  );
+  const spend = await getAiSpend();
+  const blocked =
+    spend.spentUsd + quote.firstAttemptMaxCostUsd > spend.capUsd
+      ? `Le plafond mensuel d'IA ne permet pas cette génération : ${spend.spentUsd.toFixed(2)} $ dépensés en ${spend.month} sur un plafond de ${spend.capUsd.toFixed(2)} $ (coût maximal estimé de l'appel : ${quote.firstAttemptMaxCostUsd.toFixed(2)} $). Relevez le plafond dans Paramètres › IA ou attendez le mois suivant.`
+      : null;
+  return json({
+    quote: {
+      model: quote.model,
+      maxCostUsd: quote.maxCostUsd,
+      firstAttemptMaxCostUsd: quote.firstAttemptMaxCostUsd,
+      maxOutputTokens: quote.maxOutputTokens,
+      spentUsd: spend.spentUsd,
+      capUsd: spend.capUsd,
+      remainingUsd: spend.remainingUsd,
+      blocked,
+    },
+  });
+});
 
 /**
  * Génère l'article en flux (server-sent events) à partir du brief du document et de la fiche du site.
@@ -32,7 +94,13 @@ const AI_GENERATION: WritingVersionKind = "AI_GENERATION";
  * Tous les contrôles (site, IA configurée, brief, génération déjà en cours) précèdent l'ouverture du flux et
  * échouent en JSON ordinaire. Un plafond de dépense atteint au moment de l'appel IA est signalé dans le flux
  * par l'événement `error` (statut 402), car le flux est déjà ouvert à ce stade.
- * Le texte reçu est toujours conservé, même en cas d'annulation ou d'erreur : le coût est déjà payé.
+ *
+ * Fins possibles du flux :
+ * - `done` : article reçu (au moins un mot), ou arrêt demandé (`aborted`) ;
+ * - `error` 502 : aucun mot reçu, même après la relance automatique : aucune version, statut revenu à « brouillon »,
+ *   coûts déjà enregistrés par le client IA ; `done` n'est JAMAIS émis pour un article vide ;
+ * - `error` 413 (`code: "truncated"`) : article incomplet (limite de longueur), texte reçu enregistré en version ;
+ * - `error` autre : échec en cours de flux, le texte déjà reçu est conservé (son coût est payé).
  */
 export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
   const { siteId, docId } = await ctx.params;
@@ -42,10 +110,7 @@ export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
   await assertAiBudget();
   const { instruction } = await readBody(req, bodySchema, { allowEmpty: true });
 
-  const document = await getDocument(site.id, docId);
-  if (!briefIsUsable(document.brief)) {
-    throw new HttpError(409, "Générez d'abord le brief de ce document avant de rédiger l'article.");
-  }
+  const document = await loadBriefedDocument(site.id, docId);
   if (document.status === "GENERATING" && Date.now() - new Date(document.updatedAt).getTime() < GENERATION_STALE_MS) {
     throw new HttpError(409, "Une génération est déjà en cours pour ce document.");
   }
@@ -83,11 +148,15 @@ export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
           throw err;
         }
 
+        // Aucun mot : jamais un succès. Pas de version ; le `finally` remet le statut à « brouillon ».
+        if (!outcome.aborted && outcome.empty) throw emptyArticleError(outcome);
+
         let version = null;
         if (outcome.html.trim()) {
+          const incomplete = outcome.truncated && !outcome.aborted;
           const saved = await saveVersion(site.id, document.id, {
             kind: AI_GENERATION,
-            label: outcome.aborted ? "Génération interrompue" : "Génération IA",
+            label: outcome.aborted ? "Génération interrompue" : incomplete ? INCOMPLETE_LABEL : "Génération IA",
             title: document.title,
             content: outcome.html,
           });
@@ -96,6 +165,19 @@ export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
         // Le statut revient à « brouillon » avant l'événement final, pour que le document renvoyé soit à jour.
         const finalDocument = await updateDocument(site.id, document.id, { status: "DRAFT" });
         settled = true;
+        if (outcome.truncated && !outcome.aborted) {
+          emit({
+            type: "error",
+            code: "truncated",
+            status: ARTICLE_INCOMPLETE_STATUS,
+            error:
+              "L'article est incomplet : l'IA a atteint sa limite de longueur avant la fin. Le texte reçu est conservé dans l'éditeur et dans l'historique des versions. Pour le terminer, sélectionnez le dernier paragraphe puis « Rédiger la suite », ou régénérez l'article.",
+            document: finalDocument,
+            version,
+            usage: usageOf(outcome),
+          });
+          return;
+        }
         emit({ type: "done", document: finalDocument, version, usage: usageOf(outcome), truncated: outcome.truncated, aborted: outcome.aborted });
       } finally {
         if (!settled) await updateDocument(site.id, document.id, { status: "DRAFT" }).catch(() => undefined);
@@ -105,5 +187,5 @@ export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
 });
 
 function usageOf(outcome: ArticleOutcome) {
-  return { costUsd: outcome.costUsd, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens, model: outcome.model };
+  return { costUsd: outcome.costUsd, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens, model: outcome.model, attempts: outcome.attempts };
 }

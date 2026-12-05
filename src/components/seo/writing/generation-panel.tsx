@@ -1,22 +1,30 @@
 "use client";
 
-import { Sparkles, Square } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, RotateCcw, Sparkles, Square } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Button } from "@/components/ui/button";
+import { api as callApi } from "@/lib/api-client";
+import { countWordsInHtml } from "@/lib/seo/writing/types";
 import { cn } from "@/lib/utils";
 import type { WritingApi } from "./api-types";
 import {
   canStartGeneration,
   cleanGeneratedHtml,
+  confirmView,
   createProgressEmitter,
+  describeGenerationError,
   finishLabel,
   generateButtonLabel,
   generationDisabledReason,
+  generationQuoteUrl,
+  parseGenerationQuote,
   progressLabel,
-  replaceWarning,
+  type ConfirmView,
+  type QuoteState,
 } from "./generation-logic";
+import { isAbortError } from "./service-error";
 import { ServiceNotice } from "./service-notice";
-import { useTextStream } from "./use-text-stream";
+import { useTextStream, type TextStreamPhase } from "./use-text-stream";
 
 export type GenerationOutcome = "done" | "stopped" | "error";
 
@@ -24,7 +32,7 @@ export interface GenerationPanelProps {
   api: WritingApi;
   documentId: string;
   siteId: string;
-  /** Vrai si l'éditeur contient déjà du texte : une confirmation précède alors le remplacement. */
+  /** Vrai si l'éditeur contient déjà du texte : la confirmation avertit alors du remplacement. */
   hasContent: boolean;
   /** Vrai quand le brief est validé. */
   briefReady: boolean;
@@ -37,9 +45,16 @@ export interface GenerationPanelProps {
   className?: string;
 }
 
-/** Bouton « Générer l'article » et suivi de la rédaction en flux. */
+const QUOTE_UNAVAILABLE = "le serveur n'a pas répondu";
+
+/**
+ * Bouton « Générer l'article » et suivi de la rédaction en flux.
+ * Chaque lancement passe par une confirmation qui montre le devis (« au plus X $ ») calculé par le serveur avec la même
+ * estimation que le contrôle du plafond ; un article vide ou incomplet n'est jamais annoncé comme un succès.
+ */
 export function GenerationPanel({ api, documentId, siteId, hasContent, briefReady, onStart, onProgress, onFinish, className }: GenerationPanelProps) {
   const [confirming, setConfirming] = useState(false);
+  const [quote, setQuote] = useState<QuoteState>({ status: "loading" });
   const stream = useTextStream((signal) => api.generateArticle(documentId, signal));
   const { phase, text } = stream.state;
   const streaming = phase === "streaming";
@@ -53,6 +68,7 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
   const runningRef = useRef(false);
   const emitterRef = useRef<ReturnType<typeof createProgressEmitter> | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const quoteAbortRef = useRef<AbortController | null>(null);
 
   // Texte cumulé transmis à l'éditeur pendant la rédaction.
   useEffect(() => {
@@ -73,10 +89,39 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
     if (confirming) cancelRef.current?.focus();
   }, [confirming]);
 
+  // Démontage : le devis en cours de calcul est abandonné.
+  useEffect(() => () => quoteAbortRef.current?.abort(), []);
+
   const disabledReason = generationDisabledReason({ briefReady });
   const startable = canStartGeneration({ briefReady, running: streaming });
 
+  async function loadQuote() {
+    quoteAbortRef.current?.abort();
+    if (api.demo) {
+      setQuote({ status: "demo" });
+      return;
+    }
+    const controller = new AbortController();
+    quoteAbortRef.current = controller;
+    setQuote({ status: "loading" });
+    try {
+      const parsed = parseGenerationQuote(await callApi<unknown>(generationQuoteUrl(siteId, documentId), { signal: controller.signal }));
+      if (controller.signal.aborted) return;
+      setQuote(parsed ? { status: "ready", quote: parsed } : { status: "unavailable", message: "réponse inattendue du serveur" });
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
+      const message = error instanceof Error && error.message.trim() ? error.message.trim() : QUOTE_UNAVAILABLE;
+      setQuote({ status: "unavailable", message });
+    }
+  }
+
+  function cancel() {
+    quoteAbortRef.current?.abort();
+    setConfirming(false);
+  }
+
   function launch() {
+    quoteAbortRef.current?.abort();
     setConfirming(false);
     if (!canStartGeneration({ briefReady, running: runningRef.current || streaming })) return;
     runningRef.current = true;
@@ -87,13 +132,11 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
 
   function request() {
     if (!startable) return;
-    if (hasContent) setConfirming(true);
-    else launch();
+    setConfirming(true);
+    void loadQuote();
   }
 
-  const warning = replaceWarning();
-  const status =
-    phase === "streaming" ? progressLabel(html) : phase === "done" || phase === "stopped" ? finishLabel(phase, html) : "";
+  const view = confirmView({ hasContent, quote });
 
   return (
     <section aria-label="Génération de l'article" className={cn("min-w-0 space-y-3 rounded-lg border border-border bg-card p-3", className)}>
@@ -113,31 +156,111 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
         {disabledReason && <span className="text-xs text-muted-foreground">{disabledReason}</span>}
       </div>
 
-      {confirming && (
-        <div role="alertdialog" aria-labelledby="generation-confirm-title" aria-describedby="generation-confirm-text" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-          <p id="generation-confirm-title" className="text-sm font-medium">
-            {warning.title}
-          </p>
-          <p id="generation-confirm-text" className="text-sm text-muted-foreground">
-            {warning.message}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button ref={cancelRef} type="button" size="sm" variant="outline" onClick={() => setConfirming(false)}>
-              {warning.cancelLabel}
-            </Button>
-            <Button type="button" size="sm" onClick={launch}>
-              {warning.confirmLabel}
-            </Button>
-          </div>
-        </div>
-      )}
+      {confirming && <GenerationConfirm view={view} cancelRef={cancelRef} onCancel={cancel} onConfirm={launch} />}
 
+      <GenerationState phase={phase} html={html} error={stream.state.error} siteId={siteId} canRegenerate={startable} onRegenerate={request} />
+    </section>
+  );
+}
+
+/** Étape de confirmation : devis « au plus X $ » (ou son calcul), avertissement de remplacement, refus du plafond. */
+export function GenerationConfirm({
+  view,
+  cancelRef,
+  onCancel,
+  onConfirm,
+}: {
+  view: ConfirmView;
+  cancelRef?: Ref<HTMLButtonElement>;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div role="alertdialog" aria-labelledby="generation-confirm-title" aria-describedby="generation-confirm-text" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+      <p id="generation-confirm-title" className="text-sm font-medium">
+        {view.title}
+      </p>
+      <div id="generation-confirm-text" className="space-y-1 text-sm text-muted-foreground">
+        <p>{view.message}</p>
+        <p aria-live="polite" className="tabular-nums">
+          {view.costLine}
+        </p>
+        {view.remainingLine && <p className="tabular-nums">{view.remainingLine}</p>}
+      </div>
+      {view.blockedMessage && (
+        <p role="alert" className="flex items-start gap-2 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>{view.blockedMessage}</span>
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button ref={cancelRef} type="button" size="sm" variant="outline" onClick={onCancel}>
+          {view.cancelLabel}
+        </Button>
+        <Button type="button" size="sm" disabled={view.confirmDisabled} onClick={onConfirm}>
+          {view.confirmLabel}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * État de la rédaction : progression, fin normale, échec (aucun texte), article incomplet (limite de longueur) ou erreur.
+ * Un texte sans aucun mot n'est jamais annoncé comme un succès.
+ */
+export function GenerationState({
+  phase,
+  html,
+  error,
+  siteId,
+  canRegenerate,
+  onRegenerate,
+}: {
+  phase: TextStreamPhase;
+  html: string;
+  error: unknown;
+  siteId: string;
+  canRegenerate: boolean;
+  onRegenerate: () => void;
+}) {
+  const incomplete = phase === "error" ? describeGenerationError(error) : null;
+  const words = countWordsInHtml(html);
+  const status =
+    phase === "streaming"
+      ? progressLabel(html)
+      : phase === "done" || phase === "stopped"
+        ? finishLabel(phase, html)
+        : incomplete
+          ? finishLabel("truncated", html)
+          : "";
+  return (
+    <>
       <p role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
         {status}
       </p>
 
-      {phase === "error" && <ServiceNotice error={stream.state.error} service="ai" siteId={siteId} />}
-      {phase === "error" && html && <p className="text-xs text-muted-foreground">Le texte déjà produit est conservé dans l&apos;éditeur.</p>}
-    </section>
+      {phase === "done" && words === 0 && (
+        <p role="alert" className="text-sm text-destructive">
+          Aucun article n&apos;a été produit : votre texte précédent est conservé.
+        </p>
+      )}
+
+      {incomplete && (
+        <div role="alert" className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0 space-y-2">
+            <p className="font-medium">{incomplete.title}</p>
+            <p className="text-muted-foreground">{incomplete.message}</p>
+            <Button type="button" size="sm" variant="outline" aria-disabled={!canRegenerate || undefined} onClick={onRegenerate}>
+              <RotateCcw aria-hidden data-icon="inline-start" />
+              Régénérer l&apos;article
+            </Button>
+          </div>
+        </div>
+      )}
+      {phase === "error" && !incomplete && <ServiceNotice error={error} service="ai" siteId={siteId} />}
+      {phase === "error" && !incomplete && words > 0 && <p className="text-xs text-muted-foreground">Le texte déjà produit est conservé dans l&apos;éditeur.</p>}
+    </>
   );
 }

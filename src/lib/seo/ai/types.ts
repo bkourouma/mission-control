@@ -37,6 +37,13 @@ export interface AiCallOptions {
   /** Message de l'utilisateur ; le texte venu du web ou d'un tiers y est délimité comme DONNÉE, jamais comme instruction. */
   user: string;
   effort?: AiEffort;
+  /**
+   * Budget de raisonnement explicite, à la place de `effort` (les deux sont exclusifs chez OpenRouter) :
+   * - un nombre de jetons : `reasoning.max_tokens` (borné sous `maxOutputTokens`, pour laisser de la place au texte visible) ;
+   * - `"off"` : raisonnement coupé (`reasoning.enabled: false`).
+   * Absent : `effort` s'applique, comme avant.
+   */
+  reasoningBudget?: number | "off";
   /** Plafond de jetons de sortie (raisonnement compris) ; sert aussi à l'estimation du coût maximal. */
   maxOutputTokens?: number;
   /** Modèle, à défaut `SEO_AI_MODEL` puis `DEFAULT_AI_MODEL`. */
@@ -77,6 +84,10 @@ export interface AiStreamResult {
   usage: AiUsageReport;
   model: string;
   truncated: boolean;
+  /** Motif de fin envoyé par le fournisseur (`stop`, `length`…), nul s'il n'en a envoyé aucun. */
+  finishReason?: string | null;
+  /** Jetons de raisonnement rapportés (`usage.completion_tokens_details.reasoning_tokens`), quand le fournisseur les donne. */
+  reasoningTokens?: number;
 }
 
 /** Flux de texte : on itère sur les fragments ; `result()` donne le bilan une fois le flux terminé. */

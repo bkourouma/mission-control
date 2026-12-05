@@ -10,14 +10,19 @@ import { cn } from "@/lib/utils";
 import {
   applyMatrixView,
   cellDescription,
+  cellInsightText,
   cellShortText,
   citedCount,
   DEFAULT_MATRIX_VIEW,
+  MATRIX_SENTIMENT_OPTIONS,
   MATRIX_STATUS_OPTIONS,
+  MATRIX_TEXT_MENTION_OPTIONS,
   modelLabelOf,
   type CellState,
+  type MatrixSentimentFilter,
   type MatrixSortKey,
   type MatrixStatusFilter,
+  type MatrixTextMentionFilter,
   type MatrixView,
 } from "./logic";
 
@@ -59,9 +64,9 @@ export function MatrixTable({
           text="Une invite est une question posée à un assistant d'IA, comme le ferait un client. Chaque ligne est une invite, chaque colonne un modèle d'IA. Une coche signale que le modèle cite votre site ; un tiret, qu'il répond sans vous citer ; un triangle, que la réponse n'a pas pu être obtenue."
         />
       </h2>
-      <p className="mb-3 mt-1 text-sm text-muted-foreground">Cliquez sur une cellule pour lire la réponse du modèle et voir les sources citées.</p>
+      <p className="mb-3 mt-1 text-sm text-muted-foreground">Cliquez sur une cellule pour lire la réponse du modèle et voir les sources citées. Le rang indique votre place parmi les marques nommées dans le texte ; la tonalité est une estimation automatique.</p>
 
-      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <div className="relative min-w-0 flex-1">
           <label htmlFor={`${uid}-q`} className="sr-only">
             Rechercher une invite
@@ -75,6 +80,30 @@ export function MatrixTable({
           </label>
           <NativeSelect className="pointer-coarse:h-10" id={`${uid}-status`} value={view.status} onChange={(e) => setView((v) => ({ ...v, status: e.target.value as MatrixStatusFilter }))}>
             {MATRIX_STATUS_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+        <div className="sm:w-56">
+          <label htmlFor={`${uid}-mention`} className="sr-only">
+            Filtrer selon la citation de la marque dans le texte
+          </label>
+          <NativeSelect className="pointer-coarse:h-10" id={`${uid}-mention`} value={view.textMention} onChange={(e) => setView((v) => ({ ...v, textMention: e.target.value as MatrixTextMentionFilter }))}>
+            {MATRIX_TEXT_MENTION_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+        <div className="sm:w-56">
+          <label htmlFor={`${uid}-sentiment`} className="sr-only">
+            Filtrer par tonalité estimée
+          </label>
+          <NativeSelect className="pointer-coarse:h-10" id={`${uid}-sentiment`} value={view.sentiment} onChange={(e) => setView((v) => ({ ...v, sentiment: e.target.value as MatrixSentimentFilter }))}>
+            {MATRIX_SENTIMENT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>
@@ -133,10 +162,14 @@ export function MatrixTable({
                       );
                     const style = CELL_STYLE[cell.state];
                     const label = modelLabelOf(models, m.id);
+                    const insight = cellInsightText(cell);
                     const content = (
-                      <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", style.className)}>
-                        {style.icon}
-                        {cellShortText(cell)}
+                      <span className="block">
+                        <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", style.className)}>
+                          {style.icon}
+                          {cellShortText(cell)}
+                        </span>
+                        {insight && <span className="block text-xs text-muted-foreground">{insight}</span>}
                       </span>
                     );
                     return (
@@ -144,7 +177,7 @@ export function MatrixTable({
                         {cell.resultId ? (
                           <button
                             type="button"
-                            aria-label={`${row.promptText} — ${label} : ${cellDescription(cell)}. Voir le détail de la réponse`}
+                            aria-label={`${row.promptText} — ${label} : ${cellDescription(cell)}${insight ? `. ${insight}` : ""}. Voir le détail de la réponse`}
                             aria-pressed={selectedResultId === cell.resultId}
                             onClick={() => onOpen(cell.resultId as string)}
                             className={cn(
@@ -155,7 +188,7 @@ export function MatrixTable({
                             {content}
                           </button>
                         ) : (
-                          <span className="px-1.5" aria-label={`${label} : ${cellDescription(cell)}`}>
+                          <span className="px-1.5" aria-label={`${label} : ${cellDescription(cell)}${insight ? `. ${insight}` : ""}`}>
                             {content}
                           </span>
                         )}

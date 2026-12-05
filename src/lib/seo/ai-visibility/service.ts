@@ -26,7 +26,9 @@ import { aiSearch, getAiState, getAiSpend } from "@/lib/seo/ai/client";
 import { AiError } from "@/lib/seo/ai/errors";
 import type { AiState } from "@/lib/seo/ai/types";
 import type {
+  BatchPromptItem,
   ImportPromptsResult,
+  PromptSuggestionsDto,
   VisibilityHistoryPoint,
   VisibilityMatrixRow,
   VisibilityModelDto,
@@ -40,7 +42,10 @@ import type {
 } from "./api-types";
 import { buildVisibilityCsv, visibilityCsvFilename, type VisibilityCsvRow } from "./csv";
 import { estimateCallCostUsd, getVisibilityModels, modelLabel } from "./models";
-import { buildVisibilityMessages, normalizePromptText, planKeywordImport, promptKey, promptTextSchema } from "./prompts";
+import { brandInsightsByModel, parseBrandRank, parseSentiment } from "./brand-insights";
+import { aggregateCitedDomains, hostsOfSources } from "./cited-domains";
+import { generatePromptSuggestions } from "./prompt-generator";
+import { buildVisibilityMessages, normalizePromptText, personaSchema, planKeywordImport, promptKey, promptTextSchema } from "./prompts";
 import { buildQuote, checkQuote } from "./quote";
 import { executeRun, pairKey, MODEL_UNAVAILABLE_MESSAGE, type RunnerPair, type RunnerSearch, type RunnerStore, type RunReport, type SavedResult } from "./runner";
 import { buildMatrix, computeTrend, scoreByModel, shareOfVoice, summarize } from "./scores";
@@ -85,7 +90,7 @@ export interface VisibilityDeps {
 }
 
 const defaultSearch: NonNullable<VisibilityDeps["search"]> = async (pair, signal, siteId) => {
-  const messages = buildVisibilityMessages(pair.promptText);
+  const messages = buildVisibilityMessages(pair.promptText, pair.persona);
   const result = await aiSearch({
     usage: "visibility",
     system: messages.system,
@@ -228,13 +233,14 @@ async function loadCompetitors(siteId: string): Promise<{ domain: string; brandT
 // Invites
 // ─────────────────────────────────────────────────────────────
 
-type PromptRow = { id: string; text: string; active: boolean; origin: string; createdAt: Date };
+type PromptRow = { id: string; text: string; active: boolean; origin: string; persona: string | null; createdAt: Date };
 
 const toPromptDto = (p: PromptRow): VisibilityPromptDto => ({
   id: p.id,
   text: p.text,
   active: p.active,
   origin: p.origin === "keyword" ? "keyword" : "manual",
+  persona: p.persona ?? null,
   createdAt: p.createdAt.toISOString(),
 });
 
@@ -265,20 +271,22 @@ async function writePrompt<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function createPrompt(siteId: string, input: { text: string }, origin: "manual" | "keyword" = "manual"): Promise<VisibilityPromptDto> {
+export async function createPrompt(siteId: string, input: { text: string; persona?: string | null }, origin: "manual" | "keyword" = "manual"): Promise<VisibilityPromptDto> {
   await loadVisibilitySite(siteId, { write: true });
   const text = promptTextSchema.parse(input.text);
+  const persona = input.persona == null ? null : personaSchema.parse(input.persona);
   return withPromptLock(siteId, async () => {
     // Relus DANS le verrou : une création ou un import concurrent est déjà compté.
     const existing = await listPromptRows(siteId);
     if (existing.length >= MAX_PROMPTS_PER_SITE) throw fullError();
     if (existing.some((p) => promptKey(p.text) === promptKey(text))) throw duplicatePromptError();
-    const row = await writePrompt(() => prisma.seoAiPrompt.create({ data: { siteId, text, origin } }));
+    const row = await writePrompt(() => prisma.seoAiPrompt.create({ data: { siteId, text, origin, persona } }));
     return toPromptDto(row);
   });
 }
 
-export async function updatePrompt(siteId: string, promptId: string, patch: { text?: string; active?: boolean }): Promise<VisibilityPromptDto> {
+/** `persona` : null retire le profil ; absent = inchangé. Un profil modifié ne joue que pour les PROCHAINS relevés (un relevé lancé garde le sien). */
+export async function updatePrompt(siteId: string, promptId: string, patch: { text?: string; active?: boolean; persona?: string | null }): Promise<VisibilityPromptDto> {
   await loadVisibilitySite(siteId, { write: true });
   return withPromptLock(siteId, async () => {
     const current = await prisma.seoAiPrompt.findFirst({ where: { id: promptId, siteId } });
@@ -291,6 +299,7 @@ export async function updatePrompt(siteId: string, promptId: string, patch: { te
       data.text = text;
     }
     if (patch.active !== undefined) data.active = patch.active;
+    if (patch.persona !== undefined) data.persona = patch.persona === null ? null : personaSchema.parse(patch.persona);
     const row = await writePrompt(() => prisma.seoAiPrompt.update({ where: { id: promptId }, data }));
     return toPromptDto(row);
   });
@@ -346,6 +355,65 @@ export async function importKeywordPrompts(siteId: string): Promise<ImportPrompt
   });
 }
 
+/**
+ * Création groupée d'invites cochées parmi des propositions (même verrou que les autres écritures) : doublons ignorés (accents,
+ * casse et ponctuation), dans la limite de la place restante.
+ */
+export async function createPromptsBatch(siteId: string, items: BatchPromptItem[]): Promise<ImportPromptsResult> {
+  await loadVisibilitySite(siteId, { write: true });
+  return withPromptLock(siteId, async () => {
+    const existing = await listPromptRows(siteId);
+    const seen = new Set(existing.map((p) => promptKey(p.text)));
+    let room = Math.max(0, MAX_PROMPTS_PER_SITE - existing.length);
+    let added = 0;
+    let skippedDuplicates = 0;
+    let skippedNoRoom = 0;
+    for (const item of items) {
+      const text = promptTextSchema.parse(item.text);
+      const key = promptKey(text);
+      if (seen.has(key)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      if (room <= 0) {
+        skippedNoRoom += 1;
+        continue;
+      }
+      const persona = item.persona == null ? null : personaSchema.parse(item.persona);
+      try {
+        await prisma.seoAiPrompt.create({ data: { siteId, text, origin: item.origin === "keyword" ? "keyword" : "manual", persona } });
+        seen.add(key);
+        room -= 1;
+        added += 1;
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err;
+        skippedDuplicates += 1;
+      }
+    }
+    return { added, skippedDuplicates, skippedNoRoom, prompts: (await listPromptRows(siteId)).map(toPromptDto) };
+  });
+}
+
+/** Propositions d'invites (mots-clés suivis, concurrents, fiche du site). N'écrit rien et n'appelle aucun modèle. Refus : 404 site inconnu, 409 `site_archived`. */
+export async function suggestPrompts(siteId: string): Promise<PromptSuggestionsDto> {
+  await loadVisibilitySite(siteId, { write: true });
+  const [site, keywords, competitors, existing] = await Promise.all([
+    prisma.site.findUniqueOrThrow({ where: { id: siteId }, select: { name: true, domain: true, city: true, country: true, language: true } }),
+    trackedKeywords(siteId),
+    loadCompetitors(siteId),
+    listPromptRows(siteId),
+  ]);
+  const room = Math.max(0, MAX_PROMPTS_PER_SITE - existing.length);
+  const result = generatePromptSuggestions({
+    site: { ...site, domain: normalizeDomain(site.domain) },
+    keywords,
+    competitors: competitors.map((c) => ({ domain: c.domain, name: c.brandTerms[0] ?? null })),
+    existing: existing.map((p) => p.text),
+    room,
+  });
+  return { ...result, room, maxPrompts: MAX_PROMPTS_PER_SITE };
+}
+
 // ─────────────────────────────────────────────────────────────
 // Lecture des résultats
 // ─────────────────────────────────────────────────────────────
@@ -385,6 +453,8 @@ type ResultRow = {
   competitors: string;
   state: string;
   error: string | null;
+  sentiment: string | null;
+  brandRank: number | null;
 };
 
 const rowPromptKey = (r: { promptId: string | null; promptText: string }): string => r.promptId ?? `txt:${r.promptText}`;
@@ -399,6 +469,8 @@ function toScoreRow(r: ResultRow): ScoreRow {
     sourceRank: r.sourceRank,
     competitors: parseJsonArray(r.competitors, isCompetitor).map((c) => ({ domain: c.domain, kind: c.kind })),
     failed: r.state !== "OK",
+    brandRank: parseBrandRank(r.brandRank),
+    sentiment: parseSentiment(r.sentiment),
   };
 }
 
@@ -415,6 +487,8 @@ function toResultDto(r: ResultRow): VisibilityResultDto {
     cited: kind !== "none",
     kind,
     sourceRank: r.sourceRank,
+    brandRank: parseBrandRank(r.brandRank),
+    sentiment: parseSentiment(r.sentiment),
     excerpt: r.excerpt ?? "",
     sources: parseJsonArray(r.sources, isSource),
     competitors: parseJsonArray(r.competitors, isCompetitor),
@@ -441,8 +515,20 @@ type RunRow = {
 interface SnapshotItem {
   id: string;
   text: string;
+  /** Profil figé au lancement ; absent des anciens relevés. */
+  persona?: string | null;
 }
 const isSnapshotItem = (v: unknown): v is SnapshotItem => isRecord(v) && typeof v.id === "string" && typeof v.text === "string";
+
+/** Lit `promptsSnapshot` : un ancien instantané sans profil reste lisible (profil nul). */
+function parseSnapshot(raw: string | null | undefined): SnapshotItem[] {
+  return parseJsonArray(raw, isSnapshotItem).map((s) => ({ id: s.id, text: s.text, persona: typeof s.persona === "string" && s.persona ? s.persona : null }));
+}
+
+/** Couples (invite × modèle) d'un relevé ; le profil n'est ajouté que s'il existe. */
+function pairsOf(snapshot: SnapshotItem[], models: string[]): RunnerPair[] {
+  return snapshot.flatMap((s) => models.map((model) => ({ promptId: s.id, promptText: s.text, ...(s.persona ? { persona: s.persona } : {}), model })));
+}
 
 const ORPHAN_MESSAGE = "Le relevé a été interrompu (redémarrage du serveur). Vous pouvez le reprendre : les réponses déjà obtenues sont conservées.";
 
@@ -574,7 +660,7 @@ export async function getOverview(siteId: string, deps: VisibilityDeps = {}): Pr
       promptId,
       promptText: prompt?.text ?? orphanTexts.get(promptId) ?? "",
       active: prompt?.active ?? false,
-      cells: cells[i].map((c) => ({ model: c.model, state: c.state, kind: c.kind, sourceRank: c.sourceRank, resultId: idByCell.get(`${promptId}\u0000${c.model}`) ?? null })),
+      cells: cells[i].map((c) => ({ model: c.model, state: c.state, kind: c.kind, sourceRank: c.sourceRank, brandRank: c.brandRank, sentiment: c.sentiment, resultId: idByCell.get(`${promptId}\u0000${c.model}`) ?? null })),
     };
   });
 
@@ -590,12 +676,31 @@ export async function getOverview(siteId: string, deps: VisibilityDeps = {}): Pr
     activeRun,
     overall,
     byModel,
+    brandInsights: brandInsightsByModel(scoreRows, modelIds),
     trend,
     history,
     matrix,
     shareOfVoice: shown ? shareOfVoice(scoreRows, site.domain, competitors.map((c) => c.domain)) : [],
     competitors: competitors.map((c) => c.domain),
+    citedDomains: await loadCitedDomains(siteId, site.domain, competitors.map((c) => c.domain)),
   };
+}
+
+/** Lignes lues au plus pour la liste des sites cités (borne de mémoire : seule la colonne `sources` est lue). */
+const CITED_DOMAINS_MAX_ROWS = 5000;
+
+/** Domaines cités en source dans les réponses OK des HISTORY_RUNS derniers relevés (partiels compris). Lecture seule. */
+async function loadCitedDomains(siteId: string, siteDomain: string, competitorDomains: string[]) {
+  const runs = await prisma.seoAiVisibilityRun.findMany({
+    where: { siteId, results: { some: { state: "OK" } } },
+    orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+    take: HISTORY_RUNS,
+    select: { id: true },
+  });
+  const rows = runs.length
+    ? await prisma.seoAiVisibilityResult.findMany({ where: { runId: { in: runs.map((r) => r.id) }, state: "OK" }, orderBy: { id: "desc" }, take: CITED_DOMAINS_MAX_ROWS, select: { sources: true } })
+    : [];
+  return aggregateCitedDomains({ answers: rows.map((r) => hostsOfSources(r.sources)), siteDomain, competitorDomains, runs: runs.length });
 }
 
 export async function getResultDetail(siteId: string, resultId: string): Promise<VisibilityResultDetailDto> {
@@ -653,6 +758,8 @@ function createStore(runId: string, snapshot: SnapshotItem[], client: Pick<Prism
         excerpt: answer ? answer.excerpt.slice(0, EXCERPT_MAX_CHARS) : null,
         sources: JSON.stringify(answer ? answer.sources.slice(0, MAX_SOURCES_STORED) : []),
         competitors: JSON.stringify(answer ? answer.competitors.slice(0, MAX_COMPETITORS_STORED) : []),
+        brandRank: answer?.brandRank ?? null,
+        sentiment: answer?.sentiment ?? null,
         costUsd: result.costUsd,
         state: answer ? "OK" : "FAILED",
         error: result.error ? result.error.slice(0, 500) : null,
@@ -688,7 +795,7 @@ async function finishRun(runId: string, report: RunReport | null, opts: { cancel
 }
 
 function launch(d: ReturnType<typeof resolve>, site: VisibilitySite, runId: string, snapshot: SnapshotItem[], models: string[], competitors: { domain: string; brandTerms: string[] }[]): void {
-  const pairs: RunnerPair[] = snapshot.flatMap((s) => models.map((model) => ({ promptId: s.id, promptText: s.text, model })));
+  const pairs = pairsOf(snapshot, models);
   const controller = new AbortController();
   // Inscrit AVANT de démarrer : l'appelant libère le verrou `starting` juste après, sans trou entre les deux.
   const entry: ActiveRun = { siteId: site.id, controller, promise: Promise.resolve() };
@@ -720,7 +827,7 @@ export async function startRun(siteId: string, opts: { maxCostUsd?: number } = {
   const site = await loadVisibilitySite(siteId, { write: true });
   lockRunSite(siteId); // aucun `await` entre le contrôle et la pose du verrou
   try {
-    const prompts = await prisma.seoAiPrompt.findMany({ where: { siteId, active: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, text: true } });
+    const prompts = await prisma.seoAiPrompt.findMany({ where: { siteId, active: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, text: true, persona: true } });
     const models = d.models();
     let remaining: number | null = null;
     try {
@@ -776,7 +883,7 @@ export async function resumeRun(siteId: string, runId: string, deps: VisibilityD
     if (remaining <= 0) {
       throw new VisibilityHttpError(402, "Le plafond mensuel d'IA est atteint. Relevez le plafond dans Paramètres › IA, puis reprenez le relevé.", "cap_reached");
     }
-    const snapshot = parseJsonArray(run.promptsSnapshot, isSnapshotItem);
+    const snapshot = parseSnapshot(run.promptsSnapshot);
     const models = parseJsonArray(run.models, isModelId);
     const competitors = await loadCompetitors(siteId);
     const inline = deps.inline || Boolean(deps.search);
@@ -836,7 +943,7 @@ export async function processDurableVisibilityRun(siteId: string, runId: string,
   const run = await prisma.seoAiVisibilityRun.findFirstOrThrow({ where: { id: runId, siteId } });
   if (run.state === "DONE") return;
   const models = parseJsonArray(run.models, isModelId);
-  const snapshot = parseJsonArray(run.promptsSnapshot, isSnapshotItem);
+  const snapshot = parseSnapshot(run.promptsSnapshot);
   if (!snapshot.length || !models.length) throw new Error("Le relevé ne contient aucune invite comparable.");
   const job = await prisma.seoCollectionJob.findUniqueOrThrow({ where: { id: lease.id } });
   if (job.status !== "RUNNING" || job.leaseToken !== lease.leaseToken) throw new Error("Bail perdu");
@@ -858,7 +965,7 @@ export async function processDurableVisibilityRun(siteId: string, runId: string,
   }, 1000);
   if (job.stage === "CANCEL_REQUESTED") cancellation.abort();
   try {
-    const report = await executeRun({ pairs: snapshot.flatMap(s => models.map(model => ({ promptId: s.id, promptText: s.text, model }))),
+    const report = await executeRun({ pairs: pairsOf(snapshot, models),
       site: { domain: site.domain, brandTerms: [site.name] }, competitors: await loadCompetitors(siteId), signal: activeSignal, remainingUsd: d.remainingUsd,
       search: async (pair, callSignal) => {
         callSignal?.throwIfAborted();

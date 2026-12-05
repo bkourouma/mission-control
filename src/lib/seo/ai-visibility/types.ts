@@ -9,9 +9,11 @@
  */
 
 /** Nombre maximal d'invites par site (actives ou non). */
-export const MAX_PROMPTS_PER_SITE = 20;
+export const MAX_PROMPTS_PER_SITE = 50;
 export const MIN_PROMPT_LENGTH = 5;
 export const MAX_PROMPT_LENGTH = 300;
+/** Profil facultatif de l'internaute (« Je suis … »), en caractères. */
+export const MAX_PERSONA_LENGTH = 120;
 
 /** Nombre maximal de modèles dans la liste configurable. */
 export const MAX_VISIBILITY_MODELS = 6;
@@ -64,6 +66,11 @@ export interface CompetitorMention {
   sourceRank: number | null;
 }
 
+/** Tonalité ESTIMÉE (lexique simple) des phrases qui parlent de la marque : une indication, pas une mesure. */
+export type Sentiment = "positive" | "neutral" | "negative";
+
+export const SENTIMENT_VALUES: readonly Sentiment[] = ["positive", "neutral", "negative"];
+
 /** Une réponse analysée, prête à être enregistrée. */
 export interface AnalysedAnswer {
   /** Extrait borné de la réponse (texte brut, sans retour à la ligne multiple). */
@@ -72,6 +79,10 @@ export interface AnalysedAnswer {
   sources: VisibilitySource[];
   site: SiteMention;
   competitors: CompetitorMention[];
+  /** Rang de la marque parmi la marque et les concurrents suivis cités DANS LE TEXTE (1 = premier) ; null si elle n'y est pas citée. */
+  brandRank: number | null;
+  /** Tonalité estimée des phrases qui mentionnent la marque ; null si elle n'est pas citée dans le texte. */
+  sentiment: Sentiment | null;
 }
 
 /** Ligne minimale qu'attendent les calculs de score (une réponse = une invite × un modèle). */
@@ -85,6 +96,9 @@ export interface ScoreRow {
   competitors: { domain: string; kind?: MentionKind }[];
   /** Vrai si l'appel a échoué (la réponse ne compte pas dans les scores). */
   failed?: boolean;
+  /** Absents (undefined) ou nuls pour les anciennes réponses. */
+  brandRank?: number | null;
+  sentiment?: Sentiment | null;
 }
 
 export interface ScoreSummary {
@@ -124,6 +138,39 @@ export interface MatrixCell {
   state: "cited" | "not_cited" | "failed" | "pending";
   kind: MentionKind;
   sourceRank: number | null;
+  brandRank: number | null;
+  sentiment: Sentiment | null;
+}
+
+/** Rang moyen de la marque et répartition des tonalités estimées, pour un modèle. */
+export interface ModelBrandInsight {
+  model: string;
+  /** Réponses où la marque est citée dans le texte avec un rang. */
+  rankedAnswers: number;
+  /** Rang moyen (1 décimale) ; null sans réponse classée. */
+  averageRank: number | null;
+  sentiments: { positive: number; neutral: number; negative: number };
+  /** Réponses exploitables dont la tonalité n'est pas évaluée (ancien relevé) ou non applicable (marque non citée dans le texte). */
+  unrated: number;
+}
+
+/** Un site cité en source par les IA. */
+export interface CitedDomainRow {
+  domain: string;
+  /** Réponses qui citent ce domaine en source. */
+  answers: number;
+  /** Part des réponses OK analysées (0-100, 1 décimale) ; null sans réponse. */
+  sharePercent: number | null;
+  isSite: boolean;
+  isCompetitor: boolean;
+}
+
+export interface CitedDomainsSummary {
+  rows: CitedDomainRow[];
+  /** Réponses OK analysées (dénominateur des parts). */
+  totalAnswers: number;
+  /** Relevés pris en compte. */
+  runs: number;
 }
 
 /** Devis d'un relevé : calculé avant tout appel, affiché avant confirmation. */

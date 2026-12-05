@@ -12,7 +12,7 @@ describe("demoOverview", () => {
     expect(o.run?.id).toBe("run-2");
     expect(o.previousRun?.id).toBe("run-1");
     expect(o.history).toHaveLength(5);
-    expect(o.maxPrompts).toBe(20);
+    expect(o.maxPrompts).toBe(50);
   });
 
   it("scores cohérents avec les résultats (calculés par les vraies fonctions)", () => {
@@ -89,5 +89,40 @@ describe("createDemoVisibilityApi", () => {
     expect((await api.overview()).prompts.find((p) => p.id === prompt.id)?.active).toBe(false);
     await api.deletePrompt(prompt.id);
     expect((await api.overview()).prompts).toHaveLength(8);
+  });
+});
+
+describe("démonstration : rang, tonalité et sites cités", () => {
+  const o = demoOverview();
+  it("des rangs et des tonalités estimées cohérents avec le texte des réponses", () => {
+    const cells = o.matrix.flatMap((r) => r.cells);
+    const inText = cells.filter((c) => c.kind === "text" || c.kind === "both");
+    expect(inText.length).toBeGreaterThan(0);
+    for (const c of inText) {
+      expect(c.brandRank).not.toBeNull();
+      expect(["positive", "neutral", "negative"]).toContain(c.sentiment);
+    }
+    for (const c of cells.filter((x) => x.kind === "source" || x.kind === "none")) expect(c.brandRank).toBeNull();
+    expect(new Set(inText.map((c) => c.sentiment)).size).toBeGreaterThan(1);
+    expect(o.brandInsights).toHaveLength(o.models.length);
+    expect(o.brandInsights.some((i) => i.averageRank !== null)).toBe(true);
+  });
+  it("sites cités : les sites cités partout en tête, votre site et un concurrent marqués", () => {
+    expect(o.citedDomains.rows.slice(0, 2).map((r) => r.domain).sort()).toEqual(["blog.exemple-media.fr", "fr.wikipedia.org"]);
+    expect(o.citedDomains.rows[0]!.sharePercent).toBe(100);
+    expect(o.citedDomains.rows.some((r) => r.isSite)).toBe(true);
+    expect(o.citedDomains.rows.some((r) => r.isCompetitor)).toBe(true);
+    expect(o.citedDomains.totalAnswers).toBe(o.overall.total);
+  });
+  it("API de démonstration : propositions puis ajout groupé, profil conservé", async () => {
+    const api = createDemoVisibilityApi();
+    const s = await api.suggestPrompts();
+    expect(s.suggestions.length).toBeGreaterThan(0);
+    expect(s.maxPrompts).toBe(50);
+    const res = await api.addPrompts(s.suggestions.slice(0, 2).map((x) => ({ text: x.text, origin: x.origin })));
+    expect(res.added).toBe(2);
+    expect(res.prompts).toHaveLength(10);
+    const { prompt } = await api.addPrompt("Une nouvelle invite de test", "un acheteur");
+    expect(prompt.persona).toBe("un acheteur");
   });
 });

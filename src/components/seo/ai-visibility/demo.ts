@@ -3,6 +3,8 @@
  * Tout est calculé avec les vraies fonctions pures de `src/lib/seo/ai-visibility` (analyse, scores, devis) pour rester cohérent.
  */
 import { analyzeAnswer } from "@/lib/seo/ai-visibility/analyze";
+import { brandInsightsByModel } from "@/lib/seo/ai-visibility/brand-insights";
+import { aggregateCitedDomains } from "@/lib/seo/ai-visibility/cited-domains";
 import type {
   ImportPromptsResult,
   VisibilityHistoryPoint,
@@ -15,6 +17,7 @@ import type {
   VisibilityRunDto,
 } from "@/lib/seo/ai-visibility/api-types";
 import { modelLabel } from "@/lib/seo/ai-visibility/models";
+import { generatePromptSuggestions } from "@/lib/seo/ai-visibility/prompt-generator";
 import { buildQuote, checkQuote } from "@/lib/seo/ai-visibility/quote";
 import { buildMatrix, computeTrend, scoreByModel, shareOfVoice, summarize } from "@/lib/seo/ai-visibility/scores";
 import { MAX_PROMPTS_PER_SITE, type ScoreRow } from "@/lib/seo/ai-visibility/types";
@@ -60,6 +63,7 @@ export function demoPrompts(): VisibilityPromptDto[] {
     text,
     active: i !== 7,
     origin: i === 3 || i === 4 ? "keyword" : "manual",
+    persona: i === 1 ? "un responsable de PME à Abidjan" : null,
     createdAt: `2026-09-${String(10 + i).padStart(2, "0")}T09:00:00.000Z`,
   }));
 }
@@ -70,10 +74,20 @@ function buildAnswer(promptIndex: number, modelIndex: number, code: string) {
   const inText = code === "T" || code === "B";
   const competitorA = (promptIndex + modelIndex) % 2 === 0;
   const competitorB = (promptIndex + modelIndex) % 3 === 0;
+  const tone = (promptIndex + modelIndex) % 3;
+  const siteLine =
+    tone === 0
+      ? `Le site ${site} est une référence fiable, recommandée pour son accompagnement local.`
+      : tone === 1
+        ? `Le site ${site} propose un accompagnement local et des études de cas.`
+        : `Le site ${site} est critiqué pour ses délais et ses tarifs élevés.`;
+  const competitorLine = competitorB ? "Le site concurrent-b.ci propose aussi une offre comparable." : "";
+  const first = (promptIndex + modelIndex) % 2 === 1;
   const text = [
     `Pour la question « ${PROMPT_TEXTS[promptIndex]} », plusieurs acteurs ressortent des recherches.`,
-    inText ? `Le site ${site} est souvent cité pour son accompagnement local et ses études de cas.` : "Les avis convergent vers des acteurs établis et des guides pratiques.",
-    competitorB ? "Le site concurrent-b.ci propose aussi une offre comparable." : "",
+    ...(first ? [competitorLine] : []),
+    inText ? siteLine : "Les avis convergent vers des acteurs établis et des guides pratiques.",
+    ...(first ? [] : [competitorLine]),
     "Comparez les références clients, les tarifs et les délais avant de choisir. Cette réponse est un résumé et peut être incomplète.",
   ]
     .filter(Boolean)
@@ -102,7 +116,7 @@ function buildRun(runId: string, grid: string[]): Built {
       if (code === "F") {
         results.push({
           id, runId, promptId: promptId(p), promptText: PROMPT_TEXTS[p]!, model, state: "FAILED",
-          error: "Le modèle n'a pas répondu à temps.", cited: false, kind: "none", sourceRank: null, excerpt: "", sources: [], competitors: [],
+          error: "Le modèle n'a pas répondu à temps.", cited: false, kind: "none", sourceRank: null, brandRank: null, sentiment: null, excerpt: "", sources: [], competitors: [],
         });
         rows.push({ promptId: promptId(p), model, cited: false, kind: "none", sourceRank: null, competitors: [], failed: true });
         return;
@@ -110,9 +124,10 @@ function buildRun(runId: string, grid: string[]): Built {
       const a = buildAnswer(p, m, code);
       results.push({
         id, runId, promptId: promptId(p), promptText: PROMPT_TEXTS[p]!, model, state: "OK", error: null,
-        cited: a.site.cited, kind: a.site.kind, sourceRank: a.site.sourceRank, excerpt: a.excerpt, sources: a.sources, competitors: a.competitors,
+        cited: a.site.cited, kind: a.site.kind, sourceRank: a.site.sourceRank, brandRank: a.brandRank, sentiment: a.sentiment,
+        excerpt: a.excerpt, sources: a.sources, competitors: a.competitors,
       });
-      rows.push({ promptId: promptId(p), model, cited: a.site.cited, kind: a.site.kind, sourceRank: a.site.sourceRank, competitors: a.competitors });
+      rows.push({ promptId: promptId(p), model, cited: a.site.cited, kind: a.site.kind, sourceRank: a.site.sourceRank, competitors: a.competitors, brandRank: a.brandRank, sentiment: a.sentiment });
     });
   });
   return { results, rows };
@@ -155,7 +170,7 @@ export function demoOverview(overrides: Partial<VisibilityOverviewDto> = {}): Vi
     promptId: p.id,
     promptText: p.text,
     active: p.active,
-    cells: cells[i]!.map((c) => ({ model: c.model, state: c.state, kind: c.kind, sourceRank: c.sourceRank, resultId: resultByPair.get(`${p.id}|${c.model}`) ?? null })),
+    cells: cells[i]!.map((c) => ({ model: c.model, state: c.state, kind: c.kind, sourceRank: c.sourceRank, brandRank: c.brandRank, sentiment: c.sentiment, resultId: resultByPair.get(`${p.id}|${c.model}`) ?? null })),
   }));
 
   const history: VisibilityHistoryPoint[] = [
@@ -175,11 +190,18 @@ export function demoOverview(overrides: Partial<VisibilityOverviewDto> = {}): Vi
     activeRun: null,
     overall,
     byModel: scoreByModel(cur.rows, MODELS),
+    brandInsights: brandInsightsByModel(cur.rows, MODELS),
     trend: computeTrend(overall.percent, previousOverall.percent),
     history,
     matrix,
     shareOfVoice: shareOfVoice(cur.rows, DEMO_SITE_DOMAIN, COMPETITORS),
     competitors: [...COMPETITORS],
+    citedDomains: aggregateCitedDomains({
+      answers: cur.results.filter((r) => r.state === "OK").map((r) => r.sources.map((s) => s.host)),
+      siteDomain: DEMO_SITE_DOMAIN,
+      competitorDomains: COMPETITORS,
+      runs: 1,
+    }),
     ...overrides,
   };
 }
@@ -207,8 +229,8 @@ export function createDemoVisibilityApi(): VisibilityApi {
     startRun: async () => ({ run: demoActiveRun("RUNNING") }),
     cancelRun: async () => ({ run: { ...demoActiveRun("STOPPED"), message: "Relevé annulé." } }),
     runStatus: async () => ({ run: { ...demoActiveRun("RUNNING"), state: "DONE" as const, succeeded: 12 } }),
-    addPrompt: async (text) => {
-      const prompt: VisibilityPromptDto = { id: `p${prompts.length + 1}`, text, active: true, origin: "manual", createdAt: CURRENT_DATE };
+    addPrompt: async (text, persona) => {
+      const prompt: VisibilityPromptDto = { id: `p${prompts.length + 1}`, text, active: true, origin: "manual", persona: persona ?? null, createdAt: CURRENT_DATE };
       prompts = [...prompts, prompt];
       return { prompt };
     },
@@ -223,6 +245,25 @@ export function createDemoVisibilityApi(): VisibilityApi {
       prompts = prompts.filter((p) => p.id !== id);
     },
     importKeywords: async (): Promise<ImportPromptsResult> => ({ added: 0, skippedDuplicates: 0, skippedNoRoom: 0, prompts }),
+    suggestPrompts: async () => {
+      const room = Math.max(0, MAX_PROMPTS_PER_SITE - prompts.length);
+      const result = generatePromptSuggestions({
+        site: { name: "Exemple Conseil", domain: DEMO_SITE_DOMAIN, city: "Abidjan", country: "ci", language: "fr" },
+        keywords: ["audit seo", "consultant en transformation digitale"],
+        competitors: COMPETITORS.map((domain) => ({ domain })),
+        existing: prompts.map((p) => p.text),
+        room,
+      });
+      return { ...result, room, maxPrompts: MAX_PROMPTS_PER_SITE };
+    },
+    addPrompts: async (items): Promise<ImportPromptsResult> => {
+      const before = prompts.length;
+      for (const item of items) {
+        if (prompts.length >= MAX_PROMPTS_PER_SITE) break;
+        prompts = [...prompts, { id: `p${prompts.length + 1}`, text: item.text, active: true, origin: item.origin ?? "manual", persona: item.persona ?? null, createdAt: CURRENT_DATE }];
+      }
+      return { added: prompts.length - before, skippedDuplicates: 0, skippedNoRoom: items.length - (prompts.length - before), prompts };
+    },
     resultDetail: async (id) => demoResultDetail(id) ?? notFound(),
     exportUrl: (runId) => `/api/seo/demo-site/visibilite-ia/export${runId ? `?releve=${runId}` : ""}`,
   };

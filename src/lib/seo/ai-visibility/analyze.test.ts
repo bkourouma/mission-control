@@ -62,6 +62,8 @@ describe("analyzeAnswer", () => {
       sources: [],
       site: { cited: false, kind: "none", sourceRank: null },
       competitors: [],
+      brandRank: null,
+      sentiment: null,
     });
     expect(() => analyzeAnswer({ text: null as never, citations: null as never, siteDomain: null as never, competitors: null as never })).not.toThrow();
   });
@@ -73,5 +75,40 @@ describe("analyzeAnswer", () => {
     expect(r.site.cited).toBe(false);
     expect(r.excerpt.length).toBeLessThanOrEqual(600);
     expect(Date.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe("analyzeAnswer : rang de la marque et tonalité", () => {
+  const rivals = [{ domain: "rival.com", brandTerms: ["Rival Conseil"] }];
+  const siteArgs = { ...base, siteBrandTerms: ["Mon Site"], competitors: rivals };
+
+  it("rang parmi les marques nommées dans le texte, tonalité estimée, sans appel supplémentaire", () => {
+    const first = analyzeAnswer({ ...siteArgs, text: "Mon Site est une référence fiable. Rival Conseil est cité ensuite." });
+    expect(first.brandRank).toBe(1);
+    expect(first.sentiment).toBe("positive");
+    const second = analyzeAnswer({ ...siteArgs, text: "Rival Conseil domine. Mon Site propose des audits." });
+    expect(second.brandRank).toBe(2);
+    expect(second.sentiment).toBe("neutral");
+  });
+
+  it("calculés sur le texte COMPLET, avant la coupe en extrait", () => {
+    const filler = "Des généralités sans intérêt sur le marché. ".repeat(40);
+    const r = analyzeAnswer({ ...siteArgs, text: `${filler}Rival Conseil est cité. Mon Site est critiqué pour ses tarifs chers.` });
+    expect(r.excerpt).not.toContain("Mon Site");
+    expect(r.brandRank).toBe(2);
+    expect(r.sentiment).toBe("negative");
+  });
+
+  it("marque présente seulement dans les sources : rang et tonalité nuls", () => {
+    const r = analyzeAnswer({ ...siteArgs, text: "Voici des conseils fiables.", citations: [{ url: "https://monsite.ci/page" }] });
+    expect(r.site.kind).toBe("source");
+    expect(r.brandRank).toBeNull();
+    expect(r.sentiment).toBeNull();
+  });
+
+  it("marque absente : nuls", () => {
+    const r = analyzeAnswer({ ...siteArgs, text: "Rival Conseil est excellent." });
+    expect(r.brandRank).toBeNull();
+    expect(r.sentiment).toBeNull();
   });
 });

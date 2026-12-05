@@ -7,6 +7,9 @@ import { createDemoVisibilityApi, DEMO_SITE_DOMAIN, demoActiveRun, demoOverview,
 import { ExportButton } from "./export-button";
 import { HistoryChart } from "./history-chart";
 import { MatrixTable } from "./matrix-table";
+import { BrandInsights } from "./brand-insights";
+import { CitedDomains } from "./cited-domains";
+import { PromptSuggestions } from "./prompt-suggestions";
 import { PromptsPanel } from "./prompts-panel";
 import { RunPanel } from "./run-panel";
 import { ScoreCards } from "./score-cards";
@@ -23,7 +26,10 @@ describe("VisibilityScreen", () => {
     for (const text of ["Visibilité IA", "Relevé de visibilité", "Score global", "Évolution du score", "Réponses par invite et par modèle", "Part de voix", "Invites", "Exporter en CSV", "peuvent être inexactes"]) {
       expect(h).toContain(text);
     }
-    expect(h).not.toContain("aria-busy");
+    // L'écran principal n'est pas en chargement ; seuls les panneaux autonomes (planification, AI Overviews, visites IA),
+    // qui chargent leurs propres données, s'annoncent en chargement.
+    expect(h).not.toContain("Chargement de la visibilité IA");
+    expect(h.match(/aria-busy="true"/g)?.length ?? 0).toBeLessThanOrEqual(3);
   });
 
   it("sans aperçu : état de chargement accessible", () => {
@@ -144,19 +150,19 @@ describe("ShareOfVoice", () => {
 });
 
 describe("PromptsPanel", () => {
-  const props = { maxPrompts: 20, api, onChange: () => undefined };
-  it("compteur n/20, invite désactivée signalée, boutons nommés", () => {
+  const props = { maxPrompts: 50, api, onChange: () => undefined };
+  it("compteur n/50, invite désactivée signalée, boutons nommés", () => {
     const h = html(createElement(PromptsPanel, { ...props, prompts: o.prompts }));
-    expect(h).toContain("8/20");
+    expect(h).toContain("8/50");
     expect(h).toContain("Désactivée");
     expect(h).toContain("Importer depuis les mots-clés suivis");
     expect(h).toContain("Supprimer l&#x27;invite");
     expect(h).toMatch(/<label[^>]*for="[^"]+-new"/);
   });
   it("limite atteinte : ajout et import désactivés avec explication", () => {
-    const many = Array.from({ length: 20 }, (_, i) => ({ ...o.prompts[0]!, id: `x${i}` }));
+    const many = Array.from({ length: 50 }, (_, i) => ({ ...o.prompts[0]!, id: `x${i}` }));
     const h = html(createElement(PromptsPanel, { ...props, prompts: many }));
-    expect(h).toContain("20/20");
+    expect(h).toContain("50/50");
     expect(h).toContain("Limite atteinte");
     expect((h.match(/disabled=""/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
@@ -230,5 +236,88 @@ describe("ExportButton", () => {
     expect(h).toContain('href="/api/seo/s/visibilite-ia/export?releve=r1"');
     expect(h).toContain("download");
     expect(h).toContain("Exporter en CSV");
+  });
+});
+
+describe("rang de la marque et tonalité estimée", () => {
+  it("matrice : rang et tonalité écrits en toutes lettres, jamais la couleur seule", () => {
+    const h = html(createElement(MatrixTable, { rows: o.matrix, models: o.models, onOpen: () => undefined }));
+    expect(h).toMatch(/Rang n° \d/);
+    expect(h).toContain("tonalité estimée : ");
+    expect(h).toContain("Filtrer par tonalité estimée");
+    expect(h).toContain("Filtrer selon la citation de la marque dans le texte");
+  });
+  it("matrice : anciennes données sans rang ni tonalité, aucune ligne en trop", () => {
+    const old = o.matrix.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c, brandRank: null, sentiment: null })) }));
+    const h = html(createElement(MatrixTable, { rows: old, models: o.models, onOpen: () => undefined }));
+    expect(h).not.toContain("tonalité estimée : ");
+    expect(h).not.toMatch(/Rang n°/);
+  });
+  it("détail d'une réponse : rang et tonalité estimée, ou mention explicite quand ils manquent", () => {
+    const d = demoResultDetail("run-2-p1-m1")!;
+    const withData = html(createElement(AnswerDetail, { detail: { ...d, result: { ...d.result, kind: "both", brandRank: 2, sentiment: "positive" } }, models: o.models, siteDomain: DEMO_SITE_DOMAIN }));
+    expect(withData).toContain("Rang de la marque dans le texte");
+    expect(withData).toContain("n° 2");
+    expect(withData).toContain("Tonalité estimée");
+    expect(withData).toContain("positive");
+    const none = html(createElement(AnswerDetail, { detail: { ...d, result: { ...d.result, kind: "source", brandRank: null, sentiment: null } }, models: o.models, siteDomain: DEMO_SITE_DOMAIN }));
+    expect(none).toContain("non nommée dans le texte");
+    expect(none).toContain("non évaluée");
+  });
+  it("BrandInsights : rang moyen et répartition par modèle ; message sans données", () => {
+    const h = html(createElement(BrandInsights, { insights: o.brandInsights, models: o.models }));
+    expect(h).toContain("Rang et tonalité estimée par modèle");
+    expect(h).toContain("Rang moyen");
+    for (const m of o.models) expect(h).toContain(m.label);
+    const empty = html(createElement(BrandInsights, { insights: o.models.map((m) => ({ model: m.id, rankedAnswers: 0, averageRank: null, sentiments: { positive: 0, neutral: 0, negative: 0 }, unrated: 0 })), models: o.models }));
+    expect(empty).toContain("Pas encore de rang ni de tonalité");
+    expect(html(createElement(BrandInsights, { insights: [], models: [] }))).toContain("Pas encore de rang");
+  });
+});
+
+describe("CitedDomains", () => {
+  it("liste des sites cités : domaine, réponses, part, marqueurs", () => {
+    const h = html(createElement(CitedDomains, { summary: o.citedDomains }));
+    expect(h).toContain("Sites cités par les IA");
+    expect(h).toContain("La liste des sites où obtenir une mention");
+    expect(h).toContain("wikipedia.org");
+    expect(h).toContain("Votre site");
+    expect(h).toContain("Concurrent suivi");
+    expect(h).toContain("<caption");
+  });
+  it("vide : message d'aide", () => {
+    expect(html(createElement(CitedDomains, { summary: { rows: [], totalAnswers: 0, runs: 0 } }))).toContain("Aucune source citée pour le moment");
+  });
+});
+
+describe("PromptSuggestions et profil", () => {
+  it("bouton « Proposer des invites » et rappel qu'rien n'est ajouté sans accord", () => {
+    const h = html(createElement(PromptSuggestions, { api, onAdded: () => undefined }));
+    expect(h).toContain("Proposer des invites");
+    expect(h).toContain("Rien n&#x27;est ajouté sans votre accord");
+  });
+  it("panneau des invites : champ de profil facultatif et profil affiché", () => {
+    const h = html(createElement(PromptsPanel, { maxPrompts: 50, api, onChange: () => undefined, prompts: o.prompts }));
+    expect(h).toContain("Profil de l&#x27;internaute (facultatif)");
+    expect(h).toContain("un responsable de PME à Abidjan");
+    expect(h).toContain("Proposer des invites");
+  });
+});
+
+describe("VisibilityScreen : nouvelles sections", () => {
+  it("rang/tonalité et sites cités affichés", () => {
+    const h = html(createElement(VisibilityScreen, { siteId: "s", initialOverview: o, api }));
+    expect(h).toContain("Rang et tonalité estimée par modèle");
+    expect(h).toContain("Sites cités par les IA");
+  });
+  it("tables vides : l'écran reste correct (sans relevé, sans sites cités)", () => {
+    const empty = demoOverview({ run: null, previousRun: null, overall: { total: 0, cited: 0, percent: null }, citedDomains: { rows: [], totalAnswers: 0, runs: 0 }, brandInsights: [] });
+    const h = html(createElement(VisibilityScreen, { siteId: "s", initialOverview: empty, api }));
+    expect(h).toContain("Aucun relevé pour le moment");
+    expect(h).toContain("Aucune source citée pour le moment");
+  });
+  it("aperçu d'un ancien serveur sans les nouveaux champs : pas d'erreur", () => {
+    const legacy = { ...o, citedDomains: undefined, brandInsights: undefined } as never;
+    expect(() => html(createElement(VisibilityScreen, { siteId: "s", initialOverview: legacy, api }))).not.toThrow();
   });
 });

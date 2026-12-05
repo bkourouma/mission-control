@@ -139,9 +139,14 @@ export interface SyncBannerModel {
 
 const MAX_ATTEMPTS = 3;
 
+/**
+ * Fraîcheur de la dernière collecte réussie : « Collecte à jour jusqu'au 3 déc. 2026 ». Volontairement sans la date de
+ * début : « Données du … au … » laissait croire à des données récentes alors que Google peut ne plus rien renvoyer depuis
+ * des semaines (voir la mention « Dernière impression enregistrée » de l'écran Search Console).
+ */
 function importedRange(from: string | null, to: string | null, fmt: (d: string) => string): string | null {
   if (!from || !to) return null;
-  return from === to ? `Données du ${fmt(from)}` : `Données du ${fmt(from)} au ${fmt(to)}`;
+  return `Collecte à jour jusqu'au ${fmt(to)}`;
 }
 
 export function describeSync(

@@ -5,6 +5,7 @@ import { Suspense, type ReactNode } from "react";
 import { AlertTriangle, Archive, CalendarX, Hourglass, Inbox, Search, type LucideIcon } from "lucide-react";
 import { GscKpiCards, VisitorsKpiCard } from "@/components/seo/dashboard/overview-kpis";
 import { ForecastSection } from "@/components/seo/forecast";
+import { IndexationOverviewSection } from "@/components/seo/dashboard/indexation-section";
 import { InsightsSection, InsightsSkeleton } from "@/components/seo/insights";
 import { OVERVIEW_LINK, OverviewNotice, OverviewPanel, OverviewSkeleton } from "@/components/seo/dashboard/overview-panel";
 import { AgentSection, HealthSection, MoversSection, OpenAlertsSection, PositionsSection, SessionsKpiSection, SpeedSection, TopSection } from "@/components/seo/dashboard/overview-sections";
@@ -131,6 +132,13 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
 
       {archived && <Banner icon={Archive}>Site archivé : historique conservé, plus de mise à jour.</Banner>}
       {showSyncBanner && syncState && <SyncBanner siteId={site.id} state={syncState} archived={archived} nowIso={nowIso} />}
+
+      {/* Page d'accueil exclue de l'index Google : bandeau critique en tête (inspections déjà enregistrées, aucune lancée). */}
+      {!archived && (
+        <Suspense fallback={null}>
+          <IndexationOverviewSection siteId={site.id} now={now} />
+        </Suspense>
+      )}
 
       {!hasProperty && (
         <OverviewNotice

@@ -53,11 +53,11 @@ Pour chaque écran, cinq questions :
 4. **Relié** : peut-on passer du constat à l'action (tâche, recommandation, document) sans ressaisie ?
 5. **Honnête** : les limites sont-elles dites (donnée partielle, estimation, absence de volume) ?
 
-## Résultats
+## Résultats de la répétition en local
 
 ### Conditions d'exécution
 
-Le scénario n'a pas été joué en production : aucun navigateur relié n'avait de session ouverte, et la connexion du propriétaire est requise. À la place, une répétition a été faite en local le 5 décembre 2026, sur la branche d'intégration (commit 32a2b0d). Le serveur était neutralisé (clés vides, sorties vers Internet coupées) et le jeu de démonstration chargé : un site riche « Démo Immobilier » et un site vide « Démo Vide ». Trois passes ont été faites à l'écran : la première a trouvé les défauts E1 à E12, la deuxième E13 à E15, la troisième a confirmé les corrections. Tout ce qui lit des données a donc été vu à l'écran. Tout ce qui lance un appel externe (DataForSEO, IA, Google, WordPress, IndexNow, e-mail) n'a pas été joué. Dépense : 0 $. Aucune publication, aucune fusion, aucun envoi, pilote automatique non touché.
+Avant la mise en ligne, le scénario n'a pas pu être joué en production : aucun navigateur relié n'avait de session ouverte, et la connexion du propriétaire est requise. À la place, une répétition a été faite en local le 5 décembre 2026, sur la branche d'intégration (commit 32a2b0d). Le serveur était neutralisé (clés vides, sorties vers Internet coupées) et le jeu de démonstration chargé : un site riche « Démo Immobilier » et un site vide « Démo Vide ». Trois passes ont été faites à l'écran : la première a trouvé les défauts E1 à E12, la deuxième E13 à E15, la troisième a confirmé les corrections. Tout ce qui lit des données a donc été vu à l'écran. Tout ce qui lance un appel externe (DataForSEO, IA, Google, WordPress, IndexNow, e-mail) n'a pas été joué. Dépense : 0 $. Aucune publication, aucune fusion, aucun envoi, pilote automatique non touché.
 
 ### Résultat par étape
 
@@ -118,10 +118,88 @@ Le scénario n'a pas été joué en production : aucun navigateur relié n'avait
 - **Relié** : on passe du problème à la tâche, de l'idée à la tâche, puis de la tâche à l'effet mesuré (J+7, J+28, J+56).
 - **Honnête** : les estimations sont nommées comme telles (« tonalité estimée », « Robot déclaré », « Effet positif probable ») et les données partielles sont signalées.
 
-### Reste à jouer en production
+## Résultats en production (5 décembre 2026)
 
-- Étapes non jouées : 10 (recherche de mots-clés), 11 (stratégie), 12 (relevé de positions), 17 (brief), 20 (originalité) et 28 (clôture), avec création du site de test.
-- Étapes jouées en partie, dont la partie externe reste à faire : 1, 2, 3, 5, 6, 8, 9, 14, 15, 18, 19, 21, 22, 24, 25 et 26. Y compris les liaisons réelles des sources, l'audit lancé, la vitesse mesurée, l'inspection d'URL, les relevés payants, les générations par l'IA, le PDF du rapport et l'écran Trafic côté Google Analytics.
-- Dépense : plafond de 5 $ pour l'ensemble, avec un devis affiché avant chaque appel payant, le coût réel noté après, et arrêt avant tout dépassement.
-- Interdits toujours valables : aucune publication WordPress, aucune fusion de PR, aucun e-mail ni WhatsApp vers un tiers, aucun changement des réglages du pilote automatique.
-- Connexion du propriétaire requise pour ouvrir la session en production.
+### Conditions d'exécution
+
+Le scénario a été joué en production le 5 décembre 2026, après la mise en ligne de la PR #38, dans le navigateur du propriétaire (connexion faite par lui). Un site de test « TEST scénario 2026-12-05 » a été créé sur le domaine `ecoledigitale.allianceconsultants.net` (portée « Sous-domaine », Côte d'Ivoire, second lieu Abidjan), puis archivé à la fin. Dépense réelle : 0,528 $ chez DataForSEO (total du mois, tous sites) et environ 0,015 $ d'IA, pour un plafond de 5 $. Aucune publication, aucune fusion faite par le scénario, aucun e-mail ni WhatsApp vers un tiers, pilote automatique non touché. Les alertes du site de test, actives par défaut, ont été coupées avant la fin.
+
+### Résultat par étape
+
+| N° | Statut | Coût réel | Constat |
+| --- | --- | --- | --- |
+| 1 | Réussi avec réserve | 0 | Site créé. Le domaine était déjà suivi par un autre site : accepté sans avertissement (P13). |
+| 2 | Réussi avec réserve | 0 | Search Console reliée, terme de marque enregistré. GA4 non relié (identifiant inconnu), Umami impossible (chaque site Umami est déjà lié). Audit « Quotidien » par défaut (P16). |
+| 3 | Réussi | 0 | Audit en 45 s : 41 pages, santé 100, optimisation 71, 0 erreur, 46 avertissements, 5 remarques. |
+| 4 | Réussi | 0 | Tri par impact vérifié sur Alliance Consultants (impressions et clics concernés). Sur un site sans données Search Console, la colonne n'apparaît pas. |
+| 5 | Réussi avec réserve | 0 | Tâche créée depuis l'audit, sans confirmation visible ; l'idée équivalente reste « Nouvelle » (P14). |
+| 6 | Réussi | 0 | Labo mobile 98, LCP 1,2 s, CLS 0,00. Pas de données terrain, dit clairement. |
+| 7 | Réussi | 0 | 41 pages avec données structurées, 13 types, 0 erreur. |
+| 8 | Réussi, constat métier | 0 | Inspection de l'accueil : « Exclue de l'index », « Explorée, actuellement non indexée », dernier passage de Google le 16 octobre 2026. Même état pour l'accueil de CliniquePro ; l'accueil d'Alliance Consultants est indexé. Résultat lisible seulement en JSON brut, aucune alerte (P5, P15). |
+| 9 | Réussi avec réserve | 0,132 $ | 11 mots-clés suivis. Un même mot-clé ne peut pas être suivi dans deux lieux (P12). L'ajout lance un relevé payant sans devis (P9). |
+| 10 | Réussi avec réserve | 0,024 $ | Devis 0,096 $. Une seule idée par mode en Côte d'Ivoire (P11). |
+| 11 | Réussi avec réserve | 0,370 $ | Devis 0,4204 $. 23 « sujets » d'un seul mot-clé, plusieurs hors sujet, tous « page pilier » (P10). |
+| 12 | Réussi | compris en 9 | 22 relevés reçus sur 22 en une trentaine de minutes. Tous hors top 100, ce qui concorde avec l'étape 8. |
+| 13 | Réussi avec réserve | 0 | Annotation ajoutée, éléments de la page de résultats lisibles (aperçu IA sur 5 mots-clés sur 5). Cannibalisation : « Continuez ainsi » alors qu'aucun mot-clé n'est classé (P17). |
+| 14 | Échec partiel | 0 | Découverte, ajout de 3 concurrents et comparaison réussis. Écart de mots-clés (devis 0,072 $) : « DataForSEO a refusé un paramètre de la requête » (P3). Une ligne « google play » à la place d'un domaine. |
+| 15 | Réussi | 0,021 $ au plus | Devis détaillé, cache de 30 jours. Autorité 0, 1 domaine référent. |
+| 16 | Réussi avec réserve | 0 | Import réussi. 28 jours : 0 clic, 0 impression. Plus aucune impression depuis le 27 octobre, alors que l'écran annonce « Données du 4 août 2025 au 3 déc. 2026 » (P7). |
+| 17 | Échec de qualité | 0,002 $ | Brief lancé sans devis (P8), « Pages lues : 1 », plan hors sujet, 30 termes tirés d'une seule page concurrente, triés par ordre alphabétique, tous à 100 %, marque du concurrent comprise (P2). |
+| 18 | Échec | 0,005 $ | « Article généré : 0 mot », deux fois, facturé, annoncé comme un succès (P1). Lancé sans devis (P8). |
+| 19 à 21 | Non joué | 0 | Liens, JSON-LD, originalité et exports dépendent de l'article (étape 18). |
+| 22 | Échec partiel | 0,006 $ | Devis « au plus 0,05 $ ». Perplexity répond (site non cité, 12 sources concurrentes listées). Gemini en échec, comme sur les quatre autres sites (P4). |
+| 23 | Réussi avec réserve | 0 | 17 idées, 2 tâches. Idée « Créer un contenu » pour le terme de marque et pour un sujet qui a déjà sa page ; aucune idée sur l'indexation (P18, P5). |
+| 24 | Réussi | 0 | Règle personnalisée créée sur une étiquette. Alertes actives par défaut sur un site neuf. |
+| 25 | Réussi avec réserve | 0 | Rapport « Audit complet » créé, sans envoi. Aperçu vide : l'audit du jour est hors période. Libellé « Notices » au lieu de « Remarques » (P6). |
+| 26 | Réussi | 0 | Grille du superviseur lue, rien appliqué. |
+| 27 | Réussi | 0 | Aucun effet mesuré sur un site neuf, expliqué par l'écran. |
+| 28 | Réussi | 0 | Site de test archivé. |
+
+### Constat métier à traiter hors de l'application
+
+Les pages d'accueil d'EcoleDigitale et de CliniquePro ne sont plus dans l'index de Google (« Explorée, actuellement non indexée »). Google peut les lire (robots.txt et balises l'autorisent, la page répond 200, la canonique est la bonne) mais a choisi de ne pas les garder. Dernier passage le 16 octobre 2026, dernière impression le 26 octobre. Tant que cela dure, la page d'accueil ne peut apparaître sur aucune recherche ; et comme la propriété Search Console n'enregistre plus aucune impression depuis le 27 octobre, aucune autre page ne compense. Aucun travail de contenu ou de mots-clés ne produira d'effet avant que ce point soit réglé. C'est le premier sujet à traiter pour ces deux sites.
+
+Premières vérifications, dans l'ordre : demander l'indexation dans Search Console (outil « Inspection de l'URL ») ; comparer le contenu de l'accueil avec celui d'autres sites (Google écarte les pages qu'il juge en double ou trop proches d'une autre) ; ajouter des liens vers l'accueil depuis d'autres sites.
+
+### Défauts trouvés en production
+
+Les corrections sont sur la branche `orch/2026-12-05-seo-scenario-prod`. Elles sont couvertes par des tests automatiques ; aucune n'a encore été rejouée en production (elles ne sont pas déployées).
+
+| Id | Défaut | Lot | Ce qui a été fait |
+| --- | --- | --- | --- |
+| P1 | Article vide annoncé comme un succès | 1 | Un article sans aucun mot est une erreur, avec le coût déjà facturé. Le raisonnement du modèle reçoit un budget à part, et une relance unique sans raisonnement part si la première réponse est vide. Un article coupé est annoncé « incomplet ». La cause exacte en production (raisonnement qui épuise la limite) reste à confirmer au premier essai réel. |
+| P2 | Brief construit sur une seule page lue, hors sujet, sans avertissement | 2 | Chaque adresse garde son état et la cause de l'échec de lecture. Sous 3 pages retenues, le brief est annoncé « fragile ». Une page qui ne traite pas le mot-clé est écartée ; si toutes le sont, le brief n'est pas créé. Termes triés par importance, sans marque concurrente. La raison pour laquelle 8 pages sur 9 n'ont pas été lues n'est pas établie : le bilan par adresse la donnera au prochain essai. |
+| P3 | Écart de mots-clés refusé par DataForSEO | 3 | La requête n'était pas conforme à la documentation (elle ne pouvait réussir dans aucun pays). L'écart lit maintenant les mots-clés classés de chaque domaine : un appel par domaine, devis affiché par domaine. Repli gratuit sur les relevés de positions quand l'écart payant est impossible. Les erreurs nomment le paramètre refusé. |
+| P4 | Visibilité IA : modèle Gemini refusé sur tous les sites | 9 | Modèle remplacé par un modèle disponible ; un modèle refusé est écarté 6 heures et le relevé partiel est dit partiel. |
+| P5 | Page d'accueil exclue de l'index : aucune alerte, aucun bandeau, aucune idée | 5 et 6 | Bandeau en tête de la vue d'ensemble et sur la carte Projets, alerte critique « page importante non indexée », idée prioritaire en tête du plan d'actions. L'accueil et les pages importantes sont réinspectés automatiquement chaque semaine. L'alerte est critique pour l'accueil et en avertissement pour les autres pages ; elle donne la cause et la première vérification à faire. Une adresse qui n'est qu'une variante de la page (avec ou sans « www », redirection) n'est jamais comptée comme exclue : c'est son adresse de référence qui est inspectée. |
+| P6 | Rapport d'audit vide juste après un audit ; « Notices » | 7 | Le rapport reprend le dernier audit avec la mention « hors période » ; « Remarques ». |
+| P7 | Mention de fraîcheur trompeuse quand il n'y a plus d'impressions | 5 | « Dernière impression enregistrée : … (il y a N jours) », avec un lien vers la vérification de l'indexation. |
+| P8 | Pas de devis avant le brief ni avant l'article | 1 et 2 | Devis « au plus X $ » et confirmation avant chaque lancement ; le serveur refuse si le coût a augmenté depuis le devis. |
+| P9 | Relevé payant lancé à l'ajout de mots-clés sans annonce de coût | 8 | Coût annoncé avant l'ajout, alerte si le plafond serait dépassé. |
+| P10 | Stratégie sans regroupement ni filtre de pertinence | 4 | Regroupement par proximité des mots, hors-sujet écartés avec leur raison, « page pilier » à partir de 3 mots-clés. |
+| P11 | Idées de mots-clés presque vides en Côte d'Ivoire | 4 | L'écran l'explique et propose d'élargir à la France, avec devis, sur un clic ; les idées élargies sont étiquetées. |
+| P12 | Même mot-clé impossible dans deux lieux | 8 | En partie : le message explique la limite. Le suivi dans deux lieux demande une évolution de la base de données, à décider. |
+| P13 | Domaine en double accepté sans avertissement | 7 | Avertissement avec le site existant, confirmation demandée. |
+| P14 | Pas de confirmation après « Créer une tâche » ; idée en double | 6 | Confirmation avec lien vers la tâche, pas de doublon, l'idée équivalente passe à « Transformée en tâche ». |
+| P15 | JSON brut sur l'écran Opérations | 5 | Résultat d'inspection en lignes françaises ; données brutes repliées. |
+| P16 | Audit quotidien par défaut pour un nouveau site | 7 | Hebdomadaire pour un nouveau site. |
+| P17 | « Continuez ainsi » quand aucun mot-clé n'est classé | 7 | Message adapté quand aucun mot-clé n'est classé. |
+| P18 | Idées de contenu pour le terme de marque ou une page qui existe | 6 | Une requête de marque mène à la page d'accueil ; une page existante donne « Optimiser la page existante ». |
+
+### Ce qui reste à faire après ces corrections
+
+- Rejouer en production, une fois la branche déployée, les étapes 14 (écart), 17 (brief), 18 (article) puis 19 à 21, jamais jouées.
+- Décider du suivi d'un même mot-clé dans deux lieux (P12).
+- Lecture des pages concurrentes : si le bilan par adresse montre des refus de robot ou des délais, décider d'un autre moyen de lecture.
+- Devis d'IA : le tarif retenu pour le modèle par défaut est celui de sa variante la plus chère ; les devis sont des majorants larges.
+- Alerte « page non indexée » : une page exclue une seconde fois, après un retour dans l'index, ne déclenche pas de second message WhatsApp ou e-mail (l'alerte se rouvre dans l'application seulement). À décider.
+- Écran Opérations : une inspection d'adresse « alias » s'y lit encore « Exclue de l'index » (sans bandeau ni alerte). Libellé à reprendre.
+- Superviseur : un article incomplet n'est plus envoyé en brouillon WordPress ; il repasse par le repli existant.
+
+### Regard d'expert après la production
+
+- **Vrai** : les chiffres lus sont justes, mais deux écrans induisent en erreur. Search Console annonce des données « jusqu'au 3 déc. » alors que la dernière impression date du 26 octobre, et l'article vide est annoncé comme généré.
+- **Utile** : l'information la plus importante du jour (accueil exclu de l'index) était dans l'application, au bas d'un écran, en JSON. Un outil du marché l'aurait mise en tête.
+- **Priorisé** : sans données de recherche pour la Côte d'Ivoire (ni volume, ni difficulté), tous les scores d'opportunité des idées de contenu sont « non calculés ». La priorisation ne repose alors que sur l'audit.
+- **Relié** : le passage du problème à la tâche fonctionne, mais l'idée et la tâche font double emploi.
+- **Honnête** : les devis précèdent presque tous les appels payants et sont des majorants fiables (0,096 $ annoncé pour 0,012 $ réel). Trois exceptions : brief, article et relevé déclenché par l'ajout de mots-clés.

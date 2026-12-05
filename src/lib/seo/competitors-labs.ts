@@ -13,15 +13,16 @@
 import { DEFAULT_MONTHLY_CAP_USD, estimateLabsCost, roundUsd } from "@/lib/dataforseo/config";
 import { tryCreateDataForSeoClient, type DataForSeoClient } from "@/lib/dataforseo/client";
 import { normalizeDomain } from "@/lib/dataforseo/domain";
-import { DataForSeoApiError, DataForSeoCapReachedError } from "@/lib/dataforseo/errors";
-import type { DomainRankOverview, IntersectionItem, RankedKeywordItem } from "@/lib/dataforseo/labs-parse";
-import { languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { DataForSeoApiError, DataForSeoCapReachedError, describeApiErrorForLog } from "@/lib/dataforseo/errors";
+import type { DomainRankOverview, RankedKeywordItem } from "@/lib/dataforseo/labs-parse";
+import { labsLanguageSupport, languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { getSpendStatus, type SpendLedger } from "@/lib/dataforseo/spend";
 import { createPrismaSpendLedger } from "@/lib/dataforseo/spend-prisma";
 import { HttpError, notFound } from "@/lib/http";
-import { buildDomainView, buildGapData } from "./competitors-gap";
+import { buildDomainView, buildLabsGapData } from "./competitors-gap";
 import {
   DOMAIN_VIEW_KEYWORD_LIMIT,
+  GAP_RANKED_CACHE_KIND,
   GAP_LIMITS,
   MAX_GAP_DOMAINS,
   type DomainViewData,
@@ -37,6 +38,9 @@ import { LABS_CACHE_TTL_DAYS, isLabsCacheFresh, type LabsCacheKind, type SpendSt
 // Cache
 // ─────────────────────────────────────────────────────────────
 
+/** Valeurs de `SeoLabsCache.kind` écrites par l'écran Concurrents. */
+export type CompetitorsLabsCacheKind = LabsCacheKind | typeof GAP_RANKED_CACHE_KIND;
+
 export interface LabsCacheEntry {
   /** Charge utile déjà décodée (JSON). */
   payload: unknown;
@@ -46,8 +50,8 @@ export interface LabsCacheEntry {
 
 export interface LabsCacheStore {
   /** null si absent OU si la charge utile est illisible. */
-  get(kind: LabsCacheKind, target: string, locationCode: number, languageCode: string): Promise<LabsCacheEntry | null>;
-  put(kind: LabsCacheKind, target: string, locationCode: number, languageCode: string, entry: LabsCacheEntry): Promise<void>;
+  get(kind: CompetitorsLabsCacheKind, target: string, locationCode: number, languageCode: string): Promise<LabsCacheEntry | null>;
+  put(kind: CompetitorsLabsCacheKind, target: string, locationCode: number, languageCode: string, entry: LabsCacheEntry): Promise<void>;
 }
 
 /** Cache en mémoire (tests). */
@@ -128,7 +132,7 @@ interface ListPayload<T> {
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 
 /** Charge utile lisible et de version connue ? Sinon elle est traitée comme absente. */
-function isReadablePayload(kind: LabsCacheKind, raw: unknown): boolean {
+function isReadablePayload(kind: CompetitorsLabsCacheKind, raw: unknown): boolean {
   if (!isObj(raw) || raw.v !== 1) return false;
   if (kind === "domain_overview") return isObj(raw.overview) && isObj(raw.overview.organic) && isObj((raw.overview.organic as Record<string, unknown>).buckets);
   return typeof raw.limit === "number" && typeof raw.total === "number" && Array.isArray(raw.items);
@@ -146,7 +150,11 @@ export interface LabsDeps {
   now?: () => Date;
   /** Plafond mensuel en dollars (défaut : DATAFORSEO_MONTHLY_CAP_USD). */
   capUsd?: number;
+  /** Journal des refus DataForSEO (défaut : console.warn). */
+  log?: (message: string, details: Record<string, string | number | null>) => void;
 }
+
+const defaultLog = (message: string, details: Record<string, string | number | null>) => console.warn(`[concurrents-labs] ${message}`, details);
 
 let sharedPrismaCache: LabsCacheStore | null = null;
 
@@ -189,7 +197,7 @@ export async function loadLabsSite(siteId: string): Promise<LabsSite> {
 // ─────────────────────────────────────────────────────────────
 
 interface Spec {
-  kind: LabsCacheKind;
+  kind: CompetitorsLabsCacheKind;
   target: string;
   label: string;
   /** Résultats demandés à Labs (base du coût et de la validité d'un cache plus petit). */
@@ -204,9 +212,16 @@ interface Loaded {
   fresh: boolean;
   /** Frais ET obtenu avec une limite au moins égale à celle demandée. */
   usable: boolean;
+  /** Utilisable ET collecté il y a moins de `REFRESH_COOLDOWN_MS` : une actualisation ne le rappelle pas. */
+  recent: boolean;
 }
 
 const DAY_MS = 86_400_000;
+/**
+ * Une actualisation (« Actualiser ») ne rappelle pas une donnée collectée il y a moins de 5 minutes : un second
+ * lancement arrivé juste après le premier ne refacture rien de ce qui vient d'être mis en cache.
+ */
+export const REFRESH_COOLDOWN_MS = 5 * 60_000;
 
 function nowOf(deps: LabsDeps): Date {
   return (deps.now ?? (() => new Date()))();
@@ -226,10 +241,12 @@ function entryLimit(entry: LabsCacheEntry): number | null {
 async function loadOne(deps: LabsDeps, spec: Spec, loc: number, lang: string): Promise<Loaded> {
   const raw = await deps.cache.get(spec.kind, spec.target, loc, lang);
   const entry = raw && isReadablePayload(spec.kind, raw.payload) ? raw : null;
-  if (!entry) return { spec, entry: null, fresh: false, usable: false };
-  const fresh = isLabsCacheFresh(entry.collectedAt, nowOf(deps));
+  if (!entry) return { spec, entry: null, fresh: false, usable: false, recent: false };
+  const now = nowOf(deps);
+  const fresh = isLabsCacheFresh(entry.collectedAt, now);
   const limit = spec.kind === "domain_overview" ? spec.limit : entryLimit(entry);
-  return { spec, entry, fresh, usable: fresh && limit !== null && limit >= spec.limit };
+  const usable = fresh && limit !== null && limit >= spec.limit;
+  return { spec, entry, fresh, usable, recent: usable && now.getTime() - entry.collectedAt.getTime() < REFRESH_COOLDOWN_MS };
 }
 
 function loadAll(deps: LabsDeps, specs: Spec[], loc: number, lang: string): Promise<Loaded[]> {
@@ -256,6 +273,12 @@ const NOT_CONFIGURED_MESSAGE =
 const UNSUPPORTED_LOCATION_MESSAGE =
   "Le pays de ce site n'a pas de code de lieu DataForSEO connu : les données Labs sont indisponibles. Choisissez un pays pris en charge dans les paramètres du site.";
 
+/** Langue du site absente de la couverture Labs pour ce lieu : le paramètre en cause est nommé, aucun appel n'est fait. */
+export function unsupportedLanguageMessage(languageCode: string, locationCode: number, languages: readonly string[]): string {
+  const list = languages.map((l) => `« ${l} »`).join(", ");
+  return `DataForSEO Labs ne couvre pas la langue « ${languageCode} » (paramètre language_code) pour le pays de ce site (location_code ${locationCode}) : langue${languages.length > 1 ? "s" : ""} disponible${languages.length > 1 ? "s" : ""} ${list}. Aucun appel n'est lancé ; changez la langue du site dans ses paramètres.`;
+}
+
 interface Evaluation {
   status: LabsStatus;
   message: string | null;
@@ -266,18 +289,26 @@ interface Evaluation {
 
 /**
  * États, évalués dans cet ordre : lieu non pris en charge, client absent, plafond, puis appel nécessaire / prêt.
- * `forceCall` = un rappel complet est demandé (« Actualiser ») : le plafond est alors vérifié sur l'estimation complète.
+ * `forceCall` = un rappel complet est demandé (« Actualiser ») : tous les appels sauf ceux collectés depuis moins de
+ * `REFRESH_COOLDOWN_MS` sont relancés, et le devis comme le plafond portent sur exactement ces appels.
  */
-function evaluate(deps: LabsDeps, loaded: Loaded[], spend: SpendStatus, opts: { forceCall: boolean; fewer: boolean; locationOk: boolean }): Evaluation {
-  const missing = loaded.filter((l) => !l.usable).map((l) => l.spec);
-  const needCall = missing.length > 0 || opts.forceCall;
-  // Appels manquants/périmés si besoin ; sinon coût d'un rappel complet (bouton « Actualiser »).
-  const quoted = missing.length > 0 ? missing : loaded.map((l) => l.spec);
+function evaluate(
+  deps: LabsDeps,
+  loaded: Loaded[],
+  spend: SpendStatus,
+  opts: { forceCall: boolean; fewer: boolean; locationOk: boolean; locationMessage?: string },
+): Evaluation {
+  // Appels qui SERONT lancés : manquants ou périmés ; avec une actualisation forcée, tous sauf ceux collectés à l'instant.
+  const refreshable = loaded.filter((l) => !l.recent).map((l) => l.spec);
+  const missing = opts.forceCall ? refreshable : loaded.filter((l) => !l.usable).map((l) => l.spec);
+  const needCall = missing.length > 0;
+  // Devis = ce qui sera lancé ; sans appel nécessaire, coût de ce que lancerait « Actualiser ».
+  const quoted = needCall ? missing : refreshable;
   const estimateParts = opts.locationOk ? costParts(quoted) : [];
   const estimateUsd = roundUsd(estimateParts.reduce((s, p) => s + p.usd, 0));
   const result = (status: LabsStatus, message: string | null): Evaluation => ({ status, message, missing, estimateUsd, estimateParts });
 
-  if (!opts.locationOk) return result("unsupported_location", UNSUPPORTED_LOCATION_MESSAGE);
+  if (!opts.locationOk) return result("unsupported_location", opts.locationMessage ?? UNSUPPORTED_LOCATION_MESSAGE);
   if (!needCall) return result("ready", null);
   if (deps.client === null) return result("not_configured", NOT_CONFIGURED_MESSAGE);
   const cap = spend.capUsd;
@@ -347,11 +378,10 @@ async function callShared(deps: LabsDeps, spec: Spec, p: { locationCode: number;
     return false;
   }
   const task = (async () => {
-    if (!p.refresh) {
-      // Un appel identique vient peut-être de se terminer entre l'évaluation et maintenant.
-      const again = await loadOne(deps, spec, p.locationCode, p.languageCode);
-      if (again.usable) return false;
-    }
+    // Un appel identique vient peut-être de se terminer entre l'évaluation et maintenant (pour une actualisation :
+    // seulement s'il date de moins de REFRESH_COOLDOWN_MS).
+    const again = await loadOne(deps, spec, p.locationCode, p.languageCode);
+    if (p.refresh ? again.recent : again.usable) return false;
     const out = await spec.call(client, p);
     // Ne jamais remplacer un cache frais obtenu avec une limite plus grande par un plus petit.
     const current = await loadOne(deps, spec, p.locationCode, p.languageCode);
@@ -393,6 +423,17 @@ async function runLabs<T>(
     const evaluation = evaluate(deps, [], spend0, { forceCall: false, fewer: args.fewer, locationOk: false });
     return makeEnvelope<T>({ evaluation, data: null, loaded: [], spend: spend0, chargedUsd: null });
   }
+  // Couple lieu / langue absent de la couverture publiée de Labs : refus local, avant toute dépense.
+  const coverage = labsLanguageSupport(loc, lang);
+  if (coverage.status === "unsupported") {
+    const evaluation = evaluate(deps, [], spend0, {
+      forceCall: false,
+      fewer: args.fewer,
+      locationOk: false,
+      locationMessage: unsupportedLanguageMessage(lang, loc, coverage.languages),
+    });
+    return makeEnvelope<T>({ evaluation, data: null, loaded: [], spend: spend0, chargedUsd: null });
+  }
 
   const loaded = await loadAll(deps, specs, loc, lang);
   const forceCall = args.execute && args.refresh;
@@ -405,21 +446,30 @@ async function runLabs<T>(
   }
 
   // Exécution : séquentielle, chaque réponse est sauvegardée avant l'appel suivant.
-  const toRun = args.refresh ? specs : evaluation.missing;
+  // Exactement les appels chiffrés par le devis (`evaluation.missing`).
+  const toRun = evaluation.missing;
   let initiated = false;
   let capHit: DataForSeoCapReachedError | null = null;
   let apiError: DataForSeoApiError | null = null;
+  let failedSpec: Spec | null = null;
   for (const spec of toRun) {
     try {
       if (await callShared(deps, spec, { locationCode: loc, languageCode: lang, refresh: args.refresh })) initiated = true;
     } catch (err) {
       if (err instanceof DataForSeoCapReachedError) capHit = err;
-      else if (err instanceof DataForSeoApiError) apiError = err;
-      else throw err;
+      else if (err instanceof DataForSeoApiError) {
+        apiError = err;
+        failedSpec = spec;
+      } else throw err;
       break;
     }
   }
-  if (apiError) throw toHttpError(apiError);
+  if (apiError) {
+    // Journal serveur : codes et texte d'état DataForSEO nettoyés (jamais d'identifiant ni de jeton), appel et lieu en cause.
+    const what = failedSpec ? `${failedSpec.kind} « ${failedSpec.target} »` : "appel Labs";
+    (deps.log ?? defaultLog)(`DataForSEO a refusé ${what} (location_code ${loc}, language_code ${lang})`, describeApiErrorForLog(apiError));
+    throw toHttpError(apiError);
+  }
 
   const loaded2 = await loadAll(deps, specs, loc, lang);
   const spend1 = await spendOf(deps);
@@ -442,7 +492,9 @@ async function runLabs<T>(
 // ─────────────────────────────────────────────────────────────
 
 const RANKED_ORDER_BY = ["ranked_serp_element.serp_item.etv,desc"];
-const INTERSECTION_ORDER_BY = ["keyword_data.keyword_info.search_volume,desc"];
+/** Écart : les mots-clés les plus recherchés de chaque domaine, résultats naturels seulement (pas d'annonces). */
+const GAP_ORDER_BY = ["keyword_data.keyword_info.search_volume,desc"];
+const GAP_ITEM_TYPES = ["organic"];
 
 /**
  * Vue d'un domaine : 2 appels Labs (domain_rank_overview + ranked_keywords trié par trafic). Les appels manquants ou
@@ -495,8 +547,13 @@ export async function getDomainView(
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Écart de mots-clés : 1 appel `domain_intersection` en mode « union », trié par volume. Le cache est indexé sur les
- * domaines TRIÉS (l'ordre des cibles ne change pas la clé) ; les catégories sont calculées à la lecture.
+ * Écart de mots-clés : un appel Labs `ranked_keywords` PAR domaine (le site puis chaque concurrent), résultats naturels
+ * seulement, triés par volume décroissant, `limite` mots-clés par domaine ; les listes sont fusionnées à la lecture.
+ *
+ * Pourquoi pas `domain_intersection` : d'après la documentation v3, cet appel ne compare que DEUX domaines (`target1`,
+ * `target2`) et n'a pas de mode « union » ; l'ancien corps (`targets` en objet, `intersection_mode`) était refusé par
+ * DataForSEO (40501, paramètre invalide). Une ligne de cache par domaine (kind `gap_ranked_keywords`) : un domaine déjà
+ * lu depuis moins de 30 jours n'est pas refacturé quand on change la liste des concurrents.
  */
 export async function getKeywordGap(
   deps: LabsDeps,
@@ -512,19 +569,16 @@ export async function getKeywordGap(
     throw new HttpError(400, `Le nombre de mots-clés doit valoir ${GAP_LIMITS.join(", ")}.`);
   }
   const targets = [site, ...competitors];
-  const cacheTarget = [...targets].sort().join("|");
-  const specs: Spec[] = [
-    {
-      kind: "domain_intersection",
-      target: cacheTarget,
-      label: `Écart de mots-clés (${limit} mots-clés)`,
-      limit,
-      async call(client, c) {
-        const res = await client.labs.domainIntersection({ targets, ...c, limit, mode: "union", orderBy: INTERSECTION_ORDER_BY });
-        return { payload: { v: 1, limit, total: res.total, items: res.items }, itemCount: res.items.length };
-      },
+  const specs: Spec[] = targets.map((domain, index) => ({
+    kind: GAP_RANKED_CACHE_KIND,
+    target: domain,
+    label: `Mots-clés classés de ${domain}${index === 0 ? " (votre site)" : ""} : ${limit} les plus recherchés`,
+    limit,
+    async call(client, c) {
+      const res = await client.labs.rankedKeywords({ target: domain, ...c, limit, orderBy: GAP_ORDER_BY, itemTypes: GAP_ITEM_TYPES });
+      return { payload: { v: 1, limit, total: res.total, items: res.items }, itemCount: res.items.length };
     },
-  ];
+  }));
   return runLabs<GapData>(deps, {
     site: p.site,
     specs,
@@ -532,9 +586,14 @@ export async function getKeywordGap(
     refresh: p.request.actualiser === true,
     fewer: true,
     assemble(loaded) {
-      const payload = loaded[0]?.entry?.payload as ListPayload<IntersectionItem> | undefined;
-      if (!payload) return null;
-      return buildGapData(payload.items, { site, competitors, limit: payload.limit, total: payload.total });
+      // Écart partiel interdit : un domaine sans données passerait pour « non classé » partout.
+      const payloads = loaded.map((l) => (l.entry?.payload as ListPayload<RankedKeywordItem> | undefined) ?? null);
+      if (payloads.some((pl) => pl === null)) return null;
+      const present = payloads as ListPayload<RankedKeywordItem>[];
+      // Un cache plus ancien obtenu avec une limite plus petite (affiché périmé) : la limite réelle est annoncée.
+      const effective = Math.min(limit, ...present.map((pl) => pl.limit));
+      const lists = present.map((pl, i) => ({ domain: loaded[i]!.spec.target, total: pl.total, items: pl.items }));
+      return buildLabsGapData(lists, { site, competitors, limit: effective });
     },
   });
 }

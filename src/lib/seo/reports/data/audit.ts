@@ -6,6 +6,9 @@
  *  - valeur d'une période = l'audit terminé le plus récent dont la fin (finishedAt, jour local) est antérieure ou égale à la
  *    fin de la période ; celle de la période précédente = idem pour la période précédente. Si cet audit est plus ancien que
  *    la période, une note l'indique ;
+ *  - quand aucun audit terminé ne tombe avant la fin de la période (audit lancé juste après), le dernier audit terminé est
+ *    utilisé quand même, avec la légende « Dernier audit : 5 déc. 2026 (hors période) » ; il n'est jamais pris comme
+ *    audit de comparaison ;
  *  - mesures : `health_score`, `errors`, `warnings`, `notices` (compteurs de l'audit), `issues` (leur somme),
  *    `pages_crawled`, `new_issues` (problèmes nouveaux par rapport à l'audit précédent, via `compare.ts` ; null sans audit
  *    précédent exploitable) ;
@@ -57,6 +60,21 @@ async function latestAudit(siteId: string, period: ReportPeriod): Promise<AuditR
     select: SELECT,
   });
   return r ? toRow(r) : null;
+}
+
+/** Dernier audit terminé du site, quelle que soit la date (repli quand aucun audit ne précède la fin de la période). */
+async function latestAuditEver(siteId: string): Promise<AuditRow | null> {
+  const r = await prisma.siteAudit.findFirst({
+    where: { siteId, status: "SUCCESS", finishedAt: { not: null } },
+    orderBy: [{ finishedAt: "desc" }, { id: "desc" }],
+    select: SELECT,
+  });
+  return r ? toRow(r) : null;
+}
+
+/** Audit retenu pour la fin de la période, sinon le dernier audit terminé (hors période). */
+async function auditOrLatest(siteId: string, period: ReportPeriod): Promise<AuditRow | null> {
+  return (await latestAudit(siteId, period)) ?? (await latestAuditEver(siteId));
 }
 
 /** Audits terminés dans la période, du plus ancien au plus récent. */
@@ -123,12 +141,15 @@ export function auditLabels(audits: AuditRow[]): string[] {
   });
 }
 
-const STALE = (a: AuditRow, period: ReportPeriod): string | null =>
-  localDay(a.finishedAt) < period.start ? `Dernier audit terminé le ${formatDayFr(localDay(a.finishedAt))}, avant le début de la période.` : null;
+/** Légende quand l'audit retenu ne tombe pas dans la période (avant son début, ou lancé après sa fin). */
+export const STALE = (a: AuditRow, period: ReportPeriod): string | null => {
+  const day = localDay(a.finishedAt);
+  return day < period.start || day > period.end ? `Dernier audit : ${formatDayFr(day)} (hors période)` : null;
+};
 
 async function resolveMetric(block: DataBlock, ctx: ResolveContext, current: ReportPeriod, previous: ReportPeriod | null): Promise<ResolvedDataBlock> {
   if (block.type !== "metric") return emptyDataBlock(block, ctx, UNAVAILABLE_NOTE);
-  const cur = await latestAudit(ctx.siteId, current);
+  const cur = await auditOrLatest(ctx.siteId, current);
   if (!cur) return finishMetric(block, ctx, null, null, noDataNote("d'audit technique"));
   const prev = previous ? await latestAudit(ctx.siteId, previous) : null;
   const [value, prevValue] = await Promise.all([measureOf(ctx.siteId, cur, block.measure), measureOf(ctx.siteId, prev, block.measure)]);
@@ -143,7 +164,12 @@ async function resolveLine(block: DataBlock, ctx: ResolveContext, current: Repor
   if (block.type !== "line") return emptyDataBlock(block, ctx, UNAVAILABLE_NOTE);
   const pointsOf = async (audits: AuditRow[], measure: string): Promise<ResolvedSeriesPoint[]> =>
     Promise.all(audits.map(async (a) => ({ date: localDay(a.finishedAt), value: await measureOf(ctx.siteId, a, measure) })));
-  const curAudits = await auditsIn(ctx.siteId, current);
+  let curAudits = await auditsIn(ctx.siteId, current);
+  let fallback: AuditRow | null = null;
+  if (curAudits.length === 0) {
+    fallback = await auditOrLatest(ctx.siteId, current);
+    if (fallback) curAudits = [fallback];
+  }
   const prevAudits = previous ? await auditsIn(ctx.siteId, previous) : null;
   const series = await Promise.all(
     block.measures.map(async (m) => ({
@@ -151,7 +177,7 @@ async function resolveLine(block: DataBlock, ctx: ResolveContext, current: Repor
       previousPoints: prevAudits ? await pointsOf(prevAudits, m) : null,
     })),
   );
-  return finishLine(block, ctx, series, curAudits.length === 0 ? noDataNote("d'audit technique") : null);
+  return finishLine(block, ctx, series, curAudits.length === 0 ? noDataNote("d'audit technique") : fallback ? STALE(fallback, current) : null);
 }
 
 type SeverityCount = { severity: string; n: number };
@@ -210,15 +236,20 @@ export async function resolveAuditBlock(block: DataBlock, ctx: ResolveContext): 
     const measures = block.type === "table" ? block.measures : [block.measure];
 
     if (dimension === "date") {
-      const audits = await auditsIn(ctx.siteId, current);
+      let audits = await auditsIn(ctx.siteId, current);
+      let fallback: AuditRow | null = null;
+      if (audits.length === 0) {
+        fallback = await auditOrLatest(ctx.siteId, current);
+        if (fallback) audits = [fallback];
+      }
       const labels = auditLabels(audits);
       const groups: GroupRow[] = await Promise.all(
         audits.map(async (a, i) => ({ label: labels[i], values: Object.fromEntries(await Promise.all(measures.map(async (m) => [m, await measureOf(ctx.siteId, a, m)] as const))) })),
       );
-      return finishGrouped(block, ctx, groups, audits.length === 0 ? noDataNote("d'audit technique") : null);
+      return finishGrouped(block, ctx, groups, audits.length === 0 ? noDataNote("d'audit technique") : fallback ? STALE(fallback, current) : null);
     }
 
-    const audit = await latestAudit(ctx.siteId, current);
+    const audit = await auditOrLatest(ctx.siteId, current);
     if (!audit) return finishGrouped(block, ctx, [], noDataNote("d'audit technique"));
     const { groups, note } = await groupsOf(ctx, audit, dimension, measures);
     const notes = [STALE(audit, current), note].filter((n): n is string => n !== null);

@@ -338,6 +338,37 @@ export interface BriefQuestion {
   kind: BriefQuestionKind;
 }
 
+/**
+ * État d'une adresse du top 10 lors de la construction du brief :
+ * `read` (lue et retenue), `off_topic` (lue mais écartée : ne traite pas le mot-clé), `failed` (illisible), `skipped` (non lue : page du site lui-même).
+ */
+export type BriefPageStatus = "read" | "off_topic" | "failed" | "skipped";
+/** Nature d'un échec ou d'une mise à l'écart, pour le résumé « 5 refusées par le site, 3 hors délai ». */
+export type BriefPageIssue = "refused" | "timeout" | "http_error" | "not_html" | "no_text" | "unreachable" | "rejected" | "off_topic" | "own_site" | "other";
+
+export interface BriefPageState {
+  url: string;
+  /** Rang dans les résultats organiques de Google (1 à 10) ; null si inconnu. */
+  position: number | null;
+  status: BriefPageStatus;
+  /** Absent pour une page lue et retenue. */
+  issue?: BriefPageIssue;
+  /** Raison en français (échec, mise à l'écart), sans secret. */
+  reason?: string;
+}
+
+/** Bilan de lecture du top 10 enregistré avec le brief. Absent pour un brief construit avant ce bilan. */
+export interface BriefReading {
+  /** Résultats organiques relevés dans Google. */
+  results: number;
+  /** État de chaque adresse, dans l'ordre de Google. */
+  pages: BriefPageState[];
+  /** Vrai quand trop peu de pages traitent le mot-clé (moins de 3) : termes et longueur sont peu fiables. */
+  fragile: boolean;
+  /** Vrai quand la longueur conseillée est une fourchette prudente, faute de pages en nombre suffisant. */
+  prudentWordCount: boolean;
+}
+
 export interface ContentBrief {
   keyword: string;
   wordCount: BriefWordCount;
@@ -354,6 +385,8 @@ export interface ContentBrief {
   topics: BriefTopic[];
   tone: ToneLevel;
   sources: BriefSource[];
+  /** Bilan de lecture du top 10 (adresses lues, écartées, en échec). Absent pour un brief antérieur ou rempli à la main. */
+  reading?: BriefReading;
 }
 
 /** Niveaux de lisibilité, du plus facile au plus difficile. `min` : borne basse (incluse) de l'indice. */
@@ -384,6 +417,27 @@ export function readabilityLabel(id: ReadabilityLevelId): string {
 const readabilityIdSchema = z.enum(["very_easy", "easy", "fairly_easy", "fairly_hard", "hard", "very_hard"]);
 
 const nonNegative = z.number().finite().min(0);
+
+const BRIEF_PAGE_ISSUES = ["refused", "timeout", "http_error", "not_html", "no_text", "unreachable", "rejected", "off_topic", "own_site", "other"] as const;
+
+/** Bilan de lecture (facultatif) : une entrée illisible est ignorée, jamais une raison de rejeter le brief. */
+const briefReadingSchema = z.object({
+  results: z.number().int().min(0).catch(0).default(0),
+  pages: z
+    .array(
+      z.object({
+        url: z.string(),
+        position: z.number().int().min(0).nullable().catch(null).default(null),
+        status: z.enum(["read", "off_topic", "failed", "skipped"]),
+        issue: z.enum(BRIEF_PAGE_ISSUES).optional().catch(undefined),
+        reason: z.string().max(400).optional().catch(undefined),
+      }),
+    )
+    .catch([])
+    .default([]),
+  fragile: z.boolean().catch(false).default(false),
+  prudentWordCount: z.boolean().catch(false).default(false),
+});
 
 /** Schéma tolérant : relit un brief stocké en base ; toute valeur absente ou invalide reprend sa valeur par défaut. */
 export const contentBriefSchema = z.object({
@@ -459,6 +513,7 @@ export const contentBriefSchema = z.object({
     )
     .catch([])
     .default([]),
+  reading: briefReadingSchema.optional().catch(undefined),
 });
 
 /** Brief vide pour un mot-clé (avant toute lecture du top 10). */

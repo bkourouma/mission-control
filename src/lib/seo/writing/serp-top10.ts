@@ -253,6 +253,45 @@ function rowsFromPayload(payload: unknown): SerpTopRow[] | null {
 /* -------------------------------------------------------------------------- */
 
 let sharedCache: SerpTopCache | undefined;
+
+/** Relevé en cache, frais et lisible, sans aucun appel ni dépense ; sinon null. */
+function cachedResult(
+  hit: { payload: unknown; collectedAt: Date } | null,
+  p: { keyword: string; locationCode: number; languageCode: string },
+  now: Date,
+): SerpTop10Result | null {
+  if (!hit || !isLabsCacheFresh(hit.collectedAt, now)) return null;
+  const rows = rowsFromPayload(hit.payload);
+  if (!rows) return null;
+  const rec = asRecord(hit.payload);
+  return {
+    keyword: p.keyword,
+    locationCode: p.locationCode,
+    languageCode: p.languageCode,
+    rows,
+    peopleAlsoAsk: textsFromPayload(rec?.peopleAlsoAsk),
+    relatedSearches: textsFromPayload(rec?.relatedSearches),
+    collectedAt: hit.collectedAt.toISOString(),
+    fromCache: true,
+    costUsd: 0,
+  };
+}
+
+/**
+ * Relevé déjà en cache (frais et lisible) pour ce mot-clé, ou null : sert au devis du brief (un relevé en cache ne coûte rien).
+ * Aucun appel à DataForSEO, aucun compteur, aucune écriture.
+ */
+export async function peekSerpTop10(
+  p: { keyword: string; locationCode: number; languageCode: string },
+  deps: { cache?: SerpTopCache; now?: () => Date } = {},
+): Promise<SerpTop10Result | null> {
+  const keyword = normalizeKeyword(p.keyword ?? "");
+  if (!keyword) return null;
+  const cache = deps.cache ?? (sharedCache ??= createPrismaSerpTopCache());
+  const now = (deps.now ?? (() => new Date()))();
+  const hit = await cache.get(keywordCacheTarget(keyword, CACHE_TARGET_PARAMS), p.locationCode, p.languageCode);
+  return cachedResult(hit, { keyword, locationCode: p.locationCode, languageCode: p.languageCode }, now);
+}
 /** Appels identiques en cours, par cache (deux appels simultanés partagent la même promesse). */
 const inFlight = new WeakMap<object, Map<string, Promise<SerpTop10Result>>>();
 
@@ -290,24 +329,8 @@ export async function getSerpTop10(
 
   async function run(): Promise<SerpTop10Result> {
     if (!p.refresh) {
-      const hit = await cache.get(target, locationCode, languageCode);
-      if (hit && isLabsCacheFresh(hit.collectedAt, now())) {
-        const rows = rowsFromPayload(hit.payload);
-        if (rows) {
-          const rec = asRecord(hit.payload);
-          return {
-            keyword,
-            locationCode,
-            languageCode,
-            rows,
-            peopleAlsoAsk: textsFromPayload(rec?.peopleAlsoAsk),
-            relatedSearches: textsFromPayload(rec?.relatedSearches),
-            collectedAt: hit.collectedAt.toISOString(),
-            fromCache: true,
-            costUsd: 0,
-          };
-        }
-      }
+      const cached = cachedResult(await cache.get(target, locationCode, languageCode), { keyword, locationCode, languageCode }, now());
+      if (cached) return cached;
     }
 
     // Plafond vérifié avant l'envoi.

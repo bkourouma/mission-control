@@ -50,8 +50,8 @@ describe("alertes jamais poussées (ni WhatsApp ni e-mail)", () => {
 });
 
 describe("constantes des alertes", () => {
-  it("compte 8 types par défaut, plus custom et digest", () => {
-    expect(DEFAULT_ALERT_KINDS).toHaveLength(8);
+  it("compte 9 types par défaut, plus custom et digest", () => {
+    expect(DEFAULT_ALERT_KINDS).toHaveLength(9);
     expect([...ALERT_KINDS]).toEqual([...DEFAULT_ALERT_KINDS, "custom", "digest"]);
   });
 
@@ -66,12 +66,14 @@ describe("constantes des alertes", () => {
   });
 
   it("n'associe pas deux types au même interrupteur", () => {
-    // Exception voulue : la variation inhabituelle partage l'interrupteur de la baisse de trafic (schéma figé).
+    // Exceptions voulues (schéma figé) : la variation inhabituelle partage l'interrupteur de la baisse de trafic, la page
+    // non indexée celui de la page en erreur.
     const values = Object.entries(ALERT_KIND_SWITCH)
-      .filter(([k]) => k !== "traffic_anomaly")
+      .filter(([k]) => k !== "traffic_anomaly" && k !== "page_not_indexed")
       .map(([, v]) => v);
     expect(new Set(values).size).toBe(values.length);
     expect(ALERT_KIND_SWITCH.traffic_anomaly).toBe(ALERT_KIND_SWITCH.traffic_drop);
+    expect(ALERT_KIND_SWITCH.page_not_indexed).toBe(ALERT_KIND_SWITCH.page_error);
   });
 
   it("fournit un libellé et une description pour chaque interrupteur", () => {

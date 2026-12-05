@@ -268,12 +268,16 @@ describe("startStrategy et exécution", () => {
     const result = state.strategy.result;
     expect(result?.generatedAt).toBe(FIXED_NOW.toISOString());
     expect(result?.seeds).toEqual(["assurance auto"]);
-    expect(result?.topics.map((t) => t.label)).toEqual(["assurance auto", "chaussures t0"]);
+    expect(result?.version).toBe(2);
+    expect(result?.pillarMinKeywords).toBe(3);
+    expect(result?.topics.map((t) => t.label)).toEqual(["assurance auto"]);
     expect(result?.topics[0].subpages).toHaveLength(6);
-    expect(result?.topics[1].subpages).toHaveLength(5);
     expect(result?.topics[0].pillar.sharedUrls).toEqual(u("s", 1, 2, 3, 4));
-    // Le top 15 par volume contient les 12 idées utiles et 3 « bruit » sans résultat : non rattachés.
-    expect(result?.unassigned.map((k) => k.keyword)).toEqual(["bruit 39", "bruit 38", "bruit 37"]);
+    // Le top 15 par volume contient 6 idées « assurance auto », 6 « chaussures » et 3 « bruit » : les 9 dernières sont hors
+    // sujet (aucun mot commun avec « assurance auto ») et écartées avec la raison, hors du plan.
+    expect(result?.discarded?.map((k) => k.keyword)).toEqual([...[0, 1, 2, 3, 4, 5].map((i) => `chaussures t${i}`), "bruit 39", "bruit 38", "bruit 37"]);
+    expect(result?.discarded?.[0].reason).toBe("Aucun mot en commun avec « assurance auto » ni avec la fiche du site."); // fiche : le nom « Site N »
+    expect(result?.unassigned).toEqual([]);
     // 1 recherche d'idées + 16 relevés (la graine et 15 idées).
     expect(engine.paidCalls).toBe(1 + 16);
     expect(state.strategy.costUsd).toBeCloseTo(PRICE.ideas + 16 * PRICE.serp, 6);
@@ -295,15 +299,50 @@ describe("startStrategy et exécution", () => {
     expect(engine.executedCalls).toContain("overview|devis rapide");
   });
 
-  it("une erreur de relevé d'un mot-clé ne tue pas la stratégie : il finit non rattaché", async () => {
+  it("une erreur de relevé d'un mot-clé ne tue pas la stratégie : il est regroupé d'après ses mots", async () => {
     const engine = new FakeEngine(scenario());
-    engine.failKeywords.add("chaussures t2");
+    engine.failKeywords.add("assurance auto s2");
     const site = await newSite();
     const dto = await run.startStrategy(depsOf(engine), site, request());
     await run.waitForStrategy(dto.id);
     const { strategy } = await run.getStrategyState(depsOf(engine), site, dto.id);
     expect(strategy.status).toBe("DONE");
-    expect(strategy.result?.unassigned.map((k) => k.keyword)).toContain("chaussures t2");
+    expect(strategy.result?.topics[0].subpages.map((k) => k.keyword)).toContain("assurance auto s2");
+  });
+
+  it("pertinence jugée aussi d'après la fiche du site (profil de rédaction lu en base)", async () => {
+    const data: FakeOptions = {
+      ideas: {
+        "logiciel gestion scolaire": [
+          idea("logiciel de gestion d'école", 50),
+          idea("application gestion scolaire", 40),
+          idea("deco bulletin scolaire", 30),
+          idea("ecole de commerce et de gestion ecg", 20),
+        ],
+      },
+      serp: {},
+    };
+    const site = await newSite();
+    await db.prisma.seoWritingProfile.create({ data: { siteId: site, activity: "Éditeur d'un logiciel de gestion d'école", audience: "Directeurs d'écoles privées" } });
+    expect(await run.loadStrategySiteContext(site)).toContain("logiciel de gestion d'école");
+    const engine = new FakeEngine(data);
+    const dto = await run.startStrategy(depsOf(engine), site, request(["logiciel gestion scolaire"]));
+    await run.waitForStrategy(dto.id);
+    const { strategy } = await run.getStrategyState(depsOf(engine), site, dto.id);
+    expect(strategy.status).toBe("DONE");
+    expect(strategy.result?.topics).toHaveLength(1);
+    expect(strategy.result?.topics[0].keywords.map((k) => k.keyword)).toEqual(["logiciel gestion scolaire", "logiciel de gestion d'école", "application gestion scolaire"]);
+    expect(strategy.result?.discarded?.map((k) => k.keyword)).toEqual(["deco bulletin scolaire", "ecole de commerce et de gestion ecg"]);
+  });
+
+  it("fiche du site illisible : la stratégie aboutit quand même, jugée sur les seuls mots-clés de départ", async () => {
+    const engine = new FakeEngine(scenario());
+    const site = await newSite();
+    const dto = await run.startStrategy(depsOf(engine, { siteContext: async () => Promise.reject(new Error("base indisponible")) }), site, request());
+    await run.waitForStrategy(dto.id);
+    const { strategy } = await run.getStrategyState(depsOf(engine), site, dto.id);
+    expect(strategy.status).toBe("DONE");
+    expect(strategy.result?.topics[0].label).toBe("assurance auto");
   });
 
   it("erreur imprévue : FAILED avec un message générique, sans le détail", async () => {
@@ -422,7 +461,7 @@ describe("plafond atteint puis reprise sans double paiement", () => {
     expect(done.strategy.status).toBe("DONE");
     expect(engine.paidCalls).toBe(1 + 16);
     expect(done.strategy.costUsd).toBeCloseTo(PRICE.ideas + 16 * PRICE.serp, 6);
-    expect(done.strategy.result?.topics).toHaveLength(2);
+    expect(done.strategy.result?.topics).toHaveLength(1);
     // Aucun appel payant n'a été refait deux fois.
     expect(engine.executedCalls.length).toBe(new Set(engine.executedCalls).size + 1); // seule répétition : l'appel refusé par le plafond, réessayé à la reprise
   });
@@ -498,5 +537,24 @@ describe("listStrategies et mapStrategyRow", () => {
     expect(state.strategy.result).toBeNull();
     expect(state.strategy.seeds).toEqual([]);
     expect(run.mapStrategyRow(wrongShape).result).toBeNull();
+  });
+
+  it("stratégie enregistrée dans l'ancien format (format 1) : toujours lisible, telle quelle", async () => {
+    const site = await newSite();
+    const legacy = {
+      seeds: ["logiciel gestion scolaire"],
+      topics: [
+        { id: "a", label: "deco bulletin scolaire", keywords: [{ keyword: "deco bulletin scolaire", volume: 30, difficulty: null }], pillar: { keyword: "deco bulletin scolaire", volume: 30, difficulty: null, sharedUrls: [] }, subpages: [] },
+        { id: "b", label: "logiciel gestion scolaire", keywords: [{ keyword: "logiciel gestion scolaire", volume: 90, difficulty: 12 }], pillar: { keyword: "logiciel gestion scolaire", volume: 90, difficulty: 12, sharedUrls: [] }, subpages: [] },
+      ],
+      unassigned: [],
+      similarity: 3,
+      generatedAt: "2026-12-05T09:00:00.000Z",
+    };
+    const row = await db.prisma.seoContentStrategy.create({ data: { siteId: site, seeds: JSON.stringify(legacy.seeds), ...PLACE, status: "DONE", result: JSON.stringify(legacy) } });
+    const state = await run.getStrategyState(depsOf(new FakeEngine(scenario())), site, row.id);
+    expect(state.strategy.result).toEqual(legacy);
+    expect(state.strategy.result?.version).toBeUndefined();
+    expect(state.progress).toMatchObject({ phase: "done", label: "Stratégie terminée : 2 sujets" });
   });
 });

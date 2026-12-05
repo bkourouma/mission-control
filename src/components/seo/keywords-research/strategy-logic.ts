@@ -6,15 +6,19 @@
 import { safeHttpUrl } from "@/lib/seo/safe-url";
 import type { StrategyState } from "./api-types";
 import {
+  CONTENT_STRATEGY_RESULT_VERSION,
   CONTENT_STRATEGY_STATUS_LABELS,
   MAX_SEEDS,
+  STRATEGY_PILLAR_MIN_KEYWORDS,
   contentStrategyRequestSchema,
   normalizeKeyword,
+  strategyPageRole,
   type ContentStrategyDto,
   type ContentStrategyRequest,
   type ContentStrategyResult,
   type ContentStrategyStatus,
   type StrategyKeyword,
+  type StrategyPageRole,
   type StrategyTopic,
 } from "@/lib/seo/keywords-research/types";
 
@@ -220,10 +224,39 @@ export interface TopicCardData {
   /** Difficulté moyenne arrondie des mots-clés dont la difficulté est connue ; nulle sinon. */
   averageDifficulty: number | null;
   keywordCount: number;
+  /** Rôle de la page principale : pilier seulement au-delà du seuil de mots-clés (pages de soutien non comprises). */
+  role: StrategyPageRole;
+  /** « Page pilier », « Page principale » ou « Page unique ». */
+  roleLabel: string;
+  /** Libellé du bouton de rédaction : « Rédiger la page pilier » ou « Rédiger la page ». */
+  writeLabel: string;
   pillar: KeywordRow & { sharedUrls: SharedUrl[]; sharedLabel: string };
   subpages: KeywordRow[];
   subpageCount: number;
   subpageCountLabel: string;
+  /** Format 2 : mots-clés isolés rattachés à ce sujet (vide pour les anciennes stratégies). */
+  supports: KeywordRow[];
+  supportCountLabel: string;
+}
+
+export const PAGE_ROLE_LABELS: Record<StrategyPageRole, string> = {
+  pillar: "Page pilier",
+  main: "Page principale",
+  single: "Page unique",
+};
+
+/** Vrai pour une stratégie enregistrée avant le format 2 (un sujet par recoupement des résultats, sans tri des hors-sujet). */
+export function isLegacyStrategyResult(result: Pick<ContentStrategyResult, "version">): boolean {
+  return !(typeof result.version === "number" && result.version >= CONTENT_STRATEGY_RESULT_VERSION);
+}
+
+export const LEGACY_STRATEGY_NOTICE =
+  "Stratégie calculée avec l’ancienne méthode : un sujet par recoupement des résultats, sans tri des mots-clés hors sujet. Relancez-la avec les mêmes mots-clés de départ pour regrouper les mots-clés et écarter les hors-sujet : les données de moins de 30 jours ne seront pas payées de nouveau.";
+
+/** « 1 page de soutien », « 3 pages de soutien ». */
+export function supportCountLabel(count: number): string {
+  if (count <= 0) return "Aucune page de soutien";
+  return count === 1 ? "1 page de soutien" : `${count} pages de soutien`;
 }
 
 const isNum = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v);
@@ -290,36 +323,77 @@ function toRow(k: StrategyKeyword): KeywordRow {
   return { keyword: k.keyword, volume: isNum(k.volume) ? k.volume : null, difficulty: isNum(k.difficulty) ? k.difficulty : null };
 }
 
-/** Données d'affichage d'un sujet. */
-export function topicCardData(topic: StrategyTopic): TopicCardData {
+/**
+ * Données d'affichage d'un sujet. Le rôle (pilier, principale, unique) se calcule sur le nombre de mots-clés du sujet, pour
+ * les deux formats : un sujet d'un seul mot-clé d'une ancienne stratégie n'est plus présenté comme « page pilier ».
+ */
+export function topicCardData(topic: StrategyTopic, pillarMinKeywords?: number): TopicCardData {
   // Le pilier fait partie des mots-clés du sujet ; s'il y manque, il est compté une fois.
   const hasPillar = topic.keywords.some((k) => k.keyword === topic.pillar.keyword);
   const all = hasPillar ? topic.keywords : [topic.pillar, ...topic.keywords];
   const sharedUrls = safeSharedUrls(topic.pillar.sharedUrls);
   const subpages = [...topic.subpages].map(toRow).sort(byVolumeDesc);
+  const supports = (Array.isArray(topic.supports) ? topic.supports : []).map(toRow).sort(byVolumeDesc);
+  const role = strategyPageRole(all.length, pillarMinKeywords);
   return {
     id: topic.id,
     label: topic.label,
-    totalVolume: sumKnownVolumes(all),
-    averageDifficulty: averageKnownDifficulty(all),
+    totalVolume: sumKnownVolumes([...all, ...supports]),
+    averageDifficulty: averageKnownDifficulty([...all, ...supports]),
     keywordCount: all.length,
+    role,
+    roleLabel: PAGE_ROLE_LABELS[role],
+    writeLabel: role === "pillar" ? "Rédiger la page pilier" : "Rédiger la page",
     pillar: { ...toRow(topic.pillar), sharedUrls, sharedLabel: sharedUrlsLabel(sharedUrls.length) },
     subpages,
     subpageCount: subpages.length,
     subpageCountLabel: subpageCountLabel(subpages.length),
+    supports,
+    supportCountLabel: supportCountLabel(supports.length),
   };
 }
 
-/** Sujets triés par volume cumulé décroissant (volume inconnu à la fin, puis ordre alphabétique). */
-export function sortedTopicCards(result: Pick<ContentStrategyResult, "topics">): TopicCardData[] {
+const ROLE_RANK: Record<StrategyPageRole, number> = { pillar: 0, main: 1, single: 2 };
+
+/**
+ * Sujets à page pilier d'abord, puis les autres ; dans chaque rôle, volume cumulé décroissant (inconnu à la fin), puis
+ * ordre alphabétique.
+ */
+export function sortedTopicCards(result: Pick<ContentStrategyResult, "topics" | "pillarMinKeywords">): TopicCardData[] {
   return result.topics
-    .map(topicCardData)
-    .sort((a, b) => byVolumeDesc({ volume: a.totalVolume }, { volume: b.totalVolume }) || a.label.localeCompare(b.label, "fr"));
+    .map((topic) => topicCardData(topic, result.pillarMinKeywords))
+    .sort(
+      (a, b) =>
+        ROLE_RANK[a.role] - ROLE_RANK[b.role] ||
+        byVolumeDesc({ volume: a.totalVolume }, { volume: b.totalVolume }) ||
+        a.label.localeCompare(b.label, "fr"),
+    );
 }
 
-/** Mots-clés non rattachés, du plus au moins recherché. */
+/** Mots-clés non rattachés (format 1) ou à part (format 2), du plus au moins recherché. */
 export function sortedUnassigned(result: Pick<ContentStrategyResult, "unassigned">): KeywordRow[] {
   return result.unassigned.map(toRow).sort(byVolumeDesc);
+}
+
+export interface DiscardedRow extends KeywordRow {
+  reason: string;
+}
+
+/** Mots-clés écartés (hors sujet), du plus au moins recherché ; vide pour les anciennes stratégies. */
+export function sortedDiscarded(result: Pick<ContentStrategyResult, "discarded">): DiscardedRow[] {
+  const list = Array.isArray(result.discarded) ? result.discarded : [];
+  return list.map((d) => ({ ...toRow(d), reason: typeof d.reason === "string" && d.reason ? d.reason : "Hors sujet." })).sort(byVolumeDesc);
+}
+
+/** Règle de regroupement affichée au-dessus de la carte, selon le format du résultat. */
+export function groupingRuleText(result: Pick<ContentStrategyResult, "similarity" | "version" | "pillarMinKeywords">): string {
+  if (isLegacyStrategyResult(result)) return `Mots-clés regroupés quand leurs 10 premiers résultats partagent au moins : ${similarityLabel(result.similarity)}.`;
+  const min = strategyPillarMin(result.pillarMinKeywords);
+  return `Mots-clés regroupés quand ils partagent l’essentiel de leurs mots, ou au moins ${similarityLabel(result.similarity)} dans leurs résultats. Une page pilier à partir de ${min} mots-clés dans le même sujet.`;
+}
+
+function strategyPillarMin(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 2 ? Math.floor(value) : STRATEGY_PILLAR_MIN_KEYWORDS;
 }
 
 /** « 3 adresses communes sur 10 » : seuil de similarité utilisé pour regrouper les mots-clés. */
@@ -328,13 +402,24 @@ export function similarityLabel(similarity: number): string {
   return `${n} ${n > 1 ? "adresses communes" : "adresse commune"} sur ${SERP_SIZE_FOR_SIMILARITY}`;
 }
 
-/** Phrase de synthèse du résultat : « 4 sujets, 3 mots-clés non rattachés ». */
-export function resultSummary(result: Pick<ContentStrategyResult, "topics" | "unassigned">): string {
+/**
+ * Phrase de synthèse du résultat. Format 1 : « 4 sujets, 3 mots-clés non rattachés ». Format 2 : « 2 sujets dont 1 avec
+ * page pilier, 1 mot-clé à part, 5 écartés (hors sujet) ».
+ */
+export function resultSummary(result: Pick<ContentStrategyResult, "topics" | "unassigned" | "version" | "discarded" | "pillarMinKeywords">): string {
   const topics = result.topics.length;
   const left = result.unassigned.length;
   const topicsText = topics === 0 ? "Aucun sujet" : topics === 1 ? "1 sujet" : `${topics} sujets`;
-  const leftText = left === 0 ? "aucun mot-clé non rattaché" : left === 1 ? "1 mot-clé non rattaché" : `${left} mots-clés non rattachés`;
-  return `${topicsText}, ${leftText}`;
+  if (isLegacyStrategyResult(result)) {
+    const leftText = left === 0 ? "aucun mot-clé non rattaché" : left === 1 ? "1 mot-clé non rattaché" : `${left} mots-clés non rattachés`;
+    return `${topicsText}, ${leftText}`;
+  }
+  const pillars = sortedTopicCards({ topics: result.topics, pillarMinKeywords: result.pillarMinKeywords }).filter((c) => c.role === "pillar").length;
+  const pillarText = topics === 0 ? "" : pillars === 0 ? " sans page pilier" : pillars === topics ? (topics === 1 ? " avec page pilier" : " avec page pilier chacun") : ` dont ${pillars} avec page pilier`;
+  const leftText = left === 0 ? "aucun mot-clé à part" : left === 1 ? "1 mot-clé à part" : `${left} mots-clés à part`;
+  const out = Array.isArray(result.discarded) ? result.discarded.length : 0;
+  const outText = out === 0 ? "aucun écarté" : `${out} écarté${out > 1 ? "s" : ""} (hors sujet)`;
+  return `${topicsText}${pillarText}, ${leftText}, ${outText}`;
 }
 
 /** Un lien de retour d'envoi n'est affiché que s'il reste dans l'application (chemin absolu, pas d'adresse externe). */

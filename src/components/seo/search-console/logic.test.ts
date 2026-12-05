@@ -149,7 +149,8 @@ describe("describeSync", () => {
     const m = describeSync(state({ latest: ok, lastSuccess: ok, backfillDone: true }), opts);
     expect(m.tone).toBe("ok");
     expect(m.title).toMatch(/il y a 55 min/);
-    expect(m.lines).toContain("Données du 2026-10-10 au 2026-10-18");
+    expect(m.lines).toContain("Collecte à jour jusqu'au 2026-10-18");
+    expect(m.lines.join(" ")).not.toContain("Données du");
   });
   it("site archivé : pas de relance, pas de sondage", () => {
     const m = describeSync(state({ running: true, latest: run({ status: "RUNNING" }) }), { ...opts, archived: true });

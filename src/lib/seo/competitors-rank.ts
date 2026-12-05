@@ -255,20 +255,54 @@ export interface WeekAggregate {
   domains: Map<string, Map<string, number>>;
 }
 
+const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
+
+/** `host` a-t-il la forme d'un nom d'hôte (au moins deux étiquettes, extension alphabétique) ? */
+function isHostname(host: string): boolean {
+  if (!host || host.length > 253) return false;
+  const labels = host.split(".");
+  return labels.length >= 2 && labels.every((l) => LABEL_RE.test(l)) && TLD_RE.test(labels[labels.length - 1] ?? "");
+}
+
+/**
+ * Hôte à afficher dans la découverte pour une entrée de relevé `[rang, hôte, url?]`. Quand l'hôte enregistré n'est pas
+ * un nom d'hôte (nom de site lu dans la page de résultats, par exemple « Google Play » pour play.google.com), on prend
+ * l'hôte de l'URL relevée (top 10) ; sinon l'entrée est écartée (null). Un lien de redirection Google (google.<ext>)
+ * n'est jamais pris pour un hôte.
+ */
+export function discoveryHost(host: string, url?: string | null): string | null {
+  const h = normalizeDomain(host);
+  if (isHostname(h)) return h;
+  if (!url) return null;
+  let fromUrl = "";
+  try {
+    fromUrl = normalizeDomain(new URL(url).hostname);
+  } catch {
+    return null;
+  }
+  if (!isHostname(fromUrl) || /^google\.[a-z.]+$/.test(fromUrl)) return null;
+  return fromUrl;
+}
+
 /**
  * Agrège les relevés d'une semaine par domaine (site exclu). La profondeur vaut 20 si aucun relevé ne contient une
- * entrée de rang > 20 d'un domaine non suivi (le site compte comme suivi), 100 sinon.
+ * entrée de rang > 20 d'un domaine non suivi (le site compte comme suivi), 100 sinon. Les entrées sans nom d'hôte
+ * lisible sont rattachées à l'hôte de leur URL, ou écartées (voir `discoveryHost`).
  */
 export function aggregateWeek(checks: readonly CheckInput[], siteDomain: string, trackedDomains: readonly string[]): WeekAggregate {
   const domains = new Map<string, Map<string, number>>();
   let complete = false;
   const tracked = trackedDomains.map(normalizeDomain).filter(Boolean);
   for (const c of checks) {
-    for (const [rank, host] of c.results) {
-      const h = normalizeDomain(host);
+    for (const [rank, rawHost, url] of c.results) {
+      const raw = normalizeDomain(rawHost);
+      if (!raw || hostMatchesDomain(raw, siteDomain)) continue;
+      // La profondeur se juge sur l'entrée relevée, même si son hôte n'est pas lisible.
+      if (rank > 20 && !tracked.some((t) => hostMatchesDomain(raw, t))) complete = true;
+      const h = discoveryHost(rawHost, url);
       if (!h || hostMatchesDomain(h, siteDomain)) continue;
       const trackedAs = tracked.find((t) => hostMatchesDomain(h, t));
-      if (rank > 20 && !trackedAs) complete = true;
       const key = trackedAs ?? h;
       let per = domains.get(key);
       if (!per) domains.set(key, (per = new Map()));

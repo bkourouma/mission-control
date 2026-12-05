@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Archive } from "lucide-react";
+import { AlertTriangle, Archive } from "lucide-react";
 import type { ReactNode } from "react";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { formatCount, formatDecimal, formatPercent, formatShortDate, pointsUnit } from "@/components/seo/ui/format";
@@ -8,7 +8,7 @@ import { Sparkline } from "@/components/seo/ui/sparkline";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
 import { HealthBlock } from "./health-block";
 import { SpeedBlock } from "./speed-block";
-import type { ProjectCard as ProjectCardData, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import type { ProjectCard as ProjectCardData, ProjectCardIndexation, TrafficBlock, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import { cn } from "@/lib/utils";
 
 /** Lien d'un bloc : posé AU-DESSUS du lien étiré de la carte (z-10), cible tactile d'au moins 40 px. */
@@ -140,6 +140,30 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
 }
 
 /**
+ * Bandeau d'indexation de la carte : page d'accueil exclue de l'index Google (constat récent en rouge, périmé en orange),
+ * avec la raison donnée par Google et un lien vers l'explication complète de la vue d'ensemble.
+ */
+export function CardIndexationNotice({ siteId, data }: { siteId: string; data: ProjectCardIndexation }) {
+  const critical = data.tone === "critical";
+  return (
+    <section
+      aria-label="Indexation dans Google"
+      className={cn("min-w-0 space-y-1 border-t px-3 pb-2 pt-2", critical ? "border-urgent/40 bg-urgent/5" : "border-amber-500/40 bg-amber-50 dark:bg-amber-950/30")}
+    >
+      <p className={cn("flex items-center gap-1.5 text-sm font-semibold", critical ? "text-urgent" : "text-amber-800 dark:text-amber-300")}>
+        <AlertTriangle className="size-4 shrink-0" aria-hidden />
+        {data.title}
+      </p>
+      <p className="text-xs">{data.detail}</p>
+      <p className="text-xs text-muted-foreground">{data.checks}</p>
+      <Link href={`/seo/${siteId}#indexation`} className={BLOCK_LINK}>
+        Voir pourquoi et que faire
+      </Link>
+    </section>
+  );
+}
+
+/**
  * Carte d'un site (page « Projets »). Toute la carte mène à la vue d'ensemble par un lien étiré posé sur le NOM
  * (pas de lien imbriqué : les liens des blocs sont superposés avec z-10, jamais à l'intérieur du lien étiré).
  */
@@ -173,6 +197,8 @@ export function ProjectCard({ card, trafficEnd }: { card: ProjectCardData; traff
           </span>
         )}
       </header>
+
+      {card.indexation && !card.archived ? <CardIndexationNotice siteId={card.id} data={card.indexation} /> : null}
 
       <div className="border-t border-border">
         <Block label="Santé du site" href={`/seo/${card.id}/audit`}>

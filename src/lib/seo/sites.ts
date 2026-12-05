@@ -126,6 +126,18 @@ export async function getSite(id: string): Promise<SiteDetailDto> {
   };
 }
 
+/** Code de la réponse 409 « domaine déjà suivi » : la demande est renvoyée avec `confirmDuplicateDomain: true` pour passer outre. */
+export const DUPLICATE_DOMAIN_CODE = "duplicate_domain";
+
+/** Fréquence d'audit d'un site créé à la main (hypothèse métier prudente : hebdomadaire plutôt que quotidienne). */
+export const NEW_SITE_AUDIT_FREQUENCY = "WEEKLY" as const;
+
+/** Site qui suit déjà ce domaine (déjà normalisé : sans protocole, sans « www. », en minuscules), archivé ou non. */
+export async function findSiteByDomain(domain: string): Promise<{ id: string; name: string; archived: boolean } | null> {
+  const found = await prisma.site.findFirst({ where: { domain }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, archivedAt: true } });
+  return found ? { id: found.id, name: found.name, archived: found.archivedAt !== null } : null;
+}
+
 export async function createSite(input: SiteCreate): Promise<SiteDto> {
   await assertUmamiFree(prisma, input.umamiWebsiteId);
   await assertFolderExists(prisma, input.folderId);
@@ -143,6 +155,8 @@ export async function createSite(input: SiteCreate): Promise<SiteDto> {
         ga4PropertyId: input.ga4PropertyId,
         umamiWebsiteId: input.umamiWebsiteId,
         folderId: input.folderId,
+        // Un site neuf est audité chaque semaine (le défaut de la base, quotidien, reste celui des sites existants).
+        auditSettings: { create: { frequency: NEW_SITE_AUDIT_FREQUENCY } },
       },
     });
     await adoptOrphansQuietly(site.id);

@@ -56,7 +56,8 @@ export function normalizeUrlForCompare(raw: string): string {
   return `${host}${path}${query}`;
 }
 
-interface Entry {
+/** Mot-clé prêt à regrouper (normalisé, adresses dédoublonnées). Partagé avec `strategy-plan.ts`. */
+export interface Entry {
   keyword: string;
   volume: number | null;
   difficulty: number | null;
@@ -72,7 +73,8 @@ function cmpNullLast(a: number | null, b: number | null, desc: boolean): number 
   return desc ? b - a : a - b;
 }
 
-function compareEntries(a: Entry, b: Entry): number {
+/** Volume décroissant (inconnu en dernier), puis difficulté croissante, puis ordre alphabétique. */
+export function compareEntries(a: Entry, b: Entry): number {
   return cmpNullLast(a.volume, b.volume, true) || cmpNullLast(a.difficulty, b.difficulty, false) || (a.keyword < b.keyword ? -1 : a.keyword > b.keyword ? 1 : 0);
 }
 
@@ -99,19 +101,23 @@ function better(a: Entry, b: Entry): Entry {
   return a.urls.join("\n") <= b.urls.join("\n") ? a : b;
 }
 
-function shared(a: Set<string>, b: Set<string>): number {
+/** Nombre d'adresses (normalisées) communes à deux relevés. */
+export function shared(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   const [small, large] = a.size <= b.size ? [a, b] : [b, a];
   let count = 0;
   for (const key of small) if (large.has(key)) count += 1;
   return count;
 }
 
-const plain = (e: Entry): StrategyKeyword => ({ keyword: e.keyword, volume: e.volume, difficulty: e.difficulty });
+export const plain = (e: Entry): StrategyKeyword => ({ keyword: e.keyword, volume: e.volume, difficulty: e.difficulty });
 
-export function groupBySerpSimilarity(inputs: readonly StrategyGroupInput[], options: { threshold?: number } = {}): StrategyGrouping {
-  const raw = options.threshold;
-  const threshold = typeof raw === "number" && Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : STRATEGY_SIMILARITY_THRESHOLD;
+/** Seuil d'adresses communes lu dans les options (entier ≥ 1), sinon `STRATEGY_SIMILARITY_THRESHOLD`. */
+export function resolveSerpThreshold(raw: number | undefined): number {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : STRATEGY_SIMILARITY_THRESHOLD;
+}
 
+/** Mots-clés normalisés, sans doublon (le plus fort volume l'emporte), triés par `compareEntries`. */
+export function prepareEntries(inputs: readonly StrategyGroupInput[]): Entry[] {
   const unique = new Map<string, Entry>();
   for (const input of inputs) {
     const entry = toEntry(input);
@@ -119,7 +125,24 @@ export function groupBySerpSimilarity(inputs: readonly StrategyGroupInput[], opt
     const known = unique.get(entry.keyword);
     unique.set(entry.keyword, known ? better(known, entry) : entry);
   }
-  const sorted = [...unique.values()].sort(compareEntries);
+  return [...unique.values()].sort(compareEntries);
+}
+
+/** Adresses du pilier présentes dans le relevé d'au moins un autre mot-clé du sujet. */
+export function pillarSharedUrls(pillar: Entry, others: readonly Entry[]): string[] {
+  return pillar.urls.filter((url) => {
+    const key = normalizeUrlForCompare(url);
+    return others.some((other) => other.keys.has(key));
+  });
+}
+
+/**
+ * Format 1 (conservé pour les tests et la lecture des anciennes stratégies) : un sujet par recoupement des 10 premiers
+ * résultats, sans filtre de pertinence. Les nouvelles stratégies passent par `buildStrategyPlan` (strategy-plan.ts).
+ */
+export function groupBySerpSimilarity(inputs: readonly StrategyGroupInput[], options: { threshold?: number } = {}): StrategyGrouping {
+  const threshold = resolveSerpThreshold(options.threshold);
+  const sorted = prepareEntries(inputs);
 
   const unassigned: StrategyKeyword[] = [];
   const groups: { pillar: Entry; subpages: Entry[] }[] = [];
@@ -142,11 +165,7 @@ export function groupBySerpSimilarity(inputs: readonly StrategyGroupInput[], opt
   }
 
   const topics: StrategyTopic[] = groups.map(({ pillar, subpages }) => {
-    const sharedUrls = pillar.urls.filter((url) => {
-      const key = normalizeUrlForCompare(url);
-      return subpages.some((sub) => sub.keys.has(key));
-    });
-    const pillarDto: StrategyPillar = { ...plain(pillar), sharedUrls };
+    const pillarDto: StrategyPillar = { ...plain(pillar), sharedUrls: pillarSharedUrls(pillar, subpages) };
     return {
       id: fingerprint(pillar.keyword),
       label: pillar.keyword,

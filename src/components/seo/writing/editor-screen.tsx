@@ -48,6 +48,7 @@ import {
   type LiveResult,
 } from "./editor-screen-logic";
 import { ExportMenu } from "./export-menu";
+import { isCostChangedError } from "./generation-logic";
 import { GenerationPanel } from "./generation-panel";
 import { InternalLinksPanel } from "./internal-links-panel";
 import { computeLiveAnalysis } from "./live-scores";
@@ -354,16 +355,21 @@ function EditorWorkspace({
     setValidated(false);
   }
 
-  async function onBuildBrief() {
+  /**
+   * Construction du brief après confirmation du devis (`maxCostUsd` : total confirmé, vérifié par le serveur). Un 409
+   * `cost_changed` est relevé pour le panneau, qui réaffiche le devis à jour ; toute autre erreur s'affiche sous le bouton.
+   */
+  async function onBuildBrief(confirmed?: { maxCostUsd: number }) {
     setBuilding(true);
     setBuildError(undefined);
     try {
-      const built = await api.buildBrief(documentId);
+      const built = await api.buildBrief(documentId, confirmed ? { maxCostUsd: confirmed.maxCostUsd } : undefined);
       // Le brief construit est déjà enregistré dans le document par le serveur.
       setBrief(built);
       setSaved({ ...savedRef.current, brief: built });
       setValidated(false);
     } catch (error) {
+      if (isCostChangedError(error)) throw error;
       setBuildError(error);
     } finally {
       setBuilding(false);
@@ -564,12 +570,14 @@ function EditorWorkspace({
             <BriefPanel
               brief={brief}
               onChange={onBriefChange}
-              onBuild={() => void onBuildBrief()}
+              onBuild={onBuildBrief}
               building={building}
               buildError={buildError}
               validated={validated}
               onValidate={onValidateBrief}
               siteId={context.siteId}
+              api={api}
+              documentId={documentId}
             />
           </div>
           <div {...tabPanelProps(tabBase, "titles")} hidden={tab !== "titles"} className="min-w-0">

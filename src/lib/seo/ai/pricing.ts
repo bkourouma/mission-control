@@ -60,6 +60,14 @@ export function estimateInputTokens(inputChars: number): number {
   return Math.ceil(Math.max(0, inputChars) / CHARS_PER_TOKEN_ESTIMATE);
 }
 
+/**
+ * Taille d'entrée (caractères) retenue pour l'estimation d'un appel : somme des blocs `system` et du message.
+ * Même calcul que le contrôle du plafond du client IA : un devis affiché avant l'appel reprend donc la même estimation.
+ */
+export function callInputChars(call: { system: readonly { text: string }[]; user: string }): number {
+  return call.system.reduce((sum, b) => sum + b.text.length, 0) + call.user.length;
+}
+
 /** Coût maximal estimé d'un appel avant envoi : entrée au prix plein (sans réduction de cache) + sortie au plafond. */
 export function estimateMaxCostUsd(model: string, input: { inputChars: number; maxOutputTokens: number }): number {
   return computeCostUsd(model, {

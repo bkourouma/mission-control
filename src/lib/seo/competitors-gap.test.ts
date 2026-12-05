@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DomainRankOverview, IntersectionItem, RankedKeywordItem } from "@/lib/dataforseo/labs-parse";
-import { buildDomainView, buildGapData, categorizeGap } from "./competitors-gap";
+import { buildDomainView, buildGapData, buildLabsGapData, buildSerpGapData, categorizeGap, mergeRankedLists, serpGapCompetitors, SERP_GAP_NO_COMPETITOR_MESSAGE } from "./competitors-gap";
 
 describe("categorizeGap", () => {
   it.each([
@@ -227,5 +227,112 @@ describe("buildDomainView", () => {
     const v = buildDomainView(null, { total: 2, items: [kw("a", { etv: null, position: 0 }), kw("b", { etv: 3 })] }, "exemple.com");
     expect(v.topKeywords.map((k) => k.keyword)).toEqual(["b", "a"]);
     expect(v.topKeywords[1]).toMatchObject({ position: null, traffic: null });
+  });
+});
+
+describe("mergeRankedLists / buildLabsGapData (un ranked_keywords par domaine)", () => {
+  const rk = (keyword: string, position: number | null, volume: number | null = 100, extra: Partial<RankedKeywordItem> = {}): RankedKeywordItem => ({
+    keyword,
+    position,
+    url: null,
+    searchVolume: volume,
+    cpc: null,
+    difficulty: null,
+    intent: null,
+    etv: null,
+    ...extra,
+  });
+
+  it("une ligne par mot-clé (casse et espaces ignorés), position de chaque domaine, meilleure position gardée", () => {
+    const { items, coverage } = mergeRankedLists(
+      [
+        { domain: "www.Site.com", total: 2, items: [rk("Logiciel école", 4, 900), rk("logiciel  école", 2, null)] },
+        { domain: "rival.com", total: 3, items: [rk("logiciel école", 1, null, { difficulty: 30 }), rk("gestion scolaire", 7, 500)] },
+      ],
+      500,
+    );
+    expect(items).toEqual([
+      { keyword: "Logiciel école", searchVolume: 900, difficulty: 30, intent: null, cpc: null, positions: { "site.com": 2, "rival.com": 1 } },
+      { keyword: "gestion scolaire", searchVolume: 500, difficulty: null, intent: null, cpc: null, positions: { "site.com": null, "rival.com": 7 } },
+    ]);
+    expect(coverage).toEqual([
+      { domain: "site.com", returned: 2, total: 2, truncated: false },
+      { domain: "rival.com", returned: 2, total: 3, truncated: true },
+    ]);
+  });
+
+  it("une liste en cache plus longue est coupée à la limite demandée", () => {
+    const { items, coverage } = mergeRankedLists([{ domain: "a.com", total: 1000, items: [rk("un", 1), rk("deux", 2), rk("trois", 3)] }], 2);
+    expect(items.map((i) => i.keyword)).toEqual(["un", "deux"]);
+    expect(coverage[0]).toEqual({ domain: "a.com", returned: 2, total: 1000, truncated: true });
+  });
+
+  it("catégories calculées sur la fusion ; source « labs », total inconnu", () => {
+    const data = buildLabsGapData(
+      [
+        { domain: "site.com", total: 1, items: [rk("seo", 5, 100)] },
+        { domain: "a.com", total: 2, items: [rk("seo", 2, 100), rk("audit", 9, 50)] },
+      ],
+      { site: "site.com", competitors: ["a.com"], limit: 500 },
+    );
+    expect(data.source).toBe("labs");
+    expect(data.total).toBeNull();
+    expect(data.rows.map((r) => [r.keyword, r.categories])).toEqual([
+      ["seo", ["shared", "weak"]],
+      ["audit", ["missing", "untapped"]],
+    ]);
+  });
+
+  it("aucun mot-clé connu de Labs : écart vide, couverture à zéro (annoncée à l'écran)", () => {
+    const data = buildLabsGapData(
+      [
+        { domain: "site.com", total: 0, items: [] },
+        { domain: "a.com", total: 0, items: [] },
+      ],
+      { site: "site.com", competitors: ["a.com"], limit: 500 },
+    );
+    expect(data.rows).toEqual([]);
+    expect(data.coverage?.map((c) => c.returned)).toEqual([0, 0]);
+  });
+});
+
+describe("buildSerpGapData (écart gratuit sur les relevés)", () => {
+  it("positions du site (colonne position) et des concurrents (pages relevées, sous-domaines compris), au plus `depth`", () => {
+    const data = buildSerpGapData(
+      [
+        { query: "logiciel école", volume: 900, position: 8, results: [[2, "app.gestion-ecole.app"], [5, "blog.schoolyi.com"], [8, "ecole.site.com"]] },
+        { query: "gestion scolaire", volume: 400, position: null, results: [[3, "schoolyi.com"], [35, "app.gestion-ecole.app"]] },
+        { query: "notes en ligne", volume: null, position: 1, results: [[1, "site.com"]] },
+        { query: "rien", volume: 10, position: null, results: [[4, "autre.com"]] },
+      ],
+      { site: "site.com", competitors: ["gestion-ecole.app", "schoolyi.com"], depth: 20 },
+    );
+    expect(data.source).toBe("releves");
+    expect(data.limit).toBe(4);
+    expect(data.rows.map((r) => [r.keyword, r.positions, r.categories])).toEqual([
+      ["logiciel école", { "site.com": 8, "gestion-ecole.app": 2, "schoolyi.com": 5 }, ["shared", "weak"]],
+      // Rang 35 au-delà de la profondeur commune (20) : non classé.
+      ["gestion scolaire", { "site.com": null, "gestion-ecole.app": null, "schoolyi.com": 3 }, ["untapped"]],
+      ["notes en ligne", { "site.com": 1, "gestion-ecole.app": null, "schoolyi.com": null }, ["unique"]],
+    ]);
+    expect(data.counts).toMatchObject({ shared: 1, weak: 1, untapped: 1, unique: 1, missing: 0, strong: 0 });
+  });
+});
+
+describe("serpGapCompetitors (concurrents de l'écart gratuit)", () => {
+  it("normalise, dédoublonne, retire le site et ses sous-domaines", () => {
+    expect(serpGapCompetitors("site.com", ["https://www.Rival.com/", "rival.com", "blog.site.com", "autre.ci"])).toEqual(["rival.com", "autre.ci"]);
+  });
+
+  it("aucun concurrent restant : 400 en français, au lieu de tout marquer « unique »", () => {
+    for (const list of [["site.com"], ["www.site.com", "blog.site.com"], []]) {
+      let caught: unknown = null;
+      try {
+        serpGapCompetitors("site.com", list);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toMatchObject({ status: 400, message: SERP_GAP_NO_COMPETITOR_MESSAGE });
+    }
   });
 });

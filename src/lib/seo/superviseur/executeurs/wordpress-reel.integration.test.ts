@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AiTextStream } from "@/lib/seo/ai/types";
 import type { FakeWordPress } from "@/lib/seo/wordpress/fake-wordpress-server";
+import { emptyBrief } from "@/lib/seo/writing/types";
 import type { Recommendation } from "../types";
 import type { ExecContext, ExecSite } from "./types";
 
@@ -94,6 +96,38 @@ function depsWithContent(content: string) {
   };
 }
 
+/** Dépendances par défaut, sauf que le document créé a déjà un brief utilisable (rédaction de l'article sans nouveau brief). */
+function depsWithBrief() {
+  const base = reel.defaultWordPressDraftDeps();
+  return {
+    ...base,
+    async createDocument(site: ExecSite, input: Parameters<typeof base.createDocument>[1]) {
+      const doc = await base.createDocument(site, input);
+      const brief = { ...emptyBrief(input.keyword), outline: [{ level: 2 as const, title: "Pourquoi choisir son syndic" }] };
+      await db.prisma.seoWritingDocument.update({ where: { id: doc.id }, data: { brief: JSON.stringify(brief) } });
+      return doc;
+    },
+  };
+}
+
+/** Flux simulé de l'IA : `truncated` = limite de longueur atteinte avant la fin. */
+function streamOf(text: string, truncated: boolean): AiTextStream {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield text;
+    },
+    async result() {
+      return {
+        text,
+        usage: { inputTokens: 1000, outputTokens: 800, cachedTokens: 0, costUsd: 0.0123, costSource: "reported" as const },
+        model: "modele/test",
+        truncated,
+        finishReason: truncated ? "length" : "stop",
+      };
+    },
+  };
+}
+
 describe("WORDPRESS_DRAFT avec les dépendances par défaut", () => {
   it("envoie un brouillon (status draft), valide le document puis lui donne son wpPostId", async () => {
     const { ctx, logs } = await setup();
@@ -156,5 +190,37 @@ describe("WORDPRESS_DRAFT avec les dépendances par défaut", () => {
     expect(mocks.getSerpTop10).not.toHaveBeenCalled();
     expect(server.requests.filter((r) => r.method === "POST")).toHaveLength(0);
     expect(await db.prisma.seoWritingDocument.count()).toBe(1);
+  });
+
+  it("article incomplet (limite de longueur atteinte) : repli avec la raison, rien d'enregistré ni d'envoyé à WordPress", async () => {
+    const { ctx, logs } = await setup();
+    mocks.aiStream.mockReset().mockReturnValue(streamOf("<h2>Pourquoi choisir son syndic</h2><p>Un début d'article coupé", true));
+    const out = await exec.createWordPressDraftExecutor(depsWithBrief()).run(ctx);
+
+    expect(out.type).toBe("waiting");
+    if (out.type === "waiting") expect(out.summary).toContain("(la rédaction a renvoyé un article incomplet : limite de longueur atteinte)");
+    expect(logs).toContain("Repli : la rédaction a renvoyé un article incomplet : limite de longueur atteinte");
+    expect(mocks.aiStream).toHaveBeenCalledTimes(1);
+    expect(mocks.getSerpTop10).not.toHaveBeenCalled();
+    expect(server.requests.filter((r) => r.method === "POST")).toHaveLength(0);
+    expect(Object.keys(server.state.posts)).toHaveLength(0);
+
+    const doc = await db.prisma.seoWritingDocument.findFirstOrThrow();
+    // Le texte coupé n'entre pas dans le document : une exécution suivante ne l'enverrait donc pas tel quel.
+    expect(doc).toMatchObject({ status: "DRAFT", content: "", wpPostId: null });
+    expect(await db.prisma.seoWritingVersion.count({ where: { documentId: doc.id, kind: "AI_GENERATION" } })).toBe(0);
+  });
+
+  it("article complet : enregistré, validé et envoyé en brouillon, comme avant", async () => {
+    const { ctx } = await setup();
+    mocks.aiStream.mockReset().mockReturnValue(streamOf("<h2>Pourquoi choisir son syndic</h2><p>Un article complet.</p>", false));
+    const out = await exec.createWordPressDraftExecutor(depsWithBrief()).run(ctx);
+
+    expect(out.type).toBe("done");
+    expect(Object.values(server.state.posts)).toHaveLength(1);
+    const doc = await db.prisma.seoWritingDocument.findFirstOrThrow();
+    expect(doc.status).toBe("VALIDATED");
+    expect(doc.content).toContain("Un article complet.");
+    expect(doc.wpPostId).not.toBeNull();
   });
 });

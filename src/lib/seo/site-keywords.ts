@@ -4,8 +4,9 @@ import { readMaxKeywordsPerSite } from "@/lib/dataforseo/caps";
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { parseKeywordImport, type ImportIgnored } from "@/lib/seo/keyword-import";
-import { resolveCityPlace } from "@/lib/seo/keyword-location";
+import { countryLabelFor, resolveCityPlace } from "@/lib/seo/keyword-location";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { ONE_PLACE_AT_A_TIME, keywordPlacePhrase } from "@/lib/seo/rank-keyword-place";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { parseTags, type KeywordIntent, type RankDevice } from "@/lib/seo/rank-types";
 import { normalizeQuery, QUERY_MAX, type KeywordStatus } from "@/lib/serp";
@@ -134,6 +135,8 @@ export const keywordImportSchema = z.object({
   tags: z.array(z.string()).max(100).optional(),
   /** Ville commune à tous les mots-clés du fichier (facultatif). */
   city: optionalCity,
+  /** Vrai : devis seulement (rapport et coût de l'ajout), rien n'est écrit. */
+  dryRun: z.boolean({ error: "« dryRun » doit être un booléen." }).optional(),
 });
 
 export const gscImportSchema = z.object({
@@ -219,7 +222,10 @@ export interface AddReport {
   overLimit: string[];
   /** Requêtes refusées (page cible, lieu ou langue invalides, ou trop longues). */
   invalid: string[];
-  /** Requêtes déjà suivies, rajoutées avec une autre ville : la ville du suivi existant n'est pas modifiée (absent si aucune). */
+  /**
+   * Requêtes déjà suivies, rajoutées avec une autre ville : la ville du suivi existant n'est pas modifiée (absent si aucune).
+   * Un mot-clé n'a qu'un lieu par site (clé unique `seoSiteId + query`) : il ne peut pas être suivi en plus dans un second lieu.
+   */
   cityUnchanged?: string[];
   /** Phrase prête à afficher quand `cityUnchanged` n'est pas vide (absente sinon). */
   notice?: string;
@@ -425,8 +431,22 @@ async function applyCities(country: string, items: readonly KeywordItemInput[]):
   });
 }
 
+/** Message d'un mot-clé déjà suivi rajouté pour un autre lieu (le lieu suivi est dit en clair, avec la limite actuelle). */
+export function placeConflictNotice(conflicts: readonly { query: string; place: string }[]): string | undefined {
+  if (conflicts.length === 0) return undefined;
+  if (conflicts.length === 1) return `« ${conflicts[0]!.query} » est déjà suivi pour ${conflicts[0]!.place}. ${ONE_PLACE_AT_A_TIME}`;
+  const list = conflicts.map((c) => `« ${c.query} » (déjà suivi pour ${c.place})`).join(", ");
+  return `${list} : non ajoutés dans le lieu demandé. ${ONE_PLACE_AT_A_TIME}`;
+}
+
+export interface AddKeywordsOptions {
+  source: KeywordSource;
+  /** Vrai : calcule le rapport (villes comprises) sans rien écrire. Sert au devis affiché avant l'ajout. */
+  dryRun?: boolean;
+}
+
 /** Ajoute en masse des mots-clés au suivi (TRACKED), sans jamais dépasser MAX_SITE_KEYWORDS mots-clés suivis. */
-export async function addSiteKeywords(siteId: string, items: readonly KeywordItemInput[], opts: { source: KeywordSource }): Promise<AddReport> {
+export async function addSiteKeywords(siteId: string, items: readonly KeywordItemInput[], opts: AddKeywordsOptions): Promise<AddReport> {
   const site = await loadWritableSite(siteId, "y ajouter des mots-clés");
   const report: AddReport = { added: 0, reactivated: 0, alreadyTracked: 0, tooShort: 0, overLimit: [], invalid: [] };
   // Villes résolues avant toute écriture : une ville introuvable refuse tout l'envoi (rien n'est enregistré).
@@ -475,13 +495,19 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
   for (const k of existing) if (!known.has(k.query) || k.seoSiteId === site.id) known.set(k.query, k);
   let room = MAX_SITE_KEYWORDS - existing.filter((k) => k.seoSiteId === site.id && k.status === "TRACKED").length;
 
+  const sitePlace = { country: site.country, countryLabel: countryLabelFor(site.country), locationCode: locationCodeForCountry(site.country) ?? null };
+  const conflicts: { query: string; place: string }[] = [];
   const ops: Prisma.PrismaPromise<unknown>[] = [];
   const creations: Prisma.SeoKeywordCreateManyInput[] = [];
   for (const entry of prepared.values()) {
     const current = known.get(entry.query);
     if (current?.status === "TRACKED" && current.seoSiteId === site.id) {
       report.alreadyTracked++;
-      if (entry.locationCode !== null && entry.locationCode !== current.locationCode) (report.cityUnchanged ??= []).push(entry.query);
+      // Ville demandée différente du lieu suivi (le lieu du site quand le mot-clé n'a pas de lieu propre). Sans ville : rien à signaler.
+      if (entry.locationCode !== null && entry.locationCode !== (current.locationCode ?? sitePlace.locationCode)) {
+        (report.cityUnchanged ??= []).push(entry.query);
+        conflicts.push({ query: entry.query, place: keywordPlacePhrase(current, sitePlace) });
+      }
       const before = parseTags(current.tags);
       const merged = mergeTags(before, entry.tags);
       if (JSON.stringify(merged) !== JSON.stringify(before)) {
@@ -531,11 +557,10 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
     }
   }
   if (creations.length) ops.push(prisma.seoKeyword.createMany({ data: creations }));
-  if (ops.length) await prisma.$transaction(ops);
-  if (report.cityUnchanged?.length) {
-    const list = report.cityUnchanged.map((q) => `« ${q} »`).join(", ");
-    report.notice = `${list} : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).`;
-  }
+  // Devis : les requêtes Prisma préparées ne partent pas tant qu'elles ne sont pas attendues ; rien n'est écrit.
+  if (ops.length && !opts.dryRun) await prisma.$transaction(ops);
+  const notice = placeConflictNotice(conflicts);
+  if (notice) report.notice = notice;
   return report;
 }
 
@@ -607,12 +632,17 @@ export async function removeSiteKeyword(siteId: string, keywordId: string): Prom
 // ─────────────────────────────────────────────────────────────
 
 /** Import d'un fichier CSV/TXT : lecture puis ajout (source « csv »). Les étiquettes communes `tags` s'ajoutent à celles du fichier. */
-export async function importKeywords(siteId: string, content: string, filename?: string, opts: { tags?: string[]; city?: string | null } = {}): Promise<ImportReport> {
+export async function importKeywords(
+  siteId: string,
+  content: string,
+  filename?: string,
+  opts: { tags?: string[]; city?: string | null; dryRun?: boolean } = {},
+): Promise<ImportReport> {
   await loadWritableSite(siteId, "y importer des mots-clés");
   const parsed = parseKeywordImport(content, filename);
   const common = normalizeTags(opts.tags);
   const items = parsed.items.map((i) => ({ ...i, tags: mergeTags(i.tags ?? [], common), city: opts.city }));
-  const report = await addSiteKeywords(siteId, items, { source: "csv" });
+  const report = await addSiteKeywords(siteId, items, { source: "csv", dryRun: opts.dryRun });
   return { ...report, ignored: parsed.ignored, read: parsed.items.length + parsed.ignored.length };
 }
 

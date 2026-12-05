@@ -1,6 +1,7 @@
 "use client";
 
-import { ListPlus, LoaderCircle } from "lucide-react";
+import { Check, ListPlus, LoaderCircle } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { InfoTip } from "@/components/seo/ui";
@@ -13,6 +14,7 @@ import {
   CREATE_TASK_PENDING_LABEL,
   CREATE_TASK_UNAVAILABLE_TIP,
   createTaskFromIssue,
+  doneState,
   usableIssueId,
 } from "./create-task-logic";
 
@@ -36,11 +38,13 @@ export function CreateTaskButton({
   className?: string;
 }) {
   const [pending, setPending] = useState(false);
+  // Une fois la tâche créée (ou retrouvée), le bouton reste dans cet état : un second clic ne crée rien.
+  const [done, setDone] = useState<ReturnType<typeof doneState> | null>(null);
   const busy = useRef(false);
   const available = Boolean(siteId) && usableIssueId(issueId);
 
   const onClick = async () => {
-    if (!siteId || busy.current) return;
+    if (!siteId || busy.current || done) return;
     busy.current = true;
     setPending(true);
     try {
@@ -49,6 +53,8 @@ export function CreateTaskButton({
         toast.error(outcome.message);
         return;
       }
+      const state = doneState(outcome, siteId);
+      setDone(state);
       const action = { label: CREATE_TASK_ACTIONS_LABEL, onClick: () => window.location.assign(actionsHref(siteId)) };
       if (outcome.kind === "created") toast.success(outcome.message, { action });
       else toast.info(outcome.message, { action });
@@ -68,15 +74,23 @@ export function CreateTaskButton({
         type="button"
         variant="outline"
         size="sm"
-        disabled={!available || pending}
-        aria-disabled={!available || pending ? "true" : undefined}
+        disabled={!available || pending || done !== null}
+        aria-disabled={!available || pending || done ? "true" : undefined}
         aria-busy={pending ? "true" : undefined}
-        aria-label={`${CREATE_TASK_LABEL} : ${label}`}
-        onClick={available ? onClick : undefined}
+        aria-label={done ? `${done.label} : ${label}` : `${CREATE_TASK_LABEL} : ${label}`}
+        onClick={available && !done ? onClick : undefined}
       >
-        {pending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden /> : <ListPlus aria-hidden />}{" "}
-        <span className={compact ? "max-sm:sr-only" : undefined}>{pending ? CREATE_TASK_PENDING_LABEL : CREATE_TASK_LABEL}</span>
+        {pending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden /> : done ? <Check aria-hidden /> : <ListPlus aria-hidden />}{" "}
+        <span className={compact && !done ? "max-sm:sr-only" : undefined}>{pending ? CREATE_TASK_PENDING_LABEL : done ? done.label : CREATE_TASK_LABEL}</span>
       </Button>
+      {done ? (
+        <span role="status" className="inline-flex flex-wrap items-center gap-x-1.5 text-xs">
+          <span className="text-ok">{done.message}</span>
+          <Link href={done.href} className="font-medium text-foreground underline underline-offset-2">
+            {done.linkLabel}
+          </Link>
+        </span>
+      ) : null}
       {!available && <InfoTip label={CREATE_TASK_LABEL} text={CREATE_TASK_UNAVAILABLE_TIP} />}
     </span>
   );

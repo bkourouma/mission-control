@@ -16,7 +16,7 @@
  */
 import { z } from "zod";
 import { AiError, aiErrorFromHttp, aiErrorFromStreamPayload, scrubSecrets } from "./errors";
-import { computeCostUsd, estimateInputTokens, estimateMaxCostUsd } from "./pricing";
+import { callInputChars, computeCostUsd, estimateInputTokens, estimateMaxCostUsd } from "./pricing";
 import { parseSse } from "./sse";
 import { extractWebCitations } from "./web-citations";
 import { createPrismaAiSpendLedger } from "./spend";
@@ -120,6 +120,12 @@ export function stripJsonFences(text: string): string {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const num = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);
 
+/** Jetons de raisonnement d'un paquet `usage` (`completion_tokens_details.reasoning_tokens`), s'ils sont rapportés. */
+function reasoningTokensOf(usage: unknown): number | undefined {
+  if (!isRecord(usage) || !isRecord(usage.completion_tokens_details)) return undefined;
+  return num(usage.completion_tokens_details.reasoning_tokens);
+}
+
 /** Lit au plus `maxBytes` octets du corps (le reste est abandonné). */
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
   if (!res.body) return "";
@@ -150,6 +156,24 @@ async function readBoundedText(res: Response, maxBytes: number): Promise<string>
     offset += part.length;
   }
   return new TextDecoder().decode(all);
+}
+
+/**
+ * Paramètre `reasoning` envoyé à OpenRouter. Les jetons de raisonnement comptent dans `max_tokens` et sont facturés même
+ * avec `exclude: true` : un modèle qui raisonne trop épuise la limite avant d'écrire (`finish_reason: "length"`, contenu vide).
+ * - sans `reasoningBudget` : `effort` (« medium » par défaut), comportement historique de tous les usages ;
+ * - budget en jetons : `reasoning.max_tokens` (exclusif de `effort`), borné sous `max_tokens` pour garder du texte visible ;
+ * - `"off"` : raisonnement coupé (`enabled: false`).
+ */
+export function reasoningParam(options: Pick<AiCallOptions, "effort" | "reasoningBudget">, maxTokens: number): Record<string, unknown> {
+  const budget = options.reasoningBudget;
+  if (budget === "off") return { enabled: false, exclude: true };
+  if (typeof budget === "number" && Number.isFinite(budget) && budget >= 1) {
+    const ceiling = Math.max(1, Math.floor(maxTokens) - 1);
+    return { max_tokens: Math.min(Math.floor(budget), ceiling), exclude: true };
+  }
+  const effort: AiEffort = options.effort ?? "medium";
+  return { effort, exclude: true };
 }
 
 interface Prepared {
@@ -192,7 +216,6 @@ export function createAiClient(deps: AiClientDeps = {}) {
 
   function buildBody(options: AiCallOptions, model: string, maxTokens: number): Record<string, unknown> {
     const ordered = [...options.system.filter((b) => b.stable), ...options.system.filter((b) => !b.stable)];
-    const effort: AiEffort = options.effort ?? "medium";
     return {
       model,
       messages: [
@@ -200,7 +223,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
         { role: "user", content: options.user },
       ],
       max_tokens: maxTokens,
-      reasoning: { effort, exclude: true },
+      reasoning: reasoningParam(options, maxTokens),
       usage: { include: true },
     };
   }
@@ -212,7 +235,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
     const model = resolveModel(options.model);
     const maxTokens = options.maxOutputTokens && options.maxOutputTokens > 0 ? Math.floor(options.maxOutputTokens) : defaultMaxTokens;
     const body = buildBody(options, model, maxTokens);
-    const inputChars = options.system.reduce((sum, b) => sum + b.text.length, 0) + options.user.length;
+    const inputChars = callInputChars(options);
 
     const prepared = { key, model, body, inputChars, maxTokens };
     await assertWithinCap(prepared);
@@ -525,7 +548,15 @@ export function createAiClient(deps: AiClientDeps = {}) {
         recorded = true;
         await recordSpend(entryFor(options, prepared.model, usage, generationId));
         completed = true;
-        settle.resolve({ text, usage, model, truncated: finish === "length" });
+        const reasoningTokens = reasoningTokensOf(finalUsage);
+        settle.resolve({
+          text,
+          usage,
+          model,
+          truncated: finish === "length",
+          finishReason: finish,
+          ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+        });
       } catch (err) {
         settle.reject(err);
         throw err;

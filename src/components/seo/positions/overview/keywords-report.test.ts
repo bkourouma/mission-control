@@ -52,13 +52,13 @@ describe("addKeywordMessage", () => {
     expect(addKeywordMessage("seo", { ...empty, added: 1, cityUnchanged: [] })).toBe("« seo » est ajouté au suivi");
   });
   it("avec notice : le message la contient, sans répéter « est déjà suivi »", () => {
-    const notice = "« seo » : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).";
+    const notice = "« seo » est déjà suivi pour la Côte d'Ivoire. Un mot-clé ne peut être suivi que dans un lieu à la fois pour l'instant : changez son lieu dans sa fiche.";
     const report = { ...empty, alreadyTracked: 1, cityUnchanged: ["seo"], notice };
     expect(addKeywordMessage("seo", report)).toBe(notice);
-    expect(addKeywordMessage("seo", report)).not.toContain("est déjà suivi");
+    expect(addKeywordMessage("seo", report).split("est déjà suivi")).toHaveLength(2); // une seule fois : pas de « est déjà suivi » ajouté devant
   });
   it("avec notice et ajout ou remise en suivi : la notice suit la phrase de base", () => {
-    const notice = "« seo » : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).";
+    const notice = "« seo » est déjà suivi pour la Côte d'Ivoire. Un mot-clé ne peut être suivi que dans un lieu à la fois pour l'instant : changez son lieu dans sa fiche.";
     expect(addKeywordMessage("seo", { ...empty, added: 1, notice })).toBe(`« seo » est ajouté au suivi. ${notice}`);
     expect(addKeywordMessage("seo", { ...empty, reactivated: 1, notice })).toBe(`« seo » est remis en suivi. ${notice}`);
   });

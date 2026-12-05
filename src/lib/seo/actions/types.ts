@@ -47,6 +47,20 @@ export const IDEA_STATUSES = ["NEW", "TASKED", "DISMISSED"] as const;
 export type IdeaStatus = (typeof IDEA_STATUSES)[number];
 export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = { NEW: "Nouvelle", TASKED: "Transformée en tâche", DISMISSED: "Écartée" };
 
+/** Règle des idées « Faire indexer la page … » (page importante exclue de l'index de Google) et titre de celle de l'accueil. */
+export const INDEXATION_RULE = "indexation-excluded";
+export const INDEXATION_HOME_TITLE = "Faire indexer la page d'accueil";
+
+/**
+ * Rang d'une idée dans une même priorité : 0 = indexation de l'accueil, 1 = indexation d'une autre page, 2 = toute autre idée.
+ * Les idées d'indexation passent devant les autres (une page exclue ne reçoit aucune visite de Google).
+ */
+export function ideaIndexationRank(idea: { rule: string | null; title: string }): 0 | 1 | 2 {
+  if (idea.rule !== INDEXATION_RULE) return 2;
+  // Tous les titres de l'accueil (selon la cause) citent « la page d'accueil ».
+  return idea.title.includes("la page d'accueil") ? 0 : 1;
+}
+
 /** Chiffres qui justifient une idée (`SeoIdea.rationale`) : valeurs simples, lisibles par un écran sans connaître la règle. */
 export type IdeaRationaleValue = string | number | boolean | null;
 export type IdeaRationale = Record<string, IdeaRationaleValue>;
@@ -123,6 +137,11 @@ export interface SeoIdeaDto {
    * lecture sans rien changer à la priorité ni au tri. Absent hors audit et pour les données de démonstration anciennes.
    */
   auditPriorityBasis?: AuditPriorityBasis | null;
+  /**
+   * Idée « transformée en tâche » : identifiant de la tâche qui la porte (lien « Voir la tâche »). Null ou absent : pas de tâche
+   * retrouvée. Calculé à la lecture, aucune colonne.
+   */
+  taskId?: string | null;
 }
 
 /**
@@ -275,17 +294,64 @@ export type IdeaToTask = z.infer<typeof ideaToTaskSchema>;
 
 const IDEA_TO_TASK_PRIORITY: Record<IdeaPriority, TaskPriority> = { high: "HIGH", medium: "NORMAL", low: "LOW" };
 
+/** Nombre maximal de pages recopiées d'une idée dans la tâche. */
+export const TASK_PAGES_MAX = 10;
+/** Clés de justification qui listent des adresses de pages (séparées par « ; » ou une ligne chacune). */
+const PAGE_LIST_KEYS = ["pages_exemples", "exemples"] as const;
+const PAGE_KEY_PATTERN = /^page_(\d+)$/;
+
+function asAddress(raw: string): string | null {
+  const first = raw.trim().split(/\s+/)[0] ?? "";
+  return /^(https?:\/\/|\/)\S*$/i.test(first) ? first : null;
+}
+
+/**
+ * Pages concernées par une idée : sa page, les adresses listées dans sa justification (exemples d'un contrôle d'audit, pages
+ * orphelines ou cassées, pages en concurrence : « page_1 », « page_2 »…). Seules les adresses (http, https ou chemin commençant
+ * par « / ») sont gardées ; sans doublon (« / » final ignoré), `TASK_PAGES_MAX` au plus, dans l'ordre de l'idée.
+ */
+export function ideaConcernedPages(idea: { page?: string | null; pageUrl?: string | null; rationale?: IdeaRationale | null }): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string | null | undefined) => {
+    const address = raw ? asAddress(raw) : null;
+    if (!address) return;
+    const key = address.replace(/\/+$/, "").toLowerCase() || "/";
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(address);
+  };
+  add(idea.pageUrl ?? idea.page);
+  const rationale = idea.rationale ?? {};
+  for (const key of PAGE_LIST_KEYS) {
+    const value = rationale[key];
+    if (typeof value === "string") for (const part of value.split(/\s*;\s*|\n/)) add(part);
+  }
+  for (const key of Object.keys(rationale).filter((k) => PAGE_KEY_PATTERN.test(k)).sort((a, b) => Number(a.slice(5)) - Number(b.slice(5)))) {
+    const value = rationale[key];
+    if (typeof value === "string") add(value);
+  }
+  return out.slice(0, TASK_PAGES_MAX);
+}
+
+/** Texte « Pages concernées » d'une tâche (une adresse par ligne) ; null sans page. */
+export function concernedPagesText(pages: readonly string[]): string | null {
+  const list = pages.slice(0, TASK_PAGES_MAX);
+  return list.length > 0 ? `Pages concernées :\n${list.map((p) => `- ${p}`).join("\n")}` : null;
+}
+
 /**
  * Tâche à créer pour une idée. Reprend le titre, le type, la page et le mot-clé de l'idée ; la priorité se déduit de celle de
  * l'idée (haute → haute, moyenne → normale, basse → basse) sauf choix contraire. L'appelant passe ensuite l'idée à « TASKED ».
  */
 export function taskFromIdea(
-  idea: Pick<SeoIdeaDto, "id" | "type" | "title" | "page" | "keyword" | "priority">,
+  idea: Pick<SeoIdeaDto, "id" | "type" | "title" | "page" | "keyword" | "priority"> & Partial<Pick<SeoIdeaDto, "rationale" | "pageUrl">>,
   options: IdeaToTask = {},
 ): TaskCreate {
   return {
     title: idea.title.trim().slice(0, 200) || "Idée du plan d'actions",
-    description: null,
+    // Les pages concernées de l'idée sont recopiées dans le détail de la tâche (la tâche n'a qu'une colonne « page »).
+    description: concernedPagesText(ideaConcernedPages(idea)),
     type: idea.type,
     assignee: options.assignee ?? null,
     dueDate: options.dueDate ?? null,

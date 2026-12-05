@@ -41,13 +41,13 @@ import type {
   VisibilityRunState,
 } from "./api-types";
 import { buildVisibilityCsv, visibilityCsvFilename, type VisibilityCsvRow } from "./csv";
-import { estimateCallCostUsd, getVisibilityModels, modelLabel } from "./models";
+import { estimateCallCostUsd, getAvailableVisibilityModels, modelLabel } from "./models";
 import { brandInsightsByModel, parseBrandRank, parseSentiment } from "./brand-insights";
 import { aggregateCitedDomains, hostsOfSources } from "./cited-domains";
 import { generatePromptSuggestions } from "./prompt-generator";
 import { buildVisibilityMessages, normalizePromptText, personaSchema, planKeywordImport, promptKey, promptTextSchema } from "./prompts";
 import { buildQuote, checkQuote } from "./quote";
-import { executeRun, pairKey, MODEL_UNAVAILABLE_MESSAGE, type RunnerPair, type RunnerSearch, type RunnerStore, type RunReport, type SavedResult } from "./runner";
+import { executeRun, pairKey, isModelUnavailableMessage, type RunnerPair, type RunnerSearch, type RunnerStore, type RunReport, type SavedResult } from "./runner";
 import { buildMatrix, computeTrend, scoreByModel, shareOfVoice, summarize } from "./scores";
 import {
   EXCERPT_MAX_CHARS,
@@ -111,7 +111,7 @@ const resolve = (deps: VisibilityDeps = {}) => ({
   search: deps.search ?? defaultSearch,
   getAiState: deps.getAiState ?? getAiState,
   remainingUsd: deps.remainingUsd ?? (async () => (await getAiSpend()).remainingUsd),
-  models: deps.models ?? (() => getVisibilityModels()),
+  models: deps.models ?? (() => getAvailableVisibilityModels()),
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -578,7 +578,7 @@ async function toRunDto(run: RunRow): Promise<VisibilityRunDto> {
     estimatedCostUsd: run.estimatedCostUsd,
     costUsd: run.costUsd,
     message: orphan ? ORPHAN_MESSAGE : run.error,
-    resumable: state !== "DONE" && run.error !== MODEL_UNAVAILABLE_MESSAGE && !entry && !durable && !ambiguous && succeeded < total,
+    resumable: state !== "DONE" && !isModelUnavailableMessage(run.error) && !entry && !durable && !ambiguous && succeeded < total,
     resumeEstimateUsd: resumeEstimate(run.promptCount, models, okByModel),
     // Une annulation déjà demandée n'est plus annulable (l'exécution est en train de s'arrêter).
     cancellable: Boolean((queued && queued.stage !== "CANCEL_REQUESTED") || (entry && !entry.controller.signal.aborted)),
@@ -653,6 +653,7 @@ export async function getOverview(siteId: string, deps: VisibilityDeps = {}): Pr
   for (const r of resultRows) if (r.promptId === null) orphanTexts.set(rowPromptKey(r), r.promptText);
   const promptIds = [...promptRows.map((p) => p.id), ...orphanTexts.keys()];
   const cells = buildMatrix({ promptIds, models: modelIds, rows: scoreRows });
+  const errorByCell = new Map(resultRows.filter((r) => r.state !== "OK").map((r) => [`${rowPromptKey(r)}\u0000${r.model}`, r.error ?? null]));
   const idByCell = new Map(resultRows.map((r) => [`${rowPromptKey(r)}\u0000${r.model}`, String(r.id)]));
   const matrix: VisibilityMatrixRow[] = promptIds.map((promptId, i) => {
     const prompt = promptRows.find((p) => p.id === promptId);
@@ -660,7 +661,7 @@ export async function getOverview(siteId: string, deps: VisibilityDeps = {}): Pr
       promptId,
       promptText: prompt?.text ?? orphanTexts.get(promptId) ?? "",
       active: prompt?.active ?? false,
-      cells: cells[i].map((c) => ({ model: c.model, state: c.state, kind: c.kind, sourceRank: c.sourceRank, brandRank: c.brandRank, sentiment: c.sentiment, resultId: idByCell.get(`${promptId}\u0000${c.model}`) ?? null })),
+      cells: cells[i].map((c) => ({ model: c.model, state: c.state, kind: c.kind, sourceRank: c.sourceRank, brandRank: c.brandRank, sentiment: c.sentiment, resultId: idByCell.get(`${promptId}\u0000${c.model}`) ?? null, ...(c.state === "failed" ? { error: errorByCell.get(`${promptId}\u0000${c.model}`) ?? null } : {}) })),
     };
   });
 
@@ -1006,7 +1007,7 @@ export async function processDurableVisibilityRun(siteId: string, runId: string,
     await finishRun(runId, report, { cancelled: activeSignal.aborted });
     if (report.stopReason === "model_unavailable") {
       await prisma.seoCollectionJob.updateMany({ where: { id: lease.id, leaseToken: lease.leaseToken, status: "RUNNING" }, data: {
-        status: "FAILED", stage: "MODEL_UNAVAILABLE", error: MODEL_UNAVAILABLE_MESSAGE,
+        status: "FAILED", stage: "MODEL_UNAVAILABLE", error: report.message ?? "Modèle refusé définitivement (HTTP 404).",
         activeKey: null, leaseToken: null, leaseUntil: null, finishedAt: new Date(),
       } });
       throw new Error("Relevé partiel : modèle indisponible définitivement.");

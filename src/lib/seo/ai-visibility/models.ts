@@ -34,10 +34,45 @@ export function getVisibilityModels(env: Record<string, string | undefined> = pr
   return parseVisibilityModels(env.SEO_AI_VISIBILITY_MODELS).models;
 }
 
+/** Durée pendant laquelle un modèle refusé en HTTP 404 n'est plus proposé (mémoire du processus, sans base). */
+export const UNAVAILABLE_MODEL_TTL_MS = 6 * 60 * 60 * 1000;
+
+const unavailableUntil = new Map<string, number>();
+
+/** Note qu'un modèle vient d'être refusé définitivement (404) : il sort des devis suivants pendant `UNAVAILABLE_MODEL_TTL_MS`. */
+export function markModelUnavailable(model: string, now: number = Date.now()): void {
+  unavailableUntil.set(model, now + UNAVAILABLE_MODEL_TTL_MS);
+}
+
+export function isModelKnownUnavailable(model: string, now: number = Date.now()): boolean {
+  const until = unavailableUntil.get(model);
+  if (until === undefined) return false;
+  if (until <= now) {
+    unavailableUntil.delete(model);
+    return false;
+  }
+  return true;
+}
+
+/** Vide la mémoire (tests). */
+export function resetUnavailableModels(): void {
+  unavailableUntil.clear();
+}
+
+/**
+ * Modèles à proposer : la liste configurée sans ceux connus comme indisponibles. Si tous le sont, la liste complète est
+ * gardée (mieux vaut réessayer qu'afficher un devis vide ; un nouveau 404 les écartera de nouveau).
+ */
+export function getAvailableVisibilityModels(env: Record<string, string | undefined> = process.env, now: number = Date.now()): string[] {
+  const all = getVisibilityModels(env);
+  const available = all.filter((m) => !isModelKnownUnavailable(m, now));
+  return available.length > 0 ? available : all;
+}
+
 const KNOWN_LABELS: Record<string, string> = {
   "perplexity/sonar": "Perplexity Sonar",
   "openai/gpt-4o-mini-search-preview": "GPT-4o mini Search",
-  "google/gemini-2.5-flash:online": "Gemini 2.5 Flash (web)",
+  "google/gemini-3.5-flash-lite:online": "Gemini 3.5 Flash Lite (web)",
 };
 
 /** Libellé court : nom après la « / », sans suffixe (`:nitro`…), avec « (web) » si `:online`. */
@@ -55,7 +90,7 @@ export const UNKNOWN_MODEL_COST_USD = 0.5;
 const KNOWN_COSTS_USD: Record<string, number> = {
   "perplexity/sonar": 0.015,
   "openai/gpt-4o-mini-search-preview": 0.04,
-  "google/gemini-2.5-flash:online": 0.03,
+  "google/gemini-3.5-flash-lite:online": 0.03,
 };
 
 /** Vrai si le coût du modèle est répertorié (uniquement les trois modèles par défaut, identifiants exacts). */

@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { GapRow } from "@/lib/seo/competitors-types";
-import { addFreeDomain, buildGapColumnSpecs, coverageSentence, filterGapRows, gapQueryString, normalizeQuery, parseDomainInput, toggleDomain, trackedSet, MAX_GAP_COMPETITORS_PICK } from "./gap-logic";
+import {
+  addFreeDomain,
+  buildGapColumnSpecs,
+  coverageNotes,
+  coverageSentence,
+  filterGapRows,
+  gapCoverageSentence,
+  gapQueryString,
+  normalizeQuery,
+  parseDomainInput,
+  serpGapQueryString,
+  serpGapSourceSentence,
+  shouldOfferSerpFallback,
+  toggleDomain,
+  trackedSet,
+  MAX_GAP_COMPETITORS_PICK,
+} from "./gap-logic";
 
 const row = (keyword: string, categories: GapRow["categories"]): GapRow => ({ keyword, volume: 10, difficulty: 20, intent: null, cpc: null, positions: {}, categories });
 
@@ -99,5 +115,52 @@ describe("coverageSentence", () => {
   it("sinon la taille demandée", () => {
     expect(coverageSentence(200, 200, null)).toBe("200 mots-clés sur 200 (les plus recherchés)");
     expect(coverageSentence(1, 200, null)).toBe("1 mot-clé sur 200 (les plus recherchés)");
+  });
+});
+
+describe("écart par domaine et repli gratuit", () => {
+  it("phrase de couverture : Labs par domaine, relevés, ancien format", () => {
+    expect(gapCoverageSentence({ returned: 184, limit: 500, total: null, source: "labs", coverage: [] })).toBe(
+      "184 mots-clés comparés : jusqu'à 500 mots-clés classés par domaine (les plus recherchés)",
+    );
+    expect(gapCoverageSentence({ returned: 1, limit: 15, total: 15, source: "releves" })).toBe("1 mot-clé suivi comparé sur 15 relevés");
+    expect(gapCoverageSentence({ returned: 3, limit: 500, total: 2000 })).toBe(coverageSentence(3, 500, 2000));
+  });
+
+  it("remarques : domaines inconnus de Labs, listes coupées", () => {
+    expect(coverageNotes(undefined)).toEqual([]);
+    const notes = coverageNotes([
+      { domain: "site.ci", returned: 0, total: 0, truncated: false },
+      { domain: "rival.com", returned: 500, total: 1200, truncated: true },
+      { domain: "petit.com", returned: 12, total: 12, truncated: false },
+    ]);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain("aucun mot-clé classé pour site.ci");
+    expect(notes[1]).toContain("rival.com");
+    expect(notes[1]).toContain("1\u202f200");
+  });
+
+  it("le repli gratuit n'est proposé que si l'écart Labs est impossible, en échec ou vide", () => {
+    const data = (rows: number) => ({ rows: Array.from({ length: rows }, (_, i) => row(`m${i}`, [])) }) as never;
+    expect(shouldOfferSerpFallback(null, null)).toBe(false);
+    expect(shouldOfferSerpFallback(null, "DataForSEO a refusé le paramètre « limit »")).toBe(true);
+    expect(shouldOfferSerpFallback({ status: "unsupported_location", data: null }, null)).toBe(true);
+    expect(shouldOfferSerpFallback({ status: "ready", data: data(0) }, null)).toBe(true);
+    expect(shouldOfferSerpFallback({ status: "ready", data: data(2) }, null)).toBe(false);
+    expect(shouldOfferSerpFallback({ status: "needs_call", data: null }, null)).toBe(false);
+    // Plafond atteint ou identifiants absents, sans données : c'est là que le repli sert le plus.
+    expect(shouldOfferSerpFallback({ status: "cap_reached", data: null }, null)).toBe(true);
+    expect(shouldOfferSerpFallback({ status: "not_configured", data: null }, null)).toBe(true);
+    // Avec des données (même anciennes) non vides, l'écart Labs reste affiché seul.
+    expect(shouldOfferSerpFallback({ status: "cap_reached", data: data(2) }, null)).toBe(false);
+    expect(shouldOfferSerpFallback({ status: "not_configured", data: data(2) }, null)).toBe(false);
+  });
+
+  it("adresse et phrase de source du repli", () => {
+    expect(serpGapQueryString(["a.com", "b.com"])).toBe("concurrents=a.com%2Cb.com");
+    expect(serpGapSourceSentence({ latestWeek: "2026-11-30", device: "mobile", depth: 100 })).toBe(
+      "Relevés de la semaine du 30 novembre 2026 (mobile), positions lues jusqu'à la 100e.",
+    );
+    expect(serpGapSourceSentence({ latestWeek: null, device: "desktop", depth: 20 })).toBe("Derniers relevés (ordinateur), positions lues jusqu'à la 20e.");
   });
 });

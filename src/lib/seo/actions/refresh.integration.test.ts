@@ -236,8 +236,8 @@ describe("refreshIdeas", () => {
     expect(await rows(s.id)).toHaveLength(0);
   });
 
-  it("expose les quatre générateurs par défaut", () => {
-    expect(svc.DEFAULT_GENERATORS.map((g) => g.id)).toEqual(["audit", "search", "ux", "writing"]);
+  it("expose les cinq générateurs par défaut", () => {
+    expect(svc.DEFAULT_GENERATORS.map((g) => g.id)).toEqual(["audit", "search", "ux", "writing", "indexation"]);
   });
 });
 
@@ -446,5 +446,44 @@ describe("score d'opportunité enregistré", () => {
     const sum = await svc.refreshIdeas(s.id, T1, gens);
     expect(sum).toMatchObject({ created: 0, updated: 0 });
     expect((await scoreOf(s.id, "a")).opportunityScore).toBe(50);
+  });
+});
+
+describe("idées d'indexation (lot 6)", () => {
+  const indexation = (list: IdeaCandidate[] | Error) => ({
+    id: "indexation" as const,
+    run: async () => {
+      if (list instanceof Error) throw list;
+      return list;
+    },
+  });
+  const home = (): IdeaCandidate => ({
+    type: "technical",
+    source: "gsc",
+    rule: "indexation-excluded",
+    subject: "/",
+    page: "https://alpha.com/",
+    keyword: null,
+    title: "Faire indexer la page d'accueil",
+    rationale: { raison_google: "Explorée, actuellement non indexée" },
+    priority: "high",
+  });
+
+  it("l'idée apparaît quand l'accueil est exclu, puis disparaît quand il est indexé", async () => {
+    const s = await mkSite("Alpha");
+    await svc.refreshIdeas(s.id, T0, [fixed("audit", [cand("a")]), indexation([home()])]);
+    expect((await rows(s.id)).map((r) => r.title)).toContain("Faire indexer la page d'accueil");
+    await svc.refreshIdeas(s.id, T1, [fixed("audit", [cand("a")]), indexation([])]);
+    expect((await rows(s.id)).map((r) => r.title)).not.toContain("Faire indexer la page d'accueil");
+  });
+
+  it("lecture de l'indexation en échec : le plan reste intact (aucune idée retirée), les autres idées sont mises à jour", async () => {
+    const s = await mkSite("Alpha");
+    await svc.refreshIdeas(s.id, T0, [fixed("audit", [cand("a"), cand("old")]), indexation([home()])]);
+    const sum = await svc.refreshIdeas(s.id, T1, [fixed("audit", [cand("a", { title: "Mis à jour" })]), indexation(new Error("lecture impossible"))]);
+    expect(sum.failedGenerators).toEqual(["indexation"]);
+    expect(sum.removed).toBe(0);
+    const list = await rows(s.id);
+    expect(list.map((r) => r.title)).toEqual(expect.arrayContaining(["Faire indexer la page d'accueil", "Traiter old", "Mis à jour"]));
   });
 });

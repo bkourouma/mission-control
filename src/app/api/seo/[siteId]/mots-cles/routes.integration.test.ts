@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sharedLocationsCache } from "@/lib/dataforseo/locations-cache";
 import type { DataForSeoLocation } from "@/lib/dataforseo/locations";
+import type { AddCostEstimate } from "@/lib/seo/rank-cost-core";
 import type { AddReport, AdoptReport, GscImportReport, ImportReport, SiteKeywordDto, SiteKeywordsDto } from "@/lib/seo/site-keywords";
 
 /** Faux client DataForSEO (aucun réseau) : seule la liste des lieux (gratuite) est utilisée par le suivi par ville. */
@@ -204,6 +205,40 @@ describe("routes mots-clés d'un site", () => {
       expect(list).toHaveBeenCalledTimes(1);
       const dto = (await json<SiteKeywordsDto>(await listRoute.GET(req("GET", `/${site.id}/mots-cles`), ctx<Parameters<typeof listRoute.GET>[1]>({ siteId: site.id })))).keywords.find((k) => k.query === "agence seo");
       expect(dto).toMatchObject({ locationCode: 1003, locationLabel: "Bouaké, Vallée du Bandama, Côte d'Ivoire" });
+    });
+
+    it("mot-clé suivi pour la Côte d'Ivoire puis ajouté pour Abidjan : 201 avec le refus explicite, aucun second mot-clé", async () => {
+      withDfs();
+      const site = await mkSite({ country: "ci" });
+      expect((await post(site.id, { query: "agence web" })).status).toBe(201);
+      const res = await post(site.id, { query: "agence web", city: "Abidjan" });
+      expect(res.status).toBe(201);
+      expect(await json<AddReport>(res)).toMatchObject({
+        added: 0,
+        alreadyTracked: 1,
+        notice:
+          "« agence web » est déjà suivi pour la Côte d'Ivoire. Un mot-clé ne peut être suivi que dans un lieu à la fois pour l'instant : changez son lieu dans sa fiche.",
+      });
+      expect(await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, select: { query: true, locationCode: true } })).toEqual([{ query: "agence web", locationCode: null }]);
+    });
+
+    it("devis d'import (dryRun) : rapport, coût du premier relevé et budget du mois ; rien n'est écrit ni facturé", async () => {
+      const list = withDfs();
+      const site = await mkSite({ country: "ci" });
+      await post(site.id, { query: "deja suivi" });
+      await db.prisma.dataForSeoSpend.deleteMany();
+      await db.prisma.dataForSeoSpend.create({ data: { month: new Date().toISOString().slice(0, 7), service: "serp", costUsd: 49.95 } });
+      const body = { content: ["mot un", "mot deux", "deja suivi", ""].join("\n"), filename: "x.txt", city: "Abidjan", dryRun: true };
+      const res = await importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, body), ctx<Parameters<typeof importRoute.POST>[1]>({ siteId: site.id }));
+      expect(res.status).toBe(200);
+      const quote = await json<ImportReport & { dryRun: boolean; cost: AddCostEstimate }>(res);
+      expect(quote).toMatchObject({ dryRun: true, added: 2, alreadyTracked: 1, read: 3 });
+      expect(quote.notice).toContain("« deja suivi » est déjà suivi pour la Côte d'Ivoire.");
+      expect(quote.cost).toMatchObject({ keywords: 2, devices: 2, tasks: 4, firstPositionsUsd: 0.024, remainingUsd: 0.05, firstExceedsRemaining: false });
+      expect(list).toHaveBeenCalledTimes(1); // ville résolue (gratuit) pour un devis exact
+      expect(await db.prisma.seoKeyword.count({ where: { seoSiteId: site.id } })).toBe(1);
+      expect(await db.prisma.dataForSeoSpend.count()).toBe(1);
+      await db.prisma.dataForSeoSpend.deleteMany();
     });
 
     it("sans ville : lieu du site (locationCode nul) et aucun appel à DataForSEO, même non configuré", async () => {

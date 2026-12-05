@@ -9,7 +9,9 @@ import { countOpenAlerts, listAlerts } from "@/lib/seo/alerts/queries";
 import type { TaskMarker } from "@/lib/seo/actions/types";
 import { loadTaskMarkers, MAX_MARKER_RANGE_DAYS } from "@/lib/seo/actions/markers";
 import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
-import type { HealthBlock, OpenAlertsBlock, ProjectCard, ProjectsDashboard, VisibilityBlock } from "@/lib/seo/dashboard-types";
+import { homeExclusionCardText } from "@/lib/seo/indexation/labels";
+import { getHomeIndexationBatch } from "@/lib/seo/indexation/read";
+import type { HealthBlock, OpenAlertsBlock, ProjectCard, ProjectCardIndexation, ProjectsDashboard, VisibilityBlock } from "@/lib/seo/dashboard-types";
 import { loadSiteRankBlocks } from "@/lib/seo/rank-queries";
 import { getPagespeedKeyState } from "@/lib/seo/speed/pagespeed-client";
 import { getHomeSpeedCompactBatch } from "@/lib/seo/speed/read";
@@ -78,7 +80,7 @@ export interface ProjectsDashboardOptions {
 
 /**
  * Toutes les cartes de la page « Projets », rangées par dossier. Requêtes : sites, dossiers, GscDay, la lecture groupée des positions
- * (8 au plus) celle de la vitesse (3 au plus), celle de la santé (3) puis celle des alertes ouvertes (1), quel que soit le nombre de sites. Sites archivés exclus sauf `includeArchived`.
+ * (8 au plus) celle de la vitesse (3 au plus), celle de la santé (3), celle des alertes ouvertes (1) puis celle des inspections d'indexation (1), quel que soit le nombre de sites. Sites archivés exclus sauf `includeArchived`.
  */
 export async function loadProjectsDashboard(opts: ProjectsDashboardOptions = {}): Promise<ProjectsDashboard> {
   const now = opts.now ?? new Date();
@@ -158,6 +160,19 @@ export async function loadProjectsDashboard(opts: ProjectsDashboardOptions = {})
     console.error("[seo/dashboard] alertes", err);
   }
 
+  // Indexation de l'accueil (sites actifs) : UNE lecture groupée des inspections déjà enregistrées, aucune inspection lancée.
+  const indexationOf = new Map<string, ProjectCardIndexation>();
+  try {
+    const statuses = await getHomeIndexationBatch(sites.filter((s) => !s.archivedAt), { now });
+    for (const [siteId, status] of statuses) {
+      const text = homeExclusionCardText(status);
+      if (text) indexationOf.set(siteId, text);
+    }
+  } catch (err) {
+    // Des inspections illisibles ne doivent pas casser la page : aucune carte ne porte de bandeau d'indexation.
+    console.error("[seo/dashboard] indexation", err);
+  }
+
   const cards: ProjectCard[] = sites.map((s) => ({
     id: s.id,
     name: s.name,
@@ -171,6 +186,7 @@ export async function loadProjectsDashboard(opts: ProjectsDashboardOptions = {})
     visibility: visibilityOf.get(s.id) ?? { state: "NO_KEYWORDS" },
     speed: speedBlockFromCompact(speedOf[s.id] ?? null, keyConfigured),
     openAlerts: alertsOf[s.id] ?? 0,
+    indexation: indexationOf.get(s.id) ?? null,
   }));
 
   return { trafficRange: { from: current.from, to }, groups: groupByFolder(cards, folders), activeCount, archivedCount };

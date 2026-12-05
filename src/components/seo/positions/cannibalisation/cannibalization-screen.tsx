@@ -1,4 +1,4 @@
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, CircleDashed } from "lucide-react";
 import { PositionValue } from "@/components/seo/rank/cells";
 import { IMPRESSIONS_MENTION, impressionDemandTitle } from "@/components/seo/rank/estimation";
 import { Panel, PageUrl } from "@/components/seo/rank/panel";
@@ -8,7 +8,7 @@ import { formatCount } from "@/components/seo/ui/format";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import type { CannibalizationView } from "@/lib/seo/rank-metrics-types";
 import { cn } from "@/lib/utils";
-import { adviceFor, currentIsTarget, HEALTH_LABELS, healthLevel, healthSentence, healthText, sortCannibalized, weeksText, type HealthLevel } from "./logic";
+import { adviceFor, currentIsTarget, emptyStateText, HEALTH_LABELS, healthLevel, healthSentence, healthText, sortCannibalized, weeksText, type HealthLevel } from "./logic";
 
 const LEVEL_TEXT: Record<HealthLevel, string> = { good: "text-ok", warn: "text-high", bad: "text-urgent", unknown: "text-muted-foreground" };
 const LEVEL_BAR: Record<HealthLevel, string> = { good: "bg-ok", warn: "bg-high", bad: "bg-urgent", unknown: "bg-muted-foreground/40" };
@@ -19,6 +19,7 @@ export function CannibalizationScreen({ view }: { view: CannibalizationView }) {
   const level = healthLevel(view.healthPct);
   const count = view.cannibalized.length;
   const list = sortCannibalized(view.cannibalized);
+  const empty = emptyStateText(view.healthPct, view.rankedKeywords);
 
   return (
     <div className="space-y-6">
@@ -62,11 +63,11 @@ export function CannibalizationScreen({ view }: { view: CannibalizationView }) {
 
       {count === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-4 py-10 text-center">
-          <span className="flex size-10 items-center justify-center rounded-full bg-ok/15 text-ok">
-            <CheckCircle2 className="size-5" aria-hidden />
+          <span className={cn("flex size-10 items-center justify-center rounded-full", empty.celebrate ? "bg-ok/15 text-ok" : "bg-muted text-muted-foreground")}>
+            {empty.celebrate ? <CheckCircle2 className="size-5" aria-hidden /> : <CircleDashed className="size-5" aria-hidden />}
           </span>
-          <h2 className="text-sm font-medium">Aucune cannibalisation détectée</h2>
-          <p className="max-w-md text-sm text-muted-foreground">Sur cette période, une seule page de votre site se classe pour chacun de vos mots-clés. Continuez ainsi.</p>
+          <h2 className="max-w-md text-sm font-medium">{empty.title}</h2>
+          {empty.body && <p className="max-w-md text-sm text-muted-foreground">{empty.body}</p>}
         </div>
       ) : (
         <Panel

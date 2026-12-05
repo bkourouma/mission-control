@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { AiError } from "@/lib/seo/ai/errors";
 import type { AiCallOptions, AiState, AiTextStream } from "@/lib/seo/ai/types";
 import { emptyBrief, type ContentBrief, type WritingDocumentDto } from "@/lib/seo/writing/types";
+import { ARTICLE_INCOMPLETE_STATUS } from "@/components/seo/writing/generation-logic";
 
 /** Route de génération d'article contre une VRAIE base SQLite temporaire ; le client IA est simulé (aucun appel réseau). */
 
@@ -25,6 +26,8 @@ let dir: string;
 let db: typeof import("@/lib/db");
 let listRoute: typeof import("../../route");
 let route: typeof import("./route");
+// Importé après DATABASE_URL (il charge `@/lib/db` par ses dépendances).
+let article: typeof import("@/lib/seo/writing/article");
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-writegen-"));
@@ -34,6 +37,7 @@ beforeAll(async () => {
   db = await import("@/lib/db");
   listRoute = await import("../../route");
   route = await import("./route");
+  article = await import("@/lib/seo/writing/article");
 }, 120_000);
 
 afterAll(async () => {
@@ -81,21 +85,22 @@ async function createDoc(siteId: string, brief: ContentBrief | null = usableBrie
   return doc;
 }
 
-const result = (text: string, truncated = false) => ({
+const result = (text: string, truncated = false, costUsd = 0.0123) => ({
   text,
-  usage: { inputTokens: 1200, outputTokens: 800, cachedTokens: 0, costUsd: 0.0123, costSource: "reported" as const },
+  usage: { inputTokens: 1200, outputTokens: 800, cachedTokens: 0, costUsd, costSource: "reported" as const },
   model: "modele/test",
   truncated,
+  finishReason: truncated ? "length" : "stop",
 });
 
-function streamOf(chunks: string[], opts: { fail?: unknown; truncated?: boolean } = {}): AiTextStream {
+function streamOf(chunks: string[], opts: { fail?: unknown; truncated?: boolean; costUsd?: number } = {}): AiTextStream {
   return {
     async *[Symbol.asyncIterator]() {
       for (const c of chunks) yield c;
       if (opts.fail) throw opts.fail;
     },
     async result() {
-      return result(chunks.join(""), opts.truncated);
+      return result(chunks.join(""), opts.truncated, opts.costUsd);
     },
   };
 }
@@ -145,7 +150,10 @@ describe("POST /redaction/documents/[docId]/generer", () => {
     // Le client IA simulé reçoit l'usage, l'effort et les rattachements.
     expect(ai.aiStream).toHaveBeenCalledTimes(1);
     const options = ai.aiStream.mock.calls[0][0];
-    expect(options).toMatchObject({ usage: "article", effort: "high", siteId: site.id, documentId: doc.id });
+    expect(options).toMatchObject({ usage: "article", siteId: site.id, documentId: doc.id, reasoningBudget: article.articleTokenBudget(usableBrief()).reasoning });
+    expect(options.effort).not.toBe("high");
+    // Le texte visible garde tout son budget : la limite totale ajoute la marge de raisonnement.
+    expect(options.maxOutputTokens).toBe(article.articleTokenBudget(usableBrief()).total);
     expect(options.user).toContain("Plus court");
   });
 
@@ -177,13 +185,84 @@ describe("POST /redaction/documents/[docId]/generer", () => {
     expect(ai.aiStream.mock.calls[0][0].user).toContain("aucune source n'est fournie");
   });
 
-  it("réponse tronquée : version enregistrée et truncated vrai", async () => {
+  it("réponse tronquée avec texte : version « incomplète » enregistrée, événement error 413 (jamais un succès muet)", async () => {
     const site = await mkSite();
     const doc = await createDoc(site.id);
     ai.aiStream.mockReturnValue(streamOf(["<p>Long texte</p>"], { truncated: true }));
     const events = await readSse(await post(site.id, doc.id));
-    expect(events.at(-1)).toMatchObject({ type: "done", truncated: true, aborted: false });
-    expect((await versionsOf(doc.id)).some((v) => v.kind === "AI_GENERATION")).toBe(true);
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    const last = events.at(-1) as Ev;
+    expect(last).toMatchObject({ type: "error", status: 413, code: "truncated" });
+    expect(last.error).toContain("L'article est incomplet");
+    expect(last.error).toContain("Rédiger la suite");
+    expect(last.version).toMatchObject({ kind: "AI_GENERATION", label: "Génération incomplète (limite de longueur atteinte)" });
+    expect((last.document as WritingDocumentDto).status).toBe("DRAFT");
+    const generated = (await versionsOf(doc.id)).filter((v) => v.kind === "AI_GENERATION");
+    expect(generated).toHaveLength(1);
+    expect(generated[0].content).toContain("Long texte");
+    expect(await statusOf(doc.id)).toBe("DRAFT");
+    expect(ai.aiStream).toHaveBeenCalledTimes(1);
+  });
+
+  it("le statut d'un article incomplet est celui que l'écran reconnaît", () => {
+    expect(ARTICLE_INCOMPLETE_STATUS).toBe(413);
+  });
+
+  it("sortie vide + limite atteinte : une relance (raisonnement coupé) puis succès ; coûts des deux appels additionnés", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    ai.aiStream.mockReturnValueOnce(streamOf([], { truncated: true, costUsd: 0.0028 })).mockReturnValueOnce(streamOf(["<h2>Bulletin</h2><p>Texte relancé</p>"], { costUsd: 0.0031 }));
+    const events = await readSse(await post(site.id, doc.id));
+    expect(ai.aiStream).toHaveBeenCalledTimes(2);
+    expect(ai.aiStream.mock.calls[1][0]).toMatchObject({ usage: "article", reasoningBudget: "off" });
+    const done = events.at(-1) as Ev;
+    expect(done).toMatchObject({ type: "done", truncated: false, aborted: false, usage: { costUsd: 0.0059, attempts: 2 } });
+    expect(done.version).toMatchObject({ kind: "AI_GENERATION", label: "Génération IA" });
+    expect((done.document as WritingDocumentDto).content).toContain("Texte relancé");
+    expect(await statusOf(doc.id)).toBe("DRAFT");
+  });
+
+  it("sortie vide deux fois : événement error 502 en français, jamais done, aucune version, statut DRAFT", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    ai.aiStream.mockReturnValueOnce(streamOf([], { truncated: true, costUsd: 0.0028 })).mockReturnValueOnce(streamOf([], { truncated: true, costUsd: 0.0027 }));
+    const events = await readSse(await post(site.id, doc.id));
+    expect(ai.aiStream).toHaveBeenCalledTimes(2);
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    const last = events.at(-1) as Ev;
+    expect(last).toMatchObject({ type: "error", status: 502 });
+    expect(last.error).toContain("L'IA n'a produit aucun texte");
+    expect(last.error).toContain("Aucune version n'a été créée");
+    expect(last.error).toContain("0,0055 $");
+    expect((await versionsOf(doc.id)).filter((v) => v.kind === "AI_GENERATION")).toHaveLength(0);
+    expect(await statusOf(doc.id)).toBe("DRAFT");
+    const stored = await db.prisma.seoWritingDocument.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(stored.content).toBe(doc.content);
+  });
+
+  it("sortie vide sans limite atteinte : une relance aussi ; vide deux fois → error 502 au message neutre", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    ai.aiStream.mockReturnValueOnce(streamOf([], { costUsd: 0.0012 })).mockReturnValueOnce(streamOf([], { costUsd: 0.0011 }));
+    const events = await readSse(await post(site.id, doc.id));
+    expect(ai.aiStream).toHaveBeenCalledTimes(2);
+    expect(ai.aiStream.mock.calls[1][0]).toMatchObject({ reasoningBudget: "off" });
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "error", status: 502 });
+    const message = (events.at(-1) as Ev).error as string;
+    expect(message).toContain("L'IA n'a renvoyé aucun texte, même après une relance automatique");
+    expect(message).not.toContain("limite de longueur");
+    expect(message).toContain("0,0023 $");
+    expect(await statusOf(doc.id)).toBe("DRAFT");
+  });
+
+  it("sortie vide (motif stop) puis relance réussie : done avec l'article", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    ai.aiStream.mockReturnValueOnce(streamOf([], { costUsd: 0.0012 })).mockReturnValueOnce(streamOf(["<p>Texte relancé</p>"], { costUsd: 0.003 }));
+    const events = await readSse(await post(site.id, doc.id));
+    expect(ai.aiStream).toHaveBeenCalledTimes(2);
+    expect(events.at(-1)).toMatchObject({ type: "done", usage: { costUsd: 0.0042, attempts: 2 } });
   });
 
   it("annulation en cours de flux : texte partiel conservé (Génération interrompue), statut DRAFT", async () => {
@@ -334,5 +413,104 @@ describe("POST /redaction/documents/[docId]/generer", () => {
     expect(((await res.json()) as { error: string }).error).toContain("plafond mensuel d'IA est atteint");
     expect(ai.aiStream).not.toHaveBeenCalled();
     expect(await statusOf(doc.id)).toBe("DRAFT");
+  });
+});
+
+const get = (siteId: string, docId: string) =>
+  route.GET(new NextRequest(`http://localhost/api/seo${path(siteId, docId)}`), ctx<Parameters<typeof route.GET>[1]>({ siteId, docId }));
+
+type QuoteBody = { quote: { maxCostUsd: number; firstAttemptMaxCostUsd: number; maxOutputTokens: number; remainingUsd: number; capUsd: number; blocked: string | null; model: string } };
+
+describe("GET /redaction/documents/[docId]/generer (devis)", () => {
+  it("devis sans appel IA : coût maximal relance comprise, plafond restant, rien d'écrit", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    const res = await get(site.id, doc.id);
+    expect(res.status).toBe(200);
+    const { quote } = (await res.json()) as QuoteBody;
+    expect(quote.model).toBe("modele/test");
+    expect(quote.firstAttemptMaxCostUsd).toBeGreaterThan(0);
+    expect(quote.maxCostUsd).toBeCloseTo(quote.firstAttemptMaxCostUsd * 2, 6);
+    expect(quote.maxOutputTokens).toBe(article.articleTokenBudget(usableBrief()).total);
+    expect(quote.capUsd).toBeGreaterThan(0);
+    expect(quote.remainingUsd).toBe(quote.capUsd);
+    expect(quote.blocked).toBeNull();
+    expect(ai.aiStream).not.toHaveBeenCalled();
+    expect(await db.prisma.seoAiSpend.count()).toBe(0);
+    expect(await statusOf(doc.id)).toBe("DRAFT");
+  });
+
+  it("plafond insuffisant pour l'appel : blocked porte le message du refus", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    const { quote: q0 } = (await (await get(site.id, doc.id)).json()) as QuoteBody;
+    await db.prisma.seoAiSpend.create({ data: { month: new Date().toISOString().slice(0, 7), usage: "brief", model: "m", costUsd: q0.capUsd - q0.firstAttemptMaxCostUsd / 2 } });
+    const { quote } = (await (await get(site.id, doc.id)).json()) as QuoteBody;
+    expect(quote.blocked).toContain("Le plafond mensuel d'IA ne permet pas cette génération");
+  });
+
+  it("brief vide : 409 ; IA non configurée : 503 ; document inconnu : 404", async () => {
+    const site = await mkSite();
+    const empty = await createDoc(site.id, null);
+    expect((await get(site.id, empty.id)).status).toBe(409);
+    expect((await get(site.id, "inconnu")).status).toBe(404);
+    ai.state = { configured: false, model: "modele/test", message: "L'IA n'est pas configurée." };
+    const doc = await createDoc(site.id);
+    expect((await get(site.id, doc.id)).status).toBe(503);
+  });
+});
+
+describe("POST /redaction/documents/[docId]/generer avec le devis confirmé (maxCostUsd)", () => {
+  it("montant confirmé = premier appel du devis : la génération part", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    const { quote } = (await (await get(site.id, doc.id)).json()) as QuoteBody;
+    ai.aiStream.mockReturnValue(streamOf(["<p>Texte</p>"]));
+    const res = await post(site.id, doc.id, { maxCostUsd: quote.firstAttemptMaxCostUsd });
+    expect(res.status).toBe(200);
+    expect((await readSse(res)).at(-1)).toMatchObject({ type: "done" });
+    expect(ai.aiStream).toHaveBeenCalledTimes(1);
+  });
+
+  it("estimation au lancement au-dessus du montant confirmé : 409 cost_changed en JSON avec le devis à jour, sans flux ni dépense", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    const { quote: before } = (await (await get(site.id, doc.id)).json()) as QuoteBody;
+    // Le brief s'allonge entre le devis et le lancement : le premier appel coûte plus cher.
+    const longer: ContentBrief = { ...usableBrief(), outline: Array.from({ length: 30 }, (_, i) => ({ level: 2 as const, title: `Partie ${i + 1} : une section plus détaillée du plan` })) };
+    await db.prisma.seoWritingDocument.update({ where: { id: doc.id }, data: { brief: JSON.stringify(longer) } });
+
+    const res = await post(site.id, doc.id, { maxCostUsd: before.firstAttemptMaxCostUsd });
+    expect(res.status).toBe(409);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    const body = (await res.json()) as { error: string; code: string } & QuoteBody;
+    expect(body.code).toBe("cost_changed");
+    expect(body.error).toMatch(/^Le coût estimé a changé : /);
+    expect(body.error).toContain("Rien n'a été lancé ni facturé");
+    expect(body.quote.firstAttemptMaxCostUsd).toBeGreaterThan(before.firstAttemptMaxCostUsd);
+    expect(body.quote.blocked).toBeNull();
+    expect(ai.aiStream).not.toHaveBeenCalled();
+    expect(await db.prisma.seoAiSpend.count()).toBe(0);
+    expect(await statusOf(doc.id)).toBe("DRAFT");
+    expect((await versionsOf(doc.id)).filter((v) => v.kind === "AI_GENERATION")).toHaveLength(0);
+
+    // Le nouveau devis confirmé : la génération part.
+    ai.aiStream.mockReturnValue(streamOf(["<p>Texte</p>"]));
+    const again = await post(site.id, doc.id, { maxCostUsd: body.quote.firstAttemptMaxCostUsd });
+    expect(again.status).toBe(200);
+    await readSse(again);
+  });
+
+  it("montant 0 : 409 ; montant négatif ou illisible : 400 ; sans montant (superviseur, anciens appelants) : comportement inchangé", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    expect((await post(site.id, doc.id, { maxCostUsd: 0 })).status).toBe(409);
+    expect((await post(site.id, doc.id, { maxCostUsd: -1 })).status).toBe(400);
+    expect((await post(site.id, doc.id, { maxCostUsd: "0,05" })).status).toBe(400);
+    expect(ai.aiStream).not.toHaveBeenCalled();
+    ai.aiStream.mockReturnValue(streamOf(["<p>Ok</p>"]));
+    const res = await post(site.id, doc.id, {});
+    expect(res.status).toBe(200);
+    await readSse(res);
   });
 });

@@ -77,6 +77,8 @@ function SortHeader({
 /**
  * Table des idées de mots-clés : tri, pagination et sélection (sur la clé `idea.keyword`).
  * Les valeurs inconnues s'affichent « — » et passent toujours en fin de tri.
+ * `marketLabel` étiquette chaque idée par marché (idées élargies à un marché de référence : leurs volumes sont ceux de ce
+ * marché) ; `selectable={false}` retire la sélection (table en lecture seule).
  */
 export function IdeasTable({
   ideas,
@@ -84,12 +86,18 @@ export function IdeasTable({
   onSelectionChange,
   pageSize: initialPageSize = 25,
   className,
+  marketLabel,
+  selectable = true,
 }: {
   ideas: KeywordIdea[];
   selected: ReadonlySet<string>;
   onSelectionChange: (selected: Set<string>) => void;
   pageSize?: number;
   className?: string;
+  /** Marché des idées (« France ») : étiquette sur chaque ligne et dans la légende de la table. */
+  marketLabel?: string;
+  /** Faux : pas de cases à cocher ni de barre de sélection. */
+  selectable?: boolean;
 }) {
   const uid = useId();
   const [sort, setSort] = useState<IdeaSort | null>(null);
@@ -125,31 +133,38 @@ export function IdeasTable({
 
   return (
     <div className={cn("min-w-0 space-y-3", className)}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-        <p role="status" aria-live="polite" className="font-medium tabular-nums">
-          {selectedLabel(selectedCount)}
-        </p>
-        <Button type="button" variant="outline" size="sm" disabled={allSelected} onClick={() => onSelectionChange(selectAllIdeas(ideas))}>
-          Tout sélectionner ({formatCount(ideas.length)})
-        </Button>
-        <Button type="button" variant="ghost" size="sm" disabled={selectedCount === 0} onClick={() => onSelectionChange(clearSelection())}>
-          Désélectionner
-        </Button>
-      </div>
+      {selectable && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+          <p role="status" aria-live="polite" className="font-medium tabular-nums">
+            {selectedLabel(selectedCount)}
+          </p>
+          <Button type="button" variant="outline" size="sm" disabled={allSelected} onClick={() => onSelectionChange(selectAllIdeas(ideas))}>
+            Tout sélectionner ({formatCount(ideas.length)})
+          </Button>
+          <Button type="button" variant="ghost" size="sm" disabled={selectedCount === 0} onClick={() => onSelectionChange(clearSelection())}>
+            Désélectionner
+          </Button>
+        </div>
+      )}
 
       <div className="max-w-full overflow-x-auto rounded-xl border border-border">
         <table className="w-full min-w-0 border-collapse text-sm">
-          <caption className="sr-only">Idées de mots-clés : sélection, mot-clé, volume, difficulté, intention, coût par clic, nombre de mots, éléments de page de résultats et tendance</caption>
+          <caption className="sr-only">
+            {marketLabel ? `Idées de mots-clés du marché ${marketLabel} (volumes : ${marketLabel}) : ` : "Idées de mots-clés : "}
+            {selectable ? "sélection, " : ""}mot-clé, volume, difficulté, intention, coût par clic, nombre de mots, éléments de page de résultats et tendance
+          </caption>
           <thead className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
             <tr>
-              <th scope="col" className="w-10 px-2 py-2">
-                <Checkbox
-                  aria-label="Sélectionner les idées de cette page"
-                  checked={pageState === "checked"}
-                  indeterminate={pageState === "indeterminate"}
-                  onCheckedChange={() => onSelectionChange(togglePageSelection(selected, pageKeywords))}
-                />
-              </th>
+              {selectable && (
+                <th scope="col" className="w-10 px-2 py-2">
+                  <Checkbox
+                    aria-label="Sélectionner les idées de cette page"
+                    checked={pageState === "checked"}
+                    indeterminate={pageState === "indeterminate"}
+                    onCheckedChange={() => onSelectionChange(togglePageSelection(selected, pageKeywords))}
+                  />
+                </th>
+              )}
               <SortHeader sortKey="keyword" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
               <SortHeader sortKey="volume" help={INDICATOR_HELP.volume} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" />
               <SortHeader sortKey="difficulty" help={INDICATOR_HELP.difficulty} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
@@ -171,18 +186,26 @@ export function IdeasTable({
           </thead>
           <tbody>
             {rows.map((idea) => {
-              const isSelected = selected.has(idea.keyword);
+              const isSelected = selectable && selected.has(idea.keyword);
               return (
                 <tr key={idea.keyword} className={cn("border-b border-border/60 last:border-0", isSelected && "bg-primary/10")}>
-                  <td className="px-2 py-2">
-                    <Checkbox
-                      aria-label={`Sélectionner « ${idea.keyword} »`}
-                      checked={isSelected}
-                      onCheckedChange={() => onSelectionChange(toggleKeyword(selected, idea.keyword))}
-                    />
-                  </td>
+                  {selectable && (
+                    <td className="px-2 py-2">
+                      <Checkbox
+                        aria-label={`Sélectionner « ${idea.keyword} »`}
+                        checked={isSelected}
+                        onCheckedChange={() => onSelectionChange(toggleKeyword(selected, idea.keyword))}
+                      />
+                    </td>
+                  )}
                   <th scope="row" className="min-w-0 max-w-[16rem] px-2 py-2 text-left font-medium break-words">
                     {idea.keyword}
+                    {marketLabel && (
+                      <span className="ml-2 inline-flex items-center rounded-md border border-border px-1.5 py-0.5 align-middle text-[11px] font-normal text-muted-foreground">
+                        <span className="sr-only">Marché : </span>
+                        {marketLabel}
+                      </span>
+                    )}
                   </th>
                   <td className="px-2 py-2 text-right tabular-nums">{formatVolume(idea.volume)}</td>
                   <td className="px-2 py-2">

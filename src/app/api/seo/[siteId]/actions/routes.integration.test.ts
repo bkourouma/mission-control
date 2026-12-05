@@ -278,6 +278,7 @@ describe("POST /actions/taches/depuis-audit", () => {
     expect(first.status).toBe(201);
     const a = await json<{ task: SeoTaskDto; created: boolean }>(first);
     expect(a.created).toBe(true);
+    expect(a).toHaveProperty("ideaId", null); // aucune idée équivalente en base : la réponse le dit
     expect(a.task).toMatchObject({ siteId: site.id, sourceKind: "audit_issue", sourceId: `check:${issue.checkId}`, type: "technical", priority: "HIGH" });
     const second = await post(site.id, { issueId: issue.id });
     expect(second.status).toBe(200);

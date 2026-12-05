@@ -13,7 +13,7 @@ import type { IsoDay, KeywordGapCategory, KeywordIntent, PositionBucketId, RankD
 
 /** Écart de mots-clés : 6 domaines au plus, le site compris (site + 5 concurrents) — décision de l'utilisateur (spec F12 : 5). */
 export const MAX_GAP_DOMAINS = 6;
-/** Nombre de mots-clés demandés à Labs pour l'écart (le coût dépend de ce nombre) ; défaut 500. */
+/** Nombre de mots-clés classés demandés à Labs PAR domaine pour l'écart (un appel par domaine, coût proportionnel) ; défaut 500. */
 export const GAP_LIMITS = [200, 500, 1000] as const;
 export const DEFAULT_GAP_LIMIT = 500;
 /** Mots-clés demandés à Labs (ranked_keywords) pour la vue d'un domaine, triés par trafic estimé décroissant. */
@@ -246,7 +246,8 @@ export interface VariationsReport {
  *  - `needs_call`            : pas de cache valide (`data` = ancien cache périmé, ou null) ; l'appel est possible ;
  *  - `not_configured`        : identifiants DataForSEO absents ; `data` = cache éventuel ;
  *  - `cap_reached`           : plafond mensuel atteint ou estimation supérieure au reste ; `data` = cache éventuel ;
- *  - `unsupported_location`  : pays du site sans code de lieu DataForSEO connu.
+ *  - `unsupported_location`  : pays du site sans code de lieu DataForSEO connu, ou langue du site non couverte par Labs
+ *                              pour ce pays (le message nomme le paramètre en cause ; aucun appel, aucune estimation).
  */
 export type LabsStatus = "ready" | "needs_call" | "not_configured" | "cap_reached" | "unsupported_location";
 
@@ -347,21 +348,63 @@ export interface GapRow {
   categories: KeywordGapCategory[];
 }
 
+/** Couverture d'un domaine dans l'écart Labs : mots-clés classés reçus et total connu de Labs. */
+export interface GapDomainCoverage {
+  domain: string;
+  /** Mots-clés classés reçus pour ce domaine (au plus la limite demandée). */
+  returned: number;
+  /** total_count de Labs pour ce domaine ; null si inconnu. */
+  total: number | null;
+  /** Vrai si Labs connaît plus de mots-clés que ceux reçus : une case « non classé » peut cacher une position au-delà. */
+  truncated: boolean;
+}
+
 export interface GapData {
   /** Domaine du site (première colonne), puis les concurrents comparés dans l'ordre demandé. */
   site: string;
   competitors: string[];
-  /** Nombre de mots-clés demandés à Labs (limite). */
+  /** Nombre de mots-clés demandés à Labs (limite), PAR domaine ; pour l'écart sur les relevés : mots-clés relevés. */
   limit: number;
-  /** Mots-clés renvoyés par Labs (les plus recherchés d'abord) et total_count de Labs si connu. */
+  /** Lignes conservées (mots-clés où au moins un domaine est classé) et total connu (null si non pertinent). */
   returned: number;
   total: number | null;
   /** Nombre de lignes par catégorie. */
   counts: Record<KeywordGapCategory, number>;
   rows: GapRow[];
+  /**
+   * Origine des positions : « labs » = mots-clés classés de chaque domaine (DataForSEO Labs, payant) ;
+   * « releves » = pages de résultats déjà relevées pour les mots-clés suivis (gratuit). Absent = « labs ».
+   */
+  source?: "labs" | "releves";
+  /** Écart Labs : couverture de chaque domaine (site en premier). */
+  coverage?: GapDomainCoverage[];
 }
 
 export type GapEnvelope = LabsEnvelope<GapData>;
+
+/**
+ * Écart GRATUIT calculé sur les relevés de positions (SeoRankCheck) de la dernière semaine : seulement les mots-clés
+ * suivis du site, positions lues dans les pages de résultats déjà relevées. Repli annoncé comme tel à l'écran.
+ */
+export interface SerpGapReport {
+  device: RankDevice;
+  /** Semaine (lundi) des relevés utilisés ; null si aucun relevé. */
+  latestWeek: IsoDay | null;
+  /** Profondeur commune des relevés (100, ou 20 si la rétention les a réduits) : au-delà, « non classé ». */
+  depth: 20 | 100;
+  /** Mots-clés relevés cette semaine-là. */
+  keywordCount: number;
+  /** null si aucun relevé. */
+  data: GapData | null;
+  /** Phrase à afficher quand `data` est null ; null sinon. */
+  message: string | null;
+}
+
+/**
+ * Valeur de `SeoLabsCache.kind` des mots-clés classés lus pour l'écart (un domaine par ligne, triés par volume, résultats
+ * naturels seulement). Distincte de « ranked_keywords » (vue d'un domaine, triée par trafic, toutes positions).
+ */
+export const GAP_RANKED_CACHE_KIND = "gap_ranked_keywords";
 
 /** Corps de POST et paramètres de GET de la route de l'écart (`concurrents` = domaines des concurrents, 1 à `MAX_GAP_DOMAINS - 1`). */
 export interface GapRequest {

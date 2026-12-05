@@ -443,3 +443,96 @@ describe("depuis une alerte", () => {
     expect(await db.prisma.seoTask.count()).toBe(1);
   });
 });
+
+describe("idée et tâche d'un même problème d'audit (lot 6)", () => {
+  async function setup() {
+    const site = await mkSite("Alpha");
+    const audit = await db.prisma.siteAudit.create({ data: { siteId: site.id, trigger: "MANUAL", status: "SUCCESS" } });
+    const page = await db.prisma.auditPage.create({ data: { auditId: audit.id, url: "https://alpha.com/produits" } });
+    const issue = await db.prisma.auditIssue.create({ data: { auditId: audit.id, checkId: "title-too-long", pageId: page.id, severity: "WARNING" } });
+    const { auditIdeaDedupKey } = await import("@/lib/seo/actions/idea-task-link");
+    const idea = await db.prisma.seoIdea.create({
+      data: {
+        siteId: site.id,
+        dedupKey: auditIdeaDedupKey(site.id, "title-too-long"),
+        type: "technical",
+        source: "audit",
+        title: "Corriger : Titres trop longs (1 page)",
+        rationale: JSON.stringify({ pages_exemples: "https://alpha.com/produits" }),
+        priority: "medium",
+        status: "NEW",
+      },
+    });
+    return { site, issue, idea };
+  }
+  const ideasSvc = () => import("@/lib/seo/actions/ideas");
+
+  it("créer la tâche renvoie l'identifiant de la tâche et passe l'idée équivalente à « Transformée en tâche » avec son lien", async () => {
+    const { site, issue, idea } = await setup();
+    const r = await svc.createTaskFromAuditIssue(site.id, issue.id, {}, NOW);
+    expect(r).toMatchObject({ created: true, ideaId: idea.id });
+    expect((await db.prisma.seoIdea.findUniqueOrThrow({ where: { id: idea.id } })).status).toBe("TASKED");
+    const listed = await (await ideasSvc()).listIdeas(site.id, { limit: 100 });
+    expect(listed.find((i) => i.id === idea.id)).toMatchObject({ status: "TASKED", taskId: r.task.id });
+    expect((await (await ideasSvc()).getIdea(site.id, idea.id)).taskId).toBe(r.task.id);
+  });
+
+  it("un second appel pour le même problème ne crée pas de doublon et renvoie la même tâche", async () => {
+    const { site, issue } = await setup();
+    const first = await svc.createTaskFromAuditIssue(site.id, issue.id, {}, NOW);
+    const second = await svc.createTaskFromAuditIssue(site.id, issue.id, {}, LATER);
+    expect(second).toMatchObject({ created: false });
+    expect(second.task.id).toBe(first.task.id);
+    expect(await db.prisma.seoTask.count()).toBe(1);
+  });
+
+  it("une idée écartée le reste ; une tâche déjà née de l'idée évite le doublon côté audit", async () => {
+    const { site, issue, idea } = await setup();
+    const fromIdea = await svc.createTaskFromIdea(site.id, idea.id, {}, NOW);
+    expect(fromIdea.idea.taskId).toBe(fromIdea.task.id);
+    const r = await svc.createTaskFromAuditIssue(site.id, issue.id, {}, LATER);
+    expect(r.created).toBe(false);
+    expect(r.task.id).toBe(fromIdea.task.id);
+    expect(await db.prisma.seoTask.count()).toBe(1);
+  });
+
+  it("idée écartée : elle n'est pas rouverte par la création de la tâche", async () => {
+    const { site, issue, idea } = await setup();
+    await db.prisma.seoIdea.update({ where: { id: idea.id }, data: { status: "DISMISSED" } });
+    await svc.createTaskFromAuditIssue(site.id, issue.id, {}, NOW);
+    expect((await db.prisma.seoIdea.findUniqueOrThrow({ where: { id: idea.id } })).status).toBe("DISMISSED");
+  });
+
+  it("supprimer la tâche rend l'idée à « Nouvelle »", async () => {
+    const { site, issue, idea } = await setup();
+    const r = await svc.createTaskFromAuditIssue(site.id, issue.id, {}, NOW);
+    await svc.deleteTask(site.id, r.task.id);
+    expect((await db.prisma.seoIdea.findUniqueOrThrow({ where: { id: idea.id } })).status).toBe("NEW");
+  });
+
+  it("sans idée équivalente : la tâche est créée, ideaId est nul", async () => {
+    const { site, issue } = await setup();
+    await db.prisma.seoIdea.deleteMany();
+    expect(await svc.createTaskFromAuditIssue(site.id, issue.id, {}, NOW)).toMatchObject({ created: true, ideaId: null });
+  });
+
+  it("la tâche issue d'une idée porte les pages concernées dans son détail", async () => {
+    const { site, idea } = await setup();
+    await db.prisma.seoIdea.update({ where: { id: idea.id }, data: { rationale: JSON.stringify({ pages_exemples: "https://alpha.com/a ; https://alpha.com/b" }), page: "/c" } });
+    const { task } = await svc.createTaskFromIdea(site.id, idea.id, {}, NOW);
+    expect(task.description).toBe("Pages concernées :\n- https://alpha.com/c\n- https://alpha.com/a\n- https://alpha.com/b");
+    expect(task.page).toBe("/c");
+  });
+
+  it("l'idée d'indexation passe devant toutes les autres idées de même priorité", async () => {
+    const { site } = await setup();
+    await db.prisma.seoIdea.create({
+      data: { siteId: site.id, dedupKey: `idea:${site.id}:indexation-excluded:%2F`, type: "technical", source: "gsc", title: "Faire indexer la page d'accueil", rationale: "{}", priority: "high", status: "NEW" },
+    });
+    await db.prisma.seoIdea.create({
+      data: { siteId: site.id, dedupKey: `idea:${site.id}:striking-distance:mot`, type: "strategy", source: "gsc", title: "Autre idée haute", rationale: "{}", priority: "high", status: "NEW", opportunityScore: 999 },
+    });
+    const listed = await (await ideasSvc()).listIdeas(site.id, { limit: 100, status: "NEW" });
+    expect(listed[0].title).toBe("Faire indexer la page d'accueil");
+  });
+});

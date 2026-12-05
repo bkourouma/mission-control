@@ -18,7 +18,7 @@
  */
 import { AiError } from "../ai/errors";
 import { analyzeAnswer } from "./analyze";
-import { estimateCallCostUsd } from "./models";
+import { estimateCallCostUsd, markModelUnavailable } from "./models";
 import type { AnalysedAnswer } from "./types";
 
 /** Échecs ponctuels de suite après lesquels le relevé s'arrête. */
@@ -61,7 +61,14 @@ export interface RunnerStore {
 
 export type RunStopReason = "completed" | "cap_reached" | "not_configured" | "auth" | "credit" | "aborted" | "too_many_failures" | "model_unavailable";
 
-export const MODEL_UNAVAILABLE_MESSAGE = "Relevé partiel : un modèle a été refusé définitivement (HTTP 404). Les réponses obtenues et leurs coûts sont conservés. Créez un nouveau relevé avec les modèles disponibles ; ce relevé historique ne sera pas relancé.";
+export const MODEL_UNAVAILABLE_MESSAGE = "Relevé partiel : un modèle a été refusé définitivement (HTTP 404). Les réponses obtenues et leurs coûts sont conservés. Il ne sera plus proposé dans le devis suivant : créez un nouveau relevé avec les modèles disponibles (ou corrigez SEO_AI_VISIBILITY_MODELS) ; ce relevé historique ne sera pas relancé.";
+/** Même cause, mais aucune réponse n'a été obtenue : ce n'est pas un relevé partiel. */
+export const MODEL_UNAVAILABLE_NO_ANSWER_MESSAGE = "Aucun modèle n'a répondu : au moins un a été refusé définitivement (HTTP 404). Corrigez la liste des modèles (variable SEO_AI_VISIBILITY_MODELS), puis créez un nouveau relevé ; ce relevé ne sera pas relancé.";
+/** Motif enregistré sur une réponse dont le modèle n'existe plus chez le fournisseur (affiché dans la cellule). */
+export const MODEL_UNAVAILABLE_RESULT_ERROR = "Modèle indisponible chez le fournisseur (HTTP 404).";
+
+/** Vrai pour l'un des deux messages « modèle refusé définitivement » (relevé non reprenable). */
+export const isModelUnavailableMessage = (m: string | null | undefined): boolean => m === MODEL_UNAVAILABLE_MESSAGE || m === MODEL_UNAVAILABLE_NO_ANSWER_MESSAGE;
 
 export interface RunReport {
   total: number;
@@ -136,10 +143,11 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
   };
 
   const unavailableModels = new Set<string>();
+  const unavailableMessage = (): string => (report.succeeded + report.alreadyDone > 0 ? MODEL_UNAVAILABLE_MESSAGE : MODEL_UNAVAILABLE_NO_ANSWER_MESSAGE);
   const stop = (reason: Exclude<RunStopReason, "completed">): RunReport => {
     const finalReason = unavailableModels.size && reason !== "aborted" ? "model_unavailable" : reason;
     report.stopReason = finalReason;
-    report.message = STOP_MESSAGES[finalReason];
+    report.message = finalReason === "model_unavailable" ? unavailableMessage() : STOP_MESSAGES[finalReason];
     report.resumable = finalReason !== "model_unavailable";
     report.costUsd = Math.round(report.costUsd * 1e6) / 1e6;
     return report;
@@ -150,7 +158,7 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
     if (input.signal?.aborted) return stop("aborted");
     if (unavailableModels.has(pair.model)) {
       report.failed += 1;
-      await input.store.saveResult({ pair, answer: null, error: "Ce modèle a déjà été refusé en HTTP 404 pendant le relevé. Cette invite n’a pas été envoyée.", costUsd: 0 });
+      await input.store.saveResult({ pair, answer: null, error: `${MODEL_UNAVAILABLE_RESULT_ERROR} Cette invite n’a pas été envoyée.`, costUsd: 0 });
       continue;
     }
 
@@ -182,7 +190,8 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
       report.costUsd += billed;
       if (error instanceof AiError && error.status === 404) {
         unavailableModels.add(pair.model);
-        await input.store.saveResult({ pair, answer: null, error: failureMessage(error), costUsd: billed });
+        markModelUnavailable(pair.model);
+        await input.store.saveResult({ pair, answer: null, error: MODEL_UNAVAILABLE_RESULT_ERROR, costUsd: billed });
         continue;
       }
       consecutiveFailures += 1;
@@ -206,7 +215,7 @@ export async function executeRun(input: ExecuteRunInput): Promise<RunReport> {
   report.costUsd = Math.round(report.costUsd * 1e6) / 1e6;
   if (unavailableModels.size) {
     report.stopReason = "model_unavailable";
-    report.message = MODEL_UNAVAILABLE_MESSAGE;
+    report.message = unavailableMessage();
     report.resumable = false;
   }
   return report;

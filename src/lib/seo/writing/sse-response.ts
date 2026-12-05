@@ -6,7 +6,9 @@
  *              sont renvoyées AVANT l'ouverture du flux, comme des réponses JSON ordinaires) ;
  * - `delta`  : `{ text }`, un fragment de texte à ajouter ;
  * - `done`   : bilan final (contenu selon la route) ;
- * - `error`  : `{ error, status }`, échec en cours de flux (message français, jamais de secret).
+ * - `error`  : `{ error, status }`, échec en cours de flux (message français, jamais de secret) ; une route peut y ajouter
+ *              des champs (`code`, bilan…), ignorés par les lecteurs qui ne les connaissent pas. Un flux qui n'a produit
+ *              aucun texte se termine par `error`, jamais par `done`.
  * Un commentaire `: ping` est envoyé régulièrement pour garder la connexion ouverte. La fermeture de la connexion par
  * le navigateur (bouton d'arrêt) annule `signal`, qui doit être transmis à l'appel IA.
  */

@@ -165,7 +165,7 @@ export function MatrixTable({
                     const insight = cellInsightText(cell);
                     const content = (
                       <span className="block">
-                        <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", style.className)}>
+                        <span className={cn("inline-flex items-center gap-1", style.className)}>
                           {style.icon}
                           {cellShortText(cell)}
                         </span>

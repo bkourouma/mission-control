@@ -37,7 +37,7 @@ beforeAll(async () => {
   catalog = await import("@/lib/seo/audit/checks-catalog");
   const pageChecks = catalog.AUDIT_CHECKS.filter((c) => c.scope === "page" && !c.informational);
   [X, Y, Z] = [pageChecks[0].id, pageChecks[1].id, pageChecks[2].id];
-  for (const id of ["A", "B", "C", "D", "E"]) await db.prisma.site.create({ data: { id, name: id, domain: `${id}.com`, scopeValue: `${id}.com` } });
+  for (const id of ["A", "B", "C", "D", "E", "F"]) await db.prisma.site.create({ data: { id, name: id, domain: `${id}.com`, scopeValue: `${id}.com` } });
 
   type Audit = { id: string; siteId: string; status?: "SUCCESS" | "FAILED" | "RUNNING"; finishedAt?: Date; health?: number; e: number; w: number; n: number; pages: number; purged?: boolean };
   const audit = (a: Audit) =>
@@ -81,6 +81,8 @@ beforeAll(async () => {
   await audit({ id: "b1", siteId: "B", finishedAt: at(9, 26), health: 11, e: 77, w: 0, n: 0, pages: 9 });
   await issue("b1", X, "ERROR", "https://b.com/secret-page");
   await audit({ id: "c1", siteId: "C", finishedAt: at(9, 10), health: 60, e: 4, w: 3, n: 2, pages: 50, purged: true });
+  await audit({ id: "f1", siteId: "F", finishedAt: at(10, 5), health: 90, e: 1, w: 2, n: 3, pages: 40 }); // juste après la période
+  await issue("f1", X, "ERROR", "https://f.com/p1");
   await audit({ id: "d0", siteId: "D", finishedAt: at(7, 1), health: 55, e: 1, w: 1, n: 1, pages: 10 }); // avant la période
 }, 60_000);
 
@@ -126,7 +128,30 @@ describe("audit : nombres", () => {
   it("dernier audit avant la période : valeur reprise avec une note", async () => {
     const m = asType(await mod.resolveAuditBlock(metric("health_score", false), ctxOf("D")), "metric");
     expect(m.value).toBe(55);
-    expect(m.note).toContain("avant le début de la période");
+    expect(m.note).toBe("Dernier audit : 1 juil. 2026 (hors période)");
+  });
+
+  it("audit terminé après la fin de la période : repris, avec la légende « hors période »", async () => {
+    const m = asType(await mod.resolveAuditBlock(metric("notices"), ctxOf("F")), "metric");
+    expect([m.value, m.previous, m.change]).toEqual([3, null, null]);
+    expect(m.note).toBe("Dernier audit : 5 oct. 2026 (hors période)");
+    const t = asType(await mod.resolveAuditBlock({ type: "table", id: "t", source: "audit", period: "report", dimension: "severity", measures: ["issues"], sortDir: "desc", limit: 5 }, ctxOf("F")), "table");
+    expect(t.rows.map((r) => r.label)).toContain("Remarque");
+    expect(t.note).toBe("Dernier audit : 5 oct. 2026 (hors période)");
+    const byDate = asType(await mod.resolveAuditBlock({ type: "table", id: "t", source: "audit", period: "report", dimension: "date", measures: ["health_score"], sortDir: "desc", limit: 5 }, ctxOf("F")), "table");
+    expect([byDate.rows.length, byDate.note]).toEqual([1, "Dernier audit : 5 oct. 2026 (hors période)"]);
+    const line = asType(await mod.resolveAuditBlock({ type: "line", id: "l", source: "audit", period: "report", measures: ["health_score"], compare: false }, ctxOf("F")), "line");
+    expect([line.series[0].points.length, line.note]).toEqual([1, "Dernier audit : 5 oct. 2026 (hors période)"]);
+  });
+
+  it("l'audit hors période n'est pas pris pour sa propre comparaison", async () => {
+    const m = asType(await mod.resolveAuditBlock(metric("health_score"), ctxOf("F")), "metric");
+    expect([m.value, m.previous]).toEqual([90, null]);
+  });
+
+  it("le libellé de la mesure des remarques est « Remarques »", async () => {
+    const m = asType(await mod.resolveAuditBlock(metric("notices"), ctxOf("A")), "metric");
+    expect(m.column.label).toBe("Remarques");
   });
 
   it("aucun audit : null et note standard", async () => {

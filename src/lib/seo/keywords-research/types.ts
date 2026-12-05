@@ -486,16 +486,51 @@ export interface StrategyTopic {
   /** Identifiant stable du sujet. */
   id: string;
   label: string;
-  /** Tous les mots-clés du sujet (pilier compris). */
+  /** Tous les mots-clés du sujet (pilier compris), hors pages de soutien. */
   keywords: StrategyKeyword[];
   pillar: StrategyPillar;
   subpages: StrategyKeyword[];
+  /**
+   * Format 2 : mots-clés isolés (aucun sujet à eux) rattachés à ce sujet, le plus proche, comme pages de soutien.
+   * Absent des stratégies enregistrées avant ce format.
+   */
+  supports?: StrategyKeyword[];
+}
+
+/** Mot-clé écarté du plan parce qu'il ne correspond ni aux mots-clés de départ ni à la fiche du site. */
+export interface StrategyDiscardedKeyword extends StrategyKeyword {
+  /** Raison en français, affichée telle quelle. */
+  reason: string;
+}
+
+/** Format du résultat produit aujourd'hui (pertinence, regroupement par mots communs, rôles des pages). */
+export const CONTENT_STRATEGY_RESULT_VERSION = 2;
+
+/** Nombre de mots-clés à partir duquel un sujet justifie une page pilier. */
+export const STRATEGY_PILLAR_MIN_KEYWORDS = 3;
+
+/**
+ * Rôle de la page principale d'un sujet, d'après son nombre de mots-clés (pages de soutien non comprises) :
+ *  - `pillar` : au moins `minKeywords` mots-clés, une page pilier et ses sous-pages ;
+ *  - `main` : 2 mots-clés, une page principale et une sous-page (pas assez pour une page pilier) ;
+ *  - `single` : un seul mot-clé, une page unique.
+ * S'applique aussi aux stratégies enregistrées avant le format 2 (un sujet d'un seul mot-clé n'y est plus « pilier »).
+ */
+export type StrategyPageRole = "pillar" | "main" | "single";
+
+export function strategyPageRole(keywordCount: number, minKeywords: number = STRATEGY_PILLAR_MIN_KEYWORDS): StrategyPageRole {
+  const min = Number.isFinite(minKeywords) && minKeywords >= 2 ? Math.floor(minKeywords) : STRATEGY_PILLAR_MIN_KEYWORDS;
+  if (keywordCount >= min) return "pillar";
+  return keywordCount >= 2 ? "main" : "single";
 }
 
 export interface ContentStrategyResult {
   seeds: string[];
   topics: StrategyTopic[];
-  /** Mots-clés qui n'ont pu être rattachés à aucun sujet. */
+  /**
+   * Mots-clés sans sujet. Format 1 : ceux dont les 10 premiers résultats n'ont pu être lus. Format 2 : les mots-clés
+   * isolés sans sujet proche, à traiter « à part ».
+   */
   unassigned: StrategyKeyword[];
   /**
    * Seuil de similarité utilisé : nombre minimal d'adresses communes dans les 10 premiers résultats
@@ -503,6 +538,12 @@ export interface ContentStrategyResult {
    */
   similarity: number;
   generatedAt: IsoDateTime;
+  /** Format du résultat : absent = 1 (un sujet par recoupement des résultats, sans filtre de pertinence). */
+  version?: number;
+  /** Format 2 : mots-clés hors sujet, exclus du plan, avec la raison. */
+  discarded?: StrategyDiscardedKeyword[];
+  /** Format 2 : seuil de mots-clés d'une page pilier utilisé pour ce résultat. */
+  pillarMinKeywords?: number;
 }
 
 export interface ContentStrategyDto {

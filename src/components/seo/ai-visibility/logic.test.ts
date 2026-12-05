@@ -280,3 +280,17 @@ describe("rang de la marque, tonalité estimée et filtres", () => {
     expect(suggestionTemplateLabel("price")).toBe("Prix");
   });
 });
+
+describe("message d'une cellule en échec", () => {
+  const cell = (error?: string | null) => ({ model: "m", state: "failed" as const, kind: "none" as const, sourceRank: null, brandRank: null, sentiment: null, resultId: "r", error });
+  it("dit que le modèle est indisponible chez le fournisseur (404)", () => {
+    expect(cellShortText(cell("Modèle indisponible chez le fournisseur (HTTP 404).")).toString()).toBe("Échec : modèle indisponible chez le fournisseur");
+    expect(cellDescription(cell("Le fournisseur a répondu HTTP 404."))).toBe("Échec : modèle indisponible chez le fournisseur");
+  });
+  it("donne la raison connue, bornée, ou « Échec » seul", () => {
+    expect(cellShortText(cell("Le fournisseur n'a pas répondu à temps."))).toBe("Échec : Le fournisseur n'a pas répondu à temps");
+    expect(cellShortText(cell("x".repeat(300))).length).toBeLessThan(110);
+    expect(cellShortText(cell(null))).toBe("Échec");
+    expect(cellShortText(cell(undefined))).toBe("Échec");
+  });
+});

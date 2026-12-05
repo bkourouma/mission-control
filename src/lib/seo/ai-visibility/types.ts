@@ -33,7 +33,7 @@ export const VISIBILITY_ANSWER_MAX_TOKENS = 700;
 /** Modèles par défaut (identifiants OpenRouter), réglables par `SEO_AI_VISIBILITY_MODELS`. */
 export const DEFAULT_VISIBILITY_MODELS = [
   "perplexity/sonar",
-  "google/gemini-2.5-flash:online",
+  "google/gemini-3.5-flash-lite:online",
 ] as const;
 
 /** Origine d'une invite. */

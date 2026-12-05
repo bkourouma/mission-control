@@ -4,6 +4,8 @@
  * Chaque opération renvoie un NOUVEAU brief : `{ ok: true, brief }`. Une saisie invalide renvoie
  * `{ ok: false, error }` (message français, à afficher sous le champ) et ne modifie rien.
  */
+import { formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
+import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import { MAX_BRIEF_QUESTIONS, questionDetailsFor } from "@/lib/seo/writing/brief-questions";
 import {
   BRIEF_AI_LIMITS,
@@ -15,6 +17,7 @@ import {
   type BriefTerm,
   type ContentBrief,
 } from "@/lib/seo/writing/types";
+import { costChangedMessage, isCostChangedError } from "./generation-logic";
 
 export type BriefEdit = { ok: true; brief: ContentBrief } | { ok: false; error: string };
 
@@ -130,9 +133,12 @@ export function updateTerm(brief: ContentBrief, index: number, patch: Partial<Br
   return done({ ...brief, terms: brief.terms.map((t, i) => (i === index ? { term: text, weight, occurrences } : t)) });
 }
 
-/** Copie triée du plus lourd au plus léger (à poids égal : ordre alphabétique). Ne modifie pas la liste reçue. */
+/**
+ * Copie triée du plus lourd au plus léger. À poids égal, l'ordre reçu est conservé : celui du brief construit, déjà classé par
+ * importance (nombre de pages, puis occurrences), jamais l'ordre alphabétique. Ne modifie pas la liste reçue.
+ */
 export function sortTermsByWeight(terms: readonly BriefTerm[]): BriefTerm[] {
-  return [...terms].sort((a, b) => b.weight - a.weight || a.term.localeCompare(b.term, "fr"));
+  return [...terms].sort((a, b) => b.weight - a.weight);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -288,4 +294,153 @@ export function readabilityTargetLabel(brief: ContentBrief): string {
   const label = READABILITY_LEVELS.find((l) => l.id === brief.readability.level)?.label ?? "Très difficile";
   const index = Number.isFinite(brief.readability.index) ? Math.round(brief.readability.index) : null;
   return index === null ? label : `${label} (indice ${nf.format(index)})`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Devis                                                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Part d'un devis, en dollars, arrondie par excès au millième (« 0,024 $ ») : un majorant ne s'arrondit jamais vers le bas,
+ * et la somme des parts reste lisible à côté du total arrondi au centime.
+ */
+export function formatBriefUsd(usd: number): string {
+  const v = Number.isFinite(usd) && usd > 0 ? Math.ceil(Math.round(usd * 1e7) / 1e4) / 1000 : 0;
+  return `${v.toFixed(3).replace(".", ",")} $`;
+}
+
+/** Libellé du bouton de confirmation : « Confirmer et lancer (0,03 $ au plus) ». */
+export function briefQuoteConfirmLabel(quote: Pick<BriefQuoteView, "totalUsd">): string {
+  return `Confirmer et lancer (${formatQuoteUsd(quote.totalUsd)} au plus)`;
+}
+
+const dateFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+
+/** Lignes du devis : relevé Google, IA, reste du plafond. */
+export function briefQuoteLines(quote: BriefQuoteView): { label: string; value: string }[] {
+  let serp: string;
+  if (quote.serp.cached) {
+    const date = quote.serp.collectedAt ? new Date(quote.serp.collectedAt) : null;
+    const when = date && !Number.isNaN(date.getTime()) ? ` du ${dateFormat.format(date)}` : "";
+    serp = `relevé en cache${when} : gratuit`;
+  } else {
+    serp = `nouveau relevé : ${formatBriefUsd(quote.serp.usd)} au plus`;
+  }
+  return [
+    { label: "Résultats de Google", value: serp },
+    { label: "IA", value: `${formatBriefUsd(quote.ai.usd)} au plus (nouvelle tentative comprise)` },
+    { label: "Reste du plafond d'IA", value: quote.remainingAiUsd === null ? "inconnu" : `${formatQuoteUsd(quote.remainingAiUsd)} ce mois-ci` },
+  ];
+}
+
+/**
+ * Lit un devis du brief : `{ quote }` (réponse de `GET …/brief/devis`, corps d'un 409 `cost_changed`) ou le devis nu.
+ * Nul si la forme n'est pas celle attendue.
+ */
+export function parseBriefQuote(payload: unknown): BriefQuoteView | null {
+  if (!payload || typeof payload !== "object") return null;
+  const raw = "quote" in payload ? (payload as { quote?: unknown }).quote : payload;
+  if (!raw || typeof raw !== "object") return null;
+  const q = raw as Partial<BriefQuoteView>;
+  const money = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const ok =
+    money(q.totalUsd) &&
+    !!q.serp &&
+    typeof q.serp === "object" &&
+    money(q.serp.usd) &&
+    typeof q.serp.cached === "boolean" &&
+    !!q.ai &&
+    typeof q.ai === "object" &&
+    money(q.ai.usd) &&
+    (q.remainingAiUsd === null || typeof q.remainingAiUsd === "number") &&
+    (q.block === null || (typeof q.block === "object" && typeof q.block?.message === "string"));
+  return ok ? (raw as BriefQuoteView) : null;
+}
+
+/** Lancement de la construction du brief ; `confirmed.maxCostUsd` : total du devis confirmé. Peut rejeter un 409 `cost_changed`. */
+export type BriefBuild = (confirmed?: { maxCostUsd: number }) => void | Promise<void>;
+
+/** État du devis affiché avant la construction du brief. */
+export type BriefQuoteState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | {
+      kind: "ready";
+      quote: BriefQuoteView;
+      /** Devis rechargé après un 409 `cost_changed` : « Le coût estimé a changé : … ». */
+      notice?: string;
+    }
+  /** Démonstration : aucun appel, la confirmation lance la construction simulée. */
+  | { kind: "demo" }
+  | { kind: "error"; error: unknown };
+
+/**
+ * Clic sur « Construire le brief » : rien n'est lancé, le devis est demandé puis affiché (`ready`), ou l'erreur (`error`).
+ * En démonstration, aucun appel : l'étape de confirmation s'affiche sans montant (`demo`). Sans lecteur de devis, la
+ * construction part directement, comme avant.
+ */
+export async function requestBriefQuote(p: {
+  demo?: boolean;
+  loadQuote?: () => Promise<BriefQuoteView>;
+  onBuild: BriefBuild;
+  setState: (state: BriefQuoteState) => void;
+}): Promise<void> {
+  if (p.demo) {
+    p.setState({ kind: "demo" });
+    return;
+  }
+  if (!p.loadQuote) {
+    await p.onBuild();
+    return;
+  }
+  p.setState({ kind: "loading" });
+  try {
+    p.setState({ kind: "ready", quote: await p.loadQuote() });
+  } catch (error) {
+    p.setState({ kind: "error", error });
+  }
+}
+
+/**
+ * « Confirmer et lancer » : lance la construction avec le montant confirmé (refusé si le devis signale un obstacle). Si le
+ * serveur répond 409 `cost_changed`, rien n'a été lancé : le devis à jour (joint à la réponse, sinon relu) est réaffiché
+ * avec le message « Le coût estimé a changé : … ». Renvoie `false` si rien n'a été lancé faute de devis confirmable.
+ */
+export async function confirmBriefQuote(p: {
+  state: BriefQuoteState;
+  onBuild: BriefBuild;
+  setState: (state: BriefQuoteState) => void;
+  loadQuote?: () => Promise<BriefQuoteView>;
+}): Promise<boolean> {
+  if (p.state.kind === "demo") {
+    p.setState({ kind: "idle" });
+    await p.onBuild();
+    return true;
+  }
+  if (p.state.kind !== "ready" || p.state.quote.block) return false;
+  const confirmed = p.state.quote.totalUsd;
+  p.setState({ kind: "idle" });
+  try {
+    await p.onBuild({ maxCostUsd: confirmed });
+  } catch (error) {
+    if (!isCostChangedError(error)) {
+      p.setState({ kind: "error", error });
+      return true;
+    }
+    let quote = parseBriefQuote(error.body ?? null);
+    if (!quote && p.loadQuote) {
+      try {
+        quote = await p.loadQuote();
+      } catch (reloadError) {
+        p.setState({ kind: "error", error: reloadError });
+        return true;
+      }
+    }
+    if (!quote) {
+      p.setState({ kind: "error", error });
+      return true;
+    }
+    p.setState({ kind: "ready", quote, notice: costChangedMessage(formatQuoteUsd(quote.totalUsd), formatQuoteUsd(confirmed)) });
+  }
+  return true;
 }

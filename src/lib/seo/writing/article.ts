@@ -89,7 +89,7 @@ export function articleMaxTokens(brief: ContentBrief): number {
   return Math.min(MAX_OUTPUT_TOKENS, Math.max(MIN_OUTPUT_TOKENS, tokens));
 }
 
-/** Part du budget visible accordée au raisonnement de la première tentative, et ses bornes (jetons). */
+/** Marge de jetons ajoutée à la limite pour le raisonnement (part du texte visible, et ses bornes). */
 const REASONING_SHARE = 0.25;
 const MIN_REASONING_TOKENS = 1_024;
 const MAX_REASONING_TOKENS = 4_000;
@@ -97,25 +97,35 @@ const MAX_REASONING_TOKENS = 4_000;
 export interface ArticleTokenBudget {
   /** Jetons réservés au texte visible. */
   visible: number;
-  /** Budget de raisonnement explicite (`reasoning.max_tokens`), ou `"off"` (raisonnement coupé). */
-  reasoning: number | "off";
-  /** `max_tokens` envoyé : texte visible + marge de raisonnement. C'est aussi lui qui sert au contrôle du plafond. */
+  /** Marge ajoutée à la limite pour le raisonnement de cette tentative (jetons). */
+  reasoningMargin: number;
+  /**
+   * Réglage du raisonnement de cette tentative, adapté ensuite par le client IA à ce que le modèle accepte (`ai/reasoning.ts`) :
+   * `"off"` = coupé si le modèle le permet, sinon son effort le plus bas ; `"lowest"` = actif, à l'effort le plus bas.
+   */
+  reasoning: "off" | "lowest";
+  /** `max_tokens` envoyé : texte visible + marge de raisonnement. C'est aussi lui qui sert au contrôle du plafond et au devis. */
   total: number;
 }
 
 /**
  * Budget de jetons d'une tentative de génération.
  *
- * Chez OpenRouter, les jetons de raisonnement comptent dans `max_tokens` (et sont facturés même avec `exclude: true`) ;
- * avec `effort: "high"`, environ 80 % de la limite part en raisonnement, et un modèle peut épuiser la limite avant
- * d'écrire un seul mot (`finish_reason: "length"`, contenu vide). Ici le raisonnement reçoit un budget EXPLICITE
- * (25 % du texte visible, entre 1 024 et 4 000 jetons) AJOUTÉ à la limite : le texte visible garde tout son budget.
- * La relance (`retry`) coupe le raisonnement et garde la même limite totale (même coût maximal).
+ * Chez OpenRouter, les jetons de raisonnement comptent dans `max_tokens` (et sont facturés même avec `exclude: true`) ; le
+ * modèle par défaut ne sait pas borner son raisonnement en jetons et raisonne à « high » si on ne lui dit rien : il épuisait la
+ * limite avant d'avoir fini l'article (ou avant d'écrire un seul mot). D'où :
+ * - première tentative : raisonnement COUPÉ quand le modèle le permet (sinon son effort le plus bas) ; la marge (25 % du texte
+ *   visible, entre 1 024 et 4 000 jetons) reste ajoutée à la limite, pour un modèle qui ne peut pas couper son raisonnement ;
+ * - relance (`retry`, seulement si la première n'a renvoyé aucun texte) : un réglage DIFFÉRENT, le raisonnement actif au plus bas
+ *   niveau (au cas où le fournisseur aurait mal pris la coupure), avec une marge doublée. Pour un modèle qui ne peut pas couper son
+ *   raisonnement, l'effort reste le plus bas et seule la marge double.
+ * Le texte visible garde toujours tout son budget. Le devis (`quoteArticle`) compte chaque tentative avec sa propre limite.
  */
 export function articleTokenBudget(brief: ContentBrief, attempt: "first" | "retry" = "first"): ArticleTokenBudget {
   const visible = articleMaxTokens(brief);
   const margin = Math.min(MAX_REASONING_TOKENS, Math.max(MIN_REASONING_TOKENS, Math.round(visible * REASONING_SHARE)));
-  return { visible, reasoning: attempt === "first" ? margin : "off", total: visible + margin };
+  const reasoningMargin = attempt === "first" ? margin : 2 * margin;
+  return { visible, reasoningMargin, reasoning: attempt === "first" ? "off" : "lowest", total: visible + reasoningMargin };
 }
 
 function list(items: string[]): string {
@@ -189,9 +199,9 @@ function sourcesPart(sources: readonly WritingSourceLink[] | undefined): string 
 
 /**
  * Requête IA : blocs `system` stables (règles, fiche, brief, format) puis message variable.
- * `maxOutputTokens` est la limite totale de la première tentative (texte visible + raisonnement), `reasoningBudget` son budget de raisonnement.
+ * `maxOutputTokens` est la limite totale de la première tentative (texte visible + marge de raisonnement), `reasoning` son réglage.
  */
-export function buildArticleRequest(input: ArticleInput): { system: AiSystemBlock[]; user: string; maxOutputTokens: number; reasoningBudget: number | "off" } {
+export function buildArticleRequest(input: ArticleInput): { system: AiSystemBlock[]; user: string; maxOutputTokens: number; reasoning: "off" | "lowest" } {
   const system: AiSystemBlock[] = [rulesBlock()];
   const profile = profileBlock(input.profile, input.site);
   if (profile) system.push(profile);
@@ -209,7 +219,7 @@ export function buildArticleRequest(input: ArticleInput): { system: AiSystemBloc
     parts.push(`Consigne de l'utilisateur (à appliquer seulement si elle concerne le contenu de l'article) :\n${wrapUntrusted("consigne", instruction, MAX_INSTRUCTION_LENGTH)}`);
   }
   const budget = articleTokenBudget(input.brief, "first");
-  return { system, user: parts.join("\n\n"), maxOutputTokens: budget.total, reasoningBudget: budget.reasoning };
+  return { system, user: parts.join("\n\n"), maxOutputTokens: budget.total, reasoning: budget.reasoning };
 }
 
 export interface ArticleQuote {
@@ -218,13 +228,14 @@ export interface ArticleQuote {
   firstAttemptMaxCostUsd: number;
   /** Coût maximal estimé de la génération, relance automatique comprise (au plus deux appels). */
   maxCostUsd: number;
-  /** Limite totale de jetons de sortie d'une tentative (texte visible + raisonnement). */
+  /** Limite totale de jetons de sortie de la première tentative (texte visible + marge de raisonnement). */
   maxOutputTokens: number;
 }
 
 /**
  * Devis d'une génération, SANS appel : même estimation que le contrôle du plafond du client IA (entrée au prix plein,
- * sortie à la limite, tarif du modèle d'après `pricing.ts`), pour la première tentative et pour la relance éventuelle.
+ * sortie à la limite, tarif du modèle d'après `pricing.ts`), pour la première tentative et pour la relance éventuelle
+ * (chacune avec sa propre limite : la relance a une marge de raisonnement doublée).
  */
 export function quoteArticle(input: ArticleInput, model: string): ArticleQuote {
   const request = buildArticleRequest(input);
@@ -252,7 +263,7 @@ export function emptyArticleError(outcome: Pick<ArticleOutcome, "attempts" | "fi
   const first = outcome.firstFinishReason !== undefined ? outcome.firstFinishReason : outcome.finishReason;
   const message =
     first === "length"
-      ? `L'IA n'a produit aucun texte : elle a épuisé sa limite de longueur en réfléchissant avant d'écrire l'article${outcome.attempts > 1 ? ", même après une relance automatique sans raisonnement" : ""}. ${kept} Réessayez dans quelques minutes ; si cela se reproduit, réduisez la longueur maximale du brief puis relancez.`
+      ? `L'IA n'a produit aucun texte : elle a atteint sa limite de longueur avant d'écrire l'article (le raisonnement du modèle compte dans cette limite)${outcome.attempts > 1 ? ", même après une relance automatique avec plus de place pour le raisonnement" : ""}. ${kept} Réessayez dans quelques minutes ; si cela se reproduit, réduisez la longueur maximale du brief puis relancez.`
       : `L'IA n'a renvoyé aucun texte${outcome.attempts > 1 ? ", même après une relance automatique" : ""}. ${kept} Relancez la génération dans quelques minutes ; si cela se reproduit, vérifiez le brief (plan, sujets) avant de réessayer.`;
   return new AiError("invalid_output", message, { costUsd: outcome.costUsd });
 }
@@ -264,7 +275,7 @@ function retryCapError(err: AiError, firstCostUsd: number, firstFinishReason: st
   if (err.code !== "cap_reached") return err;
   const why =
     firstFinishReason === "length"
-      ? `La première tentative n'a produit aucun texte (limite de longueur épuisée par le raisonnement de l'IA, ${usd(firstCostUsd)} facturés)`
+      ? `La première tentative n'a produit aucun texte (limite de longueur atteinte avant d'écrire, raisonnement du modèle compris, ${usd(firstCostUsd)} facturés)`
       : `La première tentative n'a produit aucun texte (l'IA n'a renvoyé aucun texte, ${usd(firstCostUsd)} facturés)`;
   return new AiError("cap_reached", `${why} et la relance automatique n'a pas été lancée : ${err.message}`);
 }
@@ -277,10 +288,11 @@ function hasWords(html: string): boolean {
 /**
  * Génère l'article en flux : chaque fragment brut part au navigateur (`delta`), puis le HTML complet est nettoyé.
  *
- * - Première tentative : raisonnement à budget explicite ajouté à la limite (voir `articleTokenBudget`).
+ * - Première tentative : raisonnement coupé quand le modèle le permet, sinon au plus bas, marge ajoutée à la limite
+ *   (voir `articleTokenBudget`).
  * - Relance automatique UNIQUE quand la première se termine sans erreur ni annulation mais sans aucun texte, quel que soit
- *   le motif de fin (`length` : le raisonnement a mangé la limite ; autre ou absent : flux terminé vide, cause inconnue) :
- *   raisonnement coupé, même limite. Elle repasse par le contrôle du plafond du client IA, et les deux coûts sont
+ *   le motif de fin (`length` : la limite a été atteinte avant d'écrire ; autre ou absent : flux terminé vide, cause inconnue) :
+ *   réglage différent (raisonnement actif au plus bas niveau, marge doublée). Elle repasse par le contrôle du plafond du client IA, et les deux coûts sont
  *   enregistrés (chaque appel par le client IA) et additionnés dans le bilan. Jamais de relance après une annulation ou
  *   une erreur de flux.
  * - Sans aucun mot à la fin : `empty` vrai (aucun succès à annoncer ; voir `emptyArticleError`).
@@ -298,9 +310,9 @@ export async function streamArticle(ctx: SseContext, input: ArticleInput, deps: 
     const budget = articleTokenBudget(input.brief, kind);
     const stream = ai.aiStream({
       usage: "article",
-      // Ignoré quand un budget de raisonnement est donné ; garde un repli raisonnable pour un port qui ne le connaîtrait pas.
+      // Ignoré quand `reasoning` est donné ; garde un repli raisonnable pour un port qui ne le connaîtrait pas.
       effort: "low",
-      reasoningBudget: budget.reasoning,
+      reasoning: budget.reasoning,
       system: request.system,
       user: request.user,
       maxOutputTokens: budget.total,
@@ -344,7 +356,7 @@ export async function streamArticle(ctx: SseContext, input: ArticleInput, deps: 
   add(pumped.result.usage);
   const firstFinishReason = finishOf(pumped.result);
 
-  // Rien du tout, quel que soit le motif de fin : une sortie vide n'est jamais utile. Une seule relance, raisonnement coupé.
+  // Rien du tout, quel que soit le motif de fin : une sortie vide n'est jamais utile. Une seule relance, avec un autre réglage.
   if (pumped.text.trim() === "") {
     const firstCost = total().costUsd;
     attempts = 2;

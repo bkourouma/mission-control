@@ -150,7 +150,7 @@ describe("POST /redaction/documents/[docId]/generer", () => {
     // Le client IA simulé reçoit l'usage, l'effort et les rattachements.
     expect(ai.aiStream).toHaveBeenCalledTimes(1);
     const options = ai.aiStream.mock.calls[0][0];
-    expect(options).toMatchObject({ usage: "article", siteId: site.id, documentId: doc.id, reasoningBudget: article.articleTokenBudget(usableBrief()).reasoning });
+    expect(options).toMatchObject({ usage: "article", siteId: site.id, documentId: doc.id, reasoning: "off" });
     expect(options.effort).not.toBe("high");
     // Le texte visible garde tout son budget : la limite totale ajoute la marge de raisonnement.
     expect(options.maxOutputTokens).toBe(article.articleTokenBudget(usableBrief()).total);
@@ -208,13 +208,13 @@ describe("POST /redaction/documents/[docId]/generer", () => {
     expect(ARTICLE_INCOMPLETE_STATUS).toBe(413);
   });
 
-  it("sortie vide + limite atteinte : une relance (raisonnement coupé) puis succès ; coûts des deux appels additionnés", async () => {
+  it("sortie vide + limite atteinte : une relance (autre réglage du raisonnement) puis succès ; coûts des deux appels additionnés", async () => {
     const site = await mkSite();
     const doc = await createDoc(site.id);
     ai.aiStream.mockReturnValueOnce(streamOf([], { truncated: true, costUsd: 0.0028 })).mockReturnValueOnce(streamOf(["<h2>Bulletin</h2><p>Texte relancé</p>"], { costUsd: 0.0031 }));
     const events = await readSse(await post(site.id, doc.id));
     expect(ai.aiStream).toHaveBeenCalledTimes(2);
-    expect(ai.aiStream.mock.calls[1][0]).toMatchObject({ usage: "article", reasoningBudget: "off" });
+    expect(ai.aiStream.mock.calls[1][0]).toMatchObject({ usage: "article", reasoning: "lowest", maxOutputTokens: article.articleTokenBudget(usableBrief(), "retry").total });
     const done = events.at(-1) as Ev;
     expect(done).toMatchObject({ type: "done", truncated: false, aborted: false, usage: { costUsd: 0.0059, attempts: 2 } });
     expect(done.version).toMatchObject({ kind: "AI_GENERATION", label: "Génération IA" });
@@ -246,7 +246,7 @@ describe("POST /redaction/documents/[docId]/generer", () => {
     ai.aiStream.mockReturnValueOnce(streamOf([], { costUsd: 0.0012 })).mockReturnValueOnce(streamOf([], { costUsd: 0.0011 }));
     const events = await readSse(await post(site.id, doc.id));
     expect(ai.aiStream).toHaveBeenCalledTimes(2);
-    expect(ai.aiStream.mock.calls[1][0]).toMatchObject({ reasoningBudget: "off" });
+    expect(ai.aiStream.mock.calls[1][0]).toMatchObject({ reasoning: "lowest" });
     expect(events.some((e) => e.type === "done")).toBe(false);
     expect(events.at(-1)).toMatchObject({ type: "error", status: 502 });
     const message = (events.at(-1) as Ev).error as string;
@@ -430,7 +430,9 @@ describe("GET /redaction/documents/[docId]/generer (devis)", () => {
     const { quote } = (await res.json()) as QuoteBody;
     expect(quote.model).toBe("modele/test");
     expect(quote.firstAttemptMaxCostUsd).toBeGreaterThan(0);
-    expect(quote.maxCostUsd).toBeCloseTo(quote.firstAttemptMaxCostUsd * 2, 6);
+    // Relance comprise : elle a sa propre limite (marge de raisonnement doublée), donc un peu plus que la première tentative.
+    expect(quote.maxCostUsd).toBeGreaterThan(quote.firstAttemptMaxCostUsd * 2);
+    expect(quote.maxCostUsd).toBeLessThan(quote.firstAttemptMaxCostUsd * 3);
     expect(quote.maxOutputTokens).toBe(article.articleTokenBudget(usableBrief()).total);
     expect(quote.capUsd).toBeGreaterThan(0);
     expect(quote.remainingUsd).toBe(quote.capUsd);

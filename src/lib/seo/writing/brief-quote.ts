@@ -6,8 +6,10 @@
  *   sinon le coût d'une page de résultats en direct (`SERP_LIVE_COST_PER_PAGE_USD`, la même estimation que celle du plafond
  *   DataForSEO dans `getSerpTop10`, qui ignore le cache quand `refresh` est demandé) ;
  * - IA : le coût maximal que le client IA estime avant envoi pour son plafond (`estimateMaxCostUsd` : entrée au prix plein,
- *   sortie au plafond de jetons), sur la plus longue demande possible, multiplié par 2 (une réponse mal formée est redemandée une fois).
- * Le total est arrondi par excès au centime. Aucun effet de bord : rien n'est appelé, rien n'est écrit.
+ *   sortie au plafond de jetons, marge de raisonnement comprise), sur la plus longue demande possible, multiplié par 2 (une réponse
+ *   mal formée ou tronquée est redemandée une fois par le client IA).
+ * Chaque part est arrondie par excès au centime et le total est leur somme (même règle que les lignes affichées).
+ * Aucun effet de bord : rien n'est appelé, rien n'est écrit.
  */
 import { loadCredentials, type EnvLike } from "@/lib/dataforseo/config";
 import { estimateMaxCostUsd } from "@/lib/seo/ai/pricing";
@@ -19,7 +21,10 @@ import { BRIEF_MAX_OUTPUT_TOKENS, BRIEF_VARIABLE_USER_MAX_CHARS, buildBriefReque
 import { peekSerpTop10, type SerpTopCache } from "./serp-top10";
 import type { SiteWritingProfile } from "./types";
 
-/** Appels IA au plus pour un brief : l'appel, plus une nouvelle tentative si la réponse n'a pas le format attendu. */
+/**
+ * Appels IA au plus pour un brief : l'appel, plus une nouvelle tentative du client IA si la réponse n'a pas le format attendu
+ * ou si elle a été tronquée alors que le raisonnement pouvait encore être réduit (`aiComplete` : jamais plus de 2 appels).
+ */
 export const BRIEF_MAX_AI_CALLS = 2;
 
 export type BriefQuoteBlockCode = "site_archived" | "no_keyword" | "no_location" | "ai_not_configured" | "serp_not_configured" | "cap_reached";
@@ -40,7 +45,7 @@ export interface BriefQuoteView {
     /** Coût maximal estimé, nouvelle tentative comprise. */
     usd: number;
   };
-  /** Total au plus, arrondi par excès au centime (0,01 $ au minimum). */
+  /** Total au plus : somme des parts arrondies chacune par excès au centime (0,01 $ au minimum). */
   totalUsd: number;
   /** Reste du plafond mensuel d'IA ; null s'il n'a pas pu être lu. */
   remainingAiUsd: number | null;
@@ -76,7 +81,9 @@ export function buildBriefQuote(input: BriefQuoteInput): BriefQuoteView {
   const aiUsd = perCallUsd * BRIEF_MAX_AI_CALLS;
   const cached = input.serpCachedAt !== null;
   const serpUsd = cached ? 0 : SERP_LIVE_COST_PER_PAGE_USD;
-  const totalUsd = Math.max(0.01, ceilToCent(aiUsd + serpUsd));
+  // Chaque part est arrondie par excès au centime, comme l'écran l'affiche, et le total est leur somme : les lignes du devis
+  // et le montant du bouton suivent la même règle et s'additionnent exactement.
+  const totalUsd = Math.max(0.01, Math.round((ceilToCent(aiUsd) + ceilToCent(serpUsd)) * 100) / 100);
 
   let block: BriefQuoteView["block"] = null;
   if (input.site.archived) block = { code: "site_archived", message: "Ce site est archivé : cette action payante n'est plus possible." };

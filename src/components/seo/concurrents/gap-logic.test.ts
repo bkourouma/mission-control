@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { GapRow } from "@/lib/seo/competitors-types";
+import type { GapDomainCoverage, GapRow } from "@/lib/seo/competitors-types";
 import {
+  GAP_ALMOST_EMPTY_THRESHOLD,
   addFreeDomain,
   buildGapColumnSpecs,
   coverageNotes,
@@ -10,6 +11,7 @@ import {
   gapQueryString,
   normalizeQuery,
   parseDomainInput,
+  serpFallbackReasonSentence,
   serpGapQueryString,
   serpGapSourceSentence,
   shouldOfferSerpFallback,
@@ -146,14 +148,42 @@ describe("écart par domaine et repli gratuit", () => {
     expect(shouldOfferSerpFallback(null, "DataForSEO a refusé le paramètre « limit »")).toBe(true);
     expect(shouldOfferSerpFallback({ status: "unsupported_location", data: null }, null)).toBe(true);
     expect(shouldOfferSerpFallback({ status: "ready", data: data(0) }, null)).toBe(true);
-    expect(shouldOfferSerpFallback({ status: "ready", data: data(2) }, null)).toBe(false);
+    expect(shouldOfferSerpFallback({ status: "ready", data: data(25) }, null)).toBe(false);
     expect(shouldOfferSerpFallback({ status: "needs_call", data: null }, null)).toBe(false);
     // Plafond atteint ou identifiants absents, sans données : c'est là que le repli sert le plus.
     expect(shouldOfferSerpFallback({ status: "cap_reached", data: null }, null)).toBe(true);
     expect(shouldOfferSerpFallback({ status: "not_configured", data: null }, null)).toBe(true);
     // Avec des données (même anciennes) non vides, l'écart Labs reste affiché seul.
-    expect(shouldOfferSerpFallback({ status: "cap_reached", data: data(2) }, null)).toBe(false);
-    expect(shouldOfferSerpFallback({ status: "not_configured", data: data(2) }, null)).toBe(false);
+    expect(shouldOfferSerpFallback({ status: "cap_reached", data: data(25) }, null)).toBe(false);
+    expect(shouldOfferSerpFallback({ status: "not_configured", data: data(25) }, null)).toBe(false);
+  });
+
+  it("le repli gratuit est aussi proposé quand l'écart Labs est presque vide (moins de 10 mots-clés)", () => {
+    const data = (rows: number, coverage?: GapDomainCoverage[]) => ({ site: "site.ci", rows: Array.from({ length: rows }, (_, i) => row(`m${i}`, [])), coverage }) as never;
+    expect(GAP_ALMOST_EMPTY_THRESHOLD).toBe(10);
+    for (const [count, expected] of [[0, true], [1, true], [9, true], [10, false]] as const) {
+      expect(shouldOfferSerpFallback({ status: "ready", data: data(count) }, null)).toBe(expected);
+    }
+    // Site inconnu de Labs : proposé même avec plus de 10 mots-clés.
+    const unknownSite = [
+      { domain: "site.ci", returned: 0, total: 0, truncated: false },
+      { domain: "rival.com", returned: 300, total: 300, truncated: false },
+    ];
+    expect(shouldOfferSerpFallback({ status: "ready", data: data(40, unknownSite) }, null)).toBe(true);
+    // Un concurrent inconnu seul ne suffit pas.
+    const unknownRival = [
+      { domain: "site.ci", returned: 200, total: 200, truncated: false },
+      { domain: "rival.com", returned: 0, total: 0, truncated: false },
+    ];
+    expect(shouldOfferSerpFallback({ status: "ready", data: data(40, unknownRival) }, null)).toBe(false);
+  });
+
+  it("phrase d'explication : seulement pour un écart presque vide", () => {
+    const data = (rows: number) => ({ site: "site.ci", rows: Array.from({ length: rows }, (_, i) => row(`m${i}`, [])) }) as never;
+    expect(serpFallbackReasonSentence({ data: data(1) })).toMatch(/peu de données.*gratuite/);
+    expect(serpFallbackReasonSentence({ data: data(50) })).toBe("");
+    expect(serpFallbackReasonSentence({ data: null })).toBe("");
+    expect(serpFallbackReasonSentence(null)).toBe("");
   });
 
   it("adresse et phrase de source du repli", () => {

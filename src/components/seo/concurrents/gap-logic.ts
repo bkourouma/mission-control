@@ -139,17 +139,36 @@ export function coverageNotes(coverage: readonly GapDomainCoverage[] | undefined
   return notes;
 }
 
+/** En dessous de ce nombre de mots-clés comparés, l'écart Labs est jugé « presque vide » (couverture trop mince du pays). */
+export const GAP_ALMOST_EMPTY_THRESHOLD = 10;
+
+/**
+ * Écart Labs « presque vide » : moins de GAP_ALMOST_EMPTY_THRESHOLD mots-clés comparés, ou Labs ne connaît aucun mot-clé
+ * classé pour le site lui-même (les positions du site seraient « non classé » partout, même avec beaucoup de lignes).
+ */
+export function isLabsGapAlmostEmpty(data: Pick<GapData, "rows" | "site" | "coverage"> | null): boolean {
+  if (data === null) return false;
+  if (data.rows.length < GAP_ALMOST_EMPTY_THRESHOLD) return true;
+  return (data.coverage ?? []).some((c) => c.domain === data.site && c.returned === 0);
+}
+
 /**
  * Proposer l'écart gratuit sur les relevés ? Oui quand l'écart Labs est impossible pour ce pays ou cette langue, quand
- * il a échoué, quand il ne peut pas être lancé faute de données (plafond atteint, identifiants absents), ou quand il ne
- * renvoie aucun mot-clé (couverture Labs trop mince). Jamais à la place d'un écart Labs utile.
+ * il a échoué, quand il ne peut pas être lancé faute de données (plafond atteint, identifiants absents), ou quand il est
+ * vide ou presque vide (couverture Labs trop mince). Le résultat Labs reste affiché : le repli est proposé à côté.
  */
 export function shouldOfferSerpFallback(envelope: Pick<LabsEnvelope<GapData>, "status" | "data"> | null, error: string | null): boolean {
   if (error) return true;
   if (!envelope) return false;
   if (envelope.status === "unsupported_location") return true;
   if ((envelope.status === "cap_reached" || envelope.status === "not_configured") && envelope.data === null) return true;
-  return envelope.data !== null && envelope.data.rows.length === 0;
+  return isLabsGapAlmostEmpty(envelope.data);
+}
+
+/** Phrase courte expliquant pourquoi le repli est proposé à côté d'un écart Labs presque vide ; chaîne vide sinon. */
+export function serpFallbackReasonSentence(envelope: Pick<LabsEnvelope<GapData>, "data"> | null): string {
+  if (!envelope || !isLabsGapAlmostEmpty(envelope.data)) return "";
+  return "DataForSEO Labs a peu de données pour ce pays et cette langue : l'écart ci-dessus est très limité. Cette solution gratuite complète le résultat sans le remplacer.";
 }
 
 /** Paramètres de la requête GET de l'écart gratuit : `concurrents=a.com,b.com`. */

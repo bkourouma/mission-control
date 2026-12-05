@@ -6,6 +6,7 @@ import { InfoTip } from "../ui/info-tip";
 import { Button } from "@/components/ui/button";
 import type { VisibilityModelDto, VisibilityResultDetailDto } from "@/lib/seo/ai-visibility/api-types";
 import { cn } from "@/lib/utils";
+import { effectiveSentiment } from "@/lib/seo/ai-visibility/brand-insights";
 import { brandRankLabel, formatRunDate, mentionLabel, modelLabelOf, safeHttpUrl, sentimentLabel, sourceRankLabel } from "./logic";
 
 export const ANSWER_WARNING = "Réponse d'un modèle d'IA : à vérifier, elle peut être inexacte.";
@@ -76,7 +77,11 @@ export function AnswerDetail({
                 <InfoTip label="tonalité estimée" text="Estimation automatique à partir des mots des phrases qui parlent de votre site (lexique simple, sans appel supplémentaire à l'IA). Elle peut se tromper, notamment en cas d'ironie : lisez la réponse pour en juger." />
                 {" : "}
               </dt>
-              <dd className="inline font-medium">{sentimentLabel(result.sentiment)}</dd>
+              <dd className="inline font-medium">{effectiveSentiment(result.brandRank, result.sentiment)
+                  ? sentimentLabel(result.sentiment)
+                  : result.kind === "none" || result.kind === "source"
+                    ? "non évaluée (marque non nommée dans le texte)"
+                    : "non évaluée"}</dd>
             </div>
           </dl>
 

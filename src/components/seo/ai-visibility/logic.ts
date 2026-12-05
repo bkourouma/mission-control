@@ -16,6 +16,7 @@ import type {
   VisibilityRunDto,
   VisibilityRunState,
 } from "@/lib/seo/ai-visibility/api-types";
+import { effectiveSentiment } from "@/lib/seo/ai-visibility/brand-insights";
 import { MAX_PROMPTS_PER_SITE, type MentionKind, type Sentiment } from "@/lib/seo/ai-visibility/types";
 import { formatDollars } from "../writing/ai-settings-logic";
 
@@ -108,7 +109,9 @@ export function brandRankLabel(rank: number | null | undefined): string | null {
 /** Ligne complémentaire d'une cellule : « Rang n° 2 · tonalité estimée : positive » ; null si rien n'est connu (anciennes données). */
 export function cellInsightText(cell: Pick<MatrixCellView, "brandRank" | "sentiment">): string | null {
   const rank = brandRankLabel(cell.brandRank);
-  const parts = [rank ? `Rang ${rank}` : null, cell.sentiment ? `tonalité estimée : ${sentimentLabel(cell.sentiment)}` : null].filter((x): x is string => x !== null);
+  // La tonalité n'existe que si la marque est nommée dans le texte (réponse avec rang).
+  const sentiment = effectiveSentiment(cell.brandRank, cell.sentiment);
+  const parts = [rank ? `Rang ${rank}` : null, sentiment ? `tonalité estimée : ${sentimentLabel(sentiment)}` : null].filter((x): x is string => x !== null);
   if (parts.length === 0) return null;
   const text = parts.join(" · ");
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -273,7 +276,7 @@ export function filterMatrixRows(
     if (view.hideInactive && !row.active) return false;
     if (q && !fold(row.promptText).includes(q)) return false;
     if (view.status !== "all" && !row.cells.some((c) => c.state === view.status)) return false;
-    if (sentiment !== "all" && !row.cells.some((c) => c.sentiment === sentiment)) return false;
+    if (sentiment !== "all" && !row.cells.some((c) => effectiveSentiment(c.brandRank, c.sentiment) === sentiment)) return false;
     if (textMention === "in_text" && !row.cells.some(citedInText)) return false;
     if (textMention === "not_in_text" && !row.cells.some((c) => answered(c) && !citedInText(c))) return false;
     return true;

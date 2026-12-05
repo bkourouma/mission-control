@@ -75,7 +75,8 @@ export async function seedAiVisibility(prisma: PrismaClient, siteId: string, tod
           if (!inSources && !inText) return [];
           return [{ domain: c.domain, kind: inSources && inText ? "both" : inSources ? "source" : "text", sourceRank: inSources?.rank ?? null }];
         });
-        const sentiment = mentioned ? (rng.chance(0.7) ? "positive" : rng.chance(0.8) ? "neutral" : "negative") : rng.chance(0.5) ? "neutral" : null;
+        // Comme l'analyse réelle (analyze.ts) : tonalité et rang n'existent que si la marque est nommée dans le texte.
+        const sentiment = mentioned ? (rng.chance(0.7) ? "positive" : rng.chance(0.8) ? "neutral" : "negative") : null;
         const costUsd = MODEL_COST[model] ?? 0.03;
         cost += costUsd;
         rows.push({

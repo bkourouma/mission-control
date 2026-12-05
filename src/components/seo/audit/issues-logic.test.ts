@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AUDIT_CHECKS } from "@/lib/seo/audit/checks-catalog";
+import { OPTIMIZATION_WEIGHTS } from "@/lib/seo/audit/optimization-score";
 import { FIXTURE_ISSUES } from "./fixtures-issues";
 import {
   filterIssues,
@@ -16,6 +17,8 @@ import {
   sortIssues,
   sortIssuesBy,
   sortIssuesByImpact,
+  sortRuleText,
+  IMPACT_SORT_RULE_TEXT,
   staleGscText,
   topIssues,
 } from "./issues-logic";
@@ -188,10 +191,45 @@ describe("sortIssuesByImpact", () => {
   it("sans aucun champ d'impact (audit ancien) : identique au tri par défaut", () => {
     expect(ids(sortIssuesByImpact(FIXTURE_ISSUES))).toEqual(ids(sortIssues(FIXTURE_ISSUES)));
   });
+  it("impact pondéré : une Erreur à 9 429 impressions passe devant une Remarque à 30 172", () => {
+    const rows = [
+      mk({ checkId: "remarque", severity: "NOTICE", pages: 37, impressions: 30172, clicks: 10 }),
+      mk({ checkId: "erreur", severity: "ERROR", pages: 5, impressions: 9429, clicks: 1 }),
+      mk({ checkId: "avert", severity: "WARNING", pages: 5, impressions: 20000, clicks: 1 }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["erreur", "avert", "remarque"]);
+    // les vrais chiffres restent ceux de la ligne
+    expect(sortIssuesByImpact(rows)[2].impressions).toBe(30172);
+  });
+  it("impact pondéré égal : gravité, puis pages décroissantes", () => {
+    const rows = [
+      mk({ checkId: "avert", severity: "WARNING", pages: 50, impressions: 100 }),
+      mk({ checkId: "erreur-peu", severity: "ERROR", pages: 2, impressions: 30 }),
+      mk({ checkId: "erreur-beaucoup", severity: "ERROR", pages: 8, impressions: 30 }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["erreur-beaucoup", "erreur-peu", "avert"]);
+  });
+  it("repli : sans impressions, clics pondérés ; sans rien, en dernier", () => {
+    const rows = [
+      mk({ checkId: "rien", severity: "ERROR", impressions: null, clicks: null }),
+      mk({ checkId: "note", severity: "NOTICE", impressions: null, clicks: 100 }),
+      mk({ checkId: "erreur", severity: "ERROR", impressions: null, clicks: 10 }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["erreur", "note", "rien"]);
+  });
+  it("sortRuleText : règle affichée seulement pour le tri Impact", () => {
+    expect(sortRuleText("impact")).toBe(IMPACT_SORT_RULE_TEXT);
+    expect(IMPACT_SORT_RULE_TEXT).toContain("30 %");
+    expect(IMPACT_SORT_RULE_TEXT).toContain("5 %");
+    // Les pourcentages viennent des poids du score d'optimisation, pas d'un texte écrit en dur.
+    expect(IMPACT_SORT_RULE_TEXT).toContain(`avertissement pour ${Math.round(OPTIMIZATION_WEIGHTS.WARNING * 100)} %`);
+    expect(IMPACT_SORT_RULE_TEXT).toContain(`remarque pour ${Math.round(OPTIMIZATION_WEIGHTS.NOTICE * 100)} %`);
+    expect(sortRuleText("severity")).toBeNull();
+  });
   it("sortIssuesBy : gravité ou impact", () => {
     const rows = [mk({ checkId: "e", severity: "ERROR", impressions: 1 }), mk({ checkId: "n", severity: "NOTICE", impressions: 99 })];
     expect(ids(sortIssuesBy(rows, "severity"))).toEqual(["e", "n"]);
-    expect(ids(sortIssuesBy(rows, "impact"))).toEqual(["n", "e"]);
+    expect(ids(sortIssuesBy(rows, "impact"))).toEqual(["n", "e"]); // 99 × 0,05 = 4,95 > 1
   });
 });
 

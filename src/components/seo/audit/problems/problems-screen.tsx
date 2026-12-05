@@ -16,7 +16,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { CheckExplainer } from "../check-explainer";
 import { ProblemsCsvLink } from "../export-links";
 import { CreateTaskButton } from "../create-task-button";
-import { impactWindowText, staleGscText, type IssuesSortMode } from "../issues-logic";
+import { impactWindowText, sortRuleText, staleGscText, type IssuesSortMode } from "../issues-logic";
 import { IssuesTable } from "../issues-table";
 import { SeverityCounters } from "../severity-counters";
 import { CheckSettings, DisabledCheckRow } from "./check-settings";
@@ -89,6 +89,7 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
   const sortId = useId();
   const hasImpact = data.impact?.hasGscData === true;
   const sortMode = effectiveSort(data, search);
+  const sortRule = sortRuleText(sortMode);
   const windowText = impactWindowText(data.impact);
   const staleText = hasImpact ? null : staleGscText(data.impact?.staleLastDay);
 
@@ -147,6 +148,7 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
             </NativeSelect>
           </div>
           {windowText && <p className="text-xs text-muted-foreground">{windowText}</p>}
+          {sortRule && <p className="basis-full text-xs text-muted-foreground">{sortRule}</p>}
         </div>
       )}
 

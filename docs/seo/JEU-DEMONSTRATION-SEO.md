@@ -54,20 +54,29 @@ et « Autres questions posées », détenteurs), une liste enregistrée, une str
 posées », 5 annotations de courbes (mise en ligne, mise à jour Google saisie à la main, contenus, panne).
 
 **Concurrence** : 3 concurrents (sitemap trouvé, sitemap introuvable), 6 mois d'instantanés, pages repérées dont 4 publiées
-depuis moins de 30 jours. **Liens entrants** : un instantané complet et un plus ancien (domaines perdus et nouveaux, liens vers
+depuis moins de 30 jours. **L'historique du site lui-même** (Concurrents › Historique, ligne « le site » en tête) porte aussi
+6 mois : trafic estimé d'environ 3 300 à 4 300 visites par mois, 310 mots-clés positionnés au mois courant, autorité de 18 à 21,
+44 domaines référents (le trafic progresse d'environ 5 % par mois, les domaines référents d'environ 4 %). Le site reste
+au-dessous des deux premiers concurrents sur tous les indicateurs ; face au troisième (Cocody Immo), il est au-dessus pour le
+trafic (4 300 contre 3 200) et l'autorité (21 contre 19), au-dessous pour les mots-clés (310 contre 340) et les domaines
+référents (44 contre 95). **Liens entrants** : un instantané complet et un plus ancien (domaines perdus et nouveaux, liens vers
 des pages en 404), 2 désaveux (un domaine, une URL).
 
 **Rédaction** : fiche du site avec auteur par défaut, 3 documents (validé et complet : brief, texte, auteur, sources, titre SEO,
 méta-description, slug, JSON-LD ; en relecture ; brouillon d'optimisation de page), 4 versions.
 
 **Visibilité IA** : 8 invites (2 avec persona), 3 relevés terminés (16 réponses chacun : citations, sources, concurrents cités,
-sentiment, rang de la marque), planification hebdomadaire **sans plafond de coût** (donc aucun relevé automatique, règle prudente
-du contrat). **Terrain** : 30 jours de passages de robots (Googlebot, Bingbot, GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot),
+tonalité, rang de la marque), planification hebdomadaire **sans plafond de coût** (donc aucun relevé automatique, règle prudente
+du contrat). La tonalité (positive, neutre ou négative) et le rang de la marque ne sont renseignés que sur les réponses qui nomment
+la marque dans le texte, comme l'analyse réelle ; les autres réponses n'ont aucune tonalité. Écran : Visibilité IA. **Terrain** : 30 jours de passages de robots (Googlebot, Bingbot, GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot),
 60 jours de visites venues des assistants IA, 30 jours de vitesse réelle (LCP, INP, CLS, FCP, TTFB ; mobile et ordinateur ;
 clé `Site.webVitalsKey`), clé IndexNow et 3 envois (2 acceptés, 1 refusé en 403).
 
-**Pilotage** : réglages d'alertes (désactivés, e-mail désactivé), 2 règles personnalisées, 10 alertes (ouvertes, vues, résolues
-à la main ou automatiquement ; tous les types), idées calculées par le vrai moteur `refreshIdeas` avec un score d'opportunité
+**Pilotage** : réglages d'alertes (désactivés, e-mail désactivé), 2 règles personnalisées, 11 alertes (ouvertes, vues, résolues
+à la main ou automatiquement ; tous les types), dont une alerte ouverte « Variation inhabituelle du trafic » (`traffic_anomaly`,
+baisse, critique) datée du 1er décembre quand le jeu est créé le 5 décembre : 34 clics contre environ 90 un mardi habituel,
+jour de la « Panne de l'hébergeur (6 h) » annotée sur les courbes (écran : Alertes ; son titre et ses valeurs sont calculés à partir
+des clics semés, avec les fonctions du vrai détecteur ; une seule alerte même après deux passages), idées calculées par le vrai moteur `refreshIdeas` avec un score d'opportunité
 (une laissée sans score), 2 idées écrites à la main (transformée en tâche, écartée), 4 tâches, un rapport mensuel et une
 production prête, 4 recommandations (proposées, écartée, en échec) et 2 actions terminées dont l'effet est mesuré par le moteur
 des effets (`captureOutcomeBaseline`, `scheduleOutcomeMeasurements`, `assessOutcome`) : J+7 et J+28 mesurés pour la première,

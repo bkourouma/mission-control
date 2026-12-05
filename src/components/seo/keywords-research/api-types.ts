@@ -35,6 +35,8 @@ export interface KeywordsScreenContext {
   locationCode: number;
   /** Code de langue à 2 lettres. */
   languageCode: string;
+  /** Requêtes réelles du site à proposer à l'état vide de l'explorateur ; absent ou vide = exemples génériques. */
+  exampleQueries?: readonly string[];
 }
 
 /** Coût estimé d'une recherche, détaillé par appel. */

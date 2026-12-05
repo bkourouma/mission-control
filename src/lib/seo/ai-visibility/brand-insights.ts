@@ -10,6 +10,14 @@ export function parseBrandRank(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null;
 }
 
+/**
+ * Tonalité retenue pour une réponse : elle n'existe que si la marque est nommée dans le texte (c'est-à-dire si la réponse a un rang).
+ * Une tonalité stockée sur une réponse sans rang (anciennes données, démonstration) est ignorée.
+ */
+export function effectiveSentiment(brandRank: unknown, sentiment: unknown): Sentiment | null {
+  return parseBrandRank(brandRank) === null ? null : parseSentiment(sentiment);
+}
+
 export function brandInsightsByModel(rows: ScoreRow[], models: string[]): ModelBrandInsight[] {
   return models.map((model) => {
     let rankSum = 0;
@@ -19,10 +27,13 @@ export function brandInsightsByModel(rows: ScoreRow[], models: string[]): ModelB
     for (const r of rows) {
       if (r.model !== model || r.failed) continue;
       const rank = parseBrandRank(r.brandRank);
-      if (rank !== null) {
-        rankSum += rank;
-        ranked += 1;
+      // Rang et tonalité portent sur le même ensemble : les réponses qui nomment la marque dans le texte.
+      if (rank === null) {
+        unrated += 1;
+        continue;
       }
+      rankSum += rank;
+      ranked += 1;
       const sentiment = parseSentiment(r.sentiment);
       if (sentiment) sentiments[sentiment] += 1;
       else unrated += 1;

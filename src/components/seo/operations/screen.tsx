@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { OperationsData } from "@/lib/seo/operations/tableau";
 import { WhatWorked } from "./what-worked";
+import { humaniserDonnees, humaniserTexte, libelle } from "./labels";
 
 type Wire<T> = T extends Date
   ? string
@@ -11,74 +12,16 @@ type Wire<T> = T extends Date
       ? { [K in keyof T]: Wire<T[K]> }
       : T;
 type Data = Wire<OperationsData>;
-const labels: Record<string, string> = {
-  WAITING: "En attente",
-  QUEUED: "Demandée",
-  RUNNING: "En cours",
-  DONE: "Traitement terminé",
-  MEASURED: "Mesure obtenue",
-  CACHED: "Résultat antérieur réutilisé",
-  BASELINE: "Référence avant action",
-  FAILED: "Échec",
-  BENEFIT: "Amélioration observée",
-  NO_OBSERVED_EFFECT: "Sans effet observé",
-  DEGRADATION: "Dégradation observée",
-  INSUFFICIENT_DATA: "Données insuffisantes",
-  VERIFIED: "Version vérifiée",
-  UNVERIFIED: "Version non attestée",
-  UNAVAILABLE: "Aucune mesure disponible",
-  ZERO_OBSERVED: "Zéro observé sur la période couverte",
-  OBSERVED: "Événements observés",
-  MISSING: "Couverture incomplète",
-  PARTIAL: "Événements reçus, couverture incomplète",
-  NOT_CONFIGURED: "Source non configurée",
-  REVIEW_EXPIRED: "Validation à renouveler",
-  DISABLED: "Désactivée",
-  SINGLE_HYPOTHESIS: "Une hypothèse étayée",
-  MULTIPLE_HYPOTHESES: "Plusieurs hypothèses",
-  UNKNOWN: "Indéterminé",
-  INDEXATION: "Indexation",
-  DEMAND: "Demande de recherche",
-  DEMAND_OR_INDEXATION: "Demande ou indexation à départager",
-  RANKING: "Positionnement",
-  COMPETITION: "Concurrence",
-  CTR: "Taux de clic",
-  CTR_SERP_LAYOUT: "Taux de clic et présentation des résultats",
-  CONVERSION: "Parcours de conversion",
-  ENRICH: "Enrichir une page existante",
-  MERGE: "Fusionner avec redirections",
-  INTERNAL_LINKS: "Renforcer les liens internes",
-  CREATE: "Créer une page",
-  WAIT: "Attendre des preuves suffisantes",
-  FORM_SUBMISSIONS: "Formulaires reçus (non qualifiés)",
-  QUALIFIED_LEADS: "Leads qualifiés",
-  SALES: "Ventes",
-  REGISTRATIONS: "Inscriptions",
-  ORGANIC_CONVERSIONS: "Conversions organiques",
-  AI_VISIBILITY: "Visibilité IA",
-  BACKLINKS: "Backlinks",
-  AUDIT: "Audit",
-  SPEED: "Vitesse",
-  POSITIONS: "Positions",
-  PAGE_PROBE: "Pages importantes",
-  GA4: "Google Analytics",
-  CRM: "CRM",
-  WEBHOOK: "Formulaire ou application",
-  OFFER: "Offre",
-  PRICE: "Tarif",
-  FEATURE: "Fonctionnalité",
-  MARKET: "Marché",
-  REFERENCE: "Référence",
-  FORBIDDEN: "Affirmation interdite",
-};
 const CAPABILITY_LABELS: Record<string, string> = {
-  CODE: "Corrections via pull request",
-  WORDPRESS_PUBLISH: "Publication WordPress",
-  DETERMINISTIC_METADATA: "Métadonnées ciblées",
+  CODE: libelle("CODE"),
+  WORDPRESS_PUBLISH: libelle("WORDPRESS_PUBLISH"),
+  DETERMINISTIC_METADATA: libelle("DETERMINISTIC_METADATA"),
 };
-function show(value: string) {
-  return labels[value] ?? value;
-}
+const show = (value: string) => libelle(value);
+/** Détails JSON affichés à l'écran : aucun code interne brut. */
+const json = (value: unknown) => JSON.stringify(humaniserDonnees(value), null, 2);
+/** Résultat contenant une clé de connexion ou des valeurs à recopier : affiché tel quel, sans aucune transformation. */
+const jsonBrut = (value: unknown) => JSON.stringify(value, null, 2);
 function date(value: string | null | undefined) {
   return value ? new Date(value).toLocaleString("fr-FR") : "Aucune mesure";
 }
@@ -102,17 +45,23 @@ function confirmAction(message: string) {
 
 export function OperationsScreen({
   sites,
+  initialData,
+  initialBusinessResult,
 }: {
   sites: { id: string; name: string }[];
+  /** Données déjà chargées (tests de rendu) ; absentes en usage normal. */
+  initialData?: Data;
+  /** Résultat déjà obtenu (tests de rendu) ; absent en usage normal. */
+  initialBusinessResult?: unknown;
 }) {
   const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
-  const [data, setData] = useState<Data | null>(null);
+  const [data, setData] = useState<Data | null>(initialData ?? null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [editorial, setEditorial] = useState<unknown>(null);
-  const [businessResult, setBusinessResult] = useState<unknown>(null);
+  const [businessResult, setBusinessResult] = useState<unknown>(initialBusinessResult ?? null);
   useEffect(() => {
     if (!siteId) return;
     const abort = new AbortController();
@@ -336,15 +285,15 @@ export function OperationsScreen({
               </div>
             ))}
             <p className="text-sm text-muted-foreground sm:col-span-2 lg:col-span-4">
-              {data.metrics.measurementNote}
+              {humaniserTexte(data.metrics.measurementNote)}
             </p>
           </section>
           <section aria-labelledby="op-s1" className="space-y-3 rounded-xl border p-4">
             <h2 id="op-s1" className="text-lg font-medium">Préparation et capacités</h2>
-            <p className="text-sm">Autonomie {data.policy.active && !data.policy.paused ? "active" : "suspendue"} · fusions {data.policy.mergeActive ? "autorisées" : "suspendues"}{data.policy.inactiveReason ? ` · ${data.policy.inactiveReason}` : ""}</p>
+            <p className="text-sm">Autonomie {data.policy.active && !data.policy.paused ? "active" : "suspendue"} · fusions {data.policy.mergeActive ? "autorisées" : "suspendues"}{data.policy.inactiveReason ? ` · ${libelle(data.policy.inactiveReason)}` : ""}</p>
             <p>
               {data.readiness
-                ? `${data.readiness.technology} · vérifié le ${date(data.readiness.checkedAt)}`
+                ? `${libelle(data.readiness.technology)} · vérifié le ${date(data.readiness.checkedAt)}`
                 : "Qualification à effectuer"}
             </p>
             {Array.isArray(parsed(data.readiness?.blockers)) &&
@@ -353,12 +302,12 @@ export function OperationsScreen({
                   key={b}
                   className="text-sm text-amber-700 dark:text-amber-400"
                 >
-                  {b}
+                  {humaniserTexte(b)}
                 </p>
               ))}
             <details className="text-sm">
               <summary className={summaryClass}>Éléments découverts et preuves de rattachement</summary>
-              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(parsed(data.readiness?.connections), null, 2)}</pre>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{json(parsed(data.readiness?.connections))}</pre>
             </details>
             {["CODE", "WORDPRESS_PUBLISH", "DETERMINISTIC_METADATA"].map(
               (capability) => {
@@ -414,13 +363,13 @@ export function OperationsScreen({
             {data.diagnostics.map((d) => <details className="rounded border p-3 text-sm" key={d.id}>
               <summary className={summaryClass}>{d.title} · {show(d.diagnosis?.status ?? "INSUFFICIENT_DATA")}</summary>
               <p>Hypothèses : {d.hypotheses?.map(show).join(", ") || "Indéterminées"}. Confiance : {d.diagnosis ? `${Math.round(d.diagnosis.confidence * 100)} %` : "Non disponible"}. Aucune attribution causale.</p>
-              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ sources: d.diagnosis?.evidence, manques: d.diagnosis?.missing, objectifs: d.business, conflits: d.conflicts }, null, 2)}</pre>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{json({ sources: d.diagnosis?.evidence, manques: d.diagnosis?.missing, objectifs: d.business, conflits: d.conflicts })}</pre>
             </details>)}
           </section>
           <section aria-labelledby="op-s4" className="space-y-3 rounded-xl border p-4">
             <h2 id="op-s4" className="text-lg font-medium">Sources des résultats métier</h2>
             <p className="text-sm">Un formulaire reçu reste distinct d’un lead qualifié. Les règles de qualification et leur source doivent être explicites. Une absence de collecte ne vaut pas zéro.</p>
-            {data.businessSources.map((s) => <div className="rounded border p-3 text-sm" key={s.id}><p>{show(s.metric)} · {show(s.kind)} · {show(s.state)}</p><p>{s.definition}</p><p className="text-muted-foreground">Couverture : {s.coveredFrom ?? "absente"} → {s.coveredTo ?? "absente"} · total observé : {s.totalCount ?? "non disponible"} · révision : {date(s.reviewAt)}</p>{s.lastError && <p>{s.lastError}</p>}</div>)}
+            {data.businessSources.map((s) => <div className="rounded border p-3 text-sm" key={s.id}><p>{show(s.metric)} · {show(s.kind)} · {show(s.state)}</p><p>{s.definition}</p><p className="text-muted-foreground">Couverture : {s.coveredFrom ?? "absente"} → {s.coveredTo ?? "absente"} · total observé : {s.totalCount ?? "non disponible"} · révision : {date(s.reviewAt)}</p>{s.lastError && <p>{humaniserTexte(s.lastError)}</p>}</div>)}
             <button type="button" className={button} disabled={busy} onClick={() => { if (confirmAction("Rechercher les sources accessibles ? Le système interroge les outils reliés au site et peut créer une clé de connexion, affichée une seule fois.")) void business(); }}>Rechercher les sources accessibles</button>
             <details><summary className={summaryClass}>Configurer une source et sa règle</summary>
               <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={(e) => void business(e)}>
@@ -433,7 +382,7 @@ export function OperationsScreen({
                 <button className={button} disabled={busy}>Enregistrer la source validée</button>
               </form>
             </details>
-            {businessResult !== null && <details open><summary className={summaryClass}>Résultat de la configuration ou de la recherche</summary><p className="text-xs">Si une clé de connexion est fournie, elle n’est affichée qu’à sa création et doit rester dans la configuration du serveur concerné.</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(businessResult, null, 2)}</pre></details>}
+            {businessResult !== null && <details open><summary className={summaryClass}>Résultat de la configuration ou de la recherche</summary><p className="text-xs">Si une clé de connexion est fournie, elle n’est affichée qu’à sa création et doit rester dans la configuration du serveur concerné.</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{jsonBrut(businessResult)}</pre></details>}
           </section>
           <section aria-labelledby="op-s5" className="space-y-3 rounded-xl border p-4">
             <h2 id="op-s5" className="text-lg font-medium">
@@ -443,7 +392,7 @@ export function OperationsScreen({
               <ul className="space-y-1 text-sm">
                 {data.sources.slice(0, 8).map((s) => (
                   <li key={s.id}>
-                    {s.source} · {show(s.status)} ·{" "}
+                    {show(s.source)} · {libelle(s.status, "synchronisation")} ·{" "}
                     {date(s.finishedAt ?? s.startedAt)}
                   </li>
                 ))}
@@ -508,7 +457,7 @@ export function OperationsScreen({
             <ul className="text-sm">
               {data.schedules.map((s) => (
                 <li key={s.id}>
-                  {show(s.kind)} · {s.enabled ? "Active" : "Désactivée"} · {s.kind === "PAGE_PROBE" ? "Calendrier adaptatif par page" : `toutes les ${s.intervalHours} h`} · {s.lastError}
+                  {show(s.kind)} · {s.enabled ? "Active" : "Désactivée"} · {s.kind === "PAGE_PROBE" ? "Calendrier adaptatif par page" : `toutes les ${s.intervalHours} h`} · {humaniserTexte(s.lastError)}
                 </li>
               ))}
             </ul>
@@ -534,7 +483,7 @@ export function OperationsScreen({
                           <details>
                             <summary className={summaryClass}>Résultat</summary>
                             <pre className="max-w-72 overflow-auto whitespace-pre-wrap break-words text-xs">
-                              {JSON.stringify(parsed(j.result), null, 2)}
+                              {json(parsed(j.result))}
                             </pre>
                           </details>
                         )}
@@ -542,10 +491,10 @@ export function OperationsScreen({
                       <td className="py-2 pr-3 align-top">
                         {show(j.status)}
                         {j.error && (
-                          <p className="text-destructive">{j.error}</p>
+                          <p className="text-destructive">{humaniserTexte(j.error)}</p>
                         )}
                       </td>
-                      <td className="py-2 pr-3 align-top">{j.stage}</td>
+                      <td className="py-2 pr-3 align-top">{show(j.stage)}</td>
                       <td className="py-2 pr-3 align-top">{date(j.finishedAt ?? j.createdAt)}</td>
                     </tr>
                   ))}
@@ -565,25 +514,21 @@ export function OperationsScreen({
               {data.evidence.slice(0, 12).map((e) => (
                 <details key={e.id} className="border-b py-2">
                   <summary className={summaryClass}>
-                    {e.source} · {e.eligible ? "Exploitable" : "À compléter"} ·{" "}
+                    {show(e.source)} · {e.eligible ? "Exploitable" : "À compléter"} ·{" "}
                     {date(e.observedAt)}
                   </summary>
-                  <p className="text-sm">{e.hypothesis}</p>
+                  <p className="text-sm">{humaniserTexte(e.hypothesis)}</p>
                   <p className="text-sm">
                     Validité jusqu’au {date(e.expiresAt)} · confiance{" "}
                     {Math.round(e.confidence * 100)} %
                   </p>
                   <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
-                    {JSON.stringify(
-                      {
+                    {json({
                         faits: parsed(e.facts),
                         blocages: parsed(e.blockers),
                         impact: e.expectedImpact,
                         reussite: e.successCriterion,
-                      },
-                      null,
-                      2,
-                    )}
+                      })}
                   </pre>
                 </details>
               ))}
@@ -609,11 +554,7 @@ export function OperationsScreen({
                       · {show(o.state)} · {date(o.measuredAt ?? o.dueAt)}
                     </summary>
                     <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
-                      {JSON.stringify(
-                        parsed(o.assessment ?? o.snapshot),
-                        null,
-                        2,
-                      )}
+                      {json(parsed(o.assessment ?? o.snapshot))}
                     </pre>
                   </details>
                 ))}
@@ -717,7 +658,7 @@ export function OperationsScreen({
               <label className="flex min-w-0 flex-col gap-1 text-sm">Source de mesure
                 <select name="sourceId" className={control}>
                   <option value="">Association automatique si prouvée</option>
-                  {data.businessSources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{s.metric} · {s.kind} · {s.eventName}</option>)}
+                  {data.businessSources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{show(s.metric)} · {show(s.kind)} · {s.eventName}</option>)}
                 </select>
               </label>
               <label className="flex min-w-0 flex-col gap-1 text-sm">
@@ -776,7 +717,7 @@ export function OperationsScreen({
             {data.editorialPlans.map((plan) => <details className="rounded border p-3 text-sm" key={plan.id}>
               <summary className={summaryClass}>{plan.keyword} · {show(plan.action)} · valable jusqu’au {date(plan.expiresAt)}</summary>
               <p>Cible : {plan.targetUrl ?? "à déterminer"}</p>
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({ pages: parsed(plan.sourceUrls), redirections: parsed(plan.redirects), preuves: parsed(plan.evidence) }, null, 2)}</pre>
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{json({ pages: parsed(plan.sourceUrls), redirections: parsed(plan.redirects), preuves: parsed(plan.evidence) })}</pre>
             </details>)}
             <form
               className="flex flex-wrap gap-3"
@@ -798,7 +739,7 @@ export function OperationsScreen({
             </form>
             {editorial !== null && (
               <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
-                {JSON.stringify(editorial, null, 2)}
+                {json(editorial)}
               </pre>
             )}
             {!data.documents.length && (
@@ -810,7 +751,7 @@ export function OperationsScreen({
                 className="flex flex-wrap items-center justify-between gap-3 border-t py-2"
               >
                 <span>
-                  {doc.title} · {doc.wpStatus}
+                  {doc.title} · {libelle(doc.wpStatus)}
                 </span>
                 <button
                   type="button"
@@ -836,7 +777,7 @@ export function OperationsScreen({
                 className="flex flex-wrap items-center justify-between gap-3 border-t py-2"
               >
                 <span>
-                  Article {p.postId} · {p.status} · {p.error}
+                  Article {p.postId} · {libelle(p.status, "publication")}{p.error ? ` · ${humaniserTexte(p.error)}` : ""}
                 </span>
                 <button
                   type="button"
@@ -871,7 +812,7 @@ export function OperationsScreen({
                   {d.repo} · {d.commitSha.slice(0, 8)} · {show(d.state)}
                 </summary>
                 <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
-                  {JSON.stringify(parsed(d.report), null, 2)}
+                  {json(parsed(d.report))}
                 </pre>
               </details>
             ))}
@@ -917,8 +858,8 @@ export function OperationsScreen({
             {data.indexationCoverage.map((row) => (
               <details key={row.url} className="border-t py-2">
                 <summary className={`${summaryClass} break-words`}>
-                  {row.path} · index Google{" "}
-                  {row.indexedVerdict ?? "non observé"} · audit HTTP{" "}
+                  {row.path} · index Google :{" "}
+                  {row.indexedVerdict ? libelle(row.indexedVerdict, "indexation") : "non observé"} · audit HTTP{" "}
                   {row.auditStatus ?? "non mesuré"} · {row.botCount} passages
                   vérifiés
                 </summary>
@@ -928,11 +869,7 @@ export function OperationsScreen({
                   audit {date(row.auditAt)}
                 </p>
                 <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
-                  {JSON.stringify(
-                    { signals: row.signals, limitations: row.limitations },
-                    null,
-                    2,
-                  )}
+                  {json({ signals: row.signals, limitations: row.limitations })}
                 </pre>
               </details>
             ))}

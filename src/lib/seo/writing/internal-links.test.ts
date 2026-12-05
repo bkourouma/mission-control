@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_LINK_SUGGESTIONS,
   insertLinkInHtml,
+  isMeaningfulAnchor,
   knownInternalUrls,
   pageExclusionReason,
   planInternalLinks,
@@ -343,5 +344,76 @@ describe("performance", () => {
     expect(performance.now() - begin).toBeLessThan(2000);
     expect(plan.outgoing.length).toBeLessThanOrEqual(MAX_LINK_SUGGESTIONS);
     expect(plan.knownUrls).toHaveLength(2000);
+  });
+});
+
+describe("passages interdits (titres) et ancres sans sens", () => {
+  const LOYERS = page("/loyers-abidjan", { title: "Prix des loyers à Abidjan en 2026", h1: "Loyers à Abidjan", keywords: ["prix des loyers"] });
+  const TITLE = "Prix des loyers à Abidjan en 2026 : le guide par quartier";
+  const run = (html: string, extra: Partial<LinkDocument> = {}) =>
+    suggestOutgoingLinks([LOYERS], doc(html, { title: "Guide immobilier", keyword: "investir", ...extra }));
+
+  it("un paragraphe normal reste proposé avec une ancre porteuse de sens", () => {
+    const out = run("<h1>Guide</h1><p>Comparez le prix des loyers avant de signer un bail.</p>");
+    expect(out).toHaveLength(1);
+    expect(out[0]!.anchor.toLowerCase()).toContain("loyers");
+  });
+  it("jamais de passage dans un titre HTML (h1 à h6)", () => {
+    for (const tag of ["h1", "h2", "h3", "h4", "h5", "h6"]) {
+      expect(run(`<${tag}>${TITLE}</${tag}><p>Texte sans rapport.</p>`)).toEqual([]);
+    }
+  });
+  it("jamais de passage dans une ligne Markdown de titre", () => {
+    expect(run(`# ${TITLE}
+
+Texte sans rapport.`)).toEqual([]);
+    expect(run(`### Prix des loyers à Abidjan en 2026
+
+Texte sans rapport.`)).toEqual([]);
+  });
+  it("jamais de passage qui reprend le titre du document, même absent du titre HTML", () => {
+    expect(run(`<p>${TITLE}</p><p>Texte sans rapport.</p>`, { title: TITLE })).toEqual([]);
+  });
+  it("le cas du H1 « Abidjan en 2026 » n'est plus proposé", () => {
+    const html = `<h1>${TITLE}</h1><p>Texte sans rapport.</p>`;
+    expect(run(html, { title: TITLE }).map((s) => s.anchor)).not.toContain("Abidjan en 2026");
+  });
+  it("isMeaningfulAnchor : nom propre isolé accepté s'il est tout le mot-clé ou le titre de la cible, majuscule de début de phrase ignorée", () => {
+    expect(isMeaningfulAnchor("Cocody", { target: { title: "Cocody", keywords: ["cocody"] } })).toBe(true);
+    expect(isMeaningfulAnchor("Le Plateau", { target: { title: "Le Plateau", keywords: [] } })).toBe(true);
+    expect(isMeaningfulAnchor("Plateau", { target: { title: "Le Plateau" } })).toBe(true);
+    expect(isMeaningfulAnchor("Cocody", { target: { title: "Immobilier à Yopougon", keywords: ["loyer"] } })).toBe(false);
+    expect(isMeaningfulAnchor("Syndic", { atSentenceStart: true })).toBe(true);
+    expect(isMeaningfulAnchor("Syndic")).toBe(false);
+    expect(isMeaningfulAnchor("WordPress")).toBe(true);
+    expect(isMeaningfulAnchor("Abidjan en 2026", { atSentenceStart: true, target: { title: "Immobilier" } })).toBe(false);
+    expect(isMeaningfulAnchor("de la", { atSentenceStart: true })).toBe(false);
+    expect(isMeaningfulAnchor("2026", { atSentenceStart: true })).toBe(false);
+  });
+
+  it("suggestOutgoingLinks : « Cocody » en début de phrase est proposé vers la page Cocody", () => {
+    const pages = [page("/quartiers/cocody", { title: "Cocody", h1: "Cocody", keywords: ["cocody"] })];
+    const html = "<p>Cocody reste le quartier le plus demandé par les familles qui cherchent un logement.</p>";
+    const out = suggestOutgoingLinks(pages, doc(html, { title: "Marché du logement", keyword: "logement" }));
+    expect(out.map((o) => o.anchor)).toEqual(["Cocody"]);
+  });
+
+  it("suggestOutgoingLinks : « Le Plateau » accepté vers une page au titre « Le Plateau »", () => {
+    const pages = [page("/quartiers/plateau", { title: "Le Plateau", h1: "Le Plateau", keywords: ["le plateau"] })];
+    const html = "<p>Les bureaux se concentrent dans Le Plateau, au centre des affaires.</p>";
+    const out = suggestOutgoingLinks(pages, doc(html, { title: "Marché du logement", keyword: "logement" }));
+    expect(out.map((o) => o.anchor)).toEqual(["Plateau"]);
+  });
+
+  it("isMeaningfulAnchor : refuse lieu + année, nombres, mots outils ; accepte une expression porteuse de sens", () => {
+    expect(isMeaningfulAnchor("Abidjan en 2026")).toBe(false);
+    expect(isMeaningfulAnchor("en 2026")).toBe(false);
+    expect(isMeaningfulAnchor("2026")).toBe(false);
+    expect(isMeaningfulAnchor("de la")).toBe(false);
+    expect(isMeaningfulAnchor("à Abidjan")).toBe(false);
+    expect(isMeaningfulAnchor("prix des loyers")).toBe(true);
+    expect(isMeaningfulAnchor("Prix des loyers")).toBe(true);
+    expect(isMeaningfulAnchor("loyers à Abidjan")).toBe(true);
+    expect(isMeaningfulAnchor("Gestion Locative")).toBe(true);
   });
 });

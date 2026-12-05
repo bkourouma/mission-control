@@ -157,30 +157,41 @@ Le scénario a été joué en production le 5 décembre 2026, après la mise en 
 
 ### Constat métier à traiter hors de l'application
 
-Les pages d'accueil d'EcoleDigitale et de CliniquePro ne sont plus dans l'index de Google (« Explorée, actuellement non indexée »). Google peut les lire (robots.txt et balises l'autorisent, la page répond 200, la canonique est la bonne) mais a choisi de ne pas les garder. Dernier passage le 16 octobre 2026, dernière impression le 26 octobre. Tant que cela dure, ces deux sites ne peuvent apparaître sur aucune recherche, et aucun travail de contenu ou de mots-clés ne produira d'effet. C'est le premier sujet à traiter pour ces deux sites.
+Les pages d'accueil d'EcoleDigitale et de CliniquePro ne sont plus dans l'index de Google (« Explorée, actuellement non indexée »). Google peut les lire (robots.txt et balises l'autorisent, la page répond 200, la canonique est la bonne) mais a choisi de ne pas les garder. Dernier passage le 16 octobre 2026, dernière impression le 26 octobre. Tant que cela dure, la page d'accueil ne peut apparaître sur aucune recherche ; et comme la propriété Search Console n'enregistre plus aucune impression depuis le 27 octobre, aucune autre page ne compense. Aucun travail de contenu ou de mots-clés ne produira d'effet avant que ce point soit réglé. C'est le premier sujet à traiter pour ces deux sites.
+
+Premières vérifications, dans l'ordre : demander l'indexation dans Search Console (outil « Inspection de l'URL ») ; comparer le contenu de l'accueil avec celui d'autres sites (Google écarte les pages qu'il juge en double ou trop proches d'une autre) ; ajouter des liens vers l'accueil depuis d'autres sites.
 
 ### Défauts trouvés en production
 
-| Id | Défaut | Correction |
-| --- | --- | --- |
-| P1 | Article vide annoncé comme un succès : le modèle dépense tout son quota en raisonnement interne | Lot 1 |
-| P2 | Brief construit sur une seule page lue, hors sujet, sans avertissement | Lot 2 |
-| P3 | Écart de mots-clés refusé par DataForSEO | Lot 3 |
-| P4 | Visibilité IA : modèle Gemini refusé sur tous les sites | Lot 9 |
-| P5 | Page d'accueil exclue de l'index : aucune alerte, aucun bandeau, aucune idée | Lots 5 et 6 |
-| P6 | Rapport d'audit vide juste après un audit ; « Notices » | Lot 7 |
-| P7 | Mention de fraîcheur trompeuse quand il n'y a plus d'impressions | Lot 5 |
-| P8 | Pas de devis avant le brief ni avant l'article | Lots 1 et 2 |
-| P9 | Relevé payant lancé à l'ajout de mots-clés sans annonce de coût | Lot 8 |
-| P10 | Stratégie sans regroupement ni filtre de pertinence | Lot 4 |
-| P11 | Idées de mots-clés presque vides en Côte d'Ivoire | Lot 4 |
-| P12 | Même mot-clé impossible dans deux lieux | Lot 8 |
-| P13 | Domaine en double accepté sans avertissement | Lot 7 |
-| P14 | Pas de confirmation après « Créer une tâche » ; idée en double | Lot 6 |
-| P15 | JSON brut sur l'écran Opérations | Lot 5 |
-| P16 | Audit quotidien par défaut pour un nouveau site | Lot 7 |
-| P17 | « Continuez ainsi » quand aucun mot-clé n'est classé | Lot 7 |
-| P18 | Idées de contenu pour le terme de marque ou une page qui existe | Lot 6 |
+Les corrections sont sur la branche `orch/2026-12-05-seo-scenario-prod`. Elles sont couvertes par des tests automatiques ; aucune n'a encore été rejouée en production (elles ne sont pas déployées).
+
+| Id | Défaut | Lot | Ce qui a été fait |
+| --- | --- | --- | --- |
+| P1 | Article vide annoncé comme un succès | 1 | Un article sans aucun mot est une erreur, avec le coût déjà facturé. Le raisonnement du modèle reçoit un budget à part, et une relance unique sans raisonnement part si la première réponse est vide. Un article coupé est annoncé « incomplet ». La cause exacte en production (raisonnement qui épuise la limite) reste à confirmer au premier essai réel. |
+| P2 | Brief construit sur une seule page lue, hors sujet, sans avertissement | 2 | Chaque adresse garde son état et la cause de l'échec de lecture. Sous 3 pages retenues, le brief est annoncé « fragile ». Une page qui ne traite pas le mot-clé est écartée ; si toutes le sont, le brief n'est pas créé. Termes triés par importance, sans marque concurrente. La raison pour laquelle 8 pages sur 9 n'ont pas été lues n'est pas établie : le bilan par adresse la donnera au prochain essai. |
+| P3 | Écart de mots-clés refusé par DataForSEO | 3 | La requête n'était pas conforme à la documentation (elle ne pouvait réussir dans aucun pays). L'écart lit maintenant les mots-clés classés de chaque domaine : un appel par domaine, devis affiché par domaine. Repli gratuit sur les relevés de positions quand l'écart payant est impossible. Les erreurs nomment le paramètre refusé. |
+| P4 | Visibilité IA : modèle Gemini refusé sur tous les sites | 9 | Modèle remplacé par un modèle disponible ; un modèle refusé est écarté 6 heures et le relevé partiel est dit partiel. |
+| P5 | Page d'accueil exclue de l'index : aucune alerte, aucun bandeau, aucune idée | 5 et 6 | Bandeau en tête de la vue d'ensemble et sur la carte Projets, alerte critique « page importante non indexée », idée prioritaire en tête du plan d'actions. L'accueil et les pages importantes sont réinspectés automatiquement chaque semaine. |
+| P6 | Rapport d'audit vide juste après un audit ; « Notices » | 7 | Le rapport reprend le dernier audit avec la mention « hors période » ; « Remarques ». |
+| P7 | Mention de fraîcheur trompeuse quand il n'y a plus d'impressions | 5 | « Dernière impression enregistrée : … (il y a N jours) », avec un lien vers la vérification de l'indexation. |
+| P8 | Pas de devis avant le brief ni avant l'article | 1 et 2 | Devis « au plus X $ » et confirmation avant chaque lancement ; le serveur refuse si le coût a augmenté depuis le devis. |
+| P9 | Relevé payant lancé à l'ajout de mots-clés sans annonce de coût | 8 | Coût annoncé avant l'ajout, alerte si le plafond serait dépassé. |
+| P10 | Stratégie sans regroupement ni filtre de pertinence | 4 | Regroupement par proximité des mots, hors-sujet écartés avec leur raison, « page pilier » à partir de 3 mots-clés. |
+| P11 | Idées de mots-clés presque vides en Côte d'Ivoire | 4 | L'écran l'explique et propose d'élargir à la France, avec devis, sur un clic ; les idées élargies sont étiquetées. |
+| P12 | Même mot-clé impossible dans deux lieux | 8 | En partie : le message explique la limite. Le suivi dans deux lieux demande une évolution de la base de données, à décider. |
+| P13 | Domaine en double accepté sans avertissement | 7 | Avertissement avec le site existant, confirmation demandée. |
+| P14 | Pas de confirmation après « Créer une tâche » ; idée en double | 6 | Confirmation avec lien vers la tâche, pas de doublon, l'idée équivalente passe à « Transformée en tâche ». |
+| P15 | JSON brut sur l'écran Opérations | 5 | Résultat d'inspection en lignes françaises ; données brutes repliées. |
+| P16 | Audit quotidien par défaut pour un nouveau site | 7 | Hebdomadaire pour un nouveau site. |
+| P17 | « Continuez ainsi » quand aucun mot-clé n'est classé | 7 | Message adapté quand aucun mot-clé n'est classé. |
+| P18 | Idées de contenu pour le terme de marque ou une page qui existe | 6 | Une requête de marque mène à la page d'accueil ; une page existante donne « Optimiser la page existante ». |
+
+### Ce qui reste à faire après ces corrections
+
+- Rejouer en production, une fois la branche déployée, les étapes 14 (écart), 17 (brief), 18 (article) puis 19 à 21, jamais jouées.
+- Décider du suivi d'un même mot-clé dans deux lieux (P12).
+- Lecture des pages concurrentes : si le bilan par adresse montre des refus de robot ou des délais, décider d'un autre moyen de lecture.
+- Devis d'IA : le tarif retenu pour le modèle par défaut est celui de sa variante la plus chère ; les devis sont des majorants larges.
 
 ### Regard d'expert après la production
 

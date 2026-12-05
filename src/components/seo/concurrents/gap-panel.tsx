@@ -24,6 +24,7 @@ import {
   gapCoverageSentence,
   gapQueryString,
   MAX_GAP_COMPETITORS_PICK,
+  serpFallbackReasonSentence,
   shouldOfferSerpFallback,
   toggleDomain,
   type GapFilter,
@@ -263,7 +264,7 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
               </section>
             ) : null}
 
-            {offerFallback ? <SerpGapFallback siteId={siteId} competitors={selected} trackedQueries={trackedQueries} /> : null}
+            {offerFallback ? <SerpGapFallback siteId={siteId} competitors={selected} trackedQueries={trackedQueries} reason={serpFallbackReasonSentence(envelope)} /> : null}
           </>
         )}
       </div>

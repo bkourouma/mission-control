@@ -28,6 +28,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await db.prisma.seoTask.deleteMany();
   await db.prisma.seoIdea.deleteMany();
+  await db.prisma.seoBusinessGoal.deleteMany();
   await db.prisma.site.deleteMany();
 });
 
@@ -61,6 +62,45 @@ describe("listIdeas", () => {
     const list = await svc.listIdeas(s.id, query());
     expect(list.map((i) => i.id)).toEqual([high.id, medNew.id, medOld.id, low.id]);
     expect(JSON.parse(JSON.stringify(list))).toEqual(list);
+  });
+
+  it("trie par score d'opportunité décroissant, les idées sans score en dernier, puis par priorité", async () => {
+    const s = await mkSite("Alpha");
+    const at = new Date("2026-10-10T00:00:00Z");
+    const nullHigh = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: null });
+    const lowScore = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: 2.5 });
+    const top = await mkIdea(s.id, { priority: "low", lastSeenAt: at, opportunityScore: 80 });
+    const zero = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: 0 });
+    const tieMedium = await mkIdea(s.id, { priority: "medium", lastSeenAt: at, opportunityScore: 2.5 });
+    const nullLow = await mkIdea(s.id, { priority: "low", lastSeenAt: at, opportunityScore: null });
+    const list = await svc.listIdeas(s.id, query());
+    expect(list.map((i) => i.id)).toEqual([top.id, lowScore.id, tieMedium.id, zero.id, nullHigh.id, nullLow.id]);
+    expect(list.map((i) => i.opportunityScore)).toEqual([80, 2.5, 2.5, 0, null, null]);
+  });
+
+  it("renvoie la décomposition recalculée à la lecture (règle de la clé, objectif métier, courbe)", async () => {
+    const s = await mkSite("Alpha");
+    await db.prisma.seoBusinessGoal.create({ data: { siteId: s.id, name: "Demandes", metric: "conversions", valuePerResult: 5, currency: "XOF", pagePath: "/blog", enabled: true } });
+    const idea = await mkIdea(s.id, {
+      dedupKey: `idea:${s.id}:striking-distance:x`,
+      page: "https://alpha.com/blog/article",
+      rationale: JSON.stringify({ impressions: 1000, clics: 0, periode_jours: 30 }),
+      opportunityScore: 250,
+    });
+    const [dto] = await svc.listIdeas(s.id, query());
+    expect(dto.id).toBe(idea.id);
+    expect(dto.opportunityScore).toBe(250);
+    expect(dto.opportunity).toEqual({ score: 250, gainClicks: 100, valuePerResult: 5, valueSource: "goal", currency: "XOF", effort: "medium", effortDivisor: 2 });
+    expect((await svc.getIdea(s.id, idea.id)).opportunity?.score).toBe(250);
+    expect((await svc.setIdeaStatus(s.id, idea.id, "DISMISSED")).opportunity?.score).toBe(250);
+  });
+
+  it("une idée sans règle connue n'a pas de score : décomposition sans gain", async () => {
+    const s = await mkSite("Alpha");
+    await mkIdea(s.id);
+    const [dto] = await svc.listIdeas(s.id, query());
+    expect(dto.opportunityScore).toBeNull();
+    expect(dto.opportunity).toMatchObject({ score: null, gainClicks: null, effort: "medium", valueSource: "default" });
   });
 
   it("départage à égalité par identifiant", async () => {

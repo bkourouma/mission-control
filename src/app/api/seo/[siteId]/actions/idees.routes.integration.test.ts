@@ -39,6 +39,7 @@ beforeEach(async () => {
   refresh.resetRefreshCacheForTests();
   await db.prisma.seoTask.deleteMany();
   await db.prisma.seoIdea.deleteMany();
+  await db.prisma.seoBusinessGoal.deleteMany();
   await db.prisma.site.deleteMany();
 });
 
@@ -122,6 +123,20 @@ describe("GET /actions/idees", () => {
     expect(body.refreshed).toBe(false);
     expect(body.ideas.map((i) => i.title)).toEqual(["Haute", "Moyenne", "Basse"]);
     expect(body.ideas.every((i) => i.siteId === a.id)).toBe(true);
+  });
+
+  it("renvoie le score d'opportunité et sa décomposition, trié par score décroissant (sans score en dernier)", async () => {
+    const s = await mkSite("Alpha");
+    const nul = await mkIdea(s.id, { priority: "high", opportunityScore: null });
+    const mid = await mkIdea(s.id, { priority: "low", opportunityScore: 12.5, dedupKey: `idea:${s.id}:low-ctr:q`, rationale: JSON.stringify({ impressions: 500, clics: 0, position_moyenne: 3, periode_jours: 30 }) });
+    const top = await mkIdea(s.id, { priority: "low", opportunityScore: 90 });
+    const res = await listRoute.GET(req("GET", `${base(s.id)}?sans_actualisation=1`), listCtx(s.id));
+    expect(res.status).toBe(200);
+    const body = await json<{ ideas: SeoIdeaDto[] }>(res);
+    expect(body.ideas.map((i) => i.id)).toEqual([top.id, mid.id, nul.id]);
+    expect(body.ideas.map((i) => i.opportunityScore)).toEqual([90, 12.5, null]);
+    const withBreakdown = body.ideas.find((i) => i.id === mid.id)!;
+    expect(withBreakdown.opportunity).toMatchObject({ gainClicks: 50, effort: "small", effortDivisor: 1, valueSource: "default", valuePerResult: 1 });
   });
 
   it("filtre par type, statut, priorité et limite", async () => {

@@ -72,6 +72,25 @@ export function ideaDedupKey(o: { siteId: string; rule: string; subject: string 
   return `idea:${o.siteId}:${o.rule.trim().toLowerCase()}:${encodeURIComponent(o.subject.trim().toLowerCase())}`;
 }
 
+/** Effort estimé d'une idée : petit (diviseur 1), moyen (2) ou grand (4). */
+export type OpportunityEffort = "small" | "medium" | "large";
+
+/**
+ * Décomposition du score d'opportunité : score = gainClicks × valuePerResult ÷ effortDivisor (arrondi à 0,1).
+ * `score` et `gainClicks` valent null quand le gain n'est pas estimable (« score non calculé »).
+ */
+export interface OpportunityBreakdown {
+  score: number | null;
+  /** Clics (ou résultats) supplémentaires estimés par mois. */
+  gainClicks: number | null;
+  valuePerResult: number;
+  /** « goal » : objectif métier du site ; « default » : valeur 1, aucun objectif métier valorisé. */
+  valueSource: "goal" | "default";
+  currency: string | null;
+  effort: OpportunityEffort;
+  effortDivisor: number;
+}
+
 export interface SeoIdeaDto {
   id: string;
   siteId: string;
@@ -86,6 +105,10 @@ export interface SeoIdeaDto {
   createdAt: string;
   updatedAt: string;
   lastSeenAt: string;
+  /** Score d'opportunité enregistré ; null = non calculé. */
+  opportunityScore: number | null;
+  /** Décomposition recalculée à la lecture ; null quand elle n'est pas disponible. */
+  opportunity: OpportunityBreakdown | null;
 }
 
 /** Écarter une idée, ou la rétablir. « Transformée en tâche » n'est posé que par la conversion, jamais à la main. */

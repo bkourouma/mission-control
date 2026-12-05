@@ -30,6 +30,8 @@ beforeEach(async () => {
   svc.resetRefreshCacheForTests();
   await db.prisma.seoTask.deleteMany();
   await db.prisma.seoIdea.deleteMany();
+  await db.prisma.seoBusinessGoal.deleteMany();
+  await db.prisma.seoCtrCurve.deleteMany();
   await db.prisma.site.deleteMany();
 });
 
@@ -371,5 +373,78 @@ describe("refreshIdeasTick", () => {
 
   it("renvoie 0 sans site", async () => {
     expect(await svc.refreshIdeasTick(T0)).toBe(0);
+  });
+});
+
+describe("score d'opportunité enregistré", () => {
+  const striking = (subject: string, over: Partial<IdeaCandidate> = {}) =>
+    cand(subject, { rule: "striking-distance", type: "strategy", source: "gsc", rationale: { impressions: 1000, clics: 0, periode_jours: 30 }, ...over });
+  const scoreOf = async (siteId: string, subject: string) =>
+    (await rows(siteId)).find((r) => r.dedupKey === candidateKey(siteId, { rule: "striking-distance", subject }))!;
+
+  it("calcule le score à la création : gain × valeur par défaut 1 ÷ effort moyen ; règle inconnue : null", async () => {
+    const s = await mkSite("Alpha");
+    await svc.refreshIdeas(s.id, T0, [fixed("search", [striking("a"), cand("inconnue")])]);
+    // 1000 × (0,10 − 0) = 100 clics ; ÷ 2
+    expect((await scoreOf(s.id, "a")).opportunityScore).toBe(50);
+    expect((await rows(s.id)).find((r) => r.dedupKey.includes("regle-a"))!.opportunityScore).toBeNull();
+  });
+
+  it("utilise l'objectif métier actif (valeur) et la courbe de CTR du site, lus une fois", async () => {
+    const s = await mkSite("Alpha");
+    await db.prisma.seoBusinessGoal.create({ data: { siteId: s.id, name: "Demandes", metric: "conversions", valuePerResult: 4, currency: "XOF", enabled: true } });
+    await db.prisma.seoBusinessGoal.create({ data: { siteId: s.id, name: "Éteint", metric: "conversions", valuePerResult: 1000, enabled: false } });
+    const curve = Array.from({ length: 20 }, (_, i) => (i === 2 ? 0.2 : 0.01));
+    await db.prisma.seoCtrCurve.create({ data: { siteId: s.id, device: "all", points: JSON.stringify(curve) } });
+    const goalSpy = vi.spyOn(db.prisma.seoBusinessGoal, "findMany");
+    await svc.refreshIdeas(s.id, T0, [fixed("search", [striking("a"), striking("b")])]);
+    expect(goalSpy).toHaveBeenCalledTimes(1);
+    // 1000 × 0,2 = 200 clics × 4 ÷ 2
+    expect((await scoreOf(s.id, "a")).opportunityScore).toBe(400);
+    expect((await scoreOf(s.id, "b")).opportunityScore).toBe(400);
+  });
+
+  it("une courbe illisible retombe sur la courbe par défaut", async () => {
+    const s = await mkSite("Alpha");
+    await db.prisma.seoCtrCurve.create({ data: { siteId: s.id, device: "all", points: "pas du json" } });
+    await svc.refreshIdeas(s.id, T0, [fixed("search", [striking("a")])]);
+    expect((await scoreOf(s.id, "a")).opportunityScore).toBe(50);
+  });
+
+  it("met à jour le score d'une idée modifiée, sans toucher à sa priorité", async () => {
+    const s = await mkSite("Alpha");
+    await svc.refreshIdeas(s.id, T0, [fixed("search", [striking("a", { priority: "low" })])]);
+    await svc.refreshIdeas(s.id, T1, [fixed("search", [striking("a", { priority: "low", rationale: { impressions: 2000, clics: 0, periode_jours: 30 } })])]);
+    const r = await scoreOf(s.id, "a");
+    expect(r.opportunityScore).toBe(100);
+    expect(r.priority).toBe("low");
+  });
+
+  it("corrige le score d'une idée inchangée (null ou périmé) sans toucher à updatedAt, y compris pour une idée TASKED", async () => {
+    const s = await mkSite("Alpha");
+    const gens = [fixed("search", [striking("a"), striking("t")])];
+    await svc.refreshIdeas(s.id, T0, gens);
+    const t = await scoreOf(s.id, "t");
+    await db.prisma.seoIdea.update({ where: { id: t.id }, data: { status: "TASKED" } });
+    const a0 = await scoreOf(s.id, "a");
+    await db.prisma.seoIdea.update({ where: { id: a0.id }, data: { opportunityScore: null } });
+    await db.prisma.seoBusinessGoal.create({ data: { siteId: s.id, name: "Demandes", metric: "conversions", valuePerResult: 3, enabled: true } });
+    const before = await rows(s.id);
+    await svc.refreshIdeas(s.id, T1, gens);
+    const after = await rows(s.id);
+    for (const r of after) {
+      expect(r.opportunityScore).toBe(150); // 100 clics × 3 ÷ 2
+      expect(r.updatedAt.toISOString()).toBe(before.find((b) => b.id === r.id)!.updatedAt.toISOString());
+    }
+    expect(after.find((r) => r.id === t.id)!.status).toBe("TASKED");
+  });
+
+  it("un second passage identique n'écrit plus le score (rien ne change que la date de vue)", async () => {
+    const s = await mkSite("Alpha");
+    const gens = [fixed("search", [striking("a")])];
+    await svc.refreshIdeas(s.id, T0, gens);
+    const sum = await svc.refreshIdeas(s.id, T1, gens);
+    expect(sum).toMatchObject({ created: 0, updated: 0 });
+    expect((await scoreOf(s.id, "a")).opportunityScore).toBe(50);
   });
 });

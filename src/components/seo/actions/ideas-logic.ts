@@ -15,6 +15,7 @@ import {
   type SeoIdeaDto,
   type TaskPriority,
 } from "@/lib/seo/actions/types";
+import { EFFORT_LABELS } from "@/lib/seo/actions/opportunity";
 import { describeRationale } from "@/lib/seo/actions/rationale-labels";
 import type { IdeasFilter } from "./api-types";
 
@@ -88,11 +89,57 @@ export function toApiFilter(state: IdeasFilterState): IdeasFilter {
 
 const PRIORITY_RANK: Record<IdeaPriority, number> = { high: 0, medium: 1, low: 2 };
 
-/** Priorité haute d'abord, puis les plus récentes ; l'identifiant départage. */
+/**
+ * Score d'opportunité décroissant (les idées sans score en dernier), puis priorité haute d'abord, puis les plus récentes ;
+ * l'identifiant départage.
+ */
 export function sortIdeas(ideas: readonly SeoIdeaDto[]): SeoIdeaDto[] {
-  return [...ideas].sort(
-    (a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
-  );
+  return [...ideas].sort((a, b) => {
+    const sa = a.opportunityScore ?? null;
+    const sb = b.opportunityScore ?? null;
+    if (sa !== sb) {
+      if (sa === null) return 1;
+      if (sb === null) return -1;
+      return sb - sa;
+    }
+    return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id);
+  });
+}
+
+// ─────────────────────────────────────────────────────────────
+// Score d'opportunité
+// ─────────────────────────────────────────────────────────────
+
+const nf = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
+
+/** « 42 », « 0,5 » : nombre à 1 décimale au plus, format français. */
+export function formatScore(n: number): string {
+  return nf.format(n);
+}
+
+/** « Score d'opportunité : 42 » ; « Score non calculé » quand l'idée n'a pas de score. */
+export function opportunityScoreText(idea: Pick<SeoIdeaDto, "opportunityScore">): string {
+  const s = idea.opportunityScore;
+  return s === null || s === undefined || !Number.isFinite(s) ? "Score non calculé" : `Score d'opportunité : ${formatScore(s)}`;
+}
+
+/**
+ * Décomposition lisible du score, par exemple « ≈ 120 clics par mois gagnables × valeur 1 (aucun objectif métier) ÷ effort moyen (2) ».
+ * Null quand la décomposition n'est pas disponible.
+ */
+export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity">): string | null {
+  const o = idea.opportunity;
+  if (!o) return null;
+  const effort = `effort ${EFFORT_LABELS[o.effort]} (${o.effortDivisor})`;
+  const value =
+    o.valueSource === "goal"
+      ? `valeur ${formatScore(o.valuePerResult)}${o.currency ? ` ${o.currency}` : ""} par résultat (objectif métier)`
+      : `valeur ${formatScore(o.valuePerResult)} (aucun objectif métier)`;
+  if (o.gainClicks === null) return `Gain non estimable avec les chiffres disponibles ; ${value} ; ${effort}.`;
+  if (o.gainClicks === 0) return `Aucun gain de clics estimable pour cette idée ; ${value} ; ${effort}.`;
+  const clicks = Math.round(o.gainClicks);
+  const unit = clicks > 1 ? "clics" : "clic";
+  return `≈ ${formatScore(clicks)} ${unit} par mois gagnables × ${value} ÷ ${effort}`;
 }
 
 export function matchesStatus(idea: Pick<SeoIdeaDto, "status">, status: IdeaStatusChoice): boolean {

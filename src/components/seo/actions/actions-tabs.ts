@@ -1,5 +1,5 @@
 /** Onglets de l'écran Actions (logique pure, utilisable côté serveur par la page comme côté client par l'écran). */
-export const ACTIONS_TABS = ["idees", "taches"] as const;
+export const ACTIONS_TABS = ["idees", "taches", "effets"] as const;
 export type ActionsTab = (typeof ACTIONS_TABS)[number];
 
 /** Onglet demandé par l'adresse (`?onglet=taches`), « idees » par défaut. */

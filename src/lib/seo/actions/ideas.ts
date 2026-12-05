@@ -6,6 +6,7 @@
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { comparePriority } from "@/lib/seo/actions/idea-candidate";
+import { loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
 import { toIdeaDto } from "@/lib/seo/actions/tasks";
 import type { IdeaListQuery, SeoIdeaDto } from "@/lib/seo/actions/types";
 
@@ -14,8 +15,18 @@ const MAX_ROWS_READ = 3000;
 
 const ALREADY_TASKED = "Cette idée est déjà transformée en tâche.";
 
-/** Priorité haute d'abord, puis vue le plus récemment, puis identifiant (ordre stable). */
-function compareIdeas(a: SeoIdeaDto, b: SeoIdeaDto): number {
+/**
+ * Score d'opportunité décroissant (idées sans score en dernier), puis priorité haute d'abord, puis vue le plus récemment,
+ * puis identifiant (ordre stable).
+ */
+export function compareIdeas(a: SeoIdeaDto, b: SeoIdeaDto): number {
+  const sa = a.opportunityScore;
+  const sb = b.opportunityScore;
+  if (sa !== sb) {
+    if (sa === null) return 1;
+    if (sb === null) return -1;
+    return sb - sa;
+  }
   return comparePriority(a.priority, b.priority) || b.lastSeenAt.localeCompare(a.lastSeenAt) || a.id.localeCompare(b.id);
 }
 
@@ -30,13 +41,14 @@ export async function listIdeas(siteId: string, query: IdeaListQuery): Promise<S
     },
     take: MAX_ROWS_READ,
   });
-  return rows.map(toIdeaDto).sort(compareIdeas).slice(0, query.limit);
+  const ctx = await loadOpportunityContext(siteId);
+  return rows.map((r) => toIdeaDto(r, ctx)).sort(compareIdeas).slice(0, query.limit);
 }
 
 export async function getIdea(siteId: string, ideaId: string): Promise<SeoIdeaDto> {
   const row = await prisma.seoIdea.findFirst({ where: { id: ideaId, siteId } });
   if (!row) throw notFound("Idée");
-  return toIdeaDto(row);
+  return toIdeaDto(row, await loadOpportunityContext(siteId));
 }
 
 /**
@@ -47,11 +59,12 @@ export async function setIdeaStatus(siteId: string, ideaId: string, status: "NEW
   const row = await prisma.seoIdea.findFirst({ where: { id: ideaId, siteId } });
   if (!row) throw notFound("Idée");
   if (row.status === "TASKED") throw new HttpError(409, ALREADY_TASKED);
-  if (row.status === status) return toIdeaDto(row);
+  const ctx = await loadOpportunityContext(siteId);
+  if (row.status === status) return toIdeaDto(row, ctx);
   // Mise à jour conditionnelle : si l'idée vient d'être transformée en tâche entre-temps, rien n'est écrasé.
   const result = await prisma.seoIdea.updateMany({ where: { id: ideaId, siteId, status: { not: "TASKED" } }, data: { status } });
   if (result.count === 0) throw new HttpError(409, ALREADY_TASKED);
   const updated = await prisma.seoIdea.findFirst({ where: { id: ideaId, siteId } });
   if (!updated) throw notFound("Idée");
-  return toIdeaDto(updated);
+  return toIdeaDto(updated, ctx);
 }

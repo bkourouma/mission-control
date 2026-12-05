@@ -7,6 +7,8 @@ import {
   countByType,
   filterIdeas,
   ideaPriorityText,
+  opportunityBreakdownText,
+  opportunityScoreText,
   rationaleRows,
   relativeRefreshLabel,
   sortIdeas,
@@ -20,6 +22,7 @@ function idea(over: Partial<SeoIdeaDto>): SeoIdeaDto {
   return {
     id: "i", siteId: "s", type: "content", source: "gsc", page: null, keyword: null, title: "T", rationale: {},
     priority: "medium", status: "NEW", createdAt: "2026-10-10T10:00:00.000Z", updatedAt: "2026-10-10T10:00:00.000Z", lastSeenAt: "2026-10-10T10:00:00.000Z",
+    opportunityScore: null, opportunity: null,
     ...over,
   };
 }
@@ -74,6 +77,17 @@ describe("filtres, compteurs et tri", () => {
   it("tri : priorité haute d'abord puis les plus récentes", () => {
     expect(sortIdeas(list).map((i) => i.id)).toEqual(["c", "b", "d", "a"]);
   });
+  it("tri : score décroissant, idées sans score en dernier, puis priorité", () => {
+    const scored = [
+      idea({ id: "n1", priority: "high", opportunityScore: null }),
+      idea({ id: "s5", priority: "low", opportunityScore: 5 }),
+      idea({ id: "s40", priority: "low", opportunityScore: 40 }),
+      idea({ id: "z", priority: "low", opportunityScore: 0 }),
+      idea({ id: "n2", priority: "medium", opportunityScore: null }),
+      idea({ id: "s5b", priority: "high", opportunityScore: 5 }),
+    ];
+    expect(sortIdeas(scored).map((i) => i.id)).toEqual(["s40", "s5b", "s5", "z", "n1", "n2"]);
+  });
   it("filtres locaux", () => {
     expect(filterIdeas(list, DEFAULT_IDEAS_FILTER).map((i) => i.id).sort()).toEqual(["a", "b", "d"]);
     expect(filterIdeas(list, { type: "links", priority: "all", status: "ALL" })).toHaveLength(2);
@@ -122,5 +136,31 @@ describe("formulaire de tâche", () => {
       options: { assignee: "Awa", dueDate: "2026-11-02", priority: "HIGH" },
     });
     expect(buildTaskOptions({ assignee: "", dueDate: "2026-13-45", priority: "HIGH" }).ok).toBe(false);
+  });
+});
+
+const bd = (over: Partial<NonNullable<SeoIdeaDto["opportunity"]>> = {}): SeoIdeaDto["opportunity"] => ({
+  score: 60, gainClicks: 120, valuePerResult: 1, valueSource: "default", currency: null, effort: "medium", effortDivisor: 2, ...over,
+});
+
+describe("score d'opportunité", () => {
+  it("libellé du score", () => {
+    expect(norm(opportunityScoreText({ opportunityScore: 42 }))).toBe("Score d'opportunité : 42");
+    expect(norm(opportunityScoreText({ opportunityScore: 12.5 }))).toBe("Score d'opportunité : 12,5");
+    expect(opportunityScoreText({ opportunityScore: null })).toBe("Score non calculé");
+  });
+  it("décomposition sans objectif métier", () => {
+    expect(norm(opportunityBreakdownText({ opportunity: bd() }) ?? "")).toBe(
+      "≈ 120 clics par mois gagnables × valeur 1 (aucun objectif métier) ÷ effort moyen (2)",
+    );
+  });
+  it("décomposition avec objectif métier et monnaie", () => {
+    const t = norm(opportunityBreakdownText({ opportunity: bd({ valueSource: "goal", valuePerResult: 5000, currency: "XOF", effort: "small", effortDivisor: 1 }) }) ?? "");
+    expect(t).toBe("≈ 120 clics par mois gagnables × valeur 5 000 XOF par résultat (objectif métier) ÷ effort petit (1)");
+  });
+  it("gain nul, gain inconnu, décomposition absente", () => {
+    expect(opportunityBreakdownText({ opportunity: bd({ gainClicks: 0, score: 0 }) })).toContain("Aucun gain de clics estimable");
+    expect(opportunityBreakdownText({ opportunity: bd({ gainClicks: null, score: null }) })).toContain("Gain non estimable");
+    expect(opportunityBreakdownText({ opportunity: null })).toBeNull();
   });
 });

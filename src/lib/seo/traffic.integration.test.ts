@@ -71,7 +71,7 @@ describe("rapport complet : périodes courante et précédente", () => {
     // Agrégats journaliers « tous appareils » (exacts, anonymisées comprises) ; la ligne DESKTOP ne doit pas être comptée.
     const day = (date: string, device: string, clicks: number) => ({ siteId: SITE, date, device, clicks, impressions: clicks * 10, ctr: 0.1, position: 4 });
     await db.prisma.gscDay.createMany({
-      data: [day("2026-10-01", "ALL", 12), day("2026-10-02", "ALL", 5), day("2026-10-03", "ALL", 4), day("2026-10-05", "ALL", 2), day("2026-10-01", "DESKTOP", 7), day("2026-09-10", "ALL", 8), day("2026-09-12", "ALL", 4)],
+      data: [day("2026-10-01", "ALL", 12), day("2026-10-02", "ALL", 5), day("2026-10-03", "ALL", 4), day("2026-10-05", "ALL", 2), day("2026-10-01", "DESKTOP", 7), day("2026-09-10", "ALL", 8), day("2026-09-12", "ALL", 4), day("2026-10-18", "ALL", 0)],
     });
     const ga = (date: string, landingPage: string, sessions: number, conversions: number) => ({ siteId: SITE, date, landingPage, sessions, conversions });
     await db.prisma.ga4DailyPage.createMany({
@@ -82,6 +82,7 @@ describe("rapport complet : périodes courante et précédente", () => {
         ga("2026-10-04", "(not set)", 3, 0),
         ga("2026-09-10", "/tarifs", 12, 1),
         ga("2026-09-12", "/perdue", 4, 0),
+        ga("2026-10-18", "(not set)", 0, 0), // import à jour jusqu'à la fin de période : aucune courbe tronquée
       ],
     });
   });
@@ -196,7 +197,7 @@ describe("rapport complet : périodes courante et précédente", () => {
 describe("site sans GA4", () => {
   it("sans propriété GA4 : sessions, conversions, taux et courbes à null, Search Console intacte", async () => {
     await makeSite("site-sans-ga4");
-    await db.prisma.gscRow.create({ data: gscRow("site-sans-ga4", "2026-10-05", "seo", "https://exemple.com/a", 4, 40, 3) });
+    await db.prisma.gscRow.createMany({ data: [gscRow("site-sans-ga4", "2026-10-05", "seo", "https://exemple.com/a", 4, 40, 3), gscRow("site-sans-ga4", "2026-10-18", "seo", "https://exemple.com/a", 0, 0, 3)] });
     const period = resolvePeriod({ key: "28d", compare: true, today: "2026-10-20", lagDays: 2 });
     const r = (await traffic.loadTrafficReport("site-sans-ga4", period))!;
     expect(r.ga4.state).toBe("NOT_CONFIGURED");
@@ -302,7 +303,9 @@ describe("resolveTrafficPeriod", () => {
   it("« Tout » démarre à la plus petite date présente (GA4 ou GscDay)", async () => {
     await makeSite("site-tout", { ga4PropertyId: "7" });
     await db.prisma.ga4DailyPage.create({ data: { siteId: "site-tout", date: "2026-05-10", landingPage: "/", sessions: 1, conversions: 0 } });
-    await db.prisma.gscDay.create({ data: { siteId: "site-tout", date: "2026-04-02", device: "ALL", clicks: 1, impressions: 2, ctr: 0.5, position: 3 } });
+    await db.prisma.gscDay.createMany({
+      data: ["2026-04-02", "2026-10-18"].map((date) => ({ siteId: "site-tout", date, device: "ALL", clicks: 1, impressions: 2, ctr: 0.5, position: 3 })),
+    });
     const p = await traffic.resolveTrafficPeriod("site-tout", { key: "all", compare: true }, NOW);
     expect(p.current).toEqual({ from: "2026-04-02", to: "2026-10-18" });
     expect(p.previous).toBeNull();
@@ -379,7 +382,7 @@ async function seedScopeData(siteId: string): Promise<void> {
   // Le même jour et la même page, sur un autre appareil : deux lignes GscRow pour une seule ligne d'agrégat.
   await db.prisma.gscRow.create({ data: { ...gscRow(siteId, "2026-10-01", "q1", "https://www.exemple.com/blog/article-a", 2, 20, 4), device: "DESKTOP" } });
   const day = (date: string, clicks: number) => ({ siteId, date, device: "ALL", clicks, impressions: clicks * 10, ctr: 0.1, position: 4 });
-  await db.prisma.gscDay.createMany({ data: [day("2026-10-01", 100), day("2026-10-02", 100), day("2026-09-10", 100)] });
+  await db.prisma.gscDay.createMany({ data: [day("2026-10-01", 100), day("2026-10-02", 100), day("2026-09-10", 100), day("2026-10-18", 0)] });
   const ga = (date: string, landingPage: string, sessions: number, conversions: number) => ({ siteId, date, landingPage, sessions, conversions });
   await db.prisma.ga4DailyPage.createMany({
     data: [
@@ -392,6 +395,7 @@ async function seedScopeData(siteId: string): Promise<void> {
       ga("2026-10-04", "(not set)", 5, 0),
       ga("2026-09-10", "/blog/article-a", 8, 1),
       ga("2026-09-11", "/tarifs", 30, 3),
+      ga("2026-10-18", "(not set)", 0, 0),
     ],
   });
 }

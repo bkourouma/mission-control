@@ -18,9 +18,10 @@ export interface QueryShare {
 
 /** Valeurs de la période de comparaison pour une page d'arrivée (null = comparaison non demandée). */
 export interface LandingPagePrevious {
-  clicks: number;
-  impressions: number;
-  /** null si GA4 n'est pas disponible. */
+  /** null : la période courante est incomplète pour Search Console, une variation par ligne serait trompeuse. */
+  clicks: number | null;
+  impressions: number | null;
+  /** null si GA4 n'est pas disponible ou si sa période courante est incomplète. */
   sessions: number | null;
   conversions: number | null;
 }
@@ -141,6 +142,11 @@ export interface TrafficReport {
   kpis: TrafficKpis;
   trends: TrafficTrends;
   rows: LandingPageRow[];
+  /**
+   * Dernier jour importé de chaque source (null : aucune donnée). Quand il est antérieur à la fin de la période, la courbe de la
+   * source s'arrête à ce jour (aucun zéro après) et ses indicateurs n'ont plus de variation. Facultatif : absent = inconnu.
+   */
+  lastDays?: { clicks: IsoDate | null; ga4: IsoDate | null };
   /** Nombre total de pages d'arrivée avant plafonnement à TRAFFIC_MAX_ROWS. */
   totalPages: number;
   truncated: boolean;

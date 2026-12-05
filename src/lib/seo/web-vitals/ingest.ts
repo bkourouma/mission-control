@@ -6,7 +6,7 @@
  *   204 accepté · 404 clé de format invalide, inconnue, révoquée ou site archivé (même réponse, aucun indice) ·
  *   413 corps trop gros · 415 type de contenu autre que text/plain ou application/json · 400 corps invalide ·
  *   429 débit dépassé · 500 erreur interne (journal serveur : nom technique de l'erreur seulement).
- * Ordre des contrôles, du moins cher au plus cher : format de la clé, débit global, clé (cache puis base, débit des lectures),
+ * Ordre des contrôles, du moins cher au plus cher : format de la clé, débit global (sauf clé déjà connue en cache), clé (cache puis base, débit des lectures),
  * débit du site, type de contenu, lecture BORNÉE du flux (pas seulement Content-Length), validation stricte, écriture.
  * Aucune donnée personnelle n'est lue, stockée ni journalisée : ni adresse IP, ni agent utilisateur, ni cookie, ni Referer.
  */
@@ -90,8 +90,16 @@ export async function handleVitalsBeacon(req: Request, rawKey: unknown, now: Dat
   try {
     if (!isWebVitalsKeyFormat(rawKey)) return 404;
     const t = now.getTime();
-    if (!allowGlobal(t)) return 429;
-    const siteId = await resolveKey(rawKey, t);
+    // Une clé déjà connue (cache positif) ne débite PAS le seau global : une inondation de clés inventées ne doit pas faire
+    // refuser les mesures légitimes. Le seau du site la borne toujours. Clé inconnue ou refusée : le seau global s'applique.
+    const cached = cachedKey(rawKey, t);
+    let siteId: string | null | "limited";
+    if (cached.hit && cached.siteId) {
+      siteId = cached.siteId;
+    } else {
+      if (!allowGlobal(t)) return 429;
+      siteId = await resolveKey(rawKey, t);
+    }
     if (siteId === "limited") return 429;
     if (!siteId) return 404;
     if (!allowSite(siteId, t)) return 429;

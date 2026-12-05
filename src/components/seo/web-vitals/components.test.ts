@@ -55,6 +55,14 @@ describe("WebVitalsSettingsView", () => {
   const view = (keyState: WebVitalsKeyStateDto, extra = {}) =>
     html(createElement(WebVitalsSettingsView, { keyState, maxBeaconsPerMinute: 600, onCreate: noop, onRegenerate: noop, onRevoke: noop, ...extra }));
 
+  it("deux avertissements sur les adresses enregistrées et sur l'adresse du tableau de bord, avant et après activation", () => {
+    for (const state of [off, on]) {
+      const h = view(state).replace(/&#x27;/g, "'");
+      expect(h).toContain("L'adresse de vos pages est enregistrée sans ses paramètres. Si une adresse contient une information personnelle (jeton, nom), elle sera enregistrée telle quelle.");
+      expect(h).toContain("La balise rend visible l'adresse de ce tableau de bord dans le code de votre site.");
+    }
+  });
+
   it("désactivé : bouton d'activation, pas de balise", () => {
     const h = view(off);
     expect(h).toContain("Activer la mesure");

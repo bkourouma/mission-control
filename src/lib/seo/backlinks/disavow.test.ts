@@ -19,6 +19,12 @@ describe("validation d'un domaine", () => {
     expect(validateDisavowEntry({ type: "domain", value: "blog.exemple.com" }, { siteDomain: "exemple.com" }).ok).toBe(false);
     expect(validateDisavowEntry({ type: "domain", value: "autreexemple.com" }, { siteDomain: "exemple.com" }).ok).toBe(true);
   });
+  it("domaine accentué : converti en punycode au lieu d'être refusé", () => {
+    expect(validateDisavowEntry({ type: "domain", value: "https://www.Café-Éxemple.fr/page" })).toEqual({ ok: true, entry: { type: "domain", value: "xn--caf-xemple-d7ab.fr", note: null } });
+    expect(validateDisavowEntry({ type: "domain", value: "exemple.рф" })).toMatchObject({ ok: true, entry: { value: "exemple.xn--p1ai" } });
+    // Le site accentué est reconnu par sa forme punycode.
+    expect(validateDisavowEntry({ type: "domain", value: "café.fr" }, { siteDomain: "https://www.café.fr" })).toMatchObject({ ok: false, error: expect.stringContaining("propre site") });
+  });
   it("type inconnu refusé", () => {
     expect(validateDisavowEntry({ type: "page", value: "a.com" }).ok).toBe(false);
   });
@@ -94,6 +100,28 @@ describe("fichier", () => {
     );
     expect(file.endsWith("\n")).toBe(true);
     expect(file).not.toContain("\r");
+  });
+
+  it("dédoublonne les pages sans tenir compte de la casse de l'hôte, le chemin garde sa casse", () => {
+    const file = buildDisavowFile({
+      siteDomain: "exemple.com",
+      generatedAt,
+      entries: [
+        { type: "url", value: "https://A.com/x" },
+        { type: "url", value: "https://a.com/x" },
+        { type: "url", value: "HTTPS://a.COM/X" },
+        { type: "domain", value: "Café.fr" },
+        { type: "domain", value: "xn--caf-dma.fr" },
+      ],
+    });
+    expect(file).toContain("# Nombre d'entrées : 3");
+    expect(file.split("\n").filter((l) => l === "https://a.com/x")).toHaveLength(1);
+    expect(file).toContain("https://a.com/X");
+    expect(file.split("\n").filter((l) => l === "domain:xn--caf-dma.fr")).toHaveLength(1);
+  });
+
+  it("l'entrée validée garde l'hôte en minuscules et le chemin tel quel", () => {
+    expect(validateDisavowEntry({ type: "url", value: "https://Spam.COM/Page?Q=1#Frag" })).toMatchObject({ ok: true, entry: { value: "https://spam.com/Page?Q=1#Frag" } });
   });
 
   it("ignore les entrées invalides ; liste vide : en-tête seul", () => {

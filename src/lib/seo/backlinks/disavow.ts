@@ -73,11 +73,41 @@ export function validateDisavowNote(raw: unknown): DisavowValidation<{ note: str
   return { ok: true, note: sanitizeDisavowNote(raw) };
 }
 
+/** Nom d'hôte en ASCII (accents → punycode « xn-- ») et en minuscules ; l'entrée est rendue telle quelle si elle est illisible. */
+function toAsciiHost(host: string): string {
+  if (!host || /[\s/?#@:]/.test(host)) return host;
+  try {
+    return new URL(`http://${host}`).hostname || host;
+  } catch {
+    return host;
+  }
+}
+
+/** Domaine normalisé, accents convertis en punycode. */
+function normalizeAsciiDomain(input: string): string {
+  return toAsciiHost(normalizeDomain(input));
+}
+
 function hostOfUrl(value: string): string {
   try {
     return normalizeDomain(new URL(value).hostname);
   } catch {
     return "";
+  }
+}
+
+/**
+ * Adresse dont SEUL l'hôte est normalisé (minuscules, punycode) : le schéma passe en minuscules, le chemin, la requête et
+ * l'ancre gardent leur casse. Deux adresses qui ne diffèrent que par la casse de l'hôte donnent la même chaîne.
+ */
+function normalizeUrlHost(value: string): string {
+  const m = /^(https?):\/\/([^/?#]*)(.*)$/is.exec(value);
+  if (!m) return value;
+  try {
+    const u = new URL(`${m[1]!.toLowerCase()}://${m[2]}`);
+    return `${u.protocol}//${u.host}${m[3]}`;
+  } catch {
+    return value;
   }
 }
 
@@ -92,13 +122,13 @@ export function validateDisavowEntry(
   const note = validateDisavowNote(input.note);
   if (!note.ok) return note;
 
-  const own = normalizeDomain(opts.siteDomain);
+  const own = normalizeAsciiDomain(opts.siteDomain ?? "");
   const ownError = "Vous ne pouvez pas désavouer votre propre site.";
 
   if (input.type === "domain") {
     const raw = input.value.trim();
     if (/\s/.test(raw)) return { ok: false, error: "Le domaine ne doit pas contenir d'espace ni de saut de ligne." };
-    const domain = normalizeDomain(raw);
+    const domain = normalizeAsciiDomain(raw);
     if (!isValidDomain(domain)) return { ok: false, error: "Ce domaine n'est pas valide (exemple attendu : exemple.com)." };
     if (own && (domain === own || domain.endsWith(`.${own}`))) return { ok: false, error: ownError };
     return { ok: true, entry: { type: "domain", value: domain, note: note.note } };
@@ -111,7 +141,7 @@ export function validateDisavowEntry(
   const host = hostOfUrl(url);
   if (!isValidDomain(host)) return { ok: false, error: "Cette adresse n'est pas valide." };
   if (own && (host === own || host.endsWith(`.${own}`))) return { ok: false, error: ownError };
-  return { ok: true, entry: { type: "url", value: url, note: note.note } };
+  return { ok: true, entry: { type: "url", value: normalizeUrlHost(url), note: note.note } };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -139,10 +169,10 @@ export function buildDisavowFile(input: { siteDomain: string; entries: DisavowFi
   for (const e of input.entries) {
     const note = typeof e.note === "string" ? sanitizeDisavowNote(e.note) : null;
     if (e.type === "domain") {
-      const v = normalizeDomain(e.value);
+      const v = normalizeAsciiDomain(e.value);
       if (v && !domains.has(v)) domains.set(v, note);
     } else if (e.type === "url") {
-      const v = e.value.trim();
+      const v = normalizeUrlHost(e.value.trim());
       if (v && !/[\s\u0000-\u001f\u007f]/.test(v) && !urls.has(v)) urls.set(v, note);
     }
   }

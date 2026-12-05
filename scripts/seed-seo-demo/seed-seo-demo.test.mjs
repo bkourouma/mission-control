@@ -124,7 +124,33 @@ describe("jeu de démonstration SEO", () => {
     expect(await countWhere("GscDay", `"siteId" = ? AND "device" = 'ALL'`, RICH)).toBeGreaterThan(450);
     expect(await countWhere("SeoAiPrompt", `"siteId" = ? AND "persona" IS NOT NULL`, RICH)).toBe(2);
     expect(await countWhere("SeoAiVisibilityRun", `"siteId" = ? AND "state" = 'DONE'`, RICH)).toBe(3);
-    expect(await countWhere("SeoCompetitorSnapshot", `"siteId" = ?`, RICH)).toBe(18);
+    expect(await countWhere("SeoCompetitorSnapshot", `"siteId" = ?`, RICH)).toBe(24);
+    // Historique du site lui-même : 6 mois consécutifs, sous le domaine du site (comme le vrai relevé mensuel).
+    const siteMonths = await db.prisma.seoCompetitorSnapshot.findMany({ where: { siteId: RICH, domain: "demo-immobilier.example" }, orderBy: { month: "asc" }, select: { month: true, organicTraffic: true } });
+    expect(siteMonths.map((m) => m.month)).toEqual(["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
+    expect(siteMonths.every((m) => (m.organicTraffic ?? 0) > 0)).toBe(true);
+    // Variation inhabituelle du trafic : une seule alerte ouverte, du 1er décembre, déjà « notifiée ».
+    const anomalies = await db.prisma.seoAlert.findMany({ where: { siteId: RICH, kind: "traffic_anomaly" } });
+    expect(anomalies).toHaveLength(1);
+    expect(anomalies[0].status).toBe("OPEN");
+    expect(anomalies[0].dedupKey).toBe(`seo:traffic_anomaly:${RICH}:2026-12-01:clicks`);
+    expect(anomalies[0].title).toContain("(1er décembre)");
+    expect(anomalies[0].title).toContain("en moins");
+    expect(JSON.parse(anomalies[0].detail)).toMatchObject({ unit: "clics", after: expect.any(Number), before: expect.any(Number) });
+    expect(JSON.parse(anomalies[0].detail).after).toBeLessThan(JSON.parse(anomalies[0].detail).before * 0.5);
+    // Tonalités de la visibilité IA : seulement sur les réponses avec rang de marque ; par modèle, positive + neutre + négative <= réponses classées.
+    expect(await countWhere("SeoAiVisibilityResult", `"sentiment" IS NOT NULL AND "brandRank" IS NULL AND "runId" IN (SELECT "id" FROM "SeoAiVisibilityRun" WHERE "siteId" = ?)`, RICH)).toBe(0);
+    const perModel = await db.prisma.$queryRawUnsafe(
+      `SELECT "model", SUM(CASE WHEN "sentiment" IN ('positive','neutral','negative') THEN 1 ELSE 0 END) AS tones, SUM(CASE WHEN "brandRank" IS NOT NULL THEN 1 ELSE 0 END) AS ranked, COUNT(*) AS total
+       FROM "SeoAiVisibilityResult" WHERE "runId" IN (SELECT "id" FROM "SeoAiVisibilityRun" WHERE "siteId" = ?) GROUP BY "model"`,
+      RICH,
+    );
+    expect(perModel.length).toBeGreaterThan(0);
+    for (const row of perModel) {
+      expect(Number(row.ranked), row.model).toBeGreaterThan(0);
+      expect(Number(row.tones), row.model).toBeLessThanOrEqual(Number(row.ranked));
+      expect(Number(row.tones), row.model).toBeLessThan(Number(row.total));
+    }
     expect(await countWhere("SeoDisavow", `"siteId" = ?`, RICH)).toBe(2);
     expect(await countWhere("SeoIndexNowSubmission", `"siteId" = ?`, RICH)).toBe(3);
     expect(await countWhere("SeoWritingDocument", `"siteId" = ?`, RICH)).toBe(3);

@@ -22,15 +22,17 @@ import {
   pageErrorKey,
   positionDropKey,
   serializeAlertDetail,
+  trafficAnomalyKey,
   trafficDropKey,
   type AlertDetail,
 } from "@/lib/seo/alerts/types";
+import { anomalyExplanation, anomalySeverity, anomalyTitle, REFERENCE_WEEKS, weekdayName, type AnomalyFinding } from "@/lib/seo/alerts/anomaly";
 import { assessOutcome, captureOutcomeBaseline, scheduleOutcomeMeasurements, type OutcomeSnapshot } from "@/lib/seo/operations/effets";
 import { manualRunKey } from "@/lib/seo/reports/run-state";
 import { periodFor, templateBlocks } from "@/lib/seo/reports/types";
 import { fingerprintOf } from "@/lib/seo/superviseur/empreinte";
 import type { RecommendationSource } from "@/lib/seo/superviseur/types";
-import { BOOST_APPLIED_DAYS_AGO, BOOSTED_PAGE, COMPETITORS, DEMO, urlOf } from "./catalogue";
+import { ANOMALY_DAYS_AGO, BOOST_APPLIED_DAYS_AGO, BOOSTED_PAGE, COMPETITORS, DEMO, urlOf } from "./catalogue";
 import { rankWeeks } from "./mots-cles";
 import { addDays, at, dayOf, rngFor, round } from "./outils";
 
@@ -41,6 +43,12 @@ export async function seedQuietAlertSettings(prisma: PrismaClient, siteId: strin
   await prisma.seoSiteAlertSettings.create({
     data: { siteId, enabled: false, taskReminders: false, weeklyDigest: false, emailEnabled: false, emailTo },
   });
+}
+
+function medianOf(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
 async function positionsOf(prisma: PrismaClient, keywordId: string, device: "mobile" | "desktop", weeks: string[]): Promise<(number | null)[]> {
@@ -93,6 +101,26 @@ export async function seedPilotage(
   const prevIssues = new Set((await prisma.auditIssue.findMany({ where: { auditId: previousAuditId, severity: "ERROR" }, select: { checkId: true }, distinct: ["checkId"] })).map((i) => i.checkId));
   const blockingCheck = (lastIssues.find((i) => !prevIssues.has(i.checkId)) ?? lastIssues[0])?.checkId ?? "http-4xx";
   const blockingPages = await prisma.auditIssue.count({ where: { auditId: lastAuditId, checkId: blockingCheck } });
+
+  // Variation inhabituelle du trafic (panne de l'hébergeur, jour annoté) : même forme que le détecteur (anomaly-eval.ts), calculée
+  // sur les clics « tous appareils » réellement semés (jour évalué contre les 8 mêmes jours de semaine précédents).
+  const anomalyDay = addDays(today, -ANOMALY_DAYS_AGO);
+  const anomalyRefs = Array.from({ length: REFERENCE_WEEKS }, (_, k) => addDays(anomalyDay, -7 * (k + 1)));
+  const anomalyRows = await prisma.gscDay.findMany({ where: { siteId, device: "ALL", date: { in: [anomalyDay, ...anomalyRefs] } }, select: { date: true, clicks: true } });
+  const anomalyClicks = new Map(anomalyRows.map((r) => [r.date, r.clicks]));
+  const anomalyValue = anomalyClicks.get(anomalyDay) ?? 0;
+  const anomalyMedian = medianOf(anomalyRefs.map((d) => anomalyClicks.get(d) ?? 0));
+  const anomalyMad = medianOf(anomalyRefs.map((d) => Math.abs((anomalyClicks.get(d) ?? 0) - anomalyMedian)));
+  const anomalyFinding: AnomalyFinding = {
+    metric: "clicks",
+    day: anomalyDay,
+    weekday: weekdayName(anomalyDay),
+    value: anomalyValue,
+    median: anomalyMedian,
+    z: (anomalyValue - anomalyMedian) / Math.max(1.4826 * anomalyMad, 0.1 * anomalyMedian, 1),
+    pctChange: ((anomalyValue - anomalyMedian) / anomalyMedian) * 100,
+    direction: anomalyValue > anomalyMedian ? "hausse" : "baisse",
+  };
 
   const brokenUrl = urlOf("/location/appartement-treichville");
   type AlertSeed = {
@@ -162,6 +190,17 @@ export async function seedPilotage(
       severity: "critical",
       status: "OPEN",
       firstDaysAgo: 1,
+      lastDaysAgo: 1,
+    },
+    {
+      kind: "traffic_anomaly",
+      dedupKey: trafficAnomalyKey({ siteId, day: anomalyDay, metric: "clicks" }),
+      subject: DEMO.richDomain,
+      title: anomalyTitle(anomalyFinding),
+      detail: { before: Math.round(anomalyMedian), after: anomalyValue, unit: "clics", note: `${anomalyExplanation(anomalyFinding)}.` },
+      severity: anomalySeverity(anomalyFinding),
+      status: "OPEN",
+      firstDaysAgo: ANOMALY_DAYS_AGO - 2,
       lastDaysAgo: 1,
     },
     {

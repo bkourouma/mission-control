@@ -2,7 +2,8 @@
  * Concurrents et backlinks du site riche.
  *
  * - `SiteCompetitor` (3, avec l'état du sitemap), `SeoCompetitorSnapshot` (6 mois), `SeoCompetitorPage` (pages vues dans les
- *   sitemaps, dont quelques-unes apparues ces 30 derniers jours).
+ *   sitemaps, dont quelques-unes apparues ces 30 derniers jours). L'historique du site lui-même (Concurrents › Historique) est la
+ *   même table avec le domaine du site : 6 mois de hausse régulière, plus modestes que le premier concurrent mais en progression.
  * - Backlinks : deux relevés fabriqués au format DataForSEO (`SurveyData`), transformés par le VRAI codec
  *   (`buildSnapshotData`) et écrits par le VRAI magasin (`createBacklinksStore().saveSnapshot`) : résumé avec score de spam et
  *   liens cassés, domaines référents, liens (dont certains vers les pages en 404 de l'audit), ancres classées, historique.
@@ -51,6 +52,9 @@ const COMPETITOR_PAGES: Record<string, string[]> = {
 /** Pages apparues dans les sitemaps ces 30 derniers jours (veille « nouvelles pages »). */
 const RECENT_PAGES = new Set(["/blog/loyer-moyen-cocody-2026", "/annonces/terrain-titre-foncier-bingerville", "/blog/frais-de-notaire-cote-divoire", "/conseils/acd-ou-titre-foncier"]);
 
+/** Chiffres du mois courant pour le site lui-même (même nature que ceux des concurrents du catalogue). */
+const SITE_HISTORY = { traffic: 4300, keywords: 310, authority: 21, referringDomains: 44 } as const;
+
 export async function seedCompetitors(prisma: PrismaClient, siteId: string, today: string): Promise<{ competitors: number; snapshots: number; pages: number }> {
   const rng = rngFor("concurrents");
   for (const [i, c] of COMPETITORS.entries()) {
@@ -87,6 +91,25 @@ export async function seedCompetitors(prisma: PrismaClient, siteId: string, toda
         capturedAt: at(`${month}-01`, m === 0 ? Math.min(2, Number(today.slice(8, 10)) - 1) : 2, 6),
       });
     }
+  }
+  // Ligne du site lui-même (domaine du site, comme l'écrit recordCompetitorSnapshot) : progresse d'environ 5 % par mois,
+  // en accord avec la hausse de Search Console, le top 10 de ses positions et ses domaines référents (backlinks).
+  const rngSite = rngFor("historique-site");
+  for (let m = 5; m >= 0; m--) {
+    const month = addMonths(currentMonth, -m);
+    const factor = 1 - m * 0.05 + rngSite.range(-0.015, 0.015);
+    snapshots.push({
+      siteId,
+      domain: DEMO.richDomain,
+      month,
+      organicTraffic: round(SITE_HISTORY.traffic * factor),
+      keywordsCount: Math.round(SITE_HISTORY.keywords * factor),
+      top3: Math.round(SITE_HISTORY.keywords * factor * 0.05),
+      top10: Math.round(SITE_HISTORY.keywords * factor * 0.18),
+      authority: Math.max(1, Math.round(SITE_HISTORY.authority - m * 0.6)),
+      referringDomains: Math.round(SITE_HISTORY.referringDomains * (1 - m * 0.04)),
+      capturedAt: at(`${month}-01`, m === 0 ? Math.min(2, Number(today.slice(8, 10)) - 1) : 2, 7),
+    });
   }
   await prisma.seoCompetitorSnapshot.createMany({ data: snapshots });
 

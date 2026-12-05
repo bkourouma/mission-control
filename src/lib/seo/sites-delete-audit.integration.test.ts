@@ -45,7 +45,7 @@ async function seed(domain: string): Promise<string> {
   const site = await sites.createSite(siteCreateSchema.parse({ domain }));
   const siteId = site.id;
   const p = db.prisma;
-  await p.siteAuditSettings.create({ data: { siteId } });
+  await p.siteAuditSettings.upsert({ where: { siteId }, create: { siteId }, update: {} }); // createSite en crée déjà un (hebdomadaire)
   await p.siteCheckOverride.create({ data: { siteId, checkId: "title-missing", severity: "NOTICE" } });
   await p.siteCustomCheck.create({ data: { siteId, name: "Perso", severity: "WARNING", filter: "{}" } });
   for (let a = 0; a < 2; a++) {

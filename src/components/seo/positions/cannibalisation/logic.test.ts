@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CannibalizedKeyword } from "@/lib/seo/rank-metrics-types";
-import { adviceFor, currentIsTarget, healthLevel, healthSentence, healthText, sortCannibalized, weeksText } from "./logic";
+import { adviceFor, currentIsTarget, emptyStateText, healthLevel, healthSentence, healthText, sortCannibalized, weeksText } from "./logic";
 
 const kw = (query: string, traffic: number | null, volume: number | null, targetPage: string | null = null, current = "/a"): CannibalizedKeyword => ({
   keywordId: query,
@@ -65,5 +65,21 @@ describe("weeksText", () => {
   it("pluriel", () => {
     expect(weeksText(1)).toBe("1 semaine");
     expect(weeksText(4)).toBe("4 semaines");
+  });
+});
+
+describe("emptyStateText", () => {
+  it("aucun mot-clé classé : pas de félicitation, la cannibalisation n'est pas évaluable", () => {
+    for (const s of [emptyStateText(null, 0), emptyStateText(null, 3), emptyStateText(100, 0)]) {
+      expect(s).toEqual({ title: "Aucun mot-clé classé pour l'instant : la cannibalisation ne peut pas être évaluée.", body: null, celebrate: false });
+    }
+  });
+
+  it("des mots-clés classés sans cannibalisation : message actuel conservé", () => {
+    expect(emptyStateText(100, 12)).toEqual({
+      title: "Aucune cannibalisation détectée",
+      body: "Sur cette période, une seule page de votre site se classe pour chacun de vos mots-clés. Continuez ainsi.",
+      celebrate: true,
+    });
   });
 });

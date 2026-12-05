@@ -212,3 +212,20 @@ export function guessErrorField(message: string): SiteFormKey | null {
   if (m.includes("nom")) return "name";
   return null;
 }
+
+/** Code renvoyé par le serveur (409) quand le domaine est déjà suivi par un autre site. */
+export const DUPLICATE_DOMAIN_ERROR_CODE = "duplicate_domain";
+
+/** Nom du site déjà présent si l'erreur est un « domaine déjà suivi » (409 de code dédié), sinon null. */
+export function duplicateDomainSiteName(err: unknown): string | null {
+  const e = err as { status?: number; errorCode?: string; body?: { existingSite?: { name?: unknown } } } | null;
+  if (!e || e.status !== 409 || e.errorCode !== DUPLICATE_DOMAIN_ERROR_CODE) return null;
+  const name = e.body?.existingSite?.name;
+  return typeof name === "string" && name.trim() ? name : "un autre site";
+}
+
+/** Question posée avant de créer un site dont le domaine est déjà suivi. */
+export const duplicateDomainQuestion = (siteName: string): string => `Ce domaine est déjà suivi par le site « ${siteName} ». Créer quand même ?`;
+
+/** Corps de création renvoyé après confirmation de l'utilisateur. */
+export const withDuplicateConfirmation = (body: SiteFormValues): SiteFormValues & { confirmDuplicateDomain: true } => ({ ...body, confirmDuplicateDomain: true });

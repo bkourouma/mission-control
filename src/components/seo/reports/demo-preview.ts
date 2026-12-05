@@ -118,7 +118,7 @@ const SAMPLE_LABELS: Record<string, string[]> = {
   country: ["France", "Belgique", "Suisse", "Canada", "Luxembourg", "Sénégal", "Maroc", "Côte d'Ivoire"],
   device: ["Mobile", "Ordinateur", "Tablette"],
   domain: ["concurrent-a.example", "concurrent-b.example", "concurrent-c.example", "concurrent-d.example", "concurrent-e.example", "concurrent-f.example"],
-  severity: ["Erreur", "Avertissement", "Notice"],
+  severity: ["Erreur", "Avertissement", "Remarque"],
   status: ["Ouvert", "Résolu", "En cours", "Ignoré"],
   priority: ["Haute", "Moyenne", "Basse"],
   type: ["Contenu", "Technique", "Liens", "Local"],

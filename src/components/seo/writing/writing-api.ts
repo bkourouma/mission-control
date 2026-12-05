@@ -11,6 +11,7 @@
  * - POST (flux SSE)      `/documents/{id}/generer` et `/documents/{id}/commande`
  * - POST                 `/titres`                              `{ titles, descriptions, … }`
  * - POST                 `/optimiser`                           `{ document, suggestions, … }` (201)
+ * - POST                 `/documents/{id}/liens-internes`       `{ status, auditFinishedAt, pageCount, truncated, outgoing, incoming, knownUrls, alreadyLinkedUrls }` (aucune écriture)
  * - GET (fichier)        `/documents/{id}/export?format=docx|html`
  * - GET / POST           `/documents/{id}/originalite`          `{ latest, history }` ; `{ run }`
  * - GET                  `/documents/{id}/originalite/devis`    `{ quote }` (`?paraphrase=1` : devis incluant l'IA)
@@ -47,7 +48,7 @@ import {
   type WritingVersionDto,
   type WritingVersionSummary,
 } from "@/lib/seo/writing/types";
-import type { ExportFormat, PageOptimizationResult, SelectionStreamOptions, WritingApi, WritingExportFile } from "./api-types";
+import type { ExportFormat, InternalLinksResponse, PageOptimizationResult, SelectionStreamOptions, WritingApi, WritingExportFile } from "./api-types";
 import { readTextStream } from "./stream-parse";
 
 const UNEXPECTED = "Réponse inattendue du serveur.";
@@ -140,6 +141,37 @@ export function parseRewriteResult(raw: unknown): RewriteResult {
   const parsed = rewriteResultSchema.safeParse(unwrap(raw, "result", "resultat"));
   if (!parsed.success) throw new ApiError(502, UNEXPECTED);
   return parsed.data;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new ApiError(502, UNEXPECTED);
+  return value as string[];
+}
+
+function objectList<T>(value: unknown, requiredStrings: readonly string[]): T[] {
+  if (!Array.isArray(value)) throw new ApiError(502, UNEXPECTED);
+  for (const item of value) {
+    if (!isRecord(item) || requiredStrings.some((key) => typeof item[key] !== "string")) throw new ApiError(502, UNEXPECTED);
+  }
+  return value as T[];
+}
+
+/** Réponse de la route des liens internes ; toute forme inattendue donne une erreur 502. */
+export function parseInternalLinks(raw: unknown): InternalLinksResponse {
+  if (!isRecord(raw)) throw new ApiError(502, UNEXPECTED);
+  if (raw.status !== "ok" && raw.status !== "no_audit") throw new ApiError(502, UNEXPECTED);
+  if (typeof raw.pageCount !== "number" || !Number.isFinite(raw.pageCount)) throw new ApiError(502, UNEXPECTED);
+  if (raw.auditFinishedAt !== null && typeof raw.auditFinishedAt !== "string") throw new ApiError(502, UNEXPECTED);
+  return {
+    status: raw.status,
+    auditFinishedAt: raw.auditFinishedAt,
+    pageCount: raw.pageCount,
+    truncated: raw.truncated === true,
+    outgoing: objectList(raw.outgoing, ["url", "title", "anchor", "passage"]),
+    incoming: objectList(raw.incoming, ["url", "title", "anchor", "reason"]),
+    knownUrls: stringList(raw.knownUrls),
+    alreadyLinkedUrls: stringList(raw.alreadyLinkedUrls),
+  };
 }
 
 /** Erreur HTTP d'une réponse déjà reçue : message `{ error }` du serveur, sinon « Erreur 500 ». */
@@ -308,6 +340,11 @@ export function createRemoteWritingApi(siteId: string): WritingApi {
       if (!suggestions) throw new ApiError(502, UNEXPECTED);
       const result: PageOptimizationResult = { document, suggestions };
       return result;
+    },
+
+    async getInternalLinks(documentId, request, signal) {
+      // Aucune écriture : un POST pour pouvoir envoyer le texte courant de l'éditeur (jusqu'à 2 Mio).
+      return parseInternalLinks(await call<unknown>(`${documentUrl(documentId)}/liens-internes`, { method: "POST", body: request, signal }));
     },
 
     async exportDocument(documentId, format: ExportFormat): Promise<WritingExportFile> {

@@ -8,6 +8,7 @@
  */
 import { ApiError } from "@/lib/api-client";
 import { REWRITE_MAX_PASSAGES, type OriginalityRun, type RewriteProposal, type RewriteQuoteView, type RewriteResult } from "@/lib/seo/originality/types";
+import { planInternalLinks, type LinkIndexPage } from "@/lib/seo/writing/internal-links";
 import {
   countWordsInHtml,
   emptyBrief,
@@ -36,6 +37,39 @@ const DEMO_AUTHOR = "Équipe Atelier Numérique";
 /** Coûts estimés des appels IA de l'originalité en mode démonstration (dollars). */
 const DEMO_PARAPHRASE_COST_USD = 0.003;
 const DEMO_REWRITE_COST_PER_PASSAGE_USD = 0.001;
+
+/** Date du dernier audit terminé du site de démonstration. */
+const DEMO_AUDIT_FINISHED_AT = "2026-11-12T09:30:00.000Z";
+
+function demoPage(path: string, title: string, metaDescription: string, inlinks: number, keywords: string[]): LinkIndexPage {
+  return {
+    url: `https://${DEMO_SITE_DOMAIN}${path}`,
+    finalUrl: null,
+    title,
+    h1: title,
+    metaDescription,
+    inlinks,
+    linkRank: 40,
+    indexable: true,
+    statusCode: 200,
+    redirectChain: [],
+    canonical: null,
+    fetchError: null,
+    blockedByRobots: false,
+    contentType: "text/html",
+    keywords,
+  };
+}
+
+/** Pages du dernier audit du site de démonstration (les liens proposés sont calculés sur elles par le vrai moteur de maillage). */
+export const DEMO_LINK_PAGES: readonly LinkIndexPage[] = [
+  demoPage("/blog/vitesse-de-chargement-core-web-vitals", "Vitesse de chargement et Core Web Vitals : le guide", "Mesurez et améliorez la vitesse de vos pages.", 14, ["core web vitals"]),
+  demoPage("/blog/backlinks-liens-entrants", "Backlinks : comprendre et obtenir des liens entrants", "Comment trouver, évaluer et obtenir des backlinks de qualité.", 9, ["backlinks"]),
+  demoPage("/blog/search-console-prise-en-main", "Search Console : prise en main pas à pas", "Configurez la Search Console et lisez ses rapports.", 12, ["search console"]),
+  demoPage("/blog/balises-title-meta-descriptions", "Balises title et méta descriptions : bien les rédiger", "Rédigez des titres et des descriptions qui donnent envie de cliquer.", 6, ["balises title"]),
+  demoPage("/services/referencement", "Accompagnement en référencement naturel", "Un accompagnement sur mesure pour gagner en visibilité.", 20, ["référencement naturel"]),
+  demoPage("/blog/plan-d-action-seo", "Plan d’action SEO : prioriser les corrections", "Classez vos chantiers SEO selon leur effet et leur effort.", 4, ["plan d’action seo"]),
+];
 
 /** Nombre maximal de versions conservées par document (la plus ancienne, la première, n'est jamais supprimée). */
 export const DEMO_MAX_VERSIONS = 50;
@@ -515,7 +549,7 @@ function toVersionSummary(version: WritingVersionDto): WritingVersionSummary {
   };
 }
 
-export function createDemoWritingApi(options: { latencyMs?: number } = {}): WritingApi {
+export function createDemoWritingApi(options: { latencyMs?: number; /** Site sans audit terminé : le panneau Liens internes l'indique. */ noAudit?: boolean } = {}): WritingApi {
   const latencyMs = Math.max(0, options.latencyMs ?? 350);
   const chunkDelayMs = latencyMs === 0 ? 0 : 30;
 
@@ -637,6 +671,13 @@ export function createDemoWritingApi(options: { latencyMs?: number } = {}): Writ
       if (request.content !== undefined) doc.content = request.content;
       if (request.status !== undefined) doc.status = request.status;
       if (request.brief !== undefined) doc.brief = structuredClone(request.brief);
+      // Champs de publication : une chaîne vide efface (comme le serveur).
+      if (request.seoTitle !== undefined) doc.seoTitle = request.seoTitle || null;
+      if (request.metaDescription !== undefined) doc.metaDescription = request.metaDescription || null;
+      if (request.slug !== undefined) doc.slug = request.slug || null;
+      if (request.authorName !== undefined) doc.authorName = request.authorName || null;
+      if (request.authorBio !== undefined) doc.authorBio = request.authorBio || null;
+      if (request.sources !== undefined) doc.sources = structuredClone(request.sources);
       doc.updatedAt = now();
       return structuredClone(doc);
     },
@@ -805,6 +846,24 @@ export function createDemoWritingApi(options: { latencyMs?: number } = {}): Writ
       const html = `<!doctype html>\n<html lang="${escapeHtml(doc.languageCode)}">\n<head>\n<meta charset="utf-8">\n<title>${title}</title>\n</head>\n<body>\n<h1>${title}</h1>\n${body}\n</body>\n</html>\n`;
       const slug = topicIdFromLabel(doc.title.trim() || doc.keyword, 0) || "document";
       return { blob: new Blob([html], { type: "text/html;charset=utf-8" }), fileName: `${slug}.html` };
+    },
+
+    // Liens internes : le vrai moteur de maillage, sur les pages d'un audit de démonstration.
+    async getInternalLinks(documentId, request, signal) {
+      await pause(signal);
+      const doc = find(documentId);
+      if (options.noAudit) {
+        return { status: "no_audit", auditFinishedAt: null, pageCount: 0, truncated: false, outgoing: [], incoming: [], knownUrls: [], alreadyLinkedUrls: [] };
+      }
+      const plan = planInternalLinks(DEMO_LINK_PAGES, {
+        html: request.html ?? doc.content,
+        title: request.title ?? doc.title,
+        keyword: doc.keyword,
+        sourceUrl: doc.sourceUrl,
+        slug: doc.slug ?? null,
+        siteDomain: DEMO_SITE_DOMAIN,
+      });
+      return { status: "ok", auditFinishedAt: DEMO_AUDIT_FINISHED_AT, pageCount: DEMO_LINK_PAGES.length, truncated: false, ...structuredClone(plan) };
     },
 
     // Originalité : le mode démonstration ne compare à aucune source (note de 100, aucun passage repris).

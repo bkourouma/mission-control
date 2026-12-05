@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import { analyzeContent } from "@/lib/seo/writing/scoring";
-import { emptyBrief, type ContentBrief } from "@/lib/seo/writing/types";
+import { emptyBrief, type ContentBrief, type WritingDocumentDto } from "@/lib/seo/writing/types";
 import type { ComputeAnalysis, ComputeScores } from "./api-types";
+import { publicationFieldsOf, type PublicationFields } from "./publication-logic";
 import {
   AUTOSAVE_DELAY_MS,
   SCORES_DEBOUNCE_MS,
@@ -13,6 +14,7 @@ import {
   isBriefReady,
   isDirty,
   loadErrorMessage,
+  profileAuthorOf,
   resolveCompute,
   resolveGeneration,
   sameLiveResult,
@@ -21,6 +23,7 @@ import {
   shouldWarnBeforeUnload,
   snapshotOf,
   statusChoices,
+  structuredOf,
   wordCountLabel,
   type DocumentSnapshot,
   type LiveResult,
@@ -31,9 +34,40 @@ const norm = (s: string) => s.replace(/[  ]/g, " ");
 function brief(overrides: Partial<ContentBrief> = {}): ContentBrief {
   return { ...emptyBrief("chaudière"), ...overrides };
 }
-function snap(overrides: Partial<DocumentSnapshot> = {}): DocumentSnapshot {
-  return { title: "Titre", content: "<p>Texte</p>", status: "DRAFT", brief: brief(), ...overrides };
+const NO_PUBLICATION: PublicationFields = { seoTitle: "", metaDescription: "", slug: "", authorName: "", authorBio: "", sources: [] };
+function pub(overrides: Partial<PublicationFields> = {}): PublicationFields {
+  return { ...NO_PUBLICATION, ...overrides };
 }
+function snap(overrides: Partial<DocumentSnapshot> = {}): DocumentSnapshot {
+  return { title: "Titre", content: "<p>Texte</p>", status: "DRAFT", brief: brief(), publication: pub(), ...overrides };
+}
+describe("champs de publication et enregistrement", () => {
+  it("un champ de publication modifié est envoyé seul, avec sa nouvelle valeur", () => {
+    expect(changedFields(snap(), snap({ publication: pub({ seoTitle: "  Mon titre SEO " }) }))).toEqual({ seoTitle: "Mon titre SEO" });
+    expect(isDirty(snap(), snap({ publication: pub({ authorName: "Awa" }) }))).toBe(true);
+  });
+  it("un champ effacé est envoyé en chaîne vide (le serveur l'efface)", () => {
+    expect(changedFields(snap({ publication: pub({ metaDescription: "Une description" }) }), snap())).toEqual({ metaDescription: "" });
+  });
+  it("les sources sont envoyées si elles changent ; une ligne incomplète ou invalide n'est pas une modification", () => {
+    const source = { titre: "OMS", url: "https://www.who.int" };
+    expect(changedFields(snap(), snap({ publication: pub({ sources: [source] }) }))).toEqual({ sources: [source] });
+    expect(isDirty(snap(), snap({ publication: pub({ sources: [{ titre: "", url: "" }] }) }))).toBe(false);
+    expect(isDirty(snap(), snap({ publication: pub({ sources: [{ titre: "x", url: "pas une adresse" }] }) }))).toBe(false);
+  });
+  it("un slug invalide n'est pas envoyé et ne rend pas l'écran « modifié »", () => {
+    expect(isDirty(snap({ publication: pub({ slug: "mon-article" }) }), snap({ publication: pub({ slug: "Mon Article!" }) }))).toBe(false);
+    expect(changedFields(snap(), snap({ publication: pub({ slug: "mon-article" }) }))).toEqual({ slug: "mon-article" });
+  });
+  it("le contenu et la publication changent ensemble : un seul envoi", () => {
+    expect(changedFields(snap(), snap({ content: "<p>Neuf</p>", publication: pub({ seoTitle: "T" }) }))).toEqual({ content: "<p>Neuf</p>", seoTitle: "T" });
+  });
+  it("publicationFieldsOf d'un document enregistré redonne un état non modifié", () => {
+    const doc = { title: "T", content: "C", status: "DRAFT" as const, brief: brief(), slug: "a-b", sources: [{ titre: "S", url: "https://a.fr" }] } as WritingDocumentDto;
+    expect(isDirty(snapshotOf(doc), { ...snapshotOf(doc), publication: publicationFieldsOf(doc) })).toBe(false);
+  });
+});
+
 describe("délais", () => {
   it("enregistrement automatique à 30 s, notes à 250 ms", () => {
     expect(AUTOSAVE_DELAY_MS).toBe(30_000);
@@ -62,9 +96,20 @@ describe("modifications à enregistrer", () => {
   it("le statut « génération en cours » n'est jamais envoyé", () => {
     expect(changedFields(snap(), snap({ status: "GENERATING" }))).toBeNull();
   });
-  it("snapshotOf reprend les quatre champs", () => {
-    const doc = { title: "T", content: "C", status: "VALIDATED" as const, brief: brief() };
-    expect(snapshotOf({ ...doc })).toEqual(doc);
+  it("snapshotOf reprend les quatre champs et ceux de la publication", () => {
+    const doc = { title: "T", content: "C", status: "VALIDATED" as const, brief: brief(), seoTitle: "Titre SEO", slug: "mon-article" } as WritingDocumentDto;
+    expect(snapshotOf(doc)).toEqual({
+      title: "T",
+      content: "C",
+      status: "VALIDATED",
+      brief: brief(),
+      publication: pub({ seoTitle: "Titre SEO", slug: "mon-article" }),
+    });
+  });
+  it("un document antérieur (champs de publication nuls ou absents) donne des champs vides, sans modification à enregistrer", () => {
+    const legacy = { title: "T", content: "C", status: "DRAFT" as const, brief: brief(), seoTitle: null, authorName: null, sources: undefined } as unknown as WritingDocumentDto;
+    expect(snapshotOf(legacy).publication).toEqual(NO_PUBLICATION);
+    expect(isDirty(snapshotOf(legacy), snapshotOf(legacy))).toBe(false);
   });
   it("avertissement avant de quitter : modifications ou enregistrement en cours", () => {
     expect(shouldWarnBeforeUnload({ dirty: true, saving: false })).toBe(true);
@@ -192,5 +237,21 @@ describe("fin de génération", () => {
   it("rien produit : l'ancien texte revient", () => {
     expect(resolveGeneration("", "<p>Ancien</p>")).toBe("<p>Ancien</p>");
     expect(resolveGeneration("<p></p>", "<p>Ancien</p>")).toBe("<p>Ancien</p>");
+  });
+});
+
+describe("auteur de la fiche et données structurées", () => {
+  it("auteur par défaut : nul si rien n'est renseigné", () => {
+    expect(profileAuthorOf(null)).toBeNull();
+    expect(profileAuthorOf({})).toBeNull();
+    expect(profileAuthorOf({ authorName: "  ", authorBio: "" })).toBeNull();
+    expect(profileAuthorOf({ authorName: " Awa Koné ", authorBio: "Consultante." })).toEqual({ name: "Awa Koné", bio: "Consultante." });
+    expect(profileAuthorOf({ authorBio: "Bio seule" })).toEqual({ name: "", bio: "Bio seule" });
+  });
+  it("données structurées : celles du serveur, ou aucune pour un document antérieur", () => {
+    expect(structuredOf({})).toEqual({ data: null, findings: [] });
+    expect(structuredOf({ structuredData: null, structuredDataFindings: undefined })).toEqual({ data: null, findings: [] });
+    const findings = [{ severity: "warning" as const, message: "Image manquante." }];
+    expect(structuredOf({ structuredData: '{"@type":"Article"}', structuredDataFindings: findings })).toEqual({ data: '{"@type":"Article"}', findings });
   });
 });

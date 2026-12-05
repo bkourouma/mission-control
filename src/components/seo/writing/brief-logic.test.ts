@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_WORD_COUNT, emptyBrief, type ContentBrief } from "@/lib/seo/writing/types";
 import {
-  addOutlineItem, addQuestion, addTerm, addTopicTerm, briefSummary, isBriefEmpty, moveOutlineItem, moveQuestion, normalizeTermKey,
+  addOutlineItem, addQuestion, addTerm, addTopicTerm, briefSummary, isBriefEmpty, moveOutlineItem, moveQuestion, normalizeTermKey, questionOriginLabel,
   readabilityTargetLabel, removeOutlineItem, removeQuestion, removeTerm, removeTopicTerm, renameOutlineItem, renameTopic,
   setOutlineLevel, setTone, setWordCount, sortTermsByWeight, updateTerm, type BriefEdit,
 } from "./brief-logic";
@@ -106,8 +106,34 @@ describe("questions", () => {
   });
   it("limite le nombre de questions", () => {
     let b = emptyBrief("x");
-    for (let i = 0; i < 10; i++) b = ok(addQuestion(b, `Question ${i} ?`));
-    expect(err(addQuestion(b, "Une de plus ?"))).toMatch(/plus de 10/);
+    for (let i = 0; i < 20; i++) b = ok(addQuestion(b, `Question ${i} ?`));
+    expect(err(addQuestion(b, "Une de plus ?"))).toMatch(/plus de 20/);
+  });
+  it("garde questionDetails aligné (ajout, retrait, déplacement) ; brief antérieur sans détail accepté", () => {
+    const b: ContentBrief = {
+      ...base(),
+      questionDetails: [
+        { text: "Q1 ?", origin: "google", kind: "question" },
+        { text: "Q2 ?", origin: "google", kind: "related_search" },
+        { text: "Q3 ?", origin: "ai", kind: "question" },
+      ],
+    };
+    const added = ok(addQuestion(b, "Ma question ?"));
+    expect(added.questionDetails!.map((q) => q.text)).toEqual(added.questions);
+    expect(added.questionDetails![3]).toEqual({ text: "Ma question ?", origin: "manual", kind: "question" });
+    const removed = ok(removeQuestion(b, 0));
+    expect(removed.questionDetails!.map((q) => q.text)).toEqual(["Q2 ?", "Q3 ?"]);
+    const moved = ok(moveQuestion(b, 0, 1));
+    expect(moved.questionDetails!.map((q) => [q.text, q.origin])).toEqual([["Q2 ?", "google"], ["Q1 ?", "google"], ["Q3 ?", "ai"]]);
+    const legacy = ok(moveQuestion(base(), 0, 1));
+    expect(legacy.questionDetails!.every((q) => q.origin === "ai")).toBe(true);
+    expect(legacy.questionDetails!.map((q) => q.text)).toEqual(legacy.questions);
+  });
+  it("libellés d'origine", () => {
+    expect(questionOriginLabel({ origin: "google", kind: "question" })).toBe("Vue dans Google");
+    expect(questionOriginLabel({ origin: "google", kind: "related_search" })).toBe("Recherche associée dans Google");
+    expect(questionOriginLabel({ origin: "ai", kind: "question" })).toBe("Proposée par l'IA");
+    expect(questionOriginLabel({ origin: "manual", kind: "question" })).toBe("Ajoutée à la main");
   });
 });
 

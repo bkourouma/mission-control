@@ -5,7 +5,7 @@ import { emptyBrief, type SiteWritingProfile } from "@/lib/seo/writing/types";
 const navigation = vi.hoisted(() => ({ hardNavigate: vi.fn() }));
 vi.mock("@/lib/navigate", () => navigation);
 
-import { NETWORK_ERROR_MESSAGE, createRemoteWritingApi, fileNameFromDisposition, parseBrief, parseProfile, parseProposals, unwrap } from "./writing-api";
+import { NETWORK_ERROR_MESSAGE, createRemoteWritingApi, fileNameFromDisposition, parseBrief, parseInternalLinks, parseProfile, parseProposals, unwrap } from "./writing-api";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -425,5 +425,48 @@ describe("export", () => {
     expect((await remote.exportDocument("d1", "docx")).fileName).toBe("document.docx");
     expect(lastCall(fetchMock).url).toBe(`${BASE}/documents/d1/export?format=docx`);
     await expect(remote.exportDocument("d1", "docx")).rejects.toMatchObject({ status: 400, message: "Choisissez un format d'export : docx ou html." });
+  });
+});
+
+describe("liens internes", () => {
+  const OK = {
+    status: "ok",
+    auditFinishedAt: "2026-11-12T09:30:00.000Z",
+    pageCount: 3,
+    truncated: false,
+    outgoing: [{ url: "https://e.fr/a", title: "A", score: 60, anchor: "audit", passage: "Un audit.", blockIndex: 0, blockOffset: 3, passageOffset: 0, anchorOffset: 3, fromTrackedKeyword: true }],
+    incoming: [{ url: "https://e.fr/b", title: "B", score: 50, inlinks: 2, anchor: "audit seo", anchorAlternatives: ["audit seo"], reasonCode: "keyword", reason: "Cette page parle du même sujet." }],
+    knownUrls: ["https://e.fr/a", "https://e.fr/b"],
+    alreadyLinkedUrls: [],
+  };
+
+  it("envoie le texte courant en POST sur liens-internes et rend la réponse", async () => {
+    const fetchMock = stubFetch(json(OK));
+    const result = await createRemoteWritingApi("s").getInternalLinks("d1", { html: "<p>Un audit.</p>", title: "Titre" });
+    expect(result).toEqual(OK);
+    const call = lastCall(fetchMock);
+    expect(call.url).toBe(`${BASE}/documents/d1/liens-internes`);
+    expect(call.init.method).toBe("POST");
+    expect(call.body).toEqual({ html: "<p>Un audit.</p>", title: "Titre" });
+  });
+
+  it("rend une réponse « sans audit »", async () => {
+    stubFetch(json({ ...OK, status: "no_audit", auditFinishedAt: null, pageCount: 0, outgoing: [], incoming: [], knownUrls: [] }));
+    const result = await createRemoteWritingApi("s").getInternalLinks("d1", {});
+    expect(result.status).toBe("no_audit");
+    expect(result.knownUrls).toEqual([]);
+  });
+
+  it("refuse une forme inattendue (502) et garde le message du serveur pour une erreur HTTP", async () => {
+    stubFetch(json({ status: "ok" }), json({ error: "Document introuvable." }, 404));
+    const remote = createRemoteWritingApi("s");
+    await expect(remote.getInternalLinks("d1", {})).rejects.toMatchObject({ status: 502, message: "Réponse inattendue du serveur." });
+    await expect(remote.getInternalLinks("d1", {})).rejects.toMatchObject({ status: 404, message: "Document introuvable." });
+  });
+
+  it("parseInternalLinks refuse une liste mal formée", () => {
+    expect(() => parseInternalLinks({ ...OK, outgoing: [{ url: 3 }] })).toThrow(ApiError);
+    expect(() => parseInternalLinks({ ...OK, knownUrls: [1] })).toThrow(ApiError);
+    expect(() => parseInternalLinks("x")).toThrow(ApiError);
   });
 });

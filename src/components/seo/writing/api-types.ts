@@ -9,6 +9,7 @@
  */
 import type { OriginalityOverview, OriginalityQuoteView, RewriteQuoteRequest, RewriteRequest, RunOriginalityRequest } from "@/lib/seo/originality/schemas";
 import type { OriginalityRun, RewriteQuoteView, RewriteResult } from "@/lib/seo/originality/types";
+import type { IncomingLinkSuggestion, OutgoingLinkSuggestion } from "@/lib/seo/writing/internal-links";
 import type { ContentAnalysis } from "@/lib/seo/writing/scoring";
 import type {
   ContentBrief,
@@ -59,6 +60,27 @@ export interface SelectionStreamOptions {
   onDone?: (finalHtml: string | null) => void;
 }
 
+/** Corps facultatif de la demande de liens internes : le texte courant de l'éditeur (sinon, le texte enregistré). */
+export interface InternalLinksRequest {
+  html?: string;
+  title?: string;
+}
+
+/** Réponse de la route des liens internes (aucune écriture côté serveur). */
+export interface InternalLinksResponse {
+  /** `no_audit` : le site n'a pas d'audit terminé, il n'y a donc aucune page connue. */
+  status: "no_audit" | "ok";
+  auditFinishedAt: string | null;
+  pageCount: number;
+  truncated: boolean;
+  outgoing: OutgoingLinkSuggestion[];
+  incoming: IncomingLinkSuggestion[];
+  /** Adresses des pages connues du dernier audit (contrôle SEO « liens internes »). */
+  knownUrls: string[];
+  /** Pages déjà citées dans le texte. */
+  alreadyLinkedUrls: string[];
+}
+
 export interface WritingApi {
   /** `true` pour les données de démonstration : les écrans affichent un bandeau. */
   readonly demo: boolean;
@@ -98,6 +120,9 @@ export interface WritingApi {
   proposeTitles(documentId: string, request: TitleProposalsRequest, signal?: AbortSignal): Promise<TitleDescriptionProposals>;
   optimizePage(request: PageOptimizationRequest, signal?: AbortSignal): Promise<PageOptimizationResult>;
 
+  // Liens internes (calcul sans IA, aucune écriture) : propositions de liens à ajouter et pages qui devraient pointer vers l'article
+  getInternalLinks(documentId: string, request: InternalLinksRequest, signal?: AbortSignal): Promise<InternalLinksResponse>;
+
   // Export
   exportDocument(documentId: string, format: ExportFormat): Promise<WritingExportFile>;
 
@@ -127,6 +152,13 @@ export interface ScoreInput {
   siteDomain: string;
   /** Ton visé ; absent : celui du brief. */
   targetTone?: ToneLevel;
+  /**
+   * Adresses des pages connues du dernier audit du site (réponse « ok » du panneau Liens internes) : avec elles, le
+   * contrôle « liens internes » ne compte que les liens vers ces pages. Absent : comportement habituel.
+   */
+  knownInternalUrls?: readonly string[];
+  /** Liste `knownInternalUrls` tronquée (réponse `truncated: true`) : un lien vers une page absente n'est pas compté « inconnu ». */
+  knownInternalUrlsTruncated?: boolean;
 }
 
 /** Calcul des notes (fonction pure, sans réseau) : injecté dans l'éditeur. */

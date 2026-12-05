@@ -2,7 +2,7 @@
  * Fiche du site : logique pure du formulaire (conversion fiche ↔ champs, mots à éviter, compteurs, validation,
  * modifications non enregistrées). Testée dans `profile-logic.test.ts`.
  */
-import { DEFAULT_TONE, PROFILE_LIMITS, siteWritingProfileSchema, type SiteWritingProfile, type ToneLevel } from "@/lib/seo/writing/types";
+import { DEFAULT_TONE, PROFILE_LIMITS, PUBLICATION_LIMITS, siteWritingProfileSchema, type SiteWritingProfile, type ToneLevel } from "@/lib/seo/writing/types";
 
 export interface ProfileFormValues {
   activity: string;
@@ -10,6 +10,9 @@ export interface ProfileFormValues {
   tone: ToneLevel;
   avoidWords: string[];
   instructions: string;
+  /** Auteur par défaut des nouveaux documents ; vide = aucun. */
+  authorName: string;
+  authorBio: string;
 }
 
 export type ProfileField = keyof ProfileFormValues;
@@ -22,6 +25,8 @@ export function profileToForm(profile: SiteWritingProfile): ProfileFormValues {
     tone: profile.tone,
     avoidWords: [...profile.avoidWords],
     instructions: profile.instructions,
+    authorName: profile.authorName ?? "",
+    authorBio: profile.authorBio ?? "",
   };
 }
 
@@ -33,6 +38,9 @@ export function formToProfile(form: ProfileFormValues): SiteWritingProfile {
     tone: form.tone ?? DEFAULT_TONE,
     avoidWords: dedupeWords(form.avoidWords),
     instructions: form.instructions.trim(),
+    // Chaîne vide envoyée telle quelle : elle efface l'auteur côté serveur.
+    authorName: (form.authorName ?? "").trim(),
+    authorBio: (form.authorBio ?? "").trim(),
   };
 }
 
@@ -118,7 +126,7 @@ export function avoidCountText(count: number): string {
 /* Compteurs                                                                   */
 /* -------------------------------------------------------------------------- */
 
-export type CountedField = "activity" | "audience" | "instructions";
+export type CountedField = "activity" | "audience" | "instructions" | "authorName" | "authorBio";
 
 export interface CharCounter {
   used: number;
@@ -149,7 +157,8 @@ export function charCounter(value: string, limit: number): CharCounter {
 }
 
 export function fieldCounter(form: ProfileFormValues, field: CountedField): CharCounter {
-  return charCounter(form[field], PROFILE_LIMITS[field]);
+  const limit = field === "authorName" || field === "authorBio" ? PUBLICATION_LIMITS[field] : PROFILE_LIMITS[field];
+  return charCounter(form[field], limit);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -158,7 +167,7 @@ export function fieldCounter(form: ProfileFormValues, field: CountedField): Char
 
 export type ProfileValidation = { ok: true; profile: SiteWritingProfile } | { ok: false; errors: ProfileErrors };
 
-const FIELDS: readonly ProfileField[] = ["activity", "audience", "tone", "avoidWords", "instructions"];
+const FIELDS: readonly ProfileField[] = ["activity", "audience", "tone", "avoidWords", "instructions", "authorName", "authorBio"];
 
 export function validateProfile(form: ProfileFormValues): ProfileValidation {
   const parsed = siteWritingProfileSchema.safeParse(formToProfile(form));
@@ -182,6 +191,8 @@ export function isProfileDirty(form: ProfileFormValues, saved: SiteWritingProfil
     a.audience !== b.audience ||
     a.tone !== b.tone ||
     a.instructions !== b.instructions ||
+    a.authorName !== b.authorName ||
+    a.authorBio !== b.authorBio ||
     a.avoidWords.length !== b.avoidWords.length ||
     a.avoidWords.some((w, i) => w !== b.avoidWords[i])
   );

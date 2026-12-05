@@ -7,12 +7,14 @@ import {
   htmlToText,
   type ContentBrief,
   type ContentScores,
+  type SiteWritingProfile,
   type UpdateDocumentRequest,
   type WritingDocStatus,
   type WritingDocumentDto,
 } from "@/lib/seo/writing/types";
 import type { ComputeAnalysis, ComputeScores, ScoreInput } from "./api-types";
 import type { HighlightSource } from "./editor-logic";
+import { publicationFieldsOf, publicationPatch, samePublication, type PublicationFields } from "./publication-logic";
 import { errorStatus } from "./service-error";
 
 /* -------------------------------------------------------------------------- */
@@ -30,14 +32,30 @@ export interface DocumentSnapshot {
   content: string;
   status: WritingDocStatus;
   brief: ContentBrief;
+  /** Champs de publication (titre SEO, méta-description, slug, auteur, sources) ; vides pour un document antérieur. */
+  publication: PublicationFields;
 }
 
-export function snapshotOf(document: Pick<WritingDocumentDto, "title" | "content" | "status" | "brief">): DocumentSnapshot {
-  return { title: document.title, content: document.content, status: document.status, brief: document.brief };
+export function snapshotOf(document: WritingDocumentDto): DocumentSnapshot {
+  return { title: document.title, content: document.content, status: document.status, brief: document.brief, publication: publicationFieldsOf(document) };
 }
 
 function sameBrief(a: ContentBrief, b: ContentBrief): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * Champs de publication à envoyer : seulement ceux dont la valeur à envoyer a changé. Un slug invalide n'est pas envoyé
+ * (voir `publicationPatch`) : tant qu'il l'est, il ne compte pas comme une modification à enregistrer.
+ */
+function changedPublicationPatch(saved: PublicationFields, current: PublicationFields): Partial<ReturnType<typeof publicationPatch>> {
+  const before = publicationPatch(saved);
+  const after = publicationPatch(current);
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(after) as (keyof typeof after)[]) {
+    if (after[key] !== undefined && JSON.stringify(before[key]) !== JSON.stringify(after[key])) out[key] = after[key];
+  }
+  return out;
 }
 
 /** Champs qui ont changé depuis le dernier enregistrement, ou `null` s'il n'y a rien à envoyer. */
@@ -48,6 +66,7 @@ export function changedFields(saved: DocumentSnapshot, current: DocumentSnapshot
   // Le statut « génération en cours » est posé par le serveur : l'écran ne l'envoie jamais.
   if (saved.status !== current.status && current.status !== "GENERATING") changes.status = current.status;
   if (!sameBrief(saved.brief, current.brief)) changes.brief = current.brief;
+  if (!samePublication(saved.publication, current.publication)) Object.assign(changes, changedPublicationPatch(saved.publication, current.publication));
   return Object.keys(changes).length > 0 ? changes : null;
 }
 
@@ -183,4 +202,26 @@ export function isBriefReady(brief: ContentBrief): boolean {
  */
 export function resolveGeneration(html: string, previousContent: string): string {
   return htmlToText(html).length > 0 ? html : previousContent;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Publication                                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** Données structurées (JSON-LD) du dernier enregistrement et constats du validateur. */
+export interface StructuredState {
+  data: string | null;
+  findings: { severity: "error" | "warning"; message: string }[];
+}
+
+/** Données structurées d'un document renvoyé par le serveur ; absentes (document antérieur, démonstration) : aucune. */
+export function structuredOf(document: Pick<WritingDocumentDto, "structuredData" | "structuredDataFindings">): StructuredState {
+  return { data: document.structuredData ?? null, findings: document.structuredDataFindings ?? [] };
+}
+
+/** Auteur par défaut de la fiche du site ; `null` si ni le nom ni la biographie ne sont renseignés. */
+export function profileAuthorOf(profile: Pick<SiteWritingProfile, "authorName" | "authorBio"> | null | undefined): { name: string; bio: string } | null {
+  const name = profile?.authorName?.trim() ?? "";
+  const bio = profile?.authorBio?.trim() ?? "";
+  return name || bio ? { name, bio } : null;
 }

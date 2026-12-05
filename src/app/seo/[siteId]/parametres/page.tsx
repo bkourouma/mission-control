@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Archive } from "lucide-react";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { BrandTermsSection } from "@/components/seo/search-console/brand-terms-section";
 import { AuditSettingsSection } from "@/components/seo/audit/settings-section";
 import { AutopilotSiteSection } from "@/components/seo/autopilote/reglages/site";
 import { DangerZone, PurgeNotice, SiteCompetitors, SiteFolderField, SiteForm, SiteSourcesSection } from "@/components/seo/sites";
@@ -10,10 +11,12 @@ import { SpendCounter } from "@/components/seo/spend/spend-counter";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { BrandingSection } from "@/components/seo/reports/branding-section";
 import { AiSettingsSection } from "@/components/seo/writing/ai-settings-section";
+import { WebVitalsSettings } from "@/components/seo/web-vitals";
 import { WordPressSettingsSection } from "@/components/seo/wordpress/wordpress-settings-section";
 import { HttpError } from "@/lib/http";
 import { getAiState } from "@/lib/seo/ai/client";
 import { getAiSpend } from "@/lib/seo/ai/spend";
+import { getBrandTerms } from "@/lib/seo/gsc-brand-store";
 import { getSite, listFolders } from "@/lib/seo/sites";
 import { loadSpendSummary } from "@/lib/seo/spend-summary";
 import type { SiteDetailDto } from "@/lib/seo/sites-types";
@@ -26,10 +29,12 @@ const SECTIONS = [
   { id: "general", label: "Général" },
   { id: "sources", label: "Sources de données" },
   { id: "concurrents", label: "Concurrents" },
+  { id: "termes-de-marque", label: "Termes de marque" },
   { id: "releves", label: "Relevés de positions" },
   { id: "audit", label: "Audit" },
   { id: "autopilote", label: "Autopilote" },
   { id: "ia", label: "IA" },
+  { id: "vitesse-reelle", label: "Vitesse réelle" },
   { id: "wordpress", label: "WordPress" },
   { id: "structure", label: "Structure" },
   { id: "dossier", label: "Dossier" },
@@ -63,12 +68,14 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
     if (err instanceof HttpError && err.status === 404) notFound();
     throw err;
   }
-  const [folders, spend, aiSpend] = await Promise.all([
+  const [folders, spend, aiSpend, brand] = await Promise.all([
     listFolders(),
     // Le compteur ne doit jamais empêcher d'ouvrir les paramètres : en cas d'erreur de lecture, la section l'indique.
     loadSpendSummary({ siteId: site.id, includeBreakdown: true }).catch(() => null),
     // Même principe pour le compteur IA : jamais bloquant.
     getAiSpend().catch(() => null),
+    // Les termes de marque se rechargent côté navigateur si la lecture échoue : jamais bloquant non plus.
+    getBrandTerms(siteId).catch(() => null),
   ]);
   const aiState = getAiState();
   const ref = { id: site.id, name: site.name, domain: site.domain, archived: site.archived };
@@ -125,6 +132,16 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
           </Section>
 
           <Section
+            id="termes-de-marque"
+            title="Termes de marque"
+            description="Les recherches qui contiennent ces termes (le nom du site, de l'entreprise, d'un produit) sont comptées comme recherches de marque : Search Console les sépare des autres pour mesurer le trafic gagné hors de votre nom."
+          >
+            <Card>
+              <BrandTermsSection siteId={site.id} initial={brand ?? undefined} hideHeading />
+            </Card>
+          </Section>
+
+          <Section
             id="releves"
             title="Relevés de positions (DataForSEO)"
             description="La dépense du mois, le plafond et l'état des relevés hebdomadaires. Le plafond est commun à tous vos sites."
@@ -166,6 +183,16 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
             </Card>
             <Card>
               <AiVisibilitySettingsSection siteId={site.id} />
+            </Card>
+          </Section>
+
+          <Section
+            id="vitesse-reelle"
+            title="Vitesse réelle"
+            description="Mesurez la vitesse de vos pages chez vos visiteurs : activez la mesure et copiez la balise à coller sur votre site."
+          >
+            <Card>
+              <WebVitalsSettings siteId={site.id} />
             </Card>
           </Section>
 

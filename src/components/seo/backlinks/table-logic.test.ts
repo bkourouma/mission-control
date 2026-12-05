@@ -10,6 +10,8 @@ import {
   comparisonUrl,
   countryName,
   diffCount,
+  nextSpamAvailable,
+  spamAvailableOf,
   diffUrl,
   domainsUrl,
   exportUrl,
@@ -51,6 +53,14 @@ describe("adresses d'API", () => {
   it("liens : filtre dofollow", () => {
     expect(linksUrl({ siteId: "s", snapshotId: "r", q: "a&b", dofollow: "oui", sort: "source", order: "asc", page: 3 })).toBe(
       "/api/seo/s/backlinks/liens?releve=r&q=a%26b&dofollow=oui&tri=source&ordre=asc&page=3&taille=25",
+    );
+  });
+  it("filtre « à surveiller » et tri par score", () => {
+    expect(domainsUrl({ siteId: "s", snapshotId: "r", q: "", sort: "spam", order: "desc", page: 1, watch: true })).toBe(
+      "/api/seo/s/backlinks/domaines?releve=r&tri=spam&ordre=desc&surveiller=oui&page=1&taille=25",
+    );
+    expect(linksUrl({ siteId: "s", snapshotId: "r", q: "", dofollow: "tous", sort: "spam", order: "desc", page: 1, watch: false })).toBe(
+      "/api/seo/s/backlinks/liens?releve=r&dofollow=tous&tri=spam&ordre=desc&page=1&taille=25",
     );
   });
   it("écarts, comparaison, export", () => {
@@ -161,5 +171,29 @@ describe("devis de la comparaison", () => {
   it("plafond atteint ou identifiants absents : rien à proposer", () => {
     expect(launchOffer("cap_reached", quote()).kind).toBeNull();
     expect(launchOffer("not_configured", quote()).kind).toBeNull();
+  });
+});
+
+describe("spamAvailableOf", () => {
+  it("masque seulement quand la réponse dit explicitement qu'il n'y a aucun score", () => {
+    expect(spamAvailableOf({ spamAvailable: false })).toBe(false);
+    expect(spamAvailableOf({ spamAvailable: true })).toBe(true);
+    expect(spamAvailableOf({})).toBe(true);
+    expect(spamAvailableOf(null)).toBe(true);
+  });
+});
+
+describe("nextSpamAvailable", () => {
+  it("premier chargement : inconnu, donc faux", () => {
+    expect(nextSpamAvailable(false, null)).toBe(false);
+  });
+  it("rechargement : garde la dernière valeur connue", () => {
+    expect(nextSpamAvailable(true, null)).toBe(true);
+    expect(nextSpamAvailable(false, undefined)).toBe(false);
+  });
+  it("réponse reçue : suit la réponse, champ absent = disponible", () => {
+    expect(nextSpamAvailable(true, { spamAvailable: false })).toBe(false);
+    expect(nextSpamAvailable(false, { spamAvailable: true })).toBe(true);
+    expect(nextSpamAvailable(false, {})).toBe(true);
   });
 });

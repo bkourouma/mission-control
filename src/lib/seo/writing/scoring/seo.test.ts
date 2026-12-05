@@ -493,6 +493,79 @@ describe("scoreSeo : liens internes", () => {
   });
 });
 
+describe("scoreSeo : liens internes et pages connues de l'audit", () => {
+  const KNOWN = ["https://exemple.fr/guide", "https://exemple.fr/prix/", "https://exemple.fr/blog/assurance"];
+  const link = (href: string): ParsedLink => ({ href, text: "lien" });
+  const run = (links: ParsedLink[], body: string, known: readonly string[] | undefined, siteDomain: string | undefined = "exemple.fr") =>
+    scoreSeo(inputOf(makeDoc([["h1", GOOD_TITLE], ["p", body]], [], links), { siteDomain, knownInternalUrls: known }));
+
+  it("sans le champ, ou avec une liste vide : comportement historique", () => {
+    const body = bodyWith(150, 2);
+    for (const known of [undefined, []]) {
+      const result = run([link("/inconnue"), link("https://exemple.fr/x")], body, known);
+      expect(result.internalLinks).toBe(2);
+      expect(result.unknownInternalLinks).toEqual([]);
+      expect(check(result, "internal_links").status).toBe("pass");
+      expect(check(result, "internal_links").detail).not.toContain("Attention");
+    }
+  });
+
+  it("un lien vers une page connue compte (protocole, www, barre finale, fragment, paramètres de suivi ignorés)", () => {
+    const body = bodyWith(320, 3);
+    const result = run(
+      [link("/guide"), link("http://www.exemple.fr/prix"), link("https://exemple.fr/blog/assurance/?utm_source=lettre#haut")],
+      body,
+      KNOWN,
+    );
+    expect(result.internalLinks).toBe(3);
+    expect(result.unknownInternalLinks).toEqual([]);
+    expect(check(result, "internal_links").status).toBe("pass");
+  });
+
+  it("un lien interne vers une page inconnue n'est pas compté et est signalé en français", () => {
+    const body = bodyWith(150, 2);
+    const result = run([link("/page-fantome")], body, KNOWN);
+    expect(result.internalLinks).toBe(0);
+    expect(result.unknownInternalLinks).toEqual(["/page-fantome"]);
+    const verdict = check(result, "internal_links");
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toContain("0 lien interne pour 1 attendu");
+    expect(verdict.detail).toContain("Attention : 1 lien interne ne mène à aucune page indexable connue du dernier audit");
+    expect(verdict.detail).toContain("« /page-fantome »");
+  });
+
+  it("liste tronquée : un lien interne absent de l'index compte comme interne normal et n'est pas signalé", () => {
+    const body = bodyWith(150, 2);
+    const result = scoreSeo(
+      inputOf(makeDoc([["h1", GOOD_TITLE], ["p", body]], [], [link("/page-fantome"), link("/guide")]), {
+        siteDomain: "exemple.fr",
+        knownInternalUrls: KNOWN,
+        knownInternalUrlsTruncated: true,
+      }),
+    );
+    expect(result.internalLinks).toBe(2);
+    expect(result.unknownInternalLinks).toEqual([]);
+    expect(check(result, "internal_links").detail).not.toContain("Attention");
+  });
+
+  it("assez de pages connues mais un lien inconnu en plus : avertissement", () => {
+    const body = bodyWith(150, 2);
+    const result = run([link("/guide"), link("/inconnue-1"), link("/inconnue-2"), link("/inconnue-3"), link("/inconnue-4")], body, KNOWN);
+    expect(result.internalLinks).toBe(1);
+    const verdict = check(result, "internal_links");
+    expect(verdict.status).toBe("warn");
+    expect(verdict.detail).toContain("4 liens internes ne mènent à aucune page");
+    expect(verdict.detail).toContain("et 1 autre");
+  });
+
+  it("les liens externes et les ancres ne sont pas touchés ; sans domaine, la première page connue sert de base aux liens relatifs", () => {
+    const result = run([link("https://autre.fr/x"), link("#haut"), link("/guide")], bodyWith(150, 2), KNOWN, undefined);
+    expect(result.externalLinks).toBe(1);
+    expect(result.internalLinks).toBe(1);
+    expect(result.unknownInternalLinks).toEqual([]);
+  });
+});
+
 describe("scoreSeo : termes recommandés", () => {
   const terms = (list: string[]): BriefTerm[] =>
     list.map((term, i) => ({ term, weight: 1 - i * 0.05, occurrences: 2 }));

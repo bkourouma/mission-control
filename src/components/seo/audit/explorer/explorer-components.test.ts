@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_EXPLORER_VIEW, paginate } from "./explorer-logic";
+import { DEFAULT_EXPLORER_VIEW, GSC_COLUMNS, paginate } from "./explorer-logic";
 import { ExplorerPagination, ExplorerTable } from "./explorer-table";
 import { EXPLORER_COLUMNS, EXPLORER_FILTER, EXPLORER_ROWS, EXPLORER_VIEW } from "./fixtures-explorer";
 
@@ -67,7 +67,7 @@ describe("ExplorerPagination", () => {
 });
 
 describe("ExplorerScreen", () => {
-  async function rendreEcran(props: { total?: number; rows?: typeof EXPLORER_ROWS; filter?: boolean; notices?: string[] }) {
+  async function rendreEcran(props: { total?: number; rows?: typeof EXPLORER_ROWS; filter?: boolean; notices?: string[]; hasGscData?: boolean; gscStaleLastDay?: string | null }) {
     const { ExplorerScreen } = await import("./explorer-screen");
     return norm(
       renderToStaticMarkup(
@@ -78,6 +78,8 @@ describe("ExplorerScreen", () => {
           total: props.total ?? 3,
           rows: props.rows ?? EXPLORER_ROWS,
           notices: props.notices ?? [],
+          hasGscData: props.hasGscData,
+          gscStaleLastDay: props.gscStaleLastDay,
         }),
       ),
     );
@@ -115,7 +117,49 @@ describe("ExplorerScreen", () => {
     expect(html).toContain('role="status"');
     expect(html).toContain("illisible");
   });
+  it("données Search Console périmées : phrase sobre avec la date française", async () => {
+    const html = await rendreEcran({ gscStaleLastDay: "2026-09-30" });
+    expect(html).toContain("Données Search Console trop anciennes (dernier jour : 30/09/2026)");
+  });
+  it("sans péremption, ou avec données à jour : aucune phrase", async () => {
+    expect(await rendreEcran({})).not.toContain("trop anciennes");
+    expect(await rendreEcran({ gscStaleLastDay: null })).not.toContain("trop anciennes");
+    expect(await rendreEcran({ hasGscData: true, gscStaleLastDay: "2026-09-30" })).not.toContain("trop anciennes");
+  });
+  it("le glossaire parle de largeur ou de hauteur", async () => {
+    const html = await rendreEcran({});
+    expect(html).toContain("Images sans largeur ou sans hauteur");
+    expect(html).not.toContain("Images sans dimensions");
+  });
   it("l'état par défaut garde la taille de page par défaut", () => {
     expect(EXPLORER_VIEW.pageSize).toBe(DEFAULT_EXPLORER_VIEW.pageSize);
+  });
+});
+
+describe("ExplorerTable : colonnes Search Console", () => {
+  const rows = [
+    { ...EXPLORER_ROWS[0], gscImpressions: 12345, gscClicks: 87 },
+    { ...EXPLORER_ROWS[1], gscImpressions: null, gscClicks: null },
+  ];
+  const rendre = (gscColumns: Parameters<typeof ExplorerTable>[0]["gscColumns"]) =>
+    norm(renderToStaticMarkup(createElement(ExplorerTable, { columns: EXPLORER_COLUMNS, rows, sort: null, dir: "asc", onSort: noop, gscColumns })));
+
+  it("avec données : deux colonnes en fin de tableau, sans bouton de tri", () => {
+    const html = rendre(GSC_COLUMNS);
+    expect(html).toContain("Impressions (28 j)");
+    expect(html).toContain("Clics (28 j)");
+    expect(html).toContain("12 345");
+    expect(html).toContain(">87<");
+    expect(html).not.toMatch(/<button[^>]*>Impressions/);
+    expect(html).not.toMatch(/<th[^>]*aria-sort[^>]*>Impressions/);
+  });
+  it("page inconnue de Search Console : « — »", () => {
+    const html = rendre(GSC_COLUMNS);
+    expect(html).toMatch(/text-muted-foreground">—<\/td><td[^>]*text-muted-foreground">—<\/td><\/tr>/);
+  });
+  it("sans données ou masquées : aucune colonne", () => {
+    const html = rendre([]);
+    expect(html).not.toContain("Impressions");
+    expect(html).not.toContain("Clics");
   });
 });

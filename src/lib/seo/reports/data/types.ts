@@ -17,6 +17,16 @@ export interface ResolveContext {
   period: ReportPeriod;
   /** Instant de production : sert aux états « en ce moment » (alertes ouvertes, tâches en retard). */
   now: Date;
+  /** État partagé par les blocs d'un même rapport (fin de données annoncée une fois par source) ; posé par `resolveReportBlocks`. */
+  dataEnd?: DataEndState;
+}
+
+/** Ce que les blocs d'un même rapport partagent à propos de la fin des données (voir `./data-end.ts`). */
+export interface DataEndState {
+  /** Phrases déjà affichées, par source. */
+  announced: Set<string>;
+  /** Lectures partagées (dernier jour livré, couverture GA4), faites une seule fois par rapport ; une lecture en échec n'y reste pas. */
+  cache: Map<string, Promise<unknown>>;
 }
 
 /** Description d'une mesure telle qu'elle s'affiche (libellé, unité, sens). */
@@ -48,6 +58,20 @@ interface ResolvedDataBase {
   previousPeriod: ReportPeriod | null;
   /** Explication à afficher quand il n'y a rien à montrer (ou quand les données sont partielles), sinon null. */
   note: string | null;
+  /**
+   * Fin de données de Google (Search Console, GA4) : présent seulement quand la fenêtre du bloc a été décalée vers le dernier jour
+   * livré ou que la collecte est arrêtée ; ABSENT (aucune clé) quand les données sont à jour.
+   */
+  dataEnd?: ResolvedDataEnd;
+}
+
+export interface ResolvedDataEnd {
+  /** Dernier jour réellement livré par la source (AAAA-MM-JJ). */
+  day: string;
+  /** Collecte arrêtée (plus de 3 jours) : la période n'a pas été décalée. */
+  stale: boolean;
+  /** Phrase de fin de données telle qu'affichée dans le rapport. */
+  phrase: string;
 }
 
 export interface ResolvedMetric extends ResolvedDataBase {

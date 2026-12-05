@@ -6,7 +6,9 @@ import type { PageOptimizationResult, ScoreInput } from "./api-types";
 import {
   PAGE_SUGGESTION_KINDS,
   PAGE_SUGGESTION_KIND_LABELS,
+  MAX_KEYWORD_LENGTH,
   emptyBrief,
+  isHttpUrl,
   pageOptimizationRequestSchema,
   type PageOptimizationRequest,
   type PageSuggestion,
@@ -39,6 +41,23 @@ export function validateOptimizeForm(input: { url: string; keyword: string }): O
   }
   if (!errors.url && !errors.keyword) errors.url = "Vérifiez l'adresse de la page.";
   return { ok: false, errors };
+}
+
+/** Longueur maximale d'une adresse reçue dans le lien « Optimiser cette page ». */
+export const PREFILL_URL_MAX = 2048;
+
+/**
+ * Valeurs initiales du formulaire depuis l'adresse de la page (`?url=…&motcle=…`, liens « Optimiser cette page ») :
+ * adresse http(s) seulement et bornée, mot-clé borné ; toute valeur absente, répétée ou invalide donne une chaîne vide.
+ * Rien n'est lancé : les champs sont seulement préremplis.
+ */
+export function optimizePrefill(search: Record<string, string | string[] | undefined> | null | undefined): { url: string; keyword: string } {
+  const one = (v: string | string[] | undefined): string => (typeof v === "string" ? v : "");
+  const rawUrl = cleanUrl(one(search?.url));
+  const url = rawUrl.length <= PREFILL_URL_MAX && isHttpUrl(rawUrl) ? rawUrl : "";
+  const rawKeyword = one(search?.motcle).replace(/\s+/g, " ").trim();
+  const keyword = rawKeyword.length <= MAX_KEYWORD_LENGTH ? rawKeyword : "";
+  return { url, keyword };
 }
 
 function normalizeHost(value: string): string {

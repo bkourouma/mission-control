@@ -140,10 +140,30 @@ describe("runPurge", () => {
 
     const sql = vi.spyOn(db.prisma, "$executeRawUnsafe");
     expect(await purge.runPurge(a.id, "GSC", { batchRows: 3, pauseMs: 0 })).toBe(true);
-    // 10 lignes par lots de 3 : 3+3+3+1 puis une passe vide = 5 passes par table, 5 tables.
-    expect(sql.mock.calls.length).toBe(25);
+    // 10 lignes par lots de 3 : 3+3+3+1 puis une passe vide = 5 passes par table, 5 tables ; + 1 passe vide sur SeoCtrCurve.
+    expect(sql.mock.calls.length).toBe(26);
     expect(await counts(a.id)).toEqual({ gsc: [0, 0, 0, 0, 0], ga4: 10 });
     expect(await counts(b.id)).toEqual({ gsc: [10, 10, 10, 10, 10], ga4: 10 });
+    expect(await markers(a.id)).toHaveLength(0);
+  });
+
+  it("la courbe de clics calibrée (calculée sur Search Console) part avec la purge GSC, pas avec la purge GA4 ni pour un autre site", async () => {
+    const a = await make({ domain: "a.com", gscProperty: "sc-domain:a.com", ga4PropertyId: "1111" });
+    const b = await make({ domain: "b.com", gscProperty: "sc-domain:b.com" });
+    const points = JSON.stringify(Array.from({ length: 20 }, (_, i) => 0.3 / (i + 1)));
+    for (const siteId of [a.id, b.id]) {
+      await db.prisma.seoCtrCurve.createMany({ data: ["all", "desktop", "mobile"].map((device) => ({ siteId, device, points, sampleImpressions: 1000 })) });
+    }
+    const curves = (siteId: string) => db.prisma.seoCtrCurve.count({ where: { siteId } });
+
+    await patch(a.id, { ga4PropertyId: "2222" });
+    await purge.runPurge(a.id, "GA4", { pauseMs: 0 });
+    expect(await curves(a.id)).toBe(3);
+
+    await patch(a.id, { gscProperty: "sc-domain:nouveau.com" });
+    await purge.runPurge(a.id, "GSC", { batchRows: 2, pauseMs: 0 });
+    expect(await curves(a.id)).toBe(0);
+    expect(await curves(b.id)).toBe(3);
     expect(await markers(a.id)).toHaveLength(0);
   });
 

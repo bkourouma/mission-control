@@ -75,11 +75,13 @@ function makePort(data: BriefAiOutput = AI_OUTPUT) {
   return { ai, aiComplete };
 }
 
+const NO_PAA = { list: async () => [] };
+
 function setup(pages: ReadPage[], failures: PageReadFailure[] = [], data?: BriefAiOutput) {
   const port = makePort(data);
   const getSerp = vi.fn<(p: unknown, d?: unknown) => Promise<SerpTop10Result>>(async () => makeSerp(pages.map((p) => p.url).concat(failures.map((f) => f.url))));
   const readPages = vi.fn<(urls: string[], d?: unknown) => Promise<{ pages: ReadPage[]; failures: PageReadFailure[] }>>(async () => ({ pages, failures }));
-  return { ...port, getSerp, readPages, deps: { ai: port.ai, getSerp: getSerp as never, readPages: readPages as never } };
+  return { ...port, getSerp, readPages, deps: { ai: port.ai, getSerp: getSerp as never, readPages: readPages as never, paaStore: NO_PAA } };
 }
 
 function input(overrides: Partial<BriefInput> = {}): BriefInput {
@@ -98,6 +100,7 @@ describe("generateBrief", () => {
     // Champs de l'IA
     expect(brief.outline).toEqual(AI_OUTPUT.outline);
     expect(brief.questions).toEqual(AI_OUTPUT.questions);
+    expect(brief.questionDetails).toEqual([{ text: "Combien coûte un dépannage ?", origin: "ai", kind: "question" }]);
     expect(brief.tone).toBe(4);
     // Champs locaux
     expect(brief.wordCount.min).toBeLessThanOrEqual(brief.wordCount.target);
@@ -112,6 +115,24 @@ describe("generateBrief", () => {
     expect(out.serp).toEqual({ fromCache: true, collectedAt: "2026-10-20T10:00:00.000Z", costUsd: 0, count: 3 });
     expect(out.aiCostUsd).toBe(0.0042);
     expect(out.model).toBe("modele-test");
+  });
+
+  it("fusionne les questions de Google (relevé, base, recherches associées) avant celles de l'IA", async () => {
+    const pages = [1, 2].map((n) => makePage(n));
+    const { deps, getSerp } = setup(pages);
+    getSerp.mockResolvedValue(makeSerp(pages.map((p) => p.url), { peopleAlsoAsk: ["Quel est le prix ?"], relatedSearches: ["plombier lyon pas cher"] }));
+    const list = vi.fn(async () => [{ question: "Qui appeler en urgence ?", seenCount: 3, lastSeenAt: new Date("2026-11-01") }]);
+    const { brief } = await generateBrief(input({ keyword: "  Plombier   Lyon " }), { ...deps, paaStore: { list } });
+    expect(list).toHaveBeenCalledWith({ siteId: "site-1", keyword: "plombier lyon" });
+    expect(brief.questions).toEqual(["Quel est le prix ?", "Qui appeler en urgence ?", "plombier lyon pas cher", "Combien coûte un dépannage ?"]);
+    expect(brief.questionDetails!.map((q) => `${q.origin}/${q.kind}`)).toEqual(["google/question", "google/question", "google/related_search", "ai/question"]);
+  });
+
+  it("lecture de la base impossible : le brief est quand même créé", async () => {
+    const { deps } = setup([makePage(1)]);
+    const paaStore = { list: async () => { throw new Error("table absente"); } };
+    const { brief } = await generateBrief(input(), { ...deps, paaStore });
+    expect(brief.questions).toEqual(AI_OUTPUT.questions);
   });
 
   it("recalcule les adresses et le nombre de pages des sujets, même si l'IA se trompe", async () => {

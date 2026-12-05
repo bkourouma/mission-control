@@ -25,8 +25,9 @@ function describe(d: ProjectsDashboard): string {
 }
 
 export default async function SeoProjetsPage() {
-  // Les archivés sont chargés aussi : l'interrupteur de la page les affiche sans recharger.
-  const dashboard = await loadProjectsDashboard({ includeArchived: true });
+  // Les archivés sont chargés aussi : l'interrupteur de la page les affiche sans recharger. La période « Trafic » de chaque carte
+  // finit au dernier jour livré par Google (retard normal) : 28 jours complets et leur variation, au lieu d'une période « partielle ».
+  const dashboard = await loadProjectsDashboard({ includeArchived: true, alignTrafficToDataEnd: true });
   // Compteurs du superviseur pour le bandeau : une lecture en échec n'empêche jamais la page de s'afficher.
   const supervisorCounts: Record<RecommendationStatus, number> | null = await countByStatus().catch((error) => {
     console.error("[seo] bandeau du superviseur : compteurs illisibles", error);

@@ -64,6 +64,13 @@ export interface BacklinkItem {
   /** Pays du domaine source (ISO), null si inconnu. */
   domainFromCountry: string | null;
   spamScore: number | null;
+  /**
+   * Le fournisseur dit que la page cible est cassée (`is_broken`). null = champ absent (relevé antérieur, ou réponse sans
+   * ce champ : forme à confirmer au premier appel réel). Facultatif : les relevés déjà en cache ne l'ont pas.
+   */
+  isBroken?: boolean | null;
+  /** Code HTTP de la page cible vu par le fournisseur (`url_to_status_code`), null si absent. Facultatif. */
+  urlToStatusCode?: number | null;
 }
 
 /** Un domaine référent (`/backlinks/referring_domains/live`). */

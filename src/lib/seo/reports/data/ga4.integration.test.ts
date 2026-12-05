@@ -105,7 +105,8 @@ describe("courbe", () => {
     const b = await resolve("a1", { type: "line", measures: ["sessions"], compare: false }, { start: "2026-09-13", end: "2026-09-18" });
     if (b.type !== "line") throw new Error("type");
     expect(b.series[0].points.map((p) => p.value)).toEqual([0, 22, null, null, null, null]);
-    expect(b.note).toContain("disponibles seulement");
+    // Fin de période 4 jours après le dernier jour importé : collecte jugée arrêtée, la phrase d'arrêt remplace la note de couverture.
+    expect(b.note).toBe("Données Google Analytics 4 jusqu'au 14 sept. 2026 : aucune donnée plus récente n'a été importée.");
   });
 });
 

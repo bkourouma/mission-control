@@ -12,8 +12,6 @@ import { ctrAt } from "@/lib/seo/rank-ctr";
 export const SERP_COUNTRY = "ci";
 export const SERP_LANGUAGE = "fr";
 export const SERP_COUNTRY_LABEL = "Côte d'Ivoire";
-/** Mots-clés suivis (relevés chaque semaine) au plus par site ; aligné sur MAX_SITE_KEYWORDS de `seo/site-keywords.ts`. */
-export const MAX_TRACKED = 500;
 /** Nouveaux mots-clés proposés au plus par l'Agent SEO à chaque analyse. */
 export const AGENT_PROPOSALS_MAX = 10;
 export const CHECK_EVERY_DAYS = 7;

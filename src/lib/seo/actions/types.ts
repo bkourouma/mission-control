@@ -6,6 +6,7 @@
  * Les dates « jour » sont des textes AAAA-MM-JJ, les instants des textes ISO 8601.
  */
 import { z } from "zod";
+import type { AuditPriorityBasis } from "./audit-priority-basis";
 import { isIsoDate } from "@/lib/seo/period";
 
 // ─────────────────────────────────────────────────────────────
@@ -72,6 +73,26 @@ export function ideaDedupKey(o: { siteId: string; rule: string; subject: string 
   return `idea:${o.siteId}:${o.rule.trim().toLowerCase()}:${encodeURIComponent(o.subject.trim().toLowerCase())}`;
 }
 
+/** Effort estimé d'une idée : petit (diviseur 1), moyen (2) ou grand (4). */
+export type OpportunityEffort = "small" | "medium" | "large";
+
+/**
+ * Décomposition du score d'opportunité : le score est calculé sur le gain brut (gain × valuePerResult ÷ effortDivisor) puis arrondi à 0,1.
+ * `gainClicks` est arrondi à 0,1, sauf un gain positif inférieur à 0,05 qui reste non arrondi (il ne doit pas devenir 0).
+ * `score` et `gainClicks` valent null quand le gain n'est pas estimable (« score non calculé »).
+ */
+export interface OpportunityBreakdown {
+  score: number | null;
+  /** Clics (ou résultats) supplémentaires estimés par mois. */
+  gainClicks: number | null;
+  valuePerResult: number;
+  /** « goal » : objectif métier du site ; « default » : valeur 1, aucun objectif métier valorisé. */
+  valueSource: "goal" | "default";
+  currency: string | null;
+  effort: OpportunityEffort;
+  effortDivisor: number;
+}
+
 export interface SeoIdeaDto {
   id: string;
   siteId: string;
@@ -86,6 +107,35 @@ export interface SeoIdeaDto {
   createdAt: string;
   updatedAt: string;
   lastSeenAt: string;
+  /**
+   * Score d'opportunité affiché : celui de la décomposition recalculée à la lecture quand elle est disponible, sinon la valeur
+   * enregistrée ; null = non calculé.
+   */
+  opportunityScore: number | null;
+  /** Décomposition recalculée à la lecture ; null quand elle n'est pas disponible. */
+  opportunity: OpportunityBreakdown | null;
+  /** Règle de calcul de l'idée (lue dans la clé de dédoublonnage), null si inconnue. */
+  rule: string | null;
+  /** Adresse absolue de la page de l'idée ; null sans page ou si le domaine du site est inconnu. */
+  pageUrl: string | null;
+  /**
+   * Idées d'audit seulement : ce qui a réellement servi à fixer la priorité (impressions Search Console ou gravité seule), lu à la
+   * lecture sans rien changer à la priorité ni au tri. Absent hors audit et pour les données de démonstration anciennes.
+   */
+  auditPriorityBasis?: AuditPriorityBasis | null;
+}
+
+/**
+ * Adresse absolue d'une page : telle quelle si elle commence par http:// ou https://, sinon « https:// » + domaine du site +
+ * chemin (avec « / » initial). Null sans page ou sans domaine (pour un chemin relatif).
+ */
+export function absolutePageUrl(page: string | null | undefined, domain: string | null | undefined): string | null {
+  const p = page?.trim();
+  if (!p) return null;
+  if (/^https?:\/\//i.test(p)) return p;
+  const d = domain?.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/+$/, "");
+  if (!d) return null;
+  return `https://${d}${p.startsWith("/") ? p : `/${p}`}`;
 }
 
 /** Écarter une idée, ou la rétablir. « Transformée en tâche » n'est posé que par la conversion, jamais à la main. */

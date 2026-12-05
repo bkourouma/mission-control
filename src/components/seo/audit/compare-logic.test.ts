@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditDateLabel, countsDelta, nextSelection, periodLabel, pickerAudits, pickerOptionLabel, scoreDelta, scoreText } from "./compare-logic";
+import { auditDateLabel, countsDelta, nextSelection, periodLabel, pickerAudits, pickerOptionLabel, optimizationScoreDelta, scoreDelta, scoreText } from "./compare-logic";
 import { FIXTURE_AUDIT_CHOICES, FIXTURE_COMPARE } from "./fixtures-overview";
 
 describe("scoreDelta", () => {
@@ -58,5 +58,18 @@ describe("sélecteur", () => {
     expect(nextSelection("to", "a", "a", "b")).toEqual({ fromId: "b", toId: "a" });
     expect(nextSelection("from", "c", "a", "b")).toEqual({ fromId: "c", toId: "b" });
     expect(nextSelection("to", "c", "a", "b")).toEqual({ fromId: "a", toId: "c" });
+  });
+});
+
+describe("optimizationScoreDelta", () => {
+  it("écart arrondi à une décimale", () => {
+    expect(optimizationScoreDelta({ optimizationScore: 50.2 }, { optimizationScore: 61.3 })).toBe(11.1);
+    expect(optimizationScoreDelta({ optimizationScore: 70 }, { optimizationScore: 60 })).toBe(-10);
+  });
+  it("null (ou absent) d'un côté : pas d'écart", () => {
+    expect(optimizationScoreDelta({ optimizationScore: null }, { optimizationScore: 60 })).toBeNull();
+    expect(optimizationScoreDelta({ optimizationScore: 60 }, { optimizationScore: null })).toBeNull();
+    expect(optimizationScoreDelta({}, { optimizationScore: 60 })).toBeNull();
+    expect(optimizationScoreDelta({ optimizationScore: Number.NaN }, { optimizationScore: 60 })).toBeNull();
   });
 });

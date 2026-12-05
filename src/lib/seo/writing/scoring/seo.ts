@@ -29,6 +29,12 @@
  *   warn ; 0 : fail. Lien interne : relatif, ou absolu http(s) vers le domaine du site (ou un sous-domaine, « www. »
  *   ignoré). Ancres seules, mailto:, tel:, javascript:, sms: sont ignorés. Sans domaine du site, seuls les liens
  *   relatifs sont internes.
+ *   Pages connues (champ facultatif `knownInternalUrls`, adresses indexables du dernier audit du site ; une liste
+ *   vide équivaut à l'absence du champ) : un lien interne ne compte alors que s'il pointe vers une page connue
+ *   (comparaison d'adresses normalisée : protocole, « www. », barre finale, fragment et paramètres de suivi ignorés ;
+ *   `urlKey` de ../internal-links). Chaque lien interne vers une page inconnue n'est pas compté, est listé dans le
+ *   détail (trois au plus) et fait descendre un « pass » à « warn » (page introuvable dans l'audit : erreur, redirection,
+ *   non indexable ou récente). Sans ce champ, le comportement est strictement celui décrit ci-dessus.
  * - keyword_stuffing : sans objet sans mot-clé ou sous 100 mots. Densité > KEYWORD_DENSITY.fail : fail ;
  *   > KEYWORD_DENSITY.warn : warn ; sinon pass.
  * - length_in_range : dans [min, max] du brief : pass ; ≥ 70 % du min ou ≤ 130 % du max : warn ; sinon fail
@@ -47,6 +53,7 @@ import {
 } from "../types";
 import type { ContentBrief, SeoCheck, SeoCheckId, SeoCheckStatus, SeoScore } from "../types";
 import type { ParsedDocument } from "./model";
+import { urlKey } from "../internal-links";
 import { compileTerm, countPhrase, matchTerm } from "./terms";
 import type { CompiledTerm, TermMatchKind } from "./terms";
 import { contentLemmas, tokenizeWords } from "./text";
@@ -79,6 +86,13 @@ export interface SeoInput {
   wordCount: number;
   /** Lemmes de contenu de chaque phrase du texte, titres compris. */
   sentenceLemmas: readonly (readonly string[])[];
+  /**
+   * Adresses des pages indexables connues du site (dernier audit). Absent ou vide : tout lien interne compte
+   * (comportement historique). Renseigné : seuls comptent les liens vers ces pages.
+   */
+  knownInternalUrls?: readonly string[];
+  /** Liste des pages connues tronquée : un lien interne absent de la liste compte comme interne normal (jamais « inconnu »). */
+  knownInternalUrlsTruncated?: boolean;
 }
 
 export interface TermUsage {
@@ -97,6 +111,8 @@ export interface SeoResult {
   keywordDensity: number;
   termUsage: TermUsage[];
   internalLinks: number;
+  /** Liens internes vers une page absente de `knownInternalUrls` (adresses telles qu'écrites) ; vide sans ce champ. */
+  unknownInternalLinks: string[];
   externalLinks: number;
   imagesMissingAlt: number;
 }
@@ -296,14 +312,26 @@ function checkImageAlts(input: SeoInput, missing: number): Verdict {
   return verdict(missing / total >= ALT_FAIL_SHARE ? "fail" : "warn", detail);
 }
 
-function checkInternalLinks(input: SeoInput, internal: number): Verdict {
+const MAX_UNKNOWN_LISTED = 3;
+
+/** Avertissement sur les liens internes qui ne mènent à aucune page connue de l'audit (chaîne vide s'il n'y en a pas). */
+function unknownLinksNote(unknown: readonly string[]): string {
+  if (unknown.length === 0) return "";
+  const listed = unknown.slice(0, MAX_UNKNOWN_LISTED).map((href) => `« ${href} »`).join(", ");
+  const more = unknown.length > MAX_UNKNOWN_LISTED ? ` et ${unknown.length - MAX_UNKNOWN_LISTED} autre${unknown.length - MAX_UNKNOWN_LISTED > 1 ? "s" : ""}` : "";
+  const subject = unknown.length > 1 ? `${unknown.length} liens internes ne mènent` : "1 lien interne ne mène";
+  return ` Attention : ${subject} à aucune page indexable connue du dernier audit du site (${listed}${more}) : il n'est pas compté. Vérifiez l'adresse, ou remplacez-le par une page en ligne qui n'est ni en erreur, ni redirigée, ni bloquée.`;
+}
+
+function checkInternalLinks(input: SeoInput, internal: number, unknown: readonly string[]): Verdict {
   const expected = input.wordCount < LINKS_SHORT_TEXT_WORDS ? LINKS_EXPECTED_SHORT : LINKS_EXPECTED_LONG;
   const hasDomain = Boolean(input.siteDomain && normalizeDomain(input.siteDomain) !== "");
   const note = hasDomain ? "" : " Sans domaine du site renseigné, seuls les liens relatifs sont comptés comme internes.";
   const count = `${internal} ${plural(internal, "lien interne", "liens internes")} pour ${expected} ${plural(expected, "attendu", "attendus")}`;
-  if (internal >= expected) return verdict("pass", `${count}.`);
+  const unknownNote = unknownLinksNote(unknown);
+  if (internal >= expected) return unknown.length > 0 ? verdict("warn", `${count}.${unknownNote}`) : verdict("pass", `${count}.`);
   const advice = "Ajoutez un lien vers une autre page de votre site.";
-  return verdict(internal >= 1 ? "warn" : "fail", `${count}. ${advice}${note}`);
+  return verdict(internal >= 1 ? "warn" : "fail", `${count}. ${advice}${note}${unknownNote}`);
 }
 
 function checkStuffing(input: SeoInput, term: CompiledTerm | null, occurrences: number, density: number): Verdict {
@@ -355,6 +383,20 @@ function computeScore(verdicts: Verdict[], empty: boolean): number {
   return Math.round((100 * points) / applicable.length);
 }
 
+/** Clés des pages connues et domaine de résolution des liens relatifs ; null quand le champ est absent ou vide. */
+function knownKeys(input: SeoInput): { keys: Set<string>; domain: string } | null {
+  const urls = input.knownInternalUrls;
+  if (!urls || urls.length === 0) return null;
+  const keys = new Set<string>();
+  for (const url of urls) {
+    const key = urlKey(url);
+    if (key !== null) keys.add(key);
+  }
+  const fromSite = input.siteDomain ? normalizeDomain(input.siteDomain) : "";
+  const domain = fromSite !== "" ? fromSite : normalizeDomain(urls[0] ?? "");
+  return { keys, domain };
+}
+
 export function scoreSeo(input: SeoInput): SeoResult {
   const term = compileTerm(input.keyword ?? "");
   const title = resolveTitle(input);
@@ -368,10 +410,19 @@ export function scoreSeo(input: SeoInput): SeoResult {
   const imagesMissingAlt = input.doc.images.filter((image) => (image.alt ?? "").trim() === "").length;
   let internalLinks = 0;
   let externalLinks = 0;
+  const unknownInternalLinks: string[] = [];
+  const known = knownKeys(input);
   for (const link of input.doc.links) {
     const kind = classifyLink(link.href, input.siteDomain);
-    if (kind === "internal") internalLinks++;
-    else if (kind === "external") externalLinks++;
+    if (kind === "internal") {
+      if (known === null) internalLinks++;
+      else {
+        const key = urlKey(link.href, known.domain);
+        if (key !== null && known.keys.has(key)) internalLinks++;
+        else if (input.knownInternalUrlsTruncated) internalLinks++;
+        else unknownInternalLinks.push(link.href.trim());
+      }
+    } else if (kind === "external") externalLinks++;
   }
 
   const byId: Record<SeoCheckId, Verdict> = {
@@ -382,7 +433,7 @@ export function scoreSeo(input: SeoInput): SeoResult {
     title_present: checkTitlePresent(title),
     title_length: checkTitleLength(title),
     image_alts: checkImageAlts(input, imagesMissingAlt),
-    internal_links: checkInternalLinks(input, internalLinks),
+    internal_links: checkInternalLinks(input, internalLinks, unknownInternalLinks),
     keyword_stuffing: checkStuffing(input, term, occurrences, rawDensity),
     length_in_range: checkLength(input.brief, input.wordCount),
   };
@@ -403,6 +454,7 @@ export function scoreSeo(input: SeoInput): SeoResult {
     keywordDensity: round1(rawDensity),
     termUsage,
     internalLinks,
+    unknownInternalLinks,
     externalLinks,
     imagesMissingAlt,
   };

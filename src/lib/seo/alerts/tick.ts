@@ -11,7 +11,9 @@
  */
 import { prisma } from "@/lib/db";
 import { evaluateAuditAlerts } from "./audit-eval";
-import { AUDIT_EVAL_KINDS, GSC_EVAL_KINDS, RANK_EVAL_KINDS, type EvalInput, type EvaluationResult } from "./eval-types";
+import { evaluateAnomalyAlerts } from "./anomaly-eval";
+import { dispatchSeoAlertEmails } from "./email";
+import { ANOMALY_EVAL_KINDS, AUDIT_EVAL_KINDS, GSC_EVAL_KINDS, RANK_EVAL_KINDS, type EvalInput, type EvaluationResult } from "./eval-types";
 import { evaluateGscAlerts } from "./gsc-eval";
 import { evaluateRankAlerts } from "./rank-eval";
 import { listAlertRules } from "./rules-admin";
@@ -29,6 +31,7 @@ const EVALUATORS: readonly Evaluator[] = [
   { kinds: RANK_EVAL_KINDS, run: (input) => evaluateRankAlerts(input) },
   { kinds: GSC_EVAL_KINDS, run: (input) => evaluateGscAlerts(input) },
   { kinds: AUDIT_EVAL_KINDS, run: (input) => evaluateAuditAlerts(input) },
+  { kinds: ANOMALY_EVAL_KINDS, run: (input) => evaluateAnomalyAlerts(input) },
 ];
 
 /** Dernière empreinte réussie par site (perdue au redémarrage du worker : le premier tour réévalue tout). */
@@ -44,7 +47,7 @@ export interface SeoAlertsTickDeps {
 }
 
 async function computeFingerprint(siteId: string, now: Date): Promise<string> {
-  const [rank, audit, gsc, settings, rules, keywords, competitorCount] = await Promise.all([
+  const [rank, audit, gsc, gscSync, settings, rules, keywords, competitorCount] = await Promise.all([
     // Index [siteId, weekStart, device] : le plus récent lundi, puis le nombre et la dernière écriture des relevés de cette semaine.
     (async () => {
       const last = await prisma.seoRankCheck.aggregate({ where: { siteId }, _max: { weekStart: true } });
@@ -56,6 +59,7 @@ async function computeFingerprint(siteId: string, now: Date): Promise<string> {
     })(),
     prisma.siteAudit.findFirst({ where: { siteId, status: "SUCCESS" }, orderBy: [{ finishedAt: "desc" }, { queuedAt: "desc" }], select: { id: true, finishedAt: true } }),
     prisma.gscDay.aggregate({ where: { siteId }, _max: { date: true } }),
+    prisma.seoSyncRun.aggregate({ where: { siteId, source: "GSC", status: "SUCCESS" }, _max: { finishedAt: true } }),
     prisma.seoSiteAlertSettings.findUnique({ where: { siteId }, select: { updatedAt: true } }),
     prisma.seoAlertRule.aggregate({ where: { siteId }, _count: { _all: true }, _max: { updatedAt: true } }),
     prisma.seoKeyword.aggregate({ where: { seoSiteId: siteId }, _max: { updatedAt: true } }),
@@ -68,6 +72,7 @@ async function computeFingerprint(siteId: string, now: Date): Promise<string> {
     lastAuditId: audit?.id ?? null,
     lastAuditFinishedAt: audit?.finishedAt ?? null,
     lastGscDate: gsc._max.date,
+    lastGscSyncAt: gscSync._max.finishedAt,
     settingsUpdatedAt: settings?.updatedAt ?? null,
     ruleCount: rules._count._all,
     rulesUpdatedAt: rules._max.updatedAt,
@@ -137,6 +142,12 @@ export async function seoAlertsTick(deps: SeoAlertsTickDeps = {}): Promise<numbe
       lastFingerprint.delete(site.id);
       logFailure(site.id, err);
     }
+  }
+  // Alertes par e-mail (désactivées par défaut) : en dernier, une panne ici ne bloque ni les évaluations ni les alertes.
+  try {
+    await dispatchSeoAlertEmails({ now });
+  } catch (err) {
+    console.error(`[alertes SEO] e-mails : ${err instanceof Error ? err.message : "erreur inconnue"}`);
   }
   return total;
 }

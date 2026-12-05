@@ -22,6 +22,9 @@ export function issueToRowView(i: IssueSummary): IssueRowView {
     newCount: i.newCount,
     scope: i.scope,
     isCustom: i.isCustom,
+    impressions: i.impressions ?? null,
+    clicks: i.clicks ?? null,
+    sampleIssueId: i.sampleIssueId ?? null,
   };
 }
 
@@ -47,6 +50,7 @@ export function historyEntryToChoice(e: AuditHistoryEntry): AuditChoiceView {
     status: "SUCCESS",
     trigger: e.trigger === "SCHEDULED" || e.trigger === "MANUAL" ? e.trigger : null,
     score: e.healthScore,
+    optimizationScore: e.optimizationScore ?? null,
     errors: e.errorCount,
     warnings: e.warningCount,
     notices: e.noticeCount,
@@ -63,6 +67,7 @@ export function auditRefToChoice(r: AuditRef): AuditChoiceView {
     status: "SUCCESS",
     trigger: null,
     score: r.healthScore,
+    optimizationScore: r.optimizationScore ?? null,
     errors: r.errorCount,
     warnings: r.warningCount,
     notices: r.noticeCount,
@@ -73,7 +78,7 @@ export function auditRefToChoice(r: AuditRef): AuditChoiceView {
 
 /** Point de la courbe d'évolution (moteur) → point de la courbe affichée. */
 export function scorePointToView(p: ScorePoint): ScorePointView {
-  return { auditId: p.auditId, date: p.date, score: p.healthScore, errors: p.errorCount, warnings: p.warningCount, notices: p.noticeCount };
+  return { auditId: p.auditId, date: p.date, score: p.healthScore, optimizationScore: p.optimizationScore ?? null, errors: p.errorCount, warnings: p.warningCount, notices: p.noticeCount };
 }
 
 /** Occurrences par niveau d'une liste de problèmes (totaux de `AuditIssuesResult.totals` sinon). */

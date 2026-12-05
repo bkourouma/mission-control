@@ -10,6 +10,7 @@ import type { FilterGroup } from "@/lib/seo/audit/types-filter";
 import { ColumnPicker } from "../column-picker";
 import { FilterBuilder } from "../filter-builder";
 import { filterFitsInUrl } from "../filter-url";
+import { staleGscText } from "../issues-logic";
 import {
   buildQueryBody,
   buildViewHref,
@@ -17,6 +18,9 @@ import {
   filterKey,
   nextSort,
   paginate,
+  visibleGscColumns,
+  GSC_NOTE,
+  GSC_TOGGLE_LABEL,
   resyncDraft,
   summaryLabel,
   toExplorerRow,
@@ -37,24 +41,29 @@ export type ExplorerScreenProps = {
   view: ExplorerView;
   total: number;
   rows: ExplorerRowView[];
+  /** Le site a des données Search Console : colonnes impressions et clics proposées (visibles par défaut). */
+  hasGscData?: boolean;
+  /** Dernier jour Search Console (AAAA-MM-JJ) quand ses données sont trop anciennes ; facultatif. */
+  gscStaleLastDay?: string | null;
   /** Remarques sur les paramètres d'adresse ignorés ou sur un filtre refusé. */
   notices: string[];
 };
 
 /** Résultat obtenu par POST pour un filtre trop long pour l'adresse ; valable tant que l'adresse de la page n'a pas changé. */
-type LocalResult = { key: string; view: ExplorerView; total: number; rows: ExplorerRowView[] };
+type LocalResult = { key: string; view: ExplorerView; total: number; rows: ExplorerRowView[]; hasGscData: boolean; gscStaleLastDay: string | null };
 
 /**
  * Conteneur client de l'explorateur : constructeur de filtres, colonnes, tableau trié et paginé par le serveur.
  * L'état de l'affichage vit dans l'adresse (partageable) ; seul un filtre trop long pour l'adresse est gardé localement.
  */
-export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: ExplorerScreenProps) {
+export function ExplorerScreen({ siteId, auditId, view, total, rows, hasGscData = false, gscStaleLastDay = null, notices }: ExplorerScreenProps) {
   const router = useRouter();
   const [navigating, startNavigation] = useTransition();
   const [draftState, setDraftState] = useState<DraftState>({ key: filterKey(view.filter), draft: view.filter });
   const [local, setLocal] = useState<LocalResult | null>(null);
   const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [gscShown, setGscShown] = useState(true);
   const requestId = useRef(0);
 
   // Le filtre appliqué a changé de l'extérieur (bouton Précédent, filtre retiré ou corrigé par le serveur) : le brouillon suit.
@@ -70,6 +79,10 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: 
   const cur = shown?.view ?? view;
   const curTotal = shown?.total ?? total;
   const curRows = shown?.rows ?? rows;
+  const curHasGsc = shown?.hasGscData ?? hasGscData;
+  const curStale = shown ? shown.gscStaleLastDay : gscStaleLastDay;
+  const staleText = curHasGsc ? null : staleGscText(curStale);
+  const gscColumns = visibleGscColumns(curHasGsc, gscShown);
   const busy = navigating || fetching;
   const info = paginate(curTotal, cur.page, cur.pageSize);
   const longFilter = Boolean(shown && cur.filter && !filterFitsInUrl(cur.filter));
@@ -83,7 +96,7 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: 
       api<PagesQueryResponse>(`/api/seo/${encodeURIComponent(siteId)}/audit/pages`, { method: "POST", body: buildQueryBody(auditId, next) })
         .then((res) => {
           if (mine !== requestId.current) return;
-          setLocal({ key: propsKey, view: { ...next, page: res.page }, total: res.total, rows: res.rows.map((r) => toExplorerRow(r, res.columns)) });
+          setLocal({ key: propsKey, view: { ...next, page: res.page }, total: res.total, rows: res.rows.map((r) => toExplorerRow(r, res.columns)), hasGscData: res.hasGscData === true, gscStaleLastDay: typeof res.gscStaleLastDay === "string" ? res.gscStaleLastDay : null });
         })
         .catch((e: unknown) => {
           if (mine !== requestId.current) return;
@@ -147,11 +160,19 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: 
           {busy ? <span className="ml-2 font-normal text-muted-foreground">Mise à jour…</span> : null}
         </p>
         <div className="flex flex-wrap items-center gap-2">
+          {curHasGsc ? (
+            <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm pointer-coarse:min-h-10">
+              <input type="checkbox" checked={gscShown} onChange={(e) => setGscShown(e.target.checked)} className="size-4 shrink-0 accent-primary pointer-coarse:size-5" />
+              {GSC_TOGGLE_LABEL}
+            </label>
+          ) : null}
           <ColumnPicker value={cur.columns} onChange={(columns) => go({ ...cur, columns })} disabled={busy} />
           <SaveCheckButton siteId={siteId} filter={cur.filter} auditId={auditId} disabled={busy || !cur.filter} />
           <ExportButton siteId={siteId} auditId={auditId} view={cur} />
         </div>
       </div>
+
+      {staleText ? <p className="text-xs text-muted-foreground">{staleText}</p> : null}
 
       {curTotal === 0 ? (
         <EmptyState
@@ -174,8 +195,10 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, notices }: 
             sort={cur.sort}
             dir={cur.dir}
             loading={busy}
+            gscColumns={gscColumns}
             onSort={(key) => go({ ...cur, ...nextSort(cur, key), page: 1 })}
           />
+          {gscColumns.length > 0 ? <p className="text-xs text-muted-foreground">{GSC_NOTE}</p> : null}
           <ExplorerPagination
             info={info}
             pageSize={cur.pageSize}

@@ -3,7 +3,9 @@
  * `fetch` est injectable (tests). Erreurs : corps JSON `{ error, code? }` → `VisibilityApiError`.
  */
 import type {
+  BatchPromptItem,
   ImportPromptsResult,
+  PromptSuggestionsDto,
   StartRunBody,
   VisibilityOverviewDto,
   VisibilityPromptDto,
@@ -32,10 +34,15 @@ export interface VisibilityApi {
   runStatus(runId: string): Promise<{ run: VisibilityRunDto }>;
   /** Annule un relevé en cours (il pourra être repris). */
   cancelRun(runId: string): Promise<{ run: VisibilityRunDto }>;
-  addPrompt(text: string): Promise<{ prompt: VisibilityPromptDto }>;
-  updatePrompt(id: string, patch: { text?: string; active?: boolean }): Promise<{ prompt: VisibilityPromptDto }>;
+  addPrompt(text: string, persona?: string | null): Promise<{ prompt: VisibilityPromptDto }>;
+  /** `persona: null` retire le profil de l'internaute. */
+  updatePrompt(id: string, patch: { text?: string; active?: boolean; persona?: string | null }): Promise<{ prompt: VisibilityPromptDto }>;
   deletePrompt(id: string): Promise<void>;
   importKeywords(): Promise<ImportPromptsResult>;
+  /** Propositions d'invites : rien n'est enregistré. */
+  suggestPrompts(): Promise<PromptSuggestionsDto>;
+  /** Ajoute en une fois les propositions cochées. */
+  addPrompts(items: BatchPromptItem[]): Promise<ImportPromptsResult>;
   resultDetail(resultId: string): Promise<VisibilityResultDetailDto>;
   /** Adresse du téléchargement CSV (le navigateur télécharge lui-même). */
   exportUrl(runId?: string): string;
@@ -89,12 +96,14 @@ export function createVisibilityApi(siteId: string, fetchImpl: FetchLike = (inpu
     startRun: (body) => call<{ run: VisibilityRunDto }>("/releves", { method: "POST", body }),
     runStatus: (runId) => call<{ run: VisibilityRunDto }>(`/releves/${id(runId)}`),
     cancelRun: (runId) => call<{ run: VisibilityRunDto }>(`/releves/${id(runId)}/annuler`, { method: "POST", body: {} }),
-    addPrompt: (text) => call<{ prompt: VisibilityPromptDto }>("/invites", { method: "POST", body: { text } }),
+    addPrompt: (text, persona) => call<{ prompt: VisibilityPromptDto }>("/invites", { method: "POST", body: persona ? { text, persona } : { text } }),
     updatePrompt: (promptId, patch) => call<{ prompt: VisibilityPromptDto }>(`/invites/${id(promptId)}`, { method: "PATCH", body: patch }),
     deletePrompt: async (promptId) => {
       await call<void>(`/invites/${id(promptId)}`, { method: "DELETE" });
     },
     importKeywords: () => call<ImportPromptsResult>("/invites/import", { method: "POST", body: {} }),
+    suggestPrompts: () => call<PromptSuggestionsDto>("/invites/generer", { method: "POST", body: {} }),
+    addPrompts: (items) => call<ImportPromptsResult>("/invites/lot", { method: "POST", body: { prompts: items } }),
     resultDetail: (resultId) => call<VisibilityResultDetailDto>(`/reponses/${id(resultId)}`),
     exportUrl: (runId) => `${base}/export${runId ? `?releve=${id(runId)}` : ""}`,
   };

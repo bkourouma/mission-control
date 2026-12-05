@@ -41,7 +41,7 @@ describe("listChecks", () => {
     const site = await seedSite(t);
     const list = await st.listChecks(site.id);
     expect(list.map((c) => c.id)).toEqual(AUDIT_CHECKS.map((c) => c.id));
-    expect(list).toHaveLength(116);
+    expect(list).toHaveLength(126);
     for (const c of list) {
       expect(c.enabled).toBe(true);
       expect(c.overridden).toBe(false);

@@ -3,6 +3,7 @@ import { HttpError } from "@/lib/http";
 import { getDocument, getVersion } from "@/lib/seo/writing/documents";
 import { exportDocx, exportFileName, exportHtml } from "@/lib/seo/writing/export";
 import { loadSite, NO_STORE_HEADERS, writingHandler } from "@/lib/seo/writing/route-kit";
+import { buildStructuredData } from "@/lib/seo/writing/structured-data";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,35 @@ export const GET = writingHandler(async (req: NextRequest, ctx: RouteContext<"/a
   const title = source.title.trim() || document.title.trim() || document.keyword;
   const name = exportFileName(title, format);
 
-  const body = format === "docx" ? new Uint8Array(await exportDocx(title, source.content)) : exportHtml(title, source.content);
+  // La fiche de publication (titre SEO, méta, slug, auteur, sources, JSON-LD) est celle du document, même avec `?version=` ;
+  // un document antérieur (champs nuls) s'exporte sans ces éléments.
+  const publication = {
+    seoTitle: document.seoTitle,
+    metaDescription: document.metaDescription,
+    slug: document.slug,
+    authorName: document.authorName,
+    authorBio: document.authorBio,
+    sources: document.sources,
+    // Pas encore enregistré depuis ce lot (document neuf ou antérieur) : JSON-LD calculé à la volée, sans écriture en base.
+    structuredData:
+      document.structuredData ??
+      JSON.stringify(
+        buildStructuredData({
+          title: document.title,
+          seoTitle: document.seoTitle,
+          metaDescription: document.metaDescription,
+          authorName: document.authorName,
+          authorBio: document.authorBio,
+          sources: document.sources,
+          html: document.content,
+          createdAt: document.createdAt,
+          updatedAt: document.updatedAt,
+          languageCode: document.languageCode,
+          site: { name: site.name || site.domain, domain: site.domain },
+        }),
+      ),
+  };
+  const body = format === "docx" ? new Uint8Array(await exportDocx(title, source.content, publication)) : exportHtml(title, source.content, publication);
   return new Response(body, {
     status: 200,
     headers: {

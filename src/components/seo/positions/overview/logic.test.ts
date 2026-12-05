@@ -105,7 +105,8 @@ describe("valeurs du tableau", () => {
     expect(competitorPosition(row(), "y.com")).toBeNull();
   });
   it("compteurs", () => {
-    expect(trackedCountLabel(12)).toBe("12 / 500 mots-clés suivis");
+    expect(trackedCountLabel(12, 500)).toBe("12 / 500 mots-clés suivis");
+    expect(trackedCountLabel(3, 3)).toBe("3 / 3 mots-clés suivis");
     expect(filteredCountLabel(1, 5)).toBe("1 mot-clé sur 5");
     expect(filteredCountLabel(3, 5)).toBe("3 mots-clés sur 5");
   });

@@ -2,6 +2,8 @@
  * Entrées de la navigation du module SEO (logique pure, sans React : testée dans nav-items.test.ts).
  */
 
+import { CONTENT_INVENTORY_NAV } from "@/lib/seo/content-inventory/nav";
+
 export type NavSection = "global" | "site" | "soon";
 
 export interface NavItem {
@@ -45,6 +47,7 @@ export function navItems(siteId: string | null): NavItem[] {
     site("vue-ensemble", "Vue d'ensemble", ""),
     site("search-console", "Search Console", "/search-console"),
     site("trafic", "Trafic organique", "/trafic"),
+    { id: "contenus", label: CONTENT_INVENTORY_NAV.label, href: CONTENT_INVENTORY_NAV.href(siteId), section: "site", disabled: false },
     site("positions", "Positions", "/positions"),
     site("concurrents", "Concurrents", "/concurrents"),
     site("agent", "Agent SEO", "/agent"),
@@ -53,6 +56,7 @@ export function navItems(siteId: string | null): NavItem[] {
     site("redaction", "Rédaction", "/redaction"),
     site("backlinks", "Backlinks", "/backlinks"),
     site("visibilite-ia", "Visibilité IA", "/visibilite-ia"),
+    site("robots", "Robots", "/robots"),
     site("originalite", "Originalité", "/originalite"),
     site("alertes", "Alertes", "/alertes"),
     site("actions", "Actions", "/actions"),

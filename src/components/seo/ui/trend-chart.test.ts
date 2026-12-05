@@ -14,3 +14,12 @@ describe("TrendChart : rattachement des repères", () => {
     expect(renderToStaticMarkup(createElement(TrendChart, { series, markers, markerSnapDays: 6 }))).toContain("Page réécrite");
   });
 });
+
+describe("TrendChart : pas des points", () => {
+  it("« par jour » par défaut, « par mois » sur demande", () => {
+    expect(renderToStaticMarkup(createElement(TrendChart, { series }))).toContain("Position par jour");
+    const monthly = renderToStaticMarkup(createElement(TrendChart, { series, stepLabel: "par mois" }));
+    expect(monthly).toContain("Position par mois");
+    expect(monthly).not.toContain("par jour");
+  });
+});

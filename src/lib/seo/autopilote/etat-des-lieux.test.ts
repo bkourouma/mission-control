@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { escapeExternalText, renderStatusReportMarkdown, statusReportFileName, type StatusReportDataExtended } from "./etat-des-lieux";
+import { formatDayFr } from "@/lib/seo/period";
+import { escapeExternalText, renderStatusReportMarkdown, statusReportFileName, statusReportSearchWindows, type StatusReportDataExtended } from "./etat-des-lieux";
 
 const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -197,5 +198,73 @@ describe("renderStatusReportMarkdown", () => {
 describe("statusReportFileName", () => {
   it("prend le jour UTC", () => {
     expect(statusReportFileName(new Date("2026-10-31T23:59:59Z"))).toBe("2026-10-31-etat-des-lieux.md");
+  });
+});
+
+describe("statusReportSearchWindows (fin de période au dernier jour livré par Google)", () => {
+  // 2026-10-31 10:00 UTC = 03:00 à Los Angeles : fin théorique = 2026-10-29 (aujourd'hui moins 2 jours).
+  const NOW = new Date("2026-10-31T10:00:00.000Z");
+  const NOMINAL = { current: { from: "2026-10-02", to: "2026-10-29" }, previous: { from: "2026-09-04", to: "2026-10-01" } };
+
+  it("non-régression : données à jour, en avance ou absentes = fenêtres théoriques inchangées", () => {
+    for (const latest of ["2026-10-29", "2026-10-30", null]) {
+      const w = statusReportSearchWindows(NOW, latest);
+      expect({ current: w.current, previous: w.previous }).toEqual(NOMINAL);
+      expect(w.stale).toBe(false);
+      expect(w.dataEnd.capped).toBe(false);
+    }
+  });
+
+  it("retard de 1 à 3 jours : les deux fenêtres reculent ensemble, 28 jours chacune, toujours contiguës", () => {
+    const expected: Record<number, { current: { from: string; to: string }; previous: { from: string; to: string } }> = {
+      1: { current: { from: "2026-10-01", to: "2026-10-28" }, previous: { from: "2026-09-03", to: "2026-09-30" } },
+      2: { current: { from: "2026-09-30", to: "2026-10-27" }, previous: { from: "2026-09-02", to: "2026-09-29" } },
+      3: { current: { from: "2026-09-29", to: "2026-10-26" }, previous: { from: "2026-09-01", to: "2026-09-28" } },
+    };
+    for (const lag of [1, 2, 3]) {
+      const w = statusReportSearchWindows(NOW, expected[lag].current.to);
+      expect(w.stale).toBe(false);
+      expect(w.dataEnd.cappedDays).toBe(lag);
+      expect({ current: w.current, previous: w.previous }).toEqual(expected[lag]);
+    }
+  });
+
+  it("données arrêtées depuis 10 jours : fenêtres théoriques gardées et « stale » (aucune comparaison)", () => {
+    const w = statusReportSearchWindows(NOW, "2026-10-19");
+    expect({ current: w.current, previous: w.previous }).toEqual(NOMINAL);
+    expect(w.stale).toBe(true);
+    expect(w.dataEnd).toMatchObject({ latest: "2026-10-19", capped: false });
+  });
+});
+
+describe("renderStatusReportMarkdown : fin des données Search Console", () => {
+  it("non-régression : à jour (ou ancien rapport sans le champ) = même fichier qu'avant", () => {
+    const before = renderStatusReportMarkdown(sample());
+    expect(renderStatusReportMarkdown(sample({ searchDataEnd: { latest: "2026-10-27", shiftedDays: 0, stale: false } }))).toBe(before);
+    expect(renderStatusReportMarkdown(sample({ searchDataEnd: { latest: null, shiftedDays: 0, stale: false } }))).toBe(before);
+    expect(before).toContain("(+20 % par rapport aux 28 jours d'avant)");
+    expect(before).toContain("comparée aux 28 jours d'avant.");
+  });
+
+  it("retard normal : une phrase dit jusqu'à quel jour vont les données, la comparaison reste", () => {
+    const md = renderStatusReportMarkdown(sample({ searchDataEnd: { latest: "2026-10-26", shiftedDays: 1, stale: false } }));
+    expect(md).toContain(`Données Search Console jusqu'au ${formatDayFr("2026-10-26")} : Google livre ses chiffres avec quelques jours de retard`);
+    expect(md).toContain("(+20 % par rapport aux 28 jours d'avant)");
+  });
+
+  it("collecte arrêtée : aucune évolution affichée, phrase « aucune donnée plus récente »", () => {
+    const md = renderStatusReportMarkdown(
+      sample({ search: { clicks28d: 180, clicksPrevious28d: null, impressions28d: 1800, averagePosition: 5 }, searchDataEnd: { latest: "2026-10-19", shiftedDays: 0, stale: true } }),
+    );
+    expect(md).toContain(`données arrêtées au ${formatDayFr("2026-10-19")}, aucune comparaison avec les 28 jours d'avant.`);
+    expect(md).toContain(`Données Search Console jusqu'au ${formatDayFr("2026-10-19")} : aucune donnée plus récente n'a été importée.`);
+    expect(md).not.toMatch(/\| Clics \| 180 \| [^—]/);
+    expect(md).not.toMatch(/-\d+ %/);
+    expect(md).not.toContain("comparée aux 28 jours d'avant.");
+  });
+
+  it("un dernier jour illisible dans le JSON stocké est ignoré (aucune phrase, aucun texte injecté)", () => {
+    const md = renderStatusReportMarkdown(sample({ searchDataEnd: { latest: "2026-13-45 <script>", shiftedDays: 2, stale: true } }));
+    expect(md).toBe(renderStatusReportMarkdown(sample()));
   });
 });

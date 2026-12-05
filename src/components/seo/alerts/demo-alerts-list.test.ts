@@ -6,7 +6,7 @@ const NOW = new Date("2026-10-22T12:00:00.000Z");
 const make = () => createDemoAlertsListApi({ now: NOW });
 
 describe("démonstration des alertes", () => {
-  it("couvre les 9 types, toutes les gravités et tous les statuts, sur 60 jours", async () => {
+  it("couvre tous les types, toutes les gravités et tous les statuts, sur 60 jours", async () => {
     const all = await make().listAlerts();
     expect(all.length).toBeGreaterThanOrEqual(14);
     expect(new Set(all.map((a) => a.kind))).toEqual(new Set(ALERT_KINDS));
@@ -23,6 +23,12 @@ describe("démonstration des alertes", () => {
       expect(alertDetailSchema.safeParse(a.detail).success, a.id).toBe(true);
       expect(Date.parse(a.firstSeenAt)).toBeLessThanOrEqual(Date.parse(a.lastSeenAt));
     }
+  });
+
+  it("la variation inhabituelle annonce la bonne méthode (médiane, pas moyenne)", async () => {
+    const anomalies = (await make().listAlerts()).filter((a) => a.kind === "traffic_anomaly");
+    expect(anomalies.length).toBeGreaterThan(0);
+    for (const a of anomalies) expect(a.detail.note ?? "").not.toMatch(/moyenne/i);
   });
 
   it("est reproductible pour un même instant", async () => {

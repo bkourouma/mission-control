@@ -10,7 +10,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { ALERT_SWITCH_TEXTS, type AlertSwitchKey, type SiteAlertSettings } from "@/lib/seo/alerts/types";
 import { cn } from "@/lib/utils";
+import type { AlertEmailSettings } from "@/lib/seo/alerts/email-logic";
 import type { AlertSettingsApi } from "./api-types";
+import { diffEmail, emailToForm, type EmailForm } from "./email-form-logic";
 import {
   RULE_SWITCH_KEYS,
   SETTINGS_NUMBER_META,
@@ -22,6 +24,8 @@ import {
 } from "./settings-logic";
 
 const LOAD_ERROR = "Les réglages des alertes n'ont pas pu être chargés. Réessayez dans un instant.";
+const EMAIL_LOAD_ERROR = "Les réglages des alertes par e-mail n'ont pas pu être chargés. Réessayez dans un instant.";
+const EMAIL_SAVE_ERROR = "Les réglages des alertes par e-mail n'ont pas pu être enregistrés. Réessayez dans un instant.";
 const SAVE_ERROR = "Les réglages n'ont pas pu être enregistrés. Réessayez dans un instant.";
 
 const messageOf = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
@@ -217,6 +221,163 @@ export function AlertSettingsForm({ saved, api, onSaved }: { saved: SiteAlertSet
   );
 }
 
+/** Alertes par e-mail du site : case, adresse du destinataire (validée avant l'envoi), notes sur l'expéditeur et les heures calmes. */
+export function AlertEmailForm({ saved, api, onSaved }: { saved: AlertEmailSettings; api: AlertSettingsApi; onSaved: (s: AlertEmailSettings) => void }) {
+  const [form, setForm] = useState<EmailForm>(() => emailToForm(saved));
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const addressId = useId();
+  const diff = useMemo(() => diffEmail(saved, form), [saved, form]);
+  // Le message près du champ n'apparaît qu'après une première saisie, un enregistrement tenté ou une activation.
+  const fieldError = diff.error && (touched || form.enabled) ? diff.error : null;
+
+  const set = (patch: Partial<EmailForm>) => {
+    setNotice("");
+    setError("");
+    setForm((f) => ({ ...f, ...patch }));
+  };
+
+  async function save() {
+    setTouched(true);
+    if (!diff.canSave || !diff.update || saving) return;
+    setSaving(true);
+    setNotice("");
+    setError("");
+    try {
+      const result = await api.saveEmailSettings(diff.update);
+      onSaved(result);
+      setForm(emailToForm(result));
+      setTouched(false);
+      setNotice("Réglages e-mail enregistrés.");
+    } catch (e) {
+      if (!isAbortError(e)) setError(messageOf(e, EMAIL_SAVE_ERROR));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      noValidate
+      className="min-w-0 space-y-4"
+      aria-label="Alertes par e-mail du site"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <Panel title="Alertes par e-mail" description="Recevez aussi par e-mail les alertes de ce site. Cette option est désactivée par défaut.">
+        <div className="divide-y divide-border">
+          <SwitchRow
+            label="Recevoir aussi les alertes par e-mail"
+            description="Un seul e-mail par passage, qui regroupe les alertes récentes (cinq détaillées au plus, les autres résumées en une ligne)."
+            checked={form.enabled}
+            onChange={(v) => set({ enabled: v })}
+          />
+          <div className="min-w-0 space-y-2 py-3">
+            <Label htmlFor={addressId}>Adresse du destinataire</Label>
+            <Input
+              id={addressId}
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              maxLength={254}
+              placeholder="nom@exemple.com"
+              value={form.to}
+              aria-invalid={fieldError ? true : undefined}
+              aria-describedby={`${addressId}-h${fieldError ? ` ${addressId}-e` : ""}`}
+              className="sm:max-w-md"
+              onChange={(e) => set({ to: e.target.value })}
+              onBlur={() => setTouched(true)}
+            />
+            <p id={`${addressId}-h`} className="text-sm text-muted-foreground">
+              Une seule adresse. Sans adresse valide, aucun e-mail n&apos;est envoyé, même si la case est cochée.
+            </p>
+            {fieldError && (
+              <p id={`${addressId}-e`} role="alert" className="text-sm text-destructive">
+                {fieldError}
+              </p>
+            )}
+          </div>
+          <div className="min-w-0 space-y-1 py-3 text-sm text-muted-foreground">
+            <p>Les e-mails partent du compte expéditeur utilisé pour les rapports de ce site. Sans rapport configuré, aucun e-mail n&apos;est envoyé.</p>
+            <p>
+              Les e-mails suivent les mêmes réglages que WhatsApp : l&apos;interrupteur « Alertes de ce site », les types d&apos;alertes cochés plus haut et
+              le réglage « Alertes SEO » de la page Alertes. Les hausses inhabituelles du trafic ne sont jamais envoyées : elles restent visibles dans la
+              liste des alertes.
+            </p>
+            <p>À l&apos;activation, le premier e-mail reprend aussi les alertes encore ouvertes des 12 dernières heures.</p>
+            <p>Comme pour WhatsApp, rien n&apos;est envoyé pendant les heures calmes : les alertes attendent la fin de la plage, puis partent dans un seul message.</p>
+          </div>
+        </div>
+      </Panel>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <Button type="submit" disabled={!diff.canSave || saving} className="sm:w-auto">
+          {saving ? "Enregistrement…" : "Enregistrer l'e-mail"}
+        </Button>
+        <div className="min-w-0 text-sm" role="status" aria-live="polite">
+          {notice ? <span className="text-ok">{notice}</span> : !diff.changed ? <span className="text-muted-foreground">Aucune modification.</span> : null}
+        </div>
+        {error && (
+          <p role="alert" className="min-w-0 text-sm break-words text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** Charge les réglages d'e-mail du site (états chargement et erreur) puis affiche le formulaire. */
+export function AlertEmailSection({ api }: { api: AlertSettingsApi }) {
+  const [saved, setSaved] = useState<AlertEmailSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    api
+      .getEmailSettings()
+      .then((s) => {
+        if (current) setSaved(s);
+      })
+      .catch((e: unknown) => {
+        if (current && !isAbortError(e)) setError(messageOf(e, EMAIL_LOAD_ERROR));
+      });
+    return () => {
+      current = false;
+    };
+  }, [api, reload]);
+
+  if (error) {
+    return (
+      <div role="alert" className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+        <p className="break-words">{error}</p>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setError(null);
+            setReload((n) => n + 1);
+          }}
+        >
+          Réessayer
+        </Button>
+      </div>
+    );
+  }
+  if (!saved) {
+    return (
+      <div role="status" aria-busy="true" aria-label="Chargement des réglages des alertes par e-mail" className="space-y-3">
+        <Skeleton className="h-48 w-full rounded-xl" />
+      </div>
+    );
+  }
+  return <AlertEmailForm saved={saved} api={api} onSaved={setSaved} />;
+}
+
 /** Réglages d'alertes d'un site : interrupteur général, un interrupteur et ses seuils par règle, étiquette prioritaire, rappels. */
 export function AlertSettingsPanel({ api }: { api: AlertSettingsApi }) {
   const [saved, setSaved] = useState<SiteAlertSettings | null>(null);
@@ -262,5 +423,10 @@ export function AlertSettingsPanel({ api }: { api: AlertSettingsApi }) {
     );
   }
 
-  return <AlertSettingsForm saved={saved} api={api} onSaved={setSaved} />;
+  return (
+    <div className="min-w-0 space-y-4">
+      <AlertSettingsForm saved={saved} api={api} onSaved={setSaved} />
+      <AlertEmailSection api={api} />
+    </div>
+  );
 }

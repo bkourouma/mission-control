@@ -20,7 +20,9 @@
  * Les fonctions exportées en fin de section « Moteur » servent aussi à la résolution des concurrents (`competitors.ts`).
  */
 import { formatDayFr, shiftDays } from "@/lib/seo/period";
-import { loadRankContext, loadRankDataset } from "@/lib/seo/rank-queries";
+import { ctrAt, type CtrFn } from "@/lib/seo/rank-ctr";
+import { ctrOfDataset } from "@/lib/seo/rank-metrics";
+import { loadEstimatedRankDataset, loadRankContext } from "@/lib/seo/rank-queries";
 import { buildIndex, computeIndicators, moveOf, normalizeUrl, pathKey, selectLatest, toIndicatorInputs, type RankIndex, type Selected } from "@/lib/seo/rank-metrics-core";
 import type { RankContext, RankDataset } from "@/lib/seo/rank-metrics-types";
 import type { RankDevice } from "@/lib/seo/rank-types";
@@ -45,6 +47,8 @@ export interface RankSource {
   device: RankDevice;
   ds: RankDataset;
   idx: RankIndex;
+  /** Courbe de taux de clic des écrans Positions (calibrée du site si elle existe, sinon standard). */
+  ctr: CtrFn;
 }
 
 export type RankSourceResult = { ok: true; source: RankSource } | { ok: false; note: string };
@@ -71,8 +75,9 @@ export async function loadRankSource(siteId: string, now: Date, periods: Array<R
   };
   const chosen = device ?? base.settings.device;
   const rctx: RankContext = { ...base, settings: { ...base.settings, device: chosen, period: window } };
-  const ds = await loadRankDataset(rctx);
-  return { ok: true, source: { rctx, device: chosen, ds, idx: buildIndex(ds) } };
+  // Même jeu de données que les écrans Positions : courbe calibrée du site et demande d'après les impressions.
+  const ds = await loadEstimatedRankDataset(rctx);
+  return { ok: true, source: { rctx, device: chosen, ds, idx: buildIndex(ds), ctr: ctrOfDataset(ds) } };
 }
 
 /** Dernière semaine (lundi) de relevé comprise dans la période ; null si aucune. */
@@ -102,9 +107,9 @@ export type RankValues = Record<"avg_position" | "keywords_tracked" | "top3" | "
 
 const NO_VALUES: RankValues = { avg_position: null, keywords_tracked: null, top3: null, top10: null, top100: null, visibility: null, improved: null, declined: null };
 
-export function rankValues(sel: readonly Selected[]): RankValues {
+export function rankValues(sel: readonly Selected[], ctr: CtrFn = ctrAt): RankValues {
   if (sel.length === 0) return { ...NO_VALUES };
-  const ind = computeIndicators(toIndicatorInputs(sel));
+  const ind = computeIndicators(toIndicatorInputs(sel), ctr);
   const hasPrevious = sel.some((s) => s.previous !== null);
   let improved = 0;
   let declined = 0;
@@ -126,8 +131,8 @@ export function rankValues(sel: readonly Selected[]): RankValues {
 }
 
 /** Valeurs d'une ligne « mot-clé » : sa position elle-même (vide si non classé). */
-export function keywordValues(s: Selected): RankValues {
-  const values = rankValues([s]);
+export function keywordValues(s: Selected, ctr: CtrFn = ctrAt): RankValues {
+  const values = rankValues([s], ctr);
   return { ...values, avg_position: s.point.position };
 }
 
@@ -210,12 +215,12 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
   const { current, previous } = blockPeriods(block, ctx);
   const loaded = await loadRankSource(ctx.siteId, ctx.now, [current, previous]);
   if (!loaded.ok) return emptyDataBlock(block, ctx, loaded.note);
-  const { idx } = loaded.source;
+  const { idx, ctr } = loaded.source;
   const week = lastWeekIn(idx.weeks, current);
   if (week === null) return emptyDataBlock(block, ctx, NO_WEEKLY_READING_NOTE);
-  const value = valueOf(rankValues(readingsAt(idx, week)), block.measure);
+  const value = valueOf(rankValues(readingsAt(idx, week), ctr), block.measure);
   const prevWeek = previous ? lastWeekIn(idx.weeks, previous) : null;
-  const prev = prevWeek ? valueOf(rankValues(readingsAt(idx, prevWeek)), block.measure) : null;
+  const prev = prevWeek ? valueOf(rankValues(readingsAt(idx, prevWeek), ctr), block.measure) : null;
   const column = columnFor("ranks", block.measure);
   const result: ResolvedMetric = {
     id: block.id,
@@ -237,10 +242,10 @@ async function resolveLine(block: LineBlock, ctx: ResolveContext): Promise<Resol
   const { current, previous } = blockPeriods(block, ctx);
   const loaded = await loadRankSource(ctx.siteId, ctx.now, [current, previous]);
   if (!loaded.ok) return emptyDataBlock(block, ctx, loaded.note);
-  const { idx } = loaded.source;
+  const { idx, ctr } = loaded.source;
   const weeks = mondaysIn(current);
   const prevWeeks = previous ? alignPrevious(weeks, mondaysIn(previous), periodLength(current)) : null;
-  const valuesAt = (week: string): RankValues => (idx.weeks.includes(week) ? rankValues(readingsAt(idx, week)) : { ...NO_VALUES });
+  const valuesAt = (week: string): RankValues => (idx.weeks.includes(week) ? rankValues(readingsAt(idx, week), ctr) : { ...NO_VALUES });
   const cache = new Map<string, RankValues>();
   const cached = (week: string): RankValues => {
     const hit = cache.get(week);
@@ -263,11 +268,11 @@ async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: Resol
   const loaded = await loadRankSource(ctx.siteId, ctx.now, [current]);
   if (!loaded.ok) return { empty: loaded.note };
   const { source } = loaded;
-  const { idx } = source;
+  const { idx, ctr } = source;
   if (block.dimension === "date") {
     const rows = idx.weeks
       .filter((w) => w >= current.start && w <= current.end)
-      .map((w) => ({ label: weekLabel(w), values: { ...rankValues(readingsAt(idx, w)) } as Record<string, number | null> }));
+      .map((w) => ({ label: weekLabel(w), values: { ...rankValues(readingsAt(idx, w), ctr) } as Record<string, number | null> }));
     return rows.length === 0 ? { empty: NO_WEEKLY_READING_NOTE } : { rows, note: null };
   }
   if (block.dimension === "device") {
@@ -277,7 +282,7 @@ async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: Resol
       if (!other.ok) continue;
       const w = lastWeekIn(other.source.idx.weeks, current);
       if (w === null) continue;
-      rows.push({ label: DEVICE_LABELS[device], values: { ...rankValues(readingsAt(other.source.idx, w)) } as Record<string, number | null> });
+      rows.push({ label: DEVICE_LABELS[device], values: { ...rankValues(readingsAt(other.source.idx, w), other.source.ctr) } as Record<string, number | null> });
     }
     return rows.length === 0 ? { empty: NO_WEEKLY_READING_NOTE } : { rows, note: null };
   }
@@ -286,10 +291,10 @@ async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: Resol
   const sel = readingsAt(idx, week);
   const note = `Relevé de la semaine du ${formatDayFr(week)}.`;
   if (block.dimension === "keyword") {
-    return { rows: sel.map((s) => ({ label: s.keyword.query, values: { ...keywordValues(s) } as Record<string, number | null> })), note };
+    return { rows: sel.map((s) => ({ label: s.keyword.query, values: { ...keywordValues(s, ctr) } as Record<string, number | null> })), note };
   }
   if (block.dimension === "page") {
-    const rows = groupByLandingPage(sel).map((g) => ({ label: g.label, values: { ...rankValues(g.items) } as Record<string, number | null> }));
+    const rows = groupByLandingPage(sel).map((g) => ({ label: g.label, values: { ...rankValues(g.items, ctr) } as Record<string, number | null> }));
     return { rows, note: `${note} Seuls les mots-clés classés, avec une page, sont comptés.` };
   }
   return { empty: "Cette dimension n'existe pas pour les positions." };

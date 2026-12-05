@@ -286,6 +286,46 @@ describe("collectSeoAlerts", () => {
   });
 });
 
+describe("collectSeoAlerts : hausses du trafic jamais envoyées, rien d'autre ne change", () => {
+  const kinds = [
+    ["page_error", "critical"],
+    ["position_drop", "warning"],
+    ["position_drop", "info"],
+    ["leave_top10", "warning"],
+    ["new_keywords", "info"],
+    ["traffic_drop", "warning"],
+    ["traffic_drop", "critical"],
+    ["new_blocking_issue", "critical"],
+    ["competitor_ahead", "warning"],
+    ["traffic_anomaly", "warning"],
+    ["traffic_anomaly", "critical"],
+    ["custom", "info"],
+    ["digest", "info"],
+  ] as const;
+
+  it("hausse inhabituelle du trafic (information) : jamais collectée, reste ouverte et visible", async () => {
+    const site = await seedSite(t);
+    const up = await alert(site.id, { kind: "traffic_anomaly", severity: "info", dedupKey: `seo:traffic_anomaly:${site.id}:2026-10-20:clicks` });
+    expect(await run()).toEqual([]);
+    expect(await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: up.id } })).toMatchObject({ status: "OPEN", notifiedAt: null });
+  });
+
+  it.each(kinds)("non-régression : %s (%s) part toujours par WhatsApp", async (kind, severity) => {
+    const site = await seedSite(t);
+    const a = await alert(site.id, { kind, severity });
+    expect((await run()).map((p) => p.key)).toEqual([a.dedupKey]);
+  });
+
+  it("la hausse ne prend pas de place : 5 autres alertes partent seules, sans ligne de débordement", async () => {
+    const site = await seedSite(t);
+    await alert(site.id, { kind: "traffic_anomaly", severity: "info", firstSeenAt: hoursAgo(5) });
+    const others = [];
+    for (let i = 0; i < 5; i++) others.push(await alert(site.id, { firstSeenAt: hoursAgo(4 - i * 0.5) }));
+    const out = await run();
+    expect(out.map((p) => p.key)).toEqual(others.map((o) => o.dedupKey));
+  });
+});
+
 describe("collectSeoAlerts : rappels de tâches et notifications de rapports", () => {
   async function seedAll() {
     const site = await seedSite(t, { name: "Mon Site" });

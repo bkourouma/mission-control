@@ -20,6 +20,8 @@ import {
   describeAlertRule,
   digestKey,
   isAlertKind,
+  isSilentAlert,
+  SILENT_ALERT_WHERE,
   isDefaultAlertKind,
   keyPart,
   leaveTop10Key,
@@ -35,9 +37,21 @@ import {
   trafficDropKey,
 } from "./types";
 
+describe("alertes jamais poussées (ni WhatsApp ni e-mail)", () => {
+  it("seule la hausse inhabituelle du trafic (variation en information) est concernée", () => {
+    expect(SILENT_ALERT_WHERE).toEqual({ kind: "traffic_anomaly", severity: "info" });
+    expect(isSilentAlert({ kind: "traffic_anomaly", severity: "info" })).toBe(true);
+    for (const severity of ["warning", "critical"]) expect(isSilentAlert({ kind: "traffic_anomaly", severity })).toBe(false);
+    for (const kind of ALERT_KINDS.filter((k) => k !== "traffic_anomaly")) expect(isSilentAlert({ kind, severity: "info" })).toBe(false);
+  });
+  it("le libellé de l'interrupteur dit ce qui est envoyé", () => {
+    expect(ALERT_SWITCH_TEXTS.trafficDrop.description).toContain("Seules les baisses sont envoyées par WhatsApp et par e-mail");
+  });
+});
+
 describe("constantes des alertes", () => {
-  it("compte 7 types par défaut, plus custom et digest", () => {
-    expect(DEFAULT_ALERT_KINDS).toHaveLength(7);
+  it("compte 8 types par défaut, plus custom et digest", () => {
+    expect(DEFAULT_ALERT_KINDS).toHaveLength(8);
     expect([...ALERT_KINDS]).toEqual([...DEFAULT_ALERT_KINDS, "custom", "digest"]);
   });
 
@@ -52,8 +66,12 @@ describe("constantes des alertes", () => {
   });
 
   it("n'associe pas deux types au même interrupteur", () => {
-    const values = Object.values(ALERT_KIND_SWITCH);
+    // Exception voulue : la variation inhabituelle partage l'interrupteur de la baisse de trafic (schéma figé).
+    const values = Object.entries(ALERT_KIND_SWITCH)
+      .filter(([k]) => k !== "traffic_anomaly")
+      .map(([, v]) => v);
     expect(new Set(values).size).toBe(values.length);
+    expect(ALERT_KIND_SWITCH.traffic_anomaly).toBe(ALERT_KIND_SWITCH.traffic_drop);
   });
 
   it("fournit un libellé et une description pour chaque interrupteur", () => {

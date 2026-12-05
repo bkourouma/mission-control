@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { FIXTURE_ISSUE_PAGES, FIXTURE_SITE_LEVEL_PAGES } from "./fixtures-issue-pages";
+import { FIXTURE_ISSUE_PAGES, FIXTURE_ISSUE_PAGES_GSC, FIXTURE_SITE_LEVEL_PAGES } from "./fixtures-issue-pages";
 import { IssuePagesBody, IssuePagesPanel, type IssuePagesState } from "./issue-pages-panel";
 
 const norm = (s: string) => s.replace(/[  ]/g, " ");
@@ -18,7 +18,7 @@ describe("IssuePagesBody", () => {
     expect(html).toContain("Chargement des pages concernées");
   });
   it("vide", () => {
-    const html = render({ status: "ready", data: { total: 0, page: 1, pageSize: 50, rows: [], siteLevel: false } });
+    const html = render({ status: "ready", data: { total: 0, page: 1, pageSize: 50, rows: [], siteLevel: false, hasGscData: false } });
     expect(html).toContain("Aucune page concernée");
     expect(html).toContain('aria-busy="false"');
   });
@@ -69,6 +69,54 @@ describe("IssuePagesBody", () => {
     expect(html).toContain("Fichier : sitemap.xml");
     expect(html).not.toContain("Exporter en CSV");
     expect(html).not.toContain("Pagination");
+  });
+});
+
+describe("IssuePagesBody : Search Console et nouveaux contrôles", () => {
+  it("sans données Search Console : aucune ligne d'impressions", () => {
+    expect(render({ status: "ready", data: FIXTURE_ISSUE_PAGES })).not.toContain("impressions");
+  });
+  it("avec données : impressions et clics par page, tiret pour une page inconnue", () => {
+    const html = render({ status: "ready", data: FIXTURE_ISSUE_PAGES_GSC });
+    expect(html).toContain("1 200 impressions, 34 clics");
+    expect(html).toContain("0 impression, 0 clic");
+    expect(html).toContain("— (page inconnue de Search Console)");
+  });
+  it("audit ancien (impressions absentes) : pas de plantage", () => {
+    const rows = FIXTURE_ISSUE_PAGES_GSC.rows.map((r) => ({ ...r, impressions: undefined as unknown as null, clicks: undefined as unknown as null }));
+    const html = render({ status: "ready", data: { ...FIXTURE_ISSUE_PAGES_GSC, rows: rows as never } });
+    expect(html).toContain("— (page inconnue de Search Console)");
+  });
+  it("page jumelle : lien externe sûr et nombre de pages proches", () => {
+    const row = { ...FIXTURE_ISSUE_PAGES.rows[0], detail: { twinUrl: "https://exemple.test/jumelle", distance: 2, similarPages: 3 } };
+    const html = render({ status: "ready", data: { ...FIXTURE_ISSUE_PAGES, rows: [row] } }, { checkId: "content-near-duplicate" });
+    expect(html).toContain("Page jumelle : ");
+    expect(html).toContain('href="https://exemple.test/jumelle"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain("3 pages proches au total");
+  });
+  it("images : nombre", () => {
+    const row = { ...FIXTURE_ISSUE_PAGES.rows[0], detail: { count: 3 } };
+    expect(render({ status: "ready", data: { ...FIXTURE_ISSUE_PAGES, rows: [row] } }, { checkId: "images-legacy-format" })).toContain("3 images");
+  });
+  it("adresses connues de Google : liste avec impressions et clics, sans lien dangereux", () => {
+    const detail = {
+      count: 2,
+      windowStart: "2026-11-05",
+      windowEnd: "2026-12-02",
+      urls: [
+        { url: "https://exemple.test/ancienne", impressions: 1500, clicks: 12 },
+        { url: "javascript:alert(1)", impressions: 4, clicks: 0 },
+      ],
+    };
+    const data = { ...FIXTURE_SITE_LEVEL_PAGES, rows: [{ ...FIXTURE_SITE_LEVEL_PAGES.rows[0], detail }] };
+    const html = render({ status: "ready", data }, { siteLevel: true, checkId: "gsc-known-not-crawled" });
+    expect(html).toContain("2 adresses connues de Google");
+    expect(html).toContain("du 5 novembre 2026 au 2 décembre 2026");
+    expect(html).toContain('href="https://exemple.test/ancienne"');
+    expect(html).toContain("1 500 impressions, 12 clics");
+    expect(html).not.toContain('href="javascript:');
   });
 });
 

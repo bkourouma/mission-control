@@ -38,6 +38,10 @@ export interface TitlesPanelProps {
   content: string;
   /** Appelé par « Utiliser ce titre » avec le titre (modifié ou non). */
   onApplyTitle?: (title: string) => void;
+  /** Appelé par « Retenir comme titre SEO » avec le titre (modifié ou non). */
+  onUseTitle?: (text: string) => void;
+  /** Appelé par « Retenir comme méta-description » avec la description (modifiée ou non). */
+  onUseDescription?: (text: string) => void;
   className?: string;
 }
 
@@ -51,6 +55,7 @@ export function ProposalCard({
   onChange,
   onCopy,
   onApply,
+  onUse,
 }: {
   kind: LengthKind;
   index: number;
@@ -58,6 +63,8 @@ export function ProposalCard({
   onChange: (value: string) => void;
   onCopy: () => void;
   onApply?: () => void;
+  /** Retient la proposition comme titre SEO (titre) ou méta-description (description). */
+  onUse?: () => void;
 }) {
   const id = useId();
   const status = proposalStatus(kind, value);
@@ -103,6 +110,12 @@ export function ProposalCard({
             Utiliser ce titre
           </Button>
         )}
+        {onUse && (
+          <Button type="button" size="sm" variant="outline" onClick={onUse}>
+            <Check aria-hidden data-icon="inline-start" />
+            {kind === "title" ? "Retenir comme titre SEO" : "Retenir comme méta-description"}
+          </Button>
+        )}
         <Button type="button" size="sm" variant="outline" onClick={onCopy}>
           <Copy aria-hidden data-icon="inline-start" />
           Copier
@@ -127,7 +140,7 @@ function SearchPreview({ title, description }: { title: string; description: str
 }
 
 /** Panneau « Titres et descriptions » : trois propositions de chaque, modifiables, avec contrôle de longueur. */
-export function TitlesPanel({ api, documentId, siteId, keyword, title, content, onApplyTitle, className }: TitlesPanelProps) {
+export function TitlesPanel({ api, documentId, siteId, keyword, title, content, onApplyTitle, onUseTitle, onUseDescription, className }: TitlesPanelProps) {
   const [phase, setPhase] = useState<Phase>({ name: "idle" });
   const [drafts, setDrafts] = useState<ProposalDrafts | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -209,6 +222,7 @@ export function TitlesPanel({ api, documentId, siteId, keyword, title, content, 
                   onChange={(next) => setDrafts((current) => (current ? updateDraft(current, "title", index, next) : current))}
                   onCopy={() => void copy(value, "Titre")}
                   onApply={onApplyTitle ? () => onApplyTitle(prepareCopyText(value)) : undefined}
+                  onUse={onUseTitle ? () => onUseTitle(prepareCopyText(value)) : undefined}
                 />
               ))}
             </ul>
@@ -224,6 +238,7 @@ export function TitlesPanel({ api, documentId, siteId, keyword, title, content, 
                   value={value}
                   onChange={(next) => setDrafts((current) => (current ? updateDraft(current, "description", index, next) : current))}
                   onCopy={() => void copy(value, "Description")}
+                  onUse={onUseDescription ? () => onUseDescription(prepareCopyText(value)) : undefined}
                 />
               ))}
             </ul>

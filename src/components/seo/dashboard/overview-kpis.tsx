@@ -1,5 +1,5 @@
 import { kpiChange, sparkValues } from "@/components/seo/search-console/logic";
-import { ORGANIC_SESSIONS_HELP } from "@/components/seo/trafic/format";
+import { ga4EndNote, ORGANIC_SESSIONS_HELP } from "@/components/seo/trafic/format";
 import { UmamiVisitorsKpi } from "@/components/seo/trafic/umami-section";
 import { DASH, formatCount, formatPercent, formatPosition } from "@/components/seo/ui/format";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
@@ -54,7 +54,7 @@ export function SessionsKpiCard({ report, settingsHref, compare }: { report: Tra
       change={compare && sessions.previous !== null ? sessions.change : undefined}
       sparkline={values(report.trends.sessions)}
       previousSparkline={compare ? previousValues(report.trends.sessions) : undefined}
-      hint="Recherche organique, tous moteurs"
+      hint={ga4EndNote(report) ?? "Recherche organique, tous moteurs"}
       help={ORGANIC_SESSIONS_HELP}
     />
   );

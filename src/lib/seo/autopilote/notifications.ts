@@ -180,6 +180,7 @@ export interface WeeklySiteDetail {
 
 /** Résumé du lundi enrichi : PR ouvertes, dépense IA ventilée par mode d'authentification et détail par site. */
 export interface WeeklySummaryDetails extends WeeklySummary {
+  sites: WeeklySiteMetrics[];
   openPrs: number;
   aiSpendApiUsd: number;
   aiSpendSubscriptionUsd: number;
@@ -199,15 +200,25 @@ const bump = (m: Map<string, number>, key: string | null | undefined) => {
   if (key) m.set(key, (m.get(key) ?? 0) + 1);
 };
 
-function cardMetrics(card: ProjectCard | undefined) {
+/** Chiffres d'un site dans le résumé, plus la fin réelle de sa période de clics quand elle a reculé (retard de Google). */
+export type WeeklySiteMetrics = WeeklySummary["sites"][number] & {
+  /** `traffic.endDate` de la carte (AAAA-MM-JJ) quand il précède la fin théorique ; absent sinon (texte du résumé inchangé). */
+  clicksUntil?: string;
+};
+
+/** `nominalEnd` : fin théorique (`trafficRange.to`), sert seulement à savoir si la période de la carte a reculé. */
+function cardMetrics(card: ProjectCard | undefined, nominalEnd: string | null): Omit<WeeklySiteMetrics, "siteId" | "name"> {
   const health = card?.health.state === "OK" ? card.health : null;
   const traffic = card?.traffic.state === "OK" ? card.traffic : null;
   const visibility = card?.visibility.state === "OK" ? card.visibility : null;
+  const clicksDeltaPct = traffic?.change != null ? Math.round(traffic.change * 1000) / 10 : null;
+  const end = traffic?.endDate;
   return {
     healthScore: health?.score ?? null,
     healthDelta: health?.change ?? null,
-    clicksDeltaPct: traffic?.change != null ? Math.round(traffic.change * 1000) / 10 : null,
+    clicksDeltaPct,
     visibilityDelta: visibility?.change ?? null,
+    ...(clicksDeltaPct !== null && end && nominalEnd && end < nominalEnd ? { clicksUntil: end } : {}),
   };
 }
 
@@ -268,8 +279,11 @@ export async function buildWeeklySummary(now: Date): Promise<WeeklySummaryDetail
   for (const r of manualRows) bump(manual, r.siteId);
 
   let cards = new Map<string, ProjectCard>();
+  let nominalEnd: string | null = null;
   try {
-    const dash = await loadProjectsDashboard({ now });
+    // Période de clics finie au dernier jour livré par Google (retard normal) : variation sur 28 jours complets.
+    const dash = await loadProjectsDashboard({ now, alignTrafficToDataEnd: true });
+    nominalEnd = dash.trafficRange.to;
     cards = new Map(dash.groups.flatMap((g) => g.cards).map((c) => [c.id, c]));
   } catch (err) {
     // Des chiffres de santé illisibles ne doivent pas empêcher le résumé : les évolutions restent inconnues.
@@ -277,7 +291,7 @@ export async function buildWeeklySummary(now: Date): Promise<WeeklySummaryDetail
   }
 
   const perSite: WeeklySiteDetail[] = [];
-  const siteRows: WeeklySummary["sites"] = [];
+  const siteRows: WeeklySiteMetrics[] = [];
   for (const s of sites) {
     const d: WeeklySiteDetail = {
       siteId: s.id,
@@ -294,7 +308,7 @@ export async function buildWeeklySummary(now: Date): Promise<WeeklySummaryDetail
     const active = d.detected + d.approved + d.openPrs + d.merged + d.live + d.rolledBack + d.waitingForYou + d.manualActions > 0;
     if (!active && !withAutopilotState.has(s.id)) continue;
     perSite.push(d);
-    siteRows.push({ siteId: s.id, name: s.name, ...cardMetrics(cards.get(s.id)) });
+    siteRows.push({ siteId: s.id, name: s.name, ...cardMetrics(cards.get(s.id), nominalEnd) });
   }
 
   const sum = (pick: (d: WeeklySiteDetail) => number) => perSite.reduce((t, d) => t + pick(d), 0);
@@ -347,7 +361,15 @@ const dayMonth = (iso: string) => {
 };
 const plural = (n: number, one: string, many: string) => (n > 1 ? many : one);
 
-function siteLine(d: WeeklySiteDetail, m: WeeklySummary["sites"][number] | undefined): string {
+/** « 17/10 » à partir d'un jour AAAA-MM-JJ (sans passer par le fuseau de la machine). */
+const isoDayMonth = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : null);
+
+function clicksPart(m: WeeklySiteMetrics): string {
+  const until = m.clicksUntil ? isoDayMonth(m.clicksUntil) : null;
+  return `clics ${signed(m.clicksDeltaPct ?? 0)} %${until ? ` (données jusqu'au ${until})` : ""}`;
+}
+
+function siteLine(d: WeeklySiteDetail, m: WeeklySiteMetrics | undefined): string {
   const parts = [
     d.detected ? `${d.detected} ${plural(d.detected, "détectée", "détectées")}` : null,
     d.approved ? `${d.approved} ${plural(d.approved, "approuvée", "approuvées")}` : null,
@@ -355,7 +377,7 @@ function siteLine(d: WeeklySiteDetail, m: WeeklySummary["sites"][number] | undef
     d.rolledBack ? `${d.rolledBack} ${plural(d.rolledBack, "annulée", "annulées")}` : null,
     d.waitingForYou ? `${d.waitingForYou} à valider` : null,
     m?.healthScore != null ? `santé ${num(m.healthScore, 0)}${m.healthDelta != null ? ` (${signed(m.healthDelta)})` : ""}` : null,
-    m?.clicksDeltaPct != null ? `clics ${signed(m.clicksDeltaPct)} %` : null,
+    m?.clicksDeltaPct != null ? clicksPart(m) : null,
     m?.visibilityDelta != null ? `positions ${signed(m.visibilityDelta)} pt` : null,
   ].filter((x): x is string => x !== null);
   return `• ${oneLine(d.name, SITE_MAX)}${parts.length ? ` : ${parts.join(", ")}` : ""}`;

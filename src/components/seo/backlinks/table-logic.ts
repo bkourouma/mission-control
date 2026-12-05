@@ -22,8 +22,8 @@ export const DASH = "—";
 // Adresses d'API
 // ─────────────────────────────────────────────────────────────
 
-export type DomainSort = "rang" | "liens" | "premiere-vue" | "domaine";
-export type LinkSort = "rang" | "source" | "premiere-vue";
+export type DomainSort = "rang" | "liens" | "premiere-vue" | "domaine" | "spam";
+export type LinkSort = "rang" | "source" | "premiere-vue" | "spam";
 export type DofollowFilter = "tous" | "oui" | "non";
 
 const base = (siteId: string) => `/api/seo/${encodeURIComponent(siteId)}/backlinks`;
@@ -47,12 +47,13 @@ export interface PagedParams {
   pageSize?: number;
 }
 
-export function domainsUrl(p: PagedParams & { sort: DomainSort }): string {
-  return `${base(p.siteId)}/domaines${qs({ releve: p.snapshotId, q: p.q.trim(), tri: p.sort, ordre: p.order, page: p.page, taille: p.pageSize ?? PAGE_SIZE_DEFAULT })}`;
+/** `watch: true` ajoute `surveiller=oui` : seulement les lignes dont le score de spam est « à surveiller ». */
+export function domainsUrl(p: PagedParams & { sort: DomainSort; watch?: boolean }): string {
+  return `${base(p.siteId)}/domaines${qs({ releve: p.snapshotId, q: p.q.trim(), tri: p.sort, ordre: p.order, surveiller: p.watch ? "oui" : null, page: p.page, taille: p.pageSize ?? PAGE_SIZE_DEFAULT })}`;
 }
 
-export function linksUrl(p: PagedParams & { sort: LinkSort; dofollow: DofollowFilter }): string {
-  return `${base(p.siteId)}/liens${qs({ releve: p.snapshotId, q: p.q.trim(), dofollow: p.dofollow, tri: p.sort, ordre: p.order, page: p.page, taille: p.pageSize ?? PAGE_SIZE_DEFAULT })}`;
+export function linksUrl(p: PagedParams & { sort: LinkSort; dofollow: DofollowFilter; watch?: boolean }): string {
+  return `${base(p.siteId)}/liens${qs({ releve: p.snapshotId, q: p.q.trim(), dofollow: p.dofollow, tri: p.sort, ordre: p.order, surveiller: p.watch ? "oui" : null, page: p.page, taille: p.pageSize ?? PAGE_SIZE_DEFAULT })}`;
 }
 
 export function diffUrl(p: { siteId: string; genre: DiffGenre; direction: DiffDirection; page: number; pageSize?: number }): string {
@@ -243,7 +244,7 @@ export function apiErrorMessage(error: unknown): string {
 }
 
 /** Appel JSON qui conserve le code d'erreur applicatif. */
-export async function fetchJson<T>(url: string, init: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function fetchJson<T>(url: string, init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const res = await fetch(url, {
     method: init.method ?? "GET",
     cache: "no-store",
@@ -292,4 +293,21 @@ export function launchOffer(status: "ready" | "needs_call" | "cap_reached" | "no
     return { kind: "refresh", costUsd: cost, actualiser: true, enabled: cost <= quote.remainingUsd };
   }
   return { kind: null, costUsd: 0, actualiser: false, enabled: false };
+}
+
+/**
+ * La colonne, le tri et le filtre « score de spam » ne sont montrés que si le relevé a au moins un score.
+ * Réponse pas encore reçue ou ancienne (champ absent) : on les montre, jamais de masquage sans preuve.
+ */
+export function spamAvailableOf(data: { spamAvailable?: boolean } | null | undefined): boolean {
+  return data?.spamAvailable !== false;
+}
+
+/**
+ * Dernière valeur connue de « score de spam disponible » : pendant un rechargement (`data` nul) on garde la précédente.
+ * Au tout premier chargement on ne sait pas encore : la valeur initiale à fournir est `false` (colonne et filtre masqués).
+ * Une réponse reçue sans le champ garde le comportement de `spamAvailableOf` (disponible).
+ */
+export function nextSpamAvailable(previous: boolean, data: { spamAvailable?: boolean } | null | undefined): boolean {
+  return data ? spamAvailableOf(data) : previous;
 }

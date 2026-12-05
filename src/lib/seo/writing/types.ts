@@ -47,6 +47,20 @@ export const PROFILE_LIMITS = {
   avoidWordLength: 60,
 } as const;
 
+/** Bornes des champs de publication d'un document (auteur, sources, slug, titre SEO, méta-description). */
+export const PUBLICATION_LIMITS = {
+  authorName: 120,
+  authorBio: 1_000,
+  sources: 30,
+  sourceTitle: 300,
+  slug: 200,
+  seoTitle: 300,
+  metaDescription: 500,
+} as const;
+
+/** Slug valide : minuscules ASCII et chiffres, mots séparés par un tiret simple, sans barre oblique. */
+export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 /** Densité du mot-clé cible (en % des mots) au-delà de laquelle on avertit, puis on signale un bourrage. */
 export const KEYWORD_DENSITY = { warn: 2.5, fail: 4 } as const;
 
@@ -183,6 +197,10 @@ export interface SiteWritingProfile {
   tone: ToneLevel;
   avoidWords: string[];
   instructions: string;
+  /** Auteur par défaut des documents du site (« seo-rivaliser ») ; absent ou vide = non renseigné. */
+  authorName?: string;
+  /** Biographie de l'auteur par défaut ; absente ou vide = non renseignée. */
+  authorBio?: string;
 }
 
 const toneLevelSchema = z
@@ -216,6 +234,16 @@ export const siteWritingProfileSchema = z.object({
     .string({ error: "Les consignes doivent être un texte." })
     .trim()
     .max(PROFILE_LIMITS.instructions, `Les consignes ne peuvent pas dépasser ${PROFILE_LIMITS.instructions} caractères.`),
+  authorName: z
+    .string({ error: "Le nom de l'auteur doit être un texte." })
+    .trim()
+    .max(PUBLICATION_LIMITS.authorName, `Le nom de l'auteur ne peut pas dépasser ${PUBLICATION_LIMITS.authorName} caractères.`)
+    .optional(),
+  authorBio: z
+    .string({ error: "La biographie de l'auteur doit être un texte." })
+    .trim()
+    .max(PUBLICATION_LIMITS.authorBio, `La biographie de l'auteur ne peut pas dépasser ${PUBLICATION_LIMITS.authorBio} caractères.`)
+    .optional(),
 });
 
 export const EMPTY_WRITING_PROFILE: SiteWritingProfile = {
@@ -299,11 +327,28 @@ export interface BriefSource {
   readAt: string;
 }
 
+/** Origine d'une question du brief : relevée dans Google, proposée par l'IA, ou ajoutée à la main (jamais écrasée par une fusion). */
+export type BriefQuestionOrigin = "google" | "ai" | "manual";
+/** Nature : vraie question (« Autres questions posées », IA) ou recherche associée affichée par Google. */
+export type BriefQuestionKind = "question" | "related_search";
+
+export interface BriefQuestion {
+  text: string;
+  origin: BriefQuestionOrigin;
+  kind: BriefQuestionKind;
+}
+
 export interface ContentBrief {
   keyword: string;
   wordCount: BriefWordCount;
   terms: BriefTerm[];
+  /** Liste fusionnée affichée et transmise à la génération (Google d'abord, puis IA, sans doublon). */
   questions: string[];
+  /**
+   * Détail de `questions` avec l'origine de chaque entrée (même ordre). Absent ou vide pour un brief antérieur :
+   * toutes les questions sont alors considérées comme « proposées par l'IA ».
+   */
+  questionDetails?: BriefQuestion[];
   outline: BriefOutlineItem[];
   readability: BriefReadability;
   topics: BriefTopic[];
@@ -362,6 +407,16 @@ export const contentBriefSchema = z.object({
     .catch([])
     .default([]),
   questions: z.array(z.string()).catch([]).default([]),
+  questionDetails: z
+    .array(
+      z.object({
+        text: z.string().min(1),
+        origin: z.enum(["google", "ai", "manual"]).catch("ai").default("ai"),
+        kind: z.enum(["question", "related_search"]).catch("question").default("question"),
+      }),
+    )
+    .catch([])
+    .optional(),
   outline: z
     .array(z.object({ level: z.union([z.literal(2), z.literal(3)]).catch(2).default(2), title: z.string().min(1) }))
     .catch([])
@@ -413,6 +468,7 @@ export function emptyBrief(keyword: string): ContentBrief {
     wordCount: { ...DEFAULT_WORD_COUNT },
     terms: [],
     questions: [],
+    questionDetails: [],
     outline: [],
     readability: { index: 60, level: "fairly_easy" },
     topics: [],
@@ -500,9 +556,57 @@ export interface WritingDocumentDto {
   /** HTML de l'éditeur. */
   content: string;
   sourceUrl: string | null;
+  /** Utilisateur de l'outil (« vous ») : ce n'est PAS l'auteur affiché de l'article (voir `authorName`). */
   author: string;
   createdAt: string;
   updatedAt: string;
+  /*
+   * Champs de publication (« seo-rivaliser »). Facultatifs dans le type pour les documents construits ailleurs ;
+   * `toDocumentDto` les renseigne toujours (null / [] pour un document antérieur).
+   */
+  /** Auteur affiché de l'article (signature, données structurées). */
+  authorName?: string | null;
+  authorBio?: string | null;
+  /** Sources citées par l'article. */
+  sources?: WritingSourceLink[];
+  slug?: string | null;
+  /** JSON-LD généré (texte JSON : un objet ou un tableau d'objets). */
+  structuredData?: string | null;
+  /** Balise <title> retenue ; `title` reste le titre (H1) du document. */
+  seoTitle?: string | null;
+  metaDescription?: string | null;
+  /**
+   * Constats du validateur de l'audit sur `structuredData`, calculés à chaque lecture par `toDocumentDto` :
+   * liste vide si le JSON-LD est absent (document antérieur) ou sans défaut. `error` : balisage à corriger ; `warning` : amélioration conseillée.
+   */
+  structuredDataFindings?: { severity: "error" | "warning"; message: string }[];
+}
+
+/** Source citée par un article (clés du contrat de données : `titre`, `url`). */
+export interface WritingSourceLink {
+  titre: string;
+  url: string;
+}
+
+/** Relit la colonne JSON `sources` : toute entrée illisible est ignorée, une valeur illisible donne une liste vide. */
+export function parseStoredSources(raw: string | null | undefined): WritingSourceLink[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    const out: WritingSourceLink[] = [];
+    for (const item of value) {
+      if (typeof item !== "object" || item === null) continue;
+      const titre = (item as { titre?: unknown }).titre;
+      const url = (item as { url?: unknown }).url;
+      if (typeof url !== "string" || !isHttpUrl(url)) continue;
+      out.push({ titre: typeof titre === "string" ? titre.trim().slice(0, PUBLICATION_LIMITS.sourceTitle) : "", url: url.trim() });
+      if (out.length >= PUBLICATION_LIMITS.sources) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export interface WritingVersionStamp {
@@ -606,12 +710,46 @@ export const createDocumentSchema = z.object({
 });
 export type CreateDocumentRequest = z.infer<typeof createDocumentSchema>;
 
+/** Texte facultatif effaçable : chaîne vide ou null = effacer (null) ; absent = ne pas modifier. */
+const nullableText = (max: number, label: string) =>
+  z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? null : v),
+    z.string({ error: `${label} doit être un texte.` }).trim().max(max, `${label} ne peut pas dépasser ${max} caractères.`).nullable(),
+  );
+
+const sourceLinkSchema = z.object({
+  titre: z
+    .string({ error: "Le titre de la source doit être un texte." })
+    .trim()
+    .max(PUBLICATION_LIMITS.sourceTitle, `Le titre d'une source ne peut pas dépasser ${PUBLICATION_LIMITS.sourceTitle} caractères.`),
+  url: httpUrlSchema,
+});
+
+const slugSchema = z.preprocess(
+  (v) => (typeof v === "string" && v.trim() === "" ? null : v),
+  z
+    .string({ error: "Le slug doit être un texte." })
+    .trim()
+    .max(PUBLICATION_LIMITS.slug, `Le slug ne peut pas dépasser ${PUBLICATION_LIMITS.slug} caractères.`)
+    .regex(SLUG_PATTERN, "Le slug ne peut contenir que des lettres minuscules sans accent, des chiffres et des tirets simples.")
+    .nullable(),
+);
+
 export const updateDocumentSchema = z
   .object({
     title: titleSchema.optional(),
     content: contentSchema.optional(),
     status: docStatusSchema.optional(),
     brief: contentBriefSchema.optional(),
+    authorName: nullableText(PUBLICATION_LIMITS.authorName, "Le nom de l'auteur").optional(),
+    authorBio: nullableText(PUBLICATION_LIMITS.authorBio, "La biographie de l'auteur").optional(),
+    sources: z
+      .array(sourceLinkSchema, { error: "Les sources doivent former une liste." })
+      .max(PUBLICATION_LIMITS.sources, `Vous pouvez indiquer ${PUBLICATION_LIMITS.sources} sources au plus.`)
+      .optional(),
+    slug: slugSchema.optional(),
+    seoTitle: nullableText(PUBLICATION_LIMITS.seoTitle, "Le titre SEO").optional(),
+    metaDescription: nullableText(PUBLICATION_LIMITS.metaDescription, "La méta-description").optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: "Aucune modification à enregistrer." });
 export type UpdateDocumentRequest = z.infer<typeof updateDocumentSchema>;

@@ -94,6 +94,17 @@ export interface WpPostPayload {
   excerpt: string;
   categoryIds: number[];
   tagIds: number[];
+  /** Adresse de l'article (slug) ; absente = WordPress la déduit du titre. Seul un slug valide est transmis. */
+  slug?: string;
+}
+
+/** Extension de référencement détectée sur le site WordPress. */
+export type WpSeoPlugin = "yoast" | "rank_math";
+
+/** Titre SEO et méta-description à écrire dans l'extension de référencement. */
+export interface WpSeoFields {
+  title: string;
+  description: string;
 }
 
 export interface WpPostResult {
@@ -164,6 +175,15 @@ export interface WordPressPublishStateDto {
   defaultCategoryId: number | null;
   suggestedTitle: string;
   suggestedExcerpt: string;
+  /** Adresse (slug) qui sera transmise ; `null` si le document n'en a pas (ou si elle est invalide). */
+  slug: string | null;
+  /** Le document a des données structurées (JSON-LD) valides : la case « Inclure » est utilisable. */
+  hasStructuredData: boolean;
+  /** Titre SEO et méta-description renseignés sur le document (transmis aux extensions Yoast / Rank Math si elles sont détectées). */
+  hasSeoTitle: boolean;
+  hasMetaDescription: boolean;
+  /** La publication automatique WordPress est active sur ce site : les données structurées ne peuvent pas être ajoutées au contenu. */
+  structuredDataBlockedByAutopublish: boolean;
 }
 
 /** Corps de `POST .../publier`. */
@@ -176,6 +196,19 @@ export interface WordPressPublishRequest {
   excerpt: string;
   /** Vrai : crée un nouvel article même si le précédent est enregistré (après « article introuvable »). */
   createNew?: boolean;
+  /** Ajoute les données structurées (JSON-LD) du document à la fin du contenu. Défaut : non. */
+  includeStructuredData?: boolean;
+}
+
+/** Résultat de l'écriture du titre SEO et de la méta-description dans Yoast SEO / Rank Math (jamais bloquant). */
+export type WordPressSeoFieldsStatus = "accepted" | "refused" | "not_detected" | "nothing_to_send" | "error" | "not_requested";
+/* « not_requested » : l'appelant n'a pas demandé l'écriture (chemin automatique) : aucune requête vers les extensions SEO n'a été faite. */
+
+export interface WordPressSeoFieldsDto {
+  plugin: WpSeoPlugin | null;
+  status: WordPressSeoFieldsStatus;
+  /** Message prêt à afficher (français). */
+  message: string;
 }
 
 export interface WordPressPublishResultDto {
@@ -185,6 +218,12 @@ export interface WordPressPublishResultDto {
   sentAt: string;
   /** Vrai : l'article existant a été mis à jour ; faux : un nouvel article a été créé. */
   updated: boolean;
+  /** Adresse (slug) transmise avec l'article ; `null` si aucune. */
+  slug: string | null;
+  /** Les données structurées ont été ajoutées au contenu envoyé. */
+  structuredDataIncluded: boolean;
+  /** Titre SEO et méta-description : l'envoi réussit même si cette étape échoue. */
+  seoFields: WordPressSeoFieldsDto;
 }
 
 /* ───────────── Bornes ───────────── */

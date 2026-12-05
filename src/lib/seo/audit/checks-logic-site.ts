@@ -3,7 +3,7 @@
  * Fonctions pures ; `null` = pas de problème (ou donnée non vérifiée : le plus prudent est de ne rien signaler).
  * Les champs étendus de site-facts.ts sont lus en priorité ; à défaut, repli sur l'analyse du texte de robots.txt.
  */
-import type { CheckDetail, SiteCheckEnv, SiteCheckFn, SiteCheckRegistry } from "./checks-logic-types";
+import type { CheckDetail, SecurityHeaderKey, SiteCheckEnv, SiteCheckFn, SiteCheckRegistry } from "./checks-logic-types";
 import { isAgentFullyBlocked, parseRobotsTxt, type ParsedRobots } from "./checks-logic-robots";
 import type { AiBotId, AuditSiteFactsExtended } from "./site-facts";
 
@@ -199,6 +199,30 @@ const hreflangMissingMultilingual: SiteCheckFn = (_facts, env) => {
 const siteNoOrganizationSchema: SiteCheckFn = (_facts, env) =>
   env.stats.pagesCrawled > 0 && env.stats.pagesWithOrganizationSchema === 0 ? { pagesExplorees: env.stats.pagesCrawled } : null;
 
+/**
+ * Adresses connues de Search Console (impressions sur 28 jours) mais absentes de l'audit. Muet sans données, et muet si l'exploration
+ * est partielle (maxPages atteint, budget de temps épuisé, sitemap tronqué) : on ne peut alors rien conclure d'une absence.
+ */
+const gscKnownNotCrawled: SiteCheckFn = (facts, env) => {
+  const g = env.gscUnseen;
+  if (!g || g.count <= 0 || g.urls.length === 0) return null;
+  const crawl = facts.crawl;
+  if (crawl?.limitReached === true || crawl?.stoppedByTimeBudget === true || crawl?.sitemapTruncated === true) return null;
+  return { count: g.count, windowStart: g.windowStart, windowEnd: g.windowEnd, urls: g.urls.slice(0, 50).map((u) => ({ url: cut(u.url), impressions: u.impressions, clicks: u.clicks })) };
+};
+
+/**
+ * En-tête de sécurité absent : une occurrence par audit. Se déclenche si au moins une page mesurée (HTML 2xx ; HSTS : pages HTTPS) n'a pas
+ * l'en-tête. Détail : { pages (sans l'en-tête), measuredPages (mesurées), sampleUrls (10 au plus) }. Aucune donnée agrégée = muet.
+ */
+const headerMissing =
+  (key: SecurityHeaderKey): SiteCheckFn =>
+  (_facts, env) => {
+    const s = env.security?.[key];
+    if (!s || !(s.pages > 0)) return null;
+    return { pages: s.pages, measuredPages: s.measuredPages, sampleUrls: s.sampleUrls.slice(0, 10).map(cut) };
+  };
+
 export const SITE_CHECKS: SiteCheckRegistry = {
   "robots-missing": robotsMissing,
   "robots-invalid": robotsInvalid,
@@ -221,4 +245,10 @@ export const SITE_CHECKS: SiteCheckRegistry = {
   "sitemap-missing": sitemapMissing,
   "hreflang-missing-multilingual": hreflangMissingMultilingual,
   "site-no-organization-schema": siteNoOrganizationSchema,
+  "gsc-known-not-crawled": gscKnownNotCrawled,
+  "security-hsts-missing": headerMissing("hsts"),
+  "security-csp-missing": headerMissing("csp"),
+  "security-x-content-type-options-missing": headerMissing("xContentTypeOptions"),
+  "security-frame-protection-missing": headerMissing("xFrameOptions"),
+  "security-referrer-policy-missing": headerMissing("referrerPolicy"),
 };

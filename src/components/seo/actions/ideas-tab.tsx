@@ -1,10 +1,11 @@
 "use client";
 
 import { Check, RefreshCw, Undo2, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { DASH, formatCount } from "@/components/seo/ui/format";
 import { isAbortError } from "@/components/seo/writing/service-error";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -35,6 +36,9 @@ import {
   countByType,
   ideaPriorityText,
   matchesStatus,
+  opportunityBreakdownText,
+  opportunityScoreText,
+  optimizeHref,
   rationaleRows,
   relativeRefreshLabel,
   sortIdeas,
@@ -82,7 +86,10 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sending = useRef(false);
-  const rows = useMemo(() => rationaleRows(idea.rationale), [idea.rationale]);
+  const rows = useMemo(() => rationaleRows(idea.rationale, idea.opportunity), [idea.rationale, idea.opportunity]);
+  const scoreText = opportunityScoreText(idea);
+  const breakdown = opportunityBreakdownText(idea);
+  const optimizeLink = optimizeHref(idea);
 
   // Un seul envoi à la fois, même en cas de double clic.
   async function run(action: () => Promise<void>): Promise<boolean> {
@@ -144,6 +151,16 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
           ) : null}
         </header>
 
+        <div className="flex min-w-0 flex-col gap-0.5 text-sm">
+          <p className="font-medium tabular-nums text-foreground">{scoreText}</p>
+          {breakdown ? (
+            <details className="min-w-0 text-xs text-muted-foreground">
+              <summary className="w-fit cursor-pointer rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Voir le détail du calcul</summary>
+              <p className="mt-1 break-words">{breakdown}</p>
+            </details>
+          ) : null}
+        </div>
+
         {rows.length > 0 ? (
           <dl aria-label="Justification chiffrée" className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg bg-muted/40 p-3 text-sm sm:grid-cols-2">
             {rows.map((r) => (
@@ -174,6 +191,11 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
               <Button type="button" size="sm" aria-label={`Créer une tâche : ${idea.title}`} aria-expanded={formOpen} aria-controls={`${uid}-f`} disabled={busy || formOpen} onClick={() => setFormOpen(true)}>
                 Créer une tâche
               </Button>
+              {optimizeLink ? (
+                <Link href={optimizeLink} aria-label={`Optimiser cette page : ${idea.title}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "pointer-coarse:min-h-10")}>
+                  Optimiser cette page
+                </Link>
+              ) : null}
               <Button type="button" variant="ghost" size="sm" aria-label={`Écarter l'idée : ${idea.title}`} disabled={busy || !onDismiss} onClick={() => onDismiss && void run(() => onDismiss(idea))}>
                 <X aria-hidden />
                 Écarter
@@ -346,7 +368,9 @@ export function IdeasTab({ api, onTaskCreated }: { api: IdeasApi; onTaskCreated?
           <p className="text-muted-foreground">
             Dernière actualisation : <span className="text-foreground">{refreshLabel}</span>
           </p>
-          <p className="text-xs text-muted-foreground">Le calcul se fait sur vos propres données, sans frais.</p>
+          <p className="text-xs text-muted-foreground">
+            Le calcul se fait sur vos propres données, sans frais. Les idées sont classées par priorité (haute, moyenne, basse), puis par score d&apos;opportunité, de la plus rentable à la moins rentable.
+          </p>
         </div>
         <Button type="button" variant="outline" onClick={() => void refresh()} disabled={refreshing} className="self-start sm:self-auto">
           <RefreshCw className={cn(refreshing && "animate-spin")} aria-hidden />

@@ -6,9 +6,11 @@
  */
 import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
+import { buildStructuredData, validateStructuredDataText } from "./structured-data";
 import {
   countWordsInHtml,
   parseStoredBrief,
+  parseStoredSources,
   type CreateDocumentRequest,
   type SaveVersionRequest,
   type UpdateDocumentRequest,
@@ -46,6 +48,14 @@ interface DocumentRow {
   author: string;
   createdAt: Date;
   updatedAt: Date;
+  // Publication (« seo-rivaliser ») : facultatifs pour les lignes simulées des tests ; null = non renseigné.
+  authorName?: string | null;
+  authorBio?: string | null;
+  sources?: string | null;
+  slug?: string | null;
+  structuredData?: string | null;
+  seoTitle?: string | null;
+  metaDescription?: string | null;
 }
 
 interface VersionRow {
@@ -58,8 +68,13 @@ interface VersionRow {
   createdAt: Date;
 }
 
-/** Document stocké → DTO : brief relu avec tolérance, dates en ISO. */
+/**
+ * Document stocké → DTO : brief relu avec tolérance, dates en ISO.
+ * `structuredDataFindings` est calculé ici, à chaque lecture, à partir de `structuredData` enregistré (validateur de l'audit) :
+ * liste vide pour un document antérieur (colonne nulle). Le JSON-LD lui-même est (re)calculé à l'écriture, pas ici.
+ */
 export function toDocumentDto(row: DocumentRow): WritingDocumentDto {
+  const structuredDataFindings = validateStructuredDataText(row.structuredData).findings.map((f) => ({ severity: f.severity, message: f.message }));
   return {
     id: row.id,
     siteId: row.siteId,
@@ -76,7 +91,46 @@ export function toDocumentDto(row: DocumentRow): WritingDocumentDto {
     author: row.author,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    authorName: row.authorName ?? null,
+    authorBio: row.authorBio ?? null,
+    sources: parseStoredSources(row.sources),
+    slug: row.slug ?? null,
+    structuredData: row.structuredData ?? null,
+    seoTitle: row.seoTitle ?? null,
+    metaDescription: row.metaDescription ?? null,
+    structuredDataFindings,
   };
+}
+
+/**
+ * JSON-LD (texte JSON) d'un document à partir de ses champs ; nom et domaine du site lus en base (repli : le domaine du document).
+ * `updatedAt` : date de la modification en cours.
+ */
+async function computeStructuredData(
+  row: Pick<DocumentRow, "siteId" | "siteDomain" | "title" | "content" | "languageCode" | "createdAt"> & {
+    authorName?: string | null;
+    authorBio?: string | null;
+    sources?: string | null;
+    seoTitle?: string | null;
+    metaDescription?: string | null;
+  },
+  updatedAt: Date,
+): Promise<string> {
+  const site = row.siteId ? await prisma.site.findUnique({ where: { id: row.siteId }, select: { name: true, domain: true } }) : null;
+  const data = buildStructuredData({
+    title: row.title,
+    seoTitle: row.seoTitle,
+    metaDescription: row.metaDescription,
+    authorName: row.authorName,
+    authorBio: row.authorBio,
+    sources: parseStoredSources(row.sources),
+    html: row.content,
+    createdAt: row.createdAt,
+    updatedAt,
+    languageCode: row.languageCode,
+    site: { name: site?.name || row.siteDomain, domain: site?.domain || row.siteDomain },
+  });
+  return JSON.stringify(data);
 }
 
 function toVersionDto(row: VersionRow): WritingVersionDto {
@@ -156,6 +210,7 @@ export async function listDocuments(
 /**
  * Crée un document (auteur « vous », statut brouillon, titre par défaut = mot-clé).
  * Avec un contenu non vide, la première version « Version initiale » est créée dans la même opération.
+ * `authorName` / `authorBio` sont pré-remplis depuis la fiche du site (auteur par défaut) quand elle en renseigne un.
  */
 export async function createDocument(
   site: { id: string; domain: string },
@@ -164,6 +219,12 @@ export async function createDocument(
 ): Promise<WritingDocumentDto> {
   const title = input.title?.trim() || input.keyword;
   const content = opts.content ?? "";
+  // Auteur par défaut : repris de la fiche du site quand elle en a un (le document peut ensuite le changer).
+  const profile = await prisma.seoWritingProfile.findUnique({ where: { siteId: site.id }, select: { authorName: true, authorBio: true } });
+  const authorName = profile?.authorName?.trim() || null;
+  const authorBio = profile?.authorBio?.trim() || null;
+  // `structuredData` reste nul à la création (dates réelles inconnues avant l'écriture) : il est calculé au premier
+  // enregistrement ; l'export le calcule à la volée en attendant.
   const row = await prisma.seoWritingDocument.create({
     data: {
       siteId: site.id,
@@ -178,6 +239,8 @@ export async function createDocument(
       content,
       sourceUrl: input.sourceUrl ?? null,
       author: DOCUMENT_AUTHOR,
+      authorName,
+      authorBio,
       ...(content.trim() ? { versions: { create: { kind: "MANUAL_SAVE", label: INITIAL_VERSION_LABEL, title, content } } } : {}),
     },
   });
@@ -188,16 +251,42 @@ export async function getDocument(siteId: string, docId: string): Promise<Writin
   return toDocumentDto(await findDocumentRow(siteId, docId));
 }
 
-/** Enregistrement automatique : titre, statut, brief et contenu sans créer de version. */
+/** Champs dont dépend le JSON-LD : si l'un d'eux est modifié, `structuredData` est recalculé et enregistré avec la modification. */
+const STRUCTURED_DATA_FIELDS = ["title", "content", "seoTitle", "metaDescription", "authorName", "authorBio", "sources"] as const;
+
+async function structuredDataPatch(current: DocumentRow, input: Partial<UpdateDocumentRequest>): Promise<{ structuredData?: string }> {
+  if (!STRUCTURED_DATA_FIELDS.some((field) => input[field] !== undefined)) return {};
+  const merged = {
+    ...current,
+    title: input.title ?? current.title,
+    content: input.content ?? current.content,
+    authorName: input.authorName !== undefined ? input.authorName : current.authorName,
+    authorBio: input.authorBio !== undefined ? input.authorBio : current.authorBio,
+    seoTitle: input.seoTitle !== undefined ? input.seoTitle : current.seoTitle,
+    metaDescription: input.metaDescription !== undefined ? input.metaDescription : current.metaDescription,
+    sources: input.sources !== undefined ? (input.sources.length > 0 ? JSON.stringify(input.sources) : null) : current.sources,
+  };
+  return { structuredData: await computeStructuredData(merged, new Date()) };
+}
+
+/** Enregistrement automatique : titre, statut, brief, contenu et champs de publication, sans créer de version. */
 export async function updateDocument(siteId: string, docId: string, input: UpdateDocumentRequest): Promise<WritingDocumentDto> {
-  await findDocumentRow(siteId, docId);
+  const current = await findDocumentRow(siteId, docId);
+  const structuredData = await structuredDataPatch(current, input);
   const row = await prisma.seoWritingDocument.update({
     where: { id: docId },
     data: {
+      ...structuredData,
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.content !== undefined ? { content: input.content } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.brief !== undefined ? { brief: JSON.stringify(input.brief) } : {}),
+      ...(input.authorName !== undefined ? { authorName: input.authorName } : {}),
+      ...(input.authorBio !== undefined ? { authorBio: input.authorBio } : {}),
+      ...(input.sources !== undefined ? { sources: input.sources.length > 0 ? JSON.stringify(input.sources) : null } : {}),
+      ...(input.slug !== undefined ? { slug: input.slug } : {}),
+      ...(input.seoTitle !== undefined ? { seoTitle: input.seoTitle } : {}),
+      ...(input.metaDescription !== undefined ? { metaDescription: input.metaDescription } : {}),
     },
   });
   return toDocumentDto(row);
@@ -232,11 +321,13 @@ async function writeVersion(
   docId: string,
   data: { kind: WritingVersionKind; label: string | null; title?: string; content: string },
 ): Promise<{ document: WritingDocumentDto; version: WritingVersionSummary }> {
-  await findDocumentRow(siteId, docId);
+  const current = await findDocumentRow(siteId, docId);
+  // Le contenu (et peut-être le titre) change : le JSON-LD est recalculé avec lui.
+  const structuredData = await structuredDataPatch(current, { content: data.content, ...(data.title !== undefined ? { title: data.title } : {}) });
   return prisma.$transaction(async (tx) => {
     const doc = await tx.seoWritingDocument.update({
       where: { id: docId },
-      data: { content: data.content, ...(data.title !== undefined ? { title: data.title } : {}) },
+      data: { content: data.content, ...(data.title !== undefined ? { title: data.title } : {}), ...structuredData },
     });
     const version = await tx.seoWritingVersion.create({
       data: { documentId: docId, kind: data.kind, label: data.label, title: doc.title, content: data.content },

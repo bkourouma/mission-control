@@ -29,6 +29,13 @@ export interface ArticleEditorHandle {
   getHTML(): string;
   /** Remplace tout le contenu, sans déclencher `onChange` (l'appelant connaît déjà le nouveau texte). */
   setContent(html: string): void;
+  /**
+   * Remplace tout le contenu par ce HTML ET prévient l'écran (`onChange`) : pour une modification voulue par l'utilisateur
+   * (insertion d'un lien interne). Elle reste annulable avec « Annuler » de l'éditeur. Faux si l'éditeur n'est pas prêt.
+   */
+  applyHtml(html: string): boolean;
+  /** Sélectionne un passage (texte du bloc `blockIndex`, à défaut n'importe où dans le texte) et le fait défiler dans la vue ; faux s'il est introuvable. */
+  showPassage(passage: { blockIndex: number; text: string }): boolean;
   /** Remplace la sélection par un texte brut (paragraphes séparés par une ligne vide) ou, si `options.html` est fourni, par ce HTML. */
   replaceSelection(text: string, options?: { html?: string }): void;
   /** Insère un texte brut (ou `options.html`) dans de nouveaux blocs, juste après le bloc qui contient la fin de la sélection. */
@@ -55,6 +62,11 @@ export interface ArticleEditorProps {
   editable?: boolean;
   placeholder?: string;
   className?: string;
+}
+
+/** Espaces et retours à la ligne compressés en une espace, sans espace aux extrémités. */
+function collapseSpaces(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function createExtensions(placeholder: string) {
@@ -184,6 +196,26 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
         }
         editor.commands.setContent(html, { emitUpdate: false });
         reportSelection(editor);
+      },
+      applyHtml: (html) => {
+        if (!editor || editor.isDestroyed) return false;
+        return editor.chain().setContent(html, { emitUpdate: true }).run();
+      },
+      showPassage: ({ blockIndex, text }) => {
+        if (!editor || editor.isDestroyed) return false;
+        const needle = collapseSpaces(text);
+        if (!needle) return false;
+        const block = collectTextBlocks(editor.state.doc)[blockIndex];
+        // Dans le bloc visé si les espaces y sont simples (mêmes décalages que le texte du bloc) ; sinon, recherche dans tout le texte.
+        const at = block && collapseSpaces(block.text) === block.text.trim() ? block.text.indexOf(needle) : -1;
+        if (block && at >= 0) {
+          return editor.chain().setTextSelection({ from: block.pos + at, to: block.pos + at + needle.length }).focus().scrollIntoView().run();
+        }
+        const index = buildPlainIndex(collectTextBlocks(editor.state.doc));
+        const found = locateText(index, needle, 0);
+        const range = found ? plainRangeToPositions(index, found.start, found.end) : null;
+        if (!range) return false;
+        return editor.chain().setTextSelection(range).focus().scrollIntoView().run();
       },
       replaceSelection: (text, options) => {
         if (!editor || editor.isDestroyed) return;

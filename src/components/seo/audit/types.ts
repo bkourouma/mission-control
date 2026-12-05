@@ -22,6 +22,12 @@ export type IssueRowView = {
   newCount: number | null; // nouveaux depuis l'audit précédent ; null : pas d'audit précédent (afficher « — »)
   scope: "page" | "site";
   isCustom: boolean;
+  /** Impressions Search Console (28 jours) des pages concernées ; null : pas de données Search Console ou contrôle de site. Facultatif : absent = inconnu. */
+  impressions?: number | null;
+  /** Clics Search Console (28 jours) des pages concernées ; mêmes règles. */
+  clicks?: number | null;
+  /** Occurrence représentative (AuditIssue.id) à transmettre à « Créer une tâche » ; null ou absent : bouton indisponible. */
+  sampleIssueId?: number | null;
 };
 
 /** Une carte de rapport thématique : compteurs de problèmes du rapport pour l'audit affiché. */
@@ -40,6 +46,8 @@ export type ScorePointView = {
   auditId: string;
   date: string; // ISO
   score: number | null;
+  /** Score d'optimisation (compte aussi avertissements et remarques) ; null : audit antérieur à ce score. */
+  optimizationScore?: number | null;
   errors: number;
   warnings: number;
   notices: number;
@@ -73,6 +81,8 @@ export type AuditChoiceView = {
   status: AuditStatusValue;
   trigger: AuditTriggerValue | null; // null : origine inconnue (lecture de comparaison)
   score: number | null;
+  /** Score d'optimisation ; null : audit antérieur à ce score. */
+  optimizationScore?: number | null;
   errors: number;
   warnings: number;
   notices: number;

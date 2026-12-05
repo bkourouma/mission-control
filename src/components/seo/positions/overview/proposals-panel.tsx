@@ -4,7 +4,6 @@ import { Check, Loader2, RotateCcw } from "lucide-react";
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { Button } from "@/components/ui/button";
-import { MAX_KEYWORDS_PER_SITE } from "@/lib/seo/rank-keywords-import";
 import type { ProposedKeyword } from "@/lib/seo/rank-metrics-types";
 import { patchKeyword, type KeywordStatus } from "./keywords-api";
 import { useKeywordRunner } from "./use-keyword-runner";
@@ -21,17 +20,20 @@ export function ProposalsPanel({
   proposals,
   rejected,
   tracked,
+  maxKeywords,
   readOnly,
 }: {
   siteId: string;
   proposals: ProposedKeyword[];
   rejected: { id: string; query: string }[];
   tracked: number;
+  /** Plafond réel de mots-clés suivis, reçu du serveur. */
+  maxKeywords: number;
   readOnly: boolean;
 }) {
   const { busy, run } = useKeywordRunner();
   if (proposals.length === 0 && rejected.length === 0) return null;
-  const full = tracked >= MAX_KEYWORDS_PER_SITE;
+  const full = tracked >= maxKeywords;
   const decide = (id: string, query: string, status: KeywordStatus) => run(id, () => patchKeyword(siteId, id, { status }), MESSAGES[status](query));
 
   return (
@@ -43,7 +45,7 @@ export function ProposalsPanel({
           readOnly
             ? "Ce site est archivé : les propositions ne peuvent plus être suivies ni écartées."
             : full
-              ? `Le plafond de ${MAX_KEYWORDS_PER_SITE} mots-clés est atteint : retirez-en un avant d'en suivre un nouveau.`
+              ? `Le plafond de ${maxKeywords} mots-clés est atteint : retirez-en un avant d'en suivre un nouveau.`
               : "Choisissez ceux qui deviennent des mots-clés suivis : ils seront relevés chaque semaine."
         }
       />

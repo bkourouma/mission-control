@@ -78,9 +78,11 @@ export async function resolveReportBlocks(
   resolvers: Record<ReportSource, SourceResolver> = RESOLVERS,
 ): Promise<ResolvedBlock[]> {
   const out: ResolvedBlock[] = [];
+  // État partagé : la phrase de fin de données n'apparaît qu'une fois par source, sur le premier bloc concerné.
+  const shared: ResolveContext = { ...ctx, dataEnd: { announced: new Set(), cache: new Map() } };
   for (const block of blocks) {
     if (isDataBlock(block)) {
-      out.push(await resolveDataBlock(block, ctx, resolvers));
+      out.push(await resolveDataBlock(block, shared, resolvers));
     } else if (block.type === "heading") {
       out.push({ type: "heading", id: block.id, text: block.text, level: block.level });
     } else if (block.type === "text") {

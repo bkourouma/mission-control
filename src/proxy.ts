@@ -8,10 +8,15 @@ import { SESSION_COOKIE, sessionSecret, verifySession } from "@/lib/session";
  *  2. Connexion : mot de passe + code à 6 chiffres (double authentification), session par cookie signé (src/lib/session.ts).
  *     En production, sans DASHBOARD_PASSWORD, tout est refusé (jamais de dashboard ouvert par oubli de configuration).
  * Les webhooks /api/ingest/*, l'API agent /api/agent/* et /api/seo/superviseur/pr-status ont leur propre contrôle par jeton Bearer.
+ * Seule exception au contrôle d'origine : POST/OPTIONS vers /api/ingest/web-vitals/{clé de 32 caractères}, appelé par le script public /mc-vitals.js depuis les sites clients (la clé est vérifiée par la route).
  */
 
 /** Accessibles sans session : la connexion elle-même, les fichiers d'installation de l'appli (manifeste, icônes, sans donnée sensible) et la réponse aux invitations (/rsvp : le jeton aléatoire du lien fait office de clé, la page ne montre que l'invité et l'événement). */
 const PUBLIC_PREFIXES = ["/login", "/api/auth/", "/manifest.webmanifest", "/pwa-icon/", "/rsvp/", "/api/rsvp/"];
+/** Fichiers publics accessibles sans session, au chemin exact (ni sous-chemin ni variante) : le script de mesure de vitesse posé sur les sites clients. */
+const PUBLIC_EXACT = ["/mc-vitals.js"];
+/** Réception des mesures de vitesse des sites clients : clé de 32 caractères, rien d'autre (ni sous-chemin, ni barre finale). */
+const WEB_VITALS_INGEST = /^\/api\/ingest\/web-vitals\/[A-Za-z0-9_-]{32}$/;
 /** `/api/seo/superviseur/pr-status` : instantané des PR poussé par le relais (jeton AGENT_TOKEN vérifié par la route). `/api/health` : sonde de santé vérifiée par jeton Bearer ou session. Les autres routes du superviseur restent derrière la session. */
 const BEARER_PREFIXES = ["/api/ingest/", "/api/agent/", "/api/seo/superviseur/pr-status", "/api/health"];
 /** Avec une session « mot de passe seul » (pas encore de code), seul l'enrôlement de la double authentification est permis. */
@@ -21,6 +26,7 @@ const SETUP_PREFIXES = ["/setup/2fa"];
 const startsWithAny = (path: string, prefixes: string[]) => prefixes.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p || path.startsWith(`${p}/`)));
 
 export function proxy(req: NextRequest) {
+  if ((req.method === "POST" || req.method === "OPTIONS") && WEB_VITALS_INGEST.test(req.nextUrl.pathname)) return NextResponse.next();
   const unsafe = !["GET", "HEAD", "OPTIONS"].includes(req.method);
   if (unsafe && !isSameOrigin(req.headers)) {
     return NextResponse.json({ error: "Origine non autorisée." }, { status: 403 });
@@ -37,7 +43,7 @@ export function proxy(req: NextRequest) {
     return NextResponse.next(); // développement local sans mot de passe
   }
 
-  if (startsWithAny(path, PUBLIC_PREFIXES)) return NextResponse.next();
+  if (PUBLIC_EXACT.includes(path) || startsWithAny(path, PUBLIC_PREFIXES)) return NextResponse.next();
 
   const session = verifySession(req.cookies.get(SESSION_COOKIE)?.value, secret);
   if (session?.mfa) return NextResponse.next();

@@ -83,6 +83,7 @@ describe("buildSyntheseView", () => {
     startedAt: new Date("2026-10-20T01:00:00Z"),
     finishedAt: new Date("2026-10-20T01:30:00Z"),
     healthScore: 80,
+    optimizationScore: 62.5,
     errorCount: 3,
     warningCount: 5,
     noticeCount: 7,
@@ -99,10 +100,11 @@ describe("buildSyntheseView", () => {
     warningCount: 5,
     noticeCount: 9,
     healthScore: 70,
+    optimizationScore: 55,
     detailsPurged: false,
     ...over,
   });
-  const issue: IssueSummary = { checkId: "title-missing", label: "Titre manquant", report: "contenu", severity: "ERROR", scope: "page", count: 2, pageCount: 2, newCount: 0, isCustom: false, name: null };
+  const issue: IssueSummary = { checkId: "title-missing", label: "Titre manquant", report: "contenu", severity: "ERROR", scope: "page", count: 2, pageCount: 2, newCount: 0, isCustom: false, name: null, impressions: null, clicks: null, sampleIssueId: null };
   const report: ReportCounts = { report: "contenu", label: "Contenu et balises", error: 2, warning: 0, notice: 0, total: 2, checks: 1 };
   const base = {
     site: { name: "Exemple", domain: "exemple.com" },
@@ -117,6 +119,17 @@ describe("buildSyntheseView", () => {
     now: new Date("2026-10-21T08:00:00Z"),
   };
 
+  it("score d'optimisation : repris de l'audit et de l'audit précédent", () => {
+    const v = buildSyntheseView(base);
+    expect(v.optimizationScore).toBe(62.5);
+    expect(v.previousOptimizationScore).toBe(55);
+  });
+  it("audit antérieur au score d'optimisation : null des deux côtés, sans erreur", () => {
+    const v = buildSyntheseView({ ...base, audit: ref({ optimizationScore: null }), history: [hist("a2"), hist("a1", { optimizationScore: null })] });
+    expect(v.optimizationScore).toBeNull();
+    expect(v.previousOptimizationScore).toBeNull();
+    expect(v.score).toBe(80);
+  });
   it("audit précédent trouvé dans l'historique : variations calculées", () => {
     const v = buildSyntheseView(base);
     expect(v.previousScore).toBe(70);

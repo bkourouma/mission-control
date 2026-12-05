@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SectionHeader } from "@/components/seo/ui";
+import { RealSpeedPanel } from "@/components/seo/web-vitals";
 import { DeviceToggle } from "@/components/seo/audit/speed/device-toggle";
 import { MissingKeyNotice } from "@/components/seo/audit/speed/missing-key-notice";
 import { isDurableFailure } from "@/components/seo/audit/speed/measure-logic";
@@ -99,6 +100,9 @@ export default async function SeoAuditSpeedPage({ params, searchParams }: PagePr
           )}
         </>
       )}
+
+      {/* Vitesse mesurée chez les visiteurs du site entier : sous les mesures de laboratoire, hors détail d'une page. Le panneau porte son propre titre. */}
+      {page === null && <RealSpeedPanel siteId={siteId} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, seedAudit, seedPages, seedSite, resetAuditTables, type TestDb } from "./checks-logic-dbkit";
 import type { PageRow } from "./checks-logic-types";
 import type { FilterCondition, FilterGroup, FilterNode } from "./types-filter";
@@ -179,7 +179,7 @@ describe("queryAuditPages", () => {
   it("colonnes par défaut, id toujours présent, listes décodées, crawledAt absent", async () => {
     const r = await pq.queryAuditPages({ auditId });
     expect(r.columns).toEqual([...pq.DEFAULT_PAGE_COLUMNS]);
-    expect(Object.keys(r.rows[0]).sort()).toEqual(["depth", "id", "indexable", "inlinks", "responseMs", "statusCode", "title", "url"]);
+    expect(Object.keys(r.rows[0]).sort()).toEqual(["depth", "gscClicks", "gscImpressions", "id", "indexable", "inlinks", "responseMs", "statusCode", "title", "url"]);
     const l = await pq.queryAuditPages({ auditId, columns: ["url", "redirectChain", "hreflang", "schemaTypes"], filter: and(c("url", "eq", U("a"))) });
     expect(l.rows[0].redirectChain).toEqual([{ url: U("old"), status: 301 }]);
     expect(l.rows[0].schemaTypes).toEqual(["Article", "BreadcrumbList"]);
@@ -233,5 +233,77 @@ describe("queryAuditPages", () => {
     const o = await pq.queryAuditPages({ auditId: otherAuditId, columns: ["url"] });
     expect(o.total).toBe(2);
     expect(o.rows.map((x) => x.url)).toEqual([U("zz1"), U("zz2")]);
+  });
+});
+
+describe("queryAuditPages : Search Console et colonnes d'images", () => {
+  it("gscImpressions et gscClicks par ligne (null si inconnue ou sans données), hasGscData, une seule lecture par appel", async () => {
+    const site = await seedSite(t, { domain: "gsc.example.com", scopeValue: "gsc.example.com" });
+    const a = await seedAudit(t, site.id, { status: "SUCCESS", startedAt: new Date("2026-07-01T12:00:00Z"), finishedAt: new Date("2026-07-01T12:30:00Z") });
+    await seedPages(t, a.id, [{ url: "https://gsc.example.com/a" }, { url: "https://gsc.example.com/b", finalUrl: "https://gsc.example.com/b-final" }, { url: "https://gsc.example.com/c" }]);
+    const sans = await pq.queryAuditPages({ auditId: a.id, columns: ["url"] });
+    expect(sans.hasGscData).toBe(false);
+    expect(sans.rows.map((r) => [r.gscImpressions, r.gscClicks])).toEqual([[null, null], [null, null], [null, null]]);
+    await t.db.prisma.gscPageDay.createMany({
+      data: [
+        { siteId: site.id, date: "2026-06-30", page: "https://www.gsc.example.com/a/", impressions: 20, clicks: 2, positionSum: 0 },
+        { siteId: site.id, date: "2026-06-29", page: "http://gsc.example.com/a", impressions: 5, clicks: 1, positionSum: 0 },
+        { siteId: site.id, date: "2026-06-30", page: "https://gsc.example.com/b-final", impressions: 9, clicks: 0, positionSum: 0 },
+      ],
+    });
+    const r = await pq.queryAuditPages({ auditId: a.id, columns: ["title"], sort: { field: "url", dir: "asc" } });
+    expect(r.hasGscData).toBe(true);
+    expect(r.columns).toEqual(["title"]);
+    expect(r.rows.map((x) => [x.gscImpressions, x.gscClicks])).toEqual([[25, 3], [9, 0], [null, null]]);
+    expect(Object.keys(r.rows[0]).sort()).toEqual(["gscClicks", "gscImpressions", "id", "title"]); // url lue en interne, non exposée
+  });
+
+  it("données périmées : gscImpressions et gscClicks nuls partout, hasGscData faux, gscStaleLastDay renseigné (pile 10 jours : valide)", async () => {
+    const site = await seedSite(t, { domain: "vieux.example.com", scopeValue: "vieux.example.com" });
+    const a = await seedAudit(t, site.id, { status: "SUCCESS", startedAt: new Date("2026-07-01T12:00:00Z"), finishedAt: new Date("2026-07-01T12:30:00Z") });
+    await seedPages(t, a.id, [{ url: "https://vieux.example.com/a" }]);
+    await t.db.prisma.gscPageDay.create({ data: { siteId: site.id, date: "2026-06-20", page: "https://vieux.example.com/a", impressions: 40, clicks: 4, positionSum: 0 } }); // 11 jours
+    const r = await pq.queryAuditPages({ auditId: a.id, columns: ["url"] });
+    expect(r).toMatchObject({ hasGscData: false, gscStaleLastDay: "2026-06-20" });
+    expect(r.rows.map((x) => [x.gscImpressions, x.gscClicks])).toEqual([[null, null]]);
+    await t.db.prisma.gscPageDay.deleteMany();
+    await t.db.prisma.gscPageDay.create({ data: { siteId: site.id, date: "2026-06-21", page: "https://vieux.example.com/a", impressions: 40, clicks: 4, positionSum: 0 } }); // 10 jours
+    const ok = await pq.queryAuditPages({ auditId: a.id, columns: ["url"] });
+    expect(ok).toMatchObject({ hasGscData: true, gscStaleLastDay: null });
+    expect(ok.rows[0]).toMatchObject({ gscImpressions: 40, gscClicks: 4 });
+  });
+
+  it("métriques fournies par l'appelant : l'agrégat n'est lancé qu'une fois pour plusieurs paquets", async () => {
+    const site = await seedSite(t, { domain: "lot.example.com", scopeValue: "lot.example.com" });
+    const a = await seedAudit(t, site.id, { status: "SUCCESS", startedAt: new Date("2026-07-01T12:00:00Z"), finishedAt: new Date("2026-07-01T12:30:00Z") });
+    await seedPages(t, a.id, [{ url: "https://lot.example.com/a" }, { url: "https://lot.example.com/b" }, { url: "https://lot.example.com/c" }]);
+    await t.db.prisma.gscPageDay.create({ data: { siteId: site.id, date: "2026-06-30", page: "https://lot.example.com/b", impressions: 8, clicks: 2, positionSum: 0 } });
+    const { loadGscMetricsForAudit } = await import("./gsc-impact");
+    const spy = vi.spyOn(t.db.prisma, "$queryRaw");
+    try {
+      const gscMetrics = await loadGscMetricsForAudit(site.id, a.id);
+      const seen: unknown[] = [];
+      for (let page = 1; page <= 3; page++) seen.push((await pq.queryAuditPages({ auditId: a.id, columns: ["url"], page, pageSize: 1, gscMetrics })).rows[0].gscImpressions);
+      expect(seen).toEqual([null, 8, null]);
+      expect(spy.mock.calls.filter((c) => JSON.stringify(c[0]).includes("GscPageDay")).length).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("colonnes imagesLegacyFormat et imagesWithoutSize : lues, filtrées, nullables", async () => {
+    const site = await seedSite(t, { domain: "img.example.com", scopeValue: "img.example.com" });
+    const a = await seedAudit(t, site.id);
+    const ids = await seedPages(t, a.id, [{ url: "https://img.example.com/a" }, { url: "https://img.example.com/b" }, { url: "https://img.example.com/c" }]);
+    await t.db.prisma.auditPage.update({ where: { id: ids.get("https://img.example.com/a") as number }, data: { imagesLegacyFormat: 3, imagesWithoutSize: 0 } });
+    await t.db.prisma.auditPage.update({ where: { id: ids.get("https://img.example.com/b") as number }, data: { imagesLegacyFormat: 0, imagesWithoutSize: 2 } });
+    const all = await pq.queryAuditPages({ auditId: a.id, columns: ["url", "imagesLegacyFormat", "imagesWithoutSize"], sort: { field: "url", dir: "asc" } });
+    expect(all.rows.map((r) => [r.imagesLegacyFormat, r.imagesWithoutSize])).toEqual([[3, 0], [0, 2], [null, null]]);
+    const gt = await pq.queryAuditPages({ auditId: a.id, columns: ["url"], filter: and(c("imagesLegacyFormat", "gt", 0)) });
+    expect(gt.rows.map((r) => r.url)).toEqual(["https://img.example.com/a"]);
+    const empty = await pq.queryAuditPages({ auditId: a.id, columns: ["url"], filter: and(c("imagesWithoutSize", "isEmpty")) });
+    expect(empty.rows.map((r) => r.url)).toEqual(["https://img.example.com/c"]);
+    const neq = await pq.queryAuditPages({ auditId: a.id, columns: ["url"], filter: and(c("imagesWithoutSize", "neq", 2)) });
+    expect(neq.total).toBe(2); // « différent de » inclut les valeurs nulles
   });
 });

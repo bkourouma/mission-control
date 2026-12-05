@@ -13,9 +13,10 @@ import {
   FIXTURE_DISABLED_ID,
   FIXTURE_PROBLEMS,
   FIXTURE_PROBLEMS_DISABLED,
+  FIXTURE_PROBLEMS_IMPACT,
   FIXTURE_PROBLEMS_RECALC,
 } from "./fixtures-problems";
-import { CREATE_TASK_TIP } from "../create-task-button";
+import { CREATE_TASK_UNAVAILABLE_TIP } from "../create-task-logic";
 import { LINKS_TRUNCATED_NOTE, parseProblemsSearch, type ProblemsScreenData } from "./problems-logic";
 import { ProblemsScreen } from "./problems-screen";
 
@@ -125,19 +126,28 @@ describe("CheckSettings (rendu statique)", () => {
 
 describe("Bouton « Créer une tâche » (écran Problèmes)", () => {
   const compte = (html: string) => (html.match(/<button[^>]*aria-label="Créer une tâche : /g) ?? []).length;
+  const boutons = (html: string) => html.match(/<button[^>]*aria-label="Créer une tâche : [^>]*>/g) ?? [];
 
-  it("liste : un bouton désactivé par problème, avec l'infobulle", () => {
+  it("sans occurrence représentative : un bouton désactivé par problème, avec l'explication", () => {
     const html = rendre(FIXTURE_PROBLEMS);
     expect(compte(html)).toBe(FIXTURE_PROBLEMS.issues.length);
-    const bouton = /<button[^>]*aria-label="Créer une tâche : [^>]*>/.exec(html)?.[0] ?? "";
-    expect(bouton).toContain('disabled=""');
-    expect(bouton).toContain('aria-disabled="true"');
-    expect(html).toContain(norm(CREATE_TASK_TIP).replace("'", "&#x27;"));
+    for (const b of boutons(html)) {
+      expect(b).toContain('disabled=""');
+      expect(b).toContain('aria-disabled="true"');
+    }
+    expect(html).toContain(norm(CREATE_TASK_UNAVAILABLE_TIP).replace(/'/g, "&#x27;"));
+  });
+
+  it("avec occurrence représentative : boutons actifs sur chaque ligne", () => {
+    const html = rendre(FIXTURE_PROBLEMS_IMPACT);
+    expect(compte(html)).toBe(FIXTURE_PROBLEMS_IMPACT.issues.length);
+    for (const b of boutons(html)) expect(b).not.toContain('disabled=""');
+    expect(html).not.toContain("aucune occurrence n&#x27;est disponible");
   });
 
   it("détail d'un contrôle en échec : un bouton de plus, pour ce contrôle", () => {
-    const html = rendre(FIXTURE_PROBLEMS, { controle: FIXTURE_CHECK_A.id });
-    expect(compte(html)).toBe(FIXTURE_PROBLEMS.issues.length + 1);
+    const html = rendre(FIXTURE_PROBLEMS_IMPACT, { controle: FIXTURE_CHECK_A.id });
+    expect(compte(html)).toBe(FIXTURE_PROBLEMS_IMPACT.issues.length + 1);
     expect(html).toContain(`aria-label="Créer une tâche : ${FIXTURE_CHECK_A.label}"`);
   });
 
@@ -149,5 +159,47 @@ describe("Bouton « Créer une tâche » (écran Problèmes)", () => {
   it("contrôle désactivé sans problème : pas de bouton dans le détail", () => {
     const html = rendre(FIXTURE_PROBLEMS_DISABLED, { controle: FIXTURE_DISABLED_ID });
     expect(compte(html)).toBe(FIXTURE_PROBLEMS_DISABLED.issues.length);
+  });
+});
+
+describe("Impact Search Console (écran Problèmes)", () => {
+  it("avec données : sélecteur « Trier par », Impact par défaut, phrase de la fenêtre, colonnes d'impact", () => {
+    const html = rendre(FIXTURE_PROBLEMS_IMPACT);
+    expect(html).toContain("Trier par :");
+    expect(html).toMatch(/<option value="impact" selected="">Impact<\/option>/);
+    expect(html).toContain("<option value=\"severity\">Gravité</option>");
+    expect(html).toContain("Impressions et clics Google des pages concernées, du 5 novembre 2026 au 2 décembre 2026 (Search Console).");
+    expect(html).toContain("Impressions concernées");
+    expect(html).toContain("Clics concernés");
+  });
+
+  it("?tri=gravite : la gravité est sélectionnée", () => {
+    expect(rendre(FIXTURE_PROBLEMS_IMPACT, { tri: "gravite" })).toMatch(/<option value="severity" selected="">Gravité<\/option>/);
+  });
+
+  it("sans données Search Console : ni sélecteur, ni colonnes, ni phrase, même avec ?tri=impact", () => {
+    const html = rendre(FIXTURE_PROBLEMS, { tri: "impact" });
+    expect(html).not.toContain("Trier par");
+    expect(html).not.toContain("Impressions concernées");
+    expect(html).not.toContain("Search Console");
+  });
+
+  it("données périmées : phrase sobre, ni sélecteur ni colonnes d'impact", () => {
+    const perime = { ...FIXTURE_PROBLEMS, impact: { hasGscData: false, windowStart: null, windowEnd: null, staleLastDay: "2026-09-30" } };
+    const html = rendre(perime);
+    expect(html).toContain("Données Search Console trop anciennes (dernier jour : 30/09/2026)");
+    expect(html).not.toContain("Trier par");
+    expect(html).not.toContain("Impressions concernées");
+  });
+
+  it("données à jour ou absentes : aucune phrase de péremption", () => {
+    expect(rendre(FIXTURE_PROBLEMS_IMPACT)).not.toContain("trop anciennes");
+    expect(rendre(FIXTURE_PROBLEMS)).not.toContain("trop anciennes");
+    expect(rendre({ ...FIXTURE_PROBLEMS, impact: { hasGscData: false, windowStart: null, windowEnd: null, staleLastDay: null } })).not.toContain("trop anciennes");
+  });
+
+  it("forme ancienne sans « impact » : pas de plantage", () => {
+    const ancien = { ...FIXTURE_PROBLEMS, impact: undefined, sort: undefined } as unknown as ProblemsScreenData;
+    expect(rendre(ancien)).not.toContain("Trier par");
   });
 });

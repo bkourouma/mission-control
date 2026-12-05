@@ -93,7 +93,7 @@ describe("buildMatrix", () => {
     ];
     const m = buildMatrix({ promptIds: ["p1", "p2", "p3"], models: ["a", "b"], rows });
     expect(m).toHaveLength(3);
-    expect(m[0]![0]).toEqual({ promptId: "p1", model: "a", state: "cited", kind: "both", sourceRank: 2 });
+    expect(m[0]![0]).toEqual({ promptId: "p1", model: "a", state: "cited", kind: "both", sourceRank: 2, brandRank: null, sentiment: null });
     expect(m[0]![1]!.state).toBe("failed");
     expect(m[1]![0]!.state).toBe("not_cited");
     expect(m[1]![1]!.state).toBe("pending");

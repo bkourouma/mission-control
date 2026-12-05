@@ -16,6 +16,28 @@ const report = (r: ComparisonRow): ComparisonReport => ({
 const context = { site: { id: "s", domain: "site.com" }, competitors: [{ domain: "x.com" }] } as unknown as CompetitorsContext;
 const html = (r: ComparisonRow) => norm(renderToStaticMarkup(createElement(ComparisonView, { siteId: "s", context, report: report(r) })));
 
+describe("ComparisonView : périmètre des indicateurs", () => {
+  it("dit le périmètre et renvoie vers Positions", () => {
+    const h = html(row(metrics(), metrics()));
+    expect(h).toContain("Ces chiffres portent sur tous les lieux suivis et sur le volume de recherche seul");
+    expect(h).toContain("Search Console");
+    expect(h).toContain('href="/seo/s/positions/vue-ensemble"');
+  });
+});
+
+describe("ComparisonView : pas de la courbe de visibilité", () => {
+  it("points hebdomadaires : « par semaine », jamais « par jour »", () => {
+    const base = report(row(metrics(), metrics()));
+    const withSeries = {
+      ...base,
+      series: [{ domain: "site.com", isSite: true, points: [{ week: "2026-11-09", value: 8 }, { week: "2026-11-16", value: 9 }] }],
+    } as unknown as ComparisonReport;
+    const h = norm(renderToStaticMarkup(createElement(ComparisonView, { siteId: "s", context, report: withSeries })));
+    expect(h).toContain("par semaine");
+    expect(h).not.toContain("par jour");
+  });
+});
+
 describe("ComparisonView : position moyenne", () => {
   it("définition unique (classés seulement) et base « N classés sur M » ; plus de « compte pour 100 »", () => {
     const h = html(row(metrics(), metrics({ averagePosition: 8 })));

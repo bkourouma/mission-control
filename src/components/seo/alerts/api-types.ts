@@ -6,6 +6,7 @@
  * Les échecs sont des `ApiError` de `@/lib/api-client` (message français du serveur).
  */
 import type { SeoTaskDto, TaskCreate } from "@/lib/seo/actions/types";
+import type { AlertEmailSettings, AlertEmailUpdate } from "@/lib/seo/alerts/email-logic";
 import type {
   AlertRuleCreate,
   AlertRuleUpdate,
@@ -52,6 +53,10 @@ export interface AlertSettingsApi {
   getSettings(): Promise<SiteAlertSettings>;
   /** Mise à jour partielle ; renvoie les réglages complets enregistrés. */
   saveSettings(update: SiteAlertSettingsUpdate): Promise<SiteAlertSettings>;
+  /** Alertes par e-mail du site (désactivées par défaut). */
+  getEmailSettings(): Promise<AlertEmailSettings>;
+  /** Mise à jour partielle ; renvoie les réglages d'e-mail complets enregistrés. */
+  saveEmailSettings(update: AlertEmailUpdate): Promise<AlertEmailSettings>;
   /** Règles du site, de la plus ancienne à la plus récente (10 au plus). */
   listRules(): Promise<SeoAlertRuleDto[]>;
   createRule(input: AlertRuleCreate): Promise<SeoAlertRuleDto>;

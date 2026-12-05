@@ -24,6 +24,12 @@ import { runPendingPurges } from "@/lib/seo/purge";
 import { collectRanks, countOnDemandPending, ingestPending } from "@/lib/seo/rank-collect";
 import { runOnDemandTick } from "@/lib/seo/rank-on-demand";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
+import { recomputeDueCtrCurves } from "@/lib/seo/rank-ctr-due";
+import { pruneSeoFieldData } from "@/lib/seo/field-retention";
+import { checkCompetitorSitemapsWeekly } from "@/lib/seo/competitors-pages";
+import { isCompetitorHistoryAutoEnabled, refreshCompetitorSnapshotsMonthly } from "@/lib/seo/competitors-history";
+import { runDueVisibilitySchedules } from "@/lib/seo/ai-visibility/schedule";
+import { syncAllAiReferrals } from "@/lib/seo/ai-referrals";
 import { cleanupSiteFormRequests } from "@/lib/crm/site-forms";
 import { adoptOrphans, countOrphanKeywords } from "@/lib/seo/site-keywords";
 import { isAutopilotCycleEnabled } from "@/lib/seo/autopilote/config";
@@ -296,6 +302,22 @@ async function retentionTick() {
     log(`✗ rétention des relevés : ${(err as Error).message}`);
   } finally {
     retentionBusy = false;
+  }
+}
+
+let fieldRetentionBusy = false;
+/** Rétention des mesures de terrain (vitesse réelle, passages de robots) : supprime les jours de plus de 13 mois. Une fois par jour et au démarrage. */
+async function fieldRetentionTick() {
+  if (fieldRetentionBusy) return;
+  fieldRetentionBusy = true;
+  try {
+    const r = await pruneSeoFieldData();
+    if (r.webVitals + r.botVisits > 0)
+      log(`🧹 mesures de terrain : ${r.webVitals} jour(s) de vitesse réelle et ${r.botVisits} jour(s) de passages de robots de plus de 13 mois supprimés`);
+  } catch (err) {
+    log(`✗ rétention des mesures de terrain : ${(err as Error).message}`);
+  } finally {
+    fieldRetentionBusy = false;
   }
 }
 
@@ -616,6 +638,108 @@ async function autopilotCycleTick() {
   }
 }
 
+// ── 2 undecies. Concurrents, courbes de clic, visibilité IA et visites venues des assistants ──
+
+let ctrCurvesBusy = false;
+/**
+ * Courbes de taux de clic (passage quotidien, au démarrage aussi) : ne recalcule QUE les sites non archivés sans courbe ou dont une courbe
+ * a plus de CTR_CURVE_MAX_AGE_DAYS jours (rank-ctr-due) : un redémarrage ne recalcule rien pour les sites à jour. Lectures de la base
+ * uniquement, aucun appel payant ni réseau. Aucun site dû : aucun calcul, aucun message.
+ */
+async function ctrCurvesTick() {
+  if (ctrCurvesBusy) return;
+  ctrCurvesBusy = true;
+  try {
+    const r = await recomputeDueCtrCurves();
+    if (r.calibrated || r.skipped || r.failed) {
+      log(`📈 Courbes de clic : ${r.calibrated} site(s) calibré(s) sur ${r.sites} dû(s)${r.skipped ? `, ${r.skipped} ignoré(s) (purge en cours)` : ""}${r.failed ? `, ${r.failed} en échec` : ""}`);
+    }
+  } catch (err) {
+    log(`✗ courbes de clic : ${(err as Error).message}`);
+  } finally {
+    ctrCurvesBusy = false;
+  }
+}
+
+let competitorPagesBusy = false;
+/**
+ * Veille des sitemaps des concurrents (passage quotidien) : la fonction ne lit que les concurrents jamais contrôlés ou contrôlés il y a
+ * plus de 7 jours, un par un avec une pause. Gratuit (lectures HTTP publiques des sitemaps). Sans concurrent dû : aucun message.
+ */
+async function competitorPagesTick() {
+  if (competitorPagesBusy) return;
+  competitorPagesBusy = true;
+  try {
+    const r = await checkCompetitorSitemapsWeekly();
+    if (r.checked > 0) {
+      log(`🕵️ Veille concurrents : ${r.checked} sitemap(s) contrôlé(s), ${r.newPages} nouvelle(s) page(s)${r.errors ? `, ${r.errors} erreur(s)` : ""}${r.notFound ? `, ${r.notFound} sans sitemap` : ""}`);
+    }
+  } catch (err) {
+    log(`✗ veille concurrents : ${(err as Error).message}`);
+  } finally {
+    competitorPagesBusy = false;
+  }
+}
+
+let competitorHistoryBusy = false;
+/**
+ * Instantanés mensuels des concurrents (passage quotidien) : PAYANT (DataForSEO, 1 $ au plus par passage, borné par la fonction).
+ * Désactivé par défaut : il faut SEO_COMPETITOR_HISTORY_AUTO=1 (isCompetitorHistoryAutoEnabled, lue à chaque passage). Sans DataForSEO
+ * configuré ou plafond mensuel atteint, la fonction s'arrête avant tout appel facturé.
+ */
+async function competitorHistoryTick() {
+  if (competitorHistoryBusy || !isCompetitorHistoryAutoEnabled()) return;
+  competitorHistoryBusy = true;
+  try {
+    const r = await refreshCompetitorSnapshotsMonthly();
+    if (r.recorded > 0 || r.spentUsd > 0) log(`📊 Historique concurrents : ${r.recorded} instantané(s) enregistré(s), ${r.spentUsd.toFixed(2)} $ dépensé(s)`);
+    if (r.stoppedByBudget) log("📊 Historique concurrents : arrêt, budget du passage atteint (reprise au prochain passage)");
+  } catch (err) {
+    log(`✗ historique concurrents : ${(err as Error).message}`);
+  } finally {
+    competitorHistoryBusy = false;
+  }
+}
+
+let visibilitySchedulesBusy = false;
+/**
+ * Relevés de visibilité IA planifiés (toutes les 15 minutes) : lance ceux dont l'échéance est passée (planification active ET coût maximal
+ * fixé par l'utilisateur ; devis vérifié avant chaque lancement). Sans planification : une seule lecture de la base, aucun message.
+ */
+async function visibilitySchedulesTick() {
+  if (visibilitySchedulesBusy) return;
+  visibilitySchedulesBusy = true;
+  try {
+    const r = await runDueVisibilitySchedules();
+    if (r.started || r.failed) log(`🤖 Visibilité IA : ${r.started} relevé(s) planifié(s) lancé(s)${r.failed ? `, ${r.failed} en échec` : ""}`);
+  } catch (err) {
+    log(`✗ visibilité IA planifiée : ${(err as Error).message}`);
+  } finally {
+    visibilitySchedulesBusy = false;
+  }
+}
+
+let aiReferralsBusy = false;
+/**
+ * Visites venues des assistants IA (passage quotidien) : lit Umami pour chaque site non archivé relié (3 derniers jours, 30 au premier passage).
+ * Gratuit. Ne lève jamais ; sans Umami ou sans site relié, les états « non configuré / non relié » sont normaux et ne sont pas journalisés.
+ */
+async function aiReferralsTick() {
+  if (aiReferralsBusy) return;
+  aiReferralsBusy = true;
+  try {
+    const results = await syncAllAiReferrals(new Date());
+    const days = results.reduce((n, s) => n + s.daysSynced, 0);
+    const errors = results.filter((s) => s.status === "error");
+    if (days > 0) log(`🤖 Visites des assistants IA : ${days} jour(s) synchronisé(s) sur ${results.filter((s) => s.status === "ok").length} site(s)`);
+    if (errors.length) log(`✗ visites des assistants IA : ${errors.length} site(s) en échec${errors[0].error ? ` (${errors[0].error})` : ""}`);
+  } catch (err) {
+    log(`✗ visites des assistants IA : ${(err as Error).message}`);
+  } finally {
+    aiReferralsBusy = false;
+  }
+}
+
 // ── 3. Démarrage / arrêt ─────────────────────────────────────
 
 let operationsBusy = false;
@@ -673,6 +797,7 @@ async function main() {
   void orphansCheck().then(() => rankTick());
   void metricsTick();
   void retentionTick();
+  void fieldRetentionTick();
   void seoTick();
   void auditScheduleTick().then(() => auditRunTick());
   void auditReevaluateTick();
@@ -686,6 +811,11 @@ async function main() {
   void centreAutoTick();
   void staleExecutionsTick();
   void autopilotCycleTick();
+  void ctrCurvesTick();
+  void competitorPagesTick();
+  void competitorHistoryTick();
+  void visibilitySchedulesTick();
+  void aiReferralsTick();
   void operationsTick();
 
   const timers = [
@@ -698,6 +828,7 @@ async function main() {
     setInterval(() => void onDemandTick(), 60_000), // positions à la demande : lecture des résultats prêts, toutes les minutes tant qu'un relevé est en attente
     setInterval(() => void metricsTick(), 6 * 3_600_000), // métriques : au plus une fois par mois et par mot-clé (le contrôle est dans le calcul)
     setInterval(() => void retentionTick(), 24 * 3_600_000), // rétention des relevés : une fois par jour
+    setInterval(() => void fieldRetentionTick(), 24 * 3_600_000), // rétention des mesures de terrain (vitesse réelle, robots) : une fois par jour
     setInterval(() => void seoTick(), 3_600_000), // imports SEO (Search Console, GA4) : toutes les heures
     setInterval(() => void purgeTick(), 60_000), // reprise des purges interrompues : toutes les minutes
     setInterval(() => void auditScheduleTick(), 5 * 60_000), // audits SEO : planification (mise en file des audits dus), toutes les 5 minutes
@@ -713,6 +844,11 @@ async function main() {
     setInterval(() => void centreAutoTick(), CENTRE_AUTO_INTERVAL_MS), // centre de pilotage SEO : lancements automatiques et relances, toutes les 5 minutes
     setInterval(() => void staleExecutionsTick(), 5 * 60_000), // superviseur SEO : reprise des exécutions interrompues, toutes les 5 minutes
     setInterval(() => void autopilotCycleTick(), AUTOPILOT_CYCLE_INTERVAL_MS), // autopilote SEO : cycle complet, toutes les 2 minutes
+    setInterval(() => void ctrCurvesTick(), 24 * 3_600_000), // courbes de clic : une fois par jour, seuls les sites sans courbe ou à courbe de plus de 7 jours sont recalculés
+    setInterval(() => void competitorPagesTick(), 24 * 3_600_000), // veille des sitemaps concurrents : une fois par jour (seuls les concurrents échus sont lus)
+    setInterval(() => void competitorHistoryTick(), 24 * 3_600_000), // historique concurrents (payant, plafonné) : une fois par jour, seulement si SEO_COMPETITOR_HISTORY_AUTO=1
+    setInterval(() => void visibilitySchedulesTick(), 15 * 60_000), // visibilité IA : relevés planifiés échus, toutes les 15 minutes
+    setInterval(() => void aiReferralsTick(), 24 * 3_600_000), // visites venues des assistants IA (Umami) : une fois par jour
     setInterval(() => void heartbeatTick(), 60_000), // battement de vie du worker : toutes les minutes
     setInterval(() => void operationsTick(), 60_000),
     setInterval(() => void pruneVideoSnapshots().catch(() => 0), 24 * 3_600_000),

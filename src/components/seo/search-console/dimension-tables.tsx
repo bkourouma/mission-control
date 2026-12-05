@@ -2,13 +2,29 @@
 
 import { ExternalLink } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useTransition, type ReactNode } from "react";
+import { useId, useMemo, useState, useTransition, type ReactNode } from "react";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { formatCount, formatPercent, formatPosition } from "@/components/seo/ui/format";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { isBrandQuery } from "@/lib/seo/gsc-brand";
 import type { GscDimension, GscDimensionResult, GscDimensionRow } from "@/lib/seo/gsc-queries-types";
 import { cn } from "@/lib/utils";
-import { ONGLETS, countryName, deviceLabel, ongletDimension, pagePath, safeExternalUrl, withOngletParam, type Onglet } from "./logic";
+import {
+  ONGLETS,
+  TEXT_FILTER_MODES,
+  applyTextFilter,
+  countryName,
+  deviceLabel,
+  ongletDimension,
+  pageBrandShare,
+  pagePath,
+  safeExternalUrl,
+  withOngletParam,
+  type Onglet,
+  type TextFilterMode,
+} from "./logic";
 import { SegmentedTabs, tabPanelProps, useTabIds, type TabItem } from "./segmented-tabs";
 
 type TabValue = GscDimension;
@@ -27,7 +43,14 @@ function keyText(dimension: TabValue, key: string): string {
   return key;
 }
 
-function buildColumns(dimension: TabValue, compare: boolean): Array<DataColumn<GscDimensionRow>> {
+interface BrandColumnsInput {
+  /** Termes de marque enregistrés (vide : colonnes de marque masquées). */
+  terms: readonly string[];
+  /** Clics de marque par page (URL → clics) ; lu côté serveur. */
+  pageBrandClicks?: Record<string, number>;
+}
+
+function buildColumns(dimension: TabValue, compare: boolean, brand: BrandColumnsInput): Array<DataColumn<GscDimensionRow>> {
   const meta = META[dimension];
   const cols: Array<DataColumn<GscDimensionRow>> = [
     {
@@ -79,6 +102,29 @@ function buildColumns(dimension: TabValue, compare: boolean): Array<DataColumn<G
       render: (r) => <DeltaBadge change={r.clicksChange} showArrow={false} />,
     });
   }
+  if (brand.terms.length > 0 && dimension === "query") {
+    cols.push({
+      key: "brand",
+      header: "Marque",
+      title: "Oui si la requête contient l'un de vos termes de marque",
+      accessor: (r) => (isBrandQuery(r.key, brand.terms) ? "Oui" : "Non"),
+    });
+  }
+  if (brand.terms.length > 0 && dimension === "page") {
+    const share = (r: GscDimensionRow) => pageBrandShare(brand.pageBrandClicks?.[r.key], r.clicks);
+    cols.push({
+      key: "brandShare",
+      header: "Part marque",
+      title: "Part des clics de la page venant de requêtes de marque",
+      numeric: true,
+      accessor: share,
+      csv: (r) => {
+        const v = share(r);
+        return v === null ? null : Number((v * 100).toFixed(1));
+      },
+      render: (r) => formatPercent(share(r), 0),
+    });
+  }
   cols.push({ key: "impressions", header: "Impressions", title: "Nombre d'affichages dans les résultats de Google", numeric: true, hideOnMobile: true, accessor: (r) => r.impressions, render: (r) => formatCount(r.impressions) });
   if (compare) {
     cols.push({
@@ -112,9 +158,44 @@ function buildColumns(dimension: TabValue, compare: boolean): Array<DataColumn<G
 }
 
 /** Un DataTable pour la dimension demandée (recherche, tri, pagination, export CSV). */
-export function DimensionTable({ dimension, result, compare }: { dimension: TabValue; result: GscDimensionResult; compare: boolean }) {
-  const columns = useMemo(() => buildColumns(dimension, compare), [dimension, compare]);
+export function DimensionTable({
+  dimension,
+  result,
+  compare,
+  brandTerms = [],
+  pageBrandClicks,
+}: {
+  dimension: TabValue;
+  result: GscDimensionResult;
+  compare: boolean;
+  brandTerms?: readonly string[];
+  pageBrandClicks?: Record<string, number>;
+}) {
+  const columns = useMemo(() => buildColumns(dimension, compare, { terms: brandTerms, pageBrandClicks }), [dimension, compare, brandTerms, pageBrandClicks]);
   const meta = META[dimension];
+  const filterable = dimension === "query" || dimension === "page";
+  const [filterMode, setFilterMode] = useState<TextFilterMode>("contains");
+  const [filterText, setFilterText] = useState("");
+  const filterId = useId();
+  const rows = useMemo(() => (filterable ? applyTextFilter(result.rows, (r) => keyText(dimension, r.key), filterMode, filterText) : result.rows), [filterable, result.rows, dimension, filterMode, filterText]);
+  const toolbar = filterable ? (
+    <div role="group" aria-label="Filtre sur le texte" className="flex min-w-0 flex-wrap items-center gap-2">
+      <label htmlFor={`${filterId}-mode`} className="sr-only">
+        Type de filtre
+      </label>
+      <NativeSelect id={`${filterId}-mode`} value={filterMode} onChange={(e) => setFilterMode(e.target.value as TextFilterMode)} className="w-auto">
+        {TEXT_FILTER_MODES.map((m) => (
+          <option key={m.value} value={m.value}>
+            {m.label}
+          </option>
+        ))}
+      </NativeSelect>
+      <label htmlFor={`${filterId}-text`} className="sr-only">
+        Texte à {filterMode === "contains" ? "contenir" : "exclure"}
+      </label>
+      <Input id={`${filterId}-text`} value={filterText} onChange={(e) => setFilterText(e.target.value)} placeholder="Texte…" className="w-40 pointer-coarse:h-10" />
+    </div>
+  ) : undefined;
   return (
     <>
       {result.truncated ? (
@@ -125,7 +206,8 @@ export function DimensionTable({ dimension, result, compare }: { dimension: TabV
       <DataTable
         key={dimension}
         columns={columns}
-        rows={result.rows}
+        rows={rows}
+        toolbar={toolbar}
         getRowId={(r) => r.key}
         defaultSort={{ key: "clicks", direction: "desc" }}
         searchable={{ placeholder: meta.placeholder, keys: ["key"] }}

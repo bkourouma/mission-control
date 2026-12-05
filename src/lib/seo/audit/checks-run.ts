@@ -13,8 +13,10 @@
  *     Ces valeurs sont aussi superposées aux lignes de pages lues pendant l'évaluation (qui portent l'ancien LinkRank) : finalize
  *     et reevaluate jugent ainsi les mêmes nombres (un seul jeu de valeurs sert à l'évaluation et à l'écriture).
  *  3. Environnement global : faits du site, environnement HTTPS/sitemap/robots.txt, index des doublons, faits sur les
- *     liens (SQL groupé), mesures PageSpeed (rattachées à l'audit ou du jour de son démarrage, en UTC).
- *  4. Brouillons : pages par lots de 1 000 (cibles canonical/hreflang/redirections retrouvées par lot, contrôles de page),
+ *     liens (SQL groupé), quasi-doublons simhash et adresses Search Console absentes de l'audit (chargés seulement si leur
+ *     contrôle est actif), mesures PageSpeed (rattachées à l'audit ou du jour de son démarrage, en UTC).
+ *  4. Brouillons : pages par lots de 1 000 (cibles canonical/hreflang/redirections retrouvées par lot, contrôles de page ; les
+ *     en-têtes de sécurité y sont agrégés pour les contrôles de site « security-* »),
  *     problèmes de site (faits non vides seulement), contrôles personnalisés. Un compteur d'exceptions de contrôle est
  *     créé par exécution ; UN avertissement récapitulatif est émis en fin d'évaluation.
  *  5. Totaux en mémoire (score.ts, totalsFromDrafts) : compteurs et score de santé.
@@ -45,10 +47,12 @@ import { prisma } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   collectTargetUrls,
+  createSecurityAggregator,
   duplicateCountsFor,
   iteratePageRows,
   loadDuplicateIndex,
   loadLinkFacts,
+  loadNearDuplicateIndex,
   loadPageSpeedFacts,
   speedFor,
   loadSiteEnv,
@@ -56,9 +60,10 @@ import {
   loadTargets,
 } from "./checks-logic-data";
 import { createCheckErrorCounter } from "./checks-logic-errors";
+import { loadGscUnseen } from "./checks-logic-gsc";
 import { evaluatePageChecks, evaluateSiteChecks, loadEffectiveChecks } from "./checks-logic-registry";
 import { structuredRowsFor } from "./checks-logic-structured";
-import { EMPTY_LINK_FACTS, type IssueDraft, type PageCheckEnv } from "./checks-logic-types";
+import { EMPTY_LINK_FACTS, type GscUnseen, type IssueDraft, type NearDuplicateFact, type PageCheckEnv } from "./checks-logic-types";
 import { STRUCTURED_ROW_LIMITS, type StructuredIssueRow } from "./structured-types";
 import { customIssueDrafts, loadActiveCustomChecks } from "./custom-checks";
 import { buildLinkRankOps, computeLinkRankValues, linkRankById, yieldToEventLoop } from "./linkrank";
@@ -80,7 +85,7 @@ export const getLastRunTimings = (): RunTimings => ({ ...lastTimings });
 async function loadAudit(auditId: string) {
   const audit = await prisma.siteAudit.findUnique({
     where: { id: auditId },
-    select: { id: true, siteId: true, status: true, startedAt: true, queuedAt: true, detailsPurgedAt: true },
+    select: { id: true, siteId: true, status: true, startedAt: true, queuedAt: true, finishedAt: true, detailsPurgedAt: true },
   });
   if (!audit) throw new Error(`Audit introuvable : ${auditId}`);
   return audit;
@@ -133,7 +138,19 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
     const linkFacts = await lap("env.liens", () => loadLinkFacts(auditId));
     await yieldToEventLoop();
     const speed = await loadPageSpeedFacts(audit.siteId, auditId, measureDay(audit));
-    return { facts, ...siteEnv, duplicates, linkFacts, speed };
+    await yieldToEventLoop();
+    // Données coûteuses : chargées seulement si le contrôle correspondant est actif (réglages par site).
+    const nearCheck = checks.find((c) => c.id === "content-near-duplicate");
+    const nearDuplicates: Map<number, NearDuplicateFact> | null =
+      nearCheck?.enabled && !nearCheck.informational
+        ? await lap("env.quasi-doublons", () => loadNearDuplicateIndex(auditId, { maxDistance: nearCheck.params.maxDistance ?? 3, minWords: nearCheck.params.minWords ?? 50 }))
+        : null;
+    await yieldToEventLoop();
+    const gscCheck = checks.find((c) => c.id === "gsc-known-not-crawled");
+    const crawlPartial = facts?.crawl?.limitReached === true || facts?.crawl?.stoppedByTimeBudget === true || facts?.crawl?.sitemapTruncated === true;
+    const gscUnseen: GscUnseen | null =
+      gscCheck?.enabled && !gscCheck.informational && facts && !crawlPartial ? await lap("env.search-console", () => loadGscUnseen(audit.siteId, auditId, audit.finishedAt ?? audit.startedAt ?? audit.queuedAt)) : null;
+    return { facts, ...siteEnv, duplicates, linkFacts, speed, nearDuplicates, gscUnseen };
   });
 
   const rankById = linkRank ? linkRankById(linkRank) : null;
@@ -141,6 +158,8 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
   const structuredRows: StructuredIssueRow[] = [];
   const blockedPageIds = new Set<number>();
   const errors = createCheckErrorCounter();
+  // En-têtes de sécurité : agrégés au fil des pages (compteurs et 10 adresses par en-tête), évalués ensuite comme contrôles de site.
+  const securityAgg = createSecurityAggregator();
 
   await lap("pages", async () => {
     for await (const pages of iteratePageRows(auditId, PAGE_BATCH)) {
@@ -152,12 +171,14 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
         const rank = rankById?.get(stored.id);
         const page = rank === undefined ? stored : { ...stored, linkRank: rank };
         if (page.blockedByRobots) blockedPageIds.add(page.id);
+        securityAgg.add(page);
         const pageEnv: PageCheckEnv = {
           site: env.site,
           links: env.linkFacts.get(page.id) ?? EMPTY_LINK_FACTS,
           targets,
           duplicates: duplicateCountsFor(page, env.duplicates),
           speed: speedFor(env.speed, page.url) ?? null,
+          nearDuplicate: env.nearDuplicates?.get(page.id) ?? null,
         };
         for (const d of evaluatePageChecks(page, pageEnv, checks, undefined, errors)) drafts.push(d);
         // Données structurées : lignes détaillées de l'onglet « Données structurées » (mêmes contrôles effectifs, plafonnées par audit).
@@ -170,7 +191,7 @@ async function runEvaluation(auditId: string, opts: { finish: boolean }): Promis
 
   await yieldToEventLoop();
   if (env.facts) {
-    for (const d of evaluateSiteChecks(env.facts, { site: env.site, stats: env.stats, now: new Date() }, checks, undefined, errors)) drafts.push(d);
+    for (const d of evaluateSiteChecks(env.facts, { site: env.site, stats: env.stats, now: new Date(), gscUnseen: env.gscUnseen, security: securityAgg.result() }, checks, undefined, errors)) drafts.push(d);
   }
   await lap("personnalises", async () => {
     for (const custom of customChecks) {

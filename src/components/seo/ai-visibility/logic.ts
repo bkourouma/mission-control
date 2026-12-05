@@ -3,7 +3,8 @@
  * règles des boutons, validation de la saisie d'une invite. Aucun accès réseau ni DOM.
  */
 import type { TrendSeries } from "@/lib/seo/types";
-import { promptKey, promptTextSchema } from "@/lib/seo/ai-visibility/prompts";
+import { personaSchema, promptKey, promptTextSchema } from "@/lib/seo/ai-visibility/prompts";
+import type { SuggestionTemplate } from "@/lib/seo/ai-visibility/prompt-generator";
 import { modelLabel } from "@/lib/seo/ai-visibility/models";
 import type {
   ImportPromptsResult,
@@ -15,7 +16,8 @@ import type {
   VisibilityRunDto,
   VisibilityRunState,
 } from "@/lib/seo/ai-visibility/api-types";
-import { MAX_PROMPTS_PER_SITE, type MentionKind } from "@/lib/seo/ai-visibility/types";
+import { effectiveSentiment } from "@/lib/seo/ai-visibility/brand-insights";
+import { MAX_PROMPTS_PER_SITE, type MentionKind, type Sentiment } from "@/lib/seo/ai-visibility/types";
 import { formatDollars } from "../writing/ai-settings-logic";
 
 export { formatDollars };
@@ -83,6 +85,41 @@ export function cellShortText(cell: MatrixCellView): string {
   if (cell.state !== "cited") return cellStateLabel(cell.state);
   const where = cell.kind === "both" ? "sources + texte" : cell.kind === "text" ? "texte" : cell.sourceRank ? `source ${cell.sourceRank}` : "source";
   return `Cité · ${where}`;
+}
+
+/* ------------------------ Rang de la marque et tonalité ------------------------ */
+
+const SENTIMENT_LABELS: Record<Sentiment, string> = { positive: "positive", neutral: "neutre", negative: "négative" };
+
+/** « positive », « neutre » ou « négative » ; null (non évaluée) → « non évaluée ». */
+export function sentimentLabel(sentiment: Sentiment | null | undefined): string {
+  return sentiment ? (SENTIMENT_LABELS[sentiment] ?? "non évaluée") : "non évaluée";
+}
+
+/** Libellé explicite d'une ESTIMATION : « Tonalité estimée : positive ». */
+export function sentimentSentence(sentiment: Sentiment | null | undefined): string {
+  return `Tonalité estimée : ${sentimentLabel(sentiment)}`;
+}
+
+/** Rang de la marque dans le texte : « n° 2 » ; null si absent ou invalide. */
+export function brandRankLabel(rank: number | null | undefined): string | null {
+  return typeof rank === "number" && Number.isFinite(rank) && rank >= 1 ? `n°${NBSP}${Math.trunc(rank)}` : null;
+}
+
+/** Ligne complémentaire d'une cellule : « Rang n° 2 · tonalité estimée : positive » ; null si rien n'est connu (anciennes données). */
+export function cellInsightText(cell: Pick<MatrixCellView, "brandRank" | "sentiment">): string | null {
+  const rank = brandRankLabel(cell.brandRank);
+  // La tonalité n'existe que si la marque est nommée dans le texte (réponse avec rang).
+  const sentiment = effectiveSentiment(cell.brandRank, cell.sentiment);
+  const parts = [rank ? `Rang ${rank}` : null, sentiment ? `tonalité estimée : ${sentimentLabel(sentiment)}` : null].filter((x): x is string => x !== null);
+  if (parts.length === 0) return null;
+  const text = parts.join(" · ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** « 1,8 » ; null → « — ». */
+export function formatAverageRank(rank: number | null | undefined): string {
+  return typeof rank === "number" && Number.isFinite(rank) ? (Math.round(rank * 10) / 10).toFixed(1).replace(".", ",") : "—";
 }
 
 /* --------------------------- Nombres et montants --------------------------- */
@@ -181,16 +218,22 @@ export function historyToSeries(history: VisibilityHistoryPoint[], label = "Rép
 
 export type MatrixStatusFilter = "all" | "cited" | "not_cited" | "failed" | "pending";
 export type MatrixSortKey = "prompt" | "cited";
+export type MatrixSentimentFilter = "all" | Sentiment;
+export type MatrixTextMentionFilter = "all" | "in_text" | "not_in_text";
 export interface MatrixView {
   query: string;
   status: MatrixStatusFilter;
+  /** Garde les invites dont au moins une réponse a cette tonalité estimée. */
+  sentiment: MatrixSentimentFilter;
+  /** Marque nommée (ou non) dans le texte des réponses. */
+  textMention: MatrixTextMentionFilter;
   sort: MatrixSortKey;
   direction: "asc" | "desc";
   /** Masque les invites désactivées. */
   hideInactive: boolean;
 }
 
-export const DEFAULT_MATRIX_VIEW: MatrixView = { query: "", status: "all", sort: "prompt", direction: "asc", hideInactive: false };
+export const DEFAULT_MATRIX_VIEW: MatrixView = { query: "", status: "all", sentiment: "all", textMention: "all", sort: "prompt", direction: "asc", hideInactive: false };
 
 export const MATRIX_STATUS_OPTIONS: { value: MatrixStatusFilter; label: string }[] = [
   { value: "all", label: "Toutes les invites" },
@@ -200,18 +243,43 @@ export const MATRIX_STATUS_OPTIONS: { value: MatrixStatusFilter; label: string }
   { value: "pending", label: "En attente de relevé" },
 ];
 
+export const MATRIX_SENTIMENT_OPTIONS: { value: MatrixSentimentFilter; label: string }[] = [
+  { value: "all", label: "Toutes les tonalités estimées" },
+  { value: "positive", label: "Tonalité estimée positive" },
+  { value: "neutral", label: "Tonalité estimée neutre" },
+  { value: "negative", label: "Tonalité estimée négative" },
+];
+
+export const MATRIX_TEXT_MENTION_OPTIONS: { value: MatrixTextMentionFilter; label: string }[] = [
+  { value: "all", label: "Marque citée ou non dans le texte" },
+  { value: "in_text", label: "Marque citée dans le texte" },
+  { value: "not_in_text", label: "Marque non citée dans le texte" },
+];
+
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 export function citedCount(row: VisibilityMatrixRow): number {
   return row.cells.filter((c) => c.state === "cited").length;
 }
 
-export function filterMatrixRows(rows: VisibilityMatrixRow[], view: Pick<MatrixView, "query" | "status" | "hideInactive">): VisibilityMatrixRow[] {
+const citedInText = (c: MatrixCellView): boolean => c.kind === "text" || c.kind === "both";
+const answered = (c: MatrixCellView): boolean => c.state === "cited" || c.state === "not_cited";
+
+export function filterMatrixRows(
+  rows: VisibilityMatrixRow[],
+  view: Pick<MatrixView, "query" | "status" | "hideInactive"> & Partial<Pick<MatrixView, "sentiment" | "textMention">>,
+): VisibilityMatrixRow[] {
   const q = fold(view.query.trim());
+  const sentiment = view.sentiment ?? "all";
+  const textMention = view.textMention ?? "all";
   return rows.filter((row) => {
     if (view.hideInactive && !row.active) return false;
     if (q && !fold(row.promptText).includes(q)) return false;
-    return view.status === "all" || row.cells.some((c) => c.state === view.status);
+    if (view.status !== "all" && !row.cells.some((c) => c.state === view.status)) return false;
+    if (sentiment !== "all" && !row.cells.some((c) => effectiveSentiment(c.brandRank, c.sentiment) === sentiment)) return false;
+    if (textMention === "in_text" && !row.cells.some(citedInText)) return false;
+    if (textMention === "not_in_text" && !row.cells.some((c) => answered(c) && !citedInText(c))) return false;
+    return true;
   });
 }
 
@@ -288,6 +356,28 @@ export function validatePromptInput(raw: string, existing: Pick<VisibilityPrompt
     return { ok: false, message: "Cette invite existe déjà." };
   }
   return { ok: true, text: parsed.data };
+}
+
+export type PersonaInputResult = { ok: true; persona: string | null } | { ok: false; message: string };
+
+/** Valide le profil facultatif de l'internaute (mêmes règles que le serveur) ; vide → aucun profil. */
+export function validatePersonaInput(raw: string): PersonaInputResult {
+  const parsed = personaSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Profil invalide." };
+  return { ok: true, persona: parsed.data };
+}
+
+const TEMPLATE_LABELS: Record<SuggestionTemplate, string> = {
+  about: "Présentation",
+  reviews: "Avis",
+  compare: "Comparatif",
+  alternative: "Alternative",
+  best: "Meilleur choix",
+  price: "Prix",
+};
+
+export function suggestionTemplateLabel(template: SuggestionTemplate): string {
+  return TEMPLATE_LABELS[template] ?? "Idée";
 }
 
 /* ------------------------------ Adresses de sources ------------------------------ */

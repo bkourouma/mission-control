@@ -1,8 +1,11 @@
 import { z } from "zod";
 import type { Prisma, SeoKeyword } from "@/generated/prisma/client";
+import { readMaxKeywordsPerSite } from "@/lib/dataforseo/caps";
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { parseKeywordImport, type ImportIgnored } from "@/lib/seo/keyword-import";
+import { resolveCityPlace } from "@/lib/seo/keyword-location";
+import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { parseTags, type KeywordIntent, type RankDevice } from "@/lib/seo/rank-types";
 import { normalizeQuery, QUERY_MAX, type KeywordStatus } from "@/lib/serp";
@@ -14,7 +17,8 @@ import { normalizeQuery, QUERY_MAX, type KeywordStatus } from "@/lib/serp";
  */
 
 /** Mots-clés TRACKED (relevés chaque semaine, donc payants) au plus par site. */
-export const MAX_SITE_KEYWORDS = 500;
+/** 500 par défaut ; réglable par `SEO_MAX_KEYWORDS_PER_SITE` (lu côté serveur). */
+export const MAX_SITE_KEYWORDS = readMaxKeywordsPerSite();
 export const QUERY_MIN = 2;
 export const TAG_MAX_LENGTH = 40;
 export const TAGS_MAX = 20;
@@ -84,6 +88,8 @@ const trimmedOrNull = (value: string | null | undefined): string | null => {
 // ─────────────────────────────────────────────────────────────
 
 const optionalNullableString = z.string({ error: "Texte attendu." }).nullable().optional();
+/** Ville (facultative) : résolue côté serveur en code de lieu DataForSEO dans le pays du site ; vide = lieu du site. */
+const optionalCity = z.string({ error: "Ville invalide." }).max(120, "Nom de ville trop long.").nullable().optional();
 
 export const keywordItemSchema = z.object({
   query: z.string({ error: "Le mot-clé est obligatoire." }).max(1000, "Mot-clé trop long."),
@@ -92,6 +98,7 @@ export const keywordItemSchema = z.object({
   locationCode: z.number({ error: "Code de lieu invalide." }).int().nullable().optional(),
   locationLabel: optionalNullableString,
   languageCode: optionalNullableString,
+  city: optionalCity,
 });
 
 export const keywordAddSchema = z.union(
@@ -117,6 +124,7 @@ export const keywordPatchSchema = z
     locationCode: z.number({ error: "Code de lieu invalide." }).int().nullable().optional(),
     locationLabel: optionalNullableString,
     languageCode: optionalNullableString,
+    city: optionalCity,
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: "Aucune modification fournie." });
 
@@ -124,6 +132,8 @@ export const keywordImportSchema = z.object({
   content: z.string({ error: "Le contenu du fichier est obligatoire." }),
   filename: z.string().max(260).optional(),
   tags: z.array(z.string()).max(100).optional(),
+  /** Ville commune à tous les mots-clés du fichier (facultatif). */
+  city: optionalCity,
 });
 
 export const gscImportSchema = z.object({
@@ -150,6 +160,8 @@ export interface KeywordItemInput {
   locationCode?: number | null;
   locationLabel?: string | null;
   languageCode?: string | null;
+  /** Ville : si renseignée, elle est résolue et remplace `locationCode` / `locationLabel`. */
+  city?: string | null;
 }
 
 export interface KeywordMetricLite {
@@ -203,10 +215,14 @@ export interface AddReport {
   reactivated: number;
   alreadyTracked: number;
   tooShort: number;
-  /** Requêtes non ajoutées faute de place (limite de 500 atteinte). */
+  /** Requêtes non ajoutées faute de place (plafond de mots-clés suivis atteint, 500 par défaut). */
   overLimit: string[];
   /** Requêtes refusées (page cible, lieu ou langue invalides, ou trop longues). */
   invalid: string[];
+  /** Requêtes déjà suivies, rajoutées avec une autre ville : la ville du suivi existant n'est pas modifiée (absent si aucune). */
+  cityUnchanged?: string[];
+  /** Phrase prête à afficher quand `cityUnchanged` n'est pas vide (absente sinon). */
+  notice?: string;
 }
 
 export interface AdoptReport {
@@ -248,6 +264,8 @@ export interface KeywordPatch {
   locationCode?: number | null;
   locationLabel?: string | null;
   languageCode?: string | null;
+  /** Ville : renseignée = résolue (code + libellé) ; vide ou null = retour au lieu du site. Prioritaire sur `locationCode`. */
+  city?: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -394,10 +412,25 @@ interface PreparedItem {
   hasPlace: boolean;
 }
 
+/** Remplace la ville de chaque élément par son lieu DataForSEO (une résolution par ville distincte). Erreur : HttpError, rien d'écrit. */
+async function applyCities(country: string, items: readonly KeywordItemInput[]): Promise<readonly KeywordItemInput[]> {
+  const cityOf = (i: KeywordItemInput) => (i.city ?? "").replace(/\s+/g, " ").trim();
+  const distinct = [...new Set(items.map(cityOf).filter(Boolean))];
+  if (distinct.length === 0) return items;
+  const places = new Map<string, Awaited<ReturnType<typeof resolveCityPlace>>>();
+  for (const city of distinct) places.set(city, await resolveCityPlace(country, city));
+  return items.map((i) => {
+    const place = places.get(cityOf(i));
+    return place ? { ...i, locationCode: place.locationCode, locationLabel: place.locationLabel } : i;
+  });
+}
+
 /** Ajoute en masse des mots-clés au suivi (TRACKED), sans jamais dépasser MAX_SITE_KEYWORDS mots-clés suivis. */
 export async function addSiteKeywords(siteId: string, items: readonly KeywordItemInput[], opts: { source: KeywordSource }): Promise<AddReport> {
   const site = await loadWritableSite(siteId, "y ajouter des mots-clés");
   const report: AddReport = { added: 0, reactivated: 0, alreadyTracked: 0, tooShort: 0, overLimit: [], invalid: [] };
+  // Villes résolues avant toute écriture : une ville introuvable refuse tout l'envoi (rien n'est enregistré).
+  items = await applyCities(site.country, items);
 
   const prepared = new Map<string, PreparedItem>();
   for (const item of items) {
@@ -448,6 +481,7 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
     const current = known.get(entry.query);
     if (current?.status === "TRACKED" && current.seoSiteId === site.id) {
       report.alreadyTracked++;
+      if (entry.locationCode !== null && entry.locationCode !== current.locationCode) (report.cityUnchanged ??= []).push(entry.query);
       const before = parseTags(current.tags);
       const merged = mergeTags(before, entry.tags);
       if (JSON.stringify(merged) !== JSON.stringify(before)) {
@@ -498,6 +532,10 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
   }
   if (creations.length) ops.push(prisma.seoKeyword.createMany({ data: creations }));
   if (ops.length) await prisma.$transaction(ops);
+  if (report.cityUnchanged?.length) {
+    const list = report.cityUnchanged.map((q) => `« ${q} »`).join(", ");
+    report.notice = `${list} : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).`;
+  }
   return report;
 }
 
@@ -538,10 +576,23 @@ export async function updateSiteKeyword(siteId: string, keywordId: string, patch
     if (patch.locationCode === null && patch.locationLabel === undefined) data.locationLabel = null;
   }
   if (patch.locationLabel !== undefined) data.locationLabel = trimmedOrNull(patch.locationLabel);
+  if (patch.city !== undefined) {
+    // Résolue avant l'écriture ; vide = retour au lieu du site (code et libellé effacés).
+    const place = await resolveCityPlace(site.country, patch.city);
+    data.locationCode = place?.locationCode ?? null;
+    data.locationLabel = place?.locationLabel ?? null;
+  }
   if (patch.languageCode !== undefined) data.languageCode = normalizeLanguage(patch.languageCode);
   data.siteDomain = site.domain;
 
   return lightDto(await prisma.seoKeyword.update({ where: { id: keyword.id }, data }));
+}
+
+/** Un mot-clé du site et le lieu du site (pour savoir si le mot-clé a son propre lieu). */
+export async function getSiteKeyword(siteId: string, keywordId: string): Promise<SiteKeywordDto & { siteLocationCode: number | null }> {
+  const site = await loadSite(siteId);
+  const keyword = await findSiteKeyword(site.id, keywordId);
+  return { ...lightDto(keyword), siteLocationCode: locationCodeForCountry(site.country) ?? null };
 }
 
 /** Retrait = passage à REJECTED : l'historique des relevés est conservé, plus aucune collecte. Rien n'est supprimé. */
@@ -556,11 +607,11 @@ export async function removeSiteKeyword(siteId: string, keywordId: string): Prom
 // ─────────────────────────────────────────────────────────────
 
 /** Import d'un fichier CSV/TXT : lecture puis ajout (source « csv »). Les étiquettes communes `tags` s'ajoutent à celles du fichier. */
-export async function importKeywords(siteId: string, content: string, filename?: string, opts: { tags?: string[] } = {}): Promise<ImportReport> {
+export async function importKeywords(siteId: string, content: string, filename?: string, opts: { tags?: string[]; city?: string | null } = {}): Promise<ImportReport> {
   await loadWritableSite(siteId, "y importer des mots-clés");
   const parsed = parseKeywordImport(content, filename);
   const common = normalizeTags(opts.tags);
-  const items = parsed.items.map((i) => ({ ...i, tags: mergeTags(i.tags ?? [], common) }));
+  const items = parsed.items.map((i) => ({ ...i, tags: mergeTags(i.tags ?? [], common), city: opts.city }));
   const report = await addSiteKeywords(siteId, items, { source: "csv" });
   return { ...report, ignored: parsed.ignored, read: parsed.items.length + parsed.ignored.length };
 }
@@ -629,7 +680,7 @@ export async function listOrphanKeywords(): Promise<{ count: number; keywords: O
 /**
  * Rattache au site les orphelins dont `siteId` vaut son UUID Umami ou son identifiant (leur `siteId` n'est pas modifié) ;
  * les relevés de positions de ces mots-clés (`SeoRankCheck.siteId` nul depuis la suppression de l'ancien site) sont repointés vers ce site.
- * Ceux dont la requête existe déjà pour le site sont sautés ; les suivis qui dépasseraient 500 restent orphelins.
+ * Ceux dont la requête existe déjà pour le site sont sautés ; les suivis qui dépasseraient le plafond restent orphelins.
  */
 export async function adoptOrphans(siteId: string): Promise<AdoptReport> {
   const site = await loadWritableSite(siteId, "y rattacher des mots-clés");

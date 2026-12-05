@@ -77,9 +77,9 @@ export function buildMatrix(input: { promptIds: string[]; models: string[]; rows
   return input.promptIds.map((promptId) =>
     input.models.map((model): MatrixCell => {
       const r = byPair.get(JSON.stringify([promptId, model]));
-      if (!r) return { promptId, model, state: "pending", kind: "none", sourceRank: null };
-      if (r.failed) return { promptId, model, state: "failed", kind: "none", sourceRank: null };
-      return { promptId, model, state: r.cited ? "cited" : "not_cited", kind: r.kind, sourceRank: r.sourceRank };
+      if (!r) return { promptId, model, state: "pending", kind: "none", sourceRank: null, brandRank: null, sentiment: null };
+      if (r.failed) return { promptId, model, state: "failed", kind: "none", sourceRank: null, brandRank: null, sentiment: null };
+      return { promptId, model, state: r.cited ? "cited" : "not_cited", kind: r.kind, sourceRank: r.sourceRank, brandRank: r.brandRank ?? null, sentiment: r.sentiment ?? null };
     }),
   );
 }

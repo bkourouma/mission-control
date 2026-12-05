@@ -20,7 +20,7 @@ import {
   visibilityOf,
 } from "./competitors-rank";
 import type { CheckInput } from "./competitors-rank";
-import { ctrAt } from "./rank-ctr";
+import { ctrAt, ctrFromCurve, standardCurvePoints } from "./rank-ctr";
 import { rankedAverage } from "./rank-metrics-average";
 import { parseRankResults } from "./rank-types";
 import type { RankResult } from "./rank-types";
@@ -323,5 +323,24 @@ describe("variations", () => {
     expect(variationDepth({ referenceDepth: 20, isSite: false, trackedSince: new Date("2026-09-28T00:00:00Z"), referenceWeek: ref })).toBe(100);
     expect(variationDepth({ referenceDepth: 20, isSite: false, trackedSince: new Date("2026-09-28T00:00:01Z"), referenceWeek: ref })).toBe(20);
     expect(variationDepth({ referenceDepth: 20, isSite: false, trackedSince: null, referenceWeek: ref })).toBe(20);
+  });
+});
+
+describe("computeDomainMetrics : courbe de taux de clic fournie", () => {
+  const checks = [check("a", { volume: 1000 }), check("b", { volume: 500 })];
+  const weights = computeWeights(checks);
+  const positionFor = (c: CheckInput) => (c.keywordId === "a" ? 2 : 14);
+
+  it("sans courbe : courbe standard (inchangé)", () => {
+    const m = computeDomainMetrics(checks, weights, positionFor);
+    expect(m.estimatedTraffic).toBe(Math.round(1000 * ctrAt(2) + 500 * ctrAt(14)));
+  });
+
+  it("avec une courbe calibrée : trafic et visibilité suivent cette courbe", () => {
+    const ctr = ctrFromCurve(standardCurvePoints().map((p) => p / 2));
+    const m = computeDomainMetrics(checks, weights, positionFor, ctr);
+    expect(m.estimatedTraffic).toBe(Math.round(1000 * ctr(2) + 500 * ctr(14)));
+    expect(m.visibilityPct).toBe(computeIndicators([{ position: 2, volume: 1000 }, { position: 14, volume: 500 }], ctr).visibilityPct);
+    expect(m.estimatedTraffic).not.toBe(computeDomainMetrics(checks, weights, positionFor).estimatedTraffic);
   });
 });

@@ -10,7 +10,6 @@ import { devicesComparisonLabel, positionText } from "@/lib/seo/rank-metrics-dev
 import { STALE_AFTER_DAYS, ageLabel, carriedForwardLabel, endSentence, formatCheckedDate, freshnessOf, isStaleAge } from "@/lib/seo/rank-metrics-freshness";
 import type { OverviewIndicator, OverviewRow, WeeklyIndicators } from "@/lib/seo/rank-metrics-types";
 import { KEYWORD_INTENT_LABELS, NOT_RANKED_LABEL, RANK_DEVICE_BADGE_LABELS, SERP_FEATURE_LABELS, type RankDevice } from "@/lib/seo/rank-types";
-import { MAX_KEYWORDS_PER_SITE } from "@/lib/seo/rank-keywords-import";
 import type { TrendSeries } from "@/lib/seo/types";
 
 type Unit = "percent" | "count" | "position";
@@ -200,7 +199,7 @@ export function competitorPosition(row: OverviewRow, domain: string): number | n
   return row.competitorPositions[domain] ?? null;
 }
 
-export function trackedCountLabel(tracked: number, max: number = MAX_KEYWORDS_PER_SITE): string {
+export function trackedCountLabel(tracked: number, max: number): string {
   return `${tracked} / ${max} mots-clés suivis`;
 }
 

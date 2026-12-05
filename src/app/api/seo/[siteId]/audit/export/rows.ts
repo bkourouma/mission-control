@@ -19,7 +19,7 @@ export const truncationRow = (): CellValue[] => [TRUNCATION_NOTICE];
 
 // --- Problèmes ---------------------------------------------------------------------------------------------------
 
-export const PROBLEMS_HEADERS = ["Contrôle", "Identifiant", "Rapport", "Niveau", "Portée", "Pages concernées", "Occurrences", "Nouveaux"] as const;
+export const PROBLEMS_HEADERS = ["Contrôle", "Identifiant", "Rapport", "Niveau", "Portée", "Pages concernées", "Occurrences", "Nouveaux", "Impressions concernées", "Clics concernés"] as const;
 
 export function problemsToRows(issues: readonly IssueSummary[]): CellValue[][] {
   return issues.map((i) => [
@@ -31,6 +31,8 @@ export function problemsToRows(issues: readonly IssueSummary[]): CellValue[][] {
     i.scope === "site" ? null : i.pageCount,
     i.count,
     i.newCount, // nul sans audit précédent : cellule vide
+    i.impressions, // nul sans données Search Console ou pour un contrôle de site : cellule vide
+    i.clicks,
   ]);
 }
 
@@ -66,8 +68,12 @@ export function issuePagesToRows(rows: readonly IssuePageRow[]): CellValue[][] {
 // --- Pages filtrées de l'explorateur -----------------------------------------------------------------------------
 
 /** En-têtes en libellés français ; une clé inconnue garde sa clé (ne devrait pas arriver : la requête la refuse). */
-export function pageHeaders(columns: readonly string[]): string[] {
-  return columns.map((key) => getPageField(key)?.label ?? key);
+export const GSC_PAGE_HEADERS = ["Impressions (28 j)", "Clics (28 j)"] as const;
+
+/** `withGsc` : ajoute les colonnes Search Console (à n'utiliser que si le site a des données). */
+export function pageHeaders(columns: readonly string[], withGsc = false): string[] {
+  const headers = columns.map((key) => getPageField(key)?.label ?? key);
+  return withGsc ? [...headers, ...GSC_PAGE_HEADERS] : headers;
 }
 
 function listItem(item: unknown): string {
@@ -91,8 +97,12 @@ export function pageValueToCell(value: unknown): CellValue {
   return plainValue(value);
 }
 
-export function pagesToRows(columns: readonly string[], rows: readonly Record<string, unknown>[]): CellValue[][] {
-  return rows.map((r) => columns.map((c) => pageValueToCell(r[c])));
+/** Une ligne par page ; avec `withGsc`, deux cellules en plus (gscImpressions et gscClicks de la ligne, vides si nulles). */
+export function pagesToRows(columns: readonly string[], rows: readonly Record<string, unknown>[], withGsc = false): CellValue[][] {
+  return rows.map((r) => {
+    const cells = columns.map((c) => pageValueToCell(r[c]));
+    return withGsc ? [...cells, pageValueToCell(r.gscImpressions), pageValueToCell(r.gscClicks)] : cells;
+  });
 }
 
 // --- Lecture paginée avec plafond --------------------------------------------------------------------------------

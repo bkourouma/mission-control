@@ -156,6 +156,8 @@ export function parseBacklinksList(result: unknown): BacklinksList<BacklinkItem>
       pageFromRank: num(it.page_from_rank),
       domainFromCountry: upperCode(it.domain_from_country),
       spamScore: num(it.backlink_spam_score),
+      isBroken: typeof it.is_broken === "boolean" ? it.is_broken : null,
+      urlToStatusCode: num(it.url_to_status_code),
     };
   });
 }

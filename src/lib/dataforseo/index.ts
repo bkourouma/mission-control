@@ -38,3 +38,4 @@ export type {
   KeywordMetricResult,
   RankedKeywordItem,
 } from "./labs-parse";
+export * from "./locations-cache";

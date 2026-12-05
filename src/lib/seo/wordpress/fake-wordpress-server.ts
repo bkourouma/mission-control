@@ -21,6 +21,10 @@ export interface FakePost {
   excerpt: { raw: string; rendered: string };
   categories: number[];
   tags: number[];
+  /** Adresse de l'article (vide tant que WordPress ne l'a pas déduite). */
+  slug: string;
+  /** Métadonnées enregistrées (clés exposées par l'API REST ou écrites par `rankmath/v1/updateMeta`). */
+  meta: Record<string, string>;
 }
 
 export interface FakeWordPressOptions {
@@ -50,6 +54,15 @@ export interface FakeWordPressOptions {
   forceStatus?: Record<string, number>;
   /** Les mots de passe d'application sont désactivés : 501 {code:"application_passwords_disabled"}. */
   appPasswordsDisabled?: boolean;
+  /** Espaces de noms annoncés à la racine de l'API REST (défaut : `wp/v2`). Ex. `["wp/v2", "yoast/v1"]`. */
+  namespaces?: string[];
+  /**
+   * Clés de métadonnées exposées dans `meta` par l'API REST (écriture acceptée et renvoyée). Les autres clés envoyées dans
+   * `meta` sont ignorées en silence, comme le fait WordPress pour une clé non enregistrée. Défaut : aucune.
+   */
+  registeredMetaKeys?: string[];
+  /** La route `rankmath/v1/updateMeta` existe (sinon 404) : elle enregistre les clés reçues, qui deviennent lisibles ensuite. */
+  rankMathUpdateMeta?: boolean;
 }
 
 export interface RecordedRequest {
@@ -91,6 +104,7 @@ export async function startFakeWordPress(opts: FakeWordPressOptions = {}): Promi
     nextPostId: 100,
     nextTermId: 1000,
   };
+  const registeredMeta = new Set(opts.registeredMetaKeys ?? []);
   const requests: RecordedRequest[] = [];
   let baseUrl = "";
 
@@ -132,6 +146,12 @@ export async function startFakeWordPress(opts: FakeWordPressOptions = {}): Promi
     const title = str(input.title, previous?.title.raw ?? "");
     const content = str(input.content, previous?.content.raw ?? "");
     const excerpt = str(input.excerpt, previous?.excerpt.raw ?? "");
+    const meta: Record<string, string> = { ...(previous?.meta ?? {}) };
+    if (input.meta && typeof input.meta === "object" && !Array.isArray(input.meta)) {
+      for (const [key, value] of Object.entries(input.meta as Record<string, unknown>)) {
+        if (registeredMeta.has(key) && typeof value === "string") meta[key] = value;
+      }
+    }
     return {
       id,
       status: str(input.status, previous?.status ?? "draft"),
@@ -141,8 +161,13 @@ export async function startFakeWordPress(opts: FakeWordPressOptions = {}): Promi
       excerpt: { raw: excerpt, rendered: excerpt },
       categories: ids(input.categories, previous?.categories ?? []),
       tags: ids(input.tags, previous?.tags ?? []),
+      slug: str(input.slug, previous?.slug ?? ""),
+      meta,
     };
   };
+
+  /** Le post tel que l'API le renvoie : `meta` ne contient que les clés exposées. */
+  const present = (post: FakePost) => ({ ...post, meta: Object.fromEntries(Object.entries(post.meta).filter(([key]) => registeredMeta.has(key))) });
 
   const handle = (req: http.IncomingMessage, res: http.ServerResponse, rawBody: string) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -176,10 +201,12 @@ export async function startFakeWordPress(opts: FakeWordPressOptions = {}): Promi
 
     const clean = restPath.replace(/\/+$/, "");
     if (clean === "" || clean === "/") {
-      return send(res, 200, { name: "Site de test", namespaces: ["wp/v2"], authentication: { "application-passwords": {} }, routes: {} });
+      return send(res, 200, { name: "Site de test", namespaces: opts.namespaces ?? ["wp/v2"], authentication: { "application-passwords": {} }, routes: {} });
     }
-    if (!clean.startsWith("/wp/v2/")) return error(res, 404, "rest_no_route", "Aucune route ne correspond à l'URL et à la méthode de requête.");
-    const route = clean.slice("/wp/v2/".length);
+    let route: string;
+    if (clean.startsWith("/wp/v2/")) route = clean.slice("/wp/v2/".length);
+    else if (clean === "/rankmath/v1/updateMeta" && opts.rankMathUpdateMeta) route = "rankmath/updateMeta";
+    else return error(res, 404, "rest_no_route", "Aucune route ne correspond à l'URL et à la méthode de requête.");
 
     const status = forced(method, route);
     if (status !== undefined) {
@@ -211,11 +238,22 @@ export async function startFakeWordPress(opts: FakeWordPressOptions = {}): Promi
       state.tags.push(tag);
       return send(res, 201, tag);
     }
+    if (route === "rankmath/updateMeta" && method === "POST") {
+      const target = typeof input.objectID === "number" ? state.posts[input.objectID] : undefined;
+      if (!target || input.objectType !== "post") return error(res, 400, "rest_invalid_param", "Paramètre(s) non valide(s).");
+      for (const [key, value] of Object.entries((input.meta ?? {}) as Record<string, unknown>)) {
+        if (typeof value === "string") {
+          target.meta[key] = value;
+          registeredMeta.add(key);
+        }
+      }
+      return send(res, 200, { slug: "updateMeta" });
+    }
     if (route === "posts" && method === "POST") {
       const id = state.nextPostId++;
       const post = toPost(id, input);
       state.posts[id] = post;
-      return send(res, 201, post);
+      return send(res, 201, present(post));
     }
     const one = route.match(/^posts\/(\d+)$/);
     if (one && (method === "GET" || method === "POST")) {
@@ -225,9 +263,9 @@ export async function startFakeWordPress(opts: FakeWordPressOptions = {}): Promi
       if (method === "POST") {
         const updated = toPost(id, input, current);
         state.posts[id] = updated;
-        return send(res, 200, updated);
+        return send(res, 200, present(updated));
       }
-      return send(res, 200, current);
+      return send(res, 200, present(current));
     }
     return error(res, 404, "rest_no_route", "Aucune route ne correspond à l'URL et à la méthode de requête.");
   };

@@ -10,16 +10,26 @@ import {
   type AuditReportId,
   type AuditSeverity,
 } from "@/lib/seo/audit/types";
-import { filterIssues } from "../issues-logic";
+import { filterIssues, type IssuesSortMode } from "../issues-logic";
 import type { IssueRowView, SeverityCountsView } from "../types";
 import type { CheckView } from "./check-settings-logic";
 import type { CustomCheckView } from "./custom-checks-logic";
 
-export type ProblemsSearch = { report: AuditReportId | null; severity: AuditSeverity | null; checkId: string | null };
+/** `sort` : tri choisi dans l'adresse (`?tri=impact|gravite`) ; null : tri par défaut de l'écran. */
+export type ProblemsSearch = { report: AuditReportId | null; severity: AuditSeverity | null; checkId: string | null; sort: IssuesSortMode | null };
 export type RawSearch = Record<string, string | string[] | undefined>;
 
 /** Totaux d'occurrences de l'audit (IssueTotals de score-issues.ts). */
 export type ProblemsTotals = { checks: number; occurrences: number; error: number; warning: number; notice: number };
+
+/** Fenêtre Search Console de l'impact (IssuesImpact de score-issues.ts) ; `hasGscData` faux : pas de colonnes ni de tri par impact. */
+export type ProblemsImpact = {
+  hasGscData: boolean;
+  windowStart: string | null;
+  windowEnd: string | null;
+  /** Dernier jour Search Console (AAAA-MM-JJ) quand les données sont trop anciennes pour l'audit ; facultatif (absent : rien à signaler). */
+  staleLastDay?: string | null;
+};
 
 /** Données de l'écran, sérialisables (aucune date, aucune fonction). */
 export type ProblemsScreenData = {
@@ -28,6 +38,10 @@ export type ProblemsScreenData = {
   recalculating: boolean;
   linksTruncated: boolean;
   issues: IssueRowView[];
+  /** Impact Search Console : fenêtre et présence de données. */
+  impact: ProblemsImpact;
+  /** Tri par défaut choisi par le serveur (« impact » seulement si le site a des données Search Console). */
+  sort: IssuesSortMode;
   totals: ProblemsTotals;
   /** Compteurs de l'audit précédent (même lecture que la Vue d'ensemble) ; null sans audit précédent. */
   previousCounts: { error: number; warning: number; notice: number } | null;
@@ -56,16 +70,24 @@ function first(v: string | string[] | undefined): string | null {
   return typeof s === "string" && s.trim() ? s.trim() : null;
 }
 
-/** Lit `?rapport=&niveau=&controle=` ; toute valeur invalide est ignorée (jamais d'erreur). */
+/** Lit `?rapport=&niveau=&controle=&tri=` ; toute valeur invalide est ignorée (jamais d'erreur). */
 export function parseProblemsSearch(raw: RawSearch): ProblemsSearch {
   const report = first(raw.rapport);
   const severity = first(raw.niveau)?.toUpperCase() ?? null;
   const checkId = first(raw.controle);
+  const sort = first(raw.tri)?.toLowerCase();
   return {
     report: report && (AUDIT_REPORT_IDS as readonly string[]).includes(report) ? (report as AuditReportId) : null,
     severity: severity && (AUDIT_SEVERITIES as readonly string[]).includes(severity) ? (severity as AuditSeverity) : null,
     checkId: checkId && CHECK_ID_PATTERN.test(checkId) ? checkId : null,
+    sort: sort === "impact" ? "impact" : sort === "gravite" ? "severity" : null,
   };
+}
+
+/** Tri réellement appliqué : l'impact demande des données Search Console ; sinon la gravité, quoi que dise l'adresse. */
+export function effectiveSort(data: Pick<ProblemsScreenData, "impact" | "sort">, search: Pick<ProblemsSearch, "sort">): IssuesSortMode {
+  if (!data.impact?.hasGscData) return "severity";
+  return search.sort ?? data.sort ?? "impact";
 }
 
 /** Adresse de l'écran avec ses paramètres (adresse nue sans filtre ni contrôle). */
@@ -74,6 +96,7 @@ export function problemsHref(siteId: string, s: Partial<ProblemsSearch> = {}): s
   if (s.report) q.set("rapport", s.report);
   if (s.severity) q.set("niveau", s.severity);
   if (s.checkId) q.set("controle", s.checkId);
+  if (s.sort) q.set("tri", s.sort === "impact" ? "impact" : "gravite");
   const qs = q.toString();
   return `/seo/${encodeURIComponent(siteId)}/audit/problemes${qs ? `?${qs}` : ""}`;
 }

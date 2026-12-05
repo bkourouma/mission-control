@@ -110,6 +110,14 @@ describe("accès réel", () => {
     expect(calls[1]).toEqual({ url: "/api/seo/s%201/alertes/reglages", method: "PUT", body: { enabled: false } });
   });
 
+  it("alertes par e-mail : lecture et enregistrement sur la sous-route", async () => {
+    const calls = stubFetch({ json: { email: { enabled: false, to: null } } }, { json: { email: { enabled: true, to: "a@b.com" } } });
+    expect(await api.getEmailSettings()).toEqual({ enabled: false, to: null });
+    expect(await api.saveEmailSettings({ enabled: true, to: "a@b.com" })).toEqual({ enabled: true, to: "a@b.com" });
+    expect(calls[0]).toMatchObject({ url: "/api/seo/s%201/alertes/reglages/email", method: "GET" });
+    expect(calls[1]).toEqual({ url: "/api/seo/s%201/alertes/reglages/email", method: "PUT", body: { enabled: true, to: "a@b.com" } });
+  });
+
   it("règles : liste, création, modification, suppression", async () => {
     const calls = stubFetch(
       { json: { rules: [{ id: "r1" }] } },

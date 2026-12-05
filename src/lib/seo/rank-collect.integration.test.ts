@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDataForSeoClient } from "@/lib/dataforseo/client";
 import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend-prisma";
 import { createFakeDataForSeo, TEST_NOW, type FakeDataForSeo, type FakeDataForSeoOptions } from "@/lib/seo/rank-collect-testkit";
@@ -400,6 +400,31 @@ describe("collectRanks", () => {
     expect(await markers()).toHaveLength(0);
   });
 
+  it("(15) une question en conflit n'empêche pas d'enregistrer les suivantes, et l'erreur est journalisée", async () => {
+    await addSite("siteA");
+    await addKeyword("k1", "siteA", "audit seo");
+    await db.prisma.seoPaaQuestion.deleteMany();
+    const fake = fakeServer({ serpFor: (task) => ({ paaQuestions: task.device === "desktop" ? ["Q1 ?", "Q2 ?", "Q3 ?"] : [] }) });
+    await pass(fake);
+    // Conflit simulé sur la deuxième question (comme une écriture concurrente qui heurte l'unicité).
+    await db.prisma.$executeRawUnsafe(
+      `CREATE TRIGGER paa_conflit BEFORE INSERT ON SeoPaaQuestion WHEN NEW.question = 'Q2 ?' BEGIN SELECT RAISE(ABORT, 'conflit simulé'); END`,
+    );
+    const erreur = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const report = await pass(fake);
+      expect(report).toMatchObject({ ingested: 2, ingestErrors: 0 });
+      expect(await db.prisma.seoRankCheck.count()).toBe(2);
+      const questions = (await db.prisma.seoPaaQuestion.findMany({ orderBy: { question: "asc" } })).map((r) => r.question);
+      expect(questions).toEqual(["Q1 ?", "Q3 ?"]);
+      expect(erreur).toHaveBeenCalledTimes(1);
+    } finally {
+      erreur.mockRestore();
+      await db.prisma.$executeRawUnsafe("DROP TRIGGER IF EXISTS paa_conflit");
+      await db.prisma.seoPaaQuestion.deleteMany();
+    }
+  });
+
   it("(11) portée SUBFOLDER : premier résultat dont l'URL est dans le dossier", async () => {
     await addSite("siteSub", { scope: "SUBFOLDER", scopeValue: "exemple.com/blog" });
     await addKeyword("k1", "siteSub", "conseils");
@@ -690,5 +715,37 @@ describe("relevé à la demande (:od)", () => {
     const failures = await events(["failure"]);
     expect(failures.every((f) => f.type === "failure" && f.source === "post" && f.siteId === "siteA" && !f.onDemand)).toBe(true);
     expect(failures.map((f) => (f.type === "failure" ? f.tag : null)).sort()).toEqual([`acc:k1:d:2384:${WEEK}`, `acc:k1:m:2384:${WEEK}`]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// Suivi par ville
+// ─────────────────────────────────────────────────────────────
+
+describe("suivi par ville", () => {
+  it("un mot-clé avec le lieu d'une ville : la tâche postée et le relevé portent ce lieu, les autres gardent le pays du site", async () => {
+    const CITY_CODE = 1010646; // lieu d'une ville du pays du site (valeur de test)
+    await addSite("siteVille");
+    await addKeyword("k1", "siteVille", "agence web", { locationCode: CITY_CODE, locationLabel: "Abidjan, Côte d'Ivoire" });
+    await addKeyword("k2", "siteVille", "audit seo");
+    const fake = fakeServer();
+    await pass(fake);
+
+    const body = fake.postBodies[0]!;
+    expect(body.map((b) => [b.keyword, b.device, b.location_code, b.tag])).toEqual([
+      ["agence web", "desktop", CITY_CODE, `acc:k1:d:${CITY_CODE}:${WEEK}`],
+      ["agence web", "mobile", CITY_CODE, `acc:k1:m:${CITY_CODE}:${WEEK}`],
+      ["audit seo", "desktop", 2384, `acc:k2:d:2384:${WEEK}`],
+      ["audit seo", "mobile", 2384, `acc:k2:m:2384:${WEEK}`],
+    ]);
+    expect(fake.tasks.filter((t) => t.keyword === "agence web").every((t) => t.locationCode === CITY_CODE)).toBe(true);
+
+    expect(await pass(fake)).toMatchObject({ ingested: 4, ingestErrors: 0 });
+    const rows = await checks();
+    expect(rows.filter((r) => r.keywordId === "k1").map((r) => [r.device, r.locationCode, r.siteId])).toEqual([
+      ["desktop", CITY_CODE, "siteVille"],
+      ["mobile", CITY_CODE, "siteVille"],
+    ]);
+    expect(rows.filter((r) => r.keywordId === "k2").map((r) => r.locationCode)).toEqual([2384, 2384]);
   });
 });

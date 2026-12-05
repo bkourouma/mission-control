@@ -4,14 +4,17 @@ import { MAX_PROMPTS_PER_SITE } from "@/lib/seo/ai-visibility/types";
 import {
   answersLabel,
   applyMatrixView,
+  brandRankLabel,
   canAddPrompt,
   canResumeRun,
   canStartRun,
+  cellInsightText,
   cellDescription,
   cellShortText,
   cellStateLabel,
   DEFAULT_MATRIX_VIEW,
   filterMatrixRows,
+  formatAverageRank,
   formatScorePercent,
   formatSharePercent,
   formatUsd,
@@ -20,13 +23,17 @@ import {
   resumeQuoteLabel,
   importSummary,
   mentionLabel,
+  type MatrixView,
   modelLabelOf,
   overallSentence,
   promptCounterLabel,
   runProgress,
   runStateLabel,
   safeHttpUrl,
+  sentimentSentence,
   sortMatrixRows,
+  suggestionTemplateLabel,
+  validatePersonaInput,
   validatePromptInput,
 } from "./logic";
 
@@ -77,11 +84,11 @@ describe("libellés", () => {
   });
 
   it("description d'une cellule avec le rang de la source", () => {
-    expect(plain(cellDescription({ model: "m", state: "cited", kind: "source", sourceRank: 2, resultId: "x" }))).toBe("Cité dans les sources (source n° 2)");
-    expect(cellDescription({ model: "m", state: "not_cited", kind: "none", sourceRank: null, resultId: "x" })).toBe("Non cité");
-    expect(cellShortText({ model: "m", state: "cited", kind: "both", sourceRank: 1, resultId: "x" })).toBe("Cité · sources + texte");
-    expect(cellShortText({ model: "m", state: "cited", kind: "text", sourceRank: null, resultId: "x" })).toBe("Cité · texte");
-    expect(cellShortText({ model: "m", state: "cited", kind: "source", sourceRank: 3, resultId: "x" })).toBe("Cité · source 3");
+    expect(plain(cellDescription({ model: "m", state: "cited", kind: "source", sourceRank: 2, brandRank: null, sentiment: null, resultId: "x" }))).toBe("Cité dans les sources (source n° 2)");
+    expect(cellDescription({ model: "m", state: "not_cited", kind: "none", sourceRank: null, brandRank: null, sentiment: null, resultId: "x" })).toBe("Non cité");
+    expect(cellShortText({ model: "m", state: "cited", kind: "both", sourceRank: 1, brandRank: null, sentiment: null, resultId: "x" })).toBe("Cité · sources + texte");
+    expect(cellShortText({ model: "m", state: "cited", kind: "text", sourceRank: null, brandRank: null, sentiment: null, resultId: "x" })).toBe("Cité · texte");
+    expect(cellShortText({ model: "m", state: "cited", kind: "source", sourceRank: 3, brandRank: null, sentiment: null, resultId: "x" })).toBe("Cité · source 3");
   });
 
   it("libellé de modèle : celui de l'aperçu, sinon calculé", () => {
@@ -126,7 +133,7 @@ describe("progression", () => {
 
 const row = (id: string, text: string, states: VisibilityMatrixRow["cells"][number]["state"][], active = true): VisibilityMatrixRow => ({
   promptId: id, promptText: text, active,
-  cells: states.map((state, i) => ({ model: `m${i}`, state, kind: state === "cited" ? "source" : "none", sourceRank: state === "cited" ? 1 : null, resultId: `${id}-${i}` })),
+  cells: states.map((state, i) => ({ model: `m${i}`, state, kind: state === "cited" ? "source" : "none", sourceRank: state === "cited" ? 1 : null, brandRank: null, sentiment: null, resultId: `${id}-${i}` })),
 });
 const rows = [
   row("1", "Quelle agence choisir ?", ["cited", "cited", "not_cited"]),
@@ -176,8 +183,8 @@ describe("règles des boutons", () => {
     expect(canAddPrompt(MAX_PROMPTS_PER_SITE - 1).allowed).toBe(true);
     const full = canAddPrompt(MAX_PROMPTS_PER_SITE);
     expect(full.allowed).toBe(false);
-    expect(full.reason).toContain("20");
-    expect(promptCounterLabel(8)).toBe("8/20");
+    expect(full.reason).toContain("50");
+    expect(promptCounterLabel(8)).toBe("8/50");
   });
   it("résumé d'un import", () => {
     expect(importSummary({ added: 3, skippedDuplicates: 1, skippedNoRoom: 0 })).toBe("3 invites ajoutées, 1 doublon ignoré.");
@@ -210,5 +217,66 @@ describe("adresses de sources", () => {
     expect(safeHttpUrl("https://user:pass@exemple.com")).toBeNull();
     expect(safeHttpUrl("pas une adresse")).toBeNull();
     expect(safeHttpUrl(null)).toBeNull();
+  });
+});
+
+describe("rang de la marque, tonalité estimée et filtres", () => {
+  it("libellés : la tonalité est toujours présentée comme une estimation", () => {
+    expect(sentimentSentence("positive")).toBe("Tonalité estimée : positive");
+    expect(sentimentSentence("negative")).toBe("Tonalité estimée : négative");
+    expect(sentimentSentence("neutral")).toBe("Tonalité estimée : neutre");
+    expect(sentimentSentence(null)).toBe("Tonalité estimée : non évaluée");
+    expect(plain(brandRankLabel(2) ?? "")).toBe("n° 2");
+    expect(brandRankLabel(null)).toBeNull();
+    expect(brandRankLabel(0)).toBeNull();
+    expect(formatAverageRank(1.75)).toBe("1,8");
+    expect(formatAverageRank(null)).toBe("—");
+  });
+  it("texte complémentaire d'une cellule : rien pour une ancienne donnée", () => {
+    expect(cellInsightText({ brandRank: null, sentiment: null })).toBeNull();
+    expect(plain(cellInsightText({ brandRank: 1, sentiment: "positive" }) ?? "")).toBe("Rang n° 1 · tonalité estimée : positive");
+    // Tonalité stockée mais marque non nommée dans le texte (pas de rang) : aucune tonalité affichée.
+    expect(cellInsightText({ brandRank: null, sentiment: "neutral" })).toBeNull();
+    expect(plain(cellInsightText({ brandRank: 2, sentiment: null }) ?? "")).toBe("Rang n° 2");
+  });
+  const cell = (state: "cited" | "not_cited" | "failed" | "pending", kind: "none" | "text" | "source" | "both", sentiment: "positive" | "neutral" | "negative" | null = null) => ({
+    model: "m", state, kind, sourceRank: null, brandRank: sentiment ? 1 : null, sentiment, resultId: "r",
+  });
+  const mrows: VisibilityMatrixRow[] = [
+    { promptId: "a", promptText: "Invite A", active: true, cells: [cell("cited", "text", "positive"), cell("not_cited", "none")] },
+    { promptId: "b", promptText: "Invite B", active: true, cells: [cell("cited", "source"), cell("cited", "both", "negative")] },
+    { promptId: "c", promptText: "Invite C", active: true, cells: [cell("pending", "none"), cell("failed", "none")] },
+    { promptId: "d", promptText: "Invite D", active: true, cells: [cell("cited", "source")] },
+  ];
+  const ids = (v: Partial<MatrixView>) => filterMatrixRows(mrows, { ...DEFAULT_MATRIX_VIEW, ...v }).map((r) => r.promptId);
+  it("filtre par tonalité estimée", () => {
+    expect(ids({ sentiment: "positive" })).toEqual(["a"]);
+    expect(ids({ sentiment: "negative" })).toEqual(["b"]);
+    expect(ids({ sentiment: "neutral" })).toEqual([]);
+    expect(ids({ sentiment: "all" })).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("filtre par tonalité : une cellule sans marque nommée (sans rang) n'a pas de tonalité", () => {
+    const orphan = { model: "m", state: "cited" as const, kind: "source" as const, sourceRank: 1, brandRank: null, sentiment: "positive" as const, resultId: "r" };
+    const rows = [{ promptId: "z", promptText: "z", active: true, cells: [orphan] }] as unknown as Parameters<typeof filterMatrixRows>[0];
+    expect(filterMatrixRows(rows, { ...DEFAULT_MATRIX_VIEW, sentiment: "positive" })).toEqual([]);
+    expect(filterMatrixRows(rows, { ...DEFAULT_MATRIX_VIEW, sentiment: "all" })).toHaveLength(1);
+  });
+  it("filtre marque citée / non citée dans le texte (d'après le type de mention, valable pour les anciennes données)", () => {
+    expect(ids({ textMention: "in_text" })).toEqual(["a", "b"]);
+    expect(ids({ textMention: "not_in_text" })).toEqual(["a", "b", "d"]);
+  });
+  it("filtres combinés avec le statut ; appelable sans les nouveaux champs", () => {
+    expect(ids({ sentiment: "negative", status: "not_cited" })).toEqual([]);
+    expect(filterMatrixRows(mrows, { query: "", status: "all", hideInactive: false })).toHaveLength(4);
+  });
+  it("profil de l'internaute : validé comme côté serveur", () => {
+    expect(validatePersonaInput("  un   acheteur ")).toEqual({ ok: true, persona: "un acheteur" });
+    expect(validatePersonaInput("   ")).toEqual({ ok: true, persona: null });
+    expect(validatePersonaInput("x".repeat(121))).toMatchObject({ ok: false, message: expect.stringContaining("120") });
+  });
+  it("libellés des gabarits de propositions", () => {
+    expect(suggestionTemplateLabel("compare")).toBe("Comparatif");
+    expect(suggestionTemplateLabel("price")).toBe("Prix");
   });
 });

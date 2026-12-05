@@ -30,6 +30,49 @@ beforeEach(async () => {
   auditId = (await seedAudit(t, siteId)).id;
 });
 
+describe("createSecurityAggregator", () => {
+  const OK = { hsts: true, csp: true, xContentTypeOptions: true, xFrameOptions: true, referrerPolicy: true };
+  const aggregate = (pages: Partial<PageRow>[]) => {
+    const agg = data.createSecurityAggregator();
+    pages.forEach((p, i) => agg.add(makePage({ id: i + 1, ...p })));
+    return agg.result();
+  };
+
+  it("aucune page mesurée (colonnes nulles) : résultat nul", () => {
+    expect(aggregate([{ securityHeaders: null }, { securityHeaders: undefined }])).toBeNull();
+    expect(aggregate([])).toBeNull();
+  });
+  it("compte pages mesurées et pages sans l'en-tête, adresses d'exemple dans l'ordre d'arrivée", () => {
+    const r = aggregate([
+      { url: `${H}/a`, securityHeaders: { ...OK, csp: false } },
+      { url: `${H}/b`, securityHeaders: OK },
+      { url: `${H}/c`, securityHeaders: { ...OK, csp: false, referrerPolicy: false } },
+    ])!;
+    expect(r.csp).toEqual({ pages: 2, measuredPages: 3, sampleUrls: [`${H}/a`, `${H}/c`] });
+    expect(r.referrerPolicy).toEqual({ pages: 1, measuredPages: 3, sampleUrls: [`${H}/c`] });
+    expect(r.hsts).toEqual({ pages: 0, measuredPages: 3, sampleUrls: [] });
+  });
+  it("ignore les pages non HTML, en erreur ou redirigées ; HSTS seulement pour les pages HTTPS (adresse finale d'abord)", () => {
+    const none = { ...OK, hsts: false, csp: false };
+    const r = aggregate([
+      { url: `${H}/pdf`, contentType: "application/pdf", securityHeaders: none },
+      { url: `${H}/404`, statusCode: 404, securityHeaders: none },
+      { url: `${H}/301`, statusCode: 301, securityHeaders: none },
+      { url: "http://exemple.com/http", canonical: "http://exemple.com/http", securityHeaders: none },
+      { url: "http://exemple.com/vers-https", canonical: "http://exemple.com/vers-https", finalUrl: "https://exemple.com/vers-https", securityHeaders: none },
+      { url: `${H}/vers-http`, finalUrl: "http://exemple.com/vers-http", securityHeaders: none },
+    ])!;
+    expect(r.csp.measuredPages).toBe(3);
+    expect(r.csp.pages).toBe(3);
+    expect(r.hsts).toEqual({ pages: 1, measuredPages: 1, sampleUrls: ["http://exemple.com/vers-https"] });
+  });
+  it("plafonne les adresses d'exemple à 10 sans plafonner les comptes", () => {
+    const r = aggregate(Array.from({ length: 25 }, (_, i) => ({ url: `${H}/p${i}`, securityHeaders: { ...OK, csp: false } })))!;
+    expect(r.csp.pages).toBe(25);
+    expect(r.csp.sampleUrls).toEqual(Array.from({ length: 10 }, (_, i) => `${H}/p${i}`));
+  });
+});
+
 describe("iteratePageRows", () => {
   it("parcourt toutes les pages par lots, sur l'identifiant croissant, listes décodées, sans mélanger les audits", async () => {
     const other = await seedAudit(t, siteId);

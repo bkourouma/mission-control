@@ -25,6 +25,8 @@ export interface FakeTask {
 export interface FakeSerpSpec {
   results?: Array<{ domain: string; url: string }>;
   features?: Partial<Record<SerpFeature, string[]>>;
+  /** Questions « Autres questions posées » : ajoutées à l'élément people_also_ask (créé au besoin), forme `title` + `expanded_element`. */
+  paaQuestions?: string[];
 }
 
 export interface FakeDataForSeoOptions {
@@ -75,6 +77,16 @@ export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, dateti
       rank_absolute: abs++,
       items: (domains ?? []).map((d) => ({ type: `${feature}_element`, domain: d, url: `https://${d}/source` })),
     });
+  }
+  if (spec.paaQuestions && spec.paaQuestions.length > 0) {
+    const questions = spec.paaQuestions.map((title) => ({
+      type: "people_also_ask_element",
+      title,
+      expanded_element: [{ type: "people_also_ask_expanded_element", title: `Réponse : ${title}`, url: "https://reponse.example.org/a", domain: "reponse.example.org" }],
+    }));
+    const existing = items.find((it) => it.type === "people_also_ask");
+    if (existing) (existing.items as unknown[]).push(...questions);
+    else items.push({ type: "people_also_ask", rank_group: 1, rank_absolute: abs++, items: questions });
   }
   return {
     id: task.id,

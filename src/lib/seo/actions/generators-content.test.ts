@@ -299,13 +299,22 @@ describe("trackedKeywordWithoutDocumentIdeas", () => {
   it("champs, titre et justification", () => {
     const [c] = trackedKeywordWithoutDocumentIdeas([kw({ volume: 320, position: 14 })], []);
     expect(c).toMatchObject({ type: "content", source: "writing", rule: "tracked-keyword-without-document", subject: "plomberie lyon", keyword: "plomberie lyon", page: "/plomberie" });
-    expect(c.title).toBe("Créer un contenu pour « plomberie lyon »");
+    expect(c.title).toBe("Optimiser la page /plomberie pour « plomberie lyon »");
     expect(rationaleOf(c)).toEqual({ mot_cle: "plomberie lyon", page_cible: "/plomberie", volume_mensuel: 320, position_actuelle: 14 });
+  });
+
+  it("avec page cible : titre « Optimiser », sans page cible : titre « Créer un contenu » ; règle et sujet identiques", () => {
+    const [withPage] = trackedKeywordWithoutDocumentIdeas([kw({ page: "https://exemple.com/plomberie" })], []);
+    const [noPage] = trackedKeywordWithoutDocumentIdeas([kw({ page: null })], []);
+    expect(withPage.title).toBe("Optimiser la page https://exemple.com/plomberie pour « plomberie lyon »");
+    expect(noPage.title).toBe("Créer un contenu pour « plomberie lyon »");
+    expect([withPage.rule, withPage.subject]).toEqual([noPage.rule, noPage.subject]);
   });
 
   it("page cible vide : « à créer », page nulle", () => {
     const [c] = trackedKeywordWithoutDocumentIdeas([kw({ page: "  " })], []);
     expect(c.page).toBeNull();
+    expect(c.title).toBe("Créer un contenu pour « plomberie lyon »");
     expect(rationaleOf(c).page_cible).toBe("à créer");
     expect(c.priority).toBe("medium");
   });

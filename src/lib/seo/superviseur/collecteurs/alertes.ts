@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
-import { parseAlertDetail, type AlertDetail, type SeoAlertKind } from "@/lib/seo/alerts/types";
+import { dayLabel } from "@/lib/seo/alerts/anomaly";
+import { parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type SeoAlertKind } from "@/lib/seo/alerts/types";
 import type { RecommendationCandidate, RecommendationKind, RecommendationPriority } from "../types";
 import { contentKind, unchangedResult, type CollectSite, type Collector } from "./types";
 
@@ -19,13 +20,22 @@ function kindOf(type: string, site: Pick<CollectSite, "hasWordPress">): Recommen
     case "new_keywords":
       return contentKind(site);
     default:
-      return "EXTERNAL_MANUAL"; // traffic_drop, custom et types inconnus : à traiter à la main
+      return "EXTERNAL_MANUAL"; // traffic_drop, traffic_anomaly, custom et types inconnus : à traiter à la main
   }
 }
 
 const estUneUrl = (s: string) => /^https?:\/\//i.test(s.trim());
 
-function phrase(type: string, subject: string): string {
+/** Jour (AAAA-MM-JJ) encodé dans la clé `seo:traffic_anomaly:<site>:<jour>:<métrique>`, en toutes lettres (« 2 décembre »). */
+function jourDeLaClef(dedupKey: string): string | null {
+  const jour = dedupKey.split(":").at(-2);
+  return jour && /^\d{4}-\d{2}-\d{2}$/.test(jour) ? dayLabel(jour) : null;
+}
+
+/** « 62 % de clics en moins qu'un mardi habituel » (explication de l'alerte, sans le point final). */
+const explication = (d: AlertDetail) => (d.note ?? "").trim().replace(/\.$/, "");
+
+function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetail = {}): string {
   switch (type as SeoAlertKind) {
     case "page_error":
       return `La page ${subject} répond par une erreur : vérifiez-la et corrigez la cause.`;
@@ -41,6 +51,13 @@ function phrase(type: string, subject: string): string {
       return `De nouvelles requêtes entrent dans le top 10 (${subject}) : consolidez les pages concernées.`;
     case "traffic_drop":
       return `Le trafic a fortement baissé (${subject}) : cherchez la cause (saisonnalité, indexation, changement de site).`;
+    case "traffic_anomaly": {
+      // Seules les baisses arrivent ici (les hausses sont écartées à la lecture).
+      const jour = jourDeLaClef(dedupKey);
+      const quand = jour ? `Le ${jour}` : "Un jour récent";
+      const cause = explication(detail);
+      return `${quand}, le trafic de ${subject} a baissé de façon inhabituelle${cause ? ` (${cause})` : ""} : vérifiez si c'est ponctuel (panne, indexation, changement de site) avant d'agir.`;
+    }
     default:
       return `Une alerte personnalisée s'est déclenchée sur « ${subject} » : examinez la situation.`;
   }
@@ -64,6 +81,7 @@ export const collecteAlertes: Collector = async (ctx) => {
     const modifiees = await prisma.seoAlert.count({
       where: {
         siteId: ctx.site.id,
+        NOT: SILENT_ALERT_WHERE, // une hausse inhabituelle du trafic n'est pas un problème à traiter
         OR: [{ lastSeenAt: { gt: since } }, { resolvedAt: { gt: since } }, { firstSeenAt: { gt: since } }],
       },
     });
@@ -71,22 +89,25 @@ export const collecteAlertes: Collector = async (ctx) => {
   }
 
   const rows = await prisma.seoAlert.findMany({
-    where: { siteId: ctx.site.id, status: { in: ["OPEN", "SEEN"] }, kind: { not: "digest" } },
+    where: { siteId: ctx.site.id, status: { in: ["OPEN", "SEEN"] }, kind: { not: "digest" }, NOT: SILENT_ALERT_WHERE },
     orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }],
   });
 
-  const candidates: RecommendationCandidate[] = rows.map((a) => ({
-    siteId: ctx.site.id,
-    source: "ALERT",
-    key: a.dedupKey,
-    sourceRef: a.id,
-    title: a.title,
-    detail: phrase(a.kind, a.subject),
-    rationale: rationaleOf(parseAlertDetail(a.detail)),
-    pageUrl: estUneUrl(a.subject) ? a.subject.trim() : null,
-    priority: PRIORITE[a.severity] ?? "MEDIUM",
-    kind: kindOf(a.kind, ctx.site),
-  }));
+  const candidates: RecommendationCandidate[] = rows.map((a) => {
+    const detail = parseAlertDetail(a.detail);
+    return {
+      siteId: ctx.site.id,
+      source: "ALERT",
+      key: a.dedupKey,
+      sourceRef: a.id,
+      title: a.title,
+      detail: phrase(a.kind, a.subject, a.dedupKey, detail),
+      rationale: rationaleOf(detail),
+      pageUrl: estUneUrl(a.subject) ? a.subject.trim() : null,
+      priority: PRIORITE[a.severity] ?? "MEDIUM",
+      kind: kindOf(a.kind, ctx.site),
+    };
+  });
   candidates.sort((a, b) => RANG[a.priority ?? "MEDIUM"] - RANG[b.priority ?? "MEDIUM"]); // tri stable : récentes d'abord
   return { source: "ALERT", unchanged: false, candidates };
 };

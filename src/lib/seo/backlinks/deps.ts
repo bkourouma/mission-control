@@ -2,6 +2,10 @@
  * Dépendances du service Backlinks. Tout est injectable : les tests passent un faux client, un cache et un compteur
  * de dépense en mémoire, et un client Prisma sur une base temporaire.
  */
+import {
+  createBacklinksIntersectionClient,
+  type BacklinksIntersectionClient,
+} from "@/lib/dataforseo/backlinks-intersection";
 import type { BacklinksClient } from "@/lib/dataforseo/backlinks-types";
 import { tryCreateDataForSeoClient } from "@/lib/dataforseo/client";
 import { DEFAULT_MONTHLY_CAP_USD, type EnvLike } from "@/lib/dataforseo/config";
@@ -20,6 +24,11 @@ export interface BacklinksDeps {
   ledger: SpendLedger;
   /** Crée le client à la demande ; null = identifiants absents. Absent = jamais d'appel possible. */
   client?: () => BacklinksClient | null;
+  /**
+   * Client de l'intersection de domaines (écart de liens avec les concurrents) ; null = identifiants absents.
+   * Absent = jamais d'appel possible.
+   */
+  intersection?: () => BacklinksIntersectionClient | null;
   env?: EnvLike;
   now?: () => Date;
   /** Plafond mensuel en dollars (défaut : `DATAFORSEO_MONTHLY_CAP_USD`). */
@@ -40,6 +49,7 @@ export function defaultBacklinksDeps(): BacklinksDeps {
     cache: sharedCache,
     ledger,
     client: () => tryCreateDataForSeoClient({ ledger, env })?.backlinks ?? null,
+    intersection: () => createBacklinksIntersectionClient({ ledger, env, capUsd: DEFAULT_MONTHLY_CAP_USD }),
     env,
     now: () => new Date(),
     capUsd: DEFAULT_MONTHLY_CAP_USD,
@@ -57,6 +67,11 @@ export function capOf(deps: Pick<BacklinksDeps, "capUsd">): number {
 /** Le client DataForSEO, ou null si les identifiants sont absents. */
 export function clientOf(deps: Pick<BacklinksDeps, "client">): BacklinksClient | null {
   return deps.client ? deps.client() : null;
+}
+
+/** Le client de l'intersection de domaines, ou null si les identifiants sont absents. */
+export function intersectionOf(deps: Pick<BacklinksDeps, "intersection">): BacklinksIntersectionClient | null {
+  return deps.intersection ? deps.intersection() : null;
 }
 
 export function storeOf(deps: Pick<BacklinksDeps, "prisma">): BacklinksStore {

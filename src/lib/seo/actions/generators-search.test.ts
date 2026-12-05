@@ -40,6 +40,18 @@ describe("gscWindow", () => {
   it("28 jours complets se terminant 2 jours avant aujourd'hui", () => {
     expect(gscWindow(NOW)).toEqual({ from: "2026-09-22", to: "2026-10-19" });
   });
+
+  it("non-régression : sans dernier jour connu ou avec des données à jour, fenêtre théorique inchangée", () => {
+    for (const latest of [undefined, null, "2026-10-19", "2026-10-20"]) expect(gscWindow(NOW, latest)).toEqual({ from: "2026-09-22", to: "2026-10-19" });
+  });
+
+  it("Google en retard de 2 jours : la fenêtre finit au dernier jour livré et garde 28 jours", () => {
+    expect(gscWindow(NOW, "2026-10-17")).toEqual({ from: "2026-09-20", to: "2026-10-17" });
+  });
+
+  it("données arrêtées depuis 10 jours : fenêtre théorique inchangée (aucune comparaison dans ces règles)", () => {
+    expect(gscWindow(NOW, "2026-10-09")).toEqual({ from: "2026-09-22", to: "2026-10-19" });
+  });
 });
 
 describe("strikingDistanceIdeas", () => {

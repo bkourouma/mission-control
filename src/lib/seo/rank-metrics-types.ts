@@ -187,6 +187,35 @@ export interface RankKeywordMetric {
   cpc: number | null;
 }
 
+/** Courbe de taux de clic utilisée par une vue (visibilité, trafic estimé, part de voix). */
+export interface CtrCurveInfo {
+  /** `calibrated` : calibrée sur les données Search Console du site ; `standard` : moyenne du marché (`rank-ctr.ts`). */
+  source: "calibrated" | "standard";
+  /** Appareil de la courbe calibrée (`all` = tous appareils) ; null pour la courbe standard. */
+  device: "all" | "desktop" | "mobile" | null;
+  /** Impressions Search Console de l'échantillon (hors requêtes de marque) ; 0 pour la courbe standard. */
+  sampleImpressions: number;
+  /** Date du calcul (ISO) ; null pour la courbe standard. */
+  computedAt: string | null;
+}
+
+/** Courbe portée par le jeu de données : l'information affichée et ses 20 points (positions 1 à 20, fraction 0..1). */
+export interface RankCtrCurve extends CtrCurveInfo {
+  points: number[];
+}
+
+/**
+ * D'où vient la « demande » (recherches mensuelles) des mots-clés relevés d'une vue : volume de recherche connu, impressions Google
+ * de la requête exacte (Search Console, faute de volume), ou rien (le mot-clé ne compte pas dans le trafic estimé).
+ */
+export interface DemandCoverage {
+  /** Mots-clés relevés pris en compte. */
+  keywords: number;
+  withVolume: number;
+  fromImpressions: number;
+  withoutDemand: number;
+}
+
 /**
  * Tout ce qu'il faut pour calculer les vues, pour UN site, UN appareil, UN lieu et un jeu d'étiquettes.
  * `points` couvre la période courante, la période précédente (si comparée) et au moins 98 jours avant la dernière
@@ -210,6 +239,13 @@ export interface RankDataset {
    * Jamais mélangés à `points`. Absent = non lus.
    */
   otherDevice?: { device: RankDevice; points: RankPoint[] };
+  /** Courbe de taux de clic calibrée du site (voir `rank-ctr-calibration.ts`). Absente = courbe standard (`ctrAt`). */
+  ctrCurve?: RankCtrCurve;
+  /**
+   * Demande mensuelle d'après les impressions Google (Search Console, requête exacte, 28 derniers jours ramenés au mois) des mots-clés
+   * SANS volume connu. Clé = RankKeyword.id ; absent = aucune impression. Ne sert qu'au trafic estimé (jamais aux poids de visibilité).
+   */
+  demand?: Record<string, number>;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -222,7 +258,10 @@ export interface RankIndicators {
   checked: number;
   /** Visibilité en % (0-100, 1 décimale) : Σ(CTR de la position × poids) ÷ Σ poids, poids = volume (voir `rank-metrics.ts`). */
   visibilityPct: number | null;
-  /** Trafic estimé mensuel = Σ volume × CTR ; mots-clés sans volume = 0. Entier. */
+  /**
+   * Trafic estimé mensuel = Σ demande × CTR, demande = volume, à défaut impressions Google ramenées au mois (`RankDataset.demand`) ;
+   * mots-clés sans aucune demande = 0. Entier.
+   */
   estimatedTraffic: number | null;
   /**
    * ANCIENNE position moyenne « pénalisée » (non classé = 100), conservée pour les lecteurs hors Positions (rapports, tableau de bord).
@@ -302,7 +341,10 @@ export interface KeywordMove {
   /** previousPosition − position quand les deux sont classés ; sinon null. Positif = le site monte. */
   places: number | null;
   kind: MoveKind;
-  /** Visites mensuelles gagnées (positif) ou perdues (négatif) = volume × (CTR(maintenant) − CTR(avant)) ; null si volume inconnu ou mot-clé `new`. */
+  /**
+   * Visites mensuelles gagnées (positif) ou perdues (négatif) = demande × (CTR(maintenant) − CTR(avant)), demande = volume, à défaut
+   * impressions Google ; null si aucune demande n'est connue ou mot-clé `new`.
+   */
   trafficImpact: number | null;
   volume: number | null;
   url: string | null;
@@ -407,6 +449,11 @@ export interface BestKeyword {
   gscPosition?: number | null;
   /** Clics Google Search Console sur les 28 derniers jours, si disponible. */
   gscClicks?: number | null;
+  /**
+   * Demande mensuelle d'après les impressions Google de la requête exacte (Search Console, 28 derniers jours ramenés au mois), utilisée
+   * pour le trafic estimé parce que le volume de recherche est inconnu. Absent ou null = non utilisée (volume connu, ou aucune impression).
+   */
+  impressionDemand?: number | null;
 }
 
 /** Page d'arrivée : une URL du site qui se classe, d'après la dernière semaine. */
@@ -467,6 +514,10 @@ export interface LandscapeView {
   topLosses: KeywordMove[];
   /** 10 pages d'arrivée au plus fort trafic estimé. */
   landingPages: LandingPage[];
+  /** Courbe de taux de clic utilisée par les indicateurs (calibrée sur les données du site ou standard). Absent = standard. */
+  ctrCurve?: CtrCurveInfo;
+  /** Origine de la demande des mots-clés relevés (volume, impressions Google, aucune). Absent = non calculée. */
+  demandCoverage?: DemandCoverage;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -512,6 +563,11 @@ export interface OverviewRow {
   previousWeek?: IsoDay | null;
   /** Position du même mot-clé sur l'autre appareil. */
   otherDevice?: OtherDevicePosition;
+  /**
+   * Demande mensuelle d'après les impressions Google de la requête exacte (Search Console, 28 derniers jours ramenés au mois), utilisée
+   * pour le trafic estimé parce que le volume de recherche est inconnu. Absent ou null = non utilisée (volume connu, ou aucune impression).
+   */
+  impressionDemand?: number | null;
 }
 
 export interface OverviewView {
@@ -534,6 +590,10 @@ export interface OverviewView {
   competitors: { domain: string; name: string | null }[];
   /** Propositions de l'Agent SEO (statut PROPOSED) du site, pour les valider ou les écarter. Les mots-clés écartés ou retirés viennent de `rank-keyword-admin.ts`. */
   proposals: ProposedKeyword[];
+  /** Courbe de taux de clic utilisée par les indicateurs (calibrée sur les données du site ou standard). Absent = standard. */
+  ctrCurve?: CtrCurveInfo;
+  /** Origine de la demande des mots-clés relevés (volume, impressions Google, aucune). Absent = non calculée. */
+  demandCoverage?: DemandCoverage;
 }
 
 export interface ProposedKeyword {
@@ -563,6 +623,11 @@ export interface PageKeyword {
   estimatedTraffic: number | null;
   /** Cette page est la page cible du mot-clé. */
   isTarget: boolean;
+  /**
+   * Demande mensuelle d'après les impressions Google de la requête exacte (Search Console, 28 derniers jours ramenés au mois), utilisée
+   * pour le trafic estimé parce que le volume de recherche est inconnu. Absent ou null = non utilisée (volume connu, ou aucune impression).
+   */
+  impressionDemand?: number | null;
 }
 
 export interface PageRow {
@@ -620,6 +685,11 @@ export interface CannibalizedKeyword {
   urls: CannibalizingUrl[];
   /** Trafic estimé mensuel concerné (volume × CTR de la meilleure position). */
   estimatedTraffic: number | null;
+  /**
+   * Demande mensuelle d'après les impressions Google de la requête exacte (Search Console, 28 derniers jours ramenés au mois), utilisée
+   * pour le trafic estimé parce que le volume de recherche est inconnu. Absent ou null = non utilisée (volume connu, ou aucune impression).
+   */
+  impressionDemand?: number | null;
 }
 
 export interface CannibalizationView {

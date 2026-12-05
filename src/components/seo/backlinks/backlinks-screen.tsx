@@ -13,8 +13,10 @@ import { ComparisonPanel } from "./comparison-panel";
 import { DiffPanel } from "./diff-panel";
 import { DomainsTable } from "./domains-table";
 import { KpiCards } from "./kpi-cards";
+import { LinkGapPanel } from "./link-gap-panel";
 import { LinksTable } from "./links-table";
 import { EmptyState, LaunchNotice, LoadError, MethodNote, SuccessNotice } from "./notices";
+import { ReclaimPanel } from "./reclaim-panel";
 import { resolveTab, successMessage, TAB_LABELS, visibleTabs, type BacklinksTab } from "./screen-logic";
 import { SurveyPanel } from "./survey-panel";
 import { useBacklinks } from "./use-backlinks";
@@ -85,7 +87,7 @@ export function BacklinksScreen({ siteId }: { siteId: string }) {
         <EmptyState domain={overview.domain} />
       ) : (
         <>
-          <KpiCards latest={overview.latest} previous={overview.previous} />
+          <KpiCards latest={overview.latest} previous={overview.previous} distributions={overview.distributions} />
           <AuthorityChart siteId={siteId} series={overview.series} distributions={overview.distributions} />
         </>
       )}
@@ -97,7 +99,9 @@ export function BacklinksScreen({ siteId }: { siteId: string }) {
           {active === "liens" && latestId && <LinksTable siteId={siteId} snapshotId={latestId} />}
           {active === "ancres" && overview.distributions && <AnchorsPanel siteId={siteId} distributions={overview.distributions} />}
           {active === "diff" && <DiffPanel siteId={siteId} diff={overview.diff} />}
+          {active === "recuperer" && latestId && <ReclaimPanel siteId={siteId} />}
           {active === "concurrents" && <ComparisonPanel siteId={siteId} competitors={overview.competitors} />}
+          {active === "ecart" && <LinkGapPanel siteId={siteId} />}
         </div>
       </div>
     </div>

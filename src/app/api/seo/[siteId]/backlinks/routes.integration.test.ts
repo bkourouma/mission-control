@@ -64,8 +64,8 @@ function fakeClient(failure?: Error): BacklinksClient {
         target: p.target, rank: 500, backlinks: 200, referringDomains: 40, referringMainDomains: 38, referringPages: 150, referringIps: 30,
         nofollowBacklinks: 20, dofollowBacklinks: 180, brokenBacklinks: 2, spamScore: 4, firstSeen: null, countries: {}, tlds: {}, linkTypes: {},
       }, 0.02),
-    referringDomains: () => run("domains", { total: 2, items: [{ domain: "a.com", rank: 300, backlinks: 2, referringPages: 1, firstSeen: "2026-09-01", lostDate: null, country: "FR", spamScore: null }, { domain: "b.com", rank: 100, backlinks: 1, referringPages: 1, firstSeen: null, lostDate: null, country: null, spamScore: null }] }, 0.1),
-    backlinks: () => run("links", { total: 1, items: [{ urlFrom: "https://a.com/p", urlTo: "https://exemple.com/", domainFrom: "a.com", anchor: "Exemple", dofollow: true, itemType: "anchor", firstSeen: "2026-09-01", lastSeen: "2026-10-01", isNew: false, isLost: false, domainFromRank: 300, pageFromRank: 200, domainFromCountry: "FR", spamScore: null }] }, 0.3),
+    referringDomains: () => run("domains", { total: 2, items: [{ domain: "a.com", rank: 300, backlinks: 2, referringPages: 1, firstSeen: "2026-09-01", lostDate: null, country: "FR", spamScore: 45 }, { domain: "b.com", rank: 100, backlinks: 1, referringPages: 1, firstSeen: null, lostDate: null, country: null, spamScore: null }] }, 0.1),
+    backlinks: () => run("links", { total: 1, items: [{ urlFrom: "https://a.com/p", urlTo: "https://exemple.com/", domainFrom: "a.com", anchor: "Exemple", dofollow: true, itemType: "anchor", firstSeen: "2026-09-01", lastSeen: "2026-10-01", isNew: false, isLost: false, domainFromRank: 300, pageFromRank: 200, domainFromCountry: "FR", spamScore: 60 }] }, 0.3),
     anchors: () => run("anchors", { total: 1, items: [{ anchor: "Exemple", backlinks: 3, referringDomains: 1, firstSeen: null, rank: null, spamScore: null }] }, 0.05),
     history: () => run("history", [], 0.04),
   };
@@ -210,6 +210,91 @@ describe("lectures : paramètres", () => {
     const no = await exportRoute.GET(get("/export?type=liens"), ctx<C<typeof exportRoute, "GET">>(siteId));
     expect(no.status).toBe(409);
     expect(await no.json()).toMatchObject({ code: "no_data" });
+  });
+});
+
+describe("score de spam et filtre « à surveiller »", () => {
+  it("chaque ligne porte spamScore (null si inconnu) ; surveiller=oui ne garde que les scores >= 30", async () => {
+    await launch();
+    const callsAfterSurvey = calls.length;
+    const d = ctx<C<typeof domaines, "GET">>(siteId);
+    const all = await (await domaines.GET(get("/domaines?tri=domaine&ordre=asc"), d)).json();
+    expect(all.items.map((i: { domain: string; spamScore: number | null }) => [i.domain, i.spamScore])).toEqual([["a.com", 45], ["b.com", null]]);
+
+    const watch = await (await domaines.GET(get("/domaines?surveiller=oui"), d)).json();
+    expect(watch).toMatchObject({ total: 1, page: 1 });
+    expect(watch.items[0]).toMatchObject({ domain: "a.com", spamScore: 45 });
+    expect((await (await domaines.GET(get("/domaines?surveiller=non"), d)).json()).total).toBe(2);
+
+    const bySpam = await (await domaines.GET(get("/domaines?tri=spam&ordre=desc"), d)).json();
+    expect(bySpam.items.map((i: { domain: string }) => i.domain)).toEqual(["a.com", "b.com"]);
+
+    const l = ctx<C<typeof liens, "GET">>(siteId);
+    const lk = await (await liens.GET(get("/liens"), l)).json();
+    expect(lk.items[0]).toMatchObject({ urlFrom: "https://a.com/p", spamScore: 60 });
+    expect((await (await liens.GET(get("/liens?surveiller=oui&dofollow=non"), l)).json()).total).toBe(0);
+    expect((await (await liens.GET(get("/liens?surveiller=oui&q=exemple"), l)).json()).total).toBe(1);
+    expect(calls).toHaveLength(callsAfterSurvey);
+  });
+
+  it("cache vide ou perdu : scores inconnus (null), aucune erreur, aucun appel", async () => {
+    await launch();
+    const callsAfterSurvey = calls.length;
+    state.deps = { ...state.deps, cache: createMemoryKeywordCache() };
+    const dom = await (await domaines.GET(get("/domaines"), ctx<C<typeof domaines, "GET">>(siteId))).json();
+    expect(dom.items.every((i: { spamScore: number | null }) => i.spamScore === null)).toBe(true);
+    const watch = await domaines.GET(get("/domaines?surveiller=oui"), ctx<C<typeof domaines, "GET">>(siteId));
+    expect(watch.status).toBe(200);
+    expect(await watch.json()).toMatchObject({ total: 0, items: [] });
+    expect(calls).toHaveLength(callsAfterSurvey);
+  });
+
+  it("spamAvailable : vrai avec des scores en cache, faux sans cache (domaines et liens, avec ou sans filtre)", async () => {
+    await launch();
+    const d = ctx<C<typeof domaines, "GET">>(siteId);
+    const l = ctx<C<typeof liens, "GET">>(siteId);
+    expect((await (await domaines.GET(get("/domaines"), d)).json()).spamAvailable).toBe(true);
+    expect((await (await domaines.GET(get("/domaines?surveiller=oui"), d)).json()).spamAvailable).toBe(true);
+    expect((await (await liens.GET(get("/liens"), l)).json()).spamAvailable).toBe(true);
+    state.deps = { ...state.deps, cache: createMemoryKeywordCache() };
+    expect((await (await domaines.GET(get("/domaines"), d)).json()).spamAvailable).toBe(false);
+    expect((await (await domaines.GET(get("/domaines?tri=spam"), d)).json()).spamAvailable).toBe(false);
+    expect((await (await liens.GET(get("/liens"), l)).json()).spamAvailable).toBe(false);
+  });
+
+  it("export : colonne « Score de spam » avec les scores, absente sans cache", async () => {
+    await launch();
+    const e = ctx<C<typeof exportRoute, "GET">>(siteId);
+    const withScores = await (await exportRoute.GET(get("/export?type=domaines"), e)).text();
+    expect(withScores).toContain("Score de spam (0-100)");
+    expect(withScores).toContain(";45");
+    expect(await (await exportRoute.GET(get("/export?type=liens"), e)).text()).toContain("Score de spam (0-100)");
+    state.deps = { ...state.deps, cache: createMemoryKeywordCache() };
+    expect(await (await exportRoute.GET(get("/export?type=domaines"), e)).text()).not.toContain("spam");
+    expect(await (await exportRoute.GET(get("/export?type=liens"), e)).text()).not.toContain("spam");
+  });
+
+  it("sans relevé : page vide ; paramètre invalide : 400 ; relevé d'un autre site : 404 même avec le filtre", async () => {
+    const empty = await domaines.GET(get("/domaines?surveiller=oui"), ctx<C<typeof domaines, "GET">>(siteId));
+    expect(await empty.json()).toMatchObject({ items: [], total: 0 });
+    expect(calls).toHaveLength(0);
+    const bad = await liens.GET(get("/liens?surveiller=peut-etre"), ctx<C<typeof liens, "GET">>(siteId));
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ code: "invalid_param" });
+    const other = await db.prisma.site.create({ data: { name: "B", domain: "b.com", scopeValue: "b.com", country: "ci", language: "fr" } });
+    const snap = await db.prisma.seoBacklinkSnapshot.create({ data: { siteId: other.id, date: "2026-10-01" } });
+    expect((await domaines.GET(get(`/domaines?releve=${snap.id}&surveiller=oui`), ctx<C<typeof domaines, "GET">>(siteId))).status).toBe(404);
+  });
+
+  it("un relevé ancien ne reçoit pas les scores du dernier relevé", async () => {
+    await launch();
+    const first = (await db.prisma.seoBacklinkSnapshot.findFirstOrThrow({ where: { siteId } })).id;
+    const old = await db.prisma.seoBacklinkSnapshot.create({ data: { siteId, date: "2026-01-01" } });
+    await db.prisma.seoReferringDomain.create({ data: { snapshotId: old.id, domain: "a.com", backlinks: 1 } });
+    const res = await (await domaines.GET(get(`/domaines?releve=${old.id}`), ctx<C<typeof domaines, "GET">>(siteId))).json();
+    expect(res.items[0]).toMatchObject({ domain: "a.com", spamScore: null });
+    const latest = await (await domaines.GET(get(`/domaines?releve=${first}`), ctx<C<typeof domaines, "GET">>(siteId))).json();
+    expect(latest.items.find((i: { domain: string }) => i.domain === "a.com").spamScore).toBe(45);
   });
 });
 

@@ -27,6 +27,8 @@ export const MAX_CONSECUTIVE_FAILURES = 4;
 export interface RunnerPair {
   promptId: string;
   promptText: string;
+  /** Profil de l'internaute (« Je suis … »), figé au lancement ; absent = aucun. */
+  persona?: string | null;
   model: string;
 }
 

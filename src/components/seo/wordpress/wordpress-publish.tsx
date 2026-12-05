@@ -17,13 +17,28 @@ import {
   type WordPressSendInfo,
   type WordPressTermsDto,
 } from "@/lib/seo/wordpress/types";
-import { canSubmit, describeStatus, formatSentAt, parseNewTagsInput, publishErrorHint, toggleId } from "./publish-logic";
+import {
+  canSubmit,
+  describeSeoFields,
+  describeSlug,
+  describeStatus,
+  describeStructuredData,
+  formatSentAt,
+  publishErrorHint,
+  SEO_FIELDS_OVERWRITE_NOTICE,
+  structuredDataEnabled,
+  structuredDataHelp,
+  toggleId,
+} from "./publish-logic";
 import { apiErrorMessage, getPublishState, getTerms, publishDocument, WordPressApiError } from "./wordpress-api";
-import { initialDialogState, isHttpUrl, publishButtonLabel, type DialogFormState } from "./wordpress-logic";
+import { alreadyPublishedNotice } from "@/components/seo/writing/publication-logic";
+import { buildPublishRequest, initialDialogState, isHttpUrl, publishButtonLabel, type DialogFormState } from "./wordpress-logic";
 
 export interface PublishError {
   message: string;
   code?: string;
+  /** Adresse publique de l'article déjà en ligne, si connue. */
+  liveUrl?: string;
 }
 
 /** Résumé permanent du dernier envoi (statut, date, lien). */
@@ -40,8 +55,29 @@ export function PreviousSendSummary({ previous, now }: { previous: WordPressSend
   );
 }
 
+/** Messages après l'envoi : titre SEO et méta-description (extension SEO), données structurées. */
+export function SendResultNotices({ result, requestedStructuredData }: { result: WordPressPublishResultDto; requestedStructuredData: boolean }) {
+  const seo = describeSeoFields(result.seoFields);
+  const structured = describeStructuredData(requestedStructuredData, result.structuredDataIncluded);
+  if (!seo && !structured) return null;
+  return (
+    <div role="status" className="min-w-0 space-y-1 break-words text-xs text-muted-foreground">
+      {seo && <p className={seo.tone === "warn" ? "text-foreground" : undefined}>{seo.text}</p>}
+      {structured && <p>{structured}</p>}
+    </div>
+  );
+}
+
 export interface PublishFormProps {
   title: string;
+  /** Adresse (slug) qui sera transmise ; absente ou `null` : aucune. */
+  slug?: string | null;
+  /** Le texte a des données structurées valides (la case « Inclure » est alors utilisable). */
+  hasStructuredData?: boolean;
+  /** Publication automatique active : la case JSON-LD est grisée. */
+  structuredDataBlockedByAutopublish?: boolean;
+  /** Mise à jour d'un brouillon déjà envoyé (envoi précédent présent). */
+  hasPreviousSend?: boolean;
   form: DialogFormState;
   onChange: (patch: Partial<DialogFormState>) => void;
   terms: WordPressTermsDto | null;
@@ -61,6 +97,8 @@ const checkInput = "size-4 shrink-0 accent-primary pointer-coarse:size-5";
 /** Contenu du dialogue d'envoi (sans accès réseau). */
 export function PublishForm(p: PublishFormProps) {
   const hint = publishErrorHint(p.error?.code);
+  const notice = p.error ? alreadyPublishedNotice({ code: p.error.code, liveUrl: p.error.liveUrl }) : null;
+  const sdUsable = structuredDataEnabled({ hasStructuredData: Boolean(p.hasStructuredData), blockedByAutopublish: p.structuredDataBlockedByAutopublish });
   return (
     <form
       className="min-w-0 space-y-4"
@@ -73,6 +111,10 @@ export function PublishForm(p: PublishFormProps) {
         <Label htmlFor="wp-title">Titre</Label>
         <Input id="wp-title" type="text" value={p.title} readOnly className="pointer-coarse:h-10" />
       </div>
+
+      <p className="break-words text-xs text-muted-foreground" data-testid="wp-slug">
+        {describeSlug(p.slug)}
+      </p>
 
       <div className="space-y-1.5">
         <div className="relative flex items-center gap-1">
@@ -153,9 +195,46 @@ export function PublishForm(p: PublishFormProps) {
         </div>
       </fieldset>
 
+      <div className="space-y-1">
+        <label className={checkRow}>
+          <input
+            id="wp-structured-data"
+            type="checkbox"
+            className={checkInput}
+            checked={Boolean(sdUsable && p.form.includeStructuredData)}
+            disabled={p.busy || !sdUsable}
+            aria-describedby="wp-structured-data-help"
+            onChange={() => p.onChange({ includeStructuredData: !p.form.includeStructuredData })}
+          />
+          <span className="min-w-0 break-words">Inclure les données structurées (JSON-LD)</span>
+        </label>
+        <p id="wp-structured-data-help" className="pl-7 text-xs text-muted-foreground">
+          {structuredDataHelp({ hasStructuredData: Boolean(p.hasStructuredData), blockedByAutopublish: p.structuredDataBlockedByAutopublish })}
+        </p>
+      </div>
+
+      {p.hasPreviousSend && (
+        <p className="break-words text-xs text-muted-foreground" data-testid="wp-seo-overwrite">
+          {SEO_FIELDS_OVERWRITE_NOTICE}
+        </p>
+      )}
+
       {p.error && (
         <div role="alert" className="space-y-2 text-sm text-destructive">
-          <p className="break-words">{p.error.message}</p>
+          {notice ? (
+            <>
+              <p className="break-words">{notice.message}</p>
+              {notice.url && (
+                <p>
+                  <a href={notice.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                    {notice.linkLabel}
+                  </a>
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="break-words">{p.error.message}</p>
+          )}
           {hint && <p className="break-words text-muted-foreground">{hint}</p>}
           {p.error.code === "POST_GONE" && (
             <Button type="button" variant="outline" disabled={p.busy} onClick={p.onSubmitNew} className="pointer-coarse:h-10">
@@ -215,13 +294,14 @@ export function WordPressPublish({
   const [state, setState] = useState<WordPressPublishStateDto | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<DialogFormState>({ excerpt: "", categoryIds: [], tagIds: [], newTagsText: "" });
+  const [form, setForm] = useState<DialogFormState>({ excerpt: "", categoryIds: [], tagIds: [], newTagsText: "", includeStructuredData: false });
   const [terms, setTerms] = useState<WordPressTermsDto | null>(null);
   const [termsLoading, setTermsLoading] = useState(false);
   const [termsError, setTermsError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<PublishError | null>(null);
   const [result, setResult] = useState<WordPressPublishResultDto | null>(null);
+  const [requestedStructuredData, setRequestedStructuredData] = useState(false);
   const busyRef = useRef(false);
   const mounted = useRef(true);
 
@@ -288,14 +368,10 @@ export function WordPressPublish({
     setBusy(true);
     setError(null);
     try {
-      const r = await publishDocument(siteId, documentId, {
-        categoryIds: form.categoryIds,
-        tagIds: form.tagIds,
-        newTags: parseNewTagsInput(form.newTagsText),
-        excerpt: form.excerpt.trim(),
-        ...(createNew ? { createNew: true } : {}),
-      });
+      const request = buildPublishRequest(form, state, createNew);
+      const r = await publishDocument(siteId, documentId, request);
       if (!mounted.current) return;
+      setRequestedStructuredData(request.includeStructuredData === true);
       setResult(r);
       setOpen(false);
       void reload();
@@ -304,6 +380,7 @@ export function WordPressPublish({
       setError({
         message: apiErrorMessage(e, "L'envoi vers WordPress a échoué."),
         code: e instanceof WordPressApiError ? e.code : undefined,
+        liveUrl: e instanceof WordPressApiError ? e.liveUrl : undefined,
       });
     } finally {
       busyRef.current = false;
@@ -356,6 +433,7 @@ export function WordPressPublish({
           </span>
         </p>
       )}
+      {result && <SendResultNotices result={result} requestedStructuredData={requestedStructuredData} />}
       {!result && state.previous && <PreviousSendSummary previous={state.previous} />}
 
       <Dialog open={open} onOpenChange={(v) => (busy ? undefined : setOpen(v))}>
@@ -371,6 +449,10 @@ export function WordPressPublish({
           <PublishDialogBody
             notice={notice}
             title={state.suggestedTitle}
+            slug={state.slug}
+            hasStructuredData={state.hasStructuredData}
+            structuredDataBlockedByAutopublish={state.structuredDataBlockedByAutopublish}
+            hasPreviousSend={state.previous !== null}
             form={form}
             onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
             terms={terms}

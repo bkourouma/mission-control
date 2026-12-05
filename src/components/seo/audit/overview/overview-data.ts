@@ -113,6 +113,8 @@ async function loadData(siteId: string, auditId: string, run: AuditRunApi): Prom
     auditId,
     score: ref ? ref.healthScore : run.healthScore,
     previousScore: previous ? previous.score : null,
+    optimizationScore: ref ? ref.optimizationScore ?? null : null,
+    previousOptimizationScore: previous ? previous.optimizationScore ?? null : null,
     hasPrevious: previous !== null,
     counts: buildSeverityCounts(current, previous ? { errorCount: previous.errors, warningCount: previous.warnings, noticeCount: previous.notices } : null),
     pagesCrawled: ref ? ref.pagesCrawled : run.pagesCrawled,

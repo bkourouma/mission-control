@@ -11,6 +11,7 @@ import {
   panelState,
   resolveTab,
   successMessage,
+  TAB_LABELS,
   totalChange,
   visibleTabs,
 } from "./screen-logic";
@@ -128,11 +129,19 @@ describe("noticeKind", () => {
 });
 
 describe("onglets et courbe", () => {
-  it("sans relevé, seul « Concurrents » reste", () => {
-    expect(visibleTabs(false)).toEqual(["concurrents"]);
-    expect(visibleTabs(true)).toHaveLength(5);
+  it("sans relevé, seuls « Concurrents » et « Écart de liens » restent", () => {
+    expect(visibleTabs(false)).toEqual(["concurrents", "ecart"]);
+    expect(visibleTabs(true)).toEqual(["domaines", "liens", "ancres", "diff", "recuperer", "concurrents", "ecart"]);
     expect(resolveTab("liens", false)).toBe("concurrents");
+    expect(resolveTab("recuperer", false)).toBe("concurrents");
+    expect(resolveTab("ecart", false)).toBe("ecart");
     expect(resolveTab("liens", true)).toBe("liens");
+    expect(resolveTab("recuperer", true)).toBe("recuperer");
+  });
+  it("chaque onglet visible a un libellé", () => {
+    for (const hasSnapshot of [true, false]) for (const tab of visibleTabs(hasSnapshot)) expect(TAB_LABELS[tab].length).toBeGreaterThan(0);
+    expect(TAB_LABELS.recuperer).toBe("Liens à récupérer");
+    expect(TAB_LABELS.ecart).toBe("Écart de liens");
   });
   it("résumé de la courbe", () => {
     expect(curveSummary([], formatDay)).toBe("Aucune donnée d'autorité.");

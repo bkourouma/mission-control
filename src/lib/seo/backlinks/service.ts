@@ -31,6 +31,8 @@ import {
   type BacklinksExportType,
 } from "./export";
 import { buildSnapshotData } from "./snapshot-codec";
+import { listDomainViews, listLinkViews, withDomainScores, withLinkScores, type DomainViewSort, type LinkViewSort } from "./spam-listing";
+import { readSpamScores, type SpamScores } from "./spam-scores";
 import type { DomainsPageQuery, LinksPageQuery, PageQuery } from "./store";
 import { cachedSummary, cachedSurveyState, fetchSummary, runSurvey } from "./survey";
 import {
@@ -39,6 +41,7 @@ import {
   SUBSCRIPTION_MISSING_MESSAGE,
   type AuthorityComparison,
   type BacklinkRow,
+  type BacklinkView,
   type BacklinksDiff,
   type BacklinksOverview,
   type ComparisonEnvelope,
@@ -47,6 +50,7 @@ import {
   type LaunchBody,
   type PagedResult,
   type ReferringDomainRow,
+  type ReferringDomainView,
   type SnapshotSummary,
   type SurveyQuote,
   type SurveyResponse,
@@ -248,24 +252,68 @@ export async function getDiffPage(
 
 const SNAPSHOT_NOT_FOUND = new CodedHttpError(404, "Ce relevé est introuvable pour ce site.", "snapshot_not_found");
 
-/** Domaines référents d'un instantané du site (le dernier par défaut) ; 404 s'il n'appartient pas au site. */
-export async function getDomainsPage(deps: BacklinksDeps, site: BacklinksSite, snapshotId: string | undefined, query: DomainsPageQuery): Promise<PagedResult<ReferringDomainRow>> {
-  const store = storeOf(deps);
-  const id = snapshotId ?? (await store.getSnapshot(site.id))?.summary.id;
-  if (!id) return emptyPage(query);
-  const page = await store.pageDomains(site.id, id, query);
-  if (!page) throw SNAPSHOT_NOT_FOUND;
-  return page;
+/** Requête des domaines : pagination en base, sauf filtre `surveiller` ou tri par score (jointure en mémoire). */
+export interface DomainsViewQuery extends Omit<DomainsPageQuery, "tri"> {
+  tri?: DomainViewSort;
+  surveiller?: boolean;
+}
+export interface LinksViewQuery extends Omit<LinksPageQuery, "tri"> {
+  tri?: LinkViewSort;
+  surveiller?: boolean;
 }
 
-/** Liens entrants d'un instantané du site (le dernier par défaut) ; 404 s'il n'appartient pas au site. */
-export async function getLinksPage(deps: BacklinksDeps, site: BacklinksSite, snapshotId: string | undefined, query: LinksPageQuery): Promise<PagedResult<BacklinkRow>> {
+/**
+ * Scores de spam du dernier relevé, relus dans le cache (jamais d'appel payant). Ils ne valent que pour le DERNIER
+ * instantané : pour un instantané plus ancien, tous les scores sont inconnus (null).
+ */
+async function scoresFor(deps: BacklinksDeps, site: BacklinksSite, snapshotId: string, latestId: string | undefined): Promise<SpamScores | null> {
+  if (latestId !== undefined && snapshotId !== latestId) return null;
+  return readSpamScores(deps.cache, site.domain);
+}
+
+const hasScores = (m: Map<string, number> | undefined): boolean => (m?.size ?? 0) > 0;
+
+/** Tri gardé pour la base : le tri par score n'existe pas en base (il passe par la mémoire). */
+function dbSort<T extends string>(tri: T | "spam" | undefined): Exclude<T, "spam"> | undefined {
+  return tri === "spam" ? undefined : (tri as Exclude<T, "spam"> | undefined);
+}
+
+/** Domaines référents d'un instantané du site (le dernier par défaut) avec leur score de spam ; 404 s'il n'appartient pas au site. */
+export async function getDomainsPage(deps: BacklinksDeps, site: BacklinksSite, snapshotId: string | undefined, query: DomainsViewQuery): Promise<PagedResult<ReferringDomainView>> {
   const store = storeOf(deps);
-  const id = snapshotId ?? (await store.getSnapshot(site.id))?.summary.id;
+  const latest = (await store.getSnapshot(site.id))?.summary.id;
+  const id = snapshotId ?? latest;
   if (!id) return emptyPage(query);
-  const page = await store.pageLinks(site.id, id, query);
+  const scores = await scoresFor(deps, site, id, latest);
+
+  if (query.surveiller || query.tri === "spam") {
+    const all = await store.allDomains(site.id, id);
+    if (!all) throw SNAPSHOT_NOT_FOUND;
+    return { ...listDomainViews(withDomainScores(all, scores), query.tri, query), spamAvailable: hasScores(scores?.domains) };
+  }
+  const tri = dbSort(query.tri);
+  const page = await store.pageDomains(site.id, id, { q: query.q, ordre: query.ordre, page: query.page, taille: query.taille, tri });
   if (!page) throw SNAPSHOT_NOT_FOUND;
-  return page;
+  return { ...page, items: withDomainScores(page.items, scores), spamAvailable: hasScores(scores?.domains) };
+}
+
+/** Liens entrants d'un instantané du site (le dernier par défaut) avec leur score de spam ; 404 s'il n'appartient pas au site. */
+export async function getLinksPage(deps: BacklinksDeps, site: BacklinksSite, snapshotId: string | undefined, query: LinksViewQuery): Promise<PagedResult<BacklinkView>> {
+  const store = storeOf(deps);
+  const latest = (await store.getSnapshot(site.id))?.summary.id;
+  const id = snapshotId ?? latest;
+  if (!id) return emptyPage(query);
+  const scores = await scoresFor(deps, site, id, latest);
+
+  if (query.surveiller || query.tri === "spam") {
+    const all = await store.allLinks(site.id, id);
+    if (!all) throw SNAPSHOT_NOT_FOUND;
+    return { ...listLinkViews(withLinkScores(all, scores), query.tri, query), spamAvailable: hasScores(scores?.links) };
+  }
+  const tri = dbSort(query.tri);
+  const page = await store.pageLinks(site.id, id, { q: query.q, ordre: query.ordre, page: query.page, taille: query.taille, dofollow: query.dofollow, tri });
+  if (!page) throw SNAPSHOT_NOT_FOUND;
+  return { ...page, items: withLinkScores(page.items, scores), spamAvailable: hasScores(scores?.links) };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -385,11 +433,13 @@ export async function getExport(deps: BacklinksDeps, site: BacklinksSite, type: 
   switch (type) {
     case "domaines": {
       if (!latest) throw noData(needSnapshot);
-      return { filename, csv: domainsCsv((await store.allDomains(site.id, latest.id)) ?? []) };
+      const scores = await scoresFor(deps, site, latest.id, latest.id);
+      return { filename, csv: domainsCsv(withDomainScores((await store.allDomains(site.id, latest.id)) ?? [], scores)) };
     }
     case "liens": {
       if (!latest) throw noData(needSnapshot);
-      return { filename, csv: linksCsv((await store.allLinks(site.id, latest.id)) ?? []) };
+      const scores = await scoresFor(deps, site, latest.id, latest.id);
+      return { filename, csv: linksCsv(withLinkScores((await store.allLinks(site.id, latest.id)) ?? [], scores)) };
     }
     case "ancres": {
       if (!latest) throw noData(needSnapshot);

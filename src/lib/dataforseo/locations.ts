@@ -39,46 +39,63 @@ export interface DataForSeoLocation {
   type: string | null;
 }
 
-function normalizeLabel(value: string): string {
+/** Minuscules, sans accents, espaces repliés : base de toute comparaison de noms de lieux. */
+export function normalizeLabel(value: string): string {
   return value
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(new RegExp("[\\u0300-\\u036f]", "g"), "")
+    .replace(new RegExp("[\\u2019`]", "g"), "'")
+    .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
 }
 
-/**
- * Sélectionne le meilleur lieu DataForSEO correspondant à un nom de ville/région (insensible aux accents et à la casse),
- * en privilégiant `type === "City"` puis une correspondance exacte sur le nom.
- */
-export function findBestLocationMatch(
-  locations: readonly DataForSeoLocation[],
-  query: string,
-): DataForSeoLocation | null {
-  const target = normalizeLabel(query);
-  if (!target) return null;
-  const matches = locations.filter((l) => {
-    const name = normalizeLabel(l.name);
-    return name === target || name.startsWith(`${target},`) || name.includes(target);
-  });
-  if (matches.length === 0) return null;
-  matches.sort((a, b) => {
-    const aCity = (a.type ?? "").toLowerCase() === "city" ? 0 : 1;
-    const bCity = (b.type ?? "").toLowerCase() === "city" ? 0 : 1;
-    if (aCity !== bCity) return aCity - bCity;
-    const aExact = normalizeLabel(a.name).startsWith(target) ? 0 : 1;
-    const bExact = normalizeLabel(b.name).startsWith(target) ? 0 : 1;
-    return aExact - bExact || a.name.length - b.name.length;
-  });
-  return matches[0] ?? null;
+/** Segments d'un nom de lieu DataForSEO (« Ville,Région,Pays »), normalisés ; saisie libre acceptée avec virgules. */
+function segmentsOf(value: string): string[] {
+  return value
+    .split(",")
+    .map((s) => normalizeLabel(s))
+    .filter(Boolean);
 }
 
-/** Interroge `client.locations.list(countryIso)` (gratuit) pour résoudre le code DataForSEO d'une ville (ex. "Abidjan"). */
-export async function resolveLocationCodeForCity(
-  locationsClient: { list(countryIsoCode?: string): Promise<DataForSeoLocation[]> },
-  countryIso: string,
-  cityName: string,
-): Promise<DataForSeoLocation | null> {
-  const all = await locationsClient.list(countryIso.trim().toUpperCase());
-  return findBestLocationMatch(all, cityName);
+export type LocationMatch =
+  | { status: "found"; location: DataForSeoLocation }
+  | { status: "ambiguous"; candidates: DataForSeoLocation[] }
+  | { status: "none" };
+
+const isCity = (l: DataForSeoLocation) => (l.type ?? "").toLowerCase() === "city";
+
+/**
+ * Cherche un lieu par nom de ville. Règles (prudentes : mieux vaut refuser qu'enregistrer une mauvaise ville) :
+ * - correspondance EXACTE seulement, insensible aux accents et à la casse : tous les segments saisis (« Abidjan » ou
+ *   « Saint-Denis, Réunion ») doivent être les premiers segments du nom du lieu ; jamais de correspondance partielle ;
+ * - les lieux de type « City » l'emportent sur les autres types (région, département…) ;
+ * - plusieurs lieux distincts au meilleur niveau : « ambiguous » (l'appelant demande de préciser).
+ */
+export function matchLocation(locations: readonly DataForSeoLocation[], query: string): LocationMatch {
+  const wanted = segmentsOf(query);
+  if (wanted.length === 0) return { status: "none" };
+  const matches = locations.filter((l) => {
+    const have = segmentsOf(l.name);
+    return have.length >= wanted.length && wanted.every((seg, i) => have[i] === seg);
+  });
+  if (matches.length === 0) return { status: "none" };
+  const cities = matches.filter(isCity);
+  const pool = cities.length > 0 ? cities : matches;
+  const distinct = [...new Map(pool.map((l) => [l.code, l])).values()];
+  if (distinct.length === 1) return { status: "found", location: distinct[0] };
+  return { status: "ambiguous", candidates: distinct };
+}
+
+/**
+ * Libellé lisible d'un lieu : « Abidjan, Côte d'Ivoire ». Le dernier segment du nom DataForSEO est le pays (en anglais) :
+ * il est remplacé par `countryLabel` quand il est fourni ; les segments consécutifs identiques sont fusionnés.
+ */
+export function locationDisplayLabel(location: Pick<DataForSeoLocation, "name">, countryLabel?: string | null): string {
+  const parts = location.name.split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 0) return location.name;
+  const head = parts.length > 1 ? parts.slice(0, -1) : parts;
+  const tail = parts.length > 1 ? (countryLabel?.trim() || parts[parts.length - 1]) : countryLabel?.trim();
+  const all = tail ? [...head, tail] : head;
+  return all.filter((p, i) => i === 0 || normalizeLabel(p) !== normalizeLabel(all[i - 1])).join(", ");
 }

@@ -7,7 +7,9 @@
  */
 import { createHash } from "node:crypto";
 import { Parser } from "htmlparser2";
-import type { HreflangEntry } from "./types";
+import type { HreflangEntry, SecurityHeadersFacts } from "./types";
+import { classifyImage, securityHeadersFrom, type PictureSource } from "./crawl-measures";
+import { computeSimhash } from "./simhash";
 import type { UrlNormalizer } from "./crawl-types";
 import { createStructuredCollector } from "./structured-extract";
 import type { SchemaDoc } from "./structured-types";
@@ -79,6 +81,17 @@ export type ExtractedHtml = {
   wordCount: number | null;
   /** SHA-1 hexadécimal du texte visible en minuscules, espaces compactés ; null si le texte est vide. */
   contentHash: string | null;
+  /** Empreinte simhash (16 hex) du même texte visible que `contentHash` ; null si le texte est vide. */
+  simhash: string | null;
+  /** En-têtes de sécurité (réponse HTTP + balises meta). */
+  /** null si la mesure a échoué (exception isolée) : les autres champs restent remplis. */
+  securityHeaders: SecurityHeadersFacts | null;
+  /** Images dans un format ancien (ni WebP, ni AVIF, ni SVG). */
+  /** null si la mesure a échoué (exception isolée). */
+  imagesLegacyFormat: number | null;
+  /** Images dont l'attribut width ou height manque ou est vide. */
+  /** Images dont la largeur OU la hauteur manque ; null si la mesure a échoué. */
+  imagesWithoutSize: number | null;
   /** Liens dans l'ordre du document, non plafonnés (le robot applique son plafond). */
   links: ExtractedLink[];
   /** Nombre de cibles DISTINCTES internes (exact, non plafonné). */
@@ -222,6 +235,8 @@ function emptyResult(): ExtractedHtml {
     title: null, titleLength: null, metaDescription: null, metaDescriptionLength: null, h1: null, h1Count: 0, canonical: null,
     robotsMeta: null, xRobotsTag: null, noindex: false, nofollowAll: false, hreflang: [], lang: null, imagesCount: 0,
     imagesWithoutAlt: 0, schemaTypes: [], schemaInvalidCount: 0, schemaItems: { v: 1, items: [], truncated: false }, mixedContentCount: 0, wordCount: null, contentHash: null,
+    simhash: null, securityHeaders: { hsts: false, csp: false, xContentTypeOptions: false, xFrameOptions: false, referrerPolicy: false },
+    imagesLegacyFormat: 0, imagesWithoutSize: 0,
     links: [], internalLinksOut: 0, externalLinksOut: 0, resources: { css: [], js: [], images: [] },
   };
 }
@@ -296,6 +311,15 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
   // Données structurées : un échec du collecteur le désactive sans toucher au reste de l'extraction.
   const collector = createStructuredCollector({ onType: addType });
   let collectorOk = true;
+  // Mesures d'images isolées : une exception rend CETTE mesure nulle, sans faire échouer la page.
+  let sizeCount = 0;
+  let sizeOk = true;
+  let legacyCount = 0;
+  let legacyOk = true;
+  const metaCsp: string[] = [];
+  const metaReferrer: string[] = [];
+  let pictureDepth = 0;
+  let pictureSources: PictureSource[] = [];
   let anchor: OpenAnchor | null = null;
   const linkMap = new Map<string, ExtractedLink>();
   const cssSet = new Set<string>();
@@ -397,6 +421,8 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
           case "meta": {
             const metaName = (attribs.name ?? "").trim().toLowerCase();
             const content = attribs.content ?? "";
+            if ((attribs["http-equiv"] ?? "").trim().toLowerCase() === "content-security-policy") metaCsp.push(content);
+            if (metaName === "referrer") metaReferrer.push(content);
             if (metaName === "description" && !descSeen) {
               descSeen = true;
               const d = compact(content);
@@ -447,14 +473,41 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
           case "img":
             res.imagesCount++;
             if (!Object.prototype.hasOwnProperty.call(attribs, "alt")) res.imagesWithoutAlt++;
+            try {
+              if (!(attribs.width ?? "").trim() || !(attribs.height ?? "").trim()) sizeCount++;
+            } catch {
+              sizeOk = false;
+            }
+            try {
+              if (
+                classifyImage({
+                  src: attribs.src,
+                  srcset: attribs.srcset,
+                  dataSrc: attribs["data-src"],
+                  dataSrcset: attribs["data-srcset"],
+                  sources: pictureDepth > 0 ? pictureSources : undefined,
+                }) === "legacy"
+              ) {
+                legacyCount++;
+              }
+            } catch {
+              legacyOk = false;
+            }
             addResource(imgSet, attribs.src);
             checkMixed(attribs.src);
             if (anchor && anchor.alt === null && attribs.alt && attribs.alt.trim()) anchor.alt = attribs.alt;
             break;
+          case "picture":
+            if (pictureDepth === 0) pictureSources = [];
+            pictureDepth++;
+            break;
+          case "source":
+            if (pictureDepth > 0) pictureSources.push({ type: attribs.type, srcset: attribs.srcset });
+            checkMixed(attribs.src);
+            break;
           case "iframe":
           case "audio":
           case "video":
-          case "source":
           case "embed":
             checkMixed(attribs.src);
             break;
@@ -507,6 +560,12 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
         switch (name) {
           case "svg":
             if (svgDepth > 0) svgDepth--;
+            break;
+          case "picture":
+            if (pictureDepth > 0) {
+              pictureDepth--;
+              if (pictureDepth === 0) pictureSources = [];
+            }
             break;
           case "title":
             if (titleState === 1) {
@@ -591,6 +650,13 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
     if (l.isInternal) res.internalLinksOut++;
     else res.externalLinksOut++;
   }
+  res.imagesWithoutSize = sizeOk ? sizeCount : null;
+  res.imagesLegacyFormat = legacyOk ? legacyCount : null;
+  try {
+    res.securityHeaders = securityHeadersFrom(headers, { csp: metaCsp, referrer: metaReferrer });
+  } catch {
+    res.securityHeaders = null;
+  }
   res.resources = { css: [...cssSet], js: [...jsSet], images: [...imgSet] };
 
   // Texte visible : mots et empreinte
@@ -602,6 +668,11 @@ export function extractHtml(input: ExtractHtmlInput): ExtractedHtml {
       while (WORD_RE.exec(text) !== null) n++;
       res.wordCount = n;
       res.contentHash = createHash("sha1").update(text).digest("hex");
+      try {
+        res.simhash = computeSimhash(text);
+      } catch {
+        res.simhash = null;
+      }
     } else {
       res.wordCount = hasBody ? 0 : null;
     }

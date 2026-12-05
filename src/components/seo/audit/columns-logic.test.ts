@@ -119,3 +119,17 @@ describe("columnAlign / columnLabel", () => {
     expect(columnLabel("statusCode")).toBe("Code HTTP");
   });
 });
+
+describe("colonnes d'images", () => {
+  it("proposées dans le sélecteur avec leur libellé, hors colonnes par défaut", () => {
+    expect(columnLabel("imagesLegacyFormat")).toBe("Images au format ancien");
+    expect(columnLabel("imagesWithoutSize")).toBe("Images sans largeur ou sans hauteur");
+    expect(DEFAULT_EXPLORER_COLUMNS).not.toContain("imagesLegacyFormat");
+    expect(normalizeColumns(["url", "imagesLegacyFormat", "imagesWithoutSize"])).toEqual(["url", "imagesLegacyFormat", "imagesWithoutSize"]);
+  });
+  it("valeur nulle (audit ancien) : « — » ; nombre : aligné à droite", () => {
+    expect(formatCell("imagesLegacyFormat", null)).toBe("—");
+    expect(formatCell("imagesWithoutSize", 3)).toBe("3");
+    expect(columnAlign("imagesWithoutSize")).toBe("right");
+  });
+});

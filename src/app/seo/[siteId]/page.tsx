@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { AlertTriangle, Archive, CalendarX, Hourglass, Inbox, Search, type LucideIcon } from "lucide-react";
 import { GscKpiCards, VisitorsKpiCard } from "@/components/seo/dashboard/overview-kpis";
+import { ForecastSection } from "@/components/seo/forecast";
+import { InsightsSection, InsightsSkeleton } from "@/components/seo/insights";
 import { OVERVIEW_LINK, OverviewNotice, OverviewPanel, OverviewSkeleton } from "@/components/seo/dashboard/overview-panel";
 import { AgentSection, HealthSection, MoversSection, OpenAlertsSection, PositionsSection, SessionsKpiSection, SpeedSection, TopSection } from "@/components/seo/dashboard/overview-sections";
 import { screenState } from "@/components/seo/search-console/logic";
@@ -21,7 +23,9 @@ import { overviewLinks, showEmptyPeriodNotice } from "@/lib/seo/dashboard-overvi
 import { getGscBounds, getGscOverview, getGscSyncState } from "@/lib/seo/gsc-queries";
 import type { GscDataBounds, GscOverview, GscSyncState } from "@/lib/seo/gsc-queries-types";
 import type { TaskMarker } from "@/lib/seo/actions/types";
-import { GSC_LAG_DAYS, buildPeriodParams, formatRangeFr, parsePeriodParams, resolvePeriod, todayIso } from "@/lib/seo/period";
+import { dataEndNote, resolveMixedSourcePeriod, sourceStoppedNote } from "@/lib/seo/data-end";
+import { cutGscOverview } from "@/lib/seo/gsc-overview-cut";
+import { GSC_LAG_DAYS, buildPeriodParams, formatDayFr, formatRangeFr, parsePeriodParams, todayIso } from "@/lib/seo/period";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Vue d'ensemble" };
@@ -70,14 +74,20 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
       gscFailed = true;
     }
   }
-  const period = resolvePeriod({
+  // Période ramenée au dernier jour importé : jamais de jour tracé à 0 après la fin des données.
+  const { period, dataEnd, stale } = resolveMixedSourcePeriod({
     ...state,
     today: todayIso(now, "America/Los_Angeles"),
     lagDays: GSC_LAG_DAYS,
     earliest: bounds.earliest ?? undefined,
+    latest: bounds.latest,
   });
-  const comparing = period.previous !== null;
+  const endNote = dataEndNote(dataEnd, "Google");
   const hasAnyData = bounds.latest !== null;
+  // Search Console arrêtée depuis longtemps (période non décalée) : ses blocs s'arrêtent au dernier jour importé et sans comparaison.
+  const gscStoppedAt = stale ? bounds.latest : null;
+  const gscPeriod = gscStoppedAt ? { ...period, previous: null } : period;
+  const comparing = gscPeriod.previous !== null;
 
   let overview: GscOverview | null = null;
   if (hasProperty && !gscFailed && hasAnyData) {
@@ -90,6 +100,7 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
   }
   const view = screenState({ gscProperty: site.gscProperty, hasAnyData, periodHasData: overview?.hasData ?? false });
   const gscReady = view === "ready" && overview !== null;
+  const gscOverview = overview && gscStoppedAt ? cutGscOverview(overview, gscStoppedAt) : overview;
 
   // Repères de réalisation (tâches faites) sur la courbe ; une lecture en échec donne une liste vide (déjà rattrapée).
   const markers: TaskMarker[] = gscReady ? await safeTaskMarkers(site.id, period.current) : [];
@@ -114,6 +125,7 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
           <span className="font-medium text-foreground">{formatRangeFr(period.current)}</span> ({period.days} {period.days > 1 ? "jours" : "jour"})
           {period.previous ? <> · comparé à {formatRangeFr(period.previous)}</> : period.key === "all" ? " · pas de comparaison pour tout l'historique" : " · sans comparaison"}
         </p>
+        {endNote ? <p className="text-xs text-muted-foreground">{endNote}</p> : null}
         <ScopeNote scopeRestricted={overview?.scopeRestricted} />
       </div>
 
@@ -156,29 +168,36 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
         </OverviewNotice>
       )}
 
+      {/* Constats automatiques (sans appel payant), en tête : chaque constat renvoie vers l'écran qui permet d'agir. */}
+      <Suspense fallback={<InsightsSkeleton />}>
+        <InsightsSection siteId={site.id} latest={bounds.latest} />
+      </Suspense>
+
+      {gscReady && gscStoppedAt && <p className="text-xs text-muted-foreground">{sourceStoppedNote("Search Console", gscStoppedAt)}</p>}
+
       <section aria-label="Indicateurs clés" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        {gscReady && overview && <GscKpiCards overview={overview} period={period} />}
+        {gscReady && gscOverview && <GscKpiCards overview={gscOverview} period={gscPeriod} />}
         <Suspense fallback={<KpiCard label="Sessions organiques" value="" loading />}>
           <SessionsKpiSection siteId={site.id} period={period} settingsHref={links.settings} />
         </Suspense>
         <VisitorsKpiCard siteId={site.id} linked={umamiWebsiteId !== null} periodQuery={periodQuery} settingsHref={links.settings} />
       </section>
 
-      {gscReady && overview && (
+      {gscReady && gscOverview && (
         <>
           <OverviewPanel title="Tendance" description="Un indicateur à la fois, jour par jour." href={links.searchConsole} linkLabel="Search Console">
-            <MetricTrend series={overview.series} comparing={comparing} markers={markers} />
+            <MetricTrend series={gscOverview.series} comparing={comparing} markers={markers} />
           </OverviewPanel>
 
           <div className="grid min-w-0 gap-6 lg:grid-cols-2">
             <OverviewPanel title="Meilleures pages" description="Les pages les plus cliquées de la période." href={links.pages}>
               <Suspense fallback={<OverviewSkeleton className="h-72" />}>
-                <TopSection siteId={site.id} period={period} dimension="page" />
+                <TopSection siteId={site.id} period={gscPeriod} dimension="page" />
               </Suspense>
             </OverviewPanel>
             <OverviewPanel title="Meilleures requêtes" description="Les recherches qui amènent le plus de clics." href={links.queries}>
               <Suspense fallback={<OverviewSkeleton className="h-72" />}>
-                <TopSection siteId={site.id} period={period} dimension="query" />
+                <TopSection siteId={site.id} period={gscPeriod} dimension="query" />
               </Suspense>
             </OverviewPanel>
           </div>
@@ -190,13 +209,22 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
               </Suspense>
             ) : (
               <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-                {period.key === "all"
+                {gscStoppedAt
+                  ? `Pas de comparaison : les données Search Console s'arrêtent au ${formatDayFr(gscStoppedAt)}.`
+                  : period.key === "all"
                   ? "Pas de comparaison possible sur tout l'historique : choisissez une période plus courte."
                   : "Activez « Comparer à la période précédente » pour voir les plus fortes hausses et baisses."}
               </p>
             )}
           </OverviewPanel>
         </>
+      )}
+
+      {/* Estimation des clics hebdomadaires : la section ne rend rien sans 12 semaines d'historique. */}
+      {hasProperty && !gscFailed && hasAnyData && (
+        <Suspense fallback={<OverviewSkeleton className="h-80" />}>
+          <ForecastSection siteId={site.id} links={links} />
+        </Suspense>
       )}
 
       <div className="grid min-w-0 gap-6 lg:grid-cols-2">

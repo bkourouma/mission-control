@@ -1,6 +1,8 @@
 import { normalizeDomain } from "../../dataforseo/domain";
+import { computeBrandRank } from "./brand-rank";
 import { findInSources, findInText, mentionKind } from "./detect";
 import { makeExcerpt } from "./excerpt";
+import { estimateBrandSentiment } from "./sentiment";
 import { buildSources, type RawCitation } from "./sources";
 import { MAX_COMPETITORS_STORED, type AnalysedAnswer, type CompetitorMention } from "./types";
 
@@ -8,7 +10,8 @@ const MAX_TEXT_CHARS = 50_000;
 
 /**
  * Analyse une réponse de modèle (donnée non fiable, jamais exécutée) : extrait, sources nettoyées, présence du site
- * et des concurrents suivis. Ne lève jamais d'exception.
+ * et des concurrents suivis, rang de la marque et tonalité estimée (calculés sur le texte COMPLET, avant la coupe en extrait,
+ * sans appel supplémentaire). Ne lève jamais d'exception.
  */
 export function analyzeAnswer(input: {
   text: string;
@@ -38,13 +41,21 @@ export function analyzeAnswer(input: {
       competitors.push({ domain, kind: k, sourceRank: src.rank });
     }
 
+    // Rang et tonalité n'existent que si la marque est nommée dans le texte (pas seulement dans les sources).
+    const inText = kind === "text" || kind === "both";
+    const siteTarget = { domain: siteDomain, brandTerms: input.siteBrandTerms };
+    const brandRank = inText ? computeBrandRank(text, siteTarget, input.competitors ?? []) : null;
+    const sentiment = inText ? estimateBrandSentiment(text, siteTarget) : null;
+
     return {
       excerpt: makeExcerpt(text),
       sources,
       site: { cited: kind !== "none", kind, sourceRank: inSrc.rank },
       competitors,
+      brandRank,
+      sentiment,
     };
   } catch {
-    return { excerpt: "", sources: [], site: { cited: false, kind: "none", sourceRank: null }, competitors: [] };
+    return { excerpt: "", sources: [], site: { cited: false, kind: "none", sourceRank: null }, competitors: [], brandRank: null, sentiment: null };
   }
 }

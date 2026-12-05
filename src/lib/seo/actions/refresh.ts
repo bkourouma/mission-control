@@ -20,6 +20,10 @@
  * tâche de fond, ne lèvent JAMAIS (l'erreur est journalisée sans secret). Deux actualisations simultanées d'un même site avec les
  * générateurs par défaut partagent la même exécution (verrou `running`), que l'appel vienne de la route ou de la lecture paresseuse.
  *
+ * Score d'opportunité : chaque actualisation calcule `SeoIdea.opportunityScore` (voir `opportunity.ts`) pour les idées créées ou
+ * modifiées, et corrige celui des idées inchangées dont le score a changé ou n'existait pas. Les objectifs métier et la courbe de
+ * CTR du site sont lus une seule fois par actualisation. La priorité haute / moyenne / basse n'est pas touchée.
+ *
  * L'écriture se fait en une seule transaction et est idempotente : avec les mêmes données, seule la date de dernière vue
  * change ; la date de mise à jour d'une ligne ne bouge que si une valeur change réellement.
  */
@@ -29,6 +33,8 @@ import { notFound } from "@/lib/http";
 import { generateAuditIdeas } from "@/lib/seo/actions/generators-audit";
 import { generateUxIdeas, generateWritingIdeas } from "@/lib/seo/actions/generators-content";
 import { generateSearchIdeas } from "@/lib/seo/actions/generators-search";
+import { computeOpportunity, ruleOfDedupKey, type OpportunityContext } from "@/lib/seo/actions/opportunity";
+import { loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
 import {
   candidateKey,
   capCandidates,
@@ -37,7 +43,7 @@ import {
   type IdeaCandidate,
   type IdeaGenerator,
 } from "@/lib/seo/actions/idea-candidate";
-import { IDEA_PRIORITIES, IDEA_SOURCES, IDEA_TYPES, type IdeaRationale } from "@/lib/seo/actions/types";
+import { IDEA_PRIORITIES, IDEA_SOURCES, IDEA_TYPES, parseIdeaRationale, type IdeaRationale } from "@/lib/seo/actions/types";
 
 export interface RefreshSummary {
   created: number;
@@ -116,6 +122,17 @@ function sameContent(row: SeoIdea, c: IdeaCandidate, rationale: string): boolean
     row.type === c.type &&
     row.source === c.source
   );
+}
+
+const SCORE_EPSILON = 1e-6;
+
+function sameScore(a: number | null, b: number | null): boolean {
+  return a === null || b === null ? a === b : Math.abs(a - b) < SCORE_EPSILON;
+}
+
+/** Score d'une idée : justification fraîche pour une idée encore « NEW », justification enregistrée sinon. */
+function scoreOf(rule: string | null, page: string | null, rationale: IdeaRationale, ctx: OpportunityContext): number | null {
+  return computeOpportunity({ rule, page, rationale }, ctx).score;
 }
 
 /** Lance les générateurs un par un ; l'échec de l'un n'empêche pas les autres. */
@@ -199,6 +216,7 @@ async function refreshIdeasOnce(siteId: string, now: Date, generators: readonly 
   const selected = selectCandidates(siteId, list);
   // Toute clé produite, même écartée par le plafond, protège l'idée existante de la suppression.
   const producedKeys = new Set(list.map((c) => candidateKey(siteId, c)));
+  const opportunityCtx = await loadOpportunityContext(siteId);
 
   const summary = await prisma.$transaction(
     async (tx): Promise<RefreshSummary> => {
@@ -211,6 +229,7 @@ async function refreshIdeasOnce(siteId: string, now: Date, generators: readonly 
       for (const { key, c } of selected) {
         const rationale = serializeRationale(c.rationale);
         const row = byKey.get(key);
+        const freshScore = scoreOf(c.rule, c.page, c.rationale, opportunityCtx);
         if (!row) {
           await tx.seoIdea.create({
             data: {
@@ -223,6 +242,7 @@ async function refreshIdeasOnce(siteId: string, now: Date, generators: readonly 
               title: c.title,
               rationale,
               priority: c.priority,
+              opportunityScore: freshScore,
               status: "NEW",
               createdAt: now,
               lastSeenAt: now,
@@ -232,12 +252,30 @@ async function refreshIdeasOnce(siteId: string, now: Date, generators: readonly 
         } else if (row.status === "NEW" && !sameContent(row, c, rationale)) {
           await tx.seoIdea.update({
             where: { id: row.id },
-            data: { type: c.type, source: c.source, page: c.page, keyword: c.keyword, title: c.title, rationale, priority: c.priority, lastSeenAt: now },
+            data: {
+              type: c.type,
+              source: c.source,
+              page: c.page,
+              keyword: c.keyword,
+              title: c.title,
+              rationale,
+              priority: c.priority,
+              opportunityScore: freshScore,
+              lastSeenAt: now,
+            },
           });
           updated++;
-        } else if (row.lastSeenAt.getTime() !== now.getTime()) {
-          // Idée inchangée, ou transformée / écartée : seule la date de dernière vue avance (la date de mise à jour est conservée).
-          await tx.seoIdea.update({ where: { id: row.id }, data: { lastSeenAt: now, updatedAt: row.updatedAt } });
+        } else {
+          // Idée inchangée, ou transformée / écartée : la date de dernière vue avance et le score est corrigé s'il a changé
+          // (la date de mise à jour est conservée).
+          const score =
+            row.status === "NEW"
+              ? freshScore
+              : scoreOf(ruleOfDedupKey(row.dedupKey), row.page, parseIdeaRationale(row.rationale), opportunityCtx);
+          const data: { lastSeenAt?: Date; opportunityScore?: number | null } = {};
+          if (row.lastSeenAt.getTime() !== now.getTime()) data.lastSeenAt = now;
+          if (!sameScore(row.opportunityScore, score)) data.opportunityScore = score;
+          if (Object.keys(data).length > 0) await tx.seoIdea.update({ where: { id: row.id }, data: { ...data, updatedAt: row.updatedAt } });
         }
       }
 

@@ -3,6 +3,8 @@
  * Fonctions pures, sans accès réseau.
  */
 import { sanitizeEditorHtml } from "@/lib/seo/writing/editor-html";
+import { PUBLICATION_LIMITS, SLUG_PATTERN } from "@/lib/seo/writing/types";
+import { jsonLdScriptTag } from "./json-ld";
 import { WP_LIMITS, WordPressError, type WpPostPayload } from "./types";
 
 const ENTITIES: Record<string, string> = {
@@ -33,7 +35,7 @@ export function htmlToPlainText(html: string): string {
   const withoutBlocks = String(html ?? "")
     .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ")
     .replace(/<(script|style)\b[\s\S]*$/gi, " ");
-  const spaced = withoutBlocks.replace(/<\/?(p|h[1-6]|li|div|ul|ol|br|tr|td|th|blockquote)[^>]*>/gi, " ");
+  const spaced = withoutBlocks.replace(/<\/?(p|h[1-6]|li|div|ul|ol|br|tr|td|th|blockquote)\b[^>]*>/gi, " ");
   // Les balises en ligne (strong, em, a…) disparaissent sans laisser d'espace.
   const noTags = spaced.replace(/<[^>]*>/g, "").replace(/<[^>]*$/g, "");
   return decodeEntities(noTags).replace(/\s+/g, " ").trim();
@@ -90,6 +92,23 @@ function cleanIds(values: unknown, max: number): number[] {
   return [...seen];
 }
 
+/** Slug transmis à WordPress : seulement s'il est valide (minuscules, chiffres, tirets simples), sinon `null`. */
+export function validSlug(raw: string | null | undefined): string | null {
+  const slug = typeof raw === "string" ? raw.trim() : "";
+  return slug && slug.length <= PUBLICATION_LIMITS.slug && SLUG_PATTERN.test(slug) ? slug : null;
+}
+
+/**
+ * Ajoute le JSON-LD à la fin du contenu (`null` ou JSON invalide : contenu inchangé). Le bloc est ajouté APRÈS le nettoyage,
+ * qui retire tout script : son contenu est du JSON re-sérialisé dont les « < » sont échappés.
+ * Attention : WordPress retire les balises script des articles des comptes sans le droit `unfiltered_html` (auteur, éditeur
+ * sur un réseau multisite…) ; le bloc peut donc disparaître à l'enregistrement. L'écran invite à vérifier l'article après l'envoi.
+ */
+export function appendStructuredData(contentHtml: string, structuredData: string | null | undefined): { html: string; included: boolean } {
+  const tag = jsonLdScriptTag(structuredData);
+  return tag ? { html: `${contentHtml}\n${tag}`, included: true } : { html: contentHtml, included: false };
+}
+
 export function buildPostPayload(input: {
   title: string;
   keyword: string;
@@ -97,6 +116,10 @@ export function buildPostPayload(input: {
   excerpt: string;
   categoryIds: number[];
   tagIds: number[];
+  /** Facultatif : adresse de l'article. Absent ou invalide : non transmis. */
+  slug?: string | null;
+  /** Facultatif : JSON-LD à ajouter à la fin du contenu. Absent ou invalide : rien n'est ajouté. */
+  structuredData?: string | null;
 }): WpPostPayload {
   const title = truncate(htmlToPlainText(input.title) || htmlToPlainText(input.keyword), WP_LIMITS.titleMax);
   if (!title) {
@@ -106,9 +129,12 @@ export function buildPostPayload(input: {
   if (!contentHtml || !htmlToPlainText(contentHtml)) {
     throw new WordPressError("INVALID_DATA", "Le texte est vide après nettoyage : il n'y a rien à envoyer à WordPress.");
   }
+  const slug = validSlug(input.slug);
+  const withData = appendStructuredData(contentHtml, input.structuredData).html;
   return {
     title: escapeAngleBrackets(title),
-    contentHtml,
+    contentHtml: withData === contentHtml ? contentHtml : capContent(withData),
+    ...(slug ? { slug } : {}),
     excerpt: escapeAngleBrackets(truncate(htmlToPlainText(input.excerpt ?? ""), WP_LIMITS.excerptMax)),
     categoryIds: cleanIds(input.categoryIds, WP_LIMITS.categoriesMax),
     tagIds: cleanIds(input.tagIds, WP_LIMITS.tagsMax),

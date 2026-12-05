@@ -245,7 +245,7 @@ describe("listIssuePages", () => {
     const r = await si.listIssuePages(site.id, { checkId: "sitemap-missing" });
     expect(r.siteLevel).toBe(true);
     expect(r.total).toBe(1);
-    expect(r.rows).toEqual([{ pageId: null, url: null, statusCode: null, title: null, severity: "WARNING", detail: { note: "absent" } }]);
+    expect(r.rows).toEqual([{ issueId: expect.any(Number), pageId: null, url: null, statusCode: null, title: null, severity: "WARNING", detail: { note: "absent" }, impressions: null, clicks: null }]);
     const none = await si.listIssuePages(site.id, { checkId: "robots-missing" });
     expect(none).toMatchObject({ total: 0, rows: [], siteLevel: true });
   });
@@ -336,5 +336,193 @@ describe("drapeaux recalculating et linksTruncated", () => {
     const site = await seedSite(t);
     await twoAudits(site.id);
     expect(await si.getAuditIssues(site.id)).toMatchObject({ recalculating: false, linksTruncated: false });
+  });
+});
+
+describe("impact Search Console", () => {
+  const gsc = (siteId: string, page: string, impressions: number, clicks: number, date = "2026-06-30") => ({ siteId, date, page, impressions, clicks, positionSum: 0 });
+
+  /** Audit SUCCESS : pages (avec surcharges) et problèmes [checkId, url, niveau]. */
+  async function setup(siteId: string, pages: { url: string; finalUrl?: string }[], issues: [string, string | null, Sev][]) {
+    // Audit daté du 1er juillet 2026 : les lignes Search Console de ces tests (jusqu'au 30 juin) ne sont pas périmées.
+    const when = new Date("2026-07-01T12:00:00Z");
+    const a = await seedAudit(t, siteId, { status: "SUCCESS", startedAt: when, finishedAt: when, pagesCrawled: pages.length, healthScore: 80 });
+    const ids = await seedPages(t, a.id, pages as never);
+    const created: Record<string, number[]> = {};
+    for (const [checkId, url, severity] of issues) {
+      const row = await t.db.prisma.auditIssue.create({ data: { auditId: a.id, checkId, pageId: url ? (ids.get(url) as number) : null, severity } });
+      (created[`${checkId}|${url}`] ??= []).push(row.id);
+    }
+    return { a, ids, created };
+  }
+
+  it("somme sur les pages DISTINCTES, page inconnue = 0, contrôle de site = null, fenêtre exposée", async () => {
+    const site = await seedSite(t);
+    await setup(
+      site.id,
+      [{ url: u("a") }, { url: u("b") }, { url: u("c") }],
+      [
+        ["title-too-long", u("a"), "WARNING"],
+        ["title-too-long", u("a"), "WARNING"], // même page, deux occurrences : comptée une fois
+        ["title-too-long", u("b"), "WARNING"],
+        ["title-too-short", u("c"), "NOTICE"], // page absente de Search Console
+        ["sitemap-missing", null, "WARNING"],
+      ],
+    );
+    await t.db.prisma.gscPageDay.createMany({ data: [gsc(site.id, u("a"), 100, 10), gsc(site.id, "http://www.exemple.com/a/", 50, 5), gsc(site.id, u("b"), 30, 3)] });
+    const r = await si.getAuditIssues(site.id);
+    expect(r.impact).toEqual({ hasGscData: true, windowStart: "2026-06-03", windowEnd: "2026-06-30", staleLastDay: null });
+    const by = Object.fromEntries(r.issues.map((i) => [i.checkId, i]));
+    expect(by["title-too-long"]).toMatchObject({ count: 3, pageCount: 2, impressions: 180, clicks: 18 });
+    expect(by["title-too-short"]).toMatchObject({ impressions: 0, clicks: 0 });
+    expect(by["sitemap-missing"]).toMatchObject({ scope: "site", impressions: null, clicks: null });
+  });
+
+  it("rapproche aussi par l'URL finale (page redirigée)", async () => {
+    const site = await seedSite(t);
+    await setup(site.id, [{ url: u("ancienne"), finalUrl: u("nouvelle") }], [["title-too-long", u("ancienne"), "WARNING"]]);
+    await t.db.prisma.gscPageDay.create({ data: gsc(site.id, u("nouvelle"), 40, 4) });
+    const r = await si.getAuditIssues(site.id);
+    expect(r.issues[0]).toMatchObject({ impressions: 40, clicks: 4 });
+  });
+
+  it("sampleIssueId : occurrence de la page la plus visible ; plus petite id sans données ; occurrence unique pour un contrôle de site", async () => {
+    const site = await seedSite(t);
+    const { created } = await setup(
+      site.id,
+      [{ url: u("a") }, { url: u("b") }, { url: u("c") }],
+      [
+        ["title-too-long", u("a"), "WARNING"],
+        ["title-too-long", u("b"), "WARNING"],
+        ["title-too-long", u("c"), "WARNING"],
+        ["sitemap-missing", null, "WARNING"],
+      ],
+    );
+    const sans = await si.getAuditIssues(site.id);
+    const bySans = Object.fromEntries(sans.issues.map((i) => [i.checkId, i]));
+    expect(bySans["title-too-long"].sampleIssueId).toBe(created[`title-too-long|${u("a")}`][0]);
+    expect(bySans["sitemap-missing"].sampleIssueId).toBe(created["sitemap-missing|null"][0]);
+    await t.db.prisma.gscPageDay.createMany({ data: [gsc(site.id, u("a"), 10, 1), gsc(site.id, u("b"), 900, 9)] });
+    const avec = await si.getAuditIssues(site.id);
+    const byAvec = Object.fromEntries(avec.issues.map((i) => [i.checkId, i]));
+    expect(byAvec["title-too-long"].sampleIssueId).toBe(created[`title-too-long|${u("b")}`][0]);
+    expect(byAvec["sitemap-missing"].sampleIssueId).toBe(created["sitemap-missing|null"][0]);
+  });
+
+  it("tri par impact : impressions, puis clics, puis niveau et nombre ; nul en dernier ; tri explicite par gravité", async () => {
+    const site = await seedSite(t);
+    await setup(
+      site.id,
+      [{ url: u("a") }, { url: u("b") }, { url: u("c") }],
+      [
+        ["title-too-long", u("a"), "WARNING"],
+        ["title-too-short", u("b"), "NOTICE"],
+        ["h1-missing", u("c"), "ERROR"],
+        ["sitemap-missing", null, "WARNING"],
+      ],
+    );
+    await t.db.prisma.gscPageDay.createMany({ data: [gsc(site.id, u("a"), 100, 1), gsc(site.id, u("b"), 100, 5), gsc(site.id, u("c"), 7, 7)] });
+    const r = await si.getAuditIssues(site.id);
+    expect(r.sort).toBe("impact");
+    expect(r.issues.map((i) => i.checkId)).toEqual(["title-too-short", "title-too-long", "h1-missing", "sitemap-missing"]);
+    const grav = await si.getAuditIssues(site.id, { sort: "severity" });
+    expect(grav.sort).toBe("severity");
+    expect(grav.issues.map((i) => i.checkId)[0]).toBe("h1-missing");
+    // Même impact : le niveau départage.
+    await t.db.prisma.gscPageDay.deleteMany();
+    await t.db.prisma.gscPageDay.createMany({ data: [gsc(site.id, u("a"), 5, 0), gsc(site.id, u("b"), 5, 0), gsc(site.id, u("c"), 5, 0)] });
+    expect((await si.getAuditIssues(site.id)).issues.map((i) => i.checkId)).toEqual(["h1-missing", "title-too-long", "title-too-short", "sitemap-missing"]);
+  });
+
+  it("sans données : tri par gravité, impacts nuls, sampleIssueId renseigné ; getTopIssues garde son ordre et porte les champs", async () => {
+    const site = await seedSite(t);
+    await twoAudits(site.id);
+    const r = await si.getAuditIssues(site.id, { sort: "impact" });
+    expect(r.sort).toBe("severity");
+    expect(r.impact).toEqual({ hasGscData: false, windowStart: null, windowEnd: null, staleLastDay: null });
+    expect(r.issues.every((i) => i.impressions === null && i.clicks === null && typeof i.sampleIssueId === "number")).toBe(true);
+    const top = await si.getTopIssues(site.id);
+    expect(top.sort).toBe("severity");
+    expect(top.issues[0]).toMatchObject({ checkId: "page-http-4xx", impressions: null });
+  });
+
+  it("au-delà d'un paquet de 500 pages : somme exacte", async () => {
+    const site = await seedSite(t);
+    const n = 1100;
+    const a = await seedAudit(t, site.id, { status: "SUCCESS", startedAt: new Date("2026-07-01T12:00:00Z"), finishedAt: new Date("2026-07-01T12:00:00Z"), pagesCrawled: n });
+    const pages = Array.from({ length: n }, (_, i) => ({ url: u(`p${i}`) }));
+    const ids = await seedPages(t, a.id, pages as never);
+    const issues = pages.map((p) => ({ auditId: a.id, checkId: "title-too-long", pageId: ids.get(p.url) as number, severity: "WARNING" }));
+    for (let i = 0; i < issues.length; i += 500) await t.db.prisma.auditIssue.createMany({ data: issues.slice(i, i + 500) });
+    for (let i = 0; i < n; i += 500) await t.db.prisma.gscPageDay.createMany({ data: pages.slice(i, i + 500).map((p) => gsc(site.id, p.url, 2, 1)) });
+    const r = await si.getAuditIssues(site.id);
+    expect(r.issues[0]).toMatchObject({ count: n, pageCount: n, impressions: 2 * n, clicks: n });
+  }, 60_000);
+
+  it("données périmées (dernier jour à plus de 10 jours de la fin de l'audit) : aucun impact, tri par gravité, staleLastDay, plus petite id", async () => {
+    const site = await seedSite(t);
+    const { created } = await setup(
+      site.id,
+      [{ url: u("a") }, { url: u("b") }],
+      [
+        ["title-too-long", u("a"), "WARNING"],
+        ["title-too-long", u("b"), "WARNING"],
+        ["h1-missing", u("b"), "ERROR"],
+        ["sitemap-missing", null, "WARNING"],
+      ],
+    );
+    // Fin de l'audit : 1er juillet 12 h ; dernier jour Search Console : 20 juin (11 jours) -> périmé.
+    await t.db.prisma.gscPageDay.createMany({ data: [gsc(site.id, u("a"), 10, 1, "2026-06-20"), gsc(site.id, u("b"), 900, 9, "2026-06-20")] });
+    const r = await si.getAuditIssues(site.id, { sort: "impact" });
+    expect(r.sort).toBe("severity");
+    expect(r.impact).toEqual({ hasGscData: false, windowStart: null, windowEnd: null, staleLastDay: "2026-06-20" });
+    expect(r.issues.every((i) => i.impressions === null && i.clicks === null)).toBe(true);
+    expect(r.issues[0].checkId).toBe("h1-missing");
+    const by = Object.fromEntries(r.issues.map((i) => [i.checkId, i]));
+    expect(by["title-too-long"].sampleIssueId).toBe(created[`title-too-long|${u("a")}`][0]); // plus petite id, pas la page la plus visible
+    expect((await si.getTopIssues(site.id)).impact.staleLastDay).toBe("2026-06-20");
+    const pages = await si.listIssuePages(site.id, { checkId: "title-too-long" });
+    expect(pages).toMatchObject({ hasGscData: false, gscStaleLastDay: "2026-06-20" });
+    expect(pages.rows.every((x) => x.impressions === null && x.clicks === null)).toBe(true);
+    // Pile 10 jours (21 juin) : pas périmé.
+    await t.db.prisma.gscPageDay.deleteMany();
+    await t.db.prisma.gscPageDay.create({ data: gsc(site.id, u("b"), 900, 9, "2026-06-21") });
+    const frais = await si.getAuditIssues(site.id);
+    expect(frais.impact).toMatchObject({ hasGscData: true, staleLastDay: null });
+    expect((await si.listIssuePages(site.id, { checkId: "title-too-long" })).gscStaleLastDay).toBeNull();
+  });
+
+  it("métriques fournies par l'appelant : l'agrégat Search Console n'est pas relancé", async () => {
+    const site = await seedSite(t);
+    await setup(site.id, [{ url: u("a") }, { url: u("b") }], [["title-too-long", u("a"), "WARNING"], ["title-too-long", u("b"), "WARNING"]]);
+    await t.db.prisma.gscPageDay.create({ data: gsc(site.id, u("a"), 12, 3) });
+    const { loadGscMetricsForAudit } = await import("./gsc-impact");
+    const audit = await t.db.prisma.siteAudit.findFirstOrThrow({ where: { siteId: site.id } });
+    const gscMetrics = await loadGscMetricsForAudit(site.id, audit.id);
+    const spy = vi.spyOn(t.db.prisma, "$queryRaw");
+    try {
+      const calls = () => spy.mock.calls.filter((c) => JSON.stringify(c[0]).includes("GscPageDay")).length;
+      const r1 = await si.listIssuePages(site.id, { checkId: "title-too-long", page: 1, pageSize: 1, gscMetrics });
+      const r2 = await si.listIssuePages(site.id, { checkId: "title-too-long", page: 2, pageSize: 1, gscMetrics });
+      expect([r1.rows[0].impressions, r2.rows[0].impressions]).toEqual([12, null]);
+      expect(calls()).toBe(0);
+      await si.listIssuePages(site.id, { checkId: "title-too-long" }); // sans paramètre : une lecture
+      expect(calls()).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("listIssuePages : impressions de chaque page, nulles si la page est inconnue ou sans données", async () => {
+    const site = await seedSite(t);
+    await setup(site.id, [{ url: u("a") }, { url: u("b") }], [["title-too-long", u("a"), "WARNING"], ["title-too-long", u("b"), "WARNING"]]);
+    const sans = await si.listIssuePages(site.id, { checkId: "title-too-long" });
+    expect(sans.hasGscData).toBe(false);
+    expect(sans.rows.map((r) => [r.impressions, r.clicks])).toEqual([[null, null], [null, null]]);
+    await t.db.prisma.gscPageDay.create({ data: gsc(site.id, u("a"), 12, 3) });
+    const avec = await si.listIssuePages(site.id, { checkId: "title-too-long" });
+    expect(avec.hasGscData).toBe(true);
+    expect(avec.rows.map((r) => [r.url, r.impressions, r.clicks])).toEqual([[u("a"), 12, 3], [u("b"), null, null]]);
+    expect(avec.rows.every((r) => typeof r.issueId === "number")).toBe(true);
   });
 });

@@ -28,7 +28,7 @@ export default async function SeoAuditPagesPage({ params, searchParams }: PagePr
           {data.message}
         </p>
       ) : (
-        <ExplorerScreen siteId={siteId} auditId={data.auditId} view={data.view} total={data.total} rows={data.rows} notices={data.notices} />
+        <ExplorerScreen siteId={siteId} auditId={data.auditId} view={data.view} total={data.total} rows={data.rows} hasGscData={data.hasGscData} gscStaleLastDay={data.gscStaleLastDay} notices={data.notices} />
       )}
     </div>
   );

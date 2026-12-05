@@ -2,7 +2,8 @@ import Link from "next/link";
 import { Archive } from "lucide-react";
 import type { ReactNode } from "react";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
-import { formatCount, formatDecimal, formatPercent, pointsUnit } from "@/components/seo/ui/format";
+import { formatCount, formatDecimal, formatPercent, formatShortDate, pointsUnit } from "@/components/seo/ui/format";
+import { formatDayFr } from "@/lib/seo/period";
 import { Sparkline } from "@/components/seo/ui/sparkline";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
 import { HealthBlock } from "./health-block";
@@ -38,7 +39,25 @@ function Metric({ children, spark, sparkLabel }: { children: ReactNode; spark?: 
   );
 }
 
-function TrafficContent({ traffic, siteId }: { traffic: TrafficBlock; siteId: string }) {
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Infobulle de la période : « Période du 20 sept. au 17 oct. 2026 » (année du début seulement si elle diffère). */
+export function trafficPeriodTitle(start: string | undefined, end: string | undefined): string | undefined {
+  if (!start || !end) return undefined;
+  if (!ISO_DAY.test(start) || !ISO_DAY.test(end)) return `Période du ${start} au ${end}`;
+  return `Période du ${formatDayFr(start, start.slice(0, 4) === end.slice(0, 4) ? "short" : "full")} au ${formatDayFr(end)}`;
+}
+
+/**
+ * Fin visible de la période quand elle a reculé au dernier jour livré par Google (`end` antérieure à la fin théorique `nominalEnd`) :
+ * « jusqu'au 17 oct. ». Undefined sinon (données à jour, fin théorique inconnue) : le libellé reste celui d'avant.
+ */
+export function trafficEndLabel(end: string | undefined, nominalEnd: string | undefined): string | undefined {
+  if (!end || !nominalEnd || !ISO_DAY.test(end) || !ISO_DAY.test(nominalEnd) || end >= nominalEnd) return undefined;
+  return `jusqu'au ${formatShortDate(end)}`;
+}
+
+function TrafficContent({ traffic, siteId, nominalEnd }: { traffic: TrafficBlock; siteId: string; nominalEnd?: string }) {
   if (traffic.state === "NO_PROPERTY") {
     return (
       <div className="space-y-0.5">
@@ -59,13 +78,14 @@ function TrafficContent({ traffic, siteId }: { traffic: TrafficBlock; siteId: st
   }
   const coverage = traffic.coverageDays ?? 0;
   const isZeroCoverage = coverage === 0;
-  const dateRangeText = traffic.startDate && traffic.endDate ? `Période du ${traffic.startDate} au ${traffic.endDate}` : undefined;
+  const dateRangeText = trafficPeriodTitle(traffic.startDate, traffic.endDate);
+  const endLabel = trafficEndLabel(traffic.endDate, nominalEnd);
 
   return (
     <Metric spark={traffic.sparkline} sparkLabel="Clics par jour sur 28 jours">
       <p className="text-2xl font-semibold leading-none tracking-tight tabular-nums">{formatCount(traffic.clicks, { compact: true })}</p>
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-1 text-xs text-muted-foreground" title={dateRangeText}>
-        <span>clics, {traffic.isPartial ? `${coverage} j` : "28 j"}</span>
+        <span>clics, {traffic.isPartial ? `${coverage} j` : "28 j"}{endLabel ? ` ${endLabel}` : null}</span>
         {traffic.isPartial && (
           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
             {isZeroCoverage ? "aucun jour disponible" : "partiel"}
@@ -123,7 +143,7 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
  * Carte d'un site (page « Projets »). Toute la carte mène à la vue d'ensemble par un lien étiré posé sur le NOM
  * (pas de lien imbriqué : les liens des blocs sont superposés avec z-10, jamais à l'intérieur du lien étiré).
  */
-export function ProjectCard({ card }: { card: ProjectCardData }) {
+export function ProjectCard({ card, trafficEnd }: { card: ProjectCardData; trafficEnd?: string }) {
   return (
     <article
       className={cn(
@@ -159,7 +179,7 @@ export function ProjectCard({ card }: { card: ProjectCardData }) {
           <HealthBlock block={card.health} href={`/seo/${card.id}/audit`} />
         </Block>
         <Block label="Trafic organique" href={`/seo/${card.id}/search-console`}>
-          <TrafficContent traffic={card.traffic} siteId={card.id} />
+          <TrafficContent traffic={card.traffic} siteId={card.id} nominalEnd={trafficEnd} />
         </Block>
         <Block label="Visibilité et positions" href={`/seo/${card.id}/positions`}>
           <VisibilityContent visibility={card.visibility} siteId={card.id} />

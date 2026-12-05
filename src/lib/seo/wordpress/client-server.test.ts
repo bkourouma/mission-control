@@ -83,3 +83,82 @@ describe("client WordPress contre le faux serveur", () => {
     await expect(client.assertEditable(created.id)).rejects.toMatchObject({ code: "POST_GONE" });
   });
 });
+
+
+describe("slug et extensions SEO contre le faux serveur", () => {
+  it("transmet le slug à la création et à la mise à jour, sans jamais envoyer de statut à la mise à jour", async () => {
+    const client = await setup();
+    const created = await client.createDraft({ ...payload, slug: "mon-article" });
+    expect(server!.state.posts[created.id].slug).toBe("mon-article");
+    const createReq = server!.requests.find((r) => r.method === "POST" && r.path.endsWith("/posts"));
+    expect(createReq?.body).toMatchObject({ status: "draft", slug: "mon-article" });
+    await client.updateDraft(created.id, { ...payload, slug: "autre-slug" });
+    expect(server!.state.posts[created.id].slug).toBe("autre-slug");
+    const sans = await client.createDraft(payload);
+    expect(server!.requests.filter((r) => r.method === "POST").pop()?.body).not.toHaveProperty("slug");
+    expect(server!.state.posts[sans.id].slug).toBe("");
+  });
+
+  it("détecte Yoast, Rank Math ou aucune extension d'après les espaces de noms", async () => {
+    expect(await (await setup({ namespaces: ["wp/v2", "yoast/v1"] })).detectSeoPlugin()).toBe("yoast");
+    await server!.close();
+    expect(await (await setup({ namespaces: ["wp/v2", "rankmath/v1"] })).detectSeoPlugin()).toBe("rank_math");
+    await server!.close();
+    expect(await (await setup()).detectSeoPlugin()).toBeNull();
+    await server!.close();
+    // Sans jolis permaliens : même mécanisme rest_route que les autres requêtes.
+    expect(await (await setup({ namespaces: ["wp/v2", "yoast/v1"], prettyPermalinks: false })).detectSeoPlugin()).toBe("yoast");
+  });
+
+  it("Yoast : valeurs acceptées seulement si la réponse les renvoie identiques ; le statut reste brouillon", async () => {
+    const client = await setup({ namespaces: ["wp/v2", "yoast/v1"], registeredMetaKeys: ["_yoast_wpseo_title", "_yoast_wpseo_metadesc"] });
+    const created = await client.createDraft(payload);
+    await expect(client.writeSeoFields(created.id, "yoast", { title: "Titre SEO", description: "Méta description" })).resolves.toBe(true);
+    expect(server!.state.posts[created.id].meta).toEqual({ _yoast_wpseo_title: "Titre SEO", _yoast_wpseo_metadesc: "Méta description" });
+    expect(server!.state.posts[created.id].status).toBe("draft");
+    const write = server!.requests.filter((r) => r.method === "POST").pop();
+    expect(write?.body).toEqual({ meta: { _yoast_wpseo_title: "Titre SEO", _yoast_wpseo_metadesc: "Méta description" } });
+  });
+
+  it("Rank Math : clés ignorées par l'API puis route updateMeta absente = refusé, sans erreur", async () => {
+    const client = await setup({ namespaces: ["wp/v2", "rankmath/v1"] });
+    const created = await client.createDraft(payload);
+    await expect(client.writeSeoFields(created.id, "rank_math", { title: "T", description: "D" })).resolves.toBe(false);
+    expect(server!.state.posts[created.id].meta).toEqual({});
+    expect(server!.requests.some((r) => r.path.includes("rankmath/v1/updateMeta") || r.path.includes("rankmath%2Fv1"))).toBe(true);
+  });
+
+  it("Rank Math : accepté par POST posts si les clés sont exposées, ou par updateMeta si la relecture les montre", async () => {
+    const a = await setup({ namespaces: ["wp/v2", "rankmath/v1"], registeredMetaKeys: ["rank_math_title", "rank_math_description"] });
+    const ca = await a.createDraft(payload);
+    await expect(a.writeSeoFields(ca.id, "rank_math", { title: "T", description: "D" })).resolves.toBe(true);
+    expect(server!.requests.some((r) => r.path.includes("updateMeta"))).toBe(false);
+    await server!.close();
+    const b = await setup({ namespaces: ["wp/v2", "rankmath/v1"], rankMathUpdateMeta: true });
+    const cb = await b.createDraft(payload);
+    await expect(b.writeSeoFields(cb.id, "rank_math", { title: "T", description: "D" })).resolves.toBe(true);
+    const call = server!.requests.find((r) => r.path.includes("updateMeta"));
+    expect(call?.body).toEqual({ objectType: "post", objectID: cb.id, meta: { rank_math_title: "T", rank_math_description: "D" } });
+  });
+
+  it("writeSeoFields : article publié entre-temps = erreur ALREADY_LIVE, aucune écriture", async () => {
+    const client = await setup({ namespaces: ["wp/v2", "yoast/v1"], registeredMetaKeys: ["_yoast_wpseo_title", "_yoast_wpseo_metadesc"] });
+    const created = await client.createDraft(payload);
+    server!.state.posts[created.id].status = "publish";
+    const before = server!.requests.filter((r) => r.method === "POST").length;
+    await expect(client.writeSeoFields(created.id, "yoast", { title: "T", description: "D" })).rejects.toMatchObject({ code: "ALREADY_LIVE" });
+    expect(server!.requests.filter((r) => r.method === "POST")).toHaveLength(before);
+    expect(server!.state.posts[created.id].meta).toEqual({});
+  });
+
+  it("un refus 403 de WordPress sur les métadonnées donne « refusé » ; une panne serveur remonte", async () => {
+    const refused = await setup({ namespaces: ["wp/v2", "yoast/v1"], forceStatus: { "POST posts/100": 403 } });
+    const created = await refused.createDraft(payload);
+    await expect(refused.writeSeoFields(created.id, "yoast", { title: "T" })).resolves.toBe(false);
+    await server!.close();
+    const broken = await setup({ namespaces: ["wp/v2", "yoast/v1"], forceStatus: { "POST posts/100": 500 } });
+    const created2 = await broken.createDraft(payload);
+    await expect(broken.writeSeoFields(created2.id, "yoast", { title: "T" })).rejects.toBeInstanceOf(WordPressError);
+  });
+});
+

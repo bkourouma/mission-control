@@ -278,12 +278,29 @@ describe("POST /actions/taches/depuis-audit", () => {
     expect(first.status).toBe(201);
     const a = await json<{ task: SeoTaskDto; created: boolean }>(first);
     expect(a.created).toBe(true);
-    expect(a.task).toMatchObject({ siteId: site.id, sourceKind: "audit_issue", sourceId: String(issue.id), type: "technical", priority: "HIGH" });
+    expect(a.task).toMatchObject({ siteId: site.id, sourceKind: "audit_issue", sourceId: `check:${issue.checkId}`, type: "technical", priority: "HIGH" });
     const second = await post(site.id, { issueId: issue.id });
     expect(second.status).toBe(200);
     const b = await json<{ task: SeoTaskDto; created: boolean }>(second);
     expect(b).toMatchObject({ created: false });
     expect(b.task.id).toBe(a.task.id);
+    expect(await db.prisma.seoTask.count()).toBe(1);
+  });
+
+  it("une autre page touchée par le même contrôle renvoie la même tâche (200, created=false) ; le titre cite les pages", async () => {
+    const site = await mkSite("Alpha");
+    const issue = await mkAuditIssue(site.id);
+    const page2 = await db.prisma.auditPage.create({ data: { auditId: issue.auditId, url: `https://${site.id}.test/autre` } });
+    const sibling = await db.prisma.auditIssue.create({ data: { auditId: issue.auditId, checkId: issue.checkId, pageId: page2.id, severity: "ERROR" } });
+    const first = await json<{ task: SeoTaskDto; created: boolean }>(await post(site.id, { issueId: issue.id }));
+    expect(first.created).toBe(true);
+    expect(first.task.title).toBe("Pages en erreur 4xx (2 pages)");
+    expect(first.task.description).toContain("Pages concernées : 2");
+    const res = await post(site.id, { issueId: sibling.id });
+    expect(res.status).toBe(200);
+    const again = await json<{ task: SeoTaskDto; created: boolean }>(res);
+    expect(again.created).toBe(false);
+    expect(again.task.id).toBe(first.task.id);
     expect(await db.prisma.seoTask.count()).toBe(1);
   });
 

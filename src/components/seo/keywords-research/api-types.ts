@@ -26,6 +26,7 @@ import type {
   KeywordSearchParams,
   KeywordSerpOverview,
 } from "@/lib/seo/keywords-research/types";
+import type { PaaQuestionsDto } from "@/lib/seo/rank-paa-types";
 
 /** Contexte de site d'un écran : lieu et langue proposés par défaut. */
 export interface KeywordsScreenContext {
@@ -34,6 +35,8 @@ export interface KeywordsScreenContext {
   locationCode: number;
   /** Code de langue à 2 lettres. */
   languageCode: string;
+  /** Requêtes réelles du site à proposer à l'état vide de l'explorateur ; absent ou vide = exemples génériques. */
+  exampleQueries?: readonly string[];
 }
 
 /** Coût estimé d'une recherche, détaillé par appel. */
@@ -199,6 +202,12 @@ export interface KeywordsApi {
   addItems(listId: string, items: AddListItemInput[]): Promise<AddItemsResult>;
   removeItem(listId: string, itemId: string): Promise<void>;
   updateItem(listId: string, itemId: string, input: { tags?: string[]; note?: string | null }): Promise<KeywordListItemDto>;
+
+  /**
+   * Questions « Autres questions posées » déjà relevées avec les positions du site (lecture gratuite, aucun appel DataForSEO).
+   * Facultatif : absent des données de démonstration, le panneau n'est alors pas affiché.
+   */
+  listQuestions?(options?: { keyword?: string; limit?: number }): Promise<PaaQuestionsDto>;
 
   // Envois et exports
   sendHandoff(handoff: KeywordHandoff): Promise<KeywordHandoffResult>;

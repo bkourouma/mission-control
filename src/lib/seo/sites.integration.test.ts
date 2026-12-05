@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/http";
 import { siteCreateSchema, sitePatchSchema } from "@/lib/seo/sites-schemas";
 import type { UmamiClient } from "@/lib/umami";
@@ -171,6 +171,57 @@ describe("sites", () => {
     expect(back.id).not.toBe(site.id);
     expect((await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: kw.id } })).seoSiteId).toBe(back.id);
     expect(await db.prisma.seoRankCheck.findMany({ where: { keywordId: kw.id } })).toMatchObject([{ siteId: back.id, position: 4 }]);
+  });
+
+  it("suppression : les tables du chantier « seo-rivaliser » du site partent (par lots pour les plus grosses), celles d'un autre site et les annotations globales restent", async () => {
+    const p = db.prisma;
+    /** Une ligne dans chaque nouvelle table rattachée au site (plusieurs pour les tables vidées par lots). */
+    async function seed(siteId: string) {
+      const kw = await p.seoKeyword.create({ data: { siteId: `umami-${siteId}`, siteDomain: "x.com", query: "mot", seoSiteId: siteId } });
+      await p.seoChartAnnotation.create({ data: { siteId, date: "2026-12-01", type: "deploy", label: "Mise en ligne" } });
+      await p.seoPaaQuestion.create({ data: { siteId, keywordId: kw.id, keyword: "mot", question: "Pourquoi ?" } });
+      await p.seoCtrCurve.create({ data: { siteId, device: "all", points: "[]", sampleImpressions: 10 } });
+      await p.seoCompetitorSnapshot.create({ data: { siteId, domain: "rival.com", month: "2026-11", organicTraffic: 120.5 } });
+      await p.seoCompetitorPage.create({ data: { siteId, domain: "rival.com", url: "https://rival.com/nouvelle" } });
+      await p.seoDisavow.create({ data: { siteId, type: "domain", value: "spam.com" } });
+      await p.seoAiVisibilitySchedule.create({ data: { siteId, frequency: "weekly", day: 1, maxCostUsd: 2 } });
+      await p.seoBotVisitDay.createMany({ data: Array.from({ length: 5 }, (_, i) => ({ siteId, day: "2026-12-01", bot: "GPTBot", path: `/p${i}`, status: 200, hits: 3 })) });
+      await p.seoAiReferralDay.create({ data: { siteId, day: "2026-12-01", source: "chatgpt", visits: 2 } });
+      await p.seoIndexNowSubmission.create({ data: { siteId, urlCount: 1, urlsSample: '["https://x.com/"]', httpStatus: 200, ok: true } });
+      await p.seoWebVitalDay.createMany({ data: Array.from({ length: 5 }, (_, i) => ({ siteId, day: "2026-12-01", path: `/p${i}`, device: "mobile", metric: "LCP", p75: 2400, samples: 4 })) });
+    }
+    const counts = async (siteId: string) => [
+      await p.seoChartAnnotation.count({ where: { siteId } }),
+      await p.seoPaaQuestion.count({ where: { siteId } }),
+      await p.seoCtrCurve.count({ where: { siteId } }),
+      await p.seoCompetitorSnapshot.count({ where: { siteId } }),
+      await p.seoCompetitorPage.count({ where: { siteId } }),
+      await p.seoDisavow.count({ where: { siteId } }),
+      await p.seoAiVisibilitySchedule.count({ where: { siteId } }),
+      await p.seoBotVisitDay.count({ where: { siteId } }),
+      await p.seoAiReferralDay.count({ where: { siteId } }),
+      await p.seoIndexNowSubmission.count({ where: { siteId } }),
+      await p.seoWebVitalDay.count({ where: { siteId } }),
+    ];
+    const a = await make({ domain: "a.com" });
+    const b = await make({ domain: "b.com" });
+    await seed(a.id);
+    await seed(b.id);
+    await p.seoChartAnnotation.create({ data: { siteId: null, date: "2026-11-11", type: "google_update", label: "Mise à jour principale" } });
+    const before = [1, 1, 1, 1, 1, 1, 1, 5, 1, 1, 5];
+    expect(await counts(a.id)).toEqual(before);
+
+    const sql = vi.spyOn(p, "$executeRawUnsafe");
+    await sites.deleteSite(a.id, { batchRows: 2, pauseMs: 0 });
+    const batched = (table: string) => sql.mock.calls.filter(([q]) => String(q).includes(`DELETE FROM "${table}"`)).length;
+    // 5 lignes par lots de 2 : 2+2+1 puis une passe vide.
+    expect(batched("SeoBotVisitDay")).toBe(4);
+    expect(batched("SeoWebVitalDay")).toBe(4);
+    sql.mockRestore();
+
+    expect(await counts(a.id)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(await counts(b.id)).toEqual(before);
+    expect(await p.seoChartAnnotation.count({ where: { siteId: null } })).toBe(1);
   });
 
   it("dépôt lié : retrouvé par l'UUID Umami du site", async () => {

@@ -8,12 +8,18 @@
  *   `rank-metrics-average.ts`) ; `averagePosition` (non classé = 100) n'est gardée que pour les lecteurs hors Positions ;
  * - poids d'un mot-clé (visibilité, part de voix) : voir `keywordWeights` ;
  * - la part de voix (clics estimés du site parmi lui et les concurrents suivis) n'est PAS calculée ici : elle exige les positions des
- *   concurrents (voir `rank-share-of-voice.ts`). `computeIndicators` la laisse à null.
+ *   concurrents (voir `rank-share-of-voice.ts`). `computeIndicators` la laisse à null ;
+ * - courbe de taux de clic : paramètre facultatif `ctr` (défaut `ctrAt`, courbe standard) ; les écrans Positions passent la courbe
+ *   calibrée du site quand elle existe (`rank-ctr-calibration.ts`) ;
+ * - « demande » d'un mot-clé (trafic estimé seulement) : son volume s'il est connu, sinon ses impressions Google ramenées au mois
+ *   (`demand`, voir `RankDataset.demand`), sinon aucune (le mot-clé ne compte pas dans le trafic). Les POIDS de visibilité et de part
+ *   de voix restent fondés sur le seul volume (`keywordWeights`, inchangé).
  */
 import { daysBetween, shiftDays } from "@/lib/seo/period";
-import { ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrAt, type CtrFn } from "@/lib/seo/rank-ctr";
 import { rankedAverage } from "@/lib/seo/rank-metrics-average";
 import type {
+  DemandCoverage,
   KeywordMove,
   MoveKind,
   MovesSummary,
@@ -53,6 +59,38 @@ export interface IndicatorInput {
   position: number | null;
   /** Volume mensuel ; null = inconnu. */
   volume: number | null;
+  /** Demande mensuelle d'après les impressions Google, utilisée seulement si le volume est inconnu (trafic estimé). Absent = aucune. */
+  demand?: number | null;
+}
+
+/** Fenêtre (jours de données Search Console) des impressions qui servent de demande, et longueur moyenne d'un mois. */
+export const DEMAND_WINDOW_DAYS = 28;
+export const DAYS_PER_MONTH = 30.4;
+
+/** Impressions des 28 derniers jours ramenées au mois (× 30,4 ÷ 28), arrondies ; 0 pour une valeur absente ou négative. */
+export function monthlyDemandFromImpressions(impressions: number, days: number = DEMAND_WINDOW_DAYS): number {
+  return Number.isFinite(impressions) && impressions > 0 && days > 0 ? Math.round((impressions * DAYS_PER_MONTH) / days) : 0;
+}
+
+/** Demande retenue pour le trafic estimé : le volume s'il est connu (0 compris), sinon les impressions ramenées au mois, sinon null. */
+export function demandOf(volume: number | null | undefined, demand?: number | null): number | null {
+  return cleanVolume(volume) ?? cleanVolume(demand);
+}
+
+/** Demande d'après les impressions réellement utilisée (volume inconnu et impressions connues), sinon null. */
+export function impressionDemandOf(volume: number | null | undefined, demand?: number | null): number | null {
+  return cleanVolume(volume) === null ? cleanVolume(demand) : null;
+}
+
+/** Origine de la demande d'un ensemble de mots-clés (voir `DemandCoverage`). */
+export function demandCoverageOf(rows: readonly Pick<IndicatorInput, "volume" | "demand">[]): DemandCoverage {
+  const out: DemandCoverage = { keywords: rows.length, withVolume: 0, fromImpressions: 0, withoutDemand: 0 };
+  for (const r of rows) {
+    if (cleanVolume(r.volume) !== null) out.withVolume++;
+    else if (cleanVolume(r.demand) !== null) out.fromImpressions++;
+    else out.withoutDemand++;
+  }
+  return out;
 }
 
 /**
@@ -73,8 +111,11 @@ export function emptyIndicators(): RankIndicators {
   return { checked: 0, visibilityPct: null, estimatedTraffic: null, averagePosition: null, observedAveragePosition: null, unrankedCount: 0, shareOfVoicePct: null, ranked: 0, top3: 0, top10: 0 };
 }
 
-/** Indicateurs d'un ensemble de mots-clés relevés (voir l'en-tête pour les définitions). Ensemble vide : tout à null / 0. `shareOfVoicePct` reste null. */
-export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicators {
+/**
+ * Indicateurs d'un ensemble de mots-clés relevés (voir l'en-tête pour les définitions). Ensemble vide : tout à null / 0. `shareOfVoicePct`
+ * reste null. `ctrOf` : courbe de taux de clic (défaut : courbe standard).
+ */
+export function computeIndicators(rows: readonly IndicatorInput[], ctrOf: CtrFn = ctrAt): RankIndicators {
   const checked = rows.length;
   if (checked === 0) return emptyIndicators();
   const weights = keywordWeights(rows);
@@ -86,11 +127,11 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
   let top3 = 0;
   let top10 = 0;
   rows.forEach((row, i) => {
-    const ctr = ctrAt(row.position);
+    const ctr = ctrOf(row.position);
     weightSum += weights[i];
     weightedCtr += weights[i] * ctr;
-    const volume = cleanVolume(row.volume);
-    if (volume !== null) traffic += volume * ctr;
+    const demand = demandOf(row.volume, row.demand);
+    if (demand !== null) traffic += demand * ctr;
     positionSum += row.position ?? NOT_RANKED_POSITION;
     if (row.position !== null) {
       ranked++;
@@ -112,10 +153,13 @@ export function computeIndicators(rows: readonly IndicatorInput[]): RankIndicato
   };
 }
 
-/** Trafic estimé d'un mot-clé = volume × CTR, arrondi ; null si volume inconnu. */
-export function estimatedTrafficOf(position: number | null, volume: number | null): number | null {
-  const v = cleanVolume(volume);
-  return v === null ? null : Math.round(v * ctrAt(position));
+/**
+ * Trafic estimé d'un mot-clé = demande × CTR, arrondi ; demande = volume, à défaut `demand` (impressions Google ramenées au mois) ;
+ * null si aucune demande n'est connue.
+ */
+export function estimatedTrafficOf(position: number | null, volume: number | null, ctrOf: CtrFn = ctrAt, demand: number | null = null): number | null {
+  const v = demandOf(volume, demand);
+  return v === null ? null : Math.round(v * ctrOf(position));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -129,6 +173,8 @@ export interface RankIndex {
   /** Semaines (lundis) avec relevé, croissant (union de `ds.weeks` et des semaines des relevés). */
   weeks: IsoDay[];
   volumeOf: (keywordId: string) => number | null;
+  /** Demande d'après les impressions Google (`RankDataset.demand`) ; null si absente. */
+  demandOf: (keywordId: string) => number | null;
 }
 
 export function buildIndex(ds: RankDataset): RankIndex {
@@ -148,6 +194,7 @@ export function buildIndex(ds: RankDataset): RankIndex {
     byKeyword,
     weeks: [...weeks].sort(),
     volumeOf: (id) => cleanVolume(ds.metrics[id]?.volume),
+    demandOf: (id) => cleanVolume(ds.demand?.[id]),
   };
 }
 
@@ -157,6 +204,8 @@ export interface Selected {
   point: RankPoint;
   previous: RankPoint | null;
   volume: number | null;
+  /** Demande d'après les impressions Google (trafic estimé si le volume est inconnu). Absent = aucune. */
+  demand?: number | null;
 }
 
 /** Fenêtre d'une vue : semaine de fin, semaines de la période courante, semaines de la période précédente. */
@@ -197,24 +246,35 @@ export function selectLatest(idx: RankIndex, endWeek: IsoDay | null, lowerWeek: 
     if (i < 0) continue;
     const point = pts[i];
     if (lowerWeek !== null && point.weekStart < lowerWeek) continue;
-    out.push({ keyword, point, previous: i > 0 ? pts[i - 1] : null, volume: idx.volumeOf(keyword.id) });
+    out.push({ keyword, point, previous: i > 0 ? pts[i - 1] : null, volume: idx.volumeOf(keyword.id), demand: idx.demandOf(keyword.id) });
   }
   return out;
 }
 
 export const toIndicatorInputs = (sel: readonly Selected[]): IndicatorInput[] =>
-  sel.map((s) => ({ position: s.point.position, volume: s.volume }));
+  sel.map((s) => ({ position: s.point.position, volume: s.volume, demand: s.demand ?? null }));
+
+/** Options des séries : courbe de taux de clic (défaut standard) et demande d'après les impressions (défaut : aucune). */
+export interface SeriesOptions {
+  ctr?: CtrFn;
+  demandOf?: (keywordId: string) => number | null;
+}
 
 /** Indicateurs de chaque semaine présente dans `points` (chaque semaine ne compte que les mots-clés relevés cette semaine-là). */
-export function weeklySeries(points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position">[], volumeOf: (keywordId: string) => number | null): WeeklyIndicators[] {
+export function weeklySeries(
+  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position">[],
+  volumeOf: (keywordId: string) => number | null,
+  options: SeriesOptions = {},
+): WeeklyIndicators[] {
+  const ctr = options.ctr ?? ctrAt;
   const byWeek = new Map<IsoDay, IndicatorInput[]>();
   for (const p of points) {
-    const row: IndicatorInput = { position: p.position, volume: volumeOf(p.keywordId) };
+    const row: IndicatorInput = { position: p.position, volume: volumeOf(p.keywordId), demand: options.demandOf?.(p.keywordId) ?? null };
     const list = byWeek.get(p.weekStart);
     if (list) list.push(row);
     else byWeek.set(p.weekStart, [row]);
   }
-  return [...byWeek.keys()].sort().map((week) => ({ week, ...computeIndicators(byWeek.get(week) ?? []) }));
+  return [...byWeek.keys()].sort().map((week) => ({ week, ...computeIndicators(byWeek.get(week) ?? [], ctr) }));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -236,12 +296,14 @@ export function classifyMove(hasPrevious: boolean, previous: number | null, curr
   return "same";
 }
 
-export function moveOf(sel: Selected): KeywordMove {
+/** Mouvement d'un mot-clé ; impact en visites = demande × (CTR maintenant − CTR avant), `ctr` = courbe (défaut standard). */
+export function moveOf(sel: Selected, ctrOf: CtrFn = ctrAt): KeywordMove {
   const position = sel.point.position;
   const previousPosition = sel.previous ? sel.previous.position : null;
   const kind = classifyMove(sel.previous !== null, previousPosition, position);
   const places = position !== null && previousPosition !== null ? previousPosition - position : null;
-  const trafficImpact = kind === "new" || sel.volume === null ? null : Math.round(sel.volume * (ctrAt(position) - ctrAt(previousPosition)));
+  const demand = demandOf(sel.volume, sel.demand);
+  const trafficImpact = kind === "new" || demand === null ? null : Math.round(demand * (ctrOf(position) - ctrOf(previousPosition)));
   return {
     keywordId: sel.keyword.id,
     query: sel.keyword.query,
@@ -299,7 +361,7 @@ export function referenceWeekFor(weeks: readonly IsoDay[], endWeek: IsoDay, days
 }
 
 /** Compare la semaine de fin à la semaine de référence, À PÉRIMÈTRE ÉGAL (mots-clés relevés aux deux semaines). */
-export function computeVariation(idx: RankIndex, endWeek: IsoDay | null, days: 7 | 30 | 90): VariationSummary {
+export function computeVariation(idx: RankIndex, endWeek: IsoDay | null, days: 7 | 30 | 90, ctrOf: CtrFn = ctrAt): VariationSummary {
   const out = emptyVariation(days);
   if (endWeek === null) return out;
   const ref = referenceWeekFor(idx.weeks, endWeek, days);
@@ -312,14 +374,15 @@ export function computeVariation(idx: RankIndex, endWeek: IsoDay | null, days: 7
     const b = pts.find((p) => p.weekStart === ref);
     if (!a || !b) continue;
     const volume = idx.volumeOf(id);
-    now.push({ position: a.position, volume });
-    before.push({ position: b.position, volume });
+    const demand = idx.demandOf(id);
+    now.push({ position: a.position, volume, demand });
+    before.push({ position: b.position, volume, demand });
     const kind = classifyMove(true, b.position, a.position);
     if (kind !== "new") out[kind]++;
   }
   if (now.length === 0) return out;
-  const n = computeIndicators(now);
-  const p = computeIndicators(before);
+  const n = computeIndicators(now, ctrOf);
+  const p = computeIndicators(before, ctrOf);
   out.visibilityPoints = round1((n.visibilityPct ?? 0) - (p.visibilityPct ?? 0));
   out.trafficChange = (n.estimatedTraffic ?? 0) - (p.estimatedTraffic ?? 0);
   // Moyennes des seuls mots-clés CLASSÉS (même définition que la courbe) ; null si l'une des deux est inconnue.

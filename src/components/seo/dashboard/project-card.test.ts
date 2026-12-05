@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { buildTrafficBlock } from "@/lib/seo/dashboard-logic";
 import { shiftDays } from "@/lib/seo/period";
 import type { ProjectCard as ProjectCardData, TrafficBlock, VisibilityBlock, HealthBlock as HealthBlockData } from "@/lib/seo/dashboard-types";
-import { ProjectCard } from "./project-card";
+import { ProjectCard, trafficEndLabel, trafficPeriodTitle } from "./project-card";
 
 const baseHealth: HealthBlockData = {
   state: "OK",
@@ -12,6 +12,7 @@ const baseHealth: HealthBlockData = {
   band: "bon",
   previousScore: 80,
   change: 5,
+  optimizationScore: null,
   errors: 2,
   warnings: 10,
   notices: 5,
@@ -258,5 +259,59 @@ describe("ProjectCard - Rendu d'affichage et chargement des métriques", () => {
     const html = renderToStaticMarkup(createElement(ProjectCard, { card: makeCard({ state: "NO_DATA" }, { state: "NO_KEYWORDS" }, healthWithFailure) }));
     expect(html).toContain("85");
     expect(html).toContain("Dernière tentative en échec : Erreur de connexion base de données");
+  });
+});
+
+describe("ProjectCard : période finie au dernier jour livré par Google", () => {
+  // Fin théorique de la page (trafficRange.to) : 2026-10-18.
+  const NOMINAL = "2026-10-18";
+  const days = (last: string, count: number) => Array.from({ length: count }, (_, i) => ({ date: shiftDays(last, -i), clicks: 10 }));
+  const render = (traffic: TrafficBlock, trafficEnd?: string) =>
+    renderToStaticMarkup(createElement(ProjectCard, { card: makeCard(traffic, { state: "NO_KEYWORDS" }), trafficEnd })).replace(/&#x27;/g, "'");
+  /** Texte visible du libellé sous le nombre de clics (balises retirées). */
+  const label = (html: string) => (/<span>(clics,[^<]*)<\/span>/.exec(html) ?? [])[1];
+  const title = (html: string) => (/title="(Période du [^"]*)"/.exec(html) ?? [])[1];
+  const withoutTitles = (html: string) => html.replace(/ title="Période du [^"]*"/g, "");
+
+  it("données à jour : libellé « clics, 28 j » sans date, rendu identique avec ou sans la fin théorique", () => {
+    const traffic = buildTrafficBlock(true, days(NOMINAL, 70), NOMINAL);
+    const html = render(traffic, NOMINAL);
+    expect(label(html)).toBe("clics, 28 j");
+    expect(html).not.toContain("jusqu'au");
+    expect(html).toBe(render(traffic));
+    // Seule l'infobulle change par rapport à avant : dates lisibles au lieu de AAAA-MM-JJ.
+    expect(withoutTitles(html)).toBe(withoutTitles(render(traffic)));
+    expect(title(html)).toBe("Période du 21 sept. au 18 oct. 2026");
+  });
+
+  it("période reculée d'un jour : « clics, 28 j jusqu'au 17 oct. », variation affichée, sans pastille « partiel »", () => {
+    const traffic = buildTrafficBlock(true, days("2026-10-17", 70), "2026-10-17");
+    expect(traffic).toMatchObject({ state: "OK", change: 0, isPartial: false, endDate: "2026-10-17" });
+    const html = render(traffic, NOMINAL);
+    expect(label(html)).toBe("clics, 28 j jusqu'au 17 oct.");
+    expect(html).not.toContain("partiel");
+    expect(title(html)).toBe("Période du 20 sept. au 17 oct. 2026");
+    expect(html).not.toContain("—");
+  });
+
+  it("fin théorique inconnue (appelant qui ne la passe pas) : aucune date ajoutée", () => {
+    const html = render(buildTrafficBlock(true, days("2026-10-17", 70), "2026-10-17"));
+    expect(label(html)).toBe("clics, 28 j");
+  });
+
+  it("source arrêtée depuis 10 jours (période théorique gardée) : partielle, sans date ajoutée, comme avant", () => {
+    const html = render(buildTrafficBlock(true, days("2026-10-08", 70), NOMINAL), NOMINAL);
+    expect(label(html)).toBe("clics, 18 j");
+    expect(html).toContain("partiel");
+    expect(title(html)).toBe("Période du 21 sept. au 18 oct. 2026");
+  });
+
+  it("infobulle : année du début si elle diffère, dates brutes gardées si elles sont illisibles", () => {
+    expect(trafficPeriodTitle("2025-12-10", "2026-01-06")).toBe("Période du 10 déc. 2025 au 6 janv. 2026");
+    expect(trafficPeriodTitle("x", "2026-01-06")).toBe("Période du x au 2026-01-06");
+    expect(trafficPeriodTitle(undefined, "2026-01-06")).toBeUndefined();
+    expect(trafficEndLabel("2026-12-02", "2026-12-03")).toBe("jusqu'au 2 déc.");
+    expect(trafficEndLabel("2026-12-03", "2026-12-03")).toBeUndefined();
+    expect(trafficEndLabel("2026-12-02", undefined)).toBeUndefined();
   });
 });

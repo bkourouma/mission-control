@@ -54,6 +54,11 @@ const SEEDS: Seed[] = [
     detail: { before: 320, after: 180, unit: "clic", note: "Comparaison avec la moyenne des 4 semaines précédentes." },
   },
   {
+    kind: "traffic_anomaly", severity: "warning", status: "OPEN", subject: "Clics Google", seenHoursAgo: d(3, 5),
+    title: "Variation inhabituelle du trafic : 62 % de clics en moins qu'un mardi habituel (1er décembre)",
+    detail: { before: 210, after: 80, unit: "clic", note: "Comparaison avec la valeur habituelle (médiane) des 8 mardis précédents (Search Console)." },
+  },
+  {
     kind: "new_keywords", severity: "info", status: "OPEN", subject: "Dernier relevé hebdomadaire", seenHoursAgo: d(6),
     title: "3 nouveaux mots-clés entrent dans le top 10",
     detail: {

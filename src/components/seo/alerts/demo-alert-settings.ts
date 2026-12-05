@@ -14,6 +14,7 @@ import {
   type SiteAlertSettings,
 } from "@/lib/seo/alerts/types";
 import type { AlertSettingsApi, AlertsDemoOptions, KeywordChoice } from "./api-types";
+import { DEFAULT_ALERT_EMAIL_SETTINGS, alertEmailUpdateSchema, mergeEmailSettings, type AlertEmailSettings } from "@/lib/seo/alerts/email-logic";
 import { RULE_LIMIT_MESSAGE } from "./rules-logic";
 
 const SITE_ID = "demo-site";
@@ -41,6 +42,7 @@ export function createDemoAlertSettingsApi(options?: Pick<AlertsDemoOptions, "no
   const iso = (daysAgo: number) => new Date(now.getTime() - daysAgo * DAY).toISOString();
 
   let settings: SiteAlertSettings = { ...DEFAULT_SITE_ALERT_SETTINGS };
+  let email: AlertEmailSettings = { ...DEFAULT_ALERT_EMAIL_SETTINGS };
   let nextId = 4;
   let rules: SeoAlertRuleDto[] = [
     {
@@ -69,6 +71,17 @@ export function createDemoAlertSettingsApi(options?: Pick<AlertsDemoOptions, "no
       if (!parsed.success) throw new ApiError(400, firstMessage(parsed.error.issues));
       settings = { ...settings, ...parsed.data };
       return { ...settings };
+    },
+
+    getEmailSettings: async () => ({ ...email }),
+
+    saveEmailSettings: async (update) => {
+      const parsed = alertEmailUpdateSchema.safeParse(update);
+      if (!parsed.success) throw new ApiError(400, firstMessage(parsed.error.issues));
+      const merged = mergeEmailSettings(email, parsed.data);
+      if ("error" in merged) throw new ApiError(400, merged.error);
+      email = merged.value;
+      return { ...email };
     },
 
     listRules: async () => rules.map(copy),

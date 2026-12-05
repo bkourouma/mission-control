@@ -12,7 +12,10 @@ import {
   reportHref,
   safeHttpUrl,
   supervisorHref,
+  trafficSectionNote,
 } from "./logic";
+import { formatLongDate } from "@/components/seo/ui/format";
+import { formatDayFr } from "@/lib/seo/period";
 
 const full = {
   siteId: "s1",
@@ -158,5 +161,45 @@ describe("formatage", () => {
     expect(emptyStateMessage("READY").body).toBe("Le premier état des lieux sera produit lundi.");
     expect(emptyStateMessage("ENV_DISABLED").body).toContain("désactivé");
     expect(emptyStateMessage("SITE_INACTIVE").body).toContain("n'est pas actif");
+  });
+});
+
+describe("fin des données Search Console (searchDataEnd)", () => {
+  const OLD_NOTE = `Période : du ${formatLongDate("2026-09-28")} au ${formatLongDate("2026-10-25")} (28 jours), comparée aux 28 jours d'avant.`;
+
+  it("ancien rapport sans le champ : searchDataEnd null et note IDENTIQUE à avant", () => {
+    const r = parseReportData(full);
+    expect(r.searchDataEnd).toBeNull();
+    expect(trafficSectionNote(r)).toBe(OLD_NOTE);
+  });
+
+  it("données à jour (aucun recul) : note IDENTIQUE à avant", () => {
+    const r = parseReportData({ ...full, searchDataEnd: { latest: "2026-10-25", shiftedDays: 0, stale: false } });
+    expect(r.searchDataEnd).toEqual({ latest: "2026-10-25", shiftedDays: 0, stale: false });
+    expect(trafficSectionNote(r)).toBe(OLD_NOTE);
+  });
+
+  it("retard normal : la période reste comparée, la fin des données est dite", () => {
+    const r = parseReportData({ ...full, searchDataEnd: { latest: "2026-10-25", shiftedDays: 2, stale: false } });
+    expect(trafficSectionNote(r)).toBe(`${OLD_NOTE} Données Search Console jusqu'au ${formatDayFr("2026-10-25")} : Google livre ses chiffres avec quelques jours de retard, la période et sa comparaison finissent donc à ce jour.`);
+  });
+
+  it("collecte arrêtée : plus de « comparée aux 28 jours d'avant », phrase « aucune donnée plus récente »", () => {
+    const r = parseReportData({ ...full, searchDataEnd: { latest: "2026-10-15", shiftedDays: 0, stale: true } });
+    const note = trafficSectionNote(r) ?? "";
+    expect(note).toContain("(28 jours).");
+    expect(note).not.toContain("comparée aux 28 jours d'avant");
+    expect(note).toContain(`Données Search Console jusqu'au ${formatDayFr("2026-10-15")} : aucune donnée plus récente n'a été importée. Les clics ne sont pas comparés aux 28 jours d'avant.`);
+    expect(note).not.toContain("—");
+  });
+
+  it("valeurs illisibles ignorées (validation searchDataEndOf) ; sans période ni fin : aucune note", () => {
+    for (const bad of ["2026-10-15", [1], null, { latest: "2026-02-30" }, { latest: "<script>" }, { latest: 20261015 }]) {
+      const r = parseReportData({ ...full, searchDataEnd: bad });
+      expect(r.searchDataEnd).toBeNull();
+      expect(trafficSectionNote(r)).toBe(OLD_NOTE);
+    }
+    expect(trafficSectionNote({ period: null, searchDataEnd: null })).toBeUndefined();
+    expect(parseReportData({ ...full, searchDataEnd: { latest: "2026-10-15", shiftedDays: -4, stale: "oui" } }).searchDataEnd).toEqual({ latest: "2026-10-15", shiftedDays: 0, stale: false });
   });
 });

@@ -25,7 +25,8 @@ const SAVED: SiteWritingProfile = {
 
 describe("conversion fiche et formulaire", () => {
   it("aller-retour sans perte", () => {
-    expect(formToProfile(profileToForm(SAVED))).toEqual(SAVED);
+    // L'auteur est toujours envoyé (chaîne vide = effacer côté serveur).
+    expect(formToProfile(profileToForm(SAVED))).toEqual({ ...SAVED, authorName: "", authorBio: "" });
   });
   it("nettoie les espaces et les doublons", () => {
     const form = { ...profileToForm(SAVED), activity: "  A  ", avoidWords: ["Gratuit", "gratuit", "  ", "offre  spéciale"] };
@@ -123,5 +124,25 @@ describe("savedMessage", () => {
   it("heure sur deux chiffres", () => {
     expect(savedMessage(new Date(2026, 9, 22, 14, 32))).toBe("Fiche enregistrée à 14:32");
     expect(savedMessage(new Date(2026, 9, 22, 9, 5))).toBe("Fiche enregistrée à 09:05");
+  });
+});
+
+describe("auteur par défaut", () => {
+  it("lit et envoie l'auteur, chaîne vide pour effacer", () => {
+    const withAuthor = { ...SAVED, authorName: "Awa Koné", authorBio: "Courtière." };
+    expect(profileToForm(withAuthor)).toMatchObject({ authorName: "Awa Koné", authorBio: "Courtière." });
+    const cleared = formToProfile({ ...profileToForm(withAuthor), authorName: "  ", authorBio: "" });
+    expect(cleared.authorName).toBe("");
+    expect(cleared.authorBio).toBe("");
+  });
+  it("compteurs bornés par PUBLICATION_LIMITS, validation et modifications", () => {
+    const form = profileToForm(SAVED);
+    expect(fieldCounter(form, "authorName").limit).toBe(120);
+    expect(fieldCounter(form, "authorBio").limit).toBe(1000);
+    const bad = validateProfile({ ...form, authorName: "x".repeat(121) });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.errors.authorName).toContain("120");
+    expect(isProfileDirty({ ...form, authorName: "Awa" }, SAVED)).toBe(true);
+    expect(isProfileDirty({ ...form, authorBio: "  " }, SAVED)).toBe(false);
   });
 });

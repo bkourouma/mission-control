@@ -692,6 +692,7 @@ model SeoKeyword {
   languageCode  String? // langue propre au mot-clé ; null = langue du site
   source        String           @default("manual") // manual | csv | gsc | agent | serper
   rankChecks    SeoRankCheck[]
+  paaQuestions  SeoPaaQuestion[] // questions « Autres questions posées » relevées sur sa page de résultats
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
@@ -892,6 +893,21 @@ model Site {
   autopilotReports    AutopilotStatusReport[]
   products            Product[] // produits & services (CRM) rattachés à ce site
   formSource          SiteFormSource?
+  // Chantier « seo-rivaliser » (migration seo_rivaliser_fondations, contrat : docs/seo/CONTRAT-DONNEES-2026-12-05.md)
+  brandTerms          String? // JSON : termes de marque (minuscules), pour séparer requêtes de marque et hors marque ; null = aucun terme saisi
+  indexNowKey         String? // clé IndexNow du site (publique : servie à la racine du site) ; null = IndexNow non configuré
+  webVitalsKey        String?                  @unique // clé publique du script de mesure de la vitesse réelle (présente dans le HTML du site, pas un secret)
+  chartAnnotations    SeoChartAnnotation[]
+  paaQuestions        SeoPaaQuestion[]
+  ctrCurves           SeoCtrCurve[]
+  competitorSnapshots SeoCompetitorSnapshot[]
+  competitorPages     SeoCompetitorPage[]
+  disavows            SeoDisavow[]
+  aiVisibilityPlan    SeoAiVisibilitySchedule? // planification des relevés de visibilité IA
+  botVisitDays        SeoBotVisitDay[]
+  aiReferralDays      SeoAiReferralDay[]
+  indexNowSubmissions SeoIndexNowSubmission[]
+  webVitalDays        SeoWebVitalDay[]
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
 
@@ -900,12 +916,16 @@ model Site {
 }
 
 model SiteCompetitor {
-  id        String   @id @default(cuid())
-  siteId    String
-  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  domain    String // « concurrent.com », sans protocole ni « www. »
-  name      String?
-  createdAt DateTime @default(now())
+  id               String    @id @default(cuid())
+  siteId           String
+  site             Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  domain           String // « concurrent.com », sans protocole ni « www. »
+  name             String?
+  createdAt        DateTime  @default(now())
+  // Veille des pages du concurrent par différence de sitemap (chantier « seo-rivaliser »), toutes facultatives
+  sitemapUrl       String? // sitemap suivi ; null = sitemap à découvrir (robots.txt, /sitemap.xml)
+  sitemapCheckedAt DateTime? // dernier contrôle du sitemap
+  sitemapStatus    String? // résultat du dernier contrôle : ok | not_found | error
 
   @@unique([siteId, domain])
 }
@@ -1118,6 +1138,7 @@ model SiteAudit {
   error                 String? // message en français, sans secret
   detailsPurgedAt       DateTime? // audit ancien réduit au score et aux compteurs
   reevaluateRequestedAt DateTime? // demande de réévaluation des contrôles (posée par les routes, traitée par le worker puis remise à nul)
+  optimizationScore     Float? // 0-100, compte aussi les avertissements (à côté de healthScore) ; null = audit antérieur au chantier « seo-rivaliser »
   pages                 AuditPage[]
   links                 AuditLink[]
   issues                AuditIssue[]
@@ -1176,6 +1197,11 @@ model AuditPage {
   rendered              Boolean                @default(false) // page rendue avec JavaScript
   fetchError            String?
   crawledAt             DateTime               @default(now())
+  // Chantier « seo-rivaliser » : null = page explorée avant ces mesures (ou non HTML)
+  simhash               String? // empreinte de quasi-doublon : 64 bits en hexadécimal minuscule (16 caractères)
+  securityHeaders       String? // JSON compact : { hsts, csp, xContentTypeOptions, xFrameOptions, referrerPolicy } (booléens : en-tête présent)
+  imagesLegacyFormat    Int? // images ni WebP, ni AVIF, ni SVG
+  imagesWithoutSize     Int? // images sans attributs width et height
   linksFrom             AuditLink[]            @relation("LienDepuis")
   linksTo               AuditLink[]            @relation("LienVers")
   issues                AuditIssue[]
@@ -1374,6 +1400,9 @@ model SeoWritingProfile {
   instructions String   @default("") // consignes libres
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  // Auteur par défaut des documents du site (E-E-A-T, chantier « seo-rivaliser ») ; null = non renseigné
+  authorName   String? // nom de l'auteur par défaut
+  authorBio    String? // biographie de l'auteur par défaut
 }
 
 enum WritingDocType {
@@ -1414,6 +1443,14 @@ model SeoWritingDocument {
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   seoOriginalityRuns SeoOriginalityRun[]
+  // Publication (chantier « seo-rivaliser ») : tout est facultatif, null = non renseigné. `author` ci-dessus reste l'utilisateur de l'outil.
+  authorName         String? // auteur affiché de l'article (signature, données structurées)
+  authorBio          String? // courte biographie de l'auteur
+  sources            String? // JSON : [{ "titre": string, "url": string }] cités par l'article
+  slug               String? // slug d'URL retenu (minuscules, tirets, sans barre oblique)
+  structuredData     String? // JSON-LD généré (texte JSON, un objet ou un tableau d'objets)
+  seoTitle           String? // balise <title> retenue (distincte de `title`, le H1)
+  metaDescription    String? // méta-description retenue
 
   @@index([siteId, updatedAt])
   @@index([siteId, keyword])
@@ -1561,6 +1598,8 @@ model SeoSiteAlertSettings {
   newKeywordMinImpressions Int      @default(10)
   priorityTag              String   @default("prioritaire")
   updatedAt                DateTime @updatedAt
+  emailEnabled             Boolean  @default(false) // alertes envoyées aussi par e-mail (chantier « seo-rivaliser ») ; désactivé par défaut
+  emailTo                  String? // destinataire des alertes par e-mail ; null = aucun
 }
 
 // État de la sonde des pages importantes (accueil et pages cibles) : une ligne par site et par page. L'alerte « page en erreur »
@@ -1580,21 +1619,22 @@ model SeoPageProbe {
 
 // Idée du plan d'actions, calculée localement. dedupKey = site + règle + objet : relancer le calcul ne crée pas de doublon.
 model SeoIdea {
-  id         String   @id @default(cuid())
-  siteId     String
-  site       Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  type       String // strategy | content | semantic | technical | ux | serp_features | links
-  source     String // audit | ga4 | gsc | ranks | serp | writing
-  dedupKey   String   @unique
-  page       String?
-  keyword    String?
-  title      String
-  rationale  String   @default("{}") // JSON : chiffres qui justifient l'idée
-  priority   String   @default("medium") // high | medium | low
-  status     String   @default("NEW") // NEW | TASKED | DISMISSED
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-  lastSeenAt DateTime @default(now())
+  id               String   @id @default(cuid())
+  siteId           String
+  site             Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  type             String // strategy | content | semantic | technical | ux | serp_features | links
+  source           String // audit | ga4 | gsc | ranks | serp | writing
+  dedupKey         String   @unique
+  page             String?
+  keyword          String?
+  title            String
+  rationale        String   @default("{}") // JSON : chiffres qui justifient l'idée
+  priority         String   @default("medium") // high | medium | low
+  status           String   @default("NEW") // NEW | TASKED | DISMISSED
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  lastSeenAt       DateTime @default(now())
+  opportunityScore Float? // score d'opportunité (chantier « seo-rivaliser ») ; null = non calculé
 
   @@index([siteId, status])
   @@index([siteId, type])
@@ -2065,6 +2105,7 @@ model SeoAiPrompt {
   text      String
   active    Boolean                 @default(true)
   origin    String                  @default("manual") // manual | keyword (tirée des mots-clés suivis)
+  persona   String? // profil de la personne qui pose la question (texte libre, chantier « seo-rivaliser ») ; null = aucun
   createdAt DateTime                @default(now())
   updatedAt DateTime                @updatedAt
   results   SeoAiVisibilityResult[]
@@ -2111,6 +2152,8 @@ model SeoAiVisibilityResult {
   state       String             @default("OK") // OK | FAILED
   error       String? // motif en français si l'interrogation a échoué, borné, sans secret
   createdAt   DateTime           @default(now())
+  sentiment   String? // ton de la réponse envers la marque : positive | neutral | negative ; null = non évalué
+  brandRank   Int? // rang de la marque parmi les marques citées dans le texte (1 = première) ; null = non citée ou non évalué
 
   @@unique([runId, promptId, model])
   @@index([runId])
@@ -2786,4 +2829,186 @@ model SeoEditorialPlan {
   expiresAt DateTime
   @@unique([siteId,fingerprint])
   @@index([siteId,expiresAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Chantier « seo-rivaliser » : fondations communes aux lots 1 à 7 (migration seo_rivaliser_fondations).
+// Contrat lu par les lots : docs/seo/CONTRAT-DONNEES-2026-12-05.md. Tout est additif : rien de l'existant n'est modifié.
+// Valeurs énumérées stockées en texte (comme SeoAiSpend.usage) ; dates « jour » en texte AAAA-MM-JJ, mois en AAAA-MM.
+// Toutes les tables rattachées à un site partent avec lui (Cascade) ; les plus volumineuses (SeoBotVisitDay, SeoWebVitalDay)
+// sont d'abord vidées par lots dans deleteSite (src/lib/seo/sites.ts).
+// ─────────────────────────────────────────────────────────────
+
+// Lot 2 : annotation des courbes (mise en ligne, mise à jour Google, contenu, note libre).
+model SeoChartAnnotation {
+  id        String   @id @default(cuid())
+  siteId    String? // null = annotation valable pour tous les sites (ex. mise à jour de l'algorithme Google)
+  site      Site?    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date      String // AAAA-MM-JJ
+  type      String // deploy | google_update | content | manual
+  label     String // libellé court affiché sur la courbe
+  url       String? // lien utile (annonce Google, PR, page publiée)
+  source    String   @default("manual") // manual | autopilot
+  createdAt DateTime @default(now())
+
+  @@index([siteId, date])
+}
+
+// Lot 2 : questions « Autres questions posées » (People Also Ask) relevées dans les pages de résultats.
+model SeoPaaQuestion {
+  id           Int         @id @default(autoincrement())
+  siteId       String
+  site         Site        @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  keywordId    String? // mot-clé suivi d'origine ; null = mot-clé non suivi ou supprimé depuis
+  keywordRef   SeoKeyword? @relation(fields: [keywordId], references: [id], onDelete: SetNull)
+  keyword      String // texte du mot-clé, en minuscules, espaces normalisés
+  question     String // texte de la question tel qu'affiché par Google
+  locationCode Int? // code lieu DataForSEO du relevé ; null = inconnu
+  languageCode String? // « fr » ; null = inconnue
+  firstSeenAt  DateTime    @default(now())
+  lastSeenAt   DateTime    @default(now())
+  seenCount    Int         @default(1) // nombre de relevés où la question est apparue
+
+  @@unique([siteId, keyword, question])
+  // suppression d'un mot-clé : SetNull de keywordId (sans cet index, un balayage complet de la table)
+  @@index([keywordId])
+}
+
+// Lot 2 : courbe de clics (CTR par position) calibrée sur les données Search Console du site. Une par site et par appareil.
+model SeoCtrCurve {
+  id                Int      @id @default(autoincrement())
+  siteId            String
+  site              Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  device            String // all | desktop | mobile
+  points            String // JSON : 20 nombres, CTR (fraction 0..1) des positions 1 à 20 (indice 0 = position 1)
+  sampleImpressions Int      @default(0) // impressions de l'échantillon ayant servi au calcul
+  computedAt        DateTime @default(now())
+
+  @@unique([siteId, device])
+}
+
+// Lot 4 : instantané mensuel d'un concurrent (un par site, domaine et mois). Métriques null = inconnues à la capture.
+model SeoCompetitorSnapshot {
+  id               Int      @id @default(autoincrement())
+  siteId           String
+  site             Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  domain           String // « concurrent.com », sans protocole ni « www. »
+  month            String // AAAA-MM
+  organicTraffic   Float? // trafic organique mensuel estimé (visites)
+  keywordsCount    Int? // mots-clés positionnés
+  top3             Int? // mots-clés en positions 1 à 3
+  top10            Int? // mots-clés en positions 1 à 10
+  authority        Int? // autorité du domaine, 0-100
+  referringDomains Int? // domaines référents
+  capturedAt       DateTime @default(now())
+
+  @@unique([siteId, domain, month])
+}
+
+// Lot 4 : pages d'un concurrent vues dans son sitemap (veille des nouvelles pages par différence de sitemap).
+model SeoCompetitorPage {
+  id          Int      @id @default(autoincrement())
+  siteId      String
+  site        Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  domain      String // domaine du concurrent (SiteCompetitor.domain)
+  url         String // URL complète, normalisée
+  title       String? // titre de la page s'il a été lu
+  firstSeenAt DateTime @default(now()) // première apparition dans le sitemap
+  lastSeenAt  DateTime @default(now()) // dernier contrôle où la page figurait encore
+
+  @@unique([siteId, url])
+  @@index([siteId, domain, firstSeenAt]) // nouvelles pages d'un concurrent
+}
+
+// Lot 4 : liste de désaveu (domaines ou URL à désavouer auprès de Google).
+model SeoDisavow {
+  id        String   @id @default(cuid())
+  siteId    String
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  type      String // domain | url
+  value     String // domaine (sans protocole ni « www. ») ou URL complète
+  note      String? // motif libre
+  createdAt DateTime @default(now())
+
+  @@unique([siteId, type, value])
+}
+
+// Lot 6 : planification des relevés de visibilité dans les IA. Une ligne par site, créée à la demande.
+model SeoAiVisibilitySchedule {
+  id         String    @id @default(cuid())
+  siteId     String    @unique
+  site       Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  frequency  String    @default("none") // none | weekly | monthly
+  day        Int       @default(1) // weekly : 1 = lundi … 7 = dimanche ; monthly : jour du mois, 1 à 28
+  maxCostUsd Float? // coût maximal d'un relevé, en dollars ; null = aucun plafond fixé
+  lastRunAt  DateTime? // dernier relevé lancé par la planification
+  nextRunAt  DateTime? // prochain passage prévu ; null = rien de prévu
+  lastRunId  String? // SeoAiVisibilityRun lancé en dernier (sans clé étrangère)
+  lastError  String? // motif du dernier refus ou échec, en français, sans secret
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([nextRunAt])
+}
+
+// Lot 6 : passages des robots par jour, TOUS robots (GPTBot, ClaudeBot, PerplexityBot, OAI-SearchBot, Bingbot, Googlebot…).
+// Distincte de SeoCollectionRobotDay (non modifiée). Ni adresse IP, ni paramètres d'URL, ni user-agent brut.
+model SeoBotVisitDay {
+  id     Int    @id @default(autoincrement())
+  siteId String
+  site   Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  day    String // AAAA-MM-JJ (UTC)
+  bot    String // nom canonique du robot : GPTBot, ClaudeBot, PerplexityBot, OAI-SearchBot, Bingbot, Googlebot…
+  path   String // chemin sans paramètres (« /tarifs »)
+  status Int // code HTTP renvoyé
+  hits   Int    @default(0) // nombre de passages
+
+  @@unique([siteId, day, bot, path, status])
+  @@index([siteId, bot, day])
+}
+
+// Lot 6 : visites venues des assistants IA, par jour et par source.
+model SeoAiReferralDay {
+  id     Int    @id @default(autoincrement())
+  siteId String
+  site   Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  day    String // AAAA-MM-JJ
+  source String // chatgpt | perplexity | gemini | copilot | claude | other
+  visits Int    @default(0)
+
+  @@unique([siteId, day, source])
+}
+
+// Lot 6 : journal des envois IndexNow (un envoi = un lot d'URL).
+model SeoIndexNowSubmission {
+  id         Int      @id @default(autoincrement())
+  siteId     String
+  site       Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  urlCount   Int // nombre d'URL envoyées
+  urlsSample String   @default("[]") // JSON : échantillon borné des URL envoyées
+  httpStatus Int? // code HTTP de la réponse ; null = pas de réponse
+  ok         Boolean  @default(false)
+  error      String? // motif en français, borné, sans secret
+  createdAt  DateTime @default(now())
+
+  @@index([siteId, createdAt])
+}
+
+// Lot 6 : vitesse réelle mesurée chez les visiteurs (Web Vitals), agrégée par jour, page, appareil et métrique.
+model SeoWebVitalDay {
+  id                    Int    @id @default(autoincrement())
+  siteId                String
+  site                  Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  day                   String // AAAA-MM-JJ (UTC)
+  path                  String // chemin sans paramètres
+  device                String // desktop | mobile | tablet
+  metric                String // LCP | INP | CLS | FCP | TTFB
+  p75                   Float // 75e centile : millisecondes (LCP, INP, FCP, TTFB) ou score sans unité (CLS)
+  goodCount             Int    @default(0) // mesures « bonnes »
+  needsImprovementCount Int    @default(0) // mesures « à améliorer »
+  poorCount             Int    @default(0) // mesures « mauvaises »
+  samples               Int    @default(0) // nombre total de mesures
+
+  @@unique([siteId, day, path, device, metric])
+  @@index([siteId, metric, day])
 }

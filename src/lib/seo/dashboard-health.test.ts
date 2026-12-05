@@ -4,6 +4,7 @@ import { HEALTH_FAILED_FALLBACK, buildHealthBlock, type HealthAuditRow } from "@
 const audit = (over: Partial<HealthAuditRow> = {}): HealthAuditRow => ({
   finishedAt: new Date("2026-10-12T08:00:00Z"),
   healthScore: 82.5,
+  optimizationScore: null,
   errorCount: 4,
   warningCount: 12,
   noticeCount: 30,
@@ -23,6 +24,7 @@ describe("buildHealthBlock", () => {
       band: "bon",
       previousScore: null,
       change: null,
+      optimizationScore: null,
       errors: 4,
       warnings: 12,
       notices: 30,
@@ -31,6 +33,17 @@ describe("buildHealthBlock", () => {
       running: false,
       recentFailureMessage: null,
     });
+  });
+
+  it("score d'optimisation recopié (58) ; absent reste null ; hors bornes ramené dans 0-100", () => {
+    expect(buildHealthBlock({ successes: [audit({ optimizationScore: 58 })], running: false, failedMessage: null })).toMatchObject({ state: "OK", optimizationScore: 58 });
+    expect(buildHealthBlock({ successes: [audit({ optimizationScore: null })], running: false, failedMessage: null })).toMatchObject({ state: "OK", optimizationScore: null });
+    expect(buildHealthBlock({ successes: [audit({ optimizationScore: 130 })], running: false, failedMessage: null })).toMatchObject({ optimizationScore: 100 });
+  });
+
+  it("le score d'optimisation est celui du dernier audit réussi, sans toucher au score de santé", () => {
+    const b = buildHealthBlock({ successes: [audit({ healthScore: 90, optimizationScore: 40 }), audit({ healthScore: 70, optimizationScore: 80 })], running: false, failedMessage: null });
+    expect(b).toMatchObject({ state: "OK", score: 90, optimizationScore: 40, previousScore: 70 });
   });
 
   it("deux audits : variation en points arrondie à une décimale (négative possible) ; seuls les deux premiers comptent", () => {

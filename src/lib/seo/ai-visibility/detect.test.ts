@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findInSources, findInText, mentionKind } from "./detect";
+import { findInSources, findInText, firstMentionIndex, mentionKind } from "./detect";
 import type { VisibilitySource } from "./types";
 
 const src = (host: string, rank: number): VisibilitySource => ({ url: `https://${host}/`, host, title: null, rank });
@@ -64,5 +64,18 @@ describe("mentionKind", () => {
     expect(mentionKind(true, false)).toBe("source");
     expect(mentionKind(false, true)).toBe("text");
     expect(mentionKind(false, false)).toBe("none");
+  });
+});
+
+describe("firstMentionIndex", () => {
+  it("position de la première mention (domaine ou marque), -1 si absente", () => {
+    const text = "Voir Alpha Conseil puis exemple.com.";
+    expect(firstMentionIndex(text, "exemple.com", { brandTerms: ["Exemple Conseil"] })).toBeGreaterThan(firstMentionIndex(text, "autre.org", { brandTerms: ["Alpha Conseil"] }));
+    expect(firstMentionIndex(text, "autre.org")).toBe(-1);
+    expect(firstMentionIndex("", "exemple.com")).toBe(-1);
+  });
+  it("mêmes bornes que findInText : pas de faux positif", () => {
+    expect(firstMentionIndex("autreexemple.com et exemple.com.evil.net", "exemple.com")).toBe(-1);
+    expect(firstMentionIndex("ÉCOLE Numérique est là", "x.com", { brandTerms: ["ecole numerique"] })).toBe(0);
   });
 });

@@ -6,18 +6,22 @@ const m = vi.hoisted(() => ({
   rank: vi.fn(),
   gsc: vi.fn(),
   audit: vi.fn(),
+  anomaly: vi.fn(),
   loadOpenAlerts: vi.fn(),
   reconcileAlerts: vi.fn(),
   getSiteAlertSettings: vi.fn(),
   listAlertRules: vi.fn(),
+  dispatchEmails: vi.fn(),
 }));
 
 vi.mock("@/lib/seo/alerts/rank-eval", () => ({ evaluateRankAlerts: m.rank }));
 vi.mock("@/lib/seo/alerts/gsc-eval", () => ({ evaluateGscAlerts: m.gsc }));
 vi.mock("@/lib/seo/alerts/audit-eval", () => ({ evaluateAuditAlerts: m.audit }));
+vi.mock("@/lib/seo/alerts/anomaly-eval", () => ({ evaluateAnomalyAlerts: m.anomaly }));
 vi.mock("@/lib/seo/alerts/store", () => ({ loadOpenAlerts: m.loadOpenAlerts, reconcileAlerts: m.reconcileAlerts }));
 vi.mock("@/lib/seo/alerts/site-settings", () => ({ getSiteAlertSettings: m.getSiteAlertSettings }));
 vi.mock("@/lib/seo/alerts/rules-admin", () => ({ listAlertRules: m.listAlertRules }));
+vi.mock("@/lib/seo/alerts/email", () => ({ dispatchSeoAlertEmails: m.dispatchEmails }));
 
 const NOW = new Date("2026-10-22T10:00:00Z");
 const ZERO = { created: 0, updated: 0, resolved: 0, reopened: 0 };
@@ -46,18 +50,20 @@ beforeEach(async () => {
   m.rank.mockResolvedValue({ candidates: [], keepKeys: [] });
   m.gsc.mockResolvedValue({ candidates: [], keepKeys: [] });
   m.audit.mockResolvedValue({ candidates: [], keepKeys: [] });
+  m.anomaly.mockResolvedValue({ candidates: [], keepKeys: [] });
   m.loadOpenAlerts.mockResolvedValue([]);
   m.reconcileAlerts.mockResolvedValue(ZERO);
   m.getSiteAlertSettings.mockResolvedValue({ ...DEFAULT_SITE_ALERT_SETTINGS });
   m.listAlertRules.mockResolvedValue([]);
+  m.dispatchEmails.mockResolvedValue({ sent: 0, failed: 0 });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 describe("seoAlertsTick", () => {
-  it("évalue les trois évaluateurs avec l'entrée complète et réconcilie chacun avec ses types", async () => {
+  it("appelle les quatre évaluateurs avec l'entrée complète et réconcilie chacun avec ses types", async () => {
     const site = await seedSite(t, { name: "Mon Site", domain: "exemple.com" });
     expect(await tick.seoAlertsTick({ now: NOW })).toBe(0);
-    for (const f of [m.rank, m.gsc, m.audit]) {
+    for (const f of [m.rank, m.gsc, m.audit, m.anomaly]) {
       expect(f).toHaveBeenCalledTimes(1);
       const input = f.mock.calls[0][0];
       expect(input.site).toEqual({ id: site.id, name: "Mon Site", domain: "exemple.com" });
@@ -69,6 +75,7 @@ describe("seoAlertsTick", () => {
       ["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"],
       ["new_keywords", "traffic_drop"],
       ["new_blocking_issue"],
+      ["traffic_anomaly"],
     ]);
   });
 
@@ -84,7 +91,7 @@ describe("seoAlertsTick", () => {
     await tick.seoAlertsTick({ now: NOW });
     await tick.seoAlertsTick({ now: new Date(NOW.getTime() + 300_000) });
     expect(m.rank).toHaveBeenCalledTimes(1);
-    expect(m.reconcileAlerts).toHaveBeenCalledTimes(3);
+    expect(m.reconcileAlerts).toHaveBeenCalledTimes(4);
   });
 
   it("réévalue quand le jour change", async () => {
@@ -147,11 +154,12 @@ describe("seoAlertsTick", () => {
     const site = await seedSite(t);
     m.getSiteAlertSettings.mockResolvedValue({ ...DEFAULT_SITE_ALERT_SETTINGS, enabled: false });
     m.reconcileAlerts.mockResolvedValue({ ...ZERO, resolved: 2 });
-    expect(await tick.seoAlertsTick({ now: NOW })).toBe(6);
+    expect(await tick.seoAlertsTick({ now: NOW })).toBe(8);
     expect(m.rank).not.toHaveBeenCalled();
     expect(m.gsc).not.toHaveBeenCalled();
     expect(m.audit).not.toHaveBeenCalled();
-    expect(m.reconcileAlerts).toHaveBeenCalledTimes(3);
+    expect(m.anomaly).not.toHaveBeenCalled();
+    expect(m.reconcileAlerts).toHaveBeenCalledTimes(4);
     for (const c of m.reconcileAlerts.mock.calls) {
       expect(c[0]).toMatchObject({ siteId: site.id, candidates: [], keepKeys: [] });
       expect(c[0].kinds).not.toContain("page_error");
@@ -164,7 +172,7 @@ describe("seoAlertsTick", () => {
     m.gsc.mockRejectedValue(new Error("panne Search Console"));
     m.reconcileAlerts.mockResolvedValue({ ...ZERO, created: 1 });
 
-    expect(await tick.seoAlertsTick({ now: NOW })).toBe(4); // 2 sites x (positions + audit)
+    expect(await tick.seoAlertsTick({ now: NOW })).toBe(6); // 2 sites x (positions + audit + anomalies)
     expect(m.rank).toHaveBeenCalledTimes(2);
     expect(m.audit).toHaveBeenCalledTimes(2);
     // Search Console en panne : ses alertes ne sont pas résolues.
@@ -202,5 +210,29 @@ describe("seoAlertsTick", () => {
     await tick.seoAlertsTick({ now: NOW });
     expect(m.gsc.mock.calls[0][0].openAlerts).toEqual(open);
     expect(m.rank.mock.calls[0][0].openAlerts).toEqual([]);
+  });
+
+  it("envoie les e-mails en fin de tour, une fois, avec la même horloge", async () => {
+    await seedSite(t);
+    await tick.seoAlertsTick({ now: NOW });
+    expect(m.dispatchEmails).toHaveBeenCalledTimes(1);
+    expect(m.dispatchEmails).toHaveBeenCalledWith({ now: NOW });
+    expect(m.dispatchEmails.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...m.reconcileAlerts.mock.invocationCallOrder));
+  });
+
+  it("une panne de l'envoi des e-mails ne casse pas le tour : le total est rendu, l'erreur journalisée sans l'objet", async () => {
+    await seedSite(t, { name: "A" });
+    await seedSite(t, { name: "B", domain: "b.com", scopeValue: "b.com" });
+    m.reconcileAlerts.mockResolvedValue({ ...ZERO, created: 1 });
+    m.dispatchEmails.mockRejectedValue(new Error("base verrouillée"));
+    await expect(tick.seoAlertsTick({ now: NOW })).resolves.toBe(8); // 2 sites x 4 évaluateurs
+    expect(m.rank).toHaveBeenCalledTimes(2);
+    expect(m.anomaly).toHaveBeenCalledTimes(2);
+    expect(console.error).toHaveBeenCalledWith("[alertes SEO] e-mails : base verrouillée");
+    // Les empreintes sont bien enregistrées : le tour suivant saute les sites inchangés, et retente les e-mails.
+    m.dispatchEmails.mockResolvedValue({ sent: 1, failed: 0 });
+    await expect(tick.seoAlertsTick({ now: NOW })).resolves.toBe(0);
+    expect(m.rank).toHaveBeenCalledTimes(2);
+    expect(m.dispatchEmails).toHaveBeenCalledTimes(2);
   });
 });

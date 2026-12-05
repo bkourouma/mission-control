@@ -104,6 +104,10 @@ describe("fiche du site", () => {
 
 describe("brief", () => {
   it("relit un objet vide avec les valeurs par défaut", () => {
+    const parsedOrigins = contentBriefSchema.parse({
+      questionDetails: [{ text: "A ?", origin: "manual" }, { text: "B ?", origin: "google" }, { text: "C ?", origin: "ai" }, { text: "D ?", origin: "inconnue" }],
+    });
+    expect(parsedOrigins.questionDetails?.map((q) => q.origin)).toEqual(["manual", "google", "ai", "ai"]);
     const brief = contentBriefSchema.parse({});
     expect(brief.keyword).toBe("");
     expect(brief.wordCount.target).toBeGreaterThan(0);

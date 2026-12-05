@@ -7,6 +7,7 @@
  * - positions : lit seulement ; calcule les indicateurs F4 ;
  * - concurrents : lit SeoRankCheck et écrit SeoLabsCache (via le client DataForSEO) ; calcule F12.
  */
+import { readMonthlyCapUsd } from "@/lib/dataforseo/caps";
 
 /** Jour au format AAAA-MM-JJ (même convention que le reste du module). */
 export type IsoDay = string;
@@ -192,8 +193,11 @@ export interface KeywordMetric {
 // Dépense DataForSEO
 // ─────────────────────────────────────────────────────────────
 
-/** Plafond mensuel de dépense DataForSEO, en dollars (décision de l'utilisateur, tout compris). */
-export const DATAFORSEO_MONTHLY_CAP_USD = 50;
+/**
+ * Plafond mensuel de dépense DataForSEO, en dollars (décision de l'utilisateur, tout compris). 50 $ par défaut ; réglable côté
+ * serveur par `DATAFORSEO_MONTHLY_CAP_USD` (voir `@/lib/dataforseo/caps`). Les écrans lisent le plafond renvoyé par le serveur.
+ */
+export const DATAFORSEO_MONTHLY_CAP_USD = readMonthlyCapUsd();
 
 /** État du compteur de dépense du mois, affiché dans l'interface. */
 export interface SpendStatus {

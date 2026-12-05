@@ -20,6 +20,8 @@
     "db:unseed": "tsx scripts/seed-demo.ts --clear",
     "db:seed-repos": "tsx scripts/seed-github-projects.ts",
     "db:seed-youtube": "tsx scripts/seed-youtube-demo.ts",
+    "db:seed-seo": "tsx scripts/seed-seo-demo.ts",
+    "db:unseed-seo": "tsx scripts/seed-seo-demo.ts --clear",
     "auth:reset-2fa": "tsx scripts/reset-2fa.ts"
   },
   "dependencies": {

@@ -138,6 +138,17 @@ export interface ReferringDomainRow {
   country: string | null;
 }
 
+/**
+ * Vues des listes affichées à l'écran : la ligne gardée en base plus le score de spam (0-100, estimation DataForSEO)
+ * relu dans le cache du dernier relevé. `null` = inconnu (jamais 0). N'altère pas les types écrits en base.
+ */
+export interface ReferringDomainView extends ReferringDomainRow {
+  spamScore: number | null;
+}
+export interface BacklinkView extends BacklinkRow {
+  spamScore: number | null;
+}
+
 /** Répartitions gardées en JSON dans l'instantané (colonne « JSON des répartitions »). */
 export interface SnapshotDistributions {
   v: 1;
@@ -317,6 +328,8 @@ export interface PagedResult<T> {
   total: number;
   page: number;
   pageSize: number;
+  /** Listes domaines et liens : au moins une ligne du relevé a un score de spam (sinon l'écran masque la colonne). */
+  spamAvailable?: boolean;
 }
 
 /** `POST /api/seo/:siteId/backlinks/releve` : le relevé a été exécuté (ou servi par le cache). */

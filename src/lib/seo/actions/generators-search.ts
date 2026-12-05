@@ -4,7 +4,8 @@
  * sans Prisma) et un chargeur ; `generateSearchIdeas` enchaîne les chargeurs et concatène les quatre règles.
  *
  * Fenêtre Search Console : les 28 derniers jours COMPLETS, soit du jour `aujourd'hui - GSC_LAG_DAYS - 27` au jour
- * `aujourd'hui - GSC_LAG_DAYS` (Google publie ses chiffres avec un décalage). Chaque règle donne au plus
+ * `aujourd'hui - GSC_LAG_DAYS` (Google publie ses chiffres avec un décalage), reculée jusqu'au dernier jour réellement importé
+ * quand Google a 1 à 3 jours de retard de plus (`gscWindow`, toujours 28 jours, aucun jour non livré lu comme un zéro). Chaque règle donne au plus
  * `MAX_CANDIDATES_PER_RULE` candidates, les plus importantes d'abord.
  *
  * ── Règle « striking-distance » (type stratégie, source Search Console) ─────────────────────────────────────────────
@@ -67,7 +68,8 @@ import {
   type IdeaGenerator,
 } from "@/lib/seo/actions/idea-candidate";
 import { Prisma } from "@/generated/prisma/client";
-import { getGscDimension, resolveScopeRule } from "@/lib/seo/gsc-queries";
+import { shiftWindowsToDataEnd } from "@/lib/seo/data-end";
+import { getGscBounds, getGscDimension, resolveScopeRule } from "@/lib/seo/gsc-queries";
 import { GSC_LAG_DAYS, resolvePeriod, shiftDays, todayIso } from "@/lib/seo/period";
 import { ctrAt } from "@/lib/seo/rank-ctr";
 import { buildCannibalizationView } from "@/lib/seo/rank-metrics";
@@ -75,7 +77,7 @@ import type { CannibalizationView } from "@/lib/seo/rank-metrics-types";
 import { loadRankContext, loadRankDataset } from "@/lib/seo/rank-queries";
 import { parseSerpFeatures, SERP_FEATURES, SERP_FEATURE_LABELS, type SerpFeature } from "@/lib/seo/rank-types";
 import { gscPageScopeSql, matchesGscPage, type PageScopeRule } from "@/lib/seo/scope-filter";
-import type { DateRange } from "@/lib/seo/types";
+import type { DateRange, IsoDate } from "@/lib/seo/types";
 
 // ─────────────────────────────────────────────────────────────
 // Seuils (une constante par seuil)
@@ -419,13 +421,19 @@ export function serpFeatureGapIdeas(checks: readonly SerpKeywordCheck[], now: Da
 // Chargeurs (Prisma)
 // ─────────────────────────────────────────────────────────────
 
-/** Fenêtre des 28 derniers jours complets (fin = aujourd'hui − GSC_LAG_DAYS). */
-export function gscWindow(now: Date): DateRange {
-  return resolvePeriod({ key: "28d", compare: false, today: todayIso(now), lagDays: GSC_LAG_DAYS }).current;
+/**
+ * Fenêtre des 28 derniers jours complets (fin théorique = aujourd'hui − GSC_LAG_DAYS). `latest` (facultatif) : dernier jour
+ * réellement importé (GscDay « tous appareils »). Google livre avec 2 à 3 jours de retard : si `latest` précède la fin théorique de
+ * 1 à `DATA_END_STALE_DAYS` jours, la fenêtre recule d'autant (toujours 28 jours, aucun jour non livré lu comme un zéro). Sans
+ * `latest`, avec des données à jour, ou avec des données arrêtées depuis plus longtemps : fenêtre théorique, inchangée.
+ */
+export function gscWindow(now: Date, latest?: IsoDate | null): DateRange {
+  const nominal = resolvePeriod({ key: "28d", compare: false, today: todayIso(now), lagDays: GSC_LAG_DAYS }).current;
+  return shiftWindowsToDataEnd(nominal, null, latest).current;
 }
 
-async function loadQueryStats(siteId: string, now: Date): Promise<QueryStat[]> {
-  const period = resolvePeriod({ key: "28d", compare: false, today: todayIso(now), lagDays: GSC_LAG_DAYS });
+async function loadQueryStats(siteId: string, window: DateRange): Promise<QueryStat[]> {
+  const period = resolvePeriod({ key: "28d", compare: false, today: window.to }); // exactement `window` (28 jours finissant à window.to)
   const res = await getGscDimension(siteId, period, "query", { limit: GSC_QUERY_READ_LIMIT });
   return res.rows.map((r) => ({ query: r.key, clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position }));
 }
@@ -457,14 +465,14 @@ async function loadMainPages(siteId: string, window: DateRange, queries: readonl
 }
 
 /** Distance de frappe et CTR faible : une seule lecture des requêtes, puis une lecture des pages principales. */
-async function loadQueryIdeas(siteId: string, now: Date): Promise<IdeaCandidate[]> {
-  const stats = await loadQueryStats(siteId, now);
+async function loadQueryIdeas(siteId: string, window: DateRange): Promise<IdeaCandidate[]> {
+  const stats = await loadQueryStats(siteId, window);
   if (stats.length === 0) return [];
   const rule = await resolveScopeRule(siteId, undefined); // une seule lecture de la portée
   const first = [...strikingDistanceIdeas(stats), ...lowCtrIdeas(stats)];
   const pages = await loadMainPages(
     siteId,
-    gscWindow(now),
+    window,
     first.map((c) => c.subject),
     rule,
   );
@@ -479,8 +487,7 @@ interface QueryPageRow {
   pw: number | null;
 }
 
-async function loadCannibalizationIdeas(siteId: string, now: Date): Promise<IdeaCandidate[]> {
-  const w = gscWindow(now);
+async function loadCannibalizationIdeas(siteId: string, now: Date, w: DateRange): Promise<IdeaCandidate[]> {
   const any = await prisma.gscRow.findFirst({ where: { siteId, date: { gte: w.from, lte: w.to } }, select: { id: true } });
   if (any) {
     const rule = await resolveScopeRule(siteId, undefined);
@@ -556,8 +563,10 @@ async function loadSerpFeatureGapIdeas(siteId: string, now: Date): Promise<IdeaC
  * erreur (base illisible) n'est pas avalée : l'orchestrateur conserve alors les idées existantes du volet.
  */
 export const generateSearchIdeas: IdeaGenerator = async (siteId, now) => {
-  const queryIdeas = await loadQueryIdeas(siteId, now);
-  const cannibalization = await loadCannibalizationIdeas(siteId, now);
+  // Une seule fenêtre pour les trois lectures Search Console, finissant au dernier jour livré par Google (voir `gscWindow`).
+  const window = gscWindow(now, (await getGscBounds(siteId)).latest);
+  const queryIdeas = await loadQueryIdeas(siteId, window);
+  const cannibalization = await loadCannibalizationIdeas(siteId, now, window);
   const serp = await loadSerpFeatureGapIdeas(siteId, now);
   return [...queryIdeas, ...cannibalization, ...serp];
 };

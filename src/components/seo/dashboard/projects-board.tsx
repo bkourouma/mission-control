@@ -130,7 +130,7 @@ export function ProjectsBoard({ dashboard }: { dashboard: ProjectsDashboard }) {
                 </h2>
                 <div id={panelId} className={cn("grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3", !open && "hidden")}>
                   {group.cards.map((card) => (
-                    <ProjectCard key={card.id} card={card} />
+                    <ProjectCard key={card.id} card={card} trafficEnd={dashboard.trafficRange.to} />
                   ))}
                 </div>
               </section>

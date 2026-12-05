@@ -36,6 +36,8 @@ export const FIXTURE_OVERVIEW_DATA: OverviewDataView = {
   auditId: "audit-10",
   score: 79,
   previousScore: 74,
+  optimizationScore: 61.3,
+  previousOptimizationScore: 55.8,
   hasPrevious: true,
   counts: buildSeverityCounts(CURRENT, PREVIOUS),
   pagesCrawled: 236,
@@ -53,13 +55,17 @@ export const FIXTURE_OVERVIEW_DATA: OverviewDataView = {
 export const FIXTURE_OVERVIEW_FIRST: OverviewDataView = {
   ...FIXTURE_OVERVIEW_DATA,
   previousScore: null,
+  previousOptimizationScore: null,
   hasPrevious: false,
   counts: buildSeverityCounts(CURRENT, null),
   scorePoints: FIXTURE_SCORE_POINTS.slice(-1),
 };
 
+/** Audit antérieur au score d'optimisation : score de santé présent, optimisation absente. */
+export const FIXTURE_OVERVIEW_OLD_AUDIT: OverviewDataView = { ...FIXTURE_OVERVIEW_DATA, optimizationScore: null, previousOptimizationScore: null };
+
 /** Aucune page explorée : score absent. */
-export const FIXTURE_OVERVIEW_NO_SCORE: OverviewDataView = { ...FIXTURE_OVERVIEW_DATA, score: null, pagesCrawled: 0, issues: [] };
+export const FIXTURE_OVERVIEW_NO_SCORE: OverviewDataView = { ...FIXTURE_OVERVIEW_DATA, score: null, optimizationScore: null, pagesCrawled: 0, issues: [] };
 
 /** Liens tronqués par le robot. */
 export const FIXTURE_OVERVIEW_TRUNCATED: OverviewDataView = { ...FIXTURE_OVERVIEW_DATA, linksTruncated: true };

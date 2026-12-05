@@ -11,6 +11,8 @@ const TABS: ReadonlyArray<{ id: ConcurrentView; label: string }> = [
   { id: "variations", label: "Variations" },
   { id: "domaine", label: "Vue d'un domaine" },
   { id: "ecart", label: "Écart de mots-clés" },
+  { id: "historique", label: "Historique" },
+  { id: "pages", label: "Nouvelles pages" },
 ];
 
 /** Sous-onglets de l'écran Concurrents : de vrais liens, défilants sur téléphone (même style que PositionsTabs). */

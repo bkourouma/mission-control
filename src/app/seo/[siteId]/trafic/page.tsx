@@ -20,6 +20,8 @@ import { DASH } from "@/components/seo/ui/format";
 import { ScopeNote } from "@/components/seo/ui/scope-note";
 import {
   formatConversions,
+  ga4EndNote,
+  gscEndNote,
   ORGANIC_SESSIONS_HELP,
 } from "@/components/seo/trafic/format";
 import {
@@ -28,7 +30,8 @@ import {
   parsePeriodParams,
 } from "@/lib/seo/period";
 import { safeTaskMarkers } from "@/lib/seo/dashboard";
-import { loadTrafficReport, resolveTrafficPeriod } from "@/lib/seo/traffic";
+import { dataEndNote } from "@/lib/seo/data-end";
+import { loadTrafficReport, resolveTrafficPeriodWithEnd } from "@/lib/seo/traffic";
 import type { TrendSeries } from "@/lib/seo/types";
 
 export const metadata: Metadata = { title: "Trafic organique" };
@@ -46,8 +49,8 @@ export default async function SeoTraficPage({
   const { siteId } = await params;
   // Mêmes valeurs par défaut que PeriodPicker : on ne passe pas de defaults.
   const state = parsePeriodParams(await searchParams);
-  const period = await resolveTrafficPeriod(siteId, state);
-  const report = await loadTrafficReport(siteId, period);
+  const { period, dataEnd, source, lastDays } = await resolveTrafficPeriodWithEnd(siteId, state);
+  const report = await loadTrafficReport(siteId, period, { knownLastDays: lastDays });
   if (!report) notFound();
   // Repères des tâches faites sur la période courante affichée (liste vide en cas d'échec de lecture).
   const markers = await safeTaskMarkers(siteId, report.period.current);
@@ -69,7 +72,10 @@ export default async function SeoTraficPage({
       ? settingsHref
       : undefined;
 
-  const sessionsHint = ga4Hint ?? "Recherche organique, tous moteurs";
+  const ga4Note = ga4EndNote(report);
+  const gscNote = gscEndNote(report);
+  const sessionsHint = ga4Hint ?? ga4Note ?? "Recherche organique, tous moteurs";
+  const periodNote = dataEndNote(dataEnd, source === "GA4" ? "GA4" : "Google");
   const searchSeries: TrendSeries[] = [trends.sessions, trends.clicks].filter(
     (s): s is TrendSeries => s !== null,
   );
@@ -88,6 +94,7 @@ export default async function SeoTraficPage({
             <> · vs {formatRangeFr(report.period.previous)}</>
           ) : null}
         </p>
+        {periodNote ? <p className="text-xs text-muted-foreground">{periodNote}</p> : null}
         <ScopeNote scopeRestricted={report.scopeRestricted} />
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
           <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -96,7 +103,8 @@ export default async function SeoTraficPage({
             Umami : chaque outil compte les jours dans son fuseau horaire
             (Search Console : heure du Pacifique ; GA4 : fuseau de la propriété
             ; Umami : fuseau du serveur). Search Console publie avec environ 2
-            jours de retard : la période s&apos;arrête à avant-hier.
+            jours de retard : la période s&apos;arrête au dernier jour
+            disponible, au plus tard avant-hier.
           </span>
         </p>
       </div>
@@ -133,7 +141,7 @@ export default async function SeoTraficPage({
           previousSparkline={
             compare ? previousValues(trends.conversions) : undefined
           }
-          hint={ga4Hint}
+          hint={ga4Hint ?? ga4Note ?? undefined}
           href={ga4Href}
           help="Actions importantes réalisées par les visiteurs venus de la recherche (événements de conversion GA4 : formulaire envoyé, appel…)."
         />
@@ -162,6 +170,12 @@ export default async function SeoTraficPage({
           as="h2"
           description="Sessions organiques GA4 (tous moteurs de recherche) et clics Search Console (Google seul), jour par jour."
         />
+        {gscNote || ga4Note ? (
+          <div className="space-y-0.5 text-xs text-muted-foreground">
+            {gscNote ? <p>{gscNote}</p> : null}
+            {ga4Note ? <p>{ga4Note}</p> : null}
+          </div>
+        ) : null}
         <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
           <TrendChart
             series={searchSeries}

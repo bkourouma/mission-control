@@ -6,12 +6,13 @@ import { Button } from "@/components/ui/button";
 import { InfoTip } from "../ui/info-tip";
 import { Input } from "@/components/ui/input";
 import type { VisibilityPromptDto } from "@/lib/seo/ai-visibility/api-types";
-import { MAX_PROMPT_LENGTH } from "@/lib/seo/ai-visibility/types";
+import { MAX_PERSONA_LENGTH, MAX_PROMPT_LENGTH } from "@/lib/seo/ai-visibility/types";
 import { cn } from "@/lib/utils";
 import { describeVisibilityError, type VisibilityApi } from "./api-source";
-import { canAddPrompt, importSummary, promptCounterLabel, validatePromptInput } from "./logic";
+import { canAddPrompt, importSummary, promptCounterLabel, validatePersonaInput, validatePromptInput } from "./logic";
+import { PromptSuggestions } from "./prompt-suggestions";
 
-type PromptsApi = Pick<VisibilityApi, "addPrompt" | "updatePrompt" | "deletePrompt" | "importKeywords">;
+type PromptsApi = Pick<VisibilityApi, "addPrompt" | "updatePrompt" | "deletePrompt" | "importKeywords" | "suggestPrompts" | "addPrompts">;
 
 /** Liste des invites : ajout, modification, activation, suppression (avec confirmation) et import depuis les mots-clés suivis. */
 export function PromptsPanel({
@@ -34,6 +35,10 @@ export function PromptsPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
+  const [personaDraft, setPersonaDraft] = useState("");
+  const [personaError, setPersonaError] = useState<string | null>(null);
+  const [editPersona, setEditPersona] = useState("");
+  const [editPersonaError, setEditPersonaError] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,20 +63,27 @@ export function PromptsPanel({
   const add = () => {
     const check = validatePromptInput(draft, prompts);
     if (!check.ok) return setDraftError(check.message);
+    const persona = validatePersonaInput(personaDraft);
+    if (!persona.ok) return setPersonaError(persona.message);
     setDraftError(null);
+    setPersonaError(null);
     void guarded("add", async () => {
-      const { prompt } = await api.addPrompt(check.text);
+      const { prompt } = await api.addPrompt(check.text, persona.persona);
       onChange([...prompts, prompt]);
       setDraft("");
+      setPersonaDraft("");
     });
   };
 
   const saveEdit = (id: string) => {
     const check = validatePromptInput(editText, prompts, id);
     if (!check.ok) return setEditError(check.message);
+    const persona = validatePersonaInput(editPersona);
+    if (!persona.ok) return setEditPersonaError(persona.message);
     setEditError(null);
+    setEditPersonaError(null);
     void guarded(id, async () => {
-      const { prompt } = await api.updatePrompt(id, { text: check.text });
+      const { prompt } = await api.updatePrompt(id, { text: check.text, persona: persona.persona });
       onChange(prompts.map((p) => (p.id === id ? prompt : p)));
       setEditingId(null);
     });
@@ -160,6 +172,28 @@ export function PromptsPanel({
                           {editError}
                         </p>
                       )}
+                      <label htmlFor={`${uid}-edit-persona-${p.id}`} className="mt-2 block text-xs font-medium">
+                        Profil de l&apos;internaute (facultatif)
+                      </label>
+                      <Input
+                        id={`${uid}-edit-persona-${p.id}`}
+                        className="mt-1 pointer-coarse:h-10"
+                        value={editPersona}
+                        placeholder="Ex. : un responsable de PME à Abidjan"
+                        maxLength={MAX_PERSONA_LENGTH + 30}
+                        aria-invalid={editPersonaError ? true : undefined}
+                        aria-describedby={editPersonaError ? `${uid}-edit-persona-err` : undefined}
+                        onChange={(e) => setEditPersona(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") saveEdit(p.id);
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                      />
+                      {editPersonaError && (
+                        <p id={`${uid}-edit-persona-err`} role="alert" className="mt-1 text-xs text-destructive">
+                          {editPersonaError}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <p className={cn("break-words text-sm", !p.active && "text-muted-foreground")}>{p.text}</p>
@@ -167,6 +201,7 @@ export function PromptsPanel({
                   <p className="mt-1 text-xs text-muted-foreground">
                     {p.active ? "Active" : "Désactivée"} · {p.origin === "keyword" ? "issue d'un mot-clé" : "saisie à la main"}
                   </p>
+                  {p.persona && <p className="mt-0.5 break-words text-xs text-muted-foreground">Profil de l&apos;internaute : {p.persona}</p>}
                   {confirming && (
                     <div role="alert" className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-sm">
                       <p>Supprimer cette invite et ses réponses ? Cette action est définitive.</p>
@@ -214,6 +249,8 @@ export function PromptsPanel({
                             setEditingId(p.id);
                             setEditText(p.text);
                             setEditError(null);
+                            setEditPersona(p.persona ?? "");
+                            setEditPersonaError(null);
                           }}
                         >
                           <Pencil aria-hidden /> Modifier
@@ -255,6 +292,31 @@ export function PromptsPanel({
               <Plus aria-hidden /> Ajouter
             </Button>
           </div>
+          <label htmlFor={`${uid}-persona`} className="mt-2 block text-xs font-medium">
+            Profil de l&apos;internaute (facultatif)
+          </label>
+          <Input
+            id={`${uid}-persona`}
+            className="mt-1 pointer-coarse:h-10"
+            value={personaDraft}
+            placeholder="Ex. : un responsable de PME à Abidjan"
+            maxLength={MAX_PERSONA_LENGTH + 30}
+            disabled={!gate.allowed}
+            aria-invalid={personaError ? true : undefined}
+            aria-describedby={personaError ? `${uid}-persona-err` : `${uid}-persona-help`}
+            onChange={(e) => setPersonaDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") add();
+            }}
+          />
+          <p id={`${uid}-persona-help`} className="mt-1 text-xs text-muted-foreground">
+            Si renseigné, la question est posée en commençant par « Je suis … ». Une modification ne joue que pour les prochains relevés.
+          </p>
+          {personaError && (
+            <p id={`${uid}-persona-err`} role="alert" className="mt-1 text-xs text-destructive">
+              {personaError}
+            </p>
+          )}
           {draftError && (
             <p id={`${uid}-new-err`} role="alert" className="mt-1 text-xs text-destructive">
               {draftError}
@@ -271,6 +333,14 @@ export function PromptsPanel({
             </Button>
             <p className="mt-1 text-xs text-muted-foreground">Transforme vos mots-clés suivis en questions, sans créer de doublon.</p>
           </div>
+          <PromptSuggestions
+            api={api}
+            disabled={!gate.allowed}
+            onAdded={(next, summary) => {
+              onChange(next);
+              setNotice(summary);
+            }}
+          />
         </div>
       )}
       {readOnly && <p className="mt-3 text-sm text-muted-foreground">Ce site est archivé : les invites ne peuvent plus être modifiées.</p>}

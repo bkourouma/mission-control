@@ -1,15 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { AUDIT_CHECKS } from "@/lib/seo/audit/checks-catalog";
+import { OPTIMIZATION_WEIGHTS } from "@/lib/seo/audit/optimization-score";
 import { FIXTURE_ISSUES } from "./fixtures-issues";
 import {
   filterIssues,
+  formatNumericDate,
+  formatWindowDate,
   hrefFromTemplate,
+  impactValueText,
+  impactWindowText,
   newCountText,
   pagesText,
   reportLabelOf,
   resolveExplainer,
   rowReportLabel,
   sortIssues,
+  sortIssuesBy,
+  sortIssuesByImpact,
+  sortRuleText,
+  IMPACT_SORT_RULE_TEXT,
+  staleGscText,
   topIssues,
 } from "./issues-logic";
 import type { IssueRowView } from "./types";
@@ -146,5 +156,117 @@ describe("maquettes", () => {
       if (r.checkId.startsWith("custom:")) continue;
       expect(ids.has(r.checkId)).toBe(true);
     }
+  });
+});
+
+describe("sortIssuesByImpact", () => {
+  const ids = (rows: IssueRowView[]) => rows.map((r) => r.checkId);
+
+  it("impressions décroissantes, absentes en dernier, puis clics, puis tri par défaut", () => {
+    const rows = [
+      mk({ checkId: "sans", label: "A", impressions: null, clicks: null }),
+      mk({ checkId: "petit", label: "B", impressions: 10, clicks: 1 }),
+      mk({ checkId: "gros-peu-clics", label: "C", impressions: 500, clicks: 2 }),
+      mk({ checkId: "gros-clics", label: "D", impressions: 500, clicks: 9 }),
+      mk({ checkId: "zero", label: "E", impressions: 0, clicks: 0 }),
+      mk({ checkId: "ancien", label: "F" }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["gros-clics", "gros-peu-clics", "petit", "zero", "sans", "ancien"]);
+  });
+  it("à impact égal : niveau (Erreur d'abord), pages, libellé", () => {
+    const rows = [
+      mk({ checkId: "note", label: "A", severity: "NOTICE", impressions: 5, clicks: 1 }),
+      mk({ checkId: "peu", label: "B", severity: "ERROR", pages: 2, impressions: 5, clicks: 1 }),
+      mk({ checkId: "beaucoup", label: "C", severity: "ERROR", pages: 9, impressions: 5, clicks: 1 }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["beaucoup", "peu", "note"]);
+  });
+  it("ne modifie pas l'entrée, accepte une liste vide", () => {
+    const rows = [mk({ checkId: "a", impressions: 1 }), mk({ checkId: "b", impressions: 2 })];
+    const copy = [...rows];
+    sortIssuesByImpact(rows);
+    expect(rows).toEqual(copy);
+    expect(sortIssuesByImpact([])).toEqual([]);
+  });
+  it("sans aucun champ d'impact (audit ancien) : identique au tri par défaut", () => {
+    expect(ids(sortIssuesByImpact(FIXTURE_ISSUES))).toEqual(ids(sortIssues(FIXTURE_ISSUES)));
+  });
+  it("impact pondéré : une Erreur à 9 429 impressions passe devant une Remarque à 30 172", () => {
+    const rows = [
+      mk({ checkId: "remarque", severity: "NOTICE", pages: 37, impressions: 30172, clicks: 10 }),
+      mk({ checkId: "erreur", severity: "ERROR", pages: 5, impressions: 9429, clicks: 1 }),
+      mk({ checkId: "avert", severity: "WARNING", pages: 5, impressions: 20000, clicks: 1 }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["erreur", "avert", "remarque"]);
+    // les vrais chiffres restent ceux de la ligne
+    expect(sortIssuesByImpact(rows)[2].impressions).toBe(30172);
+  });
+  it("impact pondéré égal : gravité, puis pages décroissantes", () => {
+    const rows = [
+      mk({ checkId: "avert", severity: "WARNING", pages: 50, impressions: 100 }),
+      mk({ checkId: "erreur-peu", severity: "ERROR", pages: 2, impressions: 30 }),
+      mk({ checkId: "erreur-beaucoup", severity: "ERROR", pages: 8, impressions: 30 }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["erreur-beaucoup", "erreur-peu", "avert"]);
+  });
+  it("repli : sans impressions, clics pondérés ; sans rien, en dernier", () => {
+    const rows = [
+      mk({ checkId: "rien", severity: "ERROR", impressions: null, clicks: null }),
+      mk({ checkId: "note", severity: "NOTICE", impressions: null, clicks: 100 }),
+      mk({ checkId: "erreur", severity: "ERROR", impressions: null, clicks: 10 }),
+    ];
+    expect(ids(sortIssuesByImpact(rows))).toEqual(["erreur", "note", "rien"]);
+  });
+  it("sortRuleText : règle affichée seulement pour le tri Impact", () => {
+    expect(sortRuleText("impact")).toBe(IMPACT_SORT_RULE_TEXT);
+    expect(IMPACT_SORT_RULE_TEXT).toContain("30 %");
+    expect(IMPACT_SORT_RULE_TEXT).toContain("5 %");
+    // Les pourcentages viennent des poids du score d'optimisation, pas d'un texte écrit en dur.
+    expect(IMPACT_SORT_RULE_TEXT).toContain(`avertissement pour ${Math.round(OPTIMIZATION_WEIGHTS.WARNING * 100)} %`);
+    expect(IMPACT_SORT_RULE_TEXT).toContain(`remarque pour ${Math.round(OPTIMIZATION_WEIGHTS.NOTICE * 100)} %`);
+    expect(sortRuleText("severity")).toBeNull();
+  });
+  it("sortIssuesBy : gravité ou impact", () => {
+    const rows = [mk({ checkId: "e", severity: "ERROR", impressions: 1 }), mk({ checkId: "n", severity: "NOTICE", impressions: 99 })];
+    expect(ids(sortIssuesBy(rows, "severity"))).toEqual(["e", "n"]);
+    expect(ids(sortIssuesBy(rows, "impact"))).toEqual(["n", "e"]); // 99 × 0,05 = 4,95 > 1
+  });
+});
+
+describe("textes d'impact", () => {
+  it("impactValueText : nombre formaté ou tiret", () => {
+    expect(impactValueText(1234).replace(/[  ]/g, " ")).toBe("1 234");
+    expect(impactValueText(0)).toBe("0");
+    expect(impactValueText(null)).toBe("—");
+    expect(impactValueText(undefined)).toBe("—");
+  });
+  it("formatWindowDate", () => {
+    expect(formatWindowDate("2026-11-05")).toBe("5 novembre 2026");
+    expect(formatWindowDate("nimporte")).toBeNull();
+    expect(formatWindowDate(null)).toBeNull();
+  });
+  it("impactWindowText : phrase de la fenêtre, rien sans données Search Console", () => {
+    expect(impactWindowText({ hasGscData: true, windowStart: "2026-11-05", windowEnd: "2026-12-02" })).toBe(
+      "Impressions et clics Google des pages concernées, du 5 novembre 2026 au 2 décembre 2026 (Search Console).",
+    );
+    expect(impactWindowText({ hasGscData: true, windowStart: null, windowEnd: null })).toContain("28 derniers jours");
+    expect(impactWindowText({ hasGscData: false, windowStart: null, windowEnd: null })).toBeNull();
+    expect(impactWindowText(undefined)).toBeNull();
+  });
+});
+
+describe("données Search Console périmées", () => {
+  it("formatNumericDate : JJ/MM/AAAA, null si invalide", () => {
+    expect(formatNumericDate("2026-11-05")).toBe("05/11/2026");
+    expect(formatNumericDate("2026-11-05T10:00:00Z")).toBe("05/11/2026");
+    expect(formatNumericDate("2026-13-45")).toBeNull();
+    expect(formatNumericDate("n'importe quoi")).toBeNull();
+    expect(formatNumericDate(null)).toBeNull();
+  });
+  it("staleGscText : phrase avec la date, rien sans valeur", () => {
+    expect(staleGscText("2026-09-30")).toBe("Données Search Console trop anciennes (dernier jour : 30/09/2026)");
+    expect(staleGscText(null)).toBeNull();
+    expect(staleGscText(undefined)).toBeNull();
+    expect(staleGscText("")).toBeNull();
   });
 });

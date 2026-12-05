@@ -23,6 +23,10 @@ export type ExplorerData =
       view: ExplorerView;
       total: number;
       rows: ExplorerRowView[];
+      /** Le site a des données Search Console : les colonnes impressions et clics sont proposées. */
+      hasGscData: boolean;
+      /** Dernier jour Search Console (AAAA-MM-JJ) quand ses données sont trop anciennes pour l'audit, sinon null. */
+      gscStaleLastDay: string | null;
       /** Remarques sur les paramètres d'adresse ignorés ou sur un filtre refusé. */
       notices: string[];
     };
@@ -99,6 +103,8 @@ export async function loadExplorer(siteId: string, search: Record<string, string
       view,
       total: res.total,
       rows: res.rows.map((r) => toExplorerRow(r, res.columns)),
+      hasGscData: res.hasGscData === true,
+      gscStaleLastDay: typeof res.gscStaleLastDay === "string" ? res.gscStaleLastDay : null,
       notices: notes,
     };
   } catch (e) {

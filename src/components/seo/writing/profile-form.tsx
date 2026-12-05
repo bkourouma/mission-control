@@ -316,6 +316,41 @@ export function ProfileForm({ context, api }: { context: WritingScreenContext; a
             </div>
           </Panel>
 
+          <Panel title="Auteur par défaut" description="Ces valeurs sont copiées dans chaque nouveau document ; vous pouvez les modifier article par article.">
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <Label htmlFor={`${ids}-authorName`}>Nom de l&apos;auteur</Label>
+                <Input
+                  id={`${ids}-authorName`}
+                  value={form.authorName}
+                  onChange={(e) => update("authorName", e.target.value)}
+                  autoComplete="off"
+                  placeholder="Ex. : Awa Koné"
+                  aria-invalid={!!errors.authorName}
+                  aria-describedby={describedBy("authorName")}
+                  className="pointer-coarse:h-10"
+                />
+                <Counter form={form} field="authorName" />
+                {fieldError("authorName")}
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`${ids}-authorBio`}>Biographie</Label>
+                <Textarea
+                  id={`${ids}-authorBio`}
+                  value={form.authorBio}
+                  onChange={(e) => update("authorBio", e.target.value)}
+                  rows={3}
+                  placeholder="Ex. : Conseillère en assurance depuis 10 ans"
+                  aria-invalid={!!errors.authorBio}
+                  aria-describedby={describedBy("authorBio")}
+                />
+                <Counter form={form} field="authorBio" />
+                {fieldError("authorBio")}
+              </div>
+              <p className="text-xs text-muted-foreground">Laissez les deux champs vides pour ne pas définir d&apos;auteur par défaut.</p>
+            </div>
+          </Panel>
+
           {saveError !== null && <ServiceNotice error={saveError} service="ai" siteId={context.siteId} />}
 
           <div className="flex flex-wrap items-center gap-3">

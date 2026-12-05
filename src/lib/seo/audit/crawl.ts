@@ -184,6 +184,10 @@ function emptyPage(url: string, depth: number | null, inSitemap: boolean, blocke
     linkRank: null,
     wordCount: null,
     contentHash: null,
+    simhash: null,
+    securityHeaders: null,
+    imagesLegacyFormat: null,
+    imagesWithoutSize: null,
     rendered: false,
     fetchError: null,
     crawledAt,
@@ -440,6 +444,10 @@ export async function runCrawl(ctx: CrawlContext, overrides: CrawlTestOverrides 
     page.mixedContentCount = x.mixedContentCount;
     page.wordCount = x.wordCount;
     page.contentHash = x.contentHash;
+    page.simhash = x.simhash;
+    page.securityHeaders = x.securityHeaders;
+    page.imagesLegacyFormat = x.imagesLegacyFormat;
+    page.imagesWithoutSize = x.imagesWithoutSize;
     page.indexable = is2xx(status) && !x.noindex;
   }
 

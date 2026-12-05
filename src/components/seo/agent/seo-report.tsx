@@ -262,7 +262,7 @@ function TargetsReport({ report, siteId, positionsHref }: { report: SeoReport; s
                   </div>
                   {kw?.status === "PROPOSED" ? (
                     <div className="flex shrink-0 gap-2">
-                      <Button size="sm" aria-label={`Suivre le mot-clé « ${kw.query} »`} disabled={full || busy === kw.id} onClick={() => decide(kw, "TRACKED")} title={full ? "Le plafond de 500 mots-clés suivis est atteint : retirez-en un dans l’onglet Positions" : undefined}>
+                      <Button size="sm" aria-label={`Suivre le mot-clé « ${kw.query} »`} disabled={full || busy === kw.id} onClick={() => decide(kw, "TRACKED")} title={full && data ? `Le plafond de ${data.maxTracked} mots-clés suivis est atteint : retirez-en un dans l’onglet Positions` : undefined}>
                         {busy === kw.id ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Check data-icon="inline-start" />} Suivre
                       </Button>
                       <Button size="sm" variant="ghost" aria-label={`Écarter le mot-clé « ${kw.query} »`} disabled={busy === kw.id} onClick={() => decide(kw, "REJECTED")}>

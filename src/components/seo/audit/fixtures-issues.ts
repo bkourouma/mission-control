@@ -53,6 +53,17 @@ export const FIXTURE_ISSUES: IssueRowView[] = [
   },
 ];
 
+/**
+ * Mêmes problèmes avec l'impact Search Console (audit récent d'un site relié à Search Console) : contrôles de site sans
+ * impact (null), une page peu vue mais très cliquée, une occurrence représentative sur chaque ligne.
+ */
+export const FIXTURE_ISSUES_IMPACT: IssueRowView[] = FIXTURE_ISSUES.map((r, i) => {
+  const base = { ...r, sampleIssueId: 500 + i };
+  if (r.scope === "site") return { ...base, impressions: null, clicks: null };
+  if (r.checkId === "url-uppercase") return { ...base, impressions: 12000, clicks: 4 };
+  return { ...base, impressions: (i % 5) * 100, clicks: i % 3 };
+});
+
 /** Compteurs par niveau déduits des maquettes (somme des occurrences), l'audit précédent étant déduit des nouveaux. */
 export const FIXTURE_COUNTS: SeverityCountsView = (() => {
   const counts = { ERROR: { value: 0, previous: 0 }, WARNING: { value: 0, previous: 0 }, NOTICE: { value: 0, previous: 0 } };

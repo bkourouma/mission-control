@@ -6,8 +6,12 @@
 import type { Prisma, SeoIdea, SeoTask } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
+import { auditPriorityBasis } from "@/lib/seo/actions/audit-priority-basis";
+import { ruleOfDedupKey, type OpportunityContext } from "@/lib/seo/actions/opportunity";
+import { breakdownOfRow, loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
 import { getCheck } from "@/lib/seo/audit/checks-catalog";
 import {
+  absolutePageUrl,
   IDEA_PRIORITIES,
   IDEA_SOURCES,
   IDEA_STATUSES,
@@ -70,7 +74,19 @@ export function toTaskDto(row: SeoTask): SeoTaskDto {
   };
 }
 
-export function toIdeaDto(row: SeoIdea): SeoIdeaDto {
+/** Domaine du site (sans schéma), null si le site est inconnu ; sert à construire l'adresse absolue des pages d'idées. */
+export async function loadSiteDomain(db: Db, siteId: string): Promise<string | null> {
+  const site = await db.site.findUnique({ where: { id: siteId }, select: { domain: true } });
+  return site?.domain ?? null;
+}
+
+/**
+ * DTO d'une idée. Avec `ctx` (objectifs et courbe du site), la décomposition du score est recalculée et le score affiché est
+ * celui de cette décomposition (le même que `refresh.ts` enregistre) ; sans, la décomposition vaut null et le score est la
+ * valeur enregistrée. `domain` (domaine du site) sert à calculer `pageUrl`.
+ */
+export function toIdeaDto(row: SeoIdea, ctx?: OpportunityContext, domain: string | null = null): SeoIdeaDto {
+  const opportunity = ctx ? breakdownOfRow(row, ctx) : null;
   return {
     id: row.id,
     siteId: row.siteId,
@@ -85,6 +101,11 @@ export function toIdeaDto(row: SeoIdea): SeoIdeaDto {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     lastSeenAt: row.lastSeenAt.toISOString(),
+    opportunityScore: opportunity ? opportunity.score : (row.opportunityScore ?? null),
+    opportunity,
+    rule: ruleOfDedupKey(row.dedupKey),
+    auditPriorityBasis: auditPriorityBasis(ruleOfDedupKey(row.dedupKey), row.dedupKey, parseIdeaRationale(row.rationale)),
+    pageUrl: absolutePageUrl(row.page, domain),
   };
 }
 
@@ -206,13 +227,14 @@ export async function createTaskFromIdea(
   options: IdeaToTask = {},
   now: Date = new Date(),
 ): Promise<{ task: SeoTaskDto; idea: SeoIdeaDto }> {
+  const [ctx, domain] = await Promise.all([loadOpportunityContext(siteId), loadSiteDomain(prisma, siteId)]);
   return prisma.$transaction(async (tx) => {
     const idea = await tx.seoIdea.findFirst({ where: { id: ideaId, siteId } });
     if (!idea) throw notFound("Idée");
     if (idea.status === "TASKED") throw new HttpError(409, "Cette idée est déjà transformée en tâche.");
     const task = await insertTask(tx, siteId, taskFromIdea(toIdeaDto(idea), options), now);
     const updated = await tx.seoIdea.update({ where: { id: idea.id }, data: { status: "TASKED" } });
-    return { task: toTaskDto(task), idea: toIdeaDto(updated) };
+    return { task: toTaskDto(task), idea: toIdeaDto(updated, ctx, domain) };
   });
 }
 
@@ -221,13 +243,48 @@ async function findOpenTaskFor(db: Db, siteId: string, sourceKind: TaskSourceKin
   return db.seoTask.findFirst({ where: { siteId, sourceKind, sourceId, status: { not: "DONE" } }, orderBy: { createdAt: "asc" } });
 }
 
+const AUDIT_CHECK_SOURCE_PREFIX = "check:";
+const SOURCE_ID_MAX = 100;
+
+/** Identifiant d'origine stable d'une tâche d'audit : le CONTRÔLE (les occurrences changent à chaque nouveau calcul). */
+function auditCheckSourceId(checkId: string): string {
+  return `${AUDIT_CHECK_SOURCE_PREFIX}${checkId}`.slice(0, SOURCE_ID_MAX);
+}
+
+/**
+ * Tâche non faite née du même contrôle d'audit (n'importe quel audit du site), la plus ancienne d'abord. Reconnaît le format
+ * actuel (`sourceId = "check:<checkId>"`) et l'ancien (identifiant numérique d'une occurrence dont le `checkId` correspond).
+ */
+async function findOpenAuditTaskForCheck(db: Db, siteId: string, checkId: string): Promise<SeoTask | null> {
+  const stable = auditCheckSourceId(checkId);
+  const open = await db.seoTask.findMany({
+    where: { siteId, sourceKind: "audit_issue", status: { not: "DONE" }, sourceId: { not: null } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const direct = open.find((t) => t.sourceId === stable);
+  const ids = open.map((t) => (t.sourceId !== null && /^[0-9]+$/.test(t.sourceId) ? Number(t.sourceId) : NaN)).filter((n) => Number.isSafeInteger(n));
+  if (ids.length === 0) return direct ?? null;
+  const matching = await db.auditIssue.findMany({ where: { id: { in: ids }, checkId, audit: { siteId } }, select: { id: true } });
+  const matched = new Set(matching.map((m) => String(m.id)));
+  return open.find((t) => t.sourceId === stable || (t.sourceId !== null && matched.has(t.sourceId))) ?? null;
+}
+
 const AUDIT_SEVERITY_TO_PRIORITY: Record<string, TaskPriority> = { ERROR: "HIGH", WARNING: "NORMAL", NOTICE: "LOW" };
 const FALLBACK_AUDIT_TITLE = "Problème d'audit";
 const CUSTOM_CHECK_PREFIX = "custom:";
 
+/** Titre de la tâche : libellé du contrôle suivi du nombre de pages concernées (rien pour un contrôle de site), borné à 200 caractères. */
+export function auditTaskTitle(label: string, pageCount: number): string {
+  const suffix = pageCount > 0 ? ` (${pageCount} ${pageCount > 1 ? "pages" : "page"})` : "";
+  return `${label.slice(0, Math.max(0, 200 - suffix.length))}${suffix}`;
+}
+
 /**
- * Transforme un problème d'audit en tâche technique. Le problème doit appartenir à un audit du site. Si une tâche non faite
- * existe déjà pour ce problème, elle est renvoyée telle quelle (`created: false`).
+ * Transforme un problème d'audit en tâche technique. Le problème doit appartenir à un audit du site. Le dédoublonnage se fait
+ * par CONTRÔLE : s'il existe déjà une tâche non faite née d'une occurrence du même contrôle (dans n'importe quel audit du
+ * site), elle est renvoyée telle quelle (`created: false`). `sourceId` vaut `check:<checkId>` (identifiant stable du contrôle : les
+ * occurrences sont recréées à chaque nouveau calcul de l'audit). Le titre cite le
+ * nombre de pages que le contrôle touche dans l'audit de l'occurrence.
  */
 export async function createTaskFromAuditIssue(
   siteId: string,
@@ -241,7 +298,7 @@ export async function createTaskFromAuditIssue(
   });
   if (!issue) throw notFound("Problème d'audit");
 
-  const sourceId = String(issue.id);
+  const sourceId = auditCheckSourceId(issue.checkId);
   let label = FALLBACK_AUDIT_TITLE;
   let howToFix: string | null = null;
   if (issue.checkId.startsWith(CUSTOM_CHECK_PREFIX)) {
@@ -255,10 +312,15 @@ export async function createTaskFromAuditIssue(
     }
   }
   const url = issue.page?.url ?? null;
-  const description = [howToFix ? `Comment corriger : ${howToFix}` : null, url ? `Page concernée : ${url}` : null].filter(Boolean).join("\n\n");
+  const pageRows = await prisma.$queryRaw<{ n: bigint | number }[]>`
+    SELECT COUNT(DISTINCT pageId) AS n FROM AuditIssue
+    WHERE auditId = ${issue.auditId} AND checkId = ${issue.checkId} AND pageId IS NOT NULL`;
+  const pageCount = Number(pageRows[0]?.n ?? 0);
+  const pageLines = pageCount > 1 ? [`Pages concernées : ${pageCount}`, url ? `Exemple de page : ${url}` : null] : [url ? `Page concernée : ${url}` : null];
+  const description = [howToFix ? `Comment corriger : ${howToFix}` : null, ...pageLines].filter(Boolean).join("\n\n");
 
   const input: TaskCreate = {
-    title: label.slice(0, 200),
+    title: auditTaskTitle(label, pageCount),
     description: description || null,
     type: "technical",
     assignee: options.assignee ?? null,
@@ -272,7 +334,7 @@ export async function createTaskFromAuditIssue(
   };
   // Lecture de l'existant et insertion dans une même transaction : un double clic ne crée qu'une tâche.
   return prisma.$transaction(async (tx) => {
-    const existing = await findOpenTaskFor(tx, siteId, "audit_issue", sourceId);
+    const existing = await findOpenAuditTaskForCheck(tx, siteId, issue.checkId);
     if (existing) return { task: toTaskDto(existing), created: false };
     return { task: toTaskDto(await insertTask(tx, siteId, input, now)), created: true };
   });

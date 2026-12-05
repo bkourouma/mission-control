@@ -34,6 +34,8 @@ export async function loadProblems(siteId: string): Promise<ProblemsLoad> {
         recalculating: result.recalculating,
         linksTruncated: result.linksTruncated,
         issues: result.issues.map(issueToRowView),
+        impact: result.impact,
+        sort: result.sort,
         totals: result.totals,
         previousCounts: previous ? { error: previous.errorCount, warning: previous.warningCount, notice: previous.noticeCount } : null,
         checks: checks.map(checkStateToView),

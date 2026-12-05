@@ -4,6 +4,7 @@
  */
 import { ApiError } from "@/lib/api-client";
 import {
+  absolutePageUrl,
   taskFromIdea,
   type IdeaPriority,
   type IdeaRationale,
@@ -13,9 +14,13 @@ import {
   type SeoIdeaDto,
   type SeoTaskDto,
 } from "@/lib/seo/actions/types";
+import { auditPriorityBasis } from "@/lib/seo/actions/audit-priority-basis";
+import { computeOpportunity } from "@/lib/seo/actions/opportunity";
 import type { ActionsDemoOptions, IdeasApi, IdeasFilter, IdeasListResult } from "./api-types";
 
 const SITE_ID = "demo-site";
+/** Domaine fictif du site de démonstration : sert à construire l'adresse absolue des pages. */
+const DEMO_DOMAIN = "exemple.com";
 const HOUR = 3_600_000;
 
 interface Seed {
@@ -27,6 +32,8 @@ interface Seed {
   keyword: string | null;
   title: string;
   rationale: IdeaRationale;
+  /** Règle de calcul du score d'opportunité ; sans règle, l'idée reste « Score non calculé ». */
+  rule?: string;
   /** Ancienneté de l'idée, en heures. */
   hoursAgo: number;
 }
@@ -35,26 +42,31 @@ const SEEDS: readonly Seed[] = [
   {
     type: "strategy", source: "gsc", priority: "high", page: "/services/referencement", keyword: "agence seo montréal", hoursAgo: 5,
     title: "Viser la première page sur « agence seo montréal »",
-    rationale: { position_moyenne: 8.4, impressions: 1250, clics: 14, ctr_pct: 1.1, ctr_attendu_pct: 3.5 },
+    rule: "striking-distance",
+    rationale: { position_moyenne: 8.4, impressions: 1250, clics: 14, ctr_pct: 1.1, ctr_attendu_pct: 2.5 },
   },
   {
     type: "content", source: "gsc", priority: "high", page: "/blog/audit-seo", keyword: null, hoursAgo: 9,
     title: "Réécrire le titre et la description de l'article sur l'audit SEO",
-    rationale: { position_moyenne: 4.2, impressions: 3400, ctr_pct: 1.1, ctr_attendu_pct: 3.5 },
+    rule: "low-ctr",
+    rationale: { position_moyenne: 4.2, impressions: 3400, ctr_pct: 1.1, ctr_attendu_pct: 7 },
   },
   {
     type: "semantic", source: "writing", priority: "medium", page: "/services/referencement-local", keyword: "seo local", hoursAgo: 20,
     title: "Couvrir les sujets manquants de la page sur le référencement local",
+    rule: "missing-topics",
     rationale: { note_contenu: 38, sujets_manquants: 5, nombre_mots: 640 },
   },
   {
     type: "technical", source: "audit", priority: "high", page: null, keyword: null, hoursAgo: 26,
     title: "Ajouter les balises canoniques manquantes",
+    rule: "audit-issue",
     rationale: { pages: 12, gravite: "ERROR" },
   },
   {
     type: "ux", source: "ga4", priority: "medium", page: "/tarifs", keyword: null, hoursAgo: 31,
     title: "Améliorer l'engagement de la page des tarifs",
+    rule: "low-engagement",
     rationale: { sessions: 2140, taux_conversion_page_pct: 0.8, taux_conversion_site_pct: 2.4 },
   },
   {
@@ -65,6 +77,7 @@ const SEEDS: readonly Seed[] = [
   {
     type: "links", source: "audit", priority: "low", page: null, keyword: null, hoursAgo: 52,
     title: "Réparer les liens internes cassés",
+    rule: "broken-internal-links",
     rationale: { pages: 7, gravite: "WARNING" },
   },
   {
@@ -75,11 +88,13 @@ const SEEDS: readonly Seed[] = [
   {
     type: "strategy", source: "ranks", priority: "low", page: "/services/consultant", keyword: "consultant seo", hoursAgo: 70,
     title: "Récupérer la baisse de position sur « consultant seo »",
+    rule: "striking-distance",
     rationale: { position_moyenne: 12.3, impressions: 760, clics: 9 },
   },
   {
     type: "content", source: "writing", priority: "low", page: "/blog/seo-2024", keyword: null, hoursAgo: 80,
     title: "Mettre à jour l'article de tendances SEO",
+    rule: "low-content-score",
     rationale: { note_contenu: 52, nombre_mots: 1100, impressions: 560 },
   },
   {
@@ -90,6 +105,7 @@ const SEEDS: readonly Seed[] = [
   {
     type: "ux", source: "audit", priority: "high", page: null, keyword: null, hoursAgo: 110,
     title: "Agrandir les boutons trop petits sur téléphone",
+    rule: "audit-issue",
     rationale: { pages: 9, gravite: "ERROR" },
   },
   {
@@ -117,21 +133,46 @@ const SEEDS: readonly Seed[] = [
     title: "Regrouper les pages de catégories sans trafic",
     rationale: { pages: 14, sessions: 36 },
   },
+  {
+    type: "content", source: "writing", priority: "high", page: "/services/referencement-local", keyword: "seo local montréal", hoursAgo: 8,
+    title: "Optimiser la page /services/referencement-local pour « seo local montréal »",
+    rule: "tracked-keyword-without-document",
+    rationale: { mot_cle: "seo local montréal", page_cible: "/services/referencement-local", volume_mensuel: 1300, position_actuelle: 21 },
+  },
+  {
+    type: "content", source: "writing", priority: "medium", page: null, keyword: "formation seo en ligne", hoursAgo: 12,
+    title: "Créer un contenu pour « formation seo en ligne »",
+    rule: "tracked-keyword-without-document",
+    rationale: { mot_cle: "formation seo en ligne", page_cible: "à créer", volume_mensuel: 900, position_actuelle: null },
+  },
 ];
 
 /** Idée ajoutée à la première actualisation, pour que l'effet soit visible. */
 const FRESH_SEED: Seed = {
   type: "content", source: "gsc", priority: "high", page: "/blog/seo-local", keyword: "seo local gratuit", hoursAgo: 0,
   title: "Répondre à la demande croissante sur « seo local gratuit »",
-  rationale: { position_moyenne: 9.7, impressions: 1680, ctr_pct: 0.9, ctr_attendu_pct: 3 },
+    rule: "low-ctr",
+  rationale: { position_moyenne: 9.7, impressions: 1680, ctr_pct: 0.9, ctr_attendu_pct: 1.8 },
 };
 
 const PRIORITY_RANK: Record<IdeaPriority, number> = { high: 0, medium: 1, low: 2 };
 
+/** Score décroissant (sans score en dernier), puis priorité, ancienneté et identifiant. */
+function compareDemo(a: SeoIdeaDto, b: SeoIdeaDto): number {
+  if (a.opportunityScore !== b.opportunityScore) {
+    if (a.opportunityScore === null) return 1;
+    if (b.opportunityScore === null) return -1;
+    return b.opportunityScore - a.opportunityScore;
+  }
+  return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id);
+}
+
 export function createDemoIdeasApi(options: ActionsDemoOptions = {}): IdeasApi {
   const now = options.now ?? new Date();
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * HOUR).toISOString();
-  const make = (seed: Seed, n: number): SeoIdeaDto => ({
+  const make = (seed: Seed, n: number): SeoIdeaDto => {
+    const opportunity = seed.rule ? computeOpportunity({ rule: seed.rule, page: seed.page, rationale: seed.rationale }) : null;
+    return {
     id: `demo-idea-${String(n).padStart(2, "0")}`,
     siteId: SITE_ID,
     type: seed.type,
@@ -145,7 +186,13 @@ export function createDemoIdeasApi(options: ActionsDemoOptions = {}): IdeasApi {
     createdAt: at(seed.hoursAgo),
     updatedAt: at(seed.hoursAgo),
     lastSeenAt: at(seed.hoursAgo),
-  });
+    opportunityScore: opportunity?.score ?? null,
+    opportunity,
+    rule: seed.rule ?? null,
+    auditPriorityBasis: auditPriorityBasis(seed.rule, seed.rule ? `idea:demo:${seed.rule}:x` : null, seed.rationale),
+    pageUrl: absolutePageUrl(seed.page, DEMO_DOMAIN),
+    };
+  };
 
   const ideas: SeoIdeaDto[] = SEEDS.map((s, i) => make(s, i + 1));
   let refreshedAt: string | null = at(48);
@@ -161,7 +208,7 @@ export function createDemoIdeasApi(options: ActionsDemoOptions = {}): IdeasApi {
   const list = (filter: IdeasFilter = {}): IdeasListResult => {
     const rows = ideas
       .filter((i) => (!filter.type || i.type === filter.type) && (!filter.priority || i.priority === filter.priority) && (!filter.status || i.status === filter.status))
-      .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+      .sort(compareDemo)
       .map((i) => ({ ...i, rationale: { ...i.rationale } }));
     return { ideas: rows, refreshedAt };
   };

@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { AiError } from "../ai/errors";
-import { executeRun, MAX_CONSECUTIVE_FAILURES, pairKey, type RunnerPair, type RunnerStore, type SavedResult } from "./runner";
+import { getAvailableVisibilityModels, resetUnavailableModels } from "./models";
+import { executeRun, MAX_CONSECUTIVE_FAILURES, MODEL_UNAVAILABLE_MESSAGE, MODEL_UNAVAILABLE_NO_ANSWER_MESSAGE, MODEL_UNAVAILABLE_RESULT_ERROR, pairKey, type RunnerPair, type RunnerStore, type SavedResult } from "./runner";
 
 const pairs: RunnerPair[] = [
   { promptId: "p1", promptText: "Q1", model: "perplexity/sonar" },
-  { promptId: "p1", promptText: "Q1", model: "google/gemini-2.5-flash:online" },
+  { promptId: "p1", promptText: "Q1", model: "google/gemini-3.5-flash-lite:online" },
   { promptId: "p2", promptText: "Q2", model: "perplexity/sonar" },
-  { promptId: "p2", promptText: "Q2", model: "google/gemini-2.5-flash:online" },
+  { promptId: "p2", promptText: "Q2", model: "google/gemini-3.5-flash-lite:online" },
 ];
 
 function memoryStore(initialDone: RunnerPair[] = []) {
@@ -22,6 +23,31 @@ function memoryStore(initialDone: RunnerPair[] = []) {
 
 const site = { domain: "exemple.com" };
 const ok = (text = "Voir exemple.com", urls: string[] = []) => ({ text, citations: urls.map((url) => ({ url })), costUsd: 0.01 });
+
+describe("modèle refusé (404)", () => {
+  const dead = "google/gemini-2.5-flash:online";
+  const mixed: RunnerPair[] = [pairs[0]!, { promptId: "p1", promptText: "Q1", model: dead }];
+  it("relevé partiel si un modèle a répondu : message actionnable, motif précis, modèle écarté du devis suivant", async () => {
+    resetUnavailableModels();
+    const { store, saved } = memoryStore();
+    const report = await executeRun({ pairs: mixed, site, competitors: [], store, remainingUsd: async () => 10,
+      search: async (pair) => { if (pair.model === dead) throw new AiError("bad_request", "x", { status: 404 }); return ok(); } });
+    expect(report).toMatchObject({ stopReason: "model_unavailable", succeeded: 1, resumable: false, message: MODEL_UNAVAILABLE_MESSAGE });
+    expect(report.message).toContain("SEO_AI_VISIBILITY_MODELS");
+    expect(saved.find((x) => x.pair.model === dead)?.error).toBe(MODEL_UNAVAILABLE_RESULT_ERROR);
+    expect(getAvailableVisibilityModels({ SEO_AI_VISIBILITY_MODELS: `perplexity/sonar,${dead}` })).toEqual(["perplexity/sonar"]);
+    resetUnavailableModels();
+  });
+  it("aucune réponse obtenue : pas présenté comme partiel", async () => {
+    resetUnavailableModels();
+    const { store } = memoryStore();
+    const report = await executeRun({ pairs: [mixed[1]!], site, competitors: [], store, remainingUsd: async () => 10,
+      search: async () => { throw new AiError("bad_request", "x", { status: 404 }); } });
+    expect(report.message).toBe(MODEL_UNAVAILABLE_NO_ANSWER_MESSAGE);
+    expect(report.message).not.toMatch(/^Relevé partiel/);
+    resetUnavailableModels();
+  });
+});
 
 describe("executeRun", () => {
   it("ne redemande pas un modèle refusé en HTTP 404 et garde les réponses des autres modèles", async () => {

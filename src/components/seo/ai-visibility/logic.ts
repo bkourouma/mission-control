@@ -62,6 +62,23 @@ const CELL_LABELS: Record<CellState, string> = {
   pending: "En attente",
 };
 
+const FAILURE_REASON_MAX = 90;
+
+/** Raison courte d'un échec : « modèle indisponible chez le fournisseur » (404) ou le motif connu, borné ; null si inconnue. */
+export function failureReason(error: string | null | undefined): string | null {
+  const text = (error ?? "").trim();
+  if (!text) return null;
+  if (/indisponible chez le fournisseur|HTTP 404/i.test(text)) return "modèle indisponible chez le fournisseur";
+  const clean = text.replace(/\s+/g, " ").replace(/[.\s]+$/, "");
+  return clean.length > FAILURE_REASON_MAX ? `${clean.slice(0, FAILURE_REASON_MAX - 1)}…` : clean;
+}
+
+/** « Échec : <raison> » quand la raison est connue, « Échec » sinon. */
+export function failureLabel(error: string | null | undefined): string {
+  const reason = failureReason(error);
+  return reason ? `Échec : ${reason}` : CELL_LABELS.failed;
+}
+
 export function cellStateLabel(state: CellState): string {
   return CELL_LABELS[state] ?? CELL_LABELS.pending;
 }
@@ -77,11 +94,13 @@ export function cellDescription(cell: MatrixCellView): string {
     const rank = sourceRankLabel(cell.sourceRank);
     return `${mentionLabel(cell.kind)}${rank ? ` (${rank})` : ""}`;
   }
+  if (cell.state === "failed") return failureLabel(cell.error);
   return cellStateLabel(cell.state);
 }
 
 /** Texte court visible dans une cellule : « Cité · source 2 », « Cité · texte », « Non cité »… */
 export function cellShortText(cell: MatrixCellView): string {
+  if (cell.state === "failed") return failureLabel(cell.error);
   if (cell.state !== "cited") return cellStateLabel(cell.state);
   const where = cell.kind === "both" ? "sources + texte" : cell.kind === "text" ? "texte" : cell.sourceRank ? `source ${cell.sourceRank}` : "source";
   return `Cité · ${where}`;

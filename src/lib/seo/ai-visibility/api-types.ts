@@ -83,6 +83,8 @@ export interface VisibilityMatrixRow {
     brandRank: number | null;
     sentiment: Sentiment | null;
     resultId: string | null;
+    /** Motif de l'échec (state « failed »), en français ; absent sinon. */
+    error?: string | null;
   }[];
 }
 

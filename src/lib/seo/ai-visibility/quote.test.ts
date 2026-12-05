@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { buildQuote, checkQuote, describeUnknownModels, formatQuoteUsd } from "./quote";
 
-const MODELS = ["perplexity/sonar", "openai/gpt-4o-mini-search-preview", "google/gemini-2.5-flash:online"];
+const MODELS = ["perplexity/sonar", "openai/gpt-4o-mini-search-preview", "google/gemini-3.5-flash-lite:online"];
 
 describe("buildQuote", () => {
   it("calcule appels et total arrondi par excès", () => {
     const q = buildQuote({ prompts: 10, models: MODELS, remainingUsd: 5 });
     expect(q.calls).toBe(30);
-    expect(q.perCallUsd).toEqual({ "perplexity/sonar": 0.015, "openai/gpt-4o-mini-search-preview": 0.04, "google/gemini-2.5-flash:online": 0.03 });
+    expect(q.perCallUsd).toEqual({ "perplexity/sonar": 0.015, "openai/gpt-4o-mini-search-preview": 0.04, "google/gemini-3.5-flash-lite:online": 0.03 });
     expect(q.totalUsd).toBe(0.85); // 0.085 x 10
     expect(q.remainingUsd).toBe(5);
   });

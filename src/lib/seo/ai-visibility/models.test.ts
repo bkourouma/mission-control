@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { estimateCallCostUsd, isKnownCostModel, UNKNOWN_MODEL_COST_USD, getVisibilityModels, modelLabel, parseVisibilityModels } from "./models";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  estimateCallCostUsd, isKnownCostModel, UNKNOWN_MODEL_COST_USD, getVisibilityModels, getAvailableVisibilityModels, markModelUnavailable,
+  resetUnavailableModels, UNAVAILABLE_MODEL_TTL_MS, modelLabel, parseVisibilityModels,
+} from "./models";
 import { DEFAULT_VISIBILITY_MODELS, MAX_VISIBILITY_MODELS } from "./types";
 
 describe("parseVisibilityModels", () => {
@@ -20,8 +23,8 @@ describe("parseVisibilityModels", () => {
   });
 
   it("accepte les suffixes :online et rejette les formes dangereuses", () => {
-    const r = parseVisibilityModels("google/gemini-2.5-flash:online,../etc/passwd,a/b c,a/;rm,/x,x/");
-    expect(r.models).toEqual(["google/gemini-2.5-flash:online"]);
+    const r = parseVisibilityModels("google/gemini-3.5-flash-lite:online,../etc/passwd,a/b c,a/;rm,/x,x/");
+    expect(r.models).toEqual(["google/gemini-3.5-flash-lite:online"]);
     expect(r.invalid).toHaveLength(5);
   });
 
@@ -51,7 +54,7 @@ describe("getVisibilityModels", () => {
 
 describe("modelLabel", () => {
   it("donne les libellés des modèles par défaut", () => {
-    expect(DEFAULT_VISIBILITY_MODELS.map(modelLabel)).toEqual(["Perplexity Sonar", "Gemini 2.5 Flash (web)"]);
+    expect(DEFAULT_VISIBILITY_MODELS.map(modelLabel)).toEqual(["Perplexity Sonar", "Gemini 3.5 Flash Lite (web)"]);
   });
   it("déduit un libellé pour les autres modèles", () => {
     expect(modelLabel("openai/gpt-4o")).toBe("gpt-4o");
@@ -66,7 +69,7 @@ describe("estimateCallCostUsd", () => {
   it("applique la table puis le tarif prudent", () => {
     expect(estimateCallCostUsd("perplexity/sonar")).toBe(0.015);
     expect(estimateCallCostUsd("openai/gpt-4o-mini-search-preview")).toBe(0.04);
-    expect(estimateCallCostUsd("google/gemini-2.5-flash:online")).toBe(0.03);
+    expect(estimateCallCostUsd("google/gemini-3.5-flash-lite:online")).toBe(0.03);
     expect(estimateCallCostUsd("x/inconnu")).toBe(0.5);
     expect(estimateCallCostUsd("")).toBe(0.5);
     expect(estimateCallCostUsd("openai/o3-pro:online")).toBe(UNKNOWN_MODEL_COST_USD);
@@ -74,5 +77,38 @@ describe("estimateCallCostUsd", () => {
     expect(isKnownCostModel("perplexity/sonar")).toBe(true);
     expect(isKnownCostModel("x/y:online")).toBe(false);
     expect(isKnownCostModel("toString")).toBe(false);
+  });
+});
+
+describe("modèles par défaut", () => {
+  // Identifiants relevés dans la liste publique d'OpenRouter (GET /api/v1/models) le 2026-12-05.
+  // `google/gemini-2.5-flash` n'y figure plus (404) ; `:online` est le suffixe de recherche web documenté.
+  const VERIFIED_2026_12_05 = ["perplexity/sonar", "google/gemini-3.5-flash-lite"];
+  it("ne contient que des identifiants vérifiés, avec ou sans le suffixe :online", () => {
+    for (const id of DEFAULT_VISIBILITY_MODELS) {
+      expect(VERIFIED_2026_12_05).toContain(id.replace(/:online$/, ""));
+    }
+    expect(DEFAULT_VISIBILITY_MODELS).not.toContain("google/gemini-2.5-flash:online");
+  });
+  it("valeurs invalides de la variable : ignorées avec repli sur la liste par défaut", () => {
+    expect(getVisibilityModels({ SEO_AI_VISIBILITY_MODELS: "pas valide,../x" })).toEqual([...DEFAULT_VISIBILITY_MODELS]);
+    expect(getVisibilityModels({ SEO_AI_VISIBILITY_MODELS: "pas valide,a/b" })).toEqual(["a/b"]);
+  });
+});
+
+describe("modèle connu comme indisponible", () => {
+  afterEach(() => resetUnavailableModels());
+  const env = { SEO_AI_VISIBILITY_MODELS: "perplexity/sonar,x/mort:online" };
+  it("sort du devis suivant puis revient après la durée de mémoire", () => {
+    const t0 = 1_000_000;
+    expect(getAvailableVisibilityModels(env, t0)).toEqual(["perplexity/sonar", "x/mort:online"]);
+    markModelUnavailable("x/mort:online", t0);
+    expect(getAvailableVisibilityModels(env, t0 + 1000)).toEqual(["perplexity/sonar"]);
+    expect(getAvailableVisibilityModels(env, t0 + UNAVAILABLE_MODEL_TTL_MS + 1)).toEqual(["perplexity/sonar", "x/mort:online"]);
+  });
+  it("si tous sont indisponibles, la liste complète est gardée", () => {
+    markModelUnavailable("perplexity/sonar");
+    markModelUnavailable("x/mort:online");
+    expect(getAvailableVisibilityModels(env)).toEqual(["perplexity/sonar", "x/mort:online"]);
   });
 });

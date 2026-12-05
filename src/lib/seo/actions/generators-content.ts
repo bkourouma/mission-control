@@ -37,7 +37,12 @@
  *    moyenne si volume >= 200 ou page cible vide ; sinon basse. Volume : `SeoKeywordMetric` pour (mot-clé, lieu, langue)
  *    résolus comme pour la collecte des positions ; position : dernier relevé du site (bureau, sinon mobile).
  *    Titre : « Optimiser la page <page> pour « <mot-clé> » » quand le mot-clé a une page cible, « Créer un contenu pour
- *    « <mot-clé> » » sinon. La règle et le sujet (donc la clé de dédoublonnage) ne changent pas.
+ *    « <mot-clé> » » sinon. La règle et le sujet (donc la clé de dédoublonnage) ne changent pas. Deux exceptions (lot 6) :
+ *     - requête de MARQUE (nom du site ou domaine, voir `brand.ts`) : jamais « Créer un contenu ». Position 3 ou mieux : aucune idée ;
+ *       sinon (ou position inconnue) « Optimiser la page d'accueil pour « <requête> » », priorité au moins moyenne ;
+ *     - sans page cible, si une page connue du site correspond (voir `page-match.ts` : page classée d'après les relevés, ou page
+ *       du dernier audit dont l'adresse, le titre ou le H1 contient tous les mots du mot-clé) : « Optimiser la page existante
+ *       <page> pour « <mot-clé> » ». Correspondance douteuse : « Créer un contenu pour « <mot-clé> » (page proche : <page>) ».
  *
  * Chaque règle est plafonnée à `MAX_CANDIDATES_PER_RULE` candidates (`capCandidates`).
  */
@@ -57,6 +62,8 @@ import {
 import type { IdeaPriority } from "@/lib/seo/actions/types";
 import { DEFAULT_PRIORITY_TAG } from "@/lib/seo/alerts/types";
 import { matchesLandingPath, type PageScopeRule } from "@/lib/seo/scope-filter";
+import { isBrandQuery } from "@/lib/seo/actions/brand";
+import { matchExistingPage, pageLabel, type KnownPage } from "@/lib/seo/actions/page-match";
 
 // ─────────────────────────────────────────────────────────────
 // Constantes
@@ -280,7 +287,19 @@ export interface TrackedKeywordInput {
   volume: number | null;
   /** Position actuelle au dernier relevé, sinon null. */
   position: number | null;
+  /** Page du site classée par Google pour ce mot-clé d'après le dernier relevé, sinon null ou absente. */
+  rankedPage?: string | null;
 }
+
+/** Ce que la règle sait du site : sa marque et les pages déjà connues (dernier audit). Absent : comportement d'origine. */
+export interface KeywordIdeaContext {
+  site?: { name?: string | null; domain?: string | null };
+  /** Pages du dernier audit (les pages classées viennent de chaque mot-clé, `rankedPage`). */
+  pages?: readonly KnownPage[];
+}
+
+/** Au-delà de cette position, une requête de marque est « mal classée » (position inconnue comprise) : l'accueil est à travailler. */
+export const BRAND_WELL_RANKED_POSITION = 3;
 
 /** Étiquette de comparaison : espaces superflus retirés, casse ignorée. */
 function normalizeTag(tag: string): string {
@@ -303,15 +322,49 @@ export function trackedKeywordWithoutDocumentIdeas(
   keywords: readonly TrackedKeywordInput[],
   documentKeywords: readonly string[],
   priorityTag: string = DEFAULT_PRIORITY_TAG,
+  context: KeywordIdeaContext = {},
 ): IdeaCandidate[] {
   const covered = new Set(documentKeywords.map(normalizeKeyword).filter(Boolean));
   const seen = new Set<string>();
   const out: { c: IdeaCandidate; volume: number }[] = [];
+  const domain = context.site?.domain ?? null;
   for (const k of keywords) {
     const query = normalizeKeyword(k.query);
     if (!query || covered.has(query) || seen.has(query)) continue;
     seen.add(query);
-    const page = k.page?.trim() || null;
+    let page = k.page?.trim() || null;
+    let title: string;
+    let pageCible: string = page ?? "à créer";
+    const extra: Record<string, string> = {};
+
+    if (context.site && isBrandQuery(query, context.site)) {
+      // Requête de marque : jamais de contenu à créer. Bien classée : rien à faire ; sinon on travaille la page d'accueil.
+      if (k.position !== null && k.position <= BRAND_WELL_RANKED_POSITION) continue;
+      page = "/";
+      pageCible = "page d'accueil";
+      title = `Optimiser la page d'accueil pour « ${query} »`;
+      extra.requete_de_marque = "oui";
+    } else if (page) {
+      title = `Optimiser la page ${page} pour « ${query} »`;
+    } else {
+      const known: KnownPage[] = [...(context.pages ?? [])];
+      if (k.rankedPage && k.position !== null) known.push({ url: k.rankedPage, source: "ranked" });
+      const match = matchExistingPage(query, known);
+      if (match?.level === "sure") {
+        page = match.page.url;
+        pageCible = pageLabel(page, domain);
+        title = `Optimiser la page existante ${pageCible} pour « ${query} »`;
+        extra.page_existante = pageCible;
+      } else if (match) {
+        // Doute : on garde « Créer un contenu » mais on cite la page proche.
+        const near = pageLabel(match.page.url, domain);
+        title = `Créer un contenu pour « ${query} » (page proche : ${near})`;
+        extra.page_proche = near;
+      } else {
+        title = `Créer un contenu pour « ${query} »`;
+      }
+    }
+
     const c: IdeaCandidate = {
       type: "content",
       source: "writing",
@@ -319,15 +372,18 @@ export function trackedKeywordWithoutDocumentIdeas(
       subject: query,
       page,
       keyword: query,
-      title: cleanTitle(page ? `Optimiser la page ${page} pour « ${query} »` : `Créer un contenu pour « ${query} »`),
+      title: cleanTitle(title),
       rationale: cleanRationale({
         mot_cle: query,
-        page_cible: page ?? "à créer",
+        page_cible: pageCible,
         volume_mensuel: k.volume,
         position_actuelle: k.position,
+        ...extra,
       }),
       priority: keywordPriority({ ...k, page }, priorityTag),
     };
+    // Une requête de marque mal classée n'est jamais « basse » : c'est le nom même du site.
+    if (extra.requete_de_marque && c.priority === "low") c.priority = "medium";
     out.push({ c, volume: k.volume ?? -1 });
   }
   out.sort((a, b) => b.volume - a.volume);
@@ -385,10 +441,36 @@ export async function loadWritingDocuments(siteId: string): Promise<WritingDocIn
   }));
 }
 
-export async function loadTrackedKeywords(siteId: string): Promise<{ keywords: TrackedKeywordInput[]; documentKeywords: string[]; priorityTag: string }> {
+/** Pages du dernier audit terminé (indexables, réponse 200), 2000 au plus ; liste vide sans audit ou si la lecture échoue. */
+export const AUDIT_PAGES_MAX = 2000;
+export async function loadAuditKnownPages(siteId: string): Promise<KnownPage[]> {
+  try {
+    const prisma = await getPrisma();
+    const audit = await prisma.siteAudit.findFirst({
+      where: { siteId, status: "SUCCESS", detailsPurgedAt: null },
+      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
+    if (!audit) return [];
+    const rows = await prisma.auditPage.findMany({
+      where: { auditId: audit.id, statusCode: 200, indexable: true },
+      orderBy: { id: "asc" },
+      take: AUDIT_PAGES_MAX,
+      select: { url: true, title: true, h1: true },
+    });
+    return rows.map((r) => ({ url: r.url, title: r.title, h1: r.h1, source: "audit" as const }));
+  } catch {
+    return [];
+  }
+}
+
+export async function loadTrackedKeywords(
+  siteId: string,
+): Promise<{ keywords: TrackedKeywordInput[]; documentKeywords: string[]; priorityTag: string; site: { name: string; domain: string } | null; pages: KnownPage[] }> {
   const prisma = await getPrisma();
-  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { country: true, language: true } });
-  if (!site) return { keywords: [], documentKeywords: [], priorityTag: DEFAULT_PRIORITY_TAG };
+  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { country: true, language: true, name: true, domain: true } });
+  if (!site) return { keywords: [], documentKeywords: [], priorityTag: DEFAULT_PRIORITY_TAG, site: null, pages: [] };
+  const brandSite = { name: site.name, domain: site.domain };
   const [settings, rows, docs, lastWeek] = await Promise.all([
     prisma.seoSiteAlertSettings.findUnique({ where: { siteId }, select: { priorityTag: true } }),
     prisma.seoKeyword.findMany({ where: { seoSiteId: siteId, status: "TRACKED" }, orderBy: { query: "asc" } }),
@@ -397,7 +479,8 @@ export async function loadTrackedKeywords(siteId: string): Promise<{ keywords: T
   ]);
   const priorityTag = settings?.priorityTag?.trim() ? settings.priorityTag : DEFAULT_PRIORITY_TAG;
   const documentKeywords = docs.map((d) => d.keyword);
-  if (rows.length === 0) return { keywords: [], documentKeywords, priorityTag };
+  if (rows.length === 0) return { keywords: [], documentKeywords, priorityTag, site: brandSite, pages: [] };
+  const pages = await loadAuditKnownPages(siteId);
 
   const places = new Map(rows.map((k) => [k.id, resolveKeywordPlace(k, site)]));
   const metrics = await prisma.seoKeywordMetric.findMany({
@@ -409,30 +492,32 @@ export async function loadTrackedKeywords(siteId: string): Promise<{ keywords: T
   const checks = lastWeek
     ? await prisma.seoRankCheck.findMany({
         where: { siteId, weekStart: lastWeek.weekStart, keywordId: { in: rows.map((k) => k.id) } },
-        select: { keywordId: true, device: true, locationCode: true, position: true },
+        select: { keywordId: true, device: true, locationCode: true, position: true, url: true },
       })
     : [];
-  const positionOf = (keywordId: string, locationCode: number | undefined): number | null => {
+  const positionOf = (keywordId: string, locationCode: number | undefined): { position: number | null; url: string | null } => {
     const list = checks.filter((c) => c.keywordId === keywordId);
     for (const device of ["desktop", "mobile"]) {
       const ofDevice = list.filter((c) => c.device === device);
       const hit = ofDevice.find((c) => c.locationCode === locationCode) ?? ofDevice[0];
-      if (hit) return hit.position;
+      if (hit) return { position: hit.position, url: hit.url };
     }
-    return null;
+    return { position: null, url: null };
   };
 
   const keywords = rows.map((k): TrackedKeywordInput => {
     const place = places.get(k.id) ?? null;
+    const ranked = positionOf(k.id, place?.locationCode);
     return {
       query: k.query,
       page: k.page,
       tags: parseTags(k.tags),
       volume: place ? (volumeByKey.get(`${k.query}|${place.locationCode}|${place.languageCode}`) ?? null) : null,
-      position: positionOf(k.id, place?.locationCode),
+      position: ranked.position,
+      rankedPage: ranked.position !== null ? ranked.url : null,
     };
   });
-  return { keywords, documentKeywords, priorityTag };
+  return { keywords, documentKeywords, priorityTag, site: brandSite, pages };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -450,6 +535,9 @@ export const generateWritingIdeas: IdeaGenerator = async (siteId) => {
   return [
     ...lowContentScoreIdeas(scored),
     ...missingTopicsIdeas(scored),
-    ...trackedKeywordWithoutDocumentIdeas(tracked.keywords, tracked.documentKeywords, tracked.priorityTag),
+    ...trackedKeywordWithoutDocumentIdeas(tracked.keywords, tracked.documentKeywords, tracked.priorityTag, {
+      site: tracked.site ?? undefined,
+      pages: tracked.pages,
+    }),
   ];
 };

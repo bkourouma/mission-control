@@ -3,7 +3,6 @@
 import { AlertTriangle, RotateCcw, Sparkles, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Button } from "@/components/ui/button";
-import { api as callApi } from "@/lib/api-client";
 import { countWordsInHtml } from "@/lib/seo/writing/types";
 import { cn } from "@/lib/utils";
 import type { WritingApi } from "./api-types";
@@ -11,14 +10,16 @@ import {
   canStartGeneration,
   cleanGeneratedHtml,
   confirmView,
+  costChangedGenerationQuote,
   createProgressEmitter,
   describeGenerationError,
   finishLabel,
   generateButtonLabel,
+  generationCostChangedMessage,
   generationDisabledReason,
-  generationQuoteUrl,
-  parseGenerationQuote,
+  isCostChangedError,
   progressLabel,
+  watchCostChanged,
   type ConfirmView,
   type QuoteState,
 } from "./generation-logic";
@@ -50,12 +51,31 @@ const QUOTE_UNAVAILABLE = "le serveur n'a pas répondu";
 /**
  * Bouton « Générer l'article » et suivi de la rédaction en flux.
  * Chaque lancement passe par une confirmation qui montre le devis (« au plus X $ ») calculé par le serveur avec la même
- * estimation que le contrôle du plafond ; un article vide ou incomplet n'est jamais annoncé comme un succès.
+ * estimation que le contrôle du plafond ; le coût confirmé du premier appel est envoyé au lancement, et si le serveur
+ * l'estime désormais plus cher (409 `cost_changed`), rien n'est lancé : la confirmation revient avec le devis à jour.
+ * Un article vide ou incomplet n'est jamais annoncé comme un succès.
  */
 export function GenerationPanel({ api, documentId, siteId, hasContent, briefReady, onStart, onProgress, onFinish, className }: GenerationPanelProps) {
   const [confirming, setConfirming] = useState(false);
   const [quote, setQuote] = useState<QuoteState>({ status: "loading" });
-  const stream = useTextStream((signal) => api.generateArticle(documentId, signal));
+  // Coût confirmé du premier appel (devis affiché au moment de la confirmation) ; nul sans devis (démonstration, devis indisponible).
+  const confirmedRef = useRef<number | null>(null);
+  const stream = useTextStream((signal) => {
+    const confirmed = confirmedRef.current;
+    const source = api.generateArticle(documentId, signal, confirmed === null ? undefined : { maxCostUsd: confirmed });
+    return watchCostChanged(source, (error) => {
+      // Rien n'a été lancé : la confirmation revient avec le devis à jour (joint à la réponse, sinon relu).
+      const next = costChangedGenerationQuote(error);
+      const notice = generationCostChangedMessage(next, confirmed);
+      setConfirming(true);
+      if (next) {
+        quoteAbortRef.current?.abort();
+        setQuote({ status: "ready", quote: next, notice });
+      } else {
+        void loadQuote(notice);
+      }
+    });
+  });
   const { phase, text } = stream.state;
   const streaming = phase === "streaming";
   const html = useMemo(() => cleanGeneratedHtml(text), [text]);
@@ -95,7 +115,8 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
   const disabledReason = generationDisabledReason({ briefReady });
   const startable = canStartGeneration({ briefReady, running: streaming });
 
-  async function loadQuote() {
+  /** Lit le devis par `api.quoteArticle` (aucun appel en démonstration). `notice` : message du devis rechargé après un 409. */
+  async function loadQuote(notice?: string) {
     quoteAbortRef.current?.abort();
     if (api.demo) {
       setQuote({ status: "demo" });
@@ -105,9 +126,9 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
     quoteAbortRef.current = controller;
     setQuote({ status: "loading" });
     try {
-      const parsed = parseGenerationQuote(await callApi<unknown>(generationQuoteUrl(siteId, documentId), { signal: controller.signal }));
+      const parsed = await api.quoteArticle(documentId, controller.signal);
       if (controller.signal.aborted) return;
-      setQuote(parsed ? { status: "ready", quote: parsed } : { status: "unavailable", message: "réponse inattendue du serveur" });
+      setQuote(notice ? { status: "ready", quote: parsed, notice } : { status: "ready", quote: parsed });
     } catch (error) {
       if (controller.signal.aborted || isAbortError(error)) return;
       const message = error instanceof Error && error.message.trim() ? error.message.trim() : QUOTE_UNAVAILABLE;
@@ -124,6 +145,7 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
     quoteAbortRef.current?.abort();
     setConfirming(false);
     if (!canStartGeneration({ briefReady, running: runningRef.current || streaming })) return;
+    confirmedRef.current = quote.status === "ready" ? quote.quote.firstAttemptMaxCostUsd : null;
     runningRef.current = true;
     emitterRef.current = createProgressEmitter((value) => callbacks.current.onProgress(value));
     callbacks.current.onStart();
@@ -187,6 +209,12 @@ export function GenerationConfirm({
         </p>
         {view.remainingLine && <p className="tabular-nums">{view.remainingLine}</p>}
       </div>
+      {view.noticeMessage && (
+        <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-background/60 p-2 text-sm">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+          <span>{view.noticeMessage}</span>
+        </p>
+      )}
       {view.blockedMessage && (
         <p role="alert" className="flex items-start gap-2 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -225,6 +253,8 @@ export function GenerationState({
   onRegenerate: () => void;
 }) {
   const incomplete = phase === "error" ? describeGenerationError(error) : null;
+  // Devis dépassé au lancement : rien n'a été lancé, la confirmation (avec le devis à jour) tient lieu de message.
+  const costChanged = phase === "error" && isCostChangedError(error);
   const words = countWordsInHtml(html);
   const status =
     phase === "streaming"
@@ -259,8 +289,8 @@ export function GenerationState({
           </div>
         </div>
       )}
-      {phase === "error" && !incomplete && <ServiceNotice error={error} service="ai" siteId={siteId} />}
-      {phase === "error" && !incomplete && words > 0 && <p className="text-xs text-muted-foreground">Le texte déjà produit est conservé dans l&apos;éditeur.</p>}
+      {phase === "error" && !incomplete && !costChanged && <ServiceNotice error={error} service="ai" siteId={siteId} />}
+      {phase === "error" && !incomplete && !costChanged && words > 0 && <p className="text-xs text-muted-foreground">Le texte déjà produit est conservé dans l&apos;éditeur.</p>}
     </>
   );
 }

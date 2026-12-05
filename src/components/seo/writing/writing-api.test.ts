@@ -194,6 +194,41 @@ describe("brief, titres, optimisation", () => {
     expect(call.init.signal).toBe(controller.signal);
   });
 
+  it("confirmation du devis : le total confirmé part dans le corps du POST du brief", async () => {
+    const fetchMock = stubFetch(json({ brief: emptyBrief("audit seo") }));
+    await createRemoteWritingApi("s").buildBrief("d1", { maxCostUsd: 0.03 });
+    expect(lastCall(fetchMock).body).toEqual({ maxCostUsd: 0.03 });
+  });
+
+  it("409 cost_changed du brief : ApiError avec le code et le devis à jour (corps de la réponse)", async () => {
+    const quote = { keyword: "k", serp: { cached: false, collectedAt: null, usd: 0.002 }, ai: { model: "m", perCallUsd: 0.02, usd: 0.04 }, totalUsd: 0.05, remainingAiUsd: 3, block: null };
+    stubFetch(json({ error: "Le coût estimé a changé (0,05 $ au lieu de 0,03 $).", code: "cost_changed", quote }, 409));
+    const error = (await createRemoteWritingApi("s").buildBrief("d1", { maxCostUsd: 0.03 }).catch((e: unknown) => e)) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(409);
+    expect(error.errorCode).toBe("cost_changed");
+    expect(error.body?.quote).toEqual(quote);
+  });
+
+  it("devis du brief : GET documents/{id}/brief/devis, forme vérifiée", async () => {
+    const quote = { keyword: "k", serp: { cached: true, collectedAt: "2026-12-01T00:00:00.000Z", usd: 0 }, ai: { model: "m", perCallUsd: 0.01, usd: 0.02 }, totalUsd: 0.02, remainingAiUsd: null, block: null };
+    const fetchMock = stubFetch(json({ quote }), json({ quote: { totalUsd: "x" } }));
+    const remote = createRemoteWritingApi("s");
+    expect(await remote.quoteBrief("d 1")).toEqual(quote);
+    expect(lastCall(fetchMock).url).toBe(`${BASE}/documents/d%201/brief/devis`);
+    expect(lastCall(fetchMock).init.method).toBeUndefined();
+    await expect(remote.quoteBrief("d1")).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("devis de l'article : GET documents/{id}/generer, forme vérifiée", async () => {
+    const fetchMock = stubFetch(json({ quote: { model: "m", maxCostUsd: 0.02, firstAttemptMaxCostUsd: 0.01, remainingUsd: 3, blocked: null } }), json({ quote: null }));
+    const remote = createRemoteWritingApi("s");
+    expect(await remote.quoteArticle("d1")).toEqual({ maxCostUsd: 0.02, firstAttemptMaxCostUsd: 0.01, remainingUsd: 3, blocked: null });
+    expect(lastCall(fetchMock).url).toBe(`${BASE}/documents/d1/generer`);
+    expect(lastCall(fetchMock).init.method).toBeUndefined();
+    await expect(remote.quoteArticle("d1")).rejects.toMatchObject({ status: 502 });
+  });
+
   it("propose des titres : POST /titres du site, ne garde que titres et descriptions", async () => {
     const titles = [{ text: "Titre", length: 5, status: "ok" }];
     const fetchMock = stubFetch(json({ titles, descriptions: [], costUsd: 0.01, model: "m" }));
@@ -313,6 +348,27 @@ describe("flux", () => {
     expect(call.body).toEqual({});
     expect(call.init.signal).toBe(controller.signal);
     expect((call.init.headers as Record<string, string>).Accept).toContain("text/event-stream");
+  });
+
+  it("confirmation du devis : le coût confirmé du premier appel part dans le corps du POST de la génération", async () => {
+    const fetchMock = stubFetch(sseResponse([{ type: "start" }, { type: "delta", text: "<p>a</p>" }, { type: "done", document: DOC, version: null, truncated: false, aborted: false }]));
+    await collect(createRemoteWritingApi("s").generateArticle("d1", undefined, { maxCostUsd: 0.0093 }));
+    expect(lastCall(fetchMock).body).toEqual({ maxCostUsd: 0.0093 });
+  });
+
+  it("409 cost_changed de la génération : levé avant le premier fragment, avec le code et le devis à jour", async () => {
+    const quote = { model: "m", maxCostUsd: 0.06, firstAttemptMaxCostUsd: 0.03, remainingUsd: 10, blocked: null };
+    stubFetch(json({ error: "Le coût estimé a changé : 0,0300 $ au plus.", code: "cost_changed", quote }, 409));
+    const seen: string[] = [];
+    const error = (await (async () => {
+      for await (const part of createRemoteWritingApi("s").generateArticle("d1", undefined, { maxCostUsd: 0.01 })) seen.push(part);
+    })().catch((e: unknown) => e)) as ApiError;
+    expect(seen).toEqual([]);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(409);
+    expect(error.errorCode).toBe("cost_changed");
+    expect(error.message).toBe("Le coût estimé a changé : 0,0300 $ au plus.");
+    expect(error.body?.quote).toEqual(quote);
   });
 
   it("envoie la commande sur la sélection : POST documents/{id}/commande avec la requête", async () => {

@@ -25,7 +25,9 @@ import {
   type WritingVersionDto,
   type WritingVersionSummary,
 } from "@/lib/seo/writing/types";
+import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import type { BriefRequest, ExportFormat, PageOptimizationResult, WritingApi, WritingExportFile } from "./api-types";
+import type { GenerationQuote } from "./generation-logic";
 
 /* -------------------------------------------------------------------------- */
 /* Jeux de données                                                             */
@@ -36,6 +38,22 @@ const DEMO_SITE_DOMAIN = "atelier-numerique.example";
 const DEMO_AUTHOR = "Équipe Atelier Numérique";
 /** Coûts estimés des appels IA de l'originalité en mode démonstration (dollars). */
 const DEMO_PARAPHRASE_COST_USD = 0.003;
+
+/**
+ * Devis de démonstration (aucun calcul ni appel) : les panneaux ne les lisent pas en démonstration (ils affichent
+ * « Démonstration : aucun appel payant »), ils respectent seulement le contrat de `WritingApi`.
+ */
+function demoBriefQuote(keyword: string): BriefQuoteView {
+  return {
+    keyword,
+    serp: { cached: false, collectedAt: null, usd: 0 },
+    ai: { model: "démonstration", perCallUsd: 0, usd: 0 },
+    totalUsd: 0,
+    remainingAiUsd: null,
+    block: null,
+  };
+}
+const DEMO_ARTICLE_QUOTE: GenerationQuote = { maxCostUsd: 0, firstAttemptMaxCostUsd: 0, remainingUsd: null, blocked: null };
 const DEMO_REWRITE_COST_PER_PASSAGE_USD = 0.001;
 
 /** Date du dernier audit terminé du site de démonstration. */
@@ -724,6 +742,10 @@ export function createDemoWritingApi(options: { latencyMs?: number; /** Site san
       return structuredClone(doc);
     },
 
+    async quoteBrief(documentId, signal) {
+      await pause(signal);
+      return demoBriefQuote(find(documentId).keyword);
+    },
     async buildBrief(documentId, request?: BriefRequest, signal?: AbortSignal) {
       await pause(signal);
       const doc = find(documentId);
@@ -734,6 +756,11 @@ export function createDemoWritingApi(options: { latencyMs?: number; /** Site san
       return structuredClone(doc.brief);
     },
 
+    async quoteArticle(documentId, signal) {
+      await pause(signal);
+      find(documentId);
+      return { ...DEMO_ARTICLE_QUOTE };
+    },
     async *generateArticle(documentId, signal) {
       const doc = find(documentId);
       guardAi(doc.keyword);

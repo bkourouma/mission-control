@@ -7,8 +7,10 @@
  * - GET / POST           `/documents/{id}/versions`             `{ versions }` ; `{ document, version }` (201, version sans contenu)
  * - GET                  `/documents/{id}/versions/{versionId}` `{ version }`
  * - POST                 `/documents/{id}/versions/{versionId}/restaurer`   `{ document, version }`
- * - POST                 `/documents/{id}/brief`                `{ brief, … }`
- * - POST (flux SSE)      `/documents/{id}/generer` et `/documents/{id}/commande`
+ * - GET                  `/documents/{id}/brief/devis`          `{ quote }` (devis du brief, aucune dépense)
+ * - POST                 `/documents/{id}/brief`                `{ brief, … }` (`maxCostUsd` : 409 `cost_changed` + `quote`)
+ * - GET                  `/documents/{id}/generer`              `{ quote }` (devis de l'article, aucun appel IA)
+ * - POST (flux SSE)      `/documents/{id}/generer` (`maxCostUsd` : 409 `cost_changed` + `quote`) et `/documents/{id}/commande`
  * - POST                 `/titres`                              `{ titles, descriptions, … }`
  * - POST                 `/optimiser`                           `{ document, suggestions, … }` (201)
  * - POST                 `/documents/{id}/liens-internes`       `{ status, auditFinishedAt, pageCount, truncated, outgoing, incoming, knownUrls, alreadyLinkedUrls }` (aucune écriture)
@@ -49,6 +51,8 @@ import {
   type WritingVersionSummary,
 } from "@/lib/seo/writing/types";
 import type { ExportFormat, InternalLinksResponse, PageOptimizationResult, SelectionStreamOptions, WritingApi, WritingExportFile } from "./api-types";
+import { parseBriefQuote } from "./brief-logic";
+import { parseGenerationQuote } from "./generation-logic";
 import { readTextStream } from "./stream-parse";
 
 const UNEXPECTED = "Réponse inattendue du serveur.";
@@ -174,16 +178,25 @@ export function parseInternalLinks(raw: unknown): InternalLinksResponse {
   };
 }
 
-/** Erreur HTTP d'une réponse déjà reçue : message `{ error }` du serveur, sinon « Erreur 500 ». */
+/**
+ * Erreur HTTP d'une réponse déjà reçue : message `{ error }` du serveur, sinon « Erreur 500 ». Le code métier (`code`) et le
+ * corps JSON sont conservés, comme dans le client d'API commun (par exemple le devis à jour d'un 409 `cost_changed`).
+ */
 export async function errorFromResponse(res: Response): Promise<ApiError> {
   let message = `Erreur ${res.status}`;
+  let code: string | undefined;
+  let body: Record<string, unknown> | undefined;
   try {
-    const body = (await res.json()) as { error?: unknown };
-    if (typeof body.error === "string" && body.error.trim()) message = body.error;
+    const parsed = (await res.json()) as unknown;
+    if (isRecord(parsed)) {
+      body = parsed;
+      if (typeof parsed.error === "string" && parsed.error.trim()) message = parsed.error;
+      if (typeof parsed.code === "string") code = parsed.code;
+    }
   } catch {
     /* réponse non JSON */
   }
-  return new ApiError(res.status, message);
+  return new ApiError(res.status, message, code, body);
 }
 
 /** Nom de fichier d'un en-tête `Content-Disposition` (`filename*` prioritaire), ou `null`. */
@@ -317,13 +330,25 @@ export function createRemoteWritingApi(siteId: string): WritingApi {
       return unwrapObject<WritingDocumentDto>(await call<unknown>(`${versionUrl(documentId, versionId)}/restaurer`, { method: "POST" }), "document");
     },
 
-    async buildBrief(documentId, _request, signal) {
-      // La route construit le brief du mot-clé du document : seul `refresh` est accepté, pas de mot-clé à part.
-      return parseBrief(await call<unknown>(`${documentUrl(documentId)}/brief`, { method: "POST", body: {}, signal }));
+    async quoteBrief(documentId, signal) {
+      const quote = parseBriefQuote(await call<unknown>(`${documentUrl(documentId)}/brief/devis`, { signal }));
+      if (!quote) throw new ApiError(502, UNEXPECTED);
+      return quote;
+    },
+    async buildBrief(documentId, request, signal) {
+      // La route construit le brief du mot-clé du document : pas de mot-clé à part. `maxCostUsd` : total du devis confirmé.
+      const body = request?.maxCostUsd !== undefined ? { maxCostUsd: request.maxCostUsd } : {};
+      return parseBrief(await call<unknown>(`${documentUrl(documentId)}/brief`, { method: "POST", body, signal }));
     },
 
-    generateArticle(documentId, signal) {
-      return postStream(`${documentUrl(documentId)}/generer`, {}, signal);
+    async quoteArticle(documentId, signal) {
+      const quote = parseGenerationQuote(await call<unknown>(`${documentUrl(documentId)}/generer`, { signal }));
+      if (!quote) throw new ApiError(502, UNEXPECTED);
+      return quote;
+    },
+    generateArticle(documentId, signal, request) {
+      const body = request?.maxCostUsd !== undefined ? { maxCostUsd: request.maxCostUsd } : {};
+      return postStream(`${documentUrl(documentId)}/generer`, body, signal);
     },
     runSelectionCommand(documentId, request, signal, options) {
       return postStream(`${documentUrl(documentId)}/commande`, request, signal, options);

@@ -86,7 +86,7 @@ export function IdeaCard({ idea, taskCreated = false, onDismiss, onRestore, onCr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sending = useRef(false);
-  const rows = useMemo(() => rationaleRows(idea.rationale), [idea.rationale]);
+  const rows = useMemo(() => rationaleRows(idea.rationale, idea.opportunity), [idea.rationale, idea.opportunity]);
   const scoreText = opportunityScoreText(idea);
   const breakdown = opportunityBreakdownText(idea);
   const optimizeLink = optimizeHref(idea);
@@ -369,7 +369,7 @@ export function IdeasTab({ api, onTaskCreated }: { api: IdeasApi; onTaskCreated?
             Dernière actualisation : <span className="text-foreground">{refreshLabel}</span>
           </p>
           <p className="text-xs text-muted-foreground">
-            Le calcul se fait sur vos propres données, sans frais. Les idées sont classées par score d&apos;opportunité, de la plus rentable à la moins rentable.
+            Le calcul se fait sur vos propres données, sans frais. Les idées sont classées par priorité (haute, moyenne, basse), puis par score d&apos;opportunité, de la plus rentable à la moins rentable.
           </p>
         </div>
         <Button type="button" variant="outline" onClick={() => void refresh()} disabled={refreshing} className="self-start sm:self-auto">

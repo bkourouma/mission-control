@@ -36,7 +36,7 @@ Date : 5 décembre 2026. But : vérifier à l'écran que l'application permet de
 | 20 | Originalité | Contrôle d'originalité du document | Note, passages repris surlignés, rapport PDF | ≈ 0,05 $ |
 | 21 | Export | Export Word et HTML ; WordPress : brouillon seulement si un site de test est relié | Fichiers lisibles ; aucune publication | 0 |
 | 22 | Visibilité IA | 5 invites, relevé avec devis ; AI Overviews des mots-clés suivis (nouveau) ; robots IA et visites IA (nouveau) | Taux de citation, sources citées, part de voix | ≈ 0,30 $ |
-| 23 | Plan d'actions | Actions → idées actualisées, score d'opportunité (nouveau), 2 tâches créées | Idées triées par gain attendu | 0 |
+| 23 | Plan d'actions | Actions → idées actualisées, score d'opportunité (nouveau), 2 tâches créées | Idées triées par priorité, puis par score d'opportunité | 0 |
 | 24 | Alertes | Règle « chute de position » sur une étiquette ; anomalie de trafic (nouveau) | Règle enregistrée, alerte de démonstration lisible | 0 |
 | 25 | Rapport client | Rapports → modèle mensuel → produire le PDF (envoi coupé) | PDF propre, chiffres identiques aux écrans | 0 |
 | 26 | Superviseur | Recommandations issues des étapes précédentes | Chaque constat important devient une recommandation ; rien n'est appliqué | 0 |

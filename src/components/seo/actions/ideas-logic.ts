@@ -10,6 +10,7 @@ import {
   type IdeaPriority,
   type IdeaRationale,
   type IdeaStatus,
+  type OpportunityBreakdown,
   type IdeaToTask,
   type IdeaType,
   type SeoIdeaDto,
@@ -56,9 +57,48 @@ export interface RationaleRow {
   value: string;
 }
 
-/** Couples libellé / valeur lisibles, dans l'ordre des clés reçues. */
-export function rationaleRows(rationale: IdeaRationale | null | undefined): RationaleRow[] {
-  return rationale ? describeRationale(rationale) : [];
+/** Clés de justification qui expriment un gain de clics (calculé par le générateur, avec la courbe du marché sur 28 jours). */
+const GAIN_KEYS: readonly string[] = ["gain_clics_estime", "clics_manquants"];
+const GAIN_LABEL = "Gain de clics estimé";
+
+/**
+ * Libellés explicites des chiffres du générateur que la décomposition ne porte pas : ils sont calculés avec la courbe de clics
+ * moyenne du marché, pas avec celle du site. On ne les recalcule pas, on dit d'où ils viennent.
+ */
+const MARKET_LABELS: Record<string, string> = {
+  ctr_attendu_pct: "Taux de clic moyen du marché à cette position",
+  ratio_pct: "Taux de clic actuel, en % du taux moyen du marché",
+};
+
+const LESS_THAN_ONE_CLICK = "< 1 clic par mois";
+
+/**
+ * Couples libellé / valeur lisibles, dans l'ordre des clés reçues.
+ * Avec `opportunity` : une seule ligne de gain, portant le chiffre du calcul commun (retirée si ce gain est nul ou inconnu), et les
+ * taux « attendus » du générateur renommés « du marché » ; sans `opportunity`, la justification est affichée telle quelle.
+ */
+export function rationaleRows(rationale: IdeaRationale | null | undefined, opportunity?: OpportunityBreakdown | null): RationaleRow[] {
+  const rows = rationale ? describeRationale(rationale) : [];
+  if (opportunity === undefined) return rows;
+  // Le chiffre du générateur (autre courbe, autre période) ne doit jamais contredire le calcul commun affiché au-dessus.
+  const common = opportunity?.gainClicks ?? 0;
+  const out: RationaleRow[] = [];
+  let gainDone = false;
+  for (const r of rows) {
+    if (GAIN_KEYS.includes(r.key)) {
+      if (common > 0 && !gainDone) out.push({ key: "gain_clics_estime", label: GAIN_LABEL, value: gainClicksText(common) });
+      gainDone = true;
+    } else if (MARKET_LABELS[r.key]) out.push({ ...r, label: MARKET_LABELS[r.key] });
+    else out.push(r);
+  }
+  return out;
+}
+
+/** « ≈ 82 clics par mois » : gain commun arrondi à l'entier, « clic » au singulier ; « < 1 clic par mois » sous 0,5. */
+function gainClicksText(gainClicks: number): string {
+  const clicks = Math.round(gainClicks);
+  if (clicks < 1) return LESS_THAN_ONE_CLICK;
+  return `≈ ${formatScore(clicks)} ${clicks > 1 ? "clics" : "clic"} par mois`;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -151,19 +191,87 @@ function noGainDetail(rule: string | null | undefined, basis?: AuditPriorityBasi
   return null;
 }
 
-/** « Score d'opportunité : 42 » ; « Gain non chiffré (…) » pour les idées sans gain ; « Score non calculé » sans score. */
-export function opportunityScoreText(idea: Pick<SeoIdeaDto, "opportunityScore"> & { rule?: string | null }): string {
+type ReasonInput = {
+  opportunityScore?: number | null;
+  rule?: string | null;
+  rationale?: IdeaRationale | null;
+  opportunity?: OpportunityBreakdown | null;
+};
+
+function numOf(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+const FALLBACK_REASON = "aucun gain de clics chiffrable avec les chiffres disponibles";
+
+/**
+ * Raison courte et vraie pour laquelle le gain commun vaut 0 sur une règle qui a des chiffres de trafic ; null sinon (règle sans
+ * chiffre de trafic, gain positif ou inconnu). Chaque raison n'est affirmée que si la justification la confirme.
+ */
+export function noComputableGainReason(idea: ReasonInput): string | null {
+  const rule = idea.rule;
+  if (!rule || NO_TRAFFIC_RULES.includes(rule)) return null;
+  const zero = idea.opportunity ? idea.opportunity.gainClicks === 0 : idea.opportunityScore === 0;
+  if (!zero) return null;
+  const r = idea.rationale ?? {};
+  const impressions = numOf(r.impressions);
+  switch (rule) {
+    case "striking-distance":
+      if (impressions !== null && impressions > 0) return "d'après la courbe de clics, le taux de clics actuel atteint déjà celui attendu à la position visée";
+      break;
+    case "low-ctr":
+      if (impressions !== null && impressions > 0) return "d'après la courbe de clics de votre site, le taux de clics actuel atteint déjà celui attendu à cette position";
+      break;
+    case "cannibalization": {
+      const position = numOf(r.position_moyenne);
+      if (position !== null && Math.round(position) <= 1) return "la page est déjà en première position";
+      if (position !== null && impressions !== null && impressions > 0) return "monter de deux places n'augmente pas le taux de clics attendu";
+      break;
+    }
+    case "tracked-keyword-without-document": {
+      const volume = numOf(r.volume_mensuel);
+      const position = numOf(r.position_actuelle);
+      if (volume !== null && volume > 0 && position !== null && Math.round(position) === 1) return "la page est déjà en première position";
+      if (volume === 0) return "aucune recherche mensuelle connue pour ce mot-clé";
+      // Volume > 0 et position autre que 1 : seul un écart de courbe nul ou négatif donne un gain nul (voir estimateGainClicks).
+      if (volume !== null && volume > 0) return "d'après la courbe de clics, la position visée ne rapporte pas plus de clics que la position actuelle";
+      break;
+    }
+    case "low-engagement": {
+      const page = numOf(r.taux_conversion_page_pct);
+      const site = numOf(r.taux_conversion_site_pct);
+      if (page !== null && site !== null && page >= site) return "la page convertit déjà au moins aussi bien que le site";
+      break;
+    }
+    case "serp-feature-gap":
+      if (numOf(r.volume_cumule) === 0) return "aucune recherche connue pour ces mots-clés";
+      break;
+  }
+  return FALLBACK_REASON;
+}
+
+/**
+ * « Score d'opportunité : 42 » ; « Gain non chiffré (…) » pour les idées sans gain ou de gain nul ; « Score non calculé » sans score.
+ * Jamais « Score d'opportunité : 0 » sec.
+ */
+export function opportunityScoreText(idea: ReasonInput): string {
   const noGain = noGainText(idea.rule);
   if (noGain) return noGain;
+  const reason = noComputableGainReason(idea);
+  if (reason) return `Gain non chiffré (${reason})`;
   const s = idea.opportunityScore;
-  return s === null || s === undefined || !Number.isFinite(s) ? "Score non calculé" : `Score d'opportunité : ${formatScore(s)}`;
+  if (s === null || s === undefined || !Number.isFinite(s)) return "Score non calculé";
+  if (s === 0 && (idea.opportunity?.gainClicks ?? 0) > 0) return "Score d'opportunité : moins de 0,1";
+  return `Score d'opportunité : ${formatScore(s)}`;
 }
 
 /**
  * Décomposition lisible du score, par exemple « ≈ 120 clics par mois gagnables × valeur 1 (aucun objectif métier) ÷ effort moyen (2) ».
  * Null quand la décomposition n'est pas disponible.
  */
-export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity"> & { rule?: string | null; auditPriorityBasis?: AuditPriorityBasis | null }): string | null {
+export function opportunityBreakdownText(
+  idea: Pick<SeoIdeaDto, "opportunity"> & { rule?: string | null; auditPriorityBasis?: AuditPriorityBasis | null; rationale?: IdeaRationale | null; opportunityScore?: number | null },
+): string | null {
   const o = idea.opportunity;
   if (!o) return null;
   const effort = `effort ${EFFORT_LABELS[o.effort]} (${o.effortDivisor})`;
@@ -174,8 +282,13 @@ export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity"> &
   const detail = noGainDetail(idea.rule, idea.auditPriorityBasis);
   if (detail && !o.gainClicks) return `${detail} Pour mémoire, ${value} ; ${effort}.`;
   if (o.gainClicks === null) return `Gain non estimable avec les chiffres disponibles ; ${value} ; ${effort}.`;
-  if (o.gainClicks === 0) return `Aucun gain de clics estimable pour cette idée ; ${value} ; ${effort}.`;
+  if (o.gainClicks === 0) {
+    const reason = noComputableGainReason(idea);
+    if (reason) return `Gain non chiffré : ${reason}. Pour mémoire, ${value} ; ${effort}.`;
+    return `Aucun gain de clics estimable pour cette idée ; ${value} ; ${effort}.`;
+  }
   const clicks = Math.round(o.gainClicks);
+  if (clicks < 1) return `${LESS_THAN_ONE_CLICK} gagnable × ${value} ÷ ${effort}`;
   const unit = clicks > 1 ? "clics" : "clic";
   return `≈ ${formatScore(clicks)} ${unit} par mois gagnables × ${value} ÷ ${effort}`;
 }

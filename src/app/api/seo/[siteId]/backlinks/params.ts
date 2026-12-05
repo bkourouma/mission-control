@@ -2,9 +2,10 @@
  * Lecture des paramètres des routes Backlinks. Une valeur invalide donne 400 `invalid_param` avec un message français.
  * `page` et `taille` : entiers à partir de 1 (la taille est ensuite bornée à 100 par le magasin).
  */
+import { validateDisavowEntry, validateDisavowNote, type DisavowEntryInput } from "@/lib/seo/backlinks/disavow";
 import { BACKLINKS_EXPORT_TYPES, type BacklinksExportType } from "@/lib/seo/backlinks/export";
 import type { DiffDirection, DiffGenre, LaunchBody, SortOrder } from "@/lib/seo/backlinks/types";
-import { CodedHttpError } from "@/lib/seo/keywords-research/route-helpers";
+import { CodedHttpError, type KeywordSite } from "@/lib/seo/keywords-research/route-helpers";
 
 const MAX_QUERY_LENGTH = 200;
 
@@ -53,15 +54,25 @@ export function pageParams(sp: URLSearchParams) {
   };
 }
 
+/** `surveiller=oui` : seulement les lignes « à surveiller » (score de spam au-dessus du seuil). `non` ou absent : toutes. */
+function watchParam(sp: URLSearchParams): boolean {
+  return enumParam(sp, "surveiller", ["oui", "non"] as const) === "oui";
+}
+
 export function domainsParams(sp: URLSearchParams) {
-  return { ...pageParams(sp), tri: enumParam(sp, "tri", ["rang", "liens", "premiere-vue", "domaine"] as const) };
+  return {
+    ...pageParams(sp),
+    tri: enumParam(sp, "tri", ["rang", "liens", "premiere-vue", "domaine", "spam"] as const),
+    surveiller: watchParam(sp),
+  };
 }
 
 export function linksParams(sp: URLSearchParams) {
   return {
     ...pageParams(sp),
-    tri: enumParam(sp, "tri", ["rang", "source", "premiere-vue"] as const),
+    tri: enumParam(sp, "tri", ["rang", "source", "premiere-vue", "spam"] as const),
     dofollow: enumParam(sp, "dofollow", ["oui", "non", "tous"] as const),
+    surveiller: watchParam(sp),
   };
 }
 
@@ -88,4 +99,29 @@ export function launchBody(raw: unknown): LaunchBody {
   }
   if (body.actualiser !== undefined && typeof body.actualiser !== "boolean") throw invalid("« actualiser » doit être vrai ou faux.");
   return { maxCostUsd: max, actualiser: body.actualiser === true };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Corps `{ type, value, note? }` de l'ajout au désaveu (POST) ; 400 `invalid_param` avec un message français si invalide. */
+export function disavowAddBody(raw: unknown, siteDomain: string): DisavowEntryInput {
+  if (!isRecord(raw)) throw invalid("Le corps de la requête doit être un objet JSON.");
+  const result = validateDisavowEntry({ type: raw.type, value: raw.value, note: raw.note }, { siteDomain });
+  if (!result.ok) throw invalid(result.error);
+  return result.entry;
+}
+
+/** Corps `{ note }` de la modification d'une note (PATCH) : texte, ou null pour l'effacer. */
+export function disavowNoteBody(raw: unknown): string | null {
+  if (!isRecord(raw) || !("note" in raw)) throw invalid("Indiquez la note (« note », texte ou null).");
+  const result = validateDisavowNote(raw.note);
+  if (!result.ok) throw invalid(result.error);
+  return result.note;
+}
+
+/** Refus d'écriture sur un site archivé (409 `site_archived`). */
+export function assertWritable(site: Pick<KeywordSite, "archivedAt">): void {
+  if (site.archivedAt) {
+    throw new CodedHttpError(409, "Ce site est archivé : désarchivez-le pour modifier sa liste de désaveu.", "site_archived");
+  }
 }

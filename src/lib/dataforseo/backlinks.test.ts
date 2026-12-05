@@ -340,6 +340,23 @@ describe("analyseurs défensifs", () => {
     });
   });
 
+  it("lien : indication « cassé » du fournisseur lue avec prudence, nulle si absente ou de mauvais type", () => {
+    const l = parseBacklinksList({
+      items: [
+        { url_from: "https://a.com/1", url_to: "https://exemple.com/x", is_broken: true, url_to_status_code: 404 },
+        { url_from: "https://b.com/2", is_broken: false, url_to_status_code: 200 },
+        { url_from: "https://c.com/3" },
+        { url_from: "https://d.com/4", is_broken: "oui", url_to_status_code: "404" },
+      ],
+    });
+    expect(l!.items.map((i) => [i.isBroken, i.urlToStatusCode])).toEqual([
+      [true, 404],
+      [false, 200],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
   it("domaines référents : pays de repli = pays le plus fréquent", () => {
     const l = parseReferringDomains({
       items: [

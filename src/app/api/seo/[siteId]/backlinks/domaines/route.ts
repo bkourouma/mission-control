@@ -5,7 +5,7 @@ import { domainsParams } from "../params";
 
 export const dynamic = "force-dynamic";
 
-/** Domaines référents d'un relevé (`?releve=&q=&tri=rang|liens|premiere-vue|domaine&ordre=&page=&taille=`). Lecture seule. */
+/** Domaines référents d'un relevé (`?releve=&q=&tri=rang|liens|premiere-vue|domaine|spam&surveiller=oui&ordre=&page=&taille=`). Lecture seule. */
 export const GET = keywordRoute(async (req: Request, ctx: RouteContext<"/api/seo/[siteId]/backlinks/domaines">) => {
   const { siteId } = await ctx.params;
   const site = await loadKeywordSite(siteId);

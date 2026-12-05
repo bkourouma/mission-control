@@ -138,6 +138,17 @@ export interface ReferringDomainRow {
   country: string | null;
 }
 
+/**
+ * Vues des listes affichées à l'écran : la ligne gardée en base plus le score de spam (0-100, estimation DataForSEO)
+ * relu dans le cache du dernier relevé. `null` = inconnu (jamais 0). N'altère pas les types écrits en base.
+ */
+export interface ReferringDomainView extends ReferringDomainRow {
+  spamScore: number | null;
+}
+export interface BacklinkView extends BacklinkRow {
+  spamScore: number | null;
+}
+
 /** Répartitions gardées en JSON dans l'instantané (colonne « JSON des répartitions »). */
 export interface SnapshotDistributions {
   v: 1;

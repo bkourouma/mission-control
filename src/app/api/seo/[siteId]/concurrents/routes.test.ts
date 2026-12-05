@@ -13,6 +13,10 @@ vi.mock("@/lib/seo/competitors-labs", async (importOriginal) => {
   return { ...original, loadLabsSite: (...a: unknown[]) => loadLabsSite(...a), defaultLabsDeps: () => defaultLabsDeps() };
 });
 
+// L'historique mensuel est simulé : ces tests ne touchent aucune base (voir competitors-history.integration.test.ts).
+const recordCompetitorSnapshot = vi.fn();
+vi.mock("@/lib/seo/competitors-history", () => ({ recordCompetitorSnapshot: (...a: unknown[]) => recordCompetitorSnapshot(...a) }));
+
 import { GET as getDomaine, POST as postDomaine } from "./domaine/route";
 import { GET as getEcart, POST as postEcart } from "./ecart/route";
 
@@ -45,6 +49,7 @@ function setup(site: LabsSite = SITE) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  recordCompetitorSnapshot.mockResolvedValue(true);
 });
 
 describe("/concurrents/domaine", () => {
@@ -81,6 +86,28 @@ describe("/concurrents/domaine", () => {
     expect(t.calls).toHaveLength(2);
     await postDomaine(post("domaine", { domaine: "exemple.com", actualiser: true }), ctx);
     expect(t.calls).toHaveLength(4);
+  });
+
+  it("POST puis GET : l'instantané du mois est enregistré avec la date de collecte ; sans données, aucun appel", async () => {
+    setup();
+    const sans = await getDomaine(new Request(`${BASE}/domaine?domaine=exemple.com`), ctx);
+    expect((await sans.json()).data).toBeNull();
+    expect(recordCompetitorSnapshot).not.toHaveBeenCalled();
+
+    const json = await (await postDomaine(post("domaine", { domaine: "Exemple.com" }), ctx)).json();
+    expect(recordCompetitorSnapshot).toHaveBeenCalledTimes(1);
+    expect(recordCompetitorSnapshot).toHaveBeenCalledWith({ siteId: "s1", domain: "exemple.com", data: json.data, collectedAt: json.collectedAt });
+
+    await getDomaine(new Request(`${BASE}/domaine?domaine=exemple.com`), ctx);
+    expect(recordCompetitorSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("une panne de l'historique n'empêche pas la lecture", async () => {
+    setup();
+    recordCompetitorSnapshot.mockRejectedValue(new Error("base indisponible"));
+    const res = await postDomaine(post("domaine", { domaine: "exemple.com" }), ctx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).status).toBe("ready");
   });
 
   it("POST : site archivé = 400 (GET reste autorisé), corps invalide = 400, site inconnu = 404, aucun appel", async () => {

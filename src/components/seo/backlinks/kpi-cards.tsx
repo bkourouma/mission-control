@@ -1,9 +1,13 @@
 "use client";
 
-/** Quatre cartes : autorité (0-100), liens entrants, domaines référents, dofollow / nofollow. */
+/**
+ * Quatre cartes : autorité (0-100), liens entrants, domaines référents, dofollow / nofollow ; avec les répartitions du relevé,
+ * deux cartes de plus : score de spam moyen des liens et liens cassés (estimations du fournisseur DataForSEO).
+ */
 import { KpiCard } from "@/components/seo/ui";
 import { authorityDelta, authorityLevel, authorityFromRank, dofollowPercent } from "@/lib/seo/backlinks/authority";
-import { AUTHORITY_LABEL, type SnapshotSummary } from "@/lib/seo/backlinks/types";
+import { BROKEN_LINKS_HELP, SPAM_AVERAGE_HELP, formatSpamScore, spamLevelLabel } from "@/lib/seo/backlinks/toxicity";
+import { AUTHORITY_LABEL, type SnapshotDistributions, type SnapshotSummary } from "@/lib/seo/backlinks/types";
 import { formatCount } from "@/components/seo/ui/format";
 import { formatDay, formatShare, totalChange } from "./screen-logic";
 
@@ -14,7 +18,16 @@ export function authorityOf(s: SnapshotSummary | null): number | null {
   return s.authority ?? authorityFromRank(s.rank);
 }
 
-export function KpiCards({ latest, previous }: { latest: SnapshotSummary; previous: SnapshotSummary | null }) {
+export function KpiCards({
+  latest,
+  previous,
+  distributions,
+}: {
+  latest: SnapshotSummary;
+  previous: SnapshotSummary | null;
+  /** Répartitions du relevé (`overview.distributions`) : active les cartes « score de spam » et « liens cassés ». */
+  distributions?: Pick<SnapshotDistributions, "spamScore" | "brokenBacklinks"> | null;
+}) {
   const authority = authorityOf(latest);
   const delta = authorityDelta(authority, authorityOf(previous));
   const level = authorityLevel(authority);
@@ -55,6 +68,22 @@ export function KpiCards({ latest, previous }: { latest: SnapshotSummary; previo
           hint={share === null ? undefined : `${formatCount(latest.dofollow)} dofollow, ${formatCount(latest.nofollow)} nofollow`}
         />
       </div>
+      {distributions !== undefined && (
+        <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 xl:grid-cols-4">
+          <KpiCard
+            label="Score de spam moyen des liens"
+            value={formatSpamScore(distributions?.spamScore ?? null, true)}
+            help={SPAM_AVERAGE_HELP}
+            hint={distributions?.spamScore != null ? `Niveau : ${spamLevelLabel(distributions.spamScore)} (estimation DataForSEO)` : "Estimation du fournisseur DataForSEO"}
+          />
+          <KpiCard
+            label="Liens cassés"
+            value={formatCount(distributions?.brokenBacklinks ?? null)}
+            help={BROKEN_LINKS_HELP}
+            hint="Estimation du fournisseur DataForSEO"
+          />
+        </div>
+      )}
       {!hasPrevious && <p className="text-xs text-muted-foreground">Premier relevé : les évolutions apparaîtront dès le prochain.</p>}
     </section>
   );

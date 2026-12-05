@@ -14,6 +14,16 @@ describe("parseConcurrentsParams", () => {
     const p = parseConcurrentsParams({ vue: "x", appareil: "tablette", semaines: "13", fenetre: "5", domaine: "pas un domaine", generiques: "oui" });
     expect(p).toEqual(DEFAULT_PARAMS);
   });
+  it("reconnaît la vue Historique, sans réglage particulier dans l'adresse", () => {
+    expect(parseConcurrentsParams({ vue: "historique" }).vue).toBe("historique");
+    expect(buildConcurrentsQuery({ ...DEFAULT_PARAMS, vue: "historique", domaine: "a.com", semaines: 26 })).toBe("vue=historique");
+    expect(concurrentsHref("s1", DEFAULT_PARAMS, { vue: "historique" })).toBe("/seo/s1/concurrents?vue=historique");
+  });
+  it("reconnaît la vue Nouvelles pages, sans réglage particulier dans l'adresse", () => {
+    expect(parseConcurrentsParams({ vue: "pages" }).vue).toBe("pages");
+    expect(buildConcurrentsQuery({ ...DEFAULT_PARAMS, vue: "pages", domaine: "a.com", generiques: true })).toBe("vue=pages");
+    expect(concurrentsHref("s1", DEFAULT_PARAMS, { vue: "pages" })).toBe("/seo/s1/concurrents?vue=pages");
+  });
   it("prend la première valeur d'une liste et accepte URLSearchParams", () => {
     expect(parseConcurrentsParams({ vue: ["decouverte", "ecart"] }).vue).toBe("decouverte");
     expect(parseConcurrentsParams(new URLSearchParams("vue=ecart&semaines=8")).vue).toBe("ecart");

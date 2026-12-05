@@ -6,7 +6,8 @@
 import { COMPARISON_WEEKS_OPTIONS, DEFAULT_COMPARISON_WEEKS, DEFAULT_VARIATION_WINDOW } from "@/lib/seo/competitors-types";
 import { isRankDevice, VARIATION_WINDOWS, type RankDevice, type VariationWindow } from "@/lib/seo/rank-types";
 
-export const CONCURRENT_VIEWS = ["comparaison", "decouverte", "variations", "domaine", "ecart"] as const;
+// Ajouter une vue = une ligne ici, une ligne dans `TABS` (tabs-nav.tsx) et une entrée dans `VIEWS` (page.tsx).
+export const CONCURRENT_VIEWS = ["comparaison", "decouverte", "variations", "domaine", "ecart", "historique", "pages"] as const;
 export type ConcurrentView = (typeof CONCURRENT_VIEWS)[number];
 export const DEFAULT_VIEW: ConcurrentView = "comparaison";
 

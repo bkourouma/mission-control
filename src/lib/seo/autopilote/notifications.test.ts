@@ -207,3 +207,34 @@ describe("renderWeeklySummary", () => {
     expect(text).not.toContain(TOKEN);
   });
 });
+
+describe("renderWeeklySummary : fin réelle de la période de clics", () => {
+  it("période reculée (retard de Google) : la ligne cite la fin réelle de la carte", () => {
+    const s = summary(1);
+    s.sites[0] = { ...s.sites[0], clicksDeltaPct: 0, clicksUntil: "2026-10-23" };
+    const text = renderWeeklySummary(s, APP);
+    expect(text).toContain("clics 0 % (données jusqu'au 23/10)");
+    const line = text.split(/\r?\n/).find((l) => l.startsWith("• Site 0")) ?? "";
+    expect(line).not.toContain("—");
+  });
+
+  it("données à jour (aucun `clicksUntil`) : texte IDENTIQUE à avant", () => {
+    const s = summary(2);
+    expect(renderWeeklySummary(s, APP)).toContain("clics −12,5 %,");
+    expect(renderWeeklySummary(s, APP)).not.toContain("données jusqu'au");
+  });
+
+  it("variation inconnue (source arrêtée) : aucune mention des clics, même avec une date", () => {
+    const s = summary(1);
+    s.sites[0] = { ...s.sites[0], clicksDeltaPct: null, clicksUntil: "2026-10-23" };
+    expect(renderWeeklySummary(s, APP)).not.toContain("clics");
+  });
+
+  it("une date illisible n'est jamais recopiée", () => {
+    const s = summary(1);
+    s.sites[0] = { ...s.sites[0], clicksDeltaPct: 0, clicksUntil: "<script>" };
+    const text = renderWeeklySummary(s, APP);
+    expect(text).toContain("clics 0 %,");
+    expect(text).not.toContain("script");
+  });
+});

@@ -226,6 +226,64 @@ describe("loadProjectsDashboard", () => {
   });
 });
 
+describe("trafic des cartes : option alignTrafficToDataEnd (fin au dernier jour livré par Google)", () => {
+  // NOW = 2026-10-20 12:00 UTC : fin théorique = 2026-10-18. 70 jours de 10 clics finissant à `lastDay` (aucun trou, comme l'import).
+  const shift = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  const seed = async (name: string, lastDay: string) => {
+    const s = await addSite(name, { gscProperty: `sc-domain:${name.toLowerCase()}.com` });
+    await addGsc(s.id, shift(lastDay, -69), 70, 10);
+    return s;
+  };
+  const trafficOf = async (opts: { alignTrafficToDataEnd?: boolean }) =>
+    new Map((await dash.loadProjectsDashboard({ now: NOW, ...opts })).groups.flatMap((g) => g.cards).map((c) => [c.name, c.traffic]));
+
+  it("par défaut (écrans actuels) : comportement inchangé, un jour non livré donne une période partielle sans variation", async () => {
+    await seed("Retard", "2026-10-17");
+    const t = (await trafficOf({})).get("Retard");
+    expect(t).toMatchObject({ state: "OK", clicks: 270, previousClicks: 280, change: null, isPartial: true, coverageDays: 27, startDate: "2026-09-21", endDate: "2026-10-18" });
+  });
+
+  it("option active, retard de 1 à 3 jours : 28 jours complets comparés aux 28 d'avant, aucune baisse fictive", async () => {
+    for (const lag of [1, 2, 3]) await seed(`Retard${lag}`, shift("2026-10-18", -lag));
+    const traffic = await trafficOf({ alignTrafficToDataEnd: true });
+    for (const lag of [1, 2, 3]) {
+      const end = shift("2026-10-18", -lag);
+      expect(traffic.get(`Retard${lag}`)).toMatchObject({ state: "OK", clicks: 280, previousClicks: 280, change: 0, isPartial: false, previousCoverageDays: 28, startDate: shift(end, -27), endDate: end });
+    }
+  });
+
+  it("option active : données à jour, arrêtées depuis 10 jours, absentes ou sans propriété = cartes IDENTIQUES au comportement par défaut", async () => {
+    await seed("AJour", "2026-10-18");
+    await seed("Arrete", "2026-10-08");
+    await addSite("SansDonnee", { gscProperty: "sc-domain:sansdonnee.com" });
+    await addSite("SansPropriete");
+    const base = await trafficOf({});
+    const aligned = await trafficOf({ alignTrafficToDataEnd: true });
+    expect(aligned).toEqual(base);
+    expect(base.get("AJour")).toMatchObject({ clicks: 280, change: 0 });
+    // Collecte arrêtée : aucune variation calculée (pas de baisse conclue), la période reste la période théorique.
+    expect(base.get("Arrete")).toMatchObject({ clicks: 180, change: null, isPartial: true, endDate: "2026-10-18" });
+  });
+
+  it("option active : une seule lecture de plus, quel que soit le nombre de sites", async () => {
+    const groupBy = db.prisma.gscDay.groupBy.bind(db.prisma.gscDay);
+    let calls = 0;
+    (db.prisma.gscDay as { groupBy: unknown }).groupBy = (...args: unknown[]) => {
+      calls++;
+      return (groupBy as (...a: unknown[]) => unknown)(...args);
+    };
+    try {
+      for (let i = 0; i < 12; i++) await seed(`S${i}`, shift("2026-10-18", -(i % 4)));
+      await trafficOf({ alignTrafficToDataEnd: true });
+      expect(calls).toBe(1);
+      await trafficOf({});
+      expect(calls).toBe(1);
+    } finally {
+      (db.prisma.gscDay as { groupBy: unknown }).groupBy = groupBy;
+    }
+  });
+});
+
 describe("santé des cartes", () => {
   it("NO_AUDIT sans audit, OK avec le dernier audit réussi et sa variation ; un échec n'efface pas le score", async () => {
     const none = await addSite("Aucun");

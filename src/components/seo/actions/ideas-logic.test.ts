@@ -77,7 +77,7 @@ describe("filtres, compteurs et tri", () => {
   it("tri : priorité haute d'abord puis les plus récentes", () => {
     expect(sortIdeas(list).map((i) => i.id)).toEqual(["c", "b", "d", "a"]);
   });
-  it("tri : score décroissant, idées sans score en dernier, puis priorité", () => {
+  it("tri : priorité d'abord, puis score décroissant, idées sans score en dernier de leur priorité", () => {
     const scored = [
       idea({ id: "n1", priority: "high", opportunityScore: null }),
       idea({ id: "s5", priority: "low", opportunityScore: 5 }),
@@ -86,7 +86,7 @@ describe("filtres, compteurs et tri", () => {
       idea({ id: "n2", priority: "medium", opportunityScore: null }),
       idea({ id: "s5b", priority: "high", opportunityScore: 5 }),
     ];
-    expect(sortIdeas(scored).map((i) => i.id)).toEqual(["s40", "s5b", "s5", "z", "n1", "n2"]);
+    expect(sortIdeas(scored).map((i) => i.id)).toEqual(["s5b", "n1", "n2", "s40", "s5", "z"]);
   });
   it("filtres locaux", () => {
     expect(filterIdeas(list, DEFAULT_IDEAS_FILTER).map((i) => i.id).sort()).toEqual(["a", "b", "d"]);

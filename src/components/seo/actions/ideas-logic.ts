@@ -90,11 +90,13 @@ export function toApiFilter(state: IdeasFilterState): IdeasFilter {
 const PRIORITY_RANK: Record<IdeaPriority, number> = { high: 0, medium: 1, low: 2 };
 
 /**
- * Score d'opportunité décroissant (les idées sans score en dernier), puis priorité haute d'abord, puis les plus récentes ;
- * l'identifiant départage.
+ * Priorité haute d'abord ; dans une même priorité, score d'opportunité décroissant (les idées sans score calculé en dernier),
+ * puis les plus récentes ; l'identifiant départage.
  */
 export function sortIdeas(ideas: readonly SeoIdeaDto[]): SeoIdeaDto[] {
   return [...ideas].sort((a, b) => {
+    const byPriority = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+    if (byPriority !== 0) return byPriority;
     const sa = a.opportunityScore ?? null;
     const sb = b.opportunityScore ?? null;
     if (sa !== sb) {
@@ -102,7 +104,7 @@ export function sortIdeas(ideas: readonly SeoIdeaDto[]): SeoIdeaDto[] {
       if (sb === null) return -1;
       return sb - sa;
     }
-    return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id);
+    return b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id);
   });
 }
 

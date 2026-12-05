@@ -64,7 +64,7 @@ describe("listIdeas", () => {
     expect(JSON.parse(JSON.stringify(list))).toEqual(list);
   });
 
-  it("trie par score d'opportunité décroissant, les idées sans score en dernier, puis par priorité", async () => {
+  it("trie par priorité, puis score d'opportunité décroissant, les idées sans score en dernier de leur priorité", async () => {
     const s = await mkSite("Alpha");
     const at = new Date("2026-10-10T00:00:00Z");
     const nullHigh = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: null });
@@ -74,8 +74,8 @@ describe("listIdeas", () => {
     const tieMedium = await mkIdea(s.id, { priority: "medium", lastSeenAt: at, opportunityScore: 2.5 });
     const nullLow = await mkIdea(s.id, { priority: "low", lastSeenAt: at, opportunityScore: null });
     const list = await svc.listIdeas(s.id, query());
-    expect(list.map((i) => i.id)).toEqual([top.id, lowScore.id, tieMedium.id, zero.id, nullHigh.id, nullLow.id]);
-    expect(list.map((i) => i.opportunityScore)).toEqual([80, 2.5, 2.5, 0, null, null]);
+    expect(list.map((i) => i.id)).toEqual([lowScore.id, zero.id, nullHigh.id, tieMedium.id, top.id, nullLow.id]);
+    expect(list.map((i) => i.opportunityScore)).toEqual([2.5, 0, null, 2.5, 80, null]);
   });
 
   it("renvoie la décomposition recalculée à la lecture (règle de la clé, objectif métier, courbe)", async () => {

@@ -80,7 +80,9 @@ export function ForecastChart({ data, summary }: { data: ForecastOk; summary: st
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className="block h-auto w-full max-w-full rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        role="img"
+        // « group » et non « img » : le graphique se parcourt au clavier (focalisable), un rôle « img » masquerait cette interaction.
+        role="group"
+        aria-roledescription="graphique"
         tabIndex={0}
         aria-label={`Clics hebdomadaires observés et estimés. ${summary} Flèches gauche et droite pour parcourir les semaines.`}
         onKeyDown={onKey}

@@ -11,7 +11,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * Réponse : `{ state: "ok", history, forecast, weeksOfHistory, method, generatedAt }`, `{ state: "insufficient", weeksOfHistory }`
  * ou `{ state: "no-source" }`. Site inconnu = 404.
  */
-export const GET = apiHandler(async (_req: Request, ctx: { params: Promise<{ siteId: string }> }) => {
+export const GET = apiHandler(async (_req: Request, ctx: RouteContext<"/api/seo/[siteId]/prevision">) => {
   const { siteId } = await ctx.params;
   const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true } });
   if (!site) throw notFound("Site");

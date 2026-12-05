@@ -16,10 +16,12 @@ const MAX_ROWS_READ = 3000;
 const ALREADY_TASKED = "Cette idée est déjà transformée en tâche.";
 
 /**
- * Score d'opportunité décroissant (idées sans score en dernier), puis priorité haute d'abord, puis vue le plus récemment,
- * puis identifiant (ordre stable).
+ * Priorité haute d'abord (haute, moyenne, basse) ; dans une même priorité, score d'opportunité décroissant (idées sans score
+ * calculé, `null`, en dernier), puis vue le plus récemment, puis identifiant (ordre stable).
  */
 export function compareIdeas(a: SeoIdeaDto, b: SeoIdeaDto): number {
+  const byPriority = comparePriority(a.priority, b.priority);
+  if (byPriority !== 0) return byPriority;
   const sa = a.opportunityScore;
   const sb = b.opportunityScore;
   if (sa !== sb) {
@@ -27,7 +29,7 @@ export function compareIdeas(a: SeoIdeaDto, b: SeoIdeaDto): number {
     if (sb === null) return -1;
     return sb - sa;
   }
-  return comparePriority(a.priority, b.priority) || b.lastSeenAt.localeCompare(a.lastSeenAt) || a.id.localeCompare(b.id);
+  return b.lastSeenAt.localeCompare(a.lastSeenAt) || a.id.localeCompare(b.id);
 }
 
 /** Sans filtre de statut, toutes les idées sont renvoyées (nouvelles, transformées en tâche, écartées). */

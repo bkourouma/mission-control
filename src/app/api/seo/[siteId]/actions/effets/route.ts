@@ -10,7 +10,7 @@ import { loadActionsSite } from "../_route";
 
 export const dynamic = "force-dynamic";
 
-export const GET = apiHandler(async (_req: Request, ctx: { params: Promise<{ siteId: string }> }) => {
+export const GET = apiHandler(async (_req: Request, ctx: RouteContext<"/api/seo/[siteId]/actions/effets">) => {
   const { siteId } = await ctx.params;
   const site = await loadActionsSite(siteId);
   return jsonNoStore(await loadEffectsBilan(site.id));

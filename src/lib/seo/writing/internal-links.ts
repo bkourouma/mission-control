@@ -46,14 +46,25 @@
  * encore libre : mot-clé suivi d'abord, puis ancre longue, puis première position dans le texte. Seules sont gardées les
  * suggestions que `insertLinkInHtml` sait réellement insérer dans le HTML fourni.
  *
+ * PASSAGES INTERDITS. Jamais de passage situé dans un titre : bloc `<h1>` à `<h6>`, ligne Markdown commençant par `#`
+ * (texte brut), ni dans le titre du document (champ `title`, même absent du corps) : une phrase du corps qui est ce
+ * titre, ou qui en est un extrait, est écartée, tout comme une phrase identique à un titre du corps.
+ * ANCRES SANS SENS. Une ancre doit contenir au moins un mot porteur de sens (`isMeaningfulAnchor`) : ni mot outil
+ * (de, la, en, à, pour…), ni nombre ou année, ni nom propre isolé (mot en majuscule initiale sans voisin en majuscule
+ * dans l'ancre : un lieu comme « Abidjan »). « Abidjan en 2026 » est donc écartée, « prix des loyers » acceptée.
+ * Exceptions : la majuscule du premier mot d'une phrase n'est pas lue comme un nom propre (sauf si l'ancre contient un
+ * nombre) ; un mot à majuscule interne (« WordPress ») est accepté ; un nom propre isolé, avec ou sans article
+ * (« Cocody », « Le Plateau »), est accepté s'il est tout un mot-clé suivi ou tout le titre / H1 de la page cible
+ * (comparaison sans casse, accents ni articles). Hors de ces cas, règle prudente : en cas de doute, écartée.
+ *
  * LOCALISATION. `blockIndex` est le numéro du bloc (même numérotation que `parseContent` / les blocs TipTap),
  * `blockOffset` la position de l'ancre dans le texte de ce bloc (UTF-16), `passageOffset` celle de la phrase, `anchorOffset`
  * celle de l'ancre dans la phrase. Si le texte a bougé, `insertLinkInHtml` retrouve la phrase par recherche de son texte.
  */
 import { parseContent } from "./scoring/html";
-import { normalizeWord } from "./scoring/normalize";
+import { normalizeText, normalizeWord } from "./scoring/normalize";
 import { splitSentences } from "./scoring/sentences";
-import { contentLemmas, tokenizeWords, wordLemmas } from "./scoring/text";
+import { isStopword, contentLemmas, tokenizeWords, wordLemmas } from "./scoring/text";
 
 /* -------------------------------------------------------------------------- */
 /* Constantes                                                                  */
@@ -407,6 +418,85 @@ function stripLinkMarks(text: string): { clean: string; linked: Span[] } {
   return { clean, linked };
 }
 
+/** Texte comparable : minuscules, sans accent, ponctuation et espaces compressés en une espace. */
+function comparable(text: string): string {
+  return normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/** Ligne Markdown de titre (« # Titre » à « ###### Titre ») : texte brut qui reprend la syntaxe Markdown. */
+const MARKDOWN_HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
+
+const ELISION_PREFIX = /^(?:[ldjmtscn]|qu|jusqu|lorsqu|puisqu|quoiqu)['’]/i;
+
+const ARTICLES = new Set(["le", "la", "les", "l", "un", "une", "des", "du", "de", "d", "au", "aux"]);
+
+/** Contexte de la page cible et de la place de l'ancre, pour juger un nom propre isolé. */
+export interface AnchorContext {
+  /** Page cible : titre, H1 et mots-clés suivis. */
+  target?: { title?: string | null; h1?: string | null; keywords?: readonly string[] };
+  /** L'ancre commence la phrase : sa majuscule initiale n'indique alors pas un nom propre. */
+  atSentenceStart?: boolean;
+}
+
+/** Texte comparable sans casse, accents, ponctuation ni articles (« Le Plateau » = « plateau »). */
+function withoutArticles(text: string): string {
+  return comparable(text.replace(/\b[ldjmtsc]['’]/gi, " "))
+    .split(" ")
+    .filter((w) => w !== "" && !ARTICLES.has(w))
+    .join(" ");
+}
+
+function targetNames(target: NonNullable<AnchorContext["target"]>): Set<string> {
+  const names = new Set<string>();
+  const add = (raw: string | null | undefined) => {
+    const key = raw ? withoutArticles(raw) : "";
+    if (key !== "") names.add(key);
+  };
+  for (const kw of target.keywords ?? []) add(kw);
+  for (const title of [target.title, target.h1]) {
+    add(title);
+    for (const part of (title ?? "").split(/\s[|\-–—]\s/)) add(part);
+  }
+  return names;
+}
+
+/**
+ * Une ancre a-t-elle du sens ? Oui si elle contient au moins un mot qui n'est ni un mot outil, ni un nombre ou une
+ * année, ni un nom propre isolé (majuscule initiale sans voisin en majuscule dans l'ancre, par exemple un lieu).
+ * Exceptions : la majuscule du premier mot d'une phrase n'est pas lue comme un nom propre (sauf si l'ancre contient un
+ * nombre) ; un mot à majuscule interne (« WordPress ») est porteur de sens ; un nom propre isolé, précédé ou non d'un
+ * article (« Le Plateau »), est accepté quand il forme tout un mot-clé suivi ou tout le titre / H1 de la page cible.
+ * Prudent : « Abidjan en 2026 », « en 2026 », « de la » sont refusées ; « prix des loyers » acceptée.
+ */
+export function isMeaningfulAnchor(anchor: string, context: AnchorContext = {}): boolean {
+  const tokens = tokenizeWords(anchor);
+  const words = tokens.map((t) => {
+    const text = t.text.replace(ELISION_PREFIX, "");
+    const first = text.charAt(0);
+    const hasLetters = text !== text.toLowerCase() || text !== text.toUpperCase();
+    return {
+      key: normalizeWord(text),
+      digits: /\d/.test(text),
+      capital: first !== "" && first === first.toUpperCase() && first !== first.toLowerCase(),
+      innerCapital: hasLetters && /\p{Ll}\p{Lu}/u.test(text),
+    };
+  });
+  const isFiller = (w: (typeof words)[number]) => w.key === "" || w.digits || isStopword(w.key);
+  const anyDigits = words.some((w) => w.digits);
+  const firstContent = words.findIndex((w) => !isFiller(w));
+  const named = context.target ? targetNames(context.target).has(withoutArticles(anchor)) : false;
+  return words.some((w, i) => {
+    if (isFiller(w)) return false;
+    if (!w.capital || w.innerCapital) return true;
+    if (context.atSentenceStart && i === firstContent && !anyDigits && words.slice(0, i).every(isFiller)) return true;
+    if (named) return true;
+    // Majuscule : porteur de sens seulement s'il est collé à un autre mot en majuscule (« Gestion Locative »).
+    const next = words[i + 1];
+    const prev = words[i - 1];
+    return (next !== undefined && !isFiller(next) && next.capital) || (prev !== undefined && !isFiller(prev) && prev.capital);
+  });
+}
+
 function overlaps(spans: readonly Span[], start: number, end: number): boolean {
   for (const span of spans) if (start < span.end && end > span.start) return true;
   return false;
@@ -445,12 +535,24 @@ function buildDocContext(doc: LinkDocument): DocContext {
     return count >= 2 ? 0.85 : count === 1 ? 0.55 : 0;
   };
 
+  // Titres à ne jamais utiliser comme passage : titre du document et titres du corps.
+  const headingKeys = new Set<string>();
+  for (const block of blocksWithLinks) if (block.kind.length === 2 && block.kind[0] === "h") headingKeys.add(comparable(block.text));
+  const docTitleKey = comparable(doc.title ?? "");
+  headingKeys.delete("");
+  const isTitleSentence = (text: string): boolean => {
+    const key = comparable(text);
+    return key !== "" && (headingKeys.has(key) || (docTitleKey !== "" && (docTitleKey === key || (key.split(" ").length >= 3 && docTitleKey.includes(key)))));
+  };
+
   const sentences: DocSentence[] = [];
   const windows = new Map<string, Occurrence[]>();
   for (const block of blocksWithLinks) {
     if (block.kind !== "p" && block.kind !== "li") continue;
+    if (MARKDOWN_HEADING.test(block.text)) continue;
     for (const span of splitSentences(block.text)) {
       const text = block.text.slice(span.start, span.end);
+      if (isTitleSentence(text)) continue;
       const linked = block.linked
         .filter((l) => l.start < span.end && l.end > span.start)
         .map((l) => ({ start: Math.max(l.start, span.start) - span.start, end: Math.min(l.end, span.end) - span.start }));
@@ -629,6 +731,9 @@ function outgoingFrom(pages: readonly LinkIndexPage[], ctx: DocContext, max: num
       if (usedSentences.has(occurrence.sentence)) continue;
       const sentence = ctx.sentences[occurrence.sentence]!;
       const anchor = sentence.text.slice(occurrence.start, occurrence.end);
+      const atSentenceStart = /^[^\p{L}\p{N}]*$/u.test(sentence.text.slice(0, occurrence.start));
+      const target = { title: entry.page.title, h1: entry.page.h1, keywords: entry.page.keywords };
+      if (!isMeaningfulAnchor(anchor, { target, atSentenceStart })) continue;
       const normalized = normalizeAnchor(anchor);
       const lemmas = lemmaKey(occurrence.lemmas);
       if (usedAnchors.has(normalized) || usedAnchors.has(`lemmes:${lemmas}`)) continue;

@@ -203,3 +203,42 @@ Les corrections sont sur la branche `orch/2026-12-05-seo-scenario-prod`. Elles s
 - **Priorisé** : sans données de recherche pour la Côte d'Ivoire (ni volume, ni difficulté), tous les scores d'opportunité des idées de contenu sont « non calculés ». La priorisation ne repose alors que sur l'audit.
 - **Relié** : le passage du problème à la tâche fonctionne, mais l'idée et la tâche font double emploi.
 - **Honnête** : les devis précèdent presque tous les appels payants et sont des majorants fiables (0,096 $ annoncé pour 0,012 $ réel). Trois exceptions : brief, article et relevé déclenché par l'ajout de mots-clés.
+
+## Rejeu après la mise en ligne des corrections (5 décembre 2026, après-midi)
+
+Les corrections P1 à P18 ont été mises en ligne à 14:43 UTC (PR #40). Les étapes payantes ont été rejouées sur le site de test, désarchivé pour l'occasion puis réarchivé, avec un plafond de 1 $. Dépense réelle : 0,049 $ chez DataForSEO et environ 0,03 $ d'IA.
+
+### Vu en production sans rien lancer
+
+- Cartes Projets d'EcoleDigitale et de CliniquePro : « Accueil exclu de Google » et « 1 alerte ouverte ». Rien sur les deux autres sites.
+- Vue d'ensemble : bandeau « La page d'accueil est exclue de Google » avec la raison et les premières vérifications.
+- Alertes : alerte critique « Page importante non indexée », créée au démarrage.
+- Search Console : « Dernière impression enregistrée : 26 oct. 2026 (il y a 40 jours) ».
+- Opérations : texte lisible, prochaine vérification automatique de l'accueil annoncée.
+
+### Résultat par étape
+
+| N° | Statut | Coût réel | Constat |
+| --- | --- | --- | --- |
+| 14 | Réussi avec réserve | 0,048 $ (devis 0,144 $) | La requête passe. Le fournisseur ne connaît aucun mot-clé classé pour le site ni pour 2 concurrents sur 3 en Côte d'Ivoire : 1 seul mot-clé comparé, et le repli gratuit n'était pas proposé (R3). |
+| 17 | Échec | ≈ 0,01 $ (devis 0,03 $ au plus) | Le devis s'affiche avant l'appel. Puis « La réponse de l'IA a été tronquée » (R1). L'ancien brief reste affiché sans explication et les pages lues n'apparaissent pas (R5). Ligne à 0,024 $ et bouton à 0,03 $ (R4). |
+| 18 | Réussi avec réserve | ≤ 0,03 $ (devis 0,03 $ au plus) | Le devis s'affiche. 40 secondes sans texte, puis 982 mots et « Article incomplet » : plus de faux succès, mais l'article ne va pas au bout (R2). |
+| 19 | Réussi | 0 | Liens proposés vers de vraies pages du site, avec le passage et l'ancre (ancre parfois faible). Données structurées Article et FAQPage, propriétés manquantes signalées. |
+| 20 | Réussi | 0 | Devis affiché (gratuit, relevé en cache). Note 98 sur 100, 2 passages repris avec leur source, rapport PDF disponible. |
+| 21 | Réussi | 0 | Export Word et export HTML valides ; le HTML porte le balisage Article et FAQPage. WordPress non relié : rien envoyé. |
+
+### Cause de R1 et R2
+
+Le modèle par défaut (`deepseek/deepseek-v4.1-flash-1017`) n'accepte que les niveaux de raisonnement « max », « high », « low » et « none », et il ne sait pas limiter son raisonnement en nombre de jetons. L'application lui envoyait « medium » ou un budget en jetons : ni l'un ni l'autre n'est pris en charge, le modèle raisonnait donc à son niveau par défaut, et ce raisonnement compte dans la limite de longueur de la réponse. Source : la liste publique des modèles d'OpenRouter, lue le 5 décembre.
+
+### Corrections
+
+| Id | Défaut | Ce qui a été fait |
+| --- | --- | --- |
+| R1 | Brief tronqué | Le brief est demandé sans raisonnement, avec une marge dans la limite. Pour tous les appels structurés, une réponse tronquée est redemandée une fois sans raisonnement (2 appels au plus, comptés dans les devis du brief). |
+| R2 | Article coupé avant la fin | Première tentative sans raisonnement ; la relance, seulement si aucun texte n'arrive, utilise le plus bas niveau de raisonnement avec une marge doublée. Le réglage envoyé dépend d'une table des capacités de chaque modèle : plus jamais un niveau ou un budget que le modèle ne prend pas en charge. |
+| R3 | Écart presque vide sans repli | Le repli gratuit sur les mots-clés suivis est proposé sous le résultat quand moins de 10 mots-clés sont comparés ou que le fournisseur ne connaît pas le site. |
+| R4 | Devis du brief : ligne et bouton différents | Même arrondi des deux côtés : chaque ligne au centime supérieur, total égal à la somme. |
+| R5 | Échec du brief peu clair | Le message dit que le brief précédent est conservé tel quel, et les pages lues pendant la tentative s'affichent avec leur état. |
+
+Ces corrections sont couvertes par des tests automatiques. Elles ne sont pas encore rejouées en production : c'est le premier essai réel qui dira si le modèle applique bien la coupure du raisonnement.

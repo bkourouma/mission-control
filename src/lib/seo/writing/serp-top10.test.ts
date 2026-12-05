@@ -3,7 +3,8 @@ import { DataForSeoApiError, DataForSeoCapReachedError, DataForSeoNotConfiguredE
 import { createMemorySpendLedger } from "@/lib/dataforseo/spend";
 import { NOW, envelope, mockTransport } from "@/lib/dataforseo/test-helpers";
 import { LABS_CACHE_KINDS, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
-import { createMemorySerpTopCache, createPrismaSerpTopCache, getSerpTop10, parseSerpTop10, type SerpCachePrismaLike } from "./serp-top10";
+import fixtureQuestions from "./fixtures/serp-questions-result.json";
+import { createMemorySerpTopCache, createPrismaSerpTopCache, getSerpTop10, parseSerpQuestions, parseSerpTop10, type SerpCachePrismaLike } from "./serp-top10";
 
 /** Forme supposée d'après la documentation DataForSEO (à confirmer au premier appel réel). */
 const organic = (rank: number, extra: Record<string, unknown> = {}) => ({
@@ -73,6 +74,32 @@ describe("parseSerpTop10", () => {
   });
 });
 
+describe("parseSerpQuestions", () => {
+  it("fixture réaliste : questions nettoyées sans doublon, recherches associées (chaînes ou objets)", () => {
+    const q = parseSerpQuestions(fixtureQuestions);
+    expect(q.peopleAlsoAsk).toEqual(["Quel est le meilleur logiciel de syndic ?", "Combien coûte un logiciel de syndic ?"]);
+    expect(q.relatedSearches).toEqual(["logiciel syndic gratuit", "logiciel syndic bénévole", "syndic en ligne"]);
+  });
+  it("formes absentes ou inattendues : listes vides", () => {
+    const empty = { peopleAlsoAsk: [], relatedSearches: [] };
+    expect(parseSerpQuestions(null)).toEqual(empty);
+    expect(parseSerpQuestions({})).toEqual(empty);
+    expect(parseSerpQuestions({ items: "x" })).toEqual(empty);
+    expect(parseSerpQuestions({ items: [organic(1)] })).toEqual(empty);
+    expect(parseSerpQuestions({ items: [{ type: "people_also_ask", items: "x" }, { type: "related_searches" }, 3, null] })).toEqual(empty);
+  });
+  it("10 au plus par liste, 300 caractères au plus", () => {
+    const items = [
+      { type: "people_also_ask", items: Array.from({ length: 15 }, (_, i) => ({ type: "people_also_ask_element", title: `Question ${i} ?` })) },
+      { type: "related_searches", items: ["a".repeat(500), ...Array.from({ length: 14 }, (_, i) => `recherche ${i}`)] },
+    ];
+    const q = parseSerpQuestions({ items });
+    expect(q.peopleAlsoAsk).toHaveLength(10);
+    expect(q.relatedSearches).toHaveLength(10);
+    expect(q.relatedSearches[0]).toHaveLength(300);
+  });
+});
+
 function setup(handler?: () => ReturnType<typeof envelope>) {
   const transport = mockTransport(handler ?? (() => envelope([okTask(FIXTURE_RESULT)])));
   const ledger = createMemorySpendLedger();
@@ -94,6 +121,27 @@ describe("getSerpTop10", () => {
     expect(res.rows).toHaveLength(3);
     expect(ledger.entries).toEqual([expect.objectContaining({ service: "serp_live_top10", costUsd: 0.0021, taskId: "t-serp-1" })]);
     expect([...cache.rows.keys()]).toEqual([`${keywordCacheTarget("logiciel immo", { format: "brief-top10" })}|2250|fr`]);
+  });
+
+  it("questions Google lues dans la même réponse, mises en cache, relues sans nouvel appel", async () => {
+    const { transport, cache, deps } = setup(() => envelope([okTask(fixtureQuestions)]));
+    const first = await getSerpTop10(P, deps);
+    expect(first.peopleAlsoAsk).toEqual(["Quel est le meilleur logiciel de syndic ?", "Combien coûte un logiciel de syndic ?"]);
+    expect(first.relatedSearches).toHaveLength(3);
+    const stored = [...cache.rows.values()][0]!.payload as { v: number; peopleAlsoAsk: string[]; relatedSearches: string[] };
+    expect(stored).toMatchObject({ v: 1, peopleAlsoAsk: first.peopleAlsoAsk, relatedSearches: first.relatedSearches });
+    const again = await getSerpTop10(P, deps);
+    expect(transport.calls).toHaveLength(1);
+    expect(again).toMatchObject({ fromCache: true, peopleAlsoAsk: first.peopleAlsoAsk, relatedSearches: first.relatedSearches });
+  });
+
+  it("entrée de cache antérieure sans questions : listes vides, aucun nouvel appel", async () => {
+    const { transport, cache, deps } = setup();
+    const rows = [{ position: 1, url: "https://a.fr/", domain: "a.fr", title: "A", description: null }];
+    await cache.put(keywordCacheTarget("logiciel immo", { format: "brief-top10" }), 2250, "fr", { payload: { v: 1, rows }, itemCount: 1, collectedAt: NOW });
+    const res = await getSerpTop10(P, deps);
+    expect(transport.calls).toHaveLength(0);
+    expect(res).toMatchObject({ fromCache: true, peopleAlsoAsk: [], relatedSearches: [] });
   });
 
   it("estimation enregistrée si la réponse n'indique aucun coût", async () => {

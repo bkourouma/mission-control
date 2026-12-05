@@ -149,6 +149,34 @@ describe("POST /redaction/documents/[docId]/generer", () => {
     expect(options.user).toContain("Plus court");
   });
 
+  it("les sources du document sont transmises à l'IA ; le JSON-LD est recalculé avec le texte généré", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    await db.prisma.seoWritingDocument.update({
+      where: { id: doc.id },
+      data: { sources: JSON.stringify([{ titre: "Rapport annuel", url: "https://exemple.org/rapport" }]), authorName: "Awa Koné" },
+    });
+    ai.aiStream.mockReturnValue(streamOf(["<h2>Pourquoi</h2><p>Texte utile</p>"]));
+    const events = await readSse(await post(site.id, doc.id));
+    const done = events.at(-1) as Ev;
+    expect(done.type).toBe("done");
+    const options = ai.aiStream.mock.calls[0][0];
+    expect(options.user).toContain("UNIQUEMENT ces sources");
+    expect(options.user).toContain("Rapport annuel — https://exemple.org/rapport");
+    const stored = await db.prisma.seoWritingDocument.findUniqueOrThrow({ where: { id: doc.id } });
+    const ld = JSON.parse(stored.structuredData ?? "[]") as { author?: { name: string }; citation?: { url: string }[] }[];
+    expect(ld[0].author?.name).toBe("Awa Koné");
+    expect(ld[0].citation?.[0].url).toBe("https://exemple.org/rapport");
+  });
+
+  it("sans source : consigne de ne rien citer ni inventer", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    ai.aiStream.mockReturnValue(streamOf(["<p>Texte</p>"]));
+    await readSse(await post(site.id, doc.id));
+    expect(ai.aiStream.mock.calls[0][0].user).toContain("aucune source n'est fournie");
+  });
+
   it("réponse tronquée : version enregistrée et truncated vrai", async () => {
     const site = await mkSite();
     const doc = await createDoc(site.id);

@@ -9,9 +9,11 @@
  * Le texte des pages concurrentes est une DONNÉE : chaque page est placée dans son propre bloc `wrapUntrusted`.
  */
 import { HttpError } from "@/lib/http";
+import { normalizeKeyword } from "@/lib/seo/keywords-research/types";
 import type { AiSystemBlock } from "@/lib/seo/ai/types";
 import { defaultAiPort, type AiPort } from "./ai-port";
 import { averageReadability, computeWordCountRange, extractTerms, matchTopicsToPages, mostFrequentHeadings } from "./brief-stats";
+import { createPrismaPaaQuestionStore, mergeBriefQuestions, readStoredPaaQuestions, type PaaQuestionStore } from "./brief-questions";
 import { readCompetitorPages, type PageReadFailure, type ReadPage } from "./page-reader";
 import { profileBlock, rulesBlock, wrapUntrusted } from "./prompt-kit";
 import { getSerpTop10 } from "./serp-top10";
@@ -32,6 +34,8 @@ export interface BriefDeps {
   ai?: AiPort;
   getSerp?: typeof getSerpTop10;
   readPages?: typeof readCompetitorPages;
+  /** Questions déjà relevées dans Google pour ce mot-clé (table `SeoPaaQuestion`). Défaut : lecture Prisma. */
+  paaStore?: PaaQuestionStore;
   now?: () => Date;
 }
 
@@ -177,12 +181,23 @@ export async function generateBrief(input: BriefInput, deps: BriefDeps = {}): Pr
     documentId: input.documentId,
   });
   const out = result.data;
+  const stored = await readStoredPaaQuestions(deps.paaStore ?? createPrismaPaaQuestionStore(), {
+    siteId: input.site.id,
+    keyword: normalizeKeyword(keyword),
+  });
+  const merged = mergeBriefQuestions({
+    peopleAlsoAsk: serp.peopleAlsoAsk,
+    stored,
+    relatedSearches: serp.relatedSearches,
+    ai: out.questions,
+  });
 
   const brief: ContentBrief = {
     keyword,
     wordCount,
     terms,
-    questions: out.questions,
+    questions: merged.questions,
+    questionDetails: merged.questionDetails,
     outline: out.outline,
     readability,
     topics: matchTopicsToPages(out.topics, pages),

@@ -67,6 +67,18 @@ describe("route fiche du site", () => {
     expect(read).toEqual(saved);
   });
 
+  it("PUT avec auteur par défaut : aller-retour, puis effacement par chaîne vide", async () => {
+    const site = await mkSite("a.com");
+    const saved = (await (await put(site.id, { ...profile, authorName: "Awa Koné", authorBio: "Courtière en assurance." })).json()) as Body & { profile: { authorName?: string; authorBio?: string } };
+    expect(saved.profile).toMatchObject({ authorName: "Awa Koné", authorBio: "Courtière en assurance." });
+    const read = (await (await get(site.id)).json()) as typeof saved;
+    expect(read.profile.authorName).toBe("Awa Koné");
+    const cleared = (await (await put(site.id, { ...profile, authorName: "", authorBio: "" })).json()) as typeof saved;
+    expect(cleared.profile.authorName).toBeUndefined();
+    const tooLong = await put(site.id, { ...profile, authorName: "x".repeat(121) });
+    expect(tooLong.status).toBe(400);
+  });
+
   it("isolation : la fiche du site A n'est pas lisible via le site B", async () => {
     const a = await mkSite("a.com");
     const b = await mkSite("b.com");

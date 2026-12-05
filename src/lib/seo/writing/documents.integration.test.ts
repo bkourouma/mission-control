@@ -32,6 +32,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await db.prisma.seoAiSpend.deleteMany();
   await db.prisma.seoWritingDocument.deleteMany();
+  await db.prisma.seoWritingProfile.deleteMany();
   await db.prisma.site.deleteMany();
 });
 
@@ -188,5 +189,89 @@ describe("documents de rédaction sur base réelle", () => {
     expect(row.siteId).toBeNull();
     expect(row.siteDomain).toBe("exemple.com");
     await expect(docs.getDocument(site.id, doc.id)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("champs de publication sur base réelle", () => {
+  const faq =
+    "<h2>Quel est le prix ?</h2><p>Le prix dépend du profil du conducteur assuré.</p>" +
+    "<h2>Comment résilier ?</h2><p>Envoyez un courrier recommandé avant l'échéance du contrat.</p>";
+  type Ld = { "@type": string; headline?: string; author?: { name: string; description?: string }; publisher?: { name: string; url: string }; citation?: { name: string }[] }[];
+
+  it("création : auteur par défaut repris de la fiche du site, JSON-LD calculé au premier enregistrement", async () => {
+    const site = await mkSite("courtier.example");
+    await db.prisma.seoWritingProfile.create({ data: { siteId: site.id, authorName: "Awa Koné", authorBio: "Courtière en assurance." } });
+    const created = await docs.createDocument(site, { keyword: "assurance auto", title: "Guide assurance" });
+    expect(created).toMatchObject({ authorName: "Awa Koné", authorBio: "Courtière en assurance.", sources: [], slug: null, seoTitle: null, metaDescription: null });
+    // Rien n'est calculé à la création (création déterministe, dates réelles connues seulement après l'écriture).
+    expect(created.structuredData).toBeNull();
+    expect(created.structuredDataFindings).toEqual([]);
+    const doc = await docs.updateDocument(site.id, created.id, { title: "Guide assurance" });
+    const ld = JSON.parse(doc.structuredData ?? "null") as Ld;
+    expect(ld[0]).toMatchObject({ "@type": "Article", headline: "Guide assurance", author: { name: "Awa Koné", description: "Courtière en assurance." }, publisher: { name: "courtier.example", url: "https://courtier.example" } });
+    expect(doc.structuredDataFindings?.filter((f) => f.severity === "error")).toEqual([]);
+  });
+
+  it("création sans auteur dans la fiche : pas d'auteur, avertissement du validateur", async () => {
+    const site = await mkSite();
+    const created = await docs.createDocument(site, { keyword: "k" });
+    expect(created.authorName).toBeNull();
+    const doc = await docs.updateDocument(site.id, created.id, { content: "<p>Texte.</p>" });
+    const ld = JSON.parse(doc.structuredData ?? "null") as Ld;
+    expect(ld[0]).not.toHaveProperty("author");
+    expect(doc.structuredDataFindings?.some((f) => f.severity === "warning")).toBe(true);
+  });
+
+  it("mise à jour : le JSON-LD suit le contenu, le titre SEO, l'auteur et les sources", async () => {
+    const site = await mkSite();
+    const doc = await docs.createDocument(site, { keyword: "k", title: "Titre" });
+    const updated = await docs.updateDocument(site.id, doc.id, {
+      content: faq,
+      seoTitle: "Titre SEO",
+      metaDescription: "Description.",
+      authorName: "Awa Koné",
+      sources: [{ titre: "Code des assurances", url: "https://exemple.org/code" }],
+      slug: "mon-article",
+    });
+    expect(updated).toMatchObject({ slug: "mon-article", seoTitle: "Titre SEO", sources: [{ titre: "Code des assurances", url: "https://exemple.org/code" }] });
+    const ld = JSON.parse(updated.structuredData ?? "null") as Ld;
+    expect(ld.map((o) => o["@type"])).toEqual(["Article", "FAQPage"]);
+    expect(ld[0]).toMatchObject({ headline: "Titre SEO", author: { name: "Awa Koné" }, citation: [{ name: "Code des assurances" }] });
+
+    // Un champ sans influence (statut, slug) ne touche pas au JSON-LD enregistré.
+    const stored = (await db.prisma.seoWritingDocument.findUniqueOrThrow({ where: { id: doc.id } })).structuredData;
+    await docs.updateDocument(site.id, doc.id, { status: "IN_REVIEW", slug: "autre-slug" });
+    expect((await db.prisma.seoWritingDocument.findUniqueOrThrow({ where: { id: doc.id } })).structuredData).toBe(stored);
+
+    // Effacer l'auteur (chaîne vide = null) retire la propriété.
+    const cleared = await docs.updateDocument(site.id, doc.id, { authorName: null });
+    expect((JSON.parse(cleared.structuredData ?? "null") as Ld)[0]).not.toHaveProperty("author");
+  });
+
+  it("enregistrer ou restaurer une version recalcule aussi le JSON-LD", async () => {
+    const site = await mkSite();
+    const doc = await docs.createDocument(site, { keyword: "k" });
+    const saved = await docs.saveVersion(site.id, doc.id, { kind: "MANUAL_SAVE", content: faq, title: "Nouveau titre" });
+    const ld = JSON.parse(saved.document.structuredData ?? "null") as Ld;
+    expect(ld.map((o) => o["@type"])).toEqual(["Article", "FAQPage"]);
+    expect(ld[0].headline).toBe("Nouveau titre");
+  });
+
+  it("document antérieur à ce lot (champs nuls) : s'ouvre sans erreur, aucun constat", async () => {
+    const site = await mkSite();
+    const row = await db.prisma.seoWritingDocument.create({ data: { siteId: site.id, siteDomain: site.domain, keyword: "k", title: "Ancien", content: "<p>Texte</p>" } });
+    const doc = await docs.getDocument(site.id, row.id);
+    expect(doc).toMatchObject({ authorName: null, authorBio: null, sources: [], slug: null, structuredData: null, seoTitle: null, metaDescription: null, structuredDataFindings: [] });
+    // Première modification : le JSON-LD apparaît.
+    const updated = await docs.updateDocument(site.id, row.id, { title: "Ancien titre" });
+    expect(updated.structuredData).not.toBeNull();
+  });
+
+  it("JSON-LD enregistré illisible : une erreur dans les constats, sans exception", async () => {
+    const site = await mkSite();
+    const row = await db.prisma.seoWritingDocument.create({ data: { siteId: site.id, siteDomain: site.domain, keyword: "k", title: "T", structuredData: "{ cassé" } });
+    const doc = await docs.getDocument(site.id, row.id);
+    expect(doc.structuredDataFindings).toHaveLength(1);
+    expect(doc.structuredDataFindings?.[0].severity).toBe("error");
   });
 });

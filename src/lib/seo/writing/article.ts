@@ -11,7 +11,15 @@ import { defaultAiPort, type AiPort } from "./ai-port";
 import { sanitizeEditorHtml } from "./editor-html";
 import { profileBlock, rulesBlock, wrapUntrusted } from "./prompt-kit";
 import { pumpAiStream, type SseContext } from "./sse-response";
-import { MAX_INSTRUCTION_LENGTH, readabilityLabel, toneLabel, TONE_LEVELS, type ContentBrief, type SiteWritingProfile } from "./types";
+import {
+  MAX_INSTRUCTION_LENGTH,
+  readabilityLabel,
+  toneLabel,
+  TONE_LEVELS,
+  type ContentBrief,
+  type SiteWritingProfile,
+  type WritingSourceLink,
+} from "./types";
 
 export interface ArticleInput {
   site: { id: string; name: string; domain: string };
@@ -22,6 +30,8 @@ export interface ArticleInput {
   documentId: string;
   instruction?: string | null;
   businessKnowledge?: string;
+  /** Sources déclarées du document : seules sources que l'article a le droit de citer. Absentes ou vides : aucune source à citer. */
+  sources?: readonly WritingSourceLink[];
 }
 
 export interface ArticleOutcome {
@@ -112,6 +122,27 @@ const FORMAT_RULES: AiSystemBlock = {
   stable: true,
 };
 
+/** Taille maximale du bloc de sources transmis au modèle (caractères). */
+const SOURCES_MAX_CHARS = 10_000;
+
+/**
+ * Consigne sur les sources, placée dans le message variable (elles changent d'un document à l'autre).
+ * Avec des sources : titre et adresse sont des DONNÉES encadrées, et seules ces sources peuvent être citées.
+ * Sans source : aucune source citée et aucun chiffre inventé.
+ */
+function sourcesPart(sources: readonly WritingSourceLink[] | undefined): string {
+  const usable = (sources ?? []).filter((s) => s.url.trim());
+  if (usable.length === 0) {
+    return "Sources : aucune source n'est fournie. Ne citez aucune source (ni lien, ni « selon … », ni étude), et n'inventez aucun chiffre, pourcentage, date ou montant : écrivez sans chiffre plutôt que de deviner.";
+  }
+  const lines = usable.map((s) => `- ${s.titre.trim() || "(sans titre)"} — ${s.url.trim()}`).join("\n");
+  return [
+    "Sources autorisées (titre — adresse). Vous pouvez citer UNIQUEMENT ces sources, jamais une autre : ne créez aucune source, aucune étude, aucune adresse qui ne figure pas dans cette liste.",
+    "Quand vous avancez un chiffre, un pourcentage, une date ou un montant, appuyez-le sur l'une de ces sources en citant son titre ou en plaçant un lien <a href> avec son adresse exacte ; sans source de la liste pour l'appuyer, n'avancez pas le chiffre.",
+    wrapUntrusted("sources", lines, SOURCES_MAX_CHARS),
+  ].join("\n");
+}
+
 /** Requête IA : blocs `system` stables (règles, fiche, brief, format) puis message variable. */
 export function buildArticleRequest(input: ArticleInput): { system: AiSystemBlock[]; user: string; maxOutputTokens: number } {
   const system: AiSystemBlock[] = [rulesBlock()];
@@ -124,6 +155,7 @@ export function buildArticleRequest(input: ArticleInput): { system: AiSystemBloc
     `Mot-clé cible :\n${wrapUntrusted("mot-clé", input.keyword)}`,
     `Titre de travail :\n${wrapUntrusted("titre", input.title)}`,
   ];
+  parts.push(sourcesPart(input.sources));
   if (input.businessKnowledge) parts.push(wrapUntrusted("faits-métier-validés", input.businessKnowledge, 20_000));
   const instruction = input.instruction?.trim();
   if (instruction) {

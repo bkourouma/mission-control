@@ -1,5 +1,5 @@
 /**
- * Fiche de rédaction d'un site (activité, public, ton, mots à éviter, consignes) : une seule fiche par site.
+ * Fiche de rédaction d'un site (activité, public, ton, mots à éviter, consignes, auteur par défaut) : une seule fiche par site.
  * La colonne `avoidWords` stocke une liste JSON ; tout ce qui est illisible en base est ignoré à la relecture.
  */
 import { notFound } from "@/lib/http";
@@ -12,6 +12,9 @@ export interface StoredProfileRow {
   tone: number;
   avoidWords: string;
   instructions: string;
+  /** Auteur par défaut (null = non renseigné). Facultatifs pour les lignes simulées des tests. */
+  authorName?: string | null;
+  authorBio?: string | null;
   updatedAt: Date;
 }
 
@@ -37,12 +40,17 @@ export function dedupeAvoidWords(words: readonly string[]): string[] {
 
 /** Ligne de base → fiche : ton invalide ramené au ton par défaut, mots à éviter relus avec tolérance. */
 export function profileFromRow(row: StoredProfileRow): SiteWritingProfile {
+  const authorName = row.authorName?.trim();
+  const authorBio = row.authorBio?.trim();
   return {
     activity: row.activity,
     audience: row.audience,
     tone: isToneLevel(row.tone) ? row.tone : DEFAULT_TONE,
     avoidWords: dedupeAvoidWords(parseStoredAvoidWords(row.avoidWords)),
     instructions: row.instructions,
+    // Côté fiche, un auteur non renseigné (null en base) est absent : jamais de chaîne vide inventée.
+    ...(authorName ? { authorName } : {}),
+    ...(authorBio ? { authorBio } : {}),
   };
 }
 
@@ -65,6 +73,8 @@ export async function getSiteProfile(siteId: string): Promise<SiteWritingProfile
 /**
  * Valide (ZodError en cas d'erreur), vérifie que le site existe (404 sinon), enregistre la fiche entière
  * et renvoie la fiche enregistrée avec sa date de modification.
+ * Auteur par défaut : `authorName` / `authorBio` absents de la demande = valeur déjà enregistrée conservée ;
+ * chaîne vide = effacée (null en base).
  */
 export async function saveSiteProfileRecord(siteId: string, input: unknown): Promise<SiteProfileRecord> {
   const parsed = siteWritingProfileSchema.parse(input);
@@ -77,6 +87,8 @@ export async function saveSiteProfileRecord(siteId: string, input: unknown): Pro
     tone: parsed.tone,
     avoidWords: JSON.stringify(dedupeAvoidWords(parsed.avoidWords)),
     instructions: parsed.instructions,
+    ...(parsed.authorName !== undefined ? { authorName: parsed.authorName || null } : {}),
+    ...(parsed.authorBio !== undefined ? { authorBio: parsed.authorBio || null } : {}),
   };
   const row = await prisma.seoWritingProfile.upsert({
     where: { siteId },

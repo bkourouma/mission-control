@@ -69,6 +69,7 @@ export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
               title: document.title,
               documentId: document.id,
               instruction,
+              sources: document.sources,
             },
             { signal },
           );

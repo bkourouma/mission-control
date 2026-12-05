@@ -7,7 +7,8 @@
  *   const { scores, details } = analyzeContent({ ... });   // + positions pour l'éditeur
  *
  * ENTRÉE (`ScoreContentInput`, model.ts) : HTML de l'éditeur (ou texte brut), `ContentBrief`, et en option le titre
- * de la page, le mot-clé cible (défaut : celui du brief), le domaine du site (liens internes) et le ton visé
+ * de la page, le mot-clé cible (défaut : celui du brief), le domaine du site (liens internes), les adresses des pages connues du site (`knownInternalUrls`, facultatif : seuls
+ * les liens vers ces pages comptent comme internes) et le ton visé
  * (défaut : celui du brief).
  *
  * SORTIE : exactement `ContentScores` de ../types.ts, sans champ ajouté. Les informations dont l'éditeur a besoin en
@@ -149,6 +150,20 @@ function briefKey(input: ScoreContentInput, compiled: CompiledBrief): string {
   ].join("\u0001");
 }
 
+/** Signature d'une liste d'adresses connues pour la clé de cache (calculée une seule fois par tableau). */
+const knownUrlsSignatures = new WeakMap<readonly string[], string>();
+function knownUrlsSignature(urls: readonly string[] | undefined): string {
+  if (!urls || urls.length === 0) return "";
+  let signature = knownUrlsSignatures.get(urls);
+  if (signature === undefined) {
+    let hash = 5381;
+    for (const url of urls) for (let i = 0; i < url.length; i++) hash = ((hash * 33) ^ url.charCodeAt(i)) >>> 0;
+    signature = `${urls.length}:${hash}`;
+    knownUrlsSignatures.set(urls, signature);
+  }
+  return signature;
+}
+
 export function createContentScorer(): ContentScorer {
   const facts = new Map<string, SentenceFacts>();
   const blockSpans = new Map<string, TextSpan[]>();
@@ -177,7 +192,7 @@ export function createContentScorer(): ContentScorer {
     const compiled = compileBrief(input.brief);
     const targetTone: ToneLevel = input.targetTone ?? input.brief.tone;
     const keyword = (input.keyword ?? input.brief.keyword ?? "").trim();
-    const key = [briefKey(input, compiled), input.format ?? "auto", input.title ?? "\u0000", keyword, input.siteDomain ?? "", targetTone, input.html].join(
+    const key = [briefKey(input, compiled), input.format ?? "auto", input.title ?? "\u0000", keyword, input.siteDomain ?? "", knownUrlsSignature(input.knownInternalUrls), input.knownInternalUrlsTruncated ? "T" : "", targetTone, input.html].join(
       "\u0002",
     );
     if (lastResult && key === lastKey) return lastResult;
@@ -232,7 +247,7 @@ export function createContentScorer(): ContentScorer {
     // 2. Notes.
     const wordCount = countWords(doc.text);
     const content = aggregateContentScore(matches, compiled);
-    const seo = scoreSeo({ doc, title: input.title, keyword, siteDomain: input.siteDomain, brief: input.brief, wordCount, sentenceLemmas: lemmaLists });
+    const seo = scoreSeo({ doc, title: input.title, keyword, siteDomain: input.siteDomain, knownInternalUrls: input.knownInternalUrls, knownInternalUrlsTruncated: input.knownInternalUrlsTruncated, brief: input.brief, wordCount, sentenceLemmas: lemmaLists });
     const readability = scoreReadability(mergeReadabilityStats(bodyStats), input.brief);
     const tone = scoreTone(toneInputs, targetTone);
 

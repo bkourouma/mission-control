@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { OperationsScreen } from "./screen";
+import { OperationsScreen, automaticInspectionText } from "./screen";
 
 const texteRendu = (html: string) => html.replace(/<[^>]+>/g, " ");
 const CODE_BRUT = /\b[A-Z0-9]+_[A-Z0-9_]+\b/;
@@ -130,5 +130,36 @@ describe("OperationsScreen : indexation présentée en clair", () => {
     expect(html).not.toMatch(/<details[^>]* open/);
     expect(horsBrut).not.toMatch(CODE_BRUT);
     expect(horsBrut).not.toContain("INDEXING_ALLOWED");
+  });
+
+  it("sans Search Console reliée, invite à relier une propriété pour la revérification automatique", () => {
+    expect(texte).toContain("Reliez une propriété Search Console au site : l’accueil et les pages importantes seront alors revérifiés automatiquement chaque semaine.");
+  });
+
+  it("avec Search Console reliée, annonce la revérification hebdomadaire et la prochaine vérification de l'accueil", () => {
+    const relie = { ...(avecInspection as Record<string, unknown>), site: { id: "s1", name: "Site", domain: "exemple.fr", searchConsoleLinked: true } } as never;
+    const rendu = texteRendu(renderToStaticMarkup(createElement(OperationsScreen, { sites: [{ id: "s1", name: "Site" }], initialSiteId: "s1", initialData: relie })));
+    expect(rendu.replace(/\s+/g, " ")).toContain("L’accueil et les pages importantes sont revérifiés automatiquement chaque semaine dans Search Console. Prochaine vérification de l’accueil :");
+  });
+});
+
+describe("automaticInspectionText", () => {
+  const now = new Date("2026-12-06T09:00:00.000Z");
+  it("date de la prochaine vérification : 7 jours après la dernière inspection de l'accueil", () => {
+    expect(automaticInspectionText({ searchConsoleLinked: true, homeInspectedAt: "2026-12-05T12:32:40.000Z", now })).toBe(
+      "L’accueil et les pages importantes sont revérifiés automatiquement chaque semaine dans Search Console. Prochaine vérification de l’accueil : vers le 12 déc. 2026.",
+    );
+  });
+  it("accueil jamais inspecté ou inspection trop ancienne : au prochain passage", () => {
+    for (const homeInspectedAt of [null, "2026-11-20T10:00:00.000Z"]) {
+      expect(automaticInspectionText({ searchConsoleLinked: true, homeInspectedAt, now })).toContain(
+        "Prochaine vérification de l’accueil : au prochain passage automatique (dans l’heure).",
+      );
+    }
+  });
+  it("sans propriété reliée, aucune date n'est promise", () => {
+    const out = automaticInspectionText({ searchConsoleLinked: false, homeInspectedAt: "2026-12-05T12:32:40.000Z", now });
+    expect(out).toContain("Reliez une propriété Search Console");
+    expect(out).not.toContain("Prochaine vérification");
   });
 });

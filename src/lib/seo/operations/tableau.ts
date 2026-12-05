@@ -12,7 +12,7 @@ import { loadEffectivePolicy } from "../autopilote/politique";
 export async function loadOperations(siteId: string) {
   const site = await prisma.site.findFirst({
     where: { id: siteId, archivedAt: null },
-    select: { id: true, name: true, domain: true },
+    select: { id: true, name: true, domain: true, gscProperty: true },
   });
   if (!site) throw notFound("Site");
   const [
@@ -130,7 +130,8 @@ export async function loadOperations(siteId: string) {
   ]);
   const priorities = await buildRecommendationPriorities(candidates.items);
   return {
-    site,
+    // Propriété Search Console non exposée telle quelle : l'écran n'a besoin que de savoir si elle existe.
+    site: { id: site.id, name: site.name, domain: site.domain, searchConsoleLinked: Boolean(site.gscProperty?.trim()) },
     readiness,
     capabilities,
     facts,

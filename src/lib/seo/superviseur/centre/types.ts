@@ -73,6 +73,14 @@ export interface CentreActionDef {
 export type CentreActionDto = Omit<CentreActionDef, "lienRubrique">;
 
 /** Statut d'une action pour un site, tel que lu par `lireEtatCentre`. */
+/**
+ * Échec à NE PAS relancer : le message dit lui-même qu'un nouvel essai serait facturé pour rien (réponse payée mais illisible,
+ * voir `backlinksCall` dans `src/lib/dataforseo/client.ts`). Ni relance automatique (H3), ni bouton « Relancer » au journal.
+ */
+export const MARQUEUR_NON_RELANCABLE = "Inutile de relancer";
+export const echecNonRelancable = (message: string | null | undefined): boolean =>
+  typeof message === "string" && message.includes(MARQUEUR_NON_RELANCABLE);
+
 export const CENTRE_STATUTS = ["JAMAIS", "EN_FILE", "EN_COURS", "OK", "ECHEC", "INDISPONIBLE"] as const;
 export type CentreStatut = (typeof CENTRE_STATUTS)[number];
 

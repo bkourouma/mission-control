@@ -14,6 +14,10 @@
  *  - anchors : result[0] = { total_count, items[{ anchor, backlinks, referring_domains, first_seen, rank, backlinks_spam_score }] }.
  *  - history : result[0] = { items[{ date, rank, backlinks, referring_domains, new_backlinks, lost_backlinks,
  *    new_referring_domains, lost_referring_domains }] } (un tableau de points est aussi accepté).
+ *
+ * Résultat VIDE (tâche réussie, `result` null ou []) : DataForSEO ne connaît aucun lien vers la cible (site récent ou sans
+ * backlinks). Ce n'est pas un format inconnu : le résumé vaut alors 0 partout et les listes sont vides. Seul un résultat
+ * présent mais d'une autre forme renvoie null.
  */
 import type {
   AnchorItem,
@@ -27,6 +31,11 @@ import { normalizeDomain } from "./domain";
 import { asArray, asRecord, num, pick, str } from "./util";
 
 const TOP_ENTRIES = 10;
+
+/** Tâche réussie sans résultat (`result` null, [] ou [null]) : la cible est absente de l'index des backlinks. */
+export function isEmptyBacklinksResult(result: unknown): boolean {
+  return result === null || result === undefined;
+}
 
 /** « 2023-05-20 14:43:06 +00:00 » ou ISO → « 2023-05-20T14:43:06Z » (UTC) ; illisible → null. */
 export function parseBacklinksDate(value: unknown): string | null {
@@ -73,6 +82,7 @@ function upperCode(value: unknown): string | null {
 
 /** Éléments + total : total = total_count s'il est numérique, sinon le nombre d'éléments, jamais moins que les éléments reçus. */
 function readList<T>(result: unknown, mapItem: (raw: Record<string, unknown>) => T | null): BacklinksList<T> | null {
+  if (isEmptyBacklinksResult(result)) return { total: 0, items: [] };
   const root = asRecord(result);
   if (!root) return null;
   const items: T[] = [];
@@ -86,7 +96,29 @@ function readList<T>(result: unknown, mapItem: (raw: Record<string, unknown>) =>
   return { total: Math.max(items.length, declared !== null && declared >= 0 ? declared : 0), items };
 }
 
+/** Résumé d'une cible absente de l'index : aucun lien connu (0), rang et dates inconnus. */
+function emptySummary(target: string): BacklinksSummary {
+  return {
+    target: normalizeDomain(target),
+    rank: null,
+    backlinks: 0,
+    referringDomains: 0,
+    referringMainDomains: 0,
+    referringPages: 0,
+    referringIps: 0,
+    nofollowBacklinks: 0,
+    dofollowBacklinks: 0,
+    brokenBacklinks: 0,
+    spamScore: null,
+    firstSeen: null,
+    countries: {},
+    tlds: {},
+    linkTypes: {},
+  };
+}
+
 export function parseBacklinksSummary(result: unknown, target: string): BacklinksSummary | null {
+  if (isEmptyBacklinksResult(result)) return emptySummary(target);
   const r = asRecord(result);
   if (!r) return null;
   const backlinks = num(r.backlinks);
@@ -180,6 +212,7 @@ export function looksLikeHistoryPoint(value: unknown): boolean {
 }
 
 export function parseHistory(result: unknown): HistoryPoint[] | null {
+  if (isEmptyBacklinksResult(result)) return [];
   const rawItems = Array.isArray(result) ? result : asRecord(result) ? asArray(asRecord(result)?.items) : null;
   if (rawItems === null) return null;
   const points: HistoryPoint[] = [];

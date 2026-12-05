@@ -12,6 +12,7 @@ import type {
   CentreLancementResultat,
   CentreStatut,
 } from "@/lib/seo/superviseur/centre/types";
+import { echecNonRelancable } from "@/lib/seo/superviseur/centre/types";
 import { ageLabel } from "../logic";
 import { estNonLivre, messageErreur } from "./centre-erreurs";
 
@@ -127,8 +128,9 @@ export const libelleStatut = (s: CentreStatut): string => LIBELLES_STATUT[s];
 
 export const estEnTravail = (s: CentreStatut): boolean => s === "EN_FILE" || s === "EN_COURS";
 
-/** Libellé du bouton de lancement : « Relancer » après un échec, « Lancer » sinon. */
-export const libelleLancer = (s: CentreStatut): "Lancer" | "Relancer" => (s === "ECHEC" ? "Relancer" : "Lancer");
+/** Libellé du bouton de lancement : « Relancer » après un échec (sauf échec à ne pas relancer), « Lancer » sinon. */
+export const libelleLancer = (s: CentreStatut, message?: string | null): "Lancer" | "Relancer" =>
+  s === "ECHEC" && !echecNonRelancable(message) ? "Relancer" : "Lancer";
 
 /** Peut-on lancer l'action ? Non si indisponible ou déjà en file / en cours. */
 export const peutLancer = (s: CentreStatut): boolean => s !== "INDISPONIBLE" && !estEnTravail(s);

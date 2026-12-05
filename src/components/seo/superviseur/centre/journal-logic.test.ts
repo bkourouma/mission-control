@@ -176,6 +176,10 @@ describe("relance", () => {
     expect(peutRelancer(ex({ status: "EN_FILE" }))).toBe(false);
     expect(peutRelancer(ex({ status: "ECHEC", actionId: "INCONNUE" }))).toBe(false);
   });
+  it("peutRelancer : jamais pour un échec dont le message déconseille la relance (appel payé, réponse illisible)", () => {
+    expect(peutRelancer(ex({ status: "ECHEC", message: "DataForSEO a répondu et l'appel a été facturé (0,0240 $), mais le format de la réponse n'est pas reconnu. Inutile de relancer le relevé : chaque essai serait facturé de nouveau." }))).toBe(false);
+    expect(peutRelancer(ex({ status: "ECHEC", message: "Le relevé de backlinks a échoué." }))).toBe(true);
+  });
   it("validation du plafond", () => {
     expect(validerPlafondRelance("1,5")).toEqual({ ok: true, valeur: 1.5 });
     expect(validerPlafondRelance(" 2.25 ")).toEqual({ ok: true, valeur: 2.25 });

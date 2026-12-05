@@ -27,6 +27,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  await db.prisma.dataForSeoSpend.deleteMany();
   await db.prisma.seoRankCheck.deleteMany();
   await db.prisma.seoKeyword.deleteMany();
   await db.prisma.site.deleteMany();
@@ -91,6 +92,40 @@ describe("loadKeywordAdmin", () => {
   });
 
   it("site inconnu : vue vide", async () => {
-    expect(await admin.loadKeywordAdmin("inconnu")).toEqual({ retired: [], refusedProposals: [], orphans: { count: 0, attachable: 0 }, maxKeywords: 500 });
+    expect(await admin.loadKeywordAdmin("inconnu")).toEqual({
+      retired: [],
+      refusedProposals: [],
+      orphans: { count: 0, attachable: 0 },
+      maxKeywords: 500,
+      tracked: [],
+      addCost: { configured: false, capUsd: 50, spentUsd: 0, remainingUsd: 50, paused: false, trackedAllSites: 0 },
+    });
+  });
+
+  it("mots-clés suivis avec leur lieu dit en clair (pays du site ou ville), sans les retirés ni les autres sites", async () => {
+    const site = await mkSite({ country: "ci" });
+    const other = await mkSite({ name: "Autre", domain: "autre.com", scopeValue: "autre.com" });
+    await mkKeyword(site.id, "agence web");
+    await mkKeyword(site.id, "agence seo", { locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" });
+    await mkKeyword(site.id, "comme le site", { locationCode: 2384, locationLabel: "Côte d'Ivoire" });
+    await mkKeyword(site.id, "retire", { status: "REJECTED" });
+    await mkKeyword(other.id, "ailleurs");
+    expect((await admin.loadKeywordAdmin(site.id)).tracked).toEqual([
+      { query: "agence seo", place: "Abidjan, Côte d'Ivoire", ownPlace: true },
+      { query: "agence web", place: "la Côte d'Ivoire", ownPlace: false },
+      { query: "comme le site", place: "la Côte d'Ivoire", ownPlace: false },
+    ]);
+  });
+
+  it("budget de l'ajout : dépense du mois et mots-clés suivis de tous les sites non archivés", async () => {
+    const site = await mkSite();
+    const archived = await mkSite({ name: "Archivé", domain: "archive.com", scopeValue: "archive.com", archivedAt: new Date() });
+    await mkKeyword(site.id, "un");
+    await mkKeyword(site.id, "deux");
+    await mkKeyword(archived.id, "archive");
+    const month = new Date().toISOString().slice(0, 7);
+    await db.prisma.dataForSeoSpend.create({ data: { month, service: "serp", costUsd: 49.95 } });
+    const { addCost } = await admin.loadKeywordAdmin(site.id);
+    expect(addCost).toMatchObject({ capUsd: 50, spentUsd: 49.95, remainingUsd: 0.05, paused: false, trackedAllSites: 2 });
   });
 });

@@ -1,5 +1,9 @@
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { prisma } from "@/lib/db";
+import { countryLabelFor } from "@/lib/seo/keyword-location";
+import { loadAddCostBudget, type AddCostBudget } from "@/lib/seo/rank-cost";
+import { hasOwnPlace, keywordPlacePhrase, type TrackedKeywordPlace } from "@/lib/seo/rank-keyword-place";
+import { DATAFORSEO_MONTHLY_CAP_USD } from "@/lib/seo/rank-types";
 import { countAttachableOrphans, countOrphanKeywords, MAX_SITE_KEYWORDS } from "@/lib/seo/site-keywords";
 
 /**
@@ -25,9 +29,18 @@ export interface KeywordAdminView {
   orphans: { count: number; attachable: number };
   /** Plafond réel de mots-clés suivis par site, lu côté serveur (`SEO_MAX_KEYWORDS_PER_SITE`, 500 par défaut) : seule valeur que l'écran affiche. */
   maxKeywords: number;
+  /**
+   * TOUS les mots-clés suivis du site avec leur lieu (indépendamment des filtres de l'écran) : le formulaire d'ajout refuse
+   * un mot-clé déjà suivi avant l'envoi et dit pour quel lieu il l'est.
+   */
+  tracked: TrackedKeywordPlace[];
+  /** Budget du mois pour annoncer le coût d'un ajout avant de valider (même compteur que « Relever maintenant »). */
+  addCost: AddCostBudget;
 }
 
-const empty: KeywordAdminView = { retired: [], refusedProposals: [], orphans: { count: 0, attachable: 0 }, maxKeywords: MAX_SITE_KEYWORDS };
+const emptyBudget: AddCostBudget = { configured: false, capUsd: DATAFORSEO_MONTHLY_CAP_USD, spentUsd: 0, remainingUsd: DATAFORSEO_MONTHLY_CAP_USD, paused: false, trackedAllSites: 0 };
+
+const empty: KeywordAdminView = { retired: [], refusedProposals: [], orphans: { count: 0, attachable: 0 }, maxKeywords: MAX_SITE_KEYWORDS, tracked: [], addCost: emptyBudget };
 
 /** Un REJECTED est une proposition refusée s'il vient de l'Agent et n'a jamais été relevé ; sinon il est retiré. */
 export function isRefusedProposal(keyword: { source: string; checked: boolean }): boolean {
@@ -38,7 +51,8 @@ export async function loadKeywordAdmin(siteId: string): Promise<KeywordAdminView
   const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, umamiWebsiteId: true, country: true } });
   if (!site) return empty;
   const siteLocation = locationCodeForCountry(site.country) ?? null;
-  const [rejected, count, attachable] = await Promise.all([
+  const sitePlace = { country: site.country, countryLabel: countryLabelFor(site.country), locationCode: siteLocation };
+  const [rejected, count, attachable, trackedRows, addCost] = await Promise.all([
     prisma.seoKeyword.findMany({
       where: { seoSiteId: site.id, status: "REJECTED" },
       select: { id: true, query: true, source: true, locationCode: true, locationLabel: true, _count: { select: { rankChecks: true } } },
@@ -46,8 +60,11 @@ export async function loadKeywordAdmin(siteId: string): Promise<KeywordAdminView
     }),
     countOrphanKeywords(),
     countAttachableOrphans(site),
+    prisma.seoKeyword.findMany({ where: { seoSiteId: site.id, status: "TRACKED" }, select: { query: true, locationCode: true, locationLabel: true }, orderBy: { query: "asc" } }),
+    loadAddCostBudget(),
   ]);
-  const view: KeywordAdminView = { retired: [], refusedProposals: [], orphans: { count, attachable }, maxKeywords: MAX_SITE_KEYWORDS };
+  const tracked = trackedRows.map((k) => ({ query: k.query, place: keywordPlacePhrase(k, sitePlace), ownPlace: hasOwnPlace(k, sitePlace) }));
+  const view: KeywordAdminView = { retired: [], refusedProposals: [], orphans: { count, attachable }, maxKeywords: MAX_SITE_KEYWORDS, tracked, addCost };
   for (const k of rejected) {
     const differs = k.locationCode !== null && k.locationCode !== siteLocation;
     const item = { id: k.id, query: k.query, place: differs ? k.locationLabel?.trim() || `Lieu ${k.locationCode}` : null };

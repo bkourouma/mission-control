@@ -1,69 +1,12 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import { KEYWORD_OVERVIEW_MAX_KEYWORDS, estimateLabsCost, estimateSerpTasksCost, roundUsd } from "@/lib/dataforseo/config";
-import { DATAFORSEO_MONTHLY_CAP_USD } from "@/lib/seo/rank-types";
+import { getSpendStatus } from "@/lib/dataforseo/spend";
+import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend-prisma";
+import { estimateMonthlyCost, type AddCostBudget, type MonthlyCostOptions, type MonthlyCostEstimate } from "@/lib/seo/rank-cost-core";
 
 /** Coût prévisionnel mensuel du suivi des positions (écran de suivi). Estimation, pas facturation : le client applique le plafond. */
-
-/** Semaines par mois moyen (spec). */
-export const WEEKS_PER_MONTH = 4.33;
-
-export interface MonthlyCostOptions {
-  trackedKeywords: number;
-  /** Appareils relevés (2 = ordinateur et mobile). */
-  devices?: number;
-  capUsd?: number;
-  /** Compter le rafraîchissement mensuel des métriques (Labs keyword_overview). */
-  includeMetrics?: boolean;
-}
-
-export interface MonthlyCostEstimate {
-  trackedKeywords: number;
-  devices: number;
-  /** Tâches SERP lancées chaque semaine (mots-clés x appareils). */
-  tasksPerWeek: number;
-  weeksPerMonth: number;
-  positionsUsd: number;
-  metricsUsd: number;
-  totalUsd: number;
-  capUsd: number;
-  withinCap: boolean;
-  /** Part du plafond consommée, en % arrondi à 2 décimales (peut dépasser 100). */
-  percentOfCap: number;
-}
-
-function nonNegativeInt(n: number): number {
-  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
-}
-
-/** Coût d'un rafraîchissement complet des métriques : une requête Labs par lot de 700 mots-clés. */
-function metricsCost(keywords: number): number {
-  let total = 0;
-  for (let left = keywords; left > 0; left -= KEYWORD_OVERVIEW_MAX_KEYWORDS) total += estimateLabsCost(Math.min(left, KEYWORD_OVERVIEW_MAX_KEYWORDS));
-  return roundUsd(total);
-}
-
-export function estimateMonthlyCost(opts: MonthlyCostOptions): MonthlyCostEstimate {
-  const trackedKeywords = nonNegativeInt(opts.trackedKeywords);
-  const devices = nonNegativeInt(opts.devices ?? 2);
-  const capUsd = opts.capUsd ?? DATAFORSEO_MONTHLY_CAP_USD;
-  const tasksPerWeek = trackedKeywords * devices;
-  const positionsUsd = estimateSerpTasksCost(tasksPerWeek * WEEKS_PER_MONTH);
-  const metricsUsd = opts.includeMetrics === false ? 0 : metricsCost(trackedKeywords);
-  const totalUsd = roundUsd(positionsUsd + metricsUsd);
-  const percentOfCap = capUsd > 0 ? Math.round((totalUsd / capUsd) * 10_000) / 100 : totalUsd > 0 ? 100 : 0;
-  return {
-    trackedKeywords,
-    devices,
-    tasksPerWeek,
-    weeksPerMonth: WEEKS_PER_MONTH,
-    positionsUsd,
-    metricsUsd,
-    totalUsd,
-    capUsd,
-    withinCap: totalUsd <= capUsd,
-    percentOfCap,
-  };
-}
+/** Les calculs PURS sont dans `rank-cost-core.ts` (réexportés ici) ; ce fichier lit la base. */
+export { estimateAddCost, estimateMonthlyCost, WEEKS_PER_MONTH } from "@/lib/seo/rank-cost-core";
+export type { AddCostBudget, AddCostEstimate, MonthlyCostEstimate, MonthlyCostOptions } from "@/lib/seo/rank-cost-core";
 
 export interface SiteCostLine {
   siteId: string;
@@ -110,4 +53,29 @@ export async function estimateSitesMonthlyCost(opts: SitesMonthlyCostOptions = {
     }))
     .sort((a, b) => b.totalUsd - a.totalUsd || a.name.localeCompare(b.name, "fr"));
   return { ...estimateMonthlyCost({ trackedKeywords: total, ...common }), perSite };
+}
+
+async function defaultPrisma(): Promise<PrismaClient> {
+  return (await import("@/lib/db")).prisma as unknown as PrismaClient;
+}
+
+/**
+ * Budget à annoncer avant un ajout de mots-clés : dépense du mois (même compteur que le client DataForSEO et que
+ * « Relever maintenant »), identifiants configurés ou non, et mots-clés suivis de tous les sites non archivés (le plafond
+ * est global). Lecture seule, aucun appel DataForSEO.
+ */
+export async function loadAddCostBudget(opts: { prisma?: PrismaClient; capUsd?: number; now?: Date } = {}): Promise<AddCostBudget> {
+  const prisma = opts.prisma ?? (await defaultPrisma());
+  const [spend, trackedAllSites] = await Promise.all([
+    getSpendStatus({ ledger: createPrismaSpendLedger(prisma as unknown as PrismaLike), capUsd: opts.capUsd, now: opts.now ? () => opts.now! : undefined }),
+    prisma.seoKeyword.count({ where: { status: "TRACKED", seoSiteId: { not: null }, seoSite: { archivedAt: null } } }),
+  ]);
+  return {
+    configured: spend.configured,
+    capUsd: spend.capUsd,
+    spentUsd: spend.spentUsd,
+    remainingUsd: spend.remainingUsd,
+    paused: spend.paused,
+    trackedAllSites,
+  };
 }

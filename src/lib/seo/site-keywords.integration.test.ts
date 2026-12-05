@@ -59,13 +59,66 @@ describe("addSiteKeywords", () => {
       { source: "manual" },
     );
     expect(report).toMatchObject({ added: 0, alreadyTracked: 1, cityUnchanged: ["audit seo"] });
-    expect(report.notice).toBe("« audit seo » : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).");
+    expect(report.notice).toBe(
+      "« audit seo » est déjà suivi pour Abidjan, Côte d'Ivoire. Un mot-clé ne peut être suivi que dans un lieu à la fois pour l'instant : changez son lieu dans sa fiche.",
+    );
     expect((await rowOf(site.id, "audit seo")).locationCode).toBe(1001);
     const same = await kw.addSiteKeywords(site.id, [{ query: "audit seo", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" }], { source: "manual" });
     expect(same.cityUnchanged).toBeUndefined();
     expect(same.notice).toBeUndefined();
     const none = await kw.addSiteKeywords(site.id, [{ query: "audit seo" }], { source: "manual" });
     expect(none.notice).toBeUndefined();
+  });
+
+  it("suivi pour la Côte d'Ivoire puis demandé pour Abidjan (constat de production) : refus explicite, un seul mot-clé, lieu inchangé", async () => {
+    const site = await mkSite({ country: "ci" });
+    await kw.addSiteKeywords(site.id, [{ query: "agence web" }], { source: "manual" });
+    const report = await kw.addSiteKeywords(site.id, [{ query: "agence web", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" }], { source: "manual" });
+    expect(report).toMatchObject({ added: 0, reactivated: 0, alreadyTracked: 1, cityUnchanged: ["agence web"] });
+    expect(report.notice).toBe(
+      "« agence web » est déjà suivi pour la Côte d'Ivoire. Un mot-clé ne peut être suivi que dans un lieu à la fois pour l'instant : changez son lieu dans sa fiche.",
+    );
+    expect(await db.prisma.seoKeyword.count({ where: { seoSiteId: site.id } })).toBe(1);
+    expect((await rowOf(site.id, "agence web")).locationCode).toBeNull();
+    // Le code du pays du site donné explicitement = même lieu : rien à signaler.
+    const same = await kw.addSiteKeywords(site.id, [{ query: "agence web", locationCode: 2384, locationLabel: "Côte d'Ivoire" }], { source: "manual" });
+    expect(same.notice).toBeUndefined();
+  });
+
+  it("plusieurs mots-clés déjà suivis ailleurs : un seul message qui dit le lieu de chacun", async () => {
+    const site = await mkSite({ country: "ci" });
+    await kw.addSiteKeywords(site.id, [{ query: "mot un" }, { query: "mot deux", locationCode: 1003, locationLabel: "Bouaké, Côte d'Ivoire" }], { source: "manual" });
+    const report = await kw.addSiteKeywords(
+      site.id,
+      [
+        { query: "mot un", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" },
+        { query: "mot deux", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" },
+      ],
+      { source: "csv" },
+    );
+    expect(report.notice).toBe(
+      "« mot un » (déjà suivi pour la Côte d'Ivoire), « mot deux » (déjà suivi pour Bouaké, Côte d'Ivoire) : non ajoutés dans le lieu demandé. Un mot-clé ne peut être suivi que dans un lieu à la fois pour l'instant : changez son lieu dans sa fiche.",
+    );
+  });
+
+  it("devis (dryRun) : même rapport qu'un vrai ajout, rien n'est écrit (ni création, ni remise en suivi, ni étiquettes)", async () => {
+    const site = await mkSite();
+    await kw.addSiteKeywords(site.id, [{ query: "deja suivi" }, { query: "retire" }], { source: "manual" });
+    await db.prisma.seoKeyword.updateMany({ where: { seoSiteId: site.id, query: "retire" }, data: { status: "REJECTED" } });
+    const before = await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, orderBy: { query: "asc" } });
+    const items = [{ query: "nouveau un" }, { query: "nouveau deux" }, { query: "retire" }, { query: "deja suivi", tags: ["nouvelle"] }];
+    const quote = await kw.addSiteKeywords(site.id, items, { source: "csv", dryRun: true });
+    expect(quote).toMatchObject({ added: 2, reactivated: 1, alreadyTracked: 1 });
+    expect(await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, orderBy: { query: "asc" } })).toEqual(before);
+    const real = await kw.addSiteKeywords(site.id, items, { source: "csv" });
+    expect(real).toEqual(quote);
+  });
+
+  it("import en devis (dryRun) : lignes lues et rapport, rien n'est écrit", async () => {
+    const site = await mkSite();
+    const report = await kw.importKeywords(site.id, ["mot un", "mot deux", "x", ""].join("\n"), "x.txt", { dryRun: true });
+    expect(report).toMatchObject({ added: 2, tooShort: 1 });
+    expect(await db.prisma.seoKeyword.count()).toBe(0);
   });
 
   it("ville demandée sur un site au pays inconnu : 400 avec le message du pays, rien n'est écrit", async () => {

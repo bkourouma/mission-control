@@ -4,6 +4,7 @@
  *
  *   POST   …/mots-cles                        { query, tags?, page?, city? } ou { items } -> 201 AddReport
  *   POST   …/mots-cles/import                 { content, filename?, tags?, city? } (analyse faite par le serveur) -> ImportReport
+ *   POST   …/mots-cles/import                 { …, dryRun: true } -> ImportQuote (devis : rapport et coût, rien n'est écrit)
  *   POST   …/mots-cles/import-search-console  { days?, limit?, minImpressions?, tags? } -> { candidates, selected, report }
  *   POST   …/mots-cles/rattacher              rattache les mots-clés hérités -> AdoptReport
  *   GET    …/mots-cles/<keywordId>            le mot-clé, son lieu propre et le lieu du site
@@ -13,6 +14,7 @@
  * Les erreurs sont des JSON { error } en français (400/404/409), relayées par `ApiError.message`.
  */
 import { ApiError, api } from "@/lib/api-client";
+import type { AddCostEstimate } from "@/lib/seo/rank-cost-core";
 import type { AddReport, AdoptReport, GscImportReport, ImportReport } from "@/lib/seo/site-keywords";
 import { buildImportBody, type GscBody } from "./keywords-report";
 
@@ -56,6 +58,19 @@ export function addKeyword(siteId: string, body: { query: string; tags?: string[
 export function importKeywordsFile(siteId: string, content: string, filename: string | undefined, tagsText: string, city?: string): Promise<ImportReport> {
   const cityName = city?.trim();
   return api<ImportReport>(`${base(siteId)}/import`, { method: "POST", body: { ...buildImportBody(content, filename, tagsText), ...(cityName ? { city: cityName } : {}) } });
+}
+
+/** Devis d'un import : le rapport tel qu'il serait et le coût des nouveaux mots-clés suivis (budget du mois lu à l'instant). */
+export type ImportQuote = ImportReport & { dryRun: true; cost: AddCostEstimate };
+
+/** Demande le devis d'un import (mêmes champs que l'import) : rien n'est écrit ni facturé. */
+export function quoteKeywordsImport(siteId: string, content: string, filename: string | undefined, tagsText: string, city?: string, signal?: AbortSignal): Promise<ImportQuote> {
+  const cityName = city?.trim();
+  return api<ImportQuote>(`${base(siteId)}/import`, {
+    method: "POST",
+    body: { ...buildImportBody(content, filename, tagsText), ...(cityName ? { city: cityName } : {}), dryRun: true },
+    signal,
+  });
 }
 
 export function importFromSearchConsole(siteId: string, body: GscBody): Promise<GscImportReport> {

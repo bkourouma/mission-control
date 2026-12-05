@@ -1,13 +1,16 @@
 "use client";
 
 import { FileUp, Loader2, Plus, Search } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { AddCostBudget } from "@/lib/seo/rank-cost-core";
+import { trackedConflictMessage, type TrackedKeywordPlace } from "@/lib/seo/rank-keyword-place";
 import { MAX_QUERY_LENGTH, normalizePage, normalizeQuery, normalizeTags } from "@/lib/seo/rank-keywords-import";
 import type { AddReport, GscImportReport, ImportReport } from "@/lib/seo/site-keywords";
-import { addKeyword, importFromSearchConsole, importKeywordsFile } from "./keywords-api";
+import { addCostLines, gscAddCostLines, singleAddCostLines, type CostLine } from "./add-cost";
+import { addKeyword, importFromSearchConsole, importKeywordsFile, keywordsErrorMessage, quoteKeywordsImport, type ImportQuote } from "./keywords-api";
 import {
   addKeywordMessage,
   buildGscBody,
@@ -28,6 +31,8 @@ import { ReleveSection } from "./releve-section";
 import { useKeywordRunner } from "./use-keyword-runner";
 
 const MAX_FILE_BYTES = 1_000_000;
+/** Délai avant de demander le devis d'un import (laisse finir la saisie de la ville ou des étiquettes). */
+const QUOTE_DELAY_MS = 400;
 const MAX_CITY_LENGTH = 120;
 const CITY_HELP = "Pour suivre la position dans une ville précise du pays du site (par exemple Abidjan). Laissez vide pour suivre dans tout le pays.";
 
@@ -69,8 +74,34 @@ function AddReportView({ report, maxKeywords }: { report: AddReport; maxKeywords
   );
 }
 
+/** Devis d'un ajout : coût du premier relevé, coût mensuel, budget restant ; lignes d'alerte si le plafond serait dépassé. */
+function CostNote({ id, lines }: { id?: string; lines: CostLine[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <div id={id} className="space-y-0.5 text-xs" aria-live="polite">
+      {lines.map((line) => (
+        <p key={line.text} className={line.warning ? "text-urgent" : "text-muted-foreground"}>
+          {line.text}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 /** Formulaire d'ajout d'un mot-clé (champ, étiquettes, page cible et ville facultatives). */
-function AddForm({ siteId, tracked, maxKeywords, knownQueries }: { siteId: string; tracked: number; maxKeywords: number; knownQueries: string[] }) {
+function AddForm({
+  siteId,
+  tracked,
+  maxKeywords,
+  trackedPlaces,
+  budget,
+}: {
+  siteId: string;
+  tracked: number;
+  maxKeywords: number;
+  trackedPlaces: TrackedKeywordPlace[];
+  budget: AddCostBudget;
+}) {
   const queryId = useId();
   const tagsId = useId();
   const pageId = useId();
@@ -78,6 +109,7 @@ function AddForm({ siteId, tracked, maxKeywords, knownQueries }: { siteId: strin
   const cityId = useId();
   const cityHelpId = useId();
   const errorId = useId();
+  const costId = useId();
   const { busy, exec } = useKeywordRunner();
   const [query, setQuery] = useState("");
   const [tags, setTags] = useState("");
@@ -96,7 +128,9 @@ function AddForm({ siteId, tracked, maxKeywords, knownQueries }: { siteId: strin
     if (q.length > MAX_QUERY_LENGTH) return setError(`Un mot-clé compte ${MAX_QUERY_LENGTH} caractères au plus.`);
     if (p === "invalid") return setError("La page cible doit être une adresse complète (https://…) ou un chemin commençant par « / ».");
     if (cityName.length > MAX_CITY_LENGTH) return setError(`Le nom de la ville compte ${MAX_CITY_LENGTH} caractères au plus.`);
-    if (knownQueries.includes(q)) return setError("Ce mot-clé est déjà suivi.");
+    // Un mot-clé n'a qu'un lieu par site : déjà suivi = refus, en disant pour quel lieu (et où le changer si le lieu diffère).
+    const conflict = trackedConflictMessage(q, cityName, trackedPlaces);
+    if (conflict) return setError(conflict);
     if (full) return setError(`Le plafond de ${maxKeywords} mots-clés est atteint.`);
     setError(null);
     const result = await exec(
@@ -190,7 +224,8 @@ function AddForm({ siteId, tracked, maxKeywords, knownQueries }: { siteId: strin
           {last}.
         </p>
       ) : null}
-      <Button type="submit" disabled={busy !== null || full}>
+      {!full ? <CostNote id={costId} lines={singleAddCostLines(budget)} /> : null}
+      <Button type="submit" disabled={busy !== null || full} aria-describedby={!full ? costId : undefined}>
         {busy === "add" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Plus data-icon="inline-start" />} Ajouter et suivre
       </Button>
     </form>
@@ -204,6 +239,7 @@ function ImportForm({ siteId, tracked, maxKeywords }: { siteId: string; tracked:
   const cityId = useId();
   const cityHelpId = useId();
   const fileErrorId = useId();
+  const quoteId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const { busy, exec } = useKeywordRunner();
   const [file, setFile] = useState<{ name: string; content: string } | null>(null);
@@ -211,7 +247,32 @@ function ImportForm({ siteId, tracked, maxKeywords }: { siteId: string; tracked:
   const [city, setCity] = useState("");
   const [report, setReport] = useState<{ name: string; value: ImportReport } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Devis du fichier prêt, pour les réglages qui l'ont produit (un devis d'autres réglages n'est jamais affiché). */
+  const [quote, setQuote] = useState<{ file: { name: string; content: string }; tags: string; city: string; value: ImportQuote | null; error: string | null } | null>(null);
+  const seq = useRef(0);
   const full = tracked >= maxKeywords;
+
+  // Devis (dry-run serveur) dès qu'un fichier est prêt, puis à chaque changement des étiquettes ou de la ville : rien n'est écrit.
+  useEffect(() => {
+    if (!file || full) return;
+    const mine = ++seq.current;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const value = await quoteKeywordsImport(siteId, file.content, file.name, tags, city, controller.signal);
+        if (mine === seq.current) setQuote({ file, tags, city, value, error: null });
+      } catch (err) {
+        if (mine === seq.current && !controller.signal.aborted) setQuote({ file, tags, city, value: null, error: keywordsErrorMessage(err) });
+      }
+    }, QUOTE_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [siteId, file, tags, city, full]);
+
+  const current = quote && file && quote.file === file && quote.tags === tags && quote.city === city ? quote : null;
+  const quoting = file !== null && !full && current === null;
 
   function reset() {
     setFile(null);
@@ -303,7 +364,26 @@ function ImportForm({ siteId, tracked, maxKeywords }: { siteId: string; tracked:
           {error}
         </p>
       ) : null}
-      <Button type="button" onClick={() => void send()} disabled={busy !== null || !file || full}>
+      {file && !error ? (
+        <div id={quoteId} className="space-y-0.5">
+          {quoting ? (
+            <p className="inline-flex items-center gap-1 text-xs text-muted-foreground" aria-live="polite">
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> Calcul du coût de l&apos;import…
+            </p>
+          ) : current?.error ? (
+            <p role="alert" className="text-xs text-urgent">
+              {current.error}
+            </p>
+          ) : current?.value ? (
+            <>
+              <p className="text-xs text-muted-foreground">Aperçu avant import : {reportHeadline(current.value, maxKeywords)}</p>
+              {current.value.notice ? <p className="text-xs text-urgent">{current.value.notice}</p> : null}
+              <CostNote lines={addCostLines(current.value.cost)} />
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      <Button type="button" onClick={() => void send()} disabled={busy !== null || !file || full || quoting} aria-describedby={file && !error ? quoteId : undefined}>
         {busy === "import" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <FileUp data-icon="inline-start" />} Importer {file ? `« ${file.name} »` : "le fichier"}
       </Button>
       {report && ignored ? (
@@ -335,7 +415,7 @@ function ImportForm({ siteId, tracked, maxKeywords }: { siteId: string; tracked:
 }
 
 /** Import des requêtes les plus vues de Search Console ; réglages repliés, pré-remplis des valeurs par défaut du serveur. */
-function GscImport({ siteId, tracked, maxKeywords }: { siteId: string; tracked: number; maxKeywords: number }) {
+function GscImport({ siteId, tracked, maxKeywords, budget }: { siteId: string; tracked: number; maxKeywords: number; budget: AddCostBudget }) {
   const daysId = useId();
   const limitId = useId();
   const minId = useId();
@@ -421,6 +501,7 @@ function GscImport({ siteId, tracked, maxKeywords }: { siteId: string; tracked: 
           {error}
         </p>
       ) : null}
+      {!full ? <CostNote lines={gscAddCostLines(budget, { limit, defaultLimit: GSC_DEFAULTS.limit, tracked, maxKeywords })} /> : null}
       <Button type="button" variant="outline" onClick={() => void send()} disabled={busy !== null || full} aria-describedby={error ? gscErrorId : undefined}>
         {busy === "gsc" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Search data-icon="inline-start" />} Importer depuis Search Console
       </Button>
@@ -438,8 +519,25 @@ function GscImport({ siteId, tracked, maxKeywords }: { siteId: string; tracked: 
   );
 }
 
-/** Panneau « Gérer les mots-clés » : compteur, ajout, import de fichier, import Search Console. À ne pas afficher sur un site archivé. */
-export function ManagePanel({ siteId, tracked, maxKeywords, knownQueries, defaultOpen }: { siteId: string; tracked: number; maxKeywords: number; knownQueries: string[]; defaultOpen: boolean }) {
+/**
+ * Panneau « Gérer les mots-clés » : compteur, ajout, import de fichier, import Search Console. À ne pas afficher sur un site archivé.
+ * `trackedPlaces` : tous les mots-clés suivis du site avec leur lieu ; `budget` : budget du mois, pour annoncer le coût d'un ajout.
+ */
+export function ManagePanel({
+  siteId,
+  tracked,
+  maxKeywords,
+  trackedPlaces,
+  budget,
+  defaultOpen,
+}: {
+  siteId: string;
+  tracked: number;
+  maxKeywords: number;
+  trackedPlaces: TrackedKeywordPlace[];
+  budget: AddCostBudget;
+  defaultOpen: boolean;
+}) {
   const [open, setOpen] = useState(defaultOpen);
   const panelId = useId();
   return (
@@ -456,9 +554,9 @@ export function ManagePanel({ siteId, tracked, maxKeywords, knownQueries, defaul
       {tracked > 0 ? <ReleveSection siteId={siteId} /> : null}
       {open ? (
         <div id={panelId} className="grid gap-6 lg:grid-cols-2">
-          <AddForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} knownQueries={knownQueries} />
+          <AddForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} trackedPlaces={trackedPlaces} budget={budget} />
           <ImportForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} />
-          <GscImport siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} />
+          <GscImport siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} budget={budget} />
         </div>
       ) : null}
     </section>

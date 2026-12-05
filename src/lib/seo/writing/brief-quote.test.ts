@@ -114,6 +114,24 @@ describe("getBriefQuote", () => {
     expect((port.aiComplete as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
   });
 
+  it("refresh : le cache n'est pas consulté, le relevé en direct est compté (et DataForSEO doit être configuré)", async () => {
+    const cache = createMemorySerpTopCache();
+    const rows = [{ position: 1, url: "https://a.ci/", domain: "a.ci", title: "A", description: null }];
+    await cache.put(keywordCacheTarget("bulletin scolaire en ligne", { format: "brief-top10" }), 2384, "fr", { payload: { v: 1, rows }, itemCount: 1, collectedAt: NOW });
+    const get = vi.spyOn(cache, "get");
+    const p = { site, keyword: "bulletin scolaire en ligne", locationCode: 2384, languageCode: "fr", profile: null };
+    const deps = { ai: ai(), serpCache: cache, env, now: () => NOW, remainingAiUsd: async () => 10 };
+    const cached = await getBriefQuote(p, deps);
+    expect(cached.serp.usd).toBe(0);
+    get.mockClear();
+    const fresh = await getBriefQuote({ ...p, refresh: true }, deps);
+    expect(get).not.toHaveBeenCalled();
+    expect(fresh.serp).toEqual({ cached: false, collectedAt: null, usd: SERP_LIVE_COST_PER_PAGE_USD });
+    expect(fresh.totalUsd).toBeGreaterThanOrEqual(cached.totalUsd);
+    expect(fresh.totalUsd).toBe(buildBriefQuote(input({ remainingAiUsd: 10 })).totalUsd);
+    expect((await getBriefQuote({ ...p, refresh: true }, { ...deps, env: {} })).block?.code).toBe("serp_not_configured");
+  });
+
   it("site archivé et IA absente : rapportés dans `block`, pas en erreur", async () => {
     const p = { site: { ...site, archivedAt: new Date() }, keyword: "x", locationCode: 2384, languageCode: "fr", profile: null };
     const quote = await getBriefQuote(p, { ai: ai(false), serpCache: createMemorySerpTopCache(), env, now: () => NOW, remainingAiUsd: async () => null });

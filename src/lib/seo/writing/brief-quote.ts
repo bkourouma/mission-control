@@ -2,8 +2,9 @@
  * Devis de la construction d'un brief, affiché AVANT tout appel payant (« Confirmer et lancer (0,03 $ au plus) »).
  *
  * Il réutilise les estimations existantes, sans inventer de tarif :
- * - relevé Google : 0 $ si un relevé de moins de 30 jours est en cache, sinon le coût d'une page de résultats en direct
- *   (`SERP_LIVE_COST_PER_PAGE_USD`, la même estimation que celle du plafond DataForSEO dans `getSerpTop10`) ;
+ * - relevé Google : 0 $ si un relevé de moins de 30 jours est en cache ET qu'aucun nouveau relevé n'est demandé (`refresh`),
+ *   sinon le coût d'une page de résultats en direct (`SERP_LIVE_COST_PER_PAGE_USD`, la même estimation que celle du plafond
+ *   DataForSEO dans `getSerpTop10`, qui ignore le cache quand `refresh` est demandé) ;
  * - IA : le coût maximal que le client IA estime avant envoi pour son plafond (`estimateMaxCostUsd` : entrée au prix plein,
  *   sortie au plafond de jetons), sur la plus longue demande possible, multiplié par 2 (une réponse mal formée est redemandée une fois).
  * Le total est arrondi par excès au centime. Aucun effet de bord : rien n'est appelé, rien n'est écrit.
@@ -125,6 +126,11 @@ export async function getBriefQuote(
     locationCode: number | null;
     languageCode: string;
     profile: SiteWritingProfile | null;
+    /**
+     * Nouveau relevé demandé (`refresh` de la construction) : le cache est ignoré, comme le fait `getSerpTop10`, et le relevé
+     * en direct est compté. Le devis et la garde `maxCostUsd` de la construction doivent recevoir la même valeur.
+     */
+    refresh?: boolean;
   },
   deps: BriefQuoteDeps = {},
 ): Promise<BriefQuoteView> {
@@ -132,7 +138,7 @@ export async function getBriefQuote(
   const state = ai.getAiState();
   const keyword = p.keyword.trim();
   let serpCachedAt: string | null = null;
-  if (keyword && p.locationCode !== null) {
+  if (keyword && p.locationCode !== null && !p.refresh) {
     const hit = await peekSerpTop10({ keyword, locationCode: p.locationCode, languageCode: p.languageCode }, { cache: deps.serpCache, now: deps.now });
     serpCachedAt = hit?.collectedAt ?? null;
   }

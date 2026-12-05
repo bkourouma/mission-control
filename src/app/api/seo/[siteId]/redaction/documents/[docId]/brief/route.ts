@@ -21,6 +21,7 @@ const briefRequestSchema = z.object({
  * Construit le brief du document à partir des 10 premiers résultats de Google, puis l'enregistre dans le document.
  * Actions payantes (relevé des résultats, appel IA) : site actif, IA configurée et plafond mensuel d'IA non atteint vérifiés avant toute dépense.
  * Avec `maxCostUsd` (devis confirmé) : 409 `cost_changed`, avec le devis à jour, si l'estimation dépasse désormais ce montant.
+ * L'estimation tient compte de `refresh` (relevé en direct compté même si un relevé est en cache), comme `GET …/brief/devis?refresh=1`.
  */
 export const POST = writingHandler(async (req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/brief">) => {
   const { siteId, docId } = await ctx.params;
@@ -36,7 +37,7 @@ export const POST = writingHandler(async (req: NextRequest, ctx: RouteContext<"/
 
   const profile = await getSiteProfile(site.id);
   if (body.maxCostUsd !== undefined) {
-    const quote = await getBriefQuote({ site, keyword: document.keyword, locationCode, languageCode: document.languageCode, profile }, { ai: defaultAiPort });
+    const quote = await getBriefQuote({ site, keyword: document.keyword, locationCode, languageCode: document.languageCode, profile, refresh: body.refresh === true }, { ai: defaultAiPort });
     const changed = briefCostChangedMessage(quote, body.maxCostUsd);
     if (changed) return json({ error: changed, code: "cost_changed", quote }, 409);
   }

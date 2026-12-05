@@ -2,11 +2,13 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronRight, Loader2, Plus, Search, Trash2, TriangleAlert, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
+import { questionDetailsFor } from "@/lib/seo/writing/brief-questions";
 import { TONE_LEVELS, type ContentBrief, type BriefTopic } from "@/lib/seo/writing/types";
 import {
   BRIEF_TEXT_LIMITS,
@@ -20,6 +22,7 @@ import {
   isBriefEmpty,
   moveOutlineItem,
   moveQuestion,
+  questionOriginLabel,
   readabilityTargetLabel,
   removeOutlineItem,
   removeQuestion,
@@ -396,6 +399,7 @@ function TermsSection({ brief, apply, errors, clearError }: SectionProps) {
 /* -------------------------------------------------------------------------- */
 
 function QuestionsSection({ brief, apply, errors }: SectionProps) {
+  const details = questionDetailsFor(brief.questions, brief.questionDetails);
   return (
     <SectionShell title="Questions à traiter" summary={String(brief.questions.length)}>
       {brief.questions.length === 0 ? (
@@ -405,6 +409,9 @@ function QuestionsSection({ brief, apply, errors }: SectionProps) {
           {brief.questions.map((q, i) => (
             <li key={`${q}-${i}`} className="flex min-w-0 items-center gap-1 rounded-md border border-border/60 py-1 pl-2 pr-1">
               <span className="min-w-0 flex-1 break-words text-sm">{q}</span>
+              <Badge variant={details[i]!.origin === "google" ? "secondary" : "outline"} className="shrink-0 font-normal">
+                {questionOriginLabel(details[i]!)}
+              </Badge>
               <MoveButtons index={i} count={brief.questions.length} noun={`la question ${i + 1}`} onMove={(d) => apply("question-row", moveQuestion(brief, i, d))} />
               <Button type="button" variant="ghost" size="icon-sm" onClick={() => apply("question-row", removeQuestion(brief, i))} aria-label={`Retirer la question ${i + 1}`}>
                 <Trash2 aria-hidden />

@@ -10,7 +10,9 @@ import {
   expectedDomainNote,
   groupSuggestions,
   hostOf,
+  optimizePrefill,
   optimizeReducer,
+  PREFILL_URL_MAX,
   suggestionCopyText,
   validateOptimizeForm,
 } from "./optimize-logic";
@@ -126,5 +128,25 @@ describe("optimizeReducer", () => {
   it("une réponse tardive après annulation est ignorée", () => {
     const idle = optimizeReducer({ phase: "running" }, { type: "cancel" });
     expect(optimizeReducer(idle, { type: "success", result })).toBe(idle);
+  });
+});
+
+describe("optimizePrefill (lien « Optimiser cette page »)", () => {
+  it("reprend une adresse http(s) et un mot-clé valides", () => {
+    expect(optimizePrefill({ url: " https://exemple.fr/page?x=1 ", motcle: "  assurance   auto " })).toEqual({ url: "https://exemple.fr/page?x=1", keyword: "assurance auto" });
+  });
+  it("sans paramètre : champs vides", () => {
+    expect(optimizePrefill({})).toEqual({ url: "", keyword: "" });
+    expect(optimizePrefill(undefined)).toEqual({ url: "", keyword: "" });
+  });
+  it("refuse les adresses non http(s) ou trop longues", () => {
+    expect(optimizePrefill({ url: "javascript:alert(1)" }).url).toBe("");
+    expect(optimizePrefill({ url: "ftp://exemple.fr/a" }).url).toBe("");
+    expect(optimizePrefill({ url: "exemple.fr/page" }).url).toBe("");
+    expect(optimizePrefill({ url: `https://exemple.fr/${"a".repeat(PREFILL_URL_MAX)}` }).url).toBe("");
+  });
+  it("refuse un mot-clé trop long et les paramètres répétés", () => {
+    expect(optimizePrefill({ motcle: "m".repeat(201) }).keyword).toBe("");
+    expect(optimizePrefill({ url: ["https://a.fr", "https://b.fr"], motcle: ["a", "b"] })).toEqual({ url: "", keyword: "" });
   });
 });

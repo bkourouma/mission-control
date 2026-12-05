@@ -893,6 +893,28 @@ describe("sensibilité des notes", () => {
   });
 });
 
+describe("pages connues du site (knownInternalUrls)", () => {
+  const html = '<h1>Titre</h1><p>Un texte avec <a href="/connue">un lien</a> et <a href="/inconnue">un autre</a>.</p>';
+  const brief = VOYAGE_BRIEF;
+  const verdict = (known: string[] | undefined) =>
+    analyzeContent({ html, brief, siteDomain: "exemple.fr", knownInternalUrls: known }).details.seo;
+
+  it("sans pages connues : les deux liens relatifs comptent", () => {
+    expect(verdict(undefined).internalLinks).toBe(2);
+  });
+
+  it("avec pages connues : seul le lien vers une page connue compte, le résultat suit la liste (cache compris)", () => {
+    const first = ["https://exemple.fr/connue"];
+    const a = verdict(first);
+    expect(a.internalLinks).toBe(1);
+    expect(a.unknownInternalLinks).toEqual(["/inconnue"]);
+    const b = verdict(["https://exemple.fr/connue", "https://exemple.fr/inconnue"]);
+    expect(b.internalLinks).toBe(2);
+    expect(b.unknownInternalLinks).toEqual([]);
+    expect(verdict(undefined).internalLinks).toBe(2);
+  });
+});
+
 describe("entrées pathologiques (durée)", () => {
   it("scoreContent termine vite sur un paragraphe de 100 000 « . »", () => {
     const html = `<p>${". ".repeat(100_000)}</p>`;

@@ -132,17 +132,20 @@ export interface OptimizeScreenProps {
   context: WritingScreenContext;
   api?: WritingApi;
   computeScores?: ComputeScores;
+  /** Valeurs initiales (lien « Optimiser cette page », déjà validées par `optimizePrefill`) : rien n'est lancé automatiquement. */
+  initialUrl?: string;
+  initialKeyword?: string;
 }
 
 /** Écran « Optimiser une page » : lit une page publiée du site puis propose des corrections. */
-export function OptimizeScreen({ context, api: apiProp, computeScores: scoresProp }: OptimizeScreenProps) {
+export function OptimizeScreen({ context, api: apiProp, computeScores: scoresProp, initialUrl = "", initialKeyword = "" }: OptimizeScreenProps) {
   const defaultApi = useMemo(() => createWritingApi(context.siteId), [context.siteId]);
   const api = apiProp ?? defaultApi;
   const computeScores = scoresProp ?? defaultComputeScores;
 
   const ids = useId();
-  const [url, setUrl] = useState("");
-  const [keyword, setKeyword] = useState("");
+  const [url, setUrl] = useState(initialUrl);
+  const [keyword, setKeyword] = useState(initialKeyword);
   const [errors, setErrors] = useState<OptimizeFormErrors>({});
   const [state, dispatch] = useReducer(optimizeReducer, { phase: "idle" });
   const controllerRef = useRef<AbortController | null>(null);

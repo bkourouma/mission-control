@@ -96,6 +96,7 @@ export const wordpressPublishRequestSchema = z.strictObject(
       .max(WP_LIMITS.excerptMax, `L'extrait ne doit pas dépasser ${WP_LIMITS.excerptMax} caractères.`)
       .default(""),
     createNew: z.boolean({ error: "Valeur invalide." }).optional(),
+    includeStructuredData: z.boolean({ error: "Valeur invalide." }).default(false),
   },
   { error: "Corps de requête invalide." },
 );

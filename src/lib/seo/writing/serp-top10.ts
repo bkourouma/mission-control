@@ -10,6 +10,11 @@
  * Forme à confirmer au premier appel réel : la réponse est SUPPOSÉE d'après la documentation
  * (`result[0].items[]` avec `type: "organic"`, `rank_group`, `rank_absolute`, `url`, `domain`, `title`, `description`).
  * Si la forme réelle diffère, on corrige `parseSerpTop10`, jamais ailleurs.
+ *
+ * Forme à confirmer au premier appel réel (questions Google, lues dans la MÊME réponse, sans appel ni paramètre en plus) :
+ * - `items[]` contient un élément `type: "people_also_ask"` dont `items[]` liste des `type: "people_also_ask_element"` avec `title` ;
+ * - `items[]` contient un élément `type: "related_searches"` dont `items` est un tableau de chaînes (des objets avec `title` sont aussi acceptés).
+ * Absents ou malformés : listes vides. Voir `parseSerpQuestions`.
  */
 import { DEFAULT_MONTHLY_CAP_USD, loadCredentials, roundUsd, type EnvLike } from "@/lib/dataforseo/config";
 import { resolveOrganicLink } from "@/lib/dataforseo/domain";
@@ -27,9 +32,12 @@ import { asArray, asRecord, num, str } from "@/lib/dataforseo/util";
 import { HttpError } from "@/lib/http";
 import { LABS_CACHE_KINDS, SERP_LIVE_COST_PER_PAGE_USD, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
 import { normalizeKeyword } from "@/lib/seo/keywords-research/types";
+import { cleanQuestionText, questionKey } from "./brief-questions";
 import { isLabsCacheFresh } from "@/lib/seo/rank-types";
 
 export const SERP_TOP_SIZE = 10;
+/** Nombre maximal de questions « Autres questions posées » et de recherches associées conservées (chacune). */
+export const SERP_QUESTIONS_LIMIT = 10;
 /** Nom du service dans le compteur de dépense DataForSEO. */
 export const SERP_TOP10_SERVICE = "serp_live_top10";
 const SERP_LIVE_PATH = "/serp/google/organic/live/advanced";
@@ -49,6 +57,10 @@ export interface SerpTop10Result {
   locationCode: number;
   languageCode: string;
   rows: SerpTopRow[];
+  /** « Autres questions posées » de la page de résultats (10 au plus). Absent : relevé en cache d'avant cette lecture. */
+  peopleAlsoAsk?: string[];
+  /** Recherches associées de la page de résultats (10 au plus). Absent : voir `peopleAlsoAsk`. */
+  relatedSearches?: string[];
   /** Date du relevé (ISO). */
   collectedAt: string;
   fromCache: boolean;
@@ -100,6 +112,48 @@ export function parseSerpTop10(result: unknown): SerpTopRow[] {
   });
   found.sort((a, b) => a.rank - b.rank || a.order - b.order);
   return found.slice(0, SERP_TOP_SIZE).map((f, i) => ({ position: i + 1, ...f.row }));
+}
+
+export interface SerpQuestions {
+  peopleAlsoAsk: string[];
+  relatedSearches: string[];
+}
+
+/** Textes nettoyés (espaces, 300 caractères au plus), sans doublon (casse, accents, ponctuation finale), 10 au plus. */
+function cleanTexts(raw: unknown[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const value of raw) {
+    const text = cleanQuestionText(typeof value === "string" ? value : "");
+    const key = questionKey(text);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length >= SERP_QUESTIONS_LIMIT) break;
+  }
+  return out;
+}
+
+/**
+ * Résultat d'une tâche (`result[0]`) → « Autres questions posées » et recherches associées. Lecture défensive :
+ * élément absent, forme inattendue ou texte vide donnent une liste vide, jamais une erreur.
+ */
+export function parseSerpQuestions(result: unknown): SerpQuestions {
+  const paa: unknown[] = [];
+  const related: unknown[] = [];
+  for (const raw of asArray(asRecord(result)?.items)) {
+    const item = asRecord(raw);
+    if (!item) continue;
+    if (item.type === "people_also_ask") {
+      for (const sub of asArray(item.items)) {
+        const el = asRecord(sub);
+        if (el && (el.type === undefined || el.type === "people_also_ask_element")) paa.push(str(el.title));
+      }
+    } else if (item.type === "related_searches") {
+      for (const sub of asArray(item.items)) related.push(typeof sub === "string" ? sub : str(asRecord(sub)?.title));
+    }
+  }
+  return { peopleAlsoAsk: cleanTexts(paa), relatedSearches: cleanTexts(related) };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -174,6 +228,11 @@ export function createMemorySerpTopCache(): MemorySerpTopCache {
   };
 }
 
+/** Liste de textes d'une charge utile ; absente ou illisible (entrée antérieure) : liste vide. */
+function textsFromPayload(value: unknown): string[] {
+  return cleanTexts(Array.isArray(value) ? value : []);
+}
+
 function rowsFromPayload(payload: unknown): SerpTopRow[] | null {
   const rec = asRecord(payload);
   if (!rec || rec.v !== 1 || !Array.isArray(rec.rows)) return null;
@@ -235,7 +294,18 @@ export async function getSerpTop10(
       if (hit && isLabsCacheFresh(hit.collectedAt, now())) {
         const rows = rowsFromPayload(hit.payload);
         if (rows) {
-          return { keyword, locationCode, languageCode, rows, collectedAt: hit.collectedAt.toISOString(), fromCache: true, costUsd: 0 };
+          const rec = asRecord(hit.payload);
+          return {
+            keyword,
+            locationCode,
+            languageCode,
+            rows,
+            peopleAlsoAsk: textsFromPayload(rec?.peopleAlsoAsk),
+            relatedSearches: textsFromPayload(rec?.relatedSearches),
+            collectedAt: hit.collectedAt.toISOString(),
+            fromCache: true,
+            costUsd: 0,
+          };
         }
       }
     }
@@ -282,18 +352,19 @@ export async function getSerpTop10(
     }
 
     const rows = parseSerpTop10(first);
+    const { peopleAlsoAsk, relatedSearches } = parseSerpQuestions(first);
     const collectedAt = now();
     // La réponse est conservée dès qu'elle arrive : elle est déjà payée.
     try {
       await cache.put(target, locationCode, languageCode, {
-        payload: { v: 1, rows, collectedAt: collectedAt.toISOString() },
+        payload: { v: 1, rows, peopleAlsoAsk, relatedSearches, collectedAt: collectedAt.toISOString() },
         itemCount: rows.length,
         collectedAt,
       });
     } finally {
       await ledger.record({ service: SERP_TOP10_SERVICE, costUsd: spent, taskId, at: now() });
     }
-    return { keyword, locationCode, languageCode, rows, collectedAt: collectedAt.toISOString(), fromCache: false, costUsd: spent };
+    return { keyword, locationCode, languageCode, rows, peopleAlsoAsk, relatedSearches, collectedAt: collectedAt.toISOString(), fromCache: false, costUsd: spent };
   }
 
   const promise = run().finally(() => {

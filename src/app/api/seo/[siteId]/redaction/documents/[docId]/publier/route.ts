@@ -16,5 +16,5 @@ export const GET = wordpressHandler(async (_req: NextRequest, ctx: RouteContext<
 export const POST = wordpressHandler(async (req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/publier">) => {
   const { siteId, docId } = await ctx.params;
   const body = await readBoundedJson(req, { maxBytes: SMALL_BODY_MAX_BYTES });
-  return json(await publishDocument(siteId, docId, body));
+  return json(await publishDocument(siteId, docId, body, { writeSeoPluginFields: true }));
 });

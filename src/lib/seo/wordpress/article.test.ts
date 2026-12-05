@@ -119,3 +119,41 @@ describe("suggestExcerpt", () => {
     expect(suggestExcerpt("Juste du texte")).toBe("Juste du texte");
   });
 });
+
+describe("buildPostPayload : slug et données structurées", () => {
+  const ld = '{"@context":"https://schema.org","@type":"Article","headline":"</script><b>x</b>"}';
+
+  it("sans les nouveaux paramètres : résultat identique à l'ancien (aucune clé slug)", () => {
+    const p = buildPostPayload(base);
+    expect(p).toEqual({ title: "Mon titre", contentHtml: "<p>Bonjour</p>", excerpt: "", categoryIds: [], tagIds: [] });
+    expect(Object.keys(p)).not.toContain("slug");
+    expect(buildPostPayload({ ...base, slug: null, structuredData: null })).toEqual(p);
+  });
+  it("transmet un slug valide, ignore un slug invalide", () => {
+    expect(buildPostPayload({ ...base, slug: " choisir-son-syndic " }).slug).toBe("choisir-son-syndic");
+    for (const bad of ["Mauvais Slug", "a/b", "-x", "x--y", "é", "", "a".repeat(201)]) {
+      expect(buildPostPayload({ ...base, slug: bad })).not.toHaveProperty("slug");
+    }
+  });
+  it("ajoute le JSON-LD à la fin du contenu, re-sérialisé et sans « < » dans le JSON", () => {
+    const p = buildPostPayload({ ...base, structuredData: ld });
+    expect(p.contentHtml.startsWith('<p>Bonjour</p>\n<script type="application/ld+json">')).toBe(true);
+    expect(p.contentHtml.endsWith("</script>")).toBe(true);
+    expect(p.contentHtml.match(/<\/script>/g)).toHaveLength(1);
+    const json = p.contentHtml.slice(p.contentHtml.indexOf(">", p.contentHtml.indexOf("<script")) + 1, -"</script>".length);
+    expect(JSON.parse(json).headline).toBe("</script><b>x</b>");
+  });
+  it("ignore un JSON-LD invalide", () => {
+    expect(buildPostPayload({ ...base, structuredData: "pas du json" }).contentHtml).toBe("<p>Bonjour</p>");
+  });
+  it("le texte du document ne peut pas injecter de script : seul le bloc JSON-LD est ajouté", () => {
+    const p = buildPostPayload({ ...base, contentHtml: "<p>a</p><script>alert(1)</script>", structuredData: '{"@type":"Article"}' });
+    expect(p.contentHtml).not.toContain("alert(1)");
+    expect(p.contentHtml.match(/<script/g)).toHaveLength(1);
+  });
+  it("refuse un contenu trop long une fois le JSON-LD ajouté", () => {
+    const html = `<p>${"a".repeat(WP_LIMITS.contentMaxChars - 20)}</p>`;
+    expect(() => buildPostPayload({ ...base, contentHtml: html })).not.toThrow();
+    expect(() => buildPostPayload({ ...base, contentHtml: html, structuredData: '{"@type":"Article","name":"un nom assez long pour dépasser"}' })).toThrow(WordPressError);
+  });
+});

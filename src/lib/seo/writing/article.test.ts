@@ -145,6 +145,31 @@ describe("buildArticleRequest", () => {
     expect(user).toContain(`<${DATA_TAG} source="consigne">\nParlez des tarifs.\n</${DATA_TAG}>`);
   });
 
+  it("sans source : consigne de ne citer aucune source ni inventer de chiffre", () => {
+    for (const sources of [undefined, [], [{ titre: "x", url: "  " }]]) {
+      const { user } = buildArticleRequest(makeInput({ sources }));
+      expect(user).toContain("aucune source n'est fournie");
+      expect(user).toContain("n'inventez aucun chiffre");
+      expect(user).not.toContain('source="sources"');
+    }
+  });
+
+  it("avec des sources : liste encadrée comme données, seules ces sources peuvent être citées", () => {
+    const { user, system } = buildArticleRequest(
+      makeInput({ sources: [{ titre: "Rapport annuel", url: "https://exemple.org/rapport" }, { titre: "", url: "https://autre.example/page" }] }),
+    );
+    expect(user).toContain("UNIQUEMENT ces sources");
+    expect(user).toContain(`<${DATA_TAG} source="sources">\n- Rapport annuel — https://exemple.org/rapport\n- (sans titre) — https://autre.example/page\n</${DATA_TAG}>`);
+    expect(user).not.toContain("aucune source n'est fournie");
+    // Le préfixe stable (system) ne contient jamais les sources : le cache du fournisseur reste valable.
+    expect(system.map((b) => b.text).join("\n")).not.toContain("exemple.org");
+  });
+
+  it("une source hostile reste une donnée : balise de fermeture neutralisée", () => {
+    const { user } = buildArticleRequest(makeInput({ sources: [{ titre: HOSTILE, url: "https://exemple.org/x" }] }));
+    expect(user.split(`</${DATA_TAG}>`).length - 1).toBe(user.split(`<${DATA_TAG} `).length - 1);
+  });
+
   it("sans consigne, aucun bloc consigne", () => {
     expect(buildArticleRequest(makeInput({ instruction: "   " })).user).not.toContain('source="consigne"');
   });

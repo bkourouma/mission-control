@@ -25,6 +25,16 @@ export interface ScoreContentInput {
   keyword?: string;
   /** Domaine du site (« exemple.fr »), pour reconnaître les liens internes. Les liens relatifs sont toujours internes. */
   siteDomain?: string;
+  /**
+   * Adresses des pages indexables du site (dernier audit) : quand la liste est renseignée et non vide, un lien interne
+   * ne compte que s'il pointe vers l'une d'elles (voir seo.ts). Absent ou vide : comportement historique.
+   */
+  knownInternalUrls?: readonly string[];
+  /**
+   * Vrai quand `knownInternalUrls` est une liste TRONQUÉE (index borné à 2 000 pages) : un lien interne absent de la liste
+   * n'est alors pas forcément inconnu ; il compte comme lien interne normal et n'est pas signalé. Sans effet sans liste.
+   */
+  knownInternalUrlsTruncated?: boolean;
   /** Ton visé (fiche du site). Absent : `brief.tone`. */
   targetTone?: ToneLevel;
 }

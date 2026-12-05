@@ -1,0 +1,23 @@
+{
+  "keyword": "logiciel syndic",
+  "type": "organic",
+  "items": [
+    { "type": "organic", "rank_group": 1, "rank_absolute": 1, "url": "https://www.exemple.fr/syndic", "domain": "www.exemple.fr", "title": "Logiciel de syndic", "description": "Description" },
+    {
+      "type": "people_also_ask",
+      "rank_group": 1,
+      "rank_absolute": 2,
+      "items": [
+        { "type": "people_also_ask_element", "title": "Quel est le meilleur logiciel de syndic ?", "expanded_element": [{ "type": "people_also_ask_expanded_element", "url": "https://a.fr" }] },
+        { "type": "people_also_ask_element", "title": "  Combien coûte   un logiciel de syndic ?  " },
+        { "type": "people_also_ask_element", "title": "quel est le meilleur logiciel de syndic" },
+        { "type": "people_also_ask_element", "title": "" },
+        { "type": "people_also_ask_element" },
+        { "type": "autre_chose", "title": "Élément d'un autre type, ignoré" },
+        42,
+        null
+      ]
+    },
+    { "type": "related_searches", "rank_group": 1, "rank_absolute": 9, "items": ["logiciel syndic gratuit", "Logiciel Syndic Gratuit", "logiciel syndic bénévole", "", 7, { "title": "syndic en ligne" }, { "x": 1 }] }
+  ]
+}

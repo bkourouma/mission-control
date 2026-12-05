@@ -4,12 +4,14 @@
  * Chaque opération renvoie un NOUVEAU brief : `{ ok: true, brief }`. Une saisie invalide renvoie
  * `{ ok: false, error }` (message français, à afficher sous le champ) et ne modifie rien.
  */
+import { MAX_BRIEF_QUESTIONS, questionDetailsFor } from "@/lib/seo/writing/brief-questions";
 import {
   BRIEF_AI_LIMITS,
   READABILITY_LEVELS,
   WORD_COUNT_BOUNDS,
   isToneLevel,
   type BriefOutlineItem,
+  type BriefQuestion,
   type BriefTerm,
   type ContentBrief,
 } from "@/lib/seo/writing/types";
@@ -137,19 +139,22 @@ export function sortTermsByWeight(terms: readonly BriefTerm[]): BriefTerm[] {
 /* Questions                                                                   */
 /* -------------------------------------------------------------------------- */
 
+/** Une question saisie à la main reçoit l'origine « manual » : jamais présentée comme vue dans Google ni comme proposée par l'IA. */
 export function addQuestion(brief: ContentBrief, question: string): BriefEdit {
   const text = cleanText(question);
   if (!text) return fail("Saisissez une question.");
   if (text.length > BRIEF_TEXT_LIMITS.question) return fail(`Une question ne peut pas dépasser ${BRIEF_TEXT_LIMITS.question} caractères.`);
-  if (brief.questions.length >= BRIEF_AI_LIMITS.questions) return fail(`Le brief ne peut pas contenir plus de ${BRIEF_AI_LIMITS.questions} questions.`);
+  if (brief.questions.length >= MAX_BRIEF_QUESTIONS) return fail(`Le brief ne peut pas contenir plus de ${MAX_BRIEF_QUESTIONS} questions.`);
   const key = normalizeTermKey(text);
   if (brief.questions.some((q) => normalizeTermKey(q) === key)) return fail("Cette question figure déjà dans la liste.");
-  return done({ ...brief, questions: [...brief.questions, text] });
+  const details = questionDetailsFor(brief.questions, brief.questionDetails);
+  return done({ ...brief, questions: [...brief.questions, text], questionDetails: [...details, { text, origin: "manual", kind: "question" }] });
 }
 
 export function removeQuestion(brief: ContentBrief, index: number): BriefEdit {
   if (!Number.isInteger(index) || index < 0 || index >= brief.questions.length) return fail("Cette question n'existe plus.");
-  return done({ ...brief, questions: brief.questions.filter((_, i) => i !== index) });
+  const details = questionDetailsFor(brief.questions, brief.questionDetails);
+  return done({ ...brief, questions: brief.questions.filter((_, i) => i !== index), questionDetails: details.filter((_, i) => i !== index) });
 }
 
 function moveInArray<T>(items: readonly T[], index: number, direction: -1 | 1): T[] | null {
@@ -164,7 +169,15 @@ function moveInArray<T>(items: readonly T[], index: number, direction: -1 | 1): 
 export function moveQuestion(brief: ContentBrief, index: number, direction: -1 | 1): BriefEdit {
   const questions = moveInArray(brief.questions, index, direction);
   if (!questions) return fail("Ce déplacement n'est pas possible.");
-  return done({ ...brief, questions });
+  const questionDetails = moveInArray(questionDetailsFor(brief.questions, brief.questionDetails), index, direction) ?? [];
+  return done({ ...brief, questions, questionDetails });
+}
+
+/** Libellé du badge d'origine d'une question du brief. */
+export function questionOriginLabel(detail: Pick<BriefQuestion, "origin" | "kind">): string {
+  if (detail.origin === "manual") return "Ajoutée à la main";
+  if (detail.origin !== "google") return "Proposée par l'IA";
+  return detail.kind === "related_search" ? "Recherche associée dans Google" : "Vue dans Google";
 }
 
 /* -------------------------------------------------------------------------- */

@@ -199,7 +199,10 @@ describe("routes des documents de rédaction", () => {
     expect(disposition).toContain("filename*=UTF-8''guide-de-l-%C3%A9t%C3%A9-%C3%A0-lire-vite.html");
     const text = await html.text();
     expect(text).toContain("Récent");
-    expect(text).not.toMatch(/evil|onclick|<script/);
+    // Seul script admis : le bloc de données structurées généré (JSON-LD), jamais un script venu du contenu.
+    expect(text).toContain('<script type="application/ld+json">');
+    const withoutJsonLd = text.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, "");
+    expect(withoutJsonLd).not.toMatch(/evil|onclick|<script/);
     expect(text).toContain("<title>Guide de l&#39;été : à lire &lt;vite&gt;</title>");
 
     const old = await (await get(`?format=html&version=${v.version.id}`)).text();

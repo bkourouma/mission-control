@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { canSubmit, describeStatus, formatSentAt, parseNewTagsInput, publishErrorHint, toggleId } from "./publish-logic";
+import {
+  canSubmit,
+  describeSeoFields,
+  describeSlug,
+  describeStatus,
+  describeStructuredData,
+  formatSentAt,
+  parseNewTagsInput,
+  publishErrorHint,
+  toggleId,
+} from "./publish-logic";
 
 describe("parseNewTagsInput", () => {
   it("sépare, nettoie et dédoublonne", () => {
@@ -82,5 +92,37 @@ describe("canSubmit : texte non enregistré", () => {
     const { canSubmit } = await import("./publish-logic");
     expect(canSubmit({ configured: true, canSend: true, busy: false, saved: false })).toMatchObject({ ok: false });
     expect(canSubmit({ configured: true, canSend: true, busy: false, saved: true })).toMatchObject({ ok: true });
+  });
+});
+
+describe("messages sur les champs SEO, les données structurées et le slug", () => {
+  it("accepté : message de réussite avec le nom de l'extension", () => {
+    expect(describeSeoFields({ plugin: "yoast", status: "accepted", message: "" })).toEqual({
+      tone: "ok",
+      text: "Le titre SEO et la méta-description ont été transmis à Yoast SEO.",
+    });
+    expect(describeSeoFields({ plugin: "rank_math", status: "accepted", message: "" })?.text).toContain("Rank Math");
+  });
+  it("refusé ou en erreur : invite à les renseigner dans WordPress", () => {
+    const refused = describeSeoFields({ plugin: "rank_math", status: "refused", message: "" });
+    expect(refused?.tone).toBe("warn");
+    expect(refused?.text).toContain("renseignez-les dans WordPress");
+    expect(describeSeoFields({ plugin: "yoast", status: "error", message: "" })?.text).toContain("renseignez-les dans WordPress");
+  });
+  it("aucune extension détectée : information ; rien à transmettre ou absent : aucun message", () => {
+    expect(describeSeoFields({ plugin: null, status: "not_detected", message: "" })).toMatchObject({ tone: "info" });
+    expect(describeSeoFields({ plugin: null, status: "not_detected", message: "" })?.text).toContain("Aucune extension");
+    expect(describeSeoFields({ plugin: null, status: "nothing_to_send", message: "" })).toBeNull();
+    expect(describeSeoFields({ plugin: null, status: "not_requested", message: "" })).toBeNull();
+    expect(describeSeoFields(undefined)).toBeNull();
+  });
+  it("données structurées : rien si non demandées, avertissement si ajoutées, mention si absentes", () => {
+    expect(describeStructuredData(false, false)).toBeNull();
+    expect(describeStructuredData(true, true)).toContain("vérifiez l'article après l'envoi");
+    expect(describeStructuredData(true, false)).toContain("n'ont pas été ajoutées");
+  });
+  it("slug affiché ou explication", () => {
+    expect(describeSlug("mon-slug")).toBe("Adresse de l'article (slug) : mon-slug");
+    expect(describeSlug(null)).toContain("Aucune adresse");
   });
 });

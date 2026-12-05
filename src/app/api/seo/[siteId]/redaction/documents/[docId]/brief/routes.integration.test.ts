@@ -77,6 +77,8 @@ beforeEach(async () => {
     collectedAt: "2026-10-20T10:00:00.000Z",
     fromCache: false,
     costUsd: 0.002,
+    peopleAlsoAsk: ["Quel est le tarif d'un plombier ?"],
+    relatedSearches: [],
   });
   reader.readCompetitorPages.mockReset().mockResolvedValue({ pages: [page(1), page(2)], failures: [] });
 });
@@ -108,6 +110,8 @@ describe("POST /api/seo/[siteId]/redaction/documents/[docId]/brief", () => {
     expect(body.brief.keyword).toBe("plombier lyon");
     expect(body.brief.outline).toEqual([{ level: 2, title: "Les tarifs" }]);
     expect(body.brief.topics[0].pageCount).toBe(2);
+    expect(body.brief.questions).toEqual(["Quel est le tarif d'un plombier ?", "Combien ça coûte ?"]);
+    expect(body.brief.questionDetails!.map((q) => q.origin)).toEqual(["google", "ai"]);
     expect(body.brief.sources).toHaveLength(2);
     expect(body.unreadable).toEqual([]);
     expect(body.serp).toMatchObject({ count: 2, fromCache: false });

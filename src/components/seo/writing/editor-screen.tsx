@@ -32,6 +32,7 @@ import {
   isBriefReady,
   isDirty,
   loadErrorMessage,
+  profileAuthorOf,
   resolveCompute,
   resolveGeneration,
   sameLiveResult,
@@ -40,27 +41,34 @@ import {
   shouldWarnBeforeUnload,
   snapshotOf,
   statusChoices,
+  structuredOf,
   wordCountLabel,
   type DocumentSnapshot,
+  type StructuredState,
   type LiveResult,
 } from "./editor-screen-logic";
 import { ExportMenu } from "./export-menu";
 import { GenerationPanel } from "./generation-panel";
+import { InternalLinksPanel } from "./internal-links-panel";
 import { computeLiveAnalysis } from "./live-scores";
 import type { OriginalityHighlightSource } from "./originality/highlight-logic";
 import { OriginalityPanel } from "./originality/originality-panel";
 import { applyRewriteChange, type RewriteApplyChange } from "./originality/rewrite";
+import { PublicationPanel } from "./publication-panel";
+import { publicationFieldsOf, samePublication, type PublicationFields } from "./publication-logic";
 import { ScoresPanel } from "./scores-panel";
 import { SelectionCommandBar } from "./selection-command-bar";
 import { TitlesPanel } from "./titles-panel";
 import { VersionsPanel } from "./versions-panel";
 
-type SideTab = "notes" | "brief" | "titles" | "originality" | "versions";
+type SideTab = "notes" | "brief" | "titles" | "links" | "publication" | "originality" | "versions";
 
 const SIDE_TABS: { value: SideTab; label: string }[] = [
   { value: "notes", label: "Notes" },
   { value: "brief", label: "Brief" },
   { value: "titles", label: "Titres" },
+  { value: "links", label: "Liens" },
+  { value: "publication", label: "Publication" },
   { value: "originality", label: "Originalité" },
   { value: "versions", label: "Versions" },
 ];
@@ -172,6 +180,9 @@ function EditorWorkspace({
   const [content, setContent] = useState(initial.content);
   const [status, setStatus] = useState<WritingDocStatus>(initial.status);
   const [brief, setBrief] = useState<ContentBrief>(initial.brief);
+  const [publication, setPublication] = useState<PublicationFields>(() => publicationFieldsOf(initial));
+  // Données structurées (JSON-LD) et constats : recalculés par le serveur à chaque enregistrement.
+  const [structured, setStructured] = useState<StructuredState>(() => structuredOf(initial));
   const [saved, setSavedState] = useState<DocumentSnapshot>(() => snapshotOf(initial));
   const savedRef = useRef(saved);
   const setSaved = useCallback((snapshot: DocumentSnapshot) => {
@@ -179,7 +190,7 @@ function EditorWorkspace({
     setSavedState(snapshot);
   }, []);
 
-  const current = useMemo<DocumentSnapshot>(() => ({ title, content, status, brief }), [title, content, status, brief]);
+  const current = useMemo<DocumentSnapshot>(() => ({ title, content, status, brief, publication }), [title, content, status, brief, publication]);
   const currentRef = useRef(current);
   useEffect(() => {
     currentRef.current = current;
@@ -202,16 +213,20 @@ function EditorWorkspace({
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState<unknown>(undefined);
 
+  // Adresses des pages connues du dernier audit, une fois le panneau « Liens » analysé : le contrôle SEO s'appuie alors dessus.
+  const [knownUrls, setKnownUrls] = useState<readonly string[] | undefined>(undefined);
+  const [knownUrlsTruncated, setKnownUrlsTruncated] = useState(false);
+  const [profileAuthor, setProfileAuthor] = useState<{ name: string; bio: string } | null>(null);
   const [live, setLive] = useState<LiveResult | null>(null);
   const scores = live?.scores ?? null;
   // Texte pour lequel les notes affichées ont été calculées : différent du texte actuel = recalcul en attente.
-  const [scoredFor, setScoredFor] = useState<{ content: string; title: string; brief: ContentBrief } | null>(null);
+  const [scoredFor, setScoredFor] = useState<{ content: string; title: string; brief: ContentBrief; knownUrls: readonly string[] | undefined; knownUrlsTruncated: boolean } | null>(null);
   const computeRef = useRef(compute);
   useEffect(() => {
     computeRef.current = compute;
   }, [compute]);
 
-  const scoresPending = !scoredFor || scoredFor.content !== content || scoredFor.title !== title || scoredFor.brief !== brief;
+  const scoresPending = !scoredFor || scoredFor.content !== content || scoredFor.title !== title || scoredFor.brief !== brief || scoredFor.knownUrls !== knownUrls || scoredFor.knownUrlsTruncated !== knownUrlsTruncated;
   const dirty = isDirty(saved, current);
 
   /* ---- Enregistrement ---------------------------------------------------- */
@@ -229,8 +244,10 @@ function EditorWorkspace({
       setSaving(true);
       const job = (async () => {
         if (changes) {
-          await api.updateDocument(documentId, changes);
+          const updated = await api.updateDocument(documentId, changes);
           setSaved({ ...snapshot, status: changes.status ?? savedRef.current.status });
+          // Le serveur recalcule les données structurées quand le contenu, le titre ou la publication changent.
+          setStructured(structuredOf(updated));
         }
         if (version) {
           const request: SaveVersionRequest = { kind: version.kind, content: snapshot.content };
@@ -264,7 +281,7 @@ function EditorWorkspace({
       void persist();
     }, AUTOSAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [dirty, saving, generating, title, content, status, brief, persist]);
+  }, [dirty, saving, generating, title, content, status, brief, publication, persist]);
 
   // Réécriture anti-reprise acceptée : une version est créée dès que le contenu modifié est dans l'état de l'écran.
   const pendingRewriteVersion = useRef(false);
@@ -296,15 +313,31 @@ function EditorWorkspace({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const next = computeRef.current({ html: content, title, keyword: initial.keyword, brief, siteDomain: context.siteDomain });
+        const next = computeRef.current({ html: content, title, keyword: initial.keyword, brief, siteDomain: context.siteDomain, knownInternalUrls: knownUrls, knownInternalUrlsTruncated: knownUrlsTruncated });
         setLive((previous) => sameLiveResult(previous, next));
       } catch {
         // Un calcul qui échoue ne doit pas bloquer l'écriture : les dernières notes restent affichées.
       }
-      setScoredFor({ content, title, brief });
+      setScoredFor({ content, title, brief, knownUrls, knownUrlsTruncated });
     }, SCORES_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [content, title, brief, initial.keyword, context.siteDomain]);
+  }, [content, title, brief, initial.keyword, context.siteDomain, knownUrls, knownUrlsTruncated]);
+
+  // Auteur par défaut de la fiche du site : une indication, jamais bloquante (échec = aucune indication).
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getProfile()
+      .then((profile) => {
+        if (!cancelled) setProfileAuthor(profileAuthorOf(profile));
+      })
+      .catch(() => {
+        if (!cancelled) setProfileAuthor(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
 
   // Recalculé seulement quand l'analyse change (le moteur renvoie le même objet pour un contenu inchangé).
   const liveDetails = live?.details ?? null;
@@ -367,6 +400,9 @@ function EditorWorkspace({
       setContent(fresh.content);
     }
     setStatus(fresh.status);
+    // Les champs de publication de l'écran ne sont remplacés que s'ils n'ont pas été retouchés depuis le dernier enregistrement.
+    if (samePublication(savedRef.current.publication, currentRef.current.publication)) setPublication(publicationFieldsOf(fresh));
+    setStructured(structuredOf(fresh));
     setSaved(snapshotOf(fresh));
   }
 
@@ -384,6 +420,7 @@ function EditorWorkspace({
     setTitle(restored.title);
     setContent(restored.content);
     setSaved({ ...savedRef.current, title: restored.title, content: restored.content });
+    setStructured(structuredOf(restored));
     setVersionsKey((key) => key + 1);
   }
 
@@ -391,6 +428,15 @@ function EditorWorkspace({
     const options = html ? { html } : undefined;
     if (how === "replace") editorRef.current?.replaceSelection(text, options);
     else editorRef.current?.insertAfterSelection(text, options);
+  }
+
+  function onUsePublicationText(field: "seoTitle" | "metaDescription", text: string) {
+    setPublication((previous) => ({ ...previous, [field]: text }));
+    setTab("publication");
+  }
+
+  function onShowPassage(passage: { blockIndex: number; text: string }) {
+    editorRef.current?.showPassage(passage);
   }
 
   const tone = saveTone({ dirty, saving, failed: saveFailed, savedAt });
@@ -535,6 +581,35 @@ function EditorWorkspace({
               title={title}
               content={content}
               onApplyTitle={setTitle}
+              onUseTitle={(text) => onUsePublicationText("seoTitle", text)}
+              onUseDescription={(text) => onUsePublicationText("metaDescription", text)}
+            />
+          </div>
+          <div {...tabPanelProps(tabBase, "links")} hidden={tab !== "links"} className="min-w-0">
+            <InternalLinksPanel
+              api={api}
+              documentId={documentId}
+              siteId={context.siteId}
+              title={title}
+              getHtml={() => editorRef.current?.getHTML() ?? content}
+              onApplyHtml={(html) => void editorRef.current?.applyHtml(html)}
+              onShowPassage={onShowPassage}
+              onKnownUrlsChange={setKnownUrls}
+              onKnownUrlsTruncatedChange={setKnownUrlsTruncated}
+              disabled={generating}
+            />
+          </div>
+          <div {...tabPanelProps(tabBase, "publication")} hidden={tab !== "publication"} className="min-w-0">
+            <PublicationPanel
+              fields={publication}
+              onChange={setPublication}
+              documentTitle={title}
+              html={content}
+              structuredData={structured.data}
+              structuredDataFindings={structured.findings}
+              profileAuthor={profileAuthor}
+              onShowPassage={onShowPassage}
+              disabled={generating}
             />
           </div>
           <div {...tabPanelProps(tabBase, "originality")} hidden={tab !== "originality"} className="min-w-0">

@@ -1,0 +1,347 @@
+import { describe, expect, it } from "vitest";
+import {
+  MAX_LINK_SUGGESTIONS,
+  insertLinkInHtml,
+  knownInternalUrls,
+  pageExclusionReason,
+  planInternalLinks,
+  suggestIncomingLinks,
+  suggestOutgoingLinks,
+  urlKey,
+  type LinkDocument,
+  type LinkIndexPage,
+} from "./internal-links";
+
+const DOMAIN = "exemple.fr";
+
+function page(path: string, extra: Partial<LinkIndexPage> = {}): LinkIndexPage {
+  return {
+    url: `https://exemple.fr${path}`,
+    finalUrl: null,
+    title: null,
+    h1: null,
+    metaDescription: null,
+    inlinks: 0,
+    linkRank: null,
+    indexable: true,
+    statusCode: 200,
+    redirectChain: [],
+    canonical: null,
+    fetchError: null,
+    blockedByRobots: false,
+    contentType: "text/html; charset=utf-8",
+    keywords: [],
+    ...extra,
+  };
+}
+
+function doc(html: string, extra: Partial<LinkDocument> = {}): LinkDocument {
+  return { html, title: "Guide du crédit immobilier", keyword: "crédit immobilier", siteDomain: DOMAIN, ...extra };
+}
+
+const ARTICLE =
+  "<h1>Guide du crédit immobilier</h1>" +
+  "<p>Avant d'emprunter, comparez l'assurance emprunteur proposée par votre banque avec celle des courtiers. Le prêt à taux zéro reste un levier précieux.</p>" +
+  "<h2>Les frais annexes</h2>" +
+  "<p>Pensez aussi aux frais de notaire, qui pèsent lourd dans le budget d'un achat.</p>" +
+  "<ul><li>Le calcul des mensualités dépend de la durée choisie.</li></ul>";
+
+const PAGES: LinkIndexPage[] = [
+  page("/assurance-emprunteur", { title: "Assurance emprunteur : comparer les offres | ExempleBanque", h1: "Assurance emprunteur", inlinks: 12, linkRank: 60 }),
+  page("/pret-a-taux-zero", { title: "Le prêt à taux zéro en 2026", h1: "Prêt à taux zéro", keywords: ["prêt à taux zéro"] }),
+  page("/frais-de-notaire", { title: "Frais de notaire : le calcul détaillé", h1: "Frais de notaire" }),
+  page("/mensualites", { title: "Calculer ses mensualités", h1: "Mensualités d'un prêt", keywords: ["mensualités"] }),
+  page("/contact", { title: "Contact", h1: "Nous contacter" }),
+];
+
+describe("urlKey", () => {
+  it("ignore protocole, www, barre finale, fragment et paramètres de suivi", () => {
+    const key = urlKey("https://exemple.fr/blog/article");
+    expect(urlKey("http://www.exemple.fr/blog/article/")).toBe(key);
+    expect(urlKey("https://exemple.fr/blog/article?utm_source=x#haut")).toBe(key);
+    expect(urlKey("/blog/article/", DOMAIN)).toBe(key);
+    expect(urlKey("blog/article", "https://www.exemple.fr")).toBe(key);
+    expect(urlKey("https://exemple.fr/")).toBe("exemple.fr");
+  });
+  it("garde les paramètres utiles et la casse du chemin, rejette ce qui n'est pas http(s)", () => {
+    expect(urlKey("https://exemple.fr/liste?page=2")).toBe("exemple.fr/liste?page=2");
+    expect(urlKey("https://exemple.fr/Liste")).not.toBe(urlKey("https://exemple.fr/liste"));
+    expect(urlKey("mailto:a@b.fr")).toBeNull();
+    expect(urlKey("#ancre")).toBeNull();
+    expect(urlKey("/relatif")).toBeNull();
+  });
+});
+
+describe("pageExclusionReason et knownInternalUrls", () => {
+  it("accepte une page saine", () => {
+    expect(pageExclusionReason(page("/ok"))).toBeNull();
+  });
+  it("écarte erreurs, redirections, robots, noindex, canonique ailleurs et non HTML", () => {
+    expect(pageExclusionReason(page("/a", { statusCode: 404 }))).toBe("error");
+    expect(pageExclusionReason(page("/a", { statusCode: null }))).toBe("error");
+    expect(pageExclusionReason(page("/a", { fetchError: "Délai dépassé." }))).toBe("error");
+    expect(pageExclusionReason(page("/a", { statusCode: 301 }))).toBe("redirect");
+    expect(pageExclusionReason(page("/a", { redirectChain: ["https://exemple.fr/a"] }))).toBe("redirect");
+    expect(pageExclusionReason(page("/a", { finalUrl: "https://exemple.fr/b" }))).toBe("redirect");
+    expect(pageExclusionReason(page("/a", { blockedByRobots: true }))).toBe("blocked");
+    expect(pageExclusionReason(page("/a", { indexable: false }))).toBe("not_indexable");
+    expect(pageExclusionReason(page("/a", { canonical: "https://exemple.fr/autre" }))).toBe("canonical_elsewhere");
+    expect(pageExclusionReason(page("/a", { contentType: "application/pdf" }))).toBe("not_html");
+  });
+  it("une canonique vers soi-même (www, barre finale, relative) ne l'exclut pas", () => {
+    expect(pageExclusionReason(page("/a", { canonical: "https://www.exemple.fr/a/" }))).toBeNull();
+    expect(pageExclusionReason(page("/a", { canonical: "/a" }))).toBeNull();
+    expect(pageExclusionReason(page("/a", { finalUrl: "https://exemple.fr/a/" }))).toBeNull();
+  });
+  it("knownInternalUrls ne garde que les pages utilisables, sans doublon", () => {
+    const urls = knownInternalUrls([page("/a"), page("/a/"), page("/b", { statusCode: 404 }), page("/c", { indexable: false }), page("/d")]);
+    expect(urls).toEqual(["https://exemple.fr/a", "https://exemple.fr/d"]);
+  });
+});
+
+describe("suggestOutgoingLinks", () => {
+  it("propose des pages pertinentes avec une ancre exacte, un passage et des positions cohérentes", () => {
+    const out = suggestOutgoingLinks(PAGES, doc(ARTICLE));
+    const byUrl = new Map(out.map((s) => [s.url, s]));
+    expect([...byUrl.keys()].sort()).toEqual([
+      "https://exemple.fr/assurance-emprunteur",
+      "https://exemple.fr/frais-de-notaire",
+      "https://exemple.fr/mensualites",
+      "https://exemple.fr/pret-a-taux-zero",
+    ]);
+    for (const s of out) {
+      expect(s.passage).toContain(s.anchor);
+      expect(s.passage.slice(s.anchorOffset, s.anchorOffset + s.anchor.length)).toBe(s.anchor);
+      expect(s.score).toBeGreaterThanOrEqual(30);
+      expect(s.score).toBeLessThanOrEqual(100);
+      expect(insertLinkInHtml(ARTICLE, s)).toContain(`<a href="${s.url}">${s.anchor}</a>`);
+    }
+    expect(byUrl.get("https://exemple.fr/pret-a-taux-zero")?.anchor).toBe("prêt à taux zéro");
+    expect(byUrl.get("https://exemple.fr/pret-a-taux-zero")?.fromTrackedKeyword).toBe(true);
+    expect(byUrl.get("https://exemple.fr/assurance-emprunteur")?.anchor).toBe("assurance emprunteur");
+    expect(byUrl.get("https://exemple.fr/frais-de-notaire")?.anchor).toBe("frais de notaire");
+  });
+
+  it("est triée par score décroissant et déterministe", () => {
+    const a = suggestOutgoingLinks(PAGES, doc(ARTICLE));
+    const b = suggestOutgoingLinks([...PAGES].reverse(), doc(ARTICLE));
+    expect(a).toEqual(b);
+    for (let i = 1; i < a.length; i++) expect(a[i - 1]!.score).toBeGreaterThanOrEqual(a[i]!.score);
+  });
+
+  it("n'écrit jamais dans un titre ni dans un lien existant", () => {
+    const html = "<h2>Assurance emprunteur</h2><p>Voyez <a href=\"/autre\">l'assurance emprunteur</a> ici.</p>";
+    expect(suggestOutgoingLinks(PAGES, doc(html))).toEqual([]);
+    const withPlain = `${html}<p>L'assurance emprunteur se négocie.</p>`;
+    const out = suggestOutgoingLinks(PAGES, doc(withPlain));
+    expect(out).toHaveLength(1);
+    expect(out[0]!.passage).toBe("L'assurance emprunteur se négocie.");
+    expect(out[0]!.anchor).toBe("assurance emprunteur");
+  });
+
+  it("ne reprend pas dans l'ancre l'élision (« l'assurance » donne « assurance »)", () => {
+    const out = suggestOutgoingLinks(PAGES, doc("<p>Découvrez l'assurance emprunteur dès aujourd'hui.</p>", { title: "Assurance emprunteur : le guide" }));
+    expect(out[0]?.anchor).toBe("assurance emprunteur");
+  });
+
+  it("n'utilise jamais les pages exclues", () => {
+    const bad = [
+      page("/404", { title: "Assurance emprunteur", statusCode: 404 }),
+      page("/redir", { title: "Assurance emprunteur", statusCode: 301 }),
+      page("/noindex", { title: "Assurance emprunteur", indexable: false }),
+      page("/robots", { title: "Assurance emprunteur", blockedByRobots: true }),
+      page("/canon", { title: "Assurance emprunteur", canonical: "https://exemple.fr/ailleurs" }),
+      page("/pdf", { title: "Assurance emprunteur", contentType: "application/pdf" }),
+      page("/erreur", { title: "Assurance emprunteur", fetchError: "Délai dépassé." }),
+    ];
+    expect(suggestOutgoingLinks(bad, doc(ARTICLE))).toEqual([]);
+  });
+
+  it("pas d'auto-lien : sourceUrl (relatif ou absolu) et slug", () => {
+    const pages = [page("/assurance-emprunteur", { title: "Assurance emprunteur" }), page("/blog/mon-guide", { title: "Assurance emprunteur" })];
+    expect(suggestOutgoingLinks(pages, doc(ARTICLE, { sourceUrl: "https://www.exemple.fr/assurance-emprunteur/" })).map((s) => s.url)).toEqual(["https://exemple.fr/blog/mon-guide"]);
+    expect(suggestOutgoingLinks(pages, doc(ARTICLE, { sourceUrl: "/blog/mon-guide" })).map((s) => s.url)).toEqual(["https://exemple.fr/assurance-emprunteur"]);
+    expect(suggestOutgoingLinks(pages, doc(ARTICLE, { slug: "mon-guide" })).map((s) => s.url)).toEqual(["https://exemple.fr/assurance-emprunteur"]);
+  });
+
+  it("une page déjà liée dans le texte (absolue, relative, www) n'est plus proposée", () => {
+    const html = `${ARTICLE}<p>Voir <a href="/assurance-emprunteur/">notre page</a> et <a href="https://www.exemple.fr/frais-de-notaire?utm_source=n">celle-ci</a>.</p>`;
+    const plan = planInternalLinks(PAGES, doc(html));
+    const urls = plan.outgoing.map((s) => s.url);
+    expect(urls).not.toContain("https://exemple.fr/assurance-emprunteur");
+    expect(urls).not.toContain("https://exemple.fr/frais-de-notaire");
+    expect(urls).toContain("https://exemple.fr/pret-a-taux-zero");
+    expect(plan.alreadyLinkedUrls.sort()).toEqual(["https://exemple.fr/assurance-emprunteur", "https://exemple.fr/frais-de-notaire"]);
+  });
+
+  it("ancres variées, une seule suggestion par phrase, jamais le mot-clé cible comme ancre", () => {
+    const pages = [
+      page("/a", { title: "Crédit immobilier : le guide", keywords: ["crédit immobilier"] }),
+      page("/b", { title: "Prêt immobilier", keywords: ["crédit immobilier"] }),
+      page("/c", { title: "Assurance emprunteur", keywords: ["assurance emprunteur"] }),
+      page("/d", { title: "Assurance emprunteur : offres", keywords: ["assurance emprunteur"] }),
+    ];
+    const html = "<p>Le crédit immobilier demande de comparer l'assurance emprunteur et les offres.</p><p>Une assurance emprunteur bien choisie réduit le coût.</p>";
+    const out = suggestOutgoingLinks(pages, doc(html));
+    const anchors = out.map((s) => s.anchor.toLowerCase());
+    expect(new Set(anchors).size).toBe(anchors.length);
+    expect(anchors).not.toContain("crédit immobilier");
+    const passages = out.map((s) => s.passage);
+    expect(new Set(passages).size).toBe(passages.length);
+    expect(out.length).toBeGreaterThan(0);
+  });
+
+  it("borne à 10 suggestions", () => {
+    const words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"];
+    const pages = words.map((w) => page(`/${w}`, { title: `Produit ${w}rama`, keywords: [`produit ${w}rama`] }));
+    const html = words.map((w) => `<p>Découvrez notre produit ${w}rama dès maintenant.</p>`).join("");
+    const out = suggestOutgoingLinks(pages, doc(html));
+    expect(out).toHaveLength(MAX_LINK_SUGGESTIONS);
+  });
+
+  it("le bonus de maillage départage mais ne remplace pas la pertinence", () => {
+    const pages = [
+      page("/faible", { title: "Assurance emprunteur", inlinks: 0 }),
+      page("/forte", { title: "Assurance emprunteur", inlinks: 500, linkRank: 100 }),
+      page("/hors-sujet", { title: "Recette de cuisine", inlinks: 900, linkRank: 100 }),
+    ];
+    const out = suggestOutgoingLinks(pages, doc("<p>Comparez l'assurance emprunteur.</p>"));
+    expect(out.map((s) => s.url)).toEqual(["https://exemple.fr/forte"]);
+    expect(out[0]!.score).toBeLessThanOrEqual(100);
+    // Même ancre pour les deux pages : la seconde est écartée (ancres variées), et la page hors sujet ne passe jamais.
+    expect(suggestOutgoingLinks(pages, doc("<p>Comparez l'assurance emprunteur.</p><p>Une assurance emprunteur se négocie.</p>")).map((s) => s.url)).toEqual(["https://exemple.fr/forte"]);
+  });
+
+  it("sous le seuil de pertinence : rien", () => {
+    expect(suggestOutgoingLinks([page("/x", { title: "Recette de tarte aux pommes" })], doc(ARTICLE))).toEqual([]);
+    expect(suggestOutgoingLinks([], doc(ARTICLE))).toEqual([]);
+    expect(suggestOutgoingLinks(PAGES, doc(""))).toEqual([]);
+  });
+
+  it("un titre sans la marque : « | ExempleBanque » ne pèse pas", () => {
+    const out = suggestOutgoingLinks([page("/m", { title: "Assurance emprunteur | ExempleBanque" })], doc("<p>L'assurance emprunteur se compare.</p>"));
+    expect(out).toHaveLength(1);
+  });
+});
+
+describe("insertLinkInHtml", () => {
+  const base = { url: "https://exemple.fr/p", anchor: "assurance emprunteur", passage: "Comparez l'assurance emprunteur dès maintenant." };
+
+  it("insère le lien autour de l'ancre, sans toucher au reste", () => {
+    const html = "<p>Intro.</p><p>Comparez l'assurance emprunteur dès maintenant.</p>";
+    expect(insertLinkInHtml(html, base)).toBe('<p>Intro.</p><p>Comparez l\'<a href="https://exemple.fr/p">assurance emprunteur</a> dès maintenant.</p>');
+  });
+
+  it("gère les entités (le passage est décodé, le HTML garde ses entités)", () => {
+    const html = "<p>Un cr&eacute;dit &amp; une assurance emprunteur&nbsp;: d&#233;couvrez-les.</p>";
+    const nbsp = String.fromCharCode(0xa0);
+    const out = insertLinkInHtml(html, { url: "https://exemple.fr/p?a=1&b=2", anchor: "crédit & une assurance emprunteur", passage: `Un crédit & une assurance emprunteur${nbsp}: découvrez-les.` });
+    expect(out).toBe('<p>Un <a href="https://exemple.fr/p?a=1&amp;b=2">cr&eacute;dit &amp; une assurance emprunteur</a>&nbsp;: d&#233;couvrez-les.</p>');
+  });
+
+  it("gère les balises <strong> autour de l'ancre, ou autour d'autres mots", () => {
+    const strongAround = "<p>Comparez <strong>l'assurance emprunteur</strong> dès maintenant.</p>";
+    expect(insertLinkInHtml(strongAround, base)).toBe('<p>Comparez <strong>l\'<a href="https://exemple.fr/p">assurance emprunteur</a></strong> dès maintenant.</p>');
+    const strongElsewhere = "<p>Comparez l'assurance emprunteur <strong>dès maintenant</strong>.</p>";
+    expect(insertLinkInHtml(strongElsewhere, { ...base, passage: "Comparez l'assurance emprunteur dès maintenant." })).toBe(
+      '<p>Comparez l\'<a href="https://exemple.fr/p">assurance emprunteur</a> <strong>dès maintenant</strong>.</p>',
+    );
+  });
+
+  it("renvoie null si l'ancre ou le passage est absent", () => {
+    expect(insertLinkInHtml("<p>Autre texte.</p>", base)).toBeNull();
+    expect(insertLinkInHtml("<p>Comparez l'assurance emprunteur dès maintenant.</p>", { ...base, anchor: "assurance habitation" })).toBeNull();
+    expect(insertLinkInHtml("<p>Comparez l'assurance emprunteur dès maintenant.</p>", { ...base, anchor: "" })).toBeNull();
+    expect(insertLinkInHtml("", base)).toBeNull();
+  });
+
+  it("renvoie null si l'ancre n'est que dans un lien existant, dans un titre mal ciblé ou à cheval sur une balise", () => {
+    expect(insertLinkInHtml("<p>Comparez l'<a href=\"/x\">assurance emprunteur</a> dès maintenant.</p>", base)).toBeNull();
+    expect(insertLinkInHtml("<p>Comparez l'<strong>assurance</strong> emprunteur dès maintenant.</p>", base)).toBeNull();
+  });
+
+  it("prend la première occurrence hors lien dans le passage", () => {
+    const html = '<p>Voir <a href="/x">assurance emprunteur</a>, puis assurance emprunteur ensuite.</p>';
+    const out = insertLinkInHtml(html, { url: "/p", anchor: "assurance emprunteur", passage: "Voir assurance emprunteur, puis assurance emprunteur ensuite." });
+    expect(out).toBe('<p>Voir <a href="/x">assurance emprunteur</a>, puis <a href="/p">assurance emprunteur</a> ensuite.</p>');
+  });
+
+  it("retrouve la phrase par son texte quand les positions ont bougé, et gère espaces compressés et retours à la ligne", () => {
+    const html = "<h2>Titre</h2>\n<p>Premier\n  paragraphe.</p>\n<p>Comparez l'assurance\n emprunteur dès maintenant.</p>";
+    const out = insertLinkInHtml(html, { ...base, blockIndex: 99, anchorOffset: 0 });
+    expect(out).toContain('<a href="https://exemple.fr/p">assurance\n emprunteur</a>');
+  });
+
+  it("choisit le bloc indiqué quand le passage apparaît deux fois", () => {
+    const html = "<p>Comparez l'assurance emprunteur dès maintenant.</p><p>Comparez l'assurance emprunteur dès maintenant.</p>";
+    const out = insertLinkInHtml(html, { ...base, blockIndex: 1 });
+    expect(out?.indexOf("<a ")).toBeGreaterThan(html.indexOf("</p>"));
+  });
+
+  it("ignore script et style, échappe l'adresse", () => {
+    const html = '<style>p{content:"assurance emprunteur"}</style><p>Comparez l\'assurance emprunteur dès maintenant.</p>';
+    const out = insertLinkInHtml(html, { ...base, url: 'https://exemple.fr/p"x' });
+    expect(out).toContain('<a href="https://exemple.fr/p&quot;x">assurance emprunteur</a>');
+    expect(out?.startsWith("<style>")).toBe(true);
+  });
+
+  it("fonctionne sur un texte brut sans balise", () => {
+    expect(insertLinkInHtml("Comparez l'assurance emprunteur dès maintenant.", base)).toBe(
+      'Comparez l\'<a href="https://exemple.fr/p">assurance emprunteur</a> dès maintenant.',
+    );
+  });
+});
+
+describe("suggestIncomingLinks", () => {
+  const ARTICLE_DOC = doc("<p>Texte.</p>", { title: "Assurance emprunteur : le guide complet", keyword: "assurance emprunteur" });
+
+  it("propose les pages qui parlent du même sujet, avec ancre et raison", () => {
+    const pages = [
+      page("/credit", { title: "Crédit immobilier : mode d'emploi", h1: "Crédit immobilier", inlinks: 40, keywords: ["assurance emprunteur"] }),
+      page("/pret", { title: "Choisir son assurance emprunteur", h1: "Choisir son assurance emprunteur", inlinks: 3 }),
+      page("/cuisine", { title: "Recette de cuisine" }),
+    ];
+    const out = suggestIncomingLinks(pages, ARTICLE_DOC);
+    expect(out.map((s) => s.url)).toEqual(["https://exemple.fr/pret", "https://exemple.fr/credit"]);
+    expect(out[0]).toMatchObject({ reasonCode: "title", reason: "Titre proche du sujet de l'article.", anchor: "assurance emprunteur" });
+    expect(out[1]).toMatchObject({ reasonCode: "keyword", reason: "Traite du même sujet (mot-clé suivi de la page)." });
+    expect(out[1]!.anchor).toBe("Assurance emprunteur : le guide complet");
+    expect(out[0]!.anchorAlternatives).toEqual(["assurance emprunteur", "Assurance emprunteur : le guide complet", "en savoir plus sur assurance emprunteur"]);
+  });
+
+  it("applique les mêmes exclusions et n'invente pas de lien depuis la page du document", () => {
+    const pages = [
+      page("/a", { title: "Assurance emprunteur", statusCode: 404 }),
+      page("/b", { title: "Assurance emprunteur", statusCode: 302 }),
+      page("/c", { title: "Assurance emprunteur", indexable: false }),
+      page("/d", { title: "Assurance emprunteur", blockedByRobots: true }),
+      page("/guide", { title: "Assurance emprunteur" }),
+    ];
+    expect(suggestIncomingLinks(pages, { ...ARTICLE_DOC, sourceUrl: "https://exemple.fr/guide" })).toEqual([]);
+    expect(suggestIncomingLinks(pages, ARTICLE_DOC).map((s) => s.url)).toEqual(["https://exemple.fr/guide"]);
+  });
+
+  it("borne à 10, sans mot-clé ni titre : rien", () => {
+    const pages = Array.from({ length: 14 }, (_, i) => page(`/p${i}`, { title: `Assurance emprunteur ${i}` }));
+    expect(suggestIncomingLinks(pages, ARTICLE_DOC)).toHaveLength(10);
+    expect(suggestIncomingLinks(pages, doc("", { title: "", keyword: "" }))).toEqual([]);
+  });
+});
+
+describe("planInternalLinks : état sans page", () => {
+  it("un index vide donne des listes vides", () => {
+    expect(planInternalLinks([], doc(ARTICLE))).toEqual({ outgoing: [], incoming: [], knownUrls: [], alreadyLinkedUrls: [] });
+  });
+});
+
+describe("performance", () => {
+  it("2 000 pages et un texte de 150 paragraphes : moins de deux secondes", () => {
+    const pages = Array.from({ length: 2000 }, (_, i) => page(`/p${i}`, { title: `Sujet numéro${i} assurance emprunteur ${i % 7}`, inlinks: i % 50, metaDescription: "Une description de la page assez longue pour peser un peu." }));
+    const html = Array.from({ length: 150 }, (_, i) => `<p>Paragraphe ${i} : comparez l'assurance emprunteur et le sujet numéro${i}. Une autre phrase sur le prêt immobilier et la banque.</p>`).join("");
+    const begin = performance.now();
+    const plan = planInternalLinks(pages, doc(html));
+    expect(performance.now() - begin).toBeLessThan(2000);
+    expect(plan.outgoing.length).toBeLessThanOrEqual(MAX_LINK_SUGGESTIONS);
+    expect(plan.knownUrls).toHaveLength(2000);
+  });
+});

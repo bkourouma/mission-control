@@ -335,3 +335,34 @@ describe("erreurs de service de démonstration", () => {
     expect(error).toMatchObject({ status: 503 });
   });
 });
+
+describe("liens internes et publication (démonstration)", () => {
+  it("propose des liens à ajouter dans l'article, avec une ancre présente dans le passage", async () => {
+    const result = await make().getInternalLinks(DEMO_DOCUMENT_IDS.article, {});
+    expect(result.status).toBe("ok");
+    expect(result.pageCount).toBeGreaterThan(0);
+    expect(result.outgoing.length).toBeGreaterThan(0);
+    for (const s of result.outgoing) expect(s.passage.slice(s.anchorOffset, s.anchorOffset + s.anchor.length)).toBe(s.anchor);
+    expect(result.knownUrls.length).toBeGreaterThan(0);
+  });
+  it("utilise le texte envoyé plutôt que le texte enregistré", async () => {
+    const api = make();
+    const empty = await api.getInternalLinks(DEMO_DOCUMENT_IDS.article, { html: "<p>Rien à voir.</p>" });
+    expect(empty.outgoing).toEqual([]);
+  });
+  it("variante « pas encore d'audit »", async () => {
+    const result = await createDemoWritingApi({ latencyMs: 0, noAudit: true }).getInternalLinks(DEMO_DOCUMENT_IDS.article, {});
+    expect(result).toMatchObject({ status: "no_audit", auditFinishedAt: null, pageCount: 0, outgoing: [], incoming: [], knownUrls: [] });
+  });
+  it("document inconnu : 404", async () => {
+    await expect(make().getInternalLinks("inconnu", {})).rejects.toMatchObject({ status: 404 });
+  });
+  it("enregistre les champs de publication, une chaîne vide les efface", async () => {
+    const api = make();
+    const updated = await api.updateDocument(DEMO_DOCUMENT_IDS.article, { seoTitle: "Titre SEO", slug: "audit-seo", sources: [{ titre: "OMS", url: "https://www.who.int" }] });
+    expect(updated).toMatchObject({ seoTitle: "Titre SEO", slug: "audit-seo", sources: [{ titre: "OMS", url: "https://www.who.int" }] });
+    const cleared = await api.updateDocument(DEMO_DOCUMENT_IDS.article, { seoTitle: "" });
+    expect(cleared.seoTitle).toBeNull();
+    expect((await api.getDocument(DEMO_DOCUMENT_IDS.article)).slug).toBe("audit-seo");
+  });
+});

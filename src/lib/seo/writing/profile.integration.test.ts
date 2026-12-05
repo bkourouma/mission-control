@@ -48,6 +48,19 @@ describe("fiche du site sur base réelle", () => {
     expect(await db.prisma.seoWritingProfile.count()).toBe(1);
   });
 
+  it("auteur par défaut : enregistré, conservé si absent de la demande, effacé par une chaîne vide", async () => {
+    const site = await mkSite("a.com");
+    const saved = await profile.saveSiteProfile(site.id, { ...input, authorName: " Awa Koné ", authorBio: "Courtière en assurance." });
+    expect(saved).toMatchObject({ authorName: "Awa Koné", authorBio: "Courtière en assurance." });
+    const kept = await profile.saveSiteProfile(site.id, { ...input, tone: 2 });
+    expect(kept).toMatchObject({ authorName: "Awa Koné", authorBio: "Courtière en assurance." });
+    const cleared = await profile.saveSiteProfile(site.id, { ...input, authorName: "", authorBio: "" });
+    expect(cleared).not.toHaveProperty("authorName");
+    expect(cleared).not.toHaveProperty("authorBio");
+    const row = await db.prisma.seoWritingProfile.findUnique({ where: { siteId: site.id } });
+    expect(row).toMatchObject({ authorName: null, authorBio: null });
+  });
+
   it("isolation : la fiche d'un site n'est pas lisible via un autre", async () => {
     const a = await mkSite("a.com");
     const b = await mkSite("b.com");

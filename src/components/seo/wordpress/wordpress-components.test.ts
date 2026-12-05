@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { WordPressConnectionDto } from "@/lib/seo/wordpress/types";
-import { PreviousSendSummary, PublishForm, WordPressPublish } from "./wordpress-publish";
+import type { WordPressPublishResultDto } from "@/lib/seo/wordpress/types";
+import { PreviousSendSummary, PublishForm, SendResultNotices, WordPressPublish } from "./wordpress-publish";
 import { WordPressSettings, WordPressSettingsForm, type WordPressSettingsFormProps } from "./wordpress-settings";
 
 const norm = (s: string) => s.replace(/[  ]/g, " ").replace(/&#x27;/g, "'");
@@ -85,7 +86,7 @@ describe("WordPressSettingsForm", () => {
 describe("PublishForm", () => {
   const base = {
     title: "Mon titre",
-    form: { excerpt: "Résumé", categoryIds: [2], tagIds: [], newTagsText: "" },
+    form: { excerpt: "Résumé", categoryIds: [2], tagIds: [], newTagsText: "", includeStructuredData: false },
     onChange: noop,
     terms: { categories: [{ id: 2, name: "Actu", slug: "a" }], tags: [{ id: 9, name: "seo", slug: "seo" }] },
     termsLoading: false,
@@ -118,8 +119,70 @@ describe("PublishForm", () => {
     expect(other).toContain("trop de temps");
     expect(other).not.toContain("Envoyer comme nouvel article");
   });
+  it("affiche le slug envoyé, ou explique qu'il n'y en a pas", () => {
+    expect(html(createElement(PublishForm, { ...base, slug: "mon-slug" }))).toContain("Adresse de l'article (slug) : mon-slug");
+    expect(html(createElement(PublishForm, base))).toContain("Aucune adresse (slug) renseignée");
+  });
+  it("case JSON-LD : décochée par défaut, explication, accessible au clavier (vraie case avec libellé)", () => {
+    const h = html(createElement(PublishForm, { ...base, hasStructuredData: true }));
+    const box = inputTag(h, "wp-structured-data");
+    expect(box).toContain('type="checkbox"');
+    expect(box).not.toContain("checked");
+    expect(box).not.toContain("disabled");
+    expect(box).toContain('aria-describedby="wp-structured-data-help"');
+    expect(h).toContain("Inclure les données structurées (JSON-LD)");
+    expect(h).toContain("WordPress peut retirer ce bloc selon les droits du compte ; vérifiez l&#x27;article après l&#x27;envoi.".replace(/&#x27;/g, "'"));
+    expect(h).toMatch(/<label[^>]*>\s*<input[^>]*id="wp-structured-data"/);
+  });
+  it("case JSON-LD cochée quand le formulaire la coche ; désactivée sans données structurées", () => {
+    const on = html(createElement(PublishForm, { ...base, hasStructuredData: true, form: { ...base.form, includeStructuredData: true } }));
+    expect(inputTag(on, "wp-structured-data")).toContain('checked=""');
+    const off = html(createElement(PublishForm, { ...base, hasStructuredData: false, form: { ...base.form, includeStructuredData: true } }));
+    const box = inputTag(off, "wp-structured-data");
+    expect(box).toContain('disabled=""');
+    expect(box).not.toContain("checked");
+    expect(off).toContain("n'a pas de données structurées valides");
+  });
+  it("case JSON-LD : avertissement Yoast / Rank Math, et phrase de mise à jour d'un brouillon déjà envoyé", () => {
+    const fresh = html(createElement(PublishForm, { ...base, hasStructuredData: true }));
+    expect(fresh).toContain("Si Yoast ou Rank Math est installé, il ajoute déjà ces données : ne cochez cette case que si aucune extension SEO ne le fait, sinon la page aura deux balisages.");
+    expect(fresh).not.toContain("wp-seo-overwrite");
+    const update = html(createElement(PublishForm, { ...base, hasStructuredData: true, hasPreviousSend: true }));
+    expect(update).toContain("Le titre SEO et la méta-description du document remplacent ceux saisis dans l'extension.");
+  });
+  it("case JSON-LD grisée et décochée quand la publication automatique est active", () => {
+    const h = html(createElement(PublishForm, { ...base, hasStructuredData: true, structuredDataBlockedByAutopublish: true, form: { ...base.form, includeStructuredData: true } }));
+    const box = inputTag(h, "wp-structured-data");
+    expect(box).toContain('disabled=""');
+    expect(box).not.toContain("checked");
+    expect(h).toContain("La publication automatique est active sur ce site : les données structurées ne peuvent pas être ajoutées au contenu.");
+  });
   it("chargement des listes", () => {
     expect(html(createElement(PublishForm, { ...base, terms: null, termsLoading: true }))).toContain("Chargement des catégories");
+  });
+});
+
+describe("SendResultNotices", () => {
+  const result = (o: Partial<WordPressPublishResultDto> = {}): WordPressPublishResultDto => ({
+    postId: 1,
+    editUrl: "https://x.fr/wp-admin/post.php?post=1&action=edit",
+    status: "draft",
+    sentAt: "2026-10-24T14:05:00Z",
+    updated: false,
+    slug: null,
+    structuredDataIncluded: false,
+    seoFields: { plugin: null, status: "nothing_to_send", message: "" },
+    ...o,
+  });
+  it("accepté, refusé, aucune extension", () => {
+    expect(html(createElement(SendResultNotices, { result: result({ seoFields: { plugin: "yoast", status: "accepted", message: "" } }), requestedStructuredData: false }))).toContain("transmis à Yoast SEO");
+    expect(html(createElement(SendResultNotices, { result: result({ seoFields: { plugin: "rank_math", status: "refused", message: "" } }), requestedStructuredData: false }))).toContain("renseignez-les dans WordPress");
+    expect(html(createElement(SendResultNotices, { result: result({ seoFields: { plugin: null, status: "not_detected", message: "" } }), requestedStructuredData: false }))).toContain("Aucune extension de référencement");
+  });
+  it("rien à dire : aucun rendu ; JSON-LD ajouté : rappel de vérifier l'article", () => {
+    expect(html(createElement(SendResultNotices, { result: result(), requestedStructuredData: false }))).toBe("");
+    const h = html(createElement(SendResultNotices, { result: result({ structuredDataIncluded: true }), requestedStructuredData: true }));
+    expect(h).toContain("vérifiez l'article après l'envoi");
   });
 });
 

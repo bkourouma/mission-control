@@ -103,6 +103,25 @@ describe("jeu de démonstration SEO", () => {
     await db.prisma.seoKeywordMetric.create({
       data: { query: "prix loyer abidjan", locationCode: 2384, languageCode: "fr", volume: 1234, collectedAt: new Date("2026-11-01T08:00:00.000Z") },
     });
+    // Relevés de backlinks en cache d'autres domaines (cache global) : un domaine réel, et un domaine qui COMMENCE par le domaine
+    // de démonstration. Le jeu et son retrait ne doivent pas y toucher.
+    const { BACKLINKS_CACHE_KINDS, BACKLINKS_CACHE_LOCATION_CODE, BACKLINKS_CACHE_LANGUAGE_CODE } = await import("@/lib/seo/backlinks/types");
+    const foreignCache = [];
+    for (const target of ["vrai-site.example.org|limit=500", "demo-immobilier.example.com|limit=500"]) {
+      foreignCache.push(
+        await db.prisma.seoLabsCache.create({
+          data: {
+            kind: BACKLINKS_CACHE_KINDS.domains,
+            target,
+            locationCode: BACKLINKS_CACHE_LOCATION_CODE,
+            languageCode: BACKLINKS_CACHE_LANGUAGE_CODE,
+            payload: JSON.stringify({ v: 1, data: { total: 1, items: [{ domain: "source.example", spamScore: 12 }] } }),
+            itemCount: 1,
+            collectedAt: new Date("2026-11-02T08:00:00.000Z"),
+          },
+        }),
+      );
+    }
     const initial = await countAll();
 
     const first = await seed.seedSeoDemo({ now: NOW });
@@ -175,8 +194,74 @@ describe("jeu de démonstration SEO", () => {
     expect(await db.prisma.site.count({ where: { id: real.id } })).toBe(1);
     expect((await db.prisma.seoKeywordMetric.findFirst({ where: { query: "prix loyer abidjan", locationCode: 2384 } }))?.volume).toBe(1234);
 
+    // Les relevés en cache des autres domaines sont toujours là, inchangés.
+    for (const row of foreignCache) {
+      expect(await db.prisma.seoLabsCache.findUnique({ where: { id: row.id } }), row.target).toEqual(row);
+    }
+
     // Un second retrait ne fait rien.
     expect(await seed.clearSeoDemo()).toEqual({ sites: 0, folder: false, keywords: 0, metrics: 0 });
+    await db.prisma.seoLabsCache.deleteMany({ where: { id: { in: foreignCache.map((r) => r.id) } } });
+  }, 600_000);
+
+  it("scores d'opportunité étalés, triés selon le gain, et scores de spam lus par les vraies fonctions de lecture", async () => {
+    await seed.seedSeoDemo({ now: NOW });
+    const { listIdeas } = await import("@/lib/seo/actions/ideas");
+    const { NO_TRAFFIC_RULES } = await import("@/lib/seo/actions/opportunity");
+    const { opportunityScoreText } = await import("@/components/seo/actions/ideas-logic");
+
+    // Idées : le score affiché est celui de la vraie formule, sans bruit ajouté par le jeu.
+    const ideas = await listIdeas(RICH, {});
+    const fresh = ideas.filter((i) => i.status === "NEW");
+    const counted = fresh.filter((i) => !NO_TRAFFIC_RULES.includes(i.rule ?? "") && typeof i.opportunityScore === "number");
+    expect(counted.length).toBeGreaterThanOrEqual(8);
+    const scores = counted.map((i) => i.opportunityScore);
+    expect(Math.max(...scores) - Math.min(...scores)).toBeGreaterThan(10);
+    for (const i of counted) expect(i.opportunityScore, i.title).toBe(i.opportunity.score);
+    // Les idées au plus fort gain de clics sont en tête du tri par score.
+    const byScore = [...counted].sort((a, b) => b.opportunityScore - a.opportunityScore);
+    const byGain = [...counted].sort((a, b) => (b.opportunity.gainClicks ?? 0) - (a.opportunity.gainClicks ?? 0));
+    // (le score divise le gain par l'effort : l'idée au plus gros gain peut céder la tête à une idée plus simple, d'où le « top 5 »)
+    const medianGain = byGain[Math.floor(byGain.length / 2)].opportunity.gainClicks;
+    expect(byScore.slice(0, 5).map((i) => i.id)).toContain(byGain[0].id);
+    for (const i of byScore.slice(0, 3)) expect(i.opportunity.gainClicks, i.title).toBeGreaterThan(medianGain);
+    expect(byScore[0].opportunity.gainClicks).toBeGreaterThan(0);
+    // Idées d'audit : pas de score chiffré à l'écran (« Gain non chiffré »), jamais un faux score.
+    const audit = fresh.filter((i) => i.rule === "audit-issue");
+    expect(audit.length).toBeGreaterThan(0);
+    for (const i of audit) {
+      expect(opportunityScoreText(i), i.title).toContain("Gain non chiffré");
+      expect(i.opportunity.gainClicks).toBe(0);
+    }
+    // Règles récentes : un mot-clé avec page cible propose d'optimiser la page ; la priorité d'audit reste plafonnée.
+    for (const i of fresh.filter((x) => x.rule === "tracked-keyword-without-document")) {
+      expect(i.title.startsWith(i.page ? "Optimiser la page" : "Créer un contenu"), i.title).toBe(true);
+    }
+    // Idées écrites à la main : score calculé par la vraie fonction (règle inconnue : null), jamais une valeur au hasard.
+    for (const i of ideas.filter((x) => x.rule?.startsWith("demo-"))) expect(i.opportunityScore).toBeNull();
+
+    // Backlinks : relus avec les vraies fonctions des routes « domaines » et « liens ».
+    const { defaultBacklinksDeps } = await import("@/lib/seo/backlinks/deps");
+    const { getDomainsPage, getLinksPage } = await import("@/lib/seo/backlinks/service");
+    const { SPAM_WATCH_THRESHOLD } = await import("@/lib/seo/backlinks/toxicity");
+    const site = { id: RICH, name: "Démo Immobilier", domain: "demo-immobilier.example" };
+    const deps = defaultBacklinksDeps();
+    const domains = await getDomainsPage(deps, site, undefined, { taille: 100, tri: "spam" });
+    expect(domains.spamAvailable).toBe(true);
+    const scored = domains.items.filter((d) => d.spamScore !== null);
+    const watch = scored.filter((d) => d.spamScore >= SPAM_WATCH_THRESHOLD);
+    const healthy = scored.filter((d) => d.spamScore < SPAM_WATCH_THRESHOLD);
+    expect(scored.length).toBeGreaterThan(domains.total / 2);
+    expect(watch.length).toBeGreaterThanOrEqual(2);
+    expect(healthy.length).toBeGreaterThanOrEqual(5);
+    const watchOnly = await getDomainsPage(deps, site, undefined, { taille: 100, surveiller: true });
+    expect(watchOnly.total).toBe(watch.length);
+    const links = await getLinksPage(deps, site, undefined, { taille: 100, tri: "spam" });
+    expect(links.spamAvailable).toBe(true);
+    const scoredLinks = links.items.filter((l) => l.spamScore !== null);
+    expect(scoredLinks.some((l) => l.spamScore >= SPAM_WATCH_THRESHOLD)).toBe(true);
+    expect(scoredLinks.some((l) => l.spamScore < SPAM_WATCH_THRESHOLD)).toBe(true);
+    if (process.env.SEED_DEBUG) console.log("SPAM", scored.length, watch.length, healthy.length, domains.total, scoredLinks.length, links.total);
   }, 600_000);
 
   it("refuse de s'exécuter avec NODE_ENV=production, sans rien écrire", async () => {

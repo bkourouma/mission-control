@@ -184,7 +184,18 @@ describe("score d'opportunité", () => {
   });
   it("détail des idées sans gain chiffré", () => {
     const o = { opportunity: bd({ gainClicks: 0, score: 0 }) };
-    expect(opportunityBreakdownText({ ...o, rule: "audit-issue" })).toContain("La priorité vient de la gravité du problème et des impressions Search Console des pages concernées.");
+    const audit = (auditPriorityBasis?: SeoIdeaDto["auditPriorityBasis"]) => opportunityBreakdownText({ ...o, rule: "audit-issue", auditPriorityBasis }) ?? "";
+    expect(audit("impressions")).toContain("La priorité vient de la gravité du problème et des impressions Search Console des pages concernées.");
+    expect(audit("severity-visibility")).toContain("La priorité vient de la gravité du problème : ce défaut empêche la page d'apparaître dans Google, ses impressions ne sont donc pas prises en compte.");
+    expect(audit("severity-custom")).toContain("La priorité vient de la gravité du problème : pour un contrôle personnalisé, les impressions ne sont pas prises en compte.");
+    expect(audit("severity-custom")).not.toContain("Google");
+    expect(audit("severity-visibility")).not.toContain("impressions Search Console des pages");
+    expect(audit("severity-no-impressions")).toContain("La priorité vient de la gravité du problème. Les impressions Search Console ne sont pas disponibles");
+    // idée ancienne (base inconnue ou champ absent) : gravité seule, sans affirmer Search Console
+    for (const basis of ["unknown", null, undefined] as const) {
+      expect(audit(basis)).toContain("La priorité vient de la gravité du problème. Pour mémoire");
+      expect(audit(basis)).not.toContain("Search Console");
+    }
     for (const rule of ["orphan-pages", "weakly-linked", "broken-internal-links"]) {
       expect(opportunityBreakdownText({ ...o, rule })).toContain("La priorité vient du nombre de pages et de liens concernés.");
     }

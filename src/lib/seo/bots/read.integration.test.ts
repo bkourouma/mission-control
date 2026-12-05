@@ -61,4 +61,17 @@ describe("readBots", () => {
     expect(grouped?.grouped).toBe(true);
     expect(dto.topAiPages.find((p) => p.path === "/cassee")?.grouped).toBeUndefined();
   });
+
+  it("jours regroupés : comptés sur la période, robots d'IA seulement, jour en cours exclu, 0 sans regroupement", async () => {
+    await visit("2026-12-02", "/a", 200, 2);
+    expect((await rd.readBots(siteId, 7, NOW)).groupedDays).toBe(0);
+    await visit("2026-12-02", "(autres pages)", 200, 9);
+    await visit("2026-12-02", "(autres pages)", 404, 4); // même jour : compté une fois
+    await visit("2026-12-03", "(autres pages)", 200, 9);
+    await visit("2026-12-04", "(autres pages)", 200, 9, "Googlebot"); // pas un robot d'IA : ignoré, comme la liste
+    await visit("2026-12-05", "(autres pages)", 200, 9); // jour en cours : masqué
+    await visit("2026-11-01", "(autres pages)", 200, 9); // hors période de 7 jours
+    expect((await rd.readBots(siteId, 7, NOW)).groupedDays).toBe(2);
+    expect((await rd.readBots(siteId, 90, NOW)).groupedDays).toBe(3);
+  });
 });

@@ -1,6 +1,6 @@
 # Mise en service : chantier « rivaliser » (première passe, 2026-12-05)
 
-Ce document dit ce qui change au prochain déploiement du tableau de bord, ce qui reste éteint tant qu'on ne fait rien, et les gestes facultatifs pour tout allumer. Il couvre les lots 0, 2, 4, 6, 7, 8 et 9. Les lots 1 (audit), 3 (Search Console) et 5 (rédaction) auront leur propre complément.
+Ce document dit ce qui change au prochain déploiement du tableau de bord, ce qui reste éteint tant qu'on ne fait rien, et les gestes facultatifs pour tout allumer. Il couvre les lots 0 à 9 (fondations, audit, positions, Search Console et contenus, concurrents, rédaction et publication, IA et terrain, pilotage, câblage) et les changements d'exploitation des lots 10 à 13 (sections 4 à 7).
 
 ## 1. Ce qui s'active tout seul après le déploiement
 
@@ -78,3 +78,32 @@ Cliquer sur « Créer la clé » dans le panneau IndexNow de l'écran Robots, pu
 ### Données de démonstration
 
 `npm run db:seed-seo` remplit une base locale avec des données SEO de démonstration ; `npm run db:unseed-seo` les retire. Le script refuse de tourner avec `NODE_ENV=production` ; `--clear` ne retire que ce qu'il a créé.
+
+## 4. Audit
+
+- **Après fusion** : rien à faire. Les nouvelles colonnes de la migration restent vides sur les audits déjà faits ; elles se remplissent au prochain audit de chaque site. Lancez ou attendez un audit pour voir le score d'optimisation et les 10 nouveaux contrôles (sécurité, images, canoniques en chaîne, quasi-doublons, pages connues de Google non explorées).
+- **Score d'optimisation** : second score, à côté du score de santé qui ne change pas. Il compte aussi les avertissements (poids 0,3) et les remarques (poids 0,05) en plus des erreurs (poids 1), rapportés au nombre de pages explorées. Il reste vide si aucune page n'est comptée, et plafonné à 99,9 tant qu'il existe un problème.
+- **Tri par impact** : les problèmes sont triés par impact (impressions et clics Search Console des 28 derniers jours disponibles, sur les pages touchées) seulement si le site a des données Search Console assez récentes (au plus 10 jours de retard sur la date de l'audit). C'est alors le tri par défaut, et un sélecteur « Trier par : Impact / Gravité » permet de revenir au tri par gravité. Sans données récentes, le sélecteur n'apparaît pas et la liste est triée par gravité ; si les données existent mais sont trop anciennes, l'écran affiche « Données Search Console trop anciennes (dernier jour : …) ». Relier Search Console au site suffit, aucun réglage.
+- **Tâche depuis un problème** : le bouton « Créer une tâche » crée une tâche dans le plan d'actions. Une seule tâche non faite existe par contrôle, pas par page : un deuxième clic renvoie la tâche existante. Rien à configurer.
+
+## 5. Search Console et contenus
+
+- **Termes de marque** : à saisir une fois par site, dans les Paramètres du site, section « Termes de marque », ou depuis le panneau du même nom de l'écran Search Console. Ils sont enregistrés en minuscules ; la comparaison ignore accents, espaces, tirets et apostrophes. Le nom du site et le premier libellé de son domaine sont proposés par défaut. Tant qu'aucun terme n'est saisi, aucune recherche n'est classée « marque » et le panneau reste ouvert.
+- **Modes Marque / Hors marque** : la bascule Tout / Marque / Hors marque filtre les tableaux de l'écran. Elle ne sert à rien tant que les termes ne sont pas saisis ; dans ce cas, elle renvoie vers la section « Termes de marque » des Paramètres du site.
+- **Mention « Données jusqu'au … »** : quand Google a du retard, elle s'affiche sous la période des écrans Search Console, Trafic organique et Vue d'ensemble. Rien à faire.
+- **Contenus en déclin** : onglet de l'écran Search Console, à côté de « À portée de main » et « Cannibalisation ». Une page décline si elle avait au moins 20 clics sur la période précédente et en perd au moins 10 et au moins 30 %. Rien à régler, ces seuils sont dans le code (`src/lib/seo/gsc-decline-rule.ts`).
+- **Inventaire des contenus** : écran « Contenus » (entrée de menu placée après « Trafic organique »), avec export CSV (`/api/seo/<site>/contenus?format=csv`, 20 000 lignes au plus). Il croise le dernier audit réussi, Search Console et GA4. Sans audit ou sans Search Console relié, les pages concernées sont « non évaluées » et l'écran l'indique. Rien à configurer.
+
+## 6. Rédaction et publication
+
+- **Liens internes** : calculés sans IA à partir de l'index des pages du dernier audit réussi du site (onglet « Liens » de l'éditeur). Sans audit, il n'y a rien à proposer. Rien à configurer.
+- **JSON-LD, auteur et sources** : le JSON-LD (Article, plus FAQPage si une vraie FAQ est détectée) est généré à partir du texte. L'auteur par défaut se règle dans Rédaction, onglet « Fiche du site », panneau « Auteur par défaut » (il est copié dans chaque nouveau document) ; l'auteur et les sources de chaque texte se règlent dans l'onglet « Publication » de l'éditeur. Sans auteur renseigné, aucun auteur n'est écrit dans le JSON-LD : c'est voulu, l'audit signale un avertissement. Aucun `datePublished` n'est émis.
+- **WordPress** : rien n'est activé par défaut. Il faut connecter chaque site (adresse, identifiant, mot de passe d'application) ; aucune variable d'environnement n'est nécessaire. Les envois sont toujours des brouillons. Le titre SEO et la méta-description ne partent vers Yoast SEO ou Rank Math que sur l'envoi manuel, si l'extension est détectée ; l'envoi automatique ne les écrit pas. Le JSON-LD n'est ajouté au contenu que si la case « Inclure les données structurées » est cochée (décochée par défaut).
+- **Publication automatique** (capacité « WORDPRESS_PUBLISH », éteinte par défaut, à activer site par site) : elle compare le brouillon au texte validé. Elle refuse donc un brouillon qui se termine par un bloc JSON-LD (erreur 409 « Ce brouillon contient des données structurées »). Quand elle est active sur un site, l'envoi manuel avec la case « Inclure les données structurées » est lui-même refusé. Pour un site en publication automatique : ne pas inclure les données structurées, ou publier à la main.
+
+## 7. Changements récents utiles à l'exploitation
+
+- **Purge des données de terrain à 13 mois** : fonction `pruneSeoFieldData` (`src/lib/seo/field-retention.ts`), appelée par le worker au démarrage puis toutes les 24 heures. Elle supprime par lots de 5 000 les jours de vitesse réelle (`SeoWebVitalDay`) et de passages des robots (`SeoBotVisitDay`) plus anciens que le même quantième 13 mois plus tôt. Aucun réglage. Le worker écrit une ligne dans son journal seulement s'il a supprimé quelque chose. Elle ne touche à aucune autre table.
+- **Relevé du site avec ses concurrents** : quand `SEO_COMPETITOR_HISTORY_AUTO=1`, le relevé mensuel ajoute le domaine du site lui-même à ses concurrents suivis (il compte pour un domaine de plus dans le plafond de 1 $ par passage). Un site sans concurrent suivi n'a rien à relever et ne coûte rien. Sans la variable, rien ne change (voir section 2).
+- **Jour en cours masqué dans Robots** : les totaux et la courbe des passages des robots portent sur des jours pleins (UTC), jusqu'à hier. Le jour en cours, incomplet, n'y est pas compté ; seule la colonne « Dernier passage » le prend en compte. Les chiffres du jour apparaissent donc le lendemain. Rien à faire.
+- **Pages regroupées dans Robots** : au-delà de 200 pages distinctes par jour, les passages sont regroupés sous « (autres pages) ». Quand c'est arrivé sur la période affichée, l'écran l'indique sous « Pages importantes jamais lues », avec le nombre de jours concernés : une page de cette liste a pu être lue ces jours-là. Rien à faire.

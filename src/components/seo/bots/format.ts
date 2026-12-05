@@ -32,3 +32,14 @@ export function pageUrl(domain: string | null, path: string): string | null {
   if (!host) return null;
   return `https://${host}${path}`;
 }
+
+/**
+ * Phrase de prudence sous « Pages importantes jamais lues » : certains jours, les passages ont dépassé le nombre de pages suivies en détail
+ * et ont été regroupés. Vide (null) sans jour concerné.
+ */
+export function groupedDaysNote(groupedDays: number): string | null {
+  if (!Number.isFinite(groupedDays) || groupedDays < 1) return null;
+  const n = Math.floor(groupedDays);
+  const lead = n === 1 ? "Sur 1 jour de la période, les passages ont dépassé" : `Sur ${n} jours de la période, les passages ont dépassé`;
+  return `${lead} le nombre de pages suivies en détail : une page de cette liste a pu être lue ${n === 1 ? "ce jour-là" : "ces jours-là"}.`;
+}

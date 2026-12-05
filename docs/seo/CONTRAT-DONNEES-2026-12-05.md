@@ -29,7 +29,7 @@ lot par lot. Les lots 1 à 7 lisent ce contrat et s'y tiennent.
 
 ---
 
-## Lot 1 — Audit
+## Lot 1 : Audit
 
 ### `AuditPage` (colonnes ajoutées, toutes facultatives)
 
@@ -55,9 +55,9 @@ comme facultatifs (type `RivaliserPageColumns`).
 
 ---
 
-## Lot 2 — Positions et mots-clés
+## Lot 2 : Positions et mots-clés
 
-### `SeoChartAnnotation` (nouvelle table) — annotations des courbes
+### `SeoChartAnnotation` (nouvelle table) : annotations des courbes
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -72,7 +72,7 @@ comme facultatifs (type `RivaliserPageColumns`).
 
 Index : `(siteId, date)`. Pour lire les annotations d'un site : `where: { OR: [{ siteId }, { siteId: null }], date: { gte, lte } }`.
 
-### `SeoPaaQuestion` (nouvelle table) — « Autres questions posées »
+### `SeoPaaQuestion` (nouvelle table) : « Autres questions posées »
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -89,7 +89,7 @@ Index : `(siteId, date)`. Pour lire les annotations d'un site : `where: { OR: [{
 Unique : `(siteId, keyword, question)` → utiliser `upsert` sur `siteId_keyword_question` (incrémenter `seenCount`, mettre à jour
 `lastSeenAt`). Index : `(keywordId)`.
 
-### `SeoCtrCurve` (nouvelle table) — courbe de clics calibrée
+### `SeoCtrCurve` (nouvelle table) : courbe de clics calibrée
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -102,6 +102,8 @@ Unique : `(siteId, keyword, question)` → utiliser `upsert` sur `siteId_keyword
 
 Unique : `(siteId, device)` → `upsert` sur `siteId_device`. Vidée par la purge Search Console (voir plus haut).
 
+Écart connu entre les deux lectures de la courbe, laissé tel quel pour ne changer aucun gain : au-delà de la position 20, Search Console (`ctrFromCurve`, `src/lib/seo/rank-ctr.ts`) plafonne le taux à la valeur du point 20, alors que les Actions (`src/lib/seo/actions/opportunity.ts`) gardent la courbe standard sans plafond ; une courbe de plus de 20 points est tronquée par les Actions et refusée par Search Console.
+
 ### `SeoKeyword` : libellé du lieu
 
 **Déjà existant** : `SeoKeyword.locationLabel String?` (« libellé du lieu, pour l'affichage »), à côté de `locationCode`. Rien
@@ -109,7 +111,7 @@ d'ajouté : utilisez ce champ.
 
 ---
 
-## Lot 3 — Search Console et contenus
+## Lot 3 : Search Console et contenus
 
 ### `Site` (colonne ajoutée)
 
@@ -119,9 +121,9 @@ d'ajouté : utilisez ce champ.
 
 ---
 
-## Lot 4 — Backlinks et concurrents
+## Lot 4 : Backlinks et concurrents
 
-### `SeoCompetitorSnapshot` (nouvelle table) — instantané mensuel d'un concurrent
+### `SeoCompetitorSnapshot` (nouvelle table) : instantané mensuel d'un concurrent
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -139,7 +141,7 @@ d'ajouté : utilisez ce champ.
 Unique : `(siteId, domain, month)` → `upsert` sur `siteId_domain_month`. Métrique `null` = inconnue à la capture (ne pas écrire 0).
 Le domaine du site lui-même peut aussi y être relevé (même table) si le lot en a besoin pour comparer.
 
-### `SeoCompetitorPage` (nouvelle table) — veille des pages par différence de sitemap
+### `SeoCompetitorPage` (nouvelle table) : veille des pages par différence de sitemap
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -160,7 +162,7 @@ Unique : `(siteId, url)`. Index : `(siteId, domain, firstSeenAt)` (nouvelles pag
 | `sitemapCheckedAt` | `DateTime?` | Dernier contrôle. |
 | `sitemapStatus` | `String?` | `ok` \| `not_found` \| `error` |
 
-### `SeoDisavow` (nouvelle table) — désaveu
+### `SeoDisavow` (nouvelle table) : désaveu
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -175,7 +177,7 @@ Unique : `(siteId, type, value)`.
 
 ---
 
-## Lot 5 — Rédaction et publication
+## Lot 5 : Rédaction et publication
 
 ### `SeoWritingDocument` (colonnes ajoutées, toutes facultatives)
 
@@ -191,7 +193,7 @@ Unique : `(siteId, type, value)`.
 
 Vérifié : aucun titre SEO ni méta-description n'existait sur le document (le `brief` JSON n'en contient pas).
 
-### `SeoWritingProfile` (colonnes ajoutées) — auteur par défaut du site
+### `SeoWritingProfile` (colonnes ajoutées) : auteur par défaut du site
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -200,7 +202,7 @@ Vérifié : aucun titre SEO ni méta-description n'existait sur le document (le 
 
 ---
 
-## Lot 6 — IA et terrain
+## Lot 6 : IA et terrain
 
 ### `SeoAiPrompt` (colonne ajoutée)
 
@@ -215,7 +217,7 @@ Vérifié : aucun titre SEO ni méta-description n'existait sur le document (le 
 | `sentiment` | `String?` | `positive` \| `neutral` \| `negative` ; `null` = non évalué. |
 | `brandRank` | `Int?` | Rang de la marque parmi les marques citées dans le texte (1 = première) ; `null` = non citée ou non évalué. |
 
-### `SeoAiVisibilitySchedule` (nouvelle table) — planification de la visibilité IA
+### `SeoAiVisibilitySchedule` (nouvelle table) : planification de la visibilité IA
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -232,7 +234,7 @@ Vérifié : aucun titre SEO ni méta-description n'existait sur le document (le 
 Index : `(nextRunAt)`. Règle prudente recommandée : **ne lancer aucun relevé automatique tant que `maxCostUsd` est `null`** (à
 confirmer avec le superviseur), et ne jamais dépasser le plafond mensuel IA existant (`SeoAiSettings`).
 
-### `SeoBotVisitDay` (nouvelle table) — passages des robots, tous robots
+### `SeoBotVisitDay` (nouvelle table) : passages des robots, tous robots
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -248,7 +250,7 @@ Unique : `(siteId, day, bot, path, status)` → `upsert` avec `hits: { increment
 Ni adresse IP, ni user-agent brut, ni paramètres d'URL. **`SeoCollectionRobotDay` existe déjà et n'est pas modifiée** : ne pas
 l'utiliser pour ce besoin.
 
-### `SeoAiReferralDay` (nouvelle table) — visites venues des assistants IA
+### `SeoAiReferralDay` (nouvelle table) : visites venues des assistants IA
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -262,8 +264,8 @@ Unique : `(siteId, day, source)`.
 
 ### IndexNow
 
-- `Site.indexNowKey` : `String?` — clé IndexNow du site (publique : servie à la racine du site). `null` = non configuré.
-- `SeoIndexNowSubmission` (nouvelle table) — journal des envois :
+- `Site.indexNowKey` : `String?` : clé IndexNow du site (publique : servie à la racine du site). `null` = non configuré.
+- `SeoIndexNowSubmission` (nouvelle table) : journal des envois :
 
 | Champ | Type | Contenu |
 |---|---|---|
@@ -280,7 +282,7 @@ Index : `(siteId, createdAt)`.
 
 ### Vitesse réelle mesurée chez les visiteurs (Web Vitals)
 
-- `Site.webVitalsKey` : `String?` **unique** — clé publique du script de mesure (présente dans le HTML du site, ce n'est pas un
+- `Site.webVitalsKey` : `String?` **unique** : clé publique du script de mesure (présente dans le HTML du site, ce n'est pas un
   secret). Plusieurs sites peuvent ne pas en avoir (`null`). Recherche : `prisma.site.findUnique({ where: { webVitalsKey } })`.
 - `SeoWebVitalDay` (nouvelle table) :
 
@@ -300,7 +302,7 @@ Unique : `(siteId, day, path, device, metric)`. Index : `(siteId, metric, day)`.
 
 ---
 
-## Lot 7 — Pilotage
+## Lot 7 : Pilotage
 
 ### `SeoSiteAlertSettings` (colonnes ajoutées)
 
@@ -321,7 +323,26 @@ Unique : `(siteId, day, path, device, metric)`. Index : `(siteId, metric, day)`.
 
 - 11 `CREATE TABLE` : `SeoChartAnnotation`, `SeoPaaQuestion`, `SeoCtrCurve`, `SeoCompetitorSnapshot`, `SeoCompetitorPage`,
   `SeoDisavow`, `SeoAiVisibilitySchedule`, `SeoBotVisitDay`, `SeoAiReferralDay`, `SeoIndexNowSubmission`, `SeoWebVitalDay`.
-- 17 `CREATE INDEX` (dont 10 uniques), tous sur les nouvelles tables, sauf `Site_webVitalsKey_key` (unicité de la nouvelle colonne).
-- 28 `ALTER TABLE … ADD COLUMN`, tous facultatifs sauf `SeoSiteAlertSettings.emailEnabled` (`NOT NULL DEFAULT false`).
-- Aucun `DROP`, aucune table recréée, aucun index existant modifié, aucune donnée écrite.
-- Test de garde : `src/lib/seo/rivaliser-migration.integration.test.ts`.
+- 17 index : 7 `CREATE INDEX` et 10 `CREATE UNIQUE INDEX`, tous sur les nouvelles tables, sauf `Site_webVitalsKey_key` (unicité de la nouvelle colonne).
+- 26 colonnes ajoutées, par 26 `ALTER TABLE … ADD COLUMN` (une colonne par instruction), toutes facultatives sauf `SeoSiteAlertSettings.emailEnabled` (`NOT NULL DEFAULT false`). Par table : `AuditPage` 4, `SiteAudit` 1, `SeoAiPrompt` 1, `SeoAiVisibilityResult` 2, `SeoIdea` 1, `SeoWritingDocument` 7, `SeoWritingProfile` 2, `Site` 3 (`brandTerms`, `indexNowKey`, `webVitalsKey`), `SeoSiteAlertSettings` 2, `SiteCompetitor` 3.
+- Aucun `DROP`, aucune table recréée (pas de technique « new_ » de Prisma dans ce fichier : 11 `CREATE TABLE` = 11 vraies nouvelles tables), aucun index existant modifié, aucune donnée écrite.
+- Test de garde : `src/lib/seo/rivaliser-migration.integration.test.ts` (il vérifie les 17 index).
+
+Méthode de comptage : `grep -c "^CREATE TABLE"`, `grep -c "^CREATE INDEX"`, `grep -c "^CREATE UNIQUE INDEX"` et `grep -c "^ALTER TABLE .* ADD COLUMN"` sur le fichier de migration, avec l'ancre `^` pour ne pas compter les lignes de commentaire qui citent ces mots. Un `grep -c "ADD COLUMN"` sans ancre donne 28 à cause de deux lignes de commentaire (ligne 2, l'en-tête, et ligne 40, avant l'ajout de `SeoSiteAlertSettings.emailEnabled`) ; c'était l'erreur de la version précédente de ce document, qui annonçait 28 colonnes.
+
+---
+
+## Usage des données depuis les lots 10 à 13 (sans changement de schéma)
+
+Aucune colonne ni table n'a été ajoutée depuis la migration (la seule migration du chantier reste `20261205090000_seo_rivaliser_fondations`). Les lots 10 à 13 ont précisé la façon d'écrire et de lire des champs existants. Tout ce qui suit est tiré du code.
+
+- **Tâche née d'un problème d'audit** : `SeoTask.sourceKind = "audit_issue"` et `sourceId = "check:<identifiant du contrôle>"` (par exemple `check:title-missing`, ou `check:custom:<id>` pour un contrôle personnalisé), plafonné à 100 caractères (`src/lib/seo/actions/tasks.ts`). L'identifiant est celui du contrôle, pas d'une occurrence : les occurrences sont recréées à chaque calcul de l'audit. Il y a au plus une tâche non faite par contrôle et par site. Les anciennes tâches dont `sourceId` est un nombre (identifiant d'une occurrence) sont encore reconnues : si leur occurrence a le même `checkId`, elles comptent comme la tâche du contrôle.
+- **Priorité d'une idée d'audit** : plafonnée par la gravité (ERROR : haute au plus, WARNING : moyenne, NOTICE : basse), puis abaissée d'un cran si les pages touchées pèsent moins de 1 % des impressions du site (`src/lib/seo/actions/generators-audit.ts`). Ce n'est pas stocké en plus : la priorité va dans `SeoIdea` / `SeoTask` comme avant.
+- **Score de spam d'un domaine ou d'un lien (backlinks)** : il n'a pas de colonne. `SeoBacklink` et `SeoReferringDomain` n'ont pas de champ de score ; le score est dérivé à la lecture de la réponse mise en cache du dernier relevé (`SeoLabsCache`, vue par `src/lib/seo/backlinks/spam-scores.ts`). Cache absent, illisible ou en erreur : score `null`, affiché comme un tiret, jamais d'appel payant. Le cache est lu même périmé.
+- **Rétention de 13 mois des données de terrain** : `SeoWebVitalDay` et `SeoBotVisitDay` sont purgées par le worker (`pruneSeoFieldData`, `src/lib/seo/field-retention.ts`) : les lignes dont `day` est antérieur au même quantième 13 mois plus tôt sont supprimées, par lots de 5 000, au démarrage du worker puis une fois par jour. Les écrans ne lisent que 90 jours. Ne pas compter sur un historique plus ancien dans ces deux tables.
+- **Jour en cours des passages de robots** : les totaux et la courbe de `SeoBotVisitDay` ne comptent que des jours pleins (UTC) jusqu'à hier (`src/lib/seo/bots/read.ts`). Le jour en cours existe en base mais n'entre pas dans les totaux ; seul « Dernier passage » le prend en compte. Les jours où des passages ont été regroupés sous « (autres pages) » (plafond de 200 pages distinctes par jour) sont comptés à la lecture (`groupedDays`) pour avertir sous « Pages importantes jamais lues ».
+- **Instantanés mensuels des concurrents** : `SeoCompetitorSnapshot` peut contenir une ligne dont `domain` est le domaine du site lui-même, à côté de ceux de ses concurrents suivis (`domainsToRefresh`, `src/lib/seo/competitors-history.ts`). Le site n'est relevé que s'il a au moins un concurrent suivi. Les lignes sont écrites par le relevé mensuel automatique (seulement si `SEO_COMPETITOR_HISTORY_AUTO=1`) ou à l'ouverture de la vue d'un domaine.
+- **Désaveu** : `SeoDisavow.value` est normalisé à l'écriture (domaine en minuscules et en punycode ; pour une adresse, seul l'hôte est normalisé) (`src/lib/seo/backlinks/disavow.ts`).
+- **Tonalité IA** : `SeoAiVisibilityResult.sentiment` n'est lue à l'écran que si `brandRank` n'est pas `null`, c'est-à-dire si la marque est nommée dans la réponse (`effectiveSentiment`, `src/lib/seo/ai-visibility/brand-insights.ts`). La valeur stockée n'est pas modifiée.
+- **Alertes de trafic** : le suivi des e-mails d'alerte n'a pas de colonne dédiée : il passe par le journal `AlertLog`, avec des clés `seomail:<id de l'alerte>` (et `seomail:batch:<siteId>:<millisecondes>` pour la limite horaire par site) (`src/lib/seo/alerts/email-logic.ts`). Une alerte déjà envoyée ne repart pas, même si le journal contient beaucoup de lignes d'autres sites. Les hausses ne partent jamais par WhatsApp ni par e-mail, elles restent visibles à l'écran.
+- **JSON-LD d'un texte** : `SeoWritingDocument.structuredData` : le JSON-LD enregistré n'est ajouté au contenu WordPress que sur demande (case « Inclure les données structurées »), et la publication automatique refuse un brouillon qui en contient (`src/lib/seo/operations/publication.ts`).

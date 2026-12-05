@@ -7,7 +7,7 @@ import { DataTable, EmptyState, KpiCard, SEO_CHART_VARS, SectionHeader, TrendCha
 import { cn } from "@/lib/utils";
 import { BOT_PERIODS, type BotErrorRow, type BotMissedPage, type BotPageRow, type BotPeriodDays, type BotsDto, type BotSummary } from "@/lib/seo/bots/types";
 import { GROUPED_PAGES_LABEL } from "@/lib/seo/bots/read-logic";
-import { formatDay, isErrorStatus, pageUrl, statusLabel, statusTone } from "./format";
+import { formatDay, groupedDaysNote, isErrorStatus, pageUrl, statusLabel, statusTone } from "./format";
 
 /** Explication affichée partout où un robot est nommé : l'identité n'est pas vérifiée. */
 export const DECLARED_NOTE =
@@ -223,6 +223,7 @@ export function BotsScreen({ siteId, domain = null, data, children }: BotsScreen
 }
 
 function MissedSection({ data, columns }: { data: BotsDto; columns: DataColumn<BotMissedPage>[] }) {
+  const groupedNote = groupedDaysNote(data.groupedDays);
   return (
     <section aria-label="Pages importantes sans robot d'IA" className="space-y-3">
       <SectionHeader
@@ -230,6 +231,12 @@ function MissedSection({ data, columns }: { data: BotsDto; columns: DataColumn<B
         title="Pages importantes jamais lues par un robot d'IA"
         description="Les pages les plus vues sur Google (Search Console) qu'aucun robot d'IA n'a visitées sur la période."
       />
+      {groupedNote && data.hasGscData && data.missedPages.length > 0 && (
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+          <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 text-pretty">{groupedNote}</span>
+        </p>
+      )}
       {!data.hasGscData ? (
         <EmptyState title="Pas encore de données Google par page" description="Reliez Search Console dans les paramètres du site pour comparer avec les pages les plus vues sur Google." />
       ) : data.missedPages.length === 0 ? (

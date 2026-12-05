@@ -47,6 +47,7 @@ import { loadGscMetricsForAudit } from "@/lib/seo/audit/gsc-impact";
 import { getAuditIssues } from "@/lib/seo/audit/score-issues";
 import { AUDIT_SEVERITIES, type AuditSeverity } from "@/lib/seo/audit/types";
 import { capCandidates, cleanRationale, cleanTitle, MAX_CANDIDATES_PER_RULE, type IdeaCandidate, type IdeaGenerator } from "./idea-candidate";
+import { VISIBILITY_SUPPRESSING_CHECKS } from "./audit-priority-basis";
 import { severityLabel } from "./rationale-labels";
 import type { IdeaPriority } from "./types";
 
@@ -69,25 +70,7 @@ const BROKEN_HIGH_SOURCES = 5;
 /** Contrôles de liens couverts par le volet « links » : écartés du volet technique. */
 export const LINK_HANDLED_CHECKS: readonly string[] = ["page-orphan", "internal-link-broken", "page-one-inlink"];
 
-/**
- * Contrôles dont le défaut supprime la visibilité : la page n'a pas d'impressions justement à cause du défaut. Ils gardent
- * le plafond de leur gravité (jamais de descente d'un cran faute d'impressions).
- */
-export const VISIBILITY_SUPPRESSING_CHECKS: readonly string[] = [
-  // Réponse HTTP, redirections et profondeur
-  "page-http-4xx", "page-http-5xx", "page-no-response", "page-redirect-permanent", "page-redirect-temporary",
-  "redirect-chain", "redirect-loop", "redirect-to-error", "page-too-deep", "page-orphan",
-  // Sitemap
-  "sitemap-url-error", "sitemap-url-redirected", "sitemap-url-noindex", "sitemap-url-blocked", "page-not-in-sitemap", "gsc-known-not-crawled",
-  // robots.txt et certificat
-  "robots-invalid", "robots-blocks-all", "robots-blocks-important-page", "page-blocked-by-robots", "robots-sitemap-unreachable",
-  "cert-expired", "cert-hostname-mismatch",
-  // hreflang
-  "hreflang-target-error", "hreflang-target-redirected", "hreflang-target-noindex", "hreflang-target-canonical-other",
-  // Canonique, indexation, doublons
-  "canonical-other", "canonical-to-error", "canonical-to-redirect", "canonical-to-noindex", "canonical-chain",
-  "page-noindex", "content-duplicate", "content-near-duplicate",
-];
+export { VISIBILITY_SUPPRESSING_CHECKS };
 
 const SEVERITY_RANK: Record<AuditSeverity, number> = { ERROR: 0, WARNING: 1, NOTICE: 2 };
 const CUSTOM_PREFIX = "custom:";

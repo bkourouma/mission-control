@@ -10,6 +10,7 @@
  *  - aucune recommandation dans un état qui déclenche un agent ou une PR (APPROVED, IN_PROGRESS, PR_OPEN…).
  */
 import type { PrismaClient } from "@/generated/prisma/client";
+import { breakdownOfRow, loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
 import { refreshIdeas } from "@/lib/seo/actions/refresh";
 import { ideaDedupKey } from "@/lib/seo/actions/types";
 import {
@@ -34,7 +35,7 @@ import { fingerprintOf } from "@/lib/seo/superviseur/empreinte";
 import type { RecommendationSource } from "@/lib/seo/superviseur/types";
 import { ANOMALY_DAYS_AGO, BOOST_APPLIED_DAYS_AGO, BOOSTED_PAGE, COMPETITORS, DEMO, urlOf } from "./catalogue";
 import { rankWeeks } from "./mots-cles";
-import { addDays, at, dayOf, rngFor, round } from "./outils";
+import { addDays, at, dayOf } from "./outils";
 
 const DAY_MS = 86_400_000;
 
@@ -338,14 +339,14 @@ export async function seedPilotage(
       },
     });
   }
-  const ideas = await prisma.seoIdea.findMany({ where: { siteId }, orderBy: [{ createdAt: "asc" }, { dedupKey: "asc" }] });
-  const scoreBase: Record<string, number> = { high: 72, medium: 48, low: 22 };
-  for (const [i, idea] of ideas.entries()) {
-    const rng = rngFor(`idee:${idea.dedupKey}`);
-    // Un score laissé vide (« non calculé ») pour montrer le tri des valeurs nulles en dernier.
-    const opportunityScore = i === ideas.length - 1 && idea.status === "NEW" ? null : round((scoreBase[idea.priority] ?? 40) + rng.range(0, 24), 1);
-    await prisma.seoIdea.update({ where: { id: idea.id }, data: { opportunityScore } });
+  // Scores : ceux du vrai moteur, posés par `refreshIdeas`, sont conservés tels quels. Les deux idées écrites à la main ne sont pas
+  // produites par un générateur : leur score est calculé par les fonctions réelles de l'application (règle inconnue : « non calculé »).
+  const opportunityCtx = await loadOpportunityContext(siteId);
+  for (const h of handIdeas) {
+    const row = await prisma.seoIdea.findFirst({ where: { siteId, dedupKey: ideaDedupKey({ siteId, rule: h.rule, subject: h.subject }) } });
+    if (row) await prisma.seoIdea.update({ where: { id: row.id }, data: { opportunityScore: breakdownOfRow(row, opportunityCtx).score } });
   }
+  const ideas = await prisma.seoIdea.findMany({ where: { siteId }, orderBy: [{ createdAt: "asc" }, { dedupKey: "asc" }] });
   const generated = ideas.filter((i) => !i.dedupKey.includes(":demo-") && i.status === "NEW");
   const ideaForTask = generated.find((i) => i.priority === "high") ?? generated[0] ?? null;
   if (ideaForTask) await prisma.seoIdea.update({ where: { id: ideaForTask.id }, data: { status: "TASKED" } });

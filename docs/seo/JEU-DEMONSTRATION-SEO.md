@@ -60,7 +60,9 @@ depuis moins de 30 jours. **L'historique du site lui-même** (Concurrents › Hi
 au-dessous des deux premiers concurrents sur tous les indicateurs ; face au troisième (Cocody Immo), il est au-dessus pour le
 trafic (4 300 contre 3 200) et l'autorité (21 contre 19), au-dessous pour les mots-clés (310 contre 340) et les domaines
 référents (44 contre 95). **Liens entrants** : un instantané complet et un plus ancien (domaines perdus et nouveaux, liens vers
-des pages en 404), 2 désaveux (un domaine, une URL).
+des pages en 404), 2 désaveux (un domaine, une URL). Le relevé le plus récent est aussi écrit dans le cache des relevés (comme le fait
+un vrai relevé), ce qui remplit la colonne « Score de spam » : 24 domaines, tous notés, dont 3 « À surveiller » (scores 34, 78 et 85, seuil
+de 30) et 21 sains, et leurs 68 liens, tous notés.
 
 **Rédaction** : fiche du site avec auteur par défaut, 3 documents (validé et complet : brief, texte, auteur, sources, titre SEO,
 méta-description, slug, JSON-LD ; en relecture ; brouillon d'optimisation de page), 4 versions.
@@ -76,8 +78,11 @@ clé `Site.webVitalsKey`), clé IndexNow et 3 envois (2 acceptés, 1 refusé en 
 à la main ou automatiquement ; tous les types), dont une alerte ouverte « Variation inhabituelle du trafic » (`traffic_anomaly`,
 baisse, critique) datée du 1er décembre quand le jeu est créé le 5 décembre : 34 clics contre environ 90 un mardi habituel,
 jour de la « Panne de l'hébergeur (6 h) » annotée sur les courbes (écran : Alertes ; son titre et ses valeurs sont calculés à partir
-des clics semés, avec les fonctions du vrai détecteur ; une seule alerte même après deux passages), idées calculées par le vrai moteur `refreshIdeas` avec un score d'opportunité
-(une laissée sans score), 2 idées écrites à la main (transformée en tâche, écartée), 4 tâches, un rapport mensuel et une
+des clics semés, avec les fonctions du vrai détecteur ; une seule alerte même après deux passages), idées calculées par le vrai moteur `refreshIdeas`, dont le score d'opportunité est celui de la vraie formule
+(aucune valeur ajoutée par le jeu : de 0,9 à 158 pour les 42 idées chiffrées ; les idées d'audit affichent « Gain non chiffré » et
+certains mots-clés sans volume « Score non calculé »), avec les titres et priorités des règles actuelles (« Optimiser la page … »
+quand le mot-clé a une page cible, priorité d'audit plafonnée par la gravité), 2 idées écrites à la main (transformée en tâche, écartée ;
+leur règle n'existe pas dans le moteur, leur score est donc « non calculé »), 4 tâches, un rapport mensuel et une
 production prête, 4 recommandations (proposées, écartée, en échec) et 2 actions terminées dont l'effet est mesuré par le moteur
 des effets (`captureOutcomeBaseline`, `scheduleOutcomeMeasurements`, `assessOutcome`) : J+7 et J+28 mesurés pour la première,
 J+7 mesuré pour la seconde, les fenêtres suivantes en attente.

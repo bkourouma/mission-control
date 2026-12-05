@@ -23,7 +23,7 @@
  *    document (« tracked-keyword-without-document ») demande un effort moyen quand il a une page cible (optimiser une page
  *    existante) et grand sans page (créer un contenu).
  */
-import { ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrAt, ctrFromCurve, isValidCurvePoints } from "@/lib/seo/rank-ctr";
 import type { IdeaRationale, OpportunityBreakdown, OpportunityEffort } from "@/lib/seo/actions/types";
 
 /** Courbe de CTR par défaut : positions 1 à 20 (indice 0 = position 1), tirée de la courbe de marché de `rank-ctr.ts`. */
@@ -133,24 +133,30 @@ export function parseCtrCurve(raw: string | null | undefined): number[] | null {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length < CTR_CURVE_LENGTH) return null;
-    const points = parsed.slice(0, CTR_CURVE_LENGTH);
-    if (!points.every((p) => typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1)) return null;
-    return points as number[];
+    // Plus de 20 points : seuls les 20 premiers servent (comportement des Actions, plus tolérant que `isValidCurvePoints`).
+    const points: unknown[] = parsed.slice(0, CTR_CURVE_LENGTH);
+    return isValidCurvePoints(points) ? points : null;
   } catch {
     return null;
   }
 }
 
-/** CTR à une position (arrondie) : courbe du site pour 1 à 20, courbe de marché au-delà, 0 hors bornes. */
+/**
+ * CTR à une position (arrondie) : courbe du site pour 1 à 20, courbe de marché au-delà, 0 hors bornes.
+ *
+ * 1 à 20 : lu par `ctrFromCurve` de `rank-ctr.ts` (équivalent). Au-delà de 20, on garde `ctrAt` NON plafonné : `ctrFromCurve`
+ * plafonnerait à la valeur du point 20 du site, ce qui changerait les gains des Actions (positions 21 et plus).
+ * Une courbe de 20 points ou plus mais invalide (valeur hors de 0 à 1) reste lue telle quelle, comme avant ; elle ne vient pas de
+ * `parseCtrCurve`, qui la refuse.
+ */
 export function ctrAtPosition(curve: readonly number[] | null, position: number): number {
   if (!Number.isFinite(position)) return 0;
   const p = Math.round(position);
   if (p < 1) return 0;
-  if (p <= CTR_CURVE_LENGTH) {
-    const c = curve && curve.length >= CTR_CURVE_LENGTH ? curve : DEFAULT_CTR_CURVE;
-    return c[p - 1];
-  }
-  return ctrAt(p);
+  if (p > CTR_CURVE_LENGTH) return ctrAt(p);
+  const c = curve && curve.length >= CTR_CURVE_LENGTH ? curve : DEFAULT_CTR_CURVE;
+  const points = c.slice(0, CTR_CURVE_LENGTH);
+  return isValidCurvePoints(points) ? ctrFromCurve(points)(p) : c[p - 1];
 }
 
 // ─────────────────────────────────────────────────────────────

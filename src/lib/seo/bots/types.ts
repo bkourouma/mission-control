@@ -66,5 +66,7 @@ export interface BotsDto {
   missedPages: BotMissedPage[];
   /** Search Console a des données par page sur la période. */
   hasGscData: boolean;
+  /** Nombre de jours de la période (jours pleins, robots d'IA) où des passages ont été regroupés sous « (autres pages) » faute de place : une page de `missedPages` a pu être lue ces jours-là. */
+  groupedDays: number;
 }
 

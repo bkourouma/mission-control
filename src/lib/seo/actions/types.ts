@@ -6,6 +6,7 @@
  * Les dates « jour » sont des textes AAAA-MM-JJ, les instants des textes ISO 8601.
  */
 import { z } from "zod";
+import type { AuditPriorityBasis } from "./audit-priority-basis";
 import { isIsoDate } from "@/lib/seo/period";
 
 // ─────────────────────────────────────────────────────────────
@@ -116,6 +117,11 @@ export interface SeoIdeaDto {
   rule: string | null;
   /** Adresse absolue de la page de l'idée ; null sans page ou si le domaine du site est inconnu. */
   pageUrl: string | null;
+  /**
+   * Idées d'audit seulement : ce qui a réellement servi à fixer la priorité (impressions Search Console ou gravité seule), lu à la
+   * lecture sans rien changer à la priorité ni au tri. Absent hors audit et pour les données de démonstration anciennes.
+   */
+  auditPriorityBasis?: AuditPriorityBasis | null;
 }
 
 /**

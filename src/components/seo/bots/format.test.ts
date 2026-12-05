@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDay, pageUrl, statusLabel, statusTone } from "./format";
+import { formatDay, groupedDaysNote, pageUrl, statusLabel, statusTone } from "./format";
 
 describe("format de l'écran Robots", () => {
   it("classe les statuts", () => {
@@ -16,5 +16,12 @@ describe("format de l'écran Robots", () => {
     expect(pageUrl("exemple.com", "/tarifs")).toBe("https://exemple.com/tarifs");
     expect(pageUrl("https://exemple.com/", "/a")).toBe("https://exemple.com/a");
     expect(pageUrl(null, "/a")).toBeNull();
+  });
+  it("phrase des jours regroupés : absente à 0, accordée au singulier et au pluriel", () => {
+    expect(groupedDaysNote(0)).toBeNull();
+    expect(groupedDaysNote(-2)).toBeNull();
+    expect(groupedDaysNote(Number.NaN)).toBeNull();
+    expect(groupedDaysNote(1)).toBe("Sur 1 jour de la période, les passages ont dépassé le nombre de pages suivies en détail : une page de cette liste a pu être lue ce jour-là.");
+    expect(groupedDaysNote(3)).toBe("Sur 3 jours de la période, les passages ont dépassé le nombre de pages suivies en détail : une page de cette liste a pu être lue ces jours-là.");
   });
 });

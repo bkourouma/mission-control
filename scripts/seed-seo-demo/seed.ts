@@ -8,6 +8,7 @@
  * aussi, il faut donc que le jeu écrive dans la même base.
  */
 import { prisma } from "@/lib/db";
+import { BACKLINKS_CACHE_KINDS } from "@/lib/seo/backlinks/types";
 import { deleteSite } from "@/lib/seo/sites";
 import { seedAudits } from "./audit";
 import { BRAND_TERMS, DEMO, DEMO_SITE_IDS } from "./catalogue";
@@ -43,6 +44,9 @@ export async function clearSeoDemo(): Promise<ClearSummary> {
     sites++;
   }
   const metrics = await clearDemoMetrics(prisma);
+  // Relevés de backlinks en cache (cache global, clé = domaine du site de démonstration) : retirés avec le jeu.
+  await prisma.seoLabsCache.deleteMany({ where: { kind: { in: Object.values(BACKLINKS_CACHE_KINDS) }, target: { startsWith: `${DEMO.richDomain}|` } } });
+  await prisma.seoLabsCache.deleteMany({ where: { kind: BACKLINKS_CACHE_KINDS.summary, target: DEMO.richDomain } });
   // Le dossier n'est retiré que s'il est vide : un site réel que l'utilisateur y aurait rangé le garde en place.
   let folder = false;
   const existing = await prisma.siteFolder.findUnique({ where: { id: DEMO.folderId }, select: { id: true, _count: { select: { sites: true } } } });

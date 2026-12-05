@@ -35,6 +35,7 @@ const emptyDto = (days: BotPeriodDays, from: string, to: string, everHadData: bo
   errorPages: [],
   missedPages: [],
   hasGscData: false,
+  groupedDays: 0,
 });
 
 /** Passages des robots sur 7, 28 ou 90 jours pleins (UTC), jusqu'à hier : le jour en cours, incomplet, n'est pas compté. Lectures bornées ; tables vides = DTO vide. */
@@ -137,7 +138,7 @@ export async function readBots(siteId: string, days: BotPeriodDays, now = new Da
   const errorPages: BotErrorRow[] = errorRows.map((r) => ({ path: r.path, status: r.status, hits: hitsOf(r), bots: botsOf(errorPathBots, r.path, r.status) }));
   const statuses: BotStatusRow[] = byStatus.map((r) => ({ status: r.status, hits: hitsOf(r), share: totals.hits > 0 ? hitsOf(r) / totals.hits : 0 }));
 
-  const missed = await readMissedPages(siteId, from, to, null);
+  const [missed, groupedDays] = await Promise.all([readMissedPages(siteId, from, to, null), readGroupedDays(siteId, from, to)]);
   return {
     days,
     range: { from, to },
@@ -151,7 +152,17 @@ export async function readBots(siteId: string, days: BotPeriodDays, now = new Da
     errorPages,
     missedPages: missed.pages,
     hasGscData: missed.hasData,
+    groupedDays,
   };
+}
+
+/** Jours de la période (même plage et même filtrage « robots d'IA » que la liste des pages jamais lues) où des passages ont été regroupés sous « (autres pages) ». */
+async function readGroupedDays(siteId: string, from: string, to: string): Promise<number> {
+  const rows = await prisma.seoBotVisitDay.groupBy({
+    by: ["day"],
+    where: { siteId, day: { gte: from, lte: to }, bot: { in: [...AI_BOT_NAMES] }, path: OTHER_PAGES_PATH },
+  });
+  return rows.length;
 }
 
 /**

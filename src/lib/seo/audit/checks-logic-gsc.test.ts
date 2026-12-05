@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeGscUnseen, GSC_UNSEEN_MAX_URLS, parseGscCrawlSettings } from "./checks-logic-gsc";
+import { computeGscUnseen, gscDataNewerThanAudit, GSC_UNSEEN_MAX_URLS, parseGscCrawlSettings } from "./checks-logic-gsc";
 import { createScopeMatcher } from "./crawl-url";
 import { aggregateGscRows, gscUrlKey } from "./gsc-impact";
 
@@ -98,5 +98,25 @@ describe("parseGscCrawlSettings", () => {
   it("snapshot illisible, vide, ancien ou mal typé : valeurs par défaut du robot, sans exception", () => {
     for (const raw of ["", "pas du json", "null", "[]", "{}", null, undefined]) expect(parseGscCrawlSettings(raw), String(raw)).toEqual(DEFAULTS);
     expect(parseGscCrawlSettings(JSON.stringify({ sourceSite: "non", includeRules: "x", stripParams: [1, "a"] }))).toEqual({ ...DEFAULTS, stripParams: ["a"] });
+  });
+});
+
+describe("données Search Console plus récentes que l'audit", () => {
+  const m = metricsOf([{ page: "https://exemple.com/a", impressions: 50 }]); // windowEnd 2026-01-28
+  it("gscDataNewerThanAudit : strictement postérieur au jour UTC de la fin de l'audit", () => {
+    expect(gscDataNewerThanAudit("2026-01-28", new Date("2026-01-27T23:59:59Z"))).toBe(true);
+    expect(gscDataNewerThanAudit("2026-01-28", new Date("2026-01-28T00:00:00Z"))).toBe(false);
+    expect(gscDataNewerThanAudit("2026-01-28", new Date("2026-02-10T08:00:00Z"))).toBe(false);
+    expect(gscDataNewerThanAudit(null, new Date())).toBe(false);
+    expect(gscDataNewerThanAudit("2026-01-28", null)).toBe(false);
+    expect(gscDataNewerThanAudit("2026-01-28", undefined)).toBe(false);
+  });
+  it("muet quand la fin des données est postérieure à la fin de l'audit", () => {
+    expect(computeGscUnseen(m, new Set(), matcher.inScope, undefined, new Date("2026-01-20T10:00:00Z"))).toBeNull();
+  });
+  it("inchangé quand les données sont antérieures ou égales à la fin de l'audit, ou sans date", () => {
+    expect(computeGscUnseen(m, new Set(), matcher.inScope, undefined, new Date("2026-01-28T10:00:00Z"))?.count).toBe(1);
+    expect(computeGscUnseen(m, new Set(), matcher.inScope, undefined, new Date("2026-03-01T00:00:00Z"))?.count).toBe(1);
+    expect(computeGscUnseen(m, new Set(), matcher.inScope)?.count).toBe(1);
   });
 });

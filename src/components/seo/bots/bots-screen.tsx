@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { DataTable, EmptyState, KpiCard, SEO_CHART_VARS, SectionHeader, TrendChart, formatCount, formatPercent, seoChartColor, type DataColumn } from "@/components/seo/ui";
 import { cn } from "@/lib/utils";
 import { BOT_PERIODS, type BotErrorRow, type BotMissedPage, type BotPageRow, type BotPeriodDays, type BotsDto, type BotSummary } from "@/lib/seo/bots/types";
+import { GROUPED_PAGES_LABEL } from "@/lib/seo/bots/read-logic";
 import { formatDay, isErrorStatus, pageUrl, statusLabel, statusTone } from "./format";
 
 /** Explication affichée partout où un robot est nommé : l'identité n'est pas vérifiée. */
@@ -107,7 +108,12 @@ export function BotsScreen({ siteId, domain = null, data, children }: BotsScreen
   }));
 
   const aiPageColumns: DataColumn<BotPageRow>[] = [
-    { key: "path", header: "Page", accessor: (r) => r.path, render: (r) => <PathCell domain={domain} path={r.path} /> },
+    {
+      key: "path",
+      header: "Page",
+      accessor: (r) => (r.grouped ? GROUPED_PAGES_LABEL : r.path),
+      render: (r) => (r.grouped ? <span className="italic text-muted-foreground">{GROUPED_PAGES_LABEL}</span> : <PathCell domain={domain} path={r.path} />),
+    },
     { key: "bots", header: "Robots", accessor: (r) => r.bots.join(", "), hideOnMobile: true },
     { key: "hits", header: "Passages", accessor: (r) => r.hits, numeric: true, render: (r) => formatCount(r.hits) },
   ];
@@ -132,7 +138,7 @@ export function BotsScreen({ siteId, domain = null, data, children }: BotsScreen
       />
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
         <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        <span className="min-w-0 text-pretty">{DECLARED_NOTE} Période : du {formatDay(data.range.from)} au {formatDay(data.range.to)} (jours UTC).</span>
+        <span className="min-w-0 text-pretty">{DECLARED_NOTE} Période : du {formatDay(data.range.from)} au {formatDay(data.range.to)} (jours UTC, jusqu&apos;à hier : le jour en cours n&apos;est pas encore complet).</span>
       </p>
 
       {!data.hasData ? (

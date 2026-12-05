@@ -15,7 +15,7 @@ import { ConcurrentsTabsNav } from "@/components/seo/concurrents/tabs-nav";
 import { VariationsView } from "@/components/seo/concurrents/variations-view";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { isDataForSeoConfigured } from "@/lib/dataforseo/config";
-import { loadCompetitorHistory } from "@/lib/seo/competitors-history";
+import { isCompetitorHistoryAutoEnabled, loadCompetitorHistory } from "@/lib/seo/competitors-history";
 import { loadCompetitorNewPages } from "@/lib/seo/competitors-pages";
 import { loadCompetitorsContext, loadComparison, loadDiscovery, loadTrackedQueries, loadVariations } from "@/lib/seo/competitors-data";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
@@ -53,7 +53,8 @@ export default async function SeoCompetitorsPage({ params, searchParams }: PageP
     ecart: async () => <KeywordGapPanel siteId={siteId} site={site} competitors={competitors} trackedQueries={await loadTrackedQueries(siteId)} />,
     historique: async () => {
       const history = await loadCompetitorHistory(siteId);
-      return history ? <CompetitorHistoryView siteId={siteId} history={history} /> : notFound();
+      // Le relevé mensuel automatique (payant) n'est actif qu'avec SEO_COMPETITOR_HISTORY_AUTO=1 : l'écran le dit.
+      return history ? <CompetitorHistoryView siteId={siteId} history={history} autoRefresh={isCompetitorHistoryAutoEnabled()} /> : notFound();
     },
     pages: async () => {
       const report = await loadCompetitorNewPages(siteId);

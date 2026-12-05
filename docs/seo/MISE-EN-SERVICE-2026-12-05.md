@@ -9,11 +9,12 @@ Ce document dit ce qui change au prochain déploiement du tableau de bord, ce qu
 
 | Tâche | Fréquence | Coût | Sans configuration |
 |---|---|---|---|
-| Courbes de taux de clic par site | une fois par jour, recalcul seulement si une courbe a plus de 7 jours | gratuit (lecture de la base) | ne fait rien s'il n'y a pas de site |
+| Courbes de taux de clic par site | une fois par jour et au démarrage, recalcul seulement pour les sites sans courbe et pour ceux dont une courbe a plus de 7 jours (un redémarrage ne recalcule rien pour les sites à jour) | gratuit (lecture de la base) | ne fait rien s'il n'y a pas de site |
 | Nouvelles pages des concurrents (lecture de leurs sitemaps) | une fois par jour, seuls les concurrents vus il y a plus de 7 jours | gratuit | ne fait rien sans concurrent suivi |
 | Relevés planifiés de la visibilité IA | toutes les 15 minutes | payant, mais seulement pour un site qui a une planification enregistrée avec un coût maximal ; le plafond mensuel IA s'applique | ne fait rien sans planification |
 | Visites venues des assistants IA (ChatGPT, Perplexity…) | une fois par jour | gratuit (lecture d'Umami) | ne fait rien sans Umami ou sans site relié à Umami |
-| Historique mensuel des concurrents | une fois par jour | **payant** | **désactivé** (voir plus bas) |
+| Historique mensuel des concurrents | une fois par jour et à chaque démarrage du worker | **payant**, 1 $ au plus par passage | **désactivé** (voir plus bas) |
+| Purge des mesures de terrain (vitesse réelle, passages des robots) | une fois par jour et au démarrage | gratuit | supprime les jours de plus de 13 mois ; ne fait rien s'il n'y en a pas |
 
 - **Écrans** : entrée « Robots » dans le menu SEO (passages des robots et IndexNow), panneau « Vitesse réelle chez vos visiteurs » sous les mesures de l'écran Vitesse, section « Vitesse réelle » dans les Paramètres du site.
 
@@ -23,7 +24,7 @@ Le serveur et le worker redémarrent avec le conteneur (`npm run start:all`). Ho
 
 - **Vitesse réelle** : aucune mesure n'est reçue tant qu'on n'a pas cliqué sur « Activer la mesure » (Paramètres du site › Vitesse réelle) et collé la balise sur le site.
 - **Relevés de visibilité IA automatiques** : aucun relevé ne part pour un site sans planification enregistrée (écran Visibilité IA).
-- **Relevé mensuel automatique de l'historique des concurrents** : éteint par défaut, car payant (1 $ au plus par passage). Sans lui, l'historique se remplit seulement quand on ouvre la vue d'un domaine. L'écran le dit.
+- **Relevé mensuel automatique de l'historique des concurrents** : éteint par défaut, car payant (1 $ au plus par passage, une fois par jour et à chaque démarrage du worker). Sans lui, l'historique se remplit seulement quand on ouvre la vue d'un domaine. L'écran le dit.
 - **E-mails d'alerte SEO** : désactivés pour chaque site tant qu'on ne les active pas dans les réglages des alertes du site (il faut une adresse et un compte e-mail expéditeur relié au tableau de bord).
 
 ## 3. Gestes facultatifs
@@ -34,9 +35,15 @@ Le serveur et le worker redémarrent avec le conteneur (`npm run start:all`). Ho
 |---|---|---|---|
 | `DATAFORSEO_MONTHLY_CAP_USD` | 50 | plafond mensuel DataForSEO en dollars (plus de 0 et au plus 1000) | redémarrer serveur et worker |
 | `SEO_MAX_KEYWORDS_PER_SITE` | 500 | nombre maximal de mots-clés suivis par site (1 à 5000) | redémarrer serveur et worker |
-| `SEO_COMPETITOR_HISTORY_AUTO` | absente = éteint | `1` allume le relevé mensuel automatique des concurrents (payant, 1 $ au plus par jour de passage, sous le plafond mensuel) | rien, lu à chaque passage |
+| `SEO_COMPETITOR_HISTORY_AUTO` | absente = éteint | `1` allume le relevé mensuel automatique des concurrents (payant : 1 $ au plus par passage, une fois par jour et à chaque démarrage du worker, sous le plafond mensuel DataForSEO) | rien, lu à chaque passage |
 
 Une valeur fausse ou hors bornes est ignorée : la valeur par défaut s'applique.
+
+Détail du relevé mensuel des concurrents : seuls les domaines sans relevé du mois en cours sont examinés. Le cache est lu d'abord (gratuit). Un appel payant n'est lancé que si le total déjà dépensé au passage, plus l'estimation de cet appel, fait 1 $ au plus. Sinon le passage s'arrête et reprend au passage suivant. Il s'arrête aussi si DataForSEO n'est pas configuré ou si le plafond mensuel est atteint. Un seul démarrage du worker et un passage quotidien peuvent donc dépenser 1 $ chacun, jamais plus que le plafond mensuel.
+
+### Purge des mesures de terrain
+
+Les jours de vitesse réelle et de passages des robots de plus de 13 mois sont supprimés par le worker, au démarrage puis une fois par jour, par lots. Aucun réglage. Les lectures des écrans ne portent que sur 90 jours.
 
 ### Vitesse réelle sur un site client
 

@@ -1,11 +1,13 @@
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
-import { eachDay, shiftDays } from "@/lib/seo/period";
+import { eachDay } from "@/lib/seo/period";
+import { OTHER_PAGES_PATH } from "@/lib/seo/web-vitals/api-types";
 import { AI_BOT_NAMES, botDefinition, type BotFamily } from "./catalog";
 import { BOT_DEFAULT_PERIOD, BOT_PERIODS, type BotDailySeries, type BotErrorRow, type BotMissedPage, type BotPageRow, type BotPeriodDays, type BotsDto, type BotStatusRow, type BotSummary } from "./types";
 
 export * from "./types";
 import { comparablePath, pathOfUrl } from "./path";
+import { completedRange, isGroupedPath } from "./read-logic";
 
 /** Valide le paramètre `jours` ; absent = 28. Autre valeur = 400. */
 export function parseBotPeriod(raw: string | null | undefined): BotPeriodDays {
@@ -35,10 +37,9 @@ const emptyDto = (days: BotPeriodDays, from: string, to: string, everHadData: bo
   hasGscData: false,
 });
 
-/** Passages des robots sur 7, 28 ou 90 jours (jour courant inclus, UTC). Lectures bornées ; tables vides = DTO vide. */
+/** Passages des robots sur 7, 28 ou 90 jours pleins (UTC), jusqu'à hier : le jour en cours, incomplet, n'est pas compté. Lectures bornées ; tables vides = DTO vide. */
 export async function readBots(siteId: string, days: BotPeriodDays, now = new Date()): Promise<BotsDto> {
-  const to = now.toISOString().slice(0, 10);
-  const from = shiftDays(to, -(days - 1));
+  const { from, to } = completedRange(now, days);
   const base = { siteId, day: { gte: from, lte: to } };
 
   const [byBotDay, anyRow] = await Promise.all([
@@ -62,7 +63,7 @@ export async function readBots(siteId: string, days: BotPeriodDays, now = new Da
     }),
     prisma.seoBotVisitDay.groupBy({
       by: ["path", "status"],
-      where: { ...base, status: { gte: 400 } },
+      where: { ...base, status: { gte: 400 }, path: { not: OTHER_PAGES_PATH } },
       _sum: { hits: true },
       orderBy: { _sum: { hits: "desc" } },
       take: TOP_ERRORS,
@@ -76,7 +77,8 @@ export async function readBots(siteId: string, days: BotPeriodDays, now = new Da
     errorRows.length
       ? prisma.seoBotVisitDay.groupBy({ by: ["path", "status", "bot"], where: { ...base, status: { gte: 400 }, path: { in: errorRows.map((p) => p.path) } }, _sum: { hits: true } })
       : Promise.resolve([]),
-    prisma.seoBotVisitDay.groupBy({ by: ["bot"], where: base, _max: { day: true } }),
+    // « Dernier passage » : données réelles, jour en cours (UTC) compris, contrairement à la courbe et aux totaux.
+    prisma.seoBotVisitDay.groupBy({ by: ["bot"], where: { siteId, day: { gte: from, lte: now.toISOString().slice(0, 10) } }, _max: { day: true } }),
   ]);
 
   const hitsOf = (row: { _sum: { hits: number | null } }) => row._sum.hits ?? 0;
@@ -131,7 +133,7 @@ export async function readBots(siteId: string, days: BotPeriodDays, now = new Da
   const botsOf = (rows: { path: string; bot: string; status?: number }[], path: string, status?: number) =>
     [...new Set(rows.filter((r) => r.path === path && (status === undefined || r.status === status)).map((r) => r.bot))].sort();
 
-  const topAiPages: BotPageRow[] = aiPaths.map((r) => ({ path: r.path, hits: hitsOf(r), bots: botsOf(aiPathBots, r.path) }));
+  const topAiPages: BotPageRow[] = aiPaths.map((r) => ({ path: r.path, hits: hitsOf(r), bots: botsOf(aiPathBots, r.path), ...(isGroupedPath(r.path) ? { grouped: true } : {}) }));
   const errorPages: BotErrorRow[] = errorRows.map((r) => ({ path: r.path, status: r.status, hits: hitsOf(r), bots: botsOf(errorPathBots, r.path, r.status) }));
   const statuses: BotStatusRow[] = byStatus.map((r) => ({ status: r.status, hits: hitsOf(r), share: totals.hits > 0 ? hitsOf(r) / totals.hits : 0 }));
 

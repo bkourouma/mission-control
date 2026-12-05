@@ -43,8 +43,9 @@ lot par lot. Les lots 1 à 7 lisent ce contrat et s'y tiennent.
 `null` = page explorée avant ces mesures (ou page non HTML). Aucun index n'est ajouté (la comparaison de simhash se fait en mémoire,
 audit par audit).
 
-`AuditPageData` (`src/lib/seo/audit/types.ts`) ne porte pas encore ces champs : le lot 1 les y ajoute. En attendant,
-`encodeAuditPage` (`checks-logic-codec.ts`) les accepte comme facultatifs (type `RivaliserPageColumns`).
+`AuditPageData` (`src/lib/seo/audit/types.ts`) porte ces quatre champs, facultatifs (`securityHeaders` y est un objet
+`SecurityHeadersFacts`, encodé en JSON compact dans la colonne). `encodeAuditPage` (`checks-logic-codec.ts`) les accepte
+comme facultatifs (type `RivaliserPageColumns`).
 
 ### `SiteAudit` (colonne ajoutée)
 
@@ -321,6 +322,6 @@ Unique : `(siteId, day, path, device, metric)`. Index : `(siteId, metric, day)`.
 - 11 `CREATE TABLE` : `SeoChartAnnotation`, `SeoPaaQuestion`, `SeoCtrCurve`, `SeoCompetitorSnapshot`, `SeoCompetitorPage`,
   `SeoDisavow`, `SeoAiVisibilitySchedule`, `SeoBotVisitDay`, `SeoAiReferralDay`, `SeoIndexNowSubmission`, `SeoWebVitalDay`.
 - 17 `CREATE INDEX` (dont 10 uniques), tous sur les nouvelles tables, sauf `Site_webVitalsKey_key` (unicité de la nouvelle colonne).
-- 26 `ALTER TABLE … ADD COLUMN`, tous facultatifs sauf `SeoSiteAlertSettings.emailEnabled` (`NOT NULL DEFAULT false`).
+- 28 `ALTER TABLE … ADD COLUMN`, tous facultatifs sauf `SeoSiteAlertSettings.emailEnabled` (`NOT NULL DEFAULT false`).
 - Aucun `DROP`, aucune table recréée, aucun index existant modifié, aucune donnée écrite.
 - Test de garde : `src/lib/seo/rivaliser-migration.integration.test.ts`.

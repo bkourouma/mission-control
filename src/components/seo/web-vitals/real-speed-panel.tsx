@@ -1,7 +1,8 @@
 "use client";
 
 import { Gauge, Hourglass } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { EmptyState, InfoTip, SEO_CHART_VARS, SectionHeader, TrendChart, seoChartColor } from "@/components/seo/ui";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,8 +19,7 @@ import {
 } from "@/lib/seo/web-vitals/api-types";
 import { VITAL_DEVICE_LABELS, VITAL_METRIC_HINTS, VITAL_METRIC_LABELS, VITAL_RATING_LABELS, formatVitalValue } from "@/lib/seo/web-vitals/labels";
 import { fetchOverview } from "./api";
-import { RATING_TONE_CLASS, findMetric, goodShareLabel, orderPages, pageLabel, panelPhase, ratingTone, samplesLabel, trendDaysWithData, trendSeriesFor } from "./logic";
-import { WebVitalsSettings } from "./web-vitals-settings";
+import { RATING_TONE_CLASS, findMetric, goodShareLabel, orderPages, pageLabel, panelPhase, ratingTone, samplesLabel, speedSettingStatus, speedSettingsHref, trendDaysWithData, trendSeriesFor } from "./logic";
 
 export const ESTIMATE_NOTE =
   "La valeur affichée est le « 75e centile » : trois visites sur quatre font mieux. Elle est estimée à partir de mesures regroupées, donc approchée ; la note (Bon, À améliorer, Mauvais) est exacte.";
@@ -42,22 +42,22 @@ const TH = "px-3 py-2 text-left text-xs font-medium text-muted-foreground";
 const TD = "px-3 py-2 align-top";
 
 export interface RealSpeedPanelViewProps {
+  siteId: string;
   overview: WebVitalsOverviewDto;
   days: WebVitalsPeriod;
   onDays: (d: WebVitalsPeriod) => void;
   refreshing?: boolean;
-  /** Réglage affiché lorsqu'aucune clé n'existe (le panneau charge ses propres données ; ce champ sert surtout aux tests). */
-  settings: ReactNode;
 }
 
 /** Vue du panneau (sans accès réseau). */
-export function RealSpeedPanelView({ overview, days, onDays, refreshing = false, settings }: RealSpeedPanelViewProps) {
+export function RealSpeedPanelView({ siteId, overview, days, onDays, refreshing = false }: RealSpeedPanelViewProps) {
   const { summary } = overview;
   const phase = panelPhase(overview.key, summary.hasData);
   const [trendMetric, setTrendMetric] = useState<VitalMetric>("LCP");
   const series = useMemo(() => trendSeriesFor(summary.trend, trendMetric, VITAL_METRIC_LABELS[trendMetric]), [summary.trend, trendMetric]);
   const pages = useMemo(() => orderPages(summary.pages), [summary.pages]);
   const trendDays = trendDaysWithData(summary.trend, trendMetric);
+  const status = speedSettingStatus(overview.key, summary.hasData);
 
   return (
     <div className={cn(SEO_CHART_VARS, "min-w-0 space-y-6")} aria-busy={refreshing || undefined}>
@@ -85,11 +85,16 @@ export function RealSpeedPanelView({ overview, days, onDays, refreshing = false,
         }
       />
 
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+        <span className="font-medium">{status.label}</span>
+        {status.note && <span className="text-muted-foreground">{status.note}</span>}
+        <Link href={speedSettingsHref(siteId)} className="font-medium underline-offset-2 hover:underline">
+          Modifier dans Paramètres
+        </Link>
+      </p>
+
       {phase === "no-key" && (
-        <div className="space-y-4">
-          <EmptyState icon={Gauge} title="La mesure de vitesse réelle n'est pas activée" description="Activez-la ci-dessous, puis collez la balise sur votre site : les premières mesures apparaîtront ici après quelques visites." />
-          <div className="rounded-xl border border-border bg-card p-4">{settings}</div>
-        </div>
+        <EmptyState icon={Gauge} title="La mesure de vitesse réelle n'est pas activée" description="Activez-la dans Paramètres, puis collez la balise sur votre site : les premières mesures apparaîtront ici après quelques visites." />
       )}
 
       {phase === "waiting" && (
@@ -284,7 +289,7 @@ export function RealSpeedPanel({ siteId }: { siteId: string }) {
           {error} Les chiffres affichés peuvent dater de la dernière actualisation réussie.
         </p>
       )}
-      <RealSpeedPanelView overview={overview} days={days} onDays={setDays} refreshing={loading} settings={<WebVitalsSettings siteId={siteId} onKeyChange={() => setAttempt((n) => n + 1)} />} />
+      <RealSpeedPanelView siteId={siteId} overview={overview} days={days} onDays={setDays} refreshing={loading} />
     </div>
   );
 }

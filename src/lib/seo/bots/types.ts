@@ -25,6 +25,8 @@ export interface BotPageRow {
   path: string;
   hits: number;
   bots: string[];
+  /** Regroupement des pages au-delà du plafond quotidien : ce n'est pas une page. */
+  grouped?: boolean;
 }
 
 export interface BotStatusRow {

@@ -31,11 +31,14 @@ import {
   toggleId,
 } from "./publish-logic";
 import { apiErrorMessage, getPublishState, getTerms, publishDocument, WordPressApiError } from "./wordpress-api";
+import { alreadyPublishedNotice } from "@/components/seo/writing/publication-logic";
 import { buildPublishRequest, initialDialogState, isHttpUrl, publishButtonLabel, type DialogFormState } from "./wordpress-logic";
 
 export interface PublishError {
   message: string;
   code?: string;
+  /** Adresse publique de l'article déjà en ligne, si connue. */
+  liveUrl?: string;
 }
 
 /** Résumé permanent du dernier envoi (statut, date, lien). */
@@ -94,6 +97,7 @@ const checkInput = "size-4 shrink-0 accent-primary pointer-coarse:size-5";
 /** Contenu du dialogue d'envoi (sans accès réseau). */
 export function PublishForm(p: PublishFormProps) {
   const hint = publishErrorHint(p.error?.code);
+  const notice = p.error ? alreadyPublishedNotice({ code: p.error.code, liveUrl: p.error.liveUrl }) : null;
   const sdUsable = structuredDataEnabled({ hasStructuredData: Boolean(p.hasStructuredData), blockedByAutopublish: p.structuredDataBlockedByAutopublish });
   return (
     <form
@@ -217,7 +221,20 @@ export function PublishForm(p: PublishFormProps) {
 
       {p.error && (
         <div role="alert" className="space-y-2 text-sm text-destructive">
-          <p className="break-words">{p.error.message}</p>
+          {notice ? (
+            <>
+              <p className="break-words">{notice.message}</p>
+              {notice.url && (
+                <p>
+                  <a href={notice.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                    {notice.linkLabel}
+                  </a>
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="break-words">{p.error.message}</p>
+          )}
           {hint && <p className="break-words text-muted-foreground">{hint}</p>}
           {p.error.code === "POST_GONE" && (
             <Button type="button" variant="outline" disabled={p.busy} onClick={p.onSubmitNew} className="pointer-coarse:h-10">
@@ -363,6 +380,7 @@ export function WordPressPublish({
       setError({
         message: apiErrorMessage(e, "L'envoi vers WordPress a échoué."),
         code: e instanceof WordPressApiError ? e.code : undefined,
+        liveUrl: e instanceof WordPressApiError ? e.liveUrl : undefined,
       });
     } finally {
       busyRef.current = false;

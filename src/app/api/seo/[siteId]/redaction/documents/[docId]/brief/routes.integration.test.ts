@@ -223,6 +223,36 @@ describe("POST /api/seo/[siteId]/redaction/documents/[docId]/brief", () => {
     expect(ai.aiComplete).not.toHaveBeenCalled();
   });
 
+  it("refresh : la garde compte le relevé en direct même si un relevé est en cache (même calcul que le devis ?refresh=1)", async () => {
+    serp.peekSerpTop10.mockResolvedValue({ collectedAt: "2026-12-01T00:00:00.000Z", rows: [] });
+    const site = await mkSite();
+    const doc = await mkDoc(site, { locationCode: 2250 });
+    type Refused = { code: string; quote: { totalUsd: number; serp: { cached: boolean; usd: number } } };
+
+    const cached = (await (await call(site.id, doc.id, { maxCostUsd: 0 })).json()) as Refused;
+    expect(cached.quote.serp).toMatchObject({ cached: true, usd: 0 });
+
+    serp.peekSerpTop10.mockClear();
+    const res = await call(site.id, doc.id, { maxCostUsd: 0, refresh: true });
+    expect(res.status).toBe(409);
+    const refreshed = (await res.json()) as Refused;
+    expect(refreshed.code).toBe("cost_changed");
+    expect(refreshed.quote.serp).toEqual({ cached: false, collectedAt: null, usd: 0.002 });
+    expect(refreshed.quote.totalUsd).toBeGreaterThanOrEqual(cached.quote.totalUsd);
+    // Le cache n'est même pas consulté : un nouveau relevé est demandé.
+    expect(serp.peekSerpTop10).not.toHaveBeenCalled();
+    expect(serp.getSerpTop10).not.toHaveBeenCalled();
+
+    // Même calcul des deux côtés : le devis ?refresh=1 donne le même total.
+    const devis = await devisRoute.GET(new NextRequest("http://localhost/x?refresh=1"), { params: Promise.resolve({ siteId: site.id, docId: doc.id }) } as unknown as Parameters<typeof devisRoute.GET>[1]);
+    expect(((await devis.json()) as Refused).quote).toMatchObject({ totalUsd: refreshed.quote.totalUsd, serp: refreshed.quote.serp });
+
+    // Le total du devis ?refresh=1, confirmé, laisse partir la construction avec un nouveau relevé.
+    const ok = await call(site.id, doc.id, { maxCostUsd: refreshed.quote.totalUsd, refresh: true });
+    expect(ok.status).toBe(200);
+    expect(serp.getSerpTop10.mock.calls[0][0]).toMatchObject({ refresh: true });
+  });
+
   it("corps invalide : 400 sans dépense", async () => {
     const site = await mkSite();
     const doc = await mkDoc(site);
@@ -267,5 +297,24 @@ describe("GET /api/seo/[siteId]/redaction/documents/[docId]/brief/devis", () => 
     const b = await mkSite("b.com");
     const doc = await mkDoc(a);
     expect((await quoteOf(b.id, doc.id)).res.status).toBe(404);
+  });
+
+  it("?refresh=1 ou ?refresh=true : nouveau relevé compté malgré le cache ; autre valeur : cache utilisé", async () => {
+    serp.peekSerpTop10.mockResolvedValue({ collectedAt: "2026-12-01T00:00:00.000Z", rows: [] });
+    const site = await mkSite();
+    const doc = await mkDoc(site, { locationCode: 2250 });
+    const at = async (query: string) => {
+      const res = await devisRoute.GET(new NextRequest(`http://localhost/x${query}`), { params: Promise.resolve({ siteId: site.id, docId: doc.id }) } as unknown as Parameters<typeof devisRoute.GET>[1]);
+      return ((await res.json()) as { quote: { totalUsd: number; serp: { cached: boolean; usd: number } } }).quote;
+    };
+    const plain = await at("");
+    expect(plain.serp).toMatchObject({ cached: true, usd: 0 });
+    for (const query of ["?refresh=1", "?refresh=true"]) {
+      const fresh = await at(query);
+      expect(fresh.serp).toMatchObject({ cached: false, usd: 0.002 });
+      expect(fresh.totalUsd).toBeGreaterThanOrEqual(plain.totalUsd);
+    }
+    expect((await at("?refresh=0")).serp).toMatchObject({ cached: true, usd: 0 });
+    expect(serp.getSerpTop10).not.toHaveBeenCalled();
   });
 });

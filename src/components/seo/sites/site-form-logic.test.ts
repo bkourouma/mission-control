@@ -4,6 +4,9 @@ import type { SiteDto, UmamiImportResult } from "@/lib/seo/sites-types";
 import {
   buildCreateBody,
   buildPatchBody,
+  duplicateDomainQuestion,
+  duplicateDomainSiteName,
+  withDuplicateConfirmation,
   canAddCompetitor,
   checkSiteForm,
   competitorCounter,
@@ -177,5 +180,24 @@ describe("champ visé par une erreur serveur", () => {
     expect(guessErrorField("Ce site Umami est déjà lié à un autre site.")).toBe("umamiWebsiteId");
     expect(guessErrorField("La propriété Search Console est trop longue.")).toBe("gscProperty");
     expect(guessErrorField("Erreur 500")).toBeNull();
+  });
+});
+
+describe("domaine déjà suivi", () => {
+  const conflict = { status: 409, errorCode: "duplicate_domain", body: { existingSite: { name: "EcoleDigitale" } } };
+
+  it("reconnaît le 409 dédié et donne le nom du site existant", () => {
+    expect(duplicateDomainSiteName(conflict)).toBe("EcoleDigitale");
+    expect(duplicateDomainQuestion("EcoleDigitale")).toBe("Ce domaine est déjà suivi par le site « EcoleDigitale ». Créer quand même ?");
+  });
+
+  it("ignore les autres erreurs", () => {
+    expect(duplicateDomainSiteName({ ...conflict, errorCode: "autre" })).toBeNull();
+    expect(duplicateDomainSiteName({ ...conflict, status: 400 })).toBeNull();
+    expect(duplicateDomainSiteName(new Error("x"))).toBeNull();
+  });
+
+  it("renvoie la demande avec la confirmation", () => {
+    expect(withDuplicateConfirmation(buildCreateBody({ ...EMPTY_SITE_FORM, domain: "a.com" }))).toMatchObject({ domain: "a.com", confirmDuplicateDomain: true });
   });
 });

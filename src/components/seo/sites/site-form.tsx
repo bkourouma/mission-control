@@ -16,6 +16,8 @@ import {
   buildCreateBody,
   buildPatchBody,
   checkSiteForm,
+  duplicateDomainQuestion,
+  duplicateDomainSiteName,
   COUNTRY_OPTIONS,
   GENERAL_KEYS,
   guessErrorField,
@@ -27,6 +29,7 @@ import {
   siteToFormValues,
   type CodeOption,
   type SiteFormKey,
+  withDuplicateConfirmation,
 } from "./site-form-logic";
 import { SourcesFields } from "./sources-fields";
 
@@ -112,10 +115,12 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
   const [values, setValues] = useState<SiteFormValues>(baseline);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ field: SiteFormKey | null; message: string } | null>(null);
+  const [duplicateOf, setDuplicateOf] = useState<string | null>(null);
 
   const set = <K extends SiteFormKey>(key: K, value: SiteFormValues[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
     setProblem(null);
+    setDuplicateOf(null);
   };
   const fieldError = (key: SiteFormKey) => (problem?.field === key ? problem.message : null);
 
@@ -125,11 +130,12 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
   const scopeHelp = scopeValueHelp(values.scope);
   const scopeHint = SITE_SCOPE_OPTIONS.find((o) => o.value === values.scope)?.hint;
 
-  const submit = async () => {
+  const submit = async (confirmDuplicate = false) => {
     const found = checkSiteForm(values, editing ? "edit" : "create");
     if (found) return setProblem(found);
     setBusy(true);
     setProblem(null);
+    setDuplicateOf(null);
     try {
       if (editing && site) {
         const saved = await api<SiteDto>(`/api/seo/sites/${site.id}`, { method: "PATCH", body: patch });
@@ -141,7 +147,7 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
         router.refresh();
         setBusy(false);
       } else {
-        const created = await api<SiteDto>("/api/seo/sites", { method: "POST", body: buildCreateBody(values) });
+        const created = await api<SiteDto>("/api/seo/sites", { method: "POST", body: confirmDuplicate ? withDuplicateConfirmation(buildCreateBody(values)) : buildCreateBody(values) });
         toast.success("Site créé");
         if (onSaved) {
           onSaved(created);
@@ -151,6 +157,12 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
         }
       }
     } catch (err) {
+      const duplicate = duplicateDomainSiteName(err);
+      if (duplicate) {
+        setDuplicateOf(duplicate);
+        setBusy(false);
+        return;
+      }
       const message = (err as Error).message;
       setProblem({ field: guessErrorField(message), message });
       setBusy(false);
@@ -283,6 +295,18 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
         <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {globalError}
         </p>
+      )}
+
+      {duplicateOf && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1">{duplicateDomainQuestion(duplicateOf)}</p>
+          <Button type="button" size="sm" disabled={busy} onClick={() => void submit(true)}>
+            Créer quand même
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setDuplicateOf(null)}>
+            Annuler
+          </Button>
+        </div>
       )}
 
       <div className="flex flex-wrap items-center gap-3">

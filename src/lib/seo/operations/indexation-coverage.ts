@@ -28,6 +28,11 @@ export interface IndexationCoverageRow {
   url: string;
   path: string;
   indexedVerdict: string | null;
+  /** Raison donnée par Google (« Explorée, actuellement non indexée ») ; null ou absent si inconnue. */
+  indexedReason?: string | null;
+  /** Adresse de référence (canonique) retenue par Google, puis celle déclarée par la page ; null ou absent si inconnue. */
+  googleCanonical?: string | null;
+  userCanonical?: string | null;
   indexedCrawlAt: string | null;
   inspectionAt: string | null;
   botLastAt: string | null;
@@ -85,7 +90,14 @@ export function buildIndexationCoverage(
 ): IndexationCoverageRow[] {
   const inspections = new Map<
     string,
-    { verdict: string | null; crawlAt: string | null; at: string }
+    {
+      verdict: string | null;
+      reason: string | null;
+      googleCanonical: string | null;
+      userCanonical: string | null;
+      crawlAt: string | null;
+      at: string;
+    }
   >();
   for (const row of input.inspections) {
     let data: Record<string, unknown>;
@@ -113,6 +125,18 @@ export function buildIndexationCoverage(
     inspections.set(path, {
       verdict:
         typeof data.verdict === "string" ? data.verdict.slice(0, 100) : null,
+      reason:
+        typeof data.coverageState === "string"
+          ? data.coverageState.slice(0, 300)
+          : null,
+      googleCanonical:
+        typeof data.googleCanonical === "string"
+          ? data.googleCanonical.slice(0, 2000)
+          : null,
+      userCanonical:
+        typeof data.userCanonical === "string"
+          ? data.userCanonical.slice(0, 2000)
+          : null,
       crawlAt: isoDate(data.lastCrawlTime),
       at,
     });
@@ -199,6 +223,9 @@ export function buildIndexationCoverage(
       url: `https://${input.domain}${path}`,
       path,
       indexedVerdict: inspection?.verdict ?? null,
+      indexedReason: inspection?.reason ?? null,
+      googleCanonical: inspection?.googleCanonical ?? null,
+      userCanonical: inspection?.userCanonical ?? null,
       indexedCrawlAt: inspection?.crawlAt ?? null,
       inspectionAt: inspection?.at ?? null,
       botLastAt: bot?.at ?? null,

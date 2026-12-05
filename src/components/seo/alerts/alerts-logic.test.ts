@@ -41,8 +41,8 @@ describe("filtres", () => {
       status: "RESOLVED", kind: "traffic_drop", severity: "critical", sinceDays: 7,
     });
   });
-  it("le type propose Tous + les 10 libellés", () => {
-    expect(KIND_FILTER_OPTIONS).toHaveLength(11);
+  it("le type propose Tous + les 11 libellés", () => {
+    expect(KIND_FILTER_OPTIONS).toHaveLength(12);
     expect(KIND_FILTER_OPTIONS[0]).toEqual({ value: "all", label: "Tous" });
   });
   it("pickChoice refuse une valeur inconnue", () => {
@@ -85,6 +85,7 @@ describe("alertObjectLink", () => {
     expect(link("traffic_drop").href).toBe("/seo/s1/trafic");
     expect(link("traffic_anomaly")).toEqual({ href: "/seo/s1/trafic", label: "Voir le trafic", external: false });
     expect(link("new_blocking_issue").href).toBe("/seo/s1/audit/problemes");
+    expect(link("page_not_indexed")).toEqual({ href: "/seo/s1#indexation", label: "Voir pourquoi et que faire", external: false });
   });
   it("page en erreur : page elle-même si l'adresse est sûre", () => {
     expect(link("page_error", "https://exemple.example/panier")).toEqual({ href: "https://exemple.example/panier", label: "Ouvrir la page", external: true });

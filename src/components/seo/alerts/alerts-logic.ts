@@ -146,6 +146,8 @@ export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, sit
       return { href: `${base}/trafic`, label: "Voir le trafic", external: false };
     case "new_blocking_issue":
       return { href: `${base}/audit/problemes`, label: "Voir les problèmes", external: false };
+    case "page_not_indexed":
+      return { href: `${base}#indexation`, label: "Voir pourquoi et que faire", external: false };
     case "page_error": {
       const page = safeHttpUrl(alert.detail.page);
       if (page) return { href: page, label: "Ouvrir la page", external: true };

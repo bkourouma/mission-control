@@ -49,6 +49,12 @@ const SEEDS: Seed[] = [
     firstHoursAgo: 9, notified: true,
   },
   {
+    kind: "page_not_indexed", severity: "critical", status: "SEEN", subject: "https://velos-du-nord.example/", seenHoursAgo: 3,
+    title: "Page d'accueil exclue de l'index Google : Explorée, actuellement non indexée",
+    detail: { page: "https://velos-du-nord.example/", note: "Dernier passage du robot de Google : 16 oct. 2026. Inspection du 21 oct. 2026. Tant que la page est exclue, elle ne peut pas apparaître dans Google." },
+    firstHoursAgo: d(1), notified: true,
+  },
+  {
     kind: "traffic_drop", severity: "warning", status: "OPEN", subject: "Clics Google", seenHoursAgo: d(4),
     title: "Les clics Google baissent de 44 % en une semaine",
     detail: { before: 320, after: 180, unit: "clic", note: "Comparaison avec la moyenne des 4 semaines précédentes." },

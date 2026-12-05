@@ -12,6 +12,7 @@ import { runReevaluationTick } from "@/lib/seo/audit/checks-logic-recalc-tick";
 import { interruptRunningAudit, runAuditQueue, scheduleAudits } from "@/lib/seo/audit/job-tick";
 import { seoPageProbeTick as probeSeoPages } from "@/lib/seo/alerts/probe-tick";
 import { seoAlertsTick as evaluateSeoAlerts } from "@/lib/seo/alerts/tick";
+import { seoIndexationAlertsTick as evaluateIndexationAlerts } from "@/lib/seo/alerts/indexation-tick";
 import { seoReportsTick as produceSeoReports } from "@/lib/seo/reports/tick";
 import { sharedGscClient } from "@/lib/gsc";
 import { searchRangeOf } from "@/lib/search";
@@ -477,6 +478,21 @@ async function seoPageProbeTick() {
   }
 }
 
+let seoIndexationBusy = false;
+/** Alertes « page importante non indexée » (toutes les 30 minutes) : lecture des inspections déjà enregistrées, aucune inspection lancée. */
+async function seoIndexationAlertsTick() {
+  if (seoIndexationBusy) return;
+  seoIndexationBusy = true;
+  try {
+    const n = await evaluateIndexationAlerts();
+    if (n > 0) log(`🔎 ${n} alerte(s) d'indexation SEO traitée(s)`);
+  } catch (err) {
+    log(`✗ alertes d'indexation SEO : ${(err as Error).name}`);
+  } finally {
+    seoIndexationBusy = false;
+  }
+}
+
 let seoReportsBusy = false;
 /** Rapports SEO (toutes les 5 minutes) : production des rapports échus, puis envoi. */
 async function seoReportsTick() {
@@ -803,6 +819,7 @@ async function main() {
   void auditReevaluateTick();
   void seoAlertsTick();
   void seoPageProbeTick();
+  void seoIndexationAlertsTick();
   void seoReportsTick();
   void autopilotTick();
   void blogNewsTick();
@@ -836,6 +853,7 @@ async function main() {
     setInterval(() => void auditReevaluateTick(), 15_000), // audits SEO : réévaluation des contrôles demandée par les routes, prise en charge sous 15 s
     setInterval(() => void seoAlertsTick(), 5 * 60_000), // alertes SEO : évaluation des règles, toutes les 5 minutes
     setInterval(() => void seoPageProbeTick(), 30 * 60_000), // sonde des pages SEO : accueil et pages cibles, toutes les 30 minutes
+    setInterval(() => void seoIndexationAlertsTick(), 30 * 60_000), // alertes « page importante non indexée » : inspections déjà enregistrées, toutes les 30 minutes
     setInterval(() => void seoReportsTick(), 5 * 60_000), // rapports SEO : production et envoi des rapports échus, toutes les 5 minutes
     setInterval(() => void autopilotTick(), 15 * 60_000), // pilote SEO : analyses planifiées et recommandations confiées à Claude, toutes les 15 minutes
     setInterval(() => void blogNewsTick(), 6 * 3_600_000), // veille d'actualité pour les blogs, toutes les 6 heures

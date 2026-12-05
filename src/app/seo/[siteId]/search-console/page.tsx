@@ -6,6 +6,7 @@ import { Archive, CalendarX, Hourglass, Search, type LucideIcon } from "lucide-r
 import { BrandTermsSection } from "@/components/seo/search-console/brand-terms-section";
 import { ActionTabs } from "@/components/seo/search-console/action-tabs";
 import { BrandToggle } from "@/components/seo/search-console/brand-toggle";
+import { LastImpressionNotice } from "@/components/seo/search-console/last-impression-notice";
 import { DimensionTabs } from "@/components/seo/search-console/dimension-tables";
 import { ACTION_PARAM, ONGLET_PARAM, brandNoteText, brandShareChange, kpiChange, parseActionTab, parseOnglet, screenState, sparkValues } from "@/components/seo/search-console/logic";
 import { MetricTrend } from "@/components/seo/search-console/metric-trend";
@@ -23,6 +24,8 @@ import { getBrandTerms } from "@/lib/seo/gsc-brand-store";
 import { getGscBounds, getGscBrandShare, getGscOverview, getGscSyncState, type GscBrandShare } from "@/lib/seo/gsc-queries";
 import type { GscMetricKey, GscOverview } from "@/lib/seo/gsc-queries-types";
 import { dataEndNote, resolveDataPeriod } from "@/lib/seo/data-end";
+import { lastImpressionNotice, type LastImpressionNotice as LastImpressionNoticeModel } from "@/lib/seo/indexation/last-impression";
+import { getLastImpressionDay } from "@/lib/seo/indexation/read";
 import { GSC_LAG_DAYS, formatRangeFr, parsePeriodParams, todayIso } from "@/lib/seo/period";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 import { cn } from "@/lib/utils";
@@ -165,6 +168,27 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
     );
   }
 
+  // Collecte à jour mais plus aucune impression depuis au moins 7 jours : on le dit en clair, avec un lien vers l'indexation.
+  let noImpression: LastImpressionNoticeModel | null = null;
+  if (!archived) {
+    try {
+      const lastSuccess = syncState.lastSuccess;
+      const collectedTo = [lastSuccess?.rangeTo ?? null, bounds.latest].filter((d): d is string => d !== null).sort().at(-1) ?? null;
+      const now = new Date(nowIso);
+      noImpression = lastImpressionNotice({
+        lastImpressionDay: await getLastImpressionDay(site.id),
+        collectedTo,
+        lastSuccessAt: lastSuccess ? (lastSuccess.finishedAt ?? lastSuccess.startedAt) : null,
+        hasAnyData,
+        today: todayIso(now),
+        now,
+      });
+    } catch (error) {
+      console.error("[seo] Search Console : dernière impression illisible", error instanceof Error ? error.name : "erreur");
+    }
+  }
+  const impressionNotice = noImpression ? <LastImpressionNotice siteId={site.id} notice={noImpression} /> : null;
+
   const comparing = period.previous !== null;
   // Lecture légère (GscDay) : le haut de page. Les lectures lourdes se font dans les sections, sous <Suspense>.
   const brandDto = await getBrandTerms(site.id);
@@ -198,6 +222,7 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
         {header}
         {periodLine}
         {banner}
+        {impressionNotice}
         <Notice icon={CalendarX} title="Aucune donnée sur cette période">
           <p>
             Les données stockées vont du {formatRangeFr({ from: bounds.earliest ?? bounds.latest!, to: bounds.latest! })}. Choisissez une période qui les recoupe, par exemple « Tout ».
@@ -229,6 +254,7 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
         {periodLine}
         {brandControls}
         {banner}
+        {impressionNotice}
         <Notice icon={Search} title={brand.mode === "brand" ? "Aucune requête de marque sur cette période" : "Aucune requête hors marque sur cette période"}>
           <p>
             {brand.mode === "brand"
@@ -252,6 +278,7 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
       ) : null}
       <ScopeNote scopeRestricted={overview.scopeRestricted} className="-mt-3" />
       {banner}
+      {impressionNotice}
 
       <Kpis overview={overview} period={period} brandShare={brandShare} hasTerms={hasTerms} />
 

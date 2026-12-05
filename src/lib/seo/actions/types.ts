@@ -57,7 +57,8 @@ export const INDEXATION_HOME_TITLE = "Faire indexer la page d'accueil";
  */
 export function ideaIndexationRank(idea: { rule: string | null; title: string }): 0 | 1 | 2 {
   if (idea.rule !== INDEXATION_RULE) return 2;
-  return idea.title === INDEXATION_HOME_TITLE ? 0 : 1;
+  // Tous les titres de l'accueil (selon la cause) citent « la page d'accueil ».
+  return idea.title.includes("la page d'accueil") ? 0 : 1;
 }
 
 /** Chiffres qui justifient une idée (`SeoIdea.rationale`) : valeurs simples, lisibles par un écran sans connaître la règle. */

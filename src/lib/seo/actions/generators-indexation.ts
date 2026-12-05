@@ -4,7 +4,9 @@
  * Règle « indexation-excluded » (type technique, source Search Console) : une idée par page importante EXCLUE de l'index de
  * Google d'après une inspection récente (`SiteIndexationStatus.excluded`, lue par `getSiteIndexationStatus` : aucune
  * inspection n'est lancée ici, aucun quota Google consommé). L'accueil est traité d'abord.
- *  - Titre : « Faire indexer la page d'accueil » ; pour une autre page importante : « Faire indexer la page <chemin> ».
+ *  - Titre selon la cause (`exclusionCauseOf`) : « Faire indexer la page d'accueil » (exploration sans indexation), « Retirer le noindex
+ *    de … », « Autoriser … dans robots.txt », « Corriger l'erreur de … », « Corriger l'adresse de référence de … » ; pour une autre page,
+ *    son chemin remplace « la page d'accueil ». Les vérifications viennent de `exclusionChecksFor`. Règle et sujet (clé) inchangés.
  *  - Priorité HAUTE, et ces idées passent devant toutes les autres de même priorité (voir `ideaIndexationRank`) : une page
  *    exclue ne peut recevoir aucune visite de Google.
  *  - Justification : raison donnée par Google, date du dernier passage du robot, date de l'inspection, et les trois
@@ -13,17 +15,35 @@
  *    à l'actualisation suivante, dès que la page est indexée (une idée « NEW » que plus aucun générateur ne produit est retirée).
  *  - Lecture en échec : le générateur lève l'exception ; l'orchestrateur la note et ne retire alors AUCUNE idée existante.
  */
-import { EXCLUSION_CHECKS, formatInstantDayFr, verdictLabel } from "@/lib/seo/indexation/labels";
+import { exclusionCauseOf, exclusionChecksFor, formatInstantDayFr, verdictLabel, type ExclusionCause } from "@/lib/seo/indexation/labels";
 import { getSiteIndexationStatus } from "@/lib/seo/indexation/read";
 import type { PageIndexationStatus, SiteIndexationStatus } from "@/lib/seo/indexation/status";
 import { cleanRationale, cleanTitle, type IdeaCandidate, type IdeaGenerator } from "./idea-candidate";
-import { INDEXATION_HOME_TITLE, INDEXATION_RULE } from "./types";
+import { INDEXATION_RULE } from "./types";
 
 /** Au plus ce nombre de pages (accueil compris) donnent une idée : la vue d'indexation en suit 20 au plus. */
 export const MAX_INDEXATION_IDEAS = 10;
 
+/** Titre de l'idée selon la cause de l'exclusion (« la page d'accueil » ou « la page <chemin> »). */
+export function indexationTitle(cause: ExclusionCause, page: Pick<PageIndexationStatus, "isHome" | "path">): string {
+  const target = page.isHome ? "la page d'accueil" : `la page ${page.path}`;
+  switch (cause) {
+    case "noindex":
+      return `Retirer le noindex de ${target}`;
+    case "robots":
+      return `Autoriser ${target} dans robots.txt`;
+    case "fetch_error":
+      return page.isHome ? "Corriger l'erreur de la page d'accueil" : `Corriger l'erreur de la page ${page.path}`;
+    case "canonical":
+      return `Corriger l'adresse de référence de ${target}`;
+    default:
+      return `Faire indexer ${target}`;
+  }
+}
+
 function candidateFor(page: PageIndexationStatus): IdeaCandidate {
-  const checks = Object.fromEntries(EXCLUSION_CHECKS.map((text, i) => [`verification_${i + 1}`, text]));
+  const cause = exclusionCauseOf(page);
+  const checks = Object.fromEntries(exclusionChecksFor(page).map((text, i) => [`verification_${i + 1}`, text]));
   return {
     type: "technical",
     source: "gsc",
@@ -31,7 +51,7 @@ function candidateFor(page: PageIndexationStatus): IdeaCandidate {
     subject: page.path,
     page: page.url,
     keyword: null,
-    title: cleanTitle(page.isHome ? INDEXATION_HOME_TITLE : `Faire indexer la page ${page.path}`),
+    title: cleanTitle(indexationTitle(cause, page)),
     rationale: cleanRationale({
       raison_google: page.reason ?? verdictLabel(page.verdict),
       dernier_passage_robot: page.lastCrawlAt ? formatInstantDayFr(page.lastCrawlAt) : "Aucun passage connu",

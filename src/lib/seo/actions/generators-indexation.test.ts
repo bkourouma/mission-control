@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { indexationIdeaCandidates, makeIndexationGenerator } from "./generators-indexation";
-import { EXCLUSION_CHECKS } from "@/lib/seo/indexation/labels";
+import { EXCLUSION_CHECKS, exclusionChecksFor } from "@/lib/seo/indexation/labels";
 import { summarizeIndexation, type SiteIndexationStatus } from "@/lib/seo/indexation/status";
-import { ideaIndexationRank, INDEXATION_HOME_TITLE } from "./types";
+import { ideaIndexationRank } from "./types";
+
+const INDEXATION_HOME_TITLE = "Faire indexer la page d'accueil";
 
 const NOW = new Date("2026-12-05T10:00:00.000Z");
 
@@ -51,6 +53,41 @@ describe("indexationIdeaCandidates", () => {
   it("une autre page exclue sans que l'accueil le soit : une idée pour cette page seulement", () => {
     const list = indexationIdeaCandidates(status([inspection("https://exemple.com/", { verdict: "PASS" }), inspection("https://exemple.com/offre")], ["/offre"]));
     expect(list.map((c) => c.title)).toEqual(["Faire indexer la page /offre"]);
+  });
+});
+
+describe("titre et vérifications selon la cause", () => {
+  const first = (over: Record<string, unknown>, url = "https://exemple.com/") => {
+    const st = status([inspection(url, over)], url.endsWith("/") ? [] : ["/offre"]);
+    const [c] = indexationIdeaCandidates(st);
+    const page = st.excluded[0]!;
+    return { c, page };
+  };
+  it.each([
+    ["noindex", { indexingState: "BLOCKED_BY_META_TAG" }, "Retirer le noindex de la page d'accueil", "noindex"],
+    ["robots.txt", { robotsTxtState: "DISALLOWED" }, "Autoriser la page d'accueil dans robots.txt", "robots.txt"],
+    ["erreur de lecture", { pageFetchState: "SERVER_ERROR" }, "Corriger l'erreur de la page d'accueil", "Corriger l’erreur"],
+    ["canonique", { googleCanonical: "https://autre.com/", userCanonical: "https://exemple.com/" }, "Corriger l'adresse de référence de la page d'accueil", "adresse de référence"],
+  ])("accueil, cause %s", (_n, over, title, startsWith) => {
+    const { c, page } = first(over);
+    expect(c.title).toBe(title);
+    expect(String(c.rationale.verification_1)).toContain(startsWith);
+    expect(c.rationale.verification_1).toBe(exclusionChecksFor(page)[0]);
+    expect(c.subject).toBe("/");
+    expect(ideaIndexationRank(c)).toBe(0);
+  });
+  it("autre page : le chemin remplace « la page d'accueil »", () => {
+    expect(first({ indexingState: "BLOCKED_BY_HTTP_HEADER" }, "https://exemple.com/offre").c.title).toBe("Retirer le noindex de la page /offre");
+    expect(first({ robotsTxtState: "DISALLOWED" }, "https://exemple.com/offre").c.title).toBe("Autoriser la page /offre dans robots.txt");
+    expect(first({ pageFetchState: "NOT_FOUND" }, "https://exemple.com/offre").c.title).toBe("Corriger l'erreur de la page /offre");
+    const canon = first({ googleCanonical: "https://exemple.com/x", userCanonical: "https://exemple.com/offre" }, "https://exemple.com/offre").c;
+    expect(canon.title).toBe("Corriger l'adresse de référence de la page /offre");
+    expect(ideaIndexationRank(canon)).toBe(1);
+  });
+  it("cause par défaut : titre et vérifications inchangés", () => {
+    const { c } = first({});
+    expect(c.title).toBe(INDEXATION_HOME_TITLE);
+    expect(c.rationale.verification_1).toBe(EXCLUSION_CHECKS[0]);
   });
 });
 

@@ -10,6 +10,7 @@ import { SpendCounter } from "@/components/seo/spend/spend-counter";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { BrandingSection } from "@/components/seo/reports/branding-section";
 import { AiSettingsSection } from "@/components/seo/writing/ai-settings-section";
+import { WebVitalsSettings } from "@/components/seo/web-vitals";
 import { WordPressSettingsSection } from "@/components/seo/wordpress/wordpress-settings-section";
 import { HttpError } from "@/lib/http";
 import { getAiState } from "@/lib/seo/ai/client";
@@ -30,6 +31,7 @@ const SECTIONS = [
   { id: "audit", label: "Audit" },
   { id: "autopilote", label: "Autopilote" },
   { id: "ia", label: "IA" },
+  { id: "vitesse-reelle", label: "Vitesse réelle" },
   { id: "wordpress", label: "WordPress" },
   { id: "structure", label: "Structure" },
   { id: "dossier", label: "Dossier" },
@@ -166,6 +168,16 @@ export default async function SeoParametresPage({ params }: PageProps<"/seo/[sit
             </Card>
             <Card>
               <AiVisibilitySettingsSection siteId={site.id} />
+            </Card>
+          </Section>
+
+          <Section
+            id="vitesse-reelle"
+            title="Vitesse réelle"
+            description="Mesurez la vitesse de vos pages chez vos visiteurs : activez la mesure et copiez la balise à coller sur votre site."
+          >
+            <Card>
+              <WebVitalsSettings siteId={site.id} />
             </Card>
           </Section>
 

@@ -8,7 +8,11 @@ vi.mock("@/lib/seo/keywords-research/route-helpers", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/seo/keywords-research/route-helpers")>();
   return { ...original, loadKeywordSite: (...a: unknown[]) => loadKeywordSite(...a) };
 });
-vi.mock("@/lib/seo/competitors-history", () => ({ loadCompetitorHistory: (...a: unknown[]) => loadCompetitorHistory(...a) }));
+const isAuto = vi.fn();
+vi.mock("@/lib/seo/competitors-history", () => ({
+  loadCompetitorHistory: (...a: unknown[]) => loadCompetitorHistory(...a),
+  isCompetitorHistoryAutoEnabled: () => isAuto(),
+}));
 
 import { GET } from "./route";
 
@@ -18,6 +22,7 @@ const req = () => new Request("http://localhost/api/seo/s1/concurrents/historiqu
 beforeEach(() => {
   vi.clearAllMocks();
   loadKeywordSite.mockResolvedValue({ id: "s1" });
+  isAuto.mockReturnValue(false);
 });
 
 describe("GET /concurrents/historique", () => {
@@ -27,8 +32,14 @@ describe("GET /concurrents/historique", () => {
     const res = await GET(req(), ctx);
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
-    expect(await res.json()).toEqual(body);
+    expect(await res.json()).toEqual({ ...body, autoRefresh: false });
     expect(loadCompetitorHistory).toHaveBeenCalledWith("s1");
+  });
+
+  it("indique que le relevé automatique est activé quand il l'est", async () => {
+    loadCompetitorHistory.mockResolvedValue({ site: { id: "s1", domain: "site.com" }, domains: [], hasAny: false });
+    isAuto.mockReturnValue(true);
+    expect((await (await GET(req(), ctx)).json()).autoRefresh).toBe(true);
   });
 
   it("404 si le site est inconnu, sans lire l'historique", async () => {

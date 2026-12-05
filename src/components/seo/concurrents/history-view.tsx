@@ -56,7 +56,10 @@ function MetricCurve({ history, metric }: { history: DomainHistory; metric: Hist
   );
 }
 
-function DomainCard({ history }: { history: DomainHistory }) {
+/** Texte du relevé mensuel : n'est promis automatique que s'il est activé (il est payant). */
+export const AUTO_OFF_NOTE = "Un point est ajouté à chaque analyse d'un concurrent. Le relevé mensuel automatique est désactivé (il est payant : 1 $ au plus par passage).";
+
+function DomainCard({ history, autoRefresh }: { history: DomainHistory; autoRefresh: boolean }) {
   const titleId = useId();
   const first = firstReadingText(history);
   return (
@@ -70,7 +73,7 @@ function DomainCard({ history }: { history: DomainHistory }) {
           {history.points.length === 0 ? "aucun mois relevé" : history.points.length === 1 ? "1 mois relevé" : `${history.points.length} mois relevés`}
         </span>
       </div>
-      {history.points.length === 0 && <p className="text-sm text-muted-foreground">Pas encore de relevé pour ce domaine : il apparaîtra à la prochaine consultation de sa vue d&apos;un domaine ou au prochain relevé mensuel.</p>}
+      {history.points.length === 0 && <p className="text-sm text-muted-foreground">Pas encore de relevé pour ce domaine : il apparaîtra à la prochaine consultation de sa vue d&apos;un domaine{autoRefresh ? " ou au prochain relevé mensuel" : ""}.</p>}
       {first && (
         <>
           <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">{first}</p>
@@ -92,7 +95,7 @@ function DomainCard({ history }: { history: DomainHistory }) {
   );
 }
 
-function EmptyHistory({ siteId }: { siteId: string }) {
+function EmptyHistory({ siteId, autoRefresh }: { siteId: string; autoRefresh: boolean }) {
   return (
     <section role="status" className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-card px-6 py-10 text-center">
       <span className="text-muted-foreground" aria-hidden>
@@ -101,7 +104,7 @@ function EmptyHistory({ siteId }: { siteId: string }) {
       <h2 className="text-sm font-semibold">Aucun historique pour le moment</h2>
       <div className="max-w-md space-y-2 text-sm text-muted-foreground">
         <p>
-          L&apos;historique se remplit à chaque consultation de « Vue d&apos;un domaine » pour votre site ou l&apos;un de ses concurrents suivis, et une fois par mois automatiquement. Il garde, mois par mois, le trafic estimé, les
+          L&apos;historique se remplit à chaque consultation de « Vue d&apos;un domaine » pour votre site ou l&apos;un de ses concurrents suivis{autoRefresh ? ", et une fois par mois automatiquement" : ""}. Il garde, mois par mois, le trafic estimé, les
           mots-clés classés et les domaines référents.
         </p>
         <p>
@@ -114,12 +117,13 @@ function EmptyHistory({ siteId }: { siteId: string }) {
   );
 }
 
-export function CompetitorHistoryView({ siteId, history }: { siteId: string; history: CompetitorHistory }) {
+/** `autoRefresh` : relevé mensuel automatique activé (défaut : désactivé, le plus prudent). */
+export function CompetitorHistoryView({ siteId, history, autoRefresh = false }: { siteId: string; history: CompetitorHistory; autoRefresh?: boolean }) {
   const onlySite = history.domains.length <= 1;
   return (
     <div className="space-y-4">
       <SectionHeader as="h2" title="Historique mensuel" description="Un relevé par mois et par domaine, pour suivre l'évolution de votre site et de ses concurrents suivis." />
-      {history.hasAny ? history.domains.map((d) => <DomainCard key={d.domain} history={d} />) : <EmptyHistory siteId={siteId} />}
+      {history.hasAny ? history.domains.map((d) => <DomainCard key={d.domain} history={d} autoRefresh={autoRefresh} />) : <EmptyHistory siteId={siteId} autoRefresh={autoRefresh} />}
       {onlySite && (
         <p className="text-sm text-muted-foreground">
           Aucun concurrent n&apos;est suivi pour ce site.{" "}
@@ -128,6 +132,7 @@ export function CompetitorHistoryView({ siteId, history }: { siteId: string; his
           </Link>
         </p>
       )}
+      {!autoRefresh && <p className="text-xs text-muted-foreground">{AUTO_OFF_NOTE}</p>}
       <p className="text-xs text-muted-foreground">{HISTORY_ESTIMATE_NOTE}</p>
     </div>
   );

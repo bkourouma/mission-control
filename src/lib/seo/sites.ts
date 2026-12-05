@@ -243,14 +243,20 @@ export async function setSiteArchived(id: string, archived: boolean): Promise<Si
   return toSiteDto(await prisma.site.update({ where: { id }, data: { archivedAt: archived ? new Date() : null } }));
 }
 
-/** Tables d'audit vidées par lots avant la suppression du site, dans l'ordre : enfants avant parents. Liste blanche (jamais de saisie). */
+/**
+ * Tables volumineuses vidées par lots avant la suppression du site, dans l'ordre : enfants avant parents. Liste blanche (jamais de
+ * saisie). D'abord l'audit, puis les mesures journalières par page du chantier « seo-rivaliser » (passages des robots, vitesse
+ * réelle) : elles partiraient aussi en cascade, mais une cascade de plusieurs centaines de milliers de lignes figerait le processus.
+ */
 const VIA_AUDITS = 'auditId IN (SELECT id FROM "SiteAudit" WHERE siteId = ?)';
-const AUDIT_BATCH_TABLES: readonly { table: string; where: string }[] = [
+const SITE_BATCH_TABLES: readonly { table: string; where: string }[] = [
   { table: "AuditLink", where: VIA_AUDITS },
   { table: "AuditIssue", where: VIA_AUDITS },
   { table: "AuditPage", where: VIA_AUDITS },
   { table: "PageSpeedMeasure", where: "siteId = ?" },
   { table: "SiteAudit", where: "siteId = ?" },
+  { table: "SeoBotVisitDay", where: "siteId = ?" },
+  { table: "SeoWebVitalDay", where: "siteId = ?" },
 ];
 
 export interface DeleteSiteOptions {
@@ -261,14 +267,14 @@ export interface DeleteSiteOptions {
 }
 
 /**
- * Supprime les données d'audit d'un site par petits lots, hors transaction (SQLite est synchrone : une cascade de plusieurs
- * millions de lignes figerait le processus). Ordre : liens, problèmes, pages, mesures PageSpeed, audits. Reprenable : chaque
- * lot est indépendant, relancer continue là où l'on s'était arrêté.
+ * Supprime les données volumineuses d'un site par petits lots, hors transaction (SQLite est synchrone : une cascade de plusieurs
+ * millions de lignes figerait le processus). Ordre : `SITE_BATCH_TABLES`. Reprenable : chaque lot est indépendant, relancer
+ * continue là où l'on s'était arrêté.
  */
 async function deleteAuditDataInBatches(siteId: string, opts: DeleteSiteOptions): Promise<void> {
   const batch = Math.max(1, Math.floor(opts.batchRows ?? PURGE_BATCH_ROWS));
   const pauseMs = opts.pauseMs ?? PURGE_PAUSE_MS;
-  for (const { table, where } of AUDIT_BATCH_TABLES) {
+  for (const { table, where } of SITE_BATCH_TABLES) {
     for (;;) {
       const n = await prisma.$executeRawUnsafe(`DELETE FROM "${table}" WHERE rowid IN (SELECT rowid FROM "${table}" WHERE ${where} LIMIT ?)`, siteId, batch);
       if (n === 0) break;
@@ -278,12 +284,14 @@ async function deleteAuditDataInBatches(siteId: string, opts: DeleteSiteOptions)
 }
 
 /**
- * Supprime le site. D'abord, hors transaction et par lots de `PURGE_BATCH_ROWS` lignes, ses données d'audit volumineuses :
- * liens, problèmes, pages, mesures PageSpeed puis audits (enfants avant parents). Si un lot échoue, l'erreur remonte et le site
- * n'est PAS supprimé : rappeler `deleteSite` reprend la suppression. Ensuite la suppression du site emporte en cascade (schéma)
- * ses concurrents, ses données Search Console / GA4, son journal, ses réglages d'audit, ses surcharges de contrôles et ses
- * contrôles personnalisés. Ses mots-clés et leurs relevés de positions sont CONSERVÉS (`seoSiteId` et `SeoRankCheck.siteId`
- * passent à null : orphelins) ; ils reviennent si un site de même UUID Umami est recréé (`adoptOrphans`).
+ * Supprime le site. D'abord, hors transaction et par lots de `PURGE_BATCH_ROWS` lignes, ses données volumineuses : liens,
+ * problèmes, pages, mesures PageSpeed puis audits (enfants avant parents), puis passages des robots et vitesse réelle par jour.
+ * Si un lot échoue, l'erreur remonte et le site n'est PAS supprimé : rappeler `deleteSite` reprend la suppression. Ensuite la
+ * suppression du site emporte en cascade (schéma) ses concurrents, ses données Search Console / GA4, son journal, ses réglages
+ * d'audit, ses surcharges de contrôles, ses contrôles personnalisés et les tables du chantier « seo-rivaliser » rattachées au
+ * site (annotations propres au site, questions, courbes de clics, concurrents, désaveu, visibilité IA, IndexNow, visites IA).
+ * Ses mots-clés et leurs relevés de positions sont CONSERVÉS (`seoSiteId` et `SeoRankCheck.siteId` passent à null :
+ * orphelins) ; ils reviennent si un site de même UUID Umami est recréé (`adoptOrphans`).
  * Un audit en file ou en cours est d'abord passé en « annulé » : le robot s'arrête entre deux pages (il relit le statut) au lieu
  * d'écrire dans des tables en cours de vidage ; s'il écrit encore une dernière page, la cascade finale l'emporte (quelques lignes).
  */

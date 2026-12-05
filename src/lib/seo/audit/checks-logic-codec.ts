@@ -34,8 +34,17 @@ export function decodeAuditPage(row: AuditPage): PageRow {
   };
 }
 
+/**
+ * Colonnes ajoutées par le chantier « seo-rivaliser » (migration seo_rivaliser_fondations) : facultatives à l'écriture tant
+ * que `AuditPageData` ne les porte pas (null en base = page explorée avant ces mesures).
+ */
+type RivaliserPageColumns = "simhash" | "securityHeaders" | "imagesLegacyFormat" | "imagesWithoutSize";
+
 /** Données de création d'une ligne AuditPage à partir d'une page décodée (sans `id`). */
-export function encodeAuditPage(auditId: string, p: Omit<PageRow, "id"> & { id?: number }): Omit<AuditPage, "id" | "crawledAt" | "schemaItems"> & { crawledAt?: Date; schemaItems?: string | null } {
+export function encodeAuditPage(
+  auditId: string,
+  p: Omit<PageRow, "id"> & { id?: number },
+): Omit<AuditPage, "id" | "crawledAt" | "schemaItems" | RivaliserPageColumns> & { crawledAt?: Date; schemaItems?: string | null } & Partial<Pick<AuditPage, RivaliserPageColumns>> {
   const { id: _id, redirectChain, hreflang, schemaTypes, schemaItems, crawledAt, ...rest } = p;
   void _id;
   return { ...rest, auditId, redirectChain: JSON.stringify(redirectChain), hreflang: JSON.stringify(hreflang), schemaTypes: JSON.stringify(schemaTypes), schemaItems: schemaItems ? serializeSchemaDoc(schemaItems) : null, ...(crawledAt ? { crawledAt } : {}) };

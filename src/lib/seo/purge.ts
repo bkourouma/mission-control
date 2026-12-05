@@ -40,9 +40,13 @@ export const PURGE_STALE_MS = 2 * 60_000;
 /** Filtre Prisma qui exclut les marqueurs de purge des lectures du journal des collectes. */
 export const REAL_RUNS = { attempts: { gt: 0 } } as const;
 
-/** Tables vidées par source, dans l'ordre (la plus grosse d'abord). Liste blanche : les noms ne viennent jamais d'une saisie. */
+/**
+ * Tables vidées par source, dans l'ordre (la plus grosse d'abord). Liste blanche : les noms ne viennent jamais d'une saisie.
+ * `SeoCtrCurve` (courbe de clics calibrée) est calculée sur les données Search Console : elle part avec elles et sera recalculée
+ * sur la nouvelle propriété.
+ */
 export const PURGE_TABLES: Record<PurgeSource, readonly string[]> = {
-  GSC: ["GscRow", "GscQueryDay", "GscPageDay", "GscCountryDay", "GscDay"],
+  GSC: ["GscRow", "GscQueryDay", "GscPageDay", "GscCountryDay", "GscDay", "SeoCtrCurve"],
   GA4: ["Ga4DailyPage"],
 };
 

@@ -4,7 +4,18 @@ import { AiError } from "@/lib/seo/ai/errors";
 import type { AiCompleteOptions } from "@/lib/seo/ai/types";
 import { HttpError } from "@/lib/http";
 import type { AiPort } from "./ai-port";
-import { BRIEF_PAGES_TOTAL_MAX_CHARS, BRIEF_PAGE_MAX_CHARS, buildBriefRequest, generateBrief, type BriefInput } from "./brief";
+import {
+  BRIEF_JSON_OUTPUT_TOKENS,
+  BRIEF_MAX_OUTPUT_TOKENS,
+  BRIEF_PAGES_TOTAL_MAX_CHARS,
+  BRIEF_PAGE_MAX_CHARS,
+  BRIEF_REASONING_MARGIN_TOKENS,
+  BriefAiStepError,
+  briefHasContent,
+  buildBriefRequest,
+  generateBrief,
+  type BriefInput,
+} from "./brief";
 import type { PageReadFailure, ReadPage } from "./page-reader";
 import { DATA_TAG } from "./prompt-kit";
 import type { SerpTop10Result } from "./serp-top10";
@@ -186,28 +197,64 @@ describe("generateBrief", () => {
     expect(readPages.mock.calls[0][1]).toMatchObject({ timeoutMs: 15_000, concurrency: 5 });
   });
 
-  it("un appel structuré : usage, effort, schéma, rattachements, plafond de jetons", async () => {
+  it("un appel structuré : usage, raisonnement coupé, schéma, rattachements, plafond de jetons (JSON + marge)", async () => {
     const { deps, aiComplete } = setup([makePage(1)]);
     await generateBrief(input(), deps);
     expect(aiComplete).toHaveBeenCalledTimes(1);
     const options = aiComplete.mock.calls[0][0];
     expect(options).toMatchObject({
       usage: "brief",
-      effort: "medium",
+      reasoning: "off",
       schemaName: "brief_contenu",
       siteId: "site-1",
       documentId: "doc-1",
-      maxOutputTokens: 4000,
+      maxOutputTokens: BRIEF_MAX_OUTPUT_TOKENS,
     });
+    expect(options.effort).toBeUndefined();
+    expect(BRIEF_MAX_OUTPUT_TOKENS).toBe(BRIEF_JSON_OUTPUT_TOKENS + BRIEF_REASONING_MARGIN_TOKENS);
+    expect(BRIEF_JSON_OUTPUT_TOKENS).toBe(4000);
     expect(options.schema).toBe(briefAiOutputSchema);
     expect(() => assertStrictCompatible(buildJsonSchema(briefAiOutputSchema))).not.toThrow();
   });
 
-  it("l'erreur du port (plafond atteint) remonte telle quelle", async () => {
+  it("échec de l'appel IA après la lecture : BriefAiStepError avec l'erreur IA et le bilan de lecture", async () => {
     const error = new AiError("cap_reached", "Plafond atteint.");
-    const { deps, aiComplete } = setup([makePage(1)]);
+    const failure: PageReadFailure = { url: "https://ferme.fr/x", reason: "La page répond avec une erreur (statut 403)." };
+    const { deps, aiComplete } = setup([makePage(1)], [failure]);
     aiComplete.mockRejectedValueOnce(error);
-    await expect(generateBrief(input(), deps)).rejects.toBe(error);
+    const err = await generateBrief(input(), deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BriefAiStepError);
+    const step = err as BriefAiStepError;
+    expect(step.cause).toBe(error);
+    expect(step.status).toBe(402);
+    expect(step.reading.pages.map((p) => p.status)).toEqual(["read", "failed"]);
+    expect(readingSummary(step.reading)).toBe("1 page lue sur 2 : 1 refusée par le site");
+    expect(step.messageFor(true)).toBe("Plafond atteint. Le brief précédent est conservé tel quel : il n'a pas été remplacé.");
+    expect(step.messageFor(false)).toBe("Plafond atteint. Aucun brief n'a été enregistré : le document est inchangé.");
+  });
+
+  it("réponse tronquée : statut 502, message du client IA suivi de ce qui est conservé", async () => {
+    const truncated = new AiError("invalid_output", "La réponse de l'IA a été tronquée (limite de longueur atteinte) et n'est pas exploitable : réduisez la demande ou réessayez.");
+    const { deps, aiComplete } = setup([makePage(1)]);
+    aiComplete.mockRejectedValueOnce(truncated);
+    const step = (await generateBrief(input(), deps).catch((e: unknown) => e)) as BriefAiStepError;
+    expect(step.status).toBe(502);
+    expect(step.messageFor(true)).toContain("tronquée");
+    expect(step.messageFor(true)).toContain("Le brief précédent est conservé tel quel");
+    expect(step.messageFor(true).length).toBeLessThanOrEqual(400);
+  });
+
+  it("une erreur qui ne vient pas du client IA remonte telle quelle", async () => {
+    const boom = new Error("panne");
+    const { deps, aiComplete } = setup([makePage(1)]);
+    aiComplete.mockRejectedValueOnce(boom);
+    await expect(generateBrief(input(), deps)).rejects.toBe(boom);
+  });
+
+  it("briefHasContent : vrai dès qu'une liste est remplie", () => {
+    expect(briefHasContent(null)).toBe(false);
+    expect(briefHasContent(parseStoredBrief(null, "x"))).toBe(false);
+    expect(briefHasContent({ ...parseStoredBrief(null, "x"), questions: ["Q ?"] })).toBe(true);
   });
 
   it("injection : la page hostile reste dans SON bloc, les règles interdisent de suivre les données", async () => {
@@ -435,7 +482,7 @@ describe("buildBriefRequest", () => {
     const withProfile = buildBriefRequest({ ...base, profile: { ...EMPTY_WRITING_PROFILE, activity: "Plomberie" }, pages: [makePage(1)] });
     expect(withProfile.system).toHaveLength(3);
     expect(withProfile.system[1].text).toContain("Plomberie");
-    expect(withProfile.maxOutputTokens).toBe(4000);
+    expect(withProfile.maxOutputTokens).toBe(BRIEF_MAX_OUTPUT_TOKENS);
   });
 
   it("chaque page est dans son propre bloc, avec titre et intertitres", () => {

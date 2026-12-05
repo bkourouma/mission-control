@@ -231,7 +231,9 @@ describe("streamArticle", () => {
     expect(options.usage).toBe("article");
     expect(options.effort).not.toBe("high");
     const budget = articleTokenBudget(makeBrief());
-    expect(options.reasoningBudget).toBe(budget.reasoning);
+    // Première tentative : raisonnement coupé (le client IA l'adapte au modèle).
+    expect(options.reasoning).toBe("off");
+    expect(budget.reasoning).toBe("off");
     expect(options.siteId).toBe("site-1");
     expect(options.documentId).toBe("doc-1");
     expect(options.maxOutputTokens).toBe(budget.total);
@@ -312,22 +314,26 @@ describe("streamArticle", () => {
 });
 
 describe("articleTokenBudget", () => {
-  it("ajoute une marge de raisonnement explicite à la limite : le texte visible garde tout son budget", () => {
+  it("première tentative : raisonnement coupé, marge ajoutée à la limite, le texte visible garde tout son budget", () => {
     const b = articleTokenBudget(makeBrief());
     const visible = articleMaxTokens(makeBrief());
     expect(b.visible).toBe(visible);
-    expect(b.reasoning).toBe(Math.round(visible * 0.25));
-    expect(b.total).toBe(visible + (b.reasoning as number));
+    expect(b.reasoning).toBe("off");
+    expect(b.reasoningMargin).toBe(Math.round(visible * 0.25));
+    expect(b.total).toBe(visible + b.reasoningMargin);
   });
   it("marge bornée entre 1 024 et 4 000 jetons", () => {
-    expect(articleTokenBudget({ ...emptyBrief("x"), wordCount: { min: 1, target: 1, max: 100 } }).reasoning).toBe(1024);
-    expect(articleTokenBudget({ ...emptyBrief("x"), wordCount: { min: 1, target: 1, max: 50_000 } })).toEqual({ visible: 16000, reasoning: 4000, total: 20000 });
+    expect(articleTokenBudget({ ...emptyBrief("x"), wordCount: { min: 1, target: 1, max: 100 } }).reasoningMargin).toBe(1024);
+    expect(articleTokenBudget({ ...emptyBrief("x"), wordCount: { min: 1, target: 1, max: 50_000 } })).toEqual({ visible: 16000, reasoningMargin: 4000, reasoning: "off", total: 20000 });
   });
-  it("relance : raisonnement coupé, même limite totale (même coût maximal)", () => {
+  it("relance : réglage différent (raisonnement actif au plus bas), marge doublée, même texte visible", () => {
     const first = articleTokenBudget(makeBrief(), "first");
     const retry = articleTokenBudget(makeBrief(), "retry");
-    expect(retry.reasoning).toBe("off");
-    expect(retry.total).toBe(first.total);
+    expect(retry.reasoning).toBe("lowest");
+    expect(retry.reasoning).not.toBe(first.reasoning);
+    expect(retry.visible).toBe(first.visible);
+    expect(retry.reasoningMargin).toBe(2 * first.reasoningMargin);
+    expect(retry.total).toBe(first.visible + 2 * first.reasoningMargin);
   });
 });
 
@@ -336,14 +342,14 @@ describe("streamArticle : sortie vide et relance (port simulé)", () => {
     return fakeStream([], { result: { truncated: finishReason === "length", finishReason, usage: { inputTokens: 1000, outputTokens: 5000, cachedTokens: 0, costUsd, costSource: "reported" } } });
   }
 
-  it("vide + length : une relance raisonnement coupé ; texte reçu, coûts additionnés", async () => {
+  it("vide + length : une relance avec un autre réglage (au plus bas, marge doublée) ; texte reçu, coûts additionnés", async () => {
     const { ai, aiStream } = makePort(emptyStream("length"));
     aiStream.mockReturnValueOnce(emptyStream("length", 0.002)).mockReturnValueOnce(fakeStream(["<h2>Titre</h2><p>Un vrai texte.</p>"]));
     const { ctx, events } = makeCtx();
     const out = await streamArticle(ctx, makeInput(), { ai });
     expect(aiStream).toHaveBeenCalledTimes(2);
-    expect(aiStream.mock.calls[0][0].reasoningBudget).toBe(articleTokenBudget(makeBrief()).reasoning);
-    expect(aiStream.mock.calls[1][0]).toMatchObject({ usage: "article", reasoningBudget: "off", maxOutputTokens: articleTokenBudget(makeBrief(), "retry").total });
+    expect(aiStream.mock.calls[0][0]).toMatchObject({ reasoning: "off", maxOutputTokens: articleTokenBudget(makeBrief()).total });
+    expect(aiStream.mock.calls[1][0]).toMatchObject({ usage: "article", reasoning: "lowest", maxOutputTokens: articleTokenBudget(makeBrief(), "retry").total });
     expect(out).toMatchObject({ empty: false, attempts: 2, aborted: false, truncated: false, costUsd: 0.0143, inputTokens: 2200, outputTokens: 5800 });
     expect(out.html).toContain("Un vrai texte.");
     expect(events.filter((e) => e.type === "delta").map((e) => e.text)).toEqual(["<h2>Titre</h2><p>Un vrai texte.</p>"]);
@@ -362,7 +368,7 @@ describe("streamArticle : sortie vide et relance (port simulé)", () => {
     aiStream.mockReturnValueOnce(emptyStream("stop", 0.002)).mockReturnValueOnce(emptyStream("stop", 0.003));
     const out = await streamArticle(makeCtx().ctx, makeInput(), { ai });
     expect(aiStream).toHaveBeenCalledTimes(2);
-    expect(aiStream.mock.calls[1][0].reasoningBudget).toBe("off");
+    expect(aiStream.mock.calls[1][0].reasoning).toBe("lowest");
     expect(out).toMatchObject({ empty: true, attempts: 2, finishReason: "stop", firstFinishReason: "stop", costUsd: 0.005 });
     const message = emptyArticleError(out).message;
     expect(message).toContain("L'IA n'a renvoyé aucun texte, même après une relance automatique");
@@ -425,7 +431,7 @@ describe("streamArticle : sortie vide et relance (port simulé)", () => {
     expect(err).toMatchObject({ code: "cap_reached" });
     expect((err as AiError).message).toContain("La première tentative n'a produit aucun texte");
     expect((err as AiError).message).toContain("Le plafond mensuel d'IA ne permet pas cet appel.");
-    expect((err as AiError).message).toContain("limite de longueur épuisée par le raisonnement");
+    expect((err as AiError).message).toContain("limite de longueur atteinte avant d'écrire");
   });
 });
 
@@ -446,7 +452,10 @@ describe("emptyArticleError", () => {
     // Première tentative arrêtée sur la limite, relance vide pour une autre raison : le raisonnement reste en cause.
     expect(emptyArticleError({ attempts: 2, finishReason: "stop", firstFinishReason: "length", costUsd: 0.01 }).message).toContain("limite de longueur");
     // Première tentative vide sans limite atteinte : message neutre même si la relance s'arrête sur la limite.
-    expect(emptyArticleError({ attempts: 2, finishReason: "length", firstFinishReason: "stop", costUsd: 0.01 }).message).not.toContain("en réfléchissant");
+    expect(emptyArticleError({ attempts: 2, finishReason: "length", firstFinishReason: "stop", costUsd: 0.01 }).message).not.toContain("raisonnement");
+    // La relance n'est plus décrite « sans raisonnement » : elle lui laisse plus de place.
+    expect(e.message).toContain("même après une relance automatique avec plus de place pour le raisonnement");
+    expect(e.message).not.toContain("sans raisonnement");
   });
 });
 
@@ -458,10 +467,21 @@ describe("quoteArticle", () => {
     const req = buildArticleRequest(input);
     const inputChars = req.system.reduce((n, b) => n + b.text.length, 0) + req.user.length;
     const first = estimateMaxCostUsd(model, { inputChars, maxOutputTokens: articleTokenBudget(input.brief).total });
+    const retry = estimateMaxCostUsd(model, { inputChars, maxOutputTokens: articleTokenBudget(input.brief, "retry").total });
     expect(q.firstAttemptMaxCostUsd).toBe(first);
-    expect(q.maxCostUsd).toBeCloseTo(first * 2, 6);
+    // La relance a sa propre limite (marge doublée) : le total la compte telle quelle.
+    expect(retry).toBeGreaterThan(first);
+    expect(q.maxCostUsd).toBeCloseTo(first + retry, 6);
     expect(q.maxOutputTokens).toBe(req.maxOutputTokens);
     expect(q.model).toBe(model);
+  });
+
+  it("cas de production (brief visant 2 110 mots) : la limite couvre tout le texte visible, raisonnement coupé", () => {
+    const brief = { ...makeBrief(), wordCount: { min: 1700, target: 2110, max: 2500 } };
+    const b = articleTokenBudget(brief);
+    expect(b.reasoning).toBe("off");
+    expect(b.visible).toBe(Math.round(2500 * 2.2 + 1500));
+    expect(b.total).toBeGreaterThan(b.visible);
   });
 });
 
@@ -515,7 +535,7 @@ describe("streamArticle avec le client IA réel (réseau simulé)", () => {
       "data: [DONE]\n\n",
     ]);
 
-  function realPort(responses: Response[], ledger = new Ledger()) {
+  function realPort(responses: Response[], ledger = new Ledger(), env: Record<string, string> = {}) {
     const queue = [...responses];
     const fetch = vi.fn(async (...args: [string, RequestInit?]) => {
       void args;
@@ -523,20 +543,31 @@ describe("streamArticle avec le client IA réel (réseau simulé)", () => {
       if (!next) throw new Error("Aucune réponse simulée restante.");
       return next;
     });
-    const client = createAiClient({ fetch, env: { OPENROUTER_API_KEY: "sk-or-test" }, ledger, now: () => new Date("2026-12-05T10:00:00Z"), sleep: async () => undefined });
+    const client = createAiClient({ fetch, env: { OPENROUTER_API_KEY: "sk-or-test", ...env }, ledger, now: () => new Date("2026-12-05T10:00:00Z"), sleep: async () => undefined });
     const ai: AiPort = { getAiState: client.getAiState, aiComplete: client.aiComplete, aiStream: client.aiStream };
     const body = (i: number) => JSON.parse((fetch.mock.calls[i][1] as RequestInit).body as string) as { max_tokens: number; reasoning: Record<string, unknown> };
     return { ai, fetch, ledger, body };
   }
 
-  it("corps envoyé (usage article) : max_tokens = texte visible + marge, raisonnement borné à la marge, aucun effort « high »", async () => {
+  it("corps envoyé (modèle par défaut) : raisonnement coupé (« none »), max_tokens = texte visible + marge, aucun budget en jetons", async () => {
     const r = realPort([written("<p>Bonjour le monde</p>", 0.001)]);
     await streamArticle(makeCtx().ctx, makeInput(), { ai: r.ai });
     const b = r.body(0);
-    const visible = articleMaxTokens(makeBrief());
-    expect(b.reasoning).toEqual({ max_tokens: articleTokenBudget(makeBrief()).reasoning, exclude: true });
-    expect(b.reasoning.effort).toBeUndefined();
-    expect(b.max_tokens - (b.reasoning.max_tokens as number)).toBe(visible);
+    const budget = articleTokenBudget(makeBrief());
+    expect(b.reasoning).toEqual({ effort: "none", exclude: true });
+    expect(b.max_tokens).toBe(budget.visible + budget.reasoningMargin);
+    expect(JSON.stringify(b.reasoning)).not.toContain("max_tokens");
+  });
+
+  it("modèle à raisonnement obligatoire : jamais « none », effort le plus bas ; la relance double la marge", async () => {
+    const limit = articleTokenBudget(makeBrief()).total;
+    const r = realPort([exhausted(0.0028, limit), written("<p>Texte de la relance.</p>", 0.003)], new Ledger(), { SEO_AI_MODEL: "google/gemini-3.5-flash-lite" });
+    const out = await streamArticle(makeCtx().ctx, makeInput(), { ai: r.ai });
+    expect(r.body(0).reasoning).toEqual({ effort: "minimal", exclude: true });
+    expect(r.body(1).reasoning).toEqual({ effort: "minimal", exclude: true });
+    expect(r.body(0).max_tokens).toBe(limit);
+    expect(r.body(1).max_tokens).toBe(articleTokenBudget(makeBrief(), "retry").total);
+    expect(out).toMatchObject({ empty: false, attempts: 2 });
   });
 
   it("raisonnement qui épuise la limite puis relance réussie : deux appels, deux dépenses, plafond revérifié", async () => {
@@ -544,8 +575,10 @@ describe("streamArticle avec le client IA réel (réseau simulé)", () => {
     const r = realPort([exhausted(0.0028, limit), written("<h2>Bulletin</h2><p>Un bulletin scolaire en ligne.</p>", 0.0031)]);
     const out = await streamArticle(makeCtx().ctx, makeInput(), { ai: r.ai });
     expect(r.fetch).toHaveBeenCalledTimes(2);
-    expect(r.body(1).reasoning).toEqual({ enabled: false, exclude: true });
-    expect(r.body(1).max_tokens).toBe(limit);
+    expect(r.body(0).reasoning).toEqual({ effort: "none", exclude: true });
+    // Relance : réglage différent de la première (raisonnement actif au plus bas), marge doublée.
+    expect(r.body(1).reasoning).toEqual({ effort: "low", exclude: true });
+    expect(r.body(1).max_tokens).toBe(articleTokenBudget(makeBrief(), "retry").total);
     expect(r.ledger.records.map((e) => [e.usage, e.costUsd])).toEqual([
       ["article", 0.0028],
       ["article", 0.0031],
@@ -563,7 +596,7 @@ describe("streamArticle avec le client IA réel (réseau simulé)", () => {
     const r = realPort([emptyStop, written("<p>Un bulletin scolaire en ligne, enfin rédigé.</p>", 0.0031)]);
     const out = await streamArticle(makeCtx().ctx, makeInput(), { ai: r.ai });
     expect(r.fetch).toHaveBeenCalledTimes(2);
-    expect(r.body(1).reasoning).toEqual({ enabled: false, exclude: true });
+    expect(r.body(1).reasoning).toEqual({ effort: "low", exclude: true });
     expect(r.ledger.records.map((e) => [e.usage, e.costUsd])).toEqual([
       ["article", 0.0012],
       ["article", 0.0031],

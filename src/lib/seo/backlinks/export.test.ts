@@ -155,3 +155,20 @@ describe("backlinksExportFilename", () => {
     expect(BACKLINKS_EXPORT_TYPES).toHaveLength(6);
   });
 });
+
+describe("colonne « Score de spam (0-100) »", () => {
+  it("domaines : absente si aucun score, présente sinon, cellule vide pour un score inconnu", () => {
+    expect(rows(domainsCsv([domain(), domain({ domain: "b.com" })]))[0]).not.toContain("spam");
+    const csv = rows(domainsCsv([{ ...domain(), spamScore: 42 }, { ...domain({ domain: "b.com" }), spamScore: null }]));
+    expect(csv[0]).toBe("Domaine;Autorité (0-100);Liens;Première vue;Pays;Score de spam (0-100)");
+    expect(csv[1]).toMatch(/;42$/);
+    expect(csv[2]).toMatch(/;$/);
+  });
+  it("liens : même règle", () => {
+    expect(rows(linksCsv([link()]))[0]).not.toContain("spam");
+    const csv = rows(linksCsv([{ ...link(), spamScore: 0 }, { ...link(), spamScore: null }]));
+    expect(csv[0]).toMatch(/;Score de spam \(0-100\)$/);
+    expect(csv[1]).toMatch(/;0$/);
+    expect(csv[2]).toMatch(/;$/);
+  });
+});

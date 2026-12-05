@@ -328,6 +328,8 @@ export interface PagedResult<T> {
   total: number;
   page: number;
   pageSize: number;
+  /** Listes domaines et liens : au moins une ligne du relevé a un score de spam (sinon l'écran masque la colonne). */
+  spamAvailable?: boolean;
 }
 
 /** `POST /api/seo/:siteId/backlinks/releve` : le relevé a été exécuté (ou servi par le cache). */

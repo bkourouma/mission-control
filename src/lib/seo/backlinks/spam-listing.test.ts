@@ -51,3 +51,14 @@ describe("liens", () => {
     expect(listLinkViews(rows, "source", { q: "zzz" }).total).toBe(0);
   });
 });
+
+describe("score de domaine dérivé des liens", () => {
+  const derived = emptySpamScores();
+  derived.domains.set(domainKey("d.com"), 75); // dérivé du lien le plus noté de d.com
+  const rows = withDomainScores([dom("d.com", 100), dom("e.com", 200)], derived);
+
+  it("le filtre « à surveiller » et le tri par score suivent le score dérivé", () => {
+    expect(listDomainViews(rows, "rang", { surveiller: true }).items.map((i) => i.domain)).toEqual(["d.com"]);
+    expect(listDomainViews(rows, "spam", { ordre: "desc" }).items.map((i) => i.domain)).toEqual(["d.com", "e.com"]);
+  });
+});

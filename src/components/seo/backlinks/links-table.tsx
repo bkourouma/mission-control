@@ -12,7 +12,7 @@ import { DisavowAddDialog } from "./disavow-add-dialog";
 import { isInDisavow, type DisavowTarget } from "./disavow-logic";
 import { ExportButton } from "./export-button";
 import { ErrorBlock, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
-import { anchorText, formatAuthority, formatIsoDay, linksUrl, nextSort, truncateUrl, type DofollowFilter, type LinkSort } from "./table-logic";
+import { anchorText, formatAuthority, formatIsoDay, linksUrl, nextSort, nextSpamAvailable, truncateUrl, type DofollowFilter, type LinkSort } from "./table-logic";
 import { DisavowPageLink, DisavowRowAction, SpamCell, SpamFilterToggle, SpamNote } from "./spam-parts";
 import { useDisavow } from "./use-disavow";
 import { useDebounced, useFetched } from "./use-fetched";
@@ -26,17 +26,27 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
   const q = useDebounced(input.trim(), 300);
   const [dofollow, setDofollow] = useState<DofollowFilter>("tous");
   const [sorting, setSorting] = useState<{ sort: LinkSort; order: SortOrder }>({ sort: "rang", order: "desc" });
-  const [watch, setWatch] = useState(false);
-  const [page, setPage] = usePageForKey(`${snapshotId}|${q}|${dofollow}|${watch}|${sorting.sort}|${sorting.order}`);
+  const [watchChoice, setWatch] = useState(false);
+  // Sans aucun score dans le relevé, le filtre et le tri par score ne restent pas appliqués en silence.
+  const [spamShown, setSpamShown] = useState(false);
+  const watch = watchChoice && spamShown;
+  const sortState = sorting.sort === "spam" && !spamShown ? { sort: "rang" as const, order: "desc" as const } : sorting;
+  const [page, setPage] = usePageForKey(`${snapshotId}|${q}|${dofollow}|${watch}|${sortState.sort}|${sortState.order}`);
   const [addTarget, setAddTarget] = useState<DisavowTarget | null>(null);
   const disavow = useDisavow(siteId);
 
-  const url = linksUrl({ siteId, snapshotId, q, dofollow, sort: sorting.sort, order: sorting.order, page, pageSize: PAGE_SIZE_DEFAULT, watch });
+  const url = linksUrl({ siteId, snapshotId, q, dofollow, sort: sortState.sort, order: sortState.order, page, pageSize: PAGE_SIZE_DEFAULT, watch });
   const { data, loading, error, retry } = useFetched<PagedResult<BacklinkView>>(url);
 
+  // Dernière valeur connue (faux tant qu'aucune réponse) : pas de réapparition de la colonne pendant un rechargement.
+  const spamOn = nextSpamAvailable(spamShown, data);
+  if (spamOn !== spamShown) setSpamShown(spamOn);
+  if (!spamOn && data && watchChoice) setWatch(false);
+  const cols = spamOn ? 8 : 7;
+
   const sortProps = (key: LinkSort) => ({
-    active: sorting.sort === key,
-    order: sorting.order,
+    active: sortState.sort === key,
+    order: sortState.order,
     onSort: () => setSorting((s) => nextSort(s, key, TEXTUAL)),
   });
 
@@ -66,7 +76,7 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
           <ExportButton siteId={siteId} type="liens" />
         </div>
       </div>
-      <SpamFilterToggle checked={watch} onChange={setWatch} />
+      {spamOn ? <SpamFilterToggle checked={watch} onChange={setWatch} /> : null}
 
       {error ? (
         <ErrorBlock message={error} onRetry={retry} />
@@ -82,9 +92,11 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
                 Autorité source
               </Th>
               <Th title="Date à laquelle le lien a été repéré pour la première fois" {...sortProps("premiere-vue")}>Première vue</Th>
-              <Th numeric title="Score de spam de 0 à 100 : estimation du fournisseur DataForSEO, pas une mesure de Google" {...sortProps("spam")}>
-                Score de spam
-              </Th>
+              {spamOn ? (
+                <Th numeric title="Score de spam de 0 à 100 : estimation du fournisseur DataForSEO, pas une mesure de Google" {...sortProps("spam")}>
+                  Score de spam
+                </Th>
+              ) : null}
               <Th>
                 <span className="sr-only">Désaveu</span>
               </Th>
@@ -92,10 +104,10 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
           </thead>
           <tbody>
             {loading || !data ? (
-              <SkeletonRows cols={8} />
+              <SkeletonRows cols={cols} />
             ) : data.items.length === 0 ? (
               <tr className="border-t border-border">
-                <td colSpan={8} className="px-3 py-10 text-center text-sm text-muted-foreground">
+                <td colSpan={cols} className="px-3 py-10 text-center text-sm text-muted-foreground">
                   {q || watch || dofollow !== "tous" ? "Aucun lien ne correspond à ces critères." : "Aucun lien dans ce relevé."}
                 </td>
               </tr>
@@ -117,9 +129,11 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
                   <td className="px-3 py-2">{row.dofollow ? "Oui" : "Non"}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatAuthority(row.domainRank)}</td>
                   <td className="px-3 py-2 whitespace-nowrap">{formatIsoDay(row.firstSeen)}</td>
-                  <td className="px-3 py-2 text-right">
-                    <SpamCell score={row.spamScore} />
-                  </td>
+                  {spamOn ? (
+                    <td className="px-3 py-2 text-right">
+                      <SpamCell score={row.spamScore} />
+                    </td>
+                  ) : null}
                   <td className="px-3 py-2 text-right">
                     <DisavowRowAction
                       inList={isInDisavow(disavow.index, { kind: "link", url: row.urlFrom, domain: row.domainFrom })}
@@ -134,7 +148,7 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
         </TableFrame>
       )}
 
-      <SpamNote />
+      {spamOn ? <SpamNote /> : null}
       <DisavowAddDialog siteId={siteId} target={addTarget} onClose={() => setAddTarget(null)} onAdded={disavow.added} />
 
       {!error && data ? <Pager total={data.total} page={data.page} pageSize={data.pageSize} shown={data.items.length} onPage={setPage} disabled={loading} /> : null}

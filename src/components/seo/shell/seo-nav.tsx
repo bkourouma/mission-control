@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Bell, Bot, FileCode, FileText, FolderKanban, Folders, Gauge, Inbox, LayoutDashboard, SlidersHorizontal, Workflow, LineChart, Link2, ListChecks, PenLine, Plus, ScanSearch, Search, Settings, ShieldCheck, Sparkles, Swords, Tags, TrendingUp,
+  Bell, Bot, FileCode, Files, FileText, FolderKanban, Folders, Gauge, Inbox, LayoutDashboard, SlidersHorizontal, Workflow, LineChart, Link2, ListChecks, PenLine, Plus, ScanSearch, Search, Settings, ShieldCheck, Sparkles, Swords, Tags, TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -21,6 +21,7 @@ const ICONS: Record<string, LucideIcon> = {
   "vue-ensemble": LayoutDashboard,
   "search-console": Search,
   trafic: TrendingUp,
+  contenus: Files,
   positions: LineChart,
   agent: Bot,
   parametres: Settings,

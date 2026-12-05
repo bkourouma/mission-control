@@ -20,7 +20,18 @@ async function request(siteId: string, init?: RequestInit): Promise<BrandTermsDt
 }
 
 /** Termes de marque d'un site : les recherches qui les contiennent sont classées « marque ». Autonome (aucune dépendance à la page hôte). */
-export function BrandTermsSection({ siteId, initial, onSaved }: { siteId: string; initial?: BrandTermsDto; onSaved?: (dto: BrandTermsDto) => void }) {
+/** `hideHeading` : titre gardé pour les lecteurs d'écran mais masqué à l'œil, quand le conteneur affiche déjà « Termes de marque ». */
+export function BrandTermsSection({
+  siteId,
+  initial,
+  onSaved,
+  hideHeading = false,
+}: {
+  siteId: string;
+  initial?: BrandTermsDto;
+  onSaved?: (dto: BrandTermsDto) => void;
+  hideHeading?: boolean;
+}) {
   const router = useRouter();
   const uid = useId();
   const [loaded, setLoaded] = useState<BrandTermsDto | null>(initial ?? null);
@@ -111,10 +122,10 @@ export function BrandTermsSection({ siteId, initial, onSaved }: { siteId: string
   return (
     <section aria-labelledby={`${uid}-titre`} className="space-y-3">
       <div>
-        <h3 id={`${uid}-titre`} className="text-sm font-semibold">
+        <h3 id={`${uid}-titre`} className={hideHeading ? "sr-only" : "text-sm font-semibold"}>
           Termes de marque
         </h3>
-        <p id={`${uid}-aide`} className="mt-1 text-sm text-muted-foreground">
+        <p id={`${uid}-aide`} className={hideHeading ? "text-sm text-muted-foreground" : "mt-1 text-sm text-muted-foreground"}>
           Les recherches qui contiennent l&apos;un de ces termes sont classées « marque » : les internautes cherchaient déjà votre nom. Les majuscules, les accents, les espaces et les tirets sont ignorés
           (« Immo-Topia » et « immotopia » comptent pour le même terme). Si la liste est vide, aucune recherche n&apos;est classée « marque ».
         </p>

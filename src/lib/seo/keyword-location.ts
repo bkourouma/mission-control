@@ -20,6 +20,11 @@ export const CITY_MAX_LENGTH = 120;
 
 export const CITY_NOT_CONFIGURED_MESSAGE = "La recherche de ville n'est pas disponible : DataForSEO n'est pas configuré sur ce serveur.";
 
+export const CITY_COUNTRY_UNKNOWN_MESSAGE = "Le pays de ce site n'est pas renseigné : indiquez-le dans les paramètres avant de choisir une ville.";
+
+/** Pays utilisable pour chercher une ville : code ISO à deux lettres, hors « zz » (pays inconnu). */
+export const isKnownCountry = (iso: string | null | undefined): boolean => /^[a-z]{2}$/.test((iso ?? "").trim().toLowerCase()) && (iso ?? "").trim().toLowerCase() !== "zz";
+
 export interface CityResolverDeps {
   /** Client DataForSEO ; par défaut celui du serveur (null s'il n'est pas configuré). */
   client?: { locations: { list(countryIsoCode?: string): Promise<DataForSeoLocation[]> } } | null;
@@ -51,6 +56,7 @@ export async function resolveCityPlace(countryIso: string, city: string | null |
   const name = (city ?? "").replace(/\s+/g, " ").trim();
   if (!name) return null;
   if (name.length > CITY_MAX_LENGTH) throw new HttpError(400, `Le nom de la ville compte ${CITY_MAX_LENGTH} caractères au plus.`);
+  if (!isKnownCountry(countryIso)) throw new HttpError(400, CITY_COUNTRY_UNKNOWN_MESSAGE);
   const client = deps.client === undefined ? defaultClient() : deps.client;
   if (!client) throw new HttpError(503, CITY_NOT_CONFIGURED_MESSAGE);
 

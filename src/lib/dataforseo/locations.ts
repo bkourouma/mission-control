@@ -87,12 +87,6 @@ export function matchLocation(locations: readonly DataForSeoLocation[], query: s
   return { status: "ambiguous", candidates: distinct };
 }
 
-/** Meilleur lieu pour un nom de ville ; null s'il n'y en a pas ou s'il est ambigu (voir `matchLocation`). */
-export function findBestLocationMatch(locations: readonly DataForSeoLocation[], query: string): DataForSeoLocation | null {
-  const m = matchLocation(locations, query);
-  return m.status === "found" ? m.location : null;
-}
-
 /**
  * Libellé lisible d'un lieu : « Abidjan, Côte d'Ivoire ». Le dernier segment du nom DataForSEO est le pays (en anglais) :
  * il est remplacé par `countryLabel` quand il est fourni ; les segments consécutifs identiques sont fusionnés.
@@ -104,14 +98,4 @@ export function locationDisplayLabel(location: Pick<DataForSeoLocation, "name">,
   const tail = parts.length > 1 ? (countryLabel?.trim() || parts[parts.length - 1]) : countryLabel?.trim();
   const all = tail ? [...head, tail] : head;
   return all.filter((p, i) => i === 0 || normalizeLabel(p) !== normalizeLabel(all[i - 1])).join(", ");
-}
-
-/** Interroge `client.locations.list(countryIso)` (gratuit) pour résoudre le lieu d'une ville (ex. "Abidjan"). */
-export async function resolveLocationCodeForCity(
-  locationsClient: { list(countryIsoCode?: string): Promise<DataForSeoLocation[]> },
-  countryIso: string,
-  cityName: string,
-): Promise<DataForSeoLocation | null> {
-  const all = await locationsClient.list(countryIso.trim().toUpperCase());
-  return findBestLocationMatch(all, cityName);
 }

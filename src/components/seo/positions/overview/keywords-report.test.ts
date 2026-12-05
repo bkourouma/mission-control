@@ -47,6 +47,21 @@ describe("addKeywordMessage", () => {
     expect(addKeywordMessage("seo", { ...empty, alreadyTracked: 1 })).toBe("« seo » est déjà suivi");
     expect(addKeywordMessage("seo", empty)).toBe("« seo » n'a pas été ajouté");
   });
+  it("sans notice : message inchangé, même avec cityUnchanged absent ou vide", () => {
+    expect(addKeywordMessage("seo", { ...empty, alreadyTracked: 1, cityUnchanged: undefined, notice: undefined })).toBe("« seo » est déjà suivi");
+    expect(addKeywordMessage("seo", { ...empty, added: 1, cityUnchanged: [] })).toBe("« seo » est ajouté au suivi");
+  });
+  it("avec notice : le message la contient, sans répéter « est déjà suivi »", () => {
+    const notice = "« seo » : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).";
+    const report = { ...empty, alreadyTracked: 1, cityUnchanged: ["seo"], notice };
+    expect(addKeywordMessage("seo", report)).toBe(notice);
+    expect(addKeywordMessage("seo", report)).not.toContain("est déjà suivi");
+  });
+  it("avec notice et ajout ou remise en suivi : la notice suit la phrase de base", () => {
+    const notice = "« seo » : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).";
+    expect(addKeywordMessage("seo", { ...empty, added: 1, notice })).toBe(`« seo » est ajouté au suivi. ${notice}`);
+    expect(addKeywordMessage("seo", { ...empty, reactivated: 1, notice })).toBe(`« seo » est remis en suivi. ${notice}`);
+  });
 });
 
 describe("preview", () => {

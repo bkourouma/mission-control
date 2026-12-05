@@ -216,6 +216,36 @@ describe("loadCtrCurve", () => {
   it("site inconnu : courbe standard", async () => {
     expect((await store.loadCtrCurve("inconnu", "desktop", NOW)).points).toEqual(standardCurvePoints());
   });
+
+  it("deux affichages simultanés du même site : un seul recalcul ; l'échec libère la place pour le suivant", async () => {
+    const site = await addSite("Simultane");
+    await addSample(site.id);
+    const aggregate = vi.spyOn(db.prisma.gscRow, "aggregate");
+    const [a, b] = await Promise.all([store.loadCtrCurves(site.id, NOW), store.loadCtrCurves(site.id, NOW)]);
+    expect(aggregate).toHaveBeenCalledTimes(1);
+    expect(b).toEqual(a);
+
+    // Recalcul en échec : les appelants simultanés reçoivent la courbe standard, puis un nouvel appel recalcule.
+    await db.prisma.seoCtrCurve.deleteMany();
+    aggregate.mockRejectedValueOnce(new Error("base indisponible"));
+    const [c, d] = await Promise.all([store.loadCtrCurves(site.id, NOW), store.loadCtrCurves(site.id, NOW)]);
+    expect(c.all).toEqual(store.standardCtrCurve("all"));
+    expect(d.all).toEqual(store.standardCtrCurve("all"));
+    expect(aggregate).toHaveBeenCalledTimes(2);
+    const again = await store.loadCtrCurves(site.id, NOW);
+    expect(aggregate).toHaveBeenCalledTimes(3);
+    expect(again.all.computedAt).toBe(NOW.toISOString());
+  });
+
+  it("avec des termes de marque : au plus CTR_SAMPLE_MAX_ROWS lignes lues, les plus visibles d'abord", async () => {
+    const site = await addSite("Gros", { brandTerms: JSON.stringify(["marquexyz"]) });
+    const max = store.CTR_SAMPLE_MAX_ROWS;
+    // max requêtes à 2 impressions + une seule à 1 impression (la moins visible, donc écartée).
+    const rows: GscInput[] = Array.from({ length: max + 1 }, (_, i) => ({ query: `requete ${i}`, device: "DESKTOP", position: 1, clicks: 0, impressions: i === max ? 1 : 2 }));
+    for (let i = 0; i < rows.length; i += 1000) await addGscRows(site.id, rows.slice(i, i + 1000));
+    const curves = await store.recomputeCtrCurves(site.id, NOW);
+    expect(curves!.all.sampleImpressions).toBe(max * 2);
+  }, 60_000);
 });
 
 // ─────────────────────────────────────────────────────────────

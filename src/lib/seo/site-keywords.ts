@@ -219,6 +219,10 @@ export interface AddReport {
   overLimit: string[];
   /** Requêtes refusées (page cible, lieu ou langue invalides, ou trop longues). */
   invalid: string[];
+  /** Requêtes déjà suivies, rajoutées avec une autre ville : la ville du suivi existant n'est pas modifiée (absent si aucune). */
+  cityUnchanged?: string[];
+  /** Phrase prête à afficher quand `cityUnchanged` n'est pas vide (absente sinon). */
+  notice?: string;
 }
 
 export interface AdoptReport {
@@ -477,6 +481,7 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
     const current = known.get(entry.query);
     if (current?.status === "TRACKED" && current.seoSiteId === site.id) {
       report.alreadyTracked++;
+      if (entry.locationCode !== null && entry.locationCode !== current.locationCode) (report.cityUnchanged ??= []).push(entry.query);
       const before = parseTags(current.tags);
       const merged = mergeTags(before, entry.tags);
       if (JSON.stringify(merged) !== JSON.stringify(before)) {
@@ -527,6 +532,10 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
   }
   if (creations.length) ops.push(prisma.seoKeyword.createMany({ data: creations }));
   if (ops.length) await prisma.$transaction(ops);
+  if (report.cityUnchanged?.length) {
+    const list = report.cityUnchanged.map((q) => `« ${q} »`).join(", ");
+    report.notice = `${list} : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).`;
+  }
   return report;
 }
 

@@ -25,6 +25,6 @@ describe("PaaPanel", () => {
   });
 
   it("message d'état vide", () => {
-    expect(PAA_EMPTY_MESSAGE).toBe("Aucune question relevée pour l’instant. Elles apparaîtront après le prochain relevé de positions.");
+    expect(PAA_EMPTY_MESSAGE).toBe("Aucune question relevée pour l'instant. Elles apparaîtront après le prochain relevé de positions.");
   });
 });

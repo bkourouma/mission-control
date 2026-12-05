@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { findBestLocationMatch, resolveLocationCodeForCity } from "./locations";
 import {
   DataForSeoApiError,
   DataForSeoNotConfiguredError,
@@ -152,18 +151,6 @@ describe("lieux et langues", () => {
     expect(list).toEqual([{ code: 2384, name: "Ivory Coast", countryIso: "CI", type: "Country" }]);
     expect(t.calls[0]).toMatchObject({ method: "GET", path: "/serp/google/locations/ci" });
     expect(ledger.entries).toHaveLength(0);
-  });
-
-  it("findBestLocationMatch et resolveLocationCodeForCity privilégient la ville exacte", async () => {
-    const locations = [
-      { code: 20001, name: "Abidjan Autonomous District,Ivory Coast", countryIso: "CI", type: "Region" },
-      { code: 1003596, name: "Abidjan,Lagunes,Ivory Coast", countryIso: "CI", type: "City" },
-      { code: 2384, name: "Ivory Coast", countryIso: "CI", type: "Country" },
-    ];
-    expect(findBestLocationMatch(locations, "abidjan")?.code).toBe(1003596);
-    expect(findBestLocationMatch(locations, "inconnu")).toBeNull();
-    const resolved = await resolveLocationCodeForCity({ list: async () => locations }, "ci", "Abidjan");
-    expect(resolved?.code).toBe(1003596);
   });
 });
 

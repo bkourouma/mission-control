@@ -94,6 +94,10 @@ function withDefaults(deps?: Partial<PagesDeps>): PagesDeps {
   return { ...defaultPagesDeps(), ...(deps ?? {}) };
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
 /** Un contrôle à la fois par concurrent dans ce processus (le bouton et le worker ne se marchent pas dessus). */
 const running = new Set<string>();
 
@@ -344,7 +348,8 @@ export async function checkCompetitorSitemap(input: { siteId: string; competitor
     const checkedAt = deps.now();
     const outcome = await readCompetitorSitemaps({ domain: competitor.domain, knownSitemapUrl: competitor.sitemapUrl, fetcher: deps.createFetcher(competitor.domain), sleep: deps.sleep });
 
-    const knownRows = await prisma.seoCompetitorPage.findMany({ where: { siteId: competitor.siteId, domain: competitor.domain }, select: { url: true } });
+    const readKnown = () => prisma.seoCompetitorPage.findMany({ where: { siteId: competitor.siteId, domain: competitor.domain }, select: { url: true } });
+    let knownRows = await readKnown();
     const isBaseline = knownRows.length === 0;
 
     let status: SitemapStatus;
@@ -367,17 +372,28 @@ export async function checkCompetitorSitemap(input: { siteId: string; competitor
 
     let newPages = 0;
     if (status === "ok") {
-      const diff = diffSitemap({ known: new Set(knownRows.map((r) => r.url)), current: outcome.urls, isBaseline });
-      newPages = diff.newPages.length;
-      const ops = [
-        // Un seul `firstSeenAt` pour tout le lot : c'est lui qui matérialise la lecture de référence.
-        ...chunks(diff.added, WRITE_CHUNK).map((urls) =>
-          prisma.seoCompetitorPage.createMany({ data: urls.map((url) => ({ siteId: competitor.siteId, domain: competitor.domain, url, firstSeenAt: checkedAt, lastSeenAt: checkedAt })) }),
-        ),
-        ...chunks(diff.stillPresent, WRITE_CHUNK).map((urls) => prisma.seoCompetitorPage.updateMany({ where: { siteId: competitor.siteId, url: { in: urls } }, data: { lastSeenAt: checkedAt } })),
-        prisma.siteCompetitor.update({ where: { id: competitor.id }, data: { sitemapUrl: outcome.rootUrl ?? competitor.sitemapUrl, sitemapCheckedAt: checkedAt, sitemapStatus: status } }),
-      ];
-      await prisma.$transaction(ops);
+      const write = async () => {
+        const diff = diffSitemap({ known: new Set(knownRows.map((r) => r.url)), current: outcome.urls, isBaseline });
+        newPages = diff.newPages.length;
+        await prisma.$transaction([
+          // Un seul `firstSeenAt` pour tout le lot : c'est lui qui matérialise la lecture de référence.
+          ...chunks(diff.added, WRITE_CHUNK).map((urls) =>
+            prisma.seoCompetitorPage.createMany({ data: urls.map((url) => ({ siteId: competitor.siteId, domain: competitor.domain, url, firstSeenAt: checkedAt, lastSeenAt: checkedAt })) }),
+          ),
+          ...chunks(diff.stillPresent, WRITE_CHUNK).map((urls) => prisma.seoCompetitorPage.updateMany({ where: { siteId: competitor.siteId, url: { in: urls } }, data: { lastSeenAt: checkedAt } })),
+          prisma.siteCompetitor.update({ where: { id: competitor.id }, data: { sitemapUrl: outcome.rootUrl ?? competitor.sitemapUrl, sitemapCheckedAt: checkedAt, sitemapStatus: status } }),
+        ]);
+      };
+      try {
+        await write();
+      } catch (error) {
+        // Le verrou `running` ne vaut que dans ce processus : un contrôle du worker et un clic peuvent s'écrire en même temps.
+        // La contrainte d'unicité (siteId, url) annule alors toute la transaction : on relit l'état et on rejoue UNE fois
+        // (les pages que l'autre contrôle vient d'ajouter sont alors connues ; l'état de référence reste celui du départ).
+        if (!isUniqueViolation(error)) throw error;
+        knownRows = await readKnown();
+        await write();
+      }
     } else {
       await prisma.siteCompetitor.update({ where: { id: competitor.id }, data: { sitemapCheckedAt: checkedAt, sitemapStatus: status } });
     }

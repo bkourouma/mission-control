@@ -8,13 +8,10 @@
  */
 import { normalizeHost } from "@/lib/search";
 import { ctrAt } from "@/lib/seo/rank-ctr";
-import { MAX_KEYWORDS_PER_SITE } from "@/lib/seo/rank-keywords-import";
 
 export const SERP_COUNTRY = "ci";
 export const SERP_LANGUAGE = "fr";
 export const SERP_COUNTRY_LABEL = "Côte d'Ivoire";
-/** Mots-clés suivis au plus par site : valeur serveur de SEO_MAX_KEYWORDS_PER_SITE (défaut 500 ; dans le navigateur, toujours le défaut). */
-export const MAX_TRACKED = MAX_KEYWORDS_PER_SITE;
 /** Nouveaux mots-clés proposés au plus par l'Agent SEO à chaque analyse. */
 export const AGENT_PROPOSALS_MAX = 10;
 export const CHECK_EVERY_DAYS = 7;

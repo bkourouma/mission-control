@@ -30,7 +30,8 @@ export const GET = apiHandler(async (req: Request, ctx: RouteContext<"/api/seo/[
   const site = await loadLabsSite(siteId);
   const { domaine } = parseDomainViewRequest(domainParamsFromSearch(new URL(req.url).searchParams));
   const envelope = await getDomainView(defaultLabsDeps(), { site, domain: domaine, execute: false, refresh: false });
-  await recordHistory(siteId, domaine, envelope);
+  // Site archivé : lecture seule, aucun instantané n'est écrit pendant un GET.
+  if (!site.archivedAt) await recordHistory(siteId, domaine, envelope);
   return Response.json(envelope, { headers: NO_STORE });
 });
 

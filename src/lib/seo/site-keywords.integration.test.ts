@@ -50,6 +50,31 @@ const bulk = (n: number, prefix = "mot") => Array.from({ length: n }, (_, i) => 
 const rowOf = (siteId: string, query: string) => db.prisma.seoKeyword.findFirstOrThrow({ where: { seoSiteId: siteId, query } });
 
 describe("addSiteKeywords", () => {
+  it("mot-clé déjà suivi rajouté avec une autre ville : dit dans la réponse, ville inchangée ; même ville ou sans ville : rien à signaler", async () => {
+    const site = await mkSite();
+    await kw.addSiteKeywords(site.id, [{ query: "audit seo", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" }], { source: "manual" });
+    const report = await kw.addSiteKeywords(
+      site.id,
+      [{ query: "audit seo", locationCode: 1003, locationLabel: "Bouaké, Côte d'Ivoire" }],
+      { source: "manual" },
+    );
+    expect(report).toMatchObject({ added: 0, alreadyTracked: 1, cityUnchanged: ["audit seo"] });
+    expect(report.notice).toBe("« audit seo » : déjà suivi, ville inchangée (pour la changer, modifiez le mot-clé).");
+    expect((await rowOf(site.id, "audit seo")).locationCode).toBe(1001);
+    const same = await kw.addSiteKeywords(site.id, [{ query: "audit seo", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" }], { source: "manual" });
+    expect(same.cityUnchanged).toBeUndefined();
+    expect(same.notice).toBeUndefined();
+    const none = await kw.addSiteKeywords(site.id, [{ query: "audit seo" }], { source: "manual" });
+    expect(none.notice).toBeUndefined();
+  });
+
+  it("ville demandée sur un site au pays inconnu : 400 avec le message du pays, rien n'est écrit", async () => {
+    const site = await mkSite({ country: "zz" });
+    const err = await fail(kw.addSiteKeyword(site.id, { query: "audit seo", city: "Abidjan" }, { source: "manual" }));
+    expect(err).toEqual({ status: 400, message: "Le pays de ce site n'est pas renseigné : indiquez-le dans les paramètres avant de choisir une ville." });
+    expect(await db.prisma.seoKeyword.count()).toBe(0);
+  });
+
   it("normalise, ajoute en TRACKED et pose siteId / seoSiteId (sans Umami : Site.id)", async () => {
     const site = await mkSite();
     const report = await kw.addSiteKeywords(site.id, [{ query: "  Logiciel   IMMO " }, { query: "a" }, { query: "x".repeat(130) }], { source: "manual" });

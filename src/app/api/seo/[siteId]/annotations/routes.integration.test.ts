@@ -131,6 +131,22 @@ describe("routes annotations d'un site", () => {
     expect((await db.prisma.seoChartAnnotation.findUniqueOrThrow({ where: { id: mine.id } })).label).toBe("À moi");
   });
 
+  it("site archivé : écriture refusée en 409 (créer, modifier, supprimer), lecture toujours possible", async () => {
+    const site = await mkSite("a.com");
+    const created = await json<ChartAnnotationDto>(await create(site.id, { date: "2026-03-13", type: "manual", label: "Avant archivage" }));
+    await db.prisma.site.update({ where: { id: site.id }, data: { archivedAt: new Date("2026-09-01T00:00:00Z") } });
+    const message = "Ce site est archivé : réactivez-le pour modifier ses annotations.";
+    const post = await create(site.id, { date: "2026-03-14", type: "manual", label: "Refusée" });
+    expect(post.status).toBe(409);
+    expect((await json<{ error: string }>(post)).error).toBe(message);
+    const edit = await patch(site.id, created.id, { label: "Piratée" });
+    expect(edit.status).toBe(409);
+    expect((await json<{ error: string }>(edit)).error).toBe(message);
+    expect((await remove(site.id, created.id)).status).toBe(409);
+    expect((await list(site.id)).map((x) => x.label)).toEqual(["Avant archivage"]);
+    expect(await db.prisma.seoChartAnnotation.count()).toBe(1);
+  });
+
   it("400 avec un message français : date, type, libellé, lien, portée, corps, plage", async () => {
     const site = await mkSite("a.com");
     const bad = async (body: unknown) => {

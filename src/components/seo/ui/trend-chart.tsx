@@ -279,7 +279,7 @@ export function TrendChart({
             </ul>
             {(placedByIndex.get(hover)?.length ?? 0) > 0 && (
               <div className="mt-2 border-t border-border pt-1.5">
-                <p className="mb-1 text-[11px] uppercase tracking-wide text-muted-foreground">Réalisé</p>
+                <p className="mb-1 text-[11px] uppercase tracking-wide text-muted-foreground">Événements</p>
                 <ul className="space-y-1">
                   {(placedByIndex.get(hover) ?? []).map((label, k) => (
                     <li key={k} className="flex items-center gap-2" title={label}>

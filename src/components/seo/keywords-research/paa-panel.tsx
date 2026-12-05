@@ -26,7 +26,7 @@ import {
   toggleQuestion,
 } from "./paa-logic";
 
-export const PAA_EMPTY_MESSAGE = "Aucune question relevée pour l’instant. Elles apparaîtront après le prochain relevé de positions.";
+export const PAA_EMPTY_MESSAGE = "Aucune question relevée pour l'instant. Elles apparaîtront après le prochain relevé de positions.";
 export const PAA_FREE_NOTE = "Gratuit, issu de vos relevés de positions";
 
 type Load = { phase: "loading" } | { phase: "error"; message: string } | { phase: "done"; questions: PaaQuestionDto[]; truncated: boolean };

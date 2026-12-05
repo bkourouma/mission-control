@@ -6,7 +6,7 @@ import {
   intersectionFixtureResponse,
 } from "./backlinks-intersection-fixture";
 import { parseBacklinksIntersection } from "./backlinks-intersection-parse";
-import { createBacklinksIntersectionClient, estimateIntersectionCost, type BacklinksIntersectionClientOptions } from "./backlinks-intersection";
+import { createBacklinksIntersectionClient, type BacklinksIntersectionClientOptions } from "./backlinks-intersection";
 import { DataForSeoApiError, DataForSeoCapReachedError } from "./errors";
 import { createMemorySpendLedger } from "./spend";
 import { envelope, FAKE_LOGIN, FAKE_PASSWORD, mockTransport, NOW, okTask } from "./test-helpers";
@@ -82,7 +82,6 @@ describe("domainIntersection : succès", () => {
     const { client, ledger } = makeClient(t);
     const res = await client.domainIntersection(PARAMS);
     expect(res.costUsd).toBe(0.035);
-    expect(estimateIntersectionCost(500)).toBe(0.035);
     expect(ledger.entries.map((e) => [e.service, e.costUsd])).toEqual([["backlinks", 0.035]]);
   });
 

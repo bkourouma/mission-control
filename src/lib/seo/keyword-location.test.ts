@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createLocationsCache } from "@/lib/dataforseo/locations-cache";
 import type { DataForSeoLocation } from "@/lib/dataforseo/locations";
 import { HttpError } from "@/lib/http";
-import { CITY_NOT_CONFIGURED_MESSAGE, countryLabelFor, resolveCityPlace } from "./keyword-location";
+import { CITY_COUNTRY_UNKNOWN_MESSAGE, CITY_NOT_CONFIGURED_MESSAGE, countryLabelFor, resolveCityPlace } from "./keyword-location";
 
 const LIST: DataForSeoLocation[] = [
   { code: 1001, name: "Abidjan,Abidjan,Ivory Coast", countryIso: "CI", type: "City" },
@@ -59,6 +59,19 @@ describe("resolveCityPlace", () => {
     expect(err.status).toBe(400);
     expect(err.message).toContain("Plusieurs lieux");
     expect(err.message).toContain("Saint-Denis, Nord, Côte d'Ivoire");
+  });
+
+  it("pays du site inconnu (zz, vide, invalide) : 400 avec le message prévu, sans appel à DataForSEO", async () => {
+    for (const country of ["zz", "ZZ", "", "  ", "civ", "1"]) {
+      const f = fake();
+      const err = await fails(resolveCityPlace(country, "Abidjan", f));
+      expect(err.status).toBe(400);
+      expect(err.message).toBe("Le pays de ce site n'est pas renseigné : indiquez-le dans les paramètres avant de choisir une ville.");
+      expect(err.message).toBe(CITY_COUNTRY_UNKNOWN_MESSAGE);
+      expect(f.list).not.toHaveBeenCalled();
+    }
+    // Sans ville, le pays n'a aucune importance.
+    expect(await resolveCityPlace("zz", "", fake())).toBeNull();
   });
 
   it("DataForSEO non configuré : 503 avec le message prévu", async () => {

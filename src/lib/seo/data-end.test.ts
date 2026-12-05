@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dataEndNote, periodDataEnd, resolveDataPeriod, resolveMixedSourcePeriod, sourceStoppedNote } from "@/lib/seo/data-end";
+import { dataEndNote, periodDataEnd, resolveDataPeriod, resolveMixedSourcePeriod, shiftWindowsToDataEnd, sourceStoppedNote } from "@/lib/seo/data-end";
 import { daysBetween, resolvePeriod } from "@/lib/seo/period";
 
 const TODAY = "2026-12-05";
@@ -79,5 +79,62 @@ describe("resolveMixedSourcePeriod", () => {
       expect(r.period).toEqual(resolvePeriod(input));
       expect(r.dataEnd.capped).toBe(false);
     }
+  });
+});
+
+describe("shiftWindowsToDataEnd", () => {
+  const current = { from: "2026-11-01", to: "2026-11-30" };
+  const previous = { from: "2026-10-02", to: "2026-10-31" };
+
+  it("non-régression : données à jour ou absentes, fenêtres identiques", () => {
+    for (const latest of ["2026-11-30", "2026-12-02", null, undefined]) {
+      const r = shiftWindowsToDataEnd(current, previous, latest);
+      expect(r.current).toBe(current);
+      expect(r.previous).toBe(previous);
+      expect(r.stale).toBe(false);
+      expect(r.dataEnd.capped).toBe(false);
+    }
+  });
+
+  it("retard de 2 jours : les deux fenêtres reculent de 2 jours, même longueur", () => {
+    const r = shiftWindowsToDataEnd(current, previous, "2026-11-28");
+    expect(r.current).toEqual({ from: "2026-10-30", to: "2026-11-28" });
+    expect(r.previous).toEqual({ from: "2026-09-30", to: "2026-10-29" });
+    expect(r.stale).toBe(false);
+    expect(r.dataEnd).toMatchObject({ capped: true, cappedDays: 2, latest: "2026-11-28" });
+    expect(daysBetween(r.current.from, r.current.to)).toBe(30);
+    expect(daysBetween(r.previous!.from, r.previous!.to)).toBe(30);
+    expect(dataEndNote(r.dataEnd)).toBe("Données jusqu'au 28 nov. 2026 : Google livre ses chiffres avec quelques jours de retard.");
+  });
+
+  it("retard de 3 jours : encore décalé ; sans fenêtre précédente, previous reste null", () => {
+    const r = shiftWindowsToDataEnd(current, null, "2026-11-27");
+    expect(r.current).toEqual({ from: "2026-10-29", to: "2026-11-27" });
+    expect(r.previous).toBeNull();
+    expect(r.stale).toBe(false);
+  });
+
+  it("données arrêtées depuis 10 jours : fenêtres inchangées, stale, dernier jour conservé, aucune phrase de retard", () => {
+    const r = shiftWindowsToDataEnd(current, previous, "2026-11-20");
+    expect(r.current).toBe(current);
+    expect(r.previous).toBe(previous);
+    expect(r.stale).toBe(true);
+    expect(r.dataEnd).toMatchObject({ capped: false, latest: "2026-11-20", end: "2026-11-30" });
+    expect(dataEndNote(r.dataEnd)).toBeNull();
+  });
+});
+
+describe("dataEndNote : libellé de source facultatif", () => {
+  const late = periodDataEnd("2026-11-30", "2026-11-28");
+  const stopped = periodDataEnd("2026-11-30", "2026-11-20");
+
+  it("sans libellé, la phrase des écrans est inchangée", () => {
+    expect(dataEndNote(late)).toBe("Données jusqu'au 28 nov. 2026 : Google livre ses chiffres avec quelques jours de retard.");
+    expect(dataEndNote(late, "GA4")).toBe("Données jusqu'au 28 nov. 2026 : GA4 livre ses chiffres avec quelques jours de retard.");
+  });
+
+  it("avec libellé, la source est nommée après « Données »", () => {
+    expect(dataEndNote(late, "Google", "Search Console")).toBe("Données Search Console jusqu'au 28 nov. 2026 : Google livre ses chiffres avec quelques jours de retard.");
+    expect(dataEndNote(stopped, "Google", "Google Analytics 4")).toBe("Données Google Analytics 4 jusqu'au 20 nov. 2026 : aucune donnée plus récente n'a été importée.");
   });
 });

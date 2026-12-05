@@ -4,6 +4,8 @@
  * Règles :
  *  - le site doit avoir une propriété GA4 ET au moins une ligne importée, sinon le bloc est vide avec une note ;
  *  - la portée du site (sous-dossier, page) filtre les chemins d'arrivée, comme l'écran Trafic ;
+ *  - une période qui dépasse le dernier jour GA4 connu (`latestGa4Day`) est décalée vers le passé (voir `./data-end.ts`) pour que les
+ *    deux fenêtres comparées soient complètes ; collecte arrêtée depuis plus de 3 jours : période inchangée, comparaison retirée ;
  *  - une courbe a un point par jour : hors de la période importée (avant le premier jour ou après le dernier jour stocké) la
  *    valeur est null ; à l'intérieur, un jour sans ligne vaut 0 (GA4 n'écrit pas de ligne sans session) ;
  *  - la dimension « page » regroupe les chemins par clé normalisée (casse, paramètres, barre finale) et affiche la variante la
@@ -13,9 +15,11 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { formatDayFr, formatRangeFr } from "@/lib/seo/period";
+import { latestGa4Day } from "@/lib/seo/traffic";
 import { landingPathScopeSql, loadPageScopeRule, type PageScopeRule } from "@/lib/seo/scope-filter";
 import { isNotSetPage, normalizePageKey, pageDisplayPath } from "@/lib/seo/traffic-url";
 import { dataBlockTitle, type BarBlock, type DataBlock, type DonutBlock, type LineBlock, type MetricBlock, type ReportPeriod, type TableBlock } from "../types";
+import { dataEndField, endNotes, readOnce, reportWindows, type ReportWindows } from "./data-end";
 import { blockPeriods, changeOf, columnFor, daysOf, dimensionFor, emptyDataBlock, sortRows, topWithOthers } from "./helpers";
 import type { ResolveContext, ResolvedBar, ResolvedDataBlock, ResolvedDonut, ResolvedLine, ResolvedMetric, ResolvedSeriesPoint, ResolvedTable } from "./types";
 
@@ -46,15 +50,35 @@ function coverageNote(period: ReportPeriod, cover: Coverage): string | null {
   return `Données ${SOURCE_LABEL} disponibles seulement du ${formatRangeFr({ from: cover.earliest, to: cover.latest })} : les chiffres portent sur les jours importés.`;
 }
 
+/** Fenêtres du bloc ramenées au dernier jour GA4 connu. */
+const windowsFor = (ctx: ResolveContext, ready: { cover: Coverage }, current: ReportPeriod, previous: ReportPeriod | null): Promise<ReportWindows> =>
+  reportWindows(ctx, "ga4", current, previous, async () => ready.cover.latest);
+
+/** Notes de couverture : la phrase de fin de données (une fois par rapport) puis la couverture, sans redite de la fin. */
+function coverageNotes(ctx: ResolveContext, win: ReportWindows, period: ReportPeriod, cover: Coverage): Array<string | null> {
+  const startOnly = cover.earliest !== null && period.start < cover.earliest ? coverageNote(period, cover) : null;
+  return endNotes(ctx, "ga4", win, coverageNote(period, cover), startOnly);
+}
+
 const scopeSql = (rule: PageScopeRule | null): Prisma.Sql => (rule ? Prisma.sql`AND ${landingPathScopeSql(Prisma.sql`"landingPage"`, rule)}` : Prisma.empty);
 
 /** Prérequis communs : propriété renseignée et période importée. Sinon, la note à afficher. */
-async function readiness(siteId: string): Promise<{ ok: true; cover: Coverage; rule: PageScopeRule | null } | { ok: false; note: string }> {
+type Readiness = { ok: true; cover: Coverage; rule: PageScopeRule | null } | { ok: false; note: string };
+
+/** Lu une seule fois par rapport (propriété, couverture, dernier jour GA4, portée) quand le contexte porte l'état partagé. */
+const readiness = (ctx: ResolveContext): Promise<Readiness> => readOnce(ctx, "ga4:readiness", () => loadReadiness(ctx.siteId));
+
+async function loadReadiness(siteId: string): Promise<Readiness> {
   const site = await prisma.site.findUnique({ where: { id: siteId }, select: { ga4PropertyId: true } });
   if (!site || !site.ga4PropertyId?.trim()) return { ok: false, note: NOT_CONFIGURED };
-  const agg = await prisma.ga4DailyPage.aggregate({ where: { siteId }, _min: { date: true }, _max: { date: true } });
+  const [agg, run] = await Promise.all([
+    prisma.ga4DailyPage.aggregate({ where: { siteId }, _min: { date: true }, _max: { date: true } }),
+    prisma.seoSyncRun.findFirst({ where: { siteId, source: "GA4", status: "SUCCESS" }, orderBy: { startedAt: "desc" }, select: { rangeTo: true } }),
+  ]);
   if (agg._min.date === null || agg._max.date === null) return { ok: false, note: NO_IMPORT };
-  return { ok: true, cover: { earliest: agg._min.date, latest: agg._max.date }, rule: await loadPageScopeRule(siteId) };
+  // Dernier jour connu : un jour sans ligne jusqu'à la fin de la dernière collecte réussie est un vrai zéro (GA4 n'écrit pas de ligne sans session).
+  const latest = latestGa4Day(agg._max.date, run?.rangeTo) ?? agg._max.date;
+  return { ok: true, cover: { earliest: agg._min.date, latest }, rule: await loadPageScopeRule(siteId) };
 }
 
 interface DayTotals {
@@ -86,9 +110,12 @@ function pointsOf(range: ReportPeriod, byDate: Map<string, number>, cover: Cover
 
 async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<ResolvedDataBlock> {
   if (!isGa4Measure(block.measure)) return emptyDataBlock(block, ctx, "Cette mesure n'existe pas pour Google Analytics 4.");
-  const ready = await readiness(ctx.siteId);
+  const ready = await readiness(ctx);
   if (!ready.ok) return emptyDataBlock(block, ctx, ready.note);
-  const { current, previous } = blockPeriods(block, ctx);
+  const base = blockPeriods(block, ctx);
+  const win = await windowsFor(ctx, ready, base.current, base.previous);
+  const { current } = win;
+  const previous = win.stale ? null : win.previous;
   const cur = await dayTotals(ctx.siteId, current.start, current.end, ready.rule);
   if (cur.sessions.size === 0) return emptyDataBlock(block, ctx, NO_DATA);
   const prev = previous ? await dayTotals(ctx.siteId, previous.start, previous.end, ready.rule) : null;
@@ -103,20 +130,24 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
     period: current,
     previousPeriod: previous,
     type: "metric",
+    ...dataEndField(win),
     column,
     value,
     previous: previousValue,
     change: changeOf(value, previousValue, column.lowerIsBetter),
-    note: joinNotes(coverageNote(current, ready.cover), previous && !hasPrevious ? `Aucune donnée ${SOURCE_LABEL} sur la période de comparaison.` : null),
+    note: joinNotes(...coverageNotes(ctx, win, current, ready.cover), previous && !hasPrevious ? `Aucune donnée ${SOURCE_LABEL} sur la période de comparaison.` : null),
   };
   return result;
 }
 
 async function resolveLine(block: LineBlock, ctx: ResolveContext): Promise<ResolvedDataBlock> {
   if (!block.measures.every(isGa4Measure)) return emptyDataBlock(block, ctx, "Cette mesure n'existe pas pour Google Analytics 4.");
-  const ready = await readiness(ctx.siteId);
+  const ready = await readiness(ctx);
   if (!ready.ok) return emptyDataBlock(block, ctx, ready.note);
-  const { current, previous } = blockPeriods(block, ctx);
+  const base = blockPeriods(block, ctx);
+  const win = await windowsFor(ctx, ready, base.current, base.previous);
+  const { current } = win;
+  const previous = win.stale ? null : win.previous;
   const cur = await dayTotals(ctx.siteId, current.start, current.end, ready.rule);
   if (cur.sessions.size === 0) return emptyDataBlock(block, ctx, NO_DATA);
   const prev = previous ? await dayTotals(ctx.siteId, previous.start, previous.end, ready.rule) : null;
@@ -132,8 +163,9 @@ async function resolveLine(block: LineBlock, ctx: ResolveContext): Promise<Resol
     period: current,
     previousPeriod: previous,
     type: "line",
+    ...dataEndField(win),
     series,
-    note: coverageNote(current, ready.cover),
+    note: joinNotes(...coverageNotes(ctx, win, current, ready.cover)),
   };
 }
 
@@ -179,21 +211,23 @@ async function dimensionRows(
   ctx: ResolveContext,
   current: ReportPeriod,
   ready: { cover: Coverage; rule: PageScopeRule | null },
-): Promise<{ rows: PageRow[]; note: string | null }> {
+): Promise<{ rows: PageRow[]; note: () => string | null; period: ReportPeriod; win: ReportWindows }> {
+  const win = await windowsFor(ctx, ready, current, null);
+  const shown = win.current;
   if (block.dimension === "date") {
-    const totals = await dayTotals(ctx.siteId, current.start, current.end, ready.rule);
+    const totals = await dayTotals(ctx.siteId, shown.start, shown.end, ready.rule);
     const rows = [...totals.sessions.keys()].sort().map((d) => ({ label: formatDayFr(d), sessions: totals.sessions.get(d) ?? 0, conversions: totals.conversions.get(d) ?? 0 }));
-    return { rows, note: coverageNote(current, ready.cover) };
+    return { rows, note: () => joinNotes(...coverageNotes(ctx, win, shown, ready.cover)), period: shown, win };
   }
-  const { rows, notSetSessions } = await pageRows(ctx.siteId, current, ready.rule);
+  const { rows, notSetSessions } = await pageRows(ctx.siteId, shown, ready.rule);
   const notSet = notSetSessions > 0 ? `Les ${notSetSessions.toLocaleString("fr-FR")} sessions sans page d'arrivée connue ne figurent pas dans ce classement.` : null;
-  return { rows, note: joinNotes(coverageNote(current, ready.cover), notSet) };
+  return { rows, note: () => joinNotes(...coverageNotes(ctx, win, shown, ready.cover), notSet), period: shown, win };
 }
 
 async function resolveTable(block: TableBlock, ctx: ResolveContext): Promise<ResolvedDataBlock> {
   if (!block.measures.every(isGa4Measure)) return emptyDataBlock(block, ctx, "Cette mesure n'existe pas pour Google Analytics 4.");
   if (block.dimension !== "date" && block.dimension !== "page") return emptyDataBlock(block, ctx, "Cette dimension n'existe pas pour Google Analytics 4.");
-  const ready = await readiness(ctx.siteId);
+  const ready = await readiness(ctx);
   if (!ready.ok) return emptyDataBlock(block, ctx, ready.note);
   const { current } = blockPeriods(block, ctx);
   const data = await dimensionRows(block, ctx, current, ready);
@@ -209,13 +243,14 @@ async function resolveTable(block: TableBlock, ctx: ResolveContext): Promise<Res
     id: block.id,
     title: dataBlockTitle(block),
     source: "ga4",
-    period: current,
+    period: data.period,
+    ...dataEndField(data.win),
     previousPeriod: null,
     type: "table",
     dimension: dimensionFor("ga4", block.dimension),
     columns: block.measures.map((m) => columnFor("ga4", m)),
     rows,
-    note: data.note,
+    note: data.note(),
   };
   return result;
 }
@@ -223,7 +258,7 @@ async function resolveTable(block: TableBlock, ctx: ResolveContext): Promise<Res
 async function resolveBar(block: BarBlock, ctx: ResolveContext): Promise<ResolvedDataBlock> {
   if (!isGa4Measure(block.measure)) return emptyDataBlock(block, ctx, "Cette mesure n'existe pas pour Google Analytics 4.");
   if (block.dimension !== "page") return emptyDataBlock(block, ctx, block.dimension === "date" ? "Pour une évolution dans le temps, utilisez une courbe." : "Cette dimension n'existe pas pour Google Analytics 4.");
-  const ready = await readiness(ctx.siteId);
+  const ready = await readiness(ctx);
   if (!ready.ok) return emptyDataBlock(block, ctx, ready.note);
   const { current } = blockPeriods(block, ctx);
   const data = await dimensionRows(block, ctx, current, ready);
@@ -238,13 +273,14 @@ async function resolveBar(block: BarBlock, ctx: ResolveContext): Promise<Resolve
     id: block.id,
     title: dataBlockTitle(block),
     source: "ga4",
-    period: current,
+    period: data.period,
+    ...dataEndField(data.win),
     previousPeriod: null,
     type: "bar",
     column: columnFor("ga4", measure),
     dimension: dimensionFor("ga4", block.dimension),
     items,
-    note: data.note,
+    note: data.note(),
   };
   return result;
 }
@@ -252,7 +288,7 @@ async function resolveBar(block: BarBlock, ctx: ResolveContext): Promise<Resolve
 async function resolveDonut(block: DonutBlock, ctx: ResolveContext): Promise<ResolvedDataBlock> {
   if (!isGa4Measure(block.measure)) return emptyDataBlock(block, ctx, "Cette mesure n'existe pas pour Google Analytics 4.");
   if (block.dimension !== "page") return emptyDataBlock(block, ctx, block.dimension === "date" ? "Un anneau répartit entre des catégories, pas entre des dates." : "Cette dimension n'existe pas pour Google Analytics 4.");
-  const ready = await readiness(ctx.siteId);
+  const ready = await readiness(ctx);
   if (!ready.ok) return emptyDataBlock(block, ctx, ready.note);
   const { current } = blockPeriods(block, ctx);
   const data = await dimensionRows(block, ctx, current, ready);
@@ -264,14 +300,15 @@ async function resolveDonut(block: DonutBlock, ctx: ResolveContext): Promise<Res
     id: block.id,
     title: dataBlockTitle(block),
     source: "ga4",
-    period: current,
+    period: data.period,
+    ...dataEndField(data.win),
     previousPeriod: null,
     type: "donut",
     column: columnFor("ga4", measure),
     dimension: dimensionFor("ga4", block.dimension),
     items: topWithOthers(all, block.limit),
     total,
-    note: data.note,
+    note: data.note(),
   };
   return result;
 }

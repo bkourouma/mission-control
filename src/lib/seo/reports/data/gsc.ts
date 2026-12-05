@@ -3,7 +3,10 @@
  * renvoie des données prêtes à dessiner.
  *
  * Règles :
- *  - la période d'un rapport est déjà passée : on construit une période résolue SANS décalage Search Console ;
+ *  - la période d'un rapport est déjà passée : on construit une période résolue SANS décalage Search Console, sauf quand elle
+ *    dépasse le dernier jour livré (Google livre avec 2 à 3 jours de retard) : les fenêtres du bloc sont alors décalées vers le
+ *    passé (voir `./data-end.ts`) pour comparer deux fenêtres complètes ; collecte arrêtée depuis plus de 3 jours : période
+ *    inchangée, comparaison retirée ;
  *  - clics, impressions, CTR (fraction 0..1) et position moyenne pondérée par les impressions viennent des requêtes de
  *    l'écran Search Console (appareil ALL, portée du site, etc.) ;
  *  - une courbe a un point par jour. Un jour hors de la période importée (avant le premier ou après le dernier jour stocké)
@@ -14,11 +17,12 @@
  *  - les tableaux, barres et anneaux sont lus sur les 1 000 premières lignes (classées par clics) quand le tri demandé n'est pas
  *    celui des clics décroissants.
  */
-import { DEFAULT_DIMENSION_LIMIT, getGscDimension, getGscOverview, type GscDimension, type GscMetricKey } from "@/lib/seo/gsc-queries";
+import { DEFAULT_DIMENSION_LIMIT, getGscBounds, getGscDimension, getGscOverview, type GscDimension, type GscMetricKey } from "@/lib/seo/gsc-queries";
 import { formatDayFr, formatRangeFr } from "@/lib/seo/period";
 import { loadPageScopeRule } from "@/lib/seo/scope-filter";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 import { dataBlockTitle, periodLength, type BarBlock, type DataBlock, type DonutBlock, type LineBlock, type MetricBlock, type ReportPeriod, type TableBlock } from "../types";
+import { dataEndField, endNotes, reportWindows, type ReportWindows } from "./data-end";
 import { blockPeriods, changeOf, columnFor, daysOf, dimensionFor, emptyDataBlock, noDataNote, sortRows, topWithOthers } from "./helpers";
 import type { ResolveContext, ResolvedBar, ResolvedDataBlock, ResolvedDonut, ResolvedLine, ResolvedMetric, ResolvedSeriesPoint, ResolvedTable } from "./types";
 
@@ -55,6 +59,20 @@ function coverageNote(period: ReportPeriod, bounds: { earliest: string | null; l
   return `Données ${SOURCE_LABEL} disponibles seulement du ${formatRangeFr({ from: bounds.earliest, to: bounds.latest })} : les chiffres portent sur les jours importés.`;
 }
 
+/** Fenêtres du bloc ramenées au dernier jour Search Console livré (GscDay, appareil ALL). */
+const windowsFor = (ctx: ResolveContext, current: ReportPeriod, previous: ReportPeriod | null): Promise<ReportWindows> =>
+  reportWindows(ctx, "gsc", current, previous, async () => (await getGscBounds(ctx.siteId)).latest);
+
+/** Même explication, limitée au cas où la période commence avant le premier jour importé (la fin est déjà dite par la phrase de fin de données). */
+function coverageStartNote(period: ReportPeriod, bounds: { earliest: string | null; latest: string | null }): string | null {
+  if (bounds.earliest === null || bounds.latest === null || period.start >= bounds.earliest) return null;
+  return coverageNote(period, bounds);
+}
+
+/** Notes de fin de données et de couverture d'un bloc (voir `endNotes`). */
+const gscEndNotes = (ctx: ResolveContext, win: ReportWindows, period: ReportPeriod, bounds: { earliest: string | null; latest: string | null }): Array<string | null> =>
+  endNotes(ctx, "gsc", win, coverageNote(period, bounds), coverageStartNote(period, bounds));
+
 const joinNotes = (...notes: Array<string | null>): string | null => {
   const kept = notes.filter((n): n is string => n !== null);
   return kept.length > 0 ? kept.join(" ") : null;
@@ -73,7 +91,10 @@ function pointsOf(range: ReportPeriod, source: Array<{ date: string; value: numb
 
 async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<ResolvedDataBlock> {
   if (!isGscMeasure(block.measure)) return emptyDataBlock(block, ctx, "Cette mesure n'existe pas pour Search Console.");
-  const { current, previous } = blockPeriods(block, ctx);
+  const base = blockPeriods(block, ctx);
+  const win = await windowsFor(ctx, base.current, base.previous);
+  const { current } = win;
+  const previous = win.stale ? null : win.previous;
   const rule = await loadPageScopeRule(ctx.siteId);
   const overview = await getGscOverview(ctx.siteId, resolvedPeriod(current, previous), { scopeRule: rule });
   if (!overview.hasData) return emptyDataBlock(block, ctx, noDataNote(SOURCE_LABEL));
@@ -88,12 +109,13 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
     period: current,
     previousPeriod: previous,
     type: "metric",
+    ...dataEndField(win),
     column,
     value,
     previous: prev,
     change: changeOf(value, prev, column.lowerIsBetter),
     note: joinNotes(
-      coverageNote(current, overview.bounds),
+      ...gscEndNotes(ctx, win, current, overview.bounds),
       previous && prev === null ? "Aucune donnée Search Console sur la période de comparaison." : null,
       overview.scopeRestricted ? "Les chiffres portent sur les pages de la portée du site, sans les requêtes anonymisées." : null,
     ),
@@ -103,7 +125,10 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
 
 async function resolveLine(block: LineBlock, ctx: ResolveContext): Promise<ResolvedDataBlock> {
   if (!block.measures.every(isGscMeasure)) return emptyDataBlock(block, ctx, "Cette mesure n'existe pas pour Search Console.");
-  const { current, previous } = blockPeriods(block, ctx);
+  const base = blockPeriods(block, ctx);
+  const win = await windowsFor(ctx, base.current, base.previous);
+  const { current } = win;
+  const previous = win.stale ? null : win.previous;
   const rule = await loadPageScopeRule(ctx.siteId);
   const overview = await getGscOverview(ctx.siteId, resolvedPeriod(current, previous), { scopeRule: rule });
   if (!overview.hasData) return emptyDataBlock(block, ctx, noDataNote(SOURCE_LABEL));
@@ -122,8 +147,9 @@ async function resolveLine(block: LineBlock, ctx: ResolveContext): Promise<Resol
     period: current,
     previousPeriod: previous,
     type: "line",
+    ...dataEndField(win),
     series,
-    note: joinNotes(coverageNote(current, overview.bounds), overview.scopeRestricted ? "Les chiffres portent sur les pages de la portée du site, sans les requêtes anonymisées." : null),
+    note: joinNotes(...gscEndNotes(ctx, win, current, overview.bounds), overview.scopeRestricted ? "Les chiffres portent sur les pages de la portée du site, sans les requêtes anonymisées." : null),
   };
 }
 
@@ -133,29 +159,33 @@ async function dimensionRows(
   ctx: ResolveContext,
   current: ReportPeriod,
   fetchLimit: number,
-): Promise<{ rows: Array<{ label: string; sums: Sums }>; truncated: boolean; note: string | null; empty: boolean; emptyNote: string }> {
+): Promise<{ rows: Array<{ label: string; sums: Sums }>; truncated: boolean; note: () => string | null; empty: boolean; emptyNote: string; period: ReportPeriod; win: ReportWindows }> {
+  const win = await windowsFor(ctx, current, null);
+  const shown = win.current;
   const rule = await loadPageScopeRule(ctx.siteId);
-  const period = resolvedPeriod(current, null);
+  const period = resolvedPeriod(shown, null);
+  const fail = { rows: [] as Array<{ label: string; sums: Sums }>, truncated: false, note: (): string | null => null, empty: true, period: shown, win };
   if (block.dimension === "date") {
     const overview = await getGscOverview(ctx.siteId, period, { scopeRule: rule });
-    if (!overview.hasData) return { rows: [], truncated: false, note: null, empty: true, emptyNote: noDataNote(SOURCE_LABEL) };
-    const points = Object.fromEntries(MEASURES.map((m) => [m, pointsOf(current, overview.series[m].points, overview.bounds)])) as Record<GscMetricKey, ResolvedSeriesPoint[]>;
+    if (!overview.hasData) return { ...fail, emptyNote: noDataNote(SOURCE_LABEL) };
+    const points = Object.fromEntries(MEASURES.map((m) => [m, pointsOf(shown, overview.series[m].points, overview.bounds)])) as Record<GscMetricKey, ResolvedSeriesPoint[]>;
     const rows = points.impressions.flatMap((p, i) => {
       const impressions = p.value;
       if (impressions === null || impressions <= 0) return [];
       return [{ label: formatDayFr(p.date), sums: { clicks: points.clicks[i].value, impressions, ctr: points.ctr[i].value, position: points.position[i].value } satisfies Sums }];
     });
-    return { rows, truncated: false, note: coverageNote(current, overview.bounds), empty: rows.length === 0, emptyNote: noDataNote(SOURCE_LABEL) };
+    return { rows, truncated: false, note: () => joinNotes(...gscEndNotes(ctx, win, shown, overview.bounds)), empty: rows.length === 0, emptyNote: noDataNote(SOURCE_LABEL), period: shown, win };
   }
-  if (!isGscDimension(block.dimension)) return { rows: [], truncated: false, note: null, empty: true, emptyNote: "Cette dimension n'existe pas pour Search Console." };
+  if (!isGscDimension(block.dimension)) return { ...fail, emptyNote: "Cette dimension n'existe pas pour Search Console." };
   const dimension = block.dimension;
   const result = await getGscDimension(ctx.siteId, period, dimension, { limit: fetchLimit, scopeRule: rule });
   const rows = result.rows.map((r) => ({
     label: labelOf(dimension, r.key),
     sums: { clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position } satisfies Sums,
   }));
-  const note = joinNotes(dimension === "device" ? null : ANONYMIZED_NOTE, result.scopeRestricted ? "Les chiffres portent sur les pages de la portée du site." : null);
-  return { rows, truncated: result.truncated, note, empty: rows.length === 0, emptyNote: noDataNote(SOURCE_LABEL) };
+  // Phrase de fin de données d'abord, puis les notes propres au bloc ; calculée seulement quand le bloc est rendu avec ses lignes.
+  const note = () => joinNotes(...endNotes(ctx, "gsc", win, null, null), dimension === "device" ? null : ANONYMIZED_NOTE, result.scopeRestricted ? "Les chiffres portent sur les pages de la portée du site." : null);
+  return { rows, truncated: result.truncated, note, empty: rows.length === 0, emptyNote: noDataNote(SOURCE_LABEL), period: shown, win };
 }
 
 async function resolveTable(block: TableBlock, ctx: ResolveContext): Promise<ResolvedDataBlock> {
@@ -177,13 +207,14 @@ async function resolveTable(block: TableBlock, ctx: ResolveContext): Promise<Res
     id: block.id,
     title: dataBlockTitle(block),
     source: "gsc",
-    period: current,
+    period: data.period,
+    ...dataEndField(data.win),
     previousPeriod: null,
     type: "table",
     dimension: dimensionFor("gsc", block.dimension),
     columns: block.measures.map((m) => columnFor("gsc", m)),
     rows,
-    note: joinNotes(data.note, sortedOnPartial ? `Tri effectué sur les ${DEFAULT_DIMENSION_LIMIT.toLocaleString("fr-FR")} premières lignes, classées par clics.` : null),
+    note: joinNotes(data.note(), sortedOnPartial ? `Tri effectué sur les ${DEFAULT_DIMENSION_LIMIT.toLocaleString("fr-FR")} premières lignes, classées par clics.` : null),
   };
   return result;
 }
@@ -204,13 +235,14 @@ async function resolveBar(block: BarBlock, ctx: ResolveContext): Promise<Resolve
     id: block.id,
     title: dataBlockTitle(block),
     source: "gsc",
-    period: current,
+    period: data.period,
+    ...dataEndField(data.win),
     previousPeriod: null,
     type: "bar",
     column,
     dimension: dimensionFor("gsc", block.dimension),
     items,
-    note: joinNotes(data.note, data.truncated ? `Calcul sur les ${DEFAULT_DIMENSION_LIMIT.toLocaleString("fr-FR")} premières lignes, classées par clics.` : null),
+    note: joinNotes(data.note(), data.truncated ? `Calcul sur les ${DEFAULT_DIMENSION_LIMIT.toLocaleString("fr-FR")} premières lignes, classées par clics.` : null),
   };
   return result;
 }
@@ -231,14 +263,15 @@ async function resolveDonut(block: DonutBlock, ctx: ResolveContext): Promise<Res
     id: block.id,
     title: dataBlockTitle(block),
     source: "gsc",
-    period: current,
+    period: data.period,
+    ...dataEndField(data.win),
     previousPeriod: null,
     type: "donut",
     column,
     dimension: dimensionFor("gsc", block.dimension),
     items: topWithOthers(all, block.limit),
     total,
-    note: joinNotes(data.note, data.truncated ? `Répartition calculée sur les ${DEFAULT_DIMENSION_LIMIT.toLocaleString("fr-FR")} premières lignes, classées par clics.` : null),
+    note: joinNotes(data.note(), data.truncated ? `Répartition calculée sur les ${DEFAULT_DIMENSION_LIMIT.toLocaleString("fr-FR")} premières lignes, classées par clics.` : null),
   };
   return result;
 }

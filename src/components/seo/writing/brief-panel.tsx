@@ -11,7 +11,7 @@ import { safeHttpUrl } from "@/lib/seo/safe-url";
 import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import { questionDetailsFor } from "@/lib/seo/writing/brief-questions";
 import { fragileMessage, pageStatusLabel, readingSummary } from "@/lib/seo/writing/brief-reading";
-import { TONE_LEVELS, type ContentBrief, type BriefTopic } from "@/lib/seo/writing/types";
+import { TONE_LEVELS, type BriefPageState, type BriefReading, type ContentBrief, type BriefTopic } from "@/lib/seo/writing/types";
 import {
   BRIEF_TEXT_LIMITS,
   MAX_TERM_OCCURRENCES,
@@ -24,6 +24,7 @@ import {
   briefQuoteLines,
   briefSummary,
   confirmBriefQuote,
+  failedBuildReading,
   isBriefEmpty,
   moveOutlineItem,
   moveQuestion,
@@ -685,26 +686,44 @@ function SourcesSection({ brief }: { brief: ContentBrief }) {
       {others.length > 0 && (
         <div className="min-w-0 space-y-1.5">
           <h4 className="text-xs font-medium text-muted-foreground">Adresses non retenues</h4>
-          <ul className="space-y-1.5" aria-label="Adresses du top 10 non retenues">
-            {others.map((page, i) => {
-              const href = safeHttpUrl(page.url);
-              return (
-                <li key={`${page.url}-${i}`} className="min-w-0 rounded-md border border-dashed border-border p-2 text-xs">
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    {page.position !== null && <span className="tabular-nums text-muted-foreground">#{page.position}</span>}
-                    <Badge variant="outline" className="shrink-0 font-normal">
-                      {pageStatusLabel(page)}
-                    </Badge>
-                    <span className="min-w-0 break-all text-muted-foreground">{href ?? page.url}</span>
-                  </div>
-                  {page.reason && <p className="mt-1 break-words text-muted-foreground">{page.reason}</p>}
-                </li>
-              );
-            })}
-          </ul>
+          <PageStateList pages={others} label="Adresses du top 10 non retenues" />
         </div>
       )}
     </SectionShell>
+  );
+}
+
+/** Adresses du top 10 avec leur état (lue, écartée, en échec) et la raison éventuelle. */
+function PageStateList({ pages, label }: { pages: BriefPageState[]; label: string }) {
+  return (
+    <ul className="space-y-1.5" aria-label={label}>
+      {pages.map((page, i) => {
+        const href = safeHttpUrl(page.url);
+        return (
+          <li key={`${page.url}-${i}`} className="min-w-0 rounded-md border border-dashed border-border p-2 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {page.position !== null && <span className="tabular-nums text-muted-foreground">#{page.position}</span>}
+              <Badge variant="outline" className="shrink-0 font-normal">
+                {pageStatusLabel(page)}
+              </Badge>
+              <span className="min-w-0 break-all text-muted-foreground">{href ?? page.url}</span>
+            </div>
+            {page.reason && <p className="mt-1 break-words text-muted-foreground">{page.reason}</p>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Bilan de lecture d'une construction qui a échoué à l'étape IA : les pages ont été lues, le brief affiché n'a pas changé. */
+function FailedBuildReading({ reading }: { reading: BriefReading }) {
+  return (
+    <div className="min-w-0 space-y-1.5 rounded-md border border-border p-2" role="group" aria-label="Pages lues lors de la tentative">
+      <h4 className="text-xs font-medium">Pages lues lors de cette tentative</h4>
+      <p className="text-xs text-muted-foreground">{readingSummary(reading)}.</p>
+      <PageStateList pages={reading.pages} label="Adresses du top 10 lues lors de la tentative" />
+    </div>
   );
 }
 
@@ -790,6 +809,7 @@ export function BriefPanel({
   const loadQuote = () => api.quoteBrief(documentId);
   const empty = isBriefEmpty(brief);
   const warning = fragileMessage(brief.reading);
+  const failedReading = buildError !== undefined && buildError !== null && !isAbortError(buildError) ? failedBuildReading(buildError) : null;
 
   const clearError = (key: string) => setErrors((e) => (e[key] === undefined ? e : { ...e, [key]: undefined }));
   const apply: Apply = (key, edit) => {
@@ -838,6 +858,7 @@ export function BriefPanel({
         {quoteState.kind === "demo" && !building && <DemoQuoteBox onConfirm={confirm} onCancel={cancelQuote} />}
         {quoteState.kind === "error" && !isAbortError(quoteState.error) && <ServiceNotice error={quoteState.error} service="ai" siteId={siteId} />}
         {buildError !== undefined && buildError !== null && !isAbortError(buildError) && <ServiceNotice error={buildError} service="ai" siteId={siteId} />}
+        {failedReading && !building && <FailedBuildReading reading={failedReading} />}
         {warning && (
           <p role="note" className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />

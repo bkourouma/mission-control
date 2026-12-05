@@ -3,7 +3,7 @@ import { z } from "zod";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { HttpError } from "@/lib/http";
 import { assertAiConfigured, defaultAiPort } from "@/lib/seo/writing/ai-port";
-import { generateBrief } from "@/lib/seo/writing/brief";
+import { BriefAiStepError, briefHasContent, generateBrief } from "@/lib/seo/writing/brief";
 import { briefCostChangedMessage, getBriefQuote } from "@/lib/seo/writing/brief-quote";
 import { getDocument, updateDocument } from "@/lib/seo/writing/documents";
 import { getSiteProfile } from "@/lib/seo/writing/profile";
@@ -22,6 +22,8 @@ const briefRequestSchema = z.object({
  * Actions payantes (relevé des résultats, appel IA) : site actif, IA configurée et plafond mensuel d'IA non atteint vérifiés avant toute dépense.
  * Avec `maxCostUsd` (devis confirmé) : 409 `cost_changed`, avec le devis à jour, si l'estimation dépasse désormais ce montant.
  * L'estimation tient compte de `refresh` (relevé en direct compté même si un relevé est en cache), comme `GET …/brief/devis?refresh=1`.
+ * Échec de l'appel IA après la lecture des pages : statut de l'erreur IA, `{ error, code: "brief_ai_failed", reading }` ; le message
+ * dit que le brief précédent est conservé tel quel (rien n'est enregistré) et `reading` donne le bilan de lecture de cette tentative.
  */
 export const POST = writingHandler(async (req: NextRequest, ctx: RouteContext<"/api/seo/[siteId]/redaction/documents/[docId]/brief">) => {
   const { siteId, docId } = await ctx.params;
@@ -41,18 +43,27 @@ export const POST = writingHandler(async (req: NextRequest, ctx: RouteContext<"/
     const changed = briefCostChangedMessage(quote, body.maxCostUsd);
     if (changed) return json({ error: changed, code: "cost_changed", quote }, 409);
   }
-  const result = await generateBrief(
-    {
-      site: { id: site.id, name: site.name, domain: site.domain, country: site.country, language: site.language },
-      documentId: document.id,
-      keyword: document.keyword,
-      locationCode,
-      languageCode: document.languageCode,
-      profile,
-      refresh: body.refresh,
-    },
-    { ai: defaultAiPort },
-  );
+  let result: Awaited<ReturnType<typeof generateBrief>>;
+  try {
+    result = await generateBrief(
+      {
+        site: { id: site.id, name: site.name, domain: site.domain, country: site.country, language: site.language },
+        documentId: document.id,
+        keyword: document.keyword,
+        locationCode,
+        languageCode: document.languageCode,
+        profile,
+        refresh: body.refresh,
+      },
+      { ai: defaultAiPort },
+    );
+  } catch (err) {
+    // Échec à l'étape IA (pages déjà lues) : le document n'est pas modifié ; le message le dit et le bilan de lecture l'accompagne.
+    if (err instanceof BriefAiStepError) {
+      return json({ error: err.messageFor(briefHasContent(document.brief)), code: "brief_ai_failed", reading: err.reading }, err.status);
+    }
+    throw err;
+  }
   await updateDocument(site.id, document.id, { brief: result.brief });
   return json({
     brief: result.brief,

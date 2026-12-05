@@ -201,6 +201,40 @@ describe("POST /api/seo/[siteId]/redaction/documents/[docId]/brief", () => {
     expect((await getDoc(site.id, doc.id)).brief).toEqual(doc.brief);
   });
 
+  it("échec de l'IA après la lecture : statut de l'erreur IA, brief précédent conservé (dit dans le message), bilan de lecture renvoyé", async () => {
+    const { AiError } = await import("@/lib/seo/ai/errors");
+    const site = await mkSite();
+    const doc = await mkDoc(site, { locationCode: 2250 });
+    expect((await call(site.id, doc.id)).status).toBe(200);
+    const before = (await getDoc(site.id, doc.id)).brief;
+    ai.aiComplete.mockRejectedValueOnce(
+      new AiError("invalid_output", "La réponse de l'IA a été tronquée (limite de longueur atteinte) et n'est pas exploitable : réduisez la demande ou réessayez."),
+    );
+    reader.readCompetitorPages.mockResolvedValueOnce({ pages: [page(1)], failures: [{ url: page(2).url, reason: "La page répond avec une erreur (statut 403)." }] });
+    const res = await call(site.id, doc.id);
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string; code: string; reading: { pages: { status: string }[] } };
+    expect(body.code).toBe("brief_ai_failed");
+    expect(body.error).toBe(
+      "La réponse de l'IA a été tronquée (limite de longueur atteinte) et n'est pas exploitable : réduisez la demande ou réessayez. Le brief précédent est conservé tel quel : il n'a pas été remplacé.",
+    );
+    expect(body.reading.pages.map((p) => p.status)).toEqual(["read", "failed"]);
+    expect((await getDoc(site.id, doc.id)).brief).toEqual(before);
+    // Raisonnement coupé pour le brief (le client IA l'adapte au modèle).
+    expect(ai.aiComplete.mock.calls[0][0]).toMatchObject({ reasoning: "off" });
+  });
+
+  it("échec de l'IA sans brief précédent : le message dit qu'aucun brief n'a été enregistré", async () => {
+    const { AiError } = await import("@/lib/seo/ai/errors");
+    const site = await mkSite();
+    const doc = await mkDoc(site, { locationCode: 2250 });
+    ai.aiComplete.mockRejectedValueOnce(new AiError("cap_reached", "Le plafond mensuel d'IA ne permet pas cet appel."));
+    const res = await call(site.id, doc.id);
+    expect(res.status).toBe(402);
+    expect(await errorOf(res)).toBe("Le plafond mensuel d'IA ne permet pas cet appel. Aucun brief n'a été enregistré : le document est inchangé.");
+    expect((await getDoc(site.id, doc.id)).brief).toEqual(doc.brief);
+  });
+
   it("devis confirmé suffisant : le brief est construit", async () => {
     const site = await mkSite();
     const doc = await mkDoc(site, { locationCode: 2250 });

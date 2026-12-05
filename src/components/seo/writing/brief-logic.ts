@@ -4,6 +4,7 @@
  * Chaque opération renvoie un NOUVEAU brief : `{ ok: true, brief }`. Une saisie invalide renvoie
  * `{ ok: false, error }` (message français, à afficher sous le champ) et ne modifie rien.
  */
+import { ApiError } from "@/lib/api-client";
 import { formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
 import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import { MAX_BRIEF_QUESTIONS, questionDetailsFor } from "@/lib/seo/writing/brief-questions";
@@ -11,9 +12,11 @@ import {
   BRIEF_AI_LIMITS,
   READABILITY_LEVELS,
   WORD_COUNT_BOUNDS,
+  contentBriefSchema,
   isToneLevel,
   type BriefOutlineItem,
   type BriefQuestion,
+  type BriefReading,
   type BriefTerm,
   type ContentBrief,
 } from "@/lib/seo/writing/types";
@@ -301,12 +304,25 @@ export function readabilityTargetLabel(brief: ContentBrief): string {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Part d'un devis, en dollars, arrondie par excès au millième (« 0,024 $ ») : un majorant ne s'arrondit jamais vers le bas,
- * et la somme des parts reste lisible à côté du total arrondi au centime.
+ * Part d'un devis, en dollars, arrondie par excès au centime (« 0,03 $ ») : un majorant ne s'arrondit jamais vers le bas. C'est
+ * la règle du total (`totalUsd`, somme des parts arrondies chacune ainsi par `buildBriefQuote`) : les lignes du devis et le
+ * montant du bouton s'additionnent exactement.
  */
 export function formatBriefUsd(usd: number): string {
-  const v = Number.isFinite(usd) && usd > 0 ? Math.ceil(Math.round(usd * 1e7) / 1e4) / 1000 : 0;
-  return `${v.toFixed(3).replace(".", ",")} $`;
+  const v = Number.isFinite(usd) && usd > 0 ? Math.ceil(Math.round(usd * 1e6) / 1e4) / 100 : 0;
+  return `${v.toFixed(2).replace(".", ",")} $`;
+}
+
+/**
+ * Bilan de lecture joint à l'échec d'une construction à l'étape IA (corps `{ error, code: "brief_ai_failed", reading }`) : les
+ * pages ont été lues mais le brief n'a pas été remplacé. Nul s'il manque, s'il est illisible ou s'il ne contient aucune adresse.
+ */
+export function failedBuildReading(error: unknown): BriefReading | null {
+  if (!(error instanceof ApiError) || !error.body) return null;
+  const raw = error.body.reading;
+  if (!raw || typeof raw !== "object") return null;
+  const parsed = contentBriefSchema.shape.reading.safeParse(raw);
+  return parsed.success && parsed.data && parsed.data.pages.length > 0 ? (parsed.data as BriefReading) : null;
 }
 
 /** Libellé du bouton de confirmation : « Confirmer et lancer (0,03 $ au plus) ». */

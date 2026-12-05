@@ -135,7 +135,16 @@ export interface DataForSeoClient {
       limit?: number;
       offset?: number;
       orderBy?: string[];
+      /** Types de résultats (`item_types`), par exemple `["organic"]` ; absent = défaut de l'API (`organic` et `paid`). */
+      itemTypes?: string[];
     }): Promise<{ total: number; items: RankedKeywordItem[] }>;
+    /**
+     * Plus aucun appelant en production (l'écart de mots-clés lit `rankedKeywords` par domaine) ; gardé pour un usage futur.
+     * Labs `domain_intersection` : compare EXACTEMENT deux domaines (`target1`, `target2`, documentation v3). Avec
+     * `intersections: true` (défaut), mots-clés où les deux sont classés ; avec `false`, ceux où le premier est classé
+     * et pas le second. `mode` (ancien paramètre) : « intersect » = `intersections: true` ; « union » n'existe pas dans
+     * Labs et est refusé avant tout envoi.
+     */
     domainIntersection(p: {
       targets: string[];
       locationCode: number;
@@ -144,6 +153,7 @@ export interface DataForSeoClient {
       offset?: number;
       mode?: "intersect" | "union";
       orderBy?: string[];
+      intersections?: boolean;
     }): Promise<{ total: number; items: IntersectionItem[] }>;
   };
   keywords: {
@@ -492,7 +502,7 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
         if (!parsed) throw unexpectedResponseError();
         return parsed;
       },
-      async rankedKeywords({ target, locationCode, languageCode, limit = DEFAULT_LIMIT, offset = 0, orderBy }) {
+      async rankedKeywords({ target, locationCode, languageCode, limit = DEFAULT_LIMIT, offset = 0, orderBy, itemTypes }) {
         const result = await billedLive(
           "labs_ranked_keywords",
           "/dataforseo_labs/google/ranked_keywords/live",
@@ -503,6 +513,7 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
             limit,
             offset,
             ...(orderBy && orderBy.length > 0 ? { order_by: orderBy } : {}),
+            ...(itemTypes && itemTypes.length > 0 ? { item_types: itemTypes } : {}),
           },
           estimateLabsCost(limit),
         );
@@ -510,21 +521,32 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
         if (!parsed) throw unexpectedResponseError();
         return parsed;
       },
-      async domainIntersection({ targets, locationCode, languageCode, limit = DEFAULT_LIMIT, offset = 0, mode = "intersect", orderBy }) {
-        const domains = targets.map(normalizeDomain).filter(Boolean);
-        if (domains.length < 2 || domains.length > 6) {
-          throw new DataForSeoApiError("invalid_param", "L'écart de mots-clés compare 2 à 6 domaines : le site et jusqu'à 5 concurrents.");
+      async domainIntersection({ targets, locationCode, languageCode, limit = DEFAULT_LIMIT, offset = 0, mode = "intersect", orderBy, intersections }) {
+        const domains = [...new Set(targets.map(normalizeDomain).filter(Boolean))];
+        // Documentation v3 : `target1` et `target2` seulement (ni objet `targets`, ni `intersection_mode`).
+        if (domains.length !== 2) {
+          throw new DataForSeoApiError(
+            "invalid_param",
+            "DataForSEO Labs (domain_intersection) ne compare que deux domaines à la fois : indiquez exactement deux domaines différents.",
+          );
+        }
+        if (intersections === undefined && mode === "union") {
+          throw new DataForSeoApiError(
+            "invalid_param",
+            "DataForSEO Labs (domain_intersection) ne propose pas de mode « union » : pour comparer plusieurs domaines, lisez les mots-clés classés de chacun.",
+          );
         }
         const result = await billedLive(
           "labs_domain_intersection",
           "/dataforseo_labs/google/domain_intersection/live",
           {
-            targets: Object.fromEntries(domains.map((d, i) => [String(i + 1), d])),
+            target1: domains[0],
+            target2: domains[1],
             location_code: locationCode,
             language_code: languageCode,
+            intersections: intersections ?? true,
             limit,
             offset,
-            intersection_mode: mode,
             ...(orderBy && orderBy.length > 0 ? { order_by: orderBy } : {}),
           },
           estimateLabsCost(limit),

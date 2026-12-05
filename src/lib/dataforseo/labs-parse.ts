@@ -131,6 +131,13 @@ export interface IntersectionItem {
   positions: Record<string, number | null>;
 }
 
+/** Élément de résultat de la n-ième cible (0 = target1) : `first_domain_serp_element` / `second_domain_serp_element` (doc v3). */
+const SERP_ELEMENT_KEYS = ["first_domain_serp_element", "second_domain_serp_element"];
+
+/**
+ * Réponse de `domain_intersection` (doc v3 : positions dans `first_domain_serp_element` et `second_domain_serp_element`).
+ * L'ancienne forme `intersection_result` reste lue par prudence (aucune réponse réelle ne l'a jamais portée).
+ */
 export function parseDomainIntersection(result: unknown, targets: string[]): { total: number; items: IntersectionItem[] } | null {
   const res = asRecord(result);
   if (!res) return null;
@@ -142,6 +149,12 @@ export function parseDomainIntersection(result: unknown, targets: string[]): { t
     const inter = it.intersection_result;
     const positions: Record<string, number | null> = {};
     targets.forEach((target, i) => {
+      const key = SERP_ELEMENT_KEYS[i];
+      const element = key ? asRecord(it[key]) : null;
+      if (element) {
+        positions[normalizeDomain(target)] = num(element.rank_group);
+        return;
+      }
       const slot = Array.isArray(inter) ? inter[i] : asRecord(inter)?.[String(i + 1)];
       const first = Array.isArray(slot) ? slot[0] : slot;
       positions[normalizeDomain(target)] = num(asRecord(first)?.rank_group);

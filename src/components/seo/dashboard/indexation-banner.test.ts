@@ -33,7 +33,10 @@ describe("HomeIndexationBanner (vue d'ensemble)", () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain('id="indexation"');
     expect(t).toContain("La page d’accueil est exclue de Google");
-    expect(t).toContain("le site ne peut pas apparaître dans les résultats de recherche de Google");
+    expect(t).toContain("Google a exploré la page d’accueil mais ne l’a pas ajoutée à son index.");
+    expect(t).toContain("la page d’accueil ne peut pas apparaître dans les résultats de Google");
+    expect(t).toContain("recherches sur le nom du site");
+    expect(t).not.toContain("le site ne peut pas apparaître");
     expect(t).toContain("Raison donnée par Google : Explorée, actuellement non indexée.");
     expect(t).toContain("Dernier passage du robot de Google : 16 oct. 2026 · inspection du 5 déc. 2026.");
     expect(t).toContain("Demander l’indexation de la page dans Search Console");
@@ -98,7 +101,8 @@ describe("Carte du site (page Projets)", () => {
     const html = renderToStaticMarkup(createElement(ProjectCard, { card: card(data) }));
     const t = text(html);
     expect(t).toContain("Accueil exclu de Google");
-    expect(t).toContain("Le site ne peut pas apparaître dans Google tant que c’est le cas.");
+    expect(t).toContain("La page d’accueil ne peut pas apparaître dans Google tant que c’est le cas ; c’est elle qui répond en général aux recherches sur le nom du site.");
+    expect(t).not.toContain("Le site ne peut pas apparaître");
     expect(t).toContain("Raison donnée par Google : Explorée, actuellement non indexée.");
     expect(t).toContain("Dernier passage du robot le 16 oct. 2026.");
     expect(t).toContain("demande d’indexation dans Search Console");

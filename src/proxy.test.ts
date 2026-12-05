@@ -97,5 +97,46 @@ describe("proxy : garde d'entrée", () => {
     vi.stubEnv("NODE_ENV", "production");
     expect(proxy(req("/inbox")).status).toBe(503);
     expect(proxy(req("/login")).status).toBe(503);
+    expect(proxy(req("/mc-vitals.js")).status).toBe(503);
+  });
+});
+
+describe("proxy : mesures de vitesse des sites clients", () => {
+  const key = "abcdefghijklmnopqrstuvwxyzAB-_09"; // 32 caractères autorisés
+  const ingest = (suffix: string) => `/api/ingest/web-vitals/${suffix}`;
+  const fromClient = (path: string, method: string) => proxy(req(path, { method, headers: { origin: "https://site-client.example" } }));
+
+  it("accepte le POST et le pré-vol OPTIONS d'un site client vers une clé bien formée", () => {
+    expect(key).toHaveLength(32);
+    expect(passes(fromClient(ingest(key), "POST"))).toBe(true);
+    expect(passes(fromClient(ingest(key), "OPTIONS"))).toBe(true);
+  });
+
+  it("refuse les autres écritures d'un autre site vers la même clé", () => {
+    for (const method of ["PUT", "DELETE", "PATCH"]) expect(fromClient(ingest(key), method).status).toBe(403);
+  });
+
+  it("garde le contrôle d'origine pour une clé mal formée, un sous-chemin, une barre finale ou une autre route d'ingestion", () => {
+    const paths = [
+      ingest(key.slice(1)), // 31 caractères
+      ingest(`${key}x`), // 33 caractères
+      ingest(`${key.slice(1)}.`), // caractère interdit
+      ingest(`${key.slice(3)}%2F`), // barre encodée
+      ingest(`${key}/x`), // sous-chemin
+      ingest(`${key}/`), // barre finale
+      ingest(""),
+      "/api/ingest/web-vitals",
+      "/api/ingest/whatsapp",
+    ];
+    for (const p of paths) expect(fromClient(p, "POST").status, p).toBe(403);
+  });
+
+  it("sert le script /mc-vitals.js sans session, et rien qui lui ressemble seulement", () => {
+    expect(passes(proxy(req("/mc-vitals.js")))).toBe(true);
+    for (const p of ["/mc-vitals.js.map", "/mc-vitals.jsx", "/mc-vitals.js/x", "/mc-vitals.js/"]) {
+      const res = proxy(req(p));
+      expect(res.status, p).toBe(307);
+      expect(res.headers.get("location"), p).toMatch(/^http:\/\/dashboard\.test\/login\?next=/);
+    }
   });
 });

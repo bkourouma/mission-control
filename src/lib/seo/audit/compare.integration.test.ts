@@ -240,3 +240,20 @@ describe("newIssueCounts", () => {
     expect("invalidateNewIssueCounts" in cmp).toBe(false);
   });
 });
+
+describe("score d'optimisation", () => {
+  it("est exposé dans l'historique, l'évolution (point conservé même nul) et la comparaison (delta nul si un audit est antérieur)", async () => {
+    const site = await seedSite(t);
+    const old = await makeAudit(site.id, 5, { pages: ["https://exemple.com/a"] });
+    const last = await makeAudit(site.id, 1, { pages: ["https://exemple.com/a"], over: { optimizationScore: 72.5 } });
+    const hist = await cmp.listAuditHistory(site.id);
+    expect(hist.map((h) => [h.id, h.optimizationScore])).toEqual([[last.id, 72.5], [old.id, null]]);
+    const evo = await cmp.scoreEvolution(site.id);
+    expect(evo.map((p) => [p.auditId, p.optimizationScore])).toEqual([[old.id, null], [last.id, 72.5]]);
+    const c1 = await cmp.compareAudits(site.id);
+    expect(c1.optimizationScore).toEqual({ from: null, to: 72.5, delta: null });
+    expect([c1.to.optimizationScore, c1.from.optimizationScore]).toEqual([72.5, null]);
+    await t.db.prisma.siteAudit.update({ where: { id: old.id }, data: { optimizationScore: 60 } });
+    expect((await cmp.compareAudits(site.id)).optimizationScore).toEqual({ from: 60, to: 72.5, delta: 12.5 });
+  });
+});

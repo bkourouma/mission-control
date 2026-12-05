@@ -36,13 +36,13 @@ async function setup(count: number, over: Record<string, unknown>[] = []) {
 describe("computeAuditTotals", () => {
   it("0 page : score nul, compteurs à 0", async () => {
     const a = await seedAudit(t, siteId);
-    expect(await sc.computeAuditTotals(a.id)).toEqual({ pagesCounted: 0, pagesWithError: 0, errorCount: 0, warningCount: 0, noticeCount: 0, healthScore: null });
+    expect(await sc.computeAuditTotals(a.id)).toEqual({ pagesCounted: 0, pagesWithError: 0, errorCount: 0, warningCount: 0, noticeCount: 0, healthScore: null, optimizationScore: null });
   });
 
   it("toutes les pages saines : 100", async () => {
     const { a } = await setup(5);
     const r = await sc.computeAuditTotals(a.id);
-    expect(r).toMatchObject({ pagesCounted: 5, pagesWithError: 0, healthScore: 100 });
+    expect(r).toMatchObject({ pagesCounted: 5, pagesWithError: 0, healthScore: 100, optimizationScore: 100 });
   });
 
   it("une page en erreur sur 10 000 : 99,9 et jamais 100", async () => {
@@ -57,6 +57,7 @@ describe("computeAuditTotals", () => {
     expect(r.pagesCounted).toBe(n);
     expect(r.pagesWithError).toBe(1);
     expect(r.healthScore).toBe(99.9);
+    expect(r.optimizationScore).toBe(99.9);
   }, 60_000);
 
   it("toutes les pages en erreur : 0", async () => {
@@ -152,8 +153,8 @@ describe("totalsFromDrafts", () => {
       { checkId: "custom:x", pageId: 2, severity: "WARNING" },
       { checkId: "site-note", pageId: null, severity: "NOTICE" },
     ];
-    expect(sc.totalsFromDrafts(drafts, 2, new Set([3]))).toEqual({ pagesCounted: 2, pagesWithError: 1, errorCount: 4, warningCount: 1, noticeCount: 1, healthScore: 50 });
-    expect(sc.totalsFromDrafts([], 0)).toEqual({ pagesCounted: 0, pagesWithError: 0, errorCount: 0, warningCount: 0, noticeCount: 0, healthScore: null });
+    expect(sc.totalsFromDrafts(drafts, 2, new Set([3]))).toEqual({ pagesCounted: 2, pagesWithError: 1, errorCount: 4, warningCount: 1, noticeCount: 1, healthScore: 50, optimizationScore: 11.4 });
+    expect(sc.totalsFromDrafts([], 0)).toEqual({ pagesCounted: 0, pagesWithError: 0, errorCount: 0, warningCount: 0, noticeCount: 0, healthScore: null, optimizationScore: null });
   });
 
   it("donne les mêmes totaux que computeAuditTotals après écriture, sur un jeu mélangé", async () => {
@@ -179,11 +180,12 @@ describe("totalsFromDrafts", () => {
     expect(sc.totalsFromDrafts(drafts, pagesCounted, blocked)).toEqual(fromDb);
     expect(fromDb.pagesWithError).toBe(3);
     expect(fromDb.errorCount).toBe(7);
+    expect(fromDb.optimizationScore).toBe(sc.totalsFromDrafts(drafts, pagesCounted, blocked).optimizationScore);
   });
 });
 
 describe("writeAuditTotals : statut conditionnel", () => {
-  const totals = { pagesCounted: 3, pagesWithError: 1, errorCount: 4, warningCount: 5, noticeCount: 6, healthScore: 66.7 };
+  const totals = { pagesCounted: 3, pagesWithError: 1, errorCount: 4, warningCount: 5, noticeCount: 6, healthScore: 66.7, optimizationScore: 14.5 };
 
   it.each(["CANCELED", "FAILED", "SUCCESS"] as const)("n'écrase jamais un audit %s", async (status) => {
     const fin = new Date("2026-09-01T00:00:00Z");
@@ -192,18 +194,18 @@ describe("writeAuditTotals : statut conditionnel", () => {
     const r = await t.db.prisma.siteAudit.findUniqueOrThrow({ where: { id: a.id } });
     expect(r.status).toBe(status);
     expect(r.finishedAt?.getTime()).toBe(fin.getTime());
-    expect([r.errorCount, r.healthScore]).toEqual([0, null]);
+    expect([r.errorCount, r.healthScore, r.optimizationScore]).toEqual([0, null, null]);
   });
 });
 
 describe("writeAuditTotals", () => {
-  const totals = { pagesCounted: 3, pagesWithError: 1, errorCount: 4, warningCount: 5, noticeCount: 6, healthScore: 66.7 };
+  const totals = { pagesCounted: 3, pagesWithError: 1, errorCount: 4, warningCount: 5, noticeCount: 6, healthScore: 66.7, optimizationScore: 14.5 };
 
   it("sans extra : compteurs et score seulement, statut et dates inchangés", async () => {
     const a = await seedAudit(t, siteId, { pagesCrawled: 11, pagesDiscovered: 22 });
     await sc.writeAuditTotals(a.id, totals);
     const r = await t.db.prisma.siteAudit.findUniqueOrThrow({ where: { id: a.id } });
-    expect([r.errorCount, r.warningCount, r.noticeCount, r.healthScore]).toEqual([4, 5, 6, 66.7]);
+    expect([r.errorCount, r.warningCount, r.noticeCount, r.healthScore, r.optimizationScore]).toEqual([4, 5, 6, 66.7, 14.5]);
     expect(r.status).toBe("RUNNING");
     expect(r.finishedAt).toBeNull();
     expect([r.pagesCrawled, r.pagesDiscovered]).toEqual([11, 22]);
@@ -217,6 +219,7 @@ describe("writeAuditTotals", () => {
     expect(r.status).toBe("SUCCESS");
     expect(r.finishedAt?.toISOString()).toBe(finishedAt.toISOString());
     expect(r.healthScore).toBeNull();
+    expect(r.optimizationScore).toBe(14.5);
     expect([r.pagesCrawled, r.pagesDiscovered]).toEqual([11, 22]);
   });
 });

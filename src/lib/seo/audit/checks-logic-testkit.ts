@@ -76,6 +76,7 @@ export function makeEnv(over: Partial<Omit<PageCheckEnv, "site" | "links" | "dup
     targets,
     duplicates: { title: 1, description: 1, h1: 1, content: 1, ...over.duplicates },
     speed: over.speed ?? null,
+    ...(over.nearDuplicate !== undefined ? { nearDuplicate: over.nearDuplicate } : {}),
   };
 }
 
@@ -101,6 +102,8 @@ export function makeSiteEnv(over: Partial<Omit<SiteCheckEnv, "site" | "stats">> 
     site: { isHttps: true, hasSitemap: true, hasRobotsTxt: true, linksTruncated: false, followLinks: true, ...over.site },
     stats: { pagesCrawled: 10, distinctLangs: ["fr"], pagesWithHreflang: 0, pagesWithOrganizationSchema: 1, ...over.stats },
     now: over.now ?? new Date(),
+    ...(over.gscUnseen !== undefined ? { gscUnseen: over.gscUnseen } : {}),
+    ...(over.security !== undefined ? { security: over.security } : {}),
   };
 }
 

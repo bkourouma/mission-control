@@ -985,3 +985,70 @@ describe("runCrawl : gros site", () => {
     });
   }, 120_000);
 });
+
+// ───────────── Mesures du lot 1 (en-têtes de sécurité, images, simhash) ─────────────
+
+describe("runCrawl : mesures de sécurité, images et simhash", () => {
+  it("remplit les mesures d'une page HTML 2xx et laisse null le reste", async () => {
+    const body =
+      '<p>Un texte assez long pour que la page possède une empreinte de contenu utile à la détection des quasi-doublons.</p><img src="/a.jpg"><img src="/b.webp" width="2" height="2">';
+    const routes: TestRoutes = {
+      "/": htmlPage({ title: "Accueil", links: ["/redir", "/erreur", "/doc"], body }),
+      "/redir": { status: 301, headers: { location: "/cible" } },
+      "/cible": htmlPage({ title: "Cible" }),
+      "/erreur": { status: 500, body: "<p>Erreur</p>" },
+      "/doc": { type: "application/pdf", body: "%PDF-1.4" },
+    };
+    routes["/"] = {
+      headers: { "strict-transport-security": "max-age=1", "x-content-type-options": "nosniff", "content-security-policy": "frame-ancestors 'none'" },
+      body: htmlPage({ title: "Accueil", links: ["/redir", "/erreur", "/doc"], body }),
+    };
+    await withSite(routes, async (site) => {
+      const { mem } = await crawl(site, { settings: { sourceSitemap: false } });
+      const home = mem.pages.get(site.at("/"))!;
+      expect(home.securityHeaders).toEqual({ hsts: true, csp: true, xContentTypeOptions: true, xFrameOptions: true, referrerPolicy: false });
+      expect(home.imagesLegacyFormat).toBe(1);
+      expect(home.imagesWithoutSize).toBe(1);
+      expect(home.simhash).toMatch(/^[0-9a-f]{16}$/);
+      for (const path of ["/redir", "/erreur", "/doc"]) {
+        const p = mem.pages.get(site.at(path))!;
+        expect([p.securityHeaders, p.simhash, p.imagesLegacyFormat, p.imagesWithoutSize]).toEqual([null, null, null, null]);
+      }
+      const cible = mem.pages.get(site.at("/cible"))!;
+      expect(cible.securityHeaders).toEqual({ hsts: false, csp: false, xContentTypeOptions: false, xFrameOptions: false, referrerPolicy: false });
+      expect(cible.imagesLegacyFormat).toBe(0);
+    });
+  });
+
+  it("page bloquée par robots.txt : mesures null", async () => {
+    const routes: TestRoutes = {
+      "/": htmlPage({ title: "Accueil", links: ["/prive/x"] }),
+      "/robots.txt": { type: "text/plain", body: "User-agent: *\nDisallow: /prive/\n" },
+      "/prive/x": htmlPage({ title: "Privé" }),
+    };
+    await withSite(routes, async (site) => {
+      const { mem } = await crawl(site, { settings: { sourceSitemap: false } });
+      const p = mem.pages.get(site.at("/prive/x"));
+      if (p) expect([p.securityHeaders, p.simhash, p.imagesLegacyFormat, p.imagesWithoutSize]).toEqual([null, null, null, null]);
+    });
+  });
+
+  it("page rendue en JavaScript : en-têtes de la réponse brute, images et simhash du DOM rendu", async () => {
+    const routes: TestRoutes = {
+      "/": { headers: { "x-frame-options": "DENY" }, body: htmlPage({ title: "Brut", body: "<p>brut</p>" }) },
+    };
+    await withSite(routes, async (site) => {
+      const renderer: PageRenderer = {
+        async render(url) {
+          return { html: htmlPage({ title: "Rendu", body: '<p>Le contenu rendu par JavaScript est plus riche que le brut.</p><img src="/r.png">' }), status: 200, finalUrl: url, elapsedMs: 5, blockedRequests: 0 };
+        },
+        async close() {},
+      };
+      const { mem } = await crawl(site, { renderer, settings: { renderJs: true, sourceSitemap: false } });
+      const p = mem.pages.get(site.at("/"))!;
+      expect(p.securityHeaders?.xFrameOptions).toBe(true);
+      expect(p.imagesLegacyFormat).toBe(1);
+      expect(p.simhash).not.toBeNull();
+    });
+  });
+});

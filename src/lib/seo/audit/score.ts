@@ -9,6 +9,7 @@
  */
 import { prisma } from "@/lib/db";
 import { isInformational } from "./checks-catalog";
+import { computeOptimizationScore } from "./optimization-score";
 import { computeHealthScore } from "./types";
 
 export type AuditTotals = {
@@ -18,6 +19,8 @@ export type AuditTotals = {
   warningCount: number;
   noticeCount: number;
   healthScore: number | null;
+  /** Second score (voir optimization-score.ts) : compte aussi avertissements et remarques ; nul sans page comptée. */
+  optimizationScore: number | null;
 };
 
 export async function computeAuditTotals(auditId: string): Promise<AuditTotals> {
@@ -64,6 +67,7 @@ export async function computeAuditTotals(auditId: string): Promise<AuditTotals> 
     warningCount,
     noticeCount,
     healthScore: computeHealthScore(pagesCounted - pagesWithError, pagesCounted),
+    optimizationScore: computeOptimizationScore({ errorCount, warningCount, noticeCount, pagesCounted }),
   };
 }
 
@@ -97,7 +101,15 @@ export function totalsFromDrafts(
     else if (d.severity === "NOTICE") noticeCount++;
   }
   const pagesWithError = errorPages.size;
-  return { pagesCounted, pagesWithError, errorCount, warningCount, noticeCount, healthScore: computeHealthScore(pagesCounted - pagesWithError, pagesCounted) };
+  return {
+    pagesCounted,
+    pagesWithError,
+    errorCount,
+    warningCount,
+    noticeCount,
+    healthScore: computeHealthScore(pagesCounted - pagesWithError, pagesCounted),
+    optimizationScore: computeOptimizationScore({ errorCount, warningCount, noticeCount, pagesCounted }),
+  };
 }
 
 /**
@@ -112,6 +124,7 @@ export function auditTotalsOp(auditId: string, totals: AuditTotals, extra?: { st
     warningCount: totals.warningCount,
     noticeCount: totals.noticeCount,
     healthScore: totals.healthScore,
+    optimizationScore: totals.optimizationScore,
   };
   if (extra?.status) {
     return prisma.siteAudit.updateMany({

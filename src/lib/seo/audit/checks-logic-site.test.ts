@@ -9,7 +9,9 @@ const IDS = [
   "robots-crawl-delay", "robots-too-large", "robots-ai-gptbot-blocked", "robots-ai-claudebot-blocked",
   "robots-ai-perplexitybot-blocked", "robots-ai-google-extended-blocked", "robots-ai-ccbot-blocked", "cert-expired",
   "cert-expiring-soon", "cert-hostname-mismatch", "http-no-redirect-to-https", "http-redirect-temporary", "site-not-https", "sitemap-missing",
-  "hreflang-missing-multilingual", "site-no-organization-schema",
+  "hreflang-missing-multilingual", "site-no-organization-schema", "gsc-known-not-crawled",
+  "security-hsts-missing", "security-csp-missing", "security-x-content-type-options-missing", "security-frame-protection-missing",
+  "security-referrer-policy-missing",
 ];
 
 function run(id: string, facts: AuditSiteFacts = makeFacts(), env = makeSiteEnv()) {
@@ -22,7 +24,7 @@ const ABSENT = makeFacts({ robotsTxt: { present: false, valid: false, text: null
 const DAY = 86_400_000;
 
 describe("registre SITE_CHECKS", () => {
-  it("couvre exactement les 21 identifiants, avec la portée site", () => {
+  it("couvre exactement les 27 identifiants, avec la portée site", () => {
     expect(Object.keys(SITE_CHECKS).sort()).toEqual([...IDS].sort());
     for (const id of IDS) expect(AUDIT_CHECKS.find((c) => c.id === id)?.scope).toBe("site");
   });
@@ -295,5 +297,61 @@ describe("champs étendus des faits (lus en priorité) et repli sur le texte", (
     expect(run("http-no-redirect-to-https", makeFacts({ httpRedirectsToHttps: null, http: { redirectsToHttps: false } }))).not.toBeNull();
     expect(run("http-redirect-temporary", makeFacts({ httpRedirectsToHttps: null, http: { redirectsToHttps: true, redirectStatus: 307 } }))).toEqual({ code: 307 });
     expect(run("http-redirect-temporary", makeFacts({ http: { redirectsToHttps: true, redirectStatus: 301 } }))).toBeNull();
+  });
+});
+
+describe.each([
+  ["security-hsts-missing", "hsts"],
+  ["security-csp-missing", "csp"],
+  ["security-x-content-type-options-missing", "xContentTypeOptions"],
+  ["security-frame-protection-missing", "xFrameOptions"],
+  ["security-referrer-policy-missing", "referrerPolicy"],
+] as const)("%s (contrôle de site)", (id, key) => {
+  const stat = { pages: 3, measuredPages: 40, sampleUrls: ["https://exemple.com/a", "https://exemple.com/b", "https://exemple.com/c"] };
+  const none = { pages: 0, measuredPages: 40, sampleUrls: [] };
+  const agg = (s: typeof stat) => ({ hsts: none, csp: none, xContentTypeOptions: none, xFrameOptions: none, referrerPolicy: none, [key]: s });
+  it("positif : au moins une page sans l'en-tête, détail { pages, measuredPages, sampleUrls }", () => {
+    expect(run(id, makeFacts(), makeSiteEnv({ security: agg(stat) }))).toEqual({ pages: 3, measuredPages: 40, sampleUrls: stat.sampleUrls });
+  });
+  it("négatif : l'en-tête est présent partout (les autres absents ne comptent pas)", () => {
+    const others = Object.fromEntries(["hsts", "csp", "xContentTypeOptions", "xFrameOptions", "referrerPolicy"].map((k) => [k, { pages: 40, measuredPages: 40, sampleUrls: ["https://exemple.com/x"] }]));
+    expect(run(id, makeFacts(), makeSiteEnv({ security: { ...others, [key]: none } as never }))).toBeNull();
+  });
+  it("limite : aucune donnée agrégée (audit antérieur, colonnes nulles) ou aucune page mesurée = silence", () => {
+    expect(run(id, makeFacts(), makeSiteEnv())).toBeNull();
+    expect(run(id, makeFacts(), makeSiteEnv({ security: null }))).toBeNull();
+    expect(run(id, makeFacts(), makeSiteEnv({ security: agg({ pages: 0, measuredPages: 0, sampleUrls: [] }) }))).toBeNull();
+  });
+  it("limite : une seule page sans l'en-tête suffit ; le détail est plafonné à 10 adresses", () => {
+    expect(run(id, makeFacts(), makeSiteEnv({ security: agg({ pages: 1, measuredPages: 1, sampleUrls: ["https://exemple.com/"] }) }))).toEqual({ pages: 1, measuredPages: 1, sampleUrls: ["https://exemple.com/"] });
+    const many = Array.from({ length: 15 }, (_, i) => `https://exemple.com/u${i}`);
+    const d = run(id, makeFacts(), makeSiteEnv({ security: agg({ pages: 15, measuredPages: 15, sampleUrls: many }) })) as { sampleUrls: string[] };
+    expect(d.sampleUrls).toEqual(many.slice(0, 10));
+  });
+});
+
+describe("gsc-known-not-crawled", () => {
+  const unseen = { count: 2, windowStart: "2026-01-01", windowEnd: "2026-01-28", urls: [{ url: "https://exemple.com/vieille", impressions: 90, clicks: 4 }, { url: "https://exemple.com/autre", impressions: 10, clicks: 0 }] };
+  const withGsc = (g: typeof unseen | null | undefined) => makeSiteEnv({ gscUnseen: g });
+
+  it("positif : détail avec le nombre, la fenêtre et les adresses", () => {
+    expect(run("gsc-known-not-crawled", makeFacts(), withGsc(unseen))).toEqual(unseen);
+  });
+  it("négatif : aucune donnée Search Console ou rien de manquant", () => {
+    expect(run("gsc-known-not-crawled", makeFacts(), withGsc(null))).toBeNull();
+    expect(run("gsc-known-not-crawled", makeFacts(), makeSiteEnv())).toBeNull();
+    expect(run("gsc-known-not-crawled", makeFacts(), withGsc({ ...unseen, count: 0, urls: [] }))).toBeNull();
+  });
+  it.each([["limitReached"], ["stoppedByTimeBudget"], ["sitemapTruncated"]])("limite : exploration partielle (%s) = silence", (flag) => {
+    expect(run("gsc-known-not-crawled", makeFacts({ crawl: { [flag]: true } }), withGsc(unseen))).toBeNull();
+  });
+  it("limite : exploration complète (drapeaux faux) = problème", () => {
+    expect(run("gsc-known-not-crawled", makeFacts({ crawl: { limitReached: false, stoppedByTimeBudget: false, sitemapTruncated: false } }), withGsc(unseen))).not.toBeNull();
+  });
+  it("limite : le détail est plafonné à 50 adresses", () => {
+    const many = Array.from({ length: 80 }, (_, i) => ({ url: `https://exemple.com/u${i}`, impressions: 100 - i, clicks: 0 }));
+    const d = run("gsc-known-not-crawled", makeFacts(), withGsc({ ...unseen, count: 80, urls: many })) as { count: number; urls: unknown[] };
+    expect(d.count).toBe(80);
+    expect(d.urls).toHaveLength(50);
   });
 });

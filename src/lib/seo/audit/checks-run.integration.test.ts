@@ -2,6 +2,7 @@ import { appendFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, resetAuditTables, seedAudit, seedLinks, seedPages, seedSite, seedSiteFacts, type TestDb } from "./checks-logic-dbkit";
 import { makeFacts } from "./checks-logic-testkit";
+import { shiftDay } from "./gsc-impact";
 import type { PageRow } from "./checks-logic-types";
 
 /** finalizeAudit et reevaluateAudit contre une VRAIE base SQLite temporaire (migrations réelles). */
@@ -583,5 +584,209 @@ describe("reevaluateAudit", () => {
   it("audit sans page : score nul sans plantage", async () => {
     await run.reevaluateAudit(auditId);
     expect((await getAudit()).healthScore).toBeNull();
+  });
+});
+
+describe("nouveaux contrôles (sécurité, images, chaînes de canoniques, quasi-doublons, Search Console)", () => {
+  const NEW_IDS = [
+    "security-hsts-missing", "security-csp-missing", "security-x-content-type-options-missing", "security-frame-protection-missing",
+    "security-referrer-policy-missing", "images-legacy-format", "images-without-size", "canonical-chain", "content-near-duplicate", "gsc-known-not-crawled",
+  ];
+  const NO_HEADERS = { hsts: false, csp: false, xContentTypeOptions: false, xFrameOptions: false, referrerPolicy: false };
+  /** Dernier jour Search Console par défaut : aujourd'hui (UTC), donc jamais périmé pour un audit démarré maintenant. */
+  const TODAY = new Date().toISOString().slice(0, 10);
+  const newIssues = async () => (await issues()).filter((i) => NEW_IDS.includes(i.checkId));
+  const gscRows = (rows: { page: string; impressions: number; clicks?: number; date?: string }[]) =>
+    prisma().gscPageDay.createMany({ data: rows.map((r) => ({ siteId, date: r.date ?? TODAY, page: r.page, clicks: r.clicks ?? 0, impressions: r.impressions, positionSum: 0 })) });
+
+  /** Données des nouveaux contrôles dans les colonnes de l'audit (posées après le semis, comme le fait le robot). */
+  async function fillNewColumns() {
+    const pages = await prisma().auditPage.findMany({ where: { auditId }, orderBy: { id: "asc" } });
+    const [home, a, b, c] = pages;
+    await prisma().auditPage.update({ where: { id: a.id }, data: { securityHeaders: JSON.stringify(NO_HEADERS), imagesLegacyFormat: 3, imagesWithoutSize: 2, simhash: "0123456789abcdef", wordCount: 300 } });
+    await prisma().auditPage.update({ where: { id: b.id }, data: { simhash: "0123456789abcdee", wordCount: 300, canonical: c.url } });
+    await prisma().auditPage.update({ where: { id: c.id }, data: { canonical: home.url } });
+    return { home, a, b, c };
+  }
+
+  it("colonnes nulles (audit antérieur) : réévaluation sans plantage et aucun nouveau problème", async () => {
+    await seedHealthy();
+    await gscRows([{ page: `${H}/`, impressions: 10 }, { page: `${H}/a`, impressions: 5 }]);
+    await run.reevaluateAudit(auditId);
+    expect(await newIssues()).toEqual([]);
+    expect((await getAudit()).status).toBe("RUNNING");
+  });
+
+  it("colonnes remplies : la réévaluation sans recrawl produit les problèmes attendus", async () => {
+    await seedHealthy();
+    const { a, b, c } = await fillNewColumns();
+    await gscRows([{ page: `${H}/a`, impressions: 50 }, { page: `${H}/ancienne`, impressions: 80, clicks: 3 }, { page: `${H}/doc.pdf`, impressions: 999 }]);
+    await run.reevaluateAudit(auditId);
+    const rows = await newIssues();
+    const of = (id: string) => rows.filter((r) => r.checkId === id);
+    const detail = (r: { detail: string | null }) => JSON.parse(r.detail ?? "null");
+
+    // En-têtes de sécurité : contrôles de SITE, une seule occurrence par en-tête, niveau Remarque. Une page mesurée (a), sans aucun en-tête.
+    for (const id of ["security-hsts-missing", "security-csp-missing", "security-x-content-type-options-missing", "security-frame-protection-missing", "security-referrer-policy-missing"]) {
+      expect(of(id).map((r) => [r.pageId, r.severity]), id).toEqual([[null, "NOTICE"]]);
+      expect(detail(of(id)[0]), id).toEqual({ pages: 1, measuredPages: 1, sampleUrls: [a.url] });
+    }
+    expect(of("images-legacy-format").map((r) => [r.pageId, detail(r)])).toEqual([[a.id, { count: 3 }]]);
+    expect(of("images-without-size").map((r) => [r.pageId, detail(r)])).toEqual([[a.id, { count: 2 }]]);
+    // b désigne c, qui désigne l'accueil : chaîne. c désigne l'accueil, auto-canonique : pas de chaîne.
+    expect(of("canonical-chain").map((r) => [r.pageId, detail(r)])).toEqual([[b.id, { canonical: c.url, targetCanonical: `${H}/` }]]);
+    // a et b sont jumelles (b a une canonique ailleurs : seule a est candidate, donc aucune jumelle).
+    expect(of("content-near-duplicate")).toEqual([]);
+    const gsc = of("gsc-known-not-crawled");
+    expect(gsc).toHaveLength(1);
+    expect(gsc[0].pageId).toBeNull();
+    expect(detail(gsc[0])).toEqual({ count: 1, windowStart: shiftDay(TODAY, -27), windowEnd: TODAY, urls: [{ url: `${H}/ancienne`, impressions: 80, clicks: 3 }] });
+  });
+
+  it("quasi-doublon : deux pages indexables proches sont signalées l'une et l'autre", async () => {
+    await seedHealthy();
+    const pages = await prisma().auditPage.findMany({ where: { auditId }, orderBy: { id: "asc" } });
+    await prisma().auditPage.update({ where: { id: pages[1].id }, data: { simhash: "0123456789abcdef", wordCount: 300 } });
+    await prisma().auditPage.update({ where: { id: pages[2].id }, data: { simhash: "0123456789abcdee", wordCount: 300 } });
+    await run.reevaluateAudit(auditId);
+    const rows = (await newIssues()).filter((r) => r.checkId === "content-near-duplicate");
+    expect(rows.map((r) => r.pageId).sort()).toEqual([pages[1].id, pages[2].id].sort());
+    expect(JSON.parse(rows.find((r) => r.pageId === pages[1].id)!.detail!)).toEqual({ twinUrl: pages[2].url, distance: 1, similarPages: 1 });
+    expect(rows[0].severity).toBe("WARNING");
+  });
+
+  it("réglages par site : contrôle désactivé = aucun problème et aucune donnée coûteuse chargée ; niveau surchargé respecté", async () => {
+    await seedHealthy();
+    await fillNewColumns();
+    const pages = await prisma().auditPage.findMany({ where: { auditId }, orderBy: { id: "asc" } });
+    await prisma().auditPage.update({ where: { id: pages[1].id }, data: { canonical: pages[1].url } });
+    await prisma().auditPage.update({ where: { id: pages[2].id }, data: { simhash: "0123456789abcdee", wordCount: 300, canonical: pages[2].url } });
+    await gscRows([{ page: `${H}/ancienne`, impressions: 80 }]);
+    await run.reevaluateAudit(auditId);
+    const before = await newIssues();
+    expect(before.some((r) => r.checkId === "content-near-duplicate")).toBe(true);
+    expect(before.some((r) => r.checkId === "gsc-known-not-crawled")).toBe(true);
+    expect(Object.keys(run.getLastRunTimings())).toEqual(expect.arrayContaining(["env.quasi-doublons", "env.search-console"]));
+
+    for (const checkId of ["content-near-duplicate", "gsc-known-not-crawled", "security-hsts-missing"]) await prisma().siteCheckOverride.create({ data: { siteId, checkId, enabled: false } });
+    await prisma().siteCheckOverride.create({ data: { siteId, checkId: "images-legacy-format", enabled: true, severity: "WARNING" } });
+    await run.reevaluateAudit(auditId);
+    const after = await newIssues();
+    for (const id of ["content-near-duplicate", "gsc-known-not-crawled", "security-hsts-missing"]) expect(after.some((r) => r.checkId === id), id).toBe(false);
+    expect(after.find((r) => r.checkId === "images-legacy-format")?.severity).toBe("WARNING");
+    expect(after.some((r) => r.checkId === "security-csp-missing")).toBe(true);
+    expect(after.filter((r) => r.checkId === "security-csp-missing")).toHaveLength(1);
+    const timings = Object.keys(run.getLastRunTimings());
+    expect(timings).not.toContain("env.quasi-doublons");
+    expect(timings).not.toContain("env.search-console");
+  });
+
+  it("exploration partielle (maxPages atteint) : aucune donnée Search Console chargée, aucun problème", async () => {
+    await seedHealthy();
+    await seedSiteFacts(t, auditId, makeFacts({ crawl: { limitReached: true } }));
+    await gscRows([{ page: `${H}/ancienne`, impressions: 80 }]);
+    await run.reevaluateAudit(auditId);
+    expect((await newIssues()).some((r) => r.checkId === "gsc-known-not-crawled")).toBe(false);
+    expect(Object.keys(run.getLastRunTimings())).not.toContain("env.search-console");
+  });
+
+  it("sans donnée Search Console : aucun problème, même avec un audit complet", async () => {
+    await seedHealthy();
+    await run.reevaluateAudit(auditId);
+    expect((await newIssues()).some((r) => r.checkId === "gsc-known-not-crawled")).toBe(false);
+  });
+
+  it("en-têtes de sécurité : une occurrence par audit, agrégat sur toutes les pages mesurées, HSTS seulement pour les pages HTTPS", async () => {
+    await seedHealthy();
+    const pages = await prisma().auditPage.findMany({ where: { auditId }, orderBy: { id: "asc" } });
+    const ok = { hsts: true, csp: true, xContentTypeOptions: true, xFrameOptions: true, referrerPolicy: true };
+    // 4 pages mesurées : 2 sans CSP, 1 sans HSTS (et 1 page http, hors HSTS).
+    await prisma().auditPage.update({ where: { id: pages[0].id }, data: { securityHeaders: JSON.stringify({ ...ok, csp: false }) } });
+    await prisma().auditPage.update({ where: { id: pages[1].id }, data: { securityHeaders: JSON.stringify({ ...ok, csp: false, hsts: false }) } });
+    await prisma().auditPage.update({ where: { id: pages[2].id }, data: { securityHeaders: JSON.stringify(ok) } });
+    await prisma().auditPage.update({ where: { id: pages[3].id }, data: { url: "http://exemple.com/c", securityHeaders: JSON.stringify({ ...ok, hsts: false }) } });
+    await run.reevaluateAudit(auditId);
+    const rows = await newIssues();
+    const csp = rows.filter((r) => r.checkId === "security-csp-missing");
+    expect(csp).toHaveLength(1);
+    expect(JSON.parse(csp[0].detail!)).toEqual({ pages: 2, measuredPages: 4, sampleUrls: [pages[0].url, pages[1].url] });
+    const hsts = rows.filter((r) => r.checkId === "security-hsts-missing");
+    expect(hsts).toHaveLength(1);
+    expect(JSON.parse(hsts[0].detail!)).toEqual({ pages: 1, measuredPages: 3, sampleUrls: [pages[1].url] });
+    expect(rows.some((r) => r.checkId === "security-x-content-type-options-missing")).toBe(false);
+    expect(rows.filter((r) => r.checkId.startsWith("security-")).every((r) => r.pageId === null)).toBe(true);
+  });
+
+  describe("gsc-known-not-crawled respecte les réglages d'exploration de l'audit", () => {
+    const gscIssue = async () => (await newIssues()).filter((r) => r.checkId === "gsc-known-not-crawled");
+    const urlsOf = async () => (JSON.parse((await gscIssue())[0].detail!) as { urls: { url: string }[] }).urls.map((u) => u.url);
+    const snapshot = (over: Record<string, unknown>) => prisma().siteAudit.update({ where: { id: auditId }, data: { settingsSnapshot: JSON.stringify(over) } });
+
+    it("source « site » désactivée (liste d'adresses seule) : muet", async () => {
+      await seedHealthy();
+      await gscRows([{ page: `${H}/ancienne`, impressions: 80 }]);
+      await snapshot({ sourceSite: false, sourceUrlList: true });
+      await run.reevaluateAudit(auditId);
+      expect(await gscIssue()).toEqual([]);
+      expect(Object.keys(run.getLastRunTimings())).toContain("env.search-console");
+    });
+
+    it("adresse exclue par une règle d'exclusion, adresse hors règle d'inclusion : écartées", async () => {
+      await seedHealthy();
+      await gscRows([{ page: `${H}/admin/x`, impressions: 80 }, { page: `${H}/blog/a`, impressions: 70 }, { page: `${H}/boutique/z`, impressions: 60 }]);
+      await snapshot({ sourceSite: true, excludeRules: ["/admin/"] });
+      await run.reevaluateAudit(auditId);
+      expect(await urlsOf()).toEqual([`${H}/blog/a`, `${H}/boutique/z`]);
+      await snapshot({ sourceSite: true, includeRules: ["/blog/"] });
+      await run.reevaluateAudit(auditId);
+      expect(await urlsOf()).toEqual([`${H}/blog/a`]);
+    });
+
+    it("paramètre de suivi retiré : l'adresse explorée correspond, aucune fausse alerte", async () => {
+      await seedHealthy();
+      await gscRows([{ page: `${H}/a?utm_source=news`, impressions: 80 }]);
+      await run.reevaluateAudit(auditId);
+      expect(await urlsOf()).toEqual([`${H}/a?utm_source=news`]);
+      await snapshot({ sourceSite: true, stripParams: ["utm_*"] });
+      await run.reevaluateAudit(auditId);
+      expect(await gscIssue()).toEqual([]);
+    });
+
+    it("snapshot illisible : valeurs par défaut du robot, sans exception", async () => {
+      await seedHealthy();
+      await gscRows([{ page: `${H}/ancienne`, impressions: 80 }]);
+      await prisma().siteAudit.update({ where: { id: auditId }, data: { settingsSnapshot: "pas du json" } });
+      await run.reevaluateAudit(auditId);
+      expect(await urlsOf()).toEqual([`${H}/ancienne`]);
+    });
+
+    it("données Search Console périmées (plus de 10 jours avant le début de l'audit) : muet ; récentes : problème", async () => {
+      await seedHealthy();
+      await gscRows([{ page: `${H}/ancienne`, impressions: 80, date: shiftDay(TODAY, -30) }]);
+      await run.reevaluateAudit(auditId);
+      expect(await gscIssue()).toEqual([]);
+      await prisma().gscPageDay.create({ data: { siteId, date: shiftDay(TODAY, -3), page: `${H}/autre`, clicks: 0, impressions: 5, positionSum: 0 } });
+      await run.reevaluateAudit(auditId);
+      expect((await gscIssue()).length).toBe(1);
+    });
+
+    it("la date de référence est la fin de l'audit : un audit terminé il y a longtemps ne juge pas périmées des données de son époque", async () => {
+      await seedHealthy();
+      const old = new Date("2026-01-30T10:00:00Z");
+      await prisma().siteAudit.update({ where: { id: auditId }, data: { startedAt: new Date("2026-01-30T09:00:00Z"), finishedAt: old } });
+      await gscRows([{ page: `${H}/ancienne`, impressions: 80, date: "2026-01-28" }]);
+      await run.reevaluateAudit(auditId);
+      expect(await urlsOf()).toEqual([`${H}/ancienne`]);
+    });
+  });
+
+  it("finalizeAudit passe par la même évaluation (statut SUCCESS, mêmes problèmes)", async () => {
+    await seedHealthy();
+    await fillNewColumns();
+    await gscRows([{ page: `${H}/ancienne`, impressions: 80 }]);
+    await run.finalizeAudit(auditId);
+    expect((await getAudit()).status).toBe("SUCCESS");
+    const ids = (await newIssues()).map((r) => r.checkId);
+    expect(ids).toEqual(expect.arrayContaining(["security-hsts-missing", "images-legacy-format", "canonical-chain", "gsc-known-not-crawled"]));
   });
 });

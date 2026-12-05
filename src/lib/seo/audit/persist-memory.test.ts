@@ -86,3 +86,19 @@ describe("createMemoryAuditStore", () => {
     expect((await s.finalizeLinks()).orphanPages).toBe(0);
   });
 });
+
+describe("createMemoryAuditStore : mesures du lot 1", () => {
+  it("garde et restitue les quatre mesures, null compris", async () => {
+    const s = createMemoryAuditStore();
+    const sec = { hsts: true, csp: false, xContentTypeOptions: true, xFrameOptions: false, referrerPolicy: true };
+    await s.savePages([
+      { page: page("/m", { simhash: "00ab12cd34ef5600", securityHeaders: sec, imagesLegacyFormat: 2, imagesWithoutSize: 1 }), links: [] },
+      { page: page("/n"), links: [] },
+    ]);
+    const m = s.pages.get(B + "/m")!;
+    expect([m.simhash, m.securityHeaders, m.imagesLegacyFormat, m.imagesWithoutSize]).toEqual(["00ab12cd34ef5600", sec, 2, 1]);
+    const n = s.pages.get(B + "/n")!;
+    expect(n.simhash ?? null).toBeNull();
+    expect(n.securityHeaders ?? null).toBeNull();
+  });
+});

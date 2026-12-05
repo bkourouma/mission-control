@@ -1,5 +1,6 @@
 import { apiHandler, HttpError } from "@/lib/http";
 import { assertFilterSize, DEFAULT_PAGE_COLUMNS, pageQueryInputSchema, queryAuditPages } from "@/lib/seo/audit/page-query";
+import { loadGscMetricsForAudit } from "@/lib/seo/audit/gsc-impact";
 import { readBoundedJson, textParam } from "@/lib/seo/audit/score-route";
 import { resolveExportContext } from "../context";
 import { buildCsv, csvResponse, exportFilename } from "../csv";
@@ -16,18 +17,22 @@ async function exportPages(siteId: string, auditParams: URLSearchParams, input: 
   let columns: string[] = [...new Set(input.columns && input.columns.length > 0 ? input.columns : DEFAULT_PAGE_COLUMNS)];
   const rows: Record<string, unknown>[] = [];
   let truncated = false;
+  let withGsc = false;
   if (auditId) {
+    // Métriques Search Console chargées UNE fois pour tous les paquets de 200 lignes.
+    const gscMetrics = await loadGscMetricsForAudit(siteId, auditId);
     const found = await collectPaged(async (page, pageSize) => {
-      const res = await queryAuditPages({ auditId, filter: input.filter, columns, sort: input.sort, page, pageSize });
+      const res = await queryAuditPages({ auditId, filter: input.filter, columns, sort: input.sort, page, pageSize, gscMetrics });
       columns = res.columns;
+      withGsc = res.hasGscData;
       return { rows: res.rows as Record<string, unknown>[], total: res.total };
     });
     rows.push(...found.rows);
     truncated = found.truncated;
   }
-  const lines = pagesToRows(columns, rows);
+  const lines = pagesToRows(columns, rows, withGsc);
   if (truncated) lines.push(truncationRow());
-  return csvResponse(buildCsv(pageHeaders(columns), lines), exportFilename(domain, "pages"), truncated);
+  return csvResponse(buildCsv(pageHeaders(columns, withGsc), lines), exportFilename(domain, "pages"), truncated);
 }
 
 /**

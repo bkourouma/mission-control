@@ -2,6 +2,7 @@ import { z } from "zod";
 import { HttpError } from "@/lib/http";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { auditReferenceDate, loadGscPageMetrics, metricsForPage, type GscPageMetrics } from "./gsc-impact";
 import { AUDIT_PAGE_FIELDS, getPageField, isFilterGroup, parsePageFilter, type FilterCondition, type FilterGroup, type FilterNode, type FilterValue } from "./types-filter";
 
 /**
@@ -165,11 +166,18 @@ export type PageQueryInput = {
   sort?: PageSort;
   page?: number;
   pageSize?: number;
+  /** Métriques Search Console déjà chargées par l'appelant (un export en charge une seule fois pour tous ses paquets) ; sinon lues ici. */
+  gscMetrics?: GscPageMetrics;
 };
 
-export type PageQueryRow = { id: number } & Record<string, unknown>;
+/** `gscImpressions` et `gscClicks` : 28 derniers jours disponibles ; nuls sans données Search Console ou si la page y est inconnue. */
+export type PageQueryRow = { id: number; gscImpressions: number | null; gscClicks: number | null } & Record<string, unknown>;
 
 export type PageQueryResult = {
+  /** Vrai si le site a des données Search Console (sinon gscImpressions et gscClicks sont nuls partout). */
+  hasGscData: boolean;
+  /** Dernier jour Search Console (AAAA-MM-JJ) si les données sont trop anciennes pour cet audit (alors gscImpressions et gscClicks sont nuls) ; sinon null. */
+  gscStaleLastDay: string | null;
   total: number;
   page: number;
   pageSize: number;
@@ -202,7 +210,15 @@ export async function queryAuditPages(input: PageQueryInput): Promise<PageQueryR
   const pageSize = Math.min(PAGE_SIZE_MAX, Math.max(1, Math.floor(input.pageSize ?? PAGE_SIZE_DEFAULT)));
 
   const where: Prisma.AuditPageWhereInput = input.filter ? { AND: [{ auditId: input.auditId }, filterToWhere(input.filter)] } : { auditId: input.auditId };
-  const select = Object.fromEntries([["id", true], ...columns.map((c) => [c, true])]) as Prisma.AuditPageSelect;
+  // url et finalUrl sont toujours lues (rapprochement Search Console), même si elles ne sont pas demandées.
+  const select = Object.fromEntries([["id", true], ["url", true], ["finalUrl", true], ...columns.map((c) => [c, true])]) as Prisma.AuditPageSelect;
+
+  // Métriques Search Console : fournies par l'appelant (export), sinon lues une fois par appel (le site vient de l'audit).
+  let gsc: GscPageMetrics | null = input.gscMetrics ?? null;
+  if (!gsc) {
+    const audit = await prisma.siteAudit.findUnique({ where: { id: input.auditId }, select: { siteId: true, finishedAt: true, startedAt: true, queuedAt: true } });
+    gsc = audit ? await loadGscPageMetrics(audit.siteId, { referenceDate: auditReferenceDate(audit) }) : null;
+  }
 
   const [total, found] = await Promise.all([
     prisma.auditPage.count({ where }),
@@ -216,11 +232,12 @@ export async function queryAuditPages(input: PageQueryInput): Promise<PageQueryR
   ]);
 
   const rows = (found as unknown as Record<string, unknown>[]).map((r) => {
-    const out: Record<string, unknown> = { id: r.id };
+    const m = gsc?.hasData ? metricsForPage({ url: String(r.url ?? ""), finalUrl: typeof r.finalUrl === "string" ? r.finalUrl : null }, gsc.byKey) : null;
+    const out: Record<string, unknown> = { id: r.id, gscImpressions: m ? m.impressions : null, gscClicks: m ? m.clicks : null };
     for (const c of columns) out[c] = getPageField(c)?.type === "list" ? decodeList(r[c]) : r[c];
     return out as PageQueryRow;
   });
-  return { total, page, pageSize, columns, rows };
+  return { total, page, pageSize, columns, rows, hasGscData: gsc?.hasData ?? false, gscStaleLastDay: gsc?.stale ? gsc.lastDay : null };
 }
 
 /** Schéma zod d'une requête de l'explorateur (routes). Le filtre est validé par parsePageFilter. */

@@ -97,6 +97,8 @@ export const AUDIT_PAGE_FIELDS: readonly AuditPageField[] = [
   f("inlinks", "Liens entrants", "number"),
   f("imagesCount", "Nombre d'images", "number"),
   f("imagesWithoutAlt", "Images sans texte alternatif", "number"),
+  f("imagesLegacyFormat", "Images au format ancien", "number"),
+  f("imagesWithoutSize", "Images sans largeur ou sans hauteur", "number"),
   f("schemaTypes", "Types de données structurées", "list"),
   f("mixedContentCount", "Éléments en contenu mixte", "number"),
   f("schemaInvalidCount", "Blocs JSON-LD illisibles", "number"),

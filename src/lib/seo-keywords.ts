@@ -7,12 +7,11 @@ import { repoKey } from "@/lib/repos";
 import type { DossierSerp, DossierTargets } from "@/lib/seo";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { parseRankResults, UNKNOWN_LOCATION_CODE, weekStartOf, type RankDevice } from "@/lib/seo/rank-types";
-import { addSiteKeyword, updateSiteKeyword } from "@/lib/seo/site-keywords";
+import { addSiteKeyword, MAX_SITE_KEYWORDS as MAX_TRACKED, updateSiteKeyword } from "@/lib/seo/site-keywords";
 import {
   AGENT_PROPOSALS_MAX,
   CHECK_EVERY_DAYS,
   competitorStats,
-  MAX_TRACKED,
   normalizeQuery,
   ownResult,
   SERP_COUNTRY,
@@ -277,7 +276,7 @@ export async function getKeywords(siteId: string, domain: string, configured: bo
 // Ajout et décision
 // ─────────────────────────────────────────────────────────────
 
-/** Place restante parmi les 500 mots-clés suivis du site (repli sans Site : mots-clés hérités de cet identifiant Umami). */
+/** Place restante parmi les mots-clés suivis du site (plafond `MAX_SITE_KEYWORDS`, 500 par défaut) (repli sans Site : mots-clés hérités de cet identifiant Umami). */
 async function assertRoom(umamiId: string, site: SiteRef | null, exceptId?: string): Promise<void> {
   const count = await prisma.seoKeyword.count({ where: { AND: [keywordWhere(umamiId, site), { status: "TRACKED" }, ...(exceptId ? [{ id: { not: exceptId } }] : [])] } });
   if (count >= MAX_TRACKED) throw new HttpError(409, `Déjà ${MAX_TRACKED} mots-clés suivis : retirez-en un avant d'en suivre un autre.`);
@@ -285,7 +284,7 @@ async function assertRoom(umamiId: string, site: SiteRef | null, exceptId?: stri
 
 /**
  * Ajout à la main : le mot-clé devient tout de suite un mot-clé suivi (relevé au prochain tour du worker, jamais tout de suite).
- * Avec un Site : délégué à `addSiteKeyword` (source « manual »). Sans Site : mot-clé hérité (orphelin), limite 500.
+ * Avec un Site : délégué à `addSiteKeyword` (source « manual »). Sans Site : mot-clé hérité (orphelin), même plafond.
  */
 export async function addKeyword(siteId: string, domain: string, query: string): Promise<SeoKeyword> {
   const q = normalizeQuery(query);

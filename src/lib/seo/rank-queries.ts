@@ -6,13 +6,22 @@
  * - la colonne `results` (gros JSON) n'est JAMAIS lue sauf par `loadCompetitorRanks` (part de voix des vues Paysage et Vue d'ensemble :
  *   une seule requête pour les semaines des périodes affichées) et `loadCompetitorPositions` (une semaine), et seulement si le site
  *   a des concurrents suivis (tous les autres `select` sont explicites et l'excluent) ;
- * - les `loadXView` renvoient toujours une vue valide (vide si besoin) et ne lèvent pas quand le jeu de données est vide.
+ * - les `loadXView` renvoient toujours une vue valide (vide si besoin) et ne lèvent pas quand le jeu de données est vide ;
+ * - estimation (écrans Positions et bloc du tableau de bord) : courbe de taux de clic calibrée du site (`rank-ctr-store.ts`, standard
+ *   à défaut) et, pour les mots-clés sans volume, demande d'après les impressions Google de la requête exacte (`GscQueryDay`, 28
+ *   derniers jours de données ramenés au mois). Une lecture qui échoue retombe sur la courbe standard / aucune demande : l'écran ne
+ *   tombe jamais pour cela. `loadRankDataset` seul ne lit ni l'une ni l'autre (rapports, générateurs d'actions : chiffres inchangés).
  */
+import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { COUNTRY_LOCATION_CODES, createPrismaSpendLedger, getSpendStatus, languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo";
 import { resolvePeriod, shiftDays, todayIso } from "@/lib/seo/period";
 import { ageInDays, isStaleAge, toIso } from "@/lib/seo/rank-metrics-freshness";
-import { weeklySeries } from "@/lib/seo/rank-metrics-core";
+import { standardCurvePoints, ctrFromCurve } from "@/lib/seo/rank-ctr";
+import { curveForRankDevice } from "@/lib/seo/rank-ctr-calibration";
+import { loadCtrCurves, loadStoredCtrCurves } from "@/lib/seo/rank-ctr-store";
+import { cleanVolume, monthlyDemandFromImpressions, weeklySeries, DEMAND_WINDOW_DAYS } from "@/lib/seo/rank-metrics-core";
+import { normalizeQuery } from "@/lib/seo/rank-keywords-import";
 import { buildCannibalizationView, buildLandscapeView, buildOverviewView, buildPagesView, buildSerpFeaturesView, shareOfVoiceWeeks, viewWeek } from "@/lib/seo/rank-metrics";
 import { bestRanksByDomain } from "@/lib/seo/rank-share-of-voice";
 import type {
@@ -29,6 +38,7 @@ import type {
   RankEmptyKind,
   RankKeyword,
   RankKeywordMetric,
+  RankCtrCurve,
   RankLocationOption,
   RankPoint,
   SerpFeaturesView,
@@ -343,6 +353,82 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
   };
 }
 
+// ─────────────────────────────────────────────────────────────
+// Estimation : courbe de taux de clic et demande d'après les impressions
+// ─────────────────────────────────────────────────────────────
+
+const STANDARD_CURVE: RankCtrCurve = { source: "standard", device: null, sampleImpressions: 0, computedAt: null, points: standardCurvePoints() };
+
+/**
+ * Impressions Google des 28 derniers jours DE DONNÉES de chaque site (`GscQueryDay`, requête exacte), ramenées au mois. UNE requête
+ * quel que soit le nombre de sites : la fenêtre se compte depuis le dernier jour importé de chaque site. Clé : site, puis requête
+ * normalisée (minuscules, espaces repliés). Requêtes sans impression : absentes.
+ */
+export async function loadImpressionDemand(siteIds: readonly string[], queries: readonly string[]): Promise<Map<string, Map<string, number>>> {
+  const out = new Map<string, Map<string, number>>();
+  const sites = [...new Set(siteIds)];
+  const wanted = [...new Set(queries.map(normalizeQuery).filter(Boolean))];
+  if (sites.length === 0 || wanted.length === 0) return out;
+  const siteList = Prisma.join(sites);
+  const rows = await prisma.$queryRaw<Array<{ s: string; q: string; i: unknown }>>`
+    SELECT g."siteId" AS s, g."query" AS q, SUM(g."impressions") AS i
+    FROM "GscQueryDay" g
+    JOIN (SELECT "siteId", MAX("date") AS mx FROM "GscQueryDay" WHERE "siteId" IN (${siteList}) GROUP BY "siteId") m ON m."siteId" = g."siteId"
+    WHERE g."siteId" IN (${siteList}) AND g."query" IN (${Prisma.join(wanted)})
+      AND g."date" > date(m.mx, ${`-${DEMAND_WINDOW_DAYS} days`}) AND g."date" <= m.mx
+    GROUP BY g."siteId", g."query"`;
+  // Impressions cumulées par requête normalisée (deux écritures d'une même requête s'additionnent), puis ramenées au mois.
+  const impressionsBySite = new Map<string, Map<string, number>>();
+  for (const r of rows) {
+    const impressions = Number(r.i ?? 0);
+    if (!(impressions > 0)) continue;
+    const bySite = impressionsBySite.get(r.s) ?? new Map<string, number>();
+    const key = normalizeQuery(r.q);
+    bySite.set(key, (bySite.get(key) ?? 0) + impressions);
+    impressionsBySite.set(r.s, bySite);
+  }
+  for (const [site, byQuery] of impressionsBySite) {
+    out.set(site, new Map([...byQuery].map(([query, impressions]) => [query, monthlyDemandFromImpressions(impressions)])));
+  }
+  return out;
+}
+
+/** Demande d'après les impressions des mots-clés SANS volume connu (clé = id de mot-clé). Erreur de lecture : undefined (non calculée). */
+async function demandForKeywords(siteId: string, keywords: readonly RankKeyword[], volumeOf: (id: string) => number | null): Promise<Record<string, number> | undefined> {
+  const missing = keywords.filter((k) => volumeOf(k.id) === null);
+  if (missing.length === 0) return {};
+  try {
+    const bySite = (await loadImpressionDemand([siteId], missing.map((k) => k.query))).get(siteId);
+    const out: Record<string, number> = {};
+    for (const k of missing) {
+      const d = bySite?.get(normalizeQuery(k.query));
+      if (d !== undefined && d > 0) out[k.id] = d;
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Courbe à utiliser pour la série affichée (appareil des réglages) ; standard si aucune courbe calibrée. Ne lève jamais. */
+async function ctrCurveFor(ctx: RankContext, now: Date): Promise<RankCtrCurve> {
+  const chosen = curveForRankDevice(await loadCtrCurves(ctx.site.id, now), ctx.settings.device);
+  if (!chosen) return STANDARD_CURVE;
+  return { source: "calibrated", device: chosen.device, sampleImpressions: chosen.sampleImpressions, computedAt: chosen.computedAt, points: chosen.points };
+}
+
+/**
+ * Jeu de données des écrans Positions : `loadRankDataset` + courbe de taux de clic du site + demande d'après les impressions des
+ * mots-clés sans volume. Jamais d'échec à cause de l'estimation (repli : courbe standard, aucune demande).
+ */
+export async function loadEstimatedRankDataset(ctx: RankContext): Promise<RankDataset> {
+  const ds = await loadRankDataset(ctx);
+  const now = ctx.asOf ? new Date(ctx.asOf) : new Date();
+  const volumeOf = (id: string) => cleanVolume(ds.metrics[id]?.volume);
+  const [ctrCurve, demand] = await Promise.all([ctrCurveFor(ctx, now), demandForKeywords(ctx.site.id, ds.keywords, volumeOf)]);
+  return { ...ds, ctrCurve, ...(demand !== undefined ? { demand } : {}) };
+}
+
 /**
  * Meilleure position de chaque concurrent suivi, par mot-clé, pour UNE semaine (rang du premier résultat dont le domaine est le
  * concurrent ou l'un de ses sous-domaines ; null = absent du top 100 relevé). Seule lecture de `results`. Sans concurrent
@@ -426,7 +512,7 @@ export async function loadGscPositionsForQueries(
 }
 
 export async function loadLandscapeView(ctx: RankContext): Promise<LandscapeView> {
-  const ds = await loadRankDataset(ctx);
+  const ds = await loadEstimatedRankDataset(ctx);
   const ranks = await loadCompetitorRanks(ctx, ds.keywords.map((k) => k.id), shareOfVoiceWeeks(ds));
   const view = buildLandscapeView(ds, ranks);
   if (view.bestKeywords.length > 0) {
@@ -443,7 +529,7 @@ export async function loadLandscapeView(ctx: RankContext): Promise<LandscapeView
 }
 
 export async function loadOverviewView(ctx: RankContext): Promise<OverviewView> {
-  const ds = await loadRankDataset(ctx);
+  const ds = await loadEstimatedRankDataset(ctx);
   const [ranks, proposals] = await Promise.all([
     loadCompetitorRanks(ctx, ds.keywords.map((k) => k.id), shareOfVoiceWeeks(ds)),
     prisma.seoKeyword.findMany({
@@ -458,11 +544,11 @@ export async function loadOverviewView(ctx: RankContext): Promise<OverviewView> 
 }
 
 export async function loadPagesView(ctx: RankContext): Promise<PagesView> {
-  return buildPagesView(await loadRankDataset(ctx));
+  return buildPagesView(await loadEstimatedRankDataset(ctx));
 }
 
 export async function loadCannibalizationView(ctx: RankContext): Promise<CannibalizationView> {
-  return buildCannibalizationView(await loadRankDataset(ctx));
+  return buildCannibalizationView(await loadEstimatedRankDataset(ctx));
 }
 
 export async function loadSerpFeaturesView(ctx: RankContext): Promise<SerpFeaturesView> {
@@ -500,6 +586,8 @@ function emptyBlock(siteId: string, trackedKeywords: number, hasData: boolean): 
  * Un site sans mot-clé suivi figure dans le résultat avec `hasData: false`. Appareil : celui du relevé le plus récent (égalité :
  * mobile) ; lieu : celui du pays du site s'il a des relevés, sinon le plus fréquent.
  * Les 14 semaines se comptent à partir de la dernière semaine de chaque site (un site sans relevé récent garde son dernier état).
+ * Estimation comme les écrans Positions : courbe calibrée ENREGISTRÉE de chaque site (une lecture groupée, sans recalcul ici) et
+ * demande d'après les impressions pour les mots-clés sans volume (une lecture groupée, seulement s'il y en a). Erreur : repli standard.
  */
 export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date()): Promise<Map<string, SiteRankBlockData>> {
   void now; // la fenêtre se compte depuis la dernière semaine de chaque site, pas depuis aujourd'hui
@@ -539,6 +627,10 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
   ]);
 
   const volumeByKey = new Map(metricRows.map((m) => [`${m.query}\u0000${m.locationCode}\u0000${m.languageCode}`, m.volume]));
+  const volumeOfRow = (row: { query: string; locationCode: number; languageCode: string }): number | null => {
+    const v = volumeByKey.get(`${row.query}\u0000${row.locationCode}\u0000${row.languageCode}`);
+    return typeof v === "number" ? v : null;
+  };
   const keywordsBySite = new Map<string, RankKeyword[]>();
   for (const row of keywordRows) {
     const site = row.seoSiteId ? siteById.get(row.seoSiteId) : undefined;
@@ -547,6 +639,15 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
     list.push(toKeyword(row, siteLocationOf(site.country), languageCodeFor(site.language)));
     keywordsBySite.set(row.seoSiteId, list);
   }
+  // Estimation : courbes enregistrées et demande d'après les impressions (mots-clés sans volume seulement).
+  const withoutVolume = [...keywordsBySite.values()].flat().filter((k) => cleanVolume(volumeOfRow(k)) === null);
+  const [curvesBySite, demandBySite] = await Promise.all([
+    loadStoredCtrCurves([...keywordsBySite.keys()]),
+    withoutVolume.length === 0
+      ? Promise.resolve(new Map<string, Map<string, number>>())
+      : loadImpressionDemand([...keywordsBySite.keys()], withoutVolume.map((k) => k.query)).catch(() => new Map<string, Map<string, number>>()),
+  ]);
+
   const checksBySite = new Map<string, typeof checks>();
   for (const c of checks) {
     if (!c.siteId) continue;
@@ -595,10 +696,15 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
     const points = deviceRows.filter((r) => r.locationCode === locationCode && inScope.has(r.keywordId));
     const volumeOf = (id: string): number | null => {
       const k = byId.get(id);
-      const v = k ? volumeByKey.get(`${k.query}\u0000${k.locationCode}\u0000${k.languageCode}`) : undefined;
-      return typeof v === "number" ? v : null;
+      return k ? volumeOfRow(k) : null;
     };
-    const series = weeklySeries(points, volumeOf);
+    const siteDemand = demandBySite.get(siteId);
+    const demandOf = (id: string): number | null => {
+      const k = byId.get(id);
+      return k && siteDemand ? (siteDemand.get(normalizeQuery(k.query)) ?? null) : null;
+    };
+    const curve = curveForRankDevice(curvesBySite.get(siteId), device);
+    const series = weeklySeries(points, volumeOf, { ctr: curve ? ctrFromCurve(curve.points) : undefined, demandOf });
     const last = series[series.length - 1];
     if (!last) {
       block.device = device;

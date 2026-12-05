@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Panel, PageUrl, ToneText } from "@/components/seo/rank/panel";
 import { DeviceBadge, PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { EstimationNote, ImpressionsMention } from "@/components/seo/rank/estimation-note";
+import { TRAFFIC_HELP, trafficHint } from "@/components/seo/rank/estimation";
 import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
 import { GSC_POSITION_LABEL, GSC_POSITION_SHORT_LABEL } from "@/lib/seo/rank-types";
 import { weekLabel } from "@/components/seo/rank/logic";
@@ -85,7 +87,8 @@ function Kpis({ view }: { view: LandscapeView }) {
         <KpiCard
           label="Trafic estimé"
           value={t.value === null ? "—" : `${formatCount(t.value, { compact: true })} / mois`}
-          help="Nombre de visites mensuelles que vos positions devraient apporter (volume de recherche × taux de clic de la position). C'est une estimation, pas une mesure."
+          help={TRAFFIC_HELP}
+          hint={trafficHint(view.demandCoverage)}
           change={kpiRelative(t)}
           sparkline={t.sparkline}
           previousSparkline={previousCurve(t)}
@@ -126,6 +129,7 @@ function Kpis({ view }: { view: LandscapeView }) {
           {landscapeFreshnessSentences(view).join(" ")} {view.weeksInPeriod} relevé{view.weeksInPeriod > 1 ? "s" : ""} hebdomadaire{view.weeksInPeriod > 1 ? "s" : ""} dans la période.
         </span>
       </p>
+      <EstimationNote curve={view.ctrCurve} coverage={view.demandCoverage} />
     </section>
   );
 }
@@ -322,7 +326,10 @@ function BestKeywords({ view }: { view: LandscapeView }) {
                     <PlacesChange places={k.places} />
                   </td>
                   <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>{volumeText(k.volume)}</td>
-                  <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>{k.estimatedTraffic === null ? "—" : formatCount(k.estimatedTraffic)}</td>
+                  <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>
+                    {k.estimatedTraffic === null ? "—" : formatCount(k.estimatedTraffic)}
+                    <ImpressionsMention impressionDemand={k.impressionDemand} />
+                  </td>
                 </tr>
               ))}
             </tbody>

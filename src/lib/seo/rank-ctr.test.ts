@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrAt, ctrFromCurve, isValidCurvePoints, standardCurvePoints } from "@/lib/seo/rank-ctr";
 
 describe("ctrAt", () => {
   it("position 1 = 0,30 et valeurs fixes du top 10", () => {
@@ -46,5 +46,45 @@ describe("ctrAt", () => {
     for (let i = 1; i < values.length; i++) expect(values[i]).toBeLessThanOrEqual(values[i - 1]);
     expect(values.every((v) => v > 0)).toBe(true);
     expect(values[0]).toBe(0.3); // position 1 = 30 %
+  });
+});
+
+describe("ctrFromCurve (courbe calibrée)", () => {
+  const half = standardCurvePoints().map((v) => v / 2);
+
+  it("positions 1 à 20 : les points fournis ; même arrondi et mêmes bornes que ctrAt", () => {
+    const ctr = ctrFromCurve(half);
+    expect(ctr(1)).toBe(0.15);
+    expect(ctr(1.4)).toBe(0.15);
+    expect(ctr(20)).toBe(0.0025);
+    expect(ctr(null)).toBe(0);
+    expect(ctr(0)).toBe(0);
+    expect(ctr(101)).toBe(0);
+    expect(ctr(Number.NaN)).toBe(0);
+  });
+
+  it("au-delà de 20 : valeur standard, sans jamais dépasser la valeur calibrée de la position 20", () => {
+    const low = [...half.slice(0, 19), 0.002];
+    const ctr = ctrFromCurve(low);
+    expect(ctr(21)).toBe(0.002); // standard 0,003 plafonné à 0,002
+    expect(ctr(60)).toBe(0.001); // standard 0,001 sous le plafond
+    expect(ctrFromCurve(half)(21)).toBe(0.0025);
+    const values = Array.from({ length: 100 }, (_, i) => ctr(i + 1));
+    for (let i = 1; i < values.length; i++) expect(values[i]).toBeLessThanOrEqual(values[i - 1]);
+  });
+
+  it("points absents ou invalides : courbe standard (ctrAt) ; courbe standard fournie : mêmes valeurs que ctrAt", () => {
+    expect(ctrFromCurve(null)).toBe(ctrAt);
+    expect(ctrFromCurve([0.3, 0.2])).toBe(ctrAt);
+    expect(ctrFromCurve([...half.slice(0, 19), 2])).toBe(ctrAt);
+    const std = ctrFromCurve(standardCurvePoints());
+    for (let p = 1; p <= 100; p++) expect(std(p)).toBe(ctrAt(p));
+  });
+
+  it("isValidCurvePoints : 20 nombres finis entre 0 et 1", () => {
+    expect(isValidCurvePoints(standardCurvePoints())).toBe(true);
+    expect(isValidCurvePoints([])).toBe(false);
+    expect(isValidCurvePoints("[]")).toBe(false);
+    expect(isValidCurvePoints([...half.slice(0, 19), -0.1])).toBe(false);
   });
 });

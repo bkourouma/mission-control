@@ -5,13 +5,13 @@ import { useId, useRef, useState } from "react";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MAX_KEYWORDS_PER_SITE, MAX_QUERY_LENGTH, normalizePage, normalizeQuery, normalizeTags } from "@/lib/seo/rank-keywords-import";
+import { MAX_QUERY_LENGTH, normalizePage, normalizeQuery, normalizeTags } from "@/lib/seo/rank-keywords-import";
 import type { AddReport, GscImportReport, ImportReport } from "@/lib/seo/site-keywords";
 import { addKeyword, importFromSearchConsole, importKeywordsFile } from "./keywords-api";
 import {
   addKeywordMessage,
   buildGscBody,
-  GSC_BOUNDS,
+  gscBounds,
   GSC_DEFAULTS,
   gscHeadline,
   gscToast,
@@ -28,6 +28,8 @@ import { ReleveSection } from "./releve-section";
 import { useKeywordRunner } from "./use-keyword-runner";
 
 const MAX_FILE_BYTES = 1_000_000;
+const MAX_CITY_LENGTH = 120;
+const CITY_HELP = "Pour suivre la position dans une ville précise du pays du site (par exemple Abidjan). Laissez vide pour suivre dans tout le pays.";
 
 /** Liste repliée des premières requêtes d'une catégorie du rapport. */
 function QueryList({ title, queries }: { title: string; queries: string[] }) {
@@ -49,8 +51,8 @@ function QueryList({ title, queries }: { title: string; queries: string[] }) {
 }
 
 /** Rapport d'un ajout (serveur) : une ligne par compteur, et les premières requêtes refusées ou au-delà du plafond. */
-function AddReportView({ report }: { report: AddReport }) {
-  const stats = reportStats(report);
+function AddReportView({ report, maxKeywords }: { report: AddReport; maxKeywords: number }) {
+  const stats = reportStats(report, maxKeywords);
   if (stats.length === 0) return <p className="text-sm text-muted-foreground">Rien à ajouter.</p>;
   return (
     <div className="space-y-2">
@@ -67,34 +69,39 @@ function AddReportView({ report }: { report: AddReport }) {
   );
 }
 
-/** Formulaire d'ajout d'un mot-clé (champ, étiquettes, page cible facultative). */
-function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: number; knownQueries: string[] }) {
+/** Formulaire d'ajout d'un mot-clé (champ, étiquettes, page cible et ville facultatives). */
+function AddForm({ siteId, tracked, maxKeywords, knownQueries }: { siteId: string; tracked: number; maxKeywords: number; knownQueries: string[] }) {
   const queryId = useId();
   const tagsId = useId();
   const pageId = useId();
   const pageHelpId = useId();
+  const cityId = useId();
+  const cityHelpId = useId();
   const errorId = useId();
   const { busy, exec } = useKeywordRunner();
   const [query, setQuery] = useState("");
   const [tags, setTags] = useState("");
   const [page, setPage] = useState("");
+  const [city, setCity] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<string | null>(null);
-  const full = tracked >= MAX_KEYWORDS_PER_SITE;
+  const full = tracked >= maxKeywords;
 
   async function submit() {
     const q = normalizeQuery(query);
     const p = normalizePage(page);
+    const cityName = city.replace(/\s+/g, " ").trim();
     setLast(null);
     if (q === "") return setError("Saisissez un mot-clé.");
     if (q.length > MAX_QUERY_LENGTH) return setError(`Un mot-clé compte ${MAX_QUERY_LENGTH} caractères au plus.`);
     if (p === "invalid") return setError("La page cible doit être une adresse complète (https://…) ou un chemin commençant par « / ».");
+    if (cityName.length > MAX_CITY_LENGTH) return setError(`Le nom de la ville compte ${MAX_CITY_LENGTH} caractères au plus.`);
     if (knownQueries.includes(q)) return setError("Ce mot-clé est déjà suivi.");
-    if (full) return setError(`Le plafond de ${MAX_KEYWORDS_PER_SITE} mots-clés est atteint.`);
+    if (full) return setError(`Le plafond de ${maxKeywords} mots-clés est atteint.`);
     setError(null);
     const result = await exec(
       "add",
-      () => addKeyword(siteId, { query: q, tags: normalizeTags(tags), page: p }),
+      () => addKeyword(siteId, { query: q, tags: normalizeTags(tags), page: p, ...(cityName ? { city: cityName } : {}) }),
       (report) => addKeywordMessage(q, report),
     );
     if (result.ok) {
@@ -102,6 +109,7 @@ function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: n
       setQuery("");
       setTags("");
       setPage("");
+      setCity("");
     }
   }
 
@@ -154,6 +162,24 @@ function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: n
           </p>
         </div>
       </div>
+      <div className="space-y-1">
+        <label htmlFor={cityId} className="text-xs text-muted-foreground">
+          Ville (facultatif)
+        </label>
+        <Input
+          id={cityId}
+          value={city}
+          onChange={(e) => setCity(e.target.value)}
+          maxLength={MAX_CITY_LENGTH + 20}
+          placeholder="Abidjan"
+          disabled={full}
+          aria-describedby={cityHelpId}
+          className="pointer-coarse:h-10"
+        />
+        <p id={cityHelpId} className="text-xs text-muted-foreground">
+          {CITY_HELP}
+        </p>
+      </div>
       {error ? (
         <p id={errorId} role="alert" className="text-xs text-urgent">
           {error}
@@ -172,21 +198,25 @@ function AddForm({ siteId, tracked, knownQueries }: { siteId: string; tracked: n
 }
 
 /** Import d'un fichier CSV ou TXT : lu dans le navigateur, envoyé tel quel ; le serveur l'analyse et rend son rapport. */
-function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
+function ImportForm({ siteId, tracked, maxKeywords }: { siteId: string; tracked: number; maxKeywords: number }) {
   const fileId = useId();
   const tagsId = useId();
+  const cityId = useId();
+  const cityHelpId = useId();
   const fileErrorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const { busy, exec } = useKeywordRunner();
   const [file, setFile] = useState<{ name: string; content: string } | null>(null);
   const [tags, setTags] = useState("");
+  const [city, setCity] = useState("");
   const [report, setReport] = useState<{ name: string; value: ImportReport } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const full = tracked >= MAX_KEYWORDS_PER_SITE;
+  const full = tracked >= maxKeywords;
 
   function reset() {
     setFile(null);
     setTags("");
+    setCity("");
     setError(null);
     if (inputRef.current) inputRef.current.value = "";
   }
@@ -212,8 +242,8 @@ function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
     const sent = file;
     const result = await exec(
       "import",
-      () => importKeywordsFile(siteId, sent.content, sent.name, tags),
-      (r) => `${sent.name} : ${reportHeadline(r)}`,
+      () => importKeywordsFile(siteId, sent.content, sent.name, tags, city),
+      (r) => `${sent.name} : ${reportHeadline(r, maxKeywords)}`,
     );
     if (result.ok) {
       setReport({ name: sent.name, value: result.value });
@@ -254,6 +284,15 @@ function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
         </label>
         <Input id={tagsId} value={tags} onChange={(e) => setTags(e.target.value)} disabled={full} className="pointer-coarse:h-10" />
       </div>
+      <div className="space-y-1">
+        <label htmlFor={cityId} className="text-xs text-muted-foreground">
+          Ville commune à tous les mots-clés du fichier (facultatif)
+        </label>
+        <Input id={cityId} value={city} onChange={(e) => setCity(e.target.value)} maxLength={MAX_CITY_LENGTH + 20} placeholder="Abidjan" disabled={full} aria-describedby={cityHelpId} className="pointer-coarse:h-10" />
+        <p id={cityHelpId} className="text-xs text-muted-foreground">
+          {CITY_HELP}
+        </p>
+      </div>
       {file && !error ? (
         <p role="status" className="text-xs text-muted-foreground break-words">
           Fichier prêt : {file.name}. Cliquez sur « Importer » pour l&apos;envoyer.
@@ -272,7 +311,7 @@ function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
           <p className="text-sm font-medium break-words">
             {report.name} : {importReadLine(report.value)}
           </p>
-          <AddReportView report={report.value} />
+          <AddReportView report={report.value} maxKeywords={maxKeywords} />
           {ignored.shown.length > 0 ? (
             <details className="text-xs">
               <summary className="cursor-pointer py-1 text-muted-foreground pointer-coarse:py-2.5">Voir les lignes ignorées ({report.value.ignored.length})</summary>
@@ -296,7 +335,7 @@ function ImportForm({ siteId, tracked }: { siteId: string; tracked: number }) {
 }
 
 /** Import des requêtes les plus vues de Search Console ; réglages repliés, pré-remplis des valeurs par défaut du serveur. */
-function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
+function GscImport({ siteId, tracked, maxKeywords }: { siteId: string; tracked: number; maxKeywords: number }) {
   const daysId = useId();
   const limitId = useId();
   const minId = useId();
@@ -309,10 +348,11 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
   const [tags, setTags] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GscImportReport | null>(null);
-  const full = tracked >= MAX_KEYWORDS_PER_SITE;
+  const full = tracked >= maxKeywords;
+  const bounds = gscBounds(maxKeywords);
 
   async function send() {
-    const built = buildGscBody({ days, limit, minImpressions, tags });
+    const built = buildGscBody({ days, limit, minImpressions, tags }, maxKeywords);
     if (!built.ok) return setError(built.error);
     setError(null);
     setResult(null);
@@ -339,7 +379,7 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
             </label>
             <Input id={daysId} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} placeholder={String(GSC_DEFAULTS.days)} className="pointer-coarse:h-10" />
             <p className="text-xs text-muted-foreground">
-              De {GSC_BOUNDS.days.min} à {GSC_BOUNDS.days.max}.
+              De {bounds.days.min} à {bounds.days.max}.
             </p>
           </div>
           <div className="space-y-1">
@@ -348,7 +388,7 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
             </label>
             <Input id={limitId} inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder={String(GSC_DEFAULTS.limit)} className="pointer-coarse:h-10" />
             <p className="text-xs text-muted-foreground">
-              De {GSC_BOUNDS.limit.min} à {GSC_BOUNDS.limit.max}.
+              De {bounds.limit.min} à {bounds.limit.max}.
             </p>
           </div>
           <div className="space-y-1">
@@ -366,7 +406,7 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
               placeholder={String(GSC_DEFAULTS.minImpressions)}
               className="pointer-coarse:h-10"
             />
-            <p className="text-xs text-muted-foreground">Au moins {GSC_BOUNDS.minImpressions.min}.</p>
+            <p className="text-xs text-muted-foreground">Au moins {bounds.minImpressions.min}.</p>
           </div>
           <div className="space-y-1 sm:col-span-3">
             <label htmlFor={tagsId} className="text-xs text-muted-foreground">
@@ -384,11 +424,11 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
       <Button type="button" variant="outline" onClick={() => void send()} disabled={busy !== null || full} aria-describedby={error ? gscErrorId : undefined}>
         {busy === "gsc" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Search data-icon="inline-start" />} Importer depuis Search Console
       </Button>
-      {full ? <p className="text-xs text-muted-foreground">Le plafond de {MAX_KEYWORDS_PER_SITE} mots-clés est atteint : retirez-en avant d&apos;en importer.</p> : null}
+      {full ? <p className="text-xs text-muted-foreground">Le plafond de {maxKeywords} mots-clés est atteint : retirez-en avant d&apos;en importer.</p> : null}
       {result ? (
         <div role="status" className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
-          <p className="text-sm font-medium">{result.candidates === 0 ? gscHeadline(result) : `${result.candidates} requêtes candidates, ${result.selected} retenues.`}</p>
-          {result.candidates > 0 ? <AddReportView report={result.report} /> : null}
+          <p className="text-sm font-medium">{result.candidates === 0 ? gscHeadline(result, maxKeywords) : `${result.candidates} requêtes candidates, ${result.selected} retenues.`}</p>
+          {result.candidates > 0 ? <AddReportView report={result.report} maxKeywords={maxKeywords} /> : null}
           <Button type="button" variant="ghost" size="sm" onClick={() => setResult(null)}>
             Fermer le rapport
           </Button>
@@ -399,7 +439,7 @@ function GscImport({ siteId, tracked }: { siteId: string; tracked: number }) {
 }
 
 /** Panneau « Gérer les mots-clés » : compteur, ajout, import de fichier, import Search Console. À ne pas afficher sur un site archivé. */
-export function ManagePanel({ siteId, tracked, knownQueries, defaultOpen }: { siteId: string; tracked: number; knownQueries: string[]; defaultOpen: boolean }) {
+export function ManagePanel({ siteId, tracked, maxKeywords, knownQueries, defaultOpen }: { siteId: string; tracked: number; maxKeywords: number; knownQueries: string[]; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const panelId = useId();
   return (
@@ -407,7 +447,7 @@ export function ManagePanel({ siteId, tracked, knownQueries, defaultOpen }: { si
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-semibold tracking-tight">Gérer les mots-clés</h2>
-          <p className="text-sm text-muted-foreground tabular-nums">{trackedCountLabel(tracked)}</p>
+          <p className="text-sm text-muted-foreground tabular-nums">{trackedCountLabel(tracked, maxKeywords)}</p>
         </div>
         <Button type="button" variant="outline" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
           {open ? "Replier" : "Ajouter ou importer"}
@@ -416,9 +456,9 @@ export function ManagePanel({ siteId, tracked, knownQueries, defaultOpen }: { si
       {tracked > 0 ? <ReleveSection siteId={siteId} /> : null}
       {open ? (
         <div id={panelId} className="grid gap-6 lg:grid-cols-2">
-          <AddForm siteId={siteId} tracked={tracked} knownQueries={knownQueries} />
-          <ImportForm siteId={siteId} tracked={tracked} />
-          <GscImport siteId={siteId} tracked={tracked} />
+          <AddForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} knownQueries={knownQueries} />
+          <ImportForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} />
+          <GscImport siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} />
         </div>
       ) : null}
     </section>

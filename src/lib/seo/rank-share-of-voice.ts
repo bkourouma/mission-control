@@ -10,10 +10,11 @@
  * - position du site : `SeoRankCheck.position` ; position d'un concurrent : son meilleur rang (le plus petit) parmi les entrées de
  *   `results` dont le domaine est le concurrent ou l'un de ses sous-domaines ; null = absent du relevé (0 clic) ;
  * - un concurrent sans ligne pour une semaine (relevé ancien réduit par la rétention, ou domaine suivi depuis peu) compte 0 clic ;
- * - la courbe CTR est celle de `rank-ctr.ts` (source unique).
+ * - la courbe CTR est celle de `rank-ctr.ts` (source unique) : courbe standard par défaut, ou courbe calibrée du site passée en
+ *   paramètre (`ctr`), appliquée au site ET aux concurrents (même courbe pour tous : le rapport reste comparable).
  */
 import { hostMatchesDomain } from "@/lib/dataforseo/domain";
-import { ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrAt, type CtrFn } from "@/lib/seo/rank-ctr";
 import { keywordWeights, round1 } from "@/lib/seo/rank-metrics-core";
 import type { RankResult } from "@/lib/seo/rank-types";
 
@@ -37,15 +38,15 @@ export function bestRanksByDomain(results: readonly RankResult[], domains: reado
   return best;
 }
 
-/** Part de voix en % (0-100, une décimale) ; null si aucun concurrent suivi ou si personne n'est classé. */
-export function shareOfVoicePct(rows: readonly ShareOfVoiceRow[]): number | null {
+/** Part de voix en % (0-100, une décimale) ; null si aucun concurrent suivi ou si personne n'est classé. `ctr` : courbe (défaut standard). */
+export function shareOfVoicePct(rows: readonly ShareOfVoiceRow[], ctr: CtrFn = ctrAt): number | null {
   if (rows.length === 0 || rows.every((r) => r.competitorRanks.length === 0)) return null;
   const weights = keywordWeights(rows);
   let site = 0;
   let competitors = 0;
   rows.forEach((row, i) => {
-    site += weights[i] * ctrAt(row.position);
-    for (const rank of row.competitorRanks) competitors += weights[i] * ctrAt(rank);
+    site += weights[i] * ctr(row.position);
+    for (const rank of row.competitorRanks) competitors += weights[i] * ctr(rank);
   });
   const total = site + competitors;
   return total > 0 ? round1((site / total) * 100) : null;

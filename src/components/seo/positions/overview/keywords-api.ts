@@ -2,11 +2,12 @@
  * Seul point d'appel des routes de gestion des mots-clés pour l'écran « Vue d'ensemble » (et le bouton « Suivre » de
  * l'écart). Contrat réel du serveur (`src/app/api/seo/[siteId]/mots-cles/**`) :
  *
- *   POST   …/mots-cles                        { query, tags?, page? } ou { items } -> 201 AddReport
- *   POST   …/mots-cles/import                 { content, filename?, tags? } (analyse faite par le serveur) -> ImportReport
+ *   POST   …/mots-cles                        { query, tags?, page?, city? } ou { items } -> 201 AddReport
+ *   POST   …/mots-cles/import                 { content, filename?, tags?, city? } (analyse faite par le serveur) -> ImportReport
  *   POST   …/mots-cles/import-search-console  { days?, limit?, minImpressions?, tags? } -> { candidates, selected, report }
  *   POST   …/mots-cles/rattacher              rattache les mots-clés hérités -> AdoptReport
- *   PATCH  …/mots-cles/<keywordId>            { status?, tags?, page? }
+ *   GET    …/mots-cles/<keywordId>            le mot-clé, son lieu propre et le lieu du site
+ *   PATCH  …/mots-cles/<keywordId>            { status?, tags?, page?, city? }  (city vide = lieu du site)
  *   DELETE …/mots-cles/<keywordId>            retrait (statut REJECTED, historique conservé)
  *
  * Les erreurs sont des JSON { error } en français (400/404/409), relayées par `ApiError.message`.
@@ -21,6 +22,16 @@ export interface KeywordPatch {
   status?: KeywordStatus;
   tags?: string[];
   page?: string | null;
+  /** Ville (résolue par le serveur dans le pays du site) ; chaîne vide = retour au lieu du site. */
+  city?: string | null;
+}
+
+/** Lieu propre d'un mot-clé (null = celui du site) et lieu du site. */
+export interface KeywordPlaceDto {
+  id: string;
+  locationCode: number | null;
+  locationLabel: string | null;
+  siteLocationCode: number | null;
 }
 
 export const UNAVAILABLE_MESSAGE = "La gestion des mots-clés n'est pas encore disponible sur ce serveur.";
@@ -37,13 +48,14 @@ export function keywordsErrorMessage(err: unknown): string {
   return err instanceof Error && err.message ? err.message : GENERIC_ERROR_MESSAGE;
 }
 
-export function addKeyword(siteId: string, body: { query: string; tags?: string[]; page?: string | null }): Promise<AddReport> {
+export function addKeyword(siteId: string, body: { query: string; tags?: string[]; page?: string | null; city?: string }): Promise<AddReport> {
   return api<AddReport>(base(siteId), { method: "POST", body });
 }
 
 /** Envoie le contenu brut du fichier : le serveur l'analyse (CSV/TXT) et répond par son rapport. */
-export function importKeywordsFile(siteId: string, content: string, filename: string | undefined, tagsText: string): Promise<ImportReport> {
-  return api<ImportReport>(`${base(siteId)}/import`, { method: "POST", body: buildImportBody(content, filename, tagsText) });
+export function importKeywordsFile(siteId: string, content: string, filename: string | undefined, tagsText: string, city?: string): Promise<ImportReport> {
+  const cityName = city?.trim();
+  return api<ImportReport>(`${base(siteId)}/import`, { method: "POST", body: { ...buildImportBody(content, filename, tagsText), ...(cityName ? { city: cityName } : {}) } });
 }
 
 export function importFromSearchConsole(siteId: string, body: GscBody): Promise<GscImportReport> {
@@ -52,6 +64,10 @@ export function importFromSearchConsole(siteId: string, body: GscBody): Promise<
 
 export function adoptOrphans(siteId: string): Promise<AdoptReport> {
   return api<AdoptReport>(`${base(siteId)}/rattacher`, { method: "POST" });
+}
+
+export function getKeywordPlace(siteId: string, keywordId: string): Promise<KeywordPlaceDto> {
+  return api<KeywordPlaceDto>(`${base(siteId)}/${encodeURIComponent(keywordId)}`);
 }
 
 export function patchKeyword(siteId: string, keywordId: string, patch: KeywordPatch): Promise<unknown> {

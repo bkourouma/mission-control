@@ -14,9 +14,13 @@
  * Part de voix : estimation des clics du site parmi lui et les concurrents suivis (voir `rank-share-of-voice.ts`). Les vues Paysage et
  * Vue d'ensemble reçoivent en plus les positions des concurrents (`CompetitorRanks`, lues par `rank-queries.ts`) ; sans concurrent
  * suivi, l'indicateur est masqué (`null` / `available: false`).
+ *
+ * Courbe de taux de clic : celle du jeu de données (`ds.ctrCurve`, calibrée sur les données Search Console du site) si elle est
+ * fournie, sinon la courbe standard (`ctrAt`). Demande des mots-clés sans volume : `ds.demand` (impressions Google), pour le trafic
+ * estimé seulement. Sans ces deux champs, les chiffres sont exactement ceux d'avant leur introduction.
  */
 import { hostMatchesDomain } from "@/lib/dataforseo/domain";
-import { ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrAt, ctrFromCurve, type CtrFn } from "@/lib/seo/rank-ctr";
 import { holdersKnown, holdersOf, topHoldersByFeature, type HoldersCheck } from "@/lib/seo/rank-feature-holders";
 import { ageInDays, freshnessBounds, isStaleAge } from "@/lib/seo/rank-metrics-freshness";
 import { shareOfVoicePct, type ShareOfVoiceRow } from "@/lib/seo/rank-share-of-voice";
@@ -24,9 +28,12 @@ import {
   buildIndex,
   computeIndicators,
   computeVariation,
+  demandCoverageOf,
+  demandOf,
   emptyMoves,
   estimatedTrafficOf,
   hasTarget,
+  impressionDemandOf,
   isRelativeTarget,
   moveOf,
   normalizeUrl,
@@ -62,6 +69,8 @@ import type {
   PositionDistribution,
   ProposedKeyword,
   CompetitorRanks,
+  CtrCurveInfo,
+  DemandCoverage,
   RankDataset,
   RankIndicators,
   RankPoint,
@@ -80,6 +89,36 @@ export { normalizeUrl, urlMatchesTarget } from "@/lib/seo/rank-metrics-core";
 export type { OverviewRow };
 
 // ─────────────────────────────────────────────────────────────
+// Courbe de taux de clic et demande
+// ─────────────────────────────────────────────────────────────
+
+/** Courbe de taux de clic d'un jeu de données : la courbe calibrée fournie, sinon la courbe standard. */
+export function ctrOfDataset(ds: RankDataset): CtrFn {
+  return ds.ctrCurve ? ctrFromCurve(ds.ctrCurve.points) : ctrAt;
+}
+
+/** Information affichée sur la courbe (sans ses points) ; null si le jeu de données n'en porte pas (= courbe standard). */
+function curveInfoOf(ds: RankDataset): CtrCurveInfo | null {
+  if (!ds.ctrCurve) return null;
+  return { source: ds.ctrCurve.source, device: ds.ctrCurve.device, sampleImpressions: ds.ctrCurve.sampleImpressions, computedAt: ds.ctrCurve.computedAt };
+}
+
+/** Champs facultatifs d'une vue : courbe (si fournie) et origine de la demande (si les impressions ont été lues). */
+function estimationFields(ds: RankDataset, sel: readonly Selected[]): { ctrCurve?: CtrCurveInfo; demandCoverage?: DemandCoverage } {
+  const info = curveInfoOf(ds);
+  return {
+    ...(info ? { ctrCurve: info } : {}),
+    ...(ds.demand !== undefined ? { demandCoverage: demandCoverageOf(toIndicatorInputs(sel)) } : {}),
+  };
+}
+
+/** `impressionDemand` d'une ligne, seulement quand il sert (volume inconnu, impressions connues). */
+function demandField(volume: number | null, demand: number | null | undefined): { impressionDemand?: number } {
+  const used = impressionDemandOf(volume, demand);
+  return used === null ? {} : { impressionDemand: used };
+}
+
+// ─────────────────────────────────────────────────────────────
 // Série hebdomadaire
 // ─────────────────────────────────────────────────────────────
 
@@ -89,8 +128,9 @@ export type { OverviewRow };
  */
 export function weeklyIndicators(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): WeeklyIndicators[] {
   const idx = buildIndex(ds);
+  const ctr = ctrOfDataset(ds);
   const points = ds.points.filter((p) => idx.keywords.has(p.keywordId));
-  return withShareOfVoice(weeklySeries(points, idx.volumeOf), points, idx, ds, competitorRanks);
+  return withShareOfVoice(weeklySeries(points, idx.volumeOf, { ctr, demandOf: idx.demandOf }), points, idx, ds, competitorRanks, ctr);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -127,6 +167,7 @@ function withShareOfVoice(
   idx: RankIndex,
   ds: RankDataset,
   competitorRanks: readonly CompetitorRanks[],
+  ctr: CtrFn = ctrAt,
 ): WeeklyIndicators[] {
   if (ds.site.competitors.length === 0) return series;
   const lookup = ranksLookup(ds, competitorRanks);
@@ -138,17 +179,20 @@ function withShareOfVoice(
     if (list) list.push(row);
     else byWeek.set(p.weekStart, [row]);
   }
-  return series.map((w) => ({ ...w, shareOfVoicePct: known.has(w.week) ? shareOfVoicePct(byWeek.get(w.week) ?? []) : null }));
+  return series.map((w) => ({ ...w, shareOfVoicePct: known.has(w.week) ? shareOfVoicePct(byWeek.get(w.week) ?? [], ctr) : null }));
 }
 
 /** Part de voix d'une sélection de derniers relevés (valeur « maintenant » ou « précédente » d'une vue). */
-function selectionShare(sel: readonly Selected[], ds: RankDataset, competitorRanks: readonly CompetitorRanks[]): number | null {
+function selectionShare(sel: readonly Selected[], ds: RankDataset, competitorRanks: readonly CompetitorRanks[], ctr: CtrFn = ctrAt): number | null {
   if (ds.site.competitors.length === 0 || sel.length === 0) return null;
   // Valeur basée sur la semaine du relevé le plus récent de la sélection : sans données de concurrents cette semaine-là, inconnue.
   const latest = sel.reduce((max, s) => (s.point.weekStart > max ? s.point.weekStart : max), "");
   if (!weeksWithCompetitorData(competitorRanks).has(latest)) return null;
   const lookup = ranksLookup(ds, competitorRanks);
-  return shareOfVoicePct(sel.map((s) => ({ position: s.point.position, volume: s.volume, competitorRanks: lookup(s.keyword.id, s.point.weekStart) })));
+  return shareOfVoicePct(
+    sel.map((s) => ({ position: s.point.position, volume: s.volume, competitorRanks: lookup(s.keyword.id, s.point.weekStart) })),
+    ctr,
+  );
 }
 
 /**
@@ -174,13 +218,15 @@ interface Frame {
   win: ViewWindow;
   /** Dernier relevé de chaque mot-clé relevé dans la période, au plus tard la semaine de fin. */
   sel: Selected[];
+  /** Courbe de taux de clic du jeu de données (calibrée ou standard). */
+  ctr: CtrFn;
 }
 
 function frame(ds: RankDataset): Frame {
   const idx = buildIndex(ds);
   const win = resolveWindow(ds, idx);
   const sel = selectLatest(idx, win.endWeek, win.weeks[0] ?? null);
-  return { idx, win, sel };
+  return { idx, win, sel, ctr: ctrOfDataset(ds) };
 }
 
 type RankedSelected = Selected & { point: { position: number } };
@@ -291,9 +337,12 @@ function groupByPage(sel: readonly Selected[]): Group[] {
   return [...groups.values()];
 }
 
-function trafficOfItems(items: readonly Selected[]): number {
+function trafficOfItems(items: readonly Selected[], ctr: CtrFn = ctrAt): number {
   let total = 0;
-  for (const s of items) if (s.volume !== null) total += s.volume * ctrAt(s.point.position);
+  for (const s of items) {
+    const demand = demandOf(s.volume, s.demand);
+    if (demand !== null) total += demand * ctr(s.point.position);
+  }
   return Math.round(total);
 }
 
@@ -319,11 +368,11 @@ function mismatchCounts(sel: readonly Selected[], groups: readonly Group[]): Map
   return out;
 }
 
-function landingPagesOf(sel: readonly Selected[], limit = 10): LandingPage[] {
+function landingPagesOf(sel: readonly Selected[], ctr: CtrFn = ctrAt, limit = 10): LandingPage[] {
   const groups = groupByPage(sel);
   const mismatched = mismatchCounts(sel, groups);
   return groups
-    .map((group) => ({ group, traffic: trafficOfItems(group.items) }))
+    .map((group) => ({ group, traffic: trafficOfItems(group.items, ctr) }))
     .sort((a, b) => b.traffic - a.traffic || b.group.items.length - a.group.items.length || a.group.key.localeCompare(b.group.key))
     .slice(0, limit)
     .map(({ group: g, traffic }): LandingPage => {
@@ -343,11 +392,12 @@ function landingPagesOf(sel: readonly Selected[], limit = 10): LandingPage[] {
 function bestKeywordsOf(
   sel: readonly Selected[],
   moveById: Map<string, KeywordMove>,
-  extra: { asOf: string; endWeek: IsoDay | null; otherDevice: (keywordId: string) => OtherDevicePosition },
+  extra: { asOf: string; endWeek: IsoDay | null; otherDevice: (keywordId: string) => OtherDevicePosition; ctr?: CtrFn },
   limit = 10,
 ): BestKeyword[] {
+  const ctr = extra.ctr ?? ctrAt;
   return ranked(sel)
-    .map((s) => ({ s, traffic: estimatedTrafficOf(s.point.position, s.volume) }))
+    .map((s) => ({ s, traffic: estimatedTrafficOf(s.point.position, s.volume, ctr, s.demand ?? null) }))
     .sort((a, b) => trafficDesc(a.traffic, b.traffic) || a.s.point.position - b.s.point.position || byQuery(a.s.keyword, b.s.keyword))
     .slice(0, limit)
     .map(({ s, traffic }) => ({
@@ -362,6 +412,7 @@ function bestKeywordsOf(
       ageDays: ageInDays(s.point.checkedAt, extra.asOf),
       carried: s.point.weekStart !== extra.endWeek,
       otherDevice: extra.otherDevice(s.keyword.id),
+      ...demandField(s.volume, s.demand),
     }));
 }
 
@@ -370,21 +421,21 @@ function bestKeywordsOf(
  * concurrent suivi, `shareOfVoice` vaut null (indicateur masqué) ; avec des concurrents mais sans ligne, ils comptent 0 clic.
  */
 export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): LandscapeView {
-  const { idx, win, sel } = frame(ds);
+  const { idx, win, sel, ctr } = frame(ds);
   const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
-  const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf), knownPoints, idx, ds, competitorRanks);
+  const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf, { ctr, demandOf: idx.demandOf }), knownPoints, idx, ds, competitorRanks, ctr);
   const series = all.filter((w) => win.weeks.includes(w.week));
   const previousSeries = all.filter((w) => win.previousWeeks.includes(w.week));
 
-  const current: RankIndicators = { ...computeIndicators(toIndicatorInputs(sel)), shareOfVoicePct: selectionShare(sel, ds, competitorRanks) };
+  const current: RankIndicators = { ...computeIndicators(toIndicatorInputs(sel), ctr), shareOfVoicePct: selectionShare(sel, ds, competitorRanks, ctr) };
   let previous: RankIndicators | null = null;
   if (win.previousWeeks.length > 0) {
     const prevSel = selectLatest(idx, win.previousWeeks[win.previousWeeks.length - 1], win.previousWeeks[0]);
-    previous = prevSel.length > 0 ? { ...computeIndicators(toIndicatorInputs(prevSel)), shareOfVoicePct: selectionShare(prevSel, ds, competitorRanks) } : null;
+    previous = prevSel.length > 0 ? { ...computeIndicators(toIndicatorInputs(prevSel), ctr), shareOfVoicePct: selectionShare(prevSel, ds, competitorRanks, ctr) } : null;
   }
   const competitors = ds.site.competitors.length;
 
-  const moves = sel.map(moveOf);
+  const moves = sel.map((s) => moveOf(s, ctr));
   const moveById = new Map(moves.map((m) => [m.keywordId, m]));
   const { gains, losses } = topMovers(moves);
 
@@ -411,12 +462,13 @@ export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly Co
     shareOfVoiceCompetitors: competitors,
     distribution: distributionOf(sel),
     moves: sel.length > 0 ? summarizeMoves(moves) : emptyMoves(),
-    variations: ([7, 30, 90] as const).map((d) => computeVariation(idx, win.endWeek, d)),
+    variations: ([7, 30, 90] as const).map((d) => computeVariation(idx, win.endWeek, d, ctr)),
     summary: [],
-    bestKeywords: bestKeywordsOf(sel, moveById, { asOf, endWeek: win.endWeek, otherDevice }),
+    bestKeywords: bestKeywordsOf(sel, moveById, { asOf, endWeek: win.endWeek, otherDevice, ctr }),
     topGains: gains,
     topLosses: losses,
-    landingPages: landingPagesOf(sel),
+    landingPages: landingPagesOf(sel, ctr),
+    ...estimationFields(ds, sel),
   };
   view.summary = buildLandscapeSummary(view);
   return view;
@@ -509,9 +561,9 @@ export function buildOverviewView(
   extras: { proposals: ProposedKeyword[] },
   competitorRanks: readonly CompetitorRanks[] = [],
 ): OverviewView {
-  const { idx, win, sel } = frame(ds);
+  const { idx, win, sel, ctr } = frame(ds);
   const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
-  const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf), knownPoints, idx, ds, competitorRanks);
+  const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf, { ctr, demandOf: idx.demandOf }), knownPoints, idx, ds, competitorRanks, ctr);
   const selById = new Map(sel.map((s) => [s.keyword.id, s]));
   const asOf = asOfOf(ds);
   const otherDevice = otherDeviceLookup(ds, win);
@@ -520,6 +572,7 @@ export function buildOverviewView(
   const rows: OverviewRow[] = ds.keywords.map((keyword) => {
     const metric = ds.metrics[keyword.id];
     const volume = idx.volumeOf(keyword.id);
+    const demand = idx.demandOf(keyword.id);
     const s = selById.get(keyword.id);
     const base = {
       keywordId: keyword.id,
@@ -531,6 +584,7 @@ export function buildOverviewView(
       intent: metric?.intent ?? null,
       cpc: metric?.cpc ?? null,
       targetPage: keyword.targetPage,
+      ...demandField(volume, demand),
     };
     if (!s) {
       return {
@@ -553,7 +607,7 @@ export function buildOverviewView(
         otherDevice: otherDevice(keyword.id),
       };
     }
-    const move = moveOf(s);
+    const move = moveOf(s, ctr);
     const checkedAt = s.point.checkedAt ?? null;
     const ageDays = ageInDays(checkedAt, asOf);
     return {
@@ -566,7 +620,7 @@ export function buildOverviewView(
       features: s.point.features,
       ownFeatures: s.point.ownFeatures,
       url: s.point.url,
-      estimatedTraffic: estimatedTrafficOf(s.point.position, volume),
+      estimatedTraffic: estimatedTrafficOf(s.point.position, volume, ctr, demand),
       week: s.point.weekStart,
       checkedAt,
       ageDays,
@@ -588,6 +642,7 @@ export function buildOverviewView(
     rows,
     competitors: ds.site.competitors,
     proposals: extras.proposals,
+    ...estimationFields(ds, sel),
   };
 }
 
@@ -596,9 +651,9 @@ export function buildOverviewView(
 // ─────────────────────────────────────────────────────────────
 
 export function buildPagesView(ds: RankDataset): PagesView {
-  const { win, sel } = frame(ds);
+  const { win, sel, ctr } = frame(ds);
   const asOf = asOfOf(ds);
-  const moveById = new Map(sel.map(moveOf).map((m) => [m.keywordId, m]));
+  const moveById = new Map(sel.map((s) => moveOf(s, ctr)).map((m) => [m.keywordId, m]));
 
   const pages: PageRow[] = groupByPage(sel)
     .map((g) => {
@@ -608,14 +663,15 @@ export function buildPagesView(ds: RankDataset): PagesView {
         position: s.point.position,
         places: moveById.get(s.keyword.id)?.places ?? null,
         volume: s.volume,
-        estimatedTraffic: estimatedTrafficOf(s.point.position, s.volume),
+        estimatedTraffic: estimatedTrafficOf(s.point.position, s.volume, ctr, s.demand ?? null),
         isTarget: urlMatchesTarget(s.point.url, s.keyword.targetPage),
+        ...demandField(s.volume, s.demand),
       }));
       return {
         url: g.url,
         keywords,
         averagePosition: round1(g.items.reduce((sum, s) => sum + s.point.position, 0) / g.items.length),
-        estimatedTraffic: trafficOfItems(g.items),
+        estimatedTraffic: trafficOfItems(g.items, ctr),
         top3: g.items.filter((s) => s.point.position <= 3).length,
         top10: g.items.filter((s) => s.point.position <= 10).length,
       };
@@ -649,6 +705,7 @@ export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
   const idx = buildIndex(ds);
   const win = resolveWindow(ds, idx);
   const weeks = new Set(win.weeks);
+  const ctr = ctrOfDataset(ds);
 
   let rankedKeywords = 0;
   const cannibalized: CannibalizedKeyword[] = [];
@@ -678,6 +735,8 @@ export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
     }
     if (urls.size < 2) continue;
     const bestPosition = Math.min(...rankedPoints.map((p) => p.position ?? 100));
+    const volume = idx.volumeOf(keyword.id);
+    const demand = idx.demandOf(keyword.id);
     cannibalized.push({
       keywordId: keyword.id,
       query: keyword.query,
@@ -685,7 +744,8 @@ export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
       position: latest.position,
       targetPage: keyword.targetPage,
       urls: [...urls.values()].sort((a, b) => (a.lastWeek < b.lastWeek ? 1 : a.lastWeek > b.lastWeek ? -1 : a.bestPosition - b.bestPosition)),
-      estimatedTraffic: estimatedTrafficOf(bestPosition, idx.volumeOf(keyword.id)),
+      estimatedTraffic: estimatedTrafficOf(bestPosition, volume, ctr, demand),
+      ...demandField(volume, demand),
     });
   }
   cannibalized.sort((a, b) => trafficDesc(a.estimatedTraffic, b.estimatedTraffic) || b.urls.length - a.urls.length || byQuery(a, b));

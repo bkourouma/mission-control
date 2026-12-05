@@ -26,10 +26,15 @@ export interface ParsedSerp {
   features: SerpFeature[];
   featureDomains: Partial<Record<SerpFeature, string[]>>;
   totalResults?: number;
+  /** Questions « Autres questions posées » vues sur la page (texte seul, dédoublonnées, 20 au plus) ; absent s'il n'y en a pas. */
+  paaQuestions?: string[];
 }
 
 const MAX_ORGANIC = 100;
 const TOP_WITH_URL = 10;
+/** Bornes des questions « Autres questions posées » conservées par relevé. */
+export const MAX_PAA_QUESTIONS = 20;
+export const MAX_PAA_QUESTION_LENGTH = 300;
 
 /** Types d'éléments bruts de DataForSEO -> éléments suivis. Les autres types sont ignorés. */
 const FEATURE_BY_TYPE: Record<string, SerpFeature> = {
@@ -59,6 +64,29 @@ function collectDomains(node: unknown, into: Set<string>, depth = 0): void {
   for (const key of CHILD_KEYS) for (const child of asArray(rec[key])) collectDomains(child, into, depth + 1);
 }
 
+/**
+ * Questions d'un élément `people_also_ask` : le texte est dans `title` (ou `question`) de chaque sous-élément. Lecture défensive :
+ * éléments sans texte ignorés, espaces normalisés, longueur bornée, doublons (sans tenir compte de la casse) retirés.
+ */
+export function extractPaaQuestions(node: unknown, into: string[] = [], seen: Set<string> = new Set()): string[] {
+  const rec = asRecord(node);
+  if (!rec) return into;
+  for (const child of asArray(rec.items)) {
+    if (into.length >= MAX_PAA_QUESTIONS) break;
+    const el = asRecord(child);
+    if (!el) continue;
+    const raw = str(el.title) ?? str(el.question);
+    if (!raw) continue;
+    const text = raw.replace(/\s+/g, " ").trim().slice(0, MAX_PAA_QUESTION_LENGTH).trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    into.push(text);
+  }
+  return into;
+}
+
 /** Date « 2026-10-21 10:00:00 +00:00 » -> Date ; null si illisible. */
 function parseDatetime(value: unknown): Date | null {
   const s = str(value);
@@ -82,6 +110,8 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
   const organic: ParsedOrganic[] = [];
   const features = new Set<SerpFeature>();
   const domainsByFeature = new Map<SerpFeature, Set<string>>();
+  const paaQuestions: string[] = [];
+  const paaSeen = new Set<string>();
 
   for (const raw of asArray(result.items)) {
     const item = asRecord(raw);
@@ -108,6 +138,7 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
     const set = domainsByFeature.get(feature) ?? new Set<string>();
     collectDomains(item, set);
     domainsByFeature.set(feature, set);
+    if (type === "people_also_ask") extractPaaQuestions(item, paaQuestions, paaSeen);
   }
 
   organic.sort((a, b) => a.rank - b.rank || (a.absoluteRank ?? 0) - (b.absoluteRank ?? 0));
@@ -129,6 +160,7 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
     featureDomains,
   };
   if (total !== null) parsed.totalResults = total;
+  if (paaQuestions.length > 0) parsed.paaQuestions = paaQuestions;
   return parsed;
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Trash2 } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { PlacesChange, PositionValue, FeatureChips } from "@/components/seo/rank/cells";
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { formatCount } from "@/components/seo/ui/format";
@@ -12,7 +12,7 @@ import type { OverviewRow } from "@/lib/seo/rank-metrics-types";
 import type { RankDevice } from "@/lib/seo/rank-types";
 import { VARIATION_LABELS } from "@/lib/seo/rank-filters";
 import { normalizePage, normalizeTags } from "@/lib/seo/rank-keywords-import";
-import { deleteKeyword, patchKeyword } from "./keywords-api";
+import { deleteKeyword, getKeywordPlace, keywordsErrorMessage, patchKeyword } from "./keywords-api";
 import { comparedToLabel, competitorPosition, devicesText, intentLabel, keywordDescription, targetPageLabel } from "./logic";
 import { useKeywordRunner } from "./use-keyword-runner";
 
@@ -28,6 +28,14 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const dash = <span className="text-muted-foreground">—</span>;
+
+const MAX_CITY_LENGTH = 120;
+
+/** Ville à afficher dans le champ depuis le libellé enregistré (« Abidjan, Côte d'Ivoire » -> « Abidjan »). */
+function cityFromLabel(label: string): string {
+  const parts = label.split(",").map((p) => p.trim()).filter(Boolean);
+  return (parts.length > 1 ? parts.slice(0, -1) : parts).join(", ");
+}
 
 /** Fiche d'un mot-clé : toutes les colonnes (utile sur téléphone), et, hors site archivé, modification des étiquettes et de la page cible, retrait. */
 export function KeywordDialog({
@@ -60,11 +68,35 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose }: { r
   const tagsId = useId();
   const pageId = useId();
   const pageErrorId = useId();
+  const cityId = useId();
+  const cityHelpId = useId();
   const { busy, run } = useKeywordRunner();
   const [tags, setTags] = useState(row.tags.join(", "));
   const [page, setPage] = useState(row.targetPage ?? "");
+  const [city, setCity] = useState("");
+  const [cityTouched, setCityTouched] = useState(false);
+  /** Lieu propre du mot-clé quand il diffère du lieu du site (libellé), null sinon ; `loading` tant que le serveur n'a pas répondu. */
+  const [place, setPlace] = useState<{ state: "loading" } | { state: "error"; message: string } | { state: "ready"; label: string | null }>({ state: "loading" });
   const [confirming, setConfirming] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getKeywordPlace(siteId, row.keywordId)
+      .then((dto) => {
+        if (cancelled) return;
+        const custom = dto.locationCode !== null && dto.locationCode !== dto.siteLocationCode;
+        const label = custom ? dto.locationLabel?.trim() || `Lieu ${dto.locationCode}` : null;
+        setPlace({ state: "ready", label });
+        setCity((current) => (current === "" ? (label ? cityFromLabel(label) : "") : current));
+      })
+      .catch((err) => {
+        if (!cancelled) setPlace({ state: "error", message: keywordsErrorMessage(err) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [siteId, row.keywordId]);
 
   async function save() {
     const normalizedPage = normalizePage(page);
@@ -72,8 +104,18 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose }: { r
       setFormError("La page cible doit être une adresse complète (https://…) ou un chemin commençant par « / ».");
       return;
     }
+    const cityName = city.replace(/\s+/g, " ").trim();
+    if (cityName.length > MAX_CITY_LENGTH) {
+      setFormError(`Le nom de la ville compte ${MAX_CITY_LENGTH} caractères au plus.`);
+      return;
+    }
     setFormError(null);
-    const ok = await run("save", () => patchKeyword(siteId, row.keywordId, { tags: normalizeTags(tags), page: normalizedPage }), "Mot-clé mis à jour");
+    // La ville n'est envoyée que si elle a été modifiée : sinon le lieu enregistré reste tel quel. Vide = lieu du site.
+    const ok = await run(
+      "save",
+      () => patchKeyword(siteId, row.keywordId, { tags: normalizeTags(tags), page: normalizedPage, ...(cityTouched ? { city: cityName } : {}) }),
+      "Mot-clé mis à jour",
+    );
     if (ok) onClose();
   }
 
@@ -103,6 +145,7 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose }: { r
         <Detail label="Intention">{intentLabel(row) ?? dash}</Detail>
         <Detail label="CPC">{row.cpc === null ? dash : `${CPC.format(row.cpc)} $`}</Detail>
         <Detail label="Page classée">{row.url ? <span className="font-mono text-xs break-all">{pageLabel(row.url)}</span> : dash}</Detail>
+        {place.state === "ready" && place.label ? <Detail label="Lieu suivi">{place.label}</Detail> : null}
         <Detail label="Page cible">{row.targetPage ? <span className="font-mono text-xs break-all">{targetPageLabel(row)}</span> : targetPageLabel(row)}</Detail>
         <div className="col-span-2">
           <Detail label="Éléments de la page de résultats">
@@ -149,6 +192,31 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose }: { r
               Page cible (facultative)
             </label>
             <Input id={pageId} value={page} onChange={(e) => setPage(e.target.value)} placeholder="/ma-page ou https://…" aria-invalid={formError ? true : undefined} aria-describedby={formError ? pageErrorId : undefined} className="pointer-coarse:h-10" />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={cityId} className="text-xs text-muted-foreground">
+              Ville (facultatif)
+            </label>
+            <Input
+              id={cityId}
+              value={city}
+              onChange={(e) => {
+                setCity(e.target.value);
+                setCityTouched(true);
+              }}
+              maxLength={MAX_CITY_LENGTH + 20}
+              placeholder="Abidjan"
+              disabled={place.state === "loading"}
+              aria-describedby={cityHelpId}
+              className="pointer-coarse:h-10"
+            />
+            <p id={cityHelpId} className="text-xs text-muted-foreground">
+              {place.state === "loading"
+                ? "Chargement du lieu suivi…"
+                : place.state === "error"
+                  ? `Le lieu actuel n'a pas pu être lu (${place.message}). Laissez le champ intact pour le conserver.`
+                  : "Position suivie dans cette ville du pays du site. Videz le champ pour suivre dans tout le pays."}
+            </p>
           </div>
           {formError ? (
             <p id={pageErrorId} role="alert" className="text-xs text-urgent">

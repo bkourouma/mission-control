@@ -12,13 +12,13 @@ import { useKeywordRunner } from "./use-keyword-runner";
  * Bandeau des mots-clés hérités (sans site) : d'abord le nombre que CE site peut reprendre, puis le total global, bouton « Rattacher à ce site »
  * et rapport du serveur (rattachés, ignorés, au-delà du plafond). Masqué quand il n'y a plus d'orphelin et qu'aucun rapport n'est à lire.
  */
-export function OrphansPanel({ siteId, orphans }: { siteId: string; orphans: { count: number; attachable: number } }) {
+export function OrphansPanel({ siteId, orphans, maxKeywords }: { siteId: string; orphans: { count: number; attachable: number }; maxKeywords?: number }) {
   const { busy, exec } = useKeywordRunner();
   const [report, setReport] = useState<AdoptReport | null>(null);
   if (orphans.count === 0 && !report) return null;
 
   async function attach() {
-    const result = await exec("adopt", () => adoptOrphans(siteId), adoptHeadline);
+    const result = await exec("adopt", () => adoptOrphans(siteId), (r) => adoptHeadline(r, maxKeywords));
     if (result.ok) setReport(result.value);
   }
 
@@ -35,7 +35,7 @@ export function OrphansPanel({ siteId, orphans }: { siteId: string; orphans: { c
       ) : null}
       {report ? (
         <p className="text-sm" role="status">
-          Rattachement : {adoptHeadline(report)}
+          Rattachement : {adoptHeadline(report, maxKeywords)}
         </p>
       ) : null}
     </section>

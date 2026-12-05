@@ -3,8 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextRequest } from "next/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { sharedLocationsCache } from "@/lib/dataforseo/locations-cache";
+import type { DataForSeoLocation } from "@/lib/dataforseo/locations";
 import type { AddReport, AdoptReport, GscImportReport, ImportReport, SiteKeywordDto, SiteKeywordsDto } from "@/lib/seo/site-keywords";
+
+/** Faux client DataForSEO (aucun réseau) : seule la liste des lieux (gratuite) est utilisée par le suivi par ville. */
+const dfs = vi.hoisted(() => ({ client: null as null | { locations: { list: (iso?: string) => Promise<unknown[]> } } }));
+vi.mock("@/lib/dataforseo/client", async (original) => ({ ...(await original<typeof import("@/lib/dataforseo/client")>()), tryCreateDataForSeoClient: () => dfs.client }));
 
 /** Routes /api/seo/[siteId]/mots-cles/** et /api/seo/mots-cles-orphelins contre une VRAIE base SQLite temporaire. */
 
@@ -39,6 +45,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  dfs.client = null;
+  sharedLocationsCache.clear();
   await db.prisma.seoRankCheck.deleteMany();
   await db.prisma.gscQueryDay.deleteMany();
   await db.prisma.seoKeyword.deleteMany();
@@ -167,5 +175,122 @@ describe("routes mots-clés d'un site", () => {
       expect((await json<{ error: string }>(res)).error).toContain("archivé");
     }
     expect((await listRoute.GET(req("GET", `/${site.id}/mots-cles`), ctx<Parameters<typeof listRoute.GET>[1]>(p))).status).toBe(200);
+  });
+
+  describe("suivi par ville", () => {
+    const CI: DataForSeoLocation[] = [
+      { code: 1001, name: "Abidjan,Abidjan,Ivory Coast", countryIso: "CI", type: "City" },
+      { code: 1003, name: "Bouaké,Vallée du Bandama,Ivory Coast", countryIso: "CI", type: "City" },
+    ];
+    const withDfs = () => {
+      const list = vi.fn(async () => CI);
+      dfs.client = { locations: { list } };
+      return list;
+    };
+    const post = (siteId: string, body: unknown) => listRoute.POST(req("POST", `/${siteId}/mots-cles`, body), ctx<Parameters<typeof listRoute.POST>[1]>({ siteId }));
+    const patch = (siteId: string, keywordId: string, body: unknown) =>
+      itemRoute.PATCH(req("PATCH", `/${siteId}/mots-cles/${keywordId}`, body), ctx<Parameters<typeof itemRoute.PATCH>[1]>({ siteId, keywordId }));
+
+    it("ajout avec ville : code et libellé enregistrés, liste des lieux demandée dans le pays du site", async () => {
+      const list = withDfs();
+      const site = await mkSite({ country: "ci" });
+      const res = await post(site.id, { query: "agence web", city: "abidjan" });
+      expect(res.status).toBe(201);
+      expect(await json<AddReport>(res)).toMatchObject({ added: 1 });
+      expect(list).toHaveBeenCalledWith("CI");
+      expect(await db.prisma.seoKeyword.findFirstOrThrow({ where: { seoSiteId: site.id } })).toMatchObject({ locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" });
+      // Un second ajout dans le même pays réutilise la liste mise en cache.
+      expect((await post(site.id, { query: "agence seo", city: "Bouake" })).status).toBe(201);
+      expect(list).toHaveBeenCalledTimes(1);
+      const dto = (await json<SiteKeywordsDto>(await listRoute.GET(req("GET", `/${site.id}/mots-cles`), ctx<Parameters<typeof listRoute.GET>[1]>({ siteId: site.id })))).keywords.find((k) => k.query === "agence seo");
+      expect(dto).toMatchObject({ locationCode: 1003, locationLabel: "Bouaké, Vallée du Bandama, Côte d'Ivoire" });
+    });
+
+    it("sans ville : lieu du site (locationCode nul) et aucun appel à DataForSEO, même non configuré", async () => {
+      const site = await mkSite();
+      expect((await post(site.id, { query: "sans ville", city: "  " })).status).toBe(201);
+      expect(await db.prisma.seoKeyword.findFirstOrThrow({ where: { seoSiteId: site.id } })).toMatchObject({ locationCode: null, locationLabel: null });
+    });
+
+    it("ville introuvable : 400 et rien d'écrit", async () => {
+      withDfs();
+      const site = await mkSite();
+      const res = await post(site.id, { query: "agence web", city: "Atlantis" });
+      expect(res.status).toBe(400);
+      const { error } = await json<{ error: string }>(res);
+      expect(error).toContain("introuvable");
+      expect(error).toContain("vérifiez l'orthographe");
+      expect(await db.prisma.seoKeyword.count()).toBe(0);
+    });
+
+    it("DataForSEO non configuré et ville saisie : refus propre, rien d'écrit", async () => {
+      const site = await mkSite();
+      const res = await post(site.id, { query: "agence web", city: "Abidjan" });
+      expect(res.status).toBe(503);
+      expect((await json<{ error: string }>(res)).error).toBe("La recherche de ville n'est pas disponible : DataForSEO n'est pas configuré sur ce serveur.");
+      expect(await db.prisma.seoKeyword.count()).toBe(0);
+    });
+
+    it("ajout en masse : une ville introuvable refuse tout l'envoi", async () => {
+      withDfs();
+      const site = await mkSite();
+      const res = await post(site.id, { items: [{ query: "mot un", city: "Abidjan" }, { query: "mot deux", city: "Nulle part" }] });
+      expect(res.status).toBe(400);
+      expect(await db.prisma.seoKeyword.count()).toBe(0);
+    });
+
+    it("import avec une ville commune : tous les mots-clés du fichier sont suivis dans cette ville", async () => {
+      withDfs();
+      const site = await mkSite();
+      const res = await importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, { content: "mot un\nmot deux\n", filename: "x.txt", city: "Bouaké" }), ctx<Parameters<typeof importRoute.POST>[1]>({ siteId: site.id }));
+      expect(res.status).toBe(201);
+      expect(await json<ImportReport>(res)).toMatchObject({ added: 2 });
+      const rows = await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id } });
+      expect(rows.map((r) => r.locationCode)).toEqual([1003, 1003]);
+      // Ville introuvable : 400, rien d'ajouté.
+      const bad = await importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, { content: "mot trois", filename: "y.txt", city: "Nulle part" }), ctx<Parameters<typeof importRoute.POST>[1]>({ siteId: site.id }));
+      expect(bad.status).toBe(400);
+      expect(await db.prisma.seoKeyword.count()).toBe(2);
+    });
+
+    it("modification de la ville puis effacement : retour au lieu du site ; GET donne le lieu propre et celui du site", async () => {
+      withDfs();
+      const site = await mkSite({ country: "ci" });
+      await post(site.id, { query: "agence web" });
+      const row = await db.prisma.seoKeyword.findFirstOrThrow({ where: { seoSiteId: site.id } });
+      const get = async () =>
+        json<SiteKeywordDto & { siteLocationCode: number | null }>(
+          await itemRoute.GET(req("GET", `/${site.id}/mots-cles/${row.id}`), ctx<Parameters<typeof itemRoute.GET>[1]>({ siteId: site.id, keywordId: row.id })),
+        );
+      expect(await get()).toMatchObject({ locationCode: null, locationLabel: null, siteLocationCode: 2384 });
+
+      const changed = await patch(site.id, row.id, { city: "Bouaké" });
+      expect(changed.status).toBe(200);
+      expect(await json<SiteKeywordDto>(changed)).toMatchObject({ locationCode: 1003, locationLabel: "Bouaké, Vallée du Bandama, Côte d'Ivoire" });
+      expect(await get()).toMatchObject({ locationCode: 1003, siteLocationCode: 2384 });
+
+      // Ville introuvable : 400 et le lieu précédent est conservé.
+      expect((await patch(site.id, row.id, { city: "Atlantis" })).status).toBe(400);
+      expect((await db.prisma.seoKeyword.findFirstOrThrow({ where: { id: row.id } })).locationCode).toBe(1003);
+
+      for (const empty of ["", null]) {
+        await patch(site.id, row.id, { city: "Abidjan" });
+        const cleared = await patch(site.id, row.id, { city: empty });
+        expect(cleared.status).toBe(200);
+        expect(await json<SiteKeywordDto>(cleared)).toMatchObject({ locationCode: null, locationLabel: null });
+        expect(await db.prisma.seoKeyword.findFirstOrThrow({ where: { id: row.id } })).toMatchObject({ locationCode: null, locationLabel: null });
+      }
+      expect((await itemRoute.GET(req("GET", `/${site.id}/mots-cles/inconnu`), ctx<Parameters<typeof itemRoute.GET>[1]>({ siteId: site.id, keywordId: "inconnu" }))).status).toBe(404);
+    });
+
+    it("modification de la ville sans DataForSEO : refus, lieu inchangé ; effacer la ville reste possible", async () => {
+      const site = await mkSite();
+      const kw = await db.prisma.seoKeyword.create({ data: { siteId: site.id, seoSiteId: site.id, siteDomain: "exemple.com", query: "mot", status: "TRACKED", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire" } });
+      const refused = await patch(site.id, kw.id, { city: "Bouaké" });
+      expect(refused.status).toBe(503);
+      expect((await db.prisma.seoKeyword.findFirstOrThrow({ where: { id: kw.id } })).locationCode).toBe(1001);
+      expect((await patch(site.id, kw.id, { city: "" })).status).toBe(200);
+      expect((await db.prisma.seoKeyword.findFirstOrThrow({ where: { id: kw.id } })).locationCode).toBeNull();
+    });
   });
 });

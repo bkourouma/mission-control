@@ -56,7 +56,8 @@ describe("GET robots", () => {
     const dto = (await res.json()) as BotsDto;
     expect(dto).toMatchObject({ days: 28, hasData: false, everHadData: false, bots: [], daily: [], topAiPages: [], statuses: [], errorPages: [], missedPages: [], hasGscData: false });
     expect(dto.totals.hits).toBe(0);
-    expect(dto.range.to).toBe(day(0));
+    // Jours pleins seulement : la période s'arrête hier, le jour en cours est exclu.
+    expect(dto.range).toEqual({ from: day(28), to: day(1) });
   });
 
   it("passages hors période : hasData faux mais everHadData vrai", async () => {
@@ -98,6 +99,7 @@ describe("GET robots", () => {
     expect(dto.bots[1]).toMatchObject({ publisher: "OpenAI", lastDay: day(1) });
     const gpt = dto.daily.find((s) => s.bot === "GPTBot")!;
     expect(gpt.points).toHaveLength(28);
+    expect(gpt.points.some((p) => p.date === day(0))).toBe(false);
     expect(gpt.points.find((p) => p.date === day(1))?.value).toBe(10);
     expect(gpt.points.find((p) => p.date === day(2))?.value).toBe(4);
     expect(gpt.points.find((p) => p.date === day(5))?.value).toBe(0);

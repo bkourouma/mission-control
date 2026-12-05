@@ -1,6 +1,8 @@
 /**
  * Équivalence : la lecture de la courbe de CTR par les fonctions partagées de `rank-ctr.ts` ne change aucun gain des Actions.
- * Les « anciennes » implémentations ci-dessous sont des COPIES FIGÉES du code d'avant le changement (référence indépendante).
+ * Les « anciennes » implémentations ci-dessous sont des COPIES FIGÉES du code d'avant le changement de courbe (référence indépendante),
+ * sauf la branche du mot-clé suivi, qui recopie désormais les paliers de cible : ce test prouve la LECTURE DE LA COURBE ; la preuve des
+ * paliers est dans `opportunity.test.ts`.
  */
 import { describe, expect, it } from "vitest";
 import { ctrAt } from "@/lib/seo/rank-ctr";
@@ -60,7 +62,10 @@ function oldGain(rule: string, r: Record<string, number | null>, curve: readonly
     const vol = num(r.volume_mensuel);
     if (vol === null) return null;
     const now = num(r.position_actuelle);
-    g = vol * (oldCtrAt(curve, 10) - (now === null ? 0 : oldCtrAt(curve, now)));
+    // Cible par paliers sur la position arrondie (voir `trackedKeywordTargetPosition`) ; la courbe, elle, reste celle d'avant.
+    const rounded = now === null ? null : Math.round(now);
+    const target = rounded === null || rounded < 1 || rounded > 10 ? 10 : rounded >= 4 ? 3 : rounded >= 2 ? 1 : null;
+    g = target === null ? 0 : vol * (oldCtrAt(curve, target) - (now === null ? 0 : oldCtrAt(curve, now)));
   } else return null;
   return Number.isFinite(g) && g > 0 ? g : 0;
 }

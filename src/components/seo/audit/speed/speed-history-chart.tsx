@@ -21,7 +21,7 @@ export function SpeedHistoryChart({ points, className }: { points: SpeedHistoryP
       <section className="min-w-0 rounded-xl border border-border bg-card p-4">
         <h3 className="mb-3 text-sm font-semibold">Note de laboratoire dans le temps</h3>
         {hasEnoughSpeedPoints(score) ? (
-          <TrendChart series={score} formatValue={(v) => formatVital("labScore", v)} height={220} showPrevious={false} emptyLabel={SPEED_CHART_EMPTY} />
+          <TrendChart series={score} formatValue={(v) => formatVital("labScore", v)} height={220} showPrevious={false} stepLabel="par mesure" emptyLabel={SPEED_CHART_EMPTY} />
         ) : (
           <Empty />
         )}
@@ -29,7 +29,7 @@ export function SpeedHistoryChart({ points, className }: { points: SpeedHistoryP
       <section className="min-w-0 rounded-xl border border-border bg-card p-4">
         <h3 className="mb-3 text-sm font-semibold">LCP dans le temps</h3>
         {hasEnoughSpeedPoints(lcp) ? (
-          <TrendChart series={lcp} formatValue={(v) => formatVital("lcp", v)} height={220} showPrevious={false} emptyLabel={SPEED_CHART_EMPTY} />
+          <TrendChart series={lcp} formatValue={(v) => formatVital("lcp", v)} height={220} showPrevious={false} stepLabel="par mesure" emptyLabel={SPEED_CHART_EMPTY} />
         ) : (
           <Empty />
         )}

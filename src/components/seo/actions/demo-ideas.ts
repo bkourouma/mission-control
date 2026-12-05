@@ -43,13 +43,13 @@ const SEEDS: readonly Seed[] = [
     type: "strategy", source: "gsc", priority: "high", page: "/services/referencement", keyword: "agence seo montréal", hoursAgo: 5,
     title: "Viser la première page sur « agence seo montréal »",
     rule: "striking-distance",
-    rationale: { position_moyenne: 8.4, impressions: 1250, clics: 14, ctr_pct: 1.1, ctr_attendu_pct: 3.5 },
+    rationale: { position_moyenne: 8.4, impressions: 1250, clics: 14, ctr_pct: 1.1, ctr_attendu_pct: 2.5 },
   },
   {
     type: "content", source: "gsc", priority: "high", page: "/blog/audit-seo", keyword: null, hoursAgo: 9,
     title: "Réécrire le titre et la description de l'article sur l'audit SEO",
     rule: "low-ctr",
-    rationale: { position_moyenne: 4.2, impressions: 3400, ctr_pct: 1.1, ctr_attendu_pct: 3.5 },
+    rationale: { position_moyenne: 4.2, impressions: 3400, ctr_pct: 1.1, ctr_attendu_pct: 7 },
   },
   {
     type: "semantic", source: "writing", priority: "medium", page: "/services/referencement-local", keyword: "seo local", hoursAgo: 20,
@@ -152,7 +152,7 @@ const FRESH_SEED: Seed = {
   type: "content", source: "gsc", priority: "high", page: "/blog/seo-local", keyword: "seo local gratuit", hoursAgo: 0,
   title: "Répondre à la demande croissante sur « seo local gratuit »",
     rule: "low-ctr",
-  rationale: { position_moyenne: 9.7, impressions: 1680, ctr_pct: 0.9, ctr_attendu_pct: 3 },
+  rationale: { position_moyenne: 9.7, impressions: 1680, ctr_pct: 0.9, ctr_attendu_pct: 1.8 },
 };
 
 const PRIORITY_RANK: Record<IdeaPriority, number> = { high: 0, medium: 1, low: 2 };

@@ -66,6 +66,7 @@ function ChartSlot({
         showPrevious={compare}
         markers={markers}
         markerSnapDays={WEEK_MARKER_SNAP_DAYS}
+        stepLabel="par semaine"
         formatValue={(v) => formatIndicator(indicator, v)}
         emptyLabel="Aucune valeur pour cet indicateur."
       />

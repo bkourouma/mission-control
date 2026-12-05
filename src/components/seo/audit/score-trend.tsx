@@ -23,7 +23,7 @@ export function ScoreTrend({ points, height = 220, className }: { points: ScoreP
   }
   return (
     <div className={cn("rounded-xl border border-border bg-card p-4", className)}>
-      <TrendChart series={series} formatValue={formatScore} height={height} showPrevious={false} emptyLabel={SCORE_TREND_EMPTY} />
+      <TrendChart series={series} formatValue={formatScore} height={height} showPrevious={false} stepLabel="par audit" emptyLabel={SCORE_TREND_EMPTY} />
     </div>
   );
 }

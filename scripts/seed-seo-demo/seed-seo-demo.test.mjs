@@ -240,6 +240,21 @@ describe("jeu de démonstration SEO", () => {
     // Idées écrites à la main : score calculé par la vraie fonction (règle inconnue : null), jamais une valeur au hasard.
     for (const i of ideas.filter((x) => x.rule?.startsWith("demo-"))) expect(i.opportunityScore).toBeNull();
 
+
+    // Courbe de clics écrite : celle du vrai calcul de production, donc 20 points dans [0, 1] qui ne remontent jamais.
+    const curves = await db.prisma.seoCtrCurve.findMany({ where: { siteId: RICH } });
+    expect(curves.map((c) => c.device).sort()).toEqual(["all", "desktop", "mobile"]);
+    for (const c of curves) {
+      const points = JSON.parse(c.points);
+      expect(points, c.device).toHaveLength(20);
+      for (const p of points) {
+        expect(p, c.device).toBeGreaterThanOrEqual(0);
+        expect(p, c.device).toBeLessThanOrEqual(1);
+      }
+      for (let k = 1; k < points.length; k++) expect(points[k], `${c.device} position ${k + 1}`).toBeLessThanOrEqual(points[k - 1]);
+      expect(c.sampleImpressions, c.device).toBeGreaterThan(0);
+    }
+
     // Backlinks : relus avec les vraies fonctions des routes « domaines » et « liens ».
     const { defaultBacklinksDeps } = await import("@/lib/seo/backlinks/deps");
     const { getDomainsPage, getLinksPage } = await import("@/lib/seo/backlinks/service");
@@ -261,7 +276,6 @@ describe("jeu de démonstration SEO", () => {
     const scoredLinks = links.items.filter((l) => l.spamScore !== null);
     expect(scoredLinks.some((l) => l.spamScore >= SPAM_WATCH_THRESHOLD)).toBe(true);
     expect(scoredLinks.some((l) => l.spamScore < SPAM_WATCH_THRESHOLD)).toBe(true);
-    if (process.env.SEED_DEBUG) console.log("SPAM", scored.length, watch.length, healthy.length, domains.total, scoredLinks.length, links.total);
   }, 600_000);
 
   it("refuse de s'exécuter avec NODE_ENV=production, sans rien écrire", async () => {

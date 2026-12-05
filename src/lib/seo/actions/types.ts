@@ -77,7 +77,8 @@ export function ideaDedupKey(o: { siteId: string; rule: string; subject: string 
 export type OpportunityEffort = "small" | "medium" | "large";
 
 /**
- * Décomposition du score d'opportunité : score = gainClicks × valuePerResult ÷ effortDivisor (arrondi à 0,1).
+ * Décomposition du score d'opportunité : le score est calculé sur le gain brut (gain × valuePerResult ÷ effortDivisor) puis arrondi à 0,1.
+ * `gainClicks` est arrondi à 0,1, sauf un gain positif inférieur à 0,05 qui reste non arrondi (il ne doit pas devenir 0).
  * `score` et `gainClicks` valent null quand le gain n'est pas estimable (« score non calculé »).
  */
 export interface OpportunityBreakdown {

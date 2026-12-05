@@ -206,6 +206,9 @@ describe("score d'opportunité", () => {
   });
   it("gain nul, gain inconnu, décomposition absente", () => {
     expect(opportunityBreakdownText({ opportunity: bd({ gainClicks: 0, score: 0 }) })).toContain("Aucun gain de clics estimable");
+    expect(norm(opportunityBreakdownText({ rule: "striking-distance", rationale: { impressions: 900 }, opportunity: bd({ gainClicks: 0, score: 0 }) }) ?? "")).toBe(
+      "Gain non chiffré : d'après la courbe de clics, le taux de clics actuel atteint déjà celui attendu à la position visée. Pour mémoire, valeur 1 (aucun objectif métier) ; effort moyen (2).",
+    );
     expect(opportunityBreakdownText({ opportunity: bd({ gainClicks: null, score: null }) })).toContain("Gain non estimable");
     expect(opportunityBreakdownText({ opportunity: null })).toBeNull();
   });

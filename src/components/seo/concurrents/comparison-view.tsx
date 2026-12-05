@@ -150,7 +150,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
             })}
           </div>
         )}
-        <TrendChart series={chartSeries} formatValue={formatVisibility} showPrevious={false} emptyLabel="Aucune visibilité relevée sur cette période." />
+        <TrendChart series={chartSeries} stepLabel="par semaine" formatValue={formatVisibility} showPrevious={false} emptyLabel="Aucune visibilité relevée sur cette période." />
         {competitorSeries.length > MAX_COMPETITOR_LINES && (
           <InlineNote>La courbe affiche votre site et trois concurrents au plus (par défaut, les trois plus visibles).</InlineNote>
         )}

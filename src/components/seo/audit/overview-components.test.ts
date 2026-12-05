@@ -100,6 +100,8 @@ describe("ScoreTrend", () => {
     const h = html(createElement(ScoreTrend, { points: FIXTURE_SCORE_POINTS }));
     expect(h).toContain("Score de santé");
     expect(h).toContain("<table");
+    expect(h).toContain("Score de santé par audit");
+    expect(h).not.toContain("par jour");
   });
 });
 

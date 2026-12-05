@@ -12,7 +12,8 @@
  *    - low-ctr : impressions × (CTR attendu à la position moyenne − CTR actuel) ;
  *    - cannibalization : impressions × (CTR deux positions plus haut − CTR à la position moyenne) ;
  *    - serp-feature-gap : volume cumulé × 2 % (part prudente de clics captée par l'élément) ; volume inconnu : non estimable ;
- *    - tracked-keyword-without-document : volume mensuel × (CTR en position 10 − CTR actuel) ; volume inconnu : non estimable ;
+ *    - tracked-keyword-without-document : volume mensuel × (CTR à la cible − CTR actuel), cible par paliers sur la position arrondie
+ *      (`trackedKeywordTargetPosition` : 10 si inconnue ou hors 1 à 10, 3 de 4 à 10, 1 de 2 à 3, aucun gain en 1) ; volume inconnu : non estimable ;
  *    - low-engagement : sessions × la moitié de l'écart entre le taux de conversion du site et celui de la page ;
  *    - règles d'audit technique, liens internes, qualité de contenu et sujets manquants : la justification ne porte aucun
  *      chiffre de trafic, le gain est fixé à 0 (score 0) plutôt qu'inventé ;
@@ -40,8 +41,21 @@ export const STRIKING_DEFAULT_TARGET_POSITION = 3;
 export const CANNIBALIZATION_POSITIONS_GAINED = 2;
 /** Élément de la page de résultats : part des recherches cumulées qui deviennent des clics. */
 export const SERP_FEATURE_CLICK_SHARE = 0.02;
-/** Mot-clé suivi sans contenu : position raisonnable visée par une première page. */
+/** Mot-clé suivi sans contenu : position raisonnable visée par une première page (position inconnue ou au-delà de la page 1). */
 export const NEW_CONTENT_TARGET_POSITION = 10;
+/** Mot-clé suivi déjà dans les 10 premiers résultats : on vise le top 3. */
+export const TOP3_TARGET_POSITION = 3;
+/** Mot-clé suivi déjà dans le top 3 : on vise la première position. */
+export const FIRST_POSITION = 1;
+
+/** Cible d'un mot-clé suivi (position arrondie) : inconnue, < 1 ou ≥ 11 → 10 ; 4 à 10 → 3 ; 2 à 3 → 1 ; 1 → null (aucun gain). */
+export function trackedKeywordTargetPosition(position: number | null): number | null {
+  if (position === null || !Number.isFinite(position)) return NEW_CONTENT_TARGET_POSITION;
+  const p = Math.round(position);
+  if (p < FIRST_POSITION || p > NEW_CONTENT_TARGET_POSITION) return NEW_CONTENT_TARGET_POSITION;
+  if (p > TOP3_TARGET_POSITION) return TOP3_TARGET_POSITION;
+  return p >= 2 ? FIRST_POSITION : null;
+}
 /** Faible engagement : part de l'écart de conversion avec le site qui peut être rattrapée. */
 export const ENGAGEMENT_GAP_SHARE = 0.5;
 /** Valeur d'un résultat quand le site n'a aucun objectif métier valorisé. */
@@ -220,7 +234,8 @@ export function estimateGainClicks(rule: string | null, rationale: IdeaRationale
       const volume = num(r.volume_mensuel);
       if (volume === null) return null;
       const now = num(r.position_actuelle);
-      gain = volume * (ctrAtPosition(curve, NEW_CONTENT_TARGET_POSITION) - (now === null ? 0 : ctrAtPosition(curve, now)));
+      const target = trackedKeywordTargetPosition(now);
+      gain = target === null ? 0 : volume * (ctrAtPosition(curve, target) - (now === null ? 0 : ctrAtPosition(curve, now)));
       break;
     }
     case "low-engagement": {
@@ -302,7 +317,8 @@ export function computeOpportunity(input: OpportunityInput, ctx: OpportunityCont
   const effortDivisor = EFFORT_DIVISORS[effort];
   const value = resolveValuePerResult(input.page, ctx.goals);
   const rawGain = estimateGainClicks(input.rule, input.rationale, ctx.curve);
-  const gainClicks = rawGain === null ? null : round1(rawGain);
+  // Un gain réel positif que l'arrondi ramènerait à 0 reste tel quel : la carte ne doit pas dire « atteint déjà ».
+  const gainClicks = rawGain === null ? null : rawGain > 0 && round1(rawGain) === 0 ? rawGain : round1(rawGain);
   const raw = rawGain === null ? null : (rawGain * value.value) / effortDivisor;
   const score = raw === null || !Number.isFinite(raw) ? null : round1(Math.max(0, raw));
   return {

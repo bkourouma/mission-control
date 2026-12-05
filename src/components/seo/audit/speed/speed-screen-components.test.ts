@@ -103,5 +103,7 @@ describe("SpeedHistoryChart", () => {
     const out = html(createElement(SpeedHistoryChart, { points: [historyPoint("2026-10-01"), historyPoint("2026-10-02")] }));
     expect(out).not.toContain("Pas encore assez de mesures");
     expect(out).toContain("LCP dans le temps");
+    expect(out).toContain("par mesure");
+    expect(out).not.toContain("par jour");
   });
 });

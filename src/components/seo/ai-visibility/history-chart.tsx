@@ -16,7 +16,7 @@ export function HistoryChart({ history }: { history: VisibilityHistoryPoint[] })
       </h2>
       <p className="mb-3 mt-1 text-sm text-muted-foreground">Part des réponses qui citent votre site, relevé après relevé.</p>
       {enough ? (
-        <TrendChart series={[series]} showPrevious={false} height={220} formatValue={(v) => formatScorePercent(v)} emptyLabel="Pas encore assez de relevés." />
+        <TrendChart series={[series]} showPrevious={false} height={220} stepLabel="par relevé" formatValue={(v) => formatScorePercent(v)} emptyLabel="Pas encore assez de relevés." />
       ) : (
         <p className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">Lancez au moins deux relevés pour voir une courbe d&apos;évolution.</p>
       )}

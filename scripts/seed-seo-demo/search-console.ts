@@ -12,7 +12,8 @@
  */
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { rebuildGscAggregates } from "@/lib/seo/gsc-aggregates";
-import { ANOMALY_DAYS_AGO, BOOST_APPLIED_DAYS_AGO, BOOSTED_PAGE, QUERIES, urlOf } from "./catalogue";
+import { CTR_CURVE_DEVICES, calibrateCurves, parseBrandTerms } from "@/lib/seo/rank-ctr-calibration";
+import { ANOMALY_DAYS_AGO, BOOST_APPLIED_DAYS_AGO, BOOSTED_PAGE, BRAND_TERMS, QUERIES, urlOf } from "./catalogue";
 import { addDays, at, chunks, clamp, daysBetween, daysFrom, isoWeekday, mondayOf, rngFor, round } from "./outils";
 
 /** Dernier jour Search Console disponible (décalage habituel de Google). */
@@ -102,21 +103,6 @@ export function buildGscRows(siteId: string, today: string): { rows: GscRowInput
   return { rows, firstDay, lastDay };
 }
 
-/** CTR moyen par position arrondie (1 à 20) sur les lignes fournies ; position sans donnée = valeur de référence. */
-export function ctrPoints(rows: readonly GscRowInput[]): { points: number[]; impressions: number } {
-  const clicks = new Array(20).fill(0) as number[];
-  const impressions = new Array(20).fill(0) as number[];
-  let total = 0;
-  for (const r of rows) {
-    const p = Math.round(r.position);
-    if (p < 1 || p > 20) continue;
-    clicks[p - 1]! += r.clicks;
-    impressions[p - 1]! += r.impressions;
-    total += r.impressions;
-  }
-  return { points: impressions.map((imp, i) => round(imp >= 50 ? clicks[i]! / imp : BASE_CTR[i]!, 4)), impressions: total };
-}
-
 export async function seedSearchConsole(prisma: PrismaClient, siteId: string, today: string): Promise<GscSeedResult> {
   const { rows, firstDay, lastDay } = buildGscRows(siteId, today);
   for (const part of chunks(rows, 2_000)) await prisma.gscRow.createMany({ data: part });
@@ -184,18 +170,13 @@ export async function seedSearchConsole(prisma: PrismaClient, siteId: string, to
     ],
   });
 
-  // Courbe de clics calibrée sur les 90 derniers jours (tous appareils, ordinateur, mobile).
+  // Courbe de clics calibrée sur les 90 derniers jours : le VRAI calcul de production (`calibrateCurves`, comme `recomputeCtrCurves`
+  // de rank-ctr-store.ts : mêmes lignes, requêtes de marque exclues via les termes du site, lissage et décroissance garantie).
   const recent = rows.filter((r) => r.date >= addDays(lastDay, -89));
-  const curves = [
-    { device: "all", rows: recent },
-    { device: "desktop", rows: recent.filter((r) => r.device === "DESKTOP") },
-    { device: "mobile", rows: recent.filter((r) => r.device === "MOBILE") },
-  ];
+  const calibrated = calibrateCurves(recent, parseBrandTerms(JSON.stringify(BRAND_TERMS)));
+  const curves = CTR_CURVE_DEVICES.map((device) => ({ device, curve: calibrated[device] }));
   await prisma.seoCtrCurve.createMany({
-    data: curves.map((c) => {
-      const { points, impressions } = ctrPoints(c.rows);
-      return { siteId, device: c.device, points: JSON.stringify(points), sampleImpressions: impressions, computedAt: at(today, 0, 3, 30) };
-    }),
+    data: curves.map((c) => ({ siteId, device: c.device, points: JSON.stringify(c.curve.points), sampleImpressions: c.curve.sampleImpressions, computedAt: at(today, 0, 3, 30) })),
   });
 
   return { rows: rows.length, days: perDay.size, ga4Rows: gaRows.length, firstDay, lastDay };

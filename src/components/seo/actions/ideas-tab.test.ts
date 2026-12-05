@@ -26,6 +26,7 @@ describe("IdeasTab (premier rendu)", () => {
     expect(h).toContain("Actualiser");
     expect(h).toContain("Dernière actualisation :");
     expect(h).toContain("sans frais");
+    expect(h).toContain("classées par priorité (haute, moyenne, basse), puis par score d&#x27;opportunité, de la plus rentable à la moins rentable.");
   });
   it("pastilles-boutons de type avec aria-pressed et libellés", () => {
     for (const t of IDEA_TYPES) expect(h).toContain(IDEA_TYPE_LABELS[t]);

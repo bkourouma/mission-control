@@ -15,6 +15,7 @@ import {
   parseCtrCurve,
   resolveValuePerResult,
   ruleOfDedupKey,
+  trackedKeywordTargetPosition,
   type OpportunityGoal,
 } from "./opportunity";
 
@@ -92,10 +93,29 @@ describe("gain de clics par règle", () => {
     expect(estimateGainClicks("serp-feature-gap", { volume_cumule: 5000 }, null)).toBeCloseTo(100, 6);
     expect(estimateGainClicks("serp-feature-gap", { volume_cumule: null }, null)).toBeNull();
   });
-  it("tracked-keyword-without-document : volume × (CTR position 10 − CTR actuel)", () => {
-    expect(estimateGainClicks("tracked-keyword-without-document", { volume_mensuel: 1000, position_actuelle: null }, null)).toBeCloseTo(18, 6);
-    expect(estimateGainClicks("tracked-keyword-without-document", { volume_mensuel: 1000, position_actuelle: 5 }, null)).toBe(0);
-    expect(estimateGainClicks("tracked-keyword-without-document", { volume_mensuel: null }, null)).toBeNull();
+  it("tracked-keyword-without-document : volume × (CTR à la cible par paliers − CTR actuel)", () => {
+    const g = (position_actuelle: number | null, volume_mensuel: number | null = 1000) =>
+      estimateGainClicks("tracked-keyword-without-document", { volume_mensuel, position_actuelle }, null);
+    expect(g(null)).toBeCloseTo(18, 6);
+    expect(g(null)).toBeCloseTo(1000 * ctrAtPosition(null, 10), 9);
+    expect(g(7, 1900)).toBeCloseTo(1900 * (ctrAtPosition(null, 3) - ctrAtPosition(null, 7)), 9);
+    expect(g(7, 1900)).toBeGreaterThan(0);
+    expect(g(3)).toBeCloseTo(1000 * (ctrAtPosition(null, 1) - ctrAtPosition(null, 3)), 9);
+    expect(g(3)).toBeGreaterThan(0);
+    expect(g(1)).toBe(0);
+    expect(g(15, 1900)).toBe(1900 * (ctrAtPosition(null, 10) - ctrAtPosition(null, 15)));
+    expect(g(null, null)).toBeNull();
+  });
+  it("trackedKeywordTargetPosition : paliers sur la position arrondie", () => {
+    const t = trackedKeywordTargetPosition;
+    expect([t(null), t(Number.NaN), t(0.4), t(0)]).toEqual([10, 10, 10, 10]);
+    expect([t(10), t(4), t(10.4), t(3.6)]).toEqual([3, 3, 3, 3]);
+    expect([t(3.4), t(3), t(2), t(1.5)]).toEqual([1, 1, 1, 1]);
+    expect([t(10.6), t(11), t(15), t(40)]).toEqual([10, 10, 10, 10]);
+    expect([t(1), t(1.4), t(0.6)]).toEqual([null, null, null]);
+    // 3,4 est lu en 3 par la courbe : le gain n'est pas faussement nul.
+    expect(estimateGainClicks("tracked-keyword-without-document", { volume_mensuel: 1000, position_actuelle: 3.4 }, null)).toBeGreaterThan(0);
+    expect(estimateGainClicks("tracked-keyword-without-document", { volume_mensuel: 1000, position_actuelle: 1.4 }, null)).toBe(0);
   });
   it("low-engagement : sessions × moitié de l'écart de conversion", () => {
     const g = estimateGainClicks("low-engagement", { sessions: 2000, taux_conversion_page_pct: 1, taux_conversion_site_pct: 3, periode_jours: 30 }, null);
@@ -243,3 +263,34 @@ describe("computeOpportunity", () => {
     }
   });
 });
+
+describe("computeOpportunity : mot-clé suivi par paliers, score", () => {
+  const run = (position_actuelle: number | null, volume_mensuel = 1900) =>
+    computeOpportunity({ rule: "tracked-keyword-without-document", page: "/location", rationale: { volume_mensuel, position_actuelle } });
+  it("positions 1, 3, 5, 7, 10 : score > 0 sauf en position 1", () => {
+    expect(run(1).gainClicks).toBe(0);
+    expect(run(1).score).toBe(0);
+    for (const p of [3, 5, 7, 10]) {
+      expect(run(p).score, `position ${p}`).toBeGreaterThan(0);
+    }
+  });
+  it("position 7 : gain chiffré attendu", () => {
+    const expected = Math.round(1900 * (ctrAtPosition(null, 3) - ctrAtPosition(null, 7)) * 10) / 10;
+    expect(run(7).gainClicks).toBe(expected);
+  });
+});
+
+describe("computeOpportunity : gain réel positif arrondi à 0", () => {
+  it("garde la valeur non arrondie, score arrondi à 0", () => {
+    // 0,03 clic : volume 3 × (CTR position 10 − 0) ≈ 0,054 → on prend un volume qui donne ≈ 0,03.
+    const volume = 0.03 / ctrAtPosition(null, 10);
+    const r = computeOpportunity({ rule: "tracked-keyword-without-document", page: "/p", rationale: { volume_mensuel: volume, position_actuelle: null } });
+    expect(r.gainClicks).toBeGreaterThan(0);
+    expect(r.gainClicks).toBeLessThan(0.05);
+    expect(r.score).toBe(0);
+  });
+  it("un gain arrondi non nul reste arrondi à 0,1", () => {
+    expect(computeOpportunity({ rule: "serp-feature-gap", page: null, rationale: { volume_cumule: 6 } }).gainClicks).toBe(0.1);
+  });
+});
+

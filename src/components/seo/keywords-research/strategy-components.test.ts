@@ -127,11 +127,59 @@ describe("TopicMap", () => {
     expect(h).not.toContain("Mots-clés non rattachés");
   });
 
-  it("mots-clés non rattachés : liste avec volume", () => {
+  it("mots-clés à part : liste avec volume", () => {
     const h = html(createElement(TopicMap, { result: DEMO_STRATEGY }));
-    expect(h).toContain("Mots-clés non rattachés");
+    expect(h).toContain("Mots-clés à part");
     expect(h).toContain("rank math");
     expect(h).toContain("5 400 / mois");
+  });
+
+  it("écartés (hors sujet) : liste repliée avec la raison, hors des cartes", () => {
+    const h = html(createElement(TopicMap, { result: DEMO_STRATEGY }));
+    expect(h).toContain("Écartés (hors sujet) · 2");
+    expect(h).toContain("agence de voyage");
+    expect(h).toContain("« voyage » oriente vers un autre sujet");
+    expect(h.indexOf("agence de voyage")).toBeGreaterThan(h.lastIndexOf("<article"));
+    expect(h).not.toContain("ancienne méthode");
+  });
+
+  it("page pilier seulement au-dessus du seuil : sujet de 2 mots-clés en page principale, d'un seul en page unique", () => {
+    const k = (keyword: string, volume: number) => ({ keyword, volume, difficulty: 20 });
+    const result: ContentStrategyResult = {
+      ...DEMO_STRATEGY,
+      topics: [
+        { id: "a", label: "logiciel gestion scolaire", keywords: [k("logiciel gestion scolaire", 90), k("logiciel scolaire", 20), k("gestion scolaire", 70)], pillar: { ...k("logiciel gestion scolaire", 90), sharedUrls: [] }, subpages: [k("gestion scolaire", 70), k("logiciel scolaire", 20)], supports: [k("logiciel de gestion des inscriptions", 5)] },
+        { id: "b", label: "paiement scolarité", keywords: [k("paiement scolarité", 30), k("paiement scolarité mobile money", 10)], pillar: { ...k("paiement scolarité", 30), sharedUrls: [] }, subpages: [k("paiement scolarité mobile money", 10)] },
+        { id: "c", label: "emploi du temps", keywords: [k("emploi du temps", 10)], pillar: { ...k("emploi du temps", 10), sharedUrls: [] }, subpages: [] },
+      ],
+    };
+    const h = html(createElement(TopicMap, { result, onHandoff: () => undefined }));
+    expect((h.match(/>Page pilier</g) ?? []).length).toBe(1);
+    expect((h.match(/>Page principale</g) ?? []).length).toBe(1);
+    expect((h.match(/>Page unique</g) ?? []).length).toBe(1);
+    expect((h.match(/Rédiger la page pilier/g) ?? []).length).toBe(1);
+    expect(h).toContain("1 page de soutien");
+    expect(h).toContain("logiciel de gestion des inscriptions");
+  });
+
+  it("ancienne stratégie enregistrée (23 sujets d'un seul mot-clé, format 1) : affichée, avertissement, aucune « page pilier »", () => {
+    const one = (keyword: string) => ({ id: keyword, label: keyword, keywords: [{ keyword, volume: 10, difficulty: null }], pillar: { keyword, volume: 10, difficulty: null, sharedUrls: [] }, subpages: [] });
+    const legacy: ContentStrategyResult = {
+      seeds: ["logiciel gestion scolaire"],
+      topics: ["deco bulletin scolaire", "ecole de commerce et de gestion ecg", ...Array.from({ length: 21 }, (_, i) => `mot ${i}`)].map(one),
+      unassigned: [{ keyword: "sans relevé", volume: 5, difficulty: null }],
+      similarity: 3,
+      generatedAt: "2026-12-05T09:00:00.000Z",
+    };
+    const h = html(createElement(TopicMap, { result: legacy, onHandoff: () => undefined }));
+    expect((h.match(/<article/g) ?? []).length).toBe(23);
+    expect(h).toContain("deco bulletin scolaire");
+    expect(h).toContain("ancienne méthode");
+    expect(h).not.toContain(">Page pilier<");
+    expect(h).not.toContain("Rédiger la page pilier");
+    expect(h).toContain("Mots-clés non rattachés");
+    expect(h).toContain("3 adresses communes sur 10");
+    expect(h).not.toContain("Écartés (hors sujet)");
   });
 
   it("volumes et difficultés inconnus : tiret, jamais 0", () => {
@@ -140,6 +188,7 @@ describe("TopicMap", () => {
       ...DEMO_STRATEGY,
       topics: [{ id: "t", label: "Sujet", keywords: [k], pillar: { ...k, sharedUrls: [] }, subpages: [] }],
       unassigned: [],
+      discarded: [],
     };
     const h = html(createElement(TopicMap, { result }));
     expect(h).toContain("Difficulté inconnue");

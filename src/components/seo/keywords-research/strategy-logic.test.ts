@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ContentStrategyDto, StrategyTopic } from "@/lib/seo/keywords-research/types";
+import type { ContentStrategyDto, ContentStrategyResult, StrategyTopic } from "@/lib/seo/keywords-research/types";
 import type { StrategyState } from "./api-types";
 import { DEMO_STRATEGY } from "./keywords-demo";
 import {
+  LEGACY_STRATEGY_NOTICE,
   MAX_POLL_ATTEMPTS,
   POLL_INTERVAL_MS,
   averageKnownDifficulty,
   describeStrategyStatus,
+  groupingRuleText,
   isInProgress,
+  isLegacyStrategyResult,
   isInternalHref,
   parseSeeds,
   pollDecision,
@@ -16,9 +19,11 @@ import {
   safeSharedUrls,
   seedsCounterLabel,
   similarityLabel,
+  sortedDiscarded,
   sortedTopicCards,
   sortedUnassigned,
   subpageCountLabel,
+  supportCountLabel,
   sumKnownVolumes,
   topicCardData,
   validateStrategyInput,
@@ -287,9 +292,12 @@ describe("carte des sujets", () => {
     });
     expect(card.subpages.map((s) => s.keyword)).toEqual(["c", "a", "b"]);
   });
-  it("mots-clés non rattachés triés ; synthèse", () => {
+  it("mots-clés à part triés ; synthèse (format 2) et ancienne synthèse (format 1)", () => {
     expect(sortedUnassigned(DEMO_STRATEGY)[0]!.volume).toBe(5400);
-    expect(resultSummary(DEMO_STRATEGY)).toBe("4 sujets, 3 mots-clés non rattachés");
+    expect(resultSummary(DEMO_STRATEGY)).toBe("4 sujets avec page pilier chacun, 3 mots-clés à part, 2 écartés (hors sujet)");
+    expect(resultSummary({ topics: [], unassigned: [], version: 2, discarded: [] })).toBe("Aucun sujet, aucun mot-clé à part, aucun écarté");
+    const legacy = { ...DEMO_STRATEGY, version: undefined, discarded: undefined };
+    expect(resultSummary(legacy)).toBe("4 sujets, 3 mots-clés non rattachés");
     expect(resultSummary({ topics: [], unassigned: [] })).toBe("Aucun sujet, aucun mot-clé non rattaché");
   });
   it("lien interne seulement", () => {
@@ -297,5 +305,58 @@ describe("carte des sujets", () => {
     expect(isInternalHref("//evil.example")).toBe(false);
     expect(isInternalHref("https://evil.example")).toBe(false);
     expect(isInternalHref(null)).toBe(false);
+  });
+});
+
+describe("stratégie format 2 : rôles des pages, pages de soutien, écartés, ancien format", () => {
+  const k = (keyword: string, volume: number | null) => ({ keyword, volume, difficulty: null });
+  const topic = (pillar: string, others: string[], supports: string[] = []): StrategyTopic => ({
+    id: pillar,
+    label: pillar,
+    keywords: [k(pillar, 100), ...others.map((o) => k(o, 10))],
+    pillar: { ...k(pillar, 100), sharedUrls: [] },
+    subpages: others.map((o) => k(o, 10)),
+    supports: supports.map((o) => k(o, 5)),
+  });
+
+  it("« page pilier » seulement à partir de 3 mots-clés ; 2 : page principale ; 1 : page unique", () => {
+    expect(topicCardData(topic("a", ["b", "c"]))).toMatchObject({ role: "pillar", roleLabel: "Page pilier", writeLabel: "Rédiger la page pilier" });
+    expect(topicCardData(topic("a", ["b"]))).toMatchObject({ role: "main", roleLabel: "Page principale", writeLabel: "Rédiger la page" });
+    expect(topicCardData(topic("a", []))).toMatchObject({ role: "single", roleLabel: "Page unique", writeLabel: "Rédiger la page" });
+    // Seuil enregistré avec le résultat.
+    expect(topicCardData(topic("a", ["b", "c"]), 4).role).toBe("main");
+  });
+
+  it("les pages de soutien ne comptent pas pour la page pilier, mais dans le volume du sujet", () => {
+    const card = topicCardData(topic("a", ["b"], ["x", "y"]));
+    expect(card.role).toBe("main");
+    expect(card.supports.map((s) => s.keyword)).toEqual(["x", "y"]);
+    expect(card.supportCountLabel).toBe("2 pages de soutien");
+    expect(card.totalVolume).toBe(100 + 10 + 5 + 5);
+    expect(supportCountLabel(1)).toBe("1 page de soutien");
+    expect(supportCountLabel(0)).toBe("Aucune page de soutien");
+  });
+
+  it("sujets à page pilier d'abord, puis à page principale, puis à page unique", () => {
+    const cards = sortedTopicCards({ topics: [topic("seul", []), topic("pilier", ["b", "c"]), topic("duo", ["d"])] });
+    expect(cards.map((c) => c.id)).toEqual(["pilier", "duo", "seul"]);
+  });
+
+  it("ancienne stratégie (23 sujets d'un seul mot-clé) : lisible, aucune « page pilier », avertissement", () => {
+    const legacy: ContentStrategyResult = { seeds: ["logiciel gestion scolaire"], topics: Array.from({ length: 23 }, (_, i) => topic(`mot ${i}`, [])), unassigned: [], similarity: 3, generatedAt: "2026-12-05T09:00:00.000Z" };
+    expect(isLegacyStrategyResult(legacy)).toBe(true);
+    const cards = sortedTopicCards(legacy);
+    expect(cards).toHaveLength(23);
+    expect(cards.every((c) => c.role === "single")).toBe(true);
+    expect(sortedDiscarded(legacy)).toEqual([]);
+    expect(groupingRuleText(legacy)).toBe("Mots-clés regroupés quand leurs 10 premiers résultats partagent au moins : 3 adresses communes sur 10.");
+    expect(LEGACY_STRATEGY_NOTICE).toMatch(/ancienne méthode/);
+  });
+
+  it("écartés triés par volume, raison conservée ; règle du format 2", () => {
+    const rows = sortedDiscarded({ discarded: [{ ...k("a", 5), reason: "r1" }, { ...k("b", 50), reason: "r2" }, { ...k("c", null), reason: "" }] });
+    expect(rows.map((r) => [r.keyword, r.reason])).toEqual([["b", "r2"], ["a", "r1"], ["c", "Hors sujet."]]);
+    expect(isLegacyStrategyResult(DEMO_STRATEGY)).toBe(false);
+    expect(groupingRuleText(DEMO_STRATEGY)).toMatch(/partagent l’essentiel de leurs mots.*Une page pilier à partir de 3 mots-clés/);
   });
 });

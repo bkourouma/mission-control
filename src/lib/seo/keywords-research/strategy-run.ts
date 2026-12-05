@@ -11,7 +11,10 @@
  *    exécution ne facture donc que ce qui manque. La progression est déduite de ce cache (aucune colonne en plus) ;
  *  - plafond et dépense du mois : lus sur le champ `spend` des réponses du moteur, ou fournis par `deps.getCapStatus`
  *    (utile aux tests et aux appelants qui connaissent déjà l'état) ;
- *  - un message d'erreur enregistré ne contient jamais de secret ; une erreur imprévue reçoit un message générique.
+ *  - un message d'erreur enregistré ne contient jamais de secret ; une erreur imprévue reçoit un message générique ;
+ *  - le plan (format 2, `buildStrategyPlan`) écarte les mots-clés hors sujet d'après les mots-clés de départ et la fiche du
+ *    site (lecture seule de la base), puis regroupe les autres par mots communs et recoupement des résultats. Calcul local
+ *    et déterministe : aucun appel payant ni modèle d'IA de plus. Les résultats enregistrés au format 1 restent lisibles.
  *
  * Codes d'erreur (`CodedHttpError`, voir route-helpers.ts) :
  *  - 404 stratégie ou site introuvable ; ZodError (400 via apiHandler) si la demande est invalide (0 ou plus de 5 graines, doublon) ;
@@ -31,7 +34,8 @@ import type { SpendStatus } from "@/lib/seo/rank-types";
 import { capReachedMessage, wouldExceedCap } from "./cost";
 import type { KeywordEngine, KeywordEnvelope } from "./engine-types";
 import { CodedHttpError, loadKeywordSite } from "./route-helpers";
-import { groupBySerpSimilarity, type StrategyGroupInput } from "./strategy-group";
+import type { StrategyGroupInput } from "./strategy-group";
+import { buildStrategyPlan } from "./strategy-plan";
 import { STRATEGY_IDEAS_LIMIT, STRATEGY_IDEAS_PER_SEED, estimateStrategyRunCost, strategyPlanKeywords, type PlanIdea } from "./strategy-cost";
 import {
   contentStrategyRequestSchema,
@@ -40,6 +44,7 @@ import {
   type ContentStrategyRequest,
   type ContentStrategyResult,
   type KeywordIdea,
+  type StrategyDiscardedKeyword,
 } from "./types";
 
 // ─────────────────────────────────────────────────────────────
@@ -52,6 +57,29 @@ export interface StrategyDeps {
   now?: () => Date;
   /** État du plafond mensuel ; absent : lu sur le champ `spend` des réponses du moteur. */
   getCapStatus?: () => Promise<SpendStatus>;
+  /** Texte de la fiche du site qui sert à juger la pertinence (défaut : `loadStrategySiteContext`). */
+  siteContext?: (siteId: string) => Promise<string>;
+}
+
+/** Produits du site lus au plus pour la fiche. */
+const SITE_CONTEXT_PRODUCTS = 20;
+
+/**
+ * Fiche du site pour la pertinence des mots-clés : nom du site, activité et public (profil de rédaction), nom et accroche
+ * des produits non archivés. Lecture seule ; chaîne vide si rien n'est renseigné.
+ */
+export async function loadStrategySiteContext(siteId: string): Promise<string> {
+  const site = await prisma.site.findUnique({
+    where: { id: siteId },
+    select: {
+      name: true,
+      writingProfile: { select: { activity: true, audience: true } },
+      products: { where: { archivedAt: null }, select: { name: true, tagline: true }, orderBy: { createdAt: "asc" }, take: SITE_CONTEXT_PRODUCTS },
+    },
+  });
+  if (!site) return "";
+  const parts = [site.name, site.writingProfile?.activity ?? "", site.writingProfile?.audience ?? "", ...site.products.flatMap((p) => [p.name, p.tagline ?? ""])];
+  return parts.map((p) => p.trim()).filter(Boolean).join("\n");
 }
 
 export interface StrategyStartOptions {
@@ -158,19 +186,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Relit un résultat enregistré sans jamais planter : JSON illisible ou forme inattendue → null. */
-function parseResult(raw: string | null): ContentStrategyResult | null {
+function parseDiscarded(raw: unknown): StrategyDiscardedKeyword[] {
+  if (!Array.isArray(raw)) return [];
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return raw
+    .filter((d): d is Record<string, unknown> => isRecord(d) && typeof d.keyword === "string")
+    .map((d) => ({ keyword: d.keyword as string, volume: num(d.volume), difficulty: num(d.difficulty), reason: typeof d.reason === "string" && d.reason ? d.reason : "Hors sujet." }));
+}
+
+/**
+ * Relit un résultat enregistré sans jamais planter : JSON illisible ou forme inattendue → null. Les deux formats sont
+ * lus : format 1 (sans `version`, ni `discarded`, ni `supports`) et format 2.
+ */
+export function parseStrategyResult(raw: string | null): ContentStrategyResult | null {
   if (!raw) return null;
   try {
     const value: unknown = JSON.parse(raw);
     if (!isRecord(value) || !Array.isArray(value.topics) || !Array.isArray(value.unassigned) || typeof value.generatedAt !== "string") return null;
-    return {
+    const result: ContentStrategyResult = {
       seeds: Array.isArray(value.seeds) ? value.seeds.filter((s): s is string => typeof s === "string") : [],
       topics: value.topics as ContentStrategyResult["topics"],
       unassigned: value.unassigned as ContentStrategyResult["unassigned"],
       similarity: typeof value.similarity === "number" ? value.similarity : 0,
       generatedAt: value.generatedAt,
     };
+    if (typeof value.version === "number" && Number.isFinite(value.version)) result.version = value.version;
+    if (Array.isArray(value.discarded)) result.discarded = parseDiscarded(value.discarded);
+    if (typeof value.pillarMinKeywords === "number" && Number.isFinite(value.pillarMinKeywords)) result.pillarMinKeywords = value.pillarMinKeywords;
+    return result;
   } catch {
     return null;
   }
@@ -184,7 +227,7 @@ export function mapStrategyRow(row: StrategyRow): ContentStrategyDto {
     locationCode: row.locationCode,
     languageCode: row.languageCode,
     status: isContentStrategyStatus(row.status) ? row.status : "FAILED",
-    result: parseResult(row.result),
+    result: parseStrategyResult(row.result),
     costUsd: row.costUsd,
     error: row.error,
     createdAt: row.createdAt.toISOString(),
@@ -496,16 +539,31 @@ export async function runStrategy(deps: StrategyDeps, siteId: string, strategyId
       }
     }
 
-    // 4. Regroupement.
+    // 4. Pertinence et regroupement (calcul local, déterministe, gratuit) d'après les mots-clés de départ et la fiche du site.
     const inputs: StrategyGroupInput[] = planned.map((keyword) => ({
       keyword,
       volume: meta.get(keyword)?.volume ?? null,
       difficulty: meta.get(keyword)?.difficulty ?? null,
       urls: urlsOf.get(keyword) ?? [],
     }));
-    const grouping = groupBySerpSimilarity(inputs);
+    let siteContext = "";
+    try {
+      siteContext = await (deps.siteContext ?? loadStrategySiteContext)(siteId);
+    } catch {
+      siteContext = ""; // fiche illisible : la pertinence se juge sur les seuls mots-clés de départ
+    }
+    const plan = buildStrategyPlan(inputs, { seeds, siteContext });
     const finishedAt = now();
-    const result: ContentStrategyResult = { seeds, topics: grouping.topics, unassigned: grouping.unassigned, similarity: grouping.similarity, generatedAt: finishedAt.toISOString() };
+    const result: ContentStrategyResult = {
+      seeds,
+      topics: plan.topics,
+      unassigned: plan.unassigned,
+      similarity: plan.similarity,
+      generatedAt: finishedAt.toISOString(),
+      version: plan.version,
+      discarded: plan.discarded,
+      pillarMinKeywords: plan.pillarMinKeywords,
+    };
     await save({ status: "DONE", result: JSON.stringify(result), costUsd: cost, error: null, completedAt: finishedAt });
   } catch (err) {
     const stop = stopFor(err, "fatal");

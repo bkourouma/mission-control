@@ -156,7 +156,7 @@ describe("base remplie : la migration ne touche aucune donnée existante", () =>
     const projet = join(dir, "projet-rempli");
     const copie = join(projet, "migrations");
     mkdirSync(copie, { recursive: true });
-    for (const d of dossiers.filter((x) => x !== cible)) cpSync(join(MIGRATIONS, d), join(copie, d), { recursive: true });
+    for (const d of dossiers.filter((x) => x < cible)) cpSync(join(MIGRATIONS, d), join(copie, d), { recursive: true });
     cpSync(join(MIGRATIONS, "migration_lock.toml"), join(copie, "migration_lock.toml"));
     const fichier = join(dir, "remplie.db");
     const url = toUrl(fichier);

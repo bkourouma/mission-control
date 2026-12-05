@@ -111,7 +111,8 @@ describe("deleteSite : données d'audit", () => {
 
     const calls = spy.mock.calls.map(([sql, , size]) => ({ table: /FROM "(\w+)" WHERE rowid/.exec(String(sql))?.[1] ?? "", size }));
     const order = calls.map((c) => c.table).filter((t, i, arr) => i === 0 || t !== arr[i - 1]);
-    expect(order).toEqual(["AuditLink", "AuditIssue", "AuditPage", "PageSpeedMeasure", "SiteAudit"]);
+    // Puis les mesures journalières volumineuses du chantier « seo-rivaliser » (vides ici : une passe chacune).
+    expect(order).toEqual(["AuditLink", "AuditIssue", "AuditPage", "PageSpeedMeasure", "SiteAudit", "SeoBotVisitDay", "SeoWebVitalDay"]);
     expect(calls.every((c) => c.size === BATCH)).toBe(true);
     // Lots pleins, puis un lot partiel, puis un appel qui ne trouve plus rien.
     const nb = (t: string) => calls.filter((c) => c.table === t).length;

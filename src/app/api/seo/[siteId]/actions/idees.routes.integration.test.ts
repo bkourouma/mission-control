@@ -98,7 +98,7 @@ const candidate = (over: Partial<IdeaCandidate> = {}): IdeaCandidate => ({
   ...over,
 });
 
-/** Remplace les quatre générateurs par des doublures (le premier produit `out`) ; renvoie les espions. */
+/** Remplace les cinq générateurs par des doublures (le premier produit `out`) ; renvoie les espions. */
 function stubGenerators(out: IdeaCandidate[] = [candidate()]) {
   return refresh.DEFAULT_GENERATORS.map((g, i) => vi.spyOn(g, "run").mockResolvedValue(i === 0 ? out : []));
 }
@@ -198,7 +198,7 @@ describe("GET /actions/idees", () => {
       const spies = stubGenerators();
       const body = await listJson(site.id);
       expect(body.refreshed).toBe(true);
-      expect(calls(spies)).toBe(4);
+      expect(calls(spies)).toBe(5);
       expect(body.ideas.map((i) => i.title)).toEqual(["Idée générée"]);
     });
 
@@ -206,7 +206,7 @@ describe("GET /actions/idees", () => {
       const site = await mkSite("Alpha");
       const spies = stubGenerators();
       expect((await listJson(site.id)).refreshed).toBe(true);
-      expect(calls(spies)).toBe(4);
+      expect(calls(spies)).toBe(5);
     });
 
     it("ne se déclenche pas quand les idées sont fraîches, ni juste après une actualisation", async () => {
@@ -278,7 +278,7 @@ describe("POST /actions/idees/actualiser", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await json<{ summary: Record<string, unknown>; ideas: SeoIdeaDto[] }>(res);
     expect(body.summary).toEqual({ created: 1, updated: 0, removed: 1, failedGenerators: [], skipped: false });
-    expect(calls(spies)).toBe(4);
+    expect(calls(spies)).toBe(5);
     expect(body.ideas.map((i) => i.title).sort()).toEqual(["Faite", "Idée générée", "Écartée"]);
     expect(body.ideas.every((i) => i.siteId === a.id)).toBe(true);
     expect(await db.prisma.seoIdea.count({ where: { siteId: b.id } })).toBe(1);
@@ -290,7 +290,7 @@ describe("POST /actions/idees/actualiser", () => {
     const spies = stubGenerators();
     const res = await refreshPost(site.id, {});
     expect(res.status).toBe(200);
-    expect(calls(spies)).toBe(4);
+    expect(calls(spies)).toBe(5);
   });
 
   it("signale un générateur en échec sans détail technique", async () => {

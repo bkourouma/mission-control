@@ -4,6 +4,7 @@ import {
   buildCreateTaskBody,
   buildCreateTaskUrl,
   createTaskFromIssue,
+  doneState,
   errorMessageFor,
   MSG_TASK_CREATED,
   MSG_TASK_EXISTS,
@@ -11,6 +12,7 @@ import {
   MSG_TASK_FORBIDDEN,
   MSG_TASK_GONE,
   MSG_TASK_NETWORK,
+  taskLinkHref,
   usableIssueId,
   type CreateTaskFetch,
 } from "./create-task-logic";
@@ -41,10 +43,10 @@ describe("requête", () => {
 
 describe("createTaskFromIssue", () => {
   it("201 : tâche créée", async () => {
-    expect(await createTaskFromIssue(reply(201, { task: { id: "t" }, created: true }), "s1", 1)).toEqual({ kind: "created", message: MSG_TASK_CREATED });
+    expect(await createTaskFromIssue(reply(201, { task: { id: "t" }, created: true }), "s1", 1)).toEqual({ kind: "created", message: MSG_TASK_CREATED, taskId: "t" });
   });
   it("200 : une tâche existe déjà", async () => {
-    expect(await createTaskFromIssue(reply(200, { task: { id: "t" }, created: false }), "s1", 1)).toEqual({ kind: "existing", message: MSG_TASK_EXISTS });
+    expect(await createTaskFromIssue(reply(200, { task: { id: "t" }, created: false }), "s1", 1)).toEqual({ kind: "existing", message: MSG_TASK_EXISTS, taskId: "t" });
   });
   it("réponse sans « created » : le code HTTP décide", async () => {
     expect((await createTaskFromIssue(reply(201, {}), "s1", 1)).kind).toBe("created");
@@ -83,5 +85,35 @@ describe("createTaskFromIssue", () => {
     expect(errorMessageFor(403, null)).toBe(MSG_TASK_FORBIDDEN);
     expect(errorMessageFor(409, { error: "Conflit." })).toBe("Conflit.");
     expect(errorMessageFor(409, "texte")).toBe(MSG_TASK_FAILED);
+  });
+});
+
+describe("confirmation et lien vers la tâche", () => {
+  it("l'adresse de la tâche cible l'onglet des tâches et sa carte", () => {
+    expect(taskLinkHref("s 1", "t9")).toBe("/seo/s%201/actions?onglet=taches#tache-t9");
+    expect(taskLinkHref("s1", null)).toBe("/seo/s1/actions?onglet=taches");
+  });
+  it("tâche créée : libellé « Tâche créée » et lien « Voir la tâche »", async () => {
+    const outcome = await createTaskFromIssue(reply(201, { task: { id: "t9" }, created: true }), "s1", 4);
+    if (outcome.kind === "error") throw new Error("inattendu");
+    expect(doneState(outcome, "s1")).toEqual({
+      label: "Tâche créée",
+      message: MSG_TASK_CREATED,
+      href: "/seo/s1/actions?onglet=taches#tache-t9",
+      linkLabel: "Voir la tâche",
+    });
+  });
+  it("second appel pour le même problème : aucune création, le message le dit et donne le lien de la tâche ouverte", async () => {
+    const outcome = await createTaskFromIssue(reply(200, { task: { id: "t9" }, created: false }), "s1", 4);
+    if (outcome.kind === "error") throw new Error("inattendu");
+    const state = doneState(outcome, "s1");
+    expect(outcome.kind).toBe("existing");
+    expect(state.message).toContain("existe déjà");
+    expect(state.href).toBe("/seo/s1/actions?onglet=taches#tache-t9");
+  });
+  it("réponse sans identifiant de tâche : le lien mène à l'onglet des tâches", async () => {
+    const outcome = await createTaskFromIssue(reply(201, { created: true }), "s1", 4);
+    if (outcome.kind === "error") throw new Error("inattendu");
+    expect(doneState(outcome, "s1").href).toBe("/seo/s1/actions?onglet=taches");
   });
 });

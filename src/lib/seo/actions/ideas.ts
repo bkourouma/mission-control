@@ -7,8 +7,9 @@ import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { comparePriority } from "@/lib/seo/actions/idea-candidate";
 import { loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
+import { linkTasksToIdeas } from "@/lib/seo/actions/idea-task-link";
 import { loadSiteDomain, toIdeaDto } from "@/lib/seo/actions/tasks";
-import type { IdeaListQuery, SeoIdeaDto } from "@/lib/seo/actions/types";
+import { ideaIndexationRank, type IdeaListQuery, type SeoIdeaDto } from "@/lib/seo/actions/types";
 
 /** Nombre maximal de lignes lues avant le tri en mémoire (la priorité est un texte : high, medium, low). */
 const MAX_ROWS_READ = 3000;
@@ -22,6 +23,9 @@ const ALREADY_TASKED = "Cette idée est déjà transformée en tâche.";
 export function compareIdeas(a: SeoIdeaDto, b: SeoIdeaDto): number {
   const byPriority = comparePriority(a.priority, b.priority);
   if (byPriority !== 0) return byPriority;
+  // Les idées « Faire indexer la page … » passent devant les autres de même priorité (l'accueil en premier).
+  const byIndexation = ideaIndexationRank(a) - ideaIndexationRank(b);
+  if (byIndexation !== 0) return byIndexation;
   const sa = a.opportunityScore;
   const sb = b.opportunityScore;
   if (sa !== sb) {
@@ -43,15 +47,29 @@ export async function listIdeas(siteId: string, query: IdeaListQuery): Promise<S
     },
     take: MAX_ROWS_READ,
   });
-  const [ctx, domain] = await Promise.all([loadOpportunityContext(siteId), loadSiteDomain(prisma, siteId)]);
-  return rows.map((r) => toIdeaDto(r, ctx, domain)).sort(compareIdeas).slice(0, query.limit);
+  const [ctx, domain, links] = await Promise.all([loadOpportunityContext(siteId), loadSiteDomain(prisma, siteId), loadTaskLinks(siteId, rows)]);
+  return rows
+    .map((r) => ({ ...toIdeaDto(r, ctx, domain), taskId: links.get(r.id) ?? null }))
+    .sort(compareIdeas)
+    .slice(0, query.limit);
+}
+
+/** Tâche de chaque idée « transformée en tâche » de la liste (une seule lecture, aucune si aucune idée n'est transformée). */
+async function loadTaskLinks(siteId: string, rows: readonly { id: string; dedupKey: string; status: string }[]): Promise<Map<string, string>> {
+  if (!rows.some((r) => r.status === "TASKED")) return new Map();
+  const tasks = await prisma.seoTask.findMany({
+    where: { siteId, sourceKind: { in: ["idea", "audit_issue"] }, sourceId: { not: null } },
+    select: { id: true, sourceKind: true, sourceId: true, status: true, createdAt: true },
+    take: 2100,
+  });
+  return linkTasksToIdeas(rows, tasks);
 }
 
 export async function getIdea(siteId: string, ideaId: string): Promise<SeoIdeaDto> {
   const row = await prisma.seoIdea.findFirst({ where: { id: ideaId, siteId } });
   if (!row) throw notFound("Idée");
-  const [ctx, domain] = await Promise.all([loadOpportunityContext(siteId), loadSiteDomain(prisma, siteId)]);
-  return toIdeaDto(row, ctx, domain);
+  const [ctx, domain, links] = await Promise.all([loadOpportunityContext(siteId), loadSiteDomain(prisma, siteId), loadTaskLinks(siteId, [row])]);
+  return { ...toIdeaDto(row, ctx, domain), taskId: links.get(row.id) ?? null };
 }
 
 /**

@@ -31,6 +31,7 @@ import type { SeoIdea } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
 import { generateAuditIdeas } from "@/lib/seo/actions/generators-audit";
+import { generateIndexationIdeas } from "@/lib/seo/actions/generators-indexation";
 import { generateUxIdeas, generateWritingIdeas } from "@/lib/seo/actions/generators-content";
 import { generateSearchIdeas } from "@/lib/seo/actions/generators-search";
 import { computeOpportunity, ruleOfDedupKey, type OpportunityContext } from "@/lib/seo/actions/opportunity";
@@ -55,7 +56,7 @@ export interface RefreshSummary {
   skipped: boolean;
 }
 
-export type GeneratorId = "audit" | "search" | "ux" | "writing";
+export type GeneratorId = "audit" | "search" | "ux" | "writing" | "indexation";
 
 export interface NamedGenerator {
   id: GeneratorId;
@@ -67,6 +68,7 @@ export const DEFAULT_GENERATORS: NamedGenerator[] = [
   { id: "search", run: generateSearchIdeas },
   { id: "ux", run: generateUxIdeas },
   { id: "writing", run: generateWritingIdeas },
+  { id: "indexation", run: generateIndexationIdeas },
 ];
 
 /** Nombre maximal de candidates retenues par site et par actualisation. */

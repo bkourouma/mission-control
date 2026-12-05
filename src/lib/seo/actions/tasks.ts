@@ -8,6 +8,7 @@ import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { auditPriorityBasis } from "@/lib/seo/actions/audit-priority-basis";
 import { ruleOfDedupKey, type OpportunityContext } from "@/lib/seo/actions/opportunity";
+import { auditCheckSourceId, auditIdeaDedupKey } from "@/lib/seo/actions/idea-task-link";
 import { breakdownOfRow, loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
 import { getCheck } from "@/lib/seo/audit/checks-catalog";
 import {
@@ -214,6 +215,12 @@ export async function deleteTask(siteId: string, id: string): Promise<void> {
     if (task.sourceKind === "idea" && task.sourceId) {
       await tx.seoIdea.updateMany({ where: { id: task.sourceId, siteId, status: "TASKED" }, data: { status: "NEW" } });
     }
+    // Idem pour une tâche née d'un problème d'audit : l'idée du même contrôle redevient disponible, sauf si une autre tâche non faite la porte encore.
+    if (task.sourceKind === "audit_issue" && task.sourceId?.startsWith("check:")) {
+      const checkId = task.sourceId.slice("check:".length);
+      const remaining = await findOpenAuditTaskForCheck(tx, siteId, checkId);
+      if (!remaining) await tx.seoIdea.updateMany({ where: { siteId, dedupKey: auditIdeaDedupKey(siteId, checkId), status: "TASKED" }, data: { status: "NEW" } });
+    }
   });
 }
 
@@ -232,23 +239,16 @@ export async function createTaskFromIdea(
     const idea = await tx.seoIdea.findFirst({ where: { id: ideaId, siteId } });
     if (!idea) throw notFound("Idée");
     if (idea.status === "TASKED") throw new HttpError(409, "Cette idée est déjà transformée en tâche.");
-    const task = await insertTask(tx, siteId, taskFromIdea(toIdeaDto(idea), options), now);
+    // L'adresse absolue (domaine du site) permet de recopier les pages concernées dans le détail de la tâche.
+    const task = await insertTask(tx, siteId, taskFromIdea(toIdeaDto(idea, undefined, domain), options), now);
     const updated = await tx.seoIdea.update({ where: { id: idea.id }, data: { status: "TASKED" } });
-    return { task: toTaskDto(task), idea: toIdeaDto(updated, ctx, domain) };
+    return { task: toTaskDto(task), idea: { ...toIdeaDto(updated, ctx, domain), taskId: task.id } };
   });
 }
 
 /** Tâche non faite déjà liée à cette origine, s'il y en a une (idempotence douce des conversions). */
 async function findOpenTaskFor(db: Db, siteId: string, sourceKind: TaskSourceKind, sourceId: string): Promise<SeoTask | null> {
   return db.seoTask.findFirst({ where: { siteId, sourceKind, sourceId, status: { not: "DONE" } }, orderBy: { createdAt: "asc" } });
-}
-
-const AUDIT_CHECK_SOURCE_PREFIX = "check:";
-const SOURCE_ID_MAX = 100;
-
-/** Identifiant d'origine stable d'une tâche d'audit : le CONTRÔLE (les occurrences changent à chaque nouveau calcul). */
-function auditCheckSourceId(checkId: string): string {
-  return `${AUDIT_CHECK_SOURCE_PREFIX}${checkId}`.slice(0, SOURCE_ID_MAX);
 }
 
 /**
@@ -291,7 +291,7 @@ export async function createTaskFromAuditIssue(
   issueId: number,
   options: IdeaToTask = {},
   now: Date = new Date(),
-): Promise<{ task: SeoTaskDto; created: boolean }> {
+): Promise<{ task: SeoTaskDto; created: boolean; ideaId: string | null }> {
   const issue = await prisma.auditIssue.findFirst({
     where: { id: issueId, audit: { siteId } },
     include: { page: { select: { url: true } } },
@@ -334,9 +334,13 @@ export async function createTaskFromAuditIssue(
   };
   // Lecture de l'existant et insertion dans une même transaction : un double clic ne crée qu'une tâche.
   return prisma.$transaction(async (tx) => {
-    const existing = await findOpenAuditTaskForCheck(tx, siteId, issue.checkId);
-    if (existing) return { task: toTaskDto(existing), created: false };
-    return { task: toTaskDto(await insertTask(tx, siteId, input, now)), created: true };
+    // L'idée équivalente du plan d'actions (même contrôle) : si elle a déjà une tâche ouverte, c'est celle-là qu'on renvoie.
+    const idea = await tx.seoIdea.findFirst({ where: { siteId, dedupKey: auditIdeaDedupKey(siteId, issue.checkId) }, select: { id: true, status: true } });
+    const existing = (await findOpenAuditTaskForCheck(tx, siteId, issue.checkId)) ?? (idea ? await findOpenTaskFor(tx, siteId, "idea", idea.id) : null);
+    const row = existing ?? (await insertTask(tx, siteId, input, now));
+    // L'idée « Nouvelle » devient « Transformée en tâche » (une idée écartée le reste).
+    if (idea?.status === "NEW") await tx.seoIdea.updateMany({ where: { id: idea.id, siteId, status: "NEW" }, data: { status: "TASKED" } });
+    return { task: toTaskDto(row), created: !existing, ideaId: idea?.id ?? null };
   });
 }
 

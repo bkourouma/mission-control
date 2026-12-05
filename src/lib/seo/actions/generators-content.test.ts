@@ -375,3 +375,58 @@ describe("filterGa4PagesByScope", () => {
     expect(lowEngagementIdeas(filterGa4PagesByScope(all, rule)).map((i) => i.subject)).toEqual(["/blog/a"]);
   });
 });
+
+describe("trackedKeywordWithoutDocumentIdeas : marque et page existante (lot 6)", () => {
+  const site = { name: "École Digitale", domain: "ecoledigitale.net" };
+  const kw = (over: Partial<TrackedKeywordInput> = {}): TrackedKeywordInput => ({ query: "formation cm1", page: null, tags: [], volume: null, position: null, ...over });
+  const run = (keywords: TrackedKeywordInput[], pages: Parameters<typeof trackedKeywordWithoutDocumentIdeas>[3] = {}) =>
+    trackedKeywordWithoutDocumentIdeas(keywords, [], "prioritaire", { site, ...pages });
+
+  it.each(["ecole digitale", "ecoledigitale", "école-digitale", "ecoledigitale.net", "ECOLE  DIGITALE avis"])("requête de marque « %s » mal classée : jamais « Créer un contenu », on travaille l'accueil", (query) => {
+    const list = run([kw({ query, position: 12 })]);
+    expect(list).toHaveLength(1);
+    expect(list[0].title).not.toMatch(/Créer un contenu/);
+    expect(list[0].title).toContain("page d'accueil");
+    expect(list[0].page).toBe("/");
+    expect(list[0].rationale.page_cible).toBe("page d'accueil");
+    expect(list[0].priority).not.toBe("low");
+  });
+  it("requête de marque sans position connue : l'accueil est à travailler", () => {
+    expect(run([kw({ query: "ecole digitale", position: null })])[0].title).toContain("page d'accueil");
+  });
+  it("requête de marque déjà bien classée : aucune idée", () => {
+    expect(run([kw({ query: "ecole digitale", position: 1 })])).toEqual([]);
+  });
+  it("requête de marque : même clé de dédoublonnage qu'avant (règle et sujet inchangés)", () => {
+    const [c] = run([kw({ query: "ecole digitale", position: 9 })]);
+    expect([c.rule, c.subject]).toEqual(["tracked-keyword-without-document", "ecole digitale"]);
+  });
+  it("sans information sur le site : comportement d'origine", () => {
+    const [c] = trackedKeywordWithoutDocumentIdeas([kw({ query: "ecole digitale" })], []);
+    expect(c.title).toBe("Créer un contenu pour « ecole digitale »");
+  });
+  it("page du site qui correspond : « Optimiser la page existante » en nommant la page", () => {
+    const [c] = run([kw()], { pages: [{ url: "https://ecoledigitale.net/formation-cm1", title: "Formation CM1", h1: null, source: "audit" }] });
+    expect(c.title).toBe("Optimiser la page existante /formation-cm1 pour « formation cm1 »");
+    expect(c.page).toBe("https://ecoledigitale.net/formation-cm1");
+    expect(c.rationale.page_existante).toBe("/formation-cm1");
+  });
+  it("page classée d'après les relevés : même résultat", () => {
+    const [c] = run([kw({ position: 18, rankedPage: "https://ecoledigitale.net/cours/cm1" })]);
+    expect(c.title).toBe("Optimiser la page existante /cours/cm1 pour « formation cm1 »");
+  });
+  it("correspondance douteuse : on garde « Créer un contenu » mais on cite la page proche", () => {
+    const [c] = run([kw({ query: "formation cm1 abidjan" })], { pages: [{ url: "https://ecoledigitale.net/formation-cm1", title: "Formation CM1", h1: null, source: "audit" }] });
+    expect(c.title).toBe("Créer un contenu pour « formation cm1 abidjan » (page proche : /formation-cm1)");
+    expect(c.page).toBeNull();
+    expect(c.rationale.page_proche).toBe("/formation-cm1");
+  });
+  it("aucune page ne correspond : « Créer un contenu » comme avant", () => {
+    const [c] = run([kw()], { pages: [{ url: "https://ecoledigitale.net/contact", title: "Contact", h1: null, source: "audit" }] });
+    expect(c.title).toBe("Créer un contenu pour « formation cm1 »");
+  });
+  it("page cible déjà choisie : « Optimiser la page … » inchangé", () => {
+    const [c] = run([kw({ page: "/formation" })], { pages: [{ url: "https://ecoledigitale.net/formation-cm1", title: "Formation CM1", h1: null, source: "audit" }] });
+    expect(c.title).toBe("Optimiser la page /formation pour « formation cm1 »");
+  });
+});

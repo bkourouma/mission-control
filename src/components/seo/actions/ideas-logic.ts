@@ -5,6 +5,7 @@
 import {
   IDEA_PRIORITY_LABELS,
   IDEA_TYPES,
+  ideaIndexationRank,
   ideaToTaskSchema,
   taskFromIdea,
   type IdeaPriority,
@@ -138,6 +139,8 @@ export function sortIdeas(ideas: readonly SeoIdeaDto[]): SeoIdeaDto[] {
   return [...ideas].sort((a, b) => {
     const byPriority = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
     if (byPriority !== 0) return byPriority;
+    const byIndexation = ideaIndexationRank(a) - ideaIndexationRank(b);
+    if (byIndexation !== 0) return byIndexation;
     const sa = a.opportunityScore ?? null;
     const sb = b.opportunityScore ?? null;
     if (sa !== sb) {

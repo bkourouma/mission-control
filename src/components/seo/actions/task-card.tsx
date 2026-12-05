@@ -48,6 +48,7 @@ export function TaskCard({ task, today, busy = false, showStatus = true, onChang
 
   return (
     <li
+      id={`tache-${task.id}`}
       data-overdue={overdue ? "true" : undefined}
       className={cn("min-w-0 rounded-xl border p-3 sm:p-4", overdue ? "border-urgent/60 bg-urgent/10" : "border-border bg-card")}
     >

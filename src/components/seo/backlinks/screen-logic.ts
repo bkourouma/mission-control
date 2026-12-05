@@ -127,7 +127,7 @@ export function totalChange(current: number | null, previous: number | null): nu
   return (current - previous) / previous;
 }
 
-export const TAB_VALUES = ["domaines", "liens", "ancres", "diff", "concurrents"] as const;
+export const TAB_VALUES = ["domaines", "liens", "ancres", "diff", "recuperer", "concurrents", "ecart"] as const;
 export type BacklinksTab = (typeof TAB_VALUES)[number];
 
 export const TAB_LABELS: Record<BacklinksTab, string> = {
@@ -135,12 +135,20 @@ export const TAB_LABELS: Record<BacklinksTab, string> = {
   liens: "Liens",
   ancres: "Ancres",
   diff: "Nouveaux et perdus",
+  recuperer: "Liens à récupérer",
   concurrents: "Concurrents",
+  ecart: "Écart de liens",
 };
 
-/** Onglets affichés : ceux qui lisent un relevé exigent qu'il en existe un ; « Concurrents » est toujours là. */
+/** Onglets qui lisent le dernier relevé du site : ils n'existent qu'à partir du premier relevé. */
+const SNAPSHOT_TABS: readonly BacklinksTab[] = ["domaines", "liens", "ancres", "diff", "recuperer"];
+
+/**
+ * Onglets affichés : ceux qui lisent un relevé du site exigent qu'il en existe un ; « Concurrents » et « Écart de liens »
+ * (qui comparent avec les concurrents suivis, avec leurs propres relevés) sont toujours là.
+ */
 export function visibleTabs(hasSnapshot: boolean): BacklinksTab[] {
-  return hasSnapshot ? [...TAB_VALUES] : ["concurrents"];
+  return TAB_VALUES.filter((tab) => hasSnapshot || !SNAPSHOT_TABS.includes(tab));
 }
 
 /** Onglet valide parmi les visibles (repli sur le premier). */

@@ -53,6 +53,14 @@ describe("adresses d'API", () => {
       "/api/seo/s/backlinks/liens?releve=r&q=a%26b&dofollow=oui&tri=source&ordre=asc&page=3&taille=25",
     );
   });
+  it("filtre « à surveiller » et tri par score", () => {
+    expect(domainsUrl({ siteId: "s", snapshotId: "r", q: "", sort: "spam", order: "desc", page: 1, watch: true })).toBe(
+      "/api/seo/s/backlinks/domaines?releve=r&tri=spam&ordre=desc&surveiller=oui&page=1&taille=25",
+    );
+    expect(linksUrl({ siteId: "s", snapshotId: "r", q: "", dofollow: "tous", sort: "spam", order: "desc", page: 1, watch: false })).toBe(
+      "/api/seo/s/backlinks/liens?releve=r&dofollow=tous&tri=spam&ordre=desc&page=1&taille=25",
+    );
+  });
   it("écarts, comparaison, export", () => {
     expect(diffUrl({ siteId: "s", genre: "domaines", direction: "perdus", page: 1 })).toBe("/api/seo/s/backlinks/ecarts?genre=domaines&sens=perdus&page=1&taille=25");
     expect(comparisonUrl("s")).toBe("/api/seo/s/backlinks/concurrents");

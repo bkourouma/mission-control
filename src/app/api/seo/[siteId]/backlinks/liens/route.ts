@@ -5,7 +5,7 @@ import { linksParams } from "../params";
 
 export const dynamic = "force-dynamic";
 
-/** Liens entrants d'un relevé (`?releve=&q=&dofollow=oui|non|tous&tri=rang|source|premiere-vue&ordre=&page=&taille=`). Lecture seule. */
+/** Liens entrants d'un relevé (`?releve=&q=&dofollow=oui|non|tous&tri=rang|source|premiere-vue|spam&surveiller=oui&ordre=&page=&taille=`). Lecture seule. */
 export const GET = keywordRoute(async (req: Request, ctx: RouteContext<"/api/seo/[siteId]/backlinks/liens">) => {
   const { siteId } = await ctx.params;
   const site = await loadKeywordSite(siteId);

@@ -11,6 +11,7 @@ import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { marketName } from "@/lib/seo/keywords-research/reference-market";
 import { IDEA_MODES, type IdeaMode, type KeywordFilter, type KeywordSearchParams } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
 import { createKeywordsApi } from "./api-source";
@@ -30,16 +31,21 @@ import {
   sameSearch,
   selectedIdeas,
   visibleIdeas,
+  wideningOffer,
+  widenIdeas,
   withResult,
   type IdeasSearch,
   type ModeResults,
+  type WideningOffer,
 } from "./ideas-screen-logic";
 import { IdeasTable } from "./ideas-table";
+import { locationLabel } from "./location-options";
 import { PaaPanel } from "./paa-panel";
 import { formatUsd } from "./keyword-format";
 import { QuotePanel } from "./quote-panel";
 import { SearchBar } from "./search-bar";
 import { validateSearchInput } from "./search-bar-logic";
+import { ThinMarketNotice, WidenedIdeasPanel } from "./thin-market-notice";
 import { useQuotedRun } from "./use-quoted-run";
 
 /** Une actualisation forcée ignore la copie en mémoire : le devis affiché est alors celui d'un appel payant. */
@@ -50,9 +56,14 @@ function quoteForDisplay(quote: KeywordQuote, force: boolean): KeywordQuote {
 const NO_FILTER: KeywordFilter = {};
 const NO_SELECTION: ReadonlySet<string> = new Set<string>();
 
+/** Recherche élargie au marché de référence, pour un mode : en cours, ou en échec. */
+type WideningState = { mode: IdeaMode; phase: "running" } | { mode: IdeaMode; phase: "error"; error: unknown } | null;
+
 /**
  * Écran Idées : un mot de départ, six modes de recherche (un résultat conservé par mode), groupes automatiques,
  * filtres locaux, table avec sélection et actions. Aucun appel payant sans confirmation du devis, sauf copie en mémoire.
+ * Moins de 10 idées dans un pays (Côte d'Ivoire…) : l'écran l'explique et propose d'élargir au marché de référence de la
+ * même langue (France pour le français), devis sur le bouton ; la recherche élargie ne part qu'au clic.
  */
 export function IdeasScreen({
   context,
@@ -78,6 +89,9 @@ export function IdeasScreen({
   const [clusterId, setClusterId] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
   const [groupsOpen, setGroupsOpen] = useState(false);
+  const [widened, setWidened] = useState<ModeResults>(emptyModeResults);
+  const [widening, setWidening] = useState<WideningState>(null);
+  const widenToken = useRef(0);
 
   const run = useQuotedRun<IdeasQuery, IdeasFetched>({
     quote: (query) => keywords.quoteIdeas(query),
@@ -99,9 +113,31 @@ export function IdeasScreen({
       setResults(emptyModeResults());
       setSelected(NO_SELECTION);
       setClusterId(null);
+      setWidened(emptyModeResults());
+      setWidening(null);
+      widenToken.current += 1;
     }
     setSearch(nextSearch);
     ask({ ...next, mode: inMode });
+  }
+
+  // Élargissement au marché de référence : UNE recherche, seulement sur ce clic ; une réponse tardive (autre recherche
+  // lancée entre-temps) est ignorée.
+  function widen(offer: WideningOffer, forMode: IdeaMode) {
+    widenToken.current += 1;
+    const token = widenToken.current;
+    setWidening({ mode: forMode, phase: "running" });
+    widenIdeas(keywords, offer).then(
+      (fetched) => {
+        if (widenToken.current !== token) return;
+        setWidened((current) => withResult(current, fetched));
+        setWidening(null);
+      },
+      (error: unknown) => {
+        if (widenToken.current !== token) return;
+        setWidening(isAbortError(error) ? null : { mode: forMode, phase: "error", error });
+      },
+    );
   }
 
   function searchInMode(inMode: IdeaMode, force = false) {
@@ -121,6 +157,8 @@ export function IdeasScreen({
   }, [initialSeed, initialMode, context.locationCode, context.languageCode]);
 
   const result = results[mode];
+  const offer = useMemo(() => (result ? wideningOffer(result) : null), [result]);
+  const widenedResult = widened[mode];
   // Groupes calculés par le serveur ; calcul local de repli s'il n'en a pas fourni.
   const clusters = useMemo(() => (result ? (result.clusters ?? keywords.groupIdeas(result.ideas)) : []), [result, keywords]);
   const cluster = clusterId ? findCluster(clusters, clusterId) : null;
@@ -249,6 +287,16 @@ export function IdeasScreen({
                 </div>
               </div>
 
+              {offer && !widenedResult && (
+                <ThinMarketNotice
+                  offer={offer}
+                  onWiden={() => widen(offer, mode)}
+                  busy={widening?.mode === mode && widening.phase === "running"}
+                  error={widening?.mode === mode && widening.phase === "error" ? widening.error : null}
+                  siteId={context.siteId}
+                />
+              )}
+
               <div className="grid min-w-0 items-start gap-4 2xl:grid-cols-[19rem_minmax(0,1fr)]">
                 <section aria-label="Groupes de mots-clés" className="min-w-0 rounded-xl border border-border bg-card">
                   <div className="flex items-center justify-between gap-2 p-3 2xl:hidden">
@@ -275,6 +323,10 @@ export function IdeasScreen({
                   />
                 </div>
               </div>
+
+              {widenedResult && (
+                <WidenedIdeasPanel result={widenedResult} marketLabel={marketName(widenedResult.locationCode)?.name ?? locationLabel(widenedResult.locationCode)} />
+              )}
             </div>
           )}
         </div>

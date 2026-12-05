@@ -160,3 +160,19 @@ export function structuredDataTypes(json: string | null): string[] {
 export function sortFindings<T extends { severity: "error" | "warning" }>(findings: readonly T[]): T[] {
   return [...findings.filter((f) => f.severity === "error"), ...findings.filter((f) => f.severity !== "error")];
 }
+
+/** Texte affiché quand on redemande l'envoi d'un article déjà publié. */
+export const ALREADY_PUBLISHED_MESSAGE = "Cet article est déjà publié.";
+export const ALREADY_PUBLISHED_LINK_LABEL = "Voir l'article en ligne";
+
+/**
+ * Lit la réponse 409 de l'envoi WordPress : si le code est « ALREADY_LIVE », renvoie le message clair et l'adresse publique
+ * (http/https uniquement) quand elle est connue ; `null` pour toute autre réponse.
+ */
+export function alreadyPublishedNotice(payload: unknown): { message: string; linkLabel: string; url: string | null } | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const { code, liveUrl } = payload as { code?: unknown; liveUrl?: unknown };
+  if (code !== "ALREADY_LIVE") return null;
+  const url = typeof liveUrl === "string" && isHttpUrl(liveUrl) ? liveUrl : null;
+  return { message: ALREADY_PUBLISHED_MESSAGE, linkLabel: ALREADY_PUBLISHED_LINK_LABEL, url };
+}

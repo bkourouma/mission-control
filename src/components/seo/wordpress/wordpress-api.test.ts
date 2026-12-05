@@ -82,6 +82,13 @@ describe("client WordPress", () => {
     expect(e.message).toBe("L'article n'existe plus.");
   });
 
+  it("publishDocument : conserve l'adresse publique d'un article déjà en ligne", async () => {
+    stub(() => json({ error: "Déjà publié.", code: "ALREADY_LIVE", liveUrl: "https://x.fr/article" }, 409));
+    const e = await publishDocument("s1", "d1", { categoryIds: [], tagIds: [], newTags: [], excerpt: "" }).catch((x) => x);
+    expect(e.code).toBe("ALREADY_LIVE");
+    expect(e.liveUrl).toBe("https://x.fr/article");
+  });
+
   it("publishDocument : réponse d'erreur non JSON -> message générique", async () => {
     stub(() => new Response("<html>", { status: 502 }));
     const e = await publishDocument("s1", "d1", { categoryIds: [], tagIds: [], newTags: [], excerpt: "" }).catch((x) => x);

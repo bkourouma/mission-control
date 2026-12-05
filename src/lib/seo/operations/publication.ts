@@ -10,6 +10,9 @@ import { isAutopilotCycleEnabled } from "../autopilote/config";
 import { loadEffectivePolicy } from "../autopilote/politique";
 import { isSupervisorEnabled } from "../superviseur/config";
 
+const TRAILING_JSON_LD =
+  /<script\s+type=["']application\/ld\+json["'][^>]*>[\s\S]*<\/script>$/i;
+
 class PublicationGateError extends HttpError {
   constructor(message: string) {
     super(409, message);
@@ -148,11 +151,20 @@ export async function publishValidatedWordPress(
   if (
     post.content.trim() !== expected.contentHtml ||
     post.title.trim() !== expected.title
-  )
+  ) {
+    // Même refus (409) qu'avant ; seul le message est plus clair quand le brouillon se termine par un bloc JSON-LD,
+    // dont le texte n'est jamais relu par le contrôle des affirmations interdites. Seulement si le titre est identique (seul le
+    // contenu diffère) : un titre changé garde le message habituel.
+    if (post.title.trim() === expected.title && TRAILING_JSON_LD.test(post.content.trim()))
+      throw new HttpError(
+        409,
+        "Ce brouillon contient des données structurées : la publication automatique le refuse. Publiez-le à la main, ou renvoyez-le sans données structurées.",
+      );
     throw new HttpError(
       409,
       "Le balisage ou le titre WordPress a changé depuis le document validé",
     );
+  }
   const excerpt = htmlToPlainText(post.excerpt);
   if (excerpt && !htmlToPlainText(document.content).includes(excerpt))
     throw new HttpError(

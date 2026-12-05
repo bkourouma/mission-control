@@ -342,7 +342,7 @@ describe("étiquettes et article déjà publié", () => {
     const tagsBefore = server!.state.tags.length;
     const res = await pubPost(site.id, doc.id, sendBody({ newTags: ["Étiquette fantôme"] }));
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "ALREADY_LIVE" });
+    expect(await res.json()).toMatchObject({ code: "ALREADY_LIVE", liveUrl: server!.state.posts[created.postId].link });
     expect(server!.state.tags.length).toBe(tagsBefore);
     expect(server!.requests.some((r) => r.method === "POST" && r.path.includes("/tags"))).toBe(false);
   });

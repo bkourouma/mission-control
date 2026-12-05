@@ -14,11 +14,14 @@ import type {
 export class WordPressApiError extends Error {
   readonly status: number;
   readonly code?: WordPressErrorCode;
-  constructor(status: number, message: string, code?: WordPressErrorCode) {
+  /** Adresse publique de l'article quand il est déjà en ligne (code ALREADY_LIVE) ; sinon absente. */
+  readonly liveUrl?: string;
+  constructor(status: number, message: string, code?: WordPressErrorCode, liveUrl?: string) {
     super(message);
     this.name = "WordPressApiError";
     this.status = status;
     this.code = code;
+    this.liveUrl = liveUrl;
   }
 }
 
@@ -68,14 +71,16 @@ export async function publishDocument(
   if (!res.ok) {
     let message = `Erreur ${res.status}`;
     let code: WordPressErrorCode | undefined;
+    let liveUrl: string | undefined;
     try {
-      const data = (await res.json()) as { error?: unknown; code?: unknown };
+      const data = (await res.json()) as { error?: unknown; code?: unknown; liveUrl?: unknown };
       if (typeof data.error === "string" && data.error) message = data.error;
       if (typeof data.code === "string") code = data.code as WordPressErrorCode;
+      if (typeof data.liveUrl === "string" && data.liveUrl) liveUrl = data.liveUrl;
     } catch {
       /* réponse non JSON */
     }
-    throw new WordPressApiError(res.status, message, code);
+    throw new WordPressApiError(res.status, message, code, liveUrl);
   }
   return (await res.json()) as WordPressPublishResultDto;
 }

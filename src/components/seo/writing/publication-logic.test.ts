@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WritingDocumentDto } from "@/lib/seo/writing/types";
 import {
+  alreadyPublishedNotice,
   formatStructuredData,
   publicationFieldsOf,
   publicationPatch,
@@ -104,5 +105,24 @@ describe("aides", () => {
       { severity: "error" as const, message: "e" },
     ]);
     expect(sorted.map((f) => f.message)).toEqual(["e", "w"]);
+  });
+});
+
+describe("alreadyPublishedNotice", () => {
+  it("article déjà publié avec adresse connue : message clair et lien", () => {
+    expect(alreadyPublishedNotice({ error: "x", code: "ALREADY_LIVE", liveUrl: "https://site.test/article" })).toEqual({
+      message: "Cet article est déjà publié.",
+      linkLabel: "Voir l'article en ligne",
+      url: "https://site.test/article",
+    });
+  });
+  it("adresse inconnue ou non http : pas de lien", () => {
+    expect(alreadyPublishedNotice({ code: "ALREADY_LIVE" })?.url).toBeNull();
+    expect(alreadyPublishedNotice({ code: "ALREADY_LIVE", liveUrl: "javascript:alert(1)" })?.url).toBeNull();
+  });
+  it("autre erreur ou réponse illisible : null", () => {
+    expect(alreadyPublishedNotice({ code: "POST_GONE" })).toBeNull();
+    expect(alreadyPublishedNotice(null)).toBeNull();
+    expect(alreadyPublishedNotice("ALREADY_LIVE")).toBeNull();
   });
 });

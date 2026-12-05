@@ -797,6 +797,69 @@ describe("publication durable et rollback", () => {
     );
     expect(wp.setPublicationStatus).not.toHaveBeenCalled();
   });
+  it.each([
+    { label: "sans espace après", suffix: "" },
+    { label: "avec espaces et sauts de ligne après", suffix: "\n\n  " },
+  ])(
+    "refuse explicitement un brouillon qui finit par un bloc JSON-LD ($label)",
+    async ({ suffix }) => {
+      prepare();
+      const structuredData =
+        '{"@context":"https://schema.org","@type":"Article"}';
+      db.seoWritingDocument.findFirst.mockResolvedValue({
+        id: "doc",
+        title: post.title,
+        status: "VALIDATED",
+        wpPostId: 7,
+        wpPostUrl: "https://site.test/wp-admin/post.php?post=7",
+        content: post.content,
+        structuredData,
+      });
+      db.seoPublication.findUnique.mockResolvedValue(null);
+      wp.getPublicationPost.mockReset().mockResolvedValue({
+        ...post,
+        content: `${post.content}
+<script type="application/ld+json">${structuredData}</script>${suffix}`,
+      });
+      await expect(
+        publishValidatedWordPress("site", "doc", now),
+      ).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining("données structurées"),
+      });
+      expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+    },
+  );
+  it("garde le message habituel quand le titre diffère, même avec un bloc JSON-LD final", async () => {
+    prepare();
+    const structuredData =
+      '{"@context":"https://schema.org","@type":"Article"}';
+    db.seoWritingDocument.findFirst.mockResolvedValue({
+      id: "doc",
+      title: post.title,
+      status: "VALIDATED",
+      wpPostId: 7,
+      wpPostUrl: "https://site.test/wp-admin/post.php?post=7",
+      content: post.content,
+      structuredData,
+    });
+    db.seoPublication.findUnique.mockResolvedValue(null);
+    wp.getPublicationPost.mockReset().mockResolvedValue({
+      ...post,
+      // Même texte (le contrôle du titre en texte brut passe), balisage différent : c'est la comparaison stricte qui refuse.
+      title: `<span>${post.title}</span>`,
+      content: `${post.content}
+<script type="application/ld+json">${structuredData}</script>`,
+    });
+    const error = await publishValidatedWordPress("site", "doc", now).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toMatchObject({
+      status: 409,
+      message: "Le balisage ou le titre WordPress a changé depuis le document validé",
+    });
+    expect(wp.setPublicationStatus).not.toHaveBeenCalled();
+  });
   it("refuse un extrait distant contenant une affirmation absente du texte validé", async () => {
     prepare();
     db.seoPublication.findUnique.mockResolvedValue(null);

@@ -119,6 +119,19 @@ describe("PublishForm", () => {
     expect(other).toContain("trop de temps");
     expect(other).not.toContain("Envoyer comme nouvel article");
   });
+  it("ALREADY_LIVE : message clair et lien vers l'article en ligne si l'adresse est connue", () => {
+    const err = { message: "Message générique du serveur", code: "ALREADY_LIVE", liveUrl: "https://site.test/article" };
+    const h = html(createElement(PublishForm, { ...base, error: err }));
+    expect(h).toContain("Cet article est déjà publié.");
+    expect(h).not.toContain("Message générique du serveur");
+    expect(h).toContain('href="https://site.test/article"');
+    expect(h).toContain('target="_blank"');
+    expect(h).toContain('rel="noopener noreferrer"');
+    expect(h).toMatch(/Voir l(&#x27;|')article en ligne/);
+    const unknown = html(createElement(PublishForm, { ...base, error: { message: "x", code: "ALREADY_LIVE" } }));
+    expect(unknown).toContain("Cet article est déjà publié.");
+    expect(unknown).not.toContain("Voir l");
+  });
   it("affiche le slug envoyé, ou explique qu'il n'y en a pas", () => {
     expect(html(createElement(PublishForm, { ...base, slug: "mon-slug" }))).toContain("Adresse de l'article (slug) : mon-slug");
     expect(html(createElement(PublishForm, base))).toContain("Aucune adresse (slug) renseignée");

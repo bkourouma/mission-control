@@ -3,7 +3,7 @@ import { z } from "zod";
 import { HttpError } from "@/lib/http";
 import { getAiSpend } from "@/lib/seo/ai/spend";
 import { defaultAiPort, assertAiConfigured } from "@/lib/seo/writing/ai-port";
-import { ArticleStreamError, briefIsUsable, emptyArticleError, quoteArticle, streamArticle, type ArticleOutcome } from "@/lib/seo/writing/article";
+import { ArticleStreamError, briefIsUsable, emptyArticleError, quoteArticle, streamArticle, type ArticleInput, type ArticleOutcome } from "@/lib/seo/writing/article";
 import { getDocument, saveVersion, updateDocument } from "@/lib/seo/writing/documents";
 import { getSiteProfile } from "@/lib/seo/writing/profile";
 import { assertAiBudget, assertSiteActive, json, loadSite, readBody, writingHandler } from "@/lib/seo/writing/route-kit";
@@ -31,7 +31,15 @@ const bodySchema = z.object({
     .trim()
     .max(MAX_INSTRUCTION_LENGTH, `La consigne ne peut pas dépasser ${MAX_INSTRUCTION_LENGTH} caractères.`)
     .optional(),
+  /**
+   * Coût maximal confirmé pour le PREMIER appel (`firstAttemptMaxCostUsd` du devis `GET`). Facultatif : sans lui (superviseur,
+   * appelants antérieurs au devis), aucun contrôle de devis. Avec lui : 409 `cost_changed` si l'estimation le dépasse désormais.
+   */
+  maxCostUsd: z.number({ error: "Le montant maximal confirmé est invalide." }).finite().min(0, "Le montant maximal confirmé est invalide.").optional(),
 });
+
+/** Écart toléré entre l'estimation au lancement et le montant confirmé (arrondis de calcul). */
+const COST_EPSILON_USD = 1e-9;
 
 const AI_GENERATION: WritingVersionKind = "AI_GENERATION";
 const INCOMPLETE_LABEL = "Génération incomplète (limite de longueur atteinte)";
@@ -43,6 +51,47 @@ async function loadBriefedDocument(siteId: string, docId: string) {
     throw new HttpError(409, "Générez d'abord le brief de ce document avant de rédiger l'article.");
   }
   return document;
+}
+
+type ArticleDocument = Awaited<ReturnType<typeof loadBriefedDocument>>;
+type ArticleSite = Awaited<ReturnType<typeof loadSite>>;
+
+function articleInput(site: ArticleSite, document: ArticleDocument, profile: ArticleInput["profile"], instruction?: string): ArticleInput {
+  return {
+    site: { id: site.id, name: site.name, domain: site.domain },
+    profile,
+    brief: document.brief,
+    keyword: document.keyword,
+    title: document.title,
+    documentId: document.id,
+    instruction,
+    sources: document.sources,
+  };
+}
+
+/** Devis renvoyé à l'écran (`GET`, et 409 `cost_changed` du `POST`) : estimation, première tentative et état du plafond. */
+async function quoteView(input: ArticleInput) {
+  const quote = quoteArticle(input, defaultAiPort.getAiState().model);
+  const spend = await getAiSpend();
+  const blocked =
+    spend.spentUsd + quote.firstAttemptMaxCostUsd > spend.capUsd
+      ? `Le plafond mensuel d'IA ne permet pas cette génération : ${spend.spentUsd.toFixed(2)} $ dépensés en ${spend.month} sur un plafond de ${spend.capUsd.toFixed(2)} $ (coût maximal estimé de l'appel : ${quote.firstAttemptMaxCostUsd.toFixed(2)} $). Relevez le plafond dans Paramètres › IA ou attendez le mois suivant.`
+      : null;
+  return {
+    model: quote.model,
+    maxCostUsd: quote.maxCostUsd,
+    firstAttemptMaxCostUsd: quote.firstAttemptMaxCostUsd,
+    maxOutputTokens: quote.maxOutputTokens,
+    spentUsd: spend.spentUsd,
+    capUsd: spend.capUsd,
+    remainingUsd: spend.remainingUsd,
+    blocked,
+  };
+}
+
+/** « 0,0123 $ » : montant d'un message de refus (au dix-millième, pour que deux montants proches restent distincts). */
+function usdText(value: number): string {
+  return `${Math.max(0, value).toFixed(4).replace(".", ",")} $`;
 }
 
 /**
@@ -57,35 +106,7 @@ export const GET = writingHandler(async (_req: NextRequest, ctx: Ctx) => {
   assertAiConfigured(defaultAiPort);
   const document = await loadBriefedDocument(site.id, docId);
   const profile = await getSiteProfile(site.id);
-  const quote = quoteArticle(
-    {
-      site: { id: site.id, name: site.name, domain: site.domain },
-      profile,
-      brief: document.brief,
-      keyword: document.keyword,
-      title: document.title,
-      documentId: document.id,
-      sources: document.sources,
-    },
-    defaultAiPort.getAiState().model,
-  );
-  const spend = await getAiSpend();
-  const blocked =
-    spend.spentUsd + quote.firstAttemptMaxCostUsd > spend.capUsd
-      ? `Le plafond mensuel d'IA ne permet pas cette génération : ${spend.spentUsd.toFixed(2)} $ dépensés en ${spend.month} sur un plafond de ${spend.capUsd.toFixed(2)} $ (coût maximal estimé de l'appel : ${quote.firstAttemptMaxCostUsd.toFixed(2)} $). Relevez le plafond dans Paramètres › IA ou attendez le mois suivant.`
-      : null;
-  return json({
-    quote: {
-      model: quote.model,
-      maxCostUsd: quote.maxCostUsd,
-      firstAttemptMaxCostUsd: quote.firstAttemptMaxCostUsd,
-      maxOutputTokens: quote.maxOutputTokens,
-      spentUsd: spend.spentUsd,
-      capUsd: spend.capUsd,
-      remainingUsd: spend.remainingUsd,
-      blocked,
-    },
-  });
+  return json({ quote: await quoteView(articleInput(site, document, profile)) });
 });
 
 /**
@@ -94,6 +115,8 @@ export const GET = writingHandler(async (_req: NextRequest, ctx: Ctx) => {
  * Tous les contrôles (site, IA configurée, brief, génération déjà en cours) précèdent l'ouverture du flux et
  * échouent en JSON ordinaire. Un plafond de dépense atteint au moment de l'appel IA est signalé dans le flux
  * par l'événement `error` (statut 402), car le flux est déjà ouvert à ce stade.
+ * Avec `maxCostUsd` (devis confirmé à l'écran) : 409 `cost_changed` en JSON, avec le devis à jour, si l'estimation du
+ * premier appel dépasse désormais ce montant ; le flux n'est pas ouvert et rien n'est dépensé.
  *
  * Fins possibles du flux :
  * - `done` : article reçu (au moins un mot), ou arrêt demandé (`aborted`) ;
@@ -108,13 +131,29 @@ export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
   assertSiteActive(site);
   assertAiConfigured(defaultAiPort);
   await assertAiBudget();
-  const { instruction } = await readBody(req, bodySchema, { allowEmpty: true });
+  const { instruction, maxCostUsd } = await readBody(req, bodySchema, { allowEmpty: true });
 
   const document = await loadBriefedDocument(site.id, docId);
   if (document.status === "GENERATING" && Date.now() - new Date(document.updatedAt).getTime() < GENERATION_STALE_MS) {
     throw new HttpError(409, "Une génération est déjà en cours pour ce document.");
   }
   const profile = await getSiteProfile(site.id);
+  const input = articleInput(site, document, profile, instruction);
+
+  // Devis confirmé : l'estimation du premier appel au moment du lancement ne doit pas le dépasser (rien n'est encore dépensé).
+  if (maxCostUsd !== undefined) {
+    const atLaunch = quoteArticle(input, defaultAiPort.getAiState().model).firstAttemptMaxCostUsd;
+    if (atLaunch > maxCostUsd + COST_EPSILON_USD) {
+      return json(
+        {
+          error: `Le coût estimé a changé : ${usdText(atLaunch)} au plus pour le premier appel au lieu de ${usdText(maxCostUsd)} confirmés. Rien n'a été lancé ni facturé : relisez le devis puis confirmez à nouveau.`,
+          code: "cost_changed",
+          quote: await quoteView(input),
+        },
+        409,
+      );
+    }
+  }
 
   return sseResponse({
     signal: req.signal,
@@ -124,20 +163,7 @@ export const POST = writingHandler(async (req: NextRequest, ctx: Ctx) => {
       try {
         let outcome: ArticleOutcome;
         try {
-          outcome = await streamArticle(
-            { emit, signal },
-            {
-              site: { id: site.id, name: site.name, domain: site.domain },
-              profile,
-              brief: document.brief,
-              keyword: document.keyword,
-              title: document.title,
-              documentId: document.id,
-              instruction,
-              sources: document.sources,
-            },
-            { signal },
-          );
+          outcome = await streamArticle({ emit, signal }, input, { signal });
         } catch (err) {
           if (err instanceof ArticleStreamError) {
             if (err.partialHtml.trim()) {

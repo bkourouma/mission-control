@@ -100,10 +100,6 @@ export interface GenerationQuote {
   blocked: string | null;
 }
 
-export function generationQuoteUrl(siteId: string, documentId: string): string {
-  return `/api/seo/${encodeURIComponent(siteId)}/redaction/documents/${encodeURIComponent(documentId)}/generer`;
-}
-
 const finiteOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 
 /** Lit la réponse `{ quote }` ; nul si elle n'a pas la forme attendue (le devis est alors « indisponible »). */
@@ -129,9 +125,57 @@ export function formatMaxUsd(value: number): string {
   return formatDollars(cents / 100);
 }
 
+/* -------------------------------------------------------------------------- */
+/* Devis dépassé au lancement (409 `cost_changed`)                             */
+/* -------------------------------------------------------------------------- */
+
+/** Erreur 409 `cost_changed` : le coût estimé au lancement dépasse le montant confirmé ; rien n'a été lancé ni facturé. */
+export function isCostChangedError(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 409 && error.errorCode === "cost_changed";
+}
+
+/** Devis à jour joint au 409 `cost_changed` de la génération ; nul s'il manque ou s'il est illisible (il faut alors le relire). */
+export function costChangedGenerationQuote(error: unknown): GenerationQuote | null {
+  return isCostChangedError(error) ? parseGenerationQuote(error.body ?? null) : null;
+}
+
+/**
+ * Message affiché quand le devis a changé entre la confirmation et le lancement. `next` : nouveau montant (déjà formaté),
+ * `confirmed` : montant confirmé ; sans nouveau montant, un message général.
+ */
+export function costChangedMessage(next: string | null, confirmed: string | null): string {
+  const tail = "Rien n'a été lancé ni facturé : relisez le devis puis confirmez à nouveau.";
+  if (!next) return `Le coût estimé a changé depuis le devis. ${tail}`;
+  if (!confirmed || confirmed === next) return `Le coût estimé a changé : ${next} au plus, légèrement au-dessus du montant confirmé. ${tail}`;
+  return `Le coût estimé a changé : ${next} au plus au lieu de ${confirmed}. ${tail}`;
+}
+
+/** Message de la génération : montants du PREMIER appel (celui que le serveur compare au montant confirmé). */
+export function generationCostChangedMessage(next: GenerationQuote | null, confirmedFirstAttemptUsd: number | null): string {
+  return costChangedMessage(next ? formatMaxUsd(next.firstAttemptMaxCostUsd) : null, confirmedFirstAttemptUsd === null ? null : formatMaxUsd(confirmedFirstAttemptUsd));
+}
+
+/**
+ * Enveloppe le flux de la génération : un 409 `cost_changed` (levé avant le premier fragment) est signalé à `onCostChanged`
+ * puis relevé tel quel, pour que le flux se termine en erreur sans rien produire.
+ */
+export async function* watchCostChanged(source: AsyncIterable<string>, onCostChanged: (error: ApiError) => void): AsyncIterable<string> {
+  try {
+    yield* source;
+  } catch (error) {
+    if (isCostChangedError(error)) onCostChanged(error);
+    throw error;
+  }
+}
+
 export type QuoteState =
   | { status: "loading" }
-  | { status: "ready"; quote: GenerationQuote }
+  | {
+      status: "ready";
+      quote: GenerationQuote;
+      /** Devis rechargé après un 409 `cost_changed` : message « Le coût estimé a changé : … ». */
+      notice?: string;
+    }
   | { status: "unavailable"; message: string }
   | { status: "demo" };
 
@@ -144,6 +188,8 @@ export interface ConfirmView {
   remainingLine: string | null;
   /** Refus à afficher (plafond insuffisant) ; le bouton de confirmation est alors désactivé. */
   blockedMessage: string | null;
+  /** Le devis a changé depuis la dernière confirmation (409 `cost_changed`) : rien n'a été lancé. */
+  noticeMessage: string | null;
   confirmLabel: string;
   confirmDisabled: boolean;
   cancelLabel: string;
@@ -158,15 +204,16 @@ export function confirmView(input: { hasContent: boolean; quote: QuoteState }): 
   const common = { title: base.title, message: base.message, cancelLabel: replace.cancelLabel };
   switch (input.quote.status) {
     case "loading":
-      return { ...common, costLine: "Calcul du coût estimé…", remainingLine: null, blockedMessage: null, confirmLabel: "Calcul du coût…", confirmDisabled: true };
+      return { ...common, costLine: "Calcul du coût estimé…", remainingLine: null, blockedMessage: null, noticeMessage: null, confirmLabel: "Calcul du coût…", confirmDisabled: true };
     case "demo":
-      return { ...common, costLine: "Démonstration : aucun appel payant.", remainingLine: null, blockedMessage: null, confirmLabel: base.action, confirmDisabled: false };
+      return { ...common, costLine: "Démonstration : aucun appel payant.", remainingLine: null, blockedMessage: null, noticeMessage: null, confirmLabel: base.action, confirmDisabled: false };
     case "unavailable":
       return {
         ...common,
         costLine: `Coût estimé indisponible (${input.quote.message}). Le plafond mensuel reste contrôlé juste avant l'appel.`,
         remainingLine: null,
         blockedMessage: null,
+        noticeMessage: null,
         confirmLabel: base.action,
         confirmDisabled: false,
       };
@@ -181,6 +228,7 @@ export function confirmView(input: { hasContent: boolean; quote: QuoteState }): 
             : `Coût estimé : au plus ${max}.`,
         remainingLine: quote.remainingUsd === null ? null : `Reste du plafond : ${formatDollars(quote.remainingUsd)} ce mois-ci.`,
         blockedMessage: quote.blocked,
+        noticeMessage: input.quote.notice ?? null,
         confirmLabel: `${base.action} (${max} au plus)`,
         confirmDisabled: quote.blocked !== null,
       };

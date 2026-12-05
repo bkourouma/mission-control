@@ -13,9 +13,23 @@ const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => norm(renderToSt
 
 const noop = () => {};
 
+/** Accès au devis du panneau : jamais appelé au rendu (le devis n'est lu qu'au clic). */
+const quoteApi = { demo: false, quoteBrief: () => Promise.reject(new Error("non appelé au rendu")) };
+
 function renderBrief(brief: ContentBrief, extra: Partial<Parameters<typeof BriefPanel>[0]> = {}) {
   return html(
-    createElement(BriefPanel, { brief, onChange: noop, onBuild: noop, building: false, validated: false, onValidate: noop, siteId: "site-1", ...extra }),
+    createElement(BriefPanel, {
+      brief,
+      onChange: noop,
+      onBuild: noop,
+      building: false,
+      validated: false,
+      onValidate: noop,
+      siteId: "site-1",
+      api: quoteApi,
+      documentId: "doc-1",
+      ...extra,
+    }),
   );
 }
 
@@ -152,6 +166,21 @@ describe("BriefPanel : bilan de lecture et devis", () => {
 
   it("calcul du devis en cours : annoncé", () => {
     expect(renderBrief(emptyBrief("x"), { initialQuoteState: { kind: "loading" } })).toContain("Calcul du devis…");
+  });
+
+  it("devis rechargé après un 409 cost_changed : message « Le coût estimé a changé : … » et nouveau montant", () => {
+    const notice = "Le coût estimé a changé : 0,05 $ au plus au lieu de 0,03 $. Rien n'a été lancé ni facturé : relisez le devis puis confirmez à nouveau.";
+    const h = renderBrief(emptyBrief("x"), { initialQuoteState: { kind: "ready", quote: { ...quote, totalUsd: 0.05 }, notice } });
+    expect(h).toContain('role="alert"');
+    expect(h).toContain(notice);
+    expect(h).toContain("Confirmer et lancer (0,05 $ au plus)");
+  });
+
+  it("démonstration : confirmation sans montant, « aucun appel payant »", () => {
+    const h = renderBrief(emptyBrief("x"), { api: createDemoWritingApi({ latencyMs: 0 }), initialQuoteState: { kind: "demo" } });
+    expect(h).toContain("Devis du brief");
+    expect(h).toContain("Démonstration : aucun appel payant.");
+    expect(h).toContain(">Confirmer et lancer<");
   });
 });
 

@@ -9,6 +9,7 @@
  */
 import type { OriginalityOverview, OriginalityQuoteView, RewriteQuoteRequest, RewriteRequest, RunOriginalityRequest } from "@/lib/seo/originality/schemas";
 import type { OriginalityRun, RewriteQuoteView, RewriteResult } from "@/lib/seo/originality/types";
+import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import type { IncomingLinkSuggestion, OutgoingLinkSuggestion } from "@/lib/seo/writing/internal-links";
 import type { ContentAnalysis } from "@/lib/seo/writing/scoring";
 import type {
@@ -29,6 +30,7 @@ import type {
   WritingVersionDto,
   WritingVersionSummary,
 } from "@/lib/seo/writing/types";
+import type { GenerationQuote } from "./generation-logic";
 
 /** Contexte de site d'un écran de rédaction. */
 export interface WritingScreenContext {
@@ -53,6 +55,13 @@ export interface PageOptimizationResult {
 export interface BriefRequest {
   /** Mot-clé du brief ; le mot-clé du document par défaut. */
   keyword?: string;
+  /** Total du devis confirmé (`quoteBrief`) : 409 `cost_changed`, avec le devis à jour, si l'estimation le dépasse au lancement. */
+  maxCostUsd?: number;
+}
+
+export interface ArticleRequest {
+  /** Coût confirmé du PREMIER appel (`firstAttemptMaxCostUsd` de `quoteArticle`) : 409 `cost_changed` s'il est dépassé au lancement. */
+  maxCostUsd?: number;
 }
 
 /** Options d'un flux de commande sur la sélection. */
@@ -104,12 +113,17 @@ export interface WritingApi {
   restoreVersion(documentId: string, versionId: string): Promise<WritingDocumentDto>;
 
   // Brief
+  /** Devis du brief (relevé de Google en cache ou non, IA au plus, plafond), sans effet de bord ni dépense. */
+  quoteBrief(documentId: string, signal?: AbortSignal): Promise<BriefQuoteView>;
   /** Lit le top 10 et construit le brief (un appel IA) ; le brief est enregistré dans le document. */
   buildBrief(documentId: string, request?: BriefRequest, signal?: AbortSignal): Promise<ContentBrief>;
 
   // Textes produits par l'IA, en flux : chaque valeur est un fragment de texte (HTML simple pour l'article).
   // Le flux se termine normalement à la fin du texte ; `signal` l'annule (l'itération s'arrête sans erreur).
-  generateArticle(documentId: string, signal?: AbortSignal): AsyncIterable<string>;
+  /** Devis de la génération de l'article (premier appel et relance éventuelle, plafond), sans appel à l'IA. */
+  quoteArticle(documentId: string, signal?: AbortSignal): Promise<GenerationQuote>;
+  /** `request.maxCostUsd` : coût confirmé du premier appel ; un 409 `cost_changed` est levé avant le premier fragment. */
+  generateArticle(documentId: string, signal?: AbortSignal, request?: ArticleRequest): AsyncIterable<string>;
   /**
    * `options.onDone` est appelé une fois à la fin normale du flux avec le HTML final nettoyé par le serveur (nul s'il n'en
    * envoie pas) : c'est lui, et non les fragments bruts, qui est inséré dans l'éditeur à l'acceptation.

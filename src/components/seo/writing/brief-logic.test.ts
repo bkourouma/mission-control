@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api-client";
 import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import { DEFAULT_WORD_COUNT, emptyBrief, type ContentBrief } from "@/lib/seo/writing/types";
 import {
   addOutlineItem, addQuestion, addTerm, addTopicTerm, briefSummary, isBriefEmpty, moveOutlineItem, moveQuestion, normalizeTermKey, questionOriginLabel,
   readabilityTargetLabel, removeOutlineItem, removeQuestion, removeTerm, removeTopicTerm, renameOutlineItem, renameTopic,
   setOutlineLevel, setTone, setWordCount, sortTermsByWeight, updateTerm, type BriefEdit,
-  briefQuoteConfirmLabel, briefQuoteLines, confirmBriefQuote, formatBriefUsd, requestBriefQuote, type BriefQuoteState,
+  briefQuoteConfirmLabel, briefQuoteLines, confirmBriefQuote, formatBriefUsd, parseBriefQuote, requestBriefQuote, type BriefQuoteState,
 } from "./brief-logic";
 
 function base(): ContentBrief {
@@ -223,18 +224,79 @@ describe("devis avant la construction du brief", () => {
     expect(states.map((s) => s.kind)).toEqual(["loading", "ready"]);
   });
 
-  it("confirmer lance la construction avec le montant confirmé", () => {
+  it("confirmer lance la construction avec le montant confirmé, puis referme le devis", async () => {
     const onBuild = vi.fn();
-    expect(confirmBriefQuote({ kind: "ready", quote: quote() }, onBuild)).toBe(true);
+    const states: BriefQuoteState[] = [];
+    expect(await confirmBriefQuote({ state: { kind: "ready", quote: quote() }, onBuild, setState: (s) => states.push(s) })).toBe(true);
     expect(onBuild).toHaveBeenCalledWith({ maxCostUsd: 0.03 });
+    expect(states).toEqual([{ kind: "idle" }]);
   });
 
-  it("devis bloqué, en cours ou absent : rien n'est lancé", () => {
+  it("devis bloqué, en cours ou absent : rien n'est lancé", async () => {
     const onBuild = vi.fn();
-    expect(confirmBriefQuote({ kind: "ready", quote: quote({ block: { code: "cap_reached", message: "Plafond." } }) }, onBuild)).toBe(false);
-    expect(confirmBriefQuote({ kind: "loading" }, onBuild)).toBe(false);
-    expect(confirmBriefQuote({ kind: "idle" }, onBuild)).toBe(false);
+    const setState = vi.fn();
+    expect(await confirmBriefQuote({ state: { kind: "ready", quote: quote({ block: { code: "cap_reached", message: "Plafond." } }) }, onBuild, setState })).toBe(false);
+    expect(await confirmBriefQuote({ state: { kind: "loading" }, onBuild, setState })).toBe(false);
+    expect(await confirmBriefQuote({ state: { kind: "idle" }, onBuild, setState })).toBe(false);
     expect(onBuild).not.toHaveBeenCalled();
+    expect(setState).not.toHaveBeenCalled();
+  });
+
+  it("409 cost_changed : rien n'est lancé, le devis à jour joint à la réponse est réaffiché avec « Le coût estimé a changé : … »", async () => {
+    const fresh = quote({ totalUsd: 0.05 });
+    const onBuild = vi.fn(async () => {
+      throw new ApiError(409, "Le coût estimé a changé.", "cost_changed", { error: "x", code: "cost_changed", quote: fresh });
+    });
+    const loadQuote = vi.fn(async () => quote());
+    const states: BriefQuoteState[] = [];
+    await confirmBriefQuote({ state: { kind: "ready", quote: quote() }, onBuild, setState: (s) => states.push(s), loadQuote });
+    expect(onBuild).toHaveBeenCalledWith({ maxCostUsd: 0.03 });
+    expect(loadQuote).not.toHaveBeenCalled();
+    expect(states.at(-1)).toEqual({
+      kind: "ready",
+      quote: fresh,
+      notice: "Le coût estimé a changé : 0,05 $ au plus au lieu de 0,03 $. Rien n'a été lancé ni facturé : relisez le devis puis confirmez à nouveau.",
+    });
+  });
+
+  it("409 cost_changed sans devis joint : le devis est relu", async () => {
+    const fresh = quote({ totalUsd: 0.04 });
+    const onBuild = vi.fn(async () => {
+      throw new ApiError(409, "Le coût estimé a changé.", "cost_changed");
+    });
+    const states: BriefQuoteState[] = [];
+    await confirmBriefQuote({ state: { kind: "ready", quote: quote() }, onBuild, setState: (s) => states.push(s), loadQuote: async () => fresh });
+    const last = states.at(-1);
+    expect(last?.kind).toBe("ready");
+    expect(last && last.kind === "ready" && last.quote).toEqual(fresh);
+    expect(last && last.kind === "ready" && last.notice).toMatch(/^Le coût estimé a changé : 0,04 \$ au plus au lieu de 0,03 \$\./);
+  });
+
+  it("autre échec relevé par la construction : gardé en erreur, pas de devis réaffiché", async () => {
+    const error = new ApiError(402, "Plafond atteint");
+    const states: BriefQuoteState[] = [];
+    await confirmBriefQuote({ state: { kind: "ready", quote: quote() }, onBuild: async () => { throw error; }, setState: (s) => states.push(s) });
+    expect(states.at(-1)).toEqual({ kind: "error", error });
+  });
+
+  it("démonstration : aucun devis lu, confirmation sans montant puis construction simulée", async () => {
+    const onBuild = vi.fn();
+    const loadQuote = vi.fn(async () => quote());
+    const states: BriefQuoteState[] = [];
+    await requestBriefQuote({ demo: true, loadQuote, onBuild, setState: (s) => states.push(s) });
+    expect(loadQuote).not.toHaveBeenCalled();
+    expect(onBuild).not.toHaveBeenCalled();
+    expect(states).toEqual([{ kind: "demo" }]);
+    expect(await confirmBriefQuote({ state: { kind: "demo" }, onBuild, setState: (s) => states.push(s) })).toBe(true);
+    expect(onBuild).toHaveBeenCalledWith();
+  });
+
+  it("parseBriefQuote : réponse `{ quote }`, devis nu, forme inattendue", () => {
+    expect(parseBriefQuote({ quote: quote() })).toEqual(quote());
+    expect(parseBriefQuote(quote())).toEqual(quote());
+    for (const bad of [null, "x", {}, { quote: null }, { quote: { ...quote(), totalUsd: "0,03" } }, { quote: { ...quote(), serp: null } }, { quote: { ...quote(), block: "x" } }]) {
+      expect(parseBriefQuote(bad)).toBeNull();
+    }
   });
 
   it("devis illisible : l'erreur est gardée, rien n'est lancé", async () => {

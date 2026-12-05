@@ -459,3 +459,58 @@ describe("GET /redaction/documents/[docId]/generer (devis)", () => {
     expect((await get(site.id, doc.id)).status).toBe(503);
   });
 });
+
+describe("POST /redaction/documents/[docId]/generer avec le devis confirmé (maxCostUsd)", () => {
+  it("montant confirmé = premier appel du devis : la génération part", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    const { quote } = (await (await get(site.id, doc.id)).json()) as QuoteBody;
+    ai.aiStream.mockReturnValue(streamOf(["<p>Texte</p>"]));
+    const res = await post(site.id, doc.id, { maxCostUsd: quote.firstAttemptMaxCostUsd });
+    expect(res.status).toBe(200);
+    expect((await readSse(res)).at(-1)).toMatchObject({ type: "done" });
+    expect(ai.aiStream).toHaveBeenCalledTimes(1);
+  });
+
+  it("estimation au lancement au-dessus du montant confirmé : 409 cost_changed en JSON avec le devis à jour, sans flux ni dépense", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    const { quote: before } = (await (await get(site.id, doc.id)).json()) as QuoteBody;
+    // Le brief s'allonge entre le devis et le lancement : le premier appel coûte plus cher.
+    const longer: ContentBrief = { ...usableBrief(), outline: Array.from({ length: 30 }, (_, i) => ({ level: 2 as const, title: `Partie ${i + 1} : une section plus détaillée du plan` })) };
+    await db.prisma.seoWritingDocument.update({ where: { id: doc.id }, data: { brief: JSON.stringify(longer) } });
+
+    const res = await post(site.id, doc.id, { maxCostUsd: before.firstAttemptMaxCostUsd });
+    expect(res.status).toBe(409);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    const body = (await res.json()) as { error: string; code: string } & QuoteBody;
+    expect(body.code).toBe("cost_changed");
+    expect(body.error).toMatch(/^Le coût estimé a changé : /);
+    expect(body.error).toContain("Rien n'a été lancé ni facturé");
+    expect(body.quote.firstAttemptMaxCostUsd).toBeGreaterThan(before.firstAttemptMaxCostUsd);
+    expect(body.quote.blocked).toBeNull();
+    expect(ai.aiStream).not.toHaveBeenCalled();
+    expect(await db.prisma.seoAiSpend.count()).toBe(0);
+    expect(await statusOf(doc.id)).toBe("DRAFT");
+    expect((await versionsOf(doc.id)).filter((v) => v.kind === "AI_GENERATION")).toHaveLength(0);
+
+    // Le nouveau devis confirmé : la génération part.
+    ai.aiStream.mockReturnValue(streamOf(["<p>Texte</p>"]));
+    const again = await post(site.id, doc.id, { maxCostUsd: body.quote.firstAttemptMaxCostUsd });
+    expect(again.status).toBe(200);
+    await readSse(again);
+  });
+
+  it("montant 0 : 409 ; montant négatif ou illisible : 400 ; sans montant (superviseur, anciens appelants) : comportement inchangé", async () => {
+    const site = await mkSite();
+    const doc = await createDoc(site.id);
+    expect((await post(site.id, doc.id, { maxCostUsd: 0 })).status).toBe(409);
+    expect((await post(site.id, doc.id, { maxCostUsd: -1 })).status).toBe(400);
+    expect((await post(site.id, doc.id, { maxCostUsd: "0,05" })).status).toBe(400);
+    expect(ai.aiStream).not.toHaveBeenCalled();
+    ai.aiStream.mockReturnValue(streamOf(["<p>Ok</p>"]));
+    const res = await post(site.id, doc.id, {});
+    expect(res.status).toBe(200);
+    await readSse(res);
+  });
+});

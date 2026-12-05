@@ -1,7 +1,6 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { useParams } from "next/navigation";
 import { ArrowDown, ArrowUp, Check, ChevronRight, Loader2, Plus, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,11 +41,12 @@ import {
   setWordCount,
   sortTermsByWeight,
   updateTerm,
+  type BriefBuild,
   type BriefEdit,
   type BriefQuoteState,
   type WordCountField,
 } from "./brief-logic";
-import { fetchBriefQuote } from "./brief-quote-api";
+import type { WritingApi } from "./api-types";
 import { isAbortError } from "./service-error";
 import { ServiceNotice } from "./service-notice";
 import { topicColorFor } from "./topic-colors";
@@ -54,17 +54,20 @@ import { topicColorFor } from "./topic-colors";
 export interface BriefPanelProps {
   brief: ContentBrief;
   onChange: (brief: ContentBrief) => void;
-  /** Lance la construction, après confirmation du devis (`maxCostUsd` : total confirmé). */
-  onBuild: (confirmed?: { maxCostUsd: number }) => void;
+  /**
+   * Lance la construction, après confirmation du devis (`maxCostUsd` : total confirmé). La promesse rejetée par un 409
+   * `cost_changed` réaffiche le devis à jour ; les autres erreurs passent par `buildError`.
+   */
+  onBuild: BriefBuild;
   building: boolean;
   buildError?: unknown;
   validated: boolean;
   onValidate: () => void;
   siteId: string;
-  /** Document du brief, pour lire le devis. Défaut : `docId` de l'adresse de la page de l'éditeur. */
-  documentId?: string;
-  /** Lecture du devis (défaut : route `…/brief/devis` du document). */
-  loadQuote?: () => Promise<BriefQuoteView>;
+  /** Lecture du devis (`quoteBrief`) ; en démonstration (`demo`), aucun appel. */
+  api: Pick<WritingApi, "demo" | "quoteBrief">;
+  /** Document du brief. */
+  documentId: string;
   /** État initial du devis (affichage, tests). */
   initialQuoteState?: BriefQuoteState;
   className?: string;
@@ -709,10 +712,16 @@ function SourcesSection({ brief }: { brief: ContentBrief }) {
 /* Devis                                                                       */
 /* -------------------------------------------------------------------------- */
 
-function QuoteBox({ quote, onConfirm, onCancel }: { quote: BriefQuoteView; onConfirm: () => void; onCancel: () => void }) {
+function QuoteBox({ quote, notice, onConfirm, onCancel }: { quote: BriefQuoteView; notice?: string; onConfirm: () => void; onCancel: () => void }) {
   return (
     <div className="min-w-0 rounded-md border border-border bg-muted/30 p-3" role="group" aria-label="Devis du brief">
       <h3 className="text-sm font-semibold">Devis du brief</h3>
+      {notice && (
+        <p role="alert" className="mt-2 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+          <span className="min-w-0 break-words">{notice}</span>
+        </p>
+      )}
       <dl className="mt-2 grid min-w-0 grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         {briefQuoteLines(quote).map((line) => (
           <div key={line.label} className="contents">
@@ -739,6 +748,24 @@ function QuoteBox({ quote, onConfirm, onCancel }: { quote: BriefQuoteView; onCon
   );
 }
 
+/** Démonstration : la confirmation est demandée, sans devis ni appel. */
+function DemoQuoteBox({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div className="min-w-0 rounded-md border border-border bg-muted/30 p-3" role="group" aria-label="Devis du brief">
+      <h3 className="text-sm font-semibold">Devis du brief</h3>
+      <p className="mt-2 text-sm text-muted-foreground">Démonstration : aucun appel payant.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button type="button" onClick={onConfirm} className="pointer-coarse:h-10">
+          Confirmer et lancer
+        </Button>
+        <Button type="button" variant="outline" onClick={onCancel} className="pointer-coarse:h-10">
+          Annuler
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Panneau                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -753,17 +780,14 @@ export function BriefPanel({
   validated,
   onValidate,
   siteId,
+  api,
   documentId,
-  loadQuote,
   initialQuoteState,
   className,
 }: BriefPanelProps) {
   const [errors, setErrors] = useState<Errors>({});
   const [quoteState, setQuoteState] = useState<BriefQuoteState>(initialQuoteState ?? { kind: "idle" });
-  const params = useParams<{ docId?: string | string[] }>();
-  const routeDocId = typeof params?.docId === "string" ? params.docId : undefined;
-  const docId = documentId ?? routeDocId;
-  const quoteLoader = loadQuote ?? (docId ? () => fetchBriefQuote(siteId, docId) : undefined);
+  const loadQuote = () => api.quoteBrief(documentId);
   const empty = isBriefEmpty(brief);
   const warning = fragileMessage(brief.reading);
 
@@ -778,11 +802,10 @@ export function BriefPanel({
     return false;
   };
   const section: SectionProps = { brief, apply, errors, clearError };
-  const askQuote = () => void requestBriefQuote({ loadQuote: quoteLoader, onBuild, setState: setQuoteState });
-  const confirm = () => {
-    if (confirmBriefQuote(quoteState, onBuild)) setQuoteState({ kind: "idle" });
-  };
-  const quoteOpen = quoteState.kind === "ready" || quoteState.kind === "loading";
+  const askQuote = () => void requestBriefQuote({ demo: api.demo, loadQuote, onBuild, setState: setQuoteState });
+  const confirm = () => void confirmBriefQuote({ state: quoteState, onBuild, setState: setQuoteState, loadQuote });
+  const cancelQuote = () => setQuoteState({ kind: "idle" });
+  const quoteOpen = quoteState.kind === "ready" || quoteState.kind === "loading" || quoteState.kind === "demo";
 
   return (
     <section aria-label="Brief de contenu" className={cn("min-w-0 max-w-full space-y-3", className)}>
@@ -811,9 +834,8 @@ export function BriefPanel({
         <div role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
           {building ? "Lecture du top 10 en cours…" : quoteState.kind === "loading" ? "Calcul du devis…" : null}
         </div>
-        {quoteState.kind === "ready" && !building && (
-          <QuoteBox quote={quoteState.quote} onConfirm={confirm} onCancel={() => setQuoteState({ kind: "idle" })} />
-        )}
+        {quoteState.kind === "ready" && !building && <QuoteBox quote={quoteState.quote} notice={quoteState.notice} onConfirm={confirm} onCancel={cancelQuote} />}
+        {quoteState.kind === "demo" && !building && <DemoQuoteBox onConfirm={confirm} onCancel={cancelQuote} />}
         {quoteState.kind === "error" && !isAbortError(quoteState.error) && <ServiceNotice error={quoteState.error} service="ai" siteId={siteId} />}
         {buildError !== undefined && buildError !== null && !isAbortError(buildError) && <ServiceNotice error={buildError} service="ai" siteId={siteId} />}
         {warning && (

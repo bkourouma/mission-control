@@ -17,6 +17,7 @@ import {
   type BriefTerm,
   type ContentBrief,
 } from "@/lib/seo/writing/types";
+import { costChangedMessage, isCostChangedError } from "./generation-logic";
 
 export type BriefEdit = { ok: true; brief: ContentBrief } | { ok: false; error: string };
 
@@ -332,24 +333,64 @@ export function briefQuoteLines(quote: BriefQuoteView): { label: string; value: 
   ];
 }
 
+/**
+ * Lit un devis du brief : `{ quote }` (réponse de `GET …/brief/devis`, corps d'un 409 `cost_changed`) ou le devis nu.
+ * Nul si la forme n'est pas celle attendue.
+ */
+export function parseBriefQuote(payload: unknown): BriefQuoteView | null {
+  if (!payload || typeof payload !== "object") return null;
+  const raw = "quote" in payload ? (payload as { quote?: unknown }).quote : payload;
+  if (!raw || typeof raw !== "object") return null;
+  const q = raw as Partial<BriefQuoteView>;
+  const money = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const ok =
+    money(q.totalUsd) &&
+    !!q.serp &&
+    typeof q.serp === "object" &&
+    money(q.serp.usd) &&
+    typeof q.serp.cached === "boolean" &&
+    !!q.ai &&
+    typeof q.ai === "object" &&
+    money(q.ai.usd) &&
+    (q.remainingAiUsd === null || typeof q.remainingAiUsd === "number") &&
+    (q.block === null || (typeof q.block === "object" && typeof q.block?.message === "string"));
+  return ok ? (raw as BriefQuoteView) : null;
+}
+
+/** Lancement de la construction du brief ; `confirmed.maxCostUsd` : total du devis confirmé. Peut rejeter un 409 `cost_changed`. */
+export type BriefBuild = (confirmed?: { maxCostUsd: number }) => void | Promise<void>;
+
 /** État du devis affiché avant la construction du brief. */
 export type BriefQuoteState =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "ready"; quote: BriefQuoteView }
+  | {
+      kind: "ready";
+      quote: BriefQuoteView;
+      /** Devis rechargé après un 409 `cost_changed` : « Le coût estimé a changé : … ». */
+      notice?: string;
+    }
+  /** Démonstration : aucun appel, la confirmation lance la construction simulée. */
+  | { kind: "demo" }
   | { kind: "error"; error: unknown };
 
 /**
  * Clic sur « Construire le brief » : rien n'est lancé, le devis est demandé puis affiché (`ready`), ou l'erreur (`error`).
- * Sans lecteur de devis (écran hors document), la construction part directement, comme avant.
+ * En démonstration, aucun appel : l'étape de confirmation s'affiche sans montant (`demo`). Sans lecteur de devis, la
+ * construction part directement, comme avant.
  */
 export async function requestBriefQuote(p: {
+  demo?: boolean;
   loadQuote?: () => Promise<BriefQuoteView>;
-  onBuild: (confirmed?: { maxCostUsd: number }) => void;
+  onBuild: BriefBuild;
   setState: (state: BriefQuoteState) => void;
 }): Promise<void> {
+  if (p.demo) {
+    p.setState({ kind: "demo" });
+    return;
+  }
   if (!p.loadQuote) {
-    p.onBuild();
+    await p.onBuild();
     return;
   }
   p.setState({ kind: "loading" });
@@ -360,9 +401,46 @@ export async function requestBriefQuote(p: {
   }
 }
 
-/** « Confirmer et lancer » : lance la construction avec le montant confirmé ; refusé si le devis signale un obstacle. */
-export function confirmBriefQuote(state: BriefQuoteState, onBuild: (confirmed?: { maxCostUsd: number }) => void): boolean {
-  if (state.kind !== "ready" || state.quote.block) return false;
-  onBuild({ maxCostUsd: state.quote.totalUsd });
+/**
+ * « Confirmer et lancer » : lance la construction avec le montant confirmé (refusé si le devis signale un obstacle). Si le
+ * serveur répond 409 `cost_changed`, rien n'a été lancé : le devis à jour (joint à la réponse, sinon relu) est réaffiché
+ * avec le message « Le coût estimé a changé : … ». Renvoie `false` si rien n'a été lancé faute de devis confirmable.
+ */
+export async function confirmBriefQuote(p: {
+  state: BriefQuoteState;
+  onBuild: BriefBuild;
+  setState: (state: BriefQuoteState) => void;
+  loadQuote?: () => Promise<BriefQuoteView>;
+}): Promise<boolean> {
+  if (p.state.kind === "demo") {
+    p.setState({ kind: "idle" });
+    await p.onBuild();
+    return true;
+  }
+  if (p.state.kind !== "ready" || p.state.quote.block) return false;
+  const confirmed = p.state.quote.totalUsd;
+  p.setState({ kind: "idle" });
+  try {
+    await p.onBuild({ maxCostUsd: confirmed });
+  } catch (error) {
+    if (!isCostChangedError(error)) {
+      p.setState({ kind: "error", error });
+      return true;
+    }
+    let quote = parseBriefQuote(error.body ?? null);
+    if (!quote && p.loadQuote) {
+      try {
+        quote = await p.loadQuote();
+      } catch (reloadError) {
+        p.setState({ kind: "error", error: reloadError });
+        return true;
+      }
+    }
+    if (!quote) {
+      p.setState({ kind: "error", error });
+      return true;
+    }
+    p.setState({ kind: "ready", quote, notice: costChangedMessage(formatQuoteUsd(quote.totalUsd), formatQuoteUsd(confirmed)) });
+  }
   return true;
 }

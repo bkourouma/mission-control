@@ -1,22 +1,26 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import {
   ARTICLE_INCOMPLETE_STATUS,
   canStartGeneration,
   cleanGeneratedHtml,
   confirmView,
+  costChangedGenerationQuote,
+  costChangedMessage,
   createProgressEmitter,
   describeGenerationError,
   finishLabel,
   formatMaxUsd,
   generateButtonLabel,
+  generationCostChangedMessage,
   generationDisabledReason,
-  generationQuoteUrl,
+  isCostChangedError,
   parseGenerationQuote,
   progressLabel,
   replaceWarning,
+  watchCostChanged,
   type GenerationQuote,
 } from "./generation-logic";
 import { GenerationConfirm, GenerationState } from "./generation-panel";
@@ -86,10 +90,6 @@ describe("describeGenerationError", () => {
 describe("devis", () => {
   const quote = (over: Partial<GenerationQuote> = {}): GenerationQuote => ({ maxCostUsd: 0.0186, firstAttemptMaxCostUsd: 0.0093, remainingUsd: 29.5, blocked: null, ...over });
 
-  it("adresse de la route de devis", () => {
-    expect(generationQuoteUrl("s 1", "d/1")).toBe("/api/seo/s%201/redaction/documents/d%2F1/generer");
-  });
-
   it("lecture de la réponse { quote }", () => {
     expect(parseGenerationQuote({ quote: { maxCostUsd: 0.02, firstAttemptMaxCostUsd: 0.01, remainingUsd: 3, blocked: null, model: "m" } })).toEqual({
       maxCostUsd: 0.02,
@@ -146,6 +146,60 @@ describe("devis", () => {
     const demo = confirmView({ hasContent: false, quote: { status: "demo" } });
     expect(demo.costLine).toBe("Démonstration : aucun appel payant.");
     expect(demo.confirmDisabled).toBe(false);
+  });
+});
+
+describe("devis dépassé au lancement (409 cost_changed)", () => {
+  const fresh = { maxCostUsd: 0.06, firstAttemptMaxCostUsd: 0.03, remainingUsd: 10, blocked: null, model: "m" };
+  const costChanged = (body?: Record<string, unknown>) => new ApiError(409, "Le coût estimé a changé : …", "cost_changed", body);
+
+  it("reconnaissance : 409 avec le code cost_changed seulement", () => {
+    expect(isCostChangedError(costChanged())).toBe(true);
+    expect(isCostChangedError(new ApiError(409, "Une génération est déjà en cours pour ce document."))).toBe(false);
+    expect(isCostChangedError(new ApiError(402, "x", "cost_changed"))).toBe(false);
+    expect(isCostChangedError(new Error("x"))).toBe(false);
+  });
+
+  it("devis à jour joint à la réponse ; absent ou illisible : nul (il sera relu)", () => {
+    expect(costChangedGenerationQuote(costChanged({ error: "x", code: "cost_changed", quote: fresh }))).toEqual({ maxCostUsd: 0.06, firstAttemptMaxCostUsd: 0.03, remainingUsd: 10, blocked: null });
+    expect(costChangedGenerationQuote(costChanged())).toBeNull();
+    expect(costChangedGenerationQuote(costChanged({ quote: { maxCostUsd: "x" } }))).toBeNull();
+    expect(costChangedGenerationQuote(new ApiError(502, "x"))).toBeNull();
+  });
+
+  it("message « Le coût estimé a changé : … » avec les montants du premier appel", () => {
+    expect(norm(generationCostChangedMessage({ maxCostUsd: 0.06, firstAttemptMaxCostUsd: 0.03, remainingUsd: 10, blocked: null }, 0.0093))).toBe(
+      "Le coût estimé a changé : 0,03 $ au plus au lieu de 0,01 $. Rien n'a été lancé ni facturé : relisez le devis puis confirmez à nouveau.",
+    );
+    expect(generationCostChangedMessage(null, 0.01)).toBe("Le coût estimé a changé depuis le devis. Rien n'a été lancé ni facturé : relisez le devis puis confirmez à nouveau.");
+    expect(costChangedMessage("0,02 $", "0,02 $")).toMatch(/^Le coût estimé a changé : 0,02 \$ au plus, légèrement au-dessus du montant confirmé\./);
+  });
+
+  it("le flux enveloppé signale le 409 puis se termine en erreur ; un flux normal passe tel quel", async () => {
+    const onCostChanged = vi.fn();
+    const error = costChanged({ quote: fresh });
+    const failing = (async function* () {
+      throw error;
+    })();
+    await expect(
+      (async () => {
+        for await (const chunk of watchCostChanged(failing, onCostChanged)) void chunk;
+      })(),
+    ).rejects.toBe(error);
+    expect(onCostChanged).toHaveBeenCalledWith(error);
+
+    const other = vi.fn();
+    const chunks: string[] = [];
+    for await (const chunk of watchCostChanged((async function* () { yield "<p>a</p>"; yield "<p>b</p>"; })(), other)) chunks.push(chunk);
+    expect(chunks).toEqual(["<p>a</p>", "<p>b</p>"]);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("devis rechargé : le message s'affiche dans la confirmation, qui reste possible", () => {
+    const v = confirmView({ hasContent: false, quote: { status: "ready", quote: { maxCostUsd: 0.06, firstAttemptMaxCostUsd: 0.03, remainingUsd: 10, blocked: null }, notice: "Le coût estimé a changé : 0,03 $ au plus au lieu de 0,01 $." } });
+    expect(v.noticeMessage).toBe("Le coût estimé a changé : 0,03 $ au plus au lieu de 0,01 $.");
+    expect(v.confirmDisabled).toBe(false);
+    expect(confirmView({ hasContent: false, quote: { status: "ready", quote: { maxCostUsd: 0.06, firstAttemptMaxCostUsd: 0.03, remainingUsd: 10, blocked: null } } }).noticeMessage).toBeNull();
   });
 });
 
@@ -249,6 +303,17 @@ describe("panneau : confirmation avec devis et états de fin", () => {
     expect(h).toContain("Rédiger la suite");
     expect(h).toContain("Régénérer l'article");
     expect(h).not.toContain("Action impossible");
+  });
+
+  it("devis dépassé (409 cost_changed) : pas d'encart d'erreur, la confirmation le remplace ; elle affiche le message", () => {
+    const h = state("error", "", new ApiError(409, "Le coût estimé a changé : …", "cost_changed"));
+    expect(h).not.toContain("Action impossible");
+    expect(h).not.toContain('role="alert"');
+    const notice = "Le coût estimé a changé : 0,03 $ au plus au lieu de 0,01 $. Rien n'a été lancé ni facturé : relisez le devis puis confirmez à nouveau.";
+    const view = confirmView({ hasContent: false, quote: { status: "ready", quote: { maxCostUsd: 0.06, firstAttemptMaxCostUsd: 0.03, remainingUsd: 10, blocked: null }, notice } });
+    const confirm = render(createElement(GenerationConfirm, { view, onCancel: noop, onConfirm: noop }));
+    expect(confirm).toContain(notice);
+    expect(confirm).toContain("Confirmer et lancer (0,06 $ au plus)");
   });
 
   it("autre erreur avec texte : encart ordinaire et texte conservé", () => {

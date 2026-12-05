@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import {
   PAGE_SUGGESTION_KINDS,
@@ -128,6 +128,8 @@ describe("fiche et documents", () => {
       () => api.getVersion("x", "y"),
       () => api.restoreVersion("x", "y"),
       () => api.buildBrief("x"),
+      () => api.quoteBrief("x"),
+      () => api.quoteArticle("x"),
       () => collect(api.generateArticle("x")),
       () => collect(api.runSelectionCommand("x", COMMAND)),
       () => api.proposeTitles("x", { keyword: "a" }),
@@ -188,6 +190,23 @@ describe("brief", () => {
     expect(adapted.sources).toEqual(DEMO_BRIEF.sources);
     expect(JSON.stringify({ ...adapted, sources: [] })).not.toMatch(/audit seo/i);
     expect((await api.getDocument(DEMO_DOCUMENT_IDS.draft)).brief).toEqual(adapted);
+  });
+
+  it("devis de démonstration : sans réseau ni coût, au contrat de WritingApi", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const api = make();
+      const brief = await api.quoteBrief(DEMO_DOCUMENT_IDS.article);
+      expect(brief).toMatchObject({ totalUsd: 0, block: null, serp: { usd: 0 }, ai: { usd: 0 } });
+      expect(await api.quoteArticle(DEMO_DOCUMENT_IDS.article)).toEqual({ maxCostUsd: 0, firstAttemptMaxCostUsd: 0, remainingUsd: null, blocked: null });
+      // Un montant confirmé est accepté et ignoré : la démonstration ne facture rien.
+      expect((await collect(api.generateArticle(DEMO_DOCUMENT_IDS.article, undefined, { maxCostUsd: 0 }))).length).toBeGreaterThan(0);
+      await api.buildBrief(DEMO_DOCUMENT_IDS.article, { maxCostUsd: 0 });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("une annulation avant la fin rejette avec une erreur d'annulation", async () => {

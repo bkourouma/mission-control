@@ -35,7 +35,7 @@ export function htmlToPlainText(html: string): string {
   const withoutBlocks = String(html ?? "")
     .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ")
     .replace(/<(script|style)\b[\s\S]*$/gi, " ");
-  const spaced = withoutBlocks.replace(/<\/?(p|h[1-6]|li|div|ul|ol|br|tr|td|th|blockquote)[^>]*>/gi, " ");
+  const spaced = withoutBlocks.replace(/<\/?(p|h[1-6]|li|div|ul|ol|br|tr|td|th|blockquote)\b[^>]*>/gi, " ");
   // Les balises en ligne (strong, em, a…) disparaissent sans laisser d'espace.
   const noTags = spaced.replace(/<[^>]*>/g, "").replace(/<[^>]*$/g, "");
   return decodeEntities(noTags).replace(/\s+/g, " ").trim();

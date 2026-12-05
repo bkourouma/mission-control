@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildPostPayload, htmlToPlainText, suggestExcerpt } from "./article";
 import { WP_LIMITS, WordPressError } from "./types";
@@ -13,6 +15,26 @@ describe("htmlToPlainText", () => {
   });
   it("supporte une balise non fermée", () => {
     expect(htmlToPlainText("texte <script>alert(1)")).toBe("texte");
+  });
+  it("sépare deux paragraphes collés par une espace", () => {
+    expect(htmlToPlainText("<p>a</p><p>b</p>")).toBe("a b");
+  });
+  it("sépare un titre et les éléments d'une liste", () => {
+    expect(htmlToPlainText("<h2>Titre</h2><ul><li>un</li><li>deux</li></ul>")).toBe("Titre un deux");
+  });
+  it("traite le saut de ligne comme un séparateur", () => {
+    expect(htmlToPlainText("a<br>b")).toBe("a b");
+    expect(htmlToPlainText("a<br/>b")).toBe("a b");
+  });
+  it("ne crée pas d'espace pour les balises en ligne", () => {
+    expect(htmlToPlainText("<p>mot<strong>s</strong> collé<em>s</em></p>")).toBe("mots collés");
+  });
+  it("ne traite pas comme un bloc une balise dont le nom commence seulement par une lettre de la liste", () => {
+    expect(htmlToPlainText("a<picture>b</picture>")).toBe("ab");
+  });
+  it("le fichier source ne contient aucun octet de contrôle", () => {
+    const source = readFileSync(join(__dirname, "article.ts"), "utf8");
+    expect(source).not.toMatch(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/);
   });
 });
 
@@ -114,6 +136,9 @@ describe("suggestExcerpt", () => {
     expect(suggestExcerpt(`<p>${"a".repeat(500)}</p>`, 20).length).toBeLessThanOrEqual(20);
     expect(suggestExcerpt("")).toBe("");
     expect(suggestExcerpt("<script>x</script>")).toBe("");
+  });
+  it("garde des espaces entre les blocs quand il n'y a pas de paragraphe", () => {
+    expect(suggestExcerpt("<h2>Titre</h2><ul><li>un</li><li>deux</li></ul>")).toBe("Titre un deux");
   });
   it("retombe sur tout le texte sans paragraphe", () => {
     expect(suggestExcerpt("Juste du texte")).toBe("Juste du texte");

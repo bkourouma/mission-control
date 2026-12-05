@@ -1,5 +1,6 @@
 /**
- * Questions d'un brief : fusion des questions relevées dans Google et de celles proposées par l'IA (logique pure + lecture de `SeoPaaQuestion`).
+ * Questions d'un brief : fusion des questions relevées dans Google et de celles proposées par l'IA (logique pure, importée par l'éditeur côté client :
+ * aucune dépendance serveur ici ; la lecture Prisma de `SeoPaaQuestion` est dans `./brief-questions-store`).
  *
  * Ordre : questions ajoutées à la main (si fournies), puis Google d'abord (« Autres questions posées » du relevé en cours, puis celles déjà relevées pour ce mot-clé sur ce site,
  * les plus vues puis les plus récentes d'abord, puis les recherches associées), ensuite les questions proposées par l'IA.
@@ -94,26 +95,9 @@ export function questionDetailsFor(questions: readonly string[], details: readon
 /* Lecture de SeoPaaQuestion                                                   */
 /* -------------------------------------------------------------------------- */
 
+/** Source des questions déjà relevées. Lecture Prisma : `createPrismaPaaQuestionStore` (`./brief-questions-store`, serveur seulement). */
 export interface PaaQuestionStore {
   list(p: { siteId: string; keyword: string }): Promise<StoredPaaQuestion[]>;
-}
-
-/** Nombre maximal de lignes lues dans la base (la fusion applique ensuite sa propre borne). */
-const STORE_READ_LIMIT = 30;
-
-/** Lecture Prisma (client importé à la première utilisation). `keyword` doit déjà être normalisé (minuscules, espaces simples). */
-export function createPrismaPaaQuestionStore(): PaaQuestionStore {
-  return {
-    async list({ siteId, keyword }) {
-      const { prisma } = await import("@/lib/db");
-      return prisma.seoPaaQuestion.findMany({
-        where: { siteId, keyword },
-        orderBy: [{ seenCount: "desc" }, { lastSeenAt: "desc" }],
-        take: STORE_READ_LIMIT,
-        select: { question: true, seenCount: true, lastSeenAt: true },
-      });
-    },
-  };
 }
 
 /** Questions déjà relevées ; table vide ou erreur de lecture → liste vide (ne fait jamais échouer le brief). */

@@ -66,7 +66,7 @@ export function LabsStatusNotice({ envelope, error }: { envelope: LabsEnvelope<u
         </Box>
       ) : null}
       {envelope?.status === "unsupported_location" ? (
-        <Box icon={<Globe className="size-4" />} title="Pays non pris en charge" tone="warn">
+        <Box icon={<Globe className="size-4" />} title="Pays ou langue non pris en charge par DataForSEO Labs" tone="warn">
           <p>{envelope.message ?? "Le pays du site n'a pas de code de lieu DataForSEO : l'analyse est impossible pour l'instant."}</p>
         </Box>
       ) : null}

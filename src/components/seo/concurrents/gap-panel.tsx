@@ -17,10 +17,21 @@ import { formatCount } from "@/components/seo/ui/format";
 import { DEFAULT_GAP_LIMIT, GAP_CATEGORY_HELP, GAP_LIMITS, type CompetitorRef, type CompetitorsSiteInfo, type GapData } from "@/lib/seo/competitors-types";
 import { KEYWORD_GAP_CATEGORIES, KEYWORD_GAP_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
-import { addFreeDomain, coverageSentence, filterGapRows, gapQueryString, MAX_GAP_COMPETITORS_PICK, toggleDomain, type GapFilter } from "./gap-logic";
+import {
+  addFreeDomain,
+  coverageNotes,
+  filterGapRows,
+  gapCoverageSentence,
+  gapQueryString,
+  MAX_GAP_COMPETITORS_PICK,
+  shouldOfferSerpFallback,
+  toggleDomain,
+  type GapFilter,
+} from "./gap-logic";
 import { GapTable } from "./gap-table";
 import { freshnessSentence } from "./labs-logic";
 import { LabsLauncher, LabsStatusNotice } from "./labs-notice";
+import { SerpGapFallback } from "./serp-gap-panel";
 import { formatUsd } from "./usd";
 import { useLabs } from "./use-labs";
 
@@ -96,6 +107,8 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
   const stale = envelope !== null && data !== null && !envelope.fresh;
   const freshness = envelope ? freshnessSentence(envelope) : "";
   const rows = useMemo(() => (data ? filterGapRows(data.rows, filter) : []), [data, filter]);
+  const notes = data ? coverageNotes(data.coverage) : [];
+  const offerFallback = shouldOfferSerpFallback(envelope, error);
 
   return (
     <div className="space-y-4">
@@ -179,7 +192,7 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
 
         <div className="max-w-xs">
           <label htmlFor={limitId} className="mb-1 block text-xs text-muted-foreground">
-            Nombre de mots-clés analysés (les plus recherchés)
+            Mots-clés analysés par domaine (les plus recherchés ; un appel par domaine)
           </label>
           <NativeSelect
             id={limitId}
@@ -192,7 +205,7 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
           >
             {GAP_LIMITS.map((n) => (
               <option key={n} value={n}>
-                {formatCount(n)} mots-clés
+                {formatCount(n)} mots-clés par domaine
               </option>
             ))}
           </NativeSelect>
@@ -228,9 +241,16 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
             {data ? (
               <section className="space-y-3" aria-label="Résultat de l'écart de mots-clés">
                 <p className="text-sm">
-                  {coverageSentence(data.returned, data.limit, data.total)}.{" "}
+                  {gapCoverageSentence(data)}.{" "}
                   {!stale && freshness ? <span className="text-xs text-muted-foreground">{freshness}</span> : null}
                 </p>
+                {notes.length > 0 ? (
+                  <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground" aria-label="Limites de la comparaison">
+                    {notes.map((note) => (
+                      <li key={note}>{note}</li>
+                    ))}
+                  </ul>
+                ) : null}
                 <CategoryPills data={data} filter={filter} onFilter={setFilter} />
                 <GapTable
                   siteId={siteId}
@@ -242,6 +262,8 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
                 />
               </section>
             ) : null}
+
+            {offerFallback ? <SerpGapFallback siteId={siteId} competitors={selected} trackedQueries={trackedQueries} /> : null}
           </>
         )}
       </div>

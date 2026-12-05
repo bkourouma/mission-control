@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   rank: vi.fn(),
   gsc: vi.fn(),
   audit: vi.fn(),
+  anomaly: vi.fn(),
   loadOpenAlerts: vi.fn(),
   reconcileAlerts: vi.fn(),
   getSiteAlertSettings: vi.fn(),
@@ -15,6 +16,7 @@ const m = vi.hoisted(() => ({
 vi.mock("@/lib/seo/alerts/rank-eval", () => ({ evaluateRankAlerts: m.rank }));
 vi.mock("@/lib/seo/alerts/gsc-eval", () => ({ evaluateGscAlerts: m.gsc }));
 vi.mock("@/lib/seo/alerts/audit-eval", () => ({ evaluateAuditAlerts: m.audit }));
+vi.mock("@/lib/seo/alerts/anomaly-eval", () => ({ evaluateAnomalyAlerts: m.anomaly }));
 vi.mock("@/lib/seo/alerts/store", () => ({ loadOpenAlerts: m.loadOpenAlerts, reconcileAlerts: m.reconcileAlerts }));
 vi.mock("@/lib/seo/alerts/site-settings", () => ({ getSiteAlertSettings: m.getSiteAlertSettings }));
 vi.mock("@/lib/seo/alerts/rules-admin", () => ({ listAlertRules: m.listAlertRules }));
@@ -46,6 +48,7 @@ beforeEach(async () => {
   m.rank.mockResolvedValue({ candidates: [], keepKeys: [] });
   m.gsc.mockResolvedValue({ candidates: [], keepKeys: [] });
   m.audit.mockResolvedValue({ candidates: [], keepKeys: [] });
+  m.anomaly.mockResolvedValue({ candidates: [], keepKeys: [] });
   m.loadOpenAlerts.mockResolvedValue([]);
   m.reconcileAlerts.mockResolvedValue(ZERO);
   m.getSiteAlertSettings.mockResolvedValue({ ...DEFAULT_SITE_ALERT_SETTINGS });
@@ -57,7 +60,7 @@ describe("seoAlertsTick", () => {
   it("évalue les trois évaluateurs avec l'entrée complète et réconcilie chacun avec ses types", async () => {
     const site = await seedSite(t, { name: "Mon Site", domain: "exemple.com" });
     expect(await tick.seoAlertsTick({ now: NOW })).toBe(0);
-    for (const f of [m.rank, m.gsc, m.audit]) {
+    for (const f of [m.rank, m.gsc, m.audit, m.anomaly]) {
       expect(f).toHaveBeenCalledTimes(1);
       const input = f.mock.calls[0][0];
       expect(input.site).toEqual({ id: site.id, name: "Mon Site", domain: "exemple.com" });
@@ -69,6 +72,7 @@ describe("seoAlertsTick", () => {
       ["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"],
       ["new_keywords", "traffic_drop"],
       ["new_blocking_issue"],
+      ["traffic_anomaly"],
     ]);
   });
 
@@ -84,7 +88,7 @@ describe("seoAlertsTick", () => {
     await tick.seoAlertsTick({ now: NOW });
     await tick.seoAlertsTick({ now: new Date(NOW.getTime() + 300_000) });
     expect(m.rank).toHaveBeenCalledTimes(1);
-    expect(m.reconcileAlerts).toHaveBeenCalledTimes(3);
+    expect(m.reconcileAlerts).toHaveBeenCalledTimes(4);
   });
 
   it("réévalue quand le jour change", async () => {
@@ -147,11 +151,12 @@ describe("seoAlertsTick", () => {
     const site = await seedSite(t);
     m.getSiteAlertSettings.mockResolvedValue({ ...DEFAULT_SITE_ALERT_SETTINGS, enabled: false });
     m.reconcileAlerts.mockResolvedValue({ ...ZERO, resolved: 2 });
-    expect(await tick.seoAlertsTick({ now: NOW })).toBe(6);
+    expect(await tick.seoAlertsTick({ now: NOW })).toBe(8);
     expect(m.rank).not.toHaveBeenCalled();
     expect(m.gsc).not.toHaveBeenCalled();
     expect(m.audit).not.toHaveBeenCalled();
-    expect(m.reconcileAlerts).toHaveBeenCalledTimes(3);
+    expect(m.anomaly).not.toHaveBeenCalled();
+    expect(m.reconcileAlerts).toHaveBeenCalledTimes(4);
     for (const c of m.reconcileAlerts.mock.calls) {
       expect(c[0]).toMatchObject({ siteId: site.id, candidates: [], keepKeys: [] });
       expect(c[0].kinds).not.toContain("page_error");
@@ -164,7 +169,7 @@ describe("seoAlertsTick", () => {
     m.gsc.mockRejectedValue(new Error("panne Search Console"));
     m.reconcileAlerts.mockResolvedValue({ ...ZERO, created: 1 });
 
-    expect(await tick.seoAlertsTick({ now: NOW })).toBe(4); // 2 sites x (positions + audit)
+    expect(await tick.seoAlertsTick({ now: NOW })).toBe(6); // 2 sites x (positions + audit + anomalies)
     expect(m.rank).toHaveBeenCalledTimes(2);
     expect(m.audit).toHaveBeenCalledTimes(2);
     // Search Console en panne : ses alertes ne sont pas résolues.

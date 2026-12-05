@@ -36,8 +36,8 @@ import {
 } from "./types";
 
 describe("constantes des alertes", () => {
-  it("compte 7 types par défaut, plus custom et digest", () => {
-    expect(DEFAULT_ALERT_KINDS).toHaveLength(7);
+  it("compte 8 types par défaut, plus custom et digest", () => {
+    expect(DEFAULT_ALERT_KINDS).toHaveLength(8);
     expect([...ALERT_KINDS]).toEqual([...DEFAULT_ALERT_KINDS, "custom", "digest"]);
   });
 
@@ -52,8 +52,12 @@ describe("constantes des alertes", () => {
   });
 
   it("n'associe pas deux types au même interrupteur", () => {
-    const values = Object.values(ALERT_KIND_SWITCH);
+    // Exception voulue : la variation inhabituelle partage l'interrupteur de la baisse de trafic (schéma figé).
+    const values = Object.entries(ALERT_KIND_SWITCH)
+      .filter(([k]) => k !== "traffic_anomaly")
+      .map(([, v]) => v);
     expect(new Set(values).size).toBe(values.length);
+    expect(ALERT_KIND_SWITCH.traffic_anomaly).toBe(ALERT_KIND_SWITCH.traffic_drop);
   });
 
   it("fournit un libellé et une description pour chaque interrupteur", () => {

@@ -7,6 +7,7 @@
  */
 import { api } from "@/lib/api-client";
 import type { SeoTaskDto } from "@/lib/seo/actions/types";
+import type { AlertEmailSettings, AlertEmailUpdate } from "@/lib/seo/alerts/email-logic";
 import type {
   AlertRuleCreate,
   AlertRuleUpdate,
@@ -100,6 +101,16 @@ export function createRemoteAlertsApi(siteId: string): AlertsApi {
     async saveSettings(update: SiteAlertSettingsUpdate) {
       const { settings } = await api<{ settings: SiteAlertSettings }>(`${alertsUrl}/reglages`, { method: "PUT", body: update });
       return settings;
+    },
+
+    async getEmailSettings() {
+      const { email } = await api<{ email: AlertEmailSettings }>(`${alertsUrl}/reglages/email`);
+      return email;
+    },
+
+    async saveEmailSettings(update: AlertEmailUpdate) {
+      const { email } = await api<{ email: AlertEmailSettings }>(`${alertsUrl}/reglages/email`, { method: "PUT", body: update });
+      return email;
     },
 
     async listRules() {

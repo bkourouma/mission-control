@@ -99,6 +99,14 @@ describe("clés des justifications des générateurs", () => {
   });
 });
 
+describe("impact Search Console des contrôles d'audit", () => {
+  it("libellés, unités et valeur inconnue", () => {
+    const rows = describeRationale({ impressions_concernees: 1250, clics_concernes: 1, ...{} });
+    expect(rows.map((r) => [r.label, r.value])).toEqual([["Impressions concernées", `1${NBSP}250${NBSP}impressions`], ["Clics concernés", `1${NBSP}clic`]]);
+    expect(describeRationale({ impressions_concernees: null, clics_concernes: null }).map((r) => r.value)).toEqual(["—", "—"]);
+  });
+});
+
 describe("describeRationale", () => {
   const one = (key: string, value: string | number | boolean | null) => describeRationale({ [key]: value })[0];
 

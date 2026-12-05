@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { comparePriority } from "@/lib/seo/actions/idea-candidate";
 import { loadOpportunityContext } from "@/lib/seo/actions/opportunity-context";
-import { toIdeaDto } from "@/lib/seo/actions/tasks";
+import { loadSiteDomain, toIdeaDto } from "@/lib/seo/actions/tasks";
 import type { IdeaListQuery, SeoIdeaDto } from "@/lib/seo/actions/types";
 
 /** Nombre maximal de lignes lues avant le tri en mémoire (la priorité est un texte : high, medium, low). */
@@ -43,14 +43,15 @@ export async function listIdeas(siteId: string, query: IdeaListQuery): Promise<S
     },
     take: MAX_ROWS_READ,
   });
-  const ctx = await loadOpportunityContext(siteId);
-  return rows.map((r) => toIdeaDto(r, ctx)).sort(compareIdeas).slice(0, query.limit);
+  const [ctx, domain] = await Promise.all([loadOpportunityContext(siteId), loadSiteDomain(prisma, siteId)]);
+  return rows.map((r) => toIdeaDto(r, ctx, domain)).sort(compareIdeas).slice(0, query.limit);
 }
 
 export async function getIdea(siteId: string, ideaId: string): Promise<SeoIdeaDto> {
   const row = await prisma.seoIdea.findFirst({ where: { id: ideaId, siteId } });
   if (!row) throw notFound("Idée");
-  return toIdeaDto(row, await loadOpportunityContext(siteId));
+  const [ctx, domain] = await Promise.all([loadOpportunityContext(siteId), loadSiteDomain(prisma, siteId)]);
+  return toIdeaDto(row, ctx, domain);
 }
 
 /**
@@ -61,12 +62,12 @@ export async function setIdeaStatus(siteId: string, ideaId: string, status: "NEW
   const row = await prisma.seoIdea.findFirst({ where: { id: ideaId, siteId } });
   if (!row) throw notFound("Idée");
   if (row.status === "TASKED") throw new HttpError(409, ALREADY_TASKED);
-  const ctx = await loadOpportunityContext(siteId);
-  if (row.status === status) return toIdeaDto(row, ctx);
+  const [ctx, domain] = await Promise.all([loadOpportunityContext(siteId), loadSiteDomain(prisma, siteId)]);
+  if (row.status === status) return toIdeaDto(row, ctx, domain);
   // Mise à jour conditionnelle : si l'idée vient d'être transformée en tâche entre-temps, rien n'est écrasé.
   const result = await prisma.seoIdea.updateMany({ where: { id: ideaId, siteId, status: { not: "TASKED" } }, data: { status } });
   if (result.count === 0) throw new HttpError(409, ALREADY_TASKED);
   const updated = await prisma.seoIdea.findFirst({ where: { id: ideaId, siteId } });
   if (!updated) throw notFound("Idée");
-  return toIdeaDto(updated, ctx);
+  return toIdeaDto(updated, ctx, domain);
 }

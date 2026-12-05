@@ -44,24 +44,26 @@ function day(date: string | null | undefined): string | null {
 
 const yesNo = (b: boolean): string => (b ? "oui" : "non");
 
-export function domainsCsv(rows: ReferringDomainRow[]): string {
-  return (
-    CSV_BOM +
-    block(
-      ["Domaine", "Autorité (0-100)", "Liens", "Première vue", "Pays"],
-      rows.map((r) => [r.domain, authorityFromRank(r.rank), r.backlinks, day(r.firstSeen), r.country]),
-    )
-  );
+const SPAM_HEADER = "Score de spam (0-100)";
+
+/** Colonne « score de spam » : présente seulement si au moins une ligne a un score ; cellule vide pour un score inconnu. */
+function withSpamColumn<T extends { spamScore?: number | null }>(rows: T[], headers: string[], cells: (r: T) => Cells): { headers: string[]; rows: Cells[] } {
+  if (!rows.some((r) => typeof r.spamScore === "number")) return { headers, rows: rows.map(cells) };
+  return { headers: [...headers, SPAM_HEADER], rows: rows.map((r) => [...cells(r), typeof r.spamScore === "number" ? r.spamScore : null]) };
 }
 
-export function linksCsv(rows: BacklinkRow[]): string {
-  return (
-    CSV_BOM +
-    block(
-      ["Page source", "Page cible", "Domaine source", "Ancre", "Dofollow", "Autorité du domaine (0-100)", "Première vue", "Dernière vue"],
-      rows.map((r) => [r.urlFrom, r.urlTo, r.domainFrom, r.anchor, yesNo(r.dofollow), authorityFromRank(r.domainRank), day(r.firstSeen), day(r.lastSeen)]),
-    )
+export function domainsCsv(rows: Array<ReferringDomainRow & { spamScore?: number | null }>): string {
+  const t = withSpamColumn(rows, ["Domaine", "Autorité (0-100)", "Liens", "Première vue", "Pays"], (r) => [r.domain, authorityFromRank(r.rank), r.backlinks, day(r.firstSeen), r.country]);
+  return CSV_BOM + block(t.headers, t.rows);
+}
+
+export function linksCsv(rows: Array<BacklinkRow & { spamScore?: number | null }>): string {
+  const t = withSpamColumn(
+    rows,
+    ["Page source", "Page cible", "Domaine source", "Ancre", "Dofollow", "Autorité du domaine (0-100)", "Première vue", "Dernière vue"],
+    (r) => [r.urlFrom, r.urlTo, r.domainFrom, r.anchor, yesNo(r.dofollow), authorityFromRank(r.domainRank), day(r.firstSeen), day(r.lastSeen)],
   );
+  return CSV_BOM + block(t.headers, t.rows);
 }
 
 export function anchorsCsv(top: TopAnchor[], shares: AnchorShare[]): string {

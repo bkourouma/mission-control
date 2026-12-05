@@ -4,15 +4,22 @@
  *
  * ── Volet « technical » (source « audit ») ──
  * Règle « audit-issue » : une idée par contrôle d'audit en problème (subject = identifiant du contrôle).
- *  - ERROR : priorité haute.
- *  - WARNING : priorité moyenne ; haute si le contrôle touche au moins 25 % des pages explorées ET au moins 5 pages.
- *  - NOTICE : priorité basse ; moyenne si le contrôle touche au moins 25 % des pages explorées ET au moins 10 pages.
- *  - Un contrôle de site (aucune page concernée) ou un audit sans page explorée garde la priorité de son niveau, sans montée.
+ *  - Priorité : plafond selon la gravité (ERROR : haute au plus ; WARNING : moyenne au plus ; NOTICE : basse), modulé par
+ *    l'impact mesuré. Quand le site a des données Search Console non périmées et que les pages concernées pèsent moins de
+ *    1 % des impressions du site sur la fenêtre (y compris 0), la priorité descend d'un cran (ERROR : moyenne ; WARNING :
+ *    basse ; NOTICE reste basse). Sans donnée Search Console, ou pour un contrôle de site (impressions inconnues), le plafond
+ *    est gardé. Exception : un contrôle dont le défaut empêche la page d'avoir des impressions (VISIBILITY_SUPPRESSING_CHECKS :
+ *    page bloquée, en erreur, noindex, canonique ou redirection fautive, etc.) et un contrôle personnalisé (« custom:… »)
+ *    ne descendent jamais : manquer d'impressions est alors la conséquence du défaut. Il n'y a plus de montée selon le nombre de pages : un défaut répandu mais sans visite n'est pas urgent.
+ *  - Impact : impressions et clics des pages concernées lus par `getAuditIssues` (module d'audit), total du site = somme des
+ *    impressions de toutes les pages de Search Console. Un échec de lecture Search Console ne fait pas échouer le générateur :
+ *    repli sans impact (plafond de la gravité).
  *  - Exclus : les contrôles « informatifs » du catalogue (simples répartitions), les contrôles personnalisés dont le nom
  *    a été supprimé, et les contrôles de liens déjà traités par le volet « links » (page-orphan, internal-link-broken,
  *    page-one-inlink) pour éviter le doublon.
  *  - Titre : « Corriger : <libellé du contrôle> (<n> pages) ». Justification : controle (libellé du contrôle), gravite (en français), occurrences, pages,
- *    pages_explorees, part_pages_pct (part des pages explorées, en pourcentage de 0 à 100).
+ *    pages_explorees, part_pages_pct (part des pages explorées, en pourcentage de 0 à 100), impressions_concernees et
+ *    clics_concernes (null quand ils sont inconnus).
  *
  * ── Volet « links » (source « audit ») ──
  * Règle « orphan-pages » : UNE idée pour le site (subject = « site »), seulement s'il existe au moins une page orpheline.
@@ -36,6 +43,8 @@
 import { prisma } from "@/lib/db";
 import { getCheck } from "@/lib/seo/audit/checks-catalog";
 import { loadFollowLinks } from "@/lib/seo/audit/checks-logic-data";
+import { loadGscMetricsForAudit } from "@/lib/seo/audit/gsc-impact";
+import { getAuditIssues } from "@/lib/seo/audit/score-issues";
 import { AUDIT_SEVERITIES, type AuditSeverity } from "@/lib/seo/audit/types";
 import { capCandidates, cleanRationale, cleanTitle, MAX_CANDIDATES_PER_RULE, type IdeaCandidate, type IdeaGenerator } from "./idea-candidate";
 import { severityLabel } from "./rationale-labels";
@@ -45,8 +54,8 @@ import type { IdeaPriority } from "./types";
 // Seuils (voir l'en-tête)
 // ─────────────────────────────────────────────────────────────
 
-const WARNING_ESCALATION_MIN_PAGES = 5;
-const NOTICE_ESCALATION_MIN_PAGES = 10;
+/** Part (en pourcentage) des impressions du site en dessous de laquelle un contrôle perd un cran de priorité. */
+export const LOW_IMPACT_SHARE_PCT = 1;
 
 const ORPHAN_HIGH_COUNT = 20;
 const ORPHAN_MEDIUM_COUNT = 3;
@@ -59,6 +68,26 @@ const BROKEN_HIGH_SOURCES = 5;
 
 /** Contrôles de liens couverts par le volet « links » : écartés du volet technique. */
 export const LINK_HANDLED_CHECKS: readonly string[] = ["page-orphan", "internal-link-broken", "page-one-inlink"];
+
+/**
+ * Contrôles dont le défaut supprime la visibilité : la page n'a pas d'impressions justement à cause du défaut. Ils gardent
+ * le plafond de leur gravité (jamais de descente d'un cran faute d'impressions).
+ */
+export const VISIBILITY_SUPPRESSING_CHECKS: readonly string[] = [
+  // Réponse HTTP, redirections et profondeur
+  "page-http-4xx", "page-http-5xx", "page-no-response", "page-redirect-permanent", "page-redirect-temporary",
+  "redirect-chain", "redirect-loop", "redirect-to-error", "page-too-deep", "page-orphan",
+  // Sitemap
+  "sitemap-url-error", "sitemap-url-redirected", "sitemap-url-noindex", "sitemap-url-blocked", "page-not-in-sitemap", "gsc-known-not-crawled",
+  // robots.txt et certificat
+  "robots-invalid", "robots-blocks-all", "robots-blocks-important-page", "page-blocked-by-robots", "robots-sitemap-unreachable",
+  "cert-expired", "cert-hostname-mismatch",
+  // hreflang
+  "hreflang-target-error", "hreflang-target-redirected", "hreflang-target-noindex", "hreflang-target-canonical-other",
+  // Canonique, indexation, doublons
+  "canonical-other", "canonical-to-error", "canonical-to-redirect", "canonical-to-noindex", "canonical-chain",
+  "page-noindex", "content-duplicate", "content-near-duplicate",
+];
 
 const SEVERITY_RANK: Record<AuditSeverity, number> = { ERROR: 0, WARNING: 1, NOTICE: 2 };
 const CUSTOM_PREFIX = "custom:";
@@ -79,12 +108,17 @@ export interface AuditIssueInput {
   informational?: boolean;
   /** Contrôle personnalisé dont la ligne n'existe plus : jamais proposé. */
   deletedCustom?: boolean;
+  /** Impressions et clics Search Console des pages concernées ; null ou absent = inconnus (aucune donnée, contrôle de site). */
+  impressions?: number | null;
+  clicks?: number | null;
 }
 
 export interface TechnicalIdeaInput {
   /** Pages explorées par l'audit. */
   totalPages: number;
   issues: AuditIssueInput[];
+  /** Impressions de toutes les pages du site sur la fenêtre Search Console ; null ou absent = pas de donnée exploitable. */
+  siteImpressions?: number | null;
 }
 
 export interface WeakPageInput {
@@ -126,12 +160,19 @@ export interface AuditIdeaInput {
 
 const plural = (n: number, one: string, many: string) => (n > 1 ? many : one);
 
-/** Priorité d'un contrôle d'audit : niveau de départ, montée si le contrôle est répandu (25 % des pages explorées au moins). */
-export function technicalPriority(severity: AuditSeverity, pageCount: number, totalPages: number): IdeaPriority {
-  const widespread = totalPages > 0 && pageCount * 4 >= totalPages; // comparaison entière : pas d'erreur d'arrondi au seuil
-  if (severity === "ERROR") return "high";
-  if (severity === "WARNING") return widespread && pageCount >= WARNING_ESCALATION_MIN_PAGES ? "high" : "medium";
-  return widespread && pageCount >= NOTICE_ESCALATION_MIN_PAGES ? "medium" : "low";
+const PRIORITY_CAP: Record<AuditSeverity, IdeaPriority> = { ERROR: "high", WARNING: "medium", NOTICE: "low" };
+const ONE_NOTCH_LOWER: Record<IdeaPriority, IdeaPriority> = { high: "medium", medium: "low", low: "low" };
+
+/**
+ * Priorité d'un contrôle d'audit : plafond de la gravité, un cran de moins quand les pages concernées pèsent moins de 1 % des
+ * impressions du site. Impressions ou total inconnus (ou total nul) : le plafond est gardé. Les contrôles de
+ * VISIBILITY_SUPPRESSING_CHECKS et les contrôles personnalisés (« custom:… ») gardent toujours le plafond.
+ */
+export function technicalPriority(severity: AuditSeverity, impressions: number | null = null, siteImpressions: number | null = null, checkId: string | null = null): IdeaPriority {
+  const cap = PRIORITY_CAP[severity];
+  if (checkId !== null && (checkId.startsWith(CUSTOM_PREFIX) || VISIBILITY_SUPPRESSING_CHECKS.includes(checkId))) return cap;
+  if (impressions === null || siteImpressions === null || !(siteImpressions > 0)) return cap;
+  return impressions * 100 < siteImpressions * LOW_IMPACT_SHARE_PCT ? ONE_NOTCH_LOWER[cap] : cap;
 }
 
 /** Règle « audit-issue » : une candidate par contrôle d'audit en problème. */
@@ -157,8 +198,10 @@ export function technicalIdeaCandidates(input: TechnicalIdeaInput): IdeaCandidat
         pages: i.pageCount,
         pages_explorees: totalPages,
         part_pages_pct: totalPages > 0 ? (i.pageCount / totalPages) * 100 : 0,
+        impressions_concernees: i.impressions ?? null,
+        clics_concernes: i.clicks ?? null,
       }),
-      priority: technicalPriority(i.severity, i.pageCount, totalPages),
+      priority: technicalPriority(i.severity, i.impressions ?? null, input.siteImpressions ?? null, i.checkId),
     };
   });
   return capCandidates(list);
@@ -252,7 +295,25 @@ const emptyInput = (): AuditIdeaInput => ({
   links: { totalPages: 0, orphanCount: 0, orphanExamples: [], weakPages: [], brokenTargets: [] },
 });
 
-async function loadIssues(siteId: string, auditId: string): Promise<AuditIssueInput[]> {
+type CheckImpact = { impressions: number | null; clicks: number | null };
+
+/** Impact Search Console par contrôle et total du site ; tout est nul si la lecture échoue ou si le site n'a pas de donnée récente. */
+async function loadImpact(siteId: string, auditId: string): Promise<{ byCheck: Map<string, CheckImpact>; siteImpressions: number | null }> {
+  const none = { byCheck: new Map<string, CheckImpact>(), siteImpressions: null };
+  try {
+    const gscMetrics = await loadGscMetricsForAudit(siteId, auditId);
+    if (!gscMetrics.hasData) return none;
+    const result = await getAuditIssues(siteId, { auditId, sort: "severity", gscMetrics });
+    let siteImpressions = 0;
+    for (const m of gscMetrics.byKey.values()) siteImpressions += m.impressions;
+    const byCheck = new Map<string, CheckImpact>(result.issues.map((i) => [i.checkId, { impressions: i.impressions, clicks: i.clicks }]));
+    return { byCheck, siteImpressions };
+  } catch {
+    return none;
+  }
+}
+
+async function loadIssues(siteId: string, auditId: string, impact: Map<string, CheckImpact>): Promise<AuditIssueInput[]> {
   const [groups, pageRows] = await Promise.all([
     prisma.auditIssue.groupBy({ by: ["checkId", "severity"], where: { auditId }, _count: { _all: true } }),
     prisma.$queryRaw<{ checkId: string; n: bigint | number }[]>`
@@ -279,7 +340,8 @@ async function loadIssues(siteId: string, auditId: string): Promise<AuditIssueIn
 
   const issues: AuditIssueInput[] = [];
   for (const [checkId, m] of merged) {
-    const base = { checkId, severity: m.severity, count: m.count, pageCount: pageCounts.get(checkId) ?? 0 };
+    const found = impact.get(checkId);
+    const base = { checkId, severity: m.severity, count: m.count, pageCount: pageCounts.get(checkId) ?? 0, impressions: found?.impressions ?? null, clicks: found?.clicks ?? null };
     if (checkId.startsWith(CUSTOM_PREFIX)) {
       const name = customById.get(checkId.slice(CUSTOM_PREFIX.length));
       issues.push({ ...base, label: name ?? checkId, deletedCustom: name === undefined });
@@ -357,8 +419,9 @@ export async function loadAuditIdeaInput(siteId: string): Promise<AuditIdeaInput
     select: { id: true, pagesCrawled: true },
   });
   if (!audit) return emptyInput();
-  const [issues, links] = await Promise.all([loadIssues(siteId, audit.id), loadLinkInput(audit.id, audit.pagesCrawled)]);
-  return { technical: { totalPages: audit.pagesCrawled, issues }, links };
+  const impact = await loadImpact(siteId, audit.id);
+  const [issues, links] = await Promise.all([loadIssues(siteId, audit.id, impact.byCheck), loadLinkInput(audit.id, audit.pagesCrawled)]);
+  return { technical: { totalPages: audit.pagesCrawled, issues, siteImpressions: impact.siteImpressions }, links };
 }
 
 export const generateAuditIdeas: IdeaGenerator = async (siteId) => {

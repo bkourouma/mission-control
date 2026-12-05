@@ -4,6 +4,7 @@
  */
 import { ApiError } from "@/lib/api-client";
 import {
+  absolutePageUrl,
   taskFromIdea,
   type IdeaPriority,
   type IdeaRationale,
@@ -17,6 +18,8 @@ import { computeOpportunity } from "@/lib/seo/actions/opportunity";
 import type { ActionsDemoOptions, IdeasApi, IdeasFilter, IdeasListResult } from "./api-types";
 
 const SITE_ID = "demo-site";
+/** Domaine fictif du site de démonstration : sert à construire l'adresse absolue des pages. */
+const DEMO_DOMAIN = "exemple.com";
 const HOUR = 3_600_000;
 
 interface Seed {
@@ -129,6 +132,18 @@ const SEEDS: readonly Seed[] = [
     title: "Regrouper les pages de catégories sans trafic",
     rationale: { pages: 14, sessions: 36 },
   },
+  {
+    type: "content", source: "writing", priority: "high", page: "/services/referencement-local", keyword: "seo local montréal", hoursAgo: 8,
+    title: "Optimiser la page /services/referencement-local pour « seo local montréal »",
+    rule: "tracked-keyword-without-document",
+    rationale: { mot_cle: "seo local montréal", page_cible: "/services/referencement-local", volume_mensuel: 1300, position_actuelle: 21 },
+  },
+  {
+    type: "content", source: "writing", priority: "medium", page: null, keyword: "formation seo en ligne", hoursAgo: 12,
+    title: "Créer un contenu pour « formation seo en ligne »",
+    rule: "tracked-keyword-without-document",
+    rationale: { mot_cle: "formation seo en ligne", page_cible: "à créer", volume_mensuel: 900, position_actuelle: null },
+  },
 ];
 
 /** Idée ajoutée à la première actualisation, pour que l'effet soit visible. */
@@ -172,6 +187,8 @@ export function createDemoIdeasApi(options: ActionsDemoOptions = {}): IdeasApi {
     lastSeenAt: at(seed.hoursAgo),
     opportunityScore: opportunity?.score ?? null,
     opportunity,
+    rule: seed.rule ?? null,
+    pageUrl: absolutePageUrl(seed.page, DEMO_DOMAIN),
     };
   };
 

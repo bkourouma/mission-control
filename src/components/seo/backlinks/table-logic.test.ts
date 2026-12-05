@@ -10,6 +10,8 @@ import {
   comparisonUrl,
   countryName,
   diffCount,
+  nextSpamAvailable,
+  spamAvailableOf,
   diffUrl,
   domainsUrl,
   exportUrl,
@@ -169,5 +171,29 @@ describe("devis de la comparaison", () => {
   it("plafond atteint ou identifiants absents : rien à proposer", () => {
     expect(launchOffer("cap_reached", quote()).kind).toBeNull();
     expect(launchOffer("not_configured", quote()).kind).toBeNull();
+  });
+});
+
+describe("spamAvailableOf", () => {
+  it("masque seulement quand la réponse dit explicitement qu'il n'y a aucun score", () => {
+    expect(spamAvailableOf({ spamAvailable: false })).toBe(false);
+    expect(spamAvailableOf({ spamAvailable: true })).toBe(true);
+    expect(spamAvailableOf({})).toBe(true);
+    expect(spamAvailableOf(null)).toBe(true);
+  });
+});
+
+describe("nextSpamAvailable", () => {
+  it("premier chargement : inconnu, donc faux", () => {
+    expect(nextSpamAvailable(false, null)).toBe(false);
+  });
+  it("rechargement : garde la dernière valeur connue", () => {
+    expect(nextSpamAvailable(true, null)).toBe(true);
+    expect(nextSpamAvailable(false, undefined)).toBe(false);
+  });
+  it("réponse reçue : suit la réponse, champ absent = disponible", () => {
+    expect(nextSpamAvailable(true, { spamAvailable: false })).toBe(false);
+    expect(nextSpamAvailable(false, { spamAvailable: true })).toBe(true);
+    expect(nextSpamAvailable(false, {})).toBe(true);
   });
 });

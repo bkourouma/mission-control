@@ -1,7 +1,11 @@
 /**
  * Crée une tâche technique depuis un problème d'audit du site.
  *  - POST : corps strict `{ issueId }` (entier positif) → 201 `{ task, created: true }`, ou 200 `{ task, created: false }`
- *    si une tâche non faite existe déjà pour ce problème. Problème d'un autre site ou inconnu : 404.
+ *    si une tâche non faite existe déjà pour ce CONTRÔLE (n'importe quelle occurrence du même contrôle, dans n'importe quel
+ *    audit du site : on ne crée pas une tâche par page). Problème d'un autre site ou inconnu : 404.
+ *  - `sourceId` de la tâche = `check:<checkId>` (contrôle stable), pas l'occurrence : les occurrences sont recréées à chaque calcul.
+ *  - Le titre de la tâche cite le nombre de pages concernées (« Titres trop longs (31 pages) »), la description donne le
+ *    nombre de pages et une page en exemple.
  */
 import { z } from "zod";
 import { createTaskFromAuditIssue } from "@/lib/seo/actions/tasks";

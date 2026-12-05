@@ -47,7 +47,7 @@ function MetricCurve({ history, metric }: { history: DomainHistory; metric: Hist
       </p>
       {series.length > 0 ? (
         <div role="group" aria-label={`Courbe : ${metric.label}`} aria-describedby={summaryId}>
-          <TrendChart series={series} height={130} showPrevious={false} formatValue={(v) => formatCount(v)} emptyLabel="Aucune donnée." />
+          <TrendChart series={series} height={130} showPrevious={false} stepLabel="par mois" formatValue={(v) => formatCount(v)} emptyLabel="Aucune donnée." />
         </div>
       ) : (
         <p className="text-xs text-muted-foreground">{last ? `Une seule valeur relevée (${monthLabel(last.month)}) : la courbe apparaîtra avec la suivante.` : "Aucune valeur relevée pour cet indicateur."}</p>
@@ -57,7 +57,7 @@ function MetricCurve({ history, metric }: { history: DomainHistory; metric: Hist
 }
 
 /** Texte du relevé mensuel : n'est promis automatique que s'il est activé (il est payant). */
-export const AUTO_OFF_NOTE = "Un point est ajouté à chaque analyse d'un concurrent. Le relevé mensuel automatique est désactivé (il est payant : 1 $ au plus par passage).";
+export const AUTO_OFF_NOTE = "Un point est ajouté à chaque consultation de la vue d'un domaine (votre site ou un concurrent). Le relevé mensuel automatique, qui couvrirait votre site et ses concurrents, est désactivé (il est payant : 1 $ au plus par passage).";
 
 function DomainCard({ history, autoRefresh }: { history: DomainHistory; autoRefresh: boolean }) {
   const titleId = useId();
@@ -73,7 +73,7 @@ function DomainCard({ history, autoRefresh }: { history: DomainHistory; autoRefr
           {history.points.length === 0 ? "aucun mois relevé" : history.points.length === 1 ? "1 mois relevé" : `${history.points.length} mois relevés`}
         </span>
       </div>
-      {history.points.length === 0 && <p className="text-sm text-muted-foreground">Pas encore de relevé pour ce domaine : il apparaîtra à la prochaine consultation de sa vue d&apos;un domaine{autoRefresh ? " ou au prochain relevé mensuel" : ""}.</p>}
+      {history.points.length === 0 && <p className="text-sm text-muted-foreground">Pas encore de relevé pour ce domaine : il apparaîtra à la prochaine consultation de sa vue d&apos;un domaine{autoRefresh ? " ou au prochain relevé mensuel, qui couvre votre site et ses concurrents" : ""}.</p>}
       {first && (
         <>
           <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">{first}</p>

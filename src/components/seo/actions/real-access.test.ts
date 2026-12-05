@@ -37,7 +37,7 @@ function idea(id: string, over: Partial<SeoIdeaDto> = {}): SeoIdeaDto {
   return {
     id, siteId: "s", type: "content", source: "gsc", page: null, keyword: null, title: `Idée ${id}`, rationale: { ctr_pct: 1.1 },
     priority: "medium", status: "NEW", createdAt: "2026-10-10T10:00:00.000Z", updatedAt: "2026-10-10T10:00:00.000Z", lastSeenAt: "2026-10-10T10:00:00.000Z",
-    opportunityScore: null, opportunity: null,
+    opportunityScore: null, opportunity: null, rule: null, pageUrl: null,
     ...over,
   };
 }

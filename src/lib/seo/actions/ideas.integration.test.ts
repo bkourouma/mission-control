@@ -64,15 +64,25 @@ describe("listIdeas", () => {
     expect(JSON.parse(JSON.stringify(list))).toEqual(list);
   });
 
+  // Le score affiché est recalculé à la lecture : on fournit des idées dont la règle et les chiffres donnent un score connu.
+  // « striking-distance » : impressions × 0,1 (CTR en position 3, période 30 jours) ÷ 2 (effort moyen) ; « orphan-pages » : 0 ;
+  // règle inconnue : null.
+  const scored = (siteId: string, impressions: number) => ({
+    dedupKey: `idea:${siteId}:striking-distance:q${++seq}`,
+    rationale: JSON.stringify({ impressions, periode_jours: 30 }),
+  });
+  const zeroScore = (siteId: string) => ({ dedupKey: `idea:${siteId}:orphan-pages:s${++seq}`, rationale: JSON.stringify({ pages_orphelines: 2 }) });
+
   it("trie par priorité, puis score d'opportunité décroissant, les idées sans score en dernier de leur priorité", async () => {
     const s = await mkSite("Alpha");
     const at = new Date("2026-10-10T00:00:00Z");
-    const nullHigh = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: null });
-    const lowScore = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: 2.5 });
-    const top = await mkIdea(s.id, { priority: "low", lastSeenAt: at, opportunityScore: 80 });
-    const zero = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: 0 });
-    const tieMedium = await mkIdea(s.id, { priority: "medium", lastSeenAt: at, opportunityScore: 2.5 });
-    const nullLow = await mkIdea(s.id, { priority: "low", lastSeenAt: at, opportunityScore: null });
+    // La valeur enregistrée est volontairement trompeuse : seul le score recalculé compte.
+    const nullHigh = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: 99 });
+    const lowScore = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: 1, ...scored(s.id, 50) });
+    const top = await mkIdea(s.id, { priority: "low", lastSeenAt: at, opportunityScore: 1, ...scored(s.id, 1600) });
+    const zero = await mkIdea(s.id, { priority: "high", lastSeenAt: at, opportunityScore: 99, ...zeroScore(s.id) });
+    const tieMedium = await mkIdea(s.id, { priority: "medium", lastSeenAt: at, opportunityScore: 1, ...scored(s.id, 50) });
+    const nullLow = await mkIdea(s.id, { priority: "low", lastSeenAt: at, opportunityScore: 77 });
     const list = await svc.listIdeas(s.id, query());
     expect(list.map((i) => i.id)).toEqual([lowScore.id, zero.id, nullHigh.id, tieMedium.id, top.id, nullLow.id]);
     expect(list.map((i) => i.opportunityScore)).toEqual([2.5, 0, null, 2.5, 80, null]);

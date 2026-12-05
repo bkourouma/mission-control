@@ -7,7 +7,8 @@
  *  - le mois est celui de la collecte des données (UTC), pas celui du jour ;
  *  - au sein d'un mois : mise à jour ; une valeur nouvelle inconnue (`null`) n'écrase jamais une valeur connue ;
  *  - l'enregistrement ne lève jamais (erreur journalisée) : la lecture de la vue d'un domaine ne dépend pas de lui ;
- *  - le rafraîchissement mensuel (worker) lit d'abord le cache Labs (gratuit) et plafonne sa dépense par exécution.
+ *  - le rafraîchissement mensuel (worker) relève le site lui-même puis ses concurrents suivis ; il lit d'abord le cache Labs
+ *    (gratuit) et plafonne sa dépense par exécution (le site compte comme un domaine de plus).
  * Prisma, le cache et le service Labs sont injectables (tests sans réseau).
  */
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -232,7 +233,7 @@ export async function loadCompetitorHistory(siteId: string, deps: Pick<HistoryDe
 
 export interface RefreshReport {
   sites: number;
-  /** Concurrents examinés (sans instantané du mois courant). */
+  /** Domaines examinés (le site et ses concurrents suivis, sans instantané du mois courant). */
   domains: number;
   recorded: number;
   skipped: number;
@@ -247,11 +248,22 @@ export interface RefreshDeps extends HistoryDeps {
   getDomainView?: typeof getDomainView;
 }
 
+/**
+ * Domaines à relever pour un site : son propre domaine d'abord (normalisé), puis ses concurrents suivis, sans doublon.
+ * Un site sans concurrent suivi n'a rien à relever (le site seul ne déclenche aucune dépense).
+ */
+export function domainsToRefresh(site: Pick<RefreshSite, "domain" | "competitors">): string[] {
+  const competitors = site.competitors.map((d) => normalizeDomain(d)).filter(Boolean);
+  if (competitors.length === 0) return [];
+  const own = normalizeDomain(site.domain);
+  return [...new Set([...(own ? [own] : []), ...competitors])];
+}
+
 const roundUsd = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 /**
  * Rafraîchissement mensuel, pour le worker. Pour chaque site non archivé ayant des concurrents suivis et un code de lieu,
- * et pour chaque concurrent SANS instantané du mois courant : lit la vue du domaine (cache d'abord, gratuit) ; si un appel
+ * et pour chaque domaine (le site lui-même et ses concurrents) SANS instantané du mois courant : lit la vue du domaine (cache d'abord, gratuit) ; si un appel
  * facturé est nécessaire, il n'est lancé que si l'estimation (lue avant, sans appel) tient dans `maxUsd`. S'arrête dès
  * que le budget ou le plafond mensuel DataForSEO ne le permet plus, ou si DataForSEO n'est pas configuré.
  * Idempotent : tout est à jour = aucun appel. Fréquence conseillée : une fois par jour (ne fait rien si tout est à jour).
@@ -275,13 +287,13 @@ export async function refreshCompetitorSnapshotsMonthly(p: { now?: Date; maxUsd?
     if (site.archived || site.competitors.length === 0) continue;
     const locationCode = locationCodeForCountry(site.country) ?? null;
     if (locationCode === null) {
-      report.skipped += site.competitors.length;
+      report.skipped += domainsToRefresh(site).length;
       continue;
     }
     report.sites += 1;
     const labsSite: LabsSite = { id: site.id, domain: site.domain, locationCode, languageCode: languageCodeFor(site.language), archivedAt: null };
 
-    for (const domain of new Set(site.competitors)) {
+    for (const domain of domainsToRefresh(site)) {
       try {
         if (await store.hasMonth(site.id, domain, month)) continue;
         report.domains += 1;
@@ -316,7 +328,7 @@ export async function refreshCompetitorSnapshotsMonthly(p: { now?: Date; maxUsd?
         else report.skipped += 1;
       } catch (err) {
         report.skipped += 1;
-        log(`Relevé mensuel impossible pour un concurrent (${domain}).`, err);
+        log(`Relevé mensuel impossible pour un domaine (${domain}).`, err);
       }
     }
   }

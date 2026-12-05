@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  absolutePageUrl,
   IDEA_PRIORITIES,
   IDEA_PRIORITY_LABELS,
   IDEA_SOURCES,
@@ -33,6 +34,24 @@ import {
   taskUpdateSchema,
   type TaskMarker,
 } from "./types";
+
+describe("absolutePageUrl", () => {
+  it("garde telle quelle une adresse absolue (http ou https)", () => {
+    expect(absolutePageUrl("https://exemple.com/a?b=1", "autre.com")).toBe("https://exemple.com/a?b=1");
+    expect(absolutePageUrl("http://exemple.com/a", null)).toBe("http://exemple.com/a");
+  });
+  it("complète un chemin avec le domaine du site, avec ou sans « / » initial", () => {
+    expect(absolutePageUrl("/location", "exemple.com")).toBe("https://exemple.com/location");
+    expect(absolutePageUrl("location", "exemple.com")).toBe("https://exemple.com/location");
+    expect(absolutePageUrl("/location", "https://exemple.com/")).toBe("https://exemple.com/location");
+  });
+  it("null sans page, ou sans domaine pour un chemin", () => {
+    expect(absolutePageUrl(null, "exemple.com")).toBeNull();
+    expect(absolutePageUrl("  ", "exemple.com")).toBeNull();
+    expect(absolutePageUrl("/location", null)).toBeNull();
+    expect(absolutePageUrl("/location", "")).toBeNull();
+  });
+});
 
 describe("constantes du plan d'actions", () => {
   it("compte 7 types d'idée avec un libellé français", () => {

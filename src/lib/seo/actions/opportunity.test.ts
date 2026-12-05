@@ -130,6 +130,10 @@ describe("effort", () => {
     expect(effortOf("striking-distance")).toBe("medium");
     expect(effortOf("orphan-pages")).toBe("medium");
     expect(effortOf("tracked-keyword-without-document")).toBe("large");
+    expect(effortOf("tracked-keyword-without-document", null)).toBe("large");
+    expect(effortOf("tracked-keyword-without-document", "  ")).toBe("large");
+    expect(effortOf("tracked-keyword-without-document", "/location")).toBe("medium");
+    expect(effortOf("low-ctr", "/location")).toBe("small");
     expect(effortOf("serp-feature-gap")).toBe("large");
   });
   it("règle inconnue ou héritée de Object : effort moyen", () => {
@@ -170,6 +174,22 @@ describe("valeur d'un résultat", () => {
     expect(normalizePagePath("blog/")).toBe("/blog");
     expect(normalizePagePath("")).toBeNull();
     expect(normalizePagePath(null)).toBeNull();
+  });
+});
+
+describe("computeOpportunity : mot-clé suivi sans document", () => {
+  const rationale = { volume_mensuel: 1000, position_actuelle: 21 };
+  it("avec page cible : effort moyen (optimiser une page existante)", () => {
+    const r = computeOpportunity({ rule: "tracked-keyword-without-document", page: "/location", rationale });
+    expect(r.effort).toBe("medium");
+    expect(r.effortDivisor).toBe(2);
+  });
+  it("sans page cible : effort grand (créer un contenu), score deux fois plus bas à gain égal", () => {
+    const withPage = computeOpportunity({ rule: "tracked-keyword-without-document", page: "/location", rationale });
+    const noPage = computeOpportunity({ rule: "tracked-keyword-without-document", page: null, rationale });
+    expect(noPage.effort).toBe("large");
+    expect(noPage.gainClicks).toBe(withPage.gainClicks);
+    expect((withPage.score ?? 0)).toBeGreaterThan(noPage.score ?? 0);
   });
 });
 

@@ -48,6 +48,17 @@ async function readPayload(cache: KeywordCacheStore, kind: string, target: strin
   }
 }
 
+/** Domaine d'un lien : `domainFrom` s'il est lisible, sinon l'hôte de la page source ; clé normalisée, vide si illisible. */
+function linkDomainKey(domainFrom: unknown, urlFrom: string): string {
+  const fromField = typeof domainFrom === "string" ? domainKey(domainFrom) : "";
+  if (fromField) return fromField;
+  try {
+    return domainKey(new URL(urlFrom).hostname);
+  } catch {
+    return domainKey(urlFrom);
+  }
+}
+
 /** Tables de scores du dernier relevé de `siteDomain` ; vides si le cache n'a rien de lisible. */
 export async function readSpamScores(cache: KeywordCacheStore, siteDomain: string): Promise<SpamScores> {
   const out = emptySpamScores();
@@ -60,11 +71,17 @@ export async function readSpamScores(cache: KeywordCacheStore, siteDomain: strin
     const key = domainKey(item.domain);
     if (score !== null && key && !out.domains.has(key)) out.domains.set(key, score);
   }
+  // Score dérivé d'un domaine sans score propre : le plus élevé de ceux de ses liens notés.
+  const derived = new Map<string, number>();
   for (const item of await readPayload(cache, BACKLINKS_CACHE_KINDS.links, backlinksTarget("links", d, SURVEY_LIMITS))) {
     if (!isRecord(item) || typeof item.urlFrom !== "string" || typeof item.urlTo !== "string") continue;
     const score = cleanSpamScore(item.spamScore);
     const key = linkKey(item.urlFrom, item.urlTo);
-    if (score !== null && !out.links.has(key)) out.links.set(key, score);
+    if (score === null) continue;
+    if (!out.links.has(key)) out.links.set(key, score);
+    const dk = linkDomainKey(item.domainFrom, item.urlFrom);
+    if (dk && score > (derived.get(dk) ?? -1)) derived.set(dk, score);
   }
+  for (const [dk, score] of derived) if (!out.domains.has(dk)) out.domains.set(dk, score);
   return out;
 }

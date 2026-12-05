@@ -15,7 +15,7 @@ import {
   type SeoIdeaDto,
   type TaskPriority,
 } from "@/lib/seo/actions/types";
-import { EFFORT_LABELS } from "@/lib/seo/actions/opportunity";
+import { EFFORT_LABELS, NO_TRAFFIC_RULES } from "@/lib/seo/actions/opportunity";
 import { describeRationale } from "@/lib/seo/actions/rationale-labels";
 import type { IdeasFilter } from "./api-types";
 
@@ -119,8 +119,29 @@ export function formatScore(n: number): string {
   return nf.format(n);
 }
 
-/** « Score d'opportunité : 42 » ; « Score non calculé » quand l'idée n'a pas de score. */
-export function opportunityScoreText(idea: Pick<SeoIdeaDto, "opportunityScore">): string {
+const AUDIT_NO_GAIN_RULES: readonly string[] = ["audit-issue", "orphan-pages", "weakly-linked", "broken-internal-links"];
+const CONTENT_NO_GAIN_RULES: readonly string[] = ["low-content-score", "missing-topics"];
+
+/** Texte principal d'une idée sans gain chiffré (règle de NO_TRAFFIC_RULES) ; null pour les autres. */
+function noGainText(rule: string | null | undefined): string | null {
+  if (!rule || !NO_TRAFFIC_RULES.includes(rule)) return null;
+  if (AUDIT_NO_GAIN_RULES.includes(rule)) return "Gain non chiffré (correctif technique)";
+  if (CONTENT_NO_GAIN_RULES.includes(rule)) return "Gain non chiffré (amélioration du contenu)";
+  return null;
+}
+
+/** Explication de la priorité d'une idée sans gain chiffré ; null pour les autres règles. */
+function noGainDetail(rule: string | null | undefined): string | null {
+  if (rule === "audit-issue") return "La priorité vient de la gravité du problème et des impressions Search Console des pages concernées.";
+  if (rule === "orphan-pages" || rule === "weakly-linked" || rule === "broken-internal-links") return "La priorité vient du nombre de pages et de liens concernés.";
+  if (rule === "low-content-score" || rule === "missing-topics") return "La priorité vient de la note du contenu ou du nombre de sujets manquants.";
+  return null;
+}
+
+/** « Score d'opportunité : 42 » ; « Gain non chiffré (…) » pour les idées sans gain ; « Score non calculé » sans score. */
+export function opportunityScoreText(idea: Pick<SeoIdeaDto, "opportunityScore"> & { rule?: string | null }): string {
+  const noGain = noGainText(idea.rule);
+  if (noGain) return noGain;
   const s = idea.opportunityScore;
   return s === null || s === undefined || !Number.isFinite(s) ? "Score non calculé" : `Score d'opportunité : ${formatScore(s)}`;
 }
@@ -129,7 +150,7 @@ export function opportunityScoreText(idea: Pick<SeoIdeaDto, "opportunityScore">)
  * Décomposition lisible du score, par exemple « ≈ 120 clics par mois gagnables × valeur 1 (aucun objectif métier) ÷ effort moyen (2) ».
  * Null quand la décomposition n'est pas disponible.
  */
-export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity">): string | null {
+export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity"> & { rule?: string | null }): string | null {
   const o = idea.opportunity;
   if (!o) return null;
   const effort = `effort ${EFFORT_LABELS[o.effort]} (${o.effortDivisor})`;
@@ -137,11 +158,27 @@ export function opportunityBreakdownText(idea: Pick<SeoIdeaDto, "opportunity">):
     o.valueSource === "goal"
       ? `valeur ${formatScore(o.valuePerResult)}${o.currency ? ` ${o.currency}` : ""} par résultat (objectif métier)`
       : `valeur ${formatScore(o.valuePerResult)} (aucun objectif métier)`;
+  const detail = noGainDetail(idea.rule);
+  if (detail && !o.gainClicks) return `${detail} Pour mémoire, ${value} ; ${effort}.`;
   if (o.gainClicks === null) return `Gain non estimable avec les chiffres disponibles ; ${value} ; ${effort}.`;
   if (o.gainClicks === 0) return `Aucun gain de clics estimable pour cette idée ; ${value} ; ${effort}.`;
   const clicks = Math.round(o.gainClicks);
   const unit = clicks > 1 ? "clics" : "clic";
   return `≈ ${formatScore(clicks)} ${unit} par mois gagnables × ${value} ÷ ${effort}`;
+}
+
+/** Règle des idées « mot-clé suivi sans document » : avec une page cible, l'action utile est d'optimiser cette page. */
+const OPTIMIZE_RULE = "tracked-keyword-without-document";
+
+/**
+ * Lien « Optimiser cette page » vers l'écran d'optimisation de la rédaction, avec l'adresse et le mot-clé préremplis
+ * (`?url=…&motcle=…`). Null hors de la règle, ou sans adresse de page, ou sans mot-clé.
+ */
+export function optimizeHref(idea: Pick<SeoIdeaDto, "siteId" | "rule" | "pageUrl" | "keyword">): string | null {
+  const url = idea.pageUrl?.trim();
+  const keyword = idea.keyword?.trim();
+  if (idea.rule !== OPTIMIZE_RULE || !url || !keyword) return null;
+  return `/seo/${encodeURIComponent(idea.siteId)}/redaction/optimiser?url=${encodeURIComponent(url)}&motcle=${encodeURIComponent(keyword)}`;
 }
 
 export function matchesStatus(idea: Pick<SeoIdeaDto, "status">, status: IdeaStatusChoice): boolean {

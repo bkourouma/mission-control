@@ -271,6 +271,8 @@ async function scoresFor(deps: BacklinksDeps, site: BacklinksSite, snapshotId: s
   return readSpamScores(deps.cache, site.domain);
 }
 
+const hasScores = (m: Map<string, number> | undefined): boolean => (m?.size ?? 0) > 0;
+
 /** Tri gardé pour la base : le tri par score n'existe pas en base (il passe par la mémoire). */
 function dbSort<T extends string>(tri: T | "spam" | undefined): Exclude<T, "spam"> | undefined {
   return tri === "spam" ? undefined : (tri as Exclude<T, "spam"> | undefined);
@@ -287,12 +289,12 @@ export async function getDomainsPage(deps: BacklinksDeps, site: BacklinksSite, s
   if (query.surveiller || query.tri === "spam") {
     const all = await store.allDomains(site.id, id);
     if (!all) throw SNAPSHOT_NOT_FOUND;
-    return listDomainViews(withDomainScores(all, scores), query.tri, query);
+    return { ...listDomainViews(withDomainScores(all, scores), query.tri, query), spamAvailable: hasScores(scores?.domains) };
   }
   const tri = dbSort(query.tri);
   const page = await store.pageDomains(site.id, id, { q: query.q, ordre: query.ordre, page: query.page, taille: query.taille, tri });
   if (!page) throw SNAPSHOT_NOT_FOUND;
-  return { ...page, items: withDomainScores(page.items, scores) };
+  return { ...page, items: withDomainScores(page.items, scores), spamAvailable: hasScores(scores?.domains) };
 }
 
 /** Liens entrants d'un instantané du site (le dernier par défaut) avec leur score de spam ; 404 s'il n'appartient pas au site. */
@@ -306,12 +308,12 @@ export async function getLinksPage(deps: BacklinksDeps, site: BacklinksSite, sna
   if (query.surveiller || query.tri === "spam") {
     const all = await store.allLinks(site.id, id);
     if (!all) throw SNAPSHOT_NOT_FOUND;
-    return listLinkViews(withLinkScores(all, scores), query.tri, query);
+    return { ...listLinkViews(withLinkScores(all, scores), query.tri, query), spamAvailable: hasScores(scores?.links) };
   }
   const tri = dbSort(query.tri);
   const page = await store.pageLinks(site.id, id, { q: query.q, ordre: query.ordre, page: query.page, taille: query.taille, dofollow: query.dofollow, tri });
   if (!page) throw SNAPSHOT_NOT_FOUND;
-  return { ...page, items: withLinkScores(page.items, scores) };
+  return { ...page, items: withLinkScores(page.items, scores), spamAvailable: hasScores(scores?.links) };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -431,11 +433,13 @@ export async function getExport(deps: BacklinksDeps, site: BacklinksSite, type: 
   switch (type) {
     case "domaines": {
       if (!latest) throw noData(needSnapshot);
-      return { filename, csv: domainsCsv((await store.allDomains(site.id, latest.id)) ?? []) };
+      const scores = await scoresFor(deps, site, latest.id, latest.id);
+      return { filename, csv: domainsCsv(withDomainScores((await store.allDomains(site.id, latest.id)) ?? [], scores)) };
     }
     case "liens": {
       if (!latest) throw noData(needSnapshot);
-      return { filename, csv: linksCsv((await store.allLinks(site.id, latest.id)) ?? []) };
+      const scores = await scoresFor(deps, site, latest.id, latest.id);
+      return { filename, csv: linksCsv(withLinkScores((await store.allLinks(site.id, latest.id)) ?? [], scores)) };
     }
     case "ancres": {
       if (!latest) throw noData(needSnapshot);

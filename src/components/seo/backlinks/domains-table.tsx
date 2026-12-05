@@ -11,7 +11,7 @@ import { DisavowAddDialog } from "./disavow-add-dialog";
 import { isInDisavow, type DisavowTarget } from "./disavow-logic";
 import { ExportButton } from "./export-button";
 import { EMPTY_CELL, ErrorBlock, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
-import { countryName, domainsUrl, formatAuthority, formatIsoDay, nextSort, type DomainSort } from "./table-logic";
+import { countryName, domainsUrl, formatAuthority, formatIsoDay, nextSort, nextSpamAvailable, type DomainSort } from "./table-logic";
 import { DisavowPageLink, DisavowRowAction, SpamCell, SpamFilterToggle, SpamNote } from "./spam-parts";
 import { useDisavow } from "./use-disavow";
 import { useDebounced, useFetched } from "./use-fetched";
@@ -23,17 +23,27 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
   const [input, setInput] = useState("");
   const q = useDebounced(input.trim(), 300);
   const [sorting, setSorting] = useState<{ sort: DomainSort; order: SortOrder }>({ sort: "rang", order: "desc" });
-  const [watch, setWatch] = useState(false);
-  const [page, setPage] = usePageForKey(`${snapshotId}|${q}|${watch}|${sorting.sort}|${sorting.order}`);
+  const [watchChoice, setWatch] = useState(false);
+  // Sans aucun score dans le relevé, le filtre et le tri par score ne restent pas appliqués en silence.
+  const [spamShown, setSpamShown] = useState(false);
+  const watch = watchChoice && spamShown;
+  const sortState = sorting.sort === "spam" && !spamShown ? { sort: "rang" as const, order: "desc" as const } : sorting;
+  const [page, setPage] = usePageForKey(`${snapshotId}|${q}|${watch}|${sortState.sort}|${sortState.order}`);
   const [addTarget, setAddTarget] = useState<DisavowTarget | null>(null);
   const disavow = useDisavow(siteId);
 
-  const url = domainsUrl({ siteId, snapshotId, q, sort: sorting.sort, order: sorting.order, page, pageSize: PAGE_SIZE_DEFAULT, watch });
+  const url = domainsUrl({ siteId, snapshotId, q, sort: sortState.sort, order: sortState.order, page, pageSize: PAGE_SIZE_DEFAULT, watch });
   const { data, loading, error, retry } = useFetched<PagedResult<ReferringDomainView>>(url);
 
+  // Dernière valeur connue (faux tant qu'aucune réponse) : pas de réapparition de la colonne pendant un rechargement.
+  const spamOn = nextSpamAvailable(spamShown, data);
+  if (spamOn !== spamShown) setSpamShown(spamOn);
+  if (!spamOn && data && watchChoice) setWatch(false);
+  const cols = spamOn ? 7 : 6;
+
   const sortProps = (key: DomainSort) => ({
-    active: sorting.sort === key,
-    order: sorting.order,
+    active: sortState.sort === key,
+    order: sortState.order,
     onSort: () => setSorting((s) => nextSort(s, key, TEXTUAL)),
   });
 
@@ -55,7 +65,7 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
           <ExportButton siteId={siteId} type="domaines" />
         </div>
       </div>
-      <SpamFilterToggle checked={watch} onChange={setWatch} />
+      {spamOn ? <SpamFilterToggle checked={watch} onChange={setWatch} /> : null}
 
       {error ? (
         <ErrorBlock message={error} onRetry={retry} />
@@ -72,9 +82,11 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
               </Th>
               <Th title="Date à laquelle le lien a été repéré pour la première fois" {...sortProps("premiere-vue")}>Première vue</Th>
               <Th title="Pays du domaine référent">Pays</Th>
-              <Th numeric title="Score de spam de 0 à 100 : estimation du fournisseur DataForSEO, pas une mesure de Google" {...sortProps("spam")}>
-                Score de spam
-              </Th>
+              {spamOn ? (
+                <Th numeric title="Score de spam de 0 à 100 : estimation du fournisseur DataForSEO, pas une mesure de Google" {...sortProps("spam")}>
+                  Score de spam
+                </Th>
+              ) : null}
               <Th>
                 <span className="sr-only">Désaveu</span>
               </Th>
@@ -82,10 +94,10 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
           </thead>
           <tbody>
             {loading || !data ? (
-              <SkeletonRows cols={7} />
+              <SkeletonRows cols={cols} />
             ) : data.items.length === 0 ? (
               <tr className="border-t border-border">
-                <td colSpan={7} className="px-3 py-10 text-center text-sm text-muted-foreground">
+                <td colSpan={cols} className="px-3 py-10 text-center text-sm text-muted-foreground">
                   {q || watch ? "Aucun domaine référent ne correspond à ces critères." : "Aucun domaine référent dans ce relevé."}
                 </td>
               </tr>
@@ -99,9 +111,11 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
                   <td className="px-3 py-2 text-right tabular-nums">{formatCount(row.backlinks)}</td>
                   <td className="px-3 py-2 whitespace-nowrap">{formatIsoDay(row.firstSeen)}</td>
                   <td className="px-3 py-2">{row.country ? countryName(row.country) : EMPTY_CELL}</td>
-                  <td className="px-3 py-2 text-right">
-                    <SpamCell score={row.spamScore} />
-                  </td>
+                  {spamOn ? (
+                    <td className="px-3 py-2 text-right">
+                      <SpamCell score={row.spamScore} />
+                    </td>
+                  ) : null}
                   <td className="px-3 py-2 text-right">
                     <DisavowRowAction
                       inList={isInDisavow(disavow.index, { kind: "domain", domain: row.domain })}
@@ -116,7 +130,7 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
         </TableFrame>
       )}
 
-      <SpamNote />
+      {spamOn ? <SpamNote /> : null}
       <DisavowAddDialog siteId={siteId} target={addTarget} onClose={() => setAddTarget(null)} onAdded={disavow.added} />
 
       {!error && data ? <Pager total={data.total} page={data.page} pageSize={data.pageSize} shown={data.items.length} onPage={setPage} disabled={loading} /> : null}

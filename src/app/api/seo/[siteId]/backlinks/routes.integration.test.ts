@@ -249,6 +249,31 @@ describe("score de spam et filtre « à surveiller »", () => {
     expect(calls).toHaveLength(callsAfterSurvey);
   });
 
+  it("spamAvailable : vrai avec des scores en cache, faux sans cache (domaines et liens, avec ou sans filtre)", async () => {
+    await launch();
+    const d = ctx<C<typeof domaines, "GET">>(siteId);
+    const l = ctx<C<typeof liens, "GET">>(siteId);
+    expect((await (await domaines.GET(get("/domaines"), d)).json()).spamAvailable).toBe(true);
+    expect((await (await domaines.GET(get("/domaines?surveiller=oui"), d)).json()).spamAvailable).toBe(true);
+    expect((await (await liens.GET(get("/liens"), l)).json()).spamAvailable).toBe(true);
+    state.deps = { ...state.deps, cache: createMemoryKeywordCache() };
+    expect((await (await domaines.GET(get("/domaines"), d)).json()).spamAvailable).toBe(false);
+    expect((await (await domaines.GET(get("/domaines?tri=spam"), d)).json()).spamAvailable).toBe(false);
+    expect((await (await liens.GET(get("/liens"), l)).json()).spamAvailable).toBe(false);
+  });
+
+  it("export : colonne « Score de spam » avec les scores, absente sans cache", async () => {
+    await launch();
+    const e = ctx<C<typeof exportRoute, "GET">>(siteId);
+    const withScores = await (await exportRoute.GET(get("/export?type=domaines"), e)).text();
+    expect(withScores).toContain("Score de spam (0-100)");
+    expect(withScores).toContain(";45");
+    expect(await (await exportRoute.GET(get("/export?type=liens"), e)).text()).toContain("Score de spam (0-100)");
+    state.deps = { ...state.deps, cache: createMemoryKeywordCache() };
+    expect(await (await exportRoute.GET(get("/export?type=domaines"), e)).text()).not.toContain("spam");
+    expect(await (await exportRoute.GET(get("/export?type=liens"), e)).text()).not.toContain("spam");
+  });
+
   it("sans relevé : page vide ; paramètre invalide : 400 ; relevé d'un autre site : 404 même avec le filtre", async () => {
     const empty = await domaines.GET(get("/domaines?surveiller=oui"), ctx<C<typeof domaines, "GET">>(siteId));
     expect(await empty.json()).toMatchObject({ items: [], total: 0 });

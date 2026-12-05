@@ -44,3 +44,28 @@ describe("readSpamScores", () => {
     expect((await readSpamScores(createMemoryKeywordCache(), "")).links.size).toBe(0);
   });
 });
+
+describe("score dérivé d'un domaine", () => {
+  const link = (urlFrom: string, spamScore: number | null, domainFrom?: string) => ({ urlFrom, urlTo: "https://exemple.com/", spamScore, ...(domainFrom ? { domainFrom } : {}) });
+
+  it("domaine sans score propre : le plus élevé de ses liens (domainFrom, sinon hôte de la page source)", async () => {
+    const cache = createMemoryKeywordCache();
+    await put(cache, "links", {
+      v: 1,
+      data: { items: [link("https://a.com/1", 20, "A.com"), link("https://www.a.com/2", 55), link("https://b.com/1", 8, "www.b.com"), link("https://c.com/1", null)] },
+    });
+    const s = await readSpamScores(cache, "exemple.com");
+    expect(s.domains.get("a.com")).toBe(55);
+    expect(s.domains.get("b.com")).toBe(8);
+    expect(s.domains.has("c.com")).toBe(false);
+  });
+
+  it("le score propre du domaine l'emporte, même plus bas que celui d'un lien", async () => {
+    const cache = createMemoryKeywordCache();
+    await put(cache, "domains", { v: 1, data: { items: [{ domain: "a.com", spamScore: 10 }] } });
+    await put(cache, "links", { v: 1, data: { items: [link("https://a.com/1", 90, "a.com"), link("https://d.com/1", 40, "d.com")] } });
+    const s = await readSpamScores(cache, "exemple.com");
+    expect(s.domains.get("a.com")).toBe(10);
+    expect(s.domains.get("d.com")).toBe(40);
+  });
+});

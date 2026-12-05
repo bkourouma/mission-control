@@ -294,3 +294,20 @@ export function launchOffer(status: "ready" | "needs_call" | "cap_reached" | "no
   }
   return { kind: null, costUsd: 0, actualiser: false, enabled: false };
 }
+
+/**
+ * La colonne, le tri et le filtre « score de spam » ne sont montrés que si le relevé a au moins un score.
+ * Réponse pas encore reçue ou ancienne (champ absent) : on les montre, jamais de masquage sans preuve.
+ */
+export function spamAvailableOf(data: { spamAvailable?: boolean } | null | undefined): boolean {
+  return data?.spamAvailable !== false;
+}
+
+/**
+ * Dernière valeur connue de « score de spam disponible » : pendant un rechargement (`data` nul) on garde la précédente.
+ * Au tout premier chargement on ne sait pas encore : la valeur initiale à fournir est `false` (colonne et filtre masqués).
+ * Une réponse reçue sans le champ garde le comportement de `spamAvailableOf` (disponible).
+ */
+export function nextSpamAvailable(previous: boolean, data: { spamAvailable?: boolean } | null | undefined): boolean {
+  return data ? spamAvailableOf(data) : previous;
+}

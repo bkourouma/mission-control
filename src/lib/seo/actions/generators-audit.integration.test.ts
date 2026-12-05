@@ -100,10 +100,11 @@ describe("generateAuditIdeas", () => {
     const list = await gen.generateAuditIdeas(site.id, NOW);
     const technical = list.filter((c) => c.type === "technical");
     expect(technical.map((c) => c.subject)).toEqual(["page-http-4xx", "h1-missing", "robots-missing", `custom:${custom.id}`]);
-    expect(technical.map((c) => c.priority)).toEqual(["high", "high", "medium", "low"]);
+    // Sans donnée Search Console : plafond de la gravité (plus de montée « répandu » : 6 pages sur 9 ne font plus passer un avertissement en haute).
+    expect(technical.map((c) => c.priority)).toEqual(["high", "medium", "medium", "low"]);
     const h1 = technical[1];
     expect(h1.title).toBe("Corriger : H1 absents (6 pages)");
-    expect(h1.rationale).toEqual({ controle: "H1 absents", gravite: "Avertissement", occurrences: 6, pages: 6, pages_explorees: 9, part_pages_pct: 66.67 });
+    expect(h1.rationale).toEqual({ controle: "H1 absents", gravite: "Avertissement", occurrences: 6, pages: 6, pages_explorees: 9, part_pages_pct: 66.67, impressions_concernees: null, clics_concernes: null });
     expect(technical[2].title).toBe("Corriger : Fichier robots.txt absent");
     expect(technical[3].title).toBe("Corriger : Pages sans prix (1 page)");
 
@@ -132,6 +133,44 @@ describe("generateAuditIdeas", () => {
       expect(c.source).toBe("audit");
       expect(parseIdeaRationale(JSON.stringify(c.rationale))).toEqual(c.rationale);
     }
+  });
+
+  it("module la priorité par l'impact Search Console : sous 1 % des impressions du site, un cran de moins", async () => {
+    const site = await seedSite(t);
+    const { audit, ids } = await seedFullAudit(site.id, "");
+    await addIssues(audit.id, ids, [
+      ["h1-missing", u("p1"), "WARNING"], // 5 impressions : moins de 1 % du site
+      ["page-http-4xx", u("disparue"), "ERROR"], // 500 impressions : bien plus de 1 %
+      ["response-slow", u("p2"), "ERROR"], // aucune impression (page absente de Search Console) : 0 < 1 %
+      ["robots-missing", null, "WARNING"], // contrôle de site : impressions inconnues, plafond gardé
+    ]);
+    const day = new Date().toISOString().slice(0, 10);
+    const gsc = (page: string, impressions: number, clicks: number) => ({ siteId: site.id, date: day, page, impressions, clicks, positionSum: impressions * 5 });
+    await t.db.prisma.gscPageDay.createMany({ data: [gsc(u("p1"), 5, 0), gsc(u("disparue"), 500, 12), gsc(u(""), 2_000, 90)] });
+
+    const input = await gen.loadAuditIdeaInput(site.id);
+    expect(input.technical.siteImpressions).toBe(2_505);
+    const list = (await gen.generateAuditIdeas(site.id, NOW)).filter((c) => c.rule === "audit-issue");
+    const by = (id: string) => list.find((c) => c.subject === id);
+    expect(by("h1-missing")?.priority).toBe("low");
+    expect(by("h1-missing")?.rationale).toMatchObject({ impressions_concernees: 5, clics_concernes: 0 });
+    expect(by("page-http-4xx")?.priority).toBe("high");
+    expect(by("page-http-4xx")?.rationale).toMatchObject({ impressions_concernees: 500, clics_concernes: 12 });
+    expect(by("response-slow")?.priority).toBe("medium");
+    expect(by("response-slow")?.rationale).toMatchObject({ impressions_concernees: 0, clics_concernes: 0 });
+    expect(by("robots-missing")?.priority).toBe("medium");
+    expect(by("robots-missing")?.rationale).toMatchObject({ impressions_concernees: null, clics_concernes: null });
+  });
+
+  it("des données Search Console périmées ne baissent aucune priorité", async () => {
+    const site = await seedSite(t);
+    const { audit, ids } = await seedFullAudit(site.id, "");
+    await addIssues(audit.id, ids, [["h1-missing", u("p1"), "WARNING"]]);
+    const old = new Date(Date.now() - 60 * DAY).toISOString().slice(0, 10);
+    await t.db.prisma.gscPageDay.createMany({ data: [{ siteId: site.id, date: old, page: u(""), impressions: 5_000, clicks: 100, positionSum: 5_000 }] });
+    const [c] = (await gen.generateAuditIdeas(site.id, NOW)).filter((x) => x.rule === "audit-issue");
+    expect(c.priority).toBe("medium");
+    expect(c.rationale).toMatchObject({ impressions_concernees: null, clics_concernes: null });
   });
 
   it("ignore un audit plus récent en échec, un audit purgé et un audit plus ancien", async () => {

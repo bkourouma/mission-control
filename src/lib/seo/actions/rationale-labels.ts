@@ -70,6 +70,8 @@ export const RATIONALE_LABELS: Record<string, RationaleLabel> = {
   occurrences: { label: "Occurrences", unit: "count" },
   pages_explorees: { label: "Pages explorées", unit: "pages" },
   part_pages_pct: { label: "Part des pages explorées", unit: "percent" },
+  impressions_concernees: { label: "Impressions concernées", unit: "impressions" },
+  clics_concernes: { label: "Clics concernés", unit: "clicks" },
   pages_orphelines: { label: "Pages orphelines", unit: "pages" },
   liens_entrants: { label: "Liens entrants", unit: "count" },
   profondeur: { label: "Profondeur", unit: "count" },

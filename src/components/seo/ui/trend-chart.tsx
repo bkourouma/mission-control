@@ -36,6 +36,7 @@ export function TrendChart({
   dimmed,
   markers,
   markerSnapDays,
+  stepLabel = "par jour",
   className,
 }: {
   series: TrendSeries[];
@@ -49,6 +50,8 @@ export function TrendChart({
   markers?: ChartMarker[];
   /** Courbe à pas de plusieurs jours (hebdomadaire : 6) : un repère est rattaché au point précédent s'il tombe dans ces jours. */
   markerSnapDays?: number;
+  /** Pas des points, lu par les lecteurs d'écran (« par jour » par défaut ; « par mois » pour un relevé mensuel). */
+  stepLabel?: string;
   className?: string;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -178,7 +181,7 @@ export function TrendChart({
           height={height}
           role="img"
           tabIndex={noData ? -1 : 0}
-          aria-label={`${prepared.map((s) => s.label).join(", ") || "Tendance"} par jour. Flèches gauche et droite pour parcourir les valeurs, Début et Fin pour aller aux extrémités.`}
+          aria-label={`${prepared.map((s) => s.label).join(", ") || "Tendance"} ${stepLabel}. Flèches gauche et droite pour parcourir les valeurs, Début et Fin pour aller aux extrémités.`}
           className="block max-w-full touch-pan-y rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           onPointerMove={move}
           onPointerDown={move}
@@ -300,7 +303,7 @@ export function TrendChart({
       {!noData && (
         <div className="sr-only">
           <table>
-            <caption>{prepared.map((s) => s.label).join(", ")} par jour</caption>
+            <caption>{`${prepared.map((s) => s.label).join(", ")} ${stepLabel}`}</caption>
             <thead>
               <tr>
                 <th scope="col">Date</th>

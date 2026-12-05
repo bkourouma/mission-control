@@ -19,7 +19,9 @@
  *    - règle inconnue, ou chiffre indispensable absent : gain et score `null` (« non calculé »).
  * 2. Valeur d'un résultat : `valuePerResult` de l'objectif métier actif dont la page correspond à celle de l'idée (le plus
  *    précis l'emporte), sinon la moyenne des objectifs actifs du site qui ont une valeur, sinon 1 (valeur « par défaut »).
- * 3. Effort : petit 1, moyen 2, grand 4 (`EFFORT_BY_RULE`, moyen quand la règle est inconnue).
+ * 3. Effort : petit 1, moyen 2, grand 4 (`EFFORT_BY_RULE`, moyen quand la règle est inconnue). Exception : un mot-clé suivi sans
+ *    document (« tracked-keyword-without-document ») demande un effort moyen quand il a une page cible (optimiser une page
+ *    existante) et grand sans page (créer un contenu).
  */
 import { ctrAt } from "@/lib/seo/rank-ctr";
 import type { IdeaRationale, OpportunityBreakdown, OpportunityEffort } from "@/lib/seo/actions/types";
@@ -70,7 +72,11 @@ export const EFFORT_BY_RULE: Readonly<Record<string, OpportunityEffort>> = {
 };
 export const DEFAULT_EFFORT: OpportunityEffort = "medium";
 
-export function effortOf(rule: string | null): OpportunityEffort {
+/** Règle dont l'effort dépend de la présence d'une page : avec page, optimiser (moyen) ; sans page, créer (grand). */
+const RULE_WITH_PAGE_DEPENDENT_EFFORT = "tracked-keyword-without-document";
+
+export function effortOf(rule: string | null, page: string | null = null): OpportunityEffort {
+  if (rule === RULE_WITH_PAGE_DEPENDENT_EFFORT && page !== null && page.trim() !== "") return "medium";
   return rule !== null && Object.prototype.hasOwnProperty.call(EFFORT_BY_RULE, rule) ? EFFORT_BY_RULE[rule] : DEFAULT_EFFORT;
 }
 
@@ -286,7 +292,7 @@ const round1 = (n: number): number => Math.round(n * 10) / 10;
 
 /** Score d'opportunité et sa décomposition. `score` est null quand le gain n'est pas estimable. */
 export function computeOpportunity(input: OpportunityInput, ctx: OpportunityContext = EMPTY_OPPORTUNITY_CONTEXT): OpportunityBreakdown {
-  const effort = effortOf(input.rule);
+  const effort = effortOf(input.rule, input.page);
   const effortDivisor = EFFORT_DIVISORS[effort];
   const value = resolveValuePerResult(input.page, ctx.goals);
   const rawGain = estimateGainClicks(input.rule, input.rationale, ctx.curve);

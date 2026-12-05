@@ -9,7 +9,7 @@
  *  - requêtes en position moyenne 4 à 20 (bornes incluses) avec au moins `STRIKING_MIN_IMPRESSIONS` impressions ;
  *  - clics attendus = impressions × CTR attendu en position `STRIKING_TARGET_POSITION` (3) ; gain = max(0, clics attendus − clics) ;
  *  - CTR attendu : courbe du site (`SeoCtrCurve`, appareil « all », 20 points) si elle est valide, sinon `ctrAt` (rank-ctr.ts,
- *    courbe standard, source unique) ;
+ *    courbe standard, source unique), lue par `ctrFromCurve` (même lecture que les Actions) ;
  *  - tri : gain décroissant, impressions décroissantes, requête (ordre binaire).
  *
  * ── Cannibalisation ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -44,7 +44,7 @@ import {
 } from "@/lib/seo/actions/generators-search";
 import { DECLINE_MIN_DROP_CLICKS, DECLINE_MIN_DROP_RATIO, DECLINE_MIN_PREVIOUS_CLICKS, isDecliningClicks } from "@/lib/seo/gsc-decline-rule";
 import { shiftDays } from "@/lib/seo/period";
-import { ctrAt } from "@/lib/seo/rank-ctr";
+import { ctrFromCurve, isValidCurvePoints } from "@/lib/seo/rank-ctr";
 import { matchesGscPage, type PageScopeRule } from "@/lib/seo/scope-filter";
 import type { DateRange, IsoDate } from "@/lib/seo/types";
 
@@ -58,8 +58,6 @@ export { DECLINE_MIN_DROP_CLICKS, DECLINE_MIN_DROP_RATIO, DECLINE_MIN_PREVIOUS_C
 export const DECLINE_YEAR_SHIFT_DAYS = 364;
 /** Longueur de la fenêtre récente (jours). */
 export const DECLINE_RECENT_DAYS = 28;
-/** Nombre de CTR dans une courbe de site (positions 1 à 20). */
-export const CTR_CURVE_POINTS = 20;
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const safeDiv = (a: number, b: number): number => (b > 0 ? a / b : 0);
@@ -75,17 +73,15 @@ export function parseCtrCurvePoints(raw: string | null | undefined): number[] | 
   } catch {
     return null;
   }
-  if (!Array.isArray(data) || data.length !== CTR_CURVE_POINTS) return null;
-  for (const v of data) if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) return null;
-  return data as number[];
+  return isValidCurvePoints(data) ? data : null; // règle unique (rank-ctr.ts), la même que pour les Actions
 }
 
-/** CTR attendu (fraction 0..1) pour une position arrondie : courbe du site pour 1 à 20 si fournie, sinon `ctrAt`. */
+/**
+ * CTR attendu (fraction 0..1) pour une position arrondie : lecture par `ctrFromCurve` (rank-ctr.ts), comme les Actions.
+ * Courbe valide : points du site pour 1 à 20, au-delà standard plafonné au point 20 ; sinon `ctrAt`.
+ */
 export function expectedCtr(position: number, curve: readonly number[] | null): number {
-  if (!Number.isFinite(position)) return 0;
-  const p = Math.round(position);
-  if (curve && curve.length === CTR_CURVE_POINTS && p >= 1 && p <= CTR_CURVE_POINTS) return curve[p - 1];
-  return ctrAt(p);
+  return ctrFromCurve(curve)(position);
 }
 
 /** Clics gagnés si la page passait en position `STRIKING_TARGET_POSITION` : max(0, impressions × CTR attendu − clics). */
@@ -119,6 +115,7 @@ export function buildStrikingList(
     if (!(s.impressions >= STRIKING_MIN_IMPRESSIONS)) continue;
     if (!(s.position >= STRIKING_MIN_POSITION && s.position <= STRIKING_MAX_POSITION)) continue;
     const expectedClicks = s.impressions * expectedCtr(STRIKING_TARGET_POSITION, curve);
+    const gain = expectedTop3Gain(s.impressions, s.clicks, curve);
     rows.push({
       query: s.query,
       page: mainPages.get(s.query) ?? null,
@@ -127,7 +124,7 @@ export function buildStrikingList(
       ctr: safeDiv(s.clicks, s.impressions),
       position: s.position,
       expectedClicks,
-      gain: Math.max(0, expectedClicks - s.clicks),
+      gain,
     });
   }
   return rows.sort((a, b) => b.gain - a.gain || b.impressions - a.impressions || byText(a.query, b.query));

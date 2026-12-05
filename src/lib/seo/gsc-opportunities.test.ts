@@ -48,6 +48,25 @@ describe("courbe de CTR", () => {
     expect(expectedCtr(Number.NaN, curve)).toBe(0);
   });
 
+  it("CTR attendu : même règle que les Actions, valeurs chiffrées (plafond au-delà de la position 20)", () => {
+    // Courbe basse : 0,002 partout. Standard : 0,003 de 21 à 50, 0,001 de 51 à 100.
+    const basse = Array.from({ length: 20 }, () => 0.002);
+    expect(expectedCtr(1, basse)).toBe(0.002);
+    expect(expectedCtr(2.4, basse)).toBe(0.002); // arrondi à 2
+    expect(expectedCtr(20, basse)).toBe(0.002);
+    expect(expectedCtr(25, basse)).toBe(0.002); // standard 0,003 plafonné à la position 20 du site
+    expect(expectedCtr(60, basse)).toBe(0.001); // standard 0,001, sous le plafond
+    expect(expectedCtr(0, basse)).toBe(0);
+    expect(expectedCtr(101, basse)).toBe(0);
+    expect(expectedCtr(Number.NaN, basse)).toBe(0);
+    // Sans courbe ou courbe invalide : table standard.
+    expect(expectedCtr(1, null)).toBe(0.3);
+    expect(expectedCtr(3, null)).toBe(0.1);
+    expect(expectedCtr(3, [0.5])).toBe(0.1); // courbe trop courte
+    expect(expectedCtr(25, null)).toBe(0.003);
+    expect(expectedCtr(60, null)).toBe(0.001);
+  });
+
   it("gain top 3 jamais négatif", () => {
     expect(expectedTop3Gain(1000, 100, null)).toBeCloseTo(1000 * ctrAt(3) - 100);
     expect(expectedTop3Gain(1000, 100, curve)).toBeCloseTo(1000 * curve[2] - 100);

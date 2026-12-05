@@ -93,6 +93,27 @@ describe("BriefPanel", () => {
     expect(h).toContain("Plafond de dépense IA atteint");
   });
 
+  it("échec à l'étape IA : message « brief précédent conservé » et bilan de lecture de la tentative", () => {
+    const reading = {
+      results: 2,
+      fragile: true,
+      prudentWordCount: true,
+      pages: [
+        { url: "https://lue.ci/bulletin", position: 1, status: "read" },
+        { url: "https://refus.ci/", position: 2, status: "failed", issue: "refused", reason: "La page répond avec une erreur (statut 403)." },
+      ],
+    };
+    const message = "La réponse de l'IA a été tronquée (limite de longueur atteinte) et n'est pas exploitable : réduisez la demande ou réessayez. Le brief précédent est conservé tel quel : il n'a pas été remplacé.";
+    const error = new ApiError(502, message, "brief_ai_failed", { error: message, code: "brief_ai_failed", reading });
+    const h = renderBrief(DEMO_BRIEF, { buildError: error, validated: true });
+    expect(h).toContain("Le brief précédent est conservé tel quel");
+    expect(h).toContain("Pages lues lors de cette tentative");
+    expect(h).toContain("1 page lue sur 2 : 1 refusée par le site.");
+    expect(h).toContain("https://refus.ci/");
+    // Sans bilan joint : rien de plus que le message.
+    expect(renderBrief(DEMO_BRIEF, { buildError: new ApiError(502, "Erreur.") })).not.toContain("Pages lues lors de cette tentative");
+  });
+
   it("une annulation volontaire n'affiche rien", () => {
     const abort = new Error("annulé");
     abort.name = "AbortError";
@@ -142,16 +163,17 @@ describe("BriefPanel : bilan de lecture et devis", () => {
     keyword: "bulletin scolaire en ligne",
     serp: { cached: false, collectedAt: null, usd: 0.002 },
     ai: { model: "m", perCallUsd: 0.0119, usd: 0.0238 },
-    totalUsd: 0.03,
+    totalUsd: 0.04,
     remainingAiUsd: 24.5,
     block: null,
   };
 
-  it("devis affiché avant le lancement : détail et bouton « Confirmer et lancer (0,03 $ au plus) »", () => {
+  it("devis affiché avant le lancement : détail et bouton « Confirmer et lancer (0,04 $ au plus) », même arrondi partout", () => {
     const h = renderBrief(emptyBrief("bulletin scolaire en ligne"), { initialQuoteState: { kind: "ready", quote } });
     expect(h).toContain("Devis du brief");
-    expect(h).toContain("Confirmer et lancer (0,03 $ au plus)");
-    expect(h).toContain("nouveau relevé : 0,002 $ au plus");
+    expect(h).toContain("Confirmer et lancer (0,04 $ au plus)");
+    expect(h).toContain("nouveau relevé : 0,01 $ au plus");
+    expect(h).toContain("0,03 $ au plus (nouvelle tentative comprise)");
     expect(h).toContain("Annuler");
     // Tant que le devis est ouvert, « Construire le brief » ne relance rien.
     expect(h).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Construire le brief/);

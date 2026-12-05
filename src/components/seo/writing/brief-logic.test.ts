@@ -6,7 +6,7 @@ import {
   addOutlineItem, addQuestion, addTerm, addTopicTerm, briefSummary, isBriefEmpty, moveOutlineItem, moveQuestion, normalizeTermKey, questionOriginLabel,
   readabilityTargetLabel, removeOutlineItem, removeQuestion, removeTerm, removeTopicTerm, renameOutlineItem, renameTopic,
   setOutlineLevel, setTone, setWordCount, sortTermsByWeight, updateTerm, type BriefEdit,
-  briefQuoteConfirmLabel, briefQuoteLines, confirmBriefQuote, formatBriefUsd, parseBriefQuote, requestBriefQuote, type BriefQuoteState,
+  briefQuoteConfirmLabel, briefQuoteLines, confirmBriefQuote, failedBuildReading, formatBriefUsd, parseBriefQuote, requestBriefQuote, type BriefQuoteState,
 } from "./brief-logic";
 
 function base(): ContentBrief {
@@ -314,18 +314,38 @@ describe("devis avant la construction du brief", () => {
     expect(onBuild).toHaveBeenCalledWith();
   });
 
-  it("libellés : bouton et lignes du devis", () => {
-    expect(briefQuoteConfirmLabel(quote())).toBe("Confirmer et lancer (0,03 $ au plus)");
-    expect(briefQuoteLines(quote())).toEqual([
-      { label: "Résultats de Google", value: "nouveau relevé : 0,002 $ au plus" },
-      { label: "IA", value: "0,024 $ au plus (nouvelle tentative comprise)" },
+  it("libellés : bouton et lignes du devis, même arrondi (par excès au centime)", () => {
+    // Devis réel : IA 0,0238 → 0,03 ; relevé 0,002 → 0,01 ; total = somme des parts arrondies (buildBriefQuote).
+    const q = quote({ totalUsd: 0.04 });
+    expect(briefQuoteConfirmLabel(q)).toBe("Confirmer et lancer (0,04 $ au plus)");
+    expect(briefQuoteLines(q)).toEqual([
+      { label: "Résultats de Google", value: "nouveau relevé : 0,01 $ au plus" },
+      { label: "IA", value: "0,03 $ au plus (nouvelle tentative comprise)" },
       { label: "Reste du plafond d'IA", value: "24,50 $ ce mois-ci" },
     ]);
     const cached = briefQuoteLines(quote({ serp: { cached: true, collectedAt: "2026-12-01T10:00:00.000Z", usd: 0 }, remainingAiUsd: null }));
     expect(cached[0].value).toBe("relevé en cache du 1 décembre 2026 : gratuit");
     expect(cached[2].value).toBe("inconnu");
-    expect(formatBriefUsd(0)).toBe("0,000 $");
-    expect(formatBriefUsd(0.023746)).toBe("0,024 $"); // jamais arrondi vers le bas
-    expect(formatBriefUsd(0.002)).toBe("0,002 $");
+    expect(formatBriefUsd(0)).toBe("0,00 $");
+    expect(formatBriefUsd(0.023746)).toBe("0,03 $"); // jamais arrondi vers le bas
+    expect(formatBriefUsd(0.002)).toBe("0,01 $");
+    expect(formatBriefUsd(0.03)).toBe("0,03 $"); // pas de centime de trop sur un montant rond
+  });
+
+  it("cas de production : la ligne IA et le bouton ne se contredisent plus (relevé en cache)", () => {
+    const cached = quote({ serp: { cached: true, collectedAt: "2026-12-01T10:00:00.000Z", usd: 0 }, totalUsd: 0.03 });
+    expect(briefQuoteLines(cached)[1].value).toBe("0,03 $ au plus (nouvelle tentative comprise)");
+    expect(briefQuoteConfirmLabel(cached)).toBe("Confirmer et lancer (0,03 $ au plus)");
+  });
+
+  it("bilan de lecture joint à un échec à l'étape IA : lu dans le corps de l'erreur, sinon nul", () => {
+    const reading = { results: 2, pages: [{ url: "https://a.fr", position: 1, status: "read" }, { url: "https://b.fr", position: 2, status: "failed", issue: "timeout", reason: "Délai dépassé." }], fragile: true, prudentWordCount: true };
+    const error = new ApiError(502, "Tronquée. Le brief précédent est conservé tel quel : il n'a pas été remplacé.", "brief_ai_failed", { error: "x", code: "brief_ai_failed", reading });
+    expect(failedBuildReading(error)).toEqual(reading);
+    expect(failedBuildReading(new ApiError(502, "x", undefined, { error: "x" }))).toBeNull();
+    expect(failedBuildReading(new ApiError(502, "x", undefined, { reading: { pages: [] } }))).toBeNull();
+    expect(failedBuildReading(new ApiError(502, "x", undefined, { reading: "n'importe quoi" }))).toBeNull();
+    expect(failedBuildReading(new Error("x"))).toBeNull();
+    expect(failedBuildReading(null)).toBeNull();
   });
 });

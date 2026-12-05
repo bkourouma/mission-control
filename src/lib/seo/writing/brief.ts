@@ -15,8 +15,9 @@
  */
 import { HttpError } from "@/lib/http";
 import { normalizeKeyword } from "@/lib/seo/keywords-research/types";
-import type { AiSystemBlock } from "@/lib/seo/ai/types";
-import { defaultAiPort, type AiPort } from "./ai-port";
+import { AiError } from "@/lib/seo/ai/errors";
+import type { AiCompleteResult, AiSystemBlock } from "@/lib/seo/ai/types";
+import { AI_ERROR_STATUS, defaultAiPort, type AiPort } from "./ai-port";
 import { BRIEF_MIN_RELIABLE_PAGES, classifyReadFailure, readingSummary } from "./brief-reading";
 import { brandExclusions, offTopicReason, pageRelevance, type BrandExclusions } from "./brief-relevance";
 import { averageReadability, computeWordCountRange, extractTerms, matchTopicsToPages, mostFrequentHeadings, prudentWordCountRange } from "./brief-stats";
@@ -75,7 +76,16 @@ export interface BriefResult {
 export const BRIEF_PAGE_MAX_CHARS = 5_000;
 /** Texte transmis au modèle pour l'ensemble des pages, en caractères. */
 export const BRIEF_PAGES_TOTAL_MAX_CHARS = 40_000;
-export const BRIEF_MAX_OUTPUT_TOKENS = 4_000;
+/** Jetons réservés à la réponse JSON du brief (sujets, plan, questions, ton). */
+export const BRIEF_JSON_OUTPUT_TOKENS = 4_000;
+/**
+ * Marge ajoutée à la limite pour le raisonnement. Le brief est demandé raisonnement COUPÉ (`reasoning: "off"`) : avec le modèle
+ * par défaut, la marge ne sert pas ; elle protège un modèle qui ne peut pas couper son raisonnement (il tourne alors à son effort
+ * le plus bas) ou un fournisseur qui raisonnerait malgré la consigne, puisque le raisonnement compte dans la limite.
+ */
+export const BRIEF_REASONING_MARGIN_TOKENS = 2_000;
+/** Limite totale de sortie (`max_tokens`) d'un appel du brief : c'est elle que comptent le contrôle du plafond et le devis. */
+export const BRIEF_MAX_OUTPUT_TOKENS = BRIEF_JSON_OUTPUT_TOKENS + BRIEF_REASONING_MARGIN_TOKENS;
 /** Délai de lecture d'une page concurrente, redirections comprises (sites lents : 15 s au lieu de 10). */
 export const BRIEF_PAGE_TIMEOUT_MS = 15_000;
 /** Pages lues en parallèle : 10 pages en 2 vagues de 5, soit au pire le même temps total qu'avant (3 vagues de 4 à 10 s). */
@@ -95,6 +105,44 @@ export const BRIEF_VARIABLE_USER_MAX_CHARS = Math.ceil(
 );
 
 const NO_READABLE_PAGE_MESSAGE = "Aucune page du top 10 n'a pu être lue : le brief n'a pas été créé.";
+
+/** Le brief contient quelque chose (termes, questions, plan, sujets ou pages lues). */
+export function briefHasContent(brief: Pick<ContentBrief, "terms" | "questions" | "outline" | "topics" | "sources"> | null | undefined): boolean {
+  if (!brief) return false;
+  return [brief.terms, brief.questions, brief.outline, brief.topics, brief.sources].some((list) => Array.isArray(list) && list.length > 0);
+}
+
+/**
+ * Échec de l'appel IA du brief, APRÈS la lecture des pages : porte l'erreur du client IA et le bilan de lecture (pages lues,
+ * écartées, en échec), que la route renvoie avec le message pour que l'écran l'affiche. Rien n'a été enregistré dans le document.
+ */
+export class BriefAiStepError extends Error {
+  readonly reading: BriefReading;
+  override readonly cause: AiError;
+
+  constructor(cause: AiError, reading: BriefReading) {
+    super(cause.message, { cause });
+    this.name = "BriefAiStepError";
+    this.cause = cause;
+    this.reading = reading;
+  }
+
+  /** Statut HTTP de l'erreur du client IA (402 plafond, 502 réponse inexploitable…). */
+  get status(): number {
+    return AI_ERROR_STATUS[this.cause.code] ?? 502;
+  }
+
+  /**
+   * Message de l'écran : celui du client IA, puis ce qui a été conservé. `hadBrief` : le document avait déjà un brief (il reste
+   * affiché tel quel) ; sinon aucun brief n'a été créé.
+   */
+  messageFor(hadBrief: boolean): string {
+    const kept = hadBrief
+      ? "Le brief précédent est conservé tel quel : il n'a pas été remplacé."
+      : "Aucun brief n'a été enregistré : le document est inchangé.";
+    return `${this.cause.message} ${kept}`;
+  }
+}
 
 const BRIEF_RULES =
   `Vous recevez le mot-clé cible, le site qui publiera l'article (et sa fiche quand elle existe) et jusqu'à ${MAX_BRIEF_SOURCES} pages concurrentes, chacune dans son propre bloc de données. ` +
@@ -323,17 +371,26 @@ export async function generateBrief(input: BriefInput, deps: BriefDeps = {}): Pr
     pages: relevant,
     fragile: reading.fragile,
   });
-  const result = await ai.aiComplete({
-    usage: "brief",
-    system: request.system,
-    user: request.user,
-    effort: "medium",
-    maxOutputTokens: request.maxOutputTokens,
-    schemaName: "brief_contenu",
-    schema: briefAiOutputSchema,
-    siteId: input.site.id,
-    documentId: input.documentId,
-  });
+  let result: AiCompleteResult<BriefAiOutput>;
+  try {
+    result = await ai.aiComplete({
+      usage: "brief",
+      system: request.system,
+      user: request.user,
+      // Regrouper, résumer et classer des pages ne demande pas de raisonnement ; le raisonnement par défaut du modèle (« high »)
+      // épuisait la limite avant la fin du JSON. Coupé quand le modèle le permet, sinon à son effort le plus bas.
+      reasoning: "off",
+      maxOutputTokens: request.maxOutputTokens,
+      schemaName: "brief_contenu",
+      schema: briefAiOutputSchema,
+      siteId: input.site.id,
+      documentId: input.documentId,
+    });
+  } catch (err) {
+    // Échec à l'étape IA : le bilan de lecture accompagne l'erreur, pour que l'écran dise quelles pages ont été lues.
+    if (err instanceof AiError) throw new BriefAiStepError(err, reading);
+    throw err;
+  }
   const out = withoutBrands(result.data, brands);
   const stored = await readStoredPaaQuestions(deps.paaStore ?? createPrismaPaaQuestionStore(), {
     siteId: input.site.id,

@@ -47,7 +47,10 @@ describe("buildBriefQuote", () => {
     expect(quote.serp).toEqual({ cached: false, collectedAt: null, usd: SERP_LIVE_COST_PER_PAGE_USD });
     const raw = perCall * 2 + SERP_LIVE_COST_PER_PAGE_USD;
     expect(quote.totalUsd).toBeGreaterThanOrEqual(raw);
-    expect(quote.totalUsd).toBeLessThan(raw + 0.01);
+    // Somme des deux parts arrondies chacune par excès au centime : au plus 2 centimes au-dessus du coût brut.
+    expect(quote.totalUsd).toBeLessThan(raw + 0.02);
+    const ceilCent = (v: number) => Math.ceil(Math.round(v * 1e6) / 1e4) / 100;
+    expect(quote.totalUsd).toBeCloseTo(ceilCent(quote.ai.usd) + ceilCent(quote.serp.usd), 10);
     expect(Math.round(quote.totalUsd * 100)).toBeCloseTo(quote.totalUsd * 100, 8);
     expect(quote.block).toBeNull();
     // Un majorant : bien au-dessus du coût réel observé en production (≈ 0,0017 $ d'IA).

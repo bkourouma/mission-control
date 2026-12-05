@@ -19,6 +19,12 @@
  *   filtré ; la vue d'ensemble somme `GscPageDay` filtré par date. HYPOTHÈSE MÉTIER : pour une portée restreinte, les totaux
  *   n'incluent PAS les requêtes anonymisées par Google (absentes de `GscRow`, donc rattachables à aucune page) ; les résultats
  *   portent `scopeRestricted: true` pour que l'écran l'indique. La règle est lue une fois par appel public (option `scopeRule`).
+ * - Filtre de marque (`opts.brand`, mode « brand » / « nonbrand ») : condition `brandFilterSql` sur la colonne « query ». Vue d'ensemble :
+ *   somme par date de `GscQueryDay` (propriété entière avec agrégats) sinon de `GscRow` (+ portée), jamais `GscDay` (sans requête).
+ *   Requête : `GscQueryDay` (propriété entière avec agrégats) sinon `GscRow` ; page, pays, appareil, CTR par position : `GscRow`
+ *   (+ portée) ; mouvements : comme les tableaux. HYPOTHÈSE MÉTIER prudente : les clics et impressions des requêtes anonymisées par
+ *   Google (absentes de `GscRow` et de `GscQueryDay`) ne sont attribués ni à la marque ni au hors-marque ; ils sont donc exclus de
+ *   ces chiffres, et les résultats portent `brandRestricted: true` pour que l'écran l'indique. Mode « all » ou absent : SQL inchangé.
  * - Départage des égalités en SQL : ordre binaire de la clé (et non l'ordre linguistique).
  */
 import { Prisma } from "@/generated/prisma/client";
@@ -27,6 +33,8 @@ import { computeDelta, eachDay } from "@/lib/seo/period";
 import { isPurgePending, REAL_RUNS } from "@/lib/seo/purge";
 import { gscPageScopeSql, loadPageScopeRule, type PageScopeRule } from "@/lib/seo/scope-filter";
 import { isRunAlive } from "@/lib/seo/sync-liveness";
+import { BRAND_TERM_MIN_CHARS, foldBrandText, type BrandFilter } from "./gsc-brand";
+import { brandFilterSql, brandSqlCondition } from "./gsc-brand-sql";
 import type { DateRange, GscTotals, IsoDate, ResolvedPeriod } from "@/lib/seo/types";
 import type {
   GscCtrPoint,
@@ -151,6 +159,24 @@ export interface GscReadOptions {
    * `null` : propriété entière, aucun filtre.
    */
   scopeRule?: PageScopeRule | null;
+  /** Filtre de marque (mode « brand » / « nonbrand ») ; « all », null ou absent : aucune restriction, SQL inchangé. */
+  brand?: BrandFilter | null;
+}
+
+const QUERY_COL = Prisma.sql`"query"`;
+
+/** Dates couvertes par la période courante et la précédente : les requêtes distinctes à plier (un sur-ensemble ne change aucun classement). */
+function periodSpan(period: ResolvedPeriod): DateRange {
+  const { current, previous } = period;
+  return { from: previous && previous.from < current.from ? previous.from : current.from, to: previous && previous.to > current.to ? previous.to : current.to };
+}
+
+/** `brandRestricted: true` seulement quand un filtre de marque est actif (clé absente sinon : résultats « Tout » inchangés). */
+const brandFlag = (cond: Prisma.Sql | null): { brandRestricted?: true } => (cond ? { brandRestricted: true } : {});
+
+/** Condition de marque sur la colonne « query » (null si aucun filtre actif). */
+function brandCond(siteId: string, opts: GscReadOptions | undefined, period: ResolvedPeriod): Prisma.Sql | null {
+  return brandFilterSql(QUERY_COL, opts?.brand, siteId, periodSpan(period));
 }
 
 /** Règle de portée du site (lue en base ou fournie par l'appelant) ; null = propriété entière. */
@@ -209,8 +235,8 @@ function scopeAnd(rule: PageScopeRule | null): Prisma.Sql {
 }
 
 /** GscRow du site, filtrée par la portée : seule source qui porte à la fois la page, la requête, le pays et l'appareil. */
-function rowSource(siteId: string, rule: PageScopeRule | null): Source {
-  return { from: Prisma.sql`"GscRow" WHERE "siteId" = ${siteId}${scopeAnd(rule)}`, pw: PW_ROW };
+function rowSource(siteId: string, rule: PageScopeRule | null, cond: Prisma.Sql | null = null): Source {
+  return { from: Prisma.sql`"GscRow" WHERE "siteId" = ${siteId}${scopeAnd(rule)}${cond ? Prisma.sql` AND ${cond}` : Prisma.empty}`, pw: PW_ROW };
 }
 
 /**
@@ -231,7 +257,14 @@ async function hasKeyCoveringIndex(table: "GscQueryDay" | "GscPageDay"): Promise
  * - Portée restreinte : page → GscPageDay filtré (GscRow si l'agrégat manque) ; requête, pays, appareil → GscRow filtrée
  *   (les agrégats par requête / pays / jour n'ont pas de page, GscDay non plus).
  */
-async function dimensionSource(siteId: string, dimension: GscDimension, rule: PageScopeRule | null): Promise<Source> {
+async function dimensionSource(siteId: string, dimension: GscDimension, rule: PageScopeRule | null, cond: Prisma.Sql | null = null): Promise<Source> {
+  if (cond) {
+    // Filtre de marque : seul GscQueryDay (propriété entière) porte la requête avec les agrégats ; le reste lit GscRow.
+    if (dimension === "query" && !rule && (await hasAggregates(siteId, "query"))) {
+      return { from: Prisma.sql`"GscQueryDay" WHERE "siteId" = ${siteId} AND ${cond}`, pw: PW_AGG, keyCovered: await hasKeyCoveringIndex("GscQueryDay") };
+    }
+    return rowSource(siteId, rule, cond);
+  }
   if (dimension === "device") {
     return rule ? rowSource(siteId, rule) : { from: Prisma.sql`"GscDay" WHERE "siteId" = ${siteId} AND "device" <> 'ALL'`, pw: PW_ROW };
   }
@@ -284,6 +317,22 @@ async function loadScopedDays(siteId: string, range: DateRange, rule: PageScopeR
   );
 }
 
+/** Journées filtrées par la marque : GscQueryDay (propriété entière avec agrégats) sinon GscRow (+ portée), condition sur la requête. */
+async function loadBrandDays(siteId: string, range: DateRange, rule: PageScopeRule | null, cond: Prisma.Sql): Promise<Map<IsoDate, DayMetrics>> {
+  const useAgg = !rule && (await hasAggregates(siteId, "query"));
+  const from = useAgg ? Prisma.sql`"GscQueryDay" WHERE "siteId" = ${siteId} AND ${cond}` : rowSource(siteId, rule, cond).from;
+  const rows = await prisma.$queryRaw<Array<{ d: string; c: unknown; i: unknown; pw: unknown }>>`
+    SELECT "date" AS d, SUM("clicks") AS c, SUM("impressions") AS i, SUM(${useAgg ? PW_AGG : PW_ROW}) AS pw
+    FROM ${from} AND "date" >= ${range.from} AND "date" <= ${range.to}
+    GROUP BY "date"`;
+  return new Map(
+    rows.map((r) => {
+      const impressions = num(r.i);
+      return [r.d, { date: r.d, clicks: num(r.c), impressions, position: impressions > 0 ? num(r.pw) / impressions : 0 }];
+    }),
+  );
+}
+
 /**
  * Vue d'ensemble : totaux (avec variation) et une série par indicateur. Propriété entière : lit uniquement `GscDay` (device = 'ALL').
  * Portée restreinte (SUBFOLDER / URL) : `GscDay` n'est pas filtrable par page, les totaux et séries viennent de `GscPageDay` filtré
@@ -292,8 +341,18 @@ async function loadScopedDays(siteId: string, range: DateRange, rule: PageScopeR
  */
 export async function getGscOverview(siteId: string, period: ResolvedPeriod, opts: GscReadOptions = {}): Promise<GscOverview> {
   const rule = await resolveScopeRule(siteId, opts);
+  const cond = brandCond(siteId, opts, period);
   const load = (range: DateRange) => (rule ? loadScopedDays(siteId, range, rule) : loadDays(siteId, range));
-  const [bounds, cur, prev] = await Promise.all([getGscBounds(siteId), load(period.current), period.previous ? load(period.previous) : Promise.resolve(null)]);
+  /** Filtre de marque : UNE lecture sur les deux périodes (la condition de marque coûte le même prix par lecture), répartie par date. */
+  const loadBoth = async (): Promise<[Map<IsoDate, DayMetrics>, Map<IsoDate, DayMetrics> | null]> => {
+    const all = await loadBrandDays(siteId, periodSpan(period), rule, cond!);
+    const within = (range: DateRange) => new Map([...all].filter(([d]) => d >= range.from && d <= range.to));
+    return [within(period.current), period.previous ? within(period.previous) : null];
+  };
+  const [bounds, [cur, prev]] = await Promise.all([
+    getGscBounds(siteId),
+    cond ? loadBoth() : Promise.all([load(period.current), period.previous ? load(period.previous) : Promise.resolve(null)]),
+  ]);
   const totals = overviewTotals(aggregateDays([...cur.values()]), prev && prev.size > 0 ? aggregateDays([...prev.values()]) : null);
 
   const series = {} as GscOverview["series"];
@@ -302,7 +361,7 @@ export async function getGscOverview(siteId: string, period: ResolvedPeriod, opt
     if (prev && period.previous) s.previous = fillDays(period.previous, prev, m);
     series[m] = s;
   }
-  return { hasData: cur.size > 0, bounds, totals, series, scopeRestricted: rule !== null };
+  return { hasData: cur.size > 0, bounds, totals, series, scopeRestricted: rule !== null, ...brandFlag(cond) };
 }
 
 /** Somme conditionnelle sur une période (colonne ou produit de colonnes), 0 hors période. */
@@ -369,7 +428,8 @@ export async function getGscDimension(
 ): Promise<GscDimensionResult> {
   const limit = Math.max(1, Math.floor(opts.limit ?? DEFAULT_DIMENSION_LIMIT));
   const rule = await resolveScopeRule(siteId, opts);
-  const source = await dimensionSource(siteId, dimension, rule);
+  const cond = brandCond(siteId, opts, period);
+  const source = await dimensionSource(siteId, dimension, rule, cond);
   const col = DIMENSION_COLUMN[dimension];
   const cur = period.current;
   const prev = period.previous && (await hasRows(source, period.previous)) ? period.previous : null;
@@ -396,7 +456,7 @@ export async function getGscDimension(
     const previous = prev && num(r.pn) > 0 ? totalsFromSums(num(r.pc), num(r.pi), num(r.ppw)) : null;
     return { key: String(r.k), ...current, previous, ...computeRowChanges(current, previous) };
   });
-  return { dimension, rows: out, total, truncated: total > out.length, scopeRestricted: rule !== null };
+  return { dimension, rows: out, total, truncated: total > out.length, scopeRestricted: rule !== null, ...brandFlag(cond) };
 }
 
 /**
@@ -406,7 +466,7 @@ export async function getGscDimension(
  */
 export async function getGscCtrByPosition(siteId: string, period: ResolvedPeriod, opts: GscReadOptions = {}): Promise<GscCtrPoint[]> {
   const { from, to } = period.current;
-  const source = rowSource(siteId, await resolveScopeRule(siteId, opts));
+  const source = rowSource(siteId, await resolveScopeRule(siteId, opts), brandCond(siteId, opts, period));
   const rows = await prisma.$queryRaw<Array<{ p: unknown; c: unknown; i: unknown }>>`
     SELECT MIN(20, MAX(1, CAST(ROUND("position") AS INTEGER))) AS p, SUM("clicks") AS c, SUM("impressions") AS i
     FROM ${source.from} AND "date" >= ${from} AND "date" <= ${to}
@@ -442,9 +502,10 @@ export async function getGscMovers(
 ): Promise<GscMovers> {
   const rule = await resolveScopeRule(siteId, opts);
   const scopeRestricted = rule !== null;
-  const source = await dimensionSource(siteId, dimension, rule);
+  const cond = brandCond(siteId, opts, period);
+  const source = await dimensionSource(siteId, dimension, rule, cond);
   // Sans période précédente (ou sans aucune donnée dessus) : pas de comparaison possible, donc ni hausses ni baisses.
-  if (!period.previous || !(await hasRows(source, period.previous))) return { dimension, gains: [], losses: [], scopeRestricted };
+  if (!period.previous || !(await hasRows(source, period.previous))) return { dimension, gains: [], losses: [], scopeRestricted, ...brandFlag(cond) };
   const limit = Math.max(1, Math.floor(opts.limit ?? DEFAULT_MOVERS_LIMIT));
   const col = DIMENSION_COLUMN[dimension];
   const cur = period.current;
@@ -478,7 +539,72 @@ export async function getGscMovers(
     };
   };
   const side = (n: number) => rows.filter((r) => num(r.side) === n).map(toMover);
-  return { dimension, gains: side(1), losses: side(2), scopeRestricted };
+  return { dimension, gains: side(1), losses: side(2), scopeRestricted, ...brandFlag(cond) };
+}
+
+/** Part de la marque dans les clics. */
+export interface GscBrandShare {
+  brandClicks: number;
+  /** Mêmes totaux que la vue d'ensemble « Tout » (anonymisées comprises pour une propriété entière). */
+  totalClicks: number;
+  /** brandClicks / totalClicks ; null sans terme exploitable ou sans clic. */
+  share: number | null;
+  /** Même part sur la période précédente ; null sans comparaison, sans donnée ou sans clic. */
+  previousShare: number | null;
+}
+
+/** Clics de marque d'une période (GscQueryDay si propriété entière avec agrégats, sinon GscRow + portée). */
+async function brandClicksIn(siteId: string, range: DateRange, rule: PageScopeRule | null, cond: Prisma.Sql): Promise<number> {
+  const useAgg = !rule && (await hasAggregates(siteId, "query"));
+  const from = useAgg ? Prisma.sql`"GscQueryDay" WHERE "siteId" = ${siteId} AND ${cond}` : rowSource(siteId, rule, cond).from;
+  const rows = await prisma.$queryRaw<Array<{ c: unknown }>>`SELECT SUM("clicks") AS c FROM ${from} AND "date" >= ${range.from} AND "date" <= ${range.to}`;
+  return num(rows[0]?.c);
+}
+
+/**
+ * Part des clics de marque (indicateur « Part de la marque dans les clics »). Le total est celui de la vue d'ensemble « Tout » :
+ * la part est donc un plancher quand Google anonymise des requêtes (leurs clics ne sont jamais comptés comme marque).
+ */
+export async function getGscBrandShare(
+  siteId: string,
+  period: ResolvedPeriod,
+  terms: readonly string[],
+  /** Clics « Tout » déjà lus (`overview.totals.clicks` de la vue d'ensemble sans filtre) : la vue d'ensemble n'est pas relue. */
+  totals: { current: number | null; previous: number | null },
+  opts: GscReadOptions = {},
+): Promise<GscBrandShare> {
+  const totalClicks = totals.current ?? 0;
+  const prevTotal = totals.previous;
+  // Aucun terme utilisable : sortie immédiate, aucune lecture.
+  if (!terms.some((t) => foldBrandText(t).length >= BRAND_TERM_MIN_CHARS)) return { brandClicks: 0, totalClicks, share: null, previousShare: null };
+  const rule = await resolveScopeRule(siteId, opts);
+  const cond = brandSqlCondition(QUERY_COL, terms, "brand", siteId, periodSpan(period));
+  const brandClicks = await brandClicksIn(siteId, period.current, rule, cond);
+  const previousShare =
+    period.previous && prevTotal != null && prevTotal > 0 ? Math.min(1, (await brandClicksIn(siteId, period.previous, rule, cond)) / prevTotal) : null;
+  return { brandClicks, totalClicks, share: totalClicks > 0 ? Math.min(1, brandClicks / totalClicks) : null, previousShare };
+}
+
+const PAGE_IN_MAX = 1000;
+
+/** Clics de marque par page (GscRow, portée respectée). Au plus 1000 pages interrogées ; page absente de la carte = aucun clic de marque. */
+export async function getGscPageBrandClicks(
+  siteId: string,
+  period: ResolvedPeriod,
+  terms: readonly string[],
+  pages: readonly string[],
+  opts: GscReadOptions = {},
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const list = [...new Set(pages)].slice(0, PAGE_IN_MAX);
+  if (list.length === 0 || !terms.some((t) => foldBrandText(t).length >= BRAND_TERM_MIN_CHARS)) return out;
+  const source = rowSource(siteId, await resolveScopeRule(siteId, opts), brandSqlCondition(QUERY_COL, terms, "brand", siteId, periodSpan(period)));
+  const rows = await prisma.$queryRaw<Array<{ p: string; c: unknown }>>`
+    SELECT "page" AS p, SUM("clicks") AS c
+    FROM ${source.from} AND "date" >= ${period.current.from} AND "date" <= ${period.current.to} AND "page" IN (${Prisma.join(list)})
+    GROUP BY "page"`;
+  for (const r of rows) out.set(String(r.p), num(r.c));
+  return out;
 }
 
 function toRunInfo(r: {

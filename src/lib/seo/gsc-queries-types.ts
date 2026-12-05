@@ -46,6 +46,8 @@ export interface GscOverview {
    * requêtes anonymisées par Google (absentes de GscRow, donc impossibles à rattacher à une page). Absent = false (propriété entière).
    */
   scopeRestricted?: boolean;
+  /** Filtre de marque actif (requêtes de marque ou hors marque) : les requêtes anonymisées par Google ne sont comptées dans aucun des deux. Absent = false. */
+  brandRestricted?: boolean;
 }
 
 /** Valeur d'un indicateur et son évolution (voir `GscOverview.totals` pour les règles de null et la variation de position). */
@@ -96,6 +98,8 @@ export interface GscDimensionResult {
    * requêtes anonymisées par Google (absentes de GscRow, donc impossibles à rattacher à une page). Absent = false (propriété entière).
    */
   scopeRestricted?: boolean;
+  /** Filtre de marque actif (requêtes de marque ou hors marque) : les requêtes anonymisées par Google ne sont comptées dans aucun des deux. Absent = false. */
+  brandRestricted?: boolean;
 }
 
 /** Un point de la courbe « CTR par position » : lignes dont la position moyenne arrondie vaut `position` (1..20 ; 20 = « 20 et plus »). */
@@ -131,6 +135,8 @@ export interface GscMovers {
    * requêtes anonymisées par Google (absentes de GscRow, donc impossibles à rattacher à une page). Absent = false (propriété entière).
    */
   scopeRestricted?: boolean;
+  /** Filtre de marque actif (requêtes de marque ou hors marque) : les requêtes anonymisées par Google ne sont comptées dans aucun des deux. Absent = false. */
+  brandRestricted?: boolean;
 }
 
 /** Une collecte (ligne `SeoSyncRun`) telle qu'affichée. Dates en ISO. */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { classifyVerdict, homeKnownExcluded, INDEXATION_STALE_DAYS, parseInspection, summarizeIndexation } from "./status";
+import { aliasTargetOf, classifyVerdict, homeKnownExcluded, INDEXATION_STALE_DAYS, parseInspection, summarizeIndexation } from "./status";
+import { exclusionCauseOf, homeExclusionBanner } from "./labels";
 
 const NOW = new Date("2026-12-05T14:00:00.000Z");
 
@@ -119,5 +120,79 @@ describe("summarizeIndexation", () => {
   it("signale une adresse de référence différente choisie par Google", () => {
     const status = summarizeIndexation({ ...base, inspections: [row({ ...STORED, googleCanonical: "https://autre-site.ci/" })] });
     expect(status.home.canonicalMismatch).toBe(true);
+  });
+});
+
+describe("adresses alias : une variante de la page n'est jamais « exclue »", () => {
+  const base = { siteId: "s1", domain: "exemple.ci", now: NOW };
+  const at = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
+  /** Accueil sans « www » d'un site servi en « www » : Google répond « Page avec redirection ». */
+  const REDIRECT = { ...STORED, coverageState: "Page avec redirection", googleCanonical: null, userCanonical: null, lastCrawlTime: null };
+  const WWW_INDEXED = { ...STORED, url: "https://www.exemple.ci/", verdict: "PASS", coverageState: "Envoyée et indexée", googleCanonical: "https://www.exemple.ci/", userCanonical: "https://www.exemple.ci/" };
+
+  it("redirection : état inconnu, adresse de référence = l'autre forme de l'hôte, ni bandeau ni exclusion", () => {
+    const status = summarizeIndexation({ ...base, inspections: [row(REDIRECT, at(2))] });
+    expect(status.home).toMatchObject({ state: "unknown", lastKnown: "unknown", aliasOf: "https://www.exemple.ci/", referenceInspectedAt: null, url: "https://exemple.ci/" });
+    expect(status.excluded).toEqual([]);
+    expect(status.state).toBe("unknown");
+    expect(homeKnownExcluded(status)).toBe(false);
+    expect(homeExclusionBanner(status)).toBeNull();
+  });
+
+  it("site en « www » : alias puis adresse de référence indexée → page indexée", () => {
+    const status = summarizeIndexation({ ...base, inspections: [row(REDIRECT, at(2)), row(WWW_INDEXED, at(1))] });
+    expect(status.home).toMatchObject({ state: "indexed", url: "https://www.exemple.ci/", aliasOf: null });
+    expect(status.excluded).toEqual([]);
+  });
+
+  it("adresse de référence retenue par Google (même page, autre forme) et déjà inspectée, même avant l'alias : son verdict compte", () => {
+    const alt = { ...STORED, coverageState: "Autre page avec balise canonique correcte", googleCanonical: "https://www.exemple.ci/", userCanonical: "https://www.exemple.ci/" };
+    const status = summarizeIndexation({ ...base, inspections: [row(WWW_INDEXED, at(30)), row(alt, at(1))] });
+    expect(status.home).toMatchObject({ state: "indexed", url: "https://www.exemple.ci/", aliasOf: "https://www.exemple.ci/", referenceInspectedAt: at(30) });
+    // Sans raison d'alias, une adresse retenue sur le même site pour la même page (barre finale, « www ») reste un alias.
+    expect(aliasTargetOf({ ...parseInspection(row({ ...STORED, googleCanonical: "https://www.exemple.ci" }), "exemple.ci", NOW)! }, "exemple.ci")).toBe("https://www.exemple.ci");
+  });
+
+  it("alias dont l'adresse de référence est exclue → page exclue (raison de la référence)", () => {
+    const wwwExcluded = { ...STORED, url: "https://www.exemple.ci/", googleCanonical: "https://www.exemple.ci/", userCanonical: "https://www.exemple.ci/" };
+    const status = summarizeIndexation({ ...base, inspections: [row(wwwExcluded, at(3)), row({ ...REDIRECT, googleCanonical: "https://www.exemple.ci/" }, at(2))] });
+    expect(status.home).toMatchObject({ state: "excluded", lastKnown: "excluded", url: "https://www.exemple.ci/", aliasOf: "https://www.exemple.ci/", reason: "Explorée, actuellement non indexée" });
+    expect(status.excluded.map((p) => p.path)).toEqual(["/"]);
+    expect(exclusionCauseOf(status.home)).toBe("not_indexed");
+  });
+
+  it("adresse de référence sur un AUTRE site : vraie exclusion, cause « canonique différente »", () => {
+    const status = summarizeIndexation({ ...base, inspections: [row({ ...STORED, coverageState: "Autre page avec balise canonique correcte", googleCanonical: "https://autre-site.ci/", userCanonical: "https://autre-site.ci/" })] });
+    expect(status.home).toMatchObject({ state: "excluded", aliasOf: null });
+    expect(exclusionCauseOf(status.home)).toBe("canonical");
+  });
+
+  it("autre page du même site retenue par Google sans raison d'alias : vraie exclusion, cause « canonique différente »", () => {
+    const status = summarizeIndexation({
+      ...base,
+      importantUrls: ["/formations"],
+      inspections: [row({ ...STORED, url: "https://exemple.ci/formations", coverageState: "En double : Google n'a pas choisi la même URL canonique que l'utilisateur", googleCanonical: "https://exemple.ci/cours", userCanonical: "https://exemple.ci/formations" })],
+    });
+    expect(status.pages[1]).toMatchObject({ path: "/formations", state: "excluded", aliasOf: null });
+    expect(exclusionCauseOf(status.pages[1])).toBe("canonical");
+  });
+
+  it("boucle d'alias (deux adresses qui se renvoient l'une à l'autre) : la page reste inconnue", () => {
+    const wwwRedirect = { ...REDIRECT, url: "https://www.exemple.ci/" };
+    const status = summarizeIndexation({ ...base, inspections: [row(REDIRECT, at(3)), row(wwwRedirect, at(2))] });
+    expect(status.home).toMatchObject({ state: "unknown", url: "https://www.exemple.ci/", aliasOf: "https://exemple.ci/", referenceInspectedAt: at(3) });
+    expect(status.excluded).toEqual([]);
+  });
+
+  it("un blocage propre à la page n'est jamais un alias (noindex, erreur de redirection)", () => {
+    const noindex = { ...STORED, indexingState: "BLOCKED_BY_META_TAG", googleCanonical: "https://www.exemple.ci/" };
+    expect(summarizeIndexation({ ...base, inspections: [row(noindex)] }).home).toMatchObject({ state: "excluded", aliasOf: null });
+    const redirectError = { ...STORED, coverageState: "Erreur de redirection", pageFetchState: "REDIRECT_ERROR", googleCanonical: null };
+    expect(summarizeIndexation({ ...base, inspections: [row(redirectError)] }).home).toMatchObject({ state: "excluded", aliasOf: null });
+  });
+
+  it("une page indexée n'est jamais un alias", () => {
+    const status = summarizeIndexation({ ...base, inspections: [row({ ...REDIRECT, verdict: "PASS" })] });
+    expect(status.home).toMatchObject({ state: "indexed", aliasOf: null });
   });
 });

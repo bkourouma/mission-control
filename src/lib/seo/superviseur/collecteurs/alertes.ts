@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { dayLabel } from "@/lib/seo/alerts/anomaly";
+import { indexationAlertAdvice } from "@/lib/seo/alerts/indexation-eval";
 import { parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type SeoAlertKind } from "@/lib/seo/alerts/types";
 import type { RecommendationCandidate, RecommendationKind, RecommendationPriority } from "../types";
 import { contentKind, unchangedResult, type CollectSite, type Collector } from "./types";
@@ -39,8 +40,12 @@ function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetai
   switch (type as SeoAlertKind) {
     case "page_error":
       return `La page ${subject} répond par une erreur : vérifiez-la et corrigez la cause.`;
-    case "page_not_indexed":
-      return `Google exclut la page ${subject} de son index : demandez l'indexation dans Search Console, vérifiez que le contenu n'est pas trop proche d'un autre site et ajoutez des liens vers la page.`;
+    case "page_not_indexed": {
+      // Cause et première vérification portées par le détail de l'alerte ; une alerte plus ancienne garde une phrase générale.
+      const conseil = indexationAlertAdvice(detail);
+      if (conseil) return `Google exclut la page ${subject} de son index (cause : ${conseil.cause}). À vérifier d'abord : ${conseil.firstCheck}`;
+      return `Google exclut la page ${subject} de son index : ouvrez le détail de l'indexation pour en connaître la cause (consigne « noindex », robots.txt, erreur de lecture, autre adresse de référence ou page simplement non retenue) et faites d'abord la vérification qui correspond.`;
+    }
     case "new_blocking_issue":
       return `Le dernier audit détecte un nouveau problème bloquant (${subject}) : corrigez-le en priorité.`;
     case "position_drop":

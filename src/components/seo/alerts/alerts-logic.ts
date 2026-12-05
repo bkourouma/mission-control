@@ -14,6 +14,7 @@ import {
   type SeoAlertDto,
   type SeoAlertKind,
 } from "@/lib/seo/alerts/types";
+import { indexationDetailHref } from "@/lib/seo/indexation/labels";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
 import type { AlertsFilter } from "./api-types";
 
@@ -135,6 +136,16 @@ export interface AlertLink {
   external: boolean;
 }
 
+/** Vrai si l'adresse est celle d'une page d'accueil (chemin « / »). Adresse absente ou illisible : faux. */
+function isHomeAddress(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return new URL(raw).pathname.replace(/\/+$/, "") === "";
+  } catch {
+    return false;
+  }
+}
+
 /** Où aller pour traiter l'alerte. Une page en erreur pointe vers la page elle-même si son adresse est un lien sûr. */
 export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, siteId: string): AlertLink {
   const base = `/seo/${encodeURIComponent(siteId)}`;
@@ -147,7 +158,11 @@ export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, sit
     case "new_blocking_issue":
       return { href: `${base}/audit/problemes`, label: "Voir les problèmes", external: false };
     case "page_not_indexed":
-      return { href: `${base}#indexation`, label: "Voir pourquoi et que faire", external: false };
+      // Accueil : bandeau de la vue d'ensemble (ancre présente tant que l'accueil est exclu). Autre page : détail de
+      // l'indexation de l'écran Opérations, dont l'ancre existe toujours.
+      return isHomeAddress(alert.detail.page)
+        ? { href: `${base}#indexation`, label: "Voir pourquoi et que faire", external: false }
+        : { href: indexationDetailHref(siteId), label: "Voir pourquoi et que faire", external: false };
     case "page_error": {
       const page = safeHttpUrl(alert.detail.page);
       if (page) return { href: page, label: "Ouvrir la page", external: true };

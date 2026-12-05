@@ -10,6 +10,8 @@ const gsc = vi.hoisted(() => ({
   configured: true,
   calls: [] as Array<{ method: string; url: string; body: unknown }>,
   result: {} as Record<string, unknown>,
+  /** Réponse propre à une adresse inspectée (sinon `result`). */
+  byUrl: {} as Record<string, Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/gsc", async (importOriginal) => {
@@ -22,7 +24,8 @@ vi.mock("@/lib/gsc", async (importOriginal) => {
             serviceAccount: "test@exemple.iam.gserviceaccount.com",
             request: async (method: string, url: string, body?: unknown) => {
               gsc.calls.push({ method, url, body });
-              return { inspectionResult: { indexStatusResult: gsc.result } } as never;
+              const inspected = (body as { inspectionUrl?: string } | undefined)?.inspectionUrl ?? "";
+              return { inspectionResult: { indexStatusResult: gsc.byUrl[inspected] ?? gsc.result } } as never;
             },
           }
         : null,
@@ -62,6 +65,7 @@ beforeEach(async () => {
   gsc.configured = true;
   gsc.calls = [];
   gsc.result = EXCLUDED;
+  gsc.byUrl = {};
   await prisma().seoAlert.deleteMany();
   await prisma().seoSiteAlertSettings.deleteMany();
   await prisma().seoCollectionJob.deleteMany();
@@ -183,5 +187,91 @@ describe("inspection automatique de l'accueil", () => {
       errors.mockRestore();
     }
     expect(await inspections(site.id)).toHaveLength(1);
+  });
+
+  it("propriété refusée : après 3 échecs automatiques de suite (le dernier depuis moins de 24 h), rien n'est planifié", async () => {
+    const site = await seedSite(t, { gscProperty: "sc-domain:exemple.com" });
+    const now = new Date();
+    await prisma().seoCollectionJob.createMany({
+      data: [1, 2, 3].map((h) => ({
+        siteId: site.id,
+        kind: "URL_INSPECTION",
+        status: "FAILED",
+        payload: JSON.stringify({ url: `https://exemple.com/page-${h}`, origin: "AUTO_WEEKLY" }),
+        createdAt: new Date(now.getTime() - h * 3_600_000 - 60_000),
+        finishedAt: new Date(now.getTime() - h * 3_600_000),
+        error: "Accès refusé",
+      })),
+    });
+    expect(await schedule.scheduleIndexationInspections({ now })).toBe(0);
+    // 24 heures après le dernier échec : une nouvelle tentative.
+    expect(await schedule.scheduleIndexationInspections({ now: new Date(now.getTime() + 24 * 3_600_000) })).toBe(1);
+  });
+});
+
+describe("adresses alias (site servi en « www »)", () => {
+  const REDIRECT = { ...EXCLUDED, coverageState: "Page avec redirection", googleCanonical: null, userCanonical: null, lastCrawlTime: null };
+  const WWW_INDEXED = { ...EXCLUDED, verdict: "PASS", coverageState: "Envoyée et indexée", googleCanonical: "https://www.exemple.com/", userCanonical: "https://www.exemple.com/" };
+
+  async function cycle() {
+    const queued = await schedule.scheduleIndexationInspections();
+    if (queued) expect((await collectes.collectionTick()).processed).toBe(1);
+    await alerts.seoIndexationAlertsTick();
+    return queued;
+  }
+
+  it("alias puis adresse de référence indexée : page indexée, aucune alerte, aucun bandeau", async () => {
+    const site = await seedSite(t, { gscProperty: "sc-domain:exemple.com" });
+    gsc.byUrl = { "https://exemple.com/": REDIRECT, "https://www.exemple.com/": WWW_INDEXED };
+
+    expect(await cycle()).toBe(1);
+    expect(await prisma().seoAlert.count()).toBe(0);
+    expect(await cycle()).toBe(1); // l'adresse de référence, en priorité
+    const jobs = await inspections(site.id);
+    expect(jobs.map((j) => JSON.parse(j.payload))).toEqual([
+      { url: "https://exemple.com/", origin: "AUTO_WEEKLY" },
+      { url: "https://www.exemple.com/", origin: "AUTO_REFERENCE" },
+    ]);
+    expect(await prisma().seoAlert.count()).toBe(0);
+
+    const { getSiteIndexationStatus } = await import("./read");
+    const { homeExclusionBanner } = await import("./labels");
+    const status = await getSiteIndexationStatus(site.id);
+    expect(status.home).toMatchObject({ state: "indexed", url: "https://www.exemple.com/" });
+    expect(homeExclusionBanner(status)).toBeNull();
+    // Plus rien à faire avant la revérification hebdomadaire, qui portera sur l'adresse de référence.
+    expect(await cycle()).toBe(0);
+    expect(gsc.calls).toHaveLength(2);
+  });
+
+  it("alias dont l'adresse de référence est exclue : alerte critique sur l'accueil", async () => {
+    const site = await seedSite(t, { gscProperty: "sc-domain:exemple.com" });
+    gsc.byUrl = { "https://exemple.com/": REDIRECT, "https://www.exemple.com/": { ...EXCLUDED, googleCanonical: "https://www.exemple.com/", userCanonical: "https://www.exemple.com/" } };
+    expect(await cycle()).toBe(1);
+    expect(await cycle()).toBe(1);
+    const created = await prisma().seoAlert.findMany({ where: { siteId: site.id } });
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ kind: "page_not_indexed", severity: "critical", subject: "https://exemple.com/" });
+  });
+
+  it("canonique vers un autre site : exclue dès la première inspection, cause « canonique différente »", async () => {
+    const site = await seedSite(t, { gscProperty: "sc-domain:exemple.com" });
+    gsc.result = { ...EXCLUDED, googleCanonical: "https://autre-site.com/", userCanonical: "https://exemple.com/" };
+    expect(await cycle()).toBe(1);
+    const created = await prisma().seoAlert.findMany({ where: { siteId: site.id } });
+    expect(created).toHaveLength(1);
+    expect(created[0].detail).toContain("Google a retenu une autre adresse de référence (https://autre-site.com/)");
+    expect(await cycle()).toBe(0); // aucune bascule vers un autre site
+  });
+
+  it("boucle d'alias : deux adresses qui se renvoient l'une à l'autre, pas de troisième inspection", async () => {
+    const site = await seedSite(t, { gscProperty: "sc-domain:exemple.com" });
+    gsc.result = REDIRECT;
+    expect(await cycle()).toBe(1);
+    expect(await cycle()).toBe(1);
+    expect(await cycle()).toBe(0);
+    expect(await cycle()).toBe(0);
+    expect(gsc.calls).toHaveLength(2);
+    expect(await prisma().seoAlert.count({ where: { siteId: site.id } })).toBe(0);
   });
 });

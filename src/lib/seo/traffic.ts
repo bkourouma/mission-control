@@ -6,7 +6,8 @@
  *  2. accès base (`resolveTrafficPeriod`, `loadTrafficReport`) : agrégation en SQL, jamais de ligne GscRow en mémoire,
  *     aucun appel réseau. La base (et l'environnement) sont importés à la demande : la logique pure se teste sans base.
  */
-import { computeDelta, eachDay, GSC_LAG_DAYS, resolvePeriod, todayIso, type PeriodState } from "@/lib/seo/period";
+import { resolveMixedSourcePeriod, type DataEnd } from "@/lib/seo/data-end";
+import { computeDelta, eachDay, GSC_LAG_DAYS, todayIso, type PeriodState } from "@/lib/seo/period";
 import {
   TRAFFIC_MAX_ROWS,
   TRAFFIC_TOP_QUERIES,
@@ -294,6 +295,28 @@ export function rankLandingKeys(input: CrossInput): { keys: string[]; ga4NotSetS
   return { keys, ga4NotSetSessions };
 }
 
+/**
+ * Retire la variation par ligne d'une source dont la période courante est incomplète (fenêtre incomplète contre fenêtre
+ * complète : comparaison trompeuse). Ne change ni les lignes ni leur ordre : seules les valeurs précédentes de la source
+ * concernée passent à null.
+ */
+export function maskIncompletePrevious(rows: LandingPageRow[], incomplete: { gsc: boolean; ga4: boolean }): LandingPageRow[] {
+  if (!incomplete.gsc && !incomplete.ga4) return rows;
+  return rows.map((row) =>
+    row.previous
+      ? {
+          ...row,
+          previous: {
+            clicks: incomplete.gsc ? null : row.previous.clicks,
+            impressions: incomplete.gsc ? null : row.previous.impressions,
+            sessions: incomplete.ga4 ? null : row.previous.sessions,
+            conversions: incomplete.ga4 ? null : row.previous.conversions,
+          },
+        }
+      : row,
+  );
+}
+
 // ── Courbes (pur) ────────────────────────────────────────────
 
 /** Arrondit les bruits de flottants des sommes de conversions décimales. */
@@ -302,9 +325,21 @@ const clean = (n: number) => Math.round(n * 1e6) / 1e6;
 /**
  * Une courbe à une valeur par jour de la période (jours sans donnée à 0, pas de trous) ; `previous` = période précédente
  * alignée par rang. `byDate` peut contenir des jours hors période : ils sont ignorés.
+ * `lastDay` = dernier jour importé de la source : aucun point n'est tracé après lui (un jour non encore livré n'est pas un
+ * zéro). Un jour sans ligne AVANT `lastDay` reste un vrai 0.
  */
-export function buildTrendSeries(id: string, label: string, current: DateRange, previous: DateRange | null, byDate: ReadonlyMap<IsoDate, number>): TrendSeries {
-  const toPoints = (range: DateRange): TrendPoint[] => eachDay(range).map((date) => ({ date, value: clean(byDate.get(date) ?? 0) }));
+export function buildTrendSeries(
+  id: string,
+  label: string,
+  current: DateRange,
+  previous: DateRange | null,
+  byDate: ReadonlyMap<IsoDate, number>,
+  lastDay: IsoDate | null = null,
+): TrendSeries {
+  const toPoints = (range: DateRange): TrendPoint[] =>
+    eachDay(range)
+      .filter((date) => lastDay === null || date <= lastDay)
+      .map((date) => ({ date, value: clean(byDate.get(date) ?? 0) }));
   const series: TrendSeries = { id, label, points: toPoints(current) };
   if (previous) series.previous = toPoints(previous);
   return series;
@@ -352,22 +387,79 @@ async function getPrisma() {
   return (await import("@/lib/db")).prisma;
 }
 
+/** Dernier jour Search Console importé pour le site (tous appareils), sinon dernier jour d'une autre table Search Console ; null si vide. */
+async function queryLastGscDay(siteId: string, source?: GscSource): Promise<IsoDate | null> {
+  const prisma = await getPrisma();
+  const day = await prisma.gscDay.aggregate({ where: { siteId, device: "ALL" }, _max: { date: true } });
+  if (day._max.date) return day._max.date;
+  if (!source) return null;
+  // `ORDER BY date DESC LIMIT 1` : SQLite parcourt l'index [siteId, date, …] à l'envers et s'arrête à la première ligne ; un
+  // `MAX(date)` filtré par la portée perdrait l'optimisation MIN/MAX et lirait toutes les lignes du site.
+  const rows = await prisma.$queryRaw<Array<{ date: string }>>`
+    SELECT date FROM ${source.table} WHERE siteId = ${siteId} ${source.scope} ORDER BY date DESC LIMIT 1`;
+  return rows[0]?.date ?? null;
+}
+
 /**
- * Période d'un écran SEO : fin = avant-hier (retard de Search Console), « Tout » = depuis la plus petite date
- * présente en base pour le site (Ga4DailyPage, GscDay), sinon l'historique par défaut de 16 mois.
+ * Dernier jour GA4 connu : le plus récent entre la dernière date écrite et la fin de plage de la dernière collecte réussie.
+ * L'import n'écrit une ligne que pour les jours qui ont au moins une session organique, mais il réécrit toute la plage
+ * (`ga4-import.ts` : `rangeTo` = dernière date importée) : un jour sans ligne avant `rangeTo` est un vrai zéro.
+ * Sans aucune ligne GA4, GA4 n'est pas disponible : null.
  */
-export async function resolveTrafficPeriod(siteId: string, state: PeriodState, now: Date = new Date()): Promise<ResolvedPeriod> {
+export function latestGa4Day(maxRowDate: IsoDate | null, lastOkRangeTo: IsoDate | null | undefined): IsoDate | null {
+  if (!maxRowDate) return null;
+  return lastOkRangeTo && lastOkRangeTo > maxRowDate ? lastOkRangeTo : maxRowDate;
+}
+
+/** Derniers jours déjà lus : `clicks` = GscDay seul (null : à chercher dans les autres tables), `ga4` = jour GA4 connu (null : aucune donnée GA4). */
+export interface KnownLastDays {
+  clicks: IsoDate | null;
+  ga4: IsoDate | null;
+}
+
+export interface TrafficPeriodEnd {
+  period: ResolvedPeriod;
+  /** Fin théorique, dernier jour importé et fin retenue (voir `data-end.ts`) ; `capped` = la période a réellement été décalée. */
+  dataEnd: DataEnd;
+  /** Source dont le dernier jour importé a servi de fin ; null quand la période n'a pas été décalée ou qu'aucune donnée n'existe. */
+  source: "GSC" | "GA4" | null;
+  /** Derniers jours lus pour décider de la fin, réutilisables par `loadTrafficReport` (option `knownLastDays`). */
+  lastDays: KnownLastDays;
+}
+
+/**
+ * Période d'un écran SEO : fin = avant-hier à Los Angeles (retard de Search Console, même référence que les autres écrans),
+ * ramenée au dernier jour Search Console importé (à défaut, au dernier jour GA4 ; sans aucune donnée, inchangée) SEULEMENT pour
+ * un retard normal (`DATA_END_STALE_DAYS`). Au-delà, la collecte d'une source est arrêtée : la période garde sa fin théorique
+ * (Umami et la source à jour ne reculent pas) et `loadTrafficReport` coupe seulement la courbe de la source arrêtée.
+ * « Tout » = depuis la plus petite date présente en base pour le site (Ga4DailyPage, GscDay), sinon l'historique par défaut de 16 mois.
+ */
+export async function resolveTrafficPeriodWithEnd(siteId: string, state: PeriodState, now: Date = new Date()): Promise<TrafficPeriodEnd> {
+  const prisma = await getPrisma();
+  const [ga4, gsc, run] = await Promise.all([
+    prisma.ga4DailyPage.aggregate({ where: { siteId }, _min: { date: true }, _max: { date: true } }),
+    prisma.gscDay.aggregate({ where: { siteId, device: "ALL" }, _max: { date: true } }),
+    prisma.seoSyncRun.findFirst({ where: { siteId, source: "GA4", status: "SUCCESS" }, orderBy: { startedAt: "desc" }, select: { rangeTo: true } }),
+  ]);
   let earliest: IsoDate | undefined;
   if (state.key === "all") {
-    const prisma = await getPrisma();
-    const [ga4, gsc] = await Promise.all([
-      prisma.ga4DailyPage.aggregate({ where: { siteId }, _min: { date: true } }),
-      prisma.gscDay.aggregate({ where: { siteId }, _min: { date: true } }),
-    ]);
-    const dates = [ga4._min.date, gsc._min.date].filter((d): d is string => !!d);
+    const anyGsc = await prisma.gscDay.aggregate({ where: { siteId }, _min: { date: true } });
+    const dates = [ga4._min.date, anyGsc._min.date].filter((d): d is string => !!d);
     if (dates.length) earliest = dates.sort()[0];
   }
-  return resolvePeriod({ key: state.key, compare: state.compare, today: todayIso(now), lagDays: GSC_LAG_DAYS, earliest });
+  const ga4Last = latestGa4Day(ga4._max.date, run?.rangeTo);
+  const lastDays: KnownLastDays = { clicks: gsc._max.date ?? null, ga4: ga4Last };
+  const input = { key: state.key, compare: state.compare, today: todayIso(now, "America/Los_Angeles"), lagDays: GSC_LAG_DAYS, earliest };
+  const latest = lastDays.clicks ?? ga4Last;
+  // Règle partagée (voir `resolveMixedSourcePeriod`) : retard normal = période décalée ; collecte arrêtée = fin théorique conservée.
+  const { period, dataEnd, stale } = resolveMixedSourcePeriod({ ...input, latest });
+  if (stale) return { period, dataEnd, source: null, lastDays };
+  return { period, dataEnd, source: dataEnd.capped ? (lastDays.clicks ? "GSC" : "GA4") : null, lastDays };
+}
+
+/** Période d'un écran SEO, fin ramenée au dernier jour importé en cas de retard normal (voir `resolveTrafficPeriodWithEnd`). */
+export async function resolveTrafficPeriod(siteId: string, state: PeriodState, now: Date = new Date()): Promise<ResolvedPeriod> {
+  return (await resolveTrafficPeriodWithEnd(siteId, state, now)).period;
 }
 
 /**
@@ -628,7 +720,7 @@ function hasGscCredentials(getEnv: () => { GSC_CREDENTIALS?: string }): boolean 
   }
 }
 
-async function loadGa4Status(siteId: string, propertyId: string | null, coveredFrom: IsoDate | null, coveredTo: IsoDate | null): Promise<Ga4Status> {
+async function loadGa4Status(siteId: string, propertyId: string | null, coveredFrom: IsoDate | null, coveredTo: IsoDate | null): Promise<{ status: Ga4Status; lastOkRangeTo: IsoDate | null }> {
   const prisma = await getPrisma();
   const { getEnv } = await import("@/lib/env");
   const { isPurgePending, REAL_RUNS } = await import("@/lib/seo/purge"); // à la demande, comme la base : la logique pure reste testable sans elle
@@ -653,13 +745,16 @@ async function loadGa4Status(siteId: string, propertyId: string | null, coveredF
       }
     : null;
   return {
-    state: deriveGa4State({ propertyId, hasCredentials: hasGscCredentials(getEnv), lastRun, lastSuccessAt }),
-    propertyId,
-    lastSuccessAt,
-    lastRun,
-    coveredFrom: coveredFrom ?? lastOk?.rangeFrom ?? null,
-    coveredTo: coveredTo ?? lastOk?.rangeTo ?? null,
-    purging,
+    status: {
+      state: deriveGa4State({ propertyId, hasCredentials: hasGscCredentials(getEnv), lastRun, lastSuccessAt }),
+      propertyId,
+      lastSuccessAt,
+      lastRun,
+      coveredFrom: coveredFrom ?? lastOk?.rangeFrom ?? null,
+      coveredTo: coveredTo ?? lastOk?.rangeTo ?? null,
+      purging,
+    },
+    lastOkRangeTo: lastOk?.rangeTo ?? null,
   };
 }
 
@@ -671,7 +766,7 @@ async function loadGa4Status(siteId: string, propertyId: string | null, coveredF
 export async function loadTrafficReport(
   siteId: string,
   period: ResolvedPeriod,
-  options: { now?: Date; maxRows?: number } = {},
+  options: { now?: Date; maxRows?: number; knownLastDays?: KnownLastDays } = {},
 ): Promise<TrafficReport | null> {
   const prisma = await getPrisma();
   const site = await prisma.site.findUnique({ where: { id: siteId } });
@@ -684,7 +779,7 @@ export async function loadTrafficReport(
 
   const cover = await prisma.ga4DailyPage.aggregate({ where: { siteId }, _min: { date: true }, _max: { date: true } });
   const ga4Available = !!propertyId && cover._min.date !== null;
-  const ga4 = await loadGa4Status(siteId, propertyId, cover._min.date, cover._max.date);
+  const { status: ga4, lastOkRangeTo } = await loadGa4Status(siteId, propertyId, cover._min.date, cover._max.date);
 
   const hasGscProperty = !!site.gscProperty?.trim();
 
@@ -693,6 +788,13 @@ export async function loadTrafficReport(
   const rule = pageScopeRule(site.scope as SiteScope, site.scopeValue);
   const source = await resolveGscSource(siteId, rule);
   const hasGscData = await queryHasGscData(siteId, cur, source);
+  // Dernier jour importé par source : au-delà, un jour n'est pas « à 0 », il n'est pas encore livré.
+  // Jours déjà lus par la résolution de la période (option `knownLastDays`) ; sinon lus ici.
+  const known = options.knownLastDays;
+  const lastClickDay = known?.clicks ?? (await queryLastGscDay(siteId, source));
+  const lastGa4Day = ga4Available ? (known ? known.ga4 : latestGa4Day(cover._max.date, lastOkRangeTo)) : null;
+  const clicksIncomplete = lastClickDay !== null && lastClickDay < cur.to;
+  const ga4Incomplete = lastGa4Day !== null && lastGa4Day < cur.to;
 
   // Intervalle qui couvre période courante + précédente pour les courbes (une seule requête par source).
   const span: DateRange = { from: prev ? prev.from : cur.from, to: cur.to };
@@ -726,19 +828,22 @@ export async function loadTrafficReport(
     previousGsc: previousGsc && keep(previousGsc),
     previousGa4: ga4Prev && ga4Prev.filter((g) => inKeys(g.landingPage)),
   });
+  // Source arrêtée avant la fin de la période : pas de variation par ligne (fenêtre incomplète contre fenêtre complète).
+  const rows = maskIncompletePrevious(crossed.rows, { gsc: clicksIncomplete, ga4: ga4Incomplete });
 
   // Courbes et indicateurs.
   const trends: TrafficTrends = {
-    sessions: ga4Days ? buildTrendSeries("sessions", "Sessions", cur, prev, ga4Days.sessions) : null,
-    conversions: ga4Days ? buildTrendSeries("conversions", "Conversions", cur, prev, ga4Days.conversions) : null,
-    clicks: clickDays ? buildTrendSeries("clicks", "Clics", cur, prev, clickDays) : null,
+    sessions: ga4Days ? buildTrendSeries("sessions", "Sessions", cur, prev, ga4Days.sessions, lastGa4Day) : null,
+    conversions: ga4Days ? buildTrendSeries("conversions", "Conversions", cur, prev, ga4Days.conversions, lastGa4Day) : null,
+    clicks: clickDays ? buildTrendSeries("clicks", "Clics", cur, prev, clickDays, lastClickDay) : null,
   };
   let kpis: TrafficKpis = { sessions: null, conversions: null, conversionRate: null, clicks: null };
   if (ga4Days) {
     const sessions = sumOver(ga4Days.sessions, cur);
     const conversions = sumOver(ga4Days.conversions, cur);
-    const prevSessions = prev ? sumOver(ga4Days.sessions, prev) : null;
-    const prevConversions = prev ? sumOver(ga4Days.conversions, prev) : null;
+    // Fenêtre courante incomplète : on ne la compare pas à une fenêtre complète (variation retirée, total des jours disponibles).
+    const prevSessions = prev && !ga4Incomplete ? sumOver(ga4Days.sessions, prev) : null;
+    const prevConversions = prev && !ga4Incomplete ? sumOver(ga4Days.conversions, prev) : null;
     kpis = {
       ...kpis,
       sessions: computeDelta(sessions, prevSessions),
@@ -746,7 +851,7 @@ export async function loadTrafficReport(
       conversionRate: computeDelta(sessions > 0 ? conversions / sessions : 0, prevSessions !== null && prevConversions !== null && prevSessions > 0 ? prevConversions / prevSessions : null),
     };
   }
-  if (clickDays) kpis = { ...kpis, clicks: computeDelta(sumOver(clickDays, cur), prev ? sumOver(clickDays, prev) : null) };
+  if (clickDays) kpis = { ...kpis, clicks: computeDelta(sumOver(clickDays, cur), prev && !clicksIncomplete ? sumOver(clickDays, prev) : null) };
 
   return {
     siteId: site.id,
@@ -757,10 +862,11 @@ export async function loadTrafficReport(
     hasGscData,
     kpis,
     trends,
-    rows: crossed.rows.slice(0, maxRows),
+    rows: rows.slice(0, maxRows),
     totalPages: ranking.keys.length,
     truncated: ranking.keys.length > maxRows,
     ga4NotSetSessions: ga4Available ? ranking.ga4NotSetSessions : 0,
     scopeRestricted: rule !== null,
+    lastDays: { clicks: lastClickDay, ga4: lastGa4Day },
   };
 }

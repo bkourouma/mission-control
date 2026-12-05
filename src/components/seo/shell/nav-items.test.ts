@@ -9,7 +9,7 @@ describe("navItems", () => {
   it("dans un site : ordre complet, Paramètres en dernier, plus aucune entrée « Bientôt »", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
-      "superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "vue-ensemble", "search-console", "trafic", "positions",
+      "superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "vue-ensemble", "search-console", "trafic", "contenus", "positions",
       "concurrents", "agent", "audit", "mots-cles", "redaction", "backlinks", "visibilite-ia", "robots", "originalite", "alertes", "actions", "rapports",
       "autopilote-site", "parametres",
     ]);
@@ -301,5 +301,24 @@ describe("switchSitePath", () => {
   });
   it("encode l'identifiant", () => {
     expect(switchSitePath("/seo/abc/agent", "a b")).toBe("/seo/a%20b/agent");
+  });
+});
+
+describe("Contenus", () => {
+  it("entrée de site active, juste après Trafic organique, absente hors site, identifiant encodé", () => {
+    const ids = navItems("abc").map((i) => i.id);
+    expect(ids.indexOf("contenus")).toBe(ids.indexOf("trafic") + 1);
+    expect(navItems("abc").find((i) => i.id === "contenus")).toMatchObject({ href: "/seo/abc/contenus", section: "site", disabled: false, label: "Contenus" });
+    expect(navItems("a b").find((i) => i.id === "contenus")?.href).toBe("/seo/a%20b/contenus");
+    expect(navItems(null).some((i) => i.id === "contenus")).toBe(false);
+  });
+
+  it("active sur /seo/<site>/contenus et ses sous-chemins, sans voler Trafic ni la vue d'ensemble", () => {
+    const items = navItems("abc");
+    expect(activeItemId(items, "/seo/abc/contenus")).toBe("contenus");
+    expect(activeItemId(items, "/seo/abc/contenus/")).toBe("contenus");
+    expect(activeItemId(items, "/seo/abc/contenus/autre")).toBe("contenus");
+    expect(activeItemId(items, "/seo/abc/contenusx")).toBe("vue-ensemble");
+    expect(activeItemId(items, "/seo/abc/trafic")).toBe("trafic");
   });
 });

@@ -22,7 +22,8 @@ import { BRAND_PARAM, parseBrandMode, type BrandFilter, type BrandMode } from "@
 import { getBrandTerms } from "@/lib/seo/gsc-brand-store";
 import { getGscBounds, getGscBrandShare, getGscOverview, getGscSyncState, type GscBrandShare } from "@/lib/seo/gsc-queries";
 import type { GscMetricKey, GscOverview } from "@/lib/seo/gsc-queries-types";
-import { GSC_LAG_DAYS, formatRangeFr, parsePeriodParams, resolvePeriod, todayIso } from "@/lib/seo/period";
+import { dataEndNote, resolveDataPeriod } from "@/lib/seo/data-end";
+import { GSC_LAG_DAYS, formatRangeFr, parsePeriodParams, todayIso } from "@/lib/seo/period";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 import { cn } from "@/lib/utils";
 import { CannibalSection, DeclineSection, StrikingSection } from "./opportunity-sections";
@@ -131,12 +132,15 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
 
   const nowIso = new Date().toISOString();
   const [bounds, syncState] = await Promise.all([getGscBounds(site.id), getGscSyncState(site.id)]);
-  const period = resolvePeriod({
+  // Période ramenée au dernier jour importé : jamais de jour tracé à 0 après la fin des données.
+  const { period, dataEnd } = resolveDataPeriod({
     ...state,
     today: todayIso(new Date(), "America/Los_Angeles"),
     lagDays: GSC_LAG_DAYS,
     earliest: bounds.earliest ?? undefined,
+    latest: bounds.latest,
   });
+  const endNote = dataEndNote(dataEnd, "Google");
 
   const banner = <SyncBanner siteId={site.id} state={syncState} archived={archived} nowIso={nowIso} />;
   const hasAnyData = bounds.latest !== null;
@@ -179,10 +183,13 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
   const view = screenState({ gscProperty: site.gscProperty, hasAnyData, periodHasData: baseOverview.hasData });
 
   const periodLine = (
-    <p className="text-sm text-muted-foreground">
-      <span className="font-medium text-foreground">{formatRangeFr(period.current)}</span> ({period.days} {period.days > 1 ? "jours" : "jour"})
-      {period.previous ? <> · comparé à {formatRangeFr(period.previous)}</> : period.key === "all" ? " · pas de comparaison pour tout l'historique" : " · sans comparaison"}
-    </p>
+    <div className="space-y-1">
+      <p className="text-sm text-muted-foreground">
+        <span className="font-medium text-foreground">{formatRangeFr(period.current)}</span> ({period.days} {period.days > 1 ? "jours" : "jour"})
+        {period.previous ? <> · comparé à {formatRangeFr(period.previous)}</> : period.key === "all" ? " · pas de comparaison pour tout l'historique" : " · sans comparaison"}
+      </p>
+      {endNote ? <p className="text-xs text-muted-foreground">{endNote}</p> : null}
+    </div>
   );
 
   if (view === "empty-period") {
@@ -202,11 +209,11 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
 
   const brandControls = (
     <div className="min-w-0 space-y-3">
-      <BrandToggle mode={effectiveMode} hasTerms={hasTerms} />
+      <BrandToggle mode={effectiveMode} hasTerms={hasTerms} siteId={site.id} />
       <details open={!hasTerms} className="rounded-xl border border-border bg-card p-3 sm:p-4">
         <summary className="cursor-pointer rounded-sm text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60">Termes de marque</summary>
         <div className="mt-3">
-          <BrandTermsSection siteId={site.id} initial={brandDto ?? undefined} />
+          <BrandTermsSection siteId={site.id} initial={brandDto ?? undefined} hideHeading />
         </div>
       </details>
     </div>

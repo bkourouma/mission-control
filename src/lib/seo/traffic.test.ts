@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTrendSeries, crossLandingPages, deriveGa4State, rankLandingKeys, type Ga4PageAgg, type GscPageAgg } from "@/lib/seo/traffic";
+import { buildTrendSeries, crossLandingPages, deriveGa4State, maskIncompletePrevious, rankLandingKeys, type Ga4PageAgg, type GscPageAgg } from "@/lib/seo/traffic";
 
 const gsc = (page: string, clicks: number, impressions: number, avgPosition: number, extra: Partial<GscPageAgg> = {}): GscPageAgg => ({
   page,
@@ -263,5 +263,52 @@ describe("buildTrendSeries : courbe sans trou", () => {
     const s = buildTrendSeries("clicks", "Clics", { from: "2026-10-01", to: "2026-10-01" }, null, new Map());
     expect(s.points).toEqual([{ date: "2026-10-01", value: 0 }]);
     expect(s.previous).toBeUndefined();
+  });
+});
+
+describe("buildTrendSeries : dernier jour importé", () => {
+  const cur = { from: "2026-10-04", to: "2026-10-08" };
+  const prev = { from: "2026-09-29", to: "2026-10-03" };
+  const data = new Map([["2026-09-30", 4], ["2026-10-04", 7], ["2026-10-07", 2]]);
+
+  it("aucun point après le dernier jour importé", () => {
+    const s = buildTrendSeries("clicks", "Clics", cur, prev, data, "2026-10-06");
+    expect(s.points.map((p) => p.date)).toEqual(["2026-10-04", "2026-10-05", "2026-10-06"]);
+    expect(s.points.map((p) => p.value)).toEqual([7, 0, 0]);
+    expect(s.previous).toHaveLength(5); // la période précédente est complète
+  });
+
+  it("un jour vide au milieu reste un vrai 0 ; sans dernier jour connu, rien n'est coupé", () => {
+    const full = buildTrendSeries("clicks", "Clics", cur, null, data, "2026-10-08");
+    expect(full.points.map((p) => p.value)).toEqual([7, 0, 0, 2, 0]);
+    expect(buildTrendSeries("clicks", "Clics", cur, null, data).points).toHaveLength(5);
+  });
+
+  it("dernier jour avant le début de la période : courbe vide", () => {
+    expect(buildTrendSeries("clicks", "Clics", cur, null, data, "2026-10-01").points).toEqual([]);
+  });
+});
+
+
+describe("maskIncompletePrevious : variation par ligne d'une source incomplète", () => {
+  const rows = crossLandingPages({
+    gsc: [{ page: "https://exemple.com/a", clicks: 5, impressions: 50, positionSum: 100, queryCount: 1, topQueries: [] }],
+    ga4: [{ landingPage: "/a", sessions: 7, conversions: 1 }],
+    previousGsc: [{ page: "https://exemple.com/a", clicks: 9, impressions: 90, positionSum: 100, queryCount: 0, topQueries: [] }],
+    previousGa4: [{ landingPage: "/a", sessions: 12, conversions: 2 }],
+  }).rows;
+
+  it("GA4 incomplet : sessions et conversions précédentes à null, le reste intact", () => {
+    const masked = maskIncompletePrevious(rows, { gsc: false, ga4: true });
+    expect(masked[0].previous).toEqual({ clicks: 9, impressions: 90, sessions: null, conversions: null });
+    expect(masked[0].sessions).toBe(7);
+  });
+  it("Search Console incomplète : clics et impressions précédents à null", () => {
+    expect(maskIncompletePrevious(rows, { gsc: true, ga4: false })[0].previous).toEqual({ clicks: null, impressions: null, sessions: 12, conversions: 2 });
+  });
+  it("rien d'incomplet : mêmes lignes ; sans comparaison : inchangé", () => {
+    expect(maskIncompletePrevious(rows, { gsc: false, ga4: false })).toBe(rows);
+    const noCompare = crossLandingPages({ gsc: [], ga4: null }).rows;
+    expect(maskIncompletePrevious(noCompare, { gsc: true, ga4: true })).toEqual(noCompare);
   });
 });

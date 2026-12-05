@@ -14,7 +14,7 @@ type Ctx = RouteContext<"/api/seo/[siteId]/contenus">;
  * JSON `{ sources, audit, windows, total, page, pageCount, pageSize, counts, rows }` ; avec `format=csv`, toutes les lignes
  * filtrées et triées (20 000 au plus) en CSV.
  */
-// `RouteContext` est un type global généré par Next (`next typegen`) : il types `ctx.params`.
+// `RouteContext` est un type global généré par Next (`next typegen`) : il type `ctx.params`.
 export const GET = apiHandler(async (req: Request, ctx: Ctx) => {
   const { siteId } = await ctx.params;
   const sp = new URL(req.url).searchParams;

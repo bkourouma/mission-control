@@ -4,6 +4,7 @@ import { overviewLinks } from "@/lib/seo/dashboard-overview";
 import { buildInsights } from "./assemble";
 import { loadAudit, loadBrand, loadKeywordExits, loadPageExits, loadSiteTotals, loadTopNoClick } from "./loader";
 import { insightWindows } from "./windows";
+import type { IsoDate } from "@/lib/seo/types";
 import type { Insight, InsightsInput } from "./types";
 
 /**
@@ -11,13 +12,13 @@ import type { Insight, InsightsInput } from "./types";
  * Une lecture qui échoue désactive sa règle ; si TOUTES les lectures échouent, l'erreur est relancée (l'appelant affiche
  * son état d'erreur). Site inconnu : erreur 404.
  */
-export async function computeInsights(siteId: string, now: Date = new Date()): Promise<Insight[]> {
+export async function computeInsights(siteId: string, now: Date = new Date(), options: { latest?: IsoDate | null } = {}): Promise<Insight[]> {
   const site = await prisma.site.findUnique({
     where: { id: siteId },
     select: { name: true, brandTerms: true, gscProperty: true, ga4PropertyId: true, umamiWebsiteId: true },
   });
   if (!site) throw notFound("Site");
-  const w = insightWindows(now);
+  const w = insightWindows(now, options.latest);
   const l = overviewLinks(siteId);
   const settled = await Promise.allSettled([
     loadBrand(siteId, site.brandTerms, site.name, w),

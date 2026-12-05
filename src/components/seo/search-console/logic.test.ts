@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { GscSyncRunInfo, GscSyncState } from "@/lib/seo/gsc-queries-types";
 import {
+  ACTION_TABS,
+  applyTextFilter,
+  parseActionTab,
+  withActionTabParam,
+  brandNoteText,
+  brandShareChange,
+  matchesTextFilter,
+  pageBrandShare,
   countryName,
   denseCtrPoints,
   describeSync,
@@ -230,5 +238,52 @@ describe("sondage de la collecte", () => {
     // Rien de nouveau : on continue à sonder.
     expect(syncJustEnded({ wasRunning: false, initialLatestId: "r2", next: done })).toBe(false);
     expect(syncJustEnded({ wasRunning: false, initialLatestId: null, next: state() })).toBe(false);
+  });
+});
+
+describe("marque et filtre texte", () => {
+  it("brandNoteText", () => {
+    expect(brandNoteText("all")).toBeNull();
+    expect(brandNoteText("brand")).toContain("de marque");
+    expect(brandNoteText("nonbrand")).toContain("hors marque");
+    expect(brandNoteText("brand")).toContain("masquées par Google");
+  });
+  it("pageBrandShare", () => {
+    expect(pageBrandShare(5, 20)).toBe(0.25);
+    expect(pageBrandShare(undefined, 20)).toBe(0);
+    expect(pageBrandShare(5, 0)).toBeNull();
+    expect(pageBrandShare(30, 20)).toBe(1);
+  });
+  it("brandShareChange en points", () => {
+    expect(brandShareChange(0.5, 0.4)).toBeCloseTo(10);
+    expect(brandShareChange(null, 0.4)).toBeNull();
+    expect(brandShareChange(0.4, null)).toBeNull();
+  });
+  it("matchesTextFilter : sans accent ni casse, champ vide = tout", () => {
+    expect(matchesTextFilter("Café Olympique", "contains", "cafe")).toBe(true);
+    expect(matchesTextFilter("Café Olympique", "excludes", "CAFÉ")).toBe(false);
+    expect(matchesTextFilter("abc", "excludes", "zzz")).toBe(true);
+    expect(matchesTextFilter("abc", "contains", "  ")).toBe(true);
+    expect(matchesTextFilter("abc", "excludes", "")).toBe(true);
+  });
+  it("applyTextFilter", () => {
+    const rows = ["immo avis", "location", "Immo prix"];
+    expect(applyTextFilter(rows, (r) => r, "contains", "immo")).toEqual(["immo avis", "Immo prix"]);
+    expect(applyTextFilter(rows, (r) => r, "excludes", "immo")).toEqual(["location"]);
+    expect(applyTextFilter(rows, (r) => r, "excludes", "")).toEqual(rows);
+  });
+});
+
+describe("onglet « À traiter » (paramètre action)", () => {
+  it("lit l'onglet, valeur inconnue ou absente = À portée de main", () => {
+    expect(ACTION_TABS).toEqual(["portee", "cannibalisation", "declin"]);
+    expect(parseActionTab("declin")).toBe("declin");
+    expect(parseActionTab([" Cannibalisation "])).toBe("cannibalisation");
+    expect(parseActionTab("autre")).toBe("portee");
+    expect(parseActionTab(undefined)).toBe("portee");
+  });
+  it("pose l'onglet dans l'URL en gardant les autres paramètres, retire la valeur par défaut", () => {
+    expect(withActionTabParam("periode=7d&marque=hors-marque", "declin").toString()).toBe("periode=7d&marque=hors-marque&action=declin");
+    expect(withActionTabParam("periode=7d&action=declin", "portee").toString()).toBe("periode=7d");
   });
 });

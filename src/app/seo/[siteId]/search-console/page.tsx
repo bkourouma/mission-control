@@ -3,11 +3,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { Archive, CalendarX, Hourglass, Search, type LucideIcon } from "lucide-react";
+import { BrandTermsSection } from "@/components/seo/search-console/brand-terms-section";
+import { ActionTabs } from "@/components/seo/search-console/action-tabs";
+import { BrandToggle } from "@/components/seo/search-console/brand-toggle";
 import { DimensionTabs } from "@/components/seo/search-console/dimension-tables";
-import { ONGLET_PARAM, kpiChange, parseOnglet, screenState, sparkValues } from "@/components/seo/search-console/logic";
+import { ACTION_PARAM, ONGLET_PARAM, brandNoteText, brandShareChange, kpiChange, parseActionTab, parseOnglet, screenState, sparkValues } from "@/components/seo/search-console/logic";
 import { MetricTrend } from "@/components/seo/search-console/metric-trend";
 import { SyncBanner } from "@/components/seo/search-console/sync-banner";
-import { formatCount, formatPercent, formatPosition } from "@/components/seo/ui/format";
+import { formatCount, formatPercent, formatPosition, pointsUnit } from "@/components/seo/ui/format";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { PeriodPicker } from "@/components/seo/ui/period-picker";
 import { ScopeNote } from "@/components/seo/ui/scope-note";
@@ -15,11 +18,14 @@ import { SectionHeader } from "@/components/seo/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { prisma } from "@/lib/db";
-import { getGscBounds, getGscOverview, getGscSyncState } from "@/lib/seo/gsc-queries";
+import { BRAND_PARAM, parseBrandMode, type BrandFilter, type BrandMode } from "@/lib/seo/gsc-brand";
+import { getBrandTerms } from "@/lib/seo/gsc-brand-store";
+import { getGscBounds, getGscBrandShare, getGscOverview, getGscSyncState, type GscBrandShare } from "@/lib/seo/gsc-queries";
 import type { GscMetricKey, GscOverview } from "@/lib/seo/gsc-queries-types";
 import { GSC_LAG_DAYS, formatRangeFr, parsePeriodParams, resolvePeriod, todayIso } from "@/lib/seo/period";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 import { cn } from "@/lib/utils";
+import { CannibalSection, DeclineSection, StrikingSection } from "./opportunity-sections";
 import { CtrSection, DimensionSection, MoversSection } from "./sections";
 
 export const metadata: Metadata = { title: "Search Console" };
@@ -52,7 +58,7 @@ function SectionSkeleton({ className }: { className: string }) {
   return <Skeleton className={cn("w-full rounded-lg", className)} aria-busy="true" />;
 }
 
-function Kpis({ overview, period }: { overview: GscOverview; period: ResolvedPeriod }) {
+function Kpis({ overview, period, brandShare, hasTerms }: { overview: GscOverview; period: ResolvedPeriod; brandShare: GscBrandShare; hasTerms: boolean }) {
   const comparing = period.previous !== null;
   const spark = (m: GscMetricKey) => ({
     sparkline: sparkValues(overview.series[m].points, m),
@@ -60,8 +66,9 @@ function Kpis({ overview, period }: { overview: GscOverview; period: ResolvedPer
   });
   const t = overview.totals;
   const posChange = kpiChange(t.position, comparing);
+  const shareDiff = comparing ? brandShareChange(brandShare.share, brandShare.previousShare) : null;
   return (
-    <section aria-label="Indicateurs clés" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <section aria-label="Indicateurs clés" className="grid grid-cols-2 gap-3 lg:grid-cols-5">
       <KpiCard label="Clics" help="Nombre de fois où un internaute a cliqué sur votre site depuis les résultats de Google." value={formatCount(t.clicks.current, { compact: true })} change={kpiChange(t.clicks, comparing)} {...spark("clicks")} />
       <KpiCard label="Impressions" help="Nombre de fois où une page de votre site est apparue dans les résultats de Google, même sans clic." value={formatCount(t.impressions.current, { compact: true })} change={kpiChange(t.impressions, comparing)} {...spark("impressions")} />
       <KpiCard label="CTR" help="Taux de clic : clics divisés par impressions. Plus il est élevé, plus vos titres et extraits donnent envie de cliquer." value={formatPercent(t.ctr.current, 1)} change={kpiChange(t.ctr, comparing)} {...spark("ctr")} />
@@ -76,6 +83,15 @@ function Kpis({ overview, period }: { overview: GscOverview; period: ResolvedPer
         hint="Plus petit = mieux classé"
         {...spark("position")}
       />
+      <KpiCard
+        label="Part de la marque dans les clics"
+        value={hasTerms && brandShare.share !== null ? formatPercent(brandShare.share, 1) : "—"}
+        {...(comparing && shareDiff !== null
+          ? { change: shareDiff, deltaMode: "absolute" as const, deltaAbsolute: shareDiff, deltaUnit: pointsUnit(shareDiff) }
+          : {})}
+        help="Part des clics venant de recherches qui contiennent votre nom ou vos termes de marque. Les clics des requêtes masquées par Google ne sont pas comptés comme marque."
+        hint={hasTerms ? (brandShare.share === null ? "Aucun clic sur cette période" : undefined) : "Ajoutez vos termes de marque pour la calculer"}
+      />
     </section>
   );
 }
@@ -89,6 +105,8 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
   const hasProperty = Boolean(site.gscProperty?.trim());
   const state = parsePeriodParams(search);
   const onglet = parseOnglet(search[ONGLET_PARAM]);
+  const actionTab = parseActionTab(search[ACTION_PARAM]);
+  const brandMode: BrandMode = parseBrandMode(search[BRAND_PARAM]);
 
   const header = (
     <div className="min-w-0 space-y-3">
@@ -145,9 +163,20 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
 
   const comparing = period.previous !== null;
   // Lecture légère (GscDay) : le haut de page. Les lectures lourdes se font dans les sections, sous <Suspense>.
-  const overview = await getGscOverview(site.id, period);
+  const brandDto = await getBrandTerms(site.id);
+  const brandTerms = brandDto?.terms ?? [];
+  const hasTerms = brandTerms.length > 0;
+  // Sans terme enregistré, le filtre de marque est ignoré (la bascule est désactivée) : aucune requête ne serait « de marque ».
+  const effectiveMode: BrandMode = hasTerms ? brandMode : "all";
+  const brand: BrandFilter | null = effectiveMode === "all" ? null : { mode: effectiveMode, terms: brandTerms };
+  const baseOverview = await getGscOverview(site.id, period);
+  // La vue d'ensemble « Tout » n'est lue qu'une fois : ses clics servent de total à la part de marque ; le filtre de marque en lit une seconde.
+  const [brandShare, overview] = await Promise.all([
+    getGscBrandShare(site.id, period, brandTerms, baseOverview.totals.clicks),
+    brand ? getGscOverview(site.id, period, { brand }) : Promise.resolve(baseOverview),
+  ]);
 
-  const view = screenState({ gscProperty: site.gscProperty, hasAnyData, periodHasData: overview.hasData });
+  const view = screenState({ gscProperty: site.gscProperty, hasAnyData, periodHasData: baseOverview.hasData });
 
   const periodLine = (
     <p className="text-sm text-muted-foreground">
@@ -171,23 +200,79 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
     );
   }
 
+  const brandControls = (
+    <div className="min-w-0 space-y-3">
+      <BrandToggle mode={effectiveMode} hasTerms={hasTerms} />
+      <details open={!hasTerms} className="rounded-xl border border-border bg-card p-3 sm:p-4">
+        <summary className="cursor-pointer rounded-sm text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60">Termes de marque</summary>
+        <div className="mt-3">
+          <BrandTermsSection siteId={site.id} initial={brandDto ?? undefined} />
+        </div>
+      </details>
+    </div>
+  );
+  const brandNote = brandNoteText(effectiveMode);
+  // Les onglets « À traiter » attendent toujours un filtre (« all » = aucune restriction).
+  const actionBrand: BrandFilter = brand ?? { mode: "all", terms: brandTerms };
+
+  if (brand && !overview.hasData) {
+    return (
+      <div className="min-w-0 space-y-6 p-4 md:p-6">
+        {header}
+        {periodLine}
+        {brandControls}
+        {banner}
+        <Notice icon={Search} title={brand.mode === "brand" ? "Aucune requête de marque sur cette période" : "Aucune requête hors marque sur cette période"}>
+          <p>
+            {brand.mode === "brand"
+              ? "Aucune recherche de cette période ne contient vos termes de marque. Vérifiez la liste des termes, ou choisissez « Tout » pour revoir l'ensemble des requêtes."
+              : "Toutes les recherches de cette période contiennent vos termes de marque. Choisissez « Tout » pour revoir l'ensemble des requêtes."}
+          </p>
+        </Notice>
+      </div>
+    );
+  }
+
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6">
       {header}
       {periodLine}
+      {brandControls}
+      {brandNote ? (
+        <p role="note" className="-mt-3 text-xs text-muted-foreground">
+          {brandNote}
+        </p>
+      ) : null}
       <ScopeNote scopeRestricted={overview.scopeRestricted} className="-mt-3" />
       {banner}
 
-      <Kpis overview={overview} period={period} />
+      <Kpis overview={overview} period={period} brandShare={brandShare} hasTerms={hasTerms} />
 
       <Panel title="Tendance" description="Un indicateur à la fois, jour par jour.">
         <MetricTrend series={overview.series} comparing={comparing} />
       </Panel>
 
+      <Panel
+        title="À traiter"
+        description="Les pistes les plus rentables : requêtes proches du top 3, pages qui se disputent une même requête, pages qui perdent des clics."
+      >
+        <ActionTabs active={actionTab}>
+          <Suspense key={`action-${actionTab}-${period.key}-${effectiveMode}`} fallback={<SectionSkeleton className="h-96" />}>
+            {actionTab === "portee" ? (
+              <StrikingSection siteId={site.id} period={period} brand={actionBrand} />
+            ) : actionTab === "cannibalisation" ? (
+              <CannibalSection siteId={site.id} period={period} brand={actionBrand} />
+            ) : (
+              <DeclineSection siteId={site.id} brand={actionBrand} />
+            )}
+          </Suspense>
+        </ActionTabs>
+      </Panel>
+
       <Panel title="Détail" description="Triez, cherchez et exportez : les chiffres sont ceux de la période affichée.">
         <DimensionTabs active={onglet}>
-          <Suspense key={`${onglet}-${period.key}-${comparing}`} fallback={<SectionSkeleton className="h-96" />}>
-            <DimensionSection siteId={site.id} period={period} onglet={onglet} />
+          <Suspense key={`${onglet}-${period.key}-${comparing}-${effectiveMode}`} fallback={<SectionSkeleton className="h-96" />}>
+            <DimensionSection siteId={site.id} period={period} onglet={onglet} brand={brand} brandTerms={brandTerms} />
           </Suspense>
         </DimensionTabs>
       </Panel>
@@ -196,15 +281,15 @@ export default async function SeoSearchConsolePage({ params, searchParams }: Pag
         title="CTR par position"
         description="Plus une page est haute dans Google, plus elle est cliquée : la 1re position capte en général le plus de clics, puis le taux chute vite. Une colonne anormalement basse signale un titre ou un extrait à améliorer."
       >
-        <Suspense fallback={<SectionSkeleton className="h-56" />}>
-          <CtrSection siteId={site.id} period={period} />
+        <Suspense key={`ctr-${period.key}-${effectiveMode}`} fallback={<SectionSkeleton className="h-56" />}>
+          <CtrSection siteId={site.id} period={period} brand={brand} />
         </Suspense>
       </Panel>
 
       <Panel title="Hausses et baisses" description="Variation des clics entre la période précédente et la période affichée.">
         {comparing ? (
-          <Suspense fallback={<SectionSkeleton className="h-64" />}>
-            <MoversSection siteId={site.id} period={period} />
+          <Suspense key={`movers-${period.key}-${effectiveMode}`} fallback={<SectionSkeleton className="h-64" />}>
+            <MoversSection siteId={site.id} period={period} brand={brand} />
           </Suspense>
         ) : (
           <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">

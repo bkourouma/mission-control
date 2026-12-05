@@ -4,7 +4,8 @@ import { CtrByPosition } from "@/components/seo/search-console/ctr-by-position";
 import { DimensionTable } from "@/components/seo/search-console/dimension-tables";
 import { ongletDimension, type Onglet } from "@/components/seo/search-console/logic";
 import { Movers } from "@/components/seo/search-console/movers";
-import { getGscCtrByPosition, getGscDimension, getGscMovers } from "@/lib/seo/gsc-queries";
+import { getGscCtrByPosition, getGscDimension, getGscMovers, getGscPageBrandClicks } from "@/lib/seo/gsc-queries";
+import type { BrandFilter } from "@/lib/seo/gsc-brand";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 
 /**
@@ -44,22 +45,47 @@ async function guarded(section: string, read: () => Promise<React.ReactNode>): P
 }
 
 /** Tableau de l'onglet actif (seule dimension lue). */
-export async function DimensionSection({ siteId, period, onglet }: { siteId: string; period: ResolvedPeriod; onglet: Onglet }) {
+export async function DimensionSection({
+  siteId,
+  period,
+  onglet,
+  brand,
+  brandTerms = [],
+}: {
+  siteId: string;
+  period: ResolvedPeriod;
+  onglet: Onglet;
+  /** Filtre de marque (mode « Tout » ou absent : lecture inchangée). */
+  brand?: BrandFilter | null;
+  /** Termes enregistrés (colonnes « Marque » et « Part marque » ; vide : masquées). */
+  brandTerms?: readonly string[];
+}) {
   const dimension = ongletDimension(onglet);
   return guarded("dimension", async () => {
-    const result = await getGscDimension(siteId, period, dimension);
-    return <DimensionTable dimension={dimension} result={result} compare={period.previous !== null} />;
+    const result = await getGscDimension(siteId, period, dimension, { brand });
+    let pageBrandClicks: Record<string, number> | undefined;
+    // Mode filtré : les clics de la page sont déjà ceux de marque (ou hors marque), la part n'aurait plus de sens.
+    if (dimension === "page" && brandTerms.length > 0 && !brand) {
+      const map = await getGscPageBrandClicks(
+        siteId,
+        period,
+        brandTerms,
+        result.rows.map((r) => r.key),
+      );
+      pageBrandClicks = Object.fromEntries(map);
+    }
+    return <DimensionTable dimension={dimension} result={result} compare={period.previous !== null} brandTerms={brandTerms} pageBrandClicks={pageBrandClicks} />;
   });
 }
 
-export async function CtrSection({ siteId, period }: { siteId: string; period: ResolvedPeriod }) {
-  return guarded("ctr", async () => <CtrByPosition points={await getGscCtrByPosition(siteId, period)} />);
+export async function CtrSection({ siteId, period, brand }: { siteId: string; period: ResolvedPeriod; brand?: BrandFilter | null }) {
+  return guarded("ctr", async () => <CtrByPosition points={await getGscCtrByPosition(siteId, period, { brand })} />);
 }
 
 /** Hausses et baisses : à n'afficher que si la comparaison est active. */
-export async function MoversSection({ siteId, period }: { siteId: string; period: ResolvedPeriod }) {
+export async function MoversSection({ siteId, period, brand }: { siteId: string; period: ResolvedPeriod; brand?: BrandFilter | null }) {
   return guarded("hausses-baisses", async () => {
-    const [queries, pages] = await Promise.all([getGscMovers(siteId, period, "query"), getGscMovers(siteId, period, "page")]);
+    const [queries, pages] = await Promise.all([getGscMovers(siteId, period, "query", { brand }), getGscMovers(siteId, period, "page", { brand })]);
     return <Movers queries={queries} pages={pages} />;
   });
 }

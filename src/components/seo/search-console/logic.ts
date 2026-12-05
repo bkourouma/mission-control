@@ -3,6 +3,7 @@
  * points du graphique « CTR par position ». Aucun React ici : tout est testé dans logic.test.ts.
  */
 import type { GscCtrPoint, GscDimension, GscMetricDelta, GscMetricKey, GscSyncState, GscTrendPoint } from "@/lib/seo/gsc-queries-types";
+import type { BrandMode } from "@/lib/seo/gsc-brand";
 import type { TrendPoint } from "@/lib/seo/types";
 
 // ── Pays ─────────────────────────────────────────────────────
@@ -232,6 +233,32 @@ export function withOngletParam(base: URLSearchParams | string, onglet: Onglet):
   return params;
 }
 
+// ── Onglet « À traiter » (paramètre d'URL `action`) ─────────
+
+export const ACTION_PARAM = "action";
+export type ActionTab = "portee" | "cannibalisation" | "declin";
+export const DEFAULT_ACTION_TAB: ActionTab = "portee";
+export const ACTION_TABS: readonly ActionTab[] = ["portee", "cannibalisation", "declin"];
+export const ACTION_TAB_LABELS: Record<ActionTab, string> = {
+  portee: "À portée de main",
+  cannibalisation: "Cannibalisation",
+  declin: "Contenus en déclin",
+};
+
+/** Valeur brute du paramètre `action` → onglet « À traiter » ; toute valeur inconnue donne l'onglet par défaut. */
+export function parseActionTab(raw: string | string[] | null | undefined): ActionTab {
+  const value = (Array.isArray(raw) ? raw[0] : raw)?.trim().toLowerCase();
+  return ACTION_TABS.find((t) => t === value) ?? DEFAULT_ACTION_TAB;
+}
+
+/** Copie des paramètres avec `action` posé ; l'onglet par défaut est retiré de l'URL, les autres paramètres sont conservés. */
+export function withActionTabParam(base: URLSearchParams | string, tab: ActionTab): URLSearchParams {
+  const params = new URLSearchParams(typeof base === "string" ? base : base.toString());
+  if (tab === DEFAULT_ACTION_TAB) params.delete(ACTION_PARAM);
+  else params.set(ACTION_PARAM, tab);
+  return params;
+}
+
 // ── Indicateurs clés ─────────────────────────────────────────
 
 /**
@@ -264,4 +291,44 @@ export function shouldPoll(input: { archived: boolean; running: boolean; optimis
 export function syncJustEnded(input: { wasRunning: boolean; initialLatestId: string | null; next: GscSyncState }): boolean {
   if (input.next.running) return false;
   return input.wasRunning || (input.next.latest !== null && input.next.latest.id !== input.initialLatestId);
+}
+
+// ── Marque ───────────────────────────────────────────────────
+
+/** Note sous la période quand le filtre de marque est actif (null pour « Tout »). */
+export function brandNoteText(mode: BrandMode): string | null {
+  if (mode === "all") return null;
+  return `Chiffres limités aux requêtes ${mode === "brand" ? "de marque" : "hors marque"} ; les recherches masquées par Google ne sont pas comptées.`;
+}
+
+/** Part de la marque (fraction 0..1) ; null sans clic. Bornée à 1. */
+export function pageBrandShare(brandClicks: number | undefined, clicks: number): number | null {
+  if (!(clicks > 0)) return null;
+  return Math.min(1, Math.max(0, (brandClicks ?? 0) / clicks));
+}
+
+/** Écart de part de marque en points de pourcentage (courant - précédent) ; null si l'un des deux manque. */
+export function brandShareChange(share: number | null, previousShare: number | null): number | null {
+  if (share === null || previousShare === null) return null;
+  return (share - previousShare) * 100;
+}
+
+export type TextFilterMode = "contains" | "excludes";
+export const TEXT_FILTER_MODES: ReadonlyArray<{ value: TextFilterMode; label: string }> = [
+  { value: "contains", label: "contient" },
+  { value: "excludes", label: "ne contient pas" },
+];
+
+const foldFilter = (s: string): string => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+
+/** Filtre texte (sans accents ni casse). Champ vide : tout passe. */
+export function matchesTextFilter(text: string, mode: TextFilterMode, needle: string): boolean {
+  const n = foldFilter(needle);
+  if (!n) return true;
+  const has = foldFilter(text).includes(n);
+  return mode === "contains" ? has : !has;
+}
+
+export function applyTextFilter<T>(rows: readonly T[], getText: (row: T) => string, mode: TextFilterMode, needle: string): T[] {
+  return foldFilter(needle) ? rows.filter((r) => matchesTextFilter(getText(r), mode, needle)) : [...rows];
 }

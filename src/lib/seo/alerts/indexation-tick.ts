@@ -32,7 +32,7 @@ export async function seoIndexationAlertsTick(deps: { now?: Date } = {}): Promis
       }
       const [status, openAlerts] = await Promise.all([getSiteIndexationStatus(site.id, { now }), loadOpenAlerts(site.id, INDEXATION_EVAL_KINDS)]);
       const result = buildIndexationCandidates({ siteId: site.id, status, openAlerts });
-      const s = await reconcileAlerts({ siteId: site.id, kinds: INDEXATION_EVAL_KINDS, candidates: result.candidates, keepKeys: result.keepKeys, now });
+      const s = await reconcileAlerts({ siteId: site.id, kinds: INDEXATION_EVAL_KINDS, candidates: result.candidates, keepKeys: result.keepKeys, returnedKeys: result.returnedKeys, now });
       changed += s.created + s.reopened + s.resolved;
     } catch (e) {
       // Un site en échec n'arrête pas les autres ; le message brut n'est jamais journalisé (il pourrait contenir une adresse).

@@ -9,6 +9,9 @@
  *    aucune alerte tant que son adresse de référence n'a pas été inspectée.
  *  - Exclusion constatée mais inspection périmée : l'alerte déjà ouverte est gardée telle quelle, aucune n'est créée.
  *  - Page indexée, jamais inspectée ou verdict non communiqué : rien (l'alerte ouverte est résolue par l'enregistrement).
+ *  - Page vue indexée (inspection récente) : sa clé est rendue dans `returnedKeys`. Si elle est ensuite de nouveau exclue,
+ *    l'alerte résolue se rouvre RÉARMÉE avec le texte `reentry` (« de nouveau exclue ») et un nouveau message part ; un
+ *    verdict inconnu, une inspection périmée ou un interrupteur coupé ne comptent jamais comme un retour dans l'index.
  */
 import { exclusionCauseLabel, exclusionChecksFor, exclusionExplanation, formatInstantDayFr } from "@/lib/seo/indexation/labels";
 import type { PageIndexationStatus, SiteIndexationStatus } from "@/lib/seo/indexation/status";
@@ -37,7 +40,10 @@ export function indexationSubject(domain: string, path: string): string {
   return `https://${host}${path}`;
 }
 
-function candidate(siteId: string, domain: string, page: PageIndexationStatus): AlertCandidate {
+/** Phrase ajoutée à la note quand une page revient dans l'index puis en ressort. */
+export const REENTRY_SENTENCE = "Cette page était revenue dans l’index de Google ; elle en est de nouveau exclue.";
+
+function candidate(siteId: string, domain: string, page: PageIndexationStatus, reentryActive: boolean): AlertCandidate {
   const subject = indexationSubject(domain, page.path);
   const reason = page.reason ?? "raison non communiquée";
   const title = page.isHome
@@ -48,13 +54,21 @@ function candidate(siteId: string, domain: string, page: PageIndexationStatus): 
   const firstCheck = exclusionChecksFor(page)[0];
   const items = [{ label: cut(`${CAUSE_PREFIX}${exclusionCauseLabel(page)}.`, MAX_ITEM) }];
   if (firstCheck) items.push({ label: cut(`${FIRST_CHECK_PREFIX}${firstCheck}`, MAX_ITEM) });
+  const base = { title: cut(title, MAX_TITLE), detail: { page: subject.slice(0, 2000), items, note: cut(note, MAX_NOTE) } satisfies AlertDetail };
+  const reTitle = page.isHome ? `Page d'accueil de nouveau exclue de l'index Google : ${reason}` : `Page de nouveau exclue de l'index Google : ${page.path} (${reason})`;
+  const reentry = {
+    title: cut(reTitle, MAX_TITLE),
+    detail: { ...base.detail, before: "dans l'index", after: "exclue", note: cut(`${REENTRY_SENTENCE} ${note}`, MAX_NOTE), reentry: true } satisfies AlertDetail,
+  };
+  const shown = reentryActive ? reentry : base;
   return {
     dedupKey: pageNotIndexedKey({ siteId, url: subject }),
     kind: "page_not_indexed",
     subject,
-    title: cut(title, MAX_TITLE),
-    detail: { page: subject.slice(0, 2000), items, note: cut(note, MAX_NOTE) },
+    title: shown.title,
+    detail: shown.detail,
     severity: page.isHome ? "critical" : "warning",
+    reentry,
   };
 }
 
@@ -65,18 +79,24 @@ export function buildIndexationCandidates(o: {
 }): EvaluationResult {
   const candidates: AlertCandidate[] = [];
   const keepKeys: string[] = [];
-  const open = new Set(o.openAlerts.filter((a) => a.kind === "page_not_indexed").map((a) => a.dedupKey));
+  const returnedKeys: string[] = [];
+  const mine = o.openAlerts.filter((a) => a.kind === "page_not_indexed");
+  const open = new Set(mine.map((a) => a.dedupKey));
+  const reentryOpen = new Set(mine.filter((a) => a.detail.reentry === true).map((a) => a.dedupKey));
   for (const page of o.status.pages) {
+    const key = pageNotIndexedKey({ siteId: o.siteId, url: indexationSubject(o.status.domain, page.path) });
     if (page.state === "excluded") {
-      candidates.push(candidate(o.siteId, o.status.domain, page));
+      candidates.push(candidate(o.siteId, o.status.domain, page, reentryOpen.has(key)));
       continue;
     }
-    if (page.state === "stale" && page.lastKnown === "excluded") {
-      const key = pageNotIndexedKey({ siteId: o.siteId, url: indexationSubject(o.status.domain, page.path) });
-      if (open.has(key)) keepKeys.push(key);
+    // Vue indexée par une inspection récente : le seul retour constaté dans l'index (jamais « inconnu » ni « périmé »).
+    if (page.state === "indexed") {
+      returnedKeys.push(key);
+      continue;
     }
+    if (page.state === "stale" && page.lastKnown === "excluded" && open.has(key)) keepKeys.push(key);
   }
-  return { candidates, keepKeys };
+  return { candidates, keepKeys, returnedKeys };
 }
 
 /**

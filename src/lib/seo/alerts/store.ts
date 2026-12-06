@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { AlertCandidate, OpenAlertRef } from "./eval-types";
+import { mailKey } from "./email-logic";
 import { isAlertKind, parseAlertDetail, serializeAlertDetail, type SeoAlertKind } from "./types";
 
 /**
@@ -8,6 +9,12 @@ import { isAlertKind, parseAlertDetail, serializeAlertDetail, type SeoAlertKind 
  * garder, et `reconcileAlerts` crée, met à jour, rouvre ou résout automatiquement les lignes `SeoAlert` d'un site pour un
  * ensemble de types donné. L'opération est idempotente : deux appels successifs avec les mêmes entrées ne créent, ne
  * résolvent et ne rouvrent rien au second passage.
+ *
+ * Réarmement (alerte « Page importante non indexée » seulement, via `returnedKeys` et `AlertCandidate.reentry`) : quand une
+ * observation positive confirme le retour à la normale (page vue indexée), l'alerte résolue automatiquement est marquée
+ * `returnedToIndex` dans son détail. Si elle se rouvre ensuite, elle est RÉARMÉE : `notifiedAt` effacé, `firstSeenAt` remis à
+ * maintenant (fenêtre d'envoi de 12 h) et journaux d'envoi (WhatsApp, e-mail) archivés sous une autre clé, de sorte que chaque
+ * canal envoie exactement un nouveau message. Sans ce marqueur (résolue pour une autre raison), la réouverture n'envoie rien.
  */
 
 export interface ReconcileSummary {
@@ -51,11 +58,30 @@ async function existingRuleIds(tx: Prisma.TransactionClient, siteId: string, ids
   return found;
 }
 
+/**
+ * Met de côté les journaux d'envoi du précédent épisode d'une alerte (clé WhatsApp = `dedupKey`, clé e-mail = `seomail:<id>`)
+ * en les renommant avec le début de cet épisode (dates du journal inchangées) : chaque canal ne les retrouve plus et envoie de nouveau, une fois, tout en
+ * gardant l'historique.
+ */
+async function archiveSendLogs(tx: Prisma.TransactionClient, dedupKey: string, alertId: string, episodeStart: Date): Promise<void> {
+  for (const key of [dedupKey, mailKey(alertId)]) {
+    const log = await tx.alertLog.findUnique({ where: { dedupKey: key }, select: { id: true, updatedAt: true } });
+    if (!log) continue;
+    // Une clé d'archive déjà prise (même début d'épisode) ne doit jamais faire échouer la transaction : suffixe numérique.
+    let target = `${key}#${episodeStart.getTime()}`;
+    for (let n = 2; await tx.alertLog.findUnique({ where: { dedupKey: target }, select: { id: true } }); n++) target = `${key}#${episodeStart.getTime()}-${n}`;
+    // `updatedAt` est repassé tel quel : le renommage ne doit pas changer la date du journal (historique, relecture des échecs).
+    await tx.alertLog.update({ where: { id: log.id }, data: { dedupKey: target, updatedAt: log.updatedAt } });
+  }
+}
+
 export async function reconcileAlerts(o: {
   siteId: string;
   kinds: readonly SeoAlertKind[];
   candidates: readonly AlertCandidate[];
   keepKeys: readonly string[];
+  /** Clés vues « revenues à la normale » pendant ce passage (voir `EvaluationResult.returnedKeys`). */
+  returnedKeys?: readonly string[];
   now: Date;
 }): Promise<ReconcileSummary> {
   const { siteId, now } = o;
@@ -72,9 +98,9 @@ export async function reconcileAlerts(o: {
   await prisma.$transaction(
     async (tx) => {
       // 1. Lignes existantes des candidats.
-      const existing = new Map<string, { id: string; siteId: string; status: string; autoResolved: boolean }>();
+      const existing = new Map<string, { id: string; siteId: string; status: string; autoResolved: boolean; detail: string; firstSeenAt: Date }>();
       for (const part of chunks(candidates.map((c) => c.dedupKey))) {
-        const rows = await tx.seoAlert.findMany({ where: { dedupKey: { in: part } }, select: { id: true, dedupKey: true, siteId: true, status: true, autoResolved: true } });
+        const rows = await tx.seoAlert.findMany({ where: { dedupKey: { in: part } }, select: { id: true, dedupKey: true, siteId: true, status: true, autoResolved: true, detail: true, firstSeenAt: true } });
         for (const r of rows) existing.set(r.dedupKey, r);
       }
 
@@ -102,7 +128,15 @@ export async function reconcileAlerts(o: {
           continue;
         }
         if (row.siteId !== siteId) continue; // clé d'un autre site : on n'y touche jamais
-        if (row.status === "RESOLVED" && row.autoResolved) {
+        if (row.status === "RESOLVED" && row.autoResolved && c.reentry && parseAlertDetail(row.detail).returnedToIndex === true) {
+          // Retour à la normale constaté, puis la condition revient : nouvel épisode, un nouveau message part (une fois).
+          await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt);
+          await tx.seoAlert.update({
+            where: { id: row.id },
+            data: { ...common, title: c.reentry.title, detail: serializeAlertDetail(c.reentry.detail), status: "OPEN", resolvedAt: null, autoResolved: false, notifiedAt: null, firstSeenAt: now },
+          });
+          summary.reopened++;
+        } else if (row.status === "RESOLVED" && row.autoResolved) {
           // La condition était disparue et revient : on rouvre, sans effacer notifiedAt (pas de nouvel envoi).
           await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, status: "OPEN", resolvedAt: null, autoResolved: false } });
           summary.reopened++;
@@ -131,6 +165,21 @@ export async function reconcileAlerts(o: {
           data: { status: "RESOLVED", resolvedAt: now, autoResolved: true },
         });
         summary.resolved += res.count;
+      }
+
+      // 6. Retour à la normale constaté : marque les alertes résolues automatiquement (après l'étape 5, pour celles qui
+      //    viennent d'être résolues). Déjà marquée : rien à écrire (idempotent).
+      const returned = [...new Set(o.returnedKeys ?? [])].filter((k) => !byKey.has(k));
+      for (const part of chunks(returned)) {
+        const rows = await tx.seoAlert.findMany({
+          where: { siteId, kind: { in: [...kinds] }, dedupKey: { in: part }, status: "RESOLVED", autoResolved: true },
+          select: { id: true, detail: true },
+        });
+        for (const r of rows) {
+          const detail = parseAlertDetail(r.detail);
+          if (detail.returnedToIndex === true) continue;
+          await tx.seoAlert.update({ where: { id: r.id }, data: { detail: serializeAlertDetail({ ...detail, returnedToIndex: true }) } });
+        }
       }
     },
     { timeout: 60_000, maxWait: 30_000 },

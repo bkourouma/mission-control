@@ -156,6 +156,95 @@ describe("reconcileAlerts", () => {
   }, 60_000);
 });
 
+describe("réarmement après un retour constaté (alerte « Page importante non indexée »)", () => {
+  const KEY = "seo:page_not_indexed:r1";
+  const REENTRY = { title: "Page de nouveau exclue", detail: { page: "https://exemple.com/", reentry: true as const } };
+  const base = (over: Partial<AlertCandidate> = {}) => cand(KEY, { kind: "page_not_indexed", title: "Page exclue", detail: { page: "https://exemple.com/" }, reentry: REENTRY, ...over });
+  const reconcile = (o: { candidates?: AlertCandidate[]; returnedKeys?: string[]; now: Date }) =>
+    store.reconcileAlerts({ siteId, kinds: ["page_not_indexed"], candidates: o.candidates ?? [], keepKeys: [], returnedKeys: o.returnedKeys, now: o.now });
+  beforeEach(async () => {
+    await prisma().alertLog.deleteMany();
+  });
+  const sentLogs = async (id: string) => {
+    for (const key of [KEY, `seomail:${id}`]) await prisma().alertLog.create({ data: { dedupKey: key, kind: "seo", text: "x", status: "SENT" } });
+  };
+
+  it("vue revenue puis de nouveau là : rouverte, notifiedAt effacé, firstSeenAt remis, journaux archivés ; deuxième passage sans effet", async () => {
+    await reconcile({ candidates: [base()], now: T0 });
+    const row = await find(KEY);
+    await prisma().seoAlert.update({ where: { id: row.id }, data: { notifiedAt: T0 } });
+    await sentLogs(row.id);
+    const logDates = { createdAt: new Date("2026-10-22T08:05:00Z"), updatedAt: new Date("2026-10-22T08:06:00Z") };
+    await prisma().alertLog.updateMany({ data: { createdAt: logDates.createdAt, updatedAt: logDates.updatedAt } });
+
+    expect(await reconcile({ returnedKeys: [KEY], now: T1 })).toEqual({ created: 0, updated: 0, resolved: 1, reopened: 0 });
+    expect(JSON.parse((await find(KEY)).detail).returnedToIndex).toBe(true);
+    expect(await reconcile({ returnedKeys: [KEY], now: T1 })).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 0 });
+
+    const r = await reconcile({ candidates: [base()], now: T2 });
+    expect(r).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 1 });
+    const after = await find(KEY);
+    expect(after).toMatchObject({ status: "OPEN", autoResolved: false, resolvedAt: null, notifiedAt: null, title: "Page de nouveau exclue" });
+    expect(after.firstSeenAt).toEqual(T2);
+    expect(JSON.parse(after.detail)).toEqual({ page: "https://exemple.com/", reentry: true });
+    const keys = (await prisma().alertLog.findMany()).map((l) => l.dedupKey).sort();
+    expect(keys).toEqual([`${KEY}#${T0.getTime()}`, `seomail:${row.id}#${T0.getTime()}`].sort());
+    // Les journaux archivés gardent leurs dates et leur statut d'origine.
+    for (const l of await prisma().alertLog.findMany()) {
+      expect(l.updatedAt).toEqual(logDates.updatedAt);
+      expect(l.createdAt).toEqual(logDates.createdAt);
+      expect(l.status).toBe("SENT");
+    }
+
+    expect(await reconcile({ candidates: [base()], now: T2 })).toEqual({ created: 0, updated: 1, resolved: 0, reopened: 0 });
+    expect((await find(KEY)).firstSeenAt).toEqual(T2);
+    expect(await prisma().alertLog.count()).toBe(2);
+  });
+
+  it("clé d'archive déjà prise (même début d'épisode) : suffixe, la transaction n'échoue pas", async () => {
+    await reconcile({ candidates: [base()], now: T0 });
+    const row = await find(KEY);
+    await prisma().alertLog.create({ data: { dedupKey: `${KEY}#${T0.getTime()}`, kind: "seo", text: "ancien", status: "SENT" } });
+    await sentLogs(row.id);
+    await reconcile({ returnedKeys: [KEY], now: T1 });
+    await expect(reconcile({ candidates: [base()], now: T2 })).resolves.toMatchObject({ reopened: 1 });
+    expect(await prisma().alertLog.count({ where: { dedupKey: `${KEY}#${T0.getTime()}-2` } })).toBe(1);
+    expect(await find(KEY)).toMatchObject({ status: "OPEN", notifiedAt: null });
+  });
+
+  it("résolue sans retour constaté : rouverte comme avant, notifiedAt gardé, rien archivé", async () => {
+    await reconcile({ candidates: [base()], now: T0 });
+    const row = await find(KEY);
+    await prisma().seoAlert.update({ where: { id: row.id }, data: { notifiedAt: T0 } });
+    await sentLogs(row.id);
+    await reconcile({ now: T1 });
+    expect(await reconcile({ candidates: [base()], now: T2 })).toMatchObject({ reopened: 1 });
+    const after = await find(KEY);
+    expect(after).toMatchObject({ status: "OPEN", notifiedAt: T0, title: "Page exclue" });
+    expect(after.firstSeenAt).toEqual(T0);
+    expect(await prisma().alertLog.count({ where: { dedupKey: { contains: "#" } } })).toBe(0);
+  });
+
+  it("résolue à la main : jamais marquée ni rouverte", async () => {
+    await reconcile({ candidates: [base()], now: T0 });
+    await prisma().seoAlert.update({ where: { dedupKey: KEY }, data: { status: "RESOLVED", resolvedAt: T0, autoResolved: false } });
+    await reconcile({ returnedKeys: [KEY], now: T1 });
+    expect(JSON.parse((await find(KEY)).detail).returnedToIndex).toBeUndefined();
+    await reconcile({ candidates: [base()], now: T2 });
+    expect(await find(KEY)).toMatchObject({ status: "RESOLVED", autoResolved: false });
+  });
+
+  it("un autre type d'alerte (sans reentry) : réouverture inchangée, notifiedAt gardé", async () => {
+    await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [cand("seo:pe")], keepKeys: [], returnedKeys: ["seo:pe"], now: T0 });
+    await prisma().seoAlert.update({ where: { dedupKey: "seo:pe" }, data: { notifiedAt: T0 } });
+    await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [], keepKeys: [], returnedKeys: ["seo:pe"], now: T1 });
+    expect(await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [cand("seo:pe")], keepKeys: [], now: T2 })).toMatchObject({ reopened: 1 });
+    const after = await find("seo:pe");
+    expect(after).toMatchObject({ status: "OPEN", notifiedAt: T0 });
+    expect(after.firstSeenAt).toEqual(T0);
+  });
+});
+
 describe("loadOpenAlerts", () => {
   it("renvoie les alertes OPEN et SEEN du site pour les types demandés, détail décodé", async () => {
     await store.reconcileAlerts({ siteId, kinds: ["page_error", "traffic_drop"], candidates: [cand("seo:a"), cand("seo:b"), cand("seo:c"), cand("seo:t", { kind: "traffic_drop" })], keepKeys: [], now: T0 });

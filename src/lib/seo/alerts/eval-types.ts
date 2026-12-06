@@ -20,6 +20,12 @@ export interface AlertCandidate {
   severity: AlertSeverity;
   /** Règle personnalisée à l'origine de l'alerte (kind « custom » seulement). */
   ruleId?: string | null;
+  /**
+   * Titre et détail à utiliser si l'alerte, résolue automatiquement après un retour constaté à la normale (voir
+   * `EvaluationResult.returnedKeys`), se rouvre : elle est alors réarmée (un nouveau message part). Sans ce champ, la
+   * réouverture ne renvoie jamais rien.
+   */
+  reentry?: { title: string; detail: AlertDetail };
 }
 
 /** Résultat d'un évaluateur. */
@@ -31,6 +37,12 @@ export interface EvaluationResult {
    * passage (ex. une chute de position de la semaine dernière qui n'est pas rattrapée). Elles restent ouvertes, intactes.
    */
   keepKeys: string[];
+  /**
+   * Clés dont la situation a été vue RÉSOLUE par une observation positive pendant ce passage (ex. page vue indexée). Une
+   * alerte déjà résolue automatiquement pour une de ces clés est marquée « revenue à la normale » : si elle se rouvre, un
+   * nouveau message part. Une résolution pour toute autre raison (verdict inconnu, interrupteur coupé) n'y figure pas.
+   */
+  returnedKeys?: string[];
 }
 
 export const EMPTY_EVALUATION: EvaluationResult = { candidates: [], keepKeys: [] };

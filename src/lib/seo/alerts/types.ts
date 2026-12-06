@@ -312,6 +312,13 @@ export const alertDetailSchema = z.strictObject({
     .max(50)
     .optional(),
   note: z.string().max(500).optional(),
+  /**
+   * Alerte « Page importante non indexée » seulement. `returnedToIndex` : posé sur une alerte RÉSOLUE automatiquement quand
+   * une inspection a vu la page de nouveau indexée (c'est ce qui autorise un nouveau message si l'exclusion revient).
+   * `reentry` : posé sur l'alerte rouverte après ce retour dans l'index (le texte dit « de nouveau exclue »).
+   */
+  returnedToIndex: z.boolean().optional(),
+  reentry: z.boolean().optional(),
 });
 export type AlertDetail = z.infer<typeof alertDetailSchema>;
 

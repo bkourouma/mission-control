@@ -116,6 +116,15 @@ describe("brief", () => {
     expect(brief.sources).toEqual([]);
   });
 
+  it("relit un ancien bilan de lecture sans wordCountFromOutline (absent, donc affiché comme avant)", () => {
+    const old = contentBriefSchema.parse({ reading: { results: 2, pages: [], fragile: true, prudentWordCount: true } });
+    expect(old.reading?.wordCountFromOutline).toBeUndefined();
+    expect(old.reading).not.toHaveProperty("wordCountFromOutline");
+    expect(old.reading?.prudentWordCount).toBe(true);
+    const recent = contentBriefSchema.parse({ reading: { results: 2, pages: [], fragile: true, prudentWordCount: true, wordCountFromOutline: true } });
+    expect(recent.reading?.wordCountFromOutline).toBe(true);
+  });
+
   it("est tolérant avec des valeurs abîmées", () => {
     const brief = contentBriefSchema.parse({ keyword: 3, wordCount: "x", tone: 9, terms: "oups", topics: [{ id: "a", label: "A" }] });
     expect(brief.keyword).toBe("");

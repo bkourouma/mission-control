@@ -387,6 +387,36 @@ describe("generateBrief : garde-fous", () => {
     expect(options.system.map((b) => b.text).join("\n")).toContain("Le sujet de l'article est TOUJOURS le mot-clé cible");
   });
 
+  it("brief fragile : la cible suit le plan définitif (24 intertitres : 2 160 mots), le maximum aussi", async () => {
+    const outline = Array.from({ length: 24 }, (_, i) => ({ level: (i % 3 === 0 ? 2 : 3) as 2 | 3, title: `Étape ${i + 1} du bulletin` }));
+    const data: BriefAiOutput = { ...AI_OUTPUT, outline };
+    const { deps } = scenario({ pages: [bulletinPage(1, { wordCount: 400 }), bulletinPage(2, { wordCount: 500 })], data });
+    const { brief } = await generateBrief(ecoleInput(), deps);
+    expect(brief.reading!.prudentWordCount).toBe(true);
+    expect(brief.outline).toHaveLength(24);
+    expect(brief.wordCount).toEqual({ min: 600, target: 2160, max: 2700 });
+    expect(brief.reading!.wordCountFromOutline).toBe(true);
+    expect(fragileMessage(brief.reading)).toContain("la cible suit le plan proposé (environ 90 mots par intertitre)");
+  });
+
+  it("brief fragile à plan court : longueur prudente inchangée, sans mention du plan", async () => {
+    const { deps } = scenario({ pages: [bulletinPage(1, { wordCount: 400 }), bulletinPage(2, { wordCount: 500 })] });
+    const { brief } = await generateBrief(ecoleInput(), deps);
+    expect(brief.wordCount).toEqual({ min: 600, target: 600, max: 1300 });
+    expect(brief.reading!.wordCountFromOutline).toBeUndefined();
+    expect(fragileMessage(brief.reading)).not.toContain("suit le plan");
+  });
+
+  it("brief non fragile : longueur mesurée sur le top 10, même avec 24 intertitres", async () => {
+    const outline = Array.from({ length: 24 }, (_, i) => ({ level: 2 as const, title: `Étape ${i + 1} du bulletin` }));
+    const data: BriefAiOutput = { ...AI_OUTPUT, outline };
+    const { deps } = scenario({ pages: [bulletinPage(1, { wordCount: 900 }), bulletinPage(2, { wordCount: 1000 }), bulletinPage(3, { wordCount: 1100 })], data });
+    const { brief } = await generateBrief(ecoleInput(), deps);
+    expect(brief.reading!.fragile).toBe(false);
+    expect(brief.wordCount).toEqual({ min: 950, target: 1000, max: 1050 });
+    expect(brief.reading!.wordCountFromOutline).toBeUndefined();
+  });
+
   it("page hors sujet : écartée, signalée, et ne nourrit ni le plan, ni les termes, ni les sources", async () => {
     const pages = [bulletinPage(1), ABICOURS, bulletinPage(2), bulletinPage(3)];
     const { deps, aiComplete } = scenario({ pages });

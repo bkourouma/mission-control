@@ -529,6 +529,7 @@ function EditorWorkspace({
             siteId={context.siteId}
             hasContent={wordCount(content) > 0}
             briefReady={validated}
+            targetWords={brief.wordCount?.target}
             onStart={onGenerationStart}
             onProgress={(html) => editorRef.current?.setContent(html)}
             onFinish={onGenerationFinish}

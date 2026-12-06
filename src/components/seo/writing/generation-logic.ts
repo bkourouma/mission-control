@@ -57,16 +57,28 @@ export function progressLabel(html: string): string {
   return words === 0 ? "Rédaction en cours…" : `Rédaction en cours… ${wordsLabel(words)}`;
 }
 
+/** Part de la longueur visée en dessous de laquelle un article terminé est signalé comme trop court. */
+export const SHORT_ARTICLE_RATIO = 0.85;
+
+/** Vrai quand l'article compte moins de `SHORT_ARTICLE_RATIO` de la cible du brief. Sans cible valide (absente, 0, négative) : faux. */
+export function isShortArticle(words: number, targetWords: number | null | undefined): boolean {
+  if (typeof targetWords !== "number" || !Number.isFinite(targetWords) || targetWords <= 0) return false;
+  return words < targetWords * SHORT_ARTICLE_RATIO;
+}
+
 /**
  * État affiché à la fin d'une génération. Un texte sans aucun mot n'est jamais annoncé comme un succès ;
  * `truncated` : article incomplet (limite de longueur atteinte), le texte reçu est conservé.
  */
-export function finishLabel(outcome: "done" | "stopped" | "truncated", html: string): string {
+export function finishLabel(outcome: "done" | "stopped" | "truncated", html: string, targetWords?: number | null): string {
   const words = countWordsInHtml(html);
   const count = wordsLabel(words);
   if (outcome === "stopped") return words === 0 ? "Génération arrêtée avant le premier mot : rien n'a été conservé." : `Génération arrêtée : ${count} conservés.`;
   if (words === 0) return "Échec de la génération : aucun texte reçu. Relancez la génération.";
   if (outcome === "truncated") return `Article incomplet : ${count} reçus, la limite de longueur a été atteinte avant la fin.`;
+  if (isShortArticle(words, targetWords)) {
+    return `Article généré : ${count}, sous la longueur visée (${wordsLabel(targetWords as number)}). Sélectionnez un passage et utilisez « Développer la sélection », ou « Rédiger la suite », pour le compléter.`;
+  }
   return `Article généré : ${count}.`;
 }
 

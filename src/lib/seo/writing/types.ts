@@ -26,6 +26,9 @@ export const WORD_COUNT_BOUNDS = { min: 150, max: 5000 } as const;
 /** Longueur conseillée par défaut quand aucune page concurrente n'a pu être lue. */
 export const DEFAULT_WORD_COUNT = { min: 600, target: 900, max: 1300 } as const;
 
+/** Mots par intertitre (H2 ou H3) du plan, utilisés pour caler la longueur d'un brief « fragile » sur son plan. */
+export const WORDS_PER_OUTLINE_ITEM = 90;
+
 /** Taille maximale du contenu HTML d'un document (caractères). */
 export const MAX_CONTENT_LENGTH = 500_000;
 /** Taille maximale d'une sélection envoyée à une commande IA (caractères). */
@@ -367,6 +370,8 @@ export interface BriefReading {
   fragile: boolean;
   /** Vrai quand la longueur conseillée est une fourchette prudente, faute de pages en nombre suffisant. */
   prudentWordCount: boolean;
+  /** Vrai quand la cible de longueur a été calée sur le plan proposé (environ `WORDS_PER_OUTLINE_ITEM` mots par intertitre). Absent d'un ancien brief : faux. */
+  wordCountFromOutline?: boolean;
 }
 
 export interface ContentBrief {
@@ -437,6 +442,7 @@ const briefReadingSchema = z.object({
     .default([]),
   fragile: z.boolean().catch(false).default(false),
   prudentWordCount: z.boolean().catch(false).default(false),
+  wordCountFromOutline: z.boolean().optional().catch(undefined),
 });
 
 /** Schéma tolérant : relit un brief stocké en base ; toute valeur absente ou invalide reprend sa valeur par défaut. */

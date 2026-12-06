@@ -37,6 +37,8 @@ export interface GenerationPanelProps {
   hasContent: boolean;
   /** Vrai quand le brief est validé. */
   briefReady: boolean;
+  /** Longueur visée par le brief (mots) : sert à signaler un article terminé nettement en dessous. */
+  targetWords?: number | null;
   /** Appelé au lancement effectif, avant le premier fragment (l'éditeur se vide). */
   onStart: () => void;
   /** Texte HTML cumulé, à cadence limitée. */
@@ -55,7 +57,7 @@ const QUOTE_UNAVAILABLE = "le serveur n'a pas répondu";
  * l'estime désormais plus cher (409 `cost_changed`), rien n'est lancé : la confirmation revient avec le devis à jour.
  * Un article vide ou incomplet n'est jamais annoncé comme un succès.
  */
-export function GenerationPanel({ api, documentId, siteId, hasContent, briefReady, onStart, onProgress, onFinish, className }: GenerationPanelProps) {
+export function GenerationPanel({ api, documentId, siteId, hasContent, briefReady, targetWords, onStart, onProgress, onFinish, className }: GenerationPanelProps) {
   const [confirming, setConfirming] = useState(false);
   const [quote, setQuote] = useState<QuoteState>({ status: "loading" });
   // Coût confirmé du premier appel (devis affiché au moment de la confirmation) ; nul sans devis (démonstration, devis indisponible).
@@ -180,7 +182,7 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
 
       {confirming && <GenerationConfirm view={view} cancelRef={cancelRef} onCancel={cancel} onConfirm={launch} />}
 
-      <GenerationState phase={phase} html={html} error={stream.state.error} siteId={siteId} canRegenerate={startable} onRegenerate={request} />
+      <GenerationState phase={phase} html={html} error={stream.state.error} siteId={siteId} targetWords={targetWords} canRegenerate={startable} onRegenerate={request} />
     </section>
   );
 }
@@ -242,6 +244,7 @@ export function GenerationState({
   html,
   error,
   siteId,
+  targetWords,
   canRegenerate,
   onRegenerate,
 }: {
@@ -249,6 +252,7 @@ export function GenerationState({
   html: string;
   error: unknown;
   siteId: string;
+  targetWords?: number | null;
   canRegenerate: boolean;
   onRegenerate: () => void;
 }) {
@@ -260,7 +264,7 @@ export function GenerationState({
     phase === "streaming"
       ? progressLabel(html)
       : phase === "done" || phase === "stopped"
-        ? finishLabel(phase, html)
+        ? finishLabel(phase, html, targetWords)
         : incomplete
           ? finishLabel("truncated", html)
           : "";

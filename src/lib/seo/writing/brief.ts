@@ -20,7 +20,7 @@ import type { AiCompleteResult, AiSystemBlock } from "@/lib/seo/ai/types";
 import { AI_ERROR_STATUS, defaultAiPort, type AiPort } from "./ai-port";
 import { BRIEF_MIN_RELIABLE_PAGES, classifyReadFailure, readingSummary } from "./brief-reading";
 import { brandExclusions, offTopicReason, pageRelevance, type BrandExclusions } from "./brief-relevance";
-import { averageReadability, computeWordCountRange, extractTerms, matchTopicsToPages, mostFrequentHeadings, prudentWordCountRange } from "./brief-stats";
+import { averageReadability, alignWordCountToOutline, computeWordCountRange, extractTerms, matchTopicsToPages, mostFrequentHeadings, prudentWordCountRange } from "./brief-stats";
 import { mergeBriefQuestions, readStoredPaaQuestions, type PaaQuestionStore } from "./brief-questions";
 import { createPrismaPaaQuestionStore } from "./brief-questions-store";
 import { wordTokens } from "./french-text";
@@ -353,7 +353,7 @@ export async function generateBrief(input: BriefInput, deps: BriefDeps = {}): Pr
 
   const texts = relevant.map((p) => p.text);
   const counts = relevant.map((p) => p.wordCount);
-  const wordCount = reading.prudentWordCount ? prudentWordCountRange(counts) : computeWordCountRange(counts);
+  const baseWordCount = reading.prudentWordCount ? prudentWordCountRange(counts) : computeWordCountRange(counts);
   const readability = averageReadability(texts);
   const headings = mostFrequentHeadings(relevant, FREQUENT_HEADINGS_LIMIT);
   const brands = brandExclusions(
@@ -403,18 +403,23 @@ export async function generateBrief(input: BriefInput, deps: BriefDeps = {}): Pr
     ai: out.questions,
   });
 
+  // Brief fragile : la longueur proposée suit le plan définitif (celui qui est enregistré, après filtrage des marques).
+  const outline = out.outline;
+  const wordCount = reading.prudentWordCount ? alignWordCountToOutline(baseWordCount, outline.length) : baseWordCount;
+  const wordCountFromOutline = reading.prudentWordCount && outline.length > 0 && wordCount.target !== baseWordCount.target;
+
   const brief: ContentBrief = {
     keyword,
     wordCount,
     terms,
     questions: merged.questions,
     questionDetails: merged.questionDetails,
-    outline: out.outline,
+    outline,
     readability,
     topics: matchTopicsToPages(out.topics, relevant),
     tone: pickTone(out.tone, input.profile),
     sources: relevant.map((p) => ({ url: p.url, title: p.title.trim() || p.h1?.trim() || p.url, wordCount: p.wordCount, readAt: p.readAt })),
-    reading,
+    reading: wordCountFromOutline ? { ...reading, wordCountFromOutline: true } : reading,
   };
 
   return {

@@ -9,6 +9,7 @@ import { kandelMolesIndex as kandelMolesFromStats, mergeReadabilityStats, senten
 import { splitSentences } from "./scoring/sentences";
 import {
   DEFAULT_WORD_COUNT,
+  WORDS_PER_OUTLINE_ITEM,
   WORD_COUNT_BOUNDS,
   readabilityLevel,
   topicIdFromLabel,
@@ -75,6 +76,26 @@ export function prudentWordCountRange(counts: number[]): BriefWordCount {
   const target = shape(Math.min(DEFAULT_WORD_COUNT.max, Math.max(DEFAULT_WORD_COUNT.min, quantile(values, 0.5))));
   const min = Math.min(shape(DEFAULT_WORD_COUNT.min), target);
   const max = Math.max(shape(DEFAULT_WORD_COUNT.max), shape(values[values.length - 1]), target);
+  return { min, target, max };
+}
+
+export { WORDS_PER_OUTLINE_ITEM };
+
+/** Marge du maximum au-dessus de la cible quand la longueur est calée sur le plan. */
+const OUTLINE_MAX_RATIO = 1.25;
+
+/**
+ * Cale la longueur d'un brief « fragile » sur son plan : la cible devient au moins `WORDS_PER_OUTLINE_ITEM` mots par intertitre
+ * (bornée par `WORD_COUNT_BOUNDS`, arrondie à la dizaine), le minimum reste celui de la fourchette sauf s'il dépasserait la cible,
+ * le maximum couvre au moins 125 % de la cible. min <= cible <= max reste toujours vrai. Plan vide ou nombre invalide :
+ * la fourchette est rendue telle quelle.
+ */
+export function alignWordCountToOutline(range: BriefWordCount, outlineCount: number): BriefWordCount {
+  if (!Number.isFinite(outlineCount) || outlineCount <= 0) return range;
+  const shape = (v: number) => roundToTen(clampBounds(v));
+  const target = shape(Math.max(range.target, WORDS_PER_OUTLINE_ITEM * Math.floor(outlineCount)));
+  const min = Math.min(range.min, target);
+  const max = Math.max(shape(Math.max(range.max, target * OUTLINE_MAX_RATIO)), target);
   return { min, target, max };
 }
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  WORDS_PER_OUTLINE_ITEM,
+  alignWordCountToOutline,
   averageReadability,
   computeWordCountRange,
   extractTerms,
@@ -411,6 +413,37 @@ describe("prudentWordCountRange (moins de 3 pages)", () => {
   });
   it("aucune page : longueur par défaut", () => {
     expect(prudentWordCountRange([])).toEqual({ ...DEFAULT_WORD_COUNT });
+  });
+});
+
+describe("alignWordCountToOutline (brief fragile)", () => {
+  const prudent = { min: 600, target: 600, max: 1300 };
+  it("90 mots par intertitre", () => expect(WORDS_PER_OUTLINE_ITEM).toBe(90));
+  it("24 intertitres : cible 2 160, maximum 2 700, minimum inchangé", () => {
+    expect(alignWordCountToOutline(prudent, 24)).toEqual({ min: 600, target: 2160, max: 2700 });
+  });
+  it("plan court (5 intertitres, 450 mots) : fourchette inchangée", () => {
+    expect(alignWordCountToOutline(prudent, 5)).toEqual(prudent);
+  });
+  it("ne baisse jamais la cible prudente", () => {
+    expect(alignWordCountToOutline({ min: 600, target: 1300, max: 2110 }, 10)).toEqual({ min: 600, target: 1300, max: 2110 });
+  });
+  it("bornée à 5 000 mots, invariant min <= cible <= max", () => {
+    const r = alignWordCountToOutline(prudent, 200);
+    expect(r).toEqual({ min: 600, target: 5000, max: 5000 });
+    for (const n of [1, 7, 13, 24, 40, 70, 500]) {
+      const x = alignWordCountToOutline(prudent, n);
+      expect(x.min).toBeLessThanOrEqual(x.target);
+      expect(x.target).toBeLessThanOrEqual(x.max);
+      expect(x.target % 10).toBe(0);
+      expect(x.max % 10).toBe(0);
+    }
+  });
+  it("minimum ramené sous la cible si besoin", () => {
+    expect(alignWordCountToOutline({ min: 3000, target: 3000, max: 3000 }, 1)).toEqual({ min: 3000, target: 3000, max: 3750 });
+  });
+  it("plan vide ou nombre invalide : fourchette rendue telle quelle", () => {
+    for (const n of [0, -3, Number.NaN, Number.POSITIVE_INFINITY]) expect(alignWordCountToOutline(prudent, n)).toBe(prudent);
   });
 });
 

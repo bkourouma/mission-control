@@ -117,8 +117,23 @@ describe("lecture, mise à jour, suppression", () => {
     const b = await cc.createCustomCheck(siteId, valid({ name: "B" }));
     const other = await seedSite(t, { name: "Autre", domain: "autre.com", scopeValue: "autre.com" });
     await cc.createCustomCheck(other.id, valid({ name: "Z" }));
+    // Deux créations successives peuvent tomber dans la même milliseconde : on fixe des dates distinctes
+    // pour que l'ordre de création soit déterministe.
+    await t.db.prisma.siteCustomCheck.update({ where: { id: a.id }, data: { createdAt: new Date("2026-01-01T00:00:00.000Z") } });
+    await t.db.prisma.siteCustomCheck.update({ where: { id: b.id }, data: { createdAt: new Date("2026-01-01T00:00:01.000Z") } });
     expect((await cc.listCustomChecks(siteId)).map((x) => x.id)).toEqual([a.id, b.id]);
     expect(await cc.listCustomChecks("inconnu")).toEqual([]);
+  });
+
+  it("même date de création : tri stable par identifiant, d'un appel à l'autre", async () => {
+    const at = new Date("2026-01-01T00:00:00.000Z");
+    const created = [];
+    for (const name of ["A", "B", "C"]) created.push(await cc.createCustomCheck(siteId, valid({ name })));
+    await t.db.prisma.siteCustomCheck.updateMany({ where: { siteId }, data: { createdAt: at } });
+    const attendu = created.map((x) => x.id).sort();
+    expect((await cc.listCustomChecks(siteId)).map((x) => x.id)).toEqual(attendu);
+    expect((await cc.listCustomChecks(siteId)).map((x) => x.id)).toEqual(attendu);
+    expect((await cc.loadActiveCustomChecks(siteId)).map((x) => x.id)).toEqual(attendu);
   });
 
   it("get d'un contrôle d'un autre site : 404", async () => {

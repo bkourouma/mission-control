@@ -240,5 +240,7 @@ Le modèle par défaut (`deepseek/deepseek-v4.1-flash-1017`) n'accepte que les n
 | R3 | Écart presque vide sans repli | Le repli gratuit sur les mots-clés suivis est proposé sous le résultat quand moins de 10 mots-clés sont comparés ou que le fournisseur ne connaît pas le site. |
 | R4 | Devis du brief : ligne et bouton différents | Même arrondi des deux côtés : chaque ligne au centime supérieur, total égal à la somme. |
 | R5 | Échec du brief peu clair | Le message dit que le brief précédent est conservé tel quel, et les pages lues pendant la tentative s'affichent avec leur état. |
+| R6 | Ancre de lien interne faible (« Côte d'Ivoire » vers une page produit) | Une ancre faite seulement de noms propres n'est proposée que si elle désigne la page cible : tout un mot-clé suivi, tout le titre ou le H1, ou au moins la moitié de leurs mots porteurs. Sinon le moteur prend la variante suivante de la même page. |
+| R7 | Devis des reformulations et de la réécriture trop bas d'un appel au pire | Un appel à l'IA peut partir deux fois (format inattendu ou réponse tronquée). Ces deux devis comptent maintenant les deux tentatives, comme celui du brief ; le client et les devis lisent le même nombre. |
 
-Ces corrections sont couvertes par des tests automatiques. Elles ne sont pas encore rejouées en production : c'est le premier essai réel qui dira si le modèle applique bien la coupure du raisonnement.
+Ces corrections sont couvertes par des tests automatiques. R6 et R7 ont été ajoutées le 6 décembre. Elles ne sont pas encore rejouées en production : c'est le premier essai réel qui dira si le modèle applique bien la coupure du raisonnement.

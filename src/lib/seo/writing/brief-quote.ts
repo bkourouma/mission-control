@@ -13,6 +13,7 @@
  */
 import { loadCredentials, type EnvLike } from "@/lib/dataforseo/config";
 import { estimateMaxCostUsd } from "@/lib/seo/ai/pricing";
+import { AI_COMPLETE_MAX_ATTEMPTS } from "@/lib/seo/ai/types";
 import { getAiSpend } from "@/lib/seo/ai/spend";
 import { formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
 import { SERP_LIVE_COST_PER_PAGE_USD } from "@/lib/seo/keywords-research/cost";
@@ -25,7 +26,7 @@ import type { SiteWritingProfile } from "./types";
  * Appels IA au plus pour un brief : l'appel, plus une nouvelle tentative du client IA si la réponse n'a pas le format attendu
  * ou si elle a été tronquée alors que le raisonnement pouvait encore être réduit (`aiComplete` : jamais plus de 2 appels).
  */
-export const BRIEF_MAX_AI_CALLS = 2;
+export const BRIEF_MAX_AI_CALLS = AI_COMPLETE_MAX_ATTEMPTS;
 
 export type BriefQuoteBlockCode = "site_archived" | "no_keyword" | "no_location" | "ai_not_configured" | "serp_not_configured" | "cap_reached";
 

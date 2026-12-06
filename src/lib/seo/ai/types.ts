@@ -14,6 +14,13 @@ export const DEFAULT_AI_MONTHLY_CAP_USD = 30;
 /** Plafond maximal accepté pour le réglage (garde-fou contre une saisie aberrante). */
 export const MAX_AI_MONTHLY_CAP_USD = 1000;
 
+/**
+ * Nombre maximal de tentatives (appels payants) d'un appel structuré `aiComplete` : l'appel, plus une nouvelle tentative si la réponse
+ * n'a pas le format attendu ou si elle est tronquée alors que le raisonnement pouvait encore être réduit. Source unique : la boucle du
+ * client et tous les devis affichés avant un appel payant s'y réfèrent, pour que le devis reste un vrai majorant.
+ */
+export const AI_COMPLETE_MAX_ATTEMPTS = 2;
+
 /** Niveau de raisonnement demandé au modèle (`reasoning.effort`), avant adaptation à ce que le modèle accepte. */
 export type AiEffort = "low" | "medium" | "high";
 

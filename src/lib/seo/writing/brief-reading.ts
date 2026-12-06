@@ -2,7 +2,7 @@
  * Bilan de lecture du top 10 d'un brief : état de chaque adresse (lue, écartée, en échec), résumé en français et avertissement
  * « Brief fragile ». Fichier pur (aucun import serveur) : utilisé par le serveur pour construire le bilan et par l'écran pour l'afficher.
  */
-import type { BriefPageIssue, BriefPageState, BriefReading } from "./types";
+import { WORDS_PER_OUTLINE_ITEM, type BriefPageIssue, type BriefPageState, type BriefReading } from "./types";
 
 /** En dessous de ce nombre de pages retenues, le brief est « fragile » : avertissement, pondérations atténuées, longueur prudente. */
 export const BRIEF_MIN_RELIABLE_PAGES = 3;
@@ -115,13 +115,17 @@ export function readingSummary(reading: Pick<BriefReading, "pages">): string {
 }
 
 /** Avertissement à afficher en tête du brief, ou null quand le brief repose sur assez de pages. */
-export function fragileMessage(reading: Pick<BriefReading, "pages" | "fragile" | "prudentWordCount"> | undefined | null): string | null {
+export function fragileMessage(reading: Pick<BriefReading, "pages" | "fragile" | "prudentWordCount" | "wordCountFromOutline"> | undefined | null): string | null {
   if (!reading || !reading.fragile) return null;
   const read = readCount(reading);
   const base =
     read === 0
       ? "Brief fragile : aucune page du top 10 n'a été retenue."
       : `Brief fragile : ${read === 1 ? "une seule page retenue" : `${nf.format(read)} pages retenues seulement`} (${readingSummary(reading)}).`;
-  const length = reading.prudentWordCount ? " La longueur est une fourchette prudente, pas une mesure du top 10." : "";
+  const length = !reading.prudentWordCount
+    ? ""
+    : reading.wordCountFromOutline
+      ? ` La longueur est une fourchette prudente, pas une mesure du top 10 : la cible suit le plan proposé (environ ${WORDS_PER_OUTLINE_ITEM} mots par intertitre).`
+      : " La longueur est une fourchette prudente, pas une mesure du top 10.";
   return `${base} Les termes et leurs poids sont peu fiables : relisez le plan et complétez-le avant de rédiger.${length}`;
 }

@@ -11,7 +11,7 @@ import { safeHttpUrl } from "@/lib/seo/safe-url";
 import type { BriefQuoteView } from "@/lib/seo/writing/brief-quote";
 import { questionDetailsFor } from "@/lib/seo/writing/brief-questions";
 import { fragileMessage, pageStatusLabel, readingSummary } from "@/lib/seo/writing/brief-reading";
-import { TONE_LEVELS, type BriefPageState, type BriefReading, type ContentBrief, type BriefTopic } from "@/lib/seo/writing/types";
+import { TONE_LEVELS, WORDS_PER_OUTLINE_ITEM, type BriefPageState, type BriefReading, type ContentBrief, type BriefTopic } from "@/lib/seo/writing/types";
 import {
   BRIEF_TEXT_LIMITS,
   MAX_TERM_OCCURRENCES,
@@ -309,7 +309,10 @@ function LengthSection({ brief, apply, errors, clearError }: SectionProps) {
       {brief.reading?.prudentWordCount && (
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" aria-hidden />
-          <span>Fourchette prudente : trop peu de pages du top 10 traitent le mot-clé pour en mesurer la longueur.</span>
+          <span>
+            Fourchette prudente : trop peu de pages du top 10 traitent le mot-clé pour en mesurer la longueur.
+            {brief.reading.wordCountFromOutline ? ` La cible suit le plan proposé (environ ${WORDS_PER_OUTLINE_ITEM} mots par intertitre).` : ""}
+          </span>
         </p>
       )}
     </SectionShell>

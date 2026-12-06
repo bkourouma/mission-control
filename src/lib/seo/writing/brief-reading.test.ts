@@ -60,6 +60,15 @@ describe("fragileMessage", () => {
     const message = fragileMessage({ pages: [read(1), failed(2, "refused")], fragile: true, prudentWordCount: true })!;
     expect(message).toMatch(/^Brief fragile : une seule page retenue \(1 page lue sur 2 : 1 refusée par le site\)\./);
     expect(message).toContain("fourchette prudente");
+    expect(message).not.toContain("suit le plan");
+  });
+
+  it("longueur calée sur le plan : la phrase le dit ; un ancien bilan sans le champ reste inchangé", () => {
+    const base = { pages: [read(1), failed(2, "refused")], fragile: true, prudentWordCount: true };
+    const aligned = fragileMessage({ ...base, wordCountFromOutline: true })!;
+    expect(aligned).toContain("pas une mesure du top 10 : la cible suit le plan proposé (environ 90 mots par intertitre).");
+    expect(fragileMessage(base)).toMatch(/ La longueur est une fourchette prudente, pas une mesure du top 10\.$/);
+    expect(fragileMessage({ ...base, wordCountFromOutline: false })).toBe(fragileMessage(base));
   });
 });
 

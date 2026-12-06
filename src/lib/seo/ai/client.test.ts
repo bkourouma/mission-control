@@ -11,7 +11,7 @@ vi.mock("./spend", () => ({
 
 import { aiStream as defaultAiStream, assertStrictCompatible, createAiClient, getAiState as defaultGetAiState, OPENROUTER_URL, reasoningParam } from "./client";
 import { AiError } from "./errors";
-import type { AiSpendEntry, AiSpendLedger } from "./types";
+import { AI_COMPLETE_MAX_ATTEMPTS, type AiSpendEntry, type AiSpendLedger } from "./types";
 
 const KEY = "sk-or-test-SECRET";
 const MODEL = "deepseek/deepseek-v4.1-flash-1017";
@@ -336,6 +336,12 @@ describe("aiComplete", () => {
     expect(res.data.titre).toBe("Un titre");
     expect(s.fetch).toHaveBeenCalledTimes(2);
     expect(s.ledger.records.map((r) => r.generationId)).toEqual(["gen-1", "gen-2"]);
+  });
+
+  it("le client ne dépasse jamais AI_COMPLETE_MAX_ATTEMPTS appels (borne reprise par les devis)", async () => {
+    const s = setup(Array.from({ length: AI_COMPLETE_MAX_ATTEMPTS + 3 }, () => completion('{"titre":3}')));
+    await expect(s.client.aiComplete(complete)).rejects.toMatchObject({ code: "invalid_output" });
+    expect(s.fetch).toHaveBeenCalledTimes(AI_COMPLETE_MAX_ATTEMPTS);
   });
 
   it("non conforme au schéma deux fois : invalid_output, deux dépenses", async () => {

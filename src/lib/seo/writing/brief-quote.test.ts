@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { estimateMaxCostUsd } from "@/lib/seo/ai/pricing";
+import { AI_COMPLETE_MAX_ATTEMPTS } from "@/lib/seo/ai/types";
 import { SERP_LIVE_COST_PER_PAGE_USD, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
 import type { AiPort } from "./ai-port";
 import { BRIEF_MAX_OUTPUT_TOKENS, BRIEF_VARIABLE_USER_MAX_CHARS, buildBriefRequest } from "./brief";
@@ -39,6 +40,10 @@ function expectedAiPerCall(keyword: string): number {
 }
 
 describe("buildBriefQuote", () => {
+  it("compte autant d'appels que le client IA en fait au pire", () => {
+    expect(BRIEF_MAX_AI_CALLS).toBe(AI_COMPLETE_MAX_ATTEMPTS);
+  });
+
   it("relevé à faire : page de résultats en direct + IA (2 appels au plus), total arrondi par excès au centime", () => {
     const quote = buildBriefQuote(input());
     const perCall = expectedAiPerCall("bulletin scolaire en ligne");

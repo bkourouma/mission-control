@@ -22,6 +22,7 @@ import { parseSse } from "./sse";
 import { extractWebCitations } from "./web-citations";
 import { createPrismaAiSpendLedger } from "./spend";
 import {
+  AI_COMPLETE_MAX_ATTEMPTS,
   DEFAULT_AI_MODEL,
   type AiCallOptions,
   type AiCompleteOptions,
@@ -364,7 +365,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
     const cutReasoning = resolveReasoning(prepared.model, "off");
     let current = prepared;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < AI_COMPLETE_MAX_ATTEMPTS; attempt += 1) {
       // La première tentative a déjà passé le contrôle dans `prepare` ; la seconde est un nouvel appel payant, dont le coût de la
       // première est désormais enregistré : le plafond est revérifié (même limite de jetons, donc même coût maximal estimé).
       if (attempt > 0) await assertWithinCap(current);

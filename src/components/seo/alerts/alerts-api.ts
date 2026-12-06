@@ -133,7 +133,8 @@ export function createRemoteAlertsApi(siteId: string): AlertsApi {
     },
 
     async listKeywordChoices(): Promise<KeywordChoice[]> {
-      return (await trackedKeywords()).map((k) => ({ id: k.id, keyword: k.query }));
+      // Une requête suivie dans plusieurs lieux : le lieu propre est dit à côté, pour distinguer les lignes (`place` absent d'un ancien serveur).
+      return (await trackedKeywords()).map((k) => ({ id: k.id, keyword: k.place ? `${k.query} (${k.place})` : k.query }));
     },
 
     async listTagChoices() {

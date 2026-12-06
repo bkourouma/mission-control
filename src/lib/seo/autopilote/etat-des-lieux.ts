@@ -17,6 +17,9 @@ import { shiftWindowsToDataEnd, type DataWindows } from "@/lib/seo/data-end";
 import { formatDayFr, GSC_LAG_DAYS, shiftDays, todayIso } from "@/lib/seo/period";
 import type { IsoDate } from "@/lib/seo/types";
 import { keywordSiteKey } from "@/lib/seo/site-keywords";
+import { locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { countryLabelFor } from "@/lib/seo/keyword-location";
+import { ownPlaceLabel } from "@/lib/seo/rank-keyword-place";
 import { maskAndClip, maskSecrets } from "../superviseur/masque";
 import { RECOMMENDATION_STATUSES, STATUS_LABELS } from "../superviseur/types";
 import { listAttention } from "./etat-reco";
@@ -458,9 +461,19 @@ function weightedPosition(rows: { impressions: number; position: number }[]): nu
 
 async function loadKeywordPositions(siteId: string, device: string, latestWeek: string): Promise<{ top100: number; gains: KeywordMove[]; losses: KeywordMove[] }> {
   const previousWeek = shiftDays(latestWeek, -7);
-  const keywords = await prisma.seoKeyword.findMany({ where: { seoSiteId: siteId, status: "TRACKED" }, select: { id: true, query: true } });
+  const [keywords, site] = await Promise.all([
+    prisma.seoKeyword.findMany({ where: { seoSiteId: siteId, status: "TRACKED" }, select: { id: true, query: true, locationCode: true, locationLabel: true } }),
+    prisma.site.findUnique({ where: { id: siteId }, select: { country: true } }),
+  ]);
   if (keywords.length === 0) return { top100: 0, gains: [], losses: [] };
-  const queryOf = new Map(keywords.map((k) => [k.id, k.query]));
+  // Une requête suivie dans deux lieux = deux lignes : le lieu propre est dit dans le libellé (« requête · lieu »).
+  const sitePlace = { country: site?.country ?? "", countryLabel: site ? countryLabelFor(site.country) : "", locationCode: site ? (locationCodeForCountry(site.country) ?? null) : null };
+  const queryOf = new Map(
+    keywords.map((k) => {
+      const place = ownPlaceLabel(k, sitePlace);
+      return [k.id, place ? `${k.query} · ${place}` : k.query];
+    }),
+  );
   const checks = await prisma.seoRankCheck.findMany({
     where: { siteId, device, keywordId: { in: [...queryOf.keys()] }, weekStart: { in: [latestWeek, previousWeek] } },
     select: { keywordId: true, weekStart: true, position: true },

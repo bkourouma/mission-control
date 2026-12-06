@@ -61,6 +61,7 @@ export function OverviewScreen({ context, view, admin, markers }: { context: Ran
             domain={context.site.domain}
             device={view.device}
             asOf={view.asOf}
+            sitePlaceName={context.site.placeName}
           />
         </section>
       ) : null}
@@ -69,7 +70,7 @@ export function OverviewScreen({ context, view, admin, markers }: { context: Ran
 
       {!readOnly ? <OrphansPanel siteId={context.site.id} orphans={admin.orphans} maxKeywords={admin.maxKeywords} /> : null}
 
-      {!readOnly ? <ManagePanel siteId={context.site.id} tracked={context.trackedKeywords} maxKeywords={admin.maxKeywords} trackedPlaces={admin.tracked} budget={admin.addCost} defaultOpen={noKeywords} /> : null}
+      {!readOnly ? <ManagePanel siteId={context.site.id} tracked={context.trackedKeywords} maxKeywords={admin.maxKeywords} trackedPlaces={admin.tracked} sitePlace={admin.sitePlace} budget={admin.addCost} defaultOpen={noKeywords} /> : null}
     </div>
   );
 }

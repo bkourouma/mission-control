@@ -69,9 +69,9 @@ export function preview(list: readonly string[], shown: number): { shown: string
 }
 
 /**
- * Message de réussite d'un ajout unitaire : ajouté, remis en suivi ou déjà suivi.
- * Avec `report.notice` (mot-clé déjà suivi rajouté avec une autre ville), la notice est ajoutée ; si rien n'a été
- * ajouté ni remis, elle remplace « est déjà suivi » (elle le dit déjà, pas de doublon).
+ * Message de réussite d'un ajout unitaire : ajouté, remis en suivi ou déjà suivi, SANS point final (l'écran l'ajoute).
+ * Avec `report.notice` (mot-clé déjà suivi dans un autre lieu, ajouté pour un lieu de plus), la notice remplace le message :
+ * elle dit déjà « ajouté pour … », les lieux qui restent suivis et le coût d'un lieu de plus.
  */
 export function addKeywordMessage(query: string, report: AddReport): string {
   const primary =
@@ -82,10 +82,8 @@ export function addKeywordMessage(query: string, report: AddReport): string {
         : report.alreadyTracked > 0
           ? `« ${query} » est déjà suivi`
           : `« ${query} » n'a pas été ajouté`;
-  const notice = report.notice?.trim();
-  if (!notice) return primary;
-  if (report.added === 0 && report.reactivated === 0) return notice;
-  return `${primary}. ${notice}`;
+  const notice = report.notice?.trim().replace(/\.$/, "");
+  return notice && (report.added > 0 || report.reactivated > 0) ? notice : primary;
 }
 
 /** Libellé d'une ligne ignorée à l'import : « Ligne 4 : raison ». */

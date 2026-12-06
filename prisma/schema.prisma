@@ -690,14 +690,19 @@ model SeoKeyword {
   locationCode  Int? // lieu propre au mot-clé (code DataForSEO) ; null = lieu du site
   locationLabel String? // libellé du lieu, pour l'affichage
   languageCode  String? // langue propre au mot-clé ; null = langue du site
+  // Clé de lieu de l'unicité : `locationCode ?? 0` (0 = lieu du site). Jamais nulle : SQLite tient deux NULL pour distincts dans
+  // un index unique. Tenue par le code (`keywordPlaceKey`, src/lib/seo/keyword-place-key.ts) ET par deux déclencheurs SQLite
+  // (migration 20261206090000_seo_mots_cles_lieux_multiples) qui la recalculent si une écriture l'oublie (ancienne version, script).
+  placeKey      Int              @default(0)
   source        String           @default("manual") // manual | csv | gsc | agent | serper
   rankChecks    SeoRankCheck[]
   paaQuestions  SeoPaaQuestion[] // questions « Autres questions posées » relevées sur sa page de résultats
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
-  @@unique([siteId, query])
-  @@unique([seoSiteId, query])
+  // Une ligne par (site, requête, lieu) : le même mot-clé peut être suivi dans plusieurs lieux, chacun avec ses relevés.
+  @@unique([siteId, query, placeKey])
+  @@unique([seoSiteId, query, placeKey])
   @@index([siteId, status])
   @@index([seoSiteId, status])
 }

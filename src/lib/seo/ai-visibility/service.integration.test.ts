@@ -210,6 +210,19 @@ describe("import depuis les mots-clés suivis", () => {
     expect(res).toMatchObject({ added: 1, skippedNoRoom: 1 });
     expect(res.prompts).toHaveLength(50);
   });
+
+  it("une requête suivie dans deux lieux ne compte qu'une fois (ni faux doublon, ni place perdue)", async () => {
+    const site = await mkSite();
+    for (let i = 0; i < 48; i++) await mkPrompt(site.id, `Invite existante numéro ${i}`);
+    await kw(site, "agence web abidjan", "TRACKED");
+    await db.prisma.seoKeyword.create({
+      data: { siteId: site.id, seoSiteId: site.id, siteDomain: site.domain, query: "agence web abidjan", status: "TRACKED", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001 },
+    });
+    await kw(site, "second mot clé suivi", "TRACKED");
+    const res = await svc.importKeywordPrompts(site.id);
+    expect(res).toMatchObject({ added: 2, skippedDuplicates: 0, skippedNoRoom: 0 });
+    expect(res.prompts).toHaveLength(50);
+  });
 });
 
 describe("devis", () => {

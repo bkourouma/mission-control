@@ -59,7 +59,9 @@ function trackingMessage(report: AddReport): string {
   if (refused) parts.push(`${refused} ${plural(refused, "refusé", "refusés")} (mot-clé trop court ou invalide)`);
   if (!parts.length) return "Aucun mot-clé à ajouter au suivi.";
   const text = parts.join(", ");
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+  // Lieu de plus pour un mot-clé déjà suivi ailleurs : dit clairement (lieux qui restent suivis, coût d'un lieu de plus).
+  const notice = report.notice ? ` ${report.notice}` : "";
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.${notice}`;
 }
 
 export async function sendToTracking(siteId: string, handoff: KeywordHandoff & { locationLabel?: string | null }): Promise<TrackingHandoffResult> {

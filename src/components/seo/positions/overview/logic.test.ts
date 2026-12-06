@@ -14,9 +14,12 @@ import {
   indicatorSeries,
   intentLabel,
   keywordDescription,
+  keywordDetailLabel,
   lastWeekBasisLabel,
   otherDeviceText,
+  placeText,
   positionCsv,
+  quotedQueryWithPlace,
   rowCarriedText,
   rowCheckedCsv,
   rowCheckedLabel,
@@ -237,5 +240,23 @@ describe("targetPageLabel", () => {
   });
   it("jamais « Page à créer » pour un mot-clé classé", () => {
     expect(targetPageLabel(row({ position: 50, url: null }))).not.toBe("Page à créer");
+  });
+});
+
+describe("lieu d'une ligne (même requête suivie dans deux lieux)", () => {
+  it("placeText : lieu propre, sinon nom du lieu du site, sinon « Lieu du site »", () => {
+    expect(placeText({ place: "Abidjan, Côte d'Ivoire" }, "Côte d'Ivoire")).toBe("Abidjan, Côte d'Ivoire");
+    expect(placeText({ place: null }, "Côte d'Ivoire")).toBe("Côte d'Ivoire");
+    expect(placeText({}, undefined)).toBe("Lieu du site");
+  });
+
+  it("nom accessible du bouton de détail : dit le lieu propre", () => {
+    expect(keywordDetailLabel({ query: "agence web", place: "Abidjan, Côte d'Ivoire" })).toBe("Détails du mot-clé « agence web », suivi pour Abidjan, Côte d'Ivoire");
+    expect(keywordDetailLabel({ query: "agence web" })).toBe("Détails du mot-clé « agence web »");
+  });
+
+  it("requête citée avec son lieu (boutons et messages des propositions et des retirés)", () => {
+    expect(quotedQueryWithPlace("agence web", "Abidjan, Côte d'Ivoire")).toBe("« agence web » pour Abidjan, Côte d'Ivoire");
+    expect(quotedQueryWithPlace("agence web", null)).toBe("« agence web »");
   });
 });

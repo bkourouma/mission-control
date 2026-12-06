@@ -350,3 +350,19 @@ describe("rapport en Markdown", () => {
     await db.prisma.project.delete({ where: { id: p.id } });
   });
 });
+
+describe("Search Console et requête suivie dans plusieurs lieux", () => {
+  it("les chiffres ne vont qu'à la ligne du lieu du site, même si la ville est listée avant ; une requête d'un seul lieu les reçoit", () => {
+    const row = (query: string, place?: string) => ({ query, ...(place ? { place } : {}), page: null, reason: null, googlePosition: null, history: [], searchConsole: null });
+    const targets = { country: "ci", maxTracked: 500, tracked: [row("agence web", "Abidjan, Côte d'Ivoire"), row("agence web"), row("plombier", "Abidjan, Côte d'Ivoire")], proposed: [], rejected: [], competitors: [], serp: [], serpError: null };
+    const out = audits.withSearchConsole(targets, [
+      { query: "Agence  Web", position: 4.2, impressions: 300, clicks: 12 },
+      { query: "plombier", position: 9, impressions: 50, clicks: 1 },
+    ]);
+    expect(out.tracked.map((t) => [t.query, t.place ?? null, t.searchConsole?.impressions ?? null])).toEqual([
+      ["agence web", "Abidjan, Côte d'Ivoire", null],
+      ["agence web", null, 300],
+      ["plombier", "Abidjan, Côte d'Ivoire", 50],
+    ]);
+  });
+});

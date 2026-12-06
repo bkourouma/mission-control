@@ -19,9 +19,11 @@ import {
   featuresText,
   filteredCountLabel,
   intentLabel,
+  keywordDetailLabel,
   otherDeviceName,
   otherDeviceSortValue,
   otherDeviceText,
+  placeText,
   positionCsv,
   rowCarriedText,
   rowCheckedCsv,
@@ -44,6 +46,8 @@ export function buildColumns(
   onOpen: (row: OverviewRow) => void,
   device?: RankDevice,
   asOf?: string,
+  /** Nom du lieu du site (« Côte d'Ivoire ») : colonne « Lieu » des mots-clés sans lieu propre. */
+  sitePlaceName?: string,
 ): DataColumn<OverviewRow>[] {
   return [
     {
@@ -56,14 +60,24 @@ export function buildColumns(
           <button
             type="button"
             onClick={() => onOpen(r)}
-            aria-label={`Détails du mot-clé « ${r.query} »`}
+            aria-label={keywordDetailLabel(r)}
             className="-my-1 inline-flex min-h-8 max-w-full items-center rounded-sm py-1 text-left font-medium break-words underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
           >
             {r.query}
           </button>
+          {/* Téléphone : la colonne « Lieu » est masquée, le lieu propre passe sous la requête (deux lieux d'une requête restent distincts). */}
+          {r.place ? <p className="text-[11px] leading-tight text-muted-foreground md:hidden">{r.place}</p> : null}
           {r.tags.length > 0 ? <p className="text-[11px] leading-tight text-muted-foreground md:hidden">{tagsText(r)}</p> : null}
         </div>
       ),
+    },
+    {
+      key: "place",
+      header: "Lieu",
+      title: "Lieu où la position est relevée : une ville, ou le pays du site",
+      hideOnMobile: true,
+      accessor: (r) => placeText(r, sitePlaceName),
+      render: (r) => (r.place ? <span className="text-xs">{r.place}</span> : <span className="text-xs text-muted-foreground">{placeText(r, sitePlaceName)}</span>),
     },
     {
       // Pas `numeric` : le premier clic trie alors du plus petit au plus grand, donc du MEILLEUR au pire (non classés et non relevés en bas).
@@ -233,6 +247,7 @@ export function KeywordsTable({
   domain,
   device,
   asOf,
+  sitePlaceName,
 }: {
   rows: OverviewRow[];
   competitors: { domain: string; name: string | null }[];
@@ -243,6 +258,8 @@ export function KeywordsTable({
   /** Appareil de la série affichée et instant de la lecture (référence des âges). */
   device?: RankDevice;
   asOf?: string;
+  /** Nom du lieu du site (« Côte d'Ivoire »), pour la colonne « Lieu ». */
+  sitePlaceName?: string;
 }) {
   const panelId = useId();
   const [filters, setFilters] = useState<RankFilterSet>(EMPTY_FILTERS);
@@ -250,7 +267,7 @@ export function KeywordsTable({
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const filtered = useMemo(() => applyRankFilters(rows, filters), [rows, filters]);
-  const columns = useMemo(() => buildColumns(competitors, (r) => setSelectedId(r.keywordId), device, asOf), [competitors, device, asOf]);
+  const columns = useMemo(() => buildColumns(competitors, (r) => setSelectedId(r.keywordId), device, asOf, sitePlaceName), [competitors, device, asOf, sitePlaceName]);
   const selected = rows.find((r) => r.keywordId === selectedId) ?? null;
   const count = activeRules(filters).length;
 
@@ -271,7 +288,7 @@ export function KeywordsTable({
         rows={filtered}
         getRowId={(r) => r.keywordId}
         defaultSort={{ key: "volume", direction: "desc" }}
-        searchable={{ placeholder: "Rechercher un mot-clé ou une étiquette", keys: ["query", "tags"] }}
+        searchable={{ placeholder: "Rechercher un mot-clé, un lieu ou une étiquette", keys: ["query", "place", "tags"] }}
         exportFileName={`positions-${domain.replace(/[^a-z0-9.-]+/gi, "-")}`}
         caption="Mots-clés suivis : position, variation, volume et indicateurs"
         emptyLabel={count > 0 ? "Aucun mot-clé ne correspond à ces filtres." : "Aucun mot-clé suivi pour ces réglages."}

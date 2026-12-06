@@ -577,6 +577,7 @@ export function buildOverviewView(
     const base = {
       keywordId: keyword.id,
       query: keyword.query,
+      ...(keyword.place ? { place: keyword.place } : {}),
       tags: keyword.tags,
       competitorPositions: { ...blankCompetitors(), ...(competitorPositions.get(keyword.id) ?? {}) },
       volume,

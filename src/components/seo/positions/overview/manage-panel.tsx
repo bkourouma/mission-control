@@ -6,7 +6,7 @@ import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { AddCostBudget } from "@/lib/seo/rank-cost-core";
-import { trackedConflictMessage, type TrackedKeywordPlace } from "@/lib/seo/rank-keyword-place";
+import { anotherPlaceNotice, trackedConflictMessage, type TrackedKeywordPlace } from "@/lib/seo/rank-keyword-place";
 import { MAX_QUERY_LENGTH, normalizePage, normalizeQuery, normalizeTags } from "@/lib/seo/rank-keywords-import";
 import type { AddReport, GscImportReport, ImportReport } from "@/lib/seo/site-keywords";
 import { addCostLines, gscAddCostLines, singleAddCostLines, type CostLine } from "./add-cost";
@@ -34,7 +34,8 @@ const MAX_FILE_BYTES = 1_000_000;
 /** Délai avant de demander le devis d'un import (laisse finir la saisie de la ville ou des étiquettes). */
 const QUOTE_DELAY_MS = 400;
 const MAX_CITY_LENGTH = 120;
-const CITY_HELP = "Pour suivre la position dans une ville précise du pays du site (par exemple Abidjan). Laissez vide pour suivre dans tout le pays.";
+const CITY_HELP =
+  "Pour suivre la position dans une ville précise du pays du site (par exemple Abidjan). Laissez vide pour suivre dans tout le pays. Un mot-clé déjà suivi peut l'être aussi dans une ville : chaque lieu suivi compte comme un mot-clé et coûte un relevé de plus.";
 
 /** Liste repliée des premières requêtes d'une catégorie du rapport. */
 function QueryList({ title, queries }: { title: string; queries: string[] }) {
@@ -44,8 +45,9 @@ function QueryList({ title, queries }: { title: string; queries: string[] }) {
     <details className="text-xs">
       <summary className="cursor-pointer py-1 text-muted-foreground pointer-coarse:py-2.5">{title}</summary>
       <ul className="mt-1 space-y-0.5">
-        {shown.map((q) => (
-          <li key={q} className="break-words">
+        {shown.map((q, i) => (
+          // Index dans la clé : une requête peut revenir pour deux lieux.
+          <li key={`${i}-${q}`} className="break-words">
             {q}
           </li>
         ))}
@@ -68,6 +70,7 @@ function AddReportView({ report, maxKeywords }: { report: AddReport; maxKeywords
           </li>
         ))}
       </ul>
+      {report.notice ? <p className="text-xs text-muted-foreground">{report.notice}</p> : null}
       <QueryList title="Voir les premières requêtes non ajoutées (plafond)" queries={report.overLimit} />
       <QueryList title="Voir les premières requêtes refusées" queries={report.invalid} />
     </div>
@@ -94,12 +97,14 @@ function AddForm({
   tracked,
   maxKeywords,
   trackedPlaces,
+  sitePlace,
   budget,
 }: {
   siteId: string;
   tracked: number;
   maxKeywords: number;
   trackedPlaces: TrackedKeywordPlace[];
+  sitePlace?: string;
   budget: AddCostBudget;
 }) {
   const queryId = useId();
@@ -110,6 +115,7 @@ function AddForm({
   const cityHelpId = useId();
   const errorId = useId();
   const costId = useId();
+  const placeNoticeId = useId();
   const { busy, exec } = useKeywordRunner();
   const [query, setQuery] = useState("");
   const [tags, setTags] = useState("");
@@ -118,6 +124,8 @@ function AddForm({
   const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<string | null>(null);
   const full = tracked >= maxKeywords;
+  // Avant l'envoi : requête déjà suivie dans un autre lieu = un suivi de plus, compté et facturé (annoncé avant de valider).
+  const placeNotice = full ? null : anotherPlaceNotice(normalizeQuery(query), city, trackedPlaces, sitePlace);
 
   async function submit() {
     const q = normalizeQuery(query);
@@ -128,7 +136,7 @@ function AddForm({
     if (q.length > MAX_QUERY_LENGTH) return setError(`Un mot-clé compte ${MAX_QUERY_LENGTH} caractères au plus.`);
     if (p === "invalid") return setError("La page cible doit être une adresse complète (https://…) ou un chemin commençant par « / ».");
     if (cityName.length > MAX_CITY_LENGTH) return setError(`Le nom de la ville compte ${MAX_CITY_LENGTH} caractères au plus.`);
-    // Un mot-clé n'a qu'un lieu par site : déjà suivi = refus, en disant pour quel lieu (et où le changer si le lieu diffère).
+    // Déjà suivi DANS CE LIEU = refus, en disant pour quel lieu. Un autre lieu ajoute une ligne : le serveur le dit dans sa réponse.
     const conflict = trackedConflictMessage(q, cityName, trackedPlaces);
     if (conflict) return setError(conflict);
     if (full) return setError(`Le plafond de ${maxKeywords} mots-clés est atteint.`);
@@ -224,8 +232,13 @@ function AddForm({
           {last}.
         </p>
       ) : null}
+      {placeNotice ? (
+        <p id={placeNoticeId} role="status" className="text-xs text-muted-foreground">
+          {placeNotice}
+        </p>
+      ) : null}
       {!full ? <CostNote id={costId} lines={singleAddCostLines(budget)} /> : null}
-      <Button type="submit" disabled={busy !== null || full} aria-describedby={!full ? costId : undefined}>
+      <Button type="submit" disabled={busy !== null || full} aria-describedby={!full ? [placeNotice ? placeNoticeId : null, costId].filter(Boolean).join(" ") : undefined}>
         {busy === "add" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Plus data-icon="inline-start" />} Ajouter et suivre
       </Button>
     </form>
@@ -377,7 +390,7 @@ function ImportForm({ siteId, tracked, maxKeywords }: { siteId: string; tracked:
           ) : current?.value ? (
             <>
               <p className="text-xs text-muted-foreground">Aperçu avant import : {reportHeadline(current.value, maxKeywords)}</p>
-              {current.value.notice ? <p className="text-xs text-urgent">{current.value.notice}</p> : null}
+              {current.value.notice ? <p className="text-xs text-muted-foreground">{current.value.notice}</p> : null}
               <CostNote lines={addCostLines(current.value.cost)} />
             </>
           ) : null}
@@ -528,6 +541,7 @@ export function ManagePanel({
   tracked,
   maxKeywords,
   trackedPlaces,
+  sitePlace,
   budget,
   defaultOpen,
 }: {
@@ -535,6 +549,8 @@ export function ManagePanel({
   tracked: number;
   maxKeywords: number;
   trackedPlaces: TrackedKeywordPlace[];
+  /** Lieu du site avec son article (« la Côte d'Ivoire »). */
+  sitePlace?: string;
   budget: AddCostBudget;
   defaultOpen: boolean;
 }) {
@@ -554,7 +570,7 @@ export function ManagePanel({
       {tracked > 0 ? <ReleveSection siteId={siteId} /> : null}
       {open ? (
         <div id={panelId} className="grid gap-6 lg:grid-cols-2">
-          <AddForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} trackedPlaces={trackedPlaces} budget={budget} />
+          <AddForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} trackedPlaces={trackedPlaces} sitePlace={sitePlace} budget={budget} />
           <ImportForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} />
           <GscImport siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} budget={budget} />
         </div>

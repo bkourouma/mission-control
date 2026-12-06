@@ -2,7 +2,7 @@ import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { prisma } from "@/lib/db";
 import { countryLabelFor } from "@/lib/seo/keyword-location";
 import { loadAddCostBudget, type AddCostBudget } from "@/lib/seo/rank-cost";
-import { hasOwnPlace, keywordPlacePhrase, type TrackedKeywordPlace } from "@/lib/seo/rank-keyword-place";
+import { countryPhrase, hasOwnPlace, keywordPlacePhrase, ownPlaceLabel, type TrackedKeywordPlace } from "@/lib/seo/rank-keyword-place";
 import { DATAFORSEO_MONTHLY_CAP_USD } from "@/lib/seo/rank-types";
 import { countAttachableOrphans, countOrphanKeywords, MAX_SITE_KEYWORDS } from "@/lib/seo/site-keywords";
 
@@ -34,6 +34,8 @@ export interface KeywordAdminView {
    * un mot-clé déjà suivi avant l'envoi et dit pour quel lieu il l'est.
    */
   tracked: TrackedKeywordPlace[];
+  /** Lieu du site avec son article (« la Côte d'Ivoire ») : l'avis « suivi de plus » le cite quand aucune ville n'est saisie. */
+  sitePlace?: string;
   /** Budget du mois pour annoncer le coût d'un ajout avant de valider (même compteur que « Relever maintenant »). */
   addCost: AddCostBudget;
 }
@@ -64,10 +66,17 @@ export async function loadKeywordAdmin(siteId: string): Promise<KeywordAdminView
     loadAddCostBudget(),
   ]);
   const tracked = trackedRows.map((k) => ({ query: k.query, place: keywordPlacePhrase(k, sitePlace), ownPlace: hasOwnPlace(k, sitePlace) }));
-  const view: KeywordAdminView = { retired: [], refusedProposals: [], orphans: { count, attachable }, maxKeywords: MAX_SITE_KEYWORDS, tracked, addCost };
+  const view: KeywordAdminView = {
+    retired: [],
+    refusedProposals: [],
+    orphans: { count, attachable },
+    maxKeywords: MAX_SITE_KEYWORDS,
+    tracked,
+    sitePlace: countryPhrase(site.country, sitePlace.countryLabel),
+    addCost,
+  };
   for (const k of rejected) {
-    const differs = k.locationCode !== null && k.locationCode !== siteLocation;
-    const item = { id: k.id, query: k.query, place: differs ? k.locationLabel?.trim() || `Lieu ${k.locationCode}` : null };
+    const item = { id: k.id, query: k.query, place: ownPlaceLabel(k, sitePlace) };
     if (isRefusedProposal({ source: k.source, checked: k._count.rankChecks > 0 })) view.refusedProposals.push(item);
     else view.retired.push(item);
   }

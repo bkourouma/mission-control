@@ -75,6 +75,8 @@ import { ctrAt } from "@/lib/seo/rank-ctr";
 import { buildCannibalizationView } from "@/lib/seo/rank-metrics";
 import type { CannibalizationView } from "@/lib/seo/rank-metrics-types";
 import { loadRankContext, loadRankDataset } from "@/lib/seo/rank-queries";
+import { locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { preferredRowByQuery } from "@/lib/seo/keyword-place-key";
 import { parseSerpFeatures, SERP_FEATURES, SERP_FEATURE_LABELS, type SerpFeature } from "@/lib/seo/rank-types";
 import { gscPageScopeSql, matchesGscPage, type PageScopeRule } from "@/lib/seo/scope-filter";
 import type { DateRange, IsoDate } from "@/lib/seo/types";
@@ -525,10 +527,15 @@ async function loadCannibalizationIdeas(siteId: string, now: Date, w: DateRange)
 
 async function loadSerpFeatureGapIdeas(siteId: string, now: Date): Promise<IdeaCandidate[]> {
   const oldest = shiftDays(todayIso(now), -SERP_GAP_MAX_AGE_DAYS);
-  const keywords = await prisma.seoKeyword.findMany({
-    where: { seoSiteId: siteId, status: "TRACKED" },
-    select: { id: true, query: true },
-  });
+  const [site, keywordRows] = await Promise.all([
+    prisma.site.findUnique({ where: { id: siteId }, select: { country: true } }),
+    prisma.seoKeyword.findMany({
+      where: { seoSiteId: siteId, status: "TRACKED" },
+      select: { id: true, query: true, status: true, locationCode: true, createdAt: true },
+    }),
+  ]);
+  // Une idée par requête : une requête suivie dans plusieurs lieux est lue au lieu du site (à défaut la ligne la plus ancienne).
+  const keywords = [...preferredRowByQuery(keywordRows, site ? (locationCodeForCountry(site.country) ?? null) : null).values()];
   if (keywords.length === 0) return [];
   const byId = new Map(keywords.map((k) => [k.id, k.query]));
   const rows = await prisma.seoRankCheck.findMany({

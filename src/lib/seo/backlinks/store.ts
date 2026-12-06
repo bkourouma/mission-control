@@ -368,7 +368,8 @@ export function createBacklinksStore(prisma?: BacklinksDb): BacklinksStore {
       orderBy: { createdAt: "asc" },
       take: Math.max(1, Math.min(200, limit)),
     });
-    return rows.map((r) => r.query);
+    // Une requête suivie dans plusieurs lieux n'est citée qu'une fois.
+    return [...new Set(rows.map((r) => r.query))];
   }
 
   async function competitorDomains(siteId: string): Promise<string[]> {

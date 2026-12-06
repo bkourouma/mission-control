@@ -312,11 +312,15 @@ export async function deletePrompt(siteId: string, promptId: string): Promise<vo
   await prisma.seoAiPrompt.delete({ where: { id: promptId } });
 }
 
-/** Mots-clés suivis lus pour l'import (objectifs validés du site), 100 au plus. */
+/**
+ * Mots-clés suivis lus pour l'import (objectifs validés du site), 100 requêtes DIFFÉRENTES au plus : une requête suivie dans
+ * plusieurs lieux ne compte qu'une fois (dédoublonnée avant la limite, pour ne perdre aucune place).
+ */
 async function trackedKeywords(siteId: string): Promise<string[]> {
   const rows = await prisma.seoKeyword.findMany({
     where: { seoSiteId: siteId, status: "TRACKED" },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    distinct: ["query"],
     take: 100,
     select: { query: true },
   });

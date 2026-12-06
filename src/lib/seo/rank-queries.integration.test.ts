@@ -328,6 +328,34 @@ describe("les cinq vues sur le jeu de démonstration", () => {
     const fr = await q.loadOverviewView((await q.loadRankContext(site.id, new URLSearchParams("lieu=2250"), NOW))!);
     expect(fr.rows.map((r) => r.keywordId)).toEqual(["k-fr"]);
   });
+
+  it("même requête suivie dans deux lieux : chaque ligne porte son lieu propre (absent = lieu du site), propositions aussi", async () => {
+    const site = await addSite("DeuxLieux"); // ci = 2384
+    await db.prisma.seoKeyword.createMany({
+      data: [
+        { id: "d-site", siteId: site.id, seoSiteId: site.id, siteDomain: "x.com", query: "agence web", status: "TRACKED", locationCode: null, placeKey: 0 },
+        { id: "d-pays", siteId: site.id, seoSiteId: site.id, siteDomain: "x.com", query: "agence seo", status: "TRACKED", locationCode: 2384, locationLabel: "Côte d'Ivoire", placeKey: 2384 },
+        { id: "d-abj", siteId: site.id, seoSiteId: site.id, siteDomain: "x.com", query: "agence web", status: "TRACKED", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001 },
+        { id: "p-site", siteId: site.id, seoSiteId: site.id, siteDomain: "x.com", query: "idee", status: "PROPOSED" },
+        { id: "p-abj", siteId: site.id, seoSiteId: site.id, siteDomain: "x.com", query: "idee", status: "PROPOSED", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001 },
+      ],
+    });
+    await db.prisma.seoRankCheck.createMany({
+      data: [
+        { siteId: site.id, keywordId: "d-site", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: LAST_WEEK, position: 3 },
+        { siteId: site.id, keywordId: "d-pays", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: LAST_WEEK, position: 5 },
+        { siteId: site.id, keywordId: "d-abj", device: "mobile", locationCode: 1001, languageCode: "fr", weekStart: LAST_WEEK, position: 7 },
+      ],
+    });
+    const ctx = (await q.loadRankContext(site.id, new URLSearchParams(), NOW))!;
+    expect(ctx.site.placeName).toBe("Côte d'Ivoire");
+    const view = await q.loadOverviewView(ctx);
+    // Lieu du site : pas de lieu propre (le code explicite du pays du site compte comme le lieu du site).
+    expect(view.rows.map((r) => `${r.keywordId}:${r.place ?? "site"}`).sort()).toEqual(["d-pays:site", "d-site:site"]);
+    expect(view.proposals.map((p) => `${p.id}:${p.place ?? "site"}`).sort()).toEqual(["p-abj:Abidjan, Côte d'Ivoire", "p-site:site"]);
+    const abj = await q.loadOverviewView((await q.loadRankContext(site.id, new URLSearchParams("lieu=1001"), NOW))!);
+    expect(abj.rows.map((r) => [r.keywordId, r.query, r.place])).toEqual([["d-abj", "agence web", "Abidjan, Côte d'Ivoire"]]);
+  });
 });
 
 describe("part de voix (site + concurrents suivis)", () => {

@@ -6,7 +6,8 @@ import { HttpError } from "@/lib/http";
 import { parseKeywordImport, type ImportIgnored } from "@/lib/seo/keyword-import";
 import { countryLabelFor, resolveCityPlace } from "@/lib/seo/keyword-location";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
-import { ONE_PLACE_AT_A_TIME, keywordPlacePhrase } from "@/lib/seo/rank-keyword-place";
+import { keywordPlaceKey, queryPlaceId } from "@/lib/seo/keyword-place-key";
+import { addedPlacesNotice, alreadyTrackedMessage, keywordPlacePhrase, ownPlaceLabel, type AddedPlace, type SitePlaceInput } from "@/lib/seo/rank-keyword-place";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { parseTags, type KeywordIntent, type RankDevice } from "@/lib/seo/rank-types";
 import { normalizeQuery, QUERY_MAX, type KeywordStatus } from "@/lib/serp";
@@ -194,6 +195,11 @@ export interface SiteKeywordDto {
   source: string;
   reason: string | null;
   createdAt: string;
+  /**
+   * Lieu propre du mot-clé, prêt à afficher (« Abidjan, Côte d'Ivoire »), ou null s'il suit le lieu du site. Distingue deux
+   * lignes de la même requête suivie dans plusieurs lieux.
+   */
+  place: string | null;
   metric: KeywordMetricLite | null;
   lastRank: LastRankDto | null;
 }
@@ -223,11 +229,11 @@ export interface AddReport {
   /** Requêtes refusées (page cible, lieu ou langue invalides, ou trop longues). */
   invalid: string[];
   /**
-   * Requêtes déjà suivies, rajoutées avec une autre ville : la ville du suivi existant n'est pas modifiée (absent si aucune).
-   * Un mot-clé n'a qu'un lieu par site (clé unique `seoSiteId + query`) : il ne peut pas être suivi en plus dans un second lieu.
+   * Requêtes déjà suivies dans un autre lieu et ajoutées (ou remises en suivi) pour un lieu de plus : une ligne de plus par
+   * lieu, les autres lieux restent suivis (absent si aucune). Chacune compte comme un mot-clé suivi (plafond, coût).
    */
-  cityUnchanged?: string[];
-  /** Phrase prête à afficher quand `cityUnchanged` n'est pas vide (absente sinon). */
+  addedPlaces?: AddedPlace[];
+  /** Phrase prête à afficher quand `addedPlaces` n'est pas vide (absente sinon). */
   notice?: string;
 }
 
@@ -244,6 +250,8 @@ export interface OrphanKeywordDto {
   siteId: string;
   siteDomain: string;
   query: string;
+  /** Lieu propre du mot-clé (« Abidjan, Côte d'Ivoire ») ; null = lieu du site d'origine (le site n'est plus rattaché). */
+  place: string | null;
   status: KeywordStatus;
   source: string;
   createdAt: string;
@@ -302,6 +310,11 @@ async function loadWritableSite(siteId: string, what = "modifier ses mots-clés"
   return site;
 }
 
+/** Lieu du site (pays, nom du pays, code de lieu DataForSEO), pour comparer et dire les lieux des mots-clés. */
+function sitePlaceOf(site: Pick<SiteRow, "country">): SitePlaceInput {
+  return { country: site.country, countryLabel: countryLabelFor(site.country), locationCode: locationCodeForCountry(site.country) ?? null };
+}
+
 /** Valeur de SeoKeyword.siteId : l'UUID Umami du site s'il en a un, sinon l'identifiant du Site. */
 export const keywordSiteKey = (site: Pick<SiteRow, "id" | "umamiWebsiteId">): string => site.umamiWebsiteId ?? site.id;
 
@@ -319,6 +332,7 @@ const countTracked = (siteId: string) => prisma.seoKeyword.count({ where: { seoS
 
 export async function listSiteKeywords(siteId: string, filter: { status?: KeywordStatus; tag?: string; search?: string } = {}): Promise<SiteKeywordsDto> {
   const site = await loadSite(siteId);
+  const sitePlace = sitePlaceOf(site);
   const where: Prisma.SeoKeywordWhereInput = { seoSiteId: siteId };
   if (filter.status) where.status = filter.status;
   const search = filter.search?.normalize("NFC").trim().toLowerCase().replace(/\s+/g, " ");
@@ -326,7 +340,8 @@ export async function listSiteKeywords(siteId: string, filter: { status?: Keywor
   const tag = filter.tag?.trim().toLowerCase();
 
   const [rows, grouped, orphanCount, attachable, lastWeek] = await Promise.all([
-    prisma.seoKeyword.findMany({ where, orderBy: [{ createdAt: "desc" }, { query: "asc" }] }),
+    // Ordre stable : deux lieux d'une même requête créés au même instant (ajout en masse) restent dans le même ordre.
+    prisma.seoKeyword.findMany({ where, orderBy: [{ createdAt: "desc" }, { query: "asc" }, { placeKey: "asc" }, { id: "asc" }] }),
     prisma.seoKeyword.groupBy({ by: ["status"], where: { seoSiteId: siteId }, _count: { _all: true } }),
     countOrphanKeywords(),
     countAttachableOrphans(site),
@@ -368,7 +383,7 @@ export async function listSiteKeywords(siteId: string, filter: { status?: Keywor
     const place = places.get(k.id) ?? null;
     const m = place ? metricByKey.get(`${k.query}|${place.locationCode}|${place.languageCode}`) : undefined;
     return {
-      ...lightDto(k),
+      ...lightDto(k, sitePlace),
       metric: m ? { volume: m.volume, difficulty: m.difficulty, intent: (m.intent as KeywordIntent | null) ?? null, cpc: m.cpc } : null,
       lastRank: lastWeek
         ? { weekStart: lastWeek.weekStart, mobile: rankFor(k.id, "mobile", place?.locationCode), desktop: rankFor(k.id, "desktop", place?.locationCode) }
@@ -385,7 +400,7 @@ export async function listSiteKeywords(siteId: string, filter: { status?: Keywor
   };
 }
 
-function lightDto(k: SeoKeyword): SiteKeywordDto {
+function lightDto(k: SeoKeyword, sitePlace: SitePlaceInput): SiteKeywordDto {
   return {
     id: k.id,
     query: k.query,
@@ -398,6 +413,7 @@ function lightDto(k: SeoKeyword): SiteKeywordDto {
     source: k.source,
     reason: k.reason,
     createdAt: k.createdAt.toISOString(),
+    place: ownPlaceLabel(k, sitePlace),
     metric: null,
     lastRank: null,
   };
@@ -431,27 +447,31 @@ async function applyCities(country: string, items: readonly KeywordItemInput[]):
   });
 }
 
-/** Message d'un mot-clé déjà suivi rajouté pour un autre lieu (le lieu suivi est dit en clair, avec la limite actuelle). */
-export function placeConflictNotice(conflicts: readonly { query: string; place: string }[]): string | undefined {
-  if (conflicts.length === 0) return undefined;
-  if (conflicts.length === 1) return `« ${conflicts[0]!.query} » est déjà suivi pour ${conflicts[0]!.place}. ${ONE_PLACE_AT_A_TIME}`;
-  const list = conflicts.map((c) => `« ${c.query} » (déjà suivi pour ${c.place})`).join(", ");
-  return `${list} : non ajoutés dans le lieu demandé. ${ONE_PLACE_AT_A_TIME}`;
-}
-
 export interface AddKeywordsOptions {
   source: KeywordSource;
   /** Vrai : calcule le rapport (villes comprises) sans rien écrire. Sert au devis affiché avant l'ajout. */
   dryRun?: boolean;
 }
 
-/** Ajoute en masse des mots-clés au suivi (TRACKED), sans jamais dépasser MAX_SITE_KEYWORDS mots-clés suivis. */
+const isUniqueViolation = (err: unknown): boolean => (err as { code?: string } | null)?.code === "P2002";
+
+/** Refus clair d'une écriture qui heurterait l'unicité (site, requête, lieu) : jamais l'erreur brute de la base. */
+const PLACE_TAKEN_MESSAGE = "Ce mot-clé existe déjà pour ce lieu sur ce site : rechargez la page, il est peut-être déjà suivi.";
+
+/**
+ * Ajoute en masse des mots-clés au suivi (TRACKED), sans jamais dépasser MAX_SITE_KEYWORDS mots-clés suivis.
+ * Une ligne par (requête, lieu) : la même requête dans un autre lieu (ville, autre pays) ajoute une ligne, qui compte comme un
+ * mot-clé suivi (plafond et coût) ; le même lieu (même code de lieu effectif, lieu du site compris) est « déjà suivi ».
+ */
 export async function addSiteKeywords(siteId: string, items: readonly KeywordItemInput[], opts: AddKeywordsOptions): Promise<AddReport> {
   const site = await loadWritableSite(siteId, "y ajouter des mots-clés");
   const report: AddReport = { added: 0, reactivated: 0, alreadyTracked: 0, tooShort: 0, overLimit: [], invalid: [] };
   // Villes résolues avant toute écriture : une ville introuvable refuse tout l'envoi (rien n'est enregistré).
   items = await applyCities(site.country, items);
+  const sitePlace = sitePlaceOf(site);
+  const siteLocation = sitePlace.locationCode;
 
+  // Clé de regroupement : requête + lieu effectif (le lieu du site quand aucun lieu n'est donné).
   const prepared = new Map<string, PreparedItem>();
   for (const item of items) {
     const rawLength = item.query.normalize("NFC").trim().replace(/\s+/g, " ").length;
@@ -480,34 +500,57 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
       report.invalid.push(query);
       continue;
     }
-    const previous = prepared.get(query);
+    const id = queryPlaceId(query, entry.locationCode, siteLocation);
+    const previous = prepared.get(id);
     if (previous) {
       previous.tags = mergeTags(previous.tags, entry.tags);
       report.alreadyTracked++;
-    } else prepared.set(query, entry);
+    } else prepared.set(id, entry);
   }
   if (prepared.size === 0) return report;
 
   const key = keywordSiteKey(site);
-  // Mots-clés du site + orphelins de même siteId (même requête = même ligne : on la rattache plutôt que d'en créer une seconde).
-  const existing = await prisma.seoKeyword.findMany({ where: { OR: [{ seoSiteId: site.id }, { seoSiteId: null, siteId: { in: attachKeys(site) } }] } });
+  // Mots-clés du site + orphelins de même siteId (même requête au même lieu = même ligne : on la rattache plutôt que d'en créer une seconde).
+  const existing = await prisma.seoKeyword.findMany({
+    where: { OR: [{ seoSiteId: site.id }, { seoSiteId: null, siteId: { in: attachKeys(site) } }] },
+    orderBy: [{ createdAt: "asc" }, { placeKey: "asc" }, { id: "asc" }],
+  });
+  // Une ligne par (requête, lieu effectif). Plusieurs lignes au même lieu effectif (le pays du site a changé depuis) : celle du
+  // site d'abord, puis la suivie, puis la plus ancienne. Rien n'est fusionné ni supprimé.
   const known = new Map<string, SeoKeyword>();
-  for (const k of existing) if (!known.has(k.query) || k.seoSiteId === site.id) known.set(k.query, k);
+  const better = (a: SeoKeyword, b: SeoKeyword) =>
+    (a.seoSiteId === site.id) !== (b.seoSiteId === site.id)
+      ? a.seoSiteId === site.id
+      : (a.status === "TRACKED") !== (b.status === "TRACKED")
+        ? a.status === "TRACKED"
+        : a.createdAt.getTime() !== b.createdAt.getTime()
+          ? a.createdAt < b.createdAt
+          : a.id < b.id;
+  for (const k of existing) {
+    const id = queryPlaceId(k.query, k.locationCode, siteLocation);
+    const current = known.get(id);
+    if (!current || better(k, current)) known.set(id, k);
+  }
+  // Une création ne heurte donc jamais une ligne connue : sa clé (requête, `locationCode ?? 0`) aurait le même lieu effectif.
+  // Lieux suivis par requête (après l'ajout), pour dire « il reste suivi pour … ».
+  const trackedPlaces = new Map<string, Map<string, string>>();
+  const noteTracked = (query: string, id: string, place: string) => {
+    const places = trackedPlaces.get(query) ?? new Map<string, string>();
+    if (!places.has(id)) places.set(id, place);
+    trackedPlaces.set(query, places);
+  };
+  for (const k of existing) {
+    if (k.seoSiteId === site.id && k.status === "TRACKED") noteTracked(k.query, queryPlaceId(k.query, k.locationCode, siteLocation), keywordPlacePhrase(k, sitePlace));
+  }
   let room = MAX_SITE_KEYWORDS - existing.filter((k) => k.seoSiteId === site.id && k.status === "TRACKED").length;
 
-  const sitePlace = { country: site.country, countryLabel: countryLabelFor(site.country), locationCode: locationCodeForCountry(site.country) ?? null };
-  const conflicts: { query: string; place: string }[] = [];
   const ops: Prisma.PrismaPromise<unknown>[] = [];
   const creations: Prisma.SeoKeywordCreateManyInput[] = [];
-  for (const entry of prepared.values()) {
-    const current = known.get(entry.query);
+  const newPlaces: { query: string; id: string; place: string }[] = [];
+  for (const [id, entry] of prepared) {
+    const current = known.get(id);
     if (current?.status === "TRACKED" && current.seoSiteId === site.id) {
       report.alreadyTracked++;
-      // Ville demandée différente du lieu suivi (le lieu du site quand le mot-clé n'a pas de lieu propre). Sans ville : rien à signaler.
-      if (entry.locationCode !== null && entry.locationCode !== (current.locationCode ?? sitePlace.locationCode)) {
-        (report.cityUnchanged ??= []).push(entry.query);
-        conflicts.push({ query: entry.query, place: keywordPlacePhrase(current, sitePlace) });
-      }
       const before = parseTags(current.tags);
       const merged = mergeTags(before, entry.tags);
       if (JSON.stringify(merged) !== JSON.stringify(before)) {
@@ -520,6 +563,7 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
       continue;
     }
     room--;
+    const place = keywordPlacePhrase(current ?? entry, sitePlace);
     if (current) {
       const data: Prisma.SeoKeywordUpdateInput = {
         status: "TRACKED",
@@ -532,10 +576,11 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
         ops.push(prisma.seoRankCheck.updateMany({ where: { keywordId: current.id, siteId: null }, data: { siteId: site.id } }));
       }
       if (entry.hasPage) data.page = entry.page;
+      // Même lieu effectif : le code de lieu de la ligne ne change jamais ici (sa clé d'unicité non plus). Seuls le libellé
+      // d'un lieu propre identique et la langue demandée sont repris.
       if (entry.hasPlace) {
-        data.locationCode = entry.locationCode;
-        data.locationLabel = entry.locationLabel;
-        data.languageCode = entry.languageCode;
+        if (entry.locationCode !== null && entry.locationCode === current.locationCode && entry.locationLabel) data.locationLabel = entry.locationLabel;
+        if (entry.languageCode) data.languageCode = entry.languageCode;
       }
       ops.push(prisma.seoKeyword.update({ where: { id: current.id }, data }));
       report.reactivated++;
@@ -549,18 +594,41 @@ export async function addSiteKeywords(siteId: string, items: readonly KeywordIte
         tags: JSON.stringify(entry.tags),
         page: entry.page,
         locationCode: entry.locationCode,
+        placeKey: keywordPlaceKey(entry.locationCode),
         locationLabel: entry.locationLabel,
         languageCode: entry.languageCode,
         source: opts.source,
       });
       report.added++;
     }
+    newPlaces.push({ query: entry.query, id, place });
   }
   if (creations.length) ops.push(prisma.seoKeyword.createMany({ data: creations }));
   // Devis : les requêtes Prisma préparées ne partent pas tant qu'elles ne sont pas attendues ; rien n'est écrit.
-  if (ops.length && !opts.dryRun) await prisma.$transaction(ops);
-  const notice = placeConflictNotice(conflicts);
-  if (notice) report.notice = notice;
+  if (ops.length && !opts.dryRun) {
+    try {
+      await prisma.$transaction(ops);
+    } catch (err) {
+      // Écriture concurrente du même mot-clé au même lieu : message clair, rien n'est écrit (transaction).
+      if (isUniqueViolation(err)) throw new HttpError(409, PLACE_TAKEN_MESSAGE);
+      throw err;
+    }
+  }
+
+  // Lieu de plus pour une requête DÉJÀ suivie avant cet envoi : dit clairement (lieux qui restent suivis, dont ceux ajoutés
+  // par ce même envoi). Une requête nouvelle ajoutée d'emblée dans plusieurs lieux n'a rien de surprenant : pas de notice.
+  const trackedBefore = new Set(trackedPlaces.keys());
+  for (const n of newPlaces) noteTracked(n.query, n.id, n.place);
+  const addedPlaces: AddedPlace[] = [];
+  for (const n of newPlaces) {
+    if (!trackedBefore.has(n.query)) continue;
+    const others = [...(trackedPlaces.get(n.query) ?? new Map<string, string>())].filter(([id]) => id !== n.id).map(([, place]) => place);
+    if (others.length > 0) addedPlaces.push({ query: n.query, place: n.place, others });
+  }
+  if (addedPlaces.length) {
+    report.addedPlaces = addedPlaces;
+    report.notice = addedPlacesNotice(addedPlaces);
+  }
   return report;
 }
 
@@ -610,21 +678,59 @@ export async function updateSiteKeyword(siteId: string, keywordId: string, patch
   if (patch.languageCode !== undefined) data.languageCode = normalizeLanguage(patch.languageCode);
   data.siteDomain = site.domain;
 
-  return lightDto(await prisma.seoKeyword.update({ where: { id: keyword.id }, data }));
+  const sitePlace = sitePlaceOf(site);
+  if (data.locationCode !== undefined) {
+    const nextCode = data.locationCode as number | null;
+    data.placeKey = keywordPlaceKey(nextCode);
+    if (nextCode !== keyword.locationCode) await assertPlaceFree(site, keyword, nextCode, typeof data.locationLabel === "string" ? data.locationLabel : null);
+  }
+
+  try {
+    return lightDto(await prisma.seoKeyword.update({ where: { id: keyword.id }, data }), sitePlace);
+  } catch (err) {
+    // Écriture concurrente du même lieu pour cette requête : message clair, jamais l'erreur brute de la base.
+    if (isUniqueViolation(err)) throw new HttpError(409, PLACE_TAKEN_MESSAGE);
+    throw err;
+  }
+}
+
+/**
+ * Changer le lieu d'un mot-clé : refus (409) si la même requête existe déjà pour ce lieu sur ce site (même lieu effectif, ou
+ * même clé d'unicité), quel que soit son statut. Le message dit le lieu et l'état de l'autre ligne.
+ */
+async function assertPlaceFree(site: SiteRow, keyword: SeoKeyword, nextCode: number | null, nextLabel: string | null): Promise<void> {
+  const sitePlace = sitePlaceOf(site);
+  const siblings = await prisma.seoKeyword.findMany({
+    where: { id: { not: keyword.id }, query: keyword.query, OR: [{ seoSiteId: site.id }, { siteId: keyword.siteId }] },
+    select: { id: true, status: true, locationCode: true, locationLabel: true, placeKey: true },
+  });
+  const nextId = queryPlaceId(keyword.query, nextCode, sitePlace.locationCode);
+  const nextKey = keywordPlaceKey(nextCode);
+  const other = siblings.find((k) => k.placeKey === nextKey || queryPlaceId(keyword.query, k.locationCode, sitePlace.locationCode) === nextId);
+  if (!other) return;
+  const place = keywordPlacePhrase({ locationCode: nextCode, locationLabel: nextLabel ?? other.locationLabel }, sitePlace);
+  throw new HttpError(
+    409,
+    other.status === "TRACKED"
+      ? `${alreadyTrackedMessage(place)} Choisissez un autre lieu.`
+      : other.status === "PROPOSED"
+        ? `Ce mot-clé est déjà proposé pour ${place} : acceptez cette proposition ou choisissez un autre lieu.`
+        : `Ce mot-clé a déjà été retiré du suivi pour ${place} : remettez-le en suivi ou choisissez un autre lieu.`,
+  );
 }
 
 /** Un mot-clé du site et le lieu du site (pour savoir si le mot-clé a son propre lieu). */
 export async function getSiteKeyword(siteId: string, keywordId: string): Promise<SiteKeywordDto & { siteLocationCode: number | null }> {
   const site = await loadSite(siteId);
   const keyword = await findSiteKeyword(site.id, keywordId);
-  return { ...lightDto(keyword), siteLocationCode: locationCodeForCountry(site.country) ?? null };
+  return { ...lightDto(keyword, sitePlaceOf(site)), siteLocationCode: locationCodeForCountry(site.country) ?? null };
 }
 
-/** Retrait = passage à REJECTED : l'historique des relevés est conservé, plus aucune collecte. Rien n'est supprimé. */
+/** Retrait = passage à REJECTED : l'historique des relevés est conservé, plus aucune collecte. Rien n'est supprimé. Les autres lieux de la même requête restent suivis. */
 export async function removeSiteKeyword(siteId: string, keywordId: string): Promise<SiteKeywordDto> {
   const site = await loadWritableSite(siteId);
   const keyword = await findSiteKeyword(site.id, keywordId);
-  return lightDto(await prisma.seoKeyword.update({ where: { id: keyword.id }, data: { status: "REJECTED" } }));
+  return lightDto(await prisma.seoKeyword.update({ where: { id: keyword.id }, data: { status: "REJECTED" } }), sitePlaceOf(site));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -674,6 +780,8 @@ export async function importFromSearchConsole(
     prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, select: { query: true } }),
     countTracked(site.id),
   ]);
+  // Une requête déjà présente sur le site, dans N'IMPORTE QUEL lieu, n'est pas candidate : Search Console mesure le site
+  // entier, l'import ne crée jamais un second lieu.
   const known = new Set(existing.map((k) => k.query));
   const byQuery = new Map<string, number>();
   for (const g of groups) {
@@ -700,32 +808,48 @@ export async function importFromSearchConsole(
 export const countOrphanKeywords = () => prisma.seoKeyword.count({ where: { seoSiteId: null } });
 
 export async function listOrphanKeywords(): Promise<{ count: number; keywords: OrphanKeywordDto[] }> {
-  const rows = await prisma.seoKeyword.findMany({ where: { seoSiteId: null }, orderBy: [{ siteId: "asc" }, { query: "asc" }] });
+  const rows = await prisma.seoKeyword.findMany({ where: { seoSiteId: null }, orderBy: [{ siteId: "asc" }, { query: "asc" }, { placeKey: "asc" }, { id: "asc" }] });
   return {
     count: rows.length,
-    keywords: rows.map((k) => ({ id: k.id, siteId: k.siteId, siteDomain: k.siteDomain, query: k.query, status: k.status, source: k.source, createdAt: k.createdAt.toISOString() })),
+    keywords: rows.map((k) => ({
+      id: k.id,
+      siteId: k.siteId,
+      siteDomain: k.siteDomain,
+      query: k.query,
+      // Plus de site rattaché : seul un lieu propre peut être dit (deux lieux d'une même requête restent distincts).
+      place: k.locationCode !== null ? k.locationLabel?.trim() || `Lieu ${k.locationCode}` : null,
+      status: k.status,
+      source: k.source,
+      createdAt: k.createdAt.toISOString(),
+    })),
   };
 }
 
 /**
  * Rattache au site les orphelins dont `siteId` vaut son UUID Umami ou son identifiant (leur `siteId` n'est pas modifié) ;
  * les relevés de positions de ces mots-clés (`SeoRankCheck.siteId` nul depuis la suppression de l'ancien site) sont repointés vers ce site.
- * Ceux dont la requête existe déjà pour le site sont sautés ; les suivis qui dépasseraient le plafond restent orphelins.
+ * Ceux dont la requête existe déjà pour le site AU MÊME LIEU (même lieu effectif, ou même clé d'unicité) sont sautés ; une
+ * requête du site suivie dans un autre lieu n'empêche pas le rattachement (une ligne par lieu). Les suivis qui dépasseraient
+ * le plafond restent orphelins.
  */
 export async function adoptOrphans(siteId: string): Promise<AdoptReport> {
   const site = await loadWritableSite(siteId, "y rattacher des mots-clés");
   const [orphans, mine, tracked] = await Promise.all([
     prisma.seoKeyword.findMany({ where: { seoSiteId: null, siteId: { in: attachKeys(site) } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
-    prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, select: { query: true } }),
+    prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, select: { query: true, locationCode: true, placeKey: true } }),
     countTracked(site.id),
   ]);
-  const taken = new Set(mine.map((k) => k.query));
+  const siteLocation = locationCodeForCountry(site.country) ?? null;
+  // Deux marques par ligne : son lieu effectif (pas de doublon payant) et sa clé d'unicité (`seoSiteId + query + placeKey`).
+  const marks = (k: { query: string; locationCode: number | null; placeKey: number }) => [`lieu|${queryPlaceId(k.query, k.locationCode, siteLocation)}`, `cle|${k.query}|${k.placeKey}`];
+  const taken = new Set(mine.flatMap(marks));
   let room = MAX_SITE_KEYWORDS - tracked;
   const report: AdoptReport = { adopted: 0, skipped: 0, overLimit: 0 };
   const ops: Prisma.PrismaPromise<unknown>[] = [];
   const adoptedIds: string[] = [];
   for (const orphan of orphans) {
-    if (taken.has(orphan.query)) {
+    const orphanMarks = marks(orphan);
+    if (orphanMarks.some((m) => taken.has(m))) {
       report.skipped++;
       continue;
     }
@@ -736,7 +860,7 @@ export async function adoptOrphans(siteId: string): Promise<AdoptReport> {
       }
       room--;
     }
-    taken.add(orphan.query);
+    for (const m of orphanMarks) taken.add(m);
     ops.push(prisma.seoKeyword.update({ where: { id: orphan.id }, data: { seoSiteId: site.id } }));
     adoptedIds.push(orphan.id);
     report.adopted++;

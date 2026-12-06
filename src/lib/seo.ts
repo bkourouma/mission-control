@@ -81,6 +81,8 @@ export interface SeoDossier {
 /** Une 1re page Google relevée (dernier relevé de la collecte hebdomadaire, top 10 naturel ; les titres ne sont pas relevés : `title` vide). */
 export interface DossierSerp {
   query: string;
+  /** Lieu propre du relevé (« Abidjan, Côte d'Ivoire ») quand la requête est suivie ailleurs qu'au lieu du site ; absent sinon. */
+  place?: string;
   /** Mot-clé suivi chaque semaine (toujours vrai depuis le relevé DataForSEO : plus de relevé à la demande pour l'analyse). */
   tracked: boolean;
   checkedAt: string;
@@ -97,6 +99,8 @@ export interface DossierTargets {
   /** Les mots-clés suivis les plus importants (60 au plus : volume décroissant), avec leurs positions Google (1-100) et ce qu'en dit Search Console. */
   tracked: {
     query: string;
+    /** Lieu propre du mot-clé (« Abidjan, Côte d'Ivoire ») quand la requête est suivie ailleurs qu'au lieu du site ; absent sinon. */
+    place?: string;
     page: string | null;
     reason: string | null;
     googlePosition: number | null;

@@ -3,6 +3,7 @@
 import { Loader2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { patchKeyword } from "./keywords-api";
+import { quotedQueryWithPlace } from "./logic";
 import { useKeywordRunner } from "./use-keyword-runner";
 
 /**
@@ -38,8 +39,8 @@ export function RetiredPanel({ siteId, retired, tracked, maxKeywords, readOnly }
                   variant="ghost"
                   className="pointer-coarse:h-9"
                   disabled={full || busy !== null}
-                  onClick={() => void run(k.id, () => patchKeyword(siteId, k.id, { status: "TRACKED" }), `« ${k.query} » est de nouveau suivi`)}
-                  aria-label={`Suivre à nouveau « ${k.query} »`}
+                  onClick={() => void run(k.id, () => patchKeyword(siteId, k.id, { status: "TRACKED" }), `${quotedQueryWithPlace(k.query, k.place)} est de nouveau suivi`)}
+                  aria-label={`Suivre à nouveau ${quotedQueryWithPlace(k.query, k.place)}`}
                 >
                   {busy === k.id ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Undo2 data-icon="inline-start" />} Suivre à nouveau
                 </Button>

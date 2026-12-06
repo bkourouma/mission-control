@@ -51,6 +51,8 @@ import { getContentScorer, type ScoreContentFn } from "@/lib/seo/writing/scoring
 import { normalizeKeyword } from "@/lib/seo/keywords-research/types";
 import { parseTags } from "@/lib/seo/rank-types";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
+import { locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { preferredRowByQuery } from "@/lib/seo/keyword-place-key";
 import { shiftDays, todayIso } from "@/lib/seo/period";
 import {
   capCandidates,
@@ -471,7 +473,7 @@ export async function loadTrackedKeywords(
   const site = await prisma.site.findUnique({ where: { id: siteId }, select: { country: true, language: true, name: true, domain: true } });
   if (!site) return { keywords: [], documentKeywords: [], priorityTag: DEFAULT_PRIORITY_TAG, site: null, pages: [] };
   const brandSite = { name: site.name, domain: site.domain };
-  const [settings, rows, docs, lastWeek] = await Promise.all([
+  const [settings, allRows, docs, lastWeek] = await Promise.all([
     prisma.seoSiteAlertSettings.findUnique({ where: { siteId }, select: { priorityTag: true } }),
     prisma.seoKeyword.findMany({ where: { seoSiteId: siteId, status: "TRACKED" }, orderBy: { query: "asc" } }),
     prisma.seoWritingDocument.findMany({ where: { siteId }, select: { keyword: true } }),
@@ -479,6 +481,9 @@ export async function loadTrackedKeywords(
   ]);
   const priorityTag = settings?.priorityTag?.trim() ? settings.priorityTag : DEFAULT_PRIORITY_TAG;
   const documentKeywords = docs.map((d) => d.keyword);
+  // Un contenu par requête : une requête suivie dans plusieurs lieux ne compte qu'une fois, avec la ligne du lieu du site
+  // (à défaut la plus ancienne). Choix déterministe : jamais deux idées pour la même requête.
+  const rows = [...preferredRowByQuery(allRows, locationCodeForCountry(site.country) ?? null).values()].sort((a, b) => (a.query < b.query ? -1 : a.query > b.query ? 1 : 0));
   if (rows.length === 0) return { keywords: [], documentKeywords, priorityTag, site: brandSite, pages: [] };
   const pages = await loadAuditKnownPages(siteId);
 

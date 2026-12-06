@@ -162,6 +162,7 @@ export async function seedKeywords(prisma: PrismaClient, siteId: string, today: 
         page: k.page ? urlOf(k.page) : null,
         tags: JSON.stringify(k.tags),
         locationCode: k.city ? LOCATION_ABIDJAN : null,
+        placeKey: k.city ? LOCATION_ABIDJAN : 0, // clé de lieu de l'unicité (0 = lieu du site), voir keyword-place-key.ts
         locationLabel: k.city ? "Abidjan" : null,
         languageCode: k.city ? LANGUAGE : null,
         source: i % 5 === 0 ? "gsc" : i % 7 === 3 ? "csv" : "manual",

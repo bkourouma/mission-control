@@ -192,13 +192,23 @@ function emptySearchData(range: SearchRange, now: number): SeoSearchData {
   return { property: "", period: { start: w.start, end: w.end }, previousPeriod: { start: w.prevStart, end: w.prevEnd }, totals: zero, previous: zero, queries: [], queriesBefore: [], pages: [], pagesBefore: [], pairs: [], pairsBefore: [] };
 }
 
-/** Rattache à chaque objectif ce qu'en dit Search Console sur la période (position moyenne, affichages, clics). */
-function withSearchConsole(targets: DossierTargets, moves: { query: string; position: number; impressions: number; clicks: number }[]): DossierTargets {
+/**
+ * Rattache à chaque objectif ce qu'en dit Search Console sur la période (position moyenne, affichages, clics).
+ * Search Console mesure le site entier, sans lieu : pour une requête suivie dans plusieurs lieux, ses chiffres ne vont qu'à UNE
+ * ligne, celle du lieu du site (sans `place`), sinon la première de la liste (la plus importante) ; les autres lieux restent sans
+ * chiffres, pour ne pas compter deux fois les mêmes affichages.
+ */
+export function withSearchConsole(targets: DossierTargets, moves: { query: string; position: number; impressions: number; clicks: number }[]): DossierTargets {
   const byQuery = new Map(moves.map((m) => [normalizeQuery(m.query), m]));
+  const owner = new Map<string, number>();
+  targets.tracked.forEach((t, i) => {
+    const current = owner.get(t.query);
+    if (current === undefined || (targets.tracked[current]!.place && !t.place)) owner.set(t.query, i);
+  });
   return {
     ...targets,
-    tracked: targets.tracked.map((t) => {
-      const m = byQuery.get(t.query);
+    tracked: targets.tracked.map((t, i) => {
+      const m = owner.get(t.query) === i ? byQuery.get(t.query) : undefined;
       return { ...t, searchConsole: m ? { position: m.position, impressions: m.impressions, clicks: m.clicks } : null };
     }),
   };

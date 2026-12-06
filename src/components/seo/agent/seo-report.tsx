@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { api } from "@/lib/api-client";
 import { formatPosition, pagePath } from "@/lib/search";
+import { byQueryPreferringStatus } from "@/lib/seo/keyword-place-key";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
 import { ACTION_LABEL, PRIORITY_LABEL, TREND_LABEL, allRecommendations, recommendationIssue, type SeoRecommendation, type SeoReport } from "@/lib/seo";
 import { useInvalidateSeo, useKeywords } from "@/lib/seo-hooks";
@@ -203,7 +204,8 @@ function TargetsReport({ report, siteId, positionsHref }: { report: SeoReport; s
   const { data } = useKeywords(siteId);
   const invalidate = useInvalidateSeo();
   const [busy, setBusy] = useState<string | null>(null);
-  const byQuery = new Map([...(data?.tracked ?? []), ...(data?.proposed ?? []), ...(data?.rejected ?? []).map((r) => ({ ...r, status: "REJECTED" as const }))].map((k) => [k.query, k]));
+  // Une requête peut exister dans plusieurs lieux : la ligne suivie l'emporte sur une proposée, puis sur une écartée.
+  const byQuery = byQueryPreferringStatus([...(data?.tracked ?? []), ...(data?.proposed ?? []), ...(data?.rejected ?? []).map((r) => ({ ...r, status: "REJECTED" as const }))]);
   const full = !!data && data.tracked.length >= data.maxTracked;
 
   const decide = async (kw: { id: string; query: string }, status: KeywordStatus) => {

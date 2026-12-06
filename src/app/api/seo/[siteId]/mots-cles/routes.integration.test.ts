@@ -207,19 +207,28 @@ describe("routes mots-clés d'un site", () => {
       expect(dto).toMatchObject({ locationCode: 1003, locationLabel: "Bouaké, Vallée du Bandama, Côte d'Ivoire" });
     });
 
-    it("mot-clé suivi pour la Côte d'Ivoire puis ajouté pour Abidjan : 201 avec le refus explicite, aucun second mot-clé", async () => {
+    it("mot-clé suivi pour la Côte d'Ivoire puis ajouté pour Abidjan : 201, un second lieu suivi, le premier reste ; Abidjan une seconde fois : déjà suivi", async () => {
       withDfs();
       const site = await mkSite({ country: "ci" });
       expect((await post(site.id, { query: "agence web" })).status).toBe(201);
       const res = await post(site.id, { query: "agence web", city: "Abidjan" });
       expect(res.status).toBe(201);
       expect(await json<AddReport>(res)).toMatchObject({
-        added: 0,
-        alreadyTracked: 1,
+        added: 1,
+        alreadyTracked: 0,
         notice:
-          "« agence web » est déjà suivi pour la Côte d'Ivoire. Un mot-clé ne peut être suivi que dans un lieu à la fois pour l'instant : changez son lieu dans sa fiche.",
+          "« agence web » est ajouté pour Abidjan, Côte d'Ivoire ; il reste suivi pour la Côte d'Ivoire. Chaque lieu suivi compte comme un mot-clé et coûte un relevé de plus.",
       });
-      expect(await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, select: { query: true, locationCode: true } })).toEqual([{ query: "agence web", locationCode: null }]);
+      const rows = () => db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, select: { query: true, locationCode: true, placeKey: true }, orderBy: { placeKey: "asc" } });
+      expect(await rows()).toEqual([
+        { query: "agence web", locationCode: null, placeKey: 0 },
+        { query: "agence web", locationCode: 1001, placeKey: 1001 },
+      ]);
+      // La même ville une seconde fois : déjà suivi, aucun troisième mot-clé (pas de relevé payé deux fois).
+      const again = await post(site.id, { query: "agence web", city: "abidjan" });
+      expect(again.status).toBe(201);
+      expect(await json<AddReport>(again)).toMatchObject({ added: 0, alreadyTracked: 1 });
+      expect(await rows()).toHaveLength(2);
     });
 
     it("devis d'import (dryRun) : rapport, coût du premier relevé et budget du mois ; rien n'est écrit ni facturé", async () => {
@@ -232,9 +241,13 @@ describe("routes mots-clés d'un site", () => {
       const res = await importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, body), ctx<Parameters<typeof importRoute.POST>[1]>({ siteId: site.id }));
       expect(res.status).toBe(200);
       const quote = await json<ImportReport & { dryRun: boolean; cost: AddCostEstimate }>(res);
-      expect(quote).toMatchObject({ dryRun: true, added: 2, alreadyTracked: 1, read: 3 });
-      expect(quote.notice).toContain("« deja suivi » est déjà suivi pour la Côte d'Ivoire.");
-      expect(quote.cost).toMatchObject({ keywords: 2, devices: 2, tasks: 4, firstPositionsUsd: 0.024, remainingUsd: 0.05, firstExceedsRemaining: false });
+      // « deja suivi » l'est au lieu du site : pour Abidjan, c'est un lieu de plus, compté et facturé comme un mot-clé.
+      expect(quote).toMatchObject({ dryRun: true, added: 3, alreadyTracked: 0, read: 3 });
+      expect(quote.notice).toBe(
+        "« deja suivi » est ajouté pour Abidjan, Côte d'Ivoire ; il reste suivi pour la Côte d'Ivoire. Chaque lieu suivi compte comme un mot-clé et coûte un relevé de plus.",
+      );
+      expect(quote.cost).toMatchObject({ keywords: 3, devices: 2, tasks: 6, remainingUsd: 0.05, firstExceedsRemaining: false });
+      expect(quote.cost.firstPositionsUsd).toBeCloseTo(0.036, 6);
       expect(list).toHaveBeenCalledTimes(1); // ville résolue (gratuit) pour un devis exact
       expect(await db.prisma.seoKeyword.count({ where: { seoSiteId: site.id } })).toBe(1);
       expect(await db.prisma.dataForSeoSpend.count()).toBe(1);
@@ -326,6 +339,26 @@ describe("routes mots-clés d'un site", () => {
       expect((await db.prisma.seoKeyword.findFirstOrThrow({ where: { id: kw.id } })).locationCode).toBe(1001);
       expect((await patch(site.id, kw.id, { city: "" })).status).toBe(200);
       expect((await db.prisma.seoKeyword.findFirstOrThrow({ where: { id: kw.id } })).locationCode).toBeNull();
+    });
+
+    it("changer le lieu vers un lieu déjà suivi pour la même requête : 409 avec un message clair, rien ne change ; retirer un lieu laisse l'autre", async () => {
+      withDfs();
+      const site = await mkSite({ country: "ci" });
+      await post(site.id, { query: "agence web" });
+      await post(site.id, { query: "agence web", city: "Abidjan" });
+      const [atSite, atCity] = await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, orderBy: { placeKey: "asc" } });
+      const refused = await patch(site.id, atCity.id, { city: "" });
+      expect(refused.status).toBe(409);
+      expect((await json<{ error: string }>(refused)).error).toBe("Ce mot-clé est déjà suivi pour la Côte d'Ivoire. Choisissez un autre lieu.");
+      expect((await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: atCity.id } })).locationCode).toBe(1001);
+
+      const removed = await itemRoute.DELETE(req("DELETE", `/${site.id}/mots-cles/${atSite.id}`), ctx<Parameters<typeof itemRoute.DELETE>[1]>({ siteId: site.id, keywordId: atSite.id }));
+      expect(removed.status).toBe(200);
+      const after = await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id }, orderBy: { placeKey: "asc" }, select: { status: true, locationCode: true } });
+      expect(after).toEqual([
+        { status: "REJECTED", locationCode: null },
+        { status: "TRACKED", locationCode: 1001 },
+      ]);
     });
   });
 });

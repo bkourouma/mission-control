@@ -5,8 +5,12 @@ import { prisma } from "@/lib/db";
 import { HttpError, notFound } from "@/lib/http";
 import { repoKey } from "@/lib/repos";
 import type { DossierSerp, DossierTargets } from "@/lib/seo";
+import { countryLabelFor } from "@/lib/seo/keyword-location";
+import { preferredRowByQuery, SITE_PLACE_KEY } from "@/lib/seo/keyword-place-key";
+import { hasOwnPlace, keywordPlacePhrase } from "@/lib/seo/rank-keyword-place";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { parseRankResults, UNKNOWN_LOCATION_CODE, weekStartOf, type RankDevice } from "@/lib/seo/rank-types";
+import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { addSiteKeyword, MAX_SITE_KEYWORDS as MAX_TRACKED, updateSiteKeyword } from "@/lib/seo/site-keywords";
 import {
   AGENT_PROPOSALS_MAX,
@@ -178,6 +182,13 @@ function toDto(k: SeoKeyword, checks: readonly Check[]): KeywordTargetDto {
 const snapshot = (query: string, c: Check): Snapshot => ({ query, checkedAt: c.checkedAt.toISOString(), results: c.results });
 
 /**
+ * Identité d'un mot-clé dans les calculs de concurrence (`competitorStats`, `visibilitySeries` rapprochent les relevés par
+ * `Snapshot.query`) : la requête seule au lieu du site, la requête et sa clé de lieu sinon. Deux lieux d'une même requête
+ * restent ainsi deux mots-clés distincts au lieu de se confondre.
+ */
+const snapshotKey = (k: Pick<SeoKeyword, "query" | "placeKey">): string => (k.placeKey === SITE_PLACE_KEY ? k.query : `${k.query}|${k.placeKey}`);
+
+/**
  * Aligne le domaine mémorisé sur les mots-clés du site (`SeoKeyword.siteDomain`) sur le domaine actuel. Le domaine a pu changer
  * (réglage du site) depuis le relevé. C'est une écriture : jamais appelée en lecture, seulement par les chemins d'écriture
  * (ajout, analyse SEO). Renvoie le nombre de mots-clés mis à jour.
@@ -247,11 +258,11 @@ export async function getKeywords(siteId: string, domain: string, configured: bo
   const checksOf = (k: SeoKeyword): readonly Check[] => ranks.get(k.id) ?? legacy.get(k.id) ?? [];
 
   const tracked = rows.filter((k) => k.status === "TRACKED");
-  const latest = tracked.flatMap((k) => (checksOf(k)[0] ? [snapshot(k.query, checksOf(k)[0])] : []));
-  const previous = tracked.flatMap((k) => (checksOf(k)[1] ? [snapshot(k.query, checksOf(k)[1])] : []));
+  const latest = tracked.flatMap((k) => (checksOf(k)[0] ? [snapshot(snapshotKey(k), checksOf(k)[0])] : []));
+  const previous = tracked.flatMap((k) => (checksOf(k)[1] ? [snapshot(snapshotKey(k), checksOf(k)[1])] : []));
   const competitors = competitorStats(latest, previous, domain);
   const seriesDomains = [...competitors.filter((c) => c.self), ...competitors.filter((c) => !c.self).slice(0, SERIES_COMPETITORS)].map((c) => c.domain);
-  const all = tracked.flatMap((k) => checksOf(k).map((c) => snapshot(k.query, c)));
+  const all = tracked.flatMap((k) => checksOf(k).map((c) => snapshot(snapshotKey(k), c)));
   const lastCheckAt = all.reduce<string | null>((max, s) => (!max || s.checkedAt > max ? s.checkedAt : max), null);
 
   return {
@@ -293,11 +304,17 @@ export async function addKeyword(siteId: string, domain: string, query: string):
   if (site) {
     const report = await addSiteKeyword(site.id, { query: q }, { source: "manual" });
     if (report.alreadyTracked > 0 && report.added === 0 && report.reactivated === 0) throw new HttpError(409, `« ${q} » est déjà suivi.`);
-    return prisma.seoKeyword.findFirstOrThrow({ where: { seoSiteId: site.id, query: q } });
+    // Ajout sans lieu = lieu du site : parmi les lieux de la requête, la ligne suivie du lieu du site (choix déterministe).
+    const rows = await prisma.seoKeyword.findMany({ where: { seoSiteId: site.id, query: q } });
+    const row = preferredRowByQuery(rows, locationCodeForCountry(site.country) ?? null).get(q);
+    if (!row) throw notFound("Mot-clé");
+    return row;
   }
   await syncKeywordDomain(siteId, domain);
-  const existing = await prisma.seoKeyword.findUnique({ where: { siteId_query: { siteId, query: q } } });
-  if (existing?.status === "TRACKED") throw new HttpError(409, `« ${q} » est déjà suivi.`);
+  // Repli sans Site (mot-clé hérité, toujours au lieu du site) : déjà suivi dans un lieu quelconque = déjà suivi.
+  const rows = await prisma.seoKeyword.findMany({ where: { siteId, query: q } });
+  if (rows.some((r) => r.status === "TRACKED")) throw new HttpError(409, `« ${q} » est déjà suivi.`);
+  const existing = rows.find((r) => r.placeKey === SITE_PLACE_KEY) ?? null;
   await assertRoom(siteId, null);
   return existing
     ? prisma.seoKeyword.update({ where: { id: existing.id }, data: { status: "TRACKED" } })
@@ -368,15 +385,20 @@ export async function prepareTargets(siteId: string, domain: string, now = Date.
     return desktop.length ? desktop : all.filter((c) => c.device === "mobile");
   };
 
+  // Lieu propre d'un mot-clé (une requête peut être suivie dans plusieurs lieux) : dit à côté de la requête.
+  const sitePlace = site ? { country: site.country, countryLabel: countryLabelFor(site.country), locationCode: locationCodeForCountry(site.country) ?? null } : null;
+  const placeOf = (k: SeoKeyword): string | undefined => (sitePlace && hasOwnPlace(k, sitePlace) ? keywordPlacePhrase(k, sitePlace) : undefined);
+
   const serp: DossierSerp[] = [];
   const latest: Snapshot[] = [];
   const previous: Snapshot[] = [];
   for (const k of top) {
     const series = seriesOf(k);
     if (!series[0]) continue;
-    serp.push({ query: k.query, tracked: true, checkedAt: series[0].checkedAt.toISOString(), ownPosition: series[0].ownPosition, results: series[0].results });
-    latest.push(snapshot(k.query, series[0]));
-    if (series[1]) previous.push(snapshot(k.query, series[1]));
+    const place = placeOf(k);
+    serp.push({ query: k.query, ...(place ? { place } : {}), tracked: true, checkedAt: series[0].checkedAt.toISOString(), ownPosition: series[0].ownPosition, results: series[0].results });
+    latest.push(snapshot(snapshotKey(k), series[0]));
+    if (series[1]) previous.push(snapshot(snapshotKey(k), series[1]));
   }
 
   const serpError = serp.length > 0 ? null : isDataForSeoConfigured() ? NO_RANK_YET_MESSAGE : NO_CREDENTIALS_MESSAGE;
@@ -387,8 +409,10 @@ export async function prepareTargets(siteId: string, domain: string, now = Date.
     trackedTotal: tracked.length,
     tracked: top.map((k) => {
       const series = seriesOf(k);
+      const place = placeOf(k);
       return {
         query: k.query,
+        ...(place ? { place } : {}),
         page: k.page,
         reason: k.reason,
         googlePosition: series[0]?.position ?? null,
@@ -396,8 +420,9 @@ export async function prepareTargets(siteId: string, domain: string, now = Date.
         searchConsole: null,
       };
     }),
-    proposed: rows.filter((k) => k.status === "PROPOSED").map((k) => k.query),
-    rejected: rows.filter((k) => k.status === "REJECTED").map((k) => k.query),
+    // Une requête par liste, même si elle existe dans plusieurs lieux.
+    proposed: [...new Set(rows.filter((k) => k.status === "PROPOSED").map((k) => k.query))],
+    rejected: [...new Set(rows.filter((k) => k.status === "REJECTED").map((k) => k.query))],
     competitors: competitorStats(latest, previous, domain),
     serp,
     serpError,
@@ -429,11 +454,18 @@ export async function saveProposals(tx: Prisma.TransactionClient, run: { id: str
   const existing = await tx.seoKeyword.findMany({
     where: site ? { OR: [{ seoSiteId: site.id }, { siteId: run.siteId }] } : { siteId: run.siteId },
     select: { id: true, query: true, status: true, seoSiteId: true },
+    orderBy: [{ createdAt: "asc" }, { placeKey: "asc" }, { id: "asc" }],
   });
   const stale = existing.filter((k) => k.status === "PROPOSED" && !wanted.has(k.query)).map((k) => k.id);
   if (stale.length) await tx.seoKeyword.deleteMany({ where: { id: { in: stale } } });
+  // Une ligne par requête : une requête suivie ou écartée dans N'IMPORTE QUEL lieu n'est jamais reproposée (elle l'emporte sur
+  // une proposition) ; à égalité, la ligne du site plutôt qu'un orphelin, puis la plus ancienne (ordre de lecture fixé ci-dessus).
+  const rank = (k: (typeof existing)[number]) => (k.status === "PROPOSED" ? 2 : 0) + (k.seoSiteId === site?.id ? 0 : 1);
   const byQuery = new Map<string, (typeof existing)[number]>();
-  for (const k of existing) if (!byQuery.has(k.query) || k.seoSiteId === site?.id) byQuery.set(k.query, k);
+  for (const k of existing) {
+    const cur = byQuery.get(k.query);
+    if (!cur || rank(k) < rank(cur)) byQuery.set(k.query, k);
+  }
   let saved = 0;
   for (const [query, t] of wanted) {
     const cur = byQuery.get(query);

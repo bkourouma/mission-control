@@ -333,6 +333,23 @@ describe("dossier d'une analyse : prepareTargets", () => {
     expect(t.competitors.find((c) => c.self)).toMatchObject({ keywords: 1, avgPosition: 7 });
   });
 
+  it("une requête suivie dans deux lieux : deux entrées distinctes, le lieu propre est dit, les concurrents comptent deux mots-clés", async () => {
+    const UMAMI = "umami-deux-lieux";
+    const site = await makeSite("DeuxLieux", UMAMI, { domain: "exemple.com" });
+    const pays = await keywordRow(site.id, UMAMI, "agence web", { siteDomain: "exemple.com" });
+    const ville = await keywordRow(site.id, UMAMI, "agence web", { siteDomain: "exemple.com", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001 });
+    await rank(site, pays.id, { weeksAgo: 0, position: 3, results: [[1, "a.com", "https://a.com/"], [3, "exemple.com", "https://exemple.com/"]] });
+    await rank(site, ville.id, { weeksAgo: 0, position: 9, locationCode: 1001, results: [[2, "a.com", "https://a.com/"], [9, "exemple.com", "https://exemple.com/"]] });
+
+    const t = await kw.prepareTargets(UMAMI, "exemple.com", T0);
+    expect(t.trackedTotal).toBe(2);
+    expect(t.tracked.map((x) => [x.query, x.place ?? null, x.googlePosition])).toEqual([["agence web", null, 3], ["agence web", "Abidjan, Côte d'Ivoire", 9]]);
+    expect(t.serp.map((s) => [s.query, s.place ?? null, s.ownPosition])).toEqual([["agence web", null, 3], ["agence web", "Abidjan, Côte d'Ivoire", 9]]);
+    // Deux instantanés distincts : sans clé de lieu, le second relevé écraserait le premier dans le classement.
+    expect(t.competitors.find((c) => c.self)).toMatchObject({ keywords: 2, avgPosition: 6 });
+    expect(t.competitors.find((c) => c.domain === "a.com")).toMatchObject({ keywords: 2 });
+  });
+
   it("serpError : message français sans identifiants DataForSEO, puis sans relevé", async () => {
     const site = await makeSite("Vide", "umami-vide", { domain: "exemple.com" });
     await keywordRow(site.id, "umami-vide", "mot");
@@ -418,6 +435,34 @@ describe("propositions de l'Agent SEO : saveProposals", () => {
   it("les propositions sont visibles dans getKeywords", async () => {
     const dto = await kw.getKeywords(UMAMI, "agent.com", false);
     expect(dto.proposed.map((p) => p.query)).toEqual(["idee orpheline"]);
+  });
+
+  it("une requête suivie dans un autre lieu (ville) n'est pas reproposée au lieu du site", async () => {
+    await keywordRow(site.id, UMAMI, "agence ville", { siteDomain: "agent.com", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001 });
+    expect(await save([{ query: "agence ville", reason: "r" }, { query: "idee orpheline", reason: "r" }], { ...run, id: "run-4" })).toBe(1);
+    const rows = await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id, query: "agence ville" } });
+    expect(rows.map((r) => [r.status, r.placeKey])).toEqual([["TRACKED", 1001]]);
+  });
+
+  it("une requête écartée dans un autre lieu (ville) n'est pas reproposée au lieu du site", async () => {
+    await keywordRow(site.id, UMAMI, "ecartee ville", { status: "REJECTED", siteDomain: "agent.com", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001 });
+    expect(await save([{ query: "ecartee ville", reason: "r" }], { ...run, id: "run-5" })).toBe(0);
+    const rows = await db.prisma.seoKeyword.findMany({ where: { seoSiteId: site.id, query: "ecartee ville" } });
+    expect(rows.map((r) => [r.status, r.placeKey])).toEqual([["REJECTED", 1001]]);
+  });
+});
+
+describe("ajout sans lieu d'une requête déjà suivie en ville", () => {
+  it("crée la ligne du lieu du site et la renvoie, la ligne de la ville reste intacte ; un second ajout est refusé (409)", async () => {
+    const UMAMI = "umami-ajout-ville";
+    const site = await makeSite("AjoutVille", UMAMI);
+    const ville = await keywordRow(site.id, UMAMI, "plombier", { siteDomain: "ajoutville.com", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001 });
+    const added = await kw.addKeyword(UMAMI, "ajoutville.com", "Plombier");
+    expect(added).toMatchObject({ query: "plombier", status: "TRACKED", placeKey: 0, locationCode: null, seoSiteId: site.id });
+    expect(added.id).not.toBe(ville.id);
+    expect(await db.prisma.seoKeyword.findUniqueOrThrow({ where: { id: ville.id } })).toMatchObject({ status: "TRACKED", placeKey: 1001 });
+    await expect(kw.addKeyword(UMAMI, "ajoutville.com", "plombier")).rejects.toMatchObject({ status: 409 });
+    expect(await db.prisma.seoKeyword.count({ where: { seoSiteId: site.id, query: "plombier" } })).toBe(2);
   });
 });
 

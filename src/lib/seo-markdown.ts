@@ -146,11 +146,12 @@ function competitionSection(report: SeoReport, d: SeoDossier | null): string {
   const tracked = t?.tracked ?? [];
   if (tracked.length || report.objectives.length) {
     const diag = new Map(report.objectives.map((o) => [o.query.toLowerCase(), o.diagnosis]));
-    const rows = tracked.map((o) => [o.query, o.googlePosition == null ? "absent du top 10" : pos(o.googlePosition), o.searchConsole ? pos(o.searchConsole.position) : "—", o.searchConsole ? num(o.searchConsole.impressions) : "—", o.page]);
+    const rows = tracked.map((o) => [o.place ? `${o.query} (${o.place})` : o.query, o.googlePosition == null ? "absent du top 10" : pos(o.googlePosition), o.searchConsole ? pos(o.searchConsole.position) : "—", o.searchConsole ? num(o.searchConsole.impressions) : "—", o.page]);
     out.push("", "### 6.3 Mots-clés objectifs suivis", "");
     if (rows.length) out.push(table(["Objectif", "Position Google", "Position Search Console", "Affichages", "Page visée"], rows), "");
     for (const o of report.objectives) out.push(`**${o.query}** — ${prose(o.diagnosis)}`, "");
-    for (const o of tracked) if (!diag.has(o.query.toLowerCase())) out.push(`**${o.query}** — _pas de diagnostic dans ce rapport._`, "");
+    // Une requête suivie dans plusieurs lieux n'est citée qu'une fois.
+    for (const q of new Set(tracked.map((o) => o.query))) if (!diag.has(q.toLowerCase())) out.push(`**${q}** — _pas de diagnostic dans ce rapport._`, "");
     while (out.at(-1) === "") out.pop();
   }
 
@@ -167,7 +168,7 @@ function competitionSection(report: SeoReport, d: SeoDossier | null): string {
   if (t?.serp.length) {
     out.push("", "### 6.5 1res pages Google relevées", "");
     for (const s of t.serp) {
-      out.push(`#### « ${s.query} »${s.tracked ? " (objectif)" : ""} — relevé du ${s.checkedAt.slice(0, 10)}, site ${s.ownPosition == null ? "absent du top 10" : `en position ${s.ownPosition}`}`, "");
+      out.push(`#### « ${s.query} »${s.place ? ` (${s.place})` : ""}${s.tracked ? " (objectif)" : ""} — relevé du ${s.checkedAt.slice(0, 10)}, site ${s.ownPosition == null ? "absent du top 10" : `en position ${s.ownPosition}`}`, "");
       out.push(table(["#", "Domaine", "Titre", "Adresse"], s.results.map((r) => [r.position, r.domain, r.title, r.url])), "");
     }
     while (out.at(-1) === "") out.pop();

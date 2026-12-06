@@ -212,6 +212,18 @@ describe("generateWritingIdeas", () => {
     expect(await prio(plain.id)).toEqual({ "avec cible": "low", "avec defaut": "high" });
   });
 
+  it("requête suivie dans deux lieux : une seule idée, avec la ligne du lieu du site même si la ville est plus ancienne", async () => {
+    const a = await addSite("a");
+    await addKeyword(a.id, "agence web", { page: "/ville", locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001, createdAt: new Date("2026-01-01T00:00:00Z") });
+    const pays = await addKeyword(a.id, "agence web", { page: "/pays", createdAt: new Date("2026-06-01T00:00:00Z") });
+
+    const loaded = await gen.loadTrackedKeywords(a.id);
+    expect(loaded.keywords.map((k) => [k.query, k.page])).toEqual([["agence web", "/pays"]]);
+    const ideas = (await gen.generateWritingIdeas(a.id, NOW)).filter((i) => i.rule === "tracked-keyword-without-document");
+    expect(ideas.map((i) => [i.subject, i.page])).toEqual([["agence web", "/pays"]]);
+    expect(pays.placeKey).toBe(0);
+  });
+
   it("site sans donnée ou inconnu : aucune idée", async () => {
     const a = await addSite("vide");
     expect(await gen.generateWritingIdeas(a.id, NOW)).toEqual([]);

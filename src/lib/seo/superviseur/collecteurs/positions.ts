@@ -97,7 +97,10 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
   const keywords = await prisma.seoKeyword.findMany({
     where: { status: "TRACKED", OR: [{ seoSiteId: siteId }, { siteId: keywordSiteKey(ctx.site) }] },
     select: { id: true, query: true, page: true },
-    orderBy: { query: "asc" },
+    // Une requête suivie dans plusieurs lieux donne la même empreinte (clé sans le lieu) : passage.ts garde la première candidate
+    // de la liste FINALE, triée plus bas par priorité puis gravité. C'est donc le lieu où la baisse est la plus forte qui l'emporte ;
+    // à égalité, le tri (stable) garde cet ordre de lecture déterministe : lieu du site (placeKey 0) d'abord, puis les autres lieux.
+    orderBy: [{ query: "asc" }, { placeKey: "asc" }, { id: "asc" }],
   });
   if (keywords.length === 0) return { source: "POSITIONS", unchanged: false, candidates: [] };
 

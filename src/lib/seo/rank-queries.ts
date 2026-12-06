@@ -45,6 +45,8 @@ import type {
   SiteRankBlockData,
 } from "@/lib/seo/rank-metrics-types";
 import { parseRankSettingsInput } from "@/lib/seo/rank-settings";
+import { countryLabelFor } from "@/lib/seo/keyword-location";
+import { ownPlaceLabel, sitePlaceName, type SitePlaceInput } from "@/lib/seo/rank-keyword-place";
 import {
   UNKNOWN_LOCATION_CODE,
   isKeywordIntent,
@@ -98,11 +100,16 @@ function normalizeDomain(domain: string): string {
 
 const siteLocationOf = (country: string): number => locationCodeForCountry(country) ?? UNKNOWN_LOCATION_CODE;
 
+/** Lieu du site pour dire le lieu PROPRE des mots-clés (même calcul que la liste des mots-clés, `site-keywords.ts`). */
+const sitePlaceOf = (country: string): SitePlaceInput => ({ country, countryLabel: countryLabelFor(country), locationCode: locationCodeForCountry(country) ?? null });
+
 function toKeyword(
-  row: { id: string; query: string; tags: string; page: string | null; locationCode: number | null; languageCode: string | null; source: string },
+  row: { id: string; query: string; tags: string; page: string | null; locationCode: number | null; locationLabel?: string | null; languageCode: string | null; source: string },
   siteLocation: number,
   siteLanguage: string,
+  sitePlace?: SitePlaceInput,
 ): RankKeyword {
+  const place = sitePlace ? ownPlaceLabel({ locationCode: row.locationCode, locationLabel: row.locationLabel ?? null }, sitePlace) : null;
   return {
     id: row.id,
     query: row.query,
@@ -111,6 +118,7 @@ function toKeyword(
     locationCode: row.locationCode ?? siteLocation,
     languageCode: row.languageCode ?? siteLanguage,
     source: row.source,
+    ...(place ? { place } : {}),
   };
 }
 
@@ -244,6 +252,7 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
       language: siteLanguage,
       archived: site.archivedAt !== null,
       competitors: site.competitors.map((c) => ({ domain: normalizeDomain(c.domain), name: c.name })),
+      placeName: sitePlaceName(sitePlaceOf(site.country)),
     },
     settings: { device, locationCode, period, tags: input.tags },
     options: {
@@ -278,12 +287,13 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
   const siteLocation = siteLocationOf(site.country);
   const rows = await prisma.seoKeyword.findMany({
     where: { seoSiteId: site.id, status: "TRACKED" },
-    select: { id: true, query: true, tags: true, page: true, locationCode: true, languageCode: true, source: true },
-    orderBy: { query: "asc" },
+    select: { id: true, query: true, tags: true, page: true, locationCode: true, locationLabel: true, languageCode: true, source: true },
+    orderBy: [{ query: "asc" }, { placeKey: "asc" }, { id: "asc" }],
   });
   const wanted = settings.tags;
+  const sitePlace = sitePlaceOf(site.country);
   const keywords = rows
-    .map((r) => toKeyword(r, siteLocation, site.language))
+    .map((r) => toKeyword(r, siteLocation, site.language, sitePlace))
     .filter((k) => k.locationCode === settings.locationCode && (wanted.length === 0 || k.tags.some((t) => wanted.includes(t))));
   const ids = new Set(keywords.map((k) => k.id));
 
@@ -534,11 +544,15 @@ export async function loadOverviewView(ctx: RankContext): Promise<OverviewView> 
     loadCompetitorRanks(ctx, ds.keywords.map((k) => k.id), shareOfVoiceWeeks(ds)),
     prisma.seoKeyword.findMany({
       where: { seoSiteId: ctx.site.id, status: "PROPOSED" },
-      select: { id: true, query: true, reason: true, page: true },
-      orderBy: [{ createdAt: "desc" }, { query: "asc" }],
+      select: { id: true, query: true, reason: true, page: true, locationCode: true, locationLabel: true },
+      orderBy: [{ createdAt: "desc" }, { query: "asc" }, { placeKey: "asc" }, { id: "asc" }],
     }),
   ]);
-  const proposed: ProposedKeyword[] = proposals.map((p) => ({ id: p.id, query: p.query, reason: p.reason, page: p.page }));
+  const sitePlace = sitePlaceOf(ctx.site.country);
+  const proposed: ProposedKeyword[] = proposals.map((p) => {
+    const place = ownPlaceLabel(p, sitePlace);
+    return { id: p.id, query: p.query, ...(place ? { place } : {}), reason: p.reason, page: p.page };
+  });
   // La table des mots-clés montre les positions des concurrents de la dernière semaine : extraites de la même lecture.
   return buildOverviewView(ds, positionsOfWeek(ranks, viewWeek(ds)), { proposals: proposed }, ranks);
 }

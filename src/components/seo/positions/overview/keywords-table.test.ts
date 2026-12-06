@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sortRows } from "@/components/seo/ui/data-table-logic";
+import { filterRows, sortRows, toCsv } from "@/components/seo/ui/data-table-logic";
 import type { OverviewRow } from "@/lib/seo/rank-metrics-types";
 import { buildColumns } from "./keywords-table";
 
@@ -26,5 +26,40 @@ describe("colonnes du tableau des mots-clés", () => {
   });
   it("Variation : infobulle explicite", () => {
     expect(columns.find((c) => c.key === "places")!.title).toBe("Places gagnées depuis le relevé précédent (positif = vous montez)");
+  });
+});
+
+describe("même requête suivie dans deux lieux : lieu visible, exporté et cherchable", () => {
+  const withPlace = (id: string, query: string, place: string | null): OverviewRow => ({ ...r(id, 3), query, ...(place ? { place } : {}) }) as OverviewRow;
+  const rows = [withPlace("k1", "agence web", null), withPlace("k2", "agence web", "Abidjan, Côte d'Ivoire"), withPlace("k3", "agence seo", null)];
+  const columns = buildColumns([], () => undefined, "mobile", "2026-11-18T10:00:00.000Z", "Côte d'Ivoire");
+
+  it("colonne « Lieu » juste après « Mot-clé », masquée sur téléphone ; lieu propre, sinon le nom du pays du site", () => {
+    expect(columns.slice(0, 2).map((c) => [c.key, c.header])).toEqual([
+      ["query", "Mot-clé"],
+      ["place", "Lieu"],
+    ]);
+    const place = columns.find((c) => c.key === "place")!;
+    expect(place.hideOnMobile).toBe(true);
+    expect(rows.map((row) => place.accessor(row))).toEqual(["Côte d'Ivoire", "Abidjan, Côte d'Ivoire", "Côte d'Ivoire"]);
+    // Sans nom du lieu du site (ancien appel) : repli lisible, jamais vide.
+    expect(buildColumns([], () => undefined).find((c) => c.key === "place")!.accessor(rows[0]!)).toBe("Lieu du site");
+  });
+
+  it("export CSV : colonne « Lieu » ; les deux lignes d'« agence web » se distinguent", () => {
+    const csv = toCsv(columns, rows).split(/\r?\n/);
+    expect(csv[0]!.split(";").slice(0, 2)).toEqual(["Mot-clé", "Lieu"]);
+    expect(csv.slice(1, 3).map((line) => line.split(";").slice(0, 2).join(" | "))).toEqual(["agence web | Côte d'Ivoire", "agence web | Abidjan, Côte d'Ivoire"]);
+  });
+
+  it("recherche du tableau : trouve aussi par lieu (clés « query », « place », « tags »)", () => {
+    const keys = ["query", "place", "tags"];
+    expect(filterRows(rows, columns, "abidjan", keys).map((x) => x.keywordId)).toEqual(["k2"]);
+    expect(filterRows(rows, columns, "agence web", keys).map((x) => x.keywordId)).toEqual(["k1", "k2"]);
+  });
+
+  it("tri par lieu possible et stable entre les deux lignes d'une requête", () => {
+    const sorted = sortRows(rows, columns, { key: "place", direction: "asc" });
+    expect(sorted.map((x) => x.keywordId)).toEqual(["k2", "k1", "k3"]);
   });
 });

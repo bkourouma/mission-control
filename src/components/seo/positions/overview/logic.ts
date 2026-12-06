@@ -194,6 +194,29 @@ export function tagsText(row: OverviewRow): string {
   return row.tags.join(", ");
 }
 
+/** Repli quand le nom du lieu du site n'est pas connu de l'écran. */
+export const SITE_PLACE_FALLBACK = "Lieu du site";
+
+/**
+ * Lieu d'une ligne (colonne « Lieu », export CSV, recherche) : son lieu propre (« Abidjan, Côte d'Ivoire »), sinon le nom du
+ * lieu du site (« Côte d'Ivoire »). Jamais vide : une ligne exportée dit toujours où sa position a été relevée.
+ */
+export function placeText(row: Pick<OverviewRow, "place">, sitePlaceName?: string): string {
+  return row.place?.trim() || sitePlaceName?.trim() || SITE_PLACE_FALLBACK;
+}
+
+/** Requête entre guillemets, suivie de son lieu propre s'il en a un : « agence web » pour Abidjan, Côte d'Ivoire. */
+export function quotedQueryWithPlace(query: string, place?: string | null): string {
+  const p = place?.trim();
+  return p ? `« ${query} » pour ${p}` : `« ${query} »`;
+}
+
+/** Nom accessible du bouton qui ouvre la fiche : la requête, et son lieu propre s'il en a un. */
+export function keywordDetailLabel(row: Pick<OverviewRow, "query" | "place">): string {
+  const place = row.place?.trim();
+  return place ? `Détails du mot-clé « ${row.query} », suivi pour ${place}` : `Détails du mot-clé « ${row.query} »`;
+}
+
 /** Position d'un concurrent : nombre, ou null (hors top 100 ou jamais relevé). */
 export function competitorPosition(row: OverviewRow, domain: string): number | null {
   return row.competitorPositions[domain] ?? null;

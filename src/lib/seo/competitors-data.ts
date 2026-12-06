@@ -197,7 +197,8 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
   const device: RankDevice = devicesWithData.includes(requested) ? requested : (devicesWithData[0] ?? "mobile");
 
   const latest = devicesWithData.includes(device) ? ((await listWeeks(siteId, device)).at(-1) ?? null) : null;
-  // Mots-clés distincts (un mot-clé relevé sur deux lieux compte une fois, comme dans les rapports).
+  // Mots-clés (lignes SeoKeyword) relevés cette semaine : une ligne relevée à deux lieux (historique) compte une fois ; une requête
+  // suivie dans deux lieux, ce sont deux mots-clés, comptés deux fois (chaque lieu suivi compte comme un mot-clé, comme dans Positions).
   const keywordCount = latest ? (await prisma.seoRankCheck.groupBy({ by: ["keywordId"], where: { siteId, device, weekStart: latest } })).length : 0;
 
   return {

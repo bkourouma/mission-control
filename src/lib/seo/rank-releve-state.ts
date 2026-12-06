@@ -7,6 +7,9 @@ import { getCollectionStatus, PENDING_SERVICE, type CollectionStatus } from "@/l
 import { parseRankTag } from "@/lib/seo/rank-collect-logic";
 import { loadOpenWeeklyFailures, loadRankEvents, type StoredFailure } from "@/lib/seo/rank-events";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
+import { locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { countryLabelFor } from "@/lib/seo/keyword-location";
+import { hasOwnPlace, keywordPlacePhrase } from "@/lib/seo/rank-keyword-place";
 import {
   ON_DEMAND_TAG_SUFFIX,
   RUNS_SHOWN,
@@ -218,9 +221,12 @@ export async function loadRelevesState(opts: RelevesStateOptions): Promise<Relev
   // Mots-clés relevables + dernier relevé par appareil (une seule lecture groupée).
   const keywordRows = await db.seoKeyword.findMany({
     where: { seoSiteId: site.id, status: "TRACKED" },
-    select: { id: true, query: true, locationCode: true, languageCode: true },
+    select: { id: true, query: true, locationCode: true, locationLabel: true, languageCode: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
+  // Libellé affiché : la requête, et son lieu propre entre parenthèses (une requête peut être suivie dans plusieurs lieux).
+  const sitePlace = { country: site.country, countryLabel: countryLabelFor(site.country), locationCode: locationCodeForCountry(site.country) ?? null };
+  const labelOf = (k: (typeof keywordRows)[number]) => (hasOwnPlace(k, sitePlace) ? `${k.query} (${keywordPlacePhrase(k, sitePlace)})` : k.query);
   const lastChecks = await db.seoRankCheck.groupBy({
     by: ["keywordId", "device"],
     where: { siteId: site.id, source: "dataforseo" },
@@ -236,11 +242,11 @@ export async function loadRelevesState(opts: RelevesStateOptions): Promise<Relev
   }
   const keywords: KeywordOption[] = keywordRows.map((k) => ({
     id: k.id,
-    query: k.query,
+    query: labelOf(k),
     hasPlace: resolveKeywordPlace(k, site) !== null,
     lastCheckedAt: lastByKeyword.get(k.id) ?? { desktop: null, mobile: null },
   }));
-  const queries = new Map(keywordRows.map((k) => [k.id, k.query]));
+  const queries = new Map(keywordRows.map((k) => [k.id, labelOf(k)]));
 
   // Demandes à la demande récentes.
   const allRequests = await loadRankEvents(db, { siteId: site.id, types: ["request"] });

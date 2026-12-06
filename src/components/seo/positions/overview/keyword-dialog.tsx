@@ -127,7 +127,10 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose }: { r
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-base break-words">{row.query}</DialogTitle>
+        <DialogTitle className="text-base break-words">
+          {row.query}
+          {row.place ? <span className="font-normal text-muted-foreground"> · {row.place}</span> : null}
+        </DialogTitle>
         <DialogDescription>{keywordDescription(row, device, asOf)}</DialogDescription>
       </DialogHeader>
 

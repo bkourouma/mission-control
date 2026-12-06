@@ -62,8 +62,26 @@ describe("base neuve : migrate deploy + Prisma", () => {
     await p.dataForSeoSpend.create({ data: { month: "2026-10", service: "serp", costUsd: 0.0006, taskId: "t1" } });
     await p.seoLabsCache.create({ data: { kind: "domain_overview", target: "exemple.com", locationCode: 2384, languageCode: "fr", payload: "{}", itemCount: 0 } });
 
-    // unicité (seoSiteId, query)
+    // Clé de lieu : créé par Prisma sans `placeKey` mais avec un lieu, le déclencheur la remet au code du lieu (vu à la relecture).
+    expect((await p.seoKeyword.findUniqueOrThrow({ where: { id: kw.id } })).placeKey).toBe(2384);
+    // Piège connu : l'objet renvoyé par `create` montre la valeur d'avant le déclencheur (0). Le code de l'application écrit
+    // donc toujours `placeKey` lui-même ; le déclencheur ne sert qu'aux écritures qui l'oublient (ancienne version, scripts).
+    expect(kw.placeKey).toBe(0);
+    // unicité (seoSiteId, query, placeKey) : même site, même requête, même lieu → refus, que `placeKey` soit écrit ou non
+    await expect(p.seoKeyword.create({ data: { siteId: "autre", siteDomain: "exemple.com", query: "agence seo", seoSiteId: site.id, locationCode: 2384, placeKey: 2384 } })).rejects.toThrow();
+    await expect(p.seoKeyword.create({ data: { siteId: "autre", siteDomain: "exemple.com", query: "agence seo", seoSiteId: site.id, locationCode: 2384 } })).rejects.toThrow();
+    // unicité (siteId, query, placeKey) : même clé Umami, même requête, même lieu, même sans Site rattaché → refus
+    await expect(p.seoKeyword.create({ data: { siteId: site.id, siteDomain: "exemple.com", query: "agence seo", locationCode: 2384, placeKey: 2384 } })).rejects.toThrow();
+    expect(await p.seoKeyword.count({ where: { query: "agence seo" } })).toBe(1);
+    // la même requête dans un autre lieu passe : lieu du site (clé 0) puis une ville
+    const auLieuDuSite = await p.seoKeyword.create({ data: { siteId: site.id, siteDomain: "exemple.com", query: "agence seo", seoSiteId: site.id } });
+    const enVille = await p.seoKeyword.create({ data: { siteId: site.id, siteDomain: "exemple.com", query: "agence seo", seoSiteId: site.id, locationCode: 1001, locationLabel: "Abidjan, Côte d'Ivoire", placeKey: 1001 } });
+    expect((await p.seoKeyword.findUniqueOrThrow({ where: { id: auLieuDuSite.id } })).placeKey).toBe(0);
+    expect((await p.seoKeyword.findUniqueOrThrow({ where: { id: enVille.id } })).placeKey).toBe(1001);
+    // une fois le lieu du site pris, un second « sans lieu » est refusé (sur les deux clés)
     await expect(p.seoKeyword.create({ data: { siteId: "autre", siteDomain: "exemple.com", query: "agence seo", seoSiteId: site.id } })).rejects.toThrow();
+    await expect(p.seoKeyword.create({ data: { siteId: site.id, siteDomain: "exemple.com", query: "agence seo" } })).rejects.toThrow();
+    expect(await p.seoKeyword.count({ where: { query: "agence seo" } })).toBe(3);
     // unicité (keywordId, device, locationCode, weekStart)
     await expect(
       p.seoRankCheck.create({ data: { siteId: site.id, keywordId: kw.id, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: "2026-10-19" } }),

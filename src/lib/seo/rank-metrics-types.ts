@@ -113,6 +113,8 @@ export interface RankSiteInfo {
   archived: boolean;
   /** Domaines des concurrents suivis (`SiteCompetitor`), normalisés (sans « www. »), dans l'ordre de saisie. */
   competitors: { domain: string; name: string | null }[];
+  /** Nom du lieu du site, sans article (« Côte d'Ivoire », « Pays du site » si inconnu) : colonne « Lieu » des mots-clés sans lieu propre. */
+  placeName?: string;
 }
 
 /** Compteur de dépense DataForSEO (mêmes champs que `SpendStatus` du contrat de base). */
@@ -160,6 +162,8 @@ export interface RankKeyword {
   languageCode: string;
   /** manual | csv | gsc | agent | serper */
   source: string;
+  /** Libellé du lieu PROPRE du mot-clé (« Abidjan, Côte d'Ivoire ») ; null ou absent = lieu du site. */
+  place?: string | null;
 }
 
 /** Un relevé hebdomadaire d'un mot-clé (appareil et lieu des réglages). Jamais `results`. */
@@ -531,6 +535,8 @@ export type OverviewIndicator = (typeof OVERVIEW_INDICATORS)[number];
 export interface OverviewRow {
   keywordId: string;
   query: string;
+  /** Libellé du lieu PROPRE du mot-clé ; null ou absent = lieu du site. Distingue deux lieux d'une même requête. */
+  place?: string | null;
   tags: string[];
   /** Position actuelle (dernière semaine) ; null = non classé OU jamais relevé (voir `checked`). */
   position: number | null;
@@ -599,6 +605,8 @@ export interface OverviewView {
 export interface ProposedKeyword {
   id: string;
   query: string;
+  /** Libellé du lieu PROPRE de la proposition ; null ou absent = lieu du site. */
+  place?: string | null;
   reason: string | null;
   page: string | null;
 }

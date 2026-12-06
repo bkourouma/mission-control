@@ -54,7 +54,7 @@ function StatutCelluleBase({ site, action, etat, occupe, onLancer, maintenant = 
       </Tooltip>
       <DropdownMenuContent align="start" className="w-auto min-w-56">
         <DropdownMenuItem disabled={!lancable || occupe} onClick={() => onLancer(action.id, site.id)} className="flex-col items-start gap-0">
-          <span className="font-medium">{libelleLancer(etat.statut)}</span>
+          <span className="font-medium">{libelleLancer(etat.statut, etat.message)}</span>
           {raison ? <span className="text-xs text-muted-foreground">{raison}</span> : null}
           {payante && lancable ? <span className="text-xs text-muted-foreground">(payant : devis demandé)</span> : null}
         </DropdownMenuItem>

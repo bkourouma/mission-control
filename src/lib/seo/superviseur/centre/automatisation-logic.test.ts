@@ -243,6 +243,12 @@ describe("decisionRelance (H3)", () => {
     expect(decisionRelance([exec("EN_FILE", null, avant(MINUTE))], regle, NOW)).toEqual({ etat: "AUCUNE", raison: "en-vol" });
   });
 
+  it("aucune relance d'un échec marqué « Inutile de relancer » (chaque essai serait facturé pour rien)", () => {
+    const e = { ...exec("ECHEC", avant(3 * HEURE)), message: "DataForSEO a répondu et l'appel a été facturé (0,0240 $), mais le format de la réponse n'est pas reconnu. Inutile de relancer le relevé : chaque essai serait facturé de nouveau." };
+    expect(decisionRelance([e], regle, NOW)).toEqual({ etat: "AUCUNE", raison: "non-relancable" });
+    expect(decisionRelance([{ ...e, message: "Erreur réseau." }], regle, NOW).etat).toBe("A_RELANCER");
+  });
+
   it("aucune relance si relanceAuto est faux ou la règle inactive", () => {
     const lignes = [exec("ECHEC", avant(HEURE))];
     expect(decisionRelance(lignes, effective({ relanceAuto: false }), NOW)).toEqual({ etat: "AUCUNE", raison: "desactivee" });

@@ -142,7 +142,7 @@ describe("lancerActionAvec : journal", () => {
     echec.catch(() => undefined);
     await lancerActionAvec({ actionId: "AUDIT_TECHNIQUE", siteIds: ["s1"], declencheur: "MANUEL" }, tous({ AUDIT_TECHNIQUE: { lancer: vi.fn(async () => ({ statut: "EN_COURS" as const, enFond: echec })) } }));
     await new Promise((res) => setTimeout(res, 0));
-    expect(journal.cloreExecution).toHaveBeenCalledWith("ex-s1", { status: "ECHEC", message: "Le service a refusé" });
+    expect(journal.cloreExecution).toHaveBeenCalledWith("ex-s1", { status: "ECHEC", message: "Le service a refusé", costUsd: null });
   });
 
   it("RELANCE : attempt = tentative suivante du journal", async () => {

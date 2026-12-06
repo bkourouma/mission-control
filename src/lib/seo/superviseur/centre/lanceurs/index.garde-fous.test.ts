@@ -1,3 +1,4 @@
+import { avecCoutFacture } from "@/lib/dataforseo/cout-facture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CENTRE_ACTION_IDS, type CentreActionId } from "../types";
 
@@ -46,7 +47,7 @@ describe("fuite d'erreurs d'un travail de fond", () => {
     const lancer = vi.fn(async () => ({ statut: "EN_COURS" as const, enFond: echec }));
     await lancerActionAvec({ actionId: "BACKLINKS_RELEVE", siteIds: ["s1"], maxCostUsd: 1, declencheur: "MANUEL" }, tous({ BACKLINKS_RELEVE: { lancer, devis: vi.fn(async () => ({ coutUsd: 0.5, disponible: true })) } }));
     await attendre();
-    expect(journal.cloreExecution).toHaveBeenCalledWith("ex-s1", { status: "ECHEC", message: "Relevé de backlinks : l'exécution a échoué (erreur inattendue)." });
+    expect(journal.cloreExecution).toHaveBeenCalledWith("ex-s1", { status: "ECHEC", message: "Relevé de backlinks : l'exécution a échoué (erreur inattendue).", costUsd: null });
   });
 
   it("un RefusLanceur ou une HttpError de fond gardent leur message lisible", async () => {
@@ -56,8 +57,17 @@ describe("fuite d'erreurs d'un travail de fond", () => {
       echec.catch(() => undefined);
       await lancerActionAvec({ actionId: "AUDIT_TECHNIQUE", siteIds: ["s1"], declencheur: "MANUEL" }, tous({ AUDIT_TECHNIQUE: { lancer: vi.fn(async () => ({ statut: "EN_COURS" as const, enFond: echec })) } }));
       await attendre();
-      expect(journal.cloreExecution).toHaveBeenCalledWith("ex-s1", { status: "ECHEC", message: "Le coût a changé" });
+      expect(journal.cloreExecution).toHaveBeenCalledWith("ex-s1", { status: "ECHEC", message: "Le coût a changé", costUsd: null });
     }
+  });
+
+  it("échec après un appel payé : le journal garde le coût RÉELLEMENT facturé, pas le devis", async () => {
+    const echec = Promise.reject(avecCoutFacture(new HttpError(502, "Réponse illisible. Inutile de relancer le relevé."), 0.024));
+    echec.catch(() => undefined);
+    const lancer = vi.fn(async () => ({ statut: "EN_COURS" as const, costUsd: 0.1517, enFond: echec }));
+    await lancerActionAvec({ actionId: "BACKLINKS_RELEVE", siteIds: ["s1"], maxCostUsd: 1, declencheur: "MANUEL" }, tous({ BACKLINKS_RELEVE: { lancer, devis: vi.fn(async () => ({ coutUsd: 0.1517, disponible: true })) } }));
+    await attendre();
+    expect(journal.cloreExecution).toHaveBeenCalledWith("ex-s1", { status: "ECHEC", message: "Réponse illisible. Inutile de relancer le relevé.", costUsd: 0.024 });
   });
 });
 

@@ -1,3 +1,4 @@
+import { coutFactureDe } from "@/lib/dataforseo/cout-facture";
 import { prisma } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { cloreExecution, enregistrerExecution, majExecution, prochaineTentative, retirerExecution } from "../journal-executions";
@@ -228,7 +229,8 @@ async function lancerPourSite(
                 costUsd: fin.costUsd ?? sortie.costUsd ?? null,
                 refId: fin.refId ?? sortie.refId ?? null,
               }),
-            (err: unknown) => cloreExecution(ligne.id, { status: "ECHEC", message: messageSur(err, actionId) }),
+            // Coût d'un échec : celui réellement facturé s'il est connu, sinon inconnu (jamais le devis, qui n'a pas forcément été payé).
+            (err: unknown) => cloreExecution(ligne.id, { status: "ECHEC", message: messageSur(err, actionId), costUsd: coutFactureDe(err) }),
           )
           .catch((err: unknown) => console.error("[centre] clôture du journal impossible :", err instanceof Error ? err.message : "inconnue"));
       }

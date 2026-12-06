@@ -4,6 +4,7 @@ import type {
   BacklinksSummary,
   HistoryPoint,
 } from "@/lib/dataforseo/backlinks-types";
+import { avecCoutFacture, coutFactureDe } from "@/lib/dataforseo/cout-facture";
 import { DataForSeoApiError } from "@/lib/dataforseo/errors";
 import { createMemoryKeywordCache } from "@/lib/seo/keywords-research/cache";
 import { backlinksTarget } from "./cost";
@@ -92,6 +93,21 @@ describe("runSurvey : parcours complet", () => {
   it("domaine vide : erreur claire", async () => {
     const { client } = fakeClient();
     await expect(runSurvey({ client, cache: createMemoryKeywordCache() }, { domain: "  " })).rejects.toThrow(/domaine/i);
+  });
+});
+
+describe("runSurvey : coût facturé en cas d'échec", () => {
+  it("l'erreur porte les appels payés avant l'échec + l'appel payé mais illisible", async () => {
+    const error = avecCoutFacture(new DataForSeoApiError("unexpected", "illisible"), 0.3);
+    const { client } = fakeClient({ failOn: "links", error });
+    const err = await runSurvey({ client, cache: createMemoryKeywordCache(), now: () => NOW }, { domain: "exemple.com" }).catch((e: unknown) => e);
+    expect(coutFactureDe(err)).toBe(0.42); // résumé 0,02 + domaines 0,10 + liens 0,30
+  });
+
+  it("échec sans facturation sur l'appel fautif : seulement les appels déjà payés", async () => {
+    const { client } = fakeClient({ failOn: "domains" });
+    const err = await runSurvey({ client, cache: createMemoryKeywordCache(), now: () => NOW }, { domain: "exemple.com" }).catch((e: unknown) => e);
+    expect(coutFactureDe(err)).toBe(0.02);
   });
 });
 

@@ -1,6 +1,6 @@
 import { CENTRE_ACTIONS } from "./registre";
 import type { CentreActionId } from "./types";
-import { CENTRE_SITE_GLOBAL } from "./types";
+import { CENTRE_SITE_GLOBAL, echecNonRelancable } from "./types";
 
 /**
  * Logique PURE de l'automatisation du centre (sans base ni horloge cachée) : règle effective, échéancier, relances, plafond.
@@ -107,6 +107,8 @@ export interface ExecutionLue {
   trigger: string;
   startedAt: Date;
   finishedAt: Date | null;
+  /** Message de fin ; un échec marqué « non relançable » n'est jamais relancé automatiquement. */
+  message?: string | null;
 }
 
 export const estEnVol = (e: Pick<ExecutionLue, "status">): boolean => e.status === "EN_FILE" || e.status === "EN_COURS";
@@ -135,7 +137,7 @@ export function delaiRelanceMs(echecs: number): number {
 }
 
 export type DecisionRelance =
-  | { etat: "AUCUNE"; raison: "pas-d-echec" | "en-vol" | "desactivee" | "epuisee" | "trop-ancienne" }
+  | { etat: "AUCUNE"; raison: "pas-d-echec" | "en-vol" | "desactivee" | "epuisee" | "trop-ancienne" | "non-relancable" }
   | { etat: "ATTENTE"; relancerA: Date }
   | { etat: "A_RELANCER"; relancerA: Date };
 
@@ -149,6 +151,7 @@ export function decisionRelance(lignes: readonly ExecutionLue[], regle: RegleEff
   const derniere = lignes[0];
   if (!derniere || derniere.status === "OK") return { etat: "AUCUNE", raison: "pas-d-echec" };
   if (estEnVol(derniere)) return { etat: "AUCUNE", raison: "en-vol" };
+  if (echecNonRelancable(derniere.message)) return { etat: "AUCUNE", raison: "non-relancable" };
   if (!regle.active || !regle.relanceAuto) return { etat: "AUCUNE", raison: "desactivee" };
   const echecs = echecsConsecutifs(lignes);
   if (echecs > regle.maxRelances) return { etat: "AUCUNE", raison: "epuisee" };

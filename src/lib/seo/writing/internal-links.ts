@@ -55,7 +55,10 @@
  * Exceptions : la majuscule du premier mot d'une phrase n'est pas lue comme un nom propre (sauf si l'ancre contient un
  * nombre) ; un mot à majuscule interne (« WordPress ») est accepté ; un nom propre isolé, avec ou sans article
  * (« Cocody », « Le Plateau »), est accepté s'il est tout un mot-clé suivi ou tout le titre / H1 de la page cible
- * (comparaison sans casse, accents ni articles). Hors de ces cas, règle prudente : en cas de doute, écartée.
+ * (comparaison sans casse, accents ni articles). Une ancre faite seulement de noms propres (« Côte d'Ivoire », « Burkina
+ * Faso ») n'est proposée que si elle désigne la page cible : tout un mot-clé suivi ou tout le titre / H1 (ou une partie
+ * du titre), ou au moins la moitié des mots porteurs du titre / H1 nettoyé ; une ancre mixte (« gestion scolaire en
+ * Côte d'Ivoire ») reste acceptée. Hors de ces cas, règle prudente : en cas de doute, écartée.
  *
  * LOCALISATION. `blockIndex` est le numéro du bloc (même numérotation que `parseContent` / les blocs TipTap),
  * `blockOffset` la position de l'ancre dans le texte de ce bloc (UTF-16), `passageOffset` celle de la phrase, `anchorOffset`
@@ -466,6 +469,16 @@ function targetNames(target: NonNullable<AnchorContext["target"]>): Set<string> 
  * Exceptions : la majuscule du premier mot d'une phrase n'est pas lue comme un nom propre (sauf si l'ancre contient un
  * nombre) ; un mot à majuscule interne (« WordPress ») est porteur de sens ; un nom propre isolé, précédé ou non d'un
  * article (« Le Plateau »), est accepté quand il forme tout un mot-clé suivi ou tout le titre / H1 de la page cible.
+ * Ancre faite UNIQUEMENT de noms propres (« Côte d'Ivoire », « Burkina Faso », « Search Console ») : quand la page
+ * cible est connue, elle n'est acceptée que si elle désigne vraiment la page, soit parce qu'elle forme tout un
+ * mot-clé suivi, tout le titre / H1 ou toute une partie du titre (exception ci-dessus), soit parce qu'elle couvre au
+ * moins la moitié des mots porteurs du titre ou du H1 nettoyé (« Search Console » vers « Guide Search Console » : oui ;
+ * « Côte d'Ivoire » vers « Logiciel de gestion scolaire en Côte d'Ivoire » : non, un simple lieu ne dit rien de la page).
+ * En début de phrase, le premier mot porteur est ambigu : il ne compte pas comme preuve de nom propre, mais l'ancre est
+ * « faite de noms propres » dès qu'un autre de ses mots porteurs a une majuscule et qu'aucun n'est en minuscule
+ * (« Côte d'Ivoire » en tête de phrase suit donc la règle de couverture ; « Logiciel » seul, non).
+ * Une ancre mixte (« gestion scolaire en Côte d'Ivoire », « logiciel EcoleDigitale ») reste acceptée. Sans page cible
+ * dans le contexte, cette règle de couverture ne s'applique pas.
  * Prudent : « Abidjan en 2026 », « en 2026 », « de la » sont refusées ; « prix des loyers » acceptée.
  */
 export function isMeaningfulAnchor(anchor: string, context: AnchorContext = {}): boolean {
@@ -485,16 +498,38 @@ export function isMeaningfulAnchor(anchor: string, context: AnchorContext = {}):
   const anyDigits = words.some((w) => w.digits);
   const firstContent = words.findIndex((w) => !isFiller(w));
   const named = context.target ? targetNames(context.target).has(withoutArticles(anchor)) : false;
-  return words.some((w, i) => {
+  const sentenceStartWord = (i: number) =>
+    context.atSentenceStart === true && i === firstContent && !anyDigits && words.slice(0, i).every(isFiller);
+  const meaningful = words.some((w, i) => {
     if (isFiller(w)) return false;
     if (!w.capital || w.innerCapital) return true;
-    if (context.atSentenceStart && i === firstContent && !anyDigits && words.slice(0, i).every(isFiller)) return true;
+    if (sentenceStartWord(i)) return true;
     if (named) return true;
     // Majuscule : porteur de sens seulement s'il est collé à un autre mot en majuscule (« Gestion Locative »).
     const next = words[i + 1];
     const prev = words[i - 1];
     return (next !== undefined && !isFiller(next) && next.capital) || (prev !== undefined && !isFiller(prev) && prev.capital);
   });
+  if (!meaningful || named || !context.target) return meaningful;
+  // Ancre faite seulement de noms propres : elle doit désigner la page cible.
+  // En début de phrase, le premier mot porteur est ambigu : il ne prouve rien, mais ne prouve pas le contraire.
+  const allCapitalised = words.every((w) => isFiller(w) || (w.capital && !w.innerCapital));
+  const hasUnambiguousProper = words.some((w, i) => !isFiller(w) && !sentenceStartWord(i));
+  const allProper = allCapitalised && hasUnambiguousProper;
+  if (!allProper) return true;
+  return coversTargetTitle(anchor, context.target);
+}
+
+/** L'ancre couvre-t-elle au moins la moitié des mots porteurs (lemmes de contenu) du titre ou du H1 nettoyé de la cible ? */
+function coversTargetTitle(anchor: string, target: NonNullable<AnchorContext["target"]>): boolean {
+  const anchorLemmas = new Set(contentLemmas(anchor));
+  for (const text of [cleanTitle(target.title), cleanTitle(target.h1)]) {
+    const lemmas = [...new Set(contentLemmas(text))];
+    if (lemmas.length === 0) continue;
+    const covered = lemmas.filter((l) => anchorLemmas.has(l)).length;
+    if (covered * 2 >= lemmas.length) return true;
+  }
+  return false;
 }
 
 function overlaps(spans: readonly Span[], start: number, end: number): boolean {

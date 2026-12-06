@@ -1,5 +1,6 @@
 /** Devis et garde-fous de coût de la réécriture. Fonctions pures. */
 import { estimateMaxCostUsd } from "@/lib/seo/ai/pricing";
+import { AI_COMPLETE_MAX_ATTEMPTS } from "@/lib/seo/ai/types";
 import { formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
 import type { RewriteQuoteView } from "../types";
 import { RewriteHttpError } from "./errors";
@@ -25,11 +26,13 @@ function callCost(model: string, req: RewriteAiRequest): number {
   return estimateMaxCostUsd(model, { inputChars, maxOutputTokens: req.maxOutputTokens });
 }
 
-/** Coût maximal : appel initial + retentative de tous les passages, arrondi par excès au centime (0,01 $ au minimum). */
+/**
+ * Coût maximal : (appel initial + retentative de tous les passages) × nombre maximal de tentatives du client IA
+ * (`AI_COMPLETE_MAX_ATTEMPTS` : chacun des deux appels peut être refait une fois), arrondi par excès au centime (0,01 $ au minimum). */
 export function buildRewriteQuote(input: { request: RewriteQuoteRequest; model: string }): RewriteQuoteView {
   const { request, model } = input;
   if (request.passages <= 0) return { passages: 0, estimatedCostUsd: 0 };
-  const total = callCost(model, request.initial) + callCost(model, request.retry);
+  const total = (callCost(model, request.initial) + callCost(model, request.retry)) * AI_COMPLETE_MAX_ATTEMPTS;
   return { passages: request.passages, estimatedCostUsd: Math.max(0.01, ceilToCent(total)) };
 }
 

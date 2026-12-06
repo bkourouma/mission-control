@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { AI_COMPLETE_MAX_ATTEMPTS } from "@/lib/seo/ai/types";
+import { estimateMaxCostUsd } from "@/lib/seo/ai/pricing";
 import { RewriteHttpError } from "./errors";
 import { buildRewriteRequest, buildRewriteRequests, type RewritePromptInput } from "./prompt";
 import { buildRewriteQuote, checkRewriteBudget, checkRewriteCost } from "./quote";
@@ -31,6 +33,17 @@ describe("buildRewriteQuote", () => {
     expect(quote.estimatedCostUsd).toBeGreaterThanOrEqual(0.01);
     expect(quote.estimatedCostUsd).toBeGreaterThanOrEqual(single.estimatedCostUsd);
     expect(Math.round(quote.estimatedCostUsd * 100)).toBeCloseTo(quote.estimatedCostUsd * 100, 6); // au centime
+  });
+
+  it("vaut exactement (initial + retentative) × tentatives du client IA, arrondi au centime", () => {
+    expect(AI_COMPLETE_MAX_ATTEMPTS).toBe(2);
+    const requests = buildRewriteRequests(input);
+    const cost = (r: typeof requests.initial) =>
+      estimateMaxCostUsd(MODEL, { inputChars: r.system.reduce((n, b) => n + b.text.length, 0) + r.user.length, maxOutputTokens: r.maxOutputTokens });
+    const expected = (cost(requests.initial) + cost(requests.retry)) * AI_COMPLETE_MAX_ATTEMPTS;
+    const quote = buildRewriteQuote({ request: { passages: 1, ...requests }, model: MODEL });
+    expect(quote.estimatedCostUsd).toBe(Math.max(0.01, Math.ceil(Math.round(expected * 1e6) / 1e4) / 100));
+    expect(quote.estimatedCostUsd).toBeGreaterThanOrEqual(expected);
   });
 
   it("la requête de retentative est plus grande que la requête initiale", () => {

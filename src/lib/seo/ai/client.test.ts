@@ -11,7 +11,7 @@ vi.mock("./spend", () => ({
 
 import { aiStream as defaultAiStream, assertStrictCompatible, createAiClient, getAiState as defaultGetAiState, OPENROUTER_URL, reasoningParam } from "./client";
 import { AiError } from "./errors";
-import type { AiSpendEntry, AiSpendLedger } from "./types";
+import { AI_COMPLETE_MAX_ATTEMPTS, type AiSpendEntry, type AiSpendLedger } from "./types";
 
 const KEY = "sk-or-test-SECRET";
 const MODEL = "deepseek/deepseek-v4.1-flash-1017";
@@ -239,11 +239,12 @@ describe("requête", () => {
     expect(JSON.stringify(body)).not.toContain("cache_control");
   });
 
-  it("valeurs par défaut : 8000 jetons et effort medium (complete), 16000 et stream (stream)", async () => {
+  it("valeurs par défaut : 8000 jetons (complete), 16000 et stream (stream) ; « medium » ramené à « low » pour le modèle par défaut", async () => {
     const s = setup([completion(GOOD), sseResponse([chunk("a"), "data: [DONE]\n\n"])]);
     await s.client.aiComplete(complete);
     expect(sentBody(s).max_tokens).toBe(8000);
-    expect(sentBody(s).reasoning.effort).toBe("medium");
+    // Le modèle par défaut n'accepte pas « medium » (max, high, low, none) : niveau accepté le plus proche, vers le bas.
+    expect(sentBody(s).reasoning).toEqual({ effort: "low", exclude: true });
     await collect(s.client.aiStream(base));
     const body = sentBody(s, 1);
     expect(body.max_tokens).toBe(16000);
@@ -251,31 +252,36 @@ describe("requête", () => {
     expect(body.response_format).toBeUndefined();
   });
 
-  it("budget de raisonnement explicite : reasoning.max_tokens à la place de l'effort, borné sous max_tokens", async () => {
-    const s = setup([sseResponse([chunk("a"), "data: [DONE]\n\n"]), sseResponse([chunk("b"), "data: [DONE]\n\n"]), sseResponse([chunk("c"), "data: [DONE]\n\n"])]);
-    await collect(s.client.aiStream({ ...base, usage: "article", effort: "high", reasoningBudget: 2000, maxOutputTokens: 10000 }));
+  it("réglage du raisonnement selon le modèle : coupé, au plus bas, jamais de budget en jetons", async () => {
+    const ok = () => sseResponse([chunk("a"), "data: [DONE]\n\n"]);
+    const s = setup([ok(), ok(), ok(), ok()]);
+    // Modèle par défaut : coupure déclarée (« none ») et niveau actif le plus bas « low ».
+    await collect(s.client.aiStream({ ...base, usage: "article", effort: "high", reasoning: "off", maxOutputTokens: 10000 }));
+    expect(sentBody(s).reasoning).toEqual({ effort: "none", exclude: true });
     expect(sentBody(s).max_tokens).toBe(10000);
-    expect(sentBody(s).reasoning).toEqual({ max_tokens: 2000, exclude: true });
-    // Budget aberrant (≥ limite) : ramené sous la limite pour laisser au moins un jeton au texte.
-    await collect(s.client.aiStream({ ...base, reasoningBudget: 50_000, maxOutputTokens: 3000 }));
-    expect(sentBody(s, 1).reasoning).toEqual({ max_tokens: 2999, exclude: true });
-    // Raisonnement coupé.
-    await collect(s.client.aiStream({ ...base, effort: "high", reasoningBudget: "off", maxOutputTokens: 3000 }));
-    expect(sentBody(s, 2).reasoning).toEqual({ enabled: false, exclude: true });
+    await collect(s.client.aiStream({ ...base, reasoning: "lowest", maxOutputTokens: 3000 }));
+    expect(sentBody(s, 1).reasoning).toEqual({ effort: "low", exclude: true });
+    // Raisonnement obligatoire : ni « none » ni enabled:false, l'effort le plus bas à la place.
+    await collect(s.client.aiStream({ ...base, model: "google/gemini-3.5-flash-lite", reasoning: "off", maxOutputTokens: 3000 }));
+    expect(sentBody(s, 2).reasoning).toEqual({ effort: "minimal", exclude: true });
+    await collect(s.client.aiStream({ ...base, model: "google/gemini-3.5-flash-lite", effort: "medium", maxOutputTokens: 3000 }));
+    expect(sentBody(s, 3).reasoning).toEqual({ effort: "medium", exclude: true });
+    for (let i = 0; i < 4; i += 1) expect(JSON.stringify(sentBody(s, i).reasoning)).not.toContain("max_tokens");
   });
 
   it("le contrôle du plafond porte sur la limite totale (raisonnement compris)", async () => {
     const ledger = new FakeLedger(0, 0.001);
     const s = setup([], { ledger });
-    await expect(collect(s.client.aiStream({ ...base, reasoningBudget: 4000, maxOutputTokens: 20000 }))).rejects.toMatchObject({ code: "cap_reached" });
+    await expect(collect(s.client.aiStream({ ...base, reasoning: "off", maxOutputTokens: 20000 }))).rejects.toMatchObject({ code: "cap_reached" });
     expect(s.fetch).not.toHaveBeenCalled();
   });
 
-  it("reasoningParam : sans budget, l'effort s'applique comme avant (medium par défaut) ; budget invalide ignoré", () => {
-    expect(reasoningParam({}, 8000)).toEqual({ effort: "medium", exclude: true });
-    expect(reasoningParam({ effort: "low" }, 8000)).toEqual({ effort: "low", exclude: true });
-    expect(reasoningParam({ effort: "low", reasoningBudget: 0 }, 8000)).toEqual({ effort: "low", exclude: true });
-    expect(reasoningParam({ effort: "low", reasoningBudget: Number.NaN }, 8000)).toEqual({ effort: "low", exclude: true });
+  it("reasoningParam : `reasoning` l'emporte sur l'effort ; modèle inconnu : comportement historique", () => {
+    expect(reasoningParam({}, MODEL)).toEqual({ effort: "low", exclude: true });
+    expect(reasoningParam({ effort: "high" }, MODEL)).toEqual({ effort: "high", exclude: true });
+    expect(reasoningParam({ effort: "high", reasoning: "off" }, MODEL)).toEqual({ effort: "none", exclude: true });
+    expect(reasoningParam({}, "editeur/modele-inconnu")).toEqual({ effort: "medium", exclude: true });
+    expect(reasoningParam({ reasoning: "off" }, "editeur/modele-inconnu")).toEqual({ effort: "low", exclude: true });
   });
 
   it("refuse un schéma avec propriété facultative", () => {
@@ -332,6 +338,12 @@ describe("aiComplete", () => {
     expect(s.ledger.records.map((r) => r.generationId)).toEqual(["gen-1", "gen-2"]);
   });
 
+  it("le client ne dépasse jamais AI_COMPLETE_MAX_ATTEMPTS appels (borne reprise par les devis)", async () => {
+    const s = setup(Array.from({ length: AI_COMPLETE_MAX_ATTEMPTS + 3 }, () => completion('{"titre":3}')));
+    await expect(s.client.aiComplete(complete)).rejects.toMatchObject({ code: "invalid_output" });
+    expect(s.fetch).toHaveBeenCalledTimes(AI_COMPLETE_MAX_ATTEMPTS);
+  });
+
   it("non conforme au schéma deux fois : invalid_output, deux dépenses", async () => {
     const s = setup([completion('{"titre":3}'), completion('{"titre":3}')]);
     await expect(s.client.aiComplete(complete)).rejects.toMatchObject({ code: "invalid_output" });
@@ -368,13 +380,62 @@ describe("aiComplete", () => {
     expect((await s.client.aiComplete(complete)).truncated).toBe(true);
   });
 
-  it("troncature invalide : invalid_output qui l'explique, sans second appel", async () => {
-    const s = setup([completion('{"titre":"coupé', { finish: "length" })]);
+  it("troncature invalide avec raisonnement actif : seconde tentative raisonnement coupé, même limite, qui réussit", async () => {
+    const s = setup([completion('{"titre":"coupé', { finish: "length" }), completion(GOOD, { id: "gen-2" })]);
+    const res = await s.client.aiComplete({ ...complete, effort: "medium", maxOutputTokens: 4000 });
+    expect(res.data.titre).toBe("Un titre");
+    expect(res.truncated).toBe(false);
+    expect(s.fetch).toHaveBeenCalledTimes(2);
+    expect(sentBody(s, 0).reasoning).toEqual({ effort: "low", exclude: true });
+    expect(sentBody(s, 1).reasoning).toEqual({ effort: "none", exclude: true });
+    // Seul le raisonnement change : même limite (même coût maximal), même demande.
+    expect(sentBody(s, 1).max_tokens).toBe(4000);
+    expect({ ...sentBody(s, 1), reasoning: null }).toEqual({ ...sentBody(s, 0), reasoning: null });
+    expect(s.ledger.records.map((r) => r.generationId)).toEqual(["gen-1", "gen-2"]);
+  });
+
+  it("troncature invalide deux fois : invalid_output qui l'explique, deux appels au plus", async () => {
+    const s = setup([completion('{"titre":"coupé', { finish: "length" }), completion('{"titre":"coupé aussi', { finish: "length" })]);
     const err = await s.client.aiComplete(complete).catch((e) => e);
+    expect(err.code).toBe("invalid_output");
+    expect(err.message).toBe("La réponse de l'IA a été tronquée (limite de longueur atteinte) et n'est pas exploitable : réduisez la demande ou réessayez.");
+    expect(s.fetch).toHaveBeenCalledTimes(2);
+    expect(s.ledger.records).toHaveLength(2);
+  });
+
+  it("troncature invalide alors que le raisonnement était déjà coupé : pas de second appel (même demande, même résultat)", async () => {
+    const s = setup([completion('{"titre":"coupé', { finish: "length" })]);
+    const err = await s.client.aiComplete({ ...complete, reasoning: "off" }).catch((e) => e);
     expect(err.code).toBe("invalid_output");
     expect(err.message).toContain("tronquée");
     expect(s.fetch).toHaveBeenCalledTimes(1);
     expect(s.ledger.records).toHaveLength(1);
+  });
+
+  it("troncature invalide, raisonnement obligatoire déjà au plus bas : pas de second appel", async () => {
+    const s = setup([completion('{"titre":"coupé', { finish: "length" })]);
+    const err = await s.client.aiComplete({ ...complete, model: "google/gemini-3.5-flash-lite", reasoning: "lowest" }).catch((e) => e);
+    expect(err.code).toBe("invalid_output");
+    expect(s.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("troncature invalide, raisonnement obligatoire : seconde tentative à l'effort le plus bas, jamais « none »", async () => {
+    const s = setup([completion('{"titre":"coupé', { finish: "length" }), completion(GOOD)]);
+    await s.client.aiComplete({ ...complete, model: "google/gemini-3.5-flash-lite", effort: "medium" });
+    expect(sentBody(s, 0).reasoning).toEqual({ effort: "medium", exclude: true });
+    expect(sentBody(s, 1).reasoning).toEqual({ effort: "minimal", exclude: true });
+  });
+
+  it("la seconde tentative après une troncature revérifie le plafond", async () => {
+    const ledger = new FakeLedger(0, 30);
+    const record = ledger.record.bind(ledger);
+    ledger.record = async (entry) => {
+      await record(entry);
+      ledger.total = 30;
+    };
+    const s = setup([completion('{"titre":"coupé', { finish: "length" }), completion(GOOD)], { ledger });
+    await expect(s.client.aiComplete(complete)).rejects.toMatchObject({ code: "cap_reached" });
+    expect(s.fetch).toHaveBeenCalledTimes(1);
   });
 
   it("content_filter et refus du modèle : refused (dépense enregistrée)", async () => {

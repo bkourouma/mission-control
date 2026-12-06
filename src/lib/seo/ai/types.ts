@@ -14,7 +14,14 @@ export const DEFAULT_AI_MONTHLY_CAP_USD = 30;
 /** Plafond maximal accepté pour le réglage (garde-fou contre une saisie aberrante). */
 export const MAX_AI_MONTHLY_CAP_USD = 1000;
 
-/** Niveau de raisonnement demandé au modèle (`reasoning.effort`). */
+/**
+ * Nombre maximal de tentatives (appels payants) d'un appel structuré `aiComplete` : l'appel, plus une nouvelle tentative si la réponse
+ * n'a pas le format attendu ou si elle est tronquée alors que le raisonnement pouvait encore être réduit. Source unique : la boucle du
+ * client et tous les devis affichés avant un appel payant s'y réfèrent, pour que le devis reste un vrai majorant.
+ */
+export const AI_COMPLETE_MAX_ATTEMPTS = 2;
+
+/** Niveau de raisonnement demandé au modèle (`reasoning.effort`), avant adaptation à ce que le modèle accepte. */
 export type AiEffort = "low" | "medium" | "high";
 
 /** Usage d'un appel : sert à la ventilation de la dépense (colonne `SeoAiSpend.usage`). */
@@ -36,14 +43,18 @@ export interface AiCallOptions {
   system: AiSystemBlock[];
   /** Message de l'utilisateur ; le texte venu du web ou d'un tiers y est délimité comme DONNÉE, jamais comme instruction. */
   user: string;
+  /**
+   * Niveau de raisonnement souhaité (« medium » à défaut). Il est ramené au niveau accepté par le modèle le plus proche, vers le
+   * bas (voir `reasoning.ts`) : pour le modèle par défaut, « medium » devient « low ».
+   */
   effort?: AiEffort;
   /**
-   * Budget de raisonnement explicite, à la place de `effort` (les deux sont exclusifs chez OpenRouter) :
-   * - un nombre de jetons : `reasoning.max_tokens` (borné sous `maxOutputTokens`, pour laisser de la place au texte visible) ;
-   * - `"off"` : raisonnement coupé (`reasoning.enabled: false`).
-   * Absent : `effort` s'applique, comme avant.
+   * Réglage du raisonnement, à la place de `effort` :
+   * - `"off"` : coupé si le modèle le permet, sinon son effort le plus bas (raisonnement obligatoire, modèle inconnu) ;
+   * - `"lowest"` : actif, à l'effort le plus bas que le modèle accepte.
+   * Absent : `effort` s'applique. Aucun budget en jetons n'est jamais envoyé (voir `reasoning.ts`).
    */
-  reasoningBudget?: number | "off";
+  reasoning?: "off" | "lowest";
   /** Plafond de jetons de sortie (raisonnement compris) ; sert aussi à l'estimation du coût maximal. */
   maxOutputTokens?: number;
   /** Modèle, à défaut `SEO_AI_MODEL` puis `DEFAULT_AI_MODEL`. */

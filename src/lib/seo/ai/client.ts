@@ -17,15 +17,16 @@
 import { z } from "zod";
 import { AiError, aiErrorFromHttp, aiErrorFromStreamPayload, scrubSecrets } from "./errors";
 import { callInputChars, computeCostUsd, estimateInputTokens, estimateMaxCostUsd } from "./pricing";
+import { resolveReasoning, sameReasoning, type ReasoningRequest } from "./reasoning";
 import { parseSse } from "./sse";
 import { extractWebCitations } from "./web-citations";
 import { createPrismaAiSpendLedger } from "./spend";
 import {
+  AI_COMPLETE_MAX_ATTEMPTS,
   DEFAULT_AI_MODEL,
   type AiCallOptions,
   type AiCompleteOptions,
   type AiCompleteResult,
-  type AiEffort,
   type AiSearchOptions,
   type AiSearchResult,
   type AiSpendEntry,
@@ -158,22 +159,18 @@ async function readBoundedText(res: Response, maxBytes: number): Promise<string>
   return new TextDecoder().decode(all);
 }
 
+/** Raisonnement demandé par un appel : `reasoning` (« off », « lowest ») l'emporte sur `effort` (« medium » à défaut). */
+function reasoningRequestOf(options: Pick<AiCallOptions, "effort" | "reasoning">): ReasoningRequest {
+  return options.reasoning ?? options.effort ?? "medium";
+}
+
 /**
- * Paramètre `reasoning` envoyé à OpenRouter. Les jetons de raisonnement comptent dans `max_tokens` et sont facturés même
- * avec `exclude: true` : un modèle qui raisonne trop épuise la limite avant d'écrire (`finish_reason: "length"`, contenu vide).
- * - sans `reasoningBudget` : `effort` (« medium » par défaut), comportement historique de tous les usages ;
- * - budget en jetons : `reasoning.max_tokens` (exclusif de `effort`), borné sous `max_tokens` pour garder du texte visible ;
- * - `"off"` : raisonnement coupé (`enabled: false`).
+ * Paramètre `reasoning` envoyé à OpenRouter pour ce modèle, d'après sa table de capacités (`reasoning.ts`, sans réseau).
+ * Les jetons de raisonnement comptent dans `max_tokens` et sont facturés même avec `exclude: true` : un modèle qui raisonne trop
+ * épuise la limite avant d'écrire (`finish_reason: "length"`, contenu vide).
  */
-export function reasoningParam(options: Pick<AiCallOptions, "effort" | "reasoningBudget">, maxTokens: number): Record<string, unknown> {
-  const budget = options.reasoningBudget;
-  if (budget === "off") return { enabled: false, exclude: true };
-  if (typeof budget === "number" && Number.isFinite(budget) && budget >= 1) {
-    const ceiling = Math.max(1, Math.floor(maxTokens) - 1);
-    return { max_tokens: Math.min(Math.floor(budget), ceiling), exclude: true };
-  }
-  const effort: AiEffort = options.effort ?? "medium";
-  return { effort, exclude: true };
+export function reasoningParam(options: Pick<AiCallOptions, "effort" | "reasoning">, model: string): Record<string, unknown> {
+  return resolveReasoning(model, reasoningRequestOf(options)).param;
 }
 
 interface Prepared {
@@ -223,7 +220,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
         { role: "user", content: options.user },
       ],
       max_tokens: maxTokens,
-      reasoning: reasoningParam(options, maxTokens),
+      reasoning: reasoningParam(options, model),
       usage: { include: true },
     };
   }
@@ -363,13 +360,17 @@ export function createAiClient(deps: AiClientDeps = {}) {
       response_format: { type: "json_schema", json_schema: { name: options.schemaName, strict: true, schema: jsonSchema } },
     };
     let lastTruncated = false;
+    // Réglage de la seconde tentative après une réponse TRONQUÉE : raisonnement coupé (ou effort le plus bas s'il est obligatoire).
+    const firstReasoning = resolveReasoning(prepared.model, reasoningRequestOf(options));
+    const cutReasoning = resolveReasoning(prepared.model, "off");
+    let current = prepared;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      // La première tentative a déjà passé le contrôle dans `prepare` ; la seconde (réponse invalide) est un nouvel appel payant,
-      // dont le coût de la première est désormais enregistré : le plafond est revérifié.
-      if (attempt > 0) await assertWithinCap(prepared);
+    for (let attempt = 0; attempt < AI_COMPLETE_MAX_ATTEMPTS; attempt += 1) {
+      // La première tentative a déjà passé le contrôle dans `prepare` ; la seconde est un nouvel appel payant, dont le coût de la
+      // première est désormais enregistré : le plafond est revérifié (même limite de jetons, donc même coût maximal estimé).
+      if (attempt > 0) await assertWithinCap(current);
       const signals = makeSignals(options.signal, completeTimeoutMs);
-      const res = await send(prepared, signals, extra);
+      const res = await send(current, signals, extra);
       let json: unknown;
       try {
         json = await res.json();
@@ -412,8 +413,12 @@ export function createAiClient(deps: AiClientDeps = {}) {
           truncated: lastTruncated,
         };
       }
-      // Une réponse tronquée donnerait la même chose à l'identique : inutile de payer une seconde fois.
-      if (lastTruncated) break;
+      if (lastTruncated) {
+        // Le raisonnement compte dans la limite : la seconde tentative le coupe (ou le ramène au plus bas). Si la première tournait
+        // déjà avec ce réglage, la même demande donnerait la même réponse tronquée : inutile de payer une seconde fois.
+        if (attempt > 0 || sameReasoning(firstReasoning, cutReasoning)) break;
+        current = { ...prepared, body: { ...prepared.body, reasoning: cutReasoning.param } };
+      }
     }
 
     throw new AiError(

@@ -417,3 +417,63 @@ Texte sans rapport.`)).toEqual([]);
     expect(isMeaningfulAnchor("Gestion Locative")).toBe(true);
   });
 });
+
+describe("ancres faites seulement de noms propres (lot 15)", () => {
+  const ECOLE = { title: "Logiciel de gestion scolaire en Côte d'Ivoire", h1: "Logiciel de gestion scolaire", keywords: ["gestion scolaire"] };
+
+  it("isMeaningfulAnchor : « Côte d'Ivoire » vers un titre qui finit par ce lieu est refusée (2 mots sur 5)", () => {
+    expect(isMeaningfulAnchor("Côte d'Ivoire", { target: { title: ECOLE.title } })).toBe(false);
+    expect(isMeaningfulAnchor("Côte d'Ivoire", { target: ECOLE })).toBe(false);
+  });
+  it("isMeaningfulAnchor : « Search Console » vers « Guide Search Console » est acceptée (2 mots sur 3)", () => {
+    expect(isMeaningfulAnchor("Search Console", { target: { title: "Guide Search Console" } })).toBe(true);
+  });
+  it("isMeaningfulAnchor : « Burkina Faso » vers « Tarifs au Burkina Faso » est acceptée (2 mots sur 3)", () => {
+    expect(isMeaningfulAnchor("Burkina Faso", { target: { title: "Tarifs au Burkina Faso" } })).toBe(true);
+  });
+  it("isMeaningfulAnchor : « Côte d'Ivoire » est acceptée si c'est tout un mot-clé suivi ou tout le titre de la page (exception named)", () => {
+    expect(isMeaningfulAnchor("Côte d'Ivoire", { target: { title: "Immobilier", keywords: ["côte d'ivoire"] } })).toBe(true);
+    expect(isMeaningfulAnchor("Côte d'Ivoire", { target: { title: "Côte d'Ivoire" } })).toBe(true);
+    expect(isMeaningfulAnchor("Côte d'Ivoire", { target: { title: "Logiciel scolaire | Côte d'Ivoire" } })).toBe(true);
+  });
+  it("isMeaningfulAnchor : une ancre mixte reste acceptée", () => {
+    expect(isMeaningfulAnchor("gestion scolaire en Côte d'Ivoire", { target: ECOLE })).toBe(true);
+    expect(isMeaningfulAnchor("logiciel EcoleDigitale", { target: ECOLE })).toBe(true);
+  });
+  it("isMeaningfulAnchor : avec élision (« l'Afrique de l'Ouest ») la règle s'applique sur les mots porteurs", () => {
+    expect(isMeaningfulAnchor("l'Afrique de l'Ouest", { target: { title: "Logiciel de gestion scolaire en Afrique de l'Ouest" } })).toBe(false);
+    expect(isMeaningfulAnchor("l'Afrique de l'Ouest", { target: { title: "Afrique de l'Ouest" } })).toBe(true);
+  });
+  it("isMeaningfulAnchor : un nom propre isolé et le début de phrase gardent leur logique", () => {
+    expect(isMeaningfulAnchor("Abidjan", { target: ECOLE })).toBe(false);
+    expect(isMeaningfulAnchor("Cocody", { target: { title: "Cocody" } })).toBe(true);
+    expect(isMeaningfulAnchor("Logiciel", { atSentenceStart: true, target: ECOLE })).toBe(true);
+    expect(isMeaningfulAnchor("Gestion Locative")).toBe(true);
+  });
+
+  it("isMeaningfulAnchor : début de phrase, le premier mot porteur est ambigu", () => {
+    expect(isMeaningfulAnchor("Côte d'Ivoire", { atSentenceStart: true, target: ECOLE })).toBe(false);
+    expect(isMeaningfulAnchor("Gestion scolaire", { atSentenceStart: true, target: ECOLE })).toBe(true);
+    expect(isMeaningfulAnchor("Search Console", { atSentenceStart: true, target: { title: "Guide Search Console" } })).toBe(true);
+  });
+  it("suggestOutgoingLinks : une phrase qui commence par « Côte d'Ivoire » sans autre variante ne propose pas l'ancre", () => {
+    const pages = [page("/logiciel-scolaire", { title: ECOLE.title, h1: ECOLE.h1, keywords: [] })];
+    const html = "<p>Côte d'Ivoire : les écoles grandissent vite.</p>";
+    const out = suggestOutgoingLinks(pages, doc(html, { title: "Guide des écoles", keyword: "école privée" }));
+    expect(out.map((o) => o.anchor)).not.toContain("Côte d'Ivoire");
+  });
+  it("suggestOutgoingLinks : l'ancre « Côte d'Ivoire » est écartée au profit de « gestion scolaire » de la même page", () => {
+    const pages = [page("/logiciel-scolaire", { title: ECOLE.title, h1: ECOLE.h1, keywords: [] })];
+    const html = "<p>Les directeurs en Côte d'Ivoire choisissent leur outil de gestion scolaire avec soin.</p>";
+    const out = suggestOutgoingLinks(pages, doc(html, { title: "Guide des écoles", keyword: "école privée" }));
+    expect(out).toHaveLength(1);
+    expect(out[0]!.anchor).not.toBe("Côte d'Ivoire");
+    expect(out[0]!.anchor.toLowerCase()).toContain("gestion scolaire");
+  });
+  it("suggestOutgoingLinks : sans autre variante dans le texte, « Côte d'Ivoire » seul n'est pas proposé", () => {
+    const pages = [page("/logiciel-scolaire", { title: ECOLE.title, h1: ECOLE.h1, keywords: [] })];
+    const html = "<p>Les écoles de Côte d'Ivoire grandissent vite.</p>";
+    const out = suggestOutgoingLinks(pages, doc(html, { title: "Guide des écoles", keyword: "école privée" }));
+    expect(out.map((o) => o.anchor)).not.toContain("Côte d'Ivoire");
+  });
+});

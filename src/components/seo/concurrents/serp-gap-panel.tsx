@@ -2,7 +2,7 @@
 
 /**
  * Repli GRATUIT de l'écart de mots-clés : calculé sur les pages de résultats déjà relevées pour les mots-clés suivis
- * (dernière semaine). Proposé seulement quand l'écart Labs est impossible, en échec ou vide ; lancé par un clic, et
+ * (dernière semaine). Proposé seulement quand l'écart Labs est impossible, en échec, vide ou presque vide ; lancé par un clic, et
  * annoncé comme tel (source, semaine, appareil, profondeur) : jamais substitué en silence à l'écart Labs.
  */
 import { ListChecks, Loader2 } from "lucide-react";
@@ -14,7 +14,18 @@ import { gapCoverageSentence, serpGapQueryString, serpGapSourceSentence } from "
 import { GapTable } from "./gap-table";
 import { labsErrorMessage } from "./labs-logic";
 
-export function SerpGapFallback({ siteId, competitors, trackedQueries }: { siteId: string; competitors: string[]; trackedQueries: string[] }) {
+export function SerpGapFallback({
+  siteId,
+  competitors,
+  trackedQueries,
+  reason,
+}: {
+  siteId: string;
+  competitors: string[];
+  trackedQueries: string[];
+  /** Phrase courte disant pourquoi le repli est proposé à côté d'un écart payant presque vide. */
+  reason?: string;
+}) {
   const [state, setState] = useState<{ key: string; report: SerpGapReport | null; error: string | null } | null>(null);
   const [loading, setLoading] = useState(false);
   const query = serpGapQueryString(competitors);
@@ -42,6 +53,7 @@ export function SerpGapFallback({ siteId, competitors, trackedQueries }: { siteI
         <ListChecks className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
         <div className="min-w-0 space-y-1">
           <p className="font-medium">Solution gratuite : l&apos;écart sur vos mots-clés suivis</p>
+          {reason ? <p className="text-muted-foreground">{reason}</p> : null}
           <p className="text-muted-foreground">
             Calculé sans appel payant, à partir des pages de résultats Google déjà relevées pour vos mots-clés suivis : il montre où vos concurrents se classent et
             pas vous, mais seulement sur ces mots-clés, pas sur tout le marché.

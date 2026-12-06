@@ -12,6 +12,8 @@ import {
   createProgressEmitter,
   describeGenerationError,
   finishLabel,
+  isShortArticle,
+  SHORT_ARTICLE_RATIO,
   formatMaxUsd,
   generateButtonLabel,
   generationCostChangedMessage,
@@ -71,6 +73,33 @@ describe("finishLabel : jamais de succès pour un texte vide", () => {
   });
   it("arrêt avant le premier mot", () => {
     expect(finishLabel("stopped", "")).toBe("Génération arrêtée avant le premier mot : rien n'a été conservé.");
+  });
+});
+
+describe("finishLabel : article nettement sous la longueur visée", () => {
+  const article = (n: number) => `<p>${"mot ".repeat(n)}</p>`;
+  it("seuil à 85 %", () => expect(SHORT_ARTICLE_RATIO).toBe(0.85));
+  it("sous le seuil : succès avec une note, boutons réels de l'assistant cités", () => {
+    const label = norm(finishLabel("done", article(1642), 2100));
+    expect(label).toBe("Article généré : 1 642 mots, sous la longueur visée (2 100 mots). Sélectionnez un passage et utilisez « Développer la sélection », ou « Rédiger la suite », pour le compléter.");
+  });
+  it("au seuil exact (85 % de 2 000 = 1 700) et au-dessus : message inchangé", () => {
+    expect(norm(finishLabel("done", article(1700), 2000))).toBe("Article généré : 1 700 mots.");
+    expect(norm(finishLabel("done", article(2100), 2000))).toBe("Article généré : 2 100 mots.");
+    expect(norm(finishLabel("done", article(1699), 2000))).toContain("sous la longueur visée");
+  });
+  it("sans cible valide : aucun avertissement", () => {
+    for (const target of [undefined, null, 0, -5, Number.NaN]) expect(norm(finishLabel("done", article(10), target))).toBe("Article généré : 10 mots.");
+    expect(isShortArticle(10, undefined)).toBe(false);
+  });
+  it("arrêt, troncature et texte vide gardent leurs messages", () => {
+    expect(norm(finishLabel("stopped", article(10), 2100))).toBe("Génération arrêtée : 10 mots conservés.");
+    expect(norm(finishLabel("truncated", article(10), 2100))).toBe("Article incomplet : 10 mots reçus, la limite de longueur a été atteinte avant la fin.");
+    expect(finishLabel("done", "", 2100)).toBe("Échec de la génération : aucun texte reçu. Relancez la génération.");
+  });
+  it("le panneau affiche la note", () => {
+    const h = norm(renderToStaticMarkup(createElement(GenerationState, { phase: "done", html: article(1642), error: null, siteId: "s", targetWords: 2100, canRegenerate: true, onRegenerate: () => undefined })));
+    expect(h).toContain("sous la longueur visée (2 100 mots)");
   });
 });
 

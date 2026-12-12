@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assessDecline,
   conditionHolds,
   digestStats,
   evaluateCompetitorAhead,
@@ -7,6 +8,8 @@ import {
   evaluateDigest,
   evaluateLeaveTop10,
   evaluatePositionDrop,
+  leftTop10,
+  lostAtLeast,
   normalizeDomain,
   parseOpenKey,
   priorityPairs,
@@ -38,6 +41,37 @@ function pair(over: Partial<RankPair> & { keywordId: string }): RankPair {
   };
 }
 
+const OLDER = "2026-10-05";
+const OLDEST = "2026-09-28";
+
+/** Paire dont la variation est recoupée : l'autre appareil a relevé les mêmes positions les deux semaines. */
+function both(over: Partial<RankPair> & { keywordId: string }): RankPair {
+  const p = pair(over);
+  return {
+    ...p,
+    otherDevice: [
+      { weekStart: p.weekStart, position: p.position },
+      { weekStart: PREV, position: p.previousPosition },
+    ],
+  };
+}
+
+/** Paire construite depuis les relevés des deux appareils, du plus récent au plus ancien (semaines WEEK, PREV, OLDER, OLDEST). */
+function series(keywordId: string, own: Array<number | null>, other: Array<number | null> = [], over: Partial<RankPair> = {}): RankPair {
+  const weeks = [WEEK, PREV, OLDER, OLDEST];
+  const readings = (list: Array<number | null>) => list.map((position, i) => ({ weekStart: weeks[i], position }));
+  return pair({
+    keywordId,
+    position: own[0] ?? null,
+    previousPosition: own[1] ?? null,
+    hasPrevious: own.length > 1,
+    previousWeek: own.length > 1 ? PREV : null,
+    history: readings(own),
+    otherDevice: readings(other),
+    ...over,
+  });
+}
+
 function rule(over: Partial<SeoAlertRuleDto> & { id: string }): SeoAlertRuleDto {
   return {
     siteId: "s1",
@@ -57,38 +91,39 @@ function rule(over: Partial<SeoAlertRuleDto> & { id: string }): SeoAlertRuleDto 
 
 describe("position_drop", () => {
   it("alerte à la perte exacte du seuil, pas en dessous", () => {
-    const out = evaluatePositionDrop([pair({ keywordId: "a", previousPosition: 4, position: 9 }), pair({ keywordId: "b", previousPosition: 4, position: 8 })], CTX);
+    const out = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 4, position: 9 }), both({ keywordId: "b", previousPosition: 4, position: 8 })], CTX);
     expect(out.map((c) => c.subject)).toEqual(["a"]);
     expect(out[0].kind).toBe("position_drop");
     expect(out[0].severity).toBe("warning");
     expect(out[0].dedupKey).toBe(positionDropKey({ siteId: "s1", keywordId: "a", device: "mobile", weekStart: WEEK }));
     expect(out[0].detail).toMatchObject({ before: 4, after: 9, unit: "place", device: "mobile", keyword: "a" });
+    expect(out[0].detail.note).toContain("ordinateur");
   });
 
   it("ignore un mot-clé qui n'était pas dans le top 10 ou qui est nouveau", () => {
     const out = evaluatePositionDrop(
-      [pair({ keywordId: "a", previousPosition: 11, position: 40 }), pair({ keywordId: "b", previousPosition: null, position: 40 }), pair({ keywordId: "c", hasPrevious: false, previousWeek: null, previousPosition: null, position: 50 })],
+      [both({ keywordId: "a", previousPosition: 11, position: 40 }), both({ keywordId: "b", previousPosition: null, position: 40 }), both({ keywordId: "c", hasPrevious: false, previousWeek: null, previousPosition: null, position: 50 })],
       CTX,
     );
     expect(out).toEqual([]);
   });
 
   it("non classé vaut 100 et passe en critique", () => {
-    const out = evaluatePositionDrop([pair({ keywordId: "a", previousPosition: 10, position: null })], CTX);
+    const out = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 10, position: null })], CTX);
     expect(out).toHaveLength(1);
     expect(out[0].severity).toBe("critical");
     expect(out[0].detail.after).toBeNull();
   });
 
   it("critique quand la perte atteint 3 fois le seuil", () => {
-    const warn = evaluatePositionDrop([pair({ keywordId: "a", previousPosition: 2, position: 16 })], CTX);
-    const crit = evaluatePositionDrop([pair({ keywordId: "a", previousPosition: 2, position: 17 })], CTX);
+    const warn = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 2, position: 16 })], CTX);
+    const crit = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 2, position: 17 })], CTX);
     expect(warn[0].severity).toBe("warning");
     expect(crit[0].severity).toBe("critical");
   });
 
   it("une alerte par appareil et idempotence", () => {
-    const pairs = [pair({ keywordId: "a", previousPosition: 3, position: 12 }), pair({ keywordId: "a", device: "desktop", previousPosition: 3, position: 12 })];
+    const pairs = [both({ keywordId: "a", previousPosition: 3, position: 12 }), both({ keywordId: "a", device: "desktop", previousPosition: 3, position: 12 })];
     const a = evaluatePositionDrop(pairs, CTX);
     const b = evaluatePositionDrop([...pairs].reverse(), CTX);
     expect(a).toHaveLength(2);
@@ -97,7 +132,85 @@ describe("position_drop", () => {
   });
 
   it("un mot-clé qui gagne ne déclenche rien", () => {
-    expect(evaluatePositionDrop([pair({ keywordId: "a", previousPosition: 9, position: 2 })], CTX)).toEqual([]);
+    expect(evaluatePositionDrop([both({ keywordId: "a", previousPosition: 9, position: 2 })], CTX)).toEqual([]);
+  });
+});
+
+describe("baisse confirmée par un second relevé", () => {
+  const drop = lostAtLeast(CTX.positionDropPlaces);
+
+  it("un seul relevé en baisse, l'autre appareil stable : aucune alerte (cas 1 -> 46 sur ordinateur, mobile 3 -> 2)", () => {
+    const p = series("a", [46, 1], [2, 3], { device: "desktop", tags: ["prioritaire"] });
+    expect(assessDecline(p, drop)).toEqual({ status: "unconfirmed" });
+    expect(evaluatePositionDrop([p], CTX)).toEqual([]);
+    expect(evaluateLeaveTop10([p], CTX)).toEqual([]);
+  });
+
+  it("sans relevé de l'autre appareil cette semaine : la baisse attend", () => {
+    expect(evaluatePositionDrop([series("a", [46, 1, 1])], CTX)).toEqual([]);
+    // L'autre appareil n'a qu'un relevé de la semaine précédente (sa collecte de la semaine n'est pas arrivée).
+    expect(evaluatePositionDrop([series("a", [46, 1, 1], [], { otherDevice: [{ weekStart: PREV, position: 1 }] })], CTX)).toEqual([]);
+    // Sans aucune donnée de recoupement (paire minimale), rien non plus.
+    expect(evaluatePositionDrop([pair({ keywordId: "a", previousPosition: 1, position: 46 })], CTX)).toEqual([]);
+  });
+
+  it("les deux appareils en baisse la même semaine : alerte immédiate", () => {
+    const p = series("a", [46, 1], [40, 2], { device: "desktop" });
+    expect(assessDecline(p, drop)).toEqual({ status: "confirmed", proof: "both_devices", before: 1, beforeWeek: PREV });
+    const out = evaluatePositionDrop([p], CTX);
+    expect(out).toHaveLength(1);
+    expect(out[0].title).toBe("« a » perd 45 places sur ordinateur (position 1 vers position 46)");
+    expect(out[0].detail.note).toBe("Baisse confirmée : le relevé mobile de la même semaine la montre aussi.");
+  });
+
+  it("la bonne position d'avant n'a été vue qu'une fois : pas de chute (1 isolé, puis 55 sur les deux appareils)", () => {
+    // Ordinateur : 60, puis 1, puis 55 ; mobile : 56 puis 55. Le « 1 » n'a jamais été recoupé.
+    const p = series("a", [55, 1, 60], [55, 56], { device: "desktop", tags: ["prioritaire"] });
+    expect(assessDecline(p, drop)).toEqual({ status: "unconfirmed" });
+    expect(evaluatePositionDrop([p], CTX)).toEqual([]);
+    expect(evaluateLeaveTop10([p], CTX)).toEqual([]);
+  });
+
+  it("le niveau d'avant est recoupé par le relevé précédent du même appareil", () => {
+    // Deux semaines à 1 sur ordinateur, mobile jamais bon : la chute sur les deux appareils est retenue.
+    const p = series("a", [55, 1, 1], [55, 56], { device: "desktop" });
+    expect(assessDecline(p, drop)).toMatchObject({ status: "confirmed", proof: "both_devices", before: 1 });
+  });
+
+  it("deux relevés de suite en baisse sur le même appareil : alerte au second, depuis la position de départ", () => {
+    const first = series("a", [46, 1, 2], [2, 3, 3], { device: "desktop" });
+    expect(evaluatePositionDrop([first], CTX)).toEqual([]);
+    const second = series("a", [44, 46, 1, 2], [2, 2, 3, 3], { device: "desktop" });
+    expect(assessDecline(second, drop)).toEqual({ status: "confirmed", proof: "two_readings", before: 1, beforeWeek: OLDER });
+    const out = evaluatePositionDrop([second], CTX);
+    expect(out).toHaveLength(1);
+    expect(out[0].title).toBe("« a » perd 43 places sur ordinateur (position 1 vers position 44)");
+    expect(out[0].detail).toMatchObject({ before: 1, after: 44 });
+    expect(out[0].detail.note).toContain(OLDER);
+    expect(out[0].severity).toBe("critical");
+  });
+
+  it("deux relevés de suite : rien si la position est revenue entre-temps", () => {
+    expect(evaluatePositionDrop([series("a", [3, 46, 1, 2], [2, 2, 3, 3])], CTX)).toEqual([]);
+  });
+
+  it("pas de doublon : une baisse déjà recoupée par l'autre appareil au relevé précédent n'est pas réannoncée", () => {
+    const p = series("a", [46, 46, 1, 1], [45, 45, 1, 1]);
+    expect(assessDecline(p, drop)).toEqual({ status: "none" });
+    expect(evaluatePositionDrop([p], CTX)).toEqual([]);
+  });
+
+  it("sortie du top 10 : même exigence, et sans étiquette le second relevé part de la position vieille de deux relevés", () => {
+    expect(assessDecline(series("a", [30, 4], [5, 4]), leftTop10)).toEqual({ status: "unconfirmed" });
+    const second = series("b", [28, 30, 4, 5], [5, 5, 4, 4]);
+    const out = evaluateLeaveTop10([second], CTX);
+    expect(out).toHaveLength(1);
+    expect(out[0].title).toBe("« b » sort du top 10 sur mobile (position 4 vers position 28)");
+  });
+
+  it("un relevé de l'autre appareil d'une autre semaine ne recoupe rien", () => {
+    const p = pair({ keywordId: "a", previousPosition: 1, position: 46, otherDevice: [{ weekStart: PREV, position: 40 }, { weekStart: OLDER, position: 1 }] });
+    expect(evaluatePositionDrop([p], CTX)).toEqual([]);
   });
 });
 
@@ -117,7 +230,7 @@ describe("priorityPairs", () => {
 });
 
 describe("leave_top10", () => {
-  const tagged = (over: Partial<RankPair> & { keywordId: string }) => pair({ tags: ["prioritaire"], ...over });
+  const tagged = (over: Partial<RankPair> & { keywordId: string }) => both({ tags: ["prioritaire"], ...over });
   it("alerte quand un prioritaire quitte le top 10", () => {
     const out = evaluateLeaveTop10([tagged({ keywordId: "a", previousPosition: 10, position: 11 })], CTX);
     expect(out).toHaveLength(1);
@@ -139,11 +252,11 @@ describe("leave_top10", () => {
     expect(out).toEqual([]);
   });
   it("ignore les mots-clés non prioritaires quand d'autres le sont", () => {
-    const out = evaluateLeaveTop10([tagged({ keywordId: "a", previousPosition: 4, position: 4 }), pair({ keywordId: "b", previousPosition: 4, position: 30 })], CTX);
+    const out = evaluateLeaveTop10([tagged({ keywordId: "a", previousPosition: 4, position: 4 }), both({ keywordId: "b", previousPosition: 4, position: 30 })], CTX);
     expect(out).toEqual([]);
   });
   it("sans étiquette, s'applique aux mots-clés du top 10 précédent", () => {
-    expect(evaluateLeaveTop10([pair({ keywordId: "b", previousPosition: 4, position: 30 })], CTX)).toHaveLength(1);
+    expect(evaluateLeaveTop10([both({ keywordId: "b", previousPosition: 4, position: 30 })], CTX)).toHaveLength(1);
   });
 });
 
@@ -169,8 +282,27 @@ describe("competitor_ahead", () => {
     expect(evaluateCompetitorAhead([withComp({ "rival.com": 9 }, { "rival.com": null })], CTX)).toEqual([]);
   });
   it("site non classé : tout concurrent classé est devant", () => {
-    const out = evaluateCompetitorAhead([withComp({ "rival.com": 99 }, { "rival.com": null }, { position: null, previousPosition: 6 })], CTX);
+    const twin = [
+      { weekStart: WEEK, position: null },
+      { weekStart: PREV, position: 6 },
+    ];
+    const out = evaluateCompetitorAhead([withComp({ "rival.com": 99 }, { "rival.com": null }, { position: null, previousPosition: 6, otherDevice: twin })], CTX);
     expect(out).toHaveLength(1);
+  });
+  it("recul du site vu sur un seul relevé : le dépassement n'est pas établi", () => {
+    // Le concurrent n'a pas bougé (3e) ; seul le site passe de 2 à 46 sur cet appareil, l'autre appareil le voit toujours 2e.
+    const stable = [
+      { weekStart: WEEK, position: 2 },
+      { weekStart: PREV, position: 2 },
+    ];
+    const alone = withComp({ "rival.com": 3 }, { "rival.com": 3 }, { previousPosition: 2, position: 46, otherDevice: stable });
+    expect(evaluateCompetitorAhead([alone], CTX)).toEqual([]);
+    const fallen = [
+      { weekStart: WEEK, position: 40 },
+      { weekStart: PREV, position: 2 },
+    ];
+    const confirmed = withComp({ "rival.com": 3 }, { "rival.com": 3 }, { previousPosition: 2, position: 46, otherDevice: fallen });
+    expect(evaluateCompetitorAhead([confirmed], CTX)).toHaveLength(1);
   });
   it("sans résultats précédents exploitables ou sans relevé précédent : rien", () => {
     expect(evaluateCompetitorAhead([withComp({ "rival.com": 3 }, null)], CTX)).toEqual([]);

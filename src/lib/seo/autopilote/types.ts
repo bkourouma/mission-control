@@ -266,6 +266,14 @@ export const NEVER_AUTO_APPROVED_KINDS: readonly RecommendationKind[] = ["EXTERN
  */
 export const NEVER_AUTO_APPROVED_SOURCES: readonly RecommendationSource[] = ["POSITIONS"];
 
+/**
+ * Alertes fondées sur un relevé de positions. Une recommandation de source ALERT née de l'une d'elles porte le même signal qu'une
+ * recommandation POSITIONS (chute, sortie du top 10, concurrent passé devant) : elle n'est donc JAMAIS approuvée automatiquement
+ * non plus, même si la politique autorise la source ALERT. Sans cela, la même fausse chute contournait la règle ci-dessus en passant
+ * par les alertes. Une personne peut toujours l'approuver à la main.
+ */
+export const NEVER_AUTO_APPROVED_ALERT_KINDS: readonly string[] = ["position_drop", "leave_top10", "competitor_ahead"];
+
 /** Bornes des réglages numériques (validées par les schémas zod et les écrans). */
 export const POLICY_LIMITS = {
   maxApprovalsPerDay: { min: 0, max: 50 },
@@ -649,6 +657,8 @@ export interface ApprovalInput {
   state: Pick<AutopilotRecommendationState, "attentionReason" | "rollbackState"> | null;
   /** Une décision humaine a déjà été prise sur cette recommandation (rejet puis réouverture à la main). */
   reopenedByUser: boolean;
+  /** Type de l'alerte d'origine quand la recommandation vient d'une alerte (source ALERT) ; absent ou null sinon. */
+  alertKind?: string | null;
 }
 
 export type ApprovalDecision = { approve: true; rule: "POLICY_MATCH" } | { approve: false; rule: AutopilotRule; message: string };

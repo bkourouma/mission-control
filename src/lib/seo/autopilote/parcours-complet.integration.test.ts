@@ -321,12 +321,15 @@ async function seed() {
   const kw = await db.prisma.seoKeyword.create({
     data: { siteId: site.id, seoSiteId: site.id, siteDomain: DOMAIN, query: "agence seo abidjan", status: "TRACKED", page: "/page" },
   });
-  const check = (weekStart: string, checkedAt: string, position: number) =>
+  const check = (weekStart: string, checkedAt: string, position: number, device = "mobile") =>
     db.prisma.seoRankCheck.create({
-      data: { siteId: site.id, keywordId: kw.id, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart, checkedAt: new Date(checkedAt), position, url: `https://${DOMAIN}/page` },
+      data: { siteId: site.id, keywordId: kw.id, device, locationCode: 2384, languageCode: "fr", weekStart, checkedAt: new Date(checkedAt), position, url: `https://${DOMAIN}/page` },
     });
   await check("2026-10-19", "2026-10-19T06:00:00.000Z", 6);
-  await check("2026-10-26", "2026-10-26T06:00:00.000Z", 14); // sort du top 10 : recommandation HIGH
+  await check("2026-10-26", "2026-10-26T06:00:00.000Z", 14); // sort du top 10
+  // L'autre appareil montre la même sortie : sans ce second relevé, la recommandation serait une action à faire soi-même.
+  await check("2026-10-19", "2026-10-19T05:00:00.000Z", 5, "desktop");
+  await check("2026-10-26", "2026-10-26T05:00:00.000Z", 13, "desktop");
   return site;
 }
 
@@ -356,7 +359,7 @@ async function runUntilMerged() {
   const c1 = await cycle(0, { only: ["events"] });
   expect(stepOf(c1, "events")).toMatchObject({ processed: 1 });
   const detected = await onlyRec();
-  expect(detected).toMatchObject({ kind: "CODE", source: "POSITIONS", priority: "MEDIUM", status: "PROPOSED" });
+  expect(detected).toMatchObject({ kind: "CODE", source: "POSITIONS", priority: "HIGH", status: "PROPOSED" });
   // Chemin heureux : la même recommandation devient approuvable (source AUDIT) pour suivre le reste du parcours. Le refus POSITIONS
   // est couvert par approbation.integration.test.ts.
   const audit = await db.prisma.siteAudit.create({ data: { siteId: site.id, status: "SUCCESS", trigger: "MANUAL", finishedAt: at(0) } });
@@ -371,8 +374,8 @@ async function runUntilMerged() {
   const c1b = await cycle(0, { only: ["approval"] });
   expect(stepOf(c1b, "approval")).toMatchObject({ processed: 1 });
   const reco = await onlyRec();
-  // MEDIUM : un seul appareil dans le relevé, pas de confirmation par l'autre (HIGH l'exige).
-  expect(reco).toMatchObject({ siteId: site.id, kind: "CODE", source: "AUDIT", priority: "MEDIUM", status: "IN_PROGRESS" });
+  // HIGH : la sortie du top 10 est confirmée par l'autre appareil.
+  expect(reco).toMatchObject({ siteId: site.id, kind: "CODE", source: "AUDIT", priority: "HIGH", status: "IN_PROGRESS" });
   expect(await st.getRecState(reco.id)).toMatchObject({ approvedBy: "AUTOPILOT", approvalRule: "POLICY_MATCH", attentionReason: null });
   const issueRun = await db.prisma.claudeRun.findUniqueOrThrow({ where: { id: reco.claudeRunId as string } });
   expect(issueRun).toMatchObject({ kind: "ISSUE", status: "QUEUED", repo: REPO, auto: true, prUrl: null });

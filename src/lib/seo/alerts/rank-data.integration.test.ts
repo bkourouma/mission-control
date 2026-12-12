@@ -29,9 +29,11 @@ async function keyword(siteId: string, query: string, over: Record<string, unkno
   seq++;
   return t.db.prisma.seoKeyword.create({ data: { siteId: `umami-${seq}`, seoSiteId: siteId, siteDomain: "exemple.com", query, status: "TRACKED", ...over } });
 }
+/** Page de résultats lue, sans le site : un relevé sans position est alors une vraie absence du top 100. */
+const READ = JSON.stringify([[1, "autre.com"]]);
 async function check(siteId: string, keywordId: string, weekStart: string, position: number | null, over: Record<string, unknown> = {}) {
   return t.db.prisma.seoRankCheck.create({
-    data: { siteId, keywordId, device: "mobile", locationCode: LOC, languageCode: "fr", weekStart, position, url: position === null ? null : "https://exemple.com/p", ...over },
+    data: { siteId, keywordId, device: "mobile", locationCode: LOC, languageCode: "fr", weekStart, position, url: position === null ? null : "https://exemple.com/p", ...(position === null ? { results: READ } : {}), ...over },
   });
 }
 const OPTS = { priorityTag: "prioritaire", withCompetitors: false };
@@ -54,6 +56,54 @@ describe("loadRankData", () => {
     const desktop = pairs.find((p) => p.device === "desktop");
     expect(mobile).toMatchObject({ weekStart: "2026-10-19", previousWeek: "2026-10-12", position: 14, previousPosition: 8, hasPrevious: true, query: "chaussures" });
     expect(desktop).toMatchObject({ position: 7, previousPosition: 6 });
+  });
+
+  it("relevés de recoupement : quatre relevés au plus par appareil, autre appareil au même lieu jusqu'à la semaine courante", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site.id, "recoupe");
+    const weeks = ["2026-09-21", "2026-09-28", "2026-10-05", "2026-10-12", "2026-10-19"];
+    for (const [i, w] of weeks.entries()) await check(site.id, k.id, w, 10 + i);
+    await check(site.id, k.id, "2026-10-12", 3, { device: "desktop" });
+    await check(site.id, k.id, "2026-10-19", 4, { device: "desktop" });
+    await check(site.id, k.id, "2026-10-19", 90, { device: "desktop", locationCode: LOC + 1 }); // autre lieu : ignoré
+    const { pairs } = await data.loadRankData(site.id, OPTS);
+    const mobile = pairs.find((p) => p.device === "mobile")!;
+    expect(mobile.history).toEqual([
+      { weekStart: "2026-10-19", position: 14 },
+      { weekStart: "2026-10-12", position: 13 },
+      { weekStart: "2026-10-05", position: 12 },
+      { weekStart: "2026-09-28", position: 11 },
+    ]);
+    expect(mobile.otherDevice).toEqual([
+      { weekStart: "2026-10-19", position: 4 },
+      { weekStart: "2026-10-12", position: 3 },
+    ]);
+    const desktop = pairs.find((p) => p.device === "desktop")!;
+    expect(desktop.history).toEqual([
+      { weekStart: "2026-10-19", position: 4 },
+      { weekStart: "2026-10-12", position: 3 },
+    ]);
+    expect(desktop.otherDevice?.map((r) => r.position)).toEqual([14, 13, 12, 11]);
+  });
+
+  it("relevé sans position et sans page de résultats lue : écarté, le couple attend un relevé exploitable", async () => {
+    const site = await seedSite(t);
+    const a = await keyword(site.id, "illisible");
+    const b = await keyword(site.id, "absent-pour-de-vrai");
+    const c = await keyword(site.id, "ancien-illisible");
+    await check(site.id, a.id, "2026-10-12", 4);
+    await check(site.id, a.id, "2026-10-19", null, { results: "[]" });
+    await check(site.id, b.id, "2026-10-12", 4);
+    await check(site.id, b.id, "2026-10-19", null);
+    await check(site.id, c.id, "2026-10-05", 6);
+    await check(site.id, c.id, "2026-10-12", null, { results: "" });
+    await check(site.id, c.id, "2026-10-19", 7);
+    const { pairs, pending } = await data.loadRankData(site.id, OPTS);
+    expect(pairs.map((p) => p.query)).toEqual(["absent-pour-de-vrai", "ancien-illisible"]);
+    expect([...pending]).toEqual([`${a.id}|mobile`]);
+    expect(pairs[0]).toMatchObject({ position: null, previousPosition: 4 });
+    // Le relevé illisible du 12 est sauté : la comparaison se fait avec celui du 5.
+    expect(pairs[1]).toMatchObject({ position: 7, previousPosition: 6, previousWeek: "2026-10-05" });
   });
 
   it("mot-clé nouveau : hasPrevious faux ; non classé : position nulle", async () => {

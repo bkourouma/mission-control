@@ -203,11 +203,23 @@ describe("collectePositions", () => {
     expect(avant.candidates).toHaveLength(1);
   });
 
-  it("propose un brouillon WordPress quand le site en a un", async () => {
+  it("propose un brouillon WordPress quand le site en a un (baisse confirmée par l'autre appareil)", async () => {
     await mkSite();
-    await series("grosse chute", 3, 12);
+    const kw = await series("grosse chute", 3, 12);
+    await desktop(kw.id, 3, 12);
     const res = await run(site({ hasWordPress: true }));
     expect(res.candidates[0].kind).toBe("WORDPRESS_DRAFT");
+  });
+
+  it("baisse non confirmée : action à faire soi-même, jamais confiée à un agent ni à WordPress", async () => {
+    await mkSite();
+    await series("chute seule", 3, 12);
+    await series("sortie seule", 1, 46);
+    for (const s of [site(), site({ hasWordPress: true })]) {
+      const res = await run(s);
+      expect(res.candidates.map((c) => c.kind)).toEqual(["EXTERNAL_MANUAL", "EXTERNAL_MANUAL"]);
+      expect(res.candidates.every((c) => c.title.includes("à confirmer"))).toBe(true);
+    }
   });
 
   describe("fiabilité des relevés", () => {

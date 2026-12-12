@@ -10,19 +10,26 @@
  * - lieu : celui du mot-clé, sinon celui du pays du site (comme rank-queries.ts). Si le mot-clé n'a aucun relevé à ce lieu,
  *   repli sur ses relevés des autres lieux : on garde alors le plus récent (la comparaison ne mélange pas deux lieux
  *   quand le lieu attendu existe) ;
- * - la colonne `results` (gros JSON) n'est lue que pour les mots-clés prioritaires, et seulement si le site a des concurrents.
+ * - la colonne `results` (gros JSON) n'est lue que pour les mots-clés prioritaires, et seulement si le site a des concurrents ;
+ * - un relevé sans position dont la page de résultats n'a pas été lue (`results` vide) est inexploitable : il est écarté comme
+ *   s'il n'existait pas, jamais compté comme une sortie du top 100 (même garde-fou que le collecteur « Positions ») ;
+ * - chaque paire porte les relevés qui servent à recouper une baisse (`history`, `otherDevice`) : voir `assessDecline`.
  */
 import { prisma } from "@/lib/db";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { shiftDays } from "@/lib/seo/period";
 import { parseRankResults, parseTags, UNKNOWN_LOCATION_CODE } from "@/lib/seo/rank-types";
-import { normalizeDomain, pendingKey, priorityPairs, type CompetitorRanks, type RankPair } from "./rank-rules";
+import { normalizeDomain, pendingKey, priorityPairs, type CompetitorRanks, type RankPair, type RankReading } from "./rank-rules";
 import type { AlertRuleDevice } from "./types";
 
 /** Au-delà, un relevé n'est plus comparable à la semaine courante. */
 export const HISTORY_WEEKS = 12;
 const DEVICES: readonly AlertRuleDevice[] = ["desktop", "mobile"];
 const CHUNK = 500;
+/** Relevés gardés par appareil pour recouper une baisse (courant, précédent et les deux d'avant). */
+const READINGS_KEPT = 4;
+const otherOf = (device: AlertRuleDevice): AlertRuleDevice => (device === "mobile" ? "desktop" : "mobile");
+const newestFirst = (a: { weekStart: string }, b: { weekStart: string }): number => (a.weekStart < b.weekStart ? 1 : a.weekStart > b.weekStart ? -1 : 0);
 
 export interface RankData {
   pairs: RankPair[];
@@ -69,6 +76,30 @@ export function competitorRanksOf(resultsText: string | null | undefined, domain
   return out;
 }
 
+/** Un relevé par semaine (le premier rencontré), du plus récent au plus ancien, jusqu'à `maxWeek` comprise. */
+function readingsUpTo(list: readonly CheckRow[], maxWeek: string): RankReading[] {
+  const out: RankReading[] = [];
+  const seen = new Set<string>();
+  for (const r of [...list].sort(newestFirst)) {
+    if (r.weekStart > maxWeek || seen.has(r.weekStart)) continue;
+    seen.add(r.weekStart);
+    out.push({ weekStart: r.weekStart, position: r.position });
+    if (out.length === READINGS_KEPT) break;
+  }
+  return out;
+}
+
+/** Relevés sans position dont la page de résultats n'a pas été lue (`results` vide) : inexploitables. */
+async function unreadCheckIds(rows: readonly CheckRow[]): Promise<Set<number>> {
+  const ids = rows.filter((r) => r.position === null).map((r) => r.id);
+  const out = new Set<number>();
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const found = await prisma.seoRankCheck.findMany({ where: { id: { in: ids.slice(i, i + CHUNK) }, results: { in: ["", "[]"] } }, select: { id: true } });
+    for (const f of found) out.add(f.id);
+  }
+  return out;
+}
+
 export async function loadRankData(siteId: string, options: LoadRankOptions): Promise<RankData> {
   const empty: RankData = { pairs: [], hasTaggedKeywords: false, competitorDomains: [], pending: new Set() };
   const [site, keywordRows, competitorRows] = await Promise.all([
@@ -108,16 +139,18 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
     );
   }
 
-  // Semaine courante de chaque appareil = dernier relevé du site pour cet appareil.
+  // Semaine courante de chaque appareil = dernier relevé du site pour cet appareil (exploitable ou non).
   const currentWeek = new Map<string, string>();
   for (const r of rows) if (r.weekStart > (currentWeek.get(r.device) ?? "")) currentWeek.set(r.device, r.weekStart);
 
+  // Les relevés inexploitables sont retirés des listes, mais le couple (mot-clé, appareil) reste connu : il attend un relevé.
+  const unread = await unreadCheckIds(rows);
   const byKeywordDevice = new Map<string, CheckRow[]>();
   for (const r of rows) {
     const key = `${r.keywordId}\u0000${r.device}`;
-    const list = byKeywordDevice.get(key);
-    if (list) list.push(r);
-    else byKeywordDevice.set(key, [r]);
+    const list = byKeywordDevice.get(key) ?? [];
+    if (!unread.has(r.id)) list.push(r);
+    byKeywordDevice.set(key, list);
   }
 
   const pairs: RankPair[] = [];
@@ -130,7 +163,7 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
     if (!keyword || !week) continue;
     const expected = keyword.locationCode ?? siteLocation;
     const atPlace = list.filter((r) => r.locationCode === expected);
-    const usable = (atPlace.length > 0 ? atPlace : list).sort((a, b) => (a.weekStart < b.weekStart ? 1 : a.weekStart > b.weekStart ? -1 : 0));
+    const usable = (atPlace.length > 0 ? atPlace : list).sort(newestFirst);
     const current = usable.find((r) => r.weekStart === week);
     if (!current) {
       pending.add(pendingKey(keywordId, device));
@@ -149,6 +182,12 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
       position: current.position,
       previousPosition: previous?.position ?? null,
       url: current.url,
+      history: readingsUpTo(usable, week),
+      // Autre appareil : même mot-clé, même lieu que le relevé courant, jusqu'à la semaine courante de CET appareil.
+      otherDevice: readingsUpTo(
+        (byKeywordDevice.get(`${keywordId}\u0000${otherOf(device)}`) ?? []).filter((r) => r.locationCode === current.locationCode),
+        week,
+      ),
     };
     pairs.push(pair);
     rowIds.set(pair, { current: current.id, previous: previous?.id ?? null });

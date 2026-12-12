@@ -60,6 +60,24 @@ describe("evaluateAutoApproval : approbation", () => {
     });
   });
 
+  it.each(["position_drop", "leave_top10", "competitor_ahead"])("alerte de positions (%s) refusée même si la politique autorise la source ALERT", (alertKind) => {
+    const withAlerts = policy({ autoApproveSources: ["AUDIT", "ALERT"] });
+    expect(evaluateAutoApproval(input({ policy: withAlerts, alertKind }, { source: "ALERT" }))).toEqual({
+      approve: false,
+      rule: "SOURCE_NOT_ALLOWED",
+      message: `${AUTOPILOT_RULE_LABELS.SOURCE_NOT_ALLOWED} (alerte fondée sur un relevé de positions).`,
+    });
+  });
+
+  it("les autres alertes (page en erreur, problème bloquant) restent approuvées quand la politique autorise la source ALERT", () => {
+    const withAlerts = policy({ autoApproveSources: ["AUDIT", "ALERT"] });
+    for (const alertKind of ["page_error", "new_blocking_issue", null, undefined]) {
+      expect(evaluateAutoApproval(input({ policy: withAlerts, alertKind }, { source: "ALERT" }))).toEqual({ approve: true, rule: "POLICY_MATCH" });
+    }
+    // Le type d'alerte ne joue que pour la source ALERT.
+    expect(evaluateAutoApproval(input({ alertKind: "position_drop" }, { source: "AUDIT" }))).toEqual({ approve: true, rule: "POLICY_MATCH" });
+  });
+
   it("une autre source du défaut reste approuvée quand POSITIONS est dans la politique", () => {
     const withPositions = policy({ autoApproveSources: ["AUDIT", "POSITIONS", "SEARCH_CONSOLE"] });
     expect(evaluateAutoApproval(input({ policy: withPositions }, { source: "AUDIT" }))).toEqual({ approve: true, rule: "POLICY_MATCH" });

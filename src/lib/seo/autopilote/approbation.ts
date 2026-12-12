@@ -6,7 +6,8 @@
  *  1. politique inactive : KILL_SWITCH, SITE_DISABLED, REPO_NOT_LINKED (`policy.inactiveReason`) ;
  *  2. type : EXTERNAL_MANUAL jamais approuvé, puis type absent de la politique -> KIND_NOT_ALLOWED ;
  *  3. source : source jamais approuvée automatiquement (POSITIONS, `NEVER_AUTO_APPROVED_SOURCES`), puis source absente de la
- *     politique -> SOURCE_NOT_ALLOWED ; 4. priorité -> PRIORITY_NOT_ALLOWED ; 5. effort -> EFFORT_NOT_ALLOWED ;
+ *     politique, puis alerte fondée sur un relevé de positions (`NEVER_AUTO_APPROVED_ALERT_KINDS`) -> SOURCE_NOT_ALLOWED ;
+ *     4. priorité -> PRIORITY_NOT_ALLOWED ; 5. effort -> EFFORT_NOT_ALLOWED ;
  *  6. décision humaine antérieure (statut autre que PROPOSED, réouverture à la main, retour arrière, attente d'une personne)
  *     -> ALREADY_HANDLED ;
  *  7. plafond d'approbations du jour -> CAP_APPROVALS_PER_DAY ;
@@ -33,6 +34,7 @@ import { hasEventSince, listEvents, recordEvent } from "./journal";
 import { listEffectivePolicies } from "./politique";
 import {
   AUTOPILOT_RULE_LABELS,
+  NEVER_AUTO_APPROVED_ALERT_KINDS,
   NEVER_AUTO_APPROVED_KINDS,
   NEVER_AUTO_APPROVED_SOURCES,
   type ApprovalCounters,
@@ -58,6 +60,20 @@ const refuse = (rule: AutopilotRule, detail?: string): ApprovalDecision => ({
   message: detail ? `${AUTOPILOT_RULE_LABELS[rule]} (${detail}).` : `${AUTOPILOT_RULE_LABELS[rule]}.`,
 });
 
+/** Type de l'alerte d'origine des recommandations de source ALERT (`sourceRef` = identifiant de l'alerte), par recommandation. */
+async function alertKindsOf(recs: readonly Pick<Recommendation, "id" | "source" | "sourceRef">[]): Promise<Map<string, string>> {
+  const fromAlerts = recs.filter((r) => r.source === "ALERT" && r.sourceRef);
+  if (fromAlerts.length === 0) return new Map();
+  const alerts = await prisma.seoAlert.findMany({ where: { id: { in: fromAlerts.map((r) => r.sourceRef as string) } }, select: { id: true, kind: true } });
+  const kindOfAlert = new Map(alerts.map((a) => [a.id, a.kind]));
+  const out = new Map<string, string>();
+  for (const r of fromAlerts) {
+    const kind = kindOfAlert.get(r.sourceRef as string);
+    if (kind) out.set(r.id, kind);
+  }
+  return out;
+}
+
 /** Décision d'approbation, pure. Le verdict de budget est facultatif : sans lui, seuls les plafonds chiffrés de `counters` jouent. */
 export function evaluateAutoApproval(input: ApprovalInput, budget?: BudgetVerdict): ApprovalDecision {
   const { rec, policy, counters, state } = input;
@@ -66,6 +82,9 @@ export function evaluateAutoApproval(input: ApprovalInput, budget?: BudgetVerdic
 
   if (NEVER_AUTO_APPROVED_KINDS.includes(rec.kind) || !policy.autoApproveKinds.includes(rec.kind)) return refuse("KIND_NOT_ALLOWED");
   if (NEVER_AUTO_APPROVED_SOURCES.includes(rec.source) || !policy.autoApproveSources.includes(rec.source)) return refuse("SOURCE_NOT_ALLOWED");
+  if (rec.source === "ALERT" && input.alertKind && NEVER_AUTO_APPROVED_ALERT_KINDS.includes(input.alertKind)) {
+    return refuse("SOURCE_NOT_ALLOWED", "alerte fondée sur un relevé de positions");
+  }
   if (!policy.autoApprovePriorities.includes(rec.priority)) return refuse("PRIORITY_NOT_ALLOWED");
   if (!policy.autoApproveEfforts.includes(rec.effort)) return refuse("EFFORT_NOT_ALLOWED");
 
@@ -208,6 +227,7 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
     )
       .map(toRecommendation)
       .sort(byPriority);
+    const stuckAlertKinds = await alertKindsOf(stuck);
     for (const rec of stuck) {
       const state = await getRecState(rec.id);
       // La décision précédente ne dispense pas de respecter une politique révoquée.
@@ -217,6 +237,7 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
         counters: { ...counters, approvedToday: 0 },
         state: state ? { attentionReason: state.attentionReason, rollbackState: state.rollbackState } : null,
         reopenedByUser: false,
+        alertKind: stuckAlertKinds.get(rec.id) ?? null,
       });
       if (!currentDecision.approve) {
         out.notes.push(`Reprise de « ${rec.title} » suspendue : ${currentDecision.message}`);
@@ -248,6 +269,7 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
     const proposed = (await prisma.seoRecommendation.findMany({ where: { siteId, status: "PROPOSED" } })).map(toRecommendation).sort(byPriority);
     const ranking = await buildRecommendationPriorities(proposed, now);
     proposed.sort((a, b) => (ranking.get(b.id)?.score ?? 0) - (ranking.get(a.id)?.score ?? 0) || byPriority(a, b));
+    const alertKinds = await alertKindsOf(proposed);
     for (const rec of proposed) {
       if (ranking.get(rec.id)?.blocked) {
         out.notes.push(`« ${rec.title} » attend la fin d'une autre action sur la même page.`);
@@ -260,6 +282,7 @@ export async function runAutoApproval(ctx: StepContext, deps: ApprovalDeps = {})
         counters: { ...counters },
         state: state ? { attentionReason: state.attentionReason, rollbackState: state.rollbackState } : null,
         reopenedByUser: rec.decidedAt !== null,
+        alertKind: alertKinds.get(rec.id) ?? null,
       };
       let decision = evaluateAutoApproval(input);
       if (decision.approve) {

@@ -135,6 +135,11 @@ describe("Écran complet : aucun terme technique hors « Détail technique »", 
     expect(h).toMatch(/id="source-POSITIONS"[^>]*disabled|disabled[^>]*id="source-POSITIONS"/);
     expect(h).toContain("un relevé hebdomadaire peut se tromper");
   });
+  it("origine « Discussion (chat) » : case désactivée avec sa note, jamais cochée", () => {
+    const h = form({ advancedOpen: true });
+    expect(h).toMatch(/id="source-CHAT"[^>]*disabled|disabled[^>]*id="source-CHAT"/);
+    expect(h).toContain("doit être validée par une personne avant d");
+  });
   it("formulaire : « Mode de paiement de l'IA », libellés simples, motifs de chemins expliqués", () => {
     const h = form({ advancedOpen: true });
     expect(h).toContain("Mode de paiement de l'IA");

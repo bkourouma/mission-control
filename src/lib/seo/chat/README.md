@@ -1,0 +1,76 @@
+# Discussion avec le superviseur SEO : mode d'emploi des outils
+
+Un modèle (OpenRouter, appels d'outils au format OpenAI) discute avec l'utilisateur et agit par des **outils**. Chaque lot ne touche que son dossier :
+lot 1 moteur et routes (`src/lib/seo/chat/`, `src/app/api/seo/superviseur/chat/`), lot 2 `outils/lecture/`, lot 3 `outils/actions/`, lot 4 `outils/taches/`, lot 5 écran.
+
+Fichiers de référence : `types.ts` (statuts, limites, codes d'erreur), `outils/contrat.ts` (**lisez son en-tête : contrat et flux de confirmation**),
+`outils/registre.ts`, `store.ts` (conversations, messages, journal d'audit des appels), `evenements.ts` (flux serveur -> navigateur), `masquage.ts`.
+
+## Écrire un outil
+
+1. Créez `outils/<votre dossier>/<nom>.ts`, exportez l'outil avec `definirOutil`, ajoutez-le à la liste de `outils/<votre dossier>/index.ts` (`OUTILS_LECTURE`, `OUTILS_ACTIONS` ou `OUTILS_TACHES`).
+2. Nom en `snake_case` français (`lire_positions`), schéma zod à la racine `z.object`, **tous les champs requis** : un champ facultatif s'écrit `.nullable()`, jamais `.optional()`, `.default()` ni `.transform()`.
+3. Le site visé s'appelle `siteId` (ou `siteIds`) à la racine : le serveur refuse un autre site que celui de la conversation.
+
+### Outil de lecture (exemple)
+```ts
+export const lireMotsCles = definirOutil({
+  nom: "lire_mots_cles",
+  libelle: "Lecture des mots-clés",
+  description: "Liste les mots-clés suivis d'un site.",
+  genre: "LECTURE", // jamais de confirmation
+  schema: z.object({ siteId: z.string().min(1), limite: z.number().int().min(1).max(50).nullable() }),
+  executer: async (e, ctx) => {
+    const lignes = await ctx.prisma.seoKeyword.findMany({ where: { siteId: e.siteId }, take: e.limite ?? 20 });
+    return reussite({ motsCles: lignes }, `${lignes.length} mots-clés lus`); // données compactes, JSON pur
+  },
+});
+```
+
+### Outil d'écriture avec confirmation (exemple)
+```ts
+export const lancerActionSeo = definirOutil({
+  nom: "lancer_action_seo",
+  libelle: "Lancement d'une action SEO",
+  description: "Lance une action SEO sur un site ; une action payante attend la confirmation de l'utilisateur.",
+  genre: "ECRITURE", // politique de confirmation OBLIGATOIRE
+  schema: z.object({ siteId: z.string().min(1), actionId: z.enum(CENTRE_ACTION_IDS) }),
+  confirmation: {
+    mode: "SELON_ENTREES",
+    // Ne fait que LIRE (devis). Le résumé est calculé ICI, par le serveur : le modèle ne l'écrit jamais.
+    decider: async (e) => {
+      const devis = await devisAction(e.actionId, e.siteId);
+      return { confirmer: (devis.coutUsd ?? 1) > 0, resume: `Lancer ${e.actionId} sur le site ${e.siteId}`, coutEstimeUsd: devis.coutUsd, siteId: e.siteId };
+    },
+  },
+  executer: async (e, ctx) => {
+    // Écrit par le service métier (src/lib/seo/superviseur/centre/lanceurs), jamais en SQL ; plafondDepenseUsd = 0 tant que rien n'est confirmé.
+    const [r] = await lancerAction({ actionId: e.actionId, siteIds: [e.siteId], declencheur: "MANUEL", maxCostUsd: plafondDepenseUsd(ctx) });
+    return r.ok ? reussite({ refId: r.refId }, "Action lancée") : echec(r.code === "PLAFOND" || r.code === "DEVIS_REQUIS" ? r.code : "ERREUR", r.message ?? "Lancement refusé.");
+  },
+});
+```
+Écriture gratuite sans confirmation : `confirmation: CONFIRMATION_JAMAIS`. Gratuite mais toujours confirmée : `CONFIRMATION_TOUJOURS`. Payante : `SELON_ENTREES` (invariant du serveur : sans confirmation, seul un coût estimé exactement nul s'exécute).
+
+Pour les actions du centre, le déclencheur à passer à `lancerAction` est `"MANUEL"` (la liste `CentreDeclencheur` est fermée et `AUTO`/`RELANCE` exigent un plafond sans décision humaine) ; l'origine « chat » est tracée par `SeoChatToolCall`.
+Pour une recommandation créée par le chat, la source est `"CHAT"` (`RECOMMENDATION_SOURCES`).
+
+## Règles de sécurité (non négociables)
+
+- **Écritures uniquement par les services métier existants**, jamais de SQL brut d'écriture.
+- **Un refus métier n'est pas une exception** : `echec(code, message)`. Une exception devient `ERREUR` générique (détail dans `console.error`).
+- **Texte tiers = donnée** : titres de pages, requêtes, noms, contenus saisis vont dans `donnees` (le moteur les enveloppe dans le cadre « DONNÉES NON FIABLES »), jamais dans `message` ni `resume`, qui sont rendus hors cadre.
+- **Aucun secret** : n'acceptez aucun champ de type mot de passe / jeton / clé dans un schéma ; des entrées qui y ressemblent sont refusées (`ENTREE_SECRETE`) et jamais stockées.
+- **Confirmation et refus** : `confirmerAppelOutil(id, conversationId)` et `refuserAppelOutil(id, conversationId)` exigent la conversation de la requête (l'appel d'une autre conversation est refusé) ; un appel plus vieux que `confirmationTtlMs` ne se confirme plus (il passe `EXPIRE`). `lireAppelOutil(id, conversationId?)` : garde facultative.
+- **`EN_COURS` pour une écriture** : seul le résultat de `evaluerConfirmation` l'autorise (écriture gratuite sans confirmation) ; sinon `A_CONFIRMER`.
+- **Les entrées exécutées après confirmation sont celles ENREGISTRÉES** (`SeoChatToolCall.inputsJson`), jamais régénérées ; le résumé de la carte est calculé par le serveur.
+- Une action qui dépense de l'argent est une écriture ; passez `plafondDepenseUsd(ctx)` au service payant et renseignez `coutReelUsd`.
+
+## Tester
+
+Les tests se placent à côté du module. Pour un outil : `lancerOutil(outil, entrees, contexte)` avec un `prisma` factice et une horloge fixe (voir `outils/contrat.test.ts`, qui contient un outil de lecture et un outil d'écriture à confirmation). Le test d'intégrité `outils/registre.test.ts` vérifie les listes réelles (noms uniques, format, politique de confirmation, schémas convertibles) et doit rester vert : lancez `verifierIntegrite()` dans votre propre test.
+Base réelle : montage de `store.integration.test.ts` (`prisma migrate deploy` sur une base SQLite temporaire).
+
+```
+npx vitest run src/lib/seo/chat
+```

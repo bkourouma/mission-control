@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { AUTH_MODE_DISPLAY, KIND_DISPLAY } from "../labels";
 import { CheckGroup, FieldError, NumberField, SwitchField } from "./form-fields";
 import { apiUntilEditable, formatDay, formatSpent, isNeverAutoSource, type FormErrors, type FormField, type FormState } from "./logic";
-import { FIELD_HELP, GROUP_HELP, KIND_HELP, NEVER_AUTO_SOURCE_NOTE } from "./texts";
+import { FIELD_HELP, GROUP_HELP, KIND_HELP, NEVER_AUTO_SOURCE_NOTE, NEVER_AUTO_SOURCE_NOTES } from "./texts";
 import { NEVER_AUTO_APPROVED_KINDS } from "@/lib/seo/autopilote/types";
 
 const ADVANCED_FIELDS: FormField[] = ["weeklyAnalysisIntervalDays", "deployTimeoutMinutes", "postDeploySettleSeconds", "protectedPaths"];
@@ -106,7 +106,7 @@ export function PolicyForm(props: PolicyFormProps) {
             value: s,
             label: SOURCE_LABELS[s],
             locked: isNeverAutoSource(s),
-            hint: isNeverAutoSource(s) ? NEVER_AUTO_SOURCE_NOTE : undefined,
+            hint: isNeverAutoSource(s) ? (NEVER_AUTO_SOURCE_NOTES[s] ?? NEVER_AUTO_SOURCE_NOTE) : undefined,
           }))}
           onChange={(sources) => onChange({ sources })}
         />

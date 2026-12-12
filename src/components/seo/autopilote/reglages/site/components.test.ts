@@ -141,6 +141,11 @@ describe("OverrideForm", () => {
     expect(h).toContain("Toujours à faire par vous");
     expect(h).not.toMatch(/id="[^"]*POSITIONS[^"]*"[^>]*data-state="checked"|data-state="checked"[^>]*id="[^"]*POSITIONS[^"]*"/);
   });
+  it("CHAT : désactivé et décoché dans une surcharge, avec « Toujours à faire par vous »", () => {
+    const h = form(siteResponse({ override: emptyOverride({ autoApproveSources: ["AUDIT", "CHAT"] }) }));
+    expect(h).toContain("Toujours à faire par vous");
+    expect(h).not.toMatch(/id="[^"]*CHAT[^"]*"[^>]*data-state="checked"|data-state="checked"[^>]*id="[^"]*CHAT[^"]*"/);
+  });
   it("EXTERNAL_MANUAL : désactivé, avec « Toujours à faire par vous »", () => {
     const h = form(siteResponse({ override: emptyOverride({ autoApproveKinds: ["CODE"] }) }));
     expect(h).toContain("Action à faire vous-même");

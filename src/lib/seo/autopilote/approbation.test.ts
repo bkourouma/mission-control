@@ -51,6 +51,15 @@ describe("evaluateAutoApproval : approbation", () => {
     });
   });
 
+  it("CHAT refusé avec SOURCE_NOT_ALLOWED même si la politique l'inclut dans autoApproveSources", () => {
+    const withChat = policy({ autoApproveSources: ["AUDIT", "CHAT"] });
+    expect(evaluateAutoApproval(input({ policy: withChat }, { source: "CHAT" }))).toEqual({
+      approve: false,
+      rule: "SOURCE_NOT_ALLOWED",
+      message: `${AUTOPILOT_RULE_LABELS.SOURCE_NOT_ALLOWED}.`,
+    });
+  });
+
   it("POSITIONS refusé avec SOURCE_NOT_ALLOWED même si la politique l'inclut dans autoApproveSources", () => {
     const withPositions = policy({ autoApproveSources: ["AUDIT", "POSITIONS"] });
     expect(evaluateAutoApproval(input({ policy: withPositions }, { source: "POSITIONS" }))).toEqual({

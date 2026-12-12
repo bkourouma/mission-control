@@ -892,6 +892,7 @@ model Site {
   originalityScans    SeoPageOriginalityScan[]
   recommendations     SeoRecommendation[]
   centreExecutions    SeoCentreExecution[]
+  chatConversations   SeoChatConversation[]
   autopilotPolicy     AutopilotSitePolicy?
   autopilotState      AutopilotSiteState?
   autopilotEvents     AutopilotEvent[]
@@ -1503,7 +1504,7 @@ model SeoAiSpend {
   id           Int                 @id @default(autoincrement())
   month        String // AAAA-MM (UTC)
   createdAt    DateTime            @default(now())
-  usage        String // brief | topics | article | command | titles | optimize | report | other (voir src/lib/seo/ai/types.ts)
+  usage        String // brief | topics | article | command | titles | optimize | visibility | report | rewrite | paraphrase | chat | other (voir src/lib/seo/ai/types.ts)
   model        String
   inputTokens  Int                 @default(0) // jetons d'entrée (cache compris)
   outputTokens Int                 @default(0) // jetons de sortie (raisonnement compris)
@@ -1524,9 +1525,12 @@ model SeoAiSpend {
 
 // Réglages de l'IA, communs à tous les sites : une seule ligne (id = 1), créée à la demande.
 model SeoAiSettings {
-  id            Int      @id @default(1)
-  monthlyCapUsd Float    @default(30) // plafond mensuel de dépense IA, en dollars
-  updatedAt     DateTime @updatedAt
+  id                Int      @id @default(1)
+  monthlyCapUsd     Float    @default(30) // plafond mensuel de dépense IA, en dollars
+  // Plafond mensuel propre à la discussion avec le superviseur (usage « chat »), en dollars. NULL = valeur par défaut du code
+  // (DEFAULT_CHAT_MONTHLY_CAP_USD, src/lib/seo/chat/types.ts) : une seule constante à changer, aucune valeur figée dans la base.
+  chatMonthlyCapUsd Float?
+  updatedAt         DateTime @updatedAt
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -3016,4 +3020,82 @@ model SeoWebVitalDay {
 
   @@unique([siteId, day, path, device, metric])
   @@index([siteId, metric, day])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Discussion avec le superviseur SEO (chat). Voir src/lib/seo/chat/ (README.md, types.ts) et docs/ARCHITECTURE.md.
+// Les valeurs énumérées sont des textes (comme SeoCentreExecution.status) dont la liste vit dans src/lib/seo/chat/types.ts.
+// Supprimer une conversation emporte ses messages et ses appels d'outils (Cascade). Supprimer un site ne supprime PAS les
+// conversations qui le citaient (SetNull) : elles gardent leur historique, devenu général.
+// ─────────────────────────────────────────────────────────────
+
+// Un fil de discussion, éventuellement centré sur un site.
+model SeoChatConversation {
+  id            String            @id @default(cuid())
+  title         String            @default("Nouvelle discussion") // 120 caractères au plus (store.ts)
+  siteId        String? // conversation centrée sur un site ; NULL = discussion générale
+  site          Site?             @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  archivedAt    DateTime? // NULL = active
+  lastMessageAt DateTime? // date du dernier message (tri de la liste)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  messages      SeoChatMessage[]
+  toolCalls     SeoChatToolCall[]
+
+  @@index([archivedAt, lastMessageAt])
+  @@index([siteId])
+}
+
+// Un message du fil : celui de l'utilisateur ou la réponse du modèle (écrite au fil du flux).
+model SeoChatMessage {
+  id             String              @id @default(cuid())
+  conversationId String
+  conversation   SeoChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String // UTILISATEUR | ASSISTANT
+  content        String              @default("") // texte du message (réponse en cours : le texte reçu jusqu'ici)
+  status         String              @default("TERMINE") // EN_COURS | TERMINE | INTERROMPU | ERREUR
+  model          String? // identifiant OpenRouter du modèle (réponses de l'assistant)
+  inputTokens    Int                 @default(0)
+  outputTokens   Int                 @default(0)
+  costUsd        Float               @default(0) // coût de la réponse, en dollars
+  errorMessage   String? // motif en français, borné, sans secret
+  createdAt      DateTime            @default(now())
+  finishedAt     DateTime?
+  toolCalls      SeoChatToolCall[]
+
+  @@index([conversationId, createdAt, id])
+}
+
+// Un appel d'outil demandé par le modèle. Sert aussi de journal d'audit : ce que l'IA a lu et écrit, avec quelles entrées.
+// `inputsJson` est l'UNIQUE copie des entrées : validées, puis passées au masquage des secrets. Si le masquage change quoi que ce
+// soit, l'appel est refusé à l'enregistrement (ENTREE_SECRETE) et jamais exécuté : ce qui est stocké est donc à la fois ce qui
+// s'affiche et ce que le serveur exécute après confirmation, sans secret en clair.
+model SeoChatToolCall {
+  id                  String              @id @default(cuid())
+  messageId           String
+  message             SeoChatMessage      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  conversationId      String
+  conversation        SeoChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  callId              String // identifiant d'appel fourni par le modèle (tool_call_id)
+  rank                Int                 @default(0) // rang de l'appel dans le message (ordre d'affichage)
+  toolName            String // snake_case français, ex. lire_positions
+  kind                String // LECTURE | ECRITURE
+  inputsJson          String              @default("{}") // entrées validées et masquées (JSON), 16 Ko au plus
+  summary             String              @default("") // résumé lisible pour l'écran (ce que l'appel va faire / a fait)
+  status              String // A_CONFIRMER | CONFIRME | REFUSE | EN_COURS | REUSSI | ECHOUE | EXPIRE
+  resultJson          String? // résultat borné et masqué, tel que renvoyé au modèle
+  errorCode           String?
+  errorMessage        String? // borné, sans secret
+  estimatedCostUsd    Float? // coût estimé affiché avant confirmation
+  confirmedCostCapUsd Float? // plafond confirmé par l'utilisateur (= le coût estimé montré sur la carte)
+  actualCostUsd       Float? // coût réel constaté à la fin
+  siteId              String? // site concerné ; texte simple SANS clé étrangère : le journal d'audit survit à la suppression du site
+  createdAt           DateTime            @default(now())
+  confirmedAt         DateTime?
+  finishedAt          DateTime?
+
+  @@unique([messageId, callId])
+  @@index([conversationId, createdAt])
+  @@index([status, createdAt])
+  @@index([siteId, createdAt])
 }

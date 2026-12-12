@@ -19,8 +19,24 @@ describe("getModelPrice", () => {
   it("retient le prix le plus élevé pour un modèle inconnu", () => {
     const p = getModelPrice("autre/modele");
     expect(p.known).toBe(false);
-    expect(p.inputPerMillion).toBe(1.32);
-    expect(p.outputPerMillion).toBe(3.96);
+    expect(p.inputPerMillion).toBe(2);
+    expect(p.outputPerMillion).toBe(10);
+    expect(p.cacheReadPerMillion).toBe(1.32);
+  });
+
+  it("connaît les tarifs des modèles de la discussion avec le superviseur", () => {
+    expect(getModelPrice("anthropic/claude-sonnet-5.5")).toEqual({
+      inputPerMillion: 2,
+      outputPerMillion: 10,
+      cacheReadPerMillion: 0.1,
+      known: true,
+    });
+    expect(getModelPrice("anthropic/claude-haiku-5.5")).toEqual({
+      inputPerMillion: 0.1,
+      outputPerMillion: 0.5,
+      cacheReadPerMillion: 0.01,
+      known: true,
+    });
   });
 
   it("ne confond pas un nom hérité de Object avec un modèle", () => {

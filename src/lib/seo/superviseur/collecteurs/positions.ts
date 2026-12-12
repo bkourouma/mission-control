@@ -21,7 +21,8 @@ import { changedSince, contentKind, unchangedResult, type CollectResult, type Co
  *  - anti-oscillation : si le relevé encore précédent est valide, il doit confirmer que le mot-clé était bien au niveau d'avant ;
  *  - confirmation (option prudente) : la priorité HIGH exige que l'AUTRE appareil (même mot-clé, même lieu) montre aussi une baisse du
  *    même type sur ses deux derniers relevés valides. Le relevé précédent-précédent ne confirme jamais. Sans confirmation : MEDIUM
- *    au plus, titre et texte « à confirmer ».
+ *    au plus, titre et texte « à confirmer », et la recommandation est une action à faire soi-même (relever à nouveau) : elle
+ *    ne peut pas être confiée à un agent qui modifierait la page sur la foi d'un seul relevé.
  */
 
 /** Recul minimal (en places) pour signaler une chute, et recul à partir duquel la priorité est haute. */
@@ -197,7 +198,8 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
 
     const confirmed = confirmation(other, exitsTopTen ? "exit" : "drop");
     const pageUrl = kw.page?.trim() || now.url || before.url || null;
-    const base = { siteId, source: "POSITIONS" as const, pageUrl, effort: "MEDIUM" as const, kind: content };
+    // Baisse non confirmée : rien à modifier sur le site tant qu'un second relevé ne l'a pas établie.
+    const base = { siteId, source: "POSITIONS" as const, pageUrl, effort: "MEDIUM" as const, kind: confirmed ? content : ("EXTERNAL_MANUAL" as const) };
     const weeks = `entre les semaines du ${before.weekStart} et du ${now.weekStart}`;
     const lost = p2 !== null && p1 !== null ? ` (${p2 - p1} places perdues)` : "";
     const moved = `Position passée de ${placeText(p1)} à ${placeText(p2)} sur ${deviceLabel(now.device)}${lost} ${weeks}.`;

@@ -36,10 +36,20 @@ async function keyword(siteId: string, query: string, over: Record<string, unkno
   seq++;
   return t.db.prisma.seoKeyword.create({ data: { siteId: `umami-e${seq}`, seoSiteId: siteId, siteDomain: "exemple.com", query, status: "TRACKED", ...over } });
 }
+/** Page de résultats lue, sans le site : un relevé sans position est alors une vraie absence du top 100. */
+const READ = JSON.stringify([[1, "autre.com"]]);
 async function check(siteId: string, keywordId: string, weekStart: string, position: number | null, over: Record<string, unknown> = {}) {
   return t.db.prisma.seoRankCheck.create({
-    data: { siteId, keywordId, device: "mobile", locationCode: LOC, languageCode: "fr", weekStart, position, url: position === null ? null : "https://exemple.com/p", ...over },
+    data: { siteId, keywordId, device: "mobile", locationCode: LOC, languageCode: "fr", weekStart, position, url: position === null ? null : "https://exemple.com/p", ...(position === null ? { results: READ } : {}), ...over },
   });
+}
+/**
+ * Recoupe la baisse mobile de W0 à W1 : la position d'avant est vue une seconde fois (relevé mobile du 5), et l'ordinateur
+ * montre la position d'après la même semaine (sans relevé précédent, il ne produit lui-même aucune alerte).
+ */
+async function confirmDrop(siteId: string, keywordId: string, before: number, after: number | null, over: Record<string, unknown> = {}) {
+  await check(siteId, keywordId, "2026-10-05", before);
+  await check(siteId, keywordId, W1, after, { device: "desktop", ...over });
 }
 const settings = (over: Partial<SiteAlertSettings> = {}): SiteAlertSettings => ({ ...DEFAULT_SITE_ALERT_SETTINGS, ...over });
 function input(site: { id: string; name: string; domain: string }, over: Partial<EvalInput> = {}): EvalInput {
@@ -77,6 +87,10 @@ describe("evaluateRankAlerts", () => {
     await check(site.id, b.id, W0, 3);
     await check(site.id, b.id, W1, 3);
 
+    // Un seul relevé en baisse : rien d'autre que le récapitulatif.
+    expect(kinds(await ev.evaluateRankAlerts(input(site)))).toEqual(["digest"]);
+
+    await confirmDrop(site.id, a.id, 4, 14);
     const r = await ev.evaluateRankAlerts(input(site));
     expect(kinds(r)).toEqual(["competitor_ahead", "digest", "leave_top10", "position_drop"]);
     const keys = r.candidates.map((c) => c.dedupKey);
@@ -103,6 +117,7 @@ describe("evaluateRankAlerts", () => {
     const a = await keyword(site.id, "chute", { tags: JSON.stringify(["prioritaire"]) });
     await check(site.id, a.id, W0, 4);
     await check(site.id, a.id, W1, 14);
+    await confirmDrop(site.id, a.id, 4, 14);
     const openDrop: OpenAlertRef = { dedupKey: positionDropKey({ siteId: site.id, keywordId: a.id, device: "mobile", weekStart: W0 }), kind: "position_drop", subject: "chute", detail: { before: 2, after: 9 }, ruleId: null };
 
     const noDrop = await ev.evaluateRankAlerts(input(site, { settings: settings({ positionDrop: false }), openAlerts: [openDrop] }));
@@ -197,10 +212,59 @@ describe("evaluateRankAlerts", () => {
     const a = await keyword(site.id, "chute");
     await check(site.id, a.id, W0, 4);
     await check(site.id, a.id, W1, 14);
+    await confirmDrop(site.id, a.id, 4, 14);
     const same: OpenAlertRef = { dedupKey: positionDropKey({ siteId: site.id, keywordId: a.id, device: "mobile", weekStart: W1 }), kind: "position_drop", subject: "chute", detail: { before: 4, after: 14 }, ruleId: null };
     const r = await ev.evaluateRankAlerts(input(site, { openAlerts: [same] }));
     expect(r.candidates.map((c) => c.dedupKey)).toContain(same.dedupKey);
     expect(r.keepKeys).toEqual([]);
+  });
+
+  it("un relevé isolé ne déclenche rien ; l'alerte part au second relevé du même appareil, depuis la position de départ", async () => {
+    const site = await seedSite(t);
+    const a = await keyword(site.id, "logiciel promoteur", { tags: JSON.stringify(["prioritaire"]) });
+    const only = settings({ weeklyDigest: false });
+    // Ordinateur : 1, 1, puis 46 la semaine du 19. Mobile : toujours 2e ou 3e.
+    for (const [week, desktop, mobile] of [
+      ["2026-10-05", 1, 3],
+      [W0, 1, 3],
+      [W1, 46, 2],
+    ] as const) {
+      await check(site.id, a.id, week, desktop, { device: "desktop" });
+      await check(site.id, a.id, week, mobile);
+    }
+    const first = await ev.evaluateRankAlerts(input(site, { settings: only }));
+    expect(first).toEqual({ candidates: [], keepKeys: [] });
+
+    // Semaine suivante : l'ordinateur reste loin, le mobile ne bouge toujours pas.
+    await check(site.id, a.id, "2026-10-26", 44, { device: "desktop" });
+    await check(site.id, a.id, "2026-10-26", 2);
+    const second = await ev.evaluateRankAlerts(input(site, { settings: only, now: new Date("2026-10-26T08:00:00Z") }));
+    expect(kinds(second)).toEqual(["leave_top10", "position_drop"]);
+    const drop = second.candidates.find((c) => c.kind === "position_drop")!;
+    expect(drop.dedupKey).toBe(positionDropKey({ siteId: site.id, keywordId: a.id, device: "desktop", weekStart: "2026-10-26" }));
+    expect(drop.title).toBe("« logiciel promoteur » perd 43 places sur ordinateur (position 1 vers position 44)");
+    expect(drop.detail).toMatchObject({ before: 1, after: 44 });
+  });
+
+  it("un relevé sans position dont la page de résultats n'a pas été lue n'est pas une sortie du top 100", async () => {
+    const site = await seedSite(t);
+    const a = await keyword(site.id, "illisible", { tags: JSON.stringify(["prioritaire"]) });
+    for (const device of ["mobile", "desktop"]) {
+      await check(site.id, a.id, "2026-10-05", 2, { device });
+      await check(site.id, a.id, W0, 2, { device });
+      await check(site.id, a.id, W1, null, { device, results: "[]" });
+    }
+    const only = settings({ weeklyDigest: false });
+    const open: OpenAlertRef = { dedupKey: positionDropKey({ siteId: site.id, keywordId: a.id, device: "mobile", weekStart: W0 }), kind: "position_drop", subject: "illisible", detail: { before: 2, after: 30 }, ruleId: null };
+    const unread = await ev.evaluateRankAlerts(input(site, { settings: only, openAlerts: [open] }));
+    // Aucune alerte, et l'alerte déjà ouverte attend un relevé exploitable.
+    expect(unread).toEqual({ candidates: [], keepKeys: [open.dedupKey] });
+
+    // Les mêmes relevés, page de résultats lue cette fois : le site est vraiment absent sur les deux appareils.
+    await t.db.prisma.seoRankCheck.updateMany({ where: { keywordId: a.id, weekStart: W1 }, data: { results: READ } });
+    const read = await ev.evaluateRankAlerts(input(site, { settings: only }));
+    expect(kinds(read)).toEqual(["leave_top10", "leave_top10", "position_drop", "position_drop"]);
+    expect(read.candidates.every((c) => c.severity === "critical")).toBe(true);
   });
 
   it("règles personnalisées : actives seulement, orphelines ignorées, deux appareils", async () => {

@@ -79,6 +79,7 @@ type RecOver = Partial<{
   title: string;
   decidedAt: Date | null;
   createdAt: Date;
+  sourceRef: string | null;
 }>;
 const mkReco = (siteId: string, over: RecOver = {}) =>
   db.prisma.seoRecommendation.create({
@@ -335,6 +336,27 @@ describe("recommandations non éligibles", () => {
     expect(await statusOf(byAudit.id)).toBe("IN_PROGRESS");
     const ev = await events("AUTO_APPROVED");
     expect(ev.map((e) => e.recommendationId)).toEqual([byAudit.id]);
+  });
+
+  it("une alerte de chute de position n'est jamais approuvée automatiquement, même si la source ALERT est autorisée ; une page en erreur l'est", async () => {
+    const s = await mkSite();
+    await db.prisma.autopilotSitePolicy.create({ data: { siteId: s.id, autoApproveSources: JSON.stringify(["ALERT", "AUDIT"]) } });
+    const alert = (kind: string) =>
+      db.prisma.seoAlert.create({ data: { siteId: s.id, kind, dedupKey: `seo:${kind}:${s.id}:x`, subject: "x", title: "x", severity: "critical" } });
+    const drop = await alert("position_drop");
+    const leave = await alert("leave_top10");
+    const error = await alert("page_error");
+    const byDrop = await mkReco(s.id, { source: "ALERT", sourceRef: drop.id });
+    const byLeave = await mkReco(s.id, { source: "ALERT", sourceRef: leave.id });
+    const byError = await mkReco(s.id, { source: "ALERT", sourceRef: error.id });
+    const { deps, applied } = makeDeps();
+    const out = await a.runAutoApproval({ now: T0 }, deps);
+    expect(out).toMatchObject({ processed: 1, errors: [] });
+    expect(applied).toEqual([byError.id]);
+    expect(await statusOf(byDrop.id)).toBe("PROPOSED");
+    expect(await statusOf(byLeave.id)).toBe("PROPOSED");
+    expect(await stateOf(byDrop.id)).toBeNull();
+    expect(await statusOf(byError.id)).toBe("IN_PROGRESS");
   });
 
   it("ALREADY_HANDLED : décision humaine antérieure, retour arrière, attente d'une personne", async () => {

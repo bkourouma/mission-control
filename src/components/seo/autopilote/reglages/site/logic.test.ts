@@ -145,6 +145,20 @@ describe("POSITIONS, origine jamais approuvée seule", () => {
   });
 });
 
+describe("CHAT, origine jamais approuvée seule", () => {
+  it("n'apparaît ni dans l'héritage, ni dans une surcharge, ni dans le patch", () => {
+    const resp = siteResponse();
+    const withChat = {
+      ...resp,
+      global: { ...resp.global, autoApproveSources: ["AUDIT", "CHAT"] as typeof resp.global.autoApproveSources },
+      override: { ...emptyOverride(), autoApproveSources: ["IDEA", "CHAT"] as never },
+    };
+    expect(draftFromResponse(withChat).autoApproveSources).toEqual({ custom: true, value: ["IDEA"] });
+    expect(draftFromResponse({ ...withChat, override: emptyOverride() }).autoApproveSources.value).toEqual(["AUDIT"]);
+    expect(buildSitePatch(base(), { ...base(), autoApproveSources: { custom: true, value: ["AUDIT", "CHAT"] } }).autoApproveSources).toEqual(["AUDIT"]);
+  });
+});
+
 describe("validateDraft", () => {
   it("un brouillon hérité n'a aucune erreur, même avec des valeurs absurdes en réserve", () => {
     const d = clone(base());

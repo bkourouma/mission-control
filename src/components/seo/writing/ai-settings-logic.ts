@@ -13,6 +13,7 @@ const USAGE_LABELS: Record<string, string> = {
   report: "Résumé de rapport",
   rewrite: "Réécriture anti-reprise",
   paraphrase: "Reformulations (paraphrase)",
+  chat: "Discussion avec le superviseur",
   other: "Autre",
 };
 

@@ -5,6 +5,11 @@ import { PATTERN_HELP } from "../labels";
 
 /** Note sous l'origine « Positions » : jamais approuvée seule, même si la base la contient encore. */
 export const NEVER_AUTO_SOURCE_NOTE = "Toujours à faire par vous : un relevé hebdomadaire peut se tromper, confirmez-le avant d'agir.";
+/** Explication par origine jamais approuvée automatiquement (repli : `NEVER_AUTO_SOURCE_NOTE`). */
+export const NEVER_AUTO_SOURCE_NOTES: Readonly<Record<string, string>> = {
+  POSITIONS: NEVER_AUTO_SOURCE_NOTE,
+  CHAT: "Toujours à faire par vous : une proposition née d'une discussion doit être validée par une personne avant d'agir.",
+};
 
 export const KIND_HELP: Record<RecommendationKind, string> = {
   CODE: "Une modification du site, proposée sous forme de proposition de modification (PR) : elle est soumise à relecture avant d'être mise en ligne.",

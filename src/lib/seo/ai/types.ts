@@ -25,7 +25,7 @@ export const AI_COMPLETE_MAX_ATTEMPTS = 2;
 export type AiEffort = "low" | "medium" | "high";
 
 /** Usage d'un appel : sert à la ventilation de la dépense (colonne `SeoAiSpend.usage`). */
-export const AI_USAGES = ["brief", "topics", "article", "command", "titles", "optimize", "visibility", "report", "rewrite", "paraphrase", "other"] as const;
+export const AI_USAGES = ["brief", "topics", "article", "command", "titles", "optimize", "visibility", "report", "rewrite", "paraphrase", "chat", "other"] as const;
 export type AiUsage = (typeof AI_USAGES)[number];
 
 /**

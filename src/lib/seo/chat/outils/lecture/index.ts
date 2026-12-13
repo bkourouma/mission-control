@@ -1,10 +1,81 @@
 /**
- * Outils de LECTURE du chat avec le superviseur SEO. Liste remplie par le LOT 2 (outils de lecture), qui ne touche que ce
- * dossier (`src/lib/seo/chat/outils/lecture/`).
+ * Outils de LECTURE du chat avec le superviseur SEO (lot 2). Tous : genre `LECTURE`, aucune confirmation, aucune écriture,
+ * aucune dépense, aucun appel réseau. Le registre (`../registre.ts`) agrège cette liste ; le test d'intégrité la vérifie.
  *
- * Chaque outil est défini avec `definirOutil` (voir l'en-tête de `../contrat.ts`) : genre `LECTURE`, aucune confirmation,
- * aucune écriture et aucune dépense. Le registre (`../registre.ts`) agrège cette liste ; le test d'intégrité la vérifie.
+ * Deux étages :
+ * - outils DÉDIÉS (un fichier par domaine) : synthèses compactes et chiffrées ;
+ * - outils GÉNÉRIQUES (`decrire_donnees`, `interroger_donnees`) : lecture bornée de tout modèle classé LISIBLE dans
+ *   `classement.ts` (classement fermé de TOUS les modèles Prisma : un futur modèle n'est jamais exposé par défaut).
  */
 import type { OutilChat } from "../contrat";
+import { lireAlertesSeo, lireAlertesSysteme } from "./alertes";
+import { lireAuditTechnique, lireDonneesStructurees, lireIndexation, lireVitessePagespeed } from "./audit";
+import { lireAutopilote } from "./autopilote";
+import { lireBacklinks } from "./backlinks";
+import { lireConcurrents } from "./concurrents";
+import { lireDepenses, lirePlafonds } from "./depenses";
+import { decrireDonnees, interrogerDonnees } from "./donnees-generiques";
+import { lireIdeesSeo, lireTachesSeo } from "./plan-actions";
+import { lireHistoriqueMotCle, lirePositions, lireRelevesAConfirmer } from "./positions";
+import { lireProjets } from "./projets";
+import { lirePublicationsSeo } from "./publications";
+import { lireRapportsSeo } from "./rapports";
+import { lireDocumentsRedaction, lireOriginalite } from "./redaction";
+import { lireRunClaude, lireRunsClaude, lireSessionsClaude } from "./runs-claude";
+import { lireSearchConsole } from "./search-console";
+import { lireVueEnsembleSite, listerSites } from "./sites";
+import { lireCentrePilotage, lireExecutionsCentre, lirePassagesSuperviseur, lireRecommandation, lireRecommandations } from "./superviseur";
+import { lireTraficSite, lireVisitesSitesSuivis } from "./trafic";
+import { lireRobotsEtReferentsIa, lireVisibiliteIa } from "./visibilite-ia";
+import { lireYoutube } from "./youtube";
 
-export const OUTILS_LECTURE: readonly OutilChat[] = [];
+export const OUTILS_LECTURE: readonly OutilChat[] = [
+  // Sites
+  listerSites,
+  lireVueEnsembleSite,
+  // Superviseur, centre de pilotage, autopilote
+  lireRecommandations,
+  lireRecommandation,
+  lireCentrePilotage,
+  lireExecutionsCentre,
+  lirePassagesSuperviseur,
+  lireAutopilote,
+  // Positions, Search Console, trafic
+  lirePositions,
+  lireHistoriqueMotCle,
+  lireRelevesAConfirmer,
+  lireSearchConsole,
+  lireTraficSite,
+  lireVisitesSitesSuivis,
+  // Audit, vitesse, indexation
+  lireAuditTechnique,
+  lireVitessePagespeed,
+  lireDonneesStructurees,
+  lireIndexation,
+  // Backlinks, concurrents, visibilité IA
+  lireBacklinks,
+  lireConcurrents,
+  lireVisibiliteIa,
+  lireRobotsEtReferentsIa,
+  // Rédaction, plan d'actions, alertes, rapports, publications
+  lireDocumentsRedaction,
+  lireOriginalite,
+  lireTachesSeo,
+  lireIdeesSeo,
+  lireAlertesSeo,
+  lireRapportsSeo,
+  lirePublicationsSeo,
+  // Dépenses et plafonds
+  lireDepenses,
+  lirePlafonds,
+  // Projets, dépôts, runs et sessions Claude, YouTube, système
+  lireProjets,
+  lireRunsClaude,
+  lireRunClaude,
+  lireSessionsClaude,
+  lireYoutube,
+  lireAlertesSysteme,
+  // Outils génériques (tout le reste des modèles lisibles)
+  decrireDonnees,
+  interrogerDonnees,
+];

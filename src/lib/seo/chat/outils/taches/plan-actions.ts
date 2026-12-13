@@ -32,7 +32,7 @@ const chargerIdees = () => import("@/lib/seo/actions/ideas");
 // ── Champs de schéma partagés ─────────────────────────────────
 
 const siteId = z.string().min(1).max(100).describe("Identifiant du site (celui de la conversation).");
-const tacheId = z.string().min(1).max(100).describe("Identifiant de la tâche (obtenu par lire_taches_seo).");
+const tacheId = z.string().min(1).max(100).describe("Identifiant de la tâche (obtenu par lire_taches_seo (groupe taches-plan, via charger_outils)).");
 const ideeId = z.string().min(1).max(100).describe("Identifiant de l'idée (obtenu par lire_idees_seo).");
 const jour = z
   .string()
@@ -71,6 +71,7 @@ function sansNull<T extends Record<string, unknown>>(o: T): Partial<{ [K in keyo
 
 export const creerTache = definirOutil({
   nom: "creer_tache",
+  groupe: "taches-plan",
   libelle: "Création d'une tâche du plan d'actions",
   description:
     "Crée une tâche dans le plan d'actions SEO d'un site (écran « Actions »). À utiliser quand l'utilisateur demande de noter, planifier ou suivre un travail SEO. " +
@@ -136,6 +137,7 @@ export const creerTache = definirOutil({
 
 export const modifierTache = definirOutil({
   nom: "modifier_tache",
+  groupe: "taches-plan",
   libelle: "Modification d'une tâche du plan d'actions",
   description:
     "Modifie une tâche existante du plan d'actions SEO (changer son statut, son titre, sa priorité, son échéance…). Retrouvez d'abord son identifiant avec lire_taches_seo. " +
@@ -194,11 +196,12 @@ export const modifierTache = definirOutil({
 
 export const supprimerTache = definirOutil({
   nom: "supprimer_tache",
+  groupe: "suppressions",
   libelle: "Suppression d'une tâche du plan d'actions",
   description:
     "Supprime définitivement une tâche du plan d'actions SEO. IRRÉVERSIBLE : l'utilisateur doit confirmer sur une carte avant que quoi que ce soit soit supprimé ; " +
     "après votre appel, dites-lui qu'une confirmation l'attend. Si la tâche venait d'une idée ou d'un problème d'audit, l'idée redevient disponible. " +
-    "Identifiant : champ `id` de lire_taches_seo. Renvoie l'identifiant supprimé une fois confirmé.",
+    "Identifiant : champ `id` de lire_taches_seo (groupe taches-plan, via charger_outils). Renvoie l'identifiant supprimé une fois confirmé.",
   genre: "ECRITURE",
   schema: z.object({ siteId, tacheId }),
   confirmation: {
@@ -236,6 +239,7 @@ export const supprimerTache = definirOutil({
 
 export const creerTacheDepuisIdee = definirOutil({
   nom: "creer_tache_depuis_idee",
+  groupe: "taches-plan",
   libelle: "Création d'une tâche depuis une idée",
   description:
     "Transforme une idée du plan d'actions SEO en tâche (l'idée passe à « Transformée en tâche »). Retrouvez l'identifiant de l'idée avec lire_idees_seo. " +
@@ -275,6 +279,7 @@ export const creerTacheDepuisIdee = definirOutil({
 
 export const ecarterIdeeSeo = definirOutil({
   nom: "ecarter_idee_seo",
+  groupe: "taches-plan",
   libelle: "Écarter ou rétablir une idée SEO",
   description:
     "Écarte une idée du plan d'actions SEO (statut DISMISSED : elle n'est plus reproposée) ou la rétablit (statut NEW). Réversible, donc aucune confirmation. " +

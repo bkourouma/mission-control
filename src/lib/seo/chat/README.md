@@ -8,7 +8,7 @@ Fichiers de référence : `types.ts` (statuts, limites, codes d'erreur), `outils
 
 ## Écrire un outil
 
-1. Créez `outils/<votre dossier>/<nom>.ts`, exportez l'outil avec `definirOutil`, ajoutez-le à la liste de `outils/<votre dossier>/index.ts` (`OUTILS_LECTURE`, `OUTILS_ACTIONS` ou `OUTILS_TACHES`).
+1. Créez `outils/<votre dossier>/<nom>.ts`, exportez l'outil avec `definirOutil`, ajoutez-le à la liste de `outils/<votre dossier>/index.ts` (`OUTILS_LECTURE`, `OUTILS_ACTIONS` ou `OUTILS_TACHES`). Renseignez son `groupe` (obligatoire, voir « Groupes d'outils »).
 2. Nom en `snake_case` français (`lire_positions`), schéma zod à la racine `z.object`, **tous les champs requis** : un champ facultatif s'écrit `.nullable()`, jamais `.optional()`, `.default()` ni `.transform()`.
 3. Le site visé s'appelle `siteId` (ou `siteIds`) à la racine : le serveur refuse un autre site que celui de la conversation.
 
@@ -18,6 +18,7 @@ export const lireMotsCles = definirOutil({
   nom: "lire_mots_cles",
   libelle: "Lecture des mots-clés",
   description: "Liste les mots-clés suivis d'un site.",
+  groupe: "positions-mots-cles", // obligatoire (lot 7) : un nom de GROUPES_OUTILS
   genre: "LECTURE", // jamais de confirmation
   schema: z.object({ siteId: z.string().min(1), limite: z.number().int().min(1).max(50).nullable() }),
   executer: async (e, ctx) => {
@@ -33,6 +34,7 @@ export const lancerActionSeo = definirOutil({
   nom: "lancer_action_seo",
   libelle: "Lancement d'une action SEO",
   description: "Lance une action SEO sur un site ; une action payante attend la confirmation de l'utilisateur.",
+  groupe: "centre-autopilote",
   genre: "ECRITURE", // politique de confirmation OBLIGATOIRE
   schema: z.object({ siteId: z.string().min(1), actionId: z.enum(CENTRE_ACTION_IDS) }),
   confirmation: {
@@ -64,6 +66,15 @@ Pour une recommandation créée par le chat, la source est `"CHAT"` (`RECOMMENDA
 
 **Lot 6 : `lister_*` retirés.** Les outils de lecture `lister_*` qui doublonnaient un `lire_*` ont été retirés. **Ne les recréez pas** : étendez le `lire_*` concerné pour y ajouter les identifiants nécessaires aux écritures (exemples : `lire_projets` expose `projetId` et `carteId` ; `lire_positions` expose le `motCleId` ; `lire_concurrents` expose l'`id` d'un concurrent). Remplacent les anciens outils : `lire_taches_seo`, `lire_idees_seo`, `lire_alertes_seo`, `lire_projets` (vues projets, cartes, dépôts), `lire_documents_redaction`, `lire_rapports_seo`, `lire_runs_claude`, `lister_sites` (inclut les dossiers en conversation générale), `lire_positions`, `lire_concurrents`, `lire_visibilite_ia`, `lire_backlinks`. Restent des `lister_*` de lecture, en dehors de `lecture/` : les trois listés ci-dessus.
 
+## Groupes d'outils (lot 7)
+
+Le modèle ne reçoit que le **noyau** (toujours chargé) et les groupes qu'il a demandés par `charger_outils`. Le mécanisme, le tableau des groupes, les mesures et les invariants sont dans [ARCHITECTURE.md](../../../../docs/ARCHITECTURE.md), section « Outils chargés par groupes (lot 7) ».
+
+- **Groupe obligatoire** : chaque outil porte `groupe`, un nom de `GROUPES_OUTILS` (`outils/groupes.ts`). Une faute de frappe ne compile pas (union fermée). Le noyau (`noyau`) ne contient que des lectures et `charger_outils` : `verifierIntegrite()` refuse une écriture dans ce groupe.
+- **Citer un outil d'un autre groupe** : dans une description, indiquez son groupe sous la forme « (groupe Y, via charger_outils) », comme les descriptions existantes.
+- **Ajouter un groupe** : une ligne dans `GROUPES_OUTILS` (`nom`, `libelle` d'une ligne, `toujoursCharge: false`), puis affecter ses outils. `verifierIntegrite()` refuse un groupe vide ou un nom en double.
+- **Charger un groupe n'accorde aucun droit** : validation, confirmation, isolation par site et plafonds restent ceux de l'outil. Ne déplacez pas un outil d'écriture dans le noyau.
+
 ## Règles de sécurité (non négociables)
 
 - **Écritures uniquement par les services métier existants**, jamais de SQL brut d'écriture.
@@ -84,6 +95,8 @@ Base réelle : montage de `store.integration.test.ts` (`prisma migrate deploy` s
 ```
 npx vitest run src/lib/seo/chat
 ```
+
+Taille des définitions envoyées au modèle (noyau, chaque groupe, registre complet) : `npx vitest run src/lib/seo/chat/outils/mesure-definitions.test.ts` (le tableau s'affiche).
 
 Recette locale avec faux modèle (jamais en production) : [scripts/chat-recette/README-recette.md](../../../../scripts/chat-recette/README-recette.md).
 Architecture (tables, budget, sécurité, `chatTick`) : [docs/ARCHITECTURE.md](../../../../docs/ARCHITECTURE.md), section « Discussion avec le superviseur SEO (chat) ». Guide d'utilisation : [docs/DISCUSSION_SUPERVISEUR.md](../../../../docs/DISCUSSION_SUPERVISEUR.md).

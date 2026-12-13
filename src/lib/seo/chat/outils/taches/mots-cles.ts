@@ -83,6 +83,7 @@ function itemDe(e: EntreesAjout) {
 
 export const ajouterMotCleSuivi = definirOutil({
   nom: "ajouter_mot_cle_suivi",
+  groupe: "positions-mots-cles",
   libelle: "Ajout d'un mot-clé au suivi",
   description:
     "Ajoute un mot-clé au suivi des positions d'un site (écran Mots-clés). ÉCRITURE PAYANTE À TERME : le mot-clé déclenche un relevé de " +
@@ -175,6 +176,7 @@ const schemaRetrait = z.object({
 
 export const retirerMotCleSuivi = definirOutil({
   nom: "retirer_mot_cle_suivi",
+  groupe: "positions-mots-cles",
   libelle: "Retrait d'un mot-clé du suivi",
   description:
     "Retire un mot-clé du suivi d'un site : il passe au statut « écarté » et plus aucun relevé payant n'est lancé pour lui. RÉVERSIBLE et " +
@@ -211,6 +213,7 @@ export const retirerMotCleSuivi = definirOutil({
 
 export const remettreMotCleEnSuivi = definirOutil({
   nom: "remettre_mot_cle_en_suivi",
+  groupe: "positions-mots-cles",
   libelle: "Remise d'un mot-clé en suivi",
   description:
     "Remet en suivi un mot-clé écarté (ou proposé) d'un site. ÉCRITURE PAYANTE À TERME : comme un ajout, le mot-clé redéclenche un relevé de " +
@@ -281,6 +284,7 @@ const schemaAjoutConcurrent = z.object({
  */
 export const ajouterConcurrent = definirOutil({
   nom: "ajouter_concurrent",
+  groupe: "concurrence-visibilite",
   libelle: "Ajout d'un concurrent",
   description:
     "Ajoute un concurrent à la liste d'un site (écran Concurrents, 10 au plus). Le domaine est normalisé (sans protocole ni « www. »). " +
@@ -340,6 +344,7 @@ export const ajouterConcurrent = definirOutil({
 
 export const retirerConcurrent = definirOutil({
   nom: "retirer_concurrent",
+  groupe: "concurrence-visibilite",
   libelle: "Retrait d'un concurrent",
   description:
     "Retire un concurrent de la liste d'un site (suppression de la ligne). Une confirmation de l'utilisateur est TOUJOURS demandée : rien n'est " +

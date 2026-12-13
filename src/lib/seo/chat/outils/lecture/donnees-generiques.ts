@@ -233,6 +233,7 @@ type DonneesDecrire = ReturnType<typeof decrireListe> | ReturnType<typeof decrir
 
 export const decrireDonnees = definirOutil({
   nom: "decrire_donnees",
+  groupe: "noyau",
   libelle: "Description des données lisibles",
   description:
     "Décrit les tables du tableau de bord que vous pouvez lire avec interroger_donnees. Avec modele null : la liste des tables lisibles " +
@@ -802,6 +803,7 @@ async function agreger(
 
 export const interrogerDonnees = definirOutil({
   nom: "interroger_donnees",
+  groupe: "noyau",
   libelle: "Lecture d'une table de données",
   description:
     "Lecture générique, bornée et en lecture seule d'UNE table du tableau de bord, en dernier recours : préférez les outils dédiés " +

@@ -19,8 +19,10 @@ vi.mock("@/lib/seo/chat/outils/registre", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/seo/chat/outils/registre")>();
   const { z } = await import("zod");
   const { definirOutil, reussite } = await import("@/lib/seo/chat/outils/contrat");
+  const { creerOutilChargerOutils } = await import("@/lib/seo/chat/outils/charger-outils");
   const lire = definirOutil({
     nom: "lire_exemple",
+    groupe: "noyau",
     libelle: "Lecture d'exemple",
     description: "Lit des lignes d'exemple.",
     genre: "LECTURE",
@@ -32,6 +34,7 @@ vi.mock("@/lib/seo/chat/outils/registre", async (importOriginal) => {
   });
   const ecrire = definirOutil({
     nom: "ecrire_exemple",
+    groupe: "recommandations", // hors noyau : à charger par charger_outils avant de l'appeler
     libelle: "Écriture d'exemple",
     description: "Lance une action d'exemple payante : confirmation exigée.",
     genre: "ECRITURE",
@@ -46,13 +49,17 @@ vi.mock("@/lib/seo/chat/outils/registre", async (importOriginal) => {
       return reussite({ lance: e.cible }, "Action lancée", 0.2);
     },
   });
-  const liste = [lire, ecrire];
+  // `charger_outils` réel (fabrique), branché sur CETTE liste.
+  const liste: Array<import("@/lib/seo/chat/outils/contrat").OutilChat> = [lire, ecrire];
+  liste.push(creerOutilChargerOutils({ catalogue: () => original.catalogueGroupes(liste), groupeDe: (nom) => original.groupeDe(nom, liste) }));
   return {
     ...original,
     tousLesOutils: () => liste,
     outilsExposes: () => original.outilsExposes(liste),
     trouverOutil: (nom: string) => original.trouverOutil(nom, liste),
-    outilsPourApi: () => original.outilsPourApi(liste),
+    groupeDe: (nom: string) => original.groupeDe(nom, liste),
+    catalogueGroupes: () => original.catalogueGroupes(liste),
+    outilsPourApi: (_outils?: unknown, groupes?: Iterable<string>) => original.outilsPourApi(liste, groupes),
   };
 });
 
@@ -89,7 +96,9 @@ const reponseOutil = (id: string, nom: string, morceaux: string[], cout = 0.01) 
 const fauxFetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 const file: Array<() => Response> = [];
 const enfiler = (...r: Array<() => Response>) => file.push(...r);
-const corpsEnvoye = (n: number) => JSON.parse(fauxFetch.mock.calls[n]![1]!.body as string) as { messages: Array<{ role: string; content?: unknown }> };
+const corpsEnvoye = (n: number) =>
+  JSON.parse(fauxFetch.mock.calls[n]![1]!.body as string) as { messages: Array<{ role: string; content?: unknown }>; tools?: Array<{ function: { name: string } }> };
+const outilsEnvoyes = (n: number) => (corpsEnvoye(n).tools ?? []).map((t) => t.function.name);
 
 // ── Montage ───────────────────────────────────────────────────
 
@@ -168,8 +177,9 @@ async function evenements(res: Response): Promise<ChatEvent[]> {
 const types = (e: ChatEvent[]) => e.map((x) => x.type);
 const texteDe = (e: ChatEvent[]) => e.flatMap((x) => (x.type === "delta" ? [x.text] : [])).join("");
 
-/** Envoie un message qui propose l'écriture à confirmer, renvoie l'id de l'appel en attente. */
+/** Envoie un message : le modèle charge le groupe de l'écriture, puis la propose ; renvoie l'id de l'appel en attente. */
 async function proposerEcriture(id: string): Promise<{ appelId: string; evts: ChatEvent[] }> {
+  enfiler(() => reponseOutil("call_g1", "charger_outils", ['{"groupes":', '["recommandations"]}']));
   enfiler(() => reponseOutil("call_w1", "ecrire_exemple", ['{"cib', 'le":"s', 'ite-1"}']));
   enfiler(() => reponseTexte(["Une confirmation vous attend."], 0.005)); // tour suivant : le modèle annonce l'attente (sans outil)
   const evts = await evenements(await envoyer(id, "Lance l'action"));
@@ -239,12 +249,38 @@ describe("écriture à confirmer", () => {
   it("attend la confirmation (done.awaitingConfirmation), n'exécute rien avant", async () => {
     const id = await nouvelleConversation();
     const { evts } = await proposerEcriture(id);
-    expect(types(evts).filter((t) => t !== "delta")).toEqual(["start", "message_start", "tool_start", "confirmation", "done"]);
+    expect(types(evts).filter((t) => t !== "delta")).toEqual(["start", "message_start", "tool_start", "tool_end", "tool_start", "confirmation", "done"]);
+    expect(evts.find((e) => e.type === "tool_end")).toMatchObject({ ok: true, summary: "Groupes activés : recommandations" });
     expect(evts.find((e) => e.type === "confirmation")).toMatchObject({ name: "ecrire_exemple", summary: "Lancer l'action sur site-1", estimatedCostUsd: 0.25 });
     expect(evts[evts.length - 1]).toMatchObject({ type: "done", awaitingConfirmation: true });
     expect(outilsEssai.executions).toBe(0);
     const conv = await lireConversation(id);
-    expect(conv.messages.find((m) => m.role === "ASSISTANT")!.appels[0]).toMatchObject({ status: "A_CONFIRMER", kind: "ECRITURE" });
+    expect(conv.messages.find((m) => m.role === "ASSISTANT")!.appels.map((a) => [a.toolName, a.status])).toEqual([
+      ["charger_outils", "REUSSI"],
+      ["ecrire_exemple", "A_CONFIRMER"],
+    ]);
+    // Définitions envoyées : noyau seul au 1er appel, puis le groupe chargé (triées par nom).
+    expect(outilsEnvoyes(0)).toEqual(["charger_outils", "lire_exemple"]);
+    expect(outilsEnvoyes(1)).toEqual(["charger_outils", "ecrire_exemple", "lire_exemple"]);
+  });
+
+  it("écriture d'un groupe NON chargé appelée directement : refusée OUTIL_NON_CHARGE, aucune carte, rien d'exécuté ni de confirmable", async () => {
+    const id = await nouvelleConversation();
+    enfiler(() => reponseOutil("call_x1", "ecrire_exemple", ['{"cible":"site-1"}']));
+    enfiler(() => reponseTexte(["Je dois d'abord charger cet outil."]));
+    const evts = await evenements(await envoyer(id, "Lance l'action"));
+    expect(types(evts).filter((t) => t !== "delta")).toEqual(["start", "message_start", "tool_start", "tool_end", "done"]);
+    expect(evts.find((e) => e.type === "tool_end")).toMatchObject({ ok: false, errorCode: "OUTIL_NON_CHARGE" });
+    expect(evts[evts.length - 1]).toMatchObject({ type: "done", awaitingConfirmation: false });
+    expect(outilsEssai.executions).toBe(0);
+    const appels = await db.prisma.seoChatToolCall.findMany({ where: { conversationId: id } });
+    expect(appels).toHaveLength(1);
+    expect(appels[0]).toMatchObject({ toolName: "ecrire_exemple", status: "ECHOUE", errorCode: "OUTIL_NON_CHARGE", inputsJson: "{}", estimatedCostUsd: null });
+    expect((await decider(confirmer, id, appels[0]!.id)).status).toBe(409);
+    expect(outilsEssai.executions).toBe(0);
+    // Le refus ne charge pas le groupe : l'écriture reste absente de la requête suivante.
+    expect(outilsEnvoyes(1)).not.toContain("ecrire_exemple");
+    expect(JSON.stringify(corpsEnvoye(1).messages)).toContain("charger_outils");
   });
 
   it("confirmer : double clic simultané = un 200 et un 409 ; l'outil s'exécute UNE fois ; reprise dans un nouveau message", async () => {
@@ -277,7 +313,7 @@ describe("écriture à confirmer", () => {
     const conv = await lireConversation(id);
     const assistants = conv.messages.filter((m) => m.role === "ASSISTANT");
     expect(assistants.length).toBeGreaterThanOrEqual(2); // la réponse de la proposition, puis la reprise dans un NOUVEAU message
-    expect(assistants[0].appels[0]).toMatchObject({ status: "REUSSI", actualCostUsd: 0.2 });
+    expect(assistants[0].appels.find((a) => a.toolName === "ecrire_exemple")).toMatchObject({ status: "REUSSI", actualCostUsd: 0.2 });
     expect(assistants[assistants.length - 1].content).toBe("C'est fait.");
 
     // Le message suivant voit le résultat de l'écriture dans l'historique envoyé au modèle.
@@ -302,7 +338,10 @@ describe("écriture à confirmer", () => {
     expect(texteDe(evts)).toBe("D'accord, j'annule.");
     expect(outilsEssai.executions).toBe(0);
     const conv = await lireConversation(id);
-    expect(conv.messages.flatMap((m) => m.appels).map((a) => a.status)).toEqual(["REFUSE"]);
+    expect(conv.messages.flatMap((m) => m.appels).map((a) => [a.toolName, a.status])).toEqual([
+      ["charger_outils", "REUSSI"],
+      ["ecrire_exemple", "REFUSE"],
+    ]);
     expect((await decider(refuser, id, appelId)).status).toBe(409);
     expect((await decider(confirmer, id, appelId)).status).toBe(409);
     expect(outilsEssai.executions).toBe(0);

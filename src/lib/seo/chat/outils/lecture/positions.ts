@@ -336,6 +336,7 @@ const schemaPositions = z.object({
 
 export const lirePositions = definirOutil({
   nom: "lire_positions",
+  groupe: "positions-mots-cles",
   libelle: "Lecture des positions Google",
   description:
     "Positions Google (relevés hebdomadaires déjà enregistrés, aucun nouveau relevé n'est lancé) des mots-clés d'un site. Pour chaque mot-clé (2 séries appareil/lieu au plus) : la dernière position (1 = meilleure ; null = hors du top 100), " +
@@ -448,6 +449,7 @@ const schemaHistorique = z.object({
 
 export const lireHistoriqueMotCle = definirOutil({
   nom: "lire_historique_mot_cle",
+  groupe: "positions-mots-cles",
   libelle: "Historique d'un mot-clé",
   description:
     "Historique des positions Google d'un mot-clé suivi : un point par semaine et par série appareil (desktop/mobile) × lieu (60 points au plus par série, les plus récents), avec pour CHAQUE série son appareil, son lieu (`codeLieu`, `lieu`), sa meilleure et sa pire position et sa page classée ; rien n'est agrégé entre appareils : citez toujours l'appareil et le lieu. `releves.tronque: true` = historique ancien incomplet (plafond de lecture). " +
@@ -535,6 +537,7 @@ const schemaAConfirmer = z.object({
 
 export const lireRelevesAConfirmer = definirOutil({
   nom: "lire_releves_a_confirmer",
+  groupe: "positions-mots-cles",
   libelle: "Baisses de position à confirmer",
   description:
     "Mots-clés dont la position a CHUTÉ (perte d'au moins le seuil de places du site, 5 par défaut, ou sortie du top 10) sur un seul relevé : la mesure Google est instable, la baisse n'est considérée comme réelle (et ne déclenche d'alerte) " +

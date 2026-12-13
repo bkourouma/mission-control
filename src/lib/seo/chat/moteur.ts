@@ -15,6 +15,16 @@
  *   optimiste du store) puis `EN_COURS` (`demarrerAppelOutil`, garde de statut) l'exécute ;
  * - les résultats d'outils sont des DONNÉES encadrées (`lancerOutil`) ; le moteur ne déduit jamais une action d'un résultat.
  *
+ * Outils chargés par groupes (lot 7, `outils/groupes.ts`, `outils/groupes-etat.ts`) :
+ * - avant CHAQUE requête au modèle, l'ensemble des groupes chargés est recalculé depuis la base (appels `charger_outils` réussis +
+ *   groupes des outils déjà appelés, hors refus) ; seules les définitions de ces groupes (noyau compris) sont envoyées ;
+ * - le MÊME ensemble juge les appels du tour : un outil existant hors de cet ensemble est REFUSÉ (`OUTIL_NON_CHARGE`) avant toute
+ *   analyse, politique ou exécution, par une ligne créée directement `ECHOUE` (jamais `A_CONFIRMER` ni `EN_COURS`, entrées non
+ *   conservées). Ce refus ne charge pas le groupe ; un texte lu dans un résultat d'outil ne charge rien ;
+ * - charger un groupe n'accorde AUCUN droit : validation, confirmation, isolation par site et plafonds sont inchangés ;
+ * - la confirmation et l'exécution d'un appel ENREGISTRÉ (`preparerDecision`, `executerAppelConfirme`, `libelleDe`) passent par le
+ *   registre COMPLET (`trouver`), indépendamment des groupes chargés : une carte reste confirmable même si son groupe ne l'est plus.
+ *
  * Concurrence : un verrou mémoire par conversation (processus unique) sert aux envois et aux reprises ; la base reste la source
  * de vérité (contrôle d'une réponse `EN_COURS` récente, transitions gardées du store). Écritures unitaires et courtes, jamais de
  * transaction ouverte pendant un flux (SQLite est partagé avec le worker).
@@ -73,6 +83,7 @@ import {
   type OutilApi,
   type OutilChat,
 } from "./outils/contrat";
+import { groupesChargesDeConversation } from "./outils/groupes-etat";
 import * as store from "./store";
 import {
   CHAT_LIMITS,
@@ -157,8 +168,12 @@ class Dependances {
     if (!this.registreResolu) {
       if (this.brutes.registre) this.registreResolu = this.brutes.registre;
       else {
-        const { trouverOutil, outilsPourApi } = await import("./outils/registre");
-        this.registreResolu = { trouver: (nom) => trouverOutil(nom), pourApi: () => outilsPourApi() };
+        const { trouverOutil, outilsPourApi, groupeDe } = await import("./outils/registre");
+        this.registreResolu = {
+          trouver: (nom) => trouverOutil(nom),
+          groupeDe: (nom) => groupeDe(nom),
+          pourApi: (groupes) => outilsPourApi(undefined, groupes),
+        };
       }
     }
     return this.registreResolu;
@@ -443,7 +458,6 @@ async function repondre(p: ParamsReponse): Promise<void> {
     const historiqueApi = messagesPourReprise(construireMessagesApi(historique));
     const etatBudget = await d.budget().etat();
     const systeme: BlocSysteme[] = construireSysteme(await chargerEntreeContexte(d.prisma, conversation, etatBudget, d.maintenant()));
-    const outilsApi: readonly OutilApi[] = registre.pourApi();
 
     const memoire: MessageApi[] = [];
     const idsUtilises = new Set<string>();
@@ -457,6 +471,11 @@ async function repondre(p: ParamsReponse): Promise<void> {
       }
       const limite = toursOutils >= CHAT_LIMITS.maxToolRounds;
       const sansOutil = attente || limite;
+      // Groupes chargés RECALCULÉS depuis la base avant CHAQUE requête (premier tour, après un tour d'outils, reprise) : ce que le
+      // modèle voit. Le MÊME ensemble sert à juger les appels de ce tour (`traiterAppel`) : un outil dont le groupe vient d'être
+      // chargé dans ce tour n'était pas dans la liste vue, son appel est refusé (le modèle le relancera au tour suivant).
+      const charges = await groupesChargesDeConversation(d.prisma, conversation.id, (nom) => registre.groupeDe(nom));
+      const outilsApi: readonly OutilApi[] = registre.pourApi(charges);
       const requete: RequeteModele = {
         modele: p.modele,
         systeme,
@@ -496,7 +515,14 @@ async function repondre(p: ParamsReponse): Promise<void> {
         for await (const fragment of flux) if (typeof fragment === "string") await ajouter(fragment);
         resultat = await flux.result();
       } catch (erreur) {
-        if (estAiError(erreur) && typeof erreur.costUsd === "number") usage = cumulerUsage(usage, { costUsd: erreur.costUsd });
+        // Appel facturé puis échoué ou arrêté : son coût et ses jetons (renseignés par le port IA) comptent dans le message.
+        if (estAiError(erreur)) {
+          usage = cumulerUsage(usage, {
+            costUsd: typeof erreur.costUsd === "number" ? erreur.costUsd : 0,
+            inputTokens: typeof erreur.inputTokens === "number" ? erreur.inputTokens : 0,
+            outputTokens: typeof erreur.outputTokens === "number" ? erreur.outputTokens : 0,
+          });
+        }
         throw erreur;
       }
       usage = cumulerUsage(usage, resultat.usage);
@@ -522,7 +548,7 @@ async function repondre(p: ParamsReponse): Promise<void> {
       const reponsesOutils: MessageApi[] = [];
       for (const appel of traites) {
         if (signal?.aborted) break;
-        const r = await traiterAppel(appel, rang, { d, sortie, signal, conversation, messageId, registre, enCours });
+        const r = await traiterAppel(appel, rang, { d, sortie, signal, conversation, messageId, registre, charges, enCours });
         rang += 1;
         if (r.attente) attente = true;
         reponsesOutils.push({ role: "tool", tool_call_id: appel.id, content: r.texte });
@@ -615,6 +641,8 @@ interface ContexteAppel {
   conversation: ChatConversation;
   messageId: string;
   registre: RegistreOutils;
+  /** Groupes chargés photographiés pour la requête de ce tour (ceux dont le modèle a vu les outils). */
+  charges: ReadonlySet<string>;
   /**
    * Appels mis `EN_COURS` par ce flux. Un appel du même message confirmé en parallèle (décision pendant le flux) n'y figure pas :
    * il appartient au flux de la décision et n'est jamais fermé ici.
@@ -659,9 +687,18 @@ async function traiterAppel(appel: AppelOutilModele, rang: number, c: ContexteAp
       code: "OUTIL_INCONNU",
       message: MESSAGES_OUTILS.OUTIL_INCONNU,
       texte,
+      // Ligne créée directement ECHOUE sous un nom NEUTRE : le nom reçu (même nettoyé) peut être celui d'un VRAI outil
+      // (introuvable pour une autre raison) et ne doit jamais, même si une écriture échouait, compter comme « outil appelé ».
+      direct: true,
+      nomStocke: "inconnu",
     });
     return { texte, attente: false };
   }
+
+  // Outil connu mais groupe non chargé (le modèle ne l'avait pas dans sa liste) : REFUSÉ avant toute analyse d'arguments, évaluation
+  // de politique ou exécution. Ligne créée directement ECHOUE (aucune entrée conservée), jamais A_CONFIRMER ni EN_COURS.
+  const groupe = c.registre.groupeDe(outil.nom);
+  if (groupe === undefined || !c.charges.has(groupe)) return refusNonCharge(c, appel, rang, outil);
 
   const analyse = analyserArguments(outil, appel.arguments);
   if (!analyse.ok) {
@@ -788,6 +825,39 @@ async function clorePuisRefuser(c: ContexteAppel, ligneId: string, r: Refus): Pr
   }
 }
 
+/**
+ * Refus d'un outil dont le groupe n'est pas chargé : ligne `ECHOUE` / `OUTIL_NON_CHARGE` créée d'emblée (store, `refus`), entrées
+ * non conservées, aucun coût, jamais exécutable ni confirmable ; `tool_start` + `tool_end` ; le modèle reçoit la consigne d'appeler
+ * `charger_outils`. Une ligne déjà présente pour (message, appel) est renvoyée telle quelle et n'est pas traitée ici.
+ */
+async function refusNonCharge(c: ContexteAppel, appel: AppelOutilModele, rang: number, outil: OutilChat): Promise<IssueAppel> {
+  const texte = refusPourModele(outil.nom, "OUTIL_NON_CHARGE", MESSAGES_OUTILS.OUTIL_NON_CHARGE);
+  const ligne = await store.enregistrerAppelOutil(
+    {
+      messageId: c.messageId,
+      callId: appel.id,
+      rank: rang,
+      toolName: outil.nom,
+      kind: outil.genre,
+      entrees: {},
+      resume: `${outil.libelle} : outil non chargé`,
+      siteId: c.conversation.siteId,
+      refus: { code: "OUTIL_NON_CHARGE", message: MESSAGES_OUTILS.OUTIL_NON_CHARGE, resultat: texte },
+    },
+    c.d.store,
+  );
+  c.sortie.envoyer({ type: "tool_start", id: ligne.id, callId: appel.id, name: outil.nom, label: outil.libelle, kind: outil.genre });
+  const cree = ligne.status === "ECHOUE" && ligne.errorCode === "OUTIL_NON_CHARGE";
+  c.sortie.envoyer({
+    type: "tool_end",
+    id: ligne.id,
+    ok: cree ? false : ligne.status === "REUSSI",
+    summary: cree ? MESSAGES_OUTILS.OUTIL_NON_CHARGE : (ligne.errorMessage ?? ligne.summary),
+    errorCode: cree ? "OUTIL_NON_CHARGE" : ligne.errorCode,
+  });
+  return { texte: cree ? texte : (ligne.result ?? texte), attente: false };
+}
+
 interface Refus {
   nom: string;
   libelle: string;
@@ -799,6 +869,10 @@ interface Refus {
   message: string;
   /** Texte rendu au modèle (stocké comme résultat). */
   texte: string;
+  /** Vrai : la ligne naît directement `ECHOUE` (`refus` du store), jamais `A_CONFIRMER`. */
+  direct?: boolean;
+  /** Nom stocké en base à la place de `nom` (affiché dans les événements). */
+  nomStocke?: string;
 }
 
 /**
@@ -811,12 +885,11 @@ async function refusTechnique(c: ContexteAppel, appel: AppelOutilModele, rang: n
       messageId: c.messageId,
       callId: appel.id,
       rank: rang,
-      toolName: r.nom,
+      toolName: r.nomStocke ?? r.nom,
       kind: r.kind,
       entrees: r.entrees,
       resume: r.resume,
-      statutInitial: "A_CONFIRMER",
-      coutEstimeUsd: null,
+      ...(r.direct ? { refus: { code: r.code, message: r.message, resultat: r.texte } } : { statutInitial: "A_CONFIRMER" as const, coutEstimeUsd: null }),
       siteId: r.siteId,
     },
     c.d.store,
@@ -849,6 +922,7 @@ export async function executerDecision(prepare: DecisionPreparee, emettre: Emett
   }
 }
 
+/** Libellé lu dans le registre COMPLET (indépendant des groupes chargés). */
 async function libelleDe(d: Dependances, nom: string): Promise<string> {
   try {
     return (await d.registre()).trouver(nom)?.libelle ?? nomSur(nom);
@@ -861,6 +935,10 @@ async function libelleDe(d: Dependances, nom: string): Promise<string> {
  * Exécution d'un appel CONFIRMÉ par cette requête : `CONFIRME -> EN_COURS` (garde de statut : une seule exécution), entrées
  * ENREGISTRÉES revalidées, plafond confirmé, sans signal (l'action va au bout même si le navigateur se déconnecte). Faux si rien
  * n'a été exécuté et qu'un événement `error` est parti.
+ *
+ * INVARIANT (lot 7) : l'outil est cherché dans le registre COMPLET (`registre.trouver`), JAMAIS filtré par les groupes chargés :
+ * l'appel a été accepté quand son groupe était chargé, la décision de l'utilisateur fait foi. Aucun appel à `groupeDe` / `pourApi`
+ * ici (prouvé par `moteur-groupes.integration.test.ts`).
  */
 async function executerAppelConfirme(d: Dependances, appel: ChatToolCall, sortie: Sortie): Promise<boolean> {
   const demarre = await store.demarrerAppelOutil(appel.id, d.store);

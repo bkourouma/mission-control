@@ -78,10 +78,11 @@ function totalDes(lignes: readonly LigneDevis[]): number | null {
 
 export const devisActionCentre = definirOutil({
   nom: "devis_action",
+  groupe: "noyau",
   libelle: "Devis d'une action du centre de pilotage",
   description:
     "Donne le coût estimé et la disponibilité d'une action du centre de pilotage SEO (audit, relevé de positions, visibilité IA, backlinks, agent SEO…) " +
-    "pour un ou plusieurs sites, SANS rien lancer ni dépenser. À utiliser avant lancer_action pour annoncer le prix à l'utilisateur. " +
+    "pour un ou plusieurs sites, SANS rien lancer ni dépenser. À utiliser avant lancer_action (groupe centre-autopilote, via charger_outils) pour annoncer le prix à l'utilisateur." +
     "Renvoie le total en dollars, le détail par site, les sites indisponibles (avec la raison) et le nombre de sites au coût non estimable.",
   genre: "LECTURE",
   schema: schemaCentre,
@@ -185,6 +186,7 @@ interface SiteLance {
 
 export const lancerActionCentre = definirOutil({
   nom: "lancer_action",
+  groupe: "centre-autopilote",
   libelle: "Lancement d'une action du centre de pilotage",
   description:
     "Lance une action SEO du centre de pilotage (audit technique, vitesse, Search Console, idées, originalité, passage du superviseur, rapports, " +

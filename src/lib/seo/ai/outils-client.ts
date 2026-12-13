@@ -9,6 +9,11 @@
  * Règles :
  * - mise en cache Anthropic : blocs `stable` du `system` marqués `cache_control`, et `cache_control` automatique de niveau
  *   supérieur (il avance avec la conversation) ; les autres modèles reçoivent un `system` en chaîne simple ;
+ * - ordre du préfixe Anthropic : outils -> système -> messages. Le cache couvre TOUT le préfixe jusqu'au dernier bloc marqué : pour qu'il
+ *   serve, la liste d'outils et les blocs `stable` doivent être identiques octet pour octet d'un appel à l'autre (les blocs
+ *   dynamiques sont placés après les stables, jamais marqués). Le gain réel dépend du fournisseur que OpenRouter choisit et n'est
+ *   PAS vérifiable sans vraie clé ; les jetons lus dans le cache sont rapportés dans `usage.cachedTokens` et déjà tarifés au prix
+ *   de lecture de cache ;
  * - le texte du raisonnement est ignoré, mais `reasoning_details` est conservé tel quel : à renvoyer avec le tour de l'assistant ;
  * - les arguments d'outil sont du JSON brut, éventuellement invalide : c'est le moteur qui les valide (zod) ;
  * - le texte reçu du modèle est une donnée, jamais une instruction.

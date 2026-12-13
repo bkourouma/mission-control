@@ -82,6 +82,7 @@ const INTROUVABLE_CHAINE = "Aucune chaîne ne porte cet identifiant : utilisez l
 
 export const lireYoutube = definirOutil({
   nom: "lire_youtube",
+  groupe: "trafic-audit",
   libelle: "Lecture du module YouTube",
   description:
     "Données YouTube déjà enregistrées par le tableau de bord (aucun appel à YouTube, aucune synchronisation). Les chaînes et vidéos ne sont rattachées à aucun site SEO : dans une conversation rattachée à un site, les textes (noms, titres, détails, erreurs) sont masqués (null) et seuls les identifiants et les chiffres sont renvoyés. Paramètre `vue` : " +

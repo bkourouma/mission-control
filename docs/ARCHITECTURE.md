@@ -1564,7 +1564,7 @@ Toutes les étapes sont écrites : le worker appelle le cycle (`autopilotCycleTi
 
 **Contrat partagé** : l'en-tête de `src/lib/seo/chat/outils/contrat.ts` (définition d'un outil, flux de confirmation, sécurité) fait foi ; `src/lib/seo/chat/types.ts` porte les statuts, limites et codes d'erreur. Mode d'emploi pour développer un outil : `src/lib/seo/chat/README.md`. Guide d'utilisation : [DISCUSSION_SUPERVISEUR.md](DISCUSSION_SUPERVISEUR.md).
 
-**Quoi.** Onglet « Discussion » de `/seo/superviseur` (`?vue=discussion`). Un modèle (OpenRouter, appels d'outils au format OpenAI) répond à l'utilisateur et agit par **91 outils** déclarés : 39 de lecture, 10 d'action, 42 de tâches et réglages (détail plus bas). Une conversation est soit **générale** (tous les sites), soit **rattachée à un site** (`SeoChatConversation.siteId`). Le fil est écrit dans la base au fil du flux ; ce qui reste « en cours » après un arrêt du serveur est refermé par `chatTick` (voir « Jobs du worker »).
+**Quoi.** Onglet « Discussion » de `/seo/superviseur` (`?vue=discussion`). Un modèle (OpenRouter, appels d'outils au format OpenAI) répond à l'utilisateur et agit par **92 outils** déclarés : 39 de lecture, 10 d'action, 42 de tâches et réglages, plus le méta-outil `charger_outils` du noyau (détail plus bas, et « Outils chargés par groupes »). Une conversation est soit **générale** (tous les sites), soit **rattachée à un site** (`SeoChatConversation.siteId`). Le fil est écrit dans la base au fil du flux ; ce qui reste « en cours » après un arrêt du serveur est refermé par `chatTick` (voir « Jobs du worker »).
 
 **Pourquoi un journal.** Le chat peut écrire (tâches, suppressions, lancements payants). Chaque appel d'outil est donc une ligne de base, lue par l'écran et par l'utilisateur, et l'exécution d'une écriture n'a lieu qu'après une décision humaine enregistrée.
 
@@ -1590,6 +1590,13 @@ Toutes les étapes sont écrites : le worker appelle le cycle (`autopilotCycleTi
 - **Lien avec le budget IA existant** : la dépense du chat est comptée dans l'usage IA `chat` de `SeoAiSpend` (mois UTC). `src/lib/seo/chat/budget.ts` contrôle **avant** l'envoi d'un message et **avant chaque appel au modèle** (coût maximal estimé : entrée au tarif plein, sortie au plafond de 8 000 jetons). Le plafond du chat est examiné d'abord, puis le plafond mensuel global `SeoAiSettings.monthlyCapUsd` (30 $ par défaut), qui compte **toutes** les dépenses IA, chat compris.
 - **Plafond atteint** : un nouvel envoi est refusé (`PLAFOND_ATTEINT`, message « Le plafond mensuel du chat est atteint… ») ; un appel au modèle qui dépasserait le plafond arrête la réponse en cours (message en `ERREUR`).
 - Le plafond d'une **action** est distinct : c'est le `plafondConfirmeUsd` de chaque appel (voir « Sécurité »).
+
+#### Coût affiché d'une réponse (lot 7)
+
+- Une réponse **terminée** enregistre le coût rapporté par le fournisseur, ou calculé à partir de la table des prix (inchangé).
+- Une réponse **arrêtée** par l'utilisateur, ou **coupée** par une erreur de flux après l'envoi de la requête, enregistre un coût **ESTIMÉ** (`src/lib/seo/ai/client.ts`, dans le flux) : jetons d'entrée = caractères des messages (système compris) et des outils envoyés, divisés par 2,5 ; jetons de sortie = caractères reçus (texte et appels d'outils), divisés par 3. L'estimation est prudente (plutôt haute). Si le fournisseur a déjà envoyé son paquet d'usage avant la coupure, ses jetons et son coût rapporté sont retenus à la place.
+- Ce montant est écrit **une seule fois** dans le registre de dépenses `SeoAiSpend` (usage `chat`) et reporté dans `SeoChatMessage.costUsd` ; la bulle de message affiche « Coût : … ». `SeoAiSpend` reste la source du plafond.
+- Un échec **avant** l'envoi (plafond, clé absente, erreur avant la requête) n'est pas facturé : 0 $.
 
 #### Sécurité
 
@@ -1621,6 +1628,69 @@ Les noms sont ceux déclarés par `definirOutil` (fichiers hors tests et hors `c
 
 Les trois `lister_*` de lecture du dossier `taches/` servent à retrouver l'identifiant d'une liste ou d'un contrôle avant de le supprimer ; ils sont rangés avec les suppressions. Les `lister_*` qui doublonnaient un `lire_*` ont été retirés (voir `src/lib/seo/chat/README.md`).
 
+#### Outils chargés par groupes (lot 7)
+
+Le modèle ne reçoit plus les 92 définitions à chaque appel : il reçoit le **noyau** (toujours chargé) et les **groupes** qu'il a demandés. Liste fermée : `src/lib/seo/chat/outils/groupes.ts` (`GROUPES_OUTILS`) ; méta-outil : `outils/charger-outils.ts` ; état des groupes : `outils/groupes-etat.ts` ; registre : `outils/registre.ts`. Chaque outil porte un champ `groupe` obligatoire.
+
+| Groupe | Libellé | Outils |
+|---|---|---|
+| `noyau` (toujours chargé) | Noyau toujours chargé : sites, vue d'ensemble, recommandations, centre de pilotage, lecture générique des données, devis. | 8 (dont `charger_outils`) |
+| `positions-mots-cles` | Positions Google, historique d'un mot-clé, relevés à confirmer ; ajout, retrait et remise en suivi des mots-clés. | 6 |
+| `trafic-audit` | Trafic, Search Console, visites, audit technique, vitesse, données structurées, indexation, YouTube ; annotations des courbes. | 9 |
+| `concurrence-visibilite` | Concurrents, backlinks, visibilité dans les IA, robots et référents IA ; ajout et retrait de concurrents. | 6 |
+| `recommandations` | Une recommandation en détail ; création, application, rejet, réouverture, marquage « faite ». | 6 |
+| `centre-autopilote` | Exécutions du centre, passages du superviseur, autopilote ; lancement d'actions, automatisation, fusion de pull requests. | 7 |
+| `taches-plan` | Tâches et idées SEO du plan d'actions : lecture, création, modification, idée transformée en tâche, idée écartée. | 6 |
+| `kanban-claude` | Projets, cartes kanban, runs et sessions Claude : lecture, création de cartes et de demandes à Claude, arrêt d'un run. | 8 |
+| `alertes-rapports` | Alertes SEO et système, rapports programmés ; règles et réglages d'alertes, alerte traitée. | 7 |
+| `redaction-contenu` | Rédaction : documents, score d'originalité, publications (WordPress) ; création d'un document. | 4 |
+| `reglages-depenses` | Dépenses IA et API, plafonds mensuels ; réglage d'un plafond. | 3 |
+| `suppressions` | Suppressions, archivage et déconnexions (irréversibles pour la plupart), avec les listes qui donnent les identifiants. | 22 |
+
+Total : 92 outils (`charger_outils` compris).
+
+- **Noyau** : `decrire_donnees`, `interroger_donnees`, `lister_sites`, `lire_vue_ensemble_site`, `lire_recommandations`, `lire_centre_pilotage`, `devis_action`, `charger_outils`. Aucune écriture (contrôlé par `verifierIntegrite`).
+- **`charger_outils`** : LECTURE, sans confirmation, coût 0. Sans argument (ou `groupes` à `null` ou `[]`), il liste les groupes avec leur libellé, leur état (chargé ou non) et leurs outils. Avec `groupes`, il active ces groupes pour la suite de la conversation. Atomique : un nom inconnu, ou `noyau`, refuse toute la demande (`ENTREES_INVALIDES`) et n'active rien (20 noms au plus). Il n'exécute aucun outil et ne renvoie aucun résultat d'outil.
+- **État des groupes** (`groupesChargesDeConversation`) : fonction déterministe de la base, sans colonne dédiée. Un groupe est chargé si (a) un appel `charger_outils` de la conversation est `REUSSI` et le nomme (entrées stockées relues), ou (b) un outil de ce groupe a déjà été appelé dans la conversation, hors lignes `OUTIL_NON_CHARGE` et `OUTIL_INCONNU`. Le noyau est toujours inclus. Recalculé avant chaque requête au modèle (premier tour, après chaque tour d'outils, reprise).
+- **Liste envoyée** : `outilsPourApi(outils, groupes)` ne renvoie que le noyau et les groupes chargés, triés par nom. Charger un groupe change la liste envoyée.
+- **Appel d'un outil non chargé** : refusé par le moteur avant toute analyse, politique ou exécution, par une ligne créée directement `ECHOUE` (code `OUTIL_NON_CHARGE`, message « Outil non chargé : appelle charger_outils pour activer son groupe, puis réessaie. »). Aucune ligne `A_CONFIRMER` ni `EN_COURS` n'est créée, et le groupe n'est pas chargé pour autant.
+- **Dans un même tour** : l'ensemble est calculé une fois par requête. Un groupe chargé pendant un tour ne sert qu'au tour suivant.
+
+**Invariants de sécurité (ne jamais les affaiblir).**
+
+- Charger un groupe n'accorde **aucun droit** : validation des entrées, politique de confirmation, isolation par site, masquage et plafonds restent ceux de l'outil, quel que soit son groupe. L'exécution et la validation passent par le registre **complet** (`trouverOutil`).
+- La confirmation et l'exécution d'un appel déjà enregistré (`A_CONFIRMER`, puis `CONFIRME`) ne dépendent **pas** des groupes chargés : une carte reste confirmable même si son groupe n'est plus proposé.
+- Un refus `OUTIL_NON_CHARGE` ne crée ni carte, ni exécution, ni entrées conservées, et ne charge jamais le groupe.
+- Un texte lu dans un résultat d'outil, un message ou une ligne écrite hors d'un appel réel ne charge aucun groupe : l'état ne dérive que des appels réels du modèle.
+- Le noyau ne contient aucune écriture.
+- `verifierIntegrite()` (`registre.test.ts`) contrôle : un groupe valide pour chaque outil (champ `groupe` obligatoire, union fermée vérifiée à la compilation), noms de groupes uniques, chaque groupe chargeable non vide (registre complet), `charger_outils` dans le noyau, noyau sans écriture.
+
+**Ajouter un outil** : renseigner `groupe` (un nom de `GROUPES_OUTILS`). Une description qui cite un outil d'un autre groupe non noyau indique son groupe, sous la forme « (groupe Y, via charger_outils) ». **Ajouter un groupe** : une ligne dans `GROUPES_OUTILS` (`nom`, `libelle` d'une ligne, `toujoursCharge: false`), puis affecter ses outils. Le libellé entre dans le bloc système stable (texte fixe) : son ajout invalide le cache une fois.
+
+**Cache du préfixe.** Pour les modèles `anthropic/` (via OpenRouter), `cache_control` est posé sur les blocs stables du système et au niveau supérieur de la requête (`src/lib/seo/ai/outils-client.ts`, `CACHE_AUTOMATIQUE_ANTHROPIC`). Le préfixe Anthropic suit l'ordre outils, puis système, puis messages : la liste d'outils et les blocs stables doivent donc rester identiques octet pour octet d'un appel à l'autre. C'est le cas pour une même liste de groupes (couvert par les tests). Le bloc stable ne contient aucune date (la date du jour est dans le bloc dynamique). Le gain réel dépend du fournisseur que OpenRouter route : il n'est pas vérifiable sans vraie clé. Les jetons lus dans le cache sont rapportés (`usage.cachedTokens`) et tarifés au prix de lecture de cache. Charger un groupe change la liste envoyée et invalide donc une fois le cache.
+
+**Mesure** (`outils/mesure-definitions.test.ts`, qui affiche le tableau ; jetons estimés à 2,5 caractères par jeton). Colonne « Groupe seul » : outils du groupe, en plus du noyau.
+
+| Ensemble envoyé | Outils | Caractères | Jetons estimés |
+|---|---|---|---|
+| Noyau seul | 8 | 19 317 | 7 727 |
+| Groupe seul `positions-mots-cles` | 6 | 11 301 | 4 521 |
+| Groupe seul `trafic-audit` | 9 | 18 859 | 7 544 |
+| Groupe seul `concurrence-visibilite` | 6 | 10 755 | 4 302 |
+| Groupe seul `recommandations` | 6 | 6 044 | 2 418 |
+| Groupe seul `centre-autopilote` | 7 | 19 660 | 7 864 |
+| Groupe seul `taches-plan` | 6 | 12 508 | 5 004 |
+| Groupe seul `kanban-claude` | 8 | 15 964 | 6 386 |
+| Groupe seul `alertes-rapports` | 7 | 13 903 | 5 562 |
+| Groupe seul `redaction-contenu` | 4 | 8 572 | 3 429 |
+| Groupe seul `reglages-depenses` | 3 | 4 114 | 1 646 |
+| Groupe seul `suppressions` | 22 | 21 104 | 8 442 |
+| Avant le lot 7 : tout le registre, à chaque appel | 92 | 162 090 | 64 836 |
+| Invite système stable | — | 4 609 | 1 844 |
+| Après le lot 7 : noyau + invite stable | 8 | 23 926 | 9 571 |
+
+Coût d'entrée d'un appel simple (noyau + invite stable) à 2 $ par million de jetons : **0,0191 $**, contre **0,1334 $** avant le lot 7 (÷ 7), avant effet du cache. Objectif (au plus 0,03 $ par appel simple) atteint. Plafond du chat de 10 $ : environ 500 appels simples par mois, contre 75 avant.
+
 #### Jobs du worker et configuration
 
 - `chatTick` : voir « Jobs du worker ».
@@ -1628,7 +1698,7 @@ Les trois `lister_*` de lecture du dossier `taches/` servent à retrouver l'iden
 
 #### Organisation du code
 
-`src/lib/seo/chat/` : `types.ts` (statuts, limites, codes d'erreur, modèle par défaut), `store.ts` (conversations, messages, appels, transitions gardées, réglage du plafond), `moteur.ts` et `moteur-logique.ts` (boucle modèle → outils → modèle, flux d'événements), `budget.ts` (plafonds), `contexte.ts` (invite système en deux blocs), `masquage.ts` (masquage et bornage), `evenements.ts` (flux serveur → navigateur), `http.ts` (routes), `entretien.ts` et `reprise.ts` (entretien périodique), `outils/` (`contrat.ts`, `registre.ts`, `lecture/`, `actions/`, `taches/`). Routes : `src/app/api/seo/superviseur/chat/` (`conversations`, `conversations/[id]`, `conversations/[id]/messages`, `conversations/[id]/appels/[appelId]/confirmer` et `…/refuser`, `etat`). Écran : `src/components/seo/superviseur/chat/`. Recette locale avec faux modèle : `scripts/chat-recette/`. Tests : `*.test.ts` purs, `*.integration.test.ts` sur base SQLite temporaire.
+`src/lib/seo/chat/` : `types.ts` (statuts, limites, codes d'erreur, modèle par défaut), `store.ts` (conversations, messages, appels, transitions gardées, réglage du plafond), `moteur.ts` et `moteur-logique.ts` (boucle modèle → outils → modèle, flux d'événements), `budget.ts` (plafonds), `contexte.ts` (invite système en deux blocs), `masquage.ts` (masquage et bornage), `evenements.ts` (flux serveur → navigateur), `http.ts` (routes), `entretien.ts` et `reprise.ts` (entretien périodique), `outils/` (`contrat.ts`, `registre.ts`, `groupes.ts`, `charger-outils.ts`, `groupes-etat.ts`, `lecture/`, `actions/`, `taches/`). Routes : `src/app/api/seo/superviseur/chat/` (`conversations`, `conversations/[id]`, `conversations/[id]/messages`, `conversations/[id]/appels/[appelId]/confirmer` et `…/refuser`, `etat`). Écran : `src/components/seo/superviseur/chat/`. Recette locale avec faux modèle : `scripts/chat-recette/`. Tests : `*.test.ts` purs, `*.integration.test.ts` sur base SQLite temporaire.
 
 ### Bon à savoir
 
@@ -1807,7 +1877,7 @@ Le type `EmailAnalyzer` est l'unique point d'extension : un analyseur LLM (Claud
 | Envoi | Destinataires validés (zod), MIME construit côté serveur, `In-Reply-To` pour le fil ; identifiants SMTP chiffrés comme les autres secrets |
 | Robot d'audit | Garde SSRF (`src/lib/seo/audit/fetch-guard.ts`) : adresses du site seulement, ports 80 et 443, nom d'hôte résolu une fois et connexion sur l'adresse validée (aucune adresse privée), redirections revérifiées à chaque saut ; Chromium (rendu JavaScript) derrière un proxy local de filtrage (`render-proxy.ts`) ; identifiants HTTP des pages protégées chiffrés (AES-256-GCM, `src/lib/crypto.ts`), jamais renvoyés aux écrans ni journalisés, envoyés en Basic vers le domaine du site, en HTTPS seulement (sur http uniquement si l'adresse de départ du site est elle-même en http, et jamais après un passage de https à http) ; clé PageSpeed transmise par l'en-tête `X-Goog-Api-Key`, jamais dans l'adresse |
 | IA (OpenRouter) | `OPENROUTER_API_KEY` dans `.env` uniquement, jamais renvoyée aux écrans, journalisée ni citée dans une erreur ; plafond mensuel vérifié avant chaque appel ; le texte des pages web et des réponses tierces est une donnée délimitée dans les messages au modèle, jamais une instruction |
-| Discussion avec le superviseur | Écriture uniquement après confirmation serveur de l'utilisateur (résumé et coût calculés par le serveur, entrées enregistrées exécutées) ; résultats d'outils encadrés comme données non fiables ; secrets refusés à l'entrée (`ENTREE_SECRETE`) et masqués en sortie ; conversation rattachée à un site refusant les autres sites ; détail dans « Discussion avec le superviseur SEO (chat) » |
+| Discussion avec le superviseur | Écriture uniquement après confirmation serveur de l'utilisateur (résumé et coût calculés par le serveur, entrées enregistrées exécutées) ; résultats d'outils encadrés comme données non fiables ; secrets refusés à l'entrée (`ENTREE_SECRETE`) et masqués en sortie ; conversation rattachée à un site refusant les autres sites ; outil non chargé refusé avant toute ligne exécutable (`OUTIL_NON_CHARGE`), chargement de groupe sans aucun droit (« Outils chargés par groupes ») ; détail dans « Discussion avec le superviseur SEO (chat) » |
 | Droits Gmail | `gmail.modify` (lecture/statuts/archive) + `gmail.send` (réponses) |
 
 ## Choix techniques (et écarts avec le cahier des charges)

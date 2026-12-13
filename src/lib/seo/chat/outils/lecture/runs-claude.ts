@@ -61,6 +61,7 @@ const schemaRuns = z.object({
 
 export const lireRunsClaude = definirOutil({
   nom: "lire_runs_claude",
+  groupe: "kanban-claude",
   libelle: "Lecture des runs Claude",
   description:
     "Runs Claude (demandes confiées à Claude sur un dépôt : issue -> branche -> PR, analyses SEO, missions du superviseur, corrections de CI, vérifications de PR). " +
@@ -182,6 +183,7 @@ function resumerEchecsCi(texte: string | null): { nombre: number; noms: string[]
 
 export const lireRunClaude = definirOutil({
   nom: "lire_run_claude",
+  groupe: "kanban-claude",
   libelle: "Détail d'un run Claude",
   description:
     "Détail BORNÉ d'un run Claude par son id (donné par lire_runs_claude) : type, statut, titre, dépôt, branche, PR, issue, coût en dollars, tours, durée, mode d'authentification, " +
@@ -318,6 +320,7 @@ function dossierCourt(cwd: string | null): string | null {
 
 export const lireSessionsClaude = definirOutil({
   nom: "lire_sessions_claude",
+  groupe: "kanban-claude",
   libelle: "Lecture des sessions Claude",
   description:
     "Sessions Claude du PC (Claude Code, source LOCAL) et du cloud (claude.ai/code, source CLOUD) : MÉTADONNÉES seulement, jamais le contenu des échanges. " +

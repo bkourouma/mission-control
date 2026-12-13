@@ -86,10 +86,17 @@ export interface PortIa {
 
 // ── Registre d'outils ─────────────────────────────────────────
 
-/** Ce que le moteur utilise du registre (injectable). Réel : `trouverOutil` et `outilsPourApi` de `outils/registre.ts`. */
+/**
+ * Ce que le moteur utilise du registre (injectable). Réel : `trouverOutil`, `groupeDe` et `outilsPourApi` de `outils/registre.ts`.
+ * `trouver` et `groupeDe` portent sur le registre COMPLET (indépendants des groupes chargés) ; `pourApi` ne renvoie que les
+ * définitions des groupes demandés (noyau compris), triées par nom.
+ */
 export interface RegistreOutils {
   trouver(nom: string): OutilChat | undefined;
-  pourApi(): readonly OutilApi[];
+  /** Groupe de chargement de l'outil (`outils/groupes.ts`), ou `undefined` s'il est inconnu. */
+  groupeDe(nom: string): string | undefined;
+  /** Définitions envoyées au modèle pour cet ensemble de groupes chargés (le noyau est toujours inclus). */
+  pourApi(groupes: ReadonlySet<string>): readonly OutilApi[];
 }
 
 // ── Budget ────────────────────────────────────────────────────

@@ -52,6 +52,7 @@ function refusBorne(e: Entrees): ResultatEchec | null {
 
 export const reglerPlafond = definirOutil({
   nom: "regler_plafond",
+  groupe: "reglages-depenses",
   libelle: "Réglage d'un plafond de dépense",
   description:
     "Règle un plafond MENSUEL de dépense en dollars : « ia_mensuel » (plafond global des appels IA : analyses, rédaction, discussion…) " +

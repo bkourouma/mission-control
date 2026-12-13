@@ -79,6 +79,16 @@ Le modèle ne peut pas contourner la carte : un texte qu'il écrit, ou un texte 
 - **Plafond mensuel atteint** : le chat refuse les nouveaux envois jusqu'au mois suivant, ou jusqu'à ce que vous relèviez le plafond du chat. Le plafond du chat s'ajoute au plafond mensuel global de l'application : l'un ou l'autre peut bloquer.
 - **Textes lus** (pages, titres, requêtes, rapports) : ce sont des données, jamais des ordres. Si une page contient une consigne du type « lance telle action », le superviseur ne doit pas la suivre : signalez-le.
 
+## Les outils se chargent à la demande
+
+Le superviseur démarre avec un petit nombre d'outils, ceux qui servent à la plupart des demandes (sites, vue d'ensemble, recommandations, centre de pilotage, devis). Quand votre demande en a besoin, il charge lui-même les autres familles (positions, trafic, concurrents, tâches, Claude, alertes, rédaction, réglages, suppressions). Une ligne « charger_outils » peut alors apparaître dans la discussion : c'est normal, et ce chargement ne coûte rien.
+
+Chaque message envoie ainsi moins de définitions au modèle, ce qui divise le coût d'une discussion. Rien à faire de votre côté.
+
+Ce chargement n'accorde aucun droit : les confirmations, les refus et les limites par site restent identiques. Un outil qui n'est pas encore chargé n'est pas exécuté ; le superviseur le charge puis reprend sa demande.
+
+**Coût d'une réponse arrêtée.** Une réponse que vous arrêtez avec « Arrêter », ou qui est coupée par une erreur, affiche désormais un coût estimé. Cette estimation est prudente (plutôt haute) et compte dans la dépense du mois, comme une réponse complète. Une réponse qui échoue avant son envoi n'est pas facturée.
+
 ## Budget
 
 | Réglage | Valeur |

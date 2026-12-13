@@ -42,11 +42,12 @@ function concurrentsDe(texte: string): { domain: string; kind: "source" | "text"
 
 export const lireVisibiliteIa = definirOutil({
   nom: "lire_visibilite_ia",
+  groupe: "concurrence-visibilite",
   libelle: "Visibilité dans les assistants IA",
   description:
     "Visibilité d'UN site dans les réponses des assistants IA (ChatGPT, Perplexity, Gemini, Claude…) d'après les relevés déjà faits : taux de citation " +
     "global (part des réponses où le site est cité en source ou nommé), par moteur (modèle), tendance par rapport au relevé précédent complet, part de " +
-    "voix du site face aux concurrents suivis, historique des derniers relevés, questions suivies (promptId = identifiant qu'attend supprimer_invite_visibilite_ia, texte, active ou non, taux de citation de chacune dans " +
+    "voix du site face aux concurrents suivis, historique des derniers relevés, questions suivies (promptId = identifiant qu'attend supprimer_invite_visibilite_ia (groupe suppressions, via charger_outils), texte, active ou non, taux de citation de chacune dans " +
     "le dernier relevé), sentiment envers la marque, coût du dernier relevé et planification des relevés automatiques. À utiliser pour « ChatGPT cite-t-il " +
     "notre site ? ». `siteId` : id du site (lister_sites) ; null = site de la conversation. " +
     `\`limite\` : nombre de questions listées (1 à ${QUESTIONS_MAX}) ; null = ${QUESTIONS_DEFAUT}. \`avecExtraits\` : true = ajoute jusqu'à ${EXTRAITS_MAX} extraits ` +
@@ -221,6 +222,7 @@ const LIBELLE_ASSISTANT: Record<string, string> = { chatgpt: "ChatGPT", perplexi
 
 export const lireRobotsEtReferentsIa = definirOutil({
   nom: "lire_robots_et_referents_ia",
+  groupe: "concurrence-visibilite",
   libelle: "Robots et visites venues des assistants IA",
   description:
     "Passages des ROBOTS sur UN site (GPTBot, ClaudeBot, PerplexityBot, Googlebot, Bingbot…) et visites HUMAINES venues des assistants IA (ChatGPT, " +

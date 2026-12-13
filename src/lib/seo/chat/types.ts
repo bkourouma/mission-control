@@ -161,6 +161,7 @@ export const CHAT_TOOL_ERROR_CODES = [
   "ENTREE_SECRETE", // les entrées contenaient quelque chose qui ressemble à un secret : refusé, jamais stocké ni exécuté
   "ENTREE_TROP_GRANDE", // entrées trop volumineuses pour être conservées
   "OUTIL_INCONNU", // nom d'outil qui n'existe pas
+  "OUTIL_NON_CHARGE", // l'outil existe mais son groupe n'est pas chargé dans cette conversation (appeler charger_outils)
   "NON_AUTORISE", // l'outil ne peut pas agir sur ce site / cet objet
   "INTROUVABLE", // l'objet visé n'existe pas
   "DEVIS_REQUIS", // action payante sans devis confirmé

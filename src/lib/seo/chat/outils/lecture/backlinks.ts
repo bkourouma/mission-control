@@ -87,6 +87,7 @@ async function liensDe(prisma: Prisma, snapshotId: string) {
 
 export const lireBacklinks = definirOutil({
   nom: "lire_backlinks",
+  groupe: "concurrence-visibilite",
   libelle: "Backlinks d'un site",
   description:
     "Liens entrants (backlinks) d'UN site d'après les instantanés déjà enregistrés (aucun relevé payant n'est lancé). `vue` choisit le détail : " +
@@ -94,7 +95,7 @@ export const lireBacklinks = definirOutil({
     "liens et domaines vus pour la première fois dans les 30 derniers jours, courbe des 6 derniers instantanés, ancres les plus fréquentes ; " +
     "« domaines » = domaines référents principaux (rang, nombre de liens, première apparition) avec nouveaux et perdus depuis l'instantané précédent ; " +
     "« liens » = liens nouveaux et perdus depuis l'instantané précédent, puis liens les mieux classés (source, cible, ancre, dofollow) ; " +
-    "« desaveux » = liens et domaines désavoués (fichier de désaveu ; chaque entrée porte son `id`, l'entryId qu'attend supprimer_entree_desaveu). À utiliser pour « combien de backlinks gagnés ce mois-ci ? ». " +
+    "« desaveux » = liens et domaines désavoués (fichier de désaveu ; chaque entrée porte son `id`, l'entryId qu'attend supprimer_entree_desaveu (groupe suppressions, via charger_outils)). À utiliser pour « combien de backlinks gagnés ce mois-ci ? ». " +
     "`siteId` : id du site (lister_sites) ; null = site de la conversation. " +
     `\`limite\` : taille de la liste principale (1 à ${LIMITE_MAX}) ; null = ${LIMITE_DEFAUT} (les listes « nouveaux » et « perdus » montrent au plus ${LIMITE_SECONDAIRE} éléments, le total est donné). Les comparaisons sont approximatives quand un instantané ne garde ` +
     "qu'une partie des liens (champ `approximatif`). Si aucun instantané n'existe, la réponse est vide : un relevé se lance depuis l'écran Backlinks.",

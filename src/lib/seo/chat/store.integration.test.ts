@@ -338,6 +338,37 @@ describe("appels d'outils : enregistrement", () => {
     expect(invalide).toMatchObject({ status: "ECHOUE", errorCode: "ENTREES_INVALIDES" });
     expect((await ligneAppel(invalide.id)).finishedAt).toEqual(NOW);
   });
+
+  it("refus d'emblée (outil non chargé) : ligne créée directement ECHOUE, entrées non conservées, jamais confirmable ni exécutable", async () => {
+    const { c, m } = await nouveauMessage();
+    const refus = { code: "OUTIL_NON_CHARGE" as const, message: `Outil non chargé ${JETON}`, resultat: `Résultat rendu au modèle ${JETON}` };
+    const ligne = await appel(m.id, "nc", { entrees: { secret: JETON, a: 1 }, statutInitial: undefined, refus, coutEstimeUsd: 3 });
+    expect(ligne).toMatchObject({ status: "ECHOUE", errorCode: "OUTIL_NON_CHARGE", inputs: {}, estimatedCostUsd: null });
+    const brute = await ligneAppel(ligne.id);
+    expect(brute).toMatchObject({ status: "ECHOUE", errorCode: "OUTIL_NON_CHARGE", inputsJson: "{}", finishedAt: NOW });
+    expect(brute.errorMessage).toContain("Outil non chargé");
+    expect(brute.resultJson).toContain("Résultat rendu au modèle");
+    expect(JSON.stringify(brute)).not.toContain(JETON); // message et résultat masqués
+    // Aucune transition possible depuis ECHOUE (statut final).
+    expect(await s.confirmerAppelOutil(ligne.id, c.id, deps)).toBeNull();
+    expect(await s.demarrerAppelOutil(ligne.id, deps)).toBeNull();
+    expect(await s.listerAppelsEnAttente(c.id, deps)).toEqual([]);
+    expect((await ligneAppel(ligne.id)).status).toBe("ECHOUE");
+    // Le refus prime sur un statut initial fourni par erreur.
+    expect(await appel(m.id, "nc2", { refus, statutInitial: "EN_COURS" })).toMatchObject({ status: "ECHOUE", errorCode: "OUTIL_NON_CHARGE" });
+    // Idempotence inchangée : la ligne existante est renvoyée telle quelle.
+    const encore = await appel(m.id, "nc", { refus: { ...refus, code: "ERREUR" } });
+    expect(encore).toMatchObject({ id: ligne.id, errorCode: "OUTIL_NON_CHARGE" });
+    expect(await db.prisma.seoChatToolCall.count({ where: { messageId: m.id } })).toBe(2);
+    const existante = await appel(m.id, "a1");
+    expect(await appel(m.id, "a1", { refus, statutInitial: undefined })).toMatchObject({ id: existante.id, status: "A_CONFIRMER" });
+  });
+
+  it("ni statut initial ni refus : erreur de programmation, aucune ligne", async () => {
+    const { m } = await nouveauMessage();
+    await expect(appel(m.id, "x", { statutInitial: undefined })).rejects.toThrow(/statut initial ou refus obligatoire/);
+    expect(await db.prisma.seoChatToolCall.count({ where: { messageId: m.id } })).toBe(0);
+  });
 });
 
 describe("appels d'outils : transitions gardées", () => {

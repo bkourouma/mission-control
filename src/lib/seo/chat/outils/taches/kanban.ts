@@ -45,7 +45,7 @@ const PRIORITES = ["LOW", "NORMAL", "HIGH", "URGENT"] as const;
 const LIBELLES_COLONNES: Record<(typeof COLONNES)[number], string> = { TODO: "À faire", DOING: "En cours", BLOCKED: "Bloqué", DONE: "Fait" };
 
 const projetId = z.string().min(1).max(100).describe("Identifiant du projet (champ id d'un projet de lire_projets, vue projets).");
-const carteId = z.string().min(1).max(100).describe("Identifiant de la carte (champ id d'une carte de lire_projets, vue cartes).");
+const carteId = z.string().min(1).max(100).describe("Identifiant de la carte (champ id d'une carte de lire_projets (groupe kanban-claude, via charger_outils), vue cartes).");
 const jour = z
   .string()
   .max(10)
@@ -76,6 +76,7 @@ function libelleColonne(c: string): string {
 
 export const creerCarte = definirOutil({
   nom: "creer_carte",
+  groupe: "kanban-claude",
   libelle: "Création d'une carte du kanban",
   description:
     "Crée une carte dans le kanban d'un projet (écran « Projets »), en bas de la colonne choisie. À utiliser quand l'utilisateur veut suivre un travail dans un projet. " +
@@ -145,6 +146,7 @@ export const creerCarte = definirOutil({
 
 export const modifierCarte = definirOutil({
   nom: "modifier_carte",
+  groupe: "kanban-claude",
   libelle: "Modification ou déplacement d'une carte du kanban",
   description:
     "Modifie une carte du kanban et/ou la déplace. Retrouvez son identifiant avec lire_projets (vue cartes, champ id ; le rang dans la colonne est le champ rang). Chaque champ à null signifie « ne pas modifier » ; au moins un champ doit être renseigné. " +
@@ -200,6 +202,7 @@ export const modifierCarte = definirOutil({
 
 export const supprimerCarte = definirOutil({
   nom: "supprimer_carte",
+  groupe: "suppressions",
   libelle: "Suppression d'une carte du kanban",
   description:
     "Supprime définitivement une carte du kanban. IRRÉVERSIBLE : l'utilisateur doit confirmer sur une carte avant que quoi que ce soit soit supprimé ; " +

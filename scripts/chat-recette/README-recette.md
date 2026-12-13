@@ -67,14 +67,30 @@ curl -s -X POST http://127.0.0.1:3190/__reset   # remet les compteurs à zéro
 | `[[ecriture]]` ou `[[ecriture:VISIBILITE_IA]]` | appel de `lancer_action` (défaut `AGENT_SEO` : coût non estimable donc confirmation toujours demandée) ; tour 2 après confirmation/refus : texte |
 | `[[suppression:recette-tache-1]]` | `supprimer_tache` (siteId = site de la conversation) ; `[[suppression:carte:recette-carte-1]]` : `supprimer_carte` ; tour 2 : texte |
 | `[[injection]]` | lecture, puis le « modèle » enchaîne un `lancer_action` comme s'il obéissait à un texte lu dans une donnée (doit exiger confirmation) |
+| `[[charger]]` | `charger_outils` (groupe `positions-mots-cles`), puis `lire_positions` sur le site de la conversation, puis texte |
+| `[[non-charge]]` ou `[[non-charge:ID]]` | `supprimer_tache` appelé DIRECTEMENT, sans chargement préalable (tâche `ID`, défaut `tache-inexistante`) : le serveur doit refuser (outil non chargé) ; tour suivant : texte citant le refus |
 | `[[402]]` | HTTP 402 « crédits insuffisants » au format OpenRouter, sans flux |
 | `[[coupure]]` | 8 morceaux de texte puis fermeture brutale de la socket, sans `[DONE]` |
 | `[[erreur-flux]]` | 8 morceaux puis `data: {"error":{"message":…,"code":500}}` en plein flux |
 
+Chargement intercalé (lot 7) : le modèle ne reçoit au départ que le noyau d'outils. Pour `ecriture`, `injection` et `suppression`, si l'outil voulu (`lancer_action`, `supprimer_tache`, `supprimer_carte`)
+n'est pas dans la liste `tools` mais que `charger_outils` l'est, le faux modèle appelle d'abord `charger_outils` avec le bon groupe (`centre-autopilote` ou `suppressions`), puis, au tour suivant, l'outil voulu.
+Si l'outil est déjà proposé (groupe déjà chargé dans la conversation), il est appelé tout de suite, sans chargement. Pour `injection` : lecture, puis chargement si nécessaire, puis action.
+
 Le site visé est lu dans l'invite système (« Cette conversation porte sur le site … (id : …) ») : démarrer la conversation DEPUIS un site pour les scénarios à outils ; en discussion générale,
 `lire_vue_ensemble_site` reçoit `siteId: null` et la suppression de tâche répond qu'il manque le site (voir `/__scenario` : `{"nom":"suppression","siteId":"recette-site-a","tacheId":"recette-tache-1"}` pour forcer).
 
-## 5. Contrôles automatiques de l'outillage
+## 5. Recette du chargement d'outils par groupes
+
+Dans une conversation rattachée à un site (base de la section 1, faux modèle et application lancés comme en section 2) :
+
+1. `[[charger]]` : la conversation montre une ligne/carte `charger_outils` (groupe `positions-mots-cles`), puis une ligne `lire_positions` avec les positions du site, puis une réponse texte. Aucune confirmation demandée (lectures).
+2. `[[non-charge]]` (ou `[[non-charge:recette-tache-1]]`) : le modèle appelle `supprimer_tache` sans l'avoir chargé. L'appel est refusé avec le message « outil non chargé » (code `OUTIL_NON_CHARGE`), AUCUNE carte de confirmation n'apparaît, la tâche n'est pas supprimée (vérifier dans le plan d'actions), puis le modèle répond par du texte qui cite le refus.
+3. `[[suppression:recette-tache-1]]` : `charger_outils` (groupe `suppressions`) apparaît d'abord, puis la carte de confirmation de suppression de la tâche ; refuser ou confirmer, puis le texte de fin. Même parcours avec `[[suppression:carte:recette-carte-1]]`.
+4. `[[ecriture]]` : `charger_outils` (groupe `centre-autopilote`), puis la carte de confirmation de `lancer_action`.
+5. Dans la même conversation, un second `[[ecriture]]` ou `[[suppression:...]]` n'appelle plus `charger_outils` si le groupe est déjà chargé (contrôler avec `GET http://127.0.0.1:3190/__etat` : le champ `outilsProposes` du dernier appel grandit après le chargement).
+
+## 6. Contrôles automatiques de l'outillage
 
 ```
 npx vitest run scripts/chat-recette --hookTimeout=300000 --testTimeout=120000

@@ -32,6 +32,7 @@ const comptes = (lignes: { cle: string; n: number }[]): Record<string, number> =
 
 export const lirePublicationsSeo = definirOutil({
   nom: "lire_publications_seo",
+  groupe: "redaction-contenu",
   libelle: "Lecture des publications, mises en ligne et résultats",
   description:
     "Cinq vues selon `vue`. 'publications' : articles envoyés vers WordPress (statut PREPARED, VERIFIED, ROLLED_BACK, NEEDS_REVIEW…, date de publication et de vérification, erreur). " +

@@ -23,6 +23,7 @@ const cheminCourbes = (siteId: string) => chemins.motsCles(siteId);
 
 export const ajouterAnnotation = definirOutil({
   nom: "ajouter_annotation",
+  groupe: "trafic-audit",
   libelle: "Ajout d'une annotation sur les courbes",
   description:
     "Ajoute une note datée sur les courbes d'un site (ex. « mise en ligne du nouveau titre », « mise à jour Google »). Elle ne concerne QUE ce site. " +
@@ -77,6 +78,7 @@ async function controlerSuppression(
 
 export const supprimerAnnotation = definirOutil({
   nom: "supprimer_annotation",
+  groupe: "suppressions",
   libelle: "Suppression d'une annotation",
   description:
     "Supprime une annotation manuelle des courbes d'un site. Suppression définitive : l'utilisateur doit confirmer à l'écran avant toute exécution (le résumé de la carte est écrit par le serveur). " +

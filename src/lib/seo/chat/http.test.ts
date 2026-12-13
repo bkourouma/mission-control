@@ -68,7 +68,11 @@ describe("erreurEnReponse", () => {
     const r = erreurEnReponse(new Error("secret technique"));
     expect(r.status).toBe(500);
     expect(await r.json()).toEqual({ error: "Erreur interne du serveur.", code: "ERREUR" });
-    expect(spy).toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledTimes(1);
+    const args = spy.mock.calls[0] ?? [];
+    expect(args).toHaveLength(1);
+    expect(typeof args[0]).toBe("string");
+    expect(args[0]).toContain("Error");
     spy.mockRestore();
   });
 });
@@ -96,6 +100,24 @@ describe("corps et paramètres", () => {
     await expect(lireCorps(req("{oups"), corpsPlafondSchema)).rejects.toBeInstanceOf(HttpError);
     await expect(lireCorps(req(""), corpsPlafondSchema)).rejects.toBeInstanceOf(HttpError);
     await expect(lireCorps(req(""), corpsPlafondSchema.partial(), { facultatif: true })).resolves.toEqual({});
+  });
+  it("lireCorps : corps de plus de 64 Ko -> 413 sans analyse (déclaré ou en flux)", async () => {
+    const gros = JSON.stringify({ plafondUsd: 1, x: "a".repeat(70 * 1024) });
+    const e1 = await lireCorps(new Request("http://x/", { method: "POST", body: gros }), corpsPlafondSchema).catch((e) => e);
+    expect(e1).toBeInstanceOf(HttpError);
+    expect((e1 as HttpError).status).toBe(413);
+    const flux = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array(40 * 1024));
+        c.enqueue(new Uint8Array(40 * 1024));
+        c.close();
+      },
+    });
+    const e2 = await lireCorps(new Request("http://x/", { method: "POST", body: flux, duplex: "half" } as RequestInit), corpsPlafondSchema).catch((e) => e);
+    expect((e2 as HttpError).status).toBe(413);
+    const r = erreurEnReponse(e1);
+    expect(r.status).toBe(413);
+    expect((await r.json()).code).toBe("CORPS_TROP_GRAND");
   });
   it("paramètres de liste", () => {
     expect(lireParametresListe(new URL("http://x/y"))).toEqual({ archivees: false });

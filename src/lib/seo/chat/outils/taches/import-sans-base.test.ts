@@ -15,7 +15,7 @@ describe("import des outils de tâches", () => {
   it("n'ouvre ni ne crée aucune base (taches, registre)", async () => {
     process.env.DATABASE_URL = `file:${fichier}`;
     const taches = await import("./index");
-    expect(taches.OUTILS_TACHES.length).toBeGreaterThan(50);
+    expect(taches.OUTILS_TACHES.length).toBeGreaterThan(35);
     const registre = await import("../registre");
     expect(registre.verifierIntegrite).toBeTypeOf("function");
     expect(existsSync(fichier)).toBe(false);

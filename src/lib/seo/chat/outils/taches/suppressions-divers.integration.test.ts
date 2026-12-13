@@ -49,6 +49,7 @@ const ctx = (siteId: string | null = null, extra: Partial<ContexteOutil> = {}): 
   acteur: "CHAT",
   siteId,
   plafondConfirmeUsd: null,
+  confirme: false,
   ...extra,
 });
 
@@ -92,11 +93,9 @@ describe("intégrité du registre", () => {
       "lister_elements_liste_mots_cles",
       "supprimer_liste_mots_cles",
       "retirer_element_liste_mots_cles",
-      "lister_invites_visibilite_ia",
       "supprimer_invite_visibilite_ia",
       "lister_controles_audit_personnalises",
       "supprimer_controle_audit_personnalise",
-      "lister_entrees_desaveu",
       "supprimer_entree_desaveu",
     ]);
   });
@@ -269,7 +268,7 @@ describe("retirer_element_liste_mots_cles", () => {
 
 // ── Invites de visibilité dans les IA ─────────────────────────
 
-describe("lister_invites_visibilite_ia et supprimer_invite_visibilite_ia", () => {
+describe("supprimer_invite_visibilite_ia", () => {
   const mkInvite = (siteId: string, text: string, active = true) => db.prisma.seoAiPrompt.create({ data: { siteId, text, active } });
   const mkReleve = async (siteId: string, promptId: string, n: number) => {
     const run = await db.prisma.seoAiVisibilityRun.create({ data: { siteId, state: "DONE" } });
@@ -279,15 +278,6 @@ describe("lister_invites_visibilite_ia et supprimer_invite_visibilite_ia", () =>
     return run;
   };
   const compter = () => db.prisma.seoAiPrompt.count();
-
-  it("lecture : id, texte, actif", async () => {
-    const site = await mkSite("a.test");
-    await mkInvite(site.id, "Meilleur syndic à Abidjan ?", false);
-    const r = await lancerOutil(o.listerInvitesVisibiliteIa, { siteId: site.id, limite: null }, ctx());
-    expect(r.ok).toBe(true);
-    if (r.ok) expect(r.texteModele).toContain("Meilleur syndic");
-    attendreEchec(await lancerOutil(o.listerInvitesVisibiliteIa, { siteId: "inconnu", limite: null }, ctx()), "INTROUVABLE");
-  });
 
   it("confirmation avec le texte et le nombre de réponses conservées ; la suppression détache les réponses sans les perdre", async () => {
     const site = await mkSite("a.test");
@@ -417,18 +407,9 @@ describe("lister_controles_audit_personnalises et supprimer_controle_audit_perso
 
 // ── Liste de désaveu ──────────────────────────────────────────
 
-describe("lister_entrees_desaveu et supprimer_entree_desaveu", () => {
+describe("supprimer_entree_desaveu", () => {
   const mkEntree = (siteId: string, value: string, type = "domain") => db.prisma.seoDisavow.create({ data: { siteId, type, value, note: "spam" } });
   const compter = () => db.prisma.seoDisavow.count();
-
-  it("lecture : id, type, cible", async () => {
-    const site = await mkSite("a.test");
-    await mkEntree(site.id, "spam.example");
-    const r = await lancerOutil(o.listerEntreesDesaveu, { siteId: site.id, limite: null }, ctx());
-    expect(r.ok).toBe(true);
-    if (r.ok) expect(r.texteModele).toContain("spam.example");
-    attendreEchec(await lancerOutil(o.listerEntreesDesaveu, { siteId: "inconnu", limite: null }, ctx()), "INTROUVABLE");
-  });
 
   it("confirmation avec la cible (domaine ou page) ; retire seulement cette ligne, rien n'est envoyé", async () => {
     const site = await mkSite("a.test");

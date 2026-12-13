@@ -61,6 +61,7 @@ export const lireConcurrents = definirOutil({
     "adresse courte, titre, date) : utile pour savoir ce que publient les concurrents. `siteId` : id du site (lister_sites) ; null = site de la " +
     "conversation. `domaine` : domaine d'un concurrent (ex. « concurrent.com »), null = tous. " +
     `\`limite\` : taille des listes (1 à ${LIMITE_MAX}, 5 au plus pour la vue historique) ; null = ${LIMITE_DEFAUT}. \`jours\` : fenêtre de la vue « pages » (1 à ${JOURS_MAX}) ; null = ${JOURS_DEFAUT}. ` +
+    "Chaque concurrent (vues resume et historique) porte son `id` : c'est le concurrentId qu'attend retirer_concurrent. " +
     "L'écart de mots-clés (mots-clés des concurrents que le site n'a pas) n'est pas enregistré : il se calcule à la demande depuis l'écran Concurrents " +
     "(appel payant), cet outil ne le fournit pas. Aucune collecte n'est lancée : un mois sans instantané reste vide.",
   genre: "LECTURE",
@@ -90,7 +91,7 @@ export const lireConcurrents = definirOutil({
         where: { siteId: site.id, ...filtreDomaine },
         orderBy: [{ domain: "asc" }],
         take: vue === "pages" ? CONCURRENTS_MAX : vue === "historique" ? Math.min(limite, HISTORIQUE_CONCURRENTS_MAX) : limite,
-        select: { domain: true, name: true, sitemapCheckedAt: true, sitemapStatus: true },
+        select: { id: true, domain: true, name: true, sitemapCheckedAt: true, sitemapStatus: true },
       }),
     ]);
 
@@ -139,7 +140,7 @@ export const lireConcurrents = definirOutil({
     const parDomaine = new Map<string, InstantaneConcurrent[]>(lots.map((l, i) => [domaines[i] as string, l]));
 
     if (vue === "historique") {
-      const elements = concurrents.map((c) => ({ domaine: c.domain, nom: extrait(c.name, 80), mois: (parDomaine.get(c.domain) ?? []).slice(0, MOIS_HISTORIQUE).map(mesures).reverse() }));
+      const elements = concurrents.map((c) => ({ id: c.id, domaine: c.domain, nom: extrait(c.name, 80), mois: (parDomaine.get(c.domain) ?? []).slice(0, MOIS_HISTORIQUE).map(mesures).reverse() }));
       const total = instantanes.length;
       return reussite(
         { site: identite, vue, concurrents: listeBornee(elements, totalConcurrents), instantanesLus: total, note: total === 0 ? "Aucun instantané mensuel enregistré pour ces concurrents." : null },
@@ -157,8 +158,9 @@ export const lireConcurrents = definirOutil({
     const elements = concurrents.map((c) => {
       const [dernier, avant] = parDomaine.get(c.domain) ?? [];
       return {
+        id: c.id,
         domaine: extrait(c.domain, 80),
-        nom: extrait(c.name, 80),
+        nom: extrait(c.name, 40),
         dernierInstantane: dernier ? mesures(dernier) : null,
         variationDepuisLeMoisPrecedent: dernier && avant ? { precedentMois: avant.month, traficPct: variationPct(dernier.organicTraffic, avant.organicTraffic), motsClesPct: variationPct(dernier.keywordsCount, avant.keywordsCount), top10Delta: dernier.top10 !== null && avant.top10 !== null ? dernier.top10 - avant.top10 : null, domainesReferentsDelta: dernier.referringDomains !== null && avant.referringDomains !== null ? dernier.referringDomains - avant.referringDomains : null } : null,
         pagesSurveillees: nbPages.get(c.domain) ?? 0,

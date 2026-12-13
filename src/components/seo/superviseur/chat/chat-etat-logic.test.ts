@@ -3,6 +3,7 @@ import type { ChatEvent } from "@/lib/seo/chat/evenements";
 import { CHAT_LIMITS } from "@/lib/seo/chat/types";
 import {
   ETAT_INITIAL,
+  afficherSquelette,
   RESUME_APPEL_INTERROMPU,
   appelExpire,
   appelParId,
@@ -531,5 +532,24 @@ describe("corrections du vérificateur", () => {
     const etat: ChatFilState = { ...etatPourConversation("c1"), messages: [m] };
     expect(appelParId(etat, "a")?.libelle).toBe("Lecture des positions");
     expect(appelParId(etat, "b")?.libelle).toBe("Lire positions");
+  });
+});
+
+describe("afficherSquelette (non-régression recette : première phrase d'une nouvelle conversation)", () => {
+  const base = { conversationId: "c1", enAttenteAdresse: false, detailEnAttente: true, detailArrive: false, detailAMessages: false, state: { messages: [] as ChatFilState["messages"], dernierEnvoi: null, phase: "repos" as const } };
+  const message = { id: "m", role: "UTILISATEUR" } as ChatFilState["messages"][number];
+  it("squelette tant que le détail charge et que le fil est vide", () => {
+    expect(afficherSquelette(base)).toBe(true);
+  });
+  it("pas de squelette par-dessus le message envoyé et la réponse en flux, même si le détail n'est pas encore arrivé", () => {
+    expect(afficherSquelette({ ...base, state: { messages: [message], dernierEnvoi: "Bonjour", phase: "flux" } })).toBe(false);
+  });
+  it("pas de squelette sans conversation ou en attente de l'adresse", () => {
+    expect(afficherSquelette({ ...base, conversationId: null })).toBe(false);
+    expect(afficherSquelette({ ...base, enAttenteAdresse: true })).toBe(false);
+  });
+  it("détail arrivé mais pas encore posé dans le fil : squelette (pas d'éclair d'accueil)", () => {
+    expect(afficherSquelette({ ...base, detailEnAttente: false, detailArrive: true, detailAMessages: true })).toBe(true);
+    expect(afficherSquelette({ ...base, detailEnAttente: false, detailArrive: true, detailAMessages: false })).toBe(false);
   });
 });

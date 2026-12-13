@@ -17,7 +17,7 @@ interface SortieIdees {
   idees: Liste<{ titre: string; scoreOpportunite: number | null; siteId: string }>;
 }
 
-const tEntrees = { siteId: null, statut: null, priorite: null, echeance: null, limite: null };
+const tEntrees = { siteId: null, statut: null, priorite: null, type: null, echeance: null, limite: null };
 const iEntrees = { siteId: null, statut: null, source: null, priorite: null, type: null, limite: null };
 
 let base: BaseTest;
@@ -76,6 +76,17 @@ describe("lire_taches_seo", () => {
     expect(urgent.taches.total).toBe(1);
   });
 
+  it("renvoie id et siteId (pour modifier_tache / supprimer_tache) et filtre par type", async () => {
+    const d = await donneesDe<SortieTaches>(lireTachesSeo, { ...tEntrees, siteId: alpha, echeance: "en_retard" }, base.contexte());
+    const [t] = d.taches.elements as unknown as { id: string; siteId: string; type: string }[];
+    const ligne = await base.prisma.seoTask.findFirstOrThrow({ where: { siteId: alpha, title: "En retard" } });
+    expect(t.id).toBe(ligne.id);
+    expect(t.siteId).toBe(alpha);
+    expect(t.type).toBe(ligne.type);
+    const aucun = await donneesDe<SortieTaches>(lireTachesSeo, { ...tEntrees, siteId: alpha, type: "links" }, base.contexte());
+    expect(aucun.taches.total).toBe(0);
+  });
+
   it("borne la liste, trie par échéance et couvre tous les sites sans portée", async () => {
     const d = await donneesDe<SortieTaches>(lireTachesSeo, { ...tEntrees, limite: 2 }, base.contexte());
     expect(d.taches).toMatchObject({ total: 5, affiches: 2, tronque: true });
@@ -105,6 +116,13 @@ describe("lire_idees_seo", () => {
     expect(JSON.stringify(d)).not.toContain("SECRET-DEDUP-1");
     const l = await lancerComplet(lireIdeesSeo, { ...iEntrees, siteId: alpha }, base.contexte());
     expect(l.texteModele).not.toContain("SECRET-DEDUP-1");
+  });
+
+  it("renvoie id et siteId (pour creer_tache_depuis_idee / ecarter_idee_seo)", async () => {
+    const d = await donneesDe<SortieIdees>(lireIdeesSeo, { ...iEntrees, siteId: alpha, statut: "NEW", priorite: "high" }, base.contexte());
+    const [i] = d.idees.elements as unknown as { id: string; siteId: string; titre: string }[];
+    const ligne = await base.prisma.seoIdea.findFirstOrThrow({ where: { siteId: alpha, title: "Idée forte" } });
+    expect(i).toMatchObject({ id: ligne.id, siteId: alpha, titre: "Idée forte" });
   });
 
   it("filtre, borne, vide et portée", async () => {

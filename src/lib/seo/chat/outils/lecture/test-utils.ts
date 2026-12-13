@@ -89,6 +89,7 @@ export async function creerBaseTest(prefixe: string): Promise<BaseTest> {
       acteur: CHAT_ACTEUR,
       siteId: null,
       plafondConfirmeUsd: null,
+      confirme: false,
       ...surcharge,
     }),
     fermer: async () => {

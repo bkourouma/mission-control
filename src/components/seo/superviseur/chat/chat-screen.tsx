@@ -16,6 +16,7 @@ import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { BudgetBandeau } from "./budget-bandeau";
 import { BudgetDialog } from "./budget-dialog";
+import { afficherSquelette } from "./chat-etat-logic";
 import { titreAffiche } from "./chat-formats";
 import { LIBELLES } from "./chat-libelles";
 import { ConversationsPanel } from "./conversations-panel";
@@ -38,10 +39,14 @@ export function ChatScreen() {
   const erreurDetail = conversationId !== null && detailQuery.isError ? detailQuery.error : null;
   const introuvable = erreurDetail instanceof ApiError && erreurDetail.status === 404;
   // Le détail est arrivé mais pas encore posé dans le fil (un rendu) : évite un éclair d'écran d'accueil.
-  const chargement =
-    conversationId !== null &&
-    !d.enAttenteAdresse &&
-    (detailQuery.isPending || (detail !== undefined && state.messages.length === 0 && detail.messages.length > 0 && state.dernierEnvoi === null && state.phase === "repos"));
+  const chargement = afficherSquelette({
+    conversationId,
+    enAttenteAdresse: d.enAttenteAdresse,
+    detailEnAttente: detailQuery.isPending,
+    detailArrive: detail !== undefined,
+    detailAMessages: (detail?.messages.length ?? 0) > 0,
+    state,
+  });
 
   const choisirExemple = (exemple: string) => {
     setTexte(exemple);

@@ -16,7 +16,11 @@ import { CHAT_LIMITS, type ChatToolErrorCode } from "./types";
 // Propres à la couche du chat : les modules partagés (`masque.ts`, `claude-run-events.ts`) ne sont pas modifiés.
 
 const MOTIFS_VALEUR: RegExp[] = [
-  /\bsk-[A-Za-z0-9][A-Za-z0-9_-]{19,}/g, // OpenRouter (sk-or-v1-…), OpenAI (sk-…, sk-proj-…), Anthropic (sk-ant-…)
+  // Clés « sk- » : préfixes connus (OpenRouter sk-or-v1-, Anthropic sk-ant-, OpenAI sk-proj- / sk-svcacct- / sk-admin- / sk-None-) OU clé OpenAI
+  // classique = 20 caractères alphanumériques et plus SANS tiret. Un slug de page ou de dossier (`sk-chaussures-de-sport-enfant-ivoire`) a
+  // des tirets de mots et ne correspond à aucun des deux : il n'est plus masqué à tort.
+  /\bsk-(?:or-v1|ant|proj|svcacct|admin|None)-[A-Za-z0-9_-]{16,}/g,
+  /\bsk-[A-Za-z0-9]{20,}(?![A-Za-z0-9-])/g,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // jetons GitHub (ghp_, gho_, ghu_, ghs_, ghr_)
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, // JWT
@@ -28,11 +32,24 @@ const MOTIFS_VALEUR: RegExp[] = [
 // « NOM_KEY=valeur », « NOM_TOKEN: valeur » (nom en majuscules : le nom reste visible, la valeur disparaît).
 const AFFECTATION_MAJUSCULE = /\b([A-Z][A-Z0-9]*_(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD))(\s*[=:]\s*)(["']?)[^\s"']{6,}\3/g;
 
+/**
+ * Paramètres INOFFENSIFS dont le nom contient « token » : `token_type=Bearer` (type du jeton, pas le jeton). Le module partagé
+ * (`redactSecrets`, motif ASSIGNED_SECRET : nom contenant TOKEN + valeur de 6 caractères et plus) les masquerait, et `serialiserEntrees`
+ * refuserait alors l'appel (ENTREE_SECRETE) pour une simple URL `https://exemple.ci/oauth?token_type=Bearer&x=1`.
+ * Ne pouvant pas modifier ce module partagé, on remplace le NOM par un repère neutre avant `maskSecrets`, puis on le restaure :
+ * la valeur n'est alors plus prise pour l'affectation d'un secret. Une vraie affectation (`access_token=…`, `token=…`) n'est pas concernée.
+ */
+const PARAMETRE_INOFFENSIF = /\btoken_type(?=\s*[=:])/gi;
+const REPERE_PARAMETRE = /\u0001(\d+)\u0001/g;
+
 /** Masque un texte : secrets courants du projet (`maskSecrets`) puis motifs propres au chat. */
 export function masquerTexte(texte: string): string {
-  let sortie = maskSecrets(texte);
+  const gardes: string[] = [];
+  const protege = texte.replace(PARAMETRE_INOFFENSIF, (m) => `\u0001${gardes.push(m) - 1}\u0001`);
+  let sortie = maskSecrets(protege);
   for (const motif of MOTIFS_VALEUR) sortie = sortie.replace(motif, "[masqué]");
-  return sortie.replace(AFFECTATION_MAJUSCULE, (_m, nom: string, sep: string, guillemet: string) => `${nom}${sep}${guillemet}[masqué]${guillemet}`);
+  sortie = sortie.replace(AFFECTATION_MAJUSCULE, (_m, nom: string, sep: string, guillemet: string) => `${nom}${sep}${guillemet}[masqué]${guillemet}`);
+  return gardes.length === 0 ? sortie : sortie.replace(REPERE_PARAMETRE, (m, i: string) => gardes[Number(i)] ?? m);
 }
 
 // ── Noms de clés secrets ──────────────────────────────────────
@@ -54,10 +71,23 @@ const FRAGMENTS_SECRETS = [
 /** Noms trop courts pour être cherchés en fragment : la clé entière doit les égaler. */
 const NOMS_SECRETS_EXACTS = new Set(["pwd", "mdp", "auth", "cle", "session"]);
 /** « token » / « jeton » au pluriel ou en compteur (maxTokens, tokenCount, token_limit, tokens_used) ne désigne pas un secret. */
-const COMPTEUR_JETONS = /(tokens|jetons|tokencount|tokenlimit|tokenbudget|tokenusage|tokenused)/;
+const COMPTEUR_JETONS = /(tokens|jetons|tokencount|tokenlimit|tokenbudget|tokenusage|tokenused|tokentype)/;
+/**
+ * Propriétés dont le NOM exact est secret quand la valeur est un texte, un tableau ou un objet (`key: "…"`, `tokens: ["…"]`), mais pas
+ * quand c'est un nombre (`tokens: 123` est un compteur). Ils ne comptent pas comme NOM de champ d'une paire nom/valeur (voir `estNomDeChampSecret`).
+ */
+const NOMS_SECRETS_NON_NUMERIQUES = new Set(["key", "tokens"]);
 
 /** Vrai si le nom de clé désigne un secret (mot de passe, clé d'API, jeton…). */
 export function estCleSecrete(cle: string): boolean {
+  const n = normaliserCle(cle);
+  if (n === "") return false;
+  if (NOMS_SECRETS_NON_NUMERIQUES.has(n)) return true;
+  return estNomDeChampSecret(cle);
+}
+
+/** Comme `estCleSecrete`, sans les noms ambigus `key` / `tokens` (étiquette « key » ou « tokens » d'une paire nom/valeur, statistique). */
+function estNomDeChampSecret(cle: string): boolean {
   const n = normaliserCle(cle);
   if (n === "") return false;
   if (NOMS_SECRETS_EXACTS.has(n)) return true;
@@ -109,13 +139,15 @@ export function masquerValeur(valeur: unknown, profondeur = 0): ValeurMasquee {
   }
   const entrees = Object.entries(valeur as Record<string, unknown>);
   // Paire nom/valeur : le nom (texte) est un nom de secret => la propriété « valeur » est masquée.
-  const nomSecret = entrees.some(([c, v]) => CLES_NOM.has(normaliserCle(c)) && typeof v === "string" && estCleSecrete(v));
+  const nomSecret = entrees.some(([c, v]) => CLES_NOM.has(normaliserCle(c)) && typeof v === "string" && estNomDeChampSecret(v));
   let modifie = false;
   let tropProfond = false;
   const objet: Record<string, unknown> = {};
   const clesPrises = new Set<string>();
   for (const [cle, v] of entrees) {
-    const secrete = (estCleSecrete(cle) || (nomSecret && CLES_VALEUR.has(normaliserCle(cle)))) && masquable(v);
+    // `key` / `tokens` : masqués par leur nom sauf si la valeur est un nombre (compteur de jetons).
+    const compteur = typeof v === "number" && NOMS_SECRETS_NON_NUMERIQUES.has(normaliserCle(cle));
+    const secrete = ((estCleSecrete(cle) && !compteur) || (nomSecret && CLES_VALEUR.has(normaliserCle(cle)))) && masquable(v);
     const r = secrete ? { valeur: "[masqué]", modifie: true, tropProfond: false } : masquerValeur(v, profondeur + 1);
     modifie ||= r.modifie;
     tropProfond ||= r.tropProfond === true;

@@ -230,32 +230,6 @@ async function controlerInvite(prisma: PrismaClient, siteId: string, promptId: s
   return { invite, reponses };
 }
 
-export const listerInvitesVisibiliteIa = definirOutil({
-  nom: "lister_invites_visibilite_ia",
-  libelle: "Lecture des invites de visibilité dans les IA",
-  description:
-    "Liste les invites (questions posées aux assistants IA) du suivi de visibilité d'un site : identifiant, texte, active ou non, origine. " +
-    "Sert à retrouver l'identifiant d'une invite avant de la supprimer. Lecture seule, gratuite, sans confirmation.",
-  genre: "LECTURE",
-  schema: z.object({ siteId: SITE_ID, limite: LIMITE }),
-  executer: async (e) => {
-    const limite = e.limite ?? 20;
-    try {
-      const { listPrompts } = await chargerInvites();
-      const invites = await listPrompts(e.siteId);
-      return reussite(
-        {
-          invites: invites.slice(0, limite).map((p) => ({ id: p.id, texte: borner(p.text, 200), active: p.active, origine: p.origin })),
-          total: invites.length,
-        },
-        `${Math.min(limite, invites.length)} invite(s) sur ${invites.length}`,
-      );
-    } catch (erreur) {
-      return echecDepuisErreur(erreur);
-    }
-  },
-});
-
 export const supprimerInviteVisibiliteIa = definirOutil({
   nom: "supprimer_invite_visibilite_ia",
   libelle: "Suppression d'une invite de visibilité dans les IA",
@@ -263,9 +237,9 @@ export const supprimerInviteVisibiliteIa = definirOutil({
     "Supprime une invite du suivi de visibilité d'un site dans les IA : elle ne sera plus posée aux prochains relevés. " +
     AVERTISSEMENT +
     "Irréversible ; les réponses déjà obtenues sont conservées avec le texte de l'invite (détachées d'elle). Écriture gratuite ; refusée sur un site archivé. " +
-    "Utilisez lister_invites_visibilite_ia pour l'identifiant.",
+    "Identifiant : champ promptId d'une question dans lire_visibilite_ia.",
   genre: "ECRITURE",
-  schema: z.object({ siteId: SITE_ID, promptId: idSchema("Identifiant de l'invite à supprimer.") }),
+  schema: z.object({ siteId: SITE_ID, promptId: idSchema("Identifiant de l'invite à supprimer (champ promptId de lire_visibilite_ia).") }),
   confirmation: {
     mode: "SELON_ENTREES",
     decider: async (e, ctx): Promise<DecisionPolitique | ResultatEchec> => {
@@ -412,40 +386,15 @@ async function controlerEntreeDesaveu(prisma: PrismaClient, siteId: string, entr
   return entree ?? echec("INTROUVABLE", "Cette entrée de désaveu n'existe pas pour ce site.");
 }
 
-export const listerEntreesDesaveu = definirOutil({
-  nom: "lister_entrees_desaveu",
-  libelle: "Lecture de la liste de désaveu",
-  description:
-    "Liste les entrées de la liste de désaveu d'un site (domaines ou pages dont on demande de ne plus tenir compte des liens) : identifiant, type (domain ou url), cible, date d'ajout. " +
-    "Sert à retrouver l'identifiant d'une entrée avant de la retirer. Lecture seule, gratuite, sans confirmation. La liste est locale : rien n'est envoyé à Google.",
-  genre: "LECTURE",
-  schema: z.object({ siteId: SITE_ID, limite: LIMITE }),
-  executer: async (e, ctx) => {
-    const site = await chargerSiteLecture(ctx.prisma, e.siteId);
-    if (estEchec(site)) return site;
-    const limite = e.limite ?? 20;
-    try {
-      const { createDisavowStore } = await chargerDesaveu();
-      const entrees = await createDisavowStore().list(site.id);
-      return reussite(
-        { entrees: entrees.slice(0, limite).map((x) => ({ id: x.id, type: x.type, cible: borner(x.value, 200), ajouteLe: x.createdAt })), total: entrees.length },
-        `${Math.min(limite, entrees.length)} entrée(s) sur ${entrees.length}`,
-      );
-    } catch (erreur) {
-      return echecDepuisErreur(erreur);
-    }
-  },
-});
-
 export const supprimerEntreeDesaveu = definirOutil({
   nom: "supprimer_entree_desaveu",
   libelle: "Retrait d'une entrée de la liste de désaveu",
   description:
     "Retire un domaine ou une page de la liste de désaveu d'un site. La liste est locale (exportée à la main vers Google) : rien n'est envoyé à Google, et un fichier déjà envoyé n'est pas modifié. " +
     AVERTISSEMENT +
-    "L'entrée (et sa note) est perdue ; elle pourra être ajoutée de nouveau à l'écran. Écriture gratuite ; refusée sur un site archivé. Utilisez lister_entrees_desaveu pour l'identifiant.",
+    "L'entrée (et sa note) est perdue ; elle pourra être ajoutée de nouveau à l'écran. Écriture gratuite ; refusée sur un site archivé. Identifiant : champ id d'un désaveu dans lire_backlinks (vue desaveux).",
   genre: "ECRITURE",
-  schema: z.object({ siteId: SITE_ID, entryId: idSchema("Identifiant de l'entrée de désaveu à retirer.") }),
+  schema: z.object({ siteId: SITE_ID, entryId: idSchema("Identifiant de l'entrée de désaveu à retirer (champ id de lire_backlinks, vue desaveux).") }),
   confirmation: {
     mode: "SELON_ENTREES",
     decider: async (e, ctx): Promise<DecisionPolitique | ResultatEchec> => {
@@ -484,10 +433,8 @@ export const OUTILS_SUPPRESSIONS_DIVERS: readonly OutilChat[] = [
   listerElementsListeMotsCles,
   supprimerListeMotsCles,
   retirerElementListeMotsCles,
-  listerInvitesVisibiliteIa,
   supprimerInviteVisibiliteIa,
   listerControlesAuditPersonnalises,
   supprimerControleAuditPersonnalise,
-  listerEntreesDesaveu,
   supprimerEntreeDesaveu,
 ];

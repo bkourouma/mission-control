@@ -44,6 +44,7 @@ const ctx = (siteId: string | null = null, extra: Partial<ContexteOutil> = {}): 
   acteur: "CHAT",
   siteId,
   plafondConfirmeUsd: null,
+  confirme: false,
   ...extra,
 });
 const reglage = () => db.prisma.seoAiSettings.findUnique({ where: { id: 1 } });

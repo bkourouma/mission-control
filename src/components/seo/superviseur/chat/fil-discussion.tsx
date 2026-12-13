@@ -156,7 +156,7 @@ export function FilDiscussion({
         </div>
         {afficherBoutonBas(enBas, aDuContenuNouveau) && messages.length > 0 ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-            <Button type="button" size="lg" variant="outline" className="pointer-events-auto rounded-full shadow-md" onClick={allerEnBas}>
+            <Button type="button" size="lg" variant="outline" className="pointer-events-auto rounded-full bg-card shadow-md dark:bg-card dark:hover:bg-muted" onClick={allerEnBas}>
               <ArrowDown aria-hidden="true" className="size-4" />
               {LIBELLES.alleraBas}
             </Button>
@@ -164,8 +164,8 @@ export function FilDiscussion({
         ) : null}
       </div>
       {erreur ? (
-        <div role="alert" className="mx-auto flex w-full max-w-3xl items-start gap-2 border-t border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive sm:rounded-md sm:border">
-          <p className="min-w-0 flex-1 break-words py-1.5">{erreur.message}</p>
+        <div role="alert" className="mx-auto flex max-h-48 w-full max-w-3xl shrink-0 flex-wrap items-start gap-2 overflow-y-auto border-t border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive sm:rounded-md sm:border">
+          <p className="min-w-[12rem] flex-1 break-words py-1.5">{erreur.message}</p>
           {peutRenvoyer ? (
             <Button type="button" size="lg" variant="outline" onClick={onRenvoyer}>
               {LIBELLES.renvoyer}

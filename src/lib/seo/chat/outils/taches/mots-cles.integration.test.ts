@@ -62,6 +62,7 @@ const ctx = (siteId: string | null, extra: Partial<ContexteOutil> = {}): Context
   acteur: "CHAT",
   siteId,
   plafondConfirmeUsd: null,
+  confirme: false,
   ...extra,
 });
 
@@ -106,7 +107,7 @@ function codeDeRefus(jeu: Jeu): string | null {
 
 describe("intégrité", () => {
   it("la liste exportée passe verifierIntegrite", () => {
-    expect(o.OUTILS_MOTS_CLES).toHaveLength(6);
+    expect(o.OUTILS_MOTS_CLES).toHaveLength(5);
     expect(verifierIntegrite(o.OUTILS_MOTS_CLES)).toEqual([]);
   });
 });
@@ -348,34 +349,5 @@ describe("ajouter_concurrent et retirer_concurrent", () => {
     await db.prisma.seoCompetitorPage.create({ data: { siteId: site.id, domain: "rival.com", url: "https://rival.com/a", firstSeenAt: NOW, lastSeenAt: NOW } });
     await confirmer(o.retirerConcurrent, { siteId: site.id, concurrentId: c.id }, ctx(site.id));
     expect(await db.prisma.seoCompetitorPage.count({ where: { siteId: site.id } })).toBe(1);
-  });
-});
-
-describe("lister_mots_cles_et_concurrents", () => {
-  it("liste les mots-clés (filtre, limite, compteurs) et les concurrents ; erreurs de site", async () => {
-    const site = await mkSite();
-    for (const q of ["audit seo", "agence web", "devis site"]) await confirmer(o.ajouterMotCleSuivi, ajout(site.id, q), ctx(site.id));
-    const [premier] = await lignes(site.id);
-    await db.prisma.seoKeyword.update({ where: { id: premier.id }, data: { status: "REJECTED" } });
-    await db.prisma.siteCompetitor.create({ data: { siteId: site.id, domain: "rival.com", name: "Rival" } });
-    const base = { siteId: site.id, statut: null, recherche: null, limite: null };
-
-    const tous = attendu(await jouer(o.listerMotsClesEtConcurrents, { ...base, quoi: "mots_cles" }, ctx(site.id)), "execute");
-    expect(tous.evaluation).toMatchObject({ confirmer: false, coutEstimeUsd: 0 });
-    expect(tous.resultat.ok && tous.resultat.texteModele).toContain(premier.id);
-    const suivis = await jouer(o.listerMotsClesEtConcurrents, { ...base, quoi: "mots_cles", statut: "TRACKED", limite: 1 }, ctx(site.id));
-    const texte = attendu(suivis, "execute").resultat.texteModele;
-    expect(texte).not.toContain(premier.id);
-    expect(texte).toMatch(/"total":\s*2/);
-    const recherche = attendu(await jouer(o.listerMotsClesEtConcurrents, { ...base, quoi: "mots_cles", recherche: "agence" }, ctx(site.id)), "execute");
-    expect(recherche.resultat.ok && recherche.resultat.texteModele).toContain("agence web");
-
-    const concurrents = attendu(await jouer(o.listerMotsClesEtConcurrents, { ...base, quoi: "concurrents" }, ctx(site.id)), "execute");
-    expect(concurrents.resultat.ok && concurrents.resultat.texteModele).toContain("rival.com");
-
-    expect(attendu(await jouer(o.listerMotsClesEtConcurrents, { ...base, quoi: "concurrents", siteId: "inconnu" }, ctx("inconnu")), "execute").resultat).toMatchObject({ ok: false, code: "INTROUVABLE" });
-    expect(attendu(await jouer(o.listerMotsClesEtConcurrents, { ...base, quoi: "mots_cles", siteId: "inconnu" }, ctx(site.id)), "refus").code).toBe("NON_AUTORISE");
-    expect(attendu(await jouer(o.listerMotsClesEtConcurrents, { ...base, quoi: "autre" }, ctx(site.id)), "analyse").code).toBe("ENTREES_INVALIDES");
-    expect(attendu(await jouer(o.listerMotsClesEtConcurrents, { ...base, quoi: "mots_cles", limite: 500 }, ctx(site.id)), "analyse").code).toBe("ENTREES_INVALIDES");
   });
 });

@@ -18,11 +18,11 @@ interface DonneesProjets {
 }
 interface DonneesDepots {
   ciParEtat: Record<string, number>;
-  depots: Liste<{ depot: string; ci: string | null; site: { id: string } | null; dernierCommit: { sha: string; message: string | null } | null }>;
+  depots: Liste<{ depot: string; projetId: string; ci: string | null; site: { id: string } | null; dernierCommit: { sha: string; message: string | null } | null }>;
 }
 interface DonneesCartes {
   cartesParColonne: Record<string, number>;
-  cartes: Liste<{ id: string; titre: string; colonne: string; enRetard: boolean; projetNom: string }>;
+  cartes: Liste<{ id: string; projetId: string; rang: number; titre: string; colonne: string; enRetard: boolean; projetNom: string }>;
 }
 
 const entrees = (surcharge: Record<string, unknown> = {}) => ({ vue: "projets", statut: null, projetId: null, siteId: null, limite: null, ...surcharge });
@@ -105,6 +105,12 @@ describe("lire_projets (base réelle)", () => {
     const depots = await donneesDe<DonneesDepots>(lireProjets, entrees({ vue: "depots", siteId: siteA }), base.contexte());
     expect(depots.depots.elements.map((x) => x.depot)).toEqual(["org/alpha"]);
     expect(depots.depots.elements[0].site?.id).toBe(siteA);
+  });
+
+  it("vue depots : renvoie projetId et depot, les identifiants qu'attend creer_demande_claude", async () => {
+    const d = await donneesDe<DonneesDepots>(lireProjets, entrees({ vue: "depots" }), base.contexte());
+    const alpha = d.depots.elements.find((x) => x.depot === "org/alpha");
+    expect(alpha?.projetId).toBe(projetA);
   });
 
   it("site inconnu : INTROUVABLE", async () => {

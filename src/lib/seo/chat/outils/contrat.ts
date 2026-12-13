@@ -66,12 +66,12 @@
  *        `estimatedCostUsd = coutEstimeUsd`, `siteId`, et NE PAS exécuter. Renvoyer au modèle `attentePourModele(nom, evaluation)`
  *        puis terminer la réponse après ce tour (le modèle annonce qu'une confirmation attend) ;
  *      - `confirmer: false` : enregistrer `EN_COURS` puis `lancerOutil(outil, analyse.json, contexte)` avec
- *        `plafondConfirmeUsd: null` ; renvoyer `resultat.texteModele` au modèle ; statut REUSSI / ECHOUE.
+ *        `plafondConfirmeUsd: null` et `confirme: false` ; renvoyer `resultat.texteModele` au modèle ; statut REUSSI / ECHOUE.
  * Étape 2 — l'utilisateur répond sur la carte (route du lot 1, jamais le modèle) :
  *   - confirmation : `confirmerAppelOutil(id, conversationId)` du store (garde de conversation OBLIGATOIRE : l'appel doit appartenir à la
  *     conversation de la requête ; garde de délai `CHAT_LIMITS.confirmationTtlMs` dans la requête elle-même : un appel périmé passe
  *     `EXPIRE` et la confirmation renvoie null ; verrou optimiste, `confirmedCostCapUsd = estimatedCostUsd`), puis `EN_COURS` et
- *     `lancerOutil(trouverOutil(toolName), inputsJson STOCKÉ, { …, plafondConfirmeUsd: estimatedCostUsd })`.
+ *     `lancerOutil(trouverOutil(toolName), inputsJson STOCKÉ, { …, plafondConfirmeUsd: estimatedCostUsd, confirme: true })`.
  *     Ce sont les entrées ENREGISTRÉES qui sont exécutées, jamais des entrées régénérées par le modèle ; la politique n'est
  *     PAS réévaluée (le service payant refait son devis et refuse `PLAFOND` si le coût dépasse le plafond confirmé) ;
  *   - refus : `REFUSE`, résultat `refusPourModele(nom, "REFUSE_PAR_UTILISATEUR", MESSAGES_OUTILS.REFUSE_PAR_UTILISATEUR)` ;
@@ -156,12 +156,20 @@ export interface ContexteOutil {
    * `null` (ou 0) = aucune dépense autorisée. Les outils lisent ce plafond via `plafondDepenseUsd(contexte)`.
    */
   readonly plafondConfirmeUsd: number | null;
+  /**
+   * Vrai UNIQUEMENT quand le moteur exécute l'appel issu d'une confirmation de l'utilisateur (carte acceptée, entrées STOCKÉES) ;
+   * faux pour une écriture gratuite exécutée sans confirmation (`confirmer: false`) et pour toute lecture. Indépendant du coût :
+   * une écriture confirmée à coût nul a `confirme: true` et `plafondConfirmeUsd: 0`. Champ OBLIGATOIRE (un oubli ne compile pas) ;
+   * `lancerOutil` le force à `false` si le contexte reçu ne le porte pas (anciens appelants non typés).
+   * Défense en profondeur : un outil d'action payante ou à risque refuse un appel direct `!ctx.confirme`, EN PLUS de sa politique.
+   */
+  readonly confirme: boolean;
   /** Annulation facultative (l'utilisateur arrête la réponse, coupure de connexion). */
   readonly signal?: AbortSignal;
 }
 
 /** Contexte d'une politique de confirmation : pas encore de plafond (rien n'est confirmé). */
-export type ContexteEvaluation = Omit<ContexteOutil, "plafondConfirmeUsd">;
+export type ContexteEvaluation = Omit<ContexteOutil, "plafondConfirmeUsd" | "confirme">;
 
 /** Plafond à transmettre à un service payant : le plafond confirmé, ou 0 (aucune dépense) quand rien n'a été confirmé. */
 export function plafondDepenseUsd(contexte: Pick<ContexteOutil, "plafondConfirmeUsd">): number {
@@ -757,7 +765,9 @@ export async function lancerOutil(
     const refusSite = verifierSitesAutorises(contexte, analyse.data);
     if (refusSite) return finEchec(refusSite.code, refusSite.message);
 
-    const brut: unknown = await outil.executer(analyse.data, contexte);
+    // `confirme` n'est vrai que s'il est explicitement `true` (un contexte ancien sans le champ donne `false`).
+    const contexteExec: ContexteOutil = { ...contexte, confirme: contexte.confirme === true };
+    const brut: unknown = await outil.executer(analyse.data, contexteExec);
     if (!estObjet(brut) || typeof brut.ok !== "boolean") {
       journaliser(nom, "exécution", new Error("résultat mal formé (ni reussite() ni echec())"));
       return finEchec("ERREUR", MESSAGE_ERREUR_GENERIQUE);

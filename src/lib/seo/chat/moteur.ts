@@ -749,7 +749,7 @@ async function traiterAppel(appel: AppelOutilModele, rang: number, c: ContexteAp
   c.enCours.add(ligne.id);
   let clos = false;
   try {
-    const res = await lancerOutil(outil, analyse.json, { ...contexte, plafondConfirmeUsd: null }, { tag: d.tag() });
+    const res = await lancerOutil(outil, analyse.json, { ...contexte, plafondConfirmeUsd: null, confirme: false }, { tag: d.tag() });
     await store.cloreAppelOutil(
       ligne.id,
       res.ok
@@ -896,6 +896,7 @@ async function executerAppelConfirme(d: Dependances, appel: ChatToolCall, sortie
         acteur: CHAT_ACTEUR,
         siteId: conversation.siteId,
         plafondConfirmeUsd: demarre.confirmedCostCapUsd ?? demarre.estimatedCostUsd,
+        confirme: true,
         signal: undefined,
       },
       { tag: d.tag() },

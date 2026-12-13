@@ -49,7 +49,9 @@ export interface CarteConfirmationProps {
 export function CarteConfirmation({ appel, siteNom, maintenant, onConfirmer, onRefuser, enFlux = true, desactive = false, onActualiser }: CarteConfirmationProps) {
   const resumeId = useId();
   const patienterId = useId();
-  const etat = etatCarte(appel, maintenant, { suiviActif: enFlux });
+  // Une demande (confirmation ou refus) partie depuis cette carte tant que le fil coule : le flux de suite n'a pas encore ouvert de message
+  // (exécution de l'action en cours côté serveur), la carte n'est pas « interrompue » pour autant.
+  const etat = etatCarte(appel, maintenant, { suiviActif: enFlux || (desactive && appel.action !== "aucune") });
   const actif = peutAgir(appel, maintenant) && !desactive;
   const patienter = desactive && etat === "attente";
   const decrit = patienter ? `${resumeId} ${patienterId}` : resumeId;

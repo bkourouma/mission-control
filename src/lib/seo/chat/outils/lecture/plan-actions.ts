@@ -11,6 +11,7 @@ import { arrondi, extrait, filtreSite, indexSites, iso, jourIso, listeBornee, re
 
 const STATUTS_TACHE = ["TODO", "DOING", "DONE"] as const;
 const PRIORITES_TACHE = ["LOW", "NORMAL", "HIGH", "URGENT"] as const;
+const TYPES_TACHE = ["strategy", "content", "semantic", "technical", "ux", "serp_features", "links", "other"] as const;
 const ECHEANCES = ["en_retard", "cette_semaine", "sans_echeance"] as const;
 const STATUTS_IDEE = ["NEW", "TASKED", "DISMISSED"] as const;
 const PRIORITES_IDEE = ["high", "medium", "low"] as const;
@@ -29,12 +30,14 @@ export const lireTachesSeo = definirOutil({
     "À utiliser pour « quelles tâches sont en retard ? », « qu'est-ce qui est urgent cette semaine ? », « où en est le plan d'actions ? ». " +
     "Renvoie les comptes (par statut, par priorité parmi les tâches ouvertes, nombre en retard, terminées sur 30 jours) et une liste bornée triée par échéance. " +
     "Filtres : statut, priorité, échéance (en_retard = échéance dépassée et tâche non terminée ; cette_semaine = échéance dans les 7 prochains jours ; sans_echeance). " +
+    "Chaque tâche porte son identifiant (id) et son siteId : ce sont ceux qu'attendent modifier_tache et supprimer_tache (champs tacheId et siteId). " +
     "Site : null = site de la conversation, sinon tous les sites. Pour les idées qui précèdent les tâches, utilisez lire_idees_seo.",
   genre: "LECTURE",
   schema: z.object({
     siteId: schemaSiteIdFacultatif,
     statut: z.enum(STATUTS_TACHE).nullable().describe("Ne lister que ce statut (TODO, DOING, DONE) ; null = tous les statuts."),
     priorite: z.enum(PRIORITES_TACHE).nullable().describe("Ne lister que cette priorité (LOW, NORMAL, HIGH, URGENT) ; null = toutes."),
+    type: z.enum(TYPES_TACHE).nullable().describe("Ne lister que ce type de tâche (strategy, content, semantic, technical, ux, serp_features, links, other) ; null = tous."),
     echeance: z.enum(ECHEANCES).nullable().describe("en_retard (échéance dépassée, non terminée), cette_semaine (échéance dans les 7 jours, non terminée), sans_echeance ; null = pas de filtre d'échéance."),
     limite: schemaLimite(20, 10),
   }),
@@ -61,7 +64,7 @@ export const lireTachesSeo = definirOutil({
           : e.echeance === "sans_echeance"
             ? { dueDate: null }
             : {};
-    const where = { ...portee_, ...filtreEcheance, ...(e.statut ? { status: e.statut } : {}), ...(e.priorite ? { priority: e.priorite } : {}) };
+    const where = { ...portee_, ...filtreEcheance, ...(e.statut ? { status: e.statut } : {}), ...(e.priorite ? { priority: e.priorite } : {}), ...(e.type ? { type: e.type } : {}) };
 
     const [taches, total, parStatut, parPriorite, nbRetard, nbTermineesRecentes, sites] = await Promise.all([
       ctx.prisma.seoTask.findMany({
@@ -83,8 +86,10 @@ export const lireTachesSeo = definirOutil({
       const joursRetard = retard && t.dueDate ? Math.round((Date.parse(`${aujourdhui}T00:00:00Z`) - Date.parse(`${t.dueDate}T00:00:00Z`)) / 86_400_000) : null;
       return {
         id: t.id,
+        siteId: t.siteId,
         site: sites.get(t.siteId)?.nom ?? null,
         titre: extrait(t.title, 120),
+        type: t.type,
         description: extrait(t.description, 100),
         statut: t.status,
         priorite: t.priority,
@@ -123,7 +128,7 @@ export const lireIdeesSeo = definirOutil({
     "Idées d'actions SEO générées à partir des données (audit, Google Analytics, Search Console, positions, résultats Google, rédaction) : titre, type (stratégie, contenu, sémantique, technique, UX, résultats enrichis, liens), " +
     "source, priorité (high, medium, low), statut (NEW = à traiter, TASKED = devenue tâche, DISMISSED = écartée), score d'opportunité (0-100 quand calculé), page et mot-clé visés. " +
     "À utiliser pour « quelles idées n'ont pas encore été traitées ? », « quelles sont les meilleures opportunités ? ». Liste triée par score d'opportunité décroissant puis par date. " +
-    "Renvoie aussi les comptes par statut, source et priorité. Site : null = site de la conversation, sinon tous les sites. Pour les tâches issues des idées, utilisez lire_taches_seo.",
+    "Renvoie aussi les comptes par statut, source et priorité. Chaque idée porte son identifiant (id) et son siteId : ce sont ceux qu'attendent creer_tache_depuis_idee et ecarter_idee_seo (champs ideeId et siteId). Site : null = site de la conversation, sinon tous les sites. Pour les tâches issues des idées, utilisez lire_taches_seo.",
   genre: "LECTURE",
   schema: z.object({
     siteId: schemaSiteIdFacultatif,
@@ -166,6 +171,7 @@ export const lireIdeesSeo = definirOutil({
         idees: listeBornee(
           idees.map((i) => ({
             id: i.id,
+            siteId: i.siteId,
             site: sites.get(i.siteId)?.nom ?? null,
             titre: extrait(i.title, 120),
             type: i.type,

@@ -115,6 +115,7 @@ async function estPasseEnCours(toolName: string): Promise<boolean> {
 
 const executions: Record<string, number> = {};
 const plafondsVus: number[] = [];
+const confirmesVus: boolean[] = [];
 const entreesVues: unknown[] = [];
 const compter = (nom: string) => {
   executions[nom] = (executions[nom] ?? 0) + 1;
@@ -156,6 +157,7 @@ const noter = definirOutil({
   executer: async (e, ctx) => {
     compter("noter");
     plafondsVus.push(plafondDepenseUsd(ctx));
+    confirmesVus.push(ctx.confirme);
     return reussite({ ok: true, longueur: e.note.length }, "Note enregistrée");
   },
 });
@@ -173,6 +175,7 @@ const payerAction = definirOutil({
   executer: async (e, ctx) => {
     compter("payer_action");
     plafondsVus.push(plafondDepenseUsd(ctx));
+    confirmesVus.push(ctx.confirme);
     entreesVues.push(e);
     return reussite({ fait: true }, "Action payée", e.montant);
   },
@@ -390,6 +393,7 @@ beforeEach(async () => {
   ecritures = [];
   for (const k of Object.keys(executions)) delete executions[k];
   plafondsVus.length = 0;
+  confirmesVus.length = 0;
   entreesVues.length = 0;
   appelsPourApi = 0;
   erreurConsole = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -508,6 +512,7 @@ describe("outils", () => {
     expect(appels[1]).toMatchObject({ kind: "ECRITURE", summary: "Note enregistrée", estimatedCostUsd: 0 });
     expect(nb("noter")).toBe(1);
     expect(plafondsVus).toEqual([0]); // aucune dépense autorisée sans confirmation
+    expect(confirmesVus).toEqual([false]); // écriture gratuite exécutée sans confirmation
     expect(messagesTool(ia.requetes[1]!).map((x) => x.tool_call_id)).toEqual(["a", "b", "c"]);
     expect(c.types().filter((t) => t.startsWith("tool"))).toEqual(["tool_start", "tool_end", "tool_start", "tool_end", "tool_start", "tool_end"]);
     // Écriture gratuite : EN_COURS autorisé par la politique (confirmer: false, coût 0).
@@ -743,6 +748,7 @@ describe("écritures à confirmer", () => {
     expect(nb("payer_action")).toBe(1);
     expect(entreesVues).toEqual([{ montant: 2, libelle: "audit" }]);
     expect(plafondsVus).toEqual([2]);
+    expect(confirmesVus).toEqual([true]); // exécution issue de la confirmation de l'utilisateur
     const final = await db.prisma.seoChatToolCall.findUniqueOrThrow({ where: { id: appel.id } });
     expect(final).toMatchObject({ status: "REUSSI", summary: "Payer 2 $ pour audit", actualCostUsd: 2, errorCode: null });
     expect(c.types()).toEqual(["tool_start", "tool_end", "message_start", "delta", "done"]);

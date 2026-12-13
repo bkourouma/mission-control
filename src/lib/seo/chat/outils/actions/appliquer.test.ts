@@ -216,6 +216,19 @@ describe("appliquer_recommandation : exécution", () => {
   const lancer = (recommandationId: string, siteId: string | null = null) =>
     lancerOutil(outilChat(), { recommandationId }, contexteTest(base.db.prisma, { siteId, plafondConfirmeUsd: 0 }));
 
+  it("appel direct non confirmé (confirme: false) : refusé, rien écrit, le service n'est pas appelé", async () => {
+    const site = await creerSite();
+    const reco = await creerReco(site.id, "EXTERNAL_MANUAL");
+    for (const options of [{ siteId: site.id, confirme: false }, { siteId: site.id, plafondConfirmeUsd: 0, confirme: false }]) {
+      const r = await lancerOutil(outilChat(), { recommandationId: reco.id }, contexteTest(base.db.prisma, options));
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.code).toBe("DEVIS_REQUIS");
+    }
+    expect(service.applyRecommendation).not.toHaveBeenCalled();
+    expect(await statut(reco.id)).toBe("PROPOSED");
+    expect(await nbExecutions()).toBe(0);
+  });
+
   it("EXTERNAL_MANUAL : passe IN_PROGRESS avec une exécution journalisée, origine HUMAN", async () => {
     const site = await creerSite();
     const reco = await creerReco(site.id, "EXTERNAL_MANUAL");

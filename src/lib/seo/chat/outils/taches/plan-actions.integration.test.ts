@@ -46,7 +46,7 @@ const mkSite = (nom: string, extra: Record<string, unknown> = {}) =>
 const ilYa = (min: number) => new Date(Date.now() - min * 60_000);
 
 function contexte(siteId: string | null, partiel: Partial<ContexteOutil> = {}): ContexteOutil {
-  return { prisma: db.prisma, maintenant: () => new Date(), conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, ...partiel };
+  return { prisma: db.prisma, maintenant: () => new Date(), conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, confirme: false, ...partiel };
 }
 
 /** Le chemin du moteur : analyse -> confirmation -> exécution (si aucune confirmation n'est demandée). */
@@ -108,8 +108,6 @@ describe("intégrité", () => {
       "supprimer_tache",
       "creer_tache_depuis_idee",
       "ecarter_idee_seo",
-      "lister_taches_seo",
-      "lister_idees_seo",
     ]);
   });
 });
@@ -459,77 +457,5 @@ describe("ecarter_idee_seo", () => {
     expect(await appeler(o.ecarterIdeeSeo, { siteId: archive.id, ideeId: ia.id, statut: "DISMISSED" }, contexte(archive.id))).toMatchObject({ resultat: { ok: false, code: "INDISPONIBLE" } });
     expect((await appeler(o.ecarterIdeeSeo, { siteId: b.id, ideeId: ib.id, statut: "DISMISSED" }, contexte(a.id))).etape).toBe("refus");
     expect((await db.prisma.seoIdea.findUniqueOrThrow({ where: { id: ib.id } })).status).toBe("NEW");
-  });
-});
-
-describe("lister_taches_seo", () => {
-  it("liste les tâches du site, filtres et limite appliqués, sans confirmation", async () => {
-    const site = await mkSite("Alpha");
-    const autre = await mkSite("Beta");
-    await db.prisma.seoTask.createMany({
-      data: [
-        { siteId: site.id, title: "A", status: "TODO", priority: "HIGH", type: "technical", dueDate: "2026-12-20" },
-        { siteId: site.id, title: "B", status: "DONE", priority: "LOW", type: "content" },
-        { siteId: site.id, title: "C", status: "TODO", priority: "NORMAL", type: "content" },
-        { siteId: autre.id, title: "Autre site", status: "TODO" },
-      ],
-    });
-    const entree = (extra: Record<string, unknown> = {}) => ({ siteId: site.id, statut: null, type: null, priorite: null, limite: null, ...extra });
-    const tout = await appeler(o.listerTachesSeo, entree(), contexte(site.id));
-    if (tout.etape !== "execute" || !tout.resultat.ok) throw new Error("attendu : réussite");
-    expect(tout.evaluation.confirmer).toBe(false);
-    expect(tout.resultat.texteModele).toContain('"nombre":3');
-    expect(tout.resultat.texteModele).not.toContain("Autre site");
-    const filtre = await appeler(o.listerTachesSeo, entree({ statut: "TODO", type: "content" }), contexte(site.id));
-    if (filtre.etape !== "execute" || !filtre.resultat.ok) throw new Error("attendu : réussite");
-    expect(filtre.resultat.texteModele).toContain('"nombre":1');
-    const limite = await appeler(o.listerTachesSeo, entree({ limite: 2 }), contexte(site.id));
-    if (limite.etape !== "execute" || !limite.resultat.ok) throw new Error("attendu : réussite");
-    expect(limite.resultat.texteModele).toContain('"nombre":2');
-    expect(await db.prisma.seoTask.count()).toBe(4);
-  });
-
-  it("limite hors bornes refusée ; site inconnu : INTROUVABLE ; hors périmètre : NON_AUTORISE ; site archivé lisible", async () => {
-    const a = await mkSite("Alpha");
-    const b = await mkSite("Beta");
-    const archive = await mkSite("Vieux", { archivedAt: new Date() });
-    const entree = (siteId: string, extra: Record<string, unknown> = {}) => ({ siteId, statut: null, type: null, priorite: null, limite: null, ...extra });
-    expect((await appeler(o.listerTachesSeo, entree(a.id, { limite: 0 }), contexte(a.id))).etape).toBe("analyse");
-    expect((await appeler(o.listerTachesSeo, entree(a.id, { limite: 51 }), contexte(a.id))).etape).toBe("analyse");
-    expect(await appeler(o.listerTachesSeo, entree("inconnu"), contexte(null))).toMatchObject({ resultat: { ok: false, code: "INTROUVABLE" } });
-    expect((await appeler(o.listerTachesSeo, entree(b.id), contexte(a.id))).etape).toBe("refus");
-    expect(await appeler(o.listerTachesSeo, entree(archive.id), contexte(archive.id))).toMatchObject({ resultat: { ok: true } });
-  });
-});
-
-describe("lister_idees_seo", () => {
-  it("liste les idées du site avec filtres et limite", async () => {
-    const site = await mkSite("Alpha");
-    const autre = await mkSite("Beta");
-    await mkIdee(site.id, { title: "Idée 1", priority: "high", status: "NEW" });
-    await mkIdee(site.id, { title: "Idée 2", priority: "low", status: "DISMISSED", type: "technical" });
-    await mkIdee(site.id, { title: "Idée 3", priority: "medium", status: "NEW" });
-    await mkIdee(autre.id, { title: "Idée d'un autre site" });
-    const entree = (extra: Record<string, unknown> = {}) => ({ siteId: site.id, statut: null, type: null, priorite: null, limite: null, ...extra });
-    const tout = await appeler(o.listerIdeesSeo, entree(), contexte(site.id));
-    if (tout.etape !== "execute" || !tout.resultat.ok) throw new Error("attendu : réussite");
-    expect(tout.resultat.texteModele).toContain('"nombre":3');
-    expect(tout.resultat.texteModele).not.toContain("autre site");
-    const nouvelles = await appeler(o.listerIdeesSeo, entree({ statut: "NEW" }), contexte(site.id));
-    if (nouvelles.etape !== "execute" || !nouvelles.resultat.ok) throw new Error("attendu : réussite");
-    expect(nouvelles.resultat.texteModele).toContain('"nombre":2');
-    const limite = await appeler(o.listerIdeesSeo, entree({ limite: 1, type: "technical" }), contexte(site.id));
-    if (limite.etape !== "execute" || !limite.resultat.ok) throw new Error("attendu : réussite");
-    expect(limite.resultat.texteModele).toContain('"nombre":1');
-    expect(limite.resultat.texteModele).toContain("Idée 2");
-  });
-
-  it("site inconnu, hors périmètre, limite invalide", async () => {
-    const a = await mkSite("Alpha");
-    const b = await mkSite("Beta");
-    const entree = (siteId: string, extra: Record<string, unknown> = {}) => ({ siteId, statut: null, type: null, priorite: null, limite: null, ...extra });
-    expect(await appeler(o.listerIdeesSeo, entree("inconnu"), contexte(null))).toMatchObject({ resultat: { ok: false, code: "INTROUVABLE" } });
-    expect((await appeler(o.listerIdeesSeo, entree(b.id), contexte(a.id))).etape).toBe("refus");
-    expect((await appeler(o.listerIdeesSeo, entree(a.id, { limite: 200 }), contexte(a.id))).etape).toBe("analyse");
   });
 });

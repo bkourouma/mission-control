@@ -114,6 +114,8 @@ export const appliquerRecommandation = definirOutil({
   resumer: () => "Appliquer une recommandation",
   confirmation: { mode: "SELON_ENTREES", decider },
   executer: async (e, ctx) => {
+    // Défense en profondeur : la modification d'un site en ligne n'est jamais lancée sans confirmation de l'utilisateur.
+    if (!ctx.confirme) return echec("DEVIS_REQUIS", "Cette application doit d'abord être confirmée par l'utilisateur sur la carte : rien n'a été appliqué.");
     const ligne = await ctx.prisma.seoRecommendation.findUnique({ where: { id: e.recommandationId }, select: { siteId: true } });
     if (!ligne) return echec("INTROUVABLE", "Recommandation introuvable.");
     if (siteHorsPerimetre(ctx, ligne.siteId)) return echec("NON_AUTORISE", MESSAGE_HORS_PERIMETRE);

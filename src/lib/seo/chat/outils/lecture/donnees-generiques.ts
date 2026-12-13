@@ -68,13 +68,26 @@ function lireChamp(nom: string, spec: string, classe: ModeleLisible, indexes: Re
   return { nom, type, nullable, valeurs, long: classe.champsLongs.includes(nom), indexe: indexes.has(nom) };
 }
 
+/**
+ * Champs réservés à la discussion générale ajoutés ICI (en plus de `champsGeneraleSeulement` de classement.ts, fichier d'un autre lot) :
+ * la source d'un battement de cœur peut nommer un autre site ou l'infrastructure. Fusionnés à la construction : `vuePourSite` les retire
+ * d'une conversation de site (champ, index, sélection) et `decrire_donnees` les liste comme les autres.
+ */
+const CHAMPS_GENERALE_SEULEMENT_SUPPLEMENTAIRES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  SystemHeartbeat: {
+    source: "origine du battement de cœur : peut nommer un autre site ou l'infrastructure (lisible seulement dans une discussion générale)",
+  },
+};
+
 function construireModeles(): { exacts: Map<string, Modele>; minuscules: Map<string, Modele> } {
   const exacts = new Map<string, Modele>();
   const minuscules = new Map<string, Modele>();
   const table = CHAMPS_MODELES as Readonly<Record<string, SpecModele>>;
   for (const nom of Object.keys(CLASSEMENT)) {
-    const classe = classeDe(nom);
-    if (classe?.statut !== "LISIBLE" || !Object.hasOwn(table, nom)) continue;
+    const classeBrute = classeDe(nom);
+    if (classeBrute?.statut !== "LISIBLE" || !Object.hasOwn(table, nom)) continue;
+    const supplement = CHAMPS_GENERALE_SEULEMENT_SUPPLEMENTAIRES[nom];
+    const classe: ModeleLisible = supplement ? { ...classeBrute, champsGeneraleSeulement: { ...classeBrute.champsGeneraleSeulement, ...supplement } } : classeBrute;
     const spec = table[nom];
     const indexes = new Set(spec.index.flat());
     const champs = new Map<string, Champ>();

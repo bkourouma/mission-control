@@ -8,26 +8,18 @@
  * un `message` d'échec.
  */
 import { z } from "zod";
-import type { PrismaClient } from "@/generated/prisma/client";
 import {
-  IDEA_PRIORITIES,
-  IDEA_STATUSES,
-  IDEA_TYPES,
   TASK_PRIORITIES,
-  TASK_PRIORITY_LABELS,
   TASK_STATUSES,
   TASK_STATUS_LABELS,
   TASK_TYPES,
-  ideaListQuerySchema,
   ideaToTaskSchema,
   taskCreateSchema,
-  taskListQuerySchema,
   taskUpdateSchema,
-  type SeoIdeaDto,
   type SeoTaskDto,
 } from "@/lib/seo/actions/types";
 import { isIsoDate } from "@/lib/seo/period";
-import { CONFIRMATION_JAMAIS, definirOutil, echec, reussite, type OutilChat, type ResultatEchec } from "../contrat";
+import { CONFIRMATION_JAMAIS, definirOutil, echec, reussite, type OutilChat } from "../contrat";
 import { borner, chargerSiteEcriture, cite, chemins, echecDepuisErreur, estEchec } from "./commun";
 
 /** Fenêtre de l'anti-doublon doux d'une création de tâche. */
@@ -40,8 +32,8 @@ const chargerIdees = () => import("@/lib/seo/actions/ideas");
 // ── Champs de schéma partagés ─────────────────────────────────
 
 const siteId = z.string().min(1).max(100).describe("Identifiant du site (celui de la conversation).");
-const tacheId = z.string().min(1).max(100).describe("Identifiant de la tâche (obtenu par lister_taches_seo).");
-const ideeId = z.string().min(1).max(100).describe("Identifiant de l'idée (obtenu par lister_idees_seo).");
+const tacheId = z.string().min(1).max(100).describe("Identifiant de la tâche (obtenu par lire_taches_seo).");
+const ideeId = z.string().min(1).max(100).describe("Identifiant de l'idée (obtenu par lire_idees_seo).");
 const jour = z
   .string()
   .max(10)
@@ -70,28 +62,9 @@ function vueTache(t: SeoTaskDto) {
   };
 }
 
-function vueIdee(i: SeoIdeaDto) {
-  return {
-    id: i.id,
-    titre: i.title,
-    statut: i.status,
-    priorite: i.priority,
-    type: i.type,
-    page: i.page,
-    motCle: i.keyword,
-    score: i.opportunityScore,
-    tacheId: i.taskId ?? null,
-  };
-}
-
 /** Les champs `null` du modèle (« ne rien changer ») deviennent des champs absents. */
 function sansNull<T extends Record<string, unknown>>(o: T): Partial<{ [K in keyof T]: Exclude<T[K], null> }> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null)) as Partial<{ [K in keyof T]: Exclude<T[K], null> }>;
-}
-
-async function lireNomSite(prisma: PrismaClient, id: string): Promise<string | null> {
-  const s = await prisma.site.findUnique({ where: { id }, select: { name: true } });
-  return s?.name ?? null;
 }
 
 // ── 1. creer_tache ────────────────────────────────────────────
@@ -165,7 +138,7 @@ export const modifierTache = definirOutil({
   nom: "modifier_tache",
   libelle: "Modification d'une tâche du plan d'actions",
   description:
-    "Modifie une tâche existante du plan d'actions SEO (changer son statut, son titre, sa priorité, son échéance…). Retrouvez d'abord son identifiant avec lister_taches_seo. " +
+    "Modifie une tâche existante du plan d'actions SEO (changer son statut, son titre, sa priorité, son échéance…). Retrouvez d'abord son identifiant avec lire_taches_seo. " +
     "Chaque champ à null signifie « ne pas modifier » ; au moins un champ doit être renseigné. " +
     "Pour retirer l'échéance ou la description, passez effacerEcheance ou effacerDescription à true (laissez le champ correspondant à null) ; " +
     "l'effacement du responsable, de la page et du mot-clé n'est pas offert. Passer le statut à DONE enregistre la date de fin. " +
@@ -225,7 +198,7 @@ export const supprimerTache = definirOutil({
   description:
     "Supprime définitivement une tâche du plan d'actions SEO. IRRÉVERSIBLE : l'utilisateur doit confirmer sur une carte avant que quoi que ce soit soit supprimé ; " +
     "après votre appel, dites-lui qu'une confirmation l'attend. Si la tâche venait d'une idée ou d'un problème d'audit, l'idée redevient disponible. " +
-    "Renvoie l'identifiant supprimé une fois confirmé.",
+    "Identifiant : champ `id` de lire_taches_seo. Renvoie l'identifiant supprimé une fois confirmé.",
   genre: "ECRITURE",
   schema: z.object({ siteId, tacheId }),
   confirmation: {
@@ -265,7 +238,7 @@ export const creerTacheDepuisIdee = definirOutil({
   nom: "creer_tache_depuis_idee",
   libelle: "Création d'une tâche depuis une idée",
   description:
-    "Transforme une idée du plan d'actions SEO en tâche (l'idée passe à « Transformée en tâche »). Retrouvez l'identifiant de l'idée avec lister_idees_seo. " +
+    "Transforme une idée du plan d'actions SEO en tâche (l'idée passe à « Transformée en tâche »). Retrouvez l'identifiant de l'idée avec lire_idees_seo. " +
     "La tâche reprend le titre, le type, la page et le mot-clé de l'idée ; priorité, échéance et responsable sont facultatifs (null = valeurs par défaut de l'idée). " +
     "Refusé si l'idée est déjà transformée en tâche. Aucune confirmation (réversible : la tâche peut être supprimée). Renvoie la tâche créée.",
   genre: "ECRITURE",
@@ -305,7 +278,7 @@ export const ecarterIdeeSeo = definirOutil({
   libelle: "Écarter ou rétablir une idée SEO",
   description:
     "Écarte une idée du plan d'actions SEO (statut DISMISSED : elle n'est plus reproposée) ou la rétablit (statut NEW). Réversible, donc aucune confirmation. " +
-    "Refusé si l'idée est déjà transformée en tâche (supprimez d'abord la tâche). Demander le statut déjà en place est sans effet. Renvoie l'idée avec son nouveau statut.",
+    "Refusé si l'idée est déjà transformée en tâche (supprimez d'abord la tâche). Demander le statut déjà en place est sans effet. Identifiant : champ `id` de lire_idees_seo. Renvoie l'idée avec son nouveau statut.",
   genre: "ECRITURE",
   confirmation: CONFIRMATION_JAMAIS,
   schema: z.object({
@@ -329,84 +302,6 @@ export const ecarterIdeeSeo = definirOutil({
   },
 });
 
-// ── 6. lister_taches_seo ──────────────────────────────────────
-
-async function verifierSiteLecture(prisma: PrismaClient, id: string): Promise<ResultatEchec | null> {
-  return (await lireNomSite(prisma, id)) === null ? echec("INTROUVABLE", "Ce site n'existe pas.") : null;
-}
-
-export const listerTachesSeo = definirOutil({
-  nom: "lister_taches_seo",
-  libelle: "Liste des tâches du plan d'actions",
-  description:
-    "Liste les tâches du plan d'actions SEO d'un site : non terminées d'abord, par échéance. Sert à retrouver l'identifiant d'une tâche avant de la modifier ou de la supprimer. " +
-    "Filtres facultatifs (null = tous) : statut, type, priorité. Ne modifie rien. Renvoie id, titre, statut, priorité, type, échéance, responsable.",
-  genre: "LECTURE",
-  schema: z.object({
-    siteId,
-    statut: z.enum(TASK_STATUSES).nullable().describe("Filtre sur le statut, ou null."),
-    type: z.enum(TASK_TYPES).nullable().describe("Filtre sur le type, ou null."),
-    priorite: z.enum(TASK_PRIORITIES).nullable().describe("Filtre sur la priorité, ou null."),
-    limite: z.number().int().min(1).max(50).nullable().describe("Nombre maximal de tâches (1 à 50 ; null = 20)."),
-  }),
-  resumer: (e) => `Lister les tâches du site ${e.siteId}`,
-  executer: async (e, ctx) => {
-    try {
-      const refus = await verifierSiteLecture(ctx.prisma, e.siteId);
-      if (refus) return refus;
-      const requete = taskListQuerySchema.parse({
-        ...(e.statut !== null ? { status: e.statut } : {}),
-        ...(e.type !== null ? { type: e.type } : {}),
-        ...(e.priorite !== null ? { priority: e.priorite } : {}),
-        limit: e.limite ?? 20,
-      });
-      const taches = await (await chargerTaches()).listTasks(e.siteId, requete);
-      return reussite(
-        { taches: taches.map(vueTache), nombre: taches.length, libellesPriorite: TASK_PRIORITY_LABELS, chemin: chemins.actionsSeo(e.siteId) },
-        `${taches.length} tâche${taches.length > 1 ? "s" : ""} lue${taches.length > 1 ? "s" : ""}`,
-      );
-    } catch (erreur) {
-      return echecDepuisErreur(erreur);
-    }
-  },
-});
-
-// ── 7. lister_idees_seo ───────────────────────────────────────
-
-export const listerIdeesSeo = definirOutil({
-  nom: "lister_idees_seo",
-  libelle: "Liste des idées du plan d'actions",
-  description:
-    "Liste les idées d'amélioration SEO d'un site (priorité haute d'abord). Sert à retrouver l'identifiant d'une idée avant de la transformer en tâche ou de l'écarter. " +
-    "Filtres facultatifs (null = tous) : statut (NEW nouvelle, TASKED déjà en tâche, DISMISSED écartée), type, priorité. Ne modifie rien et n'actualise pas les idées. " +
-    "Renvoie id, titre, statut, priorité, type, page, mot-clé, score d'opportunité.",
-  genre: "LECTURE",
-  schema: z.object({
-    siteId,
-    statut: z.enum(IDEA_STATUSES).nullable().describe("NEW, TASKED ou DISMISSED ; null = toutes."),
-    type: z.enum(IDEA_TYPES).nullable().describe("Filtre sur le type, ou null."),
-    priorite: z.enum(IDEA_PRIORITIES).nullable().describe("high, medium ou low ; null = toutes."),
-    limite: z.number().int().min(1).max(50).nullable().describe("Nombre maximal d'idées (1 à 50 ; null = 20)."),
-  }),
-  resumer: (e) => `Lister les idées du site ${e.siteId}`,
-  executer: async (e, ctx) => {
-    try {
-      const refus = await verifierSiteLecture(ctx.prisma, e.siteId);
-      if (refus) return refus;
-      const requete = ideaListQuerySchema.parse({
-        ...(e.statut !== null ? { status: e.statut } : {}),
-        ...(e.type !== null ? { type: e.type } : {}),
-        ...(e.priorite !== null ? { priority: e.priorite } : {}),
-        limit: e.limite ?? 20,
-      });
-      const idees = await (await chargerIdees()).listIdeas(e.siteId, requete);
-      return reussite({ idees: idees.map(vueIdee), nombre: idees.length, chemin: chemins.actionsSeo(e.siteId) }, `${idees.length} idée${idees.length > 1 ? "s" : ""} lue${idees.length > 1 ? "s" : ""}`);
-    } catch (erreur) {
-      return echecDepuisErreur(erreur);
-    }
-  },
-});
-
 /** Tous les outils du plan d'actions, à ajouter à `index.ts`. */
 export const OUTILS_PLAN_ACTIONS: readonly OutilChat[] = [
   creerTache,
@@ -414,6 +309,4 @@ export const OUTILS_PLAN_ACTIONS: readonly OutilChat[] = [
   supprimerTache,
   creerTacheDepuisIdee,
   ecarterIdeeSeo,
-  listerTachesSeo,
-  listerIdeesSeo,
 ];

@@ -20,6 +20,14 @@ describe("erreurChatDepuis", () => {
     expect(e.message).toContain("ouvrez le budget du chat");
     expect(erreurChatDepuis(new ApiError(402, "x"), "envoi", { plafondUsd: 2.5 }).message).toContain(`2,50${NB}$`);
   });
+  it("402 crédit du fournisseur épuisé (IA_CREDIT_EPUISE) : message du serveur, jamais « plafond atteint » (recette)", () => {
+    const brut = "Le crédit OpenRouter est épuisé : rechargez votre compte sur openrouter.ai, puis réessayez.";
+    const ev = erreurDepuisEvenement({ error: brut, status: 402, code: "IA_CREDIT_EPUISE" }, { plafondUsd: 5 });
+    expect(ev.message).toBe(brut);
+    expect(ev.renvoyable).toBe(false);
+    expect(erreurChatDepuis(new ApiError(402, brut, "IA_CREDIT_EPUISE"), "envoi", { plafondUsd: 5 }).message).toBe(brut);
+    expect(erreurDepuisEvenement({ error: "x", status: 402, code: "PLAFOND_ATTEINT" }, { plafondUsd: 5 }).message).toContain("plafond mensuel");
+  });
   it("503", () => {
     const e = erreurChatDepuis(new ApiError(503, "x"), "envoi");
     expect(e.message).toBe(`L'IA du chat n'est pas configurée${NB}: la variable OPENROUTER_API_KEY manque côté serveur.`);

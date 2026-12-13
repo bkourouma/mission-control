@@ -115,6 +115,7 @@ function contexte(partiel: Partial<ContexteOutil> = {}): ContexteOutil {
     acteur: "CHAT",
     siteId: null,
     plafondConfirmeUsd: null,
+    confirme: false,
     ...partiel,
   };
 }
@@ -356,6 +357,23 @@ describe("analyserArguments", () => {
 // ── lancerOutil ───────────────────────────────────────────────
 
 describe("lancerOutil", () => {
+  it("transmet `confirme` à l'outil ; un contexte sans le champ (ancien appelant) donne false", async () => {
+    const vus: unknown[] = [];
+    const outil = variante(lireMotsCles, {
+      executer: (_e: unknown, ctx: ContexteOutil) => {
+        vus.push(ctx.confirme);
+        return reussite(null, "x");
+      },
+    });
+    await lancerOutil(outil, { siteId: "a", limite: null }, contexte({ confirme: true }));
+    await lancerOutil(outil, { siteId: "a", limite: null }, contexte({ confirme: false }));
+    const sansConfirme: Record<string, unknown> = { ...contexte() };
+    delete sansConfirme.confirme;
+    await lancerOutil(outil, { siteId: "a", limite: null }, sansConfirme as unknown as ContexteOutil);
+    await lancerOutil(outil, { siteId: "a", limite: null }, { ...contexte(), confirme: "oui" } as unknown as ContexteOutil);
+    expect(vus).toEqual([true, false, false, false]);
+  });
+
   it("exception d'executer : ERREUR, message générique, détail masqué dans console.error", async () => {
     const outil = variante(lireMotsCles, {
       executer: () => {

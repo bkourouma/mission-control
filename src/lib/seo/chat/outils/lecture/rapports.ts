@@ -21,6 +21,7 @@ export const lireRapportsSeo = definirOutil({
     "et leurs EXÉCUTIONS récentes (période couverte, statut Brouillon / Prêt / Envoyé / Échec, date d'envoi, taille du PDF, motif d'échec court). " +
     "À utiliser pour « quels rapports sont partis cette semaine ? », « un rapport a-t-il échoué ? », « quels rapports attendent un envoi à la main ? ». " +
     "Période par défaut : 30 jours (sur la date de création de l'exécution). Les destinataires ne sont jamais montrés. Filtre : statut d'exécution. " +
+    "Chaque rapport porte son id et son siteId : ce sont ceux qu'attend supprimer_rapport_programme (rapportId, siteId). " +
     "Site : null = site de la conversation, sinon tous les sites.",
   genre: "LECTURE",
   schema: z.object({
@@ -84,6 +85,7 @@ export const lireRapportsSeo = definirOutil({
             const d = derniere.get(r.id);
             return {
               id: r.id,
+              siteId: r.siteId,
               site: sites.get(r.siteId)?.nom ?? null,
               nom: extrait(r.name, 80),
               modele: r.template,

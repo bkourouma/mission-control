@@ -106,11 +106,11 @@ export const supprimerProjet = definirOutil({
     "et le résumé (écrit par le serveur) chiffre ce qui sera perdu : toutes les cartes Kanban du projet, ses dépôts reliés (le suivi seulement : les dépôts GitHub ne sont pas touchés) " +
     "et tous ses runs Claude avec leurs événements. Les sessions Claude liées sont conservées, simplement détachées du projet. " +
     "Refusé si un run du projet est en attente ou en cours (arrêtez-le d'abord avec arreter_run_claude), si le projet est inconnu, ou, dans une conversation rattachée à un site, si le projet n'a aucun dépôt relié au site de la conversation ou a un dépôt relié à un autre site. " +
-    "Identifiant du projet : lister_cartes_kanban sans projetId liste tous les projets. " +
+    "Identifiant du projet : lire_projets (vue projets, champ id). " +
     "Alternative réversible à proposer d'abord : le passer en pause ou terminé depuis l'écran des projets plutôt que le supprimer. Renvoie l'identifiant supprimé.",
   genre: "ECRITURE",
   schema: z.object({
-    projetId: z.string().min(1).max(64).describe("Identifiant du projet à supprimer (voir lister_cartes_kanban sans projetId, qui liste tous les projets)."),
+    projetId: z.string().min(1).max(64).describe("Identifiant du projet à supprimer (champ id d'un projet de lire_projets, vue projets)."),
   }),
   confirmation: {
     mode: "SELON_ENTREES",
@@ -180,7 +180,7 @@ export const supprimerDocumentRedaction = definirOutil({
   genre: "ECRITURE",
   schema: z.object({
     siteId: SITE_ID,
-    documentId: z.string().min(1).max(64).describe("Identifiant du document à supprimer (voir lister_documents_redaction)."),
+    documentId: z.string().min(1).max(64).describe("Identifiant du document à supprimer (champ id d'un document de lire_documents_redaction)."),
   }),
   confirmation: {
     mode: "SELON_ENTREES",
@@ -290,7 +290,7 @@ export const supprimerRegleAlerte = definirOutil({
   genre: "ECRITURE",
   schema: z.object({
     siteId: SITE_ID,
-    regleId: z.string().min(1).max(64).describe("Identifiant de la règle à supprimer (voir lister_alertes_seo, quoi = regles)."),
+    regleId: z.string().min(1).max(64).describe("Identifiant de la règle à supprimer (champ id d'une règle de lire_alertes_seo, bloc regles ; un seul site visé)."),
   }),
   confirmation: {
     mode: "SELON_ENTREES",
@@ -344,12 +344,12 @@ export const supprimerRapportProgramme = definirOutil({
   description:
     "Supprime DÉFINITIVEMENT un rapport SEO programmé d'un site (irréversible) : sa configuration, tous les rapports déjà produits (exécutions passées) et leurs fichiers PDF. " +
     "Une confirmation est demandée à l'utilisateur sur une carte : rien n'est supprimé avant sa réponse ; le résumé (écrit par le serveur) donne le nom, la fréquence, le nombre d'exécutions perdues et le nombre de destinataires (jamais leurs adresses). " +
-    "Les e-mails déjà envoyés restent chez leurs destinataires. Refusé si le rapport est inconnu ou d'un autre site (identifiant : lister_rapports_programmes). " +
+    "Les e-mails déjà envoyés restent chez leurs destinataires. Refusé si le rapport est inconnu ou d'un autre site (identifiant : lire_rapports_seo, champ id d'un rapport). " +
     "Alternative réversible à proposer d'abord : passer sa fréquence à « à la demande » pour arrêter les envois sans rien perdre. Renvoie l'identifiant supprimé.",
   genre: "ECRITURE",
   schema: z.object({
     siteId: SITE_ID,
-    rapportId: z.string().min(1).max(64).describe("Identifiant du rapport programmé à supprimer (voir lister_rapports_programmes)."),
+    rapportId: z.string().min(1).max(64).describe("Identifiant du rapport programmé à supprimer (champ id d'un rapport de lire_rapports_seo)."),
   }),
   confirmation: {
     mode: "SELON_ENTREES",
@@ -376,43 +376,10 @@ export const supprimerRapportProgramme = definirOutil({
   },
 });
 
-export const listerRapportsProgrammes = definirOutil({
-  nom: "lister_rapports_programmes",
-  libelle: "Lecture des rapports programmés",
-  description:
-    "Liste les rapports SEO programmés d'un site (les plus récents d'abord) : identifiant, nom, fréquence, nombre de destinataires (jamais leurs adresses) et dernier rapport produit (période, statut, date d'envoi). " +
-    "Sert à retrouver l'identifiant avant supprimer_rapport_programme. Lecture seule, sans confirmation. limite : 1 à 50, null = 20.",
-  genre: "LECTURE",
-  schema: z.object({
-    siteId: SITE_ID,
-    limite: z.number().int().min(1).max(50).nullable().describe("Nombre maximal de rapports (1 à 50). null = 20."),
-  }),
-  executer: async (e, ctx) => {
-    const site = await ctx.prisma.site.findUnique({ where: { id: e.siteId }, select: { id: true } });
-    if (!site) return echec("INTROUVABLE", "Ce site n'existe pas.");
-    try {
-      const { listReports } = await chargerRapports();
-      const lignes = await listReports(site.id);
-      const retenues = lignes.slice(0, e.limite ?? 20);
-      const rapports = retenues.map(({ report, lastRun }) => ({
-        id: report.id,
-        nom: report.name,
-        frequence: report.schedule,
-        destinataires: report.recipients.length,
-        dernierRapport: lastRun ? { periode: `${lastRun.periodStart} → ${lastRun.periodEnd}`, statut: lastRun.status, envoyeLe: lastRun.sentAt } : null,
-      }));
-      return reussite({ rapports, total: lignes.length }, `${pluriel(rapports.length, "rapport programmé", "rapports programmés")} sur ${lignes.length}.`);
-    } catch (erreur) {
-      return echecDepuisErreur(erreur);
-    }
-  },
-});
-
 export const OUTILS_SUPPRESSIONS_CONTENUS: readonly OutilChat[] = [
   supprimerProjet,
   supprimerDocumentRedaction,
   creerRegleAlerte,
   supprimerRegleAlerte,
   supprimerRapportProgramme,
-  listerRapportsProgrammes,
 ];

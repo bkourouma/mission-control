@@ -85,7 +85,7 @@ Le modèle ne reçoit que le **noyau** (toujours chargé) et les groupes qu'il a
 - **`EN_COURS` pour une écriture** : seul le résultat de `evaluerConfirmation` l'autorise (écriture gratuite sans confirmation) ; sinon `A_CONFIRMER`.
 - **Les entrées exécutées après confirmation sont celles ENREGISTRÉES** (`SeoChatToolCall.inputsJson`), jamais régénérées ; le résumé de la carte est calculé par le serveur.
 - Une action qui dépense de l'argent est une écriture ; passez `plafondDepenseUsd(ctx)` au service payant et renseignez `coutReelUsd`.
-- **`confirme`** (`ContexteOutil.confirme`, champ obligatoire) : vrai **seulement** après confirmation de l'utilisateur, pour l'exécution des entrées enregistrées ; faux pour une écriture gratuite exécutée sans carte et pour toute lecture. `lancer_action` (action `AGENT_SEO`) et `appliquer_recommandation` refusent `DEVIS_REQUIS` si `confirme` est faux. `fusionner_pr` garde sa politique propre (`CONFIRMER_FUSION_SANS_GARDE_FOU`, garde-fous du vérificateur).
+- **`confirme`** (`ContexteOutil.confirme`, champ obligatoire) : vrai **seulement** après confirmation de l'utilisateur, pour l'exécution des entrées enregistrées ; faux pour une écriture gratuite exécutée sans carte et pour toute lecture. `lancer_action` (action `AGENT_SEO`) et `appliquer_recommandation` refusent `DEVIS_REQUIS` si `confirme` est faux. `fusionner_pr` garde sa politique propre (`CONFIRMER_FUSION_SANS_GARDE_FOU`, garde-fous du vérificateur) ; `regler_autopilote` s'exécute sans confirmation (`CONFIRMATION_REGLER_AUTOPILOTE = CONFIRMATION_JAMAIS`). Décisions de l'utilisateur du 2026-12-13, chacune repassable en confirmation obligatoire par sa constante.
 
 ## Tester
 

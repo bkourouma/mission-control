@@ -12,6 +12,7 @@ import { ZodError, z } from "zod";
 import { HttpError } from "@/lib/http";
 import { creerPortIaOpenRouter } from "@/lib/seo/ai/outils-client";
 import { lireEtatBudgetChat } from "./budget";
+import { detailErreur } from "./moteur-logique";
 import { ErreurMoteur } from "./moteur-types";
 import { sseResponse, type SseContext } from "@/lib/seo/writing/sse-response";
 import { ErreurStoreChat, ecrirePlafondChatUsd } from "./store";
@@ -70,9 +71,14 @@ export function erreurEnReponse(err: unknown): Response {
   }
   if (err instanceof ZodError) return reponseErreur(400, err.issues[0]?.message ?? "Données invalides.", "VALIDATION");
   if (err instanceof HttpError) {
-    return reponseErreur(err.status, err.message, err.status === 400 ? "VALIDATION" : err.status === 404 ? "INTROUVABLE" : "ERREUR");
+    return reponseErreur(
+      err.status,
+      err.message,
+      err.status === 400 ? "VALIDATION" : err.status === 404 ? "INTROUVABLE" : err.status === 413 ? "CORPS_TROP_GRAND" : "ERREUR",
+    );
   }
-  console.error("[chat]", err);
+  // Détail masqué, sur une ligne et borné (comme le moteur) : jamais l'exception brute ni sa pile.
+  console.error(`[chat] ${detailErreur(err)}`);
   return reponseErreur(500, "Erreur interne du serveur.", "ERREUR");
 }
 
@@ -143,9 +149,49 @@ export const parametresListeSchema = z.object({
   siteId: z.string().optional(),
 });
 
-/** Lit et valide le corps JSON d'une requête. `facultatif` : un corps vide vaut `{}`. */
+/** Taille maximale d'un corps de requête du chat (64 Ko). */
+export const CORPS_MAX_OCTETS = 64 * 1024;
+
+const MESSAGE_CORPS_TROP_GRAND = "Corps de requête trop volumineux (64 Ko au maximum).";
+
+/** Lit le corps en s'arrêtant dès que `maxOctets` est dépassé : 413 sans rien analyser. */
+export async function lireTexteBorne(req: Request, maxOctets: number = CORPS_MAX_OCTETS): Promise<string> {
+  const declare = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declare) && declare > maxOctets) {
+    await req.body?.cancel().catch(() => undefined);
+    throw new HttpError(413, MESSAGE_CORPS_TROP_GRAND);
+  }
+  if (!req.body) return "";
+  const lecteur = req.body.getReader();
+  const morceaux: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await lecteur.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxOctets) {
+        await lecteur.cancel().catch(() => undefined);
+        throw new HttpError(413, MESSAGE_CORPS_TROP_GRAND);
+      }
+      morceaux.push(value);
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(400, "Corps de requête JSON invalide.");
+  }
+  const tout = new Uint8Array(total);
+  let decalage = 0;
+  for (const m of morceaux) {
+    tout.set(m, decalage);
+    decalage += m.byteLength;
+  }
+  return new TextDecoder().decode(tout);
+}
+
+/** Lit et valide le corps JSON d'une requête (64 Ko au plus). `facultatif` : un corps vide vaut `{}`. */
 export async function lireCorps<S extends z.ZodType>(req: Request, schema: S, options: { facultatif?: boolean } = {}): Promise<z.infer<S>> {
-  const texte = await req.text();
+  const texte = await lireTexteBorne(req);
   if (texte.trim() === "") {
     if (options.facultatif) return schema.parse({});
     throw new HttpError(400, "Corps de requête JSON invalide.");

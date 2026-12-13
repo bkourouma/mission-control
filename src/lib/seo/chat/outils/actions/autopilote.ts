@@ -13,10 +13,6 @@ import { AUTH_MODES, NEVER_AUTO_APPROVED_KINDS, NEVER_AUTO_APPROVED_SOURCES } fr
 import { RECOMMENDATION_EFFORTS, RECOMMENDATION_KINDS, RECOMMENDATION_PRIORITIES, RECOMMENDATION_SOURCES } from "@/lib/seo/superviseur/types";
 import { CONFIRMATION_JAMAIS, CONFIRMATION_TOUJOURS, definirOutil, echec, reussite } from "../contrat";
 
-/**
- * Politique de confirmation de l'outil : décision de l'utilisateur du 2026-12-13 : sans confirmation.
- * Pour repasser à « toujours confirmer », remplacer `CONFIRMATION_JAMAIS` par `CONFIRMATION_TOUJOURS` sur la ligne ci-dessous.
- */
 /** Longueur maximale d'un motif de suspension : valeur de `PAUSE_REASON_MAX_CHARS` (politique.ts), écrite ici pour que l'import n'ouvre pas la base ; un test la compare. */
 export const MOTIF_SUSPENSION_MAX = 300;
 
@@ -31,6 +27,10 @@ async function services() {
   return { messageForIssue, changeMessage, changeSeverity, diffFields, FIELD_LABELS, recordEvent, ...politique };
 }
 
+/**
+ * Politique de confirmation de l'outil : décision de l'utilisateur du 2026-12-13 : sans confirmation.
+ * Pour repasser à « toujours confirmer », remplacer `CONFIRMATION_JAMAIS` par `CONFIRMATION_TOUJOURS` sur la ligne ci-dessous.
+ */
 export const CONFIRMATION_REGLER_AUTOPILOTE: typeof CONFIRMATION_JAMAIS | typeof CONFIRMATION_TOUJOURS = CONFIRMATION_JAMAIS;
 
 /** Réglages communs à la politique globale et à la surcharge d'un site ; `null` dans l'outil = ne pas modifier. */

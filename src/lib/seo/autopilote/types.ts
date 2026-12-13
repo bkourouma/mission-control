@@ -262,9 +262,10 @@ export const NEVER_AUTO_APPROVED_KINDS: readonly RecommendationKind[] = ["EXTERN
  * Sources de recommandation JAMAIS approuvées automatiquement, même si une politique en base les inclut ; une personne peut toujours
  * les approuver à la main. POSITIONS : les relevés de positions sont hebdomadaires et volatils, et une valeur à null signifie « hors
  * top 100 » OU « échec d'analyse » ; une fausse chute déclenchait un vrai run Claude et une PR. À lever seulement quand les positions
- * seront confirmées par un relevé à la demande.
+ * seront confirmées par un relevé à la demande. CHAT : une recommandation née d'une discussion avec le superviseur est rédigée par
+ * un modèle à partir de texte libre (potentiellement tiers) ; elle n'est jamais approuvée seule, une personne la valide à la main.
  */
-export const NEVER_AUTO_APPROVED_SOURCES: readonly RecommendationSource[] = ["POSITIONS"];
+export const NEVER_AUTO_APPROVED_SOURCES: readonly RecommendationSource[] = ["POSITIONS", "CHAT"];
 
 /**
  * Alertes fondées sur un relevé de positions. Une recommandation de source ALERT née de l'une d'elles porte le même signal qu'une

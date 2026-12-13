@@ -7,7 +7,7 @@
 
 // ── Sources, priorités, efforts, types d'action ──────────────
 
-export const RECOMMENDATION_SOURCES = ["AUDIT", "ALERT", "IDEA", "AGENT", "SEARCH_CONSOLE", "POSITIONS", "SUPERVISOR", "BACKLINKS", "AI_VISIBILITY"] as const;
+export const RECOMMENDATION_SOURCES = ["AUDIT", "ALERT", "IDEA", "AGENT", "SEARCH_CONSOLE", "POSITIONS", "SUPERVISOR", "BACKLINKS", "AI_VISIBILITY", "CHAT"] as const;
 export type RecommendationSource = (typeof RECOMMENDATION_SOURCES)[number];
 
 export const RECOMMENDATION_PRIORITIES = ["HIGH", "MEDIUM", "LOW"] as const;
@@ -140,6 +140,7 @@ export const SOURCE_LABELS: Record<RecommendationSource, string> = {
   SUPERVISOR: "Superviseur",
   BACKLINKS: "Backlinks",
   AI_VISIBILITY: "Visibilité IA (API)",
+  CHAT: "Discussion (chat)",
 };
 
 export const PRIORITY_LABELS: Record<RecommendationPriority, string> = { HIGH: "Haute", MEDIUM: "Moyenne", LOW: "Basse" };

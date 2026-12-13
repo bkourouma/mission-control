@@ -16,13 +16,17 @@ import {
 } from "./ai-settings-logic";
 
 describe("AI_USAGES", () => {
-  it("place report, rewrite et paraphrase juste avant other et leur donne un libellé propre", () => {
+  it("place report, rewrite, paraphrase et chat juste avant other et leur donne un libellé propre", () => {
     const i = AI_USAGES.indexOf("report");
     expect(i).toBeGreaterThan(-1);
-    expect(AI_USAGES.slice(i)).toEqual(["report", "rewrite", "paraphrase", "other"]);
+    expect(AI_USAGES.slice(i)).toEqual(["report", "rewrite", "paraphrase", "chat", "other"]);
     expect(usageLabel("rewrite")).toBe("Réécriture anti-reprise");
     expect(usageLabel("paraphrase")).toBe("Reformulations (paraphrase)");
     for (const u of AI_USAGES) expect(usageLabel(u) === "Autre").toBe(u === "other");
+  });
+  it("donne au usage « chat » le libellé de la discussion avec le superviseur", () => {
+    expect(usageLabel("chat")).toBe("Discussion avec le superviseur");
+    expect(usageLines({ chat: 1.5 }).map((l) => [l.label, l.costUsd])).toEqual([["Discussion avec le superviseur", 1.5]]);
   });
 });
 

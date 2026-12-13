@@ -154,6 +154,15 @@ interface Run {
   env: NodeJS.ProcessEnv;
   github: AutopilotGithub;
   outcome: StepOutcome;
+  /** Présent seulement pour une fusion demandée par une personne (`mergeRecommendationNow`) : `runAutoMerge` ne le pose jamais. */
+  human?: HumanRun;
+}
+
+/** État d'une fusion demandée par une personne : ce que `mergeNow` en a fait, lu par `mergeRecommendationNow`. */
+interface HumanRun {
+  /** Garde-fous qui auraient bloqué l'autopilote et que la personne a acceptés de passer (pour le journal). */
+  ignoredGuardrails: string[];
+  result: HumanMergeOutcome | null;
 }
 
 /**
@@ -597,18 +606,29 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
     if (!home || home.status !== 200) {
       const message = `La page d'accueil du site ne répond pas 200 avant la fusion (${home?.status ?? "absente"}) : aucune fusion ce passage.`;
       run.outcome.errors.push(`Recommandation ${rec.id} : ${message}`);
+      if (run.human) run.human.result = { merged: false, code: "BLOQUE", message };
       await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message: `${message} (PR n°${prNumber})`, attention: null }, `${message} (PR n°${prNumber})`);
       return false;
     }
     await patchRecState(rec.id, { baselineSnapshot: baseline });
   } catch (err) {
     run.outcome.errors.push(`Recommandation ${rec.id} : instantané du site impossible, aucune fusion ce passage (${messageOf(err)}).`);
+    if (run.human) run.human.result = { merged: false, code: "BLOQUE", message: "L'instantané du site avant la fusion est impossible (le site ne répond pas ?) : rien n'a été fusionné." };
     return false;
   }
 
   // (b) La recommandation est-elle toujours prête ? Puis l'intention, AVANT l'appel à GitHub.
   const fresh = await getRecommendation(rec.id);
-  if (!fresh || fresh.status !== "READY_TO_MERGE" || fresh.prNumber !== prNumber) return false;
+  const statusOk = run.human ? HUMAN_MERGE_STATUSES.includes(fresh?.status as RecommendationStatus) : fresh?.status === "READY_TO_MERGE";
+  if (!fresh || !statusOk || fresh.prNumber !== prNumber) {
+    if (run.human) run.human.result = { merged: false, code: "CHANGE", message: "La recommandation a changé pendant l'opération : rien n'a été fusionné, relisez son état." };
+    return false;
+  }
+  // Une autre fusion de la même recommandation a posé son intention entre-temps : jamais deux fois.
+  if (run.human && hasAutopilotMergeIntent(await getRecState(rec.id))) {
+    run.human.result = { merged: false, code: "DEJA_FUSIONNEE", message: "Cette PR est déjà en cours de fusion ou fusionnée." };
+    return false;
+  }
   await patchRecState(rec.id, mergeIntentPatch(now));
 
   // (c) La fusion, épinglée sur le commit vérifié.
@@ -618,6 +638,7 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
   } catch (err) {
     // Résultat incertain : l'intention est conservée, le prochain passage relira l'état réel de la pull request.
     run.outcome.errors.push(`Recommandation ${rec.id} : résultat de la fusion incertain, vérification au prochain passage (${messageOf(err)}).`);
+    if (run.human) run.human.result = { merged: false, code: "INCERTAIN", message: "Le résultat de la fusion est incertain (GitHub n'a pas répondu) : le suivi relira l'état réel de la PR, ne relancez pas la fusion." };
     return true;
   }
 
@@ -625,19 +646,48 @@ async function mergeNow(run: Run, cand: Candidate, policy: EffectiveAutopilotPol
     const commitSha = result.commitSha ?? (await run.github.getMergeInfo(info.repo, prNumber).catch(() => null))?.commitSha ?? null;
     if (!commitSha) {
       run.outcome.errors.push(`Recommandation ${rec.id} : fusion réussie mais commit de fusion inconnu, confirmation au prochain passage.`);
+      if (run.human) run.human.result = { merged: false, code: "INCERTAIN", message: "La PR a été fusionnée mais son commit de fusion est inconnu : le suivi le confirmera, ne relancez pas la fusion." };
       return true;
     }
     await finalizeMerge(run, rec, commitSha);
-    await recordEvent(
-      { type: "MERGED", siteId: info.siteId, recommendationId: rec.id, message: `La PR n°${prNumber} a été fusionnée automatiquement (« ${rec.title} »).`, prUrl: rec.prUrl },
-      now,
-    );
+    if (run.human) {
+      await recordEvent(
+        {
+          type: "MERGED",
+          siteId: info.siteId,
+          recommendationId: rec.id,
+          actor: "USER",
+          message: `La PR n°${prNumber} a été fusionnée à la demande de l'utilisateur, via le chat (« ${rec.title} »).`,
+          detail: { via: "chat", commitSha, headSha, gardeFousIgnores: run.human.ignoredGuardrails },
+          prUrl: rec.prUrl,
+        },
+        now,
+      );
+      run.human.result = { merged: true, commitSha, headSha, repo: info.repo, prNumber, title: rec.title, prUrl: rec.prUrl };
+    } else {
+      await recordEvent(
+        { type: "MERGED", siteId: info.siteId, recommendationId: rec.id, message: `La PR n°${prNumber} a été fusionnée automatiquement (« ${rec.title} »).`, prUrl: rec.prUrl },
+        now,
+      );
+    }
     run.outcome.processed += 1;
     run.outcome.notes.push(`PR n°${prNumber} fusionnée (${info.repo}).`);
     return true;
   }
 
   await patchRecState(rec.id, mergeCancelPatch());
+  if (run.human) {
+    run.human.result = {
+      merged: false,
+      code: result.reason === "STALE_SHA" ? "COMMIT_CHANGE" : result.reason === "CONFLICT" ? "CONFLIT" : "REFUSEE_PAR_GITHUB",
+      message:
+        result.reason === "STALE_SHA"
+          ? "Le commit de la PR a changé pendant l'opération : rien n'a été fusionné, relancez la vérification de la PR."
+          : result.reason === "CONFLICT"
+            ? "La PR est en conflit avec sa branche cible : rien n'a été fusionné, elle est renvoyée en correction."
+            : `GitHub a refusé la fusion : ${maskSecrets(result.message)}`,
+    };
+  }
   if (result.reason === "STALE_SHA") {
     await recordEvent(
       {
@@ -708,4 +758,228 @@ export async function runAutoMerge(ctx: StepContext, deps: AutopilotStepDeps = {
     outcome.errors.push(messageOf(err));
   }
   return outcome;
+}
+
+// ── Fusion demandée par une personne (chat du superviseur) ───
+
+/**
+ * Statuts d'une recommandation CODE dont la PR peut être fusionnée à la demande d'une personne : le chemin normal (prête à fusionner) et les
+ * statuts d'avant (la personne n'attend pas le verdict, c'est alors un garde-fou qu'elle accepte de passer). Une vérification en cours est exclue.
+ */
+export const HUMAN_MERGE_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE"];
+
+/**
+ * Motifs distincts : une confirmation donnée pour l'un ne vaut jamais pour un autre (« aucun verdict » ne couvre pas un REFUS rendu ensuite).
+ * ABSENT : aucun verdict pour ce commit ; PERIME : verdict sur un autre commit ; REFUSE : le vérificateur a refusé ce commit.
+ */
+export const MERGE_GUARDRAIL_CODES = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE"] as const;
+export type MergeGuardrailCode = (typeof MERGE_GUARDRAIL_CODES)[number];
+
+/** Longueur minimale d'un début de commit pour l'épinglage d'une fusion (12 caractères hexadécimaux ou le commit complet). */
+export const PIN_COMMIT_MIN_CHARS = 12;
+
+/**
+ * Débuts des deux commits assez longs pour montrer où ils diffèrent (12 caractères au moins) : jamais deux préfixes identiques dans un message
+ * qui dit qu'ils diffèrent.
+ */
+export function commitPrefixesThatDiffer(actual: string, expected: string): { actual: string; expected: string } {
+  const a = actual.toLowerCase();
+  const b = expected.toLowerCase();
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  const n = Math.max(PIN_COMMIT_MIN_CHARS, i + 1);
+  return { actual: a.slice(0, n), expected: b.slice(0, n) };
+}
+
+/** Un garde-fou qui bloque l'autopilote mais qu'une personne peut décider de passer, après confirmation. */
+export interface MergeGuardrail {
+  code: MergeGuardrailCode;
+  /** Ce qui est constaté, et pourquoi ce garde-fou existe. */
+  message: string;
+}
+
+export type HumanMergeRefusalCode = "INTROUVABLE" | "NON_FUSIONNABLE" | "DEJA_FUSIONNEE" | "BLOQUE";
+
+export type HumanMergeAssessment =
+  | { ok: false; code: HumanMergeRefusalCode; message: string }
+  | {
+      ok: true;
+      siteId: string;
+      repo: string;
+      prNumber: number;
+      prUrl: string | null;
+      title: string;
+      /** Commit de tête lu sur GitHub à l'instant : celui sur lequel la fusion serait épinglée. */
+      headSha: string;
+      /** Garde-fous à passer. Vide : verdict favorable et preuves en règle, la fusion peut partir sans autre accord que la demande. */
+      guardrails: MergeGuardrail[];
+    };
+
+export type HumanMergeOutcome =
+  | { merged: true; commitSha: string; headSha: string; repo: string; prNumber: number; title: string; prUrl: string | null }
+  | { merged: false; code: "BLOQUE" | "CHANGE" | "DEJA_FUSIONNEE" | "INCERTAIN" | "COMMIT_CHANGE" | "CONFLIT" | "REFUSEE_PAR_GITHUB"; message: string };
+
+export type HumanMergeResult =
+  | HumanMergeOutcome
+  | { merged: false; code: HumanMergeRefusalCode | "CONFIRMATION_REQUISE"; message: string };
+
+export interface HumanMergeDeps extends AutopilotStepDeps {
+  now?: Date;
+  /** Seule origine admise : la fusion est demandée par une personne. */
+  origine: "HUMAN";
+}
+
+function humanRun(deps: HumanMergeDeps): Run {
+  const env = deps.env ?? process.env;
+  return {
+    ctx: { now: deps.now ?? new Date() },
+    deps,
+    env,
+    github: deps.github ?? createGithubPort({ token: mergeToken(env) }),
+    outcome: neutralOutcome(),
+  };
+}
+
+const refuse = (code: HumanMergeRefusalCode, message: string): HumanMergeAssessment => ({ ok: false, code, message });
+
+/**
+ * Examine, SANS RIEN FUSIONNER, si la PR d'une recommandation peut être fusionnée à la demande d'une personne. Relit la PR sur GitHub.
+ *
+ * Bloque toujours (jamais contourné, même confirmé) : PR ouverte, hors brouillon, sans modification demandée, fusionnable, contrôles verts, branche cible
+ * attendue, branche de dépôt et non d'un fork, chemins protégés (et liens symboliques), qualification et étendue du site, plan éditorial, fusion ou
+ * déploiement précédent non terminé, jeton de fusion présent. Ignorés (ils ne gouvernent que la fusion SANS personne) : interrupteur des fusions
+ * automatiques, suspension du site, autopilote coupé, plafond de fusions par jour. Verdict du vérificateur et preuves source : s'ils manquent, la
+ * fusion reste possible mais la liste `guardrails` n'est pas vide (l'appelant doit alors obtenir l'accord explicite de la personne).
+ * Aucune écriture dans le journal, aucune attention posée (hors preuves, que le service des preuves met à jour à la lecture).
+ */
+export async function assessRecommendationMerge(recommendationId: string, deps: HumanMergeDeps): Promise<HumanMergeAssessment> {
+  const run = humanRun(deps);
+  const { now } = run.ctx;
+  const rec = await getRecommendation(recommendationId);
+  if (!rec) return refuse("INTROUVABLE", "Recommandation introuvable.");
+  if (rec.kind !== "CODE" || rec.prNumber === null) return refuse("NON_FUSIONNABLE", "Cette recommandation n'a pas de pull request (PR) à fusionner.");
+  const prNumber = rec.prNumber;
+  const state = await getRecState(rec.id);
+  if (rec.status === "MERGED" || rec.status === "DEPLOYING" || rec.status === "DONE" || hasAutopilotMergeIntent(state) || state?.mergedBy === "USER") {
+    return refuse("DEJA_FUSIONNEE", `La PR n°${prNumber} est déjà fusionnée (ou en cours de fusion) : rien à faire.`);
+  }
+  if (!HUMAN_MERGE_STATUSES.includes(rec.status)) {
+    return refuse("NON_FUSIONNABLE", `La recommandation est « ${rec.status} » : sa PR ne peut pas être fusionnée dans cet état (statuts admis : ${HUMAN_MERGE_STATUSES.join(", ")}).`);
+  }
+  const info = await findSiteRepo(rec.siteId).catch(() => null);
+  if (!info) return refuse("BLOQUE", "Aucun dépôt n'est relié à ce site : la PR ne peut pas être fusionnée d'ici.");
+  if (!mergeToken(run.env)) return refuse("BLOQUE", "Aucun jeton de fusion n'est configuré côté serveur (GITHUB_MERGE_TOKEN) : la PR ne peut pas être fusionnée d'ici.");
+
+  let live: PullRequestLive | null;
+  try {
+    live = await run.github.getPullRequest(info.repo, prNumber);
+  } catch (err) {
+    return refuse("BLOQUE", `GitHub n'a pas pu être interrogé (${messageOf(err)}) : rien n'a été fusionné.`);
+  }
+  if (!live) return refuse("BLOQUE", `La PR n°${prNumber} est introuvable sur GitHub.`);
+  if (live.state === "MERGED") return refuse("DEJA_FUSIONNEE", `La PR n°${prNumber} est déjà fusionnée sur GitHub : rien à faire (le suivi mettra la recommandation à jour).`);
+  if (live.state !== "OPEN") return refuse("BLOQUE", `La PR n°${prNumber} n'est plus ouverte : elle ne peut pas être fusionnée.`);
+  if (live.draft) return refuse("BLOQUE", `La PR n°${prNumber} est encore un brouillon : sortez-la de l'état de brouillon sur GitHub, puis redemandez.`);
+  if (live.changesRequested) return refuse("BLOQUE", `Des modifications ont été demandées sur la PR n°${prNumber} : elles doivent être traitées avant la fusion.`);
+  if (live.mergeable === false) return refuse("BLOQUE", `La PR n°${prNumber} est en conflit avec sa branche cible : il faut d'abord la faire corriger.`);
+  if (live.mergeable === null) return refuse("BLOQUE", `GitHub calcule encore si la PR n°${prNumber} est fusionnable : réessayez dans une minute.`);
+  if (live.checks !== "SUCCESS") {
+    const etat = live.checks === "FAILURE" ? "sont en échec" : live.checks === "NONE" ? "n'existent pas sur ce dépôt" : "ne sont pas terminés";
+    return refuse("BLOQUE", `Les contrôles (CI) de la PR n°${prNumber} ${etat} : la fusion n'est possible que contrôles verts.`);
+  }
+  if (live.specialFiles.length > 0) {
+    return refuse("BLOQUE", `La PR n°${prNumber} ajoute ou modifie un lien symbolique ou un sous-module (${live.specialFiles.slice(0, 3).join(", ")}) : leur contenu échappe au contrôle des chemins, fusion refusée.`);
+  }
+  const provenance = await provenanceProblem(run, info, live);
+  if (provenance) return refuse("BLOQUE", provenance.replace("aucune fusion automatique.", "fusion refusée."));
+  const policy = await loadEffectivePolicy(info.siteId);
+  let violations: string[];
+  try {
+    violations = findProtectedPathViolations(flattenPaths(live.files), policy.protectedPaths);
+  } catch (err) {
+    return refuse("BLOQUE", `Le contrôle des chemins protégés est impossible (${messageOf(err)}) : rien n'a été fusionné.`);
+  }
+  if (violations.length > 0) {
+    const more = violations.length > 3 ? ` et ${violations.length - 3} autre(s)` : "";
+    return refuse("BLOQUE", `La PR n°${prNumber} touche un chemin protégé (${violations.slice(0, 3).join(", ")}${more}) : fusion refusée. Les chemins protégés se règlent dans les réglages de l'autopilote.`);
+  }
+  const extent = await capabilityExtentBlock(rec.siteId, live, now);
+  if (extent) return refuse("BLOQUE", `${extent} : fusion refusée.`);
+  const editorial = await editorialPullRequestProblem(rec, info.repo, live, now, { github: { token: mergeToken(run.env) } });
+  if (editorial) return refuse("BLOQUE", `${editorial} Fusion refusée.`);
+  if (await hasMergeInFlight(info.siteId, now, rec.id)) return refuse("BLOQUE", "Une autre fusion de ce site n'est pas encore en ligne et contrôlée : attendez qu'elle le soit.");
+  const health = await run.github.getDefaultBranchHealth(info.repo);
+  if (!(await noPendingRollbackOrDeploy(info.siteId)) || !health.healthy) {
+    return refuse("BLOQUE", `Le déploiement précédent du dépôt n'est pas sain ou n'est pas terminé : aucune fusion tant qu'il n'est pas rétabli.${health.healthy ? "" : ` ${health.detail}`}`);
+  }
+
+  // Garde-fous franchissables, avec l'accord explicite de la personne.
+  const guardrails: MergeGuardrail[] = [];
+  if (!isVerdictUsable(state, live.headSha)) {
+    const refused = !!state && state.verifyState === "DONE" && state.verifyVerdict === "REFUS" && state.verifiedHeadSha === live.headSha;
+    const stale = !!state && state.verifyState === "DONE" && !!state.verifiedHeadSha && state.verifiedHeadSha !== live.headSha;
+    if (refused) guardrails.push({ code: "VERIFIER_REFUSE", message: "Le vérificateur indépendant a REFUSÉ cette modification (le verdict existe pour exactement ce commit)." });
+    else if (stale) guardrails.push({ code: "VERIFIER_PERIME", message: "Le verdict du vérificateur porte sur un commit plus ancien : la PR a changé depuis sa relecture." });
+    else guardrails.push({ code: "VERIFIER_ABSENT", message: "Aucun verdict favorable du vérificateur pour cette PR (pas relue, ou relecture en attente)." });
+  } else {
+    const knowledge = await verificationKnowledgeProblem(rec.id, rec.siteId, now);
+    if (knowledge) guardrails.push({ code: "VERIFIER_KNOWLEDGE", message: `Le verdict du vérificateur n'est plus valable : ${knowledge}` });
+  }
+  const requiresEvidence = state?.approvedBy === "AUTOPILOT" || Boolean(await prisma.seoEvidence.findFirst({ where: { recommendationId: rec.id }, select: { id: true } }));
+  if (requiresEvidence) {
+    const proof = await evidenceApprovalGate(rec.id, now);
+    if (!proof.ok) guardrails.push({ code: "SOURCE_EVIDENCE", message: "Les preuves source du constat sont absentes, périmées ou ne le confirment plus." });
+  }
+  return { ok: true, siteId: info.siteId, repo: info.repo, prNumber, prUrl: rec.prUrl, title: rec.title, headSha: live.headSha, guardrails };
+}
+
+/**
+ * Fusionne tout de suite la PR d'une recommandation, à la demande d'une personne (chat). Réutilise la fusion de l'autopilote (instantané du site,
+ * intention en base, appel GitHub épinglé sur le commit lu à l'instant, statut MERGED puis DEPLOYING, suivi du déploiement), mais l'événement
+ * `MERGED` a pour acteur `USER`.
+ *
+ * Revérifie tout (`assessRecommendationMerge`). Ce que la personne a VU et accepté est épinglé :
+ * - `expectedHeadSha` (début du commit, 7 caractères au moins) : si le commit de tête lu maintenant sur GitHub ne commence pas par lui, rien n'est fusionné ;
+ * - `acceptedGuardrails` (codes des garde-fous montrés) : tout garde-fou actuel (verdict, preuves) doit en faire partie, sinon `CONFIRMATION_REQUISE`.
+ * Ne fusionne jamais deux fois : une PR dont l'intention est posée ou qui est fusionnée répond `DEJA_FUSIONNEE`. Ne lève pas pour un refus.
+ */
+export async function mergeRecommendationNow(
+  recommendationId: string,
+  deps: HumanMergeDeps & { expectedHeadSha?: string | null; acceptedGuardrails?: readonly MergeGuardrail["code"][] | null },
+): Promise<HumanMergeResult> {
+  if (deps.origine !== "HUMAN") return { merged: false, code: "NON_FUSIONNABLE", message: "Seule une demande d'une personne peut fusionner par ce chemin." };
+  const assessment = await assessRecommendationMerge(recommendationId, deps);
+  if (!assessment.ok) return { merged: false, code: assessment.code, message: assessment.message };
+  const expected = deps.expectedHeadSha?.trim().toLowerCase();
+  if (expected !== undefined && expected !== "" && !/^[0-9a-f]+$/.test(expected)) {
+    return { merged: false, code: "COMMIT_CHANGE", message: "Le commit attendu n'est pas un commit valide : rien n'a été fusionné." };
+  }
+  if (expected && expected.length < PIN_COMMIT_MIN_CHARS && assessment.headSha.length > expected.length) {
+    return { merged: false, code: "COMMIT_CHANGE", message: `Le commit attendu est trop court (${PIN_COMMIT_MIN_CHARS} caractères au moins) : rien n'a été fusionné.` };
+  }
+  if (expected && !assessment.headSha.toLowerCase().startsWith(expected)) {
+    const diff = commitPrefixesThatDiffer(assessment.headSha, expected);
+    return { merged: false, code: "COMMIT_CHANGE", message: `Le commit de tête de la PR est maintenant ${diff.actual} et non ${diff.expected} : rien n'a été fusionné, redemandez la fusion.` };
+  }
+  const accepted = new Set(deps.acceptedGuardrails ?? []);
+  const notAccepted = assessment.guardrails.filter((g) => !accepted.has(g.code));
+  if (notAccepted.length > 0) {
+    return {
+      merged: false,
+      code: "CONFIRMATION_REQUISE",
+      message: `Garde-fous à passer, accord explicite requis : ${notAccepted.map((g) => g.message).join(" ")}`,
+    };
+  }
+  const run = humanRun(deps);
+  run.human = { ignoredGuardrails: assessment.guardrails.map((g) => g.message), result: null };
+  const rec = await getRecommendation(recommendationId);
+  const info = await findSiteRepo(assessment.siteId).catch(() => null);
+  if (!rec || !info) return { merged: false, code: "BLOQUE", message: "La recommandation ou son dépôt a changé : rien n'a été fusionné." };
+  const policy = await loadEffectivePolicy(info.siteId);
+  try {
+    await mergeNow(run, { rec, info }, policy, assessment.headSha);
+  } catch (err) {
+    return { merged: false, code: "INCERTAIN", message: `La fusion a été interrompue (${messageOf(err)}) : l'état réel de la PR sera relu par le suivi, ne relancez pas la fusion.` };
+  }
+  return run.human.result ?? { merged: false, code: "BLOQUE", message: "La fusion n'a pas eu lieu." };
 }

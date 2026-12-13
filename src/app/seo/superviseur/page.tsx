@@ -4,6 +4,7 @@ import { CentreTabs } from "@/components/seo/superviseur/centre/centre-tabs";
 import { JournalScreen } from "@/components/seo/superviseur/centre/journal-screen";
 import { PilotageScreen } from "@/components/seo/superviseur/centre/pilotage-screen";
 import { vueFromSearch } from "@/components/seo/superviseur/centre/vues";
+import { ChatScreen } from "@/components/seo/superviseur/chat/chat-screen";
 import { InboxScreen } from "@/components/seo/superviseur/inbox-screen";
 import { filtersFromSearch } from "@/components/seo/superviseur/logic";
 
@@ -26,6 +27,7 @@ export default async function SuperviseurPage({ searchParams }: PageProps<"/seo/
       {vue === "recommandations" ? <InboxScreen initialFilters={filtersFromSearch(params)} /> : null}
       {vue === "automatisations" ? <AutomatisationsScreen /> : null}
       {vue === "journal" ? <JournalScreen /> : null}
+      {vue === "discussion" ? <ChatScreen /> : null}
     </CentreTabs>
   );
 }

@@ -15,6 +15,9 @@ export interface ModelPrice {
 export const MODEL_PRICES: Record<string, ModelPrice> = {
   "deepseek/deepseek-v4.1-flash-1017": { inputPerMillion: 0.3, outputPerMillion: 1.2, cacheReadPerMillion: 0.006 },
   "deepseek/deepseek-v4-pro-0813": { inputPerMillion: 1.32, outputPerMillion: 3.96, cacheReadPerMillion: 1.32 },
+  // Tarifs vérifiés le 2026-12-12 sur la liste publique OpenRouter.
+  "anthropic/claude-sonnet-5.5": { inputPerMillion: 2, outputPerMillion: 10, cacheReadPerMillion: 0.1 },
+  "anthropic/claude-haiku-5.5": { inputPerMillion: 0.1, outputPerMillion: 0.5, cacheReadPerMillion: 0.01 },
 };
 
 export interface ResolvedModelPrice extends ModelPrice {

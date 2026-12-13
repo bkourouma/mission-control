@@ -15,6 +15,7 @@
  *   exige que toutes les propriétés soient requises (voir `assertStrictCompatible`).
  */
 import { z } from "zod";
+import { OPENROUTER_BASE_URL_ENV } from "@/lib/seo/chat/moteur-types";
 import { AiError, aiErrorFromHttp, aiErrorFromStreamPayload, scrubSecrets } from "./errors";
 import { callInputChars, computeCostUsd, estimateInputTokens, estimateMaxCostUsd } from "./pricing";
 import { resolveReasoning, sameReasoning, type ReasoningRequest } from "./reasoning";
@@ -34,6 +35,7 @@ import {
   type AiState,
   type AiStreamResult,
   type AiTextStream,
+  type AiUsage,
   type AiUsageReport,
 } from "./types";
 
@@ -41,7 +43,8 @@ export * from "./types";
 export { AiError } from "./errors";
 export { getAiSpend, setAiMonthlyCap } from "./spend";
 
-export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+export const OPENROUTER_URL = `${OPENROUTER_BASE_URL}/chat/completions`;
 
 const DEFAULT_COMPLETE_MAX_TOKENS = 8000;
 const DEFAULT_STREAM_MAX_TOKENS = 16000;
@@ -288,6 +291,31 @@ export function createAiClient(deps: AiClientDeps = {}) {
     return aiErrorFromHttp(res.status, { retryAfter: res.headers.get("retry-after"), providerMessage, key });
   }
 
+  /**
+   * Adresse réellement appelée, lue À L'APPEL : `OPENROUTER_BASE_URL` (RÉSERVÉE AUX ESSAIS : faux modèle local) ou l'adresse
+   * d'OpenRouter. En production (`NODE_ENV`), elle est ignorée sauf si l'hôte est
+   * localhost, 127.0.0.1 ou [::1]. Seules les adresses http(s) sont acceptées ; le message d'erreur ne reprend jamais la valeur lue.
+   */
+  function endpoint(): string {
+    const raw = getEnv()[OPENROUTER_BASE_URL_ENV]?.trim();
+    if (!raw) return OPENROUTER_URL;
+    let valid = false;
+    let local = false;
+    try {
+      const url = new URL(raw);
+      valid = url.protocol === "http:" || url.protocol === "https:";
+      local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+    } catch {
+      valid = false;
+    }
+    // En production, l'adresse n'est jamais détournée vers un autre hôte que la machine elle-même : la clé ne part que chez OpenRouter.
+    if (getEnv().NODE_ENV === "production" && !local) return OPENROUTER_URL;
+    if (!valid) {
+      throw new AiError("not_configured", `La variable ${OPENROUTER_BASE_URL_ENV} du fichier .env du serveur n'est pas une adresse http(s) valide : corrigez-la ou retirez-la.`);
+    }
+    return `${raw.replace(/\/+$/, "")}/chat/completions`;
+  }
+
   /** Envoie la requête ; au plus 2 nouveaux essais (429, 5xx, réseau), jamais après réception d'un octet de flux. */
   async function send(prepared: Prepared, signals: RequestSignals, extra: Record<string, unknown>, retryTransientErrors = true): Promise<Response> {
     const headers: Record<string, string> = {
@@ -298,12 +326,13 @@ export function createAiClient(deps: AiClientDeps = {}) {
     const referer = getEnv().APP_URL?.trim();
     if (referer) headers["HTTP-Referer"] = referer;
     const payload = JSON.stringify({ ...prepared.body, ...extra });
+    const url = endpoint();
 
     for (let attempt = 0; ; attempt += 1) {
       if (signals.signal.aborted) throw translateTransportError(signals);
       let error: AiError;
       try {
-        const res = await fetchImpl(OPENROUTER_URL, { method: "POST", headers, body: payload, signal: signals.signal });
+        const res = await fetchImpl(url, { method: "POST", headers, body: payload, signal: signals.signal });
         if (res.ok) return res;
         error = await httpError(res, prepared.key);
       } catch (err) {
@@ -337,7 +366,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
     return { inputTokens, outputTokens, cachedTokens, costUsd: computeCostUsd(model, { inputTokens, outputTokens, cachedTokens }), costSource: "computed" };
   }
 
-  function entryFor(options: AiCallOptions, model: string, usage: AiUsageReport, generationId: string | null): AiSpendEntry {
+  function entryFor(options: Pick<AiCallOptions, "usage" | "documentId" | "siteId">, model: string, usage: AiUsageReport, generationId: string | null): AiSpendEntry {
     return {
       month: utcMonth(now()),
       usage: options.usage,
@@ -487,7 +516,16 @@ export function createAiClient(deps: AiClientDeps = {}) {
     };
   }
 
-  function aiStream(options: AiCallOptions): AiTextStream {
+  /**
+   * Cœur commun des flux : envoi, lecture des paquets SSE, bilan et dépense (enregistrée UNE fois, même flux coupé).
+   * `hooks.onDelta` voit le `delta` de chaque paquet (appels d'outils, raisonnement) ; `hooks.extraOutputChars` ajoute leur taille
+   * à l'estimation prudente de la sortie quand le fournisseur n'a pas envoyé le paquet d'usage.
+   */
+  function streamCore(
+    prepareCall: () => Promise<Prepared>,
+    entryOptions: Pick<AiCallOptions, "usage" | "documentId" | "siteId" | "signal">,
+    hooks: { onDelta?: (delta: Record<string, unknown>) => void; extraOutputChars?: () => number } = {},
+  ): AiTextStream {
     let started = false;
     let settle!: { resolve: (r: AiStreamResult) => void; reject: (e: unknown) => void };
     const resultPromise = new Promise<AiStreamResult>((resolve, reject) => {
@@ -508,9 +546,9 @@ export function createAiClient(deps: AiClientDeps = {}) {
       let finish: string | null = null;
       let refused = false;
       try {
-        prepared = await prepare(options, DEFAULT_STREAM_MAX_TOKENS);
+        prepared = await prepareCall();
         model = prepared.model;
-        signals = makeSignals(options.signal, streamTimeoutMs);
+        signals = makeSignals(entryOptions.signal, streamTimeoutMs);
         const res = await send(prepared, signals, { stream: true });
         sent = true;
         if (!res.body) throw new AiError("network", "Le fournisseur d'IA n'a envoyé aucune réponse.");
@@ -531,6 +569,7 @@ export function createAiClient(deps: AiClientDeps = {}) {
             if (!choice) continue;
             if (typeof choice.finish_reason === "string") finish = choice.finish_reason;
             const delta = isRecord(choice.delta) ? choice.delta : {};
+            hooks.onDelta?.(delta);
             if (typeof delta.refusal === "string" && delta.refusal) refused = true;
             if (typeof delta.content === "string" && delta.content) {
               text += delta.content;
@@ -547,11 +586,11 @@ export function createAiClient(deps: AiClientDeps = {}) {
         }
         const usage = buildUsage(prepared.model, finalUsage, {
           inputTokens: estimateInputTokens(prepared.inputChars),
-          outputTokens: Math.ceil(text.length / STREAM_CHARS_PER_TOKEN),
+          outputTokens: Math.ceil((text.length + (hooks.extraOutputChars?.() ?? 0)) / STREAM_CHARS_PER_TOKEN),
         });
         // Sans paquet d'usage (flux interrompu), buildUsage retombe sur l'estimation prudente (coût « calculé »).
         recorded = true;
-        await recordSpend(entryFor(options, prepared.model, usage, generationId));
+        await recordSpend(entryFor(entryOptions, prepared.model, usage, generationId));
         completed = true;
         const reasoningTokens = reasoningTokensOf(finalUsage);
         settle.resolve({
@@ -572,9 +611,9 @@ export function createAiClient(deps: AiClientDeps = {}) {
             recorded = true;
             const usage = buildUsage(prepared.model, finalUsage, {
               inputTokens: estimateInputTokens(prepared.inputChars),
-              outputTokens: Math.ceil(text.length / STREAM_CHARS_PER_TOKEN),
+              outputTokens: Math.ceil((text.length + (hooks.extraOutputChars?.() ?? 0)) / STREAM_CHARS_PER_TOKEN),
             });
-            await recordSpend(entryFor(options, prepared.model, usage, generationId));
+            await recordSpend(entryFor(entryOptions, prepared.model, usage, generationId));
           }
           // Arrêt anticipé du consommateur : personne n'a encore réglé le bilan.
           settle.reject(new AiError("aborted", "La requête à l'IA a été annulée."));
@@ -602,7 +641,47 @@ export function createAiClient(deps: AiClientDeps = {}) {
     };
   }
 
-  return { getAiState, aiComplete, aiStream, aiSearch };
+  function aiStream(options: AiCallOptions): AiTextStream {
+    return streamCore(() => prepare(options, DEFAULT_STREAM_MAX_TOKENS), options);
+  }
+
+  /** Paramètres d'un appel au modèle AVEC outils : le corps est déjà construit (voir `outils-client.ts`). */
+  interface AiToolStreamParams {
+    model: string;
+    /** Corps complet de la requête (messages, outils, `max_tokens`, `reasoning`…) ; `stream` et `usage` y sont ajoutés si absents. */
+    body: Record<string, unknown>;
+    /** Taille d'entrée estimée en caractères (messages, outils, système) : sert au contrôle du plafond. */
+    inputChars: number;
+    maxTokens: number;
+    usage: AiUsage;
+    siteId?: string | null;
+    signal?: AbortSignal;
+    onDelta: (delta: Record<string, unknown>) => void;
+    extraOutputChars: () => number;
+  }
+
+  /**
+   * Flux d'un appel avec outils : mêmes contrôles (clé, plafond global), mêmes reprises et même enregistrement de la dépense
+   * que `aiStream` ; le texte est émis, les autres fragments (appels d'outils, raisonnement) vont à `onDelta`.
+   */
+  function aiToolStream(params: AiToolStreamParams): AiTextStream {
+    const prepareCall = async (): Promise<Prepared> => {
+      const key = readKey();
+      if (!key) throw new AiError("not_configured", NOT_CONFIGURED_MESSAGE);
+      const prepared: Prepared = {
+        key,
+        model: params.model,
+        body: { stream: true, usage: { include: true }, ...params.body },
+        inputChars: params.inputChars,
+        maxTokens: params.maxTokens,
+      };
+      await assertWithinCap(prepared);
+      return prepared;
+    };
+    return streamCore(prepareCall, { usage: params.usage, siteId: params.siteId ?? undefined, signal: params.signal }, { onDelta: params.onDelta, extraOutputChars: params.extraOutputChars });
+  }
+
+  return { getAiState, aiComplete, aiStream, aiSearch, aiToolStream };
 }
 
 export const { getAiState, aiComplete, aiStream, aiSearch } = createAiClient();

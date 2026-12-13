@@ -103,6 +103,7 @@
 import type { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { buildJsonSchema } from "@/lib/seo/ai/client";
+import { OUTILS_MODE_STRICT } from "../moteur-types";
 import { depassePlafond, EPSILON_USD, formatUsd } from "@/lib/seo/superviseur/centre/lanceurs/plafond";
 import { bornerResultat, masquerValeur, messageSur, serialiserEntrees } from "../masquage";
 import { CHAT_LIMITS, CHAT_TOOL_ERROR_CODES, type ChatToolErrorCode } from "../types";
@@ -814,7 +815,8 @@ export interface OutilApi {
     readonly name: string;
     readonly description: string;
     readonly parameters: Record<string, unknown>;
-    readonly strict: true;
+    /** Constante `OUTILS_MODE_STRICT` : mettre à `false` si un fournisseur refuse les schémas stricts. */
+    readonly strict: boolean;
   };
 }
 
@@ -860,14 +862,126 @@ export function problemesSchemaApi(json: unknown): string[] {
   return problemes;
 }
 
+// ── Nettoyage du schéma envoyé à l'API ────────────────────────
+
+/** Mots-clés non garantis par le mode strict des fournisseurs : retirés du schéma envoyé, reportés dans la `description`. */
+const MOTS_CLES_NON_GARANTIS = [
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "pattern",
+  "format",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+  "minProperties",
+  "maxProperties",
+] as const;
+
+/** Bornes entières de sécurité que zod 4 ajoute à `z.number().int()` : aucune mention. */
+const BORNE_ENTIERE_SECURITE = Number.MAX_SAFE_INTEGER;
+
+/** Mots-clés dont la valeur est un tableau de schémas. */
+const CLES_LISTE_SCHEMAS = ["anyOf", "oneOf", "allOf", "prefixItems"];
+/** Mots-clés dont la valeur est un schéma. */
+const CLES_SCHEMA = ["items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames", "unevaluatedItems", "unevaluatedProperties"];
+/** Mots-clés dont la valeur est une table nom -> schéma (les noms sont des noms de champs, jamais des mots-clés). */
+const CLES_TABLE_SCHEMAS = ["properties", "$defs", "definitions", "patternProperties", "dependentSchemas"];
+
+const nombre = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+function pluriel(n: number, singulier: string, plur: string): string {
+  return `${n} ${Math.abs(n) > 1 ? plur : singulier}`;
+}
+
+/** Contraintes retirées d'un nœud, en phrases françaises. */
+function phrasesContraintes(noeud: Record<string, unknown>): string[] {
+  const phrases: string[] = [];
+  const intervalle = (min: number | undefined, max: number | undefined, unite: [string, string]): void => {
+    if (min !== undefined && max !== undefined) {
+      phrases.push(min === max ? `Exactement ${pluriel(min, unite[0], unite[1])}.` : `Entre ${min} et ${max} ${unite[1]}.`);
+    } else if (min !== undefined) phrases.push(`${pluriel(min, unite[0], unite[1])} au moins.`);
+    else if (max !== undefined) phrases.push(`${pluriel(max, unite[0], unite[1])} au plus.`);
+  };
+
+  const minL = nombre(noeud.minLength);
+  const maxL = nombre(noeud.maxLength);
+  if (minL !== undefined && maxL !== undefined) phrases.push(minL === maxL ? `Longueur : exactement ${pluriel(minL, "caractère", "caractères")}.` : `Longueur : ${minL} à ${maxL} caractères.`);
+  else if (minL !== undefined) phrases.push(`Longueur : ${pluriel(minL, "caractère", "caractères")} au moins.`);
+  else if (maxL !== undefined) phrases.push(`Longueur : ${pluriel(maxL, "caractère", "caractères")} au plus.`);
+
+  const minRaw = nombre(noeud.minimum);
+  const maxRaw = nombre(noeud.maximum);
+  const min = minRaw === -BORNE_ENTIERE_SECURITE ? undefined : minRaw;
+  const max = maxRaw === BORNE_ENTIERE_SECURITE ? undefined : maxRaw;
+  if (min !== undefined && max !== undefined) phrases.push(`Entre ${min} et ${max}.`);
+  else if (min !== undefined) phrases.push(`Minimum : ${min}.`);
+  else if (max !== undefined) phrases.push(`Maximum : ${max}.`);
+  const exMin = nombre(noeud.exclusiveMinimum);
+  const exMax = nombre(noeud.exclusiveMaximum);
+  if (exMin !== undefined && exMin !== -BORNE_ENTIERE_SECURITE) phrases.push(`Strictement supérieur à ${exMin}.`);
+  if (exMax !== undefined && exMax !== BORNE_ENTIERE_SECURITE) phrases.push(`Strictement inférieur à ${exMax}.`);
+  const multiple = nombre(noeud.multipleOf);
+  if (multiple !== undefined) phrases.push(`Multiple de ${multiple}.`);
+
+  if (typeof noeud.format === "string" && noeud.format) phrases.push(`Format : ${noeud.format}.`);
+  // zod ajoute un motif aux formats connus (email…) : le nom du format suffit alors.
+  if (typeof noeud.pattern === "string" && noeud.pattern && !(typeof noeud.format === "string" && noeud.format)) phrases.push(`Motif (expression régulière) : ${noeud.pattern}`);
+
+  intervalle(nombre(noeud.minItems), nombre(noeud.maxItems), ["élément", "éléments"]);
+  if (noeud.uniqueItems === true) phrases.push("Éléments tous différents.");
+  intervalle(nombre(noeud.minProperties), nombre(noeud.maxProperties), ["propriété", "propriétés"]);
+  return phrases;
+}
+
+function nettoyerNoeud(noeud: unknown): unknown {
+  if (Array.isArray(noeud)) return noeud.map(nettoyerNoeud);
+  if (!estObjet(noeud)) return noeud;
+  const phrases = phrasesContraintes(noeud);
+  const sortie: Record<string, unknown> = {};
+  for (const [cle, valeur] of Object.entries(noeud)) {
+    if ((MOTS_CLES_NON_GARANTIS as readonly string[]).includes(cle)) continue;
+    if (CLES_TABLE_SCHEMAS.includes(cle) && estObjet(valeur)) {
+      sortie[cle] = Object.fromEntries(Object.entries(valeur).map(([nom, enfant]) => [nom, nettoyerNoeud(enfant)]));
+    } else if (CLES_LISTE_SCHEMAS.includes(cle) && Array.isArray(valeur)) {
+      sortie[cle] = valeur.map(nettoyerNoeud);
+    } else if (CLES_SCHEMA.includes(cle)) {
+      sortie[cle] = nettoyerNoeud(valeur);
+    } else {
+      sortie[cle] = valeur; // enum, const, default, required, description… : recopiés tels quels
+    }
+  }
+  const aAjouter = phrases.filter((p) => !(typeof sortie.description === "string" && sortie.description.includes(p)));
+  if (aAjouter.length > 0) {
+    sortie.description = [typeof sortie.description === "string" ? sortie.description.trim() : "", ...aAjouter].filter(Boolean).join(" ");
+  }
+  return sortie;
+}
+
+/**
+ * Schéma envoyé à l'API : les mots-clés que le mode strict ne garantit pas (longueurs, bornes, motifs, formats, tailles de liste…)
+ * sont retirés de chaque nœud de schéma et reportés en clair dans sa `description`, pour que le modèle les respecte quand même.
+ * Les zod restent la vérité côté serveur : les entrées sont revalidées à l'exécution.
+ */
+export function nettoyerSchemaApi(schema: Record<string, unknown>): Record<string, unknown> {
+  return nettoyerNoeud(schema) as Record<string, unknown>;
+}
+
 /**
  * Définition de l'outil pour l'API (`tools`) : `{ type: "function", function: { name, description, parameters, strict: true } }`.
  * LÈVE une erreur explicite si le schéma n'est pas compatible avec le mode strict (le registre écarte alors l'outil, et le test
- * d'intégrité échoue). `strict: true` est conservé : tous les champs requis, objets fermés ; le serveur revalide de toute façon.
+ * d'intégrité échoue). `strict` suit `OUTILS_MODE_STRICT` ; le schéma envoyé est nettoyé (`nettoyerSchemaApi`) ; le serveur revalide de toute façon. Les problèmes sont cherchés sur le schéma BRUT.
  */
 export function schemaOutilApi(outil: OutilChat): OutilApi {
   const parameters = buildJsonSchema(outil.schema);
   const problemes = problemesSchemaApi(parameters);
   if (problemes.length) throw new Error(`Schéma de l'outil « ${nomSur(outil.nom)} » incompatible avec le mode strict : ${problemes.join(" ; ")}`);
-  return { type: "function", function: { name: outil.nom, description: outil.description.trim(), parameters, strict: true } };
+  return {
+    type: "function",
+    function: { name: outil.nom, description: outil.description.trim(), parameters: nettoyerSchemaApi(parameters), strict: OUTILS_MODE_STRICT },
+  };
 }

@@ -235,3 +235,13 @@ export interface ChatHistoryMessage {
   /** Appels d'outils de ce message (assistant seulement), dans l'ordre, avec leur résultat si l'appel est terminé. */
   toolCalls: ChatToolCall[];
 }
+
+/** Conversation de la liste (`GET …/chat/conversations`) : `awaitingConfirmation` vrai si au moins un appel `A_CONFIRMER` non périmé l'attend. */
+export interface ChatConversationListe extends ChatConversation {
+  awaitingConfirmation: boolean;
+}
+
+/** Appel d'outil rendu par `GET …/chat/conversations/[id]` : libellé français de l'outil (nom technique si l'outil n'existe plus). */
+export interface ChatToolCallAvecLibelle extends ChatToolCall {
+  label: string;
+}

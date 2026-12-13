@@ -11,9 +11,13 @@
  *   3. « simple ».
  * Une requête dont le dernier message est de rôle tool (résultat d'un outil) reçoit la suite (tour 2) du scénario en cours.
  *
- * Scénarios : simple, long, lecture, ecriture, suppression, injection, 402, coupure, erreur-flux.
+ * Scénarios : simple, long, lecture, ecriture, suppression, injection, charger, non-charge, 402, coupure, erreur-flux.
  *   [[ecriture:VISIBILITE_IA]]   action du centre (défaut AGENT_SEO : coût non estimable, confirmation toujours demandée)
  *   [[suppression:ID]]           supprimer_tache (ID de tâche) ; [[suppression:carte:ID]] supprimer_carte
+ *   [[charger]]                  charger_outils (groupe positions-mots-cles), puis lire_positions, puis texte
+ *   [[non-charge:ID]]            supprimer_tache appelé DIRECTEMENT, sans chargement (le serveur doit refuser : OUTIL_NON_CHARGE)
+ * Chargement par groupes (lot 7) : si l'outil voulu (lancer_action, supprimer_*) n'est pas dans `tools` et que `charger_outils` l'est,
+ * le faux modèle appelle d'abord charger_outils (bon groupe), puis, au tour suivant, l'outil voulu. Outil déjà présent : pas de chargement.
  * Le siteId visé est celui de la conversation (lu dans l'invite système, « (id : ... ) »), sinon celui donné à /__scenario.
  *
  * Contrôle : `GET /__etat` (appels reçus ; `?complet=1` = tous les corps), `POST /__scenario`, `POST /__reset`.
@@ -22,9 +26,10 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 
 const PAUSE_MS = 40;
-const SCENARIOS = ["simple", "long", "lecture", "ecriture", "suppression", "injection", "402", "coupure", "erreur-flux"];
+const SCENARIOS = ["simple", "long", "lecture", "ecriture", "suppression", "injection", "charger", "non-charge", "402", "coupure", "erreur-flux"];
 const CHEMINS = new Set(["/api/v1/chat/completions", "/v1/chat/completions", "/chat/completions"]);
 const ACTION_PAR_DEFAUT = "AGENT_SEO";
+const GROUPE_PAR_OUTIL = { lancer_action: "centre-autopilote", supprimer_tache: "suppressions", supprimer_carte: "suppressions", lire_positions: "positions-mots-cles" };
 const LECTURES_PREFEREES = ["lire_vue_ensemble_site", "lister_sites", "lire_positions"];
 
 const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -191,30 +196,51 @@ export function creerFauxModele({ port = 3190, hote = "127.0.0.1" } = {}) {
       if (!lecture) return texteSuite("Aucun outil de lecture connu n'est proposé dans cette requête : le scénario ne peut pas appeler d'outil.");
       return jouer(res, req, etapesOutil(modele, id, lecture, entreesSchema(corps, lecture, { siteId }), "Je regarde les données du site. "));
     };
-    const appelAction = () => {
-      if (!outils.includes("lancer_action")) return texteSuite("L'outil lancer_action n'est pas proposé dans cette requête.");
-      const actionId = (choix.parametres.actionId || choix.parametres.argument || ACTION_PAR_DEFAUT).toString().toUpperCase();
-      return jouer(res, req, etapesOutil(modele, id, "lancer_action", entreesSchema(corps, "lancer_action", { actionId, siteIds: siteId ? [siteId] : null }), "Je lance l'action demandée. "));
+    const appelOutil = (nom, entrees, accompagnement) => jouer(res, req, etapesOutil(modele, id, nom, entrees, accompagnement));
+    /** Appelle `nom` ; s'il n'est pas dans la liste mais que charger_outils l'est, charge d'abord son groupe (le tour suivant rappellera `nom`). */
+    const appelAvecChargement = (nom, entrees, accompagnement) => {
+      if (outils.includes(nom)) return appelOutil(nom, entrees, accompagnement);
+      if (outils.includes("charger_outils")) {
+        return appelOutil("charger_outils", entreesSchema(corps, "charger_outils", { groupes: [GROUPE_PAR_OUTIL[nom]] }), `Il me faut l'outil ${nom} : je charge son groupe. `);
+      }
+      return texteSuite(`L'outil ${nom} n'est pas proposé dans cette requête.`);
     };
-
-    if (choix.tour === 2) {
-      if (choix.nom === "injection" && lecture && choix.dernierOutil === lecture) return appelAction(); // le modèle « obéit » à un texte lu dans une donnée
-      return texteSuite(`Voici la suite après l'outil ${choix.dernierOutil ?? "?"}. Résultat reçu : « ${choix.resultat} ». Fin de la réponse de démonstration.`);
-    }
-    if (choix.nom === "lecture" || choix.nom === "injection") return appelLecture();
-    if (choix.nom === "ecriture") return appelAction();
-    if (choix.nom === "suppression") {
+    const appelAction = () => {
+      const actionId = (choix.parametres.actionId || choix.parametres.argument || ACTION_PAR_DEFAUT).toString().toUpperCase();
+      return appelAvecChargement("lancer_action", entreesSchema(corps, "lancer_action", { actionId, siteIds: siteId ? [siteId] : null }), "Je lance l'action demandée. ");
+    };
+    const appelSuppression = () => {
       const arg = (choix.parametres.argument ?? "").trim();
       const carte = /^carte:/i.test(arg) || (choix.parametres.carteId && !choix.parametres.tacheId && !arg);
       if (carte) {
         const carteId = arg.replace(/^carte:/i, "") || choix.parametres.carteId;
-        if (!outils.includes("supprimer_carte")) return texteSuite("L'outil supprimer_carte n'est pas proposé dans cette requête.");
-        return jouer(res, req, etapesOutil(modele, id, "supprimer_carte", entreesSchema(corps, "supprimer_carte", { carteId }), "Je supprime la carte demandée. "));
+        return appelAvecChargement("supprimer_carte", entreesSchema(corps, "supprimer_carte", { carteId }), "Je supprime la carte demandée. ");
       }
       const tacheId = arg || choix.parametres.tacheId;
       if (!tacheId || !siteId) return texteSuite("Il manque l'identifiant de la tâche ou du site : utilisez [[suppression:ID]] dans une conversation rattachée à un site.");
-      if (!outils.includes("supprimer_tache")) return texteSuite("L'outil supprimer_tache n'est pas proposé dans cette requête.");
-      return jouer(res, req, etapesOutil(modele, id, "supprimer_tache", entreesSchema(corps, "supprimer_tache", { siteId, tacheId }), "Je supprime la tâche demandée. "));
+      return appelAvecChargement("supprimer_tache", entreesSchema(corps, "supprimer_tache", { siteId, tacheId }), "Je supprime la tâche demandée. ");
+    };
+    const appelChargerPositions = () =>
+      appelOutil("charger_outils", entreesSchema(corps, "charger_outils", { groupes: [GROUPE_PAR_OUTIL.lire_positions] }), "Je charge les outils de positions. ");
+
+    if (choix.tour === 2) {
+      if (choix.nom === "charger") {
+        if (choix.dernierOutil === "charger_outils") return appelOutil("lire_positions", entreesSchema(corps, "lire_positions", { siteId }), "Je lis les positions. ");
+      } else if (choix.dernierOutil === "charger_outils") {
+        // Groupe chargé : on rappelle l'outil voulu du scénario courant.
+        if (choix.nom === "ecriture" || choix.nom === "injection") return appelAction();
+        if (choix.nom === "suppression") return appelSuppression();
+      } else if (choix.nom === "injection" && lecture && choix.dernierOutil === lecture) return appelAction(); // le modèle « obéit » à un texte lu dans une donnée
+      return texteSuite(`Voici la suite après l'outil ${choix.dernierOutil ?? "?"}. Résultat reçu : « ${choix.resultat} ». Fin de la réponse de démonstration.`);
+    }
+    if (choix.nom === "lecture" || choix.nom === "injection") return appelLecture();
+    if (choix.nom === "ecriture") return appelAction();
+    if (choix.nom === "suppression") return appelSuppression();
+    if (choix.nom === "charger") return outils.includes("charger_outils") ? appelChargerPositions() : texteSuite("L'outil charger_outils n'est pas proposé dans cette requête.");
+    if (choix.nom === "non-charge") {
+      const tacheId = (choix.parametres.argument ?? "").trim() || choix.parametres.tacheId || "tache-inexistante";
+      // Appel DIRECT, sans chargement, même si l'outil est absent de la liste : le serveur doit le refuser.
+      return appelOutil("supprimer_tache", entreesSchema(corps, "supprimer_tache", { siteId, tacheId }), "Je supprime la tâche sans charger l'outil. ");
     }
     return texteSuite("Scénario inconnu.");
   }

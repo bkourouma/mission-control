@@ -77,7 +77,7 @@ async function lireProjet(prisma: PrismaClient, projetId: string, siteConversati
   const clesDepots = [...new Set(projet.repos.map((r) => r.siteId).filter((x): x is string => x !== null))];
   const runsActifs = await prisma.claudeRun.count({ where: { projectId: projet.id, status: { in: ["QUEUED", "RUNNING"] } } });
   if (runsActifs > 0) {
-    return echec("INDISPONIBLE", `Ce projet a ${pluriel(runsActifs, "run Claude en attente ou en cours", "runs Claude en attente ou en cours")} : arrêtez-les d'abord (arreter_run_claude), puis redemandez la suppression.`);
+    return echec("INDISPONIBLE", `Ce projet a ${pluriel(runsActifs, "run Claude en attente ou en cours", "runs Claude en attente ou en cours")} : arrêtez-les d'abord (arreter_run_claude (groupe kanban-claude, via charger_outils)), puis redemandez la suppression.`);
   }
 
   // Dépôts d'un site de l'autopilote : SeoAutopilot.siteId = clé de site du dépôt (identifiant Umami).
@@ -100,17 +100,18 @@ async function lireProjet(prisma: PrismaClient, projetId: string, siteConversati
 
 export const supprimerProjet = definirOutil({
   nom: "supprimer_projet",
+  groupe: "suppressions",
   libelle: "Suppression d'un projet",
   description:
     "Supprime DÉFINITIVEMENT un projet du tableau de bord (irréversible). Une confirmation est demandée à l'utilisateur sur une carte : rien n'est supprimé avant sa réponse, " +
     "et le résumé (écrit par le serveur) chiffre ce qui sera perdu : toutes les cartes Kanban du projet, ses dépôts reliés (le suivi seulement : les dépôts GitHub ne sont pas touchés) " +
     "et tous ses runs Claude avec leurs événements. Les sessions Claude liées sont conservées, simplement détachées du projet. " +
-    "Refusé si un run du projet est en attente ou en cours (arrêtez-le d'abord avec arreter_run_claude), si le projet est inconnu, ou, dans une conversation rattachée à un site, si le projet n'a aucun dépôt relié au site de la conversation ou a un dépôt relié à un autre site. " +
-    "Identifiant du projet : lire_projets (vue projets, champ id). " +
+    "Refusé si un run du projet est en attente ou en cours (arrêtez-le d'abord avec arreter_run_claude (groupe kanban-claude, via charger_outils)), si le projet est inconnu, ou, dans une conversation rattachée à un site, si le projet n'a aucun dépôt relié au site de la conversation ou a un dépôt relié à un autre site. " +
+    "Identifiant du projet : lire_projets (groupe kanban-claude, via charger_outils), vue projets, champ id." +
     "Alternative réversible à proposer d'abord : le passer en pause ou terminé depuis l'écran des projets plutôt que le supprimer. Renvoie l'identifiant supprimé.",
   genre: "ECRITURE",
   schema: z.object({
-    projetId: z.string().min(1).max(64).describe("Identifiant du projet à supprimer (champ id d'un projet de lire_projets, vue projets)."),
+    projetId: z.string().min(1).max(64).describe("Identifiant du projet à supprimer (champ id d'un projet de lire_projets (groupe kanban-claude, via charger_outils), vue projets)."),
   }),
   confirmation: {
     mode: "SELON_ENTREES",
@@ -171,6 +172,7 @@ async function lireDocument(prisma: PrismaClient, siteId: string, docId: string)
 
 export const supprimerDocumentRedaction = definirOutil({
   nom: "supprimer_document_redaction",
+  groupe: "suppressions",
   libelle: "Suppression d'un document de rédaction",
   description:
     "Supprime DÉFINITIVEMENT un document de l'atelier de rédaction d'un site (irréversible) : son texte, toutes ses versions et ses relevés d'originalité. " +
@@ -180,7 +182,7 @@ export const supprimerDocumentRedaction = definirOutil({
   genre: "ECRITURE",
   schema: z.object({
     siteId: SITE_ID,
-    documentId: z.string().min(1).max(64).describe("Identifiant du document à supprimer (champ id d'un document de lire_documents_redaction)."),
+    documentId: z.string().min(1).max(64).describe("Identifiant du document à supprimer (champ id d'un document de lire_documents_redaction (groupe redaction-contenu, via charger_outils))."),
   }),
   confirmation: {
     mode: "SELON_ENTREES",
@@ -220,11 +222,12 @@ export const supprimerDocumentRedaction = definirOutil({
 
 export const creerRegleAlerte = definirOutil({
   nom: "creer_regle_alerte",
+  groupe: "alertes-rapports",
   libelle: "Création d'une règle d'alerte",
   description:
     `Crée une règle d'alerte de positions personnalisée pour un site (${MAX_ALERT_RULES_PER_SITE} règles au plus par site). Cible « keyword » : un mot-clé du site (motCleId obligatoire, etiquette null) ; ` +
     "cible « tag » : les mots-clés d'une étiquette (etiquette obligatoire, motCleId null). Conditions : drop (perd N places ou plus), gain (gagne N places ou plus), enter_top (entre dans le top N), leave_top (sort du top N) ; " +
-    "seuil de 1 à 100. appareil : desktop, mobile ou null (les deux). actif : true pour qu'elle serve tout de suite. Écriture gratuite et réversible (supprimer_regle_alerte), sans confirmation. " +
+    "seuil de 1 à 100. appareil : desktop, mobile ou null (les deux). actif : true pour qu'elle serve tout de suite. Écriture gratuite et réversible (supprimer_regle_alerte (groupe suppressions, via charger_outils)), sans confirmation. " +
     "Refusée si la limite est atteinte ou si le mot-clé n'est pas celui du site. Renvoie la règle créée.",
   genre: "ECRITURE",
   schema: z.object({
@@ -282,15 +285,16 @@ async function lireRegle(prisma: PrismaClient, siteId: string, regleId: string):
 
 export const supprimerRegleAlerte = definirOutil({
   nom: "supprimer_regle_alerte",
+  groupe: "suppressions",
   libelle: "Suppression d'une règle d'alerte",
   description:
     "Supprime une règle d'alerte personnalisée d'un site (irréversible : il faudra la recréer). Une confirmation est demandée à l'utilisateur sur une carte : rien n'est supprimé avant sa réponse ; " +
     "le résumé (écrit par le serveur) donne le nom de la règle et le nombre d'alertes déjà créées par elle, qui sont conservées (seule la règle disparaît). " +
-    "Refusé si la règle est inconnue ou d'un autre site. Alternative réversible à proposer d'abord : désactiver la règle (modifier_regle_alerte) plutôt que la supprimer. Renvoie l'identifiant supprimé.",
+    "Refusé si la règle est inconnue ou d'un autre site. Alternative réversible à proposer d'abord : désactiver la règle (modifier_regle_alerte (groupe alertes-rapports, via charger_outils)) plutôt que la supprimer. Renvoie l'identifiant supprimé.",
   genre: "ECRITURE",
   schema: z.object({
     siteId: SITE_ID,
-    regleId: z.string().min(1).max(64).describe("Identifiant de la règle à supprimer (champ id d'une règle de lire_alertes_seo, bloc regles ; un seul site visé)."),
+    regleId: z.string().min(1).max(64).describe("Identifiant de la règle à supprimer (champ id d'une règle de lire_alertes_seo (groupe alertes-rapports, via charger_outils), bloc regles ; un seul site visé)."),
   }),
   confirmation: {
     mode: "SELON_ENTREES",
@@ -340,16 +344,17 @@ async function lireRapport(prisma: PrismaClient, siteId: string, rapportId: stri
 
 export const supprimerRapportProgramme = definirOutil({
   nom: "supprimer_rapport_programme",
+  groupe: "suppressions",
   libelle: "Suppression d'un rapport programmé",
   description:
     "Supprime DÉFINITIVEMENT un rapport SEO programmé d'un site (irréversible) : sa configuration, tous les rapports déjà produits (exécutions passées) et leurs fichiers PDF. " +
     "Une confirmation est demandée à l'utilisateur sur une carte : rien n'est supprimé avant sa réponse ; le résumé (écrit par le serveur) donne le nom, la fréquence, le nombre d'exécutions perdues et le nombre de destinataires (jamais leurs adresses). " +
-    "Les e-mails déjà envoyés restent chez leurs destinataires. Refusé si le rapport est inconnu ou d'un autre site (identifiant : lire_rapports_seo, champ id d'un rapport). " +
+    "Les e-mails déjà envoyés restent chez leurs destinataires. Refusé si le rapport est inconnu ou d'un autre site (identifiant : lire_rapports_seo (groupe alertes-rapports, via charger_outils), champ id d'un rapport). " +
     "Alternative réversible à proposer d'abord : passer sa fréquence à « à la demande » pour arrêter les envois sans rien perdre. Renvoie l'identifiant supprimé.",
   genre: "ECRITURE",
   schema: z.object({
     siteId: SITE_ID,
-    rapportId: z.string().min(1).max(64).describe("Identifiant du rapport programmé à supprimer (champ id d'un rapport de lire_rapports_seo)."),
+    rapportId: z.string().min(1).max(64).describe("Identifiant du rapport programmé à supprimer (champ id d'un rapport de lire_rapports_seo (groupe alertes-rapports, via charger_outils))."),
   }),
   confirmation: {
     mode: "SELON_ENTREES",

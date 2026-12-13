@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { construireBlocDynamique, construireBlocStable, construireSysteme, chargerEntreeContexte, titreDepuisMessage, type EntreeContexte } from "./contexte";
+import { blocGroupesOutils, construireBlocDynamique, construireBlocStable, construireSysteme, chargerEntreeContexte, titreDepuisMessage, type EntreeContexte } from "./contexte";
 import { REGLE_DONNEES_OUTILS } from "./outils/contrat";
+import { GROUPES_OUTILS } from "./outils/groupes";
 import { CHAT_LIMITS, DEFAULT_CHAT_TITLE, type ChatConversation } from "./types";
 
 const budget = { depenseMoisUsd: 1.2, plafondUsd: 10, plafondAtteint: false };
@@ -21,6 +22,20 @@ describe("bloc stable", () => {
     expect(t).toContain(REGLE_DONNEES_OUTILS);
     expect(t).toContain("Tu es le superviseur SEO du tableau de bord Mission Control");
     expect(t).toContain("pull request");
+  });
+
+  it("décrit le chargement par groupes : charger_outils, ne pas deviner, une ligne par groupe sans définition", () => {
+    const t = construireBlocStable();
+    expect(t).toContain("appelle charger_outils");
+    expect(t).toContain("Ne devine jamais un outil");
+    expect(t).toContain("un outil absent de ta liste n'existe pas pour toi tant que tu n'as pas chargé son groupe");
+    expect(t).toContain("EXACTEMENT celles des outils qui te sont fournis ou que tu peux charger avec charger_outils");
+    const lignes = t.split("\n");
+    for (const g of GROUPES_OUTILS) expect(lignes).toContain(`- ${g.nom} : ${g.libelle}`);
+    expect(blocGroupesOutils().filter((l) => l.startsWith("- "))).toHaveLength(GROUPES_OUTILS.length);
+    // Aucune définition d'outil (ni schéma ni nom d'outil métier) dans l'invite.
+    expect(t).not.toContain('"parameters"');
+    expect(t).not.toContain("lire_positions");
   });
 });
 

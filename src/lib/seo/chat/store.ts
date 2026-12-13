@@ -461,25 +461,43 @@ async function transiter(
   return ligne ? enAppel(ligne) : null;
 }
 
+/** Refus d'emblée d'un appel (avant toute analyse) : la ligne naît `ECHOUE`, jamais exécutable. */
+export interface RefusAppelOutil {
+  code: ChatToolErrorCode;
+  /** Message du serveur (masqué, borné). */
+  message: string;
+  /** Texte rendu au modèle, stocké comme résultat (borné). */
+  resultat: string;
+}
+
+/** Appel à journaliser : `statutInitial` demandé, OU refus d'emblée (`refus`, statut `ECHOUE`, prioritaire). L'un des deux est obligatoire. */
+export interface EntreeAppelOutil {
+  messageId: string;
+  callId: string;
+  rank?: number;
+  toolName: string;
+  kind: ChatToolKind;
+  entrees: unknown;
+  resume: string;
+  statutInitial?: "A_CONFIRMER" | "EN_COURS";
+  refus?: RefusAppelOutil | null;
+  coutEstimeUsd?: number | null;
+  siteId?: string | null;
+}
+
 /**
  * INVARIANT : seul le résultat de `evaluerConfirmation` (contrat.ts) autorise `statutInitial: "EN_COURS"` pour une ÉCRITURE (outil
  * d'écriture gratuit sans confirmation). Une écriture à confirmer est TOUJOURS enregistrée `A_CONFIRMER`. Le store ne le vérifie pas.
+ *
+ * `refus` (lot 7, outil non chargé) : la ligne est créée DIRECTEMENT `ECHOUE` (code, message, résultat, `finishedAt`), sans passer
+ * par `A_CONFIRMER` ni `EN_COURS` : elle n'est jamais confirmable ni exécutable. Idempotence inchangée : une ligne déjà présente pour
+ * (messageId, callId) est renvoyée telle quelle.
  */
-export async function enregistrerAppelOutil(
-  entree: {
-    messageId: string;
-    callId: string;
-    rank?: number;
-    toolName: string;
-    kind: ChatToolKind;
-    entrees: unknown;
-    resume: string;
-    statutInitial: "A_CONFIRMER" | "EN_COURS";
-    coutEstimeUsd?: number | null;
-    siteId?: string | null;
-  },
-  deps: DepsStore = {},
-): Promise<ChatToolCall> {
+export async function enregistrerAppelOutil(entree: EntreeAppelOutil, deps: DepsStore = {}): Promise<ChatToolCall> {
+  const refus = entree.refus ?? null;
+  if (!refus && entree.statutInitial !== "A_CONFIRMER" && entree.statutInitial !== "EN_COURS") {
+    throw new Error("enregistrerAppelOutil : statut initial ou refus obligatoire");
+  }
   const prisma = await clientDe(deps);
   const message = await prisma.seoChatMessage.findUnique({ where: { id: entree.messageId }, select: { conversationId: true } });
   if (!message) throw new ErreurStoreChat("MESSAGE_INTROUVABLE", "Ce message n'existe pas.");
@@ -489,10 +507,11 @@ export async function enregistrerAppelOutil(
   if (existant) return enAppel(existant);
 
   const rank = entree.rank ?? (await prisma.seoChatToolCall.count({ where: { messageId: entree.messageId } }));
-  const serie = serialiserEntrees(entree.entrees);
+  // Refus d'emblée : aucune entrée conservée (`{}`), quelles que soient celles reçues.
+  const serie = serialiserEntrees(refus ? {} : entree.entrees);
   const maintenant = maintenantDe(deps);
   // Entrées refusées (secret, trop grandes, invalides) : la ligne est journalisée directement au statut ECHOUE, jamais exécutable.
-  const refusee = !serie.ok;
+  const echec = refus ? { code: refus.code, message: refus.message } : serie.ok ? null : { code: serie.code, message: serie.message };
   try {
     const ligne = await prisma.seoChatToolCall.create({
       data: {
@@ -504,13 +523,14 @@ export async function enregistrerAppelOutil(
         kind: entree.kind,
         inputsJson: serie.json,
         summary: messageSur(entree.resume, CHAT_LIMITS.toolSummaryMaxChars),
-        status: serie.ok ? entree.statutInitial : "ECHOUE",
-        errorCode: serie.ok ? null : serie.code,
-        errorMessage: serie.ok ? null : messageSur(serie.message),
-        estimatedCostUsd: entree.coutEstimeUsd ?? null,
+        status: echec ? "ECHOUE" : (entree.statutInitial ?? "ECHOUE"),
+        errorCode: echec ? echec.code : null,
+        errorMessage: echec ? messageSur(echec.message) : null,
+        resultJson: refus ? bornerResultat(refus.resultat) : null,
+        estimatedCostUsd: refus ? null : (entree.coutEstimeUsd ?? null),
         siteId: entree.siteId ?? null,
         createdAt: maintenant,
-        finishedAt: refusee ? maintenant : null,
+        finishedAt: echec ? maintenant : null,
       },
     });
     return enAppel(ligne);

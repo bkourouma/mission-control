@@ -71,6 +71,7 @@ const TYPES_MAX = 15;
 
 export const lireAuditTechnique = definirOutil({
   nom: "lire_audit_technique",
+  groupe: "trafic-audit",
   libelle: "Audit technique d'un site",
   description:
     "Résultat de l'audit technique d'UN site (exploration des pages) : score de santé et d'optimisation (0-100), statut, date, nombre de pages " +
@@ -267,6 +268,7 @@ function syntheseAppareil(mesures: Mesure[], limitePires: number) {
 
 export const lireVitessePagespeed = definirOutil({
   nom: "lire_vitesse_pagespeed",
+  groupe: "trafic-audit",
   libelle: "Vitesse des pages (PageSpeed)",
   description:
     "Vitesse des pages d'UN site d'après les mesures PageSpeed / Lighthouse déjà enregistrées : par appareil (mobile, ordinateur), score moyen 0-100, " +
@@ -343,6 +345,7 @@ const EXEMPLES_MAX = 15;
 
 export const lireDonneesStructurees = definirOutil({
   nom: "lire_donnees_structurees",
+  groupe: "trafic-audit",
   libelle: "Données structurées d'un site",
   description:
     "Problèmes de DONNÉES STRUCTURÉES (schema.org : JSON-LD, microdata, RDFa) détectés par le dernier audit d'UN site : total par gravité (erreur, " +
@@ -416,6 +419,7 @@ const SONDES_MAX = 30;
 
 export const lireIndexation = definirOutil({
   nom: "lire_indexation",
+  groupe: "trafic-audit",
   libelle: "Indexation et sondes de pages",
   description:
     "Surveillance de la disponibilité et de l'indexation des pages importantes d'UN site, d'après ce qui est enregistré : sondes de disponibilité " +

@@ -602,8 +602,28 @@ export function createAiClient(deps: AiClientDeps = {}) {
           ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
         });
       } catch (err) {
-        settle.reject(err);
-        throw err;
+        // Échec APRÈS l'envoi (arrêt, coupure, paquet d'erreur, refus) : l'appel est facturé. La dépense est enregistrée ici, une seule
+        // fois, et l'erreur remise au consommateur porte exactement le même usage que le registre. Avant l'envoi : rien n'est facturé.
+        let failure = err;
+        if (sent && prepared && !recorded) {
+          recorded = true;
+          const usage = buildUsage(prepared.model, finalUsage, {
+            inputTokens: estimateInputTokens(prepared.inputChars),
+            outputTokens: Math.ceil((text.length + (hooks.extraOutputChars?.() ?? 0)) / STREAM_CHARS_PER_TOKEN),
+          });
+          await recordSpend(entryFor(entryOptions, prepared.model, usage, generationId));
+          if (err instanceof AiError) {
+            failure = new AiError(err.code, err.message, {
+              status: err.status,
+              retryAfterSeconds: err.retryAfterSeconds,
+              costUsd: usage.costUsd,
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+            });
+          }
+        }
+        settle.reject(failure);
+        throw failure;
       } finally {
         if (!completed) {
           signals?.controller.abort();

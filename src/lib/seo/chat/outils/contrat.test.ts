@@ -58,6 +58,7 @@ const fauxLanceur = {
 
 const lireMotsCles = definirOutil({
   nom: "lire_mots_cles",
+  groupe: "noyau",
   libelle: "Lecture des mots-clés",
   description: "Liste les mots-clés suivis d'un site, avec la page qui doit les porter.",
   genre: "LECTURE",
@@ -76,6 +77,7 @@ const ACTIONS_LIBELLES = { vitesse: "la mesure de vitesse", positions: "le relev
 
 const lancerActionExemple = definirOutil({
   nom: "lancer_action_exemple",
+  groupe: "centre-autopilote",
   libelle: "Lancement d'une action SEO",
   description: "Lance une action SEO sur un site. Une action payante attend la confirmation de l'utilisateur.",
   genre: "ECRITURE",
@@ -99,9 +101,9 @@ const lancerActionExemple = definirOutil({
 // (`e.limite ?? 20`, `e.action` indexant ACTIONS_LIBELLES) et par la liste hétérogène, qui compilent sans conversion.
 const schemaSimple = z.object({ siteId: z.string() });
 // @ts-expect-error — un outil ECRITURE doit déclarer sa politique de confirmation.
-definirOutil({ nom: "ecrire_sans_politique", libelle: "x", description: "x", genre: "ECRITURE", schema: schemaSimple, executer: () => reussite(null, "x") });
+definirOutil({ nom: "ecrire_sans_politique", groupe: "recommandations", libelle: "x", description: "x", genre: "ECRITURE", schema: schemaSimple, executer: () => reussite(null, "x") });
 // @ts-expect-error — une LECTURE ne demande jamais de confirmation.
-definirOutil({ nom: "lire_confirme", libelle: "x", description: "x", genre: "LECTURE", confirmation: CONFIRMATION_TOUJOURS, schema: schemaSimple, executer: () => reussite(null, "x") });
+definirOutil({ nom: "lire_confirme", groupe: "noyau", libelle: "x", description: "x", genre: "LECTURE", confirmation: CONFIRMATION_TOUJOURS, schema: schemaSimple, executer: () => reussite(null, "x") });
 const listeHeterogene: readonly OutilChat[] = [lireMotsCles, lancerActionExemple];
 
 // ── Contexte ──────────────────────────────────────────────────
@@ -132,6 +134,7 @@ function variante(outil: OutilChat, partiel: Record<string, unknown>): OutilChat
 function outilQuiRenvoie(donnees: unknown, coutReelUsd: number | null = null): OutilChat {
   return definirOutil({
     nom: "lire_brut",
+    groupe: "noyau",
     libelle: "Lecture brute",
     description: "Renvoie des données fixes (test).",
     genre: "LECTURE",
@@ -229,6 +232,7 @@ describe("outil d'écriture d'exemple", () => {
 function ecritureAvec(decider: PolitiqueSelonEntrees<{ siteId: string }>["decider"]): OutilChat {
   return definirOutil({
     nom: "ecrire_exemple",
+    groupe: "recommandations",
     libelle: "Écriture d'exemple",
     description: "Écriture de test.",
     genre: "ECRITURE",
@@ -286,7 +290,7 @@ describe("evaluerConfirmation", () => {
   });
 
   it("politiques constantes et outil mal formé", async () => {
-    const base = { nom: "ecrire_x", libelle: "Écrire X", description: "x", genre: "ECRITURE" as const, schema: z.object({}), executer: () => reussite(null, "x") };
+    const base = { nom: "ecrire_x", groupe: "recommandations" as const, libelle: "Écrire X", description: "x", genre: "ECRITURE" as const, schema: z.object({}), executer: () => reussite(null, "x") };
     expect(await evaluerConfirmation(definirOutil({ ...base, confirmation: CONFIRMATION_JAMAIS }), {}, contexte())).toMatchObject({ confirmer: false, coutEstimeUsd: 0 });
     expect(await evaluerConfirmation(definirOutil({ ...base, confirmation: CONFIRMATION_TOUJOURS }), {}, contexte())).toMatchObject({ confirmer: true, coutEstimeUsd: 0, repli: false });
     const sansPolitique = { ...base } as unknown as OutilChat;

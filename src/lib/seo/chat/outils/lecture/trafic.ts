@@ -83,6 +83,7 @@ const schema = z.object({
 
 export const lireTraficSite = definirOutil({
   nom: "lire_trafic_site",
+  groupe: "trafic-audit",
   libelle: "Lecture du trafic d'un site",
   description:
     "Trafic d'un site SEO à partir des données stockées : sessions ORGANIQUES GA4 (tous moteurs de recherche, pas toutes les visites) par jour sur la période (28 jours par défaut, 90 au plus), " +
@@ -263,6 +264,7 @@ function bornesVisites(maintenant: Date, periode: (typeof PERIODES)[number], jou
 
 export const lireVisitesSitesSuivis = definirOutil({
   nom: "lire_visites_sites_suivis",
+  groupe: "trafic-audit",
   libelle: "Visites des sites suivis",
   description:
     "Visites des sites suivis, à partir de ce qui est STOCKÉ en base (aucun appel réseau) : par site, sessions organiques GA4, clics Search Console, visites venues d'assistants IA (ChatGPT, Perplexity…) et passages de robots, " +

@@ -159,6 +159,7 @@ function construirePatch(e: Entrees): Record<string, unknown> {
 
 export const reglerAutopilote = definirOutil({
   nom: "regler_autopilote",
+  groupe: "centre-autopilote",
   libelle: "Réglage de l'autopilote SEO",
   description:
     "Modifie les réglages de l'autopilote SEO, comme l'écran « Autopilote » : politique GLOBALE (siteId null) ou surcharge d'UN site : interrupteurs (autopilote, fusions automatiques), " +

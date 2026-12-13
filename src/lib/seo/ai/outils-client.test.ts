@@ -12,7 +12,7 @@ vi.mock("./spend", () => ({
 import { CHAT_MAX_JETONS_SORTIE, type RequeteModele } from "@/lib/seo/chat/moteur-types";
 import type { OutilApi } from "@/lib/seo/chat/outils/contrat";
 import { AiError } from "./errors";
-import { AssembleurAppelsOutils, creerPortIaOpenRouter, OPENROUTER_URL } from "./outils-client";
+import { AssembleurAppelsOutils, construireCorps, creerPortIaOpenRouter, messageSysteme, OPENROUTER_URL } from "./outils-client";
 import type { AiSpendEntry, AiSpendLedger } from "./types";
 
 const KEY = "sk-or-test-SECRET";
@@ -290,6 +290,10 @@ describe("dépense", () => {
     expect(e).toMatchObject({ usage: "chat", siteId: "site-1", costSource: "computed" });
     expect(e.outputTokens).toBe(Math.ceil((6 + 300 + "lire_positions".length) / 3));
     expect(e.inputTokens).toBeGreaterThan(0);
+    // L'erreur porte exactement l'usage enregistré (itération ET result()).
+    expect(erreur).toMatchObject({ costUsd: e.costUsd, inputTokens: e.inputTokens, outputTokens: e.outputTokens });
+    expect(e.costUsd).toBeGreaterThan(0);
+    await expect(flux.result()).rejects.toMatchObject({ costUsd: e.costUsd, inputTokens: e.inputTokens, outputTokens: e.outputTokens });
   });
 
   it("flux interrompu par signal : aborted, une seule dépense", async () => {
@@ -302,6 +306,13 @@ describe("dépense", () => {
     await expect(it.next()).rejects.toMatchObject({ code: "aborted" });
     await expect(flux.result()).rejects.toMatchObject({ code: "aborted" });
     expect(compteur.enregistrements).toHaveLength(1);
+    const enregistre = compteur.enregistrements[0]!;
+    expect(enregistre.costUsd).toBeGreaterThan(0);
+    await expect(flux.result()).rejects.toMatchObject({
+      costUsd: enregistre.costUsd,
+      inputTokens: enregistre.inputTokens,
+      outputTokens: enregistre.outputTokens,
+    });
     expect(faux).toHaveBeenCalledTimes(1);
   });
 
@@ -321,6 +332,38 @@ describe("dépense", () => {
     await port.flux(requete()).result();
     await port.flux(requete({ siteId: null })).result();
     expect(compteur.enregistrements.map((e) => e.siteId)).toEqual(["site-1", null]);
+  });
+});
+
+describe("coût d'un appel en erreur", () => {
+  it("paquet d'usage reçu avant la coupure : l'erreur porte le coût rapporté", async () => {
+    const { port, compteur } = monter([
+      sse([delta({ content: "a" }), usage({ prompt_tokens: 120, completion_tokens: 7, cost: 0.0042 }, "stop")], { erreurApres: true }),
+    ]);
+    const flux = port.flux(requete());
+    await expect(lire(flux)).rejects.toMatchObject({ costUsd: 0.0042, inputTokens: 120, outputTokens: 7 });
+    expect(compteur.enregistrements).toHaveLength(1);
+    expect(compteur.enregistrements[0]).toMatchObject({ costUsd: 0.0042, costSource: "reported" });
+  });
+
+  it("refus content_filter : dépense enregistrée une fois, erreur avec coût", async () => {
+    const { port, compteur } = monter([sse([delta({ content: "x" }), usage({ prompt_tokens: 10, completion_tokens: 1, cost: 0.001 }, "content_filter"), FIN])]);
+    await expect(port.flux(requete()).result()).rejects.toMatchObject({ code: "refused", costUsd: 0.001, inputTokens: 10, outputTokens: 1 });
+    expect(compteur.enregistrements).toHaveLength(1);
+  });
+
+  it("erreur avant l'envoi : ni coût sur l'erreur, ni dépense", async () => {
+    const { port, compteur } = monter([erreurHttp(401)]);
+    const erreur = await port.flux(requete()).result().catch((e: unknown) => e);
+    expect(erreur).toMatchObject({ code: "auth", status: 401 });
+    expect((erreur as AiError).costUsd).toBeUndefined();
+    expect(compteur.enregistrements).toHaveLength(0);
+  });
+
+  it("le code, le message et le statut de l'erreur d'origine sont conservés", async () => {
+    const paquetErreur = `data: ${JSON.stringify({ error: { code: 429, message: "trop vite" } })}\n\n`;
+    const { port } = monter([sse([delta({ content: "a" }), paquetErreur])]);
+    await expect(port.flux(requete()).result()).rejects.toMatchObject({ code: "rate_limited", status: 429, costUsd: expect.any(Number) });
   });
 });
 
@@ -495,5 +538,52 @@ describe("etat", () => {
   it("configuré selon la clé, modèle de chatModel()", () => {
     expect(monter([], { env: { OPENROUTER_API_KEY: "  " } }).port.etat()).toEqual({ configure: false, modele: SONNET });
     expect(monter([], { env: { OPENROUTER_API_KEY: KEY, SEO_CHAT_MODEL: "autre/modele" } }).port.etat()).toEqual({ configure: true, modele: "autre/modele" });
+  });
+});
+
+describe("cache : préfixe stable", () => {
+  const sys = (dyn: string) => [
+    { texte: "Règles stables A.", stable: true },
+    { texte: dyn, stable: false },
+    { texte: "Règles stables B.", stable: true },
+  ];
+  const OUTILS: OutilApi[] = [OUTIL];
+
+  it("Anthropic : tous les blocs stables marqués, bloc dynamique non marqué et placé après", () => {
+    const m = messageSysteme(sys("Date : lundi."), SONNET) as { content: Array<Record<string, unknown>> };
+    expect(m.content).toEqual([
+      { type: "text", text: "Règles stables A.", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "Règles stables B.", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "Date : lundi." },
+    ]);
+  });
+
+  it("au plus 3 blocs marqués (le champ de niveau supérieur prend le 4e point d'arrêt)", () => {
+    const blocs = Array.from({ length: 6 }, (_, i) => ({ texte: `S${i}`, stable: true }));
+    const m = messageSysteme(blocs, SONNET) as { content: Array<Record<string, unknown>> };
+    expect(m.content.filter((b) => "cache_control" in b)).toHaveLength(3);
+    // ce sont les derniers : le cache couvre le préfixe jusqu'au dernier bloc marqué
+    expect(m.content.slice(-3).every((b) => "cache_control" in b)).toBe(true);
+  });
+
+  it("cache_control de niveau supérieur seulement pour anthropic/", () => {
+    const base = requete({ systeme: sys("d"), outils: OUTILS });
+    expect(construireCorps(base).body.cache_control).toEqual({ type: "ephemeral" });
+    expect(construireCorps({ ...base, modele: AUTRE }).body).not.toHaveProperty("cache_control");
+  });
+
+  it("modèle non Anthropic : message système en chaîne simple", () => {
+    const m = messageSysteme(sys("Dyn."), AUTRE);
+    expect(m).toEqual({ role: "system", content: "Règles stables A.\n\nRègles stables B.\n\nDyn." });
+  });
+
+  it("outils et bloc stable identiques octet pour octet ; seul le bloc dynamique change", () => {
+    const a = construireCorps(requete({ systeme: sys("Date : lundi."), outils: OUTILS })).body;
+    const b = construireCorps(requete({ systeme: sys("Date : mardi, autre contexte."), outils: OUTILS })).body;
+    expect(JSON.stringify(a.tools)).toBe(JSON.stringify(b.tools));
+    const ca = ((a.messages as Array<{ content: unknown[] }>)[0]!).content;
+    const cb = ((b.messages as Array<{ content: unknown[] }>)[0]!).content;
+    expect(JSON.stringify(ca.slice(0, 2))).toBe(JSON.stringify(cb.slice(0, 2)));
+    expect(JSON.stringify(ca[2])).not.toBe(JSON.stringify(cb[2]));
   });
 });

@@ -143,6 +143,7 @@ async function decider(e: z.infer<typeof schema>, ctx: ContexteEvaluation): Prom
 
 export const fusionnerPr = definirOutil({
   nom: "fusionner_pr",
+  groupe: "centre-autopilote",
   libelle: "Fusion d'une pull request",
   description:
     "Fusionne la pull request (PR) d'UNE recommandation de code suivie par le dashboard : la modification part alors en ligne sur le site (le dépôt déploie sa branche principale). " +

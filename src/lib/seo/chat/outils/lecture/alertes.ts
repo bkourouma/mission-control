@@ -17,13 +17,14 @@ const SEUIL_HORS_LIGNE_MS = 5 * 60_000;
 
 export const lireAlertesSeo = definirOutil({
   nom: "lire_alertes_seo",
+  groupe: "alertes-rapports",
   libelle: "Alertes SEO",
   description:
     "Lit les alertes SEO des sites (chute de position, page en erreur, baisse de trafic, nouveau problème bloquant, concurrent passé devant…). " +
     "Renvoie le nombre d'alertes par type et par gravité (critical, warning, info), puis une liste bornée (id, site, type, gravité, titre court, " +
     "dates de premier et dernier constat, statut) triée de la plus récemment vue à la plus ancienne, et le nombre de règles d'alerte " +
     "personnalisées actives. Quand un seul site est visé (siteId ou site de la conversation), renvoie aussi `regles` (règles personnalisées d'alerte de positions avec leur identifiant : " +
-    "ce sont ceux qu'attendent modifier_regle_alerte et supprimer_regle_alerte, champ regleId) et `reglages` (réglages d'alertes du site, ceux que modifie regler_alertes_site). " +
+    "ce sont ceux qu'attendent modifier_regle_alerte et supprimer_regle_alerte (groupe suppressions, via charger_outils), champ regleId) et `reglages` (réglages d'alertes du site, ceux que modifie regler_alertes_site). " +
     "Chaque alerte porte son id et son siteId (marquer_alerte_traitee : alerteId, siteId). Par défaut : alertes OUVERTES (statut OPEN) de tous les sites, ou du site de la conversation. " +
     "`siteId` : id d'un site (voir lister_sites), null = tous les sites visibles. `statut` : OPEN, SEEN (vue), RESOLVED, ou TOUTES ; null = OPEN. " +
     "`gravite` : critical, warning, info ; null = toutes. `jours` : ne garde que les alertes revues depuis N jours ; null = sans limite de date. " +
@@ -148,6 +149,7 @@ export const lireAlertesSeo = definirOutil({
 
 export const lireAlertesSysteme = definirOutil({
   nom: "lire_alertes_systeme",
+  groupe: "alertes-rapports",
   libelle: "Alertes système et battement du worker",
   description:
     "Lit les alertes SYSTÈME envoyées par le tableau de bord (e-mail reçu, tâche en erreur, serveur hors ligne, CI en échec, projet à l'arrêt, " +

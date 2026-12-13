@@ -62,6 +62,7 @@ const CHAMPS_REGLAGES = [
 
 export const reglerAlertesSite = definirOutil({
   nom: "regler_alertes_site",
+  groupe: "alertes-rapports",
   libelle: "Réglage des alertes d'un site",
   description:
     "Modifie les réglages d'alertes d'un site : interrupteur général, types d'alertes à recevoir (erreur de page, chute de position, sortie du top 10, nouveaux mots-clés, " +
@@ -93,11 +94,12 @@ export const reglerAlertesSite = definirOutil({
 
 export const modifierRegleAlerte = definirOutil({
   nom: "modifier_regle_alerte",
+  groupe: "alertes-rapports",
   libelle: "Modification d'une règle d'alerte",
   description:
     "Modifie une règle personnalisée d'alerte de positions d'un site : l'activer ou la couper (enabled), changer son seuil (1 à 100) ou son nom (80 caractères au plus). " +
     "null = ne pas modifier ; au moins un champ doit être renseigné. L'identifiant vient de lire_alertes_seo (champ regles, avec siteId d'un seul site). " +
-    "Écriture gratuite et réversible, sans confirmation. Création : creer_regle_alerte ; suppression avec confirmation : supprimer_regle_alerte. Renvoie la règle modifiée.",
+    "Écriture gratuite et réversible, sans confirmation. Création : creer_regle_alerte ; suppression avec confirmation : supprimer_regle_alerte (groupe suppressions, via charger_outils). Renvoie la règle modifiée.",
   genre: "ECRITURE",
   schema: z.object({
     siteId: SITE_ID,
@@ -127,6 +129,7 @@ export const modifierRegleAlerte = definirOutil({
 
 export const marquerAlerteTraitee = definirOutil({
   nom: "marquer_alerte_traitee",
+  groupe: "alertes-rapports",
   libelle: "Changement de statut d'une alerte",
   description:
     "Change le statut d'une alerte SEO d'un site : OPEN (ouverte), SEEN (vue) ou RESOLVED (résolue). Réversible : une alerte résolue peut être rouverte avec OPEN. " +

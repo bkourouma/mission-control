@@ -44,6 +44,7 @@ const libelleRegle = (regle: AutopilotRule | null): string | null => (regle ? AU
 
 export const lireAutopilote = definirOutil({
   nom: "lire_autopilote",
+  groupe: "centre-autopilote",
   libelle: "Lecture de l'autopilote SEO",
   description:
     "État de l'autopilote SEO (fusions et approbations seules) : politique globale (interrupteur général, fusions, ce qui est approuvé seul, plafonds, budgets, mode d'authentification IA), " +

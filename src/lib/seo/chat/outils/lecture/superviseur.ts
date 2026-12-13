@@ -105,6 +105,7 @@ function filtreStatut(statut: string | null, etape: string | null): { in: string
 
 export const lireRecommandations = definirOutil({
   nom: "lire_recommandations",
+  groupe: "noyau",
   libelle: "Lecture des recommandations du superviseur",
   description:
     "Liste les recommandations de la boîte de réception du superviseur SEO, avec comptes par statut, par genre (type d'action) et par site. " +
@@ -114,7 +115,7 @@ export const lireRecommandations = definirOutil({
     "Réponds avec `comptes.parEtape` (« 3 à décider, 2 en cours, 1 prêt à fusionner »), pas avec les statuts bruts. " +
     "Filtres de statut : `etape` (decide, running, ready, done, closed, toutes) ; `statut` = A_DECIDER (= étape decide), TOUTES, OUVERTES, ou un statut exact (ex. FAILED, PR_OPEN) qui prime sur `etape`. " +
     "Filtres : site, genre (CODE, WORDPRESS_DRAFT, EXTERNAL_MANUAL, EXTERNAL_AUTO), source (dont CHAT = créée par la discussion), période sur la dernière mise à jour. " +
-    "Chaque ligne : id (à passer à lire_recommandation), id du site (les noms sont dans comptes.parSite), genre, source, statut, étape de l'écran (etape, libelleEtape), titre court, priorité, effort, coût réel cumulé des exécutions (USD, aucun coût estimé n'est stocké), dates, PR liée, motif d'attente de l'autopilote. " +
+    "Chaque ligne : id (à passer à lire_recommandation (groupe recommandations, via charger_outils)), id du site (les noms sont dans comptes.parSite), genre, source, statut, étape de l'écran (etape, libelleEtape), titre court, priorité, effort, coût réel cumulé des exécutions (USD, aucun coût estimé n'est stocké), dates, PR liée, motif d'attente de l'autopilote. " +
     "Tri : priorité haute d'abord, puis mise à jour récente. Liste bornée (10 par défaut, 20 au plus) : `total` donne le nombre réel.",
   genre: "LECTURE",
   schema: z.object({
@@ -264,6 +265,7 @@ export const lireRecommandations = definirOutil({
 
 export const lireRecommandation = definirOutil({
   nom: "lire_recommandation",
+  groupe: "recommandations",
   libelle: "Détail d'une recommandation",
   description:
     "Détail d'UNE recommandation du superviseur (id obtenu par lire_recommandations) : texte (détail, justification, page, motif de rejet, dernière erreur, tous coupés), " +
@@ -774,6 +776,7 @@ const NOTE_INDISPONIBLE =
 
 export const lireCentrePilotage = definirOutil({
   nom: "lire_centre_pilotage",
+  groupe: "noyau",
   libelle: "Lecture du centre de pilotage",
   description:
     "État du centre de pilotage du superviseur SEO : les 11 actions (passage du superviseur, audit, vitesse, Search Console, idées, originalité, positions, visibilité IA, backlinks, rapports, agent SEO). " +
@@ -782,7 +785,7 @@ export const lireCentrePilotage = definirOutil({
     "déclencheur, coût USD et tentative (seulement si l'état vient du journal du centre), message court, et règle d'automatisation effective (origine SITE/GLOBALE/DEFAUT, ACTIVE/INACTIVE/BLOQUEE_SANS_PLAFOND, intervalle en heures, plafond USD, prochaine exécution, échecs consécutifs). " +
     "JAMAIS = ni le journal ni la table native n'ont de trace. `etatNatif: \"non lu\"` (avec `note`) = l'état natif de cette action n'a pas pu être lu (ex. agent SEO sans site Umami lié) : ne dis pas « jamais lancée ». " +
     "Les statuts INDISPONIBLE de l'écran (clé absente…) ne sont pas évalués. Sans site : vue agrégée par action (nombre de sites par statut et par origine, sites en échec) plus les règles enregistrées. " +
-    "Pour l'historique détaillé et filtré du journal du centre, utilisez lire_executions_centre.",
+    "Pour l'historique détaillé et filtré du journal du centre, utilisez lire_executions_centre (groupe centre-autopilote, via charger_outils).",
   genre: "LECTURE",
   schema: z.object({ siteId: schemaSiteIdFacultatif }),
   resumer: (e) => `Centre de pilotage${e.siteId ? ` du site ${e.siteId}` : ""}`,
@@ -894,6 +897,7 @@ export const lireCentrePilotage = definirOutil({
 
 export const lireExecutionsCentre = definirOutil({
   nom: "lire_executions_centre",
+  groupe: "centre-autopilote",
   libelle: "Journal des exécutions du centre",
   description:
     "Journal des exécutions du centre de pilotage (une ligne par lancement manuel, automatique ou relance). " +
@@ -973,6 +977,7 @@ const PASSAGE_ABANDONNE_MS = 45 * 60_000;
 
 export const lirePassagesSuperviseur = definirOutil({
   nom: "lire_passages_superviseur",
+  groupe: "centre-autopilote",
   libelle: "Lecture des passages du superviseur",
   description:
     "Ce que le superviseur SEO a fait sur une période et ce que ça a coûté. À utiliser pour « qu'a fait le superviseur hier et combien ça a coûté ? ». " +

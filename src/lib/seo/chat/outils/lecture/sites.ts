@@ -49,6 +49,7 @@ function listeDeTextes(valeur: unknown, max: number): string[] {
 
 export const listerSites = definirOutil({
   nom: "lister_sites",
+  groupe: "noyau",
   libelle: "Liste des sites",
   description:
     "Liste les sites suivis par le tableau de bord SEO : id, nom, domaine, dossier, dépôt GitHub relié (nom, branche, PR ouvertes, CI), " +
@@ -57,7 +58,7 @@ export const listerSites = definirOutil({
     "(« ImmoTopia », « cliniquepro ») : l'id renvoyé sert de `siteId` à tous les autres outils. `recherche` filtre sur le nom ou le domaine " +
     "(texte libre court, null = tous). Les sites archivés sont masqués par défaut (`inclureArchives`). Quand la conversation est rattachée " +
     "à un site, seul ce site est listé. Dans une conversation générale, renvoie aussi `dossiers` (dossiers de classement des sites : id, nom, nombre de sites archivés compris) : " +
-    "l'id d'un dossier est le dossierId qu'attend supprimer_dossier_sites, et chaque site porte son dossierId. Réponse bornée : `total` donne le nombre réel, `tronque` indique s'il en reste.",
+    "l'id d'un dossier est le dossierId qu'attend supprimer_dossier_sites (groupe suppressions, via charger_outils), et chaque site porte son dossierId. Réponse bornée : `total` donne le nombre réel, `tronque` indique s'il en reste.",
   genre: "LECTURE",
   schema: z.object({
     recherche: z.string().min(1).max(80).nullable().describe("Texte cherché dans le nom ou le domaine du site (insensible à la casse) ; null = tous les sites."),
@@ -169,6 +170,7 @@ const JOURS_RECENTS = 28;
 
 export const lireVueEnsembleSite = definirOutil({
   nom: "lire_vue_ensemble_site",
+  groupe: "noyau",
   libelle: "Vue d'ensemble d'un site",
   description:
     "Une page de chiffres sur UN site : dernières collectes Search Console et GA4 (dernier succès, dernier échec), dernier audit technique " +

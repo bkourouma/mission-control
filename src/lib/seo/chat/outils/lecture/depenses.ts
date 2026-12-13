@@ -52,6 +52,7 @@ async function clesDuSite(prisma: PrismaClient, siteId: string): Promise<string[
 
 export const lireDepenses = definirOutil({
   nom: "lire_depenses",
+  groupe: "reglages-depenses",
   libelle: "Dépenses sur une période",
   description:
     "Dépenses en DOLLARS sur une période (défaut : 30 derniers jours, max 366), à utiliser pour « combien ça a coûté cette semaine / ce mois ? ». " +
@@ -205,6 +206,7 @@ function ligneGlobale(restreint: boolean, consomme: number, plafond: number) {
 
 export const lirePlafonds = definirOutil({
   nom: "lire_plafonds",
+  groupe: "reglages-depenses",
   libelle: "Plafonds de dépense et consommation du mois",
   description:
     "Plafonds de dépense EN VIGUEUR et consommation du mois en cours, en dollars, sous la forme consommé / plafond / reste / niveau (ok, alerte dès 80 %, atteint) : " +

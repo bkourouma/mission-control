@@ -89,6 +89,7 @@ async function controlerArchivage(prisma: PrismaClient, siteId: string): Promise
 
 export const archiverSite = definirOutil({
   nom: "archiver_site",
+  groupe: "suppressions",
   libelle: "Archivage d'un site",
   description:
     "Archive un site : il n'est plus relevé ni analysé (plus de relevés de positions, d'audits, d'imports Search Console / GA4, d'alertes, de rapports ni d'autopilote) " +
@@ -153,6 +154,7 @@ async function visibiliteIaPlanifiee(prisma: PrismaClient, siteId: string): Prom
 
 export const desarchiverSite = definirOutil({
   nom: "desarchiver_site",
+  groupe: "suppressions",
   libelle: "Désarchivage d'un site",
   description:
     "Désarchive un site : ses collectes reprennent, dont des collectes PAYANTES (relevés de positions DataForSEO de ses mots-clés suivis au prochain passage du worker, " +
@@ -350,6 +352,7 @@ async function controlerSuppressionSite(prisma: PrismaClient, siteId: string): P
 
 export const supprimerSite = definirOutil({
   nom: "supprimer_site",
+  groupe: "suppressions",
   libelle: "Suppression définitive d'un site",
   description:
     "Supprime DÉFINITIVEMENT un site et son historique : IRRÉVERSIBLE. Si l'utilisateur veut seulement arrêter de suivre le site, proposez D'ABORD archiver_site (réversible, historique conservé). " +
@@ -399,6 +402,7 @@ async function controlerDossier(prisma: PrismaClient, siteConversation: string |
 
 export const supprimerDossierSites = definirOutil({
   nom: "supprimer_dossier_sites",
+  groupe: "suppressions",
   libelle: "Suppression d'un dossier de sites",
   description:
     "Supprime un dossier de classement des sites (identifiant : champ id d'un dossier dans `dossiers` de lister_sites, en conversation générale). Ses sites passent « Sans dossier » : aucun site ni aucune donnée n'est supprimé. " +
@@ -445,6 +449,7 @@ async function controlerWordPress(prisma: PrismaClient, siteId: string): Promise
 
 export const deconnecterWordpress = definirOutil({
   nom: "deconnecter_wordpress",
+  groupe: "suppressions",
   libelle: "Déconnexion de WordPress",
   description:
     "Retire la liaison WordPress d'un site (adresse et identifiants enregistrés). La publication automatique d'articles vers WordPress ne fonctionnera plus tant qu'elle n'est pas " +
@@ -509,6 +514,7 @@ async function retirerPropriete(siteId: string, source: SourceDonnees) {
 
 export const deconnecterSearchConsole = definirOutil({
   nom: "deconnecter_search_console",
+  groupe: "suppressions",
   libelle: "Déconnexion de Search Console",
   description:
     "Retire la propriété Search Console d'un site. ATTENTION : les données Search Console déjà importées pour ce site sont SUPPRIMÉES (purge en arrière-plan, irréversible) " +
@@ -556,6 +562,7 @@ export const deconnecterSearchConsole = definirOutil({
 
 export const deconnecterGa4 = definirOutil({
   nom: "deconnecter_ga4",
+  groupe: "suppressions",
   libelle: "Déconnexion de GA4",
   description:
     "Retire la propriété Google Analytics 4 d'un site. ATTENTION : les données GA4 déjà importées pour ce site sont SUPPRIMÉES (purge en arrière-plan, irréversible) " +

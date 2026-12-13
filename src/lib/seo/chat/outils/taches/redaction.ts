@@ -22,6 +22,7 @@ const FENETRE_DOUBLON_MS = 10 * 60_000;
 
 export const creerDocumentRedaction = definirOutil({
   nom: "creer_document_redaction",
+  groupe: "redaction-contenu",
   libelle: "Création d'un document de rédaction",
   description:
     "Crée un document de rédaction VIDE (brouillon) pour un mot-clé cible : article, page à optimiser ou autre. Cet outil NE génère PAS de texte : " +

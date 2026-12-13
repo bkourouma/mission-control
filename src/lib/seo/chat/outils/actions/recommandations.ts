@@ -71,6 +71,7 @@ async function libelleRecommandation(prisma: ContexteOutil["prisma"], rec: Recom
 
 export const creerRecommandation = definirOutil({
   nom: "creer_recommandation",
+  groupe: "recommandations",
   libelle: "Proposition d'une recommandation",
   description:
     "Ajoute une proposition dans la boîte de recommandations du superviseur d'un site. Elle arrive « À examiner » et ne part JAMAIS seule : l'utilisateur doit l'approuver puis l'appliquer. " +
@@ -147,6 +148,7 @@ export const creerRecommandation = definirOutil({
 
 export const rejeterRecommandation = definirOutil({
   nom: "rejeter_recommandation",
+  groupe: "recommandations",
   libelle: "Rejet d'une recommandation",
   description:
     "Rejette une recommandation de la boîte du superviseur (réversible : elle se rouvre). Sans confirmation, sauf si une pull request GitHub est encore ouverte : le rejet la ferme alors, et l'utilisateur doit confirmer." +
@@ -196,6 +198,7 @@ export const rejeterRecommandation = definirOutil({
 
 export const rouvrirRecommandation = definirOutil({
   nom: "rouvrir_recommandation",
+  groupe: "recommandations",
   libelle: "Réouverture d'une recommandation",
   description:
     "Remet une recommandation rejetée, résolue ou annulée au statut « À examiner ». N'approuve rien : l'utilisateur décide ensuite." +
@@ -227,6 +230,7 @@ export const rouvrirRecommandation = definirOutil({
 
 export const marquerRecommandationFaite = definirOutil({
   nom: "marquer_recommandation_faite",
+  groupe: "recommandations",
   libelle: "Recommandation marquée comme faite",
   description:
     "Marque comme faite une recommandation approuvée ou en cours (action à faire soi-même, brouillon WordPress, relevé). Toujours confirmé : l'état « Terminée » est définitif. Impossible pour une modification du code du site (elle suit son cycle de pull request)." +

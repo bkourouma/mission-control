@@ -37,6 +37,7 @@ const libelleNiveau = (niveau: string | null | undefined): string | null => (niv
 
 export const lireDocumentsRedaction = definirOutil({
   nom: "lire_documents_redaction",
+  groupe: "redaction-contenu",
   libelle: "Lecture des documents de rédaction",
   description:
     "Documents de rédaction SEO (articles et pages optimisées) : titre, type, statut (en génération, brouillon, en relecture, validé), mot-clé cible, nombre de mots, " +
@@ -45,7 +46,7 @@ export const lireDocumentsRedaction = definirOutil({
     "Avec `documentId` (pris dans la liste) : détail d'un document, avec ses versions (type, libellé, taille, extrait de 300 caractères au plus, jamais le texte entier) " +
     "et l'historique de ses passages d'originalité. Sans `documentId` et pour un site : la liste est complétée d'une synthèse des stratégies de contenu " +
     "(sujets, mots-clés, statut, coût) et du plan éditorial (actions proposées, mots-clés, pages visées). Site : null = site de la conversation, sinon tous les sites. " +
-    "Chaque document porte son id et son siteId : ce sont ceux qu'attend supprimer_document_redaction (documentId, siteId). " +
+    "Chaque document porte son id et son siteId : ce sont ceux qu'attend supprimer_document_redaction (groupe suppressions, via charger_outils) (documentId, siteId). " +
     "Pour l'originalité des pages déjà publiées, utilisez lire_originalite.",
   genre: "LECTURE",
   schema: z.object({
@@ -278,6 +279,7 @@ export const lireDocumentsRedaction = definirOutil({
 
 export const lireOriginalite = definirOutil({
   nom: "lire_originalite",
+  groupe: "redaction-contenu",
   libelle: "Lecture de l'originalité des pages publiées",
   description:
     "Originalité des pages DÉJÀ PUBLIÉES d'un site (analyse du contenu des pages) : dernier scan (statut, origine, pages prévues, lues, notées, erreur), score moyen, répartition par niveau " +

@@ -8,6 +8,7 @@
  *
  *   export const lirePositions = definirOutil({
  *     nom: "lire_positions",                       // snake_case français, unique, 64 caractères au plus
+ *     groupe: "positions-mots-cles",               // groupe de chargement (outils/groupes.ts) ; « noyau » = toujours proposé
  *     libelle: "Lecture des positions",            // lisible, affiché à l'écran et dans le journal
  *     description: "Positions Google des mots-clés suivis d'un site…",   // pour le modèle : quand et comment s'en servir
  *     genre: "LECTURE",                            // "LECTURE" | "ECRITURE"
@@ -56,8 +57,16 @@
  *
  * ═══ 2. Flux de bout en bout pour le moteur (lot 1) ═══════════════════════════════════════════════════════════
  *
+ * Étape 0 — définitions envoyées (lot 7, groupes `groupes.ts`) : avant CHAQUE requête au modèle, le moteur recalcule depuis la
+ *   base les groupes chargés de la conversation (`groupesChargesDeConversation` : appels `charger_outils` REUSSI + groupes des
+ *   outils déjà appelés, hors refus `OUTIL_NON_CHARGE` / `OUTIL_INCONNU`) et n'envoie que `outilsPourApi(…, groupes)` (noyau
+ *   compris, trié par nom). `charger_outils` (noyau, LECTURE, coût 0) liste ou active des groupes ; il n'exécute aucun outil.
  * Étape 1 — le modèle appelle un outil (`tool_calls[i]` : `id`, `function.name`, `function.arguments`) :
- *   a. `trouverOutil(nom)` (registre). Inconnu : appel ECHOUE, `refusPourModele(nom, "OUTIL_INCONNU", MESSAGES_OUTILS.OUTIL_INCONNU)`.
+ *   a. `trouverOutil(nom)` (registre COMPLET). Inconnu : appel ECHOUE, `refusPourModele(nom, "OUTIL_INCONNU", MESSAGES_OUTILS.OUTIL_INCONNU)`.
+ *   a'. Outil connu dont le groupe n'est pas dans l'ensemble envoyé pour CE tour : refusé AVANT b et c, ligne créée directement
+ *      ECHOUE / `OUTIL_NON_CHARGE` (entrées non conservées, jamais A_CONFIRMER ni EN_COURS), `refusPourModele(nom,
+ *      "OUTIL_NON_CHARGE", MESSAGES_OUTILS.OUTIL_NON_CHARGE)`. Charger un groupe n'accorde AUCUN droit : b, c et l'étape 2 sont
+ *      identiques pour tous les groupes.
  *   b. `analyserArguments(outil, arguments)` : JSON + schéma + masquage + taille. Refus : `texteModele` est renvoyé au modèle
  *      (erreur lisible, chemins des champs), l'appel est journalisé ECHOUE avec `json` (version masquée, jamais exécutable).
  *   c. `evaluerConfirmation(outil, analyse.entrees, contexte)` (ne lève jamais) :
@@ -72,8 +81,8 @@
  *     conversation de la requête ; garde de délai `CHAT_LIMITS.confirmationTtlMs` dans la requête elle-même : un appel périmé passe
  *     `EXPIRE` et la confirmation renvoie null ; verrou optimiste, `confirmedCostCapUsd = estimatedCostUsd`), puis `EN_COURS` et
  *     `lancerOutil(trouverOutil(toolName), inputsJson STOCKÉ, { …, plafondConfirmeUsd: estimatedCostUsd, confirme: true })`.
- *     Ce sont les entrées ENREGISTRÉES qui sont exécutées, jamais des entrées régénérées par le modèle ; la politique n'est
- *     PAS réévaluée (le service payant refait son devis et refuse `PLAFOND` si le coût dépasse le plafond confirmé) ;
+ *     Ce sont les entrées ENREGISTRÉES qui sont exécutées, jamais des entrées régénérées par le modèle (outil cherché dans le
+ *     registre COMPLET, indépendamment des groupes chargés) ; la politique n'est PAS réévaluée (le service payant refait son devis et refuse `PLAFOND` si le coût dépasse le plafond confirmé) ;
  *   - refus : `REFUSE`, résultat `refusPourModele(nom, "REFUSE_PAR_UTILISATEUR", MESSAGES_OUTILS.REFUSE_PAR_UTILISATEUR)` ;
  *   - expiration : `EXPIRE`, résultat `refusPourModele(nom, "EXPIRE", MESSAGES_OUTILS.EXPIRE)`.
  *   Le résultat final est stocké sur l'appel (`result = texteModele`, `errorCode`, `errorMessage`, `actualCostUsd`) : le
@@ -104,6 +113,7 @@ import type { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { buildJsonSchema } from "@/lib/seo/ai/client";
 import { OUTILS_MODE_STRICT } from "../moteur-types";
+import type { GroupeOutil } from "./groupes";
 import { depassePlafond, EPSILON_USD, formatUsd } from "@/lib/seo/superviseur/centre/lanceurs/plafond";
 import { bornerResultat, masquerValeur, messageSur, serialiserEntrees } from "../masquage";
 import { CHAT_LIMITS, CHAT_TOOL_ERROR_CODES, type ChatToolErrorCode } from "../types";
@@ -124,6 +134,7 @@ export const MESSAGE_ERREUR_GENERIQUE = "L'outil a rencontré une erreur inatten
 /** Messages standard que le moteur renvoie au modèle (avec `refusPourModele`). */
 export const MESSAGES_OUTILS = {
   OUTIL_INCONNU: "Cet outil n'existe pas. N'utilisez que les outils proposés.",
+  OUTIL_NON_CHARGE: "Outil non chargé : appelle charger_outils pour activer son groupe, puis réessaie. N'invente pas de résultat.",
   REFUSE_PAR_UTILISATEUR: "L'utilisateur a refusé cette action : elle n'a pas été exécutée. Ne la relancez pas sans nouvelle demande de sa part.",
   EXPIRE: "La demande de confirmation a expiré sans réponse : l'action n'a pas été exécutée.",
   ANNULE: "L'exécution a été annulée avant de commencer.",
@@ -268,6 +279,12 @@ interface OutilCommun<E, D> {
   readonly libelle: string;
   /** Description pour le modèle : à quoi sert l'outil, quand l'utiliser, ce qu'il renvoie. */
   readonly description: string;
+  /**
+   * Groupe de chargement (`groupes.ts`, liste fermée) : `noyau` = toujours proposé au modèle, les autres seulement après un appel
+   * à `charger_outils`. N'accorde AUCUN droit : l'exécution et ses contrôles sont ceux du registre complet. OBLIGATOIRE
+   * (vérifié à la compilation et par `verifierIntegrite`).
+   */
+  readonly groupe: GroupeOutil;
   /**
    * Schéma zod des entrées (racine `z.object`, champs requis, `.nullable()` pour un champ facultatif). SEULE source du type
    * des entrées : les autres positions portent `NoInfer<E>`, pour qu'un décideur ou une exécution ne l'élargissent pas.

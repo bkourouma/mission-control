@@ -55,6 +55,7 @@ async function controlerListe(prisma: PrismaClient, siteId: string, listId: stri
 
 export const listerListesMotsCles = definirOutil({
   nom: "lister_listes_mots_cles",
+  groupe: "suppressions",
   libelle: "Lecture des listes de mots-clés enregistrées",
   description:
     "Liste les listes de mots-clés enregistrées d'un site : identifiant, nom, nombre de mots-clés, dernière modification. " +
@@ -85,6 +86,7 @@ export const listerListesMotsCles = definirOutil({
 
 export const listerElementsListeMotsCles = definirOutil({
   nom: "lister_elements_liste_mots_cles",
+  groupe: "suppressions",
   libelle: "Lecture des mots-clés d'une liste",
   description:
     "Liste les mots-clés d'une liste enregistrée du site (les plus récents d'abord) : identifiant de l'élément, mot-clé, lieu, langue. " +
@@ -115,6 +117,7 @@ export const listerElementsListeMotsCles = definirOutil({
 
 export const supprimerListeMotsCles = definirOutil({
   nom: "supprimer_liste_mots_cles",
+  groupe: "suppressions",
   libelle: "Suppression d'une liste de mots-clés",
   description:
     "Supprime une liste de mots-clés enregistrée d'un site, avec tous ses mots-clés (et leurs chiffres figés, notes et étiquettes). " +
@@ -172,6 +175,7 @@ async function controlerElement(prisma: PrismaClient, siteId: string, listId: st
 
 export const retirerElementListeMotsCles = definirOutil({
   nom: "retirer_element_liste_mots_cles",
+  groupe: "suppressions",
   libelle: "Retrait d'un mot-clé d'une liste",
   description:
     "Retire un mot-clé d'une liste de mots-clés enregistrée du site (avec ses chiffres figés, sa note et ses étiquettes). " +
@@ -232,14 +236,15 @@ async function controlerInvite(prisma: PrismaClient, siteId: string, promptId: s
 
 export const supprimerInviteVisibiliteIa = definirOutil({
   nom: "supprimer_invite_visibilite_ia",
+  groupe: "suppressions",
   libelle: "Suppression d'une invite de visibilité dans les IA",
   description:
     "Supprime une invite du suivi de visibilité d'un site dans les IA : elle ne sera plus posée aux prochains relevés. " +
     AVERTISSEMENT +
     "Irréversible ; les réponses déjà obtenues sont conservées avec le texte de l'invite (détachées d'elle). Écriture gratuite ; refusée sur un site archivé. " +
-    "Identifiant : champ promptId d'une question dans lire_visibilite_ia.",
+    "Identifiant : champ promptId d'une question dans lire_visibilite_ia (groupe concurrence-visibilite, via charger_outils).",
   genre: "ECRITURE",
-  schema: z.object({ siteId: SITE_ID, promptId: idSchema("Identifiant de l'invite à supprimer (champ promptId de lire_visibilite_ia).") }),
+  schema: z.object({ siteId: SITE_ID, promptId: idSchema("Identifiant de l'invite à supprimer (champ promptId de lire_visibilite_ia (groupe concurrence-visibilite, via charger_outils)).") }),
   confirmation: {
     mode: "SELON_ENTREES",
     decider: async (e, ctx): Promise<DecisionPolitique | ResultatEchec> => {
@@ -294,6 +299,7 @@ async function controlerControle(prisma: PrismaClient, siteId: string, checkId: 
 
 export const listerControlesAuditPersonnalises = definirOutil({
   nom: "lister_controles_audit_personnalises",
+  groupe: "suppressions",
   libelle: "Lecture des contrôles d'audit personnalisés",
   description:
     "Liste les contrôles d'audit personnalisés d'un site (un filtre de pages enregistré avec un nom et un niveau) : identifiant, nom, niveau, activé ou non. " +
@@ -323,6 +329,7 @@ export const listerControlesAuditPersonnalises = definirOutil({
 
 export const supprimerControleAuditPersonnalise = definirOutil({
   nom: "supprimer_controle_audit_personnalise",
+  groupe: "suppressions",
   libelle: "Suppression d'un contrôle d'audit personnalisé",
   description:
     "Supprime un contrôle d'audit personnalisé d'un site (son filtre enregistré, son nom et son niveau). " +
@@ -388,13 +395,14 @@ async function controlerEntreeDesaveu(prisma: PrismaClient, siteId: string, entr
 
 export const supprimerEntreeDesaveu = definirOutil({
   nom: "supprimer_entree_desaveu",
+  groupe: "suppressions",
   libelle: "Retrait d'une entrée de la liste de désaveu",
   description:
     "Retire un domaine ou une page de la liste de désaveu d'un site. La liste est locale (exportée à la main vers Google) : rien n'est envoyé à Google, et un fichier déjà envoyé n'est pas modifié. " +
     AVERTISSEMENT +
-    "L'entrée (et sa note) est perdue ; elle pourra être ajoutée de nouveau à l'écran. Écriture gratuite ; refusée sur un site archivé. Identifiant : champ id d'un désaveu dans lire_backlinks (vue desaveux).",
+    "L'entrée (et sa note) est perdue ; elle pourra être ajoutée de nouveau à l'écran. Écriture gratuite ; refusée sur un site archivé. Identifiant : champ id d'un désaveu dans lire_backlinks (groupe concurrence-visibilite, via charger_outils), vue desaveux.",
   genre: "ECRITURE",
-  schema: z.object({ siteId: SITE_ID, entryId: idSchema("Identifiant de l'entrée de désaveu à retirer (champ id de lire_backlinks, vue desaveux).") }),
+  schema: z.object({ siteId: SITE_ID, entryId: idSchema("Identifiant de l'entrée de désaveu à retirer (champ id de lire_backlinks (groupe concurrence-visibilite, via charger_outils), vue desaveux).") }),
   confirmation: {
     mode: "SELON_ENTREES",
     decider: async (e, ctx): Promise<DecisionPolitique | ResultatEchec> => {

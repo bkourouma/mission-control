@@ -52,6 +52,7 @@ const mesures = (s: InstantaneConcurrent) => ({
 
 export const lireConcurrents = definirOutil({
   nom: "lire_concurrents",
+  groupe: "concurrence-visibilite",
   libelle: "Concurrents d'un site",
   description:
     "Concurrents suivis d'UN site et leurs chiffres enregistrés. `vue` : « resume » = liste des concurrents avec leur dernier instantané mensuel " +

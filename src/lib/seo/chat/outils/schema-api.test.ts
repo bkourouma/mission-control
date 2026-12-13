@@ -18,7 +18,7 @@ import { buildJsonSchema } from "@/lib/seo/ai/client";
 import { definirOutil, nettoyerSchemaApi, problemesSchemaApi, reussite, schemaOutilApi } from "./contrat";
 
 const outilDe = (schema: z.ZodType) =>
-  definirOutil({ nom: "outil_exemple", libelle: "Exemple", description: "  Un outil.  ", genre: "LECTURE", schema, executer: () => reussite(null, "x") });
+  definirOutil({ nom: "outil_exemple", groupe: "noyau", libelle: "Exemple", description: "  Un outil.  ", genre: "LECTURE", schema, executer: () => reussite(null, "x") });
 
 const MOTS = [
   "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",

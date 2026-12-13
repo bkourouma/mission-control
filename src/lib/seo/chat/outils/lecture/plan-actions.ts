@@ -24,13 +24,14 @@ const comptes = (lignes: { cle: string | null; n: number }[]): Record<string, nu
 
 export const lireTachesSeo = definirOutil({
   nom: "lire_taches_seo",
+  groupe: "taches-plan",
   libelle: "Lecture du plan d'actions (tâches)",
   description:
     "Plan d'actions SEO : tâches à faire, en cours ou terminées, avec priorité (LOW, NORMAL, HIGH, URGENT), échéance (AAAA-MM-JJ), personne en charge, page et mot-clé visés, origine (idée, problème d'audit, alerte, manuelle). " +
     "À utiliser pour « quelles tâches sont en retard ? », « qu'est-ce qui est urgent cette semaine ? », « où en est le plan d'actions ? ». " +
     "Renvoie les comptes (par statut, par priorité parmi les tâches ouvertes, nombre en retard, terminées sur 30 jours) et une liste bornée triée par échéance. " +
     "Filtres : statut, priorité, échéance (en_retard = échéance dépassée et tâche non terminée ; cette_semaine = échéance dans les 7 prochains jours ; sans_echeance). " +
-    "Chaque tâche porte son identifiant (id) et son siteId : ce sont ceux qu'attendent modifier_tache et supprimer_tache (champs tacheId et siteId). " +
+    "Chaque tâche porte son identifiant (id) et son siteId : ce sont ceux qu'attendent modifier_tache et supprimer_tache (groupe suppressions, via charger_outils) (champs tacheId et siteId). " +
     "Site : null = site de la conversation, sinon tous les sites. Pour les idées qui précèdent les tâches, utilisez lire_idees_seo.",
   genre: "LECTURE",
   schema: z.object({
@@ -123,6 +124,7 @@ export const lireTachesSeo = definirOutil({
 
 export const lireIdeesSeo = definirOutil({
   nom: "lire_idees_seo",
+  groupe: "taches-plan",
   libelle: "Lecture des idées d'actions SEO",
   description:
     "Idées d'actions SEO générées à partir des données (audit, Google Analytics, Search Console, positions, résultats Google, rédaction) : titre, type (stratégie, contenu, sémantique, technique, UX, résultats enrichis, liens), " +

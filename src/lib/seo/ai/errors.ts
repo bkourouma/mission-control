@@ -7,13 +7,22 @@ export class AiError extends Error {
   readonly retryAfterSeconds?: number;
   /** Coût (USD) déjà facturé et enregistré pour l'appel qui a échoué, s'il y en a un. */
   readonly costUsd?: number;
-  constructor(code: AiErrorCode, message: string, options: { status?: number; retryAfterSeconds?: number; costUsd?: number } = {}) {
+  /** Jetons d'entrée et de sortie (estimés ou rapportés) de l'appel facturé qui a échoué ou a été arrêté ; absents si rien n'a été facturé. */
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  constructor(
+    code: AiErrorCode,
+    message: string,
+    options: { status?: number; retryAfterSeconds?: number; costUsd?: number; inputTokens?: number; outputTokens?: number } = {},
+  ) {
     super(message);
     this.name = "AiError";
     this.code = code;
     this.status = options.status;
     this.retryAfterSeconds = options.retryAfterSeconds;
     this.costUsd = options.costUsd;
+    this.inputTokens = options.inputTokens;
+    this.outputTokens = options.outputTokens;
   }
 }
 

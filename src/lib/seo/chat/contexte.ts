@@ -7,6 +7,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { messageSur } from "./masquage";
 import type { BlocSysteme, EtatBudgetChat } from "./moteur-types";
 import { neutraliserCadres, REGLE_DONNEES_OUTILS } from "./outils/contrat";
+import { GROUPES_OUTILS, NOM_CHARGER_OUTILS } from "./outils/groupes";
 import { CHAT_LIMITS, DEFAULT_CHAT_TITLE, type ChatConversation } from "./types";
 
 export interface SiteContexte {
@@ -43,8 +44,22 @@ export function construireBlocStable(): string {
     "",
     REGLE_DONNEES_OUTILS,
     "",
-    "Tes capacités sont EXACTEMENT celles des outils qui te sont fournis. Ce qu'aucun outil ne permet, dis-le clairement, sans chercher à le contourner. Tu ne lis ni les e-mails, ni le CRM, ni les messages WhatsApp, ni les secrets.",
+    ...blocGroupesOutils(),
+    "",
+    "Tes capacités sont EXACTEMENT celles des outils qui te sont fournis ou que tu peux charger avec charger_outils. Ce qu'aucun outil ne permet, dis-le clairement, sans chercher à le contourner. Tu ne lis ni les e-mails, ni le CRM, ni les messages WhatsApp, ni les secrets.",
   ].join("\n");
+}
+
+/**
+ * Mécanisme des groupes d'outils (lot 7) : texte FIXE, généré depuis `GROUPES_OUTILS` (une ligne par groupe, sans définitions).
+ * Charger un groupe ne fait que proposer ses outils : aucune règle de confirmation ni de sécurité n'en dépend.
+ */
+export function blocGroupesOutils(): string[] {
+  return [
+    `Outils : tu as un noyau d'outils toujours chargé ; appelle ${NOM_CHARGER_OUTILS} pour obtenir les outils des autres groupes (sans argument, il liste les groupes et leurs outils). Ne devine jamais un outil : un outil absent de ta liste n'existe pas pour toi tant que tu n'as pas chargé son groupe. Charger un groupe n'exécute rien et ne dispense d'aucune confirmation.`,
+    "Groupes d'outils :",
+    ...GROUPES_OUTILS.map((g) => `- ${g.nom} : ${g.libelle}`),
+  ];
 }
 
 const JOURS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];

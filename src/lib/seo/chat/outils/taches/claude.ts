@@ -261,6 +261,7 @@ interface DonneesDemande {
 
 export const creerDemandeClaude = definirOutil({
   nom: "creer_demande_claude",
+  groupe: "kanban-claude",
   libelle: "Demande de code confiée à Claude",
   description:
     "Confie à Claude une demande de code sur le dépôt GitHub d'un projet : Claude crée (ou reprend) l'issue, travaille sur une branche " +
@@ -375,6 +376,7 @@ async function lireRunArretable(prisma: PrismaClient, runId: string, siteConvers
 
 export const arreterRunClaude = definirOutil({
   nom: "arreter_run_claude",
+  groupe: "kanban-claude",
   libelle: "Arrêt d'un run Claude",
   description:
     "Arrête un run Claude : immédiat s'il attend en file, sinon Claude est interrompu au prochain échange du relais. Irréversible (le run " +

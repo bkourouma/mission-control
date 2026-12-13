@@ -97,6 +97,7 @@ const estEchec = (c: Composition | ResultatEchec): c is ResultatEchec => "ok" in
 
 export const reglerAutomatisation = definirOutil({
   nom: "regler_automatisation",
+  groupe: "centre-autopilote",
   libelle: "Réglage de l'automatisation d'une action",
   description:
     "Active, coupe ou ajuste l'automatisation d'UNE action du centre de pilotage pour UN site (plafond par lancement, fréquence, relances). " +

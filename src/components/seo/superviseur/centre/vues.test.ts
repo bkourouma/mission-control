@@ -13,7 +13,7 @@ describe("vueFromSearch", () => {
     for (const v of CENTRE_VUES) expect(vueFromSearch(p(`vue=${v}`))).toBe(v);
   });
   it("a un libellé par vue", () => {
-    expect(CENTRE_VUES.map((v) => VUE_LABELS[v])).toEqual(["Pilotage", "Recommandations", "Automatisations", "Journal"]);
+    expect(CENTRE_VUES.map((v) => VUE_LABELS[v])).toEqual(["Pilotage", "Recommandations", "Automatisations", "Journal", "Discussion"]);
   });
 });
 
@@ -25,6 +25,11 @@ describe("vueHref", () => {
   it("les autres vues posent vue et conservent les filtres", () => {
     expect(vueHref("recommandations", p("site=a&etape=x"))).toBe("/seo/superviseur?site=a&etape=x&vue=recommandations");
     expect(vueHref("journal", p("vue=pilotage"))).toBe("/seo/superviseur?vue=journal");
+  });
+  it("discussion pose vue et garde la conversation ; les autres vues la retirent", () => {
+    expect(vueHref("discussion", p("c=abc"))).toBe("/seo/superviseur?c=abc&vue=discussion");
+    expect(vueHref("journal", p("vue=discussion&c=abc"))).toBe("/seo/superviseur?vue=journal");
+    expect(vueHref("pilotage", p("vue=discussion&c=abc&site=a"))).toBe("/seo/superviseur?site=a");
   });
   it("ne modifie pas les paramètres reçus", () => {
     const cur = p("site=a");

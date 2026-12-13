@@ -75,6 +75,19 @@ describe("outils alertes (base réelle)", () => {
       expect(await donneesDe(lireAlertesSeo, entrees({ gravite: "critical" }), base.contexte())).toMatchObject({ total: 1, parType: { page_error: 1 } });
     });
 
+    it("renvoie règles (avec identifiants) et réglages quand un seul site est visé", async () => {
+      const d = await donneesDe(lireAlertesSeo, entrees({ siteId: alphaId }), base.contexte());
+      const regles = d.regles as Array<{ id: string; nom: string; cible: string; condition: string; seuil: number; actif: boolean }>;
+      expect(regles.map((r) => r.nom)).toEqual(["R1", "R2"]);
+      const ligne = await base.prisma.seoAlertRule.findFirstOrThrow({ where: { siteId: alphaId, name: "R1" } });
+      expect(regles[0]).toMatchObject({ id: ligne.id, cible: "keyword", condition: "drop", seuil: 3, actif: true });
+      expect(d.reglages).toMatchObject({ enabled: true, positionDropPlaces: 5, priorityTag: "prioritaire" });
+      expect(JSON.stringify(d.reglages)).not.toContain("emailTo");
+      const toutes = await donneesDe(lireAlertesSeo, entrees(), base.contexte());
+      expect(toutes.regles).toBeUndefined();
+      expect(toutes.reglages).toBeUndefined();
+    });
+
     it("renvoie une réponse vide réussie quand rien ne correspond", async () => {
       const d = await donneesDe(lireAlertesSeo, entrees({ statut: "SEEN", gravite: "info" }), base.contexte());
       expect(d).toMatchObject({ total: 0, affiches: 0, tronque: false, alertes: [], parGravite: {} });
@@ -150,7 +163,11 @@ describe("outils alertes (base réelle)", () => {
       expect(siteA.ok).toBe(true);
       expect(siteA.texteModele).not.toContain("beta.test");
       expect(siteA.texteModele).not.toContain("Titre de Beta");
-      expect(siteA.texteModele).toContain("tiers");
+      // La source (nom d'infrastructure ou d'un autre site) est remplacée par un libellé neutre en conversation de site.
+      expect(siteA.texteModele).not.toContain("tiers");
+      expect(siteA.texteModele).not.toContain("openclaw");
+      expect(siteA.texteModele).toContain("serveur de travail 1");
+      expect(general.texteModele).toContain("tiers");
     });
 
     it("répond sans erreur quand il n'y a ni alerte ni battement", async () => {

@@ -1,7 +1,7 @@
 # Discussion avec le superviseur SEO : mode d'emploi des outils
 
 Un modèle (OpenRouter, appels d'outils au format OpenAI) discute avec l'utilisateur et agit par des **outils**. Chaque lot ne touche que son dossier :
-lot 1 moteur et routes (`src/lib/seo/chat/`, `src/app/api/seo/superviseur/chat/`), lot 2 `outils/lecture/`, lot 3 `outils/actions/`, lot 4 `outils/taches/`, lot 5 écran.
+lot 1 moteur et routes (`src/lib/seo/chat/`, `src/app/api/seo/superviseur/chat/`), lot 2 `outils/lecture/`, lot 3 `outils/actions/`, lot 4 `outils/taches/`, lot 5 écran. Lot 6 : outils de lecture doublonnés retirés (voir « Structure et outils »).
 
 Fichiers de référence : `types.ts` (statuts, limites, codes d'erreur), `outils/contrat.ts` (**lisez son en-tête : contrat et flux de confirmation**),
 `outils/registre.ts`, `store.ts` (conversations, messages, journal d'audit des appels), `evenements.ts` (flux serveur -> navigateur), `masquage.ts`.
@@ -55,6 +55,15 @@ export const lancerActionSeo = definirOutil({
 Pour les actions du centre, le déclencheur à passer à `lancerAction` est `"MANUEL"` (la liste `CentreDeclencheur` est fermée et `AUTO`/`RELANCE` exigent un plafond sans décision humaine) ; l'origine « chat » est tracée par `SeoChatToolCall`.
 Pour une recommandation créée par le chat, la source est `"CHAT"` (`RECOMMENDATION_SOURCES`).
 
+## Structure et outils (lot 6)
+
+- `outils/lecture/` : **39 outils LECTURE** (aucune confirmation, aucune dépense, aucune écriture). Index : `lecture/index.ts`. Les outils génériques `decrire_donnees` et `interroger_donnees` ne lisent que les modèles classés `LISIBLE` dans `lecture/classement.ts`.
+- `outils/actions/` : **10 outils** : `devis_action` (LECTURE, devis seul) et 9 écritures (`lancer_action`, `creer_recommandation`, `appliquer_recommandation`, `rejeter_recommandation`, `rouvrir_recommandation`, `marquer_recommandation_faite`, `regler_automatisation`, `regler_autopilote`, `fusionner_pr`). Index : `actions/index.ts`.
+- `outils/taches/` : **42 outils**, dont 39 écritures (plan d'actions, kanban, Claude, mots-clés, plafonds, alertes, annotations, rédaction, suppressions) et 3 lectures : `lister_listes_mots_cles`, `lister_elements_liste_mots_cles`, `lister_controles_audit_personnalises`. Ces trois lectures sont rangées avec les suppressions qu'elles servent à préparer. Index : `taches/index.ts`.
+- Liste complète par nom : les `index.ts` ci-dessus (source de vérité), et la section « Outils par catégorie » de `docs/ARCHITECTURE.md`.
+
+**Lot 6 : `lister_*` retirés.** Les outils de lecture `lister_*` qui doublonnaient un `lire_*` ont été retirés. **Ne les recréez pas** : étendez le `lire_*` concerné pour y ajouter les identifiants nécessaires aux écritures (exemples : `lire_projets` expose `projetId` et `carteId` ; `lire_positions` expose le `motCleId` ; `lire_concurrents` expose l'`id` d'un concurrent). Remplacent les anciens outils : `lire_taches_seo`, `lire_idees_seo`, `lire_alertes_seo`, `lire_projets` (vues projets, cartes, dépôts), `lire_documents_redaction`, `lire_rapports_seo`, `lire_runs_claude`, `lister_sites` (inclut les dossiers en conversation générale), `lire_positions`, `lire_concurrents`, `lire_visibilite_ia`, `lire_backlinks`. Restent des `lister_*` de lecture, en dehors de `lecture/` : les trois listés ci-dessus.
+
 ## Règles de sécurité (non négociables)
 
 - **Écritures uniquement par les services métier existants**, jamais de SQL brut d'écriture.
@@ -65,6 +74,7 @@ Pour une recommandation créée par le chat, la source est `"CHAT"` (`RECOMMENDA
 - **`EN_COURS` pour une écriture** : seul le résultat de `evaluerConfirmation` l'autorise (écriture gratuite sans confirmation) ; sinon `A_CONFIRMER`.
 - **Les entrées exécutées après confirmation sont celles ENREGISTRÉES** (`SeoChatToolCall.inputsJson`), jamais régénérées ; le résumé de la carte est calculé par le serveur.
 - Une action qui dépense de l'argent est une écriture ; passez `plafondDepenseUsd(ctx)` au service payant et renseignez `coutReelUsd`.
+- **`confirme`** (`ContexteOutil.confirme`, champ obligatoire) : vrai **seulement** après confirmation de l'utilisateur, pour l'exécution des entrées enregistrées ; faux pour une écriture gratuite exécutée sans carte et pour toute lecture. `lancer_action` (action `AGENT_SEO`) et `appliquer_recommandation` refusent `DEVIS_REQUIS` si `confirme` est faux. `fusionner_pr` garde sa politique propre (`CONFIRMER_FUSION_SANS_GARDE_FOU`, garde-fous du vérificateur).
 
 ## Tester
 
@@ -74,3 +84,6 @@ Base réelle : montage de `store.integration.test.ts` (`prisma migrate deploy` s
 ```
 npx vitest run src/lib/seo/chat
 ```
+
+Recette locale avec faux modèle (jamais en production) : [scripts/chat-recette/README-recette.md](../../../../scripts/chat-recette/README-recette.md).
+Architecture (tables, budget, sécurité, `chatTick`) : [docs/ARCHITECTURE.md](../../../../docs/ARCHITECTURE.md), section « Discussion avec le superviseur SEO (chat) ». Guide d'utilisation : [docs/DISCUSSION_SUPERVISEUR.md](../../../../docs/DISCUSSION_SUPERVISEUR.md).

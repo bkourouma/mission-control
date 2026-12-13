@@ -14,7 +14,7 @@ Tableau de bord centralisé pour piloter tes activités : **emails multi-comptes
 En plus, dans le hub emails : **répondre avec signature** par compte, **affichage HTML sécurisé** et **pièces jointes** téléchargeables à la demande.
 
 Stack : Next.js 16 (App Router) · Tailwind 4 · shadcn/ui · Prisma 7 + SQLite · imapflow · Gmail API.
-Documentation : [Accès mobile](docs/ACCES_MOBILE.md) · [Architecture](docs/ARCHITECTURE.md) · [Feuille de route](docs/ROADMAP.md) · [Brancher Gmail](docs/GMAIL_SETUP.md).
+Documentation : [Accès mobile](docs/ACCES_MOBILE.md) · [Architecture](docs/ARCHITECTURE.md) · [Discussion avec le superviseur SEO](docs/DISCUSSION_SUPERVISEUR.md) · [Feuille de route](docs/ROADMAP.md) · [Brancher Gmail](docs/GMAIL_SETUP.md).
 
 ---
 

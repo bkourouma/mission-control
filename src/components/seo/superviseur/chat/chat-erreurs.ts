@@ -39,6 +39,9 @@ export function messagePlafondAtteint(opts: OptionsErreurChat = {}): string {
   return `${base} Pour continuer, ouvrez le budget du chat, puis «${NBSP}Modifier le plafond${NBSP}».`;
 }
 
+/** Code serveur d'un crédit du fournisseur d'IA épuisé (HTTP 402 qui n'est pas le plafond du chat). */
+const CODE_CREDIT_EPUISE = "IA_CREDIT_EPUISE";
+
 const MESSAGE_503 = `L'IA du chat n'est pas configurée${NBSP}: la variable OPENROUTER_API_KEY manque côté serveur.`;
 
 export function estAnnulation(err: unknown): boolean {
@@ -56,7 +59,7 @@ export function erreurChatDepuis(err: unknown, contexte: ContexteErreurChat, opt
     const fait = (message: string, renvoyable: boolean): ErreurChat => ({ genre: "http", message, code, status: err.status, renvoyable: renvoyable && peutRenvoyer });
     switch (err.status) {
       case 402:
-        return fait(messagePlafondAtteint(opts), false);
+        return fait(code === CODE_CREDIT_EPUISE && err.message.trim() !== "" ? err.message : messagePlafondAtteint(opts), false);
       case 503:
         return fait(MESSAGE_503, false);
       case 401:
@@ -88,7 +91,7 @@ export function erreurChatDepuis(err: unknown, contexte: ContexteErreurChat, opt
 export function erreurDepuisEvenement(evt: { error: string; status: number; code?: string }, opts: OptionsErreurChat = {}): ErreurChat {
   const renvoyable = evt.status !== 402 && evt.status !== 503;
   let message: string;
-  if (evt.status === 402) message = messagePlafondAtteint(opts);
+  if (evt.status === 402) message = evt.code === CODE_CREDIT_EPUISE && evt.error.trim() !== "" ? evt.error : messagePlafondAtteint(opts);
   else if (evt.status === 503) message = MESSAGE_503;
   else message = evt.error && evt.error.trim() !== "" ? evt.error : LIBELLES.erreurGenerique;
   return { genre: "flux", message, code: evt.code ?? null, status: evt.status, renvoyable };

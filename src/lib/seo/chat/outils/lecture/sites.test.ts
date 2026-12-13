@@ -104,6 +104,16 @@ describe("outils sites (base réelle)", () => {
       expect(d.sites.some((s) => s.id === betaId)).toBe(false);
     });
 
+    it("renvoie les dossiers (id, nom, nombre de sites) en conversation générale, jamais dans une conversation de site", async () => {
+      const dossier = await base.prisma.siteFolder.findFirstOrThrow({ where: { name: "Clients" } });
+      const d = await donneesDe<Liste & { dossiers?: { id: string; nom: string; nombreSites: number }[] }>(listerSites, { recherche: null, inclureArchives: null, limite: null }, base.contexte());
+      expect(d.dossiers).toEqual([{ id: dossier.id, nom: "Clients", nombreSites: 1 }]);
+      expect((d.sites.find((s) => s.id === alphaId) as unknown as { dossierId: string }).dossierId).toBe(dossier.id);
+      const dansSite = await donneesDe<Liste & { dossiers?: unknown }>(listerSites, { recherche: null, inclureArchives: null, limite: null }, base.contexte({ siteId: alphaId }));
+      expect(dansSite.dossiers).toBeUndefined();
+      expect(JSON.stringify(dansSite)).not.toContain("Clients");
+    });
+
     it("filtre par texte et inclut les archivés à la demande", async () => {
       const d = await donneesDe<Liste>(listerSites, { recherche: "immotopia", inclureArchives: null, limite: null }, base.contexte());
       expect(d.sites.map((s) => s.id)).toEqual([alphaId]);

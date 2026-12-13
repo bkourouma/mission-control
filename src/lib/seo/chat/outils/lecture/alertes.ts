@@ -3,6 +3,7 @@
  * worker). Lecture seule, Prisma injecté. Les textes de message envoyés par WhatsApp (`AlertLog.text`) ne sont JAMAIS lus.
  */
 import { z } from "zod";
+import { DEFAULT_SITE_ALERT_SETTINGS } from "@/lib/seo/alerts/types";
 import { definirOutil, reussite } from "../contrat";
 import { extrait, filtreSite, indexSites, iso, listeBornee, schemaJours, schemaLimite, schemaSiteIdFacultatif, siteDePortee, valeurBornee } from "./communs";
 
@@ -21,7 +22,9 @@ export const lireAlertesSeo = definirOutil({
     "Lit les alertes SEO des sites (chute de position, page en erreur, baisse de trafic, nouveau problème bloquant, concurrent passé devant…). " +
     "Renvoie le nombre d'alertes par type et par gravité (critical, warning, info), puis une liste bornée (id, site, type, gravité, titre court, " +
     "dates de premier et dernier constat, statut) triée de la plus récemment vue à la plus ancienne, et le nombre de règles d'alerte " +
-    "personnalisées actives. Par défaut : alertes OUVERTES (statut OPEN) de tous les sites, ou du site de la conversation. " +
+    "personnalisées actives. Quand un seul site est visé (siteId ou site de la conversation), renvoie aussi `regles` (règles personnalisées d'alerte de positions avec leur identifiant : " +
+    "ce sont ceux qu'attendent modifier_regle_alerte et supprimer_regle_alerte, champ regleId) et `reglages` (réglages d'alertes du site, ceux que modifie regler_alertes_site). " +
+    "Chaque alerte porte son id et son siteId (marquer_alerte_traitee : alerteId, siteId). Par défaut : alertes OUVERTES (statut OPEN) de tous les sites, ou du site de la conversation. " +
     "`siteId` : id d'un site (voir lister_sites), null = tous les sites visibles. `statut` : OPEN, SEEN (vue), RESOLVED, ou TOUTES ; null = OPEN. " +
     "`gravite` : critical, warning, info ; null = toutes. `jours` : ne garde que les alertes revues depuis N jours ; null = sans limite de date. " +
     "Pour traiter une alerte, enchaîner avec les outils du site concerné.",
@@ -45,7 +48,7 @@ export const lireAlertesSeo = definirOutil({
       ...(e.gravite ? { severity: e.gravite } : {}),
       ...(depuis ? { lastSeenAt: { gte: depuis } } : {}),
     };
-    const [alertes, total, groupes, regles, sites] = await Promise.all([
+    const [alertes, total, groupes, regles, sites, lignesRegles, lignesReglages] = await Promise.all([
       ctx.prisma.seoAlert.findMany({
         where,
         orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }],
@@ -56,6 +59,8 @@ export const lireAlertesSeo = definirOutil({
       ctx.prisma.seoAlert.groupBy({ by: ["kind", "severity"], where, _count: { _all: true } }),
       ctx.prisma.seoAlertRule.count({ where: { ...filtreSite(siteId), enabled: true } }),
       indexSites(ctx),
+      siteId ? ctx.prisma.seoAlertRule.findMany({ where: { siteId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 20 }) : Promise.resolve(null),
+      siteId ? ctx.prisma.seoSiteAlertSettings.findUnique({ where: { siteId } }) : Promise.resolve(null),
     ]);
     const parGravite: Record<string, number> = {};
     const parType: Record<string, number> = {};
@@ -90,6 +95,47 @@ export const lireAlertesSeo = definirOutil({
         parType,
         parTypeEtGravite,
         reglesPersonnaliseesActives: regles,
+        ...(lignesRegles
+          ? {
+              regles: lignesRegles.map((r) => ({
+                id: r.id,
+                nom: extrait(r.name, 80),
+                cible: r.target,
+                motCleId: r.keywordId,
+                etiquette: extrait(r.tag, 40),
+                condition: r.condition,
+                seuil: r.threshold,
+                appareil: r.device,
+                actif: r.enabled,
+              })),
+            }
+          : {}),
+        ...(siteId
+          ? {
+              reglages: {
+                ...DEFAULT_SITE_ALERT_SETTINGS,
+                ...(lignesReglages
+                  ? {
+                      enabled: lignesReglages.enabled,
+                      pageError: lignesReglages.pageError,
+                      positionDrop: lignesReglages.positionDrop,
+                      leaveTop10: lignesReglages.leaveTop10,
+                      newKeywords: lignesReglages.newKeywords,
+                      trafficDrop: lignesReglages.trafficDrop,
+                      newBlockingIssue: lignesReglages.newBlockingIssue,
+                      competitorAhead: lignesReglages.competitorAhead,
+                      weeklyDigest: lignesReglages.weeklyDigest,
+                      taskReminders: lignesReglages.taskReminders,
+                      positionDropPlaces: lignesReglages.positionDropPlaces,
+                      trafficDropPct: lignesReglages.trafficDropPct,
+                      trafficMinClicks: lignesReglages.trafficMinClicks,
+                      newKeywordMinImpressions: lignesReglages.newKeywordMinImpressions,
+                      priorityTag: extrait(lignesReglages.priorityTag, 40),
+                    }
+                  : {}),
+              },
+            }
+          : {}),
         sites: Object.fromEntries([...new Set(liste.elements.map((a) => a.siteId))].map((id) => [id, sites.get(id)?.nom ?? null])),
         alertes: liste.elements,
       },
@@ -132,11 +178,12 @@ export const lireAlertesSysteme = definirOutil({
     // Un battement par source (le plus récent), comme l'écran d'accueil.
     const derniers = new Map<string, (typeof battements)[number]>();
     for (const b of battements) if (!derniers.has(b.source)) derniers.set(b.source, b);
-    const sources = [...derniers.values()].slice(0, 5).map((b) => {
+    const sources = [...derniers.values()].slice(0, 5).map((b, rang) => {
       const retardMs = Math.max(0, maintenant.getTime() - b.receivedAt.getTime());
       const horsLigne = b.source !== "demo" && retardMs > SEUIL_HORS_LIGNE_MS;
       return {
-        source: b.source,
+        // La source peut nommer l'infrastructure ou un autre site : libellé neutre en conversation de site.
+        source: ctx.siteId ? `serveur de travail ${rang + 1}` : b.source,
         etat: horsLigne ? "OFFLINE" : b.status,
         dernierBattement: iso(b.receivedAt),
         retardSecondes: Math.round(retardMs / 1000),

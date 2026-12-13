@@ -54,7 +54,7 @@ beforeEach(async () => {
 const mkSite = (domain: string, extra: Record<string, unknown> = {}) => db.prisma.site.create({ data: { name: domain, domain, scopeValue: domain, ...extra } });
 
 function ctx(siteId: string | null = null, extra: Partial<ContexteOutil> = {}): ContexteOutil {
-  return { prisma: db.prisma, maintenant: () => NOW, conversationId: "conv_1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, ...extra };
+  return { prisma: db.prisma, maintenant: () => NOW, conversationId: "conv_1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, confirme: false, ...extra };
 }
 
 /** Étape 1 du moteur : analyse puis décision. Ne lève jamais. */
@@ -78,7 +78,7 @@ function codeEchec(r: Awaited<ReturnType<typeof lancerOutil>>): string {
 // ── Intégrité ─────────────────────────────────────────────────
 
 describe("registre", () => {
-  it("passe l'intégrité et expose les six outils attendus", () => {
+  it("passe l'intégrité et expose les cinq outils attendus", () => {
     expect(verifierIntegrite(o.OUTILS_SUPPRESSIONS_CONTENUS)).toEqual([]);
     expect(o.OUTILS_SUPPRESSIONS_CONTENUS.map((t) => t.nom)).toEqual([
       "supprimer_projet",
@@ -86,7 +86,6 @@ describe("registre", () => {
       "creer_regle_alerte",
       "supprimer_regle_alerte",
       "supprimer_rapport_programme",
-      "lister_rapports_programmes",
     ]);
   });
 });
@@ -447,7 +446,7 @@ describe("supprimer_regle_alerte", () => {
   });
 });
 
-// ── supprimer_rapport_programme et lister_rapports_programmes ──
+// ── supprimer_rapport_programme ──
 
 describe("rapports programmés", () => {
   async function mkRapport(siteId: string, nom = "Rapport mensuel") {
@@ -494,38 +493,5 @@ describe("rapports programmés", () => {
     expect(codeEchec(await confirmer(o.supprimerRapportProgramme, { siteId: site.id, rapportId: rAutre.id }))).toBe("INTROUVABLE");
     expect((await evaluer(o.supprimerRapportProgramme, { siteId: autre.id, rapportId: rAutre.id }, site.id)).evaluation.refus?.code).toBe("NON_AUTORISE");
     expect(await db.prisma.seoReport.count()).toBe(1);
-  });
-
-  it("lister : lecture sans confirmation, id, nom, fréquence, dernier rapport, destinataires en nombre, limite respectée", async () => {
-    const site = await mkSite("a.test");
-    const autre = await mkSite("b.test");
-    const r1 = await mkRapport(site.id, "Premier");
-    await mkRapport(site.id, "Second");
-    await mkRapport(autre.id, "Étranger");
-    const { evaluation, analyse } = await evaluer(o.listerRapportsProgrammes, { siteId: site.id, limite: null });
-    expect(evaluation).toMatchObject({ confirmer: false, coutEstimeUsd: 0, refus: null });
-    const r = await lancerOutil(o.listerRapportsProgrammes, analyse.json, ctx());
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    const donnees = JSON.parse(r.texteModele.slice(r.texteModele.indexOf("{"), r.texteModele.lastIndexOf("}") + 1)) as { rapports: Array<{ id: string; nom: string; frequence: string; destinataires: number; dernierRapport: unknown }>; total: number };
-    expect(donnees.total).toBe(2);
-    expect(donnees.rapports.map((x) => x.nom).sort()).toEqual(["Premier", "Second"]);
-    expect(donnees.rapports.find((x) => x.id === r1.id)).toMatchObject({ frequence: "monthly", destinataires: 2 });
-    expect(r.texteModele).not.toContain("exemple.com");
-    expect(r.texteModele).not.toContain("Étranger");
-
-    const un = await evaluer(o.listerRapportsProgrammes, { siteId: site.id, limite: 1 });
-    const r2 = await lancerOutil(o.listerRapportsProgrammes, un.analyse.json, ctx());
-    expect(r2.ok && JSON.parse(r2.texteModele.slice(r2.texteModele.indexOf("{"), r2.texteModele.lastIndexOf("}") + 1)).rapports).toHaveLength(1);
-    expect(analyserArguments(o.listerRapportsProgrammes, { siteId: site.id, limite: 51 }).ok).toBe(false);
-    expect(analyserArguments(o.listerRapportsProgrammes, { siteId: site.id, limite: 0 }).ok).toBe(false);
-  });
-
-  it("lister : site inconnu INTROUVABLE, site hors périmètre NON_AUTORISE", async () => {
-    const site = await mkSite("a.test");
-    const autre = await mkSite("b.test");
-    const inconnu = await evaluer(o.listerRapportsProgrammes, { siteId: "inconnu", limite: null });
-    expect(codeEchec(await lancerOutil(o.listerRapportsProgrammes, inconnu.analyse.json, ctx()))).toBe("INTROUVABLE");
-    expect((await evaluer(o.listerRapportsProgrammes, { siteId: autre.id, limite: null }, site.id)).evaluation.refus?.code).toBe("NON_AUTORISE");
   });
 });

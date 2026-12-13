@@ -56,7 +56,8 @@ export const listerSites = definirOutil({
     "nombre d'alertes SEO ouvertes. C'est L'OUTIL à appeler en premier pour retrouver l'id d'un site à partir de son nom ou de son domaine " +
     "(« ImmoTopia », « cliniquepro ») : l'id renvoyé sert de `siteId` à tous les autres outils. `recherche` filtre sur le nom ou le domaine " +
     "(texte libre court, null = tous). Les sites archivés sont masqués par défaut (`inclureArchives`). Quand la conversation est rattachée " +
-    "à un site, seul ce site est listé. Réponse bornée : `total` donne le nombre réel, `tronque` indique s'il en reste.",
+    "à un site, seul ce site est listé. Dans une conversation générale, renvoie aussi `dossiers` (dossiers de classement des sites : id, nom, nombre de sites archivés compris) : " +
+    "l'id d'un dossier est le dossierId qu'attend supprimer_dossier_sites, et chaque site porte son dossierId. Réponse bornée : `total` donne le nombre réel, `tronque` indique s'il en reste.",
   genre: "LECTURE",
   schema: z.object({
     recherche: z.string().min(1).max(80).nullable().describe("Texte cherché dans le nom ou le domaine du site (insensible à la casse) ; null = tous les sites."),
@@ -85,11 +86,21 @@ export const listerSites = definirOutil({
           gscProperty: true,
           ga4PropertyId: true,
           umamiWebsiteId: true,
+          folderId: true,
           folder: { select: { name: true } },
         },
       }),
       ctx.prisma.site.count({ where }),
     ]);
+    // Les dossiers sont communs à tous les sites et leurs noms peuvent nommer un autre site : jamais dans une conversation de site.
+    const dossiers =
+      ctx.siteId === null
+        ? (await ctx.prisma.siteFolder.findMany({ orderBy: [{ position: "asc" }, { id: "asc" }], take: 100, select: { id: true, name: true, _count: { select: { sites: true } } } })).map((f) => ({
+            id: f.id,
+            nom: extrait(f.name, 80),
+            nombreSites: f._count.sites,
+          }))
+        : null;
     const ids = sites.map((s) => s.id);
     // Clé du pont site -> dépôt : l'identifiant Umami du site s'il en a un, sinon son id (même règle que keywordSiteKey).
     const cles = [...new Set(sites.flatMap((s) => [s.id, s.umamiWebsiteId].filter((x): x is string => !!x)))];
@@ -124,6 +135,7 @@ export const listerSites = definirOutil({
         domaine: s.domain,
         // Le nom d'un dossier de sites est global et peut nommer un autre site : masqué dans une conversation de site.
         dossier: ctx.siteId === null ? (s.folder?.name ?? null) : null,
+        dossierId: ctx.siteId === null ? s.folderId : null,
         archive: s.archivedAt !== null,
         depotGithub: depot
           ? { nom: depot.fullName, brancheParDefaut: depot.defaultBranch, prOuvertes: depot.openPrs, ci: depot.ciStatus, releveLe: iso(depot.syncedAt) }
@@ -144,7 +156,7 @@ export const listerSites = definirOutil({
     const liste = listeBornee(elements, total);
     const avecAlertes = elements.filter((s) => s.alertesSeoOuvertes > 0).length;
     return reussite(
-      { total: liste.total, affiches: liste.affiches, tronque: liste.tronque, sites: liste.elements, filtres: { recherche: recherche || null, inclureArchives: !!e.inclureArchives } },
+      { total: liste.total, affiches: liste.affiches, tronque: liste.tronque, sites: liste.elements, ...(dossiers ? { dossiers } : {}), filtres: { recherche: recherche || null, inclureArchives: !!e.inclureArchives } },
       `${liste.total} site(s)${liste.tronque ? `, ${liste.affiches} affichés` : ""}, ${avecAlertes} avec des alertes ouvertes`,
     );
   },

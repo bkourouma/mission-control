@@ -8,7 +8,7 @@
  * Écritures par les SERVICES qu'appellent les routes des écrans, jamais par une écriture Prisma directe :
  * - `src/lib/seo/sites.ts` : `setSiteArchived` (route `/api/seo/sites/[siteId]/archive`), `deleteSite` (DELETE
  *   `/api/seo/sites/[siteId]`), `deleteFolder` (DELETE `/api/seo/sites/folders/[folderId]`), `updateSite` (PATCH
- *   `/api/seo/sites/[siteId]`, pour retirer la propriété Search Console ou GA4), `listFolders` ;
+ *   `/api/seo/sites/[siteId]`, pour retirer la propriété Search Console ou GA4) ;
  * - `src/lib/seo/wordpress/service.ts` : `deleteConnection` (DELETE `/api/seo/[siteId]/wordpress`).
  * Les services sont importés À LA DEMANDE (import dynamique) : ce module reste sans accès à la base à l'import. `ctx.prisma`
  * ne sert qu'aux lectures (existence, comptes) du décideur et des contrôles de l'exécution.
@@ -390,19 +390,6 @@ export const supprimerSite = definirOutil({
 const MESSAGE_DOSSIER_GLOBAL =
   "Les dossiers de sites sont communs à tous les sites : supprimez-le depuis une discussion générale (non rattachée à un site).";
 
-export const listerDossiersSites = definirOutil({
-  nom: "lister_dossiers_sites",
-  libelle: "Lecture des dossiers de sites",
-  description: "Liste les dossiers de classement des sites (communs à tous les sites) : identifiant, nom et nombre de sites (archivés compris). Sert à trouver l'identifiant d'un dossier.",
-  genre: "LECTURE",
-  schema: z.object({}),
-  executer: async () => {
-    const { listFolders } = await chargerSites();
-    const dossiers = (await listFolders()).map((f) => ({ id: f.id, nom: f.name, nombreSites: f.siteCount }));
-    return reussite({ dossiers }, `${nb(dossiers.length, "dossier")} lu${dossiers.length > 1 ? "s" : ""}`);
-  },
-});
-
 /** Contrôle commun (décision et exécution) : discussion générale, dossier existant. */
 async function controlerDossier(prisma: PrismaClient, siteConversation: string | null, dossierId: string) {
   if (siteConversation !== null) return echec("NON_AUTORISE", MESSAGE_DOSSIER_GLOBAL);
@@ -414,10 +401,10 @@ export const supprimerDossierSites = definirOutil({
   nom: "supprimer_dossier_sites",
   libelle: "Suppression d'un dossier de sites",
   description:
-    "Supprime un dossier de classement des sites (identifiant donné par lister_dossiers_sites). Ses sites passent « Sans dossier » : aucun site ni aucune donnée n'est supprimé. " +
+    "Supprime un dossier de classement des sites (identifiant : champ id d'un dossier dans `dossiers` de lister_sites, en conversation générale). Ses sites passent « Sans dossier » : aucun site ni aucune donnée n'est supprimé. " +
     "Le dossier est commun à tous les sites : refusé dans une discussion rattachée à un site. L'utilisateur confirme à l'écran avant toute exécution.",
   genre: "ECRITURE",
-  schema: z.object({ dossierId: z.string().min(1).max(64).describe("Identifiant du dossier à supprimer (voir lister_dossiers_sites).") }),
+  schema: z.object({ dossierId: z.string().min(1).max(64).describe("Identifiant du dossier à supprimer (champ id d'un dossier, dans `dossiers` de lister_sites).") }),
   confirmation: {
     mode: "SELON_ENTREES",
     // Lecture seule : nom du dossier et nombre de sites.
@@ -608,7 +595,6 @@ export const OUTILS_SUPPRESSIONS_SITES: readonly OutilChat[] = [
   archiverSite,
   desarchiverSite,
   supprimerSite,
-  listerDossiersSites,
   supprimerDossierSites,
   deconnecterWordpress,
   deconnecterSearchConsole,

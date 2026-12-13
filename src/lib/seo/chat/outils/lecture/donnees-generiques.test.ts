@@ -436,6 +436,48 @@ describe("interroger_donnees : textes libres des tables communes (autre site)", 
   });
 });
 
+describe("SystemHeartbeat.source : réservée à la discussion générale", () => {
+  const SOURCE = "vps-site-beta-infra";
+  let idBattement: string;
+
+  beforeAll(async () => {
+    const l = await base.prisma.systemHeartbeat.create({ data: { source: SOURCE, status: "ONLINE", message: "ok", receivedAt: MAINTENANT } });
+    idBattement = l.id;
+  });
+
+  it("discussion générale : la source est un champ lisible, filtrable et décrit comme tel", async () => {
+    const ctx = base.contexte({ siteId: null });
+    const d = await donneesDe<Lignes>(interrogerDonnees, q({ modele: "SystemHeartbeat", filtres: [f("source", "egal", SOURCE)], champs: ["source", "status"] }), ctx);
+    expect(JSON.stringify(d.lignes)).toContain(SOURCE);
+    const desc = await donneesDe<Record<string, unknown>>(decrireDonnees, { modele: "SystemHeartbeat" }, ctx);
+    expect(JSON.stringify(desc.champs)).toContain('"source"');
+    expect(desc.champsDiscussionGeneraleSeulement).toEqual(expect.arrayContaining(["source", "message"]));
+  });
+
+  it("conversation de site : la source est absente de la description et refusée en sélection, filtre, tri et agrégat", async () => {
+    const ctx = base.contexte({ siteId: A });
+    const desc = await donneesDe<Record<string, unknown>>(decrireDonnees, { modele: "SystemHeartbeat" }, ctx);
+    // Comme les autres champs réservés (ex. SeoSupervisorPass.errors) : le nom est décrit comme « discussion générale seulement », la valeur n'est jamais lisible.
+    expect(desc.champsDiscussionGeneraleSeulement).toEqual(expect.arrayContaining(["source"]));
+    for (const e of [
+      q({ modele: "SystemHeartbeat", filtres: [f("id", "egal", idBattement)], champs: ["source"] }),
+      q({ modele: "SystemHeartbeat", filtres: [f("source", "egal", SOURCE)] }),
+      q({ modele: "SystemHeartbeat", filtres: [f("id", "egal", idBattement)], tri: { champ: "source", ordre: "asc" } }),
+      q({ modele: "SystemHeartbeat", filtres: [f("id", "egal", idBattement)], mode: "agreger", agregat: { operation: "compter", champ: null, groupePar: "source" } }),
+    ]) {
+      expect((await echecDe(interrogerDonnees, e, ctx)).code).toBe("ENTREES_INVALIDES");
+    }
+  });
+
+  it("conversation de site : une lecture par identifiant réussit sans jamais renvoyer la source (ni siteId explicite d'une conversation générale)", async () => {
+    const r = await lancerComplet(interrogerDonnees, q({ modele: "SystemHeartbeat", filtres: [f("id", "egal", idBattement)] }), base.contexte({ siteId: A }));
+    expect(r.ok).toBe(true);
+    expect(r.texteModele).not.toContain(SOURCE);
+    const explicite = await echecDe(interrogerDonnees, q({ modele: "SystemHeartbeat", siteId: A, filtres: [f("source", "egal", SOURCE)] }), base.contexte({ siteId: null }));
+    expect(explicite.code).toBe("ENTREES_INVALIDES");
+  });
+});
+
 // ── Taille, textes, secrets ───────────────────────────────────
 
 describe("interroger_donnees : taille, textes et secrets", () => {

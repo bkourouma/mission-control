@@ -45,11 +45,13 @@ export const lireDocumentsRedaction = definirOutil({
     "Avec `documentId` (pris dans la liste) : détail d'un document, avec ses versions (type, libellé, taille, extrait de 300 caractères au plus, jamais le texte entier) " +
     "et l'historique de ses passages d'originalité. Sans `documentId` et pour un site : la liste est complétée d'une synthèse des stratégies de contenu " +
     "(sujets, mots-clés, statut, coût) et du plan éditorial (actions proposées, mots-clés, pages visées). Site : null = site de la conversation, sinon tous les sites. " +
+    "Chaque document porte son id et son siteId : ce sont ceux qu'attend supprimer_document_redaction (documentId, siteId). " +
     "Pour l'originalité des pages déjà publiées, utilisez lire_originalite.",
   genre: "LECTURE",
   schema: z.object({
     siteId: schemaSiteIdFacultatif,
     documentId: z.string().min(1).max(64).nullable().describe("Identifiant d'un document (pris dans la liste) pour en lire le détail et les versions ; null = liste des documents."),
+    recherche: z.string().max(200).nullable().describe("Texte cherché dans le titre ou le mot-clé des documents (liste seulement) ; null = pas de recherche."),
     statut: z.enum(WRITING_DOC_STATUSES).nullable().describe("Ne lister que les documents de ce statut (GENERATING, DRAFT, IN_REVIEW, VALIDATED) ; null = tous."),
     type: z.enum(WRITING_DOC_TYPES).nullable().describe("Ne lister que ce type (ARTICLE, OPTIMIZED_PAGE, OTHER) ; null = tous."),
     limite: schemaLimite(20, 10),
@@ -163,7 +165,13 @@ export const lireDocumentsRedaction = definirOutil({
 
     // Liste des documents.
     const limite = valeurBornee(e.limite, 10, 20);
-    const where = { ...filtreSite(portee), ...(e.statut ? { status: e.statut } : {}), ...(e.type ? { type: e.type } : {}) };
+    const q = e.recherche?.trim();
+    const where = {
+      ...filtreSite(portee),
+      ...(e.statut ? { status: e.statut } : {}),
+      ...(e.type ? { type: e.type } : {}),
+      ...(q ? { OR: [{ title: { contains: q } }, { keyword: { contains: q } }] } : {}),
+    };
     const [docs, total, parStatut] = await Promise.all([
       ctx.prisma.seoWritingDocument.findMany({
         where,
@@ -237,6 +245,7 @@ export const lireDocumentsRedaction = definirOutil({
       const p = dernier.get(d.id);
       return {
         id: d.id,
+        siteId: d.siteId,
         site: d.siteId ? (sites.get(d.siteId)?.nom ?? null) : null,
         titre: extrait(d.title, 120),
         type: d.type,

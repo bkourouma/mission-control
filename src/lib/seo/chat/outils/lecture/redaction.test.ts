@@ -32,7 +32,7 @@ interface SortieOriginalite {
   pagesLesMoinsOriginales: Liste<{ adresse: string; score: number; doublons: number }>;
 }
 
-const docEntrees = { siteId: null, documentId: null, statut: null, type: null, limite: null };
+const docEntrees = { siteId: null, documentId: null, recherche: null, statut: null, type: null, limite: null };
 const origEntrees = { siteId: null, niveau: null, limite: null };
 
 let base: BaseTest;
@@ -93,6 +93,12 @@ describe("lire_documents_redaction", () => {
   it("filtre par statut", async () => {
     const d = await donneesDe<SortieListe>(lireDocumentsRedaction, { ...docEntrees, siteId: alpha, statut: "IN_REVIEW" }, base.contexte());
     expect(d.documents.elements.map((x) => x.id)).toEqual([docA]);
+  });
+
+  it("recherche dans titre et mot-clé, renvoie id et siteId (pour supprimer_document_redaction)", async () => {
+    const d = await donneesDe<SortieListe>(lireDocumentsRedaction, { ...docEntrees, siteId: alpha, recherche: "PLOMB" }, base.contexte());
+    expect(d.documents.elements.map((x) => x.id)).toEqual([docA]);
+    expect((d.documents.elements[0] as unknown as { siteId: string }).siteId).toBe(alpha);
   });
 
   it("détaille un document avec ses versions tronquées", async () => {

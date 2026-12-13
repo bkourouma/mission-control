@@ -64,6 +64,14 @@ describe("lire_concurrents (base réelle)", () => {
     expect(d.concurrents.elements.find((c) => c.domaine === "autre.test")?.dernierInstantane).toBeNull();
   });
 
+  it("renvoie l'id de chaque concurrent (concurrentId de retirer_concurrent), en vues resume et historique", async () => {
+    const ligne = await base.prisma.siteCompetitor.findFirstOrThrow({ where: { siteId: siteA, domain: "rival.test" } });
+    const resume = await donneesDe<{ concurrents: { elements: { id: string; domaine: string }[] } }>(lireConcurrents, entrees(), base.contexte());
+    expect(resume.concurrents.elements.find((c) => c.domaine === "rival.test")?.id).toBe(ligne.id);
+    const histo = await donneesDe<{ concurrents: { elements: { id: string }[] } }>(lireConcurrents, entrees({ vue: "historique", domaine: "rival.test" }), base.contexte());
+    expect(histo.concurrents.elements[0]?.id).toBe(ligne.id);
+  });
+
   it("donne l'historique d'un concurrent et filtre par domaine", async () => {
     const d = await donneesDe<Sortie>(lireConcurrents, entrees({ vue: "historique", domaine: "https://www.rival.test".replace("https://www.", "") }), base.contexte());
     expect(d.concurrents.elements).toHaveLength(1);

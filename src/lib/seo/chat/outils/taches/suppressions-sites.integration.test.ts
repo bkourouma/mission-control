@@ -109,7 +109,7 @@ const mkFormSource = (siteId: string, domain: string) =>
   db.prisma.siteFormSource.create({ data: { siteId, label: "Formulaire", domain, sourceKey: unique("source"), workflowId: "wf-1", tokenHash: "empreinte" } });
 
 function contexte(siteId: string | null = null, prisma: PrismaClient = db.prisma): ContexteOutil {
-  return { prisma, maintenant: () => NOW, conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null };
+  return { prisma, maintenant: () => NOW, conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, confirme: false };
 }
 
 /** Étape 1 du moteur : analyse puis évaluation ; exécute seulement si aucune confirmation n'est exigée. */
@@ -141,20 +141,18 @@ describe("intégrité", () => {
       "archiver_site",
       "desarchiver_site",
       "supprimer_site",
-      "lister_dossiers_sites",
       "supprimer_dossier_sites",
       "deconnecter_wordpress",
       "deconnecter_search_console",
       "deconnecter_ga4",
     ]);
-    expect(o.OUTILS_SUPPRESSIONS_SITES.filter((t) => t.genre === "LECTURE").map((t) => t.nom)).toEqual(["lister_dossiers_sites"]);
+    expect(o.OUTILS_SUPPRESSIONS_SITES.filter((t) => t.genre === "LECTURE")).toEqual([]);
   });
 
   it("refuse les entrées invalides (siteId vide ou manquant, champ inconnu)", () => {
     expect(contrat.analyserArguments(o.supprimerSite, { siteId: "" }).ok).toBe(false);
     expect(contrat.analyserArguments(o.supprimerSite, {}).ok).toBe(false);
     expect(contrat.analyserArguments(o.supprimerDossierSites, { dossierId: "" }).ok).toBe(false);
-    expect(contrat.analyserArguments(o.listerDossiersSites, {}).ok).toBe(true);
   });
 });
 
@@ -397,16 +395,7 @@ describe("supprimer_site", () => {
 
 // ── Dossiers ──────────────────────────────────────────────────
 
-describe("lister_dossiers_sites et supprimer_dossier_sites", () => {
-  it("liste les dossiers (id, nom, nombre de sites)", async () => {
-    const dossier = await db.prisma.siteFolder.create({ data: { name: "Clients", position: 0 } });
-    await mkSite("a.test", { folderId: dossier.id });
-    const r = await appeler(o.listerDossiersSites, {});
-    expect(r.evaluation).toMatchObject({ confirmer: false, refus: null });
-    expect(r.resultat?.ok).toBe(true);
-    expect(r.resultat?.texteModele).toContain(`"id":"${dossier.id}","nom":"Clients","nombreSites":1`);
-  });
-
+describe("supprimer_dossier_sites", () => {
   it("exige la confirmation (nom, nombre de sites), ne supprime rien avant ; après : sites « Sans dossier », rien d'autre supprimé", async () => {
     const dossier = await db.prisma.siteFolder.create({ data: { name: "Clients", position: 0 } });
     const autre = await db.prisma.siteFolder.create({ data: { name: "Interne", position: 1 } });

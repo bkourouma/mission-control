@@ -65,8 +65,8 @@ const lancerPositions = vi.fn();
 const lancerAgent = vi.fn();
 let coutPositions: Record<string, number | null>;
 
-const ctx = (options: { siteId?: string | null; plafond?: number | null } = {}): ContexteOutil =>
-  contexteTest(base.db.prisma, { siteId: options.siteId ?? null, plafondConfirmeUsd: options.plafond ?? null });
+const ctx = (options: { siteId?: string | null; plafond?: number | null; confirme?: boolean } = {}): ContexteOutil =>
+  contexteTest(base.db.prisma, { siteId: options.siteId ?? null, plafondConfirmeUsd: options.plafond ?? null, confirme: options.confirme });
 
 beforeEach(async () => {
   const p = base.db.prisma;
@@ -205,6 +205,16 @@ describe("lancer_action : agent SEO", () => {
     const r = await lancerOutil(outils.lancerActionCentre, e, ctx({ plafond: 0 }));
     expect(r.ok).toBe(true);
     expect(lancerAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("appel direct non confirmé (confirme: false) : refusé, ni devis ni lancement, même avec un plafond", async () => {
+    const e = { actionId: "AGENT_SEO" as const, siteIds: [siteA.id] };
+    for (const c of [ctx({ confirme: false }), ctx({ plafond: 5, confirme: false })]) {
+      const r = await lancerOutil(outils.lancerActionCentre, e, c);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.code).toBe("DEVIS_REQUIS");
+    }
+    expect(lancerAgent).not.toHaveBeenCalled();
   });
 });
 

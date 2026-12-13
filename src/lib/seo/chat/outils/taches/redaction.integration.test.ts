@@ -15,7 +15,6 @@ let contrat: typeof import("../contrat");
 let verifierIntegrite: typeof import("../registre").verifierIntegrite;
 let outils: typeof import("./redaction");
 let creerDocumentRedaction: typeof outils.creerDocumentRedaction;
-let listerDocumentsRedaction: typeof outils.listerDocumentsRedaction;
 let OUTILS_REDACTION: typeof outils.OUTILS_REDACTION;
 
 beforeAll(async () => {
@@ -30,7 +29,7 @@ beforeAll(async () => {
   contrat = await import("../contrat");
   verifierIntegrite = (await import("../registre")).verifierIntegrite;
   outils = await import("./redaction");
-  ({ creerDocumentRedaction, listerDocumentsRedaction, OUTILS_REDACTION } = outils);
+  ({ creerDocumentRedaction, OUTILS_REDACTION } = outils);
 }, 120_000);
 
 afterAll(async () => {
@@ -48,7 +47,7 @@ const mkSite = (domain: string, archive = false) =>
 
 /** Horloge : l'heure réelle (les lignes créées par le service portent `createdAt` = maintenant), ou décalée pour l'anti-doublon. */
 function contexte(siteId: string | null = null, decalageMs = 0): ContexteOutil {
-  return { prisma: db.prisma, maintenant: () => new Date(Date.now() + decalageMs), conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null };
+  return { prisma: db.prisma, maintenant: () => new Date(Date.now() + decalageMs), conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, confirme: false };
 }
 
 async function appeler(outil: OutilChat, entrees: unknown, siteCtx: string | null = null, decalageMs = 0) {
@@ -144,55 +143,9 @@ describe("creer_document_redaction", () => {
   });
 });
 
-describe("lister_documents_redaction", () => {
-  const liste = (siteId: string, extra: Record<string, unknown> = {}) => ({ siteId, recherche: null, type: null, statut: null, limite: null, ...extra });
-  const mkDoc = (siteId: string, keyword: string, extra: Record<string, unknown> = {}) =>
-    db.prisma.seoWritingDocument.create({ data: { siteId, siteDomain: "a.test", keyword, title: `Titre ${keyword}`, ...extra } });
-
-  it("liste les documents du site (pas ceux des autres), sans confirmation", async () => {
-    const site = await mkSite("a.test");
-    const autre = await mkSite("b.test");
-    await mkDoc(site.id, "alpha");
-    await mkDoc(site.id, "beta", { type: "OTHER", status: "VALIDATED" });
-    await mkDoc(autre.id, "gamma");
-    const r = await appeler(listerDocumentsRedaction, liste(site.id));
-    expect(r.evaluation).toMatchObject({ confirmer: false, coutEstimeUsd: 0 });
-    expect(r.resultat?.ok && r.resultat.resume).toContain("2 documents");
-    expect(r.resultat?.ok && r.resultat.texteModele).not.toContain("gamma");
-  });
-
-  it("filtres : recherche, type, statut, limite", async () => {
-    const site = await mkSite("a.test");
-    await mkDoc(site.id, "alpha");
-    await mkDoc(site.id, "beta", { type: "OTHER", status: "VALIDATED" });
-    await mkDoc(site.id, "gamma", { type: "OTHER" });
-    const un = async (extra: Record<string, unknown>) => {
-      const r = await appeler(listerDocumentsRedaction, liste(site.id, extra));
-      return r.resultat?.ok ? r.resultat.resume : "";
-    };
-    expect(await un({ recherche: "ALP" })).toContain("1 document");
-    expect(await un({ type: "OTHER" })).toContain("2 documents");
-    expect(await un({ statut: "VALIDATED" })).toContain("1 document");
-    expect(await un({ limite: 2 })).toContain("2 documents");
-  });
-
-  it("limite hors bornes, énumération invalide, site inconnu et site hors périmètre", async () => {
-    const site = await mkSite("a.test");
-    const autre = await mkSite("b.test");
-    expect((await appeler(listerDocumentsRedaction, liste(site.id, { limite: 51 }))).analyse.ok).toBe(false);
-    expect((await appeler(listerDocumentsRedaction, liste(site.id, { limite: 0 }))).analyse.ok).toBe(false);
-    expect((await appeler(listerDocumentsRedaction, liste(site.id, { statut: "PUBLIE" }))).analyse.ok).toBe(false);
-    expect((await appeler(listerDocumentsRedaction, liste(site.id, { type: "VIDEO" }))).analyse.ok).toBe(false);
-    const inconnu = await appeler(listerDocumentsRedaction, liste("inconnu"));
-    if (inconnu.resultat && !inconnu.resultat.ok) expect(inconnu.resultat.code).toBe("INTROUVABLE");
-    else throw new Error("échec attendu");
-    expect((await appeler(listerDocumentsRedaction, liste(autre.id), site.id)).evaluation?.refus?.code).toBe("NON_AUTORISE");
-  });
-});
-
 describe("intégrité", () => {
-  it("les 2 outils passent verifierIntegrite", () => {
-    expect(OUTILS_REDACTION).toHaveLength(2);
+  it("l'outil passe verifierIntegrite", () => {
+    expect(OUTILS_REDACTION).toHaveLength(1);
     expect(verifierIntegrite(OUTILS_REDACTION)).toEqual([]);
   });
 });

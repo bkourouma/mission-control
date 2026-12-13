@@ -14,12 +14,11 @@
  */
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
-import type { SiteKeywordDto } from "@/lib/seo/site-keywords";
 import { estimateAddCost, type AddCostEstimate } from "@/lib/seo/rank-cost-core";
 import { MAX_COMPETITORS } from "@/lib/seo/sites-types";
 import { competitorCreateSchema } from "@/lib/seo/sites-schemas";
 import { formatUsd } from "@/lib/seo/superviseur/centre/lanceurs/plafond";
-import { CONFIRMATION_JAMAIS, definirOutil, echec, reussite, type DecisionPolitique, type OutilChat, type ResultatEchec, type ResultatExecution } from "../contrat";
+import { CONFIRMATION_JAMAIS, definirOutil, echec, reussite, type DecisionPolitique, type OutilChat, type ResultatEchec } from "../contrat";
 import { borner, chargerSiteEcriture, chemins, cite, echecDepuisErreur, estEchec } from "./commun";
 
 /**
@@ -171,7 +170,7 @@ export const ajouterMotCleSuivi = definirOutil({
 
 const schemaRetrait = z.object({
   siteId: siteIdSchema,
-  motCleId: idSchema("Identifiant du mot-clé (donné par lister_mots_cles_et_concurrents)."),
+  motCleId: idSchema("Identifiant du mot-clé (champ motCleId de lire_positions ; statut REJECTED ou PROPOSED pour un mot-clé à remettre en suivi)."),
 });
 
 export const retirerMotCleSuivi = definirOutil({
@@ -346,7 +345,7 @@ export const retirerConcurrent = definirOutil({
     "Retire un concurrent de la liste d'un site (suppression de la ligne). Une confirmation de l'utilisateur est TOUJOURS demandée : rien n'est " +
     "retiré avant sa réponse. Les historiques déjà relevés (instantanés mensuels, pages repérées) ne sont rattachés qu'au domaine et ne sont " +
     "pas effacés, et un ré-ajout du même domaine les retrouve ; le concurrent n'est simplement plus surveillé. Renvoie le domaine retiré et le " +
-    "chemin de l'écran. Utilisez lister_mots_cles_et_concurrents pour trouver l'identifiant.",
+    "chemin de l'écran. Utilisez lire_concurrents (champ id d'un concurrent) pour trouver l'identifiant.",
   genre: "ECRITURE",
   // Décision de l'utilisateur : toute suppression passe par une confirmation. `SiteCompetitor` n'est la cible d'AUCUNE clé étrangère :
   // les relevés (`SeoCompetitorSnapshot`, `SeoCompetitorPage`) dépendent du Site et sont indexés par domaine ; seules les colonnes de
@@ -366,7 +365,7 @@ export const retirerConcurrent = definirOutil({
       };
     },
   },
-  schema: z.object({ siteId: siteIdSchema, concurrentId: idSchema("Identifiant du concurrent (donné par lister_mots_cles_et_concurrents).") }),
+  schema: z.object({ siteId: siteIdSchema, concurrentId: idSchema("Identifiant du concurrent (champ id d'un concurrent de lire_concurrents).") }),
   resumer: (e) => `Retirer le concurrent ${e.concurrentId}`,
   executer: async (e, ctx) => {
     const site = await chargerSiteEcriture(ctx.prisma, e.siteId);
@@ -383,60 +382,10 @@ export const retirerConcurrent = definirOutil({
   },
 });
 
-// ── 6. Lister mots-clés ou concurrents ───────────────────────────────────────
-
-export const listerMotsClesEtConcurrents = definirOutil({
-  nom: "lister_mots_cles_et_concurrents",
-  libelle: "Liste des mots-clés ou des concurrents",
-  description:
-    "Lit les mots-clés suivis OU les concurrents d'un site (champ « quoi »). Sert à retrouver les identifiants avant de retirer ou de remettre " +
-    "en suivi. Pour les mots-clés : identifiant, requête, statut (TRACKED suivi, REJECTED écarté, PROPOSED proposé), lieu propre, dernière " +
-    "position connue (mobile et ordinateur) et compteurs ; filtrable par statut et par texte. Pour les concurrents : identifiant, domaine, nom. " +
-    "Lecture seule, gratuite, sans confirmation.",
-  genre: "LECTURE",
-  schema: z.object({
-    siteId: siteIdSchema,
-    quoi: z.enum(["mots_cles", "concurrents"]).describe("Ce qu'il faut lister."),
-    statut: z.enum(["TRACKED", "REJECTED", "PROPOSED"]).nullable().describe("Mots-clés seulement : filtre sur le statut, ou null pour tous."),
-    recherche: z.string().min(1).max(100).nullable().describe("Mots-clés seulement : texte contenu dans la requête, ou null."),
-    limite: z.number().int().min(1).max(50).nullable().describe("Nombre maximal de lignes renvoyées (1 à 50, 20 si null)."),
-  }),
-  executer: async (e): Promise<ResultatExecution<Record<string, unknown>>> => {
-    const limite = e.limite ?? 20;
-    try {
-      if (e.quoi === "concurrents") {
-        const { listCompetitors } = await chargerSites();
-        const lignes = await listCompetitors(e.siteId);
-        return reussite(
-          { concurrents: lignes.slice(0, limite).map((c) => ({ id: c.id, domaine: c.domain, nom: c.name })), total: lignes.length, chemin: chemins.concurrents(e.siteId) },
-          `${Math.min(limite, lignes.length)} concurrent(s) sur ${lignes.length}`,
-        );
-      }
-      const { listSiteKeywords } = await chargerMotsCles();
-      const liste = await listSiteKeywords(e.siteId, { status: e.statut ?? undefined, search: e.recherche ?? undefined });
-      const ligne = (k: SiteKeywordDto) => ({
-        id: k.id,
-        requete: k.query,
-        statut: k.status,
-        lieu: k.place,
-        pageCible: k.page,
-        dernierePosition: k.lastRank ? { semaine: k.lastRank.weekStart, mobile: k.lastRank.mobile ?? null, ordinateur: k.lastRank.desktop ?? null } : null,
-      });
-      return reussite(
-        { motsCles: liste.keywords.slice(0, limite).map(ligne), total: liste.keywords.length, compteurs: liste.counts, chemin: chemins.motsCles(e.siteId) },
-        `${Math.min(limite, liste.keywords.length)} mot(s)-clé(s) sur ${liste.keywords.length}`,
-      );
-    } catch (erreur) {
-      return echecDepuisErreur(erreur);
-    }
-  },
-});
-
 export const OUTILS_MOTS_CLES: readonly OutilChat[] = [
   ajouterMotCleSuivi,
   retirerMotCleSuivi,
   remettreMotCleEnSuivi,
   ajouterConcurrent,
   retirerConcurrent,
-  listerMotsClesEtConcurrents,
 ];

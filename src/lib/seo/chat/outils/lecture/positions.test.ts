@@ -65,9 +65,23 @@ describe("outils de positions (base réelle)", () => {
     await base?.fermer();
   });
 
-  const entrees = (surcharge: Record<string, unknown> = {}) => ({ siteId: null, jours: null, statut: null, appareil: null, lieu: null, tri: null, limite: null, ...surcharge });
+  const entrees = (surcharge: Record<string, unknown> = {}) => ({ siteId: null, jours: null, statut: null, appareil: null, lieu: null, recherche: null, tri: null, limite: null, ...surcharge });
+
+  interface SortieSansReleve {
+    motsCles: { elements: { motCleId: string }[] };
+    motsClesSansReleveListe: { elements: { motCle: string; statut: string }[] };
+  }
 
   describe("lire_positions", () => {
+    it("renvoie motCleId, retrouve un mot-clé par recherche et liste ceux sans relevé (pour retirer / remettre en suivi)", async () => {
+      const d = await donneesDe<SortieSansReleve>(lirePositions, entrees({ siteId: siteA, recherche: "santé" }), base.contexte());
+      expect(d.motsCles.elements.map((m) => m.motCleId)).toEqual([motB]);
+      const complet = await donneesDe<SortieSansReleve>(lirePositions, entrees({ siteId: siteA }), base.contexte());
+      expect(complet.motsClesSansReleveListe.elements.map((m) => [m.motCle, m.statut])).toEqual([["assurance vie", "TRACKED"]]);
+      const proposes = await donneesDe<SortieSansReleve>(lirePositions, entrees({ siteId: siteA, statut: "PROPOSED" }), base.contexte());
+      expect(proposes.motsClesSansReleveListe.elements[0]).toMatchObject({ motCle: "assurance moto", statut: "PROPOSED" });
+    });
+
     it("synthétise les relevés avec évolution, tendance et comptes", async () => {
       const d = await donneesDe<SortiePositions>(lirePositions, entrees({ siteId: siteA }), base.contexte());
       expect(d.motsClesTotal).toBe(4);

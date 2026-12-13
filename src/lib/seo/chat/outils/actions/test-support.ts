@@ -68,6 +68,8 @@ export async function monterBaseTemporaire(prefixe: string): Promise<BaseTempora
 export interface OptionsContexte {
   siteId?: string | null;
   plafondConfirmeUsd?: number | null;
+  /** Appel issu d'une confirmation de l'utilisateur. Par défaut : vrai si un plafond est fourni (même 0), faux sinon. */
+  confirme?: boolean;
   maintenant?: () => Date;
 }
 
@@ -80,5 +82,6 @@ export function contexteTest(prisma: ContexteOutil["prisma"], options: OptionsCo
     acteur: "CHAT",
     siteId: options.siteId ?? null,
     plafondConfirmeUsd: options.plafondConfirmeUsd ?? null,
+    confirme: options.confirme ?? options.plafondConfirmeUsd != null,
   };
 }

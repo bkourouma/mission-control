@@ -258,8 +258,8 @@ describe("noms de clés secrets (normalisés)", () => {
       const r = masquerValeur({ [nomCle]: "password", value: "valeur-fabriquee-123" });
       expect(r.modifie).toBe(true);
       expect(JSON.stringify(r.valeur)).not.toContain("valeur-fabriquee-123");
-      // « cle » est lui-même un nom de secret (sa valeur est masquée) ; les autres noms restent lisibles.
-      if (nomCle !== "cle") expect((r.valeur as Record<string, unknown>)[nomCle]).toBe("password");
+      // « cle » et « key » sont eux-mêmes des noms de secret (leur valeur est masquée) ; les autres noms restent lisibles.
+      if (nomCle !== "cle" && nomCle !== "key") expect((r.valeur as Record<string, unknown>)[nomCle]).toBe("password");
     }
     expect(masquerValeur({ name: "password", valeur: 123456 }).modifie).toBe(true);
     // Un nom anodin ne masque rien.
@@ -354,5 +354,65 @@ describe("motifs de valeur (secret dans un champ au nom anodin)", () => {
   it("ne touche pas aux textes ordinaires", () => {
     const texte = "Audit des tâches risk-management et desk-lamp, page /sk-1, jeton de session expiré";
     expect(masquerTexte(texte)).toBe(texte);
+  });
+});
+
+// ── Lot 6 : reliquats du lot 0 (M1, M2, M3) ───────────────────
+
+describe("M1 : motif sk- resserré", () => {
+  const HEX64 = "ab12cd34".repeat(8);
+  const SLUGS = ["sk-chaussures-de-sport-enfant-ivoire", "/boutique/sk-chaussures-de-sport-enfant-ivoire/", "dossier sk-lunettes-de-soleil-pour-enfants-2026", "/pages/sk-chaussures-de-sport-enfant-ivoire-pointure-38-noir-mat-edition-limitee"];
+  it.each(SLUGS)("un slug « %s » n'est pas masqué", (slug) => {
+    expect(masquerTexte(slug)).toBe(slug);
+    expect(serialiserEntrees({ chemin: slug }).ok).toBe(true);
+    expect(bornerResultat({ page: slug })).toContain("sk-");
+  });
+
+  const VRAIES = [`sk-or-v1-${HEX64}`, "sk-proj-Ab12Cd34Ef56Gh78Ij90Kl12Mn34", "sk-ant-api03-Ab12Cd34Ef56Gh78Ij90", `sk-${"Ab12Cd34Ef".repeat(5)}`, "sk-svcacct-Ab12Cd34Ef56Gh78Ij90", "sk-None-Ab12Cd34Ef56Gh78Ij90Kl12Mn34", `sk-${"Ab12Cd34Ef".repeat(2)}`, `sk-${"Ab12Cd34Ef".repeat(3)}Ab`];
+  it.each(VRAIES)("la clé %s reste masquée", (cle) => {
+    expect(masquerTexte(`clé ${cle} fin`)).toBe("clé [masqué] fin");
+    expect(serialiserEntrees({ note: cle }).ok).toBe(false);
+  });
+});
+
+describe("M2 : token_type n'est pas un secret", () => {
+  const URL_OAUTH = "https://exemple.ci/oauth?token_type=Bearer&x=1";
+  it("une URL avec token_type= passe telle quelle (texte, entrées, résultat)", () => {
+    expect(masquerTexte(URL_OAUTH)).toBe(URL_OAUTH);
+    expect(masquerTexte("TOKEN_TYPE=Bearer et token_type: Bearer")).toBe("TOKEN_TYPE=Bearer et token_type: Bearer");
+    expect(serialiserEntrees({ url: URL_OAUTH })).toEqual({ ok: true, json: JSON.stringify({ url: URL_OAUTH }) });
+    expect(bornerResultat({ url: URL_OAUTH })).toContain("token_type=Bearer&x=1");
+    expect(masquerValeur({ token_type: "Bearer" })).toEqual({ valeur: { token_type: "Bearer" }, modifie: false, tropProfond: false });
+  });
+
+  it("une vraie affectation voisine reste masquée", () => {
+    const sortie = masquerTexte("https://exemple.ci/cb?token_type=Bearer&access_token=abcdef123456&token=zyxwvu987654");
+    expect(sortie).toContain("token_type=Bearer");
+    expect(sortie).not.toContain("abcdef123456");
+    expect(sortie).not.toContain("zyxwvu987654");
+    expect(serialiserEntrees({ url: "https://exemple.ci/cb?token_type=Bearer&access_token=abcdef123456" }).ok).toBe(false);
+    expect(masquerTexte("token=abcdef123456")).not.toContain("abcdef123456");
+  });
+});
+
+describe("M3 : champs nommés key et tokens", () => {
+  it.each(["key", "Key", "tokens", "TOKENS"])("« %s » est masqué par son nom (chaîne, tableau, objet)", (nom) => {
+    expect(estCleSecrete(nom)).toBe(true);
+    for (const v of ["valeur-fabriquee-123", ["a-fabrique-1", "b-fabrique-2"], { x: "c-fabrique-3" }]) {
+      const r = masquerValeur({ [nom]: v });
+      expect(r.modifie).toBe(true);
+      expect(JSON.stringify(r.valeur)).not.toMatch(/fabrique/);
+    }
+  });
+
+  it("les compteurs numériques et les paires nom/valeur existantes ne sont pas cassés", () => {
+    for (const c of ["tokens", "maxTokens", "tokenCount", "inputTokens", "token_limit"]) {
+      expect(masquerValeur({ [c]: 123 })).toEqual({ valeur: { [c]: 123 }, modifie: false, tropProfond: false });
+    }
+    // Étiquette « key » / « tokens » d'une paire nom/valeur : la valeur n'est pas masquée à cause de ce nom.
+    expect(masquerValeur({ name: "tokens", value: 42 }).modifie).toBe(false);
+    expect(masquerValeur({ label: "key", value: "rapport" }).modifie).toBe(false);
+    // Le nom de secret classique masque toujours la valeur de la paire.
+    expect(masquerValeur({ name: "password", value: "valeur-fabriquee-123" }).modifie).toBe(true);
   });
 });

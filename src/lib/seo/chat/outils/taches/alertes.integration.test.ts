@@ -18,7 +18,6 @@ let outils: typeof import("./alertes");
 let reglerAlertesSite: typeof outils.reglerAlertesSite;
 let modifierRegleAlerte: typeof outils.modifierRegleAlerte;
 let marquerAlerteTraitee: typeof outils.marquerAlerteTraitee;
-let listerAlertesSeo: typeof outils.listerAlertesSeo;
 let OUTILS_ALERTES: typeof outils.OUTILS_ALERTES;
 
 beforeAll(async () => {
@@ -33,7 +32,7 @@ beforeAll(async () => {
   contrat = await import("../contrat");
   verifierIntegrite = (await import("../registre")).verifierIntegrite;
   outils = await import("./alertes");
-  ({ reglerAlertesSite, modifierRegleAlerte, marquerAlerteTraitee, listerAlertesSeo, OUTILS_ALERTES } = outils);
+  ({ reglerAlertesSite, modifierRegleAlerte, marquerAlerteTraitee, OUTILS_ALERTES } = outils);
 }, 120_000);
 
 afterAll(async () => {
@@ -56,7 +55,7 @@ const mkAlerte = (siteId: string, cle: string, extra: Record<string, unknown> = 
   db.prisma.seoAlert.create({ data: { siteId, kind: "position_drop", dedupKey: `seo:${siteId}:${cle}`, subject: "mot clé", title: `Titre ${cle}`, ...extra } });
 
 function contexte(siteId: string | null = null): ContexteOutil {
-  return { prisma: db.prisma, maintenant: () => NOW, conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null };
+  return { prisma: db.prisma, maintenant: () => NOW, conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, confirme: false };
 }
 
 /** Chaîne du moteur : analyse -> politique -> exécution (sans confirmation si la politique le permet). */
@@ -255,54 +254,9 @@ describe("marquer_alerte_traitee", () => {
   });
 });
 
-describe("lister_alertes_seo", () => {
-  const entrees = (siteId: string, quoi: string, extra: Record<string, unknown> = {}) => ({ siteId, quoi, statut: null, gravite: null, limite: null, ...extra });
-
-  it("liste les alertes avec filtres et limite, ouvertes d'abord ; lecture sans confirmation", async () => {
-    const site = await mkSite("a.test");
-    const autre = await mkSite("b.test");
-    await mkAlerte(site.id, "1", { status: "RESOLVED", severity: "info" });
-    await mkAlerte(site.id, "2", { status: "OPEN", severity: "critical" });
-    await mkAlerte(site.id, "3", { status: "OPEN", severity: "info" });
-    await mkAlerte(autre.id, "4");
-    const toutes = await appeler(listerAlertesSeo, entrees(site.id, "alertes"));
-    expect(toutes.evaluation).toMatchObject({ confirmer: false, coutEstimeUsd: 0 });
-    expect(toutes.resultat?.ok && toutes.resultat.resume).toContain("3 alertes sur 3");
-    const ouvertes = await appeler(listerAlertesSeo, entrees(site.id, "alertes", { statut: "OPEN", gravite: "critical" }));
-    expect(ouvertes.resultat?.ok && ouvertes.resultat.resume).toContain("1 alerte sur 1");
-    const limitee = await appeler(listerAlertesSeo, entrees(site.id, "alertes", { limite: 2 }));
-    expect(limitee.resultat?.ok && limitee.resultat.resume).toContain("2 alertes sur 3");
-    expect((await appeler(listerAlertesSeo, entrees(site.id, "alertes", { limite: 51 }))).analyse.ok).toBe(false);
-    expect((await appeler(listerAlertesSeo, entrees(site.id, "alertes", { limite: 0 }))).analyse.ok).toBe(false);
-  });
-
-  it("lit les règles et les réglages (valeurs par défaut sans ligne, sans en créer)", async () => {
-    const site = await mkSite("a.test");
-    await mkRegle(site.id);
-    const regles = await appeler(listerAlertesSeo, entrees(site.id, "regles"));
-    expect(regles.resultat?.ok && regles.resultat.texteModele).toContain("Chute mobile");
-    const regl = await appeler(listerAlertesSeo, entrees(site.id, "reglages"));
-    expect(regl.resultat?.ok && regl.resultat.texteModele).toContain("positionDropPlaces");
-    expect(await db.prisma.seoSiteAlertSettings.count()).toBe(0);
-  });
-
-  it("énumération, site inconnu et site hors périmètre", async () => {
-    const site = await mkSite("a.test");
-    const autre = await mkSite("b.test");
-    expect((await appeler(listerAlertesSeo, entrees(site.id, "tout"))).analyse.ok).toBe(false);
-    expect((await appeler(listerAlertesSeo, entrees(site.id, "alertes", { statut: "X" }))).analyse.ok).toBe(false);
-    for (const quoi of ["alertes", "regles", "reglages"]) {
-      const r = await appeler(listerAlertesSeo, entrees("inconnu", quoi));
-      if (r.resultat && !r.resultat.ok) expect(r.resultat.code).toBe("INTROUVABLE");
-      else throw new Error("échec attendu");
-    }
-    expect((await appeler(listerAlertesSeo, entrees(autre.id, "alertes"), site.id)).evaluation?.refus?.code).toBe("NON_AUTORISE");
-  });
-});
-
 describe("intégrité", () => {
-  it("les 4 outils passent verifierIntegrite", () => {
-    expect(OUTILS_ALERTES).toHaveLength(4);
+  it("les 3 outils passent verifierIntegrite", () => {
+    expect(OUTILS_ALERTES).toHaveLength(3);
     expect(verifierIntegrite(OUTILS_ALERTES)).toEqual([]);
   });
 });

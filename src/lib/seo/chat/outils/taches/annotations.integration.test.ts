@@ -50,7 +50,7 @@ const mkNote = (siteId: string | null, extra: Record<string, unknown> = {}) =>
   db.prisma.seoChartAnnotation.create({ data: { siteId, date: "2026-12-01", type: "content", label: "Nouvel article", ...extra } });
 
 function contexte(siteId: string | null = null): ContexteOutil {
-  return { prisma: db.prisma, maintenant: () => NOW, conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null };
+  return { prisma: db.prisma, maintenant: () => NOW, conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, confirme: false };
 }
 
 async function appeler(outil: OutilChat, entrees: unknown, siteCtx: string | null = null) {

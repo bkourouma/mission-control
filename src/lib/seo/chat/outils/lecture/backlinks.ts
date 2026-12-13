@@ -94,7 +94,7 @@ export const lireBacklinks = definirOutil({
     "liens et domaines vus pour la première fois dans les 30 derniers jours, courbe des 6 derniers instantanés, ancres les plus fréquentes ; " +
     "« domaines » = domaines référents principaux (rang, nombre de liens, première apparition) avec nouveaux et perdus depuis l'instantané précédent ; " +
     "« liens » = liens nouveaux et perdus depuis l'instantané précédent, puis liens les mieux classés (source, cible, ancre, dofollow) ; " +
-    "« desaveux » = liens et domaines désavoués (fichier de désaveu). À utiliser pour « combien de backlinks gagnés ce mois-ci ? ». " +
+    "« desaveux » = liens et domaines désavoués (fichier de désaveu ; chaque entrée porte son `id`, l'entryId qu'attend supprimer_entree_desaveu). À utiliser pour « combien de backlinks gagnés ce mois-ci ? ». " +
     "`siteId` : id du site (lister_sites) ; null = site de la conversation. " +
     `\`limite\` : taille de la liste principale (1 à ${LIMITE_MAX}) ; null = ${LIMITE_DEFAUT} (les listes « nouveaux » et « perdus » montrent au plus ${LIMITE_SECONDAIRE} éléments, le total est donné). Les comparaisons sont approximatives quand un instantané ne garde ` +
     "qu'une partie des liens (champ `approximatif`). Si aucun instantané n'existe, la réponse est vide : un relevé se lance depuis l'écran Backlinks.",
@@ -118,7 +118,7 @@ export const lireBacklinks = definirOutil({
       const [total, parType, lignes] = await Promise.all([
         prisma.seoDisavow.count({ where: { siteId: site.id } }),
         prisma.seoDisavow.groupBy({ by: ["type"], where: { siteId: site.id }, _count: { _all: true } }),
-        prisma.seoDisavow.findMany({ where: { siteId: site.id }, orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: limite, select: { type: true, value: true, note: true, createdAt: true } }),
+        prisma.seoDisavow.findMany({ where: { siteId: site.id }, orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: limite, select: { id: true, type: true, value: true, note: true, createdAt: true } }),
       ]);
       const nombre = (t: string) => parType.find((x) => x.type === t)?._count._all ?? 0;
       return reussite(
@@ -129,7 +129,7 @@ export const lireBacklinks = definirOutil({
           domaines: nombre("domain"),
           urls: nombre("url"),
           desaveux: listeBornee(
-            lignes.map((l) => ({ type: l.type, valeur: extrait(l.value, 150), motif: extrait(l.note, 150), ajouteLe: l.createdAt.toISOString() })),
+            lignes.map((l) => ({ id: l.id, type: l.type, valeur: extrait(l.value, 150), motif: extrait(l.note, 150), ajouteLe: l.createdAt.toISOString() })),
             total,
           ),
         },

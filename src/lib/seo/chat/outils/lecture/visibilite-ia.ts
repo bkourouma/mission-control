@@ -46,7 +46,7 @@ export const lireVisibiliteIa = definirOutil({
   description:
     "Visibilité d'UN site dans les réponses des assistants IA (ChatGPT, Perplexity, Gemini, Claude…) d'après les relevés déjà faits : taux de citation " +
     "global (part des réponses où le site est cité en source ou nommé), par moteur (modèle), tendance par rapport au relevé précédent complet, part de " +
-    "voix du site face aux concurrents suivis, historique des derniers relevés, questions suivies (texte, active ou non, taux de citation de chacune dans " +
+    "voix du site face aux concurrents suivis, historique des derniers relevés, questions suivies (promptId = identifiant qu'attend supprimer_invite_visibilite_ia, texte, active ou non, taux de citation de chacune dans " +
     "le dernier relevé), sentiment envers la marque, coût du dernier relevé et planification des relevés automatiques. À utiliser pour « ChatGPT cite-t-il " +
     "notre site ? ». `siteId` : id du site (lister_sites) ; null = site de la conversation. " +
     `\`limite\` : nombre de questions listées (1 à ${QUESTIONS_MAX}) ; null = ${QUESTIONS_DEFAUT}. \`avecExtraits\` : true = ajoute jusqu'à ${EXTRAITS_MAX} extraits ` +
@@ -88,7 +88,7 @@ export const lireVisibiliteIa = definirOutil({
       listeBornee(
         questions.map((q) => {
           const s = parPrompt.get(q.id);
-          return { questionId: q.id, question: extrait(q.text, 160), active: q.active, origine: q.origin, reponsesExploitables: s?.total ?? 0, reponsesAvecCitation: s?.cited ?? 0, tauxCitationPct: s?.percent ?? null };
+          return { promptId: q.id, question: extrait(q.text, 160), active: q.active, origine: q.origin, reponsesExploitables: s?.total ?? 0, reponsesAvecCitation: s?.cited ?? 0, tauxCitationPct: s?.percent ?? null };
         }),
         questionsTotal,
       );

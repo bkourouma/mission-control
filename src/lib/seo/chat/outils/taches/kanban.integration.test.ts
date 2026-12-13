@@ -45,7 +45,7 @@ const mkCarte = (projectId: string, extra: Record<string, unknown> = {}) =>
 const ilYa = (min: number) => new Date(Date.now() - min * 60_000);
 
 function contexte(siteId: string | null = null, partiel: Partial<ContexteOutil> = {}): ContexteOutil {
-  return { prisma: db.prisma, maintenant: () => new Date(), conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, ...partiel };
+  return { prisma: db.prisma, maintenant: () => new Date(), conversationId: "conv-1", acteur: "CHAT", siteId, plafondConfirmeUsd: null, confirme: false, ...partiel };
 }
 
 async function appeler(outil: OutilChat, entrees: unknown, ctx: ContexteOutil) {
@@ -85,7 +85,7 @@ const entreeModif = (carteId: string, extra: Record<string, unknown> = {}) => ({
 describe("intégrité", () => {
   it("la liste des outils respecte les règles du registre", () => {
     expect(verifierIntegrite(o.OUTILS_KANBAN)).toEqual([]);
-    expect(o.OUTILS_KANBAN.map((t) => t.nom)).toEqual(["creer_carte", "modifier_carte", "supprimer_carte", "lister_cartes_kanban"]);
+    expect(o.OUTILS_KANBAN.map((t) => t.nom)).toEqual(["creer_carte", "modifier_carte", "supprimer_carte"]);
   });
 });
 
@@ -348,12 +348,6 @@ describe("périmètre d'une conversation de site (D3)", () => {
     // Conversation générale : inchangé.
     expect((await appeler(o.supprimerCarte, { carteId: cSans.id }, contexte(null))).etape).toBe("confirmation");
   });
-
-  it("lister_cartes_kanban : lecture non restreinte en conversation de site", async () => {
-    const { site, chezAutre } = await montage();
-    const r = await appeler(o.listerCartesKanban, { projetId: chezAutre.id, limite: null }, contexte(site.id));
-    expect(r).toMatchObject({ etape: "execute", resultat: { ok: true } });
-  });
 });
 
 describe("citation des résumés (D4)", () => {
@@ -363,49 +357,5 @@ describe("citation des résumés (D4)", () => {
     const r = await appeler(o.supprimerCarte, { carteId: c.id }, contexte());
     if (r.etape !== "confirmation") throw new Error("confirmation attendue");
     expect(r.evaluation.resume).toBe('Supprimer la carte « Titre " fermé " puis suite » (À faire) du projet « Projet " piège " »');
-  });
-});
-
-describe("lister_cartes_kanban", () => {
-  it("sans projet : liste les projets (id, nom, statut, avancement), limite appliquée", async () => {
-    const a = await mkProjet("Projet A");
-    await mkProjet("Projet B");
-    await mkCarte(a.id, { status: "DONE" });
-    await db.prisma.project.update({ where: { id: a.id }, data: { progress: 100 } });
-    const r = await appeler(o.listerCartesKanban, { projetId: null, limite: null }, contexte());
-    if (r.etape !== "execute" || !r.resultat.ok) throw new Error("attendu : réussite");
-    expect(r.evaluation.confirmer).toBe(false);
-    expect(r.resultat.texteModele).toContain('"nombre":2');
-    expect(r.resultat.texteModele).toContain("Projet A");
-    expect(r.resultat.texteModele).toContain('"avancement":100');
-    const un = await appeler(o.listerCartesKanban, { projetId: null, limite: 1 }, contexte());
-    if (un.etape !== "execute" || !un.resultat.ok) throw new Error("attendu : réussite");
-    expect(un.resultat.texteModele).toContain('"nombre":1');
-  });
-
-  it("avec projet : cartes triées par colonne puis rang, limite et tronqué", async () => {
-    const p = await mkProjet();
-    const autre = await mkProjet("Autre");
-    await mkCarte(p.id, { title: "Fini", status: "DONE", position: 0 });
-    await mkCarte(p.id, { title: "Deuxième", status: "TODO", position: 1 });
-    await mkCarte(p.id, { title: "Première", status: "TODO", position: 0 });
-    await mkCarte(autre.id, { title: "Intruse" });
-    const r = await appeler(o.listerCartesKanban, { projetId: p.id, limite: null }, contexte());
-    if (r.etape !== "execute" || !r.resultat.ok) throw new Error("attendu : réussite");
-    const t = r.resultat.texteModele;
-    expect(t).toContain('"nombre":3');
-    expect(t).not.toContain("Intruse");
-    expect(t.indexOf("Première")).toBeLessThan(t.indexOf("Deuxième"));
-    expect(t.indexOf("Deuxième")).toBeLessThan(t.indexOf("Fini"));
-    const court = await appeler(o.listerCartesKanban, { projetId: p.id, limite: 2 }, contexte());
-    if (court.etape !== "execute" || !court.resultat.ok) throw new Error("attendu : réussite");
-    expect(court.resultat.texteModele).toContain('"nombre":2');
-    expect(court.resultat.texteModele).toContain('"tronque":true');
-  });
-
-  it("projet inconnu : INTROUVABLE ; limite hors bornes refusée", async () => {
-    expect(await appeler(o.listerCartesKanban, { projetId: "inconnu", limite: null }, contexte())).toMatchObject({ resultat: { ok: false, code: "INTROUVABLE" } });
-    expect((await appeler(o.listerCartesKanban, { projetId: null, limite: 0 }, contexte())).etape).toBe("analyse");
-    expect((await appeler(o.listerCartesKanban, { projetId: null, limite: 101 }, contexte())).etape).toBe("analyse");
   });
 });

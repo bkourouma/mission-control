@@ -150,6 +150,16 @@ describe("CarteConfirmation : accessibilité et interruption", () => {
   });
 });
 
+describe("CarteConfirmation : demande en vol (non-régression recette)", () => {
+  it("fil en flux et demande partie de la carte, mais flux de suite pas encore ouvert : exécution / refus en cours, pas « interrompue »", () => {
+    for (const [action, texte] of [["confirmation", "Exécution en cours"], ["refus", "Refus en cours"]] as const) {
+      const h = html(createElement(CarteConfirmation, { appel: appel({ action }), maintenant: MAINTENANT, onConfirmer: noop, onRefuser: noop, enFlux: false, desactive: true, onActualiser: noop }));
+      expect(h).toContain(texte);
+      expect(h).not.toContain("Suivi interrompu");
+    }
+  });
+});
+
 describe("MessageBulle", () => {
   it("utilisateur : texte brut, balise échappée, aligné à droite", () => {
     const h = bulle(message({ role: "UTILISATEUR", segments: [{ type: "texte", texte: "<script>alert(1)</script> **gras**" }] }));

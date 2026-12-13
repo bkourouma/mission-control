@@ -14,7 +14,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { cardCreateSchema, cardPatchSchema } from "@/lib/schemas";
 import type { CardDto } from "@/lib/types";
 import { isIsoDate } from "@/lib/seo/period";
-import { CONFIRMATION_JAMAIS, definirOutil, echec, reussite, type OutilChat, type ResultatEchec, type ResultatExecution } from "../contrat";
+import { CONFIRMATION_JAMAIS, definirOutil, echec, reussite, type OutilChat, type ResultatEchec } from "../contrat";
 import { borner, chemins, cite, controlerProjetDuSite, echecDepuisErreur } from "./commun";
 
 /** Service des cartes, chargé à la demande (il ouvre la base). */
@@ -44,8 +44,8 @@ const COLONNES = ["TODO", "DOING", "BLOCKED", "DONE"] as const;
 const PRIORITES = ["LOW", "NORMAL", "HIGH", "URGENT"] as const;
 const LIBELLES_COLONNES: Record<(typeof COLONNES)[number], string> = { TODO: "À faire", DOING: "En cours", BLOCKED: "Bloqué", DONE: "Fait" };
 
-const projetId = z.string().min(1).max(100).describe("Identifiant du projet (obtenu par lister_cartes_kanban sans projetId).");
-const carteId = z.string().min(1).max(100).describe("Identifiant de la carte (obtenu par lister_cartes_kanban avec projetId).");
+const projetId = z.string().min(1).max(100).describe("Identifiant du projet (champ id d'un projet de lire_projets, vue projets).");
+const carteId = z.string().min(1).max(100).describe("Identifiant de la carte (champ id d'une carte de lire_projets, vue cartes).");
 const jour = z
   .string()
   .max(10)
@@ -79,7 +79,7 @@ export const creerCarte = definirOutil({
   libelle: "Création d'une carte du kanban",
   description:
     "Crée une carte dans le kanban d'un projet (écran « Projets »), en bas de la colonne choisie. À utiliser quand l'utilisateur veut suivre un travail dans un projet. " +
-    "Retrouvez l'identifiant du projet avec lister_cartes_kanban (projetId à null). Colonnes : TODO (à faire), DOING (en cours), BLOCKED (bloqué), DONE (fait) ; null = TODO. " +
+    "Retrouvez l'identifiant du projet avec lire_projets (vue projets, champ id). Colonnes : TODO (à faire), DOING (en cours), BLOCKED (bloqué), DONE (fait) ; null = TODO. " +
     "Le motif de blocage n'est conservé que dans la colonne BLOCKED. Aucune confirmation n'est demandée (gratuit, réversible). " +
     "Dans une conversation rattachée à un site, refusé (NON_AUTORISE) si le projet n'est pas relié à ce site (aucun dépôt relié à ce site, ou un dépôt relié à un autre site). " +
     "Si une carte non terminée de même titre vient d'être créée dans ce projet (moins de 10 minutes), elle est renvoyée avec dejaExistante: true au lieu d'un doublon.",
@@ -147,7 +147,7 @@ export const modifierCarte = definirOutil({
   nom: "modifier_carte",
   libelle: "Modification ou déplacement d'une carte du kanban",
   description:
-    "Modifie une carte du kanban et/ou la déplace. Retrouvez son identifiant avec lister_cartes_kanban. Chaque champ à null signifie « ne pas modifier » ; au moins un champ doit être renseigné. " +
+    "Modifie une carte du kanban et/ou la déplace. Retrouvez son identifiant avec lire_projets (vue cartes, champ id ; le rang dans la colonne est le champ rang). Chaque champ à null signifie « ne pas modifier » ; au moins un champ doit être renseigné. " +
     "colonne change la carte de colonne (TODO, DOING, BLOCKED, DONE) : elle arrive en bas de la colonne, sauf si position (rang à partir de 0 dans la colonne d'arrivée) est donné. " +
     "Quitter la colonne BLOCKED efface le motif de blocage. Une description vide (\"\") efface la description ; l'effacement de l'échéance n'est pas offert. " +
     "Aucune confirmation (réversible). Dans une conversation rattachée à un site, refusé (NON_AUTORISE) si le projet de la carte n'est pas relié à ce site. " +
@@ -239,69 +239,5 @@ export const supprimerCarte = definirOutil({
   },
 });
 
-// ── 4. lister_cartes_kanban ───────────────────────────────────
-
-export const listerCartesKanban = definirOutil({
-  nom: "lister_cartes_kanban",
-  libelle: "Lecture du kanban des projets",
-  description:
-    "Sans projetId (null) : liste les projets (id, nom, statut, avancement en %). Avec projetId : liste les cartes de ce projet (id, titre, colonne, priorité, échéance, rang dans la colonne), " +
-    "colonne par colonne. Sert à retrouver les identifiants avant de créer, modifier ou supprimer une carte. Ne modifie rien. limite : 1 à 100 (null = 50).",
-  genre: "LECTURE",
-  schema: z.object({
-    projetId: z.string().min(1).max(100).nullable().describe("Identifiant du projet dont on veut les cartes ; null = lister les projets."),
-    limite: z.number().int().min(1).max(100).nullable().describe("Nombre maximal d'éléments (1 à 100 ; null = 50)."),
-  }),
-  resumer: (e) => (e.projetId === null ? "Lister les projets" : `Lister les cartes du projet ${e.projetId}`),
-  executer: async (e, ctx): Promise<ResultatExecution<unknown>> => {
-    try {
-      const limite = e.limite ?? 50;
-      if (e.projetId === null) {
-        const projets = await ctx.prisma.project.findMany({
-          orderBy: { updatedAt: "desc" },
-          take: limite,
-          select: { id: true, name: true, status: true, progress: true },
-        });
-        return reussite(
-          { projets: projets.map((p) => ({ id: p.id, nom: p.name, statut: p.status, avancement: p.progress })), nombre: projets.length },
-          `${projets.length} projet${projets.length > 1 ? "s" : ""} lu${projets.length > 1 ? "s" : ""}`,
-        );
-      }
-      const projet = await ctx.prisma.project.findUnique({ where: { id: e.projetId }, select: { id: true, name: true, status: true, progress: true } });
-      if (!projet) return echec("INTROUVABLE", "Ce projet n'existe pas.");
-      const lignes = await ctx.prisma.milestone.findMany({
-        where: { projectId: e.projetId },
-        orderBy: [{ position: "asc" }, { createdAt: "asc" }],
-        take: 1000,
-        select: { id: true, title: true, status: true, priority: true, dueDate: true, position: true },
-      });
-      const ordre = (c: string) => COLONNES.indexOf(c as (typeof COLONNES)[number]);
-      const cartes = lignes
-        .sort((a, b) => ordre(a.status) - ordre(b.status) || a.position - b.position)
-        .slice(0, limite)
-        .map((c) => ({
-          id: c.id,
-          titre: c.title,
-          colonne: c.status,
-          priorite: c.priority,
-          echeance: c.dueDate ? c.dueDate.toISOString().slice(0, 10) : null,
-          rang: c.position,
-        }));
-      return reussite(
-        {
-          projet: { id: projet.id, nom: projet.name, statut: projet.status, avancement: projet.progress },
-          cartes,
-          nombre: cartes.length,
-          tronque: lignes.length > cartes.length,
-          chemin: chemins.projet(projet.id),
-        },
-        `${cartes.length} carte${cartes.length > 1 ? "s" : ""} lue${cartes.length > 1 ? "s" : ""}`,
-      );
-    } catch (erreur) {
-      return echecDepuisErreur(erreur);
-    }
-  },
-});
-
 /** Tous les outils du kanban, à ajouter à `index.ts`. */
-export const OUTILS_KANBAN: readonly OutilChat[] = [creerCarte, modifierCarte, supprimerCarte, listerCartesKanban];
+export const OUTILS_KANBAN: readonly OutilChat[] = [creerCarte, modifierCarte, supprimerCarte];

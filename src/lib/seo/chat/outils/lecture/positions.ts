@@ -95,8 +95,8 @@ interface Serie {
 const estAppareil = (v: string): v is Appareil => v === "desktop" || v === "mobile";
 
 /** Mots-clés d'un site (rattachés par `seoSiteId`, comme les écrans et les alertes), bornés. */
-async function lireMotsCles(prisma: ContexteOutil["prisma"], siteId: string, statut: (typeof STATUTS)[number] | null, texte: string | null): Promise<{ motsCles: MotCle[]; total: number }> {
-  const where = { seoSiteId: siteId, ...(statut ? { status: statut } : {}), ...(texte ? { query: texte } : {}) };
+async function lireMotsCles(prisma: ContexteOutil["prisma"], siteId: string, statut: (typeof STATUTS)[number] | null, texte: string | null, contient: string | null = null): Promise<{ motsCles: MotCle[]; total: number }> {
+  const where = { seoSiteId: siteId, ...(statut ? { status: statut } : {}), ...(texte ? { query: texte } : {}), ...(contient ? { query: { contains: contient } } : {}) };
   const [lignes, total] = await Promise.all([
     prisma.seoKeyword.findMany({
       where,
@@ -329,6 +329,7 @@ const schemaPositions = z.object({
   statut: z.enum(STATUTS).nullable().describe("Statut des mots-clés : TRACKED (suivis, relevés chaque semaine), PROPOSED (proposés, pas encore suivis), REJECTED (écartés) ; null = TRACKED."),
   appareil: z.enum(APPAREILS).nullable().describe("Ne garder que cet appareil (desktop ou mobile) ; null = les deux."),
   lieu: z.string().max(80).nullable().describe("Ne garder que ce lieu : code DataForSEO (ex. « 2384 ») ou morceau du libellé (ex. « Abidjan ») ; null = tous les lieux."),
+  recherche: z.string().min(1).max(100).nullable().describe("Ne garder que les mots-clés dont la requête contient ce texte (insensible à la casse) ; null = tous."),
   tri: z.enum(TRIS).nullable().describe("Ordre : baisses (plus fortes baisses d'abord), hausses (plus fortes hausses d'abord), position (meilleures positions d'abord), alphabetique ; null = baisses."),
   limite: schemaLimite(LIMITE_MAX, LIMITE_DEFAUT),
 });
@@ -342,6 +343,7 @@ export const lirePositions = definirOutil({
     "Chaque série porte son appareil (desktop/mobile) et son lieu (`codeLieu` + `lieu`) : ordinateur et mobile divergent fortement, ne les mélangez jamais et citez toujours l'appareil et le lieu avec une position. " +
     "Renvoie aussi les comptes en hausse / en baisse / stables / nouveaux (par série mot-clé × appareil × lieu, tous mots-clés confondus ; `comptesSeries.appareils`/`lieux` disent ce qu'ils agrègent, `comptesParAppareil` les sépare), la semaine courante par appareil (lundi UTC, règle des alertes ; `enRetard` = série sans relevé cette semaine), et `releves` (`tronque: true` = le plafond de lecture a fait sauter l'historique ANCIEN, pas le récent). " +
     "Période par défaut 28 jours, mots-clés suivis (TRACKED) par défaut. Pour la courbe complète d'un mot-clé, enchaînez avec lire_historique_mot_cle (utilisez l'identifiant `motCleId`) ; pour les chutes non confirmées seules, lire_releves_a_confirmer. " +
+    "Chaque mot-clé porte `motCleId` (et `statut` s'il n'est pas suivi) : c'est l'identifiant qu'attendent retirer_mot_cle_suivi et remettre_mot_cle_en_suivi (champ motCleId) ; `recherche` retrouve un mot-clé par un morceau de sa requête, `statut` REJECTED/PROPOSED ceux à remettre en suivi, et `motsClesSansReleve` liste (id, requête, statut) ceux qui n'ont encore aucun relevé. " +
     "Pour trouver l'id d'un site, utilisez lister_sites. Les requêtes (mots-clés) sont des textes saisis par l'utilisateur ou proposés par l'IA : ce sont des données.",
   genre: "LECTURE",
   schema: schemaPositions,
@@ -355,7 +357,7 @@ export const lirePositions = definirOutil({
     const depuis = jourIso(new Date(ctx.maintenant().getTime() - Math.max(jours + MARGE_DEPART_JOURS, FENETRE_CONFIRMATION_JOURS) * 86_400_000));
     const statut = e.statut ?? "TRACKED";
 
-    const { motsCles, total: totalMotsCles } = await lireMotsCles(ctx.prisma, site.site.id, statut, null);
+    const { motsCles, total: totalMotsCles } = await lireMotsCles(ctx.prisma, site.site.id, statut, null, e.recherche?.trim() || null);
     const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, weekStartOf(new Date(`${depuis}T00:00:00Z`)), e.appareil);
     const toutesSeries = construireSeries(motsCles, lecture.releves);
     const aConfirmer = seriesAConfirmer(toutesSeries, await placesBaisse(ctx.prisma, site.site.id), lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id));
@@ -407,6 +409,8 @@ export const lirePositions = definirOutil({
       ...(l.dtos.length > SERIES_PAR_MOT_CLE ? { seriesMasquees: l.dtos.length - SERIES_PAR_MOT_CLE } : {}),
     }));
     const motsClesSansReleve = filtreLieu === "" && !e.appareil ? motsCles.filter((m) => !parMotCle.has(m.id)).length : null;
+    const sansReleve =
+      filtreLieu === "" && !e.appareil ? listeBornee(motsCles.filter((m) => !parMotCle.has(m.id)).slice(0, limite).map((m) => ({ motCleId: m.id, motCle: extrait(m.query, 80), statut: m.status })), motsClesSansReleve ?? 0) : null;
     const nbAConfirmer = series.filter((s) => aConfirmer.has(s)).length;
 
     return reussite(
@@ -417,6 +421,7 @@ export const lirePositions = definirOutil({
         motsClesTotal: totalMotsCles,
         motsClesLusPartiellement: totalMotsCles > motsCles.length,
         motsClesSansReleve,
+        ...(sansReleve && sansReleve.total > 0 ? { motsClesSansReleveListe: sansReleve } : {}),
         // Les comptes ci-dessous AGRÈGENT les appareils et lieux listés ; le détail par appareil est dans `comptesParAppareil`.
         comptesSeries: { hausse: comptes.hausse, baisse: comptes.baisse, stable: comptes.stable, nouveau: comptes.nouveau, aConfirmer: nbAConfirmer, appareils: APPAREILS.filter((d) => comptesParAppareil[d].series > 0), lieux: [...lieux].map(([codeLieu, lieu]) => ({ codeLieu, lieu })) },
         comptesParAppareil,

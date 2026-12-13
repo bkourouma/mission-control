@@ -499,3 +499,20 @@ export function chatReducer(state: ChatFilState, action: ChatAction): ChatFilSta
       return state.erreur ? { ...state, erreur: null } : state;
   }
 }
+
+/**
+ * Le squelette de chargement du fil n'a de sens que tant que le fil est vide : une conversation que `envoyer` vient de créer
+ * (adresse rattrapée, détail pas encore arrivé) montre déjà le message envoyé et la réponse en flux, qu'un squelette ne doit pas masquer.
+ */
+export function afficherSquelette(p: {
+  conversationId: string | null;
+  enAttenteAdresse: boolean;
+  detailEnAttente: boolean;
+  detailArrive: boolean;
+  detailAMessages: boolean;
+  state: Pick<ChatFilState, "messages" | "dernierEnvoi" | "phase">;
+}): boolean {
+  if (p.conversationId === null || p.enAttenteAdresse) return false;
+  if (p.detailEnAttente) return p.state.messages.length === 0;
+  return p.detailArrive && p.state.messages.length === 0 && p.detailAMessages && p.state.dernierEnvoi === null && p.state.phase === "repos";
+}

@@ -80,7 +80,7 @@ export const supprimerAnnotation = definirOutil({
   libelle: "Suppression d'une annotation",
   description:
     "Supprime une annotation manuelle des courbes d'un site. Suppression définitive : l'utilisateur doit confirmer à l'écran avant toute exécution (le résumé de la carte est écrit par le serveur). " +
-    "Ne supprime ni une annotation « tous les sites », ni une annotation automatique. Écriture gratuite ; refusée sur un site archivé. Renvoie l'identifiant supprimé.",
+    "Ne supprime ni une annotation « tous les sites », ni une annotation automatique. Écriture gratuite ; refusée sur un site archivé. Identifiant : champ `id` des lignes de interroger_donnees sur le modèle SeoChartAnnotation (filtrer par siteId). Renvoie l'identifiant supprimé.",
   genre: "ECRITURE",
   schema: z.object({
     siteId: SITE_ID,

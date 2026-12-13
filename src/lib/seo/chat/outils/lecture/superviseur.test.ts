@@ -474,6 +474,47 @@ describe("fuite de texte d'un autre site (passage global)", () => {
   });
 });
 
+describe("lire_centre_pilotage : masquage aligné sur le site visé", () => {
+  const SECRET_B = "site-b.test : « TITRE_SECRET_B »";
+  const PLAFOND_BETA = 4242.125;
+
+  beforeAll(async () => {
+    const p = base.prisma;
+    await p.seoSupervisorPass.create({ data: { startedAt: new Date("2026-12-12T12:00:00.000Z"), finishedAt: new Date("2026-12-12T12:00:20.000Z"), sitesChecked: 3, errors: `${SECRET_B}\nautre`, trigger: "AUTO" } });
+    await p.seoCentreRegle.create({ data: { siteId: beta, actionId: "AUDIT_TECHNIQUE", active: true, intervalHours: 4242, maxCostUsd: PLAFOND_BETA } });
+  });
+
+  const lire = (siteId: string | null, ctxSite: string | null) => lancerComplet(lireCentrePilotage, { siteId }, base.contexte({ siteId: ctxSite }));
+
+  it("conversation de site : le détail du passage global est masqué, même avec le siteId de la conversation passé explicitement", async () => {
+    for (const siteId of [null, alpha]) {
+      const r = await lire(siteId, alpha);
+      expect(r.ok).toBe(true);
+      expect(r.texteModele).not.toContain("TITRE_SECRET_B");
+      expect(r.texteModele).not.toContain("site-b.test");
+      expect(r.texteModele).toContain("détail masqué dans une conversation de site");
+    }
+  });
+
+  it("conversation générale visant un site : le détail du passage reste visible", async () => {
+    const r = await lire(alpha, null);
+    expect(r.ok).toBe(true);
+    expect(r.texteModele).toContain("TITRE_SECRET_B");
+  });
+
+  it("conversation de site : ni les règles ni les données d'un autre site ne sont renvoyées ; un autre site est refusé", async () => {
+    const r = await lire(null, alpha);
+    expect(r.texteModele).not.toContain("4242");
+    expect(r.texteModele).not.toContain(beta);
+    const autre = await lire(beta, alpha);
+    expect(autre.ok).toBe(false);
+    expect(autre.texteModele).not.toContain("4242");
+    // Conversation générale visant ce site : sa règle est visible.
+    const generale = await lire(beta, null);
+    expect(generale.texteModele).toContain("4242");
+  });
+});
+
 describe("constantes recopiées", () => {
   it("la péremption du journal est celle de l'original", async () => {
     const { PEREMPTION_EXECUTION_MS: original } = await import("@/lib/seo/superviseur/centre/journal-executions");

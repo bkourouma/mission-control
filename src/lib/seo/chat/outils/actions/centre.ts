@@ -11,6 +11,8 @@ import { CENTRE_ACTION_IDS, type CentreActionId, type CentreCodeErreur, type Cen
 import { definirOutil, echec, plafondDepenseUsd, reussite, type ContexteEvaluation, type DecisionPolitique, type ResultatEchec } from "../contrat";
 import { ECHEC_SITE_MANQUANT, formatUsd, LIMITE_SITES, resoudreSites, texteCourt } from "./commun";
 
+const MESSAGE_CONFIRMATION_REQUISE = "Cette action doit d'abord être confirmée par l'utilisateur sur la carte : elle n'a pas été lancée.";
+
 /** Services du centre chargés à l'appel : importer ce fichier n'ouvre jamais la base (`@/lib/db`). */
 async function services() {
   const [{ CENTRE_ACTIONS }, { devisAction, lancerAction }] = await Promise.all([
@@ -196,6 +198,8 @@ export const lancerActionCentre = definirOutil({
   confirmation: { mode: "SELON_ENTREES", decider },
   resumer: (e) => `Lancer l'action ${e.actionId}`,
   executer: async (e, ctx) => {
+    // Défense en profondeur : l'agent SEO (coût inconnu, peut déposer des recommandations ou des PR) ne part jamais sans confirmation.
+    if (e.actionId === "AGENT_SEO" && !ctx.confirme) return echec("DEVIS_REQUIS", MESSAGE_CONFIRMATION_REQUISE);
     const sites = resoudreSites(e.siteIds, ctx);
     if (sites.length === 0) return ECHEC_SITE_MANQUANT();
     const { CENTRE_ACTIONS, devisAction, lancerAction } = await services();

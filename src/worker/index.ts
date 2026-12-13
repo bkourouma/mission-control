@@ -48,6 +48,7 @@ import { runCentreAutoTick } from "@/lib/seo/superviseur/centre/automatisation";
 import { isCentreAutoActive } from "@/lib/seo/superviseur/centre/automatisation-config";
 import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
 import { closeStaleExecutions } from "@/lib/seo/superviseur/executeurs/reprise";
+import { creerEntretienChat } from "@/lib/seo/chat/entretien";
 import { runSupervisorPass } from "@/lib/seo/superviseur/passage";
 import { followPullRequests } from "@/lib/seo/superviseur/suivi-pr";
 import { PR_FOLLOW_INTERVAL_MS, SUPERVISOR_PASS_INTERVAL_MS } from "@/lib/seo/superviseur/types";
@@ -645,6 +646,12 @@ async function staleExecutionsTick() {
   }
 }
 
+/**
+ * Entretien du chat avec le superviseur SEO, toutes les 5 minutes : confirmations expirées (plus de 24 h), puis réponses et appels d'outils
+ * restés « en cours » après une coupure du serveur refermés (plus de 10 minutes). Ne lève jamais, ne se chevauche pas (voir `entretien.ts`).
+ */
+const chatTick = creerEntretienChat({ log });
+
 // ── 2 decies. Autopilote SEO (autonomie complète) ────────────
 
 let autopilotCycleBusy = false;
@@ -844,6 +851,7 @@ async function main() {
   void prFollowTick();
   void centreAutoTick();
   void staleExecutionsTick();
+  void chatTick();
   void autopilotCycleTick();
   void ctrCurvesTick();
   void competitorPagesTick();
@@ -879,6 +887,7 @@ async function main() {
     setInterval(() => void prFollowTick(), PR_FOLLOW_INTERVAL_MS), // superviseur SEO : suivi des pull requests, toutes les 10 minutes
     setInterval(() => void centreAutoTick(), CENTRE_AUTO_INTERVAL_MS), // centre de pilotage SEO : lancements automatiques et relances, toutes les 5 minutes
     setInterval(() => void staleExecutionsTick(), 5 * 60_000), // superviseur SEO : reprise des exécutions interrompues, toutes les 5 minutes
+    setInterval(() => void chatTick(), 5 * 60_000), // chat superviseur : confirmations expirées et réponses interrompues refermées, toutes les 5 minutes
     setInterval(() => void autopilotCycleTick(), AUTOPILOT_CYCLE_INTERVAL_MS), // autopilote SEO : cycle complet, toutes les 2 minutes
     setInterval(() => void ctrCurvesTick(), 24 * 3_600_000), // courbes de clic : une fois par jour, seuls les sites sans courbe ou à courbe de plus de 7 jours sont recalculés
     setInterval(() => void competitorPagesTick(), 24 * 3_600_000), // veille des sitemaps concurrents : une fois par jour (seuls les concurrents échus sont lus)

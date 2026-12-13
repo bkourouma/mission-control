@@ -108,6 +108,22 @@ describe("resolveReasoning : liste sans niveau bas (xhigh, high, none)", () => {
   });
 });
 
+describe("resolveReasoning : modèles Anthropic du chat", () => {
+  const SONNET = "anthropic/claude-sonnet-5.5";
+  const HAIKU = "anthropic/claude-haiku-5.5";
+
+  it("Sonnet (raisonnement obligatoire) : « lowest » et « off » donnent low, jamais none", () => {
+    expect(resolveReasoning(SONNET, "lowest")).toEqual({ param: { effort: "low", exclude: true }, active: true, effort: "low" });
+    expect(resolveReasoning(SONNET, "off").param).toEqual({ effort: "low", exclude: true });
+    expect(resolveReasoning(SONNET, "high").param).toEqual({ effort: "high", exclude: true });
+  });
+
+  it("Haiku (raisonnement facultatif) : « lowest » reste actif à low, « off » donne none", () => {
+    expect(resolveReasoning(HAIKU, "lowest").param).toEqual({ effort: "low", exclude: true });
+    expect(resolveReasoning(HAIKU, "off").param).toEqual({ effort: "none", exclude: true });
+  });
+});
+
 describe("resolveReasoning : modèle inconnu (comportement sûr)", () => {
   it("effort demandé envoyé comme avant (« medium » à défaut)", () => {
     expect(resolveReasoning(UNKNOWN, undefined).param).toEqual({ effort: "medium", exclude: true });

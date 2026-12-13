@@ -529,4 +529,33 @@ describe("appels d'outils : gardes de conversation et de délai", () => {
     await db.prisma.seoChatToolCall.update({ where: { id: b.id }, data: { createdAt: new Date(NOW.getTime() - CHAT_LIMITS.confirmationTtlMs + 1000) } });
     expect((await s.confirmerAppelOutil(b.id, b.conversationId, deps))?.status).toBe("CONFIRME");
   });
+  it("refuser un appel périmé non balayé est refusé (null) et le marque expiré, comme confirmer", async () => {
+    const { m } = await nouveauMessage();
+    const a = await appel(m.id, "perime-refus");
+    await db.prisma.seoChatToolCall.update({ where: { id: a.id }, data: { createdAt: new Date(NOW.getTime() - CHAT_LIMITS.confirmationTtlMs - 1000) } });
+    expect(await s.refuserAppelOutil(a.id, a.conversationId, deps)).toBeNull();
+    expect(await ligneAppel(a.id)).toMatchObject({ status: "EXPIRE", errorCode: "EXPIRE" });
+    // Un appel juste dans le délai peut encore être refusé.
+    const b = await appel(m.id, "limite-refus");
+    await db.prisma.seoChatToolCall.update({ where: { id: b.id }, data: { createdAt: new Date(NOW.getTime() - CHAT_LIMITS.confirmationTtlMs + 1000) } });
+    expect((await s.refuserAppelOutil(b.id, b.conversationId, deps))?.status).toBe("REFUSE");
+  });
+});
+
+describe("conversations en attente de confirmation (requête groupée)", () => {
+  it("ne renvoie que les conversations avec un A_CONFIRMER non périmé", async () => {
+    const a = await nouveauMessage();
+    const b = await nouveauMessage();
+    const c = await nouveauMessage();
+    const d = await nouveauMessage();
+    await appel(a.m.id, "a1");
+    const bPerime = await appel(b.m.id, "b1");
+    await db.prisma.seoChatToolCall.update({ where: { id: bPerime.id }, data: { createdAt: new Date(NOW.getTime() - CHAT_LIMITS.confirmationTtlMs - 60_000) } });
+    const cRefuse = await appel(c.m.id, "c1");
+    await s.refuserAppelOutil(cRefuse.id, cRefuse.conversationId, deps);
+    const ids = [a.c.id, b.c.id, c.c.id, d.c.id];
+    expect([...(await s.conversationsAvecConfirmationEnAttente(ids, deps))]).toEqual([a.c.id]);
+    expect((await s.conversationsAvecConfirmationEnAttente([], deps)).size).toBe(0);
+    expect((await s.conversationsAvecConfirmationEnAttente([b.c.id, c.c.id], deps)).size).toBe(0);
+  });
 });

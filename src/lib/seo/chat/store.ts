@@ -546,6 +546,21 @@ export async function listerAppelsEnAttente(conversationId: string, deps: DepsSt
 }
 
 /**
+ * Conversations (parmi `conversationIds`) qui ont au moins un appel `A_CONFIRMER` NON périmé (créé depuis moins de
+ * `confirmationTtlMs`). UNE seule requête groupée, jamais une par conversation.
+ */
+export async function conversationsAvecConfirmationEnAttente(conversationIds: readonly string[], deps: DepsStore = {}): Promise<Set<string>> {
+  if (conversationIds.length === 0) return new Set();
+  const prisma = await clientDe(deps);
+  const limite = new Date(maintenantDe(deps).getTime() - CHAT_LIMITS.confirmationTtlMs);
+  const lignes = await prisma.seoChatToolCall.groupBy({
+    by: ["conversationId"],
+    where: { conversationId: { in: [...conversationIds] }, status: "A_CONFIRMER", createdAt: { gte: limite } },
+  });
+  return new Set(lignes.map((l) => l.conversationId));
+}
+
+/**
  * A_CONFIRMER -> CONFIRME, atomique. `conversationId` est une garde OBLIGATOIRE : l'appel doit appartenir à cette conversation.
  * Le délai (`CHAT_LIMITS.confirmationTtlMs`) est vérifié dans la requête gardée : un appel périmé mais pas encore balayé n'est
  * jamais confirmé ; il passe EXPIRE et la fonction renvoie null. Null aussi si l'appel n'est plus A_CONFIRMER ou est inconnu.
@@ -570,10 +585,24 @@ export async function confirmerAppelOutil(id: string, conversationId: string, de
   return null;
 }
 
-/** A_CONFIRMER -> REFUSE. `conversationId` est une garde OBLIGATOIRE (l'appel doit appartenir à cette conversation). */
+/**
+ * A_CONFIRMER -> REFUSE. `conversationId` est une garde OBLIGATOIRE (l'appel doit appartenir à cette conversation). Même garde de
+ * délai que `confirmerAppelOutil` : au-delà de `CHAT_LIMITS.confirmationTtlMs`, l'appel n'est pas refusé mais passe EXPIRE (null).
+ */
 export async function refuserAppelOutil(id: string, conversationId: string, deps: DepsStore = {}): Promise<ChatToolCall | null> {
   const prisma = await clientDe(deps);
-  return transiter(prisma, id, "REFUSE", { errorCode: "REFUSE_PAR_UTILISATEUR", errorMessage: MESSAGE_REFUS, finishedAt: maintenantDe(deps) }, { conversationId });
+  const maintenant = maintenantDe(deps);
+  const limite = new Date(maintenant.getTime() - CHAT_LIMITS.confirmationTtlMs);
+  const refuse = await transiter(
+    prisma,
+    id,
+    "REFUSE",
+    { errorCode: "REFUSE_PAR_UTILISATEUR", errorMessage: MESSAGE_REFUS, finishedAt: maintenant },
+    { conversationId, creeDepuis: limite },
+  );
+  if (refuse) return refuse;
+  await transiter(prisma, id, "EXPIRE", { errorCode: "EXPIRE", errorMessage: MESSAGE_EXPIRE, finishedAt: maintenant }, { conversationId, creeAvant: limite });
+  return null;
 }
 
 export async function demarrerAppelOutil(id: string, deps: DepsStore = {}): Promise<ChatToolCall | null> {

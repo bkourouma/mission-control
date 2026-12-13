@@ -150,7 +150,7 @@ describe("exposition (échec fermé)", () => {
         strict: true,
         parameters: {
           type: "object",
-          properties: { siteId: { type: "string" }, titre: { type: "string", maxLength: 200 } },
+          properties: { siteId: { type: "string" }, titre: { type: "string", description: "Longueur : 200 caractères au plus." } },
           required: ["siteId", "titre"],
           additionalProperties: false,
         },

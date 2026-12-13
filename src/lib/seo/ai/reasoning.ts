@@ -52,6 +52,10 @@ export const MODEL_REASONING: Readonly<Record<string, ModelReasoningCapabilities
   // default_effort « minimal », pas de supports_max_tokens.
   "google/gemini-3.5-flash-lite": { mandatory: true, supportedEfforts: ["high", "medium", "low", "minimal"] },
   "google/gemini-3.5-flash": { mandatory: true, supportedEfforts: ["high", "medium", "low", "minimal"] },
+  // Modèles du chat avec le superviseur SEO, relevés le 12 décembre 2026. Sonnet : raisonnement obligatoire, default_effort « high ».
+  "anthropic/claude-sonnet-5.5": { mandatory: true, supportedEfforts: ["max", "xhigh", "high", "medium", "low"] },
+  // Haiku : raisonnement facultatif, default_effort « medium ».
+  "anthropic/claude-haiku-5.5": { mandatory: false, supportedEfforts: ["max", "xhigh", "high", "medium", "low", "none"] },
   // Hors table : perplexity/sonar (sans objet `reasoning`), openai/gpt-4o-mini-search-preview (absent de la liste).
 };
 

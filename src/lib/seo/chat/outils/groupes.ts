@@ -49,7 +49,7 @@ export const GROUPES_OUTILS = definir([
   },
   {
     nom: "recommandations",
-    libelle: "Une recommandation en détail ; création, application, rejet, réouverture, marquage « faite ».",
+    libelle: "Une recommandation en détail (qui a fusionné sa pull request et quand) ; lecture d'une pull request (fichiers, diff, fusionnée par qui et quand, verdict du vérificateur) ; création, application, rejet, réouverture, marquage « faite ».",
     toujoursCharge: false,
   },
   {

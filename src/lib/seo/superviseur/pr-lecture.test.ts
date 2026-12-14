@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GithubIndisponible } from "./github";
-import { creerPortLecturePr, lirePullRequest, listerPullRequestsFusionnees, routesProbables } from "./pr-lecture";
+import { creerPortLecturePr, lireFusionPullRequest, lirePullRequest, listerPullRequestsFusionnees, PR_DIFF_MAX, routesProbables } from "./pr-lecture";
 
 type Reponse = { status: number; json: unknown };
 
@@ -132,5 +132,107 @@ describe("routesProbables", () => {
   it("limite à 20 routes", () => {
     const f = Array.from({ length: 30 }, (_, i) => `app/p${String(i).padStart(2, "0")}/page.tsx`);
     expect(routesProbables(f)).toHaveLength(20);
+  });
+});
+
+describe("mergedBy", () => {
+  const lire = async (mergedBy: unknown, extra: Record<string, unknown> = {}) => {
+    const { fetchFn } = fauxFetch((u) => (u.includes("/files") ? { status: 200, json: [] } : { status: 200, json: prBrute({ merged_by: mergedBy, ...extra }) }));
+    return lirePullRequest("acme/site", 42, { fetch: fetchFn, token: "t" });
+  };
+
+  it("login valide conservé (y compris compte bot)", async () => {
+    expect((await lire({ login: "octocat" }))?.mergedBy).toBe("octocat");
+    expect((await lire({ login: "dependabot[bot]" }))?.mergedBy).toBe("dependabot[bot]");
+  });
+
+  it("login douteux, trop long ou mal formé : null", async () => {
+    expect((await lire({ login: "<script>" }))?.mergedBy).toBeNull();
+    expect((await lire({ login: "a".repeat(41) }))?.mergedBy).toBeNull();
+    expect((await lire({ login: "-debut" }))?.mergedBy).toBeNull();
+    expect((await lire({ login: "a b" }))?.mergedBy).toBeNull();
+    expect((await lire({ login: 12 }))?.mergedBy).toBeNull();
+    expect((await lire({ login: "" }))?.mergedBy).toBeNull();
+  });
+
+  it("merged_by null ou absent : null ; PR non fusionnée : null même avec un login", async () => {
+    expect((await lire(null))?.mergedBy).toBeNull();
+    expect((await lire(undefined))?.mergedBy).toBeNull();
+    expect((await lire({ login: "octocat" }, { merged: false, merged_at: null, state: "open" }))?.mergedBy).toBeNull();
+  });
+});
+
+describe("lireFusionPullRequest", () => {
+  it("UNE seule requête (pas de fichiers) : état, date, commit et login", async () => {
+    const { fetchFn, urls } = fauxFetch(() => ({ status: 200, json: prBrute({ merged_by: { login: "octocat" } }) }));
+    const f = await lireFusionPullRequest("acme/site", 42, { fetch: fetchFn, token: "t" });
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).not.toContain("/files");
+    expect(f).toEqual({ depot: "acme/site", numero: 42, etat: "MERGED", mergedAt: new Date("2026-12-10T23:30:00Z"), mergedBy: "octocat", mergeCommitSha: "a".repeat(40) });
+  });
+
+  it("PR ouverte : pas de date, de commit ni de login", async () => {
+    const { fetchFn } = fauxFetch(() => ({ status: 200, json: prBrute({ state: "open", merged: false, merged_at: null, merge_commit_sha: "e".repeat(40) }) }));
+    expect(await lireFusionPullRequest("acme/site", 42, { fetch: fetchFn, token: "t" })).toMatchObject({ etat: "OPEN", mergedAt: null, mergedBy: null, mergeCommitSha: null });
+  });
+
+  it("404 : null ; sans jeton, dépôt ou numéro invalide, réponse illisible ou HTTP 500 : GithubIndisponible", async () => {
+    const { fetchFn } = fauxFetch(() => ({ status: 404, json: {} }));
+    expect(await lireFusionPullRequest("acme/site", 42, { fetch: fetchFn, token: "t" })).toBeNull();
+    await expect(lireFusionPullRequest("acme/site", 42, { token: null })).rejects.toBeInstanceOf(GithubIndisponible);
+    await expect(lireFusionPullRequest("pas un depot", 42, { fetch: fetchFn, token: "t" })).rejects.toBeInstanceOf(GithubIndisponible);
+    await expect(lireFusionPullRequest("acme/site", -1, { fetch: fetchFn, token: "t" })).rejects.toBeInstanceOf(GithubIndisponible);
+    const illisible = fauxFetch(() => ({ status: 200, json: { pas: "une PR" } }));
+    await expect(lireFusionPullRequest("acme/site", 42, { fetch: illisible.fetchFn, token: "t" })).rejects.toBeInstanceOf(GithubIndisponible);
+    const panne = fauxFetch(() => ({ status: 500, json: {} }));
+    await expect(lireFusionPullRequest("acme/site", 42, { fetch: panne.fetchFn, token: "t" })).rejects.toBeInstanceOf(GithubIndisponible);
+  });
+});
+
+describe("lirePullRequest avecDiff", () => {
+  const fichiersRoute = (fichiers: unknown[]) => (u: string): Reponse => (u.includes("/files") ? { status: 200, json: fichiers } : { status: 200, json: prBrute() });
+  const avecDiff = (fichiers: unknown[]) => {
+    const { fetchFn, urls } = fauxFetch(fichiersRoute(fichiers));
+    return { urls, pr: lirePullRequest("acme/site", 42, { fetch: fetchFn, token: "t" }, { avecDiff: true }) };
+  };
+
+  it("sans l'option : aucun champ diff, diffTronque ni statistiquesFichiers", async () => {
+    const { fetchFn } = fauxFetch(fichiersRoute([{ filename: "a.ts", patch: "@@ -1 +1 @@" }]));
+    const pr = await lirePullRequest("acme/site", 42, { fetch: fetchFn, token: "t" });
+    expect(pr).not.toHaveProperty("diff");
+    expect(pr).not.toHaveProperty("diffTronque");
+    expect(pr).not.toHaveProperty("statistiquesFichiers");
+  });
+
+  it("reconstitue le diff des patch, sans requête de plus, avec les statistiques par fichier", async () => {
+    const { pr, urls } = avecDiff([
+      { filename: "src/a.ts", status: "modified", additions: 3, deletions: 1, patch: "@@ -1 +1,3 @@\n+x" },
+      { filename: "img.png", status: "added", additions: 0, deletions: 0 },
+    ]);
+    const r = await pr;
+    expect(urls).toHaveLength(2);
+    expect(r?.diff).toContain("--- src/a.ts (modified)\n@@ -1 +1,3 @@\n+x");
+    expect(r?.diff).toContain("--- img.png (added)\n(pas de diff texte : fichier binaire ou trop volumineux)");
+    expect(r?.diffTronque).toBe(false);
+    expect(r?.statistiquesFichiers).toEqual([
+      { fichier: "src/a.ts", statut: "modified", ajouts: 3, suppressions: 1 },
+      { fichier: "img.png", statut: "added", ajouts: 0, suppressions: 0 },
+    ]);
+  });
+
+  it("tronque à 20 000 caractères et le signale", async () => {
+    const r = await avecDiff([
+      { filename: "gros.ts", status: "modified", patch: "x".repeat(30_000) },
+      { filename: "suite.ts", status: "modified", patch: "y".repeat(100) },
+    ]).pr;
+    expect(r?.diff?.length).toBeLessThanOrEqual(PR_DIFF_MAX);
+    expect(r?.diffTronque).toBe(true);
+    expect(r?.diff).not.toContain("suite.ts");
+  });
+
+  it("masque les secrets du diff", async () => {
+    const secret = "ghp_" + "a".repeat(36);
+    const r = await avecDiff([{ filename: "env.ts", status: "modified", patch: `+TOKEN="${secret}"` }]).pr;
+    expect(r?.diff).not.toContain(secret);
   });
 });

@@ -74,6 +74,19 @@ export interface RecommendationListDto {
 export interface RecommendationDetailDto {
   recommendation: RecommendationDto;
   runs: ActionRunDto[];
+  /** Qui a fusionné la pull request et quand ; null tant que la pull request n'est pas fusionnée (ou sans pull request). */
+  fusion: FusionDto | null;
+}
+
+/** Auteur et date de la fusion d'une pull request (types purs : pas d'import du module serveur). */
+export interface FusionDto {
+  origine: "AUTOPILOTE" | "CHAT" | "GITHUB" | "INCONNUE";
+  /** Phrase française prête à afficher (contient déjà le login pour une fusion à la main). */
+  libelle: string;
+  login: string | null;
+  /** Date de fusion (ISO) ; null si elle n'est pas encore connue. */
+  le: string | null;
+  commit: string | null;
 }
 
 /** Réponse de `POST …/[id]/rejeter` et `POST …/[id]/rouvrir`. */

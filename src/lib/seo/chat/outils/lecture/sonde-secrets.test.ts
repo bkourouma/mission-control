@@ -252,7 +252,7 @@ describe("sonde globale : semis", () => {
 
 describe("sonde globale : registre", () => {
   it("(f) registre intègre, noms uniques, descriptions de plus de 80 caractères", () => {
-    expect(OUTILS_LECTURE).toHaveLength(43);
+    expect(OUTILS_LECTURE).toHaveLength(44);
     expect(verifierIntegrite(OUTILS_LECTURE)).toEqual([]);
     const noms = OUTILS_LECTURE.map((o) => o.nom);
     expect(new Set(noms).size).toBe(noms.length);
@@ -262,7 +262,7 @@ describe("sonde globale : registre", () => {
 });
 
 /** Outils de lecture qui atteignent le réseau (jamais exécutés par la sonde). */
-const OUTILS_RESEAU = new Set(["lire_page_en_ligne", "comparer_pages"]);
+const OUTILS_RESEAU = new Set(["lire_page_en_ligne", "comparer_pages", "lire_pull_request"]);
 
 describe("sonde globale : exécution de tous les outils", () => {
   it("appelle chaque outil (entrées générées, conversation générale et rattachée au site A)", async () => {

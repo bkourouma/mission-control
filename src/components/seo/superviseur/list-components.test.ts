@@ -4,12 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 import { PriorityBadge, StatusBadge } from "./badges";
 import { DismissReasonField } from "./apply-dialog";
 import { ActionButtons } from "./action-buttons";
-import { actionAriaLabel, costLabel, durationLabel, integrationBranchUrl, reasonCounter, truncateUrl } from "./detail-logic";
+import { actionAriaLabel, costLabel, durationLabel, fusionLines, integrationBranchUrl, reasonCounter, truncateUrl } from "./detail-logic";
 import { ReadyToMergeSection } from "./ready-to-merge-section";
 import { Body as DetailBody } from "./detail-panel";
 import { TrackingLinks } from "./tracking-links";
 import { RecommendationList, type RecommendationListProps } from "./recommendation-list";
-import type { RecommendationDto } from "./types";
+import type { FusionDto, RecommendationDto } from "./types";
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 
@@ -295,10 +295,10 @@ describe("motif du rejet", () => {
 });
 
 describe("détail : motif du rejet", () => {
-  const body = (r: RecommendationDto) =>
+  const body = (r: RecommendationDto, fusion: FusionDto | null = null) =>
     renderToStaticMarkup(
       createElement(DetailBody, {
-        detail: { recommendation: r, runs: [] },
+        detail: { recommendation: r, runs: [], fusion },
         props: { open: true, detail: null, loading: false, error: null, busy: false, onClose: vi.fn(), onApply: vi.fn(), onDismiss: vi.fn(), onReopen: vi.fn(), onDone: vi.fn(), onRetry: vi.fn(), now: NOW },
       }),
     );
@@ -311,5 +311,44 @@ describe("détail : motif du rejet", () => {
   });
   it("branche d'intégration dans la section Suivi", () => {
     expect(body(rec({ integrationBranch: "claude/integration" }))).toContain("claude/integration");
+  });
+});
+
+describe("détail : section « Fusion »", () => {
+  const body = (fusion: FusionDto | null) =>
+    renderToStaticMarkup(
+      createElement(DetailBody, {
+        detail: { recommendation: rec(), runs: [], fusion },
+        props: { open: true, detail: null, loading: false, error: null, busy: false, onClose: vi.fn(), onApply: vi.fn(), onDismiss: vi.fn(), onReopen: vi.fn(), onDone: vi.fn(), onRetry: vi.fn(), now: NOW },
+      }),
+    );
+  const github: FusionDto = { origine: "GITHUB", libelle: "À la main, sur GitHub, par octocat", login: "octocat", le: "2026-10-27T10:30:00.000Z", commit: "abcdef0123456789" };
+
+  it("absente quand la pull request n'est pas fusionnée", () => {
+    expect(body(null)).not.toContain("Fusion");
+  });
+  it("fusion à la main : date, libellé avec le login, commit sur 7 caractères en police mono, entre Caractéristiques et le reste", () => {
+    const h = body(github);
+    expect(h).toContain("Fusion");
+    expect(h).toContain("Fusionnée le");
+    expect(h).toContain("À la main, sur GitHub, par octocat");
+    expect(h).toContain("font-mono");
+    expect(h).toContain(">abcdef0<");
+    expect(h).not.toContain("abcdef01");
+    expect(h.indexOf("Caractéristiques")).toBeLessThan(h.indexOf("Fusionnée le"));
+  });
+  it("origine inconnue : libellé seul, sans date", () => {
+    const h = body({ origine: "INCONNUE", libelle: "Fusionnée sur GitHub (auteur et date en cours de synchronisation)", login: null, le: null, commit: null });
+    expect(h).toContain("auteur et date en cours de synchronisation");
+    expect(h).not.toContain("Fusionnée le");
+    expect(h).not.toContain("font-mono");
+  });
+  it("le login est échappé", () => {
+    expect(body({ ...github, libelle: "À la main, par <b>x</b>" })).toContain("&lt;b&gt;x&lt;/b&gt;");
+  });
+  it("fusionLines : lignes dans l'ordre, sans date ni commit quand inconnus", () => {
+    expect(fusionLines(github).map((l) => l.terme)).toEqual(["Fusionnée le", "Par", "Commit"]);
+    expect(fusionLines({ origine: "AUTOPILOTE", libelle: "Autopilote (fusion automatique)", login: null, le: "2026-10-27T10:30:00.000Z", commit: null }).map((l) => l.terme)).toEqual(["Fusionnée le", "Par"]);
+    expect(fusionLines({ origine: "INCONNUE", libelle: "x", login: null, le: "2026-10-27T10:30:00.000Z", commit: null })).toEqual([{ terme: "Auteur", valeur: "x" }]);
   });
 });

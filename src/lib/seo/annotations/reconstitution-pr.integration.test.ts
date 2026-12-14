@@ -37,7 +37,7 @@ beforeEach(async () => {
 
 const pr = (numero: number, jour: string, over: Partial<LecturePr> = {}): LecturePr => ({
   depot: "acme/exemple", numero, etat: "MERGED", titre: `Titre ${numero}`, url: `https://github.com/acme/exemple/pull/${numero}`, brancheTete: "claude/x", brancheBase: "main",
-  headSha: "b".repeat(40), mergeCommitSha: "c".repeat(40), mergedAt: new Date(`${jour}T12:00:00Z`), fichiers: [], fichiersTronques: false, nombreFichiers: null, ...over,
+  headSha: "b".repeat(40), mergeCommitSha: "c".repeat(40), mergedAt: new Date(`${jour}T12:00:00Z`), mergedBy: null, fichiers: [], fichiersTronques: false, nombreFichiers: null, ...over,
 });
 
 function faussePort(prs: LecturePr[]) {

@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { maskAndClip } from "./masque";
 import { onClaudeRunFinished, prNumberOf } from "./executeurs/retour-run";
+import { lecteurFusionParDefaut, synchroniserFusionGithub, type DepsSynchro } from "./fusion-auteur";
 import { linkPullRequest, moveRecommendation, StatutModifieEntreTemps } from "./store";
 import { TransitionRefusee } from "./statuts";
 import type { PullRequestFollowResult } from "./types";
@@ -18,10 +19,12 @@ export async function isManualMerge(recommendationId: string): Promise<boolean> 
  * Une recommandation CODE `MERGED` par une personne passe à `DONE` : le déploiement et son contrôle sont l'affaire de cette personne, l'autopilote
  * ne suit (DEPLOYING, contrôle en ligne, retour arrière) que SES fusions. Renvoie vrai si le statut a changé. Une course de statut est tolérée.
  */
-export async function settleManualMerge(recommendationId: string, now: Date = new Date()): Promise<boolean> {
+export async function settleManualMerge(recommendationId: string, now: Date = new Date(), synchro: DepsSynchro = {}): Promise<boolean> {
   const row = await prisma.seoRecommendation.findUnique({ where: { id: recommendationId }, select: { kind: true, status: true } });
   if (!row || row.kind !== "CODE" || row.status !== "MERGED") return false;
   if (!(await isManualMerge(recommendationId))) return false;
+  // « Qui a fusionné et quand » : lu sur GitHub (jeton en lecture seule) AVANT de terminer la recommandation. Meilleur effort : jamais bloquant.
+  await synchroniserFusionGithub(recommendationId, synchro).catch(() => undefined);
   try {
     await moveRecommendation(recommendationId, "DONE", {}, now);
     return true;
@@ -37,9 +40,12 @@ export async function settleManualMerge(recommendationId: string, now: Date = ne
  * (voir `applyPrSnapshot` dans ./pr-status) :
  *  1. recommandations CODE « en cours » dont le run Claude est terminé : retour du run (idempotent) ;
  *  2. recommandations CODE au niveau « PR » sans lien alors que leur run a une adresse de PR : le lien est complété ;
- *  3. recommandations CODE restées `MERGED` après une fusion faite à la main (aucune intention de fusion de l'autopilote) : `DONE`.
+ *  3. recommandations CODE restées `MERGED` après une fusion faite à la main (aucune intention de fusion de l'autopilote) : `DONE`, après
+ *     avoir lu sur GitHub QUI a fusionné et QUAND (`synchroniserFusionGithub`, lecture seule, une requête par PR) ;
+ *  4. rattrapage : recommandations CODE déjà terminées dont la PR est fusionnée mais dont l'auteur de la fusion n'a jamais été lu (au plus
+ *     `RATTRAPAGE_AUTEUR_MAX` lectures par passage, les plus récentes d'abord).
  */
-export async function followPullRequests(): Promise<PullRequestFollowResult> {
+export async function followPullRequests(synchro: DepsSynchro = {}): Promise<PullRequestFollowResult> {
   const result: PullRequestFollowResult = { checked: 0, updated: 0, errors: [] };
   const fail = (what: string, e: unknown) =>
     result.errors.push(`${what} : ${maskAndClip(e instanceof Error ? e.message : "erreur inconnue", 200)}`);
@@ -100,7 +106,7 @@ export async function followPullRequests(): Promise<PullRequestFollowResult> {
     for (const row of rows) {
       result.checked++;
       try {
-        if (await settleManualMerge(row.id)) result.updated++;
+        if (await settleManualMerge(row.id, new Date(), synchro)) result.updated++;
       } catch (e) {
         fail(`Recommandation ${row.id}`, e);
       }
@@ -109,5 +115,38 @@ export async function followPullRequests(): Promise<PullRequestFollowResult> {
     fail("Recommandations fusionnées", e);
   }
 
+  // 4. Rattrapage de l'auteur des fusions déjà terminées (sans jeton GitHub : rien n'est lu, aucune requête de base non plus).
+  const lecteur = synchro.lireFusion === undefined ? lecteurFusionParDefaut() : synchro.lireFusion;
+  if (lecteur) try {
+    const rows = await prisma.seoRecommendation.findMany({
+      where: {
+        kind: "CODE",
+        prNumber: { not: null },
+        prState: "MERGED",
+        status: { in: ["DONE", "MERGED"] },
+        OR: [{ autopilotState: null }, { autopilotState: { mergedAt: null } }],
+      },
+      orderBy: { updatedAt: "desc" },
+      take: RATTRAPAGE_AUTEUR_MAX,
+      select: { id: true },
+    });
+    for (const row of rows) {
+      result.checked++;
+      try {
+        const r = await synchroniserFusionGithub(row.id, { ...synchro, lireFusion: lecteur });
+        if (r === "ECRITE") result.updated++;
+        // GitHub injoignable : une seule tentative par passage (sinon jusqu'à 10 lectures de 15 s bloqueraient le worker).
+        if (r === "GITHUB_INDISPONIBLE") break;
+      } catch (e) {
+        fail(`Recommandation ${row.id}`, e);
+      }
+    }
+  } catch (e) {
+    fail("Auteur des fusions", e);
+  }
+
   return result;
 }
+
+/** Lectures GitHub au plus par passage pour retrouver l'auteur de fusions déjà terminées (une requête chacune). */
+export const RATTRAPAGE_AUTEUR_MAX = 10;

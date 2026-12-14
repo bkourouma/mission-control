@@ -6,6 +6,10 @@
  *   `null` si la PR n'existe pas (404). Lève `GithubIndisponible` sans jeton, sur erreur réseau ou réponse inattendue.
  * - `listerPullRequestsFusionnees(depot, { depuis, max, brancheBase }, deps?)` : PR fusionnées depuis une date, sans les fichiers
  *   (`fichiers: []`) ; on lit les fichiers au besoin avec `lirePullRequest`.
+ * - `lireFusionPullRequest(depot, numero, deps?)` : léger (UNE requête, sans fichiers) : état, date de fusion, commit de fusion et LOGIN de la
+ *   personne qui a fusionné (`merged_by`). Sert à « qui a fusionné et quand » (suivi des fusions faites à la main).
+ * - option `{ avecDiff: true }` de `lirePullRequest` : ajoute `diff`, le diff unifié reconstitué des fichiers (20 000 caractères au plus,
+ *   aucune requête de plus : les `patch` viennent des mêmes pages de fichiers), et les statistiques par fichier.
  * - `creerPortLecturePr(deps?)` : les deux fonctions ci-dessus derrière l'interface injectable `PortLecturePr` (tests, autre jeton).
  * - `routesProbables(fichiers)` : HEURISTIQUE conservative qui déduit les routes publiques PROBABLES de chemins Next.js
  *   (`app/**\/page.tsx`, `pages/**`). Ce n'est jamais une certitude : une route peut venir d'un fichier non listé, d'un layout, etc.
@@ -23,6 +27,9 @@ const PAGES_FICHIERS_MAX = 3;
 const PAGES_LISTE_MAX = 10;
 export const PR_TITRE_MAX = 200;
 export const ROUTES_PROBABLES_MAX = 20;
+export const PR_DIFF_MAX = 20_000;
+/** Login GitHub : lettres, chiffres, tirets (et « [bot] ») ; tout autre texte est écarté (texte tiers). */
+const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;
 
 export interface LecturePr {
   depot: string;
@@ -36,11 +43,28 @@ export interface LecturePr {
   headSha: string;
   mergeCommitSha: string | null;
   mergedAt: Date | null;
+  /** Login GitHub de la personne (ou du compte) qui a fusionné ; null si non fusionnée ou inconnu. */
+  mergedBy: string | null;
   /** Chemins touchés (300 au plus) ; vide pour une liste de PR fusionnées. */
   fichiers: string[];
   fichiersTronques: boolean;
   /** Nombre total de fichiers annoncé par GitHub (`changed_files`), si connu. */
   nombreFichiers: number | null;
+  /** Seulement avec `avecDiff` : diff unifié (texte tiers, masqué), 20 000 caractères au plus. */
+  diff?: string;
+  diffTronque?: boolean;
+  /** Seulement avec `avecDiff` : statut et lignes ajoutées/supprimées par fichier (300 au plus). */
+  statistiquesFichiers?: { fichier: string; statut: string; ajouts: number; suppressions: number }[];
+}
+
+/** Fusion d'une PR, lue légèrement (sans fichiers). */
+export interface LectureFusion {
+  depot: string;
+  numero: number;
+  etat: "OPEN" | "CLOSED" | "MERGED";
+  mergedAt: Date | null;
+  mergedBy: string | null;
+  mergeCommitSha: string | null;
 }
 
 export interface OptionsListeFusionnees {
@@ -50,7 +74,7 @@ export interface OptionsListeFusionnees {
 }
 
 export interface PortLecturePr {
-  lire(depot: string, numero: number): Promise<LecturePr | null>;
+  lire(depot: string, numero: number, options?: { avecDiff?: boolean }): Promise<LecturePr | null>;
   listerFusionnees(depot: string, opts: OptionsListeFusionnees): Promise<LecturePr[]>;
 }
 
@@ -68,6 +92,11 @@ function verifierNumero(numero: number): void {
 function titreSur(brut: unknown): string {
   const masque = maskSecrets(typeof brut === "string" ? brut : "").replace(/\s+/g, " ").trim();
   return masque.length > PR_TITRE_MAX ? masque.slice(0, PR_TITRE_MAX) : masque;
+}
+
+function loginSur(v: unknown): string | null {
+  const s = str(v);
+  return s && LOGIN_RE.test(s) ? s : null;
 }
 
 function dateOuNull(v: unknown): Date | null {
@@ -93,6 +122,7 @@ function convertir(depot: string, brut: unknown): LecturePr | null {
     headSha: str(obj(pr.head)?.sha) ?? "",
     mergeCommitSha: fusionnee ? str(pr.merge_commit_sha) : null,
     mergedAt,
+    mergedBy: fusionnee ? loginSur(obj(pr.merged_by)?.login) : null,
     fichiers: [],
     fichiersTronques: false,
     nombreFichiers: typeof pr.changed_files === "number" ? pr.changed_files : null,
@@ -100,7 +130,7 @@ function convertir(depot: string, brut: unknown): LecturePr | null {
 }
 
 /** Lit une PR et ses fichiers (3 pages de 100 au plus, 300 chemins). `null` si elle n'existe pas. */
-export async function lirePullRequest(depot: string, numero: number, deps: GithubDeps = {}): Promise<LecturePr | null> {
+export async function lirePullRequest(depot: string, numero: number, deps: GithubDeps = {}, options: { avecDiff?: boolean } = {}): Promise<LecturePr | null> {
   verifierDepot(depot);
   verifierNumero(numero);
   const { status, json } = await appelGithubLecture(`/repos/${depot}/pulls/${numero}`, deps);
@@ -108,19 +138,51 @@ export async function lirePullRequest(depot: string, numero: number, deps: Githu
   const pr = status === 200 ? convertir(depot, json) : null;
   if (!pr) throw new GithubIndisponible(`GitHub a répondu HTTP ${status} (pull request illisible).`);
   const fichiers: string[] = [];
+  const stats: NonNullable<LecturePr["statistiquesFichiers"]> = [];
+  let diff = "";
+  let diffTronque = false;
   let pleine = false;
   for (let page = 1; page <= PAGES_FICHIERS_MAX; page += 1) {
     const r = await appelGithubLecture(`/repos/${depot}/pulls/${numero}/files?per_page=${PAGE_FICHIERS}&page=${page}`, deps);
     if (r.status !== 200 || !Array.isArray(r.json)) throw new GithubIndisponible(`GitHub a répondu HTTP ${r.status} (fichiers de la pull request).`);
     for (const f of r.json) {
-      const nom = str(obj(f)?.filename);
-      if (nom) fichiers.push(nom);
+      const o = obj(f);
+      const nom = str(o?.filename);
+      if (!nom) continue;
+      fichiers.push(nom);
+      if (options.avecDiff) {
+        if (stats.length < PR_FICHIERS_MAX) stats.push({ fichier: nom, statut: str(o?.status) ?? "?", ajouts: typeof o?.additions === "number" ? o.additions : 0, suppressions: typeof o?.deletions === "number" ? o.deletions : 0 });
+        const patch = str(o?.patch);
+        const bloc = `--- ${nom} (${str(o?.status) ?? "?"})\n${patch ?? "(pas de diff texte : fichier binaire ou trop volumineux)"}\n`;
+        if (diff.length >= PR_DIFF_MAX) diffTronque = true;
+        else if (diff.length + bloc.length > PR_DIFF_MAX) {
+          diff += bloc.slice(0, PR_DIFF_MAX - diff.length);
+          diffTronque = true;
+        } else diff += bloc;
+      }
     }
     if (r.json.length < PAGE_FICHIERS) break;
     if (page === PAGES_FICHIERS_MAX) pleine = true;
   }
   const tronque = fichiers.length > PR_FICHIERS_MAX || pleine || (pr.nombreFichiers !== null && pr.nombreFichiers > Math.min(fichiers.length, PR_FICHIERS_MAX));
-  return { ...pr, fichiers: fichiers.slice(0, PR_FICHIERS_MAX), fichiersTronques: tronque };
+  const sortie: LecturePr = { ...pr, fichiers: fichiers.slice(0, PR_FICHIERS_MAX), fichiersTronques: tronque };
+  if (options.avecDiff) {
+    sortie.diff = maskSecrets(diff);
+    sortie.diffTronque = diffTronque || tronque;
+    sortie.statistiquesFichiers = stats;
+  }
+  return sortie;
+}
+
+/** Fusion d'une PR en UNE requête (sans fichiers) : `null` si elle n'existe pas. Lève `GithubIndisponible` sans jeton ou si GitHub répond mal. */
+export async function lireFusionPullRequest(depot: string, numero: number, deps: GithubDeps = {}): Promise<LectureFusion | null> {
+  verifierDepot(depot);
+  verifierNumero(numero);
+  const { status, json } = await appelGithubLecture(`/repos/${depot}/pulls/${numero}`, deps);
+  if (status === 404) return null;
+  const pr = status === 200 ? convertir(depot, json) : null;
+  if (!pr) throw new GithubIndisponible(`GitHub a répondu HTTP ${status} (pull request illisible).`);
+  return { depot, numero: pr.numero, etat: pr.etat, mergedAt: pr.mergedAt, mergedBy: pr.mergedBy, mergeCommitSha: pr.mergeCommitSha };
 }
 
 /** PR fusionnées depuis `depuis`, plus récentes d'abord, sans fichiers. Pagination bornée à 10 pages de 100. */
@@ -153,7 +215,7 @@ export async function listerPullRequestsFusionnees(depot: string, opts: OptionsL
 /** Fabrique du port de lecture (jeton par défaut : `GITHUB_TOKEN`, lecture seule). */
 export function creerPortLecturePr(deps: GithubDeps = {}): PortLecturePr {
   return {
-    lire: (depot, numero) => lirePullRequest(depot, numero, deps),
+    lire: (depot, numero, options) => lirePullRequest(depot, numero, deps, options),
     listerFusionnees: (depot, opts) => listerPullRequestsFusionnees(depot, opts, deps),
   };
 }

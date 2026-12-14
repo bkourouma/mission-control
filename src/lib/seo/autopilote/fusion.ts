@@ -6,6 +6,7 @@
  * Principe : dans le doute, on ne fusionne pas. Une fusion faite à la main (mergedBy différent de AUTOPILOT) n'est jamais touchée.
  */
 import { prisma } from "@/lib/db";
+import { annoterPrFusionnee } from "../annotations/deploiement-pr";
 import { maskSecrets } from "../superviseur/masque";
 import { TransitionRefusee } from "../superviseur/statuts";
 import { settleManualMerge } from "../superviseur/suivi-pr";
@@ -185,7 +186,7 @@ async function advanceTo(id: string, target: RecommendationStatus, extra: { prSt
 }
 
 /** Suites d'une fusion confirmée : commit enregistré, statut MERGED puis DEPLOYING, attente du déploiement. */
-async function finalizeMerge(run: Run, rec: Recommendation, commitSha: string): Promise<void> {
+async function finalizeMerge(run: Run, rec: Recommendation, commitSha: string, mergedAt: Date | null = null): Promise<void> {
   const { now } = run.ctx;
   await patchRecState(rec.id, mergeConfirmPatch(commitSha));
   try {
@@ -197,6 +198,36 @@ async function finalizeMerge(run: Run, rec: Recommendation, commitSha: string): 
   }
   const state = await getRecState(rec.id);
   if (state && state.deployState === null) await patchRecState(rec.id, { deployState: "WAITING", postDeployState: "PENDING" });
+  await annoterFusion(run, rec, commitSha, mergedAt);
+}
+
+/**
+ * Annotation « Mise en ligne » de la courbe à la fusion (date : `mergedAt` lue par la réconciliation, sinon l'instant du passage, la fusion
+ * venant d'avoir lieu ; aucun appel GitHub de plus pour la date ; meilleur effort, idempotente : une réconciliation ne la double pas).
+ * Ne fait JAMAIS échouer ni retarder la fusion : toute erreur est seulement ajoutée (masquée) aux erreurs du passage.
+ */
+async function annoterFusion(run: Run, rec: Recommendation, commitSha: string | null, mergedAt: Date | null, deja?: PullRequestLive | null): Promise<void> {
+  try {
+    if (rec.prNumber === null) return;
+    const info = await findSiteRepo(rec.siteId);
+    if (!info) return;
+    const live = deja ?? (await run.github.getPullRequest(info.repo, rec.prNumber).catch(() => null));
+    const fichiers = (live?.files ?? []).map((f) => (typeof f === "string" ? f : f.path));
+    await annoterPrFusionnee({
+      siteId: rec.siteId,
+      depot: info.repo,
+      numero: rec.prNumber,
+      titre: rec.title,
+      url: rec.prUrl ?? `https://github.com/${info.repo}/pull/${rec.prNumber}`,
+      mergedAt: mergedAt ?? run.ctx.now,
+      commitSha,
+      fichiers,
+      pageUrl: rec.pageUrl ?? null,
+      origine: "FUSION",
+    });
+  } catch (err) {
+    run.outcome.errors.push(`Recommandation ${rec.id} : annotation de la courbe non écrite (${maskSecrets(messageOf(err))}).`);
+  }
 }
 
 // ── Réconciliation ───────────────────────────────────────────
@@ -249,7 +280,7 @@ async function reconcile(run: Run): Promise<void> {
           await flagStaleIntent(run, rec, state);
           continue;
         }
-        await finalizeMerge(run, rec, commitSha);
+        await finalizeMerge(run, rec, commitSha, merge.mergedAt);
         await clearUncertainAttention(run, rec, state);
         const alreadyLogged = (await listEvents({ recommendationId: rec.id, types: ["MERGED"], limit: 1 })).total > 0;
         if (!alreadyLogged) {
@@ -531,6 +562,9 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
       const moved = await advanceTo(rec.id, "MERGED", { prState: "MERGED" }, now);
       if (moved?.status === "MERGED" && (await settleManualMerge(rec.id, now))) {
         run.outcome.notes.push(`PR n°${prNumber} fusionnée à la main : recommandation ${rec.id} terminée.`);
+        // Fusion à la main détectée : annotation « Mise en ligne » (idempotente, meilleur effort ; date réelle lue sur GitHub si possible).
+        const merge = await run.github.getMergeInfo(info.repo, prNumber).catch(() => null);
+        await annoterFusion(run, rec, merge?.commitSha ?? null, merge?.mergedAt ?? null, live);
       }
     } catch (err) {
       if (!(err instanceof TransitionRefusee)) throw err;

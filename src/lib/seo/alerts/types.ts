@@ -22,6 +22,8 @@ export const DEFAULT_ALERT_KINDS = [
   "traffic_drop",
   "new_blocking_issue",
   "competitor_ahead",
+  // La page classée par Google n'est plus la page cible d'un mot-clé et la position se dégrade (hypothèse, jamais une certitude).
+  "cannibalisation",
   "traffic_anomaly",
 ] as const;
 
@@ -39,6 +41,7 @@ export const ALERT_KIND_LABELS: Record<SeoAlertKind, string> = {
   traffic_drop: "Baisse du trafic",
   new_blocking_issue: "Nouveau problème bloquant",
   competitor_ahead: "Concurrent passé devant",
+  cannibalisation: "Cannibalisation possible",
   traffic_anomaly: "Variation inhabituelle du trafic",
   custom: "Alerte personnalisée",
   digest: "Récapitulatif hebdomadaire",
@@ -85,6 +88,7 @@ export const ALERT_SWITCH_KEYS = [
   "trafficDrop",
   "newBlockingIssue",
   "competitorAhead",
+  "cannibalisation",
   "weeklyDigest",
   "taskReminders",
 ] as const;
@@ -101,6 +105,7 @@ export const ALERT_KIND_SWITCH: Record<Exclude<SeoAlertKind, "custom">, AlertSwi
   traffic_drop: "trafficDrop",
   new_blocking_issue: "newBlockingIssue",
   competitor_ahead: "competitorAhead",
+  cannibalisation: "cannibalisation",
   // Pas d'interrupteur dédié (schéma figé) : partage celui de la baisse de trafic.
   traffic_anomaly: "trafficDrop",
   digest: "weeklyDigest",
@@ -123,6 +128,11 @@ export const ALERT_SWITCH_TEXTS: Record<AlertSwitchKey, { label: string; descrip
   },
   newBlockingIssue: { label: "Nouveau problème bloquant", description: "Le dernier audit détecte un problème de sévérité « erreur » absent de l'audit précédent." },
   competitorAhead: { label: "Concurrent passé devant", description: "Un concurrent suivi dépasse votre site sur un mot-clé prioritaire, au relevé hebdomadaire." },
+  cannibalisation: {
+    label: "Cannibalisation possible",
+    description:
+      "La page classée par Google n'est plus la page cible d'un mot-clé et la position se dégrade de plus du nombre de places choisi sur deux relevés de suite. Hypothèse à vérifier, pas une certitude.",
+  },
   weeklyDigest: { label: "Récapitulatif hebdomadaire", description: "Chaque lundi, après le relevé : répartition des positions, gains et pertes." },
   taskReminders: { label: "Échéances du plan d'actions", description: "Rappel la veille de l'échéance d'une tâche, puis en cas de retard." },
 };
@@ -139,9 +149,11 @@ export const DEFAULT_SITE_ALERT_SETTINGS = {
   trafficDrop: true,
   newBlockingIssue: true,
   competitorAhead: true,
+  cannibalisation: true,
   weeklyDigest: true,
   taskReminders: true,
   positionDropPlaces: 5,
+  cannibalisationPlaces: 10,
   trafficDropPct: 30,
   trafficMinClicks: 20,
   newKeywordMinImpressions: 10,
@@ -164,9 +176,11 @@ const settingsFields = {
   trafficDrop: z.boolean(),
   newBlockingIssue: z.boolean(),
   competitorAhead: z.boolean(),
+  cannibalisation: z.boolean(),
   weeklyDigest: z.boolean(),
   taskReminders: z.boolean(),
   positionDropPlaces: z.number().int("Entier attendu.").min(1, "Au moins 1 place.").max(100, "100 places au plus."),
+  cannibalisationPlaces: z.number().int("Entier attendu.").min(1, "Au moins 1 place.").max(100, "100 places au plus."),
   trafficDropPct: z.number().int("Entier attendu.").min(1, "Au moins 1 %.").max(100, "100 % au plus."),
   trafficMinClicks: z.number().int("Entier attendu.").min(0, "Zéro au minimum.").max(1_000_000, "Valeur trop grande."),
   newKeywordMinImpressions: z.number().int("Entier attendu.").min(0, "Zéro au minimum.").max(1_000_000, "Valeur trop grande."),
@@ -419,6 +433,14 @@ export function leaveTop10Key(o: { siteId: string; keywordId: string; device: Al
 /** Concurrent passé devant (`domain` = le concurrent), au relevé de la semaine `weekStart`. */
 export function competitorAheadKey(o: { siteId: string; keywordId: string; device: AlertRuleDevice; domain: string; weekStart: string }): string {
   return `seo:competitor_ahead:${o.siteId}:${o.keywordId}:${o.device}:${keyPart(o.domain)}:${o.weekStart}`;
+}
+
+/**
+ * Cannibalisation possible : UNE alerte par changement de page (`changeDate` = lundi de la 1re semaine où la nouvelle page est
+ * classée). La situation qui dure garde sa clé ; un autre changement de page est une autre situation.
+ */
+export function cannibalisationKey(o: { siteId: string; keywordId: string; device: AlertRuleDevice; changeDate: string }): string {
+  return `seo:cannibalisation:${o.siteId}:${o.keywordId}:${o.device}:${o.changeDate}`;
 }
 
 /** Nouveaux mots-clés dans le top 10 : UN message par semaine et par site (les requêtes sont dans `detail.items`). */

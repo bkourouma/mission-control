@@ -80,7 +80,9 @@ const reglages = (siteId: string, extra: Record<string, unknown> = {}) => ({
   competitorAhead: null,
   weeklyDigest: null,
   taskReminders: null,
+  cannibalisation: null,
   positionDropPlaces: null,
+  cannibalisationPlaces: null,
   trafficDropPct: null,
   trafficMinClicks: null,
   newKeywordMinImpressions: null,
@@ -97,6 +99,23 @@ describe("regler_alertes_site", () => {
     const ligne = await db.prisma.seoSiteAlertSettings.findUniqueOrThrow({ where: { siteId: site.id } });
     expect(ligne).toMatchObject({ positionDrop: false, positionDropPlaces: 8, priorityTag: "vedette", enabled: true, trafficDropPct: 30 });
     if (r.resultat?.ok) expect(r.resultat.texteModele).toContain("positionDropPlaces");
+  });
+
+  it("cannibalisation : interrupteur et seuil (1 à 100) enregistrés, défauts sinon, bornes refusées", async () => {
+    const site = await mkSite("a.test");
+    const r = await appeler(reglerAlertesSite, reglages(site.id, { cannibalisation: false, cannibalisationPlaces: 20 }));
+    expect(r.resultat?.ok).toBe(true);
+    expect(await db.prisma.seoSiteAlertSettings.findUniqueOrThrow({ where: { siteId: site.id } })).toMatchObject({ cannibalisation: false, cannibalisationPlaces: 20, positionDropPlaces: 5 });
+    if (r.resultat?.ok) expect(r.resultat.texteModele).toContain("cannibalisationPlaces");
+    // Seuil seul : l'interrupteur garde sa valeur.
+    await appeler(reglerAlertesSite, reglages(site.id, { cannibalisationPlaces: 3 }));
+    expect(await db.prisma.seoSiteAlertSettings.findUniqueOrThrow({ where: { siteId: site.id } })).toMatchObject({ cannibalisation: false, cannibalisationPlaces: 3 });
+    for (const v of [0, 101, 2.5]) expect((await appeler(reglerAlertesSite, reglages(site.id, { cannibalisationPlaces: v }))).analyse.ok).toBe(false);
+    // Sans réglage enregistré, les valeurs par défaut sont activées et à 10 places.
+    const neuf = await mkSite("b.test");
+    await appeler(reglerAlertesSite, reglages(neuf.id, { enabled: true }));
+    expect(await db.prisma.seoSiteAlertSettings.findUniqueOrThrow({ where: { siteId: neuf.id } })).toMatchObject({ cannibalisation: true, cannibalisationPlaces: 10 });
+    expect(reglerAlertesSite.description).toContain("cannibalisation");
   });
 
   it("deuxième appel : fusion avec l'existant, les autres champs restent", async () => {

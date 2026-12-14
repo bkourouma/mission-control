@@ -12,17 +12,21 @@ import { lireAlertesSeo, lireAlertesSysteme } from "./alertes";
 import { lireAuditTechnique, lireDonneesStructurees, lireIndexation, lireVitessePagespeed } from "./audit";
 import { lireAutopilote } from "./autopilote";
 import { lireBacklinks } from "./backlinks";
+import { lireChangementsPageClassee } from "./changements-page";
 import { lireConcurrents } from "./concurrents";
 import { lireDepenses, lirePlafonds } from "./depenses";
 import { decrireDonnees, interrogerDonnees } from "./donnees-generiques";
+import { outilComparerPages, outilLirePageEnLigne } from "./page-en-ligne";
 import { lireIdeesSeo, lireTachesSeo } from "./plan-actions";
 import { lireIndiceVisibilite } from "./indice-visibilite";
 import { lireHistoriqueMotCle, lirePositions, lireRelevesAConfirmer } from "./positions";
 import { lireProjets } from "./projets";
 import { lirePublicationsSeo } from "./publications";
 import { lireRapportsSeo } from "./rapports";
+import { lireReleveQuotidien } from "./releve-quotidien";
 import { lireDocumentsRedaction, lireOriginalite } from "./redaction";
 import { lireRunClaude, lireRunsClaude, lireSessionsClaude } from "./runs-claude";
+import { lirePullRequestOutil } from "./pull-request";
 import { lireSearchConsole } from "./search-console";
 import { lireVueEnsembleSite, listerSites } from "./sites";
 import { lireCentrePilotage, lireExecutionsCentre, lirePassagesSuperviseur, lireRecommandation, lireRecommandations } from "./superviseur";
@@ -41,10 +45,13 @@ export const OUTILS_LECTURE: readonly OutilChat[] = [
   lireExecutionsCentre,
   lirePassagesSuperviseur,
   lireAutopilote,
+  lirePullRequestOutil,
   // Positions, Search Console, trafic
   lirePositions,
   lireHistoriqueMotCle,
+  lireChangementsPageClassee,
   lireRelevesAConfirmer,
+  lireReleveQuotidien,
   lireIndiceVisibilite,
   lireSearchConsole,
   lireTraficSite,
@@ -54,6 +61,8 @@ export const OUTILS_LECTURE: readonly OutilChat[] = [
   lireVitessePagespeed,
   lireDonneesStructurees,
   lireIndexation,
+  outilLirePageEnLigne,
+  outilComparerPages,
   // Backlinks, concurrents, visibilité IA
   lireBacklinks,
   lireConcurrents,

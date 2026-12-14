@@ -41,8 +41,8 @@ describe("filtres", () => {
       status: "RESOLVED", kind: "traffic_drop", severity: "critical", sinceDays: 7,
     });
   });
-  it("le type propose Tous + les 11 libellés", () => {
-    expect(KIND_FILTER_OPTIONS).toHaveLength(12);
+  it("le type propose Tous + les 12 libellés", () => {
+    expect(KIND_FILTER_OPTIONS).toHaveLength(13);
     expect(KIND_FILTER_OPTIONS[0]).toEqual({ value: "all", label: "Tous" });
   });
   it("pickChoice refuse une valeur inconnue", () => {
@@ -81,6 +81,7 @@ describe("alertObjectLink", () => {
     for (const k of ["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"] as const) {
       expect(link(k)).toEqual({ href: "/seo/s1/positions/vue-ensemble", label: "Voir les positions", external: false });
     }
+    expect(link("cannibalisation")).toEqual({ href: "/seo/s1/positions/cannibalisation", label: "Voir la cannibalisation", external: false });
     expect(link("new_keywords").href).toBe("/seo/s1/search-console");
     expect(link("traffic_drop").href).toBe("/seo/s1/trafic");
     expect(link("traffic_anomaly")).toEqual({ href: "/seo/s1/trafic", label: "Voir le trafic", external: false });

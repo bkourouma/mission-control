@@ -2,6 +2,9 @@
 
 Date de l'audit : 2026-12-14. Branche : `orch/2026-12-14-chat-parite`. Audit initial en lecture seule du code (aucune donnée réelle lue). Les statuts ci-dessous sont à l'état APRÈS le lot : les outils `lire_indice_visibilite`, `lire_vue_ensemble_site`, `lire_plafonds` et `lire_audit_technique` ont été comparés à l'écran par des tests automatiques sur base temporaire (`indice-visibilite.test.ts`, `sites.test.ts`, `depenses.test.ts`, `audit.test.ts`) ; les autres statuts viennent de la lecture du code, sans test de cohérence avec l'écran.
 
+Mise à jour du 2026-12-14 (lot D) : alerte « Cannibalisation possible » et relevé quotidien optionnel (lignes dans Positions > relevés et Alertes).
+Mise à jour du 2026-12-14 (branche `orch/2026-12-14-pages-pr-lot-c`) : ligne « Qui a fusionné et quand » de Superviseur > Boîte (section 18) et outil `lire_pull_request` ; voir « Corrections livrées dans ce lot ».
+
 ## But
 
 Le chat « superviseur » (`src/lib/seo/chat/**`) doit pouvoir lire toute information visible sur les écrans du dashboard, avec les mêmes chiffres, pour répondre à des questions comme « pourquoi telle métrique baisse ? ». Ce document dresse, écran par écran, la correspondance entre chaque indicateur affiché, la fonction serveur qui le calcule et l'outil du chat qui le renvoie (ou `AUCUN`).
@@ -113,6 +116,7 @@ Calcul : `buildPagesView` (`rank-metrics.ts:654`), types `PagesView` (`rank-metr
 |---|---|---|---|---|---|
 | Pages | Pages classées : position moyenne, trafic estimé, top 3, top 10, mots-clés par page | `buildPagesView` / `PageRow` | AUCUN | ABSENT | FACILE pour position moyenne, top 3, top 10 (regroupement de `lire_positions` par page classée) ; trafic estimé : G1. |
 | Pages | Page cible contre page classée (correspond, autre page, sans cible, non classé) et compteurs par état | `TargetRow`, `states` (`rank-metrics-types.ts:650,663`), `urlMatchesTarget` (`rank-metrics-core.ts:445`) | AUCUN (`pageCible` et `page` fournis séparément) | ABSENT | FACILE : ajouter `etatCible` à `lire_positions` avec `urlMatchesTarget` (fonction pure déjà exportée). |
+| Positions (page classée par mot-clé) | La page classée par Google s'affiche ; le chat peut en plus dater un changement de page classée | Table `RankedPageChange` (`ranked-page-change.ts`, alimentée à chaque relevé) | `lire_changements_page_classee` ; `lire_historique_mot_cle` (`points`, `changementsPage`) | PARTIEL | L'écran n'affiche pas la date d'un changement, que le chat donne à la semaine (relevés hebdomadaires : changement entre le relevé précédent et celui-ci). Seul le relevé immédiatement précédent est comparé. Pas de test de cohérence avec un écran. |
 
 ## 6. Positions > Cannibalisation : `/seo/[siteId]/positions/cannibalisation`
 
@@ -268,10 +272,12 @@ Calcul : `ai-visibility/scores.ts` (`summarize`, `scoreByModel`, `shareOfVoice`,
 | Actions | Idées : source, priorité, score d'opportunité, statut | `SeoIdea` | `lire_idees_seo` (`plan-actions.ts:126`) | OK | |
 | Actions | Repères de tâches faites sur les courbes | `safeTaskMarkers` | `lire_taches_seo` | OK | |
 | Alertes | Alertes par type et gravité, liste, règles personnalisées, réglages du site | `alerts/*` | `lire_alertes_seo` (`outils/lecture/alertes.ts:19`) | OK | |
+| Positions > relevés | Relevé quotidien optionnel des mots-clés prioritaires : état, devis, plafond de l'option, dépense du mois | `rank-daily/service.ts` (`getDailyStatus`, `getDailyQuote`) ; panneau `releve-quotidien.tsx` | `lire_releve_quotidien` ; `regler_releve_quotidien` (carte de confirmation avec le devis pour activer ou relever le plafond) | OK | Même service que l'écran et la route `positions/releve-quotidien`. |
+| Alertes | Alerte « Cannibalisation possible » (page classée différente de la page cible, position dégradée de plus de N places sur deux relevés) et ses réglages | `alerts/cannibalisation-rules.ts`, `alerts/types.ts` | `lire_alertes_seo` (type `cannibalisation`, `reglages`) ; `regler_alertes_site` | OK | Aucune alerte sans page cible renseignée. |
 | Alertes | Baisses de position à confirmer | `alerts/rank-rules.ts` (`assessDecline`) | `lire_releves_a_confirmer` (`positions.ts:539`) | OK | Mêmes règles (`assessDecline`, `lostAtLeast`, `leftTop10`). |
 | Rapports | Rapports configurés, fréquence, envoi, exécutions récentes, statut, PDF | `reports/*` | `lire_rapports_seo` (`outils/lecture/rapports.ts:17`) | OK | |
 | Rapports > détail | Aperçu des blocs du rapport (chiffres du rapport) | `reports/dto`, `report-preview-panel.tsx` | AUCUN | ABSENT | Le contenu chiffré d'un rapport reprend les autres écrans : pas de besoin propre tant que ces écrans sont couverts. |
-| Annotations | Annotations de courbes (manuelles, tous les sites, automatiques) | `annotations/*` | `interroger_donnees` (`SeoChartAnnotation`) | PARTIEL | Lisible, sans outil dédié. |
+| Annotations | Annotations de courbes (manuelles, tous les sites, automatiques) | `annotations/*` | `interroger_donnees` (`SeoChartAnnotation`) | PARTIEL | Lisible, sans outil dédié. Les annotations « Mise en ligne » de PR fusionnées (source `autopilot`, champs `ref` et `detail`) sont lisibles de la même façon. |
 
 ## 17. Dépenses et plafonds
 
@@ -289,6 +295,7 @@ Calcul : `ai-visibility/scores.ts` (`summarize`, `scoreByModel`, `shareOfVoice`,
 | Écran | Indicateur affiché | Fonction de calcul (fichier) | Outil du chat | Statut | Remarque |
 |---|---|---|---|---|---|
 | Superviseur > Boîte | Recommandations par étape (à décider, en cours, prêt à fusionner, terminé, rejeté) | `superviseur/store.ts` | `lire_recommandations` (`outils/lecture/superviseur.ts:107`), `lire_recommandation` | OK | Étapes identiques à l'écran. |
+| Superviseur > Boîte (détail d'une recommandation, section « Fusion ») | Qui a fusionné la PR et quand : autopilote, vous depuis le chat, ou à la main sur GitHub avec le login ; date et commit de fusion | `superviseur/fusion-auteur.ts` (`lireAuteurFusion`, `synchroniserFusionGithub`), `superviseur/verdict-fusion.ts` | `lire_recommandation` (bloc `fusion` : `origine`, `libelle`, `login`, `commit`), `lire_pull_request` (`outils/lecture/pull-request.ts`) | OK | Fusion à la main : disponible après le passage du suivi des PR (10 minutes) ; avant, l'écran et le chat disent « en cours de synchronisation ». |
 | Superviseur > Pilotage | État des 11 actions par site (statut, dernière exécution, dernier succès, règle d'automatisation) | `superviseur/centre/*` | `lire_centre_pilotage` (`superviseur.ts:778`) | OK | Lu depuis le journal et les tables natives, comme l'écran. |
 | Superviseur > Automatisations | Règles (intervalle, plafond, prochaine exécution, échecs consécutifs) | `centre/automatisation-logic.ts` | `lire_centre_pilotage` | OK | |
 | Superviseur > Journal | Exécutions du centre (statut, coût, déclencheur) | `SeoCentreExecution` | `lire_executions_centre` (`superviseur.ts:899`) | OK | |
@@ -375,6 +382,7 @@ Connexion WordPress (identifiants) | Secrets, `EXCLU` | `SeoWordPressConnection`
 
 Les lignes ci-dessus décrivent l'état constaté pendant l'audit ; les écarts suivants ont ensuite été corrigés (tests de cohérence à côté de chaque outil).
 
+- Qui a fusionné une recommandation et quand (Superviseur > Boîte) : section « Fusion » du détail, bloc `fusion` de `lire_recommandation`, et `lire_pull_request` (fusion malgré un refus du vérificateur signalée). La fusion faite à la main est lue sur GitHub par le suivi des PR (toutes les 10 minutes, lecture seule) : tant que ce n'est pas fait, l'écran et le chat disent « en cours de synchronisation ».
 - Indice de visibilité, trafic estimé, position moyenne, répartition par tranches, mouvements et variations 7/30/90 jours de Positions > Paysage : `lire_indice_visibilite` (écart G1 en grande partie traité ; la part de voix reste absente).
 - F4 / F13 `lire_vue_ensemble_site` : `top3`, `top10`, `positionMoyennePrecedente`, `placesGagneesPositionMoyenne`, CTR et position moyenne Search Console (avec valeurs précédentes).
 - F10 `lire_plafonds` : plafond DataForSEO réel du serveur (`readMonthlyCapUsd`), avec sa source.

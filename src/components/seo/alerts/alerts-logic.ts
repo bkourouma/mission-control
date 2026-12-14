@@ -155,6 +155,9 @@ export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, sit
     case "traffic_drop":
     case "traffic_anomaly":
       return { href: `${base}/trafic`, label: "Voir le trafic", external: false };
+    case "cannibalisation":
+      // Écran des pages qui se disputent un même mot-clé : même sujet, le plus utile pour vérifier l'hypothèse.
+      return { href: `${base}/positions/cannibalisation`, label: "Voir la cannibalisation", external: false };
     case "new_blocking_issue":
       return { href: `${base}/audit/problemes`, label: "Voir les problèmes", external: false };
     case "page_not_indexed":

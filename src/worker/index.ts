@@ -25,7 +25,9 @@ import { refreshKeywordMetrics } from "@/lib/seo/keyword-metrics";
 import { runPendingPurges } from "@/lib/seo/purge";
 import { collectRanks, countOnDemandPending, ingestPending } from "@/lib/seo/rank-collect";
 import { runOnDemandTick } from "@/lib/seo/rank-on-demand";
+import { collectDailyRanks } from "@/lib/seo/rank-daily/collect";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
+import { purgerInstantanes } from "@/lib/seo/page-live/snapshots";
 import { recomputeDueCtrCurves } from "@/lib/seo/rank-ctr-due";
 import { pruneSeoFieldData } from "@/lib/seo/field-retention";
 import { checkCompetitorSitemapsWeekly } from "@/lib/seo/competitors-pages";
@@ -230,6 +232,34 @@ function dataForSeoClient() {
 }
 
 let rankBusy = false;
+
+/**
+ * Relevé quotidien OPTIONNEL des mots-clés prioritaires (désactivé par défaut, activé site par site), à la suite du relevé
+ * hebdomadaire et sous le même verrou. Une exception est journalisée sans jamais bloquer le reste.
+ */
+/** Limites déjà journalisées aujourd'hui (une ligne par site, jour et nombre : pas de répétition toutes les 10 minutes). */
+const dailyLimitLogged = new Set<string>();
+
+async function dailyRankPass(client: ReturnType<typeof dataForSeoClient>, weeklyState: string) {
+  if (!client || weeklyState === "paused" || weeklyState === "not_configured") return;
+  try {
+    const d = await collectDailyRanks({ client });
+    if (d.posted) log(`📅 ${d.posted} relevé(s) quotidien(s) de position demandé(s) à DataForSEO`);
+    if (d.uncertain) log(`⚠ ${d.uncertain} relevé(s) quotidien(s) à la création incertaine : retrouvés au prochain passage`);
+    if (d.failed) log(`✗ ${d.failed} relevé(s) quotidien(s) refusé(s) par DataForSEO`);
+    for (const l of d.limited) {
+      const key = `${new Date().toISOString().slice(0, 10)}|${l.siteId}|${l.limitedBy}|${l.notLaunched}`;
+      if (dailyLimitLogged.has(key)) continue;
+      if (dailyLimitLogged.size > 500) dailyLimitLogged.clear();
+      dailyLimitLogged.add(key);
+      log(`⏸ Relevé quotidien limité (${l.limitedBy}) : ${l.notLaunched} relevé(s) non lancé(s) aujourd'hui`);
+    }
+    if (d.error) log(`✗ relevé quotidien de position : ${d.error}`);
+  } catch (err) {
+    log(`✗ relevé quotidien de position : ${(err as Error).message}`);
+  }
+}
+
 /**
  * Relevé des positions (file standard DataForSEO, top 100, mobile + ordinateur), toutes les 10 minutes : récupère les relevés
  * prêts (gratuit) puis envoie ceux de la semaine (lundi UTC) qui manquent. Une seule collecte par mot-clé, appareil, lieu et
@@ -239,13 +269,15 @@ async function rankTick() {
   if (rankBusy) return;
   rankBusy = true;
   try {
-    const r = await collectRanks({ client: dataForSeoClient() });
+    const client = dataForSeoClient();
+    const r = await collectRanks({ client });
     if (r.ingested) log(`🔎 ${r.ingested} relevé(s) de position enregistré(s)`);
     if (r.posted) log(`📤 ${r.posted} relevé(s) de position demandé(s) à DataForSEO (semaine du ${r.weekStart})`);
     if (r.uncertain) log(`⚠ ${r.uncertain} relevé(s) de position à la création incertaine : retrouvés au prochain passage`);
     if (r.failed) log(`✗ ${r.failed} relevé(s) de position refusé(s) par DataForSEO`);
     if (r.state === "paused") log("⏸ Relevés de position en pause : plafond mensuel DataForSEO atteint");
     if (r.error && r.state !== "not_configured") log(`✗ relevé de position : ${r.error}`);
+    await dailyRankPass(client, r.state);
   } catch (err) {
     log(`✗ relevé de position : ${(err as Error).message}`);
   } finally {
@@ -301,6 +333,8 @@ async function retentionTick() {
       log(`🧹 demandes de sites : ${forms.testDeleted} recette(s) et ${forms.realDeleted} demande(s) traitée(s) expirées supprimées`);
     const r = await pruneRankResults({ now: new Date() });
     if (r.updated) log(`🧹 ${r.updated} relevé(s) de position ancien(s) réduit(s) au top 20 et aux concurrents`);
+    const instantanes = await purgerInstantanes();
+    if (instantanes > 0) log(`🧹 ${instantanes} instantané(s) de page de plus de 90 jours supprimé(s)`);
   } catch (err) {
     log(`✗ rétention des relevés : ${(err as Error).message}`);
   } finally {

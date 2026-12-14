@@ -14,6 +14,7 @@ import {
   alertRuleUpdateSchema,
   alertStatusUpdateSchema,
   canAddAlertRule,
+  cannibalisationKey,
   competitorAheadKey,
   countsAsOpen,
   customAlertKey,
@@ -50,8 +51,8 @@ describe("alertes jamais poussées (ni WhatsApp ni e-mail)", () => {
 });
 
 describe("constantes des alertes", () => {
-  it("compte 9 types par défaut, plus custom et digest", () => {
-    expect(DEFAULT_ALERT_KINDS).toHaveLength(9);
+  it("compte 10 types par défaut, plus custom et digest", () => {
+    expect(DEFAULT_ALERT_KINDS).toHaveLength(10);
     expect([...ALERT_KINDS]).toEqual([...DEFAULT_ALERT_KINDS, "custom", "digest"]);
   });
 
@@ -91,6 +92,8 @@ describe("constantes des alertes", () => {
   it("les réglages par défaut suivent le cahier des charges", () => {
     expect(DEFAULT_SITE_ALERT_SETTINGS).toMatchObject({
       positionDropPlaces: 5,
+      cannibalisation: true,
+      cannibalisationPlaces: 10,
       trafficDropPct: 30,
       trafficMinClicks: 20,
       newKeywordMinImpressions: 10,
@@ -129,6 +132,14 @@ describe("siteAlertSettingsUpdateSchema", () => {
 
   it("refuse un champ inconnu", () => {
     expect(siteAlertSettingsUpdateSchema.safeParse({ positionDropPlaces: 5, truc: 1 }).success).toBe(false);
+  });
+
+  it("borne les places de la cannibalisation de 1 à 100", () => {
+    for (const [v, ok] of [[0, false], [1, true], [10, true], [100, true], [101, false], [2.5, false]] as const) {
+      expect(siteAlertSettingsUpdateSchema.safeParse({ cannibalisationPlaces: v }).success).toBe(ok);
+    }
+    expect(siteAlertSettingsUpdateSchema.safeParse({ cannibalisation: false }).success).toBe(true);
+    expect(siteAlertSettingsUpdateSchema.safeParse({ cannibalisation: "oui" }).success).toBe(false);
   });
 
   it("borne les places de 1 à 100", () => {
@@ -512,6 +523,21 @@ describe("clés de dédoublonnage", () => {
       expect(leaveTop10Key({ ...o, device: "mobile" })).not.toBe(leaveTop10Key(o));
       expect(leaveTop10Key({ ...o, weekStart: "2026-10-26" })).not.toBe(leaveTop10Key(o));
       expect(leaveTop10Key(o)).not.toBe(positionDropKey(o));
+    });
+  });
+
+  describe("cannibalisationKey", () => {
+    const o = { siteId: "s1", keywordId: "k1", device: "mobile" as const, changeDate: "2026-11-30" };
+    it("donne la clé attendue, sans « : » dans les morceaux variables", () => {
+      expect(cannibalisationKey(o)).toBe("seo:cannibalisation:s1:k1:mobile:2026-11-30");
+      expect(cannibalisationKey(o).split(":")).toHaveLength(6);
+    });
+    it("est stable et change avec chaque paramètre", () => {
+      expect(cannibalisationKey({ ...o })).toBe(cannibalisationKey(o));
+      expect(cannibalisationKey({ ...o, siteId: "s2" })).not.toBe(cannibalisationKey(o));
+      expect(cannibalisationKey({ ...o, keywordId: "k2" })).not.toBe(cannibalisationKey(o));
+      expect(cannibalisationKey({ ...o, device: "desktop" })).not.toBe(cannibalisationKey(o));
+      expect(cannibalisationKey({ ...o, changeDate: "2026-12-07" })).not.toBe(cannibalisationKey(o));
     });
   });
 

@@ -20,7 +20,7 @@ export const lireAlertesSeo = definirOutil({
   groupe: "alertes-rapports",
   libelle: "Alertes SEO",
   description:
-    "Lit les alertes SEO des sites (chute de position, page en erreur, baisse de trafic, nouveau problème bloquant, concurrent passé devant…). " +
+    "Lit les alertes SEO des sites (chute de position, page en erreur, baisse de trafic, nouveau problème bloquant, concurrent passé devant, cannibalisation possible…). " +
     "Renvoie le nombre d'alertes par type et par gravité (critical, warning, info), puis une liste bornée (id, site, type, gravité, titre court, " +
     "dates de premier et dernier constat, statut) triée de la plus récemment vue à la plus ancienne, et le nombre de règles d'alerte " +
     "personnalisées actives. Quand un seul site est visé (siteId ou site de la conversation), renvoie aussi `regles` (règles personnalisées d'alerte de positions avec leur identifiant : " +
@@ -125,9 +125,11 @@ export const lireAlertesSeo = definirOutil({
                       trafficDrop: lignesReglages.trafficDrop,
                       newBlockingIssue: lignesReglages.newBlockingIssue,
                       competitorAhead: lignesReglages.competitorAhead,
+                      cannibalisation: lignesReglages.cannibalisation,
                       weeklyDigest: lignesReglages.weeklyDigest,
                       taskReminders: lignesReglages.taskReminders,
                       positionDropPlaces: lignesReglages.positionDropPlaces,
+                      cannibalisationPlaces: lignesReglages.cannibalisationPlaces,
                       trafficDropPct: lignesReglages.trafficDropPct,
                       trafficMinClicks: lignesReglages.trafficMinClicks,
                       newKeywordMinImpressions: lignesReglages.newKeywordMinImpressions,

@@ -83,6 +83,14 @@ const SEEDS: Seed[] = [
     notified: true,
   },
   {
+    kind: "cannibalisation", severity: "warning", status: "OPEN", subject: "casque velo ville", seenHoursAgo: d(7),
+    title: "Cannibalisation possible sur « casque velo ville » (mobile) : la page classée n'est plus /casques, position 4 vers 18",
+    detail: {
+      before: 4, after: 18, unit: "place", device: "mobile", keyword: "casque velo ville", page: "https://velos-demo.example/blog/choisir-casque",
+      note: "Page cible : /casques. Page classée : /blog/choisir-casque, depuis la semaine du 2026-11-30. Position avant le changement : 4 ; relevés suivants : 17 (semaine du 2026-11-30), 18 (semaine du 2026-12-07). Hypothèse à vérifier : une autre page du site semble prendre la place de la page cible ; ce n'est pas une preuve de cause.",
+    },
+  },
+  {
     kind: "new_blocking_issue", severity: "critical", status: "SEEN", subject: "Balise noindex", seenHoursAgo: d(10),
     title: "Nouveau problème bloquant : balise noindex sur des pages de catégorie",
     detail: {

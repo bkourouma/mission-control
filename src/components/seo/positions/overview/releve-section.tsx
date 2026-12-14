@@ -7,6 +7,7 @@ import { InfoTip } from "@/components/seo/ui/info-tip";
 import type { ReleveRun } from "@/lib/seo/rank-releve-types";
 import { finishedRunIds } from "./releve-logic";
 import { ReleveNow } from "./releve-now";
+import { ReleveQuotidien } from "./releve-quotidien";
 import { ReleveStatus } from "./releve-status";
 import { useReleveState } from "./use-releve-state";
 
@@ -41,6 +42,7 @@ export function ReleveSection({ siteId }: { siteId: string }) {
       </h3>
       <ReleveNow siteId={siteId} state={state} onLaunched={() => void refresh()} />
       <ReleveStatus state={state} error={error} />
+      <ReleveQuotidien siteId={siteId} />
     </div>
   );
 }

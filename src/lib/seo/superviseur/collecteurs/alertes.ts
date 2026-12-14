@@ -18,6 +18,7 @@ function kindOf(type: string, site: Pick<CollectSite, "hasWordPress">): Recommen
     case "position_drop":
     case "leave_top10":
     case "competitor_ahead":
+    case "cannibalisation":
     case "new_keywords":
       return contentKind(site);
     default:
@@ -54,6 +55,8 @@ function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetai
       return `Le mot-clé « ${subject} » est sorti du top 10 : renforcez le contenu de la page visée.`;
     case "competitor_ahead":
       return `Un concurrent est passé devant vous sur « ${subject} » : améliorez votre page pour reprendre l'avantage.`;
+    case "cannibalisation":
+      return `Une autre page du site semble prendre la place de la page cible sur « ${subject} » : vérifiez le maillage interne et le contenu des deux pages avant d'agir.`;
     case "new_keywords":
       return `De nouvelles requêtes entrent dans le top 10 (${subject}) : consolidez les pages concernées.`;
     case "traffic_drop":

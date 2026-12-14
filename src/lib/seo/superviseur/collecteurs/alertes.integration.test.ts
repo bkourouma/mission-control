@@ -103,6 +103,23 @@ describe("collecteAlertes", () => {
     expect(r.candidates.filter((x) => x.kind === "EXTERNAL_MANUAL")).toHaveLength(2); // traffic_drop et custom
   });
 
+  it("cannibalisation possible : action de contenu, phrase prudente, jamais présentée comme certaine", async () => {
+    const site = await mkSite();
+    const a = await mkAlert(site.id, {
+      kind: "cannibalisation",
+      dedupKey: `seo:cannibalisation:${site.id}:k1:mobile:2026-11-30`,
+      subject: "casque velo ville",
+      title: "Cannibalisation possible sur « casque velo ville » (mobile) : la page classée n'est plus /casques, position 4 vers 18",
+      detail: JSON.stringify({ before: 4, after: 18, unit: "place", device: "mobile", keyword: "casque velo ville", page: "https://exemple.com/blog/choisir-casque" }),
+    });
+    const r = await mod.collecteAlertes(ctxOf(site.id));
+    const c = r.candidates.find((x) => x.sourceRef === a.id)!;
+    expect(c.kind).toBe("CODE"); // site sans WordPress, comme les alertes de positions
+    expect(c.detail).toContain("semble prendre la place de la page cible");
+    expect(c.detail).toContain("vérifiez le maillage interne");
+    expect(c.rationale).toBe("Avant : 4 place ; après : 18 place");
+  });
+
   it("variation inhabituelle du trafic : une baisse devient une action manuelle avec sa phrase, une hausse n'en donne aucune", async () => {
     const site = await mkSite();
     const baisse = await mkAlert(site.id, {

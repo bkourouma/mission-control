@@ -34,12 +34,12 @@ export const GROUPES_OUTILS = definir([
   },
   {
     nom: "positions-mots-cles",
-    libelle: "Positions Google, indice de visibilité (pourquoi il baisse), historique d'un mot-clé, relevés à confirmer ; ajout, retrait et remise en suivi des mots-clés.",
+    libelle: "Positions Google, indice de visibilité (pourquoi il baisse), historique d'un mot-clé (avec ses pages classées), changements de page classée par Google (quand et vers quelle page), relevés à confirmer ; ajout, retrait et remise en suivi des mots-clés.",
     toujoursCharge: false,
   },
   {
     nom: "trafic-audit",
-    libelle: "Trafic, Search Console, visites, audit technique, vitesse, données structurées, indexation, YouTube ; annotations des courbes.",
+    libelle: "Trafic, Search Console, visites, audit technique, vitesse, données structurées, indexation, lecture en direct d'une page et comparaison de deux pages, YouTube ; annotations des courbes.",
     toujoursCharge: false,
   },
   {
@@ -49,7 +49,7 @@ export const GROUPES_OUTILS = definir([
   },
   {
     nom: "recommandations",
-    libelle: "Une recommandation en détail ; création, application, rejet, réouverture, marquage « faite ».",
+    libelle: "Une recommandation en détail (qui a fusionné sa pull request et quand) ; lecture d'une pull request (fichiers, diff, fusionnée par qui et quand, verdict du vérificateur) ; création, application, rejet, réouverture, marquage « faite ».",
     toujoursCharge: false,
   },
   {

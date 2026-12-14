@@ -5,6 +5,15 @@ import "dotenv/config";
 import { resetTwoFactor } from "@/lib/auth-config";
 import { prisma } from "@/lib/db";
 
-await resetTwoFactor();
-console.log("Double authentification réinitialisée. Reconnecte-toi : le dashboard te proposera d'en enrôler une nouvelle.");
-await prisma.$disconnect();
+// Pas d'« await » au niveau racine : tsx compile ce fichier en CommonJS (package.json sans "type": "module") et refuse alors de le lancer.
+async function main(): Promise<void> {
+  await resetTwoFactor();
+  console.log("Double authentification réinitialisée. Reconnecte-toi : le dashboard te proposera d'en enrôler une nouvelle.");
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

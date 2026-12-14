@@ -22,9 +22,18 @@ if (Number.isNaN(depuis.getTime()) || !Number.isInteger(max) || max <= 0) {
 }
 const execute = process.argv.includes("--execute");
 
-const bilan = await reconstituerAnnotationsDeploiement({ siteId: arg("site"), depuis, maxParSite: max, seche: !execute });
-console.log(execute ? "Reconstitution exécutée." : "Simulation (ajoutez --execute pour écrire).");
-console.log(JSON.stringify({ sites: bilan.sites, examinees: bilan.examinees, creees: bilan.creees, dejaPresentes: bilan.dejaPresentes, erreurs: bilan.erreurs }, null, 2));
-for (const a of bilan.aCreer) console.log(`${execute ? "créée" : "à créer"} : ${a.date} ${a.depot}#${a.numero} ${a.titre}`);
-await prisma.$disconnect();
-if (bilan.erreurs.length > 0) process.exitCode = 2;
+// Pas d'« await » au niveau racine : tsx compile ce fichier en CommonJS (package.json sans "type": "module") et refuse alors de le lancer.
+async function main(): Promise<void> {
+  const bilan = await reconstituerAnnotationsDeploiement({ siteId: arg("site"), depuis, maxParSite: max, seche: !execute });
+  console.log(execute ? "Reconstitution exécutée." : "Simulation (ajoutez --execute pour écrire).");
+  console.log(JSON.stringify({ sites: bilan.sites, examinees: bilan.examinees, creees: bilan.creees, dejaPresentes: bilan.dejaPresentes, erreurs: bilan.erreurs }, null, 2));
+  for (const a of bilan.aCreer) console.log(`${execute ? "créée" : "à créer"} : ${a.date} ${a.depot}#${a.numero} ${a.titre}`);
+  if (bilan.erreurs.length > 0) process.exitCode = 2;
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

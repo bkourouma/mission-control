@@ -3,8 +3,8 @@
  * troncature d'adresse, ligne de métadonnées d'une carte. Testée dans list-components.test.ts.
  */
 import { DISMISS_REASON_MAX_CHARS, EFFORT_LABELS, KIND_LABELS, SOURCE_LABELS } from "@/lib/seo/superviseur/types";
-import { ageLabel, seenLabel } from "./logic";
-import type { RecommendationDto } from "./types";
+import { ageLabel, dateTimeLabel, seenLabel } from "./logic";
+import type { FusionDto, RecommendationDto } from "./types";
 
 /** Coût en dollars à la française (« 1,25 $ ») ; nul ou absent : chaîne vide. */
 export function costLabel(costUsd: number | null | undefined): string {
@@ -71,4 +71,16 @@ export function integrationBranchUrl(prUrl: string | null | undefined, branch: s
   const m = /^\/([^/]+)\/([^/]+)\/pull\/\d+\/?$/.exec(url.pathname);
   if (!m) return null;
   return `https://github.com/${m[1]}/${m[2]}/tree/${segments.map(encodeURIComponent).join("/")}`;
+}
+
+/**
+ * Lignes de la section « Fusion » (terme, valeur, police mono ou non), dans l'ordre d'affichage.
+ * Date seulement quand elle est connue (jamais pour « en cours de synchronisation ») ; commit sur 7 caractères.
+ */
+export function fusionLines(fusion: FusionDto): { terme: string; valeur: string; mono?: boolean }[] {
+  const lignes: { terme: string; valeur: string; mono?: boolean }[] = [];
+  if (fusion.origine !== "INCONNUE" && fusion.le) lignes.push({ terme: "Fusionnée le", valeur: dateTimeLabel(fusion.le) });
+  lignes.push({ terme: fusion.origine === "INCONNUE" ? "Auteur" : "Par", valeur: fusion.libelle });
+  if (fusion.commit) lignes.push({ terme: "Commit", valeur: fusion.commit.slice(0, 7), mono: true });
+  return lignes;
 }

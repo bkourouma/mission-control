@@ -1336,6 +1336,7 @@ export const CHAMPS_MODELES = {
       verifiedAt: "date?",
       baselineSnapshot: "texte?",
       mergedBy: "texte?",
+      mergedByLogin: "texte?",
       mergedAt: "date?",
       mergeCommitSha: "texte?",
       deployState: "texte?",

@@ -25,6 +25,7 @@ import { lirePublicationsSeo } from "./publications";
 import { lireRapportsSeo } from "./rapports";
 import { lireDocumentsRedaction, lireOriginalite } from "./redaction";
 import { lireRunClaude, lireRunsClaude, lireSessionsClaude } from "./runs-claude";
+import { lirePullRequestOutil } from "./pull-request";
 import { lireSearchConsole } from "./search-console";
 import { lireVueEnsembleSite, listerSites } from "./sites";
 import { lireCentrePilotage, lireExecutionsCentre, lirePassagesSuperviseur, lireRecommandation, lireRecommandations } from "./superviseur";
@@ -43,6 +44,7 @@ export const OUTILS_LECTURE: readonly OutilChat[] = [
   lireExecutionsCentre,
   lirePassagesSuperviseur,
   lireAutopilote,
+  lirePullRequestOutil,
   // Positions, Search Console, trafic
   lirePositions,
   lireHistoriqueMotCle,

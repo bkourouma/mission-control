@@ -1970,6 +1970,7 @@ model AutopilotRecState {
   verifiedAt       DateTime?
   baselineSnapshot String? // JSON : état des pages clés AVANT la fusion (référence du contrôle en ligne)
   mergedBy         String? // AUTOPILOT | USER
+  mergedByLogin    String? // login GitHub de la personne qui a cliqué « fusionner » (fusion faite à la main, lue sur GitHub par le suivi des PR)
   mergedAt         DateTime?
   mergeCommitSha   String?
   deployState      String? // WAITING | RUNNING | SUCCEEDED | FAILED | TIMEOUT | NO_WORKFLOW

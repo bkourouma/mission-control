@@ -159,6 +159,23 @@ describe("lire_recommandation", () => {
     expect(ok.ok).toBe(true);
   });
 
+  it("dit qui a fusionné et quand (fusion à la main sur GitHub, puis autopilote, puis non fusionnée)", async () => {
+    const quand = new Date("2026-12-10T09:00:00.000Z");
+    const manuelle = (await reco(alpha, 70, { status: "MERGED", prNumber: 70, prState: "MERGED" })).id;
+    await base.prisma.autopilotRecState.create({ data: { recommendationId: manuelle, mergedBy: "USER", mergedAt: quand, mergedByLogin: "octocat", mergeCommitSha: "abc123" } });
+    const d = await donneesDe<{ autopilote: { fusion: Record<string, unknown> } }>(lireRecommandation, { id: manuelle }, base.contexte());
+    expect(d.autopilote.fusion).toMatchObject({ par: "USER", le: quand.toISOString(), origine: "GITHUB", login: "octocat", commit: "abc123" });
+    expect(d.autopilote.fusion.libelle).toContain("octocat");
+
+    const auto = (await reco(alpha, 71, { status: "MERGED", prNumber: 71, prState: "MERGED" })).id;
+    await base.prisma.autopilotRecState.create({ data: { recommendationId: auto, mergedBy: "AUTOPILOT", mergedAt: quand, mergeCommitSha: "def456" } });
+    const a = await donneesDe<{ autopilote: { fusion: Record<string, unknown> } }>(lireRecommandation, { id: auto }, base.contexte());
+    expect(a.autopilote.fusion).toMatchObject({ par: "AUTOPILOT", origine: "AUTOPILOTE", login: null });
+
+    const d2 = await donneesDe<{ autopilote: { fusion: Record<string, unknown> } }>(lireRecommandation, { id: recBeta }, base.contexte());
+    expect(d2.autopilote.fusion).toMatchObject({ par: null, le: null, origine: null, libelle: null, login: null, commit: null });
+  });
+
   it("n'expose pas un secret de la dernière erreur", async () => {
     const failed = await base.prisma.seoRecommendation.findFirstOrThrow({ where: { siteId: alpha, status: "FAILED" }, select: { id: true } });
     const l = await lancerComplet(lireRecommandation, { id: failed.id }, base.contexte());

@@ -2,7 +2,8 @@
  * Ce que les étapes de fusion, de déploiement et de retour arrière ont besoin de savoir d'un site : son dépôt GitHub relié et son domaine.
  * Le pont entre le site et le dépôt est `keywordSiteKey` (ProjectRepo.siteId), comme pour les exécuteurs du superviseur.
  */
-import { prisma } from "@/lib/db";
+import type { PrismaClient } from "@/generated/prisma/client";
+import { prisma as prismaParDefaut } from "@/lib/db";
 import { keywordSiteKey } from "../site-keywords";
 
 export interface SiteRepoInfo {
@@ -16,7 +17,8 @@ export interface SiteRepoInfo {
 }
 
 /** Dépôt et domaine d'un site, ou null si le site n'existe plus ou n'a pas de dépôt relié. */
-export async function findSiteRepo(siteId: string): Promise<SiteRepoInfo | null> {
+export async function findSiteRepo(siteId: string, client: Pick<PrismaClient, "site" | "projectRepo"> = prismaParDefaut): Promise<SiteRepoInfo | null> {
+  const prisma = client;
   const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, domain: true, umamiWebsiteId: true } });
   if (!site) return null;
   const repo = await prisma.projectRepo.findFirst({ where: { siteId: keywordSiteKey(site) }, select: { fullName: true, defaultBranch: true } });

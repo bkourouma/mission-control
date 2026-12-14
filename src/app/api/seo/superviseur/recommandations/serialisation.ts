@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db";
 import { redactSecrets } from "@/lib/claude-run-events";
 import type { ActionRun } from "@/lib/seo/superviseur/journal";
 import type { Recommendation } from "@/lib/seo/superviseur/types";
-import type { ActionRunDto, RecommendationDto, SiteRefDto } from "@/components/seo/superviseur/types";
+import type { AuteurFusion } from "@/lib/seo/superviseur/fusion-auteur";
+import type { ActionRunDto, FusionDto, RecommendationDto, SiteRefDto } from "@/components/seo/superviseur/types";
 
 /** Conversions vers les DTO JSON de l'écran (dates en texte ISO, site joint, secrets masqués à la lecture). */
 
@@ -54,5 +55,22 @@ export function toActionRunDto(r: ActionRun): ActionRunDto {
     finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
     log: redactSecrets(r.log),
     costUsd: r.costUsd,
+  };
+}
+
+const FUSION_TEXTE_MAX = 60;
+const borne = (t: string): string => redactSecrets(t).slice(0, FUSION_TEXTE_MAX);
+
+/** Auteur de la fusion en DTO : date en ISO, login (et libellé qui le contient) masqués puis bornés à 60 caractères. */
+export function toFusionDto(auteur: AuteurFusion | null): FusionDto | null {
+  if (!auteur) return null;
+  const login = auteur.login === null ? null : borne(auteur.login);
+  return {
+    origine: auteur.origine,
+    // Le libellé de l'origine GITHUB embarque le login : il est donc borné plus largement (texte fixe + login borné).
+    libelle: redactSecrets(auteur.libelle).slice(0, FUSION_TEXTE_MAX + 80),
+    login,
+    le: auteur.le ? auteur.le.toISOString() : null,
+    commit: auteur.commit,
   };
 }

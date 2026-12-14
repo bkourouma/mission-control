@@ -2,6 +2,8 @@
 
 Date de l'audit : 2026-12-14. Branche : `orch/2026-12-14-chat-parite`. Audit initial en lecture seule du code (aucune donnée réelle lue). Les statuts ci-dessous sont à l'état APRÈS le lot : les outils `lire_indice_visibilite`, `lire_vue_ensemble_site`, `lire_plafonds` et `lire_audit_technique` ont été comparés à l'écran par des tests automatiques sur base temporaire (`indice-visibilite.test.ts`, `sites.test.ts`, `depenses.test.ts`, `audit.test.ts`) ; les autres statuts viennent de la lecture du code, sans test de cohérence avec l'écran.
 
+Mise à jour du 2026-12-14 (branche `orch/2026-12-14-pages-pr-lot-c`) : ligne « Qui a fusionné et quand » de Superviseur > Boîte (section 18) et outil `lire_pull_request` ; voir « Corrections livrées dans ce lot ».
+
 ## But
 
 Le chat « superviseur » (`src/lib/seo/chat/**`) doit pouvoir lire toute information visible sur les écrans du dashboard, avec les mêmes chiffres, pour répondre à des questions comme « pourquoi telle métrique baisse ? ». Ce document dresse, écran par écran, la correspondance entre chaque indicateur affiché, la fonction serveur qui le calcule et l'outil du chat qui le renvoie (ou `AUCUN`).
@@ -290,6 +292,7 @@ Calcul : `ai-visibility/scores.ts` (`summarize`, `scoreByModel`, `shareOfVoice`,
 | Écran | Indicateur affiché | Fonction de calcul (fichier) | Outil du chat | Statut | Remarque |
 |---|---|---|---|---|---|
 | Superviseur > Boîte | Recommandations par étape (à décider, en cours, prêt à fusionner, terminé, rejeté) | `superviseur/store.ts` | `lire_recommandations` (`outils/lecture/superviseur.ts:107`), `lire_recommandation` | OK | Étapes identiques à l'écran. |
+| Superviseur > Boîte (détail d'une recommandation, section « Fusion ») | Qui a fusionné la PR et quand : autopilote, vous depuis le chat, ou à la main sur GitHub avec le login ; date et commit de fusion | `superviseur/fusion-auteur.ts` (`lireAuteurFusion`, `synchroniserFusionGithub`), `superviseur/verdict-fusion.ts` | `lire_recommandation` (bloc `fusion` : `origine`, `libelle`, `login`, `commit`), `lire_pull_request` (`outils/lecture/pull-request.ts`) | OK | Fusion à la main : disponible après le passage du suivi des PR (10 minutes) ; avant, l'écran et le chat disent « en cours de synchronisation ». |
 | Superviseur > Pilotage | État des 11 actions par site (statut, dernière exécution, dernier succès, règle d'automatisation) | `superviseur/centre/*` | `lire_centre_pilotage` (`superviseur.ts:778`) | OK | Lu depuis le journal et les tables natives, comme l'écran. |
 | Superviseur > Automatisations | Règles (intervalle, plafond, prochaine exécution, échecs consécutifs) | `centre/automatisation-logic.ts` | `lire_centre_pilotage` | OK | |
 | Superviseur > Journal | Exécutions du centre (statut, coût, déclencheur) | `SeoCentreExecution` | `lire_executions_centre` (`superviseur.ts:899`) | OK | |
@@ -376,6 +379,7 @@ Connexion WordPress (identifiants) | Secrets, `EXCLU` | `SeoWordPressConnection`
 
 Les lignes ci-dessus décrivent l'état constaté pendant l'audit ; les écarts suivants ont ensuite été corrigés (tests de cohérence à côté de chaque outil).
 
+- Qui a fusionné une recommandation et quand (Superviseur > Boîte) : section « Fusion » du détail, bloc `fusion` de `lire_recommandation`, et `lire_pull_request` (fusion malgré un refus du vérificateur signalée). La fusion faite à la main est lue sur GitHub par le suivi des PR (toutes les 10 minutes, lecture seule) : tant que ce n'est pas fait, l'écran et le chat disent « en cours de synchronisation ».
 - Indice de visibilité, trafic estimé, position moyenne, répartition par tranches, mouvements et variations 7/30/90 jours de Positions > Paysage : `lire_indice_visibilite` (écart G1 en grande partie traité ; la part de voix reste absente).
 - F4 / F13 `lire_vue_ensemble_site` : `top3`, `top10`, `positionMoyennePrecedente`, `placesGagneesPositionMoyenne`, CTR et position moyenne Search Console (avec valeurs précédentes).
 - F10 `lire_plafonds` : plafond DataForSEO réel du serveur (`readMonthlyCapUsd`), avec sa source.

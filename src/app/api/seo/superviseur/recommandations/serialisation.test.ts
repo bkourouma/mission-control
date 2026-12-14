@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
-import { toActionRunDto, toRecommendationDto } from "./serialisation";
+import { toActionRunDto, toFusionDto, toRecommendationDto } from "./serialisation";
 
 const D = new Date("2026-10-27T10:00:00.000Z");
 const SECRET = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
@@ -43,5 +43,24 @@ describe("masquage des secrets à la lecture", () => {
     expect(dto.log).not.toContain(SECRET);
     expect(dto.log).toContain("[masqué]");
     expect(dto.log).toContain("fin");
+  });
+});
+
+describe("toFusionDto", () => {
+  it("pas de fusion : null", () => {
+    expect(toFusionDto(null)).toBeNull();
+  });
+  it("date en ISO, login conservé", () => {
+    const dto = toFusionDto({ origine: "GITHUB", libelle: "À la main, sur GitHub, par octocat", login: "octocat", le: D, commit: "abc1234" });
+    expect(dto).toEqual({ origine: "GITHUB", libelle: "À la main, sur GitHub, par octocat", login: "octocat", le: "2026-10-27T10:00:00.000Z", commit: "abc1234" });
+  });
+  it("date inconnue : null", () => {
+    expect(toFusionDto({ origine: "INCONNUE", libelle: "x", login: null, le: null, commit: null })?.le).toBeNull();
+  });
+  it("login masqué s'il ressemble à un secret, et borné à 60 caractères", () => {
+    const dto = toFusionDto({ origine: "GITHUB", libelle: `par ${SECRET}`, login: SECRET, le: D, commit: null });
+    expect(JSON.stringify(dto)).not.toContain(SECRET);
+    expect(dto?.login).toBe("[masqué]");
+    expect(toFusionDto({ origine: "GITHUB", libelle: "x", login: "a".repeat(100), le: D, commit: null })?.login).toHaveLength(60);
   });
 });

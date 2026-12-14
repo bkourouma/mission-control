@@ -8,10 +8,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ACTION_RUN_STATUS_LABELS, EFFORT_LABELS, KIND_LABELS, PRIORITY_LABELS, SOURCE_LABELS } from "@/lib/seo/superviseur/types";
 import { ActionButtons } from "./action-buttons";
 import { PriorityBadge, StatusBadge } from "./badges";
-import { costLabel, durationLabel } from "./detail-logic";
+import { costLabel, durationLabel, fusionLines } from "./detail-logic";
 import { ageLabel, dateTimeLabel, hasTrackingLinks, isNoChangeReason, seenLabel } from "./logic";
 import { safeHttpUrl, TrackingLinks } from "./tracking-links";
-import type { ActionRunDto, RecommendationDetailDto, RecommendationDto } from "./types";
+import type { ActionRunDto, FusionDto, RecommendationDetailDto, RecommendationDto } from "./types";
 
 export interface DetailPanelProps {
   open: boolean;
@@ -87,6 +87,19 @@ function Facts({ rec, now }: { rec: RecommendationDto; now?: Date }) {
   );
 }
 
+function FusionFacts({ fusion }: { fusion: FusionDto }) {
+  return (
+    <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+      {fusionLines(fusion).map((l) => (
+        <div key={l.terme} className="contents">
+          <dt className="text-muted-foreground">{l.terme}</dt>
+          <dd className={l.mono ? "break-words font-mono" : "break-words"}>{l.valeur}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function Body({ detail, props }: { detail: RecommendationDetailDto; props: DetailPanelProps }) {
   const { recommendation: rec, runs } = detail;
   const page = safeHttpUrl(rec.pageUrl);
@@ -127,6 +140,11 @@ export function Body({ detail, props }: { detail: RecommendationDetailDto; props
       <Section title="Caractéristiques">
         <Facts rec={rec} now={props.now} />
       </Section>
+      {detail.fusion && (
+        <Section title="Fusion">
+          <FusionFacts fusion={detail.fusion} />
+        </Section>
+      )}
       {rec.status === "DISMISSED" && rec.dismissReason?.trim() && (
         <Section title="Motif du rejet">
           <p className="whitespace-pre-wrap break-words text-sm">{rec.dismissReason}</p>

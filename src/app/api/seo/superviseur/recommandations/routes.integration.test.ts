@@ -262,6 +262,37 @@ describe("GET /recommandations/[id]", () => {
     expect(body.runs[1].status).toBe("FAILED");
   });
 
+  describe("fusion", () => {
+    const fusionDe = async (id: string) => (await json<RecommendationDetailDto>(await detailRoute.GET(get(), ctx(id)))).fusion;
+    const fusionner = async (id: string, etat: Record<string, unknown>) => {
+      await db.prisma.seoRecommendation.update({ where: { id }, data: { prNumber: 7, prState: "MERGED", status: "MERGED" } });
+      if (Object.keys(etat).length) await db.prisma.autopilotRecState.create({ data: { recommendationId: id, ...etat } });
+    };
+
+    it("sans fusion : null", async () => {
+      expect(await fusionDe(seed.ids.a1)).toBeNull();
+    });
+    it("fusion à la main sur GitHub : origine, login, date et commit", async () => {
+      await fusionner(seed.ids.a1, { mergedBy: "USER", mergedByLogin: "octocat", mergedAt: T(20), mergeCommitSha: "abcdef0123456789" });
+      expect(await fusionDe(seed.ids.a1)).toMatchObject({ origine: "GITHUB", login: "octocat", le: T(20).toISOString(), commit: "abcdef0123456789" });
+      expect((await fusionDe(seed.ids.a1))?.libelle).toContain("octocat");
+    });
+    it("fusion demandée dans le chat : événement MERGED d'acteur USER", async () => {
+      await fusionner(seed.ids.a1, { mergedBy: "AUTOPILOT", mergedAt: T(20), mergeCommitSha: "abc1234" });
+      await db.prisma.autopilotEvent.create({ data: { recommendationId: seed.ids.a1, type: "MERGED", actor: "USER", message: "Fusion demandée dans le chat." } });
+      expect(await fusionDe(seed.ids.a1)).toMatchObject({ origine: "CHAT", login: null });
+    });
+    it("fusion automatique de l'autopilote", async () => {
+      await fusionner(seed.ids.a1, { mergedBy: "AUTOPILOT", mergedAt: T(20), mergeCommitSha: "abc1234" });
+      await db.prisma.autopilotEvent.create({ data: { recommendationId: seed.ids.a1, type: "MERGED", actor: "AUTOPILOT", message: "Fusion automatique." } });
+      expect(await fusionDe(seed.ids.a1)).toMatchObject({ origine: "AUTOPILOTE", le: T(20).toISOString() });
+    });
+    it("pull request fusionnée sans état : INCONNUE, sans date", async () => {
+      await fusionner(seed.ids.a1, {});
+      expect(await fusionDe(seed.ids.a1)).toMatchObject({ origine: "INCONNUE", login: null, le: null });
+    });
+  });
+
   it("sans exécution : journal vide", async () => {
     const body = await json<RecommendationDetailDto>(await detailRoute.GET(get(), ctx(seed.ids.a1)));
     expect(body.runs).toEqual([]);

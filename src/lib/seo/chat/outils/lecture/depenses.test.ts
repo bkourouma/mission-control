@@ -117,7 +117,7 @@ describe("outils dépenses et plafonds (base réelle)", () => {
         mois: "2026-12",
         iaMensuel: { plafondUsd: 30, source: "valeur par defaut du code" },
         chat: { plafondUsd: 10, source: "valeur par defaut du code" },
-        dataForSeo: { plafondParDefautUsd: 50 },
+        dataForSeo: { plafondUsd: 50, plafondParDefautDuCodeUsd: 50, source: "valeur par defaut du code" },
         autopilote: { source: "valeurs par defaut du code", budgetClaudeModeApi: { plafondUsd: 150 }, budgetClaudeModeAbonnement: { plafondUsd: 300 }, limitesParSite: { prOuvertes: 5 } },
       });
       expect(d).not.toHaveProperty("siteVise");
@@ -131,7 +131,7 @@ describe("outils dépenses et plafonds (base réelle)", () => {
       expect(d).toMatchObject({
         iaMensuel: { consommeUsd: 1.95, plafondUsd: 5, resteUsd: 3.05, niveau: "ok", source: "reglage enregistre" },
         chat: { consommeUsd: 0.75, plafondUsd: 0.8, resteUsd: 0.05, niveau: "alerte", source: "reglage enregistre" },
-        dataForSeo: { consommeUsd: 0.5, resteSurPlafondParDefautUsd: 49.5 },
+        dataForSeo: { consommeUsd: 0.5, plafondUsd: 50, resteSurPlafondUsd: 49.5 },
         autopilote: {
           source: "politique enregistree",
           modeAuthentification: "API",
@@ -140,6 +140,29 @@ describe("outils dépenses et plafonds (base réelle)", () => {
           budgetParSiteUsd: 9,
         },
       });
+    });
+
+    it("lit le plafond DataForSEO réel du serveur (variable d'environnement), comme l'écran", async () => {
+      const avant = process.env.DATAFORSEO_MONTHLY_CAP_USD;
+      try {
+        process.env.DATAFORSEO_MONTHLY_CAP_USD = "80";
+        const d = await donneesDe(lirePlafonds, { siteId: null }, base.contexte());
+        expect(d).toMatchObject({ dataForSeo: { plafondUsd: 80, resteSurPlafondUsd: 79.5, plafondParDefautDuCodeUsd: 50, source: "reglage du serveur" } });
+        // Réglé explicitement à 50 : c'est bien le réglage du serveur, pas le défaut du code.
+        process.env.DATAFORSEO_MONTHLY_CAP_USD = "50";
+        const d50 = await donneesDe(lirePlafonds, { siteId: null }, base.contexte());
+        expect(d50).toMatchObject({ dataForSeo: { plafondUsd: 50, source: "reglage du serveur" } });
+        // Valeur invalide : repli sur le défaut du code.
+        process.env.DATAFORSEO_MONTHLY_CAP_USD = "abc";
+        const dInvalide = await donneesDe(lirePlafonds, { siteId: null }, base.contexte());
+        expect(dInvalide).toMatchObject({ dataForSeo: { plafondUsd: 50, source: "valeur par defaut du code" } });
+        delete process.env.DATAFORSEO_MONTHLY_CAP_USD;
+        const d2 = await donneesDe(lirePlafonds, { siteId: null }, base.contexte());
+        expect(d2).toMatchObject({ dataForSeo: { plafondUsd: 50, source: "valeur par defaut du code" } });
+      } finally {
+        if (avant === undefined) delete process.env.DATAFORSEO_MONTHLY_CAP_USD;
+        else process.env.DATAFORSEO_MONTHLY_CAP_USD = avant;
+      }
     });
 
     it("ajoute la partie site : budget, superviseur et PR ouvertes", async () => {
@@ -176,7 +199,7 @@ describe("outils dépenses et plafonds (base réelle)", () => {
       expect(d.iaMensuel).toMatchObject({ consommeUsd: null, resteUsd: null, plafondUsd: 5 });
       expect(d.iaMensuel.niveau).toBeDefined();
       expect(d.chat).toMatchObject({ consommeUsd: null, resteUsd: null, appels: null });
-      expect(d.dataForSeo).toMatchObject({ consommeUsd: null, requetes: null, resteSurPlafondParDefautUsd: null });
+      expect(d.dataForSeo).toMatchObject({ consommeUsd: null, requetes: null, resteSurPlafondUsd: null });
       expect(d.autopilote.budgetClaudeModeApi).toMatchObject({ consommeUsd: null, resteUsd: null, runs: null });
       const general = await donneesDe<Record<string, Record<string, unknown>>>(lirePlafonds, { siteId: null }, base.contexte({ siteId: null }));
       expect(general.iaMensuel.consommeUsd).toBe(1.95);

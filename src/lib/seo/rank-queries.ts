@@ -421,8 +421,10 @@ async function demandForKeywords(siteId: string, keywords: readonly RankKeyword[
 }
 
 /** Courbe à utiliser pour la série affichée (appareil des réglages) ; standard si aucune courbe calibrée. Ne lève jamais. */
-async function ctrCurveFor(ctx: RankContext, now: Date): Promise<RankCtrCurve> {
-  const chosen = curveForRankDevice(await loadCtrCurves(ctx.site.id, now), ctx.settings.device);
+async function ctrCurveFor(ctx: RankContext, now: Date, readOnly = false): Promise<RankCtrCurve> {
+  // `readOnly` (outils de LECTURE du chat) : courbes ENREGISTRÉES seulement, jamais de recalcul ni d'écriture (`loadCtrCurves` recalcule si > 7 jours).
+  const curves = readOnly ? ((await loadStoredCtrCurves([ctx.site.id])).get(ctx.site.id) ?? null) : await loadCtrCurves(ctx.site.id, now);
+  const chosen = curveForRankDevice(curves, ctx.settings.device);
   if (!chosen) return STANDARD_CURVE;
   return { source: "calibrated", device: chosen.device, sampleImpressions: chosen.sampleImpressions, computedAt: chosen.computedAt, points: chosen.points };
 }
@@ -431,11 +433,11 @@ async function ctrCurveFor(ctx: RankContext, now: Date): Promise<RankCtrCurve> {
  * Jeu de données des écrans Positions : `loadRankDataset` + courbe de taux de clic du site + demande d'après les impressions des
  * mots-clés sans volume. Jamais d'échec à cause de l'estimation (repli : courbe standard, aucune demande).
  */
-export async function loadEstimatedRankDataset(ctx: RankContext): Promise<RankDataset> {
+export async function loadEstimatedRankDataset(ctx: RankContext, options: { readOnly?: boolean } = {}): Promise<RankDataset> {
   const ds = await loadRankDataset(ctx);
   const now = ctx.asOf ? new Date(ctx.asOf) : new Date();
   const volumeOf = (id: string) => cleanVolume(ds.metrics[id]?.volume);
-  const [ctrCurve, demand] = await Promise.all([ctrCurveFor(ctx, now), demandForKeywords(ctx.site.id, ds.keywords, volumeOf)]);
+  const [ctrCurve, demand] = await Promise.all([ctrCurveFor(ctx, now, options.readOnly === true), demandForKeywords(ctx.site.id, ds.keywords, volumeOf)]);
   return { ...ds, ctrCurve, ...(demand !== undefined ? { demand } : {}) };
 }
 

@@ -26,6 +26,7 @@ import { runPendingPurges } from "@/lib/seo/purge";
 import { collectRanks, countOnDemandPending, ingestPending } from "@/lib/seo/rank-collect";
 import { runOnDemandTick } from "@/lib/seo/rank-on-demand";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
+import { purgerInstantanes } from "@/lib/seo/page-live/snapshots";
 import { recomputeDueCtrCurves } from "@/lib/seo/rank-ctr-due";
 import { pruneSeoFieldData } from "@/lib/seo/field-retention";
 import { checkCompetitorSitemapsWeekly } from "@/lib/seo/competitors-pages";
@@ -301,6 +302,8 @@ async function retentionTick() {
       log(`🧹 demandes de sites : ${forms.testDeleted} recette(s) et ${forms.realDeleted} demande(s) traitée(s) expirées supprimées`);
     const r = await pruneRankResults({ now: new Date() });
     if (r.updated) log(`🧹 ${r.updated} relevé(s) de position ancien(s) réduit(s) au top 20 et aux concurrents`);
+    const instantanes = await purgerInstantanes();
+    if (instantanes > 0) log(`🧹 ${instantanes} instantané(s) de page de plus de 90 jours supprimé(s)`);
   } catch (err) {
     log(`✗ rétention des relevés : ${(err as Error).message}`);
   } finally {

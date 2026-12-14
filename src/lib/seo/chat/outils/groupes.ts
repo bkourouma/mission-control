@@ -39,7 +39,7 @@ export const GROUPES_OUTILS = definir([
   },
   {
     nom: "trafic-audit",
-    libelle: "Trafic, Search Console, visites, audit technique, vitesse, données structurées, indexation, YouTube ; annotations des courbes.",
+    libelle: "Trafic, Search Console, visites, audit technique, vitesse, données structurées, indexation, lecture en direct d'une page et comparaison de deux pages, YouTube ; annotations des courbes.",
     toujoursCharge: false,
   },
   {

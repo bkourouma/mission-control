@@ -806,3 +806,8 @@ export async function createFilePullRequest(
   const detail = githubMessage(opened.json);
   throw new GithubIndisponible(`GitHub a refusé l'ouverture de la pull request (HTTP ${opened.status}${detail ? ` : ${detail}` : ""}).`);
 }
+
+/** Lecture GitHub (GET seulement) pour les modules de lecture partagés (`pr-lecture.ts`) : aucune écriture ne passe par cette porte. */
+export function appelGithubLecture(path: string, deps: GithubDeps): Promise<{ status: number; json: unknown }> {
+  return call(path, { method: "GET" }, deps);
+}

@@ -9,6 +9,8 @@ import { createGuardedFetcher, isBlockedAddress } from "../audit/fetch-guard";
 import { createRobotsAccess, loadRobots } from "../audit/robots";
 import { extractHtml } from "../audit/crawl-html";
 import { createUrlNormalizer } from "../audit/crawl-url";
+import { extrairePage } from "../page-live/extract";
+import { enregistrerInstantane } from "../page-live/snapshots";
 import {
   claimWatchedPages,
   recordWatchedPage,
@@ -271,7 +273,28 @@ export async function probeTrackedPages(
             : {}),
         };
         rows.push(observation);
-        await recordWatchedPage(claim, observation);
+        const recorded = await recordWatchedPage(claim, observation);
+        // Instantané du texte de la page (pages 2026-12) : meilleur effort, sans effet sur la surveillance.
+        if (
+          recorded &&
+          response.response.status >= 200 &&
+          response.response.status < 300
+        ) {
+          try {
+            await enregistrerInstantane({
+              siteId: site.id,
+              url: claim.url,
+              page: extrairePage(
+                html,
+                response.finalUrl,
+                response.response.headers,
+              ),
+              statut: response.response.status,
+            });
+          } catch {
+            /* un échec d'instantané ne doit jamais perturber la surveillance */
+          }
+        }
       } catch (error) {
         if (signal.aborted) throw error;
         const observation = {

@@ -1838,6 +1838,23 @@ export const CHAMPS_MODELES = {
     },
     index: [["siteId", "day"]],
   },
+  PageSnapshot: {
+    delegue: "pageSnapshot",
+    champs: {
+      id: "texte",
+      siteId: "texte",
+      url: "texte",
+      takenAt: "date",
+      reason: "texte",
+      status: "entier?",
+      title: "texte?",
+      metaDescription: "texte?",
+      h1: "texte?",
+      wordCount: "entier?",
+      text: "texte",
+    },
+    index: [["id"], ["siteId", "url", "takenAt"], ["takenAt"]],
+  },
   SeoEditorialPlan: {
     delegue: "seoEditorialPlan",
     champs: {
@@ -1868,9 +1885,11 @@ export const CHAMPS_MODELES = {
       label: "texte",
       url: "texte?",
       source: "texte",
+      ref: "texte?",
+      detail: "texte?",
       createdAt: "date",
     },
-    index: [["id"], ["siteId", "date"]],
+    index: [["id"], ["siteId", "date"], ["siteId", "ref"]],
   },
   SeoPaaQuestion: {
     delegue: "seoPaaQuestion",

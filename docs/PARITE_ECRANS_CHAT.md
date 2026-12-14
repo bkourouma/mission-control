@@ -271,7 +271,7 @@ Calcul : `ai-visibility/scores.ts` (`summarize`, `scoreByModel`, `shareOfVoice`,
 | Alertes | Baisses de position à confirmer | `alerts/rank-rules.ts` (`assessDecline`) | `lire_releves_a_confirmer` (`positions.ts:539`) | OK | Mêmes règles (`assessDecline`, `lostAtLeast`, `leftTop10`). |
 | Rapports | Rapports configurés, fréquence, envoi, exécutions récentes, statut, PDF | `reports/*` | `lire_rapports_seo` (`outils/lecture/rapports.ts:17`) | OK | |
 | Rapports > détail | Aperçu des blocs du rapport (chiffres du rapport) | `reports/dto`, `report-preview-panel.tsx` | AUCUN | ABSENT | Le contenu chiffré d'un rapport reprend les autres écrans : pas de besoin propre tant que ces écrans sont couverts. |
-| Annotations | Annotations de courbes (manuelles, tous les sites, automatiques) | `annotations/*` | `interroger_donnees` (`SeoChartAnnotation`) | PARTIEL | Lisible, sans outil dédié. |
+| Annotations | Annotations de courbes (manuelles, tous les sites, automatiques) | `annotations/*` | `interroger_donnees` (`SeoChartAnnotation`) | PARTIEL | Lisible, sans outil dédié. Les annotations « Mise en ligne » de PR fusionnées (source `autopilot`, champs `ref` et `detail`) sont lisibles de la même façon. |
 
 ## 17. Dépenses et plafonds
 

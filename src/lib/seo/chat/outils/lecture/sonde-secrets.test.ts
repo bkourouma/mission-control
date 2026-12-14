@@ -252,7 +252,7 @@ describe("sonde globale : semis", () => {
 
 describe("sonde globale : registre", () => {
   it("(f) registre intègre, noms uniques, descriptions de plus de 80 caractères", () => {
-    expect(OUTILS_LECTURE).toHaveLength(40);
+    expect(OUTILS_LECTURE).toHaveLength(42);
     expect(verifierIntegrite(OUTILS_LECTURE)).toEqual([]);
     const noms = OUTILS_LECTURE.map((o) => o.nom);
     expect(new Set(noms).size).toBe(noms.length);
@@ -260,6 +260,9 @@ describe("sonde globale : registre", () => {
     expect(courtes).toEqual([]);
   });
 });
+
+/** Outils de lecture qui atteignent le réseau (jamais exécutés par la sonde). */
+const OUTILS_RESEAU = new Set(["lire_page_en_ligne", "comparer_pages"]);
 
 describe("sonde globale : exécution de tous les outils", () => {
   it("appelle chaque outil (entrées générées, conversation générale et rattachée au site A)", async () => {
@@ -269,6 +272,9 @@ describe("sonde globale : exécution de tous les outils", () => {
 
     for (const outil of OUTILS_LECTURE) {
       if (outil.nom === "interroger_donnees") continue; // traité plus bas, modèle par modèle
+      // Outils qui lisent une page EN DIRECT sur le réseau : la sonde n'ouvre aucune connexion. Couverts par page-en-ligne.test.ts
+      // (récupérateur simulé, base de test, absence de secret dans la sortie).
+      if (OUTILS_RESEAU.has(outil.nom)) continue;
       const schema = buildJsonSchema(outil.schema) as Sch;
       const aSite = Object.hasOwn(schema.properties ?? {}, "siteId");
       for (const v of variantes(schema)) {

@@ -174,11 +174,12 @@ export const lireVueEnsembleSite = definirOutil({
   libelle: "Vue d'ensemble d'un site",
   description:
     "Une page de chiffres sur UN site : dernières collectes Search Console et GA4 (dernier succès, dernier échec), dernier audit technique " +
-    "(score de santé et d'optimisation, erreurs), positions Google (mots-clés suivis, en hausse, en baisse, position moyenne, semaine du relevé, appareil et lieu choisis comme sur l'écran ; `positions.releves.tronque` = true : plus de 5 000 mots-clés ou 60 000 lignes de relevés, chiffres partiels), " +
-    "Search Console (les 28 jours de l'ÉCRAN du site contre les 28 précédents : dates exactes `periode` / `periodePrecedente`, `donneesJusquau`, clics, impressions, variation en %, `note` de retard ou de collecte arrêtée ; " +
+    "(score de santé et d'optimisation, erreurs), positions Google (mots-clés suivis, en hausse, en baisse, position moyenne et celle de la semaine précédente, `placesGagneesPositionMoyenne` = précédente moins actuelle, positif = le site monte, `top3` / `top10` = mots-clés classés dans les 3 / 10 premiers, semaine du relevé, appareil et lieu choisis comme sur l'écran ; `positions.releves.tronque` = true : plus de 5 000 mots-clés ou 60 000 lignes de relevés, chiffres partiels), " +
+    "Search Console (les 28 jours de l'ÉCRAN du site contre les 28 précédents : dates exactes `periode` / `periodePrecedente`, `donneesJusquau`, clics, impressions, CTR et position moyenne, variation en %, `note` de retard ou de collecte arrêtée ; " +
     "filtrée par pages si le site ne suit qu'un sous-dossier ou une URL : voir `portee` ; `avertissementPortee` : agrégat par page absent = totaux de la propriété ENTIÈRE, au plus 5 000 pages comptées (totaux sous-estimés au-delà) ; sans jour stocké sur la période précédente, ses totaux et variations valent null, pas 0), alertes SEO ouvertes par gravité " +
     "et recommandations du superviseur par ÉTAPE de l'écran (à décider, en cours, prêt à fusionner, terminé, rejeté/résolu/en échec ; `ouvertes` = les trois premières), avec le détail par statut et par genre des ouvertes. " +
     "À utiliser pour « comment va tel site ? » avant d'approfondir avec les outils spécialisés. `siteId` : id d'un site (voir lister_sites) ; null = site de la conversation. " +
+    "L'indice de VISIBILITÉ (part des clics) et le trafic estimé ne sont PAS dans cet outil : les lire avec lire_indice_visibilite (groupe positions-mots-cles, via charger_outils). " +
     "Aucune donnée n'est collectée : ce sont les dernières valeurs enregistrées (une valeur absente = null).",
   genre: "LECTURE",
   schema: z.object({ siteId: schemaSiteIdFacultatif }),
@@ -261,6 +262,10 @@ export const lireVueEnsembleSite = definirOutil({
           impressions: impA,
           impressionsPrecedentes: precedent ? precedent.impressions : null,
           variationImpressionsPct: precedent ? variationPct(impA, precedent.impressions) : null,
+          ctrPct: actuel.ctrPct,
+          ctrPrecedentPct: precedent ? precedent.ctrPct : null,
+          positionMoyenne: actuel.position,
+          positionMoyennePrecedente: precedent ? precedent.position : null,
         },
         alertesSeoOuvertes: { total: totalAlertes, parGravite },
         recommandationsOuvertes: { total: ouvertes, parStatut: parStatutOuvert, parGenre: genres, parEtape },
@@ -285,6 +290,10 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     positionMoyenne: null as number | null,
     positionMoyenneAvecNonClasses: null as number | null,
     nonClasses: 0,
+    top3: 0,
+    top10: 0,
+    positionMoyennePrecedente: null as number | null,
+    placesGagneesPositionMoyenne: null as number | null,
     releves: { tronque: false, lus: 0, plafond: RELEVES_MAX, motsClesLus: 0, motsClesPlafond: MOTS_CLES_MAX } as Record<string, unknown>,
     enHausse: 0,
     enBaisse: 0,
@@ -357,6 +366,14 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     else stables += 1;
   }
   const indicateurs = computeIndicators([...courante.values()].map((position) => ({ position, volume: null, demand: null })));
+  // Position moyenne de la semaine précédente (même règle que l'actuelle) et places gagnées = précédente - actuelle (positif = le site monte).
+  const positionPrecedente = semaines[1]
+    ? computeIndicators([...precedente.values()].map((position) => ({ position, volume: null, demand: null }))).observedAveragePosition
+    : null;
+  const gain =
+    typeof positionPrecedente === "number" && typeof indicateurs.observedAveragePosition === "number"
+      ? Math.round((positionPrecedente - indicateurs.observedAveragePosition) * 10) / 10
+      : null;
   return {
     appareil,
     lieu: { code: lieu, estLieuDuSite: lieu === lieuSite },
@@ -366,6 +383,10 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     positionMoyenne: indicateurs.observedAveragePosition,
     positionMoyenneAvecNonClasses: indicateurs.averagePosition,
     nonClasses: indicateurs.unrankedCount,
+    top3: indicateurs.top3,
+    top10: indicateurs.top10,
+    positionMoyennePrecedente: positionPrecedente,
+    placesGagneesPositionMoyenne: gain,
     releves,
     enHausse: hausse,
     enBaisse: baisse,

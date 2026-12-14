@@ -51,15 +51,32 @@ const CHAMPS_AUDIT = {
 } as const;
 
 /**
- * Audit visé : celui de l'id demandé (qui doit appartenir au site), sinon le dernier audit terminé avec succès du site, sinon le
- * dernier audit quel que soit son état. `null` si aucun.
+ * Audit visé : celui de l'id demandé (qui doit appartenir au site), sinon, comme l'écran Audit (score-issues.ts, resolveAudit),
+ * le dernier audit SUCCESS dont le détail n'est PAS purgé, trié par `startedAt` (départage par date de mise en file puis id :
+ * les audits sans `startedAt` ne se départagent que par là). À défaut (tous purgés), le dernier audit SUCCESS même purgé (il
+ * n'a plus que le score et les compteurs), sinon le dernier audit quel que soit son état. `null` si aucun.
  */
 export async function choisirAudit(prisma: Prisma, siteId: string, auditId: string | null) {
   if (auditId) return prisma.siteAudit.findFirst({ where: { id: auditId, siteId }, select: CHAMPS_AUDIT });
-  const reussi = await prisma.siteAudit.findFirst({ where: { siteId, status: "SUCCESS" }, orderBy: [{ queuedAt: "desc" }, { id: "desc" }], select: CHAMPS_AUDIT });
+  const lisible = await prisma.siteAudit.findFirst({ where: { siteId, status: "SUCCESS", detailsPurgedAt: null }, orderBy: [{ startedAt: "desc" }, { queuedAt: "desc" }, { id: "desc" }], select: CHAMPS_AUDIT });
+  if (lisible) return lisible;
+  const reussi = await prisma.siteAudit.findFirst({ where: { siteId, status: "SUCCESS" }, orderBy: [{ startedAt: "desc" }, { queuedAt: "desc" }, { id: "desc" }], select: CHAMPS_AUDIT });
   if (reussi) return reussi;
   return prisma.siteAudit.findFirst({ where: { siteId }, orderBy: [{ queuedAt: "desc" }, { id: "desc" }], select: CHAMPS_AUDIT });
 }
+
+/** Audit terminé plus récent que `audit` mais dont le détail est purgé (l'écran l'ignore) ; nul s'il n'y en a pas. */
+async function auditPurgePlusRecent(prisma: Prisma, siteId: string, audit: { startedAt: Date | null; detailsPurgedAt: Date | null }) {
+  if (audit.detailsPurgedAt || !audit.startedAt) return null;
+  return prisma.siteAudit.findFirst({
+    where: { siteId, status: "SUCCESS", detailsPurgedAt: { not: null }, startedAt: { gt: audit.startedAt } },
+    orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+    select: { id: true, startedAt: true, healthScore: true, errorCount: true },
+  });
+}
+
+/** Contrôles informatifs (écartés des compteurs et listes par l'écran Audit : ils ne sont pas des problèmes). */
+const estInformatif = (checkId: string): boolean => getCheck(checkId)?.informational === true;
 
 const schemaAuditId = z.string().min(1).max(64).nullable().describe("Identifiant d'un audit précis (celui d'un audit de l'historique renvoyé par cet outil) ; null = dernier audit terminé du site.");
 
@@ -68,6 +85,7 @@ const schemaAuditId = z.string().min(1).max(64).nullable().describe("Identifiant
 const PAGES_DEFAUT = 8;
 const PAGES_MAX = 15;
 const TYPES_MAX = 15;
+const NOUVEAUX_MAX = 10;
 
 export const lireAuditTechnique = definirOutil({
   nom: "lire_audit_technique",
@@ -120,10 +138,17 @@ export const lireAuditTechnique = definirOutil({
     const precedent = await ctx.prisma.siteAudit.findFirst({
       where: { siteId: site.id, status: "SUCCESS", queuedAt: { lt: audit.queuedAt }, id: { not: audit.id } },
       orderBy: [{ queuedAt: "desc" }, { id: "desc" }],
-      select: { id: true, queuedAt: true, healthScore: true },
+      select: { id: true, queuedAt: true, healthScore: true, errorCount: true, warningCount: true, noticeCount: true, detailsPurgedAt: true },
     });
+    const purgePlusRecent = e.auditId ? null : await auditPurgePlusRecent(ctx.prisma, site.id, audit);
+    // Occurrences par contrôle de l'audit précédent (détail encore conservé), pour la variation ; nul sinon.
+    const groupesAvant = precedent && !precedent.detailsPurgedAt && !audit.detailsPurgedAt ? await ctx.prisma.auditIssue.groupBy({ by: ["checkId"], where: { auditId: precedent.id }, _count: { _all: true } }) : null;
+    const occurrencesAvant = groupesAvant ? new Map(groupesAvant.map((g) => [g.checkId, g._count._all])) : null;
 
+    const occurrencesParControle = new Map<string, number>();
+    for (const g of groupes) if (!estInformatif(g.checkId)) occurrencesParControle.set(g.checkId, (occurrencesParControle.get(g.checkId) ?? 0) + g._count._all);
     const parType = groupes
+      .filter((g) => !estInformatif(g.checkId))
       .map((g) => {
         const def = getCheck(g.checkId);
         return {
@@ -133,6 +158,7 @@ export const lireAuditTechnique = definirOutil({
           gravite: LIBELLE_GRAVITE[g.severity] ?? g.severity,
           portee: def?.scope ?? null,
           occurrences: g._count._all,
+          variation: occurrencesAvant ? g._count._all - (occurrencesAvant.get(g.checkId) ?? 0) : null,
           _rang: rangGravite(g.severity),
         };
       })
@@ -141,6 +167,14 @@ export const lireAuditTechnique = definirOutil({
       void _rang;
       return reste;
     });
+
+    // Contrôles absents de l'audit précédent (nouveaux problèmes), les plus fréquents d'abord.
+    const nouveaux = occurrencesAvant
+      ? [...occurrencesParControle.entries()]
+          .filter(([id]) => !occurrencesAvant.has(id))
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([id, n]) => ({ controle: extrait(id, 80), libelle: extrait(getCheck(id)?.label ?? id, 100), occurrences: n }))
+      : null;
 
     const idsPages = pagesGraves.flatMap((g) => (g.pageId === null ? [] : [g.pageId]));
     const [pages, problemesPages] =
@@ -185,12 +219,16 @@ export const lireAuditTechnique = definirOutil({
         motifEchec: extrait(audit.error, 200),
       },
       evolution: precedent
-        ? { auditPrecedentId: precedent.id, auditPrecedentLe: iso(precedent.queuedAt), scorePrecedent: arrondi(scoreAvant, 1), deltaScoreSante: audit.healthScore !== null && scoreAvant !== null ? arrondi(audit.healthScore - scoreAvant, 1) : null, variationPct: variationPct(audit.healthScore, scoreAvant) }
+        ? { auditPrecedentId: precedent.id, auditPrecedentLe: iso(precedent.queuedAt), scorePrecedent: arrondi(scoreAvant, 1), deltaScoreSante: audit.healthScore !== null && scoreAvant !== null ? arrondi(audit.healthScore - scoreAvant, 1) : null, variationPct: variationPct(audit.healthScore, scoreAvant), deltaErreurs: audit.errorCount - precedent.errorCount, deltaAvertissements: audit.warningCount - precedent.warningCount, deltaRemarques: audit.noticeCount - precedent.noticeCount, detailPrecedentDisponible: occurrencesAvant !== null }
         : null,
+      nouveauxControles: nouveaux ? { total: nouveaux.length, affiches: Math.min(nouveaux.length, NOUVEAUX_MAX), tronque: nouveaux.length > NOUVEAUX_MAX, elements: nouveaux.slice(0, NOUVEAUX_MAX) } : null,
+      auditPlusRecentPurge: purgePlusRecent ? { id: purgePlusRecent.id, demarreLe: iso(purgePlusRecent.startedAt), scoreSante: arrondi(purgePlusRecent.healthScore, 1), erreurs: purgePlusRecent.errorCount } : null,
       problemesParControle: { total: parType.length, affiches: typesAffiches.length, tronque: parType.length > typesAffiches.length, elements: typesAffiches },
       pagesLesPlusTouchees: pagesTouchees,
       historique: historique.map((h) => ({ auditId: h.id, statut: h.status, le: iso(h.queuedAt), scoreSante: arrondi(h.healthScore, 1), erreurs: h.errorCount, pagesExplorees: h.pagesCrawled })),
-      note: audit.detailsPurgedAt ? "Audit ancien : le détail des problèmes a été purgé, seuls le score et les compteurs restent." : audit.status !== "SUCCESS" ? "Cet audit n'est pas terminé avec succès : les chiffres peuvent être partiels." : null,
+      note: purgePlusRecent
+        ? "Un audit plus récent existe mais son détail est purgé (l'écran Audit l'ignore) : les problèmes ci-dessus viennent du dernier audit dont le détail est conservé ; auditPlusRecentPurge donne son score et ses erreurs."
+        : audit.detailsPurgedAt ? "Audit ancien : le détail des problèmes a été purgé, seuls le score et les compteurs restent." : audit.status !== "SUCCESS" ? "Cet audit n'est pas terminé avec succès : les chiffres peuvent être partiels." : null,
     };
     return reussite(
       donnees,

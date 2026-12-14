@@ -102,3 +102,10 @@ Ce chargement n'accorde aucun droit : les confirmations, les refus et les limite
 - Le modèle par défaut et le plafond du chat sont des hypothèses en attente de validation (`src/lib/seo/chat/types.ts`).
 - Le comportement du modèle face à une demande sans outil correspondant : à vérifier en recette (`scripts/chat-recette/README-recette.md`).
 - Les réglages de l'autopilote sans confirmation et la fusion de pull requests sans carte (voir plus haut) sont des choix du code, à reconfirmer par l'utilisateur.
+
+## Parité avec les écrans
+
+Principe : tout chiffre visible sur un écran du tableau de bord doit pouvoir être lu par le superviseur avec la même valeur. Le tableau écran → indicateur → outil, avec les écarts restants (statut OK, PARTIEL ou ABSENT), est dans [PARITE_ECRANS_CHAT.md](PARITE_ECRANS_CHAT.md).
+
+- **Indice de visibilité** (Positions, carte « Visibilité ») : outil `lire_indice_visibilite` (groupe `positions-mots-cles`). Il appelle les fonctions de l'écran (`loadRankContext`, `loadEstimatedRankDataset`, `buildLandscapeView`) et renvoie la valeur, la période précédente, la variation, l'historique hebdomadaire, le trafic estimé, la position moyenne, puis les mots-clés classés par contribution à la variation (volume, CTR estimé, contribution avant et après). Exemple : « pourquoi la visibilité d'ImmoTopia baisse ? ». Une seule différence avec l'écran : la courbe de taux de clic est lue telle qu'enregistrée (l'écran la recalcule et l'écrit si elle a plus de 7 jours) ; l'outil le signale.
+- Test de cohérence avec l'écran : `src/lib/seo/chat/outils/lecture/indice-visibilite.test.ts`.

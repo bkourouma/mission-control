@@ -16,6 +16,7 @@ import { lireConcurrents } from "./concurrents";
 import { lireDepenses, lirePlafonds } from "./depenses";
 import { decrireDonnees, interrogerDonnees } from "./donnees-generiques";
 import { lireIdeesSeo, lireTachesSeo } from "./plan-actions";
+import { lireIndiceVisibilite } from "./indice-visibilite";
 import { lireHistoriqueMotCle, lirePositions, lireRelevesAConfirmer } from "./positions";
 import { lireProjets } from "./projets";
 import { lirePublicationsSeo } from "./publications";
@@ -44,6 +45,7 @@ export const OUTILS_LECTURE: readonly OutilChat[] = [
   lirePositions,
   lireHistoriqueMotCle,
   lireRelevesAConfirmer,
+  lireIndiceVisibilite,
   lireSearchConsole,
   lireTraficSite,
   lireVisitesSitesSuivis,

@@ -234,6 +234,28 @@ describe("outils sites (base réelle)", () => {
       expect(d.positions).toMatchObject({ appareil: "mobile", semaineReleve: "2026-12-07", positionMoyenne: 9, enHausse: 1, enBaisse: 0 });
     });
 
+    it("top3, top10, position moyenne précédente et places gagnées sur des relevés connus", async () => {
+      const site = await base.prisma.site.create({ data: { name: "Tops", domain: "tops.test", scopeValue: "tops.test" } });
+      const positions: Array<[string, number, number | null]> = [["a", 2, 4], ["b", 8, 12], ["c", 30, 20]];
+      for (const [q, actuelle, avant] of positions) {
+        const mot = await base.prisma.seoKeyword.create({ data: { siteId: "umami-tops", seoSiteId: site.id, siteDomain: "tops.test", query: q, status: "TRACKED" } });
+        for (const [semaine, position] of [["2026-12-07", actuelle], ["2026-11-30", avant]] as const) {
+          await base.prisma.seoRankCheck.create({ data: { siteId: site.id, keywordId: mot.id, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: semaine, position } });
+        }
+      }
+      const d = await lire(site.id);
+      // actuelle : 2, 8, 30 -> moyenne 13,3 ; précédente : 4, 12, 20 -> 12 ; gain = 12 - 13,3 = -1,3 (le site descend)
+      expect(d.positions).toMatchObject({ top3: 1, top10: 2, motsClesClasses: 3, positionMoyenne: 13.3, positionMoyennePrecedente: 12, placesGagneesPositionMoyenne: -1.3 });
+    });
+
+    it("sans semaine précédente : position précédente et gain à null", async () => {
+      const site = await base.prisma.site.create({ data: { name: "Seul", domain: "seul.test", scopeValue: "seul.test" } });
+      const mot = await base.prisma.seoKeyword.create({ data: { siteId: "umami-seul", seoSiteId: site.id, siteDomain: "seul.test", query: "x", status: "TRACKED" } });
+      await base.prisma.seoRankCheck.create({ data: { siteId: site.id, keywordId: mot.id, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: "2026-12-07", position: 5 } });
+      const d = await lire(site.id);
+      expect(d.positions).toMatchObject({ top3: 0, top10: 1, positionMoyennePrecedente: null, placesGagneesPositionMoyenne: null });
+    });
+
     it("lieu : celui du pays du site, sinon le plus fréquent", async () => {
       const site = await base.prisma.site.create({ data: { name: "Lieu", domain: "lieu.test", scopeValue: "lieu.test", country: "zz" } });
       const mot = await base.prisma.seoKeyword.create({ data: { siteId: "umami-lieu", seoSiteId: site.id, siteDomain: "lieu.test", query: "pays", status: "TRACKED", locationCode: 2250 } });

@@ -14,7 +14,7 @@
  */
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { DEFAULT_MONTHLY_CAP_USD_VALUE } from "@/lib/dataforseo/caps";
+import { DEFAULT_MONTHLY_CAP_USD_VALUE, MAX_MONTHLY_CAP_USD_VALUE, readMonthlyCapUsd } from "@/lib/dataforseo/caps";
 import { AUTOPILOT_POLICY_DEFAULTS } from "@/lib/seo/autopilote/types";
 import { DEFAULT_AI_MONTHLY_CAP_USD } from "@/lib/seo/ai/types";
 import { SUPERVISOR_DEFAULT_MAX_OPEN_PRS, SUPERVISOR_DEFAULT_MONTHLY_BUDGET_USD } from "@/lib/seo/superviseur/types";
@@ -211,7 +211,7 @@ export const lirePlafonds = definirOutil({
   description:
     "Plafonds de dépense EN VIGUEUR et consommation du mois en cours, en dollars, sous la forme consommé / plafond / reste / niveau (ok, alerte dès 80 %, atteint) : " +
     "plafond IA mensuel (OpenRouter), plafond propre à cette discussion (usage `chat`, valeur par défaut 10 $ tant qu'aucun plafond n'est réglé), " +
-    "DataForSEO (consommé du mois et plafond par défaut du code : il peut être surchargé par la variable DATAFORSEO_MONTHLY_CAP_USD du serveur, non lue ici), " +
+    "DataForSEO (consommé du mois et plafond RÉEL du serveur, celui de l'écran Dépenses : variable DATAFORSEO_MONTHLY_CAP_USD, sinon 50 $ par défaut ; `source` l'indique), " +
     "autopilote (budget mensuel de Claude en mode API et en mode abonnement, budget par site, limites de PR ouvertes, d'approbations et de fusions par jour, " +
     "mode d'authentification et date de bascule) et, si un site est visé, le budget et les PR du superviseur pour ce site. À utiliser pour « où en est le " +
     "plafond du chat ? » ou « peut-on encore lancer des actions payantes ? ». `siteId` : id d'un site (voir lister_sites) pour ajouter la partie site ; " +
@@ -262,6 +262,10 @@ export const lirePlafonds = definirOutil({
 
     const capIa = reglages?.monthlyCapUsd ?? DEFAULT_AI_MONTHLY_CAP_USD;
     const capChat = reglages?.chatMonthlyCapUsd ?? DEFAULT_CHAT_MONTHLY_CAP_USD;
+    const capDfs = readMonthlyCapUsd();
+    // Variable présente ET valide (même règle que `readMonthlyCapUsd`) : une valeur réglée à 50 reste « réglage du serveur ».
+    const brutCapDfs = (process.env.DATAFORSEO_MONTHLY_CAP_USD ?? "").trim();
+    const capDfsRegle = /^\d+(\.\d+)?$/.test(brutCapDfs) && Number(brutCapDfs) > 0 && Number(brutCapDfs) <= MAX_MONTHLY_CAP_USD_VALUE;
 
     // Partie site (budget du superviseur, PR ouvertes, plafonds propres du site).
     let partieSite: Record<string, unknown> | null = null;
@@ -327,9 +331,11 @@ export const lirePlafonds = definirOutil({
         dataForSeo: {
           consommeUsd: restreint ? null : usd(dfsTotal),
           requetes: restreint ? null : dfsMois._count._all,
-          plafondParDefautUsd: DEFAULT_MONTHLY_CAP_USD_VALUE,
-          resteSurPlafondParDefautUsd: restreint ? null : usd(Math.max(0, DEFAULT_MONTHLY_CAP_USD_VALUE - dfsTotal)),
-          remarque: "Plafond par défaut du code : la variable DATAFORSEO_MONTHLY_CAP_USD du serveur peut le remplacer (non lue par cet outil).",
+          plafondUsd: capDfs,
+          resteSurPlafondUsd: restreint ? null : usd(Math.max(0, capDfs - dfsTotal)),
+          plafondParDefautDuCodeUsd: DEFAULT_MONTHLY_CAP_USD_VALUE,
+          source: capDfsRegle ? "reglage du serveur" : "valeur par defaut du code",
+          remarque: "Plafond lu comme l'écran Dépenses (variable DATAFORSEO_MONTHLY_CAP_USD du serveur ; valeur absente ou invalide : 50 $ par défaut).",
         },
         autopilote: {
           actif: pol.enabled,

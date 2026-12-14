@@ -12,8 +12,11 @@ interface Liste<T> {
 }
 interface SortieAudit {
   audit: { id: string; statut: string; scoreSante: number; erreurs: number; detailsPurges: boolean } | null;
-  evolution: { deltaScoreSante: number | null } | null;
-  problemesParControle: Liste<{ controle: string; libelle: string; gravite: string; occurrences: number }>;
+  evolution: { deltaScoreSante: number | null; deltaErreurs: number; deltaAvertissements: number; detailPrecedentDisponible: boolean } | null;
+  problemesParControle: Liste<{ controle: string; libelle: string; gravite: string; occurrences: number; variation: number | null }>;
+  nouveauxControles: Liste<{ controle: string; occurrences: number }> | null;
+  auditPlusRecentPurge: { id: string; scoreSante: number | null } | null;
+  note: string | null;
   pagesLesPlusTouchees: { page: string; erreurs: number; controles: string[] }[];
   historique: unknown[];
 }
@@ -126,6 +129,46 @@ describe("outils d'audit technique (base réelle)", () => {
       expect(r.ok).toBe(true);
       expect(r.texteModele).not.toContain(SECRET);
       expect(r.texteModele.length).toBeLessThan(12_000);
+    });
+    it("ignore l'audit purgé plus récent (règle de l'écran) et le signale", async () => {
+      const site = (await base.prisma.site.create({ data: { name: "Purge", domain: "purge.test", scopeValue: "purge.test" } })).id;
+      const lisible = await base.prisma.siteAudit.create({ data: { siteId: site, status: "SUCCESS", trigger: "SCHEDULED", queuedAt: ilYaJours(10), startedAt: ilYaJours(10), healthScore: 60, errorCount: 3 } });
+      const purge = await base.prisma.siteAudit.create({ data: { siteId: site, status: "SUCCESS", trigger: "SCHEDULED", queuedAt: ilYaJours(1), startedAt: ilYaJours(1), healthScore: 90, errorCount: 1, detailsPurgedAt: ilYaJours(0) } });
+      const d = await donneesDe<SortieAudit>(lireAuditTechnique, entrees({ siteId: site }), base.contexte());
+      expect(d.audit).toMatchObject({ id: lisible.id, scoreSante: 60, detailsPurges: false });
+      expect(d.auditPlusRecentPurge).toMatchObject({ id: purge.id, scoreSante: 90 });
+      expect(d.note).toContain("plus récent");
+      // Tous purgés : on retombe sur le dernier audit réussi, même purgé.
+      await base.prisma.siteAudit.update({ where: { id: lisible.id }, data: { detailsPurgedAt: ilYaJours(0) } });
+      const tous = await donneesDe<SortieAudit>(lireAuditTechnique, entrees({ siteId: site }), base.contexte());
+      expect(tous.audit).toMatchObject({ id: purge.id, detailsPurges: true });
+      expect(tous.auditPlusRecentPurge).toBeNull();
+    });
+    it("exclut les contrôles informatifs, donne la variation par contrôle, les nouveaux contrôles et le delta des compteurs", async () => {
+      const site = (await base.prisma.site.create({ data: { name: "Variation", domain: "variation.test", scopeValue: "variation.test" } })).id;
+      const avant = await base.prisma.siteAudit.create({ data: { siteId: site, status: "SUCCESS", trigger: "SCHEDULED", queuedAt: ilYaJours(10), startedAt: ilYaJours(10), healthScore: 50, errorCount: 2, warningCount: 5 } });
+      const apres = await base.prisma.siteAudit.create({ data: { siteId: site, status: "SUCCESS", trigger: "SCHEDULED", queuedAt: ilYaJours(1), startedAt: ilYaJours(1), healthScore: 55, errorCount: 3, warningCount: 1 } });
+      const creer = async (auditId: string, checkId: string, severity: string, n: number) => {
+        const page = await base.prisma.auditPage.create({ data: { auditId, url: `https://variation.test/${checkId}`, statusCode: 200 } });
+        for (let i = 0; i < n; i++) await base.prisma.auditIssue.create({ data: { auditId, checkId, pageId: page.id, severity } });
+      };
+      await creer(avant.id, "title-missing", "ERROR", 2);
+      await creer(apres.id, "title-missing", "ERROR", 3);
+      await creer(apres.id, "h1-missing", "ERROR", 1);
+      await creer(apres.id, "response-fast", "NOTICE", 4);
+      const d = await donneesDe<SortieAudit>(lireAuditTechnique, entrees({ siteId: site }), base.contexte());
+      const ids = d.problemesParControle.elements.map((x) => x.controle);
+      expect(ids).not.toContain("response-fast");
+      expect(d.problemesParControle.total).toBe(2);
+      expect(d.problemesParControle.elements.find((x) => x.controle === "title-missing")).toMatchObject({ occurrences: 3, variation: 1 });
+      expect(d.problemesParControle.elements.find((x) => x.controle === "h1-missing")).toMatchObject({ occurrences: 1, variation: 1 });
+      expect(d.nouveauxControles).toMatchObject({ total: 1 });
+      expect(d.nouveauxControles?.elements[0]).toMatchObject({ controle: "h1-missing", occurrences: 1 });
+      expect(d.evolution).toMatchObject({ deltaErreurs: 1, deltaAvertissements: -4, detailPrecedentDisponible: true });
+      // Sans audit précédent exploitable : pas de variation.
+      const seul = await donneesDe<SortieAudit>(lireAuditTechnique, entrees({ auditId: avant.id, siteId: site }), base.contexte());
+      expect(seul.nouveauxControles).toBeNull();
+      expect(seul.problemesParControle.elements[0]?.variation).toBeNull();
     });
     it("reste sous 12 000 caractères avec beaucoup de contrôles et de pages", async () => {
       const gros = (await base.prisma.site.create({ data: { name: "Gros", domain: "gros.test", scopeValue: "gros.test" } })).id;

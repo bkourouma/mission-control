@@ -15,6 +15,7 @@ import { lireBacklinks } from "./backlinks";
 import { lireConcurrents } from "./concurrents";
 import { lireDepenses, lirePlafonds } from "./depenses";
 import { decrireDonnees, interrogerDonnees } from "./donnees-generiques";
+import { outilComparerPages, outilLirePageEnLigne } from "./page-en-ligne";
 import { lireIdeesSeo, lireTachesSeo } from "./plan-actions";
 import { lireIndiceVisibilite } from "./indice-visibilite";
 import { lireHistoriqueMotCle, lirePositions, lireRelevesAConfirmer } from "./positions";
@@ -54,6 +55,8 @@ export const OUTILS_LECTURE: readonly OutilChat[] = [
   lireVitessePagespeed,
   lireDonneesStructurees,
   lireIndexation,
+  outilLirePageEnLigne,
+  outilComparerPages,
   // Backlinks, concurrents, visibilité IA
   lireBacklinks,
   lireConcurrents,

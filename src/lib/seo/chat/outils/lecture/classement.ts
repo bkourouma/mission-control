@@ -1154,6 +1154,16 @@ export const CLASSEMENT = {
     champsLongs: [],
     tri: desc("day"),
   },
+  PageSnapshot: {
+    statut: "LISIBLE",
+    domaine: "OPERATIONS",
+    role: "Instantanés du texte des pages surveillées (90 jours)",
+    portee: site(),
+    volumineux: true,
+    champsExclus: { contentHash: "empreinte technique du texte, sans intérêt pour la discussion" },
+    champsLongs: ["text", "metaDescription"],
+    tri: desc("takenAt"),
+  },
   SeoEditorialPlan: {
     statut: "LISIBLE",
     domaine: "CONTENU",
@@ -1171,7 +1181,7 @@ export const CLASSEMENT = {
     portee: site(),
     volumineux: false,
     champsExclus: {},
-    champsLongs: [],
+    champsLongs: ["detail"],
     tri: desc("date"),
   },
   SeoPaaQuestion: {

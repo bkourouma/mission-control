@@ -878,6 +878,7 @@ model Site {
   alertSettings       SeoSiteAlertSettings?
   pageProbes          SeoPageProbe[]
   pageWatches         SeoPageWatch[]
+  pageSnapshots       PageSnapshot[]
   pageProbeDays       SeoPageProbeDay[]
   businessSources     SeoBusinessSource[]
   editorialPlans      SeoEditorialPlan[]
@@ -2858,9 +2859,35 @@ model SeoChartAnnotation {
   label     String // libellé court affiché sur la courbe
   url       String? // lien utile (annonce Google, PR, page publiée)
   source    String   @default("manual") // manual | autopilot
+  // Pages 2026-12 (lot A) : clé d'idempotence d'une annotation écrite par le système (ex. « pr:proprietaire/depot#42 » pour une PR fusionnée), null pour une annotation manuelle.
+  ref       String?
+  // Détail structuré (JSON borné) d'une annotation système : numéro de PR, date de fusion, commit, pages et fichiers touchés.
+  detail    String?
   createdAt DateTime @default(now())
 
   @@index([siteId, date])
+  @@unique([siteId, ref])
+}
+
+// Pages 2026-12 (lot A) : instantané du texte d'une page du site, enregistré à chaque changement de contenu détecté par la surveillance
+// des pages (SeoPageWatch). Conservé 90 jours (nettoyage quotidien du worker).
+model PageSnapshot {
+  id              String   @id @default(cuid())
+  siteId          String
+  site            Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  url             String // URL de la page surveillée (sans paramètres), telle que dans SeoPageWatch
+  takenAt         DateTime @default(now())
+  reason          String // BASE (première observation) | CHANGEMENT (texte différent du dernier instantané)
+  contentHash     String // SHA-256 du texte visible normalisé
+  status          Int?
+  title           String?
+  metaDescription String?
+  h1              String?
+  wordCount       Int?
+  text            String // texte visible, borné (voir SNAPSHOT_TEXT_MAX)
+
+  @@index([siteId, url, takenAt])
+  @@index([takenAt])
 }
 
 // Lot 2 : questions « Autres questions posées » (People Also Ask) relevées dans les pages de résultats.

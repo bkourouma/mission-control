@@ -45,7 +45,7 @@ export const MESSAGES_MOTEUR = {
   MESSAGE_TROP_LONG: (max: number) => `Le message dépasse ${max} caractères.`,
   CONVERSATION_INTROUVABLE: "Cette conversation n'existe pas.",
   CONVERSATION_ARCHIVEE: "Cette conversation est archivée : désarchivez-la pour continuer.",
-  IA_NON_CONFIGUREE: "L'IA n'est pas configurée sur le serveur (clé OpenRouter absente).",
+  IA_NON_CONFIGUREE: "L'IA n'est pas configurée sur le serveur (clé ANTHROPIC_API_KEY ou OPENROUTER_API_KEY absente).",
   REPONSE_EN_COURS: "Une réponse est déjà en cours d'écriture dans cette conversation : attendez sa fin ou arrêtez-la.",
   APPEL_INTROUVABLE: "Cette demande d'action n'existe pas.",
   APPEL_EXPIRE: "Cette demande de confirmation a expiré : l'action n'a pas été exécutée.",
@@ -72,7 +72,7 @@ export interface ErreurFlux {
  * - `cap_reached` : 402 `PLAFOND_ATTEINT` (plafond IA global ou du chat) ;
  * - `not_configured` : 503 `IA_NON_CONFIGUREE` ;
  * - `auth` : 502 `IA_CLE_REFUSEE` (clé du SERVEUR refusée par le fournisseur : pas une erreur d'authentification de l'utilisateur) ;
- * - `credit` : 402 `IA_CREDIT_EPUISE` (crédit OpenRouter épuisé : paiement requis) ;
+ * - `credit` : 402 `IA_CREDIT_EPUISE` (crédit du fournisseur (Anthropic ou OpenRouter) épuisé : paiement requis) ;
  * - `rate_limited` : 429 `IA_LIMITE_REQUETES` ; `timeout` : 504 `IA_DELAI_DEPASSE` ;
  * - autres (`server`, `network`, `bad_request`, `refused`, `invalid_output`) : 502 `ERREUR_IA` ;
  * - `aborted` : traité comme une interruption par le moteur (jamais d'événement `error`) ; 499 `INTERROMPU` par sécurité.

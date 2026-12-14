@@ -10,7 +10,7 @@
  */
 import { ZodError, z } from "zod";
 import { HttpError } from "@/lib/http";
-import { creerPortIaOpenRouter } from "@/lib/seo/ai/outils-client";
+import { creerPortIaChat } from "@/lib/seo/ai/fournisseur-chat";
 import { lireEtatBudgetChat } from "./budget";
 import { detailErreur } from "./moteur-logique";
 import { ErreurMoteur } from "./moteur-types";
@@ -226,7 +226,7 @@ export interface EtatChatJson {
 
 /** État de l'IA et du budget du chat (contrat de `GET` et `PUT …/chat/etat`). */
 export async function lireEtatChat(): Promise<EtatChatJson> {
-  const ia = creerPortIaOpenRouter().etat();
+  const ia = creerPortIaChat().etat();
   const budget = await lireEtatBudgetChat();
   return {
     configure: ia.configure,

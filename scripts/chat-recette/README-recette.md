@@ -29,6 +29,7 @@ Terminal 2, application. IMPORTANT : `.env` du dépôt est lu par Next ; les var
 ```
 DATABASE_URL="<databaseUrl du JSON>" \
 OPENROUTER_API_KEY=faux \
+CHAT_FOURNISSEUR=openrouter \
 OPENROUTER_BASE_URL=http://127.0.0.1:3190/api/v1 \
 DASHBOARD_PASSWORD= \
 npx next dev --webpack -p 3105

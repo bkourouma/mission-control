@@ -33,6 +33,7 @@ export function scrubSecrets(text: string, key?: string | null): string {
   let out = text;
   if (key && key.length > 0) out = out.split(key).join("[clé masquée]");
   out = out.replace(/sk-or-[A-Za-z0-9_-]+/g, "[clé masquée]");
+  out = out.replace(/sk-ant-[A-Za-z0-9_-]+/g, "[clé masquée]");
   out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [masqué]");
   return out;
 }

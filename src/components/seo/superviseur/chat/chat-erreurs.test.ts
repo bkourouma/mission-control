@@ -30,7 +30,7 @@ describe("erreurChatDepuis", () => {
   });
   it("503", () => {
     const e = erreurChatDepuis(new ApiError(503, "x"), "envoi");
-    expect(e.message).toBe(`L'IA du chat n'est pas configurée${NB}: la variable OPENROUTER_API_KEY manque côté serveur.`);
+    expect(e.message).toBe(`L'IA du chat n'est pas configurée${NB}: la variable ANTHROPIC_API_KEY (ou OPENROUTER_API_KEY) manque côté serveur.`);
     expect(e.renvoyable).toBe(false);
   });
   it("409 selon le contexte", () => {

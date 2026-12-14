@@ -131,7 +131,7 @@ function reasoningTokensOf(usage: unknown): number | undefined {
 }
 
 /** Lit au plus `maxBytes` octets du corps (le reste est abandonné). */
-async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+export async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
   if (!res.body) return "";
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];

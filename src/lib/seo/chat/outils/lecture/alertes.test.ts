@@ -81,7 +81,7 @@ describe("outils alertes (base réelle)", () => {
       expect(regles.map((r) => r.nom)).toEqual(["R1", "R2"]);
       const ligne = await base.prisma.seoAlertRule.findFirstOrThrow({ where: { siteId: alphaId, name: "R1" } });
       expect(regles[0]).toMatchObject({ id: ligne.id, cible: "keyword", condition: "drop", seuil: 3, actif: true });
-      expect(d.reglages).toMatchObject({ enabled: true, positionDropPlaces: 5, priorityTag: "prioritaire" });
+      expect(d.reglages).toMatchObject({ enabled: true, positionDropPlaces: 5, priorityTag: "prioritaire", cannibalisation: true, cannibalisationPlaces: 10 });
       expect(JSON.stringify(d.reglages)).not.toContain("emailTo");
       const toutes = await donneesDe(lireAlertesSeo, entrees(), base.contexte());
       expect(toutes.regles).toBeUndefined();

@@ -72,7 +72,10 @@ describe("AlertSettingsForm", () => {
     const h = render(saved);
     expect(h).toContain("Alertes de ce site");
     for (const key of ALERT_SWITCH_KEYS) expect(h).toContain(ALERT_SWITCH_TEXTS[key].label.replace("'", "&#x27;"));
-    expect(h.match(/role="switch"/g)).toHaveLength(10);
+    expect(h.match(/role="switch"/g)).toHaveLength(11);
+    expect(h.match(/Places perdues/g)).toHaveLength(2);
+    expect(h).toContain("Cannibalisation possible");
+    expect(h).toContain("Hypothèse à vérifier");
     for (const label of ["Places perdues", "Baisse minimale", "Clics minimum", "Impressions minimum"]) expect(h).toContain(label);
     for (const unit of ["places", "%", "clics", "impressions"]) expect(h).toContain(`>${unit}</span>`);
     expect(h).toContain('inputMode="numeric"');
@@ -88,7 +91,7 @@ describe("AlertSettingsForm", () => {
 
   it("alertes coupées : les autres commandes sont désactivées mais gardent leur valeur", () => {
     const h = render({ ...saved, enabled: false });
-    expect(h.match(/aria-checked="true"/g)?.length ?? 0).toBe(9);
+    expect(h.match(/aria-checked="true"/g)?.length ?? 0).toBe(10);
     expect(h.match(/aria-checked="false"/g)).toHaveLength(1);
     expect(h.match(/<input[^>]*type="text"[^>]*disabled/g)?.length ?? 0).toBeGreaterThanOrEqual(5);
     expect(h).toContain('value="30"');

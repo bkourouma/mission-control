@@ -154,6 +154,18 @@ describe("réglages", () => {
     expect((await call(putSettings, "PUT", { siteId }, { body: { positionDropPlaces: 500 } })).status).toBe(400);
     expect((await call(putSettings, "PUT", { siteId: "inconnu" }, { body: { enabled: false } })).status).toBe(404);
   });
+
+  it("cannibalisation : défauts (activée, 10 places), enregistrement partiel, bornes, autre site intact", async () => {
+    expect((await json(await call(getSettings, "GET", { siteId }))).settings).toMatchObject({ cannibalisation: true, cannibalisationPlaces: 10 });
+    const put = await call(putSettings, "PUT", { siteId }, { body: { cannibalisation: false, cannibalisationPlaces: 15 } });
+    expect(put.status).toBe(200);
+    expect((await json(put)).settings).toMatchObject({ cannibalisation: false, cannibalisationPlaces: 15, positionDropPlaces: 5 });
+    for (const body of [{ cannibalisationPlaces: 0 }, { cannibalisationPlaces: 101 }, { cannibalisationPlaces: 2.5 }, { cannibalisation: "oui" }]) {
+      expect((await call(putSettings, "PUT", { siteId }, { body })).status).toBe(400);
+    }
+    expect((await json(await call(getSettings, "GET", { siteId }))).settings).toMatchObject({ cannibalisation: false, cannibalisationPlaces: 15 });
+    expect((await json(await call(getSettings, "GET", { siteId: otherId }))).settings).toMatchObject({ cannibalisation: true, cannibalisationPlaces: 10 });
+  });
 });
 
 describe("règles", () => {

@@ -72,7 +72,7 @@ describe("seoAlertsTick", () => {
     }
     const kinds = m.reconcileAlerts.mock.calls.map((c) => c[0].kinds);
     expect(kinds).toEqual([
-      ["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"],
+      ["position_drop", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"],
       ["new_keywords", "traffic_drop"],
       ["new_blocking_issue"],
       ["traffic_anomaly"],

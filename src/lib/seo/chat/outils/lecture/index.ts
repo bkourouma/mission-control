@@ -23,6 +23,7 @@ import { lireHistoriqueMotCle, lirePositions, lireRelevesAConfirmer } from "./po
 import { lireProjets } from "./projets";
 import { lirePublicationsSeo } from "./publications";
 import { lireRapportsSeo } from "./rapports";
+import { lireReleveQuotidien } from "./releve-quotidien";
 import { lireDocumentsRedaction, lireOriginalite } from "./redaction";
 import { lireRunClaude, lireRunsClaude, lireSessionsClaude } from "./runs-claude";
 import { lirePullRequestOutil } from "./pull-request";
@@ -50,6 +51,7 @@ export const OUTILS_LECTURE: readonly OutilChat[] = [
   lireHistoriqueMotCle,
   lireChangementsPageClassee,
   lireRelevesAConfirmer,
+  lireReleveQuotidien,
   lireIndiceVisibilite,
   lireSearchConsole,
   lireTraficSite,

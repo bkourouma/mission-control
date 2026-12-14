@@ -23,6 +23,7 @@ import { OUTILS_MOTS_CLES } from "./mots-cles";
 import { OUTILS_PLAFONDS } from "./plafonds";
 import { OUTILS_PLAN_ACTIONS } from "./plan-actions";
 import { OUTILS_REDACTION } from "./redaction";
+import { OUTILS_RELEVE_QUOTIDIEN } from "./releve-quotidien";
 import { OUTILS_SUPPRESSIONS_CONTENUS } from "./suppressions-contenus";
 import { OUTILS_SUPPRESSIONS_DIVERS } from "./suppressions-divers";
 import { OUTILS_SUPPRESSIONS_SITES } from "./suppressions-sites";
@@ -33,6 +34,7 @@ export const OUTILS_TACHES: readonly OutilChat[] = [
   ...OUTILS_CLAUDE,
   ...OUTILS_MOTS_CLES,
   ...OUTILS_PLAFONDS,
+  ...OUTILS_RELEVE_QUOTIDIEN,
   ...OUTILS_ALERTES,
   ...OUTILS_ANNOTATIONS,
   ...OUTILS_REDACTION,

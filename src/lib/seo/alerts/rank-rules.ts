@@ -426,7 +426,7 @@ export function parseOpenKey(key: string, kind: OpenAlertRef["kind"]): ParsedKey
   const parts = key.split(":");
   if (parts[0] !== "seo" || parts[1] !== kind) return null;
   const device = (d: string): AlertRuleDevice | null => (d === "desktop" || d === "mobile" ? d : null);
-  if ((kind === "position_drop" || kind === "leave_top10") && parts.length === 6) {
+  if ((kind === "position_drop" || kind === "leave_top10" || kind === "cannibalisation") && parts.length === 6) {
     const d = device(parts[4]);
     return d ? { keywordId: parts[3], device: d, extra: null } : null;
   }

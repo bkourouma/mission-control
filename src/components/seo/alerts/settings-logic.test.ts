@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SITE_ALERT_SETTINGS, type SiteAlertSettings } from "@/lib/seo/alerts/types";
-import { RULE_SWITCH_KEYS, diffSettings, parseWholeNumber, settingsToForm } from "./settings-logic";
+import { RULE_SWITCH_KEYS, SETTINGS_NUMBER_META, SETTINGS_THRESHOLDS_BY_SWITCH, diffSettings, parseWholeNumber, settingsToForm } from "./settings-logic";
 
 const saved: SiteAlertSettings = { ...DEFAULT_SITE_ALERT_SETTINGS };
 
@@ -17,6 +17,17 @@ describe("diffSettings", () => {
     const d = diffSettings(saved, form);
     expect(d.canSave).toBe(true);
     expect(d.update).toEqual({ positionDrop: false, trafficDropPct: 45, priorityTag: "vedette" });
+  });
+
+  it("la cannibalisation : interrupteur et seuil enregistrés, seuil rangé sous l'interrupteur", () => {
+    const form = { ...settingsToForm(saved), cannibalisation: false, cannibalisationPlaces: "20" };
+    expect(form.cannibalisationPlaces).toBe("20");
+    expect(settingsToForm(saved).cannibalisationPlaces).toBe("10");
+    expect(diffSettings(saved, form).update).toEqual({ cannibalisation: false, cannibalisationPlaces: 20 });
+    expect(SETTINGS_THRESHOLDS_BY_SWITCH.cannibalisation).toEqual(["cannibalisationPlaces"]);
+    expect(SETTINGS_NUMBER_META.cannibalisationPlaces).toMatchObject({ label: "Places perdues", min: 1, max: 100 });
+    expect(diffSettings(saved, { ...settingsToForm(saved), cannibalisationPlaces: "0" }).errors).toEqual({ cannibalisationPlaces: "Au moins 1 place." });
+    expect(diffSettings(saved, { ...settingsToForm(saved), cannibalisationPlaces: "101" }).errors).toEqual({ cannibalisationPlaces: "100 places au plus." });
   });
 
   it("« 05 » vaut 5 : pas de modification", () => {
@@ -62,6 +73,7 @@ describe("parseWholeNumber et interrupteurs", () => {
 
   it("le rappel des tâches est présenté à part", () => {
     expect(RULE_SWITCH_KEYS).not.toContain("taskReminders");
-    expect(RULE_SWITCH_KEYS).toHaveLength(8);
+    expect(RULE_SWITCH_KEYS).toHaveLength(9);
+    expect(RULE_SWITCH_KEYS).toContain("cannibalisation");
   });
 });

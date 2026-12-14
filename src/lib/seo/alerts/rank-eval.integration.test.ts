@@ -73,7 +73,7 @@ const kinds = (r: { candidates: { kind: string }[] }) => r.candidates.map((c) =>
 
 describe("evaluateRankAlerts", () => {
   it("expose les types gérés", () => {
-    expect([...ev.RANK_EVAL_KINDS]).toEqual(["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"]);
+    expect([...ev.RANK_EVAL_KINDS]).toEqual(["position_drop", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"]);
   });
 
   it("chute de position, sortie du top 10, concurrent devant et récapitulatif, de bout en bout", async () => {

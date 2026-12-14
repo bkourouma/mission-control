@@ -1,9 +1,12 @@
 /**
  * Évaluateur des alertes fondées sur les relevés de positions : chute de position, sortie du top 10, concurrent passé devant,
+ * cannibalisation possible,
  * alertes personnalisées et récapitulatif hebdomadaire. Lit les données (`rank-data.ts`), applique les règles pures
  * (`rank-rules.ts`) et respecte les interrupteurs du site. Ne fait aucune écriture en base.
  */
 import { weekStartOf } from "@/lib/seo/rank-types";
+import { evaluateCannibalisation } from "./cannibalisation-rules";
+import { loadCannibalisationSeries } from "./cannibalisation-data";
 import { loadRankData } from "./rank-data";
 import { evaluateCompetitorAhead, evaluateCustomRules, evaluateDigest, evaluateLeaveTop10, evaluatePositionDrop, stillHolds, type RankPair, type RankRuleContext } from "./rank-rules";
 import { RANK_EVAL_KINDS, type AlertCandidate, type EvalInput, type EvaluationResult } from "./eval-types";
@@ -24,6 +27,7 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
   if (settings.positionDrop) active.add("position_drop");
   if (settings.leaveTop10) active.add("leave_top10");
   if (settings.competitorAhead) active.add("competitor_ahead");
+  if (settings.cannibalisation) active.add("cannibalisation");
   if (settings.weeklyDigest) active.add("digest");
   if (customRules.length > 0) active.add("custom");
   if (active.size === 0) return { candidates: [], keepKeys: [] };
@@ -40,6 +44,11 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
   if (active.has("position_drop")) candidates.push(...evaluatePositionDrop(data.pairs, ctx));
   if (active.has("leave_top10")) candidates.push(...evaluateLeaveTop10(data.pairs, ctx));
   if (active.has("competitor_ahead")) candidates.push(...evaluateCompetitorAhead(data.pairs, ctx));
+  if (active.has("cannibalisation")) {
+    // Lecture à part, seulement quand l'interrupteur est actif : relevés et changements de page des mots-clés qui ont une page cible.
+    const series = await loadCannibalisationSeries(site.id);
+    candidates.push(...evaluateCannibalisation(series, { siteId: site.id, places: settings.cannibalisationPlaces }));
+  }
   if (active.has("custom")) candidates.push(...evaluateCustomRules(data.pairs, customRules, ctx));
   if (active.has("digest")) {
     const digest = evaluateDigest(digestPairs(data.pairs, weekStartOf(input.now)), { siteId: site.id, weekStart: weekStartOf(input.now) });

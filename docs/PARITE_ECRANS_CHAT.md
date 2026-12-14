@@ -113,6 +113,7 @@ Calcul : `buildPagesView` (`rank-metrics.ts:654`), types `PagesView` (`rank-metr
 |---|---|---|---|---|---|
 | Pages | Pages classées : position moyenne, trafic estimé, top 3, top 10, mots-clés par page | `buildPagesView` / `PageRow` | AUCUN | ABSENT | FACILE pour position moyenne, top 3, top 10 (regroupement de `lire_positions` par page classée) ; trafic estimé : G1. |
 | Pages | Page cible contre page classée (correspond, autre page, sans cible, non classé) et compteurs par état | `TargetRow`, `states` (`rank-metrics-types.ts:650,663`), `urlMatchesTarget` (`rank-metrics-core.ts:445`) | AUCUN (`pageCible` et `page` fournis séparément) | ABSENT | FACILE : ajouter `etatCible` à `lire_positions` avec `urlMatchesTarget` (fonction pure déjà exportée). |
+| Positions (page classée par mot-clé) | La page classée par Google s'affiche ; le chat peut en plus dater un changement de page classée | Table `RankedPageChange` (`ranked-page-change.ts`, alimentée à chaque relevé) | `lire_changements_page_classee` ; `lire_historique_mot_cle` (`points`, `changementsPage`) | PARTIEL | L'écran n'affiche pas la date d'un changement, que le chat donne à la semaine (relevés hebdomadaires : changement entre le relevé précédent et celui-ci). Seul le relevé immédiatement précédent est comparé. Pas de test de cohérence avec un écran. |
 
 ## 6. Positions > Cannibalisation : `/seo/[siteId]/positions/cannibalisation`
 

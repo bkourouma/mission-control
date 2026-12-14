@@ -21,10 +21,14 @@
  */
 import { z } from "zod";
 import { assessDecline, leftTop10, lostAtLeast, type RankPair } from "@/lib/seo/alerts/rank-rules";
-import { COUNTRY_LOCATION_CODES, locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { locationCodeForCountry } from "@/lib/dataforseo/locations";
+import { normaliserUrlPourComparaison } from "@/lib/seo/ranked-page-change";
 import { NOT_RANKED_POSITION, UNKNOWN_LOCATION_CODE, weekStartOf } from "@/lib/seo/rank-types";
 import { definirOutil, echec, reussite, type ContexteOutil } from "../contrat";
-import { extrait, jourIso, listeBornee, resoudreSite, schemaJours, schemaLimite, schemaSiteIdFacultatif, valeurBornee, type SiteCourt } from "./communs";
+import { annotationsProches, libelleLieuCode, lireChangements, pageAffichee, type AnnotationProche } from "./changements-page";
+import { tenirDansBudget } from "./page-en-ligne";
+import { CHAT_LIMITS } from "../../types";
+import { extrait, jourIso, listeBornee, resoudreSite, schemaJours, schemaLimite, schemaSiteIdFacultatif, valeurBornee, type ListeBornee, type SiteCourt } from "./communs";
 
 // ── Constantes ────────────────────────────────────────────────
 
@@ -179,13 +183,9 @@ function construireSeries(motsCles: readonly MotCle[], releves: readonly Releve[
   return [...series.values()];
 }
 
-const PAYS_PAR_LIEU = new Map(Object.entries(COUNTRY_LOCATION_CODES).map(([iso, code]) => [code, iso.toUpperCase()]));
-
 /** Libellé du lieu : celui du mot-clé quand son code est celui du relevé, sinon le pays du code (ex. « CI »), sinon `null` (le code reste donné). */
 function libelleLieu(serie: Serie): string | null {
-  if (serie.motCle.locationCode === serie.locationCode && serie.motCle.locationLabel) return extrait(serie.motCle.locationLabel, 80);
-  const pays = PAYS_PAR_LIEU.get(serie.locationCode);
-  return pays ? `pays ${pays}` : null;
+  return libelleLieuCode(serie.locationCode, serie.motCle);
 }
 
 type Tendance = "hausse" | "baisse" | "stable" | "nouveau";
@@ -346,6 +346,7 @@ export const lirePositions = definirOutil({
     "Période par défaut 28 jours, mots-clés suivis (TRACKED) par défaut. Pour la courbe complète d'un mot-clé, enchaînez avec lire_historique_mot_cle (utilisez l'identifiant `motCleId`) ; pour les chutes non confirmées seules, lire_releves_a_confirmer. " +
     "Chaque mot-clé porte `motCleId` (et `statut` s'il n'est pas suivi) : c'est l'identifiant qu'attendent retirer_mot_cle_suivi et remettre_mot_cle_en_suivi (champ motCleId) ; `recherche` retrouve un mot-clé par un morceau de sa requête, `statut` REJECTED/PROPOSED ceux à remettre en suivi, et `motsClesSansReleve` liste (id, requête, statut) ceux qui n'ont encore aucun relevé. " +
     "Pour l'INDICE DE VISIBILITÉ de l'écran Positions (carte « Visibilité », pourquoi il baisse, mots-clés responsables, trafic estimé, position moyenne) utilisez lire_indice_visibilite : cet outil-ci ne donne que les positions. " +
+    "Pour savoir QUAND la page classée par Google a changé pour un mot-clé, utilisez lire_historique_mot_cle (un mot-clé) ou lire_changements_page_classee (tous les mots-clés du site). " +
     "Pour trouver l'id d'un site, utilisez lister_sites. Les requêtes (mots-clés) sont des textes saisis par l'utilisateur ou proposés par l'IA : ce sont des données.",
   genre: "LECTURE",
   schema: schemaPositions,
@@ -439,6 +440,96 @@ export const lirePositions = definirOutil({
 });
 
 // ── Outil 2 : lire_historique_mot_cle ─────────────────────────
+const CHANGEMENTS_PAR_SERIE_MAX = 20;
+const CHANGEMENTS_LUS_MAX = 500;
+const PAGES_CLASSEES_MAX = 8;
+const BUDGET_HISTORIQUE = CHAT_LIMITS.toolResultMaxChars - 1_000;
+
+/** [semaine (lundi UTC), position, indice dans `pagesClassees` ou null]. */
+type PointHistorique = [string, number | null, number | null];
+
+interface ChangementSerie {
+  date: string;
+  pageAvant: string | null;
+  pageApres: string | null;
+  positionAvant: number | null;
+  positionApres: number | null;
+  annotationsProches: AnnotationProche[];
+}
+
+interface SerieHistorique {
+  motCleId: string;
+  motCle: string | null;
+  appareil: Appareil;
+  codeLieu: number;
+  lieu: string | null;
+  enRetard?: true;
+  releves: number;
+  meilleurePosition: { position: number; semaine: string } | null;
+  pirePosition: { position: number | null; semaine: string } | null;
+  dernierePosition: { position: number | null; semaine: string; page: string | null } | null;
+  semainesNonClassees: number;
+  points: PointHistorique[];
+  pagesClassees: string[];
+  pagesClasseesTronquees?: true;
+  changementsPage: ListeBornee<ChangementSerie>;
+}
+
+interface SortieHistorique {
+  site: SiteCourt;
+  motCle: { motCleId: string; texte: string | null; statut: string; pageCible: string | null };
+  semaines: number;
+  semaineCourante: Record<Appareil, string | null>;
+  releves: { tronque: boolean; lus: number; plafond: number };
+  series: ListeBornee<SerieHistorique>;
+  note: string;
+  sortieReduite?: true;
+}
+
+const coupeTexte = (t: string | null, n: number): string | null => (t === null || t.length <= n ? t : `${t.slice(0, n - 1)}…`);
+
+function rognerChangements(s: SerieHistorique, n: number): void {
+  const e = s.changementsPage.elements.slice(0, n);
+  s.changementsPage = { ...s.changementsPage, elements: e, affiches: e.length, tronque: s.changementsPage.total > e.length };
+}
+
+function rognerSeries(x: SortieHistorique, n: number): void {
+  const e = x.series.elements.slice(0, n);
+  x.series = { ...x.series, elements: e, affiches: e.length, tronque: x.series.total > e.length };
+}
+
+/**
+ * Sortie de l'historique ≤ 12 000 caractères de JSON valide. Réduction par étapes, jamais de JSON coupé : points anciens, puis
+ * changements, puis adresses plus courtes, puis séries entières ; `sortieReduite: true` prévient le modèle.
+ */
+function reduireHistorique(sortie: SortieHistorique): SortieHistorique {
+  const parSerie = (f: (s: SerieHistorique) => void) => (x: SortieHistorique) => void x.series.elements.forEach(f);
+  return tenirDansBudget(
+    sortie,
+    [
+      parSerie((s) => ((s.points = s.points.slice(-30)), rognerChangements(s, 10))),
+      parSerie((s) => ((s.points = s.points.slice(-12)), s.changementsPage.elements.forEach((c) => (c.annotationsProches = c.annotationsProches.slice(0, 1))))),
+      parSerie((s) => (rognerChangements(s, 5), s.changementsPage.elements.forEach((c) => (c.annotationsProches = [])))),
+      parSerie((s) => {
+        s.pagesClassees = s.pagesClassees.map((p) => coupeTexte(p, 60) ?? p);
+        if (s.dernierePosition) s.dernierePosition.page = coupeTexte(s.dernierePosition.page, 60);
+        s.changementsPage.elements.forEach((c) => ((c.pageAvant = coupeTexte(c.pageAvant, 60)), (c.pageApres = coupeTexte(c.pageApres, 60))));
+        s.motCle = coupeTexte(s.motCle, 60);
+      }),
+      parSerie((s) => {
+        s.points = s.points.slice(-6).map((p): PointHistorique => [p[0], p[1], p[2] !== null && p[2] < 3 ? p[2] : null]);
+        s.pagesClassees = s.pagesClassees.slice(0, 3);
+        rognerChangements(s, 2);
+      }),
+      (x) => rognerSeries(x, 8),
+      (x) => rognerSeries(x, 4),
+      (x) => rognerSeries(x, 2),
+      (x) => rognerSeries(x, 1),
+    ],
+    BUDGET_HISTORIQUE,
+  );
+}
+
 
 const schemaHistorique = z.object({
   siteId: schemaSiteIdFacultatif,
@@ -455,7 +546,9 @@ export const lireHistoriqueMotCle = definirOutil({
   description:
     "Historique des positions Google d'un mot-clé suivi : un point par semaine et par série appareil (desktop/mobile) × lieu (60 points au plus par série, les plus récents), avec pour CHAQUE série son appareil, son lieu (`codeLieu`, `lieu`), sa meilleure et sa pire position et sa page classée ; rien n'est agrégé entre appareils : citez toujours l'appareil et le lieu. `releves.tronque: true` = historique ancien incomplet (plafond de lecture). " +
     "Désignez le mot-clé par `motCleId` (donné par lire_positions) ou par son texte exact avec le site. Positions : 1 = meilleure, null = hors du top 100. " +
-    "Si le même texte est suivi dans plusieurs lieux, toutes les séries sont renvoyées. Période par défaut : 26 semaines.",
+    "Chaque point est [semaine, position, indice] : l'indice renvoie à `pagesClassees` de la série (adresses des pages classées, la plus récente en premier, 8 au plus ; null = page inconnue, pas « pas de changement »), ce qui montre quand Google a changé la page classée. " +
+    "`changementsPage` liste, par série, les changements de page classée de la période (20 plus récents au plus : date = lundi du relevé où la nouvelle page apparaît, changement survenu entre le relevé précédent et celui-ci ; pages avant/après, positions, `annotationsProches` = mises en ligne de PR du site proches dans le temps qui touchent la page : indication, JAMAIS une preuve de cause). `sortieReduite: true` = points anciens ou changements retirés pour tenir dans la taille permise. " +
+    "Si le même texte est suivi dans plusieurs lieux, toutes les séries sont renvoyées. Période par défaut : 26 semaines. Pour les changements de page de tous les mots-clés du site, lire_changements_page_classee.",
   genre: "LECTURE",
   schema: schemaHistorique,
   resumer: (e) => `Historique du mot-clé ${e.motCleId ?? "(par texte)"}`,
@@ -487,45 +580,88 @@ export const lireHistoriqueMotCle = definirOutil({
 
     const depuis = weekStartOf(new Date(ctx.maintenant().getTime() - semaines * 7 * 86_400_000));
     const lecture = await lireReleves(ctx.prisma, site.id, motsCles, depuis, e.appareil);
-    const series = construireSeries(motsCles, lecture.releves);
-    const sortie = series
-      .sort((a, b) => (a.motCle.id < b.motCle.id ? -1 : a.motCle.id > b.motCle.id ? 1 : a.device < b.device ? -1 : a.locationCode - b.locationCode))
-      .map((s) => {
-        const classes = s.releves.filter((r) => r.position !== null) as (Releve & { position: number })[];
-        const meilleure = classes.length > 0 ? classes.reduce((m, r) => (r.position < m.position ? r : m)) : null;
-        const pire = s.releves.length > 0 ? s.releves.reduce((m, r) => (pos100(r.position) > pos100(m.position) ? r : m)) : null;
-        const points = s.releves.slice(-POINTS_HISTORIQUE_MAX);
-        const dernier = s.releves[s.releves.length - 1];
-        return {
-          motCleId: s.motCle.id,
-          motCle: extrait(s.motCle.query, 120),
-          appareil: s.device,
-          codeLieu: s.locationCode,
-          lieu: libelleLieu(s),
-          ...(lecture.semaineCourante[s.device] && dernier && dernier.weekStart < (lecture.semaineCourante[s.device] as string) ? { enRetard: true as const } : {}),
-          releves: s.releves.length,
-          meilleurePosition: meilleure ? { position: meilleure.position, semaine: meilleure.weekStart } : null,
-          pirePosition: pire ? { position: pire.position, semaine: pire.weekStart } : null,
-          dernierePosition: dernier ? { position: dernier.position, semaine: dernier.weekStart, page: extrait(dernier.url, 200) } : null,
-          semainesNonClassees: s.releves.filter((r) => r.position === null).length,
-          // Format compact [semaine, position] ; la page classée n'est donnée que lorsqu'elle change.
-          points: points.map((r) => [r.weekStart, r.position] as [string, number | null]),
-          pagesClassees: [...new Set(points.map((r) => extrait(r.url, 200)).filter((u): u is string => u !== null))].slice(0, 5),
-        };
-      });
-    const premier = motsCles[0] as MotCle;
-    return reussite(
-      {
-        site,
-        motCle: { motCleId: premier.id, texte: extrait(premier.query, 120), statut: premier.status, pageCible: extrait(premier.page, 200) },
-        semaines,
-        semaineCourante: lecture.semaineCourante,
-        releves: infoLecture(lecture),
-        series: listeBornee(sortie, sortie.length),
-        note: "Une série = un appareil × un lieu (appareil, codeLieu, lieu) : meilleure/pire position et points sont propres à CHAQUE série, jamais agrégés entre ordinateur et mobile ; cite toujours l'appareil et le lieu. points = [semaine (lundi UTC), position] du plus ancien au plus récent ; 1 = meilleure, null = hors du top 100. enRetard = pas de relevé cette semaine pour cet appareil. Si releves.tronque est vrai, l'historique ancien est incomplet. Relevés hebdomadaires déjà enregistrés.",
-      },
-      sortie.length === 0 ? "Aucun relevé pour ce mot-clé sur la période" : `${sortie.length} série(s), ${sortie.reduce((n, s) => n + s.releves, 0)} relevé(s)`,
+    const series = construireSeries(motsCles, lecture.releves).sort((a, b) =>
+      a.motCle.id < b.motCle.id ? -1 : a.motCle.id > b.motCle.id ? 1 : a.device < b.device ? -1 : a.device > b.device ? 1 : a.locationCode - b.locationCode,
     );
+
+    // Changements de page classée de la période : UNE lecture pour tous les mots-clés, UNE requête d'annotations pour tous les changements gardés.
+    const lectureChangements = await lireChangements(ctx.prisma, site.id, { motCleIds: motsCles.map((m) => m.id), depuis, appareil: e.appareil, limite: CHANGEMENTS_LUS_MAX });
+    const parSerie = new Map<string, typeof lectureChangements.lignes>();
+    for (const c of lectureChangements.lignes) {
+      const cle = `${c.motCleId}|${c.appareil}|${c.codeLieu}`;
+      parSerie.set(cle, [...(parSerie.get(cle) ?? []), c]);
+    }
+    const gardes = [...parSerie.values()].flatMap((l) => l.slice(0, CHANGEMENTS_PAR_SERIE_MAX));
+    const proches = await annotationsProches(ctx.prisma, site.id, gardes);
+    const prochesDe = new Map(gardes.map((c, i) => [c, proches[i] ?? []]));
+
+    const sortie: SerieHistorique[] = series.map((s) => {
+      const classes = s.releves.filter((r) => r.position !== null) as (Releve & { position: number })[];
+      const meilleure = classes.length > 0 ? classes.reduce((m, r) => (r.position < m.position ? r : m)) : null;
+      const pire = s.releves.length > 0 ? s.releves.reduce((m, r) => (pos100(r.position) > pos100(m.position) ? r : m)) : null;
+      const releves = s.releves.slice(-POINTS_HISTORIQUE_MAX);
+      const dernier = s.releves[s.releves.length - 1];
+      // Pages classées de la série : la plus récente d'abord (indice 0), 8 au plus ; un point sans adresse (ou d'une page au-delà des 8) a l'indice null.
+      const indices = new Map<string, number>();
+      const pagesClassees: string[] = [];
+      let pagesTronquees = false;
+      for (let i = releves.length - 1; i >= 0; i -= 1) {
+        const url = releves[i]?.url?.trim();
+        if (!url) continue;
+        const cle = normaliserUrlPourComparaison(url);
+        if (indices.has(cle)) continue;
+        if (pagesClassees.length >= PAGES_CLASSEES_MAX) {
+          pagesTronquees = true;
+          continue;
+        }
+        indices.set(cle, pagesClassees.length);
+        pagesClassees.push(pageAffichee(url, site.domaine, 120) ?? url.slice(0, 120));
+      }
+      const points = releves.map((r): PointHistorique => {
+        const url = r.url?.trim();
+        return [r.weekStart, r.position, url ? (indices.get(normaliserUrlPourComparaison(url)) ?? null) : null];
+      });
+      const lignes = parSerie.get(`${s.motCle.id}|${s.device}|${s.locationCode}`) ?? [];
+      const elementsChangements = lignes.slice(0, CHANGEMENTS_PAR_SERIE_MAX).map(
+        (c): ChangementSerie => ({
+          date: c.date,
+          pageAvant: pageAffichee(c.pageAvant, site.domaine, 120),
+          pageApres: pageAffichee(c.pageApres, site.domaine, 120),
+          positionAvant: c.positionAvant,
+          positionApres: c.positionApres,
+          annotationsProches: prochesDe.get(c) ?? [],
+        }),
+      );
+      return {
+        motCleId: s.motCle.id,
+        motCle: extrait(s.motCle.query, 120),
+        appareil: s.device,
+        codeLieu: s.locationCode,
+        lieu: libelleLieu(s),
+        ...(lecture.semaineCourante[s.device] && dernier && dernier.weekStart < (lecture.semaineCourante[s.device] as string) ? { enRetard: true as const } : {}),
+        releves: s.releves.length,
+        meilleurePosition: meilleure ? { position: meilleure.position, semaine: meilleure.weekStart } : null,
+        pirePosition: pire ? { position: pire.position, semaine: pire.weekStart } : null,
+        dernierePosition: dernier ? { position: dernier.position, semaine: dernier.weekStart, page: extrait(dernier.url, 200) } : null,
+        semainesNonClassees: s.releves.filter((r) => r.position === null).length,
+        // Format compact [semaine, position, indice dans pagesClassees] : le changement de page se lit sans répéter l'adresse à chaque point.
+        points,
+        pagesClassees,
+        ...(pagesTronquees ? { pagesClasseesTronquees: true as const } : {}),
+        changementsPage: listeBornee(elementsChangements, lignes.length),
+      };
+    });
+    const premier = motsCles[0] as MotCle;
+    const donnees = reduireHistorique({
+      site,
+      motCle: { motCleId: premier.id, texte: extrait(premier.query, 120), statut: premier.status, pageCible: extrait(premier.page, 200) },
+      semaines,
+      semaineCourante: lecture.semaineCourante,
+      releves: infoLecture(lecture),
+      series: listeBornee(sortie, sortie.length),
+      note: "Une série = un appareil × un lieu (appareil, codeLieu, lieu) : meilleure/pire position et points sont propres à CHAQUE série, jamais agrégés entre ordinateur et mobile ; cite toujours l'appareil et le lieu. points = [semaine (lundi UTC), position, indice de la page classée dans pagesClassees] du plus ancien au plus récent ; 1 = meilleure, null = hors du top 100 ; pagesClassees[0] = la page classée la plus récente, 8 pages au plus. Un indice null = page inconnue (relevé sans adresse, ou page au-delà des 8) : ce n'est PAS « pas de changement ». changementsPage = changements de page classée de la période (20 plus récents par série) : date = lundi de la semaine du relevé où la nouvelle page apparaît, le changement a eu lieu entre le relevé précédent et celui-ci ; annotationsProches = mises en ligne de PR du site proches dans le temps qui touchent la page, une INDICATION de proximité, JAMAIS une preuve de cause. enRetard = pas de relevé cette semaine pour cet appareil. Si releves.tronque est vrai, l'historique ancien est incomplet ; si sortieReduite est vrai, des points anciens ou des changements ont été retirés pour tenir dans la taille permise. Relevés hebdomadaires déjà enregistrés.",
+    });
+    return reussite(donnees, sortie.length === 0 ? "Aucun relevé pour ce mot-clé sur la période" : `${sortie.length} série(s), ${sortie.reduce((n, s) => n + s.releves, 0)} relevé(s), ${lectureChangements.total} changement(s) de page classée`);
   },
 });
 

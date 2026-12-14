@@ -16,6 +16,7 @@ import {
   type PlannedTask,
 } from "@/lib/seo/rank-collect-logic";
 import { recordPaaQuestions } from "@/lib/seo/rank-paa";
+import { enregistrerChangementPageMeilleurEffort } from "@/lib/seo/ranked-page-change";
 import { loadOpenWeeklyFailures, pruneRankEvents, recordRankEvent } from "@/lib/seo/rank-events";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { ON_DEMAND_TAG_SUFFIX, type FailureSource } from "@/lib/seo/rank-releve-types";
@@ -226,6 +227,8 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
         create: { siteId: site?.id ?? null, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart, languageCode, ...rest },
         update: { siteId: site?.id ?? null, languageCode, ...rest },
       });
+      // Changement de page classée (URL différente du relevé précédent) : daté ici, jamais bloquant (l'enveloppe ne lève pas).
+      if (site) await enregistrerChangementPageMeilleurEffort(db, { siteId: site.id, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode });
       // Questions « Autres questions posées » : bonus gratuit tiré du relevé déjà payé, jamais bloquant (pas pour un relevé orphelin).
       if (site && parsed.paaQuestions && parsed.paaQuestions.length > 0) {
         // Une écriture par question : les relevés bureau et mobile sont ingérés en parallèle et peuvent se heurter sur la

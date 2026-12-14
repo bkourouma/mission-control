@@ -252,7 +252,7 @@ describe("sonde globale : semis", () => {
 
 describe("sonde globale : registre", () => {
   it("(f) registre intègre, noms uniques, descriptions de plus de 80 caractères", () => {
-    expect(OUTILS_LECTURE).toHaveLength(42);
+    expect(OUTILS_LECTURE).toHaveLength(43);
     expect(verifierIntegrite(OUTILS_LECTURE)).toEqual([]);
     const noms = OUTILS_LECTURE.map((o) => o.nom);
     expect(new Set(noms).size).toBe(noms.length);

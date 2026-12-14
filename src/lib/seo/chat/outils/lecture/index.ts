@@ -12,6 +12,7 @@ import { lireAlertesSeo, lireAlertesSysteme } from "./alertes";
 import { lireAuditTechnique, lireDonneesStructurees, lireIndexation, lireVitessePagespeed } from "./audit";
 import { lireAutopilote } from "./autopilote";
 import { lireBacklinks } from "./backlinks";
+import { lireChangementsPageClassee } from "./changements-page";
 import { lireConcurrents } from "./concurrents";
 import { lireDepenses, lirePlafonds } from "./depenses";
 import { decrireDonnees, interrogerDonnees } from "./donnees-generiques";
@@ -45,6 +46,7 @@ export const OUTILS_LECTURE: readonly OutilChat[] = [
   // Positions, Search Console, trafic
   lirePositions,
   lireHistoriqueMotCle,
+  lireChangementsPageClassee,
   lireRelevesAConfirmer,
   lireIndiceVisibilite,
   lireSearchConsole,

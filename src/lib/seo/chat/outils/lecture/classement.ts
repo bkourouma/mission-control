@@ -1184,6 +1184,16 @@ export const CLASSEMENT = {
     champsLongs: ["detail"],
     tri: desc("date"),
   },
+  RankedPageChange: {
+    statut: "LISIBLE",
+    domaine: "MOTS_CLES",
+    role: "Changements de page classée par Google (dates)",
+    portee: site(),
+    volumineux: false,
+    champsExclus: {},
+    champsLongs: [],
+    tri: desc("date"),
+  },
   SeoPaaQuestion: {
     statut: "LISIBLE",
     domaine: "MOTS_CLES",

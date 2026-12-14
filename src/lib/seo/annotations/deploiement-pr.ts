@@ -43,6 +43,47 @@ export interface BaseAnnotations {
 
 export const refAnnotationPr = (depot: string, numero: number): string => `pr:${depot}#${numero}`;
 
+/** Pourquoi une PR fusionnée ne peut changer aucune page du site (`hors_site` : plusieurs de ces familles à la fois). */
+export type RaisonSansEffet = "dependances" | "documentation" | "integration_continue" | "tests" | "hors_site";
+
+/**
+ * Dossiers servis tels quels (`public/`) ou dont les fichiers sont des routes par convention (`pages/`, `app/`), à la racine, sous `src/`
+ * ou dans une application d'un monorepo : un fichier qui s'y trouve n'est JAMAIS « sans effet », quel que soit son nom.
+ */
+const TOUJOURS_SERVI = /^((apps|packages)\/[^/]+\/)?(src\/)?(public|pages|app)\//;
+
+/**
+ * Fichiers d'un dépôt de site qui ne changent aucune page servie. Liste volontairement courte et certaine :
+ * - dépendances : manifeste et verrous seuls (une PR qui ne touche qu'eux est une mise à jour d'outillage, même faite à la main) ;
+ * - documentation : Markdown sous `docs/` (rapports, notes) et fichiers connus de la racine. PAS le reste de `docs/` (export statique,
+ *   site de documentation en `.mdx`), ni un Markdown ailleurs (article, page), ni un `.md` quelconque à la racine (il peut être lu par une page) ;
+ * - tests : dossiers de tests de la racine, `__tests__/`, fichiers `.test.` / `.spec.`.
+ */
+const FAMILLES_SANS_EFFET: { raison: Exclude<RaisonSansEffet, "hors_site">; motif: RegExp }[] = [
+  { raison: "dependances", motif: /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/ },
+  { raison: "integration_continue", motif: /^\.github\// },
+  { raison: "documentation", motif: /^(docs\/.+\.md|(README|CHANGELOG|CONTRIBUTING|LICENSE|SECURITY|CLAUDE|AGENTS|HANDOFF[^/]*)\.md)$/ },
+  { raison: "tests", motif: /^(e2e|tests?|__tests__)\/|(^|\/)__tests__\/|\.(test|spec)\.[cm]?[jt]sx?$/ },
+];
+
+/**
+ * Raison pour laquelle une PR fusionnée ne marque pas la courbe (elle ne change aucune page : mise à jour de dépendances, rapport ou
+ * documentation du dépôt, intégration continue, tests), sinon `null`. Dans le doute (liste de fichiers vide, inconnue ou coupée), `null` :
+ * la PR est annotée. Même règle à la fusion et à la reconstitution. `fichiers` doit contenir aussi les ANCIENS chemins des renommages :
+ * une page déplacée vers `docs/` reste un changement de page.
+ */
+export function raisonSansEffet(pr: { brancheTete?: string | null; fichiers: string[]; fichiersTronques?: boolean }): RaisonSansEffet | null {
+  if (pr.brancheTete?.startsWith("dependabot/")) return "dependances";
+  if (pr.fichiers.length === 0 || pr.fichiersTronques) return null;
+  const raisons = new Set<Exclude<RaisonSansEffet, "hors_site">>();
+  for (const fichier of pr.fichiers) {
+    const famille = TOUJOURS_SERVI.test(fichier) ? undefined : FAMILLES_SANS_EFFET.find((f) => f.motif.test(fichier));
+    if (!famille) return null;
+    raisons.add(famille.raison);
+  }
+  return raisons.size === 1 ? [...raisons][0]! : "hors_site";
+}
+
 /** « PR n°42 : titre », coupé proprement à 80 caractères avec « … ». */
 export function libelleAnnotationPr(numero: number, titre: string): string {
   const propre = cleanLabel(maskSecrets(titre));

@@ -40,10 +40,10 @@ const pr = (numero: number, jour: string, over: Partial<LecturePr> = {}): Lectur
   headSha: "b".repeat(40), mergeCommitSha: "c".repeat(40), mergedAt: new Date(`${jour}T12:00:00Z`), mergedBy: null, fichiers: [], fichiersTronques: false, nombreFichiers: null, ...over,
 });
 
-function faussePort(prs: LecturePr[]) {
+function faussePort(prs: LecturePr[], fichiersPar: Record<number, string[]> = {}) {
   const lire = vi.fn(async (_d: string, n: number) => {
     const p = prs.find((x) => x.numero === n);
-    return p ? { ...p, fichiers: ["src/app/tarifs/page.tsx"] } : null;
+    return p ? { ...p, fichiers: fichiersPar[n] ?? ["src/app/tarifs/page.tsx"] } : null;
   });
   const listerFusionnees = vi.fn(async () => prs);
   return { lire, listerFusionnees, port: { lire, listerFusionnees } as PortLecturePr };
@@ -80,14 +80,89 @@ describe("reconstituerAnnotationsDeploiement", () => {
     expect(await db.prisma.seoChartAnnotation.count()).toBe(2);
   });
 
-  it("en simulation, n'écrit rien et ne lit aucun fichier", async () => {
+  it("en simulation, n'écrit rien", async () => {
     await mkSite("exemple", "acme/exemple");
-    const { port, lire } = faussePort([pr(1, "2026-11-01")]);
+    const { port } = faussePort([pr(1, "2026-11-01")]);
     const bilan = await r.reconstituerAnnotationsDeploiement(opts(port, { seche: true }), db.prisma);
     expect(bilan.creees).toBe(0);
     expect(bilan.aCreer).toEqual([expect.objectContaining({ numero: 1, date: "2026-11-01" })]);
-    expect(lire).not.toHaveBeenCalled();
+    expect(bilan.ecartees).toEqual([]);
     expect(await db.prisma.seoChartAnnotation.count()).toBe(0);
+  });
+
+  it("écarte les PR sans effet sur les pages, à l'identique en simulation et en exécution", async () => {
+    await mkSite("exemple", "acme/exemple");
+    const prs = [
+      pr(1, "2026-11-01"),
+      pr(2, "2026-11-02", { brancheTete: "dependabot/npm_and_yarn/jsdom-29.1.1" }),
+      pr(3, "2026-11-03"),
+      pr(4, "2026-11-04"),
+      pr(5, "2026-11-05", { brancheTete: "chore/deps" }),
+      pr(6, "2026-11-06"),
+      pr(7, "2026-11-07"),
+      pr(8, "2026-11-08"),
+      // Page déplacée vers docs/ (ancien chemin du renommage) et liste de fichiers coupée : dans les deux cas la PR reste annotée.
+      pr(9, "2026-11-09", { anciensChemins: ["src/app/tarifs/page.tsx"] }),
+      pr(10, "2026-11-10", { fichiersTronques: true }),
+      pr(11, "2026-11-11"),
+    ];
+    const fichiers = {
+      3: ["docs/seo/rapports/2026-W45-etat-des-lieux.md"],
+      4: ["docs/note.md", "src/app/tarifs/page.tsx"],
+      5: ["package.json", "package-lock.json"],
+      6: [".github/workflows/ci.yml", "README.md"],
+      7: ["content/blog/article.md"],
+      8: [],
+      9: ["docs/archives/tarifs.md"],
+      10: ["docs/a.md"],
+      11: ["docs/index.html"],
+    };
+    const attendues = [1, 4, 7, 8, 9, 10, 11];
+    const ecartees = [
+      { numero: 2, raison: "dependances" },
+      { numero: 3, raison: "documentation" },
+      { numero: 5, raison: "dependances" },
+      { numero: 6, raison: "hors_site" },
+    ];
+
+    const simulation = faussePort(prs, fichiers);
+    const sec = await r.reconstituerAnnotationsDeploiement(opts(simulation.port, { seche: true }), db.prisma);
+    expect(sec.aCreer.map((a) => a.numero)).toEqual(attendues);
+    expect(sec.ecartees.map((e) => ({ numero: e.numero, raison: e.raison }))).toEqual(ecartees);
+    expect(sec).toMatchObject({ examinees: 11, creees: 0, erreurs: [] });
+    // La PR Dependabot est écartée sans lecture de ses fichiers.
+    expect(simulation.lire.mock.calls.map((c) => c[1])).toEqual([1, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(await db.prisma.seoChartAnnotation.count()).toBe(0);
+
+    const execution = faussePort(prs, fichiers);
+    const reel = await r.reconstituerAnnotationsDeploiement(opts(execution.port), db.prisma);
+    expect(reel.aCreer.map((a) => a.numero)).toEqual(attendues);
+    expect(reel.ecartees.map((e) => ({ numero: e.numero, raison: e.raison }))).toEqual(ecartees);
+    expect(reel.creees).toBe(7);
+    const refs = (await db.prisma.seoChartAnnotation.findMany({ orderBy: { date: "asc" } })).map((l) => l.ref);
+    expect(refs).toEqual(attendues.map((n) => `pr:acme/exemple#${n}`));
+
+    // Relancée : rien de plus, les PR écartées le restent.
+    const second = await r.reconstituerAnnotationsDeploiement(opts(faussePort(prs, fichiers).port), db.prisma);
+    expect(second).toMatchObject({ creees: 0, dejaPresentes: 7 });
+    expect(second.ecartees).toHaveLength(4);
+    expect(await db.prisma.seoChartAnnotation.count()).toBe(7);
+  });
+
+  it("GitHub injoignable en cours de site : une seule erreur, les autres sites continuent", async () => {
+    await mkSite("a", "acme/a");
+    await mkSite("b", "acme/b");
+    const listerFusionnees = vi.fn(async (depot: string) => [pr(1, "2026-12-01", { depot }), pr(2, "2026-12-02", { depot }), pr(3, "2026-12-03", { depot })]);
+    const lire = vi.fn(async (depot: string, n: number) => {
+      if (depot === "acme/a" && n >= 2) throw new GithubIndisponible("GitHub a répondu HTTP 403 (pull request illisible).");
+      return pr(n, "2026-12-01", { depot, fichiers: ["src/app/page.tsx"] });
+    });
+    const bilan = await r.reconstituerAnnotationsDeploiement(opts({ lire, listerFusionnees } as PortLecturePr, { seche: true }), db.prisma);
+    expect(bilan.erreurs).toHaveLength(1);
+    expect(bilan.erreurs[0]).toMatch(/^a : GitHub indisponible ou jeton absent/);
+    // Le site « a » s'arrête à la PR n°2 (la n°3 n'est pas tentée) ; le site « b » est traité en entier.
+    expect(lire.mock.calls.filter((c) => c[0] === "acme/a").map((c) => c[1])).toEqual([1, 2]);
+    expect(bilan.aCreer.map((a) => `${a.depot}#${a.numero}`)).toEqual(["acme/a#1", "acme/b#1", "acme/b#2", "acme/b#3"]);
   });
 
   it("une erreur sur un site (ou jeton absent) n'arrête pas les autres et reste dans le bilan", async () => {

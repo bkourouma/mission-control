@@ -35,6 +35,17 @@ describe("lirePullRequest", () => {
     expect(pr?.fichiers).toEqual(["src/app/tarifs/page.tsx", "README.md"]);
   });
 
+  it("donne les anciens chemins des renommages, et rien sans renommage", async () => {
+    const fichiers = [{ filename: "docs/archives/tarifs.md", status: "renamed", previous_filename: "src/app/tarifs/page.tsx" }, { filename: "README.md" }];
+    const { fetchFn } = fauxFetch((u) => (u.includes("/files") ? { status: 200, json: fichiers } : { status: 200, json: prBrute() }));
+    const pr = await lirePullRequest("acme/site", 42, { fetch: fetchFn, token: "t" });
+    expect(pr?.fichiers).toEqual(["docs/archives/tarifs.md", "README.md"]);
+    expect(pr?.anciensChemins).toEqual(["src/app/tarifs/page.tsx"]);
+
+    const sans = fauxFetch((u) => (u.includes("/files") ? { status: 200, json: [{ filename: "README.md" }] } : { status: 200, json: prBrute() }));
+    expect(await lirePullRequest("acme/site", 42, { fetch: sans.fetchFn, token: "t" })).not.toHaveProperty("anciensChemins");
+  });
+
   it("pagine les fichiers et tronque à 300", async () => {
     const page = (n: number) => Array.from({ length: 100 }, (_, i) => ({ filename: `f${n}-${i}.ts` }));
     const { fetchFn, urls } = fauxFetch((u) => {

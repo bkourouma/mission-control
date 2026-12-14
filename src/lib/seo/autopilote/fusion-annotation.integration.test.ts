@@ -140,6 +140,42 @@ describe("annotation de la courbe à la fusion", () => {
     expect(await db.prisma.seoChartAnnotation.count({ where: { siteId: site.id } })).toBe(1);
   });
 
+  it("une PR fusionnée qui ne change aucune page (rapport, documentation) ne marque pas la courbe", async () => {
+    const { site, reco } = await mkSiteReco();
+    const { fns, port } = makePort(async (_r, n) => liveOk({ number: n, state: "MERGED", files: ["docs/seo/rapports/2026-W44-etat-des-lieux.md", { path: "README.md" }] }));
+    fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: new Date("2026-10-30T08:00:00.000Z") });
+    const out = await run({ github: port });
+    expect(out.errors).toEqual([]);
+    // La fusion est bien constatée ; seule l'annotation est omise.
+    expect((await db.prisma.seoRecommendation.findUniqueOrThrow({ where: { id: reco.id } })).status).toBe("DONE");
+    expect(await db.prisma.seoChartAnnotation.count({ where: { siteId: site.id } })).toBe(0);
+  });
+
+  it("une liste de fichiers coupée ne permet pas d'écarter la PR : elle reste annotée", async () => {
+    for (const coupure of [{ filesTruncated: true }, { changedFiles: 450 }]) {
+      await db.prisma.seoChartAnnotation.deleteMany();
+      await db.prisma.seoRecommendation.deleteMany();
+      await db.prisma.projectRepo.deleteMany();
+      await db.prisma.project.deleteMany();
+      await db.prisma.site.deleteMany();
+      const { site } = await mkSiteReco();
+      const { fns, port } = makePort(async (_r, n) => liveOk({ number: n, state: "MERGED", files: ["docs/a.md"], ...coupure }));
+      fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: new Date("2026-10-30T08:00:00.000Z") });
+      const out = await run({ github: port });
+      expect(out.errors).toEqual([]);
+      expect(await db.prisma.seoChartAnnotation.count({ where: { siteId: site.id } })).toBe(1);
+    }
+  });
+
+  it("une page déplacée vers docs/ reste un changement de page (ancien chemin du renommage)", async () => {
+    const { site } = await mkSiteReco();
+    const { fns, port } = makePort(async (_r, n) => liveOk({ number: n, state: "MERGED", files: [{ path: "docs/archives/tarifs.md", previousPath: "src/app/tarifs/page.tsx" }] }));
+    fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: new Date("2026-10-30T08:00:00.000Z") });
+    const out = await run({ github: port });
+    expect(out.errors).toEqual([]);
+    expect(await db.prisma.seoChartAnnotation.count({ where: { siteId: site.id } })).toBe(1);
+  });
+
   it("une panne de lecture GitHub ou de base ne fait pas échouer la fusion", async () => {
     const { site, reco } = await mkSiteReco();
     let appels = 0;

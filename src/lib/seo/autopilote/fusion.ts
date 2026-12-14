@@ -6,7 +6,7 @@
  * Principe : dans le doute, on ne fusionne pas. Une fusion faite à la main (mergedBy différent de AUTOPILOT) n'est jamais touchée.
  */
 import { prisma } from "@/lib/db";
-import { annoterPrFusionnee } from "../annotations/deploiement-pr";
+import { annoterPrFusionnee, raisonSansEffet } from "../annotations/deploiement-pr";
 import { maskSecrets } from "../superviseur/masque";
 import { TransitionRefusee } from "../superviseur/statuts";
 import { settleManualMerge } from "../superviseur/suivi-pr";
@@ -213,6 +213,12 @@ async function annoterFusion(run: Run, rec: Recommendation, commitSha: string | 
     if (!info) return;
     const live = deja ?? (await run.github.getPullRequest(info.repo, rec.prNumber).catch(() => null));
     const fichiers = (live?.files ?? []).map((f) => (typeof f === "string" ? f : f.path));
+    // Une PR qui ne change aucune page (rapport, documentation, dépendances) ne marque pas la courbe : même règle que la reconstitution.
+    // Les anciens chemins des renommages comptent : une page déplacée vers docs/ reste un changement de page.
+    const chemins = (live?.files ?? []).flatMap((f) => (typeof f === "string" ? [f] : [f.path, ...(f.previousPath ? [f.previousPath] : [])]));
+    // Liste coupée ou plus courte que le total annoncé par GitHub : dans le doute, la PR est annotée.
+    const coupee = live?.filesTruncated === true || (typeof live?.changedFiles === "number" && live.changedFiles > (live.files ?? []).length);
+    if (raisonSansEffet({ brancheTete: live?.headRef ?? null, fichiers: chemins, fichiersTronques: coupee })) return;
     await annoterPrFusionnee({
       siteId: rec.siteId,
       depot: info.repo,

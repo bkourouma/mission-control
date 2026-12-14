@@ -696,6 +696,7 @@ model SeoKeyword {
   placeKey      Int              @default(0)
   source        String           @default("manual") // manual | csv | gsc | agent | serper
   rankChecks    SeoRankCheck[]
+  pageChanges   RankedPageChange[] // changements de page classée détectés sur ses relevés
   paaQuestions  SeoPaaQuestion[] // questions « Autres questions posées » relevées sur sa page de résultats
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
@@ -879,6 +880,7 @@ model Site {
   pageProbes          SeoPageProbe[]
   pageWatches         SeoPageWatch[]
   pageSnapshots       PageSnapshot[]
+  rankedPageChanges   RankedPageChange[]
   pageProbeDays       SeoPageProbeDay[]
   businessSources     SeoBusinessSource[]
   editorialPlans      SeoEditorialPlan[]
@@ -2888,6 +2890,30 @@ model PageSnapshot {
 
   @@index([siteId, url, takenAt])
   @@index([takenAt])
+}
+
+// Pages 2026-12 (lot B) : changement de PAGE CLASSÉE par Google pour une série (mot-clé × appareil × lieu). Une ligne est écrite quand
+// l'URL du site relevée une semaine diffère de celle du relevé précédent de la même série (les deux URL connues : passer de « non classé »
+// à une URL n'est pas un changement). Déduite de SeoRankCheck.url, alimentée à chaque relevé (meilleur effort) et reconstituable depuis les
+// relevés existants (scripts/seo/reconstituer-changements-page.ts). Pas de purge (volume faible).
+model RankedPageChange {
+  id            Int        @id @default(autoincrement())
+  siteId        String
+  site          Site       @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  motCleId      String
+  motCle        SeoKeyword @relation(fields: [motCleId], references: [id], onDelete: Cascade)
+  appareil      String // « desktop » | « mobile »
+  codeLieu      Int // code lieu DataForSEO du relevé
+  date          String // lundi (AAAA-MM-JJ) de la première semaine où la nouvelle page est classée (= SeoRankCheck.weekStart)
+  pageAvant     String // URL classée au relevé précédent
+  pageApres     String // URL classée à ce relevé
+  positionAvant Int? // position au relevé précédent ; null = hors du top 100
+  positionApres Int? // position à ce relevé ; null = hors du top 100
+  detecteLe     DateTime   @default(now())
+
+  // Un seul changement par (série, semaine) : écrire deux fois le même changement ne crée rien de plus.
+  @@unique([motCleId, appareil, codeLieu, date])
+  @@index([siteId, date])
 }
 
 // Lot 2 : questions « Autres questions posées » (People Also Ask) relevées dans les pages de résultats.

@@ -749,3 +749,33 @@ describe("suivi par ville", () => {
     expect(rows.filter((r) => r.keywordId === "k2").map((r) => r.locationCode)).toEqual([2384, 2384]);
   });
 });
+
+// ─────────────────────────────────────────────────────────────
+// Changement de page classée
+// ─────────────────────────────────────────────────────────────
+
+describe("changement de page classée", () => {
+  it("deux semaines d'ingestion avec des URL différentes : le changement est daté de la 2e semaine ; même URL : rien", async () => {
+    await addSite("siteP");
+    await addKeyword("k1", "siteP", "audit seo");
+    let semaine = 1;
+    const fake = fakeServer({
+      rankFor: () => 1,
+      serpFor: (t) => {
+        const url = semaine === 1 ? (t.device === "desktop" ? "https://www.exemple.com/a" : "https://www.exemple.com/m") : t.device === "desktop" ? "https://exemple.com/b/" : "https://exemple.com/m/";
+        return { results: [{ domain: "www.exemple.com", url }] };
+      },
+    });
+    await pass(fake);
+    await pass(fake);
+    expect(await db.prisma.rankedPageChange.count()).toBe(0);
+
+    semaine = 2;
+    const lundi2 = new Date("2026-10-26T09:00:00Z");
+    await pass(fake, lundi2);
+    await pass(fake, lundi2);
+    const rows = await db.prisma.rankedPageChange.findMany();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ siteId: "siteP", motCleId: "k1", appareil: "desktop", codeLieu: 2384, date: "2026-10-26", pageAvant: "https://www.exemple.com/a", pageApres: "https://exemple.com/b/" });
+  });
+});

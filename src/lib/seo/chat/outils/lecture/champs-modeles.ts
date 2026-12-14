@@ -1891,6 +1891,23 @@ export const CHAMPS_MODELES = {
     },
     index: [["id"], ["siteId", "date"], ["siteId", "ref"]],
   },
+  RankedPageChange: {
+    delegue: "rankedPageChange",
+    champs: {
+      id: "entier",
+      siteId: "texte",
+      motCleId: "texte",
+      appareil: "texte",
+      codeLieu: "entier",
+      date: "texte",
+      pageAvant: "texte",
+      pageApres: "texte",
+      positionAvant: "entier?",
+      positionApres: "entier?",
+      detecteLe: "date",
+    },
+    index: [["id"], ["motCleId", "appareil", "codeLieu", "date"], ["siteId", "date"]],
+  },
   SeoPaaQuestion: {
     delegue: "seoPaaQuestion",
     champs: {

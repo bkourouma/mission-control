@@ -152,7 +152,7 @@ describe("outils de positions (base réelle)", () => {
       );
       const s = d.series.elements[0];
       expect(s).toMatchObject({ appareil: "mobile", releves: 5, meilleurePosition: { position: 3 }, pirePosition: { position: 12 } });
-      expect(s?.points[4]).toEqual(["2026-12-07", 12]);
+      expect(s?.points[4]).toEqual(["2026-12-07", 12, 0]);
       const parTexte = await donneesDe<{ series: { total: number } }>(lireHistoriqueMotCle, { siteId: siteA, motCleId: null, texte: "Assurance  AUTO", semaines: 2, appareil: "mobile" }, base.contexte());
       expect(parTexte.series.total).toBe(1);
     });
@@ -239,13 +239,13 @@ describe("outils de positions (base réelle)", () => {
       }
       expect(d.semaineCourante).toEqual({ desktop: "2026-12-07", mobile: "2026-12-07" });
 
-      const h = await donneesDe<{ releves: { tronque: boolean }; series: { elements: { appareil: string; points: [string, number | null][] }[] } }>(
+      const h = await donneesDe<{ releves: { tronque: boolean }; series: { elements: { appareil: string; points: [string, number | null, number | null][] }[] } }>(
         lireHistoriqueMotCle, { siteId: site, motCleId: ids[0]?.id ?? null, texte: null, semaines: 20, appareil: null }, base.contexte());
       expect(h.releves.tronque).toBe(false);
       for (const s of h.series.elements) {
         const dates = s.points.map((p) => p[0]);
         expect([...dates].sort()).toEqual(dates);
-        expect(s.points.at(-1)).toEqual(["2026-12-07", 16]);
+        expect(s.points.at(-1)).toEqual(["2026-12-07", 16, 0]);
       }
     }, 120_000);
 
@@ -315,5 +315,126 @@ describe("outils de positions (base réelle)", () => {
       expect(h.series.elements.find((s) => s.appareil === "desktop" && s.codeLieu === 2250)).toMatchObject({ lieu: "pays FR" });
       expect(h.series.elements.find((s) => s.appareil === "mobile")).toMatchObject({ codeLieu: 2384, lieu: "Côte d'Ivoire", pirePosition: { position: 50 } });
     });
+  });
+
+  describe("pages classées et changements de page dans l'historique", () => {
+    interface PointsSerie {
+      appareil: string;
+      codeLieu: number;
+      points: [string, number | null, number | null][];
+      pagesClassees: string[];
+      pagesClasseesTronquees?: true;
+      dernierePosition: { page: string | null } | null;
+      changementsPage: { total: number; affiches: number; tronque: boolean; elements: { date: string; pageAvant: string | null; pageApres: string | null; positionAvant: number | null; positionApres: number | null; annotationsProches: { date: string; pr?: number; depot?: string; pageTouchee: string }[] }[] };
+    }
+    interface SortieHist {
+      sortieReduite?: true;
+      note: string;
+      series: { total: number; elements: PointsSerie[] };
+    }
+    const nouveauSite = async (nom: string): Promise<string> => (await base.prisma.site.create({ data: { name: nom, domain: `${nom}.test`, scopeValue: `${nom}.test` } })).id;
+    const histo = (site: string, id: string, extra: Record<string, unknown> = {}) =>
+      ({ siteId: site, motCleId: id, texte: null, semaines: null, appareil: null, ...extra });
+
+    it("chaque point porte l'indice de sa page ; sans URL = null ; changements datés avec mise en ligne proche et sans fausse corrélation", async () => {
+      const site = await nouveauSite("histpage");
+      const id = await motCle(site, "mot page");
+      const A = "https://histpage.test/a";
+      const B = "https://histpage.test/b/";
+      for (const [w, p, u] of [["2026-11-09", 5, A], ["2026-11-16", 6, A], ["2026-11-23", 7, null], ["2026-11-30", 4, B], ["2026-12-07", 3, B]] as const) await releve(site, id, "mobile", w, p, u);
+      await base.prisma.rankedPageChange.create({ data: { siteId: site, motCleId: id, appareil: "mobile", codeLieu: 2384, date: "2026-11-30", pageAvant: A, pageApres: B, positionAvant: 7, positionApres: 4 } });
+      // Hors période (26 semaines) : ignoré.
+      await base.prisma.rankedPageChange.create({ data: { siteId: site, motCleId: id, appareil: "mobile", codeLieu: 2384, date: "2026-02-02", pageAvant: B, pageApres: A, positionAvant: 7, positionApres: 4 } });
+      // Autre appareil : une série sans relevé n'est pas inventée.
+      await base.prisma.rankedPageChange.create({ data: { siteId: site, motCleId: id, appareil: "desktop", codeLieu: 2384, date: "2026-11-30", pageAvant: A, pageApres: B, positionAvant: null, positionApres: 4 } });
+      const detail = (pages: string[]) => JSON.stringify({ pr: 12, depot: "org/repo", pages, pagesProbables: [] });
+      await base.prisma.seoChartAnnotation.create({ data: { siteId: site, date: "2026-11-27", type: "deploy", label: "PR n°12", source: "autopilot", ref: "pr:org/repo#12", detail: detail(["https://histpage.test/b"]) } });
+      await base.prisma.seoChartAnnotation.create({ data: { siteId: site, date: "2026-11-28", type: "deploy", label: "PR n°13", source: "autopilot", ref: "pr:org/repo#13", detail: detail(["https://histpage.test/contact"]) } });
+      await base.prisma.seoChartAnnotation.create({ data: { siteId: site, date: "2026-11-15", type: "deploy", label: "PR n°14", source: "autopilot", ref: "pr:org/repo#14", detail: detail(["https://histpage.test/b"]) } });
+
+      const d = await donneesDe<SortieHist>(lireHistoriqueMotCle, histo(site, id), base.contexte());
+      expect(d.series.total).toBe(1);
+      const s = d.series.elements[0] as PointsSerie;
+      expect(s.appareil).toBe("mobile");
+      expect(s.pagesClassees).toEqual(["/b/", "/a"]);
+      expect(s.points).toEqual([["2026-11-09", 5, 1], ["2026-11-16", 6, 1], ["2026-11-23", 7, null], ["2026-11-30", 4, 0], ["2026-12-07", 3, 0]]);
+      expect(s.dernierePosition?.page).toBe("https://histpage.test/b/");
+      expect(s.changementsPage.total).toBe(1);
+      expect(s.changementsPage.elements).toHaveLength(1);
+      expect(s.changementsPage.elements[0]).toMatchObject({ date: "2026-11-30", pageAvant: "/a", pageApres: "/b/", positionAvant: 7, positionApres: 4 });
+      expect(s.changementsPage.elements[0]?.annotationsProches).toEqual([{ date: "2026-11-27", libelle: "PR n°12", pr: 12, depot: "org/repo", pageTouchee: "/b" }]);
+      expect(d.note).toContain("JAMAIS une preuve de cause");
+      expect(d.sortieReduite).toBeUndefined();
+
+      // Filtre appareil : seul le desktop (changement sans relevé desktop = aucune série).
+      const desktop = await donneesDe<SortieHist>(lireHistoriqueMotCle, histo(site, id, { appareil: "desktop" }), base.contexte());
+      expect(desktop.series.total).toBe(0);
+    });
+
+    it("un relevé sans URL n'est jamais compté comme un changement, et un mot-clé sans changement a une liste vide", async () => {
+      const site = await nouveauSite("histsans");
+      const id = await motCle(site, "sans changement");
+      await releve(site, id, "mobile", "2026-11-30", 9, null);
+      await releve(site, id, "mobile", "2026-12-07", 8, "https://histsans.test/p");
+      const d = await donneesDe<SortieHist>(lireHistoriqueMotCle, histo(site, id), base.contexte());
+      const s = d.series.elements[0] as PointsSerie;
+      expect(s.points).toEqual([["2026-11-30", 9, null], ["2026-12-07", 8, 0]]);
+      expect(s.changementsPage).toMatchObject({ total: 0, affiches: 0, tronque: false, elements: [] });
+    });
+
+    it("limite à 8 pages classées (signalé), changements à 20 par série", async () => {
+      const site = await nouveauSite("histhuit");
+      const id = await motCle(site, "dix pages");
+      const lundi = new Date("2026-12-07T00:00:00Z");
+      const semaine = (i: number) => new Date(lundi.getTime() - i * 7 * 86_400_000).toISOString().slice(0, 10);
+      for (let i = 0; i < 24; i += 1) await releve(site, id, "mobile", semaine(i), 5, `https://histhuit.test/p${i % 10}`);
+      for (let i = 0; i < 23; i += 1) await base.prisma.rankedPageChange.create({ data: { siteId: site, motCleId: id, appareil: "mobile", codeLieu: 2384, date: semaine(i), pageAvant: `https://histhuit.test/p${(i + 1) % 10}`, pageApres: `https://histhuit.test/p${i % 10}`, positionAvant: 5, positionApres: 5 } });
+      const d = await donneesDe<SortieHist>(lireHistoriqueMotCle, histo(site, id, { semaines: 26 }), base.contexte());
+      const s = d.series.elements[0] as PointsSerie;
+      expect(s.pagesClassees).toHaveLength(8);
+      expect(s.pagesClasseesTronquees).toBe(true);
+      expect(s.points.filter((p) => p[2] === null).length).toBeGreaterThan(0);
+      expect(s.changementsPage).toMatchObject({ total: 23, affiches: 20, tronque: true });
+      expect(s.changementsPage.elements[0]?.date).toBe("2026-12-07");
+    });
+
+    it("sortie réduite par étapes, JSON valide sous 12 000 caractères (2 appareils × 4 lieux × 60 points, URL longues, changements nombreux)", async () => {
+      const site = await nouveauSite("histgros");
+      const id = await motCle(site, "gros historique");
+      const lundi = new Date("2026-12-07T00:00:00Z");
+      const semaine = (i: number) => new Date(lundi.getTime() - i * 7 * 86_400_000).toISOString().slice(0, 10);
+      const url = (i: number) => `https://histgros.test/${"chemin-long/".repeat(25)}p${i % 12}`;
+      const donnees: { siteId: string; keywordId: string; device: string; locationCode: number; languageCode: string; weekStart: string; position: number; url: string; results: string }[] = [];
+      const changements: { siteId: string; motCleId: string; appareil: string; codeLieu: number; date: string; pageAvant: string; pageApres: string; positionAvant: number; positionApres: number }[] = [];
+      for (const device of ["desktop", "mobile"]) {
+        for (const lieu of [2384, 2250, 2840, 2826]) {
+          for (let i = 0; i < 60; i += 1) {
+            donnees.push({ siteId: site, keywordId: id, device, locationCode: lieu, languageCode: "fr", weekStart: semaine(i), position: (i % 30) + 1, url: url(i), results: "[]" });
+            if (i < 20) changements.push({ siteId: site, motCleId: id, appareil: device, codeLieu: lieu, date: semaine(i), pageAvant: url(i + 1), pageApres: url(i), positionAvant: 4, positionApres: 3 });
+          }
+        }
+      }
+      await base.prisma.seoRankCheck.createMany({ data: donnees });
+      await base.prisma.rankedPageChange.createMany({ data: changements });
+      for (let i = 0; i < 20; i += 1) {
+        await base.prisma.seoChartAnnotation.create({ data: { siteId: site, date: semaine(i), type: "deploy", label: `PR ${"libellé long ".repeat(10)}${i}`, source: "autopilot", ref: `pr:org/repo#${i}`, detail: JSON.stringify({ pr: i + 1, depot: "org/repo", pages: [url(i), url(i + 1)], pagesProbables: [] }) } });
+      }
+      const r = await lancerComplet(lireHistoriqueMotCle, histo(site, id, { semaines: 60 }), base.contexte());
+      expect(r.ok).toBe(true);
+      expect(r.texteModele.length).toBeLessThan(12_000);
+      expect(r.texteModele).not.toContain(SECRET);
+      const d = await donneesDe<SortieHist>(lireHistoriqueMotCle, histo(site, id, { semaines: 60 }), base.contexte());
+      const json = JSON.stringify(d);
+      expect(json.length).toBeLessThanOrEqual(12_000);
+      expect(() => JSON.parse(json)).not.toThrow();
+      expect(d.sortieReduite).toBe(true);
+      expect(d.series.elements.length).toBeGreaterThan(0);
+      // Les points gardés sont les plus récents, dans l'ordre chronologique, et leurs indices restent valides.
+      for (const s of d.series.elements) {
+        expect(s.points.at(-1)?.[0]).toBe("2026-12-07");
+        for (const p of s.points) expect(p[2] === null || p[2] < s.pagesClassees.length).toBe(true);
+        expect(s.points.map((p) => p[0])).toEqual([...s.points.map((p) => p[0])].sort());
+      }
+    }, 120_000);
   });
 });

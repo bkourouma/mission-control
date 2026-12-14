@@ -1,6 +1,7 @@
 import "dotenv/config";
 // Reconstitue les annotations « Mise en ligne » (type deploy) des pull requests DÉJÀ fusionnées des dépôts reliés aux sites.
-// Sans --execute : simulation seule (rien n'est écrit, aucun fichier lu), affiche le bilan. Idempotent : relancé, il ne crée rien de plus.
+// Les PR qui ne changent aucune page (dépendances, documentation du dépôt, intégration continue, tests) sont écartées et listées.
+// Sans --execute : simulation seule (rien n'est écrit), affiche exactement ce que l'exécution fera. Idempotent : relancé, il ne crée rien de plus.
 //   Commande :  npx tsx scripts/seo/reconstituer-annotations-deploy.ts --execute
 //   Options  :  --site=<id du site>  --depuis=AAAA-MM-JJ (défaut : il y a 365 jours)  --max=<n par site> (défaut 200)
 // Nécessite GITHUB_TOKEN (lecture des pull requests). Ne fait aucune écriture sur GitHub.
@@ -26,8 +27,18 @@ const execute = process.argv.includes("--execute");
 async function main(): Promise<void> {
   const bilan = await reconstituerAnnotationsDeploiement({ siteId: arg("site"), depuis, maxParSite: max, seche: !execute });
   console.log(execute ? "Reconstitution exécutée." : "Simulation (ajoutez --execute pour écrire).");
-  console.log(JSON.stringify({ sites: bilan.sites, examinees: bilan.examinees, creees: bilan.creees, dejaPresentes: bilan.dejaPresentes, erreurs: bilan.erreurs }, null, 2));
+  const ecarteesParRaison: Record<string, number> = {};
+  for (const e of bilan.ecartees) ecarteesParRaison[e.raison] = (ecarteesParRaison[e.raison] ?? 0) + 1;
+  console.log(
+    JSON.stringify(
+      { sites: bilan.sites, examinees: bilan.examinees, aCreer: execute ? 0 : bilan.aCreer.length, creees: bilan.creees, dejaPresentes: bilan.dejaPresentes, ecartees: bilan.ecartees.length, ecarteesParRaison, erreurs: bilan.erreurs },
+      null,
+      2,
+    ),
+  );
   for (const a of bilan.aCreer) console.log(`${execute ? "créée" : "à créer"} : ${a.date} ${a.depot}#${a.numero} ${a.titre}`);
+  // PR sans effet sur les pages (dépendances, documentation du dépôt, intégration continue, tests) : jamais annotées.
+  for (const e of bilan.ecartees) console.log(`écartée (${e.raison}) : ${e.date} ${e.depot}#${e.numero} ${e.titre}`);
   if (bilan.erreurs.length > 0) process.exitCode = 2;
 }
 

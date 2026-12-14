@@ -48,6 +48,8 @@ export interface LecturePr {
   /** Chemins touchés (300 au plus) ; vide pour une liste de PR fusionnées. */
   fichiers: string[];
   fichiersTronques: boolean;
+  /** Anciens chemins des fichiers renommés (`previous_filename`), 300 au plus ; absent s'il n'y a aucun renommage. */
+  anciensChemins?: string[];
   /** Nombre total de fichiers annoncé par GitHub (`changed_files`), si connu. */
   nombreFichiers: number | null;
   /** Seulement avec `avecDiff` : diff unifié (texte tiers, masqué), 20 000 caractères au plus. */
@@ -138,6 +140,7 @@ export async function lirePullRequest(depot: string, numero: number, deps: Githu
   const pr = status === 200 ? convertir(depot, json) : null;
   if (!pr) throw new GithubIndisponible(`GitHub a répondu HTTP ${status} (pull request illisible).`);
   const fichiers: string[] = [];
+  const anciens: string[] = [];
   const stats: NonNullable<LecturePr["statistiquesFichiers"]> = [];
   let diff = "";
   let diffTronque = false;
@@ -150,6 +153,8 @@ export async function lirePullRequest(depot: string, numero: number, deps: Githu
       const nom = str(o?.filename);
       if (!nom) continue;
       fichiers.push(nom);
+      const ancien = str(o?.previous_filename);
+      if (ancien && anciens.length < PR_FICHIERS_MAX) anciens.push(ancien);
       if (options.avecDiff) {
         if (stats.length < PR_FICHIERS_MAX) stats.push({ fichier: nom, statut: str(o?.status) ?? "?", ajouts: typeof o?.additions === "number" ? o.additions : 0, suppressions: typeof o?.deletions === "number" ? o.deletions : 0 });
         const patch = str(o?.patch);
@@ -166,6 +171,7 @@ export async function lirePullRequest(depot: string, numero: number, deps: Githu
   }
   const tronque = fichiers.length > PR_FICHIERS_MAX || pleine || (pr.nombreFichiers !== null && pr.nombreFichiers > Math.min(fichiers.length, PR_FICHIERS_MAX));
   const sortie: LecturePr = { ...pr, fichiers: fichiers.slice(0, PR_FICHIERS_MAX), fichiersTronques: tronque };
+  if (anciens.length > 0) sortie.anciensChemins = anciens;
   if (options.avecDiff) {
     sortie.diff = maskSecrets(diff);
     sortie.diffTronque = diffTronque || tronque;

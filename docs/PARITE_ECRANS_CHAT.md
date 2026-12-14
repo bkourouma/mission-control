@@ -2,6 +2,7 @@
 
 Date de l'audit : 2026-12-14. Branche : `orch/2026-12-14-chat-parite`. Audit initial en lecture seule du code (aucune donnée réelle lue). Les statuts ci-dessous sont à l'état APRÈS le lot : les outils `lire_indice_visibilite`, `lire_vue_ensemble_site`, `lire_plafonds` et `lire_audit_technique` ont été comparés à l'écran par des tests automatiques sur base temporaire (`indice-visibilite.test.ts`, `sites.test.ts`, `depenses.test.ts`, `audit.test.ts`) ; les autres statuts viennent de la lecture du code, sans test de cohérence avec l'écran.
 
+Mise à jour du 2026-12-14 (lot D) : alerte « Cannibalisation possible » et relevé quotidien optionnel (lignes dans Positions > relevés et Alertes).
 Mise à jour du 2026-12-14 (branche `orch/2026-12-14-pages-pr-lot-c`) : ligne « Qui a fusionné et quand » de Superviseur > Boîte (section 18) et outil `lire_pull_request` ; voir « Corrections livrées dans ce lot ».
 
 ## But
@@ -271,6 +272,8 @@ Calcul : `ai-visibility/scores.ts` (`summarize`, `scoreByModel`, `shareOfVoice`,
 | Actions | Idées : source, priorité, score d'opportunité, statut | `SeoIdea` | `lire_idees_seo` (`plan-actions.ts:126`) | OK | |
 | Actions | Repères de tâches faites sur les courbes | `safeTaskMarkers` | `lire_taches_seo` | OK | |
 | Alertes | Alertes par type et gravité, liste, règles personnalisées, réglages du site | `alerts/*` | `lire_alertes_seo` (`outils/lecture/alertes.ts:19`) | OK | |
+| Positions > relevés | Relevé quotidien optionnel des mots-clés prioritaires : état, devis, plafond de l'option, dépense du mois | `rank-daily/service.ts` (`getDailyStatus`, `getDailyQuote`) ; panneau `releve-quotidien.tsx` | `lire_releve_quotidien` ; `regler_releve_quotidien` (carte de confirmation avec le devis pour activer ou relever le plafond) | OK | Même service que l'écran et la route `positions/releve-quotidien`. |
+| Alertes | Alerte « Cannibalisation possible » (page classée différente de la page cible, position dégradée de plus de N places sur deux relevés) et ses réglages | `alerts/cannibalisation-rules.ts`, `alerts/types.ts` | `lire_alertes_seo` (type `cannibalisation`, `reglages`) ; `regler_alertes_site` | OK | Aucune alerte sans page cible renseignée. |
 | Alertes | Baisses de position à confirmer | `alerts/rank-rules.ts` (`assessDecline`) | `lire_releves_a_confirmer` (`positions.ts:539`) | OK | Mêmes règles (`assessDecline`, `lostAtLeast`, `leftTop10`). |
 | Rapports | Rapports configurés, fréquence, envoi, exécutions récentes, statut, PDF | `reports/*` | `lire_rapports_seo` (`outils/lecture/rapports.ts:17`) | OK | |
 | Rapports > détail | Aperçu des blocs du rapport (chiffres du rapport) | `reports/dto`, `report-preview-panel.tsx` | AUCUN | ABSENT | Le contenu chiffré d'un rapport reprend les autres écrans : pas de besoin propre tant que ces écrans sont couverts. |

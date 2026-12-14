@@ -90,7 +90,7 @@ function readingsUpTo(list: readonly CheckRow[], maxWeek: string): RankReading[]
 }
 
 /** Relevés sans position dont la page de résultats n'a pas été lue (`results` vide) : inexploitables. */
-async function unreadCheckIds(rows: readonly CheckRow[]): Promise<Set<number>> {
+export async function unreadCheckIds(rows: readonly Pick<CheckRow, "id" | "position">[]): Promise<Set<number>> {
   const ids = rows.filter((r) => r.position === null).map((r) => r.id);
   const out = new Set<number>();
   for (let i = 0; i < ids.length; i += CHUNK) {

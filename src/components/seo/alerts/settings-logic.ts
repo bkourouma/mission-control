@@ -11,11 +11,18 @@ import {
 } from "@/lib/seo/alerts/types";
 
 /** Seuils numériques des réglages, avec l'unité affichée et les bornes du contrat. */
-export const SETTINGS_NUMBER_FIELDS = ["positionDropPlaces", "trafficDropPct", "trafficMinClicks", "newKeywordMinImpressions"] as const;
+export const SETTINGS_NUMBER_FIELDS = ["positionDropPlaces", "cannibalisationPlaces", "trafficDropPct", "trafficMinClicks", "newKeywordMinImpressions"] as const;
 export type SettingsNumberField = (typeof SETTINGS_NUMBER_FIELDS)[number];
 
 export const SETTINGS_NUMBER_META: Record<SettingsNumberField, { label: string; unit: string; min: number; max: number; hint: string }> = {
   positionDropPlaces: { label: "Places perdues", unit: "places", min: 1, max: 100, hint: "Une alerte est créée à partir de cette perte de places." },
+  cannibalisationPlaces: {
+    label: "Places perdues",
+    unit: "places",
+    min: 1,
+    max: 100,
+    hint: "Une alerte est créée quand la perte dépasse ce nombre de places (strictement), sur deux relevés de suite après le changement de page.",
+  },
   trafficDropPct: { label: "Baisse minimale", unit: "%", min: 1, max: 100, hint: "Baisse des clics, en pourcentage, à partir de laquelle une alerte est créée." },
   trafficMinClicks: { label: "Clics minimum", unit: "clics", min: 0, max: 1_000_000, hint: "En dessous de ce nombre de clics par semaine, la baisse est ignorée." },
   newKeywordMinImpressions: { label: "Impressions minimum", unit: "impressions", min: 0, max: 1_000_000, hint: "Les requêtes moins vues que cela ne sont pas annoncées." },
@@ -24,6 +31,7 @@ export const SETTINGS_NUMBER_META: Record<SettingsNumberField, { label: string; 
 /** Seuil rangé sous l'interrupteur concerné. */
 export const SETTINGS_THRESHOLDS_BY_SWITCH: Partial<Record<AlertSwitchKey, SettingsNumberField[]>> = {
   positionDrop: ["positionDropPlaces"],
+  cannibalisation: ["cannibalisationPlaces"],
   trafficDrop: ["trafficDropPct", "trafficMinClicks"],
   newKeywords: ["newKeywordMinImpressions"],
 };
@@ -44,9 +52,11 @@ export function settingsToForm(s: SiteAlertSettings): SettingsForm {
     trafficDrop: s.trafficDrop,
     newBlockingIssue: s.newBlockingIssue,
     competitorAhead: s.competitorAhead,
+    cannibalisation: s.cannibalisation,
     weeklyDigest: s.weeklyDigest,
     taskReminders: s.taskReminders,
     positionDropPlaces: String(s.positionDropPlaces),
+    cannibalisationPlaces: String(s.cannibalisationPlaces),
     trafficDropPct: String(s.trafficDropPct),
     trafficMinClicks: String(s.trafficMinClicks),
     newKeywordMinImpressions: String(s.newKeywordMinImpressions),

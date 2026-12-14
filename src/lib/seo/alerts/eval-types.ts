@@ -76,7 +76,7 @@ export interface EvalInput {
 }
 
 /** Types gérés par chaque évaluateur (sert à `reconcileAlerts` : seuls ces types sont résolus automatiquement). */
-export const RANK_EVAL_KINDS = ["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"] as const satisfies readonly SeoAlertKind[];
+export const RANK_EVAL_KINDS = ["position_drop", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"] as const satisfies readonly SeoAlertKind[];
 export const GSC_EVAL_KINDS = ["new_keywords", "traffic_drop"] as const satisfies readonly SeoAlertKind[];
 export const AUDIT_EVAL_KINDS = ["new_blocking_issue"] as const satisfies readonly SeoAlertKind[];
 export const ANOMALY_EVAL_KINDS = ["traffic_anomaly"] as const satisfies readonly SeoAlertKind[];

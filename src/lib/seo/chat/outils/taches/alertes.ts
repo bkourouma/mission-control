@@ -30,6 +30,7 @@ const BOOLEENS = [
   ["competitorAhead", "Alerte « concurrent passé devant »."],
   ["weeklyDigest", "Récapitulatif hebdomadaire."],
   ["taskReminders", "Rappels d'échéances du plan d'actions."],
+  ["cannibalisation", "Alerte « cannibalisation possible » (la page classée n'est plus la page cible d'un mot-clé et la position se dégrade ; hypothèse à vérifier)."],
 ] as const;
 
 const schemaReglages = z.object({
@@ -44,7 +45,15 @@ const schemaReglages = z.object({
   competitorAhead: z.boolean().nullable().describe(`${BOOLEENS[7][1]} null = ne pas modifier.`),
   weeklyDigest: z.boolean().nullable().describe(`${BOOLEENS[8][1]} null = ne pas modifier.`),
   taskReminders: z.boolean().nullable().describe(`${BOOLEENS[9][1]} null = ne pas modifier.`),
+  cannibalisation: z.boolean().nullable().describe(`${BOOLEENS[10][1]} null = ne pas modifier.`),
   positionDropPlaces: z.number().int().min(1).max(100).nullable().describe("Seuil de chute de position, en places (1 à 100). null = ne pas modifier."),
+  cannibalisationPlaces: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .nullable()
+    .describe("Seuil de l'alerte de cannibalisation, en places perdues (1 à 100, défaut 10) : l'alerte exige une perte STRICTEMENT supérieure, sur deux relevés hebdomadaires de suite après le changement de page. null = ne pas modifier."),
   trafficDropPct: z.number().int().min(1).max(100).nullable().describe("Seuil de baisse du trafic, en pourcentage (1 à 100). null = ne pas modifier."),
   trafficMinClicks: z.number().int().min(0).max(1_000_000).nullable().describe("Clics minimum pour qu'une baisse de trafic compte (0 à 1 000 000). null = ne pas modifier."),
   newKeywordMinImpressions: z.number().int().min(0).max(1_000_000).nullable().describe("Impressions minimum pour signaler un nouveau mot-clé (0 à 1 000 000). null = ne pas modifier."),
@@ -54,6 +63,7 @@ const schemaReglages = z.object({
 const CHAMPS_REGLAGES = [
   ...BOOLEENS.map(([c]) => c),
   "positionDropPlaces",
+  "cannibalisationPlaces",
   "trafficDropPct",
   "trafficMinClicks",
   "newKeywordMinImpressions",
@@ -66,7 +76,7 @@ export const reglerAlertesSite = definirOutil({
   libelle: "Réglage des alertes d'un site",
   description:
     "Modifie les réglages d'alertes d'un site : interrupteur général, types d'alertes à recevoir (erreur de page, chute de position, sortie du top 10, nouveaux mots-clés, " +
-    "baisse du trafic, problème bloquant, concurrent devant, récapitulatif, rappels d'échéances) et seuils (places perdues, % de baisse du trafic, clics minimum, impressions minimum, étiquette prioritaire). " +
+    "baisse du trafic, problème bloquant, concurrent devant, cannibalisation possible, récapitulatif, rappels d'échéances) et seuils (places perdues, places perdues pour la cannibalisation, % de baisse du trafic, clics minimum, impressions minimum, étiquette prioritaire). " +
     "Mettez null pour tout champ à ne PAS modifier ; au moins un champ doit être renseigné. Les réglages actuels se lisent avec lire_alertes_seo (champ reglages). Écriture gratuite et réversible, exécutée sans confirmation. " +
     "Ne touche jamais à l'envoi par e-mail. Renvoie les réglages complets après modification.",
   genre: "ECRITURE",

@@ -697,6 +697,7 @@ model SeoKeyword {
   source        String           @default("manual") // manual | csv | gsc | agent | serper
   rankChecks    SeoRankCheck[]
   pageChanges   RankedPageChange[] // changements de page classée détectés sur ses relevés
+  dailyTasks    SeoRankDailyTask[] // relevés quotidiens optionnels (un par appareil, lieu et jour)
   paaQuestions  SeoPaaQuestion[] // questions « Autres questions posées » relevées sur sa page de résultats
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
@@ -881,6 +882,8 @@ model Site {
   pageWatches         SeoPageWatch[]
   pageSnapshots       PageSnapshot[]
   rankedPageChanges   RankedPageChange[]
+  rankDailySettings   SeoRankDailySettings?
+  rankDailyTasks      SeoRankDailyTask[]
   pageProbeDays       SeoPageProbeDay[]
   businessSources     SeoBusinessSource[]
   editorialPlans      SeoEditorialPlan[]
@@ -1609,6 +1612,8 @@ model SeoSiteAlertSettings {
   trafficMinClicks         Int      @default(20)
   newKeywordMinImpressions Int      @default(10)
   priorityTag              String   @default("prioritaire")
+  cannibalisation          Boolean  @default(true) // alerte « cannibalisation » : la page classée n'est plus la page cible et la position se dégrade
+  cannibalisationPlaces    Int      @default(10) // places perdues (strictement plus que ce seuil), sur deux relevés de suite après le changement de page
   updatedAt                DateTime @updatedAt
   emailEnabled             Boolean  @default(false) // alertes envoyées aussi par e-mail (chantier « seo-rivaliser ») ; désactivé par défaut
   emailTo                  String? // destinataire des alertes par e-mail ; null = aucun
@@ -3152,4 +3157,40 @@ model SeoChatToolCall {
   @@index([conversationId, createdAt])
   @@index([status, createdAt])
   @@index([siteId, createdAt])
+}
+
+// Lot D (3e) : relevé QUOTIDIEN optionnel des mots-clés prioritaires d'un site. Désactivé par défaut. L'activation exige la
+// confirmation du devis affiché (acceptedQuoteUsd) ; monthlyCapUsd est le plafond de dépense PROPRE à l'option (par site et par
+// mois), en plus du plafond mensuel DataForSEO global. Le relevé quotidien ne remplace pas le relevé hebdomadaire : il met à jour
+// la ligne de la semaine de SeoRankCheck, comme un relevé à la demande.
+model SeoRankDailySettings {
+  id               Int       @id @default(autoincrement())
+  siteId           String    @unique
+  site             Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  enabled          Boolean   @default(false)
+  monthlyCapUsd    Float     @default(2)
+  acceptedQuoteUsd Float? // devis mensuel (dollars) confirmé par l'utilisateur à l'activation ; null = jamais confirmé
+  acceptedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+// Un relevé quotidien réservé, AVANT l'envoi à DataForSEO : l'unicité (mot-clé, appareil, lieu, jour UTC) garantit qu'il n'y en a
+// jamais plus d'un par jour, même si le worker redémarre ou passe deux fois. Sert aussi de compteur de dépense de l'option
+// (somme de costUsd du mois). Une ligne est retirée si l'envoi est refusé (rien n'est facturé) et conservée si la création est incertaine.
+model SeoRankDailyTask {
+  id           Int        @id @default(autoincrement())
+  siteId       String
+  site         Site       @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  keywordId    String
+  keyword      SeoKeyword @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  device       String // « desktop » | « mobile »
+  locationCode Int
+  day          String // jour UTC, AAAA-MM-JJ
+  month        String // mois UTC, AAAA-MM
+  costUsd      Float // coût estimé du relevé (file standard, top 100)
+  createdAt    DateTime   @default(now())
+
+  @@unique([keywordId, device, locationCode, day])
+  @@index([siteId, month])
 }

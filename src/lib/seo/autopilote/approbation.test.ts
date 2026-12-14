@@ -69,7 +69,7 @@ describe("evaluateAutoApproval : approbation", () => {
     });
   });
 
-  it.each(["position_drop", "leave_top10", "competitor_ahead"])("alerte de positions (%s) refusée même si la politique autorise la source ALERT", (alertKind) => {
+  it.each(["position_drop", "leave_top10", "competitor_ahead", "cannibalisation"])("alerte de positions (%s) refusée même si la politique autorise la source ALERT", (alertKind) => {
     const withAlerts = policy({ autoApproveSources: ["AUDIT", "ALERT"] });
     expect(evaluateAutoApproval(input({ policy: withAlerts, alertKind }, { source: "ALERT" }))).toEqual({
       approve: false,

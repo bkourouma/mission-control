@@ -138,6 +138,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", ""); // le chat reste sur OpenRouter dans ces essais, même si le poste a une clé Anthropic
+  vi.stubEnv("CHAT_FOURNISSEUR", "");
   vi.stubEnv("OPENROUTER_API_KEY", CLE);
   vi.stubEnv("SEO_CHAT_MODEL", "");
   await db.prisma.seoChatConversation.deleteMany();

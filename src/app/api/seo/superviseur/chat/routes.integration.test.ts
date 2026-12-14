@@ -99,6 +99,11 @@ async function lireFlux(res: Response): Promise<ChatEvent[]> {
 const enJson = async (res: Response) => ({ status: res.status, type: res.headers.get("content-type") ?? "", corps: await res.json() });
 
 describe("GET et PUT /etat", () => {
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    vi.stubEnv("CHAT_FOURNISSEUR", "");
+  });
+
   it("renvoie l'état de l'IA et du budget", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "cle-de-test");
     vi.stubEnv("SEO_CHAT_MODEL", "fournisseur/modele-test");

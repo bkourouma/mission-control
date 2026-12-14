@@ -108,7 +108,7 @@ export const LIBELLES = {
   saisieBloqueFlux: "Le superviseur est en train de répondre.",
   saisieBloqueConfirmation: "Répondez d'abord à la demande de confirmation ci-dessus.",
   saisieSansConversation: "Choisissez ou créez une discussion pour écrire.",
-  saisieNonConfigure: "Le chat n'est pas configuré\u00a0: la variable OPENROUTER_API_KEY manque côté serveur.",
+  saisieNonConfigure: "Le chat n'est pas configuré\u00a0: la variable ANTHROPIC_API_KEY (ou OPENROUTER_API_KEY) manque côté serveur.",
   saisiePlafondAtteint: "Le plafond mensuel du chat est atteint\u00a0: relevez-le pour continuer.",
 
   // Budget

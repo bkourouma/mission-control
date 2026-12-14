@@ -160,7 +160,7 @@ class Dependances {
   }
 
   async ia(): Promise<PortIa> {
-    this.iaResolue ??= this.brutes.ia ?? (await import("@/lib/seo/ai/outils-client")).creerPortIaOpenRouter();
+    this.iaResolue ??= this.brutes.ia ?? (await import("@/lib/seo/ai/fournisseur-chat")).creerPortIaChat();
     return this.iaResolue;
   }
 

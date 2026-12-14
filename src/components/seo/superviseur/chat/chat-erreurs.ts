@@ -42,7 +42,7 @@ export function messagePlafondAtteint(opts: OptionsErreurChat = {}): string {
 /** Code serveur d'un crédit du fournisseur d'IA épuisé (HTTP 402 qui n'est pas le plafond du chat). */
 const CODE_CREDIT_EPUISE = "IA_CREDIT_EPUISE";
 
-const MESSAGE_503 = `L'IA du chat n'est pas configurée${NBSP}: la variable OPENROUTER_API_KEY manque côté serveur.`;
+const MESSAGE_503 = `L'IA du chat n'est pas configurée${NBSP}: la variable ANTHROPIC_API_KEY (ou OPENROUTER_API_KEY) manque côté serveur.`;
 
 export function estAnnulation(err: unknown): boolean {
   return err instanceof Error && (err.name === "AbortError" || err.name === "CanceledError");

@@ -49,9 +49,11 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     ],
     repoFullName: "bkourouma/cliniquepro_web_v2",
     formatKind: "CODE_LIB",
-    targetFilePath: "src/lib/blog.ts",
+    // Le dépôt n'a pas de blog : ses articles sont les « guides » (/guides/<slug>), un tableau `guides: Guide[]` dans src/lib/guides.ts.
+    targetFilePath: "src/lib/guides.ts",
+    routePrefix: "/guides",
     codeInstruction:
-      "- Ajouter l'article dans le tableau BlogPost[] de src/lib/blog.ts en respectant scrupuleusement l'interface TypeScript.\n- Inclure slug, title, metaTitle, description, category, tags, publishedAt (YYYY-MM-DD), readingTime, author (direction ou tech), lead, sections (title, id, paragraphs, list, callout) et conclusion.\n- S'assurer du bon typage et lancer 'npm run build' pour vérifier.",
+      "- Ajouter UN SEUL guide à la fin du tableau `guides: Guide[]` de src/lib/guides.ts, en copiant la structure des guides existants (type Guide : slug, title, h1, description, published au format YYYY-MM-DD = date du jour, lead, sections avec h2, paragraphs, bullets). Ne modifier aucun autre guide ni aucun autre fichier.\n- Respecter la discipline éditoriale du fichier : aucun concurrent nommé, aucun chiffre ni délai qui ne figure pas dans les sources du site, aucune étude de cas inventée, aucun conseil médical (gestion d'établissement uniquement). Auteur : celui du fichier (GUIDE_AUTHOR).\n- Au moins 4 sections H2 et 600 mots ; relier le guide à une page produit existante par un lien contextuel.\n- S'assurer du bon typage et lancer 'npm run build' pour vérifier.",
   },
   {
     id: "ecoledigitale",
@@ -146,6 +148,8 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     repoFullName: "bkourouma/allianceconsultants_net",
     formatKind: "CODE_LIB",
     targetFilePath: "src/lib/blog.ts",
+    // Les articles vivent dans la base du site et se publient depuis /admin : il n'y a aucun fichier à modifier dans le dépôt.
+    publishMode: "ADMIN_DB",
     codeInstruction:
       "- Déclarer l'article selon le schéma de blog du site dans src/lib/blog.ts (ou fichier de données associé).\n- Inclure le slug, le titre, l'extrait (excerpt), la date du jour au format ISO, l'auteur ('Alliance Consultants'), les tags pertinents, et la FAQ structurée.\n- Vérifier que 'npm run build' passe sans erreur.",
   },

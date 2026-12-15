@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { buildKeywordBlogTopic, planNextBlogTopic, type BlogPlannerDeps, type PlannedBlogTopic } from "../blog/planner";
+import { BLOG_ANGLES, blogRecommendationWhere, buildKeywordBlogTopic, planNextBlogTopic, type BlogPlannerDeps, type PlannedBlogTopic } from "../blog/planner";
 import { resolveBlogProfile } from "../blog/site-profiles";
 import { applyRecommendation } from "../executeurs/appliquer";
 import type { ApplyResult } from "../executeurs/types";
@@ -82,6 +82,12 @@ export async function createKeywordBlogRecommendation(
     throw new Error(`Aucun profil de blog valide configuré pour le site « ${site.name} » (${site.domain}).`);
   }
 
+  if (profile.publishMode === "ADMIN_DB") {
+    throw new Error(
+      `Les articles de « ${site.name} » vivent dans sa base et se publient depuis son back-office : aucun fichier de dépôt à écrire, le circuit par pull request ne s'applique pas à ce site.`,
+    );
+  }
+
   const normalizedQuery = cleanKeyword.toLowerCase().replace(/\s+/g, " ").trim();
   const existingKeyword = await prisma.seoKeyword?.findFirst?.({
     where: {
@@ -109,7 +115,18 @@ export async function createKeywordBlogRecommendation(
   }
 
   const now = new Date();
-  const topic = await (deps.prepareTopic ?? prepareEditorialTopic)(site, buildKeywordBlogTopic(profile, cleanKeyword), profile, now);
+  // Premier angle encore inédit pour ce mot-clé : redemander le même mot-clé donne un nouvel article, jamais un doublon.
+  const previousTitles = (
+    (await prisma.seoRecommendation.findMany({ where: blogRecommendationWhere(site.id), select: { title: true } }).catch(() => [])) ?? []
+  ).map((r) => (r.title ?? "").toLowerCase());
+  const angleIndex = Math.max(
+    0,
+    BLOG_ANGLES.findIndex((_, i) => {
+      const title = buildKeywordBlogTopic(profile, cleanKeyword, i).title.toLowerCase();
+      return !previousTitles.some((t) => t.includes(title));
+    }),
+  );
+  const topic = await (deps.prepareTopic ?? prepareEditorialTopic)(site, buildKeywordBlogTopic(profile, cleanKeyword, angleIndex), profile, now, { guaranteed: true });
   if (!topic?.editorialPlanId || !topic.targetUrl) throw new Error("Aucune action éditoriale sûre : preuves, cible existante ou lacune de couverture insuffisantes.");
   const detail = formatBlogDetail(topic, site.name);
   const candidate: RecommendationCandidate = {

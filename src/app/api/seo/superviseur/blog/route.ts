@@ -58,7 +58,7 @@ export const GET = superviseurHandler(async () => {
       site,
       profile: resolveBlogProfile(site.domain, site.name),
     }))
-    .filter(({ profile }) => !profile.isGeneric && Boolean(profile.repoFullName));
+    .filter(({ profile }) => !profile.isGeneric && Boolean(profile.repoFullName) && profile.publishMode !== "ADMIN_DB");
 
   const sites: BlogSiteOptionDto[] = await Promise.all(
     validSites.map(async ({ site, profile }) => {
@@ -151,6 +151,9 @@ export const POST = superviseurHandler(async (req: Request) => {
     const profile = resolveBlogProfile(site.domain, site.name);
     if (profile.isGeneric || !profile.repoFullName) {
       throw new HttpError(400, `Le site « ${site.name} » (${site.domain}) ne dispose pas d'un profil de blog configuré.`);
+    }
+    if (profile.publishMode === "ADMIN_DB") {
+      throw new HttpError(400, `Le site « ${site.name} » publie ses articles depuis son back-office : aucun fichier de dépôt à écrire.`);
     }
   }
 

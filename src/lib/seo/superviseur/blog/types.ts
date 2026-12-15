@@ -22,6 +22,17 @@ export interface BlogSiteProfile {
   formatKind: BlogFormatKind;
   targetFilePath: string;
   codeInstruction: string;
+  /**
+   * Préfixe de la route publique des articles (sans barre finale). Défaut : `/blog`, ou `/ressources/blog` pour le format MDX.
+   * CliniquePro publie ses articles sous `/guides`.
+   */
+  routePrefix?: string;
+  /**
+   * `REPO` (défaut) : l'article est un fichier du dépôt, livré par pull request.
+   * `ADMIN_DB` : les articles vivent dans une base et se publient depuis un back-office (Alliance Consultants) ; aucun fichier à écrire,
+   * le circuit « pull request » ne s'applique donc pas à ce site.
+   */
+  publishMode?: "REPO" | "ADMIN_DB";
 }
 
 export interface PreparedBlogTopic {

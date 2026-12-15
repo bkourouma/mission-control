@@ -33,6 +33,11 @@ export interface BlogSiteProfile {
    * le circuit « pull request » ne s'applique donc pas à ce site.
    */
   publishMode?: "REPO" | "ADMIN_DB";
+  /**
+   * Publication par l'API du site (mode `ADMIN_DB`) : chemin de l'API sur le domaine du site et nom de la variable d'environnement qui porte
+   * le jeton. Sans jeton dans l'environnement du serveur, rien n'est généré ni envoyé.
+   */
+  apiPublish?: { path: string; tokenEnv: string };
 }
 
 export interface PreparedBlogTopic {

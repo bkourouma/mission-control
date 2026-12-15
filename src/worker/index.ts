@@ -47,6 +47,7 @@ import { tickWordPressPublications } from "@/lib/seo/operations/publication";
 import { refreshSiteReadinessTick } from "@/lib/seo/operations/qualification";
 import { AUTOPILOT_CYCLE_INTERVAL_MS } from "@/lib/seo/autopilote/types";
 import { syncAllSitesNews } from "@/lib/seo/superviseur/blog/sync";
+import { publishDueApiBlogs } from "@/lib/seo/superviseur/blog/api-publication";
 import { runCentreAutoTick } from "@/lib/seo/superviseur/centre/automatisation";
 import { isCentreAutoActive } from "@/lib/seo/superviseur/centre/automatisation-config";
 import { isSupervisorEnabled } from "@/lib/seo/superviseur/config";
@@ -611,6 +612,23 @@ async function blogNewsTick() {
   }
 }
 
+let blogApiBusy = false;
+/** Blog des sites publiés par API (Alliance Consultants) : un article toutes les 48 h, rédigé par l'IA puis envoyé par jeton. Vérifié toutes les 30 minutes. */
+async function blogApiTick() {
+  if (blogApiBusy) return;
+  blogApiBusy = true;
+  try {
+    for (const r of await publishDueApiBlogs({ log })) {
+      if (r.status === "published") log(`📝 Blog API : article publié pour ${r.site} — ${r.url} (${r.costUsd.toFixed(3)} $)`);
+      else if (r.status === "failed") log(`✗ Blog API ${r.site} : ${r.reason}`);
+    }
+  } catch (err) {
+    log(`✗ blog API : ${(err as Error).message}`);
+  } finally {
+    blogApiBusy = false;
+  }
+}
+
 async function supervisorTick() {
   if (supervisorBusy || !isSupervisorEnabled()) return;
   supervisorBusy = true;
@@ -884,6 +902,7 @@ async function main() {
   void seoReportsTick();
   void autopilotTick();
   void blogNewsTick();
+  void blogApiTick();
   void supervisorTick();
   void prFollowTick();
   void centreAutoTick();
@@ -920,6 +939,7 @@ async function main() {
     setInterval(() => void seoReportsTick(), 5 * 60_000), // rapports SEO : production et envoi des rapports échus, toutes les 5 minutes
     setInterval(() => void autopilotTick(), 15 * 60_000), // pilote SEO : analyses planifiées et recommandations confiées à Claude, toutes les 15 minutes
     setInterval(() => void blogNewsTick(), 6 * 3_600_000), // veille d'actualité pour les blogs, toutes les 6 heures
+    setInterval(() => void blogApiTick(), 30 * 60_000), // blog des sites publiés par API (article toutes les 48 h), toutes les 30 minutes
     setInterval(() => void supervisorTick(), SUPERVISOR_PASS_INTERVAL_MS), // superviseur SEO : passage sur tous les sites, toutes les heures
     setInterval(() => void prFollowTick(), PR_FOLLOW_INTERVAL_MS), // superviseur SEO : suivi des pull requests, toutes les 10 minutes
     setInterval(() => void centreAutoTick(), CENTRE_AUTO_INTERVAL_MS), // centre de pilotage SEO : lancements automatiques et relances, toutes les 5 minutes

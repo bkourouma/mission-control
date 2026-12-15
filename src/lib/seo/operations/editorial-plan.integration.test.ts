@@ -540,6 +540,23 @@ describe("executable editorial decisions", () => {
         ),
       ).toBeNull();
     });
+    it("le plan créé par la cadence garantie est reconnu comme tel, pas un CREATE ordinaire", async () => {
+      const created = await plans.prepareEditorialTopic(
+        site,
+        buildKeywordBlogTopic(profile, "gestion", 1),
+        profile,
+        now,
+        deps(decision("ENRICH")),
+      );
+      const plan = await db.prisma.seoEditorialPlan.findUniqueOrThrow({
+        where: { id: created!.editorialPlanId },
+      });
+      expect(plans.isGuaranteedPlan(plan)).toBe(true);
+      expect(JSON.parse(plan.evidence).observedAt).toBe(now.toISOString());
+      expect(plans.isGuaranteedPlan({ action: "ENRICH", evidence: plan.evidence })).toBe(false);
+      expect(plans.isGuaranteedPlan({ action: "CREATE", evidence: "{}" })).toBe(false);
+      expect(plans.isGuaranteedPlan({ action: "CREATE", evidence: "pas du json" })).toBe(false);
+    });
     it("refuse toujours un slug déjà occupé dans le dépôt", async () => {
       base.set(
         "src/lib/blog.ts",

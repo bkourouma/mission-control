@@ -46,6 +46,8 @@ interface PlanEvidence {
   }[];
   mergeFactId: string | null;
   linkRendererProof?: { path: string; hash: string }[];
+  /** Plan créé par la cadence garantie : la preuve est la cadence elle-même, pas une observation sur une page (voir `isGuaranteedPlan`). */
+  guaranteed?: boolean;
 }
 export interface EditorialPlanDeps {
   decision?: typeof getEditorialDecision;
@@ -223,21 +225,31 @@ async function resolveMapping(
     : null;
 }
 
+/** Raison écrite dans les plans créés par la cadence garantie (les plans d'avant l'indicateur `guaranteed` sont reconnus par elle). */
+export const GUARANTEED_REASON_PREFIX = "Cadence éditoriale garantie";
+
+/** Vrai pour un plan CREATE issu de la cadence garantie : sa preuve est celle consignée dans le plan, la décision courante n'a pas à la répéter. */
+export function isGuaranteedPlan(plan: { action: string; evidence: string }): boolean {
+  if (plan.action !== "CREATE") return false;
+  try {
+    const evidence = JSON.parse(plan.evidence) as Partial<PlanEvidence>;
+    return evidence.guaranteed === true || String(evidence.reason ?? "").startsWith(GUARANTEED_REASON_PREFIX);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Transforme une décision « ne pas créer » en création d'un nouvel article (cadence garantie). Les observations absentes ou périmées sont
  * remplacées par l'instant du passage : c'est la cadence, et non une page, qui motive cet article. Les faits métier restent exigés plus loin.
  */
 function guaranteedCreation(raw: Decision, now: Date): Decision {
-  const observed = raw.observedAt ? Date.parse(raw.observedAt) : NaN;
-  const fresh =
-    Number.isFinite(observed) &&
-    observed <= now.getTime() &&
-    now.getTime() - observed <= 14 * DAY;
   return {
     ...raw,
     action: "CREATE",
-    reason: `Cadence éditoriale garantie : nouvel article sous un angle inédit. ${raw.reason}`,
-    observedAt: fresh ? raw.observedAt : now.toISOString(),
+    reason: `${GUARANTEED_REASON_PREFIX} : nouvel article sous un angle inédit. ${raw.reason}`,
+    // La cadence, constatée à cet instant, est la preuve : une observation plus ancienne ferait expirer la preuve avant l'exécution.
+    observedAt: now.toISOString(),
     source: raw.source ?? "BLOG_CADENCE",
     targetUrl: null,
     sourceUrls: [],
@@ -459,6 +471,7 @@ export async function prepareEditorialTopic(
     mappings,
     mergeFactId: decision.mergeIntent?.factId ?? null,
     linkRendererProof,
+    ...(deps.guaranteed && rawDecision.action !== "CREATE" ? { guaranteed: true } : {}),
   };
   const fingerprint = digest(
     JSON.stringify({

@@ -150,6 +150,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     targetFilePath: "src/lib/blog.ts",
     // Les articles vivent dans la base du site et se publient depuis /admin : il n'y a aucun fichier à modifier dans le dépôt.
     publishMode: "ADMIN_DB",
+    apiPublish: { path: "/api/automation/blog", tokenEnv: "ALLIANCE_BLOG_API_TOKEN" },
     codeInstruction:
       "- Déclarer l'article selon le schéma de blog du site dans src/lib/blog.ts (ou fichier de données associé).\n- Inclure le slug, le titre, l'extrait (excerpt), la date du jour au format ISO, l'auteur ('Alliance Consultants'), les tags pertinents, et la FAQ structurée.\n- Vérifier que 'npm run build' passe sans erreur.",
   },

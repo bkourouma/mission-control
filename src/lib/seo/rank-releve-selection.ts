@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { ON_DEMAND_MAX_KEYWORDS } from "@/lib/seo/rank-releve-types";
-import { RANK_DEVICES, type RankDevice } from "@/lib/seo/rank-types";
+import { RANK_DEVICE_LABELS, RANK_DEVICES, type RankDevice } from "@/lib/seo/rank-types";
 
 /**
  * Choix automatique des mots-clés d'un relevé de positions à la demande lancé par le centre de pilotage (sans sélection manuelle).
@@ -11,11 +11,26 @@ import { RANK_DEVICES, type RankDevice } from "@/lib/seo/rank-types";
  *  1. d'abord ceux JAMAIS relevés (aucun relevé source « dataforseo » pour l'appareil choisi), du plus ancien au plus récent
  *     (date de création, puis identifiant) ;
  *  2. puis ceux relevés LE PLUS ANCIENNEMENT (dernière date de relevé la plus lointaine), départagés par date de création puis identifiant.
+ * Avec plusieurs appareils demandés : « jamais relevé » = jamais relevé sur AU MOINS UN des appareils ; sinon la date retenue est
+ * la plus ancienne des dernières dates par appareil.
  * Les mots-clés sans lieu (pays inconnu) ne sont jamais choisis : le service les refuserait.
  */
 
 /** Appareil du relevé hebdomadaire de référence : le premier de `RANK_DEVICES` (ordinateur). */
 export const DEFAULT_RELEVE_DEVICE: RankDevice = RANK_DEVICES[0];
+
+/** Appareils distincts, dans l'ordre de `RANK_DEVICES` (ordinateur puis mobile) ; les valeurs inconnues sont ignorées. */
+export function normalizeDevices(devices: readonly RankDevice[]): RankDevice[] {
+  return RANK_DEVICES.filter((d) => devices.includes(d));
+}
+
+/** « ordinateur », « mobile » ou « ordinateur et mobile » (majuscule initiale avec `capitalize`). */
+export function formatDevicesFr(devices: readonly RankDevice[], capitalize = false): string {
+  const text = normalizeDevices(devices)
+    .map((d) => RANK_DEVICE_LABELS[d].toLowerCase())
+    .join(" et ");
+  return capitalize ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
 
 export interface SelectionKeyword {
   id: string;
@@ -55,7 +70,7 @@ export interface KeywordSelection {
 /**
  * Lecture groupée (un `findMany` des mots-clés suivis + un `groupBy` des relevés) puis sélection. `null` si le site est inconnu.
  */
-export async function loadKeywordSelection(opts: { siteId: string; device: RankDevice; prisma?: PrismaClient; limit?: number }): Promise<KeywordSelection | null> {
+export async function loadKeywordSelection(opts: { siteId: string; device?: RankDevice; devices?: RankDevice[]; prisma?: PrismaClient; limit?: number }): Promise<KeywordSelection | null> {
   const db = opts.prisma ?? ((await import("@/lib/db")).prisma as unknown as PrismaClient);
   const site = await db.site.findUnique({ where: { id: opts.siteId }, select: { id: true, country: true, language: true } });
   if (!site) return null;
@@ -64,17 +79,28 @@ export async function loadKeywordSelection(opts: { siteId: string; device: RankD
     select: { id: true, createdAt: true, locationCode: true, languageCode: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
+  const wanted = opts.devices !== undefined && normalizeDevices(opts.devices).length > 0 ? normalizeDevices(opts.devices) : [opts.device ?? DEFAULT_RELEVE_DEVICE];
+  // Un seul appareil : lecture historique (par mot-clé). Plusieurs : par mot-clé et par appareil.
   const lastChecks = await db.seoRankCheck.groupBy({
-    by: ["keywordId"],
-    where: { siteId: site.id, source: "dataforseo", device: opts.device },
+    by: wanted.length === 1 ? ["keywordId"] : ["keywordId", "device"],
+    where: { siteId: site.id, source: "dataforseo", device: wanted.length === 1 ? wanted[0]! : { in: wanted } },
     _max: { checkedAt: true },
   });
-  const lastBy = new Map(lastChecks.map((r) => [r.keywordId, r._max.checkedAt ?? null]));
+  const perDevice = new Map(lastChecks.map((r) => [`${r.keywordId}|${wanted.length === 1 ? wanted[0] : (r as { device: string }).device}`, r._max.checkedAt ?? null]));
+  const lastOf = (keywordId: string): Date | null => {
+    let oldest: Date | null = null;
+    for (const d of wanted) {
+      const at = perDevice.get(`${keywordId}|${d}`) ?? null;
+      if (at === null) return null;
+      if (oldest === null || at.getTime() < oldest.getTime()) oldest = at;
+    }
+    return oldest;
+  };
   const keywords: SelectionKeyword[] = rows.map((k) => ({
     id: k.id,
     createdAt: k.createdAt,
     hasPlace: resolveKeywordPlace(k, site) !== null,
-    lastCheckedAt: lastBy.get(k.id) ?? null,
+    lastCheckedAt: lastOf(k.id),
   }));
   return { keywordIds: selectKeywordsToRelease(keywords, opts.limit), trackedCount: rows.length };
 }

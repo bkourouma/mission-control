@@ -17,6 +17,7 @@ import {
 } from "@/lib/seo/rank-collect-logic";
 import { recordPaaQuestions } from "@/lib/seo/rank-paa";
 import { enregistrerChangementPageMeilleurEffort } from "@/lib/seo/ranked-page-change";
+import { creerCacheTop10, enregistrerTop10MeilleurEffort, preparerTop10 } from "@/lib/seo/serp-historique/enregistrement";
 import { loadOpenWeeklyFailures, pruneRankEvents, recordRankEvent } from "@/lib/seo/rank-events";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { ON_DEMAND_TAG_SUFFIX, type FailureSource } from "@/lib/seo/rank-releve-types";
@@ -166,6 +167,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       siteDomain: string;
       locationCode: number | null;
       languageCode: string | null;
+      tags: string;
       seoSite: { id: string; domain: string; scope: "DOMAIN" | "SUBDOMAIN" | "SUBFOLDER" | "URL"; scopeValue: string; country: string; language: string } | null;
     }
   >();
@@ -178,12 +180,14 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
         siteDomain: true,
         locationCode: true,
         languageCode: true,
+        tags: true,
         seoSite: { select: { id: true, domain: true, scope: true, scopeValue: true, country: true, language: true } },
       },
     });
     for (const row of rows) keywords.set(row.id, row);
   }
 
+  const cacheTop10 = creerCacheTop10();
   let next = 0;
   async function worker(): Promise<void> {
     while (next < todo.length) {
@@ -222,6 +226,8 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       const place = site ? resolveKeywordPlace(keyword, site) : null;
       const fallbackLanguage = place?.languageCode ?? (keyword.languageCode?.trim().toLowerCase() || (site ? languageCodeFor(site.language) : "fr"));
       const { languageCode, ...rest } = buildRankData(parsed, rankSite, task.id, fallbackLanguage);
+      // Top 10 Google : la position précédente est lue AVANT que l'écriture ci-dessous ne remplace la ligne de la semaine (jamais bloquant).
+      const planTop10 = await preparerTop10(db, { cache: cacheTop10, site, keywordId: key.keywordId, tags: keyword.tags, device: key.device, locationCode: key.locationCode });
       await db.seoRankCheck.upsert({
         where: { keywordId_device_locationCode_weekStart: { keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart } },
         create: { siteId: site?.id ?? null, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart, languageCode, ...rest },
@@ -229,6 +235,8 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       });
       // Changement de page classée (URL différente du relevé précédent) : daté ici, jamais bloquant (l'enveloppe ne lève pas).
       if (site) await enregistrerChangementPageMeilleurEffort(db, { siteId: site.id, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode });
+      // Top 10 Google de ce relevé, tiré de la réponse déjà payée : l'enveloppe ne lève jamais.
+      await enregistrerTop10MeilleurEffort(db, planTop10, { parsed, own: { position: rest.position, url: rest.url } });
       // Questions « Autres questions posées » : bonus gratuit tiré du relevé déjà payé, jamais bloquant (pas pour un relevé orphelin).
       if (site && parsed.paaQuestions && parsed.paaQuestions.length > 0) {
         // Une écriture par question : les relevés bureau et mobile sont ingérés en parallèle et peuvent se heurter sur la

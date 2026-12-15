@@ -71,6 +71,8 @@ export type RefusalReason =
 export interface OnDemandAccepted {
   keywordId: string;
   query: string;
+  /** Appareil de la tâche (posé seulement quand la demande fournit `devices`). */
+  device?: RankDevice;
 }
 
 export interface OnDemandRefused {
@@ -80,6 +82,8 @@ export interface OnDemandRefused {
   reason: RefusalReason;
   /** Message français lisible. */
   message: string;
+  /** Appareil refusé (posé seulement quand la demande fournit `devices`). */
+  device?: RankDevice;
 }
 
 export interface BudgetInfo {
@@ -105,6 +109,10 @@ export interface OnDemandResponse {
   refused: OnDemandRefused[];
   /** Phrase de synthèse en français. */
   message: string;
+  /** Nombre de tâches acceptées (mots-clés x appareils) ; posé seulement quand la demande fournit `devices`. */
+  tasks?: number;
+  /** Appareils demandés (ordinateur puis mobile) ; posé seulement quand la demande fournit `devices`. */
+  devices?: RankDevice[];
 }
 
 // ─────────────────────────────────────────────────────────────

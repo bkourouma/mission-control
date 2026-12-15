@@ -19,6 +19,7 @@ import {
   type OnDemandResponse,
   type RefusalReason,
 } from "@/lib/seo/rank-releve-types";
+import { formatDevicesFr, normalizeDevices } from "@/lib/seo/rank-releve-selection";
 import { RANK_DEPTH, weekStartOf, type RankDevice } from "@/lib/seo/rank-types";
 
 /**
@@ -36,6 +37,11 @@ export interface OnDemandOptions {
   siteId: string;
   keywordIds: string[];
   device: RankDevice;
+  /**
+   * Appareils relevés (1 ou 2, ordinateur puis mobile), prioritaires sur `device`. Une tâche par mot-clé ET par appareil ; la réponse
+   * porte alors `tasks`, `devices` et `device` sur chaque mot-clé accepté ou refusé. Absent : comportement historique (un seul appareil).
+   */
+  devices?: RankDevice[];
   dryRun?: boolean;
   now?: Date;
   /** Plafond mensuel (dollars) si différent du plafond par défaut. */
@@ -125,6 +131,23 @@ function summarize(launched: number, estimatedUsd: number, refused: OnDemandRefu
   return `Aucun relevé lancé${refusedPart ? ` : ${refusedPart}` : "."}`;
 }
 
+/** Synthèse en mode « appareils » : nombre exact de tâches (un mot-clé x un appareil) et appareils. */
+function summarizeDevices(accepted: Candidate[], estimatedUsd: number, refused: OnDemandRefused[], devices: RankDevice[], dryRun: boolean): string {
+  const n = accepted.length;
+  const keywords = new Set(accepted.map((c) => c.keywordId)).size;
+  const refusedPart = (() => {
+    if (refused.length === 0) return "";
+    if (refused.length <= 2) return refused.map((r) => (r.device ? `${formatDevicesFr([r.device], true)} : ${r.message}` : r.message)).join(" ");
+    const counts = new Map<RefusalReason, number>();
+    for (const r of refused) counts.set(r.reason, (counts.get(r.reason) ?? 0) + 1);
+    return [...counts].map(([reason, c]) => `${c} × ${REASON_LABELS[reason]}`).join(", ") + ".";
+  })();
+  const label = formatDevicesFr(devices);
+  const detail = `${n} tâche${n > 1 ? "s" : ""} (${keywords} mot${keywords > 1 ? "s" : ""}-clé${keywords > 1 ? "s" : ""} x ${label}), ≈ ${formatUsd(estimatedUsd)} $`;
+  if (n === 0) return `${dryRun ? "Simulation : aucune tâche ne serait lancée" : "Aucune tâche lancée"}${refusedPart ? ` : ${refusedPart}` : "."}`;
+  return `${dryRun ? "Simulation : " : ""}${dryRun ? detail : `${n} tâche${n > 1 ? "s" : ""} lancée${n > 1 ? "s" : ""} (${keywords} mot${keywords > 1 ? "s" : ""}-clé${keywords > 1 ? "s" : ""} x ${label}), ≈ ${formatUsd(estimatedUsd)} $. Résultat dans quelques minutes`}.${refusedPart ? ` Refusés : ${refusedPart}` : ""}`;
+}
+
 // ─────────────────────────────────────────────────────────────
 // requestOnDemandRanks
 // ─────────────────────────────────────────────────────────────
@@ -138,6 +161,9 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
   const db = opts.prisma ?? (await defaultPrisma());
   const dryRun = opts.dryRun === true;
   const keywordIds = [...new Set(opts.keywordIds)];
+  const devicesMode = opts.devices !== undefined;
+  const devs: RankDevice[] = devicesMode ? normalizeDevices(opts.devices!) : [opts.device];
+  if (devs.length === 0) throw new HttpError(400, "Choisissez au moins un appareil.");
   if (keywordIds.length === 0 || keywordIds.length > ON_DEMAND_MAX_KEYWORDS) {
     throw new HttpError(400, `Choisissez entre 1 et ${ON_DEMAND_MAX_KEYWORDS} mots-clés.`);
   }
@@ -156,8 +182,10 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
   const byId = new Map(rows.map((r) => [r.id, r]));
 
   const refusals = new Map<string, OnDemandRefused>();
-  const refuse = (keywordId: string, query: string | null, reason: RefusalReason, message: string) => {
-    refusals.set(keywordId, { keywordId, query, reason, message });
+  const refuse = (keywordId: string, query: string | null, reason: RefusalReason, message: string, device?: RankDevice) => {
+    const entry: OnDemandRefused = { keywordId, query, reason, message };
+    if (devicesMode && device) entry.device = device;
+    refusals.set(`${keywordId}|${device ?? ""}`, entry);
   };
 
   // a. Mots-clés
@@ -165,23 +193,25 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
   for (const id of keywordIds) {
     const row = byId.get(id);
     if (!row) {
-      refuse(id, null, "not_found", MESSAGES.not_found);
+      for (const device of devs) refuse(id, null, "not_found", MESSAGES.not_found, device);
       continue;
     }
     const place = resolveKeywordPlace(row, site);
     if (!place) {
-      refuse(id, row.query, "no_location", MESSAGES.no_location);
+      for (const device of devs) refuse(id, row.query, "no_location", MESSAGES.no_location, device);
       continue;
     }
-    const key: RankKey = { keywordId: id, device: opts.device, locationCode: place.locationCode, weekStart };
-    candidates.push({
-      keywordId: id,
-      query: row.query,
-      languageCode: place.languageCode,
-      key,
-      tag: buildRankTag({ ...key, onDemand: true }),
-      weeklyTag: buildRankTag(key),
-    });
+    for (const device of devs) {
+      const key: RankKey = { keywordId: id, device, locationCode: place.locationCode, weekStart };
+      candidates.push({
+        keywordId: id,
+        query: row.query,
+        languageCode: place.languageCode,
+        key,
+        tag: buildRankTag({ ...key, onDemand: true }),
+        weeklyTag: buildRankTag(key),
+      });
+    }
   }
 
   // b. Déjà en cours / récent
@@ -205,10 +235,10 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
     for (let i = candidates.length - 1; i >= 0; i--) {
       const c = candidates[i]!;
       if (pendingTags.has(c.tag) || pendingTags.has(c.weeklyTag)) {
-        refuse(c.keywordId, c.query, "already_pending", MESSAGES.already_pending);
+        refuse(c.keywordId, c.query, "already_pending", MESSAGES.already_pending, c.key.device);
         candidates.splice(i, 1);
       } else if (recent.has(keyString(c.key))) {
-        refuse(c.keywordId, c.query, "recent", MESSAGES.recent);
+        refuse(c.keywordId, c.query, "recent", MESSAGES.recent, c.key.device);
         candidates.splice(i, 1);
       }
     }
@@ -226,12 +256,16 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       cumulative = next;
       accepted.push(c);
     } else {
-      refuse(c.keywordId, c.query, "cap", MESSAGES.cap);
+      refuse(c.keywordId, c.query, "cap", MESSAGES.cap, c.key.device);
     }
   }
 
-  const ordered = (list: Map<string, OnDemandRefused>): OnDemandRefused[] => keywordIds.flatMap((id) => (list.has(id) ? [list.get(id)!] : []));
-  const toAccepted = (list: Candidate[]): OnDemandAccepted[] => list.map((c) => ({ keywordId: c.keywordId, query: c.query }));
+  const ordered = (list: Map<string, OnDemandRefused>): OnDemandRefused[] =>
+    keywordIds.flatMap((id) => devs.flatMap((d) => (list.has(`${id}|${d}`) ? [list.get(`${id}|${d}`)!] : [])));
+  const toAccepted = (list: Candidate[]): OnDemandAccepted[] =>
+    list.map((c) => (devicesMode ? { keywordId: c.keywordId, query: c.query, device: c.key.device } : { keywordId: c.keywordId, query: c.query }));
+  /** Champs ajoutés à la réponse uniquement en mode « appareils » (les réponses historiques restent identiques). */
+  const extra = (list: Candidate[]): Pick<OnDemandResponse, "tasks" | "devices"> => (devicesMode ? { tasks: list.length, devices: devs } : {});
 
   // d. Simulation : rien n'est écrit
   if (dryRun) {
@@ -246,7 +280,8 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       budget,
       accepted: toAccepted(accepted),
       refused,
-      message: summarize(accepted.length, estimatedUsd, refused, true),
+      message: devicesMode ? summarizeDevices(accepted, estimatedUsd, refused, devs, true) : summarize(accepted.length, estimatedUsd, refused, true),
+      ...extra(accepted),
     };
   }
 
@@ -289,7 +324,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       const mine = markerIds.get(c.tag)!;
       if (oldest.get(c.weeklyTag) === mine) return true;
       lost.push(mine);
-      refuse(c.keywordId, c.query, "already_pending", MESSAGES.already_pending);
+      refuse(c.keywordId, c.query, "already_pending", MESSAGES.already_pending, c.key.device);
       return false;
     });
     await deleteMarkerRows(db, lost);
@@ -297,18 +332,23 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
     if (accepted.length > 0) {
       const releaseTags = new Set<string>();
       // (ii) Journal : la demande
-      try {
-        const id = await recordRankEvent(db, {
-          type: "request",
-          siteId: site.id,
-          at: now.toISOString(),
-          device: opts.device,
-          tags: accepted.map((c) => c.tag),
-          estimatedUsd: estimateSerpTasksCost(accepted.length, RANK_DEPTH),
-        });
-        runId = id === null ? null : String(id);
-      } catch {
-        runId = null;
+      // Un événement par appareil (le journal ne porte qu'un `device`) ; l'identifiant de la demande est celui du premier.
+      for (const device of devs) {
+        const own = accepted.filter((c) => c.key.device === device);
+        if (own.length === 0) continue;
+        try {
+          const id = await recordRankEvent(db, {
+            type: "request",
+            siteId: site.id,
+            at: now.toISOString(),
+            device,
+            tags: own.map((c) => c.tag),
+            estimatedUsd: estimateSerpTasksCost(own.length, RANK_DEPTH),
+          });
+          if (runId === null && id !== null) runId = String(id);
+        } catch {
+          // journal indisponible : sans conséquence sur l'envoi
+        }
       }
 
       // (iii) Envoi, résultat lu comme la collecte hebdomadaire
@@ -323,7 +363,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       const byTag = new Map(accepted.map((c) => [c.tag, c]));
       const refuseAndRelease = async (c: Candidate, reason: RefusalReason, message: string) => {
         releaseTags.add(c.tag);
-        refuse(c.keywordId, c.query, reason, message);
+        refuse(c.keywordId, c.query, reason, message, c.key.device);
         await logFailure(c, "post", message);
       };
       let uncertainTags = new Set<string>();
@@ -383,7 +423,8 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
     budget,
     accepted: toAccepted(finalAccepted),
     refused,
-    message: summarize(finalAccepted.length, estimatedUsd, refused, false) + (uncertainCount > 0 ? ` Création incertaine pour ${uncertainCount} relevé(s) : retrouvé(s) au prochain passage.` : ""),
+    message: (devicesMode ? summarizeDevices(finalAccepted, estimatedUsd, refused, devs, false) : summarize(finalAccepted.length, estimatedUsd, refused, false)) + (uncertainCount > 0 ? ` Création incertaine pour ${uncertainCount} relevé(s) : retrouvé(s) au prochain passage.` : ""),
+    ...extra(finalAccepted),
   };
 }
 

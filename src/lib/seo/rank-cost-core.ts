@@ -153,3 +153,44 @@ export function estimateAddCost(keywords: number, budget: AddCostBudget, devices
     monthlyAfterExceedsCap: n > 0 && !after.withinCap,
   };
 }
+
+// ─────────────────────────────────────────────────────────────
+// Devis d'un relevé à la demande
+// ─────────────────────────────────────────────────────────────
+
+export interface BudgetDevisReleve {
+  remainingUsd: number;
+  paused: boolean;
+  capUsd: number;
+}
+
+export interface DevisReleve {
+  /** Tâches SERP : une par mot-clé et par appareil. */
+  taches: number;
+  /** Coût d'une tâche (file standard, top 100). */
+  coutUnitaireUsd: number;
+  coutTotalUsd: number;
+  /** Tâches que le budget restant couvre (0 si pausé ; jamais plus que `taches`). */
+  tachesDansLeBudget: number;
+  /** Vrai si le budget restant ne couvre pas toutes les tâches, ou si le plafond du mois est atteint (pausé). */
+  depasseLePlafond: boolean;
+  budgetRestantUsd: number;
+  capUsd: number;
+}
+
+/** Devis exact d'un relevé à la demande : fonction pure, mêmes règles de plafond que `requestOnDemandRanks` (tâche par tâche). */
+export function estimerDevisReleve(opts: { motsCles: number; appareils: number; budget: BudgetDevisReleve }): DevisReleve {
+  const taches = nonNegativeInt(opts.motsCles) * nonNegativeInt(opts.appareils);
+  const coutUnitaireUsd = estimateSerpTasksCost(1, RANK_DEPTH);
+  const budgetRestantUsd = roundUsd(Math.max(0, opts.budget.remainingUsd));
+  const tachesDansLeBudget = opts.budget.paused ? 0 : Math.min(taches, coutUnitaireUsd > 0 ? Math.floor(roundUsd(budgetRestantUsd / coutUnitaireUsd) + 1e-9) : taches);
+  return {
+    taches,
+    coutUnitaireUsd,
+    coutTotalUsd: estimateSerpTasksCost(taches, RANK_DEPTH),
+    tachesDansLeBudget,
+    depasseLePlafond: opts.budget.paused || tachesDansLeBudget < taches,
+    budgetRestantUsd,
+    capUsd: opts.budget.capUsd,
+  };
+}

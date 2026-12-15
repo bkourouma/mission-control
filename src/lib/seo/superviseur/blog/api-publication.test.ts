@@ -38,7 +38,7 @@ const article = (over: Partial<GeneratedArticle> = {}): GeneratedArticle => ({
   ...over,
 });
 
-function deps(over: Partial<ApiPublishDeps> = {}): ApiPublishDeps & { fetchMock: ReturnType<typeof vi.fn>; complete: ReturnType<typeof vi.fn>; record: ReturnType<typeof vi.fn> } {
+function deps(over: Partial<ApiPublishDeps> = {}): ApiPublishDeps & { fetchMock: ReturnType<typeof vi.fn>; mockComplete: ReturnType<typeof vi.fn>; record: ReturnType<typeof vi.fn> } {
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
     init?.method === "POST"
       ? new Response(JSON.stringify({ ok: true, slug: "guide-ged", url: "https://allianceconsultants.net/blog/guide-ged" }), { status: 200 })
@@ -51,6 +51,7 @@ function deps(over: Partial<ApiPublishDeps> = {}): ApiPublishDeps & { fetchMock:
     env: { ALLIANCE_BLOG_API_TOKEN: TOKEN } as unknown as NodeJS.ProcessEnv,
     fetch: fetchMock as unknown as typeof fetch,
     complete: complete as unknown as ApiPublishDeps["complete"],
+    mockComplete: complete,
     allowed: async () => true,
     isDue: async () => true,
     topics: async () => [
@@ -73,7 +74,6 @@ function deps(over: Partial<ApiPublishDeps> = {}): ApiPublishDeps & { fetchMock:
     ],
     record: record as unknown as ApiPublishDeps["record"],
     fetchMock,
-    complete,
     ...over,
   } as never;
 }
@@ -129,7 +129,7 @@ describe("publishApiBlogForSite", () => {
     const d = deps({ fetch: (async () => new Response("no", { status: 401 })) as never });
     const r = await publishApiBlogForSite(site, d);
     expect(r).toMatchObject({ status: "failed" });
-    expect(d.complete).not.toHaveBeenCalled();
+    expect(d.mockComplete).not.toHaveBeenCalled();
   });
   it("saute sans jeton, hors cadence, autopilote suspendu ou sans fait métier validé", async () => {
     expect(await publishApiBlogForSite(site, deps({ env: {} as never }))).toMatchObject({ status: "skipped" });
@@ -137,7 +137,7 @@ describe("publishApiBlogForSite", () => {
     expect(await publishApiBlogForSite(site, deps({ allowed: async () => false }))).toMatchObject({ status: "skipped" });
     const d = deps({ facts: async () => [{ kind: "FORBIDDEN", statement: "x" }] });
     expect(await publishApiBlogForSite(site, d)).toMatchObject({ status: "skipped" });
-    expect(d.complete).not.toHaveBeenCalled();
+    expect(d.mockComplete).not.toHaveBeenCalled();
   });
   it("retente une fois avec les motifs de refus, puis n'envoie rien si l'article reste refusé", async () => {
     const bad = { data: article({ bodyHtml: "<p>court</p>".padEnd(250, " ") }), usage: { inputTokens: 1, outputTokens: 1, cachedTokens: 0, costUsd: 0.01, costSource: "computed" as const }, model: "m", truncated: false };

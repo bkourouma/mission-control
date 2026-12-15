@@ -16,6 +16,7 @@ import { reglerAutopilote } from "./autopilote";
 import { reglerAutomatisation } from "./automatisation";
 import { devisActionCentre, lancerActionCentre } from "./centre";
 import { fusionnerPr } from "./fusionner-pr";
+import { releverTop10MotCle } from "./releve-top10";
 import { creerRecommandation, marquerRecommandationFaite, rejeterRecommandation, rouvrirRecommandation } from "./recommandations";
 
 export const OUTILS_ACTIONS: readonly OutilChat[] = [
@@ -29,4 +30,5 @@ export const OUTILS_ACTIONS: readonly OutilChat[] = [
   reglerAutomatisation,
   reglerAutopilote,
   fusionnerPr,
+  releverTop10MotCle,
 ];

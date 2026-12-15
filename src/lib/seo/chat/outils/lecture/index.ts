@@ -22,6 +22,7 @@ import { lireIndiceVisibilite } from "./indice-visibilite";
 import { lireHistoriqueMotCle, lirePositions, lireRelevesAConfirmer } from "./positions";
 import { lireProjets } from "./projets";
 import { lirePublicationsSeo } from "./publications";
+import { lireSerpMotCle } from "./serp-mot-cle";
 import { lireRapportsSeo } from "./rapports";
 import { lireReleveQuotidien } from "./releve-quotidien";
 import { lireDocumentsRedaction, lireOriginalite } from "./redaction";
@@ -50,6 +51,7 @@ export const OUTILS_LECTURE: readonly OutilChat[] = [
   lirePositions,
   lireHistoriqueMotCle,
   lireChangementsPageClassee,
+  lireSerpMotCle,
   lireRelevesAConfirmer,
   lireReleveQuotidien,
   lireIndiceVisibilite,

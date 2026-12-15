@@ -23,6 +23,7 @@ import {
 } from "../superviseur/github";
 import { getEditorialDecision } from "./editorial";
 import { getValidatedBusinessFacts } from "./connaissances";
+import { blogRoutePrefix } from "../superviseur/blog/routes";
 
 const DAY = 86_400_000;
 const digest = (text: string) =>
@@ -52,6 +53,12 @@ export interface EditorialPlanDeps {
   read?: typeof readRepositoryTextAtSha;
   repo?: typeof findSiteRepo;
   github?: GithubDeps;
+  /**
+   * Cadence garantie (un article par site toutes les 48 h) : quand la décision éditoriale n'est pas une création (page existante sur
+   * l'intention, correspondance ambiguë, observations périmées…), on crée tout de même un NOUVEL article sous un angle différent, avec un
+   * slug inédit, au lieu d'attendre. Ne lève ni les faits métier validés, ni l'inventaire du dépôt, ni le contrôle du chemin et du slug.
+   */
+  guaranteed?: boolean;
 }
 export const editorialManifest = (plan: SeoEditorialPlan) => ({
   version: 1,
@@ -197,10 +204,7 @@ async function resolveMapping(
   const slug = slugOf(url);
   if (!/^[a-z0-9-]+$/.test(slug)) return null;
   const route = new URL(url).pathname.replace(/\/$/, "");
-  const supported =
-    profile.formatKind === "MDX"
-      ? [`/ressources/blog/${slug}`]
-      : [`/blog/${slug}`];
+  const supported = [`${blogRoutePrefix(profile)}/${slug}`];
   if (!supported.includes(route)) return null;
   const path = profile.targetFilePath.replace("{slug}", slug);
   if (!tree.paths.includes(path)) return null;
@@ -219,6 +223,28 @@ async function resolveMapping(
     : null;
 }
 
+/**
+ * Transforme une décision « ne pas créer » en création d'un nouvel article (cadence garantie). Les observations absentes ou périmées sont
+ * remplacées par l'instant du passage : c'est la cadence, et non une page, qui motive cet article. Les faits métier restent exigés plus loin.
+ */
+function guaranteedCreation(raw: Decision, now: Date): Decision {
+  const observed = raw.observedAt ? Date.parse(raw.observedAt) : NaN;
+  const fresh =
+    Number.isFinite(observed) &&
+    observed <= now.getTime() &&
+    now.getTime() - observed <= 14 * DAY;
+  return {
+    ...raw,
+    action: "CREATE",
+    reason: `Cadence éditoriale garantie : nouvel article sous un angle inédit. ${raw.reason}`,
+    observedAt: fresh ? raw.observedAt : now.toISOString(),
+    source: raw.source ?? "BLOG_CADENCE",
+    targetUrl: null,
+    sourceUrls: [],
+    mergeIntent: null,
+  };
+}
+
 /** Every entry point (keyword, news and manual) uses the same evidence-backed plan. */
 export async function prepareEditorialTopic(
   site: { id: string; domain: string },
@@ -227,12 +253,16 @@ export async function prepareEditorialTopic(
   now = new Date(),
   deps: EditorialPlanDeps = {},
 ): Promise<PreparedBlogTopic | null> {
-  const decision = await (deps.decision ?? getEditorialDecision)(
+  const rawDecision = await (deps.decision ?? getEditorialDecision)(
     site.id,
     topic.targetKeyword,
     now,
     { blogCreation: true },
   );
+  const decision: Decision =
+    deps.guaranteed && rawDecision.action !== "CREATE"
+      ? guaranteedCreation(rawDecision, now)
+      : rawDecision;
   const wait = async (reason: string) => {
     const fingerprint = digest(
       JSON.stringify({
@@ -288,9 +318,7 @@ export async function prepareEditorialTopic(
   const targetUrl =
     action === "CREATE"
       ? new URL(
-          profile.formatKind === "MDX"
-            ? `/ressources/blog/${topic.slug}`
-            : `/blog/${topic.slug}`,
+          `${blogRoutePrefix(profile)}/${topic.slug}`,
           `https://${site.domain}`,
         ).href
       : decision.targetUrl;
@@ -298,7 +326,7 @@ export async function prepareEditorialTopic(
   const sourceUrls = decision.sourceUrls;
   const mappings: PlanEvidence["mappings"] = [];
   if (action === "CREATE") {
-    if (decision.pages.length)
+    if (decision.pages.length && !deps.guaranteed)
       return wait(
         "Une page existante couvre déjà l'intention : création refusée.",
       );
@@ -522,7 +550,14 @@ export async function prepareEditorialTopic(
     `URL cible : ${targetUrl}. Pages sources : ${sourceUrls.join(", ") || "aucune"}.`,
     `Fichiers prouvés au SHA ${tree.sha} : ${plan.contentFiles}.`,
     action === "CREATE"
-      ? topic.codeInstruction
+      ? [
+          topic.codeInstruction,
+          ...(deps.guaranteed && rawDecision.pages.length
+            ? [
+                `Pages du site qui traitent déjà ce thème : ${rawDecision.pages.slice(0, 5).join(", ")}. Le nouvel article doit couvrir un angle DIFFÉRENT (ne pas dupliquer leur contenu ni viser exactement la même requête) et y renvoyer par un lien contextuel.`,
+              ]
+            : []),
+        ].join("\n")
       : action === "ENRICH"
         ? "Enrichir uniquement le contenu existant de l'URL cible. Conserver son URL et les autres entrées ; ne créer aucun nouvel article ni nouveau slug."
         : action === "INTERNAL_LINKS"

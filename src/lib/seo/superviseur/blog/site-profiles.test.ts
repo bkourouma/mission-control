@@ -23,6 +23,7 @@ describe("site-profiles", () => {
     expect(p.repoFullName).toBe("bkourouma/allianceconsultants_net");
     expect(p.formatKind).toBe("CODE_LIB");
     expect(p.targetFilePath).toBe("src/lib/blog.ts");
+    expect(p.publishMode).toBe("ADMIN_DB");
     expect(p.theme).toContain("GED");
     expect(p.theme).not.toContain("SYSCOHADA");
   });
@@ -32,7 +33,9 @@ describe("site-profiles", () => {
     expect(p.id).toBe("cliniquepro");
     expect(p.repoFullName).toBe("bkourouma/cliniquepro_web_v2");
     expect(p.formatKind).toBe("CODE_LIB");
-    expect(p.targetFilePath).toBe("src/lib/blog.ts");
+    // Pas de blog dans le dépôt : ses articles sont les guides (/guides/<slug>).
+    expect(p.targetFilePath).toBe("src/lib/guides.ts");
+    expect(p.routePrefix).toBe("/guides");
     expect(p.theme).toContain("médical");
   });
 

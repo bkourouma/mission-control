@@ -70,7 +70,7 @@ describe("collecteBlog", () => {
     expect(c.priority).toBe("MEDIUM");
     expect(c.title).toContain("Blog :");
     expect(c.title).toContain("Nouvelle plateforme");
-    expect(c.detail).toContain("src/lib/blog.ts");
+    expect(c.detail).toContain("src/lib/guides.ts");
     expect(c.detail).toContain("FAQ");
   });
 

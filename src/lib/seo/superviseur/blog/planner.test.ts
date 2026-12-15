@@ -5,6 +5,8 @@ import {
   buildKeywordBlogTopic,
   getNextTopicType,
   isBlogDueForSite,
+  listKeywordTopics,
+  BLOG_ANGLES,
   planNextBlogTopic,
   selectTargetKeyword,
   slugify,
@@ -145,7 +147,7 @@ describe("planner", () => {
     };
 
     const topic = await planNextBlogTopic(
-      { id: "site-alliance", name: "Alliance Consultants", domain: "allianceconsultants.net" },
+      { id: "site-immo", name: "ImmoTopia", domain: "immotopia.cloud" },
       {
         getNow: () => new Date("2026-11-05T12:00:00Z"),
         fetchNews: async () => mockNews,
@@ -201,5 +203,81 @@ describe("planner", () => {
 
     // Strictement nul : aucun plan d'article ni publication pour un domaine non approuvé
     expect(topic).toBeNull();
+  });
+
+  it("isBlogDueForSite ne laisse pas une recommandation bloquée depuis plus de 5 jours arrêter le blog", async () => {
+    const now = new Date("2026-11-10T12:00:00Z");
+    vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValueOnce({
+      createdAt: new Date("2026-11-04T12:00:00Z"), // 6 jours, PR jamais fusionnée
+      status: "PR_OPEN",
+    } as unknown as never);
+    expect(await isBlogDueForSite("site-1", now)).toBe(true);
+  });
+
+  it("buildKeywordBlogTopic donne un titre et un slug différents à chaque angle d'un même mot-clé", () => {
+    const profile = resolveBlogProfile("immotopia.cloud", "ImmoTopia");
+    const topics = BLOG_ANGLES.map((_, i) => buildKeywordBlogTopic(profile, "bail habitation", i));
+    expect(new Set(topics.map((t) => t.slug)).size).toBe(BLOG_ANGLES.length);
+    expect(new Set(topics.map((t) => t.title)).size).toBe(BLOG_ANGLES.length);
+    expect(topics[0].slug).toBe("guide-bail-habitation"); // inchangé pour les articles déjà publiés
+    expect(topics[1].bodyOutline).toContain("Angle de l'article");
+  });
+
+  it("listKeywordTopics passe à l'angle suivant quand le premier angle de chaque mot-clé est déjà publié", async () => {
+    const profile = resolveBlogProfile("immotopia.cloud", "ImmoTopia");
+    vi.mocked(prisma.seoKeyword.findMany).mockResolvedValueOnce([] as never);
+    vi.mocked(prisma.seoRecommendation.findMany).mockResolvedValueOnce(
+      profile.defaultKeywords.map((k) => ({
+        title: `Blog : ${buildKeywordBlogTopic(profile, k, 0).title}`,
+        detail: "",
+      })) as never,
+    );
+    const topics = await listKeywordTopics("site-immo", profile, 3);
+    expect(topics).toHaveLength(3);
+    expect(topics.every((t) => t.slug.startsWith("erreurs-"))).toBe(true);
+  });
+
+  it("planNextBlogTopic essaie le sujet suivant quand le premier est refusé, jusqu'à en obtenir un", async () => {
+    vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.seoRecommendation.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.seoKeyword.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.seoIdea.findFirst).mockResolvedValue(null);
+    const prepareTopic = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async (_s: unknown, topic: unknown) => topic);
+    const topic = await planNextBlogTopic(
+      { id: "site-immo", name: "ImmoTopia", domain: "immotopia.cloud" },
+      { getNow: () => new Date("2026-11-05T12:00:00Z"), fetchNews: async () => null, prepareTopic },
+    );
+    expect(topic?.type).toBe("KEYWORD");
+    expect(prepareTopic).toHaveBeenCalledTimes(2);
+    expect(prepareTopic.mock.calls[0][4]).toEqual({ guaranteed: true });
+  });
+
+  it("planNextBlogTopic signale par un avertissement quand aucun sujet n'a pu être planifié", async () => {
+    vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.seoRecommendation.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.seoKeyword.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.seoIdea.findFirst).mockResolvedValue(null);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const topic = await planNextBlogTopic(
+      { id: "site-immo", name: "ImmoTopia", domain: "immotopia.cloud" },
+      { getNow: () => new Date("2026-11-05T12:00:00Z"), fetchNews: async () => null, prepareTopic: async () => null },
+    );
+    expect(topic).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Aucun article planifié pour ImmoTopia"));
+    warn.mockRestore();
+  });
+
+  it("planNextBlogTopic ne planifie rien pour un site dont les articles vivent dans une base (Alliance Consultants)", async () => {
+    vi.mocked(prisma.seoRecommendation.findFirst).mockResolvedValue(null);
+    const prepareTopic = vi.fn();
+    const topic = await planNextBlogTopic(
+      { id: "site-alliance", name: "Alliance Consultants", domain: "allianceconsultants.net" },
+      { getNow: () => new Date("2026-11-05T12:00:00Z"), fetchNews: async () => null, prepareTopic },
+    );
+    expect(topic).toBeNull();
+    expect(prepareTopic).not.toHaveBeenCalled();
   });
 });

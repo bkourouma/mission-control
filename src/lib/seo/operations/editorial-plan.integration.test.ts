@@ -482,6 +482,92 @@ describe("executable editorial decisions", () => {
       /ajoute ou retire/,
     );
   });
+  describe("cadence garantie : un nouvel article même quand une page couvre déjà le thème", () => {
+    const deps = (d: ReturnType<typeof decision>) => ({
+      decision: async () => d,
+      tree: async () => ({ sha: baseSha, paths: [...base.keys()] }),
+      read,
+      repo: async () => ({
+        siteId: site.id,
+        domain: site.domain,
+        repo: profile.repoFullName,
+        defaultBranch: "main",
+      }),
+      guaranteed: true,
+    });
+    it.each(["ENRICH", "INTERNAL_LINKS", "WAIT"] as const)(
+      "%s devient un CREATE sur un slug inédit, relié aux pages existantes, et la PR est acceptée",
+      async (action) => {
+        const topic = await plans.prepareEditorialTopic(
+          site,
+          buildKeywordBlogTopic(profile, "gestion", 1),
+          profile,
+          now,
+          deps(decision(action)),
+        );
+        expect(topic?.editorialAction).toBe("CREATE");
+        expect(topic?.slug).toBe("erreurs-gestion");
+        expect(topic?.targetUrl).toBe("https://immotopia.cloud/blog/erreurs-gestion");
+        expect(topic?.codeInstruction).toContain("angle DIFFÉRENT");
+        head.set(
+          "src/lib/blog.ts",
+          `export const posts=[{slug:'existing',title:'Existing',body:'Old content'},{slug:'${topic!.slug}',title:'New',body:'New content'}];`,
+        );
+        expect(await proof(topic!, ["src/lib/blog.ts"])).toBeNull();
+      },
+    );
+    it("sans observation datée, la cadence elle-même sert de preuve ; sans fait métier validé, rien n'est écrit", async () => {
+      const undated = decision("WAIT");
+      undated.observedAt = null;
+      undated.source = null;
+      const created = await plans.prepareEditorialTopic(
+        site,
+        buildKeywordBlogTopic(profile, "gestion", 2),
+        profile,
+        now,
+        deps(undated),
+      );
+      expect(created?.editorialAction).toBe("CREATE");
+      const noFacts = decision("WAIT");
+      noFacts.evidence.businessFactIds = [];
+      expect(
+        await plans.prepareEditorialTopic(
+          site,
+          buildKeywordBlogTopic(profile, "gestion", 3),
+          profile,
+          now,
+          deps(noFacts),
+        ),
+      ).toBeNull();
+    });
+    it("refuse toujours un slug déjà occupé dans le dépôt", async () => {
+      base.set(
+        "src/lib/blog.ts",
+        "export const posts=[{slug:'guide-gestion',title:'Déjà là',body:'x'}];",
+      );
+      expect(
+        await plans.prepareEditorialTopic(
+          site,
+          buildKeywordBlogTopic(profile, "gestion", 0),
+          profile,
+          now,
+          deps(decision("ENRICH")),
+        ),
+      ).toBeNull();
+    });
+    it("sans l'option, une page existante bloque toujours la création", async () => {
+      const { guaranteed: _off, ...strict } = deps(decision("ENRICH"));
+      void _off;
+      const topic = await plans.prepareEditorialTopic(
+        site,
+        buildKeywordBlogTopic(profile, "gestion"),
+        profile,
+        now,
+        strict,
+      );
+      expect(topic?.editorialAction).toBe("ENRICH");
+    });
+  });
   it("does not accept a manifest without the planned edit, a changed head, expired plan or revoked business reference", async () => {
     const topic = await prepare("ENRICH");
     expect(await proof(topic!, [])).toMatch(/modification éditoriale réelle/);
@@ -564,6 +650,7 @@ describe("executable editorial decisions", () => {
       expect.objectContaining({ type: "NEWS" }),
       expect.anything(),
       now,
+      { guaranteed: true },
     );
     await expect(
       createKeywordBlogRecommendation(

@@ -8,7 +8,7 @@ vi.mock("@/lib/db", () => {
 describe("import des outils sans base", () => {
   it("les outils d'action n'ouvrent pas la base à l'import", async () => {
     const { OUTILS_ACTIONS } = await import("./index");
-    expect(OUTILS_ACTIONS.length).toBe(10);
+    expect(OUTILS_ACTIONS.length).toBe(11);
   });
 
   it("le registre des outils n'ouvre pas la base à l'import", async () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { findOwnRank, ownedFeatures, toRankResults, type SerpTaskInput } from "./index";
 import { parseSerpTask, MAX_PAA_QUESTIONS, MAX_PAA_QUESTION_LENGTH } from "./serp-parse";
 import { paaElement, paaTaskFixture } from "./serp-paa.fixture";
+import { organicItem, top10TaskFixture } from "./serp-top10.fixture";
 import { envelope, makeClient, mockTransport } from "./test-helpers";
 
 function inputs(n: number, extra: Partial<SerpTaskInput> = {}): SerpTaskInput[] {
@@ -380,5 +381,68 @@ describe("analyse des questions « Autres questions posées »", () => {
       expect(() => parseSerpTask(paaTaskFixture([], [weird]), NOW)).not.toThrow();
       expect(parseSerpTask(paaTaskFixture([], [weird]), NOW)!.paaQuestions).toBeUndefined();
     }
+  });
+});
+
+describe("top 10 : description et blocs de la réponse", () => {
+  const maintenant = new Date("2026-12-14T00:00:00Z");
+
+  it("garde-fou : features, featureDomains, résultats compacts et totaux inchangés par l'ajout des blocs", () => {
+    const p = parseSerpTask(top10TaskFixture(), maintenant)!;
+    expect(p.features).toEqual(["ai_overview", "featured_snippet", "people_also_ask", "local_pack", "images", "video", "knowledge_graph"]);
+    expect(p.featureDomains).toEqual({
+      ai_overview: ["ia.example.org"],
+      featured_snippet: ["snippet.example.com"],
+      people_also_ask: ["paa.example.org"],
+      local_pack: ["local.example.ci"],
+      images: ["img.example.com"],
+      video: ["youtube.com"],
+      knowledge_graph: ["fr.wikipedia.org"],
+    });
+    const compact = toRankResults(p);
+    expect(compact).toHaveLength(12);
+    expect(compact[0]).toEqual([1, "site1.com", "https://www.site1.com/page-1"]);
+    expect(compact[10]).toEqual([11, "site11.com"]);
+    expect(p.totalResults).toBe(420000);
+    expect(p.paaQuestions).toEqual(["Pourquoi ?"]);
+    expect(findOwnRank(p, "site4.com")).toEqual({ rank: 4, url: "https://www.site4.com/page-4" });
+    expect(ownedFeatures(p, "wikipedia.org")).toEqual(["knowledge_graph"]);
+  });
+
+  it("description normalisée et bornée ; absente quand il n'y a pas de texte", () => {
+    const task = top10TaskFixture() as { result: { items: unknown[] }[] };
+    task.result[0]!.items.push(organicItem(13, 22, { description: "x".repeat(1500) }), organicItem(14, 23, { description: "   " }));
+    const p = parseSerpTask(task, maintenant)!;
+    expect(p.organic[0]!.description).toBe("Extrait du résultat 1.");
+    expect(p.organic[12]!.description).toHaveLength(1000);
+    expect("description" in p.organic[13]!).toBe(false);
+  });
+
+  it("blocs : types suivis et supplémentaires, rang absolu, domaines dédoublonnés ; rien de plus dans features", () => {
+    const p = parseSerpTask(top10TaskFixture(), maintenant)!;
+    expect(p.blocks!.map((b) => b.type)).toEqual([
+      "ai_overview", "featured_snippet", "people_also_ask", "local_pack", "images", "video", "knowledge_graph", "top_stories", "related_searches",
+    ]);
+    expect(p.blocks!.find((b) => b.type === "video")).toEqual({ type: "video", absoluteRank: 9, domains: ["youtube.com"] });
+    expect(p.blocks!.find((b) => b.type === "top_stories")).toEqual({ type: "top_stories", absoluteRank: 14, domains: ["presse.example.fr"] });
+    expect(p.features).not.toContain("top_stories");
+    expect(p.features).not.toContain("related_searches");
+  });
+
+  it("réponse sans bloc : propriété `blocks` absente", () => {
+    const p = parseSerpTask(paaTaskFixture([]), maintenant)!;
+    expect(p.blocks?.map((b) => b.type)).toEqual(["people_also_ask"]);
+    const sans = parseSerpTask({ id: "t", result: [{ items: [organicItem(1, 1)] }] }, maintenant)!;
+    expect("blocks" in sans).toBe(false);
+  });
+
+  it("réponse mal formée : jamais d'exception", () => {
+    const mal = { id: "t", result: [{ items: [null, 3, "x", { type: 5 }, { type: "organic", rank_group: "2" }, { type: "top_stories", rank_absolute: "9", items: null }, { type: "shopping", items: [null, 4, { url: 7 }] }, organicItem(1, 1, { url: null, domain: null, description: 12 })] }] };
+    const p = parseSerpTask(mal, maintenant)!;
+    expect(p.blocks).toEqual([
+      { type: "top_stories", absoluteRank: null, domains: [] },
+      { type: "shopping", absoluteRank: null, domains: [] },
+    ]);
+    expect(parseSerpTask(null, maintenant)).toBeNull();
   });
 });

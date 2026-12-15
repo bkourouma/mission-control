@@ -34,7 +34,7 @@ export const GROUPES_OUTILS = definir([
   },
   {
     nom: "positions-mots-cles",
-    libelle: "Positions Google, indice de visibilité (pourquoi il baisse), historique d'un mot-clé (avec ses pages classées), changements de page classée par Google (quand et vers quelle page), relevés à confirmer ; ajout, retrait et remise en suivi des mots-clés.",
+    libelle: "Positions Google, indice de visibilité (pourquoi il baisse), historique d'un mot-clé (avec ses pages classées), changements de page classée par Google (quand et vers quelle page), top 10 Google d'un mot-clé et ses changements d'un relevé à l'autre (qui est devant, qui est entré ou sorti), relevé du top 10 à la demande (payant, confirmé), relevés à confirmer ; ajout, retrait et remise en suivi des mots-clés.",
     toujoursCharge: false,
   },
   {

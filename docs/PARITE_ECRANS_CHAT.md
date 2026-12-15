@@ -3,6 +3,7 @@
 Date de l'audit : 2026-12-14. Branche : `orch/2026-12-14-chat-parite`. Audit initial en lecture seule du code (aucune donnée réelle lue). Les statuts ci-dessous sont à l'état APRÈS le lot : les outils `lire_indice_visibilite`, `lire_vue_ensemble_site`, `lire_plafonds` et `lire_audit_technique` ont été comparés à l'écran par des tests automatiques sur base temporaire (`indice-visibilite.test.ts`, `sites.test.ts`, `depenses.test.ts`, `audit.test.ts`) ; les autres statuts viennent de la lecture du code, sans test de cohérence avec l'écran.
 
 Mise à jour du 2026-12-14 (lot D) : alerte « Cannibalisation possible » et relevé quotidien optionnel (lignes dans Positions > relevés et Alertes).
+Mise à jour du 2026-12-15 (branche `orch/2026-12-14-top10-serp-lot-1`) : onglet « Top 10 » de Positions (section 7 bis), outils `lire_serp_mot_cle` et `relever_top10_mot_cle`.
 Mise à jour du 2026-12-14 (branche `orch/2026-12-14-pages-pr-lot-c`) : ligne « Qui a fusionné et quand » de Superviseur > Boîte (section 18) et outil `lire_pull_request` ; voir « Corrections livrées dans ce lot ».
 
 ## But
@@ -137,6 +138,20 @@ Calcul : `buildSerpFeaturesView` (`rank-metrics.ts:773`), détenteurs : `rank-fe
 | Éléments SERP | Matrice mots-clés x éléments (extraits, People Also Ask, vidéos, aperçu IA...), possédés ou non | `SerpFeaturesView` (`rank-metrics-types.ts:769`) | AUCUN | ABSENT | FACILE (F2 bis) pour la liste par mot-clé ; GROS pour les détenteurs (`featureHolders`, JSON long). |
 | Éléments SERP | Détenteurs de chaque élément (domaines) | `rank-feature-holders.ts` | AUCUN | ABSENT | G4. |
 | Éléments SERP | Questions « Autres questions posées » (PAA) | `rank-paa.ts`, table `SeoPaaQuestion` | `interroger_donnees` (`SeoPaaQuestion`) | PARTIEL | Table lisible, pas de règle d'écran. |
+
+## 7 bis. Positions > Top 10 (onglet « Top 10 », lot 2 du top 10)
+
+**Dépendance au lot 2 :** les colonnes « Écran » et « Indicateur affiché » de cette section décrivent l'onglet « Top 10 » et son bouton « Relever le top 10 maintenant », livrés par le LOT 2 (en parallèle, non fusionné ici). Ces lignes dépendent de ce lot et sont à vérifier à l'intégration ; seuls les outils du chat (colonne « Outil du chat ») sont livrés par le lot 1.
+
+Calcul : `lireTop10MotCle`, `comparerTop10`, `comparerAvecPrecedent` (`src/lib/seo/serp-historique/`). Le chat appelle les mêmes fonctions (aucune règle recalculée) ; les données viennent des mêmes lignes `SerpCheck` et `SeoRankCheck`.
+
+| Écran | Indicateur affiché | Fonction de calcul (fichier) | Outil du chat | Statut | Remarque |
+|---|---|---|---|---|---|
+| Top 10 | Top 10 Google de chaque relevé d'un mot-clé (position, domaine, adresse, titre, extrait), appareil, lieu, position et page du site, blocs de la page | `lireTop10MotCle` (`serp-historique/lecture.ts`) | `lire_serp_mot_cle` (groupe `positions-mots-cles`) | OK | Mêmes relevés, même fusion des deux sources. Le chat renvoie le détail complet pour le relevé le plus récent de chaque série (appareil x lieu) et une version réduite (position, domaine) pour les plus anciens, 12 relevés au plus. Pas de test automatique de cohérence avec l'écran. |
+| Top 10 | Ce qui a changé depuis le relevé précédent : entrées, sorties, gagnantes, perdantes, blocs nouveaux ou disparus | `comparerTop10`, `comparerAvecPrecedent`, `resumerComparaison` (`serp-historique/comparaison.ts`, `lecture.ts`) | `lire_serp_mot_cle` (`differences` par série) | OK | Comparaison au relevé précédent de MÊME appareil et MÊME lieu. Au-delà : deux dates au choix (`dateAvant`, `dateApres`, 26 semaines au plus). |
+| Top 10 | Comparaison de deux dates | `comparerTop10` | `lire_serp_mot_cle` (`comparaisonDates`) | PARTIEL | Le relevé utilisé est le plus récent daté au plus tard du jour demandé (dates réelles indiquées) ; l'écran peut proposer d'autres choix de relevés. À vérifier avec le lot 2. |
+| Top 10 | Réglage de l'enregistrement du top 10 par site (tous, prioritaires et chutes, désactivé) | `lireReglageTop10` (`serp-historique/reglage.ts`) | `lire_serp_mot_cle` (`reglageCollecte`, lecture seule) | PARTIEL | Le chat lit le réglage, il ne le modifie pas (aucun outil d'écriture). |
+| Top 10 | Bouton « Relever le top 10 maintenant » (devis puis confirmation du coût) | `releverTop10Maintenant` (`serp-historique/releve-maintenant.ts`) | `relever_top10_mot_cle` (action payante, confirmation obligatoire de la carte) | OK | Deux appareils par défaut, 0,006 $ la tâche, plafond mensuel et anti-doublon du service. Sans confirmation du coût, rien n'est envoyé. |
 
 ## 8. Mots-clés : `/seo/[siteId]/mots-cles` (explorateur, idées, listes, stratégie)
 

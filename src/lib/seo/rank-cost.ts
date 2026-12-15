@@ -5,8 +5,8 @@ import { estimateMonthlyCost, type AddCostBudget, type MonthlyCostOptions, type 
 
 /** Coût prévisionnel mensuel du suivi des positions (écran de suivi). Estimation, pas facturation : le client applique le plafond. */
 /** Les calculs PURS sont dans `rank-cost-core.ts` (réexportés ici) ; ce fichier lit la base. */
-export { estimateAddCost, estimateMonthlyCost, WEEKS_PER_MONTH } from "@/lib/seo/rank-cost-core";
-export type { AddCostBudget, AddCostEstimate, MonthlyCostEstimate, MonthlyCostOptions } from "@/lib/seo/rank-cost-core";
+export { estimateAddCost, estimateMonthlyCost, estimerDevisReleve, WEEKS_PER_MONTH } from "@/lib/seo/rank-cost-core";
+export type { BudgetDevisReleve, DevisReleve, AddCostBudget, AddCostEstimate, MonthlyCostEstimate, MonthlyCostOptions } from "@/lib/seo/rank-cost-core";
 
 export interface SiteCostLine {
   siteId: string;

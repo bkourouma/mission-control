@@ -709,18 +709,41 @@ model SeoKeyword {
   @@index([seoSiteId, status])
 }
 
-// Un relevé de la 1re page Google pour un mot-clé (top 10 naturel).
+// Un relevé de la 1re page Google pour un mot-clé (top 10 naturel). Deux époques :
+//  - héritée (Serper) : appareil « desktop » et codeLieu 0 par défaut, siteId et blocs vides, jamais purgée ;
+//  - top 10 DataForSEO (lot « top 10 ») : une ligne PAR relevé (appareil x lieu), avec titres, extraits et blocs de la page, tirée de
+//    la réponse déjà payée ; purgée après 180 jours (voir src/lib/seo/serp-historique/).
 model SerpCheck {
   id          String     @id @default(cuid())
   keywordId   String
   keyword     SeoKeyword @relation(fields: [keywordId], references: [id], onDelete: Cascade)
   country     String // « ci »
-  ownPosition Int? // position du site dans le top 10 ; vide = absent de la 1re page
+  ownPosition Int? // position naturelle du site (1-100) ; vide = absent de la page (hérité : top 10 seulement)
   ownUrl      String?
-  results     String // JSON : [{ position, domain, url, title }]
+  results     String // JSON : [{ position, domain, url, title, snippet? }] (snippet = extrait, absent des lignes héritées)
   checkedAt   DateTime   @default(now())
+  appareil    String     @default("desktop") // « desktop » | « mobile »
+  codeLieu    Int        @default(0) // code lieu DataForSEO ; 0 = inconnu (lignes héritées)
+  siteId      String? // site du module SEO au moment du relevé ; vide pour les lignes héritées
+  blocs       String     @default("[]") // JSON : [{ type, rang, domaines }] blocs de la 1re page (featured snippet, PAA, local pack...)
 
   @@index([keywordId, checkedAt])
+  @@index([keywordId, appareil, codeLieu, checkedAt])
+  @@index([siteId, checkedAt])
+  @@index([checkedAt])
+}
+
+// Réglage par site de l'enregistrement du top 10 Google à chaque relevé de position. Pas de ligne = « tous » (défaut).
+//  - tous : chaque relevé (hebdomadaire, quotidien, à la demande) enregistre sa page de résultats (coût nul : même réponse) ;
+//  - prioritaires_et_chutes : seulement les mots-clés étiquetés « prioritaire » ou dont la position baisse de plus de 5 places ;
+//  - desactive : rien.
+model SeoSerpTop10Settings {
+  id        Int      @id @default(autoincrement())
+  siteId    String   @unique
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  mode      String   @default("tous") // « tous » | « prioritaires_et_chutes » | « desactive »
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 // Un relevé DataForSEO : position naturelle (top 100) d'un mot-clé, pour un appareil et un lieu, une semaine donnée.
@@ -884,6 +907,7 @@ model Site {
   rankedPageChanges   RankedPageChange[]
   rankDailySettings   SeoRankDailySettings?
   rankDailyTasks      SeoRankDailyTask[]
+  serpTop10Settings   SeoSerpTop10Settings?
   pageProbeDays       SeoPageProbeDay[]
   businessSources     SeoBusinessSource[]
   editorialPlans      SeoEditorialPlan[]

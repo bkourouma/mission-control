@@ -28,6 +28,7 @@ import { runOnDemandTick } from "@/lib/seo/rank-on-demand";
 import { collectDailyRanks } from "@/lib/seo/rank-daily/collect";
 import { pruneRankResults } from "@/lib/seo/rank-retention";
 import { purgerInstantanes } from "@/lib/seo/page-live/snapshots";
+import { purgerTop10Anciens } from "@/lib/seo/serp-historique/retention";
 import { recomputeDueCtrCurves } from "@/lib/seo/rank-ctr-due";
 import { pruneSeoFieldData } from "@/lib/seo/field-retention";
 import { checkCompetitorSitemapsWeekly } from "@/lib/seo/competitors-pages";
@@ -335,6 +336,8 @@ async function retentionTick() {
     if (r.updated) log(`🧹 ${r.updated} relevé(s) de position ancien(s) réduit(s) au top 20 et aux concurrents`);
     const instantanes = await purgerInstantanes();
     if (instantanes > 0) log(`🧹 ${instantanes} instantané(s) de page de plus de 90 jours supprimé(s)`);
+    const top10 = await purgerTop10Anciens({ now: new Date() });
+    if (top10 > 0) log(`🧹 ${top10} relevé(s) du top 10 de plus de 180 jours supprimé(s)`);
   } catch (err) {
     log(`✗ rétention des relevés : ${(err as Error).message}`);
   } finally {

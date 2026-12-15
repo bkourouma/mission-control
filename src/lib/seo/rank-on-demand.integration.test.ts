@@ -500,3 +500,106 @@ describe("loadRelevesState", () => {
     expect(mobileOnly.runs).toHaveLength(3);
   });
 });
+
+// ─────────────────────────────────────────────────────────────
+// Plusieurs appareils (devices)
+// ─────────────────────────────────────────────────────────────
+
+function askDevices(fake: FakeDataForSeo, keywordIds: string[], devices: RankDevice[], over: { now?: Date; dryRun?: boolean; monthlyCapUsd?: number } = {}) {
+  const now = over.now ?? TEST_NOW;
+  return od.requestOnDemandRanks({ client: newClient(fake, now), siteId: "siteA", keywordIds, device: "desktop", devices, dryRun: over.dryRun, now, monthlyCapUsd: over.monthlyCapUsd });
+}
+
+describe("requestOnDemandRanks : plusieurs appareils", () => {
+  it("simulation à 2 appareils : 1 tâche par mot-clé et par appareil, message exact, rien d'écrit", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    const res = await askDevices(fake, ["k1", "k2", "k3"], ["mobile", "desktop"], { dryRun: true });
+    expect(res).toMatchObject({ dryRun: true, launched: false, runId: null, tasks: 6, devices: ["desktop", "mobile"], estimatedUsd: 0.036 });
+    expect(res.accepted.map((a) => [a.keywordId, a.device])).toEqual([
+      ["k1", "desktop"], ["k1", "mobile"], ["k2", "desktop"], ["k2", "mobile"], ["k3", "desktop"], ["k3", "mobile"],
+    ]);
+    expect(res.message).toBe("Simulation : 6 tâches (3 mots-clés x ordinateur et mobile), ≈ 0,036 $.");
+    expect(fake.calls).toEqual({ taskPost: 0, tasksReady: 0, taskGet: 0 });
+    expect(await markers()).toHaveLength(0);
+    expect(await events()).toHaveLength(0);
+  });
+
+  it("envoi réel : tâches des deux appareils, un marqueur par tâche, un événement du journal par appareil, runId du premier", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    const res = await askDevices(fake, ["k1", "k2"], ["desktop", "mobile"]);
+    expect(res).toMatchObject({ launched: true, tasks: 4, devices: ["desktop", "mobile"], estimatedUsd: 0.024 });
+    expect(res.message).toBe("4 tâches lancées (2 mots-clés x ordinateur et mobile), ≈ 0,024 $. Résultat dans quelques minutes.");
+    expect(fake.postBodies[0]!.map((b) => [b.keyword, b.device, b.depth, b.priority])).toEqual([
+      ["audit seo", "desktop", 100, 1], ["audit seo", "mobile", 100, 1], ["agence web", "desktop", 100, 1], ["agence web", "mobile", 100, 1],
+    ]);
+    expect((await markers()).map((m) => m.taskId).sort()).toEqual([od1("k1"), od1("k1", "m"), od1("k2"), od1("k2", "m")].sort());
+    const req = await events(["request"]);
+    expect(req).toHaveLength(2);
+    const byDevice = new Map(req.map((e) => [(e as { device: string }).device, e as unknown as { tags: string[]; estimatedUsd: number; id: number }]));
+    expect(byDevice.get("desktop")).toMatchObject({ tags: [od1("k1"), od1("k2")], estimatedUsd: 0.012 });
+    expect(byDevice.get("mobile")).toMatchObject({ tags: [od1("k1", "m"), od1("k2", "m")], estimatedUsd: 0.012 });
+    expect(res.runId).toBe(String(Math.min(...req.map((e) => e.id))));
+  });
+
+  it("plafond cumulatif sur toutes les tâches : 3 tâches sur 4, en simulation comme en réel", async () => {
+    await seedMain();
+    await addSpend(49.98); // reste 0,02 $ : 3 tâches à 0,006 $
+    const fake = fakeServer();
+    const dry = await askDevices(fake, ["k1", "k2"], ["desktop", "mobile"], { dryRun: true });
+    expect(dry.tasks).toBe(3);
+    expect(dry.refused).toEqual([{ keywordId: "k2", query: "agence web", reason: "cap", message: "Plafond mensuel DataForSEO : budget restant insuffisant.", device: "mobile" }]);
+    const real = await askDevices(fake, ["k1", "k2"], ["desktop", "mobile"]);
+    expect(real.tasks).toBe(3);
+    expect(real.accepted.map((a) => [a.keywordId, a.device])).toEqual([["k1", "desktop"], ["k1", "mobile"], ["k2", "desktop"]]);
+    expect(fake.postBodies[0]).toHaveLength(3);
+  });
+
+  it("un refus d'un appareil n'annule pas l'autre : desktop déjà en cours, mobile accepté", async () => {
+    await seedMain();
+    await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt: TEST_NOW, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}` } });
+    const fake = fakeServer();
+    const res = await askDevices(fake, ["k1"], ["desktop", "mobile"]);
+    expect(res).toMatchObject({ launched: true, tasks: 1 });
+    expect(res.accepted).toEqual([{ keywordId: "k1", query: "audit seo", device: "mobile" }]);
+    expect(res.refused).toEqual([expect.objectContaining({ keywordId: "k1", reason: "already_pending", device: "desktop" })]);
+    expect(fake.postBodies[0]!.map((b) => b.device)).toEqual(["mobile"]);
+    expect(res.message).toContain("1 tâche lancée (1 mot-clé x ordinateur et mobile)");
+  });
+
+  it("mot-clé inconnu : un refus par appareil ; aucun appareil : 400", async () => {
+    await seedMain();
+    const fake = fakeServer();
+    const res = await askDevices(fake, ["inconnu"], ["desktop", "mobile"], { dryRun: true });
+    expect(res.tasks).toBe(0);
+    expect(res.refused.map((r) => [r.reason, r.device])).toEqual([["not_found", "desktop"], ["not_found", "mobile"]]);
+    await expect(askDevices(fake, ["k1"], [])).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("sans `devices` : aucun champ ajouté (comportement historique)", async () => {
+    await seedMain();
+    const res = await ask(fakeServer(), ["k1"], { dryRun: true });
+    expect(res).not.toHaveProperty("tasks");
+    expect(res).not.toHaveProperty("devices");
+    expect(res.accepted[0]).toEqual({ keywordId: "k1", query: "audit seo" });
+  });
+});
+
+describe("loadKeywordSelection : plusieurs appareils", () => {
+  it("jamais relevé sur au moins un appareil passe en tête ; sinon le plus ancien des derniers relevés", async () => {
+    const sel = await import("@/lib/seo/rank-releve-selection");
+    await seedMain();
+    const check = (keywordId: string, device: string, checkedAt: string) =>
+      db.prisma.seoRankCheck.create({ data: { siteId: "siteA", keywordId, device, locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: new Date(checkedAt), source: "dataforseo" } });
+    await check("k1", "desktop", "2026-10-19T08:00:00Z");
+    await check("k1", "mobile", "2026-10-20T08:00:00Z");
+    await check("k2", "desktop", "2026-10-19T09:00:00Z"); // jamais relevé sur mobile
+    await check("k3", "desktop", "2026-10-21T08:00:00Z");
+    await check("k3", "mobile", "2026-10-21T08:00:00Z");
+    const prisma = db.prisma as never;
+    expect((await sel.loadKeywordSelection({ siteId: "siteA", device: "desktop", prisma }))!.keywordIds).toEqual(["k1", "k2", "k3"]);
+    expect((await sel.loadKeywordSelection({ siteId: "siteA", devices: ["desktop", "mobile"], prisma }))!.keywordIds).toEqual(["k2", "k1", "k3"]);
+    expect((await sel.loadKeywordSelection({ siteId: "siteA", devices: ["mobile"], prisma }))!.keywordIds).toEqual(["k2", "k1", "k3"]);
+  });
+});

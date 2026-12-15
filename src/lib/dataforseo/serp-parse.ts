@@ -1,4 +1,5 @@
 import type { RankDevice, RankResult, SerpFeature } from "@/lib/seo/rank-types";
+import { estTypeBlocSerp, type TypeBlocSerp } from "@/lib/seo/serp-historique/types";
 import { hostMatchesDomain, resolveOrganicLink } from "./domain";
 import { asArray, asRecord, num, str } from "./util";
 
@@ -12,6 +13,16 @@ export interface ParsedOrganic {
   domain: string;
   url: string | null;
   title: string | null;
+  /** Extrait affiché par Google (espaces normalisés, 1000 caractères au plus) ; absent s'il n'y a pas de texte. */
+  description?: string;
+}
+
+/** Un bloc non organique de la page (hors résultats naturels), pour le top 10 enregistré. */
+export interface ParsedBlock {
+  type: TypeBlocSerp;
+  absoluteRank: number | null;
+  /** Domaines des enfants du bloc, normalisés et dédoublonnés. */
+  domains: string[];
 }
 
 export interface ParsedSerp {
@@ -28,7 +39,11 @@ export interface ParsedSerp {
   totalResults?: number;
   /** Questions « Autres questions posées » vues sur la page (texte seul, dédoublonnées, 20 au plus) ; absent s'il n'y en a pas. */
   paaQuestions?: string[];
+  /** Blocs non organiques reconnus, dans l'ordre de la réponse ; absent s'il n'y en a pas. N'influence jamais `features`. */
+  blocks?: ParsedBlock[];
 }
+
+const MAX_DESCRIPTION = 1000;
 
 const MAX_ORGANIC = 100;
 const TOP_WITH_URL = 10;
@@ -112,6 +127,7 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
   const domainsByFeature = new Map<SerpFeature, Set<string>>();
   const paaQuestions: string[] = [];
   const paaSeen = new Set<string>();
+  const blocks: ParsedBlock[] = [];
 
   for (const raw of asArray(result.items)) {
     const item = asRecord(raw);
@@ -129,10 +145,19 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
         websiteName: str(item.website_name),
         title: rawTitle,
       });
-      organic.push({ rank, absoluteRank: num(item.rank_absolute), domain, url, title: rawTitle });
+      const entry: ParsedOrganic = { rank, absoluteRank: num(item.rank_absolute), domain, url, title: rawTitle };
+      const description = (str(item.description) ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_DESCRIPTION).trim();
+      if (description) entry.description = description;
+      organic.push(entry);
       continue;
     }
     const feature = FEATURE_BY_TYPE[type];
+    const blockType: string = feature ?? type;
+    if (estTypeBlocSerp(blockType)) {
+      const blockDomains = new Set<string>();
+      collectDomains(item, blockDomains);
+      blocks.push({ type: blockType, absoluteRank: num(item.rank_absolute), domains: [...blockDomains] });
+    }
     if (!feature) continue;
     features.add(feature);
     const set = domainsByFeature.get(feature) ?? new Set<string>();
@@ -161,6 +186,7 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
   };
   if (total !== null) parsed.totalResults = total;
   if (paaQuestions.length > 0) parsed.paaQuestions = paaQuestions;
+  if (blocks.length > 0) parsed.blocks = blocks;
   return parsed;
 }
 

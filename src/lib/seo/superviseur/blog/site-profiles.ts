@@ -154,6 +154,36 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     codeInstruction:
       "- Déclarer l'article selon le schéma de blog du site dans src/lib/blog.ts (ou fichier de données associé).\n- Inclure le slug, le titre, l'extrait (excerpt), la date du jour au format ISO, l'auteur ('Alliance Consultants'), les tags pertinents, et la FAQ structurée.\n- Vérifier que 'npm run build' passe sans erreur.",
   },
+  {
+    id: "immo-annonces",
+    name: "ImmoAnnonces",
+    version: "2026.12",
+    isGeneric: false,
+    isConfigured: true,
+    exactDomains: ["immo-annonces.fr"],
+    siteMatcher: (domain) => normalizeDomain(domain) === "immo-annonces.fr",
+    theme: "Petites annonces immobilières en Côte d'Ivoire : louer, acheter ou vendre un bien, prix et quartiers d'Abidjan, démarches, pièges à éviter, rédaction d'annonces",
+    targetAudience: "Particuliers, locataires, acheteurs, propriétaires et démarcheurs immobiliers qui cherchent ou publient un bien à Abidjan et en Côte d'Ivoire",
+    newsQueries: [
+      "immobilier Abidjan loyers",
+      "location appartement Abidjan",
+      "acheter terrain Côte d'Ivoire",
+      "arnaque annonce immobilière Côte d'Ivoire",
+    ],
+    defaultKeywords: [
+      "louer un appartement à Abidjan",
+      "acheter un terrain en Côte d'Ivoire",
+      "loyer par quartier Abidjan",
+      "annonce immobilière Côte d'Ivoire",
+      "arnaque location Abidjan",
+    ],
+    repoFullName: "bkourouma/annoncesweb",
+    formatKind: "MDX",
+    targetFilePath: "frontend/content/blog/{slug}.mdx",
+    routePrefix: "/blog",
+    codeInstruction:
+      "- Lire docs/BLOG.md du dépôt, puis copier frontend/content/blog/_TEMPLATE-BLOG.mdx en frontend/content/blog/{slug}.mdx (le slug est le nom du fichier : minuscules, chiffres, tirets).\n- Frontmatter : slug, title (60 car. max), description (80 à 160 car.), type: blog, status: draft, publishedAt et updatedAt (\"YYYY-MM-DD\"), author: \"Équipe ImmoAnnonces\", category (même écriture que les articles existants), tags, cover (/blog/covers/{slug}.webp) et coverAlt, seo.keywords, faq (texte simple).\n- Corps en Markdown standard (pas de JSX, pas de H1 : le H1 est le title), liens internes seulement vers des pages ou articles publiés.\n- Ne pas passer à status: published tant que la couverture WebP 1200 x 630 n'est pas déposée dans frontend/public/blog/covers/ ; le dire dans la PR.\n- Aucune loi, procédure ou chiffre non vérifié : lister dans la PR les affirmations factuelles à faire relire.\n- Valider avec npm run build --workspace=frontend puis npm run test:blog --workspace=frontend.",
+  },
 ];
 
 /**

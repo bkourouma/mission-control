@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { findBlogProfile, normalizeDomain, resolveBlogProfile, SITE_BLOG_PROFILES } from "./site-profiles";
 
 describe("site-profiles", () => {
-  it("contient les 4 profils de blog des sites de l'écosystème", () => {
-    expect(SITE_BLOG_PROFILES).toHaveLength(4);
+  it("contient les 5 profils de blog des sites de l'écosystème", () => {
+    expect(SITE_BLOG_PROFILES).toHaveLength(5);
     const ids = SITE_BLOG_PROFILES.map((p) => p.id);
     expect(ids).toContain("alliance-consultants");
     expect(ids).toContain("cliniquepro");
     expect(ids).toContain("ecoledigitale");
     expect(ids).toContain("immotopia");
+    expect(ids).toContain("immo-annonces");
   });
 
   it("normalise correctement les URLs et domaines", () => {
@@ -56,6 +57,19 @@ describe("site-profiles", () => {
     expect(p.formatKind).toBe("CODE_LIB");
     expect(p.targetFilePath).toBe("src/lib/blog.ts");
     expect(p.theme).toContain("gestion locative");
+  });
+
+  it("résout ImmoAnnonces : blog MDX du dépôt annoncesweb sous /blog, sans contamination par ImmoTopia", () => {
+    const p = resolveBlogProfile("immo-annonces.fr", "ImmoAnnonces");
+    expect(p.id).toBe("immo-annonces");
+    expect(p.repoFullName).toBe("bkourouma/annoncesweb");
+    expect(p.formatKind).toBe("MDX");
+    expect(p.targetFilePath).toBe("frontend/content/blog/{slug}.mdx");
+    expect(p.routePrefix).toBe("/blog");
+    expect(p.isGeneric).toBe(false);
+    expect(findBlogProfile("www.immo-annonces.fr", "x")?.id).toBe("immo-annonces");
+    expect(findBlogProfile("immotopia.cloud", "ImmoTopia")?.id).toBe("immotopia");
+    expect(findBlogProfile("immo-annonces.fr.evil.com", "ImmoAnnonces")).toBeNull();
   });
 
   it("génère un profil de repli générique NON publiable (sans repo) pour un site inconnu", () => {

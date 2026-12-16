@@ -62,15 +62,26 @@ export async function ensureRecommendationEvidence(
   if (rec.source === "SUPERVISOR" && rec.sourceRef?.startsWith("blog-plan-")) {
     const plan = await prisma.seoEditorialPlan.findFirst({where:{siteId:rec.siteId,id:rec.sourceRef.slice("blog-plan-".length)}});
     if (plan) {
-      const { editorialPlanStateProblem } = await import("./editorial-plan");
+      const { editorialPlanStateProblem, isGuaranteedPlan } = await import("./editorial-plan");
       const { getEditorialDecision } = await import("./editorial");
       const problem = await editorialPlanStateProblem(rec,now);
+      if (!problem && isGuaranteedPlan(plan)) {
+        // Cadence garantie : une page existante peut couvrir le thème (la décision courante dirait ENRICH), le plan CREATE reste valable.
+        // La preuve est celle consignée dans le plan : cadence constatée à sa création et faits métier validés (revérifiés ci-dessus).
+        const recorded = JSON.parse(plan.evidence) as { observedAt?: string; sourceEvidence?: unknown; reason?: string };
+        const at = new Date(recorded.observedAt ?? "");
+        if (Number.isFinite(at.getTime())) observation={
+          source:"SUPERVISOR",sourceRef:plan.id,observedAt:at,confidence:0.8,blockers:[],
+          facts:{editorialPlanId:plan.id,action:plan.action,targetUrl:plan.targetUrl,guaranteedCadence:true,sourceEvidence:recorded.sourceEvidence,reason:recorded.reason},
+        };
+      } else {
       const decision = await getEditorialDecision(rec.siteId,plan.keyword,now,{blogCreation:true});
       const same = decision.action === plan.action && (plan.action === "CREATE" || decision.targetUrl === plan.targetUrl);
       if (!problem && same && decision.source && decision.observedAt) observation={
         source:"SUPERVISOR",sourceRef:plan.id,observedAt:new Date(decision.observedAt),confidence:0.8,blockers:[],
         facts:{editorialPlanId:plan.id,action:plan.action,targetUrl:plan.targetUrl,sourceUrls:JSON.parse(plan.sourceUrls),observationSource:decision.source,sourceEvidence:decision.evidence,observedImpressions:decision.observedImpressions,reason:decision.reason},
       };
+      }
     }
   } else if (rec.source === "AUDIT" && rec.sourceRef) {
     const audit = await getAuditIssues(rec.siteId);

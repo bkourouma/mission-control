@@ -145,6 +145,35 @@
       "umamiWebsiteId": "7dfaaa70-7960-4239-a862-2196b6a0e099",
       "autopilotEnabled": true,
       "validationRef": "385bc17628b0efb70965d337c98a8f695cf76df4"
+    },
+    {
+      "id": "cmxq48k9w004d2hoacft33xkt",
+      "name": "ImmoAnnonces",
+      "exactDomain": "immo-annonces.fr",
+      "publicShowcaseUrl": "https://immo-annonces.fr/",
+      "sector": "Plateforme de petites annonces immobilières (location et vente) en Côte d'Ivoire, contact direct par WhatsApp",
+      "editorialIdentity": {
+        "profileId": "generique",
+        "theme": "Annonces immobilières, location et vente, quartiers d'Abidjan, conseils aux locataires, acheteurs et vendeurs en Côte d'Ivoire",
+        "targetAudience": "Particuliers, propriétaires, agences et démarcheurs immobiliers qui cherchent ou publient un bien en Côte d'Ivoire"
+      },
+      "repo": "bkourouma/annoncesweb",
+      "branch": "main",
+      "packageManager": "npm",
+      "install": "npm ci --no-audit --no-fund",
+      "build": "npm exec --workspace frontend vite build",
+      "start": "npm exec --workspace frontend vite preview -- --host localhost --port {port}",
+      "requiredChecks": ["validate"],
+      "pages": [
+        "/",
+        "/search",
+        "/listings"
+      ],
+      "gscProperty": "https://immo-annonces.fr/",
+      "ga4PropertyId": "570378582",
+      "umamiWebsiteId": "f0ad4f0b-a1fb-4ad2-a6e9-257f5e76a904",
+      "autopilotEnabled": false,
+      "note": "Application React/Vite rendue dans le navigateur (pas de blog ni de prérendu pour l'instant). Propriété Search Console non validée tant que la PR annoncesweb#5 n'est pas déployée."
     }
   ]
 }

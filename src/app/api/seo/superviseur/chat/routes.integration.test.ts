@@ -263,7 +263,7 @@ describe("POST …/messages", () => {
     const evenements = await lireFlux(res);
     expect(evenements.map((e) => e.type)).toEqual(["start", "message_start", "delta", "delta", "done"]);
     expect(moteur.preparerEnvoi).toHaveBeenCalledWith("c1", "Bonjour");
-    expect(moteur.executerEnvoi.mock.calls[0][0]).toEqual({ conversation: { id: "c1" }, contenu: "Bonjour" });
+    expect(moteur.executerEnvoi.mock.calls[0][0]).toEqual({ conversation: { id: "c1" }, contenu: "Bonjour", piecesJointes: [] });
   });
 
   it("le corps invalide est refusé AVANT le flux (400 JSON), sans appeler le moteur", async () => {

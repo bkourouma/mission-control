@@ -33,6 +33,7 @@ import {
   type DefinitionGroupe,
   type GroupeOutil,
 } from "./groupes";
+import { OUTILS_DOCUMENTS } from "./documents";
 import { OUTILS_LECTURE } from "./lecture";
 import { OUTILS_TACHES } from "./taches";
 
@@ -44,7 +45,7 @@ export const OUTIL_CHARGER_OUTILS: OutilChat = creerOutilChargerOutils({
 
 /** Tous les outils déclarés (lecture, actions, tâches), dans cet ordre, puis `charger_outils`. */
 export function tousLesOutils(): readonly OutilChat[] {
-  return [...OUTILS_LECTURE, ...OUTILS_ACTIONS, ...OUTILS_TACHES, OUTIL_CHARGER_OUTILS];
+  return [...OUTILS_LECTURE, ...OUTILS_ACTIONS, ...OUTILS_TACHES, ...OUTILS_DOCUMENTS, OUTIL_CHARGER_OUTILS];
 }
 
 const estObjet = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

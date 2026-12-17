@@ -21,6 +21,7 @@ import {
   trouverOutil,
   verifierIntegrite,
 } from "./registre";
+import { OUTILS_DOCUMENTS } from "./documents";
 import { OUTILS_TACHES } from "./taches";
 
 const erreurConsole = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -48,7 +49,7 @@ describe("listes réelles", () => {
 
   it("tous les outils sont exposés, trouvables et convertibles pour l'API (tous groupes chargés)", () => {
     const outils = tousLesOutils();
-    expect(outils).toHaveLength(OUTILS_LECTURE.length + OUTILS_ACTIONS.length + OUTILS_TACHES.length + 1);
+    expect(outils).toHaveLength(OUTILS_LECTURE.length + OUTILS_ACTIONS.length + OUTILS_TACHES.length + OUTILS_DOCUMENTS.length + 1);
     expect(outils).toContain(OUTIL_CHARGER_OUTILS);
     expect(outilsExposes()).toHaveLength(outils.length);
     expect(outilsPourApi(undefined, NOMS_GROUPES)).toHaveLength(outils.length);

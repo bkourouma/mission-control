@@ -3124,6 +3124,7 @@ model SeoChatConversation {
   updatedAt     DateTime          @updatedAt
   messages      SeoChatMessage[]
   toolCalls     SeoChatToolCall[]
+  attachments   SeoChatAttachment[]
 
   @@index([archivedAt, lastMessageAt])
   @@index([siteId])
@@ -3145,6 +3146,7 @@ model SeoChatMessage {
   createdAt      DateTime            @default(now())
   finishedAt     DateTime?
   toolCalls      SeoChatToolCall[]
+  attachments    SeoChatAttachment[]
 
   @@index([conversationId, createdAt, id])
 }
@@ -3217,4 +3219,33 @@ model SeoRankDailyTask {
 
   @@unique([keywordId, device, locationCode, day])
   @@index([siteId, month])
+}
+
+// Pièce jointe d'un message du chat (lot « documents du chat »). Voir src/lib/seo/chat/pieces-jointes/ (README.md).
+// Le fichier vit HORS webroot (dossier CHAT_ATTACH_DIR, volume /app/data en production) sous un nom aléatoire ; `cheminStockage` est
+// RELATIF à ce dossier et ne sort jamais dans une réponse HTTP. `messageId` est NULL tant que le message n'est pas envoyé (pièce
+// « en attente », supprimable librement, purgée si elle reste orpheline). `mime` est le type CANONIQUE déduit du contenu, jamais
+// celui annoncé par le navigateur. `texteExtrait` est une DONNÉE NON FIABLE : toujours encadré comme telle avant d'être montré au modèle.
+// `siteId` est un texte simple SANS clé étrangère (quota mensuel par site, survit à la suppression du site, comme SeoChatToolCall).
+model SeoChatAttachment {
+  id                String              @id @default(cuid())
+  conversationId    String
+  conversation      SeoChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  messageId         String?
+  message           SeoChatMessage?     @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  siteId            String?
+  nomOriginal       String // nettoyé (sans chemin ni caractère de contrôle), 200 caractères au plus ; affichage seulement
+  mime              String // type canonique déduit du contenu
+  taille            Int // octets
+  hashSha256        String // empreinte hexadécimale du contenu
+  cheminStockage    String // relatif à CHAT_ATTACH_DIR
+  texteExtrait      String? // rempli par l'extraction (étape suivante)
+  statutExtraction  String              @default("EN_ATTENTE") // EN_ATTENTE | EN_COURS | OK | ECHEC | REFUSE | NON_EXTRAIT
+  erreurExtraction  String? // motif en français, borné, sans secret
+  statutAntivirus   String              @default("NON_ANALYSE") // NON_ANALYSE | SAIN
+  createdAt         DateTime            @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([messageId])
+  @@index([siteId, createdAt])
 }

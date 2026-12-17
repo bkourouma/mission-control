@@ -1359,6 +1359,7 @@ export const CLASSEMENT = {
     champsLongs: ["summary", "errorMessage"],
     tri: desc("createdAt"),
   },
+  SeoChatAttachment: { statut: "EXCLU", raison: "pièces jointes du chat (fichiers de l'utilisateur, texte extrait non fiable ; les outils dédiés n'en donnent que les métadonnées)" },
 } as const satisfies Readonly<Record<string, ClasseModele>>;
 
 export type NomModeleClasse = keyof typeof CLASSEMENT;

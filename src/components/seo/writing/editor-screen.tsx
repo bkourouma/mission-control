@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, ArrowLeft, CheckCircle2, Loader2, Save } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, FileText, Loader2, Save } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -48,6 +48,8 @@ import {
   type LiveResult,
 } from "./editor-screen-logic";
 import { ExportMenu } from "./export-menu";
+import { MarkdownDialog } from "./markdown-dialog";
+import { LIBELLES_MARKDOWN } from "./markdown-editor-logic";
 import { isCostChangedError } from "./generation-logic";
 import { GenerationPanel } from "./generation-panel";
 import { InternalLinksPanel } from "./internal-links-panel";
@@ -206,6 +208,7 @@ function EditorWorkspace({
   const contentBeforeGeneration = useRef(initial.content);
   const [selection, setSelection] = useState<EditorSelection | null>(null);
   const [versionsKey, setVersionsKey] = useState(0);
+  const [markdownOpen, setMarkdownOpen] = useState(false);
   const [tab, setTab] = useState<SideTab>("notes");
   const [showTopics, setShowTopics] = useState(true);
   const [originalityRuns, setOriginalityRuns] = useState(0);
@@ -514,9 +517,14 @@ function EditorWorkspace({
               <Save aria-hidden />
               Enregistrer
             </Button>
+            <Button type="button" variant="outline" onClick={() => setMarkdownOpen(true)} disabled={dirty || saving || generating} title={dirty ? LIBELLES_MARKDOWN.ouvrirBloque : undefined}>
+              <FileText aria-hidden />
+              {LIBELLES_MARKDOWN.ouvrir}
+            </Button>
             <ExportMenu api={api} originalityApi={api} originalityRefreshKey={`${originalityRuns}-${savedAt ?? 0}`} documentId={documentId} siteId={context.siteId} unsaved={dirty} disabled={dirty || saving || generating} />
           </div>
         </div>
+        <MarkdownDialog siteId={context.siteId} documentId={documentId} open={markdownOpen} onOpenChange={setMarkdownOpen} onSaved={onRestored} />
         {saveFailed && <p role="alert" className="text-xs text-destructive">Vos modifications sont conservées à l&apos;écran. Vérifiez votre connexion puis cliquez sur « Enregistrer » pour réessayer.</p>}
         {dirty && <p className="text-xs text-muted-foreground">L&apos;export reprend la dernière version enregistrée : enregistrez d&apos;abord vos modifications.</p>}
       </header>

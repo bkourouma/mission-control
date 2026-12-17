@@ -24,6 +24,7 @@ import { LIBELLES_CONVERSATIONS, libellePortee } from "./conversations-logic";
 import { EtatVide } from "./etat-vide";
 import { FilDiscussion } from "./fil-discussion";
 import { Saisie } from "./saisie";
+import { usePiecesJointes } from "./use-pieces-jointes";
 import { hrefSansConversation, useChatDiscussion } from "./use-chat-discussion";
 
 export function ChatScreen() {
@@ -33,6 +34,7 @@ export function ChatScreen() {
   const [texte, setTexte] = useState("");
   const [budgetOuvert, setBudgetOuvert] = useState(false);
   const saisieRef = useRef<HTMLTextAreaElement | null>(null);
+  const pj = usePiecesJointes(d.conversationId);
 
   const { state, detailQuery, conversationId } = d;
   const detail = detailQuery.data;
@@ -55,8 +57,10 @@ export function ChatScreen() {
 
   const envoyer = () => {
     const contenu = texte;
+    const jointes = pj.instantane();
     setTexte("");
-    void d.envoyer(contenu).then((parti) => {
+    pj.vider();
+    void d.envoyer(contenu, jointes).then((parti) => {
       if (!parti) setTexte((actuel) => (actuel === "" ? contenu : actuel));
     });
   };
@@ -151,6 +155,11 @@ export function ChatScreen() {
           enFlux={state.phase === "flux"}
           blocage={d.blocage}
           inputRef={saisieRef}
+          pieces={pj.pieces}
+          onAjouterPieces={(f) => void pj.ajouter(f)}
+          onRetirerPiece={pj.retirer}
+          joindrePossible={d.conversationId !== null}
+          depotEnCours={pj.depotEnCours}
         />
       </section>
       <BudgetDialog open={budgetOuvert} onOpenChange={setBudgetOuvert} etat={d.etat} onEnregistrer={d.enregistrerPlafond} />

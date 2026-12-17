@@ -705,7 +705,7 @@ async function staleExecutionsTick() {
  * Entretien du chat avec le superviseur SEO, toutes les 5 minutes : confirmations expirées (plus de 24 h), puis réponses et appels d'outils
  * restés « en cours » après une coupure du serveur refermés (plus de 10 minutes). Ne lève jamais, ne se chevauche pas (voir `entretien.ts`).
  */
-const chatTick = creerEntretienChat({ log });
+const chatTick = creerEntretienChat({ log, pieces: () => import("@/lib/seo/chat/pieces-jointes/extraction").then((m) => m.entretenirPiecesJointes()) });
 
 // ── 2 decies. Autopilote SEO (autonomie complète) ────────────
 

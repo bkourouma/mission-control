@@ -104,4 +104,11 @@ describe("site-profiles", () => {
     expect(resolved.isGeneric).toBe(true);
     expect(resolved.repoFullName).toBe("");
   });
+
+  it("n'alimente plus la veille d'actualité d'EcoleDigitale ni de CliniquePro (actualités hors sujet, site sorti de l'index)", () => {
+    expect(resolveBlogProfile("ecoledigitale.allianceconsultants.net", "EcoleDigitale").newsQueries).toEqual([]);
+    expect(resolveBlogProfile("cliniquepro-web.allianceconsultants.net", "CliniquePro").newsQueries).toEqual([]);
+    // les autres sites gardent leur veille
+    expect(resolveBlogProfile("immotopia.cloud", "ImmoTopia").newsQueries.length).toBeGreaterThan(0);
+  });
 });

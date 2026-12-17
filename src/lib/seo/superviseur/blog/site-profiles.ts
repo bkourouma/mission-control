@@ -34,12 +34,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     },
     theme: "Logiciel médical de gestion de cliniques, dossiers patients informatisés, facturation tiers-payant assurances et gestion hospitalière",
     targetAudience: "Médecins, directeurs de cliniques privées, gestionnaires de centres médicaux et comptables de santé en Côte d'Ivoire et Afrique",
-    newsQueries: [
-      "santé numérique Afrique",
-      "assurance maladie CNAM Côte d'Ivoire",
-      "gestion clinique hôpital Abidjan",
-      "tiers payant mutuelle santé Afrique",
-    ],
+    newsQueries: [], // veille coupée : actualités hors sujet, site sorti de l'index Google (décembre 2026)
     defaultKeywords: [
       "logiciel gestion clinique médicale Côte d'Ivoire",
       "dossier patient informatisé Afrique",
@@ -68,12 +63,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     },
     theme: "Logiciel de gestion scolaire globale, scolarité, bulletins de notes numériques, communication parents et vie scolaire",
     targetAudience: "Fondateurs d'établissements, proviseurs, censeurs, directeurs des études et comptables d'écoles privées en Côte d'Ivoire et Afrique",
-    newsQueries: [
-      "éducation numérique Côte d'Ivoire",
-      "gestion école privée rentrée scolaire Afrique",
-      "logiciel vie scolaire bulletins Côte d'Ivoire",
-      "EdTech éducation Afrique de l'Ouest",
-    ],
+    newsQueries: [], // veille coupée : actualités hors sujet, site sorti de l'index Google (décembre 2026)
     defaultKeywords: [
       "logiciel de gestion scolaire Côte d'Ivoire",
       "bulletin de notes numérique école privée",

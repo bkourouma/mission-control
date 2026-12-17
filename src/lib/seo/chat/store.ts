@@ -12,6 +12,7 @@
  * Valeurs énumérées inconnues en base (texte libre) : repli prudent documenté à chaque conversion.
  */
 import type { PrismaClient } from "@/generated/prisma/client";
+import { limiteEntrees } from "./outils/limites-entrees";
 import { bornerResultat, lireEntreesStockees, messageSur, serialiserEntrees } from "./masquage";
 import {
   CHAT_LIMITS,
@@ -49,7 +50,8 @@ export type CodeErreurStore =
   | "MESSAGE_VIDE"
   | "MESSAGE_TROP_LONG"
   | "TITRE_VIDE"
-  | "PLAFOND_INVALIDE";
+  | "PLAFOND_INVALIDE"
+  | "PIECES_JOINTES_INVALIDES";
 
 export class ErreurStoreChat extends Error {
   readonly code: CodeErreurStore;
@@ -508,7 +510,7 @@ export async function enregistrerAppelOutil(entree: EntreeAppelOutil, deps: Deps
 
   const rank = entree.rank ?? (await prisma.seoChatToolCall.count({ where: { messageId: entree.messageId } }));
   // Refus d'emblée : aucune entrée conservée (`{}`), quelles que soient celles reçues.
-  const serie = serialiserEntrees(refus ? {} : entree.entrees);
+  const serie = serialiserEntrees(refus ? {} : entree.entrees, limiteEntrees(entree.toolName));
   const maintenant = maintenantDe(deps);
   // Entrées refusées (secret, trop grandes, invalides) : la ligne est journalisée directement au statut ECHOUE, jamais exécutable.
   const echec = refus ? { code: refus.code, message: refus.message } : serie.ok ? null : { code: serie.code, message: serie.message };

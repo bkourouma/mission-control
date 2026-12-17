@@ -5,6 +5,7 @@
  */
 import type { ChatEvent } from "@/lib/seo/chat/evenements";
 import { ApiError } from "@/lib/api-client";
+import type { PieceJointeApi } from "./pieces-jointes-logic";
 import { confirmerAppel, envoyerMessage, FluxCoupeError, refuserAppel } from "./chat-api";
 import { erreurChatDepuis, erreurDepuisEvenement, estAnnulation, type ContexteErreurChat, type OptionsErreurChat } from "./chat-erreurs";
 import { chatReducer, etatPourConversation, type ChatAction } from "./chat-etat-logic";
@@ -141,13 +142,14 @@ export interface ParamsCommuns {
 }
 
 /** Ajoute le message de l'utilisateur et une réponse vide au fil, puis lit la réponse du superviseur. */
-export async function envoyerUnMessage(params: ParamsCommuns & { texte: string }): Promise<ResultatFlux> {
+export async function envoyerUnMessage(params: ParamsCommuns & { texte: string; pieces?: readonly PieceJointeApi[] }): Promise<ResultatFlux> {
   const { conversationId, texte, signal, dispatch } = params;
+  const pieces = params.pieces ?? [];
   const maintenant = params.maintenant ?? maintenantIso;
   const ids = idsProvisoires();
-  dispatch({ type: "envoi", texte, idUtilisateur: ids.idUtilisateur, idAssistant: ids.idAssistant, maintenant: maintenant() });
+  dispatch({ type: "envoi", texte, idUtilisateur: ids.idUtilisateur, idAssistant: ids.idAssistant, maintenant: maintenant(), pieces: [...pieces] });
   return consommerFlux({
-    ouvrir: () => envoyerMessage(conversationId, texte, signal),
+    ouvrir: () => envoyerMessage(conversationId, texte, signal, pieces.map((p) => p.id)),
     signal,
     dispatch,
     contexte: "envoi",

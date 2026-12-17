@@ -7,9 +7,11 @@ import { errorStatus } from "./service-error";
 export const EXPORT_FORMAT_LABELS: Record<ExportFormat, string> = {
   docx: "Exporter en Word (.docx)",
   html: "Exporter en HTML",
+  md: "Exporter en Markdown (.md)",
+  pdf: "Exporter le texte en PDF",
 };
 
-const EXTENSIONS: Record<ExportFormat, string> = { docx: "docx", html: "html" };
+const EXTENSIONS: Record<ExportFormat, string> = { docx: "docx", html: "html", md: "md", pdf: "pdf" };
 
 /** Nom de fichier de repli quand le serveur n'en renvoie pas : « document.docx ». */
 export function fallbackFileName(format: ExportFormat): string {
@@ -36,7 +38,7 @@ export function safeFileName(name: string | null | undefined, format: ExportForm
 
 /** Message d'erreur à afficher sous le menu : celui du serveur s'il est lisible, sinon un message générique. */
 export function exportErrorMessage(error: unknown, format: ExportFormat): string {
-  const generic = `L'export ${format === "docx" ? "Word" : "HTML"} a échoué. Réessayez dans un instant.`;
+  const generic = `L'export ${({ docx: "Word", html: "HTML", md: "Markdown", pdf: "PDF" } as const)[format]} a échoué. Réessayez dans un instant.`;
   if (!(error instanceof Error)) return generic;
   const message = error.message.trim();
   if (!message || message.length > 400 || /^Erreur( \d+)?$/.test(message)) {

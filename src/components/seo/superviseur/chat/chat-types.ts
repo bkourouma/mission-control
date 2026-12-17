@@ -2,6 +2,7 @@
  * Types de l'écran « Discussion » du centre de pilotage : DTO du contrat HTTP (dates en chaînes ISO) et modèle d'affichage
  * (messages, appels d'outils, état du fil). Module pur, sans React. Les types de base viennent de `@/lib/seo/chat/types`.
  */
+import type { PieceJointeApi } from "./pieces-jointes-logic";
 import type {
   ChatConversation,
   ChatMessage,
@@ -24,7 +25,7 @@ export type ChatConversationDto = DateEnChaine<ChatConversation> & { awaitingCon
 export type ChatMessageDto = DateEnChaine<ChatMessage>;
 /** Appel d'outil du contrat HTTP : `label` = libellé français de l'outil (le même que l'événement `tool_start`). */
 export type ChatToolCallDto = DateEnChaine<ChatToolCall> & { label: string };
-export type ChatMessageAvecAppelsDto = ChatMessageDto & { appels: ChatToolCallDto[] };
+export type ChatMessageAvecAppelsDto = ChatMessageDto & { appels: ChatToolCallDto[]; piecesJointes?: PieceJointeApi[] };
 
 /** `GET` et `PUT /api/seo/superviseur/chat/etat`. */
 export interface ChatEtatDto {
@@ -80,6 +81,8 @@ export interface MessageAffiche {
   /** Message d'erreur conservé pour un message au statut `ERREUR`. */
   erreur: string | null;
   creeLe: string | null;
+  /** Fichiers joints à un message utilisateur. */
+  pieces?: PieceJointeApi[];
   /** Vrai tant que l'identifiant est provisoire (message ajouté localement avant `message_start`). */
   local: boolean;
 }

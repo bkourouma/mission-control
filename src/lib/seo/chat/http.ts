@@ -123,6 +123,8 @@ export const corpsMessageSchema = z.object({
     .string({ error: "Le message est obligatoire." })
     .refine((v) => v.trim() !== "", "Le message ne peut pas être vide.")
     .refine((v) => v.length <= CHAT_LIMITS.userMessageMaxChars, `Le message est trop long (${CHAT_LIMITS.userMessageMaxChars} caractères au plus).`),
+  /** Identifiants des pièces jointes en attente à envoyer avec ce message (vérifiés par la route). */
+  piecesJointes: z.array(z.string().min(1).max(64), { error: "« piecesJointes » est une liste d'identifiants." }).max(20).optional(),
 });
 
 export const corpsCreationConversationSchema = z.object({

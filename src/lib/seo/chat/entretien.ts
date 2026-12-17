@@ -5,11 +5,14 @@
  * Seuls les passages qui ont changé quelque chose sont journalisés.
  */
 import { reprendreApresCoupure, type BilanReprise } from "./reprise";
+import type { BilanEntretienPieces } from "./pieces-jointes/extraction";
 import { expirerConfirmations } from "./store";
 
 export interface DepsEntretienChat {
   expirer?: () => Promise<number>;
   reprendre?: () => Promise<BilanReprise>;
+  /** Entretien des pièces jointes (extractions en retard, purge des pièces jamais envoyées) ; absent = rien à faire. */
+  pieces?: () => Promise<BilanEntretienPieces>;
   log?: (message: string) => void;
 }
 
@@ -24,6 +27,10 @@ export function creerEntretienChat(deps: DepsEntretienChat = {}): () => Promise<
     try {
       const expirees = await expirer();
       const { messages, appels } = await reprendre();
+      const bilanPieces = deps.pieces ? await deps.pieces() : null;
+      if (bilanPieces && (bilanPieces.extraites || bilanPieces.interrompues || bilanPieces.purgees)) {
+        journal(`📎 Chat superviseur : ${bilanPieces.extraites} pièce(s) jointe(s) extraite(s), ${bilanPieces.interrompues} extraction(s) interrompue(s), ${bilanPieces.purgees} pièce(s) jamais envoyée(s) purgée(s)`);
+      }
       if (expirees || messages || appels) {
         journal(`💬 Chat superviseur : ${expirees} confirmation(s) expirée(s), ${messages} réponse(s) et ${appels} appel(s) d'outil interrompu(s) refermé(s)`);
       }

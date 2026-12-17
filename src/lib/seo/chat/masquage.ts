@@ -170,10 +170,10 @@ export type EntreesSerialisees =
   | { ok: false; code: Extract<ChatToolErrorCode, "ENTREE_SECRETE" | "ENTREE_TROP_GRANDE" | "ENTREES_INVALIDES">; message: string; json: string };
 
 /**
- * Entrées d'un appel d'outil prêtes à être stockées : JSON, masqué, borné à `CHAT_LIMITS.toolInputMaxChars`.
+ * Entrées d'un appel d'outil prêtes à être stockées : JSON, masqué, borné à `max` (par défaut `CHAT_LIMITS.toolInputMaxChars` ; table `outils/limites-entrees.ts`).
  * En cas de refus, `json` contient quand même une version MASQUÉE et bornée (utilisable pour le journal d'audit, jamais exécutable).
  */
-export function serialiserEntrees(entrees: unknown): EntreesSerialisees {
+export function serialiserEntrees(entrees: unknown, max: number = CHAT_LIMITS.toolInputMaxChars): EntreesSerialisees {
   let brut: string | undefined;
   try {
     brut = JSON.stringify(entrees === undefined ? {} : entrees);
@@ -191,11 +191,11 @@ export function serialiserEntrees(entrees: unknown): EntreesSerialisees {
       ok: false,
       code: "ENTREE_SECRETE",
       message: "Les entrées contiennent ce qui ressemble à un secret (mot de passe, clé, jeton) : l'appel est refusé et rien n'est enregistré en clair.",
-      json: masque.length > CHAT_LIMITS.toolInputMaxChars ? "{}" : masque,
+      json: masque.length > max ? "{}" : masque,
     };
   }
-  if (masque.length > CHAT_LIMITS.toolInputMaxChars) {
-    return { ok: false, code: "ENTREE_TROP_GRANDE", message: `Les entrées dépassent ${CHAT_LIMITS.toolInputMaxChars} caractères.`, json: "{}" };
+  if (masque.length > max) {
+    return { ok: false, code: "ENTREE_TROP_GRANDE", message: `Les entrées dépassent ${max} caractères.`, json: "{}" };
   }
   return { ok: true, json: masque };
 }

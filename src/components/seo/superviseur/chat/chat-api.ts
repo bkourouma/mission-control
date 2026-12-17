@@ -83,13 +83,13 @@ function estAbandon(error: unknown): boolean {
 }
 
 /** Ouvre une requête POST de flux ; lève `ApiError` si la réponse n'est pas ok, avant toute lecture. */
-async function ouvrirFlux(url: string, contenu: string | undefined, signal?: AbortSignal): Promise<AsyncIterable<ChatEvent>> {
+async function ouvrirFlux(url: string, contenu: string | undefined, signal?: AbortSignal, piecesJointes: readonly string[] = []): Promise<AsyncIterable<ChatEvent>> {
   const avecCorps = contenu !== undefined;
   const res = await globalThis.fetch(url, {
     method: "POST",
     cache: "no-store",
     headers: { Accept: "text/event-stream", ...(avecCorps ? { "Content-Type": "application/json" } : {}) },
-    body: avecCorps ? JSON.stringify({ contenu }) : undefined,
+    body: avecCorps ? JSON.stringify(piecesJointes.length > 0 ? { contenu, piecesJointes } : { contenu }) : undefined,
     signal,
   });
   if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
@@ -114,8 +114,8 @@ async function ouvrirFlux(url: string, contenu: string | undefined, signal?: Abo
   return lireFluxChat(res, signal);
 }
 
-export function envoyerMessage(conversationId: string, contenu: string, signal?: AbortSignal): Promise<AsyncIterable<ChatEvent>> {
-  return ouvrirFlux(urlMessages(conversationId), contenu, signal);
+export function envoyerMessage(conversationId: string, contenu: string, signal?: AbortSignal, piecesJointes: readonly string[] = []): Promise<AsyncIterable<ChatEvent>> {
+  return ouvrirFlux(urlMessages(conversationId), contenu, signal, piecesJointes);
 }
 
 export function confirmerAppel(conversationId: string, appelId: string, signal?: AbortSignal): Promise<AsyncIterable<ChatEvent>> {

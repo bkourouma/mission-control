@@ -39,7 +39,7 @@ export interface WritingScreenContext {
   siteDomain: string;
 }
 
-export type ExportFormat = "docx" | "html";
+export type ExportFormat = "docx" | "html" | "md" | "pdf";
 
 export interface WritingExportFile {
   blob: Blob;

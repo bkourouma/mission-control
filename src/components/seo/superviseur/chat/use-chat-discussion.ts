@@ -36,6 +36,7 @@ import { attendreAdresse, conversationVisible, decisionChangement, ensembleAtten
 import type { ChatConversationDto, ChatConversationReponse, ChatEtatDto, ChatFilState } from "./chat-types";
 import { hrefConversation } from "./conversations-logic";
 import { blocageSaisie } from "./saisie-logic";
+import type { PieceJointeApi } from "./pieces-jointes-logic";
 
 // ── Clés de requêtes ──────────────────────────────────────────
 
@@ -235,12 +236,12 @@ export function useChatDiscussion() {
     }
   };
 
-  const envoyerTexte = async (id: string, texte: string) => {
-    await lancerFlux(id, (signal) => envoyerUnMessage({ conversationId: id, texte, signal, dispatch, modele, opts: optsErreur }), false);
+  const envoyerTexte = async (id: string, texte: string, pieces: readonly PieceJointeApi[] = []) => {
+    await lancerFlux(id, (signal) => envoyerUnMessage({ conversationId: id, texte, pieces, signal, dispatch, modele, opts: optsErreur }), false);
   };
 
   /** Renvoie `false` si le message n'a pas pu partir (création de la conversation refusée) : l'écran rend alors le brouillon. */
-  const envoyer = async (texte: string): Promise<boolean> => {
+  const envoyer = async (texte: string, pieces: readonly PieceJointeApi[] = []): Promise<boolean> => {
     const contenu = texte.trim();
     if (contenu === "" || fluxEnCours.current) return false;
     fluxEnCours.current = true; // garde synchrone pendant la création de la conversation ; reprise ensuite par `lancerFlux`
@@ -264,7 +265,7 @@ export function useChatDiscussion() {
       }
     }
     fluxEnCours.current = false;
-    await envoyerTexte(id, contenu);
+    await envoyerTexte(id, contenu, pieces);
     return true;
   };
 
@@ -298,7 +299,8 @@ export function useChatDiscussion() {
     const texte = etatAffiche.dernierEnvoi;
     if (!idVisible || !texte || !peutRenvoyer(etatAffiche) || fluxEnCours.current) return;
     dispatch({ type: "retirer_envoi" });
-    void envoyerTexte(idVisible, texte);
+    const dernierLocal = [...etatAffiche.messages].reverse().find((m) => m.role === "UTILISATEUR");
+    void envoyerTexte(idVisible, texte, dernierLocal?.local ? (dernierLocal.pieces ?? []) : []);
   };
 
   const effacerErreur = () => dispatch({ type: "effacer_erreur" });

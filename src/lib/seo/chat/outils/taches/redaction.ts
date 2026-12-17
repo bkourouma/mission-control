@@ -25,7 +25,7 @@ export const creerDocumentRedaction = definirOutil({
   groupe: "redaction-contenu",
   libelle: "Création d'un document de rédaction",
   description:
-    "Crée un document de rédaction VIDE (brouillon) pour un mot-clé cible : article, page à optimiser ou autre. Cet outil NE génère PAS de texte : " +
+    "(Pour un document AVEC contenu, utilise plutôt creer_document (groupe documents, via charger_outils).) Crée un document de rédaction VIDE (brouillon) pour un mot-clé cible : article, page à optimiser ou autre. Cet outil NE génère PAS de texte : " +
     "la génération est payante et se fait depuis l'écran de rédaction. Titre (null = le mot-clé), URL de la page à optimiser (null si sans objet), langue (ex. « fr », null = fr). " +
     "Écriture gratuite et réversible, sans confirmation, permise même sur un site archivé. Si le même document vide (même mot-clé, même titre) vient d'être créé " +
     "il y a moins de 10 minutes, il est renvoyé avec dejaExistant: true. Renvoie l'identifiant et le chemin de l'écran.",

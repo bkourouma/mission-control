@@ -221,7 +221,7 @@ describe("routes des documents de rédaction", () => {
     expect(xml).toContain("Heading2");
 
     expect((await get("")).status).toBe(400);
-    expect((await get("?format=pdf")).status).toBe(400);
+    expect((await get("?format=txt")).status).toBe(400);
     expect((await get("?format=html&version=cinconnu00000000000000000")).status).toBe(404);
 
     const other = await create(site.id, { keyword: "autre" });

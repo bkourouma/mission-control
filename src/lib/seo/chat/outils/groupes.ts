@@ -78,6 +78,11 @@ export const GROUPES_OUTILS = definir([
     toujoursCharge: false,
   },
   {
+    nom: "documents",
+    libelle: "Documents : fichiers joints par l'utilisateur (liste, lecture du texte extrait) ; documents de rédaction complets (création avec contenu, lecture entière, modification par nouvelle version, export md/docx/pdf).",
+    toujoursCharge: false,
+  },
+  {
     nom: "reglages-depenses",
     libelle: "Dépenses IA et API, plafonds mensuels ; réglage d'un plafond.",
     toujoursCharge: false,

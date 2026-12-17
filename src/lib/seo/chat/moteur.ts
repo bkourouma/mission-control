@@ -117,6 +117,8 @@ export interface OptionsExecution {
 export interface EnvoiPrepare {
   readonly conversation: ChatConversation;
   readonly contenu: string;
+  /** Pièces jointes en attente à rattacher au message de l'utilisateur (déjà contrôlées par la route). */
+  readonly piecesJointes?: readonly string[];
   /**
    * Verrou du fil RÉSERVÉ par `preparerEnvoi` : il est libéré par `executerEnvoi` (toujours, `finally`) ou, si le flux n'est jamais
    * lancé, par `abandonnerEnvoi`. Absent : `executerEnvoi` prend le verrou lui-même.
@@ -370,6 +372,9 @@ export async function executerEnvoi(prepare: EnvoiPrepare, emettre: EmetteurEven
     const premier = conversation.title === DEFAULT_CHAT_TITLE && (await d.prisma.seoChatMessage.count({ where: { conversationId } })) === 0;
     const modele = d.modele();
     const message = await store.ajouterMessageUtilisateur(conversationId, prepare.contenu, d.store);
+    if (prepare.piecesJointes?.length) {
+      await (await import("./pieces-jointes/service")).rattacherAuMessage(conversationId, message.id, prepare.piecesJointes, { prisma: d.prisma });
+    }
     const assistant = await store.ouvrirMessageAssistant(conversationId, { model: modele }, d.store);
     verrou.messageId = assistant.id;
     sortie.envoyer({ type: "message_start", messageId: assistant.id, conversationId, userMessageId: message.id });

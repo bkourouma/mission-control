@@ -67,7 +67,7 @@ const FILE_NAME_MAX = 80;
  * 80 caractères au plus (extension non comprise). `ascii` n'a ni accent ni caractère hors ASCII (en-tête classique) ;
  * `utf8` garde les lettres accentuées (à encoder en pourcentage pour la forme `filename*` de l'en-tête).
  */
-export function exportFileName(base: string, ext: "docx" | "html"): { ascii: string; utf8: string } {
+export function exportFileName(base: string, ext: "docx" | "html" | "md" | "pdf"): { ascii: string; utf8: string } {
   const utf8Base = base
     .normalize("NFC")
     .toLowerCase()

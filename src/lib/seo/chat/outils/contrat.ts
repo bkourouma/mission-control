@@ -115,6 +115,7 @@ import { buildJsonSchema } from "@/lib/seo/ai/client";
 import { OUTILS_MODE_STRICT } from "../moteur-types";
 import type { GroupeOutil } from "./groupes";
 import { depassePlafond, EPSILON_USD, formatUsd } from "@/lib/seo/superviseur/centre/lanceurs/plafond";
+import { limiteEntrees } from "./limites-entrees";
 import { bornerResultat, masquerValeur, messageSur, serialiserEntrees } from "../masquage";
 import { CHAT_LIMITS, CHAT_TOOL_ERROR_CODES, type ChatToolErrorCode } from "../types";
 
@@ -551,11 +552,12 @@ export function analyserArguments<E>(outil: OutilChat<E, unknown>, brut: unknown
     json,
     texteModele: refusPourModele(nom, code, `${message}${conseil}`),
   });
+  const limite = limiteEntrees(typeof outil?.nom === "string" ? outil.nom : "");
   try {
     let valeur: unknown = brut;
     if (typeof brut === "string") {
-      if (brut.length > CHAT_LIMITS.toolInputMaxChars) {
-        return refuser("ENTREE_TROP_GRANDE", `Les arguments dépassent ${CHAT_LIMITS.toolInputMaxChars} caractères.`, "{}");
+      if (brut.length > limite) {
+        return refuser("ENTREE_TROP_GRANDE", `Les arguments dépassent ${limite} caractères.`, "{}");
       }
       if (brut.trim() === "") valeur = {};
       else {
@@ -571,9 +573,9 @@ export function analyserArguments<E>(outil: OutilChat<E, unknown>, brut: unknown
     const analyse = outil.schema.safeParse(valeur);
     if (!analyse.success) {
       const message = `Entrées invalides : ${formaterErreursEntrees(analyse.error.issues, valeur)}`;
-      return refuser("ENTREES_INVALIDES", message, serialiserEntrees(valeur).json, " Corrigez les champs indiqués puis rappelez l'outil.");
+      return refuser("ENTREES_INVALIDES", message, serialiserEntrees(valeur, limite).json, " Corrigez les champs indiqués puis rappelez l'outil.");
     }
-    const serie = serialiserEntrees(analyse.data);
+    const serie = serialiserEntrees(analyse.data, limite);
     if (!serie.ok) return refuser(serie.code, serie.message, serie.json);
     return { ok: true, entrees: analyse.data, json: serie.json };
   } catch (erreur) {

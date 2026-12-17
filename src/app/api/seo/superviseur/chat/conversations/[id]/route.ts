@@ -7,6 +7,7 @@ import {
   messageAvecAppelsEnJson,
   reponseErreur,
 } from "@/lib/seo/chat/http";
+import { listerPiecesJointes } from "@/lib/seo/chat/pieces-jointes/service";
 import { trouverOutil } from "@/lib/seo/chat/outils/registre";
 import {
   archiverConversation,
@@ -36,7 +37,11 @@ export const GET = chatHandler(async (_req: Request, ctx: RouteContext<"/api/seo
   if (!conversation) return introuvable();
   const messages = await listerMessages(id);
   const appels = await Promise.all(messages.map((m) => (m.role === "ASSISTANT" ? listerAppelsOutil(m.id) : Promise.resolve([]))));
-  return json({ conversation: conversationEnJson(conversation), messages: messages.map((m, i) => messageAvecAppelsEnJson(m, appels[i], libelleOutil)) });
+  const pieces = (await listerPiecesJointes(id)).filter((p) => p.messageId !== null);
+  return json({
+    conversation: conversationEnJson(conversation),
+    messages: messages.map((m, i) => ({ ...messageAvecAppelsEnJson(m, appels[i], libelleOutil), piecesJointes: pieces.filter((p) => p.messageId === m.id) })),
+  });
 });
 
 export const PATCH = chatHandler(async (req: Request, ctx: RouteContext<"/api/seo/superviseur/chat/conversations/[id]">) => {

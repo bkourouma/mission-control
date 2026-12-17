@@ -35,7 +35,7 @@ export interface ExportMenuProps {
   originalityRefreshKey?: unknown;
 }
 
-const FORMATS: readonly ExportFormat[] = ["docx", "html"];
+const FORMATS: readonly ExportFormat[] = ["docx", "pdf", "md", "html"];
 
 /** Boutons d'export du document (Word, HTML) : télécharge le fichier renvoyé par l'accès aux données. */
 export function ExportMenu({ api, documentId, disabled, className, siteId, unsaved = false, originalityApi, originalityRefreshKey }: ExportMenuProps) {
@@ -106,7 +106,7 @@ export function ExportMenu({ api, documentId, disabled, className, siteId, unsav
       <div role="group" aria-label="Exporter le document" className="flex min-w-0 flex-wrap gap-2">
         {FORMATS.map((format) => (
           <Button key={format} type="button" variant="outline" disabled={disabled || busy !== null || pdfBusy} onClick={() => run(format)}>
-            {busy === format ? <Loader2 className="animate-spin" aria-hidden /> : format === "docx" ? <FileText aria-hidden /> : <Download aria-hidden />}
+            {busy === format ? <Loader2 className="animate-spin" aria-hidden /> : format === "docx" || format === "pdf" ? <FileText aria-hidden /> : <Download aria-hidden />}
             {EXPORT_FORMAT_LABELS[format]}
           </Button>
         ))}

@@ -225,8 +225,8 @@ describe("ExportMenu", () => {
     expect(h).not.toMatch(/\sdisabled=""/);
     expect(h).not.toContain('role="alert"');
   });
-  it("désactivé : les deux boutons le sont", () => {
+  it("désactivé : les quatre boutons de format le sont", () => {
     const h = html(createElement(ExportMenu, { api, documentId: DEMO_DOCUMENT_IDS.article, disabled: true }));
-    expect((h.match(/\sdisabled=""/g) ?? []).length).toBe(2);
+    expect((h.match(/\sdisabled=""/g) ?? []).length).toBe(4);
   });
 });

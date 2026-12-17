@@ -4,6 +4,7 @@
  */
 import { CHAT_LIMITS } from "@/lib/seo/chat/types";
 import type { ChatEvent } from "@/lib/seo/chat/evenements";
+import type { PieceJointeApi } from "./pieces-jointes-logic";
 import { LIBELLES } from "./chat-libelles";
 import type {
   AppelAffiche,
@@ -39,7 +40,7 @@ export function etatPourConversation(conversationId: string | null): ChatFilStat
 
 export type ChatAction =
   | { type: "charger"; conversationId: string; messages: ChatMessageAvecAppelsDto[] }
-  | { type: "envoi"; texte: string; idUtilisateur: string; idAssistant: string; maintenant: string }
+  | { type: "envoi"; texte: string; idUtilisateur: string; idAssistant: string; maintenant: string; pieces?: PieceJointeApi[] }
   | { type: "suite" }
   | { type: "appel_demande"; appelId: string; action: "confirmation" | "refus" }
   | { type: "appel_annule"; appelId: string }
@@ -123,6 +124,7 @@ export function messagesDepuisServeur(messages: ChatMessageAvecAppelsDto[], main
       tokensSortie: dto.outputTokens,
       erreur: dto.errorMessage,
       creeLe: dto.createdAt,
+      ...(dto.piecesJointes && dto.piecesJointes.length > 0 ? { pieces: dto.piecesJointes } : {}),
       local: false,
     };
   });
@@ -455,6 +457,7 @@ export function chatReducer(state: ChatFilState, action: ChatAction): ChatFilSta
         tokensSortie: 0,
         erreur: null,
         creeLe: action.maintenant,
+        ...(action.pieces && action.pieces.length > 0 ? { pieces: action.pieces } : {}),
         local: true,
       };
       return {

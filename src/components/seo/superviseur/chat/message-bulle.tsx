@@ -8,6 +8,9 @@ import { dateComplete, formatCoutChat, heureCourte, libelleSite } from "./chat-f
 import { LIBELLES, NBSP } from "./chat-libelles";
 import type { MessageAffiche } from "./chat-types";
 import { MarkdownView } from "./markdown-view";
+import { CarteDocument } from "./carte-document";
+import { PastillesMessage } from "./pastilles-pieces";
+import { cheminDocumentDepuisAppel } from "./pieces-jointes-logic";
 
 export interface MessageBulleProps {
   message: MessageAffiche;
@@ -64,6 +67,11 @@ export function MessageBulle({ message, enFlux, sites, maintenant, onConfirmer, 
         <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">
           {texte}
         </div>
+        {message.pieces && message.pieces.length > 0 ? (
+          <div className="mt-1.5 flex w-full justify-end">
+            <PastillesMessage pieces={message.pieces} />
+          </div>
+        ) : null}
       </article>
     );
   }
@@ -89,6 +97,8 @@ export function MessageBulle({ message, enFlux, sites, maintenant, onConfirmer, 
             return <MarkdownView key={i} texte={segment.texte} enFlux={enFlux && i === dernierTexte} />;
           }
           const appel = segment.appel;
+          const cheminDocument = cheminDocumentDepuisAppel(appel);
+          if (cheminDocument) return <CarteDocument key={appel.id} chemin={cheminDocument} libelle={appel.libelle} resume={appel.resume} />;
           // Une écriture a toujours sa carte (pas de bascule carte -> ligne quand l'appel réussit) ; une lecture a sa ligne.
           if (appel.genre === "ECRITURE" || appel.statut === "A_CONFIRMER") {
             return (

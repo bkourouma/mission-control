@@ -68,6 +68,16 @@ Les IDs des workflows sont fixes : `mcFormCliniqueV1` et `mcFormImmotopiaV1`. Ch
 
 En retour arrière, désactiver les deux sources MC ou dépublier seulement les deux workflows dédiés avec `n8n unpublish:workflow --id=<ID>`, puis restaurer uniquement les variables de ces formulaires depuis les sauvegardes privées si nécessaire. Ne pas restaurer toute la base N8N pour supprimer deux intégrations : cela effacerait potentiellement des changements utilisateur concurrents. Les anciennes images, volumes et quatre workflows existants sont préservés. La suppression des demandes déjà reçues n'est pas nécessaire au retour arrière.
 
+## Changement de domaine d'un site
+
+La réception refuse toute demande (HTTP 503) dès que le domaine de la source diffère de celui du site dans Mission Control. Aucun écran ne modifie le domaine d'une source : changez le domaine d'un site qui reçoit des formulaires avec `scripts/seo/changer-domaine-site.ts`, qui écrit les deux dans la même transaction. Notice : `docs/seo/CHANGEMENT-DOMAINE-SITE.md`.
+
+Le workflow N8N, ses clés et ses URLs ne contiennent pas le domaine du site : ils n'ont pas à changer.
+
+Les constantes de `provision-ledger.mjs`, `bootstrap-mission-control.mjs` et `workflow.py`, ainsi que le registre privé `credentials.json`, gardent le domaine du jour de l'activation. Après un changement de domaine, relancer le bootstrap s'arrête sur `SITE_SCOPE_CHANGED` sans rien modifier : c'est le comportement attendu. Pour le relancer un jour, alignez d'abord sur le nouveau domaine les trois constantes **et** le champ `domain` de la source dans le registre privé ; l'un sans l'autre s'arrête sur `LEDGER_SOURCE_CONFLICT`.
+
+CliniquePro est passé de `cliniquepro-web.allianceconsultants.net` à `cliniquepro.cloud` le 18 décembre 2026.
+
 ## Validation reproductible
 
 ```sh

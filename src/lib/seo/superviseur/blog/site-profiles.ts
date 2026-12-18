@@ -27,6 +27,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     version: "2026.11",
     isGeneric: false,
     isConfigured: true,
+    // Le site vit sur cliniquepro.cloud depuis le 18 décembre 2026 ; l'ancien sous-domaine y redirige en 301 et reste un alias.
     exactDomains: ["cliniquepro.cloud", "cliniquepro-web.allianceconsultants.net", "cliniquepro.ci", "cliniquepro.net"],
     siteMatcher: (domain) => {
       const d = normalizeDomain(domain);
@@ -56,6 +57,7 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     version: "2026.11",
     isGeneric: false,
     isConfigured: true,
+    // Le site vit sur ecoledigitale.cloud depuis le 18 décembre 2026 ; l'ancien sous-domaine y redirige en 301 et reste un alias.
     exactDomains: ["ecoledigitale.cloud", "ecoledigitale.allianceconsultants.net", "ecoledigitale.ci", "ecoledigitale.net"],
     siteMatcher: (domain) => {
       const d = normalizeDomain(domain);
@@ -195,6 +197,17 @@ export function domainAliasesFor(domain: string): string[] {
   const profile = SITE_BLOG_PROFILES.find((p) => p.exactDomains?.includes(normalized));
   if (!profile?.exactDomains?.length) return [normalized];
   return [...new Set([normalized, ...profile.exactDomains.map(normalizeDomain).filter(Boolean)])];
+}
+
+/**
+ * Domaine en vigueur d'un site supervisé : le premier de la liste de son profil. Un ancien domaine (qui redirige vers le nouveau)
+ * et le nouveau donnent donc la même valeur, ce qui permet de reconnaître une même page avant et après un changement de domaine.
+ * Un domaine inconnu est rendu tel quel, normalisé.
+ */
+export function domainePrincipal(domain: string): string {
+  const normalized = normalizeDomain(domain);
+  const profile = SITE_BLOG_PROFILES.find((p) => p.exactDomains?.includes(normalized));
+  return profile?.exactDomains?.[0] ?? normalized;
 }
 
 /**

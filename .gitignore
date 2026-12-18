@@ -45,3 +45,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Fichiers compilés de Python (essais des scripts de deploy/)
+__pycache__/

@@ -79,6 +79,16 @@ describe("syncBingSite", () => {
     expect(v.advice.map((a) => a.id)).toEqual(["no-sitemap", "indexnow", "4xx", "striking"]);
   });
 
+  it("site relié mais encore sans chiffres : la vue garde les conseils sitemap et IndexNow", async () => {
+    const site = await seedSite(t);
+    const empty = { GetRankAndTrafficStats: [], GetQueryStats: [], GetPageStats: [], GetCrawlStats: [], GetCrawlIssues: [] };
+    await expect(sync.syncBingSite(site.id, fakeClient(empty))).resolves.toMatchObject({ status: "ok" });
+    const v = await read.getBingSiteView(site.id, 28);
+    expect(v.period).toBeNull();
+    expect(v.crawlSeries).toEqual([]);
+    expect(v.advice.map((a) => a.id)).toEqual(["no-sitemap", "indexnow"]);
+  });
+
   it("une seconde collecte remplace les mêmes jours sans doublon", async () => {
     const site = await seedSite(t);
     await sync.syncBingSite(site.id, fakeClient(), new Date("2026-12-12T10:00:00Z"));

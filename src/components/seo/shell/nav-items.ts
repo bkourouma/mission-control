@@ -33,8 +33,10 @@ export function navItems(siteId: string | null): NavItem[] {
     section: "global",
     disabled: false,
   };
+  // Suivi Bing Webmaster Tools de tous les sites sur un seul tableau.
+  const bingTous: NavItem = { id: "bing-tous", label: "Bing (tous les sites)", href: `${SEO_ROOT}/bing`, section: "global", disabled: false };
   if (!siteId) {
-    return [superviseur, projets, dossiers, autopilote, reglagesAutopilote, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
+    return [superviseur, projets, dossiers, autopilote, reglagesAutopilote, bingTous, { id: "nouveau", label: "Nouveau site", href: `${SEO_ROOT}/nouveau`, section: "global", disabled: false }];
   }
   const base = `${SEO_ROOT}/${encodeURIComponent(siteId)}`;
   const site = (id: string, label: string, suffix: string): NavItem => ({ id, label, href: `${base}${suffix}`, section: "site", disabled: false });
@@ -44,8 +46,10 @@ export function navItems(siteId: string | null): NavItem[] {
     dossiers,
     autopilote,
     reglagesAutopilote,
+    bingTous,
     site("vue-ensemble", "Vue d'ensemble", ""),
     site("search-console", "Search Console", "/search-console"),
+    site("bing", "Bing Webmaster", "/bing"),
     site("trafic", "Trafic organique", "/trafic"),
     { id: "contenus", label: CONTENT_INVENTORY_NAV.label, href: CONTENT_INVENTORY_NAV.href(siteId), section: "site", disabled: false },
     site("positions", "Positions", "/positions"),
@@ -97,7 +101,7 @@ export function activeItemId(items: NavItem[], pathname: string): string | null 
 export function switchSitePath(pathname: string, newSiteId: string): string {
   const target = encodeURIComponent(newSiteId);
   const segments = normalise(pathname).split("/"); // ["", "seo", id, ...reste]
-  if (segments[1] === "seo" && segments[2] && segments[2] !== "nouveau" && segments[2] !== "superviseur" && segments[2] !== "autopilote") {
+  if (segments[1] === "seo" && segments[2] && segments[2] !== "nouveau" && segments[2] !== "superviseur" && segments[2] !== "autopilote" && segments[2] !== "bing") {
     segments[2] = target;
     // Un document de rédaction appartient à un seul site : on retombe sur la liste (sinon page introuvable). Les onglets (fiche, optimisation) sont conservés.
     // Un rapport appartient à un seul site : on retombe sur la liste des rapports.

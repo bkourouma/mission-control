@@ -943,6 +943,13 @@ model Site {
   botVisitDays        SeoBotVisitDay[]
   aiReferralDays      SeoAiReferralDay[]
   indexNowSubmissions SeoIndexNowSubmission[]
+  // Bing Webmaster Tools (migration bing_webmaster)
+  bingState           BingSiteState?
+  bingTrafficDays     BingTrafficDay[]
+  bingQueryStats      BingQueryStat[]
+  bingPageStats       BingPageStat[]
+  bingCrawlDays       BingCrawlDay[]
+  bingCrawlIssues     BingCrawlIssue[]
   webVitalDays        SeoWebVitalDay[]
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
@@ -3084,6 +3091,107 @@ model SeoIndexNowSubmission {
   createdAt  DateTime @default(now())
 
   @@index([siteId, createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Bing Webmaster Tools : copie locale des statistiques lues par l'API (clé BING_WEBMASTER_API_KEY), une collecte par jour et par site.
+// Bing renvoie à chaque appel tout son historique disponible (≈ 6 mois) : chaque collecte remplace les lignes reçues (upsert).
+// ─────────────────────────────────────────────────────────────
+
+// État de la collecte Bing d'un site, plus les petits instantanés (sitemaps, quota d'envoi d'URL) qu'il ne sert à rien d'historiser.
+model BingSiteState {
+  siteId          String    @id
+  site            Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  siteUrl         String? // site Bing reconnu (« https://www.exemple.com/ ») ; null = aucun site Bing ne correspond au domaine
+  status          String    @default("idle") // idle | running | ok | no-site | error
+  error           String? // motif en français, sans clé ni réponse brute
+  visibleSites    String    @default("[]") // JSON : sites visibles avec la clé quand aucun ne correspond (aide au diagnostic)
+  feeds           String    @default("[]") // JSON : sitemaps connus de Bing (url, type, statut, nombre d'URL, dates)
+  quotaDaily      Int? // URL encore soumettables aujourd'hui (SubmitUrlBatch)
+  quotaMonthly    Int?
+  startedAt       DateTime?
+  lastSuccessAt   DateTime?
+  updatedAt       DateTime  @updatedAt
+}
+
+// Clics et impressions Bing par jour (GetRankAndTrafficStats, toutes recherches confondues).
+model BingTrafficDay {
+  id          Int    @id @default(autoincrement())
+  siteId      String
+  site        Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date        String // AAAA-MM-JJ
+  clicks      Int
+  impressions Int
+
+  @@unique([siteId, date])
+}
+
+// Requêtes Bing (GetQueryStats) : Bing livre des relevés datés (hebdomadaires), une ligne par (date du relevé, requête).
+model BingQueryStat {
+  id                    Int    @id @default(autoincrement())
+  siteId                String
+  site                  Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date                  String // AAAA-MM-JJ, date du relevé Bing
+  query                 String
+  clicks                Int
+  impressions           Int
+  avgClickPosition      Float // -1 quand Bing ne la donne pas
+  avgImpressionPosition Float
+
+  @@unique([siteId, date, query])
+}
+
+// Pages Bing (GetPageStats) : même forme que les requêtes, la colonne « page » porte l'adresse.
+model BingPageStat {
+  id                    Int    @id @default(autoincrement())
+  siteId                String
+  site                  Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date                  String
+  page                  String
+  clicks                Int
+  impressions           Int
+  avgClickPosition      Float
+  avgImpressionPosition Float
+
+  @@unique([siteId, date, page])
+}
+
+// Exploration par Bingbot, par jour (GetCrawlStats, 6 derniers mois) : pages explorées, erreurs, pages dans l'index, liens entrants.
+model BingCrawlDay {
+  id                 Int    @id @default(autoincrement())
+  siteId             String
+  site               Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  date               String
+  crawledPages       Int
+  crawlErrors        Int
+  inIndex            Int
+  inLinks            Int
+  code2xx            Int
+  code301            Int
+  code302            Int
+  code4xx            Int
+  code5xx            Int
+  blockedByRobotsTxt Int
+  dnsFailures        Int
+  connectionTimeout  Int
+  containsMalware    Int
+  allOtherCodes      Int
+
+  @@unique([siteId, date])
+}
+
+// Adresses signalées par Bing (GetCrawlIssues) : remplacées à chaque collecte (instantané).
+model BingCrawlIssue {
+  id       Int      @id @default(autoincrement())
+  siteId   String
+  site     Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  url      String
+  httpCode Int
+  issues   Int // combinaison de drapeaux Bing (CrawlIssues) : 1 = 301, 2 = 302, 4 = 4xx, 8 = 5xx, 16 = robots.txt, 32 = logiciel malveillant, 64 = URL importante bloquée, 128 = DNS, 256 = délai
+  inLinks  Int
+  seenAt   DateTime @default(now())
+
+  @@index([siteId])
 }
 
 // Lot 6 : vitesse réelle mesurée chez les visiteurs (Web Vitals), agrégée par jour, page, appareil et métrique.

@@ -21,6 +21,7 @@ import { createAudit } from "@/lib/seo-audits";
 import { autopilotTick as autopilotRun } from "@/lib/seo-autopilot";
 import { runGa4Imports } from "@/lib/seo/ga4-import";
 import { runGscImports } from "@/lib/seo/gsc-import";
+import { runBingImports } from "@/lib/seo/bing/sync";
 import { refreshKeywordMetrics } from "@/lib/seo/keyword-metrics";
 import { runPendingPurges } from "@/lib/seo/purge";
 import { collectRanks, countOnDemandPending, ingestPending } from "@/lib/seo/rank-collect";
@@ -402,8 +403,8 @@ async function purgeTick() {
 
 let seoBusy = false;
 /**
- * Imports du module SEO, toutes les heures : Search Console (clics, impressions, CTR, position) puis GA4 (sessions et
- * conversions organiques). Les deux sont indépendants : l'échec de l'un n'empêche pas l'autre. Ils sont idempotents et
+ * Imports du module SEO, toutes les heures : Search Console (clics, impressions, CTR, position), GA4 (sessions et
+ * conversions organiques) puis Bing Webmaster Tools (une collecte par site et par jour). Les deux sont indépendants : l'échec de l'un n'empêche pas l'autre. Ils sont idempotents et
  * rapides quand il n'y a rien à faire ; leurs collectes sont tracées dans `SeoSyncRun` (3 tentatives, puis FAILED).
  */
 async function seoTick() {
@@ -414,6 +415,7 @@ async function seoTick() {
     for (const [label, run] of [
       ["Search Console", runGscImports],
       ["GA4", runGa4Imports],
+      ["Bing Webmaster", () => runBingImports()],
     ] as const) {
       try {
         const r = await run();

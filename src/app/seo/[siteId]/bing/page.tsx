@@ -52,6 +52,42 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
     </div>
   );
 
+  const optimisation = (
+    <Panel title="Optimisation pour Bing" description="Ce qui freine votre visibilité sur Bing (et Copilot), du plus urgent au simple conseil. Recalculé à chaque collecte.">
+      <BingAdviceList advice={v.advice} />
+      <div className="grid gap-3 text-sm sm:grid-cols-3">
+        <div className="rounded-lg border border-border p-3">
+          <p className="font-medium">IndexNow</p>
+          <p className="text-muted-foreground">{v.indexNowConfigured ? "Activé : Bing est prévenu des pages publiées." : "Non activé."}</p>
+          <Link href={`/seo/${encodeURIComponent(siteId)}/robots`} className={cn(buttonVariants({ variant: "link", size: "sm" }), "h-auto px-0")}>
+            {v.indexNowConfigured ? "Envoyer des pages" : "Configurer"}
+          </Link>
+        </div>
+        <div className="rounded-lg border border-border p-3">
+          <p className="font-medium">Sitemaps connus de Bing</p>
+          {v.feeds.length === 0 ? (
+            <p className="text-muted-foreground">Aucun.</p>
+          ) : (
+            <ul className="space-y-1 text-muted-foreground">
+              {v.feeds.slice(0, 5).map((f) => (
+                <li key={f.url} className="break-all">
+                  {f.url.replace(/^https?:\/\/(www\.)?/, "")} · {f.status || "statut inconnu"}
+                  {f.urlCount ? ` · ${formatCount(f.urlCount)} URL` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="rounded-lg border border-border p-3">
+          <p className="font-medium">Soumission d&apos;URL à Bing</p>
+          <p className="text-muted-foreground">
+            {v.quota.daily !== null ? `${formatCount(v.quota.daily)} URL encore soumettables aujourd'hui${v.quota.monthly !== null ? `, ${formatCount(v.quota.monthly)} ce mois-ci` : ""}.` : "Quota inconnu."}
+          </p>
+        </div>
+      </div>
+    </Panel>
+  );
+
   if (!v.configured) {
     return shell(
       <EmptyState
@@ -85,26 +121,31 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
     );
   }
   if (!v.period && v.crawlSeries.length === 0) {
+    // Site relié mais encore sans chiffres : c'est là que sitemap et IndexNow aident le plus, on garde les conseils.
+    const showAdvice = state.status === "ok" || state.lastSuccessAt !== null;
     return shell(
-      <EmptyState
-        icon={Hourglass}
-        title={
-          state.status === "running"
-            ? "La première collecte est en cours…"
-            : state.status === "ok"
-              ? "Bing n'a encore aucune statistique pour ce site"
+      <>
+        <EmptyState
+          icon={Hourglass}
+          title={
+            state.status === "running"
+              ? "La première collecte est en cours…"
+              : state.status === "ok"
+                ? "Bing n'a encore aucune statistique pour ce site"
+                : state.status === "error"
+                  ? "Aucune donnée Bing pour l'instant"
+                  : "La première collecte est prévue"
+          }
+          description={
+            state.status === "ok"
+              ? "Le site est bien relié, mais Bing ne donne encore ni trafic ni exploration : c'est normal juste après l'ajout d'un site (comptez quelques jours). En attendant, les conseils ci-dessous aident Bing à découvrir le site plus vite."
               : state.status === "error"
-                ? "Aucune donnée Bing pour l'instant"
-                : "La première collecte est prévue"
-        }
-        description={
-          state.status === "ok"
-            ? "Le site est bien relié, mais Bing ne donne encore ni trafic ni exploration : c'est normal juste après l'ajout d'un site (comptez quelques jours)."
-            : state.status === "error"
-              ? "Corrigez le problème indiqué ci-dessus : la collecte est retentée toutes les heures, ou tout de suite avec « Mettre à jour depuis Bing »."
-              : "Elle se fait automatiquement dans l'heure, ou tout de suite avec « Mettre à jour depuis Bing »."
-        }
-      />,
+                ? "Corrigez le problème indiqué ci-dessus : la collecte est retentée toutes les heures, ou tout de suite avec « Mettre à jour depuis Bing »."
+                : "Elle se fait automatiquement dans l'heure, ou tout de suite avec « Mettre à jour depuis Bing »."
+          }
+        />
+        {showAdvice ? optimisation : null}
+      </>,
     );
   }
 
@@ -143,39 +184,7 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
         />
       </section>
 
-      <Panel title="Optimisation pour Bing" description="Ce qui freine votre visibilité sur Bing (et Copilot), du plus urgent au simple conseil. Recalculé à chaque collecte.">
-        <BingAdviceList advice={v.advice} />
-        <div className="grid gap-3 text-sm sm:grid-cols-3">
-          <div className="rounded-lg border border-border p-3">
-            <p className="font-medium">IndexNow</p>
-            <p className="text-muted-foreground">{v.indexNowConfigured ? "Activé : Bing est prévenu des pages publiées." : "Non activé."}</p>
-            <Link href={`/seo/${encodeURIComponent(siteId)}/robots`} className={cn(buttonVariants({ variant: "link", size: "sm" }), "h-auto px-0")}>
-              {v.indexNowConfigured ? "Envoyer des pages" : "Configurer"}
-            </Link>
-          </div>
-          <div className="rounded-lg border border-border p-3">
-            <p className="font-medium">Sitemaps connus de Bing</p>
-            {v.feeds.length === 0 ? (
-              <p className="text-muted-foreground">Aucun.</p>
-            ) : (
-              <ul className="space-y-1 text-muted-foreground">
-                {v.feeds.slice(0, 5).map((f) => (
-                  <li key={f.url} className="break-all">
-                    {f.url.replace(/^https?:\/\/(www\.)?/, "")} · {f.status || "statut inconnu"}
-                    {f.urlCount ? ` · ${formatCount(f.urlCount)} URL` : ""}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="rounded-lg border border-border p-3">
-            <p className="font-medium">Soumission d&apos;URL à Bing</p>
-            <p className="text-muted-foreground">
-              {v.quota.daily !== null ? `${formatCount(v.quota.daily)} URL encore soumettables aujourd'hui${v.quota.monthly !== null ? `, ${formatCount(v.quota.monthly)} ce mois-ci` : ""}.` : "Quota inconnu."}
-            </p>
-          </div>
-        </div>
-      </Panel>
+      {optimisation}
 
       {v.period ? (
         <Panel title="Tendance" description="Clics, impressions et CTR Bing jour par jour.">

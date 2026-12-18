@@ -3,13 +3,13 @@ import { activeItemId, navItems, switchSitePath } from "./nav-items";
 
 describe("navItems", () => {
   it("hors site : Projets et Nouveau site", () => {
-    expect(navItems(null).map((i) => i.id)).toEqual(["superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "nouveau"]);
+    expect(navItems(null).map((i) => i.id)).toEqual(["superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "bing-tous", "nouveau"]);
   });
 
   it("dans un site : ordre complet, Paramètres en dernier, plus aucune entrée « Bientôt »", () => {
     const items = navItems("abc");
     expect(items.map((i) => i.id)).toEqual([
-      "superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "vue-ensemble", "search-console", "trafic", "contenus", "positions",
+      "superviseur", "projets", "dossiers", "autopilote", "autopilote-reglages", "bing-tous", "vue-ensemble", "search-console", "bing", "trafic", "contenus", "positions",
       "concurrents", "agent", "audit", "mots-cles", "redaction", "backlinks", "visibilite-ia", "robots", "originalite", "alertes", "actions", "rapports",
       "autopilote-site", "parametres",
     ]);
@@ -320,5 +320,16 @@ describe("Contenus", () => {
     expect(activeItemId(items, "/seo/abc/contenus/autre")).toBe("contenus");
     expect(activeItemId(items, "/seo/abc/contenusx")).toBe("vue-ensemble");
     expect(activeItemId(items, "/seo/abc/trafic")).toBe("trafic");
+  });
+
+  it("Bing Webmaster : une entrée par site après Search Console, et le tableau de tous les sites en navigation globale", () => {
+    const items = navItems("a b");
+    expect(items.find((i) => i.id === "bing")).toMatchObject({ href: "/seo/a%20b/bing", section: "site", label: "Bing Webmaster" });
+    expect(items.find((i) => i.id === "bing-tous")).toMatchObject({ href: "/seo/bing", section: "global" });
+    expect(activeItemId(items, "/seo/a%20b/bing")).toBe("bing");
+    expect(activeItemId(navItems(null), "/seo/bing")).toBe("bing-tous");
+    // « /seo/bing » est une page globale : changer de site ouvre la vue d'ensemble du nouveau site.
+    expect(switchSitePath("/seo/bing", "xyz")).toBe("/seo/xyz");
+    expect(switchSitePath("/seo/abc/bing", "xyz")).toBe("/seo/xyz/bing");
   });
 });

@@ -198,6 +198,20 @@ Les messages s'affichent dans le **bandeau d'état** de l'onglet **Search Consol
 | Les données de l'ancienne propriété disparaissent après un changement | Normal : changer de propriété efface les anciennes données en arrière-plan avant la nouvelle reprise. |
 | Création de la clé impossible (« stratégie de l'organisation ») | Ton organisation Google Workspace interdit les clés de compte de service : un administrateur doit lever la règle `iam.disableServiceAccountKeyCreation`. |
 
+## 8 bis. Bing Webmaster Tools (onglet « Bing Webmaster » et « Bing (tous les sites) »)
+
+Une seule clé d'API suffit pour tous les sites du compte Bing Webmaster Tools.
+
+1. Sur https://www.bing.com/webmasters, vérifiez que chaque site est ajouté et vérifié (le plus simple : « Importer depuis Google Search Console »).
+2. Paramètres (roue dentée) → **Accès API** → **Clé API** → Générer. Copiez la clé.
+3. Sur le serveur, ajoutez dans `.env` : `BING_WEBMASTER_API_KEY=la-clé`, puis redémarrez l'application (web et worker).
+
+Ensuite :
+- le worker collecte chaque site **une fois par jour** (trafic par jour, requêtes et pages par semaine, exploration sur 6 mois, adresses en erreur, sitemaps, quota d'envoi d'URL) ; le bouton « Mettre à jour depuis Bing » collecte tout de suite ;
+- le site Bing est reconnu tout seul à partir du domaine (avec ou sans « www. ») ; s'il manque, l'onglet affiche les sites visibles avec la clé ;
+- le bloc « Optimisation pour Bing » liste ce qui freine le site : sitemap absent ou en erreur, IndexNow non activé (écran Robots), erreurs 5xx/4xx, échecs DNS, pages importantes bloquées par robots.txt, baisse de l'index, requêtes proches du haut, titres peu cliqués, part de Bing comparée à Google ;
+- une clé régénérée dans Bing remplace l'ancienne : mettez la nouvelle dans `.env`.
+
 ## 9. Et ensuite
 
 - Alertes WhatsApp « trafic en chute » et résumé hebdomadaire des visites (voir [la feuille de route](ROADMAP.md)).

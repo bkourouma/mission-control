@@ -216,5 +216,8 @@ describe("outils d'adresses", () => {
     expect(estLaCible("https://exemple.ci/a/", "/a")).toBe(true);
     expect(estLaCible("https://exemple.ci/ab", "/a")).toBe(false);
     expect(estLaCible("https://exemple.ci/a", "exemple.ci/a")).toBe(true);
+    // Changement de domaine : une cible enregistrée sous l'ancienne adresse du site reste la cible sous la nouvelle.
+    expect(estLaCible("https://cliniquepro.cloud/tarifs", "https://cliniquepro-web.allianceconsultants.net/tarifs")).toBe(true);
+    expect(estLaCible("https://cliniquepro.cloud/contact", "https://cliniquepro-web.allianceconsultants.net/tarifs")).toBe(false);
   });
 });

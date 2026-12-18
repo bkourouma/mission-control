@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findBlogProfile, normalizeDomain, resolveBlogProfile, SITE_BLOG_PROFILES } from "./site-profiles";
+import { domainAliasesFor, findBlogProfile, normalizeDomain, resolveBlogProfile, SITE_BLOG_PROFILES } from "./site-profiles";
 
 describe("site-profiles", () => {
   it("contient les 5 profils de blog des sites de l'écosystème", () => {
@@ -48,6 +48,22 @@ describe("site-profiles", () => {
     expect(p.targetFilePath).toBe("content/ressources/blog/{slug}.mdx");
     expect(p.theme).toContain("scolaire");
     expect(p.theme).not.toContain("SYSCOHADA");
+  });
+
+  it("résout CliniquePro et EcoleDigitale sur leur nouveau domaine .cloud, l'ancien sous-domaine restant un alias", () => {
+    expect(resolveBlogProfile("cliniquepro.cloud", "CliniquePro").id).toBe("cliniquepro");
+    expect(resolveBlogProfile("https://www.cliniquepro.cloud/guides", "CliniquePro").repoFullName).toBe("bkourouma/cliniquepro_web_v2");
+    expect(resolveBlogProfile("ecoledigitale.cloud", "EcoleDigitale").id).toBe("ecoledigitale");
+    expect(resolveBlogProfile("ecoledigitale.cloud", "EcoleDigitale").repoFullName).toBe("bkourouma/ecoledigitale_web");
+    // Le nouveau domaine et l'ancien désignent le même site, dans les deux sens.
+    expect(domainAliasesFor("cliniquepro.cloud")).toContain("cliniquepro-web.allianceconsultants.net");
+    expect(domainAliasesFor("cliniquepro-web.allianceconsultants.net")).toContain("cliniquepro.cloud");
+    expect(domainAliasesFor("ecoledigitale.cloud")).toContain("ecoledigitale.allianceconsultants.net");
+    expect(domainAliasesFor("ecoledigitale.allianceconsultants.net")).toContain("ecoledigitale.cloud");
+    // Toujours aucune correspondance large : un domaine qui ressemble ne reçoit pas le profil.
+    expect(findBlogProfile("cliniquepro.cloud.evil.com", "CliniquePro")).toBeNull();
+    expect(findBlogProfile("app.ecoledigitale.cloud", "EcoleDigitale")).toBeNull();
+    expect(findBlogProfile("ecoledigitale.cloudy.net", "EcoleDigitale")).toBeNull();
   });
 
   it("résout ImmoTopia et cible son dépôt Next.js", () => {

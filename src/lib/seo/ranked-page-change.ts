@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { domainePrincipal } from "@/lib/seo/superviseur/blog/site-profiles";
 
 /**
  * Changements de page classée par Google : quand, pour un même mot-clé (même appareil, même lieu), l'URL classée d'un relevé
@@ -39,12 +40,18 @@ export const RELEVES_MAX_PAR_SERIE = 400;
 export const URL_MAX = 500;
 const REPORT_MAX = 200;
 
-/** Forme comparable d'une URL : hôte sans « www. », sans fragment, sans slash final, http = https ; la requête est conservée. */
+/**
+ * Forme comparable d'une URL : hôte sans « www. », sans fragment, sans slash final, http = https ; la requête est conservée.
+ * L'ancien domaine d'un site supervisé est ramené à son domaine en vigueur : la même page avant et après un changement de domaine
+ * reste la même page (sinon chaque mot-clé signalerait un faux changement de page au premier relevé suivant).
+ */
 export function normaliserUrlPourComparaison(brut: string): string {
   const texte = brut.trim();
   try {
     const u = new URL(texte);
-    const host = u.host.toLowerCase().replace(/^www\./, "");
+    const nomHote = u.hostname.toLowerCase().replace(/^www\./, "");
+    const principal = domainePrincipal(nomHote);
+    const host = principal === nomHote ? u.host.toLowerCase().replace(/^www\./, "") : principal;
     const chemin = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, "") : "";
     return `${host}${chemin || "/"}${u.search}`;
   } catch {

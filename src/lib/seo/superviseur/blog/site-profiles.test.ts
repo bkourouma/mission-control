@@ -40,6 +40,11 @@ describe("site-profiles", () => {
     expect(p.theme).toContain("médical");
   });
 
+  it("résout CliniquePro et EcoleDigitale sur leurs domaines .cloud", () => {
+    expect(resolveBlogProfile("cliniquepro.cloud", "CliniquePro").id).toBe("cliniquepro");
+    expect(resolveBlogProfile("https://ecoledigitale.cloud/", "EcoleDigitale").id).toBe("ecoledigitale");
+  });
+
   it("résout EcoleDigitale sur son sous-domaine réel et configure son format MDX", () => {
     const p = resolveBlogProfile("ecoledigitale.allianceconsultants.net", "EcoleDigitale");
     expect(p.id).toBe("ecoledigitale");

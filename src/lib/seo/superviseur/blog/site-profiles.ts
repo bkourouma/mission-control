@@ -27,10 +27,10 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     version: "2026.11",
     isGeneric: false,
     isConfigured: true,
-    exactDomains: ["cliniquepro-web.allianceconsultants.net", "cliniquepro.ci", "cliniquepro.net"],
+    exactDomains: ["cliniquepro.cloud", "cliniquepro-web.allianceconsultants.net", "cliniquepro.ci", "cliniquepro.net"],
     siteMatcher: (domain) => {
       const d = normalizeDomain(domain);
-      return ["cliniquepro-web.allianceconsultants.net", "cliniquepro.ci", "cliniquepro.net"].includes(d);
+      return ["cliniquepro.cloud", "cliniquepro-web.allianceconsultants.net", "cliniquepro.ci", "cliniquepro.net"].includes(d);
     },
     theme: "Logiciel médical de gestion de cliniques, dossiers patients informatisés, facturation tiers-payant assurances et gestion hospitalière",
     targetAudience: "Médecins, directeurs de cliniques privées, gestionnaires de centres médicaux et comptables de santé en Côte d'Ivoire et Afrique",
@@ -56,10 +56,10 @@ export const SITE_BLOG_PROFILES: ExtendedBlogSiteProfile[] = [
     version: "2026.11",
     isGeneric: false,
     isConfigured: true,
-    exactDomains: ["ecoledigitale.allianceconsultants.net", "ecoledigitale.ci", "ecoledigitale.net"],
+    exactDomains: ["ecoledigitale.cloud", "ecoledigitale.allianceconsultants.net", "ecoledigitale.ci", "ecoledigitale.net"],
     siteMatcher: (domain) => {
       const d = normalizeDomain(domain);
-      return ["ecoledigitale.allianceconsultants.net", "ecoledigitale.ci", "ecoledigitale.net"].includes(d);
+      return ["ecoledigitale.cloud", "ecoledigitale.allianceconsultants.net", "ecoledigitale.ci", "ecoledigitale.net"].includes(d);
     },
     theme: "Logiciel de gestion scolaire globale, scolarité, bulletins de notes numériques, communication parents et vie scolaire",
     targetAudience: "Fondateurs d'établissements, proviseurs, censeurs, directeurs des études et comptables d'écoles privées en Côte d'Ivoire et Afrique",

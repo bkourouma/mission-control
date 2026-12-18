@@ -12,7 +12,7 @@ log_format mission_control_robots escape=json '{"time_iso8601":"$time_iso8601","
 
 L’emplacement et l’activation du journal sont à adapter à la configuration existante, puis à vérifier avec `nginx -t`. Le transmetteur n’édite aucun fichier nginx.
 
-Un hôte n’est compté que s’il figure dans les deux tables : celle de nginx, qui décide quels hôtes sont consignés, et `MC_ROBOTS_SITE_MAP`, qui rattache chaque hôte à un `Site.id`. La correspondance est exacte : `www.exemple.com` et `exemple.com` sont deux entrées. Quand un site change de domaine ou qu’un site s’ajoute, `deploy/robot-logs-add-hosts.py` ajoute l’hôte et sa variante `www.` aux deux tables, avec sauvegarde ; il ne recharge pas nginx. Voir `docs/seo/CHANGEMENT-DOMAINE-SITE.md`.
+Un hôte n’est compté que s’il figure dans les deux tables : celle de nginx, qui décide quels hôtes sont consignés, et `MC_ROBOTS_SITE_MAP`, qui rattache chaque hôte à un `Site.id`. La correspondance est exacte : `www.exemple.com` et `exemple.com` sont deux entrées. Quand un site change de domaine ou qu’un site s’ajoute, `deploy/robot-logs-add-hosts.py` ajoute l’hôte et sa variante `www.` aux deux tables, avec sauvegarde ; il ne recharge pas nginx. Le tableau de bord en ligne doit déjà connaître le nouveau domaine du site : sinon il refuse le lot et le transmetteur, qui renvoie le même lot tant qu’il n’est pas accepté, reste arrêté pour tous les sites. Voir `docs/seo/CHANGEMENT-DOMAINE-SITE.md`.
 
 Depuis le checkout déployé, exécuter `bash deploy/forward-robot-logs.sh`. Une ligne cron possible est ci-dessous, après remplacement du chemin par le checkout réellement installé.
 

@@ -18,7 +18,9 @@ Le script `scripts/seo/changer-domaine-site.ts` change les deux dans la même tr
 | 4 | Serveur des sites | Les journaux de robots consignent le nouveau domaine. |
 | 5 | Search Console, Bing | Les nouvelles propriétés sont créées, puis renseignées dans le tableau de bord. |
 
-L'étape 2 passe avant l'étape 3 : le blog automatique retrouve le dépôt d'un site par son domaine. Le script refuse d'écrire si le profil de blog du site ne connaît pas le nouveau domaine. L'étape 4 ne dépend pas des autres.
+L'étape 2 passe avant l'étape 3 : le blog automatique retrouve le dépôt d'un site par son domaine. Le script refuse d'écrire si le profil de blog du site ne connaît pas le nouveau domaine.
+
+L'étape 2 passe aussi avant l'étape 4. Le transmetteur des journaux renvoie le même lot tant que le tableau de bord ne l'a pas accepté. Une version qui ne connaît pas le nouveau domaine refuse le lot, et le transmetteur reste alors arrêté pour tous les sites. Rien n'est perdu pendant ce temps : l'envoi reprend dès que le lot est accepté.
 
 Entre l'étape 1 et l'étape 3, le tableau de bord interroge encore l'ancienne adresse, qui ne répond plus que par une redirection. Le contrôle fait après chaque mise en ligne refuse une redirection vers un autre domaine : il échoue pour ce site pendant cet intervalle, et les autres lectures de pages peuvent échouer aussi. Gardez l'intervalle court.
 
@@ -88,7 +90,11 @@ Sur le serveur qui sert les sites, deux tables décident de ce qui est compté :
 - `/etc/nginx/conf.d/mission-control-seo-robots.conf` : les hôtes que nginx consigne ;
 - `/etc/mission-control/robot-logs.env` : le site auquel le transmetteur rattache chaque hôte.
 
-Tant que le nouveau domaine n'y figure pas, les passages de Googlebot sur ce domaine ne sont pas comptés. Gardez l'ancien domaine dans les deux tables : ses redirections restent ainsi visibles.
+Tant que le nouveau domaine n'y figure pas, les passages de Googlebot sur ce domaine ne sont pas comptés.
+
+Laissez l'ancien domaine dans les deux tables. Le tableau de bord compte les passages sur le domaine en vigueur du site, que le site porte déjà ce domaine ou encore l'ancien. Il écarte les passages sur une ancienne adresse dès que le site porte le nouveau domaine : ce sont des redirections, pas des lectures du site.
+
+Ne modifiez la table du transmetteur que si la dernière ligne de `/var/log/mission-control-robot-forwarder.log` dit `sent` ou `idle`. Si elle dit `refused` ou `ambiguous`, un lot attend d'être renvoyé à l'identique : changer la table à ce moment arrête le transmetteur (`PENDING_LOG_CHANGED`).
 
 Le script `deploy/robot-logs-add-hosts.py` ajoute les hôtes aux deux tables. Il sauvegarde chaque fichier avant de le réécrire, ne fait rien si les hôtes y sont déjà, et s'arrête sans écrire si un fichier n'a pas la forme attendue. Il n'a pas besoin d'être copié sur le serveur : depuis un poste qui a le dépôt, passez-le par l'entrée standard.
 
@@ -107,6 +113,8 @@ ssh <serveur des sites> 'sudo nginx -t && sudo systemctl reload nginx'
 Si `nginx -t` échoue, remettez la sauvegarde que le script a annoncée, puis relancez `nginx -t`.
 
 Le transmetteur relit sa table à chaque passage : rien à redémarrer. La variante `www.` de chaque hôte est ajoutée d'office.
+
+Contrôlez ensuite le journal du transmetteur : une ligne `sent` doit suivre le premier passage de Googlebot sur le nouveau domaine. Une ligne `refused` avec `"http":400` signale que le tableau de bord en ligne ne connaît pas encore ce domaine (étape 2).
 
 ## Étape 5 : Search Console et Bing
 

@@ -12,6 +12,10 @@ import { createUrlNormalizer } from "../audit/crawl-url";
 import { extrairePage } from "../page-live/extract";
 import { enregistrerInstantane } from "../page-live/snapshots";
 import {
+  domainAliasesFor,
+  domainePrincipal,
+} from "../superviseur/blog/site-profiles";
+import {
   claimWatchedPages,
   recordWatchedPage,
   releaseWatchedPages,
@@ -71,6 +75,32 @@ export function collectionSiteUrl(domain: string, raw: string): URL {
     throw new HttpError(400, "Une URL HTTPS du site est requise.");
   url.hash = "";
   return url;
+}
+
+/**
+ * URL of a robot hit as counted for the site, or null when the hit must be left out.
+ * The log forwarder knows every host of a site, former ones included, while the site record holds one domain.
+ * Around a domain change the two disagree for a while: a hit on the domain in force is kept even if the record
+ * still holds the former one, and a hit on any other known host of the same site (a former address, which only
+ * redirects) is left out. Refusing the batch instead would stall the forwarder for every site, since it replays
+ * the same batch until it is accepted. A host unknown for the site is still refused.
+ */
+export function robotEventUrl(siteDomain: string, raw: string): URL | null {
+  try {
+    return collectionSiteUrl(siteDomain, raw);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    const inForce = domainePrincipal(siteDomain);
+    for (const known of domainAliasesFor(siteDomain)) {
+      try {
+        const url = collectionSiteUrl(known, raw);
+        return known === inForce ? url : null;
+      } catch (other) {
+        if (!(other instanceof HttpError)) throw other;
+      }
+    }
+    throw error;
+  }
 }
 
 /** Google only exposes the indexed snapshot. This deliberately does not call the Indexing API. */
@@ -420,7 +450,8 @@ export async function ingestRobotEvents(
     )
       continue;
     if (!(await verifiedGooglebot(event.ip, event.userAgent, dns))) continue;
-    const url = collectionSiteUrl(site.domain, event.url);
+    const url = robotEventUrl(site.domain, event.url);
+    if (!url) continue;
     // Deliberately retain no IP, query, credentials, user-agent or response body.
     const key = {
       siteId: input.siteId,

@@ -3,6 +3,7 @@ import {
   collectionPageFacts,
   collectionSiteUrl,
   inspectIndexedUrl,
+  robotEventUrl,
   verifiedGooglebot,
   type RobotDns,
 } from "./collectes-indexation";
@@ -40,6 +41,49 @@ describe("verified crawler identity", () => {
     );
     expect(await verifiedGooglebot("66.249.66.1", "Mozilla/5.0", dns())).toBe(
       false,
+    );
+  });
+});
+
+describe("robot hits around a domain change", () => {
+  const former = "cliniquepro-web.allianceconsultants.net";
+  const inForce = "cliniquepro.cloud";
+
+  it("keeps a hit on the domain in force while the site record still holds the former one", () => {
+    expect(robotEventUrl(former, `https://${inForce}/tarifs`)?.pathname).toBe(
+      "/tarifs",
+    );
+    expect(
+      robotEventUrl(former, `https://www.${inForce}/tarifs`)?.pathname,
+    ).toBe("/tarifs");
+    // Unchanged: the record's own domain is always accepted.
+    expect(robotEventUrl(former, `https://${former}/tarifs`)?.pathname).toBe(
+      "/tarifs",
+    );
+    expect(robotEventUrl(inForce, `https://${inForce}/tarifs`)?.pathname).toBe(
+      "/tarifs",
+    );
+  });
+
+  it("leaves out a hit on a former or parked host instead of refusing the batch", () => {
+    expect(robotEventUrl(inForce, `https://${former}/tarifs`)).toBeNull();
+    expect(robotEventUrl(inForce, "https://cliniquepro.ci/tarifs")).toBeNull();
+    expect(robotEventUrl(former, "https://cliniquepro.net/")).toBeNull();
+  });
+
+  it("still refuses a host unknown for the site, a lookalike and a non-HTTPS address", () => {
+    for (const [domain, raw] of [
+      [inForce, "https://ecoledigitale.cloud/tarifs"],
+      [former, "https://cliniquepro.cloud.evil.example/tarifs"],
+      [former, `http://${inForce}/tarifs`],
+      [former, `https://${inForce}:8443/tarifs`],
+      ["example.com", "https://autre.example/"],
+    ])
+      expect(() => robotEventUrl(domain, raw)).toThrow(
+        "Une URL HTTPS du site est requise.",
+      );
+    expect(robotEventUrl("example.com", "https://example.com/a")?.pathname).toBe(
+      "/a",
     );
   });
 });

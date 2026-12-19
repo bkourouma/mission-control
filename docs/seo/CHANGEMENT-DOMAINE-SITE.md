@@ -171,7 +171,7 @@ Le seul appel réseau du script est la lecture de la liste des propriétés que 
 
 Ensuite, à chaque collecte, le tableau de bord lit les deux propriétés. Les pages de l'ancienne sont ramenées sous le nouveau domaine, et les chiffres des deux sont additionnés. Une page garde ainsi une seule histoire, avant et après le changement.
 
-Si Google refuse un jour l'accès à l'ancienne propriété, la collecte continue avec la nouvelle seule et l'écrit dans les journaux du serveur. Une panne passagère suit les reprises habituelles.
+Si Google refuse un jour l'accès à l'ancienne propriété, la collecte continue avec la nouvelle seule et l'écrit dans les journaux du serveur. Elle ne réécrit pas alors les jours déjà importés qui sortent de la fenêtre quotidienne : ils gardent les chiffres des deux propriétés. Une panne passagère suit les reprises habituelles.
 
 Interrompu pendant la réécriture des pages, le script se relance tel quel et termine ce qui reste. Relancé une fois terminé, il ne fait rien.
 

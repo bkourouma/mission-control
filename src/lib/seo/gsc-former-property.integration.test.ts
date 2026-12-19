@@ -283,6 +283,23 @@ describe("relecture demandée depuis un jour donné", () => {
     expect(await catchupOf(broken.id)).toBeNull();
   });
 
+  it("sans l'ancienne propriété, ne réécrit pas les jours déjà importés hors de la fenêtre quotidienne", async () => {
+    const site = await makeSite({ gscFormerProperty: OLD, gscCatchupFrom: "2026-10-09" });
+    // Déjà importés avec les deux propriétés : le 10 et le 16 octobre. Le 9 et le 11 n'ont jamais été importés.
+    for (const date of ["2026-10-10", "2026-10-16"]) {
+      await db.prisma.gscRow.create({ data: { siteId: site.id, date, query: "logiciel", page: `${NEW}tarifs`, country: "civ", device: "MOBILE", clicks: 4, impressions: 40, ctr: 0.1, position: 7 } });
+      await db.prisma.gscDay.create({ data: { siteId: site.id, date, device: "ALL", clicks: 10, impressions: 100, ctr: 0.1, position: 8 } });
+    }
+    expect(await importer(fakeGoogle({ oldStatus: 403 })).runGscImports()).toMatchObject({ sites: 1, failures: 0 });
+
+    const clicks = async (date: string) => [(await rowsOf(site.id, date)).map((r) => r.clicks), (await totalsOf(site.id, date)).get("ALL")?.clicks];
+    expect(await clicks("2026-10-10")).toEqual([[4], 10]); // hors fenêtre, déjà importé : intact
+    expect(await clicks("2026-10-09")).toEqual([[1], 2]); // jamais importé : écrit avec la propriété en vigueur
+    expect(await clicks("2026-10-11")).toEqual([[1], 2]);
+    expect(await clicks("2026-10-16")).toEqual([[1], 2]); // dans la fenêtre quotidienne : révisé comme d'habitude
+    expect(await catchupOf(site.id)).toBeNull();
+  });
+
   it("reste en attente tant que la collecte échoue", async () => {
     const site = await makeSite({ gscFormerProperty: OLD, gscCatchupFrom: "2026-10-09" });
     expect(await importer(fakeGoogle({ oldStatus: 500 })).runGscImports()).toMatchObject({ sites: 1, failures: 1 });

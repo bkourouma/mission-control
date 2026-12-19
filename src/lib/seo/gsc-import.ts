@@ -29,7 +29,8 @@ import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
  *   existe, et une collecte en vol dont le journal a été supprimé s'arrête sans rien écrire (CollectCancelledError).
  *
  * - Site qui a changé de domaine (`gscFormerProperty`, voir gsc-former-property.ts) : l'ancienne propriété est lue en complément,
- *   ses pages ramenées sous l'adresse en vigueur et ses chiffres additionnés. Si Google en refuse l'accès, l'import continue sans elle.
+ *   ses pages ramenées sous l'adresse en vigueur et ses chiffres additionnés. Si Google en refuse l'accès, l'import continue sans elle,
+ *   sans réécrire les jours déjà importés qui sortent de la fenêtre quotidienne (ils portent les chiffres des deux propriétés).
  * - Relecture demandée (`gscCatchupFrom`, posé au changement de propriété) : la collecte quotidienne suivante repart de ce jour
  *   (30 jours au plus), puis la demande est effacée.
  *
@@ -365,6 +366,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     };
     let { rows, totals } = await readProperty(site.gscProperty);
     const former = formerSource(site);
+    let formerMissing = false;
     if (former) {
       try {
         const old = await readProperty(former.property);
@@ -373,8 +375,18 @@ export function createGscImporter(deps: GscImportDeps = {}) {
       } catch (err) {
         // Propriété supprimée ou accès retiré : réessayer n'y change rien, et l'import du site ne doit pas s'arrêter pour elle.
         if (!(err instanceof GscPropertyUnavailableError)) throw err;
+        formerMissing = true;
         log(`site ${site.id} : ancienne propriété inaccessible, tranche lue sans elle`);
       }
+    }
+    // Sans l'ancienne propriété, un jour déjà importé porte les chiffres des deux propriétés : le réécrire avec ceux de la seule
+    // propriété en vigueur les ferait baisser. Hors de la fenêtre quotidienne (où Google révise encore ses chiffres), ces jours
+    // sont laissés tels quels ; les jours jamais importés sont écrits normalement.
+    const kept = new Set<string>();
+    if (formerMissing) {
+      const recentFrom = shiftDays(range.to, -(DAILY_REIMPORT_DAYS - 1));
+      const known = await prisma.gscDay.findMany({ where: { siteId: site.id, device: "ALL", date: { gte: range.from, lt: recentFrom } }, select: { date: true } });
+      for (const k of known) kept.add(k.date);
     }
 
     const byDay = new Map<string, GscRowData[]>();
@@ -396,7 +408,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
         }
       }
     }
-    const days = [...new Set([...byDay.keys(), ...totals.keys()])].filter((d) => d >= range.from && d <= range.to).sort();
+    const days = [...new Set([...byDay.keys(), ...totals.keys()])].filter((d) => d >= range.from && d <= range.to && !kept.has(d)).sort();
 
     let written = 0;
     for (const date of days) {

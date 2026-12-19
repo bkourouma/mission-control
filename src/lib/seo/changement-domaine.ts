@@ -14,7 +14,8 @@ import { findBlogProfile } from "@/lib/seo/superviseur/blog/site-profiles";
  * après une mise en ligne, pages surveillées). L'HISTORIQUE n'est jamais réécrit : relevés, Search Console, audits, recommandations
  * gardent les adresses de leur époque.
  *
- * Ce qui ne change PAS ici : la propriété Search Console (la changer efface l'historique importé : décision à part), Bing, Umami,
+ * Ce qui ne change PAS ici : la propriété Search Console (elle se change ensuite, sans perdre l'historique importé, avec
+ * scripts/seo/changer-propriete-search-console.ts), Bing, Umami,
  * et la table des hôtes des journaux de robots, qui vit sur le serveur des sites.
  */
 
@@ -229,7 +230,7 @@ export async function changerDomaineSite(opts: OptionsChangementDomaine): Promis
     const hote = hoteDePropriete(site.gscProperty);
     if (hote !== nouveau)
       bilan.avertissements.push(
-        `Search Console : la propriété reste « ${site.gscProperty} » (ancienne adresse). Les imports continuent depuis elle, mais les inspections automatiques d'indexation s'arrêtent tant que la propriété du nouveau domaine n'est pas renseignée dans les paramètres du site. Attention : renseigner la nouvelle propriété efface l'historique Search Console déjà importé.`,
+        `Search Console : la propriété reste « ${site.gscProperty} » (ancienne adresse). Les imports continuent depuis elle, mais les inspections automatiques d'indexation s'arrêtent et le nouveau domaine n'est pas importé tant que le site ne porte pas sa propriété. Pour la changer en gardant l'historique importé : scripts/seo/changer-propriete-search-console.ts. La changer dans les paramètres du site efface cet historique.`,
       );
   }
   if (bilan.operations.length === 0 && bilan.refus.length === 0) bilan.avertissements.push("Rien à changer : le site et ce qui en dépend portent déjà le nouveau domaine.");

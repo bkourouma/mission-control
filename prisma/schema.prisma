@@ -873,6 +873,8 @@ model Site {
   language            String                   @default("fr")
   city                String? // ville cible facultative
   gscProperty         String? // propriété Search Console (« sc-domain:… » ou préfixe d'URL)
+  gscFormerProperty   String? // ancienne propriété (préfixe d'URL) d'un site qui a changé de domaine : lue en complément, ses pages ramenées sous le domaine du site
+  gscCatchupFrom      String? // AAAA-MM-JJ : premier jour à relire à la prochaine collecte quotidienne Search Console (30 jours au plus) ; vidé une fois relu
   ga4PropertyId       String? // identifiant de propriété GA4 (numérique), facultatif
   umamiWebsiteId      String?                  @unique // site Umami lié : fait le lien avec SeoKeyword.siteId, ClaudeRun.siteId, ProjectRepo.siteId
   folderId            String?

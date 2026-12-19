@@ -517,6 +517,8 @@ export const CHAMPS_MODELES = {
       language: "texte",
       city: "texte?",
       gscProperty: "texte?",
+      gscFormerProperty: "texte?",
+      gscCatchupFrom: "texte?",
       ga4PropertyId: "texte?",
       umamiWebsiteId: "texte?",
       folderId: "texte?",

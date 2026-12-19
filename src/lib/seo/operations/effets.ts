@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { currentGscPage, GSC_PAGE_SITE_FIELDS } from "@/lib/seo/gsc-former-property";
 import { diagnoseChange, type DiagnosticMetrics } from "./diagnostic";
 import { businessGoalSeries } from "./business";
 
@@ -97,11 +98,14 @@ async function segmentSnapshot(
   if (goal.language) limitations.push("LANGUAGE_DIMENSION_NOT_STORED");
   const site = await prisma.site.findUniqueOrThrow({
     where: { id: siteId },
-    select: { domain: true },
+    select: GSC_PAGE_SITE_FIELDS,
   });
+  // Une adresse enregistrée avant un changement de domaine est cherchée sous l'adresse en vigueur, comme les données.
   const target = goal.pagePath
     ? new URL(goal.pagePath, `https://${site.domain}`).href
-    : pageUrl;
+    : pageUrl
+      ? currentGscPage(pageUrl, site)
+      : null;
   const where = {
     siteId,
     date: { gte: from, lte: to },
@@ -185,8 +189,16 @@ async function snapshot(
       segments.push(await segmentSnapshot(siteId, pageUrl, from, to, goal));
     return { from, to, pageUrl, gsc: [], ga4: [], control: [], segments };
   }
+  // Une référence prise avant un changement de domaine porte l'ancienne adresse ; les données sont sous l'adresse en vigueur.
+  const site = pageUrl
+    ? await prisma.site.findUnique({
+        where: { id: siteId },
+        select: GSC_PAGE_SITE_FIELDS,
+      })
+    : null;
+  const gscPage = pageUrl && site ? currentGscPage(pageUrl, site) : pageUrl;
   const gsc = await prisma.gscPageDay.findMany({
-    where: { ...where, ...(pageUrl ? { page: pageUrl } : {}) },
+    where: { ...where, ...(gscPage ? { page: gscPage } : {}) },
     select: { date: true, clicks: true, impressions: true, positionSum: true },
   });
   const ga4 = await prisma.ga4DailyPage.findMany({
@@ -196,9 +208,9 @@ async function snapshot(
     },
     select: { date: true, sessions: true, conversions: true },
   });
-  const control = pageUrl
+  const control = gscPage
     ? await prisma.gscPageDay.findMany({
-        where: { ...where, page: { not: pageUrl } },
+        where: { ...where, page: { not: gscPage } },
         select: {
           date: true,
           clicks: true,

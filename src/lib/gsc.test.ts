@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGscClient, explainGoogleError, keywordHistory, parseCredentials, siteSearch, type GscTransport } from "@/lib/gsc";
+import { createGscClient, explainGoogleError, GscPropertyUnavailableError, keywordHistory, parseCredentials, siteSearch, type GscTransport } from "@/lib/gsc";
+import { HttpError } from "@/lib/http";
 import { createTtlCache } from "@/lib/ttl-cache";
 
 const KEY = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n";
@@ -83,6 +84,46 @@ function fakeGoogle(properties = [{ siteUrl: "sc-domain:exemple.com", permission
   };
   return { calls, client: createGscClient({ clientEmail: SA, privateKey: KEY }, transport) };
 }
+
+describe("propriété refusée ou inconnue", () => {
+  const failing = (status?: number) =>
+    createGscClient({ clientEmail: SA, privateKey: KEY }, async () => {
+      throw Object.assign(new Error("échec"), status ? { response: { status } } : { code: "ETIMEDOUT" });
+    });
+
+  it("un refus (403) ou une propriété inconnue (404) se distingue d'une panne, avec le même message et le même statut 502", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const status of [403, 404]) {
+      const err = await failing(status).request("GET", "https://exemple.invalid").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(GscPropertyUnavailableError);
+      expect(err).toBeInstanceOf(HttpError);
+      expect((err as HttpError).status).toBe(502);
+    }
+    const refused = (await failing(403).request("GET", "https://exemple.invalid").catch((e: unknown) => e)) as HttpError;
+    expect(refused.message).toContain("Google refuse l'accès à cette propriété");
+  });
+
+  it("une panne (500, quota, réseau) reste une erreur ordinaire, à réessayer", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const status of [500, 429, undefined]) {
+      const err = await failing(status).request("GET", "https://exemple.invalid").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(HttpError);
+      expect(err).not.toBeInstanceOf(GscPropertyUnavailableError);
+    }
+  });
+
+  it("un 403 de quota ou d'API désactivée n'est pas un refus de la propriété", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const reason of ["quotaExceeded", "rateLimitExceeded", "accessNotConfigured"]) {
+      const client = createGscClient({ clientEmail: SA, privateKey: KEY }, async () => {
+        throw { response: { status: 403, data: { error: { errors: [{ reason }], message: "détail" } } }, message: "détail" };
+      });
+      const err = await client.request("GET", "https://exemple.invalid").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(HttpError);
+      expect(err).not.toBeInstanceOf(GscPropertyUnavailableError);
+    }
+  });
+});
 
 describe("mots-clés et pages", () => {
   it("assemble totaux, requêtes et pages avec la période précédente", async () => {

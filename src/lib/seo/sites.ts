@@ -209,6 +209,11 @@ export async function updateSite(id: string, patch: SitePatch): Promise<SiteDeta
   const ga4Changed = patch.ga4PropertyId !== undefined && norm(patch.ga4PropertyId) !== norm(current.ga4PropertyId);
   const warnings: string[] = [];
   if (gscChanged) warnings.push(GSC_PURGE_WARNING);
+  // La propriété change par l'écran : les données repartent de zéro, l'ancienne propriété lue en complément n'a plus lieu d'être.
+  if (gscChanged) {
+    data.gscFormerProperty = null;
+    data.gscCatchupFrom = null;
+  }
   if (ga4Changed) warnings.push(GA4_PURGE_WARNING);
 
   try {

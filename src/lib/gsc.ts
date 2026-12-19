@@ -72,6 +72,31 @@ export function explainGoogleError(err: unknown, serviceAccount: string): string
   return `Google a répondu une erreur${Number.isFinite(status) ? ` (HTTP ${status})` : ""}.`;
 }
 
+/**
+ * Google refuse-t-il cette propriété précisément : accès non accordé (403) ou propriété inconnue (404) ?
+ * Un 403 de quota ou d'API désactivée n'en est pas un : il touche toutes les propriétés et peut passer.
+ */
+function isPropertyRefusal(err: unknown): boolean {
+  const e = err as { code?: number | string; status?: number; response?: { status?: number; data?: { error?: { message?: string; status?: string; errors?: { reason?: string }[] } | string } | string } };
+  const status = Number(e?.response?.status ?? e?.status ?? e?.code);
+  if (status === 404) return true;
+  if (status !== 403) return false;
+  const data = e?.response?.data;
+  const detail = typeof data === "object" && data ? data.error : undefined;
+  const reason = typeof detail === "object" && detail ? `${detail.errors?.[0]?.reason ?? ""} ${detail.status ?? ""} ${detail.message ?? ""}` : "";
+  return !/quota|rate ?limit|accessnotconfigured|service_disabled|has not been used|is disabled/i.test(reason);
+}
+
+/**
+ * Google refuse l'accès à la propriété ou ne la connaît pas (voir `isPropertyRefusal`). À distinguer d'une panne passagère :
+ * réessayer n'y change rien. Reste une `HttpError` 502 avec le même message : rien ne change pour qui ne la distingue pas.
+ */
+export class GscPropertyUnavailableError extends HttpError {
+  constructor(message: string) {
+    super(502, message);
+  }
+}
+
 export type GscTransport = (method: "GET" | "POST", url: string, body?: unknown) => Promise<unknown>;
 
 export interface GscClient {
@@ -94,7 +119,8 @@ export function createGscClient(creds: GscCredentials, transport?: GscTransport)
         return (await send(method, url, body)) as T;
       } catch (err) {
         console.error("[gsc]", (err as Error)?.message ?? err); // détail technique dans les logs serveur seulement
-        throw new HttpError(502, explainGoogleError(err, creds.clientEmail));
+        const message = explainGoogleError(err, creds.clientEmail);
+        throw isPropertyRefusal(err) ? new GscPropertyUnavailableError(message) : new HttpError(502, message);
       }
     },
   };

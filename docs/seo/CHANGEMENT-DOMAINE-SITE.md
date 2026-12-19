@@ -16,7 +16,7 @@ Le script `scripts/seo/changer-domaine-site.ts` change les deux dans la même tr
 | 2 | Tableau de bord | La version qui connaît le nouveau domaine est en ligne (profil de blog). |
 | 3 | Tableau de bord | Le script change le domaine du site : simulation, puis écriture. |
 | 4 | Serveur des sites | Les journaux de robots consignent le nouveau domaine. |
-| 5 | Search Console, Bing | Les nouvelles propriétés sont créées, puis renseignées dans le tableau de bord. |
+| 5 | Search Console, Bing | Les nouvelles propriétés sont créées. Un second script change la propriété Search Console du site sans effacer l'historique importé. |
 
 L'étape 2 passe avant l'étape 3 : le blog automatique retrouve le dépôt d'un site par son domaine. Le script refuse d'écrire si le profil de blog du site ne connaît pas le nouveau domaine.
 
@@ -62,7 +62,7 @@ Une page surveillée déjà présente sous le nouveau domaine fait doublon avec 
 
 ### Ce que le script ne change pas
 
-- **L'historique.** Relevés de positions, données Search Console et Bing, audits, recommandations et backlinks gardent les adresses de leur époque.
+- **L'historique.** Relevés de positions, données Search Console et Bing, audits, recommandations et backlinks gardent les adresses de leur époque. Pour Search Console, l'étape 5 ramène ensuite les pages sous le nouveau domaine.
 - **La propriété Search Console.** Voir l'étape 5.
 - **Les journaux de robots.** Voir l'étape 4.
 - **Umami.** Le tableau de bord lit les visites par l'identifiant du site Umami, pas par le domaine.
@@ -120,14 +120,86 @@ Contrôlez ensuite le journal du transmetteur : une ligne `sent` doit suivre le 
 
 ### Search Console
 
-Le script laisse la propriété Search Console telle quelle. Tant qu'elle désigne l'ancienne adresse :
+Le script de l'étape 3 laisse la propriété Search Console telle quelle. Tant qu'elle désigne l'ancienne adresse :
 
-- les imports continuent depuis l'ancienne propriété, ce qui reste utile pendant que Google remplace les anciennes adresses ;
-- les inspections automatiques d'indexation s'arrêtent ou échouent, parce que la propriété et le domaine du site ne correspondent plus.
+- les imports continuent depuis l'ancienne propriété ;
+- les clics et les affichages du nouveau domaine ne sont pas importés ;
+- les inspections automatiques d'indexation s'arrêtent, parce que la propriété et le domaine du site ne correspondent plus.
 
-Quand la propriété du nouveau domaine existe et que le compte de service du tableau de bord y a accès, renseignez-la dans « Paramètres » du site, section des sources.
+Il y a deux façons de changer la propriété. Elles n'ont pas le même effet.
 
-**Ce changement efface l'historique Search Console déjà importé pour ce site** (clics, affichages, positions par requête et par page). L'historique reste consultable dans Search Console, sous l'ancienne propriété. Les imports reprennent ensuite depuis la nouvelle propriété, qui part de zéro.
+| | Script `changer-propriete-search-console.ts` | Écran « Paramètres » du site |
+|---|---|---|
+| Historique déjà importé | gardé | effacé |
+| Pages de l'historique | ramenées sous le nouveau domaine | sans objet |
+| Ancienne propriété | encore lue, en complément de la nouvelle | plus lue |
+| Collecte suivante | quotidienne, comme d'habitude | reprise de seize mois depuis la nouvelle propriété |
+| À utiliser quand | le site a changé de domaine | la propriété renseignée était la mauvaise |
+
+#### Avant de lancer le script
+
+1. Le domaine du site est déjà le nouveau (étape 3).
+2. Dans Search Console, la propriété du nouveau domaine existe : préfixe d'URL (`https://exemple.com/`) ou domaine (`sc-domain:exemple.com`).
+3. Le compte de service du tableau de bord y est ajouté : Paramètres, Utilisateurs et autorisations, accès « Restreint ». Le script refuse d'écrire tant qu'il ne peut pas lire cette propriété.
+4. L'ancienne propriété n'est pas supprimée, et le compte de service y garde son accès. Google y compte encore, pendant des semaines, les clics qui arrivent par l'ancienne adresse.
+
+L'ancienne propriété doit être un préfixe d'URL. Une ancienne propriété de type domaine mêle plusieurs adresses : le script la refuse, et il ne reste alors que l'écran « Paramètres ».
+
+#### Lancer le script
+
+Sur le serveur du tableau de bord, faites une sauvegarde de la base, puis lancez la simulation :
+
+```sh
+bash deploy/backup.sh
+```
+
+```sh
+docker exec mission-control npx tsx scripts/seo/changer-propriete-search-console.ts --site=<id du site> --de=<propriété actuelle> --vers=<nouvelle propriété> --depuis=<AAAA-MM-JJ>
+```
+
+Écrivez les deux propriétés comme Search Console les affiche, barre finale comprise pour un préfixe d'URL. Lisez les lignes « à faire », « À savoir » et « REFUS ». S'il n'y a aucun refus, relancez la même commande suivie de `--execute`.
+
+`--depuis` est le jour où le nouveau domaine a été mis en ligne. La collecte suivante relit alors les deux propriétés à partir de ce jour, trente jours au plus. Sans cette option, elle ne relit que les quatre derniers jours disponibles : lancé plus tard, le script laisserait de côté les premiers jours du nouveau domaine.
+
+Le seul appel réseau du script est la lecture de la liste des propriétés que le compte de service peut lire.
+
+#### Ce que le script fait
+
+- il écrit la nouvelle propriété sur le site et garde l'ancienne, que les collectes continuent de lire ;
+- il ramène sous le nouveau domaine les pages des lignes déjà importées, jour par jour, puis recalcule les agrégats. Aucune ligne n'est effacée, aucun chiffre ne change ;
+- il garde le journal des collectes : la collecte suivante est une collecte quotidienne, pas une reprise de seize mois.
+
+Ensuite, à chaque collecte, le tableau de bord lit les deux propriétés. Les pages de l'ancienne sont ramenées sous le nouveau domaine, et les chiffres des deux sont additionnés. Une page garde ainsi une seule histoire, avant et après le changement.
+
+Si Google refuse un jour l'accès à l'ancienne propriété, la collecte continue avec la nouvelle seule et l'écrit dans les journaux du serveur. Elle ne réécrit pas alors les jours déjà importés qui sortent de la fenêtre quotidienne : ils gardent les chiffres des deux propriétés. Une relecture demandée par `--depuis` reste en attente jusqu'au retour de l'accès, trente jours au plus. Une panne passagère suit les reprises habituelles.
+
+Interrompu pendant la réécriture des pages ou avant le recalcul des agrégats, le script se relance tel quel et termine ce qui reste. Relancé une fois terminé, il ne fait rien.
+
+Avec une nouvelle propriété de type domaine, les pages de l'ancienne propriété sont ramenées sous `https://<domaine du site>/`, sans « www. ». Si le site est servi sous « www. », utilisez la propriété « préfixe d'URL » `https://www.<domaine>/` : sinon une même page aurait deux adresses. Les deux sites `.cloud` sont servis sans « www. » (vérifié le 19 décembre 2026).
+
+#### Ce qu'il ne faut pas faire ensuite
+
+Ne changez pas la propriété dans l'écran « Paramètres » : ce changement efface l'historique importé, et avec lui la lecture de l'ancienne propriété.
+
+Aucun écran ne retire l'ancienne propriété. La lire coûte trois requêtes de plus par collecte.
+
+#### Retour arrière
+
+Le script n'a pas de sens inverse. Le retour est la sauvegarde faite juste avant l'écriture. Elle fait perdre tout ce que le tableau de bord a enregistré depuis : ne l'utilisez que dans les minutes qui suivent.
+
+#### Commandes pour CliniquePro et EcoleDigitale
+
+Les deux sites sont passés à leur nouveau domaine le 18 décembre 2026.
+
+```sh
+docker exec mission-control npx tsx scripts/seo/changer-propriete-search-console.ts --site=cmvhona6x000f20n4dvwtrj2a --de=https://cliniquepro-web.allianceconsultants.net/ --vers=sc-domain:cliniquepro.cloud --depuis=2026-12-18
+```
+
+```sh
+docker exec mission-control npx tsx scripts/seo/changer-propriete-search-console.ts --site=cmvhona72000g20n4yo16hzha --de=https://ecoledigitale.allianceconsultants.net/ --vers=sc-domain:ecoledigitale.cloud --depuis=2026-12-18
+```
+
+Les deux nouvelles propriétés sont de type domaine. Le 19 décembre 2026, le compte de service lisait déjà les deux nouvelles et les deux anciennes.
 
 ### Bing
 
@@ -135,10 +207,12 @@ Le tableau de bord retrouve le site dans Bing Webmaster Tools par son domaine. T
 
 ## Effets attendus après le changement
 
-- **Courbes coupées en deux.** Les pages d'avant portent l'ancien domaine, celles d'après le nouveau. L'inventaire des contenus peut montrer une même page deux fois pendant la transition.
+- **Search Console.** Après l'étape 5, chaque page a une seule histoire, sous le nouveau domaine. Avant l'étape 5, les pages importées portent encore l'ancien domaine.
+- **Autres données.** Relevés de positions, audits et backlinks gardent les adresses de leur époque. L'inventaire des contenus peut montrer une même page deux fois pendant la transition.
+- **Audit.** Jusqu'au prochain audit, les pages auditées portent l'ancienne adresse : leur trafic Search Console n'est pas affiché à côté des problèmes.
 - **Recommandations Search Console.** Une recommandation déjà traitée ou rejetée peut réapparaître une fois : son identité contient l'adresse de la page, qui a changé.
 - **Backlinks et concurrents.** Le premier relevé du nouveau domaine est un relevé payant, sans cache. Les liens qui pointent vers l'ancien domaine ne figurent plus dans « à récupérer ».
-- **Mesure d'effet.** Les données Search Console d'avant le changement ne sont pas comparées aux pages mesurées après.
+- **Mesure d'effet.** Après l'étape 5, une correction enregistrée sous l'ancienne adresse est mesurée sur les données de la page sous le nouveau domaine, avant et après le changement. Avant l'étape 5, elle n'est mesurée que sur les chiffres de l'ancienne propriété, qui baissent à mesure que Google remplace les adresses.
 
 ## Formulaires : scripts d'activation
 

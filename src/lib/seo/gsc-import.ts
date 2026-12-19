@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/db";
-import { searchAnalyticsPaged, sharedGscClient, type GscAnalyticsRow, type GscClient } from "@/lib/gsc";
+import { GscPropertyUnavailableError, searchAnalyticsPaged, sharedGscClient, type GscAnalyticsRow, type GscClient } from "@/lib/gsc";
 import { HttpError } from "@/lib/http";
 import { ensureGscAggregates, replaceDayAggregates } from "@/lib/seo/gsc-aggregates";
+import { formerSource, mergeDayTotals, mergeGscRows, remapFormerPage } from "@/lib/seo/gsc-former-property";
 import { assertCollectStillValid, CollectCancelledError, isPurgePending, REAL_RUNS } from "@/lib/seo/purge";
-import { GSC_LAG_DAYS, shiftDays, shiftMonths, todayIso } from "@/lib/seo/period";
+import { GSC_LAG_DAYS, isIsoDate, shiftDays, shiftMonths, todayIso } from "@/lib/seo/period";
 import { ABANDON_AFTER_MS, isRunAlive } from "@/lib/seo/sync-liveness";
 import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
 
@@ -26,6 +27,12 @@ import type { DateRange, ImportSummary, IsoDate } from "@/lib/seo/types";
  *
  * - Purge en cours (changement de propriété, voir purge.ts) : aucune collecte ne démarre pour le site tant que le marqueur de purge
  *   existe, et une collecte en vol dont le journal a été supprimé s'arrête sans rien écrire (CollectCancelledError).
+ *
+ * - Site qui a changé de domaine (`gscFormerProperty`, voir gsc-former-property.ts) : l'ancienne propriété est lue en complément,
+ *   ses pages ramenées sous l'adresse en vigueur et ses chiffres additionnés. Si Google en refuse l'accès, l'import continue sans elle,
+ *   sans réécrire les jours déjà importés qui sortent de la fenêtre quotidienne (ils portent les chiffres des deux propriétés).
+ * - Relecture demandée (`gscCatchupFrom`, posé au changement de propriété) : la collecte quotidienne suivante repart de ce jour
+ *   (30 jours au plus), puis la demande est effacée.
  *
  * Ne lève jamais d'exception pour un site en échec : l'échec est consigné et compté dans `failures`.
  */
@@ -86,7 +93,9 @@ export interface SyncRequestResult {
 }
 
 type RunKind = "BACKFILL" | "DAILY";
-type ReadySite = { id: string; gscProperty: string };
+type ReadySite = { id: string; gscProperty: string; domain?: string | null; gscFormerProperty?: string | null };
+/** Compteurs d'une collecte. `kept` : jours laissés tels quels à la dernière tentative, faute d'ancienne propriété lisible. */
+type RunState = { rows: number; kept: number };
 
 // ── Logique pure ─────────────────────────────────────────────
 
@@ -242,8 +251,23 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     return done > 0 ? "DAILY" : "BACKFILL";
   }
 
-  /** Plage à importer maintenant. `empty` : rien à faire (historique déjà complet). */
-  async function planRange(siteId: string, kind: RunKind): Promise<{ from: IsoDate; to: IsoDate; empty: boolean }> {
+  /**
+   * Plage à importer maintenant. `empty` : rien à faire (historique déjà complet).
+   * `catchup` : la relecture demandée pour le site (`gscCatchupFrom`), à effacer une fois la collecte quotidienne réussie.
+   */
+  async function planRange(siteId: string, kind: RunKind): Promise<{ from: IsoDate; to: IsoDate; empty: boolean; catchup?: string }> {
+    const plan = await planUsualRange(siteId, kind);
+    if (kind !== "DAILY") return plan;
+    const asked = (await prisma.site.findUnique({ where: { id: siteId }, select: { gscCatchupFrom: true } }))?.gscCatchupFrom;
+    if (!asked) return plan;
+    if (!isIsoDate(asked)) return { ...plan, catchup: asked }; // illisible : effacée sans rien changer à la plage
+    const floor = shiftDays(plan.to, -30); // même borne que le rattrapage des trous : une seule tranche, 30 jours au plus
+    const from = asked < floor ? floor : asked;
+    return { ...plan, from: from < plan.from ? from : plan.from, catchup: asked };
+  }
+
+  /** La plage habituelle : reprise de 16 mois, ou fenêtre quotidienne élargie aux trous des 30 derniers jours. */
+  async function planUsualRange(siteId: string, kind: RunKind): Promise<{ from: IsoDate; to: IsoDate; empty: boolean }> {
     const end = lastAvailableDay(now());
     if (kind === "DAILY") {
       const normalFrom = shiftDays(end, -(DAILY_REIMPORT_DAYS - 1));
@@ -336,11 +360,36 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   }
 
   /** Importe une tranche. Chaque jour est écrit dans sa propre transaction : lignes remplacées, puis agrégats, puis GscDay en dernier. */
-  async function importChunk(client: GscClient, site: ReadySite, runId: string, range: DateRange, state: { rows: number }): Promise<number> {
-    const read = (dimensions: string[]) =>
-      searchAnalyticsPaged(client, site.gscProperty, { startDate: range.from, endDate: range.to, dimensions, pageSize: deps.pageSize, beforeRequest: pause });
-    const rows = toGscRows(site.id, await read(ROW_DIMENSIONS));
-    const totals = toDayTotals(await read(["date"]), await read(["date", "device"]));
+  async function importChunk(client: GscClient, site: ReadySite, runId: string, range: DateRange, state: RunState): Promise<number> {
+    const readProperty = async (property: string) => {
+      const read = (dimensions: string[]) =>
+        searchAnalyticsPaged(client, property, { startDate: range.from, endDate: range.to, dimensions, pageSize: deps.pageSize, beforeRequest: pause });
+      return { rows: toGscRows(site.id, await read(ROW_DIMENSIONS)), totals: toDayTotals(await read(["date"]), await read(["date", "device"])) };
+    };
+    let { rows, totals } = await readProperty(site.gscProperty);
+    const former = formerSource(site);
+    let formerMissing = false;
+    if (former) {
+      try {
+        const old = await readProperty(former.property);
+        rows = mergeGscRows([...rows, ...old.rows.map((r) => ({ ...r, page: remapFormerPage(r.page, former) }))]);
+        totals = mergeDayTotals(totals, old.totals);
+      } catch (err) {
+        // Propriété supprimée ou accès retiré : réessayer n'y change rien, et l'import du site ne doit pas s'arrêter pour elle.
+        if (!(err instanceof GscPropertyUnavailableError)) throw err;
+        formerMissing = true;
+        log(`site ${site.id} : ancienne propriété inaccessible, tranche lue sans elle`);
+      }
+    }
+    // Sans l'ancienne propriété, un jour déjà importé porte les chiffres des deux propriétés : le réécrire avec ceux de la seule
+    // propriété en vigueur les ferait baisser. Hors de la fenêtre quotidienne (où Google révise encore ses chiffres), ces jours
+    // sont laissés tels quels ; les jours jamais importés sont écrits normalement.
+    const kept = new Set<string>();
+    if (formerMissing) {
+      const recentFrom = shiftDays(range.to, -(DAILY_REIMPORT_DAYS - 1));
+      const known = await prisma.gscDay.findMany({ where: { siteId: site.id, device: "ALL", date: { gte: range.from, lt: recentFrom } }, select: { date: true } });
+      for (const k of known) kept.add(k.date);
+    }
 
     const byDay = new Map<string, GscRowData[]>();
     for (const r of rows) {
@@ -361,7 +410,9 @@ export function createGscImporter(deps: GscImportDeps = {}) {
         }
       }
     }
-    const days = [...new Set([...byDay.keys(), ...totals.keys()])].filter((d) => d >= range.from && d <= range.to).sort();
+    const inRange = [...new Set([...byDay.keys(), ...totals.keys()])].filter((d) => d >= range.from && d <= range.to).sort();
+    const days = inRange.filter((d) => !kept.has(d));
+    state.kept += inRange.length - days.length;
 
     let written = 0;
     for (const date of days) {
@@ -395,8 +446,9 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   }
 
   /** Une tentative : calcule la plage (reprise après la dernière date importée) puis importe tranche par tranche. */
-  async function attempt(client: GscClient, site: ReadySite, runId: string, kind: RunKind, state: { rows: number }): Promise<void> {
+  async function attempt(client: GscClient, site: ReadySite, runId: string, kind: RunKind, state: RunState): Promise<void> {
     const plan = await planRange(site.id, kind);
+    state.kept = 0;
     const chunks = plan.empty ? [] : kind === "BACKFILL" ? splitRange(plan.from, plan.to, chunkDays) : [{ from: plan.from, to: plan.to }];
     await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeFrom: plan.from, ...(kind === "DAILY" ? { rangeTo: plan.to } : {}), heartbeatAt: now() } });
     for (const chunk of chunks) {
@@ -405,6 +457,14 @@ export function createGscImporter(deps: GscImportDeps = {}) {
       await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeTo: chunk.to, rowCount: state.rows, heartbeatAt: now() } });
     }
     if (plan.empty) await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeTo: plan.to, heartbeatAt: now() } });
+    // Relecture demandée : faite. Effacée seulement si elle n'a pas été redemandée entre-temps pour un autre jour.
+    // Elle reste en attente si l'ancienne propriété, inaccessible, a fait laisser des jours tels quels : ces jours n'ont pas reçu
+    // les chiffres de la propriété en vigueur. Au-delà de trente jours, le jour demandé n'est plus à portée : elle est abandonnée.
+    if (plan.catchup) {
+      const stillOwed = state.kept > 0 && isIsoDate(plan.catchup) && plan.catchup >= shiftDays(plan.to, -30);
+      if (stillOwed) log(`site ${site.id} : relecture depuis le ${plan.catchup} gardée en attente (ancienne propriété inaccessible)`);
+      else await prisma.site.updateMany({ where: { id: site.id, gscCatchupFrom: plan.catchup }, data: { gscCatchupFrom: null } });
+    }
   }
 
   /** La collecte a-t-elle été annulée par un changement de propriété ? (erreur dédiée, ou journal disparu). Supprime alors sa ligne s'il en reste une. */
@@ -422,7 +482,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
 
   /** Les tentatives d'une collecte (3 au plus), jusqu'à SUCCESS ou FAILED. Ne lève pas pour une erreur d'import. */
   async function runSeries(client: GscClient, site: ReadySite, runId: string, kind: RunKind): Promise<{ rows: number; ok: boolean }> {
-    const state = { rows: 0 };
+    const state: RunState = { rows: 0, kept: 0 };
     for (let n = 1; n <= MAX_ATTEMPTS; n++) {
       try {
         await attempt(client, site, runId, kind, state);
@@ -461,7 +521,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     }
     if (!client) return summary;
 
-    const sites = await prisma.site.findMany({ where: { archivedAt: null, gscProperty: { not: null } }, select: { id: true, gscProperty: true }, orderBy: { createdAt: "asc" } });
+    const sites = await prisma.site.findMany({ where: { archivedAt: null, gscProperty: { not: null } }, select: { id: true, gscProperty: true, gscFormerProperty: true, domain: true }, orderBy: { createdAt: "asc" } });
     for (const s of sites) {
       const property = s.gscProperty?.trim();
       if (!property || inFlight.has(s.id)) continue;
@@ -469,7 +529,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
       try {
         if ((await gate(s.id, false)) !== "ok") continue;
         const run = await createRun(s.id);
-        const result = await runSeries(client, { id: s.id, gscProperty: property }, run.id, run.kind);
+        const result = await runSeries(client, { id: s.id, gscProperty: property, gscFormerProperty: s.gscFormerProperty, domain: s.domain }, run.id, run.kind);
         summary.sites++;
         summary.rows += result.rows;
         if (!result.ok) summary.failures++;
@@ -495,7 +555,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     inFlight.add(siteId);
     let handedOver = false;
     try {
-      const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, gscProperty: true, archivedAt: true } });
+      const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, gscProperty: true, gscFormerProperty: true, domain: true, archivedAt: true } });
       if (!site) return refuse("not-found");
       if (site.archivedAt) return refuse("archived");
       const property = site.gscProperty?.trim();
@@ -507,7 +567,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
 
       const run = await createRun(siteId);
       handedOver = true;
-      const job: Promise<void> = runSeries(client, { id: siteId, gscProperty: property }, run.id, run.kind)
+      const job: Promise<void> = runSeries(client, { id: siteId, gscProperty: property, gscFormerProperty: site.gscFormerProperty, domain: site.domain }, run.id, run.kind)
         .then(
           () => undefined,
           (err) => log(`site ${siteId} : erreur inattendue (${err instanceof Error ? err.name : "inconnue"})`),

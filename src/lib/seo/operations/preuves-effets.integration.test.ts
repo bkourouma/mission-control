@@ -500,3 +500,80 @@ describe("dossier et calendrier persistants", () => {
     ).toBe(4);
   });
 });
+
+describe("site qui a changé de domaine", () => {
+  const OLD_PAGE = "https://ancien-proof.example/tarifs";
+  const NEW_PAGE = "https://nouveau-proof.example/tarifs";
+
+  /** Un site, une recommandation enregistrée sous l'ancienne adresse, et 56 jours de données sous la nouvelle. */
+  async function moved(name: string, formerProperty: string | null) {
+    const p = db.prisma;
+    const site = await p.site.create({
+      data: {
+        name,
+        domain: "nouveau-proof.example",
+        scopeValue: "nouveau-proof.example",
+        gscProperty: "https://nouveau-proof.example/",
+        gscFormerProperty: formerProperty,
+      },
+    });
+    const rec = await p.seoRecommendation.create({
+      data: {
+        siteId: site.id,
+        fingerprint: `moved-${name}`,
+        title: "Réécrire la page des tarifs",
+        source: "AUDIT",
+        sourceRef: "missing_title",
+        kind: "CODE",
+        pageUrl: OLD_PAGE,
+      },
+    });
+    for (let i = 0; i < 56; i++) {
+      const date = new Date(at.getTime() - (i + 3) * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      await p.gscPageDay.createMany({
+        data: [
+          { siteId: site.id, date, page: NEW_PAGE, clicks: 10, impressions: 100, positionSum: 500 },
+          { siteId: site.id, date, page: "https://nouveau-proof.example/", clicks: 1, impressions: 10, positionSum: 30 },
+        ],
+      });
+    }
+    return { site, rec };
+  }
+
+  it("retrouve sous l'adresse en vigueur les données d'une page enregistrée sous l'ancienne adresse", async () => {
+    const { rec } = await moved("Déménagé", "https://ancien-proof.example/");
+    const baseline = await effects.captureOutcomeBaseline(rec.id, at);
+    const data = JSON.parse(baseline.snapshot) as { pageUrl: string; gsc: { clicks: number }[]; control: { clicks: number }[] };
+    expect(data.pageUrl).toBe(OLD_PAGE); // l'adresse enregistrée n'est pas réécrite
+    expect(data.gsc).toHaveLength(28);
+    expect(data.gsc.every((row) => row.clicks === 10)).toBe(true);
+    // Le groupe témoin ne contient que l'autre page, jamais la page mesurée.
+    expect(data.control).toHaveLength(28);
+    expect(data.control.every((row) => row.clicks === 1)).toBe(true);
+
+    const { getRecommendation } = await import("../superviseur/store");
+    const { buildRecommendationPriorities } = await import("./diagnostic");
+    const full = await getRecommendation(rec.id);
+    if (!full) throw new Error("Recommandation absente");
+    const result = (await buildRecommendationPriorities([full], at)).get(rec.id)!;
+    expect(result.diagnosis.evidence.map((e) => e.source)).toContain("GSC");
+    expect(result.diagnosis.missing).not.toContain("GSC_COMPARABLE_WINDOW_COVERAGE");
+  });
+
+  it("sans ancienne propriété, l'adresse est cherchée telle quelle", async () => {
+    const { rec } = await moved("Sans ancienne propriété", null);
+    const baseline = await effects.captureOutcomeBaseline(rec.id, at);
+    const data = JSON.parse(baseline.snapshot) as { gsc: unknown[]; control: unknown[] };
+    expect(data.gsc).toEqual([]);
+    expect(data.control).toHaveLength(56);
+
+    const { getRecommendation } = await import("../superviseur/store");
+    const { buildRecommendationPriorities } = await import("./diagnostic");
+    const full = await getRecommendation(rec.id);
+    if (!full) throw new Error("Recommandation absente");
+    const result = (await buildRecommendationPriorities([full], at)).get(rec.id)!;
+    expect(result.diagnosis.evidence.map((e) => e.source)).not.toContain("GSC");
+  });
+});

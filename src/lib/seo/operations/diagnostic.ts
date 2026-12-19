@@ -68,6 +68,7 @@ export function priorityScore(input: PriorityInput) {
   return { score: Math.round(score * 100) / 100, blocked: false };
 }
 import { prisma } from "@/lib/db";
+import { currentGscPage, GSC_PAGE_SITE_FIELDS } from "@/lib/seo/gsc-former-property";
 import type { Recommendation } from "../superviseur/types";
 import {
   diagnoseSources,
@@ -123,6 +124,12 @@ export async function buildRecommendationPriorities(
       select: { id: true, pageUrl: true },
     }),
   ]);
+  // Une recommandation née avant un changement de domaine porte l'ancienne adresse ; les données sont sous l'adresse en vigueur.
+  const site = await prisma.site.findUnique({
+    where: { id: siteId },
+    select: GSC_PAGE_SITE_FIELDS,
+  });
+  const gscPage = (url: string) => (site ? currentGscPage(url, site) : url);
   const day = (date: Date) => date.toISOString().slice(0, 10);
   const boundary = new Date(now.getTime() - 31 * 86_400_000);
   const end = new Date(now.getTime() - 3 * 86_400_000);
@@ -154,7 +161,7 @@ export async function buildRecommendationPriorities(
         where: {
           siteId,
           date: { gte: day(start), lte: day(end) },
-          ...(rec.pageUrl ? { page: rec.pageUrl } : {}),
+          ...(rec.pageUrl ? { page: gscPage(rec.pageUrl) } : {}),
         },
         select: {
           date: true,

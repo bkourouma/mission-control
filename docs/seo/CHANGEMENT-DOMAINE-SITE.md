@@ -190,14 +190,14 @@ Le script n'a pas de sens inverse. Le retour est la sauvegarde faite juste avant
 Les deux sites sont passés à leur nouveau domaine le 18 décembre 2026.
 
 ```sh
-docker exec mission-control npx tsx scripts/seo/changer-propriete-search-console.ts --site=cmvhona6x000f20n4dvwtrj2a --de=https://cliniquepro-web.allianceconsultants.net/ --vers=https://cliniquepro.cloud/ --depuis=2026-12-18
+docker exec mission-control npx tsx scripts/seo/changer-propriete-search-console.ts --site=cmvhona6x000f20n4dvwtrj2a --de=https://cliniquepro-web.allianceconsultants.net/ --vers=sc-domain:cliniquepro.cloud --depuis=2026-12-18
 ```
 
 ```sh
-docker exec mission-control npx tsx scripts/seo/changer-propriete-search-console.ts --site=cmvhona72000g20n4yo16hzha --de=https://ecoledigitale.allianceconsultants.net/ --vers=https://ecoledigitale.cloud/ --depuis=2026-12-18
+docker exec mission-control npx tsx scripts/seo/changer-propriete-search-console.ts --site=cmvhona72000g20n4yo16hzha --de=https://ecoledigitale.allianceconsultants.net/ --vers=sc-domain:ecoledigitale.cloud --depuis=2026-12-18
 ```
 
-Si la nouvelle propriété est de type domaine, remplacez `--vers` par `sc-domain:cliniquepro.cloud` ou `sc-domain:ecoledigitale.cloud`.
+Les deux nouvelles propriétés sont de type domaine. Le 19 décembre 2026, le compte de service lisait déjà les deux nouvelles et les deux anciennes.
 
 ### Bing
 

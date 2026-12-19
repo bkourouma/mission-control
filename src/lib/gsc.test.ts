@@ -114,7 +114,7 @@ describe("propriété refusée ou inconnue", () => {
 
   it("un 403 de quota ou d'API désactivée n'est pas un refus de la propriété", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    for (const reason of ["quotaExceeded", "rateLimitExceeded", "accessNotConfigured"]) {
+    for (const reason of ["quotaExceeded", "rateLimitExceeded", "dailyLimitExceeded", "userRateLimitExceeded", "accessNotConfigured"]) {
       const client = createGscClient({ clientEmail: SA, privateKey: KEY }, async () => {
         throw { response: { status: 403, data: { error: { errors: [{ reason }], message: "détail" } } }, message: "détail" };
       });

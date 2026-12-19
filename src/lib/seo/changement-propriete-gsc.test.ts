@@ -7,6 +7,10 @@ interface Etat {
   runs: { source: string; attempts: number; status: string; startedAt: Date; heartbeatAt: Date | null }[];
   lisibles: string[] | null;
   lignesAnciennes: number;
+  /** Lignes de l'agrégat par page encore sous l'ancien préfixe. */
+  agregatsAnciens: number;
+  /** Fait échouer le recalcul des agrégats (processus tué, base verrouillée). */
+  agregatsEnPanne?: boolean;
   reecritures: [string, string][];
   agregats: number;
   /** Simule un changement fait par l'écran entre la lecture et l'écriture. */
@@ -23,6 +27,7 @@ function etat(over: Partial<Etat> = {}): Etat {
     runs: [],
     lisibles: [ANCIENNE, NOUVELLE],
     lignesAnciennes: 1200,
+    agregatsAnciens: 80,
     reecritures: [],
     agregats: 0,
     ...over,
@@ -49,6 +54,7 @@ function deps(e: Etat): ChangementProprieteDeps {
     db,
     proprietesLisibles: async () => e.lisibles,
     compterPages: async () => e.lignesAnciennes,
+    compterPagesAgregees: async () => e.agregatsAnciens,
     reecrirePages: async (_siteId, ancien, nouveau) => {
       e.reecritures.push([ancien, nouveau]);
       const n = e.lignesAnciennes;
@@ -56,7 +62,9 @@ function deps(e: Etat): ChangementProprieteDeps {
       return n;
     },
     reconstruireAgregats: async () => {
+      if (e.agregatsEnPanne) throw new Error("base verrouillée");
       e.agregats++;
+      e.agregatsAnciens = 0;
     },
     maintenant: () => MAINTENANT,
   };
@@ -112,7 +120,7 @@ describe("écriture", () => {
   });
 
   it("ne touche à aucune ligne quand le site n'a pas d'historique, mais change la propriété", async () => {
-    const e = etat({ lignesAnciennes: 0 });
+    const e = etat({ lignesAnciennes: 0, agregatsAnciens: 0 });
     const bilan = await lancer(e);
     expect(bilan.ecrit).toBe(true);
     expect(e.site?.gscProperty).toBe(NOUVELLE);
@@ -132,7 +140,7 @@ describe("écriture", () => {
   });
 
   it("termine une réécriture restée en chemin sans retoucher le site", async () => {
-    const e = etat({ lignesAnciennes: 300 });
+    const e = etat({ lignesAnciennes: 300, agregatsAnciens: 20 });
     e.site!.gscProperty = NOUVELLE;
     e.site!.gscFormerProperty = ANCIENNE;
     const bilan = await lancer(e);
@@ -140,6 +148,30 @@ describe("écriture", () => {
     expect(bilan.ecrit).toBe(true);
     expect(bilan.operations.map((o) => o.cible)).toEqual(["Lignes Search Console", "Agrégats Search Console"]);
     expect(e.reecritures).toHaveLength(1);
+  });
+
+  it("arrêté après la réécriture des pages et avant le recalcul des agrégats : relancé, il refait les agrégats", async () => {
+    const e = etat({ agregatsEnPanne: true });
+    await expect(lancer(e)).rejects.toThrow("base verrouillée");
+    // Les pages sont réécrites, les agrégats portent encore l'ancienne adresse.
+    expect(e).toMatchObject({ lignesAnciennes: 0, agregatsAnciens: 80, agregats: 0 });
+
+    e.agregatsEnPanne = false;
+    const simulation = await lancer(e, { seche: true });
+    expect(simulation.operations.map((o) => [o.cible, o.lignes])).toEqual([["Agrégats Search Console", 80]]);
+    expect(e.agregats).toBe(0);
+
+    const bilan = await lancer(e);
+    expect(bilan).toMatchObject({ refus: [], ecrit: true });
+    expect(e).toMatchObject({ agregats: 1, agregatsAnciens: 0 });
+    expect(e.reecritures).toHaveLength(1); // les pages ne sont pas réécrites une seconde fois
+    expect(await lancer(e)).toMatchObject({ refus: [], ecrit: false, operations: [] });
+  });
+
+  it("prévient, pour une nouvelle propriété de domaine, qu'un site servi sous « www. » aurait deux adresses par page", async () => {
+    const e = etat({ lisibles: [ANCIENNE, "sc-domain:nouveau.exemple"] });
+    expect((await lancer(e, { nouvelle: "sc-domain:nouveau.exemple", seche: true })).avertissements.join(" ")).toContain("https://www.nouveau.exemple/");
+    expect((await lancer(etat(), { seche: true })).avertissements.join(" ")).not.toContain("www.");
   });
 
   it("signale sans refuser une ancienne propriété que le compte de service ne lit plus", async () => {

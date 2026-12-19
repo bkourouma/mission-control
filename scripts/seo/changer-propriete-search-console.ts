@@ -11,7 +11,7 @@ import "dotenv/config";
 // À lancer après scripts/seo/changer-domaine-site.ts. Notice : docs/seo/CHANGEMENT-DOMAINE-SITE.md
 import { listProperties, sharedGscClient } from "@/lib/gsc";
 import { prisma } from "@/lib/db";
-import { changerProprieteSearchConsole, compterPagesSousPrefixe, reecrirePagesSousPrefixe } from "@/lib/seo/changement-propriete-gsc";
+import { changerProprieteSearchConsole, compterPagesAgregeesSousPrefixe, compterPagesSousPrefixe, reecrirePagesSousPrefixe } from "@/lib/seo/changement-propriete-gsc";
 import { rebuildGscAggregates } from "@/lib/seo/gsc-aggregates";
 
 const arg = (nom: string): string | null => {
@@ -42,6 +42,7 @@ async function main(): Promise<void> {
         return (await listProperties(client)).filter((p) => p.permissionLevel !== "siteUnverifiedUser").map((p) => p.siteUrl);
       },
       compterPages: (id, prefixe) => compterPagesSousPrefixe(prisma, id, prefixe),
+      compterPagesAgregees: (id, prefixe) => compterPagesAgregeesSousPrefixe(prisma, id, prefixe),
       reecrirePages: (id, ancienPrefixe, nouveauPrefixe) => reecrirePagesSousPrefixe(prisma, id, ancienPrefixe, nouveauPrefixe),
       reconstruireAgregats: async (id) => {
         await rebuildGscAggregates(id);

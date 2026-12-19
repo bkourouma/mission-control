@@ -16,7 +16,8 @@ import { isRunAlive } from "@/lib/seo/sync-liveness";
  *  - avec `depuis` (le jour où le nouveau domaine a été mis en ligne), la collecte suivante relit les deux propriétés à partir
  *    de ce jour (`Site.gscCatchupFrom`) : rien ne manque, même si le changement est fait plusieurs jours après.
  *
- * Rien n'est écrit tant que `seche` est vrai. Relancé, il ne refait rien, ou termine une réécriture restée en chemin.
+ * Rien n'est écrit tant que `seche` est vrai. Relancé, il ne refait rien, ou termine ce qui est resté en chemin : la réécriture
+ * des pages, ou le recalcul des agrégats s'ils portent encore l'ancienne adresse.
  * Le domaine du site doit déjà être le nouveau (scripts/seo/changer-domaine-site.ts).
  */
 
@@ -28,6 +29,8 @@ export interface ChangementProprieteDeps {
   proprietesLisibles: () => Promise<string[] | null>;
   /** Nombre de lignes détaillées du site dont la page commence par ce préfixe. */
   compterPages: (siteId: string, prefixe: string) => Promise<number>;
+  /** Nombre de lignes de l'agrégat par page du site dont la page commence par ce préfixe. */
+  compterPagesAgregees: (siteId: string, prefixe: string) => Promise<number>;
   /** Ramène les pages du site d'un préfixe à l'autre ; rend le nombre de lignes réécrites. */
   reecrirePages: (siteId: string, ancienPrefixe: string, nouveauPrefixe: string) => Promise<number>;
   /** Recalcule les agrégats du site depuis ses lignes détaillées. */
@@ -148,6 +151,8 @@ export async function changerProprieteSearchConsole(opts: {
   if (bilan.refus.length > 0) return bilan;
 
   const aReecrire = await deps.compterPages(siteId, source.oldPrefix);
+  // Agrégats encore sous l'ancienne adresse alors que les lignes n'y sont plus : un passage précédent s'est arrêté avant leur recalcul.
+  const agregatsEnRetard = aReecrire === 0 ? await deps.compterPagesAgregees(siteId, source.oldPrefix) : 0;
   // Relecture : redemandée seulement si elle n'attend pas déjà pour ce même jour.
   const relecture = depuis && site.gscCatchupFrom !== depuis ? depuis : null;
   if (!dejaFait) bilan.operations.push({ cible: "Site", lignes: 1, detail: `propriété Search Console ${ancienne} -> ${nouvelle} ; l'ancienne reste lue en complément` });
@@ -155,12 +160,17 @@ export async function changerProprieteSearchConsole(opts: {
   if (aReecrire > 0) {
     bilan.operations.push({ cible: "Lignes Search Console", lignes: aReecrire, detail: `page ramenée de ${source.oldPrefix} à ${source.newPrefix} (aucun chiffre ne change)` });
     bilan.operations.push({ cible: "Agrégats Search Console", lignes: 1, detail: "recalculés depuis les lignes du site" });
-  }
+  } else if (agregatsEnRetard > 0)
+    bilan.operations.push({ cible: "Agrégats Search Console", lignes: agregatsEnRetard, detail: `encore sous ${source.oldPrefix} : recalculés depuis les lignes du site` });
   if (bilan.operations.length === 0) {
     bilan.avertissements.push("Rien à changer : le site porte déjà la nouvelle propriété et ses pages sont sous la nouvelle adresse.");
     return bilan;
   }
   if (!dejaFait) bilan.avertissements.push("L'historique importé est gardé : aucune ligne n'est effacée, aucun chiffre ne change.");
+  if (!dejaFait && nouvelle.startsWith("sc-domain:"))
+    bilan.avertissements.push(
+      `Les pages de l'ancienne propriété sont ramenées sous ${source.newPrefix}. Si le site est servi sous « www. », utilisez plutôt la propriété « https://www.${domaine}/ » : sinon une même page aurait deux adresses, donc deux histoires.`,
+    );
   if (relecture && relecture < shiftDays(aujourdhui, -30))
     bilan.avertissements.push(`Le ${relecture} remonte à plus de trente jours : la relecture couvre les trente derniers jours disponibles seulement.`);
   if (!dejaFait && !depuis)
@@ -185,8 +195,8 @@ export async function changerProprieteSearchConsole(opts: {
     const reecrites = await deps.reecrirePages(siteId, source.oldPrefix, source.newPrefix);
     const ligne = bilan.operations.find((o) => o.cible === "Lignes Search Console");
     if (ligne) ligne.lignes = reecrites;
-    await deps.reconstruireAgregats(siteId);
   }
+  if (aReecrire > 0 || agregatsEnRetard > 0) await deps.reconstruireAgregats(siteId);
   bilan.ecrit = true;
   return bilan;
 }
@@ -201,6 +211,12 @@ const finDePrefixe = (prefixe: string): string => prefixe.slice(0, -1) + String.
 /** Lignes détaillées du site dont la page commence exactement par ce préfixe (index site, page, jour). */
 export async function compterPagesSousPrefixe(db: BaseBrute, siteId: string, prefixe: string): Promise<number> {
   const lignes = await db.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n FROM "GscRow" WHERE "siteId" = ${siteId} AND "page" >= ${prefixe} AND "page" < ${finDePrefixe(prefixe)}`;
+  return Number(lignes[0]?.n ?? 0);
+}
+
+/** Lignes de l'agrégat par page du site dont la page commence exactement par ce préfixe. */
+export async function compterPagesAgregeesSousPrefixe(db: BaseBrute, siteId: string, prefixe: string): Promise<number> {
+  const lignes = await db.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n FROM "GscPageDay" WHERE "siteId" = ${siteId} AND "page" >= ${prefixe} AND "page" < ${finDePrefixe(prefixe)}`;
   return Number(lignes[0]?.n ?? 0);
 }
 

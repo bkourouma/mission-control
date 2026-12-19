@@ -148,6 +148,7 @@ const realDeps = (lisibles: string[] | null = [OLD, NEW]): import("@/lib/seo/cha
   db: db.prisma,
   proprietesLisibles: async () => lisibles,
   compterPages: (id, prefixe) => chg.compterPagesSousPrefixe(db.prisma, id, prefixe),
+  compterPagesAgregees: (id, prefixe) => chg.compterPagesAgregeesSousPrefixe(db.prisma, id, prefixe),
   reecrirePages: (id, a, b) => chg.reecrirePagesSousPrefixe(db.prisma, id, a, b),
   reconstruireAgregats: async (id) => {
     await agg.rebuildGscAggregates(id);
@@ -297,6 +298,23 @@ describe("relecture demandée depuis un jour donné", () => {
     expect(await clicks("2026-10-09")).toEqual([[1], 2]); // jamais importé : écrit avec la propriété en vigueur
     expect(await clicks("2026-10-11")).toEqual([[1], 2]);
     expect(await clicks("2026-10-16")).toEqual([[1], 2]); // dans la fenêtre quotidienne : révisé comme d'habitude
+    // Le 10 octobre n'a pas reçu les chiffres de la propriété en vigueur : la relecture reste due.
+    expect(await catchupOf(site.id)).toBe("2026-10-09");
+    expect(logs.join("\n")).toContain("gardée en attente");
+
+    // L'ancienne propriété redevient lisible : la relecture est faite avec les deux propriétés, puis effacée.
+    const back = fakeGoogle();
+    expect((await importer(back).requestGscSync(site.id)).started).toBe(true);
+    await vi.waitFor(async () => expect(await catchupOf(site.id)).toBeNull());
+    await vi.waitFor(async () => expect(await db.prisma.seoSyncRun.count({ where: { siteId: site.id, kind: "DAILY", status: "SUCCESS" } })).toBe(2));
+    expect(rangesOf(back)).toEqual([`${NEW} 2026-10-09→${END}`, `${OLD} 2026-10-09→${END}`]);
+    expect(await clicks("2026-10-10")).toEqual([[2, 4], 10]);
+  });
+
+  it("sans l'ancienne propriété, une relecture dont le jour n'est plus à portée est abandonnée", async () => {
+    const site = await makeSite({ gscFormerProperty: OLD, gscCatchupFrom: "2026-08-01" });
+    await db.prisma.gscDay.create({ data: { siteId: site.id, date: "2026-10-01", device: "ALL", clicks: 10, impressions: 100, ctr: 0.1, position: 8 } });
+    expect(await importer(fakeGoogle({ oldStatus: 403 })).runGscImports()).toMatchObject({ sites: 1, failures: 0 });
     expect(await catchupOf(site.id)).toBeNull();
   });
 
@@ -387,6 +405,29 @@ describe("changement de propriété sans perte", () => {
     expect(await db.prisma.gscPageDay.count({ where: { siteId: site.id, page: `${NEW}tarifs`, date: { gte: "2026-10-05", lte: END } } })).toBe(14);
     // L'historique plus ancien n'a pas bougé.
     expect(await db.prisma.gscRow.count({ where: { siteId: site.id, date: { lt: "2026-10-05" } } })).toBe(9);
+  });
+
+  it("arrêté avant le recalcul des agrégats : relancé, il les remet sous la nouvelle adresse", async () => {
+    const site = await makeSite({ gscProperty: OLD });
+    const days = await seedHistory(site.id);
+    // Le site a changé de propriété et toutes les pages sont réécrites, mais les agrégats n'ont pas été recalculés.
+    await db.prisma.site.update({ where: { id: site.id }, data: { gscProperty: NEW, gscFormerProperty: OLD } });
+    await chg.reecrirePagesSousPrefixe(db.prisma, site.id, OLD, NEW);
+    expect(await db.prisma.gscPageDay.count({ where: { siteId: site.id, page: { startsWith: OLD } } })).toBe(6);
+
+    const simulation = await chg.changerProprieteSearchConsole({ deps: realDeps(), siteId: site.id, ancienne: OLD, nouvelle: NEW, seche: true });
+    expect(simulation.operations.map((o) => [o.cible, o.lignes])).toEqual([["Agrégats Search Console", 6]]);
+
+    const bilan = await chg.changerProprieteSearchConsole({ deps: realDeps(), siteId: site.id, ancienne: OLD, nouvelle: NEW, seche: false });
+    expect(bilan).toMatchObject({ refus: [], ecrit: true });
+    expect(await db.prisma.gscPageDay.count({ where: { siteId: site.id, page: { startsWith: OLD } } })).toBe(0);
+    const pages = await db.prisma.gscPageDay.findMany({ where: { siteId: site.id, date: days[0] }, orderBy: { page: "asc" } });
+    expect(pages.map((p) => [p.page, p.clicks])).toEqual([
+      ["https://ancien.exemple.autre/tarifs", 1],
+      [`${NEW}blog/guide?page=2`, 1],
+      [`${NEW}tarifs`, 4],
+    ]);
+    expect(await chg.changerProprieteSearchConsole({ deps: realDeps(), siteId: site.id, ancienne: OLD, nouvelle: NEW, seche: false })).toMatchObject({ refus: [], ecrit: false, operations: [] });
   });
 
   it("reprend une réécriture restée en chemin", async () => {

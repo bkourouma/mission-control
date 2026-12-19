@@ -94,6 +94,8 @@ export interface SyncRequestResult {
 
 type RunKind = "BACKFILL" | "DAILY";
 type ReadySite = { id: string; gscProperty: string; domain?: string | null; gscFormerProperty?: string | null };
+/** Compteurs d'une collecte. `kept` : jours laissés tels quels à la dernière tentative, faute d'ancienne propriété lisible. */
+type RunState = { rows: number; kept: number };
 
 // ── Logique pure ─────────────────────────────────────────────
 
@@ -358,7 +360,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   }
 
   /** Importe une tranche. Chaque jour est écrit dans sa propre transaction : lignes remplacées, puis agrégats, puis GscDay en dernier. */
-  async function importChunk(client: GscClient, site: ReadySite, runId: string, range: DateRange, state: { rows: number }): Promise<number> {
+  async function importChunk(client: GscClient, site: ReadySite, runId: string, range: DateRange, state: RunState): Promise<number> {
     const readProperty = async (property: string) => {
       const read = (dimensions: string[]) =>
         searchAnalyticsPaged(client, property, { startDate: range.from, endDate: range.to, dimensions, pageSize: deps.pageSize, beforeRequest: pause });
@@ -408,7 +410,9 @@ export function createGscImporter(deps: GscImportDeps = {}) {
         }
       }
     }
-    const days = [...new Set([...byDay.keys(), ...totals.keys()])].filter((d) => d >= range.from && d <= range.to && !kept.has(d)).sort();
+    const inRange = [...new Set([...byDay.keys(), ...totals.keys()])].filter((d) => d >= range.from && d <= range.to).sort();
+    const days = inRange.filter((d) => !kept.has(d));
+    state.kept += inRange.length - days.length;
 
     let written = 0;
     for (const date of days) {
@@ -442,8 +446,9 @@ export function createGscImporter(deps: GscImportDeps = {}) {
   }
 
   /** Une tentative : calcule la plage (reprise après la dernière date importée) puis importe tranche par tranche. */
-  async function attempt(client: GscClient, site: ReadySite, runId: string, kind: RunKind, state: { rows: number }): Promise<void> {
+  async function attempt(client: GscClient, site: ReadySite, runId: string, kind: RunKind, state: RunState): Promise<void> {
     const plan = await planRange(site.id, kind);
+    state.kept = 0;
     const chunks = plan.empty ? [] : kind === "BACKFILL" ? splitRange(plan.from, plan.to, chunkDays) : [{ from: plan.from, to: plan.to }];
     await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeFrom: plan.from, ...(kind === "DAILY" ? { rangeTo: plan.to } : {}), heartbeatAt: now() } });
     for (const chunk of chunks) {
@@ -453,7 +458,13 @@ export function createGscImporter(deps: GscImportDeps = {}) {
     }
     if (plan.empty) await prisma.seoSyncRun.update({ where: { id: runId }, data: { rangeTo: plan.to, heartbeatAt: now() } });
     // Relecture demandée : faite. Effacée seulement si elle n'a pas été redemandée entre-temps pour un autre jour.
-    if (plan.catchup) await prisma.site.updateMany({ where: { id: site.id, gscCatchupFrom: plan.catchup }, data: { gscCatchupFrom: null } });
+    // Elle reste en attente si l'ancienne propriété, inaccessible, a fait laisser des jours tels quels : ces jours n'ont pas reçu
+    // les chiffres de la propriété en vigueur. Au-delà de trente jours, le jour demandé n'est plus à portée : elle est abandonnée.
+    if (plan.catchup) {
+      const stillOwed = state.kept > 0 && isIsoDate(plan.catchup) && plan.catchup >= shiftDays(plan.to, -30);
+      if (stillOwed) log(`site ${site.id} : relecture depuis le ${plan.catchup} gardée en attente (ancienne propriété inaccessible)`);
+      else await prisma.site.updateMany({ where: { id: site.id, gscCatchupFrom: plan.catchup }, data: { gscCatchupFrom: null } });
+    }
   }
 
   /** La collecte a-t-elle été annulée par un changement de propriété ? (erreur dédiée, ou journal disparu). Supprime alors sa ligne s'il en reste une. */
@@ -471,7 +482,7 @@ export function createGscImporter(deps: GscImportDeps = {}) {
 
   /** Les tentatives d'une collecte (3 au plus), jusqu'à SUCCESS ou FAILED. Ne lève pas pour une erreur d'import. */
   async function runSeries(client: GscClient, site: ReadySite, runId: string, kind: RunKind): Promise<{ rows: number; ok: boolean }> {
-    const state = { rows: 0 };
+    const state: RunState = { rows: 0, kept: 0 };
     for (let n = 1; n <= MAX_ATTEMPTS; n++) {
       try {
         await attempt(client, site, runId, kind, state);

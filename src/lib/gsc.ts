@@ -84,7 +84,7 @@ function isPropertyRefusal(err: unknown): boolean {
   const data = e?.response?.data;
   const detail = typeof data === "object" && data ? data.error : undefined;
   const reason = typeof detail === "object" && detail ? `${detail.errors?.[0]?.reason ?? ""} ${detail.status ?? ""} ${detail.message ?? ""}` : "";
-  return !/quota|rate ?limit|accessnotconfigured|service_disabled|has not been used|is disabled/i.test(reason);
+  return !/quota|rate ?limit|limit ?exceeded|accessnotconfigured|service_disabled|has not been used|is disabled/i.test(reason);
 }
 
 /**

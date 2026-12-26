@@ -11,7 +11,7 @@ import { findBlogProfile } from "@/lib/seo/superviseur/blog/site-profiles";
  *
  * Ce qui change : le domaine et la valeur de portée du site, le domaine de sa source de formulaires, le domaine recopié sur ses
  * mots-clés, et les ADRESSES DE RÉGLAGE encore écrites sous l'ancien domaine (page cible des mots-clés, pages clés contrôlées
- * après une mise en ligne, pages surveillées). L'HISTORIQUE n'est jamais réécrit : relevés, Search Console, audits, recommandations
+ * après une mise en ligne, pages surveillées, adresse inspectée par une collecte planifiée). L'HISTORIQUE n'est jamais réécrit : relevés, Search Console, audits, recommandations
  * gardent les adresses de leur époque.
  *
  * Ce qui ne change PAS ici : la propriété Search Console (elle se change ensuite, sans perdre l'historique importé, avec
@@ -21,7 +21,7 @@ import { findBlogProfile } from "@/lib/seo/superviseur/blog/site-profiles";
 
 export type PorteeDomaine = "DOMAIN" | "SUBDOMAIN";
 
-export type ChangementDomaineDb = Pick<PrismaClient, "site" | "siteFormSource" | "seoKeyword" | "autopilotSitePolicy" | "seoAutopilot" | "seoPageWatch" | "$transaction">;
+export type ChangementDomaineDb = Pick<PrismaClient, "site" | "siteFormSource" | "seoKeyword" | "autopilotSitePolicy" | "seoAutopilot" | "seoPageWatch" | "seoCollectionSchedule" | "$transaction">;
 
 export interface OptionsChangementDomaine {
   db: ChangementDomaineDb;
@@ -101,6 +101,26 @@ export function pagesClesSurNouveauDomaine(json: string | null, ancien: string, 
   return reecrites > 0 ? { json: JSON.stringify(sortie), reecrites } : null;
 }
 
+/**
+ * Réglage d'une collecte planifiée (JSON : objet) dont l'adresse (`url` : la page inspectée chaque semaine dans Search Console)
+ * est réécrite sous le nouveau domaine ; null si rien ne change ou si le JSON est illisible. Les autres réglages sont gardés.
+ * Laissée sous l'ancien domaine, cette adresse sort de la propriété Search Console du site et l'inspection échoue.
+ */
+export function reglageCollecteSurNouveauDomaine(json: string | null, ancien: string, nouveau: string): string | null {
+  if (!json) return null;
+  let reglage: unknown;
+  try {
+    reglage = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (!reglage || typeof reglage !== "object" || Array.isArray(reglage)) return null;
+  const url = (reglage as Record<string, unknown>).url;
+  if (typeof url !== "string") return null;
+  const neuve = adresseSurNouveauDomaine(url, ancien, nouveau);
+  return neuve === null ? null : JSON.stringify({ ...reglage, url: neuve });
+}
+
 /** Hôte (sans « www. ») d'une propriété Search Console « préfixe d'URL » ou « sc-domain: » ; null si illisible. */
 function hoteDePropriete(propriete: string): string | null {
   const texte = propriete.trim();
@@ -123,6 +143,7 @@ interface Plan {
   autopiloteAncien: boolean;
   pagesSurveillees: { id: string; url: string }[];
   pagesSurveilleesEnDouble: string[];
+  collectesPlanifiees: { id: string; payload: string }[];
 }
 
 /**
@@ -180,6 +201,7 @@ export async function changerDomaineSite(opts: OptionsChangementDomaine): Promis
   const autopilote = site.umamiWebsiteId ? await db.seoAutopilot.findUnique({ where: { siteId: site.umamiWebsiteId }, select: { siteDomain: true } }) : null;
   const surveillees = await db.seoPageWatch.findMany({ where: { siteId: site.id }, select: { id: true, url: true } });
   const urlsSurveillees = new Set(surveillees.map((p) => p.url));
+  const planifiees = await db.seoCollectionSchedule.findMany({ where: { siteId: site.id }, select: { id: true, payload: true } });
 
   const plan: Plan = {
     site: { id: site.id, domaine: site.domain, portee: site.scope, valeurPortee: site.scopeValue },
@@ -192,7 +214,12 @@ export async function changerDomaineSite(opts: OptionsChangementDomaine): Promis
     autopiloteAncien: autopilote?.siteDomain === ancien,
     pagesSurveillees: [],
     pagesSurveilleesEnDouble: [],
+    collectesPlanifiees: [],
   };
+  for (const c of planifiees) {
+    const payload = reglageCollecteSurNouveauDomaine(c.payload, ancien, nouveau);
+    if (payload !== null) plan.collectesPlanifiees.push({ id: c.id, payload });
+  }
   for (const m of motsCles) {
     const page = m.page ? adresseSurNouveauDomaine(m.page, ancien, nouveau) : null;
     if (page !== null) plan.motsClesPage.push({ id: m.id, page });
@@ -220,6 +247,7 @@ export async function changerDomaineSite(opts: OptionsChangementDomaine): Promis
   ajouter("Ancien pilote automatique", plan.autopiloteAncien ? 1 : 0, `domaine recopié ${ancien} -> ${nouveau}`);
   ajouter("Pages surveillées", plan.pagesSurveillees.length, "adresse réécrite sous le nouveau domaine (suivi conservé)");
   ajouter("Pages surveillées en double", plan.pagesSurveilleesEnDouble.length, "ligne de l'ancien domaine retirée : la même page est déjà surveillée sous le nouveau");
+  ajouter("Collectes planifiées", plan.collectesPlanifiees.length, "adresse inspectée chaque semaine dans Search Console réécrite sous le nouveau domaine");
 
   if (site.scope === "SUBDOMAIN" && !opts.portee)
     bilan.avertissements.push(
@@ -250,6 +278,7 @@ export async function changerDomaineSite(opts: OptionsChangementDomaine): Promis
     if (plan.autopiloteAncien && plan.cleUmami) await tx.seoAutopilot.update({ where: { siteId: plan.cleUmami }, data: { siteDomain: nouveau } });
     if (plan.pagesSurveilleesEnDouble.length > 0) await tx.seoPageWatch.deleteMany({ where: { id: { in: plan.pagesSurveilleesEnDouble } } });
     for (const p of plan.pagesSurveillees) await tx.seoPageWatch.update({ where: { id: p.id }, data: { url: p.url } });
+    for (const c of plan.collectesPlanifiees) await tx.seoCollectionSchedule.update({ where: { id: c.id }, data: { payload: c.payload } });
   });
   bilan.ecrit = true;
   return bilan;

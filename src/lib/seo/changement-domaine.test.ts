@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adresseSurNouveauDomaine, changerDomaineSite, pagesClesSurNouveauDomaine, type ChangementDomaineDb } from "@/lib/seo/changement-domaine";
+import { adresseSurNouveauDomaine, changerDomaineSite, pagesClesSurNouveauDomaine, reglageCollecteSurNouveauDomaine, type ChangementDomaineDb } from "@/lib/seo/changement-domaine";
 
 const ANCIEN = "cliniquepro-web.allianceconsultants.net";
 const NOUVEAU = "cliniquepro.cloud";
@@ -11,6 +11,7 @@ interface Etat {
   politiques: { siteId: string; keyPages: string | null }[];
   autopilotes: { siteId: string; siteDomain: string }[];
   surveillees: { id: string; siteId: string; url: string }[];
+  planifiees: { id: string; siteId: string; kind: string; payload: string }[];
   transactions: number;
 }
 
@@ -34,6 +35,11 @@ function etatClinique(): Etat {
       { id: "w2", siteId: "site-clinique", url: `https://${ANCIEN}/tarifs` },
       { id: "w3", siteId: "site-clinique", url: `https://${NOUVEAU}/tarifs` },
       { id: "w-immo", siteId: "site-immo", url: "https://immotopia.cloud/" },
+    ],
+    planifiees: [
+      { id: "c1", siteId: "site-clinique", kind: "URL_INSPECTION", payload: JSON.stringify({ url: `https://${ANCIEN}/` }) },
+      { id: "c2", siteId: "site-clinique", kind: "PAGE_PROBE", payload: JSON.stringify({ renderJavaScript: true }) },
+      { id: "c-immo", siteId: "site-immo", kind: "URL_INSPECTION", payload: JSON.stringify({ url: "https://immotopia.cloud/" }) },
     ],
     transactions: 0,
   };
@@ -75,6 +81,10 @@ function fausseBase(etat: Etat): ChangementDomaineDb {
         etat.surveillees = etat.surveillees.filter((p) => !where.id.in.includes(p.id));
       },
       update: async ({ where, data }: { where: { id: string }; data: Where }) => Object.assign(etat.surveillees.find((p) => p.id === where.id)!, data),
+    },
+    seoCollectionSchedule: {
+      findMany: async ({ where }: { where: { siteId: string } }) => etat.planifiees.filter((c) => c.siteId === where.siteId),
+      update: async ({ where, data }: { where: { id: string }; data: Where }) => Object.assign(etat.planifiees.find((c) => c.id === where.id)!, data),
     },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
       etat.transactions++;
@@ -120,6 +130,24 @@ describe("pagesClesSurNouveauDomaine", () => {
   });
 });
 
+describe("reglageCollecteSurNouveauDomaine", () => {
+  it("réécrit l'adresse inspectée et garde les autres réglages", () => {
+    expect(JSON.parse(reglageCollecteSurNouveauDomaine(JSON.stringify({ url: `https://${ANCIEN}/`, origine: "accueil" }), ANCIEN, NOUVEAU)!)).toEqual({ url: `https://${NOUVEAU}/`, origine: "accueil" });
+    expect(JSON.parse(reglageCollecteSurNouveauDomaine(JSON.stringify({ url: `https://www.${ANCIEN}/tarifs` }), ANCIEN, NOUVEAU)!)).toEqual({ url: `https://${NOUVEAU}/tarifs` });
+  });
+
+  it("rend null quand rien ne change ou que la valeur est illisible", () => {
+    expect(reglageCollecteSurNouveauDomaine(JSON.stringify({ url: `https://${NOUVEAU}/` }), ANCIEN, NOUVEAU)).toBeNull();
+    expect(reglageCollecteSurNouveauDomaine(JSON.stringify({ url: "https://immotopia.cloud/" }), ANCIEN, NOUVEAU)).toBeNull();
+    expect(reglageCollecteSurNouveauDomaine(JSON.stringify({ renderJavaScript: true }), ANCIEN, NOUVEAU)).toBeNull();
+    expect(reglageCollecteSurNouveauDomaine(JSON.stringify({ url: 12 }), ANCIEN, NOUVEAU)).toBeNull();
+    expect(reglageCollecteSurNouveauDomaine(JSON.stringify([`https://${ANCIEN}/`]), ANCIEN, NOUVEAU)).toBeNull();
+    expect(reglageCollecteSurNouveauDomaine("{}", ANCIEN, NOUVEAU)).toBeNull();
+    expect(reglageCollecteSurNouveauDomaine("pas du json", ANCIEN, NOUVEAU)).toBeNull();
+    expect(reglageCollecteSurNouveauDomaine(null, ANCIEN, NOUVEAU)).toBeNull();
+  });
+});
+
 describe("changerDomaineSite", () => {
   it("simulation : décrit tout ce qui changerait et n'écrit rien", async () => {
     const etat = etatClinique();
@@ -136,6 +164,7 @@ describe("changerDomaineSite", () => {
       ["Ancien pilote automatique", 1],
       ["Pages surveillées", 1],
       ["Pages surveillées en double", 1],
+      ["Collectes planifiées", 1],
     ]);
     expect(JSON.stringify(etat)).toBe(avant);
   });
@@ -167,6 +196,12 @@ describe("changerDomaineSite", () => {
       ["w3", `https://${NOUVEAU}/tarifs`],
       ["w-immo", "https://immotopia.cloud/"],
     ]);
+    // L'inspection hebdomadaire suit le site ; les autres collectes planifiées et celles des autres sites ne bougent pas.
+    expect(etat.planifiees.map((c) => [c.id, JSON.parse(c.payload)])).toEqual([
+      ["c1", { url: `https://${NOUVEAU}/` }],
+      ["c2", { renderJavaScript: true }],
+      ["c-immo", { url: "https://immotopia.cloud/" }],
+    ]);
     expect(etat.motsCles.find((m) => m.id === "k-immo")).toMatchObject({ siteDomain: "immotopia.cloud", page: "https://immotopia.cloud/tarifs" });
     expect(etat.sites.find((s) => s.id === "site-immo")!.domain).toBe("immotopia.cloud");
   });
@@ -191,6 +226,26 @@ describe("changerDomaineSite", () => {
     expect(bilan.operations.map((o) => o.cible)).toContain("Source de formulaires");
     expect(bilan.operations.map((o) => o.cible)).not.toContain("Site");
     expect(etat.sources[0]!.domain).toBe(NOUVEAU);
+  });
+
+  it("rattrape l'inspection planifiée restée à l'ancienne adresse sur un site déjà passé au nouveau domaine", async () => {
+    const etat = etatClinique();
+    await lancer(etat);
+    // État de la production au 26 décembre 2026 : tout a suivi, sauf l'adresse inspectée chaque semaine.
+    etat.planifiees[0]!.payload = JSON.stringify({ url: `https://${ANCIEN}/`, maxCostUsd: 0 });
+    const avant = JSON.stringify({ ...etat, planifiees: [], transactions: 0 });
+
+    const simulation = await lancer(etat, { seche: true });
+    expect(simulation.refus).toEqual([]);
+    expect(simulation.operations.map((o) => [o.cible, o.lignes])).toEqual([["Collectes planifiées", 1]]);
+    expect(JSON.parse(etat.planifiees[0]!.payload).url).toBe(`https://${ANCIEN}/`);
+
+    const bilan = await lancer(etat);
+    expect(bilan).toMatchObject({ refus: [], ecrit: true });
+    expect(JSON.parse(etat.planifiees[0]!.payload)).toEqual({ url: `https://${NOUVEAU}/`, maxCostUsd: 0 });
+    // Rien d'autre n'a bougé.
+    expect(JSON.stringify({ ...etat, planifiees: [], transactions: 0 })).toBe(avant);
+    expect((await lancer(etat)).operations).toEqual([]);
   });
 
   it("refuse, sans rien écrire, un site qui ne porte pas le domaine attendu", async () => {

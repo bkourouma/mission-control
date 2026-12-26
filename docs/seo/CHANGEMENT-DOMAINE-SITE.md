@@ -56,7 +56,7 @@ Lisez les lignes « à faire », « À savoir » et « REFUS ». S'il n'y a aucu
 - le domaine et la valeur de portée du site ;
 - le domaine de sa source de formulaires ;
 - le domaine recopié sur ses mots-clés ;
-- les adresses de réglage encore écrites sous l'ancien domaine : page cible des mots-clés, pages clés contrôlées après une mise en ligne, pages surveillées.
+- les adresses de réglage encore écrites sous l'ancien domaine : page cible des mots-clés, pages clés contrôlées après une mise en ligne, pages surveillées, adresse inspectée chaque semaine dans Search Console (collecte planifiée).
 
 Une page surveillée déjà présente sous le nouveau domaine fait doublon avec celle de l'ancien : la ligne de l'ancien domaine est retirée.
 

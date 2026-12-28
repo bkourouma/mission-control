@@ -94,11 +94,11 @@ export async function upsertOwnedChannel(info: ChannelInfo, refreshToken: string
 /** Ajoute une chaîne à la veille d'après son @pseudo, son adresse ou son identifiant. */
 export async function addCompetitor(input: string, competitorOfId: string | null): Promise<YoutubeChannel> {
   const client = await publicClient();
-  if (!client) throw new HttpError(400, "Relie d'abord une de tes chaînes (ou ajoute YOUTUBE_API_KEY dans .env) : il faut un accès à l'API YouTube pour lire les chaînes concurrentes.");
+  if (!client) throw new HttpError(400, "Reliez d'abord une de vos chaînes (ou renseignez la clé d'API YouTube dans les réglages du serveur) : il faut un accès à l'API YouTube pour lire les chaînes concurrentes.");
   const info = await findChannel(client, input);
-  if (!info) throw new HttpError(404, "Aucune chaîne YouTube trouvée : colle son @pseudo (ex. @machaine) ou l'adresse de sa page.");
+  if (!info) throw new HttpError(404, "Aucune chaîne YouTube trouvée : collez son @pseudo (ex. @machaine) ou l'adresse de sa page.");
   const owned = await prisma.youtubeChannel.findFirst({ where: { kind: "OWNED", channelId: info.channelId } });
-  if (owned) throw new HttpError(400, "C'est une de tes chaînes : elle est déjà suivie.");
+  if (owned) throw new HttpError(400, "C'est une de vos chaînes : elle est déjà suivie.");
   const channel = await prisma.youtubeChannel.upsert({
     where: { kind_channelId: { kind: "COMPETITOR", channelId: info.channelId } },
     create: { kind: "COMPETITOR", channelId: info.channelId, ...channelData(info), competitorOfId },
@@ -264,7 +264,7 @@ async function refreshOwnedIdeas(channel: YoutubeChannel, client: YoutubeClient,
       dedupKey: `search:${channel.id}:${term.toLowerCase()}`,
       source: "SEARCH",
       title: `Une vidéo dédiée à « ${term} »`,
-      detail: `Cette recherche YouTube t'a amené ${num(t.views).toLocaleString("fr-FR")} vues en 28 jours sans vidéo pensée pour elle : un titre qui la reprend mot pour mot peut capter plus de monde.`,
+      detail: `Cette recherche YouTube vous a amené ${num(t.views).toLocaleString("fr-FR")} vues en 28 jours sans vidéo pensée pour elle : un titre qui la reprend mot pour mot peut capter plus de monde.`,
       url: `https://www.youtube.com/results?search_query=${encodeURIComponent(term)}`,
       score: searchIdeaScore(num(t.views), max),
       channelRef: channel.id,
@@ -331,7 +331,7 @@ export async function syncChannel(id: string, o: { force?: boolean; now?: Date }
 
   try {
     const client = channel.kind === "OWNED" ? ownedClientFor(channel) : await publicClient();
-    if (!client) throw new HttpError(400, "Aucun accès à l'API YouTube : relie une de tes chaînes ou ajoute YOUTUBE_API_KEY.");
+    if (!client) throw new HttpError(400, "Aucun accès à l'API YouTube : reliez une de vos chaînes ou renseignez la clé d'API YouTube dans les réglages du serveur.");
     await syncPublic(channel, client, now);
     if (channel.kind === "OWNED") {
       if (o.force || !channel.lastAnalyticsAt || now.getTime() - channel.lastAnalyticsAt.getTime() >= ANALYTICS_EVERY_MS) await syncAnalytics(channel, client, now);

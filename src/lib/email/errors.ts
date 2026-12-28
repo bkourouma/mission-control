@@ -12,12 +12,12 @@ export function describeMailError(err: unknown): string {
   const raw = (e?.responseText || (typeof e?.response === "string" ? e.response : "") || e?.message || String(err)).toString();
 
   if (e?.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|EAUTH|Username and Password not accepted/i.test(raw + code)) {
-    return "Identifiants refusés. Avec Gmail, iCloud ou Yahoo, il faut un « mot de passe d'application » (validation en 2 étapes activée), pas ton mot de passe habituel.";
+    return "Identifiants refusés. Avec Gmail, iCloud ou Yahoo, il faut un « mot de passe d'application » (validation en 2 étapes activée), pas votre mot de passe habituel.";
   }
-  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "Serveur introuvable : vérifie l'adresse de l'hôte (faute de frappe ?).";
-  if (code === "ECONNREFUSED") return "Connexion refusée : vérifie le port et l'option SSL/TLS.";
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "Serveur introuvable : vérifiez l'adresse de l'hôte (faute de frappe ?).";
+  if (code === "ECONNREFUSED") return "Connexion refusée : vérifiez le port et l'option SSL/TLS.";
   if (code === "ETIMEDOUT" || code === "CONNECT_TIMEOUT" || code === "ESOCKET" || /timeout/i.test(raw)) {
-    return "Le serveur ne répond pas (délai dépassé). Vérifie l'hôte, le port et ta connexion.";
+    return "Le serveur ne répond pas (délai dépassé). Vérifiez l'hôte, le port et votre connexion.";
   }
   if (/self.signed|certificate|CERT_|UNABLE_TO_VERIFY/i.test(raw + code)) {
     return "Certificat du serveur non valide (connexion refusée par sécurité).";
@@ -26,7 +26,7 @@ export function describeMailError(err: unknown): string {
     return "Google limite temporairement le débit de cette boîte (quota par minute dépassé). La synchronisation reprend toute seule.";
   }
   if (/invalid_grant/i.test(raw)) {
-    return "L'autorisation Google a expiré ou a été révoquée : reconnecte le compte.";
+    return "L'autorisation Google a expiré ou a été révoquée : reconnectez le compte.";
   }
   return raw.length > 300 ? `${raw.slice(0, 297)}…` : raw;
 }

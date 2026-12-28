@@ -104,7 +104,7 @@ export class WhatsAppError extends Error {}
  * par le script hôte). Lève WhatsAppError avec une explication lisible en cas d'échec.
  */
 export async function sendWhatsApp(to: string, message: string, config = readGatewayConfig().config): Promise<void> {
-  if (!config) throw new WhatsAppError("Passerelle WhatsApp non configurée dans .env.");
+  if (!config) throw new WhatsAppError("Passerelle WhatsApp non configurée sur le serveur.");
   const recipient = normalizeRecipient(to);
   if (!recipient) throw new WhatsAppError("Numéro de destinataire invalide (format international attendu, ex. +224620000000).");
 
@@ -122,12 +122,12 @@ export async function sendWhatsApp(to: string, message: string, config = readGat
   } catch (err) {
     const e = err as { name?: string; cause?: { code?: string } };
     if (e.name === "TimeoutError") throw new WhatsAppError("La passerelle WhatsApp ne répond pas (délai de 15 s dépassé).");
-    throw new WhatsAppError(`Passerelle WhatsApp injoignable (${e.cause?.code ?? "erreur réseau"}). Vérifie WHATSAPP_URL.`);
+    throw new WhatsAppError(`Passerelle WhatsApp injoignable (${e.cause?.code ?? "erreur réseau"}). Vérifiez l'adresse de la passerelle sur le serveur.`);
   }
   if (res.ok) return;
 
   const detail = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
-  if (res.status === 401 || res.status === 403) throw new WhatsAppError(`La passerelle refuse l'accès (${res.status}) : vérifie la clé / le jeton dans .env.`);
-  if (res.status === 404) throw new WhatsAppError("Passerelle : adresse ou instance introuvable (404). Vérifie WHATSAPP_URL et WHATSAPP_INSTANCE.");
+  if (res.status === 401 || res.status === 403) throw new WhatsAppError(`La passerelle refuse l'accès (${res.status}) : vérifiez la clé ou l'autorisation configurées sur le serveur.`);
+  if (res.status === 404) throw new WhatsAppError("Passerelle : adresse ou instance introuvable (404). Vérifiez l'adresse de la passerelle et le nom de l'instance sur le serveur.");
   throw new WhatsAppError(`La passerelle a répondu ${res.status}${detail ? ` : ${detail}` : ""}`);
 }

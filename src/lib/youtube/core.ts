@@ -490,9 +490,9 @@ export function diagnoseVideo(v: DiagnosisInput): Finding[] {
 
   if (!isShort && v.ctr !== null && (v.impressions ?? 0) >= 500) {
     if (v.ctr < Math.min(0.03, refCtr * 0.7)) {
-      out.push({ level: "bad", area: "miniature", title: `Taux de clic faible (${pct(v.ctr)})`, advice: "Les gens voient la miniature mais ne cliquent pas. Teste 2 ou 3 miniatures et titres avec « Tester et comparer » dans YouTube Studio : un visage expressif, 3 mots maximum, une promesse claire." });
+      out.push({ level: "bad", area: "miniature", title: `Taux de clic faible (${pct(v.ctr)})`, advice: "Les gens voient la miniature mais ne cliquent pas. Testez 2 ou 3 miniatures et titres avec « Tester et comparer » dans YouTube Studio : un visage expressif, 3 mots maximum, une promesse claire." });
     } else if (v.ctr >= Math.max(0.07, refCtr * 1.4)) {
-      out.push({ level: "good", area: "miniature", title: `Excellent taux de clic (${pct(v.ctr)})`, advice: "Ce couple miniature + titre fonctionne : réutilise son style (cadrage, couleurs, formulation) sur les prochaines vidéos." });
+      out.push({ level: "good", area: "miniature", title: `Excellent taux de clic (${pct(v.ctr)})`, advice: "Ce couple miniature + titre fonctionne : réutilisez son style (cadrage, couleurs, formulation) sur les prochaines vidéos." });
     }
   }
 
@@ -503,7 +503,7 @@ export function diagnoseVideo(v: DiagnosisInput): Finding[] {
         level: "bad",
         area: "accroche",
         title: `${pct(1 - v.retention30s)} du public part ${isShort ? "dans les premières secondes" : "avant 30 secondes"}`,
-        advice: isShort ? "Commence par l'image la plus forte, sans introduction : la première seconde décide." : "Supprime le générique et les présentations. Annonce tout de suite ce que la personne va obtenir, puis montre un premier résultat dans les 15 premières secondes.",
+        advice: isShort ? "Commencez par l'image la plus forte, sans introduction : la première seconde décide." : "Supprimez le générique et les présentations. Annoncez tout de suite ce que la personne va obtenir, puis montrez un premier résultat dans les 15 premières secondes.",
       });
     }
   }
@@ -511,7 +511,7 @@ export function diagnoseVideo(v: DiagnosisInput): Finding[] {
   if (v.avgViewPercent !== null) {
     const ref = v.channel.avgViewPercent ?? (isShort ? 70 : 40);
     if (v.avgViewPercent < ref * 0.75) {
-      out.push({ level: "warn", area: "contenu", title: `Regardée à ${Math.round(v.avgViewPercent)} % en moyenne`, advice: "Le public décroche en route : regarde les passages signalés plus bas et resserre le montage (coupes plus fréquentes, relances « dans un instant… »)." });
+      out.push({ level: "warn", area: "contenu", title: `Regardée à ${Math.round(v.avgViewPercent)} % en moyenne`, advice: "Le public décroche en route : regardez les passages signalés plus bas et resserrez le montage (coupes plus fréquentes, relances « dans un instant… »)." });
     } else if (v.avgViewPercent > ref * 1.25 && v.avgViewPercent >= (isShort ? 80 : 45)) {
       out.push({ level: "good", area: "contenu", title: `Très bien regardée (${Math.round(v.avgViewPercent)} %)`, advice: "Le rythme de cette vidéo est un modèle pour les suivantes." });
     }
@@ -520,20 +520,20 @@ export function diagnoseVideo(v: DiagnosisInput): Finding[] {
   // Bon taux de clic + bonne rétention mais peu d'impressions : YouTube n'a pas encore « poussé » la vidéo, ou le sujet est trop étroit.
   const goodHook = (v.ctr ?? 0) >= refCtr && (v.avgViewPercent ?? 0) >= (v.channel.avgViewPercent ?? 40);
   if (!isShort && goodHook && v.impressions !== null && v.channel.impressions && v.impressions < v.channel.impressions * 0.5) {
-    out.push({ level: "warn", area: "sujet", title: "Peu d'impressions malgré de bons signaux", advice: "La vidéo plaît à ceux qui la voient, mais YouTube la montre peu : sujet trop niche ou mots-clés peu recherchés. Élargis l'angle du titre, partage-la (communauté, réseaux) et relie-la depuis tes vidéos populaires (écran de fin, commentaire épinglé)." });
+    out.push({ level: "warn", area: "sujet", title: "Peu d'impressions malgré de bons signaux", advice: "La vidéo plaît à ceux qui la voient, mais YouTube la montre peu : sujet trop niche ou mots-clés peu recherchés. Élargissez l'angle du titre, partagez-la (communauté, réseaux) et reliez-la depuis vos vidéos populaires (écran de fin, commentaire épinglé)." });
   }
 
   if (v.subscribersGained !== null && v.views >= 300 && v.channel.subsPer1000) {
     const per1000 = (v.subscribersGained / v.views) * 1000;
     if (per1000 < v.channel.subsPer1000 * 0.5) {
-      out.push({ level: "warn", area: "abonnement", title: "Convertit peu en abonnés", advice: "Ajoute une raison de s'abonner liée à la suite (« la partie 2 arrive… ») au moment le plus fort de la vidéo, pas à la fin." });
+      out.push({ level: "warn", area: "abonnement", title: "Convertit peu en abonnés", advice: "Ajoutez une raison de s'abonner liée à la suite (« la partie 2 arrive… ») au moment le plus fort de la vidéo, pas à la fin." });
     } else if (per1000 > v.channel.subsPer1000 * 2) {
-      out.push({ level: "good", area: "abonnement", title: `Recrute beaucoup d'abonnés (${Math.round(per1000 * 10) / 10} pour 1 000 vues)`, advice: "Ce sujet attire ton public cible : fais-en une série et mets cette vidéo en avant sur la page de la chaîne." });
+      out.push({ level: "good", area: "abonnement", title: `Recrute beaucoup d'abonnés (${Math.round(per1000 * 10) / 10} pour 1 000 vues)`, advice: "Ce sujet attire votre public cible : faites-en une série et mettez cette vidéo en avant sur la page de la chaîne." });
     }
   }
 
   if (v.outlier !== null && v.outlier >= 3) {
-    out.push({ level: "good", area: "sujet", title: `×${String(v.outlier).replace(".", ",")} par rapport à tes vidéos habituelles`, advice: "Sujet gagnant : décline-le (suite, variante, version Short) tant que l'intérêt est là." });
+    out.push({ level: "good", area: "sujet", title: `×${String(v.outlier).replace(".", ",")} par rapport à vos vidéos habituelles`, advice: "Sujet gagnant : déclinez-le (suite, variante, version Short) tant que l'intérêt est là." });
   }
   return out;
 }

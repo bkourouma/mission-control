@@ -28,7 +28,7 @@ export const OAUTH_COOKIE = "mc_oauth";
 export function createOAuthClient(redirectUri?: string): OAuth2Client {
   const env = getEnv();
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-    throw new Error("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET manquants dans .env (voir docs/GMAIL_SETUP.md).");
+    throw new Error("Réglage du serveur manquant : identifiants Google (voir docs/GMAIL_SETUP.md).");
   }
   return new OAuth2Client({
     clientId: env.GOOGLE_CLIENT_ID,
@@ -324,7 +324,7 @@ export class GmailProvider implements MailProvider {
       );
     } catch (err) {
       if (statusOf(err) === 403 || /insufficient/i.test((err as Error).message)) {
-        throw new Error("Ce compte Gmail n'a pas encore l'autorisation d'envoyer. Clique sur « Reconnecter avec Google » dans Comptes pour l'accorder.");
+        throw new Error("Ce compte Gmail n'a pas encore l'autorisation d'envoyer. Cliquez sur « Reconnecter avec Google » dans Comptes pour l'accorder.");
       }
       throw err;
     }

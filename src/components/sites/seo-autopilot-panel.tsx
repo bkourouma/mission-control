@@ -3,8 +3,12 @@
 import { Rocket } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ErrorState } from "@/components/ui/error-state";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api-client";
 import { ago } from "@/lib/format";
@@ -32,12 +36,13 @@ const withCurrent = <T extends number>(values: readonly T[], current: number): n
 
 /**
  * Pilote automatique : Claude analyse le site à intervalle régulier puis ouvre des pull requests pour ses meilleures
- * recommandations, sans clic. Jamais de fusion : chaque PR attend ta relecture. Désactivé tant qu'on ne l'allume pas.
+ * recommandations, sans clic. Jamais de fusion : chaque PR attend une relecture. Désactivé tant qu'on ne l'allume pas.
  */
 export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
-  const { data, isPending } = useAutopilot(siteId);
+  const { data, isPending, isFetching, refetch } = useAutopilot(siteId);
   const invalidate = useInvalidateSeo();
   const [saving, setSaving] = useState(false);
+  const [confirmPause, setConfirmPause] = useState(false);
 
   const save = async (patch: Partial<Pick<AutopilotDto, "enabled" | "intervalDays" | "maxPerAnalysis" | "maxOpenPrs" | "monthlyBudgetUsd">>) => {
     setSaving(true);
@@ -52,24 +57,42 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
     }
   };
 
-  if (isPending || !data) return null;
+  if (isPending) {
+    return (
+      <div className="space-y-2" aria-busy="true" aria-label="Chargement du pilote automatique">
+        <Skeleton className="h-5 w-56" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-2/3" />
+      </div>
+    );
+  }
+  if (!data) return <ErrorState title="Impossible de charger le pilote automatique" onRetry={() => void refetch()} retrying={isFetching} />;
   const blocked = !data.repo && !data.enabled;
 
   return (
     <div className="space-y-3">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-1">
           <Label htmlFor="autopilot-on" className="flex items-center gap-1.5 text-sm font-medium">
             <Rocket className="size-4 text-muted-foreground" aria-hidden /> Activer le pilote automatique
           </Label>
           <p id="autopilot-help" className="text-xs text-muted-foreground">
-            Claude analyse ce site à intervalle régulier, puis ouvre des propositions de modification (PR) pour ses meilleures recommandations. Rien n&apos;est fusionné ni mis en ligne sans ta relecture.
+            Claude analyse ce site à intervalle régulier, puis ouvre des propositions de modification (PR) pour ses meilleures recommandations. Rien n&apos;est fusionné ni mis en ligne sans votre relecture.
           </p>
         </div>
-        <Switch id="autopilot-on" size="sm" aria-describedby="autopilot-help" checked={data.enabled} disabled={saving || blocked} onCheckedChange={(enabled) => void save({ enabled })} />
+        <Switch id="autopilot-on" aria-describedby="autopilot-help" checked={data.enabled} disabled={saving || blocked} onCheckedChange={(enabled) => (enabled ? void save({ enabled }) : setConfirmPause(true))} />
       </div>
 
-      {blocked && <p role="status" className="text-xs text-muted-foreground">Choisis d&apos;abord le dépôt du code de ce site ci-dessus : c&apos;est là que les propositions de modification (PR) seront ouvertes.</p>}
+      <ConfirmDialog
+        open={confirmPause}
+        onOpenChange={setConfirmPause}
+        title="Mettre le pilote automatique en pause ?"
+        description="Claude n'analysera plus ce site tout seul. Vous pourrez réactiver le pilote à tout moment."
+        confirmLabel="Mettre en pause"
+        onConfirm={() => save({ enabled: false })}
+      />
+
+      {blocked && <Alert variant="info">Choisissez d&apos;abord le dépôt du code de ce site ci-dessus : c&apos;est là que les propositions de modification (PR) seront ouvertes.</Alert>}
 
       {data.enabled && (
         <>
@@ -114,7 +137,7 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
           </dl>
           <p className="text-xs text-muted-foreground">
             {data.repo && <>Propositions de modification (PR) sur {data.repo}. </>}
-            Dépensé ce mois : {data.spentThisMonthUsd.toFixed(2)} $ sur {data.monthlyBudgetUsd} $.
+            Dépensé ce mois : {data.spentThisMonthUsd.toFixed(2).replace(".", ",")} $ sur {data.monthlyBudgetUsd} $.
             {data.lastRunAt ? ` Dernière analyse ${ago(data.lastRunAt)}.` : ""}
             {data.nextRunAt && !data.due ? ` Prochaine le ${new Date(data.nextRunAt).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}.` : " Prochaine analyse dans les minutes qui viennent."}
           </p>
@@ -122,7 +145,7 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
       )}
 
       {data.lastNote && (
-        <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground" role="status">
+        <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground [overflow-wrap:anywhere]" role="status">
           {data.lastNote}
         </p>
       )}

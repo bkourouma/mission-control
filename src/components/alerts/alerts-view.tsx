@@ -1,21 +1,27 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bell, History, CheckCircle2, Loader2, MessageCircle, Moon, Send, XCircle } from "lucide-react";
+import { CheckCircle2, History, MessageCircle, Send, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { TechnicalHelp } from "@/components/accounts/technical-help";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { PageHeader } from "@/components/ui/page-header";
+import { ErrorState } from "@/components/ui/error-state";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { PageHeader } from "@/components/ui/page-header";
+import { PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api-client";
 import { ago } from "@/lib/format";
 import { STALE_AFTER_DAYS } from "@/lib/repos";
-import { cn } from "@/lib/utils";
 
 interface AlertsData {
   settings: {
@@ -52,7 +58,7 @@ const KIND_LABEL: Record<string, string> = {
   "card-blocked": "Tâche bloquée",
   "card-overdue": "Tâche en retard",
   "task-error": "Échec OpenClaw",
-  "vps-offline": "VPS hors ligne",
+  "vps-offline": "Serveur hors ligne",
   "repo-ci": "CI en échec",
   "project-stale": "Projet sans activité",
   "card-due-soon": "Échéance demain",
@@ -65,46 +71,54 @@ export function AlertsView() {
   const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ALERTS_KEY, queryFn: () => api<AlertsData>("/api/alerts"), refetchInterval: 15_000 });
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-4 md:p-8">
+    <PageShell size="narrow">
       <PageHeader
         title="Alertes WhatsApp"
-        description="Reçois sur WhatsApp ce qui ne peut pas attendre : emails urgents, tâches bloquées ou en retard, CI en échec, pannes du VPS — et un résumé de tes projets chaque matin."
+        description="Recevez sur WhatsApp ce qui ne peut pas attendre : emails urgents, tâches bloquées ou en retard, pannes du serveur — et un résumé de vos projets chaque matin."
       />
       {isLoading ? (
-        <div className="space-y-3" aria-busy="true" aria-label="Chargement des alertes">
-          <Skeleton className="h-32" />
-          <Skeleton className="h-56" />
+        <div className="space-y-6" aria-busy="true" aria-label="Chargement des alertes">
+          <Skeleton className="h-44 rounded-xl" />
+          <Skeleton className="h-20 rounded-xl" />
+          <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <Skeleton key={i} className="h-10" />
+            ))}
+          </div>
         </div>
-      ) : error || !data ? (
-        <EmptyState
-          icon={<AlertTriangle />}
-          title="Chargement impossible"
-          description={error?.message ?? "Les réglages d'alertes n'ont pas pu être chargés."}
-          action={
-            <Button variant="outline" onClick={() => refetch()} disabled={isFetching} className="pointer-coarse:min-h-10">
-              Réessayer
-            </Button>
-          }
-        />
+      ) : !data ? (
+        <ErrorState title="Impossible de charger les réglages d'alertes" description={error?.message} onRetry={() => void refetch()} retrying={isFetching} />
       ) : (
         <AlertsForm data={data} />
       )}
-    </div>
+    </PageShell>
   );
 }
 
 function Rule({ id, title, hint, checked, onChange, children }: { id: string; title: string; hint: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode }) {
   return (
     <li className="flex items-start gap-3 px-4 py-3">
-      <Switch id={id} size="sm" checked={checked} onCheckedChange={onChange} className="mt-0.5" />
+      <Switch id={id} checked={checked} onCheckedChange={onChange} aria-describedby={`${id}-hint`} className="mt-0.5" />
       <div className="min-w-0 flex-1">
-        <Label htmlFor={id} className="font-medium">
+        <Label htmlFor={id} className="leading-snug font-medium pointer-coarse:py-1">
           {title}
         </Label>
-        <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+        <p id={`${id}-hint`} className="type-caption mt-1 text-muted-foreground">
+          {hint}
+        </p>
         {checked && children}
       </div>
     </li>
+  );
+}
+
+/** Groupe de règles sous un même sujet. */
+function RuleGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="border-t border-border">
+      <h3 className="bg-surface-sunken px-4 py-2 text-xs font-semibold text-muted-foreground">{title}</h3>
+      <ul className="divide-y divide-border">{children}</ul>
+    </section>
   );
 }
 
@@ -112,6 +126,7 @@ function AlertsForm({ data }: { data: AlertsData }) {
   const qc = useQueryClient();
   const s = data.settings;
   const [recipient, setRecipient] = useState(s.recipient ?? "");
+  const [recipientError, setRecipientError] = useState("");
 
   const save = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api("/api/alerts/settings", { method: "PUT", body: patch }),
@@ -126,79 +141,125 @@ function AlertsForm({ data }: { data: AlertsData }) {
     onSettled: () => qc.invalidateQueries({ queryKey: ALERTS_KEY }),
   });
   const set = (patch: Record<string, unknown>) => save.mutate(patch);
+  const saveRecipient = () => save.mutate({ recipient: recipient.trim() || null }, { onError: (err) => setRecipientError(err.message) });
 
   const recipientChanged = recipient.trim() !== (s.recipient ?? "");
   const ready = data.gateway.configured && !!data.effectiveRecipient;
 
   return (
     <>
-      {/* ── Passerelle ── */}
-      <section className="rounded-xl border border-border bg-card p-4">
-        <div className="flex items-start gap-3">
-          <span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg", data.gateway.configured ? "bg-ok/12 text-ok" : "bg-high/12 text-high")}>
-            <MessageCircle className="size-4" />
-          </span>
+      {/* ── Interrupteur général ── */}
+      <Card>
+        <CardContent className="flex items-center gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-semibold">Passerelle WhatsApp</h2>
-            {data.gateway.configured ? (
-              <p className="text-sm text-muted-foreground">
-                Connectée via <strong className="text-foreground">{data.gateway.provider ? PROVIDER_LABEL[data.gateway.provider] : ""}</strong> (réglée dans le fichier <code className="font-mono">.env</code>).
-                {data.gateway.provider === "openclaw" && " Les messages sont déposés dans une file d'attente : c'est le script d'OpenClaw sur le VPS qui les envoie."}
+            <div className="flex flex-wrap items-center gap-2">
+              <Label htmlFor="al-on" className="type-section-title py-1">
+                Alertes {s.enabled ? "activées" : "désactivées"}
+              </Label>
+              {s.enabled && <Badge variant={ready ? "success" : "warning"}>{ready ? "En service" : "Rien ne partira"}</Badge>}
+            </div>
+            <p className="type-caption mt-0.5 text-muted-foreground">
+              {s.enabled ? "Seules les situations apparues après l'activation déclenchent un message." : "À l'activation, rien n'est renvoyé sur l'existant : vous ne recevrez que ce qui arrive ensuite."}
+            </p>
+            {!s.enabled && !ready && <p className="type-caption mt-1 text-warning">Pour activer : WhatsApp doit être branché et un numéro enregistré (ci-dessous).</p>}
+          </div>
+          <Switch id="al-on" checked={s.enabled} disabled={save.isPending || (!s.enabled && !ready)} onCheckedChange={(v) => set({ enabled: v })} />
+        </CardContent>
+      </Card>
+
+      {/* ── Passerelle ── */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex flex-wrap items-center gap-2">
+            <MessageCircle aria-hidden className="size-4 text-muted-foreground" />
+            <h2>Connexion WhatsApp</h2>
+            <Badge variant={data.gateway.configured ? "success" : "warning"}>{data.gateway.configured ? "Branché" : "Non branché"}</Badge>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {data.gateway.configured ? (
+            <div>
+              <p className="type-body text-muted-foreground">
+                Messages envoyés via <strong className="text-foreground">{data.gateway.provider ? PROVIDER_LABEL[data.gateway.provider] : ""}</strong>.
+                {data.gateway.provider === "openclaw" && " Ils sont mis en file d'attente, puis envoyés par OpenClaw depuis votre serveur."}
               </p>
-            ) : (
-              <div className="text-sm text-muted-foreground">
-                <p className="flex items-center gap-1.5 text-high">
-                  <AlertTriangle className="size-3.5" /> Non configurée. Il manque dans <code className="font-mono">.env</code> :
+              <TechnicalHelp>
+                <p>
+                  Passerelle réglée dans le fichier <code className="font-mono">.env</code>.
                 </p>
-                <ul className="mt-1 list-inside list-disc font-mono text-xs">
+              </TechnicalHelp>
+            </div>
+          ) : (
+            <Alert variant="warning" role="none" title="Aucun message ne peut partir pour l'instant">
+              <p>WhatsApp n&apos;est pas encore branché. Demandez à la personne qui gère l&apos;installation de le configurer.</p>
+              <TechnicalHelp>
+                <p>
+                  Il manque dans <code className="font-mono">.env</code> :
+                </p>
+                <ul className="list-inside list-disc font-mono">
                   {data.gateway.missing.map((m) => (
                     <li key={m}>{m}</li>
                   ))}
                 </ul>
-                <p className="mt-2 text-xs">Puis redémarre le site et le worker. Détails dans le README (section « Alertes WhatsApp »).</p>
-              </div>
-            )}
-          </div>
-        </div>
+                <p>Puis redémarrer le site et le worker. Détails dans le README (section « Alertes WhatsApp »).</p>
+              </TechnicalHelp>
+            </Alert>
+          )}
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-          <div className="space-y-1.5">
+          <form
+            noValidate
+            className="space-y-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (recipientChanged && !save.isPending) saveRecipient();
+            }}
+          >
             <Label htmlFor="al-to">Numéro qui reçoit les alertes</Label>
-            <div className="flex gap-2">
-              <Input id="al-to" className="pointer-coarse:min-h-10" value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder="+224 620 00 00 00" inputMode="tel" autoComplete="off" />
-              <Button variant="outline" className="pointer-coarse:min-h-10" disabled={!recipientChanged || save.isPending} onClick={() => set({ recipient: recipient.trim() || null })}>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="al-to"
+                type="tel"
+                className="min-w-0 flex-1 basis-52"
+                value={recipient}
+                maxLength={40}
+                onChange={(e) => {
+                  setRecipient(e.target.value);
+                  setRecipientError("");
+                }}
+                placeholder="+224 620 00 00 00"
+                autoComplete="off"
+                aria-invalid={recipientError ? true : undefined}
+                aria-describedby={recipientError ? "al-to-hint al-to-err" : "al-to-hint"}
+              />
+              <Button type="submit" variant={recipientChanged ? "default" : "outline"} disabled={!recipientChanged} loading={save.isPending && !!save.variables && "recipient" in save.variables}>
                 Enregistrer
               </Button>
+              <Button type="button" variant="outline" disabled={!ready} loading={test.isPending} onClick={() => test.mutate()}>
+                <Send data-icon="inline-start" /> Envoyer un test
+              </Button>
             </div>
-            <p className="text-xs text-muted-foreground">Format international avec l&apos;indicatif du pays.{!s.recipient && data.effectiveRecipient && ` Actuellement : ${data.effectiveRecipient} (défini dans .env).`}</p>
-          </div>
-          <Button variant="outline" className="pointer-coarse:min-h-10" disabled={!ready || test.isPending} onClick={() => test.mutate()} title={ready ? undefined : "Configure la passerelle et le numéro d'abord"}>
-            {test.isPending ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Send data-icon="inline-start" />} Envoyer un test
-          </Button>
-        </div>
-      </section>
-
-      {/* ── Interrupteur général ── */}
-      <section className={cn("flex items-center gap-4 rounded-xl border p-4", s.enabled ? "border-ok/40 bg-ok/5" : "border-border bg-card")}>
-        <Bell className={cn("size-5 shrink-0", s.enabled ? "text-ok" : "text-muted-foreground")} />
-        <div className="min-w-0 flex-1">
-          <Label htmlFor="al-on" className="text-base font-semibold">
-            Alertes {s.enabled ? "activées" : "désactivées"}
-          </Label>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {s.enabled ? "Seules les situations apparues APRÈS l'activation déclenchent un message." : "À l'activation, rien n'est renvoyé sur l'existant : tu ne recevras que ce qui arrive ensuite."}
-          </p>
-        </div>
-        <Switch id="al-on" checked={s.enabled} disabled={save.isPending || (!s.enabled && !ready)} onCheckedChange={(v) => set({ enabled: v })} />
-      </section>
-      {!s.enabled && !ready && <p className="-mt-3 text-xs text-muted-foreground">Configure la passerelle et le numéro pour pouvoir activer les alertes.</p>}
+            <p id="al-to-hint" className="type-caption text-muted-foreground">
+              Format international avec l&apos;indicatif du pays.
+              {!s.recipient && data.effectiveRecipient && ` Numéro utilisé actuellement : ${data.effectiveRecipient} (défini à l'installation).`}
+              {!ready && " Le test sera possible une fois WhatsApp branché et un numéro enregistré."}
+            </p>
+            <FieldError id="al-to-err">{recipientError}</FieldError>
+          </form>
+        </CardContent>
+      </Card>
 
       {/* ── Règles ── */}
-      <section className={cn("overflow-hidden rounded-xl border border-border bg-card", !s.enabled && "opacity-70")}>
-        <h2 className="border-b border-border px-4 py-3 text-sm font-semibold">Quand m&apos;alerter ?</h2>
-        <ul className="divide-y divide-border/60">
+      <Card className="gap-3 pb-0">
+        <CardHeader>
+          <CardTitle>
+            <h2>Quand m&apos;alerter ?</h2>
+          </CardTitle>
+          <CardDescription>{s.enabled ? "Chaque choix est enregistré tout de suite." : "Les alertes sont désactivées : ces choix s'appliqueront à l'activation."}</CardDescription>
+        </CardHeader>
+        <div>
+        <RuleGroup title="Emails">
           <Rule id="r-email" title="Un email important arrive" hint="Non lu, dans un compte connecté (les comptes de démonstration n'alertent jamais)." checked={s.alertEmail} onChange={(v) => set({ alertEmail: v })}>
-            <div className="mt-2 max-w-xs space-y-1">
+            <div className="mt-2 max-w-xs space-y-1.5">
               <Label htmlFor="r-prio" className="text-xs font-normal text-muted-foreground">
                 À partir de la priorité
               </Label>
@@ -208,11 +269,12 @@ function AlertsForm({ data }: { data: AlertsData }) {
               </NativeSelect>
             </div>
           </Rule>
+        </RuleGroup>
+        <RuleGroup title="Projets et tâches">
           <Rule id="r-blocked" title="Une tâche passe en « Bloqué »" hint="Dans le Kanban, avec le motif du blocage." checked={s.alertBlocked} onChange={(v) => set({ alertBlocked: v })} />
           <Rule id="r-overdue" title="Une tâche devient en retard" hint="Le lendemain de son échéance, si elle n'est pas terminée." checked={s.alertOverdue} onChange={(v) => set({ alertOverdue: v })} />
+          <Rule id="r-due" title="Une échéance approche" hint="La veille de l'échéance d'une tâche non terminée." checked={s.alertDueSoon} onChange={(v) => set({ alertDueSoon: v })} />
           <Rule id="r-task" title="Une tâche OpenClaw échoue" hint="Quand OpenClaw signale une tâche en erreur." checked={s.alertTaskError} onChange={(v) => set({ alertTaskError: v })} />
-          <Rule id="r-vps" title="Le VPS ne donne plus signe de vie" hint="Aucun battement de cœur depuis plus de 5 minutes." checked={s.alertVpsOffline} onChange={(v) => set({ alertVpsOffline: v })} />
-          <Rule id="r-ci" title="La CI d'un dépôt échoue" hint="Projets actifs, d'après les relevés d'OpenClaw : une alerte par échec, avec le commit et le lien de l'exécution." checked={s.alertCiFailed} onChange={(v) => set({ alertCiFailed: v })} />
           <Rule
             id="r-stale"
             title="Un projet n'avance plus"
@@ -220,20 +282,16 @@ function AlertsForm({ data }: { data: AlertsData }) {
             checked={s.alertStale}
             onChange={(v) => set({ alertStale: v })}
           />
-          <Rule id="r-due" title="Une échéance approche" hint="La veille de l'échéance d'une tâche non terminée." checked={s.alertDueSoon} onChange={(v) => set({ alertDueSoon: v })} />
+          <Rule id="r-ci" title="Les vérifications automatiques du code (CI) échouent" hint="Projets actifs, d'après les relevés d'OpenClaw : une alerte par échec, avec le commit et le lien de l'exécution." checked={s.alertCiFailed} onChange={(v) => set({ alertCiFailed: v })} />
+          <Rule id="r-vps" title="Le serveur (VPS) ne répond plus" hint="Aucun signe de vie depuis plus de 5 minutes." checked={s.alertVpsOffline} onChange={(v) => set({ alertVpsOffline: v })} />
+        </RuleGroup>
+        <RuleGroup title="YouTube">
           <Rule
             id="r-youtube"
-            title="Une de tes vidéos YouTube décolle ou cale"
-            hint="À 1 h (seulement si elle décolle), 6 h, 24 h et 48 h après sa sortie, comparée à tes 10 vidéos précédentes au même âge. Aussi : une vidéo d'un concurrent qui fait ×3 en 24 h."
+            title="Une de vos vidéos YouTube décolle ou cale"
+            hint="À 1 h (seulement si elle décolle), 6 h, 24 h et 48 h après sa sortie, comparée à vos 10 vidéos précédentes au même âge. Aussi : une vidéo d'un concurrent qui fait ×3 en 24 h."
             checked={s.alertYoutube}
             onChange={(v) => set({ alertYoutube: v })}
-          />
-          <Rule
-            id="r-seo"
-            title="Alertes SEO"
-            hint="Chutes de position, baisse de trafic, problèmes d'audit, pages en erreur et rappels du plan d'actions de vos sites."
-            checked={s.alertSeo}
-            onChange={(v) => set({ alertSeo: v })}
           />
           <Rule
             id="r-youtube-weekly"
@@ -242,10 +300,19 @@ function AlertsForm({ data }: { data: AlertsData }) {
             checked={s.youtubeWeekly}
             onChange={(v) => set({ youtubeWeekly: v })}
           />
+        </RuleGroup>
+        <RuleGroup title="SEO">
+          <Rule
+            id="r-seo"
+            title="Alertes SEO"
+            hint="Chutes de position, baisse de trafic, problèmes d'audit, pages en erreur et rappels du plan d'actions de vos sites."
+            checked={s.alertSeo}
+            onChange={(v) => set({ alertSeo: v })}
+          />
           <Rule
             id="r-autopilot"
-            title="Autopilote SEO : proposition de modification (PR) qui attend votre validation, refus du second agent, retour arrière"
-            hint="Un message quand l'autopilote bloque une PR en attente de votre validation, quand le vérificateur (second agent) refuse une modification, quand un retour arrière est effectué ou quand le budget est atteint. Une modification validée par le vérificateur est fusionnée automatiquement lorsque la fusion automatique est activée : vous n'êtes alerté que si quelque chose la bloque."
+            title="L'autopilote SEO a besoin de vous"
+            hint="Un message quand l'autopilote bloque une proposition de modification (PR) en attente de votre validation, quand le vérificateur (second agent) refuse une modification, quand un retour arrière est effectué ou quand le budget est atteint. Une modification validée par le vérificateur est fusionnée automatiquement lorsque la fusion automatique est activée : vous n'êtes alerté que si quelque chose la bloque."
             checked={s.alertAutopilot}
             onChange={(v) => set({ alertAutopilot: v })}
           />
@@ -256,6 +323,8 @@ function AlertsForm({ data }: { data: AlertsData }) {
             checked={s.autopilotWeekly}
             onChange={(v) => set({ autopilotWeekly: v })}
           />
+        </RuleGroup>
+        <RuleGroup title="Résumé quotidien">
           <Rule
             id="r-digest"
             title="Résumé du matin"
@@ -267,71 +336,100 @@ function AlertsForm({ data }: { data: AlertsData }) {
               <Label htmlFor="r-digest-time" className="text-xs font-normal text-muted-foreground">
                 Envoyé à
               </Label>
-              <Input id="r-digest-time" type="time" value={s.digestTime} onChange={(e) => e.target.value && set({ digestTime: e.target.value })} className="w-28 pointer-coarse:min-h-10" />
+              <Input id="r-digest-time" type="time" value={s.digestTime} onChange={(e) => e.target.value && set({ digestTime: e.target.value })} className="w-32" />
               <span className="text-xs text-muted-foreground">(heure du serveur)</span>
             </div>
           </Rule>
-        </ul>
-      </section>
+        </RuleGroup>
+        </div>
+      </Card>
 
       {/* ── Heures calmes ── */}
-      <section className={cn("rounded-xl border border-border bg-card p-4", !s.enabled && "opacity-70")}>
-        <div className="flex items-start gap-3">
-          <Moon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-3">
-              <Switch id="q-on" size="sm" checked={s.quietEnabled} onCheckedChange={(v) => set({ quietEnabled: v })} />
-              <Label htmlFor="q-on" className="font-medium">
-                Heures calmes
-              </Label>
+      <Card>
+        <CardContent>
+          <div className="flex items-start gap-3">
+            <Switch id="q-on" checked={s.quietEnabled} onCheckedChange={(v) => set({ quietEnabled: v })} aria-describedby="q-hint" className="mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <h2>
+                <Label htmlFor="q-on" className="type-card-title pointer-coarse:py-1">
+                  Heures calmes
+                </Label>
+              </h2>
+              <p id="q-hint" className="type-caption mt-1 text-muted-foreground">
+                Pas de message pendant cette plage. Ce qui arrive entre-temps vous est envoyé, regroupé, à la fin de la plage (le résumé du matin, lui, n&apos;est pas rattrapé le lendemain).
+              </p>
+              {s.quietEnabled && (
+                <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+                  <span className="flex items-center gap-2">
+                    <Label htmlFor="q-start" className="font-normal">
+                      De
+                    </Label>
+                    <Input id="q-start" type="time" value={s.quietStart} onChange={(e) => e.target.value && set({ quietStart: e.target.value })} className="w-28" />
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <Label htmlFor="q-end" className="font-normal">
+                      à
+                    </Label>
+                    <Input id="q-end" type="time" value={s.quietEnd} onChange={(e) => e.target.value && set({ quietEnd: e.target.value })} className="w-28" />
+                  </span>
+                  <span className="type-caption text-muted-foreground">(heure du serveur)</span>
+                </div>
+              )}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">Pas de message pendant cette plage. Ce qui arrive entre-temps t&apos;est envoyé, regroupé, à la fin de la plage (le résumé du matin, lui, n&apos;est pas rattrapé le lendemain).</p>
-            {s.quietEnabled && (
-              <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
-                <Label htmlFor="q-start" className="font-normal">
-                  De
-                </Label>
-                <Input id="q-start" type="time" value={s.quietStart} onChange={(e) => e.target.value && set({ quietStart: e.target.value })} className="w-28 pointer-coarse:min-h-10" />
-                <Label htmlFor="q-end" className="font-normal">
-                  à
-                </Label>
-                <Input id="q-end" type="time" value={s.quietEnd} onChange={(e) => e.target.value && set({ quietEnd: e.target.value })} className="w-28 pointer-coarse:min-h-10" />
-                <span className="text-xs text-muted-foreground">(heure du serveur)</span>
-              </div>
-            )}
           </div>
-        </div>
-      </section>
+        </CardContent>
+      </Card>
 
-      <p className="text-xs text-muted-foreground">
-        Les alertes sont regroupées en un seul message par passage (30 s), avec un maximum de 6 messages par heure. Si l&apos;envoi échoue, il est retenté 3 fois. Le worker doit tourner (<code className="font-mono">npm run worker</code>).
-      </p>
+      <div className="space-y-1">
+        <p className="type-caption text-muted-foreground">
+          Les alertes sont regroupées en un seul message toutes les 30 secondes au plus, avec un maximum de 6 messages par heure. Si l&apos;envoi échoue, il est retenté 3 fois.
+        </p>
+        <TechnicalHelp>
+          <p>
+            Le worker doit tourner (<code className="font-mono">npm run worker</code>).
+          </p>
+        </TechnicalHelp>
+      </div>
 
       {/* ── Historique ── */}
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <h2 className="border-b border-border px-4 py-3 text-sm font-semibold">
-          Historique récent <span className="font-normal text-muted-foreground" aria-live="polite">({data.log.length})</span>
-        </h2>
+      <Card className="gap-3 pb-0">
+        <CardHeader>
+          <CardTitle>
+            <h2>
+              Historique récent{" "}
+              <span className="font-normal text-muted-foreground" aria-live="polite">
+                ({data.log.length})
+              </span>
+            </h2>
+          </CardTitle>
+        </CardHeader>
         {data.log.length === 0 ? (
           <EmptyState icon={<History />} title="Aucune alerte envoyée pour l'instant" description="Les messages envoyés apparaîtront ici." />
         ) : (
-          <ul className="divide-y divide-border/60">
+          <ul className="divide-y divide-border border-t border-border">
             {data.log.map((l) => (
               <li key={l.id} className="flex items-start gap-3 px-4 py-2.5">
-                {l.status === "SENT" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" role="img" aria-label="Envoyée" /> : <XCircle className="mt-0.5 size-4 shrink-0 text-urgent" role="img" aria-label="Échec" />}
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    {KIND_LABEL[l.kind] ?? l.kind} · <time dateTime={l.at} title={new Date(l.at).toLocaleString("fr-FR")}>{ago(l.at)}</time>
-                    {l.status === "FAILED" ? ` · échec (${l.attempts}/3)` : " · envoyée"}
+                {l.status === "SENT" ? <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0 text-success" /> : <XCircle aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />}
+                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <p className="type-caption font-medium text-muted-foreground">
+                    {KIND_LABEL[l.kind] ?? l.kind} ·{" "}
+                    <time dateTime={l.at} title={new Date(l.at).toLocaleString("fr-FR")}>
+                      {ago(l.at)}
+                    </time>
+                    {l.status === "FAILED" ? <span className="text-destructive"> · échec ({l.attempts}/3)</span> : " · envoyée"}
                   </p>
                   <p className="line-clamp-2 text-[13px] whitespace-pre-line">{l.text.split("\n").slice(0, 2).join("\n")}</p>
-                  {l.error && <p className="text-xs text-urgent">{l.error}</p>}
+                  {l.error && (
+                    <TechnicalHelp summary="Détail technique">
+                      <p>{l.error}</p>
+                    </TechnicalHelp>
+                  )}
                 </div>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Card>
     </>
   );
 }

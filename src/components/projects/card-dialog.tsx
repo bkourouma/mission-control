@@ -1,11 +1,14 @@
 "use client";
 
-import { Loader2, Mail, Trash2 } from "lucide-react";
+import { Mail, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -62,12 +65,17 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
   const [dueDate, setDueDate] = useState(card?.dueDate?.slice(0, 10) ?? "");
   const [blocker, setBlocker] = useState(card?.blocker ?? "");
   const [busy, setBusy] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const linked = card?.email ?? draft?.email ?? null;
 
   const save = async () => {
-    if (!title.trim()) return setError("Donne un titre à la tâche");
+    if (!title.trim()) {
+      setTitleError("Donnez un titre à la tâche.");
+      document.getElementById("c-title")?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -88,32 +96,34 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
       onClose();
     } catch (err) {
       setError((err as Error).message);
+      toast.error(card ? "La tâche n'a pas été enregistrée" : "La tâche n'a pas été créée");
     } finally {
       setBusy(false);
     }
   };
 
+  /** Lancé par la fenêtre de confirmation : un échec la laisse ouverte avec le message. */
   const remove = async () => {
     if (!card) return;
-    setBusy(true);
     try {
       await api(`/api/cards/${card.id}`, { method: "DELETE" });
-      invalidate(projectId);
-      toast.success("Tâche supprimée");
-      onClose();
     } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
+      toast.error("La tâche n'a pas été supprimée");
+      throw err;
     }
+    invalidate(projectId);
+    toast.success("Tâche supprimée");
+    onClose();
   };
 
   return (
     <>
       <DialogHeader>
         <DialogTitle>{card ? "Modifier la tâche" : "Nouvelle tâche"}</DialogTitle>
-        <DialogDescription>{STATUS_META[status].hint}.</DialogDescription>
+        <DialogDescription>{card ? "Modifiez les informations puis enregistrez." : "Seul le titre est obligatoire."}</DialogDescription>
       </DialogHeader>
       <form
+        noValidate
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -125,14 +135,17 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
           <Input
             id="c-title"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setTitleError(null);
+            }}
             maxLength={200}
             autoFocus
             aria-required
-            aria-invalid={!!error && !title.trim()}
-            aria-describedby={error && !title.trim() ? "c-error" : undefined}
-            className="pointer-coarse:h-10"
+            aria-invalid={!!titleError}
+            aria-describedby={titleError ? "c-title-error" : undefined}
           />
+          <FieldError id="c-title-error">{titleError}</FieldError>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="c-desc">Détails (facultatif)</Label>
@@ -141,7 +154,7 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="space-y-1.5">
             <Label htmlFor="c-status">Colonne</Label>
-            <NativeSelect id="c-status" value={status} onChange={(e) => setStatus(e.target.value as CardStatus)}>
+            <NativeSelect id="c-status" aria-describedby="c-status-help" value={status} onChange={(e) => setStatus(e.target.value as CardStatus)}>
               {CARD_STATUSES.map((s) => (
                 <option key={s} value={s}>
                   {STATUS_META[s].label}
@@ -161,9 +174,12 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="c-due">Échéance</Label>
-            <Input id="c-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="pointer-coarse:h-10" />
+            <Input id="c-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
           </div>
         </div>
+        <p id="c-status-help" className="type-caption -mt-2 text-muted-foreground">
+          {STATUS_META[status].label} : {STATUS_META[status].hint.toLowerCase()}. Une échéance dépassée signale la tâche « en retard ».
+        </p>
         {status === "BLOCKED" && (
           <div className="space-y-1.5">
             <Label htmlFor="c-blocker">Qu&apos;est-ce qui bloque ?</Label>
@@ -180,40 +196,41 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
           </p>
         )}
         {error && (
-          <p id="c-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+          <Alert variant="error" title={card ? "Enregistrement impossible" : "Création impossible"}>
             {error}
-          </p>
+          </Alert>
         )}
-        <DialogFooter className="items-center sm:justify-between">
+        <DialogFooter className="items-stretch sm:items-center sm:justify-between">
           {card ? (
-            confirmDelete ? (
-              <span role="alertdialog" aria-label="Confirmer la suppression de la tâche" className="flex flex-wrap items-center gap-2 text-sm">
-                Supprimer cette tâche définitivement ?
-                <Button type="button" variant="destructive" size="sm" onClick={remove} disabled={busy} autoFocus className="pointer-coarse:h-10">
-                  Oui, supprimer
-                </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)} className="pointer-coarse:h-10">
-                  Non, garder
-                </Button>
-              </span>
-            ) : (
-              <Button type="button" variant="ghost" className="text-muted-foreground hover:text-urgent pointer-coarse:h-10" onClick={() => setConfirmDelete(true)}>
-                <Trash2 data-icon="inline-start" /> Supprimer
-              </Button>
-            )
+            <Button type="button" variant="ghost" className="text-muted-foreground hover:text-destructive" onClick={() => setConfirmDelete(true)}>
+              <Trash2 data-icon="inline-start" /> Supprimer
+            </Button>
           ) : (
             <span />
           )}
-          <span className="flex gap-2">
-            <Button type="button" variant="outline" onClick={onClose} className="pointer-coarse:h-10">
+          <span className="flex flex-col-reverse gap-2 sm:flex-row">
+            <Button type="button" variant="outline" onClick={onClose}>
               Annuler
             </Button>
-            <Button type="submit" disabled={busy} className="pointer-coarse:h-10">
-              {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {card ? "Enregistrer" : "Créer"}
+            <Button type="submit" loading={busy}>
+              {card ? "Enregistrer" : "Créer la tâche"}
             </Button>
           </span>
         </DialogFooter>
       </form>
+      {/* Hors du <form> : une touche frappée dans la confirmation ne doit pas remonter jusqu'à lui. */}
+      {card && (
+        <ConfirmDialog
+          destructive
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          title="Supprimer cette tâche ?"
+          description={`« ${card.title} » sera supprimée définitivement.`}
+          confirmLabel="Supprimer la tâche"
+          errorMessage="La suppression a échoué. Réessayez."
+          onConfirm={remove}
+        />
+      )}
     </>
   );
 }

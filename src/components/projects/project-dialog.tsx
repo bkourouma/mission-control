@@ -1,10 +1,14 @@
 "use client";
 
-import { Loader2, Trash2 } from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { parseRepos } from "@/components/projects/board-logic";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -29,8 +33,15 @@ export function ProjectColorPicker({ value, onChange }: { value: string; onChang
           title={COLOR_NAMES[c]}
           onClick={() => onChange(c)}
           style={{ backgroundColor: c }}
-          className={cn("size-7 rounded-full outline-none ring-offset-2 ring-offset-popover focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-10", value === c && "ring-2 ring-foreground")}
-        />
+          className={cn("flex size-8 items-center justify-center rounded-full outline-none ring-offset-2 ring-offset-popover focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11", value === c && "ring-2 ring-foreground")}
+        >
+          {/* La sélection se voit aussi sans la couleur. */}
+          {value === c && (
+            <span aria-hidden className="flex size-5 items-center justify-center rounded-full bg-popover text-popover-foreground">
+              <Check className="size-3.5" />
+            </span>
+          )}
+        </button>
       ))}
     </div>
   );
@@ -52,7 +63,7 @@ export function ProjectDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-md">
         {/* Contenu démonté à la fermeture : le formulaire repart d'un état propre à chaque ouverture. */}
         <ProjectForm project={project ?? null} onClose={() => onOpenChange(false)} onSaved={onSaved} onDeleted={onDeleted} />
       </DialogContent>
@@ -68,16 +79,25 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
   const [status, setStatus] = useState(project?.status ?? "ACTIVE");
   const [reposText, setReposText] = useState(project?.repos.map((r) => r.fullName).join("\n") ?? "");
   const [busy, setBusy] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [errors, setErrors] = useState<{ name?: string; repos?: string }>({});
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const save = async () => {
-    if (!name.trim()) return setError("Donne un nom au projet");
+    // Un dépôt par ligne (les espaces, virgules et points-virgules séparent aussi) ; le serveur valide et normalise.
+    const { repos, invalid } = parseRepos(reposText);
+    const next = {
+      name: name.trim() ? undefined : "Donnez un nom au projet.",
+      repos: invalid.length ? `Dépôt non reconnu : « ${invalid.join(" », « ")} ». Écrivez proprietaire/depot ou collez son adresse GitHub.` : undefined,
+    };
+    setErrors(next);
+    if (next.name || next.repos) {
+      document.getElementById(next.name ? "p-name" : "p-repos")?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      // Un dépôt par ligne (les espaces, virgules et points-virgules séparent aussi) ; le serveur valide et normalise.
-      const repos = reposText.split(/[\s,;]+/).filter(Boolean);
       const body = { name, description: description.trim() || (project ? null : undefined), color, ...(project ? { status, repos } : repos.length ? { repos } : {}) };
       const saved = project
         ? await api<ProjectSummaryDto>(`/api/projects/${project.id}`, { method: "PATCH", body })
@@ -88,33 +108,35 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
       onClose();
     } catch (err) {
       setError((err as Error).message);
+      toast.error(project ? "Le projet n'a pas été enregistré" : "Le projet n'a pas été créé");
     } finally {
       setBusy(false);
     }
   };
 
+  /** Lancé par la fenêtre de confirmation : un échec la laisse ouverte avec le message. */
   const remove = async () => {
     if (!project) return;
-    setBusy(true);
     try {
       await api(`/api/projects/${project.id}`, { method: "DELETE" });
-      invalidate();
-      toast.success(`Projet « ${project.name} » supprimé`);
-      onDeleted?.();
-      onClose();
     } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
+      toast.error("Le projet n'a pas été supprimé");
+      throw err;
     }
+    invalidate();
+    toast.success(`Projet « ${project.name} » supprimé`);
+    onDeleted?.();
+    onClose();
   };
 
   return (
     <>
       <DialogHeader>
         <DialogTitle>{project ? "Modifier le projet" : "Nouveau projet"}</DialogTitle>
-        <DialogDescription>{project ? "Le nom, les dépôts, la couleur et l'état du projet." : "Un projet regroupe des tâches dans un tableau Kanban."}</DialogDescription>
+        <DialogDescription>{project ? "Le nom, les dépôts, la couleur et l'état du projet." : "Un projet regroupe des tâches dans un tableau Kanban (des colonnes, de « À faire » à « Terminé »)."}</DialogDescription>
       </DialogHeader>
       <form
+        noValidate
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -126,15 +148,18 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
           <Input
             id="p-name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              setErrors((x) => ({ ...x, name: undefined }));
+            }}
             maxLength={80}
             placeholder="Lancement boutique en ligne"
             autoFocus
             aria-required
-            aria-invalid={!!error && !name.trim()}
-            aria-describedby={error && !name.trim() ? "p-error" : undefined}
-            className="pointer-coarse:h-10"
+            aria-invalid={!!errors.name}
+            aria-describedby={errors.name ? "p-name-error" : undefined}
           />
+          <FieldError id="p-name-error">{errors.name}</FieldError>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="p-desc">Description (facultatif)</Label>
@@ -142,8 +167,25 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="p-repos">Dépôts GitHub (facultatif)</Label>
-          <Textarea id="p-repos" value={reposText} onChange={(e) => setReposText(e.target.value)} rows={2} placeholder="bkourouma/immotopia" spellCheck={false} autoCapitalize="none" className="font-mono text-xs" />
-          <p className="text-xs text-muted-foreground">Un par ligne (nom ou adresse GitHub). OpenClaw en relève les commits, les PR et la CI.</p>
+          <Textarea
+            id="p-repos"
+            value={reposText}
+            onChange={(e) => {
+              setReposText(e.target.value);
+              setErrors((x) => ({ ...x, repos: undefined }));
+            }}
+            rows={2}
+            placeholder="proprietaire/depot"
+            spellCheck={false}
+            autoCapitalize="none"
+            aria-invalid={!!errors.repos}
+            aria-describedby={errors.repos ? "p-repos-error p-repos-help" : "p-repos-help"}
+            className="font-mono"
+          />
+          <FieldError id="p-repos-error">{errors.repos}</FieldError>
+          <p id="p-repos-help" className="type-caption text-muted-foreground">
+            Un « dépôt » est le dossier du code sur GitHub : un par ligne (nom ou adresse). L&apos;assistant OpenClaw y relève les commits (modifications enregistrées), les PR (modifications à relire) et la CI (vérifications automatiques).
+          </p>
         </div>
         <div className="space-y-1.5">
           <Label id="p-color-label">Couleur</Label>
@@ -160,40 +202,41 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
           </div>
         )}
         {error && (
-          <p id="p-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+          <Alert variant="error" title={project ? "Enregistrement impossible" : "Création impossible"}>
             {error}
-          </p>
+          </Alert>
         )}
-        <DialogFooter className="items-center sm:justify-between">
+        <DialogFooter className="items-stretch sm:items-center sm:justify-between">
           {project ? (
-            confirmDelete ? (
-              <span role="alertdialog" aria-label="Confirmer la suppression du projet" className="flex flex-wrap items-center gap-2 text-sm">
-                Supprimer ce projet et toutes ses tâches, définitivement ?
-                <Button type="button" variant="destructive" size="sm" onClick={remove} disabled={busy} autoFocus className="pointer-coarse:h-10">
-                  Oui, supprimer
-                </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)} className="pointer-coarse:h-10">
-                  Non, garder
-                </Button>
-              </span>
-            ) : (
-              <Button type="button" variant="ghost" className="text-muted-foreground hover:text-urgent pointer-coarse:h-10" onClick={() => setConfirmDelete(true)}>
-                <Trash2 data-icon="inline-start" /> Supprimer
-              </Button>
-            )
+            <Button type="button" variant="ghost" className="text-muted-foreground hover:text-destructive" onClick={() => setConfirmDelete(true)}>
+              <Trash2 data-icon="inline-start" /> Supprimer
+            </Button>
           ) : (
             <span />
           )}
-          <span className="flex gap-2">
-            <Button type="button" variant="outline" onClick={onClose} className="pointer-coarse:h-10">
+          <span className="flex flex-col-reverse gap-2 sm:flex-row">
+            <Button type="button" variant="outline" onClick={onClose}>
               Annuler
             </Button>
-            <Button type="submit" disabled={busy} className="pointer-coarse:h-10">
-              {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {project ? "Enregistrer" : "Créer le projet"}
+            <Button type="submit" loading={busy}>
+              {project ? "Enregistrer" : "Créer le projet"}
             </Button>
           </span>
         </DialogFooter>
       </form>
+      {/* Hors du <form> : une touche frappée dans la confirmation ne doit pas remonter jusqu'à lui. */}
+      {project && (
+        <ConfirmDialog
+          destructive
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          title="Supprimer ce projet ?"
+          description={`« ${project.name} » et toutes ses tâches seront supprimés définitivement.`}
+          confirmLabel="Supprimer le projet"
+          errorMessage="La suppression a échoué. Réessayez."
+          onConfirm={remove}
+        />
+      )}
     </>
   );
 }

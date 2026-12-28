@@ -1,15 +1,26 @@
 "use client";
 
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { CircleX, Inbox, Loader2, RefreshCw, Search, TriangleAlert, Users, X } from "lucide-react";
+import { ChevronDown, CircleX, Inbox, Loader2, RefreshCw, Search, TriangleAlert, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmailRow } from "@/components/email/email-row";
+import { canLoadMore, countActiveFilters, movedSelection, priorityButtonLabel, selectionAfterArchive, shortcutBlocked } from "@/components/email/inbox-filters";
+import { ShortcutHelp } from "@/components/email/keyboard-shortcuts";
 import { PRIORITY_LABEL } from "@/components/email/priority-badge";
+import { ArchiveConfirm } from "@/components/email/quick-actions";
 import { ReadingPane } from "@/components/email/reading-pane";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { PageHeader } from "@/components/ui/page-header";
+import { ScrollRow } from "@/components/ui/scroll-row";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FilterBar } from "@/components/ui/toolbar";
 import { api } from "@/lib/api-client";
 import type { Priority } from "@/lib/email/types";
 import { useEmailPatch, useStats, useSyncAccounts } from "@/lib/hooks";
@@ -17,7 +28,7 @@ import type { EmailPage, EmailSort, EmailStatusFilter } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const STATUSES: { value: EmailStatusFilter; label: string }[] = [
-  { value: "all", label: "Tous" },
+  { value: "all", label: "Tous les messages" },
   { value: "unread", label: "Non lus" },
   { value: "read", label: "Lus" },
   { value: "needs_action", label: "Nécessite action" },
@@ -35,17 +46,19 @@ export interface InboxInitial {
   open?: string;
 }
 
-/** Bouton-filtre (puce) : 26 px à la souris, 44 px au doigt. */
-function Chip({ active, onClick, children, className, title }: { active: boolean; onClick: () => void; children: React.ReactNode; className?: string; title?: string }) {
+const COUNTER = "rounded-full bg-primary/12 px-1.5 text-xs font-semibold tabular-nums text-primary";
+
+/** Puce de compte : 32 px à la souris, 44 px au doigt. `data-active` la ramène dans la vue de la rangée. */
+function AccountChip({ active, onClick, children, className }: { active: boolean; onClick: () => void; children: React.ReactNode; className?: string }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      title={title}
+      data-active={active || undefined}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.5",
-        active ? "border-primary/50 bg-primary/15 font-medium text-foreground" : "border-border text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+        "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11",
+        active ? "border-primary/60 bg-primary/12 font-semibold text-foreground" : "border-border text-muted-foreground hover:bg-accent/50 hover:text-foreground",
         className,
       )}
     >
@@ -74,8 +87,9 @@ export function UnifiedInbox({ initial = {} }: { initial?: InboxInitial }) {
     return () => clearTimeout(t);
   }, [search]);
 
+  const queryKey = ["emails", { accountId, status, priority: priorities.join(","), sort, q }];
   const list = useInfiniteQuery({
-    queryKey: ["emails", { accountId, status, priority: priorities.join(","), sort, q }],
+    queryKey,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => {
       const p = new URLSearchParams({ limit: "40", status, sort });
@@ -119,28 +133,35 @@ export function UnifiedInbox({ initial = {} }: { initial?: InboxInitial }) {
 
   // Chargement automatique de la page suivante quand on arrive en bas de la liste.
   const sentinel = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  // Échec de la page suivante, retenu jusqu'à ce qu'elle arrive : l'actualisation périodique efface
+  // l'erreur de react-query et relancerait sinon le chargement toute seule.
+  const listKey = JSON.stringify(queryKey);
+  const pageCount = list.data?.pages.length ?? 0;
+  const [failedMore, setFailedMore] = useState<{ key: string; pages: number } | null>(null);
+  const loadMoreFailed = isFetchNextPageError || (failedMore?.key === listKey && failedMore.pages === pageCount);
+  if (isFetchNextPageError && (failedMore?.key !== listKey || failedMore.pages !== pageCount)) setFailedMore({ key: listKey, pages: pageCount });
   useEffect(() => {
     const el = sentinel.current;
     if (!el) return;
-    const io = new IntersectionObserver((entries) => entries[0].isIntersecting && hasNextPage && !isFetchingNextPage && void fetchNextPage(), { rootMargin: "200px" });
+    const io = new IntersectionObserver((entries) => entries[0].isIntersecting && canLoadMore(hasNextPage, isFetchingNextPage, loadMoreFailed) && void fetchNextPage(), { rootMargin: "200px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, items.length]);
+  }, [hasNextPage, isFetchingNextPage, loadMoreFailed, fetchNextPage, items.length]);
 
   // ── Raccourcis clavier : j/k naviguer, u lu/non lu, e archiver, Échap fermer ──
+  const [archiveId, setArchiveId] = useState<string | null>(null);
   const move = useCallback(
     (delta: 1 | -1) => {
-      if (!items.length) return;
-      const idx = items.findIndex((e) => e.id === selectedId);
-      setSelectedId(items[Math.min(items.length - 1, Math.max(0, idx < 0 ? (delta > 0 ? 0 : items.length - 1) : idx + delta))].id);
+      const next = movedSelection(items.map((e) => e.id), selectedId, delta);
+      if (next) setSelectedId(next);
     },
     [items, selectedId],
   );
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const t = ev.target as HTMLElement;
-      if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.defaultPrevented || t.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.defaultPrevented || shortcutBlocked(t, document)) return;
       if (ev.key === "/") {
         ev.preventDefault();
         searchRef.current?.focus();
@@ -148,15 +169,18 @@ export function UnifiedInbox({ initial = {} }: { initial?: InboxInitial }) {
       else if (ev.key === "k") move(-1);
       else if (ev.key === "Escape") closeMessage();
       else if (selected && ev.key === "u") patch.mutate({ id: selected.id, patch: { isRead: !selected.isRead } });
-      else if (selected && ev.key === "e") {
-        const idx = items.findIndex((e) => e.id === selected.id);
-        patch.mutate({ id: selected.id, patch: { archived: true } });
-        setSelectedId(items[idx + 1]?.id ?? items[idx - 1]?.id ?? null);
-      }
+      else if (selected && ev.key === "e") setArchiveId(selected.id);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [move, closeMessage, selected, items, patch]);
+  }, [move, closeMessage, selected, patch]);
+
+  const confirmArchive = () => {
+    if (!archiveId) return;
+    const next = selectionAfterArchive(items.map((e) => e.id), archiveId);
+    patch.mutate({ id: archiveId, patch: { archived: true } });
+    setSelectedId(next);
+  };
 
   const resetFilters = useCallback(() => {
     setAccountId(undefined);
@@ -172,152 +196,221 @@ export function UnifiedInbox({ initial = {} }: { initial?: InboxInitial }) {
   const showAccount = accounts.length > 1 && !accountId;
   const togglePriority = (p: Priority) => setPriorities((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));
 
+  const searchField = (
+    <div className="relative">
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+      <Input
+        ref={searchRef}
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (search) setSearch("");
+            else e.currentTarget.blur();
+          }
+        }}
+        placeholder="Rechercher…"
+        className="pr-9 pl-8 [&::-webkit-search-cancel-button]:hidden"
+        aria-label="Rechercher un expéditeur, un objet ou un contenu (raccourci : /)"
+        aria-keyshortcuts="/"
+        autoComplete="off"
+      />
+      {search && (
+        <button
+          type="button"
+          onClick={() => {
+            setSearch("");
+            searchRef.current?.focus();
+          }}
+          aria-label="Effacer la recherche"
+          className="absolute top-1/2 right-0.5 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
+        >
+          <CircleX className="size-4" aria-hidden />
+        </button>
+      )}
+    </div>
+  );
+
+  const filters = (
+    <>
+      <NativeSelect aria-label="Filtrer par statut" value={status} onChange={(e) => setStatus(e.target.value as EmailStatusFilter)} className="w-auto max-lg:w-full">
+        {STATUSES.map((s) => (
+          <option key={s.value} value={s.value}>
+            {s.label}
+            {s.value === "needs_action" && stats?.needsAction ? ` (${stats.needsAction.toLocaleString("fr-FR")})` : ""}
+          </option>
+        ))}
+      </NativeSelect>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="outline" className="justify-between" />}>
+          {priorityButtonLabel(priorities)}
+          <ChevronDown data-icon="inline-end" aria-hidden />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="w-52">
+          {PRIORITIES.map((p) => (
+            <DropdownMenuCheckboxItem key={p} checked={priorities.includes(p)} onCheckedChange={() => togglePriority(p)}>
+              {PRIORITY_LABEL[p]}
+            </DropdownMenuCheckboxItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <SegmentedControl label="Trier" value={sort} onValueChange={setSort} options={SORTS} />
+    </>
+  );
+
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] flex-col md:h-dvh">
-      {/* ── Barre de filtres ── */}
-      <header className="space-y-2.5 border-b border-border px-3 py-3 md:px-4">
-        <div className="flex items-center gap-2">
-          <h1 className="sr-only mr-1 text-base font-semibold sm:not-sr-only">Boîte globale</h1>
-          <div className="relative min-w-0 flex-1 sm:max-w-md">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-            <Input
-              ref={searchRef}
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  if (search) setSearch("");
-                  else e.currentTarget.blur();
-                }
-              }}
-              placeholder="Rechercher expéditeur, objet, contenu…"
-              className="h-8 pr-8 pl-8 pointer-coarse:h-10 [&::-webkit-search-cancel-button]:hidden"
-              aria-label="Rechercher dans les emails (raccourci : /)"
-              aria-keyshortcuts="/"
-              autoComplete="off"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch("");
-                  searchRef.current?.focus();
-                }}
-                aria-label="Effacer la recherche"
-                className="absolute top-1/2 right-1 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-9"
+      {/* ── En-tête, recherche, filtres et comptes (masqués sur téléphone pendant la lecture) ── */}
+      <div className={cn("space-y-3 border-b border-border px-3 py-3 md:px-4", selectedId && "max-lg:hidden")}>
+        <PageHeader
+          title="Boîte globale"
+          description={<span className="max-sm:sr-only">Tous vos emails, tous comptes confondus.</span>}
+          className="[&>div>div:first-child]:basis-0"
+          actions={
+            <>
+              <ShortcutHelp />
+              <Button
+                variant="outline"
+                loading={sync.isPending}
+                disabled={activeAccounts.length === 0}
+                onClick={() => sync.mutate(activeAccounts.map((a) => a.id))}
+                aria-label="Synchroniser tous les comptes"
               >
-                <CircleX className="size-4" aria-hidden />
-              </button>
-            )}
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="pointer-coarse:h-10 pointer-coarse:px-3"
-            disabled={sync.isPending || activeAccounts.length === 0}
-            onClick={() => sync.mutate(activeAccounts.map((a) => a.id))}
-            aria-label="Synchroniser tous les comptes"
-          >
-            <RefreshCw className={cn(sync.isPending && "animate-spin")} data-icon="inline-start" aria-hidden />
-            <span className="hidden sm:inline">Synchroniser</span>
-          </Button>
-        </div>
+                <RefreshCw data-icon="inline-start" aria-hidden />
+                <span className="max-sm:hidden">Synchroniser</span>
+              </Button>
+            </>
+          }
+        />
 
-        <div className="no-scrollbar -mx-3 flex gap-1.5 overflow-x-auto px-3 pb-0.5 md:-mx-4 md:px-4" role="group" aria-label="Filtrer par compte">
-          <Chip active={!accountId} onClick={() => setAccountId(undefined)}>
+        <FilterBar
+          search={searchField}
+          filters={filters}
+          collapsible
+          activeCount={countActiveFilters(status, priorities)}
+          actions={
+            hasFilters ? (
+              <Button variant="ghost" onClick={resetFilters}>
+                <X data-icon="inline-start" aria-hidden /> Effacer les filtres
+              </Button>
+            ) : undefined
+          }
+        />
+
+        <ScrollRow role="group" aria-label="Filtrer par compte" contentClassName="gap-2 items-center">
+          <AccountChip active={!accountId} onClick={() => setAccountId(undefined)}>
             <Users className="size-3.5" aria-hidden /> Tous les comptes
-            {stats && <span className="tabular-nums text-muted-foreground">{stats.totalUnread}</span>}
-          </Chip>
+            {stats && stats.totalUnread > 0 && (
+              <span className={COUNTER}>
+                {stats.totalUnread.toLocaleString("fr-FR")}
+                <span className="sr-only"> non lus</span>
+              </span>
+            )}
+          </AccountChip>
+          {!stats && Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-8 w-36 shrink-0 rounded-full pointer-coarse:h-11" />)}
           {accounts.map((a) => (
-            <Chip key={a.id} active={accountId === a.id} onClick={() => setAccountId(accountId === a.id ? undefined : a.id)} className={cn(!a.enabled && "opacity-70")}>
-              <span className="size-2 rounded-full" style={{ backgroundColor: a.color }} aria-hidden />
-              {a.label}
+            <AccountChip key={a.id} active={accountId === a.id} onClick={() => setAccountId(accountId === a.id ? undefined : a.id)} className={cn(!a.enabled && "border-dashed")}>
+              <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: a.color }} aria-hidden />
+              <span className="max-w-56 truncate">{a.label}</span>
+              {!a.enabled && <span className="text-muted-foreground">(désactivé)</span>}
               {(a.status === "ERROR" || a.status === "NEEDS_REAUTH") && (
                 <span role="img" aria-label={`Erreur de synchronisation : ${a.lastError ?? "cause inconnue"}`} title={a.lastError ?? undefined}>
                   <TriangleAlert className="size-3.5 text-urgent" aria-hidden />
                 </span>
               )}
-              {a.unreadCount > 0 && <span className="rounded-full bg-primary/20 px-1.5 text-xs font-semibold text-primary tabular-nums">{a.unreadCount}</span>}
-            </Chip>
+              {a.unreadCount > 0 && (
+                <span className={COUNTER}>
+                  {a.unreadCount.toLocaleString("fr-FR")}
+                  <span className="sr-only"> non lus</span>
+                </span>
+              )}
+            </AccountChip>
           ))}
-        </div>
-
-        {/* Tri · statut · priorité : une seule rangée défilante (économise ~50 px sur téléphone) */}
-        <div className="no-scrollbar -mx-3 flex items-center gap-1.5 overflow-x-auto px-3 md:-mx-4 md:px-4">
-          <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Trier">
-            <span className="text-xs text-muted-foreground">Tri</span>
-            {SORTS.map((s) => (
-              <Chip key={s.value} active={sort === s.value} onClick={() => setSort(s.value)}>
-                {s.label}
-              </Chip>
-            ))}
-          </div>
-          <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden />
-          <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Filtrer par statut">
-            {STATUSES.map((s) => (
-              <Chip key={s.value} active={status === s.value} onClick={() => setStatus(s.value)}>
-                {s.label}
-                {s.value === "needs_action" && !!stats?.needsAction && <span className="tabular-nums text-high">{stats.needsAction}</span>}
-              </Chip>
-            ))}
-          </div>
-          <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden />
-          <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Filtrer par priorité">
-            <span className="text-xs text-muted-foreground">Priorité</span>
-            {PRIORITIES.map((p) => (
-              <Chip key={p} active={priorities.includes(p)} onClick={() => togglePriority(p)} className="px-2.5">
-                {PRIORITY_LABEL[p]}
-              </Chip>
-            ))}
-          </div>
-          {hasFilters && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-1 text-xs text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.5"
-            >
-              <X className="size-3" aria-hidden /> Réinitialiser les filtres
-            </button>
-          )}
-        </div>
-      </header>
+        </ScrollRow>
+      </div>
 
       {/* ── Liste + volet de lecture ── */}
       <div className="flex min-h-0 flex-1">
         <section
           aria-label="Liste des emails"
-          className={cn("flex w-full shrink-0 flex-col border-r border-border lg:w-[25rem] xl:w-[30rem]", selectedId && "hidden lg:flex")}
+          className={cn("flex w-full shrink-0 flex-col border-r border-border lg:w-[24rem] xl:w-[28rem]", selectedId && "hidden lg:flex")}
         >
           <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isLoading || undefined}>
             {list.isLoading ? (
-              <div className="space-y-px" role="status" aria-label="Chargement des messages">
+              <div role="status" aria-label="Chargement des messages">
                 {Array.from({ length: 7 }, (_, i) => (
-                  <div key={i} className="space-y-2 border-b border-border/60 p-3 pl-4">
-                    <Skeleton className="h-3.5 w-2/5" />
-                    <Skeleton className="h-3.5 w-4/5" />
+                  <div key={i} className="space-y-2 border-b border-border/60 py-2.5 pr-3 pl-8">
+                    <div className="flex justify-between gap-3">
+                      <Skeleton className="h-4 w-2/5" />
+                      <Skeleton className="h-3 w-10" />
+                    </div>
+                    <Skeleton className="h-4 w-4/5" />
                     <Skeleton className="h-3 w-3/5" />
                   </div>
                 ))}
               </div>
-            ) : list.error ? (
-              <div role="alert" className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
-                <TriangleAlert className="size-6 text-urgent" aria-hidden />
-                <p className="font-medium text-foreground">Impossible de charger les messages</p>
-                <p>{list.error.message}</p>
-                <Button variant="outline" size="sm" className="mt-1 pointer-coarse:h-10" onClick={() => void list.refetch()}>
-                  Réessayer
-                </Button>
-              </div>
+            ) : list.error && !items.length ? (
+              <ErrorState
+                className="m-3"
+                title="Impossible de charger les messages"
+                description={list.error.message || "Vérifiez votre connexion, puis réessayez."}
+                onRetry={() => void list.refetch()}
+                retrying={list.isFetching}
+              />
             ) : items.length === 0 ? (
-              <EmptyState noAccount={!!noAccount} filtered={hasFilters} onReset={resetFilters} />
+              noAccount ? (
+                <EmptyState
+                  className="py-16"
+                  icon={<Inbox />}
+                  title="Aucun compte connecté"
+                  description="Ajoutez un compte Gmail ou IMAP pour voir tous vos emails au même endroit."
+                  action={
+                    <Link href="/accounts" className={buttonVariants()}>
+                      Ajouter un compte
+                    </Link>
+                  }
+                />
+              ) : hasFilters ? (
+                <EmptyState
+                  className="py-16"
+                  icon={<Search />}
+                  title="Aucun message ne correspond"
+                  description="Élargissez les filtres ou changez votre recherche."
+                  action={
+                    <Button variant="outline" onClick={resetFilters}>
+                      Effacer les filtres
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  className="py-16"
+                  icon={<Inbox />}
+                  title="Boîte de réception vide"
+                  description="Rien à traiter pour le moment. Les nouveaux messages apparaîtront ici automatiquement."
+                />
+              )
             ) : (
               <>
                 {items.map((e) => (
                   <EmailRow key={e.id} email={e} selected={e.id === selectedId} onSelect={openMessage} showAccount={showAccount} />
                 ))}
-                <div ref={sentinel} role="status" className="flex h-12 items-center justify-center text-xs text-muted-foreground">
-                  {isFetchingNextPage ? <Loader2 className="size-4 animate-spin" aria-label="Chargement de la suite" /> : hasNextPage ? "" : `${items.length} message${items.length > 1 ? "s" : ""}`}
+                <div ref={sentinel} role="status" className="flex min-h-12 flex-wrap items-center justify-center gap-x-3 gap-y-1 px-3 py-1 text-xs text-muted-foreground">
+                  {isFetchingNextPage ? (
+                    <Loader2 className="size-4 animate-spin" aria-label="Chargement de la suite" />
+                  ) : loadMoreFailed && hasNextPage ? (
+                    <>
+                      <span className="text-destructive">Impossible de charger la suite des messages.</span>
+                      <Button variant="outline" size="sm" className="pointer-coarse:h-11" onClick={() => void fetchNextPage()}>
+                        Réessayer
+                      </Button>
+                    </>
+                  ) : hasNextPage ? (
+                    ""
+                  ) : (
+                    `${items.length} message${items.length > 1 ? "s" : ""}`
+                  )}
                 </div>
               </>
             )}
@@ -328,38 +421,8 @@ export function UnifiedInbox({ initial = {} }: { initial?: InboxInitial }) {
           <ReadingPane id={selectedId} onClose={closeMessage} />
         </section>
       </div>
-    </div>
-  );
-}
 
-function EmptyState({ noAccount, filtered, onReset }: { noAccount: boolean; filtered: boolean; onReset: () => void }) {
-  return (
-    <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-      <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        <Inbox className="size-6" aria-hidden />
-      </span>
-      {noAccount ? (
-        <>
-          <p className="font-medium">Aucun compte connecté</p>
-          <p className="max-w-xs text-sm text-muted-foreground">Ajoute un compte Gmail ou IMAP pour voir tous tes emails au même endroit.</p>
-          <Link href="/accounts" className={cn(buttonVariants({ size: "default" }), "pointer-coarse:h-10")}>
-            Ajouter un compte
-          </Link>
-        </>
-      ) : filtered ? (
-        <>
-          <p className="font-medium">Aucun message ne correspond</p>
-          <p className="max-w-xs text-sm text-muted-foreground">Essaie d&apos;élargir les filtres ou de changer la recherche.</p>
-          <Button variant="outline" onClick={onReset} className="pointer-coarse:h-10">
-            Réinitialiser les filtres
-          </Button>
-        </>
-      ) : (
-        <>
-          <p className="font-medium">Boîte de réception vide 🎉</p>
-          <p className="max-w-xs text-sm text-muted-foreground">Rien à traiter pour le moment. Les nouveaux messages apparaîtront ici automatiquement.</p>
-        </>
-      )}
+      <ArchiveConfirm open={archiveId !== null} onOpenChange={(open) => !open && setArchiveId(null)} onConfirm={confirmArchive} />
     </div>
   );
 }

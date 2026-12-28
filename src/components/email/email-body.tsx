@@ -3,7 +3,7 @@
 import { ImageOff } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 
 const URL_RE = /(https?:\/\/[^\s<>"')\]]+)/g;
 
@@ -93,24 +93,21 @@ export function EmailBody({ html, text }: { html: string | null; text: string | 
     <div className="space-y-3">
       {html && (
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs" role="group" aria-label="Affichage du message">
-            {(["html", "text"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={mode === m}
-                onClick={() => setMode(m)}
-                className={cn("rounded-md px-2.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2", mode === m ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground")}
-              >
-                {m === "html" ? "Mis en forme" : "Texte brut"}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            label="Affichage du message"
+            size="sm"
+            value={mode}
+            onValueChange={setMode}
+            options={[
+              { value: "html", label: "Mis en forme" },
+              { value: "text", label: "Texte brut" },
+            ]}
+          />
           {blockedImages && (
-            <p className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
+            <p className="type-caption flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-2 text-muted-foreground">
               <ImageOff className="size-3.5 shrink-0" aria-hidden />
-              <span className="min-w-0">Images distantes bloquées (elles peuvent révéler que tu as ouvert le message).</span>
-              <Button variant="outline" size="xs" onClick={() => setAllowImages(true)} className="pointer-coarse:h-10">
+              <span className="min-w-0 flex-1 basis-44">Images distantes bloquées (elles peuvent révéler que vous avez ouvert le message).</span>
+              <Button variant="outline" size="xs" onClick={() => setAllowImages(true)}>
                 Afficher les images
               </Button>
             </p>

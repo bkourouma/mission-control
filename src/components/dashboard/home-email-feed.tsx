@@ -1,12 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Mail, TriangleAlert } from "lucide-react";
+import { Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { EmailRow } from "@/components/email/email-row";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { useStats } from "@/lib/hooks";
@@ -34,17 +35,13 @@ export function HomeEmailFeed() {
       </div>
     );
   }
-  if (error)
+  if (error && !data)
     return (
-      <EmptyState
-        icon={<TriangleAlert />}
+      <ErrorState
         title="Impossible de charger les emails"
-        description={error.message || "Une erreur est survenue. Vérifie ta connexion puis réessaie."}
-        action={
-          <Button type="button" variant="outline" size="sm" className="min-h-10 md:min-h-8" onClick={() => void refetch()}>
-            Réessayer
-          </Button>
-        }
+        description={error.message || undefined}
+        onRetry={() => void refetch()}
+        className="m-4"
       />
     );
 
@@ -54,10 +51,10 @@ export function HomeEmailFeed() {
       <EmptyState
         icon={<Mail />}
         title={none ? "Aucun compte connecté" : "Rien d'important pour le moment"}
-        description={none ? "Connecte Gmail ou une boîte IMAP pour voir ici les messages qui comptent." : "Les emails urgents ou à traiter apparaîtront ici dès leur arrivée."}
+        description={none ? "Connectez Gmail ou une autre boîte mail pour voir ici les messages qui comptent." : "Les emails urgents ou à traiter apparaîtront ici dès leur arrivée."}
         action={
           none ? (
-            <Link href="/accounts" className={buttonVariants({ size: "sm" }) + " min-h-10 md:min-h-8"}>
+            <Link href="/accounts" className={buttonVariants({ size: "sm" })}>
               Ajouter un compte
             </Link>
           ) : undefined

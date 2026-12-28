@@ -1,12 +1,14 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { isValidPort, type FieldErrors } from "@/components/accounts/form-logic";
 import { ProjectColorPicker } from "@/components/projects/project-dialog";
+import { Alert } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -22,7 +24,7 @@ import type { AccountDto } from "@/lib/types";
 export function AccountSettingsDialog({ account, open, onOpenChange }: { account: AccountDto; open: boolean; onOpenChange: (o: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg">
         <SettingsForm account={account} onClose={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
@@ -45,6 +47,9 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
   const [saveToSent, setSaveToSent] = useState(account.smtp?.saveToSent ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const clearError = (key: string) => setErrors((cur) => ({ ...cur, [key]: "" }));
+  const invalid = (key: string, id: string) => (errors[key] ? { "aria-invalid": true, "aria-describedby": `${id}-err` } : {});
 
   const applyPreset = (id: string) => {
     const p = IMAP_PRESETS.find((x) => x.id === id);
@@ -56,12 +61,15 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
   };
 
   const save = async () => {
-    if (!label.trim()) return setError("Le nom du compte est vide");
+    const next: FieldErrors = {};
+    if (!label.trim()) next.label = "Le nom du compte est vide.";
     if (isImap && smtpOn) {
-      const p = Number(port);
-      if (!host.trim()) return setError("Indique le serveur d'envoi (SMTP)");
-      if (!Number.isInteger(p) || p < 1 || p > 65535) return setError("Le port doit être un nombre entre 1 et 65535 (ex. 465 ou 587)");
+      if (!host.trim()) next.host = "Indiquez le serveur d'envoi (SMTP).";
+      if (!isValidPort(port)) next.port = "Le port doit être un nombre entre 1 et 65535 (ex. 465 ou 587).";
     }
+    setErrors(next);
+    const first = next.label ? "s-label" : next.host ? "smtp-host" : next.port ? "smtp-port" : null;
+    if (first) return document.getElementById(first)?.focus();
     setBusy(true);
     setError(null);
     try {
@@ -93,19 +101,21 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
         <DialogDescription>{account.email}</DialogDescription>
       </DialogHeader>
       <form
+        noValidate
         className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
+        <div className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="s-label">Nom du compte</Label>
-            <Input id="s-label" required value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} aria-invalid={!!error && !label.trim()} aria-describedby={error ? "s-error" : undefined} />
+            <Input id="s-label" required value={label} onChange={(e) => { setLabel(e.target.value); clearError("label"); }} maxLength={60} {...invalid("label", "s-label")} />
+            <FieldError id="s-label-err">{errors.label}</FieldError>
           </div>
           <div className="space-y-1.5">
-            <Label>Couleur</Label>
+            <p className="text-sm leading-none font-medium">Couleur</p>
             <ProjectColorPicker value={color} onChange={setColor} />
           </div>
         </div>
@@ -116,18 +126,18 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
             <Label htmlFor="s-name">Nom affiché dans « De : »</Label>
             <Input id="s-name" value={senderName} onChange={(e) => setSenderName(e.target.value)} maxLength={80} placeholder="Baba Kourouma" />
             <p className="text-xs text-muted-foreground">
-              Tes destinataires verront : <span className="font-medium text-foreground/90">{displayFrom}</span>
+              Vos destinataires verront : <span className="font-medium text-foreground/90">{displayFrom}</span>
             </p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="s-sig">Signature</Label>
             <Textarea id="s-sig" value={signature} onChange={(e) => setSignature(e.target.value)} rows={5} maxLength={2000} placeholder={"Baba Kourouma\nEnvol IA — vulgarisation de l'IA\n+224 6xx xx xx xx"} />
-            <p className="text-xs text-muted-foreground">Ajoutée automatiquement sous chaque réponse envoyée depuis ce compte ; tu peux la modifier ou l&apos;enlever message par message.</p>
+            <p className="text-xs text-muted-foreground">Ajoutée automatiquement sous chaque réponse envoyée depuis ce compte ; vous pouvez la modifier ou l&apos;enlever message par message.</p>
           </div>
           {signature.trim() && (
             <div>
               <p className="mb-1 text-xs font-medium text-muted-foreground">Aperçu sous une réponse</p>
-              <pre className="max-h-40 overflow-auto rounded-lg bg-muted/50 p-3 font-[inherit] text-[13px] leading-relaxed whitespace-pre-wrap">{`Merci pour ton message, je reviens vers toi demain.${withSignature("", signature)}`}</pre>
+              <pre className="max-h-40 overflow-auto rounded-lg bg-muted/50 p-3 font-[inherit] text-[13px] leading-relaxed whitespace-pre-wrap">{`Merci pour votre message, je reviens vers vous demain.${withSignature("", signature)}`}</pre>
             </div>
           )}
         </fieldset>
@@ -135,9 +145,9 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
         {isImap ? (
           <fieldset className="space-y-3 rounded-lg border border-border p-3">
             <legend className="px-1 text-xs font-medium text-muted-foreground">Serveur d&apos;envoi (SMTP)</legend>
-            <div className="flex items-center gap-2">
-              <Switch id="smtp-on" size="sm" checked={smtpOn} onCheckedChange={setSmtpOn} />
-              <Label htmlFor="smtp-on" className="text-xs font-normal">
+            <div className="flex items-center gap-3 pointer-coarse:min-h-11">
+              <Switch id="smtp-on" checked={smtpOn} onCheckedChange={setSmtpOn} />
+              <Label htmlFor="smtp-on" className="py-2 text-xs leading-snug font-normal">
                 Autoriser les réponses depuis ce compte
               </Label>
             </div>
@@ -159,17 +169,19 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
                 <div className="grid grid-cols-[1fr_5.5rem] gap-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="smtp-host">Serveur</Label>
-                    <Input id="smtp-host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="smtp.exemple.com" autoComplete="off" aria-invalid={!!error && !host.trim()} aria-describedby={error ? "s-error" : undefined} />
+                    <Input id="smtp-host" value={host} onChange={(e) => { setHost(e.target.value); clearError("host"); }} placeholder="smtp.exemple.com" autoComplete="off" {...invalid("host", "smtp-host")} />
+                    <FieldError id="smtp-host-err">{errors.host}</FieldError>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="smtp-port">Port</Label>
-                    <Input id="smtp-port" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} aria-invalid={!!error && !(Number.isInteger(Number(port)) && Number(port) >= 1 && Number(port) <= 65535)} aria-describedby={error ? "s-error" : undefined} />
+                    <Input id="smtp-port" inputMode="numeric" value={port} onChange={(e) => { setPort(e.target.value); clearError("port"); }} {...invalid("port", "smtp-port")} />
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Switch id="smtp-secure" size="sm" checked={secure} onCheckedChange={setSecure} />
-                  <Label htmlFor="smtp-secure" className="text-xs font-normal">
-                    SSL/TLS direct (465) — désactivé = STARTTLS (587)
+                <FieldError id="smtp-port-err">{errors.port}</FieldError>
+                <div className="flex items-center gap-3 pointer-coarse:min-h-11">
+                  <Switch id="smtp-secure" checked={secure} onCheckedChange={setSecure} />
+                  <Label htmlFor="smtp-secure" className="py-2 text-xs leading-snug font-normal">
+                    Connexion chiffrée directe (SSL/TLS, port 465). Désactivé : STARTTLS (port 587)
                   </Label>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -182,9 +194,9 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
                     <Input id="smtp-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={account.smtp ? "inchangé" : "comme la réception"} autoComplete="new-password" />
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Switch id="smtp-sent" size="sm" checked={saveToSent} onCheckedChange={setSaveToSent} />
-                  <Label htmlFor="smtp-sent" className="text-xs font-normal">
+                <div className="flex items-center gap-3 pointer-coarse:min-h-11">
+                  <Switch id="smtp-sent" checked={saveToSent} onCheckedChange={setSaveToSent} />
+                  <Label htmlFor="smtp-sent" className="py-2 text-xs leading-snug font-normal">
                     Ranger une copie dans « Envoyés » (à désactiver chez Gmail, Outlook, Yahoo : ils le font déjà)
                   </Label>
                 </div>
@@ -193,26 +205,25 @@ function SettingsForm({ account, onClose }: { account: AccountDto; onClose: () =
             )}
           </fieldset>
         ) : (
-          <p className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
-            Les réponses de ce compte Gmail partent via l&apos;API Gmail (elles apparaissent dans tes « Envoyés »). Si l&apos;envoi est refusé, l&apos;autorisation d&apos;envoi n&apos;a pas encore été accordée :{" "}
-            <a href={`/api/oauth/google/start?label=${encodeURIComponent(account.label)}`} className={buttonVariants({ variant: "link", size: "xs", className: "h-auto p-0 text-xs" })}>
-              reconnecter avec Google
+          <div className="space-y-2 rounded-lg bg-surface-sunken p-3 text-xs text-muted-foreground">
+            <p>Les réponses de ce compte partent par Gmail (vous les retrouvez dans vos « Envoyés »). Si l&apos;envoi est refusé, c&apos;est que l&apos;autorisation d&apos;envoyer n&apos;a pas encore été accordée.</p>
+            <a href={`/api/oauth/google/start?label=${encodeURIComponent(account.label)}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+              Reconnecter avec Google
             </a>
-            .
-          </p>
+          </div>
         )}
 
         {error && (
-          <p id="s-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
+          <Alert variant="error" className="p-3" title="Les réglages n'ont pas été enregistrés">
             {error}
-          </p>
+          </Alert>
         )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
             Annuler
           </Button>
-          <Button type="submit" disabled={busy}>
-            {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {busy ? "Enregistrement…" : "Enregistrer"}
+          <Button type="submit" loading={busy}>
+            {busy ? "Enregistrement…" : "Enregistrer"}
           </Button>
         </DialogFooter>
       </form>

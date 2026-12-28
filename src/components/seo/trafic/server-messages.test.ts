@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_CONNECTED_TEXT, REFUSED_TEXT } from "@/components/seo/backlinks/hidden-message";
 import { GOOGLE_KEY_REFUSED_TEXT, GOOGLE_KEY_UNREADABLE_TEXT, googleMessage } from "@/components/seo/search-console/google-message";
-import { UMAMI_REFUSED_TEXT, UMAMI_UNREACHABLE_TEXT, umamiMessage } from "./umami-message";
+import { UMAMI_REFUSED_TEXT, UMAMI_UNREACHABLE_TEXT, umamiImportFailure, umamiMessage } from "./umami-message";
 
 /** Messages recopiés de src/lib (umami.ts, gsc.ts, bing/client.ts, bing/sync.ts). */
 beforeEach(() => vi.spyOn(console, "warn").mockImplementation(() => {}));
@@ -16,6 +16,20 @@ describe("messages Umami", () => {
   it("retire le chemin d'API et laisse passer les phrases lisibles", () => {
     expect(umamiMessage("Umami a répondu 500 (/api/websites/abc/stats).")).toBe("Umami a répondu 500.");
     expect(umamiMessage("Umami n'a pas renvoyé de jeton de connexion.")).toBe("Umami n'a pas renvoyé de jeton de connexion.");
+  });
+});
+
+describe("échec de l'import depuis Umami", () => {
+  it("dit l'action puis la cause, sans adresse, réglage ni tutoiement, quand Umami est injoignable", () => {
+    // Texte de src/lib/umami.ts, avec une adresse d'exemple.
+    const shown = umamiImportFailure("Umami est injoignable (http://umami:3000). Vérifie qu'il tourne et que UMAMI_URL est correcte.");
+    expect(shown).toBe(`L'import depuis Umami a échoué : ${UMAMI_UNREACHABLE_TEXT}`);
+    expect(shown).not.toMatch(/UMAMI_|\.env|http|Vérifie qu/);
+  });
+
+  it("laisse un message lisible inchangé et garde une phrase quand il n'y en a pas", () => {
+    expect(umamiImportFailure("Umami n'a pas renvoyé de jeton de connexion.")).toBe("L'import depuis Umami a échoué : Umami n'a pas renvoyé de jeton de connexion.");
+    expect(umamiImportFailure("")).toBe("L'import depuis Umami a échoué. Réessayez dans un instant.");
   });
 });
 

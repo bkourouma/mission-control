@@ -18,3 +18,8 @@ export function umamiMessage(message: string): string {
   if (withoutPath !== message) logHidden("trafic", message);
   return readableMessage("trafic", null, withoutPath);
 }
+
+/** Échec de l'import des sites : l'action d'abord, puis la cause réécrite pour l'écran. */
+export function umamiImportFailure(message: string): string {
+  return message ? `L'import depuis Umami a échoué : ${umamiMessage(message)}` : "L'import depuis Umami a échoué. Réessayez dans un instant.";
+}

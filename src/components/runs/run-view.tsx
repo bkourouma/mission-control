@@ -1,7 +1,7 @@
 "use client";
 
 import { failureMessage } from "@/components/ui/failure-message";
-import { CircleAlert, CircleCheck, CircleX, Download, ExternalLink, FileText, Flag, GitBranch, GitPullRequest, Globe, Loader2, Pencil, Search, Sparkles, SquareTerminal, User, Wrench } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleX, Download, ExternalLink, FileText, Flag, GitBranch, GitPullRequest, Globe, Loader2, Pencil, Search, SearchX, Sparkles, SquareTerminal, User, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageShell } from "@/components/ui/page-shell";
@@ -205,9 +206,12 @@ function RunContent({ id, seoSiteId = null, onRetry }: { id: string; seoSiteId?:
   if (notFound) {
     return (
       <PageShell size="narrow">
-        <ErrorState
+        <h1 className="sr-only">Suivi introuvable</h1>
+        <EmptyState
+          bordered
+          icon={<SearchX />}
           title="Suivi introuvable"
-          description={error ?? "Cette demande n'existe plus."}
+          description="Il a peut-être été supprimé, ou le lien est incomplet."
           action={
             <Link href="/projects" className={buttonVariants({ variant: "outline" })}>
               Retour aux projets

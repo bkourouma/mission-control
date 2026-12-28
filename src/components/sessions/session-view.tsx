@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { Loader2, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { FollowButton, useFollow } from "@/components/runs/follow";
@@ -10,6 +10,7 @@ import { TouchedFiles } from "@/components/runs/touched-files";
 import { SessionStateBadge } from "@/components/sessions/session-state-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageShell } from "@/components/ui/page-shell";
@@ -72,9 +73,12 @@ function SessionContent({ id, onRetry }: { id: string; onRetry: () => void }) {
   if (notFound) {
     return (
       <PageShell size="narrow">
-        <ErrorState
+        <h1 className="sr-only">Session introuvable</h1>
+        <EmptyState
+          bordered
+          icon={<SearchX />}
           title="Session introuvable"
-          description={error ?? "Cette session n'est plus enregistrée."}
+          description="Elle a peut-être été supprimée, ou le lien est incomplet."
           action={
             <Link href="/sessions" className={buttonVariants({ variant: "outline" })}>
               Retour aux sessions

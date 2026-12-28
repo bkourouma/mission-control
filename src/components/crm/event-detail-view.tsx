@@ -19,6 +19,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, api } from "@/lib/api-client";
@@ -63,15 +64,17 @@ export function EventDetailView({ id }: { id: string }) {
         Retour aux événements
       </Link>
     );
+    if (gone) {
+      return (
+        <Page wide>
+          <h1 className="sr-only">Événement introuvable</h1>
+          <EmptyState bordered icon={<CalendarDays />} title="Événement introuvable" description="Il a peut-être été supprimé, ou le lien est incomplet." action={back} />
+        </Page>
+      );
+    }
     return (
       <Page wide>
-        <ErrorState
-          title={gone ? "Cet événement est introuvable ou a été supprimé." : "Impossible de charger cet événement"}
-          description={gone ? "Retrouvez vos événements dans la liste." : undefined}
-          onRetry={gone ? undefined : () => void refetch()}
-          retrying={isFetching}
-          action={back}
-        />
+        <ErrorState title="Impossible de charger cet événement" onRetry={() => void refetch()} retrying={isFetching} action={back} />
       </Page>
     );
   }

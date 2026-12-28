@@ -5,6 +5,8 @@ import { Send, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
+import { elementActions } from "@/components/element-actions";
 import { isSendShortcut } from "@/components/email/inbox-filters";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useElementBusy, useMounted } from "@/components/use-element-actions";
 import { api } from "@/lib/api-client";
 import { bodyWithoutSignature, parseRecipients, replySubject, withSignature } from "@/lib/email/reply-text";
 import { replySchema } from "@/lib/schemas";
@@ -27,6 +30,37 @@ function initialRecipients(email: EmailDetail, mode: ReplyMode) {
   const to = [email.fromAddress.toLowerCase()];
   const cc = mode === "replyAll" ? email.to.map((a) => a.toLowerCase()).filter((a) => a !== me && !to.includes(a)) : [];
   return { to, cc };
+}
+
+/** Valide si la règle d'extraction le reprend en entier (casse, points et parenthèses finaux à part) et si c'est un email. */
+function isAddress(element: string): boolean {
+  const found = parseRecipients(element);
+  return found.length === 1 && found[0] === element.toLowerCase().replace(/[.)]+$/, "") && z.email().safeParse(found[0]).success;
+}
+
+/**
+ * Premier élément de « À » ou « Cc » que `parseRecipients` ignorerait ou déformerait, sinon null. Contrôle de
+ * présentation : les adresses envoyées restent celles de `parseRecipients`.
+ */
+export function invalidRecipient(input: string): string | null {
+  let pending: string[] = []; // mots en attente : nom affiché si « <…> » suit, adresses isolées sinon
+  const words = () => pending.flatMap((token) => token.split(/[\s,;"]+/)).map((w) => w.replace(/^'+|'+$/g, "")).filter(Boolean);
+  const bare = () => words().find((w) => !/^[.)]+$/.test(w) && !isAddress(w)) ?? null;
+  // Un nom entre guillemets reste d'un seul tenant (« "Dupont, Jean" ») ; virgule, point-virgule et ligne séparent.
+  for (const [token] of input.matchAll(/"[^"]*"|<[^<>]*>|[,;\r\n]|[^\s,;<>"]+|\S/g)) {
+    if (/^[,;\r\n]$/.test(token)) {
+      const bad = bare();
+      if (bad) return bad;
+      pending = [];
+    } else if (token.length > 1 && token.startsWith("<") && token.endsWith(">")) {
+      // Un « @ » dans le nom affiché est une adresse : elle serait envoyée, elle doit donc être valide.
+      const inName = words().find((w) => w !== "@" && w.includes("@") && !isAddress(w));
+      if (inName) return inName;
+      if (!isAddress(token.slice(1, -1).trim())) return [...pending, token].join(" ");
+      pending = [];
+    } else pending.push(token);
+  }
+  return bare();
 }
 
 /**
@@ -46,9 +80,11 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
   const [busy, setBusy] = useState(false);
   const [error, setErrorState] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<"to" | "cc" | "subject" | "text" | null>(null);
-  const setError = (message: string | null, field: "to" | "cc" | "subject" | "text" | null = null) => {
+  const [errorUnderField, setErrorUnderField] = useState(false); // adresse mal écrite : le message va sous « À » ou « Cc »
+  const setError = (message: string | null, field: "to" | "cc" | "subject" | "text" | null = null, underField = false) => {
     setErrorState(message);
     setErrorField(field);
+    setErrorUnderField(underField);
   };
   const errorRef = useRef<HTMLParagraphElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -62,7 +98,8 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
   }, []);
 
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [recipients, setRecipients] = useState<number | null>(null); // confirmation d'un envoi à plus de 3 personnes
+  // Confirmation d'un envoi à plus de 3 personnes. Le nombre reste affiché pendant l'animation de fermeture.
+  const [recipients, setRecipients] = useState({ open: false, people: 0 });
 
   // Fermer avec du texte saisi : on demande confirmation (un tap raté ne doit pas effacer une réponse).
   const close = () => {
@@ -80,13 +117,20 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
     else errorRef.current?.scrollIntoView({ block: "nearest" });
   }, [error, errorField]);
 
-  // Verrou immédiat : deux gestes rapprochés arrivent avant le nouveau rendu, `busy` serait encore faux.
-  const sending = useRef(false);
+  // Verrou par message, immédiat (avant le nouveau rendu) et conservé si le formulaire est fermé puis rouvert.
+  const lockKey = `reply:${email.id}`;
+  const inFlight = useElementBusy(lockKey);
+  const sendPending = busy || inFlight;
+  const mounted = useMounted();
 
   const send = async (confirmed = false) => {
-    if (sending.current) return;
+    if (elementActions.isRunning(lockKey)) return;
     setError(null);
     if (!bodyWithoutSignature(text)) return setError("Le message est vide : écrivez votre réponse au-dessus de la signature.", "text");
+    for (const [field, value] of [["to", to], ["cc", cc]] as const) {
+      const bad = invalidRecipient(value);
+      if (bad) return setError(`Cette adresse n'est pas valide : « ${bad} ». Gardez seulement l'adresse, ou mettez le nom entre guillemets.`, field, true);
+    }
     const parsed = replySchema.safeParse({ to: parseRecipients(to), cc: parseRecipients(cc), subject, text, includeQuote, markWaiting });
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
@@ -94,26 +138,46 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
       return setError(issue?.message ?? "Formulaire incomplet.", key === "to" || key === "cc" || key === "subject" || key === "text" ? key : null);
     }
     const people = parsed.data.to.length + parsed.data.cc.length;
-    if (people > 3 && !confirmed) return setRecipients(people);
-    sending.current = true;
+    if (people > 3 && !confirmed) return setRecipients({ open: true, people });
     setBusy(true);
     try {
-      const res = await api<{ simulated: boolean; savedToSent: boolean }>(`/api/emails/${email.id}/reply`, { method: "POST", body: parsed.data });
+      const res = await elementActions.run(lockKey, () =>
+        api<{ simulated: boolean; savedToSent: boolean }>(`/api/emails/${email.id}/reply`, { method: "POST", body: parsed.data }),
+      );
       toast.success(res.simulated ? "Réponse simulée (compte de démonstration : rien n'a été envoyé)" : "Réponse envoyée");
       void qc.invalidateQueries({ queryKey: ["emails"] });
       void qc.invalidateQueries({ queryKey: ["email", email.id] });
       void qc.invalidateQueries({ queryKey: STATS_KEY });
-      onClose();
+      if (mounted.current) onClose(); // réponse tardive : ne rien fermer d'autre
     } catch (err) {
       setError((err as Error).message);
-      toast.error("L'envoi a échoué : votre texte est conservé, vous pouvez réessayer.");
+      if (mounted.current) toast.error("L'envoi a échoué : votre texte est conservé, vous pouvez réessayer.");
+      else {
+        // Formulaire quitté : seule trace que la réponse n'est pas partie, elle reste affichée jusqu'à sa fermeture.
+        toast.error(`L'envoi de la réponse « ${parsed.data.subject} » a échoué. Vérifiez les messages envoyés avant de la réécrire.`, {
+          duration: Infinity,
+          cancel: { label: "Fermer", onClick: () => {} },
+        });
+      }
     } finally {
-      sending.current = false;
       setBusy(false);
     }
   };
 
   const from = email.reply.senderName ? `${email.reply.senderName} <${email.reply.accountEmail}>` : email.reply.accountEmail;
+
+  // Un destinataire corrigé n'est plus signalé en erreur.
+  const editRecipients = (field: "to" | "cc", value: string) => {
+    (field === "to" ? setTo : setCc)(value);
+    if (errorField === field) setError(null);
+  };
+
+  const recipientError = (field: "to" | "cc") =>
+    errorUnderField && errorField === field ? (
+      <FieldError id="r-error" className="col-start-2 -mt-1 min-w-0 [overflow-wrap:anywhere]">
+        {error}
+      </FieldError>
+    ) : null;
 
   // Aucun bouton de soumission dans le formulaire : sinon Entrée (champ, ou case à cocher Base UI qui clique ce bouton)
   // enverrait l'email. On n'envoie que par le bouton « Envoyer » ou Ctrl/Cmd+Entrée depuis un champ ou ce bouton.
@@ -130,7 +194,7 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
         onKeyDown={(e) => {
           const target = e.target as Element;
           const inField = e.currentTarget.contains(target) && target.hasAttribute("data-field");
-          if (isSendShortcut(e, inField, confirmDiscard || recipients !== null)) {
+          if (isSendShortcut(e, inField, confirmDiscard || recipients.open)) {
             e.preventDefault();
             if (!e.repeat) void send();
           }
@@ -149,24 +213,26 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
           </Button>
         </header>
 
-        <div className="grid grid-cols-[3.5rem_1fr] items-center gap-x-2 gap-y-2">
+        <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
           <Label htmlFor="r-to" className="text-xs text-muted-foreground">
             À
           </Label>
           <div className="flex items-center gap-2">
-            <Input id="r-to" data-field="to" aria-invalid={errorField === "to" || undefined} aria-describedby={errorField === "to" ? "r-error" : undefined} value={to} onChange={(e) => setTo(e.target.value)} autoComplete="off" spellCheck={false} />
+            <Input id="r-to" data-field="to" aria-invalid={errorField === "to" || undefined} aria-describedby={errorField === "to" ? "r-error" : undefined} value={to} onChange={(e) => editRecipients("to", e.target.value)} autoComplete="off" spellCheck={false} />
             {!showCc && (
               <Button type="button" variant="ghost" onClick={() => setShowCc(true)} aria-label="Ajouter des destinataires en copie (Cc)">
                 Cc
               </Button>
             )}
           </div>
+          {recipientError("to")}
           {showCc && (
             <>
               <Label htmlFor="r-cc" className="text-xs text-muted-foreground">
                 Cc
               </Label>
-              <Input id="r-cc" data-field="cc" aria-invalid={errorField === "cc" || undefined} aria-describedby={errorField === "cc" ? "r-error" : undefined} value={cc} onChange={(e) => setCc(e.target.value)} autoComplete="off" spellCheck={false} />
+              <Input id="r-cc" data-field="cc" aria-invalid={errorField === "cc" || undefined} aria-describedby={errorField === "cc" ? "r-error" : undefined} value={cc} onChange={(e) => editRecipients("cc", e.target.value)} autoComplete="off" spellCheck={false} />
+              {recipientError("cc")}
             </>
           )}
           <Label htmlFor="r-subject" className="text-xs text-muted-foreground">
@@ -199,7 +265,7 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
           </Label>
         </div>
 
-        {error && (
+        {error && !errorUnderField && (
           <div ref={errorRef}>
             <FieldError id="r-error">{error}</FieldError>
           </div>
@@ -208,7 +274,7 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
         <div className="flex items-center gap-3">
           <Button
             type="button"
-            loading={busy}
+            loading={sendPending}
             onClick={() => void send()}
             onKeyDown={(e) => {
               if (e.repeat) return e.preventDefault(); // touche maintenue : un seul envoi
@@ -220,7 +286,7 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
             }}
           >
             <Send data-icon="inline-start" aria-hidden />
-            {busy ? "Envoi…" : "Envoyer"}
+            {sendPending ? "Envoi en cours…" : "Envoyer"}
           </Button>
           <Button type="button" variant="ghost" onClick={close} disabled={busy}>
             Annuler
@@ -241,9 +307,9 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
         onConfirm={onClose}
       />
       <ConfirmDialog
-        open={recipients !== null}
-        onOpenChange={(open) => !open && setRecipients(null)}
-        title={`Envoyer cette réponse à ${recipients} personnes ?`}
+        open={recipients.open}
+        onOpenChange={(open) => !open && setRecipients((current) => ({ ...current, open: false }))}
+        title={`Envoyer cette réponse à ${recipients.people} personnes ?`}
         description="Vérifiez les destinataires : un email envoyé ne peut pas être repris."
         confirmLabel="Envoyer"
         onConfirm={() => send(true)} // la promesse verrouille le dialogue ; les erreurs s'affichent dans le formulaire

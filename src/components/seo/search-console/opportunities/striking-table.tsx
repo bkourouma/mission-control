@@ -1,8 +1,10 @@
 "use client";
 
-import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
+import { STICKY_ACTION, STICKY_BEFORE_ACTION } from "@/components/seo/search-console/sticky-action";
 import { useMemo } from "react";
+import { cn } from "@/lib/utils";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
+import { TableSortRow } from "../table-sort-row";
 import { formatCount, formatPercent, formatPosition } from "@/components/seo/ui/format";
 import type { StrikingRow } from "@/lib/seo/gsc-opportunities";
 import { curveSentence, strikingEmptyText, type StrikingThresholds } from "./logic";
@@ -25,8 +27,8 @@ export function StrikingTable({
   const target = thresholds.targetPosition;
   const columns = useMemo<Array<DataColumn<StrikingRow>>>(
     () => [
-      { key: "query", header: "Requête", accessor: (r) => r.query, className: "max-w-[10rem] sm:max-w-xs", render: (r) => <span className="block truncate" title={r.query}>{r.query}</span> },
-      { key: "page", header: "Page", accessor: (r) => r.page, csv: (r) => r.page, className: "max-w-[10rem] sm:max-w-xs", hideOnMobile: true, render: (r) => <PageCell url={r.page} /> },
+      { key: "query", header: "Requête", accessor: (r) => r.query, className: "max-w-[10rem] sm:max-w-xs lg:max-2xl:max-w-[10rem]", render: (r) => <span className="block truncate" title={r.query}>{r.query}</span> },
+      { key: "page", header: "Page", accessor: (r) => r.page, csv: (r) => r.page, className: "max-w-[10rem] sm:max-w-xs lg:max-2xl:max-w-[10rem]", hideOnMobile: true, render: (r) => <PageCell url={r.page} /> },
       { key: "position", header: "Position", title: "Position moyenne dans Google (1 = première place)", numeric: true, accessor: (r) => r.position, render: (r) => formatPosition(r.position, 1), csv: (r) => round1(r.position) },
       { key: "impressions", header: "Impressions", title: "Nombre d'affichages dans les résultats de Google", numeric: true, accessor: (r) => r.impressions, render: (r) => formatCount(r.impressions) },
       { key: "clicks", header: "Clics", numeric: true, hideOnMobile: true, accessor: (r) => r.clicks, render: (r) => formatCount(r.clicks) },
@@ -40,18 +42,20 @@ export function StrikingTable({
   return (
     <div className="min-w-0 space-y-2">
       <p className="text-xs text-muted-foreground">{curveSentence(curveSource, target)}</p>
-      <DataTable
-        stickyFirstColumn
-        className={STICKY_ACTION}
-        columns={columns}
-        rows={rows}
-        getRowId={(r) => r.query}
-        defaultSort={{ key: "gain", direction: "desc" }}
-        searchable={{ placeholder: "Rechercher une requête…", keys: ["query", "page"] }}
-        exportFileName="search-console-a-portee-de-main"
-        caption="Requêtes à portée de main"
-        emptyLabel={strikingEmptyText(thresholds)}
-      />
+      <TableSortRow>
+        <DataTable
+          stickyFirstColumn
+          className={cn(STICKY_ACTION, STICKY_BEFORE_ACTION, "lg:max-2xl:[&_thead_th]:whitespace-normal lg:max-2xl:[&_tr>:not(:last-child)]:px-2")}
+          columns={columns}
+          rows={rows}
+          getRowId={(r) => r.query}
+          defaultSort={{ key: "gain", direction: "desc" }}
+          searchable={{ placeholder: "Rechercher une requête…", keys: ["query", "page"] }}
+          exportFileName="search-console-a-portee-de-main"
+          caption="Requêtes à portée de main"
+          emptyLabel={strikingEmptyText(thresholds)}
+        />
+      </TableSortRow>
     </div>
   );
 }

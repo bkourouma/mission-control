@@ -26,6 +26,7 @@ import {
   type TextFilterMode,
 } from "./logic";
 import { SegmentedTabs, tabPanelProps, useTabIds, type TabItem } from "./segmented-tabs";
+import { TableSortRow } from "./table-sort-row";
 
 type TabValue = GscDimension;
 
@@ -203,19 +204,21 @@ export function DimensionTable({
           {formatCount(result.rows.length)} premières lignes sur {formatCount(result.total)} (triées par clics) : les suivantes ne sont pas affichées.
         </p>
       ) : null}
-      <DataTable
-        key={dimension}
-        stickyFirstColumn
-        columns={columns}
-        rows={rows}
-        toolbar={toolbar}
-        getRowId={(r) => r.key}
-        defaultSort={{ key: "clicks", direction: "desc" }}
-        searchable={{ placeholder: meta.placeholder, keys: ["key"] }}
-        exportFileName={meta.file}
-        caption={meta.caption}
-        emptyLabel="Aucune donnée pour cette période."
-      />
+      <TableSortRow>
+        <DataTable
+          key={dimension}
+          stickyFirstColumn
+          columns={columns}
+          rows={rows}
+          toolbar={toolbar}
+          getRowId={(r) => r.key}
+          defaultSort={{ key: "clicks", direction: "desc" }}
+          searchable={{ placeholder: meta.placeholder, keys: ["key"] }}
+          exportFileName={meta.file}
+          caption={meta.caption}
+          emptyLabel="Aucune donnée pour cette période."
+        />
+      </TableSortRow>
     </>
   );
 }

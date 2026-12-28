@@ -2,7 +2,9 @@
 
 import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
 import { useMemo } from "react";
+import { cn } from "@/lib/utils";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
+import { TableSortRow } from "../table-sort-row";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { formatCount } from "@/components/seo/ui/format";
 import type { DeclineRow, DeclineWindows } from "@/lib/seo/gsc-opportunities";
@@ -13,7 +15,7 @@ import { PageCell } from "./page-cell";
 export function DeclineTable({ siteId, rows, windows }: { siteId: string; rows: DeclineRow[]; windows: DeclineWindows }) {
   const columns = useMemo<Array<DataColumn<DeclineRow>>>(
     () => [
-      { key: "page", header: "Page", accessor: (r) => r.page, className: "max-w-[10rem] sm:max-w-xs", render: (r) => <PageCell url={r.page} /> },
+      { key: "page", header: "Page", accessor: (r) => r.page, className: "max-w-[10rem] sm:max-w-xs lg:max-2xl:max-w-[10rem]", render: (r) => <PageCell url={r.page} /> },
       { key: "clicks", header: "Clics 90 j", title: "Clics sur les 90 derniers jours", numeric: true, accessor: (r) => r.clicks, render: (r) => formatCount(r.clicks) },
       { key: "previousClicks", header: "Clics 90 j précédents", title: "Clics sur les 90 jours d'avant", numeric: true, hideOnMobile: true, accessor: (r) => r.previousClicks, render: (r) => formatCount(r.previousClicks) },
       { key: "delta", header: "Écart", title: "Clics perdus ou gagnés", numeric: true, accessor: (r) => r.delta, render: (r) => formatSignedDelta(r.delta) },
@@ -65,18 +67,20 @@ export function DeclineTable({ siteId, rows, windows }: { siteId: string; rows: 
         <p>{declineWindowsSentence(windows)}</p>
         <p>{declineThresholdsSentence()}</p>
       </div>
-      <DataTable
-        stickyFirstColumn
-        className={STICKY_ACTION}
-        columns={columns}
-        rows={rows}
-        getRowId={(r) => r.page}
-        defaultSort={{ key: "delta", direction: "asc" }}
-        searchable={{ placeholder: "Rechercher une page…", keys: ["page"] }}
-        exportFileName="search-console-contenus-en-declin"
-        caption="Pages dont les clics baissent"
-        emptyLabel={DECLINE_EMPTY_TEXT}
-      />
+      <TableSortRow>
+        <DataTable
+          stickyFirstColumn
+          className={cn(STICKY_ACTION, "lg:max-2xl:[&_thead_th]:whitespace-normal")}
+          columns={columns}
+          rows={rows}
+          getRowId={(r) => r.page}
+          defaultSort={{ key: "delta", direction: "asc" }}
+          searchable={{ placeholder: "Rechercher une page…", keys: ["page"] }}
+          exportFileName="search-console-contenus-en-declin"
+          caption="Pages dont les clics baissent"
+          emptyLabel={DECLINE_EMPTY_TEXT}
+        />
+      </TableSortRow>
     </div>
   );
 }

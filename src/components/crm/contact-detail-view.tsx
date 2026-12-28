@@ -78,17 +78,20 @@ export function ContactDetailView({ id }: { id: string }) {
     return (
       <Page wide>
         {gone ? (
-          <EmptyState
-            bordered
-            icon={<Users />}
-            title="Prospect introuvable"
-            description="Ce prospect est introuvable ou a été supprimé."
-            action={
-              <Link href="/crm/contacts" className={buttonVariants({ variant: "outline" })}>
-                Retour aux prospects
-              </Link>
-            }
-          />
+          <>
+            <h1 className="sr-only">Prospect introuvable</h1>
+            <EmptyState
+              bordered
+              icon={<Users />}
+              title="Prospect introuvable"
+              description="Il a peut-être été supprimé, ou le lien est incomplet."
+              action={
+                <Link href="/crm/contacts" className={buttonVariants({ variant: "outline" })}>
+                  Retour aux prospects
+                </Link>
+              }
+            />
+          </>
         ) : (
           <ErrorState
             title="Impossible de charger ce prospect"

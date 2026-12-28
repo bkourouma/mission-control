@@ -91,7 +91,6 @@ export function EtatDesLieuxView({ siteId, siteName, domain, detail, history, em
     <PageShell>
       <PageHeader
         title="État des lieux"
-        breadcrumbs={[{ label: "Sites", href: "/seo" }, { label: siteName, href: `/seo/${encodeURIComponent(siteId)}` }, { label: "État des lieux" }]}
         description={`Le bilan hebdomadaire de l'autopilote SEO pour ${siteName} (${domain}) : santé, trafic, positions, décisions prises et ce qui attend votre validation.`}
         actions={
           <>

@@ -4,6 +4,7 @@ import { DatabaseZap, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { umamiImportFailure } from "@/components/seo/trafic/umami-message";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
 import type { UmamiImportResult } from "@/lib/seo/sites-types";
@@ -34,8 +35,8 @@ export function UmamiImportButton({
       if (result.configured && result.redirectSiteId) router.push(`/seo/${result.redirectSiteId}`);
       else router.refresh();
     } catch (err) {
-      // Umami injoignable (502) ou autre refus : message du serveur, la page reste utilisable.
-      toast.error((err as Error).message || "L'import depuis Umami a échoué. Réessayez dans un instant.");
+      // Umami injoignable (502) ou autre refus : la page reste utilisable.
+      toast.error(umamiImportFailure((err as Error).message));
     } finally {
       setBusy(false);
     }

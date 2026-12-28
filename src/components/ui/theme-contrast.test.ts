@@ -30,7 +30,7 @@ const palette: Vars = Object.fromEntries(
 const light = block(css, ":root");
 const dark = block(css, ".dark");
 const THEMES: Record<ThemeName, Vars> = {
-  clair: { ...palette, ...light, ...block(css, ":root:not(.dark)") },
+  clair: { ...palette, ...light },
   sombre: { ...palette, ...light, ...dark },
 };
 
@@ -82,20 +82,6 @@ function pair(theme: ThemeName, fg: string, surface: string, min: number, tint?:
 const PAGE_SURFACES = ["background", "card", "surface-raised", "popover", "surface-sunken", "muted", "sidebar"];
 const HIGHLIGHTS = ["secondary", "accent", "sidebar-accent"];
 const STATUS = ["primary", "urgent", "high", "ok", "info", "success", "warning", "destructive"];
-/** Teintes de la palette Tailwind écrites en dur dans des écrans non migrés : [texte, aplat, opacité la plus forte rencontrée]. */
-const LEGACY: [text: string, tint: string, alpha: number][] = [
-  ...["violet", "sky", "emerald", "amber", "rose", "cyan", "lime", "pink", "indigo", "slate", "red"].map(
-    (hue): [string, string, number] => [`color-${hue}-300`, `color-${hue}-500`, 0.15],
-  ),
-  ...["lime", "yellow", "orange", "red", "fuchsia"].map((hue): [string, string, number] => [`color-${hue}-300`, `color-${hue}-400`, 0.15]),
-  ["color-amber-200", "color-amber-500", 0.15],
-  ["color-sky-400", "color-sky-500", 0.1],
-  ["compat-text-amber-500", "color-amber-500", 0.15],
-  ["compat-text-amber-600", "color-amber-500", 0.1],
-  ["compat-text-emerald-600", "color-emerald-500", 0.15],
-  ["compat-text-blue-500", "color-blue-500", 0.1],
-  ["compat-text-purple-500", "color-purple-500", 0.1],
-];
 
 for (const theme of ["clair", "sombre"] as const) {
   for (const surface of [...PAGE_SURFACES, ...HIGHLIGHTS]) {
@@ -134,12 +120,6 @@ for (const theme of ["clair", "sombre"] as const) {
   }
   pair(theme, "ring", "sidebar", 3);
   for (let i = 1; i <= 5; i++) pair(theme, `chart-${i}`, "card", 3);
-}
-for (const [text, tint, alpha] of LEGACY) {
-  for (const surface of ["background", "card"]) {
-    pair("clair", text, surface, 4.5);
-    pair("clair", text, surface, 4.5, [tint, alpha]);
-  }
 }
 
 /** Simulation de Machado, Oliveira et Fernandes (2009), sévérité 1, en RVB linéaire. */
@@ -200,12 +180,11 @@ describe.each(["clair", "sombre"] as const)("thème %s", (theme) => {
 });
 
 it("définit chaque jeton de couleur dans les deux thèmes", () => {
-  expect(Object.keys(dark).sort()).toEqual(Object.keys({ ...light, ...block(css, ":root:not(.dark)") }).filter((k) => k !== "radius" && !k.startsWith("color-")).sort());
+  expect(Object.keys(dark).sort()).toEqual(Object.keys(light).filter((k) => k !== "radius" && !k.startsWith("color-")).sort());
 });
 
-/** Classes de texte clair en dur, sans variante `dark:`, que le filet du thème clair ne couvrirait pas. */
-it("ne laisse aucune classe de texte clair en dur hors du filet de compatibilité", () => {
-  const net = block(css, ":root:not(.dark)");
+/** Classes de texte en dur, sans variante `dark:`, lisibles en sombre mais pas en clair : utiliser les jetons. */
+it("ne laisse aucune classe de texte clair en dur", () => {
   const card = color("clair", "card").rgb;
   const missing = new Set<string>();
   for (const file of globSync("src/**/*.{ts,tsx}", { cwd: process.cwd() })) {
@@ -213,7 +192,7 @@ it("ne laisse aucune classe de texte clair en dur hors du filet de compatibilit�
     for (const [, prefix, hue, shade] of read(file).matchAll(/(?<![\w-])(dark:)?text-([a-z]+)-(200|300|400|500|600)\b/g)) {
       if (prefix || !(`color-${hue}-${shade}` in palette)) continue;
       if (contrast(color("sombre", `color-${hue}-${shade}`).rgb, card) >= 4.5) continue; // nuance d'origine déjà lisible
-      if (!(`color-${hue}-${shade}` in net) && !(`compat-text-${hue}-${shade}` in net)) missing.add(`${file} : text-${hue}-${shade}`);
+      missing.add(`${file} : text-${hue}-${shade}`);
     }
   }
   expect([...missing]).toEqual([]);

@@ -78,8 +78,8 @@ const CONNUS: readonly [debut: RegExp, fin: RegExp | null, lisible: string][] = 
   // src/lib/seo/gsc-refusals.ts, seo/changement-propriete-gsc.ts, lib/seo-audits.ts (clé absente)
   [/Search Console n'est pas configuré sur (?:ce|le) serveur \(GSC_CREDENTIALS(?: manquant)?\)/, /(?=\.(?:\s|$))/, GOOGLE_ABSENT],
   [/Aucun accès Search Console configuré \(GSC_CREDENTIALS absent\)/, /absent\)/, GOOGLE_ABSENT],
-  // src/lib/email/gmail.ts (connexion Google non configurée)
-  [/GOOGLE_CLIENT_ID \/ GOOGLE_CLIENT_SECRET manquants dans \.env \(voir docs\/GMAIL_SETUP\.md\)/, /\.md\)/, GMAIL],
+  // src/lib/email/gmail.ts (connexion Google non configurée) ; la première forme est l'ancien texte, encore enregistré en base
+  [/(?:GOOGLE_CLIENT_ID \/ GOOGLE_CLIENT_SECRET manquants dans \.env|Réglage du serveur manquant : identifiants Google) \(voir docs\/GMAIL_SETUP\.md\)/, /\.md\)/, GMAIL],
   // src/lib/crypto.ts (identifiants chiffrés : WordPress, comptes e-mail)
   [/ENCRYPTION_KEY (?:manquante\. Génère-la|invalide : )/, null, CHIFFREMENT],
   [/Déchiffrement impossible : mauvaise ENCRYPTION_KEY\b/, /données corrompues/, CHIFFREMENT],

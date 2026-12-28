@@ -23,6 +23,7 @@ const CITANT_UN_REGLAGE: [string, string, RegExp][] = [
   ["bing/client.ts", "Bing a refusé la clé d'API : vérifiez BING_WEBMASTER_API_KEY (Bing Webmaster Tools → Paramètres → Accès API ; une clé régénérée remplace l'ancienne).", /Bing a refusé l'accès.*clé d'accès est fausse ou a été remplacée/],
   ["seo/bing/sync.ts", "La clé d'API Bing Webmaster Tools n'est pas configurée sur le serveur (BING_WEBMASTER_API_KEY).", /Bing Webmaster Tools n'est pas configurée/],
   ["email/gmail.ts", "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET manquants dans .env (voir docs/GMAIL_SETUP.md).", /L'envoi par Gmail n'est pas configuré sur le serveur\. Prévenez la personne qui le gère\./],
+  ["email/gmail.ts", "Réglage du serveur manquant : identifiants Google (voir docs/GMAIL_SETUP.md).", /L'envoi par Gmail n'est pas configuré sur le serveur\. Prévenez la personne qui le gère\./],
   ["seo/speed/pagespeed-client.ts", "Le quota PageSpeed est atteint. Renseignez la variable d'environnement PAGESPEED_API_KEY du serveur pour obtenir un quota plus large ; la série reprendra plus tard.", /Le quota de PageSpeed .*est atteint.*reprendra plus tard/],
   ["seo/speed/pagespeed-client.ts", "Aucune clé PageSpeed n'est renseignée : les mesures fonctionnent, mais avec un quota réduit. Pour l'élargir, renseignez la variable d'environnement PAGESPEED_API_KEY du serveur.", /les mesures fonctionnent, mais avec un quota réduit/],
   ["seo/superviseur/centre/lanceurs/vitesse.ts", "Clé PageSpeed absente : renseignez PAGESPEED_API_KEY sur le serveur.", /PageSpeed .*n'est pas configurée/],
@@ -51,9 +52,9 @@ const DEJA_LISIBLES: [string, string][] = [
   ["dataforseo/errors.ts", "Votre compte DataForSEO n'a pas accès à cette API : activez l'abonnement correspondant sur app.dataforseo.com (page « Subscriptions »)."],
   ["bing/client.ts", "Bing refuse l'accès (clé d'API invalide ou sans droit sur ce site)."],
   ["bing/client.ts", "Bing refuse l'accès à ce site avec cette clé : le site doit être ajouté et vérifié dans le compte Bing Webmaster Tools qui a créé la clé."],
-  ["email/errors.ts", "L'autorisation Google a expiré ou a été révoquée : reconnecte le compte."],
+  ["email/errors.ts", "L'autorisation Google a expiré ou a été révoquée : reconnectez le compte."],
   ["email/errors.ts", "Google limite temporairement le débit de cette boîte (quota par minute dépassé). La synchronisation reprend toute seule."],
-  ["email/gmail.ts", "Ce compte Gmail n'a pas encore l'autorisation d'envoyer. Clique sur « Reconnecter avec Google » dans Comptes pour l'accorder."],
+  ["email/gmail.ts", "Ce compte Gmail n'a pas encore l'autorisation d'envoyer. Cliquez sur « Reconnecter avec Google » dans Comptes pour l'accorder."],
   ["email/accounts.ts", "Aucun serveur d'envoi (SMTP) n'est configuré pour ce compte. Ajoutez-le dans Comptes → Réglages."],
   ["gsc.ts", "Google limite le nombre de requêtes : réessayez dans une minute."],
   ["seo/speed/pagespeed-client.ts", "Le quota journalier de la clé PageSpeed est atteint : la série reprendra plus tard."],
@@ -178,6 +179,14 @@ describe("message non reconnu : sa phrase, donc sa cause, est gardée", () => {
 
   it("Gmail non configuré à l'envoi : ni répétition, ni majuscule après les deux-points", () => {
     const gmail = "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET manquants dans .env (voir docs/GMAIL_SETUP.md).";
+    expect(messageLisible(`Envoi impossible : ${gmail}`)).toBe("Envoi impossible : Gmail n'est pas configuré sur le serveur. Prévenez la personne qui le gère.");
+    expect(messageLisible(`Essai 1 sur 3 : ${gmail}`)).toBe("Essai 1 sur 3 : l'envoi par Gmail n'est pas configuré sur le serveur. Prévenez la personne qui le gère.");
+  });
+
+  it("Gmail non configuré, texte actuel du serveur : même sortie qu'avec l'ancien", () => {
+    const gmail = "Réglage du serveur manquant : identifiants Google (voir docs/GMAIL_SETUP.md).";
+    expect(source("email/gmail.ts")).toContain(gmail);
+    expect(messageLisible(gmail)).toBe("L'envoi par Gmail n'est pas configuré sur le serveur. Prévenez la personne qui le gère.");
     expect(messageLisible(`Envoi impossible : ${gmail}`)).toBe("Envoi impossible : Gmail n'est pas configuré sur le serveur. Prévenez la personne qui le gère.");
     expect(messageLisible(`Essai 1 sur 3 : ${gmail}`)).toBe("Essai 1 sur 3 : l'envoi par Gmail n'est pas configuré sur le serveur. Prévenez la personne qui le gère.");
   });

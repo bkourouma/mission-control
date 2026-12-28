@@ -52,7 +52,7 @@ export function TaskCard({ task, today, busy = false, deleting = false, showStat
     <li
       id={`tache-${task.id}`}
       data-overdue={overdue ? "true" : undefined}
-      className={cn("min-w-0 rounded-xl border p-3 sm:p-4", overdue ? "border-urgent/60 bg-urgent/10" : "border-border bg-card")}
+      className={cn("min-w-0 rounded-xl border p-3 sm:p-4", overdue ? "border-urgent/60 bg-urgent/5" : "border-border bg-card")}
     >
       <article aria-labelledby={`${uid}-t`} className="flex min-w-0 flex-col gap-3">
         <header className="flex min-w-0 flex-col gap-2">

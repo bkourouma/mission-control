@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DataForSeoNotConfiguredError, translateApiError } from "@/lib/dataforseo/errors";
-import { REFUSED_TEXT } from "./hidden-message";
+import { REFUSED_TEXT, SESSION_TEXT } from "./hidden-message";
 import { linkGapErrorMessage } from "./link-gap-logic";
 import type { SurveyQuote } from "@/lib/seo/backlinks/types";
 import { SUBSCRIPTION_MISSING_MESSAGE } from "@/lib/seo/backlinks/types";
@@ -150,7 +150,9 @@ describe("messages d'erreur", () => {
     expect(apiErrorMessage(new BacklinksApiError(402, "Erreur 402"))).toMatch(/plafond/i);
     expect(apiErrorMessage(new BacklinksApiError(503, "Ajoutez DATAFORSEO_LOGIN au fichier .env.", "not_configured"))).toMatch(/DataForSEO n.est pas connecté/);
     expect(apiErrorMessage(new BacklinksApiError(503, "Erreur 503"))).toMatch(/momentanément indisponible/);
-    expect(apiErrorMessage(new BacklinksApiError(401, "Erreur 401"))).toMatch(/refusé la connexion/);
+    expect(apiErrorMessage(new BacklinksApiError(401, "Erreur 401"))).toBe(SESSION_TEXT);
+    expect(apiErrorMessage(new BacklinksApiError(403, "Erreur 403"))).toBe(SESSION_TEXT);
+    expect(apiErrorMessage(new BacklinksApiError(403, "Origine non autorisée."))).toBe("Origine non autorisée.");
     expect(apiErrorMessage(new BacklinksApiError(429, "Erreur 429"))).toMatch(/quota/);
     expect(apiErrorMessage(new BacklinksApiError(502, "Erreur 502"))).toMatch(/serveur/);
   });

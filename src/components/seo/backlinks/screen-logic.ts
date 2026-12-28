@@ -101,7 +101,8 @@ export interface Failure {
 
 /** Choisit le type de message selon le statut HTTP et le code applicatif. */
 export function noticeKind(f: Pick<Failure, "status" | "code">): NoticeKind {
-  if (f.code === BACKLINKS_ERROR_CODES.subscriptionMissing || (f.status === 403 && f.code === null)) return "subscription_missing";
+  // Seul le code fait foi : un 403 sans code (« Origine non autorisée. », relais) ne dit rien de la souscription.
+  if (f.code === BACKLINKS_ERROR_CODES.subscriptionMissing) return "subscription_missing";
   if (f.code === BACKLINKS_ERROR_CODES.costChanged) return "cost_changed";
   if (f.code === "cap_reached" || f.status === 402) return "cap_reached";
   if (f.code === "site_archived") return "site_archived";

@@ -8,7 +8,18 @@ import { DISAVOW_TYPE_LABELS } from "@/lib/seo/backlinks/disavow";
 import type { DisavowEntry } from "./disavow-logic";
 import { formatIsoDay } from "./table-logic";
 
-export function DisavowList({ items, onEditNote, onRemove }: { items: DisavowEntry[]; onEditNote: (entry: DisavowEntry) => void; onRemove: (entry: DisavowEntry) => void }) {
+export function DisavowList({
+  items,
+  pending,
+  onEditNote,
+  onRemove,
+}: {
+  items: DisavowEntry[];
+  /** Entrées dont le retrait est en cours. */
+  pending?: ReadonlySet<string>;
+  onEditNote: (entry: DisavowEntry) => void;
+  onRemove: (entry: DisavowEntry) => void;
+}) {
   return (
     <Table mobileCards>
       <TableCaption className="sr-only">Liste de désaveu</TableCaption>
@@ -41,7 +52,7 @@ export function DisavowList({ items, onEditNote, onRemove }: { items: DisavowEnt
                 <Button type="button" variant="outline" size="sm" onClick={() => onEditNote(e)}>
                   <Pencil aria-hidden /> Modifier la note<span className="sr-only"> de {e.value}</span>
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => onRemove(e)}>
+                <Button type="button" variant="outline" size="sm" loading={pending?.has(e.id)} onClick={() => onRemove(e)}>
                   <Trash2 aria-hidden /> Retirer<span className="sr-only"> {e.value} de la liste</span>
                 </Button>
               </div>

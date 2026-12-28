@@ -22,6 +22,7 @@ export const isDeveloperText = (message: string): boolean => BARE_STATUS.test(me
 export const NOT_CONNECTED_TEXT = "Ce service n'est pas encore relié au tableau de bord. Demandez à la personne qui administre l'application de le configurer.";
 export const REFUSED_TEXT = "Le service a refusé la connexion. Demandez à la personne qui administre l'application de vérifier l'accès.";
 export const QUOTA_TEXT = "Le quota, le crédit ou le plafond de dépense du service est atteint : aucune nouvelle demande n'est possible pour l'instant.";
+export const SESSION_TEXT = "La demande a été refusée. Rechargez la page et reconnectez-vous, puis réessayez.";
 export const OUTAGE_TEXT = "Le service est momentanément indisponible. Réessayez dans un instant.";
 export const GENERIC_TEXT = "Une erreur est survenue. Réessayez dans un instant.";
 
@@ -44,7 +45,8 @@ export function problemText(status: number | null, message: string): string {
   }
   const bare = !message || BARE_STATUS.test(message);
   const code = status ?? Number(BARE_STATUS.exec(message)?.[1] ?? 0);
-  if (code === 401 || code === 403) return REFUSED_TEXT;
+  // Refus sans explication (session, relais) : rien ne dit que le service payant est en cause.
+  if (code === 401 || code === 403) return SESSION_TEXT;
   if (code === 402 || code === 429) return QUOTA_TEXT;
   // Un statut 5xx sans texte ne dit qu'une chose : le serveur n'a pas pu répondre. Un texte inconnu ne dit rien de sûr.
   return bare && code >= 500 ? OUTAGE_TEXT : GENERIC_TEXT;

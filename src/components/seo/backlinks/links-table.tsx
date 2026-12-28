@@ -97,7 +97,7 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
                   Score de spam
                 </Th>
               ) : null}
-              <Th>
+              <Th className="relative">
                 <span className="sr-only">Désaveu</span>
               </Th>
             </tr>

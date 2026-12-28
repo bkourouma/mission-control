@@ -6,7 +6,7 @@
  */
 import { ArrowLeft, Download } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SectionHeader } from "@/components/seo/ui";
@@ -22,23 +22,61 @@ import { ErrorBlock } from "./parts";
 import { apiErrorMessage, fetchJson } from "./table-logic";
 import { useFetched } from "./use-fetched";
 
+/**
+ * Exécute `action` sauf si une requête est déjà en cours pour cette entrée (second déclenchement ignoré).
+ * Le verrou est libéré dans tous les cas.
+ */
+export async function runOncePerEntry(lock: Set<string>, id: string, action: () => Promise<void>): Promise<void> {
+  if (lock.has(id)) return;
+  lock.add(id);
+  try {
+    await action();
+  } finally {
+    lock.delete(id);
+  }
+}
+
+/** L'appel de retrait : un `DELETE` sur l'entrée, sans corps. */
+export function deleteDisavowEntry(siteId: string, entryId: string) {
+  return fetchJson<{ ok: true }>(disavowEntryUrl(siteId, entryId), { method: "DELETE" });
+}
+
 export function DisavowScreen({ siteId }: { siteId: string }) {
   const { data, loading, error, retry, replace } = useFetched<DisavowListData>(disavowListUrl(siteId));
   const [editing, setEditing] = useState<DisavowEntry | null>(null);
   const [removing, setRemoving] = useState<DisavowEntry | null>(null);
 
   const items = data?.items ?? [];
+  const lock = useRef(new Set<string>());
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  // Liste à jour au retour d'une requête : elle a pu changer pendant l'attente.
+  const latest = useRef(data?.items ?? null);
+  useEffect(() => {
+    latest.current = data?.items ?? null;
+  }, [data]);
 
-  function update(next: DisavowEntry[]) {
+  /** Applique un changement à la liste affichée ; sans effet tant qu'elle se recharge (la réponse fera foi). */
+  function update(change: (current: DisavowEntry[]) => DisavowEntry[]) {
+    if (!latest.current) return;
+    const next = change(latest.current);
+    latest.current = next;
     replace({ items: next, total: next.length });
   }
 
-  /** Un échec remonte au dialogue, qui reste ouvert avec le message. */
-  async function confirmRemove() {
+  /** La boîte se ferme tout de suite : l'attente s'affiche sur le bouton « Retirer » de la ligne. */
+  function confirmRemove() {
     if (!removing) return;
-    await fetchJson<{ ok: true }>(disavowEntryUrl(siteId, removing.id), { method: "DELETE" });
-    update(items.filter((e) => e.id !== removing.id));
-    toast.success("Entrée retirée. Pensez à déposer le nouveau fichier chez Google.");
+    const { id } = removing;
+    void runOncePerEntry(lock.current, id, async () => {
+      setPending(new Set(lock.current));
+      try {
+        await deleteDisavowEntry(siteId, id);
+        update((current) => current.filter((e) => e.id !== id));
+        toast.success("Entrée retirée. Pensez à déposer le nouveau fichier chez Google.");
+      } catch (err) {
+        toast.error(apiErrorMessage(err));
+      }
+    }).then(() => setPending(new Set(lock.current)));
   }
 
   const canDownload = items.length > 0;
@@ -87,11 +125,11 @@ export function DisavowScreen({ siteId }: { siteId: string }) {
           <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
             {entryCountLabel(data.total)}
           </p>
-          <DisavowList items={items} onEditNote={setEditing} onRemove={setRemoving} />
+          <DisavowList items={items} pending={pending} onEditNote={setEditing} onRemove={setRemoving} />
         </div>
       )}
 
-      <DisavowNoteDialog siteId={siteId} entry={editing} onClose={() => setEditing(null)} onSaved={(saved) => update(items.map((e) => (e.id === saved.id ? saved : e)))} />
+      <DisavowNoteDialog siteId={siteId} entry={editing} onClose={() => setEditing(null)} onSaved={(saved) => update((current) => current.map((e) => (e.id === saved.id ? saved : e)))} />
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
@@ -100,7 +138,6 @@ export function DisavowScreen({ siteId }: { siteId: string }) {
         confirmLabel="Retirer"
         destructive
         onConfirm={confirmRemove}
-        errorMessage={apiErrorMessage}
       >
         <p className="type-body font-medium break-all">{removing?.value}</p>
       </ConfirmDialog>

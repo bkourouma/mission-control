@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as M from "@/components/seo/writing/server-messages.fixtures";
-import { GENERIC_TEXT, NOT_CONNECTED_TEXT, OUTAGE_TEXT, QUOTA_TEXT, REFUSED_TEXT, readableMessage } from "./hidden-message";
+import { GENERIC_TEXT, NOT_CONNECTED_TEXT, OUTAGE_TEXT, QUOTA_TEXT, REFUSED_TEXT, SESSION_TEXT, readableMessage } from "./hidden-message";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -22,7 +22,10 @@ describe("readableMessage", () => {
 
   it("dit la nature du problème", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(readableMessage("u", 401, "Erreur 401")).toBe(REFUSED_TEXT);
+    expect(readableMessage("u", 401, "Erreur 401")).toBe(SESSION_TEXT);
+    expect(readableMessage("u", 403, "Erreur 403")).toBe(SESSION_TEXT);
+    expect(readableMessage("u", 403, "")).toBe(SESSION_TEXT);
+    expect(readableMessage("u", 403, "Origine non autorisée.")).toBe("Origine non autorisée.");
     expect(readableMessage("u", 429, "Erreur 429.")).toBe(QUOTA_TEXT);
     expect(readableMessage("u", 500, "Erreur 500")).toBe(OUTAGE_TEXT);
     expect(readableMessage("u", 404, "Erreur 404")).toBe(GENERIC_TEXT);

@@ -119,7 +119,7 @@ describe("textes", () => {
 describe("noticeKind", () => {
   it("choisit le message selon le code puis le statut", () => {
     expect(noticeKind({ status: 403, code: "subscription_missing" })).toBe("subscription_missing");
-    expect(noticeKind({ status: 403, code: null })).toBe("subscription_missing");
+    expect(noticeKind({ status: 403, code: null })).toBe("generic"); // « Origine non autorisée. » (src/proxy.ts)
     expect(noticeKind({ status: 409, code: "cost_changed" })).toBe("cost_changed");
     expect(noticeKind({ status: 409, code: "site_archived" })).toBe("site_archived");
     expect(noticeKind({ status: 402, code: "cap_reached" })).toBe("cap_reached");

@@ -11,7 +11,7 @@ export async function GET(req: Request, ctx: RouteContext<"/pwa-icon/[size]">) {
   const glyph = Math.round(size * (maskable ? 0.46 : 0.62));
   return new ImageResponse(
     (
-      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: "#14161f" }}>
+      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: "#0c0f16" }}>
         <svg width={glyph} height={glyph} viewBox="0 0 24 24" fill="none" stroke="#7c8cff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M19.07 4.93A10 10 0 0 0 6.99 3.34" />
           <path d="M4 6h.01" />

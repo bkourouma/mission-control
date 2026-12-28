@@ -29,8 +29,8 @@ describe("TasksTab (premier rendu)", () => {
   });
   it("bascule Liste / Tableau et bouton de création", () => {
     expect(h).toContain('aria-label="Présentation des tâches"');
-    expect(h.match(/aria-pressed="/g)?.length).toBe(2);
-    expect(h).toContain('aria-pressed="true"');
+    expect(h.match(/role="radio"/g)?.length).toBe(2);
+    expect(h).toContain('aria-checked="true"');
     expect(h).toContain("Liste");
     expect(h).toContain("Tableau");
     expect(h).toContain("Nouvelle tâche");

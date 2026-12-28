@@ -1,8 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useActionLock } from "@/components/seo/actions/action-lock";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { isAbortError } from "@/components/seo/writing/service-error";
+import { BellRing } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,8 +33,6 @@ import {
 
 const GENERIC_ERROR = "Les alertes n'ont pas pu être chargées. Réessayez dans un instant.";
 const STATUS_ERROR = "Le changement n'a pas pu être enregistré. Réessayez dans un instant.";
-
-const messageOf = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
 function FilterField({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) {
   const id = useId();
@@ -62,6 +65,7 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
   const [now] = useState(() => new Date());
   // Le filtre courant, lu par les réponses tardives d'un changement de statut.
   const filtersRef = useRef(filters);
+  const lock = useActionLock();
   filtersRef.current = filters;
 
   // Chaque changement de filtre relance la lecture ; la réponse d'un filtre périmé est ignorée.
@@ -75,7 +79,7 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
         if (current) setAlerts(list);
       })
       .catch((e: unknown) => {
-        if (current && !isAbortError(e)) setError(messageOf(e, GENERIC_ERROR));
+        if (current && !isAbortError(e)) setError(messageEchec(e, GENERIC_ERROR));
       });
     return () => {
       current = false;
@@ -85,6 +89,7 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
   const update = useCallback((patch: Partial<AlertsFilterState>) => setFilters((f) => ({ ...f, ...patch })), []);
 
   async function changeStatus(alert: SeoAlertDto, target: AlertStatus) {
+    if (!lock.acquire(alert.id)) return;
     const previous = alert;
     setNotice("");
     setRowErrors((r) => ({ ...r, [alert.id]: "" }));
@@ -99,8 +104,9 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
     } catch (e) {
       // Retour arrière : l'alerte retrouve son état d'avant, avec un message d'échec.
       setAlerts((list) => (list ? upsertAlert(list, previous) : list));
-      setRowErrors((r) => ({ ...r, [alert.id]: messageOf(e, STATUS_ERROR) }));
+      setRowErrors((r) => ({ ...r, [alert.id]: messageEchec(e, STATUS_ERROR) }));
     } finally {
+      lock.release(alert.id);
       setPending((p) => {
         const next = new Set(p);
         next.delete(alert.id);
@@ -110,10 +116,12 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
   }
 
   const loading = alerts === null && error === null;
+  const critical = alerts?.filter((a) => a.severity === "critical" && a.status !== "RESOLVED").length ?? 0;
+  const defaultView = filters.status === "OPEN" && filters.kind === "all" && filters.severity === "all" && filters.period === "30";
 
   return (
     <div className="min-w-0 space-y-4">
-      <form className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4" aria-label="Filtrer les alertes" onSubmit={(e) => e.preventDefault()}>
+      <form className="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="Filtrer les alertes" onSubmit={(e) => e.preventDefault()}>
         <FilterField label="Statut" value={filters.status} options={STATUS_FILTER_OPTIONS} onChange={(v) => update({ status: pickChoice(v, STATUS_FILTER_OPTIONS, "all") })} />
         <FilterField label="Type" value={filters.kind} options={KIND_FILTER_OPTIONS} onChange={(v) => update({ kind: pickChoice(v, KIND_FILTER_OPTIONS, "all") })} />
         <FilterField label="Gravité" value={filters.severity} options={SEVERITY_FILTER_OPTIONS} onChange={(v) => update({ severity: pickChoice(v, SEVERITY_FILTER_OPTIONS, "all") })} />
@@ -121,7 +129,7 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
       </form>
 
       <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
-        {alerts ? <>Sur le filtre courant : <span className="font-medium text-foreground">{countsLabel(alerts)}</span></> : "Chargement des alertes…"}
+        {alerts ? <>Sur le filtre courant : <span className="font-medium text-foreground">{countsLabel(alerts)}</span>{critical > 0 ? <span className="font-medium text-urgent"> · {critical} critique{critical > 1 ? "s" : ""} à traiter d&apos;abord</span> : null}</> : "Chargement des alertes…"}
       </p>
       <p role="status" aria-live="polite" className="sr-only">
         {notice}
@@ -135,17 +143,22 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
         </div>
       )}
 
-      {error && (
-        <div role="alert" className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <p className="break-words">{error}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => setReload((n) => n + 1)}>
-            Réessayer
-          </Button>
-        </div>
-      )}
+      {error && <ErrorState title="Les alertes n'ont pas pu être chargées" description={error} onRetry={() => setReload((n) => n + 1)} />}
 
       {alerts && alerts.length === 0 && (
-        <p role="status" className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{emptyMessage(filters)}</p>
+        <EmptyState
+          bordered
+          icon={<BellRing />}
+          title={emptyMessage(filters)}
+          description="Les alertes vous préviennent quand vos positions, votre trafic ou votre site se dégradent. Choisissez lesquelles dans l'onglet « Réglages »."
+          action={
+            defaultView ? undefined : (
+              <Button type="button" variant="outline" size="sm" onClick={() => setFilters(DEFAULT_FILTER_STATE)}>
+                Réinitialiser les filtres
+              </Button>
+            )
+          }
+        />
       )}
 
       {alerts && alerts.length > 0 && (

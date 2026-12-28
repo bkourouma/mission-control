@@ -74,10 +74,12 @@ describe("BudgetBandeau", () => {
     expect(h).toContain("Plafond atteint");
     expect(h).toContain("aria-valuenow=\"100\"");
   });
-  it("non configuré", () => {
-    const h = bandeau({ etat: etat({ configure: false }) });
-    expect(h).toContain("role=\"alert\"");
-    expect(h).toContain("OPENROUTER_API_KEY");
+  it("non configuré : message affiché une seule fois, sous la saisie qu'il décrit", () => {
+    expect(bandeau({ etat: etat({ configure: false }) })).not.toContain("personne qui installe");
+    const h = saisie({ blocage: "non_configure" });
+    expect(h.match(/personne qui installe/g)).toHaveLength(1);
+    expect(h).toMatch(/aria-describedby="[^"]*-blocage/);
+    expect(h).not.toContain("API_KEY");
   });
   it("erreur de lecture, chargement, rien", () => {
     expect(bandeau({ etat: undefined, erreur: true })).toContain(LIBELLES.budgetErreurChargement);
@@ -113,7 +115,7 @@ describe("EtatVide", () => {
     const h = html(createElement(EtatVide, { onChoisir: noop }));
     expect(h).toContain(LIBELLES.accueilTitre);
     expect(h).toContain("Posez une question sur vos sites");
-    expect(h).toContain("sm:grid-cols-2");
+    expect(h).toContain("grid-cols-2");
     expect(h.match(/<button/g)?.length).toBe(4);
     for (const ex of LIBELLES.exemples) expect(h).toContain(ex.replace(/\u00a0/g, " "));
   });

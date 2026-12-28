@@ -32,6 +32,69 @@ export function truncateUrl(url: string, max = 60): string {
   return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
 
+/** Effet attendu et risque d'une recommandation à décider, d'après son type (mêmes faits que `applyConfirmation`). */
+export function decisionBrief(kind: RecommendationDto["kind"]): { effect: string; risk: string } {
+  switch (kind) {
+    case "CODE":
+      return {
+        effect: "Claude prépare la modification du site sur une branche à part et ouvre une proposition de modification (PR), testée sur un site de test.",
+        risk: "Rien n'est mis en ligne tant que la proposition n'est pas fusionnée ; selon votre politique d'autonomie, la fusion peut aussi se faire automatiquement. Peut consommer du crédit Claude.",
+      };
+    case "WORDPRESS_DRAFT":
+      return {
+        effect: "Un texte est rédigé et déposé dans le WordPress du site, en brouillon, à relire et publier par vous.",
+        risk: "Rien n'est publié. La rédaction utilise l'IA et peut entraîner un coût (plafond mensuel de rédaction respecté).",
+      };
+    case "EXTERNAL_AUTO":
+      return {
+        effect: "Le superviseur exécute lui-même l'action avec un service déjà connecté ; son déroulement est noté dans le journal.",
+        risk: "La demande est mise en file après votre confirmation : elle démarre au prochain passage du programme de fond.",
+      };
+    case "EXTERNAL_MANUAL":
+    default:
+      return {
+        effect: "La marche à suivre apparaît dans le détail ; c'est vous qui réalisez l'action.",
+        risk: "Le superviseur ne fait rien à votre place.",
+      };
+  }
+}
+
+type ReleveRec = Pick<RecommendationDto, "source" | "title" | "detail">;
+
+/**
+ * Cette action automatique est-elle un relevé de positions (payant) ? Même règle que `classifyAuto`
+ * (src/lib/seo/superviseur/executeurs/auto.ts, non importable côté navigateur) ; l'accord est vérifié par un test.
+ */
+export function estRelevePositions(rec: ReleveRec): boolean {
+  const text = `${rec.title} ${rec.detail}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return rec.source === "POSITIONS" || /position|classement/.test(text);
+}
+
+/** Résumé de la confirmation « Appliquer » : proposition de modification, mise en ligne, coût. Seulement ce que le code garantit. */
+export function applySummary(kind: RecommendationDto["kind"], rec?: ReleveRec): { terme: string; valeur: string }[] {
+  switch (kind) {
+    case "CODE":
+      return [
+        { terme: "Proposition de modification (PR)", valeur: "Oui, ouverte sur GitHub" },
+        { terme: "Mise en ligne", valeur: "Seulement après fusion (automatique ou non, selon votre politique d'autonomie)" },
+        { terme: "Coût", valeur: "Peut consommer du crédit Claude" },
+      ];
+    case "WORDPRESS_DRAFT":
+      return [
+        { terme: "Publication", valeur: "Aucune : brouillon uniquement" },
+        { terme: "Coût", valeur: "La rédaction par l'IA peut entraîner un coût" },
+      ];
+    case "EXTERNAL_AUTO":
+      return [
+        { terme: "Mise en file", valeur: "Démarre au prochain passage du programme de fond" },
+        { terme: "Coût", valeur: rec && estRelevePositions(rec) ? "Relevé payant" : "non estimé ici" },
+      ];
+    case "EXTERNAL_MANUAL":
+    default:
+      return [{ terme: "Qui agit", valeur: "Vous ; le superviseur ne fait rien à votre place" }];
+  }
+}
+
 /** Éléments de la ligne méta d'une carte, dans l'ordre d'affichage (effort, type, source, ancienneté, nombre de vues). */
 export function metaItems(rec: Pick<RecommendationDto, "effort" | "kind" | "source" | "firstSeenAt" | "seenCount">, now: Date = new Date()): string[] {
   return [

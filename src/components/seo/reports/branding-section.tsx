@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
+import { useActionLock } from "@/components/seo/actions/action-lock";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { DemoBanner } from "@/components/seo/writing/demo-banner";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { Button } from "@/components/ui/button";
@@ -27,8 +29,6 @@ import {
   validateLogoFile,
   type BrandingFormValue,
 } from "./branding-logic";
-
-const messageOf = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
 /** Lit un fichier en data URL (le contrôle de taille et de type a déjà eu lieu). */
 function readAsDataUrl(file: File): Promise<string> {
@@ -58,7 +58,7 @@ export function BrandingSection({ api }: { api?: BrandingApi }) {
         }
       })
       .catch((e: unknown) => {
-        if (active && !isAbortError(e)) setError(messageOf(e, "Le réglage n'a pas pu être chargé."));
+        if (active && !isAbortError(e)) setError(messageEchec(e, "Le réglage n'a pas pu être chargé."));
       });
     return () => {
       active = false;
@@ -98,7 +98,7 @@ export function BrandingSection({ api }: { api?: BrandingApi }) {
 
 /** Pastille de couleur (la couleur n'est jamais seule : la valeur est écrite dans le champ voisin). */
 function Swatch({ color }: { color: string }) {
-  return <span aria-hidden className="size-8 shrink-0 rounded-md border border-border pointer-coarse:size-10" style={{ backgroundColor: color }} />;
+  return <span aria-hidden className="size-8 shrink-0 rounded-md border border-border pointer-coarse:size-11" style={{ backgroundColor: color }} />;
 }
 
 function ColorField({ label, value, onChange, fallback }: { label: string; value: string; onChange: (v: string) => void; fallback: string }) {
@@ -120,14 +120,14 @@ function ColorField({ label, value, onChange, fallback }: { label: string; value
           autoComplete="off"
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-err` : undefined}
-          className="min-w-0 flex-1 font-mono pointer-coarse:h-10 sm:max-w-40"
+          className="min-w-0 flex-1 font-mono sm:max-w-40"
         />
         <input
           type="color"
           aria-label={`${label} : sélecteur de couleur`}
           value={shown}
           onChange={(e) => onChange(e.target.value)}
-          className="h-8 w-10 shrink-0 cursor-pointer rounded-md border border-border bg-transparent p-0.5 pointer-coarse:h-10"
+          className="h-8 w-10 shrink-0 cursor-pointer rounded-md border border-border bg-transparent p-0.5 pointer-coarse:h-11 pointer-coarse:w-11"
         />
       </div>
       {error && (
@@ -144,6 +144,7 @@ export function BrandingForm({ api, initial }: { api: BrandingApi; initial: Bran
   const nameId = useId();
   const logoId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
+  const lock = useActionLock();
   const [saved, setSaved] = useState(initial);
   const [form, setForm] = useState<BrandingFormValue>(() => formFromState(initial));
   const [logoError, setLogoError] = useState<string | null>(null);
@@ -166,7 +167,7 @@ export function BrandingForm({ api, initial }: { api: BrandingApi; initial: Bran
       if (error) return setLogoError(error);
       patch({ logo: change });
     } catch (e) {
-      setLogoError(messageOf(e, "Le fichier n'a pas pu être lu."));
+      setLogoError(messageEchec(e, "Le fichier n'a pas pu être lu."));
     }
   }
 
@@ -177,6 +178,7 @@ export function BrandingForm({ api, initial }: { api: BrandingApi; initial: Bran
   const accent = previewColor(form.accentColor, DEFAULT_BRANDING.accentColor);
 
   async function save() {
+    if (!lock.acquire()) return;
     setSaving(true);
     setNotice(null);
     try {
@@ -185,8 +187,9 @@ export function BrandingForm({ api, initial }: { api: BrandingApi; initial: Bran
       setForm(formFromState(next));
       setNotice({ kind: "ok", text: "Réglages enregistrés." });
     } catch (e) {
-      if (!isAbortError(e)) setNotice({ kind: "error", text: messageOf(e, "Le réglage n'a pas pu être enregistré.") });
+      if (!isAbortError(e)) setNotice({ kind: "error", text: messageEchec(e, "Le réglage n'a pas pu être enregistré.") });
     } finally {
+      lock.release();
       setSaving(false);
     }
   }
@@ -201,7 +204,7 @@ export function BrandingForm({ api, initial }: { api: BrandingApi; initial: Bran
     >
       <div className="max-w-md space-y-1.5">
         <Label htmlFor={nameId}>Nom de la structure (facultatif)</Label>
-        <Input id={nameId} value={form.name} onChange={(e) => patch({ name: e.target.value })} maxLength={NAME_MAX_LENGTH} autoComplete="organization" className="pointer-coarse:h-10" />
+        <Input id={nameId} value={form.name} onChange={(e) => patch({ name: e.target.value })} maxLength={NAME_MAX_LENGTH} autoComplete="organization" />
       </div>
 
       <div className="space-y-2">
@@ -223,6 +226,8 @@ export function BrandingForm({ api, initial }: { api: BrandingApi; initial: Bran
               type="file"
               accept={LOGO_ACCEPT}
               className="sr-only"
+              tabIndex={-1}
+              aria-hidden
               onChange={(e) => {
                 void onFile(e.target.files?.[0]);
                 e.target.value = "";
@@ -280,7 +285,7 @@ export function BrandingForm({ api, initial }: { api: BrandingApi; initial: Bran
           {saving ? "Enregistrement…" : "Enregistrer"}
         </Button>
         {notice?.kind === "ok" && (
-          <p role="status" className="text-sm text-ok">
+          <p role="status" className="text-sm text-success">
             {notice.text}
           </p>
         )}

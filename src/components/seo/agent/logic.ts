@@ -2,6 +2,7 @@
  * Logique pure de l'écran Agent SEO : choix de l'analyse en cours et de la dernière réussie, historique limité, libellés.
  * Aucun import de React ni de Next : testée seule (logic.test.ts).
  */
+import { messageEchec, messageLisible } from "@/components/seo/superviseur/messages-lisibles";
 import { isActive } from "@/lib/claude-run-events";
 import { DEFAULT_RANGE } from "@/lib/analytics";
 import { SEARCH_RANGE_DAYS, type SearchRange } from "@/lib/search";
@@ -77,7 +78,7 @@ export function historyView<T extends Pick<RunDto, "createdAt">>(list: readonly 
 /** Ligne de détail d'une analyse dans l'historique : erreur éventuelle. */
 export function auditErrorLabel(error: string | null | undefined): string | null {
   const text = error?.trim();
-  return text ? text : null;
+  return text ? messageLisible(text) : null;
 }
 
 export type AgentMode = "unlinked" | "archived" | "running" | "ready";
@@ -92,6 +93,5 @@ export function agentMode(input: { linked: boolean; archived: boolean; running: 
 
 /** Message d'erreur affichable pour un rafraîchissement en échec : jamais un message vide. */
 export function loadErrorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message.trim() : "";
-  return message || "Les analyses n'ont pas pu être chargées.";
+  return messageEchec(error, "Les analyses n'ont pas pu être chargées.");
 }

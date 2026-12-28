@@ -166,3 +166,13 @@ describe("JournalView", () => {
     expect(view({ monthCostUsd: 3.5 })).toContain("3,50 $");
   });
 });
+
+describe("FiltersBar : aucun filtre caché sur ordinateur", () => {
+  it("grille à partir de « lg » (2 colonnes, puis 3 et 5), dates personnalisées comprises", () => {
+    const h = html(
+      createElement(FiltersBar, { filters: { ...DEFAULT_FILTERS, periode: "perso", du: "2026-12-01", au: "2026-12-27" }, sites: [], onChange: noop, onReset: noop }),
+    );
+    for (const n of ["lg:[&amp;_[data-slot=scroll-row-content]]:grid-cols-2", "min-[70rem]:[&amp;_[data-slot=scroll-row-content]]:grid-cols-3"]) expect(h).toContain(n);
+    for (const label of ["Site", "Type d'action", "Gravité", "Période", "Du", "Au (inclus)"]) expect(h).toContain(`>${label}</label>`);
+  });
+});

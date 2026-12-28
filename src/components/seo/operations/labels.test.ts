@@ -85,8 +85,11 @@ describe("humaniserTexte", () => {
     expect(humaniserTexte("Échec : REPO_NOT_LINKED sur le site")).toBe("Échec : Dépôt non relié sur le site");
     expect(humaniserTexte(null)).toBe("");
   });
-  it("ne touche ni un nom de variable ni un identifiant libre", () => {
-    expect(humaniserTexte("GITHUB_TOKEN absente")).toBe("GITHUB_TOKEN absente");
+  it("ne montre pas un nom de variable du serveur", () => {
+    expect(humaniserTexte("La clé d'API Bing Webmaster Tools n'est pas configurée sur le serveur (BING_WEBMASTER_API_KEY).")).toMatch(/^La clé d'accès à Bing Webmaster Tools n'est pas configurée/);
+    expect(humaniserTexte("Accès refusé : vérifiez GITHUB_TOKEN")).toBe("Accès refusé : vérifiez un réglage du serveur");
+  });
+  it("ne touche pas un identifiant libre (ni un chemin, un dépôt ou une clé)", () => {
     expect(humaniserTexte("Variable SOME_NEW_CODE inconnue")).toBe("Variable SOME_NEW_CODE inconnue");
     expect(humaniserTexte("voir /FAQ_PAGE et acme/SITE_V2")).toBe("voir /FAQ_PAGE et acme/SITE_V2");
     expect(humaniserTexte("clé Ab3-S6YG_PDI_xY")).toBe("clé Ab3-S6YG_PDI_xY");

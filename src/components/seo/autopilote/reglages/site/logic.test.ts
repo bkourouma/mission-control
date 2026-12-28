@@ -271,7 +271,8 @@ describe("describeWorking", () => {
     expect(off.reasons).toHaveLength(1);
     expect(off.reasons[0].text).toContain("pas encore mis en service sur le serveur");
     expect(off.reasons[0].text).not.toContain("MC_SEO_");
-    expect(off.reasons[0].technical).toContain("MC_SEO_AUTONOMY_ENABLED");
+    expect(off.reasons[0].technical).toContain("la personne qui installe");
+    expect(off.reasons[0].technical).not.toContain("MC_SEO_");
     const sup = describeWorking(siteResponse({ state: "OFF_SUPERVISOR", effective: { active: false, inactiveReason: "REPO_NOT_LINKED" } }));
     expect(sup.reasons[0].text).toContain("superviseur SEO, qui prépare les propositions, est éteint");
   });
@@ -312,7 +313,8 @@ describe("describeMerging", () => {
     expect(v.details[0]).toContain("Mises en ligne impossibles");
     expect(v.details.join(" ")).toContain("autorisation de mise en ligne");
     expect(v.details.join(" ")).not.toMatch(/jeton|GITHUB_MERGE_TOKEN|MC_SEO_/);
-    expect(v.technical).toContain("GITHUB_MERGE_TOKEN");
+    expect(v.technical).toContain("la personne qui installe");
+    expect(v.technical).not.toContain("GITHUB_MERGE_TOKEN");
   });
   it("« suspendues » seulement si une personne a mis le site en pause", () => {
     expect(describeMerging(siteResponse({ effective: { mergeActive: false, mergeInactiveReason: "SITE_PAUSED", paused: true } })).title).toBe("Fusions suspendues");
@@ -324,9 +326,10 @@ describe("describeMerging", () => {
     }
     expect(describeMerging(siteResponse({ state: "OFF_POLICY", mergeState: "OFF_GENERAL", effective: { mergeActive: false } })).title).toBe("Fusions à l'arrêt");
   });
-  it("réglage du serveur : nom exact seulement dans le détail technique", () => {
+  it("réglage du serveur : jamais nommé, précision pour l'installation à part", () => {
     const v = describeMerging(siteResponse({ mergeState: "OFF_ENV", effective: { mergeActive: false } }));
-    expect(v.technical).toContain("MC_SEO_AUTONOMY_MERGE_ENABLED");
+    expect(v.technical).toContain("la personne qui installe");
+    expect(v.technical).not.toContain("MC_SEO_");
     expect(v.details.join(" ")).not.toContain("MC_SEO_");
     expect(describeMerging(siteResponse()).technical).toBeUndefined();
   });

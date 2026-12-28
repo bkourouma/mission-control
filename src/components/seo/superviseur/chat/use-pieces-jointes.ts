@@ -16,6 +16,7 @@ import {
   type LimitesPiecesJointes,
   type PieceJointeApi,
 } from "./pieces-jointes-logic";
+import { messageLisible } from "../messages-lisibles";
 
 export interface PieceEnPreparation {
   /** Clé locale stable (le serveur n'a pas encore donné d'identifiant pendant l'envoi). */
@@ -81,13 +82,13 @@ export function usePiecesJointes(conversationId: string | null) {
     const cles = new Set(provisoires.map((p) => p.cle));
     try {
       const reponse = await deposerPiecesJointes(id, acceptes);
-      for (const r of reponse.refus) toast.error(r.message);
+      for (const r of reponse.refus) toast.error(messageLisible(r.message));
       setPieces((l) => {
         const sans = l.filter((p) => !cles.has(p.cle));
         return [...sans, ...reponse.piecesJointes.map((piece) => ({ cle: piece.id, nom: piece.nom, taille: piece.taille, piece }))];
       }, id);
     } catch (erreur) {
-      toast.error(erreur instanceof Error && erreur.message ? erreur.message : LIBELLES_PIECES.echecEnvoi);
+      toast.error(erreur instanceof Error && erreur.message ? messageLisible(erreur.message) : LIBELLES_PIECES.echecEnvoi);
       setPieces((l) => l.filter((p) => !cles.has(p.cle)), id);
     }
   };

@@ -1,9 +1,11 @@
 "use client";
 
+import { Bot, User } from "lucide-react";
 import { Fragment } from "react";
 import { cn } from "cn";
 import { AppelOutil } from "./appel-outil";
 import { CarteConfirmation } from "./carte-confirmation";
+import { sansJargon } from "./chat-erreurs";
 import { dateComplete, formatCoutChat, heureCourte, libelleSite } from "./chat-formats";
 import { LIBELLES, NBSP } from "./chat-libelles";
 import type { MessageAffiche } from "./chat-types";
@@ -48,7 +50,10 @@ function EnTete({ libelle, message, aDroite }: { libelle: string; message: Messa
   const heure = heureCourte(message.creeLe);
   return (
     <div className={cn("mb-1 flex items-baseline gap-2 text-xs text-muted-foreground", aDroite && "justify-end")}>
-      <span className="font-medium">{libelle}</span>
+      <span className="inline-flex items-center gap-1 font-semibold text-foreground">
+        {aDroite ? <User aria-hidden="true" className="size-3.5" /> : <Bot aria-hidden="true" className="size-3.5" />}
+        {libelle}
+      </span>
       {heure !== "" ? (
         <time dateTime={message.creeLe ?? undefined} title={dateComplete(message.creeLe)}>
           {heure}
@@ -64,7 +69,7 @@ export function MessageBulle({ message, enFlux, sites, maintenant, onConfirmer, 
     return (
       <article data-role="utilisateur" className="flex flex-col items-end">
         <EnTete libelle={LIBELLES.vous} message={message} aDroite />
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">
+        <div className="max-w-[85%] whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-2xl sm:max-w-prose rounded-tr-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">
           {texte}
         </div>
         {message.pieces && message.pieces.length > 0 ? (
@@ -90,7 +95,7 @@ export function MessageBulle({ message, enFlux, sites, maintenant, onConfirmer, 
   return (
     <article data-role="assistant" aria-label={LIBELLES.reponseAria} className="min-w-0">
       <EnTete libelle={LIBELLES.superviseur} message={message} aDroite={false} />
-      <div className="space-y-2 text-sm text-foreground">
+      <div className="min-w-0 space-y-2 text-sm text-foreground">
         {message.segments.map((segment, i) => {
           if (segment.type === "texte") {
             if (segment.texte.trim() === "") return <Fragment key={i} />;
@@ -133,7 +138,7 @@ function PiedMessage({ message }: { message: MessageAffiche }) {
       {erreur ? (
         <p role="note" className="text-destructive">
           {LIBELLES.messageErreur}
-          {message.erreur ? ` ${message.erreur}` : ""}
+          {message.erreur ? ` ${sansJargon(message.erreur)}` : ""}
         </p>
       ) : null}
       <p>

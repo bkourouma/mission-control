@@ -1,8 +1,9 @@
+import { PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div className="space-y-6 p-4 md:p-6" aria-busy="true" role="status" aria-label="Chargement des réglages de l'autopilote">
+    <PageShell size="narrow" aria-busy="true" role="status" aria-label="Chargement des réglages de l'autopilote">
       <span className="sr-only">Chargement des réglages de l&apos;autopilote…</span>
       <div className="space-y-2">
         <Skeleton className="h-7 w-64 max-w-full" />
@@ -11,6 +12,6 @@ export default function Loading() {
       <Skeleton className="h-36 w-full rounded-xl" />
       <Skeleton className="h-32 w-full rounded-xl" />
       <Skeleton className="h-64 w-full rounded-xl" />
-    </div>
+    </PageShell>
   );
 }

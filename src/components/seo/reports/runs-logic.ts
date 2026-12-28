@@ -2,6 +2,7 @@
  * Logique pure de l'historique des rapports produits : libellés de dates, taille du PDF, règles « résumé modifiable »
  * et « envoi possible », tri et remplacement local d'une ligne.
  */
+import { texteSansReglage } from "@/components/seo/superviseur/messages-lisibles";
 import { SUMMARY_MAX_CHARS, type ReportRunStatus, type SeoReportDto, type SeoReportRunDto } from "@/lib/seo/reports/types";
 
 const NBSP = /[  ]/g;
@@ -52,6 +53,11 @@ export function formatPdfSize(bytes: number | null | undefined): string | null {
     return `${String(mo).replace(".", ",")} Mo`;
   }
   return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+}
+
+/** Message d'échec affichable : les noms de réglages techniques du serveur sont remplacés par qui doit agir. */
+export function readableError(message: string): string {
+  return texteSansReglage(message.replace(/\(variable [A-Z0-9_]+\)/g, "(à régler par la personne qui installe l'application)"));
 }
 
 /** Le résumé est modifiable tant que le rapport n'est pas envoyé (brouillon, prêt et échec compris). */

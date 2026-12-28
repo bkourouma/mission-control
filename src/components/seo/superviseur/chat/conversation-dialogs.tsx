@@ -2,6 +2,9 @@
 
 import { Loader2 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { useShownRef } from "@/components/seo/actions/action-lock";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -22,12 +25,14 @@ import {
 
 /**
  * Exécute `action` une seule fois à la fois : renvoie vrai si elle a réussi. Le message d'une erreur est transmis à `surErreur`.
- * `enCours` (ref) empêche la double soumission même avant le prochain rendu.
+ * `enCours` (ref) empêche la double soumission même avant le prochain rendu. La boîte peut être fermée pendant l'envoi : un
+ * échec tardif est alors signalé hors d'elle, et une réussite tardive ne ferme pas une autre boîte (`ouverte`).
  */
-function useSoumission(surSucces: () => void) {
+function useSoumission(surSucces: () => void, ouverte: boolean) {
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const enCours = useRef(false);
+  const affichee = useShownRef(ouverte);
   async function lancer(action: () => Promise<void> | void) {
     if (enCours.current) return;
     enCours.current = true;
@@ -35,9 +40,10 @@ function useSoumission(surSucces: () => void) {
     setErreur(null);
     try {
       await action();
-      surSucces();
+      if (affichee.current) surSucces();
     } catch (err) {
-      setErreur(messageErreurAction(err));
+      if (affichee.current) setErreur(messageErreurAction(err));
+      else toast.error(messageErreurAction(err));
     } finally {
       enCours.current = false;
       setEnvoi(false);
@@ -78,16 +84,16 @@ export function NouvelleConversationDialog({ open, onOpenChange, sites, onSubmit
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
-        <FormulaireCreation sites={sites} onSubmit={onSubmit} onClose={() => onOpenChange(false)} />
+        <FormulaireCreation ouverte={open} sites={sites} onSubmit={onSubmit} onClose={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function FormulaireCreation({ sites, onSubmit, onClose }: { sites: CentreSiteRef[] | undefined; onSubmit: NouvelleConversationDialogProps["onSubmit"]; onClose: () => void }) {
+function FormulaireCreation({ ouverte, sites, onSubmit, onClose }: { ouverte: boolean; sites: CentreSiteRef[] | undefined; onSubmit: NouvelleConversationDialogProps["onSubmit"]; onClose: () => void }) {
   const [portee, setPortee] = useState<PorteeCreation>("tous");
   const [siteId, setSiteId] = useState("");
-  const { envoi, erreur, lancer } = useSoumission(onClose);
+  const { envoi, erreur, lancer } = useSoumission(onClose, ouverte);
   const choix = sitesSelectionnables(sites);
   const valide = creationValide(portee, siteId);
 
@@ -111,7 +117,7 @@ function FormulaireCreation({ sites, onSubmit, onClose }: { sites: CentreSiteRef
             ["site", LIBELLES.porteeSite],
           ] as const
         ).map(([valeur, libelle]) => (
-          <label key={valeur} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-10">
+          <label key={valeur} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-11">
             <input
               type="radio"
               name="conversation-portee"
@@ -149,9 +155,10 @@ function FormulaireCreation({ sites, onSubmit, onClose }: { sites: CentreSiteRef
         </div>
       )}
       <BlocErreur message={erreur} />
+      <SendingNote active={envoi} />
       <DialogFooter className="flex-col gap-2 sm:flex-row">
-        <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={envoi} onClick={onClose}>
-          {LIBELLES.annuler}
+        <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={onClose}>
+          {exitLabel(envoi)}
         </Button>
         <BoutonEnvoi envoi={envoi} libelle={LIBELLES.creer} disabled={!valide} />
       </DialogFooter>
@@ -172,16 +179,16 @@ export function RenommerDialog({ open, onOpenChange, titreActuel, onSubmit }: Re
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
-        <FormulaireRenommer titreActuel={titreActuel} onSubmit={onSubmit} onClose={() => onOpenChange(false)} />
+        <FormulaireRenommer ouverte={open} titreActuel={titreActuel} onSubmit={onSubmit} onClose={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function FormulaireRenommer({ titreActuel, onSubmit, onClose }: { titreActuel: string; onSubmit: RenommerDialogProps["onSubmit"]; onClose: () => void }) {
+function FormulaireRenommer({ ouverte, titreActuel, onSubmit, onClose }: { ouverte: boolean; titreActuel: string; onSubmit: RenommerDialogProps["onSubmit"]; onClose: () => void }) {
   const [texte, setTexte] = useState(titreActuel);
   const [touche, setTouche] = useState(false);
-  const { envoi, erreur, lancer } = useSoumission(onClose);
+  const { envoi, erreur, lancer } = useSoumission(onClose, ouverte);
   const v = validerTitre(texte);
   const erreurChamp = touche && !v.ok ? v.message : null;
 
@@ -218,9 +225,10 @@ function FormulaireRenommer({ titreActuel, onSubmit, onClose }: { titreActuel: s
         )}
       </div>
       <BlocErreur message={erreur} />
+      <SendingNote active={envoi} />
       <DialogFooter className="flex-col gap-2 sm:flex-row">
-        <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={envoi} onClick={onClose}>
-          {LIBELLES.annuler}
+        <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={onClose}>
+          {exitLabel(envoi)}
         </Button>
         <BoutonEnvoi envoi={envoi} libelle={LIBELLES.enregistrer} disabled={!v.ok} />
       </DialogFooter>
@@ -241,22 +249,24 @@ export function SupprimerDialog({ open, onOpenChange, onConfirm }: SupprimerDial
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md" initialFocus={annulerRef}>
-        <FormulaireSuppression annulerRef={annulerRef} onConfirm={onConfirm} onClose={() => onOpenChange(false)} />
+        <FormulaireSuppression ouverte={open} annulerRef={annulerRef} onConfirm={onConfirm} onClose={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
 function FormulaireSuppression({
+  ouverte,
   annulerRef,
   onConfirm,
   onClose,
 }: {
+  ouverte: boolean;
   annulerRef: React.RefObject<HTMLButtonElement | null>;
   onConfirm: SupprimerDialogProps["onConfirm"];
   onClose: () => void;
 }) {
-  const { envoi, erreur, lancer } = useSoumission(onClose);
+  const { envoi, erreur, lancer } = useSoumission(onClose, ouverte);
   return (
     <form
       className="space-y-4"
@@ -270,9 +280,10 @@ function FormulaireSuppression({
         <DialogDescription>{LIBELLES.supprimerTexte}</DialogDescription>
       </DialogHeader>
       <BlocErreur message={erreur} />
+      <SendingNote active={envoi} />
       <DialogFooter className="flex-col gap-2 sm:flex-row">
-        <Button ref={annulerRef} type="button" variant="outline" className="w-full sm:w-auto" disabled={envoi} onClick={onClose}>
-          {LIBELLES.annuler}
+        <Button ref={annulerRef} type="button" variant="outline" className="w-full sm:w-auto" onClick={onClose}>
+          {exitLabel(envoi)}
         </Button>
         <BoutonEnvoi envoi={envoi} libelle={LIBELLES.supprimerConfirmer} disabled={false} variant="destructive" />
       </DialogFooter>

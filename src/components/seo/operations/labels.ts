@@ -8,6 +8,8 @@
  * nouveau code) tout en supprimant l'aspect « code brut » ; « État inconnu » la masquerait.
  */
 
+import { texteSansReglage } from "@/components/seo/superviseur/messages-lisibles";
+
 const BASE: Record<string, string> = {
   // États d'une collecte, d'une demande ou d'une synchronisation
   PENDING: "En attente",
@@ -373,11 +375,11 @@ export function estConnu(code: string): boolean {
 
 /**
  * Remplace dans une phrase les mots entiers qui sont des codes connus de la table (SOME_CODE).
- * Aucun repli : un nom de variable (GITHUB_TOKEN) ou tout identifiant libre reste tel quel.
+ * Aucun repli : un identifiant libre reste tel quel. Seul un nom de variable du serveur (GITHUB_TOKEN) disparaît.
  */
 export function humaniserTexte(texte: string | null | undefined): string {
   if (!texte) return "";
-  return texte.replace(CODE_EN_TEXTE, (code) => (Object.hasOwn(BASE, code) ? BASE[code] : code));
+  return texteSansReglage(texte.replace(CODE_EN_TEXTE, (code) => (Object.hasOwn(BASE, code) ? BASE[code] : code)));
 }
 
 /**

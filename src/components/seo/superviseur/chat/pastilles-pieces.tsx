@@ -42,7 +42,7 @@ export function PastillePiece({ nom, taille, mime, piece, onRetirer }: PastilleP
           type="button"
           aria-label={LIBELLES_PIECES.retirer(nom)}
           onClick={onRetirer}
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-full outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="relative inline-flex size-6 shrink-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 items-center justify-center rounded-full outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <X aria-hidden className="size-3.5" />
         </button>

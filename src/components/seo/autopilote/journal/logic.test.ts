@@ -17,8 +17,7 @@ import {
   safeExternalUrl,
   supervisorLink,
   typeLabel,
-  validDay,
-} from "./logic";
+  validDay, groupByDay } from "./logic";
 import type { JournalFilters } from "./types";
 
 const flat = (s: string) => s.replace(/[  ]/g, " ");
@@ -146,5 +145,13 @@ describe("formats", () => {
     expect(detailText('{"a":1}')).toBe('{\n  "a": 1\n}');
     expect(detailText("texte <b>brut</b>")).toBe("texte <b>brut</b>");
     expect(detailText("{cassé")).toBe("{cassé");
+  });
+});
+
+describe("groupByDay", () => {
+  it("regroupe par jour UTC sans changer l'ordre, avec un titre en français", () => {
+    const g = groupByDay([{ createdAt: "2026-10-31T23:59:00.000Z" }, { createdAt: "2026-10-31T00:00:00.000Z" }, { createdAt: "2026-10-30T12:00:00.000Z" }]);
+    expect(g.map((x) => x.items.length)).toEqual([2, 1]);
+    expect(g[0].title).toBe("Samedi 31 octobre 2026");
   });
 });

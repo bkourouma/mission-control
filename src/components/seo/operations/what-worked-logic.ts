@@ -47,10 +47,10 @@ export function horizonCells(h: HorizonResult): HorizonCells {
 }
 
 export const VERDICT_TONE: Record<Verdict, string> = {
-  POSITIVE: "border-emerald-600/40 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200",
+  POSITIVE: "border-success/40 bg-success/10 text-success",
   NEUTRAL: "border-border bg-muted text-foreground",
-  NEGATIVE: "border-red-600/40 bg-red-50 text-red-900 dark:bg-red-950/40 dark:text-red-200",
-  TOO_EARLY: "border-amber-600/40 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200",
+  NEGATIVE: "border-destructive/40 bg-destructive/10 text-destructive",
+  TOO_EARLY: "border-warning/40 bg-warning/10 text-warning",
 };
 
 export function medianText(value: number | null): string {

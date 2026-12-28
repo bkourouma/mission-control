@@ -5,7 +5,7 @@ import type { GeneralState, MergeState } from "./types";
 /**
  * Libellés français (vouvoiement) partagés par l'écran global et la section du site.
  * Règle : aucun nom de variable ni mot de développeur dans le texte principal ; les noms exacts
- * ne figurent que dans les « Détails techniques » (repliables), voir `generalTechnicalDetail` et `mergeTechnicalDetail`.
+ * ne sont jamais affichés ; les précisions pour l'installation sont repliées, voir `generalTechnicalDetail` et `mergeTechnicalDetail`.
  * Vocabulaire : « fusionner » = mettre en ligne une modification vérifiée ; une « proposition de modification (PR) »
  * est une modification soumise à relecture avant sa mise en ligne.
  */
@@ -37,10 +37,10 @@ export function generalStateReason(state: GeneralState, mergeState: MergeState):
   return GENERAL_STATE_REASONS[state];
 }
 
-/** Détail technique (nom exact du réglage du serveur), pour la personne qui installe le serveur ; null si rien à préciser. */
+/** Précision pour la personne qui installe l'application (sans nom de réglage) ; null si rien à préciser. */
 export function generalTechnicalDetail(state: GeneralState): string | null {
-  if (state === "OFF_ENV") return "Réglage du serveur à vérifier : MC_SEO_AUTONOMY_ENABLED (absent ou faux).";
-  if (state === "OFF_SUPERVISOR") return "Réglage du serveur à vérifier : MC_SEO_SUPERVISOR_ENABLED (faux).";
+  if (state === "OFF_ENV") return "Pour la personne qui installe l'application : l'autopilote n'est pas mis en service dans la configuration du serveur.";
+  if (state === "OFF_SUPERVISOR") return "Pour la personne qui installe l'application : le superviseur SEO est désactivé dans la configuration du serveur.";
   return null;
 }
 
@@ -60,10 +60,10 @@ export const MERGE_STATE_HINTS: Record<MergeState, string> = {
   NO_TOKEN: "Il faut ajouter cette autorisation à l'installation du serveur ; sans elle, rien n'est mis en ligne seul.",
 };
 
-/** Détail technique des fusions (nom exact du réglage du serveur) ; null si rien à préciser. */
+/** Précision sur les fusions pour la personne qui installe l'application ; null si rien à préciser. */
 export function mergeTechnicalDetail(mergeState: MergeState): string | null {
-  if (mergeState === "OFF_ENV") return "Réglage du serveur à vérifier : MC_SEO_AUTONOMY_MERGE_ENABLED (faux).";
-  if (mergeState === "NO_TOKEN") return "Réglage du serveur à vérifier : GITHUB_MERGE_TOKEN (absent).";
+  if (mergeState === "OFF_ENV") return "Pour la personne qui installe l'application : les mises en ligne automatiques sont interdites dans la configuration du serveur.";
+  if (mergeState === "NO_TOKEN") return "Pour la personne qui installe l'application : il manque l'autorisation de mise en ligne sur les dépôts des sites.";
   return null;
 }
 

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { IDEA_TYPES, type SeoIdeaDto } from "@/lib/seo/actions/types";
+import type { SeoIdeaDto } from "@/lib/seo/actions/types";
 import {
   DEFAULT_IDEAS_FILTER,
-  IDEA_TYPE_STYLES,
+  IDEA_PRIORITY_VARIANTS,
   buildTaskOptions,
   countByType,
   filterIdeas,
   ideaPriorityText,
+  ideasShownText,
+  moreIdeasLabel,
   opportunityBreakdownText,
   opportunityScoreText,
   optimizeHref,
@@ -73,12 +75,19 @@ describe("rationaleRows", () => {
   });
 });
 
-describe("styles des types", () => {
-  it("7 entrées toutes différentes", () => {
-    const values = IDEA_TYPES.map((t) => IDEA_TYPE_STYLES[t]);
-    expect(values).toHaveLength(7);
-    expect(new Set(values).size).toBe(7);
-    for (const v of values) expect(v).toMatch(/bg-\w+-500\/15 text-\w+-300 border-\w+-500\/30/);
+describe("variantes de priorité", () => {
+  it("la priorité haute ressort, les autres restent neutres", () => {
+    expect(IDEA_PRIORITY_VARIANTS).toEqual({ high: "urgent", medium: "secondary", low: "outline" });
+  });
+});
+
+describe("affichage progressif", () => {
+  it("annonce le nombre affiché et le prochain lot", () => {
+    expect(ideasShownText(20, 112)).toBe("20 sur 112 idées");
+    expect(ideasShownText(1, 1)).toBe("1 sur 1 idée");
+    expect(moreIdeasLabel(20, 112)).toBe("Afficher 20 idées de plus");
+    expect(moreIdeasLabel(100, 112)).toBe("Afficher 12 idées de plus");
+    expect(moreIdeasLabel(112, 112)).toBeNull();
   });
 });
 

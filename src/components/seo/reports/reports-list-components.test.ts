@@ -2,6 +2,17 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }) }));
+// Le menu est rendu dans un portail, donc absent du rendu serveur : on le remplace par des balises simples pour voir son contenu.
+vi.mock("@/components/ui/dropdown-menu", async () => {
+  const { createElement: el } = await import("react");
+  type P = { children?: import("react").ReactNode };
+  return {
+    DropdownMenu: ({ children }: P) => el("div", null, children),
+    DropdownMenuTrigger: ({ render, children }: P & { render: import("react").ReactElement }) => el("div", null, render, children),
+    DropdownMenuContent: ({ children }: P) => el("div", { "data-menu": true }, children),
+    DropdownMenuItem: ({ children }: P) => el("div", { role: "menuitem" }, children),
+  };
+});
 import type { ReportsCrudApi } from "./api-types";
 import { ReportRow, ReportsList } from "./reports-list";
 import { SendSettings } from "./send-settings";
@@ -63,8 +74,9 @@ describe("ReportRow", () => {
     expect(h.split(href).length - 1).toBe(2);
     expect(h).toMatch(/<a [^>]*href="\/seo\/s%201\/rapports\/r%2F1"[^>]*>Ouvrir<span/);
   });
-  it("garde le bouton Supprimer", () => {
-    expect(h).toContain("Supprimer");
+  it("range la suppression dans le menu « Plus d'actions »", () => {
+    expect(h).toContain('aria-label="Plus d&#x27;actions pour le rapport « Mensuel »"');
+    expect(h).toMatch(/role="menuitem"[^>]*>(?:<svg.*?<\/svg>)?Supprimer</);
   });
 });
 

@@ -2,6 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { confirmationFor, type ConfirmationInfo, type ImmediateAction } from "./logic";
@@ -37,7 +38,10 @@ export function ConfirmBody({ info }: { info: ConfirmationInfo }) {
   );
 }
 
-/** Boîte de confirmation des actions immédiates (couper, rallumer, suspendre, reprendre). */
+/**
+ * Boîte de confirmation des actions immédiates (couper, rallumer, suspendre, reprendre). Elle se ferme à tout moment, même
+ * pendant l'envoi ; le double envoi est empêché par l'appelant, qui verrouille chaque action jusqu'à sa réponse.
+ */
 export function ConfirmDialog({
   action,
   busy,
@@ -57,24 +61,20 @@ export function ConfirmDialog({
   const shown = action ?? lastAction;
   const info = shown ? confirmationFor(shown) : null;
   return (
-    <Dialog open={action !== null} onOpenChange={(open) => !open && !busy && onCancel()}>
+    <Dialog open={action !== null} onOpenChange={(open) => !open && onCancel()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         {info && (
           <>
             <ConfirmBody info={info} />
-            {busy && (
-              <p role="status" className="text-sm text-muted-foreground">
-                Enregistrement en cours…
-              </p>
-            )}
+            <SendingNote active={busy} />
             {error && (
               <p role="alert" className="break-words text-sm text-destructive">
-                {error} Rien n&apos;a été modifié : vous pouvez réessayer.
+                {error} L&apos;action n&apos;a pas été confirmée : vérifiez l&apos;état affiché avant de réessayer.
               </p>
             )}
             <DialogFooter className="flex-col gap-2 sm:flex-row">
-              <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={onCancel}>
-                Annuler
+              <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={onCancel}>
+                {exitLabel(busy)}
               </Button>
               <Button type="button" variant={info.destructive ? "destructive" : "default"} className="w-full sm:w-auto" disabled={busy} onClick={onConfirm}>
                 {busy && <Loader2 className="animate-spin" aria-hidden />}

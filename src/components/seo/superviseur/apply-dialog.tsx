@@ -1,6 +1,7 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,7 +14,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DISMISS_REASON_MAX_CHARS } from "@/lib/seo/superviseur/types";
-import { reasonCounter } from "./detail-logic";
+import { applySummary, reasonCounter } from "./detail-logic";
 import { applyConfirmation, dismissWarning } from "./logic";
 import type { RecommendationDto } from "./types";
 
@@ -38,11 +39,7 @@ function Reminder({ rec }: { rec: RecommendationDto }) {
 }
 
 function ErrorLine({ error }: { error: string | null }) {
-  return error ? (
-    <p role="alert" className="break-words text-sm text-destructive">
-      {error}
-    </p>
-  ) : null;
+  return error ? <Alert variant="error">{error}</Alert> : null;
 }
 
 /** Confirmation avant « Appliquer » / « Relancer » / « Approuver » : explique ce qui va se passer, étape par étape. */
@@ -57,7 +54,7 @@ export function ApplyDialog({
   return (
     <Dialog
       open={rec !== null}
-      onOpenChange={(open) => !open && !busy && onCancel()}
+      onOpenChange={(open) => !open && onCancel()}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         {rec && info && (
@@ -67,23 +64,30 @@ export function ApplyDialog({
               <DialogDescription>{info.intro}</DialogDescription>
             </DialogHeader>
             <Reminder rec={rec} />
+            <dl className="space-y-1.5 rounded-lg border border-border p-3 text-sm">
+              {applySummary(rec.kind, rec).map((l) => (
+                <div key={l.terme}>
+                  <dt className="text-xs font-semibold text-muted-foreground">{l.terme}</dt>
+                  <dd className="break-words">{l.valeur}</dd>
+                </div>
+              ))}
+            </dl>
             <ol className="list-decimal space-y-1.5 pl-5 text-sm">
               {info.steps.map((step) => (
                 <li key={step}>{step}</li>
               ))}
             </ol>
             <ErrorLine error={error} />
+            <SendingNote active={busy} />
             <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy}
                 onClick={onCancel}
               >
-                Annuler
+                {exitLabel(busy)}
               </Button>
-              <Button type="button" disabled={busy} onClick={onConfirm}>
-                {busy && <Loader2 className="animate-spin" aria-hidden />}
+              <Button type="button" loading={busy} onClick={onConfirm}>
                 {info.confirmLabel}
               </Button>
             </DialogFooter>
@@ -150,7 +154,7 @@ export function DismissDialog({
   return (
     <Dialog
       open={rec !== null}
-      onOpenChange={(open) => !open && !busy && onCancel()}
+      onOpenChange={(open) => !open && onCancel()}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         {rec && (
@@ -165,9 +169,9 @@ export function DismissDialog({
             </DialogHeader>
             <Reminder rec={rec} />
             {dismissWarning(rec) && (
-              <p className="break-words rounded-lg border border-urgent/40 bg-urgent/5 px-3 py-2 text-sm">
+              <Alert variant="warning" role="none">
                 {dismissWarning(rec)}
-              </p>
+              </Alert>
             )}
             <DismissReasonField
               reason={reason}
@@ -175,22 +179,21 @@ export function DismissDialog({
               onReasonChange={onReasonChange}
             />
             <ErrorLine error={error} />
+            <SendingNote active={busy} />
             <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy}
                 onClick={onCancel}
               >
-                Annuler
+                {exitLabel(busy)}
               </Button>
               <Button
                 type="button"
                 variant="destructive"
-                disabled={busy}
+                loading={busy}
                 onClick={onConfirm}
               >
-                {busy && <Loader2 className="animate-spin" aria-hidden />}
                 Rejeter
               </Button>
             </DialogFooter>

@@ -1,16 +1,25 @@
 "use client";
 
+import { Ellipsis, FileText, Loader2, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
+import { useActionLock, useShownRef } from "@/components/seo/actions/action-lock";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { Panel } from "@/components/seo/rank/panel";
+import { SectionHeader } from "@/components/seo/ui/section-header";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import { REPORT_SCHEDULE_LABELS, REPORT_TEMPLATE_LABELS, type SeoReportDto } from "@/lib/seo/reports/types";
 import type { ReportsCrudApi, ReportsScreenContext } from "./api-types";
 import {
@@ -27,11 +36,6 @@ import {
   selectTemplate,
   validateCreate,
 } from "./reports-list-logic";
-
-/** Message affichable d'une erreur d'accès : celui du serveur (français), sinon un texte générique. */
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 /** Liste des rapports du site, création à partir d'un modèle et suppression avec confirmation. */
 export function ReportsList({ context, api }: { context: ReportsScreenContext; api: ReportsCrudApi }) {
@@ -50,7 +54,7 @@ export function ReportsList({ context, api }: { context: ReportsScreenContext; a
       })
       .catch((e: unknown) => {
         if (!active || isAbortError(e)) return;
-        setError(messageOf(e, "Les rapports n'ont pas pu être chargés."));
+        setError(messageEchec(e, "Les rapports n'ont pas pu être chargés."));
       });
     return () => {
       active = false;
@@ -66,30 +70,44 @@ export function ReportsList({ context, api }: { context: ReportsScreenContext; a
   const count = reports?.length ?? 0;
 
   return (
-    <div className="space-y-4">
-      <Panel
-        title="Vos rapports"
-        description="Chaque rapport est produit à son rythme, puis envoyé automatiquement ou après votre validation."
-        actions={reports ? <p className="text-sm tabular-nums text-muted-foreground">{quotaLabel(count)}</p> : undefined}
-      >
+    <div className="space-y-8">
+      <section className="min-w-0 space-y-3">
+        <SectionHeader
+          as="h2"
+          title="Vos rapports"
+          description="Chaque rapport est produit à son rythme, puis envoyé automatiquement ou après votre validation."
+          actions={
+            reports ? (
+              <>
+                <p className="text-sm tabular-nums text-muted-foreground">{quotaLabel(count)}</p>
+                {count > 0 && canCreateMore(count) && (
+                  <a href="#nouveau-rapport" className={buttonVariants({ variant: "outline" })}>
+                    Nouveau rapport
+                  </a>
+                )}
+              </>
+            ) : undefined
+          }
+        />
         {error ? (
-          <div className="space-y-3">
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-            <Button type="button" variant="outline" onClick={retry}>
-              Réessayer
-            </Button>
-          </div>
+          <ErrorState title="Les rapports ne sont pas affichés" description={error} onRetry={retry} />
         ) : reports === null ? (
           <div role="status" aria-busy="true" aria-label="Chargement des rapports" className="space-y-3">
-            <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-40 w-full rounded-xl" />
+            <Skeleton className="h-40 w-full rounded-xl" />
           </div>
         ) : reports.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-            Aucun rapport pour l&apos;instant. Choisissez un modèle ci-dessous : il sera prêt en un clic, et vous pourrez le modifier ensuite.
-          </p>
+          <EmptyState
+            bordered
+            icon={<FileText />}
+            title="Aucun rapport pour l'instant"
+            description="Un rapport rassemble vos chiffres dans un PDF à envoyer à vos clients ou à votre équipe. Choisissez un modèle : il sera prêt en un clic, et vous pourrez le modifier ensuite."
+            action={
+              <a href="#nouveau-rapport" className={buttonVariants({ variant: "outline" })}>
+                Choisir un modèle
+              </a>
+            }
+          />
         ) : (
           <ul className="space-y-3">
             {reports.map((report) => (
@@ -103,9 +121,11 @@ export function ReportsList({ context, api }: { context: ReportsScreenContext; a
             ))}
           </ul>
         )}
-      </Panel>
+      </section>
 
-      <NewReport siteId={context.siteId} api={api} count={count} loaded={reports !== null} />
+      <div id="nouveau-rapport" className="scroll-mt-4">
+        <NewReport siteId={context.siteId} api={api} count={count} loaded={reports !== null} />
+      </div>
     </div>
   );
 }
@@ -124,17 +144,24 @@ export function ReportRow({ report, siteId, api, onDeleted }: { report: SeoRepor
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lock = useActionLock();
+  const shown = useShownRef(confirming);
 
   async function remove() {
+    if (!lock.acquire()) return;
     setBusy(true);
     setError(null);
     try {
       await api.deleteReport(report.id);
       setConfirming(false);
       onDeleted(report.id);
+      toast.success("Rapport supprimé.");
     } catch (e) {
-      setError(messageOf(e, "Le rapport n'a pas pu être supprimé."));
+      const message = messageEchec(e, "Le rapport n'a pas pu être supprimé.");
+      if (shown.current) setError(message);
+      else toast.error(`« ${report.name} » : ${message}`);
     } finally {
+      lock.release();
       setBusy(false);
     }
   }
@@ -142,23 +169,34 @@ export function ReportRow({ report, siteId, api, onDeleted }: { report: SeoRepor
   const reportHref = `/seo/${encodeURIComponent(siteId)}/rapports/${encodeURIComponent(report.id)}`;
 
   return (
-    <li className="min-w-0 rounded-lg border border-border bg-background/40 p-3 sm:p-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <li className="min-w-0 rounded-xl border border-border bg-card p-4">
+      <div className="flex items-start justify-between gap-3">
         <h3 className="min-w-0 text-base font-medium">
           <Link href={reportHref} className="break-words underline underline-offset-4 decoration-muted-foreground/50 hover:decoration-foreground focus-visible:decoration-foreground">
             {report.name}
           </Link>
         </h3>
-        <div className="flex flex-wrap gap-2 self-start">
-          <Link href={reportHref} className={cn(buttonVariants({ variant: "default", size: "sm" }))}>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link href={reportHref} className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:min-h-11")}>
             Ouvrir<span className="sr-only"> le rapport « {report.name} »</span>
           </Link>
-          <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(true)}>
-            Supprimer<span className="sr-only"> le rapport « {report.name} »</span>
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" aria-label={`Plus d'actions pour le rapport « ${report.name} »`} />}>
+              <Ellipsis aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem variant="destructive" onClick={() => {
+                  setError(null);
+                  setConfirming(true);
+                }}>
+                <Trash2 aria-hidden />
+                Supprimer
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
-      <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
         <Fact label="Modèle">{REPORT_TEMPLATE_LABELS[report.template]}</Fact>
         <Fact label="Rythme">{REPORT_SCHEDULE_LABELS[report.schedule]}</Fact>
         <Fact label="Prochaine échéance">{formatDueAt(report.nextDueAt)}</Fact>
@@ -167,7 +205,15 @@ export function ReportRow({ report, siteId, api, onDeleted }: { report: SeoRepor
         <Fact label="Envoi automatique">{autoSendLabel(report.autoSend)}</Fact>
       </dl>
 
-      <Dialog open={confirming} onOpenChange={(open) => !busy && setConfirming(open)}>
+      {/* Visible une fois la boîte fermée pendant l'envoi ; dedans, la boîte le dit déjà. */}
+      {busy && !confirming && (
+        <p role="status" className="mt-3 flex items-center gap-1.5 text-sm font-medium">
+          <Loader2 aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+          Suppression…
+        </p>
+      )}
+
+      <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Supprimer ce rapport ?</DialogTitle>
@@ -180,9 +226,10 @@ export function ReportRow({ report, siteId, api, onDeleted }: { report: SeoRepor
               {error}
             </p>
           )}
+          <SendingNote active={busy} />
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>
-              Annuler
+            <Button type="button" variant="outline" onClick={() => setConfirming(false)}>
+              {exitLabel(busy)}
             </Button>
             <Button type="button" variant="destructive" disabled={busy} onClick={() => void remove()}>
               {busy ? "Suppression…" : "Supprimer définitivement"}
@@ -203,6 +250,7 @@ function NewReport({ siteId, api, count, loaded }: { siteId: string; api: Report
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const allowed = canCreateMore(count);
+  const lock = useActionLock();
 
   async function create() {
     const check = validateCreate(draft);
@@ -210,14 +258,16 @@ function NewReport({ siteId, api, count, loaded }: { siteId: string; api: Report
       setError(check.message);
       return;
     }
+    if (!lock.acquire()) return;
     setBusy(true);
     setError(null);
     try {
       const created = await api.createReport(check.input);
       router.push(`/seo/${siteId}/rapports/${created.id}`);
     } catch (e) {
-      setError(messageOf(e, "Le rapport n'a pas pu être créé."));
+      setError(messageEchec(e, "Le rapport n'a pas pu être créé."));
       setBusy(false);
+      lock.release(); // en cas de succès le verrou reste pris : on ouvre le rapport
     }
   }
 
@@ -270,7 +320,6 @@ function NewReport({ siteId, api, count, loaded }: { siteId: string; api: Report
             maxLength={120}
             autoComplete="off"
             onChange={(e) => setDraft((d) => editName(d, e.target.value))}
-            className="pointer-coarse:h-10"
           />
           <p className="text-xs text-muted-foreground">1 à 120 caractères.</p>
         </div>
@@ -285,7 +334,7 @@ function NewReport({ siteId, api, count, loaded }: { siteId: string; api: Report
             {error}
           </p>
         )}
-        <Button type="submit" disabled={busy || !allowed} className="pointer-coarse:h-10">
+        <Button type="submit" disabled={busy || !allowed}>
           {busy ? "Création…" : "Créer le rapport"}
         </Button>
       </form>

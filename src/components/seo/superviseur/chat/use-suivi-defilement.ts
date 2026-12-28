@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type RefCallback } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefCallback } from "react";
 import { estEnBas } from "./defilement-logic";
 
 export interface SuiviDefilement {
@@ -23,13 +23,27 @@ function mouvementReduit(): boolean {
 /**
  * Suit le flux tant que l'utilisateur est en bas du conteneur. « En bas » est mémorisé à chaque événement de défilement
  * (pas recalculé après l'arrivée du contenu, sinon la croissance du contenu ferait croire que l'on a quitté le bas).
+ * `actif` faux (aucun message) : l'accueil se lit depuis le haut, on ne descend jamais.
  */
-export function useSuiviDefilement(): SuiviDefilement {
+export function useSuiviDefilement(actif = true): SuiviDefilement {
   const elRef = useRef<HTMLElement | null>(null);
   const enBasRef = useRef(true);
+  const actifRef = useRef(actif);
+  useLayoutEffect(() => {
+    if (actif === actifRef.current) return;
+    actifRef.current = actif;
+    enBasRef.current = true; // premier message ou retour à l'accueil : on repart de « en bas »
+    if (!actif) elRef.current?.scrollTo({ top: 0 });
+  }, [actif]);
   const derniereCle = useRef<string | number | null>(null);
   const [enBas, setEnBas] = useState(true);
   const [aDuContenuNouveau, setAContenuNouveau] = useState(false);
+  const [actifVu, setActifVu] = useState(actif);
+  if (actif !== actifVu) {
+    setActifVu(actif);
+    setEnBas(true);
+    setAContenuNouveau(false);
+  }
 
   const majEnBas = useCallback((valeur: boolean) => {
     enBasRef.current = valeur;
@@ -39,7 +53,7 @@ export function useSuiviDefilement(): SuiviDefilement {
 
   const descendre = useCallback((fluide: boolean) => {
     const el = elRef.current;
-    if (!el) return;
+    if (!el || !actifRef.current) return;
     el.scrollTo({ top: el.scrollHeight, behavior: fluide && !mouvementReduit() ? "smooth" : "auto" });
   }, []);
 
@@ -48,6 +62,7 @@ export function useSuiviDefilement(): SuiviDefilement {
       elRef.current = el;
       if (!el) return;
       const surDefilement = () => {
+        if (!actifRef.current) return;
         const bas = estEnBas(el.scrollTop, el.clientHeight, el.scrollHeight);
         if (bas !== enBasRef.current) majEnBas(bas);
       };

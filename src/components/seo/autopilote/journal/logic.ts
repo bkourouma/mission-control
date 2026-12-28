@@ -153,3 +153,22 @@ export const siteLink = (siteId: string): string => `/seo/${encodeURIComponent(s
 export function countLabel(n: number): string {
   return `${new Intl.NumberFormat("fr-FR").format(n)}${NBSP}${n > 1 ? "actions" : "action"}`;
 }
+
+const DAY_TITLE_FMT = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+/** Regroupe des événements (déjà triés) par jour UTC, sans changer leur ordre. */
+export function groupByDay<T extends { createdAt: string }>(items: readonly T[]): { day: string; title: string; items: T[] }[] {
+  const groups: { day: string; title: string; items: T[] }[] = [];
+  for (const item of items) {
+    const d = new Date(item.createdAt);
+    const valid = !Number.isNaN(d.getTime());
+    const day = valid ? dayOf(d) : "";
+    const last = groups[groups.length - 1];
+    if (last && last.day === day) last.items.push(item);
+    else {
+      const title = valid ? DAY_TITLE_FMT.format(d) : "Date inconnue";
+      groups.push({ day, title: title.charAt(0).toUpperCase() + title.slice(1), items: [item] });
+    }
+  }
+  return groups;
+}

@@ -78,13 +78,11 @@ describe("SiteStatusPanel : état des fusions et termes simples", () => {
     const h = status(siteResponse({ mergeState: "NO_TOKEN", effective: { mergeActive: false, mergeInactiveReason: "MERGE_TOKEN_MISSING" } }));
     expect(h).toContain("<details");
     expect(h).toContain("Détail technique");
-    expect(h).toContain("GITHUB_MERGE_TOKEN");
-    expect(outside(h)).not.toMatch(FORBIDDEN);
+    expect(h).not.toMatch(FORBIDDEN);
   });
   it("bandeau actif sans promesse de mise en ligne quand les fusions sont à l'arrêt", () => {
     const h = status(siteResponse({ state: "OFF_ENV", mergeState: "OFF_GENERAL", effective: { active: false, mergeActive: false } }));
-    expect(h).toContain("MC_SEO_AUTONOMY_ENABLED");
-    expect(outside(h)).not.toMatch(FORBIDDEN);
+    expect(h).not.toMatch(FORBIDDEN);
   });
   it("aucun terme technique hors « Détail technique », pour chaque état", () => {
     for (const state of GENERAL_STATES) {

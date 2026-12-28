@@ -172,6 +172,30 @@ export function buildPatch(initial: FormState, draft: FormState): GlobalPolicyPa
   return patch;
 }
 
+// ── Brouillon et relecture du serveur ────────────────────────
+
+export interface FormDraft {
+  /** Dernières valeurs lues sur le serveur. */
+  server: FormState;
+  /** Valeurs d'où part la saisie : seules les différences avec elles sont des modifications de la personne, et sont envoyées. */
+  base: FormState;
+  draft: FormState;
+  /** Le serveur a changé pendant une saisie, qui a été conservée. */
+  serverChanged: boolean;
+}
+
+export const freshDraft = (server: FormState): FormDraft => ({ server, base: server, draft: server, serverChanged: false });
+
+/** Nouvelles valeurs du serveur : reprises si rien n'est en cours de saisie, sinon la saisie est conservée et le changement signalé. */
+export function rebaseDraft(form: FormDraft, server: FormState): FormDraft {
+  return hasChanges(form.base, form.draft) ? { ...form, server, serverChanged: hasChanges(form.base, server) } : freshDraft(server);
+}
+
+/** Enregistrement réussi de `sent` : la saisie repart des valeurs enregistrées, sans perdre ce qui a été tapé pendant l'envoi. */
+export function savedDraft(form: FormDraft, sent: FormState, saved: FormState): FormDraft {
+  return { ...form, base: saved, draft: hasChanges(sent, form.draft) ? form.draft : saved, serverChanged: false };
+}
+
 // ── Validation (mêmes bornes que le serveur) ─────────────────
 
 export type FormErrors = Partial<Record<FormField, string>>;
@@ -234,6 +258,14 @@ export const apiUntilEditable = (mode: AuthMode) => mode === "API_THEN_SUBSCRIPT
 // ── Interrupteurs et actions immédiates ──────────────────────
 
 export type ImmediateAction = "cut" | "relight" | "suspendMerge" | "resumeMerge";
+
+/** Nom de l'action, comme sur son bouton (la boîte, elle, demande « Oui, tout couper »). */
+export const ACTION_NAMES: Record<ImmediateAction, string> = {
+  cut: "Tout couper",
+  relight: "Rallumer l'autopilote",
+  suspendMerge: "Suspendre toutes les fusions",
+  resumeMerge: "Reprendre les fusions",
+};
 
 export interface ConfirmationInfo {
   title: string;

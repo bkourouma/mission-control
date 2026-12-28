@@ -2,7 +2,8 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
+import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSitePolicy } from "../api";
 import type { SitePolicyResponse } from "../types";
@@ -73,16 +74,14 @@ export function AutopilotSiteSection({ siteId, archived = false }: { siteId: str
   }
 
   if (q.isError || !q.data) {
-    const message = q.error instanceof Error && q.error.message ? q.error.message : "Les réglages de l'autopilote n'ont pas pu être chargés.";
+    const message = messageEchec(q.error, "Les réglages de l'autopilote n'ont pas pu être chargés.");
     return (
-      <div className="space-y-3">
-        <p role="alert" className="text-sm text-destructive">
-          {message}
-        </p>
-        <Button type="button" variant="outline" className="w-full sm:w-auto pointer-coarse:h-11" disabled={q.isFetching} onClick={() => void q.refetch()}>
-          Réessayer
-        </Button>
-      </div>
+      <ErrorState
+        title="Les réglages de l'autopilote n'ont pas pu être chargés"
+        description={message}
+        retrying={q.isFetching}
+        onRetry={() => void q.refetch()}
+      />
     );
   }
 

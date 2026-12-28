@@ -9,6 +9,7 @@ import {
   changedFields,
   confirmationFor,
   formatDay,
+  freshDraft,
   formatIsoDate,
   formatSpent,
   formatUsd,
@@ -19,6 +20,8 @@ import {
   parsePaths,
   parseUsd,
   policyToForm,
+  rebaseDraft,
+  savedDraft,
   siteInactiveLabel,
   siteMergeLabel,
   siteSettingsHref,
@@ -294,5 +297,31 @@ describe("mise en forme", () => {
     expect(formatIsoDate("2026-11-16T10:00:00.000Z")).toBe("16 novembre 2026");
     expect(formatIsoDate(null)).toBeNull();
     expect(formatIsoDate("pas une date")).toBeNull();
+  });
+});
+
+describe("brouillon et relecture du serveur", () => {
+  const avec = (over: Partial<ReturnType<typeof base>>) => ({ ...base(), ...over });
+  it("rien en cours de saisie : les valeurs relues sont reprises, sans mention", () => {
+    const relu = avec({ maxOpenPrs: "9" });
+    expect(rebaseDraft(freshDraft(base()), relu)).toEqual(freshDraft(relu));
+  });
+  it("saisie en cours : elle est conservée, le changement est signalé, et seul le champ saisi est envoyé", () => {
+    const saisie = { ...freshDraft(base()), draft: avec({ maxApprovalsPerDay: "7" }) };
+    const form = rebaseDraft(saisie, avec({ maxOpenPrs: "9" }));
+    expect(form.draft.maxApprovalsPerDay).toBe("7");
+    expect(form.serverChanged).toBe(true);
+    // La valeur changée sur le serveur n'est pas écrasée par l'ancienne.
+    expect(buildPatch(form.base, form.draft)).toEqual({ maxApprovalsPerDay: 7 });
+  });
+  it("saisie en cours et relecture identique : aucune mention", () => {
+    expect(rebaseDraft({ ...freshDraft(base()), draft: avec({ maxOpenPrs: "2" }) }, base()).serverChanged).toBe(false);
+  });
+  it("enregistrement : la saisie repart des valeurs enregistrées et garde ce qui a été tapé pendant l'envoi", () => {
+    const envoye = avec({ maxOpenPrs: "9" });
+    const form = { ...freshDraft(base()), draft: envoye, serverChanged: true };
+    expect(savedDraft(form, envoye, envoye)).toMatchObject({ base: envoye, draft: envoye, serverChanged: false });
+    const suite = savedDraft({ ...form, draft: { ...envoye, maxMergesPerDay: "1" } }, envoye, envoye);
+    expect(buildPatch(suite.base, suite.draft)).toEqual({ maxMergesPerDay: 1 });
   });
 });

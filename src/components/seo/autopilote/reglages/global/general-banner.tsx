@@ -4,6 +4,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { GENERAL_STATE_TITLES, generalStateReason, generalTechnicalDetail } from "../labels";
 import { TechnicalDetail } from "../technical-detail";
+import { PendingNote } from "./pending-note";
 import type { GeneralState, MergeState } from "../types";
 import { bannerAction, bannerTone, type ImmediateAction } from "./logic";
 
@@ -18,11 +19,15 @@ export function GeneralBanner({
   state,
   mergeState,
   busy = false,
+  blocked = false,
   onAction,
 }: {
   state: GeneralState;
   mergeState: MergeState;
+  /** « Tout couper » ou « Rallumer » est parti et attend sa réponse. */
   busy?: boolean;
+  /** Une autre action immédiate attend sa réponse. Sans effet sur « Tout couper », arrêt d'urgence jamais retardé. */
+  blocked?: boolean;
   onAction: (action: ImmediateAction) => void;
 }) {
   const tone = bannerTone(state);
@@ -38,14 +43,21 @@ export function GeneralBanner({
           <TechnicalDetail text={generalTechnicalDetail(state)} />
         </div>
       </div>
+      {action && (
+        <p className="max-w-prose text-sm text-muted-foreground">
+          {action === "cut"
+            ? "« Tout couper » arrête l'autopilote sur tous vos sites d'un coup. Une confirmation vous sera demandée."
+            : "Le rallumer le remet au travail sur les sites où il est activé, mises en ligne automatiques comprises si elles sont actives. Une confirmation vous sera demandée."}
+        </p>
+      )}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         {action === "cut" && (
-          <Button type="button" variant="destructive" size="lg" className="h-11 w-full text-base sm:w-auto sm:px-5" disabled={busy} onClick={() => onAction("cut")}>
+          <Button type="button" variant="destructive" size="lg" className="h-11 w-full text-base sm:w-auto sm:px-5" loading={busy} onClick={() => onAction("cut")}>
             Tout couper
           </Button>
         )}
         {action === "relight" && (
-          <Button type="button" size="lg" className="h-11 w-full text-base sm:w-auto sm:px-5" disabled={busy} onClick={() => onAction("relight")}>
+          <Button type="button" size="lg" className="h-11 w-full text-base sm:w-auto sm:px-5" loading={busy} disabled={blocked} onClick={() => onAction("relight")}>
             Rallumer l&apos;autopilote
           </Button>
         )}
@@ -53,6 +65,7 @@ export function GeneralBanner({
           Voir le journal des actions
         </Link>
       </div>
+      <PendingNote active={busy || (blocked && action !== "cut")} />
     </section>
   );
 }

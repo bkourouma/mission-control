@@ -69,13 +69,13 @@ describe("textes sans terme technique", () => {
 });
 
 describe("détails techniques", () => {
-  it("le nom exact du réglage n'est donné que pour l'état concerné", () => {
-    expect(generalTechnicalDetail("OFF_ENV")).toContain("MC_SEO_AUTONOMY_ENABLED");
-    expect(generalTechnicalDetail("OFF_SUPERVISOR")).toContain("MC_SEO_SUPERVISOR_ENABLED");
+  it("une précision pour l'installation seulement pour l'état concerné, sans nom de réglage du serveur", () => {
+    for (const t of [generalTechnicalDetail("OFF_ENV"), generalTechnicalDetail("OFF_SUPERVISOR"), mergeTechnicalDetail("OFF_ENV"), mergeTechnicalDetail("NO_TOKEN")]) {
+      expect(t).toContain("la personne qui installe l'application");
+      expect(t).not.toMatch(FORBIDDEN);
+    }
     expect(generalTechnicalDetail("ACTIVE")).toBeNull();
     expect(generalTechnicalDetail("OFF_POLICY")).toBeNull();
-    expect(mergeTechnicalDetail("OFF_ENV")).toContain("MC_SEO_AUTONOMY_MERGE_ENABLED");
-    expect(mergeTechnicalDetail("NO_TOKEN")).toContain("GITHUB_MERGE_TOKEN");
     for (const m of ["ACTIVE", "OFF_GENERAL", "OFF_POLICY"] as const) expect(mergeTechnicalDetail(m)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CENTRE_VUES, VUE_LABELS, vueFromSearch, vueHref } from "./vues";
+import { CENTRE_VUES, VUE_DESCRIPTIONS, VUE_LABELS, vueFromSearch, vueHref } from "./vues";
 
 const p = (s: string) => new URLSearchParams(s);
 
@@ -14,6 +14,12 @@ describe("vueFromSearch", () => {
   });
   it("a un libellé par vue", () => {
     expect(CENTRE_VUES.map((v) => VUE_LABELS[v])).toEqual(["Pilotage", "Recommandations", "Automatisations", "Journal", "Discussion"]);
+  });
+});
+
+describe("VUE_DESCRIPTIONS", () => {
+  it("décrit chaque onglet par une phrase", () => {
+    for (const v of CENTRE_VUES) expect(VUE_DESCRIPTIONS[v].endsWith(".")).toBe(true);
   });
 });
 

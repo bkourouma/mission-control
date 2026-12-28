@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
-import { Check, Clock, Loader2, Minus, RefreshCw, ShieldQuestion, X, type LucideIcon } from "lucide-react";
+import { Check, Clock, Loader2, Minus, RefreshCw, ShieldAlert, ShieldQuestion, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { LIBELLES } from "./chat-libelles";
 import type { AppelAffiche } from "./chat-types";
 import { coutEstimeTexte, etatCarte, libelleEtatCarte, peutAgir, TEXTES_APPEL, type EtatCarte } from "./appel-logic";
+import { messageLisible } from "../messages-lisibles";
 
 const ICONES: Record<EtatCarte, LucideIcon> = {
   attente: ShieldQuestion,
@@ -24,7 +25,7 @@ const COULEURS: Record<EtatCarte, string> = {
   execution: "text-info",
   refus_en_cours: "text-info",
   interrompue: "text-muted-foreground",
-  reussie: "text-ok",
+  reussie: "text-success",
   echouee: "text-destructive",
   refusee: "text-muted-foreground",
   expiree: "text-muted-foreground",
@@ -58,7 +59,8 @@ export function CarteConfirmation({ appel, siteNom, maintenant, onConfirmer, onR
   const Icone = ICONES[etat];
   const enAttenteDeReponse = etat === "attente" || etat === "execution" || etat === "refus_en_cours";
   const resume = appel.resume.trim();
-  const erreur = (appel.erreurMessage ?? "").trim();
+  const messageErreur = (appel.erreurMessage ?? "").trim();
+  const erreur = messageErreur && messageLisible(messageErreur);
   const nomSite = (siteNom ?? "").trim();
 
   // Garde locale contre le double clic : levée quand le parent remet l'action à zéro (échec de la requête).
@@ -87,10 +89,14 @@ export function CarteConfirmation({ appel, siteNom, maintenant, onConfirmer, onR
         etat === "echouee" && "border-destructive/50",
       )}
     >
-      <p className="text-xs font-medium text-muted-foreground">{LIBELLES.confirmationTitre}</p>
-      <p className="mt-0.5 font-semibold text-foreground">{appel.libelle}</p>
+      <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <ShieldAlert aria-hidden="true" className="size-4 shrink-0" />
+        {LIBELLES.confirmationTitre}
+      </p>
+      <p className="mt-1 text-base font-semibold break-words text-foreground">{appel.libelle}</p>
+      {etat === "attente" && resume !== "" ? <p className="mt-2 text-xs font-medium text-muted-foreground">{LIBELLES.confirmationEffet}</p> : null}
       {resume !== "" && etat !== "echouee" ? (
-        <p id={resumeId} className="mt-1.5 whitespace-pre-wrap text-foreground">
+        <p id={resumeId} className="mt-0.5 whitespace-pre-wrap break-words text-foreground">
           {resume}
         </p>
       ) : (
@@ -101,7 +107,10 @@ export function CarteConfirmation({ appel, siteNom, maintenant, onConfirmer, onR
       <dl className="mt-2 space-y-0.5 text-xs text-muted-foreground">
         <div>
           <dt className="sr-only">{LIBELLES.confirmationCout}</dt>
-          <dd>{coutEstimeTexte(appel)}</dd>
+          <dd className={cn(enAttenteDeReponse && appel.coutEstimeUsd === null && "flex items-start gap-1.5 text-warning")}>
+            {enAttenteDeReponse && appel.coutEstimeUsd === null ? <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> : null}
+            <span>{coutEstimeTexte(appel)}</span>
+          </dd>
         </div>
         {nomSite !== "" ? (
           <div>
@@ -122,8 +131,10 @@ export function CarteConfirmation({ appel, siteNom, maintenant, onConfirmer, onR
         </span>
       </div>
 
+      {etat === "attente" ? <p className="mt-2 text-xs text-muted-foreground">{LIBELLES.confirmationRisque}</p> : null}
+
       {enAttenteDeReponse ? (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap gap-2 *:flex-1 sm:*:flex-none">
           <Button type="button" size="lg" disabled={!actif} aria-label={`${LIBELLES.confirmer}\u00a0: ${appel.libelle}`} aria-describedby={decrit} onClick={() => agir(onConfirmer)}>
             {LIBELLES.confirmer}
           </Button>

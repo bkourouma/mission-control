@@ -28,9 +28,15 @@ describe("erreurChatDepuis", () => {
     expect(erreurChatDepuis(new ApiError(402, brut, "IA_CREDIT_EPUISE"), "envoi", { plafondUsd: 5 }).message).toBe(brut);
     expect(erreurDepuisEvenement({ error: "x", status: 402, code: "PLAFOND_ATTEINT" }, { plafondUsd: 5 }).message).toContain("plafond mensuel");
   });
+  it("503 sans code connu : message générique, jamais « IA non configurée »", () => {
+    expect(erreurChatDepuis(new ApiError(503, "x"), "envoi").message).toBe("Impossible d'envoyer le message. Réessayez dans un instant.");
+    const gh = erreurDepuisEvenement({ error: "Aucun jeton GitHub (GITHUB_TOKEN) n'est configuré côté serveur.", status: 502, code: "ERREUR_IA" });
+    expect(gh.message).toContain("GitHub");
+    expect(gh.message).not.toMatch(/GITHUB_TOKEN|pas configurée/);
+  });
   it("503", () => {
-    const e = erreurChatDepuis(new ApiError(503, "x"), "envoi");
-    expect(e.message).toBe(`L'IA du chat n'est pas configurée${NB}: la variable ANTHROPIC_API_KEY (ou OPENROUTER_API_KEY) manque côté serveur.`);
+    const e = erreurChatDepuis(new ApiError(503, "x", "IA_NON_CONFIGUREE"), "envoi");
+    expect(e.message).toBe(`L'IA du chat n'est pas configurée${NB}: l'accès au service d'IA est à régler par la personne qui installe l'application.`);
     expect(e.renvoyable).toBe(false);
   });
   it("409 selon le contexte", () => {
@@ -101,17 +107,18 @@ describe("erreurDepuisEvenement", () => {
     const e402 = erreurDepuisEvenement({ error: "x", status: 402 }, { plafondUsd: 10 });
     expect(e402.renvoyable).toBe(false);
     expect(e402.message).toContain(`10${NB}$`);
-    const e503 = erreurDepuisEvenement({ error: "x", status: 503 });
+    const e503 = erreurDepuisEvenement({ error: "x", status: 503, code: "IA_NON_CONFIGUREE" });
     expect(e503.renvoyable).toBe(false);
-    expect(e503.message).toContain("OPENROUTER_API_KEY");
+    expect(e503.message).toContain("personne qui installe");
+    expect(e503.message).not.toContain("API_KEY");
   });
   it("402 et 503 : mêmes messages que erreurChatDepuis, code conservé", () => {
     const e402 = erreurDepuisEvenement({ error: "brut", status: 402, code: "PLAFOND" }, { plafondUsd: 2.5 });
     expect(e402.message).toBe(erreurChatDepuis(new ApiError(402, "x"), "envoi", { plafondUsd: 2.5 }).message);
     expect(e402.code).toBe("PLAFOND");
-    const e503 = erreurDepuisEvenement({ error: "brut", status: 503, code: "CFG" });
-    expect(e503.message).toBe(erreurChatDepuis(new ApiError(503, "x"), "envoi").message);
-    expect(e503.code).toBe("CFG");
+    const e503 = erreurDepuisEvenement({ error: "brut", status: 503, code: "IA_NON_CONFIGUREE" });
+    expect(e503.message).toBe(erreurChatDepuis(new ApiError(503, "x", "IA_NON_CONFIGUREE"), "envoi").message);
+    expect(e503.code).toBe("IA_NON_CONFIGUREE");
   });
 });
 

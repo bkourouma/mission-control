@@ -41,7 +41,7 @@ export function LancementResultats({ open, action, resultats, nomSite, onClose }
           {lignes.map(({ r }) => (
             <li key={r.siteId} className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm">
               {r.ok ? (
-                <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+                <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
               ) : (
                 <XCircle aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
               )}

@@ -38,7 +38,6 @@ const panneau = (over: Partial<ConversationsPanelProps> = {}) =>
       onDelete: noop,
       onRetry: noop,
       sites: [{ id: "s1", name: "Alliance", domain: "alliance.net", archived: false }],
-      occupe: false,
       ...over,
     }),
   );
@@ -55,7 +54,8 @@ describe("ConversationsPanel", () => {
     expect(h).toContain("Alliance");
     expect(h).toContain(LIBELLES.confirmationAttend);
     expect(h).toContain('aria-expanded="false"');
-    expect(h).toContain("aria-controls=");
+    expect(h).toContain('aria-haspopup="dialog"');
+    expect(h).toContain(LIBELLES.attenteCourte);
   });
   it("une conversation sans titre affiche le titre par défaut", () => {
     expect(panneau()).toContain("Nouvelle discussion");
@@ -86,8 +86,10 @@ describe("ConversationsPanel", () => {
     expect(h).toContain('aria-busy="true"');
     expect(h).not.toContain("Audit du blog");
   });
-  it("action en cours : boutons désactivés", () => {
-    expect(panneau({ occupe: true })).toMatch(/disabled/);
+  it("sous « xl », la liste passe dans un tiroir : le champ de saisie garde sa largeur", () => {
+    const h = panneau();
+    expect(h).toContain("xl:hidden");
+    expect(h).not.toMatch(/[" ]lg:(flex|hidden|w-56)/);
   });
 });
 

@@ -15,6 +15,8 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import type { CentreActionId, CentreReglesReponse, CentreRegleAuto } from "@/lib/seo/superviseur/centre/types";
+import { exitLabel } from "@/components/seo/actions/sending-note";
+import { creerVerrou } from "../verrou";
 import { deleteCentreRegle, saveCentreRegle } from "./api";
 import { messageErreur } from "./centre-erreurs";
 import {
@@ -42,6 +44,7 @@ import {
   varianteBadgeCout,
   heuresDuForm,
   libelleFrequence,
+  resumeEffet,
 } from "./automatisations-logic";
 
 export interface RegleLigneProps {
@@ -53,6 +56,8 @@ export interface RegleLigneProps {
   origine: OrigineRegle;
   /** Titre de la ligne (nom de l'action, éventuellement précédé du site). */
   titre: ReactNode;
+  /** Sites visés, pour la phrase qui décrit l'effet (ex. « sur tous vos sites »). */
+  portee?: string;
   /** Pas encore enregistrée : le bouton reste actif même sans modification. */
   nouvelle?: boolean;
   /** Contenu supplémentaire à droite du titre (ex. « Retour au défaut »). */
@@ -60,7 +65,7 @@ export interface RegleLigneProps {
   onSaved?: (regle: CentreRegleAuto) => void;
 }
 
-export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = false, actionsSupplementaires, onSaved }: RegleLigneProps) {
+export function RegleLigne({ def, siteId, initiale, origine, titre, portee = "sur les sites concernés", nouvelle = false, actionsSupplementaires, onSaved }: RegleLigneProps) {
   const uid = useId();
   const id = (s: string) => `${uid}-${s}`;
   const client = useQueryClient();
@@ -68,6 +73,7 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
   const [form, setForm] = useState<FormRegle>(depart);
   const [erreurServeur, setErreurServeur] = useState<string | null>(null);
   const payante = estPayante(def.cout);
+  const [verrou] = useState(creerVerrou);
 
   const erreurs = validerForm(form, def);
   const modifie = nouvelle || aChange(depart, form);
@@ -88,6 +94,7 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
       onSaved?.(regle);
     },
     onError: (err) => setErreurServeur(messageErreur(err, "L'enregistrement a échoué. Réessayez.")),
+    onSettled: () => verrou.liberer(),
   });
 
   const peutEnregistrer = modifie && !aDesErreurs(erreurs) && !mutation.isPending;
@@ -95,21 +102,22 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
   const blocageId = id("blocage");
 
   return (
-    <li className="space-y-3 rounded-lg border p-3">
+    <li className="space-y-3 rounded-xl border bg-card p-3 shadow-xs sm:p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
-          <p className="break-words font-medium">{titre}</p>
+          <h3 className="type-card-title break-words">{titre}</h3>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={varianteBadgeCout(def.cout)}>{libelleCout(def.cout)}</Badge>
+            <Badge variant={payante ? "warning" : varianteBadgeCout(def.cout)}>{payante ? `Payant · ${libelleCout(def.cout)}` : libelleCout(def.cout)}</Badge>
             <Badge variant="outline">{libelleOrigine(origine)}</Badge>
             {heuresDuForm(form) !== null && <span className="text-xs text-muted-foreground">{libelleFrequence(heuresDuForm(form) as number)}</span>}
           </div>
         </div>
-        {actionsSupplementaires}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="space-y-1.5">
+      <p className="rounded-lg bg-surface-sunken px-3 py-2 text-sm">{resumeEffet(form, def, portee)}</p>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 sm:col-span-1 sm:block sm:space-y-1.5">
           <Label htmlFor={id("actif")}>
             Automatisation
             {/* Le nom accessible de l'interrupteur vient de ce libellé : sans suffixe, les sept interrupteurs porteraient le même nom. */}
@@ -128,7 +136,7 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
           </div>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           <Label htmlFor={id("freq")}>Fréquence</Label>
           <NativeSelect
             id={id("freq")}
@@ -164,7 +172,7 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
           )}
         </div>
 
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           <Label htmlFor={id("plafond")}>Plafond par lancement ($)</Label>
           {payante ? (
             <>
@@ -188,7 +196,7 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
           )}
         </div>
 
-        <div className="space-y-1.5">
+        <div className="col-span-2 space-y-1.5 sm:col-span-1">
           <div className="flex items-center gap-2">
             <Checkbox
               id={id("relance")}
@@ -197,18 +205,21 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
             />
             <Label htmlFor={id("relance")}>Relancer après un échec</Label>
           </div>
-          <Label htmlFor={id("nb")} className="text-xs text-muted-foreground">
-            Nombre de relances ({RELANCES_MIN} à {RELANCES_MAX})
-          </Label>
-          <Input
-            id={id("nb")}
+          <div className="flex items-center justify-between gap-2 sm:block sm:space-y-1.5">
+            <Label htmlFor={id("nb")} className="text-xs text-muted-foreground">
+              Nombre de relances ({RELANCES_MIN} à {RELANCES_MAX})
+            </Label>
+            <Input
+              id={id("nb")}
+              className="w-20 sm:w-full"
             inputMode="numeric"
             value={form.maxRelances}
             disabled={!form.relanceAuto}
             onChange={(e) => set({ maxRelances: e.target.value })}
             aria-invalid={erreurs.relances ? true : undefined}
             aria-describedby={erreurs.relances ? id("nb-err") : undefined}
-          />
+            />
+          </div>
           {erreurs.relances && (
             <p id={id("nb-err")} className="text-xs text-destructive">
               {erreurs.relances}
@@ -228,7 +239,7 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
         </p>
       )}
 
-      <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
+      <dl className="grid grid-cols-3 gap-x-3 text-xs">
         <div>
           <dt className="text-muted-foreground">Prochaine exécution</dt>
           <dd>{formatDateRegle(initiale.prochaineExecution)}</dd>
@@ -245,10 +256,13 @@ export function RegleLigne({ def, siteId, initiale, origine, titre, nouvelle = f
         </div>
       </dl>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" disabled={!peutEnregistrer} onClick={() => mutation.mutate()} aria-describedby={erreurServeur ? erreurId : undefined}>
+      <div className="flex flex-wrap items-start gap-3">
+        <Button type="button" disabled={!peutEnregistrer} onClick={() => verrou.prendre() && mutation.mutate()} aria-describedby={erreurServeur ? erreurId : undefined}>
           {mutation.isPending ? "Enregistrement…" : "Enregistrer"}
         </Button>
+        {modifie && !nouvelle && <p className="text-sm text-warning">Modifications non enregistrées : elles ne s&apos;appliquent qu&apos;après « Enregistrer ».</p>}
+        {nouvelle && <p className="text-sm text-warning">Rien ne change tant que vous n&apos;avez pas enregistré.</p>}
+        {actionsSupplementaires ? <div className="ml-auto max-w-full">{actionsSupplementaires}</div> : null}
       </div>
       {erreurServeur && (
         <p id={erreurId} role="alert" className="text-sm text-destructive">
@@ -268,6 +282,7 @@ export function RetourAuDefautBouton({ actionId, siteId, libelle }: { actionId: 
   const client = useQueryClient();
   const [confirmer, setConfirmer] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
+  const [verrou] = useState(creerVerrou);
 
   const mutation = useMutation({
     mutationFn: () => deleteCentreRegle(actionId, siteId),
@@ -278,6 +293,7 @@ export function RetourAuDefautBouton({ actionId, siteId, libelle }: { actionId: 
       toast.success(siteId === null ? `Règle globale supprimée : ${libelle}.` : `Exception supprimée : ${libelle}.`);
     },
     onError: (err) => setErreur(messageErreur(err, "La suppression a échoué. Réessayez.")),
+    onSettled: () => verrou.liberer(),
   });
 
   const texte =
@@ -288,7 +304,7 @@ export function RetourAuDefautBouton({ actionId, siteId, libelle }: { actionId: 
   return (
     <div className="max-w-64 text-right">
       {!confirmer ? (
-        <Button type="button" variant="outline" size="sm" aria-label={`Retour au défaut : ${libelle}`} onClick={() => setConfirmer(true)}>
+        <Button type="button" variant="outline" size="sm" aria-label={`Retour au défaut : ${libelle}`} loading={mutation.isPending} onClick={() => setConfirmer(true)}>
           Retour au défaut
         </Button>
       ) : (
@@ -297,10 +313,10 @@ export function RetourAuDefautBouton({ actionId, siteId, libelle }: { actionId: 
             {texte}
           </p>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" autoFocus disabled={mutation.isPending} onClick={() => { setConfirmer(false); setErreur(null); }}>
-              Annuler
+            <Button type="button" variant="outline" size="sm" autoFocus onClick={() => { setConfirmer(false); setErreur(null); }}>
+              {exitLabel(mutation.isPending)}
             </Button>
-            <Button type="button" variant="destructive" size="sm" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+            <Button type="button" variant="destructive" size="sm" disabled={mutation.isPending} onClick={() => verrou.prendre() && mutation.mutate()}>
               {mutation.isPending ? "Suppression…" : "Confirmer"}
             </Button>
           </div>

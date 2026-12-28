@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AttenteDto, WaitReasonDto } from "@/lib/seo/superviseur/attente";
 import { applyConfirmation } from "./logic";
 import { AttentePanel } from "./attente-panel";
-import { authLine, oldestLine, queueLine, rowWaitLabel } from "./attente-logic";
+import { authLine, oldestLine, plainMessage, queueLine, rowWaitLabel } from "./attente-logic";
 import { autoApplyHelp } from "./create-blog-task-dialog";
 import { RecommendationList, type RecommendationListProps } from "./recommendation-list";
 import type { RecommendationDto } from "./types";
@@ -124,7 +124,7 @@ describe("AttentePanel", () => {
     const h = panel(attente({ skippedLast24h: 3, mergeBlockedLast24h: 1, queue: { queued: 2, running: 0, oldestQueuedAt: "2026-11-18T09:00:00.000Z" } }));
     expect(h).toContain("3 approbations différées signalées en 24 h");
     expect(h).toContain("1 fusion bloquée en 24 h");
-    expect(h).toContain("2 runs en file, le plus ancien depuis 3 h.");
+    expect(h).toContain("2 tâches Claude en file, la plus ancienne depuis 3 h.");
     expect(h).toContain("5 PR ouvertes, 1 prête à fusionner");
     const none = panel(attente());
     expect(none).not.toContain("approbation");
@@ -145,9 +145,9 @@ describe("attente-logic", () => {
     expect(rowWaitLabel(r({ kind: "EXTERNAL_MANUAL", status: "DONE" }), null)).toBeNull();
   });
   it("queueLine", () => {
-    expect(queueLine({ queued: 0, running: 0, oldestQueuedAt: null }, NOW)).toBe("Aucun run en file d'attente.");
-    expect(queueLine({ queued: 1, running: 0, oldestQueuedAt: null }, NOW)).toBe("1 run en file.");
-    expect(queueLine({ queued: 2, running: 1, oldestQueuedAt: "2026-11-18T09:00:00.000Z" }, NOW)).toBe("2 runs en file, le plus ancien depuis 3 h. 1 run est en cours.");
+    expect(queueLine({ queued: 0, running: 0, oldestQueuedAt: null }, NOW)).toBe("Aucune tâche Claude en file d'attente.");
+    expect(queueLine({ queued: 1, running: 0, oldestQueuedAt: null }, NOW)).toBe("1 tâche Claude en file.");
+    expect(queueLine({ queued: 2, running: 1, oldestQueuedAt: "2026-11-18T09:00:00.000Z" }, NOW)).toBe("2 tâches Claude en file, la plus ancienne depuis 3 h. 1 tâche Claude est en cours.");
   });
   it("authLine", () => {
     expect(authLine(null)).toMatch(/indisponible/);
@@ -156,6 +156,11 @@ describe("attente-logic", () => {
     expect(authLine({ mode: "SUBSCRIPTION", modeLabel: "Abonnement", subscriptionReady: false, blocked: true, message: "x" })).toBe(
       "IA : Abonnement, jeton non configuré : aucune tâche IA n'est lancée automatiquement.",
     );
+  });
+  it("plainMessage : jamais de variable d'environnement ni de commande", () => {
+    const h = plainMessage("L'abonnement Claude n'est pas configuré alors que le mode abonnement est requis : aucune tâche IA n'est lancée. Générez le jeton (claude setup-token), saisissez-le sur le serveur puis posez MC_CLAUDE_SUBSCRIPTION_READY=1.");
+    expect(h).not.toMatch(/MC_|setup-token/);
+    expect(plainMessage("Le plafond est atteint.")).toBe("Le plafond est atteint.");
   });
   it("oldestLine", () => {
     expect(oldestLine(OLD, NOW)).toBe("la plus ancienne depuis 3 jours");

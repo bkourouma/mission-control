@@ -373,9 +373,9 @@ describe("échecs avant le flux", () => {
   });
 
   it("503 : IA non configurée, non renvoyable", async () => {
-    const { store, res } = await envoyerEnEchec(503);
+    const { store, res } = await envoyerEnEchec(503, { error: "x", code: "IA_NON_CONFIGUREE" });
     expect(res.echecAvantFlux).toEqual({ status: 503 });
-    expect(store.state.erreur?.message).toContain("OPENROUTER_API_KEY");
+    expect(store.state.erreur?.message).toContain("personne qui installe");
     expect(store.state.erreur?.renvoyable).toBe(false);
     expect(store.state.messages).toHaveLength(1);
   });
@@ -479,15 +479,15 @@ describe("reducerChat : remise à zéro", () => {
 
 describe("événement error : messages dédiés", () => {
   it.each([
-    [402, "plafond mensuel", false],
-    [503, "OPENROUTER_API_KEY", false],
-    [502, "Le modèle a échoué", true],
-  ])("statut %i : erreur construite par erreurDepuisEvenement", async (status, extrait, renvoyable) => {
-    stubFetch(reponseSse(enMorceaux([messageStart(), delta("Début"), { type: "error", error: "Le modèle a échoué", status, code: "X" }])));
+    [402, "plafond mensuel", false, "X"],
+    [503, "personne qui installe", false, "IA_NON_CONFIGUREE"],
+    [502, "Le modèle a échoué", true, "X"],
+  ])("statut %i : erreur construite par erreurDepuisEvenement", async (status, extrait, renvoyable, code) => {
+    stubFetch(reponseSse(enMorceaux([messageStart(), delta("Début"), { type: "error", error: "Le modèle a échoué", status, code }])));
     const store = creerStore();
     const res = await envoyerUnMessage({ ...base(store), texte: "Question", opts: { plafondUsd: 10 } });
     expect(res.termine).toBe(true);
-    expect(res.erreur).toMatchObject({ genre: "flux", status, renvoyable, code: "X" });
+    expect(res.erreur).toMatchObject({ genre: "flux", status, renvoyable, code });
     expect(res.erreur?.message).toContain(extrait);
     expect(store.state.erreur).toEqual(res.erreur);
     expect(store.actions.some((a) => a.type === "evenement" && a.evenement.type === "error")).toBe(false);

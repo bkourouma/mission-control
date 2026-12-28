@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PriorityBadge, StatusBadge } from "./badges";
 import { DismissReasonField } from "./apply-dialog";
 import { ActionButtons } from "./action-buttons";
-import { actionAriaLabel, costLabel, durationLabel, fusionLines, integrationBranchUrl, reasonCounter, truncateUrl } from "./detail-logic";
+import { actionAriaLabel, applySummary, costLabel, durationLabel, fusionLines, integrationBranchUrl, reasonCounter, truncateUrl } from "./detail-logic";
 import { ReadyToMergeSection } from "./ready-to-merge-section";
 import { Body as DetailBody } from "./detail-panel";
 import { TrackingLinks } from "./tracking-links";
@@ -170,6 +170,18 @@ describe("RecommendationList : cartes", () => {
   it("lien javascript: non rendu", () => {
     const html = list({ items: [rec({ status: "PR_OPEN", prUrl: "javascript:alert(1)" })] });
     expect(html).not.toContain("javascript:");
+  });
+});
+
+describe("décision : effet attendu et risque", () => {
+  it("affichés seulement quand la recommandation est à décider", () => {
+    const h = list({ items: [rec({ detail: "Ajouter un titre", rationale: "Titre absent" })] });
+    for (const t of ["Proposition", "Pourquoi", "Effet attendu", "Risque"]) expect(h).toContain(t);
+    expect(list({ items: [rec({ status: "DONE" })] })).not.toContain("Effet attendu");
+  });
+  it("résumé de confirmation : PR et coût seulement pour le code", () => {
+    expect(applySummary("CODE").map((l) => l.terme)).toEqual(["Proposition de modification (PR)", "Mise en ligne", "Coût"]);
+    expect(applySummary("WORDPRESS_DRAFT")[0].valeur).toContain("brouillon");
   });
 });
 

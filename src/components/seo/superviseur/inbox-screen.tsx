@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { CheckCircle2, TriangleAlert, X } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { X } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { AttentePanel } from "./attente-panel";
 import { ApplyDialog, DismissDialog } from "./apply-dialog";
 import { CreateBlogTaskDialog } from "./create-blog-task-dialog";
@@ -16,7 +17,7 @@ import { StatusCounters } from "./status-counters";
 import type { InboxFilters } from "./types";
 import { useInbox } from "./use-inbox";
 
-/** Écran « Superviseur » : en-tête de passage, section « Prêt à fusionner », compteurs, filtres, liste, détail et confirmations. */
+/** Onglet « Recommandations » : passage, « Prêt à fusionner », compteurs, attente, filtres, liste, détail et confirmations. Titre et marges : coquille. */
 export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }) {
   const inbox = useInbox(initialFilters);
   const { dialog, listFocusNonce, selectedId } = inbox;
@@ -28,7 +29,7 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
   }, [listFocusNonce, selectedId]);
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6">
+    <div className="min-w-0 space-y-6">
       <PassHeader
         status={inbox.passStatus}
         statusError={inbox.passError}
@@ -37,8 +38,6 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
         onRelaunch={() => void inbox.relaunch()}
         onAddBlog={inbox.openBlogDialog}
       />
-
-      <AttentePanel attente={inbox.attente} error={inbox.attenteError} />
 
       <CreateBlogTaskDialog
         attente={inbox.attente}
@@ -49,33 +48,23 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
       />
 
       {inbox.notice && (
-        <div
-          role={inbox.notice.tone === "error" ? "alert" : "status"}
-          className={cn(
-            "flex items-start gap-2 rounded-xl border px-4 py-3 text-sm",
-            inbox.notice.tone === "error" ? "border-urgent/40 bg-urgent/5" : "border-ok/40 bg-ok/5",
-          )}
+        <Alert
+          variant={inbox.notice.tone === "error" ? "error" : "success"}
+          action={
+            <Button type="button" variant="ghost" size="icon" aria-label="Fermer ce message" onClick={inbox.dismissNotice}>
+              <X aria-hidden />
+            </Button>
+          }
         >
-          {inbox.notice.tone === "error" ? (
-            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-urgent" aria-hidden />
-          ) : (
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
-          )}
-          <p className="min-w-0 flex-1">{inbox.notice.text}</p>
-          <button
-            type="button"
-            onClick={inbox.dismissNotice}
-            aria-label="Fermer ce message"
-            className="-m-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <X className="size-4" aria-hidden />
-          </button>
-        </div>
+          {inbox.notice.text}
+        </Alert>
       )}
 
       <ReadyToMergeSection items={inbox.ready} onOpenDetail={inbox.openDetail} />
 
       <StatusCounters counts={inbox.counts} active={inbox.filters.stage} onSelect={(stage) => inbox.changeFilters({ stage, status: "" })} />
+
+      <AttentePanel attente={inbox.attente} error={inbox.attenteError} />
 
       <FiltersBar filters={inbox.filters} sites={inbox.sites} onChange={inbox.changeFilters} onReset={inbox.resetFilters} />
 
@@ -100,6 +89,7 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
         loadingMore={false}
         onLoadMore={inbox.loadMore}
         onRetry={inbox.retry}
+        onReset={inbox.resetFilters}
       />
       {inbox.capped && (
         <p className="text-center text-sm text-muted-foreground">
@@ -129,7 +119,7 @@ export function InboxScreen({ initialFilters }: { initialFilters: InboxFilters }
         detail={inbox.detail.data}
         loading={inbox.detail.loading}
         error={inbox.detail.error}
-        busy={inbox.mutating}
+        busy={inbox.selectedId !== null && inbox.busyIds.has(inbox.selectedId)}
         onClose={inbox.closeDetail}
         onApply={inbox.askApply}
         onDismiss={inbox.askDismiss}

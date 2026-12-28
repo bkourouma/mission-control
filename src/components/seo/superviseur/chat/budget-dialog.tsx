@@ -2,11 +2,15 @@
 
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
+import { ALREADY_SENT, useShownRef } from "@/components/seo/actions/action-lock";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DEFAULT_CHAT_MONTHLY_CAP_USD } from "@/lib/seo/chat/types";
+import { creerVerrou } from "../verrou";
 import { messageErreurSimple } from "./chat-erreurs";
 import type { ChatEtatDto } from "./chat-types";
 import { LIBELLES } from "./chat-libelles";
@@ -38,17 +42,22 @@ function Formulaire({ etat, onEnregistrer, onFermer }: { etat: ChatEtatDto | und
   const [envoi, setEnvoi] = useState(false);
   const [erreurServeur, setErreurServeur] = useState<string | null>(null);
   const v = validerPlafond(texte);
+  const [verrou] = useState(creerVerrou);
+  const affiche = useShownRef();
   const erreurChamp = touche && !v.ok ? v.message : null;
 
   const soumettre = async (valeur: number | null) => {
-    if (envoi) return;
+    if (!verrou.prendre()) return;
     setEnvoi(true);
     setErreurServeur(null);
     try {
       await onEnregistrer(valeur);
-      onFermer();
+      if (affiche.current) onFermer();
     } catch (err) {
-      setErreurServeur(messageErreurSimple(err, "budget"));
+      const message = err instanceof Error && err.message === ALREADY_SENT ? ALREADY_SENT : messageErreurSimple(err, "budget");
+      if (affiche.current) setErreurServeur(message);
+      else toast.error(message);
+      verrou.liberer();
       setEnvoi(false);
     }
   };
@@ -91,12 +100,13 @@ function Formulaire({ etat, onEnregistrer, onFermer }: { etat: ChatEtatDto | und
           {erreurServeur}
         </p>
       )}
+      <SendingNote active={envoi} />
       <DialogFooter className="flex-col gap-2 sm:flex-row sm:flex-wrap">
         <Button type="button" variant="ghost" className="w-full sm:mr-auto sm:w-auto" disabled={envoi} onClick={() => void soumettre(null)}>
           {LIBELLES.budgetDefaut} ({formatMontantUsd(DEFAULT_CHAT_MONTHLY_CAP_USD)})
         </Button>
-        <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={envoi} onClick={onFermer}>
-          {LIBELLES.annuler}
+        <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={onFermer}>
+          {exitLabel(envoi)}
         </Button>
         <Button type="submit" className="w-full sm:w-auto" disabled={envoi || !v.ok}>
           {envoi && <Loader2 className="animate-spin" aria-hidden />}

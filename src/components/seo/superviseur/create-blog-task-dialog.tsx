@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
-import { Check, FileCode2, FileText, Loader2, Plus, Sparkles, Tag, X } from "lucide-react";
+import { toast } from "sonner";
+import { useShownRef } from "@/components/seo/actions/action-lock";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
+import { Check, FileCode2, FileText, Plus, Sparkles, Tag, X } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -12,12 +17,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { AttenteDto } from "@/lib/seo/superviseur/attente";
 import { cn } from "@/lib/utils";
 import { createBlogTasks, fetchBlogSites } from "./api";
 import { apiErrorText } from "./logic";
 import type { BlogSiteOptionDto, CreateBlogTasksResponseDto } from "./types";
+import { creerVerrou } from "./verrou";
 
 export const MAX_BLOG_KEYWORDS = 10;
 
@@ -67,6 +74,15 @@ export function autoApplyHelp(attente?: AttenteDto | null): string {
   return `${AUTO_APPLY_BASE} En ce moment, ${n} ${n > 1 ? "recommandations approuvées attendent" : "recommandation approuvée attend"} déjà : ${main.reason.label}.`;
 }
 
+/** Résumé avant l'envoi : combien de tâches, et ce qu'elles deviennent. */
+export function submitSummary(count: number, autoApply: boolean): string {
+  const tasks = count > 1 ? `${count} tâches de blog` : "1 tâche de blog";
+  if (autoApply) {
+    return `${tasks} : approbation et lancement de la rédaction par Claude Code, avec ouverture d'une proposition de modification (PR), sous réserve des plafonds.`;
+  }
+  return `${tasks} : ajout dans « À décider ».`;
+}
+
 export interface CreateBlogTaskDialogProps {
   open: boolean;
   attente?: AttenteDto | null;
@@ -83,6 +99,8 @@ export function CreateBlogTaskDialog({
   onCreated,
 }: CreateBlogTaskDialogProps) {
   const uid = useId();
+  const [verrou] = useState(creerVerrou);
+  const affiche = useShownRef(open);
   const [sites, setSites] = useState<BlogSiteOptionDto[]>([]);
   const [loadingSites, setLoadingSites] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -201,7 +219,7 @@ export function CreateBlogTaskDialog({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || !verrou.prendre()) return;
 
     setSubmitting(true);
     setSubmitError(null);
@@ -215,14 +233,17 @@ export function CreateBlogTaskDialog({
       setAutoApply(false);
       onCreated(result);
     } catch (err: unknown) {
-      setSubmitError(apiErrorText(err, "appliquer"));
+      const message = apiErrorText(err, "appliquer");
+      if (affiche.current) setSubmitError(message);
+      else toast.error(`Article de blog : ${message}`);
     } finally {
+      verrou.liberer();
       setSubmitting(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && !submitting && onClose()}>
+    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Ajouter un article de blog par mot-clé</DialogTitle>
@@ -239,29 +260,23 @@ export function CreateBlogTaskDialog({
                 Sites cibles ({selectedSiteIds.length}/{sites.length})
               </Label>
               {sites.length > 1 && (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={toggleAllSites}
-                  className="text-xs font-medium text-primary underline-offset-2 hover:underline disabled:opacity-50"
-                >
+                <Button type="button" variant="link" size="sm" disabled={submitting} onClick={toggleAllSites}>
                   {selectedSiteIds.length === sites.length ? "Tout désélectionner" : "Tout sélectionner"}
-                </button>
+                </Button>
               )}
             </div>
 
             {loadingSites ? (
-              <div role="status" className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" aria-hidden />
-                Chargement des sites disposant d&apos;un blog…
+              <div role="status" aria-busy="true" aria-label="Chargement des sites disposant d'un blog" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-20 w-full" />
               </div>
             ) : loadError ? (
-              <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                {loadError}
-              </p>
+              <Alert variant="error">{loadError}</Alert>
             ) : sites.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border p-3 text-sm text-muted-foreground">
-                Aucun site actif avec un profil de blog configuré n&apos;a été trouvé.
+                Aucun site actif n&apos;est encore préparé pour recevoir des articles de blog. À régler par la personne qui installe
+                l&apos;application.
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -279,26 +294,23 @@ export function CreateBlogTaskDialog({
                         submitting && "pointer-events-none opacity-60"
                       )}
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={submitting}
-                        onChange={() => toggleSite(site.id)}
-                        className="mt-0.5 size-4 rounded border-border"
-                      />
+                      <Checkbox checked={checked} disabled={submitting} onCheckedChange={() => toggleSite(site.id)} className="mt-0.5" />
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center justify-between gap-1.5">
                           <span className="truncate font-medium">{site.name}</span>
                         </div>
                         <p className="truncate text-xs text-muted-foreground">{site.domain}</p>
-                        <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                        <span className="inline-flex max-w-full items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" title={formatBlogBadge(site)}>
                           {isMdx ? (
                             <FileText className="size-3 shrink-0" aria-hidden />
                           ) : (
                             <FileCode2 className="size-3 shrink-0" aria-hidden />
                           )}
-                          <span className="truncate">{formatBlogBadge(site)}</span>
+                          <span className="truncate">{isMdx ? "Article en fichier séparé" : "Article dans le code du site"}</span>
                         </span>
+                        {checked && (
+                          <span className="block text-xs break-all text-muted-foreground">Format : {formatBlogBadge(site)}</span>
+                        )}
                       </div>
                     </label>
                   );
@@ -343,15 +355,16 @@ export function CreateBlogTaskDialog({
                     className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-foreground"
                   >
                     <span>{kw}</span>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       disabled={submitting}
                       onClick={() => handleSuggestionClick(kw)}
                       aria-label={`Retirer le mot-clé ${kw}`}
-                      className="rounded-full p-0.5 text-muted-foreground hover:text-foreground"
                     >
-                      <X className="size-3" aria-hidden />
-                    </button>
+                      <X aria-hidden />
+                    </Button>
                   </span>
                 ))}
               </div>
@@ -377,21 +390,19 @@ export function CreateBlogTaskDialog({
                     {trackedSuggestions.map((kw) => {
                       const active = isKeywordSelected(kw);
                       return (
-                        <button
+                        <Button
                           key={kw.toLowerCase()}
                           type="button"
+                          size="sm"
+                          variant={active ? "default" : "outline"}
+                          aria-pressed={active}
                           disabled={submitting}
                           onClick={() => handleSuggestionClick(kw)}
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
-                            active
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-card hover:bg-muted"
-                          )}
+                          className="h-auto min-h-7 max-w-full rounded-full text-left whitespace-normal pointer-coarse:h-auto"
                         >
-                          {active ? <Check className="size-3 shrink-0" aria-hidden /> : <Plus className="size-3 shrink-0" aria-hidden />}
-                          <span>{kw}</span>
-                        </button>
+                          {active ? <Check aria-hidden /> : <Plus aria-hidden />}
+                          <span className="min-w-0 break-words">{kw}</span>
+                        </Button>
                       );
                     })}
                   </div>
@@ -408,21 +419,19 @@ export function CreateBlogTaskDialog({
                     {defaultSuggestions.map((kw) => {
                       const active = isKeywordSelected(kw);
                       return (
-                        <button
+                        <Button
                           key={kw.toLowerCase()}
                           type="button"
+                          size="sm"
+                          variant={active ? "default" : "outline"}
+                          aria-pressed={active}
                           disabled={submitting}
                           onClick={() => handleSuggestionClick(kw)}
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
-                            active
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-card hover:bg-muted"
-                          )}
+                          className="h-auto min-h-7 max-w-full rounded-full text-left whitespace-normal pointer-coarse:h-auto"
                         >
-                          {active ? <Check className="size-3 shrink-0" aria-hidden /> : <Plus className="size-3 shrink-0" aria-hidden />}
-                          <span>{kw}</span>
-                        </button>
+                          {active ? <Check aria-hidden /> : <Plus aria-hidden />}
+                          <span className="min-w-0 break-words">{kw}</span>
+                        </Button>
                       );
                     })}
                   </div>
@@ -439,14 +448,7 @@ export function CreateBlogTaskDialog({
               submitting && "pointer-events-none opacity-60"
             )}
           >
-            <input
-              id={`${uid}-auto-apply`}
-              type="checkbox"
-              checked={autoApply}
-              disabled={submitting}
-              onChange={(e) => setAutoApply(e.target.checked)}
-              className="mt-0.5 size-4 rounded border-border"
-            />
+            <Checkbox id={`${uid}-auto-apply`} checked={autoApply} disabled={submitting} onCheckedChange={(v) => setAutoApply(v === true)} className="mt-0.5" />
             <div className="space-y-0.5">
               <span className="font-medium">
                 Approuver et lancer la rédaction par Claude Code
@@ -457,18 +459,21 @@ export function CreateBlogTaskDialog({
             </div>
           </label>
 
-          {submitError && (
-            <p role="alert" className="break-words rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              {submitError}
+          {totalTasksCount > 0 && !tooManyKeywords && (
+            <p role="status" className="rounded-lg bg-surface-sunken p-3 text-sm font-medium break-words">
+              {submitSummary(totalTasksCount, autoApply)}
             </p>
           )}
 
+          {submitError && <Alert variant="error">{submitError}</Alert>}
+
+          <SendingNote active={submitting} />
+
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
-              Annuler
+            <Button type="button" variant="outline" onClick={onClose}>
+              {exitLabel(submitting)}
             </Button>
-            <Button type="submit" disabled={!canSubmit} aria-busy={submitting}>
-              {submitting && <Loader2 className="animate-spin" aria-hidden />}
+            <Button type="submit" disabled={!canSubmit} loading={submitting}>
               {submitting
                 ? "Création en cours…"
                 : totalTasksCount > 1

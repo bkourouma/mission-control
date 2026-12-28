@@ -12,6 +12,15 @@ export const VUE_LABELS: Record<CentreVue, string> = {
   discussion: "Discussion",
 };
 
+/** Phrase affichée sous le titre de la page, propre à chaque onglet. */
+export const VUE_DESCRIPTIONS: Record<CentreVue, string> = {
+  pilotage: "Voyez l'état de chaque action SEO sur chacun de vos sites, et lancez ce qui doit l'être.",
+  recommandations: "Les améliorations proposées pour vos sites, à accepter ou à écarter.",
+  automatisations: "Choisissez ce qui se lance tout seul, à quelle fréquence et avec quel plafond de dépense.",
+  journal: "Ce qui a été lancé, quand, sur quel site, et avec quel résultat.",
+  discussion: "Posez vos questions sur vos sites et demandez des actions.",
+};
+
 /** Vue demandée par l'adresse ; valeur absente ou inconnue : « pilotage ». */
 export function vueFromSearch(params: URLSearchParams): CentreVue {
   const v = params.get("vue");

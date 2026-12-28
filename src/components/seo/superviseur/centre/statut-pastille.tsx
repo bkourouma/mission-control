@@ -16,9 +16,9 @@ const COULEURS: Record<CentreStatut, string> = {
   JAMAIS: "text-muted-foreground",
   EN_FILE: "text-info",
   EN_COURS: "text-info",
-  OK: "text-ok",
+  OK: "text-success",
   ECHEC: "text-destructive",
-  INDISPONIBLE: "text-high",
+  INDISPONIBLE: "text-warning",
 };
 
 /** Pastille de statut : toujours une icône + un libellé (jamais la couleur seule). `compact` = icône seule, libellé pour lecteurs d'écran. */

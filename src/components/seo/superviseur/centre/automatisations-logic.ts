@@ -267,12 +267,26 @@ export function aChange(initial: FormRegle, form: FormRegle): boolean {
   return cle(initial) !== cle(form);
 }
 
+/* ------------------------------------------------------------------ effet d'une règle, en clair */
+
+/** Ce que fera la règle telle qu'elle est réglée à l'écran. `portee` : « sur tous vos sites », « sur Mon site »… */
+export function resumeEffet(form: FormRegle, def: DefAuto, portee: string): string {
+  if (!form.active) return `Désactivée : rien ne se lance tout seul ${portee}. Le lancement à la main reste possible dans l'onglet Pilotage.`;
+  const heures = heuresDuForm(form);
+  if (heures === null) return "Active : choisissez une fréquence valide.";
+  if (!peutActiver(form, def)) return "À l'arrêt tant qu'aucun plafond de dépense n'est fixé.";
+  const depense = estPayante(def.cout) ? `, avec au plus ${parsePlafond(form.plafond)!.toLocaleString("fr-FR")} $ de dépense par lancement` : "";
+  const n = parseRelances(form.maxRelances);
+  const relance = form.relanceAuto && n !== null && n > 0 ? `Après un échec, jusqu'à ${n} ${n > 1 ? "nouveaux essais" : "nouvel essai"}.` : "Pas de nouvel essai après un échec.";
+  return `Active : se lance toute seule, ${libelleFrequence(heures).toLowerCase()}, ${portee}${depense}. ${relance}`;
+}
+
 /* ------------------------------------------------------------------ actions gérées ailleurs */
 
 export const EXPLICATIONS_NON_AUTOMATISABLES: Record<string, string> = {
   PASSAGE_SUPERVISEUR: "Déjà exécuté chaque heure par le superviseur.",
   SEARCH_CONSOLE_SYNC: "Déjà synchronisée chaque heure automatiquement.",
-  IDEES_ACTUALISER: "Déjà actualisées automatiquement par une tâche de fond.",
+  IDEES_ACTUALISER: "Déjà actualisées automatiquement, en arrière-plan.",
   AGENT_SEO: "Planifiée par l'autopilote de l'agent SEO.",
   RAPPORTS_PRODUIRE: "Chaque rapport a sa propre planification (rubrique Rapports du site).",
 };

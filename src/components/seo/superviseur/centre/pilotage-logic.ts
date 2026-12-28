@@ -14,6 +14,7 @@ import type {
 } from "@/lib/seo/superviseur/centre/types";
 import { echecNonRelancable } from "@/lib/seo/superviseur/centre/types";
 import { ageLabel } from "../logic";
+import { messageLisible, texteSansReglage } from "../messages-lisibles";
 import { estNonLivre, messageErreur } from "./centre-erreurs";
 
 // ── Types ────────────────────────────────────────────────────
@@ -39,6 +40,8 @@ export interface GroupeRubrique {
 export interface FiltresPilotage {
   texte: string;
   problemesSeulement: boolean;
+  /** Filtre posé par un des chiffres du haut (hors « En échec », porté par `problemesSeulement`). */
+  statut?: Exclude<CleCompteur, "echecs"> | null;
 }
 
 export const FILTRES_PAR_DEFAUT: FiltresPilotage = { texte: "", problemesSeulement: false };
@@ -49,6 +52,8 @@ export interface Compteurs {
   jamais: number;
   indisponibles: number;
 }
+
+export type CleCompteur = keyof Compteurs;
 
 // ── Erreurs ──────────────────────────────────────────────────
 
@@ -111,6 +116,26 @@ export function regrouperParRubrique(actions: readonly CentreActionDto[]): Group
   return groupes;
 }
 
+/** Valeur du sélecteur de rubrique qui affiche tout. */
+export const RUBRIQUE_TOUTES = "toutes";
+
+/** Rubriques à afficher ; « toutes » ou une rubrique disparue : tout. */
+export function groupesAffiches(groupes: readonly GroupeRubrique[], rubrique: string): GroupeRubrique[] {
+  const choisi = groupes.filter((g) => g.id === rubrique);
+  return choisi.length > 0 ? choisi : [...groupes];
+}
+
+/**
+ * Grille ou cartes selon la largeur du conteneur (classes `@container`, écrites en entier pour Tailwind). Une colonne fait au
+ * moins 7 rem et la colonne « Site » 12 rem : la grille ne s'affiche que si tout tient sans défilement horizontal.
+ */
+export function affichagePilotage(nbActions: number): { grille: string; cartes: string } {
+  if (nbActions <= 3) return { grille: "@[36rem]:block", cartes: "@[36rem]:hidden" };
+  if (nbActions <= 6) return { grille: "@[56rem]:block", cartes: "@[56rem]:hidden" };
+  if (nbActions <= 8) return { grille: "@[70rem]:block", cartes: "@[70rem]:hidden" };
+  return { grille: "@[104rem]:block", cartes: "@[104rem]:hidden" };
+}
+
 /** Toutes les actions dans l'ordre d'affichage de la grille. */
 export const actionsOrdonnees = (groupes: readonly GroupeRubrique[]): CentreActionDto[] => groupes.flatMap((g) => g.actions);
 
@@ -140,11 +165,18 @@ export function dateRelative(etat: Pick<CentreActionEtat, "derniereExecution">, 
   return etat.derniereExecution ? ageLabel(etat.derniereExecution, now) : "Jamais";
 }
 
+/** Raison d'indisponibilité ou dernier message, sans nom de réglage. */
+export function detailCellule(etat: Pick<CentreActionEtat, "statut" | "raisonIndisponible" | "message">): string | null {
+  const brut = etat.statut === "INDISPONIBLE" ? (etat.raisonIndisponible ?? etat.message) : etat.message;
+  if (!brut) return null;
+  return etat.statut === "INDISPONIBLE" || etat.statut === "ECHEC" ? messageLisible(brut) : texteSansReglage(brut);
+}
+
 /** Texte d'info-bulle : statut, date, puis message ou raison. */
 export function texteInfoCellule(etat: CentreActionEtat, now: Date = new Date()): string {
   const parts = [libelleStatut(etat.statut)];
   if (etat.derniereExecution) parts.push(dateRelative(etat, now));
-  const detail = etat.statut === "INDISPONIBLE" ? etat.raisonIndisponible ?? etat.message : etat.message;
+  const detail = detailCellule(etat);
   if (detail) parts.push(detail);
   return parts.join(" · ");
 }
@@ -258,9 +290,10 @@ const LIBELLES_RESULTAT: Record<CategorieResultat, string> = {
 /** Phrase française pour un résultat, avec le message du serveur s'il y en a un. */
 export function libelleResultat(r: CentreLancementResultat): string {
   const base = LIBELLES_RESULTAT[categorieResultat(r)];
-  if (r.ok) return r.message ? `${base} : ${r.message}` : r.statut === "OK" ? "Terminé" : base;
+  const message = r.message ? (r.ok ? texteSansReglage(r.message) : messageLisible(r.message)) : null;
+  if (r.ok) return message ? `${base} : ${message}` : r.statut === "OK" ? "Terminé" : base;
   const devis = r.devis && r.devis.coutUsd !== null ? ` (devis ${formatUsd(r.devis.coutUsd)})` : "";
-  return `${base}${devis}${r.message ? ` — ${r.message}` : ""}`;
+  return `${base}${devis}${message ? ` — ${message}` : ""}`;
 }
 
 export interface BilanLancement {
@@ -306,16 +339,16 @@ const LIBELLES_COURTS: Record<CentreCodeErreur, string> = {
 
 // ── Compteurs et filtres ─────────────────────────────────────
 
+const categorieStatut = (s: CentreStatut): CleCompteur | null =>
+  estEnTravail(s) ? "enCours" : s === "ECHEC" ? "echecs" : s === "JAMAIS" ? "jamais" : s === "INDISPONIBLE" ? "indisponibles" : null;
+
 /** Compteurs sur les cellules (site × action) des sites donnés. */
 export function compterCellules(sites: readonly SiteLigne[], actions: readonly CentreActionDto[], index: EtatIndex): Compteurs {
   const c: Compteurs = { enCours: 0, echecs: 0, jamais: 0, indisponibles: 0 };
   for (const s of sites) {
     for (const a of actions) {
-      const statut = etatCellule(index, s.id, a.id).statut;
-      if (estEnTravail(statut)) c.enCours += 1;
-      else if (statut === "ECHEC") c.echecs += 1;
-      else if (statut === "JAMAIS") c.jamais += 1;
-      else if (statut === "INDISPONIBLE") c.indisponibles += 1;
+      const cle = categorieStatut(etatCellule(index, s.id, a.id).statut);
+      if (cle) c[cle] += 1;
     }
   }
   return c;
@@ -333,17 +366,36 @@ export function siteAUnProbleme(site: SiteLigne, actions: readonly CentreActionD
   return actions.some((a) => etatCellule(index, site.id, a.id).statut === "ECHEC");
 }
 
-/** Filtre texte (nom, domaine, dossier, sans accents) et « seulement les problèmes » (au moins un échec). */
+/** Chiffre du haut actif comme filtre, `null` si aucun. */
+export const filtreCompteurActif = (f: FiltresPilotage): CleCompteur | null => (f.problemesSeulement ? "echecs" : f.statut ?? null);
+
+/** Clic sur un chiffre : pose son filtre (un seul à la fois), ou le retire s'il est déjà actif. */
+export function basculerFiltreCompteur(f: FiltresPilotage, cle: CleCompteur): FiltresPilotage {
+  const actif = filtreCompteurActif(f) === cle;
+  return { texte: f.texte, problemesSeulement: !actif && cle === "echecs", statut: actif || cle === "echecs" ? null : cle };
+}
+
+/** Phrase qui annonce le filtre actif. */
+export const LIBELLES_FILTRE_COMPTEUR: Record<CleCompteur, string> = {
+  enCours: "sites avec au moins une action en cours",
+  echecs: "sites avec au moins un échec",
+  jamais: "sites avec au moins une action jamais lancée",
+  indisponibles: "sites avec au moins une action indisponible",
+};
+
+/** Filtre texte (nom, domaine, dossier, sans accents) et filtre d'un chiffre du haut (au moins une cellule concernée). */
 export function filtrerSites(sites: readonly SiteLigne[], filtres: FiltresPilotage, actions: readonly CentreActionDto[], index: EtatIndex): SiteLigne[] {
   const q = normalise(filtres.texte);
   return sites.filter((s) => {
     if (q && !normalise(`${s.name} ${s.domain} ${s.dossier ?? ""}`).includes(q)) return false;
     if (filtres.problemesSeulement && !siteAUnProbleme(s, actions, index)) return false;
+    const statut = filtres.statut;
+    if (statut && !actions.some((a) => categorieStatut(etatCellule(index, s.id, a.id).statut) === statut)) return false;
     return true;
   });
 }
 
-export const filtresActifs = (f: FiltresPilotage): boolean => f.texte.trim() !== "" || f.problemesSeulement;
+export const filtresActifs = (f: FiltresPilotage): boolean => f.texte.trim() !== "" || filtreCompteurActif(f) !== null;
 
 // ── Lancements ───────────────────────────────────────────────
 

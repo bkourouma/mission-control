@@ -9,7 +9,12 @@ import type {
 } from "@/lib/seo/superviseur/centre/types";
 import { ApiError } from "@/lib/api-client";
 import { actionsSerialisables } from "@/lib/seo/superviseur/centre/registre";
+import { MESSAGE_CLE_PAGESPEED_ABSENTE } from "@/lib/seo/superviseur/centre/lanceurs/vitesse";
 import {
+  detailCellule,
+  basculerFiltreCompteur,
+  filtreCompteurActif,
+  groupesAffiches,
   TEXTE_NON_LIVRE,
   agregerDevis,
   depenseMaximale,
@@ -820,5 +825,57 @@ describe("texteErreurCentre", () => {
   it("valeur qui n'est pas une erreur : repli", () => {
     expect(texteErreurCentre("boum", repli)).toBe(repli);
     expect(texteErreurCentre(null, repli)).toBe(repli);
+  });
+});
+
+describe("filtres des chiffres du haut", () => {
+  const sites = [
+    { id: "a", name: "A", domain: "a.ci", dossier: null },
+    { id: "b", name: "B", domain: "b.ci", dossier: null },
+  ];
+  const actions = [{ id: "AUDIT_TECHNIQUE" }] as unknown as Parameters<typeof filtrerSites>[2];
+  const index = new Map([["a|AUDIT_TECHNIQUE", { siteId: "a", actionId: "AUDIT_TECHNIQUE" as const, statut: "EN_FILE" as const }]]);
+  const vide = { texte: "", problemesSeulement: false };
+
+  it("pose un seul filtre à la fois et le retire au second clic", () => {
+    const echecs = basculerFiltreCompteur(vide, "echecs");
+    expect(filtreCompteurActif(echecs)).toBe("echecs");
+    const jamais = basculerFiltreCompteur(echecs, "jamais");
+    expect(filtreCompteurActif(jamais)).toBe("jamais");
+    expect(jamais.problemesSeulement).toBe(false);
+    expect(filtreCompteurActif(basculerFiltreCompteur(jamais, "jamais"))).toBeNull();
+    expect(filtresActifs(jamais)).toBe(true);
+  });
+
+  it("garde les sites concernés", () => {
+    const ids = (cle: "enCours" | "jamais" | "indisponibles") =>
+      filtrerSites(sites, basculerFiltreCompteur(vide, cle), actions, index).map((s) => s.id);
+    expect(ids("enCours")).toEqual(["a"]);
+    expect(ids("jamais")).toEqual(["b"]);
+    expect(ids("indisponibles")).toEqual([]);
+  });
+
+  it("limite l'affichage à une rubrique, ou tout si elle n'existe pas", () => {
+    const groupes = [
+      { id: "audit", libelle: "Audit", actions: [] },
+      { id: "positions", libelle: "Positions", actions: [] },
+    ];
+    expect(groupesAffiches(groupes, "positions").map((g) => g.id)).toEqual(["positions"]);
+    expect(groupesAffiches(groupes, "toutes")).toHaveLength(2);
+    expect(groupesAffiches(groupes, "disparue")).toHaveLength(2);
+  });
+});
+
+describe("cellules : aucun nom de réglage affiché", () => {
+  const cellule = (statut: string, champs: object) => ({ siteId: "s1", actionId: "vitesse", statut, ...champs }) as never;
+  it("raison d'indisponibilité et info-bulle reformulées", () => {
+    const etat = cellule("INDISPONIBLE", { raisonIndisponible: MESSAGE_CLE_PAGESPEED_ABSENTE });
+    expect(detailCellule(etat)).toMatch(/PageSpeed .* n'est pas configurée/);
+    expect(texteInfoCellule(etat)).not.toContain("PAGESPEED_API_KEY");
+  });
+  it("une exécution réussie ou partielle n'est jamais présentée comme une erreur", () => {
+    expect(detailCellule(cellule("SUCCES", { message: "Terminé, voir SEO_AI_VISIBILITY_MODELS" }))).toBe("Terminé, voir un réglage du serveur");
+    expect(detailCellule(cellule("ECHEC", { message: "SEO_AI_VISIBILITY_MODELS vide" }))).toBe("Un réglage du serveur vide");
+    expect(detailCellule(cellule("JAMAIS", {}))).toBeNull();
   });
 });

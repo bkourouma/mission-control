@@ -27,6 +27,7 @@ import {
   validerForm,
   varianteBadgeCout,
   EXPLICATION_GENERIQUE,
+  resumeEffet,
 } from "./automatisations-logic";
 
 const gratuite = CENTRE_ACTIONS.AUDIT_TECHNIQUE;
@@ -258,5 +259,24 @@ describe("relances désactivées", () => {
     const form = { ...regleVersForm(regleParDefaut(def)), relanceAuto: false, maxRelances: "abc" };
     expect(validerForm(form, def).relances).toBeUndefined();
     expect(validerForm({ ...form, relanceAuto: true }, def).relances).toBeDefined();
+  });
+});
+
+describe("resumeEffet", () => {
+  const gratuite = { id: "AUDIT_TECHNIQUE", libelle: "Audit technique", cout: "GRATUIT", automatisable: true, intervalleParDefautHeures: 168 } as const;
+  const payante = { id: "POSITIONS_RELEVE", libelle: "Relevé de positions", cout: "DATAFORSEO", automatisable: true, intervalleParDefautHeures: 168 } as const;
+  const base = { active: true, frequence: "168", heuresPerso: "", plafond: "", relanceAuto: true, maxRelances: "2" };
+
+  it("dit ce qui se lance, à quelle fréquence et où", () => {
+    expect(resumeEffet(base, gratuite, "sur tous vos sites")).toBe(
+      "Active : se lance toute seule, chaque semaine, sur tous vos sites. Après un échec, jusqu'à 2 nouveaux essais.",
+    );
+  });
+  it("rappelle le plafond d'une action payante, ou son absence", () => {
+    expect(resumeEffet({ ...base, plafond: "2,5", relanceAuto: false }, payante, "sur A")).toContain("au plus 2,5 $ de dépense par lancement");
+    expect(resumeEffet(base, payante, "sur A")).toContain("plafond");
+  });
+  it("désactivée : rien ne part seul", () => {
+    expect(resumeEffet({ ...base, active: false }, gratuite, "sur A")).toContain("rien ne se lance tout seul sur A");
   });
 });

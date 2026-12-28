@@ -12,6 +12,7 @@ export const LIBELLES = {
   accueilTitre: "Discutez avec le superviseur SEO",
   accueilTexte:
     "Posez une question sur vos sites\u00a0: le superviseur lit vos données, peut lancer des analyses ou créer des tâches, et vous demande toujours confirmation avant une action sensible.",
+  accueilTexteCourt: "Il demande votre accord avant toute action sensible.",
   exemplesTitre: "Pour commencer",
   exemples: [
     `Que s'est-il passé cette semaine sur mes sites${NBSP}?`,
@@ -100,6 +101,16 @@ export const LIBELLES = {
   confirmationAttente: "En attente de votre réponse",
   confirmationBloque: "Répondez à la demande de confirmation pour continuer la discussion.",
 
+  // Carte de confirmation : explications permanentes
+  confirmationEffet: "Ce qui va se passer",
+  confirmationRisque: "Rien n'est exécuté sans votre accord. Confirmer lance réellement l'action.",
+
+  // Listes et accueil
+  attenteCourte: "À confirmer",
+  exemplesAide: "Un exemple remplit la zone de saisie\u00a0: rien n'est envoyé sans vous.",
+  tableauAria: "Tableau (défilement horizontal)",
+  codeAria: "Extrait de code (défilement horizontal)",
+
   // Saisie
   saisieLabel: "Votre message",
   saisiePlaceholder: "Écrivez au superviseur…",
@@ -108,7 +119,7 @@ export const LIBELLES = {
   saisieBloqueFlux: "Le superviseur est en train de répondre.",
   saisieBloqueConfirmation: "Répondez d'abord à la demande de confirmation ci-dessus.",
   saisieSansConversation: "Choisissez ou créez une discussion pour écrire.",
-  saisieNonConfigure: "Le chat n'est pas configuré\u00a0: la variable ANTHROPIC_API_KEY (ou OPENROUTER_API_KEY) manque côté serveur.",
+  saisieNonConfigure: "Le chat n'est pas configuré\u00a0: l'accès au service d'IA est à régler par la personne qui installe l'application.",
   saisiePlafondAtteint: "Le plafond mensuel du chat est atteint\u00a0: relevez-le pour continuer.",
 
   // Budget

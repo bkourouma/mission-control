@@ -15,6 +15,7 @@ import {
   type RecommendationStatus,
 } from "@/lib/seo/superviseur/types";
 import type { ApplyErrorCode, InboxFilters, PassDto, RecommendationDto, StageId } from "./types";
+import { messageLisible } from "./messages-lisibles";
 
 // ── Grandes étapes ───────────────────────────────────────────
 
@@ -202,7 +203,7 @@ export function applyConfirmation(rec: Pick<RecommendationDto, "kind" | "status"
       return {
         title: retry ? `${verb} l'action automatique ?` : "Lancer l'action automatique ?",
         intro: `Le superviseur exécute lui-même cette action avec un service déjà connecté (nouvelle indexation, relevé interne…).${failedNote}`,
-        steps: ["L'action est lancée tout de suite.", "Son déroulement est noté dans le journal des exécutions, visible dans le détail."],
+        steps: ["La demande est mise en file : elle démarre au prochain passage du programme de fond.", "Son déroulement est noté dans le journal des exécutions, visible dans le détail."],
         confirmLabel,
       };
     case "EXTERNAL_MANUAL":
@@ -323,11 +324,11 @@ export function apiErrorText(err: unknown, context: ApiContext): string {
     return err instanceof TypeError ? "Le serveur ne répond pas. Vérifiez votre connexion puis réessayez." : CONTEXT_FALLBACK[context];
   }
   const generic = message === "" || /^Erreur \d+$/.test(message);
-  if (status === 404) return generic ? "Cette fonction n'est pas encore disponible sur ce serveur." : message;
-  if (status === 409) return generic ? "L'état a changé entre-temps : la liste est rechargée, vérifiez puis réessayez." : message;
+  if (status === 404) return generic ? "Cette fonction n'est pas encore disponible sur ce serveur." : messageLisible(message);
+  if (status === 409) return generic ? "L'état a changé entre-temps : la liste est rechargée, vérifiez puis réessayez." : messageLisible(message);
   if (status === 401) return "Votre session a expiré : reconnectez-vous.";
   if (status === 403) return "Action refusée.";
-  return generic ? CONTEXT_FALLBACK[context] : message;
+  return generic ? CONTEXT_FALLBACK[context] : messageLisible(message);
 }
 
 const codeOf = (err: unknown): string | null => {

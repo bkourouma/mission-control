@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from "react";
+import { LIBELLES } from "./chat-libelles";
 import { parserMarkdown, urlSure, type AlignementMarkdown, type BlocMarkdown, type InlineMarkdown } from "./markdown-logic";
 
 /**
@@ -122,7 +123,10 @@ function Blocs({ blocs }: { blocs: BlocMarkdown[] }): ReactNode {
         return (
           <pre
             key={i}
-            className="mt-2 overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-xs leading-relaxed text-foreground first:mt-0"
+            className="mt-2 max-w-full overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-xs leading-relaxed text-foreground outline-none first:mt-0 focus-visible:ring-3 focus-visible:ring-ring/50"
+            tabIndex={0}
+            role="region"
+            aria-label={LIBELLES.codeAria}
             data-langage={b.langage || undefined}
             data-ouvert={b.ouvert ? "true" : undefined}
           >
@@ -155,8 +159,14 @@ function Blocs({ blocs }: { blocs: BlocMarkdown[] }): ReactNode {
         return <hr key={i} className="my-3 border-border" />;
       case "tableau":
         return (
-          <div key={i} className="mt-2 overflow-x-auto first:mt-0">
-            <table className="w-full border-collapse text-left text-xs">
+          <div
+            key={i}
+            className="mt-2 overflow-x-auto max-w-full rounded-sm outline-none first:mt-0 focus-visible:ring-3 focus-visible:ring-ring/50"
+            tabIndex={0}
+            role="region"
+            aria-label={LIBELLES.tableauAria}
+          >
+            <table className="w-full border-collapse text-left text-xs [overflow-wrap:normal]">
               <thead>
                 <tr>
                   {b.entetes.map((c, j) => (

@@ -13,6 +13,7 @@ import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "re
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { ScrollFrame } from "@/components/ui/scroll-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import {
@@ -66,6 +67,8 @@ export interface DataTableProps<T> {
   toolbar?: ReactNode;
   className?: string;
   onRowClick?: (row: T) => void;
+  /** La première colonne reste visible pendant le défilement horizontal. */
+  stickyFirstColumn?: boolean;
 }
 
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -93,6 +96,7 @@ export function DataTable<T>({
   toolbar,
   className,
   onRowClick,
+  stickyFirstColumn = false,
 }: DataTableProps<T>) {
   const searchId = useId();
   const [sort, setSort] = useState<SortState | null>(defaultSort ?? null);
@@ -141,6 +145,11 @@ export function DataTable<T>({
   const showToolbar = hasSearch || toolbar || exportFileName;
   const colCount = columns.length;
   const cellBase = "px-3 py-2 align-middle";
+  // Fond hérité de la ligne (opaque) pour que les colonnes défilent dessous sans transparaître.
+  const stickyCell = (index: number) =>
+    stickyFirstColumn && index === 0
+      ? "sticky left-0 z-1 bg-inherit shadow-[inset_-1px_0_0_var(--border)] group-data-[hidden-left=true]/frame:shadow-[inset_-1px_0_0_var(--border),6px_0_8px_-6px_var(--shadow-ambient)]"
+      : undefined;
   const mobileClass = (c: DataColumn<T>) => (c.hideOnMobile ? "hidden md:table-cell" : undefined);
 
   return (
@@ -162,7 +171,7 @@ export function DataTable<T>({
                   setPage(1);
                 }}
                 placeholder={searchConfig?.placeholder ?? "Rechercher…"}
-                className={cn("pl-8 pointer-coarse:h-10", query && "pr-9")}
+                className={cn("pl-8 pointer-coarse:h-11", query && "pr-11")}
               />
               {query ? (
                 <button
@@ -172,7 +181,7 @@ export function DataTable<T>({
                     setQuery("");
                     setPage(1);
                   }}
-                  className="absolute top-1/2 right-1 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:size-9"
+                  className="absolute top-1/2 right-1 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:right-0 pointer-coarse:size-11"
                 >
                   <X className="size-3.5" aria-hidden />
                 </button>
@@ -187,7 +196,7 @@ export function DataTable<T>({
               size="sm"
               onClick={exportCsv}
               disabled={loading || processed.length === 0}
-              className="ml-auto pointer-coarse:h-10"
+              className="ml-auto pointer-coarse:h-11"
             >
               <Download aria-hidden /> Exporter en CSV
             </Button>
@@ -195,18 +204,22 @@ export function DataTable<T>({
         </div>
       ) : null}
 
-      <div
-        // Zone défilante focalisable : le clavier peut faire défiler un tableau plus large que l'écran.
-        role="region"
-        aria-label={caption ? `${caption} (défilement horizontal possible)` : "Tableau (défilement horizontal possible)"}
-        tabIndex={0}
-        className="relative max-h-[70vh] max-w-full overflow-auto rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      <ScrollFrame
+        stickyStart={stickyFirstColumn}
+        scrollProps={{
+          // Zone défilante focalisable : le clavier peut faire défiler un tableau plus large que l'écran.
+          role: "region",
+          "aria-label": caption ? `${caption} (défilement horizontal possible)` : "Tableau (défilement horizontal possible)",
+          tabIndex: 0,
+          className:
+            "relative max-h-[70vh] overflow-auto rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+        }}
       >
-        <table className="w-full border-collapse text-sm" aria-busy={loading || undefined}>
+        <table className="w-full border-collapse text-sm tabular-nums" aria-busy={loading || undefined}>
           {caption ? <caption className="sr-only">{caption}</caption> : null}
           <thead className="sticky top-0 z-10 bg-card shadow-[0_1px_0_var(--border)]">
             <tr>
-              {columns.map((c) => {
+              {columns.map((c, index) => {
                 const sortable = c.sortable !== false;
                 const active = sort?.key === c.key ? sort.direction : null;
                 return (
@@ -217,9 +230,11 @@ export function DataTable<T>({
                     aria-sort={sortable ? (active === "asc" ? "ascending" : active === "desc" ? "descending" : "none") : undefined}
                     style={c.width ? { width: c.width } : undefined}
                     className={cn(
-                      "px-3 py-2 text-xs font-medium whitespace-nowrap text-muted-foreground",
+                      "px-3 py-2 type-caption font-medium whitespace-nowrap text-muted-foreground",
                       c.numeric ? "text-right" : "text-left",
                       mobileClass(c),
+                      stickyCell(index),
+                      stickyFirstColumn && index === 0 && "z-20 bg-card",
                     )}
                   >
                     {sortable ? (
@@ -227,7 +242,7 @@ export function DataTable<T>({
                         type="button"
                         onClick={() => toggleSort(c)}
                         className={cn(
-                          "-my-2 inline-flex items-center gap-1 rounded-sm py-2 pointer-coarse:min-h-10 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+                          "-my-2 inline-flex items-center gap-1 rounded-sm py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
                           c.numeric && "flex-row-reverse",
                           active && "text-foreground",
                         )}
@@ -252,7 +267,7 @@ export function DataTable<T>({
           <tbody>
             {loading ? (
               Array.from({ length: SKELETON_ROWS }, (_, i) => (
-                <tr key={i} className="border-t border-border">
+                <tr key={i} className="border-t border-border bg-card">
                   {columns.map((c) => (
                     <td key={c.key} className={cn(cellBase, mobileClass(c))}>
                       <Skeleton className={cn("h-4", c.numeric ? "ml-auto w-12" : "w-3/4")} />
@@ -273,7 +288,7 @@ export function DataTable<T>({
                           setQuery("");
                           setPage(1);
                         }}
-                        className="rounded-md px-2 py-1 text-xs font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+                        className="rounded-md px-2 py-1 text-xs font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11"
                       >
                         Effacer la recherche
                       </button>
@@ -291,16 +306,23 @@ export function DataTable<T>({
                   onKeyDown={onRowClick ? (e) => onRowKey(e, row) : undefined}
                   tabIndex={onRowClick ? 0 : undefined}
                   className={cn(
-                    "border-t border-border transition-colors",
-                    onRowClick && "cursor-pointer outline-none hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
+                    "border-t border-border bg-card transition-colors motion-reduce:transition-none",
+                    onRowClick && "cursor-pointer outline-none hover:bg-[color-mix(in_oklab,var(--muted)_50%,var(--card))] focus-visible:bg-[color-mix(in_oklab,var(--muted)_50%,var(--card))] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
                   )}
                 >
-                  {columns.map((c) => (
+                  {columns.map((c, index) => (
                     <td
                       key={c.key}
-                      className={cn(cellBase, c.numeric && "text-right tabular-nums", mobileClass(c), c.className)}
+                      className={cn(cellBase, c.numeric && "text-right tabular-nums", mobileClass(c), c.className, stickyCell(index))}
                     >
-                      {c.render ? c.render(row) : defaultCell(c.accessor(row))}
+                      {stickyFirstColumn && index === 0 ? (
+                        // Sur téléphone, la colonne figée ne doit pas recouvrir tout le tableau.
+                        <div className="min-w-36 max-md:max-w-[45vw] max-md:wrap-anywhere">{c.render ? c.render(row) : defaultCell(c.accessor(row))}</div>
+                      ) : c.render ? (
+                        c.render(row)
+                      ) : (
+                        defaultCell(c.accessor(row))
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -308,10 +330,10 @@ export function DataTable<T>({
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollFrame>
 
       {!loading && processed.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 type-caption text-muted-foreground">
           <p aria-live="polite" className="tabular-nums">
             {nf.format(info.start + 1)}–{nf.format(info.end)} sur {nf.format(info.total)}
           </p>
@@ -324,7 +346,7 @@ export function DataTable<T>({
                   setPageSize(Number(e.target.value));
                   setPage(1);
                 }}
-                className="h-7 w-auto pr-1 text-xs pointer-coarse:h-10"
+                className="h-7 w-auto pr-1 text-xs pointer-coarse:h-11"
               >
                 {(PAGE_SIZES.includes(initialPageSize) ? PAGE_SIZES : [...PAGE_SIZES, initialPageSize].sort((a, b) => a - b)).map((n) => (
                   <option key={n} value={n}>
@@ -338,7 +360,7 @@ export function DataTable<T>({
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                className="pointer-coarse:size-10"
+                className="pointer-coarse:size-11"
                 aria-label="Page précédente"
                 disabled={info.page <= 1}
                 onClick={() => setPage(info.page - 1)}
@@ -352,7 +374,7 @@ export function DataTable<T>({
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                className="pointer-coarse:size-10"
+                className="pointer-coarse:size-11"
                 aria-label="Page suivante"
                 disabled={info.page >= info.pageCount}
                 onClick={() => setPage(info.page + 1)}

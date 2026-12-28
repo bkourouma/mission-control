@@ -86,7 +86,7 @@ function PickerView({
       <div
         role="group"
         aria-label="Période"
-        className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="no-scrollbar flex max-w-full gap-1 overflow-x-auto rounded-lg bg-surface-sunken p-1"
       >
         {keys.map((k) => {
           const active = k === keyValue;
@@ -98,7 +98,7 @@ function PickerView({
               disabled={disabled}
               onClick={() => onKey?.(k)}
               className={cn(
-                "shrink-0 rounded-md px-3 py-1 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none pointer-coarse:py-2",
+                "shrink-0 rounded-md px-3 py-1 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none pointer-coarse:min-h-11 pointer-coarse:min-w-11",
                 active && "bg-card font-medium text-foreground shadow-sm",
               )}
             >
@@ -108,13 +108,13 @@ function PickerView({
         })}
       </div>
       {showCompare && keyValue !== "all" ? (
-        <label className="-my-1 flex min-h-10 cursor-pointer items-center gap-2 py-1 pr-2 text-xs text-muted-foreground select-none">
+        <label className="-my-1 flex min-h-10 cursor-pointer items-center gap-2 py-1 pr-2 text-xs text-muted-foreground select-none pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={compare}
             disabled={disabled}
             onChange={(e) => onCompare?.(e.target.checked)}
-            className="size-4 shrink-0 cursor-pointer rounded-[4px] accent-primary focus-visible:ring-2 focus-visible:ring-ring/60"
+            className="size-4 shrink-0 cursor-pointer rounded-[4px] accent-primary focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-5"
           />
           Comparer à la période précédente
         </label>

@@ -31,19 +31,19 @@ export function ProgressPanel({ scan, cancelling, onCancel }: { scan: PageOrigin
         {text} ({percent} %)
       </p>
       {confirming && !cancelling ? (
-        <div role="alertdialog" aria-label="Confirmer l'annulation" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+        <div role="alertdialog" aria-label="Confirmer l'annulation" className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3">
           <p className="text-sm">Annuler l&apos;analyse en cours ? Les pages déjà notées sont conservées, les autres ne seront pas analysées.</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="destructive" onClick={() => { setConfirming(false); onCancel(); }} className="h-10 pointer-coarse:h-11">
+            <Button type="button" variant="destructive" onClick={() => { setConfirming(false); onCancel(); }}>
               Oui, annuler l&apos;analyse
             </Button>
-            <Button type="button" variant="outline" onClick={() => setConfirming(false)} className="h-10 pointer-coarse:h-11">
+            <Button type="button" variant="outline" onClick={() => setConfirming(false)}>
               Continuer l&apos;analyse
             </Button>
           </div>
         </div>
       ) : (
-        <Button type="button" variant="outline" onClick={() => setConfirming(true)} disabled={cancelling} className="h-10 w-full sm:w-auto pointer-coarse:h-11">
+        <Button type="button" variant="outline" onClick={() => setConfirming(true)} disabled={cancelling} className="w-full sm:w-auto">
           <XCircle className="size-4" aria-hidden /> {cancelling ? "Annulation…" : "Annuler l'analyse"}
         </Button>
       )}

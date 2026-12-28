@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { WP_LIMITS, type WordPressConnectionDto, type WpTerm } from "@/lib/seo/wordpress/types";
 import { publishErrorHint } from "./publish-logic";
@@ -110,7 +112,7 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
           aria-invalid={p.errors.siteUrl ? true : undefined}
           aria-describedby={p.errors.siteUrl ? "wp-site-url-err" : undefined}
           onChange={(e) => p.onChange({ siteUrl: e.target.value })}
-          className="pointer-coarse:h-10"
+
         />
         {p.errors.siteUrl && (
           <p id="wp-site-url-err" className={fieldError}>
@@ -133,7 +135,7 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
           aria-invalid={p.errors.username ? true : undefined}
           aria-describedby={p.errors.username ? "wp-username-err" : undefined}
           onChange={(e) => p.onChange({ username: e.target.value })}
-          className="pointer-coarse:h-10"
+
         />
         {configured && !required && <p className={fieldHint}>Laissez vide pour conserver l&apos;utilisateur actuel.</p>}
         {p.errors.username && (
@@ -163,7 +165,7 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
           aria-invalid={p.errors.appPassword ? true : undefined}
           aria-describedby={p.errors.appPassword ? "wp-app-password-err" : undefined}
           onChange={(e) => p.onChange({ appPassword: e.target.value })}
-          className="pointer-coarse:h-10"
+
         />
         {configured && (
           <p className={fieldHint}>
@@ -182,12 +184,11 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
       {configured && (
         <div className="space-y-1.5">
           <Label htmlFor="wp-category">Catégorie par défaut (facultative)</Label>
-          <select
+          <NativeSelect
             id="wp-category"
             value={p.values.categoryId}
             disabled={locked}
             onChange={(e) => p.onChange({ categoryId: e.target.value })}
-            className="h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 pointer-coarse:h-10 md:text-sm"
           >
             <option value="">Aucune</option>
             {p.categories.map((c) => (
@@ -195,7 +196,7 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
                 {c.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           {p.termsError && <p className={fieldHint}>{p.termsError}</p>}
         </div>
       )}
@@ -213,16 +214,16 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
       )}
 
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={locked} className="pointer-coarse:h-10">
+        <Button type="submit" disabled={locked}>
           {p.busy === "save" && <Loader2 className="animate-spin" aria-hidden />}
           Enregistrer
         </Button>
-        <Button type="button" variant="outline" disabled={locked} onClick={p.onTest} className="pointer-coarse:h-10">
+        <Button type="button" variant="outline" disabled={locked} onClick={p.onTest}>
           {p.busy === "test" && <Loader2 className="animate-spin" aria-hidden />}
           Tester la connexion
         </Button>
         {configured && !p.confirmingDelete && (
-          <Button type="button" variant="destructive" disabled={locked} onClick={p.onAskDelete} className="pointer-coarse:h-10">
+          <Button type="button" variant="destructive" disabled={locked} onClick={p.onAskDelete}>
             Supprimer la connexion
           </Button>
         )}
@@ -235,10 +236,10 @@ export function WordPressSettingsForm(p: WordPressSettingsFormProps) {
             envoyés restent dans WordPress.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="destructive" disabled={locked} onClick={p.onConfirmDelete} className="pointer-coarse:h-10">
+            <Button type="button" variant="destructive" disabled={locked} onClick={p.onConfirmDelete}>
               Oui, supprimer
             </Button>
-            <Button type="button" variant="outline" disabled={locked} onClick={p.onCancelDelete} className="pointer-coarse:h-10">
+            <Button type="button" variant="outline" disabled={locked} onClick={p.onCancelDelete}>
               Annuler
             </Button>
           </div>
@@ -390,9 +391,12 @@ export function WordPressSettings({ siteId, archived }: { siteId: string; archiv
 
   if (loading) {
     return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Chargement de la connexion WordPress…
-      </p>
+      <div role="status" aria-busy="true" className="space-y-3">
+        <span className="sr-only">Chargement de la connexion WordPress…</span>
+        <Skeleton className="h-6 w-40" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+      </div>
     );
   }
   if (loadError) {

@@ -6,6 +6,8 @@ import { useId, useMemo, useState } from "react";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FilterBar } from "@/components/ui/toolbar";
 import type { PageDuplicate, PageOriginalityItem } from "@/lib/seo/page-originality/types";
 import { cn } from "@/lib/utils";
 import {
@@ -118,47 +120,41 @@ export function ResultsTable({ siteId, items, initialView = DEFAULT_VIEW }: { si
         />
       </h2>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="space-y-1">
-          <label htmlFor={`${uid}-q`} className="text-xs font-medium text-muted-foreground">
-            Rechercher une page
-          </label>
-          <Input id={`${uid}-q`} type="search" value={view.query} placeholder="Adresse ou titre" onChange={(e) => setView((v) => ({ ...v, query: e.target.value }))} className="h-9 pointer-coarse:h-11" />
-        </div>
-        <div className="space-y-1">
-          <label htmlFor={`${uid}-level`} className="text-xs font-medium text-muted-foreground">
-            Niveau
-          </label>
-          <NativeSelect id={`${uid}-level`} value={view.level} onChange={(e) => setView((v) => ({ ...v, level: e.target.value as LevelFilter }))} className="h-9 pointer-coarse:h-11">
-            {LEVEL_FILTER_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="space-y-1">
-          <label htmlFor={`${uid}-sort`} className="text-xs font-medium text-muted-foreground">
-            Trier par
-          </label>
-          <NativeSelect id={`${uid}-sort`} value={view.sort} onChange={(e) => setView((v) => ({ ...v, sort: e.target.value as SortKey }))} className="h-9 pointer-coarse:h-11">
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="space-y-1">
-          <label htmlFor={`${uid}-order`} className="text-xs font-medium text-muted-foreground">
-            Ordre
-          </label>
-          <NativeSelect id={`${uid}-order`} value={view.order} onChange={(e) => setView((v) => ({ ...v, order: e.target.value as SortOrder }))} className="h-9 pointer-coarse:h-11">
-            <option value="asc">Croissant</option>
-            <option value="desc">Décroissant</option>
-          </NativeSelect>
-        </div>
-      </div>
+      <FilterBar
+        collapsible
+        activeCount={view.level !== "all" ? 1 : 0}
+        className="lg:[&>[role=search]]:w-full lg:[&>[role=search]>input]:max-w-sm"
+        search={
+          <>
+            <label htmlFor={`${uid}-q`} className="sr-only">
+              Rechercher une page
+            </label>
+            <Input id={`${uid}-q`} type="search" value={view.query} placeholder="Rechercher une page" onChange={(e) => setView((v) => ({ ...v, query: e.target.value }))} />
+          </>
+        }
+        filters={
+          <div className="flex flex-col gap-3 lg:w-0 lg:min-w-full lg:flex-row lg:flex-wrap lg:items-center lg:gap-2">
+            <NativeSelect className="max-lg:w-full lg:w-52" aria-label="Niveau" value={view.level} onChange={(e) => setView((v) => ({ ...v, level: e.target.value as LevelFilter }))}>
+              {LEVEL_FILTER_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </NativeSelect>
+            <NativeSelect className="max-lg:w-full lg:w-52" aria-label="Trier par" value={view.sort} onChange={(e) => setView((v) => ({ ...v, sort: e.target.value as SortKey }))}>
+              {SORT_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  Trier par {o.label.toLowerCase()}
+                </option>
+              ))}
+            </NativeSelect>
+            <NativeSelect className="max-lg:w-full lg:w-52" aria-label="Ordre" value={view.order} onChange={(e) => setView((v) => ({ ...v, order: e.target.value as SortOrder }))}>
+              <option value="asc">Croissant</option>
+              <option value="desc">Décroissant</option>
+            </NativeSelect>
+          </div>
+        }
+      />
 
       <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
         {rows.length} {rows.length > 1 ? "pages affichées" : "page affichée"} sur {items.length}
@@ -168,43 +164,35 @@ export function ResultsTable({ siteId, items, initialView = DEFAULT_VIEW }: { si
       {rows.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">Aucune page ne correspond à ces filtres. Effacez la recherche ou choisissez « Tous les niveaux » pour tout revoir.</p>
       ) : (
-        <div tabIndex={0} role="region" aria-label="Tableau des notes par page (défilable)" className="max-w-full overflow-x-auto rounded-xl border border-border bg-card focus-visible:outline-2 focus-visible:outline-ring">
-          <table className="w-full min-w-[40rem] border-collapse text-left">
-            <caption className="sr-only">Notes d&apos;originalité des pages publiées, avec leurs doublons</caption>
-            <thead className="bg-muted/40 text-xs text-muted-foreground">
-              <tr>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Page
-                </th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">
-                  Mots
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Note
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Doublons
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {rows.map((item) => (
-                <tr key={item.id} className="align-top">
-                  <th scope="row" className="max-w-[22rem] px-3 py-2 font-normal">
-                    <PageCell item={item} />
-                  </th>
-                  <td className="px-3 py-2 text-right text-sm tabular-nums">{item.readError ? "—" : formatCount(item.wordCount)}</td>
-                  <td className="px-3 py-2">
-                    <ScoreBadge item={item} />
-                  </td>
-                  <td className="min-w-[14rem] px-3 py-2">
-                    <Duplicates siteId={siteId} item={item} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table mobileCards scrollLabel="Tableau des notes par page (défilable)">
+          <caption className="sr-only">Notes d&apos;originalité des pages publiées, avec leurs doublons</caption>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Page</TableHead>
+              <TableHead numeric>Mots</TableHead>
+              <TableHead>Note</TableHead>
+              <TableHead>Doublons</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((item) => (
+              <TableRow key={item.id}>
+                <TableHead scope="row" className="max-w-[22rem] py-2 align-top font-normal whitespace-normal text-foreground max-md:block max-md:h-auto">
+                  <PageCell item={item} />
+                </TableHead>
+                <TableCell numeric label="Mots" className="align-top">
+                  {item.readError ? "—" : formatCount(item.wordCount)}
+                </TableCell>
+                <TableCell label="Note" className="align-top">
+                  <ScoreBadge item={item} />
+                </TableCell>
+                <TableCell className="align-top md:min-w-[14rem]">
+                  <Duplicates siteId={siteId} item={item} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   );

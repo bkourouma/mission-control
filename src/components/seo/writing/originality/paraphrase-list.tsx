@@ -1,10 +1,11 @@
 import type { OriginalityReport, ParaphrasedPassage } from "@/lib/seo/originality/types";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { cn } from "@/lib/utils";
+import { readableMessage } from "../service-error";
 import { ellipsize, formatCostUsd, sortParaphrases, sourceOfPassage } from "./logic";
 
 const buttonClass =
-  "block w-full min-w-0 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10";
+  "block w-full min-w-0 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11";
 
 function textOf(plainText: string | null, start: number, end: number): string | null {
   if (plainText === null) return null;
@@ -34,7 +35,8 @@ export function ParaphraseList({
   const paraphrases = sortParaphrases(report.paraphrases ?? []);
   if (!analysis && paraphrases.length === 0) return null;
 
-  const message = analysis?.message?.trim() || null;
+  const rawMessage = analysis?.message?.trim();
+  const message = rawMessage ? readableMessage(rawMessage, "ai") : null;
   const unavailable = analysis ? !analysis.checked : false;
   const info =
     analysis?.checked === true
@@ -54,7 +56,7 @@ export function ParaphraseList({
       </h3>
       <p className="break-words text-xs text-muted-foreground">Repérées par une IA : elles n&apos;abaissent pas la note.</p>
       {(unavailable || message) && (
-        <p role="status" className="break-words rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-500">
+        <p role="status" className="break-words rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
           {message ?? UNAVAILABLE_DEFAULT}
           {unavailable && " L'analyse exacte est conservée."}
         </p>
@@ -88,7 +90,7 @@ export function ParaphraseList({
                   )}
                   <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                     <span className="min-w-0 break-words">{sourceTitle}</span>
-                    <span className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-sky-400">
+                    <span className="rounded-full border border-info/40 bg-info/10 px-2 py-0.5 text-info">
                       <span aria-hidden="true">Confiance {paraphrase.confidence} %</span>
                       <span className="sr-only">Confiance de {paraphrase.confidence} pour cent</span>
                     </span>

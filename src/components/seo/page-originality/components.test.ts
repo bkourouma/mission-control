@@ -8,8 +8,8 @@ import { LaunchPanel } from "./launch-panel";
 import { PageOriginalityScreen } from "./originality-screen";
 import { ProgressPanel } from "./progress-panel";
 import { ResultsTable } from "./results-table";
-import { ScanSummary } from "./scan-summary";
-import { ITEMS, response, scan } from "./fixtures";
+import { advice, figures, ScanSummary } from "./scan-summary";
+import { ITEMS, item, response, scan } from "./fixtures";
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el).replace(/[  ]/g, " ");
 const api = createPageOriginalityApi("s1", async () => new Response("{}"));
@@ -126,11 +126,11 @@ describe("ResultsTable", () => {
 describe("OriginalityIssuesPanel", () => {
   it("affiche le bandeau de triage, les onglets et les diagnostics IA pour les items à problème", () => {
     const h = html(createElement(OriginalityIssuesPanel, { siteId: "s1", items: ITEMS }));
-    expect(h).toContain("Alertes &amp; Triage des problèmes d&#x27;originalité");
-    expect(h).toContain("Assisté par l&#x27;IA");
+    expect(h).toContain("Que corriger en premier");
+    expect(h).toContain("écartés automatiquement");
     expect(h).toContain("À traiter");
-    expect(h).toContain("Écartés par l&#x27;IA");
-    expect(h).toContain("Diagnostic IA");
+    expect(h).toContain("Écartés automatiquement");
+    expect(h).toContain("Ce qui se passe");
   });
 
   it("ne rend rien si aucune page n'a de problème", () => {
@@ -178,5 +178,20 @@ describe("panneaux", () => {
     expect(h).toContain("Affichée");
     expect(h.match(/>Voir</g)).toHaveLength(1);
     expect(html(createElement(HistoryList, { history: [], currentId: null, loadingId: null, onView: () => {} }))).toBe("");
+  });
+});
+
+describe("résumé d'une analyse : compteurs et conseil", () => {
+  const page = (over: Parameters<typeof item>[0]) => item(over);
+
+  it("compte par niveau ; une page illisible n'est comptée dans aucun niveau", () => {
+    const items = [page({ level: "low", score: 20 }), page({ level: "watch", score: 60 }), page({}), page({ level: null, score: null, readError: "404" })];
+    expect(figures(items).map((f) => f.value)).toEqual([1, 1, 1, 1]);
+  });
+
+  it("conseille d'abord les pages trop reprises, puis celles à surveiller, sinon rien", () => {
+    expect(advice([page({ level: "low", score: 20 }), page({ level: "watch", score: 60 })])).toContain("Trop repris");
+    expect(advice([page({ level: "watch", score: 60 })])).toContain("À surveiller");
+    expect(advice([page({})])).toBe("Aucune action nécessaire sur les pages lues.");
   });
 });

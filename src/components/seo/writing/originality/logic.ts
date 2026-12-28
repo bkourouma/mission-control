@@ -13,6 +13,7 @@ import {
   type OriginalitySource,
 } from "@/lib/seo/originality/types";
 import type { OriginalityHistoryItem, OriginalityQuoteView } from "./overview";
+import { readableMessage } from "../service-error";
 
 export const LEVEL_LABELS: Record<OriginalityLevel, string> = {
   good: "Texte original",
@@ -36,7 +37,7 @@ export function levelOfScore(score: number): OriginalityLevel {
 
 const CLASSES: Record<OriginalityLevel, { text: string; bar: string; badge: string }> = {
   good: { text: "text-ok", bar: "bg-ok", badge: "border-ok/40 bg-ok/10 text-ok" },
-  watch: { text: "text-amber-500", bar: "bg-amber-500", badge: "border-amber-500/40 bg-amber-500/10 text-amber-500" },
+  watch: { text: "text-warning", bar: "bg-warning", badge: "border-warning/40 bg-warning/10 text-warning" },
   low: { text: "text-destructive", bar: "bg-destructive", badge: "border-destructive/40 bg-destructive/10 text-destructive" },
 };
 
@@ -58,9 +59,15 @@ function plural(n: number, one: string, many: string): string {
   return n > 1 ? many : one;
 }
 
+/** Service mis en cause par un message du devis : l'IA par défaut, les données de recherche s'il cite DataForSEO. */
+export function originalityService(message: string): "ai" | "labs" {
+  return /dataforseo/i.test(message) ? "labs" : "ai";
+}
+
 /** Raison qui interdit l'analyse (champ facultatif `block` du devis), ou `null`. */
 export function quoteBlockMessage(q: OriginalityQuoteView): string | null {
-  return q.block?.message ?? null;
+  const message = q.block?.message;
+  return message ? readableMessage(message, originalityService(message)) : null;
 }
 
 export function quoteSummary(q: OriginalityQuoteView): { lines: string[]; costLabel: string; siteOnly: boolean } {

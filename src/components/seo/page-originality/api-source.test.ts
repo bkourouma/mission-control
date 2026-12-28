@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPageOriginalityApi, PageOriginalityApiError, pageOriginalityBasePath, parseResponse } from "./api-source";
+import * as M from "@/components/seo/writing/server-messages.fixtures";
 import { response, scan } from "./fixtures";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -63,6 +64,16 @@ describe("createPageOriginalityApi", () => {
   it("erreur non JSON : repli selon le statut", async () => {
     const e = await createPageOriginalityApi("s", async () => new Response("<html>", { status: 500 })).latest().catch((x) => x);
     expect(e.message).toContain("erreur");
+  });
+
+  it("message technique du serveur : la cause n'est nommée que si le serveur la dit", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const shown = async (error: string, status = 502) => (await createPageOriginalityApi("s", async () => json({ error }, status)).start().catch((x) => x)).message as string;
+    for (const m of [...M.UNKNOWN_REQUEST, ...M.UNEXPECTED]) expect(await shown(m), m).toBe("Une erreur est survenue. Réessayez dans un instant.");
+    for (const m of M.NOT_CONFIGURED) expect(await shown(m, 503), m).toContain("pas encore activée");
+    for (const m of M.REFUSED_AI) expect(await shown(m), m).toContain("est refusée");
+    for (const m of M.CREDIT_AI) expect(await shown(m, 402), m).toContain("crédit");
+    warn.mockRestore();
   });
 
   it("réponse de succès illisible", async () => {

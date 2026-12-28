@@ -57,7 +57,7 @@ export interface LengthTone {
 export function lengthTone(status: LengthStatus): LengthTone {
   if (status === "ok") return { text: "text-ok", bar: "bg-ok", symbol: "✓" };
   if (status === "long") return { text: "text-urgent", bar: "bg-urgent", symbol: "!" };
-  return { text: "text-amber-500", bar: "bg-amber-500", symbol: "↑" };
+  return { text: "text-warning", bar: "bg-warning", symbol: "↑" };
 }
 
 /** Remplissage de la jauge en pourcentage de la longueur maximale (0 à 100, entier). */

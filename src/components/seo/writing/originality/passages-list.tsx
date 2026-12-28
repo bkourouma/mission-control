@@ -6,7 +6,7 @@ import { ellipsize, passageTitle, safeExternalUrl, sortPassages, sourceOfPassage
 import { PassageRewriteButton, RewriteSection } from "./rewrite";
 
 const buttonClass =
-  "block w-full min-w-0 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10";
+  "block w-full min-w-0 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11";
 
 function textOf(plainText: string | null, start: number, end: number): string | null {
   if (plainText === null) return null;
@@ -127,7 +127,7 @@ export function FailuresList({ failures }: { failures: OriginalityReport["failur
   return (
     <section aria-labelledby="originality-failures-title" className="min-w-0 space-y-2">
       <h3 id="originality-failures-title" className="flex items-center gap-1.5 text-sm font-medium">
-        <AlertTriangle className="size-4 shrink-0 text-amber-500" aria-hidden />
+        <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden />
         {unread > 0 ? `Pages non lues (${unread})` : "Remarque"}
       </h3>
       <ul className="space-y-1.5">

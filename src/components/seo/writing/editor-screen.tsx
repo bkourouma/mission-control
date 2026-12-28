@@ -1,9 +1,10 @@
 "use client";
 
-import { AlertCircle, ArrowLeft, CheckCircle2, FileText, Loader2, Save } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, FileText, Gauge, Loader2, Save } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,6 +25,7 @@ import { ArticleEditor, type ArticleEditorHandle } from "./article-editor";
 import { BriefPanel } from "./brief-panel";
 import { DemoBanner } from "./demo-banner";
 import { wordCount } from "./editor-logic";
+import { clampScore } from "./scores-logic";
 import {
   AUTOSAVE_DELAY_MS,
   SCORES_DEBOUNCE_MS,
@@ -93,6 +95,7 @@ export function EditorScreen({ context, documentId, api, computeScores, computeA
   const defaultApi = useMemo(() => createWritingApi(context.siteId), [context.siteId]);
   const activeApi = api ?? defaultApi;
   const [load, setLoad] = useState<LoadState>({ phase: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,7 +110,7 @@ export function EditorScreen({ context, documentId, api, computeScores, computeA
     return () => {
       cancelled = true;
     };
-  }, [activeApi, documentId]);
+  }, [activeApi, documentId, attempt]);
 
   const compute = useMemo(() => resolveCompute(computeLiveAnalysis, computeScores, computeAnalysis), [computeScores, computeAnalysis]);
 
@@ -115,18 +118,20 @@ export function EditorScreen({ context, documentId, api, computeScores, computeA
   if (load.phase === "loading" || load.id !== documentId) return <EditorSkeleton />;
   if (load.phase === "error") {
     return (
-      <div className="min-w-0 space-y-3">
-        <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm">
-          {loadErrorMessage(load.error)}
-        </p>
-        <Link
-          href={`/seo/${encodeURIComponent(context.siteId)}/redaction`}
-          className="inline-flex items-center gap-1.5 text-sm text-primary underline-offset-4 hover:underline"
-        >
-          <ArrowLeft className="size-4" aria-hidden />
-          Retour aux documents
-        </Link>
-      </div>
+      <ErrorState
+        title="Impossible d'ouvrir ce document"
+        description={loadErrorMessage(load.error)}
+        onRetry={() => {
+          setLoad({ phase: "loading" });
+          setAttempt((n) => n + 1);
+        }}
+        action={
+          <Link href={`/seo/${encodeURIComponent(context.siteId)}/redaction`} className={buttonVariants({ variant: "outline" })}>
+            <ArrowLeft aria-hidden />
+            Retour aux documents
+          </Link>
+        }
+      />
     );
   }
   return (
@@ -147,9 +152,9 @@ export function EditorSkeleton() {
       <span className="sr-only">Chargement du document…</span>
       <Skeleton className="h-9 w-full max-w-xl" />
       <Skeleton className="h-5 w-64 max-w-full" />
-      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:grid-cols-[minmax(0,1fr)_24rem]">
         <Skeleton className="h-[28rem] w-full" />
-        <Skeleton className="h-64 w-full" />
+        <Skeleton className="h-64 w-full max-xl:hidden" />
       </div>
     </div>
   );
@@ -158,7 +163,7 @@ export function EditorSkeleton() {
 const TONE_CLASSES = {
   saving: "text-muted-foreground",
   failed: "text-destructive",
-  dirty: "text-amber-500",
+  dirty: "text-warning",
   saved: "text-ok",
   idle: "text-muted-foreground",
 } as const;
@@ -210,6 +215,9 @@ function EditorWorkspace({
   const [versionsKey, setVersionsKey] = useState(0);
   const [markdownOpen, setMarkdownOpen] = useState(false);
   const [tab, setTab] = useState<SideTab>("notes");
+  // Sous la largeur « xl », on voit le texte OU les notes et outils. Les deux restent montés : aucun travail en cours n'est perdu.
+  const [view, setView] = useState<"text" | "help">("text");
+  const topRef = useRef<HTMLDivElement>(null);
   const [showTopics, setShowTopics] = useState(true);
   const [originalityRuns, setOriginalityRuns] = useState(0);
   const [originalityHighlights, setOriginalityHighlights] = useState<OriginalityHighlightSource | null>(null);
@@ -444,8 +452,23 @@ function EditorWorkspace({
     setTab("publication");
   }
 
+  /** Montre un passage dans le texte : sur petit écran, revient d'abord au texte puis refait le défilement une fois visible. */
+  function revealInText(show: () => boolean): boolean {
+    const found = show();
+    if (found && view === "help") {
+      setView("text");
+      requestAnimationFrame(() => requestAnimationFrame(() => void show()));
+    }
+    return found;
+  }
+
   function onShowPassage(passage: { blockIndex: number; text: string }) {
-    editorRef.current?.showPassage(passage);
+    revealInText(() => editorRef.current?.showPassage(passage) ?? false);
+  }
+
+  function toggleView() {
+    setView((previous) => (previous === "text" ? "help" : "text"));
+    topRef.current?.scrollIntoView({ block: "start" });
   }
 
   const tone = saveTone({ dirty, saving, failed: saveFailed, savedAt });
@@ -454,6 +477,7 @@ function EditorWorkspace({
 
   return (
     <div className="min-w-0 space-y-4">
+      <h1 className="sr-only">Document de rédaction</h1>
       <div className="flex min-w-0 items-center">
         <Link
           href={`/seo/${encodeURIComponent(context.siteId)}/redaction`}
@@ -478,11 +502,21 @@ function EditorWorkspace({
             placeholder="Document sans titre"
             autoComplete="off"
             onChange={(e) => setTitle(e.target.value)}
-            className="h-10 text-lg font-semibold md:text-xl pointer-coarse:h-11"
+            className="h-11 text-lg font-semibold md:text-xl"
           />
         </div>
-        <div className="relative flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2">
-          <div className="w-44 max-w-full space-y-1">
+        <div className="relative flex min-w-0 items-center gap-x-3">
+          <p className="min-w-0 text-sm">
+            <span className="text-muted-foreground">Mot-clé visé : </span>
+            <span className="font-medium break-words">{initial.keyword || "—"}</span>
+            <span className="ml-1 inline-flex align-middle">
+              <InfoTip label="Mot-clé visé" text="L'expression que les internautes tapent dans Google et pour laquelle cet article doit se classer. Les notes SEO sont calculées par rapport à elle." />
+            </span>
+          </p>
+          <p className="shrink-0 text-sm tabular-nums text-muted-foreground">{wordCountLabel(words)}</p>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-end gap-2">
+          <div className="w-40 max-w-full space-y-1">
             <label htmlFor={`${tabBase}-status`} className="block text-xs text-muted-foreground">
               Statut
             </label>
@@ -494,43 +528,45 @@ function EditorWorkspace({
               ))}
             </NativeSelect>
           </div>
-          <p className="min-w-0 text-sm">
-            <span className="text-muted-foreground">Mot-clé visé : </span>
-            <span className="font-medium break-words">{initial.keyword || "—"}</span>
-            <span className="ml-1 inline-flex align-middle">
-              <InfoTip label="Mot-clé visé" text="L'expression que les internautes tapent dans Google et pour laquelle cet article doit se classer. Les notes SEO sont calculées par rapport à elle." />
-            </span>
+          <p role="status" aria-live="polite" className={cn("flex min-h-10 min-w-0 items-center gap-1.5 text-sm font-medium sm:ml-auto", TONE_CLASSES[tone])}>
+            {tone === "saving" ? (
+              <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+            ) : tone === "failed" ? (
+              <AlertCircle className="size-4 shrink-0" aria-hidden />
+            ) : tone === "saved" ? (
+              <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+            ) : null}
+            {statusText}
           </p>
-          <p className="text-sm tabular-nums text-muted-foreground">{wordCountLabel(words)}</p>
-          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
-            <p role="status" aria-live="polite" className={cn("flex min-w-0 items-center gap-1.5 text-sm font-medium", TONE_CLASSES[tone])}>
-              {tone === "saving" ? (
-                <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
-              ) : tone === "failed" ? (
-                <AlertCircle className="size-4 shrink-0" aria-hidden />
-              ) : tone === "saved" ? (
-                <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-              ) : null}
-              {statusText}
-            </p>
-            <Button type="button" onClick={onSaveClick} disabled={saving || generating} className="pointer-coarse:min-h-10">
-              <Save aria-hidden />
-              Enregistrer
-            </Button>
-            <Button type="button" variant="outline" onClick={() => setMarkdownOpen(true)} disabled={dirty || saving || generating} title={dirty ? LIBELLES_MARKDOWN.ouvrirBloque : undefined}>
-              <FileText aria-hidden />
-              {LIBELLES_MARKDOWN.ouvrir}
-            </Button>
-            <ExportMenu api={api} originalityApi={api} originalityRefreshKey={`${originalityRuns}-${savedAt ?? 0}`} documentId={documentId} siteId={context.siteId} unsaved={dirty} disabled={dirty || saving || generating} />
-          </div>
+          {/* Sur téléphone, les boutons passent sous le statut. */}
+          <span className="basis-full sm:hidden" aria-hidden />
+          <Button type="button" variant={dirty || saveFailed ? "default" : "outline"} onClick={onSaveClick} disabled={saving || generating}>
+            <Save aria-hidden />
+            Enregistrer
+          </Button>
+          <ExportMenu
+            api={api}
+            originalityApi={api}
+            originalityRefreshKey={`${originalityRuns}-${savedAt ?? 0}`}
+            documentId={documentId}
+            siteId={context.siteId}
+            unsaved={dirty}
+            disabled={dirty || saving || generating}
+            extraAction={
+              <Button type="button" variant="outline" className="justify-start" onClick={() => setMarkdownOpen(true)} disabled={dirty || saving || generating} title={dirty ? LIBELLES_MARKDOWN.ouvrirBloque : undefined}>
+                <FileText aria-hidden />
+                {LIBELLES_MARKDOWN.ouvrir}
+              </Button>
+            }
+          />
         </div>
         <MarkdownDialog siteId={context.siteId} documentId={documentId} open={markdownOpen} onOpenChange={setMarkdownOpen} onSaved={onRestored} />
         {saveFailed && <p role="alert" className="text-xs text-destructive">Vos modifications sont conservées à l&apos;écran. Vérifiez votre connexion puis cliquez sur « Enregistrer » pour réessayer.</p>}
         {dirty && <p className="text-xs text-muted-foreground">L&apos;export reprend la dernière version enregistrée : enregistrez d&apos;abord vos modifications.</p>}
       </header>
 
-      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
-        <div className="min-w-0 space-y-3">
+      <div ref={topRef} className="grid min-w-0 scroll-mt-16 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className={cn("min-w-0 space-y-3", view === "help" && "max-xl:hidden")}>
           <GenerationPanel
             api={api}
             documentId={documentId}
@@ -562,8 +598,16 @@ function EditorWorkspace({
           />
         </div>
 
-        <aside aria-label="Panneaux d'aide à la rédaction" className="min-w-0 space-y-3 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
-          <Tabs base={tabBase} label="Panneaux d'aide à la rédaction" items={SIDE_TABS} value={tab} onChange={setTab} />
+        <aside aria-label="Panneaux d'aide à la rédaction" className={cn("min-w-0 space-y-3 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:self-start xl:overflow-y-auto xl:pr-1", view === "text" && "max-xl:hidden")}>
+          {/* Sur ordinateur, les sept onglets passent à la ligne au lieu de défiler. */}
+          <Tabs
+            base={tabBase}
+            label="Panneaux d'aide à la rédaction"
+            items={SIDE_TABS}
+            value={tab}
+            onChange={setTab}
+            className="md:[&_[data-slot=scroll-row-content]]:w-full md:[&_[role=tablist]]:min-w-0 md:[&_[role=tablist]]:flex-wrap"
+          />
           <div {...tabPanelProps(tabBase, "notes")} hidden={tab !== "notes"} className="min-w-0">
             <ScoresPanel
               scores={scores}
@@ -571,7 +615,7 @@ function EditorWorkspace({
               brief={brief}
               showTopics={showTopics}
               onShowTopicsChange={setShowTopics}
-              onFocusText={(text) => editorRef.current?.focusText(text)}
+              onFocusText={(text) => void revealInText(() => editorRef.current?.focusText(text) ?? false)}
               pending={scoresPending}
             />
           </div>
@@ -641,13 +685,21 @@ function EditorWorkspace({
               onHighlightsChange={setOriginalityHighlights}
               onRunComplete={() => setOriginalityRuns((n) => n + 1)}
               onApplyRewrite={onApplyRewrite}
-              onSelectRange={(range) => editorRef.current?.selectOriginalityRange(range) ?? false}
+              onSelectRange={(range) => revealInText(() => editorRef.current?.selectOriginalityRange(range) ?? false)}
             />
           </div>
           <div {...tabPanelProps(tabBase, "versions")} hidden={tab !== "versions"} className="min-w-0">
             <VersionsPanel api={api} documentId={documentId} refreshKey={versionsKey} onRestored={onRestored} />
           </div>
         </aside>
+      </div>
+
+      {/* Barre basse opaque, collée au-dessus de la navigation mobile : elle garde sa place dans la page et ne flotte pas sur le texte. */}
+      <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 border-t border-border bg-background py-2 md:bottom-0 md:pb-[max(0.5rem,env(safe-area-inset-bottom))] xl:hidden">
+        <Button type="button" variant="secondary" onClick={toggleView} className="w-full border-border-strong">
+          {view === "text" ? <Gauge aria-hidden /> : <FileText aria-hidden />}
+          {view === "help" ? "Revenir au texte" : scores ? `Notes et outils · ${clampScore(scores.content.score)}/100` : "Notes et outils"}
+        </Button>
       </div>
     </div>
   );

@@ -102,7 +102,7 @@ function readSelection(editor: Editor): EditorSelection | null {
 
 // Classes de mise en forme du contenu (le thème sombre est forcé : jetons du thème uniquement).
 const CONTENT_CLASSES = cn(
-  "[&_.ProseMirror]:mx-auto [&_.ProseMirror]:min-h-[28rem] [&_.ProseMirror]:max-w-[44rem] [&_.ProseMirror]:px-4 [&_.ProseMirror]:py-5 sm:[&_.ProseMirror]:px-8 sm:[&_.ProseMirror]:py-8 [&_.ProseMirror]:text-base [&_.ProseMirror]:leading-8 [&_.ProseMirror]:outline-none",
+  "[&_.ProseMirror]:mx-auto [&_.ProseMirror]:min-h-[28rem] [&_.ProseMirror]:max-w-[40rem] [&_.ProseMirror]:px-4 [&_.ProseMirror]:py-5 sm:[&_.ProseMirror]:px-8 sm:[&_.ProseMirror]:py-8 [&_.ProseMirror]:text-base [&_.ProseMirror]:leading-8 [&_.ProseMirror]:outline-none",
   "[&_.ProseMirror_h2]:mt-6 [&_.ProseMirror_h2]:mb-2 [&_.ProseMirror_h2]:text-xl [&_.ProseMirror_h2]:font-semibold [&_.ProseMirror_h2]:text-balance",
   "[&_.ProseMirror_h3]:mt-5 [&_.ProseMirror_h3]:mb-2 [&_.ProseMirror_h3]:text-lg [&_.ProseMirror_h3]:font-semibold [&_.ProseMirror_h3]:text-balance",
   "[&_.ProseMirror_p]:my-4",
@@ -111,7 +111,7 @@ const CONTENT_CLASSES = cn(
   "[&_.ProseMirror_li_p]:my-1",
   "[&_.ProseMirror_a]:text-primary [&_.ProseMirror_a]:underline [&_.ProseMirror_a]:underline-offset-2",
   "[&_.ProseMirror_.topic-highlight]:rounded-sm [&_.ProseMirror_.topic-highlight]:text-foreground",
-  "[&_.ProseMirror_.originality-highlight]:rounded-sm [&_.ProseMirror_.originality-highlight]:bg-amber-500/25 [&_.ProseMirror_.originality-highlight]:text-foreground [&_.ProseMirror_.originality-highlight]:underline [&_.ProseMirror_.originality-highlight]:decoration-amber-500 [&_.ProseMirror_.originality-highlight]:decoration-dotted [&_.ProseMirror_.originality-highlight]:underline-offset-4",
+  "[&_.ProseMirror_.originality-highlight]:rounded-sm [&_.ProseMirror_.originality-highlight]:bg-warning/25 [&_.ProseMirror_.originality-highlight]:text-foreground [&_.ProseMirror_.originality-highlight]:underline [&_.ProseMirror_.originality-highlight]:decoration-warning [&_.ProseMirror_.originality-highlight]:decoration-dotted [&_.ProseMirror_.originality-highlight]:underline-offset-4",
   "[&_.ProseMirror_p.is-editor-empty:first-child]:before:pointer-events-none [&_.ProseMirror_p.is-editor-empty:first-child]:before:float-left [&_.ProseMirror_p.is-editor-empty:first-child]:before:h-0 [&_.ProseMirror_p.is-editor-empty:first-child]:before:text-muted-foreground [&_.ProseMirror_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
 );
 
@@ -159,6 +159,9 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
         spellcheck: "true",
         lang: "fr",
       },
+      // Le curseur reste visible entre la barre d'outils collante et la barre basse (« Notes et outils »).
+      scrollThreshold: { top: 120, bottom: 150, left: 0, right: 0 },
+      scrollMargin: { top: 120, bottom: 150, left: 0, right: 0 },
     },
     onUpdate: ({ editor: current }) => {
       onChangeRef.current(current.getHTML());
@@ -255,7 +258,7 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
 
   return (
     <div className={cn("min-w-0 space-y-2", className)}>
-      <div className="sticky top-0 z-20 -mx-1 bg-background/95 px-1 py-1 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      <div className="sticky top-14 z-10 -mx-1 md:top-0 bg-background/95 px-1 py-1 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <EditorToolbar editor={editor} disabled={!editable} />
       </div>
       <div className={cn("min-w-0 rounded-xl border border-border bg-card focus-within:ring-2 focus-within:ring-ring/50", !editable && "opacity-90")}>

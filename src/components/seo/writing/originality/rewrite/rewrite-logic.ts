@@ -1,6 +1,6 @@
 /** Logique pure de la réécriture anti-reprise (sans React ni DOM). */
 import { REWRITE_MAX_PASSAGES, type CopiedPassage, type OriginalityReport, type RewriteProposal, type RewriteQuoteView } from "@/lib/seo/originality/types";
-import { describeServiceError, errorStatus } from "../../service-error";
+import { OTHER_TITLE, describeServiceError, errorStatus } from "../../service-error";
 import { formatCostUsd } from "../logic";
 
 function plural(n: number, one: string, many: string): string {
@@ -89,8 +89,8 @@ export function classifyRewriteError(error: unknown, step: "quote" | "run" = "ru
   const status = errorStatus(error);
   const code = errorCode(error);
   const info = describeServiceError(error, "ai");
-  if (status === 402) return { kind: "cap_reached", title: info.title, message: info.message, settingsAnchor: "ia" };
-  if (status === 503) return { kind: "not_configured", title: info.title, message: info.message, settingsAnchor: "ia" };
+  if (info.kind === "cap_reached") return { kind: "cap_reached", title: info.title, message: info.message, settingsAnchor: "ia" };
+  if (info.kind === "not_configured") return { kind: "not_configured", title: info.title, message: info.message, settingsAnchor: "ia" };
   if (status === 409) {
     const staleByMessage = /p[ée]rim|obsol[eè]te/i.test(error instanceof Error ? error.message : "");
     const stale = code === "run_stale" || (code !== "cost_changed" && (staleByMessage || step === "quote"));
@@ -99,7 +99,7 @@ export function classifyRewriteError(error: unknown, step: "quote" | "run" = "ru
     }
     return { kind: "cost_changed", title: "Devis à relire", message: "Le coût estimé a changé : relisez le nouveau devis avant de confirmer.", settingsAnchor: null };
   }
-  return { kind: "other", title: "Réécriture impossible", message: info.message, settingsAnchor: null };
+  return { kind: "other", title: info.title === OTHER_TITLE ? "Réécriture impossible" : info.title, message: info.message, settingsAnchor: null };
 }
 
 // ---- Révision des propositions ----

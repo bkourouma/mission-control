@@ -150,7 +150,7 @@ export function InternalLinksPanel({ api, documentId, siteId, title, getHtml, on
       )}
 
       {state.phase === "done" && state.result.status === "no_audit" && (
-        <div role="status" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm">
+        <div role="status" className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-sm">
           <p>{NO_AUDIT_MESSAGE}</p>
           <p>
             <Link href={`/seo/${encodeURIComponent(siteId)}/audit`} className="underline underline-offset-2 hover:text-foreground">

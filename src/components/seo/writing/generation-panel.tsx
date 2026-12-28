@@ -23,7 +23,7 @@ import {
   type ConfirmView,
   type QuoteState,
 } from "./generation-logic";
-import { isAbortError } from "./service-error";
+import { isAbortError, readableMessage } from "./service-error";
 import { ServiceNotice } from "./service-notice";
 import { useTextStream, type TextStreamPhase } from "./use-text-stream";
 
@@ -133,7 +133,7 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
       setQuote(notice ? { status: "ready", quote: parsed, notice } : { status: "ready", quote: parsed });
     } catch (error) {
       if (controller.signal.aborted || isAbortError(error)) return;
-      const message = error instanceof Error && error.message.trim() ? error.message.trim() : QUOTE_UNAVAILABLE;
+      const message = error instanceof Error && error.message.trim() ? readableMessage(error.message.trim(), "ai") : QUOTE_UNAVAILABLE;
       setQuote({ status: "unavailable", message });
     }
   }
@@ -166,7 +166,7 @@ export function GenerationPanel({ api, documentId, siteId, hasContent, briefRead
     <section aria-label="Génération de l'article" className={cn("min-w-0 space-y-3 rounded-lg border border-border bg-card p-3", className)}>
       <div className="flex flex-wrap items-center gap-2">
         {!streaming && (
-          <Button type="button" size="sm" aria-disabled={!startable || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={request}>
+          <Button type="button" size="sm" variant={hasContent ? "outline" : "default"} aria-disabled={!startable || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={request}>
             <Sparkles aria-hidden data-icon="inline-start" />
             {generateButtonLabel(hasContent)}
           </Button>
@@ -200,7 +200,7 @@ export function GenerationConfirm({
   onConfirm: () => void;
 }) {
   return (
-    <div role="alertdialog" aria-labelledby="generation-confirm-title" aria-describedby="generation-confirm-text" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+    <div role="alertdialog" aria-labelledby="generation-confirm-title" aria-describedby="generation-confirm-text" className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3">
       <p id="generation-confirm-title" className="text-sm font-medium">
         {view.title}
       </p>
@@ -212,8 +212,8 @@ export function GenerationConfirm({
         {view.remainingLine && <p className="tabular-nums">{view.remainingLine}</p>}
       </div>
       {view.noticeMessage && (
-        <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-background/60 p-2 text-sm">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+        <p role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-background/60 p-2 text-sm">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
           <span>{view.noticeMessage}</span>
         </p>
       )}
@@ -270,7 +270,7 @@ export function GenerationState({
           : "";
   return (
     <>
-      <p role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
+      <p role="status" aria-live="polite" className={status ? "text-xs text-muted-foreground" : "sr-only"}>
         {status}
       </p>
 
@@ -281,7 +281,7 @@ export function GenerationState({
       )}
 
       {incomplete && (
-        <div role="alert" className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm">
+        <div role="alert" className="flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-sm">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <div className="min-w-0 space-y-2">
             <p className="font-medium">{incomplete.title}</p>

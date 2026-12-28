@@ -46,7 +46,7 @@ export interface PublicationPanelProps {
 
 const STATUS_STYLE: Record<SeoTextStatus, { text: string; symbol: string }> = {
   empty: { text: "text-muted-foreground", symbol: "·" },
-  short: { text: "text-amber-500", symbol: "↑" },
+  short: { text: "text-warning", symbol: "↑" },
   ok: { text: "text-ok", symbol: "✓" },
   long: { text: "text-urgent", symbol: "!" },
 };
@@ -333,8 +333,8 @@ export function PublicationPanel({
           ) : (
             <ul className="space-y-2" aria-label="Affirmations chiffrées sans source">
               {claims.map((claim, index) => (
-                <li key={`${claim.blockIndex}-${index}`} className="min-w-0 space-y-1.5 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
-                  <p className="flex flex-wrap items-center gap-2 text-xs font-medium text-amber-500">
+                <li key={`${claim.blockIndex}-${index}`} className="min-w-0 space-y-1.5 rounded-lg border border-warning/40 bg-warning/5 p-3">
+                  <p className="flex flex-wrap items-center gap-2 text-xs font-medium text-warning">
                     <span aria-hidden>!</span>
                     <span>{CLAIM_KIND_LABEL[claim.kind]}</span>
                     <span className="text-muted-foreground">« {claim.excerpt} »</span>
@@ -372,7 +372,7 @@ export function PublicationPanel({
               ) : (
                 <ul className="space-y-1.5" aria-label="Constats sur les données structurées">
                   {findings.map((finding, index) => (
-                    <li key={index} className={cn("flex items-start gap-1.5 text-sm", finding.severity === "error" ? "text-urgent" : "text-amber-500")}>
+                    <li key={index} className={cn("flex items-start gap-1.5 text-sm", finding.severity === "error" ? "text-urgent" : "text-warning")}>
                       <span aria-hidden className="shrink-0 font-semibold">
                         {finding.severity === "error" ? "!" : "↑"}
                       </span>

@@ -45,7 +45,7 @@ export function gaugeLevel(score: number): GaugeLevel {
 /** Classes de couleur (texte, trait, fond de barre) pour chaque niveau de jauge. */
 export const GAUGE_TONE_CLASSES: Record<GaugeTone, { text: string; stroke: string; bar: string }> = {
   ok: { text: "text-ok", stroke: "stroke-ok", bar: "bg-ok" },
-  warn: { text: "text-amber-500", stroke: "stroke-amber-500", bar: "bg-amber-500" },
+  warn: { text: "text-warning", stroke: "stroke-warning", bar: "bg-warning" },
   bad: { text: "text-urgent", stroke: "stroke-urgent", bar: "bg-urgent" },
 };
 
@@ -142,7 +142,7 @@ export function checkStatusSymbol(status: SeoCheckStatus): string {
 
 export const CHECK_STATUS_TEXT_CLASSES: Record<SeoCheckStatus, string> = {
   pass: "text-ok",
-  warn: "text-amber-500",
+  warn: "text-warning",
   fail: "text-urgent",
 };
 
@@ -234,4 +234,14 @@ export function toneNotice(stats: TextStats): string | null {
   if (stats.wordCount < MIN_WORDS_FOR_STYLE) return `Écrivez au moins ${MIN_WORDS_FOR_STYLE} mots pour estimer le ton.`;
   if (stats.bodySentenceCount === 0) return "Ajoutez des phrases (hors titres) pour estimer le ton.";
   return null;
+}
+
+/** Les trois gestes les plus utiles : contrôles SEO en échec, puis sujets oubliés, puis contrôles à parfaire. Présentation seule. */
+export function nextSteps(scores: ContentScores, brief: ContentBrief): string[] {
+  const { checks } = scores.seo;
+  return [
+    ...checks.filter((c) => c.status === "fail").map((c) => `À corriger : ${c.label}`),
+    ...resolveMissingTopics(brief, scores.topics.missingTopicIds).map((t) => `Sujet à traiter : ${t.label}`),
+    ...checks.filter((c) => c.status === "warn").map((c) => `À améliorer : ${c.label}`),
+  ].slice(0, 3);
 }

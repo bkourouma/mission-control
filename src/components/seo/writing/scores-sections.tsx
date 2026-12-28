@@ -151,7 +151,7 @@ function TopicScoreRow({ topic, brief }: { topic: TopicScore; brief: Pick<Conten
             ) : null}
             {topic.termsMissing.length > 0 ? (
               <p className="break-words">
-                <span className="font-medium text-amber-500">Manquants : </span>
+                <span className="font-medium text-warning">Manquants : </span>
                 {topic.termsMissing.join(", ")}
               </p>
             ) : null}
@@ -340,7 +340,7 @@ export function ToneSection({ scores, stats, onFocusText }: { scores: ContentSco
           );
         })}
       </ol>
-      <p className={cn("text-xs font-medium", conforming ? "text-ok" : "text-amber-500")}>
+      <p className={cn("text-xs font-medium", conforming ? "text-ok" : "text-warning")}>
         <span aria-hidden>{conforming ? "✓ " : "! "}</span>
         {toneGapText(t.level, t.targetLevel)}
       </p>

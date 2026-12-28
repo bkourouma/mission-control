@@ -45,9 +45,9 @@ export const CATEGORY_LABELS: Record<IssueCategory, string> = {
 };
 
 export const CATEGORY_COLORS: Record<IssueCategory, { bg: string; text: string; border: string }> = {
-  TECHNICAL_TWIN: { bg: "bg-blue-500/10", text: "text-blue-500", border: "border-blue-500/30" },
-  SITEMAP_ARTIFACT: { bg: "bg-purple-500/10", text: "text-purple-500", border: "border-purple-500/30" },
-  BOILERPLATE: { bg: "bg-amber-500/10", text: "text-amber-500", border: "border-amber-500/30" },
+  TECHNICAL_TWIN: { bg: "bg-info/10", text: "text-info", border: "border-info/30" },
+  SITEMAP_ARTIFACT: { bg: "bg-muted", text: "text-foreground", border: "border-border-strong" },
+  BOILERPLATE: { bg: "bg-warning/10", text: "text-warning", border: "border-warning/30" },
   CONTENT_CLONE: { bg: "bg-destructive/10", text: "text-destructive", border: "border-destructive/30" },
 };
 

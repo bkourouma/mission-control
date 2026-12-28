@@ -22,7 +22,7 @@ export function SiteSwitcher({ sites, currentId }: { sites: SwitcherSite[]; curr
       onChange={(e) => {
         if (e.target.value !== currentId) router.push(switchSitePath(pathname, e.target.value));
       }}
-      className="w-full sm:w-64"
+      className="w-full truncate"
     >
       {sites.map((s) => (
         <option key={s.id} value={s.id}>

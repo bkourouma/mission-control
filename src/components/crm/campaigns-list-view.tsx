@@ -1,6 +1,8 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
 import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet } from "@/components/use-element-actions";
 import { CalendarDays, Pencil, Plus, Target, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -26,6 +28,10 @@ export function CampaignsListView() {
   // La cible reste en mémoire pendant la fermeture, pour que le titre du dialogue ne change pas sous les yeux.
   const [deleting, setDeleting] = useState<CampaignDto | undefined>();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const deleteKey = deleting && `campaign:${deleting.id}`;
+  const deletePending = useElementBusy(deleteKey);
+  // Seule la boîte ouverte de cette campagne est fermée par une réussite, même tardive.
+  useElementSheet(deleteOpen ? deleteKey : undefined, () => setDeleteOpen(false));
 
   const openForm = (c?: CampaignDto) => {
     setEditing(c);
@@ -34,9 +40,11 @@ export function CampaignsListView() {
 
   const handleDelete = async () => {
     if (!deleting) return;
-    await api(`/api/campaigns/${deleting.id}`, { method: "DELETE" });
+    const key = `campaign:${deleting.id}`;
+    await elementActions.run(key, () => api(`/api/campaigns/${deleting.id}`, { method: "DELETE" }));
     toast.success("Campagne supprimée");
     invalidate();
+    elementActions.leave(key);
   };
 
   return (
@@ -125,6 +133,7 @@ export function CampaignsListView() {
       <CampaignFormDialog open={formOpen} onOpenChange={setFormOpen} campaign={editing} />
 
       <ConfirmDialog
+        key={deleting?.id ?? "aucune"}
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title={`Supprimer la campagne « ${deleting?.name} » ?`}
@@ -133,7 +142,14 @@ export function CampaignsListView() {
         destructive
         onConfirm={handleDelete}
         errorMessage={failureMessage("La suppression de la campagne a échoué.")}
-      />
+        confirmDisabled={deletePending}
+      >
+        {deletePending && (
+          <p role="status" className="type-caption text-muted-foreground">
+            La suppression de cette campagne est en cours.
+          </p>
+        )}
+      </ConfirmDialog>
     </Page>
   );
 }

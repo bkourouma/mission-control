@@ -44,6 +44,8 @@ export function ContactDetailView({ id }: { id: string }) {
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [optOutOpen, setOptOutOpen] = useState(false);
+  // Action figée à l'ouverture de la boîte : un rechargement des données ne la fait jamais basculer vers l'inverse.
+  const [optOutNext, setOptOutNext] = useState(true);
   const [activityOpen, setActivityOpen] = useState(false);
   const [actKind, setActKind] = useState<ActivityKindKey>("NOTE");
   const [actSummary, setActSummary] = useState("");
@@ -138,10 +140,11 @@ export function ContactDetailView({ id }: { id: string }) {
   const handleToggleOptOut = async () => {
     await api(`/api/crm/contacts/${contact.id}`, {
       method: "PATCH",
-      body: { optOut: !contact.optOutAt },
+      body: { optOut: optOutNext },
     });
-    toast.success(contact.optOutAt ? "Prospect réabonné : les messages d'événement sont autorisés" : "Prospect désinscrit : il ne recevra plus aucun de vos messages d'événement");
+    toast.success(optOutNext ? "Prospect désinscrit : il ne recevra plus aucun de vos messages d'événement" : "Prospect réabonné : les messages d'événement sont autorisés");
     invalidate();
+    setOptOutOpen(false); // y compris une boîte rouverte pendant la requête
   };
 
   const interestedProductNames = (products.data?.products ?? [])
@@ -333,7 +336,10 @@ export function ContactDetailView({ id }: { id: string }) {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setOptOutOpen(true)}
+              onClick={() => {
+                setOptOutNext(!contact.optOutAt);
+                setOptOutOpen(true);
+              }}
               aria-label={contact.optOutAt ? "Réabonner ce prospect aux messages d'événement" : "Désinscrire ce prospect des messages d'événement"}
             >
               {contact.optOutAt ? "Réabonner" : "Désinscrire"}
@@ -466,14 +472,14 @@ export function ContactDetailView({ id }: { id: string }) {
       <ConfirmDialog
         open={optOutOpen}
         onOpenChange={setOptOutOpen}
-        title={contact.optOutAt ? "Réabonner ce prospect ?" : "Désinscrire ce prospect ?"}
+        title={optOutNext ? "Désinscrire ce prospect ?" : "Réabonner ce prospect ?"}
         description={
-          contact.optOutAt
-            ? "Ce prospect pourra de nouveau recevoir vos messages d'événement. À faire seulement s'il vous a donné son accord."
-            : "Ce prospect ne recevra plus aucun de vos messages d'événement."
+          optOutNext
+            ? "Ce prospect ne recevra plus aucun de vos messages d'événement."
+            : "Ce prospect pourra de nouveau recevoir vos messages d'événement. À faire seulement s'il vous a donné son accord."
         }
-        confirmLabel={contact.optOutAt ? "Réabonner" : "Désinscrire"}
-        errorMessage={failureMessage(contact.optOutAt ? "Le réabonnement du prospect a échoué." : "La désinscription du prospect a échoué.")}
+        confirmLabel={optOutNext ? "Désinscrire" : "Réabonner"}
+        errorMessage={failureMessage(optOutNext ? "La désinscription du prospect a échoué." : "Le réabonnement du prospect a échoué.")}
         onConfirm={handleToggleOptOut}
       />
 

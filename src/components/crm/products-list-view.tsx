@@ -1,6 +1,8 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
 import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet } from "@/components/use-element-actions";
 import { Globe, Package, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -28,7 +30,13 @@ export function ProductsListView() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ProductDto | undefined>();
+  // La cible reste en mémoire pendant la fermeture, pour que le titre du dialogue ne change pas sous les yeux.
   const [deleting, setDeleting] = useState<ProductDto | undefined>();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const deleteKey = deleting && `product:${deleting.id}`;
+  const deletePending = useElementBusy(deleteKey);
+  // Seule la boîte ouverte de ce produit est fermée par une réussite, même tardive.
+  useElementSheet(deleteOpen ? deleteKey : undefined, () => setDeleteOpen(false));
   const [archiving, setArchiving] = useState<string | null>(null);
 
   const handleToggleArchive = async (p: ProductDto) => {
@@ -50,9 +58,11 @@ export function ProductsListView() {
   // L'erreur remonte au dialogue de confirmation, qui reste ouvert et l'affiche.
   const handleDelete = async () => {
     if (!deleting) return;
-    await api(`/api/products/${deleting.id}`, { method: "DELETE" });
+    const key = `product:${deleting.id}`;
+    await elementActions.run(key, () => api(`/api/products/${deleting.id}`, { method: "DELETE" }));
     toast.success("Produit supprimé");
     invalidate();
+    elementActions.leave(key);
   };
 
   const openNew = () => {
@@ -161,7 +171,7 @@ export function ProductsListView() {
                     {p.archived ? "Désarchiver" : "Archiver"}
                   </Button>
                   {p.eventCount === 0 && (
-                    <Button size="icon-sm" variant="ghost" className="ml-auto" onClick={() => setDeleting(p)} title="Supprimer" aria-label={`Supprimer ${p.name}`}>
+                    <Button size="icon-sm" variant="ghost" className="ml-auto" onClick={() => { setDeleting(p); setDeleteOpen(true); }} title="Supprimer" aria-label={`Supprimer ${p.name}`}>
                       <Trash2 className="text-destructive" aria-hidden />
                     </Button>
                   )}
@@ -175,15 +185,23 @@ export function ProductsListView() {
       <ProductFormDialog open={formOpen} onOpenChange={setFormOpen} product={editing} sites={data?.sites ?? []} />
 
       <ConfirmDialog
-        open={Boolean(deleting)}
-        onOpenChange={(op) => !op && setDeleting(undefined)}
+        key={deleting?.id ?? "aucun"}
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
         title={`Supprimer « ${deleting?.name ?? ""} » ?`}
         description="Ce produit n'est lié à aucun événement et sera supprimé définitivement. Cette action est irréversible (vous pouvez l'archiver à la place pour le conserver)."
         confirmLabel="Supprimer"
         destructive
         errorMessage={failureMessage("La suppression du produit a échoué.")}
         onConfirm={handleDelete}
-      />
+        confirmDisabled={deletePending}
+      >
+        {deletePending && (
+          <p role="status" className="type-caption text-muted-foreground">
+            La suppression de ce produit est en cours.
+          </p>
+        )}
+      </ConfirmDialog>
     </Page>
   );
 }

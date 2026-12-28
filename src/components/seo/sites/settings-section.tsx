@@ -11,6 +11,43 @@ export function anchorTargetIn<T>(hash: string, find: (id: string) => T | null, 
   return target !== null && section?.contains(target) ? target : null;
 }
 
+/** Gestes par lesquels l'utilisateur reprend la main sur le défilement. */
+const USER_SCROLL = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+/** Au-delà, les sections ont fini de se charger : on ne recale plus. */
+const FOLLOW_MS = 10_000;
+let stopFollowing: (() => void) | null = null;
+
+/**
+ * Amène `target` en haut de l'écran et l'y ramène tant que `container` change de hauteur (les sections du dessus
+ * se chargent après coup). S'arrête au premier geste de l'utilisateur ; une seule ancre suivie à la fois.
+ */
+export function followAnchor(
+  target: Pick<Element, "scrollIntoView">,
+  container: Element,
+  events: Pick<Window, "addEventListener" | "removeEventListener"> = window,
+  Observer: new (callback: () => void) => Pick<ResizeObserver, "observe" | "disconnect"> = ResizeObserver,
+): () => void {
+  stopFollowing?.();
+  let done = false;
+  const align = () => {
+    if (!done) target.scrollIntoView({ block: "start" });
+  };
+  const observer = new Observer(align);
+  const stop = () => {
+    if (done) return;
+    done = true;
+    observer.disconnect();
+    clearTimeout(timer);
+    for (const type of USER_SCROLL) events.removeEventListener(type, stop, true);
+  };
+  const timer = setTimeout(stop, FOLLOW_MS);
+  for (const type of USER_SCROLL) events.addEventListener(type, stop, { capture: true, passive: true });
+  observer.observe(container);
+  align();
+  stopFollowing = stop;
+  return stop;
+}
+
 /**
  * Section de la page Paramètres. Repliable au besoin : le contenu reste monté quand il est masqué
  * (une saisie non enregistrée n'est jamais perdue) et une ancre (#id) qui le vise le déplie.
@@ -34,12 +71,17 @@ export function SettingsSection({
   const [open, setOpen] = useState(!collapsible);
 
   useEffect(() => {
-    if (!collapsible) return;
+    let stop: (() => void) | undefined;
+    let frame = 0;
     const reveal = (hash: string) => {
       const target = anchorTargetIn<Element>(hash, (anchor) => document.getElementById(anchor), ref.current);
       if (!target) return;
       setOpen(true);
-      requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
+      // Après le dépliage ; le conteneur est la colonne de toutes les sections.
+      frame = requestAnimationFrame(() => {
+        const column = ref.current?.parentElement;
+        if (column) stop = followAnchor(target, column);
+      });
     };
     const onHash = () => reveal(window.location.hash);
     // Recliquer sur la même ancre ne change pas l'adresse : on écoute aussi le clic.
@@ -48,10 +90,12 @@ export function SettingsSection({
     window.addEventListener("hashchange", onHash);
     document.addEventListener("click", onClick);
     return () => {
+      cancelAnimationFrame(frame);
+      stop?.();
       window.removeEventListener("hashchange", onHash);
       document.removeEventListener("click", onClick);
     };
-  }, [collapsible]);
+  }, []);
 
   const heading = (
     <span className="flex items-center gap-2">

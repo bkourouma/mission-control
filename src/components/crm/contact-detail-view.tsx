@@ -1,5 +1,8 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
+import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet } from "@/components/use-element-actions";
 import { Activity, Building, Calendar, Clock, Ellipsis, Flame, Mail, Pencil, Phone, Plus, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -45,6 +48,9 @@ export function ContactDetailView({ id }: { id: string }) {
   const [actKind, setActKind] = useState<ActivityKindKey>("NOTE");
   const [actSummary, setActSummary] = useState("");
   const [busy, setBusy] = useState(false);
+  const key = `contact:${id}`;
+  const deleting = useElementBusy(key);
+  useElementSheet(key, () => router.push("/crm/contacts"));
 
   if (isPending) {
     return (
@@ -123,10 +129,10 @@ export function ContactDetailView({ id }: { id: string }) {
 
   // Les deux actions ci-dessous laissent remonter l'erreur : le dialogue de confirmation reste ouvert et l'affiche.
   const handleDelete = async () => {
-    await api(`/api/crm/contacts/${contact.id}`, { method: "DELETE" });
+    await elementActions.run(key, () => api(`/api/crm/contacts/${contact.id}`, { method: "DELETE" }));
     toast.success("Prospect supprimé définitivement");
     invalidate();
-    router.push("/crm/contacts");
+    elementActions.leave(key); // pas de redirection si l'utilisateur est déjà parti
   };
 
   const handleToggleOptOut = async () => {
@@ -447,9 +453,16 @@ export function ContactDetailView({ id }: { id: string }) {
         description="Toutes les données associées (interactions, participations, historique) seront effacées de Mission Control."
         confirmLabel="Supprimer définitivement"
         destructive
-        errorMessage={(err) => (err instanceof ApiError ? err.message : "L'action a échoué. Vérifiez votre connexion, puis réessayez.")}
+        errorMessage={failureMessage("La suppression du prospect a échoué.")}
+        confirmDisabled={deleting}
         onConfirm={handleDelete}
-      />
+      >
+        {deleting && (
+          <p role="status" className="type-caption text-muted-foreground">
+            La suppression de ce prospect est en cours.
+          </p>
+        )}
+      </ConfirmDialog>
       <ConfirmDialog
         open={optOutOpen}
         onOpenChange={setOptOutOpen}
@@ -460,7 +473,7 @@ export function ContactDetailView({ id }: { id: string }) {
             : "Ce prospect ne recevra plus aucun de vos messages d'événement."
         }
         confirmLabel={contact.optOutAt ? "Réabonner" : "Désinscrire"}
-        errorMessage={(err) => (err instanceof ApiError ? err.message : "L'action a échoué. Vérifiez votre connexion, puis réessayez.")}
+        errorMessage={failureMessage(contact.optOutAt ? "Le réabonnement du prospect a échoué." : "La désinscription du prospect a échoué.")}
         onConfirm={handleToggleOptOut}
       />
 

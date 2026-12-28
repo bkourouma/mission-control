@@ -61,7 +61,7 @@ export const contactQuerySchema = z.object({
   take: z.coerce.number().int().min(1).max(500).default(200),
 });
 
-export const activityCreateSchema = z.object({ kind: z.enum(MANUAL_ACTIVITY_KINDS), summary: requiredText(2000, "Écris un court résumé"), eventId: z.string().nullish() });
+export const activityCreateSchema = z.object({ kind: z.enum(MANUAL_ACTIVITY_KINDS), summary: requiredText(2000, "Écrivez un court résumé"), eventId: z.string().nullish() });
 
 export const contactImportSchema = z.object({
   contacts: z
@@ -127,9 +127,9 @@ export const targetSchema = z.object({
 const eventFields = {
   title: requiredText(160, "Le titre est obligatoire"),
   campaignId: z.string().nullish(),
-  productId: z.string().min(1, "Choisis le produit ou service présenté"),
+  productId: z.string().min(1, "Choisissez le produit ou service présenté"),
   status: z.enum(EVENT_STATUSES),
-  venueName: requiredText(160, "Indique le lieu (hôtel, salle…)"),
+  venueName: requiredText(160, "Indiquez le lieu (hôtel, salle…)"),
   venueAddress: text(300),
   city: text(80),
   startsAt: isoDate,
@@ -163,7 +163,7 @@ export const eventQuerySchema = z.object({
 /** Ajouter des invités : par sélection de prospects, par critères, ou les deux. */
 export const guestAddSchema = z
   .object({ contactIds: z.array(z.string()).max(2000).optional(), target: targetSchema.optional() })
-  .refine((v) => (v.contactIds?.length ?? 0) > 0 || v.target, "Choisis des prospects ou des critères de ciblage");
+  .refine((v) => (v.contactIds?.length ?? 0) > 0 || v.target, "Choisissez des prospects ou des critères de ciblage");
 
 export const guestPatchSchema = z.object({
   status: z.enum(GUEST_STATUSES).optional(),

@@ -1,8 +1,9 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { ArrowDown, ArrowUp, Check, FolderOpen, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
@@ -29,7 +30,6 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
   const [toDelete, setToDelete] = useState<FolderDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const lastError = useRef("");
 
   const sitesByFolder = useMemo(() => {
     const map = new Map<string, SiteDto[]>();
@@ -54,7 +54,6 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
       const message = err instanceof Error ? err.message : "Une erreur est survenue.";
       setError(message);
       toast.error(message);
-      lastError.current = message;
       return false;
     } finally {
       setBusy(false);
@@ -117,13 +116,17 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
   const confirmDelete = async () => {
     if (!toDelete) return;
     const f = toDelete;
-    const ok = await run(async () => {
+    // Sans `run` : un échec remonte à la confirmation, seule à l'afficher.
+    setBusy(true);
+    setError(null);
+    try {
       await api(`${BASE}/${f.id}`, { method: "DELETE" });
       setFolders((prev) => prev.filter((x) => x.id !== f.id));
       toast.success(`Dossier « ${f.name} » supprimé`);
-    });
-    // Un échec laisse la fenêtre ouverte avec le message.
-    if (!ok) throw new Error(lastError.current);
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const iconBtn = "text-muted-foreground hover:text-foreground";
@@ -250,7 +253,7 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
         }
         confirmLabel="Supprimer le dossier"
         onConfirm={confirmDelete}
-        errorMessage={(err) => (err as Error).message}
+        errorMessage={failureMessage("La suppression du dossier a échoué.")}
       />
     </div>
   );

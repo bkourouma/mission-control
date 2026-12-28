@@ -23,14 +23,14 @@ export async function updateAlertSettings(patch: AlertSettingsPatch): Promise<Al
     if (patch.recipient === null || patch.recipient.trim() === "") data.recipient = null;
     else {
       const n = normalizeRecipient(patch.recipient);
-      if (!n) throw new HttpError(400, "Numéro invalide : utilise le format international, ex. +224620000000.");
+      if (!n) throw new HttpError(400, "Numéro invalide : utilisez le format international, ex. +224620000000.");
       data.recipient = n;
     }
   }
   // À l'activation on repart de zéro : les situations déjà existantes ne déclenchent pas d'alerte.
   if (patch.enabled === true && !current.enabled) data.enabledSince = new Date();
   if (patch.enabled === true && !effectiveRecipient({ recipient: (data.recipient as string | null | undefined) ?? current.recipient })) {
-    throw new HttpError(400, "Renseigne d'abord le numéro WhatsApp qui recevra les alertes.");
+    throw new HttpError(400, "Renseignez d'abord le numéro WhatsApp qui recevra les alertes.");
   }
   return prisma.alertSettings.update({ where: { id: "default" }, data });
 }

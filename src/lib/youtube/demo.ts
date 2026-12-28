@@ -261,8 +261,8 @@ export async function seedYoutubeDemo(now = Date.now()): Promise<void> {
   await prisma.youtubeIdea.createMany({
     data: [
       { dedupKey: "demo:1", source: "COMPETITOR", title: "J'ai laissé une IA gérer mon business pendant 30 jours", detail: "IA Facile (démo) · ×6,2 par rapport à ses vidéos habituelles · 61 000 vues", score: 78, channelRef: ownedId },
-      { dedupKey: "demo:2", source: "SEARCH", title: "Une vidéo dédiée à « claude code »", detail: "Cette recherche YouTube t'a amené 3 200 vues en 28 jours sans vidéo pensée pour elle.", score: 72, channelRef: ownedId },
-      { dedupKey: "demo:3", source: "COMMENT", title: "Tu peux faire une vidéo sur comment connecter Claude à WhatsApp ?", detail: "Question de Mariam K. (14 j'aime) : si plusieurs personnes la partagent, elle mérite une vidéo.", score: 90, channelRef: ownedId },
+      { dedupKey: "demo:2", source: "SEARCH", title: "Une vidéo dédiée à « claude code »", detail: "Cette recherche YouTube vous a amené 3 200 vues en 28 jours sans vidéo pensée pour elle.", score: 72, channelRef: ownedId },
+      { dedupKey: "demo:3", source: "COMMENT", title: "Pourriez-vous faire une vidéo sur comment connecter Claude à WhatsApp ?", detail: "Question de Mariam K. (14 j'aime) : si plusieurs personnes la partagent, elle mérite une vidéo.", score: 90, channelRef: ownedId },
       { dedupKey: "demo:4", source: "COMPETITOR", title: "5 automatisations qui m'économisent 10 h par semaine", detail: "Le Codeur Pressé (démo) · ×3,4 par rapport à ses vidéos habituelles · 10 500 vues", score: 51, channelRef: ownedId },
     ],
   });

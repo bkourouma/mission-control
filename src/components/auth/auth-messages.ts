@@ -41,6 +41,15 @@ export function loginFailure(status: number, message: string | undefined, onCode
   return { title: "La connexion n'a pas abouti", hint: unexpectedHint(status) };
 }
 
+/** Échec de /api/auth/2fa/begin (préparation du QR code) : mal réglée, indisponible ou code imprévu. */
+export function setupFailure(status: number, message: string | undefined): string {
+  if (isMisconfigured(status, message)) return `${MISCONFIGURED_TITLE} ${misconfiguredHint(status)}`;
+  if (status === 503) return `${UNAVAILABLE_TITLE} ${UNAVAILABLE_HINT}`;
+  // Réponse acceptée mais sans QR code : pas de code d'erreur à donner.
+  if (status < 400) return "Impossible de préparer l'activation. Réessayez dans un instant.";
+  return `Impossible de préparer l'activation. ${unexpectedHint(status)}`;
+}
+
 /** Échec de /api/auth/2fa/confirm : code refusé, session expirée, blocage ou panne. */
 export function confirmFailure(status: number, message: string | undefined): string {
   // Les 400 « Code incorrect… » et « Saisis le code à 6 chiffres. » parlent du code ; les autres 400 non.

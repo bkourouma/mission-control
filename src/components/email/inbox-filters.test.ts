@@ -6,6 +6,8 @@ import {
   movedSelection,
   OPEN_DIALOG,
   priorityButtonLabel,
+  DRAFT_OPEN,
+  rememberFailure,
   selectionAfterArchive,
   SHORTCUT_IGNORE,
   shortcutBlocked,
@@ -69,6 +71,11 @@ describe("raccourcis globaux", () => {
     expect(shortcutBlocked(button, doc(false))).toBe(true);
   });
 
+  it("sont muets tant qu'une réponse non vide est ouverte, focus hors du formulaire compris", () => {
+    const draft = { querySelector: (s: string) => (s === DRAFT_OPEN ? {} : null) };
+    expect(shortcutBlocked(target(false), draft)).toBe(true);
+  });
+
   it("sont muets pendant une saisie ou avec un dialogue ouvert", () => {
     expect(shortcutBlocked(target(false), doc(false))).toBe(false);
     expect(shortcutBlocked(target(true), doc(false))).toBe(true);
@@ -82,5 +89,25 @@ describe("page suivante", () => {
     expect(canLoadMore(true, false, true)).toBe(false);
     expect(canLoadMore(true, true, false)).toBe(false);
     expect(canLoadMore(false, false, false)).toBe(false);
+  });
+});
+
+describe("échec retenu (premier chargement et page suivante)", () => {
+  const failed = rememberFailure(null, "k", 1, "");
+
+  it("reste quand l'actualisation périodique efface l'erreur", () => {
+    expect(failed).not.toBeNull();
+    expect(rememberFailure(failed, "k", 1, null)).toBe(failed);
+    expect(rememberFailure(failed, "k", 1, "")).toBe(failed); // même objet : pas de boucle de rendu
+  });
+
+  it("s'efface quand la page arrive ou que les filtres changent", () => {
+    expect(rememberFailure(failed, "k", 2, null)).toBeNull();
+    expect(rememberFailure(failed, "autre", 1, null)).toBeNull();
+  });
+
+  it("retient le dernier message", () => {
+    expect(rememberFailure(failed, "k", 1, "coupure")?.message).toBe("coupure");
+    expect(rememberFailure(null, "k", 0, null)).toBeNull();
   });
 });

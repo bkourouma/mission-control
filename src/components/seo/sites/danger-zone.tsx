@@ -1,5 +1,8 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
+import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet, useMounted } from "@/components/use-element-actions";
 import { Archive, ArchiveRestore, Loader2, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -70,7 +73,7 @@ export function SiteArchiveSection({ site }: { site: SiteRef }) {
           description="L'historique est conservé, mais plus aucune mise à jour n'aura lieu. Vous pourrez le désarchiver à tout moment."
           confirmLabel="Archiver le site"
           onConfirm={toggle}
-          errorMessage={(err) => (err as Error).message}
+          errorMessage={failureMessage("L'archivage du site a échoué.")}
         />
       )}
     </div>
@@ -85,6 +88,10 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmed = isDeleteConfirmed(typed, site.domain);
+  const key = `site:${site.id}`;
+  const deleting = useElementBusy(key);
+  useElementSheet(key, () => router.push("/seo"));
+  const mounted = useMounted();
 
   const onOpenChange = (next: boolean) => {
     if (busy) return;
@@ -96,17 +103,18 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
   };
 
   const remove = async () => {
-    if (!confirmed) return;
+    if (!confirmed || deleting) return;
     setBusy(true);
     setError(null);
     try {
-      await api(`/api/seo/sites/${site.id}`, { method: "DELETE" });
+      await elementActions.run(key, () => api(`/api/seo/sites/${site.id}`, { method: "DELETE" }));
       toast.success(`Site ${site.domain} supprimé`);
-      router.push("/seo");
+      elementActions.leave(key); // pas de redirection si l'utilisateur est déjà parti
       router.refresh();
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
+      if (!mounted.current) toast.error(failureMessage("La suppression du site a échoué.")(err));
     }
   };
 
@@ -163,6 +171,11 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
                 disabled={busy}
               />
             </div>
+            {deleting && !busy && (
+              <p role="status" className="text-sm text-muted-foreground">
+                La suppression de ce site est déjà en cours.
+              </p>
+            )}
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -172,8 +185,8 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
               <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
                 Annuler
               </Button>
-              <Button type="submit" variant="destructive" disabled={!confirmed || busy}>
-                {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
+              <Button type="submit" variant="destructive" disabled={!confirmed || busy || deleting}>
+                {busy || deleting ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
                 Supprimer définitivement
               </Button>
             </DialogFooter>

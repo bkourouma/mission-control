@@ -154,7 +154,7 @@ describe("lancement", () => {
 
   it("rédige l'alerte avec le chiffre, la comparaison, le conseil et le lien", () => {
     const text = launchAlertText({ kind: "OWNED", channel: "@moi", title: "Ma vidéo", videoId: "abc", hours: 6, views: 1200, baseline: 400, verdict: "rocket", ratio: 3, appUrl: "https://mc.test/" });
-    expect(text.split("\n")[0]).toBe("🚀 « Ma vidéo » décolle : 1\u202f200 vues en 6 h (×3 ta normale de 400)");
+    expect(text.split("\n")[0]).toBe("🚀 « Ma vidéo » décolle : 1\u202f200 vues en 6 h (×3 votre normale de 400)");
     expect(text).toContain("https://mc.test/youtube/videos/abc");
   });
 });

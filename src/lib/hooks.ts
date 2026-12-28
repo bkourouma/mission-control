@@ -53,9 +53,9 @@ export function useEmailPatch() {
     onSuccess: (_data, { patch }) => {
       if (patch.archived) toast.success("Message archivé");
     },
-    onError: (err, _vars, ctx) => {
+    onError: (err, { patch }, ctx) => {
       ctx?.snapshot.forEach(([key, data]) => qc.setQueryData(key, data));
-      toast.error(err.message);
+      toast.error(patch.archived ? `L'archivage a échoué : ${err.message}` : err.message);
     },
     onSettled: (_data, _err, { id }) => {
       void qc.invalidateQueries({ queryKey: ["emails"] });

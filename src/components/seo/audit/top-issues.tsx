@@ -35,7 +35,7 @@ export function TopIssues({
   const rows = topIssues(issues, limit);
 
   return (
-    <section className={cn("flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4", className)} aria-label={title}>
+    <section className={cn("@container flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4", className)} aria-label={title}>
       <div>
         <h3 className="type-card-title">{title}</h3>
         {rows.length > 0 && <p className="type-caption text-muted-foreground">Les plus graves d&apos;abord : commencez par le haut de la liste.</p>}
@@ -55,7 +55,7 @@ export function TopIssues({
               <li
                 key={row.checkId}
                 className={cn(
-                  "relative flex flex-col gap-2 py-3 first:pt-0 last:pb-0 lg:flex-row lg:items-start lg:gap-4",
+                  "relative flex flex-col gap-2 py-3 first:pt-0 last:pb-0 @3xl:flex-row @3xl:items-start @3xl:gap-4",
                   (hrefFor || onSelect) && "transition-colors hover:bg-muted/40",
                 )}
               >
@@ -88,7 +88,7 @@ export function TopIssues({
                     )}
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 lg:shrink-0 lg:justify-end">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 @3xl:shrink-0 @3xl:justify-end">
                   <span className="text-sm text-muted-foreground tabular-nums">{pagesText(row)}</span>
                   <span
                     className="text-xs text-muted-foreground tabular-nums"

@@ -113,6 +113,9 @@ export function DataTable<T>({
   );
   const info = paginate(processed.length, page, pageSize);
   const visible = processed.slice(info.start, info.end);
+  // Tout tient sur une page : ni changement de page ni choix du nombre de lignes. Comparé aussi à la valeur
+  // d'origine pour qu'on puisse toujours revenir d'un choix plus grand (50 lignes) au découpage initial.
+  const paginated = processed.length > Math.min(pageSize, initialPageSize);
 
   function toggleSort(column: DataColumn<T>) {
     setPage(1);
@@ -337,52 +340,54 @@ export function DataTable<T>({
           <p aria-live="polite" className="tabular-nums">
             {nf.format(info.start + 1)}–{nf.format(info.end)} sur {nf.format(info.total)}
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5">
-              Lignes par page
-              <NativeSelect
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                }}
-                className="h-7 w-auto pr-1 text-xs pointer-coarse:h-11"
-              >
-                {(PAGE_SIZES.includes(initialPageSize) ? PAGE_SIZES : [...PAGE_SIZES, initialPageSize].sort((a, b) => a - b)).map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                className="pointer-coarse:size-11"
-                aria-label="Page précédente"
-                disabled={info.page <= 1}
-                onClick={() => setPage(info.page - 1)}
-              >
-                <ChevronLeft aria-hidden />
-              </Button>
-              <span className="min-w-16 text-center tabular-nums" aria-live="polite">
-                {info.page} / {info.pageCount}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                className="pointer-coarse:size-11"
-                aria-label="Page suivante"
-                disabled={info.page >= info.pageCount}
-                onClick={() => setPage(info.page + 1)}
-              >
-                <ChevronRight aria-hidden />
-              </Button>
+          {paginated ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5">
+                Lignes par page
+                <NativeSelect
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                  }}
+                  className="h-7 w-auto pr-1 text-xs pointer-coarse:h-11"
+                >
+                  {(PAGE_SIZES.includes(initialPageSize) ? PAGE_SIZES : [...PAGE_SIZES, initialPageSize].sort((a, b) => a - b)).map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </label>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  className="pointer-coarse:size-11"
+                  aria-label="Page précédente"
+                  disabled={info.page <= 1}
+                  onClick={() => setPage(info.page - 1)}
+                >
+                  <ChevronLeft aria-hidden />
+                </Button>
+                <span className="min-w-16 text-center tabular-nums" aria-live="polite">
+                  {info.page} / {info.pageCount}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  className="pointer-coarse:size-11"
+                  aria-label="Page suivante"
+                  disabled={info.page >= info.pageCount}
+                  onClick={() => setPage(info.page + 1)}
+                >
+                  <ChevronRight aria-hidden />
+                </Button>
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -1,5 +1,8 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
+import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet } from "@/components/use-element-actions";
 import { CalendarDays, Download, Ellipsis, MapPin, Package, Pencil, Send, Target, Trash2, UserCheck, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -32,6 +35,9 @@ export function EventDetailView({ id }: { id: string }) {
   const [closeOpen, setCloseOpen] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const key = `event:${id}`;
+  const deleting = useElementBusy(key);
+  useElementSheet(key, () => router.push("/events"));
 
   if (isPending) {
     return (
@@ -79,9 +85,9 @@ export function EventDetailView({ id }: { id: string }) {
   };
 
   const deleteEvent = async () => {
-    await api(`/api/events/${event.id}`, { method: "DELETE" });
+    await elementActions.run(key, () => api(`/api/events/${event.id}`, { method: "DELETE" }));
     toast.success("Événement supprimé");
-    router.push("/events");
+    elementActions.leave(key); // pas de redirection si l'utilisateur est déjà parti
     invalidate();
   };
 
@@ -194,7 +200,7 @@ export function EventDetailView({ id }: { id: string }) {
         description="L'événement passera en « Terminé ». Les invités confirmés qui n'ont pas été pointés présents seront automatiquement marqués comme absents."
         confirmLabel="Clôturer définitivement"
         onConfirm={closeEvent}
-        errorMessage={(e) => (e as Error).message}
+        errorMessage={failureMessage("La clôture de l'événement a échoué.")}
       />
       <ConfirmDialog
         open={deleteOpen}
@@ -204,8 +210,15 @@ export function EventDetailView({ id }: { id: string }) {
         confirmLabel="Supprimer l'événement"
         destructive
         onConfirm={deleteEvent}
-        errorMessage={(e) => (e as Error).message}
-      />
+        errorMessage={failureMessage("La suppression de l'événement a échoué.")}
+        confirmDisabled={deleting}
+      >
+        {deleting && (
+          <p role="status" className="type-caption text-muted-foreground">
+            La suppression de cet événement est en cours.
+          </p>
+        )}
+      </ConfirmDialog>
     </Page>
   );
 }

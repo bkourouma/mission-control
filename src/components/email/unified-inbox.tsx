@@ -5,7 +5,7 @@ import { ChevronDown, CircleX, Inbox, Loader2, RefreshCw, Search, TriangleAlert,
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmailRow } from "@/components/email/email-row";
-import { canLoadMore, countActiveFilters, movedSelection, priorityButtonLabel, selectionAfterArchive, shortcutBlocked } from "@/components/email/inbox-filters";
+import { canLoadMore, countActiveFilters, movedSelection, priorityButtonLabel, rememberFailure, selectionAfterArchive, shortcutBlocked, type FailureMemory } from "@/components/email/inbox-filters";
 import { ShortcutHelp } from "@/components/email/keyboard-shortcuts";
 import { PRIORITY_LABEL } from "@/components/email/priority-badge";
 import { ArchiveConfirm } from "@/components/email/quick-actions";
@@ -138,9 +138,15 @@ export function UnifiedInbox({ initial = {} }: { initial?: InboxInitial }) {
   // l'erreur de react-query et relancerait sinon le chargement toute seule.
   const listKey = JSON.stringify(queryKey);
   const pageCount = list.data?.pages.length ?? 0;
-  const [failedMore, setFailedMore] = useState<{ key: string; pages: number } | null>(null);
-  const loadMoreFailed = isFetchNextPageError || (failedMore?.key === listKey && failedMore.pages === pageCount);
-  if (isFetchNextPageError && (failedMore?.key !== listKey || failedMore.pages !== pageCount)) setFailedMore({ key: listKey, pages: pageCount });
+  const [failedMore, setFailedMore] = useState<FailureMemory>(null);
+  const moreFailure = rememberFailure(failedMore, listKey, pageCount, isFetchNextPageError ? "" : null);
+  if (moreFailure !== failedMore) setFailedMore(moreFailure);
+  const loadMoreFailed = moreFailure !== null;
+  // Même chose pour le premier chargement : sans données, chaque nouvelle tentative remet react-query « en attente »
+  // et le squelette remplacerait l'erreur toutes les 20 s.
+  const [failedFirst, setFailedFirst] = useState<FailureMemory>(null);
+  const firstFailure = rememberFailure(failedFirst, listKey, pageCount, list.error && !items.length ? list.error.message : null);
+  if (firstFailure !== failedFirst) setFailedFirst(firstFailure);
   useEffect(() => {
     const el = sentinel.current;
     if (!el) return;
@@ -337,7 +343,7 @@ export function UnifiedInbox({ initial = {} }: { initial?: InboxInitial }) {
           className={cn("flex w-full shrink-0 flex-col border-r border-border lg:w-[24rem] xl:w-[28rem]", selectedId && "hidden lg:flex")}
         >
           <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto" aria-busy={list.isLoading || undefined}>
-            {list.isLoading ? (
+            {list.isLoading && !firstFailure ? (
               <div role="status" aria-label="Chargement des messages">
                 {Array.from({ length: 7 }, (_, i) => (
                   <div key={i} className="space-y-2 border-b border-border/60 py-2.5 pr-3 pl-8">
@@ -350,11 +356,11 @@ export function UnifiedInbox({ initial = {} }: { initial?: InboxInitial }) {
                   </div>
                 ))}
               </div>
-            ) : list.error && !items.length ? (
+            ) : firstFailure ? (
               <ErrorState
                 className="m-3"
                 title="Impossible de charger les messages"
-                description={list.error.message || "Vérifiez votre connexion, puis réessayez."}
+                description={firstFailure.message || "Vérifiez votre connexion, puis réessayez."}
                 onRetry={() => void list.refetch()}
                 retrying={list.isFetching}
               />

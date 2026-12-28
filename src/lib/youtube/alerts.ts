@@ -34,19 +34,19 @@ const CHECKPOINT_WINDOW_H = 6;
 const link = (appUrl: string, path: string) => `${appUrl.replace(/\/+$/, "")}${path}`;
 
 const OWNED_TIPS: Partial<Record<LaunchVerdict, string>> = {
-  rocket: "Profite de la vague : épingle un commentaire avec une question, réponds vite aux premiers commentaires et partage-la (communauté, WhatsApp, LinkedIn).",
-  above: "Bon départ : réponds aux commentaires pour entretenir l'élan.",
-  below: "Départ timide : vérifie le taux de clic dans YouTube Studio et lance « Tester et comparer » avec une autre miniature ou un autre titre.",
-  stalled: "La vidéo cale : change la miniature et le titre maintenant (les premières 48 h comptent le plus), puis partage-la à ta communauté.",
+  rocket: "Profitez de la vague : épinglez un commentaire avec une question, répondez vite aux premiers commentaires et partagez-la (communauté, WhatsApp, LinkedIn).",
+  above: "Bon départ : répondez aux commentaires pour entretenir l'élan.",
+  below: "Départ timide : vérifiez le taux de clic dans YouTube Studio et lancez « Tester et comparer » avec une autre miniature ou un autre titre.",
+  stalled: "La vidéo cale : changez la miniature et le titre maintenant (les premières 48 h comptent le plus), puis partagez-la à votre communauté.",
 };
 
 export function launchAlertText(o: { kind: "OWNED" | "COMPETITOR"; channel: string; title: string; videoId: string; hours: number; views: number; baseline: number; verdict: LaunchVerdict; ratio: number; appUrl: string }): string {
   const head = o.kind === "OWNED"
     ? o.verdict === "rocket" || o.verdict === "above"
-      ? `🚀 « ${o.title} » décolle : ${formatBig(o.views)} vues en ${o.hours} h (${formatRatio(o.ratio)} ta normale de ${formatBig(Math.round(o.baseline))})`
-      : `📉 « ${o.title} » cale : ${formatBig(o.views)} vues en ${o.hours} h (${formatRatio(o.ratio)} ta normale de ${formatBig(Math.round(o.baseline))})`
+      ? `🚀 « ${o.title} » décolle : ${formatBig(o.views)} vues en ${o.hours} h (${formatRatio(o.ratio)} votre normale de ${formatBig(Math.round(o.baseline))})`
+      : `📉 « ${o.title} » cale : ${formatBig(o.views)} vues en ${o.hours} h (${formatRatio(o.ratio)} votre normale de ${formatBig(Math.round(o.baseline))})`
     : `👀 ${o.channel} : « ${o.title} » explose — ${formatBig(o.views)} vues en ${o.hours} h (${formatRatio(o.ratio)} sa normale)`;
-  const tip = o.kind === "OWNED" ? OWNED_TIPS[o.verdict] : "Sujet à étudier : il est ajouté à ta réserve d'idées.";
+  const tip = o.kind === "OWNED" ? OWNED_TIPS[o.verdict] : "Sujet à étudier : il est ajouté à votre réserve d'idées.";
   return [head, tip, link(o.appUrl, `/youtube/videos/${o.videoId}`)].filter(Boolean).join("\n");
 }
 

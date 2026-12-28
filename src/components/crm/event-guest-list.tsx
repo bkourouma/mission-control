@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { Check, Copy, Ellipsis, ExternalLink, Trash2, UserCheck, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -206,7 +207,7 @@ export function EventGuestList({ eventId, guests, onAdd }: { eventId: string; gu
         confirmLabel="Retirer"
         destructive
         onConfirm={remove}
-        errorMessage={(e) => (e as Error).message}
+        errorMessage={failureMessage("Le retrait de l'invité a échoué.")}
       />
     </section>
   );

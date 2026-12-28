@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { Loader2, Pencil, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -173,7 +174,7 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
           description="La suppression est définitive. L'audit sera recalculé sans ce contrôle."
           confirmLabel="Supprimer le contrôle"
           onConfirm={remove}
-          errorMessage={(e) => (e instanceof Error ? e.message : "La suppression a échoué. Réessayez.")}
+          errorMessage={failureMessage("La suppression du contrôle a échoué.")}
         />
       </div>
     </li>

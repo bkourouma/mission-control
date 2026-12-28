@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { CalendarDays, Pencil, Plus, Target, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -131,7 +132,7 @@ export function CampaignsListView() {
         confirmLabel="Supprimer la campagne"
         destructive
         onConfirm={handleDelete}
-        errorMessage={(e) => (e as Error).message}
+        errorMessage={failureMessage("La suppression de la campagne a échoué.")}
       />
     </Page>
   );

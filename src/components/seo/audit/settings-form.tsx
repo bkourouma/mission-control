@@ -43,9 +43,11 @@ const deux = (n: number) => String(n).padStart(2, "0");
 /** Avertissement visible (rendu JavaScript, robots.txt). */
 function Warning({ children }: { children: ReactNode }) {
   return (
-    <Alert variant="warning" role="none">
-      {children}
-    </Alert>
+    <div role="note">
+      <Alert variant="warning" role="none">
+        {children}
+      </Alert>
+    </div>
   );
 }
 

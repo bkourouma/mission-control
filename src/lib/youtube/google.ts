@@ -25,7 +25,7 @@ export const REACH_REPORT_TYPE = "channel_reach_basic_a1";
 export function createYoutubeOAuthClient(): OAuth2Client {
   const env = getEnv();
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-    throw new Error("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET manquants dans .env (voir docs/YOUTUBE.md).");
+    throw new Error("Réglage du serveur manquant : identifiants Google (voir docs/YOUTUBE.md).");
   }
   return new OAuth2Client({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: `${env.APP_URL}/api/oauth/youtube/callback` });
 }
@@ -47,15 +47,15 @@ export function explainYoutubeError(err: unknown): HttpError {
   const text = `${e?.message ?? ""} ${reason}`;
 
   if (/invalid_grant|token has been expired or revoked|invalid_client|unauthorized_client/i.test(text) || status === 401) {
-    return new YoutubeAuthError("Google refuse l'accès à cette chaîne (autorisation retirée ou expirée). Reconnecte la chaîne depuis la page YouTube.");
+    return new YoutubeAuthError("Google refuse l'accès à cette chaîne (autorisation retirée ou expirée). Reconnectez la chaîne depuis la page YouTube.");
   }
   if (status === 403 && /accessnotconfigured|service_disabled|has not been used|is disabled/i.test(text)) {
     const api = /analytics/i.test(text) ? "YouTube Analytics API" : /reporting/i.test(text) ? "YouTube Reporting API" : "YouTube Data API v3";
     return new HttpError(502, `L'API « ${api} » n'est pas activée dans le projet Google Cloud : APIs et services → Bibliothèque → ${api} → Activer.`);
   }
   if (status === 403 && /quota/i.test(text)) return new HttpError(429, "Le quota quotidien de l'API YouTube est atteint : les chiffres reviendront demain (minuit, heure du Pacifique).");
-  if (status === 403 && /insufficient|scope|permission/i.test(text)) return new HttpError(403, "Cette chaîne n'a pas donné l'autorisation nécessaire : reconnecte-la et coche toutes les cases sur l'écran Google.");
-  if (status === 429 || /ratelimit/i.test(text)) return new HttpError(429, "Google limite le nombre de requêtes : réessaie dans une minute.");
+  if (status === 403 && /insufficient|scope|permission/i.test(text)) return new HttpError(403, "Cette chaîne n'a pas donné l'autorisation nécessaire : reconnectez-la et cochez toutes les cases sur l'écran Google.");
+  if (status === 429 || /ratelimit/i.test(text)) return new HttpError(429, "Google limite le nombre de requêtes : réessayez dans une minute.");
   if (status === 404) return new HttpError(404, "YouTube ne trouve pas cet élément (supprimé ou privé ?).");
   if (status === 400) return new HttpError(502, `YouTube a refusé la requête${typeof detail === "object" && detail?.message ? ` : ${detail.message}` : "."}`);
   if (!Number.isFinite(status) && /enotfound|etimedout|econnrefused|econnreset|network|timeout|socket/i.test(`${e?.code ?? ""} ${text}`)) {
@@ -163,7 +163,7 @@ const CHANNEL_PARTS = "snippet,statistics,contentDetails";
 export async function fetchMyChannel(client: YoutubeClient): Promise<ChannelInfo> {
   const res = await client.request<{ items?: ApiChannel[] }>("GET", `${DATA}/channels?${qs({ part: CHANNEL_PARTS, mine: "true" })}`);
   const c = res.items?.[0];
-  if (!c) throw new HttpError(400, "Ce compte Google n'a pas de chaîne YouTube. Sur l'écran Google, choisis le compte (ou le compte de marque) qui possède la chaîne.");
+  if (!c) throw new HttpError(400, "Ce compte Google n'a pas de chaîne YouTube. Sur l'écran Google, choisissez le compte (ou le compte de marque) qui possède la chaîne.");
   return toChannelInfo(c);
 }
 

@@ -21,16 +21,16 @@ export async function GET(req: NextRequest) {
   const state = q.get("state");
   const code = q.get("code");
   const saved = req.cookies.get(YT_OAUTH_COOKIE)?.value;
-  if (!code || !state || !saved || !safeEqual(state, saved)) return back({ error: "Session de connexion expirée ou invalide. Recommence la connexion de la chaîne." });
+  if (!code || !state || !saved || !safeEqual(state, saved)) return back({ error: "Session de connexion expirée ou invalide. Recommencez la connexion de la chaîne." });
 
   try {
     const { tokens } = await createYoutubeOAuthClient().getToken(code);
     if (!tokens.refresh_token) {
-      return back({ error: "Google n'a pas fourni de jeton de longue durée. Retire l'accès de Mission Control dans ton compte Google (myaccount.google.com/permissions) puis réessaie." });
+      return back({ error: "Google n'a pas fourni d'autorisation de longue durée. Retirez l'accès de Mission Control dans votre compte Google (myaccount.google.com/permissions), puis réessayez." });
     }
     const scopes = tokens.scope ?? "";
     if (!scopes.includes("yt-analytics.readonly") || !/auth\/youtube(\.readonly|\.force-ssl)?(\s|$)/.test(scopes)) {
-      return back({ error: "Il manque des autorisations : sur l'écran Google, coche toutes les cases (YouTube et YouTube Analytics)." });
+      return back({ error: "Il manque des autorisations : sur l'écran Google, cochez toutes les cases (YouTube et YouTube Analytics)." });
     }
     const info = await fetchMyChannel(createYoutubeClient(tokens.refresh_token));
     const channel = await upsertOwnedChannel(info, tokens.refresh_token, scopes);

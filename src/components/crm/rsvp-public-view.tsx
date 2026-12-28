@@ -299,7 +299,7 @@ export function RsvpPublicView({ token }: { token: string }) {
         confirmLabel="Me désinscrire"
         destructive
         onConfirm={handleOptOut}
-        errorMessage={publicErrorMessage}
+        errorMessage={(err) => `La désinscription a échoué. ${publicErrorMessage(err)}`}
       />
     </Shell>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { Rocket } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -36,7 +37,7 @@ const withCurrent = <T extends number>(values: readonly T[], current: number): n
 
 /**
  * Pilote automatique : Claude analyse le site à intervalle régulier puis ouvre des pull requests pour ses meilleures
- * recommandations, sans clic. Jamais de fusion : chaque PR attend une relecture. Désactivé tant qu'on ne l'allume pas.
+ * recommandations, sans clic. Le pilote ne fusionne jamais lui-même (le dépôt du site peut toutefois le faire). Désactivé tant qu'on ne l'allume pas.
  */
 export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
   const { data, isPending, isFetching, refetch } = useAutopilot(siteId);
@@ -44,18 +45,18 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
   const [saving, setSaving] = useState(false);
   const [confirmPause, setConfirmPause] = useState(false);
 
-  const save = async (patch: Partial<Pick<AutopilotDto, "enabled" | "intervalDays" | "maxPerAnalysis" | "maxOpenPrs" | "monthlyBudgetUsd">>) => {
+  /** Laisse remonter l'échec : la confirmation de mise en pause l'affiche elle-même. */
+  const apply = async (patch: Partial<Pick<AutopilotDto, "enabled" | "intervalDays" | "maxPerAnalysis" | "maxOpenPrs" | "monthlyBudgetUsd">>) => {
     setSaving(true);
     try {
       await api<AutopilotDto>(`/api/analytics/${siteId}/autopilot`, { method: "PUT", body: patch });
       invalidate(siteId);
       if (patch.enabled !== undefined) toast.success(patch.enabled ? "Pilote automatique activé" : "Pilote automatique en pause");
-    } catch (err) {
-      toast.error((err as Error).message);
     } finally {
       setSaving(false);
     }
   };
+  const save = (patch: Parameters<typeof apply>[0]) => apply(patch).catch((err) => void toast.error((err as Error).message));
 
   if (isPending) {
     return (
@@ -77,7 +78,7 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
             <Rocket className="size-4 text-muted-foreground" aria-hidden /> Activer le pilote automatique
           </Label>
           <p id="autopilot-help" className="text-xs text-muted-foreground">
-            Claude analyse ce site à intervalle régulier, puis ouvre des propositions de modification (PR) pour ses meilleures recommandations. Rien n&apos;est fusionné ni mis en ligne sans votre relecture.
+            Claude analyse ce site à intervalle régulier, puis ouvre des propositions de modification (PR) pour ses meilleures recommandations. Rien n&apos;est fusionné ni mis en ligne sans votre relecture, sauf si le dépôt du site fusionne automatiquement.
           </p>
         </div>
         <Switch id="autopilot-on" aria-describedby="autopilot-help" checked={data.enabled} disabled={saving || blocked} onCheckedChange={(enabled) => (enabled ? void save({ enabled }) : setConfirmPause(true))} />
@@ -89,7 +90,8 @@ export function SeoAutopilotPanel({ siteId }: { siteId: string }) {
         title="Mettre le pilote automatique en pause ?"
         description="Claude n'analysera plus ce site tout seul. Vous pourrez réactiver le pilote à tout moment."
         confirmLabel="Mettre en pause"
-        onConfirm={() => save({ enabled: false })}
+        errorMessage={failureMessage("La mise en pause du pilote automatique a échoué.")}
+        onConfirm={() => apply({ enabled: false })}
       />
 
       {blocked && <Alert variant="info">Choisissez d&apos;abord le dépôt du code de ce site ci-dessus : c&apos;est là que les propositions de modification (PR) seront ouvertes.</Alert>}

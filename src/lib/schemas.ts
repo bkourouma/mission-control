@@ -14,7 +14,7 @@ const host = z
 export const serverSchema = z.object({ host, port, secure: z.boolean() });
 
 export const imapAccountSchema = z.object({
-  label: z.string().trim().min(1, "Donne un nom au compte").max(60),
+  label: z.string().trim().min(1, "Donnez un nom au compte").max(60),
   email: z.email("Adresse email invalide").transform((s) => s.toLowerCase()),
   /** Par défaut, l'adresse email complète. */
   username: z.string().trim().min(1).max(200).optional(),
@@ -52,7 +52,7 @@ export const accountPatchSchema = z
 export type AccountPatch = z.infer<typeof accountPatchSchema>;
 
 export const replySchema = z.object({
-  to: z.array(z.email("Adresse de destinataire invalide")).min(1, "Indique au moins un destinataire").max(20),
+  to: z.array(z.email("Adresse de destinataire invalide")).min(1, "Indiquez au moins un destinataire").max(20),
   cc: z.array(z.email("Adresse en copie invalide")).max(20).default([]),
   subject: z.string().trim().min(1, "L'objet est vide").max(300),
   text: z.string().trim().min(1, "Le message est vide").max(50_000),
@@ -136,7 +136,7 @@ const repoName = z
   .transform((s) => normalizeRepoName(s) as string);
 
 export const projectCreateSchema = z.object({
-  name: z.string().trim().min(1, "Donne un nom au projet").max(80),
+  name: z.string().trim().min(1, "Donnez un nom au projet").max(80),
   description: z.string().trim().max(500).optional(),
   color: color.optional(),
   /** Dépôts GitHub suivis pour ce projet. */
@@ -211,7 +211,7 @@ export const repoIngestSchema = z.object({
 export type RepoIngest = z.infer<typeof repoIngestSchema>;
 
 export const cardCreateSchema = z.object({
-  title: z.string().trim().min(1, "Donne un titre à la tâche").max(200),
+  title: z.string().trim().min(1, "Donnez un titre à la tâche").max(200),
   description: z.string().max(4000).nullish(),
   status: cardStatus.optional(),
   priority: priority.optional(),
@@ -294,7 +294,7 @@ export const runCreateSchema = z
     title: z.string().trim().max(200).optional(),
     body: z.string().trim().max(10_000).optional(),
   })
-  .refine((v) => v.issueNumber !== undefined || !!v.title, { error: "Indique le numéro d'une issue existante, ou le titre d'une nouvelle issue.", path: ["title"] });
+  .refine((v) => v.issueNumber !== undefined || !!v.title, { error: "Indiquez le numéro d'une issue existante, ou le titre d'une nouvelle issue.", path: ["title"] });
 export type RunCreate = z.infer<typeof runCreateSchema>;
 
 const httpUrl = z.string().max(500).regex(/^https?:\/\//i, "Adresse http(s) attendue");

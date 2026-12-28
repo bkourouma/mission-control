@@ -117,3 +117,21 @@ describe("Progress, Avatar, Kbd", () => {
     expect(html(h(Kbd, null, "K"))).toMatch(/<kbd[^>]*>K<\/kbd>/);
   });
 });
+
+describe("options de FilterBar et troncature du fil d'Ariane", () => {
+  it("wrap remplace le défilement ; searchFullWidth élargit la recherche sur téléphone ; rien par défaut", () => {
+    const props = { search: h("input"), filters: h("button", null, "Tous") };
+    const plain = html(h(FilterBar, props));
+    expect(plain).not.toContain("max-sm:basis-full");
+    const out = html(h(FilterBar, { ...props, wrap: true, searchFullWidth: true }));
+    expect(out).toContain("flex-wrap items-center gap-2 *:max-w-full");
+    expect(out).not.toContain("no-scrollbar");
+    expect(out).toContain("max-sm:basis-full");
+  });
+  it("texte complet en title, étape intermédiaire tronquée, page courante entière", () => {
+    const out = html(h(Breadcrumb, { items: [{ label: "Un site au nom très long", href: "/a" }, { label: "Page courante" }] }));
+    expect(out).toContain('title="Un site au nom très long"');
+    expect(out).toContain('<span class="truncate">Un site au nom très long</span>');
+    expect(out).toContain('title="Page courante"');
+  });
+});

@@ -2,6 +2,8 @@
 
 import { X } from "lucide-react";
 import { useId, useState, type KeyboardEvent } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { MAX_TAGS, addTags, removeTag, removedTagAnnouncement, tagAnnouncement } from "./lists-logic";
 
@@ -69,35 +71,32 @@ export function TagEditor({
       <label htmlFor={inputId} className="text-sm font-medium">
         {label}
       </label>
-      <div
-        className={cn(
-          "flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border bg-transparent px-2 py-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30",
-          shownError ? "border-destructive" : "border-input",
-          disabled && "opacity-50",
-        )}
-      >
+      {tags.length > 0 && (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {tags.map((tag) => (
-          <span key={tag} className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-border bg-muted px-1.5 py-0.5 text-xs">
+          <Badge key={tag} variant="secondary" className="h-auto max-w-full min-w-0 gap-1 py-0.5 whitespace-normal">
             <span className="min-w-0 break-all">{tag}</span>
             <button
               type="button"
               aria-label={`Retirer l’étiquette ${tag}`}
               disabled={disabled}
               onClick={() => remove(tag)}
-              className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:size-8"
+              className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:-my-2 pointer-coarse:size-11"
             >
               <X className="size-3" aria-hidden />
             </button>
-          </span>
+          </Badge>
         ))}
-        <input
+        </div>
+      )}
+        <Input
           id={inputId}
           type="text"
           value={draft}
           disabled={disabled}
           autoComplete="off"
           enterKeyHint="enter"
-          placeholder={tags.length === 0 ? "Ex. : priorité" : ""}
+          placeholder={tags.length === 0 ? "Ex. : priorité" : "Ajouter une étiquette"}
           aria-invalid={shownError ? true : undefined}
           aria-describedby={shownError ? `${hintId} ${errorId}` : hintId}
           onChange={(e) => {
@@ -111,9 +110,7 @@ export function TagEditor({
           }}
           onKeyDown={onKeyDown}
           onBlur={() => commit(draft)}
-          className="h-7 min-w-24 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground pointer-coarse:h-9"
         />
-      </div>
       <p id={hintId} className="text-xs text-muted-foreground">
         Entrée ou virgule pour ajouter · {tags.length} / {max}
       </p>

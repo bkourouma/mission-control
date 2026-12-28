@@ -18,6 +18,7 @@ import {
 } from "@/lib/seo/keywords-research/types";
 import { dataDateLabel } from "./keyword-format";
 import type { KeywordExportRequest } from "./api-types";
+import { masked, plainMessage } from "@/components/seo/ai-visibility/masked-message";
 
 export { MAX_LIST_NAME_LENGTH, MAX_NOTE_LENGTH, MAX_TAGS, MAX_TAG_LENGTH };
 
@@ -126,16 +127,18 @@ export type ListErrorView = { field: "name"; message: string } | { field: "gener
 export function describeListError(error: unknown): ListErrorView {
   if (error instanceof ApiError) {
     if (error.status === 409) return { field: "name", message: DUPLICATE_NAME_MESSAGE };
-    if (error.status === 400 && error.message.trim()) return { field: "name", message: error.message.trim() };
+    if (error.status === 400 && error.message.trim()) return { field: "name", message: plainMessage(error.message.trim()) ?? "" };
     const message = error.message.trim();
-    if (message && message.length <= 400 && !/^Erreur \d{3}$/.test(message)) return { field: "general", message };
+    if (message && message.length <= 400 && !/^Erreur \d{3}$/.test(message)) return { field: "general", message: plainMessage(message) ?? message };
+    if (error.status === 401 || error.status === 403) return { field: "general", message: masked(error, "Votre session a expiré ou l’accès est refusé. Reconnectez-vous puis recommencez.") };
+    if (error.status === 402 || error.status === 429) return { field: "general", message: masked(error, "Le quota est atteint : patientez avant de recommencer.") };
   }
-  return { field: "general", message: "L’opération a échoué. Réessayez dans un instant." };
+  return { field: "general", message: masked(error, "L’opération a échoué. Réessayez dans un instant.") };
 }
 
 /** Texte de confirmation avant la suppression d'une liste. */
-export function deleteConfirmation(name: string): string {
-  return `Supprimer la liste « ${name} » ? Les mots-clés de la liste sont supprimés avec elle ; ils ne sont pas retirés du suivi des positions.`;
+export function deleteConfirmation(): string {
+  return "Les mots-clés de la liste sont supprimés avec elle ; ils ne sont pas retirés du suivi des positions.";
 }
 
 // ─────────────────────────────────────────────────────────────

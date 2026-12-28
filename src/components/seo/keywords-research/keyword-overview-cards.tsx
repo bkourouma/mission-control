@@ -37,7 +37,7 @@ function IndicatorCard({
   caption?: ReactNode;
 }) {
   return (
-    <div className={cn("relative min-w-0 space-y-1.5 rounded-xl border border-border bg-card p-3 sm:p-4", wide && "col-span-2")}>
+    <div className={cn("relative min-w-0 space-y-1.5 rounded-lg bg-surface-sunken p-3 sm:p-4", wide && "col-span-2")}>
       <div className="flex min-w-0 items-center justify-between gap-1">
         <h3 className="min-w-0 text-xs font-medium text-muted-foreground">{title}</h3>
         <InfoTip label={title} text={INDICATOR_HELP[help]} />
@@ -79,7 +79,7 @@ function DifficultyBar({ value }: { value: number | null }) {
           />
         )}
       </div>
-      <p aria-hidden="true" className="flex justify-between text-[10px] text-muted-foreground">
+      <p aria-hidden="true" className="flex justify-between type-caption text-muted-foreground">
         <span>0 · facile</span>
         <span>100 · extrême</span>
       </p>

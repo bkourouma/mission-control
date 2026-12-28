@@ -3,6 +3,7 @@
 import { Download, ListPlus, Loader2, PenLine, Sparkles, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { HANDOFF_TARGET_LABELS, type HandoffTarget, type KeywordIdea } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
@@ -33,17 +34,16 @@ export function ActionFeedback({ feedback }: { feedback: Feedback | null }) {
   if (!feedback) return null;
   if (feedback.kind === "refused") {
     return (
-      <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+      <Alert variant="warning" className="p-3">
         {feedback.message}
-      </p>
+      </Alert>
     );
   }
   if (feedback.kind === "added") {
     return (
-      <p role="status" className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm">
-        <span aria-hidden>✓ </span>
+      <Alert variant="success" className="p-3">
         {feedback.message}
-      </p>
+      </Alert>
     );
   }
   const { summary } = feedback;
@@ -66,8 +66,7 @@ export function ActionFeedback({ feedback }: { feedback: Feedback | null }) {
         )}
       </div>
       {summary.failed.length > 0 && (
-        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
-          <p className="font-medium">{summary.failed.length > 1 ? "Certains envois ont échoué :" : "Un envoi a échoué :"}</p>
+        <Alert variant="error" className="p-3" title={summary.failed.length > 1 ? "Certains envois ont échoué :" : "Un envoi a échoué :"}>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
             {summary.failed.map((failure) => (
               <li key={failure.keyword} className="break-words">
@@ -75,7 +74,7 @@ export function ActionFeedback({ feedback }: { feedback: Feedback | null }) {
               </li>
             ))}
           </ul>
-        </div>
+        </Alert>
       )}
     </div>
   );

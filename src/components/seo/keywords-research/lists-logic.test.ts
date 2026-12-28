@@ -122,8 +122,8 @@ describe("validation", () => {
     expect(describeListError(new Error("x")).field).toBe("general");
   });
   it("confirmation de suppression", () => {
-    const text = deleteConfirmation("Idées de blog");
-    expect(text).toContain("« Idées de blog »");
+    const text = deleteConfirmation();
+    expect(text).not.toContain("Supprimer la liste"); // la question est déjà le titre de la boîte
     expect(text).toContain("Les mots-clés de la liste sont supprimés avec elle ; ils ne sont pas retirés du suivi des positions");
   });
 });

@@ -121,7 +121,7 @@ describe("IdeasFiltersView", () => {
     expect(h).toContain("Le volume minimal est invalide.");
     expect(h).toContain('role="alert"');
     expect(h).toContain('aria-invalid="true"');
-    const describedBy = /aria-describedby="([^"]+)"/.exec(h)?.[1] ?? "";
+    const describedBy = /aria-describedby="([^"]*-volumeMin-error)"/.exec(h)?.[1] ?? "";
     expect(describedBy).toMatch(/-volumeMin-error$/);
     expect(h).toContain(`id="${describedBy}"`);
     expect(h).toContain("Corrigez les champs signalés");
@@ -136,8 +136,10 @@ describe("IdeasFiltersView", () => {
     expect(h).toMatch(/<form[^>]*class="[^"]*\bblock\b/);
     expect(h).not.toMatch(/<form[^>]*class="[^"]*\bhidden\b/);
   });
-  it("replié : panneau masqué hors grand écran", () => {
-    expect(html(createElement(IdeasFiltersView, viewProps({ open: false })))).toMatch(/<form[^>]*class="[^"]*lg:block[^"]*\bhidden\b/);
+  it("replié : panneau masqué sous 1024 px, toujours visible à partir de « lg » (le bouton n'y est plus affiché)", () => {
+    const h = html(createElement(IdeasFiltersView, viewProps({ open: false })));
+    expect(h).toMatch(/<form[^>]*class="[^"]*lg:block[^"]*\bhidden\b/);
+    expect(h).toMatch(/<div class="[^"]*\blg:hidden\b[^"]*"><button[^>]*aria-expanded="false"/);
   });
   it("limite de 20 mots atteinte : champ désactivé", () => {
     const words = Array.from({ length: 20 }, (_, i) => `mot${i}`);

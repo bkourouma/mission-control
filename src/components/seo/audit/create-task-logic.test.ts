@@ -13,6 +13,7 @@ import {
   MSG_TASK_GONE,
   MSG_TASK_NETWORK,
   taskLinkHref,
+  stopRowKeys,
   usableIssueId,
   type CreateTaskFetch,
 } from "./create-task-logic";
@@ -115,5 +116,13 @@ describe("confirmation et lien vers la tâche", () => {
     const outcome = await createTaskFromIssue(reply(201, { created: true }), "s1", 4);
     if (outcome.kind === "error") throw new Error("inattendu");
     expect(doneState(outcome, "s1").href).toBe("/seo/s1/actions?onglet=taches");
+  });
+});
+
+describe("touches du bouton dans une ligne ou un panneau", () => {
+  it.each([["Enter", 1], [" ", 1], ["Escape", 0], ["Tab", 0]] as const)("%j arrêtée %i fois", (key, times) => {
+    const stopPropagation = vi.fn();
+    stopRowKeys({ key, stopPropagation });
+    expect(stopPropagation).toHaveBeenCalledTimes(times);
   });
 });

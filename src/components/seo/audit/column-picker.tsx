@@ -75,7 +75,7 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
           id={panelId}
           role="group"
           aria-label="Colonnes affichées"
-          className="absolute right-0 z-20 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-lg"
+          className="absolute right-0 z-20 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-lg max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-50 max-md:mt-0 max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:pb-[calc(env(safe-area-inset-bottom)+0.5rem)]"
         >
           <div className="flex items-center justify-between gap-2 px-1 pb-2">
             <p className="text-xs text-muted-foreground">
@@ -85,14 +85,13 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
               type="button"
               variant="ghost"
               size="sm"
-              className="pointer-coarse:min-h-10"
               disabled={disabled}
               onClick={() => onChange(normalizeColumns(DEFAULT_EXPLORER_COLUMNS))}
             >
               Réinitialiser
             </Button>
           </div>
-          <ul className="max-h-80 overflow-y-auto">
+          <ul className="max-h-80 overflow-y-auto overscroll-contain max-md:max-h-[55dvh]">
             {columns.map((key, i) => (
               <li key={key} className="flex items-center gap-1">
                 <label className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-muted pointer-coarse:min-h-10">
@@ -109,7 +108,6 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="pointer-coarse:size-10"
                   aria-label={`Monter la colonne ${columnLabel(key)}`}
                   disabled={disabled || i === 0}
                   onClick={() => onChange(moveColumn(columns, key, -1))}
@@ -120,7 +118,6 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="pointer-coarse:size-10"
                   aria-label={`Descendre la colonne ${columnLabel(key)}`}
                   disabled={disabled || i === columns.length - 1}
                   onClick={() => onChange(moveColumn(columns, key, 1))}
@@ -145,6 +142,9 @@ export function ColumnPicker({ value, onChange, disabled = false, defaultOpen = 
             ))}
           </ul>
           {full ? <p className="px-2 pt-2 text-xs text-muted-foreground">Limite atteinte : décochez une colonne pour en ajouter une autre.</p> : null}
+          <Button type="button" variant="outline" className="mt-2 w-full md:hidden" onClick={() => setOpen(false)}>
+            Terminé
+          </Button>
         </div>
       ) : null}
     </div>

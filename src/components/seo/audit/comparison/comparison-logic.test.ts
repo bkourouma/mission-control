@@ -17,8 +17,7 @@ import {
   resolveSelection,
   selectFromHistory,
   toCheckRows,
-  triggerLabel,
-} from "./comparison-logic";
+  triggerLabel, comparisonSummary } from "./comparison-logic";
 
 const H = FIXTURE_HISTORY; // H[0] le plus récent ... H[9] le plus ancien (purgé)
 
@@ -176,5 +175,17 @@ describe("lecture et chargement", () => {
       return res(200, {});
     });
     expect(await loadComparedUrls(f, "/x", c.signal)).toEqual({ kind: "aborted" });
+  });
+});
+
+describe("comparisonSummary", () => {
+  const norm = (l: string[]) => l.join(" ").replace(/\s/g, " ");
+  it("écrit le sens des écarts en toutes lettres", () => {
+    expect(norm(comparisonSummary(-5.7, { ERROR: 6, WARNING: -5, NOTICE: 0 }))).toBe("Le score de santé a baissé de 5,7 points. 6 erreurs de plus, 5 avertissements de moins.");
+    expect(norm(comparisonSummary(1, { ERROR: 0, WARNING: 0, NOTICE: -1 }))).toBe("Le score de santé a monté de 1 point. 1 remarque de moins.");
+  });
+  it("aucun écart et score indisponible", () => {
+    expect(norm(comparisonSummary(0, { ERROR: 0, WARNING: 0, NOTICE: 0 }))).toBe("Le score de santé n'a pas changé. Autant d'erreurs, d'avertissements et de remarques qu'avant.");
+    expect(comparisonSummary(null, { ERROR: 0, WARNING: 0, NOTICE: 0 })).toHaveLength(1);
   });
 });

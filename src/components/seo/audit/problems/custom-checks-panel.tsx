@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
@@ -36,7 +37,6 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(check.name);
-  const [confirming, setConfirming] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const broken = check.filterError !== null;
 
@@ -49,7 +49,6 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
       toast.success(message);
       setDone(message);
       setRenaming(false);
-      setConfirming(false);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "L'opération a échoué.");
@@ -65,7 +64,12 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
     }
     return run(() => api(customCheckUrl(siteId, check.id), { method: "PATCH", body: r.body }), SAVED_TEXT);
   }
-  const remove = (): Promise<void> => run(() => api(customCheckUrl(siteId, check.id), { method: "DELETE" }), "Contrôle supprimé : recalcul de l'audit en cours");
+  // Un échec remonte au dialogue de confirmation, qui reste ouvert et l'affiche.
+  async function remove(): Promise<void> {
+    await api(customCheckUrl(siteId, check.id), { method: "DELETE" });
+    toast.success("Contrôle supprimé : recalcul de l'audit en cours");
+    router.refresh();
+  }
 
   return (
     <li className="space-y-2 px-4 py-3" aria-busy={busy}>
@@ -79,14 +83,14 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
             }}
           >
             <Input aria-label="Nom du contrôle" value={name} maxLength={CUSTOM_CHECK_NAME_LIMIT} disabled={busy} onChange={(e) => setName(e.target.value)} className="min-w-0 flex-1 basis-48" />
-            <Button type="submit" size="sm" className="pointer-coarse:min-h-10" disabled={busy}>
+            <Button type="submit" size="sm" disabled={busy}>
               Enregistrer
             </Button>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="pointer-coarse:min-h-10"
+
               disabled={busy}
               onClick={() => {
                 setRenaming(false);
@@ -149,7 +153,7 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
               ))}
             </NativeSelect>
             {!renaming && (
-              <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => setRenaming(true)}>
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRenaming(true)}>
                 <Pencil aria-hidden /> Renommer
               </Button>
             )}
@@ -158,23 +162,19 @@ function CheckRow({ siteId, check }: { siteId: string; check: CustomCheckView })
             </Link>
           </>
         )}
-        {confirming ? (
-          <>
-            <span role="status" className="text-xs text-muted-foreground">
-              La suppression est définitive.
-            </span>
-            <Button type="button" size="sm" variant="destructive" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => void remove()}>
-              Confirmer la suppression
+        <ConfirmDialog
+          destructive
+          trigger={
+            <Button type="button" size="sm" variant="ghost" className="text-destructive" disabled={busy}>
+              Supprimer
             </Button>
-            <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => setConfirming(false)}>
-              Annuler
-            </Button>
-          </>
-        ) : (
-          <Button type="button" size="sm" variant="destructive" className="pointer-coarse:min-h-10" disabled={busy} onClick={() => setConfirming(true)}>
-            Supprimer
-          </Button>
-        )}
+          }
+          title={`Supprimer le contrôle « ${check.name} » ?`}
+          description="La suppression est définitive. L'audit sera recalculé sans ce contrôle."
+          confirmLabel="Supprimer le contrôle"
+          onConfirm={remove}
+          errorMessage={(e) => (e instanceof Error ? e.message : "La suppression a échoué. Réessayez.")}
+        />
       </div>
     </li>
   );

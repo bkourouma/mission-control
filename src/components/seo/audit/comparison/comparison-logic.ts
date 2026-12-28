@@ -286,3 +286,33 @@ export async function loadComparedUrls(fetchImpl: FetchLike, url: string, signal
     return { kind: "error", message: LIST_ERROR_MESSAGE };
   }
 }
+
+/**
+ * Les écarts entre les deux audits en une phrase chacun, avec le sens écrit en toutes lettres (la couleur et la flèche
+ * ne suffisent pas). `scoreDelta` null : score indisponible, aucune phrase sur le score.
+ */
+export function comparisonSummary(scoreDelta: number | null, counts: { ERROR: number; WARNING: number; NOTICE: number }): string[] {
+  const out: string[] = [];
+  const nf = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
+  if (scoreDelta !== null) {
+    const n = Math.abs(scoreDelta);
+    out.push(
+      scoreDelta === 0
+        ? "Le score de santé n'a pas changé."
+        : `Le score de santé a ${scoreDelta > 0 ? "monté" : "baissé"} de ${nf.format(n)} point${n >= 2 ? "s" : ""}.`,
+    );
+  }
+  const words = [
+    { key: "ERROR", one: "erreur", many: "erreurs" },
+    { key: "WARNING", one: "avertissement", many: "avertissements" },
+    { key: "NOTICE", one: "remarque", many: "remarques" },
+  ] as const;
+  const parts = words
+    .filter((w) => counts[w.key] !== 0)
+    .map((w) => {
+      const n = Math.abs(counts[w.key]);
+      return `${nf.format(n)} ${n > 1 ? w.many : w.one} de ${counts[w.key] > 0 ? "plus" : "moins"}`;
+    });
+  out.push(parts.length ? `${parts.join(", ")}.` : "Autant d'erreurs, d'avertissements et de remarques qu'avant.");
+  return out;
+}

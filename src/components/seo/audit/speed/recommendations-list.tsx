@@ -3,13 +3,16 @@ import { cn } from "@/lib/utils";
 import type { SpeedRecommendation } from "@/lib/seo/audit/types-speed";
 import { formatGain, sortRecommendations, splitDescription } from "./speed-logic";
 
-function Item({ rec }: { rec: SpeedRecommendation }) {
+function Item({ rec, rank }: { rec: SpeedRecommendation; rank: number }) {
   const { head, tail } = splitDescription(rec.description);
   const gain = formatGain(rec.estimatedGain);
   return (
     <li className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h4 className="min-w-0 text-sm font-medium">{rec.title}</h4>
+        <h4 className="min-w-0 text-sm font-medium">
+          <span className="mr-2 text-muted-foreground tabular-nums">{rank}.</span>
+          {rec.title}
+        </h4>
         <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{gain}</span>
       </div>
       <p className="text-sm text-muted-foreground">
@@ -32,7 +35,7 @@ function Item({ rec }: { rec: SpeedRecommendation }) {
 export function RecommendationsList({
   recommendations,
   limit = 10,
-  title = "Recommandations",
+  title = "Quoi améliorer, par priorité",
   className,
 }: {
   recommendations: SpeedRecommendation[];
@@ -48,7 +51,10 @@ export function RecommendationsList({
 
   return (
     <section className={cn(SEO_CHART_VARS, "relative flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4", className)}>
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <div>
+        <h3 className="text-sm font-semibold">{title}</h3>
+        {sorted.length > 0 && <p className="text-xs text-muted-foreground">Commencez par le premier : c&apos;est celui qui fait gagner le plus. À transmettre à la personne qui gère votre site.</p>}
+      </div>
       {sorted.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
           Aucune recommandation : bravo.
@@ -56,8 +62,8 @@ export function RecommendationsList({
       ) : (
         <>
           <ul className="flex flex-col divide-y divide-border">
-            {visible.map((rec) => (
-              <Item key={rec.id} rec={rec} />
+            {visible.map((rec, i) => (
+              <Item key={rec.id} rec={rec} rank={i + 1} />
             ))}
           </ul>
           {rest.length > 0 && (
@@ -66,8 +72,8 @@ export function RecommendationsList({
                 Voir tout ({sorted.length})
               </summary>
               <ul className="mt-2 flex flex-col divide-y divide-border">
-                {rest.map((rec) => (
-                  <Item key={rec.id} rec={rec} />
+                {rest.map((rec, i) => (
+                  <Item key={rec.id} rec={rec} rank={max + i + 1} />
                 ))}
               </ul>
             </details>

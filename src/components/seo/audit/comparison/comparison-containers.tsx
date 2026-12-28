@@ -8,6 +8,9 @@ import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, RefreshCw } from "lucide-react";
 import { formatCount } from "@/components/seo/ui";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
 import { cn } from "@/lib/utils";
 import { AuditPicker } from "../audit-picker";
@@ -34,10 +37,8 @@ import {
   type ComparisonSelection,
 } from "./comparison-logic";
 
-const BTN =
-  "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-10";
 const TOGGLE =
-  "inline-flex min-h-8 items-center gap-1 rounded-md px-2 py-1 text-sm font-medium tabular-nums outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10";
+  "inline-flex min-h-8 items-center gap-1 rounded-md px-2 py-1 text-sm font-medium tabular-nums outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11";
 
 // --- Choix des audits ---
 
@@ -69,48 +70,46 @@ export function HistoryTable({ siteId, audits, selection }: { siteId: string; au
   };
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-card">
-      <table className="w-full min-w-[46rem] text-sm">
-        <caption className="sr-only">Les 10 derniers audits terminés. Choisissez une ligne pour la comparer.</caption>
-        <thead>
-          <tr className="text-left text-xs text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium">Audit</th>
-            <th scope="col" className="px-3 py-2 font-medium">Déclencheur</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Pages explorées</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Score de santé</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Score d&apos;optimisation</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Erreurs</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Avertissements</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Remarques</th>
-          </tr>
-        </thead>
-        <tbody>
-          {audits.map((a) => {
-            const role = a.id === selection?.toId ? "Comparé" : a.id === selection?.fromId ? "Départ" : null;
-            return (
-              <tr key={a.id} className={cn("border-t border-border", role && "bg-muted/40")}>
-                <th scope="row" className="px-3 py-1.5 text-left font-normal">
-                  <button type="button" onClick={() => pick(a.id)} aria-current={role ? "true" : undefined} className={cn(TOGGLE, "-ml-2 text-left")}>
-                    {auditDateLabel(a.date)}
-                  </button>
-                  <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
-                    {role && <span className="rounded-md bg-info/10 px-1.5 py-0.5 text-xs font-medium text-info">{role}</span>}
-                    {a.detailsPurged && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Détails purgés</span>}
-                  </span>
-                </th>
-                <td className="px-3 py-1.5">{triggerLabel(a.trigger)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(a.pagesCrawled)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{scoreText(a.score)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{scoreText(a.optimizationScore)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(a.errors)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(a.warnings)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(a.notices)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <Table mobileCards stickyFirstColumn scrollLabel="Historique des audits">
+      <TableCaption className="sr-only">Les 10 derniers audits terminés. Choisissez une ligne pour la comparer.</TableCaption>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Audit</TableHead>
+          <TableHead>Déclencheur</TableHead>
+          <TableHead numeric>Pages explorées</TableHead>
+          <TableHead numeric>Score de santé</TableHead>
+          <TableHead numeric>Score d&apos;optimisation</TableHead>
+          <TableHead numeric>Erreurs</TableHead>
+          <TableHead numeric>Avertissements</TableHead>
+          <TableHead numeric>Remarques</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {audits.map((a) => {
+          const role = a.id === selection?.toId ? "Comparé" : a.id === selection?.fromId ? "Départ" : null;
+          return (
+            <TableRow key={a.id} data-state={role ? "selected" : undefined}>
+              <TableCell role="rowheader">
+                <button type="button" onClick={() => pick(a.id)} aria-current={role ? "true" : undefined} className={cn(TOGGLE, "-ml-2 text-left underline underline-offset-2")}>
+                  {auditDateLabel(a.date)}
+                </button>
+                <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
+                  {role && <Badge variant="info">{role}</Badge>}
+                  {a.detailsPurged && <Badge variant="secondary">Détails purgés</Badge>}
+                </span>
+              </TableCell>
+              <TableCell label="Déclencheur">{triggerLabel(a.trigger)}</TableCell>
+              <TableCell numeric label="Pages explorées">{formatCount(a.pagesCrawled)}</TableCell>
+              <TableCell numeric label="Score de santé">{scoreText(a.score)}</TableCell>
+              <TableCell numeric label="Score d'optimisation">{scoreText(a.optimizationScore)}</TableCell>
+              <TableCell numeric label="Erreurs">{formatCount(a.errors)}</TableCell>
+              <TableCell numeric label="Avertissements">{formatCount(a.warnings)}</TableCell>
+              <TableCell numeric label="Remarques">{formatCount(a.notices)}</TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -189,10 +188,10 @@ export function ComparedUrlsBody({
         alert
         title="Chargement impossible"
         action={
-          <button type="button" onClick={onRetry} className={BTN}>
-            <RefreshCw className="size-4" aria-hidden />
+          <Button type="button" variant="outline" onClick={onRetry}>
+            <RefreshCw aria-hidden />
             Réessayer
-          </button>
+          </Button>
         }
       >
         {state.message}
@@ -219,15 +218,15 @@ export function ComparedUrlsBody({
       </ul>
       {pages > 1 && (
         <nav aria-label={`Pagination : ${title}`} className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <button type="button" className={BTN} disabled={current <= 1} onClick={() => onPage?.(current - 1)}>
-            <ChevronLeft className="size-4" aria-hidden />
+          <Button type="button" variant="outline" size="sm" disabled={current <= 1} onClick={() => onPage?.(current - 1)}>
+            <ChevronLeft aria-hidden />
             Précédent
-          </button>
+          </Button>
           <span className="text-sm text-muted-foreground">{pageIndicator(current, pages)}</span>
-          <button type="button" className={BTN} disabled={current >= pages} onClick={() => onPage?.(current + 1)}>
+          <Button type="button" variant="outline" size="sm" disabled={current >= pages} onClick={() => onPage?.(current + 1)}>
             Suivant
-            <ChevronRight className="size-4" aria-hidden />
-          </button>
+            <ChevronRight aria-hidden />
+          </Button>
         </nav>
       )}
     </div>
@@ -270,7 +269,12 @@ type OpenList = { checkId: string; type: "nouveaux" | "corriges" };
 /** Tableau des contrôles : nouveaux, corrigés et inchangés ; « N nouveaux » et « N corrigés » déplient la liste des pages. */
 export function ChecksComparison({ siteId, fromId, toId, rows }: { siteId: string; fromId: string; toId: string; rows: CheckComparisonRowView[] }) {
   const [open, setOpen] = useState<OpenList | null>(null);
+  const [showUnchanged, setShowUnchanged] = useState(false);
   const totals = checkTotals(rows);
+  const isUnchanged = (r: CheckComparisonRowView) => r.newCount === 0 && r.fixedCount === 0;
+  const unchanged = rows.filter(isUnchanged).length;
+  // Les contrôles sans changement sont repliés, sauf s'il n'y a rien d'autre à montrer.
+  const collapsible = unchanged > 0 && unchanged < rows.length;
 
   if (rows.length === 0) {
     return (
@@ -299,60 +303,62 @@ export function ChecksComparison({ siteId, fromId, toId, rows }: { siteId: strin
   };
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-card">
-      <table className="w-full min-w-[36rem] text-sm">
-        <caption className="sr-only">Problèmes par contrôle : nouveaux, corrigés et inchangés entre les deux audits</caption>
-        <thead>
-          <tr className="text-left text-xs text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium">Contrôle</th>
-            <th scope="col" className="px-3 py-2 font-medium">Niveau</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Nouveaux</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Corrigés</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Inchangés</th>
-          </tr>
-        </thead>
-        <tbody>
+    <div className="space-y-3">
+      <Table mobileCards stickyFirstColumn scrollLabel="Problèmes par contrôle">
+        <TableCaption className="sr-only">Problèmes par contrôle : nouveaux, corrigés et inchangés entre les deux audits</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Contrôle</TableHead>
+            <TableHead>Niveau</TableHead>
+            <TableHead numeric>Nouveaux</TableHead>
+            <TableHead numeric>Corrigés</TableHead>
+            <TableHead numeric>Inchangés</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((row) => {
             const expanded = open && open.checkId === row.checkId ? open : null;
             return (
               <Fragment key={row.checkId}>
-                <tr className="border-t border-border">
-                  <th scope="row" className="px-3 py-1.5 text-left font-normal">
-                    <span className="break-words">{row.label}</span>
-                    {row.isCustom && <span className="ml-1.5 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">Personnalisé</span>}
-                  </th>
-                  <td className="px-3 py-1.5"><SeverityBadge severity={row.severity} /></td>
-                  <td className="px-3 py-1.5 text-right">{cell(row, "nouveaux")}</td>
-                  <td className="px-3 py-1.5 text-right">{cell(row, "corriges")}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{formatCount(row.unchangedCount)}</td>
-                </tr>
+                <TableRow className={cn(collapsible && !showUnchanged && isUnchanged(row) && "!hidden")}>
+                  <TableCell role="rowheader" className="font-medium">
+                    <span className="wrap-break-word">{row.label}</span>
+                    {row.isCustom && <Badge variant="secondary" className="ml-1.5">Personnalisé</Badge>}
+                  </TableCell>
+                  <TableCell label="Niveau"><SeverityBadge severity={row.severity} /></TableCell>
+                  <TableCell numeric label="Nouveaux" className={cn(row.newCount === 0 && "max-md:!hidden")}>{cell(row, "nouveaux")}</TableCell>
+                  <TableCell numeric label="Corrigés" className={cn(row.fixedCount === 0 && "max-md:!hidden")}>{cell(row, "corriges")}</TableCell>
+                  <TableCell numeric label="Inchangés">{formatCount(row.unchangedCount)}</TableCell>
+                </TableRow>
                 {expanded && (
-                  <tr className="border-t border-border bg-muted/20">
-                    <td colSpan={5} className="px-3 py-3" id={`cmp-${row.checkId}-${expanded.type}`}>
-                      <p className="mb-2 text-xs text-muted-foreground">
-                        {expanded.type === "nouveaux" ? "Pages où ce problème est apparu" : "Pages où ce problème a été corrigé"} : {row.label}
-                      </p>
-                      <ComparedUrlsList
-                        query={{ source: "issues", siteId, fromId, toId, checkId: row.checkId, type: expanded.type }}
-                        title={`${expanded.type === "nouveaux" ? "Nouveaux problèmes" : "Problèmes corrigés"} : ${row.label}`}
-                        emptyText="Aucune page à afficher."
-                      />
-                    </td>
-                  </tr>
+                  <TableRow>
+                    <TableCell colSpan={5} id={`cmp-${row.checkId}-${expanded.type}`}>
+                      <div className="w-full min-w-0 text-left">
+                        <p className="mb-2 text-xs text-muted-foreground">
+                          {expanded.type === "nouveaux" ? "Pages où ce problème est apparu" : "Pages où ce problème a été corrigé"} : {row.label}
+                        </p>
+                        <ComparedUrlsList
+                          query={{ source: "issues", siteId, fromId, toId, checkId: row.checkId, type: expanded.type }}
+                          title={`${expanded.type === "nouveaux" ? "Nouveaux problèmes" : "Problèmes corrigés"} : ${row.label}`}
+                          emptyText="Aucune page à afficher."
+                        />
+                      </div>
+                    </TableCell>
+                  </TableRow>
                 )}
               </Fragment>
             );
           })}
-        </tbody>
-        <tfoot>
-          <tr className="border-t border-border text-xs text-muted-foreground">
-            <th scope="row" colSpan={2} className="px-3 py-2 text-left font-normal">Total (pages, ou 1 par contrôle de site)</th>
-            <td className="px-3 py-2 text-right tabular-nums">{formatCount(totals.newCount)}</td>
-            <td className="px-3 py-2 text-right tabular-nums">{formatCount(totals.fixedCount)}</td>
-            <td className="px-3 py-2 text-right tabular-nums">{formatCount(totals.unchangedCount)}</td>
-          </tr>
-        </tfoot>
-      </table>
+        </TableBody>
+      </Table>
+      {collapsible && (
+        <Button type="button" variant="outline" size="sm" aria-expanded={showUnchanged} onClick={() => setShowUnchanged((v) => !v)}>
+          {showUnchanged ? "Masquer" : "Afficher"} les {formatCount(unchanged)} contrôles sans changement
+        </Button>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Total (pages, ou 1 par contrôle de site) : {formatCount(totals.newCount)} nouveaux, {formatCount(totals.fixedCount)} corrigés, {formatCount(totals.unchangedCount)} inchangés.
+      </p>
     </div>
   );
 }

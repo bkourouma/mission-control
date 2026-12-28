@@ -11,7 +11,7 @@ describe("recalc-logic", () => {
   it("libellés selon l'arrêt de sécurité", () => {
     expect(recalcBannerText(false)).toBe(RECALC_MESSAGE);
     expect(recalcBannerText(true)).toBe(RECALC_TIMEOUT_MESSAGE);
-    expect(RECALC_TIMEOUT_MESSAGE).toBe("Le recalcul est confié au programme d'arrière-plan ; s'il ne se termine pas, vérifiez que le worker tourne.");
+    expect(RECALC_TIMEOUT_MESSAGE).toBe("Le recalcul est confié au service de traitement en arrière-plan ; s'il ne se termine pas, prévenez votre prestataire technique.");
     expect(RECALC_MESSAGE).toBe("Recalcul de l'audit en cours : les chiffres vont se mettre à jour dans quelques secondes.");
   });
   it("décisions", () => {

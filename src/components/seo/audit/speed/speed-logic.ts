@@ -42,11 +42,11 @@ export function vitalTone(rating: VitalRating): VitalToneName {
   return rating === "good" ? "good" : rating === "needs-improvement" ? "warn" : "bad";
 }
 
-/** Couleurs de la note de laboratoire, celles de Lighthouse. */
+/** Couleurs de la note de laboratoire : les jetons du thème (mauvais 0-49, à améliorer 50-89, bon 90-100). */
 export const LAB_SCORE_COLORS: Record<VitalRating, string> = {
-  poor: "#ff4e42", // 0-49
-  "needs-improvement": "#ffa400", // 50-89
-  good: "#0cce6b", // 90-100
+  poor: "var(--urgent)",
+  "needs-improvement": "var(--high)",
+  good: "var(--ok)",
 };
 
 /** Tranche de la note labo (0-100), dérivée des seuils officiels. */
@@ -54,9 +54,42 @@ export function labScoreRating(score: number): VitalRating {
   return rateVital("labScore", Math.max(0, Math.min(100, score)));
 }
 
-/** Couleur Lighthouse de la note labo. */
+/** Couleur de la note labo. */
 export function labScoreColor(score: number): string {
   return LAB_SCORE_COLORS[labScoreRating(score)];
+}
+
+/** Noms en clair des mesures, partagés par la vue d'ensemble du site et l'audit. */
+export const VITAL_PLAIN_NAMES: Record<VitalMetric, string> = {
+  lcp: "Affichage",
+  inp: "Réactivité",
+  cls: "Stabilité",
+  tbt: "Blocage",
+  labScore: "Note labo",
+};
+
+const QUOTA_REACHED =
+  "La limite de mesures gratuites de Google est atteinte : la série reprendra plus tard. Votre prestataire technique peut ajouter la clé PageSpeed pour l'élargir.";
+
+/** Messages exacts de `lib/seo/speed/pagespeed-client.ts` qui parlent aux développeurs, et leur version en clair. */
+const PLAIN_SPEED_MESSAGES: ReadonlyMap<string, string> = new Map([
+  [
+    "Le quota PageSpeed est atteint. Renseignez la variable d'environnement PAGESPEED_API_KEY du serveur pour obtenir un quota plus large ; la série reprendra plus tard.",
+    QUOTA_REACHED,
+  ],
+  [
+    "Aucune clé PageSpeed n'est renseignée : les mesures fonctionnent, mais avec un quota réduit. Pour l'élargir, renseignez la variable d'environnement PAGESPEED_API_KEY du serveur.",
+    "Aucune clé PageSpeed n'est renseignée : les mesures fonctionnent, mais leur nombre est limité. Votre prestataire technique peut ajouter cette clé.",
+  ],
+  ["La réponse de PageSpeed est illisible (corps non JSON).", "La réponse de PageSpeed est illisible."],
+]);
+
+/** Message de mesure lisible par un non-spécialiste. Seuls les messages reconnus en entier sont reformulés (origine en console). */
+export function plainSpeedMessage(message: string): string {
+  const plain = PLAIN_SPEED_MESSAGES.get(message);
+  if (plain === undefined) return message;
+  console.warn("[vitesse] message d'origine :", message);
+  return plain;
 }
 
 /** Portée des données CrUX en clair. */

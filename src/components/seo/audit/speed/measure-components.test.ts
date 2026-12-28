@@ -34,10 +34,10 @@ describe("SpeedMeasurePanel", () => {
 
 describe("PageRemeasure", () => {
   const props = { siteId: "s1", url: "https://a.test/x", durableFailure: false };
-  it("Réessayer actif, sans bouton Forcer au départ", () => {
+  it("Mesurer cette page : actif, sans bouton Forcer au départ", () => {
     const out = html(createElement(PageRemeasure, props));
-    expect(out).toContain("Réessayer");
-    expect(boutonDesactive(out, "Réessayer")).toBe(false);
+    expect(out).toContain("Mesurer cette page");
+    expect(boutonDesactive(out, "Mesurer cette page")).toBe(false);
     expect(out).not.toContain("Forcer");
   });
   it("échec durable : encart, bouton secondaire, pas de Forcer", () => {
@@ -48,7 +48,7 @@ describe("PageRemeasure", () => {
     expect(out).not.toContain("Forcer");
   });
   it("archivé et en cours : désactivé", () => {
-    expect(boutonDesactive(html(createElement(PageRemeasure, { ...props, archived: true })), "Réessayer")).toBe(true);
+    expect(boutonDesactive(html(createElement(PageRemeasure, { ...props, archived: true })), "Mesurer cette page")).toBe(true);
     const out = html(createElement(PageRemeasure, { ...props, initialRunning: true }));
     expect(out).toContain("Mesure en cours…");
     expect(boutonDesactive(out, "Mesure en cours")).toBe(true);

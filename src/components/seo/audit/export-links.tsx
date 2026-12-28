@@ -10,7 +10,7 @@ export function auditExportHref(path: string, auditId?: string | null): string {
   return auditId ? `${path}?audit=${encodeURIComponent(auditId)}` : path;
 }
 
-const BUTTON = cn(buttonVariants({ variant: "outline" }), "h-8 pointer-coarse:h-10");
+const BUTTON = buttonVariants({ variant: "outline" });
 
 /** Lien de téléchargement du CSV de tous les problèmes de l'audit (dernier audit réussi si `auditId` est absent). */
 export function ProblemsCsvLink({ siteId, auditId, className }: ExportLinkProps) {

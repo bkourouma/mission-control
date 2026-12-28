@@ -1,6 +1,10 @@
 import Link from "next/link";
-import { ArrowLeft, Ban, CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Ban, CircleCheck } from "lucide-react";
 import { InfoTip, formatCount } from "@/components/seo/ui";
+import { Alert } from "@/components/ui/alert";
+import { buttonVariants } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { cn } from "@/lib/utils";
 import { AUDIT_SEVERITIES, AUDIT_SEVERITY_LABELS, type AuditReportId, type AuditSeverity } from "@/lib/seo/audit/types";
 import { CheckExplainerCompact } from "../check-explainer";
@@ -29,10 +33,9 @@ const PLURIEL: Record<AuditSeverity, string> = { ERROR: "Erreurs", WARNING: "Ave
 /** Mise en garde : le robot a plafonné les liens de certaines pages. */
 export function LinksCaution({ className }: { className?: string }) {
   return (
-    <p role="note" className={cn("flex items-start gap-2 rounded-xl border border-high/40 bg-high/5 p-3 text-sm", className)}>
-      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-high" aria-hidden />
-      <span>{LINKS_TRUNCATED_TEXT}</span>
-    </p>
+    <Alert variant="warning" role="none" className={className}>
+      {LINKS_TRUNCATED_TEXT}
+    </Alert>
   );
 }
 
@@ -55,17 +58,17 @@ export function SeverityPills({ summary }: { summary: Pick<ReportSummaryView, "e
 export function ReportSelector({ siteId, reports, current }: { siteId: string; reports: ReportSummaryView[]; current: AuditReportId }) {
   return (
     <nav aria-label="Rapports thématiques">
-      <ul className="flex flex-wrap gap-2">
+      <ScrollRow contentClassName="gap-2 items-center md:w-full md:flex-wrap">
         {reports.map((r) => {
           const total = r.errors + r.warnings + r.notices;
           const active = r.id === current;
           return (
-            <li key={r.id}>
+            <span key={r.id} className="shrink-0">
               <Link
                 href={reportsHref(siteId, r.id)}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
+                  "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
                   active ? "border-primary bg-primary/10 font-medium" : "border-border bg-card hover:bg-muted/40",
                 )}
               >
@@ -74,11 +77,29 @@ export function ReportSelector({ siteId, reports, current }: { siteId: string; r
                   {total > 0 ? formatCount(total) : "0"}
                 </span>
               </Link>
-            </li>
+            </span>
           );
         })}
-      </ul>
+      </ScrollRow>
     </nav>
+  );
+}
+
+function OkTag() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-ok/10 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-ok">
+      <CircleCheck className="size-3.5 shrink-0" aria-hidden />
+      Aucun problème
+    </span>
+  );
+}
+
+function DisabledTag() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-muted-foreground">
+      <Ban className="size-3.5 shrink-0" aria-hidden />
+      Désactivé
+    </span>
   );
 }
 
@@ -89,21 +110,7 @@ function CheckRow({ siteId, auditId, check, linksTruncated }: { siteId: string; 
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <h3 className="min-w-0 flex-1 basis-56 text-sm font-medium">{check.label}</h3>
         {check.state === "problem" && check.severity && <SeverityBadge severity={check.severity} />}
-        {check.state === "ok" && (
-          <span className="inline-flex items-center gap-1 rounded-md bg-ok/10 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-ok">
-            <CircleCheck className="size-3.5 shrink-0" aria-hidden />
-            Aucun problème
-          </span>
-        )}
-        {check.state === "disabled" && (
-          <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-muted-foreground">
-            <Ban className="size-3.5 shrink-0" aria-hidden />
-            Désactivé
-          </span>
-        )}
       </div>
-
-      {check.state === "disabled" && <p className="text-xs text-muted-foreground">Ce contrôle est désactivé pour votre site : il n&apos;est pas évalué.</p>}
 
       {check.state === "problem" && (
         <>
@@ -123,7 +130,7 @@ function CheckRow({ siteId, auditId, check, linksTruncated }: { siteId: string; 
             <CheckPagesToggle siteId={siteId} checkId={check.checkId} label={check.label} auditId={auditId} siteLevel={check.scope === "site"} />
             <Link
               href={checkProblemsHref(siteId, check.checkId)}
-              className="inline-flex items-center text-xs font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
             >
               Voir dans les problèmes
             </Link>
@@ -214,11 +221,32 @@ export function ReportView({
         {checks.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">Ce rapport ne comporte aucun contrôle.</p>
         ) : (
-          <ul className="flex flex-col gap-3">
-            {checks.map((c) => (
-              <CheckRow key={c.checkId} siteId={siteId} auditId={auditId} check={c} linksTruncated={linksTruncated} />
-            ))}
-          </ul>
+          <>
+            {byState.problem > 0 && (
+              <ul className="flex flex-col gap-3">
+                {checks
+                  .filter((c) => c.state === "problem")
+                  .map((c) => (
+                    <CheckRow key={c.checkId} siteId={siteId} auditId={auditId} check={c} linksTruncated={linksTruncated} />
+                  ))}
+              </ul>
+            )}
+            {byState.ok + byState.disabled > 0 && (
+              <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Contrôles sans problème">
+                {checks
+                  .filter((c) => c.state !== "problem")
+                  .map((c) => (
+                    <li key={c.checkId} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
+                      <span className="min-w-0 wrap-break-word">
+                        {c.label}
+                        {c.state === "disabled" && <span className="block text-xs text-muted-foreground">Désactivé pour votre site : non évalué.</span>}
+                      </span>
+                      {c.state === "ok" ? <OkTag /> : <DisabledTag />}
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </>
         )}
       </section>
     </div>
@@ -226,30 +254,36 @@ export function ReportView({
 }
 
 /** Échec de LECTURE des rapports (technique ou 4xx) : distinct de « Audit en échec », réservé à un audit dont l'exécution a échoué. */
-export function ReportsReadError({ message }: { message: string }) {
+export function ReportsReadError({ message, retryHref }: { message: string; retryHref?: string }) {
   return (
-    <div role="alert" className="flex flex-col items-center justify-center gap-2 rounded-xl border border-urgent/40 bg-urgent/5 px-6 py-10 text-center">
-      <CircleAlert className="size-5 text-urgent" aria-hidden />
-      <p className="text-sm font-medium">Lecture impossible</p>
-      <p className="max-w-sm text-sm text-muted-foreground">{message}</p>
-    </div>
+    <ErrorState
+      title="Lecture impossible"
+      description={message}
+      action={
+        retryHref ? (
+          <Link href={retryHref} className={buttonVariants({ variant: "outline" })}>
+            Réessayer
+          </Link>
+        ) : undefined
+      }
+    />
   );
 }
 
 /** Écran complet : états vides, erreur, grille des huit rapports ou vue d'un rapport. `report` vient de `?rapport=`. */
 export function ReportsScreen({ siteId, data, report }: { siteId: string; data: ReportsData; report: AuditReportId | null }) {
   if (data.status === "error") {
-    return <ReportsReadError message={data.message} />;
+    return <ReportsReadError message={data.message} retryHref={reportsHref(siteId, report)} />;
   }
   if (data.status === "none") return <NoAuditState />;
   if (data.status === "purged") return <PurgedAuditState />;
 
   if (report && data.detail) {
     return (
-      <div className="min-w-0 space-y-6">
+      <div className="flex min-w-0 flex-col gap-4">
         <Link
           href={reportsHref(siteId, null)}
-          className="inline-flex items-center gap-1.5 text-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+          className={buttonVariants({ variant: "ghost", size: "sm", className: "self-start" })}
         >
           <ArrowLeft className="size-4" aria-hidden />
           Tous les rapports
@@ -262,9 +296,8 @@ export function ReportsScreen({ siteId, data, report }: { siteId: string; data: 
 
   return (
     <div className="min-w-0 space-y-4">
-      <p className="max-w-prose text-sm text-muted-foreground">Choisissez un rapport pour lire l&apos;audit par sujet et voir le détail de ses contrôles.</p>
-      {data.linksTruncated && <LinksCaution />}
       <ReportGrid siteId={siteId} reports={data.reports} />
+      {data.linksTruncated && <LinksCaution />}
     </div>
   );
 }

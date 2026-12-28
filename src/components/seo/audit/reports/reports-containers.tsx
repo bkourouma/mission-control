@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { IssuePagesPanel } from "../problems/issue-pages-panel";
 
@@ -26,16 +27,17 @@ export function CheckPagesToggle({
   const panelId = `pages-${checkId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   return (
     <div className="min-w-0">
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={panelId}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
       >
         <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} aria-hidden />
         {open ? "Masquer les pages" : siteLevel ? "Voir le détail" : "Voir les pages"}
-      </button>
+      </Button>
       {open && (
         <div id={panelId} className="mt-3 min-w-0">
           <IssuePagesPanel siteId={siteId} checkId={checkId} label={label} auditId={auditId} siteLevel={siteLevel} />

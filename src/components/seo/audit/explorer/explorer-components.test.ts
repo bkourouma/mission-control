@@ -39,10 +39,10 @@ describe("ExplorerTable", () => {
     expect(html).toContain("javascript:alert(1)");
     expect(html).toContain("Page &lt;b&gt;cassée&lt;/b&gt;");
   });
-  it("défilement horizontal dans le tableau seulement (mobile), jamais sur la page", () => {
+  it("défilement horizontal dans le tableau seulement, adresse figée, jamais sur la page", () => {
     const html = rendre();
     expect(html).toContain("overflow-x-auto");
-    expect(html).toContain("md:overflow-x-visible");
+    expect(html).toContain("sticky left-0");
     expect(html).toContain("max-w-full");
   });
   it("occupé : aria-busy et tris suspendus", () => {

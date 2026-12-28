@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { getAuditSettings } from "./api";
 import { AuditSettingsForm } from "./settings-form";
 
@@ -39,14 +39,12 @@ export function AuditSettingsSection({ siteId, archived = false }: { siteId: str
 
   if (q.isError || !q.data) {
     return (
-      <div className="space-y-3">
-        <p role="alert" className="text-sm text-destructive">
-          {loadErrorMessage(q.error)}
-        </p>
-        <Button type="button" variant="outline" disabled={q.isFetching} onClick={() => void q.refetch()}>
-          Réessayer
-        </Button>
-      </div>
+      <ErrorState
+        title="Impossible de charger les réglages de l'audit"
+        description={loadErrorMessage(q.error)}
+        onRetry={() => void q.refetch()}
+        retrying={q.isFetching}
+      />
     );
   }
 

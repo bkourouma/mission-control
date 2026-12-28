@@ -108,3 +108,8 @@ export async function createTaskFromIssue(fetchImpl: CreateTaskFetch, siteId: st
     return { kind: "error", message: MSG_TASK_NETWORK };
   }
 }
+
+/** Entrée et Espace activent le bouton sans sélectionner la ligne ; les autres touches (Échap, Tab) suivent leur cours. */
+export function stopRowKeys(event: { key: string; stopPropagation: () => void }): void {
+  if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+}

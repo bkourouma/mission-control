@@ -56,6 +56,36 @@ describe("ReportCards", () => {
     expect(h.split("Aucun problème")).toHaveLength(9);
     expect(h).not.toContain("<a ");
   });
+  it("sans contrôle actif : « Non vérifié », pas « Aucun problème » ; avec contrôles et zéro problème : « Aucun problème »", () => {
+    const [sansControle, controle] = FIXTURE_REPORTS;
+    const h = html(
+      createElement(ReportCards, {
+        reports: [
+          { ...sansControle, errors: 0, warnings: 0, notices: 0, checksCount: 0 },
+          { ...controle, errors: 0, warnings: 0, notices: 0, checksCount: 3 },
+        ],
+      }),
+    );
+    expect(h).toContain("Non vérifié");
+    expect(h.split("Aucun problème")).toHaveLength(2);
+  });
+  it("contrôles avec problème : 0 veut dire « rien trouvé », jamais « Non vérifié » ni ligne de décompte", () => {
+    const [a, b] = FIXTURE_REPORTS;
+    const h = html(
+      createElement(ReportCards, {
+        checksMeaning: "avec-problemes",
+        reports: [
+          { ...a, errors: 0, warnings: 0, notices: 0, checksCount: 0 },
+          { ...b, errors: 2, warnings: 0, notices: 0, checksCount: 2 },
+        ],
+      }),
+    );
+    expect(h).toContain("Aucun problème");
+    expect(h).not.toContain("Non vérifié");
+    expect(h).not.toContain("actif");
+    expect(h).not.toContain("0 contrôle");
+    expect(h).toContain("2 contrôles avec problème");
+  });
   it("liste vide", () => {
     expect(html(createElement(ReportCards, { reports: [] }))).toContain("<ul");
   });

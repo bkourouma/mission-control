@@ -1,11 +1,13 @@
 "use client";
 
-import { Loader2, TriangleAlert } from "lucide-react";
+import { ChevronRight, Loader2 } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -41,10 +43,9 @@ const deux = (n: number) => String(n).padStart(2, "0");
 /** Avertissement visible (rendu JavaScript, robots.txt). */
 function Warning({ children }: { children: ReactNode }) {
   return (
-    <p role="note" className="flex items-start gap-2 rounded-lg border border-high/40 bg-high/10 px-3 py-2 text-xs text-foreground">
-      <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-high" aria-hidden />
-      <span>{children}</span>
-    </p>
+    <Alert variant="warning" role="none">
+      {children}
+    </Alert>
   );
 }
 
@@ -72,7 +73,7 @@ function SwitchRow({
       <Switch id={id} size="sm" className="mt-1" checked={checked} disabled={disabled} onCheckedChange={onChange} />
       <div className="min-w-0 space-y-0.5">
         <div className="flex items-center gap-1">
-          <Label htmlFor={id} className="min-h-6 pointer-coarse:min-h-8">
+          <Label htmlFor={id} className="min-h-6 pointer-coarse:min-h-11">
             {label}
           </Label>
           {help && <InfoTip label={label} text={help} />}
@@ -84,12 +85,33 @@ function SwitchRow({
 }
 
 /** Bloc titré du formulaire. */
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
   return (
     <fieldset className="min-w-0 space-y-3">
-      <legend className="mb-1 text-sm font-semibold">{title}</legend>
+      <legend className="type-card-title">{title}</legend>
+      {intro && <p className="mt-0! text-xs text-muted-foreground">{intro}</p>}
       {children}
     </fieldset>
+  );
+}
+
+/**
+ * Bloc de réglages avancés, replié tant qu'il est vide. Le contenu reste dans la page (les valeurs sont conservées) et
+ * le bloc s'ouvre tout seul quand l'un de ses champs est en erreur.
+ */
+function AdvancedGroup({ title, intro, filled, invalid, children }: { title: string; intro: string; filled: boolean; invalid: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(filled);
+  return (
+    <details className="group min-w-0 rounded-lg border border-border" open={open || invalid} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="flex cursor-pointer items-start gap-2 rounded-lg p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="mt-1 size-4 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden />
+        <span className="min-w-0">
+          <span className="type-card-title block">{title}</span>
+          <span className="block text-xs text-muted-foreground">{intro}</span>
+        </span>
+      </summary>
+      <div className="space-y-3 p-3 pt-0">{children}</div>
+    </details>
   );
 }
 
@@ -211,12 +233,10 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
       }}
     >
       {archived && (
-        <p role="status" className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
-          Ce site est archivé : les réglages de l&apos;audit sont en lecture seule. Désarchivez-le pour les modifier.
-        </p>
+        <Alert variant="info">Ce site est archivé : les réglages de l&apos;audit sont en lecture seule. Désarchivez-le pour les modifier.</Alert>
       )}
 
-      <Group title="Planification">
+      <Group title="1. Quand lancer l'audit" intro="L'audit relit votre site et signale les problèmes.">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field id="audit-frequence" label="Fréquence" error={err("frequency")}>
             <NativeSelect id="audit-frequence" value={values.frequency} disabled={ro} onChange={(e) => set("frequency", e.target.value as AuditFrequencyValue)}>
@@ -271,9 +291,9 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
         )}
       </Group>
 
-      <Group title="Exploration">
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field id="audit-robot" label="Robot" hint="Nom sous lequel l'audit se présente à votre site (user-agent)." error={err("bot")}>
+      <Group title="2. Ce que l'audit lit" intro="Les valeurs proposées conviennent à la plupart des sites.">
+        <div className="grid items-start gap-3 sm:grid-cols-3">
+          <Field id="audit-robot" label="Robot" hint="Nom sous lequel l'audit se présente à votre site." error={err("bot")}>
             <NativeSelect id="audit-robot" value={values.bot} disabled={ro} aria-describedby={errors.bot ? "audit-robot-erreur" : "audit-robot-aide"} onChange={(e) => set("bot", e.target.value as AuditBotValue)}>
               {AUDIT_BOTS.map((b) => (
                 <option key={b} value={b}>
@@ -285,7 +305,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
           <Field
             id="audit-vitesse"
             label="Vitesse (requêtes par seconde)"
-            hint={`De ${REQUESTS_RANGE.min} à ${REQUESTS_RANGE.max}.`}
+            hint={`De ${REQUESTS_RANGE.min} à ${REQUESTS_RANGE.max}. Plus haut : audit plus rapide, mais votre site est plus sollicité.`}
             error={err("requestsPerSecond")}
           >
             <Input
@@ -302,7 +322,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
           <Field
             id="audit-pages"
             label="Pages au maximum"
-            hint={`De ${PAGES_RANGE.min.toLocaleString("fr-FR")} à ${PAGES_RANGE.max.toLocaleString("fr-FR")}.`}
+            hint={`De ${PAGES_RANGE.min.toLocaleString("fr-FR")} à ${PAGES_RANGE.max.toLocaleString("fr-FR")}. L'audit s'arrête à ce nombre.`}
             error={err("maxPages")}
           >
             <Input
@@ -338,16 +358,12 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
           ).map(([cle, id, libelle]) => (
             <div key={id} className="flex items-center gap-2.5">
               <Checkbox id={id} checked={values[cle]} disabled={ro} aria-invalid={errors.sources ? true : undefined} onCheckedChange={(v) => set(cle, v === true)} />
-              <Label htmlFor={id} className="min-h-6 py-1 pointer-coarse:min-h-10">
+              <Label htmlFor={id} className="min-h-6 py-1 pointer-coarse:min-h-11">
                 {libelle}
               </Label>
             </div>
           ))}
-          {errors.sources && (
-            <p id="audit-sources-erreur" role="alert" className="text-xs text-destructive">
-              {errors.sources}
-            </p>
-          )}
+          <FieldError id="audit-sources-erreur">{errors.sources}</FieldError>
         </div>
 
         {values.sourceUrlList && (
@@ -368,7 +384,12 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
         )}
       </Group>
 
-      <Group title="Règles d'exploration">
+      <AdvancedGroup
+        title="Réglages avancés : pages à ignorer"
+        intro="Pour exclure le panier, l'espace client, etc. Facultatif."
+        filled={Boolean(values.includeRules || values.excludeRules || values.stripParams) || !values.respectRobots}
+        invalid={Boolean(errors.includeRules || errors.excludeRules || errors.stripParams)}
+      >
         <Field id="audit-inclusion" label="Règles d'inclusion" optional hint="Une règle par ligne, par exemple « /blog/* ». Vide : toutes les pages." error={err("includeRules")}>
           <Textarea
             id="audit-inclusion"
@@ -418,20 +439,24 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
             <Warning>Ne désactivez ce respect que pour vos propres sites. Ignorer robots.txt sur un site qui n&apos;est pas le vôtre peut être contraire à ses conditions d&apos;utilisation.</Warning>
           )}
         </div>
-      </Group>
+      </AdvancedGroup>
 
-      <Group title="Identifiants HTTP (pages protégées)">
-        <p className="text-xs text-muted-foreground">À renseigner seulement si le site demande un identifiant et un mot de passe pour être consulté (par exemple un site en préproduction).</p>
+      <AdvancedGroup
+        title="Site protégé par mot de passe"
+        intro="Seulement si le site demande un identifiant et un mot de passe pour être consulté (site en préparation, par exemple)."
+        filled={baseline.hasCredentials}
+        invalid={Boolean(errors.credUser || errors.credPassword)}
+      >
         {baseline.hasCredentials ? (
           credMode === "keep" ? (
             <div className="flex flex-wrap items-center gap-2">
               <p role="status" className="mr-1 text-sm font-medium">
                 Identifiants configurés
               </p>
-              <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={ro} onClick={() => setCredMode("replace")}>
+              <Button type="button" variant="outline" size="sm" disabled={ro} onClick={() => setCredMode("replace")}>
                 Remplacer
               </Button>
-              <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={ro} onClick={() => setCredMode("clear")}>
+              <Button type="button" variant="outline" size="sm" disabled={ro} onClick={() => setCredMode("clear")}>
                 Effacer
               </Button>
             </div>
@@ -440,7 +465,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
               <p role="status" className="mr-1 text-sm">
                 Les identifiants HTTP seront effacés à l&apos;enregistrement.
               </p>
-              <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={ro} onClick={() => setCredMode("keep")}>
+              <Button type="button" variant="outline" size="sm" disabled={ro} onClick={() => setCredMode("keep")}>
                 Annuler
               </Button>
             </div>
@@ -451,7 +476,7 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
                 type="button"
                 variant="outline"
                 size="sm"
-                className="pointer-coarse:min-h-10"
+
                 disabled={ro}
                 onClick={() => {
                   setCredMode("keep");
@@ -466,9 +491,14 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
         ) : (
           credentialsInputs
         )}
-      </Group>
+      </AdvancedGroup>
 
-      <Group title="Pages de vitesse">
+      <AdvancedGroup
+        title="Pages dont mesurer la vitesse"
+        intro="Facultatif : sans liste, l'accueil et les pages les plus visitées sont mesurés."
+        filled={Boolean(values.speedPages)}
+        invalid={Boolean(errors.speedPages)}
+      >
         <Field
           id="audit-vitesse-pages"
           label="Pages à mesurer"
@@ -489,20 +519,16 @@ export function AuditSettingsForm({ siteId, initial, archived = false, onSaved }
             aria-describedby={errors.speedPages ? "audit-vitesse-pages-erreur" : "audit-vitesse-pages-aide"}
           />
         </Field>
-      </Group>
+      </AdvancedGroup>
 
-      {serverError && (
-        <p role="alert" className="text-sm text-destructive">
-          {serverError}
-        </p>
-      )}
+      {serverError && <Alert variant="error">{serverError}</Alert>}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" className="pointer-coarse:min-h-10" disabled={ro || !dirty} aria-busy={busy || undefined}>
+        <Button type="submit" disabled={ro || !dirty} aria-busy={busy || undefined}>
           {busy && <Loader2 className="animate-spin" aria-hidden />}
           Enregistrer
         </Button>
-        <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={ro} onClick={reset}>
+        <Button type="button" variant="ghost" disabled={ro} onClick={reset}>
           Rétablir les valeurs par défaut
         </Button>
         <span role="status" className={saved ? "text-sm text-ok" : "text-xs text-muted-foreground"}>

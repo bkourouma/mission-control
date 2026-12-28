@@ -29,7 +29,7 @@ import { activeRun as findActiveRun, isRunActive, startPoller, toRunProgressView
 type Feedback = { tone: "success" | "info" | "error"; text: string };
 
 /**
- * Carte « Audit technique » : bouton « Lancer un audit », suivi de l'audit actif (interrogé toutes les 3 s, arrêt de sécurité à 2 h),
+ * Carte « Analyse du site » : bouton « Lancer un audit », suivi de l'audit actif (interrogé toutes les 3 s, arrêt de sécurité à 2 h),
  * annulation, planification, dernier échec et pages dont le HTML a été tronqué.
  */
 export function AuditRunPanel({
@@ -163,10 +163,10 @@ export function AuditRunPanel({
   const truncated = truncatedNote(truncatedPages);
 
   return (
-    <section aria-label="Lancer un audit" className="relative rounded-xl border border-border bg-card p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <section aria-label="Lancer un audit" className="relative rounded-xl border border-border bg-card px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-medium">Audit technique</h2>
+          <h2 className="type-card-title">Analyse du site</h2>
           {scheduleText && (
             <p className="mt-1 flex items-start gap-1.5 text-sm text-muted-foreground">
               <CalendarClock className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -174,7 +174,7 @@ export function AuditRunPanel({
             </p>
           )}
         </div>
-        <Button type="button" className="pointer-coarse:min-h-10" onClick={lancer} disabled={button.disabled} aria-busy={starting || undefined}>
+        <Button type="button" className="max-sm:w-full" onClick={lancer} disabled={button.disabled} aria-busy={starting || undefined}>
           {starting ? <Loader2 className="animate-spin" data-icon="inline-start" aria-hidden /> : <Play data-icon="inline-start" aria-hidden />}
           {button.label}
         </Button>

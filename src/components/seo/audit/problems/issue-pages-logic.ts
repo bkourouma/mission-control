@@ -138,6 +138,8 @@ function truncate(text: string, max = DETAIL_VALUE_MAX): string {
 
 /** « metaDescription_length » devient « Meta description length ». */
 export function humanizeKey(key: string): string {
+  // Clé fréquente du moteur d'audit : à l'écran seulement (les exports CSV sont produits par le serveur).
+  if (key === "observed") return "Valeur relevée";
   const spaced = key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[_\-.]+/g, " ")

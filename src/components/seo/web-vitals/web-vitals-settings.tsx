@@ -3,8 +3,13 @@
 import { Check, Copy, Gauge, KeyRound, RefreshCw, Power } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { EmptyState } from "@/components/seo/ui";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ErrorState } from "@/components/ui/error-state";
+import { FieldError } from "@/components/ui/field-error";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import type { WebVitalsKeyStateDto } from "@/lib/seo/web-vitals/api-types";
 import { createKey, fetchOverview, regenerateKey, revokeKey } from "./api";
@@ -63,9 +68,7 @@ export function WebVitalsSettingsView({ keyState, maxBeaconsPerMinute, archived 
       </div>
 
       {error && (
-        <p role="alert" className="rounded-lg border border-urgent/40 bg-urgent/5 px-3 py-2 text-sm text-urgent">
-          {error}
-        </p>
+        <Alert variant="error">{error}</Alert>
       )}
 
       {phase === "disabled" ? (
@@ -84,10 +87,10 @@ export function WebVitalsSettingsView({ keyState, maxBeaconsPerMinute, archived 
         <div className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor={sampleId} className="text-sm font-medium">
-              Part des visites mesurées
+              1. Part des visites mesurées
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              <input
+              <Input
                 id={sampleId}
                 type="number"
                 inputMode="numeric"
@@ -97,29 +100,31 @@ export function WebVitalsSettingsView({ keyState, maxBeaconsPerMinute, archived 
                 value={percentText}
                 onChange={(e) => setPercentText(e.target.value)}
                 aria-invalid={percent === null}
-                aria-describedby={`${sampleId}-help`}
-                className="h-9 w-24 rounded-lg border border-border bg-background px-3 text-sm tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-urgent pointer-coarse:h-11"
+                aria-describedby={percent === null ? `${sampleId}-erreur` : `${sampleId}-help`}
+                className="w-24 tabular-nums"
               />
               <span className="text-sm text-muted-foreground" aria-hidden>
                 %
               </span>
             </div>
-            <p id={`${sampleId}-help`} className={percent === null ? "text-xs text-urgent" : "text-xs text-muted-foreground"}>
-              {percent === null
-                ? `Saisissez un nombre entier entre ${MIN_SAMPLE_PERCENT} et ${MAX_SAMPLE_PERCENT}.`
-                : `100 % mesure toutes les visites ; 10 % en mesure une sur dix. La balise ci-dessous se met à jour toute seule.`}
-            </p>
+            {percent === null ? (
+              <FieldError id={`${sampleId}-erreur`}>{`Saisissez un nombre entier entre ${MIN_SAMPLE_PERCENT} et ${MAX_SAMPLE_PERCENT}.`}</FieldError>
+            ) : (
+              <p id={`${sampleId}-help`} className="text-xs text-muted-foreground">
+                100 % mesure toutes les visites ; 10 % en mesure une sur dix. La balise ci-dessous se met à jour toute seule.
+              </p>
+            )}
           </div>
 
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-medium">Balise à coller dans votre site</h4>
+              <h4 className="text-sm font-medium">2. Balise à coller dans votre site</h4>
               <Button variant="outline" size="sm" onClick={copy} disabled={percent === null}>
                 {copied === "ok" ? <Check aria-hidden /> : <Copy aria-hidden />}
                 Copier la balise
               </Button>
             </div>
-            <pre tabIndex={0} aria-label="Balise de mesure" className="overflow-x-auto rounded-md bg-muted px-3 py-2 text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+            <pre tabIndex={0} aria-label="Balise de mesure" className="rounded-md bg-muted px-3 py-2 text-xs break-all whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
               <code>{snippet}</code>
             </pre>
             <p role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
@@ -127,15 +132,24 @@ export function WebVitalsSettingsView({ keyState, maxBeaconsPerMinute, archived 
             </p>
           </div>
 
-          <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
-            <li>
-              Collez la balise dans le code de <strong className="font-medium text-foreground">chaque page</strong> du site, juste avant <code>&lt;/head&gt;</code> ou juste avant <code>&lt;/body&gt;</code>. Les premières mesures arrivent après les premières visites.
-            </li>
-            <li>
-              Si votre site applique une politique de sécurité stricte (CSP), autorisez l&apos;adresse du tableau de bord{origin ? <> (<code>{origin}</code>)</> : null} dans <code>script-src</code> et dans <code>connect-src</code>.
-            </li>
-            <li>{rateLimitAdvice(maxBeaconsPerMinute)}</li>
-          </ul>
+          <div className="space-y-2 text-sm text-muted-foreground">
+            <h4 className="font-medium text-foreground">3. Faites-la installer</h4>
+            <p>
+              Envoyez la balise à la personne qui gère votre site. Les premières mesures arrivent après les premières visites.
+            </p>
+            <details>
+              <summary className="cursor-pointer py-1 font-medium text-foreground pointer-coarse:min-h-11">Consignes pour votre prestataire technique</summary>
+              <ul className="mt-1 list-disc space-y-1.5 pl-5">
+                <li>
+                  Collez la balise dans le code de <strong className="font-medium text-foreground">chaque page</strong> du site, juste avant <code>&lt;/head&gt;</code> ou juste avant <code>&lt;/body&gt;</code>.
+                </li>
+                <li>
+                  Si votre site applique une politique de sécurité stricte (CSP), autorisez l&apos;adresse du tableau de bord{origin ? <> (<code className="break-all">{origin}</code>)</> : null} dans <code>script-src</code> et dans <code>connect-src</code>.
+                </li>
+                <li>{rateLimitAdvice(maxBeaconsPerMinute)}</li>
+              </ul>
+            </details>
+          </div>
 
           <div className="flex flex-wrap gap-2 border-t border-border pt-4">
             <Button variant="outline" onClick={() => setConfirm("regenerate")} disabled={busy || archived}>
@@ -225,22 +239,22 @@ export function WebVitalsSettings({ siteId }: { siteId: string }) {
 
   if (loadError)
     return (
-      <EmptyState
-        tone="error"
+      <ErrorState
         title="Impossible de charger la mesure de vitesse réelle"
         description={loadError}
-        action={
-          <Button variant="outline" onClick={() => { setLoadError(null); setAttempt((n) => n + 1); }}>
-            Réessayer
-          </Button>
-        }
+        onRetry={() => {
+          setLoadError(null);
+          setAttempt((n) => n + 1);
+        }}
       />
     );
   if (!state)
     return (
-      <div role="status" aria-busy="true" className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner label="Chargement de la mesure de vitesse réelle…" />
-        <span aria-hidden>Chargement…</span>
+      <div role="status" aria-busy="true" className="space-y-3">
+        <span className="sr-only">Chargement de la mesure de vitesse réelle…</span>
+        <Skeleton className="h-4 w-full max-w-md" />
+        <Skeleton className="h-9 w-24" />
+        <Skeleton className="h-20 w-full" />
       </div>
     );
   return (

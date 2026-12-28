@@ -6,12 +6,14 @@
  * personnalisés. Les données arrivent du serveur sans fonction ; tout ce qui a des fonctions vit ici.
  * `?controle=<checkId>` ouvre le détail ; la sélection met l'adresse à jour par `router.replace` (sans rechargement complet).
  */
-import { ChevronRight, Info, X } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useMemo, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { SectionHeader } from "@/components/seo/ui";
+import { useId, useMemo, useState } from "react";
+import { Alert } from "@/components/ui/alert";
+import { buttonVariants } from "@/components/ui/button";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { InfoTip, SectionHeader } from "@/components/seo/ui";
 import { NativeSelect } from "@/components/ui/native-select";
 import { CheckExplainer } from "../check-explainer";
 import { ProblemsCsvLink } from "../export-links";
@@ -40,20 +42,13 @@ import type { AuditSeverity } from "@/lib/seo/audit/types";
 
 const CARD = "rounded-xl border border-border bg-card";
 
-function Detail({ data, checkId, onClose }: { data: ProblemsScreenData; checkId: string; onClose: () => void }) {
+/** Contenu du détail d'un contrôle (affiché dans le panneau) : action, explication, pages concernées, réglages. */
+export function ProblemDetail({ data, checkId }: { data: ProblemsScreenData; checkId: string }) {
   const target = resolveDetail(checkId, data.issues, data.checks);
   const issue = target.issue;
-  const label = target.kind === "catalog" ? target.check.label : (issue?.label ?? "Contrôle");
   return (
-    <section id="detail-controle" aria-label={`Détail du contrôle : ${label}`} className="flex min-w-0 scroll-mt-4 flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">Détail du contrôle</h2>
-        {issue && <CreateTaskButton label={issue.label} siteId={data.siteId} issueId={issue.sampleIssueId} className="ml-auto" />}
-        <Button type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-10" onClick={onClose}>
-          <X data-icon="inline-start" aria-hidden />
-          Fermer
-        </Button>
-      </div>
+    <div className="flex min-w-0 flex-col gap-3">
+      {issue && <CreateTaskButton label={issue.label} siteId={data.siteId} issueId={issue.sampleIssueId} className="self-start" />}
       <CheckExplainer checkId={checkId} />
       {issue ? (
         <IssuePagesPanel siteId={data.siteId} checkId={checkId} label={issue.label} auditId={data.auditId} siteLevel={issue.scope === "site"} />
@@ -64,15 +59,32 @@ function Detail({ data, checkId, onClose }: { data: ProblemsScreenData; checkId:
       ) : null}
       {target.kind === "catalog" && <CheckSettings siteId={data.siteId} check={target.check} />}
       {target.kind === "custom" && (
-        <p className={`${CARD} p-4 text-sm text-muted-foreground`}>Ce contrôle personnalisé se règle dans la section « Contrôles personnalisés » plus bas.</p>
+        <p className={`${CARD} p-4 text-sm text-muted-foreground`}>Ce contrôle personnalisé se règle dans la section « Contrôles personnalisés » de la page.</p>
       )}
-    </section>
+    </div>
+  );
+}
+
+/** Panneau du détail : à droite sur ordinateur, tiroir bas sur téléphone. */
+function DetailSheet({ data, checkId, onClose }: { data: ProblemsScreenData; checkId: string | null; onClose: () => void }) {
+  // Le dernier contrôle ouvert reste affiché pendant l'animation de fermeture.
+  const [shown, setShown] = useState(checkId);
+  if (checkId && checkId !== shown) setShown(checkId);
+  return (
+    <Sheet open={checkId !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+      <SheetContent side="right" responsive className="md:w-[min(42rem,100%)]">
+        <SheetHeader>
+          <SheetTitle>Détail du contrôle</SheetTitle>
+          <SheetDescription>Pourquoi c&apos;est un problème, comment le corriger et quelles pages sont touchées.</SheetDescription>
+        </SheetHeader>
+        <SheetBody>{shown && <ProblemDetail key={shown} data={data} checkId={shown} />}</SheetBody>
+      </SheetContent>
+    </Sheet>
   );
 }
 
 export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; search: ProblemsSearch }) {
   const router = useRouter();
-  const detailRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<string | null>(search.checkId);
   const [seenParam, setSeenParam] = useState<string | null>(search.checkId);
   // Adresse modifiée de l'extérieur (retour arrière, lien) : la sélection suit.
@@ -95,7 +107,6 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
 
   const open = (checkId: string | null) => {
     setSelected(checkId);
-    if (checkId) requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     router.replace(problemsHref(data.siteId, { report: search.report, severity: search.severity, checkId, sort: search.sort }), { scroll: false });
   };
   // Le tri par défaut (impact) n'écrit rien dans l'adresse ; « Gravité » s'y inscrit pour qu'un lien le conserve.
@@ -109,36 +120,36 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
       <SectionHeader
         as="h2"
         title="Problèmes détectés"
-        description="Tous les contrôles en échec sur le dernier audit. Sélectionnez une ligne pour voir comment corriger, les pages concernées et régler le contrôle."
+        description="Tout ce que le dernier audit a trouvé à corriger. Touchez une ligne pour savoir pourquoi et comment."
         actions={<ProblemsCsvLink siteId={data.siteId} auditId={data.auditId} />}
       />
-
-      {data.linksTruncated && (
-        <p role="note" className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 p-3 text-sm">
-          <Info className="mt-0.5 size-4 shrink-0 text-info" aria-hidden />
-          <span>{LINKS_TRUNCATED_NOTE}</span>
-        </p>
-      )}
 
       <div className="space-y-2">
         <SeverityCounters counts={counts} onSelect={toggleSeverity} />
         <p className="text-xs text-muted-foreground">{OCCURRENCES_NOTE}</p>
       </div>
 
+      {data.linksTruncated && (
+        <div role="note">
+          <Alert variant="info" role="none">
+            {LINKS_TRUNCATED_NOTE}
+          </Alert>
+        </div>
+      )}
+
       {filterText && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" role="status">
           <span>
             Filtre actif — {filterText} ({rows.length} {rows.length > 1 ? "contrôles" : "contrôle"})
           </span>
-          <Link href={problemsHref(data.siteId, { checkId: selected, sort: search.sort })} replace scroll={false} className="font-medium underline-offset-2 hover:underline pointer-coarse:py-2">
+          <Link href={problemsHref(data.siteId, { checkId: selected, sort: search.sort })} replace scroll={false} className="font-medium text-primary underline-offset-2 hover:underline pointer-coarse:py-2">
             Voir tous les problèmes
           </Link>
         </p>
       )}
 
       {hasImpact && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          <div className="flex items-center gap-1.5">
+        <div className="relative flex flex-wrap items-center gap-1.5">
             <label htmlFor={sortId} className="text-sm text-muted-foreground">
               Trier par :
             </label>
@@ -146,9 +157,7 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
               <option value="impact">Impact</option>
               <option value="severity">Gravité</option>
             </NativeSelect>
-          </div>
-          {windowText && <p className="text-xs text-muted-foreground">{windowText}</p>}
-          {sortRule && <p className="basis-full text-xs text-muted-foreground">{sortRule}</p>}
+          {(windowText || sortRule) && <InfoTip label="le tri par impact" text={[windowText, sortRule].filter(Boolean).join(" ")} />}
         </div>
       )}
 
@@ -164,11 +173,11 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
         exportFileName="audit-problemes"
       />
 
-      <div ref={detailRef}>{selected && <Detail data={data} checkId={selected} onClose={() => open(null)} />}</div>
+      <DetailSheet data={data} checkId={selected} onClose={() => open(null)} />
 
       {disabled.length > 0 && (
         <section aria-label="Contrôles désactivés" className={`${CARD} p-4`}>
-          <h2 className="text-lg font-semibold tracking-tight">Contrôles désactivés</h2>
+          <h2 className="type-section-title">Contrôles désactivés</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Ces contrôles ne sont plus évalués : ils n&apos;apparaissent donc pas dans le tableau. Réactivez-les pour les retrouver au prochain calcul.
           </p>
@@ -181,7 +190,7 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
       )}
 
       <details className={`group ${CARD}`}>
-        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
           <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
           Gérer les contrôles
           <span className="font-normal text-muted-foreground">({data.checks.length})</span>
@@ -209,7 +218,7 @@ export function ProblemsScreen({ data, search }: { data: ProblemsScreenData; sea
         actions={
           <Link
             href={`/seo/${encodeURIComponent(data.siteId)}/audit/pages`}
-            className="inline-flex h-8 items-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium hover:bg-muted pointer-coarse:h-10"
+            className={buttonVariants({ variant: "outline" })}
           >
             Créer depuis l&apos;explorateur
           </Link>

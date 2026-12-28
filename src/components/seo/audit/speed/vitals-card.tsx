@@ -4,7 +4,7 @@ import { InfoTip } from "@/components/seo/ui";
 import { cn } from "@/lib/utils";
 import { VITAL_THRESHOLDS, rateVital, type CruxData } from "@/lib/seo/audit/types-speed";
 import { RatingBadge } from "./rating-badge";
-import { formatVital, scalePosition, scaleSegments, scopeLabel } from "./speed-logic";
+import { VITAL_PLAIN_NAMES, formatVital, scalePosition, scaleSegments, scopeLabel } from "./speed-logic";
 
 type CruxMetric = "lcp" | "inp" | "cls";
 
@@ -12,21 +12,21 @@ const ROWS: { metric: CruxMetric; short: string; name: string; help: string; pic
   {
     metric: "lcp",
     short: "LCP",
-    name: "Affichage du contenu principal",
+    name: VITAL_PLAIN_NAMES.lcp,
     help: "Temps que met le plus gros élément de la page (image ou titre) à s'afficher : plus c'est court, mieux c'est.",
     pick: (c) => c.lcpMs,
   },
   {
     metric: "inp",
     short: "INP",
-    name: "Réactivité",
+    name: VITAL_PLAIN_NAMES.inp,
     help: "Délai entre un clic ou une touche et la réaction visible de la page : plus c'est court, mieux c'est.",
     pick: (c) => c.inpMs,
   },
   {
     metric: "cls",
     short: "CLS",
-    name: "Stabilité visuelle",
+    name: VITAL_PLAIN_NAMES.cls,
     help: "Mesure les sauts de mise en page pendant le chargement : un chiffre proche de 0 signifie que rien ne bouge.",
     pick: (c) => c.cls,
   },
@@ -60,12 +60,12 @@ function Scale({ metric, value }: { metric: CruxMetric; value: number | null }) 
 }
 
 /** Carte Core Web Vitals (données de vrais visiteurs de Chrome, CrUX). Sans donnée : message explicite. */
-export function VitalsCard({ crux, title = "Core Web Vitals", className }: { crux: CruxData | null; title?: string; className?: string }) {
+export function VitalsCard({ crux, title = "Vos vrais visiteurs", className }: { crux: CruxData | null; title?: string; className?: string }) {
   return (
     <section className={cn(SEO_CHART_VARS, "relative flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-4", className)}>
       <div className="flex items-center gap-1">
         <h3 className="text-sm font-semibold">{title}</h3>
-        <InfoTip label={title} text="Trois mesures de Google sur l'expérience réelle des visiteurs (affichage, réactivité, stabilité). Elles comptent dans le classement." />
+        <InfoTip label={title} text="Trois mesures de Google (les « Core Web Vitals ») prises chez les vrais visiteurs : affichage, réactivité, stabilité. Elles comptent dans le classement." />
       </div>
 
       {crux === null ? (
@@ -91,8 +91,8 @@ export function VitalsCard({ crux, title = "Core Web Vitals", className }: { cru
                 <li key={metric} className="flex flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">{short}</span>
-                      <span>{name}</span>
+                      <span className="text-sm font-medium text-foreground">{name}</span>
+                      <span>({short})</span>
                       <InfoTip label={short} text={help} />
                     </span>
                     <span className="ml-auto flex items-center gap-2">

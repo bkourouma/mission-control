@@ -20,7 +20,7 @@ export default async function SeoAuditReportsPage({ params, searchParams }: Page
       <SectionHeader
         as="h2"
         title="Rapports thématiques"
-        description="Huit rapports pour lire l'audit par sujet, avec le détail de chaque famille de contrôles."
+        description="L'audit rangé par sujet. Choisissez un sujet pour voir ce qui ne va pas et comment le corriger."
       />
       <ReportsScreen siteId={siteId} data={data} report={report} />
     </div>
